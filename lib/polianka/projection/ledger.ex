@@ -1,0 +1,470 @@
+defmodule Polianka.Projection.Ledger do
+  @moduledoc "Port of hub ledger/__init__.py reducers: ledger.appended, grant.changed, proposal.created/resolved."
+  import Polianka.Projection.Util
+  alias Polianka.Projection.{Db, Inbox, Core}
+
+  @human_vias ["result_accept", "spec_approval", "write_paths_answer", "grant_op"]
+  @proposal_floor %{
+    "ledger_supersede" => "soon",
+    "build_suggestion" => "fyi",
+    "skill" => "fyi",
+    "treevee" => "fyi",
+    "graduate" => "fyi",
+    "handoff" => "fyi",
+    "rule" => "soon"
+  }
+
+  defp audit(st, ev, node, kind, actor, why, undo) do
+    Core.audit(st, ev, %{
+      "node" => node,
+      "kind" => kind,
+      "actor" => actor,
+      "takeaway" => por(ev["takeaway"], ev["type"]),
+      "why" => jd_if(why),
+      "undo" => jd_if(undo)
+    })
+  end
+
+  defp item(st, ev, o) do
+    {st, _} = Inbox.create_item(st, ev, o)
+    st
+  end
+
+  def ledger_appended(st, ev) do
+    p = ev["payload"]
+    s = p["status"]
+
+    if p["kind"] == "status" or (is_map(s) and Map.has_key?(s, "target")),
+      do: status(st, ev, por(s, %{})),
+      else: entry(st, ev, por(p["entry"], %{}))
+  end
+
+  defp entry(st, ev, e) do
+    eid = e["id"]
+
+    if not truthy?(eid) do
+      st
+    else
+      by = por(e["by"], %{})
+      src = por(e["source"], %{})
+      fields = por(e["fields"], %{})
+
+      human_owned =
+        truthy?(e["human_owned"]) or g(src, "by") == "human" or g(by, "kind") == "human" or g(by, "via") in @human_vias
+
+      pinned =
+        case e["pinned"] do
+          nil ->
+            e["type"] in ["policy", "agreement"] or (e["type"] == "fact" and human_owned) or
+              (e["type"] == "question" and truthy?(fields["main"]))
+
+          v ->
+            v
+        end
+
+      status = if e["status"] in ["active", "proposed"], do: e["status"], else: "active"
+      scope = e["scope"]
+
+      scope =
+        if is_map(scope) and truthy?(scope["modes"]) do
+          Map.put(scope, "modes", scope["modes"] |> Enum.filter(&Core.norm_mode/1) |> Enum.uniq())
+        else
+          scope
+        end
+
+      st =
+        Db.replace(st, "ledger_entries", %{
+          "id" => eid,
+          "topic" => por(e["topic"], ev["topic"]),
+          "type" => por(e["type"], "fact"),
+          "text" => por(e["text"], ""),
+          "body" => e["body"],
+          "ts" => por(e["ts"], ev["ts"]),
+          "by_kind" => por(by["kind"], "agent"),
+          "by_node" => by["node"],
+          "via" => by["via"],
+          "human_owned" => bool_int(human_owned),
+          "pinned" => bool_int(pinned),
+          "tags" => por(e["tags"], []),
+          "links" => por(e["links"], []),
+          "thread" => por(e["thread"], fields["thread_id"]),
+          "scope" => jd_if(scope),
+          "supersedes" => e["supersedes"],
+          "status" => status,
+          "superseded_by" => nil,
+          "fields" => fields,
+          "capture" => jd_if(e["capture"]),
+          "role" => if(e["type"] == "policy", do: fields["role"], else: nil),
+          "why" => jd_if(e["why"]),
+          "qid" => e["qid"],
+          "source" => jd_if(src),
+          "supersede_reason" => e["supersede_reason"],
+          "event_id" => ev["id"],
+          "event_rowid" => ev["rowid"],
+          "updated_at" => ev["received_at"]
+        })
+
+      st =
+        if status == "active" and truthy?(e["supersedes"]) do
+          st
+          |> supersede(e["supersedes"], eid, ev)
+          |> Inbox.resolve_item("ledger", e["supersedes"], "done", "source", "overridden", ev["received_at"])
+        else
+          st
+        end
+
+      st =
+        if e["type"] == "policy" and fields["role"] in ["grant", "write_root"] and status == "active" do
+          gscope =
+            if fields["role"] == "grant",
+              do: fields["scope"],
+              else: %{"paths" => por(fields["paths"], []), "scope" => fields["scope"]}
+
+          prev = Db.get(st, "grants", eid) || %{}
+
+          Db.replace(st, "grants", %{
+            "policy_id" => eid,
+            "topic" => ev["topic"],
+            "d12_class" => por(fields["d12_class"], if(fields["role"] == "write_root", do: "write_root", else: "other")),
+            "scope" => por(gscope, %{}),
+            "expires_at" => fields["expires_at"],
+            "max_uses" => fields["max_uses"],
+            "uses" => 0,
+            "last_used_at" => nil,
+            "state" => "open",
+            "created_at" => por(e["ts"], ev["ts"]),
+            "created_by" => por(prev["created_by"], by["kind"], "human"),
+            "verbatim" => fields["verbatim"],
+            "note" => fields["note"],
+            "grant_id" => prev["grant_id"],
+            "via" => por(fields["via"], prev["via"]),
+            "ask" => por(fields["ask"], prev["ask"]),
+            "node" => prev["node"],
+            "allows" => por(fields["allows"], prev["allows"]),
+            "grant_when" => por(fields["when"], prev["grant_when"]),
+            "nodes" => if(truthy?(fields["nodes"]), do: fields["nodes"], else: prev["nodes"])
+          })
+        else
+          st
+        end
+
+      revert = %{"op" => "ledger", "args" => %{"op" => "revert", "entry" => %{"kind" => "status", "op" => "revert", "target" => eid}}}
+
+      st =
+        case by["via"] do
+          "result_accept" ->
+            st =
+              Enum.reduce(por(e["links"], []), st, fn l, st ->
+                if g(l, "kind") == "result", do: Db.update(st, "results", l["ref"], %{"accepted_fact" => eid}), else: st
+              end)
+
+            audit(st, ev, ev["node"], "auto_fact", "auto", e["why"], revert)
+
+          "auto_capture" ->
+            st
+            |> audit(ev, ev["node"], "auto_ledger", "auto", e["why"], revert)
+            |> item(ev,
+              source_type: "ledger",
+              source_id: eid,
+              subkind: "ledger:correction",
+              takeaway: take("Added #{pys(e["type"])}: #{pys(e["text"])}", 200),
+              tier: "fyi",
+              protected: false,
+              rule: "floor:I4.correction",
+              reason: "auto-added from your message; revert if wrong",
+              node: ev["node"]
+            )
+
+          _ ->
+            st
+        end
+
+      if status == "proposed" do
+        item(st, ev,
+          source_type: "ledger",
+          source_id: eid,
+          subkind: "ledger:proposed",
+          takeaway: take("Proposed #{pys(e["type"])}: #{pys(e["text"])}", 200),
+          tier: "soon",
+          protected: false,
+          rule: "floor:ledger.proposed",
+          reason: "an agent proposes a ledger change; accept or reject",
+          node: ev["node"]
+        )
+      else
+        st
+      end
+    end
+  end
+
+  defp pys(nil), do: "None"
+  defp pys(v) when is_binary(v), do: v
+  defp pys(v), do: inspect(v)
+
+  defp supersede(st, target, by_id, ev) do
+    Db.update(st, "ledger_entries", target, fn r ->
+      if r["status"] in ["active", "resolved"],
+        do: Map.merge(r, %{"status" => "superseded", "superseded_by" => by_id, "updated_at" => ev["received_at"]}),
+        else: r
+    end)
+  end
+
+  defp status(st, ev, s) do
+    tgt = s["target"]
+    op = s["op"]
+    by = por(s["by"], %{})
+    {st, n} = Db.next_rowid(st, "ledger_status_log")
+
+    st =
+      Db.replace(st, "ledger_status_log", %{
+        "_rowid" => n,
+        "target" => tgt,
+        "op" => op,
+        "ts" => por(s["ts"], ev["ts"]),
+        "by_kind" => by["kind"],
+        "via" => by["via"],
+        "note" => s["note"],
+        "data" => jd_if(s["data"]),
+        "event_id" => ev["id"],
+        "event_rowid" => ev["rowid"]
+      })
+
+    case Db.get(st, "ledger_entries", tgt) do
+      nil -> st
+      row -> status_op(st, ev, s, op, by, tgt, row, ev["received_at"])
+    end
+  end
+
+  defp status_op(st, ev, s, op, by, tgt, row, at) when op in ["revert", "expire", "reject"] do
+    new = %{"revert" => "reverted", "expire" => "expired", "reject" => "rejected"}[op]
+    st = Db.update(st, "ledger_entries", tgt, %{"status" => new, "updated_at" => at})
+
+    st =
+      if truthy?(row["supersedes"]) and row["status"] == "active" do
+        other =
+          Db.where(st, "ledger_entries", fn r -> r["supersedes"] == row["supersedes"] and r["status"] == "active" and r["id"] != tgt end)
+
+        if other == [] do
+          Db.update(st, "ledger_entries", row["supersedes"], fn r ->
+            if r["status"] == "superseded" and r["superseded_by"] == tgt,
+              do: Map.merge(r, %{"status" => "active", "superseded_by" => nil}),
+              else: r
+          end)
+        else
+          st
+        end
+      else
+        st
+      end
+
+    st = if row["status"] == "proposed", do: Inbox.resolve_item(st, "ledger", tgt, "done", "source", op, at), else: st
+    st = if op == "revert", do: Inbox.resolve_item(st, "ledger", tgt, "done", "source", "reverted", at), else: st
+    _ = {ev, s, by}
+
+    Db.update(st, "grants", tgt, fn g ->
+      Map.merge(g, %{"state" => if(op == "revert", do: "revoked", else: "expired"), "revoked_at" => por(g["revoked_at"], at)})
+      |> Map.put("revoked_at", if(g["revoked_at"] == nil, do: at, else: g["revoked_at"]))
+    end)
+  end
+
+  defp status_op(st, ev, _s, "confirm", by, tgt, row, at) do
+    cond do
+      row["status"] == "proposed" ->
+        st =
+          Db.update(st, "ledger_entries", tgt, fn r ->
+            Map.merge(r, %{
+              "status" => "active",
+              "human_owned" => if(by["kind"] == "human", do: 1, else: r["human_owned"]),
+              "updated_at" => at
+            })
+          end)
+
+        st = if truthy?(row["supersedes"]), do: supersede(st, row["supersedes"], tgt, ev), else: st
+        Inbox.resolve_item(st, "ledger", tgt, "done", "source", "confirmed", at)
+
+      row["type"] in ["assumption", "question", "thread"] ->
+        st
+        |> Db.update("ledger_entries", tgt, %{"status" => "resolved", "updated_at" => at})
+        |> Inbox.resolve_item("ledger", tgt, "done", "source", "kept", at)
+
+      true ->
+        st
+    end
+  end
+
+  defp status_op(st, _ev, _s, op, _by, tgt, _row, at) when op in ["pin", "unpin"],
+    do: Db.update(st, "ledger_entries", tgt, %{"pinned" => if(op == "pin", do: 1, else: 0), "updated_at" => at})
+
+  defp status_op(st, _ev, s, "review", _by, tgt, row, at) do
+    f = Map.put(por(row["fields"], %{}), "review_status", g(por(s["data"], %{}), "review_status"))
+    Db.update(st, "ledger_entries", tgt, %{"fields" => f, "updated_at" => at})
+  end
+
+  defp status_op(st, ev, s, "use", _by, tgt, row, at) do
+    data = por(s["data"], %{})
+    f = por(row["fields"], %{})
+    f = if g(data, "remaining") != nil, do: Map.put(f, "uses_left", data["remaining"]), else: f
+    used = por(s["ts"], ev["ts"])
+    f = Map.put(f, "last_used_at", used)
+
+    st
+    |> Db.update("ledger_entries", tgt, %{"fields" => f, "updated_at" => at})
+    |> Db.update("grants", tgt, fn g -> Map.merge(g, %{"uses" => (g["uses"] || 0) + 1, "last_used_at" => used}) end)
+  end
+
+  defp status_op(st, _, _, _, _, _, _, _), do: st
+
+  def grant_changed(st, ev) do
+    p = ev["payload"]
+    gid = p["grant"]
+
+    by_gid =
+      if truthy?(gid), do: g(Db.first(st, "grants", fn r -> r["grant_id"] == gid end), "policy_id"), else: nil
+
+    pid = por(p["policy"], by_gid, gid)
+
+    case p["op"] do
+      "created" ->
+        nodes = if truthy?(p["nodes"]), do: p["nodes"], else: nil
+
+        cols = %{
+          "via" => p["via"],
+          "ask" => p["ask"],
+          "node" => por(p["session"], ev["node"]),
+          "allows" => p["allows"],
+          "grant_when" => p["when"],
+          "nodes" => nodes,
+          "expires_at" => p["expires_at"]
+        }
+
+        if Db.exists?(st, "grants", pid) do
+          Db.update(st, "grants", pid, fn r ->
+            Enum.reduce(Map.put(cols, "grant_id", gid), r, fn {k, v}, r -> if r[k] == nil, do: Map.put(r, k, v), else: r end)
+            |> Map.put("created_by", por(p["by"], "human"))
+          end)
+        else
+          Db.replace(
+            st,
+            "grants",
+            Map.merge(cols, %{
+              "policy_id" => pid,
+              "topic" => ev["topic"],
+              "d12_class" => por(p["d12_class"], p["class"], "other"),
+              "scope" => por(p["scope"], %{}),
+              "state" => "open",
+              "created_at" => ev["ts"],
+              "created_by" => por(p["by"], "human"),
+              "grant_id" => gid
+            })
+          )
+        end
+
+      "used" ->
+        st
+        |> Db.update("grants", pid, %{"last_used_at" => ev["ts"]})
+        |> audit(ev, ev["node"], "grant_use", "agent", p["why"], %{"op" => "grant", "args" => %{"op" => "revoke", "policy" => pid}})
+
+      op when op in ["revoked", "expired"] ->
+        Db.update(st, "grants", pid, %{"state" => op, "revoked_at" => ev["ts"], "revoked_via" => por(p["via"], "revoke")})
+
+      _ ->
+        st
+    end
+  end
+
+  def proposal_created(st, ev) do
+    p = ev["payload"]
+    pid = p["proposal"]
+    kind = por(p["kind"], "other")
+
+    if not truthy?(pid) do
+      st
+    else
+      body = por(p["body"], %{})
+
+      st =
+        Db.replace(st, "proposals", %{
+          "id" => pid,
+          "topic" => ev["topic"],
+          "node" => ev["node"],
+          "kind" => kind,
+          "body" => body,
+          "state" => "open",
+          "outcome" => nil,
+          "target" => g(body, "target"),
+          "note" => nil,
+          "takeaway" => ev["takeaway"],
+          "created_at" => ev["ts"],
+          "resolved_at" => nil,
+          "event_rowid" => ev["rowid"]
+        })
+
+      eid = g(por(g(body, "entry"), %{}), "id")
+
+      st =
+        if kind == "ledger_supersede" and truthy?(eid),
+          do: Inbox.resolve_item(st, "ledger", eid, "auto_resolved", "source", "tracked as #{pid}", ev["received_at"]),
+          else: st
+
+      handoff_ask? =
+        kind == "handoff" and
+          Db.first(st, "asks", fn a ->
+            a["status"] == "open" and a["topic"] == ev["topic"] and is_binary(a["body"]) and
+              String.contains?(String.downcase(a["body"]), String.downcase(pid))
+          end) != nil
+
+      if handoff_ask? do
+        st
+      else
+        reason =
+          cond do
+            kind == "build_suggestion" and truthy?(g(body, "graduated_from")) -> "graduated from #{body["graduated_from"]}"
+            kind == "graduate" -> "Retired: graduation is now a build suggestion."
+            true ->
+              Map.get(
+                %{
+                  "ledger_supersede" => "an agent proposes replacing a human-owned entry",
+                  "treevee" => "root proposes a treevee run — start it if you agree",
+                  "rule" => "drafted from your feedback · nothing becomes a rule until you Keep it"
+                },
+                kind,
+                "#{kind} proposal"
+              )
+          end
+
+        item(st, ev,
+          source_type: "proposal",
+          source_id: pid,
+          subkind: "proposal:#{kind}",
+          takeaway: take(por(ev["takeaway"], "#{kind} proposal"), 200),
+          tier: Map.get(@proposal_floor, kind, "fyi"),
+          protected: false,
+          rule: "floor:I8.#{kind}",
+          reason: reason,
+          node: ev["node"]
+        )
+      end
+    end
+  end
+
+  def proposal_resolved(st, ev) do
+    p = ev["payload"]
+    pid = p["proposal"]
+    outcome = p["outcome"]
+
+    st =
+      Db.update(st, "proposals", pid, fn r ->
+        Map.merge(r, %{
+          "state" => if(outcome == "deferred", do: "open", else: "resolved"),
+          "outcome" => outcome,
+          "target" => if(p["target"] != nil, do: p["target"], else: r["target"]),
+          "note" => p["note"],
+          "resolved_at" => ev["ts"]
+        })
+      end)
+
+    if outcome != "deferred",
+      do: Inbox.resolve_item(st, "proposal", pid, "done", "source", outcome, ev["received_at"]),
+      else: st
+  end
+end

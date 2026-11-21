@@ -1,0 +1,219 @@
+defmodule Polianka.Projection do
+  @moduledoc """
+  Pure in-memory port of the Python hub's reducers (polianka_hub/reduce + inbox + ledger, watches, studio, build,
+  proposals, reports, signals, subagents). `new/0` -> state, `apply/2` folds one event (string-keyed map, see below),
+  `rows/2` returns a derived table's rows (rollups and topic_ingest are computed on read, like the hub's rebuild).
+
+  Event keys: id, topic, seq, node, gen, ts, received_at, type, class, takeaway, origin, v, payload (and optionally
+  rowid). The payload is upcast with `Polianka.Protocol.Upcast.upcast/3`. Dropped event types are ignored. A reducer
+  that raises leaves the state untouched (the hub rolls the event's transaction back).
+  """
+  alias Polianka.Projection.{Db, Core, Core2, Ledger, Proposals, Watches, StudioBuild, Reports, Signals, Subagents, Schema}
+  alias Polianka.Protocol.{Upcast, Generated}
+
+  @rank %{"needs_you" => 8, "errored" => 7, "working" => 6, "waiting_watch" => 5, "claimed" => 4, "idle" => 3,
+          "paused" => 2, "stopped" => 1, "complete" => 0}
+
+  @reducers %{
+    "topic.hello" => [{Core, :topic_hello}],
+    "topic.offline" => [{Core, :topic_offline}],
+    "replay_gap" => [{Core, :replay_gap}],
+    "node.snapshot" => [{Core, :node_snapshot}],
+    "session.spawned" => [{Core, :session_spawned}],
+    "session.status" => [{Core, :session_status}],
+    "session.paused" => [{Core, :lifecycle}],
+    "session.resumed" => [{Core, :lifecycle}],
+    "session.stopped" => [{Core, :lifecycle}],
+    "session.completed" => [{Core, :completed}],
+    "session.reopened" => [{Core, :reopened}],
+    "session.archived" => [{Core, :session_archived}],
+    "session.unarchived" => [{Core, :session_archived}],
+    "session.reported" => [{Core, :reported}, {Signals, :after_session_reported}],
+    "turn.ended" => [{Core, :turn_ended}, {Proposals, :after_turn_ended}, {Signals, :after_turn_ended}],
+    "turn.started" => [{Signals, :note_turn_started}],
+    "turn.error" => [{Core, :turn_error}],
+    "input.received" => [{Core, :input_received}],
+    "presence.changed" => [{Core, :presence_changed}],
+    "post.created" => [{Core, :post_created}, {StudioBuild, :after_post_created}],
+    "result.created" => [{Core, :result_created}],
+    "ask.created" => [{Core2, :ask_created}],
+    "ask.answered" => [{Core2, :ask_answered}],
+    "ask.cancelled" => [{Core2, :ask_cancelled}],
+    "ui.dialog_opened" => [{Core2, :dialog_opened}],
+    "ui.dialog_closed" => [{Core2, :dialog_closed}],
+    "guard.decision" => [{Core2, :guard_decision}],
+    "sandbox.changed" => [{Core2, :sandbox_changed}],
+    "topic.settings_changed" => [{Core2, :topic_settings_changed}],
+    "assumption.made" => [{Core2, :assumption_made}],
+    "session.access_changed" => [{Core2, :access_changed}],
+    "dev.committed" => [{Core2, :dev_committed}],
+    "result.reviewed" => [{Core2, :result_reviewed}],
+    "result.updated" => [{Core2, :result_updated}],
+    "topic.archived" => [{Core2, :topic_archived}],
+    "topic.unarchived" => [{Core2, :topic_archived}],
+    "topic.renamed" => [{Core2, :topic_renamed}],
+    "ledger.appended" => [{Ledger, :ledger_appended}],
+    "grant.changed" => [{Ledger, :grant_changed}],
+    "proposal.created" => [{Ledger, :proposal_created}],
+    "proposal.resolved" => [{Ledger, :proposal_resolved}],
+    "session.proposed" => [{Proposals, :session_proposed}],
+    "session.proposal_revised" => [{Proposals, :session_proposal_revised}],
+    "session.proposal_resolved" => [{Proposals, :session_proposal_resolved}],
+    "watch.registered" => [{Watches, :watch_registered}],
+    "watch.event" => [{Watches, :watch_event}],
+    "watch.removed" => [{Watches, :watch_removed}],
+    "watch.guard" => [{Watches, :watch_guard}],
+    "intent.recorded" => [{Watches, :intent_recorded}],
+    "intent.completed" => [{Watches, :intent_completed}],
+    "session.handoff" => [{Watches, :session_handoff}],
+    "studio.version" => [{StudioBuild, :studio_version}],
+    "build.gate" => [{StudioBuild, :build_gate}],
+    "worktree.changed" => [{StudioBuild, :worktree_changed}],
+    "report.updated" => [{Reports, :report_updated}],
+    "report.snapshot" => [{Reports, :report_snapshot}],
+    "drift.flagged" => [{Signals, :drift_flagged}],
+    "drift.cleared" => [{Signals, :drift_cleared}],
+    "subagent.updated" => [{Subagents, :subagent_updated}],
+    "subagent.message" => [{Subagents, :subagent_message}]
+  }
+
+  def reducer_types, do: Map.keys(@reducers)
+
+  def new, do: %{tables: %{}, aux: %{}, errors: []}
+
+  def dropped?(type) do
+    Enum.any?(Generated.dropped_events(), fn d ->
+      if String.ends_with?(d, ".*"), do: String.starts_with?(type, String.trim_trailing(d, "*")), else: d == type
+    end)
+  end
+
+  def apply(st, ev) do
+    {st, rowid} =
+      case ev["rowid"] do
+        nil -> n = Db.aux(st, :rowid, 0) + 1; {Db.put_aux(st, :rowid, n), n}
+        r -> {Db.put_aux(st, :rowid, max(r, Db.aux(st, :rowid, 0))), r}
+      end
+
+    type = ev["type"]
+    payload = Upcast.upcast(type, ev["payload"] || %{}, ev["v"] || 1)
+    ev = ev |> Map.put("rowid", rowid) |> Map.put("payload", payload)
+    st = note_ingest(st, ev)
+
+    cond do
+      dropped?(type) -> st
+      true ->
+        case Map.get(@reducers, type) do
+          nil -> st
+          fns ->
+            st1 = Polianka.Projection.Inbox.note_event(st, ev, rowid)
+            try do
+              Enum.reduce(fns, st1, fn {m, f}, acc -> Kernel.apply(m, f, [acc, ev]) end)
+            rescue
+              e -> Map.update(st, :errors, [], &[{rowid, type, Exception.message(e)} | &1])
+            end
+        end
+    end
+  end
+
+  defp note_ingest(st, %{"topic" => t, "seq" => seq} = ev) when is_binary(t) and is_integer(seq) do
+    st = Db.update_aux(st, {:seqs, t}, MapSet.new([seq]), &MapSet.put(&1, seq))
+    if ev["origin"] == "ext" do
+      Db.update_aux(st, {:last_ext, t}, ev["received_at"], fn old -> if (ev["received_at"] || "") > (old || ""), do: ev["received_at"], else: old end)
+    else
+      st
+    end
+  end
+
+  defp note_ingest(st, _), do: st
+
+  @doc "Rows of one derived table (rollups + topic_ingest applied), sorted by primary key."
+  def rows(st, table) do
+    st = finalize(st)
+    st |> Db.table(table) |> Enum.sort_by(fn {k, _} -> k end) |> Enum.map(fn {_, r} -> Map.delete(r, "_rowid") end)
+  end
+
+  def tables, do: Schema.tables()
+
+  @doc "Recompute topic_ingest and the session/topic rollups (the hub's end-of-rebuild pass)."
+  def finalize(st) do
+    st = ingest(st)
+    st |> Db.all("topics") |> Enum.map(& &1["id"]) |> Enum.reduce(st, &rollup_topic(&2, &1))
+  end
+
+  defp ingest(st) do
+    st.aux
+    |> Enum.filter(fn {k, _} -> match?({:seqs, _}, k) end)
+    |> Enum.reduce(st, fn {{:seqs, t}, seqs}, st ->
+      row = Db.get(st, "topic_ingest", t) || Schema.new_row("topic_ingest", %{"topic" => t})
+      declared = for g <- row["gaps"] || [], is_list(g), g != [], hd(g) != nil, do: {Enum.at(g, 0), Enum.at(g, 1)}
+      ch = advance(seqs, 0, declared)
+      Db.replace(st, "topic_ingest", %{row | "contiguous_high" => ch, "max_seen" => Enum.max(seqs),
+                                         "last_event_at" => Db.aux(st, {:last_ext, t})})
+    end)
+  end
+
+  defp advance(seqs, ch, declared) do
+    cond do
+      MapSet.member?(seqs, ch + 1) -> advance(seqs, ch + 1, declared)
+      true ->
+        case Enum.find(declared, fn {a, b} -> is_number(a) and is_number(b) and a <= ch + 1 and ch + 1 <= b end) do
+          nil -> ch
+          {_, b} -> advance(seqs, b, declared)
+        end
+    end
+  end
+
+  defp display_status(st, s) do
+    cond do
+      s["status"] == "waiting_ask" -> "needs_you"
+      Db.first(st, "inbox_items", &(&1["node"] == s["id"] and &1["state"] == "open" and
+                                     (&1["priority"] || &1["floor_priority"]) == "now")) != nil -> "needs_you"
+      Map.has_key?(@rank, s["status"]) -> s["status"]
+      true -> "idle"
+    end
+  end
+
+  def rollup_topic(st, topic) do
+    sessions = Db.where(st, "sessions", &(&1["topic"] == topic))
+    ids = MapSet.new(sessions, & &1["id"])
+    archived = st |> Db.all("sessions") |> Enum.filter(&(&1["archived_at"] != nil)) |> MapSet.new(& &1["id"])
+    children = Enum.group_by(sessions, fn s -> if MapSet.member?(ids, s["parent"]), do: s["parent"], else: nil end)
+
+    own_att =
+      st
+      |> Db.where("inbox_items", &(&1["topic"] == topic and &1["state"] == "open" and
+                                    (&1["node"] == nil or not MapSet.member?(archived, &1["node"]))))
+      |> Enum.frequencies_by(& &1["node"])
+
+    walk = fn walk, s, depth, res ->
+      stt = display_status(st, s)
+      {stt, cost, att, res} =
+        Enum.reduce_while(Map.get(children, s["id"], []), {stt, (s["cost_usd"] || 0) * 1.0, Map.get(own_att, s["id"], 0), res},
+          fn c, {stt, cost, att, res} ->
+            if depth > 10 do
+              {:halt, {stt, cost, att, res}}
+            else
+              {{cst, ccost, catt}, res} = walk.(walk, c, depth + 1, res)
+              stt = if @rank[cst] > @rank[stt], do: cst, else: stt
+              {:cont, {stt, cost + ccost, att + catt, res}}
+            end
+          end)
+      {{stt, cost, att}, Map.put(res, s["id"], {stt, cost, att})}
+    end
+
+    {tst, tcost, tatt, res, _} =
+      Enum.reduce(Map.get(children, nil, []), {"idle", 0.0, Map.get(own_att, nil, 0), %{}, true},
+        fn s, {tst, tcost, tatt, res, first} ->
+          {{sst, c, a}, res} = walk.(walk, s, 0, res)
+          tst = if first or @rank[sst] > @rank[tst], do: sst, else: tst
+          {tst, tcost + c, tatt + a, res, false}
+        end)
+
+    st =
+      Enum.reduce(res, st, fn {sid, {sst, c, a}}, st ->
+        Db.update(st, "sessions", sid, %{"rollup_status" => sst, "rollup_cost" => Float.round(c, 6), "attention" => a})
+      end)
+
+    Db.update(st, "topics", topic, %{"rollup_status" => tst, "cost_usd" => Float.round(tcost, 6), "attention" => tatt})
+  end
+end
