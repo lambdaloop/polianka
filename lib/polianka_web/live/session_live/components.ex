@@ -2,58 +2,209 @@ defmodule PoliankaWeb.SessionLive.Components do
   @moduledoc "Session page pieces (ports of _entry.html, _ask_card.html, _composer_mode.html, _status.html)."
   use Phoenix.Component
   import PoliankaWeb.Components.Data, only: [g: 2]
+  alias PoliankaWeb.SessionLive.{Md, Notes}
 
   @doc "DOM id of a transcript entry (stable: stream inserts with the same id update in place)."
   def entry_dom_id(e), do: "e-" <> String.replace(to_string(g(e, :entry_id) || g(e, :id)), ~r/[^A-Za-z0-9_-]/, "_")
 
   attr :e, :map, required: true
   attr :id, :string, required: true
+  attr :q, :boolean, default: true, doc: "quiet chat (manager): thinking closed, reports as one line"
 
   def entry(assigns) do
     e = assigns.e
-    assigns = assign(assigns, kind: to_string(g(e, :kind)), text: g(e, :text) || "", tool: g(e, :tool) || %{}, ts: g(e, :ts))
+    body = g(e, :body) || %{}
+    kind = to_string(g(e, :kind))
+    text = to_string(g(body, :text) || g(e, :text) || "")
+    tool = g(body, :tool) || g(e, :tool) || %{}
+    ct = g(body, :custom_type) || g(e, :custom_type)
+
+    assigns =
+      assign(assigns,
+        kind: kind,
+        text: text,
+        tool: tool,
+        ct: ct,
+        body: body,
+        ts: g(body, :ts) || g(e, :ts),
+        res: g(e, :_res),
+        nv: if(kind in ["custom", "system", "compaction"] and ct != "polianka.report", do: Notes.view(kind, ct, text))
+      )
 
     ~H"""
-    <%= case @kind do %>
-      <% "user" -> %>
-        <div class="entry user" id={@id} data-ts={@ts}><div class="bubble">{para(@text)}</div></div>
-      <% "assistant_text" -> %>
-        <div class="entry assistant" id={@id} data-ts={@ts}>{para(@text)}</div>
-      <% "thinking" -> %>
-        <details class="entry thinking plain" id={@id} data-ts={@ts} open>
+    <%= cond do %>
+      <% @kind == "user" -> %>
+        <div class="entry user" id={@id} data-ts={@ts}><div class="bubble">{Md.html(@text)}</div></div>
+      <% @kind == "assistant_text" -> %>
+        <div class="entry assistant" id={@id} data-ts={@ts}>{Md.html(@text)}</div>
+      <% @kind == "thinking" -> %>
+        <details class={"entry thinking#{if !@q, do: " plain"}"} id={@id} data-ts={@ts} open={!@q}>
           <summary>💭 Thought for a moment <span class="tiny">({String.length(@text)} chars)</span></summary>
           <pre>{@text}</pre>
         </details>
-      <% k when k in ["tool_call", "tool_result"] -> %>
-        <details class={"entry tool #{tool_class(@kind, @tool)}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)}>
-          <summary>
-            <span class="ticon" aria-hidden="true">{tool_icon(@kind, @tool)}</span>
-            <span class="tname">{g(@tool, :name) || "tool"}</span>
-            <span class="targs">{g(@tool, :args_summary) || if(@kind == "tool_call", do: @text, else: "")}</span>
-          </summary>
-          <pre :if={@kind == "tool_result" and @text != ""} class="tout">{@text}</pre>
+      <% @kind == "tool_call" -> %>
+        <.tool_row id={@id} ts={@ts} tool={@tool} text={@text} res={@res} />
+      <% @kind == "tool_result" and g(@e, :_folded) -> %>
+        <span hidden class="entry folded" id={@id} data-call={g(@tool, :call_id)}></span>
+      <% @kind == "tool_result" -> %>
+        <details class={"entry tool #{if g(@tool, :is_error), do: "err", else: "ok"}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} open={!!g(@tool, :is_error)}>
+          <summary><span class="ticon" aria-hidden="true">{if g(@tool, :is_error), do: "✕", else: "✓"}</span><span class="tname">{g(@tool, :name) || "tool"}</span><span class="targs"></span></summary>
+          <pre :if={@text != ""} class="tres">{cap(@text)}</pre>
         </details>
-      <% "model_change" -> %>
-        <div class="entry sys" id={@id} data-ts={@ts}><span class="chip">{@text}</span></div>
-      <% _ -> %>
-        <div class={"entry sys #{@kind}"} id={@id} data-ts={@ts}><span class="muted small">{@text}</span></div>
+      <% @kind == "model_change" -> %>
+        <div class="entry divider mnr" id={@id} data-ts={@ts}>model → {@text}</div>
+      <% @kind == "custom" and @ct == "polianka.report" -> %>
+        <.report_line id={@id} ts={@ts} body={@body} text={@text} />
+      <% @nv != nil -> %>
+        <.note_entry id={@id} ts={@ts} nv={@nv} />
+      <% true -> %>
+        <div class="entry divider" id={@id} data-ts={@ts}>{String.slice(@text, 0, 300)}</div>
     <% end %>
     """
   end
 
-  defp tool_class("tool_result", t), do: if(g(t, :is_error), do: "err", else: "ok")
-  defp tool_class(_, _), do: "call"
-  defp tool_icon("tool_result", t), do: if(g(t, :is_error), do: "✕", else: "✓")
-  defp tool_icon(_, _), do: "›"
+  defp cap(t) when byte_size(t) > 20_000, do: String.slice(t, 0, 6000) <> "\n… (#{String.length(t) - 6000} more chars)"
+  defp cap(t), do: t
 
-  @doc "Plain-text paragraphs (no markdown renderer in the Elixir hub yet)."
-  def para(text) do
-    assigns = %{ps: text |> to_string() |> String.split(~r/\n{2,}/, trim: true)}
+  attr :id, :string, required: true
+  attr :ts, :any
+  attr :tool, :map
+  attr :text, :string
+  attr :res, :any
+
+  defp tool_row(assigns) do
+    res = assigns.res
+    rtool = res && (g(g(res, :body) || %{}, :tool) || %{})
+    err = !!(rtool && g(rtool, :is_error))
+    args = g(assigns.tool, :args)
+    name = g(assigns.tool, :name) || "tool"
+
+    assigns =
+      assign(assigns,
+        err: err,
+        cls: cond do
+          err -> "err"
+          res -> "ok"
+          true -> "call"
+        end,
+        name: name,
+        key: Notes.tool_key(name, args, g(assigns.tool, :args_summary) || assigns.text),
+        argv: tool_argv(name, args),
+        out: res && to_string(g(g(res, :body) || %{}, :text) || "")
+      )
 
     ~H"""
-    <p :for={p <- @ps} style="white-space:pre-wrap">{p}</p>
+    <details class={"entry tool #{@cls}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} open={@err}>
+      <summary><span class="ticon" aria-hidden="true">{case @cls do
+            "err" -> "✕"
+            "ok" -> "✓"
+            _ -> "›"
+          end}</span><span class="tname">{@name}</span><span class="targs">{@key}</span><span class="tlive"></span><span class="sr-only">{if @res, do: "done", else: "call"}</span></summary>
+      <div :if={@argv} class="targv">
+        <%= case @argv do %>
+          <% {:md, t} -> %><div class="tmsg md">{Md.html(t)}</div>
+          <% {:code, t} -> %><pre class="tcall">{t}</pre>
+        <% end %>
+      </div>
+      <pre :if={@out && @out != ""} class="tres">{cap(@out)}</pre>
+    </details>
     """
   end
+
+  defp tool_argv(name, %{} = a) do
+    multi = fn s -> is_binary(s) and (String.contains?(String.trim(s), "\n") or String.length(s) > 160) end
+
+    cond do
+      is_binary(a["command"]) and multi.(a["command"]) -> {:code, a["command"]}
+      name in ["ipython", "python"] and multi.(a["code"]) -> {:code, a["code"]}
+      name in ["hub_send", "contact_parent"] and multi.(a["message"] || a["text"]) -> {:md, a["message"] || a["text"]}
+      name == "write" and is_binary(a["content"]) -> {:code, a["content"]}
+      true -> nil
+    end
+  end
+
+  defp tool_argv(_, _), do: nil
+
+  attr :id, :string, required: true
+  attr :ts, :any
+  attr :body, :map
+  attr :text, :string
+
+  defp report_line(assigns) do
+    items = (g(g(assigns.body, :report) || %{}, :items) || []) |> Enum.filter(&is_map/1)
+    assigns = assign(assigns, items: items)
+
+    ~H"""
+    <div class="entry qline rq rcq" id={@id} data-ts={@ts}>
+      <%= if @items == [] do %>
+        <span class="rq-t">{Notes.preview(@text, 1, 300)}</span>
+      <% end %>
+      <div :for={r <- @items} class={"rq-row#{if g(r, :reason) in ["blocked", "errored"], do: " rq-alert"}"} data-rq-row>
+        <div class="rq-main">
+          <div class="rq-head">
+            <span class="ql-k">report</span>
+            <%= if g(r, :session) do %>
+              <a class="rq-sess" href={"/n/#{g(r, :session)}/report"} title={"open #{g(r, :name)}'s report"}>{g(r, :name)}</a>
+            <% else %>
+              <span class="rq-sess">{g(r, :name)}</span>
+            <% end %>
+            <span class="rq-lab">{report_label(g(r, :reason))}</span>
+          </div>
+          <span :if={tk = takeaway(r)} class="rq-t">{tk}</span>
+        </div>
+        <div :if={g(r, :session)} class="rq-side"><a class="rq-open" href={"/n/#{g(r, :session)}/report"} data-rq-open>open report ›</a></div>
+      </div>
+    </div>
+    """
+  end
+
+  defp takeaway(r) do
+    t = g(r, :takeaway) || g(g(r, :report) || %{}, :takeaway)
+    if t in [nil, ""], do: nil, else: t |> to_string() |> String.replace(~r/\[([^\]]*)\]\([^)]*\)/, "\\1") |> String.replace(~r/(\*\*|`|~~)/, "") |> String.split() |> Enum.join(" ")
+  end
+
+  @rlabel %{"done" => "done", "blocked" => "blocked — needs you", "errored" => "errored", "aborted" => "stopped",
+    "killed" => "killed", "fyi" => "fyi", "waiting" => "waiting"}
+  defp report_label(r), do: @rlabel[r] || String.replace(to_string(r || "report"), "_", " ")
+
+  attr :id, :string, required: true
+  attr :ts, :any
+  attr :nv, :map
+
+  defp note_entry(assigns) do
+    ~H"""
+    <%= case @nv.kind do %>
+      <% :hidden -> %>
+        <div class="entry mnr-dup" id={@id} hidden></div>
+      <% :trace -> %>
+        <div class="entry trace" id={@id} data-ts={@ts}><span class="tr-in"><span class="tr-to">you → <span class="tr-who">{@nv.who}</span>:</span> <span class="tr-t">{@nv.text}</span></span></div>
+      <% :ctx -> %>
+        <details class="entry ctxsum mnr" id={@id} data-ts={@ts}>
+          <summary><span class="cn-chev cs-chev" aria-hidden="true"></span><span class="cs-ic mnr-ic" aria-hidden="true">≡</span><span class="cs-t">{@nv.label}</span><span :if={@nv.sub != ""} class="cs-sub">{@nv.sub}</span><span class="cs-n">{@nv.chars} chars</span><span class="cs-prev">{@nv.preview}</span></summary>
+          <div class="md cs-body">{Md.html(@nv.text)}</div>
+        </details>
+      <% :cmd -> %>
+        <details class="entry tool ok" id={@id} data-ts={@ts}>
+          <summary><span class="ticon" aria-hidden="true">$</span><span class="tname">bash</span><span class="targs">{@nv.label}</span></summary>
+          <pre :if={@nv.text != ""} class="tres">{@nv.text}</pre>
+        </details>
+      <% :note -> %>
+        <div class="entry cnote" id={@id} data-ts={@ts}><span class="cn-l">{@nv.label}</span><div class="md cn-body">{Md.html(@nv.text)}</div></div>
+      <% :minor -> %>
+        <%= if @nv.exp do %>
+          <details class={"entry mnr mnr-#{@nv.k}#{if @nv.err, do: " mnr-err"}"} id={@id} data-ts={@ts}>
+            <summary><span class="mnr-ic" aria-hidden="true">{@nv.icon}</span><span class="mnr-s">{@nv.label} · {@nv.summary}</span><span class="mnr-n"></span></summary>
+            <div class="mnr-d"><%= if @nv.raw do %><pre>{@nv.text}</pre><% else %><div class="md">{Md.html(@nv.text)}</div><% end %></div>
+          </details>
+        <% else %>
+          <div class={"entry mnr mnr-#{@nv.k}"} id={@id} data-ts={@ts}><span class="mnr-ic" aria-hidden="true">{@nv.icon}</span><span class="mnr-s">{@nv.label} · {@nv.summary}</span></div>
+        <% end %>
+    <% end %>
+    """
+  end
+
+  @doc "Plain-text paragraphs (pending / partial bubbles)."
+  def para(text), do: Md.html(text)
 
   attr :a, :map, required: true
 

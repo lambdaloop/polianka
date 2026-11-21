@@ -26,7 +26,7 @@ defmodule PoliankaWeb.SessionLive do
     socket =
       socket
       |> assign(nid: nid, node: nil, error: nil, cursor: nil, more: false, empty: true,
-        pending: [], partial: nil, asks: [], menu_open: false, send_error: nil, page_title: "polianka")
+        pending: [], partial: nil, calls: %{}, asks: [], menu_open: false, send_error: nil, page_title: "polianka")
       |> stream_configure(:entries, dom_id: &entry_dom_id/1)
       |> stream(:entries, [])
 
@@ -39,6 +39,7 @@ defmodule PoliankaWeb.SessionLive do
           end
 
           socket
+          |> assign(tname: lookup_topic_name(node))
           |> assign(node: node, page_title: "#{g(node, :name) || nid} · polianka")
           |> load_latest()
           |> load_asks()
@@ -58,6 +59,17 @@ defmodule PoliankaWeb.SessionLive do
     end
   end
 
+  defp lookup_topic_name(node) do
+    with tid when is_binary(tid) <- topic_id(node),
+         {:ok, t} <- Data.read(:topic, [tid]),
+         row when is_map(row) <- g(t, :topic),
+         name when not is_nil(name) <- g(row, :name) || g(row, :title) do
+      to_string(name)
+    else
+      _ -> nil
+    end
+  end
+
   defp topic_name(node) do
     case g(node, :topic) do
       %{} = t -> g(t, :title) || g(t, :name) || g(t, :id)
@@ -69,7 +81,8 @@ defmodule PoliankaWeb.SessionLive do
     case Data.read(:transcript, [socket.assigns.nid, [before: nil, limit: @page]]) do
       {:ok, page} ->
         entries = g(page, :entries) || []
-        socket = Enum.reduce(entries, socket, &stream_insert(&2, :entries, &1, limit: -@max_dom))
+        {paired, socket} = pair(entries, socket)
+        socket = Enum.reduce(paired, socket, &stream_insert(&2, :entries, &1, limit: -@max_dom))
         first? = socket.assigns.cursor == nil and socket.assigns.empty
 
         socket
@@ -82,6 +95,45 @@ defmodule PoliankaWeb.SessionLive do
     end
   end
 
+  # A tool call and its result are one row (keyed by call id, like the Python hub): the call carries
+  # its result (`_res`), the result entry stays in the stream as a hidden placeholder. A result whose
+  # call arrived in an earlier batch re-inserts that call (same dom id, updates in place).
+  defp pair(entries, socket) do
+    cid = fn e -> g(g(g(e, :body) || %{}, :tool) || %{}, :call_id) end
+    kind = fn e -> to_string(g(e, :kind)) end
+    results = for e <- entries, kind.(e) == "tool_result", c = cid.(e), into: %{}, do: {c, e}
+    known = socket.assigns[:calls] || %{}
+    in_batch = for e <- entries, kind.(e) == "tool_call", c = cid.(e), into: MapSet.new(), do: c
+
+    paired =
+      Enum.flat_map(entries, fn e ->
+        c = cid.(e)
+
+        case kind.(e) do
+          "tool_call" ->
+            [if(r = results[c], do: Map.put(e, :_res, r), else: e)]
+
+          "tool_result" ->
+            cond do
+              MapSet.member?(in_batch, c) -> [Map.put(e, :_folded, true)]
+              call = known[c] -> [Map.put(call, :_res, e), Map.put(e, :_folded, true)]
+              true -> [e]
+            end
+
+          _ ->
+            [e]
+        end
+      end)
+
+    calls =
+      Enum.reduce(entries, known, fn e, acc ->
+        if kind.(e) == "tool_call" and cid.(e), do: Map.put(acc, cid.(e), e), else: acc
+      end)
+
+    calls = if map_size(calls) > 400, do: Map.new(Enum.take(Enum.sort_by(calls, fn {_, e} -> g(e, :ord) || 0 end, :desc), 200)), else: calls
+    {paired, assign(socket, calls: calls)}
+  end
+
   defp load_asks(socket) do
     case Data.read(:open_asks, [socket.assigns.nid]) do
       {:ok, asks} when is_list(asks) -> assign(socket, asks: asks)
@@ -90,7 +142,7 @@ defmodule PoliankaWeb.SessionLive do
   end
 
   defp clear_pending(socket, entries) do
-    users = for e <- entries, to_string(g(e, :kind)) == "user", do: {g(e, :idem), String.trim(to_string(g(e, :text)))}
+    users = for e <- entries, to_string(g(e, :kind)) == "user", do: {g(e, :idem), String.trim(to_string(g(e, :text) || g(g(e, :body), :text)))}
 
     pending =
       Enum.reject(socket.assigns.pending, fn p ->
@@ -107,7 +159,8 @@ defmodule PoliankaWeb.SessionLive do
     case Data.read(:transcript, [socket.assigns.nid, [before: socket.assigns.cursor, limit: @page]]) do
       {:ok, page} ->
         entries = g(page, :entries) || []
-        socket = entries |> Enum.reverse() |> Enum.reduce(socket, &stream_insert(&2, :entries, &1, at: 0))
+        {paired, socket} = pair(entries, socket)
+        socket = paired |> Enum.reverse() |> Enum.reduce(socket, &stream_insert(&2, :entries, &1, at: 0))
         {:noreply, assign(socket, cursor: g(page, :cursor), more: g(page, :cursor) != nil, empty: false)}
 
       {:error, _} ->
@@ -213,7 +266,7 @@ defmodule PoliankaWeb.SessionLive do
   @impl true
   def render(%{node: nil} = assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app mainclass="sessmain">
+    <PoliankaWeb.Layouts.app mainclass="sessmain" side={assigns[:side]} cur_topic={assigns[:cur_topic]}>
       <div class="empty" style="margin:var(--s4) 0">
         <div class="em-title">{if @error == :not_found, do: "No such session", else: "Couldn't load this session"}</div>
         <p class="muted">{inspect(@error)} · <a href={"/n/#{@nid}"}>try again</a></p>
@@ -227,38 +280,33 @@ defmodule PoliankaWeb.SessionLive do
       assign(assigns,
         s: assigns.node,
         tid: topic_id(assigns.node),
-        tname: topic_name(assigns.node),
+        tname: assigns[:tname] || topic_name(assigns.node),
         mp: controls_mod(PoliankaWeb.Controls.ModelPicker),
         sm: controls_mod(PoliankaWeb.Controls.SessionMenu),
         read: Data.read_mod(),
-        actions: Data.actions_mod()
+        actions: Data.actions_mod(),
+        root: truthy(g(assigns.node, :is_root))
       )
 
     ~H"""
-    <PoliankaWeb.Layouts.app mainclass="sessmain">
+    <PoliankaWeb.Layouts.app
+      mainclass={"sessmain#{if @root, do: " topicmain"}"}
+      side={assigns[:side]}
+      cur_topic={assigns[:cur_topic] || topic_id(@node)}
+    >
       <:crumbs><a href={"/t/#{@tid}"}>{@tname}</a><span class="sep">›</span>{g(@s, :name)}</:crumbs>
-      <div class="shead-wrap">
-        <div class="crumb hide-phone"><a href={"/t/#{@tid}"}>{@tname}</a><span class="sep">›</span></div>
-        <div class="shead" id={"status-#{@nid}"}>
-          <div class="sh-main">
-            <h1 class="who">{g(@s, :name) || @nid}</h1>
-            <span class={"pill p-#{g(@s, :status)}"}>{g(@s, :display_status) || g(@s, :status)}</span>
-            <span :if={g(@s, :mode)} class="chip mode">{g(@s, :mode)}</span>
-            <span :if={g(@s, :cost) || g(@s, :cost_usd)} class="chip muted">${:erlang.float_to_binary((g(@s, :cost) || g(@s, :cost_usd)) * 1.0, decimals: 2)}</span>
-            <button type="button" class="btn ghost icon-btn" phx-click="menu" aria-label="Session menu" title="More">⋯</button>
-          </div>
-        </div>
-      </div>
+      <.shead :if={!@root} s={@s} nid={@nid} tid={@tid} tname={@tname} root={false} />
       <%!-- L3b slot: session menu (resume / kill / reopen / complete) --%>
       <.live_component :if={@sm && @menu_open} module={@sm} id="smenu" node={@s} show={true}
         actions={@actions} notify={self()} on_close={Phoenix.LiveView.JS.push("menu")} />
-      <div class="session-grid" id={"sg-#{@nid}"} data-pane="chat">
-        <div class="tx" data-transcript-node={@nid}>
+      <div class={"session-grid#{if @root, do: " qgrid"}"} id={"sg-#{@nid}"} data-pane="chat">
+        <div class={"tx#{if @root, do: " qchat"}"} data-transcript-node={@nid} data-root={@root && "1"}>
+          <.shead :if={@root} s={@s} nid={@nid} tid={@tid} tname={@tname} root={true} />
           <div :if={@more} class="tx-more" style="text-align:center">
-            <button class="btn sm" phx-click="load_older">Load earlier messages</button>
+            <button class="btn sm ghost" phx-click="load_older" data-load-older>Load earlier messages</button>
           </div>
-          <div id={"transcript-#{@nid}"} aria-live="polite" phx-update="stream">
-            <.entry :for={{id, e} <- @streams.entries} id={id} e={e} />
+          <div id={"transcript-#{@nid}"} aria-live="polite" phx-update="stream" phx-hook="TxStick">
+            <.entry :for={{id, e} <- @streams.entries} id={id} e={e} q={@root} />
           </div>
           <div :if={@empty and not @more} class="empty tx-empty" style="margin:var(--s4) 0">
             <div class="em-ico">💬</div><div class="em-title">No messages yet</div>
@@ -272,7 +320,7 @@ defmodule PoliankaWeb.SessionLive do
               <div class="bubble">{para(p.text)}<span class="tiny muted pend-state">{if p.mode == :follow_up, do: "queued", else: "sending…"}</span></div>
             </div>
           </div>
-          <div id={"asks-#{@nid}"} class="node-needs">
+          <div :if={!@root and @asks != []} id={"asks-#{@nid}"} class="needs node-needs">
             <.ask_card :for={a <- @asks} a={a} />
           </div>
           <div class="composer">
@@ -281,11 +329,12 @@ defmodule PoliankaWeb.SessionLive do
               <div class="box">
                 <label class="sr-only" for={"msg-#{@nid}"}>Message {g(@s, :name)}</label>
                 <textarea id={"msg-#{@nid}"} name="text" rows="1" phx-update="ignore" data-submit data-grow
-                  placeholder={"Message #{g(@s, :name)}…"}></textarea>
+                  placeholder={if @root, do: "Tell the manager what you need…", else: "Message #{g(@s, :name)}…"}></textarea>
                 <div class="bar">
                   <%!-- L3b slot: model + thinking picker --%>
                   <.live_component :if={@mp} module={@mp} id={"mp-#{@nid}"} node={@s} read={@read} actions={@actions} />
-                  <span :if={!@mp} class="chip model" id={"msum-#{@nid}"}>{g(@s, :model)} · {g(@s, :thinking) || "?"}</span>
+                  <span :if={!@mp} class="chip model" id={"msum-#{@nid}"}><span class="mfull">{model_label(@s)} ▾</span></span>
+                  <.ctx_usage s={@s} nid={@nid} />
                   <.composer_mode s={@s} />
                 </div>
               </div>
@@ -293,8 +342,114 @@ defmodule PoliankaWeb.SessionLive do
             </form>
           </div>
         </div>
+        <aside :if={@root} class="qrail" id={"rail-#{@nid}"} aria-label="Decisions">
+          <div id={"needs-#{@nid}"} class="needs rail-needs" data-n={length(@asks)}>
+            <div class="rail-head">
+              <button type="button" class="rail-tog" data-rail-toggle>
+                <span class="rail-chev" aria-hidden="true">▾</span><span class="rail-t">Decisions</span>
+                <span class="rail-n" data-rail-count>{length(@asks)}</span>
+                <span class="rail-sub">{if @asks == [], do: "nothing waiting", else: "#{length(@asks)} waiting on you"}</span>
+              </button>
+            </div>
+            <div id={"asks-#{@nid}"} class="rail-cards node-needs">
+              <.ask_card :for={a <- @asks} a={a} />
+              <p :if={@asks == []} class="rail-empty">Nothing waits on you.</p>
+            </div>
+          </div>
+        </aside>
       </div>
     </PoliankaWeb.Layouts.app>
     """
   end
+
+  defp truthy(v), do: v in [true, 1, "1", "true"]
+
+  defp model_label(s) do
+    m = to_string(g(s, :model) || "default") |> String.split("/") |> List.last()
+    "#{m} · #{g(s, :thinking) || "off"}"
+  end
+
+  attr :s, :map, required: true
+  attr :nid, :string, required: true
+  attr :tid, :any
+  attr :tname, :any
+  attr :root, :boolean, default: false
+
+  defp shead(assigns) do
+    s = assigns.s
+    status = to_string(g(s, :status) || "idle")
+    cost = num(g(s, :cost_usd)) || num(g(s, :cost))
+    roll = num(g(s, :rollup_cost))
+    shown = if roll && cost && roll > cost + 0.005, do: roll, else: roll || cost
+
+    assigns =
+      assign(assigns,
+        status: status,
+        slabel: (g(s, :display_status) || status) |> to_string() |> String.replace("_", " ") |> String.capitalize(),
+        cost: shown,
+        sigma: roll && cost && roll > cost + 0.005,
+        harness: g(s, :harness),
+        mode: g(s, :mode),
+        title: if(assigns.root, do: assigns.tname || g(s, :name), else: g(s, :name) || assigns.nid)
+      )
+
+    ~H"""
+    <div class="shead-wrap">
+      <div :if={!@root} class="crumb hide-phone"><a href={"/t/#{@tid}"}>{@tname}</a><span class="sep">›</span></div>
+      <div class="shead" id={"status-#{@nid}"}>
+        <div class="sh-main">
+          <h1 class="who">{@title}</h1>
+          <span class={"pill p-#{@status}"}><span class={"dot s-#{@status}"}></span>{@slabel}</span>
+          <span :if={@harness && @harness != "pi"} class="chip">{@harness}</span>
+          <a :if={!@root && @mode} class={"chip k-#{@mode}"} href={"/t/#{@tid}"}><span>{@mode}</span></a>
+        </div>
+        <div class="sh-side">
+          <button :if={@cost} type="button" class="cost" title={"Cost so far#{if @sigma, do: " (incl. sub-sessions)"}"}>${fmt_cost(@cost)}{if @sigma, do: " Σ"}</button>
+          <span class="controls">
+            <button type="button" class="btn ghost" phx-click="menu" aria-label="Session menu" title="More">⋯</button>
+          </span>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  defp num(n) when is_number(n), do: n * 1.0
+  defp num(_), do: nil
+
+  defp fmt_cost(c) when c >= 10, do: :erlang.float_to_binary(c, decimals: 1)
+  defp fmt_cost(c), do: :erlang.float_to_binary(c, decimals: 2)
+
+  attr :s, :map, required: true
+  attr :nid, :string, required: true
+
+  defp ctx_usage(assigns) do
+    used = g(assigns.s, :context_tokens)
+    win = g(assigns.s, :context_window)
+
+    if is_number(used) and is_number(win) and win > 0 do
+      pct = round(used * 100 / win)
+      level = cond do
+        pct >= 95 -> " high"
+        pct >= 80 -> " warn"
+        true -> ""
+      end
+      assigns = assign(assigns, used: used, win: win, pct: pct, level: level)
+
+      ~H"""
+      <span class={"ctxu#{@level}"} id={"ctxu-#{@nid}"} title={"Context: #{grp(@used)} of #{grp(@win)} tokens (#{@pct}%)"}>
+        <span class="ctxu-t">{kfmt(@used)} / {kfmt(@win)}</span><span class="ctxu-b"><i style={"width:#{min(@pct, 100)}%"}></i></span><span class="ctxu-p hide-phone">{@pct}%</span>
+      </span>
+      """
+    else
+      ~H""
+    end
+  end
+
+  defp kfmt(n) when n >= 1_000_000, do: trim0(n / 1_000_000) <> "M"
+  defp kfmt(n) when n >= 1000, do: "#{round(n / 1000)}k"
+  defp kfmt(n), do: "#{n}"
+  defp trim0(f), do: f |> Float.round(1) |> :erlang.float_to_binary(decimals: 1) |> String.replace_suffix(".0", "")
+
+  defp grp(n), do: n |> round() |> Integer.to_string() |> String.reverse() |> String.replace(~r/(\d{3})(?=\d)/, "\\1,") |> String.reverse()
 end

@@ -1,0 +1,310 @@
+defmodule PoliankaWeb.SessionLive.Notes do
+  @moduledoc """
+  Port of the Python hub's `web/notes.py` (note_view) and the summary-row key of `web/livemd.py`
+  (tool_view): how non-assistant transcript entries and tool calls read in the chat.
+  """
+
+  @label %{"msg" => "Message", "resume" => "Resumed", "wake" => "Watch", "watch_nudge" => "Watch",
+    "recovery" => "Recovery", "ledger_delta" => "Ledger update", "ledger_refresh" => "Ledger",
+    "access" => "Access", "intent_note" => "Intent", "ask_answer" => "Answer", "untriaged" => "Ideas",
+    "cycle" => "Explore", "mode" => "Mode", "handoff" => "Handoff"}
+
+  @minor %{"ledger_delta" => {"ledger", "≡", "ledger"}, "ledger_refresh" => {"ledger", "≡", "ledger"},
+    "wake" => {"watch", "⧗", "watch"}, "watch_nudge" => {"watch", "⧗", "watch"},
+    "intent_note" => {"intent", "·", "intent"}, "obligations" => {"wait", "⧗", "waiting"},
+    "recovery" => {"recovery", "⟲", "recovery"}, "action" => {"action", "⚙", "action"},
+    "access" => {"access", "⚙", "access"}, "resume" => {"resume", "⟲", "resumed"},
+    "session_delta" => {"delta", "Δ", "session"}, "review_feedback" => {"feedback", "·", "feedback"},
+    "build_gate" => {"gate", "⚙", "build gate"}, "sibling" => {"delta", "Δ", "session"},
+    "edit_note" => {"action", "✎", "edit"}, "skill_nudge" => {"intent", "·", "skill"},
+    "pi-rlm-runtime.message" => {"sub", "·", "sub-agent"}}
+
+  @doc "→ %{kind: ctx | note | cmd | minor | trace | hidden, ...}"
+  def view(kind, ct, text) do
+    ct = ct || ""
+    text = to_string(text || "")
+    short = String.replace(ct, "polianka.", "")
+    tv = if ct == "polianka.trace", do: trace_view(text)
+
+    cond do
+      kind == "compaction" or
+          (kind == "system" and String.length(text) > 280 and
+             not String.starts_with?(text, ["$ ", "retry · ", "error: "])) or
+          Enum.any?(~w(handoff kickoff summary task_card), &String.contains?(short, &1)) ->
+        label =
+          if kind in ["compaction", "system"], do: "Context summary",
+            else: @label[short] || cap(short) || "Note"
+
+        %{kind: :ctx, label: label, text: text, preview: preview(text), chars: String.length(text),
+          sub: cond do
+            kind == "compaction" -> "context compacted"
+            kind == "system" -> "summary"
+            true -> ""
+          end}
+
+      kind == "system" and String.starts_with?(text, "$ ") ->
+        {cmd, out} =
+          case String.split(text, "\n", parts: 2) do
+            [c, o] -> {c, o}
+            [c] -> {c, ""}
+          end
+
+        %{kind: :cmd, label: String.slice(cmd, 2..-1//1), text: out}
+
+      kind == "system" ->
+        cond do
+          m = Regex.run(~r/^retry · ([^:]+): (.*)$/s, text) ->
+            [_, label, raw] = m
+            label = String.trim(label)
+            summ = case Regex.run(~r/^(\d{3})\b/, raw) do
+              [_, code] -> "#{label} (#{code})"
+              _ -> label
+            end
+            minor("retry", "↻", "retried", summ, raw) |> Map.merge(%{exp: true, raw: true})
+
+          m = Regex.run(~r/^error: (.*)$/s, text) ->
+            [_, raw] = m
+            minor("error", "⚠", "error", err_short(raw), raw) |> Map.merge(%{exp: true, raw: true, err: true})
+
+          true ->
+            minor("note", "·", "note", preview(text, 1, 160), text)
+        end
+
+      tv != nil ->
+        tv
+
+      true ->
+        body = Regex.replace(~r/^\[polianka[^\]]*\]\s*/, text, "", global: false)
+
+        cond do
+          String.starts_with?(ct, "polianka.") and redundant(short, body) ->
+            %{kind: :hidden}
+
+          ct == "polianka.lili_note" ->
+            said = case Regex.run(~r/^Lili said to the manager, naming you: "(.*)"\s*$/s, body) do
+              [_, t] -> t
+              _ -> body
+            end
+            %{kind: :trace, who: "manager", text: said, ref: "", said: true}
+
+          m = Regex.run(~r/^\[from ([^\]\n]{1,80})\]\s*/, body) ->
+            [whole, from] = m
+            note("Message from #{from}", String.replace_prefix(body, whole, ""))
+
+          short in ["msg", "ask_answer"] ->
+            note(@label[short], body)
+
+          true ->
+            {k, icon, lab} = @minor[short] || @minor[ct] || {"note", "·", if(short == "", do: "note", else: String.replace(short, "_", " "))}
+            body = if ct == "pi-rlm-runtime.message", do: Regex.replace(~r/^Message from [^\n]*:\s*/, body, ""), else: body
+
+            summ =
+              cond do
+                short in ["ledger_delta", "ledger_refresh"] ->
+                  ch = body |> String.split("\n") |> Enum.filter(&Regex.match?(~r/^\s*[+\-−~]\s/u, &1))
+                  first = case ch do
+                    [f | _] -> preview(f |> String.trim_leading() |> String.replace(~r/^[+\-−~ ]+/u, "") |> String.trim(), 1, 110)
+                    _ -> ""
+                  end
+                  head = if short == "ledger_refresh", do: "refreshed after compaction", else: ""
+                  n = if ch != [], do: "#{length(ch)} change#{if length(ch) != 1, do: "s"}", else: ""
+                  case Enum.reject([head, n, first], &(&1 == "")) do
+                    [] -> preview(body, 1, 140)
+                    xs -> Enum.join(xs, " · ")
+                  end
+
+                short == "recovery" -> preview(Regex.replace(~r/^\*\*Recovery — /u, body, "**"), 2, 160)
+                true -> preview(body, 1, 160)
+              end
+
+            minor(k, icon, lab, summ, body)
+        end
+    end
+  end
+
+  defp note(label, body) do
+    lines = body |> String.split("\n") |> Enum.reject(&(String.trim(&1) == ""))
+    %{kind: :note, label: label, text: body, preview: preview(body),
+      long: String.length(body) > 360 or length(lines) > 4, chars: String.length(body)}
+  end
+
+  defp minor(k, icon, label, summary, text) do
+    t = String.trim(text)
+    exp = String.contains?(t, "\n") or String.length(t) > String.length(summary) + String.length(label) + 12
+    %{kind: :minor, k: k, icon: icon, label: label, summary: summary, text: text, exp: exp, raw: false, err: false}
+  end
+
+  defp cap(""), do: nil
+  defp cap(s), do: s |> String.replace("_", " ") |> String.capitalize()
+
+  defp redundant("access", b), do: Regex.match?(~r/^Lili (started|cancelled the proposal) /, b)
+  defp redundant("session_delta", b), do: Regex.match?(~r/^✔ \S+ complete\b/u, b)
+  defp redundant("action", b), do: Regex.match?(~r/\(post p_[0-9A-Za-z]+\)/, b)
+
+  defp redundant("ledger_delta", b) do
+    ch = b |> String.split("\n") |> Enum.filter(&Regex.match?(~r/^\s*[+\-−~]\s/u, &1)) |> Enum.map(&String.trim/1)
+    ch != [] and Enum.all?(ch, &Regex.match?(~r/^\+ agreement \[[^\]]+\] Build spec .* approved\s*$/, &1))
+  end
+
+  defp redundant(_, _), do: false
+
+  def trace_view(text) do
+    t = if String.contains?(text, "\n"), do: text |> String.split() |> Enum.join(" "), else: text
+
+    case Regex.run(~r/^trace: Lili → (\S+)\s*(.*?)(?:\s\[([^\]]+)\])?$/su, t) do
+      nil ->
+        nil
+
+      m ->
+        who = Enum.at(m, 1)
+        what = String.trim(Enum.at(m, 2))
+        ref = Enum.at(m, 3) || ""
+        w = what |> String.trim("\"") |> String.trim_leading()
+
+        if String.starts_with?(w, ["[polianka", "Resume your task.", "rejected \""]) do
+          %{kind: :hidden}
+        else
+          said = String.length(what) >= 2 and String.starts_with?(what, "\"") and String.ends_with?(what, "\"")
+          %{kind: :trace, who: who, text: if(said, do: String.slice(what, 1..-2//1), else: what), ref: ref, said: said}
+        end
+    end
+  end
+
+  defp err_short(raw) do
+    raw = raw |> String.split() |> Enum.join(" ")
+
+    case Regex.run(~r/^(\d{3})\b/, raw) do
+      [_, code] when is_binary(code) ->
+        if String.contains?(raw, "{") do
+          rest = raw |> String.slice(3..-1//1) |> String.trim()
+          case JSON.decode(rest) do
+            {:ok, %{"error" => %{} = e}} ->
+              String.trim("#{code} #{if e["type"], do: String.replace(e["type"], "_", " "), else: e["message"]}")
+            _ -> code <> " error"
+          end
+        else
+          shorten(raw)
+        end
+
+      _ ->
+        raw = case :binary.match(raw, "{") do
+          {i, _} -> raw |> binary_part(0, i) |> String.trim()
+          :nomatch -> raw
+        end
+        shorten(raw)
+    end
+  end
+
+  defp shorten(raw) do
+    s = raw |> String.split(".:") |> hd() |> String.trim_trailing(".")
+    if String.length(s) <= 70, do: s, else: String.slice(s, 0, 69) <> "…"
+  end
+
+  @doc "First n non-empty lines with markdown syntax stripped, joined with ' · '."
+  def preview(text, n \\ 2, max \\ 240) do
+    s =
+      (text || "")
+      |> String.split("\n")
+      |> Stream.map(fn ln ->
+        Regex.replace(~r/(^\s{0,3}(\#{1,6}|[-*+]|\d+[.)]|>)\s+)|[*_`~]|\[([^\]]*)\]\([^)]*\)/, ln, fn
+          _, _, _, label -> label
+        end)
+        |> String.trim()
+      end)
+      |> Stream.reject(&(&1 == ""))
+      |> Enum.take(n)
+      |> Enum.join(" · ")
+
+    if String.length(s) <= max, do: s, else: String.slice(s, 0, max - 1) <> "…"
+  end
+
+  # ---- tool summary row (livemd.tool_view key) ----
+
+  @key_order ~w(command path file_path takeaway name title pattern query url id claim)
+  @md_keys ~w(text task message body note done_when prompt details summary description)
+
+  @doc "One-line summary of a tool call's args (the summary row's `.targs`)."
+  def tool_key(name, args, summary) do
+    name = name || "tool"
+
+    key =
+      if is_map(args) do
+        a = args
+        cond do
+          name == "bash" or (is_binary(a["command"]) and name != "hub_watch") ->
+            if is_binary(a["command"]), do: "$ " <> first_line(a["command"])
+
+          name in ["ipython", "python"] and is_binary(a["code"]) ->
+            real = a["code"] |> String.split("\n") |> Enum.reject(&(String.trim(&1) == ""))
+            first = first_line(a["code"])
+            if String.starts_with?(first, "%%") do
+              rest = real |> Enum.drop(1) |> List.first("") |> String.trim()
+              if(String.starts_with?(first, "%%bash"), do: "$ ", else: first <> " ") <> rest
+            else
+              first
+            end
+
+          name in ~w(read write edit ls grep find) or (is_binary(a["path"]) and name != "hub_spec") ->
+            path = a["path"] || a["file_path"]
+            if is_binary(path) do
+              k = tail(path)
+              k =
+                if name == "read" and (is_integer(a["offset"]) or is_integer(a["limit"])) do
+                  off = if is_integer(a["offset"]), do: a["offset"], else: 1
+                  k <> ":#{off}" <> if(is_integer(a["limit"]), do: "–#{off + a["limit"] - 1}", else: "")
+                else
+                  k
+                end
+              if is_binary(a["pattern"]), do: k <> " " <> a["pattern"], else: k
+            end
+
+          name in ["contact_parent", "hub_send"] and is_binary(a["message"] || a["text"]) ->
+            msg = a["message"] || a["text"]
+            to = if name == "hub_send", do: a["to"], else: "parent"
+            why = if name == "contact_parent", do: a["reason"], else: a["as"]
+            (if to, do: "→ #{to}", else: "") <>
+              (if why && why != "follow_up", do: " (#{why})", else: "") <>
+              (if to, do: ": ", else: "") <> first_line(msg)
+
+          String.starts_with?(name, "hub_") and is_binary(a["takeaway"]) ->
+            a["takeaway"]
+
+          k = Enum.find(@key_order, &(is_binary(a[&1]) and String.trim(a[&1]) != "")) ->
+            first_line(a[k])
+
+          k = Enum.find(~w(queries urls files paths), &(is_list(a[&1]) and a[&1] != [] and Enum.all?(a[&1], fn x -> is_binary(x) end))) ->
+            v = a[k]
+            hd(v) <> if(length(v) > 1, do: "  (+#{length(v) - 1})", else: "")
+
+          true ->
+            strs =
+              (Enum.filter(@md_keys ++ ~w(question questions query queries), &(is_binary(a[&1]) and String.trim(a[&1]) != "")) |> Enum.map(&a[&1])) ++
+                (a |> Map.values() |> Enum.filter(&(is_binary(&1) and String.trim(&1) != "")))
+
+            case strs do
+              [s | _] -> first_line(s)
+              [] -> a |> Enum.take(3) |> Enum.map_join(", ", fn {k, v} -> "#{k}: #{chip_val(v)}" end)
+            end
+        end
+      end
+
+    short(key || summary || "")
+  end
+
+  defp chip_val(v) when is_binary(v), do: v
+  defp chip_val(v), do: JSON.encode!(v)
+
+  defp first_line(s) do
+    s |> String.split("\n") |> Enum.find("", &(String.trim(&1) != "")) |> String.trim()
+  end
+
+  defp tail(p) do
+    parts = String.split(p, "/", trim: true)
+    if length(parts) > 3, do: "…/" <> Enum.join(Enum.take(parts, -3), "/"), else: p
+  end
+
+  defp short(s, n \\ 200) do
+    s = to_string(s)
+    if String.length(s) <= n, do: s, else: String.slice(s, 0, n - 1) <> "…"
+  end
+end

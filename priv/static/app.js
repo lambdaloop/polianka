@@ -44,6 +44,52 @@
     },
     grow: function () { var t = this.ta; t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 320) + "px"; }
   };
+  // Transcript: open at the newest entry, stay pinned to the bottom while new entries stream in
+  // (unless the reader scrolled up), and keep the reading position when "Load earlier" prepends.
+  function scroller(el) {
+    for (var n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+      var o = getComputedStyle(n).overflowY;
+      if ((o === "auto" || o === "scroll") && n.scrollHeight > n.clientHeight + 1) return n;
+    }
+    return document.scrollingElement || document.documentElement;
+  }
+  Hooks.TxStick = {
+    mounted: function () {
+      var self = this;
+      this.bottom();
+      requestAnimationFrame(function () { self.bottom(); });
+      setTimeout(function () { self.bottom(); }, 120);
+      this.onclick = function (e) { if (e.target.closest("[data-load-older]")) self.older = true; };
+      document.addEventListener("click", this.onclick, true);
+    },
+    destroyed: function () { document.removeEventListener("click", this.onclick, true); },
+    bottom: function () { var s = scroller(this.el); s.scrollTop = s.scrollHeight; },
+    beforeUpdate: function () {
+      var s = scroller(this.el);
+      this.fromBottom = s.scrollHeight - s.scrollTop;
+      this.pinned = this.fromBottom - s.clientHeight < 80;
+    },
+    updated: function () {
+      stamp();
+      var s = scroller(this.el);
+      if (this.older) { s.scrollTop = s.scrollHeight - this.fromBottom; this.older = false; }
+      else if (this.pinned) s.scrollTop = s.scrollHeight;
+    }
+  };
+  // Timestamps: entries carry data-ts (ISO); CSS shows data-hm (local HH:MM), like the hub's quiet.js.
+  function stamp(root) {
+    var els = (root || document).querySelectorAll(".tx [data-ts]:not([data-hm])");
+    for (var i = 0; i < els.length; i++) {
+      var d = new Date(els[i].dataset.ts);
+      if (isNaN(d)) continue;
+      var hm = ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+      els[i].dataset.hm = hm;
+      els[i].title = els[i].title || d.toLocaleString();
+      var sm = els[i].tagName === "DETAILS" && els[i].querySelector(":scope>summary");
+      if (sm) sm.dataset.hm = hm;
+    }
+  }
+  new MutationObserver(function () { stamp(); }).observe(document.documentElement, { childList: true, subtree: true });
   window.PoliankaHooks = Hooks;
   function boot() {
     if (!window.LiveView || !window.Phoenix) return;
