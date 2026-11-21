@@ -3,3 +3,5 @@ _build/
 deps/
 .pixi/
 *.beam
+_build_*/
+tmp/
