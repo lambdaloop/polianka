@@ -53,36 +53,62 @@ defmodule Polianka.EdgeLink.Core do
 
   # ---------------------------------------------------------------- server
 
+  @vsn 1
+  @retry_ms 1_000
+  @retry_max_ms 30_000
+
   @impl true
   def init(opts) do
     store = Keyword.get(opts, :store, EventStore)
-    policy = case EventStore.meta_get(store, "edge_policy") do {:ok, v} when is_binary(v) -> JSON.decode!(v); _ -> %{} end
-    {:ok, %{store: store, seqs: %{}, conns: %{}, status: %{}, policy: policy}}
+    # policy nil = not loaded yet: never default it to %{} on a store error (review B2), and do
+    # not block init on a store that is still :starting (lock_wait up to 120 s).
+    {:ok, %{vsn: @vsn, store: store, seqs: %{}, conns: %{}, status: %{}, policy: nil, retry_ms: @retry_ms}, {:continue, :load}}
   end
 
   @impl true
+  def handle_continue(:load, st), do: {:noreply, load_policy(st)}
+
+  @impl true
+  def code_change(_old, st, _extra) when is_map(st),
+    do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:retry_ms, @retry_ms)}
+
+  @impl true
   def handle_call({:register, edge, pid}, _f, st) do
-    case st.conns[edge] do
-      {old, ref} when old != pid -> Process.demonitor(ref, [:flush]); send(old, :superseded)
-      _ -> :ok
+    st = if st.policy == nil, do: load_policy(st), else: st
+    # Never welcome with a guessed ack or policy: on a store error the socket closes 1011 and
+    # the edge retries with backoff (review B2).
+    with %{} <- st.policy || {:error, :policy_unavailable},
+         {:ok, last, st} <- last_seq(st, edge) do
+      case st.conns[edge] do
+        {old, ref} when old != pid -> Process.demonitor(ref, [:flush]); send(old, :superseded)
+        _ -> :ok
+      end
+      ref = Process.monitor(pid)
+      st = %{st | conns: Map.put(st.conns, edge, {pid, ref}), status: Map.put(st.status, edge, %{up: true, since: now()})}
+      {:reply, {:ok, %{ack: last, policy: st.policy, cmds: pending_cmds(st, edge)}}, st}
+    else
+      {:error, e} ->
+        Logger.warning("edge #{edge}: register refused, store #{inspect(e)}")
+        {:reply, {:error, {:store, e}}, st}
     end
-    ref = Process.monitor(pid)
-    {last, st} = last_seq(st, edge)
-    st = %{st | conns: Map.put(st.conns, edge, {pid, ref}), status: Map.put(st.status, edge, %{up: true, since: now()})}
-    {:reply, {:ok, %{ack: last, policy: st.policy, cmds: pending_cmds(st, edge)}}, st}
   end
 
   def handle_call({:events, edge, items}, _f, st) do
-    {last, st} = last_seq(st, edge)
-    {new_last, nacks, st} = apply_items(Enum.sort_by(items, & &1["seq"]), edge, last, [], st)
-    st =
-      if new_last != last do
-        :ok = EventStore.meta_put(st.store, "edge_seq:" <> edge, Integer.to_string(new_last))
-        %{st | seqs: Map.put(st.seqs, edge, new_last)}
-      else
-        st
-      end
-    {:reply, {:ok, new_last, Enum.reverse(nacks)}, st}
+    case last_seq(st, edge) do
+      {:error, e} ->
+        {:reply, {:error, {:store, e}}, st}
+
+      {:ok, last, st} ->
+        {new_last, nacks} = apply_items(Enum.sort_by(items, & &1["seq"]), edge, last, st)
+        st =
+          if new_last != last do
+            :ok = EventStore.meta_put(st.store, "edge_seq:" <> edge, Integer.to_string(new_last))
+            %{st | seqs: Map.put(st.seqs, edge, new_last)}
+          else
+            st
+          end
+        {:reply, {:ok, new_last, nacks}, st}
+    end
   rescue
     e in MatchError -> {:reply, {:error, Exception.message(e)}, st}
   end
@@ -110,7 +136,8 @@ defmodule Polianka.EdgeLink.Core do
   end
 
   def handle_call({:check, _edge, f}, _f, st) do
-    ok = get_in(st.policy, ["grants", f["class"]]) == true
+    st = if st.policy == nil, do: load_policy(st), else: st
+    ok = get_in(st.policy || %{}, ["grants", f["class"]]) == true
     {:reply, %{"t" => "check_r", "ref" => f["ref"], "ok" => ok}, st}
   end
 
@@ -133,46 +160,102 @@ defmodule Polianka.EdgeLink.Core do
     end
   end
 
+  def handle_info(:load_policy, %{policy: nil} = st), do: {:noreply, load_policy(st)}
   def handle_info(_, st), do: {:noreply, st}
 
   # ---------------------------------------------------------------- internals
 
-  defp apply_items([], _edge, last, nacks, st), do: {last, nacks, st}
+  # Plan the batch (dedupe, gap stop, ownership), then append each contiguous same-topic run of
+  # events in one store call (review S5): one group commit per run instead of per event.
+  defp apply_items(items, edge, last, st) do
+    ops = plan(items, edge, last, [], st)
+    run_ops(ops, edge, last, [], st)
+  end
 
-  defp apply_items([%{"seq" => n} | rest], edge, last, nacks, st) when is_integer(n) and n <= last,
-    do: apply_items(rest, edge, last, nacks, st)
+  defp plan([], _edge, _pos, ops, _st), do: Enum.reverse(ops)
 
-  defp apply_items([%{"seq" => n, "sid" => sid, "topic" => topic, "ev" => ev} | rest], edge, last, nacks, st)
-       when n == last + 1 and is_binary(sid) and is_binary(topic) and is_map(ev) do
+  defp plan([%{"seq" => n} | rest], edge, pos, ops, st) when is_integer(n) and n <= pos,
+    do: plan(rest, edge, pos, ops, st)
+
+  defp plan([%{"seq" => n, "sid" => sid, "topic" => topic, "ev" => ev} | rest], edge, pos, ops, st)
+       when n == pos + 1 and is_binary(sid) and is_binary(topic) and is_map(ev) do
     owner = owner_of(st, sid)
     cond do
-      owner == nil and set_owner(st, sid, edge) != :ok -> {last, nacks, st}
-      owner not in [nil, edge] -> apply_items(rest, edge, n, [%{"seq" => n, "reason" => "not_owner"} | nacks], st)
+      owner == nil and set_owner(st, sid, edge) != :ok -> Enum.reverse(ops)
+      owner not in [nil, edge] -> plan(rest, edge, n, [{:nack, n, "not_owner"} | ops], st)
       true ->
         ev = Map.put_new(ev, "node", edge)
         ev = if is_map(ev["payload"]), do: update_in(ev["payload"], &Map.put_new(&1, "sid", sid)), else: ev
-        case EventStore.append(st.store, topic, [ev]) do
-          {:ok, _} -> apply_items(rest, edge, n, nacks, st)
-          {:error, :bad_event} -> apply_items(rest, edge, n, [%{"seq" => n, "reason" => "bad_event"} | nacks], st)
-          {:error, e} ->
-            Logger.warning("edge #{edge} seq #{n}: store #{inspect(e)}, holding")
-            {last, nacks, st}
+        plan(rest, edge, n, [{:append, n, topic, ev} | ops], st)
+    end
+  end
+
+  defp plan([%{"seq" => n} | rest], edge, pos, ops, st) when n == pos + 1,
+    do: plan(rest, edge, n, [{:nack, n, "bad_frame"} | ops], st)
+
+  # gap or malformed seq: stop, the edge resends from the ack
+  defp plan(_, _edge, _pos, ops, _st), do: Enum.reverse(ops)
+
+  defp run_ops([], _edge, last, nacks, _st), do: {last, Enum.reverse(nacks)}
+
+  defp run_ops([{:nack, n, reason} | rest], edge, _last, nacks, st),
+    do: run_ops(rest, edge, n, [%{"seq" => n, "reason" => reason} | nacks], st)
+
+  defp run_ops([{:append, _, topic, _} | _] = ops, edge, last, nacks, st) do
+    {run, rest} = Enum.split_while(ops, &match?({:append, _, ^topic, _}, &1))
+    case append_run(st, topic, run) do
+      {:ok, run_nacks} ->
+        {:append, n, _, _} = List.last(run)
+        run_ops(rest, edge, n, Enum.reverse(run_nacks, nacks), st)
+      {:error, n_ok, run_nacks, e} ->
+        Logger.warning("edge #{edge} after seq #{n_ok || last}: store #{inspect(e)}, holding")
+        {n_ok || last, Enum.reverse(Enum.reverse(run_nacks, nacks))}
+    end
+  end
+
+  defp append_run(st, topic, run) do
+    case EventStore.append(st.store, topic, Enum.map(run, &elem(&1, 3))) do
+      {:ok, _} -> {:ok, []}
+      # one bad event fails the whole call: retry the run one by one to nack just that one
+      {:error, :bad_event} when length(run) > 1 -> append_each(st, topic, run, nil, [])
+      {:error, :bad_event} -> {:ok, [%{"seq" => elem(hd(run), 1), "reason" => "bad_event"}]}
+      {:error, e} -> {:error, nil, [], e}
+    end
+  end
+
+  defp append_each(_st, _topic, [], _n_ok, nacks), do: {:ok, Enum.reverse(nacks)}
+
+  defp append_each(st, topic, [{:append, n, _, ev} | rest], n_ok, nacks) do
+    case EventStore.append(st.store, topic, [ev]) do
+      {:ok, _} -> append_each(st, topic, rest, n, nacks)
+      {:error, :bad_event} -> append_each(st, topic, rest, n, [%{"seq" => n, "reason" => "bad_event"} | nacks])
+      {:error, e} -> {:error, n_ok, Enum.reverse(nacks), e}
+    end
+  end
+
+  # Only a successful read is cached (review B2): a failure (timeout while the store is
+  # :starting, store down) must never become a cached 0 that wedges the link on a gap.
+  defp last_seq(st, edge) do
+    case st.seqs do
+      %{^edge => n} -> {:ok, n, st}
+      _ ->
+        case EventStore.meta_get(st.store, "edge_seq:" <> edge) do
+          {:ok, v} when is_binary(v) -> n = String.to_integer(v); {:ok, n, %{st | seqs: Map.put(st.seqs, edge, n)}}
+          {:ok, nil} -> {:ok, 0, %{st | seqs: Map.put(st.seqs, edge, 0)}}
+          {:error, e} -> {:error, e}
+          other -> {:error, other}
         end
     end
   end
 
-  defp apply_items([%{"seq" => n} | rest], edge, last, nacks, st) when n == last + 1,
-    do: apply_items(rest, edge, n, [%{"seq" => n, "reason" => "bad_frame"} | nacks], st)
-
-  # gap or malformed seq: stop, the edge resends from the ack
-  defp apply_items(_, _edge, last, nacks, st), do: {last, nacks, st}
-
-  defp last_seq(st, edge) do
-    case st.seqs do
-      %{^edge => n} -> {n, st}
-      _ ->
-        n = case EventStore.meta_get(st.store, "edge_seq:" <> edge) do {:ok, v} when is_binary(v) -> String.to_integer(v); _ -> 0 end
-        {n, %{st | seqs: Map.put(st.seqs, edge, n)}}
+  defp load_policy(st) do
+    case EventStore.meta_get(st.store, "edge_policy", 5_000) do
+      {:ok, v} when is_binary(v) -> %{st | policy: JSON.decode!(v), retry_ms: @retry_ms}
+      {:ok, nil} -> %{st | policy: %{}, retry_ms: @retry_ms}
+      e ->
+        Logger.warning("edge link: policy unavailable (#{inspect(e)}), retrying in #{st.retry_ms} ms")
+        Process.send_after(self(), :load_policy, st.retry_ms)
+        %{st | retry_ms: min(st.retry_ms * 2, @retry_max_ms)}
     end
   end
 

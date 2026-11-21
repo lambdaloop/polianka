@@ -24,6 +24,7 @@ defmodule Polianka.Jcode.Conn do
   session is busy (finding 2).
   """
   use GenServer
+  @vsn 2
   require Logger
 
   # Harness API major versions this module speaks: current and previous (§5.1).
@@ -215,7 +216,7 @@ defmodule Polianka.Jcode.Conn do
   def init(opts) do
     Process.flag(:trap_exit, false)
     if opts[:session_id], do: Polianka.Session.Budget.started(opts[:session_id], self(), :conn)
-    {:ok, %{sock: nil, owner: opts[:owner], buf: "", next_id: 1, frames: 0}}
+    {:ok, %{vsn: 2, sock: nil, owner: opts[:owner], buf: "", next_id: 1, frames: 0}}
   end
 
   @impl true
@@ -272,6 +273,10 @@ defmodule Polianka.Jcode.Conn do
   def handle_info({:tcp_error, s, why}, %{sock: s} = st), do: {:stop, {:tcp_error, why}, st}
   def handle_info({:DOWN, _, :process, pid, _}, %{owner: pid} = st), do: {:stop, :normal, st}
   def handle_info(_, st), do: {:noreply, st}
+
+  @impl true
+  # v1 had no vsn field; state is otherwise unchanged
+  def code_change(_old, st, _extra), do: {:ok, Map.put(st, :vsn, 2)}
 
   defp drain(st) do
     case take_line(st.buf) do

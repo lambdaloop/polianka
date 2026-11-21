@@ -113,24 +113,67 @@ defmodule Polianka.Session.ServerTest do
     wait(fn -> status(id) == :idle end)
   end
 
-  test "crash continuity: Server killed mid-turn, no lost or duplicated durable events", %{id: id, h: h, home: home, opts: opts} do
-    {:ok, _} = Supervisor.start(opts)
+  test "crash continuity: Server killed mid-turn, durable events go to the edge link once", %{id: id, h: h, home: home, opts: opts} do
+    link = :"link_#{id}"
+    Process.register(self(), link)
+    {:ok, _} = Supervisor.start(Keyword.merge(opts, link: link, topic: "t-#{id}"))
     wait(fn -> status(id) == :idle end)
     :ok = Server.send_message(id, "hold please")
     pid = server_pid(id)
     Process.exit(pid, :kill)
-    # the turn keeps running in "jcode"; the new Server reattaches as working
     wait(fn -> server_pid(id) not in [nil, pid] and status(id) == :working end)
     :ok = FakeHarness.release(h)
     wait(fn -> status(id) == :idle and Server.info(id).turns >= 1 end)
-    # no store in this test: every durable event is still in the persisted outbox
-    bodies = state(home)["outbox"] |> Map.values() |> Enum.map(&JSON.decode!/1)
-    ids = Enum.map(bodies, & &1["id"])
+    topic = "t-#{id}"
+    evs = collect(id, topic)
+    ids = for e <- evs, e["type"] != "text_delta", do: e["id"]
     assert ids == Enum.uniq(ids)
-    # message_accepted may have gone to the killed Server; text_done and
-    # turn_done arrive after the reattach and must each appear exactly once
-    kinds = Enum.map(bodies, & &1["ev"]) |> Enum.reject(&(&1 == "message_accepted")) |> Enum.sort()
+    kinds = evs |> Enum.map(& &1["type"]) |> Enum.reject(&(&1 in ["message_accepted", "text_delta"])) |> Enum.sort()
     assert kinds == ~w(text_done turn_done)
+    assert Enum.all?(evs, &(is_map(&1["payload"]) and not Map.has_key?(&1["payload"], "ev")))
+    # the state file carries no outbox or seq, only the session's resumable state
+    assert state(home) |> Map.keys() |> Enum.sort() == ~w(follow_ups jsid turns working)
+  end
+
+  defp collect(id, topic, acc \\ []) do
+    receive do
+      {:"$gen_cast", {:pub, ^id, ^topic, ev}} -> collect(id, topic, [ev | acc])
+    after 300 -> Enum.reverse(acc)
+    end
+  end
+
+  test "no edge link client: events are dropped, never accumulated", %{id: id, h: h, opts: opts} do
+    {:ok, _} = Supervisor.start(Keyword.put(opts, :link, :"no_such_link_#{id}"))
+    wait(fn -> status(id) == :idle end)
+    :ok = Server.send_message(id, "hold")
+    :ok = FakeHarness.release(h)
+    wait(fn -> Server.info(id).turns == 1 end)
+    i = Server.info(id)
+    assert i.published == 0 and i.dropped >= 2
+  end
+
+  test "dead subscribers are pruned", %{id: id, opts: opts} do
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+    sub = spawn(fn -> :ok = Server.subscribe(id); receive do :stop -> :ok end end)
+    wait(fn -> map_size(:sys.get_state(server_pid(id)) |> elem(1) |> Map.get(:subs)) == 1 end)
+    send(sub, :stop)
+    wait(fn -> map_size(:sys.get_state(server_pid(id)) |> elem(1) |> Map.get(:subs)) == 0 end)
+  end
+
+  test "guard fails closed: raises and unknown results block" do
+    assert Server.safe_decide(fn -> :allow end) == :allow
+    assert Server.safe_decide(fn -> {:block, "no"} end) == {:block, "no"}
+    assert Server.safe_decide(fn -> raise "boom" end) == {:block, "guard error"}
+    assert Server.safe_decide(fn -> exit(:x) end) == {:block, "guard error"}
+    assert Server.safe_decide(fn -> :maybe end) == {:block, "guard error"}
+    assert Server.safe_decide(fn -> {:check_tracked, "/a"} end) == {:block, "guard error"}
+    assert Server.safe_decide(fn -> {:check_tracked, "/a"} end, true) == {:check_tracked, "/a"}
+  end
+
+  test "link events have the EventStore shape" do
+    assert Server.link_event(%{"ev" => "turn_done", "id" => "j:turn_done:1", "x" => 1}) ==
+             %{"type" => "turn_done", "id" => "j:turn_done:1", "payload" => %{"id" => "j:turn_done:1", "x" => 1}}
   end
 
   test "a clean stop is not counted; a Conn crash takes the pair down once", %{id: id, opts: opts} do
@@ -152,12 +195,17 @@ defmodule Polianka.Session.ServerTest do
     assert Server.max_heap_words("worker") < Server.max_heap_words(nil)
   end
 
-  test "outbox watermark advances over a contiguous prefix only" do
-    assert Server.watermark(%{}, 7) == 7
-    assert Server.watermark(%{3 => "c", 5 => "e"}, 5) == 2
+  test "reconnect backoff grows and is capped" do
+    assert Server.backoff(0) == 0
+    assert Server.backoff(1) == 250
+    assert Server.backoff(10) == 5_000
   end
 
   test "code_change upgrades the v1 map state" do
-    {:ok, :idle, %Data{id: "x", turns: 3}} = Server.code_change(1, :idle, %{id: "x", turns: 3, sock: nil}, [])
+    {:ok, :idle, %Data{id: "x", turns: 3, vsn: 3, subs: %{}}} = Server.code_change(1, :idle, %{id: "x", turns: 3, sock: nil}, [])
+    # v2: struct-like map with an outbox and a subs list
+    {:ok, :working, %Data{vsn: 3, topic: "y", subs: subs}} =
+      Server.code_change(2, :working, %{id: "y", outbox: %{1 => "b"}, seq: 1, subs: [self()]}, [])
+    assert Map.values(subs) == [self()]
   end
 end

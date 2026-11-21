@@ -18,11 +18,19 @@ defmodule Polianka.Session.Server do
     `{:error, :errored}`; `resume/1` resets the budget and reconnects.
 
   Durable events (`text_done tool_done turn_done turn_failed
-  message_accepted`) get deterministic ids, go to the store by cast with
-  `(sid, inc, seq)` and stay in an outbox until acked. The outbox and the
-  next seq are persisted with the session state file, so a restarted Server
-  resends what the store never confirmed and never reuses a seq (B3). Acks
-  advance a contiguous watermark (B4).
+  message_accepted`) get deterministic ids (core dedups on them, so a
+  restarted Server that re-emits one is harmless) and, with `text_delta`,
+  go to `Polianka.EdgeLink.Client.publish/4` (`:link` option). The client
+  persists them in edge.db, which is the outbox, and owns retry and ack.
+  Without a running client (library mode, tests) they are dropped with a
+  debug log, never accumulated here. Every event fans out live to
+  subscribers (monitored; dead ones are pruned).
+
+  The state file (`polianka-session.json`) holds only jsid, working,
+  follow_ups and turns, written on state transitions, never per event.
+
+  Gate decisions fail closed: a raising Guard or an unknown result becomes
+  `{:block, "guard error"}` (`safe_decide/1`).
   """
   @behaviour :gen_statem
   require Logger
@@ -30,8 +38,7 @@ defmodule Polianka.Session.Server do
   alias Polianka.Session.Budget
   alias Polianka.Jcode.{Conn, Daemon}
 
-  @vsn 2
-  @resend_ms 2_000
+  @vsn 3
   @connect_ms 30_000
   @git_timeout_ms 2_000
   # per-role heap cap in words (8 bytes): a runaway session is killed (and
@@ -43,11 +50,11 @@ defmodule Polianka.Session.Server do
 
   defmodule Data do
     @moduledoc false
-    defstruct id: nil, home: nil, run: nil, cwd: nil, jcode_bin: nil, policy: %{}, git: "git",
-              client: nil, conn: nil, jsid: nil, info: %{}, task: nil, subs: [], accept_q: :queue.new(),
-              follow_ups: :queue.new(), pending_tools: nil, ask: nil, text: [], inc: nil, seq: 0,
-              acked_to: 0, outbox: %{}, events: 0, turns: 0, daemon_fails: 0, why: nil,
-              connect_ms: 30_000, owner_token: nil
+    defstruct vsn: 3, id: nil, home: nil, run: nil, cwd: nil, jcode_bin: nil, policy: %{}, git: "git",
+              client: nil, conn: nil, jsid: nil, info: %{}, task: nil, subs: %{}, accept_q: :queue.new(),
+              follow_ups: :queue.new(), pending_tools: nil, ask: nil, text: [], events: 0, turns: 0,
+              daemon_fails: 0, why: nil, connect_ms: 30_000, owner_token: nil, topic: nil,
+              link: Polianka.EdgeLink.Client, published: 0, dropped: 0, backoff_ms: 0
   end
 
   # ------------------------------------------------------------ API
@@ -62,7 +69,6 @@ defmodule Polianka.Session.Server do
   def send_message(id, text), do: :gen_statem.call(via(id), {:send_message, text}, 15_000)
   def answer(id, text), do: :gen_statem.call(via(id), {:answer, text}, 5_000)
   def resume(id), do: :gen_statem.call(via(id), :resume, 5_000)
-  def outbox_size(id), do: :gen_statem.call(via(id), :outbox_size, 5_000)
   def info(id), do: :gen_statem.call(via(id), :info, 5_000)
   def subscribe(id), do: :gen_statem.call(via(id), {:subscribe, self()}, 5_000)
 
@@ -97,13 +103,16 @@ defmodule Polianka.Session.Server do
     d = %Data{
       id: opts[:id], home: opts[:home], run: opts[:run], cwd: opts[:cwd], jcode_bin: opts[:jcode_bin],
       policy: opts[:policy] || %{}, git: opts[:git] || "git", client: opts[:client],
-      conn: opts[:conn] || conn_name(opts[:id]), connect_ms: opts[:connect_ms] || @connect_ms
+      conn: opts[:conn] || conn_name(opts[:id]), connect_ms: opts[:connect_ms] || @connect_ms,
+      topic: opts[:topic] || opts[:id], link: Keyword.get(opts, :link, Polianka.EdgeLink.Client)
     }
     d = recover(d)
-    :timer.send_interval(@resend_ms, :resend)
     Budget.started(d.id, self(), :server)
     case Budget.check(d.id) do
-      :ok -> {:ok, :connecting, d}
+      # recent failures (e.g. a daemon that drops the socket right after
+      # adopt): back off before reconnecting, so the budget is spent over
+      # seconds, not in a tight loop
+      :ok -> {:ok, :connecting, %{d | backoff_ms: backoff(length(Budget.failures(d.id)))}}
       :exhausted ->
         Logger.error("session #{d.id}: #{Budget.max()} failures in #{Budget.window_s()} s, errored")
         {:ok, :errored, %{d | why: :restart_budget}}
@@ -117,8 +126,12 @@ defmodule Polianka.Session.Server do
     me = self()
     conn = d.conn
     args = connect_args(d)
-    task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> connect(args, conn, me) end)
-    {:keep_state, %{d | task: task}, [{:state_timeout, d.connect_ms, :connect_deadline}]}
+    wait = d.backoff_ms
+    task = Task.Supervisor.async_nolink(Polianka.Tasks, fn ->
+      if wait > 0, do: Process.sleep(wait)
+      connect(%{args | deadline: args.deadline + wait}, conn, me)
+    end)
+    {:keep_state, %{d | task: task, backoff_ms: 0}, [{:state_timeout, d.connect_ms + wait, :connect_deadline}]}
   end
 
   def handle_event(:enter, _old, :errored, d) do
@@ -196,17 +209,17 @@ defmodule Polianka.Session.Server do
 
   def handle_event({:call, from}, :resume, _st, _d), do: {:keep_state_and_data, [{:reply, from, :ok}]}
 
-  def handle_event({:call, from}, :outbox_size, _st, d), do: {:keep_state_and_data, [{:reply, from, map_size(d.outbox)}]}
-
   def handle_event({:call, from}, :info, st, d) do
-    i = Map.take(d, [:id, :jsid, :events, :turns, :run, :home, :seq, :acked_to, :inc])
+    i = Map.take(d, [:id, :jsid, :events, :turns, :run, :home, :published, :dropped])
         |> Map.merge(%{status: st, guard: Guard.version(), reattach: d.info[:reattach] || false,
                        follow_ups: :queue.len(d.follow_ups), errored: d.why && inspect(d.why)})
     {:keep_state_and_data, [{:reply, from, i}]}
   end
 
-  def handle_event({:call, from}, {:subscribe, pid}, _st, d),
-    do: {:keep_state, %{d | subs: [pid | d.subs]}, [{:reply, from, :ok}]}
+  def handle_event({:call, from}, {:subscribe, pid}, _st, d) do
+    subs = if Enum.any?(d.subs, fn {_, p} -> p == pid end), do: d.subs, else: Map.put(d.subs, Process.monitor(pid), pid)
+    {:keep_state, %{d | subs: subs}, [{:reply, from, :ok}]}
+  end
 
   # ------------------------------------------------------------ jcode frames
 
@@ -217,20 +230,8 @@ defmodule Polianka.Session.Server do
     :keep_state_and_data
   end
 
-  # Store acks: exact per incarnation, outbox entries drop; the watermark
-  # only advances over a contiguous prefix (B4).
-  def handle_event(:info, {:stored, _sid, inc, seqs}, _st, %{inc: inc} = d) do
-    outbox = Map.drop(d.outbox, seqs)
-    {:keep_state, %{d | outbox: outbox, acked_to: watermark(outbox, d.seq)}}
-  end
-
-  def handle_event(:info, {:stored, _, _, _}, _st, _d), do: :keep_state_and_data
-
-  def handle_event(:info, :resend, _st, d) do
-    if map_size(d.outbox) > 0 and Process.whereis(Polianka.Store),
-      do: for({seq, body} <- Enum.sort(d.outbox), do: Polianka.Store.append(d.id, d.inc, seq, body))
-    :keep_state_and_data
-  end
+  def handle_event(:info, {:DOWN, ref, :process, _, _}, _st, %{subs: %{} = subs} = d) when is_map_key(subs, ref),
+    do: {:keep_state, %{d | subs: Map.delete(subs, ref)}}
 
   def handle_event(:info, {:EXIT, _, reason}, _st, _d) when reason in [:normal], do: :keep_state_and_data
   def handle_event(:info, {:EXIT, _, reason}, _st, _d), do: {:stop, reason}
@@ -243,10 +244,18 @@ defmodule Polianka.Session.Server do
   end
 
   @impl true
-  def code_change(_old, state, %Data{} = d, _extra), do: {:ok, state, d}
-  # v1 (spike) kept a plain map
-  def code_change(_old, state, %{} = m, _extra),
-    do: {:ok, state, struct(Data, Map.take(m, Map.keys(%Data{}) -- [:__struct__]))}
+  def code_change(_old, state, %Data{vsn: 3} = d, _extra), do: {:ok, state, d}
+  # v1 (spike) kept a plain map; v2 had no vsn, an outbox and a subs list.
+  # Unknown keys are dropped, missing ones take the v3 defaults.
+  def code_change(_old, state, %{} = m, _extra) do
+    m = if(is_struct(m), do: Map.from_struct(m), else: m)
+    d = struct(Data, Map.take(m, Map.keys(%Data{}) -- [:__struct__, :vsn, :subs]))
+    subs = for p <- subs_list(m[:subs] || []), is_pid(p), into: %{}, do: {Process.monitor(p), p}
+    {:ok, state, %{d | vsn: 3, subs: subs, topic: d.topic || d.id}}
+  end
+
+  defp subs_list(%{} = m), do: Map.values(m)
+  defp subs_list(l) when is_list(l), do: Enum.flat_map(l, fn %{} = m -> Map.values(m); p -> [p] end)
 
   # ------------------------------------------------------------ connect task
 
@@ -297,12 +306,14 @@ defmodule Polianka.Session.Server do
 
   defp frame(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => cid, "input" => inp}, _st, d) do
     t0 = System.monotonic_time(:microsecond)
-    case Guard.decide(d.policy, inp["tool"], inp["input"] || %{}, inp["cwd"] || d.cwd) do
+    {policy, cwd} = {d.policy, d.cwd}
+    case safe_decide(fn -> Guard.decide(policy, inp["tool"], inp["input"] || %{}, inp["cwd"] || cwd) end, true) do
       {:check_tracked, path} ->
         me = self()
-        {policy, git} = {d.policy, d.git}
+        git = d.git
         Task.Supervisor.start_child(Polianka.Tasks, fn ->
-          send(me, {:gate_done, cid, t0, Guard.decide_tracked(policy, path, git_tracked(git, path))})
+          dec = safe_decide(fn -> Guard.decide_tracked(policy, path, git_tracked(git, path)) end)
+          send(me, {:gate_done, cid, t0, dec})
         end)
       dec -> gate_reply(d, cid, t0, dec, :plain)
     end
@@ -389,31 +400,59 @@ defmodule Polianka.Session.Server do
   # ------------------------------------------------------------ fanout / outbox
 
   defp fanout(d, ev) do
-    d = store(d, ev)
-    for p <- d.subs, do: send(p, {:session_event, d.id, ev})
+    d = publish(d, ev)
+    for {_, p} <- d.subs, do: send(p, {:session_event, d.id, ev})
     Metrics.stream(d.id, ev)
-    if ev["ev"] in ["text_delta", "turn_done", "tool_done"] and Process.whereis(Polianka.Edge.Link),
-      do: Polianka.Edge.Link.publish(d.id, Map.take(ev, ["ev", "text", "name", "error"]))
     d
   end
 
-  defp store(d, %{"ev" => ev} = e) when ev in @durable do
-    seq = d.seq + 1
-    body = JSON.encode!(e)
-    if Process.whereis(Polianka.Store), do: Polianka.Store.append(d.id, d.inc, seq, body)
-    d = %{d | seq: seq, outbox: Map.put(d.outbox, seq, body)}
-    # persist before anyone can observe it acked-or-lost (crash continuity)
-    if d.jsid, do: write_state(d, :working)
-    d
+  # edge.db (via EdgeLink.Client) is the outbox: never wait, never keep a copy
+  defp publish(d, %{"ev" => kind} = ev) when kind in @durable or kind == "text_delta" do
+    pid = d.link && GenServer.whereis(d.link)
+    if pid do
+      {:ok, _} = Polianka.EdgeLink.Client.publish(pid, d.id, d.topic, link_event(ev))
+      %{d | published: d.published + 1}
+    else
+      Logger.debug("session #{d.id}: no edge link client, #{kind} not persisted")
+      %{d | dropped: d.dropped + 1}
+    end
   end
 
-  defp store(d, _), do: d
+  defp publish(d, _), do: d
 
   @doc false
-  def watermark(outbox, seq) when map_size(outbox) == 0, do: seq
-  def watermark(outbox, _seq), do: Enum.min(Map.keys(outbox)) - 1
+  # EventStore shape: "type" + "payload" (text deltas carry payload.text, which the client coalesces)
+  def link_event(ev) do
+    base = %{"type" => ev["ev"], "payload" => Map.delete(ev, "ev")}
+    if is_binary(ev["id"]), do: Map.put(base, "id", ev["id"]), else: base
+  end
+
+  @doc """
+  Run a Guard call fail-closed: an exception, exit or throw, or a result
+  other than `:allow` / `{:block, reason}` (or `{:check_tracked, path}` when
+  `tracked_ok?`), becomes `{:block, "guard error"}`.
+  """
+  def safe_decide(f, tracked_ok? \\ false) do
+    case f.() do
+      :allow -> :allow
+      {:block, why} when is_binary(why) -> {:block, why}
+      {:check_tracked, path} when tracked_ok? and is_binary(path) -> {:check_tracked, path}
+      other ->
+        Logger.error("guard: unexpected result #{inspect(other, limit: 20)}")
+        {:block, "guard error"}
+    end
+  catch
+    kind, why ->
+      Logger.error("guard: #{Exception.format(kind, why, __STACKTRACE__)}")
+      {:block, "guard error"}
+  end
 
   defp gate_reply(d, cid, t0, decision, kind) do
+    decision = case decision do
+      :allow -> :allow
+      {:block, w} when is_binary(w) -> {:block, w}
+      _ -> {:block, "guard error"}
+    end
     out = case decision do
       :allow -> %{allow: true}
       {:block, why} -> %{allow: false, reason: why}
@@ -440,32 +479,37 @@ defmodule Polianka.Session.Server do
   defp state_file(d), do: Path.join(d.home, "polianka-session.json")
   defp read_state(d), do: with({:ok, b} <- File.read(state_file(d)), {:ok, m} <- JSON.decode(b), do: m, else: (_ -> nil))
 
-  # Restore jsid, follow-ups and the unacked outbox. Every start is a new
-  # incarnation (the old one may have cast seqs after its last state write),
-  # so old bodies are renumbered 1..n; the store dedups them by their
-  # deterministic event "id" (B3).
+  # Restore jsid, follow-ups and turns (an old file's "outbox" is ignored:
+  # edge.db is the outbox now).
   defp recover(d) do
-    inc = incarnation()
     case read_state(d) do
       %{} = s ->
-        bodies = (s["outbox"] || %{}) |> Enum.sort_by(fn {k, _} -> String.to_integer(k) end) |> Enum.map(&elem(&1, 1))
-        outbox = bodies |> Enum.with_index(1) |> Map.new(fn {b, i} -> {i, b} end)
         %{d | jsid: s["jsid"], follow_ups: :queue.from_list(for(m <- s["follow_ups"] || [], is_binary(m), do: m)),
-              inc: inc, seq: map_size(outbox), outbox: outbox, acked_to: 0, turns: s["turns"] || 0}
-      nil -> %{d | inc: inc}
+              turns: s["turns"] || 0}
+      nil -> d
     end
   end
 
-  # unique temp + fsync + rename + dir fsync: two writers never share a temp
-  # file and a crash never leaves a torn or lost state file
+  # Only on state transitions (connect, send, follow-up, turn end), never
+  # per streamed event. Unique temp + fsync + rename: two writers never share
+  # a temp file and a crash never leaves a torn file. No directory fsync (a
+  # `sync` subprocess): a lost rename leaves the previous state, which the
+  # reattach path already handles.
   defp write_state(d, state \\ nil) do
     data = JSON.encode!(%{
-      jsid: d.jsid, working: state in [:working, :waiting_ask], follow_ups: :queue.to_list(d.follow_ups),
-      inc: d.inc, seq: d.seq, turns: d.turns, outbox: Map.new(d.outbox, fn {k, v} -> {to_string(k), v} end)
+      jsid: d.jsid, working: state in [:working, :waiting_ask], follow_ups: :queue.to_list(d.follow_ups), turns: d.turns
     })
-    :ok = Polianka.EventStore.Fsync.write_atomic(state_file(d), data)
+    f = state_file(d)
+    tmp = "#{f}.#{System.unique_integer([:positive])}.tmp"
+    with :ok <- Polianka.EventStore.Fsync.write_sync(tmp, data), :ok <- File.rename(tmp, f) do
+      :ok
+    else
+      e -> File.rm(tmp); Logger.error("session #{d.id}: state write failed: #{inspect(e)}"); e
+    end
   end
 
-  defp incarnation, do: "#{System.os_time(:microsecond)}-#{:erlang.unique_integer([:positive, :monotonic])}"
+  @doc false
+  def backoff(0), do: 0
+  def backoff(n), do: min(250 * Integer.pow(2, n - 1), 5_000)
   defp now, do: System.monotonic_time(:millisecond)
 end

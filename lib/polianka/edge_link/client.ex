@@ -12,8 +12,9 @@ defmodule Polianka.EdgeLink.Client do
   * Delivery is at least once from the last core ack: on (re)connect `welcome.ack` rewinds the
     send cursor; acks delete rows. A stalled ack (no progress across a heartbeat) rewinds too.
     Reconnect uses exponential backoff with full jitter.
-  * Commands carry an idempotency key and an expiry: a seen key is answered with its recorded
-    status (never applied twice, also across restarts); an expired command is answered
+  * Commands carry an idempotency key and an expiry: a `started` record is written before the
+    handler runs; a seen key is answered with its recorded status, or `unknown` if it was only
+    started (crash mid-apply), so it is never applied twice, also across restarts; an expired command is answered
     `expired` and not applied. The handler (`:command_handler`, `fn cmd -> result end`) runs
     in this process and must be quick.
   * Policy snapshot persisted in edge.db; guards read `policy/1` and never wait. Irreversible
@@ -25,7 +26,9 @@ defmodule Polianka.EdgeLink.Client do
   alias Polianka.EdgeLink.{WS, Ulid}
 
   @defaults [coalesce_ms: 50, coalesce_bytes: 4096, lag_rows: 5_000, cap: 100_000, window: 2_000, batch: 200,
-             ping_ms: 2_000, dead_ms: 10_000, backoff_ms: 500, backoff_max_ms: 15_000, connect_timeout: 5_000]
+             ping_ms: 2_000, dead_ms: 10_000, backoff_ms: 500, backoff_max_ms: 15_000, connect_timeout: 5_000,
+             ack_retention_ms: 86_400_000, prune_ms: 60_000]
+  @vsn 1
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
@@ -66,12 +69,17 @@ defmodule Polianka.EdgeLink.Client do
     st = %{
       o: Map.new(o), db: db, sock: nil, buf: "", frag: nil, up: false, acked: acked, sent: acked,
       stall: nil, count: EdgeStore.count(db), pending: %{}, dropped: 0, banner: nil, down_since: now(),
-      attempt: 0, last_rx: 0, checks: %{}, policy: EdgeStore.kv_get(db, "policy") || %{}, connects: 0
+      attempt: 0, last_rx: 0, checks: %{}, policy: EdgeStore.kv_get(db, "policy") || %{}, connects: 0,
+      core_behind: nil, pruned_at: 0, vsn: @vsn
     }
     send(self(), :connect)
     Process.send_after(self(), :heartbeat, st.o.ping_ms)
     {:ok, st}
   end
+
+  @impl true
+  def code_change(_old, st, _extra) when is_map(st),
+    do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:core_behind, nil) |> Map.put_new(:pruned_at, 0)}
 
   @impl true
   def handle_cast({:pub, sid, topic, %{"type" => "text_delta"} = ev}, st) do
@@ -130,6 +138,7 @@ defmodule Polianka.EdgeLink.Client do
 
   def handle_info(:heartbeat, st) do
     Process.send_after(self(), :heartbeat, st.o.ping_ms)
+    st = maybe_prune(st)
     cond do
       st.sock == nil -> {:noreply, st}
       mono() - st.last_rx > st.o.dead_ms ->
@@ -185,6 +194,8 @@ defmodule Polianka.EdgeLink.Client do
     %{st | banner: if(st.count > st.o.cap, do: :outbox_full)}
   end
 
+  defp banner(%{core_behind: %{ack: a, acked: b, lost: l}}) when is_integer(a),
+    do: "Core lost acked events (core ack #{a} < edge ack #{b}; #{l} not recoverable): core.db restored?"
   defp banner(%{banner: :outbox_full, count: n}), do: "Outbox full (#{n} events waiting for core)"
   defp banner(%{up: false, down_since: t}), do: "Core offline since #{DateTime.from_unix!(t, :millisecond) |> DateTime.to_iso8601()}"
   defp banner(_), do: nil
@@ -226,7 +237,7 @@ defmodule Polianka.EdgeLink.Client do
 
   defp msg(%{"t" => "welcome", "ack" => a} = f, st) do
     Logger.info("edge link up (connect ##{st.connects}), core ack #{a}, outbox #{st.count}")
-    st = st |> do_ack(a) |> set_policy(f["policy"])
+    st = st |> core_behind(a) |> do_ack(a) |> set_policy(f["policy"])
     pump(%{st | up: true, sent: max(a, st.acked), attempt: 0, down_since: nil, stall: nil})
   end
 
@@ -248,12 +259,16 @@ defmodule Polianka.EdgeLink.Client do
     key = "cmd:" <> id
     rec =
       case EdgeStore.kv_get(st.db, key) do
+        # applied before a crash or not at all: never re-apply, report unknown (review S6)
+        %{"status" => "started"} -> %{"status" => "unknown", "dup" => true}
         %{} = r -> Map.put(r, "dup", true)
         nil ->
           r =
             cond do
               is_integer(f["expires_at"]) and System.os_time(:millisecond) > f["expires_at"] -> %{"status" => "expired"}
               true ->
+                # the 'started' record is durable before the handler runs: exactly once, not at least once
+                EdgeStore.kv_put(st.db, key, %{"status" => "started", "at" => System.os_time(:millisecond)})
                 try do
                   %{"status" => "applied", "result" => json_safe(handler(st).(f["cmd"]))}
                 rescue
@@ -283,6 +298,27 @@ defmodule Polianka.EdgeLink.Client do
   end
 
   defp set_policy(st, _), do: st
+
+  # welcome.ack below our ack: core.db was restored and lost events we already dropped from
+  # the send window. Shout, raise a banner, and re-send what the retention window still holds.
+  defp core_behind(st, a) when is_integer(a) and a < st.acked do
+    {first, lost} = EdgeStore.unack(st.db, a, st.acked)
+    Logger.error("edge link: CORE ACK WENT BACKWARDS (core #{a} < edge #{st.acked}): core.db restored? " <>
+                   "re-sending retained rows from #{inspect(first)}, #{lost} acked events no longer retained")
+    %{st | acked: a, sent: a, count: EdgeStore.count(st.db), core_behind: %{ack: a, acked: st.acked, lost: lost}}
+  end
+
+  defp core_behind(st, _), do: st
+
+  defp maybe_prune(st) do
+    t = now()
+    if t - st.pruned_at >= st.o.prune_ms do
+      EdgeStore.prune(st.db, t - st.o.ack_retention_ms)
+      %{st | pruned_at: t}
+    else
+      st
+    end
+  end
 
   defp do_ack(st, a) when is_integer(a) and a > st.acked do
     EdgeStore.ack(st.db, a)

@@ -18,6 +18,7 @@ defmodule Polianka.Topic.Server do
   alias Polianka.Topic
   alias Polianka.Topic.Ingest
 
+  @vsn 1
   @checkpoint_every 200
   @gap_timeout_ms 30_000
 
@@ -58,18 +59,32 @@ defmodule Polianka.Topic.Server do
           commands: %{},
           waiters: %{},
           snap_sha: %{},
-          deleted: false
+          deleted: false,
+          vsn: @vsn
         }
 
-        {:ok, restore(st)}
+        # A store read error (timeout, store still :starting, down) is an init failure, never an
+        # empty stream: coming up with a partial projection would later be checkpointed at a
+        # higher seq and lose ext_seq dedup (review S4). The restart budget applies.
+        try do
+          {:ok, restore(st)}
+        catch
+          {:store_unavailable, _} = e ->
+            Logger.error("topic #{topic}: replay failed #{inspect(e)}")
+            {:stop, e}
+        end
     end
   end
+
+  @impl true
+  def code_change(_old, st, _extra) when is_map(st), do: {:ok, Map.put(st, :vsn, @vsn)}
 
   defp restore(st) do
     {seq, term} =
       case safe(fn -> st.store.checkpoint_get(st.store_name, st.topic) end) do
         {s, t} when is_integer(s) and is_map(t) -> {s, t}
-        _ -> {0, %{}}
+        nil -> {0, %{}}
+        e -> throw({:store_unavailable, e})
       end
 
     st = %{
@@ -88,7 +103,8 @@ defmodule Polianka.Topic.Server do
     case safe(fn -> st.store.checkpoint_get(st.store_name, ingest_key(st.topic)) end) do
       {_, %Ingest{} = ing} -> %{st | ingest: ing}
       {_, ing} when is_map(ing) -> %{st | ingest: Map.merge(st.ingest, ing)}
-      _ -> st
+      nil -> st
+      e -> throw({:store_unavailable, e})
     end
   end
 
@@ -104,7 +120,7 @@ defmodule Polianka.Topic.Server do
       case safe(fn -> st.store.read(st.store_name, st.topic, after_seq, 1000) end) do
         {:ok, l} when is_list(l) -> l
         l when is_list(l) -> l
-        _ -> []
+        e -> throw({:store_unavailable, e})
       end
 
     case evs do

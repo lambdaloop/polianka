@@ -12,6 +12,11 @@ defmodule Polianka.BuildSlots.Pool do
     :exit, {reason, _} -> {:error, {:down, reason}}
   end
 
+  @vsn 1
+
+  @impl true
+  def code_change(_old, st, _extra) when is_map(st), do: {:ok, Map.put(st, :vsn, @vsn)}
+
   @impl true
   def init(opts) do
     root = opts[:root]
@@ -29,7 +34,7 @@ defmodule Polianka.BuildSlots.Pool do
         {n, %{slot: n, dir: dir, commit: commit, lease: nil}}
       end
 
-    {:ok, %{slots: slots, leases: %{}, waiting: []}}
+    {:ok, %{vsn: @vsn, slots: slots, leases: %{}, waiting: []}}
   end
 
   @impl true

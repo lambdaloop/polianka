@@ -226,6 +226,11 @@ defmodule Polianka.EventStore do
 
   # ---------------------------------------------------------------- init / lease
 
+  @vsn 1
+
+  @impl true
+  def code_change(_old, st, _extra) when is_map(st), do: {:ok, Map.put(st, :vsn, @vsn)}
+
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
@@ -235,6 +240,7 @@ defmodule Polianka.EventStore do
     bdir = opts[:backup_dir] || dir
 
     st = %{
+      vsn: @vsn,
       name: opts[:name] || self(),
       path: path,
       dir: dir,

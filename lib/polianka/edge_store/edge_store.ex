@@ -22,6 +22,11 @@ defmodule Polianka.EdgeStore do
           "CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)"
         ],
         do: Sql.exec!(db, s)
+    # acked_at (ms): acked rows are kept for a retention window (review S9) so a core restored
+    # from an older backup (welcome.ack below our ack) can be re-sent what it lost.
+    {:ok, cols} = Sql.all(db, "PRAGMA table_info(outbox)")
+    unless Enum.any?(cols, fn [_, n | _] -> n == "acked_at" end),
+      do: Sql.exec!(db, "ALTER TABLE outbox ADD COLUMN acked_at INTEGER")
     # Force the exclusive lock now so a second opener fails fast instead of later.
     Sql.exec!(db, "BEGIN IMMEDIATE")
     Sql.exec!(db, "COMMIT")
@@ -53,17 +58,42 @@ defmodule Polianka.EdgeStore do
     for [s, sid, t, b] <- rows, do: %{"seq" => s, "sid" => sid, "topic" => t, "ev" => JSON.decode!(b)}
   end
 
-  @doc "Drop rows up to and including `seq` (acked by core) and remember the ack."
-  def ack(db, seq) do
+  @doc """
+  Mark rows up to and including `seq` acked by core (kept until `prune/2`) and remember the ack.
+  """
+  def ack(db, seq, now \\ System.os_time(:millisecond)) do
     Sql.exec!(db, "BEGIN")
-    {:ok, _} = Sql.all(db, "DELETE FROM outbox WHERE seq <= ?1", [seq])
+    {:ok, _} = Sql.all(db, "UPDATE outbox SET acked_at = ?2 WHERE seq <= ?1 AND acked_at IS NULL", [seq, now])
     {:ok, _} = Sql.all(db, "INSERT INTO kv(k, v) VALUES ('acked', ?1) ON CONFLICT(k) DO UPDATE SET v = excluded.v WHERE CAST(v AS INTEGER) < CAST(excluded.v AS INTEGER)", [JSON.encode!(seq)])
     Sql.exec!(db, "COMMIT")
     :ok
   end
 
+  @doc "Delete acked rows acked before `before_ms`. Returns the number deleted."
+  def prune(db, before_ms) do
+    {:ok, _} = Sql.all(db, "DELETE FROM outbox WHERE acked_at IS NOT NULL AND acked_at < ?1", [before_ms])
+    {:ok, n} = Sql.one(db, "SELECT changes()")
+    n
+  end
+
+  @doc """
+  Core's ack went backwards to `seq` (core.db restored): un-ack retained rows above it and
+  lower the remembered ack. Returns `{retained_first_seq | nil, lost}` where `lost` counts acked
+  seqs above `seq` that were already pruned and cannot be re-sent.
+  """
+  def unack(db, seq, acked) do
+    Sql.exec!(db, "BEGIN")
+    {:ok, _} = Sql.all(db, "UPDATE outbox SET acked_at = NULL WHERE seq > ?1", [seq])
+    {:ok, first} = Sql.one(db, "SELECT min(seq) FROM outbox WHERE seq > ?1", [seq])
+    {:ok, _} = Sql.all(db, "INSERT OR REPLACE INTO kv(k, v) VALUES ('acked', ?1)", [JSON.encode!(seq)])
+    Sql.exec!(db, "COMMIT")
+    lost = if first == nil, do: acked - seq, else: max(min(first - 1, acked) - seq, 0)
+    {first, lost}
+  end
+
+  @doc "Rows not yet acked by core."
   def count(db) do
-    {:ok, n} = Sql.one(db, "SELECT count(*) FROM outbox")
+    {:ok, n} = Sql.one(db, "SELECT count(*) FROM outbox WHERE acked_at IS NULL")
     n
   end
 

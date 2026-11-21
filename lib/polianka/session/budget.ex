@@ -16,6 +16,7 @@ defmodule Polianka.Session.Budget do
   instead of crashing upward. `reset/1` (from `Server.resume`) clears it.
   """
   use GenServer
+  @vsn 2
 
   @max 5
   @window_ms 60_000
@@ -48,7 +49,7 @@ defmodule Polianka.Session.Budget do
   end
 
   @impl true
-  def init(opts), do: {:ok, %{id: opts[:id], fails: [], gen: 0, roles: MapSet.new(), counted: -1, mons: %{}, now: opts[:now] || &now/0}}
+  def init(opts), do: {:ok, %{vsn: 2, id: opts[:id], fails: [], gen: 0, roles: MapSet.new(), counted: -1, mons: %{}, now: opts[:now] || &now/0}}
 
   @impl true
   # a role seen twice means the pair was restarted: a new generation
@@ -73,6 +74,10 @@ defmodule Polianka.Session.Budget do
   @impl true
   def handle_info({:DOWN, ref, :process, _pid, reason}, st), do: {:noreply, down(st, ref, reason)}
   def handle_info(_m, st), do: {:noreply, st}
+
+  @impl true
+  # v1 had no vsn field; state is otherwise unchanged
+  def code_change(_old, st, _extra), do: {:ok, Map.put(st, :vsn, 2)}
 
   # A member that already died may not have delivered its DOWN yet (no
   # ordering between its exit and the new Server's call): wait for it.

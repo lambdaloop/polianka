@@ -7,8 +7,10 @@ defmodule Polianka.Session.Supervisor do
   A socket loss (Conn exits abnormally) restarts both pair members, so the
   Server reconnects with fresh state from disk. The restart budget is the
   `Session.Budget` process (5 failures in 60 s, then the next Server start
-  parks in `errored`), which outlives the pair's restarts; this supervisor's
-  own intensity is set high so it never escalates into `Polianka.Sessions`.
+  parks in `errored`), which outlives the pair's restarts; the pair and this supervisor use a modest
+  intensity (20 / 10 s) as a backstop. The Server backs off before
+  reconnecting after recent failures, so a daemon that drops the socket
+  right after adopt (the Conn path) spends the budget, not the intensity.
   `:normal` / `:shutdown` exits are not counted.
   """
   use Supervisor
@@ -42,11 +44,12 @@ defmodule Polianka.Session.Supervisor do
   def init(opts) do
     children = [
       {Budget, id: opts[:id]},
-      %{id: :pair, start: {Supervisor, :start_link, [pair(opts), [strategy: :one_for_all, max_restarts: 1_000, max_seconds: 1]]},
+      %{id: :pair, start: {Supervisor, :start_link, [pair(opts), [strategy: :one_for_all, max_restarts: 20, max_seconds: 10]]},
         type: :supervisor, restart: :permanent}
     ]
-    # the budget is Session.Budget, not OTP intensity
-    Supervisor.init(children, strategy: :rest_for_one, max_restarts: 1_000, max_seconds: 1)
+    # Session.Budget (5 / 60 s, then errored, with reconnect backoff) is the
+    # real budget; this modest intensity only catches a loop it misses.
+    Supervisor.init(children, strategy: :rest_for_one, max_restarts: 20, max_seconds: 10)
   end
 
   defp pair(opts) do

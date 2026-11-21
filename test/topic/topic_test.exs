@@ -284,4 +284,31 @@ defmodule Polianka.TopicTest do
     {r, _} = q.(c, "q5", "audit", %{})
     assert %{"ok" => false, "error" => "not_supported"} = r
   end
+
+  defmodule DownStore do
+    @moduledoc "A store that is still starting: every read fails."
+    def checkpoint_get(_, _), do: nil
+    def read(_, _, _, _), do: {:error, :timeout}
+    def checkpoint_put(_, _, _, _), do: raise("must not checkpoint")
+  end
+
+  defmodule CkptDownStore do
+    def checkpoint_get(_, _), do: {:error, :starting}
+    def read(_, _, _, _), do: {:ok, []}
+  end
+
+  test "S4: a store read error at replay is an init failure, never an empty stream", %{topic: topic} do
+    cfg = Application.get_env(:polianka, Polianka.Topic)
+    on_exit(fn -> Application.put_env(:polianka, Polianka.Topic, cfg) end)
+    Process.flag(:trap_exit, true)
+
+    for mod <- [DownStore, CkptDownStore] do
+      Application.put_env(:polianka, Polianka.Topic, Keyword.put(cfg, :store, mod))
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:error, {:store_unavailable, _}} = Polianka.Topic.Server.start_link(topic: topic <> inspect(mod))
+        end)
+      assert log =~ "replay failed"
+    end
+  end
 end
