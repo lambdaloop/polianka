@@ -1,0 +1,140 @@
+defmodule Polianka.Topic do
+  @moduledoc """
+  Public API of a topic (spec §3.2, §6.1, docs/phase1.md L1c). One `Topic.Supervisor` per topic under
+  `Polianka.Topics` (DynamicSupervisor) runs the topic's single writer, `Topic.Server`.
+
+  Every call has an explicit timeout and returns `{:error, :timeout}` (never exits the caller) or
+  `{:error, :no_topic}` when the server is not running.
+
+  Collaborators are configurable (the store and projection lanes land separately):
+
+      config :polianka, Polianka.Topic,
+        store: Polianka.EventStore,        # module: append/4, read/3, checkpoint_get/1, checkpoint_put/3, entity_put/4
+        store_name: Polianka.EventStore,   # first argument of append/4
+        projection: Polianka.Projection,   # module: new/0, apply/2, rows/2
+        blobs: Polianka.Blobs              # module: put/2, exists?/2 (opts: store:)
+  """
+  alias Polianka.Topic.Server
+
+  @default_timeout 10_000
+
+  def config, do: Application.get_env(:polianka, __MODULE__, [])
+  def store, do: Keyword.get(config(), :store, Polianka.EventStore)
+  def store_name, do: Keyword.get(config(), :store_name, Polianka.EventStore)
+  def projection, do: Keyword.get(config(), :projection, Polianka.Projection)
+  def blobs, do: Keyword.get(config(), :blobs, Polianka.Blobs)
+
+  def via(topic), do: {:via, Registry, {Polianka.Registry, {:topic, topic}}}
+
+  def whereis(topic) do
+    case Registry.lookup(Polianka.Registry, {:topic, topic}) do
+      [{pid, _}] -> pid
+      [] -> nil
+    end
+  end
+
+  @doc "Start the topic's supervisor if needed. {:ok, server_pid} | {:error, :errored | term}."
+  def ensure_started(topic, opts \\ []) when is_binary(topic) do
+    case whereis(topic) do
+      pid when is_pid(pid) ->
+        {:ok, pid}
+
+      nil ->
+        if errored?(topic) and not Keyword.get(opts, :force, false) do
+          {:error, :errored}
+        else
+          spec = {Polianka.Topic.Supervisor, Keyword.put(opts, :topic, topic)}
+
+          case DynamicSupervisor.start_child(Polianka.Topics, spec) do
+            {:ok, _sup} -> wait_registered(topic, 50)
+            {:error, {:already_started, _}} -> wait_registered(topic, 50)
+            {:error, {:shutdown, {:failed_to_start_child, _, {:already_started, pid}}}} -> {:ok, pid}
+            {:error, e} -> {:error, e}
+          end
+        end
+    end
+  end
+
+  defp wait_registered(topic, 0), do: if(p = whereis(topic), do: {:ok, p}, else: {:error, :not_started})
+
+  defp wait_registered(topic, n) do
+    case whereis(topic) do
+      nil ->
+        Process.sleep(10)
+        wait_registered(topic, n - 1)
+
+      pid ->
+        {:ok, pid}
+    end
+  end
+
+  @doc """
+  Restart budget (§3.2): every `Topic.Server` start is recorded; the 6th start within 60 s marks the
+  topic errored (with the last crash reason) and the supervisor stops it instead of restarting, so a
+  crash loop never escalates to `Polianka.Topics`. Kept in :persistent_term (written only on starts).
+  """
+  def errored(topic), do: :persistent_term.get({__MODULE__, :errored, topic}, nil)
+  def errored?(topic), do: errored(topic) != nil
+
+  def clear_errored(topic) do
+    :persistent_term.erase({__MODULE__, :errored, topic})
+    :persistent_term.erase({__MODULE__, :starts, topic})
+    :ok
+  end
+
+  @doc false
+  def note_start(topic, now_ms \\ System.monotonic_time(:millisecond)) do
+    starts = [now_ms | :persistent_term.get({__MODULE__, :starts, topic}, [])] |> Enum.filter(&(now_ms - &1 < 60_000))
+    :persistent_term.put({__MODULE__, :starts, topic}, Enum.take(starts, 6))
+
+    if length(starts) > 5 do
+      :persistent_term.put({__MODULE__, :errored, topic}, %{reason: :restart_budget, at: DateTime.utc_now() |> DateTime.to_iso8601()})
+      :errored
+    else
+      :ok
+    end
+  end
+
+  # ---- calls (all bounded) ----
+
+  @doc "Append hub-origin events (maps with type/payload/node/takeaway/class). {:ok, [seq]}."
+  def append(topic, events, timeout \\ @default_timeout), do: call(topic, {:append, events}, timeout)
+
+  @doc "Projection state of the topic."
+  def projection_state(topic, timeout \\ @default_timeout), do: call(topic, :projection, timeout)
+  def rows(topic, table, timeout \\ @default_timeout), do: call(topic, {:rows, table}, timeout)
+  def info(topic, timeout \\ @default_timeout), do: call(topic, :info, timeout)
+
+  @doc """
+  Create a command for the topic's root (hub.py `create_command`): sent now when the root is connected,
+  queued when the op is queueable (wire `x-op-meta` q), else `{:error, :offline_node}`.
+  `attrs`: %{"op", "args", "node", "actor", "via", "idem_key"}.
+  """
+  def command(topic, attrs, timeout \\ @default_timeout), do: call(topic, {:command, attrs}, timeout)
+
+  @doc "Wait for a command's result. {:ok, cmd} (done or still pending at timeout)."
+  def await_command(topic, id, timeout \\ @default_timeout) do
+    call(topic, {:await_command, id, timeout}, timeout + 1_000)
+  end
+
+  def get_command(topic, id, timeout \\ @default_timeout), do: call(topic, {:get_command, id}, timeout)
+
+  @doc false
+  def call(topic, msg, timeout) do
+    case whereis(topic) do
+      nil ->
+        {:error, :no_topic}
+
+      pid ->
+        try do
+          GenServer.call(pid, msg, timeout)
+        catch
+          :exit, {:timeout, _} -> {:error, :timeout}
+          :exit, {:noproc, _} -> {:error, :no_topic}
+          :exit, {reason, _} -> {:error, {:exit, reason}}
+        end
+    end
+  end
+
+  defdelegate server_child_spec(opts), to: Server, as: :child_spec
+end

@@ -1,0 +1,91 @@
+defmodule Polianka.Worktrees.Dirty do
+  @moduledoc """
+  Dirty state without waiting on the repo serializer (§7.1).
+
+  - `tracked_dirty?/2`: `git diff-index --quiet HEAD --` (0.08-0.12 s on NFS), 2.5 s cap so
+    a gate stays under jcode's 3 s auto-background (spike finding 4). Timeout = `{:error, :timeout}`,
+    callers fail closed.
+  - `untracked/2`: answered from an ETS cache with its age; a stale or missing entry triggers
+    one background `git ls-files --others --exclude-standard` (0.5-2.4 s on NFS).
+  """
+  use GenServer
+  alias Polianka.Worktrees.Git
+
+  @table __MODULE__
+  @stale_ms 30_000
+
+  def start_link(_), do: GenServer.start_link(__MODULE__, [], name: __MODULE__)
+
+  def tracked_dirty?(path, timeout \\ 2_500) do
+    case Git.code(path, ["diff-index", "--quiet", "HEAD", "--"], timeout: timeout) do
+      {:ok, 0, _} -> {:ok, false}
+      {:ok, 1, _} -> {:ok, true}
+      {:ok, c, out} -> {:error, {:exit, c, out}}
+      e -> e
+    end
+  end
+
+  @doc """
+  Cached untracked files: `{:ok, files, age_ms}` or `{:ok, :unknown, nil}` while the first scan
+  runs. Options: `max_age` (ms, 30 s) beyond which a refresh is started (answer still returned).
+  """
+  def untracked(path, opts \\ []) do
+    path = Path.expand(path)
+    max_age = Keyword.get(opts, :max_age, @stale_ms)
+    now = System.monotonic_time(:millisecond)
+
+    case :ets.lookup(@table, path) do
+      [{^path, at, files}] ->
+        if now - at > max_age, do: refresh(path)
+        {:ok, files, now - at}
+
+      [] ->
+        refresh(path)
+        {:ok, :unknown, nil}
+    end
+  end
+
+  @doc "Start a background scan (deduplicated per path)."
+  def refresh(path), do: GenServer.cast(__MODULE__, {:refresh, Path.expand(path)})
+
+  @doc "Drop the cache entry (worktree recycled or removed)."
+  def forget(path), do: :ets.delete(@table, Path.expand(path))
+
+  @impl true
+  def init(_) do
+    :ets.new(@table, [:named_table, :public, :set, read_concurrency: true])
+    {:ok, %{running: %{}}}
+  end
+
+  @impl true
+  def handle_cast({:refresh, path}, st) do
+    if Enum.any?(st.running, fn {_, p} -> p == path end) do
+      {:noreply, st}
+    else
+      t =
+        Task.Supervisor.async_nolink(Polianka.Worktrees.Tasks, fn ->
+          {path, Git.run(path, ["ls-files", "-z", "--others", "--exclude-standard"], timeout: 60_000)}
+        end)
+
+      {:noreply, put_in(st.running[t.ref], path)}
+    end
+  end
+
+  @impl true
+  def handle_info({ref, {path, res}}, st) when is_reference(ref) do
+    Process.demonitor(ref, [:flush])
+
+    case res do
+      {:ok, out} ->
+        files = out |> String.split(<<0>>, trim: true)
+        :ets.insert(@table, {path, System.monotonic_time(:millisecond), files})
+
+      _ ->
+        :ok
+    end
+
+    {:noreply, %{st | running: Map.delete(st.running, ref)}}
+  end
+
+  def handle_info({:DOWN, ref, _, _, _}, st), do: {:noreply, %{st | running: Map.delete(st.running, ref)}}
+end

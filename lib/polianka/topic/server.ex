@@ -1,0 +1,632 @@
+defmodule Polianka.Topic.Server do
+  @moduledoc """
+  The single writer of one topic (§3.2): appends events (hub- and ext-origin) to the store, folds them
+  into the projection, tracks ext ack state, owns the live ext connection and the command queue
+  (ws.py / hub.py semantics; see Polianka.Topic for the public API).
+
+  Messages from `PoliankaWeb.ExtSocket` (all calls bounded by the socket):
+    {:hello, pid, frame}            -> {:ok, welcome_frames} | {:error, code, reason}
+    {:ext_events, pid, [env]}       -> {:ok, ack_seq}
+    {:snapshot, pid, frame}         (cast)
+    {:cmd_result, pid, frame}       (cast)
+    {:conn_closed, pid, reason, bye_reason} (cast; also detected via monitor)
+  The socket process receives {:ext_send, frame} and {:ext_close, code, reason}.
+  """
+  use GenServer, restart: :transient
+  require Logger
+
+  alias Polianka.Topic
+  alias Polianka.Topic.Ingest
+
+  @checkpoint_every 200
+  @gap_timeout_ms 30_000
+
+  def child_spec(opts) do
+    %{id: Polianka.Topic.Server, start: {__MODULE__, :start_link, [opts]}, restart: :transient}
+  end
+
+  def start_link(opts) do
+    topic = Keyword.fetch!(opts, :topic)
+    GenServer.start_link(__MODULE__, opts, name: Topic.via(topic))
+  end
+
+  # ---------------------------------------------------------------- init / replay
+
+  @impl true
+  def init(opts) do
+    topic = Keyword.fetch!(opts, :topic)
+
+    case Topic.note_start(topic) do
+      :errored ->
+        Logger.error("topic #{topic}: restart budget exhausted, marked errored")
+        :ignore
+
+      :ok ->
+        st = %{
+          topic: topic,
+          store: Topic.store(),
+          store_name: Topic.store_name(),
+          proj_mod: Topic.projection(),
+          proj: nil,
+          seq: 0,
+          since_ckpt: 0,
+          ingest: Ingest.new(),
+          conn: nil,
+          host: nil,
+          hello: nil,
+          ext_offline: false,
+          commands: %{},
+          waiters: %{},
+          snap_sha: %{},
+          deleted: false
+        }
+
+        {:ok, restore(st)}
+    end
+  end
+
+  defp restore(st) do
+    {seq, term} =
+      case safe(fn -> st.store.checkpoint_get(st.store_name, st.topic) end) do
+        {s, t} when is_integer(s) and is_map(t) -> {s, t}
+        _ -> {0, %{}}
+      end
+
+    st = %{
+      st
+      | seq: seq,
+        proj: Map.get(term, :proj) || st.proj_mod.new(),
+        ingest: Map.get(term, :ingest) || Ingest.new(),
+        host: Map.get(term, :host),
+        deleted: Map.get(term, :deleted, false),
+        commands: Map.get(term, :commands, %{})
+    }
+
+    st = replay(st, seq)
+
+    # ext_seq is not a store column: the ack state has its own small checkpoint row, written per ext batch
+    case safe(fn -> st.store.checkpoint_get(st.store_name, ingest_key(st.topic)) end) do
+      {_, %Ingest{} = ing} -> %{st | ingest: ing}
+      {_, ing} when is_map(ing) -> %{st | ingest: Map.merge(st.ingest, ing)}
+      _ -> st
+    end
+  end
+
+  defp ingest_key(topic), do: "ingest:" <> topic
+
+  defp save_ingest(st) do
+    safe(fn -> st.store.checkpoint_put(st.store_name, ingest_key(st.topic), st.seq, st.ingest) end)
+    st
+  end
+
+  defp replay(st, after_seq) do
+    evs =
+      case safe(fn -> st.store.read(st.store_name, st.topic, after_seq, 1000) end) do
+        {:ok, l} when is_list(l) -> l
+        l when is_list(l) -> l
+        _ -> []
+      end
+
+    case evs do
+      [] ->
+        st
+
+      _ ->
+        st = Enum.reduce(evs, st, &fold/2)
+        replay(st, st.seq)
+    end
+  end
+
+  defp fold(ev, st) do
+    st = %{st | proj: st.proj_mod.apply(st.proj, ev), seq: max(st.seq, ev["seq"] || st.seq)}
+
+    case ev do
+      %{"origin" => "ext", "ext_seq" => n} when is_integer(n) -> %{st | ingest: Ingest.note(st.ingest, n)}
+      %{"type" => "topic.hello", "payload" => %{"host" => h}} -> %{st | host: h}
+      # tombstone (hub archive.py): the topic was deleted permanently; roots are refused with 4006
+      %{"type" => "topic.deleted"} -> %{st | deleted: true}
+      _ -> st
+    end
+  end
+
+  defp safe(f) do
+    f.()
+  rescue
+    e -> {:error, e}
+  catch
+    :exit, r -> {:error, r}
+  end
+
+  # ---------------------------------------------------------------- append core
+
+  defp now_iso, do: DateTime.utc_now() |> DateTime.to_iso8601()
+
+  defp class_of(type) do
+    case Map.get(Polianka.Protocol.Generated.events(), type) do
+      %{class: c} -> to_string(c)
+      _ -> "fact"
+    end
+  rescue
+    _ -> "fact"
+  end
+
+  defp build(st, attrs, origin) do
+    a = Map.new(attrs, fn {k, v} -> {to_string(k), v} end)
+    type = a["type"]
+
+    %{
+      "id" => a["id"] || "e_" <> Base.encode16(:crypto.strong_rand_bytes(10), case: :lower),
+      "topic" => st.topic,
+      "node" => a["node"] || (st.hello && st.hello["node"]),
+      "gen" => a["gen"] || (st.hello && st.hello["gen"]),
+      "ts" => a["ts"] || now_iso(),
+      "received_at" => now_iso(),
+      "type" => type,
+      "class" => a["class"] || class_of(type),
+      "takeaway" => a["takeaway"],
+      "origin" => origin,
+      "v" => a["v"] || 2,
+      "payload" => a["payload"] || %{}
+    }
+    |> then(fn e -> if a["ext_seq"], do: Map.put(e, "ext_seq", a["ext_seq"]), else: e end)
+  end
+
+  defp do_append(st, []), do: {:ok, [], st}
+
+  defp do_append(st, events) do
+    case safe(fn -> st.store.append(st.store_name, st.topic, events, 10_000) end) do
+      {:ok, seqs} when is_list(seqs) ->
+        stored = Enum.zip_with(events, seqs, fn e, s -> Map.put(e, "seq", s) end)
+        # idempotent re-append returns already-assigned seqs; only fold new ones
+        fresh = Enum.filter(stored, &(&1["seq"] > st.seq))
+        st = Enum.reduce(fresh, st, &fold/2)
+        st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
+        broadcast(st, fresh)
+        {:ok, seqs, st}
+
+      other ->
+        {:error, other, st}
+    end
+  end
+
+  defp broadcast(_st, []), do: :ok
+
+  defp broadcast(st, evs) do
+    if Process.whereis(Polianka.PubSub) do
+      Phoenix.PubSub.broadcast(Polianka.PubSub, "topic:" <> st.topic, {:topic_events, st.topic, evs})
+    end
+
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  defp maybe_checkpoint(%{since_ckpt: n} = st) when n < @checkpoint_every, do: st
+  defp maybe_checkpoint(st), do: checkpoint(st)
+
+  defp checkpoint(st) do
+    term = %{proj: st.proj, ingest: st.ingest, host: st.host, commands: st.commands, deleted: st.deleted}
+    safe(fn -> st.store.checkpoint_put(st.store_name, st.topic, st.seq, term) end)
+    %{st | since_ckpt: 0}
+  end
+
+  # ---------------------------------------------------------------- calls
+
+  @impl true
+  def handle_call({:append, events}, _from, st) do
+    evs = Enum.map(events, &build(st, &1, "hub"))
+
+    case do_append(st, evs) do
+      {:ok, seqs, st} -> {:reply, {:ok, seqs}, st}
+      {:error, e, st} -> {:reply, {:error, e}, st}
+    end
+  end
+
+  def handle_call(:projection, _from, st), do: {:reply, {:ok, st.proj}, st}
+  def handle_call({:rows, t}, _from, st), do: {:reply, {:ok, st.proj_mod.rows(st.proj, t)}, st}
+
+  def handle_call(:info, _from, st) do
+    {:reply,
+     {:ok,
+      %{
+        topic: st.topic,
+        seq: st.seq,
+        host: st.host,
+        connected: st.conn != nil,
+        gen: st.hello && st.hello["gen"],
+        ack: Ingest.contiguous_high(st.ingest),
+        commands: map_size(st.commands)
+      }}, st}
+  end
+
+  def handle_call({:get_command, id}, _from, st), do: {:reply, Map.fetch(st.commands, id) |> ok_or(:not_found), st}
+
+  def handle_call({:await_command, id, timeout}, from, st) do
+    case Map.fetch(st.commands, id) do
+      :error ->
+        {:reply, {:error, :not_found}, st}
+
+      {:ok, %{"status" => s} = c} when s in ["ok", "failed"] ->
+        {:reply, {:ok, c}, st}
+
+      {:ok, _} ->
+        ref = make_ref()
+        Process.send_after(self(), {:await_timeout, id, ref}, timeout)
+        {:noreply, %{st | waiters: Map.update(st.waiters, id, [{from, ref}], &[{from, ref} | &1])}}
+    end
+  end
+
+  def handle_call({:command, attrs}, _from, st) do
+    a = Map.new(attrs, fn {k, v} -> {to_string(k), v} end)
+    op = a["op"]
+    q = queueable?(op)
+
+    dup =
+      a["idem_key"] &&
+        Enum.find_value(st.commands, fn {_, c} -> if c["idem_key"] == a["idem_key"], do: c end)
+
+    cond do
+      dup ->
+        {:reply, {:ok, dup}, st}
+
+      st.conn == nil and not q ->
+        {:reply, {:error, :offline_node}, st}
+
+      true ->
+        cmd = %{
+          "id" => a["id"] || "c_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower),
+          "op" => op,
+          "args" => a["args"] || %{},
+          "node" => a["node"] || (st.hello && st.hello["node"]),
+          "actor" => a["actor"],
+          "via" => a["via"],
+          "idem_key" => a["idem_key"],
+          "created_at" => now_iso(),
+          "queueable" => q,
+          "status" => "queued",
+          "gen" => nil
+        }
+
+        cmd = if st.conn, do: send_cmd(st, cmd), else: cmd
+        {:reply, {:ok, cmd}, %{st | commands: Map.put(st.commands, cmd["id"], cmd)}}
+    end
+  end
+
+  # ---- ext queries (hub query.py, core §7.7): the subset a root needs to run a topic
+
+  def handle_call({:query, op, args}, _from, st) do
+    {:reply, query(op, args, st), st}
+  end
+
+  # ---- ext connection
+
+  def handle_call({:hello, pid, f}, _from, st) do
+    topic_obj = f["topic"] || %{}
+    host = f["host"] || topic_obj["host"]
+
+    cond do
+      st.deleted ->
+        {:reply, {:error, 4006, "topic_deleted"}, st}
+
+      st.host != nil and host != nil and host != st.host ->
+        {:reply, {:error, 4004, "topic_host_conflict"}, st}
+
+      true ->
+        st = supersede(st, pid)
+        ref = Process.monitor(pid)
+        gen = f["gen"]
+        node = topic_obj["root_session"] || f["node"]
+
+        payload =
+          %{
+            "topic" => topic_obj |> Map.delete("project") |> Map.put("host", host),
+            "host" => host,
+            "hostname" => f["hostname"],
+            "capabilities" => f["capabilities"] || [],
+            "gen" => gen,
+            "last_acked_seq" => f["last_acked_seq"],
+            "proto" => f["proto"]
+          }
+          |> Map.merge(Map.take(f, ["ext_release", "root_mode", "ext_live"]))
+
+        st = %{st | conn: {pid, ref}, host: host || st.host, hello: %{"gen" => gen, "node" => node}, ext_offline: false}
+        ev = build(st, %{"type" => "topic.hello", "payload" => payload, "node" => node, "gen" => gen}, "hub")
+        {_, _, st} = do_append(st, [ev])
+
+        # pending commands: queued ones resent with this gen; sent non-queueable ones are stale
+        {pending, st} =
+          Enum.reduce(Enum.sort_by(Map.values(st.commands), & &1["created_at"]), {[], st}, fn c, {acc, st} ->
+            case {c["status"], c["queueable"]} do
+              {"queued", _} ->
+                c = %{c | "status" => "sent", "gen" => gen}
+                {[cmd_frame(c, nil) | acc], put_cmd(st, c)}
+
+              {"sent", true} ->
+                c = %{c | "gen" => gen}
+                {[cmd_frame(c, nil) | acc], put_cmd(st, c)}
+
+              {"sent", _} ->
+                {acc, finish(st, c, "failed", "stale_generation", nil, nil)}
+
+              _ ->
+                {acc, st}
+            end
+          end)
+
+        welcome = %{
+          "t" => "welcome",
+          "hub_seq_high" => Ingest.contiguous_high(st.ingest),
+          "server_time" => now_iso(),
+          "watched" => [],
+          "pending_commands" => Enum.reverse(pending)
+        }
+
+        {:reply, {:ok, [welcome]}, st}
+    end
+  end
+
+  def handle_call({:ext_events, pid, envs}, _from, st) do
+    if current?(st, pid) do
+      now = System.monotonic_time(:millisecond)
+
+      {evs, st} =
+        Enum.reduce(envs, {[], st}, fn env, {acc, st} ->
+          cond do
+            not is_map(env) or env["topic"] != st.topic or not is_binary(env["id"]) or not is_binary(env["type"]) ->
+              {acc, st}
+
+            env["type"] == "topic.offline" and (env["gen"] == nil or env["gen"] == st.hello["gen"]) ->
+              {[ext_event(st, env) | acc], %{st | ext_offline: true}}
+
+            true ->
+              {[ext_event(st, env) | acc], st}
+          end
+        end)
+
+      evs = Enum.reverse(evs)
+
+      case do_append(st, evs) do
+        {:ok, _, st} ->
+          ing = Enum.reduce(evs, st.ingest, &Ingest.note(&2, &1["ext_seq"], now))
+          {ing, _gap} = Ingest.declare_gap(ing, now, @gap_timeout_ms)
+          st = save_ingest(%{st | ingest: ing})
+          {:reply, {:ok, Ingest.contiguous_high(ing)}, st}
+
+        {:error, e, st} ->
+          {:reply, {:error, e}, st}
+      end
+    else
+      {:reply, {:error, :not_current}, st}
+    end
+  end
+
+  defp ext_event(st, env) do
+    {payload, v} = upcast(env["type"], env["payload"] || %{}, env["v"] || 2)
+
+    build(
+      st,
+      %{
+        "id" => env["id"],
+        "type" => env["type"],
+        "node" => env["node"],
+        "gen" => env["gen"],
+        "ts" => env["ts"],
+        "takeaway" => env["takeaway"],
+        "class" => env["class"],
+        "v" => v,
+        "payload" => payload,
+        "ext_seq" => env["seq"]
+      },
+      "ext"
+    )
+  end
+
+  defp upcast(type, payload, v) do
+    case Polianka.Protocol.Upcast.upcast(type, payload, v) do
+      {p, v2} when is_map(p) -> {p, v2}
+      {:ok, p, v2} -> {p, v2}
+      p when is_map(p) -> {p, 2}
+      _ -> {payload, v}
+    end
+  rescue
+    _ -> {payload, v}
+  end
+
+  @impl true
+  def handle_cast({:snapshot, pid, f}, st) do
+    if current?(st, pid) and is_binary(f["node"] || (f["session"] || %{})["id"]) do
+      session = f["session"] || %{}
+      node = f["node"] || session["id"]
+      payload = %{"session" => session, "transcript_tail" => f["transcript_tail"] || []}
+      sha = :crypto.hash(:sha256, :erlang.term_to_binary(payload))
+
+      if Map.get(st.snap_sha, node) == sha do
+        {:noreply, st}
+      else
+        ev = build(st, %{"type" => "node.snapshot", "class" => "control", "node" => node, "payload" => payload}, "snapshot")
+        {_, _, st} = do_append(st, [ev])
+        {:noreply, %{st | snap_sha: Map.put(st.snap_sha, node, sha)}}
+      end
+    else
+      {:noreply, st}
+    end
+  end
+
+  def handle_cast({:cmd_result, _pid, f}, st) do
+    case Map.fetch(st.commands, f["id"]) do
+      {:ok, c} ->
+        {status, err} = if f["ok"], do: {"ok", nil}, else: {"failed", f["error"] || "refused"}
+        {:noreply, finish(st, c, status, err, f["detail"], f["data"])}
+
+      :error ->
+        {:noreply, st}
+    end
+  end
+
+  def handle_cast({:conn_closed, pid, reason, bye}, st), do: {:noreply, closed(st, pid, reason, bye)}
+
+  @impl true
+  def handle_info({:DOWN, _ref, :process, pid, _}, st), do: {:noreply, closed(st, pid, "connection_lost", nil)}
+
+  def handle_info({:await_timeout, id, ref}, st) do
+    {mine, rest} = Enum.split_with(Map.get(st.waiters, id, []), fn {_, r} -> r == ref end)
+    Enum.each(mine, fn {from, _} -> GenServer.reply(from, Map.fetch(st.commands, id) |> ok_or(:not_found)) end)
+    {:noreply, %{st | waiters: Map.put(st.waiters, id, rest)}}
+  end
+
+  def handle_info(_, st), do: {:noreply, st}
+
+  @impl true
+  def terminate(_reason, st), do: checkpoint(st)
+
+  # ---------------------------------------------------------------- queries
+
+  @max_limit 500
+  @rank %{"urgent" => 4, "high" => 3, "normal" => 2, "low" => 1}
+
+  @doc false
+  def query(_op, args, _st) when not is_map(args), do: {:error, "invalid_args"}
+
+  def query("inbox", args, st) do
+    state = args["state"] || "open"
+
+    if (args["scope"] || "topic") in ["topic", "project", "all"] do
+      items =
+        st.proj_mod.rows(st.proj, "inbox_items")
+        |> Enum.filter(&(&1["topic"] == st.topic))
+        |> Enum.map(&inbox_item/1)
+        |> Enum.filter(fn i -> state == "all" or i["state"] == state end)
+        |> Enum.sort_by(&{-Map.get(@rank, &1["priority"], 0), -(&1["score"] || 0), &1["created_at"] || ""})
+        |> Enum.take(limit(args, 50))
+
+      {:ok, %{"items" => items}}
+    else
+      {:error, "invalid_args"}
+    end
+  rescue
+    _ -> {:error, "invalid_args"}
+  end
+
+  # D123: the hub tracks which ext release is live; a single-core install has no stale topics to list
+  def query("stale_topics", args, _st), do: {:ok, %{"live" => args["live"], "topics" => []}}
+
+  def query("seen", %{"node" => n}, st) when is_binary(n), do: {:ok, %{"ok" => true, "rowid" => st.seq}}
+  def query("seen", _, _), do: {:error, "invalid_args"}
+  def query(_, _, _), do: {:error, "not_supported"}
+
+  defp limit(args, d) do
+    case args["limit"] do
+      n when is_integer(n) and n > 0 -> min(n, @max_limit)
+      _ -> d
+    end
+  end
+
+  defp inbox_item(r) do
+    r =
+      Enum.reduce(["why", "suggested", "moved_why"], r, fn k, r ->
+        case r[k] do
+          v when is_binary(v) ->
+            case JSON.decode(v) do
+              {:ok, d} -> Map.put(r, k, d)
+              _ -> r
+            end
+
+          _ ->
+            r
+        end
+      end)
+
+    Map.merge(r, %{"priority" => r["floor_priority"] || r["priority"], "snoozed" => false, "snoozed_until" => nil})
+  end
+
+  # ---------------------------------------------------------------- helpers
+
+  defp ok_or({:ok, v}, _), do: {:ok, v}
+  defp ok_or(:error, e), do: {:error, e}
+
+  defp current?(%{conn: {p, _}}, pid), do: p == pid
+  defp current?(_, _), do: false
+
+  defp queueable?(op) do
+    case Map.get(Polianka.Protocol.Generated.ops(), op) do
+      %{q: q} -> q == true
+      _ -> false
+    end
+  rescue
+    _ -> false
+  end
+
+  defp cmd_frame(c, gen) do
+    %{
+      "t" => "cmd",
+      "id" => c["id"],
+      "gen" => gen,
+      "node" => c["node"],
+      "op" => c["op"],
+      "args" => c["args"],
+      "actor" => c["actor"],
+      "via" => c["via"],
+      "created_at" => c["created_at"]
+    }
+  end
+
+  defp send_cmd(%{conn: {pid, _}, hello: h}, c) do
+    send(pid, {:ext_send, cmd_frame(c, h["gen"])})
+    %{c | "status" => "sent", "gen" => h["gen"]}
+  end
+
+  defp put_cmd(st, c), do: %{st | commands: Map.put(st.commands, c["id"], c)}
+
+  defp finish(st, c, status, err, detail, data) do
+    c = Map.merge(c, %{"status" => status, "error" => err, "detail" => detail, "data" => data, "done_at" => now_iso()})
+    {ws, waiters} = Map.pop(st.waiters, c["id"], [])
+    Enum.each(ws, fn {from, _} -> GenServer.reply(from, {:ok, c}) end)
+    %{put_cmd(st, c) | waiters: waiters}
+  end
+
+  defp supersede(%{conn: {old, ref}} = st, pid) when old != pid do
+    Process.demonitor(ref, [:flush])
+    send(old, {:ext_close, 4001, "superseded"})
+    requeue(%{st | conn: nil})
+  end
+
+  defp supersede(%{conn: {_, ref}} = st, _pid) do
+    Process.demonitor(ref, [:flush])
+    %{st | conn: nil}
+  end
+
+  defp supersede(st, _), do: st
+
+  defp requeue(st) do
+    Enum.reduce(Map.values(st.commands), st, fn
+      %{"status" => "sent", "queueable" => true} = c, st -> put_cmd(st, %{c | "status" => "queued"})
+      _, st -> st
+    end)
+  end
+
+  defp closed(st, pid, reason, bye) do
+    if current?(st, pid) do
+      {_, ref} = st.conn
+      Process.demonitor(ref, [:flush])
+      st = %{st | conn: nil}
+
+      st =
+        if st.ext_offline do
+          st
+        else
+          ev = build(st, %{"type" => "topic.offline", "payload" => %{"reason" => bye || reason}}, "hub")
+          {_, _, st} = do_append(st, [ev])
+          st
+        end
+
+      Enum.reduce(Map.values(st.commands), st, fn
+        %{"status" => "sent", "queueable" => true} = c, st -> put_cmd(st, %{c | "status" => "queued"})
+        %{"status" => "sent"} = c, st -> finish(st, c, "failed", if(reason == "idle_timeout", do: "timeout", else: "connection_lost"), nil, nil)
+        _, st -> st
+      end)
+      |> checkpoint()
+    else
+      st
+    end
+  end
+end

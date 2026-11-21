@@ -1,0 +1,291 @@
+defmodule PoliankaWeb.ExtSocket do
+  @moduledoc """
+  `/ws/ext`, the root extension's connection (hub ingest/ws.py, wire protocol §7). A Plug placed in
+  the endpoint before `Plug.Parsers`: upgrades GET /ws/ext, passes everything else through.
+  One process per connection (WebSock); all topic state lives in `Polianka.Topic.Server`.
+
+  Close codes: 1001 hello_timeout|idle_timeout, 4000 bad_frame, 4001 superseded, 4002 auth,
+  4003 proto_unsupported, 4004 topic_host_conflict, 4005 too_large, 4006 topic_deleted.
+  Queries (`t: "query"`): inbox, stale_topics, seen; other ops answer `not_supported` (hub query.py).
+  """
+  @behaviour Plug
+
+  @text_max 4 * 1_048_576
+
+  # ---------------------------------------------------------------- Plug
+
+  @impl Plug
+  def init(opts), do: opts
+
+  @impl Plug
+  def call(%Plug.Conn{path_info: ["ws", "ext"]} = conn, _opts) do
+    conn
+    |> WebSockAdapter.upgrade(PoliankaWeb.ExtSocket.Conn, %{}, timeout: :infinity, max_frame_size: @text_max * 2, compress: false)
+    |> Plug.Conn.halt()
+  end
+
+  def call(conn, _opts), do: conn
+
+end
+
+defmodule PoliankaWeb.ExtSocket.Conn do
+  @moduledoc "WebSock handler for one `/ws/ext` connection (see PoliankaWeb.ExtSocket)."
+  @behaviour WebSock
+  require Logger
+
+  alias Polianka.Topic
+  alias Polianka.Topic.HostAuth
+
+  @chunk_max 1_048_576
+  @text_max 4 * 1_048_576
+  @batch_max 256
+  @call_timeout 15_000
+
+  defp opt(k, d), do: Application.get_env(:polianka, PoliankaWeb.ExtSocket, []) |> Keyword.get(k, d)
+
+  # ---------------------------------------------------------------- WebSock
+
+  @impl WebSock
+  def init(_) do
+    Process.send_after(self(), :hello_timeout, opt(:hello_timeout_ms, 10_000))
+
+    {:ok,
+     %{
+       topic: nil,
+       server: nil,
+       last_rx: now(),
+       buf: [],
+       nbuf: 0,
+       blobs: %{},
+       bye: nil
+     }}
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+
+  @impl WebSock
+  def handle_in({data, opcode: :binary}, st) do
+    st = %{st | last_rx: now()}
+
+    cond do
+      st.topic == nil -> close(4000, "bad_frame", st)
+      byte_size(data) > @chunk_max + 40 -> close(4005, "too_large", st)
+      true -> blob_chunk(data, st)
+    end
+  end
+
+  def handle_in({data, opcode: :text}, st) do
+    st = %{st | last_rx: now()}
+
+    cond do
+      byte_size(data) > @text_max ->
+        close(4005, "too_large", st)
+
+      true ->
+        case JSON.decode(data) do
+          {:ok, %{"t" => t} = f} when is_binary(t) -> frame(t, f, st)
+          _ -> close(4000, "bad_frame", st)
+        end
+    end
+  end
+
+  # ---- handshake
+
+  defp frame("hello", f, %{topic: nil} = st) do
+    tid = get_in(f, ["topic", "id"])
+
+    cond do
+      f["proto"] not in [1, 2] ->
+        close(4003, "proto_unsupported", st)
+
+      HostAuth.check(f["token"], f["host"]) == :error ->
+        Logger.warning("ext auth failure for host #{inspect(f["host"])}")
+        close(4002, "auth", st)
+
+      not (is_binary(tid) and String.starts_with?(tid, "t_")) ->
+        close(4000, "bad_frame", st)
+
+      true ->
+        with {:ok, pid} <- Topic.ensure_started(tid),
+             {:ok, frames} <- Topic.call(tid, {:hello, self(), f}, @call_timeout) do
+          Process.send_after(self(), :ping, opt(:ping_ms, 15_000))
+          st = %{st | topic: tid, server: pid}
+          {:push, Enum.map(frames, &{:text, JSON.encode!(&1)}), st}
+        else
+          {:error, code, reason} when is_integer(code) -> close(code, reason, st)
+          other ->
+            Logger.error("ext hello for #{tid} failed: #{inspect(other)}")
+            close(1011, "topic_unavailable", st)
+        end
+    end
+  end
+
+  defp frame(_t, _f, %{topic: nil} = st), do: close(4000, "bad_frame", st)
+  defp frame("hello", _f, st), do: close(4000, "bad_frame", st)
+
+  # ---- events (batched: flushed when the mailbox drains or at 256)
+
+  defp frame("event", f, st) do
+    env = f["event"] || %{}
+    if st.nbuf == 0, do: send(self(), :flush)
+    st = %{st | buf: [env | st.buf], nbuf: st.nbuf + 1}
+    if st.nbuf >= @batch_max, do: flush(st), else: {:ok, st}
+  end
+
+  defp frame("snapshot", f, st) do
+    GenServer.cast(st.server, {:snapshot, self(), f})
+    {:ok, st}
+  end
+
+  defp frame("cmd_result", f, st) do
+    GenServer.cast(st.server, {:cmd_result, self(), f})
+    {:ok, st}
+  end
+
+  defp frame(t, f, st) when t in ["stream", "stream_hb", "stream_replay"] do
+    relay(st.topic, f)
+    {:ok, st}
+  end
+
+  defp frame("blob_offer", f, st) do
+    sha = (f["sha256"] || "") |> String.replace_prefix("sha256:", "") |> String.downcase()
+    bytes = f["bytes"]
+
+    cond do
+      not is_integer(bytes) or bytes < 0 or byte_size(sha) != 64 ->
+        close(4000, "bad_frame", st)
+
+      blob_have?(sha) ->
+        push(%{"t" => "blob_have", "sha256" => sha, "offset" => bytes}, st)
+
+      true ->
+        b = Map.get(st.blobs, sha, %{bytes: bytes, mime: f["mime"], acc: [], offset: 0})
+        push(%{"t" => "blob_want", "sha256" => sha, "offset" => b.offset}, %{st | blobs: Map.put(st.blobs, sha, b)})
+    end
+  end
+
+  defp frame("ping", _f, st), do: push(%{"t" => "pong"}, st)
+  defp frame("pong", _f, st), do: {:ok, st}
+  defp frame("bye", f, st), do: {:ok, %{st | bye: f["reason"] || "bye"}}
+
+  defp frame("query", f, st) do
+    res =
+      case Topic.call(st.topic, {:query, f["op"], f["args"] || %{}}, @call_timeout) do
+        {:ok, data} -> %{"ok" => true, "data" => data}
+        {:error, e} when is_binary(e) -> %{"ok" => false, "error" => e}
+        _ -> %{"ok" => false, "error" => "unavailable"}
+      end
+
+    push(Map.merge(%{"t" => "query_result", "id" => f["id"]}, res), st)
+  end
+
+  defp frame(_t, _f, st), do: {:ok, st}
+
+  # ---- info
+
+  @impl WebSock
+  def handle_info(:flush, st), do: flush(st)
+
+  def handle_info(:hello_timeout, %{topic: nil} = st), do: close(1001, "hello_timeout", st)
+  def handle_info(:hello_timeout, st), do: {:ok, st}
+
+  def handle_info(:ping, st) do
+    if now() - st.last_rx > opt(:idle_timeout_ms, 60_000) do
+      close(1001, "idle_timeout", st)
+    else
+      Process.send_after(self(), :ping, opt(:ping_ms, 15_000))
+      push(%{"t" => "ping"}, st)
+    end
+  end
+
+  def handle_info({:ext_send, f}, st), do: push(f, st)
+  def handle_info({:ext_close, code, reason}, st), do: {:stop, :normal, {code, reason}, %{st | topic: nil}}
+  def handle_info(_, st), do: {:ok, st}
+
+  @impl WebSock
+  def terminate(reason, st) do
+    if st.topic && st.server do
+      r =
+        case reason do
+          {:shutdown, :timeout} -> "idle_timeout"
+          _ -> "connection_lost"
+        end
+
+      GenServer.cast(st.server, {:conn_closed, self(), r, st.bye})
+    end
+
+    :ok
+  end
+
+  # ---------------------------------------------------------------- helpers
+
+  defp flush(%{nbuf: 0} = st), do: {:ok, st}
+
+  defp flush(st) do
+    envs = Enum.reverse(st.buf)
+    st = %{st | buf: [], nbuf: 0}
+
+    case Topic.call(st.topic, {:ext_events, self(), envs}, @call_timeout) do
+      {:ok, ack} -> push(%{"t" => "ack", "seq" => ack}, st)
+      {:error, :not_current} -> {:stop, :normal, {4001, "superseded"}, %{st | topic: nil}}
+      other ->
+        Logger.error("ext events for #{st.topic} not stored: #{inspect(other)}")
+        close(1011, "store_unavailable", st)
+    end
+  end
+
+  defp relay(topic, f) do
+    if Process.whereis(Polianka.PubSub),
+      do: Phoenix.PubSub.broadcast(Polianka.PubSub, "stream:" <> topic, {:ext_stream, topic, f})
+  end
+
+  defp blob_have?(sha) do
+    Topic.blobs().exists?(sha, store: Topic.store_name())
+  rescue
+    _ -> false
+  end
+
+  defp blob_chunk(<<offset::64, shab::binary-32, data::binary>>, st) do
+    sha = Base.encode16(shab, case: :lower)
+
+    case Map.fetch(st.blobs, sha) do
+      {:ok, %{offset: ^offset} = b} ->
+        b = %{b | acc: [b.acc | data], offset: offset + byte_size(data)}
+
+        cond do
+          b.offset < b.bytes ->
+            {:ok, %{st | blobs: Map.put(st.blobs, sha, b)}}
+
+          true ->
+            bin = IO.iodata_to_binary(b.acc)
+            st = %{st | blobs: Map.delete(st.blobs, sha)}
+
+            if Base.encode16(:crypto.hash(:sha256, bin), case: :lower) == sha and b.offset == b.bytes and store_blob(bin) do
+              push(%{"t" => "blob_have", "sha256" => sha, "offset" => b.bytes}, st)
+            else
+              push(%{"t" => "blob_want", "sha256" => sha, "offset" => 0}, %{st | blobs: Map.put(st.blobs, sha, %{b | acc: [], offset: 0})})
+            end
+        end
+
+      {:ok, b} ->
+        # out-of-order chunk: ask again from where we are
+        push(%{"t" => "blob_want", "sha256" => sha, "offset" => b.offset}, st)
+
+      :error ->
+        {:ok, st}
+    end
+  end
+
+  defp blob_chunk(_, st), do: close(4000, "bad_frame", st)
+
+  defp store_blob(bin) do
+    match?({:ok, _}, Topic.blobs().put(bin, store: Topic.store_name(), origin: "ext"))
+  rescue
+    e ->
+      Logger.error("blob put failed: #{inspect(e)}")
+      false
+  end
+
+  defp push(f, st), do: {:push, {:text, JSON.encode!(f)}, st}
+  defp close(code, reason, st), do: {:stop, :normal, {code, reason}, st}
+end

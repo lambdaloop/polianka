@@ -1,0 +1,129 @@
+defmodule Polianka.WorktreesTest do
+  use ExUnit.Case, async: false
+
+  alias Polianka.Worktrees
+  alias Polianka.Worktrees.{Git, Dirty}
+
+  setup do
+    root = Path.join(System.tmp_dir!(), "wt_test_#{System.unique_integer([:positive])}")
+    repo = Path.join(root, "repo")
+    File.mkdir_p!(repo)
+    git!(repo, ~w(init -q -b main))
+    git!(repo, ~w(config user.email t@t))
+    git!(repo, ~w(config user.name t))
+    File.write!(Path.join(repo, "a.txt"), "a\n")
+    git!(repo, ~w(add a.txt))
+    git!(repo, ~w(commit -q -m init))
+
+    start_supervised!(Worktrees)
+    on_exit(fn -> File.rm_rf!(root) end)
+    {:ok, root: root, repo: repo}
+  end
+
+  defp git!(dir, args) do
+    {out, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true)
+    String.trim(out)
+  end
+
+  defp wait_spares(repo, n, tries \\ 200) do
+    st = Worktrees.status(repo)
+
+    cond do
+      Enum.count(st.spares, fn {_, sp} -> sp.state == :ready end) >= n -> st
+      tries == 0 -> flunk("spares not ready: #{inspect(st)}")
+      true -> Process.sleep(25) && wait_spares(repo, n, tries - 1)
+    end
+  end
+
+  defp finish({:ok, %{path: _} = info}, _repo), do: {:ok, info}
+  defp finish({:pending, h}, repo), do: Worktrees.await(repo, h, 30_000)
+  defp finish({:ok, h}, repo), do: Worktrees.await(repo, h, 30_000)
+  defp finish(other, _), do: other
+
+  test "spawn takes a ready spare, then builds in background when the pool is empty", %{root: root, repo: repo} do
+    {:ok, _} = Worktrees.ensure_repo(repo, spares: 1, cap: 2, poll_ms: 0, pool_dir: Path.join(root, "pool"))
+    wait_spares(repo, 1)
+    tip = git!(repo, ~w(rev-parse HEAD))
+
+    {us, res} = :timer.tc(fn -> Worktrees.spawn(repo, Path.join(root, "w1"), "s/one") end)
+    assert {:ok, %{from_spare: true, commit: ^tip, branch: "s/one", path: p1}} = res
+    assert us < 1_000_000
+    assert File.read!(Path.join(p1, "a.txt")) == "a\n"
+    assert git!(p1, ~w(rev-parse --abbrev-ref HEAD)) == "s/one"
+
+    # second spawn right away: pool may be empty (refill in flight) -> pending or spare
+    {:ok, info2} = finish(Worktrees.spawn(repo, Path.join(root, "w2"), "s/two"), repo)
+    assert info2.commit == tip
+    assert File.exists?(Path.join(info2.path, "a.txt"))
+
+    st = Worktrees.status(repo)
+    assert Map.has_key?(st.leases, p1)
+  end
+
+  test "spawn at an explicit base", %{root: root, repo: repo} do
+    first = git!(repo, ~w(rev-parse HEAD))
+    File.write!(Path.join(repo, "b.txt"), "b\n")
+    git!(repo, ~w(add b.txt))
+    git!(repo, ~w(commit -q -m two))
+    {:ok, _} = Worktrees.ensure_repo(repo, spares: 1, poll_ms: 0, pool_dir: Path.join(root, "pool"))
+
+    {:ok, info} = finish(Worktrees.spawn(repo, Path.join(root, "old"), "s/old", base: first), repo)
+    assert info.commit == first
+    refute File.exists?(Path.join(info.path, "b.txt"))
+  end
+
+  test "lease owner death turns the worktree into an orphan; adopt reclaims it", %{root: root, repo: repo} do
+    {:ok, _} = Worktrees.ensure_repo(repo, spares: 1, poll_ms: 0, pool_dir: Path.join(root, "pool"))
+    wait_spares(repo, 1)
+    owner = spawn(fn -> receive do: (:stop -> :ok) end)
+    {:ok, info} = finish(Worktrees.spawn(repo, Path.join(root, "o"), "s/o", owner: owner), repo)
+    send(owner, :stop)
+    Process.sleep(100)
+    assert info.path in Worktrees.status(repo).orphans
+    assert :ok = Worktrees.adopt(repo, info.path)
+    refute info.path in Worktrees.status(repo).orphans
+  end
+
+  test "commit then land fast-forwards main; recycle returns the tree to the pool", %{root: root, repo: repo} do
+    {:ok, _} = Worktrees.ensure_repo(repo, spares: 1, cap: 3, poll_ms: 0, pool_dir: Path.join(root, "pool"))
+    {:ok, info} = finish(Worktrees.spawn(repo, Path.join(root, "c"), "s/c"), repo)
+    File.write!(Path.join(info.path, "a.txt"), "changed\n")
+    File.write!(Path.join(info.path, "new.txt"), "n\n")
+
+    assert {:ok, _} = finish(Worktrees.commit(repo, info.path, "edit", paths: ["new.txt"]), repo)
+    assert git!(info.path, ~w(status --porcelain)) == ""
+
+    assert {:ok, _} = finish(Worktrees.land(repo, "s/c"), repo)
+    assert git!(repo, ~w(rev-parse main)) == git!(info.path, ~w(rev-parse HEAD))
+
+    assert {:ok, _} = finish(Worktrees.recycle(repo, info.path), repo)
+    st = Worktrees.status(repo)
+    refute Map.has_key?(st.leases, info.path)
+  end
+
+  test "land refuses a non fast-forward", %{root: root, repo: repo} do
+    {:ok, _} = Worktrees.ensure_repo(repo, spares: 1, poll_ms: 0, pool_dir: Path.join(root, "pool"))
+    {:ok, info} = finish(Worktrees.spawn(repo, Path.join(root, "nf"), "s/nf"), repo)
+    File.write!(Path.join(info.path, "x.txt"), "x\n")
+    {:ok, _} = finish(Worktrees.commit(repo, info.path, "x", paths: ["x.txt"]), repo)
+    File.write!(Path.join(repo, "y.txt"), "y\n")
+    git!(repo, ~w(add y.txt))
+    git!(repo, ~w(commit -q -m y))
+    assert {:error, _} = finish(Worktrees.land(repo, "s/nf"), repo)
+  end
+
+  test "git timeout is enforced", %{repo: repo} do
+    assert {:error, :timeout} = Git.run(repo, ["-c", "alias.slow=!sleep 5", "slow"], timeout: 200)
+  end
+
+  test "dirty cache", %{repo: repo} do
+    assert {:ok, false} = Dirty.tracked_dirty?(repo)
+    File.write!(Path.join(repo, "a.txt"), "z\n")
+    assert {:ok, true} = Dirty.tracked_dirty?(repo)
+
+    File.write!(Path.join(repo, "u.txt"), "u\n")
+    assert {:ok, :unknown, nil} = Dirty.untracked(repo)
+    Process.sleep(500)
+    assert {:ok, ["u.txt"], _age} = Dirty.untracked(repo)
+  end
+end

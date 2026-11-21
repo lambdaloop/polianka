@@ -1,0 +1,287 @@
+Code.require_file("support/ws_client.exs", __DIR__)
+
+defmodule Polianka.TopicTest do
+  use ExUnit.Case, async: false
+
+  alias Polianka.Topic
+  alias Polianka.Topic.Ingest
+  alias Polianka.TopicTest.WsClient
+
+  @token "tok-e2e-ws"
+  @host "e2e-ws"
+
+  setup_all do
+    unless Process.whereis(Polianka.Topics), do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+    unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
+
+    dir = Path.join(System.tmp_dir!(), "pe_topic_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    store = :topic_test_store
+
+    start_supervised!(
+      {Polianka.EventStore,
+       path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off}
+    )
+
+    Application.put_env(:polianka, Polianka.Topic,
+      store: Polianka.EventStore,
+      store_name: store,
+      projection: Polianka.Projection,
+      blobs: Polianka.Blobs
+    )
+
+    Application.put_env(:polianka, PoliankaWeb.ExtSocket, hello_timeout_ms: 300, ping_ms: 15_000, idle_timeout_ms: 60_000)
+    Application.put_env(:polianka, :ext_hosts, %{@token => @host})
+    Polianka.Topic.HostAuth.reload()
+
+    {:ok, bandit} = start_supervised({Bandit, plug: PoliankaWeb.ExtSocket, port: 0, ip: {127, 0, 0, 1}})
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(bandit)
+    {:ok, port: port}
+  end
+
+  setup ctx do
+    topic = "t_#{ctx.test |> to_string() |> :erlang.md5() |> Base.encode16(case: :lower) |> binary_part(0, 12)}"
+    {:ok, topic: topic}
+  end
+
+  defp hello(topic, extra) do
+    Map.merge(
+      %{"t" => "hello", "proto" => 2, "token" => @token, "host" => @host, "hostname" => "box", "gen" => "g1",
+        "topic" => %{"id" => topic, "root_session" => "s_root", "title" => "T"}, "last_acked_seq" => 0},
+      extra
+    )
+  end
+
+  defp connect(port, topic, extra \\ %{}) do
+    {:ok, c} = WsClient.connect(port)
+    WsClient.send_json(c, hello(topic, extra))
+    {w, c} = WsClient.recv_t(c, "welcome")
+    assert %{"t" => "welcome"} = w
+    {w, c}
+  end
+
+  defp ev(topic, seq, type \\ "session.status", payload \\ %{"status" => "idle"}) do
+    %{"t" => "event",
+      "event" => %{"id" => "e_#{topic}_#{seq}", "seq" => seq, "topic" => topic, "node" => "s_root", "gen" => "g1",
+        "ts" => "2026-01-01T00:00:00Z", "type" => type, "v" => 2, "payload" => payload}}
+  end
+
+  defp events(topic) do
+    {:ok, l} = Polianka.EventStore.read(:topic_test_store, topic, 0, 10_000)
+    l
+  end
+
+  defp op_with(q) do
+    Polianka.Protocol.Generated.ops() |> Enum.find(fn {_, m} -> m.q == q end) |> elem(0)
+  end
+
+  defp eventually(f, n \\ 50) do
+    if f.() do
+      true
+    else
+      if n == 0, do: flunk("condition not met"), else: (Process.sleep(20); eventually(f, n - 1))
+    end
+  end
+
+  # ------------------------------------------------------------------ Ingest
+
+  test "ingest acks the contiguous high and declares old gaps" do
+    s = Ingest.new() |> Ingest.note(1, 0) |> Ingest.note(2, 0) |> Ingest.note(4, 0) |> Ingest.note(2, 0)
+    assert Ingest.contiguous_high(s) == 2
+    assert {^s, nil} = Ingest.declare_gap(s, 10, 1000)
+    {s, gap} = Ingest.declare_gap(s, 1000, 1000)
+    assert gap == {3, 3}
+    assert Ingest.contiguous_high(s) == 4
+    assert s.gap_since == nil
+  end
+
+  # ------------------------------------------------------------------ Server
+
+  test "hub appends fold into the projection and survive a restart", %{topic: t} do
+    {:ok, _} = Topic.ensure_started(t)
+    {:ok, [s1, s2]} = Topic.append(t, [%{type: "ledger.appended", payload: %{"entry" => %{"id" => "l1"}}}, %{"type" => "report.updated", "payload" => %{}}])
+    assert s2 == s1 + 1
+    assert [%{"type" => "ledger.appended", "origin" => "hub", "seq" => ^s1, "class" => _}, _] = events(t)
+
+    pid = Topic.whereis(t)
+    ref = Process.monitor(pid)
+    Process.exit(pid, :kill)
+    assert_receive {:DOWN, ^ref, _, _, _}
+    eventually(fn -> Topic.whereis(t) not in [nil, pid] end)
+    assert length(events(t)) == 2
+    assert {:ok, %{seq: ^s2}} = Topic.info(t)
+  end
+
+  test "calls on a missing topic return :no_topic" do
+    assert {:error, :no_topic} = Topic.info("t_nope")
+  end
+
+  test "restart budget marks a crash-looping topic errored", %{topic: t} do
+    for i <- 1..6, do: Topic.note_start(t, i)
+    assert Topic.errored?(t)
+    assert {:error, :errored} = Topic.ensure_started(t)
+    Topic.clear_errored(t)
+    assert {:ok, _} = Topic.ensure_started(t)
+  end
+
+  # ------------------------------------------------------------------ ExtSocket
+
+  test "hello failures close with the hub's codes", %{topic: t, port: port} do
+    for {extra, code} <- [{%{"proto" => 9}, 4003}, {%{"token" => "bad"}, 4002}, {%{"host" => "other"}, 4002},
+                          {%{"topic" => %{"id" => "x_1"}}, 4000}] do
+      {:ok, c} = WsClient.connect(port)
+      WsClient.send_json(c, hello(t, extra))
+      assert {{:close, ^code, _}, _} = WsClient.recv(c)
+    end
+
+    {:ok, c} = WsClient.connect(port)
+    WsClient.send_text(c, "not json")
+    assert {{:close, 4000, "bad_frame"}, _} = WsClient.recv(c)
+
+    {:ok, c} = WsClient.connect(port)
+    assert {{:close, 1001, "hello_timeout"}, _} = WsClient.recv(c, 2_000)
+  end
+
+  test "hello stores topic.hello, events are acked contiguously", %{topic: t, port: port} do
+    {w, c} = connect(port, t)
+    assert w["hub_seq_high"] == 0 and w["pending_commands"] == []
+    assert [%{"type" => "topic.hello", "node" => "s_root", "gen" => "g1", "payload" => %{"host" => @host, "topic" => %{"host" => @host}}}] = events(t)
+
+    WsClient.send_json(c, ev(t, 1))
+    assert {%{"seq" => 1}, c} = WsClient.recv_t(c, "ack")
+    WsClient.send_json(c, ev(t, 3))
+    assert {%{"seq" => 1}, c} = WsClient.recv_t(c, "ack")
+    WsClient.send_json(c, ev(t, 2))
+    assert {%{"seq" => 3}, c} = WsClient.recv_t(c, "ack")
+    # duplicate and wrong-topic events: no new rows
+    WsClient.send_json(c, ev(t, 2))
+    WsClient.send_json(c, ev("t_other", 4))
+    assert {%{"seq" => 3}, _c} = WsClient.recv_t(c, "ack")
+    ext = Enum.filter(events(t), &(&1["origin"] == "ext"))
+    assert Enum.map(ext, & &1["id"]) == ["e_#{t}_1", "e_#{t}_3", "e_#{t}_2"]
+
+    WsClient.send_json(c, %{"t" => "ping"})
+    assert {%{"t" => "pong"}, _} = WsClient.recv_t(c, "pong")
+  end
+
+  test "commands: sent live, results wake waiters, queueable ones survive a reconnect", %{topic: t, port: port} do
+    {_, c} = connect(port, t)
+    live = op_with(false)
+    {:ok, cmd} = Topic.command(t, %{"op" => live, "args" => %{"x" => 1}, "actor" => "u"})
+    assert cmd["status"] == "sent"
+    {f, c} = WsClient.recv_t(c, "cmd")
+    assert f["id"] == cmd["id"] and f["gen"] == "g1" and f["node"] == "s_root" and f["args"] == %{"x" => 1}
+
+    waiter = Task.async(fn -> Topic.await_command(t, cmd["id"], 3_000) end)
+    Process.sleep(50)
+    WsClient.send_json(c, %{"t" => "cmd_result", "id" => cmd["id"], "ok" => true, "data" => %{"y" => 2}})
+    assert {:ok, %{"status" => "ok", "data" => %{"y" => 2}}} = Task.await(waiter)
+
+    # disconnect: hub topic.offline, non-queueable is refused while offline, queueable is queued
+    WsClient.close(c)
+    eventually(fn -> match?({:ok, %{connected: false}}, Topic.info(t)) end)
+    assert %{"payload" => %{"reason" => "connection_lost"}} = Enum.find(events(t), &(&1["type"] == "topic.offline"))
+    assert {:error, :offline_node} = Topic.command(t, %{"op" => live})
+    q = op_with(true)
+    {:ok, qc} = Topic.command(t, %{"op" => q, "args" => %{}})
+    assert qc["status"] == "queued"
+
+    {w, _c} = connect(port, t, %{"gen" => "g2"})
+    assert [%{"id" => id, "gen" => nil}] = w["pending_commands"]
+    assert id == qc["id"]
+  end
+
+  test "a new connection supersedes the old one; a different host conflicts", %{topic: t, port: port} do
+    {_, c1} = connect(port, t)
+    {_, _c2} = connect(port, t, %{"gen" => "g2"})
+    assert {{:close, 4001, "superseded"}, _} = WsClient.recv(c1)
+    # the superseded close does not mark the topic offline
+    Process.sleep(50)
+    refute Enum.any?(events(t), &(&1["type"] == "topic.offline"))
+
+    Application.put_env(:polianka, :ext_hosts, %{@token => @host, "tok2" => "h2"})
+    Polianka.Topic.HostAuth.reload()
+    {:ok, c3} = WsClient.connect(port)
+    WsClient.send_json(c3, hello(t, %{"token" => "tok2", "host" => "h2"}))
+    assert {{:close, 4004, "topic_host_conflict"}, _} = WsClient.recv(c3)
+  end
+
+  test "ext topic.offline suppresses the hub one; bye reason; snapshots dedupe", %{topic: t, port: port} do
+    {_, c} = connect(port, t)
+    snap = %{"t" => "snapshot", "session" => %{"id" => "s_root", "status" => "idle"}, "transcript_tail" => []}
+    WsClient.send_json(c, snap)
+    WsClient.send_json(c, snap)
+    WsClient.send_json(c, Map.put(snap, "transcript_tail", [%{"x" => 1}]))
+    eventually(fn -> length(Enum.filter(events(t), &(&1["type"] == "node.snapshot"))) == 2 end)
+    assert %{"origin" => "snapshot", "class" => "control", "node" => "s_root"} = Enum.find(events(t), &(&1["type"] == "node.snapshot"))
+
+    WsClient.send_json(c, ev(t, 1, "topic.offline", %{"reason" => "shutdown"}))
+    {_, c} = WsClient.recv_t(c, "ack")
+    WsClient.send_json(c, %{"t" => "bye", "reason" => "quit"})
+    WsClient.close(c)
+    eventually(fn -> match?({:ok, %{connected: false}}, Topic.info(t)) end)
+    assert [%{"origin" => "ext"}] = Enum.filter(events(t), &(&1["type"] == "topic.offline"))
+
+    {_, c} = connect(port, t)
+    WsClient.send_json(c, %{"t" => "bye", "reason" => "quit"})
+    WsClient.close(c)
+    eventually(fn -> length(Enum.filter(events(t), &(&1["type"] == "topic.offline"))) == 2 end)
+    assert %{"origin" => "hub", "payload" => %{"reason" => "quit"}} = List.last(Enum.filter(events(t), &(&1["type"] == "topic.offline")))
+  end
+
+  test "blob upload: offer, want, chunks, have; oversize frames close 4005", %{topic: t, port: port} do
+    {_, c} = connect(port, t)
+    data = :crypto.strong_rand_bytes(3000)
+    shab = :crypto.hash(:sha256, data)
+    sha = Base.encode16(shab, case: :lower)
+    WsClient.send_json(c, %{"t" => "blob_offer", "sha256" => "sha256:" <> sha, "bytes" => 3000, "mime" => "image/png"})
+    assert {%{"sha256" => ^sha, "offset" => 0}, c} = WsClient.recv_t(c, "blob_want")
+    <<a::binary-1000, b::binary>> = data
+    WsClient.send_binary(c, <<0::64>> <> shab <> a)
+    WsClient.send_binary(c, <<1000::64>> <> shab <> b)
+    assert {%{"sha256" => ^sha, "offset" => 3000}, c} = WsClient.recv_t(c, "blob_have")
+    assert {:ok, ^data} = Polianka.Blobs.get(sha, store: :topic_test_store)
+    WsClient.send_json(c, %{"t" => "blob_offer", "sha256" => sha, "bytes" => 3000})
+    assert {%{"offset" => 3000}, c} = WsClient.recv_t(c, "blob_have")
+
+    WsClient.send_binary(c, <<0::64>> <> shab <> :binary.copy(<<0>>, 1_048_576 + 1))
+    assert {{:close, 4005, "too_large"}, _} = WsClient.recv(c)
+  end
+
+  test "a deleted topic (tombstone event) is refused with 4006", %{topic: t, port: port} do
+    {:ok, _} = Topic.ensure_started(t)
+    {:ok, _} = Topic.append(t, [%{"type" => "topic.deleted", "payload" => %{"name" => "x"}}])
+    {:ok, c} = WsClient.connect(port)
+    WsClient.send_json(c, hello(t, %{}))
+    assert {{:close, 4006, "topic_deleted"}, _} = WsClient.recv(c)
+
+    # survives a restart (replayed from the store)
+    pid = Topic.whereis(t)
+    ref = Process.monitor(pid)
+    Process.exit(pid, :kill)
+    assert_receive {:DOWN, ^ref, _, _, _}
+    eventually(fn -> Topic.whereis(t) not in [nil, pid] end)
+    {:ok, c} = WsClient.connect(port)
+    WsClient.send_json(c, hello(t, %{}))
+    assert {{:close, 4006, "topic_deleted"}, _} = WsClient.recv(c)
+  end
+
+  test "query frames: inbox, stale_topics, seen; others not_supported", %{topic: t, port: port} do
+    {_, c} = connect(port, t)
+    q = fn c, id, op, args ->
+      WsClient.send_json(c, %{"t" => "query", "id" => id, "op" => op, "args" => args})
+      WsClient.recv_t(c, "query_result")
+    end
+
+    {r, c} = q.(c, "q1", "inbox", %{"scope" => "topic", "state" => "open"})
+    assert %{"id" => "q1", "ok" => true, "data" => %{"items" => []}} = r
+    {r, c} = q.(c, "q2", "stale_topics", %{"live" => "1.2.3"})
+    assert %{"ok" => true, "data" => %{"live" => "1.2.3", "topics" => []}} = r
+    {r, c} = q.(c, "q3", "seen", %{"node" => "s_root"})
+    assert %{"ok" => true, "data" => %{"ok" => true}} = r
+    {r, c} = q.(c, "q4", "inbox", %{"scope" => "bogus"})
+    assert %{"ok" => false, "error" => "invalid_args"} = r
+    {r, _} = q.(c, "q5", "audit", %{})
+    assert %{"ok" => false, "error" => "not_supported"} = r
+  end
+end

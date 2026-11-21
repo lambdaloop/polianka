@@ -37,3 +37,15 @@ if "core" in roles do
     http: [ip: {0, 0, 0, 0}, port: port],
     secret_key_base: secret
 end
+
+# Edge link (spec §9): an edge connects to core's /ws/edge with the host pairing token.
+# POLIANKA_CORE_URL (ws://host:port/ws/edge), POLIANKA_EDGE (alias), POLIANKA_EDGE_TOKEN.
+if "edge" in roles and System.get_env("POLIANKA_CORE_URL") do
+  data_dir = System.get_env("POLIANKA_DATA", Path.expand("var/data"))
+
+  config :polianka, :edge_link,
+    db: Path.join(data_dir, "edge.db"),
+    url: System.fetch_env!("POLIANKA_CORE_URL"),
+    edge: System.get_env("POLIANKA_EDGE", elem(:inet.gethostname(), 1) |> to_string()),
+    token: System.fetch_env!("POLIANKA_EDGE_TOKEN")
+end

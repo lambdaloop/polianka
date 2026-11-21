@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# polianka: thin client of the local edge node (see Polianka.CLI). Quitting jcode ends nothing.
+set -euo pipefail
+REL="${POLIANKA_RELEASE:-$HOME/.polianka/release/bin/polianka}"
+
+ask() {
+  local b64
+  b64=$(printf '%s\n' "$@" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read().splitlines()))' | base64 -w0)
+  "$REL" rpc "Polianka.CLI.rpc(\"$b64\")"
+}
+
+act() {
+  mapfile -t out
+  case "${out[0]:-error}" in
+    exec) exec "${out[@]:1}" ;;
+    print) printf '%s\n' "${out[@]:1}" ;;
+    *) printf '%s\n' "${out[@]:1}" >&2; exit 1 ;;
+  esac
+}
+
+if [[ "${1:-}" == attach && "${3:-}" == --host && -n "${4:-}" ]]; then
+  sid="$2"; host="$4"
+  remote=$(ssh "$host" polianka socket "$sid")
+  local_sock="${XDG_RUNTIME_DIR:-/tmp}/polianka-attach-$$.sock"
+  ssh -N -o ExitOnForwardFailure=yes -o StreamLocalBindUnlink=yes -L "$local_sock:$remote" "$host" &
+  fwd=$!
+  trap 'kill $fwd 2>/dev/null; rm -f "$local_sock"' EXIT
+  for _ in $(seq 100); do [[ -S "$local_sock" ]] && break; sleep 0.1; done
+  "${PE_JCODE_BIN:-jcode}" --socket "$local_sock"
+  exit $?
+fi
+
+ask "$@" | act

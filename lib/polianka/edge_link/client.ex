@@ -1,0 +1,317 @@
+defmodule Polianka.EdgeLink.Client do
+  @moduledoc """
+  Edge side of the link (spec §9): one websocket to core's `/ws/edge`, a durable outbox in
+  edge.db (`Polianka.EdgeStore`), the persisted policy snapshot, and Lili's commands.
+
+  * `publish/4` never waits: it assigns the edge ULID in the caller, casts, and returns it.
+  * Text deltas (`type: "text_delta"`, `payload.text`) are coalesced per session for ~50 ms or 4 KB;
+    a non-delta event of the session flushes the pending delta first (order kept). Under lag
+    (outbox at or above `lag_rows`) a coalesced delta is dropped and counted; final entries are
+    never dropped. Past `cap` rows finals are still kept and a banner is set (deltas stop at
+    `lag_rows` long before), so the outbox is bounded by the lag window plus finals.
+  * Delivery is at least once from the last core ack: on (re)connect `welcome.ack` rewinds the
+    send cursor; acks delete rows. A stalled ack (no progress across a heartbeat) rewinds too.
+    Reconnect uses exponential backoff with full jitter.
+  * Commands carry an idempotency key and an expiry: a seen key is answered with its recorded
+    status (never applied twice, also across restarts); an expired command is answered
+    `expired` and not applied. The handler (`:command_handler`, `fn cmd -> result end`) runs
+    in this process and must be quick.
+  * Policy snapshot persisted in edge.db; guards read `policy/1` and never wait. Irreversible
+    classes call `fresh_check/4`, which answers `{:error, :offline}` while partitioned.
+  """
+  use GenServer
+  require Logger
+  alias Polianka.EdgeStore
+  alias Polianka.EdgeLink.{WS, Ulid}
+
+  @defaults [coalesce_ms: 50, coalesce_bytes: 4096, lag_rows: 5_000, cap: 100_000, window: 2_000, batch: 200,
+             ping_ms: 2_000, dead_ms: 10_000, backoff_ms: 500, backoff_max_ms: 15_000, connect_timeout: 5_000]
+
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+
+  def child_spec(opts),
+    do: %{id: Keyword.get(opts, :name, __MODULE__), start: {__MODULE__, :start_link, [opts]}, shutdown: 10_000}
+
+  @doc "Queue an event for core; returns `{:ok, edge_ulid}` at once."
+  def publish(client \\ __MODULE__, sid, topic, ev) do
+    id = ev["id"] || Ulid.generate()
+    GenServer.cast(client, {:pub, sid, topic, Map.put(ev, "id", id)})
+    {:ok, id}
+  end
+
+  def status(client \\ __MODULE__), do: call(client, :status, 5_000)
+  def policy(client \\ __MODULE__), do: call(client, :policy, 5_000)
+  @doc "Flush pending coalesced deltas to the outbox now (tests, shutdown)."
+  def flush(client \\ __MODULE__), do: call(client, :flush, 5_000)
+
+  @doc "Fresh core check for an irreversible class: `{:ok, bool}`, `{:error, :offline | :timeout}`."
+  def fresh_check(client \\ __MODULE__, class, args, timeout \\ 5_000),
+    do: call(client, {:check, class, args, timeout}, timeout + 1_000)
+
+  defp call(c, m, t) do
+    GenServer.call(c, m, t)
+  catch
+    :exit, {:timeout, _} -> {:error, :timeout}
+    :exit, {r, _} -> {:error, {:down, r}}
+  end
+
+  # ---------------------------------------------------------------- server
+
+  @impl true
+  def init(opts) do
+    Process.flag(:trap_exit, true)
+    o = Keyword.merge(@defaults, Application.get_env(:polianka, __MODULE__, [])) |> Keyword.merge(opts)
+    db = EdgeStore.open(Keyword.fetch!(o, :db))
+    acked = EdgeStore.kv_get(db, "acked") || 0
+    st = %{
+      o: Map.new(o), db: db, sock: nil, buf: "", frag: nil, up: false, acked: acked, sent: acked,
+      stall: nil, count: EdgeStore.count(db), pending: %{}, dropped: 0, banner: nil, down_since: now(),
+      attempt: 0, last_rx: 0, checks: %{}, policy: EdgeStore.kv_get(db, "policy") || %{}, connects: 0
+    }
+    send(self(), :connect)
+    Process.send_after(self(), :heartbeat, st.o.ping_ms)
+    {:ok, st}
+  end
+
+  @impl true
+  def handle_cast({:pub, sid, topic, %{"type" => "text_delta"} = ev}, st) do
+    text = to_string(get_in(ev, ["payload", "text"]) || "")
+    st =
+      case st.pending[sid] do
+        %{topic: ^topic} = p -> put_in(st.pending[sid], %{p | text: [p.text, text], bytes: p.bytes + byte_size(text)})
+        p ->
+          st = if p, do: flush_delta(st, sid), else: st
+          Process.send_after(self(), {:flush_delta, sid}, st.o.coalesce_ms)
+          put_in(st.pending[sid], %{topic: topic, ev: ev, text: text, bytes: byte_size(text)})
+      end
+    st = if st.pending[sid].bytes >= st.o.coalesce_bytes, do: flush_delta(st, sid), else: st
+    {:noreply, pump(st)}
+  end
+
+  def handle_cast({:pub, sid, topic, ev}, st) do
+    st = flush_delta(st, sid)
+    {:noreply, st |> insert(sid, topic, ev, false) |> pump()}
+  end
+
+  @impl true
+  def handle_call(:status, _f, st) do
+    {:reply, %{up: st.up, down_since: if(!st.up, do: st.down_since), outbox: st.count, acked: st.acked,
+               dropped_deltas: st.dropped, banner: banner(st), connects: st.connects}, st}
+  end
+
+  def handle_call(:policy, _f, st), do: {:reply, st.policy, st}
+  def handle_call(:flush, _f, st), do: {:reply, :ok, st |> flush_all() |> pump()}
+
+  def handle_call({:check, _c, _a, _t}, _f, %{up: false} = st), do: {:reply, {:error, :offline}, st}
+
+  def handle_call({:check, class, args, t}, from, st) do
+    ref = Ulid.generate()
+    st = tx(st, %{"t" => "check", "ref" => ref, "class" => class, "args" => args})
+    Process.send_after(self(), {:check_timeout, ref}, t)
+    {:noreply, put_in(st.checks[ref], from)}
+  end
+
+  @impl true
+  def handle_info({:flush_delta, sid}, st), do: {:noreply, st |> flush_delta(sid) |> pump()}
+
+  def handle_info(:connect, %{sock: nil} = st) do
+    case WS.connect(st.o.url, st.o.connect_timeout) do
+      {:ok, sock, rest} ->
+        st = %{st | sock: sock, buf: "", frag: nil, last_rx: mono(), connects: st.connects + 1}
+        st = tx(st, %{"t" => "hello", "proto" => st.o[:proto] || Polianka.Protocol.proto_version(), "token" => st.o.token, "edge" => st.o.edge})
+        {:noreply, rx(st, rest)}
+      {:error, e} ->
+        Logger.info("edge link connect failed: #{inspect(e)}")
+        {:noreply, reconnect_later(st)}
+    end
+  end
+
+  def handle_info(:connect, st), do: {:noreply, st}
+
+  def handle_info(:heartbeat, st) do
+    Process.send_after(self(), :heartbeat, st.o.ping_ms)
+    cond do
+      st.sock == nil -> {:noreply, st}
+      mono() - st.last_rx > st.o.dead_ms ->
+        Logger.warning("edge link: nothing from core for #{st.o.dead_ms} ms, reconnecting")
+        {:noreply, down(st)}
+      true ->
+        # ack stalled across a whole heartbeat: resend from the ack
+        st = if st.up and st.sent > st.acked and st.stall == st.acked, do: %{st | sent: st.acked}, else: st
+        st = %{st | stall: st.acked}
+        {:noreply, st |> tx(%{"t" => "ping"}) |> pump()}
+    end
+  end
+
+  def handle_info({proto, s, data}, %{sock: {_, s}} = st) when proto in [:tcp, :ssl], do: {:noreply, rx(%{st | last_rx: mono()}, data)}
+  def handle_info({c, s}, %{sock: {_, s}} = st) when c in [:tcp_closed, :ssl_closed], do: {:noreply, down(st)}
+  def handle_info({e, s, _}, %{sock: {_, s}} = st) when e in [:tcp_error, :ssl_error], do: {:noreply, down(st)}
+
+  def handle_info({:check_timeout, ref}, st) do
+    case Map.pop(st.checks, ref) do
+      {nil, _} -> {:noreply, st}
+      {from, checks} -> GenServer.reply(from, {:error, :timeout}); {:noreply, %{st | checks: checks}}
+    end
+  end
+
+  def handle_info(_, st), do: {:noreply, st}
+
+  @impl true
+  def terminate(_r, st) do
+    flush_all(st)
+    if st.sock, do: WS.close(st.sock)
+    EdgeStore.close(st.db)
+  end
+
+  # ---------------------------------------------------------------- outbox
+
+  defp flush_all(st), do: Enum.reduce(Map.keys(st.pending), st, &flush_delta(&2, &1))
+
+  defp flush_delta(st, sid) do
+    case Map.pop(st.pending, sid) do
+      {nil, _} -> st
+      {p, pending} ->
+        st = %{st | pending: pending}
+        if st.count >= st.o.lag_rows,
+          do: %{st | dropped: st.dropped + 1},
+          else: insert(st, sid, p.topic, put_in(p.ev, ["payload"], Map.put(p.ev["payload"] || %{}, "text", IO.iodata_to_binary(p.text))), true)
+    end
+  end
+
+  defp insert(st, sid, topic, ev, delta?) do
+    EdgeStore.put(st.db, sid, topic, ev["id"], ev, delta?)
+    st = %{st | count: st.count + 1}
+    if st.count > st.o.cap and st.banner == nil, do: Logger.error("edge outbox above #{st.o.cap} rows: core unreachable?")
+    %{st | banner: if(st.count > st.o.cap, do: :outbox_full)}
+  end
+
+  defp banner(%{banner: :outbox_full, count: n}), do: "Outbox full (#{n} events waiting for core)"
+  defp banner(%{up: false, down_since: t}), do: "Core offline since #{DateTime.from_unix!(t, :millisecond) |> DateTime.to_iso8601()}"
+  defp banner(_), do: nil
+
+  defp pump(%{up: true} = st) do
+    room = st.o.window - (st.sent - st.acked)
+    case room > 0 && EdgeStore.page(st.db, st.sent, min(room, st.o.batch)) do
+      [_ | _] = rows ->
+        st = tx(st, %{"t" => "evs", "items" => rows})
+        if st.up, do: pump(%{st | sent: List.last(rows)["seq"]}), else: st
+      _ -> st
+    end
+  end
+
+  defp pump(st), do: st
+
+  # ---------------------------------------------------------------- frames
+
+  defp rx(st, data) do
+    {frames, rest, frag} = WS.decode(st.buf <> data, st.frag)
+    st = Enum.reduce(frames, %{st | buf: rest, frag: frag}, &frame/2)
+    if st.sock, do: WS.setopts(st.sock, active: :once)
+    st
+  end
+
+  defp frame(_, %{sock: nil} = st), do: st
+  defp frame({:ping, p}, st) do
+    WS.send_frame(st.sock, :pong, p)
+    st
+  end
+  defp frame({:close, _}, st), do: down(st)
+  defp frame({:text, d}, st) do
+    case JSON.decode(d) do
+      {:ok, f} -> msg(f, st)
+      _ -> st
+    end
+  end
+  defp frame(_, st), do: st
+
+  defp msg(%{"t" => "welcome", "ack" => a} = f, st) do
+    Logger.info("edge link up (connect ##{st.connects}), core ack #{a}, outbox #{st.count}")
+    st = st |> do_ack(a) |> set_policy(f["policy"])
+    pump(%{st | up: true, sent: max(a, st.acked), attempt: 0, down_since: nil, stall: nil})
+  end
+
+  defp msg(%{"t" => "ack", "seq" => a} = f, st) do
+    for n <- f["nacks"] || [], do: Logger.warning("edge link: core refused seq #{n["seq"]}: #{n["reason"]}")
+    st |> do_ack(a) |> pump()
+  end
+
+  defp msg(%{"t" => "policy", "policy" => p}, st), do: set_policy(st, p)
+
+  defp msg(%{"t" => "check_r", "ref" => ref, "ok" => ok}, st) do
+    case Map.pop(st.checks, ref) do
+      {nil, _} -> st
+      {from, c} -> GenServer.reply(from, {:ok, ok == true}); %{st | checks: c}
+    end
+  end
+
+  defp msg(%{"t" => "cmd", "id" => id} = f, st) when is_binary(id) do
+    key = "cmd:" <> id
+    rec =
+      case EdgeStore.kv_get(st.db, key) do
+        %{} = r -> Map.put(r, "dup", true)
+        nil ->
+          r =
+            cond do
+              is_integer(f["expires_at"]) and System.os_time(:millisecond) > f["expires_at"] -> %{"status" => "expired"}
+              true ->
+                try do
+                  %{"status" => "applied", "result" => json_safe(handler(st).(f["cmd"]))}
+                rescue
+                  e -> %{"status" => "failed", "result" => Exception.message(e)}
+                end
+            end
+          EdgeStore.kv_put(st.db, key, Map.put(r, "at", System.os_time(:millisecond)))
+          r
+      end
+    tx(st, Map.merge(%{"t" => "cmd_ack", "id" => id}, Map.take(rec, ["status", "result", "dup"])))
+  end
+
+  defp msg(_, st), do: st
+
+  defp handler(st), do: st.o[:command_handler] || fn c -> Logger.info("edge command (no handler): #{inspect(c)}"); nil end
+
+  defp json_safe(v) do
+    JSON.encode!(v)
+    v
+  rescue
+    _ -> inspect(v)
+  end
+
+  defp set_policy(st, p) when is_map(p) and map_size(p) > 0 do
+    EdgeStore.kv_put(st.db, "policy", p)
+    %{st | policy: p}
+  end
+
+  defp set_policy(st, _), do: st
+
+  defp do_ack(st, a) when is_integer(a) and a > st.acked do
+    EdgeStore.ack(st.db, a)
+    st = %{st | acked: a, sent: max(st.sent, a), count: EdgeStore.count(st.db)}
+    %{st | banner: if(st.count > st.o.cap, do: :outbox_full)}
+  end
+
+  defp do_ack(st, _), do: st
+
+  defp tx(%{sock: nil} = st, _), do: st
+  defp tx(st, f) do
+    case WS.send_frame(st.sock, :text, JSON.encode!(f)) do
+      :ok -> st
+      _ -> down(st)
+    end
+  end
+
+  defp down(st) do
+    WS.close(st.sock)
+    for {_, from} <- st.checks, do: GenServer.reply(from, {:error, :offline})
+    reconnect_later(%{st | sock: nil, up: false, checks: %{}, down_since: st.down_since || now()})
+  end
+
+  defp reconnect_later(st) do
+    cap = min(st.o.backoff_max_ms, st.o.backoff_ms * Integer.pow(2, min(st.attempt, 10)))
+    Process.send_after(self(), :connect, div(cap, 2) + :rand.uniform(max(div(cap, 2), 1)))
+    %{st | attempt: st.attempt + 1}
+  end
+
+  defp now, do: System.os_time(:millisecond)
+  defp mono, do: System.monotonic_time(:millisecond)
+end

@@ -1,0 +1,592 @@
+defmodule Polianka.Worktrees.Repo do
+  @moduledoc """
+  One repository's worktrees (§7.1, §13a).
+
+  - **Serial lane**: every ref or worktree-admin change (`worktree add/move/remove/prune`,
+    branch create/delete, land) runs one at a time in a task; spawns and lands go ahead of
+    background pool work. Checkouts inside a worktree (its own index and HEAD) run in parallel
+    outside the lane. The GenServer itself never runs git, so it always answers.
+  - **Spare pool**: `spares` worktrees at the main tip under `pool_dir`, detached, built in the
+    background (`add --no-checkout` in the lane, then a parallel checkout outside it). A spare
+    is ready only once `<spare>.ready` exists next to it. Spawn = `worktree move` + `git branch`
+    + `symbolic-ref HEAD`, no file writes. Spares behind the tip are moved forward in place.
+  - **Leases**: every handed-out worktree is leased to a monitored owner; on its exit the lease
+    is dropped and the worktree listed as an orphan until adopted or recycled.
+  - **Boot**: one `git worktree list` (no filesystem scan) to find existing spares.
+  """
+  use GenServer, restart: :transient
+  require Logger
+
+  alias Polianka.Worktrees.{Dirty, Git}
+
+  @admin_timeout 60_000
+  @checkout_timeout 600_000
+  @done_keep 200
+
+  def start_link(opts) do
+    repo = Keyword.fetch!(opts, :repo)
+    GenServer.start_link(__MODULE__, opts, name: {:via, Registry, {Polianka.Worktrees.Registry, repo}})
+  end
+
+  # ---------------------------------------------------------------- init
+
+  @impl true
+  def init(opts) do
+    repo = Keyword.fetch!(opts, :repo)
+    name = Path.basename(repo)
+
+    st = %{
+      repo: repo,
+      main: Keyword.get(opts, :main),
+      pool_dir: Path.expand(Keyword.get(opts, :pool_dir, Path.join([Path.dirname(repo), ".polianka-spares", name]))),
+      target: Keyword.get(opts, :spares, 2),
+      cap: Keyword.get(opts, :cap, 4),
+      poll_ms: Keyword.get(opts, :poll_ms, 30_000),
+      checkout_timeout: Keyword.get(opts, :git_timeout, @checkout_timeout),
+      workers: Keyword.get(opts, :checkout_workers, 32),
+      tip: nil,
+      ready?: false,
+      # path => %{state: :building | :ready | :refreshing | :taken, commit}
+      spares: %{},
+      leases: %{},
+      orphans: MapSet.new(),
+      serial: {:queue.new(), :queue.new()},
+      serial_running: nil,
+      tasks: %{},
+      waiters: %{},
+      done: %{},
+      done_order: :queue.new(),
+      notify: %{},
+      pending_spawns: [],
+      seq: 0
+    }
+
+    {:ok, st, {:continue, :boot}}
+  end
+
+  @impl true
+  def handle_continue(:boot, st) do
+    File.mkdir_p!(st.pool_dir)
+    main = st.main || detect_main(st.repo)
+
+    tip =
+      case Git.rev(st.repo, "refs/heads/" <> main, timeout: 10_000) do
+        {:ok, sha} -> sha
+        e -> raise "worktrees: no main branch #{main} in #{st.repo}: #{inspect(e)}"
+      end
+
+    st = %{st | main: main, tip: tip}
+    st = run_free(st, fn -> Git.run(st.repo, ["worktree", "list", "--porcelain"], timeout: @admin_timeout) end, :boot_list)
+    if st.poll_ms > 0, do: Process.send_after(self(), :poll, st.poll_ms)
+    {:noreply, st}
+  end
+
+  defp detect_main(repo) do
+    Enum.find(["main", "master"], "main", fn b -> match?({:ok, _}, Git.rev(repo, "refs/heads/" <> b, timeout: 10_000)) end)
+  end
+
+  # ---------------------------------------------------------------- calls
+
+  @impl true
+  def handle_call({:spawn, dest, branch, base, owner}, from, st) do
+    base = base || st.tip
+
+    cond do
+      File.exists?(dest) ->
+        {:reply, {:error, :dest_exists}, st}
+
+      spare = ready_spare(st, base) ->
+        st = put_in(st.spares[spare].state, :taken)
+        req = %{dest: dest, branch: branch, commit: base, owner: owner, from: from, handle: nil}
+        {:noreply, enqueue(st, :high, take_spare_fun(st, spare, req), {:spawn_moved, spare, req})}
+
+      upcoming_spare?(st, base) ->
+        {handle, st} = new_handle(st, from)
+        req = %{dest: dest, branch: branch, commit: base, owner: owner, from: nil, handle: handle}
+        {:reply, {:pending, handle}, %{st | pending_spawns: st.pending_spawns ++ [req]}}
+
+      true ->
+        {handle, st} = new_handle(st, from)
+        req = %{dest: dest, branch: branch, commit: base, owner: owner, from: nil, handle: handle}
+        st = enqueue(st, :high, fn -> fresh_add(st, req) end, {:fresh_added, req})
+        {:reply, {:pending, handle}, st}
+    end
+  end
+
+  def handle_call({:await, handle}, from, st) do
+    case Map.fetch(st.done, handle) do
+      {:ok, res} -> {:reply, res, st}
+      :error when is_map_key(st.notify, handle) -> {:noreply, update_in(st.waiters[handle], &[from | &1 || []])}
+      :error -> {:reply, {:error, :unknown_handle}, st}
+    end
+  end
+
+  def handle_call({:adopt, path, owner}, _from, st) do
+    branch = Map.get(Map.get(st.leases, path, %{}), :branch)
+    st = drop_lease(st, path)
+    st = lease(st, path, owner, branch, nil)
+    {:reply, :ok, %{st | orphans: MapSet.delete(st.orphans, path)}}
+  end
+
+  def handle_call({:recycle, path, delete_branch}, from, st) do
+    {handle, st} = new_handle(st, from)
+    lease = Map.get(st.leases, path)
+    st = drop_lease(st, path)
+    st = %{st | orphans: MapSet.delete(st.orphans, path)}
+    Dirty.forget(path)
+    tip = st.tip
+    to = st.checkout_timeout
+
+    fun = fn ->
+      with {:ok, _} <- Git.run(path, ["checkout", "-q", "-f", "--detach", tip], timeout: to),
+           {:ok, _} <- Git.run(path, ["clean", "-ffdq", "-e", "/target"], timeout: to),
+           do: :ok
+    end
+
+    branch = if delete_branch && lease, do: lease.branch
+    {:reply, {:ok, handle}, run_free(st, fun, {:recycle_reset, path, branch, tip, handle})}
+  end
+
+  def handle_call({:commit, path, message, paths}, from, st) do
+    {handle, st} = new_handle(st, from)
+
+    fun = fn ->
+      with {:ok, _} <- Git.run(path, ["add", "-u"], timeout: @admin_timeout),
+           {:ok, _} <- (if paths == [], do: {:ok, ""}, else: Git.run(path, ["add", "--" | paths], timeout: @admin_timeout)),
+           {:ok, _} <- Git.run(path, ["commit", "-q", "--no-verify", "-m", message], timeout: @admin_timeout) do
+        Git.rev(path, "HEAD")
+      end
+    end
+
+    {:reply, {:ok, handle}, run_free(st, fun, {:job, handle})}
+  end
+
+  def handle_call({:land, branch}, from, st) do
+    {handle, st} = new_handle(st, from)
+    {:reply, {:ok, handle}, enqueue(st, :high, fn -> land(st, branch) end, {:landed, handle})}
+  end
+
+  def handle_call(:status, _from, st) do
+    {:reply,
+     %{
+       repo: st.repo,
+       main: st.main,
+       tip: st.tip,
+       ready: st.ready?,
+       pool_dir: st.pool_dir,
+       spares: st.spares,
+       leases: Map.new(st.leases, fn {p, l} -> {p, Map.take(l, [:owner, :branch])} end),
+       orphans: MapSet.to_list(st.orphans),
+       pending_spawns: length(st.pending_spawns),
+       serial_queued: :queue.len(elem(st.serial, 0)) + :queue.len(elem(st.serial, 1)),
+       serial_running: st.serial_running != nil
+     }, st}
+  end
+
+  # ---------------------------------------------------------------- task results
+
+  @impl true
+  def handle_info({ref, result}, st) when is_reference(ref) and is_map_key(st.tasks, ref) do
+    Process.demonitor(ref, [:flush])
+    {tag, st} = pop_task(st, ref)
+    {:noreply, result(tag, result, st)}
+  end
+
+  def handle_info({:DOWN, ref, :process, _, reason}, st) when is_map_key(st.tasks, ref) do
+    {tag, st} = pop_task(st, ref)
+    Logger.error("worktrees #{st.repo}: task #{inspect(elem(tag, 0))} crashed: #{inspect(reason)}")
+    {:noreply, result(tag, {:error, {:crashed, reason}}, st)}
+  end
+
+  def handle_info({:DOWN, mref, :process, _pid, _}, st) do
+    case Enum.find(st.leases, fn {_, l} -> l.mref == mref end) do
+      {path, _} ->
+        Logger.info("worktrees: owner of #{path} exited; kept as orphan")
+        {:noreply, %{st | leases: Map.delete(st.leases, path), orphans: MapSet.put(st.orphans, path)}}
+
+      nil ->
+        {:noreply, st}
+    end
+  end
+
+  def handle_info(:poll, st) do
+    if st.poll_ms > 0, do: Process.send_after(self(), :poll, st.poll_ms)
+    ref = "refs/heads/" <> st.main
+    {:noreply, run_free(st, fn -> Git.rev(st.repo, ref, timeout: 10_000) end, :tip)}
+  end
+
+  def handle_info(_, st), do: {:noreply, st}
+
+  defp result(:boot_list, {:ok, out}, st) do
+    spares =
+      for {path, head} <- parse_worktrees(out), String.starts_with?(path, st.pool_dir <> "/spare-"), into: %{} do
+        if File.exists?(path <> ".ready"), do: {path, %{state: :ready, commit: head}}, else: {path, %{state: :broken, commit: head}}
+      end
+
+    {broken, good} = Enum.split_with(spares, fn {_, s} -> s.state == :broken end)
+    st = %{st | spares: Map.new(good), ready?: true}
+    st = Enum.reduce(broken, st, fn {p, _}, st -> trash(st, p) end)
+    maintain(st)
+  end
+
+  defp result(:boot_list, err, st) do
+    Logger.error("worktrees #{st.repo}: worktree list failed: #{inspect(err)}")
+    maintain(%{st | ready?: true})
+  end
+
+  defp result(:tip, {:ok, sha}, st) when sha != st.tip, do: maintain(%{st | tip: sha})
+  defp result(:tip, _, st), do: st
+
+  # spare build: admin add done -> checkout outside the lane
+  defp result({:spare_added, path, commit}, {:ok, _}, st) do
+    w = st.workers
+    to = st.checkout_timeout
+
+    fun = fn ->
+      Git.run(path, ["-c", "checkout.workers=#{w}", "-c", "checkout.thresholdForParallelism=100", "reset", "-q", "--hard", commit],
+        timeout: to
+      )
+    end
+
+    run_free(st, fun, {:spare_ready, path, commit})
+  end
+
+  defp result({:spare_added, path, _}, err, st) do
+    Logger.error("worktrees: spare add #{path} failed: #{inspect(err)}")
+    trash(%{st | spares: Map.delete(st.spares, path)}, path)
+  end
+
+  defp result({:spare_ready, path, commit}, {:ok, _}, st) do
+    File.write!(path <> ".ready", commit)
+    st = put_in(st.spares[path], %{state: :ready, commit: commit})
+    st |> serve_pending(path) |> maintain()
+  end
+
+  defp result({:spare_ready, path, _}, err, st) do
+    Logger.error("worktrees: spare checkout #{path} failed: #{inspect(err)}")
+    trash(%{st | spares: Map.delete(st.spares, path)}, path)
+  end
+
+  defp result({:spawn_moved, spare, req}, res, st) do
+    st = %{st | spares: Map.delete(st.spares, spare)}
+
+    case res do
+      :ok ->
+        File.rm(spare <> ".ready")
+        st = lease(st, req.dest, req.owner, req.branch, req.commit)
+        info = %{path: req.dest, branch: req.branch, commit: req.commit, from_spare: true}
+        st |> reply_req(req, {:ok, info}) |> maintain()
+
+      err ->
+        Logger.error("worktrees: spawn from spare #{spare} failed: #{inspect(err)}")
+        # spare state unknown: drop it (and the dest if the move happened)
+        st = if File.exists?(spare), do: trash(st, spare), else: st
+        st |> reply_req(req, {:error, err}) |> maintain()
+    end
+  end
+
+  defp result({:fresh_added, req}, {:ok, _}, st) do
+    w = st.workers
+    to = st.checkout_timeout
+
+    fun = fn ->
+      Git.run(req.dest, ["-c", "checkout.workers=#{w}", "-c", "checkout.thresholdForParallelism=100", "reset", "-q", "--hard"],
+        timeout: to
+      )
+    end
+
+    run_free(st, fun, {:fresh_ready, req})
+  end
+
+  defp result({:fresh_added, req}, err, st), do: reply_req(st, req, {:error, err})
+
+  defp result({:fresh_ready, req}, res, st) do
+    case res do
+      {:ok, _} ->
+        st = lease(st, req.dest, req.owner, req.branch, req.commit)
+        reply_req(st, req, {:ok, %{path: req.dest, branch: req.branch, commit: req.commit, from_spare: false}})
+
+      err ->
+        reply_req(st, req, {:error, err})
+    end
+  end
+
+  defp result({:refreshed, path, commit}, res, st) do
+    case res do
+      {:ok, _} ->
+        File.write!(path <> ".ready", commit)
+        st = put_in(st.spares[path], %{state: :ready, commit: commit})
+        st |> serve_pending(path) |> maintain()
+
+      err ->
+        Logger.error("worktrees: refresh #{path} failed: #{inspect(err)}")
+        trash(%{st | spares: Map.delete(st.spares, path)}, path)
+    end
+  end
+
+  defp result({:recycle_reset, path, branch, commit, handle}, res, st) do
+    if res == :ok and map_size(st.spares) < st.cap and commit == st.tip do
+      {spare, st} = spare_path(st)
+      st = put_in(st.spares[spare], %{state: :building, commit: commit})
+
+      fun = fn ->
+        with {:ok, _} <- Git.run(st.repo, ["worktree", "move", path, spare], timeout: @admin_timeout) do
+          if branch, do: Git.run(st.repo, ["branch", "-D", branch], timeout: @admin_timeout)
+          File.write!(spare <> ".ready", commit)
+          :ok
+        end
+      end
+
+      enqueue(st, :low, fun, {:recycled, spare, commit, handle})
+    else
+      st = if branch, do: enqueue(st, :low, fn -> Git.run(st.repo, ["branch", "-D", branch], timeout: @admin_timeout) end, :ignore), else: st
+      st |> trash(path) |> finish(handle, {:ok, :removed})
+    end
+  end
+
+  defp result({:recycled, spare, commit, handle}, res, st) do
+    case res do
+      :ok ->
+        st = put_in(st.spares[spare], %{state: :ready, commit: commit})
+        st |> finish(handle, {:ok, :pooled}) |> serve_pending(spare) |> maintain()
+
+      err ->
+        %{st | spares: Map.delete(st.spares, spare)} |> finish(handle, {:error, err})
+    end
+  end
+
+  defp result({:landed, handle}, res, st) do
+    st = finish(st, handle, res)
+
+    case res do
+      {:ok, sha} -> maintain(%{st | tip: sha})
+      _ -> st
+    end
+  end
+
+  defp result({:trash_moved, trash}, _, st), do: run_free(st, fn -> File.rm_rf(trash) end, :trash_removed)
+
+  defp result(:trash_removed, _, st),
+    do: enqueue(st, :low, fn -> Git.run(st.repo, ["worktree", "prune"], timeout: @admin_timeout) end, :ignore)
+
+  defp result({:job, handle}, res, st), do: finish(st, handle, res)
+  defp result(:ignore, _, st), do: st
+
+  # ---------------------------------------------------------------- pool logic
+
+  defp ready_spare(st, commit) do
+    Enum.find_value(st.spares, fn {p, s} -> if s.state == :ready and s.commit == commit, do: p end)
+  end
+
+  defp upcoming_spare?(st, commit) do
+    taken = length(Enum.filter(st.pending_spawns, &(&1.commit == commit)))
+    upcoming = Enum.count(st.spares, fn {_, s} -> s.state in [:building, :refreshing] and s.commit == commit end)
+    upcoming > taken
+  end
+
+  defp serve_pending(st, spare) do
+    s = st.spares[spare]
+
+    case Enum.split_with(st.pending_spawns, &(&1.commit == s.commit)) do
+      {[req | rest], others} ->
+        st = %{st | pending_spawns: rest ++ others}
+
+        if File.exists?(req.dest) do
+          reply_req(st, req, {:error, :dest_exists})
+        else
+          st = put_in(st.spares[spare].state, :taken)
+          enqueue(st, :high, take_spare_fun(st, spare, req), {:spawn_moved, spare, req})
+        end
+
+      {[], _} ->
+        st
+    end
+  end
+
+  defp maintain(%{ready?: false} = st), do: st
+
+  defp maintain(st) do
+    # move ready spares forward
+    st =
+      Enum.reduce(st.spares, st, fn
+        {path, %{state: :ready, commit: c}}, st when c != st.tip ->
+          tip = st.tip
+          to = st.checkout_timeout
+          File.rm(path <> ".ready")
+          st = put_in(st.spares[path], %{state: :refreshing, commit: tip})
+          run_free(st, fn -> Git.run(path, ["checkout", "-q", "-f", "--detach", tip], timeout: to) end, {:refreshed, path, tip})
+
+        _, st ->
+          st
+      end)
+
+    live = Enum.count(st.spares, fn {_, s} -> s.state != :taken end)
+    need = min(st.target - live, st.cap - map_size(st.spares))
+
+    if need > 0 do
+      Enum.reduce(1..need, st, fn _, st ->
+        {spare, st} = spare_path(st)
+        tip = st.tip
+        st = put_in(st.spares[spare], %{state: :building, commit: tip})
+        fun = fn -> Git.run(st.repo, ["worktree", "add", "-q", "--detach", "--no-checkout", spare, tip], timeout: @admin_timeout) end
+        enqueue(st, :low, fun, {:spare_added, spare, tip})
+      end)
+    else
+      st
+    end
+  end
+
+  defp take_spare_fun(st, spare, req) do
+    repo = st.repo
+
+    fn ->
+      File.mkdir_p!(Path.dirname(req.dest))
+
+      with {:ok, _} <- Git.run(repo, ["worktree", "move", spare, req.dest], timeout: @admin_timeout),
+           {:ok, _} <- Git.run(repo, ["branch", req.branch, req.commit], timeout: @admin_timeout),
+           {:ok, _} <- Git.run(req.dest, ["symbolic-ref", "HEAD", "refs/heads/" <> req.branch], timeout: @admin_timeout) do
+        :ok
+      end
+    end
+  end
+
+  defp fresh_add(st, req) do
+    File.mkdir_p!(Path.dirname(req.dest))
+    Git.run(st.repo, ["worktree", "add", "-q", "--no-checkout", "-b", req.branch, req.dest, req.commit], timeout: @admin_timeout)
+  end
+
+  defp land(st, branch) do
+    repo = st.repo
+    main = "refs/heads/" <> st.main
+
+    with {:ok, new} <- Git.rev(repo, "refs/heads/" <> branch, timeout: @admin_timeout),
+         {:ok, old} <- Git.rev(repo, main, timeout: @admin_timeout),
+         {:ok, true} <- Git.test(repo, ["merge-base", "--is-ancestor", old, new], timeout: @admin_timeout),
+         {:ok, list} <- Git.run(repo, ["worktree", "list", "--porcelain"], timeout: @admin_timeout) do
+      case Enum.find(parse_worktree_branches(list), fn {_, b} -> b == main end) do
+        {wt, _} ->
+          with {:ok, _} <- Git.run(wt, ["merge", "--ff-only", "-q", new], timeout: st.checkout_timeout), do: {:ok, new}
+
+        nil ->
+          with {:ok, _} <- Git.run(repo, ["update-ref", main, new, old], timeout: @admin_timeout), do: {:ok, new}
+      end
+    else
+      {:ok, false} -> {:error, :not_fast_forward}
+      e -> e
+    end
+  end
+
+  # Remove a worktree without holding the lane during the (possibly huge, target/) delete:
+  # lane: move it aside; outside: rm -rf; lane: prune.
+  defp trash(st, path) do
+    File.rm(path <> ".ready")
+    repo = st.repo
+    trash = Path.join(st.pool_dir, "trash-#{System.unique_integer([:positive])}")
+
+    fun = fn ->
+      case Git.run(repo, ["worktree", "move", "--force", "--force", path, trash], timeout: @admin_timeout) do
+        {:ok, _} -> :ok
+        _ -> if File.exists?(path), do: File.rename(path, trash), else: :ok
+      end
+    end
+
+    enqueue(st, :low, fun, {:trash_moved, trash})
+  end
+
+  # ---------------------------------------------------------------- plumbing
+
+  defp spare_path(st) do
+    n = st.seq + 1
+    {Path.join(st.pool_dir, "spare-#{System.os_time(:millisecond)}-#{n}"), %{st | seq: n}}
+  end
+
+  defp lease(st, path, owner, branch, commit) do
+    mref = Process.monitor(owner)
+    put_in(st.leases[path], %{owner: owner, mref: mref, branch: branch, commit: commit})
+  end
+
+  defp drop_lease(st, path) do
+    case Map.pop(st.leases, path) do
+      {nil, _} -> st
+      {l, leases} -> Process.demonitor(l.mref, [:flush]) && %{st | leases: leases}
+    end
+  end
+
+  defp new_handle(st, {pid, _}) do
+    h = "wt-" <> Integer.to_string(System.unique_integer([:positive]))
+    {h, put_in(st.notify[h], pid)}
+  end
+
+  defp reply_req(st, %{from: from}, res) when from != nil, do: GenServer.reply(from, res) && st
+  defp reply_req(st, %{handle: h}, res), do: finish(st, h, res)
+
+  defp finish(st, handle, res) do
+    {waiters, waiting} = Map.pop(st.waiters, handle, [])
+    Enum.each(waiters, &GenServer.reply(&1, res))
+    {pid, notify} = Map.pop(st.notify, handle)
+    if pid, do: send(pid, {:worktrees_done, handle, res})
+    order = :queue.in(handle, st.done_order)
+
+    {order, done} =
+      if :queue.len(order) > @done_keep do
+        {{:value, old}, order} = :queue.out(order)
+        {order, Map.delete(st.done, old)}
+      else
+        {order, st.done}
+      end
+
+    %{st | waiters: waiting, notify: notify, done: Map.put(done, handle, res), done_order: order}
+  end
+
+  defp enqueue(st, prio, fun, tag) do
+    {hi, lo} = st.serial
+    serial = if prio == :high, do: {:queue.in({fun, tag}, hi), lo}, else: {hi, :queue.in({fun, tag}, lo)}
+    next_serial(%{st | serial: serial})
+  end
+
+  defp next_serial(%{serial_running: r} = st) when r != nil, do: st
+
+  defp next_serial(st) do
+    {hi, lo} = st.serial
+
+    case {:queue.out(hi), :queue.out(lo)} do
+      {{{:value, job}, hi}, _} -> start_serial(%{st | serial: {hi, lo}}, job)
+      {_, {{:value, job}, lo}} -> start_serial(%{st | serial: {hi, lo}}, job)
+      _ -> st
+    end
+  end
+
+  defp start_serial(st, {fun, tag}) do
+    t = Task.Supervisor.async_nolink(Polianka.Worktrees.Tasks, fun)
+    %{st | serial_running: t.ref, tasks: Map.put(st.tasks, t.ref, tag)}
+  end
+
+  defp run_free(st, fun, tag) do
+    t = Task.Supervisor.async_nolink(Polianka.Worktrees.Tasks, fun)
+    %{st | tasks: Map.put(st.tasks, t.ref, tag)}
+  end
+
+  defp pop_task(st, ref) do
+    {tag, tasks} = Map.pop(st.tasks, ref)
+    st = %{st | tasks: tasks}
+    st = if st.serial_running == ref, do: next_serial(%{st | serial_running: nil}), else: st
+    {tag, st}
+  end
+
+  defp parse_worktrees(out) do
+    for block <- String.split(out, "\n\n", trim: true),
+        lines = String.split(block, "\n", trim: true),
+        "worktree " <> path <- Enum.take(lines, 1) do
+      head = Enum.find_value(lines, fn l -> with "HEAD " <> h <- l, do: h, else: (_ -> nil) end)
+      {path, head}
+    end
+  end
+
+  defp parse_worktree_branches(out) do
+    for block <- String.split(out, "\n\n", trim: true),
+        lines = String.split(block, "\n", trim: true),
+        "worktree " <> path <- Enum.take(lines, 1) do
+      {path, Enum.find_value(lines, fn l -> with "branch " <> b <- l, do: b, else: (_ -> nil) end)}
+    end
+  end
+end

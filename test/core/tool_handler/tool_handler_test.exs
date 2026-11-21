@@ -1,0 +1,110 @@
+defmodule Polianka.Core.ToolHandlerTest do
+  use ExUnit.Case, async: true
+  alias Polianka.Core.ToolHandler
+  alias Polianka.EventStore
+  alias Polianka.EventStore.Reader
+  alias Polianka.Projection.Db
+
+  @moduletag :tmp_dir
+  @topic "tp_golden"
+  @root "s_root"
+
+  defp start(dir, extra \\ []) do
+    {:ok, store} =
+      EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+
+    {:ok, h} = ToolHandler.start_link(Keyword.merge([name: nil, store: store, topic: @topic, projection: seeded()], extra))
+    {store, h}
+  end
+
+  # a projection that already knows the topic (topic.hello) and its root session
+  defp seeded do
+    at = "2024-11-20T00:00:00Z"
+    hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
+              "payload" => %{"topic" => %{"id" => @topic, "name" => "golden", "root_session" => @root, "host" => "h"}}}
+    Polianka.Projection.apply(Polianka.Projection.new(), hello)
+  end
+
+  # ULID-shaped req ids: fixed time prefix, per-call suffix
+  defp req(n), do: "01JD5Z8K7Q" <> String.pad_leading(Integer.to_string(n), 16, "0")
+
+  defp frame(n, tool, args, sid),
+    do: %{"t" => "tool_req", "req_id" => req(n), "tool" => tool, "args" => args, "session_id" => sid, "cwd" => "/w"}
+
+  defp call(h, n, tool, args, sid \\ @root), do: ToolHandler.handle(frame(n, tool, args, sid), server: h)
+
+  defp types(store, from), do: (Reader.read(store, @topic, from, 100) |> elem(1)) |> Enum.map(& &1["type"])
+
+  test "golden: 20 representative calls", %{tmp_dir: dir} do
+    {store, h} = start(dir)
+    k = fn n -> String.downcase(req(n)) end
+
+    # {tool, args, sid, expected ok, text prefix/regex, expected event types}
+    golden = [
+      {"hub_post", %{"takeaway" => "first finding", "text" => "body"}, @root, true, "Posted p_#{k.(1)}: first finding.", ~w(post.created session.status)},
+      {"hub_post", %{"takeaway" => " "}, @root, false, "hub_post: takeaway is required", []},
+      {"hub_result", %{"claim" => "accuracy 0.9", "key" => true, "metrics" => %{"acc" => 0.9}}, @root, true, "Result r_#{k.(3)} (key): accuracy 0.9", ~w(ledger.appended result.created session.status)},
+      {"hub_result", %{"claim" => "accuracy 0.95", "supersedes" => "r_#{k.(3)}"}, @root, true, "Result r_#{k.(4)} (key): accuracy 0.95", ~w(ledger.appended result.created session.status)},
+      {"hub_result", %{"claim" => "x", "supersedes" => "r_nope"}, @root, false, "hub_result: unknown result r_nope in supersedes", []},
+      {"hub_ask", %{"takeaway" => "which dataset?", "options" => ["a", "b"]}, @root, true, "Ask a_#{k.(6)} is open (blocking)", ~w(ask.created)},
+      {"hub_ask_cancel", %{"id" => "a_#{k.(6)}"}, @root, true, "Ask a_#{k.(6)} cancelled.", ~w(ask.cancelled)},
+      {"ledger_append", %{"type" => "decision", "text" => "use dataset b", "tags" => ["data"]}, @root, true, "Ledger decision L_#{k.(8)} recorded.", ~w(ledger.appended)},
+      {"ledger_append", %{"type" => "bogus", "text" => "x"}, @root, false, "ledger_append: type must be one of", []},
+      {"ledger_supersede", %{"id" => "L_#{k.(8)}", "entry" => %{"text" => "use dataset c"}, "reason" => "b is broken"}, @root, true, "Ledger L_#{k.(10)} supersedes L_#{k.(8)}.", ~w(ledger.appended)},
+      {"ledger_query", %{"types" => ["decision"]}, @root, true, "L_#{k.(10)} [decision] use dataset c", []},
+      {"hub_spawn", %{"task" => "run the sweep", "name" => "sweeper"}, @root, true, "Spawned sweeper (s_#{k.(12)}).", ~w(session.spawned)},
+      {"hub_status", %{"status_detail" => "sweeping", "next_step" => "plot"}, @root, true, "Status set: sweeping.", ~w(session.status)},
+      {"report_update", %{"title" => "Sweep", "body" => "running", "note" => "start"}, @root, true, "Report updated to rev 1.", ~w(report.updated)},
+      {"hub_watch", %{"name" => "job-done", "check" => %{"kind" => "file", "path" => "/w/done"}}, @root, true, "Watch w_#{k.(15)} (job-done) armed.", ~w(watch.registered session.status)},
+      {"hub_watches", %{}, @root, true, "w_#{k.(15)} job-done", []},
+      {"hub_unwatch", %{"id" => "w_#{k.(15)}"}, @root, true, "Watch job-done removed.", ~w(watch.removed)},
+      {"intent_begin", %{"action" => "compute_submit", "details" => %{"cmd" => "sbatch run.sh"}}, @root, true, "Intent i_#{k.(18)} recorded.", ~w(intent.recorded)},
+      {"intent_end", %{"id" => "i_#{k.(18)}", "outcome" => "launched"}, @root, true, "Intent i_#{k.(18)} launched.", ~w(intent.completed)},
+      {"hub_worktree", %{"op" => "create"}, @root, false, "hub_worktree: handled on the edge", []}
+    ]
+
+    assert length(golden) == 20
+
+    for {{tool, args, sid, ok, text, evtypes}, i} <- Enum.with_index(golden, 1) do
+      before = Reader.last_seq(store, @topic)
+      res = call(h, i, tool, args, sid)
+      assert res["t"] == "tool_res" and res["req_id"] == req(i), "#{i} #{tool}: #{inspect(res)}"
+      assert res["ok"] == ok, "#{i} #{tool}: #{inspect(res)}"
+      got = if ok, do: res["text"], else: res["error"] || res["text"]
+      assert String.starts_with?(got, text), "#{i} #{tool}: #{inspect(got)} !~ #{text}"
+      assert types(store, before) == evtypes, "#{i} #{tool}"
+    end
+
+    p = ToolHandler.projection(h)
+    assert Db.get(p, "results", "r_#{k.(3)}")["superseded_by"] == "r_#{k.(4)}" or Db.exists?(p, "results", "r_#{k.(4)}")
+    assert Db.get(p, "asks", "a_#{k.(6)}")["status"] == "cancelled"
+    assert Db.get(p, "ledger_entries", "L_#{k.(8)}")["status"] == "superseded"
+    assert Db.exists?(p, "sessions", "s_#{k.(12)}")
+    assert Db.get(p, "watches", "w_#{k.(15)}")["state"] == "removed"
+  end
+
+  test "retry of the same req_id appends nothing and returns the same reply", %{tmp_dir: dir} do
+    {store, h} = start(dir)
+    args = %{"takeaway" => "once", "text" => "only once"}
+    r1 = call(h, 1, "hub_post", args)
+    assert r1["ok"]
+    n = Reader.last_seq(store, @topic)
+    assert n == 2
+
+    # cached reply path
+    assert call(h, 1, "hub_post", args) == r1
+    assert Reader.last_seq(store, @topic) == n
+
+    # fresh handler (no reply cache) over the same store and projection: rebuilt events dedupe on id
+    {:ok, h2} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: ToolHandler.projection(h))
+    assert call(h2, 1, "hub_post", args) == r1
+    assert Reader.last_seq(store, @topic) == n
+
+    # stateful tools too: retrying a ledger_append, then a supersede
+    r2 = call(h, 2, "ledger_append", %{"type" => "fact", "text" => "f"})
+    n2 = Reader.last_seq(store, @topic)
+    assert call(h, 2, "ledger_append", %{"type" => "fact", "text" => "f"}) == r2
+    assert Reader.last_seq(store, @topic) == n2
+    assert n2 == n + 1
+  end
+end

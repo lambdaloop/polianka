@@ -1,7 +1,9 @@
 defmodule Polianka.Edge.Supervisor do
   @moduledoc """
   Edge (§3.2): Sessions always (library mode too); with role edge, the per-machine services
-  (link, worktrees, build slots, watches) join in phase 2. Sessions has a generous budget
+  (link, worktrees, build slots, watches) join in phase 2. The link client starts when
+  role edge is on and `config :polianka, :edge_link` (db, url, token, edge) is set; it starts
+  before Sessions so a session can publish from its first event. Sessions has a generous budget
   because each session parks itself as errored after 5 crashes in 60 s (Polianka.Budget,
   moving into a per-session supervisor in phase 2), so a loop never reaches this level.
   """
@@ -10,10 +12,16 @@ defmodule Polianka.Edge.Supervisor do
   def start_link(opts), do: Supervisor.start_link(__MODULE__, opts, name: __MODULE__)
 
   @impl true
-  def init(_opts) do
-    children = [
-      {DynamicSupervisor, name: Polianka.Sessions, strategy: :one_for_one, max_restarts: 100, max_seconds: 10}
-    ]
+  def init(opts) do
+    link =
+      case {Keyword.get(opts, :edge, false), Application.get_env(:polianka, :edge_link)} do
+        {true, cfg} when is_list(cfg) -> [{Polianka.EdgeLink.Client, cfg}]
+        _ -> []
+      end
+
+    children =
+      link ++
+        [{DynamicSupervisor, name: Polianka.Sessions, strategy: :one_for_one, max_restarts: 100, max_seconds: 10}]
 
     Supervisor.init(children, strategy: :one_for_one, max_restarts: 5, max_seconds: 60)
   end

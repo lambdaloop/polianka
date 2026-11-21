@@ -1,0 +1,125 @@
+defmodule PoliankaWeb.EdgeSocket do
+  @moduledoc """
+  `/ws/edge`: one connection per edge machine (spec §9). A Plug placed in the endpoint before
+  `Plug.Parsers`, like `PoliankaWeb.ExtSocket`. All decisions go through the single writer
+  `Polianka.EdgeLink.Core`; this process only parses frames and pushes replies.
+
+  Frames (JSON text). Edge -> core: `hello {proto, token, edge}` (first frame, required),
+  `evs {items: [{seq, sid, topic, ev}]}`, `ping`, `cmd_ack {id, status, result}`,
+  `check {ref, class, args}`. Core -> edge: `welcome {ack, policy}`, `ack {seq, nacks}`, `pong`,
+  `cmd {id, cmd, expires_at}`, `policy {policy}`, `check_r {ref, ok}`.
+
+  Auth: the host pairing token (`Polianka.Topic.HostAuth`), whose alias must equal `edge`;
+  `proto` must be the current wire.json version or the previous one.
+  Close codes: 1001 hello_timeout|idle_timeout, 4000 bad_frame, 4001 superseded, 4002 auth,
+  4003 proto_unsupported, 1011 core_unavailable.
+  """
+  @behaviour Plug
+
+  @impl Plug
+  def init(opts), do: opts
+
+  @impl Plug
+  def call(%Plug.Conn{path_info: ["ws", "edge"]} = conn, opts) do
+    conn
+    |> WebSockAdapter.upgrade(PoliankaWeb.EdgeSocket.Conn, Map.new(opts), timeout: :infinity, max_frame_size: 16 * 1_048_576, compress: false)
+    |> Plug.Conn.halt()
+  end
+
+  def call(conn, _opts), do: conn
+
+  def versions do
+    v = Polianka.Protocol.proto_version()
+    [v, v - 1]
+  end
+end
+
+defmodule PoliankaWeb.EdgeSocket.Conn do
+  @moduledoc "WebSock handler for one `/ws/edge` connection (see PoliankaWeb.EdgeSocket)."
+  @behaviour WebSock
+  require Logger
+  alias Polianka.EdgeLink.Core
+  alias Polianka.Topic.HostAuth
+
+  defp opt(st, k, d), do: Map.get(st.opts, k) || (Application.get_env(:polianka, PoliankaWeb.EdgeSocket, []) |> Keyword.get(k, d))
+
+  @impl WebSock
+  def init(opts) do
+    st = %{opts: opts, edge: nil, core: Map.get(opts, :core, Core), last_rx: now()}
+    Process.send_after(self(), :hello_timeout, opt(st, :hello_timeout_ms, 10_000))
+    {:ok, st}
+  end
+
+  @impl WebSock
+  def handle_in({data, opcode: :text}, st) do
+    st = %{st | last_rx: now()}
+    case JSON.decode(data) do
+      {:ok, %{"t" => t} = f} when is_binary(t) -> frame(t, f, st)
+      _ -> close(4000, "bad_frame", st)
+    end
+  end
+
+  def handle_in(_, st), do: close(4000, "bad_frame", st)
+
+  defp frame("hello", f, %{edge: nil} = st) do
+    edge = f["edge"]
+    cond do
+      f["proto"] not in PoliankaWeb.EdgeSocket.versions() -> close(4003, "proto_unsupported", st)
+      not is_binary(edge) or HostAuth.check(f["token"], edge) == :error ->
+        Logger.warning("edge auth failure for #{inspect(edge)}")
+        close(4002, "auth", st)
+      true ->
+        case Core.register(edge, self(), st.core) do
+          {:ok, %{ack: a, policy: p, cmds: cmds}} ->
+            Process.send_after(self(), :idle_check, opt(st, :idle_ms, 30_000))
+            {:push, [txt(%{"t" => "welcome", "ack" => a, "policy" => p}) | Enum.map(cmds, &txt/1)], %{st | edge: edge}}
+          _ -> close(1011, "core_unavailable", st)
+        end
+    end
+  end
+
+  defp frame(_, _, %{edge: nil} = st), do: close(4000, "hello_required", st)
+  defp frame("ping", _, st), do: {:push, txt(%{"t" => "pong"}), st}
+
+  defp frame("evs", %{"items" => items}, st) when is_list(items) do
+    case Core.events(st.edge, items, st.core) do
+      {:ok, a, nacks} -> {:push, txt(%{"t" => "ack", "seq" => a, "nacks" => nacks}), st}
+      _ -> {:ok, st}
+    end
+  end
+
+  defp frame("cmd_ack", f, st) do
+    Core.cmd_ack(st.edge, f, st.core)
+    {:ok, st}
+  end
+
+  defp frame("check", f, st) do
+    case Core.check(st.edge, f, st.core) do
+      %{} = r -> {:push, txt(r), st}
+      _ -> {:ok, st}
+    end
+  end
+
+  defp frame(_, _, st), do: close(4000, "bad_frame", st)
+
+  @impl WebSock
+  def handle_info({:edge_push, f}, st), do: {:push, txt(f), st}
+  def handle_info(:superseded, st), do: close(4001, "superseded", st)
+  def handle_info(:hello_timeout, %{edge: nil} = st), do: close(1001, "hello_timeout", st)
+
+  def handle_info(:idle_check, st) do
+    idle = opt(st, :idle_ms, 30_000)
+    if now() - st.last_rx > idle do
+      close(1001, "idle_timeout", st)
+    else
+      Process.send_after(self(), :idle_check, idle)
+      {:ok, st}
+    end
+  end
+
+  def handle_info(_, st), do: {:ok, st}
+
+  defp txt(f), do: {:text, JSON.encode!(f)}
+  defp close(code, reason, st), do: {:stop, :normal, {code, reason}, st}
+  defp now, do: System.monotonic_time(:millisecond)
+end

@@ -1,0 +1,294 @@
+defmodule Polianka.EdgeLinkTest do
+  use ExUnit.Case, async: false
+  alias Polianka.EventStore
+  alias Polianka.EdgeLink.{Core, Client, WS}
+
+  defmodule Proxy do
+    @moduledoc "TCP proxy that can be cut (close everything, refuse) or blackholed (hold, forward nothing)."
+    use GenServer
+    def start_link(up), do: GenServer.start_link(__MODULE__, up)
+    def port(p), do: GenServer.call(p, :port)
+    def mode(p, m), do: GenServer.call(p, {:mode, m})
+
+    def init(up) do
+      {:ok, l} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+      me = self()
+      spawn_link(fn -> acc(l, me) end)
+      {:ok, %{l: l, up: up, mode: :ok, pairs: []}}
+    end
+
+    defp acc(l, me) do
+      case :gen_tcp.accept(l) do
+        {:ok, s} ->
+          :ok = :gen_tcp.controlling_process(s, me)
+          send(me, {:new, s})
+          acc(l, me)
+        _ -> :ok
+      end
+    end
+
+    def handle_call(:port, _, st), do: {:reply, elem(:inet.port(st.l), 1), st}
+    def handle_call({:mode, m}, _, st) do
+      if m != :ok, do: for({a, b} <- st.pairs, do: (m == :cut && (:gen_tcp.close(a); :gen_tcp.close(b))))
+      {:reply, :ok, %{st | mode: m, pairs: if(m == :cut, do: [], else: st.pairs)}}
+    end
+
+    def handle_info({:new, s}, %{mode: :cut} = st), do: (:gen_tcp.close(s); {:noreply, st})
+    def handle_info({:new, s}, st) do
+      {:ok, u} = :gen_tcp.connect(~c"127.0.0.1", st.up, [:binary, active: true])
+      :inet.setopts(s, active: true)
+      {:noreply, %{st | pairs: [{s, u} | st.pairs]}}
+    end
+    def handle_info({:tcp, _, _}, %{mode: :blackhole} = st), do: {:noreply, st}
+    def handle_info({:tcp, from, d}, st) do
+      for {a, b} <- st.pairs do
+        if a == from, do: :gen_tcp.send(b, d)
+        if b == from, do: :gen_tcp.send(a, d)
+      end
+      {:noreply, st}
+    end
+    def handle_info({:tcp_closed, x}, st) do
+      {gone, keep} = Enum.split_with(st.pairs, fn {a, b} -> a == x or b == x end)
+      for {a, b} <- gone, do: (:gen_tcp.close(a); :gen_tcp.close(b))
+      {:noreply, %{st | pairs: keep}}
+    end
+    def handle_info(_, st), do: {:noreply, st}
+  end
+
+  setup ctx do
+    dir = Path.join(System.tmp_dir!(), "pe-l2b-#{System.os_time(:nanosecond)}-#{:rand.uniform(1_000_000)}")
+    File.mkdir_p!(dir)
+    Application.put_env(:polianka, :ext_hosts, %{"tok1" => "edge1", "tok2" => "edge2"})
+    Polianka.Topic.HostAuth.reload()
+    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: :off, disk_ms: :off, backup_hour: :off, lock_wait: 2_000)
+    core = :"core_#{System.unique_integer([:positive])}"
+    {:ok, _} = Core.start_link(name: core, store: store)
+    {:ok, web} = Bandit.start_link(plug: {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 5_000]}, port: 0, ip: :loopback, startup_log: false)
+    {:ok, {_, port}} = ThousandIsland.listener_info(web)
+    on_exit(fn -> File.rm_rf(dir) end)
+    on_exit(fn -> Application.delete_env(:polianka, :ext_hosts); Polianka.Topic.HostAuth.reload() end)
+    Map.merge(ctx, %{store: store, core: core, port: port, dir: dir})
+  end
+
+  defp client(ctx, port, extra \\ []) do
+    name = :"cl_#{System.unique_integer([:positive])}"
+    opts = [name: name, url: "ws://127.0.0.1:#{port}/ws/edge", token: "tok1", edge: "edge1", db: Path.join(ctx.dir, "edge.db"),
+            ping_ms: 200, dead_ms: 1_000, backoff_ms: 50, backoff_max_ms: 300] ++ extra
+    {:ok, pid} = Client.start_link(opts)
+    Process.unlink(pid)
+    on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
+    name
+  end
+
+  defp stop(c), do: GenServer.stop(c)
+
+  defp until(f, ms \\ 10_000) do
+    cond do
+      f.() -> :ok
+      ms <= 0 -> flunk("condition not met")
+      true -> Process.sleep(20); until(f, ms - 20)
+    end
+  end
+
+  defp events(ctx, topic) do
+    {:ok, evs} = EventStore.read(ctx.store, topic, 0, 100_000)
+    evs
+  end
+
+  defp ev(n), do: %{"type" => "note", "payload" => %{"n" => n}}
+
+  # raw websocket helpers
+  defp raw(port) do
+    {:ok, s, _} = WS.connect("ws://127.0.0.1:#{port}/ws/edge")
+    s
+  end
+  defp send_j(s, f), do: :ok = WS.send_frame(s, :text, JSON.encode!(f))
+  defp recv_j({mod, sock} = s, buf \\ "") do
+    case WS.decode(buf) do
+      {[{:text, d} | _], _, _} -> JSON.decode!(d)
+      {[{:close, <<code::16, r::binary>>} | _], _, _} -> {:closed, code, r}
+      _ ->
+        case mod.recv(sock, 0, 5_000) do
+          {:ok, d} -> recv_j(s, buf <> d)
+          e -> e
+        end
+    end
+  end
+  defp hello(s, extra \\ %{}), do: send_j(s, Map.merge(%{"t" => "hello", "proto" => 2, "token" => "tok1", "edge" => "edge1"}, extra))
+
+  # ---------------------------------------------------------------- auth
+
+  test "hello required, pairing token checked, proto current or previous", ctx do
+    s = raw(ctx.port)
+    send_j(s, %{"t" => "evs", "items" => []})
+    assert {:closed, 4000, "hello_required"} = recv_j(s)
+
+    s = raw(ctx.port)
+    hello(s, %{"token" => "nope"})
+    assert {:closed, 4002, "auth"} = recv_j(s)
+
+    s = raw(ctx.port)
+    hello(s, %{"token" => "tok2"})
+    assert {:closed, 4002, "auth"} = recv_j(s), "token of another host"
+
+    s = raw(ctx.port)
+    hello(s, %{"proto" => 0})
+    assert {:closed, 4003, "proto_unsupported"} = recv_j(s)
+
+    for v <- PoliankaWeb.EdgeSocket.versions() do
+      s = raw(ctx.port)
+      hello(s, %{"proto" => v})
+      assert %{"t" => "welcome", "ack" => 0} = recv_j(s)
+      WS.close(s)
+    end
+  end
+
+  # ---------------------------------------------------------------- delivery
+
+  test "partition and reconnect: every event exactly once, in order, banner while cut", ctx do
+    {:ok, px} = Proxy.start_link(ctx.port)
+    c = client(ctx, Proxy.port(px))
+    until(fn -> Client.status(c).up end)
+    for i <- 1..50, do: Client.publish(c, "s1", "t1", ev(i))
+    Proxy.mode(px, :blackhole)
+    for i <- 51..120, do: Client.publish(c, "s1", "t1", ev(i))
+    until(fn -> not Client.status(c).up end)
+    assert Client.status(c).banner =~ "offline since"
+    Proxy.mode(px, :cut)
+    for i <- 121..150, do: Client.publish(c, "s1", "t1", ev(i))
+    Process.sleep(300)
+    Proxy.mode(px, :ok)
+    until(fn -> Client.status(c).outbox == 0 and Client.status(c).up end)
+    assert Enum.map(events(ctx, "t1"), & &1["payload"]["n"]) == Enum.to_list(1..150)
+    assert Client.status(c).banner == nil
+    assert Core.edges(ctx.core)["edge1"].up
+    stop(c)
+  end
+
+  test "concurrent old and new connections of one edge: exactly once", ctx do
+    items = for i <- 1..300, do: %{"seq" => i, "sid" => "s1", "topic" => "t1", "ev" => Map.put(ev(i), "id", "e#{i}")}
+    socks = for _ <- 1..4, do: (s = raw(ctx.port); hello(s); %{"t" => "welcome"} = recv_j(s); s)
+    # each connection replays overlapping windows at the same time
+    tasks =
+      for {s, k} <- Enum.with_index(socks) do
+        Task.async(fn ->
+          for chunk <- Enum.chunk_every(Enum.drop(items, k * 20), 25), do: send_j(s, %{"t" => "evs", "items" => chunk})
+        end)
+      end
+    Enum.each(tasks, &Task.await/1)
+    # the newest connection resends everything from 0
+    s = raw(ctx.port)
+    hello(s)
+    %{"t" => "welcome"} = recv_j(s)
+    send_j(s, %{"t" => "evs", "items" => items})
+    until(fn -> length(events(ctx, "t1")) >= 300 end)
+    Process.sleep(200)
+    evs = events(ctx, "t1")
+    assert Enum.map(evs, & &1["payload"]["n"]) == Enum.to_list(1..300)
+    assert Enum.map(evs, & &1["seq"]) == Enum.to_list(1..300)
+  end
+
+  test "outbox is durable across an edge restart and drains once", ctx do
+    c = client(ctx, 1)
+    for i <- 1..40, do: Client.publish(c, "s1", "t1", ev(i))
+    Client.flush(c)
+    assert Client.status(c).outbox == 40
+    stop(c)
+    c = client(ctx, ctx.port)
+    until(fn -> Client.status(c).outbox == 0 end)
+    for i <- 41..45, do: Client.publish(c, "s1", "t1", ev(i))
+    until(fn -> Client.status(c).outbox == 0 end)
+    stop(c)
+    c = client(ctx, ctx.port)
+    until(fn -> Client.status(c).up end)
+    Process.sleep(200)
+    assert Enum.map(events(ctx, "t1"), & &1["payload"]["n"]) == Enum.to_list(1..45)
+    stop(c)
+  end
+
+  test "deltas coalesced; under lag deltas drop, finals never do; outbox bounded", ctx do
+    c = client(ctx, ctx.port)
+    until(fn -> Client.status(c).up end)
+    for i <- 1..500, do: Client.publish(c, "s1", "t1", %{"type" => "text_delta", "payload" => %{"text" => "w#{i} "}})
+    Client.publish(c, "s1", "t1", %{"type" => "message", "final" => true})
+    until(fn -> Client.status(c).outbox == 0 and length(events(ctx, "t1")) > 1 end)
+    evs = events(ctx, "t1")
+    deltas = Enum.filter(evs, &(&1["type"] == "text_delta"))
+    assert length(deltas) < 50
+    assert Enum.map_join(deltas, & &1["payload"]["text"]) == Enum.map_join(1..500, &"w#{&1} ")
+    assert List.last(evs)["type"] == "message"
+    stop(c)
+
+    # offline with a small lag window
+    c = client(ctx, 1, lag_rows: 10, cap: 30, db: Path.join(ctx.dir, "edge2.db"), edge: "edge1")
+    for r <- 1..40 do
+      for _ <- 1..3, do: Client.publish(c, "s2", "t2", %{"type" => "text_delta", "payload" => %{"text" => String.duplicate("x", 2_000)}})
+      Client.publish(c, "s2", "t2", %{"type" => "final", "payload" => %{"r" => r}})
+    end
+    Client.flush(c)
+    st = Client.status(c)
+    assert st.dropped_deltas > 0
+    assert st.outbox <= 40 + 10
+    assert st.banner =~ "Outbox full"
+    stop(c)
+    c = client(ctx, ctx.port, db: Path.join(ctx.dir, "edge2.db"), edge: "edge1")
+    until(fn -> Client.status(c).outbox == 0 end)
+    finals = for e <- events(ctx, "t2"), e["type"] == "final", do: e["payload"]["r"]
+    assert finals == Enum.to_list(1..40)
+    stop(c)
+  end
+
+  # ---------------------------------------------------------------- commands, ownership, policy
+
+  test "commands: exactly once across redelivery; expired reported, not applied", ctx do
+    me = self()
+    c = client(ctx, ctx.port, command_handler: fn cmd -> send(me, {:applied, cmd}); "ok" end)
+    until(fn -> Client.status(c).up end)
+    assert {:ok, "pending"} = Core.command("edge1", "k1", %{"op" => "abort", "sid" => "s1"}, 60_000, ctx.core)
+    assert_receive {:applied, %{"op" => "abort"}}, 2_000
+    until(fn -> Core.command_status("k1", ctx.core)["status"] == "applied" end)
+    assert {:ok, "applied"} = Core.command("edge1", "k1", %{"op" => "abort"}, 60_000, ctx.core)
+    # redelivery of the same key (lost ack): not applied again
+    {pid, _} = :sys.get_state(ctx.core).conns["edge1"]
+    send(pid, {:edge_push, %{"t" => "cmd", "id" => "k1", "cmd" => %{"op" => "abort"}, "expires_at" => System.os_time(:millisecond) + 60_000}})
+    refute_receive {:applied, _}, 300
+
+    # queued while the edge is down, expires before it returns
+    stop(c)
+    until(fn -> not Core.edges(ctx.core)["edge1"].up end)
+    {:ok, "pending"} = Core.command("edge1", "k2", %{"op" => "abort", "sid" => "s1"}, 50, ctx.core)
+    {:ok, "pending"} = Core.command("edge1", "k3", %{"op" => "nudge"}, 60_000, ctx.core)
+    Process.sleep(100)
+    c = client(ctx, ctx.port, command_handler: fn cmd -> send(me, {:applied, cmd}); "ok" end)
+    assert_receive {:applied, %{"op" => "nudge"}}, 3_000
+    until(fn -> Core.command_status("k2", ctx.core)["status"] == "expired" end)
+    refute_received {:applied, %{"op" => "abort"}}
+    stop(c)
+  end
+
+  test "core refuses events for a session owned by another edge", ctx do
+    s1 = raw(ctx.port); hello(s1); %{"t" => "welcome"} = recv_j(s1)
+    send_j(s1, %{"t" => "evs", "items" => [%{"seq" => 1, "sid" => "s1", "topic" => "t1", "ev" => ev(1)}]})
+    assert %{"t" => "ack", "seq" => 1, "nacks" => []} = recv_j(s1)
+    s2 = raw(ctx.port); hello(s2, %{"token" => "tok2", "edge" => "edge2"}); %{"t" => "welcome"} = recv_j(s2)
+    send_j(s2, %{"t" => "evs", "items" => [%{"seq" => 1, "sid" => "s1", "topic" => "t1", "ev" => ev(2)}]})
+    assert %{"t" => "ack", "seq" => 1, "nacks" => [%{"reason" => "not_owner"}]} = recv_j(s2)
+    :ok = Core.transfer("s1", "edge2", ctx.core)
+    send_j(s2, %{"t" => "evs", "items" => [%{"seq" => 2, "sid" => "s1", "topic" => "t1", "ev" => ev(3)}]})
+    assert %{"t" => "ack", "seq" => 2, "nacks" => []} = recv_j(s2)
+    assert Enum.map(events(ctx, "t1"), & &1["payload"]["n"]) == [1, 3]
+  end
+
+  test "policy snapshot persisted; fresh check needs core", ctx do
+    :ok = Core.put_policy(%{"grants" => %{"push" => true}}, ctx.core)
+    c = client(ctx, ctx.port)
+    until(fn -> Client.policy(c) == %{"grants" => %{"push" => true}} end)
+    assert {:ok, true} = Client.fresh_check(c, "push", %{})
+    assert {:ok, false} = Client.fresh_check(c, "publish", %{})
+    stop(c)
+    c = client(ctx, 1)
+    assert Client.policy(c)["grants"]["push"] == true
+    assert {:error, :offline} = Client.fresh_check(c, "push", %{})
+    stop(c)
+  end
+end
