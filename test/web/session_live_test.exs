@@ -109,7 +109,7 @@ defmodule PoliankaWeb.SessionLiveTest do
 
   test "live stream partial and unknown node", %{conn: conn} do
     {:ok, lv, _} = live(conn, "/n/n1")
-    send(lv.pid, {:stream, %{kind: "text", text: "typing…"}})
+    send(lv.pid, {:stream, "n1", %{"ev" => "text_delta", "text" => "typing…"}})
     assert render(lv) =~ "typing…"
     {:ok, _lv, html} = live(conn, "/n/zzz")
     assert html =~ "No such session"

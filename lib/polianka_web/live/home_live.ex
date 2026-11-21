@@ -46,8 +46,8 @@ defmodule PoliankaWeb.HomeLive do
   end
 
   @impl true
-  def handle_info({:events, _}, socket) do
-    # Sidebar's on_mount hook (when present) already refreshed :side before this runs.
+  def handle_info(msg, socket) when msg in [:side_reload, {:topics_changed}] do
+    # Sidebar's on_mount hook (when present) already refreshed :side before :side_reload gets here.
     socket = if socket.assigns[:side_hooked], do: socket, else: assign(socket, :side, Sidebar.load())
     {:noreply, derive(socket)}
   end

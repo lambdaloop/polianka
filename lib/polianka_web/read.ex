@@ -373,7 +373,7 @@ defmodule PoliankaWeb.Read do
   @doc "Topic id of a node (cached; falls back to the store's events)."
   @spec topic_of(nid, timeout) :: result(tid)
   def topic_of(nid, t \\ @timeout) when is_binary(nid) do
-    case :persistent_term.get({__MODULE__, :node, nid}, nil) do
+    case cached_topic(nid) do
       nil ->
         case q("SELECT topic FROM events WHERE node = ?1 LIMIT 1", [nid], t) do
           {:ok, [[tid]]} ->
@@ -392,12 +392,35 @@ defmodule PoliankaWeb.Read do
     end
   end
 
+  @node_cache :polianka_web_node_topic
+  @node_cache_max 100_000
   @doc false
   def remember_node(nil, _), do: :ok
 
   def remember_node(nid, tid) do
-    if :persistent_term.get({__MODULE__, :node, nid}, nil) != tid, do: :persistent_term.put({__MODULE__, :node, nid}, tid)
+    # node -> topic cache in ETS (created by Polianka.Application); cleared when it grows past the cap
+    if :ets.info(@node_cache, :size) > @node_cache_max, do: :ets.delete_all_objects(@node_cache)
+    :ets.insert(@node_cache, {nid, tid})
     :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc false
+  def init_cache do
+    if :ets.whereis(@node_cache) == :undefined,
+      do: :ets.new(@node_cache, [:named_table, :public, :set, read_concurrency: true, write_concurrency: true])
+
+    :ok
+  end
+
+  defp cached_topic(nid) do
+    case :ets.lookup(@node_cache, nid) do
+      [{_, tid}] -> tid
+      [] -> nil
+    end
+  rescue
+    ArgumentError -> nil
   end
 
   defp topic_row(tid, t) do

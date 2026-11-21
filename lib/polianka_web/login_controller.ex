@@ -7,7 +7,14 @@ defmodule PoliankaWeb.LoginController do
   def create(conn, %{"username" => u, "password" => p}) do
     case Polianka.Auth.verify(u, p) do
       {:ok, user} ->
-        conn |> configure_session(renew: true) |> put_session(:user, user) |> redirect(to: "/")
+        # live_socket_id lets logout disconnect this login's open LiveView sockets
+        sock_id = "login:" <> Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
+
+        conn
+        |> configure_session(renew: true)
+        |> put_session(:user, user)
+        |> put_session(:live_socket_id, sock_id)
+        |> redirect(to: "/")
 
       :error ->
         Process.sleep(1000)
@@ -17,7 +24,10 @@ defmodule PoliankaWeb.LoginController do
 
   def create(conn, _), do: form(conn, "Enter a username and a password.")
 
-  def delete(conn, _), do: conn |> configure_session(drop: true) |> redirect(to: "/login")
+  def delete(conn, _) do
+    if id = get_session(conn, :live_socket_id), do: PoliankaWeb.Endpoint.broadcast(id, "disconnect", %{})
+    conn |> configure_session(drop: true) |> redirect(to: "/login")
+  end
 
   defp form(conn, err) do
     token = Plug.CSRFProtection.get_csrf_token()

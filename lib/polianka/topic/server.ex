@@ -222,7 +222,26 @@ defmodule Polianka.Topic.Server do
     _ -> :ok
   end
 
+  # at most one "topics" broadcast per second per topic (leading edge, plus one trailing broadcast)
+  @topics_changed_ms 1000
   defp topics_changed do
+    now = System.monotonic_time(:millisecond)
+    last = Process.get(:topics_changed_at, now - @topics_changed_ms)
+
+    cond do
+      now - last >= @topics_changed_ms -> broadcast_topics_changed(now)
+      Process.get(:topics_changed_pending) -> :ok
+      true ->
+        Process.put(:topics_changed_pending, true)
+        Process.send_after(self(), :topics_changed, @topics_changed_ms - (now - last))
+    end
+
+    :ok
+  end
+
+  defp broadcast_topics_changed(now) do
+    Process.put(:topics_changed_at, now)
+    Process.delete(:topics_changed_pending)
     if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "topics", {:topics_changed})
     :ok
   rescue
@@ -500,6 +519,11 @@ defmodule Polianka.Topic.Server do
     {mine, rest} = Enum.split_with(Map.get(st.waiters, id, []), fn {_, r} -> r == ref end)
     Enum.each(mine, fn {from, _} -> GenServer.reply(from, Map.fetch(st.commands, id) |> ok_or(:not_found)) end)
     {:noreply, %{st | waiters: Map.put(st.waiters, id, rest)}}
+  end
+
+  def handle_info(:topics_changed, st) do
+    broadcast_topics_changed(System.monotonic_time(:millisecond))
+    {:noreply, st}
   end
 
   def handle_info(_, st), do: {:noreply, st}

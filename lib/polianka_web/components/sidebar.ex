@@ -22,13 +22,30 @@ defmodule PoliankaWeb.Sidebar do
       |> assign(:side, load())
       |> assign(:side_hooked, true)
       |> assign(:cur_topic, params_topic(params))
-      |> attach_hook(:side_refresh, :handle_info, fn
-        {:events, _}, s -> {:cont, assign(s, :side, load())}
-        _, s -> {:cont, s}
-      end)
+      |> attach_hook(:side_refresh, :handle_info, &side_refresh/2)
 
     {:cont, socket}
   end
+
+  # "topics" broadcasts are throttled per topic; each LiveView also coalesces them into one
+  # reload per @reload_ms, so a busy topic costs one Sidebar.load/0 per page per window.
+  @reload_ms 500
+  @doc false
+  def side_refresh({:topics_changed}, s) do
+    if s.assigns[:side_reload_pending] do
+      {:halt, s}
+    else
+      Process.send_after(self(), :side_reload, @reload_ms)
+      {:halt, assign(s, :side_reload_pending, true)}
+    end
+  end
+
+  def side_refresh(:side_reload, s) do
+    s = s |> assign(:side, load()) |> assign(:side_reload_pending, false)
+    if Code.ensure_loaded?(s.view) and function_exported?(s.view, :handle_info, 2), do: {:cont, s}, else: {:halt, s}
+  end
+
+  def side_refresh(_, s), do: {:cont, s}
 
   defp params_topic(%{"tid" => tid}), do: tid
   defp params_topic(_), do: nil

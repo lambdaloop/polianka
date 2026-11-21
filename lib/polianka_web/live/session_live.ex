@@ -227,14 +227,21 @@ defmodule PoliankaWeb.SessionLive do
   def handle_info({:events, evs}, socket), do: {:noreply, on_events(socket, evs)}
   def handle_info({:topic_events, _tid, evs}, socket), do: {:noreply, on_events(socket, evs)}
 
-  def handle_info({:stream, %{} = d}, socket) do
-    text = g(d, :text)
-    partial = if g(d, :kind) in [:end, "end", :done, "done"], do: nil, else: (socket.assigns.partial || "") <> to_string(text || "")
-    {:noreply, assign(socket, partial: partial)}
-  end
+  # live partial text from Session.Server's "node:" broadcast: {:stream, nid, jcode_event}
+  def handle_info({:stream, _nid, %{} = ev}, socket), do: {:noreply, on_stream(socket, ev)}
+  def handle_info({:stream, %{} = ev}, socket), do: {:noreply, on_stream(socket, ev)}
 
   def handle_info({:control_done, _op, _nid}, socket), do: {:noreply, refresh_node(socket)}
   def handle_info(_, socket), do: {:noreply, socket}
+
+  @doc false
+  def on_stream(socket, ev) do
+    case g(ev, :ev) || g(ev, :kind) do
+      "text_delta" -> assign(socket, partial: (socket.assigns.partial || "") <> to_string(g(ev, :text) || ""))
+      k when k in ["text_done", "turn_done", "turn_stopped", "turn_failed", "end", "done", :end, :done] -> assign(socket, partial: nil)
+      _ -> socket
+    end
+  end
 
   defp on_events(socket, evs) do
     nid = socket.assigns.nid
