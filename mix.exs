@@ -8,7 +8,10 @@ defmodule Polianka.MixProject do
       elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       elixirc_paths: elixirc_paths(Mix.env()),
-      deps: deps()
+      deps: deps(),
+      releases: [
+        polianka: [include_executables_for: [:unix], strip_beams: false]
+      ]
     ]
   end
 
@@ -21,7 +24,15 @@ defmodule Polianka.MixProject do
 
   defp deps do
     [
-      {:exqlite, "~> 0.27"}
+      {:exqlite, "~> 0.27"},
+      {:phoenix, "~> 1.8"},
+      {:phoenix_live_view, "~> 1.1"},
+      {:phoenix_html, "~> 4.2"},
+      {:bandit, "~> 1.6"},
+      {:telemetry_metrics, "~> 1.0"},
+      {:telemetry_poller, "~> 1.1"},
+      {:phoenix_live_dashboard, "~> 0.8"},
+      {:muontrap, "~> 1.5"}
     ]
   end
 end

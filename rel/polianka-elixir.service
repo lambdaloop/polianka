@@ -1,0 +1,18 @@
+[Unit]
+Description=Polianka Elixir hub (side by side with the TS hub, port 8452)
+After=network-online.target
+
+[Service]
+Type=exec
+WorkingDirectory=%h/projects/pi/polianka-elixir
+Environment=POLIANKA_ROLE=core,edge
+Environment=POLIANKA_PORT=8452
+Environment=POLIANKA_DATA=%h/projects/pi/polianka-elixir/var/data
+Environment=RELEASE_COOKIE=polianka-elixir-local
+ExecStart=%h/projects/pi/polianka-elixir/_build/prod/rel/polianka/bin/polianka start
+ExecStop=%h/projects/pi/polianka-elixir/_build/prod/rel/polianka/bin/polianka stop
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
