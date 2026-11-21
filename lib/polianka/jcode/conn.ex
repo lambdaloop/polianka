@@ -1,0 +1,305 @@
+defmodule Polianka.Jcode.Conn do
+  @moduledoc """
+  Harness JSONL connection to one session's private jcode daemon (spec §5.1).
+
+  Split in two halves:
+
+    * `handshake/2` runs in the session's connect task (passive socket, hard
+      deadline): hello with version negotiation, attach or create, configure_tools
+      with the owner token. It never runs in a long-lived process, so a slow
+      daemon only delays that one session's connect.
+    * the `Conn` process (sibling of `Session.Server` under `Session.Supervisor`,
+      one_for_all) owns the socket afterwards: framing, line length cap, request
+      ids, replies and the event stream, all forwarded to the owner as
+      `{:jcode, conn_pid, frame}` / `{:jcode_reply, ref, frame}`. Sends go through
+      `:gen_tcp` with `send_timeout` (S10): a stuck daemon closes the socket,
+      the Conn exits and the session supervisor reconnects.
+
+  Owner reattach (jcode §5.3.1): when hello_ok lists `session_tool_reattach`
+  and `continue_on_disconnect`, the hello sets `continue_on_disconnect: true`
+  and configure_tools carries `owner_token` + `owner_grace_ms`, so a node
+  restart keeps the turn, the gate and pending tool calls (they are re-sent on
+  reconfigure). Older daemons: hello as a mobile client name (jcode keeps
+  mobile turns alive, spike finding 1) and reconfigure after the turn when the
+  session is busy (finding 2).
+  """
+  use GenServer
+  require Logger
+
+  # Harness API major versions this module speaks: current and previous (§5.1).
+  # jcode's API_VERSION_MAJOR is 1 today and v0 never existed, so the previous
+  # slot is empty until jcode ships v2; bump @current then and v1 stays accepted.
+  @current 1
+  @versions Enum.filter([@current, @current - 1], &(&1 >= 1))
+  @min_version Enum.min(@versions)
+  @max_version Enum.max(@versions)
+  @max_line 16 * 1024 * 1024
+  @send_timeout_ms 5_000
+  @grace_ms 60_000
+  @legacy_client "jcode-ios/polianka-elixir-0.2"
+  @client "polianka-elixir/0.2.0"
+
+  def versions, do: @versions
+  def max_line, do: @max_line
+  def grace_ms, do: @grace_ms
+
+  @doc "Capabilities that turn on the owner-token path (both required)."
+  def reattach_caps, do: ["session_tool_reattach", "continue_on_disconnect"]
+
+  # ------------------------------------------------------------ handshake
+
+  @doc """
+  Connect and handshake. `opts`: `:socket` (path), `:deadline` (monotonic ms),
+  `:jsid` (resume) or `:cwd` (create), `:tools` (ToolConfiguration map without
+  owner fields), `:owner_token`, `:client` (override). Returns
+  `{:ok, sock, info}` where info has `:jsid, :caps, :version, :server,
+  :reattach, :tools_pending, :buffer, :recovery, :attached_status` or
+  `{:error, reason}`. The socket is passive; hand it to `start_link/1`.
+  """
+  def handshake(opts) do
+    deadline = opts[:deadline] || now() + 10_000
+    with {:ok, sock} <- connect(opts[:socket], deadline) do
+      case do_handshake(sock, opts, deadline) do
+        {:ok, info} -> {:ok, info.sock, Map.delete(info, :sock)}
+        err -> :gen_tcp.close(sock); err
+      end
+    end
+  end
+
+  defp connect(path, deadline) do
+    :gen_tcp.connect({:local, path}, 0,
+      [:binary, active: false, packet: :raw, send_timeout: @send_timeout_ms, send_timeout_close: true],
+      left(deadline))
+  end
+
+  defp do_handshake(sock, opts, deadline) do
+    w = %{sock: sock, buf: "", id: 0, deadline: deadline, extra: []}
+    # Probe once with our own name; capabilities decide the second step. A
+    # daemon without the owner token gets the legacy (mobile) client name,
+    # which needs a fresh hello: hello must be the first frame, so reconnect.
+    with {:ok, %{"ev" => "hello_ok"} = ok, w} <- sync(w, hello(opts[:client] || @client, true)) do
+      caps = ok["capabilities"] || []
+      reattach = Enum.all?(reattach_caps(), &(&1 in caps))
+      if reattach or opts[:client] do
+        finish(w, ok, caps, reattach, opts)
+      else
+        :gen_tcp.close(sock)
+        with {:ok, s2} <- connect(opts[:socket], deadline),
+             w = %{w | sock: s2, buf: "", extra: []},
+             {:ok, %{"ev" => "hello_ok"} = ok2, w} <- sync(w, hello(@legacy_client, false)) do
+          finish(w, ok2, ok2["capabilities"] || [], false, opts)
+        else
+          {:ok, ev, _} -> {:error, {:hello, ev}}
+          err -> err
+        end
+      end
+    else
+      {:ok, %{"ev" => "error"} = ev, _} -> {:error, {:hello, ev["code"], ev["message"]}}
+      {:ok, ev, _} -> {:error, {:hello, ev}}
+      err -> err
+    end
+  end
+
+  @doc false
+  def hello_frame(client, cod), do: hello(client, cod)
+
+  defp hello(client, cod) do
+    base = %{req: "hello", min_version: @min_version, max_version: @max_version, client: client}
+    if cod, do: Map.put(base, :continue_on_disconnect, true), else: base
+  end
+
+  @doc "True when a hello_ok `version` is one this module speaks."
+  def version_ok?(v), do: v in @versions
+
+  defp finish(w, ok, caps, reattach, opts) do
+    if version_ok?(ok["version"] || @current),
+      do: do_finish(w, ok, caps, reattach, opts),
+      else: {:error, {:unsupported_version, ok["version"], @versions}}
+  end
+
+  defp do_finish(w, ok, caps, reattach, opts) do
+    attach = if opts[:jsid], do: %{req: "attach_session", session_id: opts[:jsid]}, else: create(opts)
+    case sync(w, attach) do
+      {:ok, %{"ev" => "attached", "session" => %{"session_id" => jsid} = sess}, w} ->
+        tools = tool_config(opts[:tools] || %{}, reattach, opts[:owner_token])
+        case sync(w, %{req: "configure_tools", session_id: jsid, tools: tools}) do
+          {:ok, %{"ev" => "ok"}, w} -> {:ok, info(w, ok, caps, reattach, jsid, sess, nil)}
+          # older daemon, reattached mid-turn: reconfigure after turn_done (finding 2)
+          {:ok, %{"ev" => "error", "message" => "Session is busy"}, w} -> {:ok, info(w, ok, caps, reattach, jsid, sess, tools)}
+          {:ok, %{"ev" => "error"} = ev, _} -> {:error, {:configure_tools, ev["message"]}}
+          {:ok, ev, _} -> {:error, {:configure_tools, ev}}
+          err -> err
+        end
+      {:ok, %{"ev" => "error", "code" => "unknown_session"}, _} -> {:error, :unknown_session}
+      {:ok, %{"ev" => "error"} = ev, _} -> {:error, {:attach, ev["code"], ev["message"]}}
+      {:ok, ev, _} -> {:error, {:attach, ev}}
+      err -> err
+    end
+  end
+
+  defp create(opts) do
+    m = %{req: "create_session"}
+    m = if opts[:cwd], do: Map.put(m, :working_dir, opts[:cwd]), else: m
+    if opts[:system_prompt], do: Map.put(m, :system_prompt, opts[:system_prompt]), else: m
+  end
+
+  @doc "The ToolConfiguration frame: owner fields only when the daemon supports them."
+  def tool_config(tools, reattach, token) do
+    tools = Map.new(tools, fn {k, v} -> {to_string(k), v} end) |> Map.drop(["owner_token", "owner_grace_ms"])
+    if reattach and is_binary(token),
+      do: Map.merge(tools, %{"owner_token" => token, "owner_grace_ms" => @grace_ms}),
+      else: tools
+  end
+
+  defp info(w, ok, caps, reattach, jsid, sess, pending) do
+    %{
+      jsid: jsid, caps: caps, version: ok["version"], server: ok["server"], reattach: reattach,
+      tools_pending: pending, buffer: w.buf, early: Enum.reverse(w.extra), next_id: w.id + 1,
+      attached_status: sess["status"], sock: w.sock
+    }
+  end
+
+  # Synchronous request on the passive socket. Frames that are not the reply
+  # (streaming events, session_recovery before attached) are kept in order.
+  defp sync(w, body) do
+    id = w.id + 1
+    w = %{w | id: id}
+    case :gen_tcp.send(w.sock, encode(Map.merge(%{v: 1, id: id}, body))) do
+      :ok -> recv_reply(w, id)
+      {:error, e} -> {:error, {:send, e}}
+    end
+  end
+
+  defp recv_reply(w, id) do
+    case take_line(w.buf) do
+      {:line, line, rest} ->
+        case JSON.decode(line) do
+          {:ok, %{"reply_to" => ^id} = ev} -> {:ok, ev, %{w | buf: rest}}
+          {:ok, ev} -> recv_reply(%{w | buf: rest, extra: [ev | w.extra]}, id)
+          _ -> recv_reply(%{w | buf: rest}, id)
+        end
+      :more when byte_size(w.buf) > @max_line -> {:error, :line_too_long}
+      :more ->
+        case :gen_tcp.recv(w.sock, 0, left(w.deadline)) do
+          {:ok, data} -> recv_reply(%{w | buf: w.buf <> data}, id)
+          {:error, :timeout} -> {:error, :handshake_timeout}
+          {:error, e} -> {:error, {:recv, e}}
+        end
+    end
+  end
+
+  # ------------------------------------------------------------ process
+
+  @doc """
+  Start the socket owner. `opts`: `:owner` (pid), `:sock` and `:info` from
+  `handshake/1` (then `controlling_process` must hand the socket over), or
+  nothing: an idle Conn that waits for `adopt/3`.
+  """
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: opts[:name])
+
+  def child_spec(opts),
+    do: %{id: :conn, start: {__MODULE__, :start_link, [opts]}, restart: :permanent}
+
+  @doc "Give a connected socket (already handed over with controlling_process) to this Conn."
+  def adopt(conn, sock, info, owner), do: GenServer.call(conn, {:adopt, sock, info, owner}, 5_000)
+
+  @doc "Send a request. Returns its id; the reply arrives as `{:jcode, conn, frame}` with reply_to = id."
+  def request(conn, body, timeout \\ 5_000), do: GenServer.call(conn, {:req, body}, timeout)
+
+  @doc "Fire-and-forget frame (tool_result). Errors close the socket and stop the Conn."
+  def cast(conn, body), do: GenServer.cast(conn, {:send, body})
+
+  def close(conn), do: GenServer.cast(conn, :close)
+
+  @impl true
+  def init(opts) do
+    Process.flag(:trap_exit, false)
+    if opts[:session_id], do: Polianka.Session.Budget.started(opts[:session_id], self(), :conn)
+    {:ok, %{sock: nil, owner: opts[:owner], buf: "", next_id: 1, frames: 0}}
+  end
+
+  @impl true
+  def handle_call({:adopt, sock, info, owner}, _from, st) do
+    st = %{st | sock: sock, owner: owner, buf: info[:buffer] || "", next_id: info[:next_id] || 1}
+    Process.monitor(owner)
+    # events read during the handshake go out first, in order
+    for ev <- info[:early] || [], do: send(owner, {:jcode, self(), ev})
+    st = drain(st)
+    :ok = :inet.setopts(sock, active: :once)
+    {:reply, :ok, st}
+  end
+
+  def handle_call({:req, _}, _from, %{sock: nil} = st), do: {:reply, {:error, :not_connected}, st}
+
+  def handle_call({:req, body}, _from, st) do
+    id = st.next_id
+    case :gen_tcp.send(st.sock, encode(Map.merge(%{v: 1, id: id}, stringify(body)))) do
+      :ok -> {:reply, {:ok, id}, %{st | next_id: id + 1}}
+      {:error, e} -> {:stop, {:send_failed, e}, {:error, e}, st}
+    end
+  end
+
+  @impl true
+  def handle_cast({:send, _}, %{sock: nil} = st), do: {:noreply, st}
+
+  def handle_cast({:send, body}, st) do
+    case :gen_tcp.send(st.sock, encode(Map.merge(%{v: 1}, stringify(body)))) do
+      :ok -> {:noreply, st}
+      {:error, e} -> {:stop, {:send_failed, e}, st}
+    end
+  end
+
+  def handle_cast(:close, st) do
+    if st.sock, do: :gen_tcp.close(st.sock)
+    {:stop, :normal, %{st | sock: nil}}
+  end
+
+  @impl true
+  def handle_info({:tcp, s, data}, %{sock: s} = st) do
+    st = drain(%{st | buf: st.buf <> data})
+    if byte_size(st.buf) > @max_line do
+      Logger.error("jcode conn: line over #{@max_line} bytes, closing")
+      {:stop, :line_too_long, st}
+    else
+      :inet.setopts(s, active: :once)
+      {:noreply, st}
+    end
+  end
+
+  # Abnormal on purpose: Session.Supervisor (one_for_all) restarts the pair and
+  # reconnects; jcode keeps the turn. Counts toward the session's budget.
+  def handle_info({:tcp_closed, s}, %{sock: s} = st), do: {:stop, :conn_closed, st}
+  def handle_info({:tcp_error, s, why}, %{sock: s} = st), do: {:stop, {:tcp_error, why}, st}
+  def handle_info({:DOWN, _, :process, pid, _}, %{owner: pid} = st), do: {:stop, :normal, st}
+  def handle_info(_, st), do: {:noreply, st}
+
+  defp drain(st) do
+    case take_line(st.buf) do
+      {:line, line, rest} ->
+        case JSON.decode(line) do
+          {:ok, ev} when is_map(ev) -> send(st.owner, {:jcode, self(), ev})
+          _ -> Logger.warning("jcode conn: undecodable frame (#{byte_size(line)} bytes)")
+        end
+        drain(%{st | buf: rest, frames: st.frames + 1})
+      :more -> st
+    end
+  end
+
+  # ------------------------------------------------------------ framing
+
+  @doc false
+  def take_line(buf) do
+    case :binary.split(buf, "\n") do
+      [line, rest] -> if line == "", do: take_line(rest), else: {:line, line, rest}
+      [_] -> :more
+    end
+  end
+
+  @doc false
+  def encode(body), do: [JSON.encode!(body), "\n"]
+
+  defp stringify(m) when is_map(m), do: m
+
+  defp left(deadline), do: max(deadline - now(), 1)
+  defp now, do: System.monotonic_time(:millisecond)
+end

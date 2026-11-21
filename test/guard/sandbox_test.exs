@@ -1,0 +1,110 @@
+defmodule Polianka.SandboxTest do
+  # ported from polianka/ext/test/sandbox.test.ts
+  use ExUnit.Case, async: true
+  alias Polianka.Sandbox
+
+  setup do
+    base = Path.join(System.tmp_dir!(), "pe-sbx-#{System.unique_integer([:positive])}") |> tap(&File.mkdir_p!/1)
+    base = Polianka.Guard.Paths.os_realpath(base)
+    home = Path.join(base, "home")
+    repo = Path.join(base, "repo")
+    for d <- [home, Path.join(home, ".config/polianka"), repo, Path.join(repo, "dev/topics"), Path.join(repo, "src")], do: File.mkdir_p!(d)
+    # the jcode home is a symlink (the S11 gotcha)
+    real_jh = Path.join(base, "elsewhere/jhome")
+    File.mkdir_p!(real_jh)
+    File.ln_s!(real_jh, Path.join(home, ".jh"))
+    on_exit(fn -> File.rm_rf(base) end)
+    l = %{base: base, home: home, repo: repo, real_jh: real_jh}
+    mk = fn extra ->
+      Sandbox.build(Map.merge(%{session: "s_1", access: %{write: [], data_write: [], commit: false}, repo: repo, cwd: repo,
+                                private_tmp: Path.join(base, "ptmp"), home: home, config_dir: Path.join(home, ".config/polianka"),
+                                host_rw: [Path.join(home, ".jh")], argv: ["jcode", "api-bridge"]}, extra))
+    end
+    {:ok, l: l, mk: mk}
+  end
+
+  defp acc(o), do: Map.merge(%{write: [], data_write: [], commit: false}, o)
+
+  test "read-only access: realpath binds, parent-first, token mask, private tmp, no --die-with-parent", %{l: l, mk: mk} do
+    s = mk.(%{access: acc(%{data_write: [Path.join(l.base, "data/runs") <> "/**"]})})
+    assert s.profile == "code_ro"
+    assert l.real_jh in s.rw, "jcode home bound by its realpath"
+    refute Enum.any?(s.rw, &String.contains?(&1, "/home/.jh")), "no symlinked destinations"
+    refute Path.join(l.repo, "dev") in s.rw
+    refute l.repo in s.rw
+    assert Enum.sort(s.mkdir) == Enum.sort([Path.join(l.base, "data/runs"), Path.join(l.base, "ptmp")])
+    a = s.argv
+    i = fn x -> Enum.find_index(a, &(&1 == x)) end
+    assert hd(a) == "bwrap"
+    assert Enum.slice(a, 1, 3) == ["--ro-bind", "/", "/"]
+    assert Enum.at(a, i.("--tmpfs") + 1) == Path.join(l.home, ".config/polianka")
+    assert "--share-net" in a and "--new-session" in a
+    refute "--die-with-parent" in a
+    assert Enum.at(a, i.("--") + 1) == "jcode"
+    assert s.argv_sha =~ ~r/^sha256:[0-9a-f]{64}$/
+    assert mk.(%{access: acc(%{data_write: [Path.join(l.base, "data/runs") <> "/**"]})}).argv_sha == s.argv_sha
+    assert Sandbox.describe(s) =~ "token mask"
+  end
+
+  test "write globs bind their static prefix, commit adds .git, refusals", %{l: l, mk: mk} do
+    assert_raise Sandbox.Error, fn -> mk.(%{access: acc(%{data_write: [l.home]})}) end
+    assert_raise Sandbox.Error, fn -> mk.(%{extra_rw: [Path.join(l.home, ".config/polianka")]}) end
+    File.mkdir_p!(Path.join(l.repo, ".git"))
+    File.mkdir_p!(Path.join(l.repo, "src/calib"))
+    File.write!(Path.join(l.repo, "README.md"), "x")
+    n = mk.(%{access: acc(%{write: ["src/calib/**", "README.md", "notebooks/new.ipynb"]})})
+    assert n.profile == "code_rw"
+    assert Path.join(l.repo, "src/calib") in n.rw
+    assert Path.join(l.repo, "README.md") in n.rw, "an existing file binds itself"
+    assert Path.join(l.repo, "notebooks") in n.rw, "a missing file binds its parent dir"
+    refute l.repo in n.rw or Path.join(l.repo, ".git") in n.rw
+    assert Path.join(l.repo, ".git") in mk.(%{access: acc(%{write: ["src/calib/**"], commit: true})}).rw
+    all = mk.(%{access: acc(%{write: ["**"]})})
+    assert l.repo in all.rw
+    refute Path.join(l.repo, "dev") in all.rw, "dev/ folded into the checkout bind"
+    assert Path.join(l.repo, ".git") in all.ro_overlays
+    assert Path.join(l.repo, "dev") in all.ro_overlays, "topic dev/ read-only inside a broad write"
+    refute Path.join(l.repo, ".git") in mk.(%{access: acc(%{write: ["**"], commit: true})}).ro_overlays
+    c = mk.(%{access: acc(%{write: ["**"], commit: true})})
+    File.mkdir_p!(Path.join(l.repo, ".git/hooks"))
+    c2 = mk.(%{access: acc(%{write: ["**"], commit: true})})
+    assert Path.join(l.repo, ".git/hooks") in c2.ro_overlays
+    assert c.argv_sha != c2.argv_sha
+    File.mkdir_p!(Path.join(l.repo, ".pi/polianka"))
+    assert Path.join(l.repo, ".pi") in mk.(%{access: acc(%{write: ["**"]})}).ro_overlays
+    # unless the session's home lives there
+    refute Path.join(l.repo, ".pi") in mk.(%{access: acc(%{write: ["**"]}), host_rw: [Path.join(l.repo, ".pi/sessions/s_1")]}).ro_overlays
+    assert n.inputs.access["write"] == ["src/calib/**", "README.md", "notebooks/new.ipynb"]
+    assert n.argv_sha != mk.(%{}).argv_sha
+  end
+
+  test "linked worktree commits through its gitdir and common dir", %{l: l, mk: mk} do
+    gd = Path.join(l.base, "main/.git/worktrees/w")
+    File.mkdir_p!(gd)
+    File.write!(Path.join(gd, "commondir"), "../..")
+    File.write!(Path.join(l.repo, ".git"), "gitdir: #{gd}\n")
+    s = mk.(%{access: acc(%{write: ["src/**"], commit: true})})
+    common = Path.join(l.base, "main/.git")
+    assert common in s.rw, "common dir writable (the gitdir folds into it)"
+    assert Enum.any?(s.rw, &Polianka.Guard.Paths.inside?(gd, &1))
+    refute l.repo in s.rw
+  end
+
+  @tag :bwrap
+  test "bwrap run: write path and scratch writable, rest of the checkout and dev/ read-only, token masked", %{l: l, mk: mk} do
+    if Sandbox.probe(l.repo).ok do
+      File.mkdir_p!(Path.join(l.repo, "src/ok"))
+      scratch = Path.join(l.repo, "dev/sessions/me")
+      File.write!(Path.join(l.home, ".config/polianka/token"), "SECRET")
+      sh = "touch '#{scratch}/r.json' && touch '#{l.repo}/src/ok/yes' && (touch '#{l.repo}/src/bad' 2>/dev/null && echo WROTE || echo RO) " <>
+           "&& (touch '#{l.repo}/dev/x' 2>/dev/null && echo DEVW || echo DEVRO) && cat '#{l.home}/.config/polianka/token' 2>&1 | head -1"
+      s = mk.(%{access: acc(%{write: ["src/ok/**"]}), scratch_dir: scratch, argv: ["sh", "-c", sh]})
+      for d <- s.mkdir, do: File.mkdir_p!(d)
+      {out, 0} = System.cmd(hd(s.argv), tl(s.argv), stderr_to_stdout: true)
+      assert File.exists?(Path.join(scratch, "r.json"))
+      assert File.exists?(Path.join(l.repo, "src/ok/yes"))
+      assert out =~ "RO" and out =~ "DEVRO"
+      refute out =~ "SECRET"
+    end
+  end
+end

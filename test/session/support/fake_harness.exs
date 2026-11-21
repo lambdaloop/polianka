@@ -1,0 +1,125 @@
+defmodule Polianka.Test.FakeHarness do
+  @moduledoc """
+  In-test jcode harness API server on a unix socket (wire format of
+  jcode-harness-api: `req` tagged requests, `ev` tagged events, `reply_to`).
+
+  Sessions and turns outlive client connections (like jcode with
+  continue_on_disconnect), so reconnect and reattach can be tested without a
+  real daemon. Messages whose content starts with "hold" stream one delta and
+  wait for `release/1` before finishing the turn.
+  """
+  use GenServer
+
+  def start(path, opts \\ []), do: GenServer.start(__MODULE__, {path, opts})
+  def frames(h), do: GenServer.call(h, :frames)
+  def release(h), do: GenServer.call(h, :release)
+  def drop_clients(h), do: GenServer.call(h, :drop)
+  def stop(h), do: GenServer.stop(h)
+
+  @impl true
+  def init({path, opts}) do
+    File.rm(path)
+    {:ok, l} = :gen_tcp.listen(0, [:binary, ifaddr: {:local, path}, active: false, packet: :line, buffer: 1_048_576])
+    me = self()
+    spawn_link(fn -> accept(l, me) end)
+    caps = Keyword.get(opts, :caps, ["session_tool_reattach", "continue_on_disconnect"])
+    {:ok, %{l: l, caps: caps, clients: [], frames: [], sessions: %{}, n: 0, held: nil, current: nil}}
+  end
+
+  defp accept(l, me) do
+    case :gen_tcp.accept(l) do
+      {:ok, s} ->
+        :ok = :gen_tcp.controlling_process(s, me)
+        send(me, {:client, s})
+        accept(l, me)
+      _ -> :ok
+    end
+  end
+
+  @impl true
+  def handle_call(:frames, _f, st), do: {:reply, Enum.reverse(st.frames), st}
+  def handle_call(:drop, _f, st) do
+    Enum.each(st.clients, &:gen_tcp.close/1)
+    {:reply, :ok, %{st | clients: [], current: nil}}
+  end
+
+  def handle_call(:release, _f, %{held: nil} = st), do: {:reply, :none, st}
+  def handle_call(:release, _f, st) do
+    {sid, mid} = st.held
+    st = %{st | held: nil}
+    st = emit(st, %{ev: "text_delta", session_id: sid, text: " world"})
+    st = emit(st, %{ev: "text_done", session_id: sid, message_id: mid})
+    st = emit(st, %{ev: "turn_done", session_id: sid})
+    {:reply, :ok, put_in(st.sessions[sid].status, "idle")}
+  end
+
+  @impl true
+  def handle_info({:client, s}, st) do
+    :inet.setopts(s, active: true)
+    {:noreply, %{st | clients: [s | st.clients]}}
+  end
+
+  def handle_info({:tcp, s, line}, st) do
+    {:ok, f} = JSON.decode(line)
+    st = %{st | frames: [f | st.frames], current: s}
+    {:noreply, handle(f, s, st)}
+  end
+
+  def handle_info({:tcp_closed, s}, st),
+    do: {:noreply, %{st | clients: List.delete(st.clients, s), current: if(st.current == s, do: nil, else: st.current)}}
+
+  def handle_info(_, st), do: {:noreply, st}
+
+  defp reply(s, f, body), do: :gen_tcp.send(s, [JSON.encode!(Map.merge(%{v: 1, reply_to: f["id"]}, body)), "\n"])
+
+  defp handle(%{"req" => "hello"} = f, s, st) do
+    reply(s, f, %{ev: "hello_ok", version: 1, server: "fake", capabilities: st.caps})
+    st
+  end
+
+  defp handle(%{"req" => "create_session"} = f, s, st) do
+    sid = "fake-#{st.n + 1}"
+    reply(s, f, %{ev: "attached", session: %{session_id: sid, status: "idle"}})
+    %{st | n: st.n + 1, sessions: Map.put(st.sessions, sid, %{status: "idle", turn: 0})}
+  end
+
+  defp handle(%{"req" => "attach_session", "session_id" => sid} = f, s, st) do
+    case st.sessions[sid] do
+      nil -> reply(s, f, %{ev: "error", code: "unknown_session", message: "no such session"})
+      sess -> reply(s, f, %{ev: "attached", session: %{session_id: sid, status: sess.status}})
+    end
+    st
+  end
+
+  defp handle(%{"req" => "configure_tools"} = f, s, st) do
+    reply(s, f, %{ev: "ok"})
+    st
+  end
+
+  defp handle(%{"req" => "send_message", "session_id" => sid, "content" => text} = f, s, st) do
+    sess = st.sessions[sid]
+    turn = sess.turn + 1
+    mid = "m#{turn}"
+    reply(s, f, %{ev: "message_accepted", session_id: sid, message_id: mid})
+    st = put_in(st.sessions[sid], %{sess | status: "running", turn: turn})
+    st = emit(st, %{ev: "text_delta", session_id: sid, text: "hello"})
+    if String.starts_with?(text, "hold") do
+      %{st | held: {sid, mid}}
+    else
+      st = emit(st, %{ev: "text_done", session_id: sid, message_id: mid})
+      st = emit(st, %{ev: "turn_done", session_id: sid})
+      put_in(st.sessions[sid].status, "idle")
+    end
+  end
+
+  defp handle(_f, _s, st), do: st
+
+  # events go to the most recent live client (the session owner)
+  defp emit(st, ev) do
+    case st.clients do
+      [s | _] -> :gen_tcp.send(s, [JSON.encode!(Map.put(ev, :v, 1)), "\n"])
+      [] -> :ok
+    end
+    st
+  end
+end

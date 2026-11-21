@@ -1,0 +1,79 @@
+defmodule Polianka.Guard.Policy do
+  @moduledoc """
+  A session's guard policy, built from its topic access spec (D51) plus the
+  machine layout. Pure data: the guard never reads topic state itself.
+
+    * `write`       repo-relative globs the session may write (`"**"` = whole checkout)
+    * `data_write`  absolute globs outside the repo (data dirs)
+    * `commit`, `network` ("on" | "hub-only" | "off"), `jobs`, `confirm_deletes`
+    * `root?`       the manager session: not access-checked (manager guard)
+    * layout: `repo`, `home`, `tmp`, `mounts`, `scratch` and `protect` globs
+  """
+  defstruct write: [], data_write: [], commit: false, network: "on", jobs: false,
+            confirm_deletes: true, root?: false, enabled: nil,
+            repo: "/", home: nil, tmp: "/tmp", mounts: [], scratch: [], protect: []
+
+  @type t :: %__MODULE__{}
+
+  @doc """
+  `access`: the topic access map (string or atom keys: write, data_write,
+  commit, network, jobs, confirm_deletes). `layout`: repo, home, tmp, mounts,
+  scratch, protect, root.
+  """
+  def from_access(access, layout \\ %{}) do
+    a = Map.new(access || %{}, fn {k, v} -> {to_string(k), v} end)
+    l = Map.new(layout || %{}, fn {k, v} -> {to_string(k), v} end)
+    %__MODULE__{
+      write: List.wrap(a["write"]),
+      data_write: Enum.map(List.wrap(a["data_write"]), &norm_glob/1),
+      commit: a["commit"] == true,
+      network: a["network"] || "on",
+      jobs: a["jobs"] == true,
+      confirm_deletes: Map.get(a, "confirm_deletes", true) != false,
+      root?: l["root"] == true,
+      repo: Path.expand(l["repo"] || "/"),
+      home: l["home"] && Path.expand(l["home"]),
+      tmp: Path.expand(l["tmp"] || "/tmp"),
+      mounts: Enum.map(List.wrap(l["mounts"]), &Path.expand/1),
+      scratch: List.wrap(l["scratch"]),
+      protect: List.wrap(l["protect"])
+    }
+  end
+
+  @doc "Accept a Policy, an old-style map (`:writes` roots), or nil."
+  def coerce(%__MODULE__{} = p), do: p
+  def coerce(nil), do: %__MODULE__{root?: true}
+  def coerce(m) when is_map(m) do
+    cond do
+      Map.has_key?(m, :access) or Map.has_key?(m, "access") ->
+        from_access(m[:access] || m["access"], m[:layout] || m["layout"] || %{})
+      Map.has_key?(m, :writes) ->
+        # spike shape: absolute write roots
+        %__MODULE__{data_write: Enum.map(m.writes, &(String.trim_trailing(&1, "/") <> "/**")), enabled: m[:enabled]}
+      true ->
+        %__MODULE__{root?: true, enabled: m[:enabled]}
+    end
+  end
+
+  # "/data" means the directory and everything under it
+  defp norm_glob(g) do
+    if String.contains?(g, "*"), do: g, else: String.trim_trailing(g, "/") <> "/**"
+  end
+
+  @doc "Glob match: `**` any depth (also zero dirs), `*` within one segment."
+  def glob_match?(glob, path) do
+    re =
+      glob
+      |> Regex.escape()
+      |> String.replace("/\\*\\*/", "/(?:.*/)?")
+      |> String.replace("/\\*\\*", "(?:/.*)?")
+      |> String.replace("\\*\\*", ".*")
+      |> String.replace("\\*", "[^/]*")
+    Regex.match?(~r/\A#{re}\z/, path)
+  end
+
+  def describe(%__MODULE__{} = p) do
+    w = if p.write == [], do: "read-only", else: "write: #{Enum.join(p.write, ", ")}"
+    "#{w} · network: #{p.network} · jobs: #{if p.jobs, do: "on", else: "off"}"
+  end
+end

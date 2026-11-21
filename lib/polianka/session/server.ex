@@ -1,318 +1,471 @@
 defmodule Polianka.Session.Server do
   @moduledoc """
-  One process per agent session. Owns the harness connection to the session's
-  private jcode daemon and answers its tool gate. Guard decisions run here,
-  never in a shared process; git lookups run in a short-lived task with a
-  hard timeout so a hung git blocks only that one call.
+  One agent session (§3.2, §5): a `gen_statem` with states
+
+      connecting -> idle <-> working <-> waiting_ask
+            \\________________________________/-> errored
+
+  * `connecting`: a task under `Polianka.Tasks` ensures the private jcode
+    daemon and runs `Jcode.Conn.handshake/1` under a deadline; the socket is
+    handed to the sibling `Conn` process. The Server never blocks on the
+    daemon, so `info/1` and `send_message/2` answer while it connects.
+  * `idle` / `working`: one turn at a time. Messages sent while working are
+    queued as follow-ups (the bridge holds one pending message) and persisted
+    so a node kill does not drop them.
+  * `waiting_ask`: the agent called an ask tool; `answer/2` resumes the turn.
+  * `errored`: restart budget spent (`Session.Budget`, 5 failures / 60 s) or the
+    daemon failed to start 3 times. No reconnects; `send_message/2` returns
+    `{:error, :errored}`; `resume/1` resets the budget and reconnects.
+
+  Durable events (`text_done tool_done turn_done turn_failed
+  message_accepted`) get deterministic ids, go to the store by cast with
+  `(sid, inc, seq)` and stay in an outbox until acked. The outbox and the
+  next seq are persisted with the session state file, so a restarted Server
+  resends what the store never confirmed and never reuses a seq (B3). Acks
+  advance a contiguous watermark (B4).
   """
-  use GenServer
+  @behaviour :gen_statem
   require Logger
   alias Polianka.{Guard, Metrics}
-  alias Polianka.Jcode.Daemon
+  alias Polianka.Session.Budget
+  alias Polianka.Jcode.{Conn, Daemon}
 
-  @git_timeout_ms 5_000
-  @connect_timeout_ms 10_000
-  @resend_ms 5_000
+  @vsn 2
+  @resend_ms 2_000
+  @connect_ms 30_000
+  @git_timeout_ms 2_000
+  # per-role heap cap in words (8 bytes): a runaway session is killed (and
+  # counted by its budget) instead of taking the node down
+  @max_heap_words %{manager: 100_000_000, root: 100_000_000, worker: 25_000_000, default: 50_000_000}
+  @max_daemon_starts 3
+  @ask_tools ~w(polianka_ask ask_user)
+  @durable ~w(text_done tool_done turn_done turn_failed message_accepted)
 
-  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: via(opts[:id]))
+  defmodule Data do
+    @moduledoc false
+    defstruct id: nil, home: nil, run: nil, cwd: nil, jcode_bin: nil, policy: %{}, git: "git",
+              client: nil, conn: nil, jsid: nil, info: %{}, task: nil, subs: [], accept_q: :queue.new(),
+              follow_ups: :queue.new(), pending_tools: nil, ask: nil, text: [], inc: nil, seq: 0,
+              acked_to: 0, outbox: %{}, events: 0, turns: 0, daemon_fails: 0, why: nil,
+              connect_ms: 30_000, owner_token: nil
+  end
+
+  # ------------------------------------------------------------ API
+
+  def child_spec(opts),
+    do: %{id: :server, start: {__MODULE__, :start_link, [opts]}, restart: :transient}
+
+  def start_link(opts), do: :gen_statem.start_link(via(opts[:id]), __MODULE__, opts, [])
   def via(id), do: {:via, Registry, {Polianka.Registry, {:session, id}}}
-  def child_spec(opts), do: %{id: {:session, opts[:id]}, start: {__MODULE__, :start_link, [opts]}, restart: :transient}
+  def conn_name(id), do: {:via, Registry, {Polianka.Registry, {:session_conn, id}}}
 
-  def send_message(id, text), do: GenServer.call(via(id), {:send_message, text}, 15_000)
-  def outbox_size(id), do: GenServer.call(via(id), :outbox_size, 5_000)
-  def info(id), do: GenServer.call(via(id), :info, 5_000)
-  def subscribe(id), do: GenServer.call(via(id), {:subscribe, self()}, 5_000)
+  def send_message(id, text), do: :gen_statem.call(via(id), {:send_message, text}, 15_000)
+  def answer(id, text), do: :gen_statem.call(via(id), {:answer, text}, 5_000)
+  def resume(id), do: :gen_statem.call(via(id), :resume, 5_000)
+  def outbox_size(id), do: :gen_statem.call(via(id), :outbox_size, 5_000)
+  def info(id), do: :gen_statem.call(via(id), :info, 5_000)
+  def subscribe(id), do: :gen_statem.call(via(id), {:subscribe, self()}, 5_000)
+
+  @doc "Owner token for this session: 32 random chars, persisted in the session home."
+  def owner_token(home) do
+    f = Path.join(home, "polianka-owner-token")
+    case File.read(f) do
+      {:ok, t} when byte_size(t) == 32 -> t
+      _ ->
+        t = :crypto.strong_rand_bytes(24) |> Base.url_encode64(padding: false) |> binary_part(0, 32)
+        File.mkdir_p!(home)
+        tmp = f <> ".tmp"
+        File.write!(tmp, t)
+        File.chmod(tmp, 0o600)
+        File.rename!(tmp, f)
+        t
+    end
+  end
+
+  @doc "Heap cap (words) for a session role: `:manager`/`:root`, `:worker`, anything else the default."
+  def max_heap_words(role), do: Map.get(@max_heap_words, role && String.to_atom(to_string(role)), @max_heap_words.default)
+
+  # ------------------------------------------------------------ init
+
+  @impl true
+  def callback_mode, do: [:handle_event_function, :state_enter]
 
   @impl true
   def init(opts) do
-    Process.flag(:max_heap_size, %{size: 50_000_000, kill: true, error_logger: true})
-    st = %{
+    Process.flag(:trap_exit, true)
+    Process.flag(:max_heap_size, %{size: opts[:max_heap_words] || max_heap_words(opts[:role]), kill: true, error_logger: true})
+    d = %Data{
       id: opts[:id], home: opts[:home], run: opts[:run], cwd: opts[:cwd], jcode_bin: opts[:jcode_bin],
-      policy: opts[:policy] || %{}, sock: nil, buf: "", next_id: 1, waiting: %{}, jsid: nil,
-      subs: [], gates: %{}, accept_q: :queue.new(), follow_ups: :queue.new(), inc: incarnation(), seq: 0, outbox: %{}, git: opts[:git] || "git", client: opts[:client] || "polianka-elixir/0.1.0", pending_tools: nil, text: [], status: :connecting, events: 0, turns: 0, started: now()
+      policy: opts[:policy] || %{}, git: opts[:git] || "git", client: opts[:client],
+      conn: opts[:conn] || conn_name(opts[:id]), connect_ms: opts[:connect_ms] || @connect_ms
     }
-    Process.send_after(self(), :resend, @resend_ms)
-    case Polianka.Budget.restart(st.id) do
-      :ok -> {:ok, st, {:continue, :connect}}
+    d = recover(d)
+    :timer.send_interval(@resend_ms, :resend)
+    Budget.started(d.id, self(), :server)
+    case Budget.check(d.id) do
+      :ok -> {:ok, :connecting, d}
       :exhausted ->
-        Logger.error("session #{st.id}: #{Polianka.Budget.max()} restarts in #{Polianka.Budget.window_s()} s, errored")
-        Metrics.event(st.id, :errored, %{})
-        {:ok, %{st | status: :errored}}
+        Logger.error("session #{d.id}: #{Budget.max()} failures in #{Budget.window_s()} s, errored")
+        {:ok, :errored, %{d | why: :restart_budget}}
     end
   end
 
-  @impl true
-  def handle_continue(:connect, st) do
-    t0 = now()
-    {:ok, how} = Daemon.ensure(st)
-    {:ok, sock} = :gen_tcp.connect({:local, Daemon.paths(st.run).api}, 0, [:binary, active: false, packet: :raw, send_timeout: 5_000, send_timeout_close: true], @connect_timeout_ms)
-    st = %{st | sock: sock}
-    {%{"ev" => "hello_ok"}, st} = sync(st, %{req: "hello", min_version: 1, max_version: 1, client: st.client})
-    saved = read_state(st)
-    {attached, st} =
-      case saved do
-        %{"jsid" => jsid} -> sync(st, %{req: "attach_session", session_id: jsid})
-        _ -> sync(st, %{req: "create_session", working_dir: st.cwd})
-      end
-    %{"ev" => "attached", "session" => %{"session_id" => jsid}} = attached
-    # follow-ups queued before a node restart are not lost (N1)
-    restored = for m <- (saved || %{})["follow_ups"] || [], is_binary(m), do: m
-    st = %{st | jsid: jsid, follow_ups: :queue.join(:queue.from_list(restored), st.follow_ups)}
-    write_state(st)
-    tools = %{gate: true, system_prompt_append: "You run under polianka-elixir (spike)."}
-    tools = if st.policy[:enabled], do: Map.put(tools, :enabled, st.policy[:enabled]), else: tools
-    # Reattached mid-turn: jcode refuses to reconfigure a busy session's tools
-    # (sdk.rs owner check); retry when the turn ends. §5.3.1 removes this.
-    {st, busy} =
-      case sync(st, %{req: "configure_tools", session_id: jsid, tools: tools}) do
-        {%{"ev" => "ok"}, st} -> {st, false}
-        {%{"ev" => "error", "message" => "Session is busy"}, st} -> {%{st | pending_tools: tools}, true}
-      end
-    :inet.setopts(sock, active: :once)
-    Metrics.event(st.id, :connected, %{ms: now() - t0, daemon: how, reattached: saved != nil})
-    Logger.info("session #{st.id} attached #{jsid} (#{how}) in #{now() - t0} ms")
-    # The daemon died with a turn in flight: report that turn failed, once.
-    if saved && saved["working"] && how == :launched do
-      Metrics.event(st.id, :turn_failed, %{reason: :daemon_restarted})
-      fanout(st, %{"ev" => "turn_failed", "reason" => "daemon restarted"})
-    end
-    st = %{st | status: if(busy, do: :working, else: :idle)}
-    unless busy, do: write_state(st)
-    {:noreply, st}
-  end
+  # ------------------------------------------------------------ state enter
 
   @impl true
-  # A turn is running: queue the message as a follow-up and send it when
-  # the turn ends (the bridge has one pending-message slot; never abort).
-  def handle_call({:send_message, text}, _from, %{status: :working} = st) do
-    st = %{st | follow_ups: :queue.in(text, st.follow_ups)}
-    write_state(st)
-    {:reply, :ok, st}
+  def handle_event(:enter, _old, :connecting, d) do
+    me = self()
+    conn = d.conn
+    args = connect_args(d)
+    task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> connect(args, conn, me) end)
+    {:keep_state, %{d | task: task}, [{:state_timeout, d.connect_ms, :connect_deadline}]}
   end
 
-  def handle_call({:send_message, text}, from, st) do
-    {_id, st} = req(st, %{req: "send_message", session_id: st.jsid, content: text})
-    st = %{st | status: :working, accept_q: :queue.in(from, st.accept_q)}
-    write_state(st)
-    {:noreply, st}
+  def handle_event(:enter, _old, :errored, d) do
+    Metrics.event(d.id, :errored, %{why: inspect(d.why)})
+    fanout(d, %{"ev" => "session_errored", "reason" => inspect(d.why)})
+    :keep_state_and_data
   end
 
-  def handle_call(:outbox_size, _from, st), do: {:reply, map_size(st.outbox), st}
-  def handle_call(:info, _from, st),
-    do: {:reply, Map.take(st, [:id, :jsid, :status, :events, :turns, :run, :home]) |> Map.put(:guard, Guard.version()), st}
+  def handle_event(:enter, _old, _state, _d), do: :keep_state_and_data
 
-  def handle_call({:subscribe, pid}, _from, st), do: {:reply, :ok, %{st | subs: [pid | st.subs]}}
+  # ------------------------------------------------------------ connect
 
-  @impl true
-  def handle_info({:tcp, s, data}, %{sock: s} = st) do
-    {lines, rest} = split(st.buf <> data)
-    st = Enum.reduce(lines, %{st | buf: rest}, &frame/2)
-    :inet.setopts(s, active: :once)
-    {:noreply, st}
-  end
-
-  def handle_info({:tcp_closed, s}, %{sock: s} = st) do
-    Logger.warning("session #{st.id}: harness connection closed")
-    Metrics.event(st.id, :conn_closed, %{})
-    {:stop, :conn_closed, st}
-  end
-
-  def handle_info({:gate_done, call_id, t0, decision}, st) do
-    {:noreply, gate_reply(st, call_id, t0, decision, :tracked)}
-  end
-
-  # Exact acks for this incarnation only: a seq lost in a store crash stays
-  # in the outbox and is resent.
-  def handle_info({:stored, _sid, inc, seqs}, %{inc: inc} = st),
-    do: {:noreply, %{st | outbox: Map.drop(st.outbox, seqs)}}
-
-  def handle_info({:stored, _sid, _old_inc, _seqs}, st), do: {:noreply, st}
-
-  # Unacked events older than one period are cast again (inserts are idempotent).
-  def handle_info(:resend, st) do
-    Process.send_after(self(), :resend, @resend_ms)
-    if map_size(st.outbox) > 0 and Process.whereis(Polianka.Store),
-      do: for({seq, body} <- st.outbox, do: Polianka.Store.append(st.id, st.inc, seq, body))
-    {:noreply, st}
-  end
-
-  def handle_info(_m, st), do: {:noreply, st}
-
-  # --- frames --------------------------------------------------------------
-
-  defp frame(line, st) do
-    case JSON.decode(line) do
-      {:ok, ev} -> event(ev, %{st | events: st.events + 1})
-      _ -> st
+  def handle_event(:info, {ref, result}, :connecting, %{task: %Task{ref: ref}} = d) do
+    Process.demonitor(ref, [:flush])
+    d = %{d | task: nil}
+    case result do
+      {:ok, sock, info, how} ->
+        :ok = Conn.adopt(d.conn, sock, info, self())
+        connected(d, info, how)
+      {:error, {:daemon, why}} ->
+        n = d.daemon_fails + 1
+        Logger.warning("session #{d.id}: daemon start failed (#{n}/#{@max_daemon_starts}): #{inspect(why)}")
+        if n >= @max_daemon_starts,
+          do: {:next_state, :errored, %{d | daemon_fails: n, why: {:daemon_start, why}}},
+          else: {:repeat_state, %{d | daemon_fails: n}}
+      {:error, :unknown_session} ->
+        # jcode lost the session (fresh daemon home): start over, report the turn lost
+        write_state(%{d | jsid: nil})
+        {:repeat_state, %{d | jsid: nil}}
+      {:error, why} ->
+        {:stop, {:connect_failed, why}}
     end
   end
 
-  defp event(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => cid, "input" => inp}, st) do
+  def handle_event(:info, {:DOWN, ref, :process, _, why}, :connecting, %{task: %Task{ref: ref}}),
+    do: {:stop, {:connect_crashed, why}}
+
+  def handle_event(:state_timeout, :connect_deadline, :connecting, d) do
+    if d.task, do: Task.Supervisor.terminate_child(Polianka.Tasks, d.task.pid)
+    {:stop, :connect_timeout}
+  end
+
+  # ------------------------------------------------------------ calls
+
+  def handle_event({:call, from}, {:send_message, _}, :errored, _d),
+    do: {:keep_state_and_data, [{:reply, from, {:error, :errored}}]}
+
+  def handle_event({:call, from}, {:send_message, text}, st, d) when st in [:connecting, :working, :waiting_ask] do
+    d = %{d | follow_ups: :queue.in(text, d.follow_ups)}
+    write_state(d, st)
+    {:keep_state, d, [{:reply, from, :ok}]}
+  end
+
+  def handle_event({:call, from}, {:send_message, text}, :idle, d) do
+    case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: text}) do
+      {:ok, _id} ->
+        d = %{d | accept_q: :queue.in(from, d.accept_q)}
+        write_state(d, :working)
+        {:next_state, :working, d}
+      {:error, e} -> {:keep_state_and_data, [{:reply, from, {:error, e}}]}
+    end
+  end
+
+  def handle_event({:call, from}, {:answer, text}, :waiting_ask, %{ask: cid} = d) do
+    Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: text})
+    {:next_state, :working, %{d | ask: nil}, [{:reply, from, :ok}]}
+  end
+
+  def handle_event({:call, from}, {:answer, _}, _st, _d), do: {:keep_state_and_data, [{:reply, from, {:error, :no_question}}]}
+
+  def handle_event({:call, from}, :resume, :errored, d) do
+    Budget.reset(d.id)
+    {:next_state, :connecting, %{d | daemon_fails: 0, why: nil}, [{:reply, from, :ok}]}
+  end
+
+  def handle_event({:call, from}, :resume, _st, _d), do: {:keep_state_and_data, [{:reply, from, :ok}]}
+
+  def handle_event({:call, from}, :outbox_size, _st, d), do: {:keep_state_and_data, [{:reply, from, map_size(d.outbox)}]}
+
+  def handle_event({:call, from}, :info, st, d) do
+    i = Map.take(d, [:id, :jsid, :events, :turns, :run, :home, :seq, :acked_to, :inc])
+        |> Map.merge(%{status: st, guard: Guard.version(), reattach: d.info[:reattach] || false,
+                       follow_ups: :queue.len(d.follow_ups), errored: d.why && inspect(d.why)})
+    {:keep_state_and_data, [{:reply, from, i}]}
+  end
+
+  def handle_event({:call, from}, {:subscribe, pid}, _st, d),
+    do: {:keep_state, %{d | subs: [pid | d.subs]}, [{:reply, from, :ok}]}
+
+  # ------------------------------------------------------------ jcode frames
+
+  def handle_event(:info, {:jcode, _conn, ev}, st, d), do: frame(ev, st, %{d | events: d.events + 1})
+
+  def handle_event(:info, {:gate_done, cid, t0, decision}, _st, d) do
+    gate_reply(d, cid, t0, decision, :tracked)
+    :keep_state_and_data
+  end
+
+  # Store acks: exact per incarnation, outbox entries drop; the watermark
+  # only advances over a contiguous prefix (B4).
+  def handle_event(:info, {:stored, _sid, inc, seqs}, _st, %{inc: inc} = d) do
+    outbox = Map.drop(d.outbox, seqs)
+    {:keep_state, %{d | outbox: outbox, acked_to: watermark(outbox, d.seq)}}
+  end
+
+  def handle_event(:info, {:stored, _, _, _}, _st, _d), do: :keep_state_and_data
+
+  def handle_event(:info, :resend, _st, d) do
+    if map_size(d.outbox) > 0 and Process.whereis(Polianka.Store),
+      do: for({seq, body} <- Enum.sort(d.outbox), do: Polianka.Store.append(d.id, d.inc, seq, body))
+    :keep_state_and_data
+  end
+
+  def handle_event(:info, {:EXIT, _, reason}, _st, _d) when reason in [:normal], do: :keep_state_and_data
+  def handle_event(:info, {:EXIT, _, reason}, _st, _d), do: {:stop, reason}
+  def handle_event(:info, _m, _st, _d), do: :keep_state_and_data
+
+  @impl true
+  def terminate(_reason, st, d) do
+    if d.jsid, do: write_state(d, st)
+    :ok
+  end
+
+  @impl true
+  def code_change(_old, state, %Data{} = d, _extra), do: {:ok, state, d}
+  # v1 (spike) kept a plain map
+  def code_change(_old, state, %{} = m, _extra),
+    do: {:ok, state, struct(Data, Map.take(m, Map.keys(%Data{}) -- [:__struct__]))}
+
+  # ------------------------------------------------------------ connect task
+
+  defp connect_args(d) do
+    %{id: d.id, home: d.home, run: d.run, cwd: d.cwd, jcode_bin: d.jcode_bin, jsid: d.jsid,
+      client: d.client, policy: d.policy, deadline: now() + d.connect_ms - 500,
+      owner_token: owner_token(d.home)}
+  end
+
+  @doc false
+  def connect(a, conn, owner) do
+    case Daemon.ensure(Map.to_list(a)) do
+      {:ok, how} ->
+        opts = [socket: Daemon.paths(a.run).api, deadline: a.deadline, jsid: a.jsid, cwd: a.cwd,
+                tools: tools(a.policy), owner_token: a.owner_token, client: a.client]
+        with {:ok, sock, info} <- Conn.handshake(opts) do
+          pid = GenServer.whereis(conn)
+          :ok = :gen_tcp.controlling_process(sock, pid)
+          _ = owner
+          {:ok, sock, info, how}
+        end
+      err -> {:error, {:daemon, err}}
+    end
+  catch
+    kind, why -> {:error, {:daemon, {kind, why}}}
+  end
+
+  defp tools(policy) do
+    t = %{"gate" => true, "system_prompt_append" => "You run under polianka-elixir."}
+    if policy[:enabled], do: Map.put(t, "enabled", policy[:enabled]), else: t
+  end
+
+  defp connected(d, info, how) do
+    saved = read_state(d) || %{}
+    d = %{d | jsid: info.jsid, info: info, pending_tools: info.tools_pending, daemon_fails: 0}
+    Metrics.event(d.id, :connected, %{daemon: how, reattach: info.reattach, resumed: saved["jsid"] != nil})
+    # daemon died with a turn in flight: that turn is lost, say so once
+    d = if saved["working"] && how == :launched,
+          do: fanout(d, %{"ev" => "turn_failed", "reason" => "daemon restarted", "id" => "#{info.jsid}:turn_failed:#{d.turns}"}),
+          else: d
+    busy = info.tools_pending != nil or info.attached_status in ["running", "busy"]
+    state = if busy, do: :working, else: :idle
+    write_state(d, state)
+    if state == :idle, do: kick_follow_up(d), else: {:next_state, state, d}
+  end
+
+  # ------------------------------------------------------------ frames
+
+  defp frame(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => cid, "input" => inp}, _st, d) do
     t0 = System.monotonic_time(:microsecond)
-    case Guard.decide(st.policy, inp["tool"], inp["input"] || %{}, inp["cwd"] || st.cwd) do
+    case Guard.decide(d.policy, inp["tool"], inp["input"] || %{}, inp["cwd"] || d.cwd) do
       {:check_tracked, path} ->
         me = self()
-        policy = st.policy
-        Task.start(fn ->
-          tracked = git_tracked(st.git, path)
-          send(me, {:gate_done, cid, t0, Guard.decide_tracked(policy, path, tracked)})
+        {policy, git} = {d.policy, d.git}
+        Task.Supervisor.start_child(Polianka.Tasks, fn ->
+          send(me, {:gate_done, cid, t0, Guard.decide_tracked(policy, path, git_tracked(git, path))})
         end)
-        st
-      d -> gate_reply(st, cid, t0, d, :plain)
+      dec -> gate_reply(d, cid, t0, dec, :plain)
     end
+    {:keep_state, d}
   end
 
-  defp event(%{"ev" => "tool_call", "call_id" => cid, "name" => name}, st) do
-    send_frame(st, %{req: "tool_result", session_id: st.jsid, call_id: cid, output: "", error: "unknown custom tool #{name}"})
-    st
+  defp frame(%{"ev" => "tool_call", "name" => name, "call_id" => cid} = ev, _st, d) when name in @ask_tools do
+    {:next_state, :waiting_ask, fanout(%{d | ask: cid}, ev)}
   end
 
-  defp event(%{"ev" => "message_accepted"} = ev, st) do
-    st = case :queue.out(st.accept_q) do
-      {{:value, from}, q} -> GenServer.reply(from, :ok); %{st | accept_q: q}
-      {:empty, _} -> st
+  defp frame(%{"ev" => "tool_call", "call_id" => cid, "name" => name}, _st, d) do
+    Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: "", error: "unknown custom tool #{name}"})
+    {:keep_state, d}
+  end
+
+  defp frame(%{"ev" => "message_accepted"} = ev, _st, d) do
+    d = case :queue.out(d.accept_q) do
+      {{:value, from}, q} -> :gen_statem.reply(from, :ok); %{d | accept_q: q}
+      {:empty, _} -> d
     end
-    fanout(st, ev)
+    {:keep_state, fanout(d, Map.put_new(ev, "id", "#{d.jsid}:accepted:#{d.turns}:#{ev["message_id"] || ""}"))}
   end
 
-  defp event(%{"ev" => "turn_done"} = ev, st) do
-    st = fanout(%{st | status: :idle, turns: st.turns + 1}, ev)
-    st = case st.pending_tools do
-      nil -> st
+  defp frame(%{"ev" => "turn_done"} = ev, _st, d) do
+    d = fanout(%{d | turns: d.turns + 1}, Map.put_new(ev, "id", "#{d.jsid}:turn_done:#{d.turns + 1}"))
+    d = case d.pending_tools do
+      nil -> d
       tools ->
-        {_id, st} = req(%{st | pending_tools: nil}, %{req: "configure_tools", session_id: st.jsid, tools: tools})
-        Metrics.event(st.id, :tools_reconfigured, %{})
-        st
+        Conn.request(d.conn, %{req: "configure_tools", session_id: d.jsid, tools: tools})
+        Metrics.event(d.id, :tools_reconfigured, %{})
+        %{d | pending_tools: nil}
     end
-    case :queue.out(st.follow_ups) do
+    kick_follow_up(d)
+  end
+
+  defp frame(%{"ev" => "wake_requested"} = ev, st, d) do
+    Metrics.event(d.id, :wake_requested, %{reason: ev["reason"]})
+    d = fanout(d, ev)
+    d = %{d | follow_ups: :queue.in(ev["notification"] || "", d.follow_ups)}
+    if st == :idle, do: kick_follow_up(d), else: (write_state(d, st); {:keep_state, d})
+  end
+
+  defp frame(%{"ev" => "session_status", "status" => "running"} = ev, :idle, d), do: {:next_state, :working, fanout(d, ev)}
+  defp frame(%{"ev" => "text_delta"} = ev, _st, d), do: {:keep_state, fanout(%{d | text: [d.text | [ev["text"] || ""]]}, ev)}
+
+  defp frame(%{"ev" => "text_done"} = ev, _st, d) do
+    text = ev["text"] || IO.iodata_to_binary(d.text)
+    h = :crypto.hash(:sha256, [d.jsid || "", to_string(d.turns), text]) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+    {:keep_state, fanout(%{d | text: []}, ev |> Map.put("text", text) |> Map.put_new("id", "#{d.jsid}:text:#{h}"))}
+  end
+
+  defp frame(%{"ev" => "tool_done", "call_id" => cid} = ev, _st, d),
+    do: {:keep_state, fanout(d, Map.put_new(ev, "id", "#{d.jsid}:tool_done:#{cid}"))}
+
+  # error reply to our send_message: release the caller
+  defp frame(%{"ev" => "error", "reply_to" => _} = ev, :working, d) do
+    case :queue.out(d.accept_q) do
+      {{:value, from}, q} ->
+        :gen_statem.reply(from, {:error, ev["message"]})
+        d = %{d | accept_q: q}
+        write_state(d, :idle)
+        {:next_state, :idle, d}
+      {:empty, _} -> {:keep_state, fanout(d, ev)}
+    end
+  end
+
+  defp frame(%{"reply_to" => _}, _st, d), do: {:keep_state, d}
+  defp frame(ev, _st, d), do: {:keep_state, fanout(d, ev)}
+
+  defp kick_follow_up(d) do
+    case :queue.out(d.follow_ups) do
       {{:value, text}, q} ->
-        # persisted as sent before it is sent: at most once across a node kill
-        st = %{st | follow_ups: q, status: :working}
-        write_state(st)
-        {_id, st} = req(st, %{req: "send_message", session_id: st.jsid, content: text})
-        st
-      {:empty, _} -> write_state(st); st
+        # persisted as sent before sending: at most once across a node kill
+        d = %{d | follow_ups: q}
+        write_state(d, :working)
+        Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: text})
+        {:next_state, :working, d}
+      {:empty, _} ->
+        write_state(d, :idle)
+        {:next_state, :idle, d}
     end
   end
-  defp event(%{"ev" => "session_status", "status" => "running"} = e, st), do: fanout(%{st | status: :working}, e)
-  defp event(%{"ev" => "text_delta"} = e, st),
-    do: fanout(%{st | status: :working, text: [st.text | [e["text"] || ""]]}, e)
-  defp event(%{"ev" => "wake_requested"} = e, st) do
-    Metrics.event(st.id, :wake_requested, %{reason: e["reason"]})
-    st = fanout(st, e)
-    text = e["notification"] || ""
-    if st.status == :working do
-      st = %{st | follow_ups: :queue.in(text, st.follow_ups)}
-      write_state(st)
-      st
-    else
-      {_id, st} = req(st, %{req: "send_message", session_id: st.jsid, content: text})
-      %{st | status: :working}
-    end
-  end
-  defp event(%{"ev" => "tool_start"} = e, st), do: fanout(%{st | status: :working}, e)
-  # The full message text is durable with text_done (deltas are not stored).
-  defp event(%{"ev" => "text_done"} = e, st),
-    do: fanout(%{st | text: []}, Map.put_new(e, "text", IO.iodata_to_binary(st.text)))
-  defp event(%{"reply_to" => id} = ev, st) when is_map_key(st.waiting, id) do
-    {from, waiting} = Map.pop(st.waiting, id)
-    GenServer.reply(from, ev)
-    %{st | waiting: waiting}
-  end
-  defp event(ev, st), do: fanout(st, ev)
 
-  defp fanout(st, ev) do
-    st = store(st, ev)
-    for p <- st.subs, do: send(p, {:session_event, st.id, ev})
-    Metrics.stream(st.id, ev)
+  # ------------------------------------------------------------ fanout / outbox
+
+  defp fanout(d, ev) do
+    d = store(d, ev)
+    for p <- d.subs, do: send(p, {:session_event, d.id, ev})
+    Metrics.stream(d.id, ev)
     if ev["ev"] in ["text_delta", "turn_done", "tool_done"] and Process.whereis(Polianka.Edge.Link),
-      do: Polianka.Edge.Link.publish(st.id, Map.take(ev, ["ev", "text", "name", "error"]))
-    st
+      do: Polianka.Edge.Link.publish(d.id, Map.take(ev, ["ev", "text", "name", "error"]))
+    d
   end
 
-  # Durable events go to the store by cast; the session keeps them in an
-  # outbox until acked and never waits on the store (§6.3, §13a).
-  @durable ~w(text_done tool_done turn_done turn_failed message_accepted)
-  defp store(st, %{"ev" => ev} = e) when ev in @durable do
-    # Always numbered and kept: if the store is down the :resend timer
-    # delivers it later.
-    seq = st.seq + 1
+  defp store(d, %{"ev" => ev} = e) when ev in @durable do
+    seq = d.seq + 1
     body = JSON.encode!(e)
-    if Process.whereis(Polianka.Store), do: Polianka.Store.append(st.id, st.inc, seq, body)
-    %{st | seq: seq, outbox: Map.put(st.outbox, seq, body)}
+    if Process.whereis(Polianka.Store), do: Polianka.Store.append(d.id, d.inc, seq, body)
+    d = %{d | seq: seq, outbox: Map.put(d.outbox, seq, body)}
+    # persist before anyone can observe it acked-or-lost (crash continuity)
+    if d.jsid, do: write_state(d, :working)
+    d
   end
-  defp store(st, _), do: st
 
-  # Unique per process start, sortable: a restarted session never reuses keys.
-  defp incarnation,
-    do: "#{System.os_time(:microsecond)}-#{:erlang.unique_integer([:positive, :monotonic])}"
+  defp store(d, _), do: d
 
-  defp gate_reply(st, cid, t0, decision, kind) do
+  @doc false
+  def watermark(outbox, seq) when map_size(outbox) == 0, do: seq
+  def watermark(outbox, _seq), do: Enum.min(Map.keys(outbox)) - 1
+
+  defp gate_reply(d, cid, t0, decision, kind) do
     out = case decision do
       :allow -> %{allow: true}
       {:block, why} -> %{allow: false, reason: why}
     end
-    send_frame(st, %{req: "tool_result", session_id: st.jsid, call_id: cid, output: JSON.encode!(out)})
+    Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: JSON.encode!(out)})
     us = System.monotonic_time(:microsecond) - t0
-    Metrics.gate(st.id, kind, us)
+    Metrics.gate(d.id, kind, us)
     {dec, why} = case decision do :allow -> {"allow", nil}; {:block, r} -> {"block", r} end
-    Metrics.event(st.id, :gate_decision, %{decision: dec, reason: why, kind: kind, us: us})
-    st
+    Metrics.event(d.id, :gate_decision, %{decision: dec, reason: why, kind: kind, us: us})
   end
 
-  # git ls-files under coreutils timeout: the OS kills a hung git.
+  # git ls-files under coreutils timeout (<3 s): the OS kills a hung git.
   defp git_tracked(git, path) do
-    secs = div(@git_timeout_ms, 1000)
+    secs = max(div(@git_timeout_ms, 1000), 1)
     case System.cmd("timeout", ["-s", "KILL", "#{secs}", git, "-C", Path.dirname(path), "ls-files", "--error-unmatch", "--", Path.basename(path)], stderr_to_stdout: true) do
       {_, 0} -> true
-      {_, 137} -> :timeout
-      {_, 124} -> :timeout
+      {_, c} when c in [124, 137] -> :timeout
       _ -> false
     end
   end
 
-  # --- wire ----------------------------------------------------------------
+  # ------------------------------------------------------------ persistence
 
-  defp req(st, body) do
-    id = st.next_id
-    send_frame(st, Map.merge(%{v: 1, id: id}, body))
-    {id, %{st | next_id: id + 1}}
-  end
+  defp state_file(d), do: Path.join(d.home, "polianka-session.json")
+  defp read_state(d), do: with({:ok, b} <- File.read(state_file(d)), {:ok, m} <- JSON.decode(b), do: m, else: (_ -> nil))
 
-  defp send_frame(st, body), do: :ok = :gen_tcp.send(st.sock, [JSON.encode!(Map.put_new(body, :v, 1)), "\n"])
-
-  # Synchronous request during connect only (socket passive).
-  defp sync(st, body) do
-    {id, st} = req(st, body)
-    recv_until(st, id, now() + @connect_timeout_ms)
-  end
-
-  defp recv_until(st, id, deadline) do
-    {lines, rest} = split(st.buf)
-    case Enum.find_index(lines, fn l -> match?({:ok, %{"reply_to" => ^id}}, JSON.decode(l)) end) do
-      nil ->
-        {:ok, data} = :gen_tcp.recv(st.sock, 0, max(deadline - now(), 1))
-        recv_until(%{st | buf: st.buf <> data}, id, deadline)
-      i ->
-        {:ok, ev} = JSON.decode(Enum.at(lines, i))
-        keep = Enum.drop(lines, i + 1)
-        {ev, %{st | buf: Enum.map_join(keep, "", &(&1 <> "\n")) <> rest}}
+  # Restore jsid, follow-ups and the unacked outbox. Every start is a new
+  # incarnation (the old one may have cast seqs after its last state write),
+  # so old bodies are renumbered 1..n; the store dedups them by their
+  # deterministic event "id" (B3).
+  defp recover(d) do
+    inc = incarnation()
+    case read_state(d) do
+      %{} = s ->
+        bodies = (s["outbox"] || %{}) |> Enum.sort_by(fn {k, _} -> String.to_integer(k) end) |> Enum.map(&elem(&1, 1))
+        outbox = bodies |> Enum.with_index(1) |> Map.new(fn {b, i} -> {i, b} end)
+        %{d | jsid: s["jsid"], follow_ups: :queue.from_list(for(m <- s["follow_ups"] || [], is_binary(m), do: m)),
+              inc: inc, seq: map_size(outbox), outbox: outbox, acked_to: 0, turns: s["turns"] || 0}
+      nil -> %{d | inc: inc}
     end
   end
 
-  defp split(buf) do
-    parts = String.split(buf, "\n")
-    {Enum.drop(parts, -1) |> Enum.reject(&(&1 == "")), List.last(parts)}
+  # unique temp + fsync + rename + dir fsync: two writers never share a temp
+  # file and a crash never leaves a torn or lost state file
+  defp write_state(d, state \\ nil) do
+    data = JSON.encode!(%{
+      jsid: d.jsid, working: state in [:working, :waiting_ask], follow_ups: :queue.to_list(d.follow_ups),
+      inc: d.inc, seq: d.seq, turns: d.turns, outbox: Map.new(d.outbox, fn {k, v} -> {to_string(k), v} end)
+    })
+    :ok = Polianka.EventStore.Fsync.write_atomic(state_file(d), data)
   end
 
-  defp state_file(st), do: Path.join(st.home, "polianka-session.json")
-  defp read_state(st), do: with({:ok, b} <- File.read(state_file(st)), {:ok, m} <- JSON.decode(b), do: m, else: (_ -> nil))
-  # temp file + rename: a crash mid-write never leaves a torn state file (N2)
-  defp write_state(st) do
-    f = state_file(st)
-    tmp = f <> ".tmp"
-    File.write!(tmp, JSON.encode!(%{jsid: st.jsid, working: st.status == :working, follow_ups: :queue.to_list(st.follow_ups)}))
-    File.rename!(tmp, f)
-  end
+  defp incarnation, do: "#{System.os_time(:microsecond)}-#{:erlang.unique_integer([:positive, :monotonic])}"
   defp now, do: System.monotonic_time(:millisecond)
 end

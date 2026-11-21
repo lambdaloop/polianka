@@ -5,6 +5,9 @@ defmodule Polianka.Jcode.Daemon do
   """
   require Logger
 
+  @doc "This edge's marker, set as POLIANKA_EDGE on every daemon it launches."
+  def edge_id, do: Application.get_env(:polianka, :edge_id) || to_string(node())
+
   def paths(run), do: %{api: Path.join(run, "jcode-api.sock"), main: Path.join(run, "jcode.sock"), pid: Path.join(run, "bridge.pid"), log: Path.join(run, "bridge.log")}
 
   @doc """
@@ -30,13 +33,19 @@ defmodule Polianka.Jcode.Daemon do
   Serialized per run dir so two callers never launch twice.
   """
   def ensure(opts) do
+    # :global.trans returns :aborted (truthy) when the lock is not taken, so
+    # block for it (retries: :infinity) instead of failing fast: the second
+    # caller then sees the first caller's daemon and reuses it.
     run = opts[:run]
-    :global.trans({{__MODULE__, run}, self()}, fn -> ensure_locked(opts) end, [node()], 0) || {:error, :locked}
+    case :global.trans({{__MODULE__, run}, self()}, fn -> ensure_locked(opts) end, [node()], :infinity) do
+      :aborted -> {:error, :locked}
+      res -> res
+    end
   end
 
   defp ensure_locked(opts, tries \\ 3) do
     run = opts[:run]
-    case probe(run, opts[:probe_ms] || 1000) do
+    case (opts[:probe_fun] || &probe/2).(run, opts[:probe_ms] || 1000) do
       :up -> {:ok, :reused}
       :down -> launch(opts)
       :unknown ->
@@ -53,7 +62,18 @@ defmodule Polianka.Jcode.Daemon do
     with {:ok, txt} <- File.read(paths(run).pid),
          [pid | rest] <- String.split(String.trim(txt)),
          {:ok, st} <- start_time(pid) do
-      rest == [] or rest == [st]
+      # a bare pid (start time not yet recorded) only counts when that
+      # process is a bridge of this run dir, not some reused pid
+      rest == [st] or (rest == [] and bridge_proc?(pid, run))
+    else
+      _ -> false
+    end
+  end
+
+  defp bridge_proc?(pid, run) do
+    with {:ok, cmd} <- File.read("/proc/#{pid}/cmdline"),
+         {:ok, env} <- File.read("/proc/#{pid}/environ") do
+      "api-bridge" in String.split(cmd, <<0>>) and ("JCODE_RUNTIME_DIR=" <> run) in String.split(env, <<0>>)
     else
       _ -> false
     end
@@ -81,10 +101,17 @@ defmodule Polianka.Jcode.Daemon do
     run = opts[:run]
     p = paths(run)
     File.mkdir_p!(run)
-    # A server left from an earlier bridge would hold the main socket's lock
-    # while we delete its socket file: stop every process of this run first.
-    kill_procs(run, "KILL")
-    for f <- [p.api, p.main, p.pid], do: File.rm(f)
+    # Only the bridge may be gone while its server still serves the main
+    # socket: then stop just the old bridge processes and let the new bridge
+    # attach to the live server. Otherwise a leftover server would hold the
+    # main socket's lock while we delete its file: stop every process.
+    if main_up?(p.main) do
+      kill_bridges(run, "KILL")
+      for f <- [p.api, p.pid], do: File.rm(f)
+    else
+      kill_procs(run, "KILL")
+      for f <- [p.api, p.main, p.pid], do: File.rm(f)
+    end
     bin = opts[:jcode_bin] || System.find_executable("jcode")
     env = [
       {"JCODE_HOME", opts[:home]},
@@ -95,7 +122,9 @@ defmodule Polianka.Jcode.Daemon do
       {"JCODE_TEST_SESSION", "1"},
       # Background-task completions come back as wake_requested events and the
       # session delivers them itself (it also works across node restarts).
-      {"JCODE_WAKE_MODE", "external"}
+      {"JCODE_WAKE_MODE", "external"},
+      # ownership marker for the boot sweep: never touch another edge's daemons
+      {"POLIANKA_EDGE", opts[:edge] || edge_id()}
     ]
     envs = Enum.map_join(env, " ", fn {k, v} -> "#{k}=#{shq(v)}" end)
     cmd = "cd #{shq(opts[:cwd] || run)} && #{envs} setsid -f sh -c 'echo $$ > #{p.pid}; exec #{shq(bin)} --no-update api-bridge --api-socket #{p.api}' >> #{shq(p.log)} 2>&1 < /dev/null"
@@ -103,8 +132,7 @@ defmodule Polianka.Jcode.Daemon do
     res = wait(run, System.monotonic_time(:millisecond) + 30_000, p.pid)
     with {:ok, _} <- res, {:ok, txt} <- File.read(p.pid), [pid] <- String.split(String.trim(txt)),
          {:ok, st} <- start_time(pid) do
-      File.write(p.pid <> ".tmp", "#{pid} #{st}\n")
-      File.rename(p.pid <> ".tmp", p.pid)
+      Polianka.EventStore.Fsync.write_atomic(p.pid, "#{pid} #{st}\n")
     end
     res
   end
@@ -136,11 +164,86 @@ defmodule Polianka.Jcode.Daemon do
         want in String.split(env, <<0>>), do: pid
   end
 
-  def kill_procs(run, sig) do
-    case procs(run) do
-      [] -> :ok
-      pids -> System.cmd("kill", ["-#{sig}" | pids], stderr_to_stdout: true); :ok
+  defp main_up?(sock) do
+    case :gen_tcp.connect({:local, sock}, 0, [:binary, active: false], 1000) do
+      {:ok, s} -> :gen_tcp.close(s); true
+      _ -> false
     end
+  end
+
+  @doc "Bridge processes of this run (cmdline has `api-bridge`)."
+  def bridge_procs(run) do
+    for pid <- procs(run), {:ok, cmd} <- [File.read("/proc/#{pid}/cmdline")],
+        "api-bridge" in String.split(cmd, <<0>>), do: pid
+  end
+
+  defp kill_bridges(run, sig) do
+    want = "JCODE_RUNTIME_DIR=" <> run
+    bridge_procs(run) |> stamp() |> kill_verified(sig, &(want in &1))
+    :ok
+  end
+
+  def kill_procs(run, sig) do
+    want = "JCODE_RUNTIME_DIR=" <> run
+    procs(run) |> stamp() |> kill_verified(sig, &(want in &1))
+  end
+
+  # {pid, start time} pairs captured at scan time
+  defp stamp(pids), do: for(p <- pids, {:ok, st} <- [start_time(p)], do: {p, st})
+
+  # Re-check identity right before the signal: a pid that exited and was
+  # reused between scan and kill has another start time (or env) and is spared.
+  @doc false
+  def kill_verified(stamped, sig, env_ok) do
+    live = for {p, st} <- stamped, start_time(p) == {:ok, st}, env_ok.(environ(p)), do: p
+    if live != [], do: System.cmd("kill", ["-#{sig}" | live], stderr_to_stdout: true)
+    live
+  end
+
+  defp environ(pid) do
+    case File.read("/proc/#{pid}/environ") do
+      {:ok, env} -> String.split(env, <<0>>)
+      _ -> []
+    end
+  end
+
+  @doc """
+  Daemons this edge launched under `root` (a run dir prefix): `[{pid, run, start}]`.
+  Only processes carrying both `POLIANKA_EDGE=<edge>` and a
+  `JCODE_RUNTIME_DIR` inside `root` qualify, so the shared daemon (no marker,
+  run dir elsewhere) and other edges' daemons are never listed.
+  """
+  def edge_procs(root, edge \\ edge_id()) do
+    root = Path.expand(root)
+    for pid <- File.ls!("/proc"), String.match?(pid, ~r/^\d+$/),
+        env = environ(pid), ("POLIANKA_EDGE=" <> edge) in env,
+        run = Enum.find_value(env, fn "JCODE_RUNTIME_DIR=" <> r -> r; _ -> nil end),
+        run != nil and inside?(Path.expand(run), root),
+        {:ok, st} <- [start_time(pid)], do: {pid, run, st}
+  end
+
+  defp inside?(path, root), do: path == root or String.starts_with?(path, root <> "/")
+
+  @doc """
+  Boot sweep: kill this edge's daemons under `root` whose run dir is not in
+  `keep` (sessions still live). Identity is re-checked before each kill.
+  Returns the killed pids.
+  """
+  def sweep(root, keep, opts \\ []) do
+    edge = opts[:edge] || edge_id()
+    keep = MapSet.new(keep, &Path.expand/1)
+    victims = for {p, run, st} <- edge_procs(root, edge), not MapSet.member?(keep, Path.expand(run)), do: {p, st}
+    killed = kill_verified(victims, opts[:sig] || "KILL", &(("POLIANKA_EDGE=" <> edge) in &1))
+    if killed != [], do: Logger.info("daemon sweep: killed #{length(killed)} orphan jcode processes under #{root}")
+    killed
+  end
+
+  @doc "Reap a finished or killed session's daemon: stop its processes, drop sockets and pid file."
+  def reap(run) do
+    killed = kill_procs(run, "KILL")
+    p = paths(run)
+    for f <- [p.api, p.main, p.pid], do: File.rm(f)
+    killed
   end
 
   defp shq(s), do: "'" <> String.replace(to_string(s), "'", "'\\''") <> "'"
