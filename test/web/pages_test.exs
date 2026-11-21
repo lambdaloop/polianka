@@ -76,11 +76,11 @@ defmodule PoliankaWeb.PagesTest do
     {:ok, conn: build_conn()}
   end
 
-  test "home lists attention topics first, hides archived", %{conn: conn} do
+  test "home shows the topics tree, hides archived", %{conn: conn} do
     {:ok, view, html} = live_isolated(conn, PoliankaWeb.HomeLive)
-    assert html =~ "Needs you"
-    assert has_element?(view, "#needs-you a[href='/t/t1']")
-    assert has_element?(view, "#topics a[href='/t/t2']")
+    assert html =~ "Topics"
+    assert has_element?(view, "#home-tree a[href='/t/t1']")
+    assert has_element?(view, "#home-tree a[href='/t/t2']")
     refute html =~ "Old"
   end
 

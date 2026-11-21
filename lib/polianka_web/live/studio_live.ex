@@ -18,6 +18,7 @@ defmodule PoliankaWeb.StudioLive do
   @impl true
   def render(assigns) do
     ~H"""
+    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || assigns[:tid]}>
     <div id="studio">
       <div class="crumbs"><a href={"/t/#{@tid}"}>{Pages.topic_title(@topic, @tid)}</a> › studio</div>
       <h1>Studio</h1>
@@ -28,6 +29,7 @@ defmodule PoliankaWeb.StudioLive do
       </div>
       <p :if={studio(@topic) == []} class="muted">No studio sessions in this topic.</p>
     </div>
+    </PoliankaWeb.Layouts.app>
     """
   end
 end

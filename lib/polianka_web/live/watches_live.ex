@@ -33,6 +33,7 @@ defmodule PoliankaWeb.WatchesLive do
   @impl true
   def render(assigns) do
     ~H"""
+    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || assigns[:tid]}>
     <div id="watches">
       <div class="page-head"><div><h1>Jobs</h1>
         <div class="sub">Cluster jobs and long-running processes your sessions are keeping an eye on.</div></div></div>
@@ -53,6 +54,7 @@ defmodule PoliankaWeb.WatchesLive do
         <p :if={@watches == []} class="muted">No jobs are being watched.</p>
       </div>
     </div>
+    </PoliankaWeb.Layouts.app>
     """
   end
 end

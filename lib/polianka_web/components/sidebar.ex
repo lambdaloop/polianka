@@ -1,0 +1,354 @@
+defmodule PoliankaWeb.Sidebar do
+  @moduledoc """
+  The app shell's left sidebar (port of the Python hub's base.html / _side_tree.html) and the shared
+  topic -> session model the home page's tree uses too.
+
+  `on_mount` assigns `:side` (the model) and keeps it fresh on `{:events, _}` from the "topics" PubSub
+  topic. Pages render it through `PoliankaWeb.Layouts.app side={@side}`.
+  """
+  use Phoenix.Component
+  import Phoenix.LiveView, only: [connected?: 1, attach_hook: 4]
+  alias PoliankaWeb.HomeLive.Pages
+
+  @running ~w(working waiting_watch)
+
+  # ------------------------------------------------------------------ lifecycle
+
+  def on_mount(:default, params, _session, socket) do
+    if connected?(socket), do: Pages.subscribe("topics")
+
+    socket =
+      socket
+      |> assign(:side, load())
+      |> assign(:side_hooked, true)
+      |> assign(:cur_topic, params_topic(params))
+      |> attach_hook(:side_refresh, :handle_info, fn
+        {:events, _}, s -> {:cont, assign(s, :side, load())}
+        _, s -> {:cont, s}
+      end)
+
+    {:cont, socket}
+  end
+
+  defp params_topic(%{"tid" => tid}), do: tid
+  defp params_topic(_), do: nil
+
+  # ------------------------------------------------------------------ model
+
+  @doc "Topics (not archived) with their sessions: `[%{topic summary, sessions: [row]}]`. Never raises."
+  def load do
+    case Pages.read(:topics, []) do
+      {:ok, topics} ->
+        topics
+        |> Enum.reject(&Pages.g(&1, :archived))
+        |> Task.async_stream(fn t -> {t, sessions(Pages.g(t, :id))} end,
+          timeout: 2_500, on_timeout: :kill_task, max_concurrency: 16)
+        |> Enum.flat_map(fn
+          {:ok, {t, {mgr, ss}}} -> [model_topic(t, mgr, ss)]
+          _ -> []
+        end)
+        |> Enum.sort_by(& &1.newest, :desc)
+
+      _ ->
+        []
+    end
+  end
+
+  defp sessions(tid) do
+    case Pages.read(:topic, [tid]) do
+      {:ok, %{sessions: ss} = m} ->
+        jobs =
+          case Pages.read(:watches, [tid]) do
+            {:ok, ws} when is_list(ws) ->
+              ws |> Enum.filter(&(str(Pages.g(&1, :state)) == "armed")) |> Enum.frequencies_by(&Pages.g(&1, :owner))
+
+            _ ->
+              %{}
+          end
+
+        offline = Pages.g(m[:topic] || %{}, :online) in [0, false]
+        {m[:manager], Enum.map(ss, &Map.merge(&1, %{"_jobs" => Map.get(jobs, Pages.g(&1, :id), 0), "_offline" => offline}))}
+
+      _ ->
+        {nil, []}
+    end
+  end
+
+  defp str(nil), do: ""
+  defp str(v) when is_binary(v), do: v
+  defp str(v), do: to_string(v)
+
+  @doc "Display status of a session row (TS display_status)."
+  def disp(s) do
+    st =
+      case str(Pages.g(s, :status)) do
+        "waiting_ask" -> "needs_you"
+        "" -> "idle"
+        st -> st
+      end
+
+    if Pages.g(s, :_offline) == true and st not in ~w(stopped complete), do: "paused", else: st
+  end
+
+  defp jobs(s), do: Pages.g(s, :_jobs) || 0
+
+  def model_topic(t, mgr, ss) do
+    tid = Pages.g(t, :id)
+    mrow = Enum.find(ss, &(Pages.g(&1, :id) == mgr))
+    rest = Enum.reject(ss, &(Pages.g(&1, :id) == mgr))
+    ids = MapSet.new(rest, &Pages.g(&1, :id))
+
+    by_parent =
+      Enum.group_by(rest, fn s ->
+        p = Pages.g(s, :parent)
+        if p && MapSet.member?(ids, p), do: p, else: :top
+      end)
+
+    kids = build(by_parent, :top, 2)
+    all = flatten(kids)
+    newest = Enum.map([mrow | rest] |> Enum.reject(&is_nil/1), &str(Pages.g(&1, :created_at))) |> Enum.max(fn -> "" end)
+
+    %{
+      id: tid,
+      key: "t:#{tid}",
+      kind: "topic",
+      name: Pages.g(t, :title) || Pages.g(t, :slug) || tid,
+      href: "/t/#{tid}",
+      alt: mgr && "/n/#{mgr}",
+      manager: mgr,
+      status: (mrow && disp(mrow)) || "idle",
+      online: Pages.g(t, :online),
+      attention: Pages.g(t, :attention),
+      cost: Pages.g(t, :cost_usd),
+      at: (mrow && at(mrow)) || Pages.g(t, :updated_at),
+      kids: kids,
+      n: length(all),
+      n_done: Enum.count(all, & &1.done),
+      need: Enum.count(all, &(&1.status == "needs_you")) + if(mrow && disp(mrow) == "needs_you", do: 1, else: 0),
+      fail: Enum.count(all, &(&1.status == "errored")),
+      running: Enum.filter(all, & &1.live) ++ manager_live(mrow, by_parent),
+      hot: Enum.any?(all, &(&1.live or &1.status == "needs_you")),
+      newest: newest,
+      level: 1
+    }
+  end
+
+  defp manager_live(nil, _), do: []
+
+  defp manager_live(m, by_parent) do
+    n = node(m, by_parent, 1, nil)
+    if n.live, do: [%{n | kids: []}], else: []
+  end
+
+  defp build(by_parent, key, level) do
+    by_parent
+    |> Map.get(key, [])
+    |> Enum.sort_by(&{disp(&1) == "complete", invert(str(Pages.g(&1, :created_at)))})
+    |> Enum.map(&node(&1, by_parent, level, nil))
+  end
+
+  # sort newest first inside an ascending sort_by
+  defp invert(s), do: s |> String.to_charlist() |> Enum.map(&(-&1))
+
+  defp node(s, by_parent, level, _tid) do
+    id = Pages.g(s, :id)
+    st = disp(s)
+    kids = build(by_parent, id, level + 1)
+    {now, kind} = now(s, st, jobs(s))
+
+    %{
+      id: id,
+      key: "s:#{id}",
+      kind: "session",
+      name: Pages.g(s, :name) || Pages.g(s, :title) || id,
+      topic: Pages.g(s, :topic),
+      href: "/n/#{id}",
+      status: st,
+      done: st == "complete",
+      jobs: jobs(s),
+      live: st not in ["complete"] and (st in @running or jobs(s) > 0 or str(Pages.g(s, :status)) in @running),
+      hot: st in @running or jobs(s) > 0 or st == "needs_you" or Enum.any?(kids, & &1.hot),
+      now: now,
+      now_kind: kind,
+      at: at(s),
+      cost: Pages.g(s, :rollup_cost) || Pages.g(s, :cost_usd),
+      kids: kids,
+      level: level
+    }
+  end
+
+  defp at(s), do: Pages.g(s, :last_activity_at) || Pages.g(s, :updated_at) || Pages.g(s, :created_at)
+
+  defp now(s, st, jobs) do
+    d = blank(Pages.g(s, :status_detail))
+    raw = str(Pages.g(s, :status))
+
+    cond do
+      st == "needs_you" -> {"waiting on you", "wait"}
+      st == "errored" -> {Enum.join(Enum.reject(["failed", d], &is_nil/1), " · "), "fail"}
+      raw == "working" -> {d || "working", "live"}
+      raw == "waiting_watch" or jobs > 0 -> {d || "waiting on a job", "live"}
+      true -> {one_line(Pages.g(s, :last_update)) || blank(Pages.g(s, :outcome)) || d, "take"}
+    end
+  end
+
+  defp one_line(v) when is_binary(v) and v != "" do
+    l = v |> String.split("\n", parts: 2) |> hd() |> String.trim()
+    if String.length(l) > 160, do: String.slice(l, 0, 159) <> "…", else: blank(l)
+  end
+
+  defp one_line(_), do: nil
+
+  defp blank(v) when v in [nil, ""], do: nil
+  defp blank(v) when is_binary(v), do: v |> String.split("\n") |> hd() |> String.slice(0, 160)
+  defp blank(v), do: to_string(v)
+
+  def flatten(nodes), do: Enum.flat_map(nodes, &[&1 | flatten(&1.kids)])
+
+  @doc "Money like TS: '' / '<$0.01' / '$0.42' / '$4.1' / '$123'."
+  def money(v) when is_number(v) and v > 0 do
+    cond do
+      v < 0.01 -> "<$0.01"
+      v < 1 -> "$" <> :erlang.float_to_binary(v / 1, decimals: 2)
+      v < 100 -> "$" <> :erlang.float_to_binary(v / 1, decimals: 1)
+      true -> "$#{round(v)}"
+    end
+  end
+
+  def money(_), do: ""
+
+  # ------------------------------------------------------------------ components
+
+  attr :name, :string, required: true
+  attr :class, :string, default: "icon"
+
+  def icon(assigns) do
+    ~H"""
+    <svg class={@class} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{icon_body(@name)}</svg>
+    """
+  end
+
+  defp icon_body(n) do
+    Phoenix.HTML.raw(
+      case n do
+        "search" -> ~s(<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>)
+        "bell" -> ~s(<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>)
+        "fold" -> ~s(<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>)
+        "unfold" -> ~s(<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>)
+        "more" -> ~s(<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>)
+        "sun" -> ~s(<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>)
+        "moon" -> ~s(<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>)
+        "menu" -> ~s(<path d="M4 6h16M4 12h16M4 18h16"/>)
+        "x" -> ~s(<path d="M18 6 6 18M6 6l12 12"/>)
+        "topic" -> ~s(<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>)
+        "chev" -> ~s(<path d="m9 6 6 6-6 6"/>)
+        _ -> ""
+      end
+    )
+  end
+
+  attr :st, :string, required: true
+
+  def dot(assigns) do
+    ~H"""
+    <span class={"dot s-#{@st}"} role="img" aria-label={String.replace(@st, "_", " ")}></span>
+    """
+  end
+
+  attr :side, :list, default: nil
+  attr :cur_topic, :string, default: nil
+
+  @doc "The <aside id=side> contents."
+  def side(assigns) do
+    side = assigns.side || []
+    all = Enum.flat_map(side, & &1.kids) |> flatten()
+    assigns =
+      assigns
+      |> assign(:tree, side)
+      |> assign(:n_need, Enum.sum(Enum.map(side, & &1.need)))
+      |> assign(:n_fail, Enum.count(all, &(&1.status == "errored")))
+
+    ~H"""
+    <div class="side-head">
+      <a class="brand" href="/" aria-label="polianka home"><span class="mark" aria-hidden="true"></span><span class="brand-name">polianka</span></a>
+      <span class="conn" role="status"></span>
+      <button type="button" class="btn ghost icon-btn side-close" data-drawer-close aria-label="Close menu"><.icon name="x" /></button>
+    </div>
+    <form class="side-search" action="/search" method="get" role="search">
+      <.icon name="search" />
+      <input id="topq" name="q" type="search" placeholder="Search" autocomplete="off" aria-label="Search" />
+    </form>
+    <div class="side-tools">
+      <button type="button" class="side-filter" id="side-filter" aria-pressed="false" title="Show only what needs you">
+        <.icon name="bell" /><span class="grow">Needs you</span><span :if={@n_need > 0} class="badge">{@n_need}</span>
+      </button>
+      <button type="button" class="btn ghost icon-btn" id="tree-collapse" title="Collapse all" aria-label="Collapse all"><.icon name="fold" /></button>
+      <button type="button" class="btn ghost icon-btn" id="tree-expand" title="Expand all" aria-label="Expand all"><.icon name="unfold" /></button>
+    </div>
+    <div id="side-tree" class="sb-tree" role="tree" aria-label="Topics and sessions" phx-hook="SideTree">
+      <div class="sb-filters">
+        <button type="button" class="sb-f" data-side-f="failed">Failed<span :if={@n_fail > 0} class="sb-fn fail">{@n_fail}</span></button>
+        <button type="button" class="sb-f" data-side-f="rchg">Reports changed</button>
+      </div>
+      <div :for={t <- @tree} class={["sb-node sb-topic", t.kids != [] && "has-kids"]} data-key={t.key} data-need={t.need > 0 && "1"} role="none">
+        <div class="sb-row topic">
+          <button :if={t.kids != []} type="button" class="tw" tabindex="-1" aria-hidden="true"><.icon name="chev" /></button>
+          <span :if={t.kids == []} class="tw-sp" aria-hidden="true"></span>
+          <a class="lbl" href={t.href} data-alt={t.alt} role="treeitem" tabindex="-1">
+            <span class="st ti"><.icon name="topic" class="icon t-ic" /><.dot st={t.status} /></span>
+            <span class="name">{t.name}</span>
+          </a>
+          <span :if={t.n > 0} class="sum"><span class="cnt">{t.n}</span></span>
+          <span :if={t.need > 0} class="badge">{t.need}</span>
+        </div>
+        <div :if={t.kids != []} class="sb-kids" role="group">
+          <div class="sb-sess-h"><span>sessions · {t.n}</span></div>
+          <.sess :for={s <- t.kids} s={s} />
+          <div :if={t.n_done > 0} class="sb-donetog">
+            <button type="button" class="sb-donebtn" data-done-toggle={t.id}>show completed ({t.n_done})</button>
+          </div>
+        </div>
+      </div>
+      <div class="sb-none">Nothing needs you right now.</div>
+    </div>
+    <div class="side-foot">
+      <details class="menu up" id="more-menu">
+        <summary class="btn ghost"><.icon name="more" /><span>More</span></summary>
+        <div class="menu-pop">
+          <div :if={@cur_topic} class="menu-sec">This topic</div>
+          <a :if={@cur_topic} href={"/t/#{@cur_topic}/overview"}>Overview</a>
+          <a :if={@cur_topic} href={"/t/#{@cur_topic}/results"}>Results</a>
+          <a :if={@cur_topic} href={"/t/#{@cur_topic}/ledger"}>Ledger</a>
+          <a :if={@cur_topic} href={"/t/#{@cur_topic}/watches"}>Watches</a>
+          <a :if={@cur_topic} href={"/t/#{@cur_topic}/studio"}>Studio</a>
+          <a :if={@cur_topic} href={"/t/#{@cur_topic}/media"}>Media</a>
+          <div class="menu-sec">Everything</div>
+          <a href="/">Home</a>
+        </div>
+      </details>
+      <button type="button" id="theme-btn" class="btn ghost icon-btn" title="Toggle theme" aria-label="Toggle theme">
+        <span class="t-dark"><.icon name="sun" /></span><span class="t-light"><.icon name="moon" /></span>
+      </button>
+    </div>
+    """
+  end
+
+  attr :s, :map, required: true
+
+  defp sess(assigns) do
+    ~H"""
+    <div class={["sb-node sb-sess", @s.kids != [] && "has-kids", @s.done && "sb-done sb-done-hide"]} data-key={@s.key} data-need={@s.status == "needs_you" && "1"} role="none">
+      <div class="sb-row sess">
+        <button :if={@s.kids != []} type="button" class="tw" tabindex="-1" aria-hidden="true"><.icon name="chev" /></button>
+        <span :if={@s.kids == []} class="tw-sp" aria-hidden="true"></span>
+        <a class="lbl" href={@s.href} role="treeitem" tabindex="-1">
+          <span class="st"><%= if @s.done do %><span class="done-ck" aria-hidden="true">✔</span><% else %><.dot st={@s.status} /><% end %></span>
+          <span class="name">{@s.name}</span>
+        </a>
+        <button :if={@s.jobs > 0} type="button" class="sb-jobs" tabindex="-1" title={"#{@s.jobs} job(s) running"}>⧗</button>
+      </div>
+      <div :if={@s.kids != []} class="sb-kids" role="group"><.sess :for={k <- @s.kids} s={k} /></div>
+    </div>
+    """
+  end
+end

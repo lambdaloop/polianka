@@ -53,6 +53,7 @@ defmodule PoliankaWeb.ResultsLive do
     assigns = assign(assigns, :tabs, @tabs)
 
     ~H"""
+    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || assigns[:tid]}>
     <div id="results">
       <div class="crumbs"><a href={"/t/#{@tid}"}>topic</a> › results</div>
       <h2>Results</h2>
@@ -76,6 +77,7 @@ defmodule PoliankaWeb.ResultsLive do
       </div>
       <p :if={visible(@results, @tab) == []} class="muted">Nothing here.</p>
     </div>
+    </PoliankaWeb.Layouts.app>
     """
   end
 end

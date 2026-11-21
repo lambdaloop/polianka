@@ -32,6 +32,7 @@ defmodule PoliankaWeb.MediaLive do
   @impl true
   def render(assigns) do
     ~H"""
+    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || assigns[:tid]}>
     <div id="media">
       <div class="crumbs"><a href={"/t/#{@tid}"}>topic</a> › media</div>
       <h1>Media</h1>
@@ -44,6 +45,7 @@ defmodule PoliankaWeb.MediaLive do
       </div>
       <p :if={@items == []} class="muted">No artifacts yet.</p>
     </div>
+    </PoliankaWeb.Layouts.app>
     """
   end
 end

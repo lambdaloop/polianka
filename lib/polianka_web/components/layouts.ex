@@ -15,6 +15,7 @@ defmodule PoliankaWeb.Layouts do
         <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
         <link rel="stylesheet" href="/static/core.css" />
         <link rel="stylesheet" href="/static/lv.css" />
+        <link rel="stylesheet" href="/static/shell.css" />
         <script defer src="/assets/phoenix/phoenix.min.js"></script>
         <script defer src="/assets/lv/phoenix_live_view.min.js"></script>
         <script defer src="/static/app.js"></script>
@@ -22,6 +23,7 @@ defmodule PoliankaWeb.Layouts do
       <body>
         <a class="sr-only" href="#main">Skip to content</a>
         {@inner_content}
+        <script><%= Phoenix.HTML.raw(shell_js()) %></script>
       </body>
     </html>
     """
@@ -29,25 +31,71 @@ defmodule PoliankaWeb.Layouts do
 
   slot :crumbs
   attr :mainclass, :string, default: ""
+  attr :side, :list, default: nil, doc: "PoliankaWeb.Sidebar model (assigned by its on_mount)"
+  attr :cur_topic, :string, default: nil
   slot :inner_block, required: true
 
   def app(assigns) do
     ~H"""
     <div class="app">
       <aside class="side" id="side" aria-label="Topics and sessions">
-        <div class="side-head">
-          <a class="brand" href="/" aria-label="polianka home"><span class="mark" aria-hidden="true"></span><span class="brand-name">polianka</span></a>
-          <span class="conn" role="status">reconnecting…</span>
-        </div>
-        <%!-- slot: side tree (topics/sessions), lane L3c / lead --%>
-        <div class="side-tree" id="side-tree"></div>
+        <PoliankaWeb.Sidebar.side side={@side} cur_topic={@cur_topic} />
       </aside>
+      <div class="side-resize" aria-hidden="true"></div>
+      <div class="scrim" data-drawer-close aria-hidden="true"></div>
       <div class="mainwrap">
-        <header class="mtop"><span class="crumbs">{render_slot(@crumbs)}</span></header>
+        <header class="mtop">
+          <button type="button" id="drawer-btn" class="btn ghost icon-btn" aria-label="Open menu"><PoliankaWeb.Sidebar.icon name="menu" /></button>
+          <span class="crumbs">{render_slot(@crumbs)}</span>
+        </header>
         <main class={"main #{@mainclass}"} id="main">{render_slot(@inner_block)}</main>
       </div>
     </div>
     <div id="plk-toasts" class="fb-toasts" aria-live="polite"></div>
     """
   end
+
+  # Sidebar/drawer/home-tree behaviour (port of the hub's app.js D39 + home.js), as LiveView hooks
+  # registered before app.js boots the LiveSocket, plus document-level delegation.
+  @shell_js ~S"""
+  (function(){
+  var KC='plk.collapsed',KF='plk.needsOnly',KH='plk.home',KD='plk.sideDone';
+  function J(k,d){try{return JSON.parse(localStorage.getItem(k))||d}catch(_){return d}}
+  function S(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(_){}}
+  function nodeOf(e){return e&&e.closest&&e.closest('.sb-node')}
+  function cur(root){var p=location.pathname,best=null,bl=0;root.querySelectorAll('.sb-row > .lbl').forEach(function(a){[a.getAttribute('href')].concat((a.dataset.alt||'').split(' ')).forEach(function(h){if(h&&(p===h||p.indexOf(h+'/')===0)&&h.length>bl){best=a;bl=h.length}})});return best}
+  function applySide(){var side=document.getElementById('side'),t=document.getElementById('side-tree');if(!side||!t)return;
+    var only=J(KF,0)===1,c=J(KC,[]),d=J(KD,[]);side.classList.toggle('only-needs',only);
+    var fb=document.getElementById('side-filter');if(fb)fb.setAttribute('aria-pressed',only?'true':'false');
+    t.querySelectorAll('.sb-node.has-kids').forEach(function(n){n.classList.toggle('collapsed',c.indexOf(n.dataset.key)>=0)});
+    t.querySelectorAll('.sb-topic').forEach(function(n){var on=d.indexOf(n.dataset.key)>=0;n.classList.toggle('show-done',on);
+      n.querySelectorAll('.sb-done').forEach(function(x){x.classList.toggle('sb-done-hide',!on)});
+      var b=n.querySelector('[data-done-toggle]');if(b)b.textContent=b.textContent.replace(/^(show|hide)/,on?'hide':'show')});
+    t.querySelectorAll('.sel').forEach(function(r){r.classList.remove('sel')});t.querySelectorAll('.sel-path').forEach(function(r){r.classList.remove('sel-path')});
+    var b=cur(t);if(b){b.setAttribute('aria-current','page');b.closest('.sb-row').classList.add('sel');var g=nodeOf(b.parentElement);while(g){g.classList.add('sel-path');g=nodeOf(g.parentElement)}}}
+  function applyHome(){var t=document.getElementById('home-tree');if(!t)return;var st=J(KH,{o:{},d:0});
+    t.classList.toggle('show-done',!!st.d);var db=document.querySelector('[data-done-all]');
+    if(db){db.setAttribute('aria-pressed',st.d?'true':'false');db.textContent=db.textContent.replace(/^(show|hide)/,st.d?'hide':'show')}
+    t.querySelectorAll('.ht-node[data-x]').forEach(function(n){var o=st.o[n.dataset.key];var open=o==null?n.dataset.auto==='1':o===1;
+      n.classList.toggle('open',open);var l=n.querySelector(':scope > .ht-row > .ht-lbl');if(l)l.setAttribute('aria-expanded',open?'true':'false')})}
+  var mine={SideTree:{mounted:applySide,updated:applySide},HomeTree:{mounted:applyHome,updated:applyHome}},hk=Object.assign({},mine);
+  // app.js (deferred, runs after this) assigns window.PoliankaHooks = its Hooks object and boots with it: merge ours in on assignment
+  Object.defineProperty(window,'PoliankaHooks',{configurable:true,get:function(){return hk},set:function(v){hk=Object.assign(v||{},mine)}});
+  document.addEventListener('DOMContentLoaded',function(){applySide();applyHome();var s=document.querySelector('#side .sel');if(s&&s.scrollIntoView)s.scrollIntoView({block:'nearest'})});
+  document.addEventListener('click',function(e){var x=e.target.closest?e.target:null;if(!x)return;var el;
+    if(el=x.closest('#side .tw')){e.preventDefault();var n=nodeOf(el),c=J(KC,[]),i=c.indexOf(n.dataset.key);if(i>=0)c.splice(i,1);else c.push(n.dataset.key);S(KC,c);applySide();return}
+    if(x.closest('#tree-collapse')){S(KC,Array.prototype.map.call(document.querySelectorAll('#side-tree .sb-node.has-kids'),function(n){return n.dataset.key}));applySide();return}
+    if(x.closest('#tree-expand')){S(KC,[]);applySide();return}
+    if(x.closest('#side-filter')){S(KF,J(KF,0)===1?0:1);applySide();return}
+    if(el=x.closest('[data-done-toggle]')){var k=nodeOf(el).dataset.key,d=J(KD,[]),j=d.indexOf(k);if(j>=0)d.splice(j,1);else d.push(k);S(KD,d);applySide();return}
+    if(x.closest('#drawer-btn')){document.body.classList.add('drawer-open');return}
+    if(x.closest('[data-drawer-close]')){document.body.classList.remove('drawer-open');return}
+    if(el=x.closest('.ht-tw')){e.preventDefault();var hn=el.closest('.ht-node'),st=J(KH,{o:{},d:0});st.o[hn.dataset.key]=hn.classList.contains('open')?0:1;S(KH,st);applyHome();return}
+    if(x.closest('[data-done-all]')){var s2=J(KH,{o:{},d:0});s2.d=s2.d?0:1;S(KH,s2);applyHome();return}
+    document.querySelectorAll('details.menu[open]').forEach(function(m){if(!m.contains(x))m.open=false})});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'){document.body.classList.remove('drawer-open');document.querySelectorAll('details.menu[open]').forEach(function(m){m.open=false})}});
+  window.addEventListener('phx:page-loading-stop',function(){document.body.classList.remove('drawer-open');applySide()});
+  })();
+  """
+  def shell_js, do: @shell_js
 end

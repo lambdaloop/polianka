@@ -41,6 +41,18 @@ defmodule PoliankaWeb.ReadTest do
     assert {:ok, %{report: nil, blocks: []}} = Read.report(c.child)
   end
 
+  test "topic sessions carry their latest post/result takeaway", c do
+    ev =
+      Fixtures.ev(c.child, "post.created", %{"id" => "p_last", "node" => c.child, "takeaway" => "Latest news", "text" => "x", "level" => "info"})
+      |> Map.put("takeaway", "Latest news\nmore")
+
+    {:ok, _} = Read.topic(c.topic)
+    {:ok, _} = Polianka.Topic.append(c.topic, [ev])
+    {:ok, %{sessions: ss}} = Read.topic(c.topic)
+    child = Enum.find(ss, &(&1["id"] == c.child))
+    assert child["last_update"] =~ "Latest news"
+  end
+
   test "transcript pages by ord cursor", c do
     assert {:ok, %{entries: e, cursor: cur}} = Read.transcript(c.child, limit: 2)
     assert Enum.map(e, & &1["ord"]) == [4, 5] and cur == 4

@@ -37,6 +37,7 @@ defmodule PoliankaWeb.ReportLive do
   @impl true
   def render(assigns) do
     ~H"""
+    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || assigns[:tid]}>
     <div class="rp-wrap reportmain" id="rp" data-node={@nid} data-rev={g(rep(@report), :rev) || 0}>
       <article class="rp-doc" aria-label="Report">
         <nav class="rp-nav small" aria-label="Report navigation">
@@ -53,6 +54,7 @@ defmodule PoliankaWeb.ReportLive do
         <p :if={is_nil(rep(@report)) and (g(@report, :blocks) || []) == []} class="muted">This session hasn't written a report yet.</p>
       </article>
     </div>
+    </PoliankaWeb.Layouts.app>
     """
   end
 end

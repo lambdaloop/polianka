@@ -60,6 +60,7 @@ defmodule PoliankaWeb.LedgerLive do
     assigns = assign(assigns, :groups, @groups)
 
     ~H"""
+    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || assigns[:tid]}>
     <div id="ledger">
       <div class="page-head"><div><h1>Notes</h1>
         <div class="sub">The facts, agreements and rules your sessions work by. Sessions re-read this card; edit it and they follow.</div></div></div>
@@ -80,6 +81,7 @@ defmodule PoliankaWeb.LedgerLive do
         <div :if={@entries == []} class="empty muted">No notes yet.</div>
       </div>
     </div>
+    </PoliankaWeb.Layouts.app>
     """
   end
 end

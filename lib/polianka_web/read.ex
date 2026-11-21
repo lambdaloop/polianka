@@ -83,7 +83,18 @@ defmodule PoliankaWeb.Read do
 
     with {:ok, row} <- topic_row(tid, t),
          {:ok, sessions} <- rows(tid, "sessions", t) do
-      sessions = Enum.filter(sessions, &(&1["topic"] == tid))
+      upd = last_updates(tid, t)
+
+      sessions =
+        sessions
+        |> Enum.filter(&(&1["topic"] == tid))
+        |> Enum.map(fn s ->
+          case upd[s["id"]] do
+            nil -> s
+            {take, ts} -> Map.merge(s, %{"last_update" => take, "last_update_at" => ts})
+          end
+        end)
+
       Enum.each(sessions, &remember_node(&1["id"], tid))
       {:ok, %{topic: row, sessions: sessions, manager: row["root_session"]}}
     end
@@ -395,6 +406,20 @@ defmodule PoliankaWeb.Read do
 
   defp topic_table(tid, table, opts) do
     with {:ok, l} <- rows(tid, table, timeout(opts)), do: {:ok, Enum.filter(l, &(&1["topic"] in [tid, nil]))}
+  end
+
+  # Latest post/result/stop takeaway per session (the TS sidebar status line).
+  # Best effort: a store error leaves the sessions without it.
+  defp last_updates(tid, t) do
+    sql =
+      "SELECT e.node, e.takeaway, e.ts FROM events e JOIN (SELECT node, MAX(rowid) AS m FROM events " <>
+        "WHERE topic = ?1 AND type IN ('post.created','result.created','session.stopped') " <>
+        "AND takeaway IS NOT NULL AND node IS NOT NULL GROUP BY node) x ON e.rowid = x.m"
+
+    case q(sql, [tid], t) do
+      {:ok, rows} -> Map.new(rows, fn [node, take, ts] -> {node, {take, ts}} end)
+      _ -> %{}
+    end
   end
 
   defp store_topics(t) do

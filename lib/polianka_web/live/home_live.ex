@@ -1,68 +1,144 @@
 defmodule PoliankaWeb.HomeLive do
-  @moduledoc "/ : overview. Topics needing attention first, then the rest (port of home.html/_home_main.html)."
+  @moduledoc """
+  / : the landing page (port of home.html/_home_main.html): a status title ("N running" / "All clear"),
+  Needs you and Running rows, then the topic -> session tree. Built from the sidebar model
+  (`PoliankaWeb.Sidebar`), which its on_mount keeps fresh.
+  """
   use Phoenix.LiveView
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
+  alias PoliankaWeb.{Sidebar, Layouts}
   alias PoliankaWeb.HomeLive.Pages
 
   @impl true
   def mount(_params, _session, socket) do
-    if connected?(socket), do: Pages.subscribe("topics")
-    {:ok, socket |> assign(:page_title, "polianka") |> assign(:load_error, nil) |> load()}
+    socket = socket |> assign(:page_title, "polianka") |> assign(:load_error, nil)
+
+    socket =
+      if Map.has_key?(socket.assigns, :side) do
+        socket
+      else
+        if connected?(socket), do: Pages.subscribe("topics")
+        assign(socket, :side, Sidebar.load())
+      end
+
+    {:ok, socket |> assign_new(:cur_topic, fn -> nil end) |> derive()}
   end
 
-  defp load(socket) do
-    socket = Pages.assign_read(socket, :topics, :topics, [], [])
-    topics = Enum.reject(socket.assigns.topics, &g(&1, :archived))
-    {need, rest} = Enum.split_with(topics, &attention?/1)
-    assign(socket, need: need, rest: rest)
-  end
+  defp derive(socket) do
+    side = socket.assigns.side || []
+    all = Enum.flat_map(side, &Sidebar.flatten(&1.kids))
 
-  defp attention?(t) do
-    case g(t, :attention) do
-      n when is_integer(n) -> n > 0
-      l when is_list(l) -> l != []
-      m when is_map(m) -> map_size(m) > 0
-      b -> b in [true, "true"]
-    end
-  end
+    need_sess =
+      for t <- side, s <- Sidebar.flatten(t.kids), s.status == "needs_you",
+        do: %{id: s.id, href: s.href, label: "Question", text: s.now, who: s.name, topic: t.name, at: s.at}
 
-  def attention_label(t) do
-    case g(t, :attention) do
-      n when is_integer(n) and n > 0 -> "#{n} waiting"
-      l when is_list(l) and l != [] -> "#{length(l)} waiting"
-      _ -> "needs you"
-    end
+    running =
+      for t <- side, r <- t.running do
+        %{r | topic: if(r.level == 1, do: "manager", else: t.name)}
+      end
+      |> Enum.sort_by(&to_string(&1.at), :desc)
+
+    assign(socket,
+      tree: side,
+      needs: need_sess,
+      running: running,
+      n_done: Enum.count(all, & &1.done)
+    )
   end
 
   @impl true
-  def handle_info({:events, _}, socket), do: {:noreply, load(socket)}
+  def handle_info({:events, _}, socket) do
+    # Sidebar's on_mount hook (when present) already refreshed :side before this runs.
+    socket = if socket.assigns[:side_hooked], do: socket, else: assign(socket, :side, Sidebar.load())
+    {:noreply, derive(socket)}
+  end
+
   def handle_info(_, socket), do: {:noreply, socket}
 
   @impl true
   def render(assigns) do
     ~H"""
-    <div class="home-main" id="home">
-      <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
-      <section class="ht-sec" :if={@need != []} id="needs-you">
-        <h2 class="ht-h">Needs you</h2>
-        <div class="ht-node ht-topic hot" :for={t <- @need} data-key={g(t, :id)}>
-          <div class="ht-row">
-            <a class="ht-lbl" href={"/t/#{g(t, :id)}"}><span class="ht-name">{g(t, :title) || g(t, :slug)}</span></a>
-            <span class="chip hold">{attention_label(t)}</span>
-            <time class="ht-age" title={g(t, :updated_at)}>{ago(g(t, :updated_at))}</time>
+    <Layouts.app side={@side} mainclass="home-main">
+      <div id="home-main" class="home">
+        <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
+        <h1 class="ht-title">
+          <%= if @needs != [] or @running != [] do %>
+            <span :if={@needs != []} class="t-need">{length(@needs)} {if length(@needs) == 1, do: "needs you", else: "need you"}</span><span :if={@needs != [] and @running != []}> · </span><span :if={@running != []} class="t-run">{length(@running)} running</span>
+          <% else %>
+            All clear
+          <% end %>
+        </h1>
+        <section :if={@needs != []} class="ht-sec" id="needs-you" aria-label="Waiting for you">
+          <div class="ht-h">Needs you <span class="count">{length(@needs)}</span></div>
+          <div class="ht-list" role="list">
+            <a :for={r <- @needs} class="ht-prim need" role="listitem" href={r.href}>
+              <span class="ht-lab">{r.label}</span><span class="ht-take">{r.text}</span>
+              <span class="ht-who">{r.who}{if r.topic && r.topic != r.who, do: " · #{r.topic}"}</span>
+              <.age at={r.at} />
+            </a>
           </div>
-        </div>
-      </section>
-      <section class="ht-sec" id="topics">
-        <h2 class="ht-h">Topics</h2>
-        <div class="ht-node ht-topic" :for={t <- @rest} data-key={g(t, :id)}>
-          <div class="ht-row">
-            <a class="ht-lbl" href={"/t/#{g(t, :id)}"}><span class="ht-name">{g(t, :title) || g(t, :slug)}</span></a>
-            <time class="ht-age" title={g(t, :updated_at)}>{ago(g(t, :updated_at))}</time>
+        </section>
+        <section :if={@running != []} class="ht-sec" id="running" aria-label="Running now">
+          <div class="ht-h">Running <span class="count">{length(@running)}</span></div>
+          <div class="ht-list" role="list">
+            <a :for={r <- @running} class="ht-prim run" role="listitem" href={r.href}>
+              <span class="ht-st"><Sidebar.dot st={r.status} /></span><span class="ht-name">{r.name}</span>
+              <span class="ht-take">{r.now || "working"}</span><span class="ht-who">{r.topic}</span>
+              <span :if={r.jobs > 0} class="ht-jb" title={"#{r.jobs} job(s) running"}>⧗</span>
+              <.age at={r.at} /><.cost v={r.cost} />
+            </a>
           </div>
-        </div>
-        <p :if={@need == [] and @rest == []} class="muted">No topics yet.</p>
-      </section>
+        </section>
+        <section class="ht-sec" id="topics" aria-label="Topics and sessions">
+          <div class="ht-h">Topics<button :if={@n_done > 0} type="button" class="ht-donebtn" data-done-all aria-pressed="false">show completed ({@n_done})</button></div>
+          <div :if={@tree == []} class="ht-empty">No topics yet. Start <code>pi</code> in a folder with polianka enabled and it shows up here.</div>
+          <div id="home-tree" class="ht-tree" role="tree" aria-label="Topics and sessions" phx-hook="HomeTree">
+            <.hnode :for={t <- @tree} n={t} />
+          </div>
+        </section>
+      </div>
+    </Layouts.app>
+    """
+  end
+
+  attr :at, :any, default: nil
+
+  defp age(assigns) do
+    ~H"""
+    <time :if={@at} class="ht-age" title={@at}>{Pages.ago(@at)}</time><span :if={!@at} class="ht-age"></span>
+    """
+  end
+
+  attr :v, :any, default: nil
+
+  defp cost(assigns) do
+    assigns = assign(assigns, :m, Sidebar.money(assigns.v))
+
+    ~H"""
+    <span class="ht-cost" title={@m != "" && "cost #{@m}"}>{@m}</span>
+    """
+  end
+
+  attr :n, :map, required: true
+
+  defp hnode(assigns) do
+    n = assigns.n
+    assigns = assign(assigns, x: n.kids != [], done: n[:done] || false)
+
+    ~H"""
+    <div class={["ht-node ht-#{@n.kind}", @done && "ht-done", @n.hot && "hot"]} role="none" data-key={@n.key} data-done-hide={@done && !@n.hot} data-auto={if @n.hot, do: "1", else: "0"} data-x={@x}>
+      <div class="ht-row">
+        <button :if={@x} type="button" class="ht-tw" tabindex="-1" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+        <span :if={!@x} class="ht-sp" aria-hidden="true"></span>
+        <a class="ht-lbl" href={@n.href} role="treeitem" aria-level={@n.level} tabindex="-1">
+          <span class="ht-st"><%= if @done do %><span class="ht-ck" aria-hidden="true">✔</span><% else %><Sidebar.dot st={@n.status} /><% end %></span>
+          <span class="ht-name">{@n.name}</span>
+          <span :if={@n[:now]} class={"ht-now k-#{@n[:now_kind]}"}>{@n[:now]}</span>
+        </a>
+        <span :if={@n.kind == "topic" and @n.need > 0} class="badge" title={"#{@n.need} waiting for you"}>{@n.need}</span>
+        <button :if={(@n[:jobs] || 0) > 0} type="button" class="sb-jobs ht-jobs" tabindex="-1" title={"#{@n.jobs} job(s) running"}>⧗</button>
+        <.age at={@n.at} /><.cost v={@n.cost} />
+      </div>
+      <div :if={@x} class="ht-kids" role="group"><.hnode :for={k <- @n.kids} n={k} /></div>
     </div>
     """
   end

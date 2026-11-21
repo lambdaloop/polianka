@@ -1,0 +1,106 @@
+/* home-page-tree: the landing page. Needs-you and Running rows are primary (a card list); below them an expandable
+   topic → session tree, one line per row: dot · name · now/takeaway · age · muted $. Static dots (no motion). Tokens only. */
+.main.home-main{max-width:980px}
+.home{--ht-indent:18px}
+.ht-title{font-size:var(--fs-xl,22px);margin:0 0 var(--s4)}
+.ht-title .t-need{color:var(--amber-fg)}.ht-title .t-low{color:var(--muted)}.ht-title .t-run{color:var(--blue-fg)}
+.ht-sec{margin:0 0 var(--s5)}
+.ht-h{display:flex;align-items:center;gap:var(--s2);font-size:var(--fs-sm,12.5px);font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 var(--s2)}
+.ht-h .count{background:var(--surface-3);color:var(--fg-2);border-radius:var(--r-pill);padding:0 .5em;font-size:var(--fs-xs,11.5px);letter-spacing:0}
+.ht-donebtn{margin-left:auto;background:none;border:0;color:var(--muted);font-size:var(--fs-sm,12.5px);text-transform:none;letter-spacing:0;font-weight:500;padding:2px 6px;border-radius:4px;cursor:pointer}
+.ht-donebtn:hover,.ht-donebtn:focus-visible,.ht-donebtn[aria-pressed=true]{color:var(--fg);background:var(--surface-2)}
+
+/* primary rows (needs you / running) */
+.ht-list{display:flex;flex-direction:column;gap:6px}
+.ht-prim{display:flex;align-items:center;gap:var(--s3);min-height:44px;padding:6px var(--s3);background:var(--surface);border:1px solid var(--line);border-radius:var(--r);color:var(--fg);text-decoration:none!important;font-size:var(--fs-md,15px);min-width:0;position:relative}
+.ht-prim:hover{background:var(--surface-2)}
+.ht-prim:focus-visible,.ht-lbl:focus-visible,.ht-hit:focus-visible,.ht-hl-all:focus-visible{outline:2px solid var(--focus,var(--accent));outline-offset:-2px}
+.ht-prim.need{border-left:3px solid var(--amber)}
+.ht-prim.need:not(.urgent){border-left-color:var(--line-2)}
+.ht-prim .ht-lab{flex:none;font-size:var(--fs-xs,11.5px);font-weight:650;text-transform:uppercase;letter-spacing:.05em;color:var(--amber-fg);background:var(--amber-bg);border-radius:var(--r-pill);padding:2px 8px}
+.ht-prim.need:not(.urgent) .ht-lab{color:var(--muted);background:var(--surface-3)}
+.ht-prim .ht-st{flex:none;display:inline-flex;align-items:center}
+.ht-prim .ht-name{flex:none;font-weight:650;max-width:14em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ht-prim .ht-take{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fg-2)}
+.ht-prim.need .ht-take{color:var(--fg);font-weight:550}
+.ht-prim .ht-take b{font-weight:650;color:var(--fg)}
+.ht-prim .ht-who{flex:none;max-width:16em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:var(--fs-sm,12.5px);color:var(--muted)}
+.ht-prim .ht-jb{flex:none;font-size:var(--fs-sm,12.5px);color:var(--muted)}
+.ht-age{flex:none;font-size:var(--fs-sm,12.5px);color:var(--muted);font-variant-numeric:tabular-nums;min-width:2.4em;text-align:right;white-space:nowrap}
+.ht-cost{flex:none;font-size:var(--fs-xs,11.5px);color:var(--muted);font-variant-numeric:tabular-nums;min-width:3.6em;text-align:right;white-space:nowrap}
+
+/* the tree */
+.ht-tree{display:flex;flex-direction:column}
+.ht-node{display:block}
+.ht-row{display:flex;align-items:center;gap:6px;min-height:32px;padding:0 4px 0 0;border-radius:var(--r-sm);position:relative}
+.ht-row:hover{background:var(--hover)}
+.ht-tw,.ht-sp{flex:none;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center}
+.ht-tw{border:0;background:none;color:var(--muted);cursor:pointer;border-radius:4px;padding:0}
+.ht-tw:hover{color:var(--fg);background:var(--surface-2)}
+.ht-tw .icon{width:14px;height:14px;transition:none}
+.ht-node.open>.ht-row>.ht-tw .icon{transform:rotate(90deg)}
+.ht-lbl{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0;min-height:30px;color:var(--fg);text-decoration:none!important;border-radius:4px}
+.ht-st{flex:none;display:inline-flex;align-items:center;justify-content:center;width:14px}
+.ht-st .dot{margin:0}
+.ht-ck{color:var(--green-fg);font-size:var(--fs-sm,12.5px);opacity:.85}
+.ht-name{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ht-now{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:var(--fs-ui,13.5px);color:var(--muted)}
+.ht-now.k-wait{color:var(--amber-fg)}.ht-now.k-fail{color:var(--red-fg)}
+.ht-topic>.ht-row{margin-top:var(--s3);min-height:34px}
+.ht-topic:first-child>.ht-row{margin-top:0}
+.ht-topic>.ht-row .ht-name{font-weight:650;font-size:var(--fs-md,15px)}
+.ht-session>.ht-row .ht-name{font-size:var(--fs-ui,13.5px)}
+.ht-done>.ht-row .ht-name{opacity:.62}
+.ht-kids{margin-left:var(--ht-indent);padding-left:2px;border-left:1px solid var(--line)}
+.ht-node:not(.open)>.ht-kids{display:none}
+.ht-empty{color:var(--muted);font-size:var(--fs-ui,13.5px);padding:var(--s3) 0}
+/* completed sessions stay hidden until "show completed" (the same rule as the sidebar: a completed session with something active under it stays) */
+#home-tree:not(.show-done) .ht-node[data-done-hide]{display:none}
+.ht-proposal .pdot{width:9px;height:9px;border-radius:50%;border:1.5px dashed var(--muted);display:inline-block}
+
+/* an expanded session: its recent key results and milestones */
+.ht-hl{margin:2px 0 6px 22px}
+.ht-hl:empty{display:none}
+.ht-hl-in{display:flex;flex-direction:column;gap:2px;padding:6px 8px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}
+.ht-hl-h{font-size:var(--fs-xs,11.5px);font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:4px 0 2px}
+.ht-hl-h span{text-transform:none;letter-spacing:0;font-weight:400}
+.ht-hit{display:flex;align-items:center;gap:var(--s2);min-height:40px;padding:3px 6px;border-radius:var(--r-sm);cursor:pointer}
+.ht-hit:hover{background:var(--hover)}
+.ht-hk{flex:none;width:14px;text-align:center;font-size:var(--fs-sm,12.5px);color:var(--muted)}
+.ht-hit.key .ht-hk{color:var(--amber-fg)}.ht-hit.ms .ht-hk{color:var(--blue-fg)}
+.ht-htake{flex:1 1 0;min-width:0;font-size:var(--fs-ui,13.5px);line-height:1.35;color:var(--fg);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.ht-thumb{flex:none;width:64px;height:44px;display:flex;align-items:center;justify-content:center;background:var(--surface-2);border-radius:5px;outline:1px solid var(--line);overflow:hidden}
+.ht-thumb img{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;display:block}
+.ht-thumb.none{background:none;outline:0}
+.ht-hl-none{font-size:var(--fs-ui,13.5px);color:var(--muted);padding:4px 6px}
+.ht-hl-all{align-self:flex-end;font-size:var(--fs-sm,12.5px);padding:2px 6px;margin-top:2px}
+.ht-hl-in.empty{flex-direction:row;align-items:center;justify-content:space-between;gap:var(--s3);padding:2px 8px}
+.ht-hl-in.empty .ht-hl-all{margin:0}
+
+/* folded: notices and "while you were away" */
+.ht-fold{margin:0 0 var(--s3);border-top:1px solid var(--line);padding-top:var(--s2)}
+.ht-fold>summary{cursor:pointer;color:var(--muted);font-size:var(--fs-ui,13.5px);font-weight:600;list-style:none;display:flex;align-items:center;gap:var(--s2);padding:4px 0}
+.ht-fold>summary::-webkit-details-marker{display:none}
+.ht-fold>summary::before{content:"▸";font-size:var(--fs-xs,11.5px)}
+.ht-fold[open]>summary::before{content:"▾"}
+.ht-fold>summary:hover{color:var(--fg)}
+.ht-fold .count{background:var(--surface-3);color:var(--fg-2);border-radius:var(--r-pill);padding:0 .5em;font-size:var(--fs-xs,11.5px)}
+.ht-hint{font-weight:400;font-size:var(--fs-sm,12.5px);color:var(--muted);opacity:.85}
+
+@media (max-width:640px){
+  .ht-title{font-size:var(--fs-lg,17px)}
+  .ht-prim{flex-wrap:wrap;row-gap:2px;padding:8px var(--s3);font-size:var(--fs-md,15px)}
+  .ht-prim .ht-take{flex:1 1 100%;order:5;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .ht-prim .ht-who{flex:1 1 100%;max-width:none;order:6}
+  .ht-prim .ht-name{flex:1 1 0;max-width:none}
+  .ht-prim.need .ht-take{order:2;flex-basis:100%}
+  .ht-prim.need .ht-who{order:3}
+  .ht-row{padding-bottom:3px;align-items:flex-start}
+  .ht-lbl{flex:1 1 0;flex-wrap:wrap;row-gap:0}
+  .ht-age,.ht-cost{align-self:center}
+  .ht-lbl .ht-now{flex:1 1 100%;order:9;padding-left:22px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .ht-kids{margin-left:12px}
+  .ht-hl{margin-left:12px}
+  .ht-thumb{width:52px;height:38px}
+  .ht-tw,.ht-sp{width:28px;height:28px}
+}

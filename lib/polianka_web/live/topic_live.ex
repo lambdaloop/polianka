@@ -1,5 +1,5 @@
 defmodule PoliankaWeb.TopicLive do
-  @moduledoc "/t/:tid : topic head, sessions tree, feed of posts and results (streamed, paged)."
+  @moduledoc "/t/:tid/overview (and /t/:tid without a manager) : topic head, sessions tree, feed of posts and results (streamed, paged)."
   use Phoenix.LiveView
   import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
   alias PoliankaWeb.HomeLive.Pages
@@ -9,6 +9,17 @@ defmodule PoliankaWeb.TopicLive do
   @impl true
   def mount(params, session, socket) do
     tid = Pages.param(params, session, "tid")
+
+    # /t/:tid opens the topic manager's session page, like the hub; this overview lives at /t/:tid/overview.
+    with :manager <- socket.assigns[:live_action],
+         {:ok, %{manager: mgr}} when is_binary(mgr) <- Pages.read(:topic, [tid]) do
+      {:ok, push_navigate(socket, to: "/n/#{mgr}", replace: true)}
+    else
+      _ -> mount_overview(tid, socket)
+    end
+  end
+
+  defp mount_overview(tid, socket) do
     if connected?(socket), do: Pages.subscribe("topic:" <> tid)
 
     socket =
@@ -90,6 +101,7 @@ defmodule PoliankaWeb.TopicLive do
   @impl true
   def render(assigns) do
     ~H"""
+    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || assigns[:tid]}>
     <div class="topic-page" id="topic">
       <div class="page-head">
         <div>
@@ -129,6 +141,7 @@ defmodule PoliankaWeb.TopicLive do
         </section>
       </div>
     </div>
+    </PoliankaWeb.Layouts.app>
     """
   end
 end
