@@ -4,15 +4,15 @@ After=network-online.target
 
 [Service]
 Type=exec
-WorkingDirectory=%h/projects/pi/polianka-elixir
+WorkingDirectory=/groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir
 Environment=POLIANKA_ROLE=core,edge
 Environment=POLIANKA_PORT=8452
-Environment=POLIANKA_DATA=%h/projects/pi/polianka-elixir/var/data
-Environment=POLIANKA_USERS_DB=%h/projects/pi/polianka-elixir/var/import/hub.db
+Environment=POLIANKA_DATA=/groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir/var/data
+Environment=POLIANKA_USERS_DB=/groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir/var/import/hub.db
 # The release cookie is read by env.sh from $POLIANKA_DATA/cookie (0600); distribution
 # listens on loopback only (env.sh). Runs from the copy deploy.sh switched in.
-ExecStart=%h/projects/pi/polianka-elixir/var/releases/current/bin/polianka start
-ExecStop=%h/projects/pi/polianka-elixir/var/releases/current/bin/polianka stop
+ExecStart=/groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir/var/releases/current/bin/polianka start
+ExecStop=/groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir/var/releases/current/bin/polianka stop
 # jcode daemons are started with setsid and must outlive a node restart (spec §5.1, §8):
 # only the beam is killed; KillMode=control-group would SIGKILL every daemon with it.
 KillMode=process
