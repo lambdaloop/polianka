@@ -19,7 +19,7 @@ defmodule PoliankaWeb.Sidebar do
 
     socket =
       socket
-      |> assign(:side, load())
+      |> load_into()
       |> assign(:side_hooked, true)
       |> assign(:cur_topic, params_topic(params))
       |> attach_hook(:side_refresh, :handle_info, &side_refresh/2)
@@ -41,7 +41,7 @@ defmodule PoliankaWeb.Sidebar do
   end
 
   def side_refresh(:side_reload, s) do
-    s = s |> assign(:side, load()) |> assign(:side_reload_pending, false)
+    s = s |> assign(:side_reload_pending, false) |> load_into()
     if Code.ensure_loaded?(s.view) and function_exported?(s.view, :handle_info, 2), do: {:cont, s}, else: {:halt, s}
   end
 
@@ -53,21 +53,45 @@ defmodule PoliankaWeb.Sidebar do
   # ------------------------------------------------------------------ model
 
   @doc "Topics (not archived) with their sessions: `[%{topic summary, sessions: [row]}]`. Never raises."
-  def load do
+  def load, do: elem(load_status(), 0)
+
+  @doc """
+  `{model, complete?}`: complete? is false when the topic list or some topic did not load in time
+  (cold start: topic servers still replaying). Pages then retry with `:side_reload`.
+  """
+  def load_status do
     case Pages.read(:topics, []) do
       {:ok, topics} ->
-        topics
-        |> Enum.reject(&Pages.g(&1, :archived))
-        |> Task.async_stream(fn t -> {t, sessions(Pages.g(t, :id))} end,
-          timeout: 2_500, on_timeout: :kill_task, max_concurrency: 16)
-        |> Enum.flat_map(fn
-          {:ok, {t, {mgr, ss}}} -> [model_topic(t, mgr, ss)]
-          _ -> []
-        end)
-        |> Enum.sort_by(& &1.newest, :desc)
+        res =
+          topics
+          |> Enum.reject(&Pages.g(&1, :archived))
+          |> Task.async_stream(fn t -> {t, sessions(Pages.g(t, :id))} end,
+            timeout: 2_500, on_timeout: :kill_task, max_concurrency: 16)
+          |> Enum.map(fn
+            {:ok, {t, {mgr, ss}}} -> model_topic(t, mgr, ss)
+            _ -> nil
+          end)
+
+        ok = Enum.reject(res, &is_nil/1)
+        {Enum.sort_by(ok, & &1.newest, :desc), length(ok) == length(res)}
 
       _ ->
-        []
+        {[], false}
+    end
+  end
+
+  @retry_ms 2_000
+  @retries 30
+  # cold start: keep reloading until every topic loaded (bounded)
+  defp load_into(s) do
+    {side, complete} = load_status()
+    n = s.assigns[:side_retries] || 0
+
+    if not complete and connected?(s) and n < @retries and not (s.assigns[:side_reload_pending] || false) do
+      Process.send_after(self(), :side_reload, @retry_ms)
+      s |> assign(:side, side) |> assign(:side_retries, n + 1) |> assign(:side_reload_pending, true)
+    else
+      s |> assign(:side, side) |> assign(:side_retries, if(complete, do: 0, else: n))
     end
   end
 

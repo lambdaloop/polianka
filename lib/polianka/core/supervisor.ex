@@ -23,6 +23,7 @@ defmodule Polianka.Core.Supervisor do
       # agent tool calls forwarded by edges (hub_post, hub_result, ...): one serialized writer
       Polianka.Core.ToolHandler,
       {DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one, max_restarts: 100, max_seconds: 10},
+      warmer(),
       %{
         id: PoliankaWeb.Supervisor,
         type: :supervisor,
@@ -30,6 +31,8 @@ defmodule Polianka.Core.Supervisor do
       }
     ]
 
-    Supervisor.init(children, strategy: :one_for_one, max_restarts: 5, max_seconds: 60)
+    Supervisor.init(Enum.reject(children, &is_nil/1), strategy: :one_for_one, max_restarts: 5, max_seconds: 60)
   end
+
+  defp warmer, do: if(Application.get_env(:polianka, :warm_topics, true), do: Polianka.Topic.Warmer)
 end
