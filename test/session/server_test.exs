@@ -197,8 +197,9 @@ defmodule Polianka.Session.ServerTest do
 
   test "reconnect backoff grows and is capped" do
     assert Server.backoff(0) == 0
-    assert Server.backoff(1) == 250
-    assert Server.backoff(10) == 5_000
+    assert Server.backoff(1, 250) == 250
+    assert Server.backoff(3, 250) == 1_000
+    assert Server.backoff(10, 250) == 5_000
   end
 
   test "code_change upgrades the v1 map state" do

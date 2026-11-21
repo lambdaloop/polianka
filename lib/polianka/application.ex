@@ -18,7 +18,6 @@ defmodule Polianka.Application do
   @impl true
   def start(_type, _args) do
     Polianka.Metrics.init()
-    Polianka.Budget.init()
     roles = Application.get_env(:polianka, :roles, [])
 
     role_children =

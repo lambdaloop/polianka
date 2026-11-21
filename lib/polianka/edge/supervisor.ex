@@ -4,7 +4,7 @@ defmodule Polianka.Edge.Supervisor do
   (link, worktrees, build slots, watches) join in phase 2. The link client starts when
   role edge is on and `config :polianka, :edge_link` (db, url, token, edge) is set; it starts
   before Sessions so a session can publish from its first event. Sessions has a generous budget
-  because each session parks itself as errored after 5 crashes in 60 s (Polianka.Budget,
+  because each session parks itself as errored after 5 crashes in 60 s (Polianka.Session.Budget,
   moving into a per-session supervisor in phase 2), so a loop never reaches this level.
   """
   use Supervisor

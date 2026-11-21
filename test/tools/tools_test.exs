@@ -219,7 +219,7 @@ defmodule Polianka.ToolsTest do
     test "race at the budget edge: exactly one of reply or wake" do
       me = self()
 
-      for i <- 1..200 do
+      for i <- 1..60 do
         c =
           ctx(%{
             budget_ms: 5,

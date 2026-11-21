@@ -45,15 +45,25 @@ defmodule Polianka.CodegenRoundtripTest do
     assert U.upcast("turn.ended", v2, 2) == v2
   end
 
+  # default run: the 10 newest rows per type; `--include slow` checks @per_type
+  test "the newest rows of every catalogued event type validate and round-trip" do
+    check_copy(10)
+  end
+
+  @tag :slow
   @tag timeout: 300_000
   test "every catalogued event type in the hub.db copy validates and round-trips" do
+    check_copy(@per_type)
+  end
+
+  defp check_copy(per_type) do
     if not File.exists?(@db), do: flunk("missing #{@db}: decompress a hub.db backup there")
     {:ok, conn} = Exqlite.Sqlite3.open(@db, mode: :readonly)
 
     results =
       for {type, %{payload: def}} <- Generated.events() do
         rows =
-          q(conn, "SELECT payload FROM events WHERE type = ?1 ORDER BY rowid DESC LIMIT #{@per_type}", [type])
+          q(conn, "SELECT payload FROM events WHERE type = ?1 ORDER BY rowid DESC LIMIT #{per_type}", [type])
 
         bad =
           for [json] <- rows,

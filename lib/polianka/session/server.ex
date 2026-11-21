@@ -509,7 +509,8 @@ defmodule Polianka.Session.Server do
   end
 
   @doc false
-  def backoff(0), do: 0
-  def backoff(n), do: min(250 * Integer.pow(2, n - 1), 5_000)
+  def backoff(n, base \\ Application.get_env(:polianka, :session_backoff_base_ms, 250))
+  def backoff(0, _base), do: 0
+  def backoff(n, base), do: min(base * Integer.pow(2, n - 1), 5_000)
   defp now, do: System.monotonic_time(:millisecond)
 end

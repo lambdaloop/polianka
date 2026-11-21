@@ -78,8 +78,9 @@ defmodule Polianka.WorktreesTest do
     owner = spawn(fn -> receive do: (:stop -> :ok) end)
     {:ok, info} = finish(Worktrees.spawn(repo, Path.join(root, "o"), "s/o", owner: owner), repo)
     send(owner, :stop)
-    Process.sleep(100)
-    assert info.path in Worktrees.status(repo).orphans
+    assert Enum.find_value(1..100, fn _ ->
+             info.path in Worktrees.status(repo).orphans || (Process.sleep(5) && false)
+           end)
     assert :ok = Worktrees.adopt(repo, info.path)
     refute info.path in Worktrees.status(repo).orphans
   end
@@ -123,7 +124,8 @@ defmodule Polianka.WorktreesTest do
 
     File.write!(Path.join(repo, "u.txt"), "u\n")
     assert {:ok, :unknown, nil} = Dirty.untracked(repo)
-    Process.sleep(500)
-    assert {:ok, ["u.txt"], _age} = Dirty.untracked(repo)
+    assert Enum.find_value(1..100, fn _ ->
+             match?({:ok, ["u.txt"], _}, Dirty.untracked(repo)) || (Process.sleep(10) && false)
+           end)
   end
 end
