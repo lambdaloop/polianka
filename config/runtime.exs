@@ -83,6 +83,9 @@ if "edge" in roles and "core" in roles and is_nil(System.get_env("POLIANKA_CORE_
     token: token
 end
 
+if config_env() != :test and System.get_env("POLIANKA_ROLLBACK") != "0",
+  do: config(:polianka, rollback_db: System.get_env("POLIANKA_ROLLBACK_DB", Path.expand("var/rollback/hub-events.db")))
+
 if config_env() != :test, do: config(:polianka, export_dir: System.get_env("POLIANKA_EXPORT", Path.expand("var/export")))
 if config_env() != :test, do: config(:polianka, cache_dir: System.get_env("POLIANKA_CACHE", Path.expand("var/cache")))
 
