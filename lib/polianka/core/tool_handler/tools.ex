@@ -18,6 +18,8 @@ defmodule Polianka.Core.ToolHandler.Tools do
     hub_delegate hub_approve hub_access_request hub_action hub_action_cancel hub_session hub_idea
     hub_thread hub_suggest propose_skill hub_handoff)
 
+  alias Polianka.EdgeLink.Core, as: EdgeCore
+
   @ledger_types ~w(fact decision policy agreement question idea todo risk result note assumption)
 
   # --------------------------------------------------------------------- ctx
@@ -33,6 +35,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       session: sid,
       topic: topic,
       cwd: frame["cwd"],
+      edge: frame["edge"],
       ts: ulid_ts(req),
       proj: proj
     }
@@ -227,6 +230,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
       limit != nil and live_count(ctx) >= limit ->
         {:error, "hub_spawn: this topic allows #{limit} live sessions (topic setting max_live_sessions)"}
 
+      (host = spawn_host(a, ctx)) && match?({:error, _}, edge_up(host)) ->
+        {:error, "hub_spawn: " <> elem(edge_up(host), 1)}
+
       true ->
       sid = oid(ctx, "s")
       parent = Db.get(ctx.proj, "sessions", ctx.session)
@@ -240,7 +246,23 @@ defmodule Polianka.Core.ToolHandler.Tools do
         |> Map.new()
 
       p = %{"session" => s, "task_card_ref" => nil, "task_excerpt" => a["task"] && trunc(a["task"], 300), "actor" => ctx.session, "spawn" => Map.take(a, ~w(task context done_when access start thread waiting_on effort))}
-      ok([ev(ctx, 0, "session.spawned", p, "spawned #{name}")], "Spawned #{name} (#{sid}).", %{"session" => sid, "name" => name, "launch" => true})
+      host = spawn_host(a, ctx)
+      p = if host, do: Map.put(p, "host", host), else: p
+
+      # the launch goes to the host edge's link as an idempotent command (key = the session id)
+      routed =
+        case host && EdgeCore.command(host, "spawn:" <> sid, %{"op" => "spawn", "session" => sid, "spawn" => p["spawn"], "name" => name}, 600_000, edge_core()) do
+          nil -> :ok
+          {:ok, _} -> :ok
+          e -> e
+        end
+
+      case routed do
+        :ok ->
+          ok([ev(ctx, 0, "session.spawned", p, "spawned #{name}")], "Spawned #{name} (#{sid})#{host && " on #{host}"}.",
+             %{"session" => sid, "name" => name, "launch" => true} |> then(&if(host, do: Map.put(&1, "host", host), else: &1)))
+        {:error, e} -> {:error, "hub_spawn: could not route to host #{host}: #{inspect(e)}"}
+      end
     end
   end
 
@@ -509,4 +531,37 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp g(nil, _), do: nil
   defp g(m, k) when is_map(m), do: m[k]
   defp g(_, _), do: nil
+
+  # explicit `host`, else the caller's own edge (frame edge, else the edge owning the session);
+  # nil when there is no edge link (core-only), then the edge that reads the event launches it
+  defp spawn_host(a, ctx) do
+    cond do
+      is_binary(a["host"]) and a["host"] != "" -> a["host"]
+      is_binary(ctx[:edge]) -> ctx[:edge]
+      Process.whereis(edge_core_name()) == nil -> nil
+      true ->
+        case EdgeCore.owner(ctx.session, edge_core()) do
+          e when is_binary(e) -> e
+          _ -> nil
+        end
+    end
+  end
+
+  defp edge_up(host) do
+    case EdgeCore.edges(edge_core()) do
+      %{^host => %{up: true}} -> :ok
+      %{^host => %{up: false, since: t}} -> {:error, "host #{host} is offline since #{iso(t)}"}
+      %{} -> {:error, "host #{host} is offline since never (no link from it yet)"}
+      {:error, _} -> {:error, "host #{host} is offline since unknown (edge link unavailable)"}
+    end
+  end
+
+  defp edge_core, do: Application.get_env(:polianka, :edge_core, EdgeCore)
+  defp edge_core_name do
+    case edge_core() do
+      a when is_atom(a) -> a
+      _ -> EdgeCore
+    end
+  end
+
 end

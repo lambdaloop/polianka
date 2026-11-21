@@ -17,6 +17,11 @@ defmodule Polianka.EdgeLink.Client do
     started (crash mid-apply), so it is never applied twice, also across restarts; an expired command is answered
     `expired` and not applied. The handler (`:command_handler`, `fn cmd -> result end`) runs
     in this process and must be quick.
+  * Wire version: hello sends `:proto` (default current); `welcome.proto` is the negotiated
+    version and is kept in the state (`status/1`). A 4003 refusal is logged and shown as banner.
+  * Blobs are lazy (§9): `put_blob/2` keeps the bytes in the edge blob dir (`:blob_dir`, default
+    `edge-blobs/` beside edge.db, never core's zstd `blobs/`) and returns `%{"sha256", "size"}` for the event; core asks for the
+    bytes with `blob_get` only when it needs them.
   * Policy snapshot persisted in edge.db; guards read `policy/1` and never wait. Irreversible
     classes call `fresh_check/4`, which answers `{:error, :offline}` while partitioned.
   """
@@ -44,6 +49,14 @@ defmodule Polianka.EdgeLink.Client do
 
   def status(client \\ __MODULE__), do: call(client, :status, 5_000)
   def policy(client \\ __MODULE__), do: call(client, :policy, 5_000)
+
+  @doc "Keep `bytes` on the edge; returns the `%{\"sha256\", \"size\"}` reference to put in an event."
+  def put_blob(client \\ __MODULE__, bytes) when is_binary(bytes) do
+    case call(client, :blob_dir, 5_000) do
+      dir when is_binary(dir) -> {:ok, EdgeStore.blob_put(dir, bytes)}
+      e -> e
+    end
+  end
   @doc "Flush pending coalesced deltas to the outbox now (tests, shutdown)."
   def flush(client \\ __MODULE__), do: call(client, :flush, 5_000)
 
@@ -70,7 +83,7 @@ defmodule Polianka.EdgeLink.Client do
       o: Map.new(o), db: db, sock: nil, buf: "", frag: nil, up: false, acked: acked, sent: acked,
       stall: nil, count: EdgeStore.count(db), pending: %{}, dropped: 0, banner: nil, down_since: now(),
       attempt: 0, last_rx: 0, checks: %{}, policy: EdgeStore.kv_get(db, "policy") || %{}, connects: 0,
-      core_behind: nil, pruned_at: 0, vsn: @vsn
+      core_behind: nil, pruned_at: 0, vsn: @vsn, proto: nil, refused: nil
     }
     send(self(), :connect)
     Process.send_after(self(), :heartbeat, st.o.ping_ms)
@@ -79,7 +92,7 @@ defmodule Polianka.EdgeLink.Client do
 
   @impl true
   def code_change(_old, st, _extra) when is_map(st),
-    do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:core_behind, nil) |> Map.put_new(:pruned_at, 0)}
+    do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:core_behind, nil) |> Map.put_new(:pruned_at, 0) |> Map.put_new(:proto, nil) |> Map.put_new(:refused, nil)}
 
   @impl true
   def handle_cast({:pub, sid, topic, %{"type" => "text_delta"} = ev}, st) do
@@ -104,8 +117,10 @@ defmodule Polianka.EdgeLink.Client do
   @impl true
   def handle_call(:status, _f, st) do
     {:reply, %{up: st.up, down_since: if(!st.up, do: st.down_since), outbox: st.count, acked: st.acked,
-               dropped_deltas: st.dropped, banner: banner(st), connects: st.connects}, st}
+               dropped_deltas: st.dropped, banner: banner(st), connects: st.connects, proto: st.proto}, st}
   end
+
+  def handle_call(:blob_dir, _f, st), do: {:reply, blob_dir(st), st}
 
   def handle_call(:policy, _f, st), do: {:reply, st.policy, st}
   def handle_call(:flush, _f, st), do: {:reply, :ok, st |> flush_all() |> pump()}
@@ -194,6 +209,7 @@ defmodule Polianka.EdgeLink.Client do
     %{st | banner: if(st.count > st.o.cap, do: :outbox_full)}
   end
 
+  defp banner(%{refused: r}) when is_binary(r), do: "Core refused this edge: #{r} (upgrade the edge)"
   defp banner(%{core_behind: %{ack: a, acked: b, lost: l}}) when is_integer(a),
     do: "Core lost acked events (core ack #{a} < edge ack #{b}; #{l} not recoverable): core.db restored?"
   defp banner(%{banner: :outbox_full, count: n}), do: "Outbox full (#{n} events waiting for core)"
@@ -226,6 +242,10 @@ defmodule Polianka.EdgeLink.Client do
     WS.send_frame(st.sock, :pong, p)
     st
   end
+  defp frame({:close, <<4003::16, r::binary>>}, st) do
+    Logger.error("edge link: core refused our wire version: #{r}")
+    down(%{st | refused: r})
+  end
   defp frame({:close, _}, st), do: down(st)
   defp frame({:text, d}, st) do
     case JSON.decode(d) do
@@ -238,7 +258,8 @@ defmodule Polianka.EdgeLink.Client do
   defp msg(%{"t" => "welcome", "ack" => a} = f, st) do
     Logger.info("edge link up (connect ##{st.connects}), core ack #{a}, outbox #{st.count}")
     st = st |> core_behind(a) |> do_ack(a) |> set_policy(f["policy"])
-    pump(%{st | up: true, sent: max(a, st.acked), attempt: 0, down_since: nil, stall: nil})
+    proto = f["proto"] || st.o[:proto] || Polianka.Protocol.proto_version()
+    pump(%{st | up: true, sent: max(a, st.acked), attempt: 0, down_since: nil, stall: nil, proto: proto, refused: nil})
   end
 
   defp msg(%{"t" => "ack", "seq" => a} = f, st) do
@@ -281,7 +302,16 @@ defmodule Polianka.EdgeLink.Client do
     tx(st, Map.merge(%{"t" => "cmd_ack", "id" => id}, Map.take(rec, ["status", "result", "dup"])))
   end
 
+  defp msg(%{"t" => "blob_get", "ref" => ref, "sha256" => sha}, st) do
+    case EdgeStore.blob_get(blob_dir(st), sha) do
+      {:ok, bytes} -> tx(st, %{"t" => "blob", "ref" => ref, "sha256" => sha, "data" => Base.encode64(bytes)})
+      {:error, e} -> tx(st, %{"t" => "blob", "ref" => ref, "sha256" => sha, "error" => inspect(e)})
+    end
+  end
+
   defp msg(_, st), do: st
+
+  defp blob_dir(st), do: st.o[:blob_dir] || Path.join(Path.dirname(st.o.db), "edge-blobs")
 
   defp handler(st), do: st.o[:command_handler] || fn c -> Logger.info("edge command (no handler): #{inspect(c)}"); nil end
 

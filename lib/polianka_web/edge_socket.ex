@@ -6,13 +6,15 @@ defmodule PoliankaWeb.EdgeSocket do
 
   Frames (JSON text). Edge -> core: `hello {proto, token, edge}` (first frame, required),
   `evs {items: [{seq, sid, topic, ev}]}`, `ping`, `cmd_ack {id, status, result}`,
-  `check {ref, class, args}`. Core -> edge: `welcome {ack, policy}`, `ack {seq, nacks}`, `pong`,
+  `check {ref, class, args}`, `blob {ref, sha256, data (base64) | error}`. Core -> edge:
+  `welcome {ack, policy, proto}` (`proto` = the negotiated version, the edge speaks it),
+  `blob_get {ref, sha256}` (lazy blob fetch, see `Polianka.EdgeLink.Core.fetch_blob/3`), `ack {seq, nacks}`, `pong`,
   `cmd {id, cmd, expires_at}`, `policy {policy}`, `check_r {ref, ok}`.
 
   Auth: the host pairing token (`Polianka.Topic.HostAuth`), whose alias must equal `edge`;
   `proto` must be the current wire.json version or the previous one.
   Close codes: 1001 hello_timeout|idle_timeout, 4000 bad_frame, 4001 superseded, 4002 auth,
-  4003 proto_unsupported, 1011 core_unavailable.
+  4003 `proto_unsupported: edge N, core accepts A,B`, 1011 core_unavailable.
   """
   @behaviour Plug
 
@@ -64,7 +66,9 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
   defp frame("hello", f, %{edge: nil} = st) do
     edge = f["edge"]
     cond do
-      f["proto"] not in PoliankaWeb.EdgeSocket.versions() -> close(4003, "proto_unsupported", st)
+      f["proto"] not in PoliankaWeb.EdgeSocket.versions() ->
+        Logger.warning("edge #{inspect(edge)}: proto #{inspect(f["proto"])} refused")
+        close(4003, "proto_unsupported: edge #{String.slice(inspect(f["proto"]), 0, 40)}, core accepts #{Enum.join(PoliankaWeb.EdgeSocket.versions(), ",")}", st)
       not is_binary(edge) or HostAuth.check(f["token"], edge) == :error ->
         Logger.warning("edge auth failure for #{inspect(edge)}")
         close(4002, "auth", st)
@@ -72,7 +76,8 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
         case Core.register(edge, self(), st.core) do
           {:ok, %{ack: a, policy: p, cmds: cmds}} ->
             Process.send_after(self(), :idle_check, opt(st, :idle_ms, 30_000))
-            {:push, [txt(%{"t" => "welcome", "ack" => a, "policy" => p}) | Enum.map(cmds, &txt/1)], %{st | edge: edge}}
+            {:push, [txt(%{"t" => "welcome", "ack" => a, "policy" => p, "proto" => f["proto"]}) | Enum.map(cmds, &txt/1)],
+             Map.merge(st, %{edge: edge, proto: f["proto"]})}
           _ -> close(1011, "core_unavailable", st)
         end
     end
@@ -98,6 +103,11 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
       %{} = r -> {:push, txt(r), st}
       _ -> {:ok, st}
     end
+  end
+
+  defp frame("blob", f, st) do
+    Core.blob_reply(st.edge, f, st.core)
+    {:ok, st}
   end
 
   defp frame(_, _, st), do: close(4000, "bad_frame", st)

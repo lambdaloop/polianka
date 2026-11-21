@@ -108,4 +108,25 @@ defmodule Polianka.EdgeStore do
     {:ok, _} = Sql.all(db, "INSERT OR REPLACE INTO kv(k, v) VALUES (?1, ?2)", [k, JSON.encode!(v)])
     :ok
   end
+
+  @doc """
+  Keep `bytes` in the edge blob dir (`<dir>/<ab>/<rest>`, raw bytes, written atomically) and
+  return the reference an event carries instead of the bytes: `%{"sha256" => hex, "size" => n}`.
+  """
+  def blob_put(dir, bytes) when is_binary(bytes) do
+    sha = :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
+    path = blob_path(dir, sha)
+    unless File.exists?(path) do
+      File.mkdir_p!(Path.dirname(path))
+      tmp = path <> ".tmp#{System.unique_integer([:positive])}"
+      File.write!(tmp, bytes, [:binary])
+      File.rename!(tmp, path)
+    end
+    %{"sha256" => sha, "size" => byte_size(bytes)}
+  end
+
+  def blob_get(dir, sha) when is_binary(sha) and byte_size(sha) == 64, do: File.read(blob_path(dir, sha))
+  def blob_get(_dir, _sha), do: {:error, :bad_hash}
+
+  defp blob_path(dir, <<a::binary-size(2), rest::binary>>), do: Path.join([dir, a, rest])
 end

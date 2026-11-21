@@ -18,6 +18,11 @@ defmodule Polianka.EdgeLink.Core do
   * Policy snapshot (meta `edge_policy`) pushed on connect and on change; `fresh_check` asks
     from the edge for irreversible classes are answered from the current policy.
 
+  * Lazy blobs (§9): edge events reference attachments by `{sha256, size}`; the bytes stay on
+    the edge until `fetch_blob/3` needs them. One `blob_get` per hash is in flight (concurrent
+    callers wait on the same fetch), the reply is checked against the hash, stored with
+    `Polianka.Blobs` and the fetch fails with `:timeout` after `timeout` ms.
+
   Connections (`PoliankaWeb.EdgeSocket.Conn`) register here; a newer connection of the same
   edge supersedes the old one, but frames already sent by the old one still go through this
   writer, so they are applied exactly once.
@@ -44,6 +49,23 @@ defmodule Polianka.EdgeLink.Core do
   @doc "`%{edge => %{up: bool, since: ms}}` for the partition banner (\"ws1 offline since ...\")."
   def edges(core \\ __MODULE__), do: call(core, :edges)
 
+  @doc """
+  Make the blob `sha` available in core: `{:ok, sha}` at once if core has it, otherwise fetch it
+  from `edge` over the link (deduplicated by hash). Errors: `:timeout`, `{:offline, edge}`,
+  `:hash_mismatch`, `{:edge, reason}`. Options: `timeout` (ms, default 30 s), `core`.
+  """
+  def fetch_blob(edge, sha, opts \\ []) do
+    core = opts[:core] || __MODULE__
+    t = opts[:timeout] || 30_000
+    GenServer.call(core, {:fetch_blob, edge, sha, t}, t + 5_000)
+  catch
+    :exit, {:timeout, _} -> {:error, :timeout}
+    :exit, {r, _} -> {:error, {:down, r}}
+  end
+
+  @doc false
+  def blob_reply(edge, f, core \\ __MODULE__), do: GenServer.cast(core, {:blob_reply, edge, f})
+
   defp call(core, msg) do
     GenServer.call(core, msg, @timeout)
   catch
@@ -60,9 +82,11 @@ defmodule Polianka.EdgeLink.Core do
   @impl true
   def init(opts) do
     store = Keyword.get(opts, :store, EventStore)
+    bopts = Keyword.merge([store: store], Keyword.get(opts, :blob_opts, []))
     # policy nil = not loaded yet: never default it to %{} on a store error (review B2), and do
     # not block init on a store that is still :starting (lock_wait up to 120 s).
-    {:ok, %{vsn: @vsn, store: store, seqs: %{}, conns: %{}, status: %{}, policy: nil, retry_ms: @retry_ms}, {:continue, :load}}
+    {:ok, %{vsn: @vsn, store: store, seqs: %{}, conns: %{}, status: %{}, policy: nil, retry_ms: @retry_ms,
+          blobs: %{}, blob_opts: bopts}, {:continue, :load}}
   end
 
   @impl true
@@ -70,7 +94,8 @@ defmodule Polianka.EdgeLink.Core do
 
   @impl true
   def code_change(_old, st, _extra) when is_map(st),
-    do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:retry_ms, @retry_ms)}
+    do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:retry_ms, @retry_ms) |> Map.put_new(:blobs, %{})
+              |> Map.put_new(:blob_opts, store: st.store)}
 
   @impl true
   def handle_call({:register, edge, pid}, _f, st) do
@@ -151,6 +176,49 @@ defmodule Polianka.EdgeLink.Core do
   def handle_call({:owner, sid}, _f, st), do: {:reply, owner_of(st, sid), st}
   def handle_call(:edges, _f, st), do: {:reply, st.status, st}
 
+  def handle_call({:fetch_blob, edge, sha, t}, from, st) do
+    cond do
+      not is_binary(sha) or not Regex.match?(~r/\A[0-9a-f]{64}\z/, sha) -> {:reply, {:error, :bad_hash}, st}
+      b = st.blobs[sha] -> {:noreply, put_in(st.blobs[sha], %{b | waiters: [from | b.waiters]})}
+      Polianka.Blobs.exists?(sha, st.blob_opts) -> {:reply, {:ok, sha}, st}
+      true ->
+        case st.conns[edge] do
+          nil -> {:reply, {:error, {:offline, edge}}, st}
+          {pid, _} ->
+            ref = Polianka.EdgeLink.Ulid.generate()
+            send(pid, {:edge_push, %{"t" => "blob_get", "ref" => ref, "sha256" => sha}})
+            timer = Process.send_after(self(), {:blob_timeout, sha, ref}, t)
+            {:noreply, put_in(st.blobs[sha], %{ref: ref, edge: edge, waiters: [from], timer: timer})}
+        end
+    end
+  end
+
+  @impl true
+  def handle_cast({:blob_reply, edge, %{"sha256" => sha, "ref" => ref} = f}, st) do
+    case st.blobs[sha] do
+      %{ref: ^ref, edge: ^edge} ->
+        me = self()
+        bopts = st.blob_opts
+        # decode, verify and write off the single writer
+        spawn(fn ->
+          r =
+            with nil <- f["error"] && {:error, {:edge, f["error"]}},
+                 {:ok, bytes} <- (is_binary(f["data"]) && Base.decode64(f["data"])) || {:error, :bad_frame},
+                 true <- (:crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)) == sha || {:error, :hash_mismatch} do
+              Polianka.Blobs.put_hashed(sha, bytes, bopts)
+            else
+              :error -> {:error, :bad_frame}
+              e -> e
+            end
+          send(me, {:blob_done, sha, ref, r})
+        end)
+        {:noreply, st}
+      _ -> {:noreply, st}
+    end
+  end
+
+  def handle_cast(_, st), do: {:noreply, st}
+
   @impl true
   def handle_info({:DOWN, ref, :process, _, _}, st) do
     case Enum.find(st.conns, fn {_, {_, r}} -> r == ref end) do
@@ -160,10 +228,23 @@ defmodule Polianka.EdgeLink.Core do
     end
   end
 
+  def handle_info({:blob_done, sha, ref, r}, st), do: {:noreply, blob_finish(st, sha, ref, r)}
+  def handle_info({:blob_timeout, sha, ref}, st), do: {:noreply, blob_finish(st, sha, ref, {:error, :timeout})}
+
   def handle_info(:load_policy, %{policy: nil} = st), do: {:noreply, load_policy(st)}
   def handle_info(_, st), do: {:noreply, st}
 
   # ---------------------------------------------------------------- internals
+
+  defp blob_finish(st, sha, ref, r) do
+    case st.blobs[sha] do
+      %{ref: ^ref, waiters: w, timer: t} ->
+        Process.cancel_timer(t)
+        for from <- w, do: GenServer.reply(from, r)
+        %{st | blobs: Map.delete(st.blobs, sha)}
+      _ -> st
+    end
+  end
 
   # Plan the batch (dedupe, gap stop, ownership), then append each contiguous same-topic run of
   # events in one store call (review S5): one group commit per run instead of per event.

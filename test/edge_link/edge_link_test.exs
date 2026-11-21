@@ -132,15 +132,70 @@ defmodule Polianka.EdgeLinkTest do
     assert {:closed, 4002, "auth"} = recv_j(s), "token of another host"
 
     s = raw(ctx.port)
-    hello(s, %{"proto" => 0})
-    assert {:closed, 4003, "proto_unsupported"} = recv_j(s)
+    v = Polianka.Protocol.proto_version()
+    hello(s, %{"proto" => v - 2})
+    assert {:closed, 4003, "proto_unsupported: edge " <> r} = recv_j(s)
+    assert r =~ "core accepts #{v},#{v - 1}"
 
     for v <- PoliankaWeb.EdgeSocket.versions() do
       s = raw(ctx.port)
       hello(s, %{"proto" => v})
-      assert %{"t" => "welcome", "ack" => 0} = recv_j(s)
+      assert %{"t" => "welcome", "ack" => 0, "proto" => ^v} = recv_j(s)
       WS.close(s)
     end
+  end
+
+  test "N-1: an edge on the previous proto links, keeps the negotiated version and works", ctx do
+    v = Polianka.Protocol.proto_version()
+    c = client(ctx, ctx.port, proto: v - 1)
+    until(fn -> Client.status(c).up end)
+    assert Client.status(c).proto == v - 1
+    for i <- 1..5, do: Client.publish(c, "s1", "t1", ev(i))
+    until(fn -> length(events(ctx, "t1")) == 5 end)
+  end
+
+  test "N-2: an edge two versions behind is refused with a clear reason", ctx do
+    v = Polianka.Protocol.proto_version()
+    c = client(ctx, ctx.port, proto: v - 2)
+    until(fn -> (Client.status(c).banner || "") =~ "proto_unsupported" end)
+    refute Client.status(c).up
+    assert Client.status(c).banner =~ "core accepts #{v},#{v - 1}"
+  end
+
+  # ---------------------------------------------------------------- lazy blobs
+
+  test "lazy blob: the event carries the hash, core fetches the bytes once, they match", ctx do
+    c = client(ctx, ctx.port)
+    until(fn -> Client.status(c).up end)
+    bytes = :crypto.strong_rand_bytes(200_000)
+    {:ok, ref} = Client.put_blob(c, bytes)
+    assert ref["size"] == 200_000
+    Client.publish(c, "s1", "t1", %{"type" => "attachment.added", "payload" => %{"blob" => ref}})
+    until(fn -> length(events(ctx, "t1")) == 1 end)
+    [e] = events(ctx, "t1")
+    sha = e["payload"]["blob"]["sha256"]
+    assert sha == :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
+    refute Polianka.Blobs.exists?(sha, store: ctx.store), "not pushed eagerly"
+
+    # concurrent needs share one fetch
+    tasks = for _ <- 1..5, do: Task.async(fn -> Core.fetch_blob("edge1", sha, core: ctx.core, timeout: 5_000) end)
+    assert Enum.all?(Task.await_many(tasks, 10_000), &(&1 == {:ok, sha}))
+    assert {:ok, ^bytes} = Polianka.Blobs.get(sha, store: ctx.store)
+    assert {:ok, ^sha} = Core.fetch_blob("edge1", sha, core: ctx.core)
+
+    # unknown blob: the edge answers an error; offline edge: refused at once
+    missing = String.duplicate("ab", 32)
+    assert {:error, {:edge, _}} = Core.fetch_blob("edge1", missing, core: ctx.core, timeout: 2_000)
+    assert {:error, {:offline, "edge9"}} = Core.fetch_blob("edge9", missing, core: ctx.core)
+  end
+
+  test "lazy blob: an edge that never answers times out", ctx do
+    s = raw(ctx.port)
+    hello(s)
+    assert %{"t" => "welcome"} = recv_j(s)
+    sha = String.duplicate("cd", 32)
+    assert {:error, :timeout} = Core.fetch_blob("edge1", sha, core: ctx.core, timeout: 300)
+    assert %{"t" => "blob_get", "sha256" => ^sha} = recv_j(s)
   end
 
   # ---------------------------------------------------------------- delivery
