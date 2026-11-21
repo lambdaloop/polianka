@@ -43,6 +43,20 @@ defmodule PoliankaWeb.ActionsTest do
     check(c, Actions.confirm_ledger(c.ledger, t), "ledger", %{"op" => "append"})
     check(c, Actions.check_watch(c.watch, t), "watch_ctl", %{"watch" => c.watch, "op" => "check_now"})
     check(c, Actions.adopt("pr_1", t), "proposal_resolve", %{"proposal" => "pr_1", "outcome" => "adopted"})
+    check(c, Actions.reject_proposal("pr_1", t), "proposal_resolve", %{"proposal" => "pr_1", "outcome" => "rejected"})
+    check(c, Actions.defer_proposal("pr_1", t), "proposal_resolve", %{"proposal" => "pr_1", "outcome" => "deferred"})
+  end
+
+  test "archive: only finished sessions, never the manager; unarchive restores", c do
+    sess = fn -> {:ok, rows} = PoliankaWeb.Read.table(c.topic, "sessions", []); Enum.find(rows, &(&1["id"] == c.child)) end
+    assert {:error, :live_session} = Actions.archive(c.child)
+    assert {:error, :manager_cannot_archive} = Actions.archive(c.root)
+    {:ok, _} = Topic.append(c.topic, [Fixtures.ev(c.child, "session.completed", %{"outcome" => "done"})])
+    assert {:ok, %{"archived" => true}} = Actions.archive(c.child)
+    assert sess.()["archived_at"] not in [nil, ""]
+    assert {:ok, %{"archived" => true}} = Actions.archive(c.child)
+    assert {:ok, %{"archived" => false}} = Actions.unarchive(c.child)
+    assert sess.()["archived_at"] in [nil, ""]
   end
 
   test "idem dedups", c do

@@ -18,7 +18,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
   Items: Open chat, Open report (has_report), ■ Stop (working + topic online → `Actions.abort`),
   ▶ Resume (stopped/dead/idle-offline non-root → `Actions.resume`), ✕ Kill (non-complete, non-root,
   not a process → `Actions.kill`), ↺ Reopen (complete → `Actions.reopen`), ✔ Mark complete…
-  (non-complete → opens `CompleteDialog` inside the menu). Archive is not in the Actions interface yet.
+  (non-complete → opens `CompleteDialog` inside the menu), Archive / Unarchive (complete or stopped, non-root).
   """
   use Phoenix.LiveComponent
   import PoliankaWeb.Controls.Helpers
@@ -35,7 +35,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
   def update(assigns, socket), do: {:ok, assign(socket, assigns)}
 
   @impl true
-  def handle_event("op", %{"op" => op}, socket) when op in ~w(abort resume kill reopen) do
+  def handle_event("op", %{"op" => op}, socket) when op in ~w(abort resume kill reopen archive unarchive) do
     a = socket.assigns
     nid = get(a.node, :id)
     mod = actions_mod(a)
@@ -71,6 +71,8 @@ defmodule PoliankaWeb.Controls.SessionMenu do
         can_kill: not root and not proc and status not in ~w(complete stopped dead),
         can_reopen: not root and not proc and status == "complete",
         can_complete: not root and not proc and status != "complete",
+        archived: get(n, :archived_at) not in [nil, ""],
+        can_archive: not root and status in ~w(complete stopped),
         close: assigns.on_close || JS.push("close", target: assigns.myself),
         actions_override: Map.get(assigns, :actions)
       )
@@ -88,6 +90,8 @@ defmodule PoliankaWeb.Controls.SessionMenu do
             <button :if={@can_resume} phx-click="op" phx-value-op="resume" phx-target={@myself}>▶ Resume<span class="hint">start it again from its session file</span></button>
             <button :if={@can_reopen} phx-click="op" phx-value-op="reopen" phx-target={@myself}>↺ Reopen<span class="hint">resume it from the same session file</span></button>
             <button :if={@can_complete} phx-click="complete" phx-target={@myself}>✔ Mark complete…<span class="hint">done with it: stops it, keeps the chat</span></button>
+            <button :if={@can_archive and not @archived} phx-click="op" phx-value-op="archive" phx-target={@myself}>🗄 Archive<span class="hint">hide it from the topic; the chat is kept</span></button>
+            <button :if={@archived} phx-click="op" phx-value-op="unarchive" phx-target={@myself}>🗄 Unarchive<span class="hint">show it in the topic again</span></button>
             <button :if={@can_kill} class="danger" phx-click="op" phx-value-op="kill" phx-target={@myself} data-confirm={"Kill #{@name}? Its process stops now."}>✕ Kill<span class="hint">stop its process now, without completing it</span></button>
           </div>
           <div :if={@error} class="warn">{@error}</div>

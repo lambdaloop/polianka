@@ -16,8 +16,10 @@ defmodule PoliankaWeb.ControlsTest do
     def set_model(nid, m, t), do: (tell({:set_model, nid, m, t}); {:ok, "c1"})
     def complete("n_bad", _), do: {:error, "topic offline"}
     def complete(nid, opts), do: (tell({:complete, nid, opts}); {:ok, "c2"})
-    def adopt(id), do: (tell({:adopt, id}); {:ok, "c3"})
-    for op <- [:abort, :resume, :kill, :reopen], do: (def unquote(op)(nid), do: (tell({unquote(op), nid}); {:ok, "c"}))
+    def adopt(id, opts), do: (tell({:adopt, id, opts}); {:ok, "c3"})
+    def reject_proposal(id, opts), do: (tell({:reject, id, opts}); {:ok, "c4"})
+    def defer_proposal(id, opts), do: (tell({:defer, id, opts}); {:ok, "c5"})
+    for op <- [:abort, :resume, :kill, :reopen, :archive, :unarchive], do: (def unquote(op)(nid), do: (tell({unquote(op), nid}); {:ok, "c"}))
   end
 
   defp sock(mod, assigns) do
@@ -94,7 +96,7 @@ defmodule PoliankaWeb.ControlsTest do
   end
 
   describe "AdoptCard" do
-    @sg %{id: "p_1", kind: "build_suggestion", state: "open", node: "n_1", node_name: "worker-a", created_at: "2h ago",
+    @sg %{id: "p_1", topic: "t_1", kind: "build_suggestion", state: "open", node: "n_1", node_name: "worker-a", created_at: "2h ago",
           body: %{"title" => "Add cache", "what" => "a cache", "why" => "speed", "evidence" => ["r_9", "L-3", %{"ref" => "x"}],
                   "path" => "lib/a.ex", "base_commit" => "0123456789ab", "patch" => "+x"}}
     test "renders and adopts once" do
@@ -104,9 +106,20 @@ defmodule PoliankaWeb.ControlsTest do
       s = sock(AdoptCard, %{id: "sg-p_1", sg: @sg, actions: Fake})
       {:noreply, s} = AdoptCard.handle_event("adopt", %{}, s)
       {:noreply, s} = AdoptCard.handle_event("adopt", %{}, s)
-      assert_received {:adopt, "p_1"}
-      refute_received {:adopt, _}
+      assert_received {:adopt, "p_1", [topic: "t_1"]}
+      refute_received {:adopt, _, _}
       assert html(AdoptCard, s) =~ "adopted (sent)"
+    end
+
+    test "reject and defer resolve the proposal" do
+      assert render_component(AdoptCard, id: "sg-p_1", sg: @sg, actions: Fake) =~ "Reject</button>"
+      for {op, label} <- [{"reject", "rejected (sent)"}, {"defer", "deferred (sent)"}] do
+        s = sock(AdoptCard, %{id: "sg-p_1", sg: @sg, actions: Fake, topic: "t_2"})
+        {:noreply, s} = AdoptCard.handle_event(op, %{}, s)
+        a = String.to_atom(op)
+        assert_received {^a, "p_1", [topic: "t_2"]}
+        assert html(AdoptCard, s) =~ label
+      end
     end
 
     test "resolved suggestion has no buttons" do
@@ -125,10 +138,14 @@ defmodule PoliankaWeb.ControlsTest do
       r = render_component(SessionMenu, id: "sm", node: Map.put(@node, :is_root, true))
       refute r =~ "Kill"
       refute r =~ "Mark complete"
+      refute r =~ "Archive"
+      assert c =~ "🗄 Archive" and not (w =~ "Archive")
+      a = render_component(SessionMenu, id: "sm", node: Map.merge(@node, %{status: "complete", archived_at: "2026-01-01"}))
+      assert a =~ "Unarchive"
     end
 
     test "ops call Actions and close; complete opens the dialog" do
-      for {st, op} <- [{"working", "abort"}, {"stopped", "resume"}, {"idle", "kill"}, {"complete", "reopen"}] do
+      for {st, op} <- [{"working", "abort"}, {"stopped", "resume"}, {"idle", "kill"}, {"complete", "reopen"}, {"complete", "archive"}] do
         s = sock(SessionMenu, %{id: "sm", node: %{@node | status: st}, actions: Fake, notify: self()})
         {:noreply, s} = SessionMenu.handle_event("op", %{"op" => op}, s)
         a = String.to_atom(op)

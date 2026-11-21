@@ -113,6 +113,64 @@ defmodule PoliankaWeb.Actions do
     node_cmd(nid, "reopen_session", args, opts)
   end
 
+  @doc "Reject a manager proposal. Needs `topic:` opt."
+  @spec reject_proposal(String.t(), keyword) :: cmd_result
+  def reject_proposal(pid, opts \\ []),
+    do: root_cmd(opts[:topic], "proposal_resolve", %{"proposal" => pid, "outcome" => "rejected"}, opts)
+
+  @doc "Defer a manager proposal. Needs `topic:` opt."
+  @spec defer_proposal(String.t(), keyword) :: cmd_result
+  def defer_proposal(pid, opts \\ []),
+    do: root_cmd(opts[:topic], "proposal_resolve", %{"proposal" => pid, "outcome" => "deferred"}, opts)
+
+  @archivable ~w(complete stopped)
+
+  @doc """
+  Archive a session (handled by the hub, like the TS hub's D53 archive_session): only complete or
+  stopped sessions, never the manager. Returns `{:ok, %{"node" => nid, "archived" => true}}`.
+  """
+  @spec archive(String.t(), keyword) :: {:ok, map} | {:error, term}
+  def archive(nid, opts \\ []), do: set_archived(nid, true, opts)
+
+  @spec unarchive(String.t(), keyword) :: {:ok, map} | {:error, term}
+  def unarchive(nid, opts \\ []), do: set_archived(nid, false, opts)
+
+  defp set_archived(nid, on, opts) do
+    t = Read.timeout(opts)
+
+    with {:ok, tid} <- Read.topic_of(nid, t),
+         {:ok, rows} <- Read.table(tid, "sessions", opts),
+         %{} = s <- Enum.find(rows, &(&1["id"] == nid)) || {:error, :not_found},
+         :ok <- archivable(s, on) do
+      archived? = s["archived_at"] not in [nil, ""]
+
+      if on != archived? do
+        type = if on, do: "session.archived", else: "session.unarchived"
+        word = if on, do: "archived", else: "unarchived"
+
+        ev = %{
+          "type" => type,
+          "node" => nid,
+          "takeaway" => "session #{s["name"] || nid} #{word}",
+          "payload" => %{"node" => nid, "topic" => tid, "actor" => "human", "via" => "web"}
+        }
+
+        case safe(fn -> Topic.append(tid, [ev], t) end) do
+          {:ok, _} -> {:ok, %{"node" => nid, "archived" => on}}
+          {:error, e} -> {:error, e}
+          other -> {:error, other}
+        end
+      else
+        {:ok, %{"node" => nid, "archived" => on}}
+      end
+    end
+  end
+
+  defp archivable(_s, false), do: :ok
+  defp archivable(%{"is_root" => r}, true) when r in [true, 1], do: {:error, :manager_cannot_archive}
+  defp archivable(%{"status" => st}, true) when st in @archivable, do: :ok
+  defp archivable(_, true), do: {:error, :live_session}
+
   @doc "Reject a result. Needs `topic:` opt."
   @spec reject_result(String.t(), String.t() | nil, keyword) :: cmd_result
   def reject_result(rid, reason, opts \\ []),
