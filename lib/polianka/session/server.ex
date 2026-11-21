@@ -45,7 +45,7 @@ defmodule Polianka.Session.Server do
   def handle_continue(:connect, st) do
     t0 = now()
     {:ok, how} = Daemon.ensure(st)
-    {:ok, sock} = :gen_tcp.connect({:local, Daemon.paths(st.run).api}, 0, [:binary, active: false, packet: :raw], @connect_timeout_ms)
+    {:ok, sock} = :gen_tcp.connect({:local, Daemon.paths(st.run).api}, 0, [:binary, active: false, packet: :raw, send_timeout: 5_000, send_timeout_close: true], @connect_timeout_ms)
     st = %{st | sock: sock}
     {%{"ev" => "hello_ok"}, st} = sync(st, %{req: "hello", min_version: 1, max_version: 1, client: st.client})
     saved = read_state(st)
