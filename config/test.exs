@@ -8,3 +8,6 @@ config :polianka, data_dir: Path.join(System.tmp_dir!(), "pe-test-data-#{System.
 
 # reconnect backoff in tests: 1 ms base instead of 250 ms
 config :polianka, :session_backoff_base_ms, 1
+
+# local.json socket (pi adapters) in a private tmp dir
+config :polianka, :runtime_dir, Path.join(System.tmp_dir!(), "pe-test-run-#{System.os_time(:millisecond)}")

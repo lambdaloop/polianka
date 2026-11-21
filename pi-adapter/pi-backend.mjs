@@ -1,0 +1,24 @@
+// Real pi backend: opens or creates an AgentSession through the installed pi package
+// (@earendil-works/pi-coding-agent). The package is found via --pi-pkg, $PI_PKG, or the
+// global node_modules next to the running node binary.
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+export function findPiPkg(explicit) {
+  const cands = [explicit, process.env.PI_PKG,
+    path.join(path.dirname(path.dirname(process.execPath)), "lib", "node_modules", "@earendil-works", "pi-coding-agent")];
+  for (const c of cands) if (c && fs.existsSync(path.join(c, "dist", "index.js"))) return c;
+  throw new Error("pi package not found (pass --pi-pkg or set PI_PKG)");
+}
+
+/** @returns {Promise<object>} a pi AgentSession (prompt/steer/followUp/abort/subscribe/sendCustomMessage/sessionFile/isStreaming) */
+export async function open({ cwd, session, sessionId, sessionDir, piPkg }) {
+  const pi = await import(path.join(findPiPkg(piPkg), "dist", "index.js"));
+  const sm = session ? pi.SessionManager.open(session, sessionDir) : pi.SessionManager.create(cwd, sessionDir, { id: sessionId });
+  const agentDir = pi.getAgentDir();
+  const settingsManager = pi.SettingsManager.create(cwd, agentDir);
+  const resourceLoader = new pi.DefaultResourceLoader({ cwd, agentDir, settingsManager });
+  await resourceLoader.reload();
+  const { session: s } = await pi.createAgentSession({ cwd, sessionManager: sm, resourceLoader, settingsManager });
+  return s;
+}
