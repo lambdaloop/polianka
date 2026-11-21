@@ -1,0 +1,5 @@
+var/
+_build/
+deps/
+.pixi/
+*.beam
