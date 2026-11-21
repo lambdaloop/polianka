@@ -55,7 +55,9 @@ defmodule Polianka.Session.Server do
         _ -> sync(st, %{req: "create_session", working_dir: st.cwd})
       end
     %{"ev" => "attached", "session" => %{"session_id" => jsid}} = attached
-    st = %{st | jsid: jsid}
+    # follow-ups queued before a node restart are not lost (N1)
+    restored = for m <- (saved || %{})["follow_ups"] || [], is_binary(m), do: m
+    st = %{st | jsid: jsid, follow_ups: :queue.join(:queue.from_list(restored), st.follow_ups)}
     write_state(st)
     tools = %{gate: true, system_prompt_append: "You run under polianka-elixir (spike)."}
     tools = if st.policy[:enabled], do: Map.put(tools, :enabled, st.policy[:enabled]), else: tools
@@ -83,7 +85,9 @@ defmodule Polianka.Session.Server do
   # A turn is running: queue the message as a follow-up and send it when
   # the turn ends (the bridge has one pending-message slot; never abort).
   def handle_call({:send_message, text}, _from, %{status: :working} = st) do
-    {:reply, :ok, %{st | follow_ups: :queue.in(text, st.follow_ups)}}
+    st = %{st | follow_ups: :queue.in(text, st.follow_ups)}
+    write_state(st)
+    {:reply, :ok, st}
   end
 
   def handle_call({:send_message, text}, from, st) do
@@ -182,8 +186,11 @@ defmodule Polianka.Session.Server do
     end
     case :queue.out(st.follow_ups) do
       {{:value, text}, q} ->
-        {_id, st} = req(%{st | follow_ups: q}, %{req: "send_message", session_id: st.jsid, content: text})
-        %{st | status: :working}
+        # persisted as sent before it is sent: at most once across a node kill
+        st = %{st | follow_ups: q, status: :working}
+        write_state(st)
+        {_id, st} = req(st, %{req: "send_message", session_id: st.jsid, content: text})
+        st
       {:empty, _} -> write_state(st); st
     end
   end
@@ -195,7 +202,9 @@ defmodule Polianka.Session.Server do
     st = fanout(st, e)
     text = e["notification"] || ""
     if st.status == :working do
-      %{st | follow_ups: :queue.in(text, st.follow_ups)}
+      st = %{st | follow_ups: :queue.in(text, st.follow_ups)}
+      write_state(st)
+      st
     else
       {_id, st} = req(st, %{req: "send_message", session_id: st.jsid, content: text})
       %{st | status: :working}
@@ -298,6 +307,12 @@ defmodule Polianka.Session.Server do
 
   defp state_file(st), do: Path.join(st.home, "polianka-session.json")
   defp read_state(st), do: with({:ok, b} <- File.read(state_file(st)), {:ok, m} <- JSON.decode(b), do: m, else: (_ -> nil))
-  defp write_state(st), do: File.write!(state_file(st), JSON.encode!(%{jsid: st.jsid, working: st.status == :working}))
+  # temp file + rename: a crash mid-write never leaves a torn state file (N2)
+  defp write_state(st) do
+    f = state_file(st)
+    tmp = f <> ".tmp"
+    File.write!(tmp, JSON.encode!(%{jsid: st.jsid, working: st.status == :working, follow_ups: :queue.to_list(st.follow_ups)}))
+    File.rename!(tmp, f)
+  end
   defp now, do: System.monotonic_time(:millisecond)
 end
