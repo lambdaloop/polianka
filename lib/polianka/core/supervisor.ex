@@ -1,6 +1,7 @@
 defmodule Polianka.Core.Supervisor do
   @moduledoc """
-  Core role (§3.2): PubSub, topics and the hub endpoint; EventStore joins in phase 1.
+  Core role (§3.2): EventStore first (one writer for core.db, shutdown 30 s so the last
+  group commit lands), then PubSub, topics and the hub endpoint.
   one_for_one: a PubSub or Endpoint crash never restarts the Topic.Servers. The endpoint
   sits in its own supervisor so a crash-looping web layer (port in use, plug bug) uses up
   its own budget and then the core's, never the edge's sessions.
@@ -11,7 +12,11 @@ defmodule Polianka.Core.Supervisor do
 
   @impl true
   def init(_) do
+    data = Application.get_env(:polianka, :data_dir, Path.expand("var/data"))
+    backups = Application.get_env(:polianka, :backup_dir, Path.join(data, "backups"))
+
     children = [
+      {Polianka.EventStore, path: Path.join(data, "core.db"), backups_dir: backups},
       {Phoenix.PubSub, name: Polianka.PubSub},
       {DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one, max_restarts: 100, max_seconds: 10},
       %{

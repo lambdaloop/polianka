@@ -8,7 +8,9 @@ roles =
 
 config :polianka, roles: roles
 
-config :polianka, data_dir: System.get_env("POLIANKA_DATA", Path.expand("var/data"))
+if config_env() != :test or System.get_env("POLIANKA_DATA") do
+  config :polianka, data_dir: System.get_env("POLIANKA_DATA", Path.expand("var/data"))
+end
 
 if "core" in roles do
   port = String.to_integer(System.get_env("POLIANKA_PORT", "8452"))
