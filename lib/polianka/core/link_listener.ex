@@ -5,7 +5,6 @@ defmodule Polianka.Core.LinkListener do
   file and acks the highest contiguous sequence.
   """
   use GenServer
-  require Logger
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -52,7 +51,7 @@ defmodule Polianka.Core.LinkListener do
   end
 
   defp line(_s, _dir, "", e), do: e
-  defp line(s, dir, l, edge) do
+  defp line(s, _dir, l, edge) do
     case JSON.decode(l) do
       {:ok, %{"t" => "hello", "edge" => e}} -> e
       {:ok, %{"t" => "ping"}} -> :gen_tcp.send(s, ~s({"t":"pong"}\n)); edge
