@@ -481,12 +481,28 @@ defmodule PoliankaWeb.Read do
       attention: r["attention"] || 0,
       updated_at: r["last_event_at"] || r["updated_at"],
       archived: r["archived"] in [1, true],
-      online: r["online"] in [1, true],
+      online: live_online(tid),
       status: r["rollup_status"],
       cost_usd: r["cost_usd"] || 0,
       root_session: r["root_session"],
       loading: false
     }
+  end
+
+  # Online means a root (ext/edge host) is connected to the topic server now, as in
+  # the TS hub. The imported topics.online column is a stale snapshot.
+  defp live_online(tid) do
+    case Polianka.Topic.whereis(tid) do
+      pid when is_pid(pid) ->
+        try do
+          match?({:ok, %{connected: true}}, GenServer.call(pid, :info, 300))
+        catch
+          :exit, _ -> false
+        end
+
+      _ ->
+        false
+    end
   end
 
   defp loading(tid) do

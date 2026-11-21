@@ -92,7 +92,7 @@ defmodule PoliankaWeb.SessionLive do
     wmap = Map.new(ws, &{to_string(g(&1, :name)), %{id: g(&1, :id), name: g(&1, :name), at: g(&1, :created_at)}})
 
     report =
-      Enum.any?(~w(reports results posts asks intents), fn tb ->
+      not truthy(g(node, :is_root)) and Enum.any?(~w(reports results posts asks intents), fn tb ->
         key = if tb == "reports", do: :session, else: :node
 
         case rd.(:table, [tid, tb]) do
