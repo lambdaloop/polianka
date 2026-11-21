@@ -40,7 +40,8 @@ defmodule Polianka.Edge.Supervisor do
   # local.json Unix socket for pi adapters (§5.2), after Sessions so a hello can route at once
   defp local(opts) do
     if Keyword.get(opts, :edge, false) do
-      [{Polianka.Local, path: Polianka.Local.default_path(), router: {Polianka.Pi, :route_hello, []}}]
+      # under a Keeper: a listener crash loop backs off on its own and never escalates here
+      [{Polianka.Keeper, {{Polianka.Local, path: Polianka.Local.default_path(), router: {Polianka.Pi, :route_hello, []}}, []}}]
     else
       []
     end
