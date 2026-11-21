@@ -138,4 +138,17 @@ defmodule Polianka.Core.ToolHandlerTest do
     refute res["ok"]
     assert (res["error"] || res["text"]) =~ "allows 2 live sessions"
   end
+
+  test "a handler follows commits announced by other writers", %{tmp_dir: dir} do
+    {store, h1} = start(dir)
+    {:ok, h2} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: seeded())
+
+    assert %{"ok" => true} = call(h2, 1, "hub_ask", %{"takeaway" => "which?", "options" => ["a", "b"]})
+    ask = "a_" <> String.downcase(req(1))
+    assert %{"ok" => false} = call(h1, 2, "hub_ask_cancel", %{"id" => ask})
+
+    {:ok, evs} = Reader.read(store, @topic, 0, 100)
+    send(h1, {:appended, @topic, evs})
+    assert %{"ok" => true} = call(h1, 3, "hub_ask_cancel", %{"id" => ask})
+  end
 end

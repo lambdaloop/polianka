@@ -54,6 +54,11 @@ defmodule Polianka.Core.ToolHandler do
       order: :queue.new()
     }
 
+    # Follow every other writer's commits (topic hosts, edge link) so replies never read a stale
+    # projection; subscribed before the replay, so nothing falls between replay and live (ids dedupe).
+    if st.store == Polianka.EventStore and Process.whereis(Polianka.PubSub),
+      do: Phoenix.PubSub.subscribe(Polianka.PubSub, Polianka.EventStore.events_channel())
+
     # Without a given projection, rebuild it from the store after init returns (never
     # block the supervisor); calls that arrive meanwhile wait in the mailbox.
     if Keyword.get(opts, :replay, not Keyword.has_key?(opts, :projection)),
@@ -87,6 +92,18 @@ defmodule Polianka.Core.ToolHandler do
         exit({:replay_failed, e})
     end
   end
+
+  @impl true
+  def handle_info({:appended, _topic, events}, st) do
+    {:noreply,
+     Enum.reduce(events, st, fn ev, st ->
+       if MapSet.member?(st.applied, ev["id"]),
+         do: st,
+         else: %{st | proj: Projection.apply(st.proj, ev), applied: MapSet.put(st.applied, ev["id"])}
+     end)}
+  end
+
+  def handle_info(_msg, st), do: {:noreply, st}
 
   @impl true
   def handle_call(:projection, _from, st), do: {:reply, st.proj, st}

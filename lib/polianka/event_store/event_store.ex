@@ -96,7 +96,39 @@ defmodule Polianka.EventStore do
 
   def append(store, topic, events, timeout) when is_binary(topic) and is_list(events) do
     # Validate and encode in the caller: one bad event must not fail a group commit shared with others.
-    with {:ok, evs} <- encode_events(events, false), do: call(store, {:append, topic, evs}, timeout)
+    with {:ok, evs} <- encode_events(events, false) do
+      res = call(store, {:append, topic, evs}, timeout)
+      with {:ok, seqs} <- res, do: announce(store, topic, events, evs, seqs)
+      res
+    end
+  end
+
+  @events_channel "store:events"
+  @doc """
+  PubSub channel for every committed `append/4` of the default store: `{:appended, topic, events}`
+  with full events (id, topic, seq, decoded payload), sent by the caller after the commit. A retried
+  append is announced again; subscribers dedupe on the event id.
+  """
+  def events_channel, do: @events_channel
+
+  defp announce(store, topic, events, evs, seqs) do
+    if store == __MODULE__ and Process.whereis(Polianka.PubSub) do
+      full =
+        Enum.zip_with([events, evs, seqs], fn [orig, enc, seq] ->
+          orig
+          |> Map.put("id", enc["id"])
+          |> Map.put("topic", topic)
+          |> Map.put("seq", seq)
+          |> Map.put_new("received_at", orig["ts"])
+          |> Map.put("payload", if(is_binary(orig["payload"]), do: JSON.decode!(orig["payload"]), else: orig["payload"] || %{}))
+        end)
+
+      Phoenix.PubSub.broadcast(Polianka.PubSub, @events_channel, {:appended, topic, full})
+    end
+
+    :ok
+  rescue
+    _ -> :ok
   end
 
   @doc """
