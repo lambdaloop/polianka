@@ -34,7 +34,9 @@ Rebased on guard-loosen (`polianka` 1256f0d or later; coordinate via hub_send be
 5. sccache: prebuilt binary in `~/.local/bin` (user-level), `RUSTC_WRAPPER` for sessions via `scripts/dev_cargo.sh maybe_enable_sccache`, cache dir with 30 GB cap.
 Tests: ext unit tests for 1-4 (fail before, pass after), `npm test` in ext, e2e subset (children, actions, deploy). Measure deploy restart time before/after (same method as `restart-speed.md`). Report `ready to deploy: <sha>` to the manager.
 
-### Stage 1: Spike (§12 steps 1-5) in `polianka-elixir/`
+Spec revision 19:23Z (arch-review) folded in: §3.2 supervision rules, §5.1 daemon identity/reattach, §6.3 store timeouts, backups and disk checks, §9 leases/dedupe, §13a rules are acceptance criteria of the phases that own those modules (phase 1 store/backups/blobs, phase 2 reaping and N-1 versions).
+
+### Stage 1: Spike (§12 steps 1-6) in `polianka-elixir/`
 Minimal Elixir app: one `Topic.Supervisor`, two `Session.Server`s (gen_statem) with `Jcode.Conn` to two detached private jcode daemons, a `Guards` decision on every tool call, `EventStore` on NFS (§6.3 pragmas).
 | Step | Test (script under `spike/`, log + table in `docs/spike-results.md`) | Pass |
 |---|---|---|
@@ -43,7 +45,8 @@ Minimal Elixir app: one `Topic.Supervisor`, two `Session.Server`s (gen_statem) w
 | 3 Hot load | recompile + `:code.load` a changed guard module during turns | no reconnect, new rule on next call |
 | 4 Two clients | `jcode --socket` TUI client on B's daemon + node; hub message mid-turn | queued as follow-up; both see the stream |
 | 5 Two machines | B's edge as a second node over wss under `tc netem` 200 ms RTT, 2% loss, 30 s partition (netns, user-level if possible, else ask manager) | guard p99 unchanged; turn finishes in partition; transcript exact (20-stream stress) |
-In parallel (lane J): §5.3 item 1 in the jcode worktree if step 2 shows a pending gate is lost. **Stop and report the table to Lili.**
+| 6 Fault matrix | node and daemon `kill -9`, a crash-looping session, a hung store, disk full, hung git, a partition (§12 step 6, §13a rules) | each fault stays contained: no other session affected, errored (not escalated) where the spec says, no lost transcript |
+Required in parallel (lane J, §5.3.1): an owner token in configure plus a 60 s grace keeping the overlay, pending and new calls, re-sent on reconnect with the same token, fail closed after; 3 Rust tests. Step 2 runs with and without it to show the gap. **Stop and report the table to Lili.**
 
 ### Stage 2: Phase P (optional, ask Lili)
 TS stays as rollback, so pruning TS (§4.2) only helps the codegen input. Default if she says no: don't prune TS; the Elixir codegen simply skips §4.2 types (an explicit drop list in `codegen/drop.exs`), and the hub request log is added in Elixir only.
@@ -73,7 +76,7 @@ Each phase: full ExUnit suite + ported e2e (`polianka-elixir/e2e/`, black-box wi
 | 4.2 Not ported | drop list in codegen; Phase P only if Lili wants |
 | 5.1 jcode | phase 2 L2a; schema-parity test ported to `test/harness_parity_test.exs` reading `crates/jcode-harness-api/src`; Node sidecar fallback only if Conn fails |
 | 5.2 pi | phase 4 |
-| 5.3 jcode changes | lane J in `jcode/dev/worktrees/polianka-elixir`: (1) hold callbacks while no client (`crates/jcode-app-core/src/tool/sdk.rs` L249, L271) with a Rust test; (2) multi-client test; (3) schemars export (nice to have). Back-compatible; TS SDK `schema-parity.test.ts` and Desktop wire unchanged; landed + deployed via manager, batched |
+| 5.3 jcode changes | lane J in `jcode/dev/worktrees/polianka-elixir`: (1) §5.3.1 owner token + 60 s disconnect grace (`crates/jcode-app-core/src/tool/sdk.rs` L26-57, L319-347), 3 Rust tests; (2) multi-client test; (3) schemars export (nice to have). Back-compatible; TS SDK `schema-parity.test.ts` and Desktop wire unchanged; landed + deployed via manager, batched |
 | 6.1-6.5 Data | phase 1 (store, NFS rules, lease, group commit, backups, FTS, blobs, export view), phase 2 (edge.db, session dirs, finished-work lifecycle, jcode home archiving), compaction job + test in phase 2 |
 | 7.1 Worktrees | phase 2 L2c: spare pool (2/repo), move-based spawn, background other bases, recycling with target/, tracked-only dirty check, background commit/land |
 | 7.2 Builds | stage 0 sccache; phase 2 L2c BuildSlots (K=4), shared caches, test-result cache, remote host kept |
@@ -93,9 +96,16 @@ Each phase: full ExUnit suite + ported e2e (`polianka-elixir/e2e/`, black-box wi
 
 ## Files and interfaces
 - `/groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir/**`: everything Elixir (`mix.exs`, `pixi.toml`, `lib/`, `test/`, `e2e/`, `codegen/`, `spike/`, `bin/`, `pi-adapter/`, `docs/plan.md`, `rel/`), `var/` gitignored
-- `/groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/src/runtime/{root,children,stale}.ts`, `ext/src/build/worktree.ts`, `ext/src/actions/actionsrt.ts`, matching `ext/test/**`: stopgaps
-- `/groups/karashchuk/home/karashchukl/projects/pi/polianka/scripts/**`, `jcode/scripts/dev_cargo.sh` (read; sccache env only if needed): sccache
-- `crates/jcode-app-core/src/tool/sdk.rs`, `crates/jcode-harness-api/**`, `sdk/typescript/test/**`: §5.3
+- `/groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/src/runtime/root.ts`: stopgaps
+- `/groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/src/runtime/children.ts`: stopgaps
+- `/groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/src/runtime/stale.ts`: stopgaps
+- `/groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/src/build/worktree.ts`: stopgaps
+- `/groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/src/runtime/actionsrt.ts`: stopgaps
+- `/groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/test/**`: stopgap tests
+- `/groups/karashchuk/home/karashchukl/projects/pi/polianka/scripts/**`: sccache (jcode `scripts/dev_cargo.sh` read only)
+- `crates/jcode-app-core/src/tool/sdk.rs`: §5.3
+- `crates/jcode-harness-api/**`: §5.3
+- `sdk/typescript/test/**`: §5.3
 - Interfaces kept: harness JSONL protocol (additive only), `/ws/ext` frames (Elixir core speaks them to the Python hub until phase 3), `local.json` for pi, `wire.json` v1 for EdgeLink
 
 ## Acceptance tests

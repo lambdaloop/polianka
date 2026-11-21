@@ -1,0 +1,10 @@
+[workspace]
+name = "polianka-elixir"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+erlang = "*"
+elixir = "*"
+sqlite = "*"
+git = "*"
