@@ -218,9 +218,16 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   # hub_spawn (children.ts spawn): session.spawned; launching the process is the edge's job
   def build("hub_spawn", a, ctx) do
-    if blank?(a["task"]) and blank?(a["name"]) do
+    limit = live_limit(ctx)
+
+    cond do
+      blank?(a["task"]) and blank?(a["name"]) ->
       {:error, "hub_spawn: task is required"}
-    else
+
+      limit != nil and live_count(ctx) >= limit ->
+        {:error, "hub_spawn: this topic allows #{limit} live sessions (topic setting max_live_sessions)"}
+
+      true ->
       sid = oid(ctx, "s")
       parent = Db.get(ctx.proj, "sessions", ctx.session)
       name = a["name"] || "child-#{String.slice(ctx.key, -6, 6)}"
@@ -457,6 +464,20 @@ defmodule Polianka.Core.ToolHandler.Tools do
       _, d ->
         d
     end)
+  end
+
+  # No session limit by default (Lili, 22:38Z): only a topic that sets an
+  # integer settings.max_live_sessions is limited.
+  defp live_limit(ctx) do
+    case g(Db.get(ctx.proj, "topics", ctx.topic), "settings") do
+      %{"max_live_sessions" => n} when is_integer(n) and n > 0 -> n
+      _ -> nil
+    end
+  end
+
+  defp live_count(ctx) do
+    Db.where(ctx.proj, "sessions", &(&1["topic"] == ctx.topic and &1["status"] not in ["complete", "stopped", "archived"]))
+    |> length()
   end
 
   defp open_ask?(ctx, id), do: g(Db.get(ctx.proj, "asks", id), "status") == "open"

@@ -18,10 +18,10 @@ defmodule Polianka.Core.ToolHandlerTest do
   end
 
   # a projection that already knows the topic (topic.hello) and its root session
-  defp seeded do
+  defp seeded(settings \\ %{}) do
     at = "2024-11-20T00:00:00Z"
     hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
-              "payload" => %{"topic" => %{"id" => @topic, "name" => "golden", "root_session" => @root, "host" => "h"}}}
+              "payload" => %{"topic" => %{"id" => @topic, "name" => "golden", "root_session" => @root, "host" => "h", "settings" => settings}}}
     Polianka.Projection.apply(Polianka.Projection.new(), hello)
   end
 
@@ -126,5 +126,16 @@ defmodule Polianka.Core.ToolHandlerTest do
     # the rebuilt handler can act on state it did not create itself
     r2 = call(h2, 2, "ledger_supersede", %{"id" => id, "entry" => %{"text" => "use c"}, "reason" => "b broke"})
     assert r2["ok"], inspect(r2)
+  end
+
+  test "no live session limit unless the topic sets max_live_sessions", %{tmp_dir: dir} do
+    {_store, h} = start(dir)
+    for n <- 1..25, do: assert(call(h, 100 + n, "hub_spawn", %{"task" => "t#{n}"})["ok"], "spawn #{n} refused")
+
+    {_store2, h2} = start(Path.join(dir, "b") |> tap(&File.mkdir_p!/1), projection: seeded(%{"max_live_sessions" => 2}))
+    assert call(h2, 201, "hub_spawn", %{"task" => "a"})["ok"]
+    res = call(h2, 202, "hub_spawn", %{"task" => "b"})
+    refute res["ok"]
+    assert (res["error"] || res["text"]) =~ "allows 2 live sessions"
   end
 end
