@@ -29,7 +29,7 @@ defmodule Polianka.Session.Server do
     st = %{
       id: opts[:id], home: opts[:home], run: opts[:run], cwd: opts[:cwd], jcode_bin: opts[:jcode_bin],
       policy: opts[:policy] || %{}, sock: nil, buf: "", next_id: 1, waiting: %{}, jsid: nil,
-      subs: [], gates: %{}, accept_q: :queue.new(), follow_ups: :queue.new(), seq: 0, outbox: %{}, git: opts[:git] || "git", client: opts[:client] || "polianka-elixir/0.1.0", pending_tools: nil, text: [], status: :connecting, events: 0, turns: 0, started: now()
+      subs: [], gates: %{}, accept_q: :queue.new(), follow_ups: :queue.new(), inc: incarnation(), seq: 0, outbox: %{}, git: opts[:git] || "git", client: opts[:client] || "polianka-elixir/0.1.0", pending_tools: nil, text: [], status: :connecting, events: 0, turns: 0, started: now()
     }
     Process.send_after(self(), :resend, @resend_ms)
     case Polianka.Budget.restart(st.id) do
@@ -117,14 +117,18 @@ defmodule Polianka.Session.Server do
     {:noreply, gate_reply(st, call_id, t0, decision, :tracked)}
   end
 
-  def handle_info({:stored, _sid, n}, st),
-    do: {:noreply, %{st | outbox: Map.reject(st.outbox, fn {seq, _} -> seq <= n end)}}
+  # Exact acks for this incarnation only: a seq lost in a store crash stays
+  # in the outbox and is resent.
+  def handle_info({:stored, _sid, inc, seqs}, %{inc: inc} = st),
+    do: {:noreply, %{st | outbox: Map.drop(st.outbox, seqs)}}
+
+  def handle_info({:stored, _sid, _old_inc, _seqs}, st), do: {:noreply, st}
 
   # Unacked events older than one period are cast again (inserts are idempotent).
   def handle_info(:resend, st) do
     Process.send_after(self(), :resend, @resend_ms)
     if map_size(st.outbox) > 0 and Process.whereis(Polianka.Store),
-      do: for({seq, body} <- st.outbox, do: Polianka.Store.append(st.id, seq, body))
+      do: for({seq, body} <- st.outbox, do: Polianka.Store.append(st.id, st.inc, seq, body))
     {:noreply, st}
   end
 
@@ -221,16 +225,18 @@ defmodule Polianka.Session.Server do
   # outbox until acked and never waits on the store (§6.3, §13a).
   @durable ~w(text_done tool_done turn_done turn_failed message_accepted)
   defp store(st, %{"ev" => ev} = e) when ev in @durable do
-    if Process.whereis(Polianka.Store) do
-      seq = st.seq + 1
-      body = JSON.encode!(e)
-      Polianka.Store.append(st.id, seq, body)
-      %{st | seq: seq, outbox: Map.put(st.outbox, seq, body)}
-    else
-      st
-    end
+    # Always numbered and kept: if the store is down the :resend timer
+    # delivers it later.
+    seq = st.seq + 1
+    body = JSON.encode!(e)
+    if Process.whereis(Polianka.Store), do: Polianka.Store.append(st.id, st.inc, seq, body)
+    %{st | seq: seq, outbox: Map.put(st.outbox, seq, body)}
   end
   defp store(st, _), do: st
+
+  # Unique per process start, sortable: a restarted session never reuses keys.
+  defp incarnation,
+    do: "#{System.os_time(:microsecond)}-#{:erlang.unique_integer([:positive, :monotonic])}"
 
   defp gate_reply(st, cid, t0, decision, kind) do
     out = case decision do

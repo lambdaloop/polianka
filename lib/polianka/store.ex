@@ -4,7 +4,11 @@ defmodule Polianka.Store do
   locking_mode=EXCLUSIVE (set before WAL) and synchronous=FULL; group commit
   every #{20} ms. Sessions never wait on it: they cast events with a
   per-session seq and keep them in an outbox until the store acks the seq.
-  Inserts are idempotent on (sid, seq), so a resend after a hang is safe.
+  Inserts are idempotent on (sid, inc, seq): `inc` is the session process
+  incarnation, so a restarted session never collides with its earlier rows,
+  and a resend after a hang is safe. Acks list the exact seqs stored (never a
+  cumulative "everything up to n"), so a seq lost in a store crash stays in
+  the sender's outbox.
   SQLITE_FULL keeps the batch, raises a banner and retries every second.
   """
   use GenServer
@@ -15,7 +19,7 @@ defmodule Polianka.Store do
   @retry_ms 1_000
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
-  def append(sid, seq, body, from \\ self()), do: GenServer.cast(__MODULE__, {:append, from, sid, seq, body})
+  def append(sid, inc, seq, body, from \\ self()), do: GenServer.cast(__MODULE__, {:append, from, sid, inc, seq, body})
   def count(sid), do: GenServer.call(__MODULE__, {:count, sid}, 10_000)
   def banner, do: :persistent_term.get({__MODULE__, :banner}, nil)
   def set_max_pages(n), do: GenServer.call(__MODULE__, {:max_pages, n}, 10_000)
@@ -26,16 +30,16 @@ defmodule Polianka.Store do
     File.mkdir_p!(Path.dirname(path))
     {:ok, db} = Sqlite3.open(path)
     for p <- ["PRAGMA locking_mode=EXCLUSIVE", "PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL",
-              "CREATE TABLE IF NOT EXISTS events (sid TEXT NOT NULL, seq INTEGER NOT NULL, v INTEGER NOT NULL DEFAULT 1, body TEXT NOT NULL, PRIMARY KEY (sid, seq))"],
+              "CREATE TABLE IF NOT EXISTS events (sid TEXT NOT NULL, inc TEXT NOT NULL, seq INTEGER NOT NULL, v INTEGER NOT NULL DEFAULT 1, body TEXT NOT NULL, PRIMARY KEY (sid, inc, seq))"],
         do: :ok = Sqlite3.execute(db, p)
-    {:ok, ins} = Sqlite3.prepare(db, "INSERT OR IGNORE INTO events (sid, seq, body) VALUES (?1, ?2, ?3)")
+    {:ok, ins} = Sqlite3.prepare(db, "INSERT OR IGNORE INTO events (sid, inc, seq, body) VALUES (?1, ?2, ?3, ?4)")
     :persistent_term.put({__MODULE__, :banner}, nil)
     {:ok, %{db: db, ins: ins, batch: [], timer: nil}}
   end
 
   @impl true
-  def handle_cast({:append, from, sid, seq, body}, st) do
-    st = %{st | batch: [{from, sid, seq, body} | st.batch]}
+  def handle_cast({:append, from, sid, inc, seq, body}, st) do
+    st = %{st | batch: [{from, sid, inc, seq, body} | st.batch]}
     {:noreply, if(st.timer, do: st, else: %{st | timer: Process.send_after(self(), :commit, @commit_ms)})}
   end
 
@@ -63,8 +67,8 @@ defmodule Polianka.Store do
     case write(st, batch) do
       :ok ->
         if banner(), do: (Logger.warning("store: writes resumed"); :persistent_term.put({__MODULE__, :banner}, nil))
-        acks = Enum.group_by(batch, fn {from, sid, _, _} -> {from, sid} end, fn {_, _, seq, _} -> seq end)
-        for {{from, sid}, seqs} <- acks, do: send(from, {:stored, sid, Enum.max(seqs)})
+        acks = Enum.group_by(batch, fn {from, sid, inc, _, _} -> {from, sid, inc} end, fn {_, _, _, seq, _} -> seq end)
+        for {{from, sid, inc}, seqs} <- acks, do: send(from, {:stored, sid, inc, seqs})
         {:noreply, %{st | batch: [], timer: nil}}
 
       {:error, why} ->
@@ -76,9 +80,14 @@ defmodule Polianka.Store do
   end
 
   defp write(st, batch) do
-    :ok = Sqlite3.execute(st.db, "BEGIN IMMEDIATE")
-    res = Enum.reduce_while(batch, :ok, fn {_, sid, seq, body}, :ok ->
-      :ok = Sqlite3.bind(st.ins, [sid, seq, body])
+    with :ok <- Sqlite3.execute(st.db, "BEGIN IMMEDIATE") do
+      write_rows(st, batch)
+    end
+  end
+
+  defp write_rows(st, batch) do
+    res = Enum.reduce_while(batch, :ok, fn {_, sid, inc, seq, body}, :ok ->
+      :ok = Sqlite3.bind(st.ins, [sid, inc, seq, body])
       case Sqlite3.step(st.db, st.ins) do
         :done -> Sqlite3.reset(st.ins); {:cont, :ok}
         {:error, why} -> Sqlite3.reset(st.ins); {:halt, {:error, why}}
