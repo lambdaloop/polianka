@@ -7,20 +7,26 @@ ROOT=$PWD
 export PATH="$ROOT/.pixi/envs/default/bin:$PATH" MIX_HOME="$ROOT/var/mix" HEX_HOME="$ROOT/var/hex"
 : "${POLIANKA_ROLE:=core,edge}" "${POLIANKA_PORT:=8452}" "${POLIANKA_DATA:=$ROOT/var/data}"
 export POLIANKA_ROLE POLIANKA_PORT POLIANKA_DATA PE_ROOT="$ROOT" POLIANKA_USERS_DB="${POLIANKA_USERS_DB:-$ROOT/var/import/hub.db}"
-export RELEASE_COOKIE="${RELEASE_COOKIE:-$(cat "$POLIANKA_DATA/cookie" 2>/dev/null || (mkdir -p "$POLIANKA_DATA"; head -c 24 /dev/urandom | base64 | tr -d '/+=' | tee "$POLIANKA_DATA/cookie"))}"
+# rel/env.sh.eex reads the same 0600 cookie file; export it too so older releases can be stopped
+if [ ! -s "$POLIANKA_DATA/cookie" ]; then mkdir -p "$POLIANKA_DATA"; (umask 077; head -c 24 /dev/urandom | base64 | tr -d '/+=' > "$POLIANKA_DATA/cookie"); fi
+export RELEASE_COOKIE="$(cat "$POLIANKA_DATA/cookie")"
 MIX_ENV=prod mix release --overwrite --quiet
 rel="$ROOT/var/releases/$(git rev-parse --short HEAD)$(git diff --quiet || echo -dirty)-$(date +%Y%m%d%H%M%S)"
 mkdir -p "$(dirname "$rel")"
 cp -r _build/prod/rel/polianka "$rel"
 old="$ROOT/var/releases/current"
-if [ -x "$old/bin/polianka" ] && "$old/bin/polianka" pid >/dev/null 2>&1; then
-  "$old/bin/polianka" stop || true
-  for _ in $(seq 1 50); do "$old/bin/polianka" pid >/dev/null 2>&1 || break; sleep 0.2; done
+oldpid=$(ss -ltnpH "sport = :$POLIANKA_PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2 || true)
+if [ -x "$old/bin/polianka" ]; then "$old/bin/polianka" stop >/dev/null 2>&1 || true; fi
+if [ -n "$oldpid" ]; then
+  for _ in $(seq 1 50); do kill -0 "$oldpid" 2>/dev/null || break; sleep 0.2; done
+  if kill -0 "$oldpid" 2>/dev/null; then echo "old node $oldpid did not stop, sending TERM" >&2; kill "$oldpid"; sleep 2; fi
+  if kill -0 "$oldpid" 2>/dev/null; then echo "old node $oldpid still up" >&2; exit 1; fi
 fi
 ln -sfn "$rel" "$old.new" && mv -T "$old.new" "$old"
 setsid -f "$old/bin/polianka" daemon
 for _ in $(seq 1 60); do
-  if curl -fsS "http://127.0.0.1:$POLIANKA_PORT/health" >/dev/null 2>&1; then echo "up: $rel"; exit 0; fi
+  newpid=$(ss -ltnpH "sport = :$POLIANKA_PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2 || true)
+  if [ -n "$newpid" ] && [ "$newpid" != "$oldpid" ] && curl -fsS "http://127.0.0.1:$POLIANKA_PORT/health" >/dev/null 2>&1; then echo "up: $rel (pid $newpid)"; exit 0; fi
   sleep 0.5
 done
 echo "health check failed: $rel" >&2; exit 1

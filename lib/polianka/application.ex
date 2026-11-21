@@ -2,13 +2,16 @@ defmodule Polianka.Application do
   @moduledoc """
   Supervision tree (spec §3.2). Roles come from POLIANKA_ROLE:
 
-      Polianka.Supervisor (one_for_one)
-      ├ Registry, Sessions DynamicSupervisor   (always: library mode for tests and spike scripts)
-      ├ Core.Supervisor   (role core)  PubSub, Topics DynamicSupervisor, Endpoint
-      └ Edge.Supervisor   (role edge)  edge-local services (link, worktrees, build slots, watches)
+      Polianka.Supervisor (rest_for_one)
+      ├ Registry                      every Session/Topic registers here; a crash restarts what follows
+      ├ Task.Supervisor Polianka.Tasks   git checks and other bounded side work (async_nolink + timeout)
+      └ Polianka.Roles (one_for_one)  so a core crash never restarts the edge, and back
+        ├ Core.Supervisor  (role core)  PubSub, Topics, Web.Supervisor(Endpoint)
+        └ Edge.Supervisor  (always)     Sessions; with role edge also link, worktrees, build slots
 
-  A session never takes its parent down: Sessions allows many restarts, and the
-  per-session budget (Polianka.Budget) parks a crash-looping session as errored.
+  Library mode (no roles: tests, spike scripts) starts the edge supervisor with sessions only.
+  The only escalation past a role supervisor is a node restart by systemd; jcode daemons
+  are detached (setsid, KillMode=process) and outlive it.
   """
   use Application
 
@@ -18,14 +21,20 @@ defmodule Polianka.Application do
     Polianka.Budget.init()
     roles = Application.get_env(:polianka, :roles, [])
 
-    children =
-      [
-        {Registry, keys: :unique, name: Polianka.Registry},
-        {DynamicSupervisor, name: Polianka.Sessions, strategy: :one_for_one, max_restarts: 1000, max_seconds: 1}
-      ] ++
-        if("core" in roles, do: [Polianka.Core.Supervisor], else: []) ++
-        if("edge" in roles, do: [Polianka.Edge.Supervisor], else: [])
+    role_children =
+      if("core" in roles, do: [Polianka.Core.Supervisor], else: []) ++
+        [{Polianka.Edge.Supervisor, edge: "edge" in roles}]
 
-    Supervisor.start_link(children, strategy: :one_for_one, name: Polianka.Supervisor)
+    children = [
+      {Registry, keys: :unique, name: Polianka.Registry},
+      {Task.Supervisor, name: Polianka.Tasks},
+      %{
+        id: Polianka.Roles,
+        type: :supervisor,
+        start: {Supervisor, :start_link, [role_children, [strategy: :one_for_one, name: Polianka.Roles, max_restarts: 5, max_seconds: 60]]}
+      }
+    ]
+
+    Supervisor.start_link(children, strategy: :rest_for_one, name: Polianka.Supervisor, max_restarts: 3, max_seconds: 60)
   end
 end

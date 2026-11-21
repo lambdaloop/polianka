@@ -8,9 +8,14 @@ WorkingDirectory=%h/projects/pi/polianka-elixir
 Environment=POLIANKA_ROLE=core,edge
 Environment=POLIANKA_PORT=8452
 Environment=POLIANKA_DATA=%h/projects/pi/polianka-elixir/var/data
-Environment=RELEASE_COOKIE=polianka-elixir-local
-ExecStart=%h/projects/pi/polianka-elixir/_build/prod/rel/polianka/bin/polianka start
-ExecStop=%h/projects/pi/polianka-elixir/_build/prod/rel/polianka/bin/polianka stop
+Environment=POLIANKA_USERS_DB=%h/projects/pi/polianka-elixir/var/import/hub.db
+# The release cookie is read by env.sh from $POLIANKA_DATA/cookie (0600); distribution
+# listens on loopback only (env.sh). Runs from the copy deploy.sh switched in.
+ExecStart=%h/projects/pi/polianka-elixir/var/releases/current/bin/polianka start
+ExecStop=%h/projects/pi/polianka-elixir/var/releases/current/bin/polianka stop
+# jcode daemons are started with setsid and must outlive a node restart (spec §5.1, §8):
+# only the beam is killed; KillMode=control-group would SIGKILL every daemon with it.
+KillMode=process
 Restart=on-failure
 RestartSec=2
 
