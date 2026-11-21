@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Build a release, copy it to var/releases/<sha>-<time>, switch var/releases/current, restart.
+# Build a release, copy it to var/releases/<sha>-<time>, switch var/releases/current.
+# Default (PE_DEPLOY_MODE=systemd): the unit restart is a separate step. PE_DEPLOY_MODE=direct
+# stops the old node and starts a detached one (no systemd).
 # Running from a copy keeps rebuilds clear of NFS "busy" files held by the live node.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -15,6 +17,15 @@ rel="$ROOT/var/releases/$(git rev-parse --short HEAD)$(git diff --quiet || echo 
 mkdir -p "$(dirname "$rel")"
 cp -r _build/prod/rel/polianka "$rel"
 old="$ROOT/var/releases/current"
+if [ "${PE_DEPLOY_MODE:-systemd}" = systemd ]; then
+  # The node runs as the systemd user unit polianka-elixir (rel/polianka-elixir.service);
+  # switch the release and let systemd restart it. A node started from here would die
+  # with the caller's sandbox.
+  ln -sfn "$rel" "$old.new" && mv -T "$old.new" "$old"
+  echo "switched: $rel"
+  echo "restart with: systemctl --user restart polianka-elixir"
+  exit 0
+fi
 oldpid=$(ss -ltnpH "sport = :$POLIANKA_PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2 || true)
 if [ -x "$old/bin/polianka" ]; then "$old/bin/polianka" stop >/dev/null 2>&1 || true; fi
 if [ -n "$oldpid" ]; then
