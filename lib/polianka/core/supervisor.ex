@@ -24,6 +24,7 @@ defmodule Polianka.Core.Supervisor do
       Polianka.Core.ToolHandler,
       {DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one, max_restarts: 100, max_seconds: 10},
       warmer(),
+      export_view(),
       %{
         id: PoliankaWeb.Supervisor,
         type: :supervisor,
@@ -32,6 +33,11 @@ defmodule Polianka.Core.Supervisor do
     ]
 
     Supervisor.init(Enum.reject(children, &is_nil/1), strategy: :one_for_one, max_restarts: 5, max_seconds: 60)
+  end
+
+  # markdown view of ledger/results/reports per topic (§4 rule 7); off unless export_dir is set
+  defp export_view do
+    if dir = Application.get_env(:polianka, :export_dir), do: {Polianka.ExportView, dir: dir}
   end
 
   defp warmer, do: if(Application.get_env(:polianka, :warm_topics, true), do: Polianka.Topic.Warmer)

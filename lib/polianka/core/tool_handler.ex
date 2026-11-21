@@ -56,8 +56,10 @@ defmodule Polianka.Core.ToolHandler do
 
     # Follow every other writer's commits (topic hosts, edge link) so replies never read a stale
     # projection; subscribed before the replay, so nothing falls between replay and live (ids dedupe).
-    if st.store == Polianka.EventStore and Process.whereis(Polianka.PubSub),
-      do: Phoenix.PubSub.subscribe(Polianka.PubSub, Polianka.EventStore.events_channel())
+    # PubSub may be restarting (its crash killed us): retry, then replay again for the gap.
+    if st.store == Polianka.EventStore and Process.whereis(Polianka.PubSub) &&
+         Polianka.PubSubSafe.subscribe(Polianka.EventStore.events_channel()) != :ok,
+       do: Process.send_after(self(), :resubscribe, Polianka.PubSubSafe.retry_ms())
 
     # Without a given projection, rebuild it from the store after init returns (never
     # block the supervisor); calls that arrive meanwhile wait in the mailbox.
@@ -75,7 +77,9 @@ defmodule Polianka.Core.ToolHandler do
     res =
       Polianka.EventStore.Reader.stream(st.store, :all, fn ev ->
         {proj, applied, n} = Process.get(ref)
-        Process.put(ref, {Projection.apply(proj, ev), MapSet.put(applied, ev["id"]), n + 1})
+
+        unless MapSet.member?(applied, ev["id"]),
+          do: Process.put(ref, {Projection.apply(proj, ev), MapSet.put(applied, ev["id"]), n + 1})
       end)
 
     {proj, applied, n} = Process.delete(ref)
@@ -101,6 +105,15 @@ defmodule Polianka.Core.ToolHandler do
          do: st,
          else: %{st | proj: Projection.apply(st.proj, ev), applied: MapSet.put(st.applied, ev["id"])}
      end)}
+  end
+
+  def handle_info(:resubscribe, st) do
+    if Polianka.PubSubSafe.subscribe(Polianka.EventStore.events_channel()) == :ok do
+      {:noreply, st, {:continue, :replay}}
+    else
+      Process.send_after(self(), :resubscribe, Polianka.PubSubSafe.retry_ms())
+      {:noreply, st}
+    end
   end
 
   def handle_info(_msg, st), do: {:noreply, st}

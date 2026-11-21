@@ -1,6 +1,5 @@
 defmodule Polianka.SkeletonTest do
   use ExUnit.Case, async: false
-  import ExUnit.CaptureLog
   @moduletag capture_log: true
 
   test "library mode starts registry, tasks and the edge sessions only" do
