@@ -37,6 +37,18 @@ defmodule Polianka.Protocol do
     end
   end
 
+  @doc """
+  Validate a decoded JSON term against an inline JSON schema (a map using the
+  same keywords as the bundle). `$ref`s resolve against the bundle definitions.
+  """
+  @spec validate_schema(map | boolean, term) :: :ok | {:error, String.t()}
+  def validate_schema(schema, term) when is_map(schema) or is_boolean(schema) do
+    case check(stringify(schema), term, "$") do
+      [] -> :ok
+      [e | _] -> {:error, e}
+    end
+  end
+
   @doc "Decode JSON text and validate it."
   def decode(name, bin) when is_binary(bin) do
     with {:ok, term} <- JSON.decode(bin),
