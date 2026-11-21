@@ -1,0 +1,129 @@
+defmodule Polianka.EventStore.Segments do
+  @moduledoc """
+  Primary backup (§6.3): every minute the writer selects events with rowid above the
+  last exported one (up to #{20_000} rows per segment) and hands them to a task,
+  which writes `segments/<yyyymmddHHMM>-<firstrowid>-<lastrowid>.jsonl.zst`
+  (zstd from OTP's `:zstd`, one JSON object per line with every column, payload as
+  stored) to a temp file and renames it. Only on success does the writer advance
+  `meta.segment_last_rowid`, so a failed write is retried next minute.
+
+  `restore/3` replays segments into an empty store, keeping rowid, id and seq.
+  """
+  alias Polianka.EventStore
+  alias Polianka.EventStore.{Sql, Reader}
+
+  @max_rows 20_000
+
+  @doc false
+  def start(st) do
+    sql = "SELECT #{Enum.join(Sql.event_cols(), ", ")} FROM events WHERE rowid > ?1 ORDER BY rowid LIMIT ?2"
+
+    case Sql.all(st.db, sql, [st.seg.last, @max_rows]) do
+      {:ok, []} ->
+        reply_waiters(st, {:ok, st.seg.last})
+
+      {:ok, rows} ->
+        dir = st.segments_dir
+        task = Task.async(fn -> write(dir, rows) end)
+        put_in(st.seg.task, task)
+
+      {:error, e} ->
+        reply_waiters(st, {:error, e})
+    end
+  end
+
+  @doc false
+  def done(st, {:ok, last, _file}) do
+    meta = st.stmts.meta
+
+    case Sql.run(st.db, meta, ["segment_last_rowid", Integer.to_string(last)]) do
+      :ok ->
+        st = %{st | seg: %{st.seg | last: last, task: nil}}
+        # More rows than one segment holds: continue at once.
+        start(st)
+
+      e ->
+        reply_waiters(%{st | seg: %{st.seg | task: nil}}, e)
+    end
+  end
+
+  def done(st, other) do
+    require Logger
+    Logger.error("segment export failed: #{inspect(other)}")
+    reply_waiters(%{st | seg: %{st.seg | task: nil}}, {:error, other})
+  end
+
+  defp reply_waiters(st, reply) do
+    Enum.each(st.seg.waiters, &GenServer.reply(&1, reply))
+    %{st | seg: %{st.seg | waiters: []}}
+  end
+
+  @doc false
+  def write(dir, rows) do
+    File.mkdir_p!(dir)
+    cols = Sql.event_cols()
+    first = hd(hd(rows))
+    last = hd(List.last(rows))
+    stamp = Calendar.strftime(DateTime.utc_now(), "%Y%m%d%H%M")
+    file = Path.join(dir, "#{stamp}-#{first}-#{last}.jsonl.zst")
+
+    body =
+      Enum.map(rows, fn r ->
+        [JSON.encode!(Map.new(Enum.zip(cols, r))), ?\n]
+      end)
+
+    tmp = file <> ".tmp"
+    File.write!(tmp, EventStore.zstd(body))
+    File.rename!(tmp, file)
+    {:ok, last, file}
+  end
+
+  @doc "Segment files in `dir`, ordered by first rowid."
+  def files(dir) do
+    dir
+    |> File.ls!()
+    |> Enum.filter(&String.ends_with?(&1, ".jsonl.zst"))
+    |> Enum.sort_by(fn f -> f |> String.split("-") |> Enum.at(1) |> String.to_integer() end)
+    |> Enum.map(&Path.join(dir, &1))
+  end
+
+  @doc "Decode one segment file into raw event maps (rowid, seq, v and payload kept)."
+  def read_file(file) do
+    file
+    |> File.read!()
+    |> EventStore.unzstd()
+    |> String.split("\n", trim: true)
+    |> Enum.map(&JSON.decode!/1)
+  end
+
+  @doc """
+  Replay every segment of `dir` into `store` (empty or a prefix of the same log; ids
+  already present are skipped). Returns `{:ok, %{files: n, events: n}}`.
+  """
+  def restore(dir, store, batch \\ 500) do
+    Enum.reduce_while(files(dir), {:ok, %{files: 0, events: 0}}, fn f, {:ok, acc} ->
+      evs = read_file(f)
+
+      res =
+        evs
+        |> Enum.chunk_every(batch)
+        |> Enum.reduce_while(:ok, fn chunk, :ok ->
+          case EventStore.append_raw(store, chunk, [], 120_000) do
+            {:ok, _} -> {:cont, :ok}
+            e -> {:halt, e}
+          end
+        end)
+
+      case res do
+        :ok -> {:cont, {:ok, %{files: acc.files + 1, events: acc.events + length(evs)}}}
+        e -> {:halt, e}
+      end
+    end)
+  end
+
+  @doc "Per-topic last seq and total count, for restore verification."
+  def summary(store) do
+    {:ok, rows} = Reader.q(store, "SELECT topic, max(seq), count(*) FROM events GROUP BY topic", [], 120_000)
+    %{count: Enum.sum(Enum.map(rows, &Enum.at(&1, 2))), last_seq: Map.new(rows, fn [t, s, _] -> {t, s} end)}
+  end
+end

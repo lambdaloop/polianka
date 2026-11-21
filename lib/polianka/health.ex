@@ -3,9 +3,12 @@ defmodule Polianka.Health do
 
   def report do
     {up_ms, _} = :erlang.statistics(:wall_clock)
+    banner = Polianka.EventStore.banner()
 
     %{
-      ok: true,
+      ok: banner == nil,
+      store_banner: banner && inspect(banner),
+      spawns_allowed: Polianka.EventStore.spawns_allowed?(),
       app: "polianka-elixir",
       version: to_string(Application.spec(:polianka, :vsn)),
       roles: Application.get_env(:polianka, :roles, []),
