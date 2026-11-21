@@ -84,4 +84,23 @@ defmodule Polianka.SkeletonTest do
     assert (e2 = Process.whereis(Polianka.Edge.Supervisor)) && e2 != edge
     assert Process.whereis(Polianka.Sessions)
   end
+  test "role edge adds the worktree pools and build slots, and core the tool handler" do
+    cache = Path.join(System.tmp_dir!(), "pe-skel-cache-#{System.unique_integer([:positive])}")
+    Application.put_env(:polianka, :cache_dir, cache)
+    restart_edge = fn edge ->
+      :ok = Supervisor.terminate_child(Polianka.Roles, Polianka.Edge.Supervisor)
+      :ok = Supervisor.delete_child(Polianka.Roles, Polianka.Edge.Supervisor)
+      {:ok, _} = Supervisor.start_child(Polianka.Roles, {Polianka.Edge.Supervisor, edge: edge})
+    end
+    on_exit(fn ->
+      restart_edge.(false)
+      Application.delete_env(:polianka, :cache_dir)
+    end)
+    restart_edge.(true)
+    assert Process.whereis(Polianka.Worktrees)
+    assert Process.whereis(Polianka.BuildSlots)
+    assert Process.whereis(Polianka.Sessions)
+    start_core()
+    assert Process.whereis(Polianka.Core.ToolHandler)
+  end
 end

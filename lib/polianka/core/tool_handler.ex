@@ -26,6 +26,8 @@ defmodule Polianka.Core.ToolHandler do
   alias Polianka.Projection
   alias Polianka.Core.ToolHandler.Tools
 
+  require Logger
+
   @cache 4096
 
   def start_link(opts \\ []) do
@@ -43,15 +45,47 @@ defmodule Polianka.Core.ToolHandler do
 
   @impl true
   def init(opts) do
-    {:ok,
-     %{
-       store: Keyword.get(opts, :store, Polianka.EventStore),
-       proj: Keyword.get(opts, :projection, Projection.new()),
-       topic: opts[:topic],
-       applied: MapSet.new(),
-       replies: %{},
-       order: :queue.new()
-     }}
+    st = %{
+      store: Keyword.get(opts, :store, Polianka.EventStore),
+      proj: Keyword.get(opts, :projection, Projection.new()),
+      topic: opts[:topic],
+      applied: MapSet.new(),
+      replies: %{},
+      order: :queue.new()
+    }
+
+    # Without a given projection, rebuild it from the store after init returns (never
+    # block the supervisor); calls that arrive meanwhile wait in the mailbox.
+    if Keyword.get(opts, :replay, not Keyword.has_key?(opts, :projection)),
+      do: {:ok, st, {:continue, :replay}},
+      else: {:ok, st}
+  end
+
+  @impl true
+  def handle_continue(:replay, st) do
+    t0 = System.monotonic_time(:millisecond)
+    ref = make_ref()
+    Process.put(ref, {st.proj, st.applied, 0})
+
+    res =
+      Polianka.EventStore.Reader.stream(st.store, :all, fn ev ->
+        {proj, applied, n} = Process.get(ref)
+        Process.put(ref, {Projection.apply(proj, ev), MapSet.put(applied, ev["id"]), n + 1})
+      end)
+
+    {proj, applied, n} = Process.delete(ref)
+    ms = System.monotonic_time(:millisecond) - t0
+
+    case res do
+      :ok ->
+        Logger.info("tool handler: projection rebuilt from #{n} events in #{ms} ms")
+        {:noreply, %{st | proj: proj, applied: applied}}
+
+      e ->
+        # a half-built projection would answer reads wrongly: crash and let the
+        # supervisor retry (its budget bounds a store that stays down)
+        exit({:replay_failed, e})
+    end
   end
 
   @impl true

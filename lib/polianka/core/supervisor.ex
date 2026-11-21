@@ -20,6 +20,8 @@ defmodule Polianka.Core.Supervisor do
       {Phoenix.PubSub, name: Polianka.PubSub},
       # single writer for edge events and commands (spec §9); /ws/edge conns call into it
       Polianka.EdgeLink.Core,
+      # agent tool calls forwarded by edges (hub_post, hub_result, ...): one serialized writer
+      Polianka.Core.ToolHandler,
       {DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one, max_restarts: 100, max_seconds: 10},
       %{
         id: PoliankaWeb.Supervisor,

@@ -19,8 +19,18 @@ defmodule Polianka.Edge.Supervisor do
         _ -> []
       end
 
+    # per-machine services (§7): spare worktree pools and warm build slots, only with role edge
+    machine =
+      if Keyword.get(opts, :edge, false) do
+        cache = Application.get_env(:polianka, :cache_dir)
+        [Polianka.Worktrees, {Polianka.BuildSlots, if(cache, do: [cache_dir: cache], else: [])}]
+      else
+        []
+      end
+
     children =
       link ++
+        machine ++
         [{DynamicSupervisor, name: Polianka.Sessions, strategy: :one_for_one, max_restarts: 100, max_seconds: 10}]
 
     Supervisor.init(children, strategy: :one_for_one, max_restarts: 5, max_seconds: 60)

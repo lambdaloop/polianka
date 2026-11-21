@@ -107,4 +107,24 @@ defmodule Polianka.Core.ToolHandlerTest do
     assert Reader.last_seq(store, @topic) == n2
     assert n2 == n + 1
   end
+  test "a handler started without a projection rebuilds it from the store", %{tmp_dir: dir} do
+    {store, h} = start(dir)
+    at = "2024-11-20T00:00:00Z"
+    {:ok, _} =
+      EventStore.append(store, @topic, [
+        %{"id" => "hello", "type" => "topic.hello", "ts" => at, "node" => "h", "payload" => %{"topic" => %{"id" => @topic, "name" => "golden", "root_session" => @root, "host" => "h"}}}
+      ])
+
+    r = call(h, 1, "ledger_append", %{"type" => "decision", "text" => "use b"})
+    assert r["ok"], inspect(r)
+    id = "L_" <> String.downcase(req(1))
+
+    {:ok, h2} = ToolHandler.start_link(name: nil, store: store, topic: @topic)
+    p = ToolHandler.projection(h2)
+    assert Db.exists?(p, "topics", @topic)
+    assert Db.get(p, "ledger_entries", id)["status"] != "superseded"
+    # the rebuilt handler can act on state it did not create itself
+    r2 = call(h2, 2, "ledger_supersede", %{"id" => id, "entry" => %{"text" => "use c"}, "reason" => "b broke"})
+    assert r2["ok"], inspect(r2)
+  end
 end
