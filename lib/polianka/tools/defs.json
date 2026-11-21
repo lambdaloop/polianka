@@ -1,0 +1,2273 @@
+{
+ "names": [
+  "hub_post",
+  "hub_result",
+  "hub_status",
+  "hub_ask",
+  "hub_ask_cancel",
+  "hub_access_request",
+  "hub_action",
+  "hub_action_cancel",
+  "hub_spawn",
+  "hub_send",
+  "hub_list",
+  "hub_kill",
+  "hub_session",
+  "contact_parent",
+  "ledger_append",
+  "ledger_query",
+  "ledger_supersede",
+  "hub_watch",
+  "hub_unwatch",
+  "hub_watches",
+  "intent_begin",
+  "intent_end",
+  "hub_spec",
+  "hub_fix",
+  "hub_handoff",
+  "hub_treevee",
+  "hub_idea",
+  "hub_thread",
+  "hub_cycle",
+  "hub_studio",
+  "hub_worktree",
+  "hub_suggest",
+  "hub_result_update",
+  "hub_results",
+  "propose_skill",
+  "hub_rule",
+  "report_update",
+  "hub_approve",
+  "hub_delegate",
+  "hub_git"
+ ],
+ "roles": {
+  "manager": [
+   "hub_post",
+   "hub_result",
+   "hub_status",
+   "hub_ask",
+   "hub_ask_cancel",
+   "hub_action",
+   "hub_action_cancel",
+   "hub_send",
+   "ledger_append",
+   "ledger_query",
+   "ledger_supersede",
+   "hub_results",
+   "hub_rule",
+   "report_update",
+   "hub_result_update",
+   "hub_handoff",
+   "hub_spawn",
+   "hub_list",
+   "hub_kill",
+   "hub_session",
+   "hub_suggest",
+   "hub_treevee",
+   "hub_watches",
+   "hub_unwatch",
+   "hub_approve",
+   "hub_delegate",
+   "hub_git",
+   "intent_begin",
+   "intent_end"
+  ],
+  "thread": [
+   "hub_post",
+   "hub_result",
+   "hub_status",
+   "hub_ask",
+   "hub_ask_cancel",
+   "hub_access_request",
+   "hub_action",
+   "contact_parent",
+   "hub_send",
+   "ledger_append",
+   "ledger_query",
+   "ledger_supersede",
+   "hub_results",
+   "hub_handoff",
+   "hub_rule",
+   "report_update",
+   "hub_spawn",
+   "hub_list",
+   "hub_kill",
+   "hub_watch",
+   "hub_unwatch",
+   "hub_watches",
+   "intent_begin",
+   "intent_end",
+   "hub_worktree",
+   "hub_suggest"
+  ],
+  "operator": [
+   "hub_post",
+   "hub_result",
+   "hub_status",
+   "hub_ask",
+   "hub_ask_cancel",
+   "hub_access_request",
+   "hub_action",
+   "contact_parent",
+   "hub_send",
+   "ledger_append",
+   "ledger_query",
+   "ledger_supersede",
+   "hub_results",
+   "hub_handoff",
+   "hub_rule",
+   "report_update",
+   "hub_spawn",
+   "hub_list",
+   "hub_kill",
+   "hub_watch",
+   "hub_unwatch",
+   "hub_watches",
+   "intent_begin",
+   "intent_end",
+   "hub_worktree",
+   "hub_suggest",
+   "propose_skill"
+  ],
+  "builder": [
+   "hub_post",
+   "hub_result",
+   "hub_status",
+   "hub_ask",
+   "hub_ask_cancel",
+   "hub_access_request",
+   "hub_action",
+   "contact_parent",
+   "hub_send",
+   "ledger_append",
+   "ledger_query",
+   "ledger_supersede",
+   "hub_results",
+   "hub_handoff",
+   "hub_rule",
+   "report_update",
+   "hub_spawn",
+   "hub_list",
+   "hub_kill",
+   "hub_watch",
+   "hub_unwatch",
+   "hub_watches",
+   "intent_begin",
+   "intent_end",
+   "hub_spec",
+   "hub_fix",
+   "hub_worktree"
+  ],
+  "worker": [
+   "hub_post",
+   "hub_result",
+   "hub_status",
+   "hub_ask",
+   "hub_ask_cancel",
+   "hub_access_request",
+   "hub_action",
+   "contact_parent",
+   "hub_send",
+   "ledger_append",
+   "ledger_query",
+   "ledger_supersede",
+   "hub_results",
+   "hub_rule",
+   "report_update",
+   "intent_begin",
+   "intent_end",
+   "hub_worktree"
+  ],
+  "studio": [
+   "hub_post",
+   "hub_result",
+   "hub_status",
+   "hub_ask",
+   "hub_ask_cancel",
+   "hub_access_request",
+   "hub_action",
+   "contact_parent",
+   "hub_send",
+   "ledger_append",
+   "ledger_query",
+   "ledger_supersede",
+   "hub_results",
+   "hub_handoff",
+   "hub_rule",
+   "report_update",
+   "hub_spawn",
+   "hub_list",
+   "hub_kill",
+   "intent_begin",
+   "intent_end",
+   "hub_studio",
+   "hub_suggest"
+  ],
+  "reviewer": [
+   "hub_post",
+   "hub_status",
+   "hub_ask",
+   "hub_access_request",
+   "contact_parent",
+   "hub_send",
+   "ledger_query",
+   "hub_results",
+   "hub_rule",
+   "report_update"
+  ],
+  "treevee_init": [
+   "hub_post",
+   "hub_result",
+   "hub_status",
+   "hub_ask",
+   "hub_ask_cancel",
+   "hub_access_request",
+   "hub_action",
+   "contact_parent",
+   "hub_send",
+   "ledger_append",
+   "ledger_query",
+   "ledger_supersede",
+   "hub_results",
+   "hub_handoff",
+   "hub_rule",
+   "report_update",
+   "hub_watch",
+   "hub_unwatch",
+   "hub_watches",
+   "hub_treevee"
+  ]
+ },
+ "defs": [
+  {
+   "name": "hub_post",
+   "label": "Hub post",
+   "description": "Post to Lili's feed (read later, often on a phone). takeaway: one line that stands alone. A figure or table beats prose: attach files; several numbers go in `tables`; a long report in `markdown` or a .md file, text short. level: fyi (default; your own chat) | milestone (also the topic chat: findings, finished steps, blockers, final summary) | plan (before big work) | scope_change. to_topic:true: any post to the topic chat. Never post the same thing twice.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "takeaway": {
+      "type": "string",
+      "description": "one-line takeaway"
+     },
+     "text": {
+      "type": "string",
+      "description": "markdown body"
+     },
+     "attachments": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        },
+        "url": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string",
+         "description": "guessed from the file"
+        },
+        "caption": {
+         "type": "string"
+        }
+       },
+       "required": []
+      }
+     },
+     "level": {
+      "type": "string",
+      "description": "fyi | milestone | plan | scope_change"
+     },
+     "to_topic": {
+      "type": "boolean"
+     },
+     "link_to": {
+      "type": "object",
+      "properties": {
+       "result": {
+        "type": "string"
+       },
+       "thread": {
+        "type": "string"
+       }
+      },
+      "required": []
+     },
+     "tables": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "title": {
+         "type": "string"
+        },
+        "columns": {
+         "type": "array",
+         "items": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "name": {
+              "type": "string"
+             },
+             "unit": {
+              "type": "string"
+             },
+             "format": {
+              "type": "string",
+              "description": ".3f | .1% | .2e | ,d | .3g"
+             },
+             "better": {
+              "type": "string",
+              "description": "higher|lower: highlight the best value"
+             }
+            },
+            "required": [
+             "name"
+            ]
+           }
+          ]
+         },
+         "description": "names or {name, unit?, format?, better?}; optional when rows are objects"
+        },
+        "rows": {
+         "type": "array",
+         "items": {},
+         "description": "arrays in column order, or objects keyed by column"
+        },
+        "note": {
+         "type": "string",
+         "description": "footnote (source, n, caveats)"
+        }
+       },
+       "required": [
+        "rows"
+       ]
+      },
+      "description": "≤ 8 inline tables"
+     },
+     "markdown": {
+      "type": "string",
+      "description": "long report, collapsed on the web; # heading = title"
+     }
+    },
+    "required": [
+     "takeaway"
+    ]
+   }
+  },
+  {
+   "name": "hub_result",
+   "label": "Result card",
+   "description": "Post a result card: one claim backed by evidence you produced (finding, comparison, measurement, negative result). claim: one line with the number and condition. Evidence: attachments and/or `tables` (metric columns better: higher|lower). Provenance is captured automatically. key=true only if it drives a decision. Results are accepted by default (a key result becomes a ledger fact); Lili can reject one, then you backtrack. supersedes: the result it corrects; series: slug for results of one kind.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "claim": {
+      "type": "string",
+      "description": "one-line claim"
+     },
+     "attachments": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        },
+        "url": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string",
+         "description": "guessed from the file"
+        },
+        "caption": {
+         "type": "string"
+        }
+       },
+       "required": []
+      },
+      "description": "evidence files; [] if tables or metrics are given"
+     },
+     "key": {
+      "type": "boolean"
+     },
+     "thread": {
+      "type": "string"
+     },
+     "supersedes": {
+      "type": "string"
+     },
+     "series": {
+      "type": "string"
+     },
+     "metrics": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "object",
+       "properties": {
+        "value": {
+         "type": "number"
+        },
+        "better": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "value"
+       ]
+      }
+     },
+     "text": {
+      "type": "string"
+     },
+     "tables": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "title": {
+         "type": "string"
+        },
+        "columns": {
+         "type": "array",
+         "items": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "name": {
+              "type": "string"
+             },
+             "unit": {
+              "type": "string"
+             },
+             "format": {
+              "type": "string",
+              "description": ".3f | .1% | .2e | ,d | .3g"
+             },
+             "better": {
+              "type": "string",
+              "description": "higher|lower: highlight the best value"
+             }
+            },
+            "required": [
+             "name"
+            ]
+           }
+          ]
+         },
+         "description": "names or {name, unit?, format?, better?}; optional when rows are objects"
+        },
+        "rows": {
+         "type": "array",
+         "items": {},
+         "description": "arrays in column order, or objects keyed by column"
+        },
+        "note": {
+         "type": "string",
+         "description": "footnote (source, n, caveats)"
+        }
+       },
+       "required": [
+        "rows"
+       ]
+      },
+      "description": "≤ 8 inline tables"
+     },
+     "markdown": {
+      "type": "string",
+      "description": "long report, collapsed on the web; # heading = title"
+     },
+     "label": {
+      "type": "string",
+      "description": "observed (default) | inferred | speculative"
+     },
+     "confidence": {
+      "type": "string",
+      "description": "low | med | high"
+     },
+     "evidence": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "type": {
+         "type": "string",
+         "description": "output | commit | figure | paper | result | history"
+        },
+        "ref": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "type",
+        "ref"
+       ]
+      }
+     }
+    },
+    "required": [
+     "claim",
+     "attachments"
+    ]
+   }
+  },
+  {
+   "name": "report_update",
+   "label": "Update report",
+   "description": "Update your living report (Lili's main view of your work). Send only what changed, as ops on block ids: set (merge fields; on a new id give kind) | add {kind, …, after?} | remove {id} | move {id, after}. Kinds: now {doing, next, done_when:[[text, done]]} (id now) · claim {text, label: observed|inferred|speculative, confidence: low|med|high, evidence:[{type, ref}]} · figure {attachment (path) | blob, caption, made_by} · table {title, columns, rows} · text {title?, md} · list · commits {items:[{sha, msg}]} · assumptions · notdone · link. result: the one-line result (never a speculative claim). pin: 1–3 of your post or result ids the reader must see first ([] clears). Your posts and results are already on the page: a figure block repeating a post's figure, or a claim restating your result, is dropped (pin it instead). body: markdown → one text block. ≤ 12 blocks. Returns the outline.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "ops": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "op": {
+         "type": "string",
+         "description": "set | add | remove | move"
+        },
+        "id": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string"
+        },
+        "after": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        }
+       },
+       "required": [
+        "op"
+       ],
+       "additionalProperties": true
+      }
+     },
+     "result": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "title": {
+      "type": "string"
+     },
+     "subtitle": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "body": {
+      "type": "string",
+      "description": "markdown → one text block"
+     },
+     "note": {
+      "type": "string",
+      "description": "why, one line"
+     },
+     "pin": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "1–3 post or result ids shown first on your report ([] clears)"
+     },
+     "next": {
+      "type": "string",
+      "description": "manager | none: manager = the manager must act on your next report (deploy, next build, relay to Lili); it wakes the manager. Omit otherwise"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "hub_status",
+   "label": "Hub status",
+   "description": "Set your status line for Lili (status_detail ≤ 120 chars, next_step ≤ 200, or flag a surprise); it is also your report's Now (doing / next). Keep it current at milestones; cheap, never posted to feeds.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "status_detail": {
+      "type": "string"
+     },
+     "next_step": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "surprise": {
+      "type": "string"
+     },
+     "waiting_on": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "sessions (names) you wait for: you are woken with their commits, done reports and ✔ (replaces your list; [] clears it)"
+     },
+     "quiet": {
+      "type": "boolean",
+      "description": "true: this turn is housekeeping (no news for Lili); the topic view hides it"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "hub_ask",
+   "label": "Ask Lili",
+   "description": "Ask Lili a decision; returns at once, her answer arrives later as a message. takeaway: the decision (≤ 120 chars); body: context + evidence; options: 2–5 {id, label, consequence}; recommended; meanwhile (required if blocking). Several decisions at once: `questions` [{id, question, why, options, recommended?, allow_free_text?, multi?}] (1–8; one card, Lili answers them one at a time; one answer message keyed by question id, marking \"= recommended\" or \"changed from recommended\"; allow_partial lets her skip some; not with irreversible_class). A blocking ask ends your turn: stop, don't poll. irreversible_class (data_delete|publish|upload): pre-approve a gated action. Optional card rows: unblocks, reversible, files, risk.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string",
+      "description": "question (default) | review"
+     },
+     "takeaway": {
+      "type": "string"
+     },
+     "body": {
+      "type": "string",
+      "description": "markdown ≤ 4000 chars"
+     },
+     "options": {
+      "type": "array",
+      "items": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "label": {
+           "type": "string"
+          },
+          "consequence": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "id",
+          "label"
+         ]
+        }
+       ]
+      }
+     },
+     "questions": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "question": {
+         "type": "string"
+        },
+        "options": {
+         "type": "array",
+         "items": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "id": {
+              "type": "string"
+             },
+             "label": {
+              "type": "string"
+             },
+             "consequence": {
+              "type": "string"
+             }
+            },
+            "required": [
+             "id",
+             "label"
+            ]
+           }
+          ]
+         }
+        },
+        "recommended": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         ]
+        },
+        "allow_free_text": {
+         "type": "boolean"
+        },
+        "multi": {
+         "type": "boolean"
+        },
+        "why": {
+         "type": "string",
+         "description": "why you ask it, one line (shown with the question)"
+        },
+        "skip": {
+         "type": "boolean",
+         "description": "false: can't be skipped"
+        }
+       },
+       "required": [
+        "id",
+        "question",
+        "options"
+       ]
+      }
+     },
+     "allow_partial": {
+      "type": "boolean",
+      "description": "questions: Lili may skip some (you get `skipped: q…`)"
+     },
+     "recommended": {
+      "type": "string"
+     },
+     "evidence": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        },
+        "url": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string",
+         "description": "guessed from the file"
+        },
+        "caption": {
+         "type": "string"
+        }
+       },
+       "required": []
+      }
+     },
+     "irreversible_class": {
+      "type": "string"
+     },
+     "blocking": {
+      "type": "boolean"
+     },
+     "meanwhile": {
+      "type": "string"
+     },
+     "allow_free_text": {
+      "type": "boolean"
+     },
+     "supersedes": {
+      "type": "string"
+     },
+     "unblocks": {
+      "type": "string",
+      "description": "what her answer unblocks, one line"
+     },
+     "reversible": {
+      "type": "boolean",
+      "description": "false = can't be undone (shown on the card)"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "files the decision touches (default: your worktree's changed files)"
+     },
+     "risk": {
+      "type": "string",
+      "description": "one-line risk"
+     }
+    },
+    "required": [
+     "takeaway"
+    ]
+   }
+  },
+  {
+   "name": "hub_access_request",
+   "label": "Request access",
+   "description": "Ask Lili for more access in ONE call: add {write, data_write, commit, network, jobs} (everything you need, as one card), why. To get a recurring upload / publish / delete allowed, propose a standing grant instead of asking in chat: add {upload:{hosts:[\"api.example.org\"]}} | {publish:{remotes:[\"origin\"]}} | {data_delete:{paths:[\"/nrs/x/y/**\"]}} → one card with a single [Allow] (this topic, 24 h). Only she decides; end your turn unless meanwhile.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "add": {},
+     "why": {
+      "type": "string"
+     },
+     "meanwhile": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "add",
+     "why"
+    ]
+   }
+  },
+  {
+   "name": "hub_ask_cancel",
+   "label": "Cancel ask",
+   "description": "Cancel one of your open asks (it no longer matters).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "reason"
+    ]
+   }
+  },
+  {
+   "name": "hub_action",
+   "label": "Action",
+   "description": "Run a named action outside your sandbox (listed in the actions section of your prompt; a restart or deploy, say). name + args are checked against the topic's declaration; Lili approves per its entry (a one-tap card, a standing grant, or none). You get ONE message with the outcome. Never works around a refusal.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "the action name"
+     },
+     "args": {
+      "type": "object",
+      "additionalProperties": {},
+      "description": "argument name → value"
+     },
+     "why": {
+      "type": "string",
+      "description": "one line for Lili's card"
+     },
+     "supersedes": {
+      "type": "string",
+      "description": "id of your earlier action card still waiting for Lili: it is withdrawn once this request is accepted"
+     }
+    },
+    "required": [
+     "name"
+    ]
+   }
+  },
+  {
+   "name": "hub_action_cancel",
+   "label": "Withdraw action request",
+   "description": "Withdraw an action request (a hub_action card) that is still waiting for Lili, e.g. a deploy that a newer request replaced: id (from the 'waiting for Lili's approval' message or its card), reason (one line; Lili sees it on the card and the requester is told). It only removes the card: it never approves or runs anything, and does nothing once she has answered. The manager can withdraw any action request of the topic. A newer request for the same action with only a different ref/sha already withdraws your older pending one.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "reason"
+    ]
+   }
+  },
+  {
+   "name": "hub_spawn",
+   "label": "Spawn session",
+   "description": "Start a child session for substantial independent work: readable slug name, precise task, done_when. context: fresh (default; the card carries ledger + policies) | fork (only if it needs this conversation). mode: research|ops|build|studio (default: yours; only the manager starts build sessions). access: the narrowest fit (default: the mode's template). Beyond your own access it is a proposal (v1), not a session, until Lili starts it. To revise a waiting proposal call hub_spawn again with the same name: every field (task, model, thinking, mode, access, done_when, title) is revisable, unset fields keep their value, and Start runs the latest version. Its report arrives as a message; never poll.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "task": {
+      "type": "string",
+      "description": "required for a new name; optional when revising a waiting proposal"
+     },
+     "model": {
+      "type": "string",
+      "description": "e.g. haiku, sonnet, provider/id[:thinking]; default: the mode's default, else yours"
+     },
+     "thinking": {
+      "type": "string",
+      "description": "off|minimal|low|medium|high|xhigh"
+     },
+     "context": {
+      "type": "string"
+     },
+     "mode": {
+      "type": "string"
+     },
+     "role": {
+      "type": "string"
+     },
+     "effort": {
+      "type": "string"
+     },
+     "done_when": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "thread": {
+      "type": "string",
+      "description": "exploration thread T<n>"
+     },
+     "waiting_on": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "sessions (names) this one waits for: it is woken with their commits, done reports and ✔; shown as 'waiting on X' in the hub"
+     },
+     "access": {
+      "description": "{write[], cwd (subfolder it runs in), commit, network: off|hub-only|on, jobs, data_write[], confirm_deletes (ask Lili before deleting files; default off, on for ops), notes}"
+     },
+     "start": {
+      "type": "boolean"
+     },
+     "harness": {
+      "type": "string",
+      "description": "pi | jcode: which agent runs it (default: the topic's default_harness, else pi). Use jcode when Lili asks for it."
+     }
+    },
+    "required": [
+     "name"
+    ]
+   }
+  },
+  {
+   "name": "hub_rule",
+   "label": "Propose a rule",
+   "description": "After Lili rejects or revises your work with a reason, draft ONE narrow rule from her feedback that would have avoided it (text: one line). modes: the modes it applies to (default: yours); level: deprecated, ignored (rules are topic rules); source_ref: the artifact it came from, e.g. \"result r_… v1\". Lili keeps, edits or drops it; nothing is a rule until she keeps it. Skip it when the feedback doesn't generalize.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string"
+     },
+     "modes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "level": {
+      "type": "string",
+      "description": "deprecated: ignored"
+     },
+     "source_ref": {
+      "type": "string"
+     },
+     "why": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "text"
+    ]
+   }
+  },
+  {
+   "name": "hub_send",
+   "label": "Message session",
+   "description": "Message any session in this topic by name (\"manager\" = the topic manager); it acts on it and can reply the same way. as: follow_up (default) | steer. model/thinking (your descendants only) switch its model first (text optional then). A session Lili stopped is not woken by this (the message is kept as context) unless lili_asked is true.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "as": {
+      "type": "string",
+      "description": "follow_up | steer"
+     },
+     "model": {
+      "type": "string",
+      "description": "e.g. haiku, opus, provider/id[:thinking]"
+     },
+     "thinking": {
+      "type": "string",
+      "description": "off|minimal|low|medium|high|xhigh"
+     },
+     "lili_asked": {
+      "type": "boolean",
+      "description": "manager only: set true to resume a session Lili stopped, and only when she asked for it"
+     }
+    },
+    "required": [
+     "to"
+    ]
+   }
+  },
+  {
+   "name": "hub_session",
+   "label": "Session lifecycle",
+   "description": "Only when Lili's latest message asks for it: op complete (mark ✔ done; outcome: one line; children: complete|keep) | reopen (a ✔ session; text: optional message) | archive | unarchive (complete or stopped sessions). Never on your own initiative.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "op": {
+      "type": "string",
+      "description": "complete | reopen | archive | unarchive"
+     },
+     "name": {
+      "type": "string",
+      "description": "session name or id"
+     },
+     "outcome": {
+      "type": "string"
+     },
+     "children": {
+      "type": "string",
+      "description": "complete | keep"
+     },
+     "text": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "op",
+     "name"
+    ]
+   }
+  },
+  {
+   "name": "hub_list",
+   "label": "List sessions",
+   "description": "List your sessions (the manager: the whole topic) with mode, model, status, next step and cost.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "scope": {
+      "type": "string"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "hub_kill",
+   "label": "Stop session",
+   "description": "Stop a session and its descendants (its open asks are cancelled).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "session name or id"
+     },
+     "reason": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "name": "contact_parent",
+   "label": "Contact parent",
+   "description": "Reach your parent. reason: message (a question/request for the parent agent to act on; it replies via hub_send) | blocked (a report for Lili: say exactly what would unblock you) | fyi (report) | done (your report has its result line; report.json is derived from it; then stop). turn_kind: housekeeping for a turn with no news (the topic view hides it). Don't wait or poll afterwards.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "message": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "turn_kind": {
+      "type": "string",
+      "description": "work (default) | housekeeping"
+     },
+     "next": {
+      "type": "string",
+      "description": "manager | none: set manager only when the manager itself must act on this report (a deploy, the next build, relaying to Lili); it wakes the manager. Omit it for reports that are just for Lili"
+     }
+    },
+    "required": [
+     "message",
+     "reason"
+    ]
+   }
+  },
+  {
+   "name": "ledger_append",
+   "label": "Ledger append",
+   "description": "Record a durable self-contained line in the topic ledger (survives compaction, shown to every session). type: fact (evidence links) | agreement (cite source_msg or fields.ask) | policy (restrictions only) | assumption | thread | dead_end (fields.reason) | question | glossary (fields.term/expansion; every short code needs one).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string",
+      "description": "≤ 300 chars"
+     },
+     "body": {
+      "type": "string"
+     },
+     "level": {
+      "type": "string",
+      "description": "deprecated: ignored (there is only the topic ledger)"
+     },
+     "tags": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "links": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "kind": {
+         "type": "string"
+        },
+        "ref": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "kind",
+        "ref"
+       ]
+      }
+     },
+     "thread": {
+      "type": "string"
+     },
+     "pinned": {
+      "type": "boolean"
+     },
+     "scope": {
+      "type": "object",
+      "properties": {
+       "nodes": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "modes": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      },
+      "required": []
+     },
+     "source_msg": {
+      "type": "object",
+      "properties": {
+       "session_file": {
+        "type": "string"
+       },
+       "entry_id": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "session_file",
+       "entry_id"
+      ]
+     },
+     "fields": {
+      "type": "object",
+      "additionalProperties": {}
+     }
+    },
+    "required": [
+     "type",
+     "text"
+    ]
+   }
+  },
+  {
+   "name": "ledger_query",
+   "label": "Ledger query",
+   "description": "Search the topic ledger (effective for you) before relying on remembered facts: types, tags, text, thread, status (active|all|proposed), pinned, level, since, ids.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "types": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "tags": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "text": {
+      "type": "string"
+     },
+     "roles": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "status": {
+      "type": "string"
+     },
+     "pinned": {
+      "type": "boolean"
+     },
+     "thread": {
+      "type": "string"
+     },
+     "level": {
+      "type": "string",
+      "description": "deprecated: ignored"
+     },
+     "since": {
+      "type": "string"
+     },
+     "ids": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "limit": {
+      "type": "number"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "ledger_supersede",
+   "label": "Ledger supersede",
+   "description": "Replace a ledger entry with a corrected one (reason required; entry: the new entry, type defaults to the old one's). Lili's entries can only be changed by her: yours becomes a proposal.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "entry": {
+      "type": "object",
+      "properties": {
+       "text": {
+        "type": "string"
+       },
+       "type": {
+        "type": "string"
+       },
+       "body": {
+        "type": "string"
+       },
+       "tags": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "fields": {
+        "type": "object",
+        "additionalProperties": {}
+       }
+      },
+      "required": [
+       "text"
+      ]
+     },
+     "reason": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "entry",
+     "reason"
+    ]
+   }
+  },
+  {
+   "name": "hub_watch",
+   "label": "Watch",
+   "description": "Watch long-running external work instead of polling: runs the read-only `check` every `every`, detects done/fail (regex, exit code, json), progress (regex → % + ETA), stalls and idleness, and wakes you with a short digest + your `wake` note. Register it in the turn you start the work, then end the turn. Returns the first check result.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "check": {
+      "type": "string"
+     },
+     "every": {
+      "type": "string"
+     },
+     "timeout": {
+      "type": "string"
+     },
+     "cwd": {
+      "type": "string"
+     },
+     "done_when": {
+      "type": "object",
+      "properties": {
+       "regex": {
+        "type": "string"
+       },
+       "exit_code": {
+        "anyOf": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "array",
+          "items": {
+           "type": "number"
+          }
+         }
+        ]
+       },
+       "exit_code_not": {
+        "type": "array",
+        "items": {
+         "type": "number"
+        }
+       },
+       "json": {
+        "type": "object",
+        "properties": {
+         "path": {
+          "type": "string"
+         },
+         "equals": {}
+        },
+        "required": [
+         "path",
+         "equals"
+        ]
+       }
+      },
+      "required": []
+     },
+     "fail_when": {
+      "type": "object",
+      "properties": {
+       "regex": {
+        "type": "string"
+       },
+       "exit_code": {
+        "anyOf": [
+         {
+          "type": "number"
+         },
+         {
+          "type": "array",
+          "items": {
+           "type": "number"
+          }
+         }
+        ]
+       },
+       "exit_code_not": {
+        "type": "array",
+        "items": {
+         "type": "number"
+        }
+       },
+       "json": {
+        "type": "object",
+        "properties": {
+         "path": {
+          "type": "string"
+         },
+         "equals": {}
+        },
+        "required": [
+         "path",
+         "equals"
+        ]
+       }
+      },
+      "required": []
+     },
+     "progress": {
+      "type": "object",
+      "properties": {
+       "regex": {
+        "type": "string"
+       },
+       "source": {
+        "type": "string"
+       },
+       "log_path": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "regex"
+      ]
+     },
+     "stalled_when": {
+      "type": "object",
+      "properties": {
+       "no_log_growth": {
+        "type": "string"
+       },
+       "log_path": {
+        "type": "string"
+       },
+       "size_cmd": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "no_log_growth"
+      ]
+     },
+     "idle_when": {
+      "type": "object",
+      "properties": {
+       "cmd": {
+        "type": "string"
+       },
+       "threshold": {
+        "type": "number"
+       },
+       "below": {
+        "type": "boolean"
+       },
+       "for": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "cmd",
+       "threshold"
+      ]
+     },
+     "max_runtime": {
+      "type": "string"
+     },
+     "near_limit": {
+      "type": "object",
+      "properties": {
+       "at": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "at"
+      ]
+     },
+     "wake": {
+      "type": "string"
+     },
+     "wake_on": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "guard": {
+      "type": "string"
+     },
+     "digest": {
+      "type": "object",
+      "properties": {
+       "tail_lines": {
+        "type": "number"
+       },
+       "extra_cmd": {
+        "type": "string"
+       }
+      },
+      "required": []
+     },
+     "intent": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "check",
+     "wake"
+    ]
+   }
+  },
+  {
+   "name": "hub_unwatch",
+   "label": "Remove watch",
+   "description": "Remove one of your watches (or a descendant's).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "name": "hub_watches",
+   "label": "List watches",
+   "description": "List the topic's watches: state, progress, ETA, last check, owner, and any tripped guard. Manager: pass reset_guard + note to clear a watch guard (an advisory trip clears itself; a runaway hard stop needs this).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "all": {
+      "type": "boolean"
+     },
+     "reset_guard": {
+      "type": "string",
+      "description": "manager only: the guard group to clear (usually \"default\"), after a diagnosis"
+     },
+     "note": {
+      "type": "string",
+      "description": "with reset_guard: the diagnosis, one or two sentences"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "intent_begin",
+   "label": "Intent begin",
+   "description": "Record a side effect the extension can't see (a job submit, a script that uploads, a web API call) BEFORE doing it (declare every output path in details.outputs); call intent_end after.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "description": "compute_submit | download | upload | publish | data_delete | custom"
+     },
+     "details": {
+      "type": "object",
+      "properties": {
+       "summary": {
+        "type": "string"
+       },
+       "cmd": {
+        "type": "string"
+       },
+       "expected_effect": {
+        "type": "string"
+       },
+       "verify_cmd": {
+        "type": "string"
+       },
+       "idempotent": {
+        "type": "boolean"
+       },
+       "idempotency_key": {
+        "type": "string"
+       },
+       "outputs": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      },
+      "required": [
+       "summary"
+      ]
+     }
+    },
+    "required": [
+     "action",
+     "details"
+    ]
+   }
+  },
+  {
+   "name": "intent_end",
+   "label": "Intent end",
+   "description": "Close an intent you began: outcome ok | failed | launched. Also settles one recovery handed back to you after a restart: ok = it happened, failed = it did not.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "outcome": {
+      "type": "string"
+     },
+     "evidence": {
+      "type": "string"
+     },
+     "extracted": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "id",
+     "outcome"
+    ]
+   }
+  },
+  {
+   "name": "hub_spec",
+   "label": "Build spec",
+   "description": "Build gate: op draft {title|path} creates dev/specs/<task>.md; submit {path, label?, est_lines?} asks Lili to approve it (tracked code stays read-only until then; approval makes the spec's files writable); a revision of an approved spec that only folds in what Lili asked for: submit {path, amend: <what, who relayed>} (recorded, no new approval; one card with the diff only for a change you start that adds files); small fix: label=fix or est_lines < 150 skips the wait (submit {title, label: fix} needs no spec file; Lili is told and can still reject it); tasks {path, tasks:[{title, owns[], accept[]}]} registers worker tasks; summary {path, text} checks the finished change against the spec; status {path?}.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "op": {
+      "type": "string",
+      "description": "draft | submit | tasks | summary | status"
+     },
+     "path": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "revise": {
+      "type": "boolean"
+     },
+     "tasks": {
+      "type": "array",
+      "items": {}
+     },
+     "tasks_path": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "suggestion": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string",
+      "description": "fix = small fix, no approval wait"
+     },
+     "est_lines": {
+      "type": "number"
+     },
+     "amend": {
+      "type": "string",
+      "description": "changes Lili asked for after approval (who relayed it, what): folds the edit into the approved spec, no new approval"
+     }
+    },
+    "required": [
+     "op"
+    ]
+   }
+  },
+  {
+   "name": "hub_fix",
+   "label": "Fix diff",
+   "description": "Fix gate: submit {root_cause, evidence?, diff_path?|worktree?, tests?, risk?} sends your diff for Lili's approval; polianka commits exactly that diff. withdraw cancels your open submission.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "op": {
+      "type": "string",
+      "description": "submit | withdraw"
+     },
+     "root_cause": {
+      "type": "string"
+     },
+     "evidence": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "diff_path": {
+      "type": "string"
+     },
+     "worktree": {
+      "type": "string"
+     },
+     "tests": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "risk": {
+      "type": "string"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "hub_handoff",
+   "label": "Handoff",
+   "description": "Hand off to a fresh session: note = markdown with ## Takeaway, ## Goal, ## State, ## Next steps, ## Open loops, ## Key files, ## Not yet in the ledger. The new session reads your report's outline and restates Now and Open in its first message. During a handoff prep it saves the note and ends your turn; otherwise it starts a handoff (Lili approves when present).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "note": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "note"
+    ]
+   }
+  },
+  {
+   "name": "hub_treevee",
+   "label": "Treevee",
+   "description": "Treevee runs: op propose {name, goal, targets?, why} (manager; only Lili starts it); the run's initializer: init {name, targets[], eval_cmd, heldout_cmd?, optim_mode, max_iters?, …} scaffolds dev/treevee/<name>/; audit {name}; submit {name, fresh?, viz?} asks Lili to launch; wrapup {name, top_k?}; suggest {name} files a build suggestion; status {name?}.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "op": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "op"
+    ],
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "hub_idea",
+   "label": "Idea",
+   "description": "Ideas inbox (on when Lili enables idea triage): her messages arrive tagged [idea I-nnnn]; triage each one in the same turn. op triage {id, action, note, thread?, priority?}: thread (worth its own session: spawn it, or queue with a priority) | merge (same as an existing session: hub_send it there; say why) | answer (it was a question: answer it) | note (a fact or preference, linked to the ledger) | queue (good, not now) | drop (say why; Lili sees drops). Don't silently reinterpret an idea; if it conflicts with the framing, say so. op list {status?: open|all}.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "op": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "action": {
+      "type": "string"
+     },
+     "thread": {
+      "type": "string"
+     },
+     "note": {
+      "type": "string"
+     },
+     "priority": {
+      "type": "string"
+     },
+     "ledger": {
+      "type": "string"
+     },
+     "why": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "op"
+    ]
+   }
+  },
+  {
+   "name": "hub_thread",
+   "label": "Exploration thread",
+   "description": "Exploration threads track the topic's questions: op create {question, kind?, budget?: {wall_min?, cost_usd?, jobs?}, ideas?[]} → T<n> (then hub_spawn{thread: T<n>, …}); update {id, status?, question?, budget?, session?, report?, note?}; conclude {id, verdict, evidence[]} (only with evidence links; negative is a verdict); drop {id, note}.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "op": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "question": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string"
+     },
+     "budget": {},
+     "ideas": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "status": {
+      "type": "string"
+     },
+     "session": {
+      "type": "string"
+     },
+     "report": {
+      "type": "string"
+     },
+     "verdict": {
+      "type": "string"
+     },
+     "evidence": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "note": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "op"
+    ]
+   }
+  },
+  {
+   "name": "hub_cycle",
+   "label": "Exploration cycle",
+   "description": "Autonomous exploration cycles (only when Lili turned them on): plan from open ideas, the last synthesis, threads and reports (at most the max sessions, one challenging the framing), then op start {threads[]}; steer and kill as reports land; synthesized once you've written the synthesis; brief {path?} posts the briefing (takeaway, what changed, one key figure, a line per thread with its verdict, contradictions, next steps, what needs Lili); status. Under hold no cycle starts.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "op": {
+      "type": "string"
+     },
+     "threads": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "path": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "op"
+    ]
+   }
+  },
+  {
+   "name": "hub_studio",
+   "label": "Studio version",
+   "description": "Studio: version {set, path|files, note?} posts an immutable copy of a figure or text file for Lili to compare and pick; discard {set, v}.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "op": {
+      "type": "string"
+     },
+     "set": {
+      "type": "string"
+     },
+     "path": {
+      "type": "string"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "note": {
+      "type": "string"
+     },
+     "v": {
+      "type": "number"
+     }
+    },
+    "required": [
+     "set"
+    ]
+   }
+  },
+  {
+   "name": "hub_worktree",
+   "label": "Worktree",
+   "description": "Worktrees. A build gets its own git worktree dev/worktrees/<name> on branch polianka/wt/<topic>/<name>, created at spawn from main (hub_worktree create; the repo is the one your cwd is in). It is writable at once: dev/worktrees/ is mounted read-write in your sandbox from the start, so creating one never restarts the session. Edit and test only there, with node_modules/.pixi already linked. hub_worktree commit {message} commits the whole worktree (never git commit). When tests pass, hub_worktree land rebases on main and fast-forwards it, then removes the worktree. To bring main (or any branch) into your worktree first: hub_worktree merge {from, into: <your worktree>}. The manager deploys a commit that is on main (hub_action deploy <sha>); never deploy an unlanded sha. Don't use git worktree, git stash or git apply in the shared checkout.\n\nOps: create {name, base?, purpose?: experiment|suggestion|fix, repo?} → dev/worktrees/<name> of the git repo your cwd is in, writable at once (no restart), node_modules/.pixi linked; commit {name, message?} commits the whole worktree (polianka makes the commit, never `git commit`); diff {name, base?}; list; land {name, tests, check?} rebases on main and fast-forwards it under the checkout lock, then removes the worktree (tests = the suites you ran and their result; check = a command polianka runs in the worktree first); merge {from, into, strategy?: merge|ff|rebase|squash, message?, check?} merges any branch, worktree name, tag or sha into YOUR worktree (name or branch) in a temporary worktree: bring main in, resolve conflicts there (a conflict aborts cleanly and lists the files; nothing is half-merged), commit, then land (merging into main is land); remove {name} (uncommitted work needs Lili's confirmation).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "op": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "base": {
+      "type": "string"
+     },
+     "purpose": {
+      "type": "string"
+     },
+     "message": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "repo": {
+      "type": "string"
+     },
+     "tests": {
+      "type": "string"
+     },
+     "check": {
+      "type": "string"
+     },
+     "from": {
+      "type": "string"
+     },
+     "into": {
+      "type": "string"
+     },
+     "strategy": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "op"
+    ]
+   }
+  },
+  {
+   "name": "hub_approve",
+   "label": "Approve for Lili",
+   "description": "Manager only. Answer a routine card for Lili under her standing delegation (she allows it on a card or in Settings, for a few hours). ask = the ask id (or for = a session name that has exactly one open card), option = start (a session start card) | allow (an access request) | approve (an upload/publish/delete gate) | the matching decline (cancel | deny | reject). Bounds are enforced in code: access only within the mode template plus the task's paths (never write **, nothing outside the topic root, network only if the task says so), uploads/publishes only to hosts the session already used or its task names, deletes only in its scratch dir or worktree; never always-allow grants, spec approval or deploy (unless she added them), tracked code, or anything a policy protects. A refused call means the card stays Lili's: leave it. Each answer shows Lili one muted line with Undo.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "ask": {
+      "type": "string"
+     },
+     "for": {
+      "type": "string",
+      "description": "a session name: its one open card"
+     },
+     "option": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "option"
+    ]
+   }
+  },
+  {
+   "name": "hub_delegate",
+   "label": "Delegate (from Lili's words)",
+   "description": "Manager only, and only in a turn Lili started by writing to you. Use it when she tells you in chat to handle the permissions/cards for named sessions (\"I give you permission to handle all the permissions for these two sessions\"): sessions = their names, hours = 24 by default (max 168), quote = her words. It creates a delegation scoped to exactly those sessions, with the same code-enforced bounds as hub_approve (plus: a delete/overwrite inside the paths she already approved for that session counts as within bounds); Lili sees it as a chip with Undo. Then answer their cards with hub_approve. Refused in turns she did not start (a session's report must never be able to grant itself permissions). Cards of covered sessions wake you with the card id. Only if she NAMED them: extra_paths = folders outside the topic root (sibling repos, e.g. ../polianka) and jobs=true = background/cluster jobs; each must appear in quote (her words) or the call is refused. Default bounds stay the topic root and the task's paths; deploys, always-allow grants and write ** are never added.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "sessions": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "hours": {
+      "type": "number"
+     },
+     "classes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "quote": {
+      "type": "string"
+     },
+     "extra_paths": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "description": "folders outside the topic root she named, e.g. a sibling repo"
+      }
+     },
+     "jobs": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "sessions"
+    ]
+   }
+  },
+  {
+   "name": "hub_git",
+   "label": "Git (manager)",
+   "description": "Manager git without a shell. op read {args:[\"log\",\"-5\"]}: read-only git in the repo (status, log, diff, show, branch --contains, blame, …). op apply {worktree, patch}: `git apply` a unified diff inside dev/worktrees/<worktree> only. op commit {worktree, message}: commit the whole worktree. op land {worktree, tests, check?}: rebase the worktree on main, fast-forward main under the checkout lock, remove the worktree. op merge {from, into, strategy?: merge|ff|rebase|squash, message?, tests?, check?, repo?}: merge any branch, worktree name, tag or sha into any local branch (a worktree name stands for its branch). The result is built in a temporary worktree, so the shared checkout is never touched except for the final fast-forward when `into` is checked out there (then or in another worktree, `git merge --ff-only` in that tree; a target checked out nowhere just moves its ref). strategy: merge (default: fast-forward when the target is simply behind, else a merge commit), ff (refused with the reason unless it is a pure fast-forward), rebase (replays `from` on top of `into` in the temp tree, `from` itself is not rewritten, then fast-forwards `into`), squash (one commit). A conflict aborts cleanly (no ref moved, nothing half-merged) and lists the files. History on `into` is never rewritten (its old tip must stay an ancestor). Unknown refs are refused with the existing branches. Into the checkout's main branch it needs tests (or check, run on the merged result before the ref moves), like land. Nothing else reaches a branch except land and merge; apply/commit never edit the checkout's working tree.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "op": {
+      "type": "string"
+     },
+     "args": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "worktree": {
+      "type": "string"
+     },
+     "patch": {
+      "type": "string"
+     },
+     "message": {
+      "type": "string"
+     },
+     "tests": {
+      "type": "string"
+     },
+     "check": {
+      "type": "string"
+     },
+     "from": {
+      "type": "string"
+     },
+     "into": {
+      "type": "string"
+     },
+     "strategy": {
+      "type": "string"
+     },
+     "repo": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "op"
+    ]
+   }
+  },
+  {
+   "name": "hub_suggest",
+   "label": "Build suggestion",
+   "description": "File a build suggestion for a code change you tried (worktree or monkeypatch): title, what, why, evidence (result/ledger ids), worktree name (its committed diff is the patch) or an inline unified diff. Lili decides whether to build it.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string"
+     },
+     "what": {
+      "type": "string"
+     },
+     "why": {
+      "type": "string"
+     },
+     "evidence": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "worktree": {
+      "type": "string"
+     },
+     "patch": {
+      "type": "string"
+     },
+     "graduated_from": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "title",
+     "what",
+     "why"
+    ]
+   }
+  },
+  {
+   "name": "hub_result_update",
+   "label": "Promote result",
+   "description": "Promote a child's noted result to key (when you use it in a briefing or decision), or regroup it (series/thread). Cannot change status or claim; Lili can undo.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "result": {
+      "type": "string"
+     },
+     "key": {
+      "type": "boolean"
+     },
+     "series": {
+      "type": "string"
+     },
+     "thread": {
+      "type": "string"
+     },
+     "reason": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "result"
+    ]
+   }
+  },
+  {
+   "name": "hub_results",
+   "label": "List results",
+   "description": "List this topic's result cards (id, status, key, claim) to check what is established before claiming.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "status": {
+      "type": "string"
+     },
+     "key": {
+      "type": "boolean"
+     },
+     "series": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "number"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "propose_skill",
+   "label": "Propose skill",
+   "description": "Propose a pi skill for a workflow you've done 2–3 times: name, a description saying what it does AND when to use it, a step-by-step body with exact commands and pitfalls, optional files (scripts/, references/, assets/). Lili adopts, trials or rejects it; never install skills yourself.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string"
+     },
+     "body": {
+      "type": "string"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        },
+        "content": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path",
+        "content"
+       ]
+      }
+     },
+     "evidence": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "supersedes_proposal": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "description",
+     "body"
+    ]
+   }
+  }
+ ]
+}

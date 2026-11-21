@@ -1,0 +1,271 @@
+defmodule Polianka.Tools do
+  @moduledoc """
+  Polianka custom agent tools (spec §4.1, §5.1, §13a), answered by `Session.Server`.
+
+      Polianka.Tools.call(ctx, "hub_post", %{"takeaway" => "..."})
+      #=> {:ok, %{"text" => "...", "details" => %{...}}} | {:error, reason}
+
+  Tool names, descriptions and argument schemas come from `lib/polianka/tools/defs.json`
+  (generated from the TS tool table, see `gen_defs.mjs`) minus the tools pruned in §4.2
+  (`Polianka.Tools.Defs.pruned/0`). Arguments are validated before anything runs; the
+  outbox frame is validated against the protocol bundle's `ToolReqFrame`.
+
+  ## The ctx contract
+
+  `ctx` is a map. Only `:session_id`, `:topic` and `:outbox` are required; every other
+  callback is optional and a tool that needs a missing one returns `{:error, _}`.
+  No callback may raise past us: exceptions and exits are caught and become `{:error, _}`.
+
+    * `:session_id` (string), `:topic` (string), `:cwd` (string | nil), `:role` (string | nil).
+    * `:outbox` `(frame :: map) -> :ok | {:error, term}`: durably queue a `ToolReqFrame`
+      (`%{"t" => "tool_req", "req_id" => ulid, "tool", "args", "session_id", "cwd"}`) in
+      the edge outbox. `req_id` is the idempotency key: the edge must dedupe on it.
+      Must return fast (a local edge.db write). Used by every write.
+    * `:cache` `(tool :: String.t(), args :: map) -> {:ok, data, age_ms} | :miss`: the
+      edge cache answer for a read tool (`Defs.reads/0`). `data` is JSON-able.
+    * `:core` `(frame :: map, timeout_ms) -> {:ok, data} | {:error, term}`: a synchronous
+      round trip to core with the same `ToolReqFrame`. Used for cache misses, a blocking
+      `hub_ask`, and as the fallback for `hub_spawn` without `:spawn`.
+    * `:worktree` `(args :: map) -> {:ok, data} | {:error, term}`: L2c Worktrees API for
+      `hub_worktree` (args as given, `"op"` included) and `hub_git` (args plus `"git" => true`).
+    * `:spawn` `(args :: map) -> {:ok, data} | {:error, term}`: Sessions + L2c spare for
+      `hub_spawn`; a cross-machine spawn waits for core inside the callback.
+    * `:watch` `(args :: map) -> {:ok, data} | {:error, term}`: local Watches registration
+      for `hub_watch` (returns the first check). Without it hub_watch is a queued write.
+    * `:wake` `(handle :: String.t(), result) -> any`: called when work that overran the
+      budget finishes; L2a turns it into a jcode `wake_requested` message.
+    * `:budget_ms` (default 10_000): the reply budget (§13a). Work still running at the
+      budget returns `{:ok, %{"details" => %{"pending" => handle}}}` at once and keeps
+      running unlinked; its result goes to `:wake`.
+    * `:new_id` `(() -> String.t())`: id generator (default `Polianka.Tools.Id.ulid/0`).
+
+  Writes return at once with the edge ULID. Reads come from the cache with their age, or
+  from core on a miss. Only a blocking ask and a spawn (cross-machine) wait on core.
+  """
+  alias Polianka.Tools.{Defs, Id, Schema}
+
+  @type ctx :: map
+  @type result :: {:ok, %{required(String.t()) => term}} | {:error, String.t()}
+
+  @default_budget 10_000
+
+  @doc "The jcode `configure` custom tool list for a role (nil = all ported tools)."
+  def specs(role \\ nil), do: Defs.specs(role)
+
+  @spec call(ctx, String.t(), map) :: result
+  def call(ctx, name, args) when is_map(ctx) and is_binary(name) do
+    args = args || %{}
+
+    with {:ok, def} <- fetch(name),
+         :ok <- check_ctx(ctx),
+         :ok <- Schema.validate(def["parameters"], args) |> label(name) do
+      req = frame(ctx, name, args)
+      budgeted(ctx, req["req_id"], fn -> route(ctx, name, args, req) end)
+    end
+  end
+
+  @doc "Turn a `call/3` result into a protocol `ToolResFrame`."
+  def to_res_frame(req_id, {:ok, %{} = r}) do
+    %{
+      "t" => "tool_res",
+      "req_id" => req_id,
+      "ok" => true,
+      "text" => r["text"],
+      "details" => r["details"] || %{}
+    }
+  end
+
+  def to_res_frame(req_id, {:error, msg}),
+    do: %{
+      "t" => "tool_res",
+      "req_id" => req_id,
+      "ok" => false,
+      "is_error" => true,
+      "text" => to_string(msg),
+      "details" => %{}
+    }
+
+  # --- routing ---------------------------------------------------------------------------
+
+  defp route(ctx, "hub_worktree", args, _req), do: via(ctx, :worktree, args, "hub_worktree")
+
+  defp route(ctx, "hub_git", args, _req),
+    do: via(ctx, :worktree, Map.put(args, "git", true), "hub_git")
+
+  defp route(ctx, "hub_spawn", args, req) do
+    if ctx[:spawn], do: via(ctx, :spawn, args, "hub_spawn"), else: core(ctx, req)
+  end
+
+  defp route(ctx, "hub_watch", args, req) do
+    if ctx[:watch], do: via(ctx, :watch, args, "hub_watch"), else: write(ctx, req)
+  end
+
+  defp route(ctx, "hub_ask", %{"blocking" => true}, req), do: core(ctx, req)
+  defp route(ctx, "hub_spec", %{"op" => "status"}, req), do: read(ctx, req)
+
+  defp route(ctx, name, _args, req) do
+    if name in Defs.reads(), do: read(ctx, req), else: write(ctx, req)
+  end
+
+  defp write(ctx, req) do
+    with :ok <- Polianka.Protocol.validate("ToolReqFrame", req) |> label("frame"),
+         :ok <- safe(fn -> ctx.outbox.(req) end) |> norm_ok() do
+      {:ok,
+       %{
+         "text" => "#{req["tool"]}: queued as #{req["req_id"]}",
+         "details" => %{"id" => req["req_id"], "queued" => true}
+       }}
+    end
+  end
+
+  defp read(ctx, req) do
+    case ctx[:cache] && safe(fn -> ctx.cache.(req["tool"], req["args"]) end) do
+      {:ok, data, age} ->
+        {:ok,
+         %{
+           "text" => text(data),
+           "details" => %{"data" => data, "age_ms" => age, "source" => "cache"}
+         }}
+
+      _ ->
+        with {:ok, %{"details" => d} = r} <- core(ctx, req),
+             do: {:ok, %{r | "details" => Map.put(d, "source", "core")}}
+    end
+  end
+
+  defp core(ctx, req) do
+    if ctx[:core] do
+      case safe(fn -> ctx.core.(req, budget(ctx)) end) do
+        {:ok, data} -> {:ok, %{"text" => text(data), "details" => %{"data" => data}}}
+        other -> err(other, req["tool"])
+      end
+    else
+      {:error, "#{req["tool"]}: core unavailable"}
+    end
+  end
+
+  defp via(ctx, key, args, name) do
+    case ctx[key] do
+      nil ->
+        {:error, "#{name}: not available on this edge"}
+
+      f ->
+        case safe(fn -> f.(args) end) do
+          {:ok, data} -> {:ok, %{"text" => text(data), "details" => %{"data" => data}}}
+          other -> err(other, name)
+        end
+    end
+  end
+
+  # --- budget (§13a: reply within 10 s, else a handle + wake) ------------------------------
+
+  # Protocol: the worker replies to a process alias, then waits for :ack or {:late, handle}.
+  # On timeout the caller drops the alias (later sends are discarded, so no stray message
+  # reaches Session.Server's mailbox), then either finds the reply already queued (:ack) or
+  # tells the worker to deliver it via ctx.wake. Exactly one of reply or wake happens.
+  defp budgeted(ctx, req_id, fun) do
+    me = self()
+    ali = :erlang.alias()
+
+    {pid, mref} =
+      spawn_monitor(fn ->
+        cref = Process.monitor(me)
+        r = safe(fun)
+        send(ali, {ali, r})
+
+        receive do
+          {^ali, :ack} -> :ok
+          {^ali, :late, handle} -> if ctx[:wake], do: safe(fn -> ctx.wake.(handle, r) end)
+          {:DOWN, ^cref, _, _, _} -> :ok
+        end
+      end)
+
+    receive do
+      {^ali, r} ->
+        :erlang.unalias(ali)
+        send(pid, {ali, :ack})
+        Process.demonitor(mref, [:flush])
+        r
+
+      {:DOWN, ^mref, _, _, reason} ->
+        :erlang.unalias(ali)
+        {:error, "tool crashed: #{inspect(reason)}"}
+    after
+      budget(ctx) ->
+        :erlang.unalias(ali)
+        Process.demonitor(mref, [:flush])
+
+        receive do
+          {^ali, r} ->
+            send(pid, {ali, :ack})
+            r
+        after
+          0 ->
+            handle = "h_" <> req_id
+            send(pid, {ali, :late, handle})
+
+            {:ok,
+             %{
+               "text" => "still running; you will be woken with the result (handle #{handle})",
+               "details" => %{"pending" => handle}
+             }}
+        end
+    end
+  end
+
+  # --- helpers -----------------------------------------------------------------------------
+
+  defp fetch(name) do
+    case Defs.get(name) do
+      nil -> {:error, "unknown tool #{name}"}
+      d -> {:ok, d}
+    end
+  end
+
+  defp check_ctx(ctx) do
+    cond do
+      not is_binary(ctx[:session_id]) -> {:error, "ctx: session_id missing"}
+      not is_binary(ctx[:topic]) -> {:error, "ctx: topic missing"}
+      not is_function(ctx[:outbox], 1) -> {:error, "ctx: outbox missing"}
+      true -> :ok
+    end
+  end
+
+  defp frame(ctx, name, args) do
+    id = if f = ctx[:new_id], do: f.(), else: Id.ulid()
+
+    %{
+      "t" => "tool_req",
+      "req_id" => id,
+      "tool" => name,
+      "args" => args,
+      "session_id" => ctx.session_id,
+      "cwd" => ctx[:cwd]
+    }
+  end
+
+  defp budget(ctx), do: ctx[:budget_ms] || @default_budget
+
+  defp safe(f) do
+    f.()
+  rescue
+    e -> {:error, Exception.message(e)}
+  catch
+    :exit, r -> {:error, "exit: #{inspect(r)}"}
+    k, r -> {:error, "#{k}: #{inspect(r)}"}
+  end
+
+  defp norm_ok(:ok), do: :ok
+  defp norm_ok({:ok, _}), do: :ok
+  defp norm_ok(other), do: err(other, "outbox")
+
+  defp err({:error, m}, name) when is_binary(m), do: {:error, "#{name}: #{m}"}
+  defp err({:error, m}, name), do: {:error, "#{name}: #{inspect(m)}"}
+  defp err(other, name), do: {:error, "#{name}: unexpected #{inspect(other)}"}
+
+  defp label(:ok, _), do: :ok
+  defp label({:error, m}, name), do: {:error, "#{name}: #{m}"}
+
+  defp text(d) when is_binary(d), do: d
+  defp text(d), do: JSON.encode!(d)
+end

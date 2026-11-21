@@ -1,0 +1,2566 @@
+[
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZTN0A5BEB569WK1SW4R3GY",
+  "args": {
+   "takeaway": "Remaining 4 objects now yield 935 labels (129 groups) via static-copy of GT checked by image template matching",
+   "text": "Method: label = hand-GT 3D pose of the same group, copied to a nearby frame only if per-keypoint template matches (ncc>=0.7, <=1px shift in >=2 cams) confirm the object has not moved; veto if any clear match is displaced >2px; also needs in-image and pose-net agreement (symmetry-aware, <=15mm). Verifier is sensitive: 1mm = ~2px/cam. Check on 5 working objects: passes 93-100% of tracker-confirmed-static frames. Cross-session pose transfer was negative (5-6mm, tiny yield). Label noise floor ~ hand GT. 14 empty session dirs (no run>=2) need deleting: ask a_01M7ZTMMNKBJAJWG061FVPB5HE.",
+   "level": "milestone"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZSV8TNKR7WGRSMRSW43YAC",
+  "args": {
+   "takeaway": "dev/ auto-commit failing:",
+   "level": "fyi"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZS4R3C4CBF0WF3MSCAK890",
+  "args": {
+   "takeaway": "deploy polianka ca5321c -> ext \u2713 healthy (33s)",
+   "text": "\u2713 previous (0.1s) \u00b7 \u2713 run (32.5s) \u00b7 \u2713 health (0.1s)\n\nrequested by jcode",
+   "level": "milestone"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZS0JKR2FZCTWX9DQKYADCH",
+  "args": {
+   "takeaway": "Robustness review: the jcode daemon drops pending tool calls on a client disconnect, so the jcode change in spec \u00a75.3.1 is now required; 12 rules added",
+   "level": "milestone"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZRJTG5NP66629JHVJFZVQJ",
+  "args": {
+   "takeaway": "Elixir rewrite plan approved: starting the TS stopgaps now, then the spike in polianka-elixir/ (stops for your review)",
+   "text": "Stopgaps go in polianka/ext, built on guard-loosen's changes:\n- skip the dirty scan for finished sessions\n- one host restart per deploy\n- background tasks count as busy\n- the dev/ commit moves off quit\n- sccache\n\nThen the spike, 5 steps, run against private jcode daemons. Plan: dev/specs/polianka-elixir-rewrite-build-plan.md",
+   "level": "plan"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZRJTB9369NDB6YJDHZTESE",
+  "args": {
+   "takeaway": "deploy jcode 3780cbe6c3 \u2713 healthy (179s)",
+   "text": "\u2713 previous (0.0s) \u00b7 \u2713 run (178.9s) \u00b7 \u2713 health (0.0s)\n\nrequested by jcode\n\nEvery connected topic runs the live ext (1256f0d).",
+   "level": "milestone"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZRCQ1EJP8378X95075ABZ6",
+  "args": {
+   "takeaway": "deploy polianka 1256f0d -> ext \u2713 healthy (33s)",
+   "text": "\u2713 previous (0.0s) \u00b7 \u2713 run (32.5s) \u00b7 \u2713 health (0.1s)\n\nrequested by jcode",
+   "level": "milestone"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZR6FHAGWDAZ0PX33721G3C",
+  "args": {
+   "takeaway": "dev/ auto-commit failing: fatal: unable to stat 'topics/jcode/sessions.json.3051840.tmp': No such file or directory",
+   "level": "fyi"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZR3PFZ26ZP3SPPGE3EG4T3",
+  "args": {
+   "takeaway": "Spec review: found one blocker (bwrap --die-with-parent would kill jcode daemons along with the node) and fixed it, plus 9 gaps",
+   "level": "milestone"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZPTYYKS070R0DG8ERC90RT",
+  "args": {
+   "takeaway": "Worktree creation can drop from ~13.6 s to about 0.3 s with a pool of spare worktrees kept at main tip",
+   "text": "Parallel checkout is already on, so the remaining cost is writing the files. A spare at main's tip is renamed and branched with no file writes. Recycling finished worktrees into the pool also keeps their target/ warm, which saves minutes on the first build. Details are in data-org.md.",
+   "level": "fyi"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZPMMX7J9C32YEN6P17BE85",
+  "args": {
+   "takeaway": "Data plan revised to stay on NFS: speed comes from access patterns (one SQLite owner, no scans, background git), not local disk",
+   "text": "- Every path is a setting, NFS by default. Worktrees stay git worktrees in dev/worktrees. The local mirror is gone.\n- SQLite on NFS is safe with one owner process and exclusive locking: no -shm file is created (observed). The core takes a lease so a second hub can't open the same file.\n- Unchanged: drop the dev/ git repo and the JSON runtime files, compact finished work, sccache plus warm build slots (stored in cache_dir on NFS).",
+   "level": "milestone"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZPDYKW5QM2GW1PNZVWCZ16",
+  "args": {
+   "takeaway": "Elixir data design: one event store, git for code only, local worktrees, done work compacted, shared build caches",
+   "text": "Finished items leave memory at once: a report, results and a zstd transcript stay searchable, and the worktree is removed when it lands. Builds lease one of K warm target dirs and use a shared sccache, so a new worktree starts warm and disk stays bounded (the speedup is inferred). The one-time port is about 4-5 days inside P1 (inferred).",
+   "level": "milestone"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZNA2PEQM0DP9N8WT6FZVHD",
+  "args": {
+   "takeaway": "dev/ auto-commit failing: fatal: unable to stat 'topics/jcode/sessions.json.3051840.tmp': No such file or directory",
+   "level": "fyi"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZN81WP2GNS5P978NQKD85K",
+  "args": {
+   "takeaway": "deploy jcode 0842a10491 \u2713 healthy (88s)",
+   "text": "\u2713 previous (0.1s) \u00b7 \u2713 run (88.1s) \u00b7 \u2713 health (0.0s)\n\nrequested by jcode\n\nEvery connected topic runs the live ext (1788728).",
+   "level": "milestone"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZMXQFWY4W1B9P71HM1NM04",
+  "args": {
+   "takeaway": "Landed: no silent cross-provider failover by default, and hub/TUI show the serving model. jcode 0842a10491, polianka 1788728.",
+   "level": "milestone"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZMTHY0F565JJS8RQV44BVR",
+  "args": {
+   "takeaway": "Elixir design now works across machines: one core plus an edge per agent machine. 8.5-10.5 weeks; passkeys dropped.",
+   "text": "My single-node draft lost a property today's TS design has: a root keeps working when the hub is down. It's fixed by splitting the same release into core and edge roles. On one machine both roles run in one node, as today. The link is not distributed Erlang: that needs matching versions everywhere, and its cookie gives remote code execution. The spike gains step 5, a two-machine run under netem with a 30 s partition.",
+   "level": "milestone"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZMNWHPX6ZSE0CQD1B3ZEZ9",
+  "args": {
+   "takeaway": "Elixir design updated for the approved pruning: 0.5 week deleting in TS, then 7-9 weeks of Elixir, ported in order of use",
+   "text": "Changes: all claims are gone, so a session gets no paused or claimed states and a TUI is just a second daemon client (spike step 4 checks this). The hub is ported in usage order: send/steer/abort, ask cards (pi dialogs merged in), the combined model and thinking picker, then the rest. Passkeys are deferred and a request log is added. About 64K lines are replaced and I expect 27-35K lines of Elixir.",
+   "level": "milestone"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZM20GV2AJNP0372FD1EKF2",
+  "args": {
+   "takeaway": "deploy polianka 1788728 -> both \u2713 healthy (119s)",
+   "text": "\u2713 previous (0.1s) \u00b7 \u2713 run (118.5s) \u00b7 \u2713 health (0.1s)\n\nrequested by jcode",
+   "level": "milestone"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZKYQG7ZEK9F7PH4W88YS1C",
+  "args": {
+   "takeaway": "Elixir design: one BEAM node can replace the hub, the root and the jcode hosts (~70K of 79K LOC). About 8-11 weeks in 5 phases.",
+   "text": "Stays outside the node: the jcode daemons (Rust), a thin pi adapter (pi only loads Node extensions), and the TUIs as plain clients. jcode is reached by the harness protocol directly, with the Rust tag-set parity test ported. Every design also needs one jcode change: hold tool callbacks while no client is attached, instead of failing at the 120 s cap.\nFirst step: a 2-3 day spike that kills the node mid-turn, then checks session isolation, the turn and its background task surviving the kill, and a guard hot-load.",
+   "level": "milestone"
+  }
+ },
+ {
+  "tool": "hub_post",
+  "src": "post.created:p_01M7ZKPZYNXAE2N2D0Z9V0PJJ0",
+  "args": {
+   "takeaway": "Don't rewrite in Elixir now: keep TypeScript and make sessions outlive deploys plus a root loop that never blocks (1-2 wk)",
+   "text": "Both root causes come from the design, not the language. (1) A host restart kills the jcode daemon it owns, along with the turn and background tasks. (2) One Node loop per topic does all guard decisions and sync NFS IO. Elixir's hot upgrade doesn't help with (1) because the daemons are external processes. They need to be detached and reattached in any language. First step: move root state IO off the loop and off NFS, then watch loop-stalls.log.",
+   "level": "milestone"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZTQH9XM706JZP40NJS6EHW",
+  "args": {
+   "takeaway": "objects-tracktail-bootstrap asks for more access: + writes /groups/karashchuk/home/karashchukl/projects/motor-observato\u2026",
+   "kind": "question",
+   "body": "**objects-tracktail-bootstrap** asks for: + writes /groups/karashchuk/home/karashchukl/projects/motor-observatory/objects/datasets_r4grand \u00b7 + writes /groups/karashchuk/home/karashchukl/results/tailcyclenet/runs\n\nWhy: Build the grand dataset (r3merged hand labels + round4 bootstrap, symlinked, per object) in objects/datasets_r4grand, and train 9 pose nets (same r3box60k config, new data) writing to results/tailcyclenet/runs/motor-objects-<obj>-pose-r4grand60k. Configs go in my session folder.\n\nNow: writes: /groups/karashchuk/home/karashchukl/projects/motor-observatory/objects/datasets_round4_bootstrap, /groups/karashchuk/home/karashchukl/projects/motor-observatory/objects/inference/tracktail_bootstrap, /groups/karashchuk/home/karashchukl/projects/motor-observatory/objects/review_app \u00b7 network: on \u00b7 jobs: on \u00b7 deletes: ask",
+   "options": [
+    {
+     "id": "allow",
+     "label": "Allow",
+     "consequence": "added; the session restarts with it at the end of its turn"
+    },
+    {
+     "id": "deny",
+     "label": "Deny",
+     "consequence": "the session is told no and continues without it"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "allow your edited access instead"
+    }
+   ],
+   "blocking": false,
+   "meanwhile": "Reading configs and the dataset loader (multi-path support, balance_datasets) to design the merge; building the grand dataset once write is granted."
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZTMMNKBJAJWG061FVPB5HE",
+  "args": {
+   "takeaway": "Delete $PYDYN (0 B, 0 files)?",
+   "kind": "review",
+   "body": "**objects-tracktail-bootstrap** wants to run this ipython cell:\n```python\nfor e in emp:\n    assert sorted(os.listdir(e))==['calibration.toml','groups','session.toml'] and os.listdir(e+'/groups')==[]\n    shutil.rmtree(e)\n# fix writer for future\nw=open(SESS+'/scripts/writer.py').read()\nw=w.replace(\"        os.makedirs(sdir + '/groups', exist_ok=True)\\n\",\"        if not any(len(r)>=min_run for g_,dg_ in df.groupby('g') for r in runs_of(dg_.t.tolist())): continue\\n        os.makedirs(sdir + '/groups', exist_ok=True)\\n\")\nopen(SESS+'/scripts/writer.py','w').write(w)\nprint(sh(f\"cd {TC} && {TPY} /tmp/chk.py 2>&1 | tail -5\",300))\n```\nRuns: `rm -rf $PYDYN`, `:`.\nZone: Z5.\n",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Allow once",
+     "consequence": "runs exactly this command"
+    },
+    {
+     "id": "grant_session",
+     "label": "This session",
+     "consequence": "always allow this for this session: delete inside this session's own writable paths (/groups/karashchuk/home/karashchukl/projects/motor-observatory/objects/datasets_round4_bootstrap, /groups/karashchuk/home/karashchukl/projects/motor-observatory/objects/inference/tracktail_bootstrap, /groups/karashchuk/home/karashchukl/projects/motor-observatory/objects/review_app), whatever the script computes"
+    },
+    {
+     "id": "grant_24h",
+     "label": "This topic \u00b7 24 h",
+     "consequence": "always allow this for the whole topic, for 24 hours: delete inside this session's own writable paths (/groups/karashchuk/home/karashchukl/projects/motor-observatory/objects/datasets_round4_bootstrap, /groups/karashchuk/home/karashchukl/projects/motor-observatory/objects/inference/tracktail_bootstrap, /groups/karashchuk/home/karashchukl/projects/motor-observatory/objects/review_app), whatever the script computes"
+    },
+    {
+     "id": "grant_topic",
+     "label": "This topic \u00b7 always",
+     "consequence": "always allow this for the whole topic until you revoke it: delete inside this session's own writable paths (/groups/karashchuk/home/karashchukl/projects/motor-observatory/objects/datasets_round4_bootstrap, /groups/karashchuk/home/karashchukl/projects/motor-observatory/objects/inference/tracktail_bootstrap, /groups/karashchuk/home/karashchukl/projects/motor-observatory/objects/review_app), whatever the script computes"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "agent is told not to; add a reason"
+    },
+    {
+     "id": "never",
+     "label": "Never",
+     "consequence": "creates a NEVER policy (effect deny, sticky) for this pattern"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "continues other work; will re-run on approval"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZT3YVBP0565EBMQJC95SR1",
+  "args": {
+   "takeaway": "probabilistic-mechanism asks for more access: + writes /misc/lsf/**",
+   "kind": "question",
+   "body": "**probabilistic-mechanism** asks for: + writes /misc/lsf/**\n\nWhy: Lili asked to run the fits on the L4 queue, but bsub and /misc/lsf aren't visible in this sandbox (workstation only).\n\nNow: writes: phnn/probabilistic/**, tests/**, runs/probabilistic/** +2 \u00b7 commits \u00b7 network: off \u00b7 jobs: on",
+   "options": [
+    {
+     "id": "allow",
+     "label": "Allow",
+     "consequence": "added; the session restarts with it at the end of its turn"
+    },
+    {
+     "id": "deny",
+     "label": "Deny",
+     "consequence": "the session is told no and continues without it"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "allow your edited access instead"
+    }
+   ],
+   "blocking": false,
+   "meanwhile": "The 40-fit grid keeps running on local GPU1 (6 at a time). Once LSF is visible, I'll move the remaining fits and the self-consistency refits to gpu_l4, one bsub job per fit."
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZS2Q30JP9X111DQHQ82ZTR",
+  "args": {
+   "takeaway": "Run deploy polianka ca5321c -> ext?",
+   "kind": "question",
+   "body": "**jcode** (manager) asks to run **deploy-polianka** outside the sandbox.\n\n- `ref` = `ca5321c`\n- `target` = `ext`\n\nWhy: Stage 0 stopgaps: deploys skip the git status scan and restart hosts once instead of twice. Idle sessions with background tasks delay their restart.\n\nRuns: `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/scripts/deploy-live.sh {ref} {target}` \u00b7 health `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/scripts/check-polianka-live.sh {ref} {target}` \u00b7 rolls back on failure \u00b7 timeout 900s",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "runs now, outside the sandbox"
+    },
+    {
+     "id": "grant_session",
+     "label": "This session",
+     "consequence": "always allow this for this session: run deploy-polianka (target=ext)"
+    },
+    {
+     "id": "grant_24h",
+     "label": "This topic \u00b7 24 h",
+     "consequence": "always allow this for the whole topic, for 24 hours: run deploy-polianka (target=ext)"
+    },
+    {
+     "id": "grant_topic",
+     "label": "This topic \u00b7 always",
+     "consequence": "always allow this for the whole topic until you revoke it: run deploy-polianka (target=ext)"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "does not run; the requester is told"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "nothing else: waiting for this"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZRWCXJ356RQ3MRT6TFXA2Q",
+  "args": {
+   "takeaway": "Approve build spec: Probabilistic mechanism identification under partial observation",
+   "kind": "review",
+   "body": "Files it may change (8):\n- `phnn/probabilistic/__init__.py`\n- `phnn/probabilistic/data.py`\n- `phnn/probabilistic/model.py`\n- `phnn/probabilistic/functionals.py`\n- `phnn/probabilistic/run.py`\n- `phnn/probabilistic/report.py`\n- `tests/test_probabilistic.py`\n- `docs/probabilistic.md`\n\n1. Generative model (limb-only): x = (q, v, two controller coordinates), closed-loop port-Hamiltonian drift from\n   `phnn/hidden/model.py` with a known sensory gain on the sensory port.\n   x[t+1] ~ N(RK4(f_theta, x[t], gain[t]) + known plant jump, diag(sigma^2) dt), y[t] ~ N(x[t,:2], 0.02^2 I).\n   Priors: unit-SD Gaussian on every drift factor (centered at a generic canonical start), lognormal diffusion,\n   x0 ~ N(0, 4I). Same prior for both truths and all arms.\n2. Variational posterior: diagonal Gaussian over all drift parameters + log diffusion, per-time diagonal Gaussian\n   smoothing posterior over x. Unbiased minibatched full-sequence ELBO (observation, transition, initial, entropy,\n   one global KL). C independently initialized components (observed-only MSE warm start, then VI).\n   Mixture: ELBO weights and equal weights (sensitivity). Labeled approximate, not calibrated mechanism probabilities.\n3. Prediction: q(theta) fixed, \u2026\n\n**[Open the full spec](/n/s_01M7ZGTQER3XTMH68ABKDSE6X9/doc/build_spec?path=dev%2Fspecs%2Fprobabilistic-mechanism-identification-under-par.md)** \u00b7 `dev/specs/probabilistic-mechanism-identification-under-par.md` (sha cfb134f93338)",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "the builder gets write access to the checkout; only the listed files may change"
+    },
+    {
+     "id": "edit",
+     "label": "Approve with edits",
+     "consequence": "your text is appended under ## Approval notes, then approved"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "back to drafting; your reason goes to the builder"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "the builder waits; nothing in the checkout changes"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZRCXMFPPE25XXMATGX9819",
+  "args": {
+   "takeaway": "Elixir build plan: two choices before code (Phase P, verification port)",
+   "kind": "question",
+   "body": "The plan is submitted for approval: `dev/specs/polianka-elixir-rewrite-build-plan.md` (copy in polianka-elixir/docs/plan.md). It goes stopgaps, then the spike (stops for you), then phases 0-4 on a separate URL, then cutover only with your OK. Two choices change it:",
+   "blocking": true,
+   "meanwhile": "Waiting for plan approval. No code until then."
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZRCTB8T0YDVV9KEAVJ6KK4",
+  "args": {
+   "takeaway": "Approve build spec: Polianka Elixir rewrite build plan",
+   "kind": "review",
+   "body": "Files it may change (5):\n- `/groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir/**`\n- `/groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/src/runtime/{root,children,stale}.ts`\n- `/groups/karashchuk/home/karashchukl/projects/pi/polianka/scripts/**`\n- `crates/jcode-app-core/src/tool/sdk.rs`\n- `/ws/ext`\n\n- New repo `polianka-elixir/` (Elixir release, core + edge roles, LiveView hub, importer, pi adapter, e2e).\n- `polianka/` TS stopgaps only (stage 0), plus Phase P if Lili wants it.\n- jcode \u00a75.3 changes in this worktree, back-compatible.\n- `dev/specs/` this plan.\n\n**[Open the full spec](/n/s_01M7ZQZAGA3C64HFN295PNE9GT/doc/build_spec?path=dev%2Fspecs%2Fpolianka-elixir-rewrite-build-plan.md)** \u00b7 `dev/specs/polianka-elixir-rewrite-build-plan.md` (sha a55cd08a287c)",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "the builder gets write access to the checkout; only the listed files may change"
+    },
+    {
+     "id": "edit",
+     "label": "Approve with edits",
+     "consequence": "your text is appended under ## Approval notes, then approved"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "back to drafting; your reason goes to the builder"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "the builder waits; nothing in the checkout changes"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZRC9EY58BEZPKFXAZ0FREB",
+  "args": {
+   "takeaway": "Run deploy jcode 3780cbe6c3?",
+   "kind": "question",
+   "body": "**jcode** (manager) asks to run **deploy** outside the sandbox.\n\n- `sha` = `3780cbe6c3`\n\nWhy: /topic <name> resumes existing topics; bare /topic opens a picker (motobs-resume). The 1 failing test also fails on base 79c90d29ce\n\nRuns: `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/scripts/deploy-jcode.sh /groups/karashchuk/home/karashchukl/projects/pi/jcode {sha}` \u00b7 health `jcode --version` \u00b7 timeout 1800s",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "runs now, outside the sandbox"
+    },
+    {
+     "id": "grant_session",
+     "label": "This session",
+     "consequence": "always allow this for this session: run deploy"
+    },
+    {
+     "id": "grant_24h",
+     "label": "This topic \u00b7 24 h",
+     "consequence": "always allow this for the whole topic, for 24 hours: run deploy"
+    },
+    {
+     "id": "grant_topic",
+     "label": "This topic \u00b7 always",
+     "consequence": "always allow this for the whole topic until you revoke it: run deploy"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "does not run; the requester is told"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "nothing else: waiting for this"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZR91HGKM4VH31EJ0AWA3NE",
+  "args": {
+   "takeaway": "Run deploy polianka 1256f0d -> ext?",
+   "kind": "question",
+   "body": "**jcode** (manager) asks to run **deploy-polianka** outside the sandbox.\n\n- `ref` = `1256f0d`\n- `target` = `ext`\n\nWhy: Guard loosened under bwrap: 59% of recent trips no longer block; push/publish/network/jobs/real deletes stay gated. Restarts hosts (polianka-elixir is just planning)\n\nRuns: `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/scripts/deploy-live.sh {ref} {target}` \u00b7 health `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/scripts/check-polianka-live.sh {ref} {target}` \u00b7 rolls back on failure \u00b7 timeout 900s",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "runs now, outside the sandbox"
+    },
+    {
+     "id": "grant_session",
+     "label": "This session",
+     "consequence": "always allow this for this session: run deploy-polianka (target=ext)"
+    },
+    {
+     "id": "grant_24h",
+     "label": "This topic \u00b7 24 h",
+     "consequence": "always allow this for the whole topic, for 24 hours: run deploy-polianka (target=ext)"
+    },
+    {
+     "id": "grant_topic",
+     "label": "This topic \u00b7 always",
+     "consequence": "always allow this for the whole topic until you revoke it: run deploy-polianka (target=ext)"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "does not run; the requester is told"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "nothing else: waiting for this"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZR835Y0X3QXV97YWVHA38E",
+  "args": {
+   "takeaway": "Start polianka-elixir (build v4): Implement the Polianka Elixir rewrite exactly as specified in the latest\u2026",
+   "kind": "question",
+   "body": "**polianka-elixir** \u00b7 build \u00b7 claude-opus-5-5 \u00b7 v4 (changed: task, access)\n\nImplement the Polianka Elixir rewrite exactly as specified in the latest unified spec, reviewed by polianka-arch-review at 19:07Z: /groups/karashchuk/home/kara\u2026\n\n- Works in: the folder root\n- Can change: /groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/**, crates/**, src/**, sdk/**, docs, tests, Cargo.toml, Cargo.lock, spec drafts\n- Can: commit \u2713 \u00b7 network (full) \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder; full network access\n\n_Elixir lives in a new sibling repo polianka-elixir (own git). polianka/** only for the TS stopgaps and phase P pruning. jcode paths for the \u00a75.3 changes in its jcode worktree. Network for hex/mix deps, a user-level Erlang/Elixir install and serving the parallel hub on its own port._",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZR6GEBP5XZDFT6K3Y0ABTZ",
+  "args": {
+   "takeaway": "Start polianka-elixir (build v3): Implement the Polianka Elixir rewrite exactly as specified in the latest\u2026",
+   "kind": "question",
+   "body": "**polianka-elixir** \u00b7 build \u00b7 claude-opus-5-5 \u00b7 v3 (changed: task)\n\nImplement the Polianka Elixir rewrite exactly as specified in the latest unified spec, reviewed by polianka-arch-review at 19:07Z: /groups/karashchuk/home/kara\u2026\n\n- Works in: the folder root\n- Can change: /groups/karashchuk/home/karashchukl/projects/pi/polianka/**, crates/**, src/**, sdk/**, docs, tests, Cargo.toml, Cargo.lock, spec drafts\n- Can: commit \u2713 \u00b7 network (full) \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder; full network access\n\n_hex/mix deps and a user-level Erlang/Elixir install. Writes the sibling polianka repo (Elixir core/edge, TS pruning, the Node pi bridge in ext/) and jcode (harness protocol, daemon lifecycle) in its jcode worktree_",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZR5Q6WB22CDTEXA5F8147V",
+  "args": {
+   "takeaway": "Start polianka-elixir (build v2): Implement the Polianka Elixir rewrite exactly as specified in the latest\u2026",
+   "kind": "question",
+   "body": "**polianka-elixir** \u00b7 build \u00b7 claude-opus-5-5 \u00b7 v2 (changed: task, done when)\n\nImplement the Polianka Elixir rewrite exactly as specified in the latest unified spec, reviewed by polianka-arch-review at 19:07Z: /groups/karashchuk/home/kara\u2026\n\n- Works in: the folder root\n- Can change: /groups/karashchuk/home/karashchukl/projects/pi/polianka/**, crates/**, src/**, sdk/**, docs, tests, Cargo.toml, Cargo.lock, spec drafts\n- Can: commit \u2713 \u00b7 network (full) \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder; full network access\n\n_hex/mix deps and a user-level Erlang/Elixir install. Writes the sibling polianka repo (Elixir core/edge, TS pruning, the Node pi bridge in ext/) and jcode (harness protocol, daemon lifecycle) in its jcode worktree_",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZQZAKARNZ7XYWVACBWWBEQ",
+  "args": {
+   "takeaway": "Start polianka-elixir (build): Implement the Polianka Elixir rewrite from the unified spec:\u2026",
+   "kind": "question",
+   "body": "**polianka-elixir** \u00b7 build \u00b7 claude-opus-5-5\n\nImplement the Polianka Elixir rewrite from the unified spec: /groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/polianka-arch-review/polianka-e\u2026\n\n- Works in: the folder root\n- Can change: /groups/karashchuk/home/karashchukl/projects/pi/polianka/**, crates/**, src/**, sdk/**, docs, tests, Cargo.toml, Cargo.lock, spec drafts\n- Can: commit \u2713 \u00b7 network (full) \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder; full network access\n\n_hex/mix deps and a user-level Erlang/Elixir install. Writes the sibling polianka repo (Elixir core/edge, TS pruning, the Node pi bridge in ext/) and jcode (harness protocol, daemon lifecycle) in its jcode worktree_",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZQHTRDB8BRFJ99SX2PJ72K",
+  "args": {
+   "takeaway": "Start guard-loosen (build): Lili (18:57Z): \"i don't think we need a guard AND bwrap for polianka??",
+   "kind": "question",
+   "body": "**guard-loosen** \u00b7 build \u00b7 claude-sonnet-5-5\n\nLili (18:57Z): \"i don't think we need a guard AND bwrap for polianka?? maybe can you review recent sessions tripping the guard and loosen the guard much more g\u2026\n\n- Works in: the folder root\n- Can change: /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/.git/**, spec drafts\n- Can: commit \u2713 \u00b7 network \u2717 \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZQ5AVMCHWT8KR90MNBSV4C",
+  "args": {
+   "takeaway": "worktree-cleanup asks for more access: + writes /groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/worktrees/**",
+   "kind": "question",
+   "body": "**worktree-cleanup** asks for: + writes /groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/worktrees/**\n\nWhy: git worktree remove deregistered 29 finished worktrees, but deleting their files fails with \"Read-only file system\" (e.g. access-prompt/vendor/ratatui-jcode/.../merge_exact.txt), so the ~30 GB is not freed yet. I need write access to the files inside them to finish rm -rf.\n\nNow: writes: dev/worktrees/**, .git/worktrees/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/dev/worktrees/** +1 \u00b7 network: off \u00b7 jobs: off",
+   "options": [
+    {
+     "id": "allow",
+     "label": "Allow",
+     "consequence": "added; the session restarts with it at the end of its turn"
+    },
+    {
+     "id": "deny",
+     "label": "Deny",
+     "consequence": "the session is told no and continues without it"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "allow your edited access instead"
+    }
+   ],
+   "blocking": false,
+   "meanwhile": "Nothing else to do. Kept: ipython-tool-fix, motobs-resume and upstream-thinking-pr, all with commits not in master."
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZPVGDQ94C9250KAC491Z0F",
+  "args": {
+   "takeaway": "Start worktree-cleanup (ops): Free space on /groups (96% full).",
+   "kind": "question",
+   "body": "**worktree-cleanup** \u00b7 ops \u00b7 claude-sonnet-5-5\n\nFree space on /groups (96% full). At 18:45Z, in ask a_01M7ZPECQWYQQC08EGAHCGJFFB, Lili approved: \"Remove the 29 finished-session worktrees (about 30 GB, 23 GB\u2026\n\n- Works in: the folder root\n- Can change: dev/worktrees/**, .git/worktrees/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/dev/worktrees/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/.git/worktrees/**\n- Can: commit \u2717 \u00b7 network \u2717 \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder; deletes files without asking",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZPECQWYQQC08EGAHCGJFFB",
+  "args": {
+   "takeaway": "/groups is 96% full: delete the 29 worktrees of finished sessions (30 GB, 23 GB of it cargo target/)?",
+   "kind": "question",
+   "body": "polianka-arch-review found dev/worktrees using 30 GB on /groups, and the volume is 96% full. 29 of the 32 worktrees belong to finished sessions. 23 GB of that is cargo target/ in motobs-resume (the old one; motobs-resume-2 is the live one), motobs-basecheck and ipython-tool-fix. Details are in dev/sessions/polianka-arch-review/data-org.md.",
+   "options": [
+    {
+     "id": "finished",
+     "label": "Remove the 29 finished-session worktrees",
+     "consequence": "Frees about 30 GB. Their commits are already on master or main, so only build caches and leftover scratch files are lost"
+    },
+    {
+     "id": "targets",
+     "label": "Only delete their cargo target/ dirs",
+     "consequence": "Frees about 23 GB, and the worktrees stay"
+    },
+    {
+     "id": "no",
+     "label": "Leave it",
+     "consequence": "The volume stays at 96%, and builds may fail when it fills"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "Nothing is deleted. The other work continues."
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZNA1TZNQH6H7962669DN8X",
+  "args": {
+   "takeaway": "Tracked code changed outside a session's access: .pi",
+   "kind": "review",
+   "body": "Changed in the main checkout (not authorized): .pi\nSuspects: polianka-arch-review\nPatch saved: dev/guards/2026-11-21T18-18-44-951Z.patch",
+   "options": [
+    {
+     "id": "revert",
+     "label": "Revert",
+     "consequence": "save the patch to dev/guards/, then git checkout -- <paths>; delete new files"
+    },
+    {
+     "id": "worktree",
+     "label": "Move to a worktree",
+     "consequence": "revert, then apply the patch on a new worktree branch so the trial continues there"
+    }
+   ],
+   "blocking": false,
+   "meanwhile": "continue with work that doesn't touch these files"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZN4VJKBRGG1FDV5STGVJ5A",
+  "args": {
+   "takeaway": "Start polianka-elixir (build v3): Implement the full Polianka Elixir design: everything in it, not just the spike.",
+   "kind": "question",
+   "body": "**polianka-elixir** \u00b7 build \u00b7 claude-opus-5-5 \u00b7 v3 (changed: task, access)\n\nImplement the full Polianka Elixir design: everything in it, not just the spike. That includes the jcode side and the pi extension side. Lili asked for this at\u2026\n\n- Works in: the folder root\n- Can change: /groups/karashchuk/home/karashchukl/projects/pi/polianka/**, crates/**, src/**, sdk/**, docs, tests, Cargo.toml, Cargo.lock, spec drafts\n- Can: commit \u2713 \u00b7 network (full) \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder; full network access\n\n_network for hex/mix deps and a user-level Erlang/Elixir install. Writes the sibling polianka repo (Elixir core/edge, TS pruning, the Node pi bridge in ext/) and jcode itself (harness protocol and daemon lifecycle changes) in its jcode worktree_",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZN3T8C2TZGGRM7S03M2KEA",
+  "args": {
+   "takeaway": "Start polianka-elixir (build v2): Implement the full Polianka Elixir design: everything in it, not just the spike.",
+   "kind": "question",
+   "body": "**polianka-elixir** \u00b7 build \u00b7 claude-opus-5-5 \u00b7 v2 (changed: task, access, done when, title)\n\nImplement the full Polianka Elixir design: everything in it, not just the spike. Lili asked for this at 18:13Z, and at 18:15Z: \"the build should include everyt\u2026\n\n- Works in: the folder root\n- Can change: /groups/karashchuk/home/karashchukl/projects/pi/polianka/**, spec drafts\n- Can: commit \u2713 \u00b7 network (full) \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder; full network access\n\n_network for hex/mix deps and a user-level Erlang/Elixir install; works in the sibling polianka repo (full rewrite incl. TS pruning and the Node pi bridge)_",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZN28BNE17J9JSGQ8CEYGER",
+  "args": {
+   "takeaway": "Start polianka-elixir (build): Implement the Polianka Elixir design, starting with the spike.",
+   "kind": "question",
+   "body": "**polianka-elixir** \u00b7 build \u00b7 claude-opus-5-5\n\nImplement the Polianka Elixir design, starting with the spike. Lili asked for this at 18:13Z.\n\n- Works in: the folder root\n- Can change: /groups/karashchuk/home/karashchukl/projects/pi/polianka/elixir/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/.git/**, spec drafts\n- Can: commit \u2713 \u00b7 network (full) \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder; full network access\n\n_network for hex/mix deps and a user-level Erlang/Elixir install; works in the sibling polianka repo_",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZMXG92TNJDQ0ZFGKY2VZ54",
+  "args": {
+   "takeaway": "Run deploy jcode 0842a10491?",
+   "kind": "question",
+   "body": "**jcode** (manager) asks to run **deploy** outside the sandbox.\n\n- `sha` = `0842a10491`\n\nWhy: Truthful serving model, cross-provider failover opt-in, clear auth error (model-failover-truth). Restarts hosts: motobs-resume is mid-tests\n\nRuns: `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/scripts/deploy-jcode.sh /groups/karashchuk/home/karashchukl/projects/pi/jcode {sha}` \u00b7 health `jcode --version` \u00b7 timeout 1800s",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "runs now, outside the sandbox"
+    },
+    {
+     "id": "grant_session",
+     "label": "This session",
+     "consequence": "always allow this for this session: run deploy"
+    },
+    {
+     "id": "grant_24h",
+     "label": "This topic \u00b7 24 h",
+     "consequence": "always allow this for the whole topic, for 24 hours: run deploy"
+    },
+    {
+     "id": "grant_topic",
+     "label": "This topic \u00b7 always",
+     "consequence": "always allow this for the whole topic until you revoke it: run deploy"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "does not run; the requester is told"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "nothing else: waiting for this"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZKTEEMVNJKZ371QF68H820",
+  "args": {
+   "takeaway": "Run deploy polianka 1788728 -> both?",
+   "kind": "question",
+   "body": "**jcode** (manager) asks to run **deploy-polianka** outside the sandbox.\n\n- `ref` = `1788728`\n- `target` = `both`\n\nWhy: Robust streaming: 20/20 streams exact after a link drop + hub restart (was 0/20). Restarts hosts: aborts model-failover-truth and motobs-resume mid-work\n\nRuns: `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/scripts/deploy-live.sh {ref} {target}` \u00b7 health `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/scripts/check-polianka-live.sh {ref} {target}` \u00b7 rolls back on failure \u00b7 timeout 900s",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "runs now, outside the sandbox"
+    },
+    {
+     "id": "grant_session",
+     "label": "This session",
+     "consequence": "always allow this for this session: run deploy-polianka (target=both)"
+    },
+    {
+     "id": "grant_24h",
+     "label": "This topic \u00b7 24 h",
+     "consequence": "always allow this for the whole topic, for 24 hours: run deploy-polianka (target=both)"
+    },
+    {
+     "id": "grant_topic",
+     "label": "This topic \u00b7 always",
+     "consequence": "always allow this for the whole topic until you revoke it: run deploy-polianka (target=both)"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "does not run; the requester is told"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "nothing else: waiting for this"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZK94G0PNWTSA2SETBV753S",
+  "args": {
+   "takeaway": "Run deploy polianka e1b3167 -> hub?",
+   "kind": "question",
+   "body": "**jcode** (manager) asks to run **deploy-polianka** outside the sandbox.\n\n- `ref` = `e1b3167`\n- `target` = `hub`\n\nWhy: Ctrl+Enter always sends the message, even after picking a model (ctrl-enter-send, hub only)\n\nRuns: `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/scripts/deploy-live.sh {ref} {target}` \u00b7 health `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/scripts/check-polianka-live.sh {ref} {target}` \u00b7 rolls back on failure \u00b7 timeout 900s",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "runs now, outside the sandbox"
+    },
+    {
+     "id": "grant_session",
+     "label": "This session",
+     "consequence": "always allow this for this session: run deploy-polianka (target=hub)"
+    },
+    {
+     "id": "grant_24h",
+     "label": "This topic \u00b7 24 h",
+     "consequence": "always allow this for the whole topic, for 24 hours: run deploy-polianka (target=hub)"
+    },
+    {
+     "id": "grant_topic",
+     "label": "This topic \u00b7 always",
+     "consequence": "always allow this for the whole topic until you revoke it: run deploy-polianka (target=hub)"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "does not run; the requester is told"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "nothing else: waiting for this"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZJYZN6BB844FVEGMDB6FF3",
+  "args": {
+   "takeaway": "Approve build spec: hub-stream-robust",
+   "kind": "review",
+   "body": "Files it may change (6):\n- `ext/host/jcode-host.ts`\n- `ext/src/runtime/children.ts`\n- `ext/src/hub/client.ts`\n- `hub/src/polianka_hub/ingest/ws.py`\n- `hub/src/polianka_hub/web/static/transcript.js`\n- `ext/test/stream-robust.test.ts`\n\n1. Sequence ids: host stamps `hseq` on every host_event; root checks continuity per child and counts gaps; every stream frame to the hub gets `seq` + `ep` (epoch) per node, assigned before any drop, so a drop becomes a visible gap; hub tracks last seq per node, counts gaps/drops, and each NodeStream frame gets `q` (frame counter) + `p` (previous) so the browser detects a gap.\n2. Catch-up: on gap (hub) or `p` mismatch (browser) the viewer is resynced with a fresh state (`tx_reset`); ext keeps a bounded replay buffer of the current turn's stream events per child and replays it after a `watch`/welcome snapshot (hub resets the node stream, applies the replay, publishes `tx_reset`), so opening a page, a hub restart or a reconnect mid-turn shows the text already streamed.\n3. Heartbeats and stuck detection: ext emits `hb` (seq, working, age of last host event) every 5 s for watched working children; hub forwards it; browser shows a \"stream stalled Ns\" marker when a working node has no frame or heartbeat for 20 s, and clears it on the next frame. Hub \u2026\n\n**[Open the full spec](/n/s_01M7ZJN74Y778RSB70DQE10560/doc/build_spec?path=dev%2Fspecs%2Fhub-stream-robust.md)** \u00b7 `dev/specs/hub-stream-robust.md` (sha 40e48fa7fde6)",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "the builder gets write access to the checkout; only the listed files may change"
+    },
+    {
+     "id": "edit",
+     "label": "Approve with edits",
+     "consequence": "your text is appended under ## Approval notes, then approved"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "back to drafting; your reason goes to the builder"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "the builder waits; nothing in the checkout changes"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZJNER45KAN56VV9BGE6PHT",
+  "args": {
+   "takeaway": "Start hub-stream-robust (build v2): Lili: \"some sessions may not be properly streaming from jcode to the hub\u2026",
+   "kind": "question",
+   "body": "**hub-stream-robust** \u00b7 build \u00b7 claude-sonnet-5-5 \u00b7 v2 (changed: model)\n\nLili: \"some sessions may not be properly streaming from jcode to the hub interface, diagnose the issue end to end and make it much more robust.\"\n\n- Works in: the folder root\n- Can change: crates/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/hub/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/.git, spec drafts\n- Can: commit \u2713 \u00b7 network \u2717 \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZJN7AACE2481DTSXVRJCRP",
+  "args": {
+   "takeaway": "Start hub-stream-robust (build): Lili: \"some sessions may not be properly streaming from jcode to the hub\u2026",
+   "kind": "question",
+   "body": "**hub-stream-robust** \u00b7 build \u00b7 deepseek-v4-flash\n\nLili: \"some sessions may not be properly streaming from jcode to the hub interface, diagnose the issue end to end and make it much more robust.\"\n\n- Works in: the folder root\n- Can change: crates/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/hub/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/.git, spec drafts\n- Can: commit \u2713 \u00b7 network \u2717 \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZJAY1B84ZSEFJ6V9EH9D3Z",
+  "args": {
+   "takeaway": "Start ctrl-enter-send (build): Bug (Lili): in the hub web UI, after she picks a model in the session\u2026",
+   "kind": "question",
+   "body": "**ctrl-enter-send** \u00b7 build \u00b7 deepseek-v4-flash\n\nBug (Lili): in the hub web UI, after she picks a model in the session composer and presses Ctrl+Enter, the model gets updated again instead of the message bein\u2026\n\n- Works in: the folder root\n- Can change: /groups/karashchuk/home/karashchukl/projects/pi/polianka/hub/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/.git, spec drafts\n- Can: commit \u2713 \u00b7 network \u2717 \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZJ5J5K3H44W8GB86KMC7VN",
+  "args": {
+   "takeaway": "Run deploy jcode 79c90d29ce?",
+   "kind": "question",
+   "body": "**jcode** (manager) asks to run **deploy** outside the sandbox.\n\n- `sha` = `79c90d29ce`\n\nWhy: jcode /topic captures the Polianka root's stderr into a log (tui-raw-output)\n\nRuns: `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/scripts/deploy-jcode.sh /groups/karashchuk/home/karashchukl/projects/pi/jcode {sha}` \u00b7 health `jcode --version` \u00b7 timeout 1800s",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "runs now, outside the sandbox"
+    },
+    {
+     "id": "grant_session",
+     "label": "This session",
+     "consequence": "always allow this for this session: run deploy"
+    },
+    {
+     "id": "grant_24h",
+     "label": "This topic \u00b7 24 h",
+     "consequence": "always allow this for the whole topic, for 24 hours: run deploy"
+    },
+    {
+     "id": "grant_topic",
+     "label": "This topic \u00b7 always",
+     "consequence": "always allow this for the whole topic until you revoke it: run deploy"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "does not run; the requester is told"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "nothing else: waiting for this"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZJ5J1F495474BZ6N75RGMS",
+  "args": {
+   "takeaway": "Run deploy polianka 56df83b -> ext?",
+   "kind": "question",
+   "body": "**jcode** (manager) asks to run **deploy-polianka** outside the sandbox.\n\n- `ref` = `56df83b`\n- `target` = `ext`\n\nWhy: Root output goes to a log instead of over the TUI (56df83b), plus the guard flag-value fix (420e044, should be included)\n\nRuns: `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/scripts/deploy-live.sh {ref} {target}` \u00b7 health `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/scripts/check-polianka-live.sh {ref} {target}` \u00b7 rolls back on failure \u00b7 timeout 900s",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "runs now, outside the sandbox"
+    },
+    {
+     "id": "grant_session",
+     "label": "This session",
+     "consequence": "always allow this for this session: run deploy-polianka (target=ext)"
+    },
+    {
+     "id": "grant_24h",
+     "label": "This topic \u00b7 24 h",
+     "consequence": "always allow this for the whole topic, for 24 hours: run deploy-polianka (target=ext)"
+    },
+    {
+     "id": "grant_topic",
+     "label": "This topic \u00b7 always",
+     "consequence": "always allow this for the whole topic until you revoke it: run deploy-polianka (target=ext)"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "does not run; the requester is told"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "nothing else: waiting for this"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZHWTGN2A4PXFQ97RXG92G7",
+  "args": {
+   "takeaway": "guard-flag-paths asks for more access: + writes ext/src/guards/classify.ts, + writes ext/test/guards.test.ts",
+   "kind": "question",
+   "body": "**guard-flag-paths** asks for: + writes ext/src/guards/classify.ts \u00b7 + writes ext/test/guards.test.ts\n\nWhy: My scoped commit of ext/src/guards/classify.ts and ext/test/guards.test.ts was refused as outside my access even though ext/** is granted; I need to re-run the same `git commit -- <files>`.\n\nNow: writes: /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/.git, dev/specs/** \u00b7 commits \u00b7 network: off \u00b7 jobs: off",
+   "options": [
+    {
+     "id": "allow",
+     "label": "Allow",
+     "consequence": "added; the session restarts with it at the end of its turn"
+    },
+    {
+     "id": "deny",
+     "label": "Deny",
+     "consequence": "the session is told no and continues without it"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "allow your edited access instead"
+    }
+   ],
+   "blocking": false,
+   "meanwhile": "Nothing blocked: fix is complete, tests pass (36 focused; 4 full-suite failures also fail on clean baseline). Only the scoped commit is left."
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZHQJS6YWA7Q60MH1WE8R8P",
+  "args": {
+   "takeaway": "Approve build spec: Ignore formatter option values when extracting write paths",
+   "kind": "review",
+   "body": "Files it may change (2):\n- `ext/src/guards/classify.ts`\n- `ext/test/guards.test.ts`\n\n- Reproduce `rustfmt --edition 2024 file.rs` producing a false write target for `2024` in Polianka's access classifier.\n- Replace formatter filtering of flag tokens with the existing option-aware argument splitter. Declare value-taking options per formatter so edition, job count, format, config, and similar option values are not write operands.\n- Preserve real positional write operands, including extensionless names and numbers when the command actually writes them. Do not apply a blanket path-shape filter: `touch 2024`, `tee file`, and `rustfmt README` can really write those paths.\n- Preserve explicit output flags as write targets. Respect `--` before option-looking filenames. Support declared single-dash long options such as clang-format's `-style` without consuming a filename after boolean flags.\n- Both bash commands and subprocess/%%bash ipython cells use the same classifier and regression coverage.\n\n**[Open the full spec](/n/s_01M7ZHH45K71HQN5GPH79NNJ1Z/doc/build_spec?path=dev%2Fspecs%2Fignore-formatter-option-values-when-extracting-w.md)** \u00b7 `dev/specs/ignore-formatter-option-values-when-extracting-w.md` (sha e0b67d3c7ffd)",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "the builder gets write access to the checkout; only the listed files may change"
+    },
+    {
+     "id": "edit",
+     "label": "Approve with edits",
+     "consequence": "your text is appended under ## Approval notes, then approved"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "back to drafting; your reason goes to the builder"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "the builder waits; nothing in the checkout changes"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZHQCZPHTZMM0P17ZMKK0H5",
+  "args": {
+   "takeaway": "tui-raw-output asks for more access: + writes /groups/karashchuk/home/karashchukl/projects/pi/polianka/hub/.pixi/envs/d\u2026",
+   "kind": "question",
+   "body": "**tui-raw-output** asks for: + writes /groups/karashchuk/home/karashchukl/projects/pi/polianka/hub/.pixi/envs/default\n\nWhy: The required repository scripts/shots helper needs its existing pixi environment install lock to capture the private before/after TUI recordings. It failed read-only acquiring the lock.\n\nNow: writes: crates/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/.git +2 \u00b7 commits \u00b7 network: off \u00b7 jobs: off",
+   "options": [
+    {
+     "id": "allow",
+     "label": "Allow",
+     "consequence": "added; the session restarts with it at the end of its turn"
+    },
+    {
+     "id": "deny",
+     "label": "Deny",
+     "consequence": "the session is told no and continues without it"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "allow your edited access instead"
+    }
+   ],
+   "blocking": false,
+   "meanwhile": "Reviewing captured PTY byte evidence and preparing scoped commits while Rust suite runs."
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZHP0SJPRD2445WZ0724TGF",
+  "args": {
+   "takeaway": "Approve spec change: Truthful serving models and opt-in cross-provider failover",
+   "kind": "review",
+   "body": "**Revised spec** (the current approval stays until you approve this one).\n\n**Changed since you approved it** (+1 \u22120 lines; new files: `crates/jcode-base/src/provider/failover.rs`):\n+ - `crates/jcode-base/src/provider/failover.rs`: preserve a concise actionable authentication error instead \u2026\n\nFiles it may change (14):\n- `crates/jcode-config-types/src/lib.rs`\n- `crates/jcode-base/src/provider/multi_provider.rs`\n- `crates/jcode-base/src/provider/failover.rs`\n- `crates/jcode-base/src/provider/tests/account_failover.rs`\n- `crates/jcode-base/src/auth/refresh_state.rs`\n- `crates/jcode-app-core/src/server/turn_failover.rs`\n- `crates/jcode-tui/src/tui/app/model_context_fallback_recovery.rs`\n- `crates/jcode-tui/src/tui/app/remote/server_events.rs`\n- `crates/jcode-sdk/src/turn_retry.rs`\n- `/groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/host/jcode-host.ts`\n- \u2026 4 more\n\n- Add provider.allow_cross_provider_failover, default false. Automatic switches across providers require this explicit consent in addition to existing countdown and pool rules. This stronger default protects every explicitly selected model, including Polianka sessions, without guessing whether a restored model was explicit. Same-provider account \u2026\n\n**[Open the full spec](/n/s_01M7ZH6NAK1D3YKNJF76434Y06/doc/build_spec?path=dev%2Fspecs%2Ftruthful-serving-models-and-opt-in-cross-provide.md)** \u00b7 `dev/specs/truthful-serving-models-and-opt-in-cross-provide.md` (sha 0e0ebfa22e39)",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "the builder gets write access to the checkout; only the listed files may change"
+    },
+    {
+     "id": "edit",
+     "label": "Approve with edits",
+     "consequence": "your text is appended under ## Approval notes, then approved"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "back to drafting; your reason goes to the builder"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "the builder waits; nothing in the checkout changes"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZHKAMV0E5FMRH1TGM76QYJ",
+  "args": {
+   "takeaway": "Small fix started: Ignore formatter option values when extracting write paths",
+   "kind": "review",
+   "body": "**Small fix (labelled fix), started without waiting for approval.** Reject it if this needs a full spec.\n\n**[Open the full spec](/n/s_01M7ZHH45K71HQN5GPH79NNJ1Z/doc/build_spec?path=dev%2Fspecs%2Fignore-formatter-option-values-when-extracting-w.md)** \u00b7 `dev/specs/ignore-formatter-option-values-when-extracting-w.md` (sha 5546f2847c3d)",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Fine as a small fix",
+     "consequence": "nothing changes"
+    },
+    {
+     "id": "reject",
+     "label": "Needs a full spec",
+     "consequence": "the approval is withdrawn; the builder writes and submits a full spec"
+    }
+   ],
+   "blocking": false,
+   "meanwhile": "the builder continues; it is already approved"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZHH49KEXJR0G5KBWWVRMAG",
+  "args": {
+   "takeaway": "Start guard-flag-paths (build): Bug: Polianka's access guard reads the value of an option flag as a write path.",
+   "kind": "question",
+   "body": "**guard-flag-paths** \u00b7 build \u00b7 claude-sonnet-5-5\n\nBug: Polianka's access guard reads the value of an option flag as a write path. tui-raw-output ran `rustfmt --edition 2024 ...`, the guard treated `2024` as a\u2026\n\n- Works in: the folder root\n- Can change: /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/.git, spec drafts\n- Can: commit \u2713 \u00b7 network \u2717 \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZHFGKKM4RKJRCKN1ZC04J5",
+  "args": {
+   "takeaway": "tui-raw-output asks for more access: + writes 2024",
+   "kind": "question",
+   "body": "**tui-raw-output** asks for: + writes 2024\n\nWhy: The access parser treats rustfmt's `--edition 2024` value as a write path. Approve this parser false positive so I can format the scoped worktree Rust change and rerun the same validation cell.\n\nNow: writes: crates/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/.git +1 \u00b7 commits \u00b7 network: off \u00b7 jobs: off",
+   "options": [
+    {
+     "id": "allow",
+     "label": "Allow",
+     "consequence": "added; the session restarts with it at the end of its turn"
+    },
+    {
+     "id": "deny",
+     "label": "Deny",
+     "consequence": "the session is told no and continues without it"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "allow your edited access instead"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "nothing else: waiting for this"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZHCZNW9WN7514KPEMXZA59",
+  "args": {
+   "takeaway": "Approve build spec: Truthful serving models and opt-in cross-provider failover",
+   "kind": "review",
+   "body": "Files it may change (13):\n- `crates/jcode-config-types/src/lib.rs`\n- `crates/jcode-base/src/provider/multi_provider.rs`\n- `crates/jcode-base/src/provider/tests/account_failover.rs`\n- `crates/jcode-base/src/auth/refresh_state.rs`\n- `crates/jcode-app-core/src/server/turn_failover.rs`\n- `crates/jcode-tui/src/tui/app/model_context_fallback_recovery.rs`\n- `crates/jcode-tui/src/tui/app/remote/server_events.rs`\n- `crates/jcode-sdk/src/turn_retry.rs`\n- `/groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/host/jcode-host.ts`\n- `/groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/host/jcode-map.ts`\n- \u2026 3 more\n\n- Add provider.allow_cross_provider_failover, default false. Automatic switches across providers require this explicit consent in addition to existing countdown and pool rules. This stronger default protects every explicitly selected model, including Polianka sessions, without guessing whether a restored model was explicit. Same-provider account switching stays enabled.\n- Enforce the guard in provider-generated targets, server-selected targets and TUI automatic targets. Manual user-confirmed model switches remain possible.\n- Return a concise Claude expired-login error with the supported login \u2026\n\n**[Open the full spec](/n/s_01M7ZH6NAK1D3YKNJF76434Y06/doc/build_spec?path=dev%2Fspecs%2Ftruthful-serving-models-and-opt-in-cross-provide.md)** \u00b7 `dev/specs/truthful-serving-models-and-opt-in-cross-provide.md` (sha 31cfbd22d207)",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "the builder gets write access to the checkout; only the listed files may change"
+    },
+    {
+     "id": "edit",
+     "label": "Approve with edits",
+     "consequence": "your text is appended under ## Approval notes, then approved"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "back to drafting; your reason goes to the builder"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "the builder waits; nothing in the checkout changes"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZH7MFTAD3GBAQ00P0HS039",
+  "args": {
+   "takeaway": "Tracked code changed outside a session's access: .pi",
+   "kind": "review",
+   "body": "Changed in the main checkout (not authorized): .pi\nSuspects: unknown\nPatch saved: dev/guards/2026-11-21T17-07-31-422Z.patch",
+   "options": [
+    {
+     "id": "revert",
+     "label": "Revert",
+     "consequence": "save the patch to dev/guards/, then git checkout -- <paths>; delete new files"
+    },
+    {
+     "id": "worktree",
+     "label": "Move to a worktree",
+     "consequence": "revert, then apply the patch on a new worktree branch so the trial continues there"
+    }
+   ],
+   "blocking": false,
+   "meanwhile": "continue with work that doesn't touch these files"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZH6PDGZQP59G87WCR1ZA22",
+  "args": {
+   "takeaway": "Start model-failover-truth (build): Bug (Lili: \"fix the model not showing correctly and not being properly set\").",
+   "kind": "question",
+   "body": "**model-failover-truth** \u00b7 build \u00b7 claude-opus-5-5\n\nBug (Lili: \"fix the model not showing correctly and not being properly set\"). Ledger L-7JGF-0050: motobs-resume and tui-raw-output were set to claude-sonnet-5-\u2026\n\n- Works in: the folder root\n- Can change: crates/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/hub/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/.git, spec drafts\n- Can: commit \u2713 \u00b7 network \u2717 \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZGZX24C3G76M72JQ9Q6WGG",
+  "args": {
+   "takeaway": "Small fix started: Capture Polianka root diagnostics outside the TUI",
+   "kind": "review",
+   "body": "**Small fix (labelled fix), started without waiting for approval.** Reject it if this needs a full spec.\n\n**[Open the full spec](/n/s_01M7ZGQQRS6GCJX38ZGHC8XNTR/doc/build_spec?path=dev%2Fspecs%2Fcapture-polianka-root-diagnostics-outside-the-tu.md)** \u00b7 `dev/specs/capture-polianka-root-diagnostics-outside-the-tu.md` (sha 12a789674d02)",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Fine as a small fix",
+     "consequence": "nothing changes"
+    },
+    {
+     "id": "reject",
+     "label": "Needs a full spec",
+     "consequence": "the approval is withdrawn; the builder writes and submits a full spec"
+    }
+   ],
+   "blocking": false,
+   "meanwhile": "the builder continues; it is already approved"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZGQQWJ4DC0D74FJZFAY9KT",
+  "args": {
+   "takeaway": "Start tui-raw-output (build): Bug (Lili, with a screenshot): the jcode TUI is still garbled by raw\u2026",
+   "kind": "question",
+   "body": "**tui-raw-output** \u00b7 build \u00b7 claude-sonnet-5-5\n\nBug (Lili, with a screenshot): the jcode TUI is still garbled by raw Polianka output. Example: \"[polianka] pi sync: 4 message(s) from jcode written to /home/..\u2026\n\n- Works in: the folder root\n- Can change: crates/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/.git, spec drafts\n- Can: commit \u2713 \u00b7 network \u2717 \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZGN9P8DXXM5WE37V1XJWRM",
+  "args": {
+   "takeaway": "Approve build spec: Resume existing topics and choose topics from the TUI",
+   "kind": "review",
+   "body": "Files it may change (5):\n- `crates/jcode-tui/src/tui/app/commands_topic.rs`\n- `crates/jcode-tui/src/tui/mod.rs`\n- `crates/jcode-tui/src/tui/app/inline_interactive*.rs`\n- `crates/jcode-tui/src/tui/ui*.rs`\n- `crates/jcode-tui/src/tui/app.rs`\n\n- Resolve explicit names against existing topics, preferring this folder, then registered folders. Report ambiguous or missing names without creating anything.\n- Read the existing local Polianka topic registry/cache and persisted topic identities, without querying or modifying live topic state.\n- Bare `/topic` opens a keyboard-selectable picker scoped to the current folder, showing topic name, last active timestamp and root harness (pi/jcode or unknown when absent). Include a separate create-new entry that asks for a name before launch.\n- Reuse the TUI's inline picker and Unicode-cell truncation, preserving single-line chrome.\n- Preserve the canonical topic name and folder when launching, including legacy `name=motobs`, `dir=development` state.\n\n**[Open the full spec](/n/s_01M7ZG8FVWJRA6GAVY4A8145K9/doc/build_spec?path=dev%2Fspecs%2Fmotobs-resume.md)** \u00b7 `dev/specs/motobs-resume.md` (sha 6d81100bc357)",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "the builder gets write access to the checkout; only the listed files may change"
+    },
+    {
+     "id": "edit",
+     "label": "Approve with edits",
+     "consequence": "your text is appended under ## Approval notes, then approved"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "back to drafting; your reason goes to the builder"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "the builder waits; nothing in the checkout changes"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZG8GXA1Y3TNN00RK3A61KN",
+  "args": {
+   "takeaway": "Start motobs-resume (build): Bug (Lili): the motobs topic still can't be resumed properly on jcode.",
+   "kind": "question",
+   "body": "**motobs-resume** \u00b7 build \u00b7 claude-sonnet-5-5\n\nBug (Lili): the motobs topic still can't be resumed properly on jcode. motobs started on pi, and Lili switched its root to jcode. Earlier it crashed on billion\u2026\n\n- Works in: the folder root\n- Can change: crates/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/e2e/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/.git, spec drafts\n- Can: commit \u2713 \u00b7 network \u2717 \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7ZFTSGBFX33M4VM5JBF7AQC",
+  "args": {
+   "takeaway": "Approve build spec: Hidden mechanism identification with controlled sensory interventions",
+   "kind": "review",
+   "body": "Files it may change (4):\n- `phnn/hidden/identifiability.py`\n- `tests/test_hidden_interventions.py`\n- `docs/hidden_controller.md`\n- `runs/hidden_identifiability/**`\n\n1. Diagnose existing fits with similar observational validation error and opposite cut behavior. Report paired errors, trajectories and cut outcomes. Construct an explicit closed-loop-equivalent decomposition example if possible. Empirical fit similarity is not proof of structural non-identifiability.\n2. Add an isolated intervention experiment reusing hidden model/encoder. Both mechanisms use the same unconstrained active-controller class, canonical plant initialization and loss. Known time-dependent sensory gain g(t) multiplies the sensory path in truth and model. Optional known additive sensory stimulus is applied before the controller input gain. Limb kicks are known jumps during data generation, never unmodeled inside a shooting window.\n3. Compare four data arms for both truths, limb-only observation, latent dimension 2, >=5 seeds: observational transients, post-limb-kick recordings, controlled nonzero sensory-gain perturbations, brief feedback interruptions. Keep approximate recording duration/noise and optimizer budget matched. Broaden latent \u2026\n\n**[Open the full spec](/n/s_01M7YHTCXG4AWMS6Q7CPDG56S0/doc/build_spec?path=dev%2Fspecs%2Fhidden-mechanism-identification-with-controlled-.md)** \u00b7 `dev/specs/hidden-mechanism-identification-with-controlled-.md` (sha 780eb9088a8d)",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "the builder gets write access to the checkout; only the listed files may change"
+    },
+    {
+     "id": "edit",
+     "label": "Approve with edits",
+     "consequence": "your text is appended under ## Approval notes, then approved"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "back to drafting; your reason goes to the builder"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "the builder waits; nothing in the checkout changes"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7YZ77EEAEHJ980VMPMBB80N",
+  "args": {
+   "takeaway": "Small fix started: Restore fp32 eager pose training defaults after convergence regression",
+   "kind": "review",
+   "body": "**Small fix (labelled fix), started without waiting for approval.** Reject it if this needs a full spec.\n\n**[Open the full spec](/n/s_01M7Y4KSK7PQ28QV8F05JWGTA6/doc/build_spec?path=dev%2Fspecs%2Frestore-fp32-eager-pose-training-defaults-after-.md)** \u00b7 `dev/specs/restore-fp32-eager-pose-training-defaults-after-.md` (sha a5279938e30e)",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Fine as a small fix",
+     "consequence": "nothing changes"
+    },
+    {
+     "id": "reject",
+     "label": "Needs a full spec",
+     "consequence": "the approval is withdrawn; the builder writes and submits a full spec"
+    }
+   ],
+   "blocking": false,
+   "meanwhile": "the builder continues; it is already approved"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7YP8KXQ520HEQPPWT98AV8F",
+  "args": {
+   "takeaway": "Approve build spec: Population family with limb-only observation",
+   "kind": "review",
+   "body": "Files it may change (1):\n- `tests/test_population_limb.py`\n\n- New `phnn/population/limb.py`: family P(\u03b8) = P0 + \u03a3 \u03b8k Pk (reuses family.init_family/params_at/prior), shared MLP encoder\n  (context of L=30 readout-corrected observations + \u03b8 \u2192 full state), per-session diagonal readout on observed channels,\n  optional drive channel (y = exp(la) ro\u00b7clip(n\u00b7xc) + off), curriculum multiple shooting (windows 25\u219250\u2192100 noise-free,\n  short window under process noise), encoder consistency term (as phnn/hidden/model.py). Held-out animals: shared weights\n  and encoder frozen, \u03b8 and readouts fitted.\n- New `phnn/population/limb_run.py`: commands `fit` (one condition), `eval` (float64: per-session period, slowest Floquet\n  multiplier, cut test with B = 0, rhythm presence; same metrics on the all-states fit for the same population), `boundary`\n  (fitted onset curve vs truth, as boundary_eval), `report` (table + figure in runs/population/limb/).\n- Imports from phnn/hidden (model constants, rollout, evaluate.Tools); phnn/hidden is not edited.\n- `docs/population.md`: a limb-only section with the table.\n- `tests/test_population_limb.py`: shapes, encoder output, a few-step fit decreases the loss, held-out fit keeps F frozen.\n\n**[Open the full spec](/n/s_01M7YP4V28SE8E6PQF6NRBX6KW/doc/build_spec?path=dev%2Fspecs%2Fpopulation-family-with-limb-only-observation.md)** \u00b7 `dev/specs/population-family-with-limb-only-observation.md` (sha 33562d983359)",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "the builder gets write access to the checkout; only the listed files may change"
+    },
+    {
+     "id": "edit",
+     "label": "Approve with edits",
+     "consequence": "your text is appended under ## Approval notes, then approved"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "back to drafting; your reason goes to the builder"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "the builder waits; nothing in the checkout changes"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7YM8VVF1DB88ND72JPMP7DT",
+  "args": {
+   "takeaway": "Approve build spec: Noise and variability: SDE closed loop and hierarchical population family",
+   "kind": "review",
+   "body": "Files it may change (9):\n- `phnn/population/__init__.py`\n- `phnn/population/systems.py`\n- `phnn/population/population.py`\n- `phnn/population/family.py`\n- `phnn/population/sde.py`\n- `phnn/population/evaluate.py`\n- `phnn/population/run.py`\n- `tests/test_population.py`\n- `docs/population.md`\n\n1. **Parameterized true systems** (`systems.py`): reflex (5.4) and central (5.2) systems with per-animal\n   limb stiffness k, damping c, feedback gain g (reflex: gain on tanh(3v); central: gain on q into the oscillator).\n   Euler-Maruyama simulation with additive process noise on all four states (both modules).\n   True rhythm-onset boundary of the reflex system in the (c, g) plane from the linearization at rest (Hopf: max Re eig = 0).\n2. **Population generator** (`population.py` part 1): N animals (5 smoke, 12 to 16 full) from each true system;\n   per animal (k, c, g) drawn around nominal; S sessions per animal with slow drift (random walk in (k, c, g));\n   per-session observation map y = diag(a_s) x + o_s (stand-in for electrode / camera changes) plus obs noise 0.02.\n   Data per session: scattered-start transients, as in 5.4.\n3. **Family model** (`family.py`): every closed-loop weight leaf P(\u03b8) = P0 + \u03a3_k \u03b8_k P_k (\u03b8 dim 3 by \u2026\n\n**[Open the full spec](/n/s_01M7YM6GCPJEFAHDDT7KNHVSZC/doc/build_spec?path=dev%2Fspecs%2Fnoise-and-variability-sde-closed-loop-and-hierar.md)** \u00b7 `dev/specs/noise-and-variability-sde-closed-loop-and-hierar.md` (sha 975205692ecb)",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "the builder gets write access to the checkout; only the listed files may change"
+    },
+    {
+     "id": "edit",
+     "label": "Approve with edits",
+     "consequence": "your text is appended under ## Approval notes, then approved"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "back to drafting; your reason goes to the builder"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "the builder waits; nothing in the checkout changes"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7YM6MA384VTYW7W0FW1J7B9",
+  "args": {
+   "takeaway": "Small fix started: Hidden controller follow-up: damping-only controller model comparison, kick data, longer windows",
+   "kind": "review",
+   "body": "**Small fix (labelled fix), started without waiting for approval.** Reject it if this needs a full spec.\n\n**[Open the full spec](/n/s_01M7YHTCXG4AWMS6Q7CPDG56S0/doc/build_spec?path=dev%2Fspecs%2Fhidden-controller-follow-up-damping-only-control.md)** \u00b7 `dev/specs/hidden-controller-follow-up-damping-only-control.md` (sha 78c56edf28f6)",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Fine as a small fix",
+     "consequence": "nothing changes"
+    },
+    {
+     "id": "reject",
+     "label": "Needs a full spec",
+     "consequence": "the approval is withdrawn; the builder writes and submits a full spec"
+    }
+   ],
+   "blocking": false,
+   "meanwhile": "the builder continues; it is already approved"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7YKRYW6E4KEMH6J4XGMBD5A",
+  "args": {
+   "takeaway": "Run deploy jcode 2f739ae995?",
+   "kind": "question",
+   "body": "**jcode** (manager) asks to run **deploy** outside the sandbox.\n\n- `sha` = `2f739ae995`\n\nWhy: Polianka topic TUI: no overlapping text, compact rows\n\nRuns: `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/scripts/deploy-jcode.sh /groups/karashchuk/home/karashchukl/projects/pi/jcode {sha}` \u00b7 health `jcode --version` \u00b7 timeout 1800s",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "runs now, outside the sandbox"
+    },
+    {
+     "id": "grant_session",
+     "label": "This session",
+     "consequence": "always allow this for this session: run deploy"
+    },
+    {
+     "id": "grant_24h",
+     "label": "This topic \u00b7 24 h",
+     "consequence": "always allow this for the whole topic, for 24 hours: run deploy"
+    },
+    {
+     "id": "grant_topic",
+     "label": "This topic \u00b7 always",
+     "consequence": "always allow this for the whole topic until you revoke it: run deploy"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "does not run; the requester is told"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "nothing else: waiting for this"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7YKMNMMWG0XRYCA8C5CTX08",
+  "args": {
+   "takeaway": "Run deploy polianka dbfb9f4 -> ext?",
+   "kind": "question",
+   "body": "**jcode** (manager) asks to run **deploy-polianka** outside the sandbox.\n\n- `ref` = `dbfb9f4`\n- `target` = `ext`\n\nWhy: Topic start no longer freezes: dev/ git runs on a worker thread\n\nRuns: `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/scripts/deploy-live.sh {ref} {target}` \u00b7 health `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/scripts/check-polianka-live.sh {ref} {target}` \u00b7 rolls back on failure \u00b7 timeout 900s",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "runs now, outside the sandbox"
+    },
+    {
+     "id": "grant_session",
+     "label": "This session",
+     "consequence": "always allow this for this session: run deploy-polianka (target=ext)"
+    },
+    {
+     "id": "grant_24h",
+     "label": "This topic \u00b7 24 h",
+     "consequence": "always allow this for the whole topic, for 24 hours: run deploy-polianka (target=ext)"
+    },
+    {
+     "id": "grant_topic",
+     "label": "This topic \u00b7 always",
+     "consequence": "always allow this for the whole topic until you revoke it: run deploy-polianka (target=ext)"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "does not run; the requester is told"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "nothing else: waiting for this"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7YK17JE2H6GHQMNSN502FRY",
+  "args": {
+   "takeaway": "What exactly looks chaotic in the jcode topic TUI? A phone screenshot or one line would pin the repro.",
+   "kind": "question",
+   "body": "The jcode TUI under a topic root is stock jcode. Polianka injects no widgets or status lines (jcode-root.ts spawns `jcode --resume`, and posts notices as user-style messages). My replay of two real manager sessions at 80x24, 120x40 and 200x50 shows no overlap yet. The only crowding is the [polianka] / trace: notices rendered as numbered user prompts, plus the Runtime info box. Which of these did you see: text over text while streaming, the Runtime box over chat, a narrow terminal, or something at startup?",
+   "options": [
+    {
+     "id": "shot",
+     "label": "I'll send a screenshot or description",
+     "consequence": "I'll target exactly that"
+    },
+    {
+     "id": "guess",
+     "label": "Just make it compact: you decide",
+     "consequence": "I fold the injected notices into compact one-line rows, bound the info widget, add a layout test"
+    }
+   ],
+   "blocking": false,
+   "meanwhile": "Continuing: reproducing live with a streaming session and injected notices, then compacting the notice rows."
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7YJYN6MJK4EA929BXV3SM42",
+  "args": {
+   "takeaway": "Start topic-start-hang (build): Bug (Lili): after she starts a topic (a jcode root via /topic), the TUI\u2026",
+   "kind": "question",
+   "body": "**topic-start-hang** \u00b7 build \u00b7 claude-sonnet-5-5\n\nBug (Lili): after she starts a topic (a jcode root via /topic), the TUI hangs for a long time. The last log said the event loop was blocked for about 69 second\u2026\n\n- Works in: the folder root\n- Can change: crates/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/e2e/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/.git, spec drafts\n- Can: commit \u2713 \u00b7 network \u2717 \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7YJSEHWMNSBP1HNPFYGYTJP",
+  "args": {
+   "takeaway": "Start topic-tui-layout (build): Bug (Lili): when she opens a Polianka topic in the jcode TUI (/topic, or a\u2026",
+   "kind": "question",
+   "body": "**topic-tui-layout** \u00b7 build \u00b7 claude-sonnet-5-5\n\nBug (Lili): when she opens a Polianka topic in the jcode TUI (/topic, or a topic root running on jcode), the screen is crowded and chaotic, and text draws on t\u2026\n\n- Works in: the folder root\n- Can change: crates/**, scripts, /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/.git, spec drafts\n- Can: commit \u2713 \u00b7 network \u2717 \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7YJH45N4JSTVXZDXQKM954E",
+  "args": {
+   "takeaway": "Run deploy jcode 7b7f80bc01?",
+   "kind": "question",
+   "body": "**jcode** (manager) asks to run **deploy** outside the sandbox.\n\n- `sha` = `7b7f80bc01`\n\nWhy: ipython: shell-out hint, helper prompt edits, bg() removed (5ec68150d7) + ipython tool fixes (7b7f80bc01)\n\nRuns: `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/scripts/deploy-jcode.sh /groups/karashchuk/home/karashchukl/projects/pi/jcode {sha}` \u00b7 health `jcode --version` \u00b7 timeout 1800s",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "runs now, outside the sandbox"
+    },
+    {
+     "id": "grant_session",
+     "label": "This session",
+     "consequence": "always allow this for this session: run deploy"
+    },
+    {
+     "id": "grant_24h",
+     "label": "This topic \u00b7 24 h",
+     "consequence": "always allow this for the whole topic, for 24 hours: run deploy"
+    },
+    {
+     "id": "grant_topic",
+     "label": "This topic \u00b7 always",
+     "consequence": "always allow this for the whole topic until you revoke it: run deploy"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "does not run; the requester is told"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "nothing else: waiting for this"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7YJ8G77MP9H7HJ5XGFKMZBP",
+  "args": {
+   "takeaway": "Run deploy polianka 85b544c -> ext?",
+   "kind": "question",
+   "body": "**jcode** (manager) asks to run **deploy-polianka** outside the sandbox.\n\n- `ref` = `85b544c`\n- `target` = `ext`\n\nWhy: Children of a jcode root run as jcode (pi children convert on resume); billion-context EROFS no longer crashes pi hosts\n\nRuns: `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/scripts/deploy-live.sh {ref} {target}` \u00b7 health `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/scripts/check-polianka-live.sh {ref} {target}` \u00b7 rolls back on failure \u00b7 timeout 900s",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "runs now, outside the sandbox"
+    },
+    {
+     "id": "grant_session",
+     "label": "This session",
+     "consequence": "always allow this for this session: run deploy-polianka (target=ext)"
+    },
+    {
+     "id": "grant_24h",
+     "label": "This topic \u00b7 24 h",
+     "consequence": "always allow this for the whole topic, for 24 hours: run deploy-polianka (target=ext)"
+    },
+    {
+     "id": "grant_topic",
+     "label": "This topic \u00b7 always",
+     "consequence": "always allow this for the whole topic until you revoke it: run deploy-polianka (target=ext)"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "does not run; the requester is told"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "nothing else: waiting for this"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7YHXAAHZJB3Z4Z4DFK2JEGN",
+  "args": {
+   "takeaway": "Approve build spec: hidden-controller",
+   "kind": "review",
+   "body": "Files it may change (8):\n- `phnn/hidden/__init__.py`\n- `phnn/hidden/data.py`\n- `phnn/hidden/model.py`\n- `phnn/hidden/train.py`\n- `phnn/hidden/evaluate.py`\n- `tests/test_hidden.py`\n- `docs/hidden_controller.md`\n- `runs/hidden/**`\n\n- **Data** (`data.py`): both true systems (central 5.2 `phnn_rhythm.true_f`, reflex 5.4 `phnn_reflex.make_true`).\n  Per seed: 64 trajectories x 240 steps, DT 0.05, noise 0.02. Observations: limb `(q, v)`, or\n  limb + scalar drive (the controller force on the limb: `2a` central, `2a2` reflex) with noise 0.02.\n  Kinds: `transients` (q, v in \u00b12, controller in \u00b11 as in 5.4) and `rhythm` (start points on the established cycle).\n  Data differ per seed (initial states and noise), as in 5.4.\n- **Model** (`model.py`): same closed-loop equations as section 3.2, reusing `phnn_rhythm.passive_field`,\n  `model_f`, `rk4`, `rollout`, `init_passive` (unchanged). Plant dim 2 on the observed coordinates with the\n  canonical J start; controller latent dim D in {2, 3, 4} (new `init_params(key, D)`, otherwise the same\n  initial scales, 8 springs, 48 active units). Drive readout for the limb+drive condition: learned affine\n  `y_drive = a*u + c`.\n- **Encoder**: MLP (2 hidden layers of 64, tanh) on the flattened context of L = 30 observed steps ending\n  at the window \u2026\n\n**[Open the full spec](/n/s_01M7YHTCXG4AWMS6Q7CPDG56S0/doc/build_spec?path=dev%2Fspecs%2Fhidden-controller.md)** \u00b7 `dev/specs/hidden-controller.md` (sha 4088245e6ad3)",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "the builder gets write access to the checkout; only the listed files may change"
+    },
+    {
+     "id": "edit",
+     "label": "Approve with edits",
+     "consequence": "your text is appended under ## Approval notes, then approved"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "back to drafting; your reason goes to the builder"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "the builder waits; nothing in the checkout changes"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7YHNJJEE3KD0732HSK1AX3X",
+  "args": {
+   "takeaway": "Run deploy polianka 6f2adb3 -> hub?",
+   "kind": "question",
+   "body": "**jcode** (manager) asks to run **deploy-polianka** outside the sandbox.\n\n- `ref` = `6f2adb3`\n- `target` = `hub`\n\nWhy: Model switch in the hub no longer wipes the typed message\n\nRuns: `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/scripts/deploy-live.sh {ref} {target}` \u00b7 health `bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/scripts/check-polianka-live.sh {ref} {target}` \u00b7 rolls back on failure \u00b7 timeout 900s",
+   "options": [
+    {
+     "id": "approve",
+     "label": "Approve",
+     "consequence": "runs now, outside the sandbox"
+    },
+    {
+     "id": "grant_session",
+     "label": "This session",
+     "consequence": "always allow this for this session: run deploy-polianka (target=hub)"
+    },
+    {
+     "id": "grant_24h",
+     "label": "This topic \u00b7 24 h",
+     "consequence": "always allow this for the whole topic, for 24 hours: run deploy-polianka (target=hub)"
+    },
+    {
+     "id": "grant_topic",
+     "label": "This topic \u00b7 always",
+     "consequence": "always allow this for the whole topic until you revoke it: run deploy-polianka (target=hub)"
+    },
+    {
+     "id": "reject",
+     "label": "Reject",
+     "consequence": "does not run; the requester is told"
+    }
+   ],
+   "blocking": true,
+   "meanwhile": "nothing else: waiting for this"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7YHFWYHK9SYAEZHKSW21T4N",
+  "args": {
+   "takeaway": "Tracked code changed outside a session's access: tests",
+   "kind": "review",
+   "body": "Changed in the main checkout (not authorized): tests\nSuspects: phnn-bootstrap\nPatch saved: dev/guards/2026-11-21T07-52-47-816Z.patch",
+   "options": [
+    {
+     "id": "revert",
+     "label": "Revert",
+     "consequence": "save the patch to dev/guards/, then git checkout -- <paths>; delete new files"
+    },
+    {
+     "id": "worktree",
+     "label": "Move to a worktree",
+     "consequence": "revert, then apply the patch on a new worktree branch so the trial continues there"
+    }
+   ],
+   "blocking": false,
+   "meanwhile": "continue with work that doesn't touch these files"
+  }
+ },
+ {
+  "tool": "hub_ask",
+  "src": "ask.created:a_01M7YGX0A25DAAN0QJM7XWYZ7K",
+  "args": {
+   "takeaway": "Start model-switch-msg-loss (build): Bug (Lili): in the hub web UI, when she switches a session's model and then\u2026",
+   "kind": "question",
+   "body": "**model-switch-msg-loss** \u00b7 build \u00b7 claude-sonnet-5-5\n\nBug (Lili): in the hub web UI, when she switches a session's model and then sends a message, the message is lost and the hub shows a model-update entry in its\u2026\n\n- Works in: the folder root\n- Can change: /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/hub/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/e2e/**, /groups/karashchuk/home/karashchukl/projects/pi/polianka/.git, spec drafts\n- Can: commit \u2713 \u00b7 network \u2717 \u00b7 background jobs \u2717 \u00b7 delete files (no asking)\n- Heads-up: can change files outside the folder",
+   "options": [
+    {
+     "id": "start",
+     "label": "Start",
+     "consequence": "the session starts with this access"
+    },
+    {
+     "id": "edit",
+     "label": "Edit",
+     "consequence": "start with your edited access"
+    },
+    {
+     "id": "cancel",
+     "label": "Cancel",
+     "consequence": "the session is not started"
+    }
+   ],
+   "blocking": false
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZTTENWXV38TDJJH3XGCJ1S",
+  "args": {
+   "action": "compute_submit",
+   "details": {
+    "cmd": "ssh login2 bash /groups/karashchuk/home/karashchukl/projects/motor-observatory/dev/sessions/objects-tracktail-bootstrap/submit_r4grand.sh",
+    "outputs": [
+     "/groups/karashchuk/home/karashchukl/results/tailcyclenet/runs/motor-objects-*-pose-r4grand60k",
+     "/groups/karashchuk/home/karashchukl/projects/motor-observatory/dev/sessions/objects-tracktail-bootstrap/logs"
+    ],
+    "summary": "9 LSF gpu_l4 pose-net training jobs (r3box60k config, data = datasets_r4grand hand 0.7 + bootstrap 0.3)",
+    "verify_cmd": "ssh login2 bjobs -w | grep r4grand"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZTN6J10RWESTV1D3M748B2",
+  "args": {
+   "action": "data_delete",
+   "details": {
+    "cmd": "rm -rf $PYDYN\n: > $PYDYN/scripts/writer.py",
+    "summary": "rm -rf $PYDYN\n: > $PYDYN/scripts/writer.py"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZTA0KGV4YVTN17AK4695JM",
+  "args": {
+   "action": "compute_submit",
+   "details": {
+    "cmd": "python runs/probabilistic/lsf.py main",
+    "idempotent": true,
+    "outputs": [
+     "/groups/karashchuk/home/karashchukl/projects/nonlinear/runs/probabilistic/main/**"
+    ],
+    "summary": "Submit 40 probabilistic fits (2 systems x 4 arms x 5 seeds, 5 components) to LSF gpu_l4 via ssh login2",
+    "verify_cmd": "ssh login2 bjobs -J 'prob-*'"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZT3GKE9GZR5HDD6NGMJW5B",
+  "args": {
+   "action": "compute_submit",
+   "details": {
+    "cmd": "bash -c which bsub bjobs sbatch",
+    "summary": "bash -c which bsub bjobs sbatch"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZS3R4PNVMQ9QRQRCEDNMC6",
+  "args": {
+   "action": "custom",
+   "details": {
+    "cmd": "bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/scripts/deploy-live.sh ca5321c ext",
+    "expected_effect": "Deploy a committed polianka sha (atomic release switch, auto-rollback), then restart live jcode session hosts. Root relaunch is separate.",
+    "outputs": [
+     "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/topics/jcode/actions/act_01M7ZS3R3RSZJFR99PZW3AFB5M.log"
+    ],
+    "summary": "action deploy polianka ca5321c -> ext"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZRCS9X7DS88FKKFDH3BYWZ",
+  "args": {
+   "action": "custom",
+   "details": {
+    "cmd": "bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/scripts/deploy-jcode.sh /groups/karashchuk/home/karashchukl/projects/pi/jcode 3780cbe6c3",
+    "expected_effect": "Build and install a landed jcode sha as the current jcode, then restart live jcode session hosts (resume by session)",
+    "outputs": [
+     "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/topics/jcode/actions/act_01M7ZRCS98PKHZJX33KDMMC1KJ.log"
+    ],
+    "summary": "action deploy jcode 3780cbe6c3"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZRBQ053AZT9ZQ504WWKEK1",
+  "args": {
+   "action": "custom",
+   "details": {
+    "cmd": "bash /groups/karashchuk/home/karashchukl/projects/pi/polianka/scripts/deploy-live.sh 1256f0d ext",
+    "expected_effect": "Deploy a committed polianka sha (atomic release switch, auto-rollback), then restart live jcode session hosts. Root relaunch is separate.",
+    "outputs": [
+     "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/topics/jcode/actions/act_01M7ZRBPZA27MSG9DPX938P95P.log"
+    ],
+    "summary": "action deploy polianka 1256f0d -> ext"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZR6XND39FKMD71FHPV2CTS",
+  "args": {
+   "action": "download",
+   "details": {
+    "cmd": "bash -c git -C /groups/karashchuk/home/karashchukl/projects/pi/polianka add ext/src/guards/decide.ts ext/src/guards/classify.ts ext/test/guard-sandboxed.test.ts ext/test/tracktail-rules.test.ts && git -C /groups/karashchuk/home/karashchukl/projects/pi/polianka commit -q -m Guard: under bwrap, write/commit/checkout/worktree/zone checks and overwrite asks become advisory; local git clone is not network -- /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/src/guards/decide.ts /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/src/guards/classify.ts /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/test/guard-sandboxed.test.ts /groups/karashchuk/home/karashchukl/projects/pi/polianka/ext/test/tracktail-rules.test.ts && git -C /groups/karashchuk/home/karashchukl/projects/pi/polianka log -1 --format=%h",
+    "summary": "bash -c git -C /groups/karashchuk/home/karashchukl/projects/pi/polianka add ext/src/guards/decide.ts ext/src/guards/cla\u2026"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZQVV6VMP990AAZKDR2SEPE",
+  "args": {
+   "action": "data_delete",
+   "details": {
+    "cmd": "G=/tmp/git256/bin/git; B=/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/polianka-arch-review/fsm\nrm -rf $B\nt(){ local s=$(date +%s.%N); \"$@\" >/tmp/gitsrc/last.out 2>&1; echo \"$(echo \"$(date +%s.%N)-$s\"|bc) rc=$?\"; }\n$G -c checkout.workers=32 clone -q --shared --single-branch --branch master /groups/karashchuk/home/karashchukl/projects/pi/jcode $B\ncd $B\n$G config core.fsmonitor true; $G config fsmonitor.allowRemote true; $G config fsmonitor.socketDir /tmp/fsmsock; $G config core.untrackedCache true; $G config index.skipHash true\n$G fsmonitor--daemon start; $G status >/dev/null; $G status >/dev/null\nfor i in 1 2; do echo -n \"status -uall        \"; t $G status --porcelain -uall; done\nfor i in 1 2; do echo -n \"status -uno         \"; t $G status --porcelain -uno; done\nfor i in 1 2; do echo -n \"diff-index HEAD     \"; t $G diff-index --quiet HEAD; done\nfor i in 1 2; do echo -n \"rev-parse (startup) \"; t $G rev-parse HEAD; done\nGIT_TRACE_PERFORMANCE=2 $G status --porcelain -uall 2>&1 >/dev/null | sed 's/^.*performance: //' | sort -t: -k1 | head -25\n$G fsmonitor--daemon stop; cd /tmp; rm -rf $B",
+    "summary": "G=/tmp/git256/bin/git; B=/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/polianka-arch-review/fsm\nrm\u2026"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZQTCMHC5S8HV5A804K0SY6",
+  "args": {
+   "action": "data_delete",
+   "details": {
+    "cmd": "G=/tmp/git256/bin/git; B=/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/polianka-arch-review/fsm\nrm -rf $B; mkdir -p /tmp/fsmsock\nt(){ local s=$(date +%s.%N); \"$@\" >/tmp/gitsrc/last.out 2>&1; echo \"$(echo \"$(date +%s.%N)-$s\"|bc) rc=$? $(tail -c 100 /tmp/gitsrc/last.out|tr '\\n' ' ')\"; }\necho -n \"clone+checkout(32w) \"; t $G -c checkout.workers=32 clone -q --shared --single-branch --branch master /groups/karashchuk/home/karashchukl/projects/pi/jcode $B\ncd $B\nfor i in 1 2 3; do echo -n \"status -uall plain   \"; t $G --no-optional-locks status --porcelain -uall; done\n$G config core.fsmonitor true; $G config fsmonitor.allowRemote true; $G config fsmonitor.socketDir /tmp/fsmsock; $G config core.untrackedCache true\necho -n \"daemon start \"; t $G fsmonitor--daemon start\nfor i in 1 2 3 4; do echo -n \"status -uall fsmon   \"; t $G status --porcelain -uall; done\necho x >> $B/README.md; echo n > $B/newfile.txt\necho -n \"after edit+new file  \"; t $G status --porcelain -uall\necho -n \"again                \"; t $G status --porcelain -uall\ncat /tmp/gitsrc/last.out | head -3\n$G fsmonitor--daemon status; $G fsmonitor--daemon stop\ncd /tmp; rm -rf $B",
+    "summary": "G=/tmp/git256/bin/git; B=/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/polianka-arch-review/fsm\nrm\u2026"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZQQ86BR9BMMHPXTGSXD3C6",
+  "args": {
+   "action": "data_delete",
+   "details": {
+    "cmd": "rm -rf /groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/polianka-arch-review/jjb /tmp/jjb\necho done",
+    "summary": "rm -rf /groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/polianka-arch-review/jjb /tmp/jjb\necho done"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZQG59RESQGZSN9TQCG8YAB",
+  "args": {
+   "action": "download",
+   "details": {
+    "cmd": "export JJ_USER=bench JJ_EMAIL=bench@x JJ_CONFIG=/tmp/jjbin/cfg.toml\njj=/tmp/jjbin/jj\nt(){ local s=$(date +%s.%N); \"$@\" >/tmp/jjbin/last.out 2>&1; local rc=$?; echo \"$(echo \"$(date +%s.%N)-$s\"|bc) rc=$rc $(tail -c 120 /tmp/jjbin/last.out|tr '\\n' ' ')\"; }\nfor base in /groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/polianka-arch-review/jjb /tmp/jjb; do\n  rm -rf $base; mkdir -p $base; echo \"== $base\"\n  echo -n \"clone   \"; t git clone -q --shared --no-checkout --single-branch --branch master /groups/karashchuk/home/karashchukl/projects/pi/jcode $base/base\n  cd $base/base\n  echo -n \"init    \"; t $jj git init --colocate\n  echo -n \"ws_add  \"; t $jj workspace add $base/w1\n  cd $base/w1\n  echo -n \"st1     \"; t $jj st\n  echo -n \"st2     \"; t $jj st\n  echo x >> $base/w1/README.md\n  echo -n \"st_edit \"; t $jj st\n  echo -n \"commit  \"; t $jj commit -m t\n  cd $base/base\n  echo -n \"ws_add2 \"; t $jj workspace add $base/w2\n  cd $base/w1; echo -n \"gitst   \"; t git status --porcelain -uno\ndone",
+    "summary": "export JJ_USER=bench JJ_EMAIL=bench@x JJ_CONFIG=/tmp/jjbin/cfg.toml\njj=/tmp/jjbin/jj\nt(){ local s=$(date +%s.%N); \"$@\" \u2026"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZQFA97YKR9J8105R4PSYHM",
+  "args": {
+   "action": "data_delete",
+   "details": {
+    "cmd": "rm -rf $PYDYN/jjb\nrm -rf /tmp/jjb\nmkdir -p $PYDYN/jjb\nmkdir -p /tmp/jjb\n: >> $PYDYN/jjb/w1/README.md\n: >> /tmp/jjb/w1/README.md",
+    "summary": "rm -rf $PYDYN/jjb\nrm -rf /tmp/jjb\nmkdir -p $PYDYN/jjb\nmkdir -p /tmp/jjb\n: >> $PYDYN/jjb/w1/README.md\n: >> /tmp/jjb/w1/R\u2026"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZQDPFVCQ5H2HCQQFBRDT07",
+  "args": {
+   "action": "data_delete",
+   "details": {
+    "cmd": "rm -rf $PYDYN/ovl-nfs\nmkdir -p $PYDYN/ovl-nfs/up\nmkdir -p $PYDYN/ovl-nfs/wk\nmkdir -p $PYDYN/ovl-nfs/mnt\nunshare -rm sh -c mount -t overlay overlay -o lowerdir=$PYDYN/sdk,upperdir=$PYDYN/ovl-nfs/up,workdir=$PYDYN/ovl-nfs/wk,userxattr $PYDYN/ovl-nfs/mnt && echo ok\nsh -c chmod -R u+rwx $PYDYN/ovl-nfs; rm -rf $PYDYN/ovl-nfs /tmp/ovlt-*",
+    "summary": "rm -rf $PYDYN/ovl-nfs\nmkdir -p $PYDYN/ovl-nfs/up\nmkdir -p $PYDYN/ovl-nfs/wk\nmkdir -p $PYDYN/ovl-nfs/mnt\nunshare -rm sh \u2026"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZQAKNSMM0ME4JSJGY3EJGG",
+  "args": {
+   "action": "data_delete",
+   "details": {
+    "cmd": "rm -rf /tmp/ovlt-g\nmkdir -p /tmp/ovlt-g/up\nmkdir -p /tmp/ovlt-g/wk\nmkdir -p /tmp/ovlt-g/mnt\nunshare -rm sh -c t0=$(date +%s.%N); mount -t overlay overlay -o lowerdir=$PYDYN/$PYDYN,upperdir=/tmp/ovlt-g/up,workdir=/tmp/ovlt-g/wk,userxattr /tmp/ovlt-g/mnt || exit 9\nt1=$(date +%s.%N); cd /tmp/ovlt-g/mnt\ngit  --no-optional-locks status --porcelain -uno | wc -l; t2=$(date +%s.%N)\ngit  --no-optional-locks status --porcelain -uno | wc -l; t3=$(date +%s.%N)\ncd $PYDYN/$PYDYN; git  --no-optional-locks status --porcelain -uno | wc -l; t4=$(date +%s.%N)\necho mount $(echo $t1-$t0|bc) status1 $(echo $t2-$t1|bc) status2 $(echo $t3-$t2|bc) plain $(echo $t4-$t3|bc)\nunshare -rm sh -c t0=$(date +%s.%N); mount -t overlay overlay -o lowerdir=$PYDYN/$PYDYN,upperdir=/tmp/ovlt-g/up,workdir=/tmp/ovlt-g/wk,userxattr /tmp/ovlt-g/mnt || exit 9\nt1=$(date +%s.%N); cd /tmp/ovlt-g/mnt\ngit -c core.checkStat=minimal -c core.trustctime=false --no-optional-locks status --porcelain -uno | wc -l; t2=$(date +%s.%N)\ngit -c core.checkStat=minimal -c core.trustctime=false --no-optional-locks status --porcelain -uno | wc -l; t3=$(date +%s.%N)\ncd $PYDYN/$PYDYN; git -c core.checkStat=minimal -c core.trustctime=false --no-optional-locks status --porcelain -uno | wc -l; t4=$(date +%s.%N)\necho mount $(echo $t1-$t0|bc) status1 $(echo $t2-$t1|bc) status2 $(echo $t3-$t2|bc) plain $(echo $t4-$t3|bc)",
+    "summary": "rm -rf /tmp/ovlt-g\nmkdir -p /tmp/ovlt-g/up\nmkdir -p /tmp/ovlt-g/wk\nmkdir -p /tmp/ovlt-g/mnt\nunshare -rm sh -c t0=$(date\u2026"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZQAA11N0M595BVHDJ5Y2SM",
+  "args": {
+   "action": "data_delete",
+   "details": {
+    "cmd": "rm -rf /tmp/ovlt-w\nmkdir -p /tmp/ovlt-w/up\nmkdir -p /tmp/ovlt-w/wk\nmkdir -p /tmp/ovlt-w/mnt\nunshare -rm sh -c t0=$(date +%s.%N); mount -t overlay overlay -o lowerdir=$PYDYN/hub-model-display,upperdir=/tmp/ovlt-w/up,workdir=/tmp/ovlt-w/wk,userxattr /tmp/ovlt-w/mnt || exit 9\nt1=$(date +%s.%N); cd /tmp/ovlt-w/mnt\ngit --no-optional-locks status --porcelain -uno >/dev/null 2>&1; t2=$(date +%s.%N)\necho // x >> README.md; git --no-optional-locks diff --stat | tail -1; t3=$(date +%s.%N)\necho mount $(echo $t1-$t0|bc) status $(echo $t2-$t1|bc) diff $(echo $t3-$t2|bc)",
+    "summary": "rm -rf /tmp/ovlt-w\nmkdir -p /tmp/ovlt-w/up\nmkdir -p /tmp/ovlt-w/wk\nmkdir -p /tmp/ovlt-w/mnt\nunshare -rm sh -c t0=$(date\u2026"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZQ9KZ8ZQFQ3QQVGNDHHZ3Q",
+  "args": {
+   "action": "data_delete",
+   "details": {
+    "cmd": "rm -rf /tmp/ovlt-$PYDYN\nmkdir -p /tmp/ovlt-$PYDYN/up\nmkdir -p /tmp/ovlt-$PYDYN/wk\nmkdir -p /tmp/ovlt-$PYDYN/mnt\nunshare -rm sh -c $PYDYN\nunshare -rm sh -c mkdir -p /tmp/ovlt-ro && mount -t overlay overlay -o lowerdir=$PYDYN/sdk:$PYDYN/scripts /tmp/ovlt-ro && ls /tmp/ovlt-ro | head -3\nsh -c dmesg 2>&1 | tail -3",
+    "summary": "rm -rf /tmp/ovlt-$PYDYN\nmkdir -p /tmp/ovlt-$PYDYN/up\nmkdir -p /tmp/ovlt-$PYDYN/wk\nmkdir -p /tmp/ovlt-$PYDYN/mnt\nunshare\u2026"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZQ97CEPFNHTYVT5P2BZ6WD",
+  "args": {
+   "action": "data_delete",
+   "details": {
+    "cmd": "rm -rf $PYDYN/hl-target\nrm -rf $PYDYN\nsh -c chmod -R u+rwx /tmp/ovl-wk /tmp/ovl2-wk 2>/dev/null; rm -rf /tmp/ovl-wk /tmp/ovl2-wk\n: >> $PYDYN/notes.md",
+    "summary": "rm -rf $PYDYN/hl-target\nrm -rf $PYDYN\nsh -c chmod -R u+rwx /tmp/ovl-wk /tmp/ovl2-wk 2>/dev/null; rm -rf /tmp/ovl-wk /tm\u2026"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZQ7DQHXSZ2QPH6APWG9D0V",
+  "args": {
+   "action": "data_delete",
+   "details": {
+    "cmd": "rm -rf /tmp/ovl-up\nrm -rf /tmp/ovl-wk\nrm -rf /tmp/ovl-mnt\nmkdir -p /tmp/ovl-up\nmkdir -p /tmp/ovl-wk\nmkdir -p /tmp/ovl-mnt\nbwrap --dev-bind / / --overlay-src $PYDYN --overlay /tmp/ovl-up /tmp/ovl-wk /tmp/ovl-mnt sh -c cd /tmp/ovl-mnt && echo x >> README.md && git -c core.fsmonitor=false diff --stat | tail -1",
+    "summary": "rm -rf /tmp/ovl-up\nrm -rf /tmp/ovl-wk\nrm -rf /tmp/ovl-mnt\nmkdir -p /tmp/ovl-up\nmkdir -p /tmp/ovl-wk\nmkdir -p /tmp/ovl-m\u2026"
+   }
+  }
+ },
+ {
+  "tool": "intent_begin",
+  "src": "intent.recorded:i_01M7ZPTFR9SF6D8BY9FCGX6KH7",
+  "args": {
+   "action": "data_delete",
+   "details": {
+    "cmd": "rm -rf $PYDYN/wtbench",
+    "summary": "rm -rf $PYDYN/wtbench"
+   }
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "Guard under bwrap: 59% of 385 recent trips (229: write, commit, worktree, Z0, checkout) no longer block; push/publish/network/jobs/real deletes stay",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/topics/jcode/tables/r_01M7ZR8JKSZQTHHH636CP512F0-1-trips-by-rule-before-vs-after-replay-of-.csv",
+     "caption": "Trips by rule: before vs after (replay of 108 reproducible)"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/guard-loosen/trips.md",
+     "caption": "trip table, bwrap overlap, replay"
+    }
+   ],
+   "key": true
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "On NFS jj is 6x slower to create a workspace (75.6 s vs 12.1 s) and 15x per command. Only a spare worktree pool (0.3 s) meets the <2 s target.",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/topics/jcode/tables/r_01M7ZQYFY11JKYGTXY4HBZA6V7-1-git-backed-options-measured-on-nfs.csv",
+     "caption": "Git-backed options, measured on NFS"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/polianka-arch-review/jj-vs-worktree.png",
+     "caption": "Workspace creation and per-command cost on NFS, jcode repo (3,332 files)"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/polianka-arch-review/polianka-elixir-spec.md",
+     "caption": "Spec \u00a77.1: worktree target, pool, measured alternatives"
+    }
+   ],
+   "key": true
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "Each deploy restart takes 74-91 s, and 53-65 s of it is the root frozen running git status in 31 worktrees, just to build a log line",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/topics/jcode/tables/r_01M7ZNQ53ZBRFDV4PKC1X2X59Z-1-fixes-ranked.csv",
+     "caption": "Fixes ranked"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/polianka-arch-review/restart-timeline.png",
+     "caption": "Three deploys today: wait for idle, frozen root, quit, new root"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/polianka-arch-review/restart-speed.md",
+     "caption": "Causes with file:line, measurements, fixes F1-F6"
+    }
+   ],
+   "key": true
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "7 Polianka features were never used in 12 days (web terminal, TUI claims, treevee, explore, storage, grill, skills): ~5.0K LOC + 23 hub routes to drop",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/polianka-arch-review/feature-usage.png",
+     "caption": "Uses per feature since 11-09 (log scale), with LOC; red = never used"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/polianka-arch-review/feature-usage.md",
+     "caption": "Evidence per feature, caveats, effect on the Elixir plan"
+    }
+   ],
+   "key": true
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "Stress test, 20 concurrent streams with a link drop and a hub restart mid-turn: live text exact 0/20 before, 20/20 after (4000 words missing \u2192 0)",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/topics/jcode/tables/r_01M7ZKT49JN612DWZJQQGWB8GH-1-hub-tests-stream-stress-py-20-nodes-x-20.csv",
+     "caption": "hub/tests/stream_stress.py, 20 nodes x 200 ticks"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/hub-stream-robust/stress_after.json",
+     "caption": "after"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/hub-stream-robust/stress_before.json",
+     "caption": "before"
+    }
+   ],
+   "key": true
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "Root event loop blocked up to 107.7 s (11 stalls >5 s in 41 min); a 64.8 s stall caused my own \"tool gate unavailable (SDK callback timed out)\" at 17:46",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/topics/jcode/tables/r_01M7ZKPMYRZDAZRJSW61R4P48Z-1-root-loop-stalls-over-5-s-17-06-to-17-47.csv",
+     "caption": "Root loop stalls over 5 s, 17:06 to 17:47Z"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/polianka-arch-review/architecture.png",
+     "caption": "Left: today. Right: recommended target"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/polianka-arch-review/polianka-architecture-review.md",
+     "caption": "Full review"
+    }
+   ],
+   "key": true
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "Both sessions ran on OpenAI gpt-6.1-sol, not Claude: sonnet was set, then jcode silently failed over cross-provider because the Claude OAuth refresh token was rejected.",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/topics/jcode/notes/where-usagelimitreached-really-came-from.md",
+     "caption": "Where \"usagelimitreached\" really came from"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/sessions/limit-error-source/evidence.md",
+     "caption": "Both jcode session logs: sonnet set -> silent OpenAI failover -> genuine OpenAI 5h-window limit"
+    }
+   ],
+   "key": true
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "Two reflex fits have test RMSE 0.0416/0.0432 but predict feedback-cut amplitudes 0.000001/1.093.",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/dev/topics/nonlinear/tables/r_01M7ZG8Z32J9GK3BECDYYJAQAC-1.csv"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/runs/hidden_identifiability/diagnostic.png",
+     "caption": "Top: existing reflex fits with similar independent observed test error and opposite cuts. Bottom: exact broad linear decomposition illustration, not the bounded neural family."
+    }
+   ],
+   "key": false
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "On L4, fp32 eager forward/backward costs 9.3% more time than old defaults on a fixed cylinder batch.",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/motor-observatory/dev/topics/development/tables/r_01M7Z0V0HAT0G0P61YGA056E7Z-1.csv"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/motor-observatory/dev/sessions/tailcyclenet-bf16-fix/benchmark_speed.json",
+     "caption": "Fixed-batch benchmark, 40 warmup and 40 timed forward/backward iterations per arm"
+    }
+   ],
+   "key": false
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "Model selection raises reflex limb-only cut success to 15/15 but lowers central limb-only to 3/15.",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/dev/topics/nonlinear/tables/r_01M7YSS01QG24QZKGWSQK6H10S-1.csv"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/dev/topics/nonlinear/notes/r_01M7YSS01QG24QZKGWSQK6H10S-1.md",
+     "caption": "notes"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/runs/hidden2/figs/followup.png",
+     "caption": "All corrected follow-up conditions. Original discontinuous kick arm excluded."
+    }
+   ],
+   "key": true
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "Limb-only noisy central fits pass the cut test in 28/80 sessions vs 80/80 with drive or all states.",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/dev/topics/nonlinear/tables/r_01M7YRKN9SH6K5BPRA9GA5Q72V-1.csv"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/runs/population/limb/limb_vs_all.png",
+     "caption": "One seed, 16 animals \u00d7 5 sessions, observation noise 0.02. Process noise \u03c3 as shown."
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/runs/population/limb/table.md",
+     "caption": "Full recovery, drift, cut, period, Floquet and onset comparisons"
+    }
+   ],
+   "key": true
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "Tracktail-static bootstrap yields 809 filtered labels (68 groups) for 5/9 objects. The other 4 objects (climbing_wall, mini_wall, running_wheel, triangle_ladder) yield 0.",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/motor-observatory/dev/topics/development/tables/r_01M7YP9T6RE7WB1SRM0J0J3HSS-1-yield-and-rejection-reasons.csv",
+     "caption": "Yield and rejection reasons"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/motor-observatory/dev/sessions/objects-tracktail-bootstrap/sheets/tunnel.jpg",
+     "caption": "tunnel accepted labels (3 overhead cams)"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/motor-observatory/dev/sessions/objects-tracktail-bootstrap/loo_validation.png",
+     "caption": "LOO error vs seed spread"
+    }
+   ],
+   "key": true
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "Tracktail-static bootstrap yields 810 filtered labels (68 groups) for 5/9 objects. The other 4 objects (climbing_wall, mini_wall, running_wheel, triangle_ladder) yield 0.",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/motor-observatory/dev/topics/development/tables/r_01M7YP7R2TV525VP8JRZZ37BWG-1-yield-and-rejection-reasons-5824-candida.csv",
+     "caption": "Yield and rejection reasons (5824 candidate non-GT frames, 32 per GT group)"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/motor-observatory/dev/topics/development/tables/r_01M7YP7R2TV525VP8JRZZ37BWG-2-leave-one-gt-frame-out-error-kps-with-se.csv",
+     "caption": "Leave-one-GT-frame-out error, kps with seed spread<=2mm"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/motor-observatory/dev/sessions/objects-tracktail-bootstrap/sheets/tunnel.jpg",
+     "caption": "tunnel accepted labels (3 overhead cams)"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/motor-observatory/dev/sessions/objects-tracktail-bootstrap/sheets/enclosure.jpg",
+     "caption": "enclosure accepted labels (only 1 cam sees the corners)"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/motor-observatory/dev/sessions/objects-tracktail-bootstrap/sheets/cylinder.jpg",
+     "caption": "cylinder"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/motor-observatory/dev/sessions/objects-tracktail-bootstrap/sheets/treat_dispenser.jpg",
+     "caption": "treat_dispenser"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/motor-observatory/dev/sessions/objects-tracktail-bootstrap/sheets/mini_triangle.jpg",
+     "caption": "mini_triangle"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/motor-observatory/dev/sessions/objects-tracktail-bootstrap/loo_validation.png",
+     "caption": "leave-one-GT-frame-out error vs seed spread"
+    }
+   ],
+   "key": true
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "SDE closed loop (\u03c3 0.3) matches held-out fluctuation stats: variances within 7\u201316%, autocorrelation within 0.05",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/dev/topics/nonlinear/tables/r_01M7YNGD0BF1YMFZ84721PV3PB-1.csv"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/runs/population/figures/noise.png",
+     "caption": "SDE fits: unfolding bands, q autocorrelation, stationary variance, kick response vs fluctuation-response prediction"
+    }
+   ],
+   "key": false
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "Fitted family locates reflex rhythm onset to 13% only when animals straddle it; at 3\u20136\u00d7 above onset the error is 51%",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/dev/topics/nonlinear/tables/r_01M7YNGBF8CSQ1ZDZP8M79R254-1-onset-error-mean-log-fitted-true-g-on-ov.csv",
+     "caption": "Onset error, mean |log(fitted/true g_on)| over c 0.4\u20131.6"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/runs/population/figures/boundary.png",
+     "caption": "Reflex onset g_on(c): fitted family (red) vs truth (blue), animals in orange, for 4 distances from onset"
+    }
+   ],
+   "key": true
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "Population family recovers each animal's log k, c, g up to a linear map: held-out R\u00b2 \u2265.86 noise-free, \u2265.70 with noise",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/dev/topics/nonlinear/tables/r_01M7YNG77F8YYFWFZ7BHN64TRG-1-16-animals-5-sessions-4-held-out-all-sta.csv",
+     "caption": "16 animals \u00d7 5 sessions, 4 held out, all states observed (log k, c, g)"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/runs/population/figures/population.png",
+     "caption": "True vs linear map of fitted \u03b8 (train sessions, held-out animals) and within-animal drift, noise-free"
+    }
+   ],
+   "key": true
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "Hidden controller: with transient data, limb-only fits keep period, recovery and kick response; the reflex cut test fails in 4/15 fits, and in 12/15 when the drive is observed",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/dev/topics/nonlinear/tables/r_01M7YM074DD9DD36J020KCTGPH-1-transient-data-fits-d-2-4-pooled-15-fits.csv",
+     "caption": "Transient-data fits, D=2-4 pooled (15 fits each); truth central / reflex"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/runs/hidden/figs/properties.png",
+     "caption": "Coordinate-free properties per condition (dots = seeds; blue transients, orange rhythm-only; dashed = truth)"
+    },
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/runs/hidden/figs/prc.png",
+     "caption": "Kick phase response, truth (black) vs every seed (color = latent dim)"
+    }
+   ],
+   "key": true
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "Topic-start freeze: dev/ git ran on the root's main thread (idle status 4.8 s here, 7.7 s earlier); now on a worker thread, loop gap about 1 ms (polianka dbfb9f4)",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/topics/jcode/tables/r_01M7YKM8RTDNKDB5TSEKGEADJF-1-git-status-of-the-real-jcode-dev-nfs-mai.csv",
+     "caption": "git status of the real jcode dev/ (NFS), main-thread loop"
+    }
+   ],
+   "key": true
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "GPU (float64 eval) reproduces every handoff section 5 number: rhythm period 3.180/3.179, Floquet 0.458/0.458, PRC corr 0.998",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/nonlinear/dev/topics/nonlinear/tables/r_01M7YHRZKEGD4YCZP48M8AY4ED-1-handoff-section-5-vs-gpu-rerun-runs-repr.csv",
+     "caption": "Handoff section 5 vs GPU rerun (runs/reproduce.json)"
+    }
+   ],
+   "key": true
+  }
+ },
+ {
+  "tool": "hub_result",
+  "src": "result.created",
+  "args": {
+   "claim": "Switching a model in the hub web UI wiped the typed message (never sent): fixed in the composer's draft-clearing handler (polianka 6f2adb3, target hub)",
+   "attachments": [
+    {
+     "path": "/groups/karashchuk/home/karashchukl/projects/pi/jcode/dev/topics/jcode/tables/r_01M7YHNAQ51G4FN1HJRY4JTH8G-1-evidence.csv",
+     "caption": "Evidence"
+    }
+   ],
+   "key": true
+  }
+ }
+]

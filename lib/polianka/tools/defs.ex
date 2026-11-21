@@ -1,0 +1,37 @@
+defmodule Polianka.Tools.Defs do
+  @moduledoc """
+  Tool definitions loaded at compile time from `defs.json` (generated from the TS tool
+  table by `gen_defs.mjs`), minus the tools pruned in spec §4.2, ordered by §4.1 use.
+  """
+  @path Path.join(__DIR__, "defs.json")
+  @external_resource @path
+  @raw @path |> File.read!() |> JSON.decode!()
+
+  # §4.2: explore (idea/thread/cycle), treevee, skills, hub_rule, hub_result_update,
+  # hub_action_cancel.
+  @pruned ~w(hub_treevee hub_idea hub_thread hub_cycle propose_skill hub_rule hub_result_update hub_action_cancel)
+  # §4.1 use order; the rest follow in TS table order.
+  @top ~w(hub_status hub_send hub_watch hub_post contact_parent hub_worktree hub_spawn report_update hub_spec hub_result)
+  # Answered from the edge cache (else core).
+  @reads ~w(hub_list hub_results hub_watches ledger_query)
+
+  @by_name Map.new(@raw["defs"], &{&1["name"], &1})
+  @order (@top ++ (Enum.map(@raw["defs"], & &1["name"]) -- @top)) -- @pruned
+  @roles @raw["roles"]
+
+  def pruned, do: @pruned
+  def reads, do: @reads
+  def names, do: @order
+  def get(name), do: if(name in @pruned, do: nil, else: @by_name[name])
+
+  @doc "Ported tool names a TS role sees (nil = all)."
+  def names_for(nil), do: @order
+  def names_for(role), do: Enum.filter(@order, &(&1 in Map.get(@roles, role, @roles["thread"])))
+
+  @doc "jcode custom tool specs: name, description, JSON Schema parameters."
+  def specs(role \\ nil) do
+    for n <- names_for(role),
+        d = @by_name[n],
+        do: %{"name" => n, "description" => d["description"], "parameters" => d["parameters"]}
+  end
+end

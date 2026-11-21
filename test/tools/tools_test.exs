@@ -1,0 +1,263 @@
+defmodule Polianka.ToolsTest do
+  use ExUnit.Case, async: true
+  alias Polianka.Tools
+  alias Polianka.Tools.{Defs, Id}
+
+  defp ctx(extra \\ %{}) do
+    me = self()
+
+    Map.merge(
+      %{
+        session_id: "s_1",
+        topic: "t",
+        cwd: "/w",
+        outbox: fn f ->
+          send(me, {:outbox, f})
+          :ok
+        end
+      },
+      extra
+    )
+  end
+
+  describe "defs" do
+    test "§4.1 order first, pruned tools absent, everything has a schema" do
+      assert Enum.take(Defs.names(), 10) ==
+               ~w(hub_status hub_send hub_watch hub_post contact_parent hub_worktree hub_spawn report_update hub_spec hub_result)
+
+      for p <- Defs.pruned(), do: refute(p in Defs.names())
+      assert length(Defs.names()) == 40 - length(Defs.pruned())
+
+      for s <- Tools.specs() do
+        assert s["parameters"]["type"] == "object"
+        assert is_binary(s["description"])
+      end
+    end
+
+    test "role filtering" do
+      worker = Defs.names_for("worker")
+      assert "hub_worktree" in worker
+      refute "hub_spawn" in worker
+      refute "hub_rule" in Defs.names_for("manager")
+    end
+  end
+
+  describe "writes" do
+    test "return at once with the ULID; the outbox gets a valid ToolReqFrame" do
+      assert {:ok, %{"details" => %{"id" => id, "queued" => true}}} =
+               Tools.call(ctx(), "hub_post", %{"takeaway" => "x", "level" => "milestone"})
+
+      assert_received {:outbox, frame}
+      assert frame["req_id"] == id
+      assert String.length(id) == 26
+      assert frame["tool"] == "hub_post" and frame["session_id"] == "s_1" and frame["cwd"] == "/w"
+      assert :ok = Polianka.Protocol.validate("ToolReqFrame", frame)
+    end
+
+    test "invalid args are refused before the outbox" do
+      assert {:error, "hub_post: $: missing takeaway"} = Tools.call(ctx(), "hub_post", %{})
+
+      assert {:error, "hub_status: $.quiet: expected boolean"} =
+               Tools.call(ctx(), "hub_status", %{"quiet" => "y"})
+
+      refute_received {:outbox, _}
+    end
+
+    test "unknown and pruned tools" do
+      assert {:error, "unknown tool nope"} = Tools.call(ctx(), "nope", %{})
+
+      assert {:error, "unknown tool hub_treevee"} =
+               Tools.call(ctx(), "hub_treevee", %{"op" => "x"})
+    end
+
+    test "outbox failure or crash is an error, never a raise" do
+      assert {:error, "outbox: " <> _} =
+               Tools.call(ctx(%{outbox: fn _ -> {:error, :disk} end}), "hub_status", %{})
+
+      assert {:error, "outbox: boom"} =
+               Tools.call(ctx(%{outbox: fn _ -> raise "boom" end}), "hub_status", %{})
+    end
+
+    test "ctx contract checked" do
+      assert {:error, "ctx: outbox missing"} =
+               Tools.call(Map.delete(ctx(), :outbox), "hub_status", %{})
+
+      assert {:error, "ctx: session_id missing"} =
+               Tools.call(Map.delete(ctx(), :session_id), "hub_status", %{})
+    end
+  end
+
+  describe "reads" do
+    test "cache hit carries its age" do
+      c = ctx(%{cache: fn "hub_list", %{} -> {:ok, [%{"name" => "a"}], 1234} end})
+
+      assert {:ok, %{"details" => %{"age_ms" => 1234, "source" => "cache", "data" => [_]}}} =
+               Tools.call(c, "hub_list", %{})
+
+      refute_received {:outbox, _}
+    end
+
+    test "miss goes to core; no core is an error" do
+      c =
+        ctx(%{
+          cache: fn _, _ -> :miss end,
+          core: fn %{"tool" => "ledger_query"}, 10_000 -> {:ok, %{"n" => 0}} end
+        })
+
+      assert {:ok, %{"details" => %{"source" => "core", "data" => %{"n" => 0}}}} =
+               Tools.call(c, "ledger_query", %{})
+
+      assert {:error, "hub_results: core unavailable"} = Tools.call(ctx(), "hub_results", %{})
+    end
+
+    test "hub_spec status is a read, other ops write" do
+      c = ctx(%{cache: fn "hub_spec", _ -> {:ok, "approved", 5} end})
+      assert {:ok, %{"text" => "approved"}} = Tools.call(c, "hub_spec", %{"op" => "status"})
+
+      assert {:ok, %{"details" => %{"queued" => true}}} =
+               Tools.call(c, "hub_spec", %{"op" => "draft", "title" => "x"})
+    end
+  end
+
+  describe "routed tools" do
+    test "hub_worktree and hub_git go to the worktree callback" do
+      me = self()
+
+      c =
+        ctx(%{
+          worktree: fn a ->
+            send(me, {:wt, a})
+            {:ok, %{"path" => "dev/worktrees/x"}}
+          end
+        })
+
+      assert {:ok, %{"details" => %{"data" => %{"path" => _}}}} =
+               Tools.call(c, "hub_worktree", %{"op" => "create", "name" => "x"})
+
+      assert_received {:wt, %{"op" => "create"}}
+      assert {:ok, _} = Tools.call(c, "hub_git", %{"op" => "read", "args" => ["log"]})
+      assert_received {:wt, %{"git" => true, "op" => "read"}}
+
+      assert {:error, "hub_worktree: not available on this edge"} =
+               Tools.call(ctx(), "hub_worktree", %{"op" => "list"})
+    end
+
+    test "hub_spawn: spawn callback, else core" do
+      c = ctx(%{spawn: fn %{"name" => "kid"} -> {:ok, %{"session" => "s_2"}} end})
+
+      assert {:ok, %{"details" => %{"data" => %{"session" => "s_2"}}}} =
+               Tools.call(c, "hub_spawn", %{"name" => "kid", "task" => "t"})
+
+      c2 = ctx(%{core: fn %{"tool" => "hub_spawn"}, _ -> {:error, "remote down"} end})
+      assert {:error, "hub_spawn: remote down"} = Tools.call(c2, "hub_spawn", %{"name" => "kid"})
+    end
+
+    test "blocking ask waits for core; non-blocking ask is a write" do
+      c = ctx(%{core: fn %{"tool" => "hub_ask"}, _ -> {:ok, %{"ask" => "a_1"}} end})
+
+      assert {:ok, %{"details" => %{"data" => %{"ask" => "a_1"}}}} =
+               Tools.call(c, "hub_ask", %{"takeaway" => "q", "blocking" => true})
+
+      assert {:ok, %{"details" => %{"queued" => true}}} =
+               Tools.call(c, "hub_ask", %{"takeaway" => "q"})
+    end
+
+    test "hub_watch uses local Watches when present" do
+      c = ctx(%{watch: fn _ -> {:ok, %{"first_check" => "running"}} end})
+
+      args = %{
+        "name" => "w",
+        "check" => "true",
+        "done_when" => %{"exit_code" => 0},
+        "wake" => "go"
+      }
+
+      assert {:ok, %{"details" => %{"data" => %{"first_check" => "running"}}}} =
+               Tools.call(c, "hub_watch", args)
+
+      assert {:ok, %{"details" => %{"queued" => true}}} = Tools.call(ctx(), "hub_watch", args)
+    end
+  end
+
+  describe "10 s budget (§13a)" do
+    test "slow work returns a handle, then wakes exactly once" do
+      me = self()
+
+      c =
+        ctx(%{
+          budget_ms: 50,
+          worktree: fn _ ->
+            Process.sleep(150)
+            {:ok, "landed"}
+          end,
+          wake: fn h, r -> send(me, {:wake, h, r}) end
+        })
+
+      assert {:ok, %{"details" => %{"pending" => "h_" <> _ = h}}} =
+               Tools.call(c, "hub_worktree", %{"op" => "land"})
+
+      assert_receive {:wake, ^h, {:ok, %{"text" => "landed"}}}, 1000
+      refute_receive _, 200
+    end
+
+    test "fast work never wakes and leaves no stray messages" do
+      me = self()
+
+      c =
+        ctx(%{
+          budget_ms: 1000,
+          worktree: fn _ -> {:ok, "x"} end,
+          wake: fn h, r -> send(me, {:wake, h, r}) end
+        })
+
+      for _ <- 1..50,
+          do: assert({:ok, %{"text" => "x"}} = Tools.call(c, "hub_worktree", %{"op" => "list"}))
+
+      refute_receive _, 100
+    end
+
+    test "race at the budget edge: exactly one of reply or wake" do
+      me = self()
+
+      for i <- 1..200 do
+        c =
+          ctx(%{
+            budget_ms: 5,
+            worktree: fn _ ->
+              Process.sleep(rem(i, 10))
+              {:ok, "r"}
+            end,
+            wake: fn h, _ -> send(me, {:wake, h}) end
+          })
+
+        case Tools.call(c, "hub_worktree", %{"op" => "list"}) do
+          {:ok, %{"text" => "r"}} -> refute_receive {:wake, _}, 20
+          {:ok, %{"details" => %{"pending" => h}}} -> assert_receive {:wake, ^h}, 500
+        end
+      end
+
+      refute_receive _, 50
+    end
+
+    test "a crashing callback is an error" do
+      c = ctx(%{worktree: fn _ -> exit(:kaboom) end})
+
+      assert {:error, "hub_worktree: exit: :kaboom"} =
+               Tools.call(c, "hub_worktree", %{"op" => "list"})
+    end
+  end
+
+  test "to_res_frame produces valid ToolResFrames" do
+    ok = Tools.to_res_frame("r1", {:ok, %{"text" => "t", "details" => %{"a" => 1}}})
+    er = Tools.to_res_frame("r1", {:error, "bad"})
+    assert :ok = Polianka.Protocol.validate("ToolResFrame", ok)
+    assert :ok = Polianka.Protocol.validate("ToolResFrame", er)
+    assert er["is_error"]
+  end
+
+  test "ulids are sortable by time" do
+    a = Id.ulid(1_000)
+    b = Id.ulid(2_000)
+    assert a < b and String.length(a) == 26
+  end
+end
