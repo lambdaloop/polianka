@@ -12,9 +12,23 @@ config :polianka, data_dir: System.get_env("POLIANKA_DATA", Path.expand("var/dat
 
 if "core" in roles do
   port = String.to_integer(System.get_env("POLIANKA_PORT", "8452"))
+  # Random secret kept in the data dir (0600), so session cookies cannot be forged.
+  data_dir = System.get_env("POLIANKA_DATA", Path.expand("var/data"))
+  secret_file = Path.join(data_dir, "secret_key_base")
+
   secret =
     System.get_env("POLIANKA_SECRET_KEY_BASE") ||
-      Base.encode64(:crypto.hash(:sha512, "polianka-elixir-dev-" <> to_string(port)))
+      case File.read(secret_file) do
+        {:ok, s} when byte_size(s) >= 64 ->
+          String.trim(s)
+
+        _ ->
+          File.mkdir_p!(data_dir)
+          s = Base.encode64(:crypto.strong_rand_bytes(48))
+          File.write!(secret_file, s)
+          File.chmod!(secret_file, 0o600)
+          s
+      end
 
   config :polianka, PoliankaWeb.Endpoint,
     server: true,

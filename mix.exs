@@ -32,7 +32,8 @@ defmodule Polianka.MixProject do
       {:telemetry_metrics, "~> 1.0"},
       {:telemetry_poller, "~> 1.1"},
       {:phoenix_live_dashboard, "~> 0.8"},
-      {:muontrap, "~> 1.5"}
+      {:muontrap, "~> 1.5"},
+      {:argon2_elixir, "~> 4.1"}
     ]
   end
 end

@@ -1,0 +1,47 @@
+defmodule PoliankaWeb.LoginController do
+  use Phoenix.Controller, formats: [:html]
+  import Plug.Conn
+
+  def new(conn, _), do: form(conn, nil)
+
+  def create(conn, %{"username" => u, "password" => p}) do
+    case Polianka.Auth.verify(u, p) do
+      {:ok, user} ->
+        conn |> configure_session(renew: true) |> put_session(:user, user) |> redirect(to: "/")
+
+      :error ->
+        Process.sleep(1000)
+        conn |> put_status(401) |> form("Wrong username or password.")
+    end
+  end
+
+  def create(conn, _), do: form(conn, "Enter a username and a password.")
+
+  def delete(conn, _), do: conn |> configure_session(drop: true) |> redirect(to: "/login")
+
+  defp form(conn, err) do
+    token = Plug.CSRFProtection.get_csrf_token()
+    msg = if err, do: ~s(<p class="err">#{err}</p>), else: ""
+
+    html(conn, """
+    <!doctype html><html><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>polianka-elixir: sign in</title>
+    <style>
+      body{font-family:system-ui,sans-serif;max-width:22rem;margin:4rem auto;padding:0 1rem;color:#222}
+      input{display:block;width:100%;box-sizing:border-box;margin:.3rem 0 .9rem;padding:.5rem;font-size:1rem}
+      button{padding:.5rem 1.2rem;font-size:1rem} .err{color:#b00} .note{color:#666;font-size:.9rem}
+    </style></head><body>
+    <h1>polianka-elixir</h1>
+    <p class="note">Same username and password as the live hub.</p>
+    #{msg}
+    <form method="post" action="/login">
+      <input type="hidden" name="_csrf_token" value="#{token}">
+      <label>Username<input name="username" autocomplete="username" value="lili"></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" autofocus></label>
+      <button type="submit">Sign in</button>
+    </form>
+    </body></html>
+    """)
+  end
+end
