@@ -1,10 +1,26 @@
 defmodule Polianka.Metrics do
-  @moduledoc "Spike metrics: gate latencies and session events in a public ETS table, dumped as JSON lines."
-  def init, do: :ets.new(:pe_metrics, [:named_table, :public, :duplicate_bag, write_concurrency: true])
-  def gate(sid, kind, us), do: :ets.insert(:pe_metrics, {{:gate, sid}, kind, us, System.os_time(:millisecond)})
-  def event(sid, what, data), do: :ets.insert(:pe_metrics, {{:event, sid}, what, data, System.os_time(:millisecond)})
-  def stream(sid, %{"ev" => ev} = e) when ev in ["text_delta"], do: :ets.insert(:pe_metrics, {{:text, sid}, e["text"], 0, System.os_time(:millisecond)})
-  def stream(sid, %{"ev" => ev} = e), do: :ets.insert(:pe_metrics, {{:ev, sid}, ev, Map.delete(e, "session_id"), System.os_time(:millisecond)})
+  @moduledoc """
+  Spike/test metrics: gate latencies and session events in a public ETS table.
+  Off unless `config :polianka, spike_metrics: true` (dev/test); capped at
+  #{200_000} rows so a long-running node never grows it without bound (S7).
+  Production telemetry goes through :telemetry (phase 4), not this table.
+  """
+  @cap 200_000
+  def init do
+    :persistent_term.put({__MODULE__, :on}, Application.get_env(:polianka, :spike_metrics, false))
+    :ets.new(:pe_metrics, [:named_table, :public, :duplicate_bag, write_concurrency: true])
+  end
+
+  def enable(on \\ true), do: :persistent_term.put({__MODULE__, :on}, on)
+  defp put(row) do
+    if :persistent_term.get({__MODULE__, :on}, false) and :ets.info(:pe_metrics, :size) < @cap,
+      do: :ets.insert(:pe_metrics, row), else: :ok
+  end
+
+  def gate(sid, kind, us), do: put({{:gate, sid}, kind, us, System.os_time(:millisecond)})
+  def event(sid, what, data), do: put({{:event, sid}, what, data, System.os_time(:millisecond)})
+  def stream(sid, %{"ev" => ev} = e) when ev in ["text_delta"], do: put({{:text, sid}, e["text"], 0, System.os_time(:millisecond)})
+  def stream(sid, %{"ev" => ev} = e), do: put({{:ev, sid}, ev, Map.delete(e, "session_id"), System.os_time(:millisecond)})
   def stream(_, _), do: :ok
   def all(key), do: :ets.lookup(:pe_metrics, key)
   def gate_us(sid), do: for({_, _, us, _} <- all({:gate, sid}), do: us)
