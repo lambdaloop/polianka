@@ -73,10 +73,30 @@ defmodule Polianka.EventStore.Disk do
 
   @doc "`{:ok, %{size:, avail:}}` in bytes for the filesystem holding `dir`."
   def free(dir) do
+    case muontrap_df(dir) do
+      {:ok, _} = ok -> ok
+      # Under the systemd unit the first check after boot has failed with :epipe from
+      # the muontrap port; coreutils `timeout` gives the same bound without it.
+      _ -> plain_df(dir)
+    end
+  end
+
+  defp muontrap_df(dir) do
     case MuonTrap.cmd("df", ["-Pk", dir], timeout: 10_000, stderr_to_stdout: true) do
       {out, 0} -> parse_df(out)
       {out, status} -> {:error, {status, out}}
     end
+  catch
+    kind, why -> {:error, {kind, why}}
+  end
+
+  defp plain_df(dir) do
+    case System.cmd("timeout", ["-s", "KILL", "10", "df", "-Pk", dir], stderr_to_stdout: true) do
+      {out, 0} -> parse_df(out)
+      {out, status} -> {:error, {status, out}}
+    end
+  rescue
+    e -> {:error, e}
   end
 
   @doc "Parse POSIX `df -Pk` output (1024-byte blocks) into bytes."
