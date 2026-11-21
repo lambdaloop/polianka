@@ -40,6 +40,7 @@ defmodule PoliankaWeb.SessionLive do
 
           socket
           |> assign(tname: lookup_topic_name(node))
+          |> assign(head_info(node, nid))
           |> assign(node: node, page_title: "#{g(node, :name) || nid} · polianka")
           |> load_latest()
           |> load_asks()
@@ -68,6 +69,39 @@ defmodule PoliankaWeb.SessionLive do
     else
       _ -> nil
     end
+  end
+
+  # Header facts the TS hub shows: topic online, armed jobs owned by this session, report present.
+  defp head_info(node, nid) do
+    tid = topic_id(node)
+    rd = fn fun, args -> if tid, do: Data.read(fun, args), else: {:error, :no_topic} end
+
+    online =
+      case rd.(:topic, [tid]) do
+        {:ok, t} -> g(g(t, :topic) || %{}, :online) not in [0, false]
+        _ -> true
+      end
+
+    ws =
+      case rd.(:watches, [tid]) do
+        {:ok, ws} when is_list(ws) -> Enum.filter(ws, &(to_string(g(&1, :owner)) == nid))
+        _ -> []
+      end
+
+    jobs = Enum.count(ws, &(to_string(g(&1, :state)) == "armed"))
+    wmap = Map.new(ws, &{to_string(g(&1, :name)), %{id: g(&1, :id), name: g(&1, :name), at: g(&1, :created_at)}})
+
+    report =
+      Enum.any?(~w(reports results posts asks intents), fn tb ->
+        key = if tb == "reports", do: :session, else: :node
+
+        case rd.(:table, [tid, tb]) do
+          {:ok, l} when is_list(l) -> Enum.any?(l, &(to_string(g(&1, key) || g(&1, :session)) == nid))
+          _ -> false
+        end
+      end)
+
+    %{topic_online: online, jobs: jobs, has_report: report, wmap: wmap}
   end
 
   defp topic_name(node) do
@@ -111,6 +145,7 @@ defmodule PoliankaWeb.SessionLive do
 
         case kind.(e) do
           "tool_call" ->
+            e = job_of(e, socket.assigns[:wmap] || %{})
             [if(r = results[c], do: Map.put(e, :_res, r), else: e)]
 
           "tool_result" ->
@@ -133,6 +168,19 @@ defmodule PoliankaWeb.SessionLive do
     calls = if map_size(calls) > 400, do: Map.new(Enum.take(Enum.sort_by(calls, fn {_, e} -> g(e, :ord) || 0 end, :desc), 200)), else: calls
     {paired, assign(socket, calls: calls)}
   end
+
+  # hub_watch call -> the job it started (TS hub-side "Job NAME started" line under the call).
+  defp job_of(e, wmap) when map_size(wmap) > 0 do
+    tool = g(g(e, :body) || %{}, :tool) || %{}
+    args = g(tool, :args)
+    name = is_map(args) && (g(args, :name) || g(args, :id))
+
+    if to_string(g(tool, :name)) == "hub_watch" and name && wmap[to_string(name)],
+      do: Map.put(e, :_job, wmap[to_string(name)]),
+      else: e
+  end
+
+  defp job_of(e, _), do: e
 
   defp load_asks(socket) do
     case Data.read(:open_asks, [socket.assigns.nid]) do
@@ -302,13 +350,13 @@ defmodule PoliankaWeb.SessionLive do
       cur_topic={assigns[:cur_topic] || topic_id(@node)}
     >
       <:crumbs><a href={"/t/#{@tid}"}>{@tname}</a><span class="sep">›</span>{g(@s, :name)}</:crumbs>
-      <.shead :if={!@root} s={@s} nid={@nid} tid={@tid} tname={@tname} root={false} />
+      <.shead :if={!@root} s={@s} nid={@nid} tid={@tid} tname={@tname} root={false} online={assigns[:topic_online] != false} jobs={assigns[:jobs] || 0} has_report={assigns[:has_report] || false} />
       <%!-- L3b slot: session menu (resume / kill / reopen / complete) --%>
       <.live_component :if={@sm && @menu_open} module={@sm} id="smenu" node={@s} show={true}
         actions={@actions} notify={self()} on_close={Phoenix.LiveView.JS.push("menu")} />
       <div class={"session-grid#{if @root, do: " qgrid"}"} id={"sg-#{@nid}"} data-pane="chat">
         <div class={"tx#{if @root, do: " qchat"}"} data-transcript-node={@nid} data-root={@root && "1"}>
-          <.shead :if={@root} s={@s} nid={@nid} tid={@tid} tname={@tname} root={true} />
+          <.shead :if={@root} s={@s} nid={@nid} tid={@tid} tname={@tname} root={true} online={assigns[:topic_online] != false} jobs={assigns[:jobs] || 0} has_report={assigns[:has_report] || false} />
           <div :if={@more} class="tx-more" style="text-align:center">
             <button class="btn sm ghost" phx-click="load_older" data-load-older>Load earlier messages</button>
           </div>
@@ -341,6 +389,7 @@ defmodule PoliankaWeb.SessionLive do
                   <%!-- L3b slot: model + thinking picker --%>
                   <.live_component :if={@mp} module={@mp} id={"mp-#{@nid}"} node={@s} read={@read} actions={@actions} />
                   <span :if={!@mp} class="chip model" id={"msum-#{@nid}"}><span class="mfull">{model_label(@s)} ▾</span></span>
+                  <label class="attach" title="attach files or images"><PoliankaWeb.Sidebar.icon name="clip" /><span class="hide-phone">Attach</span><input type="file" multiple hidden data-attach /></label><span class="attached"></span>
                   <.ctx_usage s={@s} nid={@nid} />
                   <.composer_mode s={@s} />
                 </div>
@@ -381,22 +430,30 @@ defmodule PoliankaWeb.SessionLive do
   attr :tid, :any
   attr :tname, :any
   attr :root, :boolean, default: false
+  attr :online, :boolean, default: true
+  attr :jobs, :integer, default: 0
+  attr :has_report, :boolean, default: false
 
   defp shead(assigns) do
     s = assigns.s
     status = to_string(g(s, :status) || "idle")
+    online = Map.get(assigns, :online, true)
     cost = num(g(s, :cost_usd)) || num(g(s, :cost))
     roll = num(g(s, :rollup_cost))
     shown = if roll && cost && roll > cost + 0.005, do: roll, else: roll || cost
+    disp = PoliankaWeb.Sidebar.disp(Map.put(s, "_offline", !online))
+    disp = to_string(if disp == status, do: g(s, :display_status) || disp, else: disp)
 
     assigns =
       assign(assigns,
-        status: status,
-        slabel: (g(s, :display_status) || status) |> to_string() |> String.replace("_", " ") |> String.capitalize(),
+        status: disp,
+        slabel: if(disp == "complete", do: "✔Completed", else: disp |> String.replace("_", " ") |> String.capitalize()),
         cost: shown,
         sigma: roll && cost && roll > cost + 0.005,
         harness: g(s, :harness),
         mode: g(s, :mode),
+        online: online,
+        access: g(s, :access),
         title: if(assigns.root, do: assigns.tname || g(s, :name), else: g(s, :name) || assigns.nid)
       )
 
@@ -407,12 +464,17 @@ defmodule PoliankaWeb.SessionLive do
         <div class="sh-main">
           <h1 class="who">{@title}</h1>
           <span class={"pill p-#{@status}"}><span class={"dot s-#{@status}"}></span>{@slabel}</span>
+          <a :if={!@root && @mode} class={"chip k-#{@mode}"} href={"/n/#{@nid}/mode"}><span>{@mode}</span></a>
           <span :if={@harness && @harness != "pi"} class="chip">{@harness}</span>
-          <a :if={!@root && @mode} class={"chip k-#{@mode}"} href={"/t/#{@tid}"}><span>{@mode}</span></a>
+          <span :if={!@online} class="chip warn" title="the workstation is not connected; you are looking at the last copy">offline</span>
         </div>
         <div class="sh-side">
-          <button :if={@cost} type="button" class="cost" title={"Cost so far#{if @sigma, do: " (incl. sub-sessions)"}"}>${fmt_cost(@cost)}{if @sigma, do: " Σ"}</button>
-          <span class="controls">
+          <a :if={@has_report} class="btn primary sm rep-btn" href={"/n/#{@nid}/report"}><span class="rp-ic" aria-hidden="true">📑</span> Report</a>
+          <button :if={@access} type="button" class="chip acc" id={"accchip-#{@nid}"} title="access"><PoliankaWeb.Sidebar.icon name="lock" /><span class="acc-k">Access</span></button>
+          <button :if={@jobs > 0} type="button" class="chip jobs" data-jobs-pop={@nid} title={"#{@jobs} job(s) running"}>⧗ <span class="jn">{@jobs}</span></button>
+          <button :if={!@root} type="button" class="chip view" data-chpop={"viewpop-#{@nid}"}><span data-view-l>Everything</span> ▾</button>
+          <button :if={@cost} type="button" class="cost" title={"Cost so far#{if @sigma, do: " (incl. sub-sessions)"}"}>{PoliankaWeb.Sidebar.money(@cost)}{if @sigma, do: " Σ"}</button>
+          <span :if={@online} class="controls">
             <button type="button" class="btn ghost" phx-click="menu" aria-label="Session menu" title="More">⋯</button>
           </span>
         </div>
@@ -423,9 +485,6 @@ defmodule PoliankaWeb.SessionLive do
 
   defp num(n) when is_number(n), do: n * 1.0
   defp num(_), do: nil
-
-  defp fmt_cost(c) when c >= 10, do: :erlang.float_to_binary(c, decimals: 1)
-  defp fmt_cost(c), do: :erlang.float_to_binary(c, decimals: 2)
 
   attr :s, :map, required: true
   attr :nid, :string, required: true

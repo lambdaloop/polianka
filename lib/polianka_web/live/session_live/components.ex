@@ -43,7 +43,8 @@ defmodule PoliankaWeb.SessionLive.Components do
           <pre>{@text}</pre>
         </details>
       <% @kind == "tool_call" -> %>
-        <.tool_row id={@id} ts={@ts} tool={@tool} text={@text} res={@res} />
+        <.tool_row :if={!g(@e, :_job)} id={@id} ts={@ts} tool={@tool} text={@text} res={@res} />
+        <div :if={j = g(@e, :_job)} id={@id} style="display:contents"><.tool_row id={"#{@id}-t"} ts={@ts} tool={@tool} text={@text} res={@res} /><div class="entry xcard status mnr st-working"><PoliankaWeb.Sidebar.icon name="job" class="icon xc-ic j-working" /><span>Job <a href={"/watches/#{j.id}"}>{j.name}</a> started</span><time class="tiny muted">{job_ago(j.at)}</time></div></div>
       <% @kind == "tool_result" and g(@e, :_folded) -> %>
         <span hidden class="entry folded" id={@id} data-call={g(@tool, :call_id)}></span>
       <% @kind == "tool_result" -> %>
@@ -61,6 +62,25 @@ defmodule PoliankaWeb.SessionLive.Components do
         <div class="entry divider" id={@id} data-ts={@ts}>{String.slice(@text, 0, 300)}</div>
     <% end %>
     """
+  end
+
+  # TS render.ago / util.age_str: 42s, 7m, 3h07m, 2d + " ago".
+  defp job_ago(ts) do
+    with true <- is_binary(ts), {:ok, dt, _} <- DateTime.from_iso8601(ts) do
+      s = max(0, DateTime.diff(DateTime.utc_now(), dt))
+
+      a =
+        cond do
+          s < 60 -> "#{s}s"
+          s < 3600 -> "#{div(s, 60)}m"
+          s < 86400 -> "#{div(s, 3600)}h#{String.pad_leading("#{div(rem(s, 3600), 60)}", 2, "0")}m"
+          true -> "#{div(s, 86400)}d"
+        end
+
+      a <> " ago"
+    else
+      _ -> ""
+    end
   end
 
   defp cap(t) when byte_size(t) > 20_000, do: String.slice(t, 0, 6000) <> "\n… (#{String.length(t) - 6000} more chars)"

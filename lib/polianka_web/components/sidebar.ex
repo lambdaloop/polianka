@@ -97,7 +97,8 @@ defmodule PoliankaWeb.Sidebar do
 
   defp sessions(tid) do
     case Pages.read(:topic, [tid]) do
-      {:ok, %{sessions: ss} = m} ->
+      {:ok, %{sessions: ss0} = m} ->
+        ss = Enum.filter(ss0, &(Pages.g(&1, :archived_at) in [nil, ""]))
         jobs =
           case Pages.read(:watches, [tid]) do
             {:ok, ws} when is_list(ws) ->
@@ -108,11 +109,27 @@ defmodule PoliankaWeb.Sidebar do
           end
 
         offline = Pages.g(m[:topic] || %{}, :online) in [0, false]
-        {m[:manager], Enum.map(ss, &Map.merge(&1, %{"_jobs" => Map.get(jobs, Pages.g(&1, :id), 0), "_offline" => offline}))}
+        reps = reported(tid)
+
+        {m[:manager],
+         Enum.map(ss, fn s ->
+           id = Pages.g(s, :id)
+           Map.merge(s, %{"_jobs" => Map.get(jobs, id, 0), "_offline" => offline, "_report" => MapSet.member?(reps, to_string(id))})
+         end)}
 
       _ ->
         {nil, []}
     end
+  end
+
+  # Sessions with output (TS outputs.reportable): a report, result, post, ask or intent.
+  defp reported(tid) do
+    for {tb, key} <- [{"reports", :session}, {"results", :node}, {"posts", :node}, {"asks", :node}, {"intents", :node}],
+        {:ok, l} when is_list(l) <- [Pages.read(:table, [tid, tb])],
+        r <- l,
+        v = Pages.g(r, key) || Pages.g(r, :session),
+        into: MapSet.new(),
+        do: to_string(v)
   end
 
   defp str(nil), do: ""
@@ -207,6 +224,7 @@ defmodule PoliankaWeb.Sidebar do
       status: st,
       done: st == "complete",
       jobs: jobs(s),
+      report: Pages.g(s, :_report) == true and Pages.g(s, :is_root) not in [true, 1],
       live: st not in ["complete"] and (st in @running or jobs(s) > 0 or str(Pages.g(s, :status)) in @running),
       hot: st in @running or jobs(s) > 0 or st == "needs_you" or Enum.any?(kids, & &1.hot),
       now: now,
@@ -283,6 +301,10 @@ defmodule PoliankaWeb.Sidebar do
         "x" -> ~s(<path d="M18 6 6 18M6 6l12 12"/>)
         "topic" -> ~s(<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>)
         "chev" -> ~s(<path d="m9 6 6 6-6 6"/>)
+        "lock" -> ~s(<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>)
+        "clip" -> ~s(<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>)
+        "job" -> ~s(<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>)
+        "pause" -> ~s(<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>)
         _ -> ""
       end
     )
@@ -343,7 +365,7 @@ defmodule PoliankaWeb.Sidebar do
           <span :if={t.need > 0} class="badge">{t.need}</span>
         </div>
         <div :if={t.kids != []} class="sb-kids" role="group">
-          <div class="sb-sess-h"><span>sessions · {t.n}</span></div>
+          <div class="sb-sess-h"><span aria-hidden="true">sessions · {length(t.kids)}</span></div>
           <.sess :for={s <- t.kids} s={s} />
           <div :if={t.n_done > 0} class="sb-donetog">
             <button type="button" class="sb-donebtn" data-done-toggle={t.id}>show completed ({t.n_done})</button>
@@ -386,7 +408,9 @@ defmodule PoliankaWeb.Sidebar do
           <span class="st"><%= if @s.done do %><span class="done-ck" aria-hidden="true">✔</span><% else %><.dot st={@s.status} /><% end %></span>
           <span class="name">{@s.name}</span>
         </a>
+        <a :if={@s[:report]} class="sb-rp" href={"#{@s.href}/report"} tabindex="-1" title={"#{@s.name}: open its report"}><span class="rp-ic" aria-hidden="true">📑</span></a>
         <button :if={@s.jobs > 0} type="button" class="sb-jobs" tabindex="-1" title={"#{@s.jobs} job(s) running"}>⧗</button>
+        <button type="button" class="sb-more" tabindex="-1" title={"More for #{@s.name}…"}>⋯</button>
       </div>
       <div :if={@s.kids != []} class="sb-kids" role="group"><.sess :for={k <- @s.kids} s={k} /></div>
     </div>
