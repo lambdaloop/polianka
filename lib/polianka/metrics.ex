@@ -17,8 +17,17 @@ defmodule Polianka.Metrics do
       do: :ets.insert(:pe_metrics, row), else: :ok
   end
 
-  def gate(sid, kind, us), do: put({{:gate, sid}, kind, us, System.os_time(:millisecond)})
-  def event(sid, what, data), do: put({{:event, sid}, what, data, System.os_time(:millisecond)})
+  # :telemetry events are always emitted (cheap; no handler = no cost beyond an ETS lookup);
+  # Polianka.Telemetry turns them into LiveDashboard metrics. The ETS rows stay spike/test-only.
+  def gate(sid, kind, us) do
+    :telemetry.execute([:polianka, :guard, :gate], %{us: us}, %{kind: kind})
+    put({{:gate, sid}, kind, us, System.os_time(:millisecond)})
+  end
+
+  def event(sid, what, data) do
+    :telemetry.execute([:polianka, :session, :event], %{count: 1}, %{what: what})
+    put({{:event, sid}, what, data, System.os_time(:millisecond)})
+  end
   def stream(sid, %{"ev" => ev} = e) when ev in ["text_delta"], do: put({{:text, sid}, e["text"], 0, System.os_time(:millisecond)})
   def stream(sid, %{"ev" => ev} = e), do: put({{:ev, sid}, ev, Map.delete(e, "session_id"), System.os_time(:millisecond)})
   def stream(_, _), do: :ok
