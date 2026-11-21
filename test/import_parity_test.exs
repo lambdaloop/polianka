@@ -26,62 +26,59 @@ defmodule Polianka.ImportParityTest do
   # volatile: Python stamps the max ext received_at, re-derived at rebuild time
   @volatile %{"topic_ingest" => ["last_event_at"]}
 
-  # {table, column, reason}: columns where the Elixir side differs on purpose
+  # {table, column, max differing rows, reason}: columns where the Elixir side differs on purpose.
+  # The cap is the count measured on the hub.db copy; more rows differing than that is a regression.
   @allow [
-    {"ui_dialogs", "method", "upcast: legacy dialog method custom -> input (orig_method kept)"},
-    {"ui_dialogs", "payload", "upcast: payload carries method input + orig_method"},
-    {"inbox_items", "subkind", "upcast: dialog:custom -> dialog:input"},
-    {"attachments", "kind", "upcast: result.created attachment kind text -> file"},
-    {"ledger_entries", "links", "upcast: link kind ref -> file (orig_kind kept)"},
-    {"sessions", "attention", "hub counts minus inbox_human_state dismissals (human UI state, not events)"},
-    {"topics", "attention", "hub counts minus inbox_human_state dismissals (human UI state, not events)"}
+    {"ui_dialogs", "method", 9, "upcast: legacy dialog method custom -> input (orig_method kept)"},
+    {"ui_dialogs", "payload", 9, "upcast: payload carries method input + orig_method"},
+    {"inbox_items", "subkind", 9, "upcast: dialog:custom -> dialog:input"},
+    {"attachments", "kind", 2, "upcast: result.created attachment kind text -> file"},
+    {"ledger_entries", "links", 53, "upcast: link kind ref -> file (orig_kind kept)"},
+    {"sessions", "attention", 2, "hub counts minus inbox_human_state dismissals (human UI state, not events)"},
+    {"topics", "attention", 1, "hub counts minus inbox_human_state dismissals (human UI state, not events)"}
   ]
 
   setup_all do
     ref = System.get_env("POLIANKA_PARITY_DB") || Enum.find([@rebuilt, @copy], &File.exists?/1)
 
-    if ref && File.exists?(@copy) do
-      {:ok, ref: Path.expand(ref)}
-    else
-      {:ok, ref: nil}
+    unless ref && File.exists?(@copy) do
+      raise "parity needs #{@copy} (copy the TS hub.db there) or POLIANKA_PARITY_DB; refusing to pass without data"
     end
+
+    {:ok, ref: Path.expand(ref)}
   end
 
   test "projection rows equal the reference tables", %{ref: ref} do
-    if ref == nil do
-      IO.puts("skip: no #{@copy}")
-    else
-      {:ok, src} = Sqlite3.open(Path.expand(@copy), mode: :readonly)
-      {:ok, db} = Sqlite3.open(ref, mode: :readonly)
+    {:ok, src} = Sqlite3.open(Path.expand(@copy), mode: :readonly)
+    {:ok, db} = Sqlite3.open(ref, mode: :readonly)
 
-      st =
-        src
-        |> query("SELECT rowid AS rowid, * FROM events ORDER BY rowid")
-        |> Enum.reduce(Projection.new(), fn e, st ->
-          Projection.apply(st, Map.update!(e, "payload", &if(&1, do: JSON.decode!(&1), else: %{})))
-        end)
+    st =
+      src
+      |> query("SELECT rowid AS rowid, * FROM events ORDER BY rowid")
+      |> Enum.reduce(Projection.new(), fn e, st ->
+        Projection.apply(st, Map.update!(e, "payload", &if(&1, do: JSON.decode!(&1), else: %{})))
+      end)
 
-      assert st.errors == [], "reducer errors: #{inspect(Enum.take(st.errors, 5))}"
-      st = Projection.finalize(st)
-      allowed = MapSet.new(@allow, fn {t, c, _} -> {t, c} end)
+    assert st.errors == [], "reducer errors: #{inspect(Enum.take(st.errors, 5))}"
+    st = Projection.finalize(st)
+    allowed = Map.new(@allow, fn {t, c, cap, _} -> {{t, c}, cap} end)
 
-      report =
-        for t <- Schema.tables(), t not in @skip, ref_rows = try_query(db, t), ref_rows != nil do
-          compare(t, ref_rows, Db.all(st, t), allowed)
-        end
-
-      for {t, n, classes} <- report, classes != %{} do
-        IO.puts("#{t} (#{n} rows): #{inspect(classes)}")
+    report =
+      for t <- Schema.tables(), t not in @skip, ref_rows = try_query(db, t), ref_rows != nil do
+        compare(t, ref_rows, Db.all(st, t), allowed)
       end
 
-      for {t, c, why} <- @allow, do: IO.puts("allowed #{t}.#{c}: #{why}")
-      bad = for {t, _, classes} <- report, {cls, n} <- classes, not allowed?(t, cls, allowed), do: {t, cls, n}
-      assert bad == [], "mismatches: #{inspect(bad)}"
+    for {t, n, classes} <- report, classes != %{} do
+      IO.puts("#{t} (#{n} rows): #{inspect(classes)}")
     end
+
+    for {t, c, cap, why} <- @allow, do: IO.puts("allowed #{t}.#{c} (<= #{cap} rows): #{why}")
+    bad = for {t, _, classes} <- report, {cls, n} <- classes, not allowed?(t, cls, n, allowed), do: {t, cls, n}
+    assert bad == [], "mismatches: #{inspect(bad)}"
   end
 
-  defp allowed?(t, {:col, c}, allowed), do: MapSet.member?(allowed, {t, c})
-  defp allowed?(_, _, _), do: false
+  defp allowed?(t, {:col, c}, n, allowed), do: is_integer(allowed[{t, c}]) and n <= allowed[{t, c}]
+  defp allowed?(_, _, _, _), do: false
 
   defp compare(t, ref_rows, ex_rows, _allowed) do
     pk = Schema.pk(t)

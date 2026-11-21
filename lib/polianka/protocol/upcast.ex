@@ -19,10 +19,23 @@ defmodule Polianka.Protocol.Upcast do
   @actors ~w(human agent hub auto)
   @vias ~w(tui web cli pty socket delegation)
 
-  @spec upcast(String.t(), map, pos_integer) :: map
+  @doc """
+  Bring `payload` from version `v` to the current version by applying every step
+  v -> v+1 in turn. A version above the current one (written by a newer build) is
+  returned unchanged; `nil`/0 (unversioned TS rows) count as version 1. Adding a
+  version means adding one `step/3` clause for the old current version;
+  test/event_store/upcast_test.exs runs every version 0..current through the chain,
+  so a missing step fails there, not at runtime.
+  """
+  @spec upcast(String.t(), map, non_neg_integer | nil) :: map
   def upcast(type, payload, version \\ 1)
-  def upcast(_type, payload, v) when v >= @current or not is_map(payload), do: payload
-  def upcast(type, payload, 1), do: v1(type, payload)
+  def upcast(_type, payload, _v) when not is_map(payload), do: payload
+  def upcast(type, payload, v) when v in [nil, 0], do: upcast(type, payload, 1)
+  def upcast(_type, payload, v) when is_integer(v) and v >= @current, do: payload
+  def upcast(type, payload, v) when is_integer(v), do: upcast(type, step(v, type, payload), v + 1)
+
+  # one clause per version below @current: v -> v + 1
+  defp step(1, type, payload), do: v1(type, payload)
 
   # turn.ended: ext wrote tools_used as a {} map; the schema wants a list of names.
   defp v1("turn.ended", %{"tools_used" => m} = p) when is_map(m), do: %{p | "tools_used" => Map.keys(m) |> Enum.sort()}

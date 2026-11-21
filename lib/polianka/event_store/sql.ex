@@ -2,7 +2,7 @@ defmodule Polianka.EventStore.Sql do
   @moduledoc "core.db schema and small exqlite helpers used by the writer only."
   alias Exqlite.Sqlite3
 
-  @event_cols ~w(rowid id topic seq node gen ts received_at type class takeaway origin v payload)
+  @event_cols ~w(rowid id topic seq node gen ts received_at type class takeaway origin v payload ext_seq)
   def event_cols, do: @event_cols
 
   @doc "Schema statements; `db` is the schema name (\"main\" or an attached backup)."
@@ -13,7 +13,7 @@ defmodule Polianka.EventStore.Sql do
         rowid INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, topic TEXT NOT NULL, seq INTEGER NOT NULL,
         node TEXT, gen TEXT, ts TEXT NOT NULL, received_at TEXT NOT NULL, type TEXT NOT NULL,
         class TEXT NOT NULL, takeaway TEXT, origin TEXT NOT NULL, v INTEGER NOT NULL, payload TEXT NOT NULL,
-        UNIQUE (topic, seq))
+        ext_seq INTEGER, UNIQUE (topic, seq))
       """,
       "CREATE INDEX IF NOT EXISTS #{db}.events_type ON events(type)",
       """
@@ -36,6 +36,17 @@ defmodule Polianka.EventStore.Sql do
         since TEXT NOT NULL, heartbeat_ms INTEGER NOT NULL)
       """
     ]
+  end
+
+  @doc "Schema upgrades for files created by older builds (run after `schema/1`)."
+  def migrate!(db, name \\ "main") do
+    {:ok, cols} = all(db, "SELECT name FROM pragma_table_info('events', '#{name}')")
+
+    unless ["ext_seq"] in cols do
+      exec!(db, "ALTER TABLE #{name}.events ADD COLUMN ext_seq INTEGER")
+    end
+
+    exec!(db, "CREATE INDEX IF NOT EXISTS #{name}.events_ext_seq ON events(topic, ext_seq) WHERE ext_seq IS NOT NULL")
   end
 
   def exec!(db, sql) do
@@ -89,7 +100,15 @@ defmodule Polianka.EventStore.Sql do
     end
   end
 
-  @doc "True for SQLITE_FULL style errors."
-  def full?(reason) when is_binary(reason), do: reason =~ ~r/full/i
+  @doc "True for SQLITE_FULL style errors (also ENOSPC/EDQUOT spelled out by the VFS)."
+  def full?(reason) when is_binary(reason), do: reason =~ ~r/full|quota|no space/i
   def full?(_), do: false
+
+  @doc """
+  True for SQLITE_IOERR. On NFS, ENOSPC and EDQUOT often surface only at write/fsync
+  time as a generic "disk I/O error"; the writer treats it like FULL (read-only +
+  banner + probe) instead of crashing, and runs a disk check to tell the two apart.
+  """
+  def ioerr?(reason) when is_binary(reason), do: reason =~ ~r/disk i\/o error|ioerr/i
+  def ioerr?(_), do: false
 end

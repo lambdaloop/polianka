@@ -3,8 +3,10 @@ defmodule Polianka.EventStore.Reader do
   Reads. The SQL runs on the writer's connection (exclusive WAL allows no second
   connection, see `Polianka.EventStore`); every call is bounded by a timeout and a
   row limit, and JSON decoding plus upcasting run here, in the caller's process.
-  `stream/3` pages through the log 1,000 rows per call, so a full replay never holds
-  the writer for more than one page.
+  `stream/3` pages through the log 1,000 rows per call, `read/4` is capped at 1,000
+  rows and `entities/3` pages 500 rows per call, so no read holds the writer for
+  more than one page (measured worst page, 500 entities of ~2 KiB: see
+  test/event_store/bench_test.exs; target < 50 ms).
   """
   alias Polianka.EventStore
   alias Polianka.EventStore.Sql
@@ -13,6 +15,8 @@ defmodule Polianka.EventStore.Reader do
   @store Polianka.EventStore
   @timeout 10_000
   @page 1_000
+  @max_limit 1_000
+  @ent_page 500
   @cols Enum.join(Sql.event_cols(), ", ")
 
   def read(topic, after_seq, limit), do: read(@store, topic, after_seq, limit)
@@ -20,21 +24,25 @@ defmodule Polianka.EventStore.Reader do
   @doc "Events of `topic` with seq > after_seq, at most `limit`, decoded and upcast."
   def read(store, topic, after_seq, limit, timeout \\ @timeout) do
     with {:ok, rows} <-
-           q(store, "SELECT #{@cols} FROM events WHERE topic = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3", [topic, after_seq, limit], timeout),
+           q(store, "SELECT #{@cols} FROM events WHERE topic = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3", [topic, after_seq, min(limit, @max_limit)], timeout),
          do: {:ok, Enum.map(rows, &decode/1)}
   end
 
   def stream(fun), do: stream(@store, :all, fun)
   def stream(topic, fun), do: stream(@store, topic, fun)
 
-  @doc "Call `fun` on every event (of `topic` or `:all`, in rowid order). Returns :ok or {:error, _}."
+  @doc """
+  Call `fun` on every event, in pages of #{1000} rows. `:all` walks rowid order; a
+  topic walks its seq order (the `(topic, seq)` index, so every page is an index range
+  and costs the same however large the topic is). Returns :ok or {:error, _}.
+  """
   def stream(store, topic, fun), do: page(store, topic, 0, fun)
 
-  defp page(store, topic, after_rowid, fun) do
+  defp page(store, topic, after_key, fun) do
     {sql, params} =
       case topic do
-        :all -> {"SELECT #{@cols} FROM events WHERE rowid > ?1 ORDER BY rowid LIMIT ?2", [after_rowid, @page]}
-        t -> {"SELECT #{@cols} FROM events WHERE topic = ?3 AND rowid > ?1 ORDER BY rowid LIMIT ?2", [after_rowid, @page, t]}
+        :all -> {"SELECT #{@cols} FROM events WHERE rowid > ?1 ORDER BY rowid LIMIT ?2", [after_key, @page]}
+        t -> {"SELECT #{@cols} FROM events WHERE topic = ?3 AND seq > ?1 ORDER BY seq LIMIT ?2", [after_key, @page, t]}
       end
 
     case q(store, sql, params, @timeout) do
@@ -43,7 +51,9 @@ defmodule Polianka.EventStore.Reader do
 
       {:ok, rows} ->
         Enum.each(rows, &fun.(decode(&1)))
-        if length(rows) < @page, do: :ok, else: page(store, topic, hd(List.last(rows)), fun)
+        # rowid is column 1, seq column 4 of @cols
+        key = if topic == :all, do: hd(List.last(rows)), else: Enum.at(List.last(rows), 3)
+        if length(rows) < @page, do: :ok, else: page(store, topic, key, fun)
 
       e ->
         e
@@ -54,6 +64,16 @@ defmodule Polianka.EventStore.Reader do
 
   def last_seq(store, topic) do
     case q(store, "SELECT coalesce(max(seq), 0) FROM events WHERE topic = ?1", [topic], @timeout) do
+      {:ok, [[n]]} -> n
+      e -> e
+    end
+  end
+
+  def last_ext_seq(topic), do: last_ext_seq(@store, topic)
+
+  @doc "Highest ext-assigned seq (`\"ext_seq\"`) stored for `topic`, 0 when none (indexed)."
+  def last_ext_seq(store, topic) do
+    case q(store, "SELECT coalesce(max(ext_seq), 0) FROM events WHERE topic = ?1 AND ext_seq IS NOT NULL", [topic], @timeout) do
       {:ok, [[n]]} -> n
       e -> e
     end
@@ -95,11 +115,22 @@ defmodule Polianka.EventStore.Reader do
 
   def entities(kind, topic), do: entities(@store, kind, topic)
 
-  @doc "All entities of `kind` in `topic` as `{id, map}`."
-  def entities(store, kind, topic) do
-    case q(store, "SELECT id, data FROM entities WHERE kind = ?1 AND topic IS ?2 ORDER BY rowid", [kind, topic], 60_000) do
-      {:ok, rows} -> Enum.map(rows, fn [id, d] -> {id, JSON.decode!(d)} end)
-      e -> e
+  @doc "All entities of `kind` in `topic` as `{id, map}`, fetched #{@ent_page} rows per writer call."
+  def entities(store, kind, topic), do: ent_page(store, kind, topic, 0, [])
+
+  defp ent_page(store, kind, topic, after_rowid, acc) do
+    sql = "SELECT rowid, id, data FROM entities WHERE kind = ?1 AND topic IS ?2 AND rowid > ?3 ORDER BY rowid LIMIT ?4"
+
+    case q(store, sql, [kind, topic, after_rowid, @ent_page], @timeout) do
+      {:ok, rows} ->
+        acc = Enum.reduce(rows, acc, fn [_, id, d], acc -> [{id, JSON.decode!(d)} | acc] end)
+
+        if length(rows) < @ent_page,
+          do: Enum.reverse(acc),
+          else: ent_page(store, kind, topic, hd(List.last(rows)), acc)
+
+      e ->
+        e
     end
   end
 
@@ -107,10 +138,10 @@ defmodule Polianka.EventStore.Reader do
   def q(store, sql, params, timeout), do: EventStore.call(store, {:q, sql, params}, timeout)
 
   @doc "Row (in `Sql.event_cols/0` order) to the event map, payload decoded and upcast."
-  def decode([rowid, id, topic, seq, node, gen, ts, rat, type, class, take, origin, v, payload]) do
+  def decode([rowid, id, topic, seq, node, gen, ts, rat, type, class, take, origin, v, payload, ext_seq]) do
     cur = Upcast.current_version()
 
-    %{
+    ev = %{
       "rowid" => rowid,
       "id" => id,
       "topic" => topic,
@@ -123,8 +154,13 @@ defmodule Polianka.EventStore.Reader do
       "class" => class,
       "takeaway" => take,
       "origin" => origin,
-      "v" => max(v, cur),
+      # upcast brings v <= current to current; a newer stored version (written by a
+      # newer build) keeps its own v and is flagged, never relabelled as current.
+      "v" => if(v > cur, do: v, else: cur),
       "payload" => Upcast.upcast(type, JSON.decode!(payload), v)
     }
+
+    ev = if ext_seq, do: Map.put(ev, "ext_seq", ext_seq), else: ev
+    if v > cur, do: Map.put(ev, "newer_version", true), else: ev
   end
 end

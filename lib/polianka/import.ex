@@ -32,6 +32,7 @@ defmodule Polianka.Import do
           transcript: non_neg_integer,
           blobs: non_neg_integer,
           blobs_missing: non_neg_integer,
+          blobs_failed: non_neg_integer,
           ms: non_neg_integer
         }
 
@@ -45,7 +46,7 @@ defmodule Polianka.Import do
 
     with {:ok, src} <- Sqlite3.open(hub_db, mode: :readonly) do
       try do
-        st = %{src: src, store: store, log: opts[:log] || false}
+        st = %{src: src, store: store, log: opts[:log] || false, blobs_dir: opts[:blobs_dir]}
 
         with {:ok, ev} <- events(st),
              {:ok, tr} <- transcript(st),
@@ -103,7 +104,8 @@ defmodule Polianka.Import do
                   "rowid" => rowid,
                   "id" => id,
                   "topic" => topic,
-                  "seq" => seq,
+                  # store numbers every event: hub `seq` is the ext's own counter (kept in ext_seq)
+                  "seq" => nil,
                   "node" => node,
                   "gen" => gen,
                   "ts" => ts,
@@ -113,7 +115,9 @@ defmodule Polianka.Import do
                   "takeaway" => take,
                   "origin" => origin,
                   "v" => Polianka.Protocol.Upcast.current_version(),
-                  "payload" => upcast(type, payload)
+                  "payload" => upcast(type, payload),
+                  # the TS hub stored the ext's own per-topic number as `seq` (hub rows: NULL)
+                  "ext_seq" => if(origin == "ext" and is_integer(seq), do: seq)
                 }
 
                 {[ev | evs], %{acc | events: acc.events + 1}}
@@ -191,11 +195,11 @@ defmodule Polianka.Import do
 
   defp blobs(st, opts) do
     if opts[:blobs] == false or not table?(st.src, "blobs") do
-      {:ok, %{blobs: 0, blobs_missing: 0}}
+      {:ok, %{blobs: 0, blobs_missing: 0, blobs_failed: 0}}
     else
       {:ok, src_path} = Sql.one(st.src, "SELECT file FROM pragma_database_list WHERE name = 'main'")
       src_dir = opts[:blob_src] || Path.join(Path.dirname(src_path), "blobs")
-      loop_blobs(st, src_dir, last(st, "import.blobs"), %{blobs: 0, blobs_missing: 0})
+      loop_blobs(st, src_dir, last(st, "import.blobs"), %{blobs: 0, blobs_missing: 0, blobs_failed: 0})
     end
   end
 
@@ -210,21 +214,33 @@ defmodule Polianka.Import do
         {:ok, acc}
 
       {:ok, rows} ->
-        acc =
-          Enum.reduce(rows, acc, fn [_, sha, mime, origin, created], acc ->
+        {acc, dirs} =
+          Enum.reduce(rows, {acc, MapSet.new()}, fn [_, sha, mime, origin, created], {acc, dirs} ->
             file = Path.join([src_dir, String.slice(sha, 0, 2), String.slice(sha, 2, 2), sha])
 
-            with {:ok, bytes} <- File.read(file),
-                 {:ok, _} <- Polianka.Blobs.put_hashed(sha, bytes, store: st.store, mime: mime, origin: origin || "ext", created_at: created) do
-              %{acc | blobs: acc.blobs + 1}
-            else
-              _ -> %{acc | blobs_missing: acc.blobs_missing + 1}
+            case File.read(file) do
+              {:ok, bytes} ->
+                opts = [store: st.store, mime: mime, origin: origin || "ext", created_at: created, dir_sync: :defer]
+
+                case Polianka.Blobs.put_hashed(sha, bytes, opts) do
+                  {:ok, _} ->
+                    {%{acc | blobs: acc.blobs + 1}, MapSet.put(dirs, Path.dirname(Polianka.Blobs.path(blobs_dir(st), sha)))}
+
+                  e ->
+                    Logger.warning("import blob #{sha}: #{inspect(e)}")
+                    {%{acc | blobs_failed: acc.blobs_failed + 1}, dirs}
+                end
+
+              {:error, _} ->
+                {%{acc | blobs_missing: acc.blobs_missing + 1}, dirs}
             end
           end)
 
         last_rowid = rows |> List.last() |> hd()
 
-        with :ok <- EventStore.meta_put(st.store, "import.blobs", last_rowid, 120_000),
+        # the blob files' directory entries are durable before the progress mark moves
+        with :ok <- Polianka.EventStore.Fsync.sync_dirs(MapSet.to_list(dirs)),
+             :ok <- EventStore.meta_put(st.store, "import.blobs", last_rowid, 120_000),
              do: loop_blobs(st, src_dir, last_rowid, acc)
 
       e ->
@@ -233,6 +249,13 @@ defmodule Polianka.Import do
   end
 
   # ----------------------------------------------------------------- helpers
+
+  defp blobs_dir(st) do
+    case st[:blobs_dir] do
+      nil -> EventStore.info(st.store).blobs_dir
+      d -> d
+    end
+  end
 
   defp last(st, key) do
     case EventStore.meta_get(st.store, key) do

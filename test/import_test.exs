@@ -65,10 +65,13 @@ defmodule Polianka.ImportTest do
 
     {:ok, evs} = Reader.read(s, "t1", 0, 10)
     assert Enum.map(evs, & &1["id"]) == ["e2", "e3"]
-    assert Enum.map(evs, & &1["seq"]) == [2, 3]
+    # the store numbers every event; the hub's seq (the ext's own counter) is kept as ext_seq
+    assert Enum.map(evs, & &1["seq"]) == [1, 2]
+    assert Enum.map(evs, & &1["ext_seq"]) == [2, 3]
+    assert Reader.last_ext_seq(s, "t1") == 3
     assert hd(evs)["payload"]["tools_used"] == ["bash"]
     assert hd(evs)["origin"] == "ext"
-    assert [%{"seq" => 1, "id" => "e5"}] = elem(Reader.read(s, "t2", 0, 10), 1)
+    assert [%{"seq" => 1, "id" => "e5", "ext_seq" => 1}] = elem(Reader.read(s, "t2", 0, 10), 1)
     assert %{"role" => "user", "body" => %{"text" => "hi"}} = Reader.entity_get(s, "transcript_entry", "n1/x1")
     assert {:ok, ^blob} = Polianka.Blobs.get(sha, store: s)
 

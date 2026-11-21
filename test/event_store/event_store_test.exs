@@ -68,8 +68,13 @@ defmodule Polianka.EventStoreTest do
 
   test "lease: a second writer on the same file is refused while the first lives", %{tmp_dir: dir} do
     s = start(dir)
+    # the first store must own the file before the second tries (open runs after start_link returns)
+    :ok = EventStore.await_ready(s, 10_000)
     Process.flag(:trap_exit, true)
-    assert {:error, {:locked, _}} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, lock_wait: 1_500, segment_ms: nil, disk_ms: nil, backup_hour: nil)
+    # init never blocks: the open (and the lock wait) runs after start_link returns
+    {:ok, s1} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, lock_wait: 1_500, segment_ms: nil, disk_ms: nil, backup_hour: nil)
+    assert {:error, {:locked, _}} = EventStore.append(s1, "t", [ev("a.x")])
+    assert_receive {:EXIT, ^s1, {:locked, _}}, 5_000
     GenServer.stop(s)
     s2 = start(dir)
     assert Process.alive?(s2)
@@ -77,8 +82,8 @@ defmodule Polianka.EventStoreTest do
 
   test "disk check sets level and banner, low blocks spawns", %{tmp_dir: dir} do
     me = self()
-    s = start(dir, df: fn _ -> send(me, :df); {:ok, 0.5} end)
-    assert {:low, 0.5} = EventStore.check_disk(s)
+    s = start(dir, df: fn _ -> send(me, :df); {:ok, %{size: 1_000_000_000_000, avail: 5_000_000_000}} end)
+    assert {:low, %{pct: 0.5}} = EventStore.check_disk(s)
     assert EventStore.spawns_allowed?(s) == false
     assert EventStore.banner(s) =~ "Disk almost full"
   end

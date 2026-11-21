@@ -12,6 +12,14 @@ if config_env() != :test or System.get_env("POLIANKA_DATA") do
   config :polianka, data_dir: System.get_env("POLIANKA_DATA", Path.expand("var/data"))
 end
 
+# Backups and segment exports belong on another filesystem than core.db (spec §6.3).
+# POLIANKA_BACKUP_DIR picks it; without it they go beside the data dir, not inside it.
+if backup_dir = System.get_env("POLIANKA_BACKUP_DIR") do
+  config :polianka, backup_dir: backup_dir
+else
+  if config_env() != :test, do: config(:polianka, backup_dir: Path.expand("var/backups"))
+end
+
 if "core" in roles do
   port = String.to_integer(System.get_env("POLIANKA_PORT", "8452"))
   # Random secret kept in the data dir (0600), so session cookies cannot be forged.

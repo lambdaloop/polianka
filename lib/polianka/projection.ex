@@ -94,6 +94,30 @@ defmodule Polianka.Projection do
         r -> {Db.put_aux(st, :rowid, max(r, Db.aux(st, :rowid, 0))), r}
       end
 
+    # Everything that reads the payload (upcast, inbox, reducers) runs under the rescue:
+    # a bad event is logged, counted (`skipped/1`) and skipped, never crashes the folder.
+    try do
+      apply_event(st, ev, rowid)
+    rescue
+      e -> skip(st, rowid, ev["type"], Exception.message(e))
+    end
+  end
+
+  @max_errors 100
+
+  @doc "Number of events skipped because applying them raised."
+  def skipped(st), do: Map.get(st, :skipped, 0)
+
+  defp skip(st, rowid, type, msg) do
+    require Logger
+    Logger.warning("projection: skipped event rowid #{rowid} (#{inspect(type)}): #{msg}")
+
+    st
+    |> Map.update(:skipped, 1, &(&1 + 1))
+    |> Map.update(:errors, [], &Enum.take([{rowid, type, msg} | &1], @max_errors))
+  end
+
+  defp apply_event(st, ev, rowid) do
     type = ev["type"]
     payload = Upcast.upcast(type, ev["payload"] || %{}, ev["v"] || 1)
     ev = ev |> Map.put("rowid", rowid) |> Map.put("payload", payload)
@@ -106,11 +130,7 @@ defmodule Polianka.Projection do
           nil -> st
           fns ->
             st1 = Polianka.Projection.Inbox.note_event(st, ev, rowid)
-            try do
-              Enum.reduce(fns, st1, fn {m, f}, acc -> Kernel.apply(m, f, [acc, ev]) end)
-            rescue
-              e -> Map.update(st, :errors, [], &[{rowid, type, Exception.message(e)} | &1])
-            end
+            Enum.reduce(fns, st1, fn {m, f}, acc -> Kernel.apply(m, f, [acc, ev]) end)
         end
     end
   end

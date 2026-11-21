@@ -4,8 +4,11 @@ defmodule Polianka.EventStore.Segments do
   last exported one (up to #{20_000} rows per segment) and hands them to a task,
   which writes `segments/<yyyymmddHHMM>-<firstrowid>-<lastrowid>.jsonl.zst`
   (zstd from OTP's `:zstd`, one JSON object per line with every column, payload as
-  stored) to a temp file and renames it. Only on success does the writer advance
-  `meta.segment_last_rowid`, so a failed write is retried next minute.
+  stored) to a temp file, fsyncs it, re-reads and checks it (row count, first and
+  last rowid), renames it and fsyncs the directory (`Polianka.EventStore.Fsync`).
+  Only after all of that does the writer advance `meta.segment_last_rowid`. A failed
+  write is retried after 5 s, 10 s, 20 s ... (capped at the minute tick). Export is
+  skipped while the disk is below 1 % (`:low`), so a full disk is not made worse.
 
   `restore/3` replays segments into an empty store, keeping rowid, id and seq.
   """
@@ -15,6 +18,8 @@ defmodule Polianka.EventStore.Segments do
   @max_rows 20_000
 
   @doc false
+  def start(%{disk: :low} = st), do: reply_waiters(st, {:error, :disk_low})
+
   def start(st) do
     sql = "SELECT #{Enum.join(Sql.event_cols(), ", ")} FROM events WHERE rowid > ?1 ORDER BY rowid LIMIT ?2"
 
@@ -38,7 +43,7 @@ defmodule Polianka.EventStore.Segments do
 
     case Sql.run(st.db, meta, ["segment_last_rowid", Integer.to_string(last)]) do
       :ok ->
-        st = %{st | seg: %{st.seg | last: last, task: nil}}
+        st = %{st | seg: st.seg |> Map.merge(%{last: last, task: nil, retries: 0})}
         # More rows than one segment holds: continue at once.
         start(st)
 
@@ -49,8 +54,11 @@ defmodule Polianka.EventStore.Segments do
 
   def done(st, other) do
     require Logger
-    Logger.error("segment export failed: #{inspect(other)}")
-    reply_waiters(%{st | seg: %{st.seg | task: nil}}, {:error, other})
+    n = Map.get(st.seg, :retries, 0)
+    delay = min(5_000 * Integer.pow(2, min(n, 10)), 60_000)
+    Logger.error("segment export failed (retry #{n + 1} in #{delay} ms): #{inspect(other)}")
+    Process.send_after(self(), :segment_retry, delay)
+    reply_waiters(%{st | seg: st.seg |> Map.merge(%{task: nil, retries: n + 1})}, {:error, other})
   end
 
   defp reply_waiters(st, reply) do
@@ -72,10 +80,24 @@ defmodule Polianka.EventStore.Segments do
         [JSON.encode!(Map.new(Enum.zip(cols, r))), ?\n]
       end)
 
-    tmp = file <> ".tmp"
-    File.write!(tmp, EventStore.zstd(body))
-    File.rename!(tmp, file)
-    {:ok, last, file}
+    n = length(rows)
+
+    verify = fn tmp ->
+      case read_file(tmp) do
+        evs when length(evs) == n ->
+          if hd(evs)["rowid"] == first and List.last(evs)["rowid"] == last,
+            do: :ok,
+            else: {:error, :segment_verify_rowids}
+
+        evs ->
+          {:error, {:segment_verify_count, length(evs), n}}
+      end
+    end
+
+    case Polianka.EventStore.Fsync.write_atomic(file, EventStore.zstd(body), verify) do
+      :ok -> {:ok, last, file}
+      e -> e
+    end
   end
 
   @doc "Segment files in `dir`, ordered by first rowid."

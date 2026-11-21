@@ -6,10 +6,12 @@ defmodule Polianka.Blobs do
   mime, origin) lives in core.db `blobs`, written through the store's group commit.
 
   Hashing, compression and the file write run in the caller's process; only the index
-  insert goes to the store. Writes go to a temp file and are renamed into place, so a
-  reader never sees a partial blob.
+  insert goes to the store. Writes go to a temp file that is fsynced, renamed into place
+  and the directory fsynced, so a reader never sees a partial blob and a crash never
+  leaves an indexed blob whose file is lost.
   """
   alias Polianka.EventStore
+  alias Polianka.EventStore.Fsync
 
   @doc "Store `bytes`. Options: `store` (default `Polianka.EventStore`), `dir`, `mime`, `origin`, `created_at`."
   def put(bytes, opts \\ []) when is_binary(bytes) do
@@ -31,14 +33,7 @@ defmodule Polianka.Blobs do
 
           _ ->
             z = EventStore.zstd(bytes)
-            File.mkdir_p!(Path.dirname(path))
-            tmp = path <> ".tmp#{System.unique_integer([:positive])}"
-
-            with :ok <- File.write(tmp, z), :ok <- File.rename(tmp, path) do
-              {:ok, byte_size(z)}
-            else
-              e -> File.rm(tmp); e
-            end
+            with :ok <- write(path, z, opts[:dir_sync]), do: {:ok, byte_size(z)}
         end
 
       with {:ok, n} <- stored,
@@ -55,6 +50,22 @@ defmodule Polianka.Blobs do
       end
     end
   end
+
+  # tmp + fsync + rename (+ fsync of the directory). `dir_sync: :defer` skips the
+  # directory fsync; the caller (the importer) syncs every touched directory once at
+  # the end with `Polianka.EventStore.Fsync.sync_dir/1`.
+  defp write(path, z, :defer) do
+    dir = Path.dirname(path)
+    tmp = path <> ".tmp#{System.unique_integer([:positive])}"
+
+    with :ok <- File.mkdir_p(dir), :ok <- Fsync.write_sync(tmp, z), :ok <- File.rename(tmp, path) do
+      :ok
+    else
+      e -> File.rm(tmp); e
+    end
+  end
+
+  defp write(path, z, _), do: Fsync.write_atomic(path, z)
 
   @doc "Read a blob's original bytes."
   def get(sha, opts \\ []) do

@@ -14,7 +14,11 @@ defmodule Polianka.EventStore.Backup do
      (`{:backup_step, ref}` message), so appends interleave and wait at most one step.
   3. Final step, in one transaction: events appended since the start, entities
      changed since the start (`updated_ms`), and the small tables (checkpoints, blobs,
-     meta, lease) in full. Then `DETACH` and rename into place.
+     meta, lease) in full; the main event count is read in the same transaction.
+  4. `DETACH`; a task fsyncs the file, reopens it read-only and checks
+     `PRAGMA quick_check` = ok and the event count. Only then is it renamed into place
+     (and the directory fsynced). A failed nightly backup retries with backoff; a
+     manual one (`backup_now/1`) returns the error. Skipped while the disk is low.
 
   Events are append-only, so the event part is exact as of the final step. Entity
   deletions made during the copy can survive in the snapshot; entities are a
@@ -28,8 +32,15 @@ defmodule Polianka.EventStore.Backup do
 
   @rows 2_000
   @keep 7
+  @max_retries 6
 
   @doc false
+  def start(%{disk: :low} = st, from) do
+    Logger.warning("event store backup skipped: disk low")
+    if from, do: GenServer.reply(from, {:error, :disk_low})
+    st
+  end
+
   def start(st, from) do
     File.mkdir_p!(st.backups_dir)
     stamp = Calendar.strftime(DateTime.utc_now(), "%Y%m%d%H%M")
@@ -116,37 +127,81 @@ defmodule Polianka.EventStore.Backup do
       {"INSERT INTO bk.lease SELECT * FROM main.lease", []}
     ]
 
+    # The event count the snapshot must hold, read inside the same transaction.
     res =
       with :ok <- Sqlite3.execute(st.db, "BEGIN IMMEDIATE") do
         r = Enum.reduce_while(stmts, :ok, fn {q, p}, :ok -> step_ok(run(st.db, q, p)) end)
 
-        with :ok <- r, :ok <- Sqlite3.execute(st.db, "COMMIT") do
-          :ok
+        with :ok <- r,
+             {:ok, n} <- Sql.one(st.db, "SELECT count(*) FROM main.events"),
+             :ok <- Sqlite3.execute(st.db, "COMMIT") do
+          {:ok, n}
         else
           e -> Sqlite3.execute(st.db, "ROLLBACK"); e
         end
       end
 
-    with :ok <- res, :ok <- Sqlite3.execute(st.db, "DETACH DATABASE bk"), :ok <- File.rename(b.tmp, b.final) do
-      ms = EventStore.now_ms() - b.t0
-      bytes = File.stat!(b.final).size
-      prune(Path.dirname(b.final))
-      info = %{file: b.final, bytes: bytes, ms: ms, steps: b.steps + 1}
-      Sql.run(st.db, st.stmts.meta, ["last_backup", JSON.encode!(info)])
-      Logger.info("event store backup #{b.final}: #{bytes} bytes in #{ms} ms, #{info.steps} steps")
-      if b.from, do: GenServer.reply(b.from, {:ok, info})
-      %{st | backup: nil}
+    with {:ok, n} <- res, :ok <- Sqlite3.execute(st.db, "DETACH DATABASE bk") do
+      # Integrity check off the writer: fsync, reopen read-only, quick_check, count.
+      task = Task.async(fn -> verify(b.tmp, n) end)
+      %{st | backup: Map.merge(b, %{phase: :verify, task: task, events: n})}
     else
       e -> fail(st, b, e)
     end
   end
 
+  @doc "Check a finished snapshot file: fsynced, `PRAGMA quick_check` = ok, `n` events."
+  def verify(file, n) do
+    with :ok <- Polianka.EventStore.Fsync.sync_file(file),
+         {:ok, db} <- Sqlite3.open(file, mode: :readonly) do
+      try do
+        with {:ok, "ok"} <- Sql.one(db, "PRAGMA quick_check"),
+             {:ok, ^n} <- Sql.one(db, "SELECT count(*) FROM events") do
+          :ok
+        else
+          {:ok, got} -> {:error, {:verify_failed, got, n}}
+          e -> e
+        end
+      after
+        Sqlite3.close(db)
+      end
+    end
+  end
+
+  @doc false
+  # Result of the verify task (from EventStore.handle_info).
+  def verified(%{backup: b} = st, :ok) do
+    with :ok <- File.rename(b.tmp, b.final), :ok <- Polianka.EventStore.Fsync.sync_dir(Path.dirname(b.final)) do
+      ms = EventStore.now_ms() - b.t0
+      bytes = File.stat!(b.final).size
+      prune(Path.dirname(b.final))
+      info = %{file: b.final, bytes: bytes, ms: ms, steps: b.steps + 1, events: b.events, verified: true}
+      Sql.run(st.db, st.stmts.meta, ["last_backup", JSON.encode!(info)])
+      Logger.info("event store backup #{b.final}: #{bytes} bytes, #{b.events} events in #{ms} ms (verified)")
+      if b.from, do: GenServer.reply(b.from, {:ok, info})
+      %{st | backup: nil, backup_retry: 0}
+    else
+      e -> fail(st, b, e)
+    end
+  end
+
+  def verified(%{backup: b} = st, e), do: fail(st, b, e)
+
   defp fail(st, b, e) do
     Logger.error("event store backup failed: #{inspect(e)}")
-    Sqlite3.execute(st.db, "DETACH DATABASE bk")
+    if b[:phase] != :verify, do: Sqlite3.execute(st.db, "DETACH DATABASE bk")
     File.rm(b.tmp)
-    if b.from, do: GenServer.reply(b.from, {:error, e})
-    %{st | backup: nil}
+
+    # A manual backup reports the error; a nightly one retries with backoff
+    # (1, 2, 4 ... min, capped at 1 h, at most 6 tries per night).
+    if b[:from] do
+      GenServer.reply(b.from, {:error, e})
+      %{st | backup: nil}
+    else
+      n = st.backup_retry + 1
+      if n <= @max_retries, do: Process.send_after(self(), :backup_retry, min(60_000 * Integer.pow(2, n - 1), 3_600_000))
+      %{st | backup: nil, backup_retry: n}
+    end
   end
 
   defp run(db, sql, params) do

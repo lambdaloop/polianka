@@ -1,8 +1,16 @@
 defmodule Polianka.EventStore.Disk do
   @moduledoc """
   Free-space check (§6.3): `df -Pk <dir>` under MuonTrap with a 10 s timeout, run in a
-  task so an NFS hang never blocks the writer. <5 % free: warn + banner; <1 %:
-  `Polianka.EventStore.spawns_allowed?/1` turns false. Events keep flowing either way.
+  task so an NFS hang never blocks the writer. Thresholds are absolute bytes, so a
+  huge share with a small free percentage is fine (200 TB at 4.3 % free = 8.6 TB):
+
+    * `:low`  - available < max(2 % of size, 20 GB): banner, and
+      `Polianka.EventStore.spawns_allowed?/1` turns false; segments and backups pause
+    * `:warn` - available < 100 GB: banner
+    * `:ok`   - otherwise
+
+  Events keep flowing either way. The `df` option (a fun `dir -> {:ok, %{size:, avail:}}`
+  in bytes) replaces the real check in tests.
   """
   require Logger
   alias Polianka.EventStore
@@ -29,12 +37,13 @@ defmodule Polianka.EventStore.Disk do
 
     st =
       case res do
-        {:ok, pct} ->
-          level = level(pct)
-          if level != st.disk, do: Logger.warning("event store disk: #{level}, #{pct}% free in #{st.dir}")
+        {:ok, %{size: _, avail: _} = info} ->
+          info = Map.put(info, :pct, pct(info))
+          level = level(info)
+          if level != st.disk, do: Logger.warning("event store disk: #{level}, #{gb(info.avail)} GB (#{info.pct}%) free in #{st.dir}")
           EventStore.put_term(st, :disk, level)
-          if st.mode != :full, do: EventStore.put_term(st, :banner, EventStore.disk_banner(level, pct))
-          %{st | disk: level, free_pct: pct}
+          if st.mode != :full, do: EventStore.put_term(st, :banner, EventStore.disk_banner(level, info))
+          %{st | disk: level, free_pct: info}
 
         other ->
           Logger.warning("event store disk check failed: #{inspect(other)}")
@@ -45,21 +54,40 @@ defmodule Polianka.EventStore.Disk do
     st
   end
 
-  def level(pct) when pct < 1.0, do: :low
-  def level(pct) when pct < 5.0, do: :warn
-  def level(_), do: :ok
+  @gb 1_000_000_000
+  @low_bytes 20 * @gb
+  @low_frac 0.02
+  @warn_bytes 100 * @gb
 
-  @doc "Percent of the filesystem's space available to us, rounded to 0.1."
-  def free_pct(dir) do
+  @doc "`:low | :warn | :ok` for `%{size:, avail:}` in bytes (see the moduledoc)."
+  def level(%{size: size, avail: avail}) do
+    cond do
+      avail < max(size * @low_frac, @low_bytes) -> :low
+      avail < @warn_bytes -> :warn
+      true -> :ok
+    end
+  end
+
+  def pct(%{size: size, avail: avail}), do: Float.round(avail * 100 / max(size, 1), 1)
+  def gb(bytes), do: Float.round(bytes / @gb, 1)
+
+  @doc "`{:ok, %{size:, avail:}}` in bytes for the filesystem holding `dir`."
+  def free(dir) do
     case MuonTrap.cmd("df", ["-Pk", dir], timeout: 10_000, stderr_to_stdout: true) do
-      {out, 0} ->
-        [_hdr, line | _] = String.split(out, "\n", trim: true)
-        [_fs, size, _used, avail | _] = String.split(line)
-        {size, avail} = {String.to_integer(size), String.to_integer(avail)}
-        {:ok, Float.round(avail * 100 / max(size, 1), 1)}
+      {out, 0} -> parse_df(out)
+      {out, status} -> {:error, {status, out}}
+    end
+  end
 
-      {out, status} ->
-        {:error, {status, out}}
+  @doc "Parse POSIX `df -Pk` output (1024-byte blocks) into bytes."
+  def parse_df(out) do
+    with [_hdr, line | _] <- String.split(out, "\n", trim: true),
+         [_fs, size, _used, avail | _] <- String.split(line),
+         {size, ""} <- Integer.parse(size),
+         {avail, ""} <- Integer.parse(avail) do
+      {:ok, %{size: size * 1024, avail: avail * 1024}}
+    else
+      _ -> {:error, {:bad_df, out}}
     end
   end
 end
