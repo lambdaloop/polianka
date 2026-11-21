@@ -28,6 +28,7 @@ export class EdgeClient {
     this.welcomes = 0;
     this.closed = false;
     this.backoff = 100;
+    this.gap = 0;
   }
 
   connect() {
@@ -71,7 +72,7 @@ export class EdgeClient {
       this.ready = true;
       this.welcomes++;
       this.o.onWelcome(f, this.welcomes);
-      const q = this.q; this.q = [];
+      const q = this.q.filter((x) => x?.t !== "host_res"); this.q = [];
       for (const x of q) this.send(x);
       return;
     }
@@ -86,9 +87,23 @@ export class EdgeClient {
   /** Send a frame now, or queue it (bounded) until the next welcome. */
   send(f) {
     if (this.ready && this.sock) return void this.sock.write(JSON.stringify(f) + "\n");
+    // replies to pre-disconnect requests are useless: the edge already failed them
+    if (f?.t === "host_res") return;
     if (this.q.length >= this.o.maxQueue) {
       const i = this.q.findIndex((x) => DROPPABLE.has(x?.ev?.type));
-      if (i >= 0) this.q.splice(i, 1); else this.q.shift();
+      if (i >= 0) this.q.splice(i, 1);
+      else if (DROPPABLE.has(f?.ev?.type)) { this.gap++; return; }
+      else {
+        // never drop durable frames silently: drop the oldest, but mark the gap
+        this.q.shift();
+        this.gap++;
+      }
+    }
+    if (this.gap > 0 && this.q.length < this.o.maxQueue) {
+      this.q.push({ t: "host_event", ev: { type: "edge_gap", dropped: this.gap } });
+      this.o.log(`edge queue full: dropped ${this.gap} frame(s)`);
+      this.gap = 0;
+      if (this.q.length >= this.o.maxQueue) this.q.shift();
     }
     this.q.push(f);
   }

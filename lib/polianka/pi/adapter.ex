@@ -9,8 +9,22 @@ defmodule Polianka.Pi.Adapter do
   use GenServer, restart: :temporary
 
   def start(opts), do: GenServer.start(__MODULE__, opts)
+
+  @doc """
+  Linked to the caller (`Pi.Conn` traps exits). If the owner is killed, this
+  process dies with it, the port closes, and the host (started with
+  `--exit-on-stdin-eof`) exits on stdin EOF, so no orphaned Node host.
+  """
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
   def os_pid(pid), do: GenServer.call(pid, :os_pid)
   def stop(pid), do: GenServer.cast(pid, :stop)
+
+  @doc "SIGTERM (SIGKILL after 3 s) and wait until the host has exited."
+  def stop_wait(pid, timeout \\ 5_000) do
+    GenServer.call(pid, :stop_wait, timeout)
+  catch
+    :exit, _ -> :ok
+  end
 
   @doc "Kill the host (SIGKILL), as a crash would."
   def kill(pid), do: GenServer.cast(pid, :kill)
@@ -20,22 +34,37 @@ defmodule Polianka.Pi.Adapter do
     cmd = Keyword.fetch!(opts, :cmd)
     env = for {k, v} <- Keyword.get(opts, :env, []), do: {to_charlist(k), v && to_charlist(v)}
 
-    port =
-      Port.open({:spawn_executable, cmd}, [
-        :binary,
-        :exit_status,
-        :stderr_to_stdout,
-        args: Keyword.get(opts, :args, []),
-        env: env
-      ])
+    try do
+      port =
+        Port.open({:spawn_executable, cmd}, [
+          :binary,
+          :exit_status,
+          :stderr_to_stdout,
+          args: Keyword.get(opts, :args, []),
+          env: env
+        ])
 
-    {:os_pid, os} = Port.info(port, :os_pid)
-    log = opts[:log] && File.open!(opts[:log], [:append, :binary])
-    {:ok, %{port: port, os: os, log: log}}
+      {:os_pid, os} = Port.info(port, :os_pid)
+
+      log =
+        case opts[:log] && File.open(opts[:log], [:append, :binary]) do
+          {:ok, fd} -> fd
+          _ -> nil
+        end
+
+      {:ok, %{port: port, os: os, log: log, waiters: []}}
+    rescue
+      e -> {:stop, {:launch_failed, Exception.message(e)}}
+    end
   end
 
   @impl true
   def handle_call(:os_pid, _f, st), do: {:reply, st.os, st}
+
+  def handle_call(:stop_wait, from, st) do
+    {:noreply, st} = handle_cast(:stop, st)
+    {:noreply, %{st | waiters: [from | st.waiters]}}
+  end
 
   @impl true
   def handle_cast(:stop, st) do
@@ -57,6 +86,9 @@ defmodule Polianka.Pi.Adapter do
     {:noreply, st}
   end
 
-  def handle_info({port, {:exit_status, s}}, %{port: port} = st), do: {:stop, {:shutdown, {:adapter_exit, s}}, st}
+  def handle_info({port, {:exit_status, s}}, %{port: port} = st) do
+    for w <- st.waiters, do: GenServer.reply(w, :ok)
+    {:stop, {:shutdown, {:adapter_exit, s}}, st}
+  end
   def handle_info(_, st), do: {:noreply, st}
 end

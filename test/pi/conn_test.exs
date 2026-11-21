@@ -81,6 +81,43 @@ defmodule Polianka.Pi.ConnTest do
     assert %{"t" => "host_cmd", "cmd" => %{"type" => "prompt", "message" => "later"}} = get(s)
   end
 
+  test "B1: a queued prompt survives a detach before host_res and a Pi.Conn restart", c do
+    id = start(c)
+    assert {:ok, %{"disposition" => "queued", "msg_id" => mid}} = Conn.send_message(id, "keep me")
+    # persisted before any adapter shows up
+    assert %{"queue" => [%{"msg_id" => ^mid}]} = JSON.decode!(File.read!(Path.join(c.dir, "pi_state.json")))
+
+    {s, _} = connect(c.path, id)
+    assert %{"t" => "host_cmd", "cmd" => %{"message" => "keep me", "msg_id" => ^mid}} = get(s)
+    # adapter dies before acking: the message must not be lost
+    :gen_tcp.close(s)
+    Process.sleep(50)
+    assert %{queued: 1, attached: false} = Conn.info(id)
+
+    # and it survives a Pi.Conn restart
+    :ok = DynamicSupervisor.terminate_child(c.sup, Conn.whereis(id))
+    id = start(c)
+    assert %{queued: 1} = Conn.info(id)
+
+    {s2, _} = connect(c.path, id)
+    assert %{"t" => "host_cmd", "req_id" => rid, "cmd" => %{"msg_id" => ^mid}} = get(s2)
+    put(s2, %{"t" => "host_res", "req_id" => rid, "ok" => true, "data" => %{"disposition" => "handled"}})
+    Process.sleep(50)
+    assert %{queued: 0} = Conn.info(id)
+    assert %{"queue" => []} = JSON.decode!(File.read!(Path.join(c.dir, "pi_state.json")))
+  end
+
+  test "B2: a launch that cannot start never crashes Pi.Conn and ends errored", c do
+    launch = %{cmd: Path.join(c.dir, "no-such-binary"), args: [], sock: c.path}
+    id = start(c, launch: launch, relaunch_backoff_ms: 5)
+    pid = Conn.whereis(id)
+    ref = Process.monitor(pid)
+    Process.sleep(300)
+    refute_received {:DOWN, ^ref, _, _, _}
+    assert %{status: :errored, launches: 4} = Conn.info(id)
+    assert Conn.whereis(id) == pid
+  end
+
   test "adapter disconnect detaches, reconnect resumes with the saved session file", c do
     id = start(c)
     :ok = Conn.subscribe(id)

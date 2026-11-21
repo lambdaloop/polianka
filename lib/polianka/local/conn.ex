@@ -16,6 +16,11 @@ defmodule Polianka.Local.Conn do
   @max_out 5_000
   @target_max_queue 2_000
   @send_timeout 5_000
+  @vsn 1
+
+  defstruct vsn: @vsn, sock: nil, buf: "", router: nil, max_line: @max_line, hello_ms: @hello_ms,
+            max_out: @max_out, target_max_queue: @target_max_queue, send_timeout: @send_timeout,
+            target: nil, hello: nil
 
   def child_spec(opts), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}, restart: :temporary}
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
@@ -32,7 +37,7 @@ defmodule Polianka.Local.Conn do
   @impl true
   def init(opts) do
     {:ok,
-     %{
+     %__MODULE__{
        sock: nil,
        buf: "",
        router: Keyword.get(opts, :router),
@@ -45,6 +50,10 @@ defmodule Polianka.Local.Conn do
        hello: nil
      }}
   end
+
+  @impl true
+  def code_change(_old, %__MODULE__{} = st, _extra), do: {:ok, %{st | vsn: @vsn}}
+  def code_change(_old, %{} = m, _extra), do: {:ok, struct(__MODULE__, Map.put(m, :vsn, @vsn))}
 
   @impl true
   def handle_cast({:go, sock}, st) do

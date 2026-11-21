@@ -57,7 +57,11 @@ const edge = new EdgeClient({
   sock: args.sock,
   log,
   hello: () => ({ t: "hello_child", session_id: args.sessionId, pid: process.pid, cwd: process.cwd(), session_file: session?.sessionFile ?? args.session ?? null }),
-  onRefused: (why) => { log(`refused by edge (${why}), exiting`); shutdown(2); },
+  // only an unknown session is final; router_error/overloaded/etc. are transient and the client reconnects with backoff
+  onRefused: (why) => {
+    if (why === "unknown_session") { log(`refused by edge (${why}), exiting`); shutdown(2); }
+    else log(`refused by edge (${why}), retrying`);
+  },
   onWelcome: (w, n) => {
     log(`welcome #${n} topic=${w.topic} gen=${w.gen} resume=${w.resume}`);
     if (!session && !opening) opening = openSession(w).catch((e) => { log(`open failed: ${e?.stack ?? e}`); shutdown(3); });
@@ -118,11 +122,27 @@ async function run(cmd) {
   }
 }
 
+// msg_id dedupe: the edge replays queued prompts until it sees host_res ok, so a replay
+// of an already-run message answers with the first result instead of running it again.
+const seen = new Map(); // msg_id -> Promise<result>
+const SEEN_MAX = 1000;
+
+async function runOnce(cmd) {
+  const mid = cmd?.msg_id;
+  if (!mid) return run(cmd);
+  if (seen.has(mid)) { const r = await seen.get(mid); return { ...(r ?? {}), duplicate: true }; }
+  const p = run(cmd);
+  seen.set(mid, p);
+  p.catch(() => seen.delete(mid));
+  if (seen.size > SEEN_MAX) seen.delete(seen.keys().next().value);
+  return p;
+}
+
 async function onFrame(f) {
   switch (f.t) {
     case "host_cmd":
       try {
-        edge.send({ t: "host_res", req_id: f.req_id, ok: true, data: (await run(f.cmd ?? {})) ?? null });
+        edge.send({ t: "host_res", req_id: f.req_id, ok: true, data: (await runOnce(f.cmd ?? {})) ?? null });
       } catch (e) {
         edge.send({ t: "host_res", req_id: f.req_id, ok: false, error: String(e?.message ?? e) });
       }
@@ -159,4 +179,10 @@ async function shutdown(code) {
 
 process.on("SIGTERM", () => shutdown(0));
 process.on("SIGINT", () => shutdown(0));
+// launched by the edge (Polianka.Pi.Adapter): stdin is the port pipe, EOF means the owner is gone
+if (args.exitOnStdinEof) {
+  process.stdin.on("end", () => { log("stdin closed, owner gone"); shutdown(0); });
+  process.stdin.on("error", () => shutdown(0));
+  process.stdin.resume();
+}
 edge.connect();

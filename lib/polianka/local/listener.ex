@@ -25,7 +25,7 @@ defmodule Polianka.Local.Listener do
     :ok = File.chmod(path, 0o600)
     me = self()
     conn_opts = Keyword.take(opts, [:router, :max_line, :hello_ms, :max_out, :target_max_queue, :send_timeout])
-    acceptor = spawn_link(fn -> accept(ls, opts[:conns], conn_opts, me) end)
+    acceptor = spawn_link(fn -> __MODULE__.accept(ls, opts[:conns], conn_opts, me) end)
     {:ok, %{ls: ls, path: path, acceptor: acceptor}}
   end
 
@@ -38,13 +38,17 @@ defmodule Polianka.Local.Listener do
     _ = File.rm(st.path)
   end
 
-  defp accept(ls, conns, conn_opts, owner) do
+  @doc false
+  # fully qualified recursion so a hot load of this module doesn't purge the running loop
+  def accept(ls, conns, conn_opts, owner) do
     case :gen_tcp.accept(ls) do
       {:ok, s} ->
         case DynamicSupervisor.start_child(conns, {Polianka.Local.Conn, conn_opts}) do
           {:ok, pid} ->
-            :ok = :gen_tcp.controlling_process(s, pid)
-            Polianka.Local.Conn.go(pid, s)
+            case :gen_tcp.controlling_process(s, pid) do
+              :ok -> Polianka.Local.Conn.go(pid, s)
+              {:error, why} -> Logger.warning("local: handoff failed: #{inspect(why)}"); :gen_tcp.close(s)
+            end
 
           other ->
             Logger.warning("local: refusing connection: #{inspect(other)}")
@@ -52,7 +56,7 @@ defmodule Polianka.Local.Listener do
             :gen_tcp.close(s)
         end
 
-        accept(ls, conns, conn_opts, owner)
+        __MODULE__.accept(ls, conns, conn_opts, owner)
 
       {:error, :closed} ->
         :ok

@@ -37,8 +37,17 @@ defmodule Polianka.Pi.Conn do
   @decide_timeout 3_000
   @relaunch_max 3
   @relaunch_window_ms 60_000
+  @backoff_ms 500
+  @backoff_max_ms 10_000
+  @vsn 1
   # pi event types that carry final state (the rest, e.g. message_update, are droppable)
   @durable ~w(host_ready agent_start agent_end turn_end message_end tool_execution_end compaction_end)
+
+  defstruct vsn: @vsn, id: nil, topic: nil, home: nil, role: nil, prompt_sections: [], tools: [],
+            tool_fun: nil, decide_fun: nil, link: nil, cmd_timeout: @cmd_timeout, max_queue: @max_queue,
+            launch: nil, gen: nil, status: :detached, adapter: nil, adapter_mon: nil, hellos: 0,
+            session_file: nil, pending: %{}, queue: [], qlen: 0, subs: %{}, tasks: %{}, events: 0,
+            turns: 0, launcher: nil, launches: [], n: 0, backoff_ms: @backoff_ms, relaunch_timer: nil
 
   def child_spec(opts),
     do: %{id: {__MODULE__, opts[:id]}, start: {__MODULE__, :start_link, [opts]}, restart: :transient}
@@ -79,15 +88,18 @@ defmodule Polianka.Pi.Conn do
     home = opts[:home]
     saved = load_state(home)
 
-    st = %{
+    queue = restore_queue(saved["queue"])
+
+    st = %__MODULE__{
       id: id,
       topic: opts[:topic] || saved["topic"] || id,
       home: home,
       role: opts[:role],
       prompt_sections: opts[:prompt_sections] || [],
       tools: Keyword.get_lazy(opts, :tools, fn -> safe_specs(opts[:role]) end),
+      # {m, f, a} (survives hot upgrades); plain funs are accepted for tests
       tool_fun: opts[:tool_fun] || default_tool_fun(opts[:tool_ctx]),
-      decide_fun: opts[:decide_fun] || fn _hook, _payload -> %{"allow" => true} end,
+      decide_fun: opts[:decide_fun] || {__MODULE__, :allow_all, []},
       link: opts[:link],
       cmd_timeout: opts[:cmd_timeout] || @cmd_timeout,
       max_queue: opts[:max_queue] || @max_queue,
@@ -99,19 +111,27 @@ defmodule Polianka.Pi.Conn do
       hellos: 0,
       session_file: saved["session_file"],
       pending: %{},
-      queue: :queue.new(),
-      qlen: 0,
+      queue: queue,
+      qlen: length(queue),
       subs: %{},
       tasks: %{},
       events: 0,
       turns: 0,
       launcher: nil,
       launches: [],
-      n: 0
+      n: 0,
+      backoff_ms: opts[:relaunch_backoff_ms] || @backoff_ms
     }
 
-    {:ok, maybe_launch(st)}
+    {:ok, st, {:continue, :launch}}
   end
+
+  @impl true
+  def handle_continue(:launch, st), do: {:noreply, maybe_launch(st)}
+
+  @impl true
+  def code_change(_old, %__MODULE__{} = st, _extra), do: {:ok, %{st | vsn: @vsn}}
+  def code_change(_old, %{} = m, _extra), do: {:ok, struct(__MODULE__, Map.put(m, :vsn, @vsn))}
 
   # ---------------------------------------------------------------- calls
 
@@ -145,8 +165,14 @@ defmodule Polianka.Pi.Conn do
     cond do
       cmd["type"] not in ["prompt", "steer", "follow_up"] -> {:reply, {:error, :detached}, st}
       st.qlen >= st.max_queue -> {:reply, {:error, :queue_full}, st}
-      # a queued message is accepted now: the reply says so and the host gets it after the next hello
-      true -> {:reply, {:ok, %{"disposition" => "queued"}}, %{st | queue: :queue.in(cmd, st.queue), qlen: st.qlen + 1}}
+      # accepted now and kept (persisted) until the host acks it with host_res ok; the
+      # host dedupes on msg_id, so a replay after a detach can't deliver it twice
+      true ->
+        msg_id = cmd["msg_id"] || "q_" <> rand_id()
+        item = %{"msg_id" => msg_id, "cmd" => Map.put(cmd, "msg_id", msg_id)}
+        st = %{st | queue: st.queue ++ [item], qlen: st.qlen + 1}
+        save_state(st)
+        {:reply, {:ok, %{"disposition" => "queued", "msg_id" => msg_id}}, st}
     end
   end
 
@@ -193,15 +219,16 @@ defmodule Polianka.Pi.Conn do
   def handle_info(:flush_queue, %{adapter: nil} = st), do: {:noreply, st}
 
   def handle_info(:flush_queue, st) do
-    cmds = :queue.to_list(st.queue)
-    st = %{st | queue: :queue.new(), qlen: 0}
-    {:noreply, Enum.reduce(cmds, st, &send_cmd(&2, &1, nil))}
+    inflight = for {_, {_, _, mid}} <- st.pending, mid != nil, into: MapSet.new(), do: mid
+    items = Enum.reject(st.queue, &MapSet.member?(inflight, &1["msg_id"]))
+    {:noreply, Enum.reduce(items, st, &send_cmd(&2, &1["cmd"], nil, &1["msg_id"]))}
   end
 
   def handle_info({:cmd_timeout, req_id}, st) do
     case Map.pop(st.pending, req_id) do
       {nil, _} -> {:noreply, st}
-      {{from, _t}, p} -> reply(from, {:error, :timeout}); {:noreply, %{st | pending: p}}
+      # a queued item stays queued and is replayed on the next attach
+      {{from, _t, _mid}, p} -> reply(from, {:error, :timeout}); {:noreply, %{st | pending: p}}
     end
   end
 
@@ -232,19 +259,24 @@ defmodule Polianka.Pi.Conn do
 
   def handle_info({:DOWN, _ref, :process, pid, why}, %{launcher: pid} = st) do
     Logger.info("pi #{st.id}: adapter exited #{inspect(why)}")
-    {:noreply, maybe_launch(%{st | launcher: nil})}
+    {:noreply, schedule_relaunch(%{st | launcher: nil})}
   end
 
   def handle_info({:DOWN, ref, :process, _, _}, st) when is_map_key(st.subs, ref),
     do: {:noreply, %{st | subs: Map.delete(st.subs, ref)}}
 
-  def handle_info(:relaunch, st), do: {:noreply, maybe_launch(st)}
+  def handle_info(:relaunch, st), do: {:noreply, maybe_launch(%{st | relaunch_timer: nil})}
   def handle_info({:EXIT, _, _}, st), do: {:noreply, st}
   def handle_info(_, st), do: {:noreply, st}
 
   @impl true
   def terminate(_why, st) do
-    if st.launcher, do: Polianka.Pi.Adapter.stop(st.launcher)
+    if st.launcher do
+      # unlink so our exit doesn't kill the owner before the host is down, then wait for it
+      Process.unlink(st.launcher)
+      Polianka.Pi.Adapter.stop_wait(st.launcher)
+    end
+
     if st.adapter, do: Local.Conn.close(st.adapter, "session_stopped")
     :ok
   end
@@ -256,10 +288,19 @@ defmodule Polianka.Pi.Conn do
       {nil, _} ->
         st
 
-      {{from, t}, p} ->
+      {{from, t, mid}, p} ->
         Process.cancel_timer(t)
         reply(from, if(f["ok"], do: {:ok, f["data"]}, else: {:error, f["error"] || "host error"}))
-        %{st | pending: p}
+        st = %{st | pending: p}
+
+        cond do
+          mid == nil -> st
+          f["ok"] -> ack_queued(st, mid)
+          true ->
+            # the host saw it and refused it: replaying won't help
+            Logger.warning("pi #{st.id}: queued #{mid} rejected by host: #{inspect(f["error"])}")
+            ack_queued(st, mid)
+        end
     end
   end
 
@@ -277,7 +318,7 @@ defmodule Polianka.Pi.Conn do
   defp frame("tool_req", %{"req_id" => rid, "tool" => tool} = f, st) do
     fun = st.tool_fun
     args = f["args"] || %{}
-    run_task(st, fn -> fun.(tool, args, f) end, @tool_timeout,
+    run_task(st, fn -> call_fun(fun, [tool, args, f]) end, @tool_timeout,
       %{"t" => "tool_res", "req_id" => rid, "ok" => false, "is_error" => true, "text" => "#{tool}: timed out on the edge"})
   end
 
@@ -285,7 +326,7 @@ defmodule Polianka.Pi.Conn do
     fun = st.decide_fun
     payload = f["payload"] || %{}
     # fail closed: a decider that times out or crashes blocks
-    run_task(st, fn -> %{"t" => "decided", "req_id" => rid, "decision" => fun.(hook, payload)} end, @decide_timeout,
+    run_task(st, fn -> %{"t" => "decided", "req_id" => rid, "decision" => call_fun(fun, [hook, payload])} end, @decide_timeout,
       %{"t" => "decided", "req_id" => rid, "decision" => %{"block" => true, "reason" => "guard timeout"}})
   end
 
@@ -312,11 +353,11 @@ defmodule Polianka.Pi.Conn do
 
   # ---------------------------------------------------------------- helpers
 
-  defp send_cmd(st, cmd, from) do
+  defp send_cmd(st, cmd, from, mid \\ nil) do
     rid = "h" <> Integer.to_string(st.n + 1)
     t = Process.send_after(self(), {:cmd_timeout, rid}, st.cmd_timeout)
     st = out(st, %{"t" => "host_cmd", "req_id" => rid, "cmd" => cmd})
-    %{st | n: st.n + 1, pending: Map.put(st.pending, rid, {from, t})}
+    %{st | n: st.n + 1, pending: Map.put(st.pending, rid, {from, t, mid})}
   end
 
   defp run_task(st, fun, timeout, fallback) do
@@ -339,7 +380,8 @@ defmodule Polianka.Pi.Conn do
   defp reply(from, r), do: GenServer.reply(from, r)
 
   defp fail_pending(st, why) do
-    for {_rid, {from, t}} <- st.pending, do: (Process.cancel_timer(t); reply(from, {:error, why}))
+    # queued items in flight stay in st.queue, so they are replayed on the next attach
+    for {_rid, {from, t, _mid}} <- st.pending, do: (Process.cancel_timer(t); reply(from, {:error, why}))
     %{st | pending: %{}}
   end
 
@@ -369,6 +411,7 @@ defmodule Polianka.Pi.Conn do
 
   defp maybe_launch(%{launch: nil} = st), do: st
   defp maybe_launch(%{launcher: l} = st) when l != nil, do: st
+  defp maybe_launch(%{status: :errored} = st), do: st
 
   defp maybe_launch(st) do
     now = System.monotonic_time(:millisecond)
@@ -379,22 +422,69 @@ defmodule Polianka.Pi.Conn do
       fanout(st, %{"type" => "errored", "reason" => "adapter_restarts"})
       %{st | status: :errored, launches: recent}
     else
-      args = st.launch.args ++ ["--session-id", st.id, "--sock", st.launch.sock] ++
+      st = %{st | launches: [now | recent]}
+
+      args = st.launch.args ++ ["--session-id", st.id, "--sock", st.launch.sock, "--exit-on-stdin-eof"] ++
         if(st.session_file, do: ["--session", st.session_file], else: [])
 
-      {:ok, pid} = Polianka.Pi.Adapter.start(cmd: st.launch.cmd, args: args, env: Map.get(st.launch, :env, []),
-        log: st.home && Path.join(st.home, "adapter.log"))
+      # never crash on a bad launch config: a failed start counts against the budget and backs off
+      res =
+        try do
+          Polianka.Pi.Adapter.start_link(cmd: st.launch.cmd, args: args, env: Map.get(st.launch, :env, []),
+            log: st.home && Path.join(st.home, "adapter.log"))
+        catch
+          kind, why -> {:error, {kind, why}}
+        end
 
-      Process.monitor(pid)
-      %{st | launcher: pid, launches: [now | recent]}
+      case res do
+        {:ok, pid} ->
+          Process.monitor(pid)
+          %{st | launcher: pid}
+
+        other ->
+          Logger.error("pi #{st.id}: adapter launch failed: #{inspect(other)}")
+          fanout(st, %{"type" => "launch_failed", "reason" => inspect(other)})
+          schedule_relaunch(st)
+      end
     end
   end
 
-  defp default_tool_fun(nil),
-    do: fn tool, _args, f -> %{"t" => "tool_res", "req_id" => f["req_id"], "ok" => false, "is_error" => true, "text" => "#{tool}: no tool context on this edge"} end
+  defp schedule_relaunch(%{launch: nil} = st), do: st
+  defp schedule_relaunch(%{relaunch_timer: t} = st) when t != nil, do: st
 
-  defp default_tool_fun(ctx),
-    do: fn tool, args, f -> Polianka.Tools.to_res_frame(f["req_id"], Polianka.Tools.call(ctx, tool, args)) end
+  defp schedule_relaunch(st) do
+    n = max(length(st.launches) - 1, 0)
+    ms = min(st.backoff_ms * Integer.pow(2, n), @backoff_max_ms)
+    %{st | relaunch_timer: Process.send_after(self(), :relaunch, ms)}
+  end
+
+  defp ack_queued(st, mid) do
+    q = Enum.reject(st.queue, &(&1["msg_id"] == mid))
+    st = %{st | queue: q, qlen: length(q)}
+    save_state(st)
+    st
+  end
+
+  defp restore_queue(l) when is_list(l),
+    do: for(%{"msg_id" => m, "cmd" => %{} = c} <- l, is_binary(m), do: %{"msg_id" => m, "cmd" => c})
+
+  defp restore_queue(_), do: []
+
+  defp call_fun(f, args) when is_function(f), do: apply(f, args)
+  defp call_fun({m, f, a}, args), do: apply(m, f, args ++ a)
+
+  @doc false
+  def allow_all(_hook, _payload), do: %{"allow" => true}
+
+  @doc false
+  def no_tool_ctx(tool, _args, f),
+    do: %{"t" => "tool_res", "req_id" => f["req_id"], "ok" => false, "is_error" => true, "text" => "#{tool}: no tool context on this edge"}
+
+  @doc false
+  def call_tool(tool, args, f, ctx), do: Polianka.Tools.to_res_frame(f["req_id"], Polianka.Tools.call(ctx, tool, args))
+
+  defp default_tool_fun(nil), do: {__MODULE__, :no_tool_ctx, []}
+  defp default_tool_fun(ctx), do: {__MODULE__, :call_tool, [ctx]}
 
   defp safe_specs(role) do
     Polianka.Tools.specs(role)
@@ -418,10 +508,27 @@ defmodule Polianka.Pi.Conn do
   defp save_state(%{home: nil}), do: :ok
 
   defp save_state(st) do
-    File.mkdir_p!(st.home)
-    tmp = state_path(st.home) <> ".tmp"
-    File.write!(tmp, JSON.encode!(%{"topic" => st.topic, "session_file" => st.session_file, "id" => st.id}))
-    File.rename!(tmp, state_path(st.home))
+    path = state_path(st.home)
+    tmp = path <> ".tmp"
+    data = JSON.encode!(%{"topic" => st.topic, "session_file" => st.session_file, "id" => st.id, "queue" => st.queue})
+
+    # never raise: a disk error is logged, the session keeps running
+    with :ok <- File.mkdir_p(st.home),
+         {:ok, fd} <- :file.open(tmp, [:write, :binary, :raw]),
+         :ok <- write_sync(fd, data),
+         :ok <- :file.rename(tmp, path) do
+      :ok
+    else
+      err -> Logger.error("pi #{st.id}: saving #{path} failed: #{inspect(err)}"); err
+    end
+  end
+
+  defp write_sync(fd, data) do
+    with :ok <- :file.write(fd, data), :ok <- :file.sync(fd) do
+      :file.close(fd)
+    else
+      err -> :file.close(fd); err
+    end
   end
 
   defp rand_id, do: Base.encode32(:crypto.strong_rand_bytes(10), case: :lower, padding: false)
