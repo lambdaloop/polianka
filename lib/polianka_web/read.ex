@@ -1,0 +1,480 @@
+defmodule PoliankaWeb.Read do
+  @moduledoc """
+  Read side of the LiveView hub (docs/phase3.md, lane L3d). Every function returns
+  `{:ok, value} | {:error, reason}` and is bounded by a timeout (default 2 s, `timeout:` opt):
+  a slow read is `{:error, :timeout}`, never an exit in the caller.
+
+  Data sources:
+    * projection rows of a topic, from its `Polianka.Topic.Server` (`{:rows, table}`). Imported topics have
+      no running server: one is started on demand under `Polianka.Topics` (`ensure_topic/2`). A start that
+      takes longer than the timeout keeps going in the background; the caller gets `{:error, :timeout}`
+      and the next call finds the server up.
+    * transcript entries: entities of kind `"transcript_entry"` (topic = node id) in the event store.
+
+  Shapes: projection rows are string-keyed maps exactly as the hub's SQLite rows (`row["status"]`), with
+  JSON columns decoded. `topics/1` returns atom-keyed summaries (see `t:topic_summary/0`).
+
+  Errors: `:timeout`, `:not_found` (unknown topic/node), `:errored` (topic over its restart budget),
+  `{:store, term}`.
+  """
+  alias Polianka.Topic
+  alias Polianka.EventStore.Reader
+
+  @timeout 2_000
+  @models_ttl_ms 60_000
+
+  @type row :: %{optional(String.t()) => term}
+  @type tid :: String.t()
+  @type nid :: String.t()
+  @type opts :: keyword
+  @type result(t) :: {:ok, t} | {:error, term}
+
+  @type topic_summary :: %{
+          id: tid,
+          slug: String.t() | nil,
+          title: String.t() | nil,
+          attention: integer,
+          updated_at: String.t() | nil,
+          archived: boolean,
+          online: boolean,
+          status: String.t() | nil,
+          cost_usd: number,
+          root_session: nid | nil,
+          loading: boolean
+        }
+
+  @type entry :: %{
+          optional(String.t()) => term
+        }
+
+  # ------------------------------------------------------------------ topics
+
+  @doc "All topics (home page), newest activity first. Topics whose server is still starting come back with `loading: true`."
+  @spec topics(opts) :: result([topic_summary])
+  def topics(opts \\ []) do
+    t = timeout(opts)
+
+    with {:ok, tids} <- store_topics(t) do
+      list =
+        tids
+        |> Task.async_stream(fn tid -> {tid, topic_row(tid, t)} end,
+          timeout: t + 500,
+          on_timeout: :kill_task,
+          max_concurrency: 16,
+          ordered: true
+        )
+        |> Enum.zip(tids)
+        |> Enum.flat_map(fn
+          {{:ok, {tid, {:ok, row}}}, _} -> [summary(tid, row)]
+          {{:ok, {_tid, {:error, :not_found}}}, _} -> []
+          {{:ok, {tid, {:error, _}}}, _} -> [loading(tid)]
+          {{:exit, _}, tid} -> [loading(tid)]
+        end)
+        |> Enum.sort_by(&(&1.updated_at || ""), :desc)
+
+      {:ok, list}
+    end
+  end
+
+  @doc "One topic: `%{topic: row, sessions: [session row], manager: root nid | nil}`."
+  @spec topic(tid, opts) :: result(%{topic: row, sessions: [row], manager: nid | nil})
+  def topic(tid, opts \\ []) do
+    t = timeout(opts)
+
+    with {:ok, row} <- topic_row(tid, t),
+         {:ok, sessions} <- rows(tid, "sessions", t) do
+      sessions = Enum.filter(sessions, &(&1["topic"] == tid))
+      Enum.each(sessions, &remember_node(&1["id"], tid))
+      {:ok, %{topic: row, sessions: sessions, manager: row["root_session"]}}
+    end
+  end
+
+  # ------------------------------------------------------------------ nodes
+
+  @doc "Session row of `nid` (model, thinking, status, cost_usd, mode, parent, topic, ...)."
+  @spec node(nid, opts) :: result(row)
+  def node(nid, opts \\ []) do
+    t = timeout(opts)
+
+    with {:ok, tid} <- topic_of(nid, t),
+         {:ok, sessions} <- rows(tid, "sessions", t) do
+      case Enum.find(sessions, &(&1["id"] == nid)) do
+        nil -> {:error, :not_found}
+        s -> {:ok, s}
+      end
+    end
+  end
+
+  @doc """
+  A page of the transcript of `nid`, oldest first. `before:` an ord cursor (exclusive; nil = newest page),
+  `limit:` (default 100, max 500). Returns `%{entries: [entry], cursor: ord_of_oldest | nil}`; `cursor` is nil
+  when there is nothing older. Entry: `%{"node", "entry_id", "ord", "ts", "kind", "role", "body"}`.
+  """
+  @spec transcript(nid, opts) :: result(%{entries: [entry], cursor: number | nil})
+  def transcript(nid, opts \\ []) do
+    t = timeout(opts)
+    limit = opts |> Keyword.get(:limit, 100) |> max(1) |> min(500)
+    before = Keyword.get(opts, :before)
+
+    {sql, params} =
+      if before do
+        {"SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 AND json_extract(data, '$.ord') < ?2 " <>
+           "ORDER BY json_extract(data, '$.ord') DESC LIMIT ?3", [nid, before, limit + 1]}
+      else
+        {"SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 " <>
+           "ORDER BY json_extract(data, '$.ord') DESC LIMIT ?2", [nid, limit + 1]}
+      end
+
+    with {:ok, rows} <- q(sql, params, t) do
+      more = length(rows) > limit
+      entries = rows |> Enum.take(limit) |> Enum.map(fn [d] -> JSON.decode!(d) end) |> Enum.reverse()
+      cursor = if more and entries != [], do: hd(entries)["ord"], else: nil
+      {:ok, %{entries: entries, cursor: cursor}}
+    end
+  end
+
+  @doc "Open asks addressed by `nid` (oldest first)."
+  @spec open_asks(nid, opts) :: result([row])
+  def open_asks(nid, opts \\ []) do
+    t = timeout(opts)
+
+    with {:ok, tid} <- topic_of(nid, t),
+         {:ok, asks} <- rows(tid, "asks", t) do
+      {:ok, asks |> Enum.filter(&(&1["status"] == "open" and (&1["node"] == nid or &1["session"] == nid))) |> by_created()}
+    end
+  end
+
+  @doc "Asks of a topic (all states, newest first). `state:` \"open\" to filter."
+  @spec asks(tid, opts) :: result([row])
+  def asks(tid, opts \\ []) do
+    with {:ok, l} <- topic_table(tid, "asks", opts) do
+      l = if s = opts[:state], do: Enum.filter(l, &(&1["status"] == s)), else: l
+      {:ok, l |> by_created() |> Enum.reverse()}
+    end
+  end
+
+  @doc "One ask by id within a known topic (`topic:` opt) or via its node (`node:` opt)."
+  @spec ask(String.t(), opts) :: result(row)
+  def ask(aid, opts) do
+    t = timeout(opts)
+
+    tid =
+      case {opts[:topic], opts[:node]} do
+        {tid, _} when is_binary(tid) -> {:ok, tid}
+        {_, nid} when is_binary(nid) -> topic_of(nid, t)
+        _ -> {:error, :not_found}
+      end
+
+    with {:ok, tid} <- tid, {:ok, asks} <- rows(tid, "asks", t) do
+      find(asks, aid)
+    end
+  end
+
+  @doc """
+  Topic feed: posts, newest first; each gets `"kind"` ("result" | "post"), `"claim"` and its result row under `"result"`.
+  `before:` created_at cursor (exclusive), `limit:` (default 50). `%{items: [post row], cursor}`.
+  """
+  @spec feed(tid, opts) :: result(%{items: [row], cursor: String.t() | nil})
+  def feed(tid, opts \\ []) do
+    t = timeout(opts)
+    limit = Keyword.get(opts, :limit, 50)
+    before = Keyword.get(opts, :before)
+
+    with {:ok, posts} <- rows(tid, "posts", t), {:ok, results} <- rows(tid, "results", t) do
+      by_id = Map.new(results, &{&1["id"], &1})
+
+      items =
+        posts
+        |> Enum.filter(&(&1["topic"] == tid))
+        |> Enum.filter(&(before == nil or (&1["created_at"] || "") < before))
+        |> Enum.sort_by(&{&1["created_at"] || "", &1["event_rowid"] || 0}, :desc)
+
+      page =
+        items
+        |> Enum.take(limit)
+        |> Enum.map(fn p ->
+          r = by_id[p["result_id"]]
+          p |> Map.put("result", r) |> Map.put("kind", if(r, do: "result", else: "post")) |> Map.put("claim", r && r["claim"])
+        end)
+      cursor = if length(items) > limit, do: List.last(page)["created_at"], else: nil
+      {:ok, %{items: page, cursor: cursor}}
+    end
+  end
+
+  @doc """
+  Artifacts of a topic (attachments of its posts/results), newest first:
+  `[%{"name", "sha", "url" ("/blob/<sha>"), "mime", "kind", "bytes", "caption", "preview_sha", "post", "result_id", "node", "created_at"}]`.
+  """
+  @spec media(tid, opts) :: result([map])
+  def media(tid, opts \\ []) do
+    t = timeout(opts)
+
+    with {:ok, posts} <- rows(tid, "posts", t), {:ok, atts} <- rows(tid, "attachments", t) do
+      by_post = posts |> Enum.filter(&(&1["topic"] == tid)) |> Map.new(&{&1["id"], &1})
+
+      items =
+        for a <- atts, p = by_post[a["post"]], is_binary(a["blob"]) do
+          meta = a["meta"] || %{}
+
+          %{"name" => meta["name"] || a["caption"] || (a["local_path"] && Path.basename(a["local_path"])) || a["blob"],
+            "sha" => a["blob"], "url" => "/blob/" <> a["blob"], "mime" => a["mime"], "kind" => a["kind"],
+            "bytes" => a["bytes"], "caption" => a["caption"], "preview_sha" => a["preview_blob"], "post" => a["post"],
+            "result_id" => p["result_id"], "node" => p["node"], "created_at" => p["created_at"]}
+        end
+
+      {:ok, Enum.sort_by(items, &(&1["created_at"] || ""), :desc)}
+    end
+  end
+
+  @doc "Results of a topic, newest first, each with `\"node_name\"`. `status:` filter."
+  @spec results(tid, opts) :: result([row])
+  def results(tid, opts \\ []) do
+    with {:ok, l} <- topic_table(tid, "results", opts), {:ok, ss} <- rows(tid, "sessions", timeout(opts)) do
+      names = Map.new(ss, &{&1["id"], &1["name"]})
+      l = if s = opts[:status], do: Enum.filter(l, &(&1["status"] == s)), else: l
+      l = Enum.map(l, &Map.put(&1, "node_name", names[&1["node"]]))
+      {:ok, Enum.sort_by(l, &(&1["created_at"] || ""), :desc)}
+    end
+  end
+
+  @doc "Ledger entries of a topic (newest first). `status:` filter (\"active\", \"proposed\", ...)."
+  @spec ledger(tid, opts) :: result([row])
+  def ledger(tid, opts \\ []) do
+    with {:ok, l} <- topic_table(tid, "ledger_entries", opts) do
+      l = if s = opts[:status], do: Enum.filter(l, &(&1["status"] == s)), else: l
+      {:ok, Enum.sort_by(l, &{&1["ts"] || "", &1["event_rowid"] || 0}, :desc)}
+    end
+  end
+
+  @doc "Watches of a topic (newest first)."
+  @spec watches(tid, opts) :: result([row])
+  def watches(tid, opts \\ []) do
+    with {:ok, l} <- topic_table(tid, "watches", opts), do: {:ok, Enum.sort_by(l, &(&1["created_at"] || ""), :desc)}
+  end
+
+  @doc "Report of session `nid`: `%{report: reports row | nil, title, summary (= subtitle), blocks: [report_blocks rows by pos]}`."
+  @spec report(nid, opts) :: result(%{report: row | nil, title: String.t() | nil, summary: String.t() | nil, blocks: [row]})
+  def report(nid, opts \\ []) do
+    t = timeout(opts)
+
+    with {:ok, tid} <- topic_of(nid, t),
+         {:ok, reps} <- rows(tid, "reports", t),
+         {:ok, blocks} <- rows(tid, "report_blocks", t) do
+      rep = Enum.find(reps, &(&1["session"] == nid))
+
+      {:ok,
+       %{
+         report: rep,
+         title: rep && rep["title"],
+         summary: rep && rep["subtitle"],
+         blocks: blocks |> Enum.filter(&(&1["session"] == nid)) |> Enum.sort_by(&(&1["pos"] || 0))
+       }}
+    end
+  end
+
+  @doc """
+  Model picker data for `nid`: `%{models: [catalog entry], current: model, thinking: level, effort, error: nil | msg}`.
+  The catalog is the root's `get_available_models` rpc answer, cached per topic for #{div(@models_ttl_ms, 1000)} s
+  (`refresh: true` bypasses the cache). Offline topic or no answer within the timeout: last cached list (or [])
+  with `error` set; never fails the whole read.
+  """
+  @spec models(nid, opts) :: result(%{models: [map], current: String.t() | nil, thinking: String.t() | nil, effort: term, error: String.t() | nil})
+  def models(nid, opts \\ []) do
+    t = timeout(opts)
+
+    with {:ok, s} <- node(nid, opts) do
+      tid = s["topic"]
+      {models, err} = catalog(tid, opts[:refresh] == true, t)
+      {:ok, %{models: models, current: s["model"], thinking: s["thinking"], effort: s["effort"], error: err}}
+    end
+  end
+
+  @doc "Raw projection rows of `table` restricted to topic `tid` (escape hatch for pages)."
+  @spec table(tid, String.t(), opts) :: result([row])
+  def table(tid, table, opts \\ []), do: topic_table(tid, table, opts)
+
+  # ------------------------------------------------------------------ plumbing (also used by Actions)
+
+  @doc false
+  def timeout(opts), do: Keyword.get(opts, :timeout, @timeout)
+
+  @doc "Projection rows of a topic's table (starts the topic on demand)."
+  @spec rows(tid, String.t(), timeout) :: result([row])
+  def rows(tid, table, t \\ @timeout) do
+    with {:ok, _} <- ensure_topic(tid, t) do
+      case Topic.rows(tid, table, t) do
+        {:ok, l} -> {:ok, l}
+        {:error, :no_topic} -> {:error, :not_found}
+        e -> e
+      end
+    end
+  end
+
+  @doc """
+  Make sure the topic's server runs. Unknown topics (no events in the store) are `:not_found` and never
+  get a server. A start slower than `t` continues in the background (`{:error, :timeout}`).
+  """
+  @spec ensure_topic(tid, timeout) :: result(pid)
+  def ensure_topic(tid, t \\ @timeout) when is_binary(tid) do
+    case Topic.whereis(tid) do
+      pid when is_pid(pid) ->
+        {:ok, pid}
+
+      nil ->
+        cond do
+          Process.whereis(Polianka.Topics) == nil -> {:error, :no_core}
+          true -> start_topic(tid, t)
+        end
+    end
+  end
+
+  defp start_topic(tid, t) do
+    parent = self()
+    ref = make_ref()
+
+    # unlinked: a slow replay keeps going after the caller gave up
+    {pid, mref} =
+      spawn_monitor(fn ->
+        r =
+          case Reader.last_seq(Topic.store_name(), tid) do
+            n when is_integer(n) and n > 0 -> Topic.ensure_started(tid)
+            0 -> {:error, :not_found}
+            e -> {:error, {:store, e}}
+          end
+
+        send(parent, {ref, r})
+      end)
+
+    receive do
+      {^ref, r} ->
+        Process.demonitor(mref, [:flush])
+        r
+
+      {:DOWN, ^mref, :process, ^pid, why} ->
+        {:error, {:start_failed, why}}
+    after
+      t ->
+        Process.demonitor(mref, [:flush])
+        {:error, :timeout}
+    end
+  end
+
+  @doc "Topic id of a node (cached; falls back to the store's events)."
+  @spec topic_of(nid, timeout) :: result(tid)
+  def topic_of(nid, t \\ @timeout) when is_binary(nid) do
+    case :persistent_term.get({__MODULE__, :node, nid}, nil) do
+      nil ->
+        case q("SELECT topic FROM events WHERE node = ?1 LIMIT 1", [nid], t) do
+          {:ok, [[tid]]} ->
+            remember_node(nid, tid)
+            {:ok, tid}
+
+          {:ok, []} ->
+            {:error, :not_found}
+
+          e ->
+            e
+        end
+
+      tid ->
+        {:ok, tid}
+    end
+  end
+
+  @doc false
+  def remember_node(nil, _), do: :ok
+
+  def remember_node(nid, tid) do
+    if :persistent_term.get({__MODULE__, :node, nid}, nil) != tid, do: :persistent_term.put({__MODULE__, :node, nid}, tid)
+    :ok
+  end
+
+  defp topic_row(tid, t) do
+    with {:ok, l} <- rows(tid, "topics", t), do: find(l, tid)
+  end
+
+  defp topic_table(tid, table, opts) do
+    with {:ok, l} <- rows(tid, table, timeout(opts)), do: {:ok, Enum.filter(l, &(&1["topic"] in [tid, nil]))}
+  end
+
+  defp store_topics(t) do
+    case q("SELECT topic FROM events GROUP BY topic", [], t) do
+      {:ok, rows} -> {:ok, Enum.map(rows, &hd/1)}
+      e -> e
+    end
+  end
+
+  defp q(sql, params, t) do
+    case Reader.q(Topic.store_name(), sql, params, t) do
+      {:ok, rows} -> {:ok, rows}
+      {:error, :timeout} -> {:error, :timeout}
+      {:error, e} -> {:error, {:store, e}}
+      e -> {:error, {:store, e}}
+    end
+  catch
+    :exit, {:timeout, _} -> {:error, :timeout}
+    :exit, r -> {:error, {:store, r}}
+  end
+
+  defp find(l, id) do
+    case Enum.find(l, &(&1["id"] == id)) do
+      nil -> {:error, :not_found}
+      r -> {:ok, r}
+    end
+  end
+
+  defp by_created(l), do: Enum.sort_by(l, &(&1["created_at"] || ""))
+
+  defp summary(tid, r) do
+    %{
+      id: tid,
+      slug: r["name"],
+      title: r["title"],
+      attention: r["attention"] || 0,
+      updated_at: r["last_event_at"] || r["updated_at"],
+      archived: r["archived"] in [1, true],
+      online: r["online"] in [1, true],
+      status: r["rollup_status"],
+      cost_usd: r["cost_usd"] || 0,
+      root_session: r["root_session"],
+      loading: false
+    }
+  end
+
+  defp loading(tid) do
+    %{id: tid, slug: nil, title: nil, attention: 0, updated_at: nil, archived: false, online: false, status: nil,
+      cost_usd: 0, root_session: nil, loading: true}
+  end
+
+  # ---- model catalog (per topic, :persistent_term; written at most once a minute per topic)
+
+  defp catalog(tid, refresh, t) do
+    key = {__MODULE__, :models, tid}
+    now = System.monotonic_time(:millisecond)
+    cached = :persistent_term.get(key, nil)
+
+    case cached do
+      {at, models} when not refresh and now - at < @models_ttl_ms ->
+        {models, nil}
+
+      _ ->
+        last = if cached, do: elem(cached, 1), else: []
+
+        case PoliankaWeb.Actions.list_models(tid, refresh, t) do
+          {:ok, models} ->
+            :persistent_term.put(key, {now, models})
+            {models, nil}
+
+          {:error, :offline_node} ->
+            {last, "Topic offline: model switching needs the topic online."}
+
+          {:error, e} ->
+            {last, "Could not list models (#{format_err(e)})."}
+        end
+    end
+  end
+
+  defp format_err(e) when is_binary(e), do: e
+  defp format_err(e) when is_atom(e), do: Atom.to_string(e)
+  defp format_err(e), do: inspect(e)
+end

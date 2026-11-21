@@ -1,0 +1,8 @@
+/* LiveView additions on top of the core.css port */
+.pending .entry.pend .bubble{opacity:.6}
+.pend-state{display:block;margin-top:4px}
+.phx-loading-hide{display:none}
+.ask-free input[type=text]{flex:1;min-width:0}
+.ask-free{gap:8px;margin-top:8px}
+[data-phx-session] .conn{display:none}
+.phx-error .conn, .phx-disconnected .conn{display:inline}

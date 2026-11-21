@@ -403,6 +403,8 @@ defmodule Polianka.Session.Server do
     d = publish(d, ev)
     for {_, p} <- d.subs, do: send(p, {:session_event, d.id, ev})
     Metrics.stream(d.id, ev)
+    # live view of the node page (text deltas, tool events, ...); best effort, never blocks
+    if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> d.id, {:stream, d.id, ev})
     d
   end
 

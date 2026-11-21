@@ -1,0 +1,46 @@
+defmodule PoliankaWeb.Components.Data do
+  @moduledoc """
+  The web's one door to PoliankaWeb.Read / PoliankaWeb.Actions (docs/phase3.md, lane L3d).
+  Modules are resolved at runtime (`config :polianka, :web_read / :web_actions`) so tests can
+  swap in a stub. Every call is bounded (2 s, spec §10): a slow or crashing read returns
+  `{:error, :timeout | reason}` and the page shows a placeholder, never a crash.
+  """
+  @timeout 2_000
+
+  def read_mod, do: Application.get_env(:polianka, :web_read, PoliankaWeb.Read)
+  def actions_mod, do: Application.get_env(:polianka, :web_actions, PoliankaWeb.Actions)
+
+  def read(fun, args), do: bounded(read_mod(), fun, args)
+  def act(fun, args), do: bounded(actions_mod(), fun, args)
+
+  defp bounded(mod, fun, args) do
+    task = Task.async(fn -> safe_apply(mod, fun, args) end)
+
+    case Task.yield(task, @timeout) || Task.shutdown(task, :brutal_kill) do
+      {:ok, res} -> res
+      {:exit, r} -> {:error, {:exit, r}}
+      nil -> {:error, :timeout}
+    end
+  end
+
+  defp safe_apply(mod, fun, args) do
+    if Code.ensure_loaded?(mod) and function_exported?(mod, fun, length(args)) do
+      case apply(mod, fun, args) do
+        {:ok, _} = ok -> ok
+        {:error, _} = e -> e
+        other -> {:ok, other}
+      end
+    else
+      {:error, :unavailable}
+    end
+  rescue
+    e -> {:error, Exception.message(e)}
+  catch
+    :exit, r -> {:error, {:exit, r}}
+  end
+
+  @doc "Field of a map with atom or string keys."
+  def g(nil, _), do: nil
+  def g(m, k) when is_map(m) and is_atom(k), do: Map.get(m, k, Map.get(m, Atom.to_string(k)))
+  def g(_, _), do: nil
+end

@@ -1,0 +1,123 @@
+defmodule PoliankaWeb.SessionLiveTest do
+  use ExUnit.Case, async: false
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+  @endpoint PoliankaWeb.Endpoint
+
+  defmodule StubRead do
+    def node("n1"), do: {:ok, %{id: "n1", name: "worker-a", status: :persistent_term.get({__MODULE__, :status}, "idle"),
+      model: "claude-opus", thinking: "high", topic: "t1", topic_name: "Topic One"}}
+    def node(_), do: {:error, :not_found}
+
+    def transcript("n1", opts) do
+      case opts[:before] do
+        nil ->
+          extra = :persistent_term.get({__MODULE__, :extra}, [])
+          {:ok, %{entries: [%{entry_id: "3", kind: "user", text: "hello there"},
+                            %{entry_id: "4", kind: "assistant_text", text: "hi back"}] ++ extra, cursor: "c3"}}
+        "c3" -> {:ok, %{entries: [%{entry_id: "1", kind: "user", text: "very first"},
+                                 %{entry_id: "2", kind: "tool_call", text: "", tool: %{name: "bash", call_id: "x", args_summary: "ls"}}], cursor: nil}}
+      end
+    end
+
+    def open_asks("n1"), do: {:ok, [%{id: "a1", takeaway: "Pick a db", status: "open", options: ["sqlite", "pg"]}]}
+    def models(_), do: {:ok, %{models: [], current: "claude-opus", effort: "high"}}
+  end
+
+  defmodule StubActions do
+    def send(nid, text, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :send, nid, text, opts}); {:ok, "c1"})
+    def abort(nid), do: (send(:persistent_term.get(:sl_test_pid), {:act, :abort, nid}); {:ok, "c2"})
+    def answer_ask(id, ans, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :answer, id, ans, opts}); {:ok, "c3"})
+  end
+
+  setup_all do
+    Application.put_env(:polianka, PoliankaWeb.Endpoint,
+      Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
+        secret_key_base: String.duplicate("k", 64), server: false))
+    unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
+    unless Process.whereis(PoliankaWeb.Endpoint), do: start_supervised!(PoliankaWeb.Endpoint)
+    Application.put_env(:polianka, :web_read, StubRead)
+    Application.put_env(:polianka, :web_actions, StubActions)
+    on_exit(fn -> Application.delete_env(:polianka, :web_read); Application.delete_env(:polianka, :web_actions) end)
+    :ok
+  end
+
+  setup do
+    :persistent_term.put(:sl_test_pid, self())
+    :persistent_term.put({StubRead, :status}, "idle")
+    :persistent_term.put({StubRead, :extra}, [])
+    {:ok, conn: build_conn() |> Plug.Test.init_test_session(%{"user" => "lili"})}
+  end
+
+  test "needs a login" do
+    assert {:error, {:redirect, %{to: "/login"}}} = live(build_conn() |> Plug.Test.init_test_session(%{}), "/n/n1")
+  end
+
+  test "renders the hub structure, transcript, ask card; loads older", %{conn: conn} do
+    {:ok, lv, html} = live(conn, "/n/n1")
+    assert html =~ ~s(class="shead") and html =~ "worker-a" and html =~ "Topic One"
+    assert html =~ "hello there" and html =~ "hi back" and html =~ "Pick a db"
+    assert html =~ ~s(phx-hook="Draft") and html =~ ~s(data-draft="draft:n1")
+    refute html =~ "very first"
+    html = lv |> element(".tx-more button") |> render_click()
+    assert html =~ "very first" and html =~ "bash"
+    refute has_element?(lv, ".tx-more")
+    # older entries go above
+    [a, b] = Enum.map(["very first", "hello there"], &(:binary.match(html, &1) |> elem(0)))
+    assert a < b
+  end
+
+  test "send with idem key shows a pending bubble until the entry arrives", %{conn: conn} do
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> form("#composer-n1", %{"text" => "do it"}) |> render_submit(%{"as" => "send", "idem" => "k-1"})
+    assert_receive {:act, :send, "n1", "do it", [mode: :send, idem: "k-1"]}
+    assert_push_event(lv, "sent", %{nid: "n1", idem: "k-1"})
+    assert has_element?(lv, "#pend-k-1")
+    # the same idem again (retry) is not a second command
+    lv |> form("#composer-n1", %{"text" => "do it"}) |> render_submit(%{"as" => "send", "idem" => "k-1"})
+    refute_receive {:act, :send, _, _, _}, 50
+    :persistent_term.put({StubRead, :extra}, [%{entry_id: "5", kind: "user", text: "do it"}])
+    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    refute has_element?(lv, "#pend-k-1")
+    assert render(lv) =~ "do it"
+  end
+
+  test "working session: steer, follow-up and abort", %{conn: conn} do
+    :persistent_term.put({StubRead, :status}, "working")
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> form("#composer-n1", %{"text" => "adjust"}) |> render_submit(%{"as" => "steer", "idem" => "k-2"})
+    assert_receive {:act, :send, "n1", "adjust", [mode: :steer, idem: "k-2"]}
+    lv |> form("#composer-n1", %{"text" => "later"}) |> render_submit(%{"as" => "follow_up", "idem" => "k-3"})
+    assert_receive {:act, :send, "n1", "later", [mode: :follow_up, idem: "k-3"]}
+    lv |> element("[data-stop]") |> render_click()
+    assert_receive {:act, :abort, "n1"}
+  end
+
+  test "empty send is refused, keeps draft", %{conn: conn} do
+    {:ok, lv, _} = live(conn, "/n/n1")
+    html = lv |> form("#composer-n1", %{"text" => "  "}) |> render_submit()
+    assert html =~ "Nothing to send"
+    refute_receive {:act, :send, _, _, _}, 20
+  end
+
+  test "ask card answers via Actions.answer_ask", %{conn: conn} do
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> element(~s(#ask-a1 button[phx-value-answer="pg"])) |> render_click()
+    assert_receive {:act, :answer, "a1", "pg", [idem: "ask:a1:" <> _]}
+    refute has_element?(lv, "#ask-a1 .opts")
+  end
+
+  test "live stream partial and unknown node", %{conn: conn} do
+    {:ok, lv, _} = live(conn, "/n/n1")
+    send(lv.pid, {:stream, %{kind: "text", text: "typing…"}})
+    assert render(lv) =~ "typing…"
+    {:ok, _lv, html} = live(conn, "/n/zzz")
+    assert html =~ "No such session"
+  end
+
+  test "static assets are served", %{conn: conn} do
+    for path <- ~w(/static/core.css /static/app.js /assets/phoenix/phoenix.min.js /assets/lv/phoenix_live_view.min.js) do
+      assert get(conn, path).status == 200, path
+    end
+  end
+end

@@ -1,0 +1,98 @@
+defmodule PoliankaWeb.HomeLive.Pages do
+  @moduledoc """
+  Shared helpers for the L3c pages: Read/Actions resolution (app env `:web_read`/`:web_actions`,
+  so tests can inject fakes), a 2 s bounded read that never crashes the LiveView, tolerant field
+  access (atom or string keys), relative ages.
+  """
+  import Phoenix.Component, only: [assign: 3]
+
+  @timeout 2_000
+
+  def read_mod, do: Application.get_env(:polianka, :web_read, PoliankaWeb.Read)
+  def actions_mod, do: Application.get_env(:polianka, :web_actions, PoliankaWeb.Actions)
+
+  @doc "Call Read.fun(args) with a 2 s cap. Returns {:ok, v} | {:error, reason}."
+  def read(fun, args \\ []), do: call(read_mod(), fun, args)
+
+  def action(fun, args), do: call(actions_mod(), fun, args)
+
+  defp call(mod, fun, args) do
+    task =
+      Task.async(fn ->
+        try do
+          apply(mod, fun, args)
+        rescue
+          e -> {:error, Exception.message(e)}
+        catch
+          kind, why -> {:error, {kind, why}}
+        end
+      end)
+
+    case Task.yield(task, @timeout) || Task.shutdown(task, :brutal_kill) do
+      {:ok, {:ok, _} = ok} -> ok
+      {:ok, {:error, _} = err} -> err
+      {:ok, other} -> {:error, {:bad_return, other}}
+      nil -> {:error, :timeout}
+      {:exit, why} -> {:error, {:exit, why}}
+    end
+  end
+
+  @doc "Assign `key` from a read; on error assign `default` and record the error under :load_error."
+  def assign_read(socket, key, fun, args, default) do
+    case read(fun, args) do
+      {:ok, v} -> assign(socket, key, v)
+      {:error, why} -> socket |> assign(key, default) |> assign(:load_error, format_err(why))
+    end
+  end
+
+  def format_err(:timeout), do: "still loading (the store is slow); refresh in a moment"
+  def format_err(why) when is_binary(why), do: why
+  def format_err(why), do: inspect(why)
+
+  def subscribe(topic) do
+    if pubsub_running?(), do: Phoenix.PubSub.subscribe(Polianka.PubSub, topic), else: :ok
+  end
+
+  defp pubsub_running?, do: Process.whereis(Polianka.PubSub) != nil
+
+  @doc "Tolerant field access: atom key, then string key."
+  def g(nil, _k), do: nil
+  def g(m, k) when is_map(m) and is_atom(k), do: Map.get(m, k, Map.get(m, Atom.to_string(k)))
+  def g(_, _), do: nil
+  def g(m, k, d), do: g(m, k) || d
+
+  def ago(nil), do: ""
+  def ago(""), do: ""
+
+  def ago(ts) when is_binary(ts) do
+    case DateTime.from_iso8601(ts) do
+      {:ok, dt, _} -> ago(dt)
+      _ -> ts
+    end
+  end
+
+  def ago(%DateTime{} = dt) do
+    s = max(DateTime.diff(DateTime.utc_now(), dt), 0)
+
+    cond do
+      s < 60 -> "now"
+      s < 3600 -> "#{div(s, 60)}m"
+      s < 86_400 -> "#{div(s, 3600)}h"
+      true -> "#{div(s, 86_400)}d"
+    end
+  end
+
+  def ago(other), do: to_string(other)
+
+  @doc "Route param, or the same key from the session (live_isolated tests)."
+  def param(params, session, k) when is_map(params), do: params[k] || session[k]
+  def param(_params, session, k), do: session[k]
+
+  @doc "Title of a Read.topic/1 value (nested `topic:` row) or a topic row."
+  def topic_title(t, fallback) do
+    row = g(t, :topic) || t
+    g(row, :title) || g(row, :name) || g(row, :slug) || fallback
+  end
+
+  def idem, do: Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
+end

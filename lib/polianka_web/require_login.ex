@@ -5,10 +5,16 @@ defmodule PoliankaWeb.RequireLogin do
   def init(o), do: o
 
   def call(conn, _) do
-    if get_session(conn, :user) do
-      conn
-    else
-      conn |> Phoenix.Controller.redirect(to: "/login") |> halt()
+    cond do
+      get_session(conn, :user) ->
+        conn
+
+      # Throwaway screenshot nodes only (POLIANKA_AUTOLOGIN=1, never on 8452).
+      user = Application.get_env(:polianka, :autologin) ->
+        put_session(conn, :user, user)
+
+      true ->
+        conn |> Phoenix.Controller.redirect(to: "/login") |> halt()
     end
   end
 end

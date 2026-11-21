@@ -1,0 +1,58 @@
+defmodule PoliankaWeb.WatchesLive do
+  @moduledoc "/t/:tid/watches : jobs being watched, Check now (port of watches.html)."
+  use Phoenix.LiveView
+  import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
+  alias PoliankaWeb.HomeLive.Pages
+
+  @impl true
+  def mount(params, session, socket) do
+    tid = Pages.param(params, session, "tid")
+    if connected?(socket), do: Pages.subscribe("topic:" <> tid)
+    {:ok, socket |> assign(tid: tid, load_error: nil, flash_msg: nil, page_title: "Jobs") |> load()}
+  end
+
+  defp load(socket), do: Pages.assign_read(socket, :watches, :watches, [socket.assigns.tid], [])
+
+  @impl true
+  def handle_event("check", %{"wid" => wid}, socket) do
+    msg =
+      case Pages.action(:check_watch, [wid, [topic: socket.assigns.tid, idem: Pages.idem()]]) do
+        {:ok, _} -> "Check requested."
+        {:error, why} -> "Check failed: " <> Pages.format_err(why)
+      end
+
+    {:noreply, assign(socket, :flash_msg, msg)}
+  end
+
+  @impl true
+  def handle_info({:events, _}, socket), do: {:noreply, load(socket)}
+  def handle_info(_, socket), do: {:noreply, socket}
+
+  defp cls(w), do: if(g(w, :alert), do: "now", else: if(g(w, :state) == "armed", do: "soon", else: "fyi"))
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <div id="watches">
+      <div class="page-head"><div><h1>Jobs</h1>
+        <div class="sub">Cluster jobs and long-running processes your sessions are keeping an eye on.</div></div></div>
+      <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
+      <p :if={@flash_msg} class="small" id="flash-msg">{@flash_msg}</p>
+      <div id="watch-body">
+        <div :for={w <- @watches} class={"card #{cls(w)}"} id={"w-#{g(w, :id)}"}>
+          <div>
+            <strong>{g(w, :name)}</strong>
+            <span class={["chip", g(w, :alert) && "hold"]}>{g(w, :badge) || g(w, :state)}</span>
+            <span class="small muted">{g(w, :title)} · owner {g(w, :owner_name) || g(w, :owner)}</span>
+          </div>
+          <div :if={g(w, :pct)} class="small"><progress max="100" value={g(w, :pct)}></progress> {round(g(w, :pct))}%</div>
+          <div class="small muted">last check {ago(g(w, :last_check_at))}<span :if={g(w, :next_check_at)}> · next {g(w, :next_check_at)}</span></div>
+          <details :if={g(w, :last_digest)}><summary class="small">{String.slice(hd(String.split(g(w, :last_digest), "\n")), 0, 120)}</summary><pre>{g(w, :last_digest)}</pre></details>
+          <button class="btn" phx-click="check" phx-value-wid={g(w, :id)} id={"check-#{g(w, :id)}"}>Check now</button>
+        </div>
+        <p :if={@watches == []} class="muted">No jobs are being watched.</p>
+      </div>
+    </div>
+    """
+  end
+end

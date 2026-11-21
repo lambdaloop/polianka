@@ -2,6 +2,8 @@ defmodule PoliankaWeb.Router do
   use Phoenix.Router
   import Plug.Conn
   import Phoenix.Controller
+  import Phoenix.LiveView.Router
+  import Phoenix.LiveDashboard.Router
 
   pipeline :api do
     plug :accepts, ["json"]
@@ -10,6 +12,8 @@ defmodule PoliankaWeb.Router do
   pipeline :browser do
     plug :accepts, ["html"]
     plug :fetch_session
+    plug :fetch_live_flash
+    plug :put_root_layout, html: {PoliankaWeb.Layouts, :root}
     plug :protect_from_forgery
     plug :put_secure_browser_headers
   end
@@ -32,6 +36,20 @@ defmodule PoliankaWeb.Router do
 
   scope "/", PoliankaWeb do
     pipe_through [:browser, :login_required]
-    get "/", StatusController, :index
+    get "/status", StatusController, :index
+    live_dashboard "/dashboard", metrics: Polianka.Telemetry
+
+    # LiveView pages (phase 3); on_mount re-checks the RequireLogin session key on the socket
+    live_session :authed, on_mount: PoliankaWeb.LiveAuth do
+      live "/", HomeLive
+      live "/t/:tid", TopicLive
+      live "/t/:tid/results", ResultsLive
+      live "/t/:tid/ledger", LedgerLive
+      live "/t/:tid/watches", WatchesLive
+      live "/t/:tid/studio", StudioLive
+      live "/t/:tid/media", MediaLive
+      live "/n/:nid", SessionLive, :show
+      live "/n/:nid/report", ReportLive
+    end
   end
 end

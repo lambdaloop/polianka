@@ -1,0 +1,153 @@
+defmodule PoliankaWeb.Controls.ModelPicker do
+  @moduledoc """
+  Model + thinking picker, one control (port of `_models.html` + the header chip in `session.html`).
+
+  Mount: `<.live_component module={PoliankaWeb.Controls.ModelPicker} id={"mp-" <> @node.id} node={@node} />`
+
+  Assigns:
+    * `:id`      (required) component id
+    * `:node`    (required) session row map; uses `id`, `model`, `thinking` (atom or string keys)
+    * `:read`    (optional) Read module, default `PoliankaWeb.Read`
+    * `:actions` (optional) Actions module, default `PoliankaWeb.Actions`
+
+  The list loads lazily when the `<details>` opens (event `open`), from `Read.models(nid)`, expected
+  `{:ok, %{models: [%{provider, id, name, tier, reasoning}], current: ref, effort: lvl, default: ref,
+  default_thinking: lvl}}` (a plain list of models is accepted too). `↻ refresh list` calls
+  `Read.models(nid, refresh: true)` when that arity exists. Apply calls
+  `Actions.set_model(nid, model_ref, thinking)` and shows pending → sent / failed in `#mstate-<nid>`.
+  The chip is updated by the parent passing a new `:node` (applied state comes from the session row).
+  """
+  use Phoenix.LiveComponent
+  import PoliankaWeb.Controls.Helpers
+
+  @thinks ~w(off minimal low medium high xhigh)
+
+  @impl true
+  def mount(socket) do
+    {:ok, assign(socket, loaded: false, models: [], error: nil, state: :idle, state_msg: nil,
+      cur: nil, dflt: nil, dflt_thinking: nil, sel_model: nil, sel_thinking: nil)}
+  end
+
+  @impl true
+  def update(assigns, socket) do
+    socket = assign(socket, assigns)
+    node = socket.assigns.node
+    # a node update that reports the model we asked for confirms the switch
+    socket =
+      if socket.assigns.state == :pending and get(node, :model) == socket.assigns.sel_model,
+        do: assign(socket, state: :applied, state_msg: nil),
+        else: socket
+
+    {:ok, socket}
+  end
+
+  @impl true
+  def handle_event("open", _p, %{assigns: %{loaded: true}} = socket), do: {:noreply, socket}
+  def handle_event("open", _p, socket), do: {:noreply, load(socket, false)}
+  def handle_event("refresh", _p, socket), do: {:noreply, load(socket, true)}
+
+  def handle_event("change", params, socket) do
+    {:noreply,
+     assign(socket,
+       sel_model: params["model"] || socket.assigns.sel_model,
+       sel_thinking: params["thinking"] || socket.assigns.sel_thinking
+     )}
+  end
+
+  def handle_event("apply", params, socket) do
+    a = socket.assigns
+    model = params["model"] || a.sel_model || a.cur
+    thinking = params["thinking"] || a.sel_thinking || get(a.node, :thinking)
+    nid = get(a.node, :id)
+    mod = actions_mod(a)
+
+    case safe(fn -> mod.set_model(nid, model, thinking) end) do
+      {:ok, _cmd} ->
+        {:noreply, assign(socket, state: :pending, state_msg: nil, sel_model: model, sel_thinking: thinking)}
+
+      {:error, r} ->
+        {:noreply, assign(socket, state: :failed, state_msg: err_text(r))}
+    end
+  end
+
+  defp load(socket, refresh) do
+    a = socket.assigns
+    nid = get(a.node, :id)
+    mod = read_mod(a)
+
+    res =
+      safe(2_500, fn ->
+        if refresh and function_exported?(mod, :models, 2), do: mod.models(nid, refresh: true), else: mod.models(nid)
+      end)
+
+    case res do
+      {:ok, v} ->
+        {models, info} = if is_list(v), do: {v, %{}}, else: {get(v, :models, []), v}
+        refs = Enum.map(models, &ref/1)
+        cur = match_ref(get(a.node, :model) || get(info, :current), refs) || get(a.node, :model) || get(info, :current)
+
+        assign(socket,
+          loaded: true, error: get(info, :error), models: models, cur: cur,
+          dflt: get(info, :default), dflt_thinking: get(info, :default_thinking),
+          sel_model: cur, sel_thinking: get(a.node, :thinking) || get(info, :thinking) || get(info, :effort)
+        )
+
+      {:error, r} ->
+        assign(socket, loaded: false, error: err_text(r))
+    end
+  end
+
+  @doc false
+  def ref(m) do
+    p = get(m, :provider)
+    id = get(m, :id)
+    if p, do: "#{p}/#{id}", else: to_string(id)
+  end
+
+  # the session row may carry "claude-opus-4" while the list says "anthropic/claude-opus-4"
+  defp match_ref(nil, _), do: nil
+  defp match_ref(m, refs) do
+    Enum.find(refs, &(&1 == m)) || Enum.find(refs, &(model_short(&1) == model_short(m)))
+  end
+
+  @impl true
+  def render(assigns) do
+    a = assigns
+    refs = Enum.map(a.models, &ref/1)
+    assigns = assign(assigns, thinks: @thinks, nid: get(a.node, :id), model: get(a.node, :model),
+      thinking: get(a.node, :thinking), cur_listed: a.cur in refs)
+
+    ~H"""
+    <details class="modelsel" id={@id} phx-click="open" phx-target={@myself}>
+      <summary class="chip model" title="change model or thinking level">
+        <span id={"msum-#{@nid}"}><span class="mfull">{model_short(@model)} · {@thinking || "?"} ▾</span><span class="mshort" aria-hidden="true">⚙</span></span>
+      </summary>
+      <div class="models muted small" phx-click={nil}>
+        <div :if={@error} class="warn">{@error}</div>
+        <div :if={!@loaded and !@error} class="skeleton w60"></div>
+        <form :if={@loaded} class="mp" data-mp phx-change="change" phx-submit="apply" phx-target={@myself}>
+          <div class="mp-now small muted" id={"mnow-#{@nid}"}>
+            Now: <b>{model_short(@model)}<span :if={@thinking}> · {@thinking}</span></b>
+            <button type="button" class="btn sm" phx-click="refresh" phx-target={@myself} phx-disable-with="…" title="Ask jcode to re-discover every provider's models">↻ refresh list</button>
+          </div>
+          <div class="mp-row">
+            <select name="model" data-mp-model aria-label="model">
+              <option :for={m <- @models} value={ref(m)} selected={ref(m) == @sel_model} data-reasoning={if get(m, :reasoning) == false, do: "0"}>{get(m, :name) || get(m, :id)}{if get(m, :tier), do: " · #{get(m, :tier)}"}{if ref(m) == @dflt, do: " · default"}</option>
+              <option :if={@cur && !@cur_listed} value={@cur} selected={@sel_model == @cur}>{model_short(@cur)} · current (not in the available list)</option>
+            </select>
+            <select name="thinking" data-mp-think aria-label="thinking level">
+              <option :for={l <- @thinks} value={l} selected={l == @sel_thinking}>{l}{if l == @dflt_thinking, do: " · default"}</option>
+            </select>
+            <button type="submit" class="btn primary" phx-disable-with="Apply">Apply</button>
+          </div>
+          <div id={"mstate-#{@nid}"} class={"mstate #{@state}"} aria-live="polite">
+            <span :if={@state == :pending}>switching to {model_short(@sel_model)} · {@sel_thinking}…</span>
+            <span :if={@state == :applied}>✓ now {model_short(@model)} · {@thinking}</span>
+            <span :if={@state == :failed} class="warn">failed: {@state_msg}</span>
+          </div>
+        </form>
+      </div>
+    </details>
+    """
+  end
+end

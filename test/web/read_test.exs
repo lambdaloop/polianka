@@ -1,0 +1,80 @@
+defmodule PoliankaWeb.ReadTest do
+  use ExUnit.Case, async: false
+  alias PoliankaWeb.{Read, Fixtures}
+
+  setup_all do
+    Fixtures.start_core()
+    :ok
+  end
+
+  setup do
+    {:ok, Fixtures.seed_topic()}
+  end
+
+  test "imported topic starts on demand and lists", c do
+    assert Polianka.Topic.whereis(c.topic) == nil
+    assert {:ok, %{topic: t, sessions: ss, manager: m}} = Read.topic(c.topic)
+    assert t["id"] == c.topic and m == c.root
+    assert Enum.map(ss, & &1["id"]) |> Enum.sort() == Enum.sort([c.root, c.child])
+    assert {:ok, list} = Read.topics()
+    assert Enum.any?(list, &(&1.id == c.topic and &1.root_session == c.root and not &1.loading))
+  end
+
+  test "unknown topic and node are not_found" do
+    assert {:error, :not_found} = Read.topic("t_nope")
+    assert {:error, :not_found} = Read.node("s_nope")
+  end
+
+  test "node, asks, feed, results, ledger, watches", c do
+    assert {:ok, %{"model" => "openai/gpt"}} = Read.node(c.child)
+    assert {:ok, [%{"id" => aid}]} = Read.open_asks(c.child)
+    assert aid == c.ask
+    assert {:ok, [_]} = Read.asks(c.topic, state: "open")
+    assert {:ok, %{items: items}} = Read.feed(c.topic)
+    assert Enum.any?(items, &(&1["id"] == c.post))
+    assert {:ok, [%{"id" => rid}]} = Read.results(c.topic)
+    assert rid == c.result
+    assert {:ok, [%{"id" => lid}]} = Read.ledger(c.topic)
+    assert lid == c.ledger
+    assert {:ok, [%{"id" => wid}]} = Read.watches(c.topic)
+    assert wid == c.watch
+    assert {:ok, %{report: nil, blocks: []}} = Read.report(c.child)
+  end
+
+  test "transcript pages by ord cursor", c do
+    assert {:ok, %{entries: e, cursor: cur}} = Read.transcript(c.child, limit: 2)
+    assert Enum.map(e, & &1["ord"]) == [4, 5] and cur == 4
+    assert {:ok, %{entries: e2, cursor: cur2}} = Read.transcript(c.child, limit: 2, before: cur)
+    assert Enum.map(e2, & &1["ord"]) == [2, 3] and cur2 == 2
+    assert {:ok, %{entries: [%{"ord" => 1}], cursor: nil}} = Read.transcript(c.child, limit: 2, before: cur2)
+  end
+
+  test "models of an offline topic: empty list with error", c do
+    assert {:ok, %{models: [], current: "openai/gpt", error: err}} = Read.models(c.child, refresh: true)
+    assert is_binary(err)
+  end
+
+  test "topic server broadcasts {:events, evs}", c do
+    {:ok, _} = Read.topic(c.topic)
+    Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> c.topic)
+    {:ok, _} = Polianka.Topic.append(c.topic, [Fixtures.ev(c.child, "session.status", %{"status" => "idle"})])
+    assert_receive {:events, [%{"type" => "session.status"}]}, 1_000
+  end
+
+  test "media, feed kinds, result node_name, report title", c do
+    assert {:ok, [%{"name" => "plot.png", "mime" => "image/png", "url" => "/blob/" <> _, "result_id" => rid}]} = Read.media(c.topic)
+    assert rid == c.result
+    assert {:ok, %{items: items}} = Read.feed(c.topic)
+    assert Enum.any?(items, &(&1["kind"] == "result" and &1["claim"] == "It works"))
+    assert {:ok, [%{"node_name" => "worker"}]} = Read.results(c.topic)
+    assert {:ok, %{title: nil, summary: nil}} = Read.report(c.child)
+  end
+
+  test "topics broadcast on on-demand start and append", c do
+    Phoenix.PubSub.subscribe(Polianka.PubSub, "topics")
+    {:ok, _} = Read.topic(c.topic)
+    assert_receive {:topics_changed}, 1_000
+    {:ok, _} = Polianka.Topic.append(c.topic, [Fixtures.ev(c.child, "session.status", %{"status" => "idle"})])
+    assert_receive {:topics_changed}, 1_000
+  end
+end

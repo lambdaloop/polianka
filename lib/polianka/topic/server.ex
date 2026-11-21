@@ -98,6 +98,8 @@ defmodule Polianka.Topic.Server do
     }
 
     st = replay(st, seq)
+    # a topic server coming up (e.g. an imported topic started on demand) adds/refreshes a home row
+    topics_changed()
 
     # ext_seq is not a store column: the ack state has its own small checkpoint row, written per ext batch
     case safe(fn -> st.store.checkpoint_get(st.store_name, ingest_key(st.topic)) end) do
@@ -209,9 +211,19 @@ defmodule Polianka.Topic.Server do
 
   defp broadcast(st, evs) do
     if Process.whereis(Polianka.PubSub) do
-      Phoenix.PubSub.broadcast(Polianka.PubSub, "topic:" <> st.topic, {:topic_events, st.topic, evs})
+      Phoenix.PubSub.broadcast(Polianka.PubSub, "topic:" <> st.topic, {:events, evs})
     end
 
+    # every fold can move the topic's home row (last_event_at, attention, rollup); subscribers debounce
+    topics_changed()
+
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  defp topics_changed do
+    if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "topics", {:topics_changed})
     :ok
   rescue
     _ -> :ok
