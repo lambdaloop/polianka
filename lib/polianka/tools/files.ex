@@ -456,13 +456,13 @@ defmodule Polianka.Tools.Files do
       File.write!(tmp, input)
 
       try do
-        {out, code} = System.cmd("sh", ["-c", "git \"$@\" < \"$0\"", tmp | args], cd: dir, stderr_to_stdout: true)
+        {out, code} = System.cmd("sh", ["-c", "git \"$@\" < \"$0\"", tmp | args], cd: dir, stderr_to_stdout: true, env: [{"GIT_OPTIONAL_LOCKS", "0"}])
         %{code: code, stdout: out}
       after
         File.rm(tmp)
       end
     else
-      {out, code} = System.cmd("git", args, cd: dir, stderr_to_stdout: true)
+      {out, code} = System.cmd("git", args, cd: dir, stderr_to_stdout: true, env: [{"GIT_OPTIONAL_LOCKS", "0"}])
       %{code: code, stdout: out}
     end
   rescue
@@ -1345,7 +1345,16 @@ defmodule Polianka.Tools.Files do
     end
   end
 
+  # apply + commit hold the repo's write lock (Polianka.GitLock), so they never race other
+  # git writes from this node or leave a stale index.lock behind
   defp commit_patch(repo, patch, msg) do
+    case Polianka.GitLock.with_lock(repo, fn -> commit_patch_locked(repo, patch, msg) end) do
+      {:error, :lock_timeout} -> {:error, "busy", "another git write in #{repo} held the lock for 60 s"}
+      r -> r
+    end
+  end
+
+  defp commit_patch_locked(repo, patch, msg) do
     files = patch_stats(patch).files
     dirty = git(repo, ["status", "--porcelain", "--" | files]).stdout |> String.split("\n") |> Enum.reject(&(String.trim(&1) == "")) |> Enum.map(&String.slice(&1, 3..-1//1))
 

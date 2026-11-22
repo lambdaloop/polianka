@@ -709,7 +709,7 @@ defmodule Polianka.Session.Server do
   @doc false
   def dirty_files(_git, nil), do: []
   def dirty_files(git, cwd) do
-    case System.cmd("timeout", ["-s", "KILL", "3", git || "git", "-C", cwd, "status", "--porcelain", "--untracked-files=normal"], stderr_to_stdout: true) do
+    case System.cmd("timeout", ["-s", "KILL", "3", git || "git", "-C", cwd, "status", "--porcelain", "--untracked-files=normal"], stderr_to_stdout: true, env: [{"GIT_OPTIONAL_LOCKS", "0"}]) do
       {out, 0} -> for l <- String.split(out, "\n", trim: true), String.length(l) > 3, do: String.slice(l, 3..-1//1)
       _ -> []
     end
