@@ -170,7 +170,7 @@ defmodule PoliankaWeb.Read.Jobs do
       lines =
         [head] ++
           Enum.map(w, &"⧗ #{g(&1, :name)} — #{&1["badge_word"]}#{pct(&1)}") ++
-          Enum.map(a ++ t, &"⧗ #{g(&1, :name)} — #{g(&1, :status)}")
+          Enum.map(a ++ t, &"⧗ #{job_name(&1, g(&1, :id))} — #{g(&1, :status)}")
 
       lines =
         if length(lines) > @tip_lines + 1,
@@ -379,7 +379,7 @@ defmodule PoliankaWeb.Read.Jobs do
 
     line = Enum.find([g(r, :last_line), g(r, :activity), r["task_line"]], &(s(&1) |> String.trim() != ""))
 
-    %{"jid" => id, "kind" => kind, "name" => s(g(r, :name) || id), "live" => live, "last_line" => last_line(line),
+    %{"jid" => id, "kind" => kind, "name" => job_name(r, id), "live" => live, "last_line" => last_line(line),
       "pct" => nil, "eta" => nil, "elapsed_s" => r["elapsed_s"], "quiet" => live and quiet_for > @quiet_s,
       "alert" => r["dot"] == "failed", "dot" => r["dot"], "status" => s(g(r, :status)), "started_at" => g(r, :started_at),
       "last_out_at" => last_out, "command" => g(r, :command) || r["task_line"], "log_path" => g(r, :log_path),
@@ -525,4 +525,26 @@ defmodule PoliankaWeb.Read.Jobs do
   def fmt_elapsed(sec) when sec < 60, do: "#{sec}s"
   def fmt_elapsed(sec) when sec < 3600, do: "#{div(sec, 60)}m #{String.pad_leading("#{rem(sec, 60)}", 2, "0")}s"
   def fmt_elapsed(sec), do: "#{div(sec, 3600)}h #{String.pad_leading("#{div(rem(sec, 3600), 60)}", 2, "0")}m"
+
+  @doc """
+  Display name of a job row. jcode swarm workers (`swarm:session_<name>_<ms>_<hex>`) show their
+  swarm name first, then the lane label: "rose · pi-sandbox".
+  """
+  def job_name(r, id) do
+    label = s(g(r, :name))
+    case swarm_name(s(id)) || swarm_name(s(g(r, :id))) do
+      nil -> if label == "", do: s(id), else: label
+      n -> if label in ["", n] or String.starts_with?(label, "session_"), do: n, else: n <> " · " <> label
+    end
+  end
+
+  @doc "Swarm name from a jcode session id or a `swarm:` job id, else nil."
+  def swarm_name(id) when is_binary(id) do
+    case Regex.run(~r/^(?:swarm:)?session_([a-z][a-z0-9-]*)_\d{6,}_[0-9a-f]+$/, id) do
+      [_, n] -> n
+      _ -> nil
+    end
+  end
+
+  def swarm_name(_), do: nil
 end

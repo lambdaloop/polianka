@@ -120,4 +120,13 @@ defmodule PoliankaWeb.JobsTest do
     assert {:ok, %{lines: ls, source: "file"}} = PoliankaWeb.Actions.job_tail("n1", %{"jid" => "watch:w", "kind" => "watch", "log_path" => p}, 3, [])
     assert ls == ["line 98", "line 99", "line 100"]
   end
+
+  test "swarm workers show their swarm name and lane" do
+    alias PoliankaWeb.Read.Jobs
+    id = "swarm:session_rose_1795326395282_e73d60443510c88d"
+    assert Jobs.job_name(%{"name" => "sandbox-wire"}, id) == "rose · sandbox-wire"
+    assert Jobs.job_name(%{"name" => "session_rose_1795326395282_e73d60443510c88d"}, id) == "rose"
+    assert Jobs.job_name(%{"name" => "build"}, "bg:abc") == "build"
+    assert Jobs.job_name(%{}, "bg:abc") == "bg:abc"
+  end
 end
