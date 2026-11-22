@@ -293,6 +293,7 @@ defmodule PoliankaWeb.SessionLive.Md do
     text
     |> esc()
     |> links()
+    |> no_intraword_underscores()
     |> then(&Regex.replace(~r/\*\*(?=\S)(.+?)(?<=\S)\*\*/s, &1, "<strong>\\1</strong>"))
     |> then(&Regex.replace(~r/(?<![\w])__(?=\S)(.+?)(?<=\S)__(?![\w])/s, &1, "<strong>\\1</strong>"))
     |> then(&Regex.replace(~r/(?<![\*\w])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?!\*)/s, &1, "<em>\\1</em>"))
@@ -301,6 +302,15 @@ defmodule PoliankaWeb.SessionLive.Md do
     |> then(fn t ->
       Regex.replace(~r/\x{0}(\d+)\x{0}/u, t, fn _, i -> "<code>" <> esc(Enum.at(codes, String.to_integer(i))) <> "</code>" end)
     end)
+    |> String.replace("\u0001", "_")
+  end
+
+  # H19 (TS mdunder.py): an `_`/`__` run between path-ish characters (src/pkg/__init__.py, snake_case)
+  # and a bare dunder (__init__, __name__) stay literal text, never emphasis.
+  defp no_intraword_underscores(t) do
+    t
+    |> then(&Regex.replace(~r/__[A-Za-z][A-Za-z0-9_]*__/, &1, fn m -> String.replace(m, "_", "\u0001") end))
+    |> then(&Regex.replace(~r/(?<=[\w\/.\\~-])_+(?=[\w\/.\\~-])/, &1, fn m -> String.replace(m, "_", "\u0001") end))
   end
 
   # images a session can show: hub blobs, hub static files, web urls. Other paths (a file on the

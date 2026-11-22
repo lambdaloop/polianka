@@ -752,8 +752,11 @@ defmodule PoliankaWeb.Actions do
           nil ->
             args = %{"op" => "create", "d12_class" => cls, "scope" => sc, "note" => b["note"] || "", "via" => "form"}
             args = if b["expires_at"] not in [nil, ""], do: Map.put(args, "expires_at", b["expires_at"]), else: args
-            args = if b["max_uses"] not in [nil, ""], do: Map.put(args, "max_uses", to_int(b["max_uses"])), else: args
-            root_cmd(tid, "grant", args, opts)
+            case if(b["max_uses"] in [nil, ""], do: :none, else: to_int(b["max_uses"])) do
+              :none -> root_cmd(tid, "grant", args, opts)
+              n when is_integer(n) and n > 0 -> root_cmd(tid, "grant", Map.put(args, "max_uses", n), opts)
+              _ -> {:error, {:bad_arg, "max_uses must be a positive whole number"}}
+            end
 
           p ->
             {:error, {:grant_scope_too_broad, p}}
@@ -863,7 +866,8 @@ defmodule PoliankaWeb.Actions do
   defp blank(v), do: v
   defp drop_nil(m), do: Map.reject(m, fn {_, v} -> v == nil end)
   defp to_int(v) when is_integer(v), do: v
-  defp to_int(v), do: String.to_integer(String.trim(to_string(v)))
+  # malformed numbers are a bad argument (400), never a crash (H42)
+  defp to_int(v), do: (case Integer.parse(String.trim(to_string(v))) do {n, ""} -> n; _ -> nil end)
 
   # ------------------------------------------------------------------ plumbing
 

@@ -124,7 +124,8 @@ defmodule PoliankaWeb.SessionLiveTest do
 
   test "live stream partial and unknown node", %{conn: conn} do
     {:ok, lv, _} = live(conn, "/n/n1")
-    send(lv.pid, {:stream, "n1", %{"ev" => "text_delta", "text" => "typing…"}})
+    Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "text_delta", "text" => "typing…"}})
+    Process.sleep(200)
     assert render(lv) =~ "typing…"
     {:ok, _lv, html} = live(conn, "/n/zzz")
     assert html =~ "No such session"
@@ -140,14 +141,51 @@ defmodule PoliankaWeb.SessionLiveTest do
     end
     Phoenix.PubSub.broadcast(Polianka.PubSub, "stream:t1",
       {:ext_stream, "t1", %{"node" => "other", "ev" => %{"type" => "message_update", "delta" => %{"type" => "text_delta", "delta" => "NOT-MINE"}}}})
+    Process.sleep(200)
     html = render(lv)
     assert html =~ "live words"
     refute html =~ "NOT-MINE"
-    :persistent_term.put({StubRead, :extra}, [%{entry_id: "5", kind: "assistant_text", text: "final answer"}])
+    :persistent_term.put({StubRead, :extra}, [%{entry_id: "5", ord: 5, kind: "assistant_text", text: "final answer"}])
     Phoenix.PubSub.broadcast(Polianka.PubSub, "stream:t1", {:ext_stream, "t1", frame.(%{"type" => "message_end"})})
+    Process.sleep(300)
     html = render(lv)
     assert html =~ "final answer"
     refute html =~ "live words"
+  end
+
+  test "87: unconfirmed send gets Resend (same idem); restored items already in the transcript are dropped", %{conn: conn} do
+    Application.put_env(:polianka, :pend_confirm_ms, 100)
+    on_exit(fn -> Application.delete_env(:polianka, :pend_confirm_ms) end)
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> form("#composer-n1", %{"text" => "lost msg"}) |> render_submit(%{"idem" => "k1"})
+    assert_receive {:act, :send, "n1", "lost msg", [mode: :send, idem: "k1"]}
+    assert has_element?(lv, "#pend-k1.pend-sending")
+    Process.sleep(250)
+    assert has_element?(lv, "#pend-k1.pend-unconfirmed")
+    lv |> element("#pend-k1 button", "Resend") |> render_click()
+    assert_receive {:act, :send, "n1", "lost msg", [mode: :send, idem: "k1"]}
+    assert has_element?(lv, "#pend-k1.pend-sending")
+    Process.sleep(250)
+    lv |> element("#pend-k1 button", "Discard") |> render_click()
+    refute has_element?(lv, "#pend-k1")
+    assert_push_event(lv, "pend_done", %{nid: "n1", idems: ["k1"]})
+    render_hook(lv, "restore_pending", %{"items" => [%{"idem" => "r1", "text" => "hello there"}, %{"idem" => "r2", "text" => "never arrived"}]})
+    refute has_element?(lv, "#pend-r1")
+    assert has_element?(lv, "#pend-r2.pend-unconfirmed")
+    assert_push_event(lv, "pend_done", %{idems: ["r1"]})
+  end
+
+  test "H3/130: live text replays on (re)connect and a quiet stream is flagged as stalled", %{conn: conn} do
+    Application.put_env(:polianka, :live_stall_ms, 0)
+    on_exit(fn -> Application.delete_env(:polianka, :live_stall_ms) end)
+    {:ok, lv, _} = live(conn, "/n/n1")
+    Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "text_delta", "text" => "half a thought"}})
+    Process.sleep(200)
+    {:ok, lv2, _} = live(conn, "/n/n1")
+    assert render(lv2) =~ "half a thought"
+    send(lv.pid, {:live_tick, "n1"})
+    assert render(lv) =~ "may have stalled"
+    Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "turn_done"}})
   end
 
   test "access cards send option ids and hide edit" do

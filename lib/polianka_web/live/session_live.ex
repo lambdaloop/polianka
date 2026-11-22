@@ -18,6 +18,7 @@ defmodule PoliankaWeb.SessionLive do
   on_mount PoliankaWeb.CardPop
   import PoliankaWeb.SessionLive.Components
   alias PoliankaWeb.Components.Data
+  alias PoliankaWeb.SessionLive.LiveText
   import Data, only: [g: 2]
 
   @page 100
@@ -35,6 +36,7 @@ defmodule PoliankaWeb.SessionLive do
       |> assign(blank(nid))
       |> stream_configure(:entries, dom_id: &entry_dom_id/1)
       |> stream(:entries, [])
+      |> stream(:live, [])
 
     {:ok, load(socket, nid)}
   end
@@ -51,12 +53,13 @@ defmodule PoliankaWeb.SessionLive do
 
   defp blank(nid) do
     [nid: nid, node: nil, error: nil, cursor: nil, more: false, empty: true, top: nil, tx_error: nil,
-     pending: [], partial: nil, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, cache_us: %{}, menu_open: false, send_error: nil, page_title: "polianka"]
+     pending: [], partial: nil, live: nil, live_ms: 0, live_top: nil, live_stalled: false, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, cache_us: %{}, menu_open: false, send_error: nil, page_title: "polianka"]
   end
 
   defp switch(socket, nid) do
     old = socket.assigns.nid
     Phoenix.PubSub.unsubscribe(Polianka.PubSub, "node:" <> old)
+    Phoenix.PubSub.unsubscribe(Polianka.PubSub, LiveText.topic(old))
 
     if tid = socket.assigns.node && topic_id(socket.assigns.node) do
       Phoenix.PubSub.unsubscribe(Polianka.PubSub, "topic:" <> tid)
@@ -67,6 +70,7 @@ defmodule PoliankaWeb.SessionLive do
     |> assign(blank(nid))
     |> assign(job_sheet: nil, card_pop: nil, card_extra: nil)
     |> stream(:entries, [], reset: true)
+    |> live_clear()
     |> load(nid)
   end
 
@@ -90,11 +94,10 @@ defmodule PoliankaWeb.SessionLive do
       {:ok, %{node: node} = d} ->
         if connected?(socket) do
           Phoenix.PubSub.subscribe(Polianka.PubSub, "node:" <> nid)
-          if tid = topic_id(node) do
-            Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> tid)
-            # live text and finished messages relayed from a TS root's /ws/ext stream frames
-            Phoenix.PubSub.subscribe(Polianka.PubSub, "stream:" <> tid)
-          end
+          if tid = topic_id(node), do: Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> tid)
+          # live text (native and TS-root streams), this session's only, coalesced (LiveText)
+          Phoenix.PubSub.subscribe(Polianka.PubSub, LiveText.topic(nid))
+          LiveText.watch(topic_id(node), nid)
           if resync? == true, do: send(self(), :resync)
           if resync? == :late, do: late(nid, tid_of(node))
         end
@@ -105,6 +108,7 @@ defmodule PoliankaWeb.SessionLive do
         |> assign(node: node, page_title: "#{g(node, :name) || nid} · polianka", cards: d.cards)
         |> apply_page(d.page)
         |> apply_asks(d.asks)
+        |> live_replay()
 
       {:error, reason} ->
         assign(socket, error: reason)
@@ -135,14 +139,30 @@ defmodule PoliankaWeb.SessionLive do
         report: if(tid && not root && not late?, do: fn -> report?(tid, nid) end, else: fn -> false end)
       ]
 
-      res =
-        jobs
-        |> Enum.map(fn {k, f} -> {k, Task.async(f)} end)
-        |> Map.new(fn {k, t} -> {k, Task.await(t, 5_000)} end)
-
-      {:ok, Map.put(res, :node, node)}
+      {:ok, Map.put(gather(jobs, 5_000), :node, node)}
     end
   end
+
+  # robustness 6: one overall deadline for every read; a slow or failing read gets a placeholder (the page
+  # degrades: no cards, a transcript error banner) instead of exiting the mount, which made the client
+  # reload and add load to a wedged store.
+  @doc false
+  def gather(jobs, ms) do
+    safe = fn f -> fn -> try do f.() rescue _ -> :__gather_crash__ catch :exit, _ -> :__gather_crash__ end end end
+    tasks = Enum.map(jobs, fn {k, f} -> {k, Task.async(safe.(f))} end)
+    res = Task.yield_many(Enum.map(tasks, &elem(&1, 1)), ms)
+
+    Map.new(Enum.zip(tasks, res), fn {{k, _}, {t, r}} ->
+      case r || Task.shutdown(t, :brutal_kill) do
+        {:ok, v} when v != :__gather_crash__ -> {k, v}
+        _ -> {k, placeholder(k)}
+      end
+    end)
+  end
+
+  defp placeholder(:cards), do: []
+  defp placeholder(:report), do: false
+  defp placeholder(_), do: {:error, :timeout}
 
   # short-lived memo for the two slowest mount reads (topic row, inline cards); live events refresh them anyway
   defp memo(key, f) do
@@ -409,14 +429,47 @@ defmodule PoliankaWeb.SessionLive do
 
   defp clear_pending(socket, entries) do
     users = for e <- entries, to_string(g(e, :kind)) == "user", do: {g(e, :idem), String.trim(to_string(g(e, :text) || g(g(e, :body), :text)))}
+    pend = socket.assigns[:pending] || []
 
-    pending =
-      Enum.reject(socket.assigns.pending, fn p ->
+    {gone, pending} =
+      Enum.split_with(pend, fn p ->
         Enum.any?(users, fn {idem, text} -> idem == p.idem or text == String.trim(p.text) end)
       end)
 
-    assign(socket, pending: pending)
+    socket = assign(socket, pending: pending)
+    if gone != [], do: push_event(socket, "pend_done", %{nid: socket.assigns.nid, idems: Enum.map(gone, & &1.idem)}), else: socket
   end
+
+  # 87: a send runs through here; pending bubbles carry a state (:sending, :failed, :unconfirmed) and the
+  # failed/unconfirmed ones get Resend (same idem key, so a send that did land is not duplicated)
+  defp do_send(socket, text, idem, mode, p) do
+    sent =
+      if PoliankaWeb.Uploads.any?(p),
+        do: PoliankaWeb.Uploads.send(socket.assigns.nid, text, p, mode: mode, idem: idem),
+        else: Data.act(:send, [socket.assigns.nid, text, [mode: mode, idem: idem]])
+
+    case sent do
+      {:ok, _} ->
+        if connected?(socket), do: Process.send_after(self(), {:pend_check, socket.assigns.nid, idem}, pend_ms())
+        {:ok, put_pending(socket, %{idem: idem, text: text, mode: mode, state: :sending})}
+      {:error, r} -> {:error, r, socket}
+    end
+  end
+
+  defp put_pending(socket, item) do
+    pend = socket.assigns[:pending] || []
+
+    pend =
+      if Enum.any?(pend, &(&1.idem == item.idem)),
+        do: Enum.map(pend, &if(&1.idem == item.idem, do: Map.merge(&1, item), else: &1)),
+        else: pend ++ [item]
+
+    assign(socket, pending: pend)
+  end
+
+  defp pend_ms, do: Application.get_env(:polianka, :pend_confirm_ms, 30_000)
+
+  defp pend_state(p), do: Map.get(p, :state, :sending)
 
   @impl true
   def handle_event("load_older", _p, %{assigns: %{cursor: nil}} = socket), do: {:noreply, socket}
@@ -447,30 +500,62 @@ defmodule PoliankaWeb.SessionLive do
       String.trim(text) == "" and not PoliankaWeb.Uploads.any?(p) ->
         {:noreply, assign(socket, send_error: "Nothing to send: type a message or attach a file.")}
 
-      Enum.any?(socket.assigns.pending, &(&1.idem == idem)) ->
+      Enum.any?(socket.assigns[:pending] || [], &(&1.idem == idem and pend_state(&1) == :sending)) ->
         {:noreply, socket}
 
       true ->
-        sent =
-          if PoliankaWeb.Uploads.any?(p),
-            do: PoliankaWeb.Uploads.send(socket.assigns.nid, text, p, mode: mode, idem: idem),
-            else: Data.act(:send, [socket.assigns.nid, text, [mode: mode, idem: idem]])
+        case do_send(socket, text, idem, mode, p) do
+          {:ok, socket} ->
+            {:noreply, socket |> assign(send_error: nil) |> push_event("sent", %{nid: socket.assigns.nid, idem: idem})}
 
-        case sent do
-          {:ok, _cmd} ->
-            {:noreply,
-             socket
-             |> assign(send_error: nil, pending: socket.assigns.pending ++ [%{idem: idem, text: text, mode: mode}])
-             |> push_event("sent", %{nid: socket.assigns.nid, idem: idem})}
-
-          {:error, :empty_message} ->
+          {:error, :empty_message, socket} ->
             {:noreply, assign(socket, send_error: "Nothing to send: the attachment isn't uploaded yet, wait for the ✓ and try again.")}
 
-          {:error, reason} ->
+          {:error, reason, socket} ->
             {:noreply, assign(socket, send_error: "Not sent (#{fmt(reason)}): your draft is kept, try again.")}
         end
     end
   end
+
+  # 87: Resend a failed / unconfirmed bubble with its own idem key
+  def handle_event("resend", %{"idem" => idem}, socket) do
+    case Enum.find(socket.assigns[:pending] || [], &(&1.idem == idem)) do
+      nil ->
+        {:noreply, socket}
+
+      it ->
+        case do_send(socket, it.text, idem, Map.get(it, :mode, :send), %{}) do
+          {:ok, socket} -> {:noreply, assign(socket, send_error: nil)}
+          {:error, r, socket} -> {:noreply, socket |> put_pending(%{idem: idem, state: :failed}) |> assign(send_error: "Not sent (#{fmt(r)}).")}
+        end
+    end
+  end
+
+  def handle_event("discard_pending", %{"idem" => idem}, socket) do
+    pend = Enum.reject(socket.assigns[:pending] || [], &(&1.idem == idem))
+    {:noreply, socket |> assign(pending: pend) |> push_event("pend_done", %{nid: socket.assigns.nid, idems: [idem]})}
+  end
+
+  # 87 / 130: after a reload or reconnect the browser hands back what it sent but never saw in the
+  # transcript; those already in show up as done, the rest come back as unconfirmed bubbles with Resend
+  def handle_event("restore_pending", %{"items" => items}, socket) when is_list(items) do
+    items =
+      for %{"idem" => i, "text" => t} = it <- Enum.take(items, 20), is_binary(i) and is_binary(t) and t != "",
+          not Enum.any?(socket.assigns[:pending] || [], &(&1.idem == i)),
+          do: %{idem: i, text: t, mode: if(it["mode"] == "follow_up", do: :follow_up, else: :send), state: :unconfirmed}
+
+    socket = Enum.reduce(items, socket, &put_pending(&2, &1))
+
+    socket =
+      case items != [] && Data.read(:transcript, [socket.assigns.nid, [before: nil, limit: @page]]) do
+        {:ok, page} -> clear_pending(socket, g(page, :entries) || [])
+        _ -> socket
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("restore_pending", _p, socket), do: {:noreply, socket}
 
   def handle_event("abort", _p, socket) do
     case Data.act(:abort, [socket.assigns.nid]) do
@@ -524,13 +609,23 @@ defmodule PoliankaWeb.SessionLive do
   def handle_info({:events, evs}, socket), do: {:noreply, on_events(socket, evs)}
   def handle_info({:topic_events, _tid, evs}, socket), do: {:noreply, on_events(socket, evs)}
 
-  # live partial text from Session.Server's "node:" broadcast: {:stream, nid, jcode_event}
-  def handle_info({:stream, _nid, %{} = ev}, socket), do: {:noreply, on_stream(socket, ev)}
-  def handle_info({:stream, %{} = ev}, socket), do: {:noreply, on_stream(socket, ev)}
-
-  def handle_info({:ext_stream, _tid, %{"node" => node, "ev" => %{} = ev}}, socket) do
-    if to_string(node) == socket.assigns.nid, do: {:noreply, on_ext_stream(socket, ev)}, else: {:noreply, socket}
+  # live text arrives coalesced on "live:<nid>" (LiveText); the raw sources ({:stream, nid, ev} on "node:",
+  # {:ext_stream, ...} on "stream:<tid>", which a page from before a hot load may still get) are LiveText's.
+  def handle_info({:live, nid, :chunk, t}, socket) when is_binary(t), do: {:noreply, if(nid == socket.assigns.nid, do: live_add(socket, t), else: socket)}
+  def handle_info({:live, nid, :reset}, socket), do: {:noreply, if(nid == socket.assigns.nid, do: live_clear(socket), else: socket)}
+  def handle_info({:live, nid, :done}, socket), do: {:noreply, if(nid == socket.assigns.nid, do: live_done(socket), else: socket)}
+  def handle_info({:live_wait, nid, n}, socket), do: {:noreply, if(nid == socket.assigns.nid, do: live_wait(socket, n), else: socket)}
+  def handle_info({:pend_check, nid, idem}, socket) do
+    if nid == socket.assigns.nid and Enum.any?(socket.assigns[:pending] || [], &(&1.idem == idem and pend_state(&1) == :sending)),
+      do: {:noreply, socket |> load_latest() |> then(fn s -> if Enum.any?(s.assigns.pending, &(&1.idem == idem)), do: put_pending(s, %{idem: idem, state: :unconfirmed}), else: s end)},
+      else: {:noreply, socket}
   end
+
+  def handle_info({:live_tick, nid}, socket), do: {:noreply, if(nid == socket.assigns.nid, do: live_tick(socket), else: socket)}
+  # legacy shape without a node id: only this page's own Session.Server sends it
+  def handle_info({:stream, %{} = ev}, socket), do: {:noreply, on_stream(socket, ev)}
+  def handle_info({:stream, _nid, %{}}, socket), do: {:noreply, socket}
+  def handle_info({:ext_stream, _, _}, socket), do: {:noreply, socket}
 
   def handle_info({:control_done, _op, _nid}, socket), do: {:noreply, socket |> assign(menu_open: false) |> refresh_node()}
   def handle_info({:late, nid, d}, %{assigns: %{nid: nid, node: node}} = socket) when not is_nil(node),
@@ -549,27 +644,93 @@ defmodule PoliankaWeb.SessionLive do
   @doc false
   def on_stream(socket, ev) do
     case g(ev, :ev) || g(ev, :kind) do
-      "text_delta" -> assign(socket, partial: (socket.assigns.partial || "") <> to_string(g(ev, :text) || ""))
-      k when k in ["text_done", "turn_done", "turn_stopped", "turn_failed", "end", "done", :end, :done] -> assign(socket, partial: nil)
+      "text_delta" -> live_add(socket, to_string(g(ev, :text) || ""))
+      k when k in ["text_done", "turn_done", "turn_stopped", "turn_failed", "end", "done", :end, :done] -> live_done(socket)
       _ -> socket
     end
   end
 
+  # ---- live text (74, H3, H29, robustness 8). Chunks are a LiveView stream, so each flush sends only the
+  # appended text. `live`: nil | :on | :done. A finished message stays until a newer transcript entry
+  # has landed (no vanish/reappear), at most ~4 s. `live_stalled`: no text for @stall_ms while streaming.
+  @stall_ms 20_000
+  @wait_ms 400
+  @wait_max 10
+
   @doc false
-  def on_ext_stream(socket, ev) do
-    case ev do
-      %{"type" => "message_update", "delta" => %{"type" => "text_delta", "delta" => d}} when is_binary(d) ->
-        assign(socket, partial: (socket.assigns.partial || "") <> d)
+  def live_add(socket, ""), do: socket
 
-      %{"type" => "message_start", "role" => "assistant"} ->
-        assign(socket, partial: nil)
+  def live_add(socket, t) do
+    socket = if socket.assigns[:live] == :done, do: live_clear(socket), else: ensure_live(socket)
+    seq = System.unique_integer([:positive, :monotonic])
+    if socket.assigns[:live] != :on and connected?(socket), do: Process.send_after(self(), {:live_tick, socket.assigns.nid}, 5_000)
 
-      %{"type" => t} when t in ["message_end", "agent_end"] ->
-        socket |> assign(partial: nil) |> load_latest()
+    socket
+    |> stream_insert(:live, %{id: "lc#{seq}", t: t})
+    |> assign(live: :on, live_ms: System.monotonic_time(:millisecond), live_stalled: false, partial: nil)
+  end
 
-      _ ->
+  @doc false
+  def live_clear(socket) do
+    socket
+    |> ensure_live()
+    |> stream(:live, [], reset: true)
+    |> assign(live: nil, live_stalled: false, live_top: nil, partial: nil)
+  end
+
+  defp live_done(socket) do
+    if socket.assigns[:live] == :on do
+      top = socket.assigns[:top]
+      socket = socket |> assign(live: :done, live_top: top, live_stalled: false) |> load_latest()
+      live_settle(socket, 1)
+    else
+      load_latest(socket)
+    end
+  end
+
+  defp live_wait(socket, n) do
+    if socket.assigns[:live] == :done, do: socket |> load_latest() |> live_settle(n + 1), else: socket
+  end
+
+  # the committed entry is in (the newest ord moved past where it was when the message ended): drop the copy
+  defp live_settle(socket, n) do
+    top0 = socket.assigns[:live_top]
+    top = socket.assigns[:top]
+
+    cond do
+      socket.assigns[:live] != :done -> socket
+      top != nil and (top0 == nil or top > top0) -> live_clear(socket)
+      n > @wait_max -> live_clear(socket)
+      true ->
+        if connected?(socket), do: Process.send_after(self(), {:live_wait, socket.assigns.nid, n}, @wait_ms)
         socket
     end
+  end
+
+  defp live_tick(socket) do
+    if socket.assigns[:live] == :on do
+      Process.send_after(self(), {:live_tick, socket.assigns.nid}, 5_000)
+      stalled = System.monotonic_time(:millisecond) - (socket.assigns[:live_ms] || 0) > stall_ms()
+      if stalled != socket.assigns[:live_stalled], do: assign(socket, live_stalled: stalled), else: socket
+    else
+      socket
+    end
+  end
+
+  defp stall_ms, do: Application.get_env(:polianka, :live_stall_ms, @stall_ms)
+
+  # reconnect / open mid-turn: the text so far comes back in one chunk (H3, 130)
+  defp live_replay(socket) do
+    with true <- connected?(socket), {t, :on} <- LiveText.get(socket.assigns.nid) do
+      socket |> live_clear() |> live_add(t)
+    else
+      _ -> socket
+    end
+  end
+
+  # a page from before a hot load has no :live stream yet
+  defp ensure_live(socket) do
+    if Map.has_key?(socket.assigns[:streams] || %{}, :live), do: socket, else: stream(socket, :live, [])
   end
 
   defp on_events(socket, evs) do
@@ -577,7 +738,7 @@ defmodule PoliankaWeb.SessionLive do
     mine = Enum.filter(List.wrap(evs), fn e -> n = g(e, :node) || g(e, :nid); n == nil or to_string(n) == nid end)
 
     cond do
-      mine != [] -> socket |> assign(partial: nil) |> refresh_node() |> load_latest() |> load_asks()
+      mine != [] -> socket |> refresh_node() |> load_latest() |> load_asks() |> live_settle(0)
       truthy(g(socket.assigns.node, :is_root)) and Enum.any?(List.wrap(evs), &PoliankaWeb.Read.Timeline.card_event?/1) -> load_asks(socket)
       true -> socket
     end
@@ -654,12 +815,22 @@ defmodule PoliankaWeb.SessionLive do
             <div class="em-ico">💬</div><div class="em-title">No messages yet</div>
             <p>The conversation will appear here once the workstation sends it.</p>
           </div>
-          <div id={"live-#{@nid}"} class="partial" hidden={is_nil(@partial)}>
-            <div :if={@partial} class="entry assistant streaming">{para(@partial)}</div>
+          <div id={"live-#{@nid}"} class={["partial", assigns[:live_stalled] && "stalled"]} hidden={is_nil(assigns[:live])} data-live={assigns[:live]}>
+            <div class="entry assistant streaming" style="white-space:pre-wrap"><span id={"livec-#{@nid}"} phx-update="stream"><span :for={{id, c} <- (assigns[:streams][:live] || [])} id={id}>{c.t}</span></span></div>
+            <p :if={assigns[:live_stalled]} class="tiny muted stall" role="status">⚠ No new text for a while: the stream may have stalled (it resumes or reloads on its own).</p>
           </div>
           <div id={"pending-#{@nid}"} class="pending" role="status" aria-live="polite">
-            <div :for={p <- @pending} class="entry user pend" id={"pend-#{p.idem}"} data-idem={p.idem}>
-              <div class="bubble">{para(p.text)}<span class="tiny muted pend-state">{if p.mode == :follow_up, do: "queued", else: "sending…"}</span></div>
+            <div :for={p <- @pending} class={["entry user pend", "pend-#{pend_state(p)}"]} id={"pend-#{p.idem}"} data-idem={p.idem}>
+              <div class="bubble">{para(p.text)}<span class="tiny muted pend-state">{case pend_state(p) do
+                    :failed -> "not sent"
+                    :unconfirmed -> "not confirmed"
+                    _ -> if Map.get(p, :mode) == :follow_up, do: "queued", else: "sending…"
+                  end}</span>
+                <span :if={pend_state(p) != :sending} class="pend-acts">
+                  <button type="button" class="btn small" phx-click="resend" phx-value-idem={p.idem}>Resend</button>
+                  <button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={p.idem}>Discard</button>
+                </span>
+              </div>
             </div>
           </div>
           <div :if={!@root and @asks != []} id={"asks-#{@nid}"} class="needs node-needs">

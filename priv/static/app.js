@@ -22,30 +22,66 @@
         try { self.ta.value ? localStorage.setItem(key, self.ta.value) : localStorage.removeItem(key); } catch (e) {}
         self.grow();
       });
-      // Enter sends; Ctrl/Cmd/Shift+Enter inserts a newline. Never during an IME composition.
-      // Touch phones keep the on-screen return key as a newline (the Send button sends).
+      // Enter and Ctrl/Cmd+Enter send (85, H2); Shift/Alt+Enter insert a newline. Never during an IME
+      // composition. Touch phones keep the on-screen return key as a newline (Send button or Ctrl+Enter send).
+      // On the form, so it also covers the attach/mode controls.
       var touch = window.matchMedia && matchMedia("(hover: none) and (pointer: coarse)").matches;
-      this.ta.addEventListener("keydown", function (ev) {
-        if (ev.key === "Enter" && !(ev.isComposing || ev.keyCode === 229)) {
-          if (ev.ctrlKey || ev.metaKey) {
+      this.el.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" && ev.target === self.ta && !(ev.isComposing || ev.keyCode === 229)) {
+          var mod = ev.ctrlKey || ev.metaKey;
+          if (mod || (!ev.shiftKey && !ev.altKey && !touch)) {
             ev.preventDefault();
-            var t = self.ta, s0 = t.selectionStart, s1 = t.selectionEnd;
-            t.setRangeText("\n", s0, s1, "end");
-            t.dispatchEvent(new Event("input", { bubbles: true }));
-          } else if (!ev.shiftKey && !ev.altKey && !touch) {
-            ev.preventDefault();
-            var b = self.el.querySelector("[data-send]"); b ? b.click() : self.el.requestSubmit();
+            self.submit();
           }
         } else if (ev.key === "Escape") {
           var st = self.el.querySelector("[data-stop]"); if (st) st.click();
         }
       });
+      // 87: what was submitted stays in localStorage ("pend:<nid>") until the transcript shows it; after a
+      // reload or reconnect it comes back as an unconfirmed bubble with Resend
+      this.pkey = "pend:" + key.slice(6);
+      this.el.addEventListener("submit", function () {
+        var t = self.ta.value;
+        if (t.trim()) self.pend(function (a) { a.push({ idem: self.idem.value, text: t, mode: (self.el.querySelector("[name=as]:checked") || {}).value || "send", at: Date.now() }); return a; });
+      }, true);
       this.handleEvent("sent", function (p) {
         if (key !== "draft:" + p.nid) return;
         self.ta.value = ""; self.grow();
         try { localStorage.removeItem(key); } catch (e) {}
         self.idem.value = rid(); sessionStorage.setItem("idem:" + key, self.idem.value);
       });
+      this.handleEvent("pend_done", function (p) {
+        if (key !== "draft:" + p.nid) return;
+        self.pend(function (a) { return a.filter(function (x) { return p.idems.indexOf(x.idem) < 0; }); });
+      });
+      // 15: the same session open in another tab: follow its draft; its send (draft removed) clears ours
+      this.onstorage = function (ev) {
+        if (ev.storageArea !== localStorage || ev.key !== key) return;
+        var v = ev.newValue || "";
+        if (self.ta.value !== v) { self.ta.value = v; self.grow(); }
+      };
+      window.addEventListener("storage", this.onstorage);
+      this.restore();
+    },
+    reconnected: function () { this.restore(); },
+    destroyed: function () { if (this.onstorage) window.removeEventListener("storage", this.onstorage); },
+    submit: function () {
+      var b = this.el.querySelector("[data-send]"); b ? b.click() : this.el.requestSubmit();
+    },
+    pend: function (f) {
+      try {
+        var a = JSON.parse(localStorage.getItem(this.pkey) || "[]");
+        // a week is plenty; keeps the list from growing without bound
+        a = f(a).filter(function (x) { return x && x.at > Date.now() - 7 * 864e5; }).slice(-20);
+        a.length ? localStorage.setItem(this.pkey, JSON.stringify(a)) : localStorage.removeItem(this.pkey);
+      } catch (e) {}
+    },
+    restore: function () {
+      var a = [];
+      try { a = JSON.parse(localStorage.getItem(this.pkey) || "[]"); } catch (e) {}
+      // only what is older than a moment: a send in flight confirms on its own
+      a = a.filter(function (x) { return x && x.at < Date.now() - 3000; });
+      if (a.length) this.pushEvent("restore_pending", { items: a });
     },
     updated: function () {
       // the hidden idem input is server-rendered empty; keep ours

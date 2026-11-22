@@ -230,10 +230,10 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 68 | Session view | Delete session | missing | hub-session | left: no core delete op (needs session.deleted + tombstone in core) |
 | 69 | Session view | Archive all completed | missing | hub-session | done 7b4d247 |
 | 72 | Session view | Context usage indicator | missing | hub-session | done ca393fe (pre-existing) |
-| 74 | Transcript | Live streaming partial | partial | hub-session | verify |
+| 74 | Transcript | Live streaming partial | partial | hub-session | done 6d2c335 |
 | 82 | Transcript | Seen/unread markers | missing | hub-session | left: needs core last_seen store |
-| 85 | Composer | Ctrl/Cmd+Enter to send | partial | hub-session | verify |
-| 87 | Composer | Optimistic pending bubbles + Retry/Resend kept | partial | hub-session | verify |
+| 85 | Composer | Ctrl/Cmd+Enter to send | partial | hub-session | done 6d2c335 |
+| 87 | Composer | Optimistic pending bubbles + Retry/Resend kept | partial | hub-session | done 6d2c335 |
 | 90 | Composer | Command chips | missing | hub-session | left: commands only in topic server memory, no read API |
 | 94 | Cards | Ask withdraw | missing | hub-session | done 7b4d247 |
 | 98 | Cards | Grant ask cards (allow once/standing) | partial | hub-session | partial 7b4d247: revoke on grant line; allow once/standing ask card needs grant-ask event shape |
@@ -253,8 +253,8 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 124 | PWA | Manifest, installable, apple meta | missing | hub-session | done 7b4d247 (glue: layouts/router) |
 | 125 | PWA | Service worker app-shell + page cache | missing | hub-session | done 7b4d247 (glue: router) |
 | 126 | Notifications | Tab title / favicon badge for needs-you | partial | hub-session | done 7b4d247 |
-| 130 | Realtime | Reconnect + replay without loss | partial | hub-session | verify |
-| 132 | Realtime | Multi-tab shared SSE | partial | hub-session | verify |
+| 130 | Realtime | Reconnect + replay without loss | partial | hub-session | done 6d2c335 (live text replay + pending restore) |
+| 132 | Realtime | Multi-tab shared SSE | partial | hub-session | n/a: one LiveView socket per tab by design; LiveText shares one upstream subscription per session (6d2c335) |
 | 137 | API | /api tree/topics/nodes/feed/transcript/inbox/asks JSON | missing | hub-pages | verify |
 | 139 | API | /metrics (prometheus) | partial | hub-pages | verify |
 | 142 | API | Hosts add/delete HTTP | missing | hub-pages | verify |
@@ -263,16 +263,16 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 
 | id | bug | status | lane | state |
 |---|---|---|---|---|
-| H2 | Ctrl+Enter after picking a model re-applied the model instead of sending | partial | hub-session | verify |
-| H3 | Stream frames could be lost silently; no replay of the live turn on resync, no stalled-stream flag | partial | hub-session | verify |
-| H19 | Underscores in words/paths (__init__.py, __dunders__) rendered as emphasis | partial | hub-session | verify |
+| H2 | Ctrl+Enter after picking a model re-applied the model instead of sending | partial | hub-session | done 6d2c335 |
+| H3 | Stream frames could be lost silently; no replay of the live turn on resync, no stalled-stream flag | partial | hub-session | done 6d2c335 |
+| H19 | Underscores in words/paths (__init__.py, __dunders__) rendered as emphasis | partial | hub-session | done bdacb63 |
 | H25 | Chevrons did not follow real fold state | partial | hub-session | done 7b4d247 |
 | H27 | Re-rendered tool card lost Show all / Raw state | partial | hub-session | done 7b4d247 (Fold hook + ignore open; no Show all/Raw in Elixir) |
-| H29 | Live copy dropped before committed entry arrived (vanish/reappear) | still-present | hub-session | verify |
-| H41 | Deleting newest topic broke rowid monotonicity, kept ingesting its frames | partial | hub-session | verify |
-| H42 | Malformed numbers gave 500 instead of 400 | partial | hub-session | verify |
-| H52 | Composer image thumbnail did not resolve (JPEG copy dropped) | partial | hub-session | verify |
-| H56 | Details did not close menu; any topic id relayed a post | partial | hub-session | verify |
+| H29 | Live copy dropped before committed entry arrived (vanish/reappear) | still-present | hub-session | done 6d2c335 |
+| H41 | Deleting newest topic broke rowid monotonicity, kept ingesting its frames | partial | hub-session | done bdacb63 + glue ext_socket 4006 |
+| H42 | Malformed numbers gave 500 instead of 400 | partial | hub-session | done bdacb63 + glue components cap |
+| H52 | Composer image thumbnail did not resolve (JPEG copy dropped) | partial | hub-session | done bdacb63 |
+| H56 | Details did not close menu; any topic id relayed a post | partial | hub-session | glue tools.ex to_topic; no Details menu item (n/a) |
 
 ## Hub robustness (robustness.md)
 
@@ -283,13 +283,13 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 3 | Cold start takes 15 to 75 s. If the store is busy at boot, the checkpoint read times out and causes a full pro | p10-coldstart | open |
 | 4 | Hot reload invalidates closures held by live processes, causing BadFunctionError in LiveView hooks and Edge.Ru | p10-ops | open |
 | 5 | Hot reload changes the assigns shape of LiveViews that are already running, causing KeyError crashes and a rem | p10-ops | open |
-| 6 | A mount can exit on a slow store: `Task.await(t, 5_000)` covers `Timeline.cards`, which makes about 7 sequenti | hub-session | open |
+| 6 | A mount can exit on a slow store: `Task.await(t, 5_000)` covers `Timeline.cards`, which makes about 7 sequenti | hub-session | done 6d2c335 |
 | 7 | Bad release caused a crash loop | - | done (db7afaf boot check + restart rollback) |
-| 8 | Text streaming re-sends the whole partial on every delta (O(n²) bytes), and every SessionLive in a topic recei | hub-session | open |
+| 8 | Text streaming re-sends the whole partial on every delta (O(n²) bytes), and every SessionLive in a topic recei | hub-session | done 6d2c335 |
 | 9 | Plain HTTP on 0.0.0.0:8442 exposes the login form and session cookie to anyone on the LAN, with no brute-force | hub-pages | open |
 | 10 | Dist cookie and secret_key_base are readable from sandboxes (RCE into the hub) | - | done 50c9484 (lane-sec) |
 | 11 | Session restart storm on a bad cwd | host-session | open |
 | 12 | Static assets are served uncompressed with no max-age | hub-pages | open |
 | 13 | Stale git index.lock (L-7JGF-0092) | - | done f1e944f (git-lock) |
 | 14 | Load-older grows the DOM without bound, and the client MutationObserver runs on every mutation | hub-session | open |
-| 15 | Multi-tab drafts are last-writer-wins | hub-session | open |
+| 15 | Multi-tab drafts are last-writer-wins | hub-session | done 6d2c335 |
