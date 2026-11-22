@@ -26,8 +26,7 @@ defmodule PoliankaWeb.Fixtures do
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
 
     unless Process.whereis(@store) do
-      dir = Path.join(System.tmp_dir!(), "pe_web_#{System.unique_integer([:positive])}")
-      File.mkdir_p!(dir)
+      dir = tmp_dir!("pe_web")
       start_supervised!({Polianka.EventStore, path: Path.join(dir, "core.db"), name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
     end
 
@@ -39,6 +38,20 @@ defmodule PoliankaWeb.Fixtures do
     )
 
     :ok
+  end
+
+  @doc """
+  A fresh, empty temp dir, removed when the calling test (or module, from setup_all) exits.
+  The name must be unique across test runs, not just within this VM: `System.unique_integer/1`
+  restarts every run, so a dir named after it can be a leftover from an earlier run whose
+  store already holds the same topic/event ids (deduped appends, missing rows).
+  """
+  def tmp_dir!(prefix) do
+    dir = Path.join(System.tmp_dir!(), "#{prefix}_#{System.os_time(:nanosecond)}_#{:erlang.unique_integer([:positive])}_#{:rand.uniform(1_000_000_000)}")
+    File.rm_rf!(dir)
+    File.mkdir_p!(dir)
+    ExUnit.Callbacks.on_exit(fn -> File.rm_rf(dir) end)
+    dir
   end
 
   @doc "Seed a topic (root + one child, an open ask, a post, a result, a ledger entry, a watch, transcript)."

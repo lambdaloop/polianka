@@ -9,7 +9,7 @@ defmodule PoliankaWeb.AttachTest do
   end
 
   setup do
-    d = Path.join(System.tmp_dir!(), "pe_att_#{System.unique_integer([:positive])}")
+    d = Fixtures.tmp_dir!("pe_att")
     Application.put_env(:polianka, :upload_dir, d)
     Application.put_env(:polianka, :blob_store, Fixtures.store())
     on_exit(fn -> Application.delete_env(:polianka, :upload_dir); Application.delete_env(:polianka, :blob_store); File.rm_rf(d) end)
