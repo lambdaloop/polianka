@@ -353,8 +353,12 @@ defmodule Polianka.Session.Server do
         |> Map.merge(%{status: st, guard: Guard.version(), reattach: d.info[:reattach] || false,
                        follow_ups: :queue.len(d.follow_ups), errored: d.why && inspect(d.why),
                        background: MapSet.to_list(d.bg), daemon_bin: Daemon.launched_bin_id(d.run)})
+        |> Map.merge(usage_info(Map.get(d, :turn)))
     {:keep_state_and_data, [{:reply, from, i}]}
   end
+
+  defp usage_info(nil), do: %{model: nil, provider: nil, cost: nil}
+  defp usage_info(t), do: %{model: t.model, provider: t.provider, cost: Polianka.EdgeLink.Native.Cost.stats(t.cost)}
 
   def handle_event({:call, from}, {:subscribe, pid}, _st, d) do
     subs = if Enum.any?(d.subs, fn {_, p} -> p == pid end), do: d.subs, else: Map.put(d.subs, Process.monitor(pid), pid)
@@ -563,10 +567,61 @@ defmodule Polianka.Session.Server do
     d = if saved["working"] && how == :launched,
           do: fanout(d, %{"ev" => "turn_failed", "reason" => "daemon restarted", "id" => "#{info.jsid}:turn_failed:#{d.turns}"}),
           else: d
+    d = if how == :launched and saved["jsid"] != nil, do: queue_resume(d, saved), else: d
     busy = info.tools_pending != nil or info.attached_status in ["running", "busy"]
     state = if busy, do: :working, else: :idle
     write_state(d, state)
     if state == :idle, do: kick_follow_up(d), else: {:next_state, state, d}
+  end
+
+  # A relaunched daemon lost the turn in flight and every background task it ran: queue one
+  # resume follow-up (port of TS children.ts polianka.resume) naming the lost tasks and any
+  # uncommitted changes in the worktree. A dirty worktree alone resumes once per turn count.
+  @doc false
+  def queue_resume(d, saved) do
+    lost = lost_bg(saved)
+    dirty = dirty_files(d.git, d.cwd)
+    dirty_new = dirty != [] and saved["dirty_resumed"] != d.turns
+    d = %{d | bg: MapSet.new()} |> Map.put(:bg_names, %{})
+    case resume_note(saved["working"] == true, lost, if(dirty_new or saved["working"] == true or lost != [], do: dirty, else: [])) do
+      nil -> d
+      text ->
+        Metrics.event(d.id, :resume_queued, %{lost: length(lost), dirty: length(dirty)})
+        d = if dirty != [], do: Map.put(d, :dirty_resumed, d.turns), else: d
+        %{d | follow_ups: :queue.in_r(%{"text" => text, "actor" => "system", "resume" => true}, d.follow_ups)}
+    end
+  end
+
+  @doc false
+  def lost_bg(saved) do
+    names = saved["bg_names"] || %{}
+    for(t <- saved["bg"] || [], is_binary(t), do: (case names[t] do n when is_binary(n) and n != "" -> n; _ -> t end))
+    |> Enum.uniq() |> Enum.take(12)
+  end
+
+  @doc false
+  def resume_note(working?, lost, dirty) do
+    parts =
+      [if(working?, do: "Your jcode daemon was restarted mid-turn; that turn was cut off. Continue where you left off."),
+       if(lost != [], do: "Background tasks that ran inside your daemon did not survive: #{Enum.join(lost, ", ")}. Check their logs and re-run what you still need; do not redo a side effect blindly."),
+       if(dirty != [], do: "Your worktree has uncommitted changes (#{Enum.join(Enum.take(dirty, 5), ", ")}#{if length(dirty) > 5, do: ", ..."}): finish the work and commit it, or say why it stays uncommitted.")]
+      |> Enum.reject(&is_nil/1)
+    cond do
+      parts == [] -> nil
+      working? -> "[polianka] " <> Enum.join(parts, " ")
+      true -> "[polianka] Your jcode daemon was restarted. " <> Enum.join(parts, " ")
+    end
+  end
+
+  @doc false
+  def dirty_files(_git, nil), do: []
+  def dirty_files(git, cwd) do
+    case System.cmd("timeout", ["-s", "KILL", "3", git || "git", "-C", cwd, "status", "--porcelain", "--untracked-files=normal"], stderr_to_stdout: true) do
+      {out, 0} -> for l <- String.split(out, "\n", trim: true), String.length(l) > 3, do: String.slice(l, 3..-1//1)
+      _ -> []
+    end
+  rescue
+    _ -> []
   end
 
   # ------------------------------------------------------------ frames
@@ -624,7 +679,10 @@ defmodule Polianka.Session.Server do
   defp frame(%{"ev" => "background_progress", "task_id" => tid} = ev, st, d) when is_binary(tid) do
     bg = if ev["done"], do: MapSet.delete(d.bg, tid), else: MapSet.put(d.bg, tid)
     changed = bg != d.bg
-    d = fanout(%{d | bg: bg}, ev)
+    name = ev["display_name"] || ev["name"]
+    names = Map.get(d, :bg_names, %{})
+    names = if ev["done"] or not is_binary(name), do: Map.take(names, MapSet.to_list(bg)), else: Map.put(names, tid, name)
+    d = fanout(Map.put(%{d | bg: bg}, :bg_names, names), ev)
     if changed, do: write_state(d, st)
     {:keep_state, d}
   end
@@ -750,7 +808,9 @@ defmodule Polianka.Session.Server do
         {d, List.delete(own, t)}
       else
         h = :crypto.hash(:sha256, t) |> Base.encode16(case: :lower) |> binary_part(0, 8)
-        {fanout(d, %{"ev" => "user", "id" => "#{d.jsid}:user:hist:#{i}:#{h}", "session_id" => d.jsid, "text" => t, "via" => "tui"}), own}
+        # typed by the human at a TUI: credit it like a hub prompt (human-input gates read last_human)
+        d = d |> Map.put(:turn_actor, "human") |> Map.put(:last_human, %{"text" => t, "at" => System.system_time(:millisecond)})
+        {fanout(d, %{"ev" => "user", "id" => "#{d.jsid}:user:hist:#{i}:#{h}", "session_id" => d.jsid, "text" => t, "via" => "tui", "actor" => "human"}), own}
       end
     end)
     d |> Map.put(:own_sent, own) |> Map.put(:hist_seen, length(msgs))
@@ -941,6 +1001,9 @@ defmodule Polianka.Session.Server do
       %{} = s ->
         %{d | jsid: s["jsid"], follow_ups: :queue.from_list(for(m <- s["follow_ups"] || [], is_binary(m) or (is_map(m) and is_binary(m["text"])), do: m)),
               turns: s["turns"] || 0, bg: MapSet.new(for(t <- s["bg"] || [], is_binary(t), do: t))}
+        |> Map.put(:bg_names, (case s["bg_names"] do %{} = m -> m; _ -> %{} end))
+        |> Map.put(:dirty_resumed, s["dirty_resumed"])
+        |> seed_cost(s["cost"])
       nil -> d
     end
   end
@@ -953,7 +1016,8 @@ defmodule Polianka.Session.Server do
   defp write_state(d, state \\ nil) do
     data = JSON.encode!(%{
       id: d.id, jsid: d.jsid, working: state in [:working, :waiting_ask], follow_ups: :queue.to_list(d.follow_ups), turns: d.turns,
-      bg: MapSet.to_list(d.bg)
+      bg: MapSet.to_list(d.bg), bg_names: Map.get(d, :bg_names, %{}), dirty_resumed: Map.get(d, :dirty_resumed),
+      cost: cost_state(Map.get(d, :turn))
     })
     f = state_file(d)
     tmp = "#{f}.#{System.unique_integer([:positive])}.tmp"
@@ -963,6 +1027,24 @@ defmodule Polianka.Session.Server do
       e -> File.rm(tmp); Logger.error("session #{d.id}: state write failed: #{inspect(e)}"); e
     end
   end
+
+  # running cost and served model, persisted so a restart does not reset them to $0 / unknown
+  @doc false
+  def cost_state(nil), do: nil
+  def cost_state(%Turn{cost: c} = t) do
+    %{"total" => c.total, "by_model" => c.by_model, "unpriced" => c.unpriced, "tokens" => c.tokens,
+      "model" => t.model, "provider" => t.provider}
+  end
+
+  @doc false
+  def seed_cost(d, %{} = s) do
+    num = fn v -> if is_number(v), do: v, else: 0 end
+    nums = fn m -> if is_map(m), do: for({k, v} <- m, is_number(v), into: %{}, do: {k, v}), else: %{} end
+    c = %Polianka.EdgeLink.Native.Cost{total: num.(s["total"]) / 1, by_model: nums.(s["by_model"]), unpriced: nums.(s["unpriced"]), tokens: num.(s["tokens"])}
+    t = Turn.new(model: s["model"], provider: s["provider"])
+    Map.put(d, :turn, %{t | cost: c, cost_at_start: c.total, tokens_at_start: c.tokens})
+  end
+  def seed_cost(d, _), do: d
 
   @doc false
   def backoff(n, base \\ Application.get_env(:polianka, :session_backoff_base_ms, 250))
