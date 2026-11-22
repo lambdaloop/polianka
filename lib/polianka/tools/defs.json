@@ -8,6 +8,7 @@
   "hub_access_request",
   "hub_action",
   "hub_action_cancel",
+  "hub_run_approved",
   "hub_spawn",
   "hub_send",
   "hub_list",
@@ -49,6 +50,7 @@
    "hub_ask",
    "hub_ask_cancel",
    "hub_action",
+   "hub_run_approved",
    "hub_action_cancel",
    "hub_send",
    "ledger_append",
@@ -81,6 +83,7 @@
    "hub_ask_cancel",
    "hub_access_request",
    "hub_action",
+   "hub_run_approved",
    "contact_parent",
    "hub_send",
    "ledger_append",
@@ -109,6 +112,7 @@
    "hub_ask_cancel",
    "hub_access_request",
    "hub_action",
+   "hub_run_approved",
    "contact_parent",
    "hub_send",
    "ledger_append",
@@ -138,6 +142,7 @@
    "hub_ask_cancel",
    "hub_access_request",
    "hub_action",
+   "hub_run_approved",
    "contact_parent",
    "hub_send",
    "ledger_append",
@@ -167,6 +172,7 @@
    "hub_ask_cancel",
    "hub_access_request",
    "hub_action",
+   "hub_run_approved",
    "contact_parent",
    "hub_send",
    "ledger_append",
@@ -187,6 +193,7 @@
    "hub_ask_cancel",
    "hub_access_request",
    "hub_action",
+   "hub_run_approved",
    "contact_parent",
    "hub_send",
    "ledger_append",
@@ -224,6 +231,7 @@
    "hub_ask_cancel",
    "hub_access_request",
    "hub_action",
+   "hub_run_approved",
    "contact_parent",
    "hub_send",
    "ledger_append",
@@ -924,6 +932,53 @@
     "required": [
      "id",
      "reason"
+    ]
+   }
+  },
+  {
+   "name": "hub_run_approved",
+   "label": "Run approved command",
+   "description": "Your sandbox blocks git push, deletes in data paths and job submission (sbatch etc.). For those, call this with the EXACT argv you would run (a list, no shell; use [\"sh\",\"-c\",\"...\"] only if you truly need a pipeline). Lili sees the command, cwd and paths on a card; nothing runs before she allows it (or a standing grant covers it). It then runs ONCE outside your sandbox with network and your host credentials, but only cwd and `paths` are writable, so list every file or dir it must write or delete. 10 min timeout, last 256 KB of output. Returns at once; the outcome arrives later as ONE message. Never retry by other means after a refusal.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "argv": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "minItems": 1,
+      "description": "exact command and args, e.g. [\"git\",\"push\",\"origin\",\"main\"]"
+     },
+     "cwd": {
+      "type": "string",
+      "description": "absolute working dir, inside your writable roots"
+     },
+     "class": {
+      "type": "string",
+      "enum": [
+       "publish",
+       "data_delete",
+       "jobs"
+      ],
+      "description": "publish: git push / uploads; data_delete: rm in data paths; jobs: job submission"
+     },
+     "paths": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "absolute paths the command may write or delete (for data_delete every rm target must be inside them)"
+     },
+     "reason": {
+      "type": "string",
+      "description": "one line for Lili's card"
+     }
+    },
+    "required": [
+     "argv",
+     "cwd",
+     "class"
     ]
    }
   },

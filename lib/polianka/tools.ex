@@ -39,6 +39,8 @@ defmodule Polianka.Tools do
     * `:budget_ms` (default 10_000): the reply budget (§13a). Work still running at the
       budget returns `{:ok, %{"details" => %{"pending" => handle}}}` at once and keeps
       running unlinked; its result goes to `:wake`.
+    * `:broker` (server, default `Polianka.Broker`) and `:emit` (`fn type, sid, payload,
+      takeaway end`) for `hub_run_approved` (`Polianka.Broker.Glue`).
     * `:new_id` `(() -> String.t())`: id generator (default `Polianka.Tools.Id.ulid/0`).
 
   Writes return at once with the edge ULID. Reads come from the cache with their age, or
@@ -100,6 +102,14 @@ defmodule Polianka.Tools do
 
   defp route(ctx, "hub_watch", args, req) do
     if ctx[:watch], do: via(ctx, :watch, args, "hub_watch"), else: write(ctx, req)
+  end
+
+  # edge only: the approval broker (docs/approvals.md §2) asks Lili or runs under a grant
+  defp route(ctx, "hub_run_approved", args, _req) do
+    case Polianka.Broker.Glue.run_approved(ctx, args) do
+      {:ok, %{"text" => t} = d} -> {:ok, %{"text" => t, "details" => Map.delete(d, "text")}}
+      e -> e
+    end
   end
 
   defp route(ctx, "hub_ask", %{"blocking" => true}, req), do: core(ctx, req)
