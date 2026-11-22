@@ -1192,7 +1192,7 @@ defmodule Polianka.Session.Server do
     text = Polianka.ContextRef.strip(msg_text(msg))
     h = :crypto.hash(:sha256, [d.jsid || "", to_string(d.turns), text]) |> Base.encode16(case: :lower) |> binary_part(0, 16)
     ev = %{"ev" => "user", "id" => "#{d.jsid}:user:#{h}", "session_id" => d.jsid, "text" => text}
-    d = Map.put(d, :own_sent, Enum.take([text | Map.get(d, :own_sent, [])], 20))
+    d = Map.put(d, :own_sent, Polianka.Tools.HumanInput.note_send(Map.get(d, :own_sent, []), text))
     actor = if is_map(msg), do: msg["actor"]
     d = d |> Map.put(:turn_actor, actor || "agent") |> bump_seq()
     d = if actor == "human", do: Map.put(d, :last_human, %{"text" => text, "at" => System.system_time(:millisecond)}), else: d
@@ -1232,9 +1232,9 @@ defmodule Polianka.Session.Server do
       n -> Enum.filter(users, fn {i, _} -> i >= n end)
     end
     {d, own} = Enum.reduce(fresh, {d, Map.get(d, :own_sent, [])}, fn {i, t}, {d, own} ->
-      if t in own do
-        {d, List.delete(own, t)}
-      else
+      case Polianka.Tools.HumanInput.classify(own, t) do
+        {:own, own} -> {d, own}
+        {:human, _} ->
         h = :crypto.hash(:sha256, t) |> Base.encode16(case: :lower) |> binary_part(0, 8)
         # typed by the human at a TUI: credit it like a hub prompt (human-input gates read last_human)
         d = d |> Map.put(:turn_actor, "human") |> Map.put(:last_human, %{"text" => t, "at" => System.system_time(:millisecond)})

@@ -27,4 +27,12 @@ defmodule Polianka.Session.ForeignPromptTest do
     Server.foreign_users(d3, more)
     assert users() == []
   end
+
+  test "X12: a host send that jcode wrapped (timestamp, system-reminder) is not credited to the human" do
+    d0 = Map.put(d(), :own_sent, Polianka.Tools.HumanInput.note_send([], "fix the build"))
+    row = "[2026-11-22T21:00:00.000Z] fix   the build\n<system-reminder>ctx</system-reminder>"
+    d1 = Server.foreign_users(d0, h([{"user", row}]))
+    assert users() == []
+    assert d1.own_sent == []
+  end
 end
