@@ -677,11 +677,11 @@ defmodule Polianka.Session.Server do
   end
 
   defp frame(%{"ev" => "background_progress", "task_id" => tid} = ev, st, d) when is_binary(tid) do
-    bg = if ev["done"], do: MapSet.delete(d.bg, tid), else: MapSet.put(d.bg, tid)
+    bg = if ev["done"] == true, do: MapSet.delete(d.bg, tid), else: MapSet.put(d.bg, tid)
     changed = bg != d.bg
-    name = ev["display_name"] || ev["name"]
+    name = ev["display_name"] || ev["name"] || ev["label"]
     names = Map.get(d, :bg_names, %{})
-    names = if ev["done"] or not is_binary(name), do: Map.take(names, MapSet.to_list(bg)), else: Map.put(names, tid, name)
+    names = if ev["done"] == true or not is_binary(name), do: Map.take(names, MapSet.to_list(bg)), else: Map.put(names, tid, name)
     d = fanout(Map.put(%{d | bg: bg}, :bg_names, names), ev)
     if changed, do: write_state(d, st)
     {:keep_state, d}
