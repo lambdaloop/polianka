@@ -674,12 +674,21 @@ defmodule Polianka.Root.Server do
     v = obl_view(st)
     owed = Obligations.lines(v, nil, n)
     asks = length(st.view["asks"] || [])
-    intents = length(st.view["intents"] || st.view["in_doubt"] || [])
+    # G40/B85 (TS root.ts recovery triage): close harmless/stale in-doubt intents, wake live owners to
+    # settle theirs, hand the rest to the manager; nothing is addressed to Lili
+    plan = Polianka.Intents.Triage.plan(Enum.filter(st.view["intents"] || st.view["in_doubt"] || [], &is_map/1), &intent_owner(st, &1), n)
+    if e = st.o[:emit] do
+      for {type, node, payload} <- plan.events,
+          do: (try do cb(e, [type, node || st.root_sid, payload]) catch k, x -> Logger.warning("root #{st.topic}: #{type} #{k} #{inspect(x, limit: 5)}") end)
+    end
+    st = Enum.reduce(plan.wakes, st, fn {node, text}, st -> deliver_async(st, {:resume, node}, node, text, "follow_up") end)
+    intents = length(plan.events)
     pend = length(st.q.pending) + length(st.q.inflight)
     for_mgr =
-      [if(asks > 0, do: "#{asks} open ask#{if asks == 1, do: "", else: "s"} still wait for an answer."),
-       if(intents > 0, do: "#{intents} in-doubt intent#{if intents == 1, do: "", else: "s"} to check."),
-       if(st.held != [], do: "The root is on hold.")] |> Enum.reject(&is_nil/1)
+      ([if(asks > 0, do: "#{asks} open ask#{if asks == 1, do: "", else: "s"} still wait for an answer."),
+        if(plan.closed != [], do: "Closed as unknown: " <> Enum.join(plan.closed, "; ") <> "."),
+        if(plan.handed != [], do: "Owners asked to settle: " <> Enum.join(plan.handed, "; ") <> ".")] ++
+       plan.for_manager ++ [if(st.held != [], do: "The root is on hold.")]) |> Enum.reject(&is_nil/1)
     bits = [if(pend > 0, do: "#{pend} manager message#{if pend == 1, do: "", else: "s"} re-queued")] |> Enum.reject(&is_nil/1)
     hm = n |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601() |> String.slice(11, 5)
     header = "**Recovery — restarted #{hm}Z#{if clean?, do: "", else: " after an unclean exit"}#{Enum.map_join(bits, "", &" · #{&1}")}.**"
@@ -691,6 +700,20 @@ defmodule Polianka.Root.Server do
     if mgr? or bits != [],
       do: %{st | q: MgrQueue.add(st.q, %{"key" => "recovery", "kind" => "recovery", "needs" => false, "at" => Polianka.Root.Text.iso(n), "line" => "[polianka.recovery]\n" <> md})},
       else: st
+  end
+
+  defp intent_owner(st, node) do
+    cond do
+      node == nil -> nil
+      node == st.root_sid -> %{"name" => "manager", "state" => "manager"}
+      true ->
+        case Enum.find(st.view["obligation_children"] || [], &(get_in(&1, ["s", "id"]) == node)) do
+          %{"s" => s} ->
+            state = if Polianka.Intents.Triage.session_action(s) == :none, do: "done", else: "live"
+            %{"name" => s["name"] || node, "state" => state}
+          _ -> nil
+        end
+    end
   end
 
   # TS root.ts: who waits on whom (recovery briefing / compaction refresh) and the manager's waiting_on

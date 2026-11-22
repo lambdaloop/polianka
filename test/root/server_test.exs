@@ -213,6 +213,28 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
+  test "G40: recovery triages in-doubt intents: harmless closed, live owner woken, manager's handed over", %{dir: dir} do
+    me = self()
+    s = start(dir, deliver: deliver_to(me))
+    began = DateTime.utc_now() |> DateTime.to_iso8601()
+    :ok = Server.put_view(s, %{"obligation_children" => [%{"s" => %{"id" => "c1", "name" => "alpha", "status" => "idle"}, "run" => %{}}],
+                               "intents" => [
+                                 %{"id" => "i1", "node" => "c1", "action" => "custom", "cmd" => "ls data", "began_at" => began},
+                                 %{"id" => "i2", "node" => "c1", "action" => "submit", "cmd" => "sbatch train.sh", "began_at" => began},
+                                 %{"id" => "i3", "node" => "mgr", "action" => "publish", "cmd" => "git push", "began_at" => began}]})
+    Process.exit(s, :kill)
+    emit = fn type, node, p -> send(me, {:emit, type, node, p}) end
+    s = start(dir, deliver: deliver_to(me), emit: emit)
+    for id <- ~w(i1 i2 i3), do: assert_receive({:emit, "intent.completed", _, %{"intent" => ^id, "outcome" => "unknown", "by" => "recovery"}}, 2_000)
+    assert_receive {:delivered, "c1", wake, _}, 2_000
+    assert wake =~ "intent i2"
+    assert_receive {:emit, "recovery.briefing", "mgr", %{"briefing_md" => md, "in_doubt" => 3}}, 2_000
+    assert md =~ "intent i3" and md =~ "Closed as unknown" and md =~ "Owners asked to settle"
+    assert_receive {:delivered, "mgr", text, _}, 2_000
+    assert text =~ "[polianka.recovery]"
+    GenServer.stop(s)
+  end
+
   test "a restart emits recovery.briefing and tells the manager who waits on whom (R13)", %{dir: dir} do
     me = self()
     s = start(dir, deliver: deliver_to(me))
