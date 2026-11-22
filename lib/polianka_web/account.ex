@@ -92,5 +92,11 @@ defmodule PoliankaWeb.Account do
     :persistent_term.put(@rl, m)
   end
 
+  @doc "Failed sign-ins within the window, all addresses (for /metrics)."
+  def failed_count do
+    t = System.monotonic_time(:millisecond)
+    :persistent_term.get(@rl, %{}) |> Map.values() |> List.flatten() |> Enum.count(&(t - &1 <= @fail_window_ms))
+  end
+
   def succeeded(ip), do: :persistent_term.put(@rl, Map.delete(:persistent_term.get(@rl, %{}), ip))
 end

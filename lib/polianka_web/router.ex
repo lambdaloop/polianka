@@ -22,6 +22,29 @@ defmodule PoliankaWeb.Router do
     plug PoliankaWeb.RequireLogin
   end
 
+  # hub pages lane: session-authed JSON API, report export, prometheus (no CSRF token: mutations need a JSON body)
+  pipeline :api_session do
+    plug :fetch_session
+    plug PoliankaWeb.RequireLogin
+  end
+
+  scope "/", PoliankaWeb do
+    pipe_through :api_session
+    get "/metrics", MetricsController, :index
+    get "/n/:nid/report.json", ApiController, :report
+    get "/api/tree", ApiController, :topics
+    get "/api/topics", ApiController, :topics
+    get "/api/topics/:tid", ApiController, :topic
+    get "/api/topics/:tid/feed", ApiController, :feed
+    get "/api/topics/:tid/asks", ApiController, :asks
+    get "/api/inbox", ApiController, :inbox
+    get "/api/nodes/:nid", ApiController, :node
+    get "/api/nodes/:nid/transcript", ApiController, :transcript
+    get "/api/hosts", ApiController, :hosts
+    post "/api/hosts", ApiController, :add_host
+    delete "/api/hosts/:alias", ApiController, :delete_host
+  end
+
   forward "/ext", PoliankaWeb.ExtHttp.Router
 
   scope "/", PoliankaWeb do
@@ -79,6 +102,7 @@ defmodule PoliankaWeb.Router do
       live "/archive", ArchiveLive
       live "/r/:rid", ResultLive
       live "/t/:tid/settings", TopicSettingsLive
+      live "/t/:tid/cost", CostLive
     end
   end
 end

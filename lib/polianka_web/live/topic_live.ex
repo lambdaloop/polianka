@@ -30,7 +30,7 @@ defmodule PoliankaWeb.TopicLive do
       |> stream(:feed, [])
       |> load_feed(nil)
 
-    {:ok, assign(socket, :page_title, title(socket.assigns.topic, tid))}
+    {:ok, assign(socket, page_title: title(socket.assigns.topic, tid), online: online?(tid, g(socket.assigns.topic, :topic)))}
   end
 
   defp title(t, tid), do: Pages.topic_title(t, tid)
@@ -57,7 +57,8 @@ defmodule PoliankaWeb.TopicLive do
     feedy? = Enum.any?(events, &(String.starts_with?(to_string(g(&1, :type)), ["post.", "result."])))
     socket = if feedy?, do: socket |> stream(:feed, [], reset: true) |> load_feed(nil), else: socket
 
-    {:noreply, Pages.assign_read(socket, :topic, :topic, [socket.assigns.tid], socket.assigns.topic)}
+    socket = Pages.assign_read(socket, :topic, :topic, [socket.assigns.tid], socket.assigns.topic)
+    {:noreply, assign(socket, :online, online?(socket.assigns.tid, g(socket.assigns.topic, :topic)))}
   end
 
   def handle_info(_, socket), do: {:noreply, socket}
@@ -98,6 +99,53 @@ defmodule PoliankaWeb.TopicLive do
     """
   end
 
+  @doc "The manager's session row (for the head's model)."
+  def manager_row(topic) do
+    m = g(topic, :manager)
+    Enum.find(g(topic, :sessions) || [], &(g(&1, :id) == m))
+  end
+
+  @doc "Total cost of a topic: the topic row's cost_usd, else the sum of its sessions."
+  def cost(t, sessions) do
+    case g(t, :cost_usd) do
+      c when is_number(c) and c > 0 -> c
+      _ -> sessions |> Enum.map(&(g(&1, :cost_usd) || 0)) |> Enum.filter(&is_number/1) |> Enum.sum()
+    end
+  end
+
+  def usd(c) when is_number(c), do: "$" <> :erlang.float_to_binary(c / 1, decimals: 2)
+  def usd(_), do: "$0.00"
+
+  @doc "Online: the running topic server says a root is connected; without one, the row's online column (1/true)."
+  def online?(tid, row) do
+    case Polianka.Topic.whereis(tid) do
+      pid when is_pid(pid) ->
+        try do
+          match?({:ok, %{connected: true}}, GenServer.call(pid, :info, 300))
+        catch
+          :exit, _ -> false
+        end
+
+      _ ->
+        g(row || %{}, :online) in [1, true]
+    end
+  end
+
+  attr :t, :map, required: true
+  attr :online, :boolean, default: false
+  attr :manager, :any, default: nil
+
+  def head_pills(assigns) do
+    ~H"""
+    <span id="topic-pills">
+      <span class={["chip", if(@online, do: "ok", else: "muted")]} id="online-pill">{if @online, do: "online", else: "offline"}</span>
+      <span :if={g(@t, :host)} class="chip" id="host-pill">{g(@t, :host)}</span>
+      <span :if={@manager && g(@manager, :model)} class="chip" id="model-pill">{g(@manager, :model)}</span>
+      <span :if={is_number(g(@t, :cost_usd))} class="chip" id="cost-pill">{usd(g(@t, :cost_usd))}</span>
+    </span>
+    """
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -108,6 +156,7 @@ defmodule PoliankaWeb.TopicLive do
           <h1>{title(@topic, @tid)}</h1>
           <div class="sub">
             <a :if={g(@topic, :manager)} href={"/n/#{g(@topic, :manager)}"}>manager chat</a>
+            <.head_pills t={g(@topic, :topic) || %{}} online={assigns[:online] == true} manager={manager_row(@topic)} />
           </div>
         </div>
       </div>
@@ -117,6 +166,8 @@ defmodule PoliankaWeb.TopicLive do
         <a href={"/t/#{@tid}/watches"}>Jobs</a>
         <a href={"/t/#{@tid}/studio"}>Studio</a>
         <a href={"/t/#{@tid}/media"}>Media</a>
+        <a href={"/t/#{@tid}/cost"}>Cost</a>
+        <a href={"/t/#{@tid}/settings"}>Settings</a>
         <a :if={(g(@topic, :spec_url) || g(g(@topic, :topic), :spec_url))} href={(g(@topic, :spec_url) || g(g(@topic, :topic), :spec_url))} id="spec-link">Spec</a>
         <a :if={!(g(@topic, :spec_url) || g(g(@topic, :topic), :spec_url))} href={"/t/#{@tid}/spec"} id="spec-link">Spec</a>
       </nav>
