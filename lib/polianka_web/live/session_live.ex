@@ -358,6 +358,10 @@ defmodule PoliankaWeb.SessionLive do
   # snapshot asks; a root page needs the topic-wide ask table (Timeline.load), so it reads it here
   defp apply_asks(socket, res) do
     cond do
+      truthy(g(socket.assigns.node, :is_root)) and connected?(socket) and snap_on?() ->
+        send(self(), {:root_asks, socket.assigns.nid})   # topic-wide asks + cards: right after the first paint
+        socket
+
       truthy(g(socket.assigns.node, :is_root)) and connected?(socket) -> load_asks(socket)
       truthy(g(socket.assigns.node, :is_root)) -> socket
       match?({:ok, l} when is_list(l), res) -> assign(socket, asks: elem(res, 1))
@@ -533,6 +537,11 @@ defmodule PoliankaWeb.SessionLive do
     do: {:noreply, assign(socket, Map.delete(head_info(node, nid, d), :topic_online))}
 
   def handle_info({:late, _, _}, socket), do: {:noreply, socket}
+
+  def handle_info({:root_asks, nid}, %{assigns: %{nid: nid, node: node}} = socket) when not is_nil(node),
+    do: {:noreply, load_asks(socket)}
+
+  def handle_info({:root_asks, _}, socket), do: {:noreply, socket}
 
   def handle_info(:resync, socket), do: {:noreply, if(socket.assigns.node, do: resync(socket), else: socket)}
   def handle_info(_, socket), do: {:noreply, socket}
