@@ -21,6 +21,22 @@ defmodule Polianka.Root.ServerTest do
 
   defp saved(dir), do: dir |> Path.join("root.json") |> File.read!() |> JSON.decode!()
 
+  test "R22: overriding an assumption tells the session that made it", %{dir: dir} do
+    s = start(dir, deliver: deliver_to(self()))
+    a = %{"id" => "L1", "type" => "assumption", "text" => "Assumed Postgres — which db", "by" => %{"node" => "kid1"},
+          "fields" => %{"meanwhile" => "wiring the schema"}}
+    ap = fn e -> send(s, {:appended, "t", [%{"type" => "ledger.appended", "payload" => %{"kind" => "entry", "entry" => e}}]}) end
+    ap.(a)
+    ap.(%{"id" => "L2", "type" => "agreement", "text" => "use sqlite", "supersedes" => "L1"})
+    assert_receive {:delivered, "kid1", text, "follow_up"}, 2_000
+    assert text =~ "[polianka override] Lili overrode your assumption L1"
+    assert text =~ "Decision now (L2): use sqlite."
+    assert text =~ ~s(You noted meanwhile: "wiring the schema")
+    ap.(%{"id" => "L3", "type" => "agreement", "text" => "x", "supersedes" => "L2"})
+    refute_receive {:delivered, _, _, _}, 200
+    GenServer.stop(s)
+  end
+
   test "an item is delivered to the manager as one digest and confirmed", %{dir: dir} do
     s = start(dir, deliver: deliver_to(self()))
     :ok = Server.enqueue(s, item("a"))
@@ -31,6 +47,16 @@ defmodule Polianka.Root.ServerTest do
     eventually(fn -> match?([%{"accepted" => true}], saved(dir)["inflight"]) end)
     send(s, {:session_event, "mgr", %{"ev" => "turn_done"}})
     eventually(fn -> saved(dir)["inflight"] == [] and saved(dir)["pending"] == [] end)
+    GenServer.stop(s)
+  end
+
+  test "J57: a settled manager turn exports to pi after export_ms, debounced across turns", %{dir: dir} do
+    me = self()
+    s = start(dir, deliver: deliver_to(me), pi_export: fn -> send(me, :exported) end, export_ms: 100)
+    send(s, {:session_event, "mgr", %{"ev" => "turn_done"}})
+    send(s, {:session_event, "mgr", %{"ev" => "turn_done"}})
+    assert_receive :exported, 2_000
+    refute_receive :exported, 300
     GenServer.stop(s)
   end
 
