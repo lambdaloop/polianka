@@ -2,12 +2,13 @@ defmodule Polianka.EventStore do
   @moduledoc """
   The core event store (spec §6.2-6.3): one writer GenServer per database file.
 
-  * Opens the file with `locking_mode=EXCLUSIVE` (before WAL), `journal_mode=WAL`,
-    `synchronous=FULL`. Exclusive WAL keeps the wal-index in heap memory, so no `-shm`
-    file exists on NFS, and no other connection (even read-only, even in this OS
-    process) can open the file. Reads therefore go through this process too: the
-    writer runs one bounded, indexed SELECT page and returns raw rows; JSON decoding
-    and upcasting run in the caller (`Polianka.EventStore.Reader`).
+  * Opens the file through the `unix-excl` VFS in normal locking, `journal_mode=WAL`,
+    `synchronous=FULL` (docs/read-pool.md). The OS process holds one exclusive POSIX
+    lock on the file, so other processes can't open it, and the wal-index lives in
+    heap memory shared by this process's connections, so no `-shm` file exists on
+    NFS. Reads run on `Polianka.EventStore.ReadPool` (read-only connections started
+    once the store is ready) and return raw rows; JSON decoding and upcasting run in
+    the caller (`Polianka.EventStore.Reader`).
   * Startup never blocks the supervisor: `init/1` returns at once and the file is
     opened in `handle_continue/2`, retried every second until `lock_wait` (default
     120 s). Calls made meanwhile wait in a pending list (bounded by their own call
@@ -471,8 +472,8 @@ defmodule Polianka.EventStore do
     end
   end
 
-  # We already hold the SQLite lock here, so a live holder in EXCLUSIVE mode is not
-  # writing; the lease decides whether it may come back.
+  # We already hold the SQLite lock here, so a live holder in another OS process is
+  # not writing (a holder in this VM shares our process lock: the lease decides); the lease decides whether it may come back.
   defp takeover?(st, h, p, hb) do
     owner = :global.whereis_name({__MODULE__, st.path})
 
@@ -1042,7 +1043,7 @@ defmodule Polianka.EventStore do
   defp req_kind(msg) when is_tuple(msg), do: elem(msg, 0)
   defp req_kind(msg), do: msg
 
-  # Reads run on the writer's connection (EXCLUSIVE locking). A read may use at most
+  # Reads (pool workers, or the writer when no pool). A read may use at most
   # what is left of its caller's deadline (capped at 15 s): past that, sqlite3_interrupt
   # stops it, so one slow query can't hold every writer and reader behind it.
   defp bounded_read(db, sql, params), do: bounded_read(db, sql, params, Process.get(:pe_deadline))
