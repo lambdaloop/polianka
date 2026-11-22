@@ -66,25 +66,27 @@ defmodule PoliankaWeb.JobSheetTest do
 
   test "sheet shows the job, its tail, polls on tick, stops behind a confirm" do
     {:ok, lv, _} = live_isolated(Phoenix.ConnTest.build_conn(), Host, session: %{"job" => "bg:7"})
-    assert_receive {:tail, "n1", "bg:7", 40}, 2_000
-    html = render(lv)
+    assert_receive {:tail, "n1", "bg:7", 40}, 5_000
+    # the tail call runs in the component's async task: wait for its result to land, not a fixed delay
+    html = render_async(lv, 5_000)
     assert html =~ "pytest"
     assert html =~ "bg task · running 1h 00m"
     assert html =~ "test_a.py ....  [ 40%]"
     assert html =~ "live, following"
     assert html =~ ~s(data-confirm="Stop pytest?)
     send(lv.pid, :job_sheet_tick)
-    assert_receive {:tail, "n1", "bg:7", 40}, 2_000
+    assert_receive {:tail, "n1", "bg:7", 40}, 5_000
+    render_async(lv, 5_000)
     lv |> element("#jsheet-full") |> render_click()
-    assert_receive {:tail, "n1", "bg:7", 500}, 2_000
+    assert_receive {:tail, "n1", "bg:7", 500}, 5_000
+    render_async(lv, 5_000)
     lv |> element("#jsheet-stop") |> render_click()
-    assert_receive {:stop, "n1", "bg:7"}
-    assert render(lv) =~ "Stop sent."
+    assert_receive {:stop, "n1", "bg:7"}, 5_000
+    assert render_async(lv, 5_000) =~ "Stop sent."
   end
 
   test "a job that is gone says so" do
     {:ok, lv, _} = live_isolated(Phoenix.ConnTest.build_conn(), Host, session: %{"job" => "bg:nope"})
-    Process.sleep(200)
-    assert render(lv) =~ "no longer listed"
+    assert render_async(lv, 5_000) =~ "no longer listed"
   end
 end
