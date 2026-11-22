@@ -1,8 +1,8 @@
 defmodule Polianka.Egress.Policy do
   @moduledoc "Egress host policy: exact and `*.suffix` host matching, ports 443/80 unless listed."
-  @vsn 1
+  @vsn 2
 
-  defstruct mode: :allowlist, entries: [], port: 18_080
+  defstruct mode: :allowlist, entries: [], port: 18_080, allow_private: false, grants: []
 
   # Hosts found in jcode crates (provider base URLs and OAuth token endpoints).
   @defaults ~w(
@@ -12,7 +12,19 @@ defmodule Polianka.Egress.Policy do
     openrouter.ai api.github.com github.com
   )
 
-  def default_hosts, do: @defaults
+  # Read-only package/source hosts allowed without an approval card.
+  @read_only ~w(
+    pypi.org files.pythonhosted.org registry.npmjs.org
+    conda.anaconda.org repo.anaconda.com prefix.dev *.prefix.dev
+    crates.io static.crates.io index.crates.io
+    github.com codeload.github.com objects.githubusercontent.com
+    raw.githubusercontent.com release-assets.githubusercontent.com
+    gitlab.com huggingface.co *.hf.co cdn-lfs.huggingface.co
+  )
+
+  def model_hosts, do: @defaults
+  def read_only_hosts, do: @read_only
+  def default_hosts, do: Enum.uniq(@defaults ++ @read_only)
 
   def new(%__MODULE__{} = p), do: p
 
@@ -20,11 +32,25 @@ defmodule Polianka.Egress.Policy do
     policy = Map.new(policy)
     mode = Map.get(policy, :mode, :allowlist)
     extra = Map.get(policy, :allow, [])
-    hosts = if Map.get(policy, :defaults, true), do: @defaults ++ extra, else: extra
-    %__MODULE__{mode: mode, entries: Enum.map(hosts, &parse_entry/1), port: Map.get(policy, :port, 18_080)}
+    hosts = if Map.get(policy, :defaults, true), do: default_hosts() ++ extra, else: extra
+
+    %__MODULE__{
+      mode: mode,
+      entries: Enum.map(hosts, &parse_entry/1),
+      port: Map.get(policy, :port, 18_080),
+      allow_private: Map.get(policy, :allow_private, false),
+      grants: Map.get(policy, :grants, [])
+    }
   end
 
-  defp parse_entry(e) do
+  @doc "Upgrade a policy struct from an older @vsn (missing fields get defaults)."
+  def upgrade(%{} = p), do: struct(__MODULE__, Map.delete(p, :__struct__))
+
+  @doc "True if `host` is an IPv4/IPv6 literal."
+  def ip_literal?(host), do: match?({:ok, _}, :inet.parse_address(String.to_charlist(host)))
+
+  @doc "Parse a host entry into `{:exact | :suffix, name, ports}`."
+  def parse_entry(e) do
     e = String.downcase(String.trim(e))
 
     {host, ports} =
@@ -42,12 +68,11 @@ defmodule Polianka.Egress.Policy do
   @doc "True if an entry explicitly lists host:port."
   def listed?(%__MODULE__{entries: es}, host, port) do
     host = String.downcase(host)
-
-    Enum.any?(es, fn
-      {:exact, h, ps} -> h == host and port in ps
-      {:suffix, s, ps} -> String.ends_with?(host, s) and port in ps
-    end)
+    Enum.any?(es, &entry_match?(&1, host, port))
   end
+
+  def entry_match?({:exact, h, ps}, host, port), do: h == host and port in ps
+  def entry_match?({:suffix, s, ps}, host, port), do: String.ends_with?(host, s) and port in ps
 
   @doc "`:allow`, `{:allow_checked, :public_only}` (allow_all: caller must reject private IPs) or `:deny`."
   def decide(%__MODULE__{} = p, host, port) do

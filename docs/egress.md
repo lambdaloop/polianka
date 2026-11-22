@@ -32,18 +32,32 @@ the socket with something else (they could only point it at themselves anyway).
 
 ## Policy
 
-    %{mode: :allowlist | :allow_all | :host_net, allow: ["host", "*.suffix", "host:port"], defaults: true, port: 18080}
+    %{mode: :allowlist | :allow_all | :host_net, allow: ["host", "*.suffix", "host:port"], defaults: true,
+      allow_private: false, grants: [%{id, host, port}], port: 18080}
 
 * `:allowlist` (default): `Policy.default_hosts/0` (provider and OAuth hosts found
   in jcode crates: api.anthropic.com, platform.claude.com, claude.ai,
   console.anthropic.com, api.openai.com, chatgpt.com, auth.openai.com,
   generativelanguage.googleapis.com, oauth2.googleapis.com, openrouter.ai,
-  api.github.com, github.com) plus `:allow`. Bare entries allow 443/80 only.
+  api.github.com, github.com), the read-only package/source hosts in
+  `Policy.read_only_hosts/0` (pypi, npm, conda/prefix.dev, crates.io, GitHub
+  and GitLab downloads, Hugging Face), plus `:allow`. Listed names that resolve
+  to loopback/private addresses are refused unless the entry is an IP literal or
+  `allow_private: true`; the proxy connects to the address it checked. Bare entries allow 443/80 only.
   `*.x.com` matches subdomains, not `x.com`.
 * `:allow_all`: network-on sessions through the proxy; any public host on
   443/80, each connection published as `:egress_allowed`; loopback, RFC1918,
   link-local, CGNAT targets denied (stops sessions reaching hub/host services).
 * `:host_net`: `--share-net` as today, no proxy.
+
+Grants: `Polianka.Egress.grant(session, %{id, host, port: 443, scope: :once | :topic, ttl_ms, max_conns})`
+(once: 10 min, 1 conn; topic: 24 h, unlimited), `revoke(session, id)`, `grants(session)`.
+Expired or used-up grants vanish. `policy.grants` are standing `:topic` grants.
+`session` is the session id (looked up in `Polianka.Egress.Registry`) or the listener pid.
+
+Denied clients get a 403 whose body says
+`polianka: <host> is not allowed for this session. If you need it, ask with hub_access_request {network:{hosts:["<host>"]}}.`
+At most one `:egress_denied` event per (session, host) per 10 min.
 
 Events (`on_event`): `%{type: :egress_denied | :egress_allowed, session, host, port, reason, at}`.
 
@@ -63,8 +77,6 @@ voice, usage_recording) simply get no network in a no-net session.
 * DNS does not work inside the netns; the proxy resolves names (fine for
   proxy-aware clients, others fail closed).
 * UDP/QUIC/ICMP blocked entirely. No socks support (reqwest lacks `socks`).
-* Allowlist is by name for CONNECT: an allowed name resolving to a private IP
-  is still reached (only `:allow_all` checks addresses).
 * Tools inside can also use the proxy, so they reach allowlisted hosts too
   (e.g. github.com). Trim `defaults: false` + explicit list if that matters.
 * No TLS inspection: allowed host means any path on it.

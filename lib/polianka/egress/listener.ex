@@ -5,10 +5,48 @@ defmodule Polianka.Egress.Listener do
   only does bookkeeping; accept, DNS, connect and relay run elsewhere.
   """
   use GenServer, restart: :transient
-  alias Polianka.Egress.Conn
-  @vsn 1
+  alias Polianka.Egress.{Conn, Policy}
+
+  @deny_window 600_000
+  @once_ttl 600_000
+  @topic_ttl 86_400_000
+  @vsn 2
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
+
+  @doc "Add a grant (see `Polianka.Egress.grant/2`)."
+  def grant(pid, g), do: GenServer.call(pid, {:grant, g})
+  def revoke(pid, id), do: GenServer.call(pid, {:revoke, id})
+  @doc "Live (unexpired, unused) grants."
+  def grants(pid), do: GenServer.call(pid, :grants)
+
+  @doc false
+  def normalize_grant(g) do
+    g = Map.new(g)
+    scope = Map.get(g, :scope, :once)
+    if scope not in [:once, :topic], do: raise(ArgumentError, "bad scope #{inspect(scope)}")
+    port = Map.get(g, :port, 443)
+    {kind, name, _} = Policy.parse_entry(Map.fetch!(g, :host))
+    ttl = Map.get(g, :ttl_ms, if(scope == :once, do: @once_ttl, else: @topic_ttl))
+    left = Map.get(g, :max_conns, if(scope == :once, do: 1, else: :infinity))
+
+    %{
+      id: Map.get_lazy(g, :id, fn -> "g#{System.unique_integer([:positive])}" end),
+      entry: {kind, name, [port]},
+      host: Map.fetch!(g, :host),
+      port: port,
+      scope: scope,
+      expires: now() + ttl,
+      left: left
+    }
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+
+  defp prune(st) do
+    t = now()
+    %{st | grants: Map.reject(st.grants, fn {_, g} -> g.expires <= t or g.left == 0 end)}
+  end
 
   @doc "Current connection count."
   def count(pid), do: GenServer.call(pid, :count)
@@ -16,6 +54,7 @@ defmodule Polianka.Egress.Listener do
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
+    if sess = Map.get(opts, :session), do: Registry.register(Polianka.Egress.Registry, sess, nil)
     sock = opts.sock
     File.mkdir_p!(Path.dirname(sock))
     _ = File.rm(sock)
@@ -29,12 +68,18 @@ defmodule Polianka.Egress.Listener do
           session: Map.get(opts, :session),
           on_event: Map.get(opts, :on_event, fn _ -> :ok end),
           idle_timeout: Map.get(opts, :idle_timeout, 300_000),
-          connect_timeout: Map.get(opts, :connect_timeout, 10_000)
+          connect_timeout: Map.get(opts, :connect_timeout, 10_000),
+          listener: self()
         }
+
+        grants =
+          for raw <- opts.policy.grants, g = normalize_grant(Map.put_new(raw, :scope, :topic)), into: %{},
+            do: {g.id, g}
 
         me = self()
         acceptor = spawn_link(fn -> accept_loop(ls, me) end)
-        {:ok, %{ls: ls, sock: sock, acceptor: acceptor, conns: %{}, max: Map.get(opts, :max_conns, 64), cfg: cfg}}
+        {:ok, %{ls: ls, sock: sock, acceptor: acceptor, conns: %{}, max: Map.get(opts, :max_conns, 64), cfg: cfg,
+               grants: grants, denied: %{}, deny_window: Map.get(opts, :deny_window, @deny_window)}}
 
       {:error, e} ->
         {:stop, {:listen, e}}
@@ -59,6 +104,42 @@ defmodule Polianka.Egress.Listener do
 
   @impl true
   def handle_call(:count, _from, st), do: {:reply, map_size(st.conns), st}
+
+  def handle_call({:grant, g}, _from, st) do
+    g = normalize_grant(g)
+    {:reply, {:ok, g.id}, put_in(prune(st).grants[g.id], g)}
+  end
+
+  def handle_call({:revoke, id}, _from, st), do: {:reply, :ok, %{prune(st) | grants: Map.delete(st.grants, id)}}
+
+  def handle_call(:grants, _from, st) do
+    st = prune(st)
+    {:reply, Map.values(st.grants), st}
+  end
+
+  # Consume one connection from the first matching grant.
+  def handle_call({:use_grant, host, port}, _from, st) do
+    st = prune(st)
+
+    case Enum.find(st.grants, fn {_, g} -> Policy.entry_match?(g.entry, host, port) end) do
+      nil ->
+        {:reply, :none, st}
+
+      {id, g} ->
+        left = if g.left == :infinity, do: :infinity, else: g.left - 1
+        {:reply, {:ok, id}, prune(put_in(st.grants[id], %{g | left: left}))}
+    end
+  end
+
+  # At most one deny event per host per window.
+  def handle_call({:deny_note, host}, _from, st) do
+    t = now()
+
+    case st.denied do
+      %{^host => last} when t - last < st.deny_window -> {:reply, false, st}
+      d -> {:reply, true, %{st | denied: Map.put(Map.reject(d, fn {_, l} -> t - l >= st.deny_window end), host, t)}}
+    end
+  end
 
   @impl true
   def handle_info({:accepted, s}, st) do
@@ -85,6 +166,17 @@ defmodule Polianka.Egress.Listener do
   def handle_info(_, st), do: {:noreply, st}
 
   @impl true
+  def code_change(old, st, _extra) when old in [1, {:down, 2}] or is_list(old) do
+    cfg = st.cfg |> Map.put(:listener, self()) |> Map.update!(:policy, &Policy.upgrade/1)
+
+    {:ok,
+     st
+     |> Map.put(:cfg, cfg)
+     |> Map.put_new(:grants, %{})
+     |> Map.put_new(:denied, %{})
+     |> Map.put_new(:deny_window, @deny_window)}
+  end
+
   def code_change(_old, st, _extra), do: {:ok, st}
 
   @impl true

@@ -109,6 +109,81 @@ defmodule Polianka.EgressTest do
     assert_receive {:event, %{type: :egress_denied, host: "127.0.0.1", port: ^port, session: "s1", at: %DateTime{}}}
   end
 
+  defp connect_ok?(sock, host, port) do
+    {c, r} = proxy_req(sock, "CONNECT #{host}:#{port} HTTP/1.1\r\n\r\n")
+    :gen_tcp.close(c)
+    r =~ "HTTP/1.1 200"
+  end
+
+  test "defaults include model hosts and read-only package hosts" do
+    p = Policy.new(%{})
+    for h <- ~w(api.anthropic.com pypi.org files.pythonhosted.org registry.npmjs.org conda.anaconda.org
+                x.prefix.dev crates.io codeload.github.com huggingface.co cas.hf.co cdn-lfs.huggingface.co),
+        do: assert(Policy.decide(p, h, 443) == :allow, h)
+    assert Policy.decide(p, "upload.pypi.org", 443) == :deny
+    assert Policy.decide(Policy.new(%{defaults: false}), "pypi.org", 443) == :deny
+  end
+
+  test "grant :once allows exactly one connection", ctx do
+    port = server(:echo)
+    {_pid, sock} = start_proxy(ctx, %{})
+    assert {:ok, "g1"} = Egress.grant("s1", %{id: "g1", host: "127.0.0.1", port: port, scope: :once})
+    assert connect_ok?(sock, "127.0.0.1", port)
+    assert_receive {:event, %{type: :egress_allowed, reason: {:granted, "g1"}}}
+    refute connect_ok?(sock, "127.0.0.1", port)
+    assert Egress.grants("s1") == []
+  end
+
+  test "grant ttl expiry and revoke", ctx do
+    port = server(:echo)
+    {pid, sock} = start_proxy(ctx, %{})
+    {:ok, _} = Egress.grant(pid, %{id: "t", host: "127.0.0.1", port: port, scope: :topic, ttl_ms: 100})
+    assert connect_ok?(sock, "127.0.0.1", port)
+    Process.sleep(150)
+    refute connect_ok?(sock, "127.0.0.1", port)
+    assert Egress.grants(pid) == []
+    {:ok, _} = Egress.grant(pid, %{id: "r", host: "127.0.0.1", port: port, scope: :topic})
+    :ok = Egress.revoke("s1", "r")
+    refute connect_ok?(sock, "127.0.0.1", port)
+    assert Egress.grant("nope", %{host: "x"}) == {:error, :no_session}
+  end
+
+  test "topic grant is reused, standing grants from policy", ctx do
+    port = server(:echo)
+    {_pid, sock} = start_proxy(ctx, %{grants: [%{id: "st", host: "127.0.0.1", port: port}]})
+    for _ <- 1..3, do: assert(connect_ok?(sock, "127.0.0.1", port))
+    assert [%{id: "st", scope: :topic, left: :infinity}] = Egress.grants("s1")
+  end
+
+  test "deny events rate limited per host; 403 body tells how to ask", ctx do
+    {_pid, sock} = start_proxy(ctx, %{}, deny_window: 300)
+    {_c, r} = proxy_req(sock, "CONNECT 127.0.0.9:443 HTTP/1.1\r\n\r\n")
+    assert r =~ "403"
+    assert r =~ ~s|polianka: 127.0.0.9 is not allowed for this session. If you need it, ask with hub_access_request {network:{hosts:["127.0.0.9"]}}.|
+    assert_receive {:event, %{type: :egress_denied, host: "127.0.0.9"}}
+    for _ <- 1..3, do: proxy_req(sock, "CONNECT 127.0.0.9:443 HTTP/1.1\r\n\r\n")
+    proxy_req(sock, "CONNECT 127.0.0.8:443 HTTP/1.1\r\n\r\n")
+    assert_receive {:event, %{type: :egress_denied, host: "127.0.0.8"}}
+    refute_received {:event, %{host: "127.0.0.9"}}
+    Process.sleep(350)
+    proxy_req(sock, "CONNECT 127.0.0.9:443 HTTP/1.1\r\n\r\n")
+    assert_receive {:event, %{type: :egress_denied, host: "127.0.0.9"}}
+  end
+
+  test "allowlist refuses names resolving to private addresses unless allow_private", ctx do
+    port = server(:echo)
+    {pid, sock} = start_proxy(ctx, %{allow: ["localhost:#{port}"]})
+    {_c, r} = proxy_req(sock, "CONNECT localhost:#{port} HTTP/1.1\r\n\r\n")
+    assert r =~ "403"
+    assert_receive {:event, %{type: :egress_denied, reason: :private_address}}
+    # grants are checked the same way
+    {:ok, _} = Egress.grant(pid, %{host: "localhost", port: port, scope: :topic})
+    refute connect_ok?(sock, "localhost", port)
+    Egress.stop_session(pid, ctx.sup)
+    {_pid, sock} = start_proxy(ctx, %{allow: ["localhost:#{port}"], allow_private: true})
+    assert connect_ok?(sock, "localhost", port)
+  end
+
   test "allow_all denies private targets and logs allowed ones", ctx do
     port = server(:echo)
     {_pid, sock} = start_proxy(ctx, %{mode: :allow_all})

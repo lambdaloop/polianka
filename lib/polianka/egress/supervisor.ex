@@ -1,11 +1,28 @@
 defmodule Polianka.Egress.Supervisor do
-  @moduledoc "DynamicSupervisor for per-session egress listeners. Add `Polianka.Egress.Supervisor` to the app tree."
-  use DynamicSupervisor
-  @vsn 1
+  @moduledoc """
+  Egress supervision: a `Polianka.Egress.Registry` (session id -> listener, one
+  per node) and a DynamicSupervisor named `name` (default this module) for
+  per-session listeners. Add `Polianka.Egress.Supervisor` to the app tree.
+  """
+  use Supervisor
+  @vsn 2
 
-  def start_link(opts \\ []),
-    do: DynamicSupervisor.start_link(__MODULE__, :ok, name: Keyword.get(opts, :name, __MODULE__))
+  def start_link(opts \\ []) do
+    name = Keyword.get(opts, :name, __MODULE__)
+    Supervisor.start_link(__MODULE__, name, name: :"#{name}.Top")
+  end
+
+  def child_spec(opts),
+    do: %{id: Keyword.get(opts, :name, __MODULE__), start: {__MODULE__, :start_link, [opts]}, type: :supervisor}
 
   @impl true
-  def init(:ok), do: DynamicSupervisor.init(strategy: :one_for_one)
+  def init(name) do
+    Supervisor.init(
+      [
+        {Registry, keys: :unique, name: Polianka.Egress.Registry},
+        {DynamicSupervisor, strategy: :one_for_one, name: name}
+      ],
+      strategy: :one_for_all
+    )
+  end
 end

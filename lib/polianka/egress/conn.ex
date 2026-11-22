@@ -5,7 +5,7 @@ defmodule Polianka.Egress.Conn do
   with an idle timeout. Runs in its own process.
   """
   alias Polianka.Egress.Policy
-  @vsn 1
+  @vsn 2
 
   @max_line 8192
   @max_head 32_768
@@ -17,8 +17,8 @@ defmodule Polianka.Egress.Conn do
 
     with {:ok, [req | headers]} <- read_head(c, [], 0, 0),
          {:ok, method, host, port, rest} <- parse_request(req),
-         :ok <- check(cfg, host, port),
-         {:ok, u} <- connect(host, port, cfg) do
+         {:ok, target} <- check(cfg, host, port),
+         {:ok, u} <- connect(target, host, port, cfg) do
       :inet.setopts(c, packet: :raw)
 
       if method == "CONNECT" do
@@ -31,8 +31,8 @@ defmodule Polianka.Egress.Conn do
       relay(c, u, cfg.idle_timeout)
     else
       {:deny, host, port, why} ->
-        event(cfg, :egress_denied, host, port, why)
-        reply(c, 403, "Forbidden", "egress to #{host}:#{port} denied by session policy\n")
+        if deny_note(cfg, host), do: event(cfg, :egress_denied, host, port, why)
+        reply(c, 403, "Forbidden", deny_body(host))
 
       {:upstream, host, port, why} ->
         reply(c, 502, "Bad Gateway", "connect #{host}:#{port} failed: #{inspect(why)}\n")
@@ -116,33 +116,86 @@ defmodule Polianka.Egress.Conn do
     end
   end
 
+  @doc "403 body shown to the client (and thus the model)."
+  def deny_body(host),
+    do: ~s|polianka: #{host} is not allowed for this session. If you need it, ask with hub_access_request {network:{hosts:["#{host}"]}}.\n|
+
+  defp deny_note(%{listener: l}, host) when is_pid(l) do
+    GenServer.call(l, {:deny_note, host})
+  catch
+    :exit, _ -> true
+  end
+
+  defp deny_note(_, _), do: true
+
+  defp use_grant(%{listener: l}, host, port) when is_pid(l) do
+    GenServer.call(l, {:use_grant, host, port})
+  catch
+    :exit, _ -> :none
+  end
+
+  defp use_grant(_, _, _), do: :none
+
+  # Returns {:ok, connect_target} (a resolved IP where we checked addresses, so a
+  # second lookup cannot rebind to a private address) or an error tuple.
   defp check(cfg, host, port) do
-    case Policy.decide(cfg.policy, host, port) do
-      :allow ->
-        if cfg.policy.mode == :allow_all, do: event(cfg, :egress_allowed, host, port, :listed)
-        :ok
+    p = cfg.policy
 
-      :public_only ->
-        case :inet.getaddr(String.to_charlist(host), :inet) do
-          {:ok, ip} ->
-            if Policy.private_ip?(ip) do
-              {:deny, host, port, :private_address}
-            else
-              event(cfg, :egress_allowed, host, port, :allow_all)
-              :ok
-            end
+    decision =
+      case Policy.decide(p, host, port) do
+        :deny ->
+          case use_grant(cfg, host, port) do
+            {:ok, id} -> {:granted, id}
+            :none -> :deny
+          end
 
-          {:error, e} ->
-            {:upstream, host, port, e}
-        end
+        d ->
+          d
+      end
 
+    case decision do
       :deny ->
         {:deny, host, port, :not_listed}
+
+      :public_only ->
+        with {:ok, ip} <- public_ip(host, port) do
+          event(cfg, :egress_allowed, host, port, :allow_all)
+          {:ok, ip}
+        end
+
+      allowed ->
+        why = if allowed == :allow, do: :listed, else: allowed
+        res =
+          cond do
+            p.mode == :allow_all -> {:ok, host}
+            Policy.ip_literal?(host) or Map.get(p, :allow_private, false) -> {:ok, host}
+            true -> public_ip(host, port)
+          end
+
+        with {:ok, t} <- res do
+          if p.mode == :allow_all or match?({:granted, _}, allowed), do: event(cfg, :egress_allowed, host, port, why)
+          {:ok, t}
+        end
     end
   end
 
-  defp connect(host, port, cfg) do
-    case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false, nodelay: true], cfg.connect_timeout) do
+  defp public_ip(host, port) do
+    cs = String.to_charlist(host)
+
+    case :inet.getaddr(cs, :inet) do
+      {:ok, ip} -> {:ok, ip}
+      {:error, _} -> :inet.getaddr(cs, :inet6)
+    end
+    |> case do
+      {:ok, ip} -> if Policy.private_ip?(ip), do: {:deny, host, port, :private_address}, else: {:ok, ip}
+      {:error, e} -> {:upstream, host, port, e}
+    end
+  end
+
+  defp connect(target, host, port, cfg) do
+    t = if is_binary(target), do: String.to_charlist(target), else: target
+
+    case :gen_tcp.connect(t, port, [:binary, active: false, nodelay: true], cfg.connect_timeout) do
       {:ok, u} -> {:ok, u}
       {:error, e} -> {:upstream, host, port, e}
     end
