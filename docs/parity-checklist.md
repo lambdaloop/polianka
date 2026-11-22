@@ -67,7 +67,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G31 | Proposal start card (P2 Start/Edit/Cancel) | partial | visible | host-access | open |
 | G4 | guard.decision hub event per decision | missing | visible | host-access | dropped: no guard decisions (kernel sandbox) |
 | G40 | In-doubt intent triage | missing | visible | host-access | open |
-| G43 | acceptFact / result.reviewed on review | missing | visible | host-access | done de675bb (+glue) |
+| G43 | acceptFact / result.reviewed on review | missing | visible | host-access | done de675bb + fa8ac7c runtime review_result |
 | G45 | Reviewer sessions (requestReview, onChildSettled) | missing | visible | host-access | open |
 | G46 | Skill proposals propose/adopt/write/resolve | missing | visible | host-access | dropped: skills in §4.2 drop list (propose_skill, skill_*) |
 | G47 | Claims (TUI take-over: stop host, pty in sandbox, resume) | missing | visible | host-access | dropped: TUI claims never used (L-7JGF-0060), §4.2 |
@@ -94,12 +94,12 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R15 | Compress/compact nudge (maybeCompact 150k) | missing | visible | host-root | verify |
 | R16 | rpc compact / clear_queue / get_state / get_session_stats / get_available_models / get_messages | partial | visible | host-root | verify |
 | R17 | control.applied pause / hold / pause_all | missing | visible | host-root | verify |
-| R2 | input.received marking for human input (presence credit, lili_note to named children) | done (lane-proot) | visible | host-root | verify |
+| R2 | input.received marking for human input (presence credit, lili_note to named children) | done (lane-proot + 996d336 named-child note) | visible | host-root | done 996d336 |
 | R20 | set_mode + mode.changed + polianka.mode | done (lane-proot) | visible | host-root | verify |
 | R21 | Presence (presence/presence_ping cmds, presence.changed, Presence class) | partial | visible | host-root | verify |
 | R22 | Assumptions (assumption.made, polianka.assumption/override) | missing | visible | host-root | verify |
 | R27 | answer_ask human-only for access/action asks (D51/D71) | partial | visible | host-root | verify |
-| R28 | UI dialogs (ui.dialog_opened/closed, ui_response, askResolvedNotice) | missing | visible | host-root | verify |
+| R28 | UI dialogs (ui.dialog_opened/closed, ui_response, askResolvedNotice) | dropped | visible | host-root | dropped by spec (still-open.md) |
 | R3 | input.delivered event | done (lane-proot) | visible | host-root | verify |
 | R31 | delegate cmd (polianka.delegate) | missing | visible | host-root | verify |
 | R38 | topic_settings op (llm_ranking, auto_approve_starts, auto_relaunch) | done (lane-proot) | visible | host-root | verify |
@@ -109,9 +109,9 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R43 | dev autocommit + dev.committed | missing | visible | host-root | verify |
 | R44 | revert_commit / review_result / request_review / result_update cmds | missing | visible | host-root | verify |
 | R46 | polianka.build_gate / worktree land notice | missing | visible | host-root | verify |
-| R48 | guard.decision emission | partial | visible | host-root | verify |
-| R6 | Wake budget (6 per 14h) + polianka.wake delivery | partial | visible | host-root | verify |
-| R8 | Ledger card in prompt | done (lane-proot) | visible | host-root | verify |
+| R48 | guard.decision emission | dropped | visible | host-root | dropped: guard replaced by kernel sandbox (Lili 05:37) |
+| R6 | Wake budget (6 per 14h) + polianka.wake delivery | done fa8ac7c | visible | host-root | done fa8ac7c (watch wakes count in root budget) |
+| R8 | Ledger card in prompt | done (lane-proot + bf4b9b0 ledger lines fed) | visible | host-root | done bf4b9b0 |
 | R9 | polianka.ledger_refresh / ledger_delta / session_delta | missing | visible | host-root | verify |
 | X12 | TUI-typed prompt → hub transcript | partial | visible | host-tools | verify |
 | X5 | contact_parent reason "done" → session.reported + report.json | partial | visible | host-tools | verify |
@@ -129,7 +129,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G23 | Access within parent → auto start | missing | minor | host-access | open |
 | G24 | autoAdd write entry (polianka auto_add) | partial | minor | host-access | open |
 | G29 | onKill of access_pending card / withdraw | missing | minor | host-access | open |
-| G36 | restartHold / releaseHeld (hold restarts mid-turn) | missing | minor | host-access | open |
+| G36 | restartHold / releaseHeld (hold restarts mid-turn) | different | minor | host-access | covered by idle-only daemon swap session/server.ex:84-90,557-574 |
 | G39 | Auto intent classification (IntentLog) | missing | minor | host-access | dropped: guard intent classification (kernel sandbox) |
 | G44 | Key inflation drift.flagged | missing | minor | host-access | dropped: drift_flag in spec §4.2 drop list |
 | G51 | pi host: abort 5s quick return (unwinding) | missing | minor | host-pi | verify |
@@ -151,12 +151,12 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J6 | cmd_id claim (idempotent sends) | partial | minor | host-session | verify |
 | J62 | Root: catalog reload on runtime_info push | missing | minor | host-session | verify |
 | R25 | hub_ask validation (MAX_OPEN 6, MAX_QUESTIONS 8, AGENT_IRREVERSIBLE) | partial | minor | host-root | verify |
-| R29 | claim/release cmds + claim.changed | missing | minor | host-root | verify |
+| R29 | claim/release cmds + claim.changed | dropped | minor | host-root | dropped by spec |
 | R40 | kill / complete / reopen / resume session | partial | minor | host-root | verify |
 | R45 | watch_ctl / intent_resolve cmds; polianka.watch_nudge | partial | minor | host-root | verify |
-| R47 | polianka.untriaged / polianka.trace | missing | minor | host-root | verify |
+| R47 | polianka.untriaged / polianka.trace | dropped | minor | host-root | dropped by spec |
 | R49 | transcript_pull / subagent_pull / fetch_local | partial | minor | host-root | verify |
-| R50 | skill_* cmds | missing | minor | host-root | verify |
+| R50 | skill_* cmds | dropped | minor | host-root | dropped by spec |
 | R53 | Sandbox capability | partial | minor | host-root | verify |
 | X10 | dev autocommit (dev.committed) | missing | minor | host-tools | verify |
 
