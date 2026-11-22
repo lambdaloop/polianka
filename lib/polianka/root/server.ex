@@ -299,7 +299,7 @@ defmodule Polianka.Root.Server do
     me = self()
     case st.o[:idle] do
       nil -> {:noreply, confirm_accepted(st, seq)}
-      f -> run_task(fn -> send(me, {:idle_at, seq, safe(f) == true}) end); {:noreply, st}
+      f -> run_task(fn -> send(me, {:idle_at, seq, safe(fn -> cb(f, []) end) == true}) end); {:noreply, st}
     end
   end
 
@@ -347,8 +347,8 @@ defmodule Polianka.Root.Server do
   end
 
   defp deliver_async(st, what, sid, text, how) do
-    f = st.o[:deliver] || fn _, _, _ -> {:error, :no_deliver} end
-    t = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> f.(sid, text, how) end)
+    f = st.o[:deliver] || {__MODULE__, :no_deliver, []}
+    t = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> cb(f, [sid, text, how]) end)
     Process.send_after(self(), {:task_timeout, t.ref}, st.o[:deliver_ms] || 5_000)
     %{st | tasks: Map.put(st.tasks, t.ref, {t.pid, what})}
   end
@@ -396,8 +396,8 @@ defmodule Polianka.Root.Server do
   end
 
   defp subscribe(%State{sub: nil, root_sid: sid} = st) when is_binary(sid) do
-    with f when is_function(f, 1) <- st.o[:subscribe],
-         {:ok, pid} when is_pid(pid) <- (try do f.(sid) catch _, _ -> nil end) do
+    with f when is_function(f, 1) or is_tuple(f) <- st.o[:subscribe],
+         {:ok, pid} when is_pid(pid) <- (try do cb(f, [sid]) catch _, _ -> nil end) do
       %{st | sub: pid, sub_ref: Process.monitor(pid)}
     else
       _ -> st
@@ -515,6 +515,14 @@ defmodule Polianka.Root.Server do
   defp ready?(st), do: (f = st.o[:ready]) == nil or safe(f) == true
   defp now(st), do: (st.o[:now] || fn -> System.os_time(:millisecond) end).()
   defp safe(f), do: (try do f.() catch _, _ -> nil end)
+
+  # callbacks are funs or {mod, fun, extra_args} (extra args first): an MFA survives hot loads of the
+  # module that built it, a closure held in this long-lived state does not (its code gets purged)
+  defp cb({m, f, a}, args), do: apply(m, f, a ++ args)
+  defp cb(f, args) when is_function(f), do: apply(f, args)
+
+  @doc false
+  def no_deliver(_sid, _text, _how), do: {:error, :no_deliver}
 
   defp run_task(f) do
     Task.Supervisor.start_child(Polianka.Tasks, fn -> try do f.() catch k, e -> Logger.warning("root task #{k}: #{inspect(e, limit: 5)}") end end)

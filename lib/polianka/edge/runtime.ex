@@ -698,12 +698,11 @@ defmodule Polianka.Edge.Runtime do
       st
     else
       m = mod(st)
-      deliver = fn sid, text, how ->
-        if how == "steer", do: m.request(sid, %{req: "soft_interrupt", content: text, urgent: false}), else: m.send_message(sid, text)
-      end
+      # MFA callbacks, not closures: the root outlives hot loads of this module
+      deliver = {__MODULE__, :root_deliver, [m]}
       sid = s["id"]
       # the root watches the manager session: a turn that ends idle confirms what it took, a crash re-sends
-      watch = [subscribe: fn id -> subscribe_session(m, id) end, idle: fn -> idle?(m, sid) end]
+      watch = [subscribe: {__MODULE__, :root_subscribe, [m]}, idle: {__MODULE__, :root_idle, [m, sid]}]
       opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: st.o[:repo] || st.root, deliver: deliver] ++ watch ++ (st.o[:root_opts] || [])
       case Polianka.Root.Server.start_link(opts) do
         {:ok, pid} -> ensure_hosts(%{st | roots: Map.put(st.roots, topic, pid)}, s)
@@ -713,6 +712,14 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp ensure_root(st, _), do: st
+
+  @doc false
+  def root_deliver(m, sid, text, "steer"), do: m.request(sid, %{req: "soft_interrupt", content: text, urgent: false})
+  def root_deliver(m, sid, text, _how), do: m.send_message(sid, text)
+  @doc false
+  def root_subscribe(m, id), do: subscribe_session(m, id)
+  @doc false
+  def root_idle(m, sid), do: idle?(m, sid)
 
   # the topic's host libraries (actions, watches, jobs feeds) under their own per-topic
   # supervisor, linked like the root; a crash there never touches the root or sessions

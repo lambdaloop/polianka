@@ -28,6 +28,22 @@ defmodule Polianka.Topic.NativeTest do
     :ok
   end
 
+  defp answered_broadcast(ask, timeout) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+
+    Stream.repeatedly(fn ->
+      left = max(deadline - System.monotonic_time(:millisecond), 0)
+
+      receive do
+        {:events, evs} ->
+          Enum.any?(evs, &match?(%{"type" => "ask.answered", "payload" => %{"ask" => ^ask, "answer" => %{"option" => "yes", "actor" => "human"}}}, &1))
+      after
+        left -> :timeout
+      end
+    end)
+    |> Enum.find(&(&1 in [true, :timeout])) == true
+  end
+
   defp create(name) do
     me = self()
     {:ok, r} = Topic.create(name, host: "edge-a", command: fn e, idem, cmd -> send(me, {:spawn, e, idem, cmd}); {:ok, "pending"} end)
@@ -61,7 +77,8 @@ defmodule Polianka.Topic.NativeTest do
     :ok = Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> t)
     assert {:error, {:invalid_option, _}} = Topic.command(t, %{"op" => "answer_ask", "node" => m, "args" => %{"ask" => "a_rt1", "option" => "maybe"}, "actor" => "human"})
     {:ok, c} = Topic.command(t, %{"op" => "answer_ask", "node" => m, "args" => %{"ask" => "a_rt1", "option" => "yes"}, "actor" => "human", "via" => "web"})
-    assert_receive {:events, [%{"type" => "ask.answered", "payload" => %{"ask" => "a_rt1", "answer" => %{"option" => "yes", "actor" => "human"}}}]}
+    # the answer may arrive batched with other broadcasts (follow catch-up), and slowly under load
+    assert answered_broadcast("a_rt1", 5_000)
     {:ok, asks} = Topic.rows(t, "asks")
     assert %{"status" => "answered"} = Enum.find(asks, &(&1["id"] == "a_rt1"))
     assert_receive {:native, task, "edge-a", id, %{"op" => "answer_ask", "args" => %{"ask" => "a_rt1"}}}
