@@ -20,4 +20,12 @@ defmodule PoliankaWeb.HubUiRowsTest do
     assert html =~ ~s(id="stale-pill") and html =~ "older release" and html =~ ~s(id="relaunch-now")
     refute render_component(&TopicLive.head_pills/1, t: row, online: true) =~ "stale-pill"
   end
+
+  test "rob5: fill_shape restores assigns missing after a hot reload" do
+    sock = %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, nid: "n1", node: nil}}
+    a = PoliankaWeb.SessionLive.fill_shape(sock).assigns
+    assert a.card_lo == :unloaded and a.cache_us == %{} and a.job_sheet == nil and a.card_pop == nil
+    assert a.nid == "n1"
+    assert {:cont, _} = PoliankaWeb.SessionLive.shape_info(:x, sock)
+  end
 end

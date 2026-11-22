@@ -37,6 +37,8 @@ defmodule PoliankaWeb.SessionLive do
       |> stream_configure(:entries, dom_id: &entry_dom_id/1)
       |> stream(:entries, [])
       |> stream(:live, [])
+      |> attach_hook(:shape_info, :handle_info, &__MODULE__.shape_info/2)
+      |> attach_hook(:shape_event, :handle_event, &__MODULE__.shape_event/3)
 
     {:ok, load(socket, nid)}
   end
@@ -54,6 +56,21 @@ defmodule PoliankaWeb.SessionLive do
   defp blank(nid) do
     [nid: nid, node: nil, error: nil, cursor: nil, more: false, empty: true, top: nil, tx_error: nil,
      pending: [], partial: nil, live: nil, live_ms: 0, live_top: nil, live_stalled: false, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, cache_us: %{}, menu_open: false, send_error: nil, page_title: "polianka"]
+  end
+
+  # Hot reload can add assigns that a running LV never got from mount (robustness 5): fill any
+  # missing default before each callback instead of crashing with KeyError. Remote captures only,
+  # so the hooks survive a module reload.
+  @doc false
+  def shape_info(_msg, socket), do: {:cont, fill_shape(socket)}
+  @doc false
+  def shape_event(_ev, _params, socket), do: {:cont, fill_shape(socket)}
+
+  @doc false
+  def fill_shape(%{assigns: a} = socket) do
+    defaults = blank(a[:nid]) ++ [job_sheet: nil, job_sheet_timer: false, card_pop: nil, card_extra: nil]
+    missing = for {k, v} <- defaults, not Map.has_key?(a, k), do: {k, v}
+    if missing == [], do: socket, else: Phoenix.Component.assign(socket, missing)
   end
 
   defp switch(socket, nid) do
