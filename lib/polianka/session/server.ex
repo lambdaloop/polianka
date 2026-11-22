@@ -72,7 +72,10 @@ defmodule Polianka.Session.Server do
 
   @doc "Like `send_message/2`; `cmd_id:` (hub command id) is recorded on the durable `user` event."
   def send_message(id, text, opts) when is_binary(text) do
-    msg = if c = opts[:cmd_id], do: %{"text" => text, "cmd_id" => to_string(c)}, else: text
+    msg = %{"text" => text}
+    msg = if c = opts[:cmd_id], do: Map.put(msg, "cmd_id", to_string(c)), else: msg
+    msg = if a = opts[:actor], do: Map.put(msg, "actor", to_string(a)), else: msg
+    msg = if map_size(msg) == 1, do: text, else: msg
     timed(:send_message, fn -> :gen_statem.call(via(id), {:send_message, msg}, 15_000) end)
   end
   def answer(id, text), do: timed(:answer, fn -> :gen_statem.call(via(id), {:answer, text}, 5_000) end)
@@ -475,6 +478,7 @@ defmodule Polianka.Session.Server do
     id = d.id
     Polianka.Tools.Ctx.build(id, d.topic, d.cwd, d.role, budget_ms: @tool_budget_ms,
       wt_root: topic_folder(d.cwd), emit: &Polianka.Edge.Runtime.HostDeps.emit/4,
+      actor: Map.get(d, :turn_actor), last_human: Map.get(d, :last_human), last_settled_at: Map.get(d, :last_settled_at),
       wake: fn handle, r -> send_message(id, "[polianka] #{handle} finished: #{custom_output(r) |> elem(0)}") end)
   end
 
@@ -662,6 +666,10 @@ defmodule Polianka.Session.Server do
     h = :crypto.hash(:sha256, [d.jsid || "", to_string(d.turns), text]) |> Base.encode16(case: :lower) |> binary_part(0, 16)
     ev = %{"ev" => "user", "id" => "#{d.jsid}:user:#{h}", "session_id" => d.jsid, "text" => text}
     d = Map.put(d, :own_sent, Enum.take([text | Map.get(d, :own_sent, [])], 20))
+    actor = if is_map(msg), do: msg["actor"]
+    d = Map.put(d, :turn_actor, actor || "agent")
+    d = if actor == "human", do: Map.put(d, :last_human, %{"text" => text, "at" => System.system_time(:millisecond)}), else: d
+    ev = if actor, do: Map.put(ev, "actor", actor), else: ev
     fanout(d, if(is_map(msg) and msg["cmd_id"], do: Map.put(ev, "cmd_id", msg["cmd_id"]), else: ev))
   end
 
@@ -759,14 +767,34 @@ defmodule Polianka.Session.Server do
     t = if kind == "model_info" and is_binary(ev["model"]), do: Turn.set_model(t, ev["model"], ev["provider"]), else: t
     t = Turn.observe(t, ev)
     ev = if kind == "turn_stopped", do: Map.put_new(ev, "id", "#{d.jsid}:turn_stopped:#{d.turns}"), else: ev
+    if kind == "user", do: root_wake(d, &Polianka.Root.Server.turn_started(&1, d.id))
     if kind in @turn_ends and not Map.has_key?(ev, "turn") do
       {s, t} = Turn.finish(t, ev)
+      # failed-turn auto-resume + manager wake (Root.Server.turn_ended/3): the plan rides on the
+      # turn summary so EdgeLink.Native emits turn.ended.auto_resume / a notify-gated turn.error
+      te = %{"outcome" => s["outcome"] || %{"turn_failed" => "errored", "turn_stopped" => "aborted"}[kind] || "done",
+             "error" => s["error"] || ev["reason"] || ev["error"], "name" => Map.get(d, :name), "last_text" => s["last_text"],
+             "stopped_by" => ev["stopped_by"]}
+      s = case root_wake(d, &Polianka.Root.Server.turn_ended(&1, d.id, te)) do
+        plan when is_map(plan) -> Map.put(s, "auto_resume", plan)
+        _ -> s
+      end
+      d = Map.put(d, :last_settled_at, System.system_time(:millisecond))
       {Map.put(d, :turn, t), Map.put(ev, "turn", s)}
     else
       {Map.put(d, :turn, t), ev}
     end
   end
   defp turn_track(d, ev), do: {d, ev}
+
+  # best effort: never let the root (or its absence) break the session loop
+  defp root_wake(d, f) do
+    with topic when is_binary(topic) <- Map.get(d, :topic), pid when is_pid(pid) <- Polianka.Root.Server.whereis(topic) do
+      try do f.(pid) catch _, _ -> nil end
+    else
+      _ -> nil
+    end
+  end
 
   # edge.db (via EdgeLink.Client) is the outbox: never wait, never keep a copy
   defp publish(d, %{"ev" => kind} = ev) when kind in @durable or kind == "text_delta" do

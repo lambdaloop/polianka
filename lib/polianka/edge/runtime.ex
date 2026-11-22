@@ -340,7 +340,7 @@ defmodule Polianka.Edge.Runtime do
   defp apply_cmd(op, c, st) when op in ["rpc", "send"] do
     r = c["rpc"] || get_in(c, ["args", "rpc"]) || c["args"] || c
     cid = c["cmd_id"] || c["id"]
-    with_live(c, st, fn s -> run(st, fn -> rpc(st, s, r, cid) end) end)
+    with_live(c, st, fn s -> run(st, fn -> rpc(st, s, r, cid, c["actor"]) end) end)
   end
 
   defp apply_cmd(op, c, st) when op in ["set_model", "set_thinking_level"] do
@@ -375,8 +375,31 @@ defmodule Polianka.Edge.Runtime do
             do: {"killed", "session.stopped", %{"reason" => c["reason"] || "killed"}},
             else: {"completed", "session.completed", reject_nil(%{"outcome" => get_in(c, ["args", "outcome"]) || c["outcome"]})}
         st = update(st, sid, %{"status" => status})
-        publish(st, s, type, p)
+        # quiet: core already recorded the lifecycle event (hub_kill / hub_session on core)
+        if c["quiet"] != true, do: publish(st, s, type, p)
         {ok(%{"session" => sid, "status" => status}), st}
+    end
+  end
+
+  # files a core tool wrote for this edge's checkout (hub_suggest: dev/suggestions/<id>.md);
+  # relative paths only, kept under `root`
+  defp apply_cmd("write_files", c, st) do
+    root = c["root"]
+    files = c["files"] || []
+    bad = Enum.find(files, fn f -> not is_binary(f["path"]) or Path.type(f["path"]) != :relative or ".." in Path.split(f["path"]) or not is_binary(f["text"]) end)
+    cond do
+      not is_binary(root) or Path.type(root) != :absolute -> {err("write_files: root must be an absolute path"), st}
+      bad != nil -> {err("write_files: bad file #{inspect(bad["path"])}"), st}
+      true ->
+        r =
+          Enum.reduce_while(files, :ok, fn f, :ok ->
+            dest = Path.join(root, f["path"])
+            with :ok <- File.mkdir_p(Path.dirname(dest)), :ok <- File.write(dest, f["text"]), do: {:cont, :ok}, else: (e -> {:halt, e})
+          end)
+        case r do
+          :ok -> {ok(%{"written" => Enum.map(files, & &1["path"])}), st}
+          {:error, e} -> {err("write_files: #{inspect(e)}"), st}
+        end
     end
   end
 
@@ -778,12 +801,14 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  defp rpc(st, s, r, cid \\ nil) do
+  defp rpc(st, s, r, cid \\ nil, actor \\ nil) do
     m = mod(st)
     id = s["id"]
-    # the hub command id lands on the durable user event (the transcript shows the prompt once)
+    # the hub command id lands on the durable user event (the transcript shows the prompt once);
+    # the actor ("human" when Lili sent it) feeds the human-only tool checks (hub_delegate, hub_session)
     send = fn msg ->
-      if is_binary(cid) and function_exported?(m, :send_message, 3), do: m.send_message(id, msg, cmd_id: cid), else: m.send_message(id, msg)
+      if (is_binary(cid) or is_binary(actor)) and function_exported?(m, :send_message, 3),
+        do: m.send_message(id, msg, cmd_id: cid, actor: actor), else: m.send_message(id, msg)
     end
     for req <- rpc_requests(r) do
       case req do

@@ -177,6 +177,37 @@ defmodule Polianka.ToolsTest do
 
       assert {:ok, %{"details" => %{"queued" => true}}} = Tools.call(ctx(), "hub_watch", args)
     end
+
+    test "hub_send and contact_parent go through core synchronously; queued only without core" do
+      me = self()
+      c = ctx(%{core: fn %{"tool" => t} = f, _ -> send(me, {:core, f}); {:ok, %{"text" => "Delivered to kid.", "to" => t}} end})
+      assert {:ok, %{"text" => "Delivered to kid."}} = Tools.call(c, "hub_send", %{"to" => "kid", "text" => "hi"})
+      assert_received {:core, %{"tool" => "hub_send"}}
+      refute_received {:outbox, _}
+      c2 = ctx(%{core: fn _, _ -> {:error, "unknown target nobody"} end})
+      assert {:error, "hub_send: unknown target nobody"} = Tools.call(c2, "hub_send", %{"to" => "nobody", "text" => "hi"})
+      assert {:ok, %{"text" => "Delivered to kid."}} = Tools.call(c, "contact_parent", %{"reason" => "done", "message" => "x"})
+      assert {:ok, %{"details" => %{"queued" => true}}} = Tools.call(ctx(), "hub_send", %{"to" => "kid", "text" => "hi"})
+      c3 = ctx(%{core: fn _, _ -> {:error, :offline} end})
+      assert {:ok, %{"details" => %{"queued" => true}}} = Tools.call(c3, "hub_send", %{"to" => "kid", "text" => "hi"})
+    end
+
+    test "lifecycle tools are answered by core with the turn's actor and Lili's words" do
+      me = self()
+      c = ctx(%{actor: "human", last_human: %{"text" => "done"}, core: fn f, _ -> send(me, {:core, f}); {:ok, %{"text" => "Stopped kid."}} end})
+      for {t, a} <- [{"hub_kill", %{"id" => "kid"}}, {"hub_session", %{"op" => "complete", "name" => "kid"}}] do
+        assert {:ok, %{"text" => "Stopped kid."}} = Tools.call(c, t, a)
+        assert_received {:core, %{"tool" => ^t, "actor" => "human", "last_human" => %{"text" => "done"}}}
+      end
+      refute_received {:outbox, _}
+      assert {:error, "hub_kill: core unavailable" <> _} = Tools.call(ctx(), "hub_kill", %{"id" => "kid"})
+      refute_received {:outbox, _}
+    end
+
+    test "edge-only tools with no route here are refused, not queued" do
+      assert {:error, "hub_access_request: not available on this host yet" <> _} = Tools.call(ctx(), "hub_access_request", %{"add" => [%{"path" => "/x", "mode" => "read"}], "why" => "x"})
+      refute_received {:outbox, _}
+    end
   end
 
   describe "10 s budget (§13a)" do
