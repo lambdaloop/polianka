@@ -123,7 +123,7 @@ defmodule Polianka.Session.TurnEventsTest do
     push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-sonnet-4-6", "reasoning_effort" => "low"})
     refute_receive {:session_event, ^id, %{"ev" => "model_change"}}, 300
     push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-opus-4-7", "reasoning_effort" => "low"})
-    assert_receive {:session_event, ^id, %{"ev" => "model_change", "text" => "claude/claude-opus-4-7", "model" => "claude/claude-opus-4-7"}}, 2_000
+    assert_receive {:session_event, ^id, %{"ev" => "model_change", "text" => "anthropic/claude-opus-4-7", "model" => "anthropic/claude-opus-4-7"}}, 2_000
     push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-opus-4-7", "reasoning_effort" => "high"})
     assert_receive {:session_event, ^id, %{"ev" => "model_change", "text" => "thinking: high", "level" => "high"}}, 2_000
   end

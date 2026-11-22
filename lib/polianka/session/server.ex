@@ -1073,7 +1073,7 @@ defmodule Polianka.Session.Server do
       {m0, e0} ->
         {m, e} = now
         d = Map.put(d, :model_seen, now)
-        spec = if is_binary(ev["provider"]) and ev["provider"] != "", do: "#{ev["provider"]}/#{m}", else: m
+        spec = model_spec(ev["provider"], m)
         id = "#{d.jsid}:model:#{System.unique_integer([:positive])}"
         cond do
           m != m0 and is_binary(m) -> fanout(d, %{"ev" => "model_change", "text" => spec, "model" => spec, "level" => e, "id" => id})
@@ -1643,4 +1643,20 @@ defmodule Polianka.Session.Server do
     epoch = Map.get(d, :daemon_epoch) || Daemon.epoch(Map.get(d, :run)) || "nd"
     "#{Map.get(d, :jsid) || Map.get(d, :id)}/#{epoch}/#{cid}"
   end
+
+  # The model as the picker and TS rows name it ("anthropic/claude-sonnet-5-5"): jcode's model_info
+  # carries the provider's display name ("Claude"), so map it to the provider key.
+  @provider_keys %{"claude" => "anthropic", "anthropic" => "anthropic", "claude-oauth" => "anthropic",
+                   "openai" => "openai", "chatgpt" => "openai", "deepseek" => "deepseek", "gemini" => "google",
+                   "google" => "google", "openrouter" => "openrouter"}
+  @doc false
+  def model_spec(provider, m) when is_binary(provider) and provider != "" and is_binary(m) do
+    if String.contains?(m, "/") do
+      m
+    else
+      p = String.downcase(provider)
+      "#{Map.get(@provider_keys, p, p)}/#{m}"
+    end
+  end
+  def model_spec(_, m), do: m
 end
