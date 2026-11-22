@@ -86,7 +86,7 @@ defmodule PoliankaWeb.SettingsLive do
       </section>
 
       <section class="card" id="workstations"><h2>Workstations</h2>
-        <p :if={@pending != []} class="small">Pending pairing: <a :for={p <- @pending} href={"/pair?code=#{p["code"]}"} class="chip">{p["code"]}</a></p>
+        <p :if={@pending != []} class="small">Pending pairing: <a :for={p <- @pending} href={"/pair/#{p["code"]}"} class="chip">{p["code"]}</a></p>
         <div :for={h <- @workstations} class="small" id={"host-#{h["alias"]}"}>
           <strong>{h["alias"]}</strong> <span class="muted">{h["hostname"]} {h["source"]}</span>
           <span :if={h["revoked_at"]} class="chip">revoked</span>

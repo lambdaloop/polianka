@@ -62,27 +62,6 @@ defmodule PoliankaWeb.PagesHubTest do
     {:ok, conn: build_conn()}
   end
 
-  test "pair: a workstation start shows on /pair, Approve lets the poll claim a token", %{conn: conn} do
-    %{"code" => code, "pair_id" => pid, "poll_secret" => sec} = HostStore.start("lab1", "lab1.local", "10.0.0.5")
-    {:ok, view, html} = live_isolated(conn, PoliankaWeb.PairLive, session: %{"code" => code})
-    assert html =~ "lab1.local"
-    view |> element("#approve") |> render_click()
-    assert render(view) =~ "Approved"
-    assert %{"state" => "claimed", "token" => tok} = HostStore.poll(pid, sec)
-    assert {:ok, "lab1"} = HostStore.check(tok)
-    # a second decision is refused, shown as a message
-    assert view |> element("#code-form") |> render_submit(%{"code" => code}) =~ "claimed"
-  end
-
-  test "pair: unknown code says so; deny works", %{conn: conn} do
-    {:ok, _v, html} = live_isolated(conn, PoliankaWeb.PairLive, session: %{"code" => "ZZZZ-ZZZZ"})
-    assert html =~ "No pairing request"
-    %{"code" => code} = HostStore.start("lab2", "h2", "10.0.0.6")
-    {:ok, v, _} = live_isolated(conn, PoliankaWeb.PairLive, session: %{"code" => code})
-    v |> element("#deny") |> render_click()
-    assert HostStore.find(code)["state"] == "denied"
-  end
-
   test "settings: add and revoke a workstation, change password, default models, data saver", %{conn: conn} do
     {:ok, v, html} = live_isolated(conn, PoliankaWeb.SettingsLive, session: %{"user" => "lili", "live_socket_id" => "s1"})
     assert html =~ "Signed in as lili"
@@ -153,6 +132,6 @@ defmodule PoliankaWeb.PagesHubTest do
 
   test "routes exist" do
     paths = Enum.map(PoliankaWeb.Router.__routes__(), & &1.path)
-    for p <- ~w(/settings /pair /archive /r/:rid /t/:tid/settings), do: assert(p in paths)
+    for p <- ~w(/settings /archive /r/:rid /t/:tid/settings), do: assert(p in paths)
   end
 end

@@ -34,6 +34,9 @@ defmodule PoliankaWeb.Router do
     get "/login", LoginController, :new
     post "/login", LoginController, :create
     post "/logout", LoginController, :delete
+    get "/sw.js", PwaController, :sw
+    get "/manifest.webmanifest", PwaController, :manifest
+    get "/offline", PwaController, :offline
   end
 
   scope "/", PoliankaWeb do
@@ -73,7 +76,6 @@ defmodule PoliankaWeb.Router do
       live "/search", SearchLive
       # hub pages lane
       live "/settings", SettingsLive
-      live "/pair", PairLive
       live "/archive", ArchiveLive
       live "/r/:rid", ResultLive
       live "/t/:tid/settings", TopicSettingsLive
