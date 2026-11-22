@@ -577,7 +577,7 @@ defmodule Polianka.Session.Server do
 
   @doc false
   def connect(a, conn, owner) do
-    case Daemon.ensure(Map.to_list(a)) do
+    case if(sandbox_refused?(a[:role], a[:sandbox]), do: :sandbox_required, else: Daemon.ensure(Map.to_list(a))) do
       {:ok, how} ->
         opts = [socket: Daemon.paths(a.run).api, deadline: a.deadline, jsid: a.jsid, cwd: a.cwd,
                 tools: tools(a.policy, a[:role], a[:sandbox] != nil), owner_token: a.owner_token, client: a.client]
@@ -1436,10 +1436,21 @@ defmodule Polianka.Session.Server do
   defp permanent_cause(d) do
     bin = Daemon.configured_bin(d.jcode_bin)
     cond do
+      sandbox_refused?(d.role, d.sandbox) -> "sandbox_required"
       not is_binary(bin) or not executable?(bin) -> "missing_binary"
       is_binary(d.cwd) and not File.dir?(d.cwd) -> "bad_config"
       true -> nil
     end
+  end
+
+  @doc """
+  J39 (TS jcode-host: "children require a working sandbox"): with `config :polianka,
+  :require_child_sandbox` on, a session that is not the manager/root never starts without a
+  sandbox (it parks errored with `sandbox_required`).
+  """
+  def sandbox_refused?(role, sandbox) do
+    Application.get_env(:polianka, :require_child_sandbox, false) == true and sandbox in [nil, false, :none, "none"] and
+      to_string(role) not in ["manager", "root"]
   end
 
   defp executable?(bin) do
