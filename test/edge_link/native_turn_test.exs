@@ -31,6 +31,15 @@ defmodule Polianka.EdgeLink.NativeTurnTest do
               "payload" => %{"error" => "429 rate limit exceeded", "retryable" => true, "error_class" => "rate_limit", "label" => "rate limit", "auto_retrying" => false}}] = evs
   end
 
+  test "turn_failed with an auto-resume plan: hub-only until notify, auto_resume on turn.ended, transcript error row" do
+    plan = %{"attempts" => 0, "in_s" => 60, "notify" => false, "auto_retrying" => true, "since" => "2026-01-01T00:00:00.000Z", "max" => 8}
+    ev = link(%{"ev" => "turn_failed", "id" => "j:tf:3", "sid" => "s_1", "reason" => "ECONNRESET", "turn" => %{"auto_resume" => plan}})
+    assert [%{"type" => "turn.ended", "payload" => %{"auto_resume" => %{"attempt" => 1, "in_s" => 60, "max" => 8}}}] = Native.protocol_events(ev)
+    notify = link(%{"ev" => "turn_failed", "id" => "j:tf:4", "sid" => "s_1", "reason" => "ECONNRESET", "turn" => %{"auto_resume" => %{plan | "notify" => true, "attempts" => 3}}})
+    assert [_, %{"type" => "turn.error", "payload" => %{"auto_retrying" => true, "attempts" => 3, "since" => "2026-01-01T00:00:00.000Z"}}] = Native.protocol_events(notify)
+    assert [%{"entry_id" => "err:j:tf:3", "kind" => "error", "role" => "system", "text" => "Turn failed (network): ECONNRESET · auto-retry in 60 s"}] = Native.entries(ev)
+  end
+
   test "non-turn events and events without sid -> nothing" do
     assert Native.protocol_events(link(%{"ev" => "text_done", "id" => "x", "sid" => "s_1", "text" => "hi"})) == []
     assert Native.protocol_events(link(%{"ev" => "turn_done", "id" => "x"})) == []
