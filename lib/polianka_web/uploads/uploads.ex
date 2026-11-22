@@ -143,14 +143,46 @@ defmodule PoliankaWeb.Uploads do
   @doc "True when the params name any attachment (complete or not)."
   def any?(p), do: list(p["images"]) != [] or list(p["files"]) != []
 
-  # TS re-encodes to a ≤2048 px JPEG with PIL; there is no image library here, so a browser-renderable
-  # image goes as-is (its mime kept), anything else is dropped.
+  # TS (routes.py) re-encodes to a ≤2048 px JPEG (quality 90) and keeps that copy as a derived blob, so the
+  # model gets a bounded image and the thumbnail resolves. Done with ImageMagick when it is installed; when it
+  # is missing or fails, a browser-renderable original goes as-is (its mime kept), anything else is dropped.
   defp image_content(sha) do
-    with %{"mime" => m} when m in @image_mimes <- row(sha), {:ok, bytes} <- Blobs.get(sha, store: store()) do
-      %{"type" => "image", "data" => Base.encode64(bytes), "mimeType" => m}
+    with %{"mime" => m} <- row(sha), {:ok, bytes} <- Blobs.get(sha, store: store()) do
+      case String.starts_with?(to_string(m), "image/") && jpeg(bytes) do
+        {:ok, j} ->
+          Blobs.put(j, store: store(), mime: "image/jpeg", origin: "derived")
+          %{"type" => "image", "data" => Base.encode64(j), "mimeType" => "image/jpeg"}
+
+        _ when m in @image_mimes ->
+          %{"type" => "image", "data" => Base.encode64(bytes), "mimeType" => m}
+
+        _ ->
+          nil
+      end
     else
       _ -> nil
     end
+  end
+
+  @doc "`{:ok, jpeg}`: `bytes` re-encoded as a JPEG no larger than 2048 px on its longer side (first frame)."
+  def jpeg(bytes) when is_binary(bytes) do
+    with exe when is_binary(exe) <- Application.get_env(:polianka, :convert_exe) || System.find_executable("convert") do
+      tmp = Path.join(System.tmp_dir!(), "plk-img-" <> Base.url_encode64(:crypto.strong_rand_bytes(9), padding: false))
+      File.write!(tmp, bytes)
+
+      try do
+        case System.cmd(exe, [tmp <> "[0]", "-auto-orient", "-resize", "2048x2048>", "-background", "white", "-flatten", "-quality", "90", "jpeg:-"], stderr_to_stdout: false) do
+          {<<0xFF, 0xD8, _::binary>> = j, 0} -> {:ok, j}
+          _ -> :error
+        end
+      after
+        File.rm(tmp)
+      end
+    else
+      _ -> :error
+    end
+  rescue
+    _ -> :error
   end
 
   @doc """

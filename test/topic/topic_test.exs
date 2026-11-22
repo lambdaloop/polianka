@@ -339,6 +339,12 @@ defmodule Polianka.TopicTest do
     assert {{:close, 4006, "topic_deleted"}, _} = WsClient.recv(c)
   end
 
+  test "H41: ext events for a deleted topic are refused, not appended", %{topic: t} do
+    {:ok, _} = Topic.ensure_started(t)
+    {:ok, _} = Topic.append(t, [%{"type" => "topic.deleted", "payload" => %{"name" => "x"}}])
+    assert {:error, :topic_deleted} = Topic.call(t, {:ext_events, self(), [%{"type" => "x"}]}, 5_000)
+  end
+
   test "query frames: inbox, stale_topics, seen; others not_supported", %{topic: t, port: port} do
     {_, c} = connect(port, t)
     q = fn c, id, op, args ->

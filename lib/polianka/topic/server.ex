@@ -467,6 +467,9 @@ defmodule Polianka.Topic.Server do
     end
   end
 
+  # H41: a deleted topic refuses further frames even from a root still connected from before the delete
+  def handle_call({:ext_events, _pid, _envs}, _from, %{deleted: true} = st), do: {:reply, {:error, :topic_deleted}, st}
+
   def handle_call({:ext_events, pid, envs}, _from, st) do
     if current?(st, pid) do
       now = System.monotonic_time(:millisecond)
