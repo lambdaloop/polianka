@@ -1,0 +1,99 @@
+defmodule Polianka.Broker.Grants do
+  @moduledoc """
+  Broker grants as hub events plus an edge-side projection.
+
+  A topic24 approval becomes a `grant.changed` event (`op: created`, `GrantChangedPayload`),
+  published to core (where `Polianka.Projection.Ledger.grant_changed/2` projects it into the
+  `grants` table) and reduced here into the edge's own projection, which the broker reads on
+  every request. Revocation is `grant.changed` `op: revoked` through the same path.
+
+  The edge projection is a JSON file (`path/0`: `<data_dir>/broker_grants.json`), written
+  atomically under a global lock. Broker grants are scoped to a topic (`scope.topic`), not to a
+  session. Each projected grant also carries `id` and `fields` (the attrs), the shape
+  `Polianka.Actions.Server` matches its own action grants against.
+  """
+  alias Polianka.EventStore.Fsync
+
+  @doc "Default projection file."
+  def path do
+    dir = Application.get_env(:polianka, :data_dir) || Path.join(System.tmp_dir!(), "polianka")
+    Path.join(dir, "broker_grants.json")
+  end
+
+  @doc "Projection state: `%{grant_id => grant}`."
+  def load(path \\ path()) do
+    with {:ok, b} <- File.read(path), {:ok, %{} = m} <- JSON.decode(b), do: m, else: (_ -> %{})
+  end
+
+  @doc "Reduce one `grant.changed` payload (or event with `payload`) into the projection."
+  def reduce(grants, %{"payload" => %{} = p} = ev), do: reduce(grants, Map.put_new(p, "topic", ev["topic"]))
+
+  def reduce(grants, %{"op" => "created", "grant" => gid} = p) do
+    scope = p["scope"] || %{}
+
+    Map.put(grants, gid, %{
+      "grant" => gid,
+      "id" => gid,
+      "cls" => p["cls"] || p["class"],
+      "scope" => scope,
+      "fields" => Map.drop(p, ["op", "grant"]),
+      "class" => p["class"] || p["d12_class"],
+      "pattern" => scope["pattern"],
+      "topic" => scope["topic"] || p["topic"],
+      "session" => p["session"],
+      "expires_at" => p["expires_at"],
+      "ask" => p["ask"],
+      "by" => p["by"],
+      "state" => "open"
+    })
+  end
+
+  def reduce(grants, %{"op" => op, "grant" => gid}) when op in ["revoked", "expired"] do
+    case grants[gid] do
+      nil -> grants
+      g -> Map.put(grants, gid, Map.put(g, "state", op))
+    end
+  end
+
+  def reduce(grants, _), do: grants
+
+  @doc "Apply a `grant.changed` payload to the projection file; returns the new projection."
+  def record(path \\ path(), payload) do
+    :global.trans({__MODULE__, path}, fn ->
+      g = reduce(load(path), payload)
+      File.mkdir_p!(Path.dirname(path))
+      :ok = Fsync.write_atomic(path, JSON.encode!(g))
+      g
+    end)
+  end
+
+  @doc "Open grants as a list (the `Actions.Defaults.grants/0` shape)."
+  def list(path \\ path()), do: load(path) |> Map.values() |> Enum.filter(&(&1["state"] == "open"))
+
+  @doc "`grant.changed` created payload for a broker topic24 approval."
+  def created_payload(attrs) do
+    c = attrs["class"] || attrs["cls"]
+    scope = Map.merge(attrs["scope"] || %{}, Map.reject(%{"class" => c, "pattern" => attrs["pattern"], "topic" => attrs["topic"]}, fn {_, v} -> v == nil end))
+    gid = attrs["grant"] || "gr_" <> (:crypto.strong_rand_bytes(8) |> Base.hex_encode32(case: :lower, padding: false))
+
+    %{
+      "op" => "created",
+      "grant" => gid,
+      "class" => c,
+      "d12_class" => c,
+      "cls" => attrs["cls"],
+      "scope" => scope,
+      "session" => attrs["session"],
+      "ask" => attrs["ask"],
+      "by" => attrs["by"] || "human",
+      "via" => attrs["via"] || "card",
+      "when" => attrs["when"],
+      "expires_at" => attrs["expires_at"],
+      "allows" => attrs["allows"] || attrs["note"]
+    }
+    |> Map.reject(fn {_, v} -> v == nil end)
+  end
+
+  @doc "`grant.changed` revoked payload."
+  def revoked_payload(gid, via \\ "revoke"), do: %{"op" => "revoked", "grant" => gid, "via" => via}
+end

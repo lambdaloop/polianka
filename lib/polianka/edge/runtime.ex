@@ -18,6 +18,8 @@ defmodule Polianka.Edge.Runtime do
     * `set_model` - as the rpc type of the same name.
     * `answer_ask` - `ask`, `option` | `text` | `answers`: answers a pending jcode
       question, else delivers `[polianka answer] ...` as a message (TS asks.ts).
+    * `broker_answer` - `ask`, `option` (`once` | `topic24` | `deny`), `approver`: Lili's
+      answer to a broker card, applied to this edge's `Polianka.Broker` (`Broker.Glue.answer/4`).
     * `complete_session` - stops the session, publishes `session.completed`.
     * `kill` - stops the session, publishes `session.stopped`.
     * `resume` - restarts a stopped session or resumes an errored one.
@@ -274,21 +276,18 @@ defmodule Polianka.Edge.Runtime do
 
   defp apply_cmd("answer_ask", c, st) do
     a = Map.merge(c["args"] || %{}, Map.take(c, ~w(ask option text answers)))
-    with_live(c, st, fn s ->
-      text = Prompts.answer_text(a)
-      m = mod(st)
-      root = st.roots[s["topic"]]
-      ask = Map.merge(%{"id" => a["ask"], "session" => s["id"]}, a["ask_record"] || %{})
-      kids = st.sessions |> Map.values() |> Enum.filter(&(&1["topic"] == s["topic"])) |> Map.new(&{&1["id"], %{}})
-      run(st, fn ->
-        case m.answer(s["id"], text) do
-          :ok -> :ok
-          # TS deliverAnswer: routed by the topic root (manager: follow-up/steer, child, held, handlers)
-          _ when is_pid(root) -> Polianka.Root.Server.deliver_answer(root, ask, text, a, %{children: kids, manager_idle: idle?(m, s["id"])})
-          _ -> m.send_message(s["id"], text)
-        end
-      end)
-    end)
+    # a broker card's outcome reaches the session as the broker's one result message
+    if broker_card?(st, a["ask"]), do: {ok(%{"ask" => a["ask"], "broker" => true}), st}, else: answer_ask(c, a, st)
+  end
+
+  # a broker card answered on core (PoliankaWeb.Actions.answer_ask): approve/deny on this edge's
+  # broker; the ask id is the broker's idempotency key, so a resent command never runs twice
+  defp apply_cmd("broker_answer", c, st) do
+    a = Map.merge(c["args"] || %{}, Map.take(c, ~w(ask option approver)))
+    case Polianka.Broker.Glue.answer(st.o[:broker] || Polianka.Broker, a["ask"], a["approver"] || "lili", a["option"]) do
+      {:error, why} -> {err("broker_answer: #{inspect(why)}"), st}
+      r -> {ok(%{"ask" => a["ask"], "result" => inspect(r)}), st}
+    end
   end
 
   defp apply_cmd(op, c, st) when op in ["complete_session", "kill"] do
@@ -619,6 +618,35 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp safe_info(m, id), do: (try do m.info(id) catch _, _ -> nil end)
+
+  defp broker_card?(st, id) when is_binary(id) do
+    String.starts_with?(id, "br") and
+      (try do
+         Polianka.Broker.get(st.o[:broker] || Polianka.Broker, id) != nil
+       catch
+         :exit, _ -> false
+       end)
+  end
+
+  defp broker_card?(_, _), do: false
+
+  defp answer_ask(c, a, st) do
+    with_live(c, st, fn s ->
+      text = Prompts.answer_text(a)
+      m = mod(st)
+      root = st.roots[s["topic"]]
+      ask = Map.merge(%{"id" => a["ask"], "session" => s["id"]}, a["ask_record"] || %{})
+      kids = st.sessions |> Map.values() |> Enum.filter(&(&1["topic"] == s["topic"])) |> Map.new(&{&1["id"], %{}})
+      run(st, fn ->
+        case m.answer(s["id"], text) do
+          :ok -> :ok
+          # TS deliverAnswer: routed by the topic root (manager: follow-up/steer, child, held, handlers)
+          _ when is_pid(root) -> Polianka.Root.Server.deliver_answer(root, ask, text, a, %{children: kids, manager_idle: idle?(m, s["id"])})
+          _ -> m.send_message(s["id"], text)
+        end
+      end)
+    end)
+  end
 
   # ------------------------------------------------------------ helpers
 

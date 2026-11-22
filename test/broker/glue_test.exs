@@ -16,7 +16,7 @@ defmodule Polianka.Broker.GlueTest do
         name: name,
         data_dir: Path.join(ctx.tmp_dir, "data"),
         writable_roots: [ctx.tmp_dir],
-        grants: fn sid -> Glue.broker_grants(Agent.get(store, & &1), sid) end,
+        grants: fn sid, topic -> Glue.broker_grants(Agent.get(store, & &1), sid, topic) end,
         create_grant: fn sid, gr -> Agent.update(store, &[Glue.grant_attrs(sid, gr) | &1]) end,
         emit: fn type, m -> send(me, {:event, type, m}) end,
         deliver: fn sid, r -> send(me, {:delivered, sid, Glue.result_text(r)}) end,
@@ -86,6 +86,11 @@ defmodule Polianka.Broker.GlueTest do
     refute_received {:card, _, _, _, _}
     assert_receive {:exec, argv}, 2000
     assert List.last(argv) == "other.sh"
+
+    # the grant is per topic: the same request from another topic asks again
+    assert {:ok, %{"details" => %{"state" => "asked"}}} =
+             Polianka.Tools.call(%{t | topic: "t2"}, "hub_run_approved", args(ctx, %{"argv" => ["sbatch", "third.sh"]}))
+    assert_receive {:card, "ask.created", _, %{"topic" => "t2"}, _}, 2000
   end
 
   test "deny → nothing runs", ctx do

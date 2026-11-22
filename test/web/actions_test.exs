@@ -27,6 +27,28 @@ defmodule PoliankaWeb.ActionsTest do
     end
   end
 
+  defmodule FakeCore do
+    use GenServer
+    def init(t), do: {:ok, t}
+    def handle_call({:owner, sid}, _, t), do: {:reply, if(sid != nil, do: "ws1"), t}
+    def handle_call({:command, edge, idem, cmd, ttl}, _, t), do: (send(t, {:core_cmd, edge, idem, cmd, ttl}); {:reply, :ok, t})
+  end
+
+  test "broker card answered remotely → EdgeLink broker_answer command to the session's edge", c do
+    aid = "br#{System.unique_integer([:positive])}"
+    opts = [%{"id" => "once", "label" => "Run once"}, %{"id" => "topic24", "label" => "24h"}, %{"id" => "deny", "label" => "Deny"}]
+    {:ok, _} = PoliankaWeb.Read.table(c.topic, "asks", [])
+    {:ok, _} = Topic.append(c.topic, [Fixtures.ev(c.child, "ask.created", %{"id" => aid, "node" => c.child, "takeaway" => "Run sbatch",
+            "irreversible_class" => "jobs", "status" => "open", "options" => opts})])
+    {:ok, core} = GenServer.start_link(FakeCore, self())
+    r = Actions.answer_ask(aid, "once", topic: c.topic, broker: :no_such_broker, edge_core: core, approver: "lili")
+    assert_receive {:core_cmd, "ws1", "broker:" <> ^aid, cmd, ttl}, 2000
+    assert cmd == %{"op" => "broker_answer", "ask" => aid, "option" => "once", "approver" => "lili", "session" => c.child}
+    assert ttl > 0
+    # the card itself still resolves on the session (answer_ask), which skips broker delivery
+    check(c, r, "answer_ask", %{"ask" => aid, "option" => "once"})
+  end
+
   test "op mapping", c do
     t = [topic: c.topic]
     check(c, Actions.send(c.child, "hi"), "rpc", %{"rpc" => %{"type" => "prompt", "message" => "hi", "streamingBehavior" => "steer"}})

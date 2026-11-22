@@ -6,13 +6,16 @@ defmodule Polianka.Actions.Defaults do
   """
   require Logger
 
-  def emit(_type, _sid, _payload, _takeaway), do: :ok
+  @doc "Publish a hub event for the session through the edge link (no-op without a link)."
+  def emit(type, sid, payload, takeaway), do: Polianka.Broker.Glue.publish(sid, nil, type, payload || %{}, takeaway)
   def note(_sid, _text, _wake), do: :ok
   def manager_line(_sid, _text), do: :ok
   def post(_attrs, _sid), do: nil
   def who(_sid), do: nil
-  def grants, do: []
-  def create_grant(_attrs), do: nil
+  @doc "Open grants from the edge projection of `grant.changed` events (`Polianka.Broker.Grants`)."
+  def grants, do: Polianka.Broker.Grants.list()
+  @doc "Create a grant: a `grant.changed` hub event plus the edge projection; returns its id."
+  def create_grant(attrs), do: Polianka.Broker.Glue.create_grant(attrs)
   def log(m), do: Logger.info(m)
   def now_ms, do: System.system_time(:millisecond)
   def env, do: Polianka.Actions.Runner.runner_env() |> Enum.to_list()
