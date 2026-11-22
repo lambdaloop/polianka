@@ -386,7 +386,7 @@ defmodule Polianka.Edge.Runtime do
     r = if r["type"] == "abort" and r["send_now"] != true and c["actor"] in [nil, "human", "lili"],
           do: Map.put(r, "stopped_by", reject_nil(%{"by" => "lili", "via" => c["via"], "at" => System.os_time(:millisecond), "cmd" => cid})), else: r
     case with_live(c, st, fn s -> run(st, fn -> rpc(st, s, r, cid, c["actor"]) end) end) do
-      {%{"accepted" => true} = reply, st} -> {reply, human_control(st, sid(c), r, c)}
+      {%{"accepted" => true} = reply, st} -> {reply, human_control(input_events(st, sid(c), r, c, cid), sid(c), r, c)}
       res -> res
     end
   end
@@ -662,6 +662,68 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # R38: web topic_settings (llm_ranking, auto_approve_starts, auto_relaunch); `from` makes it undoable
+  @topic_keys ~w(llm_ranking auto_approve_starts auto_relaunch)
+  defp apply_cmd("topic_settings", c, st) do
+    topic = c["topic"] || get_in(c, ["args", "topic"]) || (st.sessions[sid(c)] || %{})["topic"]
+    patch = Map.take(get_in(c, ["args", "patch"]) || c["patch"] || %{}, @topic_keys)
+    cond do
+      not is_binary(topic) -> {err("topic_settings: topic required"), st}
+      patch == %{} -> {err("topic_settings: patch needs one of #{Enum.join(@topic_keys, ", ")}"), st}
+      true ->
+        all = Map.get(st, :topic_settings, %{})
+        cur = all[topic] || %{}
+        from = Map.new(Map.keys(patch), &{&1, cur[&1]})
+        all = Map.put(all, topic, Map.merge(cur, patch))
+        :ok = EdgeStore.kv_put(st.db, "topic_settings", all)
+        st = Map.put(st, :topic_settings, all)
+        publish(st, %{"id" => topic, "topic" => topic}, "topic.settings_changed",
+          reject_nil(%{"patch" => patch, "from" => from, "actor" => c["actor"] || "human", "via" => c["via"]}))
+        {ok(%{"topic" => topic, "settings" => all[topic]}), st}
+    end
+  end
+
+  # R20: a session's mode (build/ops/studio/thread...) switched from the web
+  defp apply_cmd("set_mode", c, st) do
+    sid = sid(c)
+    mode = get_in(c, ["args", "mode"]) || c["mode"]
+    case st.sessions[sid] do
+      nil -> {err("set_mode: unknown session #{inspect(sid)}"), st}
+      _ when not is_binary(mode) or mode == "" -> {err("set_mode: mode required"), st}
+      s ->
+        st = update(st, sid, %{"mode" => mode})
+        publish(st, s, "mode.changed", reject_nil(%{"node" => sid, "from" => s["mode"] || get_in(s, ["spawn", "mode"]), "to" => mode, "actor" => c["actor"], "via" => c["via"]}))
+        {ok(%{"session" => sid, "mode" => mode}), st}
+    end
+  end
+
+  # R8: web ledger edits (append / supersede / revert) become ledger.appended on the topic
+  defp apply_cmd("ledger", c, st) do
+    a = c["args"] || %{}
+    e = a["entry"] || %{}
+    topic = c["topic"] || a["topic"] || (st.sessions[sid(c)] || %{})["topic"]
+    by = reject_nil(%{"kind" => c["actor"] || "human", "via" => c["via"], "node" => c["node"]})
+    ts = System.os_time(:millisecond)
+    payload =
+      case {a["op"], e} do
+        {_, %{"kind" => "status"}} ->
+          %{"kind" => "status", "status" => reject_nil(%{"target" => e["target"], "op" => e["op"], "by" => by, "note" => e["note"], "ts" => ts})}
+        {"revert", %{"id" => id}} ->
+          %{"kind" => "status", "status" => reject_nil(%{"target" => id, "op" => "revert", "by" => by, "note" => e["note"], "ts" => ts})}
+        {op, %{"text" => t}} when op in ["append", "supersede", nil] and is_binary(t) ->
+          id = e["id"] || "L" <> Integer.to_string(ts, 36) <> Integer.to_string(:rand.uniform(1295), 36)
+          %{"kind" => "entry", "entry" => reject_nil(Map.merge(e, %{"id" => id, "type" => e["type"] || "note", "by" => by, "ts" => ts}))}
+        _ -> nil
+      end
+    cond do
+      not is_binary(topic) -> {err("ledger: topic required"), st}
+      payload == nil -> {err("ledger: op #{inspect(a["op"])} needs an entry with text, id or kind status"), st}
+      true ->
+        publish(st, %{"id" => c["node"] || topic, "topic" => topic}, "ledger.appended", payload)
+        {ok(%{"topic" => topic, "ledger" => payload}), st}
+    end
+  end
+
   defp apply_cmd(op, _c, st), do: {err("unknown op #{inspect(op)}"), st}
 
   defp set_access(st, sid, s, acc, widened?, c) do
@@ -756,6 +818,18 @@ defmodule Polianka.Edge.Runtime do
         if s["stopped_by"], do: flush_held(update(st, sid, %{"stopped_by" => nil}), sid), else: st
       _ -> st
     end
+  end
+
+  # R2/R3: Lili's prompt is recorded (input.received closes her open reports) and its hand-off
+  # to the daemon confirmed (input.delivered)
+  defp input_events(st, sid, r, c, cid) do
+    s = st.sessions[sid]
+    if s && r["type"] in ["prompt", "follow_up", "steer", nil] && is_binary(r["message"]) && c["actor"] in [nil, "human", "lili"] do
+      base = reject_nil(%{"node" => sid, "cmd" => cid, "via" => c["via"]})
+      publish(st, s, "input.received", Map.merge(base, %{"actor" => "human", "kind" => r["type"] || "prompt", "text" => r["message"]}))
+      publish(st, s, "input.delivered", Map.merge(base, %{"how" => if(held?(st, sid), do: "held", else: r["type"] || "prompt")}))
+    end
+    st
   end
 
   defp pause_one(st, sid, reason, c, extra) do
