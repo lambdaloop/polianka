@@ -203,10 +203,17 @@ defmodule Polianka.Session.ServerTest do
   end
 
   test "code_change upgrades the v1 map state" do
-    {:ok, :idle, %Data{id: "x", turns: 3, vsn: 3, subs: %{}}} = Server.code_change(1, :idle, %{id: "x", turns: 3, sock: nil}, [])
+    {:ok, :idle, %Data{id: "x", turns: 3, vsn: 4, subs: %{}}} = Server.code_change(1, :idle, %{id: "x", turns: 3, sock: nil}, [])
     # v2: struct-like map with an outbox and a subs list
-    {:ok, :working, %Data{vsn: 3, topic: "y", subs: subs}} =
+    {:ok, :working, %Data{vsn: 4, topic: "y", subs: subs}} =
       Server.code_change(2, :working, %{id: "y", outbox: %{1 => "b"}, seq: 1, subs: [self()]}, [])
     assert Map.values(subs) == [self()]
+    # v3: a struct value without bg/swaps/bin_check_ms keeps its monitored subs
+    ref = make_ref()
+    v3 = %Data{id: "z", turns: 2, subs: %{ref => self()}} |> Map.drop([:bg, :swaps, :bin_check_ms]) |> Map.put(:vsn, 3)
+    {:ok, :idle, %Data{vsn: 4, id: "z", turns: 2, subs: %{^ref => _}, swaps: 0} = d} = Server.code_change(3, :idle, v3, [])
+    assert d.bg == MapSet.new()
+    # current state passes through
+    {:ok, :idle, ^d} = Server.code_change(4, :idle, d, [])
   end
 end

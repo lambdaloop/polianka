@@ -1,7 +1,7 @@
 defmodule Polianka.Core.Supervisor do
   @moduledoc """
   Core role (§3.2): EventStore first (one writer for core.db, shutdown 30 s so the last
-  group commit lands), then PubSub, the edge-link writer, topics and the hub endpoint.
+  group commit lands), then the bus (PubSub and its followers), the edge-link writer, topics and the hub endpoint.
   one_for_one: a PubSub or Endpoint crash never restarts the Topic.Servers. The endpoint
   sits in its own supervisor so a crash-looping web layer (port in use, plug bug) uses up
   its own budget and then the core's, never the edge's sessions.
@@ -17,16 +17,14 @@ defmodule Polianka.Core.Supervisor do
 
     children = [
       {Polianka.EventStore, path: Path.join(data, "core.db"), backups_dir: backups},
-      {Phoenix.PubSub, name: Polianka.PubSub},
+      # PubSub plus its store followers, own budget: a PubSub crash costs the core one
+      # restart, not one per subscriber. The tool handler takes agent tool calls forwarded
+      # by edges (hub_post, hub_result, ...) as one serialized writer.
+      {Polianka.Core.Bus, [Polianka.Core.ToolHandler, export_view(), rollback(), search()]},
       # single writer for edge events and commands (spec §9); /ws/edge conns call into it
       Polianka.EdgeLink.Core,
-      # agent tool calls forwarded by edges (hub_post, hub_result, ...): one serialized writer
-      Polianka.Core.ToolHandler,
       {DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one, max_restarts: 100, max_seconds: 10},
       warmer(),
-      export_view(),
-      rollback(),
-      search(),
       %{
         id: PoliankaWeb.Supervisor,
         type: :supervisor,

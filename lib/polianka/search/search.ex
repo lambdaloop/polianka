@@ -11,7 +11,9 @@ defmodule Polianka.Search do
       appends are harmless).
     * Backfill: on first start (meta `backfill_done` unset) a Task pages the store's
       events by rowid with `EventStore.Reader` and hands each page to the server; the
-      cursor is persisted per page, so a crash resumes where it stopped.
+      cursor is persisted per page, so a crash resumes where it stopped. The same rowid
+      catch-up runs after every (re)subscribe and every minute, so commits that were
+      never announced to this process (restart, PubSub crash) still get indexed.
     * Transcripts are entities (kind `transcript_entry`), not events: a Task tails them
       by entity rowid on start and every `:transcript_ms`.
 
@@ -98,6 +100,9 @@ defmodule Polianka.Search do
 
   # ------------------------------------------------------------------ server
 
+  # rowid catch-up period after the first backfill (covers lost announcements)
+  @catch_up_ms 60_000
+
   @impl true
   def init(opts) do
     path = opts[:path] || Path.join(Application.get_env(:polianka, :data_dir) || "var/data", "search.db")
@@ -120,6 +125,7 @@ defmodule Polianka.Search do
     send(self(), :subscribe)
     if st.want_backfill, do: send(self(), :backfill)
     if st.transcript_ms, do: send(self(), :transcripts)
+    if st.want_backfill, do: Process.send_after(self(), :catch_up_tick, @catch_up_ms)
     {:ok, st}
   end
 
@@ -217,7 +223,10 @@ defmodule Polianka.Search do
   def handle_info(:subscribe, st) do
     case Polianka.PubSubSafe.subscribe(EventStore.events_channel()) do
       :ok ->
-        {:noreply, %{st | subscribed: true}}
+        # catch up by rowid from the persisted cursor: commits made while unsubscribed
+      # (restart, PubSub crash) were never announced to us
+      if st.want_backfill, do: send(self(), :backfill)
+      {:noreply, %{st | subscribed: true}}
 
       _ ->
         Process.send_after(self(), :subscribe, Polianka.PubSubSafe.retry_ms())
@@ -230,15 +239,20 @@ defmodule Polianka.Search do
     {:noreply, st}
   end
 
-  def handle_info(:backfill, %{backfill: :done} = st), do: {:noreply, st}
   def handle_info(:backfill, %{task: t} = st) when t != nil, do: {:noreply, st}
+
+  def handle_info(:catch_up_tick, st) do
+    Process.send_after(self(), :catch_up_tick, @catch_up_ms)
+    if st.want_backfill, do: send(self(), :backfill)
+    {:noreply, st}
+  end
 
   def handle_info(:backfill, st) do
     me = self()
     store = st.store
     from = String.to_integer(meta(st.db, "backfill_rowid") || "0")
-    task = Task.async(fn -> backfill(me, store, from) end)
-    {:noreply, %{st | task: task, backfill: :running}}
+    task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> backfill(me, store, from) end)
+    {:noreply, %{st | task: task, backfill: if(st.backfill == :done, do: :done, else: :running)}}
   end
 
   def handle_info(:transcripts, %{ttask: t} = st) when t != nil, do: {:noreply, st}
@@ -247,7 +261,7 @@ defmodule Polianka.Search do
     me = self()
     store = st.store
     from = String.to_integer(meta(st.db, "transcript_rowid") || "0")
-    {:noreply, %{st | ttask: Task.async(fn -> transcripts(me, store, from) end)}}
+    {:noreply, %{st | ttask: Task.Supervisor.async_nolink(Polianka.Tasks, fn -> transcripts(me, store, from) end)}}
   end
 
   def handle_info({ref, res}, %{task: %Task{ref: ref}} = st) do
@@ -261,7 +275,7 @@ defmodule Polianka.Search do
       e ->
         Logger.warning("search backfill: #{inspect(e)}, retrying")
         Process.send_after(self(), :backfill, 5_000)
-        {:noreply, %{st | task: nil, backfill: :pending}}
+        {:noreply, %{st | task: nil, backfill: if(st.backfill == :done, do: :done, else: :pending)}}
     end
   end
 
@@ -274,7 +288,7 @@ defmodule Polianka.Search do
   def handle_info({:DOWN, ref, :process, _, why}, %{task: %Task{ref: ref}} = st) do
     Logger.warning("search backfill crashed: #{inspect(why)}")
     Process.send_after(self(), :backfill, 5_000)
-    {:noreply, %{st | task: nil, backfill: :pending}}
+    {:noreply, %{st | task: nil, backfill: if(st.backfill == :done, do: :done, else: :pending)}}
   end
 
   def handle_info({:DOWN, ref, :process, _, _}, %{ttask: %Task{ref: ref}} = st) do

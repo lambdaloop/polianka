@@ -41,6 +41,23 @@ defmodule Polianka.RollbackTest do
     assert Rollback.info(:rb2).written == 1
   end
 
+  test "events missed by announcements are copied by the next tick, in core order", %{dir: dir, store: store} do
+    path = Path.join(dir, "rollback.db")
+    pid = start_supervised!({Rollback, path: path, store: store, name: :rb3}, id: :rb3)
+    wait(fn -> not Rollback.info(:rb3).catching_up end)
+    # nothing is subscribed for a non-default store: these commits are never announced
+    {:ok, _} = EventStore.append(store, "t2", [ev(1, %{"topic" => "t2"})])
+    {:ok, _} = EventStore.append(store, "t1", [ev(2)])
+    send(pid, :tick)
+    wait(fn -> length(rows(path)) == 2 end)
+    # an announcement carrying a different body is only a trigger: stored values win
+    {:ok, _} = EventStore.append(store, "t1", [ev(3)])
+    send(pid, {:appended, "t1", [ev(3, %{"ts" => nil, "class" => "bogus"})]})
+    wait(fn -> length(rows(path)) == 3 end)
+    assert Enum.map(rows(path), &hd/1) == ["e1", "e2", "e3"]
+    assert Enum.at(rows(path), 2) == ["e3", "behavior", "ext", 3]
+  end
+
   defp wait(f, n \\ 200) do
     cond do
       f.() -> :ok

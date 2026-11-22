@@ -38,7 +38,7 @@ defmodule Polianka.Session.Server do
   alias Polianka.Session.Budget
   alias Polianka.Jcode.{Conn, Daemon}
 
-  @vsn 3
+  @vsn 4
   @connect_ms 30_000
   @git_timeout_ms 2_000
   # per-role heap cap in words (8 bytes): a runaway session is killed (and
@@ -50,7 +50,7 @@ defmodule Polianka.Session.Server do
 
   defmodule Data do
     @moduledoc false
-    defstruct vsn: 3, id: nil, home: nil, run: nil, cwd: nil, jcode_bin: nil, policy: %{}, git: "git",
+    defstruct vsn: 4, id: nil, home: nil, run: nil, cwd: nil, jcode_bin: nil, policy: %{}, git: "git",
               client: nil, conn: nil, jsid: nil, info: %{}, task: nil, subs: %{}, accept_q: :queue.new(),
               follow_ups: :queue.new(), pending_tools: nil, ask: nil, text: [], events: 0, turns: 0,
               daemon_fails: 0, why: nil, connect_ms: 30_000, owner_token: nil, topic: nil,
@@ -273,14 +273,21 @@ defmodule Polianka.Session.Server do
   end
 
   @impl true
-  def code_change(_old, state, %Data{vsn: 3} = d, _extra), do: {:ok, state, d}
+  def code_change(_old, state, %Data{vsn: 4} = d, _extra) when map_size(d) == map_size(%Data{}), do: {:ok, state, d}
+  # v3 lacked bg/swaps/bin_check_ms (an old struct value keeps its old keys after a hot
+  # load); its subs map {ref => pid} is already monitored, so keep it as is.
+  def code_change(_old, state, %{vsn: 3} = m, _extra) do
+    m = Map.from_struct(m)
+    {:ok, state, %{struct(Data, Map.take(m, Map.keys(%Data{}) -- [:__struct__, :vsn])) | vsn: 4}}
+  end
+
   # v1 (spike) kept a plain map; v2 had no vsn, an outbox and a subs list.
-  # Unknown keys are dropped, missing ones take the v3 defaults.
+  # Unknown keys are dropped, missing ones take the defaults.
   def code_change(_old, state, %{} = m, _extra) do
     m = if(is_struct(m), do: Map.from_struct(m), else: m)
     d = struct(Data, Map.take(m, Map.keys(%Data{}) -- [:__struct__, :vsn, :subs]))
     subs = for p <- subs_list(m[:subs] || []), is_pid(p), into: %{}, do: {Process.monitor(p), p}
-    {:ok, state, %{d | vsn: 3, subs: subs, topic: d.topic || d.id}}
+    {:ok, state, %{d | vsn: 4, subs: subs, topic: d.topic || d.id}}
   end
 
   defp subs_list(%{} = m), do: Map.values(m)

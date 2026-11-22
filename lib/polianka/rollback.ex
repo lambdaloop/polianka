@@ -7,9 +7,10 @@ defmodule Polianka.Rollback do
   * One writer process, its own SQLite file (normal WAL locking, the Python hub opens it
     later). Nothing on the turn path waits for it.
   * Catch-up: copies raw core rows by rowid in pages of #{1000}, remembering the last
-    copied core rowid in `rollback_meta`; a restart resumes there. Live appends arrive on
-    `EventStore.events_channel/0` and are written at once. Inserts are idempotent by
-    event id, so overlap between the two is harmless.
+    copied core rowid in `rollback_meta`; a restart resumes there. Rows are only ever
+    copied by core rowid, so the copy keeps commit order and stored values: an
+    announcement on `EventStore.events_channel/0` just triggers a catch-up, and a 10 s tick
+    catches anything announced while unsubscribed. Inserts are idempotent by event id.
   * Columns and CHECKs match the hub's `events` table; an origin the hub does not know
     is written as "hub".
   """
@@ -17,11 +18,13 @@ defmodule Polianka.Rollback do
   require Logger
   alias Polianka.EventStore
 
-  @vsn 1
+  @vsn 2
   @page 1000
   @cols ~w(id topic seq node gen ts received_at type class takeaway origin payload)
 
-  defstruct [:conn, :path, :store, catching_up: true, last_rowid: 0, written: 0]
+  defstruct [:conn, :path, :store, catching_up: true, last_rowid: 0, written: 0, queued: false]
+
+  @tick_ms 10_000
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
@@ -54,9 +57,9 @@ defmodule Polianka.Rollback do
         do: :ok = Exqlite.Sqlite3.execute(conn, sql)
 
     st = %__MODULE__{conn: conn, path: path, store: Keyword.get(opts, :store, EventStore), last_rowid: meta(conn)}
-    if st.store == EventStore, do: Polianka.PubSubSafe.subscribe(EventStore.events_channel())
-    send(self(), :catch_up)
-    {:ok, st}
+    if st.store == EventStore, do: subscribe()
+    Process.send_after(self(), :tick, @tick_ms)
+    {:ok, queue(st)}
   end
 
   @impl true
@@ -70,28 +73,40 @@ defmodule Polianka.Rollback do
 
   @impl true
   def handle_info(:catch_up, st) do
-    st = catch_up(st)
+    st = catch_up(%{st | queued: false})
     {:noreply, st}
   end
 
-  # while catching up the backlog, live appends are left to the catch-up (keeps rowid order)
-  def handle_info({:appended, _topic, _evs}, %{catching_up: true} = st), do: {:noreply, st}
+  # an announcement only says "there is more": copy by rowid (commit order, stored values)
+  def handle_info({:appended, _topic, _evs}, st), do: {:noreply, queue(st)}
 
-  def handle_info({:appended, _topic, evs}, st) do
-    rows = Enum.map(evs, fn e -> Enum.map(@cols, &live_val(e, &1)) end)
-    {:noreply, write(st, rows)}
+  def handle_info(:tick, st) do
+    Process.send_after(self(), :tick, @tick_ms)
+    {:noreply, queue(st)}
   end
 
   def handle_info(:resubscribe, st) do
-    Polianka.PubSubSafe.subscribe(EventStore.events_channel())
-    send(self(), :catch_up)
-    {:noreply, st}
+    subscribe()
+    {:noreply, queue(st)}
   end
 
   def handle_info(_, st), do: {:noreply, st}
 
   @impl true
-  def code_change(_old, st, _extra), do: {:ok, st}
+  def code_change(_old, %__MODULE__{} = st, _extra), do: {:ok, struct(__MODULE__, Map.from_struct(st))}
+  def code_change(_old, st, _extra) when is_map(st), do: {:ok, struct(__MODULE__, Map.drop(st, [:__struct__]))}
+
+  defp subscribe do
+    if Polianka.PubSubSafe.subscribe(EventStore.events_channel()) != :ok,
+      do: Process.send_after(self(), :resubscribe, Polianka.PubSubSafe.retry_ms())
+  end
+
+  defp queue(%{queued: true} = st), do: st
+
+  defp queue(st) do
+    send(self(), :catch_up)
+    %{st | queued: true}
+  end
 
   @impl true
   def terminate(_why, st) do
@@ -110,8 +125,7 @@ defmodule Polianka.Rollback do
       {:ok, rows} ->
         last = rows |> List.last() |> hd()
         st = write(st, Enum.map(rows, &tl/1), last)
-        send(self(), :catch_up)
-        %{st | catching_up: true}
+        queue(%{st | catching_up: true})
 
       other ->
         Logger.warning("rollback catch-up read failed: #{inspect(other)}; retry in 5 s")
@@ -125,7 +139,7 @@ defmodule Polianka.Rollback do
       st
   end
 
-  defp write(st, rows, last_rowid \\ nil) do
+  defp write(st, rows, last_rowid) do
     c = st.conn
     :ok = Exqlite.Sqlite3.execute(c, "BEGIN IMMEDIATE")
     {:ok, ins} = Exqlite.Sqlite3.prepare(c, "INSERT OR IGNORE INTO events (#{Enum.join(@cols, ", ")}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")
@@ -164,9 +178,6 @@ defmodule Polianka.Rollback do
     origin = if origin in ~w(ext hub snapshot), do: origin, else: "hub"
     [id, topic, seq, node, gen, ts, rec || ts, type, class, take, origin, payload || "{}"]
   end
-
-  defp live_val(e, "payload"), do: (if is_binary(e["payload"]), do: e["payload"], else: JSON.encode!(e["payload"] || %{}))
-  defp live_val(e, k), do: e[k]
 
   defp meta(conn) do
     {:ok, s} = Exqlite.Sqlite3.prepare(conn, "SELECT v FROM rollback_meta WHERE k = 'core_rowid'")

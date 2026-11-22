@@ -33,9 +33,9 @@ defmodule Polianka.SkeletonTest do
     Enum.find_value(1..50, fn _ -> Process.sleep(10); (p = whereis(name)) && p != pid && p end)
   end
 
-  # Phoenix.PubSub registers its name on an ETS table, so find it as a core child
+  # Phoenix.PubSub registers its name on an ETS table, so find it as a bus child
   defp whereis(Polianka.PubSub) do
-    Enum.find_value(Supervisor.which_children(Polianka.Core.Supervisor), fn
+    Enum.find_value(Supervisor.which_children(Polianka.Core.Bus), fn
       {Phoenix.PubSub.Supervisor, p, _, _} when is_pid(p) -> p
       {Polianka.PubSub, p, _, _} when is_pid(p) -> p
       _ -> nil
@@ -65,6 +65,19 @@ defmodule Polianka.SkeletonTest do
     Supervisor.terminate_child(Polianka.Roles, Polianka.Core.Supervisor)
     refute Process.alive?(core)
     assert Process.whereis(Polianka.Sessions) == sessions
+  end
+
+  test "repeated PubSub crashes restart the bus subtree only, never the core or the store" do
+    start_core()
+    core = Process.whereis(Polianka.Core.Supervisor)
+    store = Process.whereis(Polianka.EventStore)
+    topics = Process.whereis(Polianka.Topics)
+    for _ <- 1..6, do: assert(kill_and_wait(Polianka.PubSub)) && Process.sleep(30)
+    Process.sleep(100)
+    assert Process.whereis(Polianka.Core.Supervisor) == core
+    assert Process.whereis(Polianka.EventStore) == store
+    assert Process.whereis(Polianka.Topics) == topics
+    assert Process.whereis(Polianka.Core.ToolHandler)
   end
 
   test "an endpoint crash loop exhausts the web supervisor, not the core" do
