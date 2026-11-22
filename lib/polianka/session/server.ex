@@ -46,6 +46,7 @@ defmodule Polianka.Session.Server do
   @max_heap_words %{manager: 100_000_000, root: 100_000_000, worker: 25_000_000, default: 50_000_000}
   @max_daemon_starts 3
   @ask_tools ~w(polianka_ask ask_user)
+  @continue_text "[polianka] Your context was compacted while you were working and your turn stopped with nothing to resume it. Continue your task from where you left off; verify the current state before repeating any side effect."
   @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted)
 
   defmodule Data do
@@ -199,10 +200,23 @@ defmodule Polianka.Session.Server do
     {:keep_state, %{d | task: task, backoff_ms: 0}, [{:state_timeout, d.connect_ms + wait, :connect_deadline}]}
   end
 
+  # audit R7: errored is not terminal. A transient cause (restart budget, daemon start failures)
+  # is retried with exponential backoff and jitter (30 s -> 30 min); the attempt count is persisted
+  # so a supervisor restart does not reset it. A missing binary, a bad cwd or a lost adopted session stays parked.
   def handle_event(:enter, _old, :errored, d) do
     Metrics.event(d.id, :errored, %{why: inspect(d.why)})
-    fanout(d, %{"ev" => "session_errored", "reason" => inspect(d.why)})
-    :keep_state_and_data
+    case retry_plan(d) do
+      {:stop, why} ->
+        fanout(d, %{"ev" => "session_errored", "reason" => inspect(d.why), "status" => "errored", "retry" => false, "permanent" => why})
+        :keep_state_and_data
+      {:retry, ms} ->
+        n = Map.get(d, :errored_attempts, 0)
+        at = System.system_time(:millisecond) + ms
+        Logger.warning("session #{d.id}: errored (#{inspect(d.why)}), retry #{n + 1} in #{ms} ms")
+        d = fanout(d, %{"ev" => "session_errored", "reason" => inspect(d.why), "status" => "errored", "retry" => true,
+                        "attempt" => n + 1, "retry_in_ms" => ms, "next_attempt_at" => iso(at)})
+        {:keep_state, Map.put(d, :next_attempt_at, at), [{{:timeout, :errored_retry}, ms, :retry}]}
+    end
   end
 
   def handle_event(:enter, _old, :idle, d), do: {:keep_state_and_data, [{{:timeout, :bin_check}, d.bin_check_ms, :check}]}
@@ -227,9 +241,14 @@ defmodule Polianka.Session.Server do
       {:error, {:daemon, why}} ->
         n = d.daemon_fails + 1
         Logger.warning("session #{d.id}: daemon start failed (#{n}/#{@max_daemon_starts}): #{inspect(why)}")
-        if n >= @max_daemon_starts,
-          do: {:next_state, :errored, %{d | daemon_fails: n, why: {:daemon_start, why}}},
-          else: {:repeat_state, %{d | daemon_fails: n}}
+        # C40: a failed launch is retried after a short pause (TS launchRetryMs), not in a tight loop;
+        # a missing binary or a bad cwd parks at once (retrying cannot fix it)
+        cond do
+          n >= @max_daemon_starts or permanent_cause(d) != nil ->
+            {:next_state, :errored, %{d | daemon_fails: n, why: {:daemon_start, why}}}
+          true ->
+            {:repeat_state, Map.put(%{d | daemon_fails: n, backoff_ms: launch_retry_ms()}, :launch_retried, true)}
+        end
       {:error, :unknown_session} when d.adopted ->
         # an adopted session (Polianka.Adopt) must keep its jcode session: never start a fresh one in its home
         Logger.warning("session #{d.id}: adopted jcode session #{d.jsid} is gone, parking (no fresh session)")
@@ -263,12 +282,16 @@ defmodule Polianka.Session.Server do
   end
 
   def handle_event({:call, from}, {:send_message, msg}, :idle, d) do
+    # R8: persisted as in flight before it leaves; recovery dedups it against the jcode history
+    d1 = inflight_add(d, [msg])
+    write_state(d1, :working)
     case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)}) do
       {:ok, _id} ->
-        d = user_event(%{d | accept_q: :queue.in(from, d.accept_q)}, msg)
-        write_state(d, :working)
+        d = user_event(%{d1 | accept_q: :queue.in(from, d1.accept_q)}, msg)
         {:next_state, :working, d}
-      {:error, e} -> {:keep_state_and_data, [{:reply, from, {:error, e}}]}
+      {:error, e} ->
+        write_state(d, :idle)
+        {:keep_state_and_data, [{:reply, from, {:error, e}}]}
     end
   end
 
@@ -281,12 +304,27 @@ defmodule Polianka.Session.Server do
 
   def handle_event({:call, from}, :resume, :errored, d) do
     Budget.reset(d.id)
-    {:next_state, :connecting, %{d | daemon_fails: 0, why: nil}, [{:reply, from, :ok}]}
+    {:next_state, :connecting, Map.put(%{d | daemon_fails: 0, why: nil}, :next_attempt_at, nil),
+     [{:reply, from, :ok}, {{:timeout, :errored_retry}, :cancel}]}
   end
+
+  def handle_event({:timeout, :errored_retry}, :retry, :errored, d) do
+    Budget.reset(d.id)
+    d = d |> Map.put(:errored_attempts, Map.get(d, :errored_attempts, 0) + 1) |> Map.put(:next_attempt_at, nil)
+    d = %{d | daemon_fails: 0, why: nil}
+    write_state(d)
+    Metrics.event(d.id, :errored_retry, %{attempt: d.errored_attempts})
+    {:next_state, :connecting, d}
+  end
+
+  def handle_event({:timeout, :errored_retry}, :retry, _st, _d), do: :keep_state_and_data
 
   def handle_event({:call, from}, :resume, _st, _d), do: {:keep_state_and_data, [{:reply, from, :ok}]}
 
   def handle_event({:call, from}, {:steer, msg}, st, d) when st in [:working, :waiting_ask] do
+    # R8: persisted before the ack and before it goes to the daemon
+    d = inflight_add(d, [msg])
+    write_state(d, st)
     Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: msg_text(msg), urgent: false})
     {:keep_state, user_event(d, msg), [{:reply, from, :ok}]}
   end
@@ -305,8 +343,8 @@ defmodule Polianka.Session.Server do
         {:next_state, ns, d2, [{:reply, from, {:ok, %{sent: true, count: n}}}]}
 
       true ->
-        # persisted as sent before sending: at most once across a node kill
-        d = %{d | follow_ups: :queue.new()}
+        # persisted as in flight before sending: recovery dedups against the jcode history
+        d = inflight_add(%{d | follow_ups: :queue.new()}, msgs)
         write_state(d, st)
         d =
           Enum.reduce(msgs, d, fn m, acc ->
@@ -352,6 +390,8 @@ defmodule Polianka.Session.Server do
     i = Map.take(d, [:id, :jsid, :events, :turns, :run, :home, :published, :dropped, :swaps, :adopted])
         |> Map.merge(%{status: st, guard: Guard.version(), reattach: d.info[:reattach] || false,
                        follow_ups: :queue.len(d.follow_ups), errored: d.why && inspect(d.why),
+                       next_attempt_at: Map.get(d, :next_attempt_at), errored_attempts: Map.get(d, :errored_attempts, 0),
+                       inflight: length(Map.get(d, :inflight, [])),
                        background: MapSet.to_list(d.bg), daemon_bin: Daemon.launched_bin_id(d.run)})
         |> Map.merge(usage_info(Map.get(d, :turn)))
     {:keep_state_and_data, [{:reply, from, i}]}
@@ -364,7 +404,34 @@ defmodule Polianka.Session.Server do
 
   # ------------------------------------------------------------ jcode frames
 
-  def handle_event(:info, {:jcode, _conn, ev}, st, d), do: frame(ev, st, note_tool(%{d | events: d.events + 1}, ev) |> foreign_activity(ev, st))
+  def handle_event(:info, {:jcode, _conn, ev}, st, d) do
+    d = note_tool(%{d | events: d.events + 1}, ev) |> foreign_activity(ev, st) |> track_turn_end(ev, st)
+    case frame(ev, st, d) do
+      {:keep_state, d2} -> {:keep_state, d2, continue_timer(d2, ev)}
+      {:next_state, s2, d2} -> {:next_state, s2, d2, continue_timer(d2, ev)}
+    end
+  end
+
+  # B6/C16: a compaction during a turn, then the turn failed and nothing carried on (no new turn
+  # within :session_continue_ms): queue one continue message, at most 3 per hour
+  def handle_event({:timeout, :continue}, seq, st, d) when st in [:idle, :working] do
+    recent = for t <- Map.get(d, :continuations, []), now() - t < 3_600_000, do: t
+    cond do
+      Map.get(d, :turn_seq, 0) != seq or Map.get(d, :last_outcome) != "turn_failed" -> :keep_state_and_data
+      not :queue.is_empty(d.follow_ups) or :queue.len(d.accept_q) > 0 -> :keep_state_and_data
+      length(recent) >= 3 ->
+        Logger.warning("session #{d.id}: stopped after compaction 3 times in an hour, not continuing again")
+        :keep_state_and_data
+      true ->
+        Logger.info("session #{d.id}: compaction interrupted the turn and nothing continued, queuing a continue")
+        Metrics.event(d.id, :compaction_continue, %{})
+        d = d |> Map.put(:continuations, [now() | recent]) |> Map.put(:compaction_seq, nil)
+        msg = %{"text" => @continue_text, "actor" => "system", "kind" => "polianka.continue"}
+        kick_follow_up(%{d | follow_ups: :queue.in_r(msg, d.follow_ups)})
+    end
+  end
+
+  def handle_event({:timeout, :continue}, _seq, _st, _d), do: :keep_state_and_data
 
   def handle_event(:info, {:gate_done, cid, t0, decision}, _st, d) do
     gate_reply(d, cid, t0, decision, :tracked)
@@ -393,8 +460,17 @@ defmodule Polianka.Session.Server do
   def handle_event(:info, _m, _st, _d), do: :keep_state_and_data
 
   @impl true
-  def terminate(_reason, st, d) do
-    if d.jsid, do: write_state(d, st)
+  def terminate(reason, st, d) do
+    if d.jsid do
+      # C40: what was cut off, for the resume note after a restart
+      d = if st in [:working, :waiting_ask] do
+            {cid, t} = Enum.at(Map.to_list(d.tool_in), -1) || {nil, %{name: nil}}
+            Map.put(d, :interrupted, %{"mid_turn" => true, "tool" => t.name, "tool_call_id" => cid, "since" => iso(System.os_time(:millisecond))})
+          else
+            d
+          end
+      write_state(Map.put(d, :clean_exit, reason in [:normal, :shutdown] or match?({:shutdown, _}, reason)), st)
+    end
     :ok
   end
 
@@ -558,7 +634,7 @@ defmodule Polianka.Session.Server do
 
   defp connected(d, info, how) do
     saved = read_state(d) || %{}
-    d = %{d | jsid: info.jsid, info: info, pending_tools: info.tools_pending, daemon_fails: 0}
+    d = %{d | jsid: info.jsid, info: info, pending_tools: info.tools_pending, daemon_fails: 0} |> Map.put(:errored_attempts, 0)
     Metrics.event(d.id, :connected, %{daemon: how, reattach: info.reattach, resumed: saved["jsid"] != nil})
     # daemon died with a turn in flight: that turn is lost, say so once
     d = if saved["working"] && how == :launched,
@@ -567,6 +643,14 @@ defmodule Polianka.Session.Server do
     d = if how == :launched and saved["jsid"] != nil, do: queue_resume(d, saved), else: d
     busy = info.tools_pending != nil or info.attached_status in ["running", "busy"]
     state = if busy, do: :working, else: :idle
+    # R8: inputs sent but unconfirmed when we went down; a busy reattached turn will settle them itself
+    d = if Map.get(d, :inflight, []) != [] and (how == :launched or not busy), do: recover_inputs(d), else: d
+    # R13: one recovery note for watchers
+    d = if saved["jsid"] != nil and saved["clean"] != true,
+          do: fanout(d, %{"ev" => "recovery_briefing", "daemon" => to_string(how), "interrupted" => saved["interrupted"],
+                          "inflight" => length(Map.get(d, :inflight, [])), "id" => "#{info.jsid}:recovery:#{d.turns}"}),
+          else: d
+    d = d |> Map.put(:interrupted, nil) |> Map.put(:clean_exit, false)
     write_state(d, state)
     if state == :idle, do: kick_follow_up(d), else: {:next_state, state, d}
   end
@@ -580,7 +664,7 @@ defmodule Polianka.Session.Server do
     dirty = dirty_files(d.git, d.cwd)
     dirty_new = dirty != [] and saved["dirty_resumed"] != d.turns
     d = %{d | bg: MapSet.new()} |> Map.put(:bg_names, %{})
-    case resume_note(saved["working"] == true, lost, if(dirty_new or saved["working"] == true or lost != [], do: dirty, else: [])) do
+    case resume_note(saved["working"] == true, lost, saved["interrupted"], if(dirty_new or saved["working"] == true or lost != [], do: dirty, else: [])) do
       nil -> d
       text ->
         Metrics.event(d.id, :resume_queued, %{lost: length(lost), dirty: length(dirty)})
@@ -597,9 +681,11 @@ defmodule Polianka.Session.Server do
   end
 
   @doc false
-  def resume_note(working?, lost, dirty) do
+  def resume_note(working?, lost, interrupted \\ nil, dirty) do
+    tool = case interrupted do %{"tool" => t} when is_binary(t) and t != "" -> t; _ -> nil end
     parts =
       [if(working?, do: "Your jcode daemon was restarted mid-turn; that turn was cut off. Continue where you left off."),
+       if(working? and tool, do: "It stopped during a `#{tool}` call whose result was lost; check its effect before running it again."),
        if(lost != [], do: "Background tasks that ran inside your daemon did not survive: #{Enum.join(lost, ", ")}. Check their logs and re-run what you still need; do not redo a side effect blindly."),
        if(dirty != [], do: "Your worktree has uncommitted changes (#{Enum.join(Enum.take(dirty, 5), ", ")}#{if length(dirty) > 5, do: ", ..."}): finish the work and commit it, or say why it stays uncommitted.")]
       |> Enum.reject(&is_nil/1)
@@ -731,6 +817,15 @@ defmodule Polianka.Session.Server do
     end
   end
 
+  defp frame(%{"ev" => "history", "reply_to" => r} = ev, st, d) when r != nil and r == :erlang.map_get(:recover_req, d) do
+    d = requeue_inputs(d, ev["messages"] || [], :history)
+    if st == :idle, do: kick_follow_up(d), else: (write_state(d, st); {:keep_state, d})
+  end
+  # get_history failed: deliver again
+  defp frame(%{"ev" => "error", "reply_to" => r}, st, d) when r != nil and r == :erlang.map_get(:recover_req, d) do
+    d = requeue_inputs(d, [], :no_history)
+    if st == :idle, do: kick_follow_up(d), else: (write_state(d, st); {:keep_state, d})
+  end
   defp frame(%{"ev" => "history", "reply_to" => r} = ev, _st, d) when r != nil do
     if r == Map.get(d, :hist_req), do: {:keep_state, foreign_users(Map.put(d, :hist_req, nil), ev["messages"] || [])}, else: {:keep_state, d}
   end
@@ -740,11 +835,14 @@ defmodule Polianka.Session.Server do
   defp kick_follow_up(d) do
     case :queue.out(d.follow_ups) do
       {{:value, msg}, q} ->
-        # persisted as sent before sending: at most once across a node kill
-        d = %{d | follow_ups: q}
+        # persisted as in flight before sending: recovery dedups against the jcode history
+        d = inflight_add(%{d | follow_ups: q}, [msg])
         write_state(d, :working)
         Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)})
-        d = user_event(d, msg)
+        # a re-sent recovered input already has its transcript row
+        d = if is_map(msg) and msg["recovered"],
+              do: d |> Map.put(:own_sent, Enum.take([Polianka.ContextRef.strip(msg_text(msg)) | Map.get(d, :own_sent, [])], 20)) |> bump_seq(),
+              else: user_event(d, msg)
         {:next_state, :working, d}
       {:empty, _} ->
         write_state(d, :idle)
@@ -755,6 +853,76 @@ defmodule Polianka.Session.Server do
   defp msg_text(%{"text" => t}), do: t
   defp msg_text(t), do: t
 
+  defp inflight_add(d, msgs), do: Map.put(d, :inflight, Map.get(d, :inflight, []) ++ msgs)
+  defp bump_seq(d), do: Map.put(d, :turn_seq, Map.get(d, :turn_seq, 0) + 1)
+
+  @turn_end_evs ~w(turn_done turn_failed turn_stopped)
+  @compactions ~w(compaction compaction_start compaction_end compacted)
+  # a turn end settles everything sent into it (in flight inputs are in the jcode history now)
+  defp track_turn_end(d, %{"ev" => k}, _st) when k in @turn_end_evs,
+    do: d |> Map.put(:inflight, []) |> Map.put(:last_outcome, k)
+  defp track_turn_end(d, %{"ev" => k}, st) when k in @compactions and st in [:working, :waiting_ask],
+    do: Map.put(d, :compaction_seq, Map.get(d, :turn_seq, 0))
+  defp track_turn_end(d, _ev, _st), do: d
+
+  defp continue_timer(d, %{"ev" => "turn_failed"}) do
+    seq = Map.get(d, :turn_seq, 0)
+    if Map.get(d, :compaction_seq) == seq,
+      do: [{{:timeout, :continue}, Application.get_env(:polianka, :session_continue_ms, 8_000), seq}],
+      else: []
+  end
+  defp continue_timer(_d, _ev), do: []
+
+  # ---- R8 / J5 B4: inputs in flight at a restart, deduped against the jcode history
+
+  defp recover_inputs(d) do
+    case Map.get(d, :inflight, []) do
+      [] -> d
+      _ ->
+        case (try do Conn.request(d.conn, %{req: "get_history", session_id: d.jsid}) catch :exit, e -> {:error, e} end) do
+          {:ok, id} -> Map.put(d, :recover_req, id)
+          # no history to check: deliver again (at least once beats losing her message)
+          _ -> requeue_inputs(d, [], :no_history)
+        end
+    end
+  end
+
+  @doc false
+  # inflight inputs not found among the history's recent user messages (each history message matches once)
+  def missing_inputs(inflight, msgs) do
+    users = for %{"role" => "user"} = m <- msgs, t = history_text(m["content"]), t != "", do: t
+    pool = Enum.take(users, -(length(inflight) + 20))
+    {miss, _} =
+      Enum.reduce(inflight, {[], pool}, fn m, {miss, pool} ->
+        t = String.trim(Polianka.ContextRef.strip(msg_text(m) || ""))
+        case Enum.find_index(pool, &(t != "" and String.contains?(&1, t))) do
+          nil -> {[m | miss], pool}
+          i -> {miss, List.delete_at(pool, i)}
+        end
+      end)
+    Enum.reverse(miss)
+  end
+
+  defp history_text(t) when is_binary(t), do: String.trim(Polianka.ContextRef.strip(t))
+  defp history_text(l) when is_list(l),
+    do: l |> Enum.map(fn %{"text" => t} when is_binary(t) -> t; t when is_binary(t) -> t; _ -> "" end) |> Enum.join("\n") |> history_text()
+  defp history_text(_), do: ""
+
+  defp requeue_inputs(d, msgs, how) do
+    inflight = Map.get(d, :inflight, [])
+    missing = if how == :no_history, do: inflight, else: missing_inputs(inflight, msgs)
+    marked = Enum.map(missing, fn m when is_map(m) -> Map.put(m, "recovered", true); t -> %{"text" => t, "recovered" => true} end)
+    # a resume note queued at connect stays first
+    {lead, rest} = Enum.split_while(:queue.to_list(d.follow_ups), &(is_map(&1) and &1["resume"] == true))
+    d = %{d | follow_ups: :queue.from_list(lead ++ marked ++ rest)} |> Map.put(:inflight, []) |> Map.put(:recover_req, nil)
+    if inflight != [] do
+      Metrics.event(d.id, :inputs_recovered, %{resent: length(missing), delivered: length(inflight) - length(missing)})
+      fanout(d, %{"ev" => "inputs_recovered", "resent" => length(missing), "delivered" => length(inflight) - length(missing), "how" => to_string(how)})
+    else
+      d
+    end
+  end
+
   # Durable record of the prompt (message_accepted carries no content); id is deterministic
   # per turn and text so a re-emit after restart dedups in core.
   defp user_event(d, msg) do
@@ -763,7 +931,7 @@ defmodule Polianka.Session.Server do
     ev = %{"ev" => "user", "id" => "#{d.jsid}:user:#{h}", "session_id" => d.jsid, "text" => text}
     d = Map.put(d, :own_sent, Enum.take([text | Map.get(d, :own_sent, [])], 20))
     actor = if is_map(msg), do: msg["actor"]
-    d = Map.put(d, :turn_actor, actor || "agent")
+    d = d |> Map.put(:turn_actor, actor || "agent") |> bump_seq()
     d = if actor == "human", do: Map.put(d, :last_human, %{"text" => text, "at" => System.system_time(:millisecond)}), else: d
     ev = if actor, do: Map.put(ev, "actor", actor), else: ev
     fanout(d, if(is_map(msg) and msg["cmd_id"], do: Map.put(ev, "cmd_id", msg["cmd_id"]), else: ev))
@@ -1000,6 +1168,9 @@ defmodule Polianka.Session.Server do
               turns: s["turns"] || 0, bg: MapSet.new(for(t <- s["bg"] || [], is_binary(t), do: t))}
         |> Map.put(:bg_names, (case s["bg_names"] do %{} = m -> m; _ -> %{} end))
         |> Map.put(:dirty_resumed, s["dirty_resumed"])
+        |> Map.put(:inflight, for(m <- s["inflight"] || [], is_binary(m) or (is_map(m) and is_binary(m["text"])), do: m))
+        |> Map.put(:errored_attempts, (case s["errored_attempts"] do n when is_integer(n) -> n; _ -> 0 end))
+        |> Map.put(:interrupted, (case s["interrupted"] do %{} = i -> i; _ -> nil end))
         |> seed_cost(s["cost"])
       nil -> d
     end
@@ -1007,22 +1178,35 @@ defmodule Polianka.Session.Server do
 
   # Only on state transitions (connect, send, follow-up, turn end), never
   # per streamed event. Unique temp + fsync + rename: two writers never share
-  # a temp file and a crash never leaves a torn file. No directory fsync (a
-  # `sync` subprocess): a lost rename leaves the previous state, which the
-  # reattach path already handles.
+  # a temp file and a crash never leaves a torn file. R9: the directory is
+  # fsynced too (bounded at 2s) so the rename survives a power loss; in flight
+  # inputs depend on it.
   defp write_state(d, state \\ nil) do
     data = JSON.encode!(%{
       id: d.id, jsid: d.jsid, working: state in [:working, :waiting_ask], follow_ups: :queue.to_list(d.follow_ups), turns: d.turns,
       bg: MapSet.to_list(d.bg), bg_names: Map.get(d, :bg_names, %{}), dirty_resumed: Map.get(d, :dirty_resumed),
-      cost: cost_state(Map.get(d, :turn))
+      cost: cost_state(Map.get(d, :turn)),
+      inflight: Map.get(d, :inflight, []), errored_attempts: Map.get(d, :errored_attempts, 0),
+      interrupted: Map.get(d, :interrupted), clean: Map.get(d, :clean_exit, false)
     })
     f = state_file(d)
     tmp = "#{f}.#{System.unique_integer([:positive])}.tmp"
     with :ok <- Polianka.EventStore.Fsync.write_sync(tmp, data), :ok <- File.rename(tmp, f) do
+      sync_dir(Path.dirname(f))
       :ok
     else
       e -> File.rm(tmp); Logger.error("session #{d.id}: state write failed: #{inspect(e)}"); e
     end
+  end
+
+  defp sync_dir(dir) do
+    t = Task.async(fn -> Polianka.EventStore.Fsync.sync_dir(dir) end)
+    case Task.yield(t, 2_000) || Task.shutdown(t, :brutal_kill) do
+      nil -> Logger.warning("state dir fsync timed out: #{dir}")
+      _ -> :ok
+    end
+  catch
+    _, _ -> :ok
   end
 
   # running cost and served model, persisted so a restart does not reset them to $0 / unknown
@@ -1048,6 +1232,43 @@ defmodule Polianka.Session.Server do
   def backoff(0, _base), do: 0
   def backoff(n, base), do: min(base * Integer.pow(2, n - 1), 5_000)
   defp now, do: System.monotonic_time(:millisecond)
+
+  defp launch_retry_ms, do: Application.get_env(:polianka, :session_launch_retry_ms, 1_500)
+
+  @doc "Retry plan for an errored session: `{:retry, delay_ms}` or `{:stop, cause}` for a non-transient cause."
+  def retry_plan(d) do
+    case permanent_cause(d) do
+      nil -> {:retry, errored_delay(Map.get(d, :errored_attempts, 0))}
+      why -> {:stop, why}
+    end
+  end
+
+  @doc false
+  # exponential backoff from :session_errored_retry_ms (30 s) to :session_errored_retry_max_ms (30 min), +-20 % jitter
+  def errored_delay(n, base \\ Application.get_env(:polianka, :session_errored_retry_ms, 30_000),
+                    cap \\ Application.get_env(:polianka, :session_errored_retry_max_ms, 1_800_000)) do
+    raw = min(base * Integer.pow(2, min(n, 20)), cap)
+    min(max(round(raw * (0.8 + :rand.uniform() * 0.4)), 1), cap)
+  end
+
+  defp permanent_cause(%{why: {:attach_failed, _}}), do: "attach_failed"
+  defp permanent_cause(d) do
+    bin = Daemon.configured_bin(d.jcode_bin)
+    cond do
+      not is_binary(bin) or not executable?(bin) -> "missing_binary"
+      is_binary(d.cwd) and not File.dir?(d.cwd) -> "bad_config"
+      true -> nil
+    end
+  end
+
+  defp executable?(bin) do
+    case File.stat(bin) do
+      {:ok, %File.Stat{type: :regular, mode: m}} -> Bitwise.band(m, 0o111) != 0
+      _ -> false
+    end
+  end
+
+  defp iso(ms), do: ms |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601()
 
   defp usage_info(nil), do: %{model: nil, provider: nil, cost: nil}
   defp usage_info(t), do: %{model: t.model, provider: t.provider, cost: Polianka.EdgeLink.Native.Cost.stats(t.cost)}
