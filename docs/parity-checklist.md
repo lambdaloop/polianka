@@ -226,33 +226,33 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 58 | Topic settings | Auto-approve routine starts toggle | missing | hub-pages | verify |
 | 59 | Topic settings | Delegation settings | missing | hub-pages | verify |
 | 60 | Topic settings | Per-topic session models | missing | hub-pages | verify |
-| 64 | Session view | Archived chip (session / topic) | partial | hub-session | verify |
-| 68 | Session view | Delete session | missing | hub-session | verify |
-| 69 | Session view | Archive all completed | missing | hub-session | verify |
-| 72 | Session view | Context usage indicator | missing | hub-session | verify |
+| 64 | Session view | Archived chip (session / topic) | partial | hub-session | done 7b4d247 |
+| 68 | Session view | Delete session | missing | hub-session | left: no core delete op (needs session.deleted + tombstone in core) |
+| 69 | Session view | Archive all completed | missing | hub-session | done 7b4d247 |
+| 72 | Session view | Context usage indicator | missing | hub-session | done ca393fe (pre-existing) |
 | 74 | Transcript | Live streaming partial | partial | hub-session | verify |
-| 82 | Transcript | Seen/unread markers | missing | hub-session | verify |
+| 82 | Transcript | Seen/unread markers | missing | hub-session | left: needs core last_seen store |
 | 85 | Composer | Ctrl/Cmd+Enter to send | partial | hub-session | verify |
 | 87 | Composer | Optimistic pending bubbles + Retry/Resend kept | partial | hub-session | verify |
-| 90 | Composer | Command chips | missing | hub-session | verify |
-| 94 | Cards | Ask withdraw | missing | hub-session | verify |
-| 98 | Cards | Grant ask cards (allow once/standing) | partial | hub-session | verify |
-| 99 | Cards | Assumption keep/override | missing | hub-session | verify |
-| 100 | Cards | Intent resolve | missing | hub-session | verify |
-| 101 | Cards | Recovery latest/apply | missing | hub-session | verify |
-| 102 | Cards | Guard reset | missing | hub-session | verify |
-| 103 | Cards | Command resend | missing | hub-session | verify |
+| 90 | Composer | Command chips | missing | hub-session | left: commands only in topic server memory, no read API |
+| 94 | Cards | Ask withdraw | missing | hub-session | done 7b4d247 |
+| 98 | Cards | Grant ask cards (allow once/standing) | partial | hub-session | partial 7b4d247: revoke on grant line; allow once/standing ask card needs grant-ask event shape |
+| 99 | Cards | Assumption keep/override | missing | hub-session | done 7b4d247 |
+| 100 | Cards | Intent resolve | missing | hub-session | done 7b4d247 |
+| 101 | Cards | Recovery latest/apply | missing | hub-session | left: no recovery briefing/apply in core |
+| 102 | Cards | Guard reset | missing | hub-session | dropped: guard replaced by kernel sandbox |
+| 103 | Cards | Command resend | missing | hub-session | left: needs command listing (see 90) |
 | 112 | Settings | Data saver auto/on/off | missing | hub-pages | verify |
 | 113 | Settings | Default session models per mode | missing | hub-pages | verify |
 | 114 | Settings | Workstations list, add token, revoke | missing | hub-pages | verify |
 | 115 | Settings | Pair page approve/deny (/pair) | missing | hub-pages | verify |
 | 116 | Settings | Account: password change, sessions, sign out everywhere | partial | hub-pages | verify |
 | 118 | Settings | About: db size, last backup | missing | hub-pages | verify |
-| 120 | Keyboard | Session list nav ↑↓ j/k, Enter, ←, Home/End | missing | hub-session | verify |
-| 121 | Keyboard | M reply, R report, ? help | missing | hub-session | verify |
-| 124 | PWA | Manifest, installable, apple meta | missing | hub-session | verify |
-| 125 | PWA | Service worker app-shell + page cache | missing | hub-session | verify |
-| 126 | Notifications | Tab title / favicon badge for needs-you | partial | hub-session | verify |
+| 120 | Keyboard | Session list nav ↑↓ j/k, Enter, ←, Home/End | missing | hub-session | done 7b4d247 |
+| 121 | Keyboard | M reply, R report, ? help | missing | hub-session | done 7b4d247 |
+| 124 | PWA | Manifest, installable, apple meta | missing | hub-session | done 7b4d247 (glue: layouts/router) |
+| 125 | PWA | Service worker app-shell + page cache | missing | hub-session | done 7b4d247 (glue: router) |
+| 126 | Notifications | Tab title / favicon badge for needs-you | partial | hub-session | done 7b4d247 |
 | 130 | Realtime | Reconnect + replay without loss | partial | hub-session | verify |
 | 132 | Realtime | Multi-tab shared SSE | partial | hub-session | verify |
 | 137 | API | /api tree/topics/nodes/feed/transcript/inbox/asks JSON | missing | hub-pages | verify |
@@ -266,8 +266,8 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | H2 | Ctrl+Enter after picking a model re-applied the model instead of sending | partial | hub-session | verify |
 | H3 | Stream frames could be lost silently; no replay of the live turn on resync, no stalled-stream flag | partial | hub-session | verify |
 | H19 | Underscores in words/paths (__init__.py, __dunders__) rendered as emphasis | partial | hub-session | verify |
-| H25 | Chevrons did not follow real fold state | partial | hub-session | verify |
-| H27 | Re-rendered tool card lost Show all / Raw state | partial | hub-session | verify |
+| H25 | Chevrons did not follow real fold state | partial | hub-session | done 7b4d247 |
+| H27 | Re-rendered tool card lost Show all / Raw state | partial | hub-session | done 7b4d247 (Fold hook + ignore open; no Show all/Raw in Elixir) |
 | H29 | Live copy dropped before committed entry arrived (vanish/reappear) | still-present | hub-session | verify |
 | H41 | Deleting newest topic broke rowid monotonicity, kept ingesting its frames | partial | hub-session | verify |
 | H42 | Malformed numbers gave 500 instead of 400 | partial | hub-session | verify |
