@@ -131,6 +131,9 @@ defmodule Polianka.Session.Server do
   """
   def send_now(id), do: :gen_statem.call(via(id), :send_now, 10_000)
 
+  @doc "Drop the queued follow-ups (TS clear_queue). Returns `{:ok, count}`."
+  def clear_queue(id), do: :gen_statem.call(via(id), :clear_queue, 10_000)
+
   @doc "Steer: while a turn runs the text goes into it at the next tool boundary (jcode soft_interrupt) and shows in the transcript; idle, it starts a turn."
   def steer(id, text), do: :gen_statem.call(via(id), {:steer, text}, 15_000)
   def subscribe(id), do: :gen_statem.call(via(id), {:subscribe, self()}, 5_000)
@@ -354,6 +357,13 @@ defmodule Polianka.Session.Server do
         Conn.cast(d.conn, %{req: "background_tool", session_id: d.jsid})
         {:keep_state, d, [{:reply, from, {:ok, %{sent: true, count: n}}}]}
     end
+  end
+
+  def handle_event({:call, from}, :clear_queue, st, d) do
+    n = :queue.len(d.follow_ups)
+    d = %{d | follow_ups: :queue.new()}
+    if n > 0, do: write_state(d, st)
+    {:keep_state, d, [{:reply, from, {:ok, n}}]}
   end
 
   def handle_event({:call, from}, :send_now, st, _d), do: {:keep_state_and_data, [{:reply, from, {:error, {:not_connected, st}}}]}
