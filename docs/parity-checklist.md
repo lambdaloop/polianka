@@ -16,12 +16,12 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C33 | Auto report on settle / reportInterim (D65 waitingWhy) → session.reported | partial | blocker | host-tools | verify |
 | C36 | onCommit/notifyDependents: sibling waiting_on messages | partial | blocker | host-tools | verify |
 | C40 | Host exit: interrupted.mid_turn, one launch retry, turn.error, setErrored, errored report | partial | blocker | host-tools | verify |
-| G17 | Network access card | partial | blocker | host-access | verify |
-| G19 | hub_access_request → Lili-only ask card | missing | blocker | host-access | verify |
-| G20 | Access request answer: allow / edit / deny texts to child + manager passive line | missing | blocker | host-access | verify |
-| G25 | Access set → restart at turn boundary with new bwrap profile | missing | blocker | host-access | verify |
-| G26 | cmdSet (Lili edits access, confirm_widen, manager fixed) | missing | blocker | host-access | verify |
-| G32 | Root Server handler hooks (access/actions/recovery/sandbox) | partial | blocker | host-access | verify |
+| G17 | Network access card | partial | blocker | host-access | done 22ef18f+899fc9b |
+| G19 | hub_access_request → Lili-only ask card | missing | blocker | host-access | done 899fc9b |
+| G20 | Access request answer: allow / edit / deny texts to child + manager passive line | missing | blocker | host-access | done 645435c |
+| G25 | Access set → restart at turn boundary with new bwrap profile | missing | blocker | host-access | done e2334e3 |
+| G26 | cmdSet (Lili edits access, confirm_widen, manager fixed) | missing | blocker | host-access | done e65aa03 |
+| G32 | Root Server handler hooks (access/actions/recovery/sandbox) | partial | blocker | host-access | done 8021991+645435c |
 | G50 | pi host: hold prompts/delivers while compacting | missing | blocker | host-pi | verify |
 | J2 | Steer shown in hub transcript (user entry on injection) | partial | blocker | host-session | verify |
 | J39 | Sandbox required for children (refuse none) | partial | blocker | host-session | verify |
@@ -55,26 +55,26 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C53 | sandbox.changed | missing | visible | host-tools | verify |
 | C8 | session.spawned with sandbox field | partial | visible | host-tools | verify |
 | C9 | Report seed at spawn (reports.seed) | missing | visible | host-tools | verify |
-| G11 | Audit patch saved to dev/guards + 10s throttle + polianka.audit suspects msg | partial | visible | host-access | verify |
-| G12 | onAuditAnswer revert / move to worktree | partial | visible | host-access | verify |
-| G15 | Irreversible gate: upload class | missing | visible | host-access | verify |
+| G11 | Audit patch saved to dev/guards + 10s throttle + polianka.audit suspects msg | partial | visible | host-access | open |
+| G12 | onAuditAnswer revert / move to worktree | partial | visible | host-access | done 8021991 |
+| G15 | Irreversible gate: upload class | missing | visible | host-access | open |
 | G2 | Gate card with option set once/similar(≤20/24h)/session/24h/topic | partial | visible | host-access | dropped: guard replaced by kernel sandbox + broker cards (Lili 05:37); once/topic24 options exist in broker |
-| G21 | Start card on hub_spawn (access_pending; Start/Edit/Cancel) | missing | visible | host-access | verify |
-| G22 | startsWithoutCard / routine bounds (auto_approve_starts, routine_roots) | missing | visible | host-access | verify |
-| G27 | Web grant create/revoke/allow cmds | missing | visible | host-access | verify |
-| G28 | session.access_proposed / session.access_changed events | missing | visible | host-access | verify |
+| G21 | Start card on hub_spawn (access_pending; Start/Edit/Cancel) | missing | visible | host-access | open |
+| G22 | startsWithoutCard / routine bounds (auto_approve_starts, routine_roots) | missing | visible | host-access | open |
+| G27 | Web grant create/revoke/allow cmds | missing | visible | host-access | done e2334e3 |
+| G28 | session.access_proposed / session.access_changed events | missing | visible | host-access | done 899fc9b+e2334e3 |
 | G3 | Gate card destructive "loss" warning text | missing | visible | host-access | dropped: guard gate cards replaced by kernel sandbox (Lili 05:37) |
-| G31 | Proposal start card (P2 Start/Edit/Cancel) | partial | visible | host-access | verify |
+| G31 | Proposal start card (P2 Start/Edit/Cancel) | partial | visible | host-access | open |
 | G4 | guard.decision hub event per decision | missing | visible | host-access | dropped: no guard decisions (kernel sandbox) |
-| G40 | In-doubt intent triage | missing | visible | host-access | verify |
-| G43 | acceptFact / result.reviewed on review | missing | visible | host-access | verify |
-| G45 | Reviewer sessions (requestReview, onChildSettled) | missing | visible | host-access | verify |
+| G40 | In-doubt intent triage | missing | visible | host-access | open |
+| G43 | acceptFact / result.reviewed on review | missing | visible | host-access | done de675bb (+glue) |
+| G45 | Reviewer sessions (requestReview, onChildSettled) | missing | visible | host-access | open |
 | G46 | Skill proposals propose/adopt/write/resolve | missing | visible | host-access | dropped: skills in §4.2 drop list (propose_skill, skill_*) |
 | G47 | Claims (TUI take-over: stop host, pty in sandbox, resume) | missing | visible | host-access | dropped: TUI claims never used (L-7JGF-0060), §4.2 |
 | G52 | pi host: clear_queue / send_now | missing | visible | host-pi | verify |
 | G53 | pi host: set_model / set_thinking_level / compact / stats / models | missing | visible | host-pi | verify |
 | G59 | pi-sync: jcode↔pi harness switch (export/import delta, model pref, cost) | missing | visible | host-pi | verify |
-| G6 | onPreApproval (manager pre-approves a gate) | missing | visible | host-access | verify |
+| G6 | onPreApproval (manager pre-approves a gate) | missing | visible | host-access | done 8021991 |
 | J1 | Steer while busy → soft_interrupt | partial | visible | host-session | verify |
 | J10 | Stop/abort ordered with sends (later msg held for next turn) | partial | visible | host-session | verify |
 | J13 | polianka_setting_applied (model/thinking confirmed or refused) | partial | visible | host-session | verify |
@@ -126,10 +126,10 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C39 | refreshWork (s.work outstanding snapshot) | missing | minor | host-tools | verify |
 | C5 | Fork context (refused for jcode) | missing | minor | host-tools | verify |
 | C50 | node.snapshot emission | partial | minor | host-tools | verify |
-| G23 | Access within parent → auto start | missing | minor | host-access | verify |
-| G24 | autoAdd write entry (polianka auto_add) | partial | minor | host-access | verify |
-| G29 | onKill of access_pending card / withdraw | missing | minor | host-access | verify |
-| G36 | restartHold / releaseHeld (hold restarts mid-turn) | missing | minor | host-access | verify |
+| G23 | Access within parent → auto start | missing | minor | host-access | open |
+| G24 | autoAdd write entry (polianka auto_add) | partial | minor | host-access | open |
+| G29 | onKill of access_pending card / withdraw | missing | minor | host-access | open |
+| G36 | restartHold / releaseHeld (hold restarts mid-turn) | missing | minor | host-access | open |
 | G39 | Auto intent classification (IntentLog) | missing | minor | host-access | dropped: guard intent classification (kernel sandbox) |
 | G44 | Key inflation drift.flagged | missing | minor | host-access | dropped: drift_flag in spec §4.2 drop list |
 | G51 | pi host: abort 5s quick return (unwinding) | missing | minor | host-pi | verify |
