@@ -15,7 +15,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   alias Polianka.Projection.Db
 
   @edge_only ~w(hub_worktree hub_git hub_spec hub_fix hub_studio hub_treevee hub_cycle
-    hub_access_request hub_action hub_action_cancel hub_idea hub_thread propose_skill hub_run_approved)
+    hub_action hub_action_cancel hub_idea hub_thread propose_skill hub_run_approved)
 
   alias Polianka.EdgeLink.Core, as: EdgeCore
 
@@ -279,10 +279,48 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
       case routed do
         :ok ->
-          ok([ev(ctx, 0, "session.spawned", p, "spawned #{name}")], "Spawned #{name} (#{sid})#{host && " on #{host}"}.",
+          waits = a["waiting_on"] |> List.wrap() |> Enum.filter(&(is_binary(&1) and &1 != "")) |> Enum.map(&%{"session" => &1})
+          evs = [ev(ctx, 0, "session.spawned", p, "spawned #{name}"), seed_report(ctx, 1, sid, a["title"] || name, a["task"], a["done_when"], a["mode"])] ++
+            if(waits != [], do: [on(ev(ctx, 2, "session.status", %{"node" => sid, "waiting_on" => waits}), sid)], else: [])
+          ok(evs, "Spawned #{name} (#{sid})#{host && " on #{host}"}.",
              %{"session" => sid, "name" => name, "launch" => true} |> then(&if(host, do: Map.put(&1, "host", host), else: &1)))
         {:error, e} -> {:error, "hub_spawn: could not route to host #{host}: #{inspect(e)}"}
       end
+    end
+  end
+
+  # hub_access_request (accessrt.ts request): a Lili-only access card (ask.created irreversible_class
+  # "access", access op "request") plus session.access_proposed; applying an allowed request (grant on
+  # the edge, restart with the new profile at the turn boundary) is the edge runtime's job
+  @net_rank %{"off" => 0, "hub-only" => 1, "on" => 2}
+  @request_options [
+    %{"id" => "allow", "label" => "Allow", "description" => "added; the session restarts with it at the end of its turn"},
+    %{"id" => "deny", "label" => "Deny", "description" => "the session is told no and continues without it"},
+    %{"id" => "edit", "label" => "Edit", "description" => "allow your edited access instead"}
+  ]
+  def build("hub_access_request", a, ctx) do
+    me = Db.get(ctx.proj, "sessions", ctx.session)
+    why = String.trim(to_string(a["why"] || ""))
+    add = access_add(a)
+
+    cond do
+      me == nil -> {:error, "hub_access_request: unknown session #{ctx.session}"}
+      root?(ctx) -> {:error, "hub_access_request: the manager's access is fixed (read-only): delegate the work to a session"}
+      why == "" -> {:error, "hub_access_request: why: one line on why the task needs it"}
+      is_map(a["add"]) and Enum.any?(~w(upload publish data_delete), &Map.has_key?(a["add"], &1)) ->
+        {:error, "hub_access_request: standing grants (upload / publish / data_delete) are not available on this host yet; ask Lili in your report instead"}
+      true ->
+        cur = current_access(me)
+        name = me["name"] || ctx.session
+        open = Db.first(ctx.proj, "asks", &(&1["status"] == "open" and &1["irreversible_class"] == "access" and
+                 g(&1["access"], "op") == "request" and (&1["session"] == ctx.session or g(&1["access"], "session") == ctx.session)))
+        lines = add_lines(cur, add)
+        cond do
+          lines == [] -> ok([], "Already within your access (#{Polianka.Root.Access.access_line(cur)}); nothing to request.", %{"noop" => true})
+          open && open["access"]["proposed"] == merge_access(cur, add) ->
+            ok([], "Access request #{open["id"]} is already with Lili; wait for her answer.", %{"ask" => open["id"], "duplicate" => true})
+          true -> access_card(ctx, me, name, cur, add, open, why, a["meanwhile"])
+        end
     end
   end
 
@@ -320,6 +358,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       nil -> {:error, "contact_parent: this session has no parent"}
       parent ->
         name = g(me, "name") || ctx.session
+        pname = node_name(ctx, parent)
         body = to_string(a["message"] || "")
         msg =
           if reason == "message",
@@ -328,9 +367,16 @@ defmodule Polianka.Core.ToolHandler.Tools do
         # reports for Lili (fyi) stay cards; messages, blocked and done reach the parent agent
         routed = if reason == "fyi", do: {:ok, :recorded}, else: deliver(ctx, parent, "follow_up", msg)
         case routed do
-          {:ok, _} ->
+          {:ok, _} when reason == "message" ->
             p = %{"node" => parent, "from" => ctx.session, "actor" => "agent", "text" => body, "reason" => reason, "turn_kind" => a["turn_kind"]}
-            ok([ev(ctx, 0, "input.received", p, body)], "Delivered to your parent. Don't wait or poll; continue other work or end your turn.", %{"to" => parent, "reason" => reason})
+            ok([ev(ctx, 0, "input.received", p, body)],
+               "Sent to #{pname}; it will act on it and reply with hub_send if needed. Don't wait or poll; continue other work or end your turn.",
+               %{"to" => parent, "reason" => reason, "routed_to" => pname})
+          {:ok, _} ->
+            # a report (children.ts report): session.reported, on done report.json + report.snapshot, waiting siblings told
+            p = %{"node" => parent, "from" => ctx.session, "actor" => "agent", "text" => body, "reason" => reason, "turn_kind" => a["turn_kind"]}
+            evs = [ev(ctx, 0, "input.received", p, body) | report_events(ctx, me, reason, body, 1)]
+            ok(evs, "Delivered to #{pname}. Do not wait or poll; continue other work or end your turn.", %{"to" => parent, "reason" => reason, "routed_to" => pname})
           {:error, e} -> {:error, "contact_parent: #{e}"}
         end
     end
@@ -841,6 +887,292 @@ defmodule Polianka.Core.ToolHandler.Tools do
       a when is_atom(a) -> a
       _ -> EdgeCore
     end
+  end
+
+  # ------------------------------------------------------------------ access requests (accessrt.ts)
+
+  def request_options, do: @request_options
+
+  defp access_card(ctx, me, name, cur, add, open, why, meanwhile) do
+    # a still-open request merges into the new one (TS merged_into_new_request)
+    {base_add, cancel} =
+      if open, do: {merge_add(open["access"]["add"] || %{}, add), [ev(ctx, 2, "ask.cancelled", %{"ask" => open["id"], "reason" => "merged_into_new_request"})]},
+        else: {add, []}
+    next = merge_access(cur, base_add)
+    lines = add_lines(cur, base_add)
+    id = oid(ctx, "a")
+    meanwhile = if is_binary(meanwhile) and String.trim(meanwhile) != "", do: String.trim(meanwhile)
+    access = %{"op" => "request", "session" => ctx.session, "session_name" => name, "mode" => me["mode"], "role" => me["role"],
+               "model" => me["model"], "thinking" => me["thinking"], "task" => me["title"], "proposed" => next, "current" => cur,
+               "lines" => lines, "add" => base_add, "why" => why, "lines_add" => lines, "widened" => true, "meanwhile" => meanwhile}
+    ask = %{"id" => id, "node" => ctx.session, "session" => ctx.session, "status" => "open", "created_at" => ctx.ts,
+            "kind" => "question", "takeaway" => "#{name} asks for more access: #{Enum.join(lines, ", ")}",
+            "body" => "**#{name}** asks for: #{Enum.join(lines, " · ")}\n\nWhy: #{why}\n\nNow: #{Polianka.Root.Access.access_line(cur)}",
+            "options" => @request_options, "blocking" => meanwhile == nil, "meanwhile" => meanwhile || "nothing else: waiting for this",
+            "allow_free_text" => false, "irreversible_class" => "access", "auto_assume" => false, "access" => access}
+    prop = %{"node" => ctx.session, "session" => ctx.session, "op" => "request", "ask" => id, "access" => next, "current" => cur,
+             "add" => base_add, "why" => why, "by" => "agent"}
+    evs = [ev(ctx, 0, "ask.created", ask, ask["takeaway"]), ev(ctx, 1, "session.access_proposed", prop, "#{name} asks for access: #{Enum.join(lines, ", ")}")] ++ cancel
+    text =
+      if meanwhile,
+        do: "Access request #{id} is with Lili (only she decides). Continue with: #{meanwhile}. Her answer arrives as a message.",
+        else: "Access request #{id} is with Lili (only she decides). End your turn now; her answer arrives as a message (if she allows, after a restart with the new access)."
+    ok(evs, text, %{"ask" => id, "lines" => lines, "proposed" => next, "merged" => open && open["id"]})
+  end
+
+  # the args as an access delta (TS accepts the fields flat or under `access`)
+  defp access_add(a) do
+    src = Enum.reduce(["access", "add"], a, fn k, acc -> if is_map(a[k]), do: Map.merge(acc, a[k]), else: acc end)
+    net = case src["network"] do
+      n when is_binary(n) -> n
+      %{} -> "on"
+      _ -> nil
+    end
+    %{"write" => strs(src["write"]), "data_write" => strs(src["data_write"]), "job_hosts" => strs(src["job_hosts"]),
+      "commit" => src["commit"] == true, "jobs" => src["jobs"] == true, "network" => if(Map.has_key?(@net_rank, net), do: net)}
+  end
+
+  defp strs(x), do: x |> List.wrap() |> Enum.filter(&(is_binary(&1) and String.trim(&1) != "")) |> Enum.uniq()
+
+  defp current_access(me) do
+    base = Polianka.Root.Access.template_for(me["mode"], me["role"])
+    if is_map(me["access"]), do: Map.merge(base, me["access"]), else: base
+  end
+
+  defp merge_add(x, y) do
+    %{"write" => Enum.uniq((x["write"] || []) ++ (y["write"] || [])), "data_write" => Enum.uniq((x["data_write"] || []) ++ (y["data_write"] || [])),
+      "job_hosts" => Enum.uniq((x["job_hosts"] || []) ++ (y["job_hosts"] || [])), "commit" => x["commit"] == true or y["commit"] == true,
+      "jobs" => x["jobs"] == true or y["jobs"] == true, "network" => wider(x["network"], y["network"])}
+  end
+
+  defp wider(nil, b), do: b
+  defp wider(a, nil), do: a
+  defp wider(a, b), do: if(Map.get(@net_rank, b, 0) > Map.get(@net_rank, a, 0), do: b, else: a)
+
+  @doc "The access after adding `add` to `cur` (lists union, flags OR, the wider network)."
+  def merge_access(cur, add) do
+    cur
+    |> Map.put("write", Enum.uniq((cur["write"] || []) ++ (add["write"] || [])))
+    |> Map.put("data_write", Enum.uniq((cur["data_write"] || []) ++ (add["data_write"] || [])))
+    |> Map.put("job_hosts", Enum.uniq((cur["job_hosts"] || []) ++ (add["job_hosts"] || [])))
+    |> Map.put("commit", cur["commit"] == true or add["commit"] == true)
+    |> Map.put("jobs", cur["jobs"] == true or add["jobs"] == true or (add["job_hosts"] || []) != [])
+    |> Map.put("network", wider(cur["network"], add["network"]))
+  end
+
+  defp add_lines(cur, add) do
+    Enum.map((add["write"] || []) -- (cur["write"] || []), &"+ writes #{&1}") ++
+      Enum.map((add["data_write"] || []) -- (cur["data_write"] || []), &"+ data #{&1}") ++
+      if(add["commit"] == true and cur["commit"] != true, do: ["+ commits"], else: []) ++
+      if(add["network"] && wider(cur["network"], add["network"]) != cur["network"], do: ["+ network: #{add["network"]}"], else: []) ++
+      if(add["jobs"] == true and cur["jobs"] != true, do: ["+ jobs"], else: []) ++
+      Enum.map((add["job_hosts"] || []) -- (cur["job_hosts"] || []), &"+ job host #{&1}")
+  end
+
+  @doc """
+  Lili answered an access request card (accessrt.ts onAnswer). Returns the texts as TS:
+  `{:deny, session_text, manager_text}` or `{:allow, next_access, session_text, manager_text}`
+  (`next_access` is the edited access for "edit"). The edge runtime applies an allow (grant,
+  restart with the new profile at the turn boundary) and queues `session_text` for after the
+  restart; a deny is delivered at once (see `access_answered/5`).
+  """
+  def access_answer(ask, ans) do
+    acc = ask["access"] || %{}
+    id = ask["id"]
+    name = acc["session_name"] || acc["session"]
+    opt = ans["option"] || ans["choice"]
+    text = ans["text"]
+    lines = Enum.join(acc["lines_add"] || acc["lines"] || [], " · ")
+    case opt do
+      o when o in ["allow", "edit"] ->
+        next = if o == "edit" and is_map(ans["access"]), do: ans["access"], else: acc["proposed"]
+        word = if o == "edit", do: "allowed (edited)", else: "allowed"
+        line = Polianka.Root.Access.access_line(next || %{})
+        {:allow, next,
+         "[polianka access] Lili #{word} request #{id}. Your access now: #{line}. Your session restarted with it; re-run what was blocked.",
+         "[polianka access] Lili allowed #{name}'s access request #{id}: #{line}."}
+      _ ->
+        quote_ = if is_binary(text) and String.trim(text) != "", do: ": \"#{String.trim(text)}\"", else: ""
+        tail = if acc["meanwhile"], do: "", else: " or report what you can't do"
+        {:deny,
+         "[polianka access] Lili denied your access request #{id} (#{lines})#{quote_}. Don't retry it or work around it; continue without it#{tail}.",
+         "[polianka access] Lili denied #{name}'s access request #{id}."}
+    end
+  end
+
+  @doc """
+  The `{:handler, :access, ask, ans}` route for a request card on a native topic: a deny is
+  delivered to the session (durable, one per ask) and noted to the manager; an allow returns
+  `{:allow, next_access, session_text}` for the edge runtime to apply. Start cards return `:ignore`.
+  """
+  def access_answered(proj, topic, ask, ans, now) do
+    acc = ask["access"] || %{}
+    if acc["op"] != "request" do
+      :ignore
+    else
+      key = "acc" <> String.replace(to_string(ask["id"]), ~r/[^A-Za-z0-9]/, "")
+      trow = Db.get(proj, "topics", topic)
+      host = g(trow, "host")
+      ctx = %{proj: proj, topic: topic, ts: now, key: key, session: nil, edge: if(is_binary(host) and host != "", do: host)}
+      root = g(trow, "root_session")
+      case access_answer(ask, ans) do
+        {:deny, stext, mtext} ->
+          r = deliver(ctx, acc["session"], "follow_up", stext)
+          if is_binary(root), do: deliver(%{ctx | key: key <> "m"}, root, "follow_up", mtext)
+          case r do
+            {:ok, _} -> {:deny, stext}
+            e -> e
+          end
+        {:allow, next, stext, mtext} ->
+          if is_binary(root), do: deliver(%{ctx | key: key <> "m"}, root, "follow_up", mtext)
+          {:allow, next, stext}
+      end
+    end
+  end
+
+  # ------------------------------------------------------------------ session reports (children.ts report)
+
+  @doc """
+  A session reported (`reason` done | blocked | errored | aborted | ...) outside a tool call, as TS
+  children.report at turn settle: the same events as contact_parent's report, for the caller to
+  append (`session.reported`, on done `report.snapshot`), report.json written on done, and waiting
+  siblings messaged. Idempotent per (session, `key`): pass a stable key such as the turn id.
+  """
+  def session_report(proj, topic, sid, reason, takeaway, now, key) do
+    me = Db.get(proj, "sessions", sid)
+    trow = Db.get(proj, "topics", topic)
+    host = g(trow, "host")
+    ctx = %{proj: proj, topic: topic, ts: now, session: sid, key: "rep" <> String.replace("#{sid}#{key}", ~r/[^A-Za-z0-9]/, ""),
+            edge: if(is_binary(host) and host != "", do: host), cwd: nil}
+    if me == nil, do: {:error, "unknown session #{sid}"}, else: {:ok, report_events(ctx, me, reason, takeaway, 0)}
+  end
+
+  defp report_events(ctx, me, reason, takeaway, n0) do
+    sid = me["id"]
+    name = me["name"] || sid
+    parent = me["parent"] || g(Db.get(ctx.proj, "topics", ctx.topic), "root_session")
+    role = me["role"] || "thread"
+    scratch = me["scratch_dir"] || "dev/sessions/#{name}"
+    rj_path = report_file(ctx, scratch)
+    hand = if reason == "done", do: read_hand_report(rj_path)
+    rj =
+      cond do
+        reason != "done" -> nil
+        hand != nil -> hand
+        true -> derive_report(ctx, sid, role, takeaway)
+      end
+    if reason == "done" and hand == nil and rj_path, do: write_report(rj_path, rj)
+    asks = Db.where(ctx.proj, "asks", &(&1["status"] == "open" and (&1["session"] == sid or &1["node"] == sid))) |> Enum.map(& &1["id"])
+    tk = if reason == "done" and is_map(rj) and is_binary(rj["takeaway"]) and String.trim(rj["takeaway"]) != "", do: rj["takeaway"], else: takeaway
+    item = %{"session" => sid, "name" => name, "reason" => reason, "takeaway" => trunc(to_string(takeaway || ""), 8192),
+             "report_path" => if(rj != nil, do: "#{scratch}/report.json"),
+             "result_ids" => Enum.take((rj && rj["result_ids"]) || session_result_ids(ctx, sid), 6),
+             "ask_ids" => asks, "duration_s" => nil, "cost_usd" => me["cost_usd"] || 0, "at" => ctx.ts, "parent" => parent,
+             "report_takeaway" => trunc(String.trim(to_string(tk || "")), 800)}
+    one = String.replace(to_string(takeaway || ""), ~r/\s+/, " ")
+    evs = [on(ev(ctx, n0, "session.reported", item, "#{name} #{reason}: #{one}"), sid)]
+    evs = if reason == "done" and rj != nil do
+      rev = g(Db.get(ctx.proj, "reports", sid), "rev") || 0
+      evs ++ [on(ev(ctx, n0 + 1, "report.snapshot", %{"session" => sid, "rev" => rev, "report_json" => augment_report(ctx, sid, rj)}), sid)]
+    else
+      evs
+    end
+    if reason == "done", do: notify_dependents(ctx, me, "[polianka] #{name} finished: #{trunc(String.replace(to_string(tk || ""), ~r/\s+/, " "), 200)} — you declared you wait on it.")
+    evs
+  end
+
+  @doc "Sessions of the topic that declared they wait on `me` (waiting_on by id or name)."
+  def dependents(proj, topic, me) do
+    Db.where(proj, "sessions", &(&1["topic"] == topic and &1["id"] != me["id"] and &1["status"] not in ["complete", "stopped", "killed", "archived"]))
+    |> Enum.filter(fn s ->
+      Enum.any?(List.wrap(s["waiting_on"]), fn
+        t when is_binary(t) -> t in [me["id"], me["name"]]
+        %{} = m -> Enum.any?([m["id"], m["session"], m["target"], m["name"]], &(&1 != nil and &1 in [me["id"], me["name"]]))
+        _ -> false
+      end)
+    end)
+  end
+
+  # TS notifyDependents: a sibling message to each session that said it waits on this one
+  defp notify_dependents(ctx, me, text) do
+    for d <- dependents(ctx.proj, ctx.topic, me), do: deliver(%{ctx | key: ctx.key <> "d" <> String.replace(d["id"], ~r/[^A-Za-z0-9]/, "")}, d["id"], "follow_up", text)
+    :ok
+  end
+
+  defp report_file(ctx, scratch) do
+    folder = g(Db.get(ctx.proj, "topics", ctx.topic), "folder")
+    if is_binary(folder) and folder != "" and File.dir?(folder), do: Path.join([folder, scratch, "report.json"])
+  end
+
+  # a hand-written report.json (no derived_from) wins on done (TS: fresh this run; core has no run start)
+  defp read_hand_report(nil), do: nil
+  defp read_hand_report(path) do
+    with {:ok, b} <- File.read(path), {:ok, %{} = rj} <- JSON.decode(b), false <- Map.has_key?(rj, "derived_from"), do: rj, else: (_ -> nil)
+  end
+
+  defp write_report(path, rj) do
+    File.mkdir_p(Path.dirname(path))
+    tmp = path <> ".tmp#{System.unique_integer([:positive])}"
+    with :ok <- File.write(tmp, JSON.encode!(rj)), do: File.rename(tmp, path)
+  end
+
+  defp session_result_ids(ctx, sid),
+    do: Db.where(ctx.proj, "results", &(&1["node"] == sid or &1["session"] == sid)) |> Enum.sort_by(&(&1["created_at"] || "")) |> Enum.map(& &1["id"])
+
+  defp augment_report(ctx, sid, rj), do: if(Map.has_key?(rj, "outputs"), do: rj, else: Map.put(rj, "outputs", outputs_of(ctx, sid)))
+
+  defp outputs_of(ctx, sid) do
+    rs = Db.where(ctx.proj, "results", &(&1["node"] == sid or &1["session"] == sid))
+    %{"results" => Enum.map(rs, &%{"id" => &1["id"], "claim" => &1["claim"], "key" => &1["key"] == 1 or &1["key"] == true, "status" => &1["status"], "older" => []}),
+      "posts" => [], "asks" => [], "actions" => [], "commits" => []}
+  end
+
+  @doc "report.json derived from the living report at done (reports.ts derive; schema polianka.report/<role>/1)."
+  def derive_report(ctx, sid, role, fallback) do
+    row = Db.get(ctx.proj, "reports", sid)
+    doc = row && (row["report"] || %{})
+    bl = (doc && doc["blocks"]) || []
+    items = fn k -> bl |> Enum.filter(&(&1["kind"] == k)) |> Enum.flat_map(&List.wrap(&1["items"])) end
+    claims = Enum.filter(bl, &(&1["kind"] == "claim"))
+    now = Enum.find(bl, &(&1["kind"] == "now"))
+    result = (doc && doc["result"]) || (row && row["result"])
+    fb = trunc(String.trim(String.replace(to_string(fallback || ""), ~r/\s+/, " ")), 800)
+    rj = %{
+      "schema" => "polianka.report/#{role}/1", "derived_from" => if(row, do: "report v#{row["rev"] || doc["rev"] || 0}"),
+      "takeaway" => if(not blank?(result), do: result, else: if(fb != "", do: fb, else: "(no result line)")),
+      "found" => claims |> Enum.reject(&(&1["label"] == "speculative")) |> Enum.map(&%{"claim" => &1["text"], "label" => &1["label"], "confidence" => &1["confidence"], "evidence" => &1["evidence"] || [], "result" => &1["result"]}),
+      "ruled_out" => claims |> Enum.filter(&Regex.match?(~r/^(ruled out|not |no )/i, to_string(&1["text"]))) |> Enum.map(& &1["text"]),
+      "next" => (if(now && now["next"], do: [now["next"]], else: [])) ++ Enum.map(items.("notdone"), &to_string/1),
+      "result_ids" => Enum.uniq(Enum.filter(Enum.map(claims, & &1["result"]), & &1) ++ session_result_ids(ctx, sid)),
+      "done_when" => Enum.map(List.wrap(now && now["done_when"]), fn [t, d | _] -> %{"text" => t, "done" => d == true}; t -> %{"text" => to_string(t), "done" => false} end)
+    }
+    rj = if is_list(doc && doc["pin"]) and doc["pin"] != [], do: Map.put(rj, "pin", doc["pin"]), else: rj
+    rj = Map.put(rj, "outputs", outputs_of(ctx, sid))
+    rj =
+      if role in ~w(builder worker operator) do
+        commits = items.("commits") |> Enum.map(fn %{"sha" => s} -> s; s when is_binary(s) -> s; _ -> nil end) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+        Map.merge(rj, %{"commits" => commits, "not_done" => Enum.map(items.("notdone"), &to_string/1)})
+      else
+        rj
+      end
+    rj = if role == "operator", do: Map.put(rj, "state", if(Enum.all?(rj["done_when"], & &1["done"]), do: "done", else: "partial")), else: rj
+    if role == "reviewer", do: Map.put(rj, "summary", rj["takeaway"]), else: rj
+  end
+
+  # reports.ts seed: v1 at spawn, Now (first task line) + the done-when items unticked
+  defp seed_report(ctx, n, sid, title, task, done_when, mode) do
+    body = (task || "") |> String.replace(~r/^#.*\n/m, "") |> String.trim()
+    first = body |> String.split("\n") |> Enum.map(&String.trim(String.replace(&1, ~r/^[-*\d.\s]+/, ""))) |> Enum.find(&(&1 != "")) || title
+    dw = done_when |> List.wrap() |> Enum.filter(&is_binary/1) |> Enum.map(&[trunc(&1, 500), false])
+    light = mode in ["build", "ops"]
+    blocks = [%{"id" => "now", "kind" => "now", "rev" => 1, "doing" => trunc("Starting: #{first}", 500), "next" => nil, "done_when" => dw}] ++
+      if(light, do: [%{"id" => "commits", "kind" => "commits", "rev" => 1, "items" => []}, %{"id" => "notdone", "kind" => "notdone", "rev" => 1, "items" => []}], else: [])
+    doc = %{"session" => sid, "rev" => 1, "variant" => if(light, do: "light", else: "full"), "title" => title, "subtitle" => nil, "result" => nil,
+            "blocks" => blocks, "folded" => [], "updated_at" => ctx.ts}
+    diff = "report v1 · #{length(blocks)} section#{if length(blocks) == 1, do: "", else: "s"}"
+    p = %{"session" => sid, "rev" => 1, "minor" => false, "ops" => [%{"op" => "seed"}], "diff_line" => diff, "changed_blocks" => Enum.map(blocks, & &1["id"]),
+          "figure_ids" => [], "note" => "seeded from the task card", "report" => doc}
+    on(ev(ctx, n, "report.updated", p, diff), sid)
   end
 
   # ------------------------------------------------------------------ lifecycle helpers

@@ -118,7 +118,7 @@ defmodule Polianka.Egress.Conn do
 
   @doc "403 body shown to the client (and thus the model)."
   def deny_body(host),
-    do: ~s|polianka: #{host} is not allowed for this session. If you need it, ask with hub_access_request {network:{hosts:["#{host}"]}}.\n|
+    do: ~s|polianka: #{host} is not allowed for this session. If you need it, ask Lili with hub_access_request {add:{network:"on"}, why:"<one line on why the task needs #{host}>"}.\n|
 
   defp deny_note(%{listener: l}, host) when is_pid(l) do
     GenServer.call(l, {:deny_note, host})
