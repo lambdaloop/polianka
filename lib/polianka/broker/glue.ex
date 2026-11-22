@@ -15,7 +15,7 @@ defmodule Polianka.Broker.Glue do
   alias Polianka.Actions.Defaults
   alias Polianka.Broker.Grants
 
-  @classes ~w(publish data_delete jobs)
+  @classes ~w(publish data_delete jobs upload)
   @day_ms 24 * 3600 * 1000
 
   def classes, do: @classes
