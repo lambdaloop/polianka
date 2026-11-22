@@ -179,7 +179,9 @@ defmodule Polianka.Root.Server do
       end
 
     if plan && plan["in_s"], do: Logger.info("root #{st.topic}: #{sid} turn failed (#{t["error"]}); auto-resume #{plan["attempts"] + 1} in #{AutoResume.in_text(plan["in_s"])}")
-    st = %{st | resume: res} |> audit(sid)
+    st = %{st | resume: res} |> audit(sid, t["unsandboxed"] == true) |> nudge(sid, t["outcome"])
+    # G45/C28: the host's post-turn hook (reviewer settling); never blocks the root
+    if f = st.o[:after_turn], do: run_task(fn -> cb(f, [sid, t]) end)
     it = if sid != st.root_sid, do: Items.turn_end(sid, t, plan, n)
     st = if sid != st.root_sid, do: queue(st, it, "report:#{sid}", false), else: st
     st = if it && it["needs"], do: %{st | obl: Obligations.note_needs(st.obl, it["item"], n)}, else: st
@@ -188,6 +190,7 @@ defmodule Polianka.Root.Server do
 
   def handle_call({:turn_started, sid}, _f, st) do
     st = %{st | resume: AutoResume.started(st.resume, sid)}
+    st = Map.put(st, :runs, Map.put(Map.get(st, :runs) || %{}, sid, {now(st), false}))
     st = if sid == st.root_sid, do: release(%{st | obl: Obligations.ack_manager(st.obl, now(st))}), else: st
     {:reply, :ok, st |> save() |> arm_resume() |> arm()}
   end
@@ -405,6 +408,11 @@ defmodule Polianka.Root.Server do
     {:noreply, done(st, ref, {:error, :timeout})}
   end
 
+  def handle_info({:audit_deferred, sid}, st) do
+    st = Map.put(st, :audit_t, nil)
+    {:noreply, if(is_map(st.o[:audit]), do: audit_now(st, sid, st.o[:audit], now(st)), else: st)}
+  end
+
   def handle_info(_m, st), do: {:noreply, st}
 
   @impl true
@@ -613,32 +621,54 @@ defmodule Polianka.Root.Server do
     end
   end
 
+  # C32 (TS children.ts post-turn watchNudge): o[:nudge] = %{intents: f(node), watches: f(node),
+  # send: f(sid, text)}; a done turn whose run began a job intent with no watch gets one nudge per run
+  defp nudge(st, sid, "done") do
+    with %{} = o <- st.o[:nudge], {start, false} <- Map.get(Map.get(st, :runs) || %{}, sid, {0, false}),
+         text when is_binary(text) <- safe(fn -> Polianka.Watches.Nudge.text(List.wrap(cb(o.intents, [sid])), List.wrap(cb(o.watches, [sid])), sid, start) end) do
+      run_task(fn -> cb(o.send, [sid, text]) end)
+      Map.put(st, :runs, Map.put(Map.get(st, :runs) || %{}, sid, {start, true}))
+    else
+      _ -> st
+    end
+  end
+
+  defp nudge(st, _sid, _), do: st
+
   # o[:audit] = %{repo, sessions: {m, f, a} (-> [%{id name write}]), emit: {m, f, a}}: after a turn ends,
   # open the tracked-code audit card (AuditScan) in a task, throttled like TS (10 s)
-  defp audit(st, sid) do
+  # C30 (TS guardrt.ts audit): an unsandboxed session's turn skips the throttle; a throttled one runs
+  # once the window ends (one deferred scan) so edits right after another audit are not missed
+  defp audit(st, sid, unsandboxed?) do
     a = st.o[:audit]
     last = (st.obl || %{})["audit_at"] || 0
     n = now(st)
+    throttle = Polianka.Root.AuditScan.throttle_ms()
 
-    if is_map(a) and n - last >= Polianka.Root.AuditScan.throttle_ms() do
-      me = self()
-      root = st.root_sid
-
-      run_task(fn ->
-        o = %{repo: a.repo, sessions: cb(a.sessions, []), suspect_sids: [sid], root_sid: root, now: n, emit: a[:emit],
-              swap: &GenServer.call(me, {:audit_swap, &1}, @call_ms)}
-
-        case Polianka.Root.AuditScan.scan(o) do
-          {:ok, _, nil} -> :ok
-          {:ok, _, ask} -> Logger.info("root: audit card #{ask["id"]} for #{inspect(get_in(ask, ["audit", "paths"]))}")
-          e -> Logger.info("root: audit scan skipped: #{inspect(e, limit: 5)}")
-        end
-      end)
-
-      %{st | obl: Map.put(st.obl || %{}, "audit_at", n)}
-    else
-      st
+    cond do
+      is_map(a) and (unsandboxed? or n - last >= throttle) -> audit_now(st, sid, a, n)
+      is_map(a) and Map.get(st, :audit_t) == nil ->
+        Map.put(st, :audit_t, Process.send_after(self(), {:audit_deferred, sid}, max(0, throttle - (n - last))))
+      true -> st
     end
+  end
+
+  defp audit_now(st, sid, a, n) do
+    me = self()
+    root = st.root_sid
+
+    run_task(fn ->
+      o = %{repo: a.repo, sessions: cb(a.sessions, []), suspect_sids: [sid], root_sid: root, now: n, emit: a[:emit],
+            swap: &GenServer.call(me, {:audit_swap, &1}, @call_ms)}
+
+      case Polianka.Root.AuditScan.scan(o) do
+        {:ok, _, nil} -> :ok
+        {:ok, _, ask} -> Logger.info("root: audit card #{ask["id"]} for #{inspect(get_in(ask, ["audit", "paths"]))}")
+        e -> Logger.info("root: audit scan skipped: #{inspect(e, limit: 5)}")
+      end
+    end)
+
+    %{st | obl: Map.put(st.obl || %{}, "audit_at", n)}
   end
 
   defp stale_tick(st) do
@@ -674,12 +704,21 @@ defmodule Polianka.Root.Server do
     v = obl_view(st)
     owed = Obligations.lines(v, nil, n)
     asks = length(st.view["asks"] || [])
-    intents = length(st.view["intents"] || st.view["in_doubt"] || [])
+    # G40/B85 (TS root.ts recovery triage): close harmless/stale in-doubt intents, wake live owners to
+    # settle theirs, hand the rest to the manager; nothing is addressed to Lili
+    plan = Polianka.Intents.Triage.plan(Enum.filter(st.view["intents"] || st.view["in_doubt"] || [], &is_map/1), &intent_owner(st, &1), n)
+    if e = st.o[:emit] do
+      for {type, node, payload} <- plan.events,
+          do: (try do cb(e, [type, node || st.root_sid, payload]) catch k, x -> Logger.warning("root #{st.topic}: #{type} #{k} #{inspect(x, limit: 5)}") end)
+    end
+    st = Enum.reduce(plan.wakes, st, fn {node, text}, st -> deliver_async(st, {:resume, node}, node, text, "follow_up") end)
+    intents = length(plan.events)
     pend = length(st.q.pending) + length(st.q.inflight)
     for_mgr =
-      [if(asks > 0, do: "#{asks} open ask#{if asks == 1, do: "", else: "s"} still wait for an answer."),
-       if(intents > 0, do: "#{intents} in-doubt intent#{if intents == 1, do: "", else: "s"} to check."),
-       if(st.held != [], do: "The root is on hold.")] |> Enum.reject(&is_nil/1)
+      ([if(asks > 0, do: "#{asks} open ask#{if asks == 1, do: "", else: "s"} still wait for an answer."),
+        if(plan.closed != [], do: "Closed as unknown: " <> Enum.join(plan.closed, "; ") <> "."),
+        if(plan.handed != [], do: "Owners asked to settle: " <> Enum.join(plan.handed, "; ") <> ".")] ++
+       plan.for_manager ++ [if(st.held != [], do: "The root is on hold.")]) |> Enum.reject(&is_nil/1)
     bits = [if(pend > 0, do: "#{pend} manager message#{if pend == 1, do: "", else: "s"} re-queued")] |> Enum.reject(&is_nil/1)
     hm = n |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601() |> String.slice(11, 5)
     header = "**Recovery — restarted #{hm}Z#{if clean?, do: "", else: " after an unclean exit"}#{Enum.map_join(bits, "", &" · #{&1}")}.**"
@@ -691,6 +730,20 @@ defmodule Polianka.Root.Server do
     if mgr? or bits != [],
       do: %{st | q: MgrQueue.add(st.q, %{"key" => "recovery", "kind" => "recovery", "needs" => false, "at" => Polianka.Root.Text.iso(n), "line" => "[polianka.recovery]\n" <> md})},
       else: st
+  end
+
+  defp intent_owner(st, node) do
+    cond do
+      node == nil -> nil
+      node == st.root_sid -> %{"name" => "manager", "state" => "manager"}
+      true ->
+        case Enum.find(st.view["obligation_children"] || [], &(get_in(&1, ["s", "id"]) == node)) do
+          %{"s" => s} ->
+            state = if Polianka.Intents.Triage.session_action(s) == :none, do: "done", else: "live"
+            %{"name" => s["name"] || node, "state" => state}
+          _ -> nil
+        end
+    end
   end
 
   # TS root.ts: who waits on whom (recovery briefing / compaction refresh) and the manager's waiting_on

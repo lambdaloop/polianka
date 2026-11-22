@@ -89,6 +89,14 @@ defmodule Polianka.Root.RuntimeRootTest do
     assert Runtime.root(rt, "t1") == :errored
   end
 
+  test "J57: adopt with pi_name/pi_cwd hands pi_sync to the root", c do
+    Runtime.handle(c.rt, %{"op" => "adopt", "session" => "m9", "topic" => "tp", "role" => "manager", "home" => "/tmp/h9",
+                           "cwd" => "/tmp", "pi_name" => "pt", "pi_cwd" => "/tmp/pi"})
+    root = Runtime.root(c.rt, "tp")
+    assert is_pid(root)
+    assert (:sys.get_state(root)).o[:pi_sync] == %{home: "/tmp/h9", cwd: "/tmp/pi", name: "pt"}
+  end
+
   defp wait_root(rt, old, n \\ 100) do
     p = Runtime.root(rt, "t1")
     cond do

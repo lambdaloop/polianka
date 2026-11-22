@@ -1312,7 +1312,10 @@ defmodule Polianka.Session.Server do
 
   defp put_status(d, {st, det} = sd) do
     n = Map.get(d, :status_seq, 0) + 1
-    d = publish(d, %{"ev" => "status", "id" => "#{d.jsid}:status:#{d.turns}:#{n}", "status" => st, "status_detail" => det})
+    # C38: the board field this session knows (cost/context ride on turn.ended, posts/waits come from core,
+    # autonomy from the runtime)
+    d = publish(d, %{"ev" => "status", "id" => "#{d.jsid}:status:#{d.turns}:#{n}", "status" => st, "status_detail" => det,
+                     "sandbox_state" => if(Map.get(d, :sandbox) == nil, do: "off", else: "on")})
     d |> Map.put(:last_status, sd) |> Map.put(:status_seq, n)
   end
 
@@ -1362,7 +1365,9 @@ defmodule Polianka.Session.Server do
       # turn summary so EdgeLink.Native emits turn.ended.auto_resume / a notify-gated turn.error
       te = %{"outcome" => s["outcome"] || %{"turn_failed" => "errored", "turn_stopped" => "aborted"}[kind] || "done",
              "error" => s["error"] || ev["reason"] || ev["error"], "name" => Map.get(d, :name), "last_text" => s["last_text"],
-             "stopped_by" => ev["stopped_by"] || (kind == "turn_stopped" and not Map.has_key?(d, :send_now_at) && Map.get(d, :stop_by)) || nil}
+             "stopped_by" => ev["stopped_by"] || (kind == "turn_stopped" and not Map.has_key?(d, :send_now_at) && Map.get(d, :stop_by)) || nil,
+             # C30: an unsandboxed session's turn is audited at once (no throttle)
+             "unsandboxed" => Map.get(d, :sandbox) == nil}
       s = s
           |> put_some("stopped_by", te["stopped_by"])
           |> put_some("interrupted_by", kind == "turn_stopped" && Map.get(d, :send_now_at) && "send_now")

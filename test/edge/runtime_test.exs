@@ -53,6 +53,14 @@ defmodule Polianka.Edge.RuntimeTest do
     do: Map.merge(%{"op" => "spawn", "session" => sid, "topic" => "t1", "role" => "worker", "name" => "w",
                     "spawn" => %{"task" => "do it", "done_when" => "done"}}, extra)
 
+  test "J46: spawn applies its model and thinking level before the task card", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("mt1", %{"model" => "openai/gpt-5", "thinking" => "high"}))
+    assert_receive {:fake, {:request, "mt1", %{req: "set_model", model: "openai/gpt-5"}}}
+    assert_receive {:fake, {:request, "mt1", %{req: "set_reasoning_effort"}}}
+    assert_receive {:fake, {:send_message, "mt1", _card}}
+  end
+
   test "spawn starts the session with role prompt, cwd and topic, then sends the task card", c do
     {_, rt} = start(c)
     assert %{"accepted" => true, "session" => "s1"} = Runtime.handle(rt, spawn_cmd("s1"))
@@ -412,11 +420,19 @@ defmodule Polianka.Edge.RuntimeTest do
       assert [%{"source" => "watch", "detail" => "watch fired"}] = :sys.get_state(root).wakes
     end
 
+    test "C50: adopt publishes a node.snapshot with the jcode harness", c do
+      {_, rt} = start(c)
+      assert %{"session" => "a1"} = Runtime.handle(rt, %{"op" => "adopt", "session" => "a1", "topic" => "t1", "home" => "/tmp/ha1", "cwd" => "/tmp", "name" => "ad"})
+      assert_receive {:pub, "a1", "t1", %{"type" => "node.snapshot", "payload" => %{"session" => %{"id" => "a1", "harness" => "jcode", "name" => "ad"}}}}
+    end
+
     test "set_autonomy hold parks host deliveries until released", c do
       {_, rt} = start(c)
       Runtime.handle(rt, spawn_cmd("h1"))
       assert_receive {:fake, {:send_message, "h1", _card}}
       assert %{"effective" => "hold"} = Runtime.handle(rt, %{"op" => "set_autonomy", "session" => "h1", "args" => %{"node" => "h1", "level" => "hold"}})
+      # C38: the board's autonomy column rides on session.status
+      assert_receive {:pub, "h1", _, %{"type" => "session.status", "payload" => %{"autonomy_effective" => "hold"}}}
       assert :delivered = GenServer.call(rt, {:host_wake, "h1", "child done"})
       refute_receive {:fake, {:send_message, "h1", "child done"}}, 100
       Runtime.handle(rt, %{"op" => "set_autonomy", "session" => "h1", "args" => %{"node" => "h1", "level" => nil}})

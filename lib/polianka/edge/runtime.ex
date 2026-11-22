@@ -280,6 +280,7 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  def handle_cast({:review_settled, sid, outcome}, st), do: {:noreply, review_settled(st, sid, outcome)}
   def handle_cast(_m, st), do: {:noreply, st}
 
   defp host_wake(st, owner, text) do
@@ -355,10 +356,13 @@ defmodule Polianka.Edge.Runtime do
         s =
           %{"id" => sid, "topic" => c["topic"] || sid, "role" => c["role"] || "worker", "name" => c["name"] || sid,
             "parent" => c["parent"], "model" => c["model"], "thinking" => c["thinking"], "home" => c["home"],
-            "run" => c["run"], "cwd" => c["cwd"], "access" => c["access"], "jsid" => c["jsid"], "adopted" => true,
+            "run" => c["run"], "cwd" => c["cwd"], "access" => c["access"], "jsid" => c["jsid"], "pi_name" => c["pi_name"], "pi_cwd" => c["pi_cwd"], "adopted" => true,
             "status" => "starting", "at" => now()}
           |> reject_nil()
         st = st |> put(s) |> ensure_root(s)
+        # C50: the hub row learns the new harness (a status event carries none); TS children.ts pi→jcode
+        publish(st, s, "node.snapshot", %{"transcript_tail" => [],
+          "session" => Map.merge(Map.take(s, ~w(id name role parent model thinking cwd)), %{"harness" => "jcode", "status" => "starting"})})
         {ok(%{"session" => sid}), launch(st, s, false)}
     end
   end
@@ -535,6 +539,7 @@ defmodule Polianka.Edge.Runtime do
       %{"status" => s} when s not in @live -> {err("pause: session #{sid} is #{s}"), st}
       _ ->
         st = pause_one(st, sid, c["reason"] || get_in(c, ["args", "reason"]) || "manual", c, %{})
+        publish(st, st.sessions[sid], "control.applied", %{"cmd" => c["cmd_id"] || c["id"], "op" => "pause", "node" => sid, "affected" => [sid], "initiator" => c["actor"]})
         {ok(%{"session" => sid, "status" => "paused"}), st}
     end
   end
@@ -568,6 +573,7 @@ defmodule Polianka.Edge.Runtime do
         st = set_topic_autonomy(st, topic, "hold", c, "pause all")
         st = %{st | autonomy: Map.update(st.autonomy, "pause_all", %{topic => %{"set" => set, "prev" => prev}}, &Map.put(&1, topic, %{"set" => set, "prev" => prev}))}
         save_autonomy(st)
+        publish(st, %{"id" => topic, "topic" => topic}, "control.applied", %{"cmd" => c["cmd_id"] || c["id"], "op" => "pause_all", "node" => nil, "affected" => set, "initiator" => c["actor"]})
         {ok(%{"topic" => topic, "affected" => set}), st}
     end
   end
@@ -584,7 +590,12 @@ defmodule Polianka.Edge.Runtime do
         topic = c["topic"] || a["topic"]
         if is_binary(topic) do
           st = set_topic_autonomy(st, topic, lv, c, nil)
-          for s <- Map.values(st.sessions), s["topic"] == topic, do: safe_held(s["id"], effective_autonomy(st, s) == "hold")
+          for s <- Map.values(st.sessions), s["topic"] == topic do
+            eff = effective_autonomy(st, s)
+            safe_held(s["id"], eff == "hold")
+            # C38: the board's autonomy column
+            publish(st, s, "session.status", %{"autonomy_effective" => eff})
+          end
           {ok(%{"topic" => topic, "level" => lv, "effective" => lv || "assume"}), flush_topic(st, topic)}
         else
           {err("set_autonomy: topic required for a topic level"), st}
@@ -596,6 +607,7 @@ defmodule Polianka.Edge.Runtime do
         st = update(st, node, %{"autonomy" => lv})
         eff = effective_autonomy(st, st.sessions[node])
         safe_held(node, eff == "hold")
+        publish(st, s, "session.status", %{"autonomy_effective" => eff})
         publish(st, s, "autonomy.changed", %{"node" => node, "scope" => "session", "from" => from, "to" => lv, "effective" => eff,
           "actor" => c["actor"], "via" => c["via"]})
         if lv == "hold", do: publish(st, s, "control.applied", %{"cmd" => c["cmd_id"] || c["id"], "op" => "hold", "node" => node, "affected" => [node], "initiator" => c["actor"]})
@@ -754,6 +766,9 @@ defmodule Polianka.Edge.Runtime do
       s ->
         st = update(st, sid, %{"mode" => mode})
         publish(st, s, "mode.changed", reject_nil(%{"node" => sid, "from" => s["mode"] || get_in(s, ["spawn", "mode"]), "to" => mode, "actor" => c["actor"], "via" => c["via"]}))
+        from = s["mode"] || get_in(s, ["spawn", "mode"]) || "default"
+        if live?(st, sid),
+          do: mod(st).send_message(sid, "[polianka.mode] Mode changed: #{from} → #{mode}. Your access is unchanged: modes change prompts and workflow, not permissions.")
         {ok(%{"session" => sid, "mode" => mode}), st}
     end
   end
@@ -818,6 +833,84 @@ defmodule Polianka.Edge.Runtime do
             end
             {Map.put(r, "reopened", true), st}
         end
+    end
+  end
+
+  # G45/C28 (TS resultsrt.ts requestReview): Lili asks a fresh reviewer session (another vendor's model
+  # when possible) to check a result card; its report.json is handled when its turn ends (review_settled)
+  defp apply_cmd("request_review", c, st) do
+    a = c["args"] || %{}
+    topic = c["topic"] || a["topic"] || get_in(st.sessions, [sid(c), "topic"])
+    rows = results_of(st, topic)
+    res = Enum.find(rows, &(is_map(&1) and &1["id"] == (a["result"] || c["result"])))
+    root = topic_root(st, topic)
+    cond do
+      not is_binary(topic) -> {err("request_review: topic required"), st}
+      res == nil -> {err("unknown_result"), st}
+      true ->
+        prod = st.sessions[res["node"]] || root || %{}
+        ctx = %{producer_model: prod["model"], producer_name: prod["name"] || res["node"], producer_mode: prod["mode"] || prod["role"],
+                thinking: prod["thinking"], model: a["model"], cands: st.o[:review_models] || [], focus: a["focus"], series: series_of(rows, res)}
+        case Polianka.Review.Reviewer.request(res, ctx) do
+          {:error, e} -> {err(e), st}
+          {:ok, plan} ->
+            rsid = "rv_" <> Base.encode16(:crypto.strong_rand_bytes(5), case: :lower)
+            sp = plan.spawn
+            {rep, st} = apply_cmd("spawn", %{"session" => rsid, "topic" => topic, "role" => "reviewer", "name" => sp["name"],
+                                             "parent" => root && root["id"], "model" => plan.model, "thinking" => "high", "spawn" => sp}, st)
+            if rep["accepted"] do
+              req_id = c["id"] || c["cmd_id"] || rsid
+              st = update(st, rsid, %{"review" => %{"result" => res["id"], "req" => req_id, "attempts" => 0, "node" => res["node"]}})
+              reqs = (res["review_requests"] || []) ++ [Map.merge(plan.request, %{"id" => req_id, "reviewer" => rsid, "at" => Polianka.Root.Text.iso(now())})]
+              publish(st, %{"id" => res["node"], "topic" => topic}, "result.updated",
+                      %{"result" => res["id"], "patch" => %{"review_requests" => reqs}, "takeaway" => "review requested for #{res["id"]} (#{plan.model})"})
+              {ok(%{"session" => rsid, "model" => plan.model, "same_vendor" => plan.same_vendor}), st}
+            else
+              {rep, st}
+            end
+        end
+    end
+  end
+
+  # B28 (TS actions.ts watch_ctl): Lili clears a tripped/hard-stopped watch guard or forces a check from the web
+  defp apply_cmd("watch_ctl", c, st) do
+    topic = c["topic"] || get_in(c, ["args", "topic"]) || get_in(st.sessions, [sid(c), "topic"])
+    case is_binary(topic) && Hosts.watches(topic) do
+      hub when hub not in [nil, false] ->
+        case Polianka.Watches.ctl(hub, c["args"] || %{}, %{"kind" => "human", "via" => c["via"] || "web"}) do
+          {:ok, r} -> {ok(%{"state" => if(is_map(r), do: r["state"], else: r)}), st}
+          {:error, e} -> {err(e), st}
+          other -> {ok(%{"state" => inspect(other)}), st}
+        end
+      _ -> {err("watch_ctl: no watches for this topic"), st}
+    end
+  end
+
+  # R42 R44 R45 R49: edit_doc / doc_get, revert_commit, watch_ctl, intent_resolve, transcript_pull, subagent_pull
+  defp apply_cmd(op, c, st) when op in ["edit_doc", "doc_get", "revert_commit", "watch_ctl", "intent_resolve", "transcript_pull", "subagent_pull", "request_review"] do
+    sid = get_in(c, ["args", "node"]) || sid(c)
+    s = st.sessions[sid]
+    topic = c["topic"] || (s || %{})["topic"]
+    root_cwd = Enum.find_value(Map.values(st.sessions), fn r -> r["topic"] == topic and r["role"] in ["manager", "root"] && r["cwd"] end)
+    m = mod(st)
+    ctx = %{
+      session: s, repo: st.o[:repo] || root_cwd || (s || %{})["cwd"],
+      publish: fn sess, type, payload -> publish(st, sess, type, payload) end,
+      send: fn id, text -> if live?(st, id), do: m.send_message(id, text) end,
+      history: fn id ->
+        if function_exported?(m, :call, 3), do: (case m.call(id, %{req: "get_history"}, 2_000) do
+          {:ok, %{"messages" => ms}} -> {:ok, ms}
+          {:ok, ms} when is_list(ms) -> {:ok, ms}
+          {:ok, o} -> {:ok, List.wrap(o["history"] || o[:messages])}
+          e -> e
+        end), else: {:error, :unsupported}
+      end,
+      watches: topic && Polianka.Edge.Runtime.Hosts.watches_name(topic),
+      git: st.o[:git]
+    }
+    case Polianka.Root.EdgeCmds.handle(op, c, ctx) do
+      {:ok, r} -> {ok(r), st}
+      {:error, e} -> {err(e), st}
     end
   end
 
@@ -1127,7 +1220,8 @@ defmodule Polianka.Edge.Runtime do
                opts = opts0 |> Keyword.put(:cwd, cwd) |> with_policy(st, s, cwd),
                {:ok, _} <- started(start_fun(o).(opts)) do
             send(me, {:spawned, sid, %{"cwd" => cwd, "status" => "live"}})
-            if s["adopted"], do: restore_model(m, sid, s)
+            # J46: a spawn's model/thinking (an adopted session: the ones the TS host ran it with)
+            restore_model(m, sid, s)
             if first? and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""],
               do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
             :ok
@@ -1154,7 +1248,8 @@ defmodule Polianka.Edge.Runtime do
   defp workdir(o, root, s) do
     cond do
       is_binary(s["cwd"]) -> {:ok, s["cwd"]}
-      o[:repo] && s["role"] not in ["manager", "root"] ->
+      # a reviewer reads the checkout itself and writes only dev/sessions/<name> (no worktree)
+      o[:repo] && s["role"] not in ["manager", "root", "reviewer"] ->
         dest = Path.join(o[:worktrees_dir] || Path.join(root, "worktrees"), s["id"])
         branch = "pe/" <> s["id"]
         case o[:worktree] do
@@ -1401,8 +1496,16 @@ defmodule Polianka.Edge.Runtime do
       repo = host_repo(st, s)
       # stuck-proposal sweep (Root.Sweep, from the :sweep timer) and the tracked-code audit card (Root.AuditScan, after turns)
       obl = [proposals: %{read: {__MODULE__, :root_rows, [topic]}, emit: {__MODULE__, :root_emit, []}},
-             audit: audit_opt(repo, topic)]
-      opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver, handler: root_handler(self()), emit: {__MODULE__, :root_emit, []}, extra: {__MODULE__, :root_extra, [topic, repo]}] ++ watch ++ obl ++ (st.o[:root_opts] || [])
+             audit: audit_opt(repo, topic),
+             # C32: post-turn watch nudge from the topic's intents and armed watches
+             nudge: %{intents: {__MODULE__, :root_rows_for, [topic, "intents"]}, watches: {__MODULE__, :root_rows_for, [topic, "watches"]},
+                      send: {__MODULE__, :root_nudge, [m]}},
+             # G45/C28: reviewer sessions settle through the runtime
+             after_turn: {__MODULE__, :root_after_turn, [self()]}]
+      # J57: an adopted jcode manager of a topic pi may resume exports to pi after it settles
+      pi = if is_binary(s["pi_name"]) and is_binary(s["home"]),
+             do: [pi_sync: %{home: s["home"], cwd: s["pi_cwd"] || s["cwd"], name: s["pi_name"]}], else: []
+      opts = pi ++ [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver, handler: root_handler(self()), emit: {__MODULE__, :root_emit, []}, extra: {__MODULE__, :root_extra, [topic, repo]}] ++ watch ++ obl ++ (st.o[:root_opts] || [])
       case Polianka.Root.Server.start_link(opts) do
         {:ok, pid} -> ensure_hosts(%{st | roots: Map.put(st.roots, topic, pid)}, s)
         e -> Logger.warning("edge runtime: root #{topic} not started: #{inspect(e, limit: 5)}"); st
@@ -1415,6 +1518,82 @@ defmodule Polianka.Edge.Runtime do
   @doc false
   def root_deliver(m, sid, text, "steer"), do: m.request(sid, %{req: "soft_interrupt", content: text, urgent: false})
   def root_deliver(m, sid, text, _how), do: m.send_message(sid, text)
+
+  defp topic_root(st, topic), do: Enum.find(Map.values(st.sessions), &(&1["topic"] == topic and &1["role"] in ["manager", "root"]))
+
+  defp results_of(st, topic) do
+    case st.o[:topic_rows] do
+      f when is_function(f, 2) -> f.(topic, "results") || []
+      _ -> topic_rows(topic, "results")
+    end
+  end
+
+  defp series_of(rows, %{"series" => se, "id" => id}) when is_binary(se) do
+    case for(x <- rows, x["series"] == se and x["id"] != id, do: "#{x["id"]} [#{x["status"]}]") do
+      [] -> nil
+      l -> Enum.join(l, ", ")
+    end
+  end
+  defp series_of(_, _), do: nil
+
+  # G45/C28 (TS resultsrt.ts onChildSettled): a reviewer's turn ended; read its report and apply Review.Reviewer's plan
+  defp review_settled(st, sid, outcome) do
+    with %{"review" => %{} = info} = s <- st.sessions[sid] do
+      repo = host_repo(st, s) || ""
+      rep = case File.read(Path.join([repo, "dev", "sessions", s["name"] || sid, "report.json"])) do
+        {:ok, b} -> (case JSON.decode(b) do {:ok, m} -> m; _ -> nil end)
+        _ -> nil
+      end
+      rec = %{"id" => sid, "name" => s["name"] || sid, "model" => s["model"], "thinking" => s["thinking"] || "high"}
+      case Polianka.Review.Reviewer.settled(info, rec, outcome, rep, Polianka.Root.Text.iso(System.os_time(:millisecond))) do
+        :ignore -> st
+        {info2, actions} ->
+          st = if info2, do: update(st, sid, %{"review" => info2}), else: st
+          Enum.reduce(actions, st, &review_action(&2, s, info, &1))
+      end
+    else
+      _ -> st
+    end
+  end
+
+  defp review_action(st, s, info, act) do
+    topic = s["topic"]
+    res = Enum.find(results_of(st, topic), &(is_map(&1) and &1["id"] == info["result"])) || %{"id" => info["result"], "node" => info["node"]}
+    owner = %{"id" => res["node"] || info["node"], "topic" => topic}
+    m = mod(st)
+    case act do
+      {:nudge, text} -> run(st, fn -> m.send_message(s["id"], text) end); st
+      {:finish, state} ->
+        r = Polianka.Review.Reviewer.finish(res, info["req"], state)
+        publish(st, owner, "result.updated", %{"result" => res["id"], "patch" => %{"review_requests" => r["review_requests"] || []}})
+        st
+      {:review, review} ->
+        review = Map.put(review, "status_after", res["status"])
+        publish(st, owner, "result.reviewed", %{"result" => res["id"], "status" => res["status"], "review" => review,
+                                               "takeaway" => "reviewer #{s["name"]}: #{review["verdict"]}"})
+        st
+      {:post, takeaway, md} ->
+        root = topic_root(st, topic)
+        by = if md, do: s, else: root || s
+        post = reject_nil(%{"id" => "p_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower), "node" => by["id"], "takeaway" => takeaway, "text" => md,
+                            "level" => "fyi", "links" => if(md, do: %{"result" => res["id"]}, else: %{}), "created_at" => Polianka.Root.Text.iso(System.os_time(:millisecond)), "attachments" => []})
+        publish(st, by, "post.created", post)
+        st
+      {:root, text} ->
+        if (root = topic_root(st, topic)) && live?(st, root["id"]), do: run(st, fn -> m.send_message(root["id"], text) end)
+        st
+      {:kill, why} -> st |> update(s["id"], %{"review" => nil}) |> then(&elem(apply_cmd("kill", %{"session" => s["id"], "reason" => why, "actor" => "system"}, &1), 1))
+      _ -> st
+    end
+  end
+
+  @doc false
+  def root_after_turn(rt, sid, t), do: GenServer.cast(rt, {:review_settled, sid, t["outcome"]})
+
+  @doc false
+  def root_nudge(m, sid, text), do: m.send_message(sid, text)
+  @doc false
+  def root_rows_for(topic, table, _sid), do: topic_rows(topic, table)
   @doc false
   def root_subscribe(m, id), do: subscribe_session(m, id)
   @doc false
@@ -1763,10 +1942,10 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  # an adopted session keeps the model and thinking level the TS host ran it with
+  # the session starts on its spawn's model and thinking level (an adopted one: what the TS host ran)
   defp restore_model(m, sid, s) do
     reqs = rpc_requests(%{"type" => "set_model", "model" => s["model"], "level" => s["thinking"]})
-    for {:request, body} <- reqs, body[:model] not in [nil, ""] or body[:effort] not in [nil, ""] do
+    for {:request, body} <- reqs, body[:req] == "set_model" and body[:model] not in [nil, ""] or body[:req] != "set_model" and body[:effort] not in [nil, ""] do
       try do m.request(sid, body) catch k, e -> Logger.warning("edge runtime: adopt #{sid} #{k} #{inspect(e, limit: 5)}") end
     end
   end
