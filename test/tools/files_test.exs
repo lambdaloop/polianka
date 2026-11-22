@@ -79,6 +79,45 @@ defmodule Polianka.Tools.FilesTest do
     assert %{"outcome" => "ignored"} = Files.on_spec_answered(ctx, ask, %{"actor" => "agent", "option" => "approve"})
   end
 
+  test "R46: spec edits re-bind, amend, supersede or withdraw (on_spec_edited / on_agent_file_write)", %{ctx: ctx, dir: dir} do
+    rel = "dev/specs/widget.md"
+    good_spec(dir, rel)
+    abs = Path.join(dir, rel)
+    {:ok, _} = Files.call(ctx, "hub_spec", %{"op" => "submit", "path" => rel})
+    {_, ask} = Enum.find(evs(), fn {t, _} -> t == "ask.created" end)
+    # an agent edit while the approval is pending withdraws it
+    File.write!(abs, File.read!(abs) <> "\nMore words.\n")
+    me = self()
+    ctx = Map.merge(ctx, %{send: fn sid, text -> send(me, {:sent, sid, text}) end, restart: fn ss -> send(me, {:restart, ss}) end})
+    ask_id = ask["id"]
+    assert %{"op" => "spec_stale", "ask" => ^ask_id} = Files.on_agent_file_write(ctx, rel)
+    assert_received {:sent, "s1", "[polianka.build_gate] You changed " <> _}
+    assert Enum.any?(evs(), fn {t, p} -> t == "ask.cancelled" and p["reason"] == "spec_changed" end)
+    assert Files.get(ctx, rel)["state"] == "drafting"
+    # approve the current text
+    {:ok, _} = Files.call(ctx, "hub_spec", %{"op" => "submit", "path" => rel})
+    {_, ask} = Enum.find(evs(), fn {t, _} -> t == "ask.created" end)
+    %{"outcome" => _} = Files.on_spec_answered(ctx, Map.put_new(ask, "gate", %{"spec_path" => rel}), %{"actor" => "human", "option" => "approve"})
+    assert Files.get(ctx, rel)["state"] == "approved"
+    # unchanged: none; a non-spec path: none
+    assert %{"op" => "none"} = Files.on_agent_file_write(ctx, rel)
+    assert %{"op" => "none"} = Files.on_agent_file_write(ctx, "lib/widget.ex")
+    # agent edit without new files: amendment, approval carries over
+    File.write!(abs, String.replace(File.read!(abs), "Add a widget.", "Add a nice widget."))
+    assert %{"op" => "spec_amended"} = Files.on_agent_file_write(ctx, rel)
+    assert Files.get(ctx, rel)["state"] == "approved"
+    # Lili's edit adding a file re-binds
+    File.write!(abs, String.replace(File.read!(abs), "- `lib/widget.ex`: `Widget.render/1`", "- `lib/widget.ex`: `Widget.render/1`\n- `lib/extra.ex`: helper"))
+    assert %{"op" => "spec_rebound", "added_files" => ["lib/extra.ex"]} = Files.on_spec_edited(ctx, rel, "human", "s1")
+    assert "lib/extra.ex" in Files.get(ctx, rel)["gate_files"]
+    # agent edit adding a file: superseded, back to drafting, owner restarted
+    File.write!(abs, String.replace(File.read!(abs), "- `lib/extra.ex`: helper", "- `lib/extra.ex`: helper\n- `lib/more.ex`: more"))
+    assert %{"op" => "spec_superseded", "restart" => %{"sessions" => ["s1"]}} = Files.on_agent_file_write(ctx, rel)
+    assert_received {:restart, ["s1"]}
+    assert Files.get(ctx, rel)["state"] == "drafting"
+    assert Enum.any?(evs(), fn {t, p} -> t == "build.gate" and p["op"] == "spec_superseded" end)
+  end
+
   test "hub_fix submit records a fix and creates an ask; withdraw cancels it", %{ctx: ctx, dir: dir} do
     File.mkdir_p!(Path.join(dir, "lib"))
     File.write!(Path.join(dir, "lib/a.ex"), "defmodule A do\n  def x, do: 1\nend\n")

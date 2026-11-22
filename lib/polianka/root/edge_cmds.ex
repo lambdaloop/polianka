@@ -121,6 +121,14 @@ defmodule Polianka.Root.EdgeCmds do
           label = @labels[doc] || doc
           s = ctx[:session] || %{"id" => node, "topic" => c["topic"]}
           if doc == "task_card", do: patch_task_json(r.file, text)
+          # R46 (TS root.ts editDoc): Lili's edit of a gated spec re-binds its approval
+          if doc == "build_spec" and is_binary(ctx[:repo]) do
+            try do
+              Polianka.Tools.Files.on_spec_edited(%{repo: ctx[:repo], topic: s["topic"] || c["topic"], session_id: node}, r.rel, "human", node)
+            rescue
+              _ -> :not_a_spec
+            end
+          end
           where = if doc == "task_card", do: "in <polianka_task>", else: "at #{r.rel}"
           {diff, plus, minus} = diff(r.buf || "", text, 60)
           shown =
