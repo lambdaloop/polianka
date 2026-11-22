@@ -32,7 +32,11 @@ defmodule Polianka.Session.ServerTest do
 
   defp status(id), do: (try do Server.info(id).status catch _, _ -> nil end)
   defp server_pid(id), do: GenServer.whereis(Server.via(id))
-  defp state(home), do: File.read!(Path.join(home, "polianka-session.json")) |> JSON.decode!()
+  # the session's own state file (polianka-session.<id>.json), else the per-home legacy file
+  defp state(home) do
+    f = Enum.find(Path.wildcard(Path.join(home, "polianka-session.*.json")), Path.join(home, "polianka-session.json"), & &1)
+    File.read!(f) |> JSON.decode!()
+  end
 
   test "connects, runs a turn, queues follow-ups while working", %{id: id, h: h, opts: opts} do
     {:ok, _} = Supervisor.start(opts)
@@ -134,7 +138,7 @@ defmodule Polianka.Session.ServerTest do
     assert [%{"payload" => %{"text" => "hold please"}}] = Enum.filter(evs, &(&1["type"] == "user"))
     assert Enum.all?(evs, &(is_map(&1["payload"]) and not Map.has_key?(&1["payload"], "ev")))
     # the state file carries no outbox or seq, only the session's resumable state
-    assert state(home) |> Map.keys() |> Enum.sort() == ~w(bg follow_ups jsid turns working)
+    assert state(home) |> Map.keys() |> Enum.sort() == ~w(bg follow_ups id jsid turns working)
   end
 
   defp collect(id, topic, acc \\ []) do
@@ -228,10 +232,21 @@ defmodule Polianka.Session.ServerTest do
   end
 
   test "a non-adopted session whose jcode session is gone starts over", %{id: id, home: home, opts: opts} do
-    File.write!(Path.join(home, "polianka-session.json"), JSON.encode!(%{"jsid" => "session_gone_2"}))
+    File.write!(Path.join(home, "polianka-session.json"), JSON.encode!(%{"id" => id, "jsid" => "session_gone_2"}))
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)
     refute state(home)["jsid"] == "session_gone_2"
+  end
+
+  test "a session never takes another session's jcode session from a shared home", %{id: id, home: home, opts: opts} do
+    # the manager's state, as a worker sharing its home sees it
+    File.write!(Path.join(home, "polianka-session.json"), JSON.encode!(%{"jsid" => "session_of_the_manager"}))
+    File.write!(Path.join(home, "polianka-session.manager-x.json"), JSON.encode!(%{"id" => "manager-x", "jsid" => "session_of_the_manager"}))
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+    mine = File.read!(Path.join(home, "polianka-session.#{id}.json")) |> JSON.decode!()
+    assert mine["id"] == id
+    refute mine["jsid"] in [nil, "session_of_the_manager"]
   end
 
   test "reconnect backoff grows and is capped" do

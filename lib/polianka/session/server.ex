@@ -709,8 +709,27 @@ defmodule Polianka.Session.Server do
 
   # ------------------------------------------------------------ persistence
 
-  defp state_file(d), do: Path.join(d.home, "polianka-session.json")
-  defp read_state(d), do: with({:ok, b} <- File.read(state_file(d)), {:ok, m} <- JSON.decode(b), do: m, else: (_ -> nil))
+  # One file per session: workers of an adopted topic share the manager's home
+  # (and daemon), so a per-home file would hand them the manager's jcode session.
+  defp state_file(d), do: Path.join(d.home, "polianka-session.#{d.id}.json")
+  # the per-home file (older nodes; Polianka.Adopt writes it for the session it
+  # adopts): read only when it names this session, or names none and this
+  # session was adopted into that home
+  defp legacy_file(d), do: Path.join(d.home, "polianka-session.json")
+
+  defp read_state(d) do
+    case read_json(state_file(d)) do
+      %{} = m -> m
+      nil ->
+        case read_json(legacy_file(d)) do
+          %{"id" => id} = m when id == d.id -> m
+          %{} = m when not is_map_key(m, "id") and d.adopted -> m
+          _ -> nil
+        end
+    end
+  end
+
+  defp read_json(f), do: with({:ok, b} <- File.read(f), {:ok, %{} = m} <- JSON.decode(b), do: m, else: (_ -> nil))
 
   # Restore jsid, follow-ups and turns (an old file's "outbox" is ignored:
   # edge.db is the outbox now).
@@ -730,7 +749,7 @@ defmodule Polianka.Session.Server do
   # reattach path already handles.
   defp write_state(d, state \\ nil) do
     data = JSON.encode!(%{
-      jsid: d.jsid, working: state in [:working, :waiting_ask], follow_ups: :queue.to_list(d.follow_ups), turns: d.turns,
+      id: d.id, jsid: d.jsid, working: state in [:working, :waiting_ask], follow_ups: :queue.to_list(d.follow_ups), turns: d.turns,
       bg: MapSet.to_list(d.bg)
     })
     f = state_file(d)
