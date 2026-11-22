@@ -291,5 +291,5 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 11 | Session restart storm on a bad cwd | host-session | done 6b89409 |
 | 12 | Static assets are served uncompressed with no max-age | hub-pages | done b5bb18f (main) |
 | 13 | Stale git index.lock (L-7JGF-0092) | - | done f1e944f (git-lock) |
-| 14 | Load-older grows the DOM without bound, and the client MutationObserver runs on every mutation | hub-session | open |
+| 14 | Load-older grows the DOM without bound, and the client MutationObserver runs on every mutation | hub-session | done 6f1fa08 |
 | 15 | Multi-tab drafts are last-writer-wins | hub-session | done 6d2c335 |
