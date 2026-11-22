@@ -42,7 +42,10 @@
       return;
     }
     var c = t.closest("[data-pop]");
-    if (!c || t.closest("button, a, input, textarea, select, label, form, details")) return;
+    if (!c) return;
+    // controls inside the card keep their own click; a details around the card (the fold) does not count
+    var hit = t.closest("button, a, input, textarea, select, label, form, details, summary");
+    if (hit && c.contains(hit)) return;
     e.preventDefault(); open(c.dataset.pop);
   });
   document.addEventListener("keydown", function (e) {
