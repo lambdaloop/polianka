@@ -73,7 +73,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G47 | Claims (TUI take-over: stop host, pty in sandbox, resume) | missing | visible | host-access | dropped: TUI claims never used (L-7JGF-0060), §4.2 |
 | G52 | pi host: clear_queue / send_now | missing | visible | host-pi | verify |
 | G53 | pi host: set_model / set_thinking_level / compact / stats / models | missing | visible | host-pi | verify |
-| G59 | pi-sync: jcode↔pi harness switch (export/import delta, model pref, cost) | missing | visible | host-pi | verify |
+| G59 | pi-sync: jcode↔pi harness switch (export/import delta, model pref, cost) | done 2b60fd4 | visible | host-pi | verify |
 | G6 | onPreApproval (manager pre-approves a gate) | missing | visible | host-access | done 8021991 |
 | J1 | Steer while busy → soft_interrupt | partial | visible | host-session | verify |
 | J10 | Stop/abort ordered with sends (later msg held for next turn) | partial | visible | host-session | verify |
@@ -136,7 +136,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G56 | pi host: extension loading / dedupe / drop polianka pkg | partial | minor | host-pi | verify |
 | G57 | pi host: project trust, child cache retention, env | missing | minor | host-pi | verify |
 | G58 | pi host: fire throttle for UI events | missing | minor | host-pi | verify |
-| G60 | pi-import: seed jcode session from pi topic | missing | minor | host-pi | verify |
+| G60 | pi-import: seed jcode session from pi topic | done 2b60fd4 | minor | host-pi | verify |
 | G7 | Duplicate-intent detection (dupIntent) | missing | minor | host-access | dropped: guard intent dedupe (kernel sandbox) |
 | J17 | text_replace handling | missing | minor | host-session | verify |
 | J23 | Session stats (get_session_stats) | missing | minor | host-session | verify |

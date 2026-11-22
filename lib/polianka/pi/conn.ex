@@ -34,10 +34,10 @@ defmodule Polianka.Pi.Conn do
 
   pi <-> jcode root sync on a harness switch (G59/B38): the converters are in
   `Polianka.Pi.Sync` (delta export/import, model pref, cost) and `Polianka.Pi.Import`
-  (seed a jcode session from a pi topic). The Elixir hub has no harness-switch path
-  yet (a session is either `Pi.Conn` or `Jcode.Conn` for life); a switch caller
-  runs `Sync.import_pi_delta/1` before the jcode root starts and
-  `Sync.export_jcode_to_pi/1` when it stops.
+  (seed a jcode session from a pi topic). A session is either `Pi.Conn` or
+  `Jcode.Conn` for life; the switch happens at the topic root's home:
+  `Polianka.Pi.Switch` (called by `Polianka.Adopt.to_elixir/3` before the jcode
+  root starts and by its rollback once the jcode daemon is gone).
   """
   use GenServer, restart: :transient
   require Logger
