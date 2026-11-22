@@ -89,7 +89,13 @@ defmodule PoliankaWeb.SessionLive.Notes do
 
           m = Regex.run(~r/^\[from ([^\]\n]{1,80})\]\s*/, body) ->
             [whole, from] = m
-            note("Message from #{from}", String.replace_prefix(body, whole, ""))
+            rest = String.replace_prefix(body, whole, "")
+            # a relay of Lili's own words stays open; other agent-to-agent messages fold to one line
+            if Regex.match?(~r/^Lili\b/, rest), do: note("Message from #{from}", rest), else: msg(from, rest)
+
+          m = short == "msg" && Regex.run(~r/^message from ([^\s(:]{1,80})[^\n:]*:\s*/, body) ->
+            [whole, from] = m
+            msg(from, String.replace_prefix(body, whole, ""))
 
           short in ["msg", "ask_answer"] ->
             note(@label[short], body)
@@ -223,6 +229,13 @@ defmodule PoliankaWeb.SessionLive.Notes do
     lines = body |> String.split("\n") |> Enum.reject(&(String.trim(&1) == ""))
     %{kind: :note, label: label, text: body, preview: preview(body),
       long: String.length(body) > 360 or length(lines) > 4, chars: String.length(body)}
+  end
+
+  @doc "Agent-to-agent message: one folded line `sender → receiver · first line` (receiver filled in by the page)."
+  def msg(from, body) do
+    first = body |> String.split("\n") |> Enum.find("", &(String.trim(&1) != "")) |> String.trim()
+    %{kind: :minor, k: "msg", icon: "✉", label: from, from: from, summary: preview(first, 1, 120), text: body,
+      exp: true, raw: false, err: false}
   end
 
   defp minor(k, icon, label, summary, text) do

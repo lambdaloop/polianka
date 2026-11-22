@@ -10,6 +10,7 @@ defmodule PoliankaWeb.SessionLive.Components do
   attr :e, :map, required: true
   attr :id, :string, required: true
   attr :q, :boolean, default: true, doc: "quiet chat (manager): thinking closed, reports as one line"
+  attr :me, :any, default: nil, doc: "this session's name: receiver of folded agent messages"
 
   def entry(assigns) do
     e = assigns.e
@@ -40,7 +41,7 @@ defmodule PoliankaWeb.SessionLive.Components do
         <div class="entry user" id={@id} data-ts={@ts}><div class="bubble">{Md.html(@text)}<.imgs list={g(@body, :images)} /></div></div>
       <% @kind == "user" -> %>
         <div class="entry hnotes" id={@id} data-ts={@ts}>
-          <.note_entry :for={{nv, i} <- Enum.with_index(elem(@hs, 0))} id={"#{@id}-h#{i}"} ts={@ts} nv={nv} />
+          <.note_entry :for={{nv, i} <- Enum.with_index(elem(@hs, 0))} id={"#{@id}-h#{i}"} ts={@ts} nv={nv} me={@me} />
           <div :if={elem(@hs, 1) != ""} class="entry user"><div class="bubble">{Md.html(elem(@hs, 1))}</div></div>
         </div>
       <% @kind == "assistant_text" -> %>
@@ -66,7 +67,7 @@ defmodule PoliankaWeb.SessionLive.Components do
       <% @kind == "custom" and @ct == "polianka.report" -> %>
         <.report_line id={@id} ts={@ts} body={@body} text={@text} />
       <% @nv != nil -> %>
-        <.note_entry id={@id} ts={@ts} nv={@nv} />
+        <.note_entry id={@id} ts={@ts} nv={@nv} me={@me} />
       <% true -> %>
         <div class="entry divider" id={@id} data-ts={@ts}>{String.slice(@text, 0, 300)}</div>
     <% end %>
@@ -197,8 +198,12 @@ defmodule PoliankaWeb.SessionLive.Components do
   attr :id, :string, required: true
   attr :ts, :any
   attr :nv, :map
+  attr :me, :any, default: nil
 
   defp note_entry(assigns) do
+    nv = assigns.nv
+    assigns = if nv[:from], do: assign(assigns, nv: %{nv | label: "#{nv.from} → #{assigns.me || "you"}"}), else: assigns
+
     ~H"""
     <%= case @nv.kind do %>
       <% :hidden -> %>
