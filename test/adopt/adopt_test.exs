@@ -229,4 +229,67 @@ defmodule Polianka.AdoptTest do
     assert %{"accepted" => true} = Runtime.handle(:adopt_rt, %{"op" => "set_runtime", "topic" => "tq", "runtime" => "elixir"})
     assert %{"accepted" => true} = Runtime.handle(:adopt_rt, %{"op" => "spawn", "session" => "s1", "topic" => "tq"})
   end
+
+  # BEAM restart: a new runtime on the same root, booting
+  defp restart(c) do
+    me = self()
+    :ok = stop_supervised(:adopt_rt)
+    start_supervised!({Runtime,
+      name: :adopt_rt, root: Path.join(c.dir, "rt"), session: FakeSession, lock_every: 200,
+      start: fn opts -> send(me, {:start, opts}); {:ok, self()} end,
+      release: fn sid, run -> send(me, {:release, sid, run}); :ok end,
+      publish: fn sid, topic, ev -> send(me, {:pub, sid, topic, ev}) end})
+  end
+
+  defp adopted(c) do
+    root_proc(c)
+    assert {:ok, [_]} = Adopt.to_elixir(c.folder, c.slug, opts(c))
+    assert_received {:start, _}
+    lock(c)
+  end
+
+  defp w1(), do: Runtime.sessions(:adopt_rt)["w1"]
+
+  test "boot with a live root.lock held by TS: no reattach, released to ts", c do
+    adopted(c)
+    ts = sleeper()
+    File.write!(TsTopic.lock_path(c.folder, "tp1"), JSON.encode!(lock_info(ts, "ts-gen")))
+    restart(c)
+    refute_receive {:start, _}, 300
+    assert Runtime.runtime(:adopt_rt, "tp1") == "ts"
+    assert %{"status" => "released", "reason" => "lock_lost"} = w1()
+    assert_received {:pub, nil, "tp1", %{"type" => "lock_lost", "released" => ["w1"]}}
+    assert lock(c)["pid"] == ts
+    # persisted: a second restart keeps it released
+    restart(c)
+    refute_receive {:start, _}, 300
+    assert w1()["status"] == "released"
+  end
+
+  test "boot with our stale root.lock (BEAM died): reacquired, then reattached", c do
+    l = adopted(c)
+    dead = sleeper()
+    System.cmd("kill", ["-KILL", Integer.to_string(dead)])
+    Process.sleep(50)
+    old = DateTime.utc_now() |> DateTime.add(-600, :second) |> DateTime.to_iso8601()
+    File.write!(TsTopic.lock_path(c.folder, "tp1"), JSON.encode!(%{l | "pid" => dead, "heartbeat_at" => old}))
+    assert Polianka.Adopt.Lock.stale?(lock(c))
+    restart(c)
+    assert_receive {:start, so}, 2_000
+    assert so[:home] == c.child_home
+    assert lock(c)["pid"] == String.to_integer(System.pid()) and lock(c)["gen"] == l["gen"]
+    refute Polianka.Adopt.Lock.stale?(lock(c))
+    assert Runtime.runtime(:adopt_rt, "tp1") == "elixir"
+  end
+
+  test "lock stolen while running: adopted sessions detached and released to ts", c do
+    adopted(c)
+    ts = sleeper()
+    File.write!(TsTopic.lock_path(c.folder, "tp1"), JSON.encode!(lock_info(ts, "ts-gen")))
+    assert_receive {:release, "w1", _}, 1_000
+    assert %{"status" => "released", "reason" => "lock_lost"} = w1()
+    assert Runtime.runtime(:adopt_rt, "tp1") == "ts"
+    assert %{"accepted" => false} = Runtime.handle(:adopt_rt, %{"op" => "resume", "session" => "w1"})
+    assert lock(c)["pid"] == ts
+  end
 end

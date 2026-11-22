@@ -50,10 +50,14 @@ defmodule Polianka.Adopt.Lock do
     end
   end
 
-  @doc "Heartbeat: rewrite if ours (pid updated to this BEAM), create if missing, else `{:error, {:lost, cur}}`."
+  @doc """
+  Heartbeat: rewrite if ours (gen; pid updated to this BEAM, so after a BEAM
+  restart a lock nobody took is reacquired), else `{:error, {:lost, cur}}`.
+  A missing lock is lost too: only its holder removes it, so someone else did.
+  """
   def beat(path, gen) do
     case read(path) do
-      nil -> create(path, info(gen))
+      nil -> {:error, {:lost, nil}}
       %{"gen" => ^gen} = cur -> write(path, info(gen, cur["started_at"]))
       cur -> {:error, {:lost, cur}}
     end

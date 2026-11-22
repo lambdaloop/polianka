@@ -158,7 +158,7 @@ defmodule Polianka.Edge.Runtime do
     {:noreply, st}
   end
 
-  def handle_info(:beat, st), do: {:noreply, beat_locks(st)}
+  def handle_info(:beat, st), do: {:noreply, beat_locks(st, true)}
   def handle_info(_m, st), do: {:noreply, st}
 
   @impl true
@@ -518,12 +518,29 @@ defmodule Polianka.Edge.Runtime do
 
   # rewrite each held lock's heartbeat (pid = this BEAM); one lost to someone
   # else is dropped and logged, never fought over
-  defp beat_locks(st) do
+  defp beat_locks(st, booted \\ false) do
     lost = for {t, %{"path" => p, "gen" => g}} <- st.locks, Polianka.Adopt.Lock.beat(p, g) != :ok, do: t
-    for t <- lost, do: Logger.error("edge runtime: root.lock for topic #{t} was taken by someone else")
     if lost != [], do: :ok = EdgeStore.kv_put(st.db, "locks", Map.drop(st.locks, lost))
+    st = Enum.reduce(lost, %{st | locks: Map.drop(st.locks, lost)}, &release_lost(&2, &1, booted))
     Process.send_after(self(), :beat, st.o[:lock_every] || 15_000)
-    %{st | locks: Map.drop(st.locks, lost)}
+    st
+  end
+
+  # root.lock lost (TS took it, or removed it): TS may run this topic's hosts now, so
+  # its adopted sessions must not stay attached: stop them (at init nothing runs
+  # yet: no reattach), mark them released and hand the topic to TS, persisted
+  defp release_lost(st, t, booted) do
+    sids = live_adopted(st, t)
+    Logger.error("edge runtime: root.lock for topic #{t} was taken by someone else; released to ts: #{Enum.join(sids, ",")}")
+    st =
+      Enum.reduce(sids, st, fn sid, st ->
+        if booted, do: release_fun(st.o).(sid, st.sessions[sid]["run"] || st.o[:run] || Path.join(st.root, "run"))
+        update(st, sid, %{"status" => "released", "reason" => "lock_lost"})
+      end)
+    runtimes = Map.put(st.runtimes, t, "ts")
+    :ok = EdgeStore.kv_put(st.db, "runtimes", runtimes)
+    if f = st.o[:publish], do: f.(nil, t, %{"type" => "lock_lost", "topic" => t, "released" => sids})
+    %{st | runtimes: runtimes}
   end
 
   defp runtime_of(st, topic), do: Map.get(st.runtimes, topic, st.o[:default_runtime] || "elixir")
