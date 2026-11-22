@@ -544,6 +544,15 @@ defmodule Polianka.Edge.RuntimeTest do
       assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "relaunch_root", "topic" => "nope"})
     end
 
+    test "a root gone past stale_after emits one topic.stale no_root row (R11)", c do
+      :persistent_term.put({FakeSession, :status}, :errored)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      {_, rt} = start(c, root_watch_ms: 20, mgr_backoff_ms: [10_000], stale_after_ms: 50)
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:pub, "m1", "t1", %{"type" => "topic.stale", "payload" => %{"kind" => "no_root", "key" => "no_root:" <> _, "takeaway" => "t1 has sessions but no root" <> _}}}, 1000
+      refute_receive {:pub, "m1", "t1", %{"type" => "topic.stale"}}, 200
+    end
+
     test "set_access refuses a widening without confirm_widen (G26)", c do
       {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession)
       Runtime.handle(rt, spawn_cmd("aw1"))

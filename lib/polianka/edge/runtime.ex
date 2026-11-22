@@ -1375,11 +1375,31 @@ defmodule Polianka.Edge.Runtime do
         runtime_of(st, s["topic"]) == "elixir", reduce: st do
       st ->
         case safe_info(m, s["id"]) do
-          %{status: :errored} -> auto_relaunch(st, s, now, "errored")
-          nil -> auto_relaunch(st, s, now, "gone")
-          _ -> Map.update(st, :mgr_relaunch, %{}, &Map.delete(&1, s["topic"]))
+          %{status: :errored} -> st |> root_down(s, now) |> auto_relaunch(s, now, "errored")
+          nil -> st |> root_down(s, now) |> auto_relaunch(s, now, "gone")
+          _ -> st |> Map.update(:mgr_relaunch, %{}, &Map.delete(&1, s["topic"])) |> Map.update(:root_down, %{}, &Map.delete(&1, s["topic"]))
         end
     end
+  end
+
+  # R11 (hub stale.py check, kind no_root): a topic whose root stays gone/errored for more than
+  # :stale_after_ms (10 min) gets ONE muted topic.stale row per down episode; never an ask
+  defp root_down(st, s, now) do
+    topic = s["topic"]
+    down = Map.get(st, :root_down, %{})
+    d = down[topic] || %{"at" => now, "iso" => DateTime.utc_now() |> DateTime.to_iso8601(), "sent" => false}
+    after_ms = st.o[:stale_after_ms] || Polianka.Root.Stale.stale_after_ms()
+    d =
+      if not d["sent"] and now - d["at"] > after_ms do
+        mins = max(1, div(now - d["at"], 60_000))
+        text = "#{topic} has sessions but no root for #{mins} min"
+        publish(st, s, "topic.stale", %{"kind" => "no_root", "release" => nil, "live" => nil, "topic_name" => topic, "since" => d["iso"],
+                                         "detail" => text, "key" => "no_root:" <> d["iso"], "older" => false, "takeaway" => text})
+        Map.put(d, "sent", true)
+      else
+        d
+      end
+    Map.put(st, :root_down, Map.put(down, topic, d))
   end
 
   defp auto_relaunch(st, s, now, why) do
