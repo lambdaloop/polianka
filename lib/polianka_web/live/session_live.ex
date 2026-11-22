@@ -35,7 +35,11 @@ defmodule PoliankaWeb.SessionLive do
         {:ok, node} ->
           if connected?(socket) do
             Phoenix.PubSub.subscribe(Polianka.PubSub, "node:" <> nid)
-            if tid = topic_id(node), do: Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> tid)
+            if tid = topic_id(node) do
+              Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> tid)
+              # live text and finished messages relayed from a TS root's /ws/ext stream frames
+              Phoenix.PubSub.subscribe(Polianka.PubSub, "stream:" <> tid)
+            end
           end
 
           socket
@@ -279,6 +283,10 @@ defmodule PoliankaWeb.SessionLive do
   def handle_info({:stream, _nid, %{} = ev}, socket), do: {:noreply, on_stream(socket, ev)}
   def handle_info({:stream, %{} = ev}, socket), do: {:noreply, on_stream(socket, ev)}
 
+  def handle_info({:ext_stream, _tid, %{"node" => node, "ev" => %{} = ev}}, socket) do
+    if to_string(node) == socket.assigns.nid, do: {:noreply, on_ext_stream(socket, ev)}, else: {:noreply, socket}
+  end
+
   def handle_info({:control_done, _op, _nid}, socket), do: {:noreply, refresh_node(socket)}
   def handle_info(_, socket), do: {:noreply, socket}
 
@@ -288,6 +296,23 @@ defmodule PoliankaWeb.SessionLive do
       "text_delta" -> assign(socket, partial: (socket.assigns.partial || "") <> to_string(g(ev, :text) || ""))
       k when k in ["text_done", "turn_done", "turn_stopped", "turn_failed", "end", "done", :end, :done] -> assign(socket, partial: nil)
       _ -> socket
+    end
+  end
+
+  @doc false
+  def on_ext_stream(socket, ev) do
+    case ev do
+      %{"type" => "message_update", "delta" => %{"type" => "text_delta", "delta" => d}} when is_binary(d) ->
+        assign(socket, partial: (socket.assigns.partial || "") <> d)
+
+      %{"type" => "message_start", "role" => "assistant"} ->
+        assign(socket, partial: nil)
+
+      %{"type" => t} when t in ["message_end", "agent_end"] ->
+        socket |> assign(partial: nil) |> load_latest()
+
+      _ ->
+        socket
     end
   end
 

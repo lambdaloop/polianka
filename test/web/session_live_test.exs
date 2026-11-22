@@ -115,6 +115,26 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert html =~ "No such session"
   end
 
+  test "TS root stream frames show live text, and a finished message reloads the transcript", %{conn: conn} do
+    {:ok, lv, _} = live(conn, "/n/n1")
+    frame = fn ev -> %{"t" => "stream", "node" => "n1", "ev" => ev} end
+    Phoenix.PubSub.broadcast(Polianka.PubSub, "stream:t1", {:ext_stream, "t1", frame.(%{"type" => "message_start", "role" => "assistant"})})
+    for d <- ["live ", "words"] do
+      Phoenix.PubSub.broadcast(Polianka.PubSub, "stream:t1",
+        {:ext_stream, "t1", frame.(%{"type" => "message_update", "delta" => %{"type" => "text_delta", "delta" => d}})})
+    end
+    Phoenix.PubSub.broadcast(Polianka.PubSub, "stream:t1",
+      {:ext_stream, "t1", %{"node" => "other", "ev" => %{"type" => "message_update", "delta" => %{"type" => "text_delta", "delta" => "NOT-MINE"}}}})
+    html = render(lv)
+    assert html =~ "live words"
+    refute html =~ "NOT-MINE"
+    :persistent_term.put({StubRead, :extra}, [%{entry_id: "5", kind: "assistant_text", text: "final answer"}])
+    Phoenix.PubSub.broadcast(Polianka.PubSub, "stream:t1", {:ext_stream, "t1", frame.(%{"type" => "message_end"})})
+    html = render(lv)
+    assert html =~ "final answer"
+    refute html =~ "live words"
+  end
+
   test "static assets are served", %{conn: conn} do
     for path <- ~w(/static/core.css /static/app.js /assets/phoenix/phoenix.min.js /assets/lv/phoenix_live_view.min.js) do
       assert get(conn, path).status == 200, path
