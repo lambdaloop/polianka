@@ -1,0 +1,8 @@
+diff --git a/lib/a.ex b/lib/a.ex
+--- a/lib/a.ex
++++ b/lib/a.ex
+@@ -1,3 +1,3 @@
+ defmodule A do
+-  def x, do: 1
++  def x, do: 2
+ end
