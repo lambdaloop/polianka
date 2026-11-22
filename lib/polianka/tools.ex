@@ -59,7 +59,7 @@ defmodule Polianka.Tools do
   # matched: queueing would answer "queued" and do nothing, so write/2 refuses instead
   # (hub_spec/hub_fix/hub_studio are routed by their own lane)
   @unrouted ~w(hub_worktree hub_git hub_treevee hub_cycle
-    hub_access_request hub_action hub_action_cancel hub_idea hub_thread propose_skill hub_run_approved)
+    hub_action hub_action_cancel hub_idea hub_thread propose_skill hub_run_approved)
 
   @doc "The jcode `configure` custom tool list for a role (nil = all ported tools)."
   def specs(role \\ nil), do: Defs.specs(role)
@@ -157,7 +157,7 @@ defmodule Polianka.Tools do
   end
 
   # synchronous on core so the agent sees "Delivered" or the refusal; queued only without core
-  defp route(ctx, name, _args, req) when name in ["hub_send", "contact_parent"] do
+  defp route(ctx, name, _args, req) when name in ["hub_send", "contact_parent", "hub_access_request"] do
     case sync(ctx, req) do
       :unavailable -> write(ctx, req)
       r -> r

@@ -212,7 +212,7 @@ defmodule Polianka.ToolsTest do
     end
 
     test "edge-only tools with no route here are refused, not queued" do
-      assert {:error, "hub_access_request: not available on this host yet" <> _} = Tools.call(ctx(), "hub_access_request", %{"add" => [%{"path" => "/x", "mode" => "read"}], "why" => "x"})
+      assert {:error, "hub_action_cancel: not available on this host yet" <> _} = Tools.call(ctx(), "hub_action_cancel", %{"id" => "x", "reason" => "x"})
       refute_received {:outbox, _}
     end
   end

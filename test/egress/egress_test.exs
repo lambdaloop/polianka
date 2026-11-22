@@ -159,7 +159,7 @@ defmodule Polianka.EgressTest do
     {_pid, sock} = start_proxy(ctx, %{}, deny_window: 300)
     {_c, r} = proxy_req(sock, "CONNECT 127.0.0.9:443 HTTP/1.1\r\n\r\n")
     assert r =~ "403"
-    assert r =~ ~s|polianka: 127.0.0.9 is not allowed for this session. If you need it, ask with hub_access_request {network:{hosts:["127.0.0.9"]}}.|
+    assert r =~ ~s|polianka: 127.0.0.9 is not allowed for this session. If you need it, ask Lili with hub_access_request {add:{network:"on"}, why:"<one line on why the task needs 127.0.0.9>"}.|
     assert_receive {:event, %{type: :egress_denied, host: "127.0.0.9"}}
     for _ <- 1..3, do: proxy_req(sock, "CONNECT 127.0.0.9:443 HTTP/1.1\r\n\r\n")
     proxy_req(sock, "CONNECT 127.0.0.8:443 HTTP/1.1\r\n\r\n")
