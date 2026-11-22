@@ -22,7 +22,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G25 | Access set → restart at turn boundary with new bwrap profile | missing | blocker | host-access | verify |
 | G26 | cmdSet (Lili edits access, confirm_widen, manager fixed) | missing | blocker | host-access | verify |
 | G32 | Root Server handler hooks (access/actions/recovery/sandbox) | partial | blocker | host-access | verify |
-| G50 | pi host: hold prompts/delivers while compacting | missing | blocker | host-pi | verify |
+| G50 | pi host: hold prompts/delivers while compacting | done 5862797 | blocker | host-pi | verify |
 | J2 | Steer shown in hub transcript (user entry on injection) | partial | blocker | host-session | verify |
 | J39 | Sandbox required for children (refuse none) | partial | blocker | host-session | verify |
 | J5 | Persistent send queue + recovery after restart (dedupe vs history) | partial | blocker | host-session | verify |
@@ -71,9 +71,9 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G45 | Reviewer sessions (requestReview, onChildSettled) | missing | visible | host-access | verify |
 | G46 | Skill proposals propose/adopt/write/resolve | missing | visible | host-access | dropped: skills in §4.2 drop list (propose_skill, skill_*) |
 | G47 | Claims (TUI take-over: stop host, pty in sandbox, resume) | missing | visible | host-access | dropped: TUI claims never used (L-7JGF-0060), §4.2 |
-| G52 | pi host: clear_queue / send_now | missing | visible | host-pi | verify |
-| G53 | pi host: set_model / set_thinking_level / compact / stats / models | missing | visible | host-pi | verify |
-| G59 | pi-sync: jcode↔pi harness switch (export/import delta, model pref, cost) | missing | visible | host-pi | verify |
+| G52 | pi host: clear_queue / send_now | done 5862797 | visible | host-pi | verify |
+| G53 | pi host: set_model / set_thinking_level / compact / stats / models | done 5862797 | visible | host-pi | verify |
+| G59 | pi-sync: jcode↔pi harness switch (export/import delta, model pref, cost) | partial e2ad2fe (lib+tests; no hub harness-switch caller) | visible | host-pi | verify |
 | G6 | onPreApproval (manager pre-approves a gate) | missing | visible | host-access | verify |
 | J1 | Steer while busy → soft_interrupt | partial | visible | host-session | verify |
 | J10 | Stop/abort ordered with sends (later msg held for next turn) | partial | visible | host-session | verify |
@@ -132,11 +132,11 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G36 | restartHold / releaseHeld (hold restarts mid-turn) | missing | minor | host-access | verify |
 | G39 | Auto intent classification (IntentLog) | missing | minor | host-access | dropped: guard intent classification (kernel sandbox) |
 | G44 | Key inflation drift.flagged | missing | minor | host-access | dropped: drift_flag in spec §4.2 drop list |
-| G51 | pi host: abort 5s quick return (unwinding) | missing | minor | host-pi | verify |
-| G56 | pi host: extension loading / dedupe / drop polianka pkg | partial | minor | host-pi | verify |
-| G57 | pi host: project trust, child cache retention, env | missing | minor | host-pi | verify |
-| G58 | pi host: fire throttle for UI events | missing | minor | host-pi | verify |
-| G60 | pi-import: seed jcode session from pi topic | missing | minor | host-pi | verify |
+| G51 | pi host: abort 5s quick return (unwinding) | done a6ec7a2 | minor | host-pi | verify |
+| G56 | pi host: extension loading / dedupe / drop polianka pkg | done a6ec7a2 | minor | host-pi | verify |
+| G57 | pi host: project trust, child cache retention, env | done a6ec7a2 | minor | host-pi | verify |
+| G58 | pi host: fire throttle for UI events | done a6ec7a2 | minor | host-pi | verify |
+| G60 | pi-import: seed jcode session from pi topic | partial e2ad2fe (lib+tests; no jcode /topic caller) | minor | host-pi | verify |
 | G7 | Duplicate-intent detection (dupIntent) | missing | minor | host-access | dropped: guard intent dedupe (kernel sandbox) |
 | J17 | text_replace handling | missing | minor | host-session | verify |
 | J23 | Session stats (get_session_stats) | missing | minor | host-session | verify |
