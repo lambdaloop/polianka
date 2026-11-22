@@ -187,6 +187,31 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
+  test "a restart emits recovery.briefing and tells the manager who waits on whom (R13)", %{dir: dir} do
+    me = self()
+    s = start(dir, deliver: deliver_to(me))
+    :ok = Server.update_obligations(s, &put_in(&1, ["msgs"], [%{"from" => "c1", "at" => "2026-01-01T00:00:00Z", "text" => "need review"}]))
+    :ok = Server.put_view(s, %{"obligation_children" => [%{"s" => %{"id" => "c1", "name" => "alpha", "status" => "idle"}, "run" => %{}}],
+                               "asks" => [%{"id" => "a1"}]})
+    Process.exit(s, :kill)
+    emit = fn type, node, p -> send(me, {:emit, type, node, p}) end
+    s = start(dir, deliver: deliver_to(me), emit: emit)
+    assert_receive {:emit, "recovery.briefing", "mgr", p}, 2_000
+    assert p["clean_shutdown"] == false and p["briefing_md"] =~ "after an unclean exit"
+    assert p["briefing_md"] =~ "alpha waits on" and p["open_asks"] == 1
+    assert [%{"owner" => "c1"} | _] = p["waits"]
+    assert_receive {:delivered, "mgr", text, _}, 2_000
+    assert text =~ "[polianka.recovery]" and text =~ "Who waits on whom:" and text =~ "1 open ask"
+    GenServer.stop(s)
+    # a clean stop says so; a fresh root (no saved state) reports nothing
+    s = start(dir, deliver: deliver_to(me), emit: emit)
+    assert_receive {:emit, "recovery.briefing", "mgr", %{"clean_shutdown" => true}}, 2_000
+    GenServer.stop(s)
+    s = start(Path.join(dir, "fresh"), deliver: deliver_to(me), emit: emit)
+    refute_receive {:emit, "recovery.briefing", _, _}, 200
+    GenServer.stop(s)
+  end
+
   test "answers are routed: manager steer/follow-up, child, held, handler", %{dir: dir} do
     me = self()
     s = start(dir, deliver: deliver_to(me), handler: fn h -> send(me, {:handled, elem(h, 1)}) end)

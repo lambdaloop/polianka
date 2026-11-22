@@ -1110,7 +1110,7 @@ defmodule Polianka.Edge.Runtime do
       # stuck-proposal sweep (Root.Sweep, from the :sweep timer) and the tracked-code audit card (Root.AuditScan, after turns)
       obl = [proposals: %{read: {__MODULE__, :root_rows, [topic]}, emit: {__MODULE__, :root_emit, []}},
              audit: audit_opt(repo, topic)]
-      opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver, handler: root_handler(self())] ++ watch ++ obl ++ (st.o[:root_opts] || [])
+      opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver, handler: root_handler(self()), emit: {__MODULE__, :root_emit, []}] ++ watch ++ obl ++ (st.o[:root_opts] || [])
       case Polianka.Root.Server.start_link(opts) do
         {:ok, pid} -> ensure_hosts(%{st | roots: Map.put(st.roots, topic, pid)}, s)
         e -> Logger.warning("edge runtime: root #{topic} not started: #{inspect(e, limit: 5)}"); st
