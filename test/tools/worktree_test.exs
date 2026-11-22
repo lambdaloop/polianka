@@ -1,0 +1,174 @@
+defmodule Polianka.Tools.WorktreeTest do
+  use ExUnit.Case, async: false
+
+  alias Polianka.Tools
+  alias Polianka.Tools.{Ctx, Worktree}
+  alias Polianka.Worktrees
+
+  setup do
+    root = Path.join(System.tmp_dir!(), "wtt_#{System.unique_integer([:positive])}") |> Path.expand()
+    repo = Path.join(root, "repo")
+    File.mkdir_p!(repo)
+    git!(repo, ~w(init -q -b main))
+    git!(repo, ~w(config user.email t@t))
+    git!(repo, ~w(config user.name t))
+    File.write!(Path.join(repo, "a.txt"), "a\n")
+    git!(repo, ~w(add a.txt))
+    git!(repo, ~w(commit -q -m init))
+    start_supervised!(Worktrees)
+    on_exit(fn -> File.rm_rf!(root) end)
+    me = self()
+    ctx =
+      Ctx.build("s1", "t1", repo, "build", wt_root: root,
+        emit: fn type, sid, pl, _ -> send(me, {:emit, type, sid, pl["op"]}) end)
+    {:ok, root: root, repo: repo, ctx: ctx}
+  end
+
+  defp git!(dir, args) do
+    {out, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true)
+    String.trim(out)
+  end
+
+  defp wt(ctx, args), do: Tools.call(ctx, "hub_worktree", args)
+
+  defp wait_spares(repo, tries \\ 400) do
+    st = Worktrees.status(repo)
+    cond do
+      Enum.any?(st.spares, fn {_, sp} -> sp.state == :ready end) -> :ok
+      tries == 0 -> flunk("no spare")
+      true -> Process.sleep(25) && wait_spares(repo, tries - 1)
+    end
+  end
+
+  test "ctx wires hub_worktree (was: not available on this edge)", %{ctx: ctx} do
+    assert is_function(ctx.worktree, 1)
+    assert {:ok, %{"text" => "no worktrees"}} = wt(ctx, %{"op" => "list"})
+  end
+
+  test "create, commit, diff, land: main fast-forwards and the worktree is removed", %{ctx: ctx, repo: repo, root: root} do
+    assert {:ok, %{"text" => t}} = wt(ctx, %{"op" => "create", "name" => "fix1"})
+    assert t =~ "Worktree fix1 created at dev/worktrees/fix1"
+    path = Path.join([root, "dev", "worktrees", "fix1"])
+    assert git!(path, ~w(rev-parse --abbrev-ref HEAD)) == "polianka/wt/t1/fix1"
+    assert_received {:emit, "worktree.changed", "s1", "created"}
+    File.write!(Path.join(path, "b.txt"), "b\n")
+    assert {:ok, %{"text" => d}} = wt(ctx, %{"op" => "diff", "name" => "fix1"})
+    assert d =~ "1 files, 1 lines" and d =~ "+b"
+    assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "fix1", "tests" => "x"})
+    assert e =~ "dirty"
+    assert {:ok, %{"text" => c}} = wt(ctx, %{"op" => "commit", "name" => "fix1", "message" => "add b"})
+    assert c =~ "Committed"
+    assert {:error, e2} = wt(ctx, %{"op" => "land", "name" => "fix1"})
+    assert e2 =~ "tests_required"
+    # main moves meanwhile: land rebases
+    File.write!(Path.join(repo, "c.txt"), "c\n")
+    git!(repo, ~w(add c.txt))
+    git!(repo, ~w(commit -q -m c))
+    assert {:ok, %{"text" => l}} = wt(ctx, %{"op" => "land", "name" => "fix1", "tests" => "unit", "check" => "test -f b.txt && test -f c.txt"})
+    assert l =~ "Landed fix1 on main"
+    assert git!(repo, ~w(log -1 --format=%s)) == "add b"
+    assert File.read!(Path.join(repo, "b.txt")) == "b\n"
+    refute File.exists?(path)
+    assert git!(repo, ~w(branch --list polianka/wt/t1/fix1)) == ""
+    assert Worktree.load(ctx) == []
+  end
+
+  test "create takes a spare from the pool", %{ctx: ctx, repo: repo, root: root} do
+    {:ok, _} = Worktrees.ensure_repo(repo, spares: 1, poll_ms: 0, pool_dir: Path.join(root, "pool"))
+    wait_spares(repo)
+    {us, {:ok, %{"text" => _}}} = :timer.tc(fn -> wt(ctx, %{"op" => "create", "name" => "fast"}) end)
+    assert us < 2_000_000
+    assert [%{"name" => "fast"}] = Worktree.load(ctx)
+    assert {:ok, %{"details" => %{"data" => _}}} = wt(ctx, %{"op" => "list"})
+    w = Worktree.create(ctx, %{name: "fast2", owner: "s1", cwd: repo})
+    assert is_boolean(w["from_spare"])
+    assert File.exists?(Path.join(w["path"], "a.txt"))
+  end
+
+  test "land conflict aborts and leaves main untouched", %{ctx: ctx, repo: repo, root: root} do
+    {:ok, _} = wt(ctx, %{"op" => "create", "name" => "cf"})
+    path = Path.join([root, "dev", "worktrees", "cf"])
+    File.write!(Path.join(path, "a.txt"), "x\n")
+    {:ok, _} = wt(ctx, %{"op" => "commit", "name" => "cf", "message" => "x"})
+    File.write!(Path.join(repo, "a.txt"), "y\n")
+    git!(repo, ~w(commit -qam y))
+    head = git!(repo, ~w(rev-parse HEAD))
+    assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "cf", "tests" => "t"})
+    assert e =~ "conflict" and e =~ "a.txt"
+    assert git!(repo, ~w(rev-parse HEAD)) == head
+    assert File.exists?(path)
+    refute File.exists?(Path.join([root, "dev", ".land.lock"]))
+  end
+
+  test "merge main into a worktree, and ownership is enforced", %{ctx: ctx, repo: repo, root: root} do
+    {:ok, _} = wt(ctx, %{"op" => "create", "name" => "m1"})
+    path = Path.join([root, "dev", "worktrees", "m1"])
+    File.write!(Path.join(path, "w.txt"), "w\n")
+    {:ok, _} = wt(ctx, %{"op" => "commit", "name" => "m1", "message" => "w"})
+    File.write!(Path.join(repo, "m.txt"), "m\n")
+    git!(repo, ~w(add m.txt))
+    git!(repo, ~w(commit -q -m m))
+    assert {:ok, %{"text" => t}} = wt(ctx, %{"op" => "merge", "from" => "main", "into" => "m1"})
+    assert t =~ "Merged main into m1 (merge)"
+    assert File.exists?(Path.join(path, "m.txt"))
+    other = Ctx.build("s2", "t1", repo, "build", wt_root: root)
+    assert {:error, e} = wt(other, %{"op" => "commit", "name" => "m1"})
+    assert e =~ "belongs to s1"
+    assert {:error, e2} = wt(other, %{"op" => "merge", "from" => "m1", "into" => "main"})
+    assert e2 =~ "into must be one of your worktrees"
+  end
+
+  test "remove refuses dirty, then removes", %{ctx: ctx, root: root} do
+    {:ok, _} = wt(ctx, %{"op" => "create", "name" => "r1"})
+    path = Path.join([root, "dev", "worktrees", "r1"])
+    File.write!(Path.join(path, "z"), "z")
+    assert {:ok, %{"text" => t}} = wt(ctx, %{"op" => "remove", "name" => "r1"})
+    assert t =~ "uncommitted work"
+    File.rm!(Path.join(path, "z"))
+    assert {:ok, %{"text" => t2}} = wt(ctx, %{"op" => "remove", "name" => "r1"})
+    assert t2 =~ "removed (branch deleted)"
+    refute File.exists?(path)
+  end
+
+  test "hub_git: manager only, read-only reads, apply/commit/land", %{ctx: ctx, repo: repo, root: root} do
+    assert {:error, e} = Tools.call(ctx, "hub_git", %{"op" => "read", "args" => ["log"]})
+    assert e =~ "manager"
+    mgr = Ctx.build("m", "t1", repo, "manager", wt_root: root)
+    assert {:ok, %{"text" => t}} = Tools.call(mgr, "hub_git", %{"op" => "read", "args" => ["log", "--format=%s"]})
+    assert t =~ "init"
+    assert {:error, e2} = Tools.call(mgr, "hub_git", %{"op" => "read", "args" => ["reset", "--hard"]})
+    assert e2 =~ "not read-only"
+    assert Worktree.git_not_ro(["branch", "-D", "x"])
+    refute Worktree.git_not_ro(["-C", "x", "branch", "--list"])
+    {:ok, _} = wt(mgr, %{"op" => "create", "name" => "g1"})
+    patch = "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+A\n"
+    assert {:ok, %{"text" => a}} = Tools.call(mgr, "hub_git", %{"op" => "apply", "worktree" => "g1", "patch" => patch})
+    assert a =~ "Applied to g1"
+    assert {:error, e3} = Tools.call(mgr, "hub_git", %{"op" => "apply", "worktree" => "g1", "patch" => "--- a/../x\n+++ b/../x\n"})
+    assert e3 =~ "outside the worktree"
+    assert {:ok, %{"text" => c}} = Tools.call(mgr, "hub_git", %{"op" => "commit", "worktree" => "g1", "message" => "cap"})
+    assert c =~ "Committed"
+    assert {:ok, %{"text" => l}} = Tools.call(mgr, "hub_git", %{"op" => "land", "worktree" => "g1", "tests" => "t"})
+    assert l =~ "Landed g1 on main"
+    assert File.read!(Path.join(repo, "a.txt")) == "A\n"
+  end
+
+  test "merge strategies into a branch via hub_git", %{repo: repo, root: root} do
+    mgr = Ctx.build("m", "t1", repo, "manager", wt_root: root)
+    git!(repo, ~w(branch feat))
+    git!(repo, ~w(branch side))
+    git!(repo, ~w(checkout -q side))
+    File.write!(Path.join(repo, "s.txt"), "s\n")
+    git!(repo, ~w(add s.txt))
+    git!(repo, ~w(commit -q -m s))
+    git!(repo, ~w(checkout -q main))
+    assert {:ok, %{"text" => t}} = Tools.call(mgr, "hub_git", %{"op" => "merge", "from" => "side", "into" => "feat", "strategy" => "squash"})
+    assert t =~ "Merged side into feat (squash)"
+    assert git!(repo, ~w(log -1 --format=%s feat)) == "Squash side into feat"
+    assert {:ok, %{"text" => n}} = Tools.call(mgr, "hub_git", %{"op" => "merge", "from" => "main", "into" => "feat"})
+    assert n =~ "already contains"
+    assert {:error, e} = Tools.call(mgr, "hub_git", %{"op" => "merge", "from" => "side", "into" => "main"})
+    assert e =~ "tests_required"
+    assert File.read!(Path.join([root, "dev", "topics", "t1", "merges.jsonl"])) =~ "squash"
+  end
+end
