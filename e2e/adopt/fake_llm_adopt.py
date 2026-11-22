@@ -5,6 +5,8 @@
   child user "E2E-FIRST"  -> text "noted PINEAPPLE"          (turn under the TS host)
   child user "E2E-SECOND" -> text "elixir turn done history [PINEAPPLE]"       (turn under Elixir)
   child user "E2E-THIRD"  -> text "ts turn again"            (turn after the hand-back)
+  root  user "E2E-BOSS"   -> text "manager answers [ROOTHIST]" (adopted manager under Elixir; ROOTHIST: saw E2E-SPAWN)
+  root  user "E2E-BACK"   -> text "root back [BOSSHIST]"      (TS root after the hand-back; BOSSHIST: saw E2E-BOSS)
 Usage: fake_llm_adopt.py [port]; prints the port. FAKE_LLM_LOG logs each request.
 """
 import os, sys
@@ -30,6 +32,10 @@ def plan(messages):
         t = fake_llm.text_of(latest)
         hist = " ".join(fake_llm.text_of(m) for m in messages[:-1])
         seen = ["history"] + [w for w in ("PINEAPPLE", "SECOND") if w in hist and ("E2E-" + w if w == "SECOND" else w) in hist]
+        if "E2E-BACK" in t:
+            return ("text", ["root", "back"] + (["BOSSHIST"] if "E2E-BOSS" in hist else []), 0)
+        if "E2E-BOSS" in t:
+            return ("text", ["manager", "answers"] + (["ROOTHIST"] if "E2E-SPAWN" in hist else []), 0)
         if "E2E-THIRD" in t:
             return ("text", ["ts", "turn", "again"] + seen, 0)
         if "E2E-SECOND" in t:

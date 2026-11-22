@@ -66,16 +66,18 @@ defmodule Polianka.Adopt do
     with :ok <- recover(folder, slug, opts),
          {:ok, t} <- list(folder, slug, opts),
          picks = pick(t, opts),
-         :ok <- if(picks == [], do: {:error, :no_adoptable_sessions}, else: :ok),
+         :ok <- if(picks == [] and manager(t, opts) == nil, do: {:error, :no_adoptable_sessions}, else: :ok),
          ids = Enum.map(picks, & &1.id),
          {:ok, t} <- wait_idle(folder, slug, opts, watch_ids(t, ids), dl),
          picks = pick(t, opts),
+         mgr = manager(t, opts),
          {:ok, root} <- verify_root(t, opts) do
       topic = opts[:topic] || t.entry["topic_id"]
       gen = Lock.new_gen()
       lock = TsTopic.lock_path(t.folder, t.entry["topic_id"])
       rec = %{"phase" => "stopping", "topic" => topic, "gen" => gen, "lock" => lock, "root" => root,
               "sessions" => Enum.map(picks, &%{"id" => &1.id, "jsid" => &1.jsid, "home" => &1.home}), "at" => System.os_time(:millisecond)}
+      rec = if mgr, do: Map.put(rec, "manager", %{"id" => mgr.id, "jsid" => mgr.jsid, "home" => mgr.home}), else: rec
       undo = fn why -> undo_prestop(t, rt, topic, lock, gen); {:error, why} end
       with :ok <- save(t, rec),
            :ok <- setrt(rt, topic, "adopting", false),
@@ -83,7 +85,7 @@ defmodule Polianka.Adopt do
         # our lock is in place before the signal: the root's release() then
         # leaves it (pid/gen mismatch), so no shadow sees a free lock
         case stop_root(root, opts) do
-          :ok -> after_stop(t, rt, rec, picks, opts, dl)
+          :ok -> after_stop(t, rt, rec, picks, mgr, opts, dl)
           {:error, why} -> undo.({:stop_root_failed, why})
         end
       else
@@ -92,11 +94,12 @@ defmodule Polianka.Adopt do
     end
   end
 
-  defp after_stop(t, rt, rec, picks, opts, dl) do
+  defp after_stop(t, rt, rec, picks, mgr, opts, dl) do
     %{"topic" => topic, "gen" => gen, "lock" => lock} = rec
     ids = Enum.map(picks, & &1.id)
+    all = picks ++ List.wrap(mgr)
     res =
-      with :ok <- wait_gone(Enum.map(picks, & &1.daemon_pid), dl) |> ok_or(:daemons),
+      with :ok <- wait_gone(Enum.map(all, & &1.daemon_pid), dl) |> ok_or(:daemons),
            # the dying root's heartbeat may have rewritten the lock with its own
            # info: take it back from exactly that holder, anyone else won a race
            :ok <- Lock.take(lock, gen, t.lock) |> ok_or(:lock_lost),
@@ -104,10 +107,11 @@ defmodule Polianka.Adopt do
            {:ok, t2} <- list(t.folder, t.slug, opts),
            :ok <- (case TsTopic.busy(t2, watch_ids(t2, ids)) do m when m == %{} -> :ok; m -> {:error, {:busy_after_stop, m}} end),
            :ok <- save(t, %{rec | "phase" => "adopting"}),
-           :ok <- adopt_all(t2, rt, topic, ids, opts),
-           {:ok, res} <- wait_live(rt, ids, dl, Enum.map(picks, &%{id: &1.id, jsid: &1.jsid, home: &1.home})),
+           :ok <- adopt_all(t2, rt, topic, ids, mgr, opts),
+           {:ok, res} <- wait_live(rt, Enum.map(all, & &1.id), dl, Enum.map(all, &%{id: &1.id, jsid: &1.jsid, home: &1.home, role: &1.role || "worker"})),
            :ok <- setrt(rt, topic, "elixir", false),
-           :ok <- save(t, %{rec | "phase" => "adopted"}) do
+           :ok <- save(t, %{rec | "phase" => "adopted"}),
+           :ok <- if(mgr, do: announce(t, topic, mgr, opts), else: :ok) do
         {:ok, res}
       end
     case res do
@@ -118,8 +122,8 @@ defmodule Polianka.Adopt do
     end
   end
 
-  defp adopt_all(t, rt, topic, ids, opts) do
-    Enum.reduce_while(pick(t, Keyword.put(opts, :only, ids)), :ok, fn s, :ok ->
+  defp adopt_all(t, rt, topic, ids, mgr, opts) do
+    Enum.reduce_while(pick(t, Keyword.put(opts, :only, ids)) ++ List.wrap(mgr), :ok, fn s, :ok ->
       write_jsid(s.home, s.jsid)
       cmd = %{"op" => "adopt", "session" => s.id, "topic" => topic, "role" => s.role || "worker", "name" => s.name,
               "parent" => s.parent, "home" => s.home, "run" => run_dir(opts, s.home), "cwd" => s.cwd, "jsid" => s.jsid,
@@ -181,7 +185,9 @@ defmodule Polianka.Adopt do
     released = for s <- ours, do: {s, Runtime.handle(rt, %{"op" => "release", "session" => s["id"]})}
     bad = for {s, r} <- released, r["accepted"] != true, do: {s["id"], r["error"]}
     runs = for {_, r} <- released, r["accepted"] == true, do: r["run"]
-    ids = Enum.uniq(Enum.map(rec["sessions"] || [], & &1["id"]) ++ Enum.map(ours, & &1["id"]))
+    # the manager is the root's own session: the relaunched root resumes it, its row is not a paused child
+    mgr_id = get_in(rec, ["manager", "id"])
+    ids = Enum.uniq(Enum.map(rec["sessions"] || [], & &1["id"]) ++ Enum.map(ours, & &1["id"])) -- [mgr_id]
     rows = for id <- ids, Enum.any?(t.rows, &(&1["id"] == id)), into: %{},
              do: {id, %{"status" => "paused", "status_reason" => "settled", "outer_pid" => nil}}
     with [] <- bad,
@@ -218,8 +224,43 @@ defmodule Polianka.Adopt do
   defp pick(t, opts) do
     Enum.filter(t.sessions, fn s ->
       s.harness == "jcode" and is_binary(s.jsid) and is_binary(s.cwd) and s.status not in ~w(complete stopped) and
+        s.id != t.root_session and
         (opts[:only] == nil or s.id in opts[:only])
     end)
+  end
+
+  # The root's own jcode session as the topic's manager (jcode-root.ts): home = the
+  # root home, jsid = topic.json "sid", cwd = the topic folder. Model and thinking:
+  # topic.json `pending_model` (pi's, not yet taken up) or the root row's; neither:
+  # nil, the attached jcode session keeps its saved model. `manager: false` skips it.
+  defp manager(t, opts) do
+    if opts[:manager] != false and is_binary(t.root_jsid) and is_binary(t.root_session) and
+         (opts[:only] == nil or t.root_session in opts[:only]) do
+      row = Enum.find(t.rows, &(&1["id"] == t.root_session)) || %{}
+      pm = case TsTopic.topic_json(t.home) do {:ok, %{"pending_model" => %{} = pm}} -> pm; _ -> %{} end
+      model = if is_binary(pm["id"]), do: Enum.join(Enum.filter([pm["provider"], pm["id"]], &is_binary/1), "/"), else: row["model"]
+      %{id: t.root_session, jsid: t.root_jsid, home: t.home, cwd: t.folder, role: "manager", name: row["name"] || "manager",
+        parent: nil, access: row["access"], model: model, thinking: pm["thinking"] || row["thinking"],
+        daemon_pid: TsTopic.daemon_pid(t.home, t.root_jsid)}
+    end
+  end
+
+  # topic.hello on the topic's event stream (Topic.Create's shape): Topic.Server marks
+  # the topic native and routes hub commands to this edge; the relaunched TS root's own
+  # hello clears it. Sent through `opts[:publish]` (fun sid, topic, ev) or EdgeLink.Client.
+  defp announce(t, topic, mgr, opts) do
+    edge = opts[:edge] || Polianka.Jcode.Daemon.edge_id()
+    ev = %{"type" => "topic.hello", "node" => mgr.id,
+           "payload" => %{"host" => edge, "edge" => edge, "native" => true, "root_mode" => "native", "adopted" => true,
+                          "topic" => %{"id" => topic, "name" => t.entry["name"], "title" => t.entry["title"] || t.entry["name"], "root_session" => mgr.id}}}
+    case opts[:publish] do
+      f when is_function(f, 3) -> f.(mgr.id, topic, ev)
+      _ ->
+        link = opts[:link] || Polianka.EdgeLink.Client
+        if is_pid(link) or Process.whereis(link), do: Polianka.EdgeLink.Client.publish(link, mgr.id, topic, ev),
+          else: Logger.warning("adopt #{t.slug}: no edge link, topic.hello (native) not sent")
+    end
+    :ok
   end
 
   # the picked children plus the root session: the root's own turn must be over too

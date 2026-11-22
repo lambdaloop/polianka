@@ -57,6 +57,8 @@ defmodule Polianka.Topic.Server do
           host: nil,
           # edge name when the topic runs on an Elixir edge (topic.hello payload "native" => true)
           native: nil,
+          # the ext host the topic had before an adopted (native) hello: its root may hello back (Polianka.Adopt.to_ts)
+          ts_host: nil,
           hello: nil,
           ext_offline: false,
           commands: %{},
@@ -84,7 +86,7 @@ defmodule Polianka.Topic.Server do
   end
 
   @impl true
-  def code_change(_old, st, _extra) when is_map(st), do: {:ok, Map.put(st, :vsn, @vsn)}
+  def code_change(_old, st, _extra) when is_map(st), do: {:ok, st |> Map.put_new(:ts_host, nil) |> Map.put(:vsn, @vsn)}
 
   defp restore(st) do
     {seq, term} =
@@ -101,6 +103,7 @@ defmodule Polianka.Topic.Server do
         ingest: Map.get(term, :ingest) || Ingest.new(),
         host: Map.get(term, :host),
         native: Map.get(term, :native),
+        ts_host: Map.get(term, :ts_host),
         deleted: Map.get(term, :deleted, false),
         commands: Map.get(term, :commands, %{})
     }
@@ -156,8 +159,15 @@ defmodule Polianka.Topic.Server do
 
     case ev do
       %{"origin" => "ext", "ext_seq" => n} when is_integer(n) -> %{st | ingest: Ingest.note(st.ingest, n)}
+      # a native hello (Topic.Create, Polianka.Adopt) routes commands to the edge; any other hello
+      # (an ext root, e.g. the TS root relaunched by Adopt.to_ts) hands the topic back to that conn
       %{"type" => "topic.hello", "payload" => %{"host" => h} = p} ->
-        %{st | host: h, native: if(p["native"] == true, do: p["edge"] || h, else: st.native)}
+        if p["native"] == true do
+          ts = if st.native == nil and st.host != h, do: st.host, else: Map.get(st, :ts_host)
+          st |> Map.put(:ts_host, ts) |> Map.merge(%{host: h, native: p["edge"] || h})
+        else
+          st |> Map.put(:ts_host, nil) |> Map.merge(%{host: h, native: nil})
+        end
       # tombstone (hub archive.py): the topic was deleted permanently; roots are refused with 4006
       %{"type" => "topic.deleted"} -> %{st | deleted: true}
       _ -> st
@@ -269,7 +279,7 @@ defmodule Polianka.Topic.Server do
   defp maybe_checkpoint(st), do: checkpoint(st)
 
   defp checkpoint(st) do
-    term = %{proj: st.proj, ingest: st.ingest, host: st.host, native: st.native, commands: st.commands, deleted: st.deleted}
+    term = %{proj: st.proj, ingest: st.ingest, host: st.host, native: st.native, ts_host: Map.get(st, :ts_host), commands: st.commands, deleted: st.deleted}
     safe(fn -> st.store.checkpoint_put(st.store_name, st.topic, st.seq, term) end)
     %{st | since_ckpt: 0}
   end
@@ -394,7 +404,7 @@ defmodule Polianka.Topic.Server do
       st.deleted ->
         {:reply, {:error, 4006, "topic_deleted"}, st}
 
-      st.host != nil and host != nil and host != st.host ->
+      st.host != nil and host != nil and host != st.host and not (st.native != nil and host == Map.get(st, :ts_host)) ->
         {:reply, {:error, 4004, "topic_host_conflict"}, st}
 
       true ->
