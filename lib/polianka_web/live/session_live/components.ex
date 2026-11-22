@@ -209,7 +209,7 @@ defmodule PoliankaWeb.SessionLive.Components do
       <% :hidden -> %>
         <div class="entry mnr-dup" id={@id} hidden></div>
       <% :trace -> %>
-        <div class="entry trace" id={@id} data-ts={@ts}><span class="tr-in"><span class="tr-to">you → <span class="tr-who">{@nv.who}</span>:</span> <span class="tr-t">{@nv.text}</span></span></div>
+        <div class="entry trace xrow" id={@id} data-ts={@ts} phx-click={Phoenix.LiveView.JS.toggle_class("x-open")}><span class="tr-in"><span class="tr-to">you → <span class="tr-who">{@nv.who}</span>:</span> <span class="tr-t">{@nv.text}</span></span></div>
       <% :ctx -> %>
         <details class="entry ctxsum mnr" id={@id} data-ts={@ts} data-fold phx-hook="Fold" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
           <summary><span class="cn-chev cs-chev" aria-hidden="true"></span><span class="cs-ic mnr-ic" aria-hidden="true">≡</span><span class="cs-t">{@nv.label}</span><span :if={@nv.sub != ""} class="cs-sub">{@nv.sub}</span><span class="cs-n">{@nv.chars} chars</span><span class="cs-prev">{@nv.preview}</span></summary>
@@ -231,7 +231,7 @@ defmodule PoliankaWeb.SessionLive.Components do
             <div class="mnr-d"><%= if @nv.raw do %><pre>{@nv.text}</pre><% else %><div class="md">{Md.html(@nv.text)}</div><% end %></div>
           </details>
         <% else %>
-          <div class={"entry mnr mnr-#{@nv.k}"} id={@id} data-ts={@ts}><span class="mnr-ic" aria-hidden="true">{@nv.icon}</span><span class="mnr-s">{@nv.label} · {@nv.summary}</span></div>
+          <div class={"entry mnr xrow mnr-#{@nv.k}"} id={@id} data-ts={@ts} phx-click={Phoenix.LiveView.JS.toggle_class("x-open")}><span class="mnr-ic" aria-hidden="true">{@nv.icon}</span><span class="mnr-s">{@nv.label} · {@nv.summary}</span><div :if={is_binary(@nv[:text]) and @nv.text != "" and @nv.text != @nv.summary} class="mnr-x md">{Md.html(@nv.text)}</div></div>
         <% end %>
     <% end %>
     """
@@ -306,7 +306,7 @@ defmodule PoliankaWeb.SessionLive.Components do
       lines: PoliankaWeb.Read.Timeline.answer_lines(assigns.a))
 
     ~H"""
-    <div class={"mnr cline ask-done ask-#{@st} muted"} id={"#{@dom}-#{@id}"} data-pc={"ask:#{@id}"}>
+    <div class={"mnr cline xrow ask-done ask-#{@st} muted"} id={"#{@dom}-#{@id}"} data-pc={"ask:#{@id}"} phx-click={Phoenix.LiveView.JS.toggle_class("x-open")}>
       <span class="mnr-s">{@kicker}<span :if={@from}> · {@from}</span> · {@take} → <b>{@verdict}</b><span :if={@at} class="ask-at"> · {@at}</span></span>
       <ul :if={length(@lines) > 1} class="ask-lines"><li :for={{q, txt} <- @lines}><span class="q">{q}</span> → {txt}</li></ul>
     </div>
@@ -333,7 +333,7 @@ defmodule PoliankaWeb.SessionLive.Components do
           <.ask_outcome :if={!@open} a={@row} from={@from} dom="caskd" />
         <% :grant -> %>
           <% {verb, what, via} = PoliankaWeb.Read.Timeline.grant_line(@row) %>
-          <div class={"mnr cline grant-#{verb} muted"}><span class="mnr-ic" aria-hidden="true">🔑</span><span class="mnr-s">{@from || "session"} · {verb} <code>{what}</code><span :if={via}> · via {via}</span></span></div>
+          <div class={"mnr cline xrow grant-#{verb} muted"} phx-click={Phoenix.LiveView.JS.toggle_class("x-open")}><span class="mnr-ic" aria-hidden="true">🔑</span><span class="mnr-s">{@from || "session"} · {verb} <code>{what}</code><span :if={via}> · via {via}</span></span></div>
         <% :report -> %>
           <PoliankaWeb.ReportLive.Components.chat_item it={PoliankaWeb.ReportCard.item(@row)} />
         <% :item -> %>
@@ -345,7 +345,7 @@ defmodule PoliankaWeb.SessionLive.Components do
             <PoliankaWeb.ReportLive.Components.chat_item it={@row} from={@from} />
           <% end %>
         <% :done -> %>
-          <div class="mnr cline done muted"><span class="mnr-ic" aria-hidden="true">✔</span><span class="mnr-s"><a href={"/n/#{g(@row, :id)}"}>{@from}</a> completed<span :if={o = g(@row, :outcome)}> · {if is_binary(o), do: o, else: g(o, :summary) || g(o, :text) || "done"}</span></span></div>
+          <div class="mnr cline xrow done muted" phx-click={Phoenix.LiveView.JS.toggle_class("x-open")}><span class="mnr-ic" aria-hidden="true">✔</span><span class="mnr-s"><a href={"/n/#{g(@row, :id)}"}>{@from}</a> completed<span :if={o = g(@row, :outcome)}> · {if is_binary(o), do: o, else: g(o, :summary) || g(o, :text) || "done"}</span></span></div>
         <% _ -> %>
       <% end %>
     </div>

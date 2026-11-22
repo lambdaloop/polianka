@@ -2642,3 +2642,15 @@ details.fold[open]>summary .mnr-s{white-space:normal}
 .card.ask.ask-sent .pc-head { opacity: .8; }
 .card.ask .ask-verdict { margin-right: 6px; font-weight: 600; color: var(--fg-2); }
 details.fold.fold-sent > summary .mnr-s { color: var(--muted); }
+
+/* truncated one-line rows expand on click, collapse on a second click (JS.toggle_class "x-open") */
+.xrow, .f-xw > .f-line { cursor: pointer; }
+.f-xw > .f-rx { display: none; }
+.f-xw.x-open > .f-rx { display: block; margin: 2px 0 6px 12px; padding: 6px 10px; border-left: 2px solid var(--hover); font-size: var(--fs-sm); }
+.f-xw.x-open > .f-line .f-rt, .xrow.x-open .mnr-s, .xrow.x-open .tr-t, .xrow.x-open .tr-in { white-space: normal; overflow: visible; text-overflow: clip; -webkit-line-clamp: unset; display: inline; }
+.f-rx .f-open { margin-top: 4px; background: none; border: 0; padding: 0; color: var(--muted); font-size: var(--fs-sm); cursor: pointer; }
+.f-rx .f-open:hover { color: var(--fg); }
+.xrow .mnr-x { display: none; }
+.xrow.x-open { flex-wrap: wrap; }
+.xrow.x-open .mnr-x { display: block; flex-basis: 100%; margin: 4px 0 2px 22px; font-size: var(--fs-sm); color: var(--fg-2); }
+details[open] > summary .mnr-s { white-space: normal; overflow: visible; text-overflow: clip; }

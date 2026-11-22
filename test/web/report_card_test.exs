@@ -30,7 +30,7 @@ defmodule PoliankaWeb.ReportCardTest do
     line = render_component(&PoliankaWeb.ReportLive.Components.chat_item/1, it: it, from: "builder")
     assert line =~ "f-rep" and line =~ ~s(phx-click="pop") and line =~ ~s(phx-value-id="#{it.id}") and line =~ ~s(phx-value-s="s1")
     assert line =~ "13m" and line =~ "$1.23" and line =~ "builder"
-    refute line =~ "running only"
+    assert line =~ "f-xw" and line =~ "f-rx" and line =~ "x-open"
     pop = render_component(&PoliankaWeb.ReportLive.Components.popcard/1, it: it)
     assert pop =~ "Jobs list is calm now" and pop =~ "<strong>finished</strong>" and pop =~ "abcdef1 calm list"
     assert pop =~ "⏱ 13m" and pop =~ ~s(href="/n/s1/report")

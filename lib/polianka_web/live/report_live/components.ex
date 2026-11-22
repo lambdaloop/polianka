@@ -188,7 +188,10 @@ defmodule PoliankaWeb.ReportLive.Components do
   @doc "A turn report as one quiet line (label, title, duration and cost): a click opens the popup."
   def repline(assigns) do
     ~H"""
-    <div class={"f-line f-rep rr-#{@it.rep.reason}"} phx-click="pop" phx-value-id={@it.id} phx-value-s={@it.node} phx-value-at={@it.at} tabindex="0" role="button" title="Open the report"><span class="lv rep">{@it.rep.label}</span><a :if={@who && @it.node} class="ci-who" href={"/n/#{@it.node}/report"}>{@who}</a><span class="f-rt">{@it.takeaway}</span><span :if={@it.rep.dur} class="f-rc">{@it.rep.dur}</span><span :if={@it.rep.cost} class="f-rc">{@it.rep.cost}</span><time datetime={@it.at}>{hm(@it.at)}</time></div>
+    <div class="f-xw" id={"xw-#{@it.id}"}>
+    <div class={"f-line f-rep rr-#{@it.rep.reason}"} phx-click={Phoenix.LiveView.JS.toggle_class("x-open", to: "#xw-#{@it.id}")} tabindex="0" role="button" title="Show the full report"><span class="lv rep">{@it.rep.label}</span><a :if={@who && @it.node} class="ci-who" href={"/n/#{@it.node}/report"}>{@who}</a><span class="f-rt">{@it.takeaway}</span><span :if={@it.rep.dur} class="f-rc">{@it.rep.dur}</span><span :if={@it.rep.cost} class="f-rc">{@it.rep.cost}</span><time datetime={@it.at}>{hm(@it.at)}</time></div>
+    <div class="f-rx"><PoliankaWeb.ReportCard.body v={@it.rep} /><button type="button" class="f-open" phx-click="pop" phx-value-id={@it.id} phx-value-s={@it.node} phx-value-at={@it.at}>Open the full card ›</button></div>
+    </div>
     """
   end
 
@@ -214,7 +217,10 @@ defmodule PoliankaWeb.ReportLive.Components do
     <.ci_head it={@it} l={@l} node={@node} from={@from} /><div class="f-take">{@it.takeaway}</div><.ci_body it={@it} />
     </div>
     <% true -> %>
-    <div class="f-line f-res" phx-click="pop" phx-value-id={@it.id} tabindex="0" role="button" title="Open the full card"><span class="lv res">{@l}</span><a :if={@node} class="ci-who" href={"/n/#{@node}/report"}>{@from || @node}</a><span class="f-rt">{@it.takeaway}</span><span :if={@it[:confidence]} class="f-conf">{@it.confidence}</span><time datetime={@it.at}>{hm(@it.at)}</time></div>
+    <div class="f-xw" id={"xw-#{@it.id}"}>
+    <div class="f-line f-res" phx-click={Phoenix.LiveView.JS.toggle_class("x-open", to: "#xw-#{@it.id}")} tabindex="0" role="button" title="Show the full text"><span class="lv res">{@l}</span><a :if={@node} class="ci-who" href={"/n/#{@node}/report"}>{@from || @node}</a><span class="f-rt">{@it.takeaway}</span><span :if={@it[:confidence]} class="f-conf">{@it.confidence}</span><time datetime={@it.at}>{hm(@it.at)}</time></div>
+    <div class="f-rx"><div :if={@it.text not in [nil, ""]} class="md">{Md.html(@it.text)}</div><button type="button" class="f-open" phx-click="pop" phx-value-id={@it.id}>Open the full card ›</button></div>
+    </div>
     <% end %>
     </article>
     """
