@@ -213,6 +213,20 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
+  test "C30: an unsandboxed turn is audited despite the throttle; a sandboxed one is deferred", %{dir: dir} do
+    me = self()
+    sess = fn -> send(me, :audit_scan); [] end
+    s = start(dir, deliver: deliver_to(me), audit: %{repo: Path.join(dir, "norepo"), sessions: sess})
+    Server.turn_ended(s, "c1", %{"outcome" => "done"})
+    assert_receive :audit_scan, 2_000
+    Server.turn_ended(s, "c1", %{"outcome" => "done"})
+    refute_receive :audit_scan, 200
+    assert is_reference(:sys.get_state(s).audit_t)
+    Server.turn_ended(s, "c2", %{"outcome" => "done", "unsandboxed" => true})
+    assert_receive :audit_scan, 2_000
+    GenServer.stop(s)
+  end
+
   test "G40: recovery triages in-doubt intents: harmless closed, live owner woken, manager's handed over", %{dir: dir} do
     me = self()
     s = start(dir, deliver: deliver_to(me))

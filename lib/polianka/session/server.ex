@@ -1362,7 +1362,9 @@ defmodule Polianka.Session.Server do
       # turn summary so EdgeLink.Native emits turn.ended.auto_resume / a notify-gated turn.error
       te = %{"outcome" => s["outcome"] || %{"turn_failed" => "errored", "turn_stopped" => "aborted"}[kind] || "done",
              "error" => s["error"] || ev["reason"] || ev["error"], "name" => Map.get(d, :name), "last_text" => s["last_text"],
-             "stopped_by" => ev["stopped_by"] || (kind == "turn_stopped" and not Map.has_key?(d, :send_now_at) && Map.get(d, :stop_by)) || nil}
+             "stopped_by" => ev["stopped_by"] || (kind == "turn_stopped" and not Map.has_key?(d, :send_now_at) && Map.get(d, :stop_by)) || nil,
+             # C30: an unsandboxed session's turn is audited at once (no throttle)
+             "unsandboxed" => Map.get(d, :sandbox) == nil}
       s = s
           |> put_some("stopped_by", te["stopped_by"])
           |> put_some("interrupted_by", kind == "turn_stopped" && Map.get(d, :send_now_at) && "send_now")

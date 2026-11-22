@@ -179,7 +179,7 @@ defmodule Polianka.Root.Server do
       end
 
     if plan && plan["in_s"], do: Logger.info("root #{st.topic}: #{sid} turn failed (#{t["error"]}); auto-resume #{plan["attempts"] + 1} in #{AutoResume.in_text(plan["in_s"])}")
-    st = %{st | resume: res} |> audit(sid)
+    st = %{st | resume: res} |> audit(sid, t["unsandboxed"] == true)
     it = if sid != st.root_sid, do: Items.turn_end(sid, t, plan, n)
     st = if sid != st.root_sid, do: queue(st, it, "report:#{sid}", false), else: st
     st = if it && it["needs"], do: %{st | obl: Obligations.note_needs(st.obl, it["item"], n)}, else: st
@@ -405,6 +405,11 @@ defmodule Polianka.Root.Server do
     {:noreply, done(st, ref, {:error, :timeout})}
   end
 
+  def handle_info({:audit_deferred, sid}, st) do
+    st = Map.put(st, :audit_t, nil)
+    {:noreply, if(is_map(st.o[:audit]), do: audit_now(st, sid, st.o[:audit], now(st)), else: st)}
+  end
+
   def handle_info(_m, st), do: {:noreply, st}
 
   @impl true
@@ -615,30 +620,38 @@ defmodule Polianka.Root.Server do
 
   # o[:audit] = %{repo, sessions: {m, f, a} (-> [%{id name write}]), emit: {m, f, a}}: after a turn ends,
   # open the tracked-code audit card (AuditScan) in a task, throttled like TS (10 s)
-  defp audit(st, sid) do
+  # C30 (TS guardrt.ts audit): an unsandboxed session's turn skips the throttle; a throttled one runs
+  # once the window ends (one deferred scan) so edits right after another audit are not missed
+  defp audit(st, sid, unsandboxed? \\ false) do
     a = st.o[:audit]
     last = (st.obl || %{})["audit_at"] || 0
     n = now(st)
+    throttle = Polianka.Root.AuditScan.throttle_ms()
 
-    if is_map(a) and n - last >= Polianka.Root.AuditScan.throttle_ms() do
-      me = self()
-      root = st.root_sid
-
-      run_task(fn ->
-        o = %{repo: a.repo, sessions: cb(a.sessions, []), suspect_sids: [sid], root_sid: root, now: n, emit: a[:emit],
-              swap: &GenServer.call(me, {:audit_swap, &1}, @call_ms)}
-
-        case Polianka.Root.AuditScan.scan(o) do
-          {:ok, _, nil} -> :ok
-          {:ok, _, ask} -> Logger.info("root: audit card #{ask["id"]} for #{inspect(get_in(ask, ["audit", "paths"]))}")
-          e -> Logger.info("root: audit scan skipped: #{inspect(e, limit: 5)}")
-        end
-      end)
-
-      %{st | obl: Map.put(st.obl || %{}, "audit_at", n)}
-    else
-      st
+    cond do
+      is_map(a) and (unsandboxed? or n - last >= throttle) -> audit_now(st, sid, a, n)
+      is_map(a) and Map.get(st, :audit_t) == nil ->
+        Map.put(st, :audit_t, Process.send_after(self(), {:audit_deferred, sid}, max(0, throttle - (n - last))))
+      true -> st
     end
+  end
+
+  defp audit_now(st, sid, a, n) do
+    me = self()
+    root = st.root_sid
+
+    run_task(fn ->
+      o = %{repo: a.repo, sessions: cb(a.sessions, []), suspect_sids: [sid], root_sid: root, now: n, emit: a[:emit],
+            swap: &GenServer.call(me, {:audit_swap, &1}, @call_ms)}
+
+      case Polianka.Root.AuditScan.scan(o) do
+        {:ok, _, nil} -> :ok
+        {:ok, _, ask} -> Logger.info("root: audit card #{ask["id"]} for #{inspect(get_in(ask, ["audit", "paths"]))}")
+        e -> Logger.info("root: audit scan skipped: #{inspect(e, limit: 5)}")
+      end
+    end)
+
+    %{st | obl: Map.put(st.obl || %{}, "audit_at", n)}
   end
 
   defp stale_tick(st) do
