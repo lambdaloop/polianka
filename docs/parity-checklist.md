@@ -231,7 +231,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 69 | Session view | Archive all completed | missing | hub-session | done 7b4d247 |
 | 72 | Session view | Context usage indicator | missing | hub-session | done ca393fe (pre-existing) |
 | 74 | Transcript | Live streaming partial | partial | hub-session | done 6d2c335 |
-| 82 | Transcript | Seen/unread markers | missing | hub-session | left: needs core last_seen store |
+| 82 | Transcript | Seen/unread markers | missing | hub-session | done 0cdebc0 |
 | 85 | Composer | Ctrl/Cmd+Enter to send | partial | hub-session | done 6d2c335 |
 | 87 | Composer | Optimistic pending bubbles + Retry/Resend kept | partial | hub-session | done 6d2c335 |
 | 90 | Composer | Command chips | missing | hub-session | done 13bbc70 |
