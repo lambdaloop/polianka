@@ -112,9 +112,16 @@ defmodule Polianka.Pi.ConnTest do
     id = start(c, launch: launch, relaunch_backoff_ms: 5)
     pid = Conn.whereis(id)
     ref = Process.monitor(pid)
-    Process.sleep(300)
+    info =
+      Enum.reduce_while(1..100, nil, fn _, _ ->
+        case Conn.info(id) do
+          %{status: :errored} = i -> {:halt, i}
+          i -> Process.sleep(50) && {:cont, i}
+        end
+      end)
+
     refute_received {:DOWN, ^ref, _, _, _}
-    assert %{status: :errored, launches: 4} = Conn.info(id)
+    assert %{status: :errored, launches: 4} = info
     assert Conn.whereis(id) == pid
   end
 
@@ -199,5 +206,16 @@ defmodule Polianka.Pi.ConnTest do
     assert_receive {:pi_event, ^id, %{"type" => "host_ready", "session_file" => ^file, "entries" => 2}}, 5_000
     assert {:ok, %{"total" => 2}} = Conn.command(id, %{"type" => "get_entries"})
     Pi.Adapter.stop(a2)
+  end
+
+  test "start_topic wires a hub_* tool ctx by default", c do
+    id = start(c)
+    st = :sys.get_state(Conn.whereis(id))
+    refute inspect(st, limit: :infinity) =~ "no_tool_ctx"
+  end
+
+  test "start_topic keeps an explicit :tool_fun", c do
+    id = start(c, tool_fun: {Conn, :no_tool_ctx, []})
+    assert inspect(:sys.get_state(Conn.whereis(id)), limit: :infinity) =~ "no_tool_ctx"
   end
 end

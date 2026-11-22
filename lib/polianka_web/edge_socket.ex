@@ -6,7 +6,8 @@ defmodule PoliankaWeb.EdgeSocket do
 
   Frames (JSON text). Edge -> core: `hello {proto, token, edge}` (first frame, required),
   `evs {items: [{seq, sid, topic, ev}]}`, `ping`, `cmd_ack {id, status, result}`,
-  `check {ref, class, args}`, `blob {ref, sha256, data (base64) | error}`. Core -> edge:
+  `check {ref, class, args}`, `tool_req` (ToolReqFrame, answered `tool_res` by
+  `Polianka.Core.ToolHandler` off the writer loop), `blob {ref, sha256, data (base64) | error}`. Core -> edge:
   `welcome {ack, policy, proto}` (`proto` = the negotiated version, the edge speaks it),
   `blob_get {ref, sha256}` (lazy blob fetch, see `Polianka.EdgeLink.Core.fetch_blob/3`), `ack {seq, nacks}`, `pong`,
   `cmd {id, cmd, expires_at}`, `policy {policy}`, `check_r {ref, ok}`.
@@ -103,6 +104,11 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
       %{} = r -> {:push, txt(r), st}
       _ -> {:ok, st}
     end
+  end
+
+  defp frame("tool_req", %{"req_id" => id} = f, st) when is_binary(id) do
+    Core.tool_req(st.edge, f, self(), Map.get(st.opts, :tool_opts, []))
+    {:ok, st}
   end
 
   defp frame("blob", f, st) do

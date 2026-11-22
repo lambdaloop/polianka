@@ -19,7 +19,9 @@ defmodule Polianka.EdgeStore do
           "PRAGMA journal_mode=WAL",
           "PRAGMA synchronous=FULL",
           "CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT NOT NULL, topic TEXT NOT NULL, id TEXT NOT NULL, delta INTEGER NOT NULL DEFAULT 0, body TEXT NOT NULL)",
-          "CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)"
+          "CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)",
+          # durable tool_req frames (Polianka.Tools writes), deleted when core answers tool_res
+          "CREATE TABLE IF NOT EXISTS tool_outbox (req_id TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL)"
         ],
         do: Sql.exec!(db, s)
     # acked_at (ms): acked rows are kept for a retention window (review S9) so a core restored
@@ -95,6 +97,25 @@ defmodule Polianka.EdgeStore do
   def count(db) do
     {:ok, n} = Sql.one(db, "SELECT count(*) FROM outbox WHERE acked_at IS NULL")
     n
+  end
+
+  @doc "Queue a tool_req frame durably; a req_id already queued is kept as is (dedupe)."
+  def tool_put(db, %{"req_id" => id} = frame) when is_binary(id) do
+    {:ok, _} = Sql.all(db, "INSERT OR IGNORE INTO tool_outbox(req_id, body, at) VALUES (?1, ?2, ?3)",
+                       [id, JSON.encode!(frame), System.os_time(:millisecond)])
+    :ok
+  end
+
+  @doc "Drop a queued tool_req once core answered it."
+  def tool_del(db, id) when is_binary(id) do
+    {:ok, _} = Sql.all(db, "DELETE FROM tool_outbox WHERE req_id = ?1", [id])
+    :ok
+  end
+
+  @doc "All queued tool_req frames, oldest first."
+  def tool_all(db) do
+    {:ok, rows} = Sql.all(db, "SELECT body FROM tool_outbox ORDER BY at, req_id")
+    for [b] <- rows, do: JSON.decode!(b)
   end
 
   def kv_get(db, k) do

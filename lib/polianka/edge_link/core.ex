@@ -63,6 +63,30 @@ defmodule Polianka.EdgeLink.Core do
     :exit, {r, _} -> {:error, {:down, r}}
   end
 
+  @doc """
+  Answer a `tool_req` frame from `edge`: `Polianka.Core.ToolHandler.handle/2` runs in a task
+  (never in this writer's loop) and the `tool_res` (same req_id) is pushed to `reply_to` as
+  `{:edge_push, res}`. ToolHandler is idempotent on req_id, so resends are harmless. When the
+  handler cannot run (down, timeout) the reply carries `"retry" => true` and the edge keeps
+  a durable frame queued. Options: `:tool_handler` (server), `:timeout`.
+  """
+  def tool_req(edge, frame, reply_to, opts \\ []) do
+    run = fn ->
+      res =
+        try do
+          Polianka.Core.ToolHandler.handle(frame, edge: edge, server: opts[:tool_handler] || Polianka.Core.ToolHandler,
+            timeout: opts[:timeout] || 15_000)
+        catch
+          :exit, r ->
+            Polianka.Tools.to_res_frame(frame["req_id"], {:error, "core tool handler unavailable: #{inspect(r, limit: 5)}"})
+            |> Map.put("retry", true)
+        end
+      send(reply_to, {:edge_push, res})
+    end
+    if Process.whereis(Polianka.Tasks), do: Task.Supervisor.start_child(Polianka.Tasks, run), else: spawn(run)
+    :ok
+  end
+
   @doc "The edge whose events referenced blob `sha` (`%{\"sha256\", \"size\"}`), or nil."
   def blob_source(sha, core \\ __MODULE__), do: call(core, {:blob_source, sha})
 

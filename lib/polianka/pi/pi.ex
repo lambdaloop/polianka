@@ -12,6 +12,13 @@ defmodule Polianka.Pi do
   def start_topic(opts) do
     id = Keyword.get_lazy(opts, :id, fn -> "pi_" <> to_string(opts[:topic]) end)
     opts = Keyword.put(opts, :id, id)
+    # hub_* tools: a ctx over the edge link unless the caller gave one (or a :tool_fun)
+    opts =
+      if opts[:tool_fun],
+        do: opts,
+        else: Keyword.put_new_lazy(opts, :tool_ctx, fn ->
+          Polianka.Tools.Ctx.build(id, opts[:topic] || id, opts[:cwd], opts[:role], budget_ms: 9_000)
+        end)
 
     case Conn.whereis(id) do
       nil ->

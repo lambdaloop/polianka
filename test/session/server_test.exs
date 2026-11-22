@@ -190,6 +190,28 @@ defmodule Polianka.Session.ServerTest do
     assert Polianka.Session.Budget.failures(id) == [], "a fresh session starts with a fresh budget"
   end
 
+  test "custom Polianka tools: advertised in configure_tools, tool_call answered by tool_result", %{id: id, h: h, opts: opts} do
+    me = self()
+    ctx = %{session_id: id, topic: "t1", cwd: "/w", outbox: fn f -> send(me, {:outbox, f}); :ok end}
+    {:ok, _} = Supervisor.start(opts ++ [tool_ctx: ctx, role: "worker"])
+    wait(fn -> status(id) == :idle end)
+    [ct] = for %{"req" => "configure_tools"} = f <- FakeHarness.frames(h), do: f
+    names = for t <- ct["tools"]["custom"] || [], do: t["name"]
+    assert "hub_post" in names
+    assert Enum.all?(ct["tools"]["custom"], &(is_map(&1["parameters"]) and is_binary(&1["description"])))
+    pid = server_pid(id)
+    send(pid, {:jcode, nil, %{"ev" => "tool_call", "call_id" => "c1", "name" => "hub_post", "input" => %{"takeaway" => "hello"}}})
+    send(pid, {:jcode, nil, %{"ev" => "tool_call", "call_id" => "c2", "name" => "no_such_tool", "input" => %{}}})
+    assert_receive {:outbox, %{"tool" => "hub_post", "args" => %{"takeaway" => "hello"}}}, 5_000
+    res = fn cid -> Enum.find(FakeHarness.frames(h), &match?(%{"req" => "tool_result", "call_id" => ^cid}, &1)) end
+    r1 = wait(fn -> res.("c1") end)
+    refute r1["error"]
+    assert r1["output"] =~ "queued"
+    r2 = wait(fn -> res.("c2") end)
+    assert r2["error"] =~ "unknown custom tool"
+    assert status(id) == :idle
+  end
+
   test "per-role heap caps" do
     assert Server.max_heap_words(:manager) > Server.max_heap_words(nil)
     assert Server.max_heap_words("worker") < Server.max_heap_words(nil)

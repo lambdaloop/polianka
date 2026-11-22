@@ -1,0 +1,83 @@
+defmodule Polianka.Tools.Ctx do
+  @moduledoc """
+  Builds the `Polianka.Tools` ctx for a session (jcode `Session.Server` or `Pi.Conn`).
+
+      Polianka.Tools.Ctx.build(session_id, topic, cwd, role, wake: fn handle, result -> ... end)
+
+  * `:outbox` queues the frame durably on the edge link (`EdgeLink.Client.queue_tool/2`).
+  * `:core` is a round trip over the edge link (`EdgeLink.Client.tool_req/3`).
+  * Without a running `EdgeLink.Client` but with a local `Polianka.Core.ToolHandler`
+    (core-only node, tests) both call the handler directly.
+  * `:worktree`, `:spawn`, `:watch`, `:cache` are not wired yet: those tools fall back to
+    core or return an error (see `Polianka.Tools`).
+
+  Every frame gets `"topic"` (ToolReqFrame allows extra keys), so core files the events
+  under the session's topic. Options: `:client` (EdgeLink.Client name), `:handler`
+  (ToolHandler name), `:wake`, `:budget_ms`, `:edge`.
+  """
+  alias Polianka.EdgeLink.Client
+  alias Polianka.Core.ToolHandler
+
+  def build(session_id, topic, cwd, role, opts \\ []) do
+    client = Keyword.get(opts, :client, Client)
+    handler = Keyword.get(opts, :handler, ToolHandler)
+    topic = to_string(topic || session_id)
+
+    %{
+      session_id: to_string(session_id),
+      topic: topic,
+      cwd: cwd,
+      role: role && to_string(role),
+      outbox: fn f -> outbox(Map.put_new(f, "topic", topic), client, handler) end,
+      core: fn f, t -> core(Map.put_new(f, "topic", topic), t, client, handler) end
+    }
+    |> put(:wake, opts[:wake])
+    |> put(:budget_ms, opts[:budget_ms])
+    |> put(:edge, opts[:edge])
+  end
+
+  defp put(m, _k, nil), do: m
+  defp put(m, k, v), do: Map.put(m, k, v)
+
+  @doc false
+  def outbox(f, client, handler) do
+    cond do
+      alive?(client) -> Client.queue_tool(client, f)
+      alive?(handler) ->
+        # no edge link (core-only): answer locally, off the caller
+        Task.start(fn -> ToolHandler.handle(f, server: handler) end)
+        :ok
+      true -> {:error, "no edge link"}
+    end
+  end
+
+  @doc false
+  def core(f, t, client, handler) do
+    cond do
+      alive?(client) ->
+        case Client.tool_req(client, f, t) do
+          {:ok, res} -> res_data(res)
+          e -> e
+        end
+      alive?(handler) -> res_data(ToolHandler.handle(f, server: handler, timeout: t))
+      true -> {:error, :offline}
+    end
+  end
+
+  @doc "ToolResFrame -> the `:core` callback result (`{:ok, data} | {:error, text}`)."
+  def res_data(%{"ok" => true} = r) do
+    d = r["details"] || %{}
+    cond do
+      d == %{} -> {:ok, r["text"] || ""}
+      is_binary(r["text"]) -> {:ok, Map.put(d, "text", r["text"])}
+      true -> {:ok, d}
+    end
+  end
+
+  def res_data(%{} = r), do: {:error, r["text"] || "tool failed"}
+  def res_data(other), do: {:error, inspect(other)}
+
+  defp alive?(name) when is_atom(name), do: Process.whereis(name) != nil
+  defp alive?(pid) when is_pid(pid), do: Process.alive?(pid)
+  defp alive?(_), do: false
+end

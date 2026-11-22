@@ -55,7 +55,7 @@ defmodule Polianka.Session.Server do
               follow_ups: :queue.new(), pending_tools: nil, ask: nil, text: [], events: 0, turns: 0,
               daemon_fails: 0, why: nil, connect_ms: 30_000, owner_token: nil, topic: nil,
               link: Polianka.EdgeLink.Client, published: 0, dropped: 0, backoff_ms: 0,
-              bg: MapSet.new(), swaps: 0, bin_check_ms: 5_000
+              bg: MapSet.new(), swaps: 0, bin_check_ms: 5_000, role: nil, tool_ctx: nil, tool_tasks: %{}
   end
 
   # ------------------------------------------------------------ API
@@ -124,6 +124,7 @@ defmodule Polianka.Session.Server do
       policy: opts[:policy] || %{}, git: opts[:git] || "git", client: opts[:client],
       conn: opts[:conn] || conn_name(opts[:id]), connect_ms: opts[:connect_ms] || @connect_ms,
       topic: opts[:topic] || opts[:id], link: Keyword.get(opts, :link, Polianka.EdgeLink.Client),
+      role: opts[:role], tool_ctx: opts[:tool_ctx],
       bin_check_ms: opts[:bin_check_ms] || Application.get_env(:polianka, :jcode_bin_check_ms, 5_000)
     }
     d = recover(d)
@@ -259,6 +260,20 @@ defmodule Polianka.Session.Server do
     :keep_state_and_data
   end
 
+  # a Polianka tool finished (Task.Supervisor.async_nolink): answer jcode
+  def handle_event(:info, {ref, result}, _st, %{tool_tasks: %{} = tt} = d) when is_reference(ref) and is_map_key(tt, ref) do
+    Process.demonitor(ref, [:flush])
+    {cid, tt} = Map.pop(tt, ref)
+    custom_reply(d, cid, result)
+    {:keep_state, %{d | tool_tasks: tt}}
+  end
+
+  def handle_event(:info, {:DOWN, ref, :process, _, why}, _st, %{tool_tasks: %{} = tt} = d) when is_map_key(tt, ref) do
+    {cid, tt} = Map.pop(tt, ref)
+    custom_reply(d, cid, {:error, "tool crashed: #{inspect(why, limit: 10)}"})
+    {:keep_state, %{d | tool_tasks: tt}}
+  end
+
   def handle_event(:info, {:DOWN, ref, :process, _, _}, _st, %{subs: %{} = subs} = d) when is_map_key(subs, ref),
     do: {:keep_state, %{d | subs: Map.delete(subs, ref)}}
 
@@ -297,7 +312,7 @@ defmodule Polianka.Session.Server do
 
   defp connect_args(d) do
     %{id: d.id, home: d.home, run: d.run, cwd: d.cwd, jcode_bin: Daemon.configured_bin(d.jcode_bin), jsid: d.jsid,
-      client: d.client, policy: d.policy, deadline: now() + d.connect_ms - 500,
+      client: d.client, policy: d.policy, role: d.role, deadline: now() + d.connect_ms - 500,
       owner_token: owner_token(d.home)}
   end
 
@@ -306,7 +321,7 @@ defmodule Polianka.Session.Server do
     case Daemon.ensure(Map.to_list(a)) do
       {:ok, how} ->
         opts = [socket: Daemon.paths(a.run).api, deadline: a.deadline, jsid: a.jsid, cwd: a.cwd,
-                tools: tools(a.policy), owner_token: a.owner_token, client: a.client]
+                tools: tools(a.policy, a[:role]), owner_token: a.owner_token, client: a.client]
         with {:ok, sock, info} <- Conn.handshake(opts) do
           pid = GenServer.whereis(conn)
           :ok = :gen_tcp.controlling_process(sock, pid)
@@ -338,10 +353,51 @@ defmodule Polianka.Session.Server do
     end
   end
 
-  defp tools(policy) do
-    t = %{"gate" => true, "system_prompt_append" => "You run under polianka-elixir."}
+  @doc false
+  def tools(policy, role \\ nil) do
+    t = %{"gate" => true, "system_prompt_append" => "You run under polianka-elixir.", "custom" => custom_specs(role)}
     if policy[:enabled], do: Map.put(t, "enabled", policy[:enabled]), else: t
   end
+
+  defp custom_specs(role) do
+    Polianka.Tools.specs(role && to_string(role))
+  rescue
+    _ -> []
+  end
+
+  # Polianka hub tools run off the gen_statem; Tools.call keeps its own reply budget (< 10 s)
+  defp run_custom(d, cid, name, input) do
+    ctx = d.tool_ctx || default_ctx(d)
+    t = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> Polianka.Tools.call(ctx, name, input || %{}) end)
+    %{d | tool_tasks: Map.put(d.tool_tasks || %{}, t.ref, cid)}
+  end
+
+  @tool_budget_ms 9_000
+  defp default_ctx(d) do
+    id = d.id
+    Polianka.Tools.Ctx.build(id, d.topic, d.cwd, d.role, budget_ms: @tool_budget_ms,
+      wake: fn handle, r -> send_message(id, "[polianka] #{handle} finished: #{custom_output(r) |> elem(0)}") end)
+  end
+
+  defp custom_reply(d, cid, result) do
+    case custom_output(result) do
+      {out, nil} -> Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: out})
+      {out, err} -> Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: out, error: err})
+    end
+  end
+
+  defp custom_output({:ok, %{} = r}) do
+    text = r["text"] || ""
+    case r["details"] do
+      d when d in [nil, %{}] -> {text, nil}
+      d -> {JSON.encode!(%{"text" => text, "details" => d}), nil}
+    end
+  rescue
+    _ -> {inspect(r, limit: 50), nil}
+  end
+
+  defp custom_output({:error, e}), do: {"", to_string(e)}
+  defp custom_output(other), do: {"", "unexpected tool result #{inspect(other, limit: 10)}"}
 
   defp connected(d, info, how) do
     saved = read_state(d) || %{}
@@ -379,9 +435,12 @@ defmodule Polianka.Session.Server do
     {:next_state, :waiting_ask, fanout(%{d | ask: cid}, ev)}
   end
 
-  defp frame(%{"ev" => "tool_call", "call_id" => cid, "name" => name}, _st, d) do
-    Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: "", error: "unknown custom tool #{name}"})
-    {:keep_state, d}
+  defp frame(%{"ev" => "tool_call", "call_id" => cid, "name" => name} = ev, _st, d) do
+    if Polianka.Tools.Defs.get(name) do
+      {:keep_state, run_custom(d, cid, name, ev["input"])}
+    else
+      unknown_tool(d, cid, name)
+    end
   end
 
   defp frame(%{"ev" => "message_accepted"} = ev, _st, d) do
@@ -512,6 +571,11 @@ defmodule Polianka.Session.Server do
     kind, why ->
       Logger.error("guard: #{Exception.format(kind, why, __STACKTRACE__)}")
       {:block, "guard error"}
+  end
+
+  defp unknown_tool(d, cid, name) do
+    Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: "", error: "unknown custom tool #{name}"})
+    {:keep_state, d}
   end
 
   defp gate_reply(d, cid, t0, decision, kind) do

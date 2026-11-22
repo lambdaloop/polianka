@@ -64,6 +64,21 @@ defmodule Polianka.EdgeLink.Client do
   def fresh_check(client \\ __MODULE__, class, args, timeout \\ 5_000),
     do: call(client, {:check, class, args, timeout}, timeout + 1_000)
 
+  @doc """
+  Synchronous tool round trip to core (`ToolReqFrame` in, `ToolResFrame` out):
+  `{:ok, res}` or `{:error, :offline | :timeout}`. Not durable: use `queue_tool/2` for writes.
+  """
+  def tool_req(client \\ __MODULE__, frame, timeout) when is_map(frame),
+    do: call(client, {:tool_req, frame, timeout}, timeout + 1_000)
+
+  @doc """
+  Durably queue a `ToolReqFrame` (edge.db `tool_outbox`) and return `:ok` at once. It is sent
+  now if the link is up and re-sent on every (re)connect and every few seconds until core
+  answers `tool_res`; a req_id already queued is not queued twice (core dedupes on it too).
+  """
+  def queue_tool(client \\ __MODULE__, %{"req_id" => id} = frame) when is_binary(id),
+    do: call(client, {:queue_tool, frame}, 5_000)
+
   defp call(c, m, t) do
     GenServer.call(c, m, t)
   catch
@@ -83,7 +98,7 @@ defmodule Polianka.EdgeLink.Client do
       o: Map.new(o), db: db, sock: nil, buf: "", frag: nil, up: false, acked: acked, sent: acked,
       stall: nil, count: EdgeStore.count(db), pending: %{}, dropped: 0, banner: nil, down_since: now(),
       attempt: 0, last_rx: 0, checks: %{}, policy: EdgeStore.kv_get(db, "policy") || %{}, connects: 0,
-      core_behind: nil, pruned_at: 0, vsn: @vsn, proto: nil, refused: nil
+      core_behind: nil, pruned_at: 0, vsn: @vsn, proto: nil, refused: nil, tool_waits: %{}, tool_sent: 0
     }
     send(self(), :connect)
     Process.send_after(self(), :heartbeat, st.o.ping_ms)
@@ -92,7 +107,8 @@ defmodule Polianka.EdgeLink.Client do
 
   @impl true
   def code_change(_old, st, _extra) when is_map(st),
-    do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:core_behind, nil) |> Map.put_new(:pruned_at, 0) |> Map.put_new(:proto, nil) |> Map.put_new(:refused, nil)}
+    do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:core_behind, nil) |> Map.put_new(:pruned_at, 0) |> Map.put_new(:proto, nil) |> Map.put_new(:refused, nil)
+              |> Map.put_new(:tool_waits, %{}) |> Map.put_new(:tool_sent, 0)}
 
   @impl true
   def handle_cast({:pub, sid, topic, %{"type" => "text_delta"} = ev}, st) do
@@ -134,6 +150,22 @@ defmodule Polianka.EdgeLink.Client do
     {:noreply, put_in(st.checks[ref], from)}
   end
 
+  def handle_call({:tool_req, _f, _t}, _from, %{up: false} = st), do: {:reply, {:error, :offline}, st}
+
+  def handle_call({:tool_req, %{"req_id" => id} = f, t}, from, st) when is_binary(id) do
+    ref = make_ref()
+    st = tx(st, f)
+    Process.send_after(self(), {:tool_timeout, id, ref}, t)
+    {:noreply, %{st | tool_waits: Map.update(st.tool_waits, id, [{ref, from}], &[{ref, from} | &1])}}
+  end
+
+  def handle_call({:tool_req, _f, _t}, _from, st), do: {:reply, {:error, :bad_frame}, st}
+
+  def handle_call({:queue_tool, f}, _from, st) do
+    EdgeStore.tool_put(st.db, f)
+    {:reply, :ok, if(st.up, do: tx(st, f), else: st)}
+  end
+
   @impl true
   def handle_info({:flush_delta, sid}, st), do: {:noreply, st |> flush_delta(sid) |> pump()}
 
@@ -163,7 +195,7 @@ defmodule Polianka.EdgeLink.Client do
         # ack stalled across a whole heartbeat: resend from the ack
         st = if st.up and st.sent > st.acked and st.stall == st.acked, do: %{st | sent: st.acked}, else: st
         st = %{st | stall: st.acked}
-        {:noreply, st |> tx(%{"t" => "ping"}) |> pump()}
+        {:noreply, st |> tx(%{"t" => "ping"}) |> pump() |> resend_tools(false)}
     end
   end
 
@@ -175,6 +207,16 @@ defmodule Polianka.EdgeLink.Client do
     case Map.pop(st.checks, ref) do
       {nil, _} -> {:noreply, st}
       {from, checks} -> GenServer.reply(from, {:error, :timeout}); {:noreply, %{st | checks: checks}}
+    end
+  end
+
+  def handle_info({:tool_timeout, id, ref}, st) do
+    case Map.get(st.tool_waits, id, []) |> List.keyfind(ref, 0) do
+      nil -> {:noreply, st}
+      {_, from} = w ->
+        GenServer.reply(from, {:error, :timeout})
+        rest = List.delete(st.tool_waits[id], w)
+        {:noreply, %{st | tool_waits: if(rest == [], do: Map.delete(st.tool_waits, id), else: Map.put(st.tool_waits, id, rest))}}
     end
   end
 
@@ -260,11 +302,20 @@ defmodule Polianka.EdgeLink.Client do
     st = st |> core_behind(a) |> do_ack(a) |> set_policy(f["policy"])
     proto = f["proto"] || st.o[:proto] || Polianka.Protocol.proto_version()
     pump(%{st | up: true, sent: max(a, st.acked), attempt: 0, down_since: nil, stall: nil, proto: proto, refused: nil})
+    |> resend_tools(true)
   end
 
   defp msg(%{"t" => "ack", "seq" => a} = f, st) do
     for n <- f["nacks"] || [], do: Logger.warning("edge link: core refused seq #{n["seq"]}: #{n["reason"]}")
     st |> do_ack(a) |> pump()
+  end
+
+  defp msg(%{"t" => "tool_res", "req_id" => id} = f, st) when is_binary(id) do
+    # "retry": core could not run it (handler down); keep the durable row for the next resend
+    unless f["retry"], do: EdgeStore.tool_del(st.db, id)
+    {waits, rest} = Map.pop(st.tool_waits, id, [])
+    for {_, from} <- waits, do: GenServer.reply(from, {:ok, f})
+    %{st | tool_waits: rest}
   end
 
   defp msg(%{"t" => "policy", "policy" => p}, st), do: set_policy(st, p)
@@ -369,7 +420,8 @@ defmodule Polianka.EdgeLink.Client do
   defp down(st) do
     WS.close(st.sock)
     for {_, from} <- st.checks, do: GenServer.reply(from, {:error, :offline})
-    reconnect_later(%{st | sock: nil, up: false, checks: %{}, down_since: st.down_since || now()})
+    for {_, ws} <- st.tool_waits, {_, from} <- ws, do: GenServer.reply(from, {:error, :offline})
+    reconnect_later(%{st | sock: nil, up: false, checks: %{}, tool_waits: %{}, down_since: st.down_since || now()})
   end
 
   defp reconnect_later(st) do
@@ -377,6 +429,19 @@ defmodule Polianka.EdgeLink.Client do
     Process.send_after(self(), :connect, div(cap, 2) + :rand.uniform(max(div(cap, 2), 1)))
     %{st | attempt: st.attempt + 1}
   end
+
+  @tool_resend_ms 5_000
+  # durable tool_req frames: all of them on welcome, then at most every @tool_resend_ms
+  defp resend_tools(%{up: true} = st, force) do
+    if force or mono() - st.tool_sent >= @tool_resend_ms do
+      st = Enum.reduce(EdgeStore.tool_all(st.db), st, fn f, st -> if st.up, do: tx(st, f), else: st end)
+      %{st | tool_sent: mono()}
+    else
+      st
+    end
+  end
+
+  defp resend_tools(st, _), do: st
 
   defp now, do: System.os_time(:millisecond)
   defp mono, do: System.monotonic_time(:millisecond)
