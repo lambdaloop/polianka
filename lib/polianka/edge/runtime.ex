@@ -1119,7 +1119,7 @@ defmodule Polianka.Edge.Runtime do
       # stuck-proposal sweep (Root.Sweep, from the :sweep timer) and the tracked-code audit card (Root.AuditScan, after turns)
       obl = [proposals: %{read: {__MODULE__, :root_rows, [topic]}, emit: {__MODULE__, :root_emit, []}},
              audit: audit_opt(repo, topic)]
-      opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver, handler: root_handler(self()), emit: {__MODULE__, :root_emit, []}] ++ watch ++ obl ++ (st.o[:root_opts] || [])
+      opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver, handler: root_handler(self()), emit: {__MODULE__, :root_emit, []}, extra: {__MODULE__, :root_extra, [topic, repo]}] ++ watch ++ obl ++ (st.o[:root_opts] || [])
       case Polianka.Root.Server.start_link(opts) do
         {:ok, pid} -> ensure_hosts(%{st | roots: Map.put(st.roots, topic, pid)}, s)
         e -> Logger.warning("edge runtime: root #{topic} not started: #{inspect(e, limit: 5)}"); st
@@ -1190,6 +1190,63 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # Root.Server callbacks (run in its tasks, never in its loop)
+  @doc false
+  # G32 (TS deliverAnswer): extra text for Lili's answer to a guard card. :audit "worktree" moves
+  # the saved patch onto a new worktree branch (the checkout revert is the topic server's audit task);
+  # :pre_approval mints a one-use grant for exactly that action (05 §6.7). nil = nothing to add.
+  def root_extra(topic, repo, kind, ask, ans)
+
+  def root_extra(_topic, repo, :audit, ask, %{"option" => "worktree"}) when is_binary(repo) do
+    a = Polianka.Root.Audit.audit(ask) || %{}
+    mover = Application.get_env(:polianka, :audit_mover, &audit_move/3)
+    case mover.(repo, a["patch"], List.first(List.wrap(a["suspects"]))) do
+      {:ok, name} -> name
+      e -> Logger.warning("edge runtime: audit move to worktree: #{inspect(e, limit: 5)}"); nil
+    end
+  end
+
+  def root_extra(topic, _repo, :pre_approval, ask, ans) do
+    opt = ans["option"]
+    act = ask["action"]
+    if is_map(act) and (opt in [nil, "approve", "yes", "edit"]) do
+      cls = to_string(ask["irreversible_class"])
+      input = act["input"] || %{}
+      pat = input["command"] || input["cmd"] || Jason.encode!(input)
+      now = System.system_time(:millisecond)
+      attrs = %{"cls" => cls, "class" => cls, "pattern" => pat, "scope" => %{"class" => cls, "pattern" => pat}, "when" => "session",
+                "session" => ask["session"], "topic" => topic, "ask" => ask["id"], "by" => ans["by"] || ans["actor"] || "human",
+                "max_uses" => 1, "uses_left" => 1, "via" => "card", "note" => "pre-approval: #{cls} #{String.slice(to_string(pat), 0, 120)}",
+                "expires_at" => (now + 2 * 3_600_000) |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601()}
+      grant = Application.get_env(:polianka, :pre_approval_grant, &Polianka.Broker.Glue.create_grant/1)
+      case grant.(attrs) do
+        {:error, _} = e -> Logger.warning("edge runtime: pre-approval grant: #{inspect(e)}"); nil
+        _ -> "Pre-approved: run exactly that command now."
+      end
+    end
+  end
+
+  def root_extra(_topic, _repo, _kind, _ask, _ans), do: nil
+
+  @doc false
+  # a new worktree branch from HEAD with the saved audit patch applied and committed
+  def audit_move(repo, patch_rel, _owner) do
+    name = "audit-" <> Calendar.strftime(DateTime.utc_now(), "%Y%m%d%H%M%S")
+    dest = Path.join([repo, "dev", "worktrees", name])
+    with {:ok, info} <- spawned(Polianka.Worktrees.spawn(repo, dest, name, base: "HEAD"), repo) do
+      patch = is_binary(patch_rel) && Path.expand(patch_rel, repo)
+      if patch && File.regular?(patch) do
+        case Polianka.Worktrees.Git.run(info.path, ["apply", "--whitespace=nowarn", patch], timeout: 20_000) do
+          {:ok, _} -> Polianka.Worktrees.commit(repo, info.path, "Move uncommitted changes out of the checkout")
+          e -> Logger.warning("edge runtime: audit move: git apply failed: #{inspect(e, limit: 5)}")
+        end
+      end
+      {:ok, name}
+    end
+  end
+
+  defp spawned({:pending, h}, repo), do: Polianka.Worktrees.await(repo, h)
+  defp spawned(r, _), do: r
+
   @doc false
   def root_rows(topic, table), do: topic_rows(topic, table)
 

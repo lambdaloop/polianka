@@ -266,7 +266,10 @@ defmodule Polianka.Root.Server do
 
   def handle_call({:answer, ask, text, ans, ctx}, _f, st) do
     ask = if ask["session"] in [nil, ""], do: Map.put(ask, "session", st.root_sid), else: ask
-    route = AskRouting.route(ask, text, ans, Map.merge(%{root_sid: st.root_sid}, ctx))
+    # G32: the guard/module hooks (audit worktree, pre_approval ...) come from the host's :extra MFA
+    base = %{root_sid: st.root_sid}
+    base = if f = st.o[:extra], do: Map.put(base, :extra, fn k, a, an -> safe(fn -> cb(f, [k, a, an]) end) end), else: base
+    route = AskRouting.route(ask, text, ans, Map.merge(base, ctx))
 
     st =
       case route do

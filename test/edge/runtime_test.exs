@@ -416,6 +416,22 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:pub, "ac1", "t1", %{"type" => "sandbox.changed"}}, 1000
     end
 
+    test "root :extra hooks: pre_approval mints a one-use grant, audit worktree moves the patch (G32)" do
+      me = self()
+      Application.put_env(:polianka, :pre_approval_grant, fn a -> send(me, {:grant, a}); {:ok, "g1"} end)
+      Application.put_env(:polianka, :audit_mover, fn repo, patch, owner -> send(me, {:move, repo, patch, owner}); {:ok, "audit-1"} end)
+      on_exit(fn -> Application.delete_env(:polianka, :pre_approval_grant); Application.delete_env(:polianka, :audit_mover) end)
+      ask = %{"id" => "a1", "session" => "w1", "irreversible_class" => "publish", "action" => %{"tool" => "bash", "input" => %{"command" => "git push origin x"}}}
+      assert "Pre-approved" <> _ = Runtime.root_extra("t1", "/r", :pre_approval, ask, %{"option" => "approve"})
+      assert_receive {:grant, %{"cls" => "publish", "pattern" => "git push origin x", "max_uses" => 1, "session" => "w1"}}
+      assert nil == Runtime.root_extra("t1", "/r", :pre_approval, ask, %{"option" => "reject"})
+      refute_receive {:grant, _}, 50
+      aud = %{"audit" => %{"patch" => "dev/guards/p.patch", "paths" => ["a"], "suspects" => ["w1"]}}
+      assert "audit-1" == Runtime.root_extra("t1", "/r", :audit, aud, %{"option" => "worktree"})
+      assert_receive {:move, "/r", "dev/guards/p.patch", "w1"}
+      assert nil == Runtime.root_extra("t1", "/r", :audit, aud, %{"option" => "keep"})
+    end
+
     test "set_access refuses a widening without confirm_widen (G26)", c do
       {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession)
       Runtime.handle(rt, spawn_cmd("aw1"))

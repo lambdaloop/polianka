@@ -230,6 +230,17 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
+  test "the host's :extra MFA feeds the guard hooks (G32)", %{dir: dir} do
+    me = self()
+    s = start(dir, deliver: deliver_to(me), extra: {__MODULE__, :extra_hook, [me]})
+    ask = %{"id" => "p1", "session" => "c1", "irreversible_class" => "publish", "action" => %{"tool" => "bash"}}
+    assert {:child, "c1", "ok\nPRE"} = Server.deliver_answer(s, ask, "ok", %{"option" => "approve"}, %{children: %{"c1" => %{}}})
+    assert_receive {:hook, :pre_approval, "p1"}
+    GenServer.stop(s)
+  end
+
+  def extra_hook(me, kind, ask, _ans), do: (send(me, {:hook, kind, ask["id"]}); "PRE")
+
   test "overdue obligations owed by the manager wake it once", %{dir: dir} do
     now = 1_795_176_000_000
     s = start(dir, deliver: deliver_to(self()), now: fn -> now end, sweep_ms: 50)
