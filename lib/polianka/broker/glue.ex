@@ -20,17 +20,26 @@ defmodule Polianka.Broker.Glue do
 
   def classes, do: @classes
 
+  @doc false
+  def cb_grants(sid, topic), do: broker_grants(Defaults.deps().grants.(), sid, topic)
+  @doc false
+  def cb_create_grant(sid, gr), do: Defaults.deps().create_grant.(grant_attrs(sid, gr))
+  @doc false
+  def cb_emit(type, m), do: Defaults.deps().emit.(type, m[:session], stringify(m), nil)
+  @doc false
+  def cb_deliver(sid, r), do: wake(sid, result_text(r))
+
   @doc "Options for `{Polianka.Broker, opts}` under the edge supervisor."
   def broker_opts(extra \\ []) do
-    d = Defaults.deps()
-
+    # external captures only: the broker keeps these for its lifetime, and a closure built here
+    # would point at purged code after two hot loads of this module
     [
       data_dir: Application.get_env(:polianka, :data_dir) || Path.join(System.tmp_dir!(), "polianka"),
-      writable_roots: &writable_roots/1,
-      grants: fn sid, topic -> broker_grants(d.grants.(), sid, topic) end,
-      create_grant: fn sid, gr -> d.create_grant.(grant_attrs(sid, gr)) end,
-      emit: fn type, m -> d.emit.(type, m[:session], stringify(m), nil) end,
-      deliver: fn sid, r -> wake(sid, result_text(r)) end
+      writable_roots: &__MODULE__.writable_roots/1,
+      grants: &__MODULE__.cb_grants/2,
+      create_grant: &__MODULE__.cb_create_grant/2,
+      emit: &__MODULE__.cb_emit/2,
+      deliver: &__MODULE__.cb_deliver/2
     ]
     |> Keyword.merge(extra)
   end
