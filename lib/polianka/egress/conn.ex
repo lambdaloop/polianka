@@ -1,0 +1,208 @@
+defmodule Polianka.Egress.Conn do
+  @moduledoc """
+  One proxied connection: parse an HTTP CONNECT or absolute-URI request with
+  line/size limits, apply the policy, connect upstream (10 s timeout), relay
+  with an idle timeout. Runs in its own process.
+  """
+  alias Polianka.Egress.Policy
+  @vsn 1
+
+  @max_line 8192
+  @max_head 32_768
+  @max_lines 100
+  @head_timeout 15_000
+
+  def run(c, cfg) do
+    :inet.setopts(c, packet: :line, buffer: @max_line)
+
+    with {:ok, [req | headers]} <- read_head(c, [], 0, 0),
+         {:ok, method, host, port, rest} <- parse_request(req),
+         :ok <- check(cfg, host, port),
+         {:ok, u} <- connect(host, port, cfg) do
+      :inet.setopts(c, packet: :raw)
+
+      if method == "CONNECT" do
+        :gen_tcp.send(c, "HTTP/1.1 200 Connection Established\r\n\r\n")
+      else
+        hs = Enum.reject(headers, &String.match?(&1, ~r/^proxy-/i))
+        :gen_tcp.send(u, [method, " ", rest, " HTTP/1.1\r\n", hs, "\r\n"])
+      end
+
+      relay(c, u, cfg.idle_timeout)
+    else
+      {:deny, host, port, why} ->
+        event(cfg, :egress_denied, host, port, why)
+        reply(c, 403, "Forbidden", "egress to #{host}:#{port} denied by session policy\n")
+
+      {:upstream, host, port, why} ->
+        reply(c, 502, "Bad Gateway", "connect #{host}:#{port} failed: #{inspect(why)}\n")
+
+      {:bad, why} ->
+        reply(c, 400, "Bad Request", "#{why}\n")
+
+      _ ->
+        :gen_tcp.close(c)
+    end
+  end
+
+  defp read_head(_c, _acc, n, _size) when n > @max_lines, do: {:bad, "too many header lines"}
+
+  defp read_head(c, acc, n, size) do
+    case :gen_tcp.recv(c, 0, @head_timeout) do
+      {:ok, line} when byte_size(line) + size > @max_head ->
+        {:bad, "header too large"}
+
+      {:ok, line} ->
+        cond do
+          line in ["\r\n", "\n"] and acc == [] -> read_head(c, acc, n, size)
+          line in ["\r\n", "\n"] -> {:ok, Enum.reverse(acc)}
+          not String.ends_with?(line, "\n") -> {:bad, "line too long"}
+          true -> read_head(c, [line | acc], n + 1, size + byte_size(line))
+        end
+
+      {:error, :emsgsize} ->
+        {:bad, "line too long"}
+
+      {:error, e} ->
+        {:closed, e}
+    end
+  end
+
+  @doc false
+  def parse_request(line) do
+    case String.split(String.trim_trailing(line), " ") do
+      ["CONNECT", target, "HTTP/1." <> _] ->
+        case host_port(target, nil) do
+          {:ok, h, p} -> {:ok, "CONNECT", h, p, nil}
+          e -> e
+        end
+
+      [m, "http://" <> rest, "HTTP/1." <> _] when m in ~w(GET HEAD POST PUT PATCH DELETE OPTIONS) ->
+        {auth, path} =
+          case String.split(rest, "/", parts: 2) do
+            [a, p] -> {a, "/" <> p}
+            [a] -> {a, "/"}
+          end
+
+        case host_port(auth, 80) do
+          {:ok, h, p} -> {:ok, m, h, p, path}
+          e -> e
+        end
+
+      _ ->
+        {:bad, "unsupported request"}
+    end
+  end
+
+  defp host_port(t, default) do
+    {h, p} =
+      case Regex.run(~r/^\[([0-9a-fA-F:.]+)\](?::(\d+))?$/, t) do
+        [_, h] -> {h, nil}
+        [_, h, p] -> {h, p}
+        nil ->
+          case String.split(t, ":") do
+            [h] -> {h, nil}
+            [h, p] -> {h, p}
+            _ -> {nil, nil}
+          end
+      end
+
+    port = if p, do: Integer.parse(p), else: (default && {default, ""})
+
+    cond do
+      h == nil or not Regex.match?(~r/^[A-Za-z0-9.\-:]{1,253}$/, h) -> {:bad, "bad host"}
+      match?({n, ""} when n in 1..65535, port) -> {:ok, String.downcase(h), elem(port, 0)}
+      true -> {:bad, "bad port"}
+    end
+  end
+
+  defp check(cfg, host, port) do
+    case Policy.decide(cfg.policy, host, port) do
+      :allow ->
+        if cfg.policy.mode == :allow_all, do: event(cfg, :egress_allowed, host, port, :listed)
+        :ok
+
+      :public_only ->
+        case :inet.getaddr(String.to_charlist(host), :inet) do
+          {:ok, ip} ->
+            if Policy.private_ip?(ip) do
+              {:deny, host, port, :private_address}
+            else
+              event(cfg, :egress_allowed, host, port, :allow_all)
+              :ok
+            end
+
+          {:error, e} ->
+            {:upstream, host, port, e}
+        end
+
+      :deny ->
+        {:deny, host, port, :not_listed}
+    end
+  end
+
+  defp connect(host, port, cfg) do
+    case :gen_tcp.connect(String.to_charlist(host), port, [:binary, active: false, nodelay: true], cfg.connect_timeout) do
+      {:ok, u} -> {:ok, u}
+      {:error, e} -> {:upstream, host, port, e}
+    end
+  end
+
+  defp relay(c, u, idle) do
+    :inet.setopts(c, active: :once)
+    :inet.setopts(u, active: :once)
+    loop(c, u, idle)
+  end
+
+  defp loop(c, u, idle) do
+    receive do
+      {:tcp, ^c, d} ->
+        :gen_tcp.send(u, d)
+        :inet.setopts(c, active: :once)
+        loop(c, u, idle)
+
+      {:tcp, ^u, d} ->
+        :gen_tcp.send(c, d)
+        :inet.setopts(u, active: :once)
+        loop(c, u, idle)
+
+      {:tcp_closed, _} -> done(c, u)
+      {:tcp_error, _, _} -> done(c, u)
+    after
+      idle -> done(c, u)
+    end
+  end
+
+  defp done(c, u) do
+    :gen_tcp.close(c)
+    :gen_tcp.close(u)
+  end
+
+  defp reply(c, code, msg, body) do
+    :gen_tcp.send(c, "HTTP/1.1 #{code} #{msg}\r\nContent-Type: text/plain\r\nContent-Length: #{byte_size(body)}\r\nConnection: close\r\n\r\n#{body}")
+    # Half-close and drain briefly so unread request bytes do not turn the close into an RST.
+    :gen_tcp.shutdown(c, :write)
+    :inet.setopts(c, packet: :raw)
+    drain(c, System.monotonic_time(:millisecond) + 1000)
+  end
+
+  defp drain(c, deadline) do
+    left = deadline - System.monotonic_time(:millisecond)
+
+    with true <- left > 0, {:ok, _} <- :gen_tcp.recv(c, 0, left) do
+      drain(c, deadline)
+    else
+      _ -> :gen_tcp.close(c)
+    end
+  end
+
+  defp event(cfg, type, host, port, why) do
+    ev = %{type: type, session: cfg.session, host: host, port: port, reason: why, at: DateTime.utc_now()}
+
+    try do
+      cfg.on_event.(ev)
+    rescue
+      _ -> :ok
+    end
+  end
+end
