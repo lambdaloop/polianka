@@ -173,8 +173,8 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B28 | Watch guard hard-stopped on infra failures and never cleared; no reset | partial | visible | host-session | done b7b0e14 |
 | B29 | Topic left rootless when lock holder died; stale roots not relaunched | partial | visible | host-session | done d1d0e94 |
 | B30 | Delegation not bounded to named sessions/paths | partial | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
-| B31 | Stale/rootless topics looked healthy, no Relaunch | partial | visible | host-root | open: hub-side, unverified |
-| B32 | Transcript rows misordered / duplicated live frames | partial | visible | host-root | open: hub-side, unverified |
+| B31 | Stale/rootless topics looked healthy, no Relaunch | partial | visible | host-root | done 10c6a43 |
+| B32 | Transcript rows misordered / duplicated live frames | partial | visible | host-root | done ea15e07 |
 | B33 | Non-blocking asks (handoff, recovery, retry, blocking:false) were invisible in Needs-you/counts/inbox | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | B34 | Prompt/git/context files leaked above project root; cwd lost on access edit; dev/ always writable | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | B38 | Manager conversation, model and cost were lost on a pi to jcode root switch (and back) | still present | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
@@ -188,7 +188,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B84 | Under a jcode root, children stayed pi, a resumed jcode child opened in the wrong home after a harness switch, | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B85 | Recovery asked Lili about in-doubt effects; finished sessions got Retry/Stop cards after crash | partial | minor | host-session | done 16b819b |
 | B86 | Rename lost on stale snapshot/hello; renamed topic lost dev/topics folder | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
-| B87 | Tool result lost its call row when page window split the pair | partial | minor | host-root | open: hub-side, unverified |
+| B87 | Tool result lost its call row when page window split the pair | partial | minor | host-root | done 6bf633b |
 | B88 | write/edit args and tool-call args truncated too hard; edit diff lost | partial | minor | host-tools | done e9448ca (+glue server.ex @tool_in_cap) |
 | B89 | Context usage was not shown | still present | minor | host-session | done 08d82c6 |
 
@@ -201,27 +201,27 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 14 | Pages | Global settings page /settings | missing | hub-pages | done 382bacb |
 | 15 | Pages | Topic settings page /t/{tid}/settings | missing | hub-pages | done 382bacb |
 | 16 | Pages | Cost page /t/{tid}/cost | missing | hub-pages | done ed2d15b |
-| 17 | Pages | Build page /t/{tid}/build (worktrees, gates, suggestions, revert) | missing | hub-pages | open: no route (probe d8bbdc8) |
+| 17 | Pages | Build page /t/{tid}/build (worktrees, gates, suggestions, revert) | missing | hub-pages | done 949a8e3 (routes via /tmp/pagesa-glue.diff) |
 | 18 | Pages | Grants page (allow/create/revoke) | missing | hub-pages | done 6d0d867 (revoke; create stays on cards) |
-| 19 | Pages | Policies / access page | partial | hub-pages | open: no route (probe d8bbdc8) |
-| 20 | Pages | Audit page + undo | missing | hub-pages | open: no route (probe d8bbdc8) |
-| 21 | Pages | Compare page /compare | partial | hub-pages | open: no route (probe d8bbdc8) |
-| 22 | Pages | Metrics view | partial | hub-pages | open: no route (probe d8bbdc8) |
-| 23 | Pages | Docs view/edit | missing | hub-pages | open: no route (probe d8bbdc8) |
-| 24 | Pages | Evals page | missing | hub-pages | open: no route (probe d8bbdc8) |
-| 25 | Pages | Sandbox page | missing | hub-pages | open: no route (probe d8bbdc8) |
+| 19 | Pages | Policies / access page | partial | hub-pages | done 949a8e3 (routes via /tmp/pagesa-glue.diff) |
+| 20 | Pages | Audit page + undo | missing | hub-pages | done 949a8e3 (routes via /tmp/pagesa-glue.diff) |
+| 21 | Pages | Compare page /compare | partial | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
+| 22 | Pages | Metrics view | partial | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
+| 23 | Pages | Docs view/edit | missing | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
+| 24 | Pages | Evals page | missing | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
+| 25 | Pages | Sandbox page | missing | hub-pages | done 949a8e3 (routes via /tmp/pagesa-glue.diff) |
 | 27 | Pages | Archive list (archived topics/sessions, unarchive) | partial | hub-pages | done 382bacb (topics) |
-| 28 | Pages | Subagents page | partial | hub-pages | open: no route (probe d8bbdc8) |
+| 28 | Pages | Subagents page | partial | hub-pages | done 6a8d335: /t/:tid/subagents SubagentsLive (test/web/pages_c_test.exs) |
 | 29 | Pages | Tool output full view | partial | hub-pages | open: no route (probe d8bbdc8) |
-| 30 | Pages | Diff view /diff | partial | hub-pages | open: no route (probe d8bbdc8) |
+| 30 | Pages | Diff view /diff | partial | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
 | 31 | Pages | Markdown blob view /md/{sha} | missing | hub-pages | open: no route (probe d8bbdc8) |
 | 33 | Pages | Offline page | missing | hub-pages | done 80d1a40 (main) |
-| 34 | Pages | Admin ops /admin/* | partial | hub-pages | open: no route (probe d8bbdc8) |
-| 37 | Pages | Mode sheet, ideas, cycles, prompts | missing | hub-pages | open: no route (probe d8bbdc8) |
+| 34 | Pages | Admin ops /admin/* | partial | hub-pages | done 6a8d335: /admin AdminLive: hosts add/revoke, pairings, users, backup, sign-out-all; global_hold/setup_code/set_password/rebuild not ported (drop list / TS-owned users) |
+| 37 | Pages | Mode sheet, ideas, cycles, prompts | missing | hub-pages | done 6a8d335 (prompts: /prompts, /prompts/:hash PromptsLive); dropped: mode sheet, ideas, cycles (codegen/drop.exs §4.2) |
 | 49 | Topic head | Online/offline pill, host, model, cost | partial | hub-pages | done ed2d15b |
 | 50 | Topic head | Stale release chip + Relaunch now | partial | hub-pages | done 5f2c1f2 |
 | 53 | Topic head | Presence I am here / away / auto | missing | hub-pages | done 382bacb + glue runtime presence |
-| 56 | Topic head | Digest (what happened while away) | missing | hub-pages | open: no route (probe d8bbdc8) |
+| 56 | Topic head | Digest (what happened while away) | missing | hub-pages | done 6a8d335: /t/:tid/digest DigestLive (digest.py port, per-user seen marker) |
 | 57 | Topic settings | Auto relaunch toggle | missing | hub-pages | done 382bacb |
 | 58 | Topic settings | Auto-approve routine starts toggle | missing | hub-pages | done 382bacb |
 | 59 | Topic settings | Delegation settings | missing | hub-pages | done cbcbd1a (needs glue /tmp/hubui-glue.diff: Actions.set_delegation) |

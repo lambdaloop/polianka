@@ -31,7 +31,7 @@ defmodule PoliankaWeb.TopicLive do
       |> load_feed(nil)
 
     {:ok, assign(socket, page_title: title(socket.assigns.topic, tid), online: online?(tid, g(socket.assigns.topic, :topic)),
-                         stale: stale_of(g(socket.assigns.topic, :topic)), flash_msg: nil)}
+                         stale: stale_of(socket.assigns.topic), flash_msg: nil)}
   end
 
   defp title(t, tid), do: Pages.topic_title(t, tid)
@@ -70,7 +70,7 @@ defmodule PoliankaWeb.TopicLive do
     socket = if feedy?, do: socket |> stream(:feed, [], reset: true) |> load_feed(nil), else: socket
 
     socket = Pages.assign_read(socket, :topic, :topic, [socket.assigns.tid], socket.assigns.topic)
-    {:noreply, assign(socket, online: online?(socket.assigns.tid, g(socket.assigns.topic, :topic)), stale: stale_of(g(socket.assigns.topic, :topic)))}
+    {:noreply, assign(socket, online: online?(socket.assigns.tid, g(socket.assigns.topic, :topic)), stale: stale_of(socket.assigns.topic))}
   end
 
   def handle_info(_, socket), do: {:noreply, socket}
@@ -184,9 +184,20 @@ defmodule PoliankaWeb.TopicLive do
     :exit, _ -> {nil, nil}
   end
 
-  defp stale_of(t) do
+  defp stale_of(d) do
+    t = g(d, :topic)
     {live, at} = live_ext()
-    stale(t, live, at)
+    stale(t, live, at) || no_root(t, g(d, :sessions) || [])
+  end
+
+  @doc "B31: an offline topic whose root left long ago with live sessions shows stale with Relaunch (Sidebar.rel_stale/2)."
+  def no_root(t, sessions) do
+    rest = Enum.reject(sessions, &(g(&1, :is_root) in [1, true]))
+
+    case t && PoliankaWeb.Sidebar.rel_stale(t, rest) do
+      {kind, tip} -> %{kind: kind, tip: tip}
+      _ -> nil
+    end
   end
 
   attr :t, :map, required: true

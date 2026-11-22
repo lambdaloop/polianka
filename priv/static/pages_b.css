@@ -1,0 +1,15 @@
+.pb .ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:22ch}
+.pb-scroll{overflow-x:auto}
+.pb-cmp td.best{font-weight:var(--fw-strong);color:var(--green-fg)}
+.pb-cmp tr.differs th{color:var(--amber-fg)}
+.pb .num{text-align:right;white-space:nowrap}
+.pb-chips{display:flex;gap:4px;overflow-x:auto;white-space:nowrap;margin:.4rem 0}
+.pb-row{display:flex;gap:6px;align-items:center;white-space:nowrap;overflow:hidden;text-decoration:none}
+.pb-diff{overflow-x:auto;font-size:var(--fs-sm)}
+.pb-wd{white-space:pre-wrap}
+.d-add,.w-ins{background:var(--green-bg);color:var(--green-fg)}
+.d-del,.w-del{background:var(--red-bg);color:var(--red-fg)}
+.w-del{text-decoration:line-through}
+.d-hunk{color:var(--blue-fg)}.d-meta{color:var(--muted)}
+.pb-edit{width:100%;font-family:var(--mono,monospace);box-sizing:border-box}
+@media (min-width:900px){.pb .ell{max-width:40ch}}

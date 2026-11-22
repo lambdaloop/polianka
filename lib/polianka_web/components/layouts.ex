@@ -26,10 +26,12 @@ defmodule PoliankaWeb.Layouts do
         <link rel="stylesheet" href={PoliankaWeb.Assets.url("cards.css")} />
         <link rel="stylesheet" href={PoliankaWeb.Assets.url("jobs.css")} />
         <link rel="stylesheet" href={PoliankaWeb.Assets.url("start_card.css")} />
+        <link rel="stylesheet" href={PoliankaWeb.Assets.url("pages_a.css")} />
         <link rel="stylesheet" href={PoliankaWeb.Assets.url("ptable.css")} />
         <link rel="stylesheet" href={PoliankaWeb.Assets.url("status.css")} />
         <link rel="stylesheet" href={PoliankaWeb.Assets.url("decisions.css")} />
         <link rel="stylesheet" href={PoliankaWeb.Assets.url("pop.css")} />
+        <link rel="stylesheet" href={PoliankaWeb.Assets.url("pages_b.css")} />
         <script defer src="/assets/phoenix/phoenix.min.js"></script>
         <script defer src="/assets/lv/phoenix_live_view.min.js"></script>
         <script defer src={PoliankaWeb.Assets.url("nav.js")}></script>
