@@ -296,4 +296,97 @@ defmodule Polianka.Edge.RuntimeTest do
                Runtime.handle(rt, %{"op" => "set_model", "node" => "s1", "model" => "claude:slow"})
     end
   end
+
+  describe "ops" do
+    test "pause stops the daemon and publishes session.paused; resume restarts it", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, spawn_cmd("p1"))
+      assert_receive {:start, _}
+      assert %{"accepted" => true, "status" => "paused"} = Runtime.handle(rt, %{"op" => "pause", "session" => "p1"})
+      assert_receive {:stop, "p1"}
+      assert_receive {:pub, "p1", "t1", %{"type" => "session.paused"}}
+      assert %{"p1" => %{"status" => "paused"}} = Runtime.sessions(rt)
+      assert %{"dup" => true} = Runtime.handle(rt, %{"op" => "pause", "session" => "p1"})
+    end
+
+    test "pause_all pauses the topic's workers and holds it; resume undoes", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, spawn_cmd("a1"))
+      Runtime.handle(rt, spawn_cmd("a2"))
+      assert_receive {:fake, {:send_message, "a1", _}}
+      assert_receive {:fake, {:send_message, "a2", _}}
+      assert %{"affected" => ["a1", "a2"]} = Runtime.handle(rt, %{"op" => "pause_all", "topic" => "t1"})
+      assert_receive {:pub, _, "t1", %{"type" => "autonomy.changed", "payload" => %{"to" => "hold", "scope" => "topic"}}}
+      assert %{"resumed" => r} = Runtime.handle(rt, %{"op" => "pause_all", "topic" => "t1", "args" => %{"resume" => true}})
+      assert Enum.sort(r) == ["a1", "a2"]
+    end
+
+    test "set_autonomy hold parks host deliveries until released", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, spawn_cmd("h1"))
+      assert_receive {:fake, {:send_message, "h1", _card}}
+      assert %{"effective" => "hold"} = Runtime.handle(rt, %{"op" => "set_autonomy", "session" => "h1", "args" => %{"node" => "h1", "level" => "hold"}})
+      assert :delivered = GenServer.call(rt, {:host_wake, "h1", "child done"})
+      refute_receive {:fake, {:send_message, "h1", "child done"}}, 100
+      Runtime.handle(rt, %{"op" => "set_autonomy", "session" => "h1", "args" => %{"node" => "h1", "level" => nil}})
+      assert_receive {:fake, {:send_message, "h1", "child done"}}
+      assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "set_autonomy", "args" => %{"node" => "h1", "level" => "x"}})
+    end
+
+    test "human abort while working sets stopped_by; human prompt clears it and flushes", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, spawn_cmd("x1"))
+      assert_receive {:fake, {:send_message, "x1", _}}
+      Runtime.handle(rt, %{"op" => "rpc", "session" => "x1", "actor" => "human", "rpc" => %{"type" => "abort"}})
+      assert_receive {:pub, "x1", "t1", %{"type" => "control.applied", "payload" => %{"stopped_by" => %{"by" => "lili"}}}}
+      assert %{"x1" => %{"stopped_by" => %{"by" => "lili"}}} = Runtime.sessions(rt)
+      GenServer.call(rt, {:host_wake, "x1", "agent note"})
+      refute_receive {:fake, {:send_message, "x1", "agent note"}}, 100
+      Runtime.handle(rt, %{"op" => "rpc", "session" => "x1", "actor" => "human", "rpc" => %{"type" => "prompt", "message" => "go on"}})
+      assert_receive {:fake, {:send_message, "x1", "agent note"}}
+      assert %{"x1" => %{"stopped_by" => nil}} = Runtime.sessions(rt)
+    end
+
+    test "compact is a jcode request", _c do
+      assert [{:request, %{req: "compact"}}] = Runtime.rpc_requests(%{"type" => "compact"})
+    end
+
+    test "get_state, get_session_stats, get_messages and clear_queue answer from the session" do
+      info = fn -> %{status: :working, model: "m", follow_ups: [1, 2], turns: 3, cost: 0.5} end
+      ctx = %{sid: "s", info: info, clear: fn -> {:ok, 2} end}
+      req = fn
+        %{req: "get_history"} -> {:ok, %{"messages" => [%{"role" => "user"}]}}
+        %{req: "cancel_soft_interrupts"} -> {:ok, %{}}
+      end
+      assert %{"isStreaming" => true, "pendingMessageCount" => 2, "messageCount" => 3, "sessionId" => "s"} =
+               Runtime.sync_rpc_result(%{"type" => "get_state"}, req, ctx)
+      assert %{"cost" => 0.5} = Runtime.sync_rpc_result(%{"type" => "get_session_stats"}, req, ctx)
+      assert %{"messages" => [_]} = Runtime.sync_rpc_result(%{"type" => "get_messages"}, req, ctx)
+      assert %{"cleared" => 2} = Runtime.sync_rpc_result(%{"type" => "clear_queue"}, req, ctx)
+    end
+
+    test "delegate prompts the topic manager with a delegate card", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      assert %{"accepted" => true, "session" => "m1"} =
+               Runtime.handle(rt, %{"op" => "delegate", "topic" => "t1", "args" => %{"task" => "fix the bug", "mode" => "build", "name" => "fixer"}})
+      assert_receive {:fake, {:send_message, "m1", text}}
+      assert text =~ "[polianka delegate]" and text =~ "> fix the bug" and text =~ ~s(mode:"build", name:"fixer")
+      assert %{"error" => _} = Runtime.handle(rt, %{"op" => "delegate", "topic" => "t1", "args" => %{"task" => ""}})
+    end
+
+    test "set_access on a live worker persists and restarts at the turn boundary", c do
+      {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession)
+      Runtime.handle(rt, spawn_cmd("ac1"))
+      assert_receive {:start, _}
+      acc = %{"net" => true}
+      assert %{"applies" => "next_turn"} = Runtime.handle(rt, %{"op" => "set_access", "args" => %{"node" => "ac1", "access" => acc}})
+      assert_receive {:pub, "ac1", "t1", %{"type" => "session.access_changed"}}
+      assert_receive {:stop, "ac1"}, 1000
+      assert_receive {:start, o}, 1000
+      assert o[:id] == "ac1"
+      assert_receive {:pub, "ac1", "t1", %{"type" => "sandbox.changed"}}, 1000
+    end
+  end
 end

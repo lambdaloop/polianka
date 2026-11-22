@@ -110,4 +110,18 @@ defmodule Polianka.Edge.Runtime.Prompts do
     extra = if is_binary(args["extra"]) and args["extra"] != "", do: "\n" <> args["extra"], else: ""
     "[polianka answer] #{ask}\n#{body}\n(answered via web)" <> extra
   end
+
+  @doc "Lili's delegate request for the topic manager (TS root.ts delegateText)."
+  def delegate_text(%{task: task} = r) do
+    quoted = task |> String.split("\n") |> Enum.map_join("\n", &("> " <> &1))
+    req = "Requested: mode #{r.mode} · name #{r[:name] || "(pick one)"} · model #{r[:model] || "default"} · thinking #{r[:thinking] || "default"}."
+    args = ~s(mode:"#{r.mode}") <> if(r[:name], do: ~s(, name:"#{r.name}"), else: "") <>
+      if(r[:model], do: ~s(, model:"#{r.model}"), else: "") <> if(r[:thinking], do: ~s(, thinking:"#{r.thinking}"), else: "")
+    Enum.join([
+      "[polianka delegate] Lili asks you to delegate this task (from the #{r[:via] || "web"}):", "", quoted, "", req,
+      "Do this now: write a good task card (goal, context/links, done criteria, budget, write paths if known, first step) and call hub_spawn with #{args} and that card as the task (pick a readable slug name if none was given).",
+      "If it duplicates a live session, send it there with hub_send instead and say so. Don't do the work yourself.",
+      "Then reply in one or two lines with hub_post: the session name, its mode and model, and its first step."
+    ], "\n")
+  end
 end
