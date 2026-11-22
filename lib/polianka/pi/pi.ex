@@ -17,7 +17,7 @@ defmodule Polianka.Pi do
       if opts[:tool_fun],
         do: opts,
         else: Keyword.put_new_lazy(opts, :tool_ctx, fn ->
-          Polianka.Tools.Ctx.build(id, opts[:topic] || id, opts[:cwd], opts[:role], budget_ms: 9_000)
+          Polianka.Tools.Ctx.build(id, opts[:topic] || id, opts[:cwd], opts[:role], budget_ms: 2_500)
         end)
 
     case Conn.whereis(id) do

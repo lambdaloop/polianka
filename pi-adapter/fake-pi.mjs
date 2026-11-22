@@ -5,7 +5,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 class FakeSession {
-  constructor(file, entries) {
+  constructor(file, entries, tools = [], ui = null) {
+    this.tools = new Map(tools.map((t) => [t.name, t]));
+    this.ui = ui;
     this.sessionFile = file;
     this.sessionId = path.basename(file, ".jsonl");
     this.entries = entries;
@@ -39,7 +41,7 @@ class FakeSession {
       this.#emit({ type: "message_end", message: u });
       await new Promise((r) => setTimeout(r, Number(process.env.FAKE_PI_DELAY_MS ?? 20)));
       if (this.aborted) break;
-      const a = this.#append("assistant", `echo: ${next}`, { stopReason: "stop" });
+      const a = this.#append("assistant", await this.#answer(next), { stopReason: "stop" });
       this.#emit({ type: "message_update", message: a });
       this.#emit({ type: "message_end", message: a });
       this.#emit({ type: "turn_end", message: a });
@@ -48,6 +50,27 @@ class FakeSession {
     this.isStreaming = false;
     this.#emit({ type: "agent_end" });
     this.#emit({ type: "agent_settled" });
+  }
+  // "tool:NAME {json}" runs a registered custom tool, "ui:confirm TITLE" asks the UI; else echo
+  async #answer(text) {
+    let m = /^tool:(\S+)\s*(.*)$/s.exec(text);
+    if (m) {
+      const t = this.tools.get(m[1]);
+      if (!t) return `no tool ${m[1]}`;
+      const id = `tc${this.entries.length}`;
+      this.#emit({ type: "tool_execution_start", toolCallId: id, toolName: t.name });
+      try {
+        const r = await t.execute(id, m[2] ? JSON.parse(m[2]) : {}, undefined, undefined, {});
+        this.#emit({ type: "tool_execution_end", toolCallId: id, toolName: t.name, isError: false });
+        return `tool ${t.name}: ${r.content.map((c) => c.text).join("")}`;
+      } catch (e) {
+        this.#emit({ type: "tool_execution_end", toolCallId: id, toolName: t.name, isError: true });
+        return `tool ${t.name} error: ${e.message}`;
+      }
+    }
+    m = /^ui:confirm\s*(.*)$/s.exec(text);
+    if (m && this.ui) return `confirmed: ${await this.ui.confirm(m[1], "fake", { timeout: 5000 })}`;
+    return `echo: ${text}`;
   }
   async steer(text) { this.queue.unshift(text); return "queued"; }
   async followUp(text) { this.queue.push(text); return "queued"; }
@@ -61,7 +84,7 @@ class FakeSession {
   dispose() {}
 }
 
-export async function open({ cwd, session, sessionId, sessionDir }) {
+export async function open({ cwd, session, sessionId, sessionDir, customTools = [], uiContext = null }) {
   let file = session;
   let entries = [];
   if (file && fs.existsSync(file)) {
@@ -72,5 +95,5 @@ export async function open({ cwd, session, sessionId, sessionDir }) {
     file ??= path.join(dir, `${sessionId}.jsonl`);
     fs.writeFileSync(file, "");
   }
-  return new FakeSession(file, entries);
+  return new FakeSession(file, entries, customTools, uiContext);
 }

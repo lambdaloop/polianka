@@ -23,7 +23,7 @@ defmodule Polianka.Pi.Conn do
   `Polianka.Tools.call/3`) or `:tool_fun` `(tool, args, frame) -> ToolResFrame map`,
   `:decide_fun` `(hook, payload) -> decision map` (default allow), `:link`
   (EdgeLink client name), `:cmd_timeout` (30 s), `:max_queue` (100),
-  `:launch` (`%{cmd: path, args: [...], env: [{k, v}], sock: path}`: start and
+  `:launch` (`%{cmd: path, args: [...], env: [{k, v}], sock: path, cd: dir}`: start and
   relaunch the Node host, see `Polianka.Pi.Adapter`).
   """
   use GenServer, restart: :transient
@@ -331,7 +331,15 @@ defmodule Polianka.Pi.Conn do
   end
 
   defp frame("delivered", f, st), do: (fanout(st, %{"type" => "delivered", "msg_id" => f["msg_id"]}); st)
-  defp frame("ui_request", f, st), do: (fanout(st, Map.put(f, "type", "ui_request")); st)
+  # extension UI from the pi host (rpc-mode methods): dialogs (select/confirm/input/editor)
+  # wait for `answer_ui/3`, the rest are fire and forget; the host times dialogs out itself
+  defp frame("ui_request", f, st) do
+    ev = f |> Map.delete("t") |> Map.put("type", "ui_request")
+    if f["method"] in ~w(select confirm input editor),
+      do: publish(st, %{"type" => "pi.ui_request", "payload" => Map.delete(ev, "type")})
+    fanout(st, ev)
+    st
+  end
   defp frame(t, _f, st), do: (Logger.debug("pi #{st.id}: ignoring frame #{t}"); st)
 
   defp pi_event(st, %{"type" => type} = ev) do
@@ -431,7 +439,7 @@ defmodule Polianka.Pi.Conn do
       res =
         try do
           Polianka.Pi.Adapter.start_link(cmd: st.launch.cmd, args: args, env: Map.get(st.launch, :env, []),
-            log: st.home && Path.join(st.home, "adapter.log"))
+            cd: Map.get(st.launch, :cd), log: st.home && Path.join(st.home, "adapter.log"))
         catch
           kind, why -> {:error, {kind, why}}
         end

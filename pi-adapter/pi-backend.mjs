@@ -12,13 +12,15 @@ export function findPiPkg(explicit) {
 }
 
 /** @returns {Promise<object>} a pi AgentSession (prompt/steer/followUp/abort/subscribe/sendCustomMessage/sessionFile/isStreaming) */
-export async function open({ cwd, session, sessionId, sessionDir, piPkg }) {
+export async function open({ cwd, session, sessionId, sessionDir, piPkg, customTools = [], uiContext }) {
   const pi = await import(path.join(findPiPkg(piPkg), "dist", "index.js"));
   const sm = session ? pi.SessionManager.open(session, sessionDir) : pi.SessionManager.create(cwd, sessionDir, { id: sessionId });
   const agentDir = pi.getAgentDir();
   const settingsManager = pi.SettingsManager.create(cwd, agentDir);
   const resourceLoader = new pi.DefaultResourceLoader({ cwd, agentDir, settingsManager });
   await resourceLoader.reload();
-  const { session: s } = await pi.createAgentSession({ cwd, sessionManager: sm, resourceLoader, settingsManager });
+  const { session: s } = await pi.createAgentSession({ cwd, sessionManager: sm, resourceLoader, settingsManager, customTools });
+  // headless: extension dialogs go to the edge as ui_request frames (rpc-mode semantics)
+  if (uiContext && typeof s.bindExtensions === "function") await s.bindExtensions({ uiContext, mode: "rpc" });
   return s;
 }

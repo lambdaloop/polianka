@@ -6,7 +6,9 @@
 //
 //   node host.mjs --session-id ID --sock PATH [--session FILE] [--backend pi|fake|MODULE]
 //                 [--session-dir DIR] [--pi-pkg DIR]
+import * as fs from "node:fs";
 import * as path from "node:path";
+import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { EdgeClient } from "./edge-client.mjs";
 
@@ -70,11 +72,79 @@ const edge = new EdgeClient({
   onFrame: (f) => void onFrame(f),
 });
 
+// ---- welcome_child tools as pi custom tools: each call is a tool_req round trip to the edge.
+// The edge answers within its budget (a handle for long work), so the timeout here is a backstop.
+const TOOL_TIMEOUT_MS = Number(process.env.POLIANKA_TOOL_TIMEOUT_MS ?? 15000);
+
+function edgeTools(specs) {
+  return (Array.isArray(specs) ? specs : []).filter((s) => s?.name).map((s) => ({
+    name: s.name,
+    label: s.name,
+    description: s.description ?? s.name,
+    parameters: s.parameters ?? { type: "object", properties: {} },
+    async execute(_id, params) {
+      let r;
+      try {
+        r = await edge.request({ t: "tool_req", tool: s.name, args: params ?? {}, session_id: args.sessionId }, TOOL_TIMEOUT_MS);
+      } catch (e) {
+        throw new Error(`${s.name}: polianka edge unavailable (${e?.message ?? e})`);
+      }
+      if (!r.ok || r.is_error) throw new Error(r.text ?? `${s.name} failed`);
+      return { content: [{ type: "text", text: r.text ?? "" }], details: r.details ?? {} };
+    },
+  }));
+}
+
+// ---- extension UI over the edge (rpc-mode semantics): dialogs become ui_request frames and
+// resolve on ui_answer; every dialog has a timeout so an absent UI can't hang pi.
+const UI_TIMEOUT_MS = Number(process.env.POLIANKA_UI_TIMEOUT_MS ?? 300000);
+const uiPending = new Map();
+
+function dialog(opts, dflt, req, parse) {
+  if (opts?.signal?.aborted) return Promise.resolve(dflt);
+  const id = randomUUID();
+  return new Promise((resolve) => {
+    const done = (v) => { clearTimeout(t); opts?.signal?.removeEventListener?.("abort", onAbort); uiPending.delete(id); resolve(v); };
+    const onAbort = () => done(dflt);
+    const t = setTimeout(() => done(dflt), opts?.timeout ?? UI_TIMEOUT_MS);
+    opts?.signal?.addEventListener?.("abort", onAbort, { once: true });
+    uiPending.set(id, (r) => done(parse(r ?? {})));
+    edge.send({ t: "ui_request", id, ...req, timeout: opts?.timeout ?? UI_TIMEOUT_MS });
+  });
+}
+const fire = (req) => edge.send({ t: "ui_request", id: randomUUID(), ...req });
+const val = (r) => (r.cancelled ? undefined : r.value);
+
+const uiContext = {
+  select: (title, options, o) => dialog(o, undefined, { method: "select", title, options }, val),
+  confirm: (title, message, o) => dialog(o, false, { method: "confirm", title, message }, (r) => (r.cancelled ? false : !!r.confirmed)),
+  input: (title, placeholder, o) => dialog(o, undefined, { method: "input", title, placeholder }, val),
+  editor: (title, prefill) => dialog(undefined, undefined, { method: "editor", title, prefill }, val),
+  notify: (message, type) => fire({ method: "notify", message, notifyType: type }),
+  setStatus: (key, text) => fire({ method: "setStatus", statusKey: key, statusText: text }),
+  setWidget: (key, content, o) => { if (content === undefined || Array.isArray(content)) fire({ method: "setWidget", widgetKey: key, widgetLines: content, widgetPlacement: o?.placement }); },
+  setTitle: (title) => fire({ method: "setTitle", title }),
+  setEditorText: (text) => fire({ method: "set_editor_text", text }),
+  pasteToEditor(text) { this.setEditorText(text); },
+  getEditorText: () => "",
+  onTerminalInput: () => () => {},
+  setWorkingMessage() {}, setWorkingVisible() {}, setWorkingIndicator() {}, setHiddenThinkingLabel() {},
+  setFooter() {}, setHeader() {}, addAutocompleteProvider() {}, setEditorComponent() {},
+  getEditorComponent: () => undefined,
+  custom: async () => undefined,
+  get theme() { return undefined; },
+  getAllThemes: () => [], getTheme: () => undefined,
+  setTheme: () => ({ success: false, error: "no theme in headless pi" }),
+  getToolsExpanded: () => false, setToolsExpanded() {},
+};
+
 async function openSession(w) {
   session = await backend.open({
     cwd: process.cwd(), session: args.session ?? w.session_file ?? undefined, sessionId: args.sessionId,
     sessionDir: args.sessionDir ?? process.env.PI_CODING_AGENT_SESSION_DIR, piPkg: args.piPkg,
+    customTools: edgeTools(w.tools), uiContext,
   });
+  loadSeen();
   session.subscribe((ev) => {
     edge.send({ t: "host_event", ev: slim(ev) });
   });
@@ -124,16 +194,43 @@ async function run(cmd) {
 
 // msg_id dedupe: the edge replays queued prompts until it sees host_res ok, so a replay
 // of an already-run message answers with the first result instead of running it again.
+// Persisted next to the session file (written before the command runs), so a replay
+// after a host or node restart is not run twice either (at most once).
 const seen = new Map(); // msg_id -> Promise<result>
 const SEEN_MAX = 1000;
+let seenFile = null;
+let seenDone = {}; // msg_id -> result | null (started, outcome unknown)
+
+function loadSeen() {
+  if (!session?.sessionFile) return;
+  seenFile = `${session.sessionFile}.polianka-msgids.json`;
+  try { seenDone = JSON.parse(fs.readFileSync(seenFile, "utf8")) ?? {}; } catch { seenDone = {}; }
+  for (const [mid, r] of Object.entries(seenDone)) seen.set(mid, Promise.resolve(r ?? { disposition: "handled", recovered: true }));
+}
+
+function saveSeen() {
+  if (!seenFile) return;
+  const keys = Object.keys(seenDone);
+  for (const k of keys.slice(0, Math.max(0, keys.length - SEEN_MAX))) delete seenDone[k];
+  const tmp = `${seenFile}.tmp`;
+  try {
+    const fd = fs.openSync(tmp, "w");
+    try { fs.writeSync(fd, JSON.stringify(seenDone)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, seenFile);
+  } catch (e) { log(`saving ${seenFile} failed: ${e?.message ?? e}`); }
+}
 
 async function runOnce(cmd) {
   const mid = cmd?.msg_id;
   if (!mid) return run(cmd);
+  if (!seenFile) await ready().then(() => { if (!seenFile) loadSeen(); }, () => {});
   if (seen.has(mid)) { const r = await seen.get(mid); return { ...(r ?? {}), duplicate: true }; }
+  seenDone[mid] = null;
+  saveSeen();
   const p = run(cmd);
   seen.set(mid, p);
-  p.catch(() => seen.delete(mid));
+  p.then((r) => { seenDone[mid] = r ?? {}; saveSeen(); },
+    () => { seen.delete(mid); delete seenDone[mid]; saveSeen(); });
   if (seen.size > SEEN_MAX) seen.delete(seen.keys().next().value);
   return p;
 }
@@ -157,6 +254,11 @@ async function onFrame(f) {
         edge.send({ t: "delivered", msg_id: f.msg_id, at: new Date().toISOString() });
       } catch (e) { log(`deliver failed: ${e?.message ?? e}`); }
       return;
+    case "ui_answer": {
+      const r = uiPending.get(f.id);
+      if (r) r(f);
+      return;
+    }
     case "ping":
       edge.send({ t: "pong" });
       return;

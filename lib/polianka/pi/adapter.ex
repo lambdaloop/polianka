@@ -35,6 +35,8 @@ defmodule Polianka.Pi.Adapter do
     env = for {k, v} <- Keyword.get(opts, :env, []), do: {to_charlist(k), v && to_charlist(v)}
 
     try do
+      cd = if opts[:cd], do: [cd: to_charlist(opts[:cd])], else: []
+
       port =
         Port.open({:spawn_executable, cmd}, [
           :binary,
@@ -42,7 +44,7 @@ defmodule Polianka.Pi.Adapter do
           :stderr_to_stdout,
           args: Keyword.get(opts, :args, []),
           env: env
-        ])
+        ] ++ cd)
 
       {:os_pid, os} = Port.info(port, :os_pid)
 
