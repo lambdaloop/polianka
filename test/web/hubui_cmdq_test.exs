@@ -3,6 +3,7 @@ defmodule PoliankaWeb.HubuiCmdqTest do
   alias PoliankaWeb.SessionLive
 
   defmodule FakeRead do
+    def mark_seen("n1"), do: {:ok, %{"prev" => 3, "seen" => 7}}
     def commands("n1"), do: {:ok, [%{"id" => "c1", "op" => "kill", "status" => "queued", "topic" => "t1"}]}
   end
 
@@ -28,5 +29,11 @@ defmodule PoliankaWeb.HubuiCmdqTest do
     {:noreply, sock} = SessionLive.handle_event("cmd_resend", %{"cid" => "c1"}, sock)
     assert_received {:resend, "c1", [topic: "t1"]}
     assert sock.assigns.send_error == nil
+  end
+
+  test "82: the session marks itself seen and keeps the previous mark" do
+    sock = %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, nid: "n1", node: nil}}
+    {:noreply, sock} = SessionLive.handle_info(:mark_seen, sock)
+    assert sock.assigns.seen_prev == 3 and sock.assigns.seen_now == 7
   end
 end

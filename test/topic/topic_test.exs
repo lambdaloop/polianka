@@ -211,6 +211,13 @@ defmodule Polianka.TopicTest do
     assert length(all) == 2
   end
 
+  test "82: mark_seen stores the last seen rowid per session", %{topic: t, port: port} do
+    {_w, _c} = connect(port, t)
+    assert {:ok, %{"prev" => nil, "seen" => s1}} = Topic.call(t, {:mark_seen, "s_root"}, 5_000)
+    assert {:ok, %{"prev" => ^s1}} = Topic.call(t, {:mark_seen, "s_root"}, 5_000)
+    assert {:ok, %{"prev" => nil}} = Topic.call(t, {:mark_seen, "s_other"}, 5_000)
+  end
+
   test "hello stores topic.hello, events are acked contiguously", %{topic: t, port: port} do
     {w, c} = connect(port, t)
     assert w["hub_seq_high"] == 0 and w["pending_commands"] == []

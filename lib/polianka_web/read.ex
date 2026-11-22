@@ -166,6 +166,12 @@ defmodule PoliankaWeb.Read do
     end
   end
 
+  @doc "Marks a session seen up to its topic's newest event (hub row 82); `{:ok, %{\"prev\", \"seen\"}}`."
+  def mark_seen(nid, opts \\ []) do
+    t = timeout(opts)
+    with {:ok, tid} <- topic_of(nid, t), do: safe_call(fn -> Polianka.Topic.call(tid, {:mark_seen, nid}, t) end)
+  end
+
   defp safe_call(f) do
     f.()
   catch

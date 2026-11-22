@@ -414,6 +414,20 @@ defmodule Polianka.Topic.Server do
 
   # ---- ext queries (hub query.py, core §7.7): the subset a root needs to run a topic
 
+  # hub row 82 (TS last_seen node:<id>): remember how far a reader has seen a session; replies with
+  # the previous mark (nil on a first visit) and the new one
+  def handle_call({:mark_seen, node}, _from, st) when is_binary(node) do
+    k = "seen:node:" <> node
+    prev = case safe(fn -> st.store.meta_get(st.store_name, k) end) do
+      {:ok, v} when is_integer(v) -> v
+      {:ok, v} when is_binary(v) -> (case Integer.parse(v) do {n, ""} -> n; _ -> nil end)
+      _ -> nil
+    end
+
+    safe(fn -> st.store.meta_put(st.store_name, k, Integer.to_string(st.seq)) end)
+    {:reply, {:ok, %{"prev" => prev, "seen" => st.seq}}, st}
+  end
+
   def handle_call({:query, op, args}, _from, st) do
     {:reply, query(op, args, st), st}
   end

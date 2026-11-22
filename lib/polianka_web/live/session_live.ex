@@ -55,7 +55,7 @@ defmodule PoliankaWeb.SessionLive do
 
   defp blank(nid) do
     [nid: nid, node: nil, error: nil, cursor: nil, more: false, empty: true, top: nil, tx_error: nil,
-     pending: [], partial: nil, live: nil, live_ms: 0, live_top: nil, live_stalled: false, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, cache_us: %{}, older_n: 0, cmds: [], menu_open: false, send_error: nil, page_title: "polianka"]
+     pending: [], partial: nil, live: nil, live_ms: 0, live_top: nil, live_stalled: false, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, cache_us: %{}, older_n: 0, cmds: [], seen_prev: nil, seen_now: nil, menu_open: false, send_error: nil, page_title: "polianka"]
   end
 
   # Hot reload can add assigns that a running LV never got from mount (robustness 5): fill any
@@ -116,6 +116,7 @@ defmodule PoliankaWeb.SessionLive do
           Phoenix.PubSub.subscribe(Polianka.PubSub, LiveText.topic(nid))
           LiveText.watch(topic_id(node), nid)
           send(self(), :load_cmds)
+          send(self(), :mark_seen)
           if resync? == true, do: send(self(), :resync)
           if resync? == :late, do: late(nid, tid_of(node))
         end
@@ -682,6 +683,13 @@ defmodule PoliankaWeb.SessionLive do
 
   def handle_info({:root_asks, _}, socket), do: {:noreply, socket}
 
+  def handle_info(:mark_seen, socket) do
+    case Data.read(:mark_seen, [socket.assigns.nid]) do
+      {:ok, %{"prev" => prev, "seen" => now}} -> {:noreply, assign(socket, seen_prev: prev, seen_now: now)}
+      _ -> {:noreply, socket}
+    end
+  end
+
   def handle_info(:load_cmds, socket), do: {:noreply, load_cmds(socket)}
   def handle_info(:resync, socket), do: {:noreply, if(socket.assigns.node, do: resync(socket), else: socket)}
   def handle_info(_, socket), do: {:noreply, socket}
@@ -878,6 +886,7 @@ defmodule PoliankaWeb.SessionLive do
               </div>
             </div>
           </div>
+          <p :if={is_integer(assigns[:seen_prev]) and is_integer(assigns[:seen_now]) and @seen_now > @seen_prev} id={"unseen-#{@nid}"} class="tiny muted unseen" data-seen={@seen_prev}>New since your last visit</p>
           <ul :if={(assigns[:cmds] || []) != []} id={"cmdq-#{@nid}"} class="cmdq tiny muted" aria-label="Command queue">
             <li :for={c <- @cmds} id={"cmd-#{c["id"]}"} class={"cmd-#{c["status"]}"}>
               <span class="chip">{c["op"]}</span> <span>{c["status"]}</span>
