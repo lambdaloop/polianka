@@ -308,7 +308,7 @@ defmodule Polianka.Adopt do
       TsTopic.live_pid(p) == nil -> {:ok, nil}
       true ->
         argv = TsTopic.cmdline(p)
-        match = opts[:root_match] || fn a -> Enum.any?(a, &String.ends_with?(&1, "polianka-jcode.mjs")) and t.slug in a end
+        match = opts[:root_match] || fn a -> Enum.any?(a, &(Path.basename(&1) in ["polianka-jcode", "polianka-jcode.mjs"])) and t.slug in a end
         with true <- match.(argv) || {:error, {:not_a_root, p, argv}},
              {:ok, st} <- TsTopic.start_time(p) |> ok_or(:no_start_time),
              {:ok, cwd} <- File.read_link("/proc/#{p}/cwd"),

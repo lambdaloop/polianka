@@ -6,7 +6,12 @@ defmodule Polianka.Jcode.Daemon do
   require Logger
 
   @doc "This edge's marker, set as POLIANKA_EDGE on every daemon it launches."
-  def edge_id, do: Application.get_env(:polianka, :edge_id) || to_string(node())
+  def edge_id do
+    Application.get_env(:polianka, :edge_id) ||
+      (Application.get_env(:polianka, :edge_link) || [])[:edge] ||
+      (Application.get_env(:polianka, :edge_runtime) || [])[:edge] ||
+      to_string(node())
+  end
 
   def paths(run), do: %{api: Path.join(run, "jcode-api.sock"), main: Path.join(run, "jcode.sock"), pid: Path.join(run, "bridge.pid"), log: Path.join(run, "bridge.log"), bin: Path.join(run, "bridge.bin")}
 
