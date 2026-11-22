@@ -180,6 +180,8 @@ defmodule Polianka.Root.Server do
 
     if plan && plan["in_s"], do: Logger.info("root #{st.topic}: #{sid} turn failed (#{t["error"]}); auto-resume #{plan["attempts"] + 1} in #{AutoResume.in_text(plan["in_s"])}")
     st = %{st | resume: res} |> audit(sid, t["unsandboxed"] == true) |> nudge(sid, t["outcome"])
+    # G45/C28: the host's post-turn hook (reviewer settling); never blocks the root
+    if f = st.o[:after_turn], do: run_task(fn -> cb(f, [sid, t]) end)
     it = if sid != st.root_sid, do: Items.turn_end(sid, t, plan, n)
     st = if sid != st.root_sid, do: queue(st, it, "report:#{sid}", false), else: st
     st = if it && it["needs"], do: %{st | obl: Obligations.note_needs(st.obl, it["item"], n)}, else: st
@@ -637,7 +639,7 @@ defmodule Polianka.Root.Server do
   # open the tracked-code audit card (AuditScan) in a task, throttled like TS (10 s)
   # C30 (TS guardrt.ts audit): an unsandboxed session's turn skips the throttle; a throttled one runs
   # once the window ends (one deferred scan) so edits right after another audit are not missed
-  defp audit(st, sid, unsandboxed? \\ false) do
+  defp audit(st, sid, unsandboxed?) do
     a = st.o[:audit]
     last = (st.obl || %{})["audit_at"] || 0
     n = now(st)

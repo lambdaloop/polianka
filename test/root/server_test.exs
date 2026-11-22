@@ -243,6 +243,14 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
+  test "G45: turn_ended runs the host's after_turn hook", %{dir: dir} do
+    me = self()
+    s = start(dir, deliver: deliver_to(me), after_turn: fn sid, t -> send(me, {:after, sid, t["outcome"]}) end)
+    Server.turn_ended(s, "rv1", %{"outcome" => "done"})
+    assert_receive {:after, "rv1", "done"}, 2_000
+    GenServer.stop(s)
+  end
+
   test "G40: recovery triages in-doubt intents: harmless closed, live owner woken, manager's handed over", %{dir: dir} do
     me = self()
     s = start(dir, deliver: deliver_to(me))

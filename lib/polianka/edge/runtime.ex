@@ -280,6 +280,7 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  def handle_cast({:review_settled, sid, outcome}, st), do: {:noreply, review_settled(st, sid, outcome)}
   def handle_cast(_m, st), do: {:noreply, st}
 
   defp host_wake(st, owner, text) do
@@ -821,6 +822,42 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # G45/C28 (TS resultsrt.ts requestReview): Lili asks a fresh reviewer session (another vendor's model
+  # when possible) to check a result card; its report.json is handled when its turn ends (review_settled)
+  defp apply_cmd("request_review", c, st) do
+    a = c["args"] || %{}
+    topic = c["topic"] || a["topic"] || get_in(st.sessions, [sid(c), "topic"])
+    rows = results_of(st, topic)
+    res = Enum.find(rows, &(is_map(&1) and &1["id"] == (a["result"] || c["result"])))
+    root = topic_root(st, topic)
+    cond do
+      not is_binary(topic) -> {err("request_review: topic required"), st}
+      res == nil -> {err("unknown_result"), st}
+      true ->
+        prod = st.sessions[res["node"]] || root || %{}
+        ctx = %{producer_model: prod["model"], producer_name: prod["name"] || res["node"], producer_mode: prod["mode"] || prod["role"],
+                thinking: prod["thinking"], model: a["model"], cands: st.o[:review_models] || [], focus: a["focus"], series: series_of(rows, res)}
+        case Polianka.Review.Reviewer.request(res, ctx) do
+          {:error, e} -> {err(e), st}
+          {:ok, plan} ->
+            rsid = "rv_" <> Base.encode16(:crypto.strong_rand_bytes(5), case: :lower)
+            sp = plan.spawn
+            {rep, st} = apply_cmd("spawn", %{"session" => rsid, "topic" => topic, "role" => "reviewer", "name" => sp["name"],
+                                             "parent" => root && root["id"], "model" => plan.model, "thinking" => "high", "spawn" => sp}, st)
+            if rep["accepted"] do
+              req_id = c["id"] || c["cmd_id"] || rsid
+              st = update(st, rsid, %{"review" => %{"result" => res["id"], "req" => req_id, "attempts" => 0, "node" => res["node"]}})
+              reqs = (res["review_requests"] || []) ++ [Map.merge(plan.request, %{"id" => req_id, "reviewer" => rsid, "at" => Polianka.Root.Text.iso(now())})]
+              publish(st, %{"id" => res["node"], "topic" => topic}, "result.updated",
+                      %{"result" => res["id"], "patch" => %{"review_requests" => reqs}, "takeaway" => "review requested for #{res["id"]} (#{plan.model})"})
+              {ok(%{"session" => rsid, "model" => plan.model, "same_vendor" => plan.same_vendor}), st}
+            else
+              {rep, st}
+            end
+        end
+    end
+  end
+
   # B28 (TS actions.ts watch_ctl): Lili clears a tripped/hard-stopped watch guard or forces a check from the web
   defp apply_cmd("watch_ctl", c, st) do
     topic = c["topic"] || get_in(c, ["args", "topic"]) || get_in(st.sessions, [sid(c), "topic"])
@@ -1168,7 +1205,8 @@ defmodule Polianka.Edge.Runtime do
   defp workdir(o, root, s) do
     cond do
       is_binary(s["cwd"]) -> {:ok, s["cwd"]}
-      o[:repo] && s["role"] not in ["manager", "root"] ->
+      # a reviewer reads the checkout itself and writes only dev/sessions/<name> (no worktree)
+      o[:repo] && s["role"] not in ["manager", "root", "reviewer"] ->
         dest = Path.join(o[:worktrees_dir] || Path.join(root, "worktrees"), s["id"])
         branch = "pe/" <> s["id"]
         case o[:worktree] do
@@ -1418,7 +1456,9 @@ defmodule Polianka.Edge.Runtime do
              audit: audit_opt(repo, topic),
              # C32: post-turn watch nudge from the topic's intents and armed watches
              nudge: %{intents: {__MODULE__, :root_rows_for, [topic, "intents"]}, watches: {__MODULE__, :root_rows_for, [topic, "watches"]},
-                      send: {__MODULE__, :root_nudge, [m]}}]
+                      send: {__MODULE__, :root_nudge, [m]}},
+             # G45/C28: reviewer sessions settle through the runtime
+             after_turn: {__MODULE__, :root_after_turn, [self()]}]
       # J57: an adopted jcode manager of a topic pi may resume exports to pi after it settles
       pi = if is_binary(s["pi_name"]) and is_binary(s["home"]),
              do: [pi_sync: %{home: s["home"], cwd: s["pi_cwd"] || s["cwd"], name: s["pi_name"]}], else: []
@@ -1435,6 +1475,78 @@ defmodule Polianka.Edge.Runtime do
   @doc false
   def root_deliver(m, sid, text, "steer"), do: m.request(sid, %{req: "soft_interrupt", content: text, urgent: false})
   def root_deliver(m, sid, text, _how), do: m.send_message(sid, text)
+
+  defp topic_root(st, topic), do: Enum.find(Map.values(st.sessions), &(&1["topic"] == topic and &1["role"] in ["manager", "root"]))
+
+  defp results_of(st, topic) do
+    case st.o[:topic_rows] do
+      f when is_function(f, 2) -> f.(topic, "results") || []
+      _ -> topic_rows(topic, "results")
+    end
+  end
+
+  defp series_of(rows, %{"series" => se, "id" => id}) when is_binary(se) do
+    case for(x <- rows, x["series"] == se and x["id"] != id, do: "#{x["id"]} [#{x["status"]}]") do
+      [] -> nil
+      l -> Enum.join(l, ", ")
+    end
+  end
+  defp series_of(_, _), do: nil
+
+  # G45/C28 (TS resultsrt.ts onChildSettled): a reviewer's turn ended; read its report and apply Review.Reviewer's plan
+  defp review_settled(st, sid, outcome) do
+    with %{"review" => %{} = info} = s <- st.sessions[sid] do
+      repo = host_repo(st, s) || ""
+      rep = case File.read(Path.join([repo, "dev", "sessions", s["name"] || sid, "report.json"])) do
+        {:ok, b} -> (case JSON.decode(b) do {:ok, m} -> m; _ -> nil end)
+        _ -> nil
+      end
+      rec = %{"id" => sid, "name" => s["name"] || sid, "model" => s["model"], "thinking" => s["thinking"] || "high"}
+      case Polianka.Review.Reviewer.settled(info, rec, outcome, rep, Polianka.Root.Text.iso(System.os_time(:millisecond))) do
+        :ignore -> st
+        {info2, actions} ->
+          st = if info2, do: update(st, sid, %{"review" => info2}), else: st
+          Enum.reduce(actions, st, &review_action(&2, s, info, &1))
+      end
+    else
+      _ -> st
+    end
+  end
+
+  defp review_action(st, s, info, act) do
+    topic = s["topic"]
+    res = Enum.find(results_of(st, topic), &(is_map(&1) and &1["id"] == info["result"])) || %{"id" => info["result"], "node" => info["node"]}
+    owner = %{"id" => res["node"] || info["node"], "topic" => topic}
+    m = mod(st)
+    case act do
+      {:nudge, text} -> run(st, fn -> m.send_message(s["id"], text) end); st
+      {:finish, state} ->
+        r = Polianka.Review.Reviewer.finish(res, info["req"], state)
+        publish(st, owner, "result.updated", %{"result" => res["id"], "patch" => %{"review_requests" => r["review_requests"] || []}})
+        st
+      {:review, review} ->
+        review = Map.put(review, "status_after", res["status"])
+        publish(st, owner, "result.reviewed", %{"result" => res["id"], "status" => res["status"], "review" => review,
+                                               "takeaway" => "reviewer #{s["name"]}: #{review["verdict"]}"})
+        st
+      {:post, takeaway, md} ->
+        root = topic_root(st, topic)
+        by = if md, do: s, else: root || s
+        post = reject_nil(%{"id" => "p_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower), "node" => by["id"], "takeaway" => takeaway, "text" => md,
+                            "level" => "fyi", "links" => if(md, do: %{"result" => res["id"]}, else: %{}), "created_at" => Polianka.Root.Text.iso(System.os_time(:millisecond)), "attachments" => []})
+        publish(st, by, "post.created", post)
+        st
+      {:root, text} ->
+        if (root = topic_root(st, topic)) && live?(st, root["id"]), do: run(st, fn -> m.send_message(root["id"], text) end)
+        st
+      {:kill, why} -> st |> update(s["id"], %{"review" => nil}) |> then(&elem(apply_cmd("kill", %{"session" => s["id"], "reason" => why, "actor" => "system"}, &1), 1))
+      _ -> st
+    end
+  end
+
+  @doc false
+  def root_after_turn(rt, sid, t), do: GenServer.cast(rt, {:review_settled, sid, t["outcome"]})
+
   @doc false
   def root_nudge(m, sid, text), do: m.send_message(sid, text)
   @doc false

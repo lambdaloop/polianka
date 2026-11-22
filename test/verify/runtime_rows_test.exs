@@ -86,9 +86,34 @@ defmodule Polianka.Verify.RuntimeRowsTest do
     assert inspect(r) =~ "watch_ctl"
   end
 
+  test "G45/C28: request_review spawns a reviewer; its report settles into result.reviewed, a post, a root note and a kill", c do
+    res = %{"id" => "r_abcd", "node" => "m1", "claim" => "acc is 0.9", "status" => "proposed", "review_requests" => []}
+    {_, rt} = start(c, repo: c.root, review_models: ["openai/gpt-5", "anthropic/claude"], topic_rows: fn "t1", "results" -> [res] end)
+    Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager", "name" => "mgr", "model" => "anthropic/claude"})
+    assert %{"error" => "unknown_result"} = Runtime.handle(rt, %{"op" => "request_review", "topic" => "t1", "args" => %{"result" => "nope"}})
+    assert %{"accepted" => true, "session" => rv, "model" => "openai/gpt-5", "same_vendor" => false} =
+             Runtime.handle(rt, %{"op" => "request_review", "id" => "c1", "topic" => "t1", "args" => %{"result" => "r_abcd"}})
+    assert_receive {:pub, "m1", "t1", %{"type" => "result.updated", "payload" => %{"patch" => %{"review_requests" => [%{"state" => "running", "reviewer" => ^rv}]}}}}
+    assert_receive {:fake, {:send_message, ^rv, card}}
+    assert card =~ "REVIEWER"
+    name = :sys.get_state(rt).sessions[rv]["name"]
+    # no report yet: one nudge
+    GenServer.cast(rt, {:review_settled, rv, "done"})
+    assert_receive {:fake, {:send_message, ^rv, nudge}}
+    assert nudge =~ "report.json"
+    File.mkdir_p!(Path.join([c.root, "dev", "sessions", name]))
+    File.write!(Path.join([c.root, "dev", "sessions", name, "report.json"]),
+                JSON.encode!(%{"result" => "r_abcd", "verdict" => "pass", "items" => [], "summary" => "holds", "reproduced" => "yes"}))
+    Polianka.Edge.Runtime.root_after_turn(rt, rv, %{"outcome" => "done"})
+    assert_receive {:pub, "m1", "t1", %{"type" => "result.reviewed", "payload" => %{"review" => %{"verdict" => "pass"}}}}
+    assert_receive {:pub, ^rv, "t1", %{"type" => "post.created"}}
+    assert_receive {:fake, {:send_message, "m1", text}}
+    assert text =~ "verdict on r_abcd: pass"
+    assert_receive {:stop, ^rv}
+  end
+
   # rows whose ops the runtime does not know yet; each probe flips when ported
-  for {row, op} <- [{"R42", "edit_doc"}, {"R44", "revert_commit"}, {"R44", "request_review"},
-                    {"R45", "intent_resolve"}, {"R49", "transcript_pull"}, {"R49", "subagent_pull"}] do
+  for {row, op} <- [{"R42", "edit_doc"}, {"R44", "revert_commit"}, {"R45", "intent_resolve"}, {"R49", "transcript_pull"}, {"R49", "subagent_pull"}] do
     test "#{row}: op #{op} is still unknown (probe)", c do
       {_, rt} = start(c)
       Runtime.handle(rt, spawn_cmd("x1"))
