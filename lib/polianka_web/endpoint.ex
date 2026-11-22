@@ -12,6 +12,8 @@ defmodule PoliankaWeb.Endpoint do
   socket "/live", Phoenix.LiveView.Socket, websocket: [connect_info: [session: @session_options], compress: true]
 
   # no node build: phoenix / LiveView JS straight from the deps, our CSS + hooks from priv/static
+  # compressed (zstd/gzip, once per file version) before Plug.Static, which would send the raw file
+  plug PoliankaWeb.StaticZip
   plug Plug.Static, at: "/assets/phoenix", from: {:phoenix, "priv/static"}, only: ~w(phoenix.js phoenix.min.js)
   plug Plug.Static, at: "/assets/lv", from: {:phoenix_live_view, "priv/static"}, only: ~w(phoenix_live_view.js phoenix_live_view.min.js)
   plug Plug.Static, at: "/static", from: {:polianka, "priv/static"}, gzip: false
