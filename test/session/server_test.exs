@@ -132,7 +132,7 @@ defmodule Polianka.Session.ServerTest do
     assert kinds == ~w(text_done turn_done)
     assert Enum.all?(evs, &(is_map(&1["payload"]) and not Map.has_key?(&1["payload"], "ev")))
     # the state file carries no outbox or seq, only the session's resumable state
-    assert state(home) |> Map.keys() |> Enum.sort() == ~w(follow_ups jsid turns working)
+    assert state(home) |> Map.keys() |> Enum.sort() == ~w(bg follow_ups jsid turns working)
   end
 
   defp collect(id, topic, acc \\ []) do

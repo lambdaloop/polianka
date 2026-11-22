@@ -54,7 +54,8 @@ defmodule Polianka.Session.Server do
               client: nil, conn: nil, jsid: nil, info: %{}, task: nil, subs: %{}, accept_q: :queue.new(),
               follow_ups: :queue.new(), pending_tools: nil, ask: nil, text: [], events: 0, turns: 0,
               daemon_fails: 0, why: nil, connect_ms: 30_000, owner_token: nil, topic: nil,
-              link: Polianka.EdgeLink.Client, published: 0, dropped: 0, backoff_ms: 0
+              link: Polianka.EdgeLink.Client, published: 0, dropped: 0, backoff_ms: 0,
+              bg: MapSet.new(), swaps: 0, bin_check_ms: 5_000
   end
 
   # ------------------------------------------------------------ API
@@ -66,8 +67,26 @@ defmodule Polianka.Session.Server do
   def via(id), do: {:via, Registry, {Polianka.Registry, {:session, id}}}
   def conn_name(id), do: {:via, Registry, {Polianka.Registry, {:session_conn, id}}}
 
-  def send_message(id, text), do: :gen_statem.call(via(id), {:send_message, text}, 15_000)
-  def answer(id, text), do: :gen_statem.call(via(id), {:answer, text}, 5_000)
+  def send_message(id, text), do: timed(:send_message, fn -> :gen_statem.call(via(id), {:send_message, text}, 15_000) end)
+  def answer(id, text), do: timed(:answer, fn -> :gen_statem.call(via(id), {:answer, text}, 5_000) end)
+
+  @doc """
+  Check now whether the configured jcode binary changed (§8). The daemon is
+  replaced only when the session is idle with no background task, queued
+  follow-up or pending reply; otherwise the next idle check does it.
+  The periodic check runs every `:jcode_bin_check_ms` (default 5 s) while idle.
+  """
+  def check_binary(id), do: :gen_statem.cast(via(id), :check_binary)
+
+  # turn-path calls report their duration for Polianka.SlowLog (> 1 s is logged)
+  defp timed(call, f) do
+    t0 = System.monotonic_time(:millisecond)
+    try do
+      f.()
+    after
+      :telemetry.execute([:polianka, :turn_call], %{ms: System.monotonic_time(:millisecond) - t0}, %{call: call})
+    end
+  end
   def resume(id), do: :gen_statem.call(via(id), :resume, 5_000)
   def info(id), do: :gen_statem.call(via(id), :info, 5_000)
   def subscribe(id), do: :gen_statem.call(via(id), {:subscribe, self()}, 5_000)
@@ -104,7 +123,8 @@ defmodule Polianka.Session.Server do
       id: opts[:id], home: opts[:home], run: opts[:run], cwd: opts[:cwd], jcode_bin: opts[:jcode_bin],
       policy: opts[:policy] || %{}, git: opts[:git] || "git", client: opts[:client],
       conn: opts[:conn] || conn_name(opts[:id]), connect_ms: opts[:connect_ms] || @connect_ms,
-      topic: opts[:topic] || opts[:id], link: Keyword.get(opts, :link, Polianka.EdgeLink.Client)
+      topic: opts[:topic] || opts[:id], link: Keyword.get(opts, :link, Polianka.EdgeLink.Client),
+      bin_check_ms: opts[:bin_check_ms] || Application.get_env(:polianka, :jcode_bin_check_ms, 5_000)
     }
     d = recover(d)
     Budget.started(d.id, self(), :server)
@@ -140,7 +160,15 @@ defmodule Polianka.Session.Server do
     :keep_state_and_data
   end
 
+  def handle_event(:enter, _old, :idle, d), do: {:keep_state_and_data, [{{:timeout, :bin_check}, d.bin_check_ms, :check}]}
   def handle_event(:enter, _old, _state, _d), do: :keep_state_and_data
+
+  # ------------------------------------------------------------ binary swap (§8)
+
+  def handle_event({:timeout, :bin_check}, :check, :idle, d), do: maybe_swap(d, [{{:timeout, :bin_check}, d.bin_check_ms, :check}])
+  def handle_event({:timeout, :bin_check}, :check, _st, _d), do: :keep_state_and_data
+  def handle_event(:cast, :check_binary, :idle, d), do: maybe_swap(d, [])
+  def handle_event(:cast, :check_binary, _st, _d), do: :keep_state_and_data
 
   # ------------------------------------------------------------ connect
 
@@ -210,9 +238,10 @@ defmodule Polianka.Session.Server do
   def handle_event({:call, from}, :resume, _st, _d), do: {:keep_state_and_data, [{:reply, from, :ok}]}
 
   def handle_event({:call, from}, :info, st, d) do
-    i = Map.take(d, [:id, :jsid, :events, :turns, :run, :home, :published, :dropped])
+    i = Map.take(d, [:id, :jsid, :events, :turns, :run, :home, :published, :dropped, :swaps])
         |> Map.merge(%{status: st, guard: Guard.version(), reattach: d.info[:reattach] || false,
-                       follow_ups: :queue.len(d.follow_ups), errored: d.why && inspect(d.why)})
+                       follow_ups: :queue.len(d.follow_ups), errored: d.why && inspect(d.why),
+                       background: MapSet.to_list(d.bg), daemon_bin: Daemon.launched_bin_id(d.run)})
     {:keep_state_and_data, [{:reply, from, i}]}
   end
 
@@ -260,7 +289,7 @@ defmodule Polianka.Session.Server do
   # ------------------------------------------------------------ connect task
 
   defp connect_args(d) do
-    %{id: d.id, home: d.home, run: d.run, cwd: d.cwd, jcode_bin: d.jcode_bin, jsid: d.jsid,
+    %{id: d.id, home: d.home, run: d.run, cwd: d.cwd, jcode_bin: Daemon.configured_bin(d.jcode_bin), jsid: d.jsid,
       client: d.client, policy: d.policy, deadline: now() + d.connect_ms - 500,
       owner_token: owner_token(d.home)}
   end
@@ -281,6 +310,25 @@ defmodule Polianka.Session.Server do
     end
   catch
     kind, why -> {:error, {:daemon, {kind, why}}}
+  end
+
+  # Idle, nothing in flight, no background task: replace a daemon whose binary
+  # is no longer the configured one. The Conn stays (detach, not stop), so
+  # the pair is not restarted and the budget is not charged; `connecting`
+  # launches the new binary and reattaches by jsid with the same tools.
+  defp maybe_swap(d, actions) do
+    bin = Daemon.configured_bin(d.jcode_bin)
+    quiet = MapSet.size(d.bg) == 0 and :queue.is_empty(d.follow_ups) and :queue.is_empty(d.accept_q) and d.ask == nil
+    if quiet and d.jsid != nil and Daemon.stale_bin?(d.run, bin) do
+      Logger.info("session #{d.id}: jcode binary changed (#{bin}), replacing idle daemon")
+      Metrics.event(d.id, :binary_swap, %{bin: bin, from: Daemon.launched_bin_id(d.run), to: Daemon.bin_id(bin)})
+      :ok = Conn.detach(d.conn)
+      Daemon.reap(d.run)
+      write_state(d, :idle)
+      {:next_state, :connecting, %{d | swaps: d.swaps + 1}, [{{:timeout, :bin_check}, :cancel}]}
+    else
+      {:keep_state_and_data, actions}
+    end
   end
 
   defp tools(policy) do
@@ -349,9 +397,19 @@ defmodule Polianka.Session.Server do
     kick_follow_up(d)
   end
 
+  defp frame(%{"ev" => "background_progress", "task_id" => tid} = ev, st, d) when is_binary(tid) do
+    bg = if ev["done"], do: MapSet.delete(d.bg, tid), else: MapSet.put(d.bg, tid)
+    changed = bg != d.bg
+    d = fanout(%{d | bg: bg}, ev)
+    if changed, do: write_state(d, st)
+    {:keep_state, d}
+  end
+
   defp frame(%{"ev" => "wake_requested"} = ev, st, d) do
     Metrics.event(d.id, :wake_requested, %{reason: ev["reason"]})
-    d = fanout(d, ev)
+    # the wake carries the finished task's notification, which names its id
+    note = ev["notification"] || ""
+    d = fanout(%{d | bg: MapSet.reject(d.bg, &String.contains?(note, &1))}, ev)
     d = %{d | follow_ups: :queue.in(ev["notification"] || "", d.follow_ups)}
     if st == :idle, do: kick_follow_up(d), else: (write_state(d, st); {:keep_state, d})
   end
@@ -487,7 +545,7 @@ defmodule Polianka.Session.Server do
     case read_state(d) do
       %{} = s ->
         %{d | jsid: s["jsid"], follow_ups: :queue.from_list(for(m <- s["follow_ups"] || [], is_binary(m), do: m)),
-              turns: s["turns"] || 0}
+              turns: s["turns"] || 0, bg: MapSet.new(for(t <- s["bg"] || [], is_binary(t), do: t))}
       nil -> d
     end
   end
@@ -499,7 +557,8 @@ defmodule Polianka.Session.Server do
   # reattach path already handles.
   defp write_state(d, state \\ nil) do
     data = JSON.encode!(%{
-      jsid: d.jsid, working: state in [:working, :waiting_ask], follow_ups: :queue.to_list(d.follow_ups), turns: d.turns
+      jsid: d.jsid, working: state in [:working, :waiting_ask], follow_ups: :queue.to_list(d.follow_ups), turns: d.turns,
+      bg: MapSet.to_list(d.bg)
     })
     f = state_file(d)
     tmp = "#{f}.#{System.unique_integer([:positive])}.tmp"

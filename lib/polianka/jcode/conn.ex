@@ -212,6 +212,12 @@ defmodule Polianka.Jcode.Conn do
 
   def close(conn), do: GenServer.cast(conn, :close)
 
+  @doc """
+  Close the socket but keep this Conn running (no restart of the pair), so
+  the owner can `adopt/4` a new socket, e.g. after a binary swap.
+  """
+  def detach(conn), do: GenServer.call(conn, :detach, 5_000)
+
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, false)
@@ -228,6 +234,11 @@ defmodule Polianka.Jcode.Conn do
     st = drain(st)
     :ok = :inet.setopts(sock, active: :once)
     {:reply, :ok, st}
+  end
+
+  def handle_call(:detach, _from, st) do
+    if st.sock, do: :gen_tcp.close(st.sock)
+    {:reply, :ok, %{st | sock: nil, buf: ""}}
   end
 
   def handle_call({:req, _}, _from, %{sock: nil} = st), do: {:reply, {:error, :not_connected}, st}

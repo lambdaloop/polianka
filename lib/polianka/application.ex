@@ -8,7 +8,8 @@ defmodule Polianka.Application do
       └ Polianka.Roles (one_for_one)  so a core crash never restarts the edge, and back
         ├ Core.Supervisor  (role core)  PubSub, Topics, Web.Supervisor(Endpoint)
         └ Edge.Supervisor  (always)     Sessions; with role edge also link, worktrees, build slots
-      └ Polianka.Telemetry (with roles) poller + LiveDashboard metric definitions
+      ├ Polianka.Telemetry (with roles) poller + LiveDashboard metric definitions
+      └ Polianka.SlowLog (with roles) slow calls to <data_dir>/slow.log
 
   Library mode (no roles: tests, spike scripts) starts the edge supervisor with sessions only.
   The only escalation past a role supervisor is a node restart by systemd; jcode daemons
@@ -35,7 +36,7 @@ defmodule Polianka.Application do
         type: :supervisor,
         start: {Supervisor, :start_link, [role_children, [strategy: :one_for_one, name: Polianka.Roles, max_restarts: 5, max_seconds: 60]]}
       }
-    ] ++ if(roles != [], do: [Polianka.Telemetry], else: [])
+    ] ++ if(roles != [], do: [Polianka.Telemetry, Polianka.SlowLog], else: [])
 
     # Telemetry comes last: under rest_for_one a poller crash must never restart the roles.
     Supervisor.start_link(children, strategy: :rest_for_one, name: Polianka.Supervisor, max_restarts: 3, max_seconds: 60)

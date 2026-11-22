@@ -8,7 +8,47 @@ defmodule Polianka.Jcode.Daemon do
   @doc "This edge's marker, set as POLIANKA_EDGE on every daemon it launches."
   def edge_id, do: Application.get_env(:polianka, :edge_id) || to_string(node())
 
-  def paths(run), do: %{api: Path.join(run, "jcode-api.sock"), main: Path.join(run, "jcode.sock"), pid: Path.join(run, "bridge.pid"), log: Path.join(run, "bridge.log")}
+  def paths(run), do: %{api: Path.join(run, "jcode-api.sock"), main: Path.join(run, "jcode.sock"), pid: Path.join(run, "bridge.pid"), log: Path.join(run, "bridge.log"), bin: Path.join(run, "bridge.bin")}
+
+  @doc """
+  The jcode binary to launch: `config :polianka, :jcode_bin` (what a deploy
+  repoints) wins over the session's own `opt`, then `jcode` on PATH.
+  """
+  def configured_bin(opt \\ nil), do: Application.get_env(:polianka, :jcode_bin) || opt || System.find_executable("jcode")
+
+  @doc """
+  Identity of a binary file: device, inode, size and mtime of what the path
+  resolves to (symlinks followed). A deploy that repoints a symlink, changes
+  the configured path or replaces the file changes it. `nil` when unreadable.
+  """
+  def bin_id(nil), do: nil
+  def bin_id(bin) do
+    case File.stat(bin, time: :posix) do
+      {:ok, st} -> "#{st.major_device}:#{st.minor_device}:#{st.inode}:#{st.size}:#{st.mtime}"
+      _ -> nil
+    end
+  end
+
+  @doc "Identity of the binary this run's daemon was launched from (`nil` if unknown, e.g. launched by older code)."
+  def launched_bin_id(run) do
+    case File.read(paths(run).bin) do
+      {:ok, id} -> String.trim(id)
+      _ -> nil
+    end
+  end
+
+  @doc """
+  True when the daemon of `run` was launched from another binary than `bin`
+  resolves to now. Unknown on either side (no record, unreadable file) is
+  not stale: never replace a daemon on a guess.
+  """
+  def stale_bin?(run, bin) do
+    with old when is_binary(old) <- launched_bin_id(run), new when is_binary(new) <- bin_id(bin) do
+      old != new
+    else
+      _ -> false
+    end
+  end
 
   @doc """
   One probe of the API socket: `:up`, `:down` (no socket file, or nobody
@@ -107,12 +147,13 @@ defmodule Polianka.Jcode.Daemon do
     # main socket's lock while we delete its file: stop every process.
     if main_up?(p.main) do
       kill_bridges(run, "KILL")
-      for f <- [p.api, p.pid], do: File.rm(f)
+      for f <- [p.api, p.pid, p.bin], do: File.rm(f)
     else
       kill_procs(run, "KILL")
-      for f <- [p.api, p.main, p.pid], do: File.rm(f)
+      for f <- [p.api, p.main, p.pid, p.bin], do: File.rm(f)
     end
     bin = opts[:jcode_bin] || System.find_executable("jcode")
+    id = bin_id(bin)
     env = [
       {"JCODE_HOME", opts[:home]},
       {"JCODE_RUNTIME_DIR", run},
@@ -129,6 +170,7 @@ defmodule Polianka.Jcode.Daemon do
     envs = Enum.map_join(env, " ", fn {k, v} -> "#{k}=#{shq(v)}" end)
     cmd = "cd #{shq(opts[:cwd] || run)} && #{envs} setsid -f sh -c 'echo $$ > #{p.pid}; exec #{shq(bin)} --no-update api-bridge --api-socket #{p.api}' >> #{shq(p.log)} 2>&1 < /dev/null"
     {_, 0} = System.cmd("sh", ["-c", cmd])
+    if id, do: Polianka.EventStore.Fsync.write_atomic(p.bin, id <> "\n")
     res = wait(run, System.monotonic_time(:millisecond) + 30_000, p.pid)
     with {:ok, _} <- res, {:ok, txt} <- File.read(p.pid), [pid] <- String.split(String.trim(txt)),
          {:ok, st} <- start_time(pid) do
@@ -242,7 +284,7 @@ defmodule Polianka.Jcode.Daemon do
   def reap(run) do
     killed = kill_procs(run, "KILL")
     p = paths(run)
-    for f <- [p.api, p.main, p.pid], do: File.rm(f)
+    for f <- [p.api, p.main, p.pid, p.bin], do: File.rm(f)
     killed
   end
 
