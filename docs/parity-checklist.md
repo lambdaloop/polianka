@@ -90,7 +90,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J65 | Images in prompts/steers | missing | visible | host-session | done 959290b (+glue runtime) |
 | J8 | Clear queue (cancel_soft_interrupts_by_id + drop follow-ups) | missing | visible | host-session | done 7bb9d67 |
 | J9 | queue_update events (pending steering/followUp lists to hub) | missing | visible | host-session | done 08d82c6 |
-| R11 | Stale release watch + topic.relaunched | partial | visible | host-root | open: relaunch done (runtime_test:511), topic.stale never emitted |
+| R11 | Stale release watch + topic.relaunched | partial | visible | host-root | done cff70ca |
 | R15 | Compress/compact nudge (maybeCompact 150k) | partial | visible | host-root | a9e709c Root.Compact policy+test; session turn-end hook in glue (session/server.ex) |
 | R16 | rpc compact / clear_queue / get_state / get_session_stats / get_available_models / get_messages | partial | visible | host-root | done (existing test/edge/runtime_test.exs:445) |
 | R17 | control.applied pause / hold / pause_all | missing | visible | host-root | open: pause/pause_all emit no control.applied (c3adf2c pending_fix) |
@@ -108,7 +108,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R42 | edit_doc / doc_get + doc.edited + polianka.edit_note | done | visible | host-root | Root.EdgeCmds edit_doc/doc_get (edge_cmds_test); routed via runtime glue |
 | R43 | dev autocommit + dev.committed | done | visible | host-root | Root.DevRepo (debounced commit of dev/ on turn.ended, native topics with dev/), Topic.Server records dev.committed; dev_repo_test |
 | R44 | revert_commit / review_result / request_review / result_update cmds | done | visible | host-root | revert_commit in Root.EdgeCmds; request_review -> reviewer spawn + result.updated in Topic.Server (native_topic_test) |
-| R46 | polianka.build_gate / worktree land notice | missing | visible | host-root | open: no build_gate/land notice |
+| R46 | polianka.build_gate / worktree land notice | missing | visible | host-root | done 7dbb5d3 (build_gate spec re-edit part open: tools/files.ex) |
 | R48 | guard.decision emission | dropped | visible | host-root | dropped: guard replaced by kernel sandbox (Lili 05:37) |
 | R6 | Wake budget (6 per 14h) + polianka.wake delivery | done fa8ac7c | visible | host-root | done fa8ac7c (watch wakes count in root budget) |
 | R8 | Ledger card in prompt | done (lane-proot + bf4b9b0 ledger lines fed) | visible | host-root | done bf4b9b0 |
@@ -157,7 +157,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R47 | polianka.untriaged / polianka.trace | dropped | minor | host-root | dropped by spec |
 | R49 | transcript_pull / subagent_pull / fetch_local | partial | minor | host-root | transcript_pull done; subagent_pull returns not_supported (no subagent tracker) |
 | R50 | skill_* cmds | dropped | minor | host-root | dropped by spec |
-| R53 | Sandbox capability | partial | minor | host-root | open: no capability reporting from edge |
+| R53 | Sandbox capability | partial | minor | host-root | done e6aa368 |
 | X10 | dev autocommit (dev.committed) | missing | minor | host-tools | left: needs a DevRepo port (TS ledger/devrepo.ts, 449 lines); separate feature |
 
 ## Host bug fixes (bugfix-parity.md)
