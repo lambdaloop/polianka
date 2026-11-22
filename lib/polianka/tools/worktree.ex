@@ -856,8 +856,10 @@ defmodule Polianka.Tools.Worktree do
     dir = main_checkout(ctx[:cwd] || root(ctx)) || root(ctx)
     {out, _} =
       try do
-        MuonTrap.cmd(System.find_executable("git") || "git", args, cd: dir, stderr_to_stdout: true, timeout: 30_000,
-          env: [{"GIT_OPTIONAL_LOCKS", "0"}, {"GIT_PAGER", "cat"}])
+        case Git.code(dir, args, timeout: 30_000, env: [{"GIT_OPTIONAL_LOCKS", "0"}, {"GIT_PAGER", "cat"}], lock: false) do
+          {:ok, c, o} -> {o, c}
+          {:error, e} -> {"git: #{inspect(e)}", 1}
+        end
       rescue
         e -> {Exception.message(e), 1}
       end
