@@ -6,7 +6,7 @@ defmodule Polianka.Rollback do
 
   * One writer process, its own SQLite file (normal WAL locking, the Python hub opens it
     later). Nothing on the turn path waits for it.
-  * Catch-up: copies raw core rows by rowid in pages of #{1000}, remembering the last
+  * Catch-up: copies raw core rows by rowid in pages of #{500}, remembering the last
     copied core rowid in `rollback_meta`; a restart resumes there. Rows are only ever
     copied by core rowid, so the copy keeps commit order and stored values: an
     announcement on `EventStore.events_channel/0` just triggers a catch-up, and a 10 s tick
@@ -19,7 +19,7 @@ defmodule Polianka.Rollback do
   alias Polianka.EventStore
 
   @vsn 2
-  @page 1000
+  @page 500
   @cols ~w(id topic seq node gen ts received_at type class takeaway origin payload)
 
   defstruct [:conn, :path, :store, catching_up: true, last_rowid: 0, written: 0, queued: false]
@@ -59,7 +59,10 @@ defmodule Polianka.Rollback do
     st = %__MODULE__{conn: conn, path: path, store: Keyword.get(opts, :store, EventStore), last_rowid: meta(conn)}
     if st.store == EventStore, do: subscribe()
     Process.send_after(self(), :tick, @tick_ms)
-    {:ok, queue(st)}
+    # the bulk catch-up waits for topic warm-up (shared store writer); until then
+    # announcements and ticks only mark it queued
+    Polianka.Topic.Warmer.after_warmup(:warm)
+    {:ok, %{st | queued: true}}
   end
 
   @impl true
@@ -88,6 +91,13 @@ defmodule Polianka.Rollback do
   def handle_info(:resubscribe, st) do
     subscribe()
     {:noreply, queue(st)}
+  end
+
+  def handle_info(:warm, st), do: {:noreply, %{st | queued: false} |> queue()}
+
+  def handle_info({Polianka.Topic.Warmer, :wait, msg, every, max, t0}, st) do
+    Polianka.Topic.Warmer.after_warmup(msg, every, max, t0)
+    {:noreply, st}
   end
 
   def handle_info(_, st), do: {:noreply, st}

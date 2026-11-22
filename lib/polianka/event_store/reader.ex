@@ -79,8 +79,17 @@ defmodule Polianka.EventStore.Reader do
     end
   end
 
-  def topics(store \\ @store) do
-    case q(store, "SELECT topic FROM events GROUP BY topic", [], @timeout) do
+  # Loose index scan over UNIQUE(topic, seq): one index seek per topic instead of reading the
+  # whole index (a cold `GROUP BY topic` on 175K events held the writer for >2 s at boot).
+  @topics_sql """
+  WITH RECURSIVE t(x) AS (SELECT min(topic) FROM events
+    UNION ALL SELECT (SELECT min(topic) FROM events WHERE topic > t.x) FROM t WHERE t.x IS NOT NULL)
+  SELECT x FROM t WHERE x IS NOT NULL
+  """
+  def topics_sql, do: @topics_sql
+
+  def topics(store \\ @store, timeout \\ @timeout) do
+    case q(store, @topics_sql, [], timeout) do
       {:ok, rows} -> Enum.map(rows, &hd/1)
       e -> e
     end

@@ -474,11 +474,13 @@ defmodule Polianka.EventStore do
       {:reply, {:error, :timeout}, st}
     else
       Process.put(:pe_deadline, dl)
+      t0 = System.monotonic_time(:microsecond)
 
       try do
         handle_call(msg, from, st)
       after
         Process.delete(:pe_deadline)
+        timed(msg, t0)
       end
     end
   end
@@ -790,7 +792,12 @@ defmodule Polianka.EventStore do
   def handle_info(:open_retry, %{phase: :starting} = st), do: open_step(st)
   def handle_info(_msg, %{phase: :starting} = st), do: {:noreply, st}
 
-  def handle_info(:flush, st), do: flushed(flush(%{st | flush: false}))
+  def handle_info(:flush, st) do
+    t0 = System.monotonic_time(:microsecond)
+    r = flushed(flush(%{st | flush: false}))
+    timed({:flush, st.qn}, t0)
+    r
+  end
 
   def handle_info(:heartbeat, st) do
     Process.send_after(self(), :heartbeat, st.heartbeat_ms)
@@ -932,6 +939,17 @@ defmodule Polianka.EventStore do
 
   defp expired(msg) do
     :telemetry.execute([:polianka, :store, :expired], %{count: 1}, %{req: req_kind(msg)})
+  end
+
+  # Telemetry `[:polianka, :store, :request]`: `%{us: duration}` of one writer request
+  # (reads, enqueues, flushes) with `%{req: kind, sql: first 80 chars or nil}`.
+  defp timed(msg, t0) do
+    us = System.monotonic_time(:microsecond) - t0
+    sql = case msg do
+      {:q, sql, _} -> String.slice(sql, 0, 80)
+      _ -> nil
+    end
+    :telemetry.execute([:polianka, :store, :request], %{us: us}, %{req: req_kind(msg), sql: sql})
   end
 
   defp req_kind(msg) when is_tuple(msg), do: elem(msg, 0)
