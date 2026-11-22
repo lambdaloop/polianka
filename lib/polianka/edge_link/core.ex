@@ -15,6 +15,8 @@ defmodule Polianka.EdgeLink.Core do
   * Commands (core -> edge, §9 Lili's commands): entity `edge_cmd/<idem>` under topic
     `edge:<edge>`, resent on every (re)connect until the edge answers `applied`, `expired`,
     `duplicate` or `failed`. The edge dedupes by idempotency key, so delivery is exactly once.
+  * Transcript (`Polianka.EdgeLink.Native`): appended jcode session events (user, text_done,
+    tool_done) become `transcript_entry` entities and a live `"stream:"` frame.
   * Policy snapshot (meta `edge_policy`) pushed on connect and on change; `fresh_check` asks
     from the edge for irreversible classes are answered from the current policy.
 
@@ -352,8 +354,9 @@ defmodule Polianka.EdgeLink.Core do
   end
 
   defp append_run(st, topic, run) do
-    case EventStore.append(st.store, topic, Enum.map(run, &elem(&1, 3))) do
-      {:ok, _} -> {:ok, []}
+    evs = Enum.map(run, &elem(&1, 3))
+    case EventStore.append(st.store, topic, evs) do
+      {:ok, _} -> project(st, topic, evs); {:ok, []}
       # one bad event fails the whole call: retry the run one by one to nack just that one
       {:error, :bad_event} when length(run) > 1 -> append_each(st, topic, run, nil, [])
       {:error, :bad_event} -> {:ok, [%{"seq" => elem(hd(run), 1), "reason" => "bad_event"}]}
@@ -361,11 +364,21 @@ defmodule Polianka.EdgeLink.Core do
     end
   end
 
+  # Elixir-hosted sessions: durable jcode events -> transcript entries (best effort: the events
+  # are stored, a failed projection must not hold the link)
+  defp project(st, topic, evs) do
+    Polianka.EdgeLink.Native.project(EventStore, st.store, topic, evs)
+  rescue
+    e -> Logger.warning("transcript projection for #{topic} failed: #{Exception.message(e)}")
+  catch
+    :exit, e -> Logger.warning("transcript projection for #{topic} failed: #{inspect(e)}")
+  end
+
   defp append_each(_st, _topic, [], _n_ok, nacks), do: {:ok, Enum.reverse(nacks)}
 
   defp append_each(st, topic, [{:append, n, _, ev} | rest], n_ok, nacks) do
     case EventStore.append(st.store, topic, [ev]) do
-      {:ok, _} -> append_each(st, topic, rest, n, nacks)
+      {:ok, _} -> project(st, topic, [ev]); append_each(st, topic, rest, n, nacks)
       {:error, :bad_event} -> append_each(st, topic, rest, n, [%{"seq" => n, "reason" => "bad_event"} | nacks])
       {:error, e} -> {:error, n_ok, Enum.reverse(nacks), e}
     end

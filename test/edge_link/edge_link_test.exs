@@ -56,6 +56,7 @@ defmodule Polianka.EdgeLinkTest do
   end
 
   setup ctx do
+    unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     dir = Path.join(System.tmp_dir!(), "pe-l2b-#{System.os_time(:nanosecond)}-#{:rand.uniform(1_000_000)}")
     File.mkdir_p!(dir)
     Application.put_env(:polianka, :ext_hosts, %{"tok1" => "edge1", "tok2" => "edge2"})
@@ -261,17 +262,17 @@ defmodule Polianka.EdgeLinkTest do
     stop(c)
   end
 
-  test "deltas coalesced; under lag deltas drop, finals never do; outbox bounded", ctx do
+  test "deltas coalesced and relayed live, never stored; under lag deltas drop, finals never do; outbox bounded", ctx do
+    Phoenix.PubSub.subscribe(Polianka.PubSub, "node:s1")
     c = client(ctx, ctx.port)
     until(fn -> Client.status(c).up end)
     for i <- 1..500, do: Client.publish(c, "s1", "t1", %{"type" => "text_delta", "payload" => %{"text" => "w#{i} "}})
     Client.publish(c, "s1", "t1", %{"type" => "message", "final" => true})
-    until(fn -> Client.status(c).outbox == 0 and length(events(ctx, "t1")) > 1 end)
+    until(fn -> Client.status(c).outbox == 0 and length(events(ctx, "t1")) >= 1 end)
     evs = events(ctx, "t1")
-    deltas = Enum.filter(evs, &(&1["type"] == "text_delta"))
-    assert length(deltas) < 50
-    assert Enum.map_join(deltas, & &1["payload"]["text"]) == Enum.map_join(1..500, &"w#{&1} ")
-    assert List.last(evs)["type"] == "message"
+    assert Enum.map(evs, & &1["type"]) == ["message"]
+    deltas = collect_deltas("s1", "")
+    assert deltas == Enum.map_join(1..500, &"w#{&1} ")
     stop(c)
 
     # offline with a small lag window
@@ -344,6 +345,51 @@ defmodule Polianka.EdgeLinkTest do
     c = client(ctx, 1)
     assert Client.policy(c)["grants"]["push"] == true
     assert {:error, :offline} = Client.fresh_check(c, "push", %{})
+    stop(c)
+  end
+
+  defp collect_deltas(sid, acc) do
+    receive do
+      {:stream, ^sid, %{"ev" => "text_delta", "text" => t}} -> collect_deltas(sid, acc <> t)
+    after
+      500 -> acc
+    end
+  end
+
+  test "Elixir-hosted session events through the link become transcript entries and live frames", ctx do
+    sid = "s_native"
+    Phoenix.PubSub.subscribe(Polianka.PubSub, "node:" <> sid)
+    Phoenix.PubSub.subscribe(Polianka.PubSub, "stream:t_native")
+    c = client(ctx, ctx.port)
+    until(fn -> Client.status(c).up end)
+    link = &Client.publish(c, sid, "t_native", Polianka.Session.Server.link_event(&1))
+    link.(%{"ev" => "user", "id" => "session_x:user:1", "session_id" => "session_x", "text" => "hello", "cmd_id" => "cmd-1"})
+    link.(%{"ev" => "message_accepted", "id" => "session_x:accepted:0:", "session_id" => "session_x"})
+    link.(%{"ev" => "text_delta", "session_id" => "session_x", "text" => "HISTORY: "})
+    link.(%{"ev" => "text_delta", "session_id" => "session_x", "text" => "READY-1"})
+    link.(%{"ev" => "text_done", "id" => "session_x:text:b906e7a099d6c9fa", "message_id" => "text-1", "session_id" => "session_x", "text" => "HISTORY: READY-1"})
+    link.(%{"ev" => "tool_done", "id" => "session_x:tool_done:call_1", "call_id" => "call_1", "name" => "bash",
+            "input" => %{"command" => "ls"}, "output" => "a\nb", "session_id" => "session_x"})
+    link.(%{"ev" => "turn_done", "id" => "session_x:turn_done:1", "session_id" => "session_x"})
+    until(fn -> Client.status(c).outbox == 0 and length(events(ctx, "t_native")) == 5 end)
+    refute Enum.any?(events(ctx, "t_native"), &(&1["type"] == "text_delta"))
+
+    assert_receive {:stream, ^sid, %{"ev" => "text_delta", "text" => "HISTORY: READY-1"}}, 2_000
+    assert_receive {:ext_stream, "t_native", %{"node" => ^sid, "ev" => %{"type" => "message_end"}}}, 2_000
+
+    rows = fn -> Polianka.EventStore.Reader.entities(ctx.store, "transcript_entry", sid) |> Enum.map(&elem(&1, 1)) |> Enum.sort_by(& &1["ord"]) end
+    until(fn -> length(rows.()) == 4 end)
+    assert [
+             %{"kind" => "user", "entry_id" => "u:session_x:user:1", "body" => %{"text" => "hello", "cmd_id" => "cmd-1"}},
+             %{"kind" => "assistant_text", "body" => %{"text" => "HISTORY: READY-1"}},
+             %{"kind" => "tool_call", "body" => %{"tool" => %{"name" => "bash", "args" => %{"command" => "ls"}}}},
+             %{"kind" => "tool_result", "body" => %{"text" => "a\nb"}}
+           ] = rows.()
+
+    # replay of the same events (edge restart re-emits): no duplicates
+    Polianka.EdgeLink.Native.project(EventStore, ctx.store, "t_native",
+      Enum.map(events(ctx, "t_native"), &update_in(&1, ["payload"], fn p -> Map.put(p, "sid", sid) end)))
+    assert length(rows.()) == 4
     stop(c)
   end
 end
