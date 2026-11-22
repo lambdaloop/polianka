@@ -10,7 +10,7 @@ defmodule Polianka.Edge.RuntimeTest do
     def answer(id, text), do: (note({:answer, id, text}); Process.get(:answer_reply, {:error, :no_question}))
     def request(id, body), do: note({:request, id, body})
     def resume(id), do: note({:resume, id})
-    def info(id), do: (note({:info, id}); %{status: :working})
+    def info(id), do: (note({:info, id}); %{status: :persistent_term.get({__MODULE__, :status}, :working)})
     defp note(m), do: (send(:persistent_term.get({__MODULE__, :test}), {:fake, m}); :ok)
   end
 
@@ -126,6 +126,33 @@ defmodule Polianka.Edge.RuntimeTest do
     assert text =~ "[polianka answer] a1" and text =~ ~s(Lili answered: "yes")
     assert_receive {:fake, {:send_message, "s1", ^text}}
     assert Prompts.answer_text(%{"ask" => "a2", "option" => "B"}) =~ "Lili chose B"
+  end
+
+  test "complete after_turn waits for the turn end and completes descendants (C43)", c do
+    :persistent_term.put({FakeSession, :status}, :working)
+    on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+    {_, rt} = start(c, restart_poll_ms: 20)
+    Runtime.handle(rt, spawn_cmd("p1", %{"spawn" => nil}))
+    Runtime.handle(rt, spawn_cmd("k1", %{"spawn" => nil, "parent" => "p1"}))
+    assert_receive {:start, _}
+    assert_receive {:start, _}
+    Process.sleep(20)
+    r = Runtime.handle(rt, %{"op" => "complete_session", "node" => "p1", "args" => %{"when" => "after_turn", "children" => "complete", "outcome" => "ok"}})
+    assert %{"pending" => true} = r
+    refute_receive {:stop, _}, 100
+    assert %{"p1" => %{"completing" => %{"outcome" => "ok"}}, "k1" => %{"completing" => %{"parent_completed" => "p1"}}} = Runtime.sessions(rt)
+    :persistent_term.put({FakeSession, :status}, :idle)
+    assert_receive {:stop, "p1"}, 1000
+    assert_receive {:stop, "k1"}, 1000
+    assert_receive {:pub, "p1", "t1", %{"type" => "session.completed", "payload" => %{"outcome" => "ok"}}}
+    assert_receive {:pub, "k1", "t1", %{"type" => "session.completed", "payload" => %{"parent_completed" => "p1"}}}
+    assert %{"p1" => %{"status" => "completed"}, "k1" => %{"status" => "completed"}} = Runtime.sessions(rt)
+    # idle or when=now: at once
+    Runtime.handle(rt, spawn_cmd("s3", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    Process.sleep(20)
+    assert %{"status" => "completed"} = Runtime.handle(rt, %{"op" => "complete_session", "node" => "s3", "args" => %{"when" => "after_turn"}})
+    assert_receive {:stop, "s3"}
   end
 
   test "kill, complete and resume", c do

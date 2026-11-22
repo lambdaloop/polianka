@@ -131,6 +131,7 @@ defmodule Polianka.Edge.Runtime do
 
   @impl true
   def handle_continue(:boot, st) do
+    st = Enum.reduce(for({id, %{"completing" => %{}}} <- st.sessions, do: id), st, &finalize_pending(&2, &1))
     live =
       st.sessions |> Map.values()
       |> Enum.filter(&(&1["status"] in @live and runtime_of(st, &1["topic"]) == "elixir"))
@@ -244,6 +245,7 @@ defmodule Polianka.Edge.Runtime do
     do: {:noreply, Enum.find_value(Map.values(st.sessions), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && ensure_root(st, &1)))}
 
   def handle_info({:access_restart, sid}, st), do: {:noreply, access_restart(st, sid)}
+  def handle_info({:finalize_complete, sid}, st), do: {:noreply, finalize_pending(st, sid)}
   def handle_info({:root_handler, kind, ask, ans}, st), do: {:noreply, apply_root_handler(st, kind, ask, ans)}
   def handle_info(:beat, st), do: {:noreply, beat_locks(st, true)}
   def handle_info(_m, st), do: {:noreply, st}
@@ -405,21 +407,34 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # complete_session (TS children.ts complete, D53): `when` "after_turn" on a working session marks it
+  # `completing` (persisted) and stops at the turn end; "now" or idle stops at once. `children`
+  # "complete" completes its live descendants first (parent_completed = this id).
   defp apply_cmd(op, c, st) when op in ["complete_session", "kill"] do
     sid = sid(c)
+    a = c["args"] || %{}
     case st.sessions[sid] do
       nil -> {err("#{op}: unknown session #{inspect(sid)}"), st}
+      %{"completing" => %{}} = s when op == "complete_session" ->
+        {ok(%{"session" => sid, "status" => s["status"], "pending" => true, "dup" => true}), st}
       s ->
-        stop_fun(st.o).(sid)
-        {status, type, p} =
-          if op == "kill",
-            do: {"killed", "session.stopped", %{"reason" => c["reason"] || "killed"}},
-            else: {"completed", "session.completed", reject_nil(%{"outcome" => get_in(c, ["args", "outcome"]) || c["outcome"]})}
-        st = update(st, sid, %{"status" => status})
-        # quiet: core already recorded the lifecycle event (hub_kill / hub_session on core)
-        if c["quiet"] != true, do: publish(st, s, type, p)
-        clean_tmp_after(st, s, op)
-        {ok(%{"session" => sid, "status" => status}), st}
+        when_ = a["when"] || c["when"]
+        {done, st} = if op == "complete_session" and (a["children"] || c["children"]) == "complete", do: complete_children(st, sid, when_, c), else: {[], st}
+        comp = reject_nil(%{"outcome" => a["outcome"] || c["outcome"], "parent_completed" => a["parent_completed"], "quiet" => c["quiet"],
+          "actor" => c["actor"], "via" => c["via"], "at" => now()})
+        if op == "complete_session" and when_ == "after_turn" and s["status"] in @live and busy?(st, sid) do
+          st = update(st, sid, %{"completing" => comp})
+          if c["quiet"] != true, do: publish(st, s, "session.status", %{"status" => "working", "status_detail" => "completing after this turn"})
+          me = self()
+          m = mod(st)
+          every = st.o[:restart_poll_ms] || 500
+          deadline = System.monotonic_time(:millisecond) + (st.o[:restart_wait_ms] || 6 * 3_600_000)
+          run(st, fn -> wait_idle(m, sid, every, deadline); send(me, {:finalize_complete, sid}) end)
+          {ok(%{"session" => sid, "status" => s["status"], "pending" => true, "completed" => done}), st}
+        else
+          {status, st} = finalize_stop(st, op, s, comp, c["reason"])
+          {ok(%{"session" => sid, "status" => status, "completed" => done ++ [sid]}), st}
+        end
     end
   end
 
@@ -649,6 +664,47 @@ defmodule Polianka.Edge.Runtime do
         {ok(%{"session" => sid}), st}
       s ->
         {ok(%{"session" => sid}), launch(update(st, sid, %{"status" => "starting"}), s, false)}
+    end
+  end
+
+  defp busy?(st, sid), do: match?(%{status: s} when s in [:working, :waiting_ask, :connecting], safe_info(mod(st), sid))
+
+  defp descendants(st, sid) do
+    kids = for {_, s} <- st.sessions, s["parent"] == sid, do: s
+    Enum.flat_map(Enum.sort_by(kids, & &1["id"]), &[&1 | descendants(st, &1["id"])])
+  end
+
+  defp complete_children(st, sid, when_, c) do
+    Enum.reduce(descendants(st, sid), {[], st}, fn k, {done, st} ->
+      if k["status"] in @live and not is_map(k["completing"]) do
+        a = %{"when" => when_, "children" => "keep", "parent_completed" => sid}
+        {r, st} = apply_cmd("complete_session", Map.merge(c, %{"session" => k["id"], "node" => k["id"], "args" => a}), st)
+        {if(r["pending"], do: done, else: done ++ [k["id"]]), st}
+      else
+        {done, st}
+      end
+    end)
+  end
+
+  # the stop + registry side of a kill or completion
+  defp finalize_stop(st, op, s, comp, reason) do
+    sid = s["id"]
+    stop_fun(st.o).(sid)
+    {status, type, p} =
+      if op == "kill",
+        do: {"killed", "session.stopped", %{"reason" => reason || "killed"}},
+        else: {"completed", "session.completed", Map.take(comp, ~w(outcome parent_completed))}
+    st = update(st, sid, %{"status" => status, "completing" => nil})
+    # quiet: core already recorded the lifecycle event (hub_kill / hub_session on core)
+    if comp["quiet"] != true, do: publish(st, s, type, p)
+    clean_tmp_after(st, s, op)
+    {status, st}
+  end
+
+  defp finalize_pending(st, sid) do
+    case st.sessions[sid] do
+      %{"completing" => %{} = comp, "status" => s0} = s when s0 in @live -> elem(finalize_stop(st, "complete_session", s, comp, nil), 1)
+      _ -> st
     end
   end
 
