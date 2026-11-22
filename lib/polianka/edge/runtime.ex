@@ -1415,7 +1415,10 @@ defmodule Polianka.Edge.Runtime do
       repo = host_repo(st, s)
       # stuck-proposal sweep (Root.Sweep, from the :sweep timer) and the tracked-code audit card (Root.AuditScan, after turns)
       obl = [proposals: %{read: {__MODULE__, :root_rows, [topic]}, emit: {__MODULE__, :root_emit, []}},
-             audit: audit_opt(repo, topic)]
+             audit: audit_opt(repo, topic),
+             # C32: post-turn watch nudge from the topic's intents and armed watches
+             nudge: %{intents: {__MODULE__, :root_rows_for, [topic, "intents"]}, watches: {__MODULE__, :root_rows_for, [topic, "watches"]},
+                      send: {__MODULE__, :root_nudge, [m]}}]
       # J57: an adopted jcode manager of a topic pi may resume exports to pi after it settles
       pi = if is_binary(s["pi_name"]) and is_binary(s["home"]),
              do: [pi_sync: %{home: s["home"], cwd: s["pi_cwd"] || s["cwd"], name: s["pi_name"]}], else: []
@@ -1432,6 +1435,10 @@ defmodule Polianka.Edge.Runtime do
   @doc false
   def root_deliver(m, sid, text, "steer"), do: m.request(sid, %{req: "soft_interrupt", content: text, urgent: false})
   def root_deliver(m, sid, text, _how), do: m.send_message(sid, text)
+  @doc false
+  def root_nudge(m, sid, text), do: m.send_message(sid, text)
+  @doc false
+  def root_rows_for(topic, table, _sid), do: topic_rows(topic, table)
   @doc false
   def root_subscribe(m, id), do: subscribe_session(m, id)
   @doc false

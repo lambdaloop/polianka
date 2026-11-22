@@ -227,6 +227,22 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
+  test "C32: a done turn that began a job with no watch is nudged once per run", %{dir: dir} do
+    me = self()
+    ints = fn _sid -> [%{"id" => "i9", "node" => "c1", "action" => "compute_submit", "began_at" => DateTime.utc_now() |> DateTime.to_iso8601()}] end
+    nudge = %{intents: ints, watches: fn _ -> [] end, send: fn sid, text -> send(me, {:nudge, sid, text}) end}
+    s = start(dir, deliver: deliver_to(me), nudge: nudge)
+    :ok = Server.turn_started(s, "c1")
+    Server.turn_ended(s, "c1", %{"outcome" => "errored", "error" => "x"})
+    refute_receive {:nudge, _, _}, 200
+    Server.turn_ended(s, "c1", %{"outcome" => "done"})
+    assert_receive {:nudge, "c1", text}, 2_000
+    assert text =~ "intent i9"
+    Server.turn_ended(s, "c1", %{"outcome" => "done"})
+    refute_receive {:nudge, _, _}, 200
+    GenServer.stop(s)
+  end
+
   test "G40: recovery triages in-doubt intents: harmless closed, live owner woken, manager's handed over", %{dir: dir} do
     me = self()
     s = start(dir, deliver: deliver_to(me))

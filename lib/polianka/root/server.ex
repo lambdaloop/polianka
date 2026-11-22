@@ -179,7 +179,7 @@ defmodule Polianka.Root.Server do
       end
 
     if plan && plan["in_s"], do: Logger.info("root #{st.topic}: #{sid} turn failed (#{t["error"]}); auto-resume #{plan["attempts"] + 1} in #{AutoResume.in_text(plan["in_s"])}")
-    st = %{st | resume: res} |> audit(sid, t["unsandboxed"] == true)
+    st = %{st | resume: res} |> audit(sid, t["unsandboxed"] == true) |> nudge(sid, t["outcome"])
     it = if sid != st.root_sid, do: Items.turn_end(sid, t, plan, n)
     st = if sid != st.root_sid, do: queue(st, it, "report:#{sid}", false), else: st
     st = if it && it["needs"], do: %{st | obl: Obligations.note_needs(st.obl, it["item"], n)}, else: st
@@ -188,6 +188,7 @@ defmodule Polianka.Root.Server do
 
   def handle_call({:turn_started, sid}, _f, st) do
     st = %{st | resume: AutoResume.started(st.resume, sid)}
+    st = Map.put(st, :runs, Map.put(Map.get(st, :runs) || %{}, sid, {now(st), false}))
     st = if sid == st.root_sid, do: release(%{st | obl: Obligations.ack_manager(st.obl, now(st))}), else: st
     {:reply, :ok, st |> save() |> arm_resume() |> arm()}
   end
@@ -617,6 +618,20 @@ defmodule Polianka.Root.Server do
       _ -> st
     end
   end
+
+  # C32 (TS children.ts post-turn watchNudge): o[:nudge] = %{intents: f(node), watches: f(node),
+  # send: f(sid, text)}; a done turn whose run began a job intent with no watch gets one nudge per run
+  defp nudge(st, sid, "done") do
+    with %{} = o <- st.o[:nudge], {start, false} <- Map.get(Map.get(st, :runs) || %{}, sid, {0, false}),
+         text when is_binary(text) <- safe(fn -> Polianka.Watches.Nudge.text(List.wrap(cb(o.intents, [sid])), List.wrap(cb(o.watches, [sid])), sid, start) end) do
+      run_task(fn -> cb(o.send, [sid, text]) end)
+      Map.put(st, :runs, Map.put(Map.get(st, :runs) || %{}, sid, {start, true}))
+    else
+      _ -> st
+    end
+  end
+
+  defp nudge(st, _sid, _), do: st
 
   # o[:audit] = %{repo, sessions: {m, f, a} (-> [%{id name write}]), emit: {m, f, a}}: after a turn ends,
   # open the tracked-code audit card (AuditScan) in a task, throttled like TS (10 s)
