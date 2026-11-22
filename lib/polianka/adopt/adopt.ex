@@ -280,6 +280,7 @@ defmodule Polianka.Adopt do
     edge = opts[:edge] || Polianka.Jcode.Daemon.edge_id()
     ev = %{"type" => "topic.hello", "node" => mgr.id,
            "payload" => %{"host" => edge, "edge" => edge, "native" => true, "root_mode" => "native", "adopted" => true,
+                          "capabilities" => Polianka.Edge.Runtime.capabilities(),
                           "topic" => %{"id" => topic, "name" => t.entry["name"], "title" => t.entry["title"] || t.entry["name"], "root_session" => mgr.id}}}
     case opts[:publish] do
       f when is_function(f, 3) -> f.(mgr.id, topic, ev)

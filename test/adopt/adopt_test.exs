@@ -124,7 +124,8 @@ defmodule Polianka.AdoptTest do
     assert %{"manager" => %{"id" => "root", "jsid" => "session_root"}} = Adopt.phase(c.folder, c.slug, o)
     # topic.hello (native) so Topic.Server routes hub commands to this edge
     assert_received {:hello, "root", "tp1", %{"type" => "topic.hello", "node" => "root",
-                     "payload" => %{"native" => true, "edge" => "edge-x", "host" => "edge-x", "topic" => %{"id" => "tp1", "root_session" => "root"}}}}
+                     "payload" => %{"native" => true, "edge" => "edge-x", "host" => "edge-x", "topic" => %{"id" => "tp1", "root_session" => "root"}} = hello_payload}}
+    assert hello_payload["capabilities"] == Polianka.Edge.Runtime.capabilities()
     assert {:ok, %{"jsid" => "session_abc"}} = TsTopic.read_json(Path.join(c.child_home, "polianka-session.json"))
     assert_receive {:request, "w1", %{req: "set_model", model: "openai/gpt-x"}}, 2_000
     assert_receive {:request, "w1", %{req: "set_reasoning_effort", effort: "high"}}, 2_000
