@@ -203,7 +203,7 @@ defmodule PoliankaWeb.ReportLive.Model do
   defp parts(atts) do
     Enum.reduce(atts, {[], [], 0, []}, fn a, {f, t, o, d} ->
       cond do
-        a["kind"] == "table" -> {f, t ++ [%{caption: a["caption"], title: nil, rows: [], columns: []}], o, d}
+        tv = PoliankaWeb.Ptable.attachment_view(a) -> {f, t ++ [tv], o, d}
         k = fig_kind(a) -> {f ++ [Map.merge(a, %{"blob" => bare(a["blob"]), "fig" => k})], t, o, d}
         true -> {f, t, o + if(a["kind"] != "markdown", do: 1, else: 0), d ++ [a]}
       end

@@ -39,6 +39,8 @@ defmodule PoliankaWeb.Router do
   scope "/", PoliankaWeb do
     pipe_through [:browser, :login_required]
     get "/status", StatusController, :index
+    get "/table/:sha", TableController, :show
+    get "/api/table/:sha", TableController, :api
     get "/api/search", SearchController, :index
     post "/api/uploads", UploadController, :create
     patch "/api/uploads/:uid", UploadController, :chunk

@@ -159,20 +159,106 @@ defmodule PoliankaWeb.SessionLive.Md do
   defp indent(l), do: String.length(l) - String.length(String.trim_leading(l))
 
   defp table_start?([a, b | _]),
-    do: String.contains?(a, "|") and Regex.match?(~r/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/, b)
+    do: String.contains?(a, "|") and Regex.match?(~r/^\s*\|?\s*(:-+:?|-+:?)\s*(\|\s*(:-+:?|-+:?)\s*)*\|?\s*$/, b)
 
   defp table_start?(_), do: false
 
-  defp take_table([head, _sep | rest]) do
+  # Tables get the ptable shell (PoliankaWeb.Ptable, like the TS hub's tables.enhance_md_tables): scroll box,
+  # sticky header, column alignment from the separator row, numeric columns right-aligned with tabular numerals
+  # and data-sort values, zebra rows, and a CSS-only "+N more rows" toggle for long tables.
+  @md_rows 15
+  defp take_table([head, sep | rest]) do
     {body, rest} = Enum.split_while(rest, &(String.contains?(&1, "|") and String.trim(&1) != ""))
-    th = cells(head) |> Enum.map(&"<th>#{inline(&1)}</th>") |> Enum.join()
-    trs = Enum.map(body, fn r -> "<tr>" <> (cells(r) |> Enum.map(&"<td>#{inline(&1)}</td>") |> Enum.join()) <> "</tr>" end)
-    {~s(<div class="tblwrap"><table><thead><tr>#{th}</tr></thead><tbody>#{Enum.join(trs)}</tbody></table></div>), rest}
+    hs = cells(head)
+    n = length(hs)
+    aligns = sep |> cells() |> Enum.map(&align/1)
+    rows = Enum.map(body, fn r -> r |> cells() |> pad_cells(n) end)
+    plain = fn s -> s |> String.replace(~r/[`*_~]/, "") |> String.trim() end
+
+    num =
+      for j <- 0..(n - 1)//1 do
+        vals = rows |> Enum.map(&plain.(Enum.at(&1, j))) |> Enum.reject(&(&1 in ["", "—", "-", "n/a", "NA"]))
+        vals != [] and Enum.all?(vals, &PoliankaWeb.Ptable.numeric_cell?/1)
+      end
+
+    cls = fn j ->
+      case Enum.at(aligns, j) do
+        "right" -> ~s( class="num" style="text-align:right")
+        "center" -> ~s( class="ctr" style="text-align:center")
+        "left" -> ~s( style="text-align:left")
+        _ -> if Enum.at(num, j), do: ~s( class="num"), else: ""
+      end
+    end
+
+    th = hs |> Enum.with_index() |> Enum.map_join(fn {c, j} -> "<th#{cls.(j)}>#{inline(c)}</th>" end)
+    lim = if length(rows) > @md_rows + 2, do: @md_rows, else: 0
+
+    trs =
+      rows
+      |> Enum.with_index()
+      |> Enum.map_join(fn {r, i} ->
+        tds =
+          r
+          |> Enum.with_index()
+          |> Enum.map_join(fn {c, j} ->
+            ds = if Enum.at(num, j), do: (case PoliankaWeb.Ptable.num_value(plain.(c)) do nil -> ""; v -> ~s( data-sort="#{v}") end), else: ""
+            "<td#{cls.(j)}#{ds}>#{inline(c)}</td>"
+          end)
+
+        if(lim > 0 and i >= lim, do: ~s(<tr class="xrow">), else: "<tr>") <> tds <> "</tr>"
+      end)
+
+    id = "mdt-" <> Integer.to_string(:erlang.phash2({head, body}), 36)
+    nr = length(rows)
+
+    {more, cb} =
+      if lim > 0,
+        do: {~s(<label for="#{id}" class="tmore"><span class="m">+#{nr - lim} more rows</span><span class="l">fewer rows</span></label>),
+             ~s(<input type="checkbox" class="tmore-cb" id="#{id}" hidden>)},
+        else: {"", ""}
+
+    foot = ~s(<div class="tfoot"><span class="tinfo">#{nr} row#{if nr != 1, do: "s"}</span></div>)
+
+    {~s(<div class="ptable md" data-ptable="md">#{cb}<div class="tscroll"><table class="data"><thead><tr>#{th}</tr></thead><tbody>#{trs}</tbody></table></div>#{more}#{foot}</div>), rest}
   end
 
-  defp cells(row) do
-    row |> String.trim() |> String.trim_leading("|") |> String.trim_trailing("|") |> String.split("|") |> Enum.map(&String.trim/1)
+  defp align(s) do
+    s = String.trim(s)
+
+    case {String.starts_with?(s, ":"), String.ends_with?(s, ":")} do
+      {true, true} -> "center"
+      {false, true} -> "right"
+      {true, false} -> "left"
+      _ -> nil
+    end
   end
+
+  defp pad_cells(r, n) when length(r) >= n, do: Enum.take(r, n)
+  defp pad_cells(r, n), do: r ++ List.duplicate("", n - length(r))
+
+  # split a row on unescaped pipes outside code spans (`a | b` stays one cell; \| is a literal pipe)
+  defp cells(row) do
+    row = row |> String.trim() |> String.trim_leading("|")
+    row = if String.ends_with?(row, "|") and not String.ends_with?(row, "\\|"), do: String.slice(row, 0..-2//1), else: row
+    split_cells(String.graphemes(row), nil, "", [])
+  end
+
+  defp split_cells([], _tick, cur, acc), do: Enum.reverse([String.trim(cur) | acc])
+  defp split_cells(["\\", "|" | r], t, cur, acc), do: split_cells(r, t, cur <> "|", acc)
+  defp split_cells(["|" | r], nil, cur, acc), do: split_cells(r, nil, "", [String.trim(cur) | acc])
+
+  defp split_cells(["`" | _] = l, t, cur, acc) do
+    {ticks, r} = Enum.split_while(l, &(&1 == "`"))
+    run = Enum.join(ticks)
+
+    cond do
+      t == nil and Enum.join(r) |> String.contains?(run) -> split_cells(r, run, cur <> run, acc)
+      t == run -> split_cells(r, nil, cur <> run, acc)
+      true -> split_cells(r, t, cur <> run, acc)
+    end
+  end
+
+  defp split_cells([c | r], t, cur, acc), do: split_cells(r, t, cur <> c, acc)
 
   # ---- inline ----
 

@@ -1,0 +1,64 @@
+/* native tables (ux T1): inline post tables, attachment tables, markdown tables in chat — one look (ptable.js) */
+.ptable{border:1px solid var(--line);border-radius:var(--r);background:var(--surface);overflow:hidden;width:fit-content;min-width:min(100%,17em);max-width:100%;margin:var(--s2) 0}
+.ptable .tbar{display:flex;gap:var(--s2);align-items:center;padding:6px var(--s2);border-bottom:1px solid var(--line);background:var(--surface-2);flex-wrap:wrap;font-size:var(--fs-ui)}
+.ptable .tbar .ttl{font-weight:var(--fw-strong);color:var(--fg)}
+.ptable .tbar .grow{flex:1}
+.ptable .tbar input{max-width:11em;padding:.2rem .5rem;font-size:var(--fs-ui);min-height:0}
+.ptable .tbtn{background:none;border:1px solid var(--line-2);color:var(--fg-2);border-radius:var(--r-sm);padding:1px 7px;font-size:var(--fs-sm);cursor:pointer;line-height:1.6;white-space:nowrap}
+.ptable .tbtn:hover{border-color:var(--accent);color:var(--accent);text-decoration:none}
+.ptable .tbtn[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--fg)}
+.ptable .tbtn.done{border-color:var(--teal);color:var(--teal-fg)}
+.ptable .tscroll{overflow:auto;max-height:min(70vh,520px);-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+.ptable table.data{display:table;width:auto;min-width:0;margin:0;border:0;font-size:var(--fs-sm);font-variant-numeric:tabular-nums}  /* columns size to content, never stretch */
+.ptable table.data th{position:sticky;top:0;z-index:1;background:var(--surface-2);white-space:nowrap}
+.ptable table.data th .unit{font-weight:var(--fw-regular);color:var(--muted);margin-left:.25em}
+.ptable table.data th .arr{color:var(--muted);margin-left:.2em;font-weight:var(--fw-regular)}
+.ptable table.data th .si{color:var(--accent);margin-left:.2em}
+.ptable table.data th[aria-sort] {color:var(--accent)}
+.ptable table.data td,.ptable table.data th{padding:.18rem .45rem}
+.ptable table.data th{font-size:var(--fs-xs);font-weight:var(--fw-strong);letter-spacing:.01em}
+.ptable table.data td{max-width:22em;overflow-wrap:anywhere;white-space:normal}  /* long cells wrap: nothing is cut, the column stays compact (fix-report-rendering) */
+.ptable table.data .num{text-align:right;font-variant-numeric:tabular-nums}
+.ptable table.data .ctr{text-align:center}
+.ptable table.data td.best{font-weight:var(--fw-strong);color:var(--teal-fg)}
+.ptable table.data td.best::before{content:'★ ';font-size:var(--fs-xs);opacity:.75;font-weight:var(--fw-regular)}
+.ptable.nobest table.data td.best{font-weight:inherit;color:inherit}
+.ptable.nobest table.data td.best::before{content:none}
+.ptable table.data tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--surface-2) 45%,transparent)}
+.ptable table.data tbody tr:hover td{background:var(--hover)}
+.ptable table.data tbody tr:last-child td{border-bottom:0}
+.ptable table.data td.wrap{white-space:normal;min-width:16em;max-width:22em;overflow:visible;text-overflow:clip}
+.ptable .tfoot{display:flex;gap:var(--s2);align-items:center;padding:4px var(--s2);border-top:1px solid var(--line);font-size:var(--fs-sm);color:var(--muted);flex-wrap:wrap}
+.ptable .tfoot .grow{flex:1}
+.ptable .tfoot a{font-size:var(--fs-sm)}
+.ptable .tnote{padding:4px var(--s2);font-size:var(--fs-sm);color:var(--muted);border-top:1px solid var(--line)}
+.ptable.md{display:block;margin:var(--s2) 0}
+.ptable.md .tfoot{padding:2px var(--s2)}
+.ptable.streaming table.data tbody tr:last-child td{color:var(--muted)}
+.ptable .empty-row td{color:var(--muted);font-style:italic}
+.ptable-full .ptable .tscroll{max-height:calc(100vh - 160px)}
+
+/* Elixir hub additions: table.data base (TS app.css), CSS-only "+N more rows" toggle, remote stub, phone */
+.ptable table.data{border-collapse:separate;border-spacing:0}
+.ptable table.data th,.ptable table.data td{border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.ptable table.data th{color:var(--fg-2)}
+.ptable table.data th.num,.ptable table.data td.num{text-align:right}
+.ptable table.data th.ctr,.ptable table.data td.ctr{text-align:center}
+.ptable table.data td code{font-size:.92em;white-space:nowrap}
+.ptable table.data tr.xrow{display:none}
+.ptable:has(> .tmore-cb:checked) table.data tr.xrow{display:table-row}
+.ptable .tmore{display:block;cursor:pointer;padding:3px var(--s2);font-size:var(--fs-sm);color:var(--accent);border-top:1px solid var(--line);user-select:none}
+.ptable .tmore:hover{text-decoration:underline}
+.ptable .tmore .l,.ptable:has(> .tmore-cb:checked) .tmore .m{display:none}
+.ptable:has(> .tmore-cb:checked) .tmore .l{display:inline}
+.ptable:has(> .tmore-cb:checked) .tscroll{max-height:none}
+.ptable .tbest{font-size:var(--fs-xs);color:var(--teal-fg)}
+.ptable .tremote{padding:6px var(--s2);font-size:var(--fs-sm);color:var(--muted)}
+.ptables{max-width:100%}
+.p-tabw .ptable,.f-tabw .ptable{margin:0}
+@media (max-width:640px){
+  .ptable{min-width:0;width:auto}
+  .ptable .tscroll{max-height:none}
+  .ptable table.data td{max-width:16em}
+  .ptable table.data td.wrap{min-width:12em;max-width:16em}
+}

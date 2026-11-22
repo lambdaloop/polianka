@@ -18,6 +18,7 @@ defmodule PoliankaWeb.Layouts do
         <link rel="stylesheet" href="/static/shell.css" />
         <link rel="stylesheet" href="/static/cards.css" />
         <link rel="stylesheet" href="/static/jobs.css" />
+        <link rel="stylesheet" href="/static/ptable.css" />
         <script defer src="/assets/phoenix/phoenix.min.js"></script>
         <script defer src="/assets/lv/phoenix_live_view.min.js"></script>
         <script defer src="/static/app.js"></script>
