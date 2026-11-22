@@ -2508,3 +2508,25 @@ a.f-doc{color:var(--fg-2);text-decoration:none;border:1px solid var(--line);bord
 .md-imgpath{font-family:var(--mono,monospace);font-size:var(--fs-sm,.85em);color:var(--muted);overflow-wrap:anywhere}
 .timgs{display:flex;flex-wrap:wrap;gap:var(--s2,.5rem);margin:var(--s2,.5rem) 0}
 .timgs img{max-width:min(100%,32rem);max-height:24rem;height:auto;border-radius:var(--r-sm,6px);border:1px solid var(--line);display:block}
+
+/* zoom lightbox (lightbox.js): images and mermaid diagrams, full viewport, wheel/pinch zoom, drag pan */
+dialog.zlb{border:0;padding:0;margin:0;width:100vw;height:100vh;height:100dvh;max-width:100vw;max-height:100vh;max-height:100dvh;background:transparent;overflow:hidden}
+dialog.zlb::backdrop{background:rgba(5,8,12,.9)}
+.zlb .zl-stage{position:absolute;inset:0;overflow:hidden;touch-action:none;cursor:zoom-in;user-select:none;-webkit-user-select:none}
+.zlb.zl-zoomed .zl-stage{cursor:grab}
+.zlb .zl-box{position:absolute;inset:0;pointer-events:none}
+.zlb .zl-el{position:absolute;display:block;max-width:none;max-height:none;pointer-events:auto;border-radius:var(--r-sm)}
+.zlb .zl-img{object-fit:contain;background:#fff;image-rendering:auto}
+.zlb .zl-svg{background:var(--surface-2);padding:0;overflow:visible}
+[data-theme=light] .zlb .zl-svg{background:#fff}
+.zlb .zl-bar{position:fixed;top:max(10px,env(safe-area-inset-top));right:10px;display:flex;gap:6px;align-items:center;z-index:2}
+.zlb .zl-bar a,.zlb .zl-bar button,.zlb .zl-nav{background:rgba(255,255,255,.16);color:#fff;border:0;border-radius:var(--r-pill);min-width:2.5rem;height:2.5rem;padding:0 .8rem;font:inherit;font-size:var(--fs-ui);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+.zlb .zl-bar a:hover,.zlb .zl-bar button:hover,.zlb .zl-nav:hover{background:rgba(255,255,255,.28)}
+.zlb .zl-count{color:#e5e7eb;font-size:var(--fs-sm);margin-right:4px}
+.zlb .zl-nav{position:fixed;top:50%;transform:translateY(-50%);font-size:1.6rem;z-index:2}
+.zlb .zl-prev{left:10px}.zlb .zl-next{right:10px}
+.zlb .zl-nav:disabled{opacity:.3;cursor:default}
+.zlb .zl-cap{position:fixed;left:0;right:0;bottom:max(10px,env(safe-area-inset-bottom));text-align:center;color:#e5e7eb;font-size:var(--fs-ui);pointer-events:none;padding:0 3.5rem;text-shadow:0 1px 2px #000}
+@media (max-width:640px){.zlb .zl-out,.zlb .zl-in{display:none}.zlb .zl-bar{right:6px;gap:4px}}
+.mmd-fig,.md-imgl,.timgs a{cursor:zoom-in}
+html.zl-on{overflow:hidden}
