@@ -48,6 +48,8 @@ defmodule PoliankaWeb.Router do
     get "/frag/jobs/:nid", JobsController, :show
     get "/frag/start/:aid", StartCardController, :show
     post "/frag/start/:aid/answer", StartCardController, :answer
+    get "/frag/spec/:aid", SpecCardController, :show
+    post "/frag/spec/:aid/answer", SpecCardController, :answer
     get "/blob/:sha", BlobController, :show
     get "/blob/:sha/d/:kind", BlobController, :derivative
     live_dashboard "/dashboard", metrics: Polianka.Telemetry

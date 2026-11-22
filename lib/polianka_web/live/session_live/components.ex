@@ -298,7 +298,7 @@ defmodule PoliankaWeb.SessionLive.Components do
       assign(assigns, id: to_string(g(a, :id)), take: g(a, :takeaway), q: q, opts: opts, status: status, kind: kind,
         kicker: PoliankaWeb.Read.Timeline.kicker(kind, status == "open"), node: node && to_string(node), atid: tid && to_string(tid), edit: edit?,
         # Start / access-request card: click opens the full popup (PoliankaWeb.StartCardController)
-        pop: access? && "/frag/start/#{g(a, :id)}?" <> URI.encode_query(if(node, do: [node: node], else: [topic: tid])))
+        pop: pop_url(a, access?, node, tid))
 
     ~H"""
     <div class={"card ask pcx ask-#{@kind} #{if @status != "open", do: @status}"} id={"#{@dom}-#{@id}"} data-pc={"ask:#{@id}"} data-node={@node}
@@ -328,6 +328,19 @@ defmodule PoliankaWeb.SessionLive.Components do
     """
   end
 
+  # Start / access-request and build-spec cards: a click opens the full card popup (start_card.js [data-pop])
+  defp pop_url(a, access?, node, tid) do
+    q = "?" <> URI.encode_query(if(node, do: [node: node], else: [topic: tid]))
+
+    cond do
+      access? -> "/frag/start/#{g(a, :id)}" <> q
+      PoliankaWeb.Components.SpecCard.spec?(stringify(a)) -> "/frag/spec/#{g(a, :id)}" <> q
+      true -> nil
+    end
+  end
+
+  defp stringify(a) when is_map(a), do: Map.new(a, fn {k, v} -> {to_string(k), v} end)
+
   attr :a, :map, required: true
   attr :from, :any, default: nil
   attr :dom, :string, default: "askd"
@@ -337,10 +350,15 @@ defmodule PoliankaWeb.SessionLive.Components do
     {kicker, take, verdict} = PoliankaWeb.Read.Timeline.outcome(assigns.a)
     assigns = assign(assigns, id: to_string(g(assigns.a, :id)), kicker: kicker, take: take, verdict: verdict,
       st: PoliankaWeb.Read.Timeline.status(assigns.a), at: PoliankaWeb.Read.Timeline.decided_time(assigns.a),
-      lines: PoliankaWeb.Read.Timeline.answer_lines(assigns.a))
+      lines: PoliankaWeb.Read.Timeline.answer_lines(assigns.a),
+      # a decided build spec still opens its full spec on click
+      pop: PoliankaWeb.Components.SpecCard.spec?(stringify(assigns.a)) &&
+        pop_url(assigns.a, false, g(assigns.a, :node) || g(assigns.a, :session), g(assigns.a, :topic)))
 
     ~H"""
-    <div class={"mnr cline xrow ask-done ask-#{@st} muted"} id={"#{@dom}-#{@id}"} data-pc={"ask:#{@id}"} phx-click={Phoenix.LiveView.JS.toggle_class("x-open")}>
+    <div class={"mnr cline xrow ask-done ask-#{@st} muted"} id={"#{@dom}-#{@id}"} data-pc={"ask:#{@id}"}
+      data-pop={@pop} tabindex={@pop && "0"} title={@pop && "Open the full spec"}
+      phx-click={!@pop && Phoenix.LiveView.JS.toggle_class("x-open")}>
       <span class="mnr-s">{@kicker}<span :if={@from}> · {@from}</span> · {@take} → <b>{@verdict}</b><span :if={@at} class="ask-at"> · {@at}</span></span>
       <ul :if={length(@lines) > 1} class="ask-lines"><li :for={{q, txt} <- @lines}><span class="q">{q}</span> → {txt}</li></ul>
     </div>
