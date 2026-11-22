@@ -101,4 +101,23 @@ defmodule PoliankaWeb.HubfixTest do
       assert (:binary.match(html, "row-5") |> elem(0)) < (:binary.match(html, "row-6") |> elem(0))
     end
   end
+
+  describe "B31 stale rootless topics" do
+    alias PoliankaWeb.Sidebar
+    @now ~U[2026-01-01 12:00:00Z]
+
+    test "offline >10min with live non-root sessions is no_root" do
+      t = %{id: "t1", online: false, updated_at: "2026-01-01T11:30:00Z"}
+      assert {"no_root", _} = Sidebar.rel_stale(t, [%{id: "a", status: "running"}], @now)
+      assert nil == Sidebar.rel_stale(t, [%{id: "a", status: "stopped"}], @now)
+      assert nil == Sidebar.rel_stale(%{t | online: true}, [%{id: "a", status: "running"}], @now)
+      assert nil == Sidebar.rel_stale(%{t | updated_at: "2026-01-01T11:55:00Z"}, [%{id: "a", status: "running"}], @now)
+    end
+
+    test "model carries the flag" do
+      t = %{id: "t1", title: "T", online: false, updated_at: "2000-01-01T00:00:00Z"}
+      m = Sidebar.model_topic(t, "r", [%{id: "r", status: "idle"}, %{id: "a", status: "running", created_at: "x"}])
+      assert {"no_root", _} = m.rel_stale
+    end
+  end
 end
