@@ -6,3 +6,7 @@ deps/
 _build_*/
 tmp/
 priv/bin/
+# worktree symlinks (lanes link deps/.pixi from the repo root)
+/.pixi
+/deps
+/_build

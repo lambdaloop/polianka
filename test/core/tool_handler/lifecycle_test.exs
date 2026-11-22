@@ -94,6 +94,8 @@ defmodule Polianka.Core.ToolHandler.LifecycleTest do
     assert r["ok"], inspect(r)
     assert text(r) =~ "kid reopened"
     assert status(h, kid) != "complete"
+    # C46: the stopped process is relaunched (edge resume) before the follow-up
+    assert_receive {:pushed, %{"cmd" => %{"op" => "resume", "session" => ^kid, "reason" => "reopened"}}}
   end
 
   test "hub_session archive is manager only and validates op", %{h: h} do

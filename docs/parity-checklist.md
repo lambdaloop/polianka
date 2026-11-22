@@ -39,17 +39,17 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C26 | Lili stop recorded (stopped_by), never auto-resumed | partial | visible | host-tools | done e2334e3 d22d2ed |
 | C27 | Cost reconcile via get_session_stats + context usage | partial | visible | host-tools | done 4b7d70f |
 | C28 | Reviewer sessions: results.onChildSettled | missing | visible | host-tools | open: outside lane files (glue/other lane) |
-| C3 | Model resolution / `model_unavailable` refusal | missing | visible | host-tools | open: outside lane files (glue/other lane) |
+| C3 | Model resolution / `model_unavailable` refusal | missing | visible | host-tools | done e9448ca (+glue server.ex default_ctx models) |
 | C30 | guard.audit post-turn audit (audit.auto) | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | C32 | Watch nudge (polianka.watch_nudge) | missing | visible | host-tools | open: outside lane files (glue/other lane) |
 | C34 | report.json / report.snapshot | missing | visible | host-tools | done 899fc9b |
-| C37 | status computation (working tool+elapsed, waiting_ask, on hold, stopped_by, completing) | partial | visible | host-tools | open: outside lane files (glue/other lane) |
-| C38 | session.status board fields (report_takeaway, last_post, waiting_on, cost, context, sandbox_state, autonomy) | partial | visible | host-tools | open: outside lane files (glue/other lane) |
+| C37 | status computation (working tool+elapsed, waiting_ask, on hold, stopped_by, completing) | partial | visible | host-tools | partial d18bff5: SessionStatus helper; emitter in glue |
+| C38 | session.status board fields (report_takeaway, last_post, waiting_on, cost, context, sandbox_state, autonomy) | partial | visible | host-tools | partial d18bff5: SessionStatus helper; emitter in glue |
 | C4 | Access spec parse + accessRt.propose at spawn | partial | visible | host-tools | done 95f41e7 |
 | C41 | Start-failure card (Retry/Stop ask), retryStart, settleAfterFailedIdleStart, kickoffFromCard | missing | visible | host-tools | open: outside lane files (glue/other lane) |
 | C43 | complete_session now / after_turn (completing, finalizeComplete) | partial | visible | host-tools | done ac24db2 |
 | C44 | Pause (session.paused) | missing | visible | host-tools | done e2334e3 |
-| C46 | Reopen completed session (session.reopened) | partial | visible | host-tools | open: outside lane files (glue/other lane) |
+| C46 | Reopen completed session (session.reopened) | partial | visible | host-tools | done 7d3684d (+glue runtime resume reason) |
 | C51 | Handoff (session.handoff, ho.onSettled, preparing/switching) | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | C52 | Session proposals (proposal.created / proposal_*) | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | C53 | sandbox.changed | missing | visible | host-tools | done e2334e3 |
@@ -73,7 +73,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G47 | Claims (TUI take-over: stop host, pty in sandbox, resume) | missing | visible | host-access | dropped: TUI claims never used (L-7JGF-0060), §4.2 |
 | G52 | pi host: clear_queue / send_now | missing | visible | host-pi | verify |
 | G53 | pi host: set_model / set_thinking_level / compact / stats / models | missing | visible | host-pi | verify |
-| G59 | pi-sync: jcode↔pi harness switch (export/import delta, model pref, cost) | missing | visible | host-pi | verify |
+| G59 | pi-sync: jcode↔pi harness switch (export/import delta, model pref, cost) | done 2b60fd4 | visible | host-pi | verify |
 | G6 | onPreApproval (manager pre-approves a gate) | missing | visible | host-access | done 8021991 |
 | J1 | Steer while busy → soft_interrupt | partial | visible | host-session | verify |
 | J10 | Stop/abort ordered with sends (later msg held for next turn) | partial | visible | host-session | verify |
@@ -113,7 +113,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R6 | Wake budget (6 per 14h) + polianka.wake delivery | done fa8ac7c | visible | host-root | done fa8ac7c (watch wakes count in root budget) |
 | R8 | Ledger card in prompt | done (lane-proot + bf4b9b0 ledger lines fed) | visible | host-root | done bf4b9b0 |
 | R9 | polianka.ledger_refresh / ledger_delta / session_delta | missing | visible | host-root | verify |
-| X12 | TUI-typed prompt → hub transcript | partial | visible | host-tools | open: outside lane files (glue/other lane) |
+| X12 | TUI-typed prompt → hub transcript | partial | visible | host-tools | partial e9448ca: HumanInput helper; glue server.ex foreign_users |
 | X5 | contact_parent reason "done" → session.reported + report.json | partial | visible | host-tools | done 899fc9b |
 | X7 | 26 protocol events never emitted by Elixir | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | X8 | Cost tracking + persistence | partial | visible | host-tools | done 4b7d70f (pricing parity unverified) |
@@ -123,8 +123,8 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C29 | studioRt.end turn record / changed-files chip | missing | minor | host-tools | open: outside lane files (glue/other lane) |
 | C31 | restartPending deferred host restart | missing | minor | host-tools | open: outside lane files (glue/other lane) |
 | C35 | noteCommit → reports commits block | missing | minor | host-tools | open: outside lane files (glue/other lane) |
-| C39 | refreshWork (s.work outstanding snapshot) | missing | minor | host-tools | open: outside lane files (glue/other lane) |
-| C5 | Fork context (refused for jcode) | missing | minor | host-tools | open: outside lane files (glue/other lane) |
+| C39 | refreshWork (s.work outstanding snapshot) | missing | minor | host-tools | partial d18bff5: SessionStatus helper; emitter in glue |
+| C5 | Fork context (refused for jcode) | missing | minor | host-tools | done e9448ca |
 | C50 | node.snapshot emission | partial | minor | host-tools | open: outside lane files (glue/other lane) |
 | G23 | Access within parent → auto start | missing | minor | host-access | open |
 | G24 | autoAdd write entry (polianka auto_add) | partial | minor | host-access | open |
@@ -136,7 +136,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G56 | pi host: extension loading / dedupe / drop polianka pkg | partial | minor | host-pi | verify |
 | G57 | pi host: project trust, child cache retention, env | missing | minor | host-pi | verify |
 | G58 | pi host: fire throttle for UI events | missing | minor | host-pi | verify |
-| G60 | pi-import: seed jcode session from pi topic | missing | minor | host-pi | verify |
+| G60 | pi-import: seed jcode session from pi topic | done 2b60fd4 | minor | host-pi | verify |
 | G7 | Duplicate-intent detection (dupIntent) | missing | minor | host-access | dropped: guard intent dedupe (kernel sandbox) |
 | J17 | text_replace handling | missing | minor | host-session | verify |
 | J23 | Session stats (get_session_stats) | missing | minor | host-session | verify |
@@ -189,7 +189,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B85 | Recovery asked Lili about in-doubt effects; finished sessions got Retry/Stop cards after crash | partial | minor | host-session | verify |
 | B86 | Rename lost on stale snapshot/hello; renamed topic lost dev/topics folder | partial | minor | host-session | verify |
 | B87 | Tool result lost its call row when page window split the pair | partial | minor | host-root | verify |
-| B88 | write/edit args and tool-call args truncated too hard; edit diff lost | partial | minor | host-tools | open: outside lane files (glue/other lane) |
+| B88 | write/edit args and tool-call args truncated too hard; edit diff lost | partial | minor | host-tools | done e9448ca (+glue server.ex @tool_in_cap) |
 | B89 | Context usage was not shown | still present | minor | host-session | verify |
 
 ## Hub features (hub-parity-review/parity.md)

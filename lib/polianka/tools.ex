@@ -357,6 +357,8 @@ defmodule Polianka.Tools do
     |> put_some("actor", ctx[:actor])
     |> put_some("last_human", ctx[:last_human])
     |> put_some("last_settled_at", ctx[:last_settled_at])
+    # C3: the session's available models; core's hub_spawn resolves an explicit model against them
+    |> put_some("models", ctx[:models])
   end
 
   defp put_some(m, _k, nil), do: m

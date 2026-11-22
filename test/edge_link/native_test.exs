@@ -40,4 +40,17 @@ defmodule Polianka.EdgeLink.NativeTest do
     err = link(%{"ev" => "tool_done", "call_id" => "c2", "name" => "read", "output" => "", "error" => "denied"})
     assert [_, %{"text" => "denied", "tool" => %{"error" => "denied"}}] = Native.entries(err)
   end
+
+  # B88: write/edit args keep 256 kB, other tools 16 kB; args_cut says what was cut; edit diff kept
+  test "tool args capped per tool with args_cut, edit diff kept" do
+    big = String.duplicate("x\n", 20_000)
+    w = link(%{"ev" => "tool_done", "call_id" => "cw", "name" => "write", "input" => %{"path" => "a", "content" => big}, "output" => "ok"})
+    assert [%{"tool" => %{"args" => %{"content" => ^big}} = t}, _] = Native.entries(w)
+    refute Map.has_key?(t, "args_cut")
+    b = link(%{"ev" => "tool_done", "call_id" => "cb", "name" => "bash", "input" => %{"command" => big}, "output" => "ok"})
+    assert [%{"tool" => %{"args" => %{"command" => c}, "args_cut" => %{"command" => 20_001}}}, _] = Native.entries(b)
+    assert byte_size(c) <= 16 * 1024 + 3
+    e = link(%{"ev" => "tool_done", "call_id" => "ce", "name" => "edit", "input" => %{}, "output" => "ok", "details" => %{"diff" => " 1 a\n-2 b\n+2 c"}})
+    assert [_, %{"tool" => %{"diff" => " 1 a\n-2 b\n+2 c"}}] = Native.entries(e)
+  end
 end

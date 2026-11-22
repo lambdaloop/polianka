@@ -34,6 +34,7 @@ defmodule Polianka.Adopt do
   """
   require Logger
   alias Polianka.Adopt.{Lock, TsTopic}
+  alias Polianka.Pi.Switch
   alias Polianka.Edge.Runtime
 
   @timeout 60_000
@@ -64,6 +65,7 @@ defmodule Polianka.Adopt do
     dl = deadline(opts)
     rt = opts[:runtime] || Runtime
     with :ok <- recover(folder, slug, opts),
+         :ok <- pi_switch_in(folder, slug, opts),
          {:ok, t} <- list(folder, slug, opts),
          picks = pick(t, opts),
          :ok <- if(picks == [] and manager(t, opts) == nil, do: {:error, :no_adoptable_sessions}, else: :ok),
@@ -110,6 +112,7 @@ defmodule Polianka.Adopt do
            :ok <- save(t, %{rec | "phase" => "adopting"}),
            :ok <- adopt_all(t2, rt, topic, ids, mgr, opts),
            {:ok, res} <- wait_live(rt, Enum.map(all, & &1.id), dl, Enum.map(all, &%{id: &1.id, jsid: &1.jsid, home: &1.home, role: &1.role || "worker"})),
+           _ = if(mgr, do: Switch.take_pending_model(mgr.home)),
            :ok <- setrt(rt, topic, "elixir", false),
            :ok <- save(t, %{rec | "phase" => "adopted"}),
            :ok <- if(mgr, do: announce(t, topic, mgr, opts), else: :ok) do
@@ -197,6 +200,7 @@ defmodule Polianka.Adopt do
              do: {id, %{"status" => "paused", "status_reason" => "settled", "outer_pid" => nil}}
     with [] <- bad,
          :ok <- wait_daemons_gone(runs, opts, dl),
+         _ = pi_switch_out(t, rec),
          :ok <- setrt(rt, topic, "ts", true),
          :ok <- TsTopic.update_rows(t.folder, t.entry, rows),
          :ok <- accepted(Runtime.handle(rt, %{"op" => "drop_lock", "topic" => topic})),
@@ -209,6 +213,23 @@ defmodule Polianka.Adopt do
       e -> e
     end
   end
+
+  # G59/G60: the root home's topic.json before the switch. A topic started in pi (no topic.json, pi's root session
+  # file names it) is adopted with pi's conversation, cost and model; a topic pi went on with since the last
+  # switch gets pi's new turns. A live pi root refuses the switch.
+  defp pi_switch_in(folder, slug, opts) do
+    folder = TsTopic.realpath(folder)
+    home = opts[:root_home] || TsTopic.root_home(folder, slug, opts[:state_dir] || TsTopic.state_dir())
+    case Switch.prepare_jcode_root(home, folder, slug, Keyword.take(opts, [:find])) do
+      {:ok, _} -> :ok
+      e -> e
+    end
+  end
+
+  # the manager's jcode conversation, model and cost into the topic's pi session file once its daemon is gone,
+  # so pi (or a TS root) can resume the topic with it
+  defp pi_switch_out(t, %{"manager" => %{"home" => home}}) when is_binary(home), do: Switch.finish_jcode_root(home, t.folder, t.slug)
+  defp pi_switch_out(_t, _rec), do: 0
 
   defp relaunch_unless_held(t, rec, opts, dl) do
     case Lock.read(rec["lock"]) do

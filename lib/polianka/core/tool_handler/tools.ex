@@ -54,7 +54,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
       # who started the turn and Lili's latest words (Polianka.Tools frame): hub_session D53, hub_delegate
       actor: frame["actor"],
       last_human: frame["last_human"],
-      last_settled_at: frame["last_settled_at"]
+      last_settled_at: frame["last_settled_at"],
+      # C3: the caller's available models (`[%{"provider", "id"}]`); nil = catalog unknown, the model passes through
+      models: frame["models"]
     }
   end
 
@@ -339,8 +341,18 @@ defmodule Polianka.Core.ToolHandler.Tools do
       match?({:error, _}, plan) ->
         {:error, "hub_spawn: " <> elem(plan, 1)}
 
+      # C5 (children.ts plan): jcode cannot fork a context
+      a["context"] == "fork" and (a["harness"] || "jcode") == "jcode" ->
+        {:error, ~s(hub_spawn: refused: Cross-harness and jcode forks are not supported; use context:"fresh")}
+
+      # C3: the model resolves against the caller's catalog before launch
+      match?({:error, _}, model = spawn_model(a, ctx)) ->
+        {:error, "hub_spawn: " <> elem(model, 1)}
+
       true ->
       {:ok, plan} = plan
+      {:ok, model, thinking} = spawn_model(a, ctx)
+      a = a |> Map.put("model", model) |> Map.put("thinking", a["thinking"] || thinking)
       sid = oid(ctx, "s")
       parent = Db.get(ctx.proj, "sessions", ctx.session)
       name = a["name"] || "child-#{String.slice(ctx.key, -6, 6)}"
@@ -1311,6 +1323,27 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
+  # C3 (children.ts plan): an explicit model resolves against the available models (exact provider/id,
+  # id, then fragment); unknown -> model_unavailable. No catalog (nil / []) or another harness's
+  # provider/id passes through: the host validates its own.
+  defp spawn_model(a, ctx) do
+    models = ctx[:models]
+    m = a["model"]
+    cond do
+      blank?(m) or not is_list(models) or models == [] -> {:ok, m, nil}
+      a["harness"] not in [nil, "jcode"] and String.contains?(to_string(m), "/") -> {:ok, m, nil}
+      true ->
+        prefer = case g(Db.get(ctx.proj, "sessions", ctx.session), "model") do
+          p when is_binary(p) -> p |> String.split("/") |> hd()
+          _ -> nil
+        end
+        case Polianka.Tools.Models.resolve(m, models, prefer) do
+          {:ok, r, th} -> {:ok, "#{r["provider"]}/#{r["id"]}", th}
+          {:error, e} -> {:error, "model_unavailable: #{m} (#{e}; available: #{Polianka.Tools.Models.summary(models, 12)})"}
+        end
+    end
+  end
+
   defp session_op("complete", rec, a, ctx, {actor, via}) do
     kids = if a["children"] == "keep", do: [], else: Enum.reject(descendants(ctx, rec["id"]), &(&1["status"] == "complete"))
     all = [rec | kids]
@@ -1332,10 +1365,18 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp session_op("reopen", rec, a, ctx, {actor, via}) do
     status = if rec["status"] == "complete", do: "idle", else: rec["status"]
     text = if is_binary(a["text"]) and String.trim(a["text"]) != "", do: a["text"]
-    routed = if text, do: deliver(ctx, rec["id"], "follow_up", text), else: {:ok, :recorded}
+    # C46: a completed / stopped session has no process: relaunch it from its session file (edge resume)
+    # before any follow-up, which then queues behind the relaunch on the same durable link
+    relaunch = rec["status"] in ["complete", "stopped", "killed", "paused", "errored"]
+    routed =
+      with {:ok, _} <- (if relaunch, do: edge_cmd(ctx, rec["id"], "reopen:#{ctx.key}:#{rec["id"]}",
+                          %{"op" => "resume", "session" => rec["id"], "topic" => ctx.topic, "reason" => "reopened", "actor" => actor}),
+                        else: {:ok, :live}) do
+        if text, do: deliver(ctx, rec["id"], "follow_up", text), else: {:ok, :recorded}
+      end
     case routed do
       {:ok, _} ->
-        p = %{"actor" => actor, "via" => via, "prev_completed_at" => rec["completed_at"], "prev_outcome" => rec["outcome"], "with_message" => text != nil}
+        p = %{"actor" => actor, "via" => via, "prev_completed_at" => rec["completed_at"], "prev_outcome" => rec["outcome"], "with_message" => text != nil, "relaunched" => relaunch}
         ok([on(ev(ctx, 0, "session.reopened", p, "↺ #{rec["name"]} reopened"), rec["id"])], "↺ #{rec["name"]} reopened (#{status}).", %{"session" => rec["id"], "status" => status})
       {:error, e} -> {:error, "hub_session: #{e}"}
     end
