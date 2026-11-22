@@ -127,5 +127,18 @@ defmodule Polianka.Watches do
   @doc "The owner session is live again: deliver the wakes held while it was away."
   def owner_resumed(hub, owner), do: GenServer.cast(hub, {:owner_resumed, owner})
 
+  @doc """
+  The web `watch_ctl` op (TS actions.ts watch_ctl): `%{"guard" => g, "op" => "reset_guard"}` clears a tripped
+  (advisory or hard-stopped) guard as Lili; `%{"watch" => id, "op" => "check_now"}` runs a check now.
+  """
+  def ctl(hub, %{"op" => "reset_guard"} = a, by) do
+    g = to_string(a["guard"] || a["group"] || "default")
+    reset_guard(hub, g, Map.merge(%{"kind" => "human", "via" => "web"}, Core.stringify(by || %{})))
+    {:ok, (guards(hub)[g] || %{})["state"] || "ok"}
+  end
+
+  def ctl(hub, %{"op" => "check_now", "watch" => w}, _by) when is_binary(w), do: check_now(hub, w)
+  def ctl(_, a, _), do: {:error, "watch_ctl: unknown op #{inspect(a["op"])}"}
+
   def hub_up(hub, up), do: GenServer.call(hub, {:hub_up, up})
 end
