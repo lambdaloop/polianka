@@ -91,14 +91,14 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J8 | Clear queue (cancel_soft_interrupts_by_id + drop follow-ups) | missing | visible | host-session | verify |
 | J9 | queue_update events (pending steering/followUp lists to hub) | missing | visible | host-session | verify |
 | R11 | Stale release watch + topic.relaunched | partial | visible | host-root | verify |
-| R15 | Compress/compact nudge (maybeCompact 150k) | missing | visible | host-root | verify |
+| R15 | Compress/compact nudge (maybeCompact 150k) | partial | visible | host-root | a9e709c Root.Compact policy+test; session turn-end hook in glue (session/server.ex) |
 | R16 | rpc compact / clear_queue / get_state / get_session_stats / get_available_models / get_messages | partial | visible | host-root | verify |
 | R17 | control.applied pause / hold / pause_all | missing | visible | host-root | verify |
 | R2 | input.received marking for human input (presence credit, lili_note to named children) | done (lane-proot + 996d336 named-child note) | visible | host-root | done 996d336 |
 | R20 | set_mode + mode.changed + polianka.mode | done (lane-proot) | visible | host-root | verify |
 | R21 | Presence (presence/presence_ping cmds, presence.changed, Presence class) | partial | visible | host-root | verify |
 | R22 | Assumptions (assumption.made, polianka.assumption/override) | missing | visible | host-root | verify |
-| R27 | answer_ask human-only for access/action asks (D51/D71) | partial | visible | host-root | verify |
+| R27 | answer_ask human-only for access/action asks (D51/D71) | done | visible | host-root | done 1b24296 |
 | R28 | UI dialogs (ui.dialog_opened/closed, ui_response, askResolvedNotice) | dropped | visible | host-root | dropped by spec (still-open.md) |
 | R3 | input.delivered event | done (lane-proot) | visible | host-root | verify |
 | R31 | delegate cmd (polianka.delegate) | missing | visible | host-root | verify |
