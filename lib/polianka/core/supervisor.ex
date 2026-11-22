@@ -26,6 +26,7 @@ defmodule Polianka.Core.Supervisor do
       warmer(),
       export_view(),
       rollback(),
+      search(),
       %{
         id: PoliankaWeb.Supervisor,
         type: :supervisor,
@@ -45,6 +46,9 @@ defmodule Polianka.Core.Supervisor do
   defp rollback do
     if path = Application.get_env(:polianka, :rollback_db), do: {Polianka.Rollback, path: path}
   end
+
+  # search.db: FTS5 over events and transcripts, rebuildable, backfills once (§6.2)
+  defp search, do: if(Application.get_env(:polianka, :search, true), do: Polianka.Search)
 
   defp warmer, do: if(Application.get_env(:polianka, :warm_topics, true), do: Polianka.Topic.Warmer)
 end

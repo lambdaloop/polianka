@@ -9,7 +9,7 @@ defmodule PoliankaWeb.PagesTestEndpoint do
 
       {:ok, pid} = PoliankaWeb.Endpoint.start_link()
       Process.unlink(pid)
-      ExUnit.Callbacks.on_exit(fn -> Process.exit(pid, :shutdown) end)
+      ExUnit.Callbacks.on_exit(fn -> if Process.alive?(pid), do: Supervisor.stop(pid) end)
     end
 
     :ok

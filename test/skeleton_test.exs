@@ -14,6 +14,9 @@ defmodule Polianka.SkeletonTest do
     Application.put_env(:polianka, PoliankaWeb.Endpoint,
       Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
         server: false, secret_key_base: String.duplicate("k", 64)))
+    # LiveView test files start a bare endpoint and may leave it running
+    # (a supervisor ignores exit signals from non-parents: stop it synchronously)
+    if pid = Process.whereis(PoliankaWeb.Endpoint), do: Supervisor.stop(pid)
     {:ok, _} = Supervisor.start_child(Polianka.Roles, Polianka.Core.Supervisor)
     on_exit(fn ->
       Supervisor.terminate_child(Polianka.Roles, Polianka.Core.Supervisor)
