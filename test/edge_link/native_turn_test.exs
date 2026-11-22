@@ -63,7 +63,7 @@ defmodule Polianka.EdgeLink.NativeTurnTest do
              "cost" => %{"cost_usd" => 0.75, "tokens" => 1_100_000}} = s
     refute t.active
 
-    [ended, status] = Native.protocol_events(link(%{"ev" => "turn_done", "id" => "j:td:1", "sid" => "s_1", "turn" => s}))
+    [ended, %{"type" => "session.reported", "payload" => %{"reason" => "done"}}, status] = Native.protocol_events(link(%{"ev" => "turn_done", "id" => "j:td:1", "sid" => "s_1", "turn" => s}))
     assert %{"type" => "turn.ended", "payload" => %{"outcome" => "done", "cost_delta_usd" => 0.75, "tools_used" => ["bash", "read"],
              "last_text_excerpt" => "all done", "duration_s" => 2.5}} = ended
     assert %{"type" => "session.status", "id" => "session.status:j:td:1", "node" => "s_1", "payload" => %{"cost_usd" => 0.75}} = status
@@ -74,7 +74,7 @@ defmodule Polianka.EdgeLink.NativeTurnTest do
           |> Turn.observe(%{"ev" => "error", "message" => "overloaded_error"}, 4_200)
     {s2, _} = Turn.finish(t, %{"ev" => "turn_done"}, 5_000)
     assert %{"outcome" => "errored", "error" => "overloaded_error", "cost_delta_usd" => 0.25, "tools_used" => [], "cost" => %{"cost_usd" => 1.0}} = s2
-    assert [_, %{"type" => "turn.error", "payload" => %{"error_class" => "overloaded", "retryable" => true}}, _] =
+    assert [_, %{"type" => "turn.error", "payload" => %{"error_class" => "overloaded", "retryable" => true}}, %{"type" => "session.reported"}, _] =
              Native.protocol_events(link(%{"ev" => "turn_done", "id" => "j:td:2", "sid" => "s_1", "turn" => s2}))
   end
 
