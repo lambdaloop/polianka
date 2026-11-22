@@ -19,6 +19,12 @@ defmodule PoliankaWeb.HubfixTest do
       end
     end
 
+    # B32: the newest page; a late entry (ord 3) is stored between rows already shown
+    def transcript("p32", _opts) do
+      ords = :persistent_term.get({__MODULE__, :p32}, [1, 2, 4])
+      {:ok, %{entries: Enum.map(ords, &%{entry_id: "m#{&1}", ord: &1, kind: "user", text: "row-#{&1}"}), cursor: nil}}
+    end
+
     def open_asks(_), do: {:ok, []}
     def models(_), do: {:ok, %{models: [], current: "m", effort: "low"}}
   end
@@ -69,6 +75,30 @@ defmodule PoliankaWeb.HubfixTest do
       assert has_element?(lv, "details.entry.tool[data-call=x]", "cmd x")
       assert render(lv) =~ "RESULT-X"
       assert length(Regex.scan(~r/<details[^>]*data-call="x"/, render(lv))) == 1
+    end
+  end
+
+  describe "B32 transcript order" do
+    setup do
+      Application.put_env(:polianka, :web_read, StubRead)
+      :persistent_term.put({StubRead, :p32}, [1, 2, 4])
+      on_exit(fn -> Application.delete_env(:polianka, :web_read) end)
+      {:ok, conn: build_conn() |> Plug.Test.init_test_session(%{"user" => "lili"})}
+    end
+
+    test "a late entry lands at its position, every row once", %{conn: conn} do
+      {:ok, lv, _} = live(conn, "/n/p32")
+      :persistent_term.put({StubRead, :p32}, [1, 2, 3, 4, 5])
+      send(lv.pid, {:topic_events, "t1", [%{node: "p32", type: "transcript.entry"}]})
+      html = render(lv)
+      pos = for i <- 1..5, do: :binary.match(html, "row-#{i}") |> elem(0)
+      assert pos == Enum.sort(pos)
+      for i <- 1..5, do: assert(length(:binary.matches(html, "row-#{i}<")) <= 1 and length(Regex.scan(~r/id="e-m#{i}"/, html)) == 1)
+      # appends alone keep the stream (no rebuild needed) and stay in order
+      :persistent_term.put({StubRead, :p32}, [1, 2, 3, 4, 5, 6])
+      send(lv.pid, {:topic_events, "t1", [%{node: "p32"}]})
+      html = render(lv)
+      assert (:binary.match(html, "row-5") |> elem(0)) < (:binary.match(html, "row-6") |> elem(0))
     end
   end
 end
