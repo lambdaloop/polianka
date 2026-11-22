@@ -288,6 +288,7 @@ defmodule Polianka.Root.Server do
   end
 
   def handle_info(:sweep, st) do
+    follow_events(st)
     st = st |> schedule_sweep() |> subscribe()
     t = now(st)
     # TS redeliverMs. An accepted batch sits in the session's persisted follow-up queue while we watch
@@ -363,6 +364,15 @@ defmodule Polianka.Root.Server do
 
   def handle_info({:session_event, sid, %{"ev" => "session_errored"}}, %State{root_sid: sid} = st),
     do: {:noreply, st |> unsend_accepted() |> retry()}
+
+  # obligations from the topic's committed events (TS root.ts writers): messages owed an answer,
+  # answers sent, waiting_on, sessions that ended
+  def handle_info({:appended, topic, evs}, %State{topic: topic} = st) do
+    obl = obl_from_events(st.obl || Obligations.new(), st.root_sid, evs, now(st))
+    {:noreply, if(obl == st.obl, do: st, else: save(%{st | obl: obl}))}
+  end
+
+  def handle_info({:appended, _, _}, st), do: {:noreply, st}
 
   def handle_info({:idle_at, seq, true}, st), do: {:noreply, confirm_accepted(st, seq)}
 
@@ -566,6 +576,8 @@ defmodule Polianka.Root.Server do
 
         run_task(fn ->
           {_, lines} = Polianka.Root.Sweep.run(o, seen)
+          kids = obligation_kids(o, st.root_sid)
+          if kids, do: put_obligation_children(me, kids)
           Enum.each(lines, &GenServer.call(me, {:surfaced, &1["key"], &1["line"]}, @call_ms))
         end)
 
@@ -697,5 +709,58 @@ defmodule Polianka.Root.Server do
       _ -> true
     end
   end
+
+
+  @doc false
+  # pure: fold committed events into the obligations store
+  def obl_from_events(obl, root, evs, now) do
+    Enum.reduce(evs, obl, fn ev, obl ->
+      p = ev["payload"] || %{}
+      case {ev["type"], is_binary(p["from"]), is_list(p["waiting_on"])} do
+        {"input.received", true, _} ->
+          cond do
+            p["node"] == root and p["from"] != root and p["reason"] in [nil, "message", "blocked"] ->
+              Obligations.note_message(obl, p["from"], to_string(p["text"] || ""), now)
+            p["from"] == root and is_binary(p["node"]) and p["node"] != root ->
+              Obligations.answered(obl, p["node"])
+            true -> obl
+          end
+        {"session.status", _, true} ->
+          sid = p["node"] || ev["node"]
+          ids = Enum.flat_map(p["waiting_on"], fn
+            t when is_binary(t) -> [t]
+            %{"id" => t} when is_binary(t) -> [t]
+            %{"session" => t} when is_binary(t) -> [t]
+            _ -> []
+          end)
+          if is_binary(sid), do: Obligations.declare_waiting(obl, sid, ids, now), else: obl
+        {t, _, _} when t in ["session.stopped", "session.completed", "session.archived"] ->
+          sid = p["node"] || ev["node"]
+          if is_binary(sid), do: Obligations.forget(obl, sid), else: obl
+        _ -> obl
+      end
+    end)
+  end
+
+  defp follow_events(st) do
+    unless Process.get(:obl_followed) do
+      if Process.whereis(Polianka.PubSub) && Polianka.PubSubSafe.subscribe(Polianka.EventStore.events_channel()) == :ok,
+        do: Process.put(:obl_followed, true)
+    end
+    st
+  end
+
+  defp obligation_kids(%{read: read}, root) do
+    case cb_call(read, ["sessions"]) do
+      rows when is_list(rows) ->
+        rows |> Enum.filter(&(is_map(&1) and &1["id"] != root and &1["status"] not in ["complete", "stopped", "killed"]))
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  defp cb_call({m, f, a}, args), do: apply(m, f, a ++ args)
+  defp cb_call(fun, args) when is_function(fun), do: apply(fun, args)
 
 end
