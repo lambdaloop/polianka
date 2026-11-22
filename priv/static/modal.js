@@ -1,0 +1,41 @@
+// Server-rendered <dialog open phx-hook="AutoModal">: LiveView owns whether it exists or is open; this hook
+// promotes it to a real modal (top layer: centred, backdrop, never clipped or left in the page flow) and
+// routes Esc / backdrop clicks to its [data-dlg-close] button, so the server state stays the source of truth.
+(function () {
+  "use strict";
+  if (window.__plkAutoModal) return;
+  window.__plkAutoModal = true;
+  var Hooks = window.PoliankaHooks || (window.PoliankaHooks = {});
+
+  function modal(d) { try { return d.matches(":modal"); } catch (e) { return false; } }
+  function closeBtn(d) { return d.querySelector("[data-dlg-close]"); }
+  function dismiss(d) { var b = closeBtn(d); if (b) b.click(); else d.close(); }
+
+  Hooks.AutoModal = {
+    mounted: function () {
+      var d = this.el;
+      // Esc: the server closes it when the dialog has its own phx-window-keydown, else the close button does
+      d.addEventListener("cancel", function (e) {
+        e.preventDefault();
+        if (!d.hasAttribute("phx-window-keydown")) dismiss(d);
+      });
+      // a press that starts and ends on the backdrop (the dialog box itself, outside its body) closes it
+      var downOnSelf = false;
+      d.addEventListener("pointerdown", function (e) { downOnSelf = e.target === d; });
+      d.addEventListener("click", function (e) { if (e.target === d && downOnSelf) dismiss(d); downOnSelf = false; });
+      this.sync();
+    },
+    updated: function () { this.sync(); },
+    sync: function () {
+      var d = this.el, want = d.hasAttribute("open");
+      if (want && !modal(d)) {
+        d.removeAttribute("open");
+        try { d.showModal(); } catch (e) { d.setAttribute("open", ""); }
+        var f = d.querySelector("[autofocus]");
+        if (f) f.focus();
+      } else if (!want && modal(d)) {
+        d.close();
+      }
+    }
+  };
+})();

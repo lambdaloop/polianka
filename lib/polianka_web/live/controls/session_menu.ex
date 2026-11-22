@@ -117,14 +117,14 @@ defmodule PoliankaWeb.Controls.SessionMenu do
         can_send_now: not proc and status == "working",
         can_relaunch: root and is_binary(get(n, :topic)),
         can_rename: root and is_binary(get(n, :topic)),
-        can_archive: not root and status in ~w(complete stopped),
+        can_archive: not root and not proc and status not in ~w(working asking),
         close: assigns.on_close || JS.push("close", target: assigns.myself),
         actions_override: Map.get(assigns, :actions)
       )
 
     ~H"""
     <div id={@id}>
-      <dialog :if={@show and not @completing} class="cdlg smenu" id={"#{@id}-dlg"} open data-autoshow phx-window-keydown={@close} phx-key="Escape" aria-labelledby={"#{@id}-h"}>
+      <dialog :if={@show and not @completing} class="cdlg smenu" id={"#{@id}-dlg"} open data-autoshow phx-hook="AutoModal" phx-window-keydown={@close} phx-key="Escape" aria-labelledby={"#{@id}-h"}>
         <div class="cdlg-body">
           <h2 id={"#{@id}-h"}><span :if={@status == "complete"} class="done-ck" aria-label="complete">✔</span> {@name}</h2>
           <p :if={@status == "complete" and get(@node, :outcome)} class="small muted">{get(@node, :outcome)}</p>

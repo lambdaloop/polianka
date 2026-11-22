@@ -159,7 +159,7 @@ defmodule PoliankaWeb.SessionLive do
   defp topic_id(node) do
     case g(node, :topic) do
       %{} = t -> to_string(g(t, :id))
-      nil -> nil
+      nil -> if(t = g(node, :topic_id), do: to_string(t))
       t -> to_string(t)
     end
   end

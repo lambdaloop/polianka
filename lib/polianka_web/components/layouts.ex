@@ -33,6 +33,7 @@ defmodule PoliankaWeb.Layouts do
         <script defer src="/static/mermaid.js"></script>
         <script defer src="/static/lightbox.js"></script>
         <script defer src="/static/pop.js"></script>
+        <script defer src="/static/modal.js"></script>
       </head>
       <body>
         <a class="sr-only" href="#main">Skip to content</a>

@@ -62,7 +62,7 @@ defmodule PoliankaWeb.Controls.CompleteDialog do
       )
 
     ~H"""
-    <dialog class="cdlg" id={@id} open={@show and not @done} data-autoshow aria-labelledby={"#{@id}-h"}>
+    <dialog class="cdlg" id={@id} open={@show and not @done} data-autoshow phx-hook="AutoModal" aria-labelledby={"#{@id}-h"}>
       <form class="cdlg-body" phx-submit="submit" phx-target={@myself}>
         <h2 id={"#{@id}-h"}>✔ Mark {@name} complete?</h2>
         <p class="small muted">Its process stops; the chat stays readable. Sending it a message later reopens it.</p>
