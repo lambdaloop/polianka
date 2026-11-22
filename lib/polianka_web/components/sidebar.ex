@@ -626,7 +626,11 @@ defmodule PoliankaWeb.Sidebar do
           <a :if={@cur_topic} href={"/t/#{@cur_topic}/watches"}>Watches</a>
           <a :if={@cur_topic} href={"/t/#{@cur_topic}/studio"}>Studio</a>
           <a :if={@cur_topic} href={"/t/#{@cur_topic}/media"}>Media</a>
+          <a :if={@cur_topic} href={"/t/#{@cur_topic}/cost"}>Cost</a>
+          <a :if={@cur_topic} href={"/t/#{@cur_topic}/grants"}>Grants</a>
+          <a :if={@cur_topic} href={"/t/#{@cur_topic}/settings"} id="menu-topic-settings">Topic settings</a>
           <div class="menu-sec">Everything</div>
+          <a href="/settings">Settings</a>
           <a href="/">Home</a>
         </div>
       </details>

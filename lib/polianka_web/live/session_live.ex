@@ -685,6 +685,16 @@ defmodule PoliankaWeb.SessionLive do
     {:noreply, assign(socket, send_error: match?({:error, _}, res) && PoliankaWeb.Controls.Helpers.err_text(elem(res, 1)))}
   end
 
+  # Lili's own click (the page is behind her login): same human grant as Topic Settings, scope = any action
+  def handle_event("unsup_grant", %{"when" => w}, socket) when w in ["24h", "7d", "topic"] do
+    tid = topic_id(socket.assigns.node)
+
+    case Data.act(:allow_all_actions, [tid, w, [idem: "unsup-" <> Integer.to_string(System.unique_integer([:positive]))]]) do
+      {:error, r} -> {:noreply, assign(socket, send_error: "Grant not created (#{fmt(r)}).")}
+      _ -> {:noreply, assign(socket, send_error: nil) |> put_flash(:info, "Manager may run actions without asking (#{w}).")}
+    end
+  end
+
   # ⋯ sends open=1; the sheet's Close / Esc send no value (closes). Explicit state, so a client-side close never desyncs it.
   def handle_event("menu", p, socket), do: {:noreply, assign(socket, menu_open: p["open"] in ["1", true])}
   def handle_event("dismiss_error", _p, socket), do: {:noreply, assign(socket, send_error: nil)}
@@ -896,6 +906,16 @@ defmodule PoliankaWeb.SessionLive do
             <button class="btn sm ghost" phx-click="topic_op" phx-value-op="resume_all">▶ Resume all</button>
             <button class="btn sm danger" phx-click="topic_op" phx-value-op="stop_all" data-confirm="Stop every working session?">■ Stop all</button>
             <button class="btn sm ghost" phx-click="topic_op" phx-value-op="hold">✋ Hold</button>
+            <a class="btn sm ghost" id="topic-settings-link" href={"/t/#{@tid}/settings"}>⚙ Settings</a>
+            <details class="unsup-menu" id="unsup-menu">
+              <summary class="btn sm ghost">🔑 Manager may run actions without asking ▾</summary>
+              <div class="row">
+                <button class="btn sm" id="unsup-hdr-24h" phx-click="unsup_grant" phx-value-when="24h">24 h</button>
+                <button class="btn sm" id="unsup-hdr-7d" phx-click="unsup_grant" phx-value-when="7d">7 d</button>
+                <button class="btn sm" id="unsup-hdr-topic" phx-click="unsup_grant" phx-value-when="topic">Until revoked</button>
+                <a class="btn sm ghost" href={"/t/#{@tid}/settings#unsup"}>Status / Revoke</a>
+              </div>
+            </details>
           </div>
           <div :if={@more} class="tx-more" style="text-align:center">
             <button class="btn sm ghost" phx-click="load_older" data-load-older>Load earlier messages</button>

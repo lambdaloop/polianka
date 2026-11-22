@@ -8,6 +8,7 @@ defmodule PoliankaWeb.SessionLiveTest do
     def node("n1"), do: {:ok, %{id: "n1", name: "worker-a", status: :persistent_term.get({__MODULE__, :status}, "idle"),
       model: "claude-opus", thinking: "high", topic: "t1", topic_name: "Topic One"}}
     def node("n2"), do: {:ok, %{id: "n2", name: "worker-b", status: "idle", model: "claude-opus", thinking: "high", topic: "t1", topic_name: "Topic One"}}
+    def node("nr"), do: {:ok, %{id: "nr", name: "manager", status: "idle", is_root: true, model: "claude-opus", thinking: "high", topic: "t1", topic_name: "Topic One"}}
     def node(_), do: {:error, :not_found}
 
     def transcript("n1", opts) do
@@ -21,8 +22,10 @@ defmodule PoliankaWeb.SessionLiveTest do
       end
     end
 
+    def transcript("nr", _opts), do: {:ok, %{entries: [], cursor: nil}}
     def transcript("n2", _opts), do: {:ok, %{entries: [%{entry_id: "9", kind: "user", text: "second session text"}], cursor: nil}}
     def open_asks("n2"), do: {:ok, []}
+    def open_asks("nr"), do: {:ok, []}
     def open_asks("n1"), do: {:ok, [%{id: "a1", takeaway: "Pick a db", status: "open", options: ["sqlite", "pg"]}]}
     def models(_), do: {:ok, %{models: [], current: "claude-opus", effort: "high"}}
   end
@@ -30,6 +33,7 @@ defmodule PoliankaWeb.SessionLiveTest do
   defmodule StubActions do
     def send(nid, text, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :send, nid, text, opts}); {:ok, "c1"})
     def abort(nid), do: (send(:persistent_term.get(:sl_test_pid), {:act, :abort, nid}); {:ok, "c2"})
+    def allow_all_actions(tid, w, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :allow_all_actions, tid, w, opts}); {:ok, "c4"})
     def answer_ask(id, ans, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :answer, id, ans, opts}); {:ok, "c3"})
   end
 
@@ -105,6 +109,19 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert_receive {:act, :send, "n1", "later", [mode: :follow_up, idem: "k-3"]}
     lv |> element("[data-stop]") |> render_click()
     assert_receive {:act, :abort, "n1"}
+  end
+
+  test "manager chat header: Settings link and a 'manager may run actions without asking' grant (24 h / 7 d / until revoked)", %{conn: conn} do
+    {:ok, lv, html} = live(conn, "/n/nr")
+    assert html =~ ~s(href="/t/t1/settings") and html =~ "Manager may run actions without asking"
+    assert html =~ ~s(id="menu-topic-settings")
+    lv |> element("#unsup-hdr-7d") |> render_click()
+    assert_receive {:act, :allow_all_actions, "t1", "7d", [idem: "unsup-" <> _]}
+    lv |> element("#unsup-hdr-topic") |> render_click()
+    assert_receive {:act, :allow_all_actions, "t1", "topic", _}
+    # a worker session's page has no such control
+    {:ok, _lv, html} = live(conn, "/n/n1")
+    refute html =~ "unsup-menu"
   end
 
   test "empty send is refused, keeps draft", %{conn: conn} do
