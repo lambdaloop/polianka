@@ -211,17 +211,17 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 24 | Pages | Evals page | missing | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
 | 25 | Pages | Sandbox page | missing | hub-pages | done 949a8e3 (routes via /tmp/pagesa-glue.diff) |
 | 27 | Pages | Archive list (archived topics/sessions, unarchive) | partial | hub-pages | done 382bacb (topics) |
-| 28 | Pages | Subagents page | partial | hub-pages | open: no route (probe d8bbdc8) |
+| 28 | Pages | Subagents page | partial | hub-pages | done 6a8d335: /t/:tid/subagents SubagentsLive (test/web/pages_c_test.exs) |
 | 29 | Pages | Tool output full view | partial | hub-pages | open: no route (probe d8bbdc8) |
 | 30 | Pages | Diff view /diff | partial | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
 | 31 | Pages | Markdown blob view /md/{sha} | missing | hub-pages | open: no route (probe d8bbdc8) |
 | 33 | Pages | Offline page | missing | hub-pages | done 80d1a40 (main) |
-| 34 | Pages | Admin ops /admin/* | partial | hub-pages | open: no route (probe d8bbdc8) |
-| 37 | Pages | Mode sheet, ideas, cycles, prompts | missing | hub-pages | open: no route (probe d8bbdc8) |
+| 34 | Pages | Admin ops /admin/* | partial | hub-pages | done 6a8d335: /admin AdminLive: hosts add/revoke, pairings, users, backup, sign-out-all; global_hold/setup_code/set_password/rebuild not ported (drop list / TS-owned users) |
+| 37 | Pages | Mode sheet, ideas, cycles, prompts | missing | hub-pages | done 6a8d335 (prompts: /prompts, /prompts/:hash PromptsLive); dropped: mode sheet, ideas, cycles (codegen/drop.exs §4.2) |
 | 49 | Topic head | Online/offline pill, host, model, cost | partial | hub-pages | done ed2d15b |
 | 50 | Topic head | Stale release chip + Relaunch now | partial | hub-pages | done 5f2c1f2 |
 | 53 | Topic head | Presence I am here / away / auto | missing | hub-pages | done 382bacb + glue runtime presence |
-| 56 | Topic head | Digest (what happened while away) | missing | hub-pages | open: no route (probe d8bbdc8) |
+| 56 | Topic head | Digest (what happened while away) | missing | hub-pages | done 6a8d335: /t/:tid/digest DigestLive (digest.py port, per-user seen marker) |
 | 57 | Topic settings | Auto relaunch toggle | missing | hub-pages | done 382bacb |
 | 58 | Topic settings | Auto-approve routine starts toggle | missing | hub-pages | done 382bacb |
 | 59 | Topic settings | Delegation settings | missing | hub-pages | done cbcbd1a (needs glue /tmp/hubui-glue.diff: Actions.set_delegation) |
