@@ -313,7 +313,9 @@ defmodule PoliankaWeb.Actions do
     with {:ok, tid} <- Read.topic_of(nid, t),
          {:ok, id} <- cmd(tid, nid, "rpc", %{"rpc" => rpc}, opts) do
       case safe(fn -> Topic.await_command(tid, id, t) end) do
-        {:ok, %{"status" => "ok"} = c} -> {:ok, unwrap(c["result"])}
+        # a finished command keeps the host's answer in "data" and a failure's reason in "detail"
+        {:ok, %{"status" => "ok"} = c} -> {:ok, unwrap(c["data"] || c["result"])}
+        {:ok, %{"status" => "failed"} = c} -> {:error, Enum.join(Enum.reject([c["error"], c["detail"]], &(&1 in [nil, ""])), ": ")}
         {:ok, %{} = c} -> {:error, c["error"] || c["status"]}
         {:error, e} -> {:error, e}
         other -> {:error, other}
