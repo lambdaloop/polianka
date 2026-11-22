@@ -154,8 +154,32 @@ defmodule Polianka.Jcode.Daemon do
     end
     bin = opts[:jcode_bin] || System.find_executable("jcode")
     id = bin_id(bin)
-    env = [
+    env = launch_env(opts, run, p)
+    envs = Enum.map_join(env, " ", fn {k, v} -> "#{k}=#{shq(v)}" end)
+    unset = Enum.map_join(inherited_jcode_vars(env), "", &" -u #{&1}")
+    cmd = "cd #{shq(opts[:cwd] || run)} && env#{unset} #{envs} setsid -f sh -c 'echo $$ > #{p.pid}; exec #{shq(bin)} --no-update api-bridge --api-socket #{p.api}' >> #{shq(p.log)} 2>&1 < /dev/null"
+    {_, 0} = System.cmd("sh", ["-c", cmd])
+    if id, do: Polianka.EventStore.Fsync.write_atomic(p.bin, id <> "\n")
+    res = wait(run, System.monotonic_time(:millisecond) + 30_000, p.pid)
+    with {:ok, _} <- res, {:ok, txt} <- File.read(p.pid), [pid] <- String.split(String.trim(txt)),
+         {:ok, st} <- start_time(pid) do
+      Polianka.EventStore.Fsync.write_atomic(p.pid, "#{pid} #{st}\n")
+    end
+    res
+  end
+
+  @doc """
+  The daemon's environment. Everything jcode keeps on disk stays under the
+  session's own home: JCODE_STATE_DIR is set explicitly, because an inherited
+  one (a node started from inside a jcode session) would point the daemon at
+  that session's swarm state, and the daemon then marks the other session's
+  workers failed ("No such file or directory") because their files are not in
+  its home.
+  """
+  def launch_env(opts, run, p) do
+    [
       {"JCODE_HOME", opts[:home]},
+      {"JCODE_STATE_DIR", Path.join(opts[:home], "state")},
       {"JCODE_RUNTIME_DIR", run},
       {"JCODE_API_SOCKET", p.api},
       {"JCODE_SOCKET", p.main},
@@ -167,16 +191,13 @@ defmodule Polianka.Jcode.Daemon do
       # ownership marker for the boot sweep: never touch another edge's daemons
       {"POLIANKA_EDGE", opts[:edge] || edge_id()}
     ]
-    envs = Enum.map_join(env, " ", fn {k, v} -> "#{k}=#{shq(v)}" end)
-    cmd = "cd #{shq(opts[:cwd] || run)} && #{envs} setsid -f sh -c 'echo $$ > #{p.pid}; exec #{shq(bin)} --no-update api-bridge --api-socket #{p.api}' >> #{shq(p.log)} 2>&1 < /dev/null"
-    {_, 0} = System.cmd("sh", ["-c", cmd])
-    if id, do: Polianka.EventStore.Fsync.write_atomic(p.bin, id <> "\n")
-    res = wait(run, System.monotonic_time(:millisecond) + 30_000, p.pid)
-    with {:ok, _} <- res, {:ok, txt} <- File.read(p.pid), [pid] <- String.split(String.trim(txt)),
-         {:ok, st} <- start_time(pid) do
-      Polianka.EventStore.Fsync.write_atomic(p.pid, "#{pid} #{st}\n")
-    end
-    res
+  end
+
+  @doc "JCODE_* variables of this node's environment that the daemon must not inherit."
+  def inherited_jcode_vars(env, sys \\ System.get_env()) do
+    set = MapSet.new(env, &elem(&1, 0))
+    for {k, _} <- sys, String.starts_with?(k, "JCODE_"), not MapSet.member?(set, k),
+        Regex.match?(~r/^[A-Z0-9_]+$/, k), do: k
   end
 
   defp wait(run, deadline, pidfile) do

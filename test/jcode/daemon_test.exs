@@ -84,4 +84,12 @@ defmodule Polianka.Jcode.DaemonTest do
     assert File.exists?("/proc/#{server}")
     refute bridge in Daemon.bridge_procs(run)
   end
+
+  test "the daemon keeps its state under its own home and drops inherited JCODE_ variables" do
+    p = %{api: "/r/a.sock", main: "/r/m.sock"}
+    env = Polianka.Jcode.Daemon.launch_env([home: "/h/home", edge: "e"], "/r", p)
+    assert {"JCODE_STATE_DIR", "/h/home/state"} in env
+    sys = %{"JCODE_STATE_DIR" => "/other/state", "JCODE_DEBUG_CONTROL" => "1", "PATH" => "/bin"}
+    assert Polianka.Jcode.Daemon.inherited_jcode_vars(env, sys) == ["JCODE_DEBUG_CONTROL"]
+  end
 end
