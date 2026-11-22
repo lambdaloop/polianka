@@ -507,6 +507,8 @@ defmodule Polianka.Session.Server do
 
   defp frame(%{"ev" => "turn_done"} = ev, _st, d) do
     d = fanout(%{d | turns: d.turns + 1}, Map.put_new(ev, "id", "#{d.jsid}:turn_done:#{d.turns + 1}"))
+    # messages typed in a TUI during a foreign turn
+    d = if Map.get(d, :foreign_turn), do: d |> Map.put(:foreign_turn, false) |> request_history(), else: d
     d = case d.pending_tools do
       nil -> d
       tools ->
@@ -534,7 +536,10 @@ defmodule Polianka.Session.Server do
     if st == :idle, do: kick_follow_up(d), else: (write_state(d, st); {:keep_state, d})
   end
 
-  defp frame(%{"ev" => "session_status", "status" => "running"} = ev, :idle, d), do: {:next_state, :working, fanout(d, ev)}
+  # A turn we did not start (a TUI attached to the same daemon): fetch the history so the
+  # prompt reaches the hub transcript too.
+  defp frame(%{"ev" => "session_status", "status" => "running"} = ev, :idle, d),
+    do: {:next_state, :working, d |> fanout(ev) |> Map.put(:foreign_turn, true) |> request_history()}
   defp frame(%{"ev" => "text_delta"} = ev, _st, d), do: {:keep_state, fanout(%{d | text: [d.text | [ev["text"] || ""]]}, ev)}
 
   defp frame(%{"ev" => "text_done"} = ev, _st, d) do
@@ -562,6 +567,9 @@ defmodule Polianka.Session.Server do
     end
   end
 
+  defp frame(%{"ev" => "history", "reply_to" => r} = ev, _st, d) when r != nil do
+    if r == Map.get(d, :hist_req), do: {:keep_state, foreign_users(Map.put(d, :hist_req, nil), ev["messages"] || [])}, else: {:keep_state, d}
+  end
   defp frame(%{"reply_to" => _}, _st, d), do: {:keep_state, d}
   defp frame(ev, _st, d), do: {:keep_state, fanout(d, ev)}
 
@@ -589,7 +597,40 @@ defmodule Polianka.Session.Server do
     text = msg_text(msg)
     h = :crypto.hash(:sha256, [d.jsid || "", to_string(d.turns), text]) |> Base.encode16(case: :lower) |> binary_part(0, 16)
     ev = %{"ev" => "user", "id" => "#{d.jsid}:user:#{h}", "session_id" => d.jsid, "text" => text}
+    d = Map.put(d, :own_sent, Enum.take([text | Map.get(d, :own_sent, [])], 20))
     fanout(d, if(is_map(msg) and msg["cmd_id"], do: Map.put(ev, "cmd_id", msg["cmd_id"]), else: ev))
+  end
+
+  defp request_history(%{conn: c, jsid: j} = d) when c != nil and is_binary(j) do
+    case Conn.request(c, %{req: "get_history", session_id: j}) do
+      {:ok, id} -> Map.put(d, :hist_req, id)
+      _ -> d
+    end
+  catch
+    :exit, _ -> d
+  end
+  defp request_history(d), do: d
+
+  @doc false
+  # User prompts in a jcode history that this server did not send. Only prompts after the last
+  # seen index count; with no baseline yet, only the newest one (the prompt of this turn).
+  # Ids are per history index, so a re-fetch never duplicates.
+  def foreign_users(d, msgs) do
+    users = for {%{"role" => "user", "content" => t}, i} <- Enum.with_index(msgs), is_binary(t), String.trim(t) != "", do: {i, t}
+    seen = Map.get(d, :hist_seen)
+    fresh = case seen do
+      nil -> Enum.take(users, -1)
+      n -> Enum.filter(users, fn {i, _} -> i >= n end)
+    end
+    {d, own} = Enum.reduce(fresh, {d, Map.get(d, :own_sent, [])}, fn {i, t}, {d, own} ->
+      if t in own do
+        {d, List.delete(own, t)}
+      else
+        h = :crypto.hash(:sha256, t) |> Base.encode16(case: :lower) |> binary_part(0, 8)
+        {fanout(d, %{"ev" => "user", "id" => "#{d.jsid}:user:hist:#{i}:#{h}", "session_id" => d.jsid, "text" => t, "via" => "tui"}), own}
+      end
+    end)
+    d |> Map.put(:own_sent, own) |> Map.put(:hist_seen, length(msgs))
   end
 
   # Collect a tool call's name and input (tool_start / tool_input_delta / tool_call) for tool_done.
