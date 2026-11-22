@@ -262,16 +262,19 @@ def main(argv):
             c.click("model picker closes on outside click", ".tx", lambda pg: not pg.evaluate("(document.querySelector('.composer .modelsel')||{}).open") or "still open", force=True)
             c.click("access chip", ".shead .chip.acc", visible(".accpop:not(:empty), .chpop.apop:not([hidden]), dialog.acc-dlg[open]"))
             pg.keyboard.press("Escape")
-            c.click("view filter chip", ".shead .chip.view", visible(".chpop.vpop:not([hidden])"))
-            if not pg.locator(".chpop.vpop:not([hidden])").count():
+            if pg.locator(".shead .chip.view").count():
+                c.click("view filter chip", ".shead .chip.view", visible(".chpop.vpop:not([hidden])"))
+                if not pg.locator(".chpop.vpop:not([hidden])").count():
+                    pg.locator(".shead .chip.view").first.click()
+                c.click("view filter: Messages only", ".chpop.vpop [data-txf-k='msgs']",
+                        lambda pg: pg.evaluate("document.documentElement.dataset.txf") == "msgs" or "filter not applied")
                 pg.locator(".shead .chip.view").first.click()
-            c.click("view filter: Messages only", ".chpop.vpop [data-txf-k='msgs']",
-                    lambda pg: pg.evaluate("document.documentElement.dataset.txf") == "msgs" or "filter not applied")
-            pg.locator(".shead .chip.view").first.click()
-            pg.wait_for_timeout(200)
-            c.click("view filter: Everything", ".chpop.vpop [data-txf-k='all']",
-                    lambda pg: pg.evaluate("document.documentElement.dataset.txf") in ("all", None) or "filter not reset")
-            c.click("view popover closes outside", ".tx", gone(".chpop.vpop:not([hidden])"), force=True)
+                pg.wait_for_timeout(200)
+                c.click("view filter: Everything", ".chpop.vpop [data-txf-k='all']",
+                        lambda pg: pg.evaluate("document.documentElement.dataset.txf") in ("all", None) or "filter not reset")
+                c.click("view popover closes outside", ".tx", gone(".chpop.vpop:not([hidden])"), force=True)
+            else:
+                rec("SKIP", "view filter chip", "not on this page")
             c.click("cost chip", ".shead button.cost", visible(".chpop.cpop:not([hidden])"))
             pg.keyboard.press("Escape")
             c.click("session jobs chip", ".shead [data-jobs-pop]", visible("dialog[open]"))

@@ -1,6 +1,6 @@
 """Headless check that no visible text overlaps other text on hub pages, and that no raw
 Elixir term (%{...}) is shown. Saves a screenshot per page.
-usage: scripts/overlap_check.sh URL OUT_DIR PATH [PATH ...]   (exit 1 on any failure)"""
+usage: [PE_COOKIE=NAME=VALUE] scripts/overlap_check.sh URL OUT_DIR PATH [PATH ...]   (exit 1 on any failure)"""
 import sys, os
 sys.path.insert(0, os.environ.get("POLIANKA_REPO", "/groups/karashchuk/home/karashchukl/projects/pi/polianka") + "/scripts")
 from shots import chromium_path
@@ -70,7 +70,11 @@ fails = 0
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=chromium_path())
     for size, (w, h) in {"desk": (1440, 900), "phone": (390, 844)}.items():
-        page = b.new_page(viewport={"width": w, "height": h})
+        ctx = b.new_context(viewport={"width": w, "height": h})
+        if os.environ.get("PE_COOKIE"):  # NAME=VALUE login cookie for a password-protected hub
+            n, v = os.environ["PE_COOKIE"].split("=", 1)
+            ctx.add_cookies([{"name": n, "value": v, "url": url}])
+        page = ctx.new_page()
         for path in paths:
             page.goto(url + path)
             try:
