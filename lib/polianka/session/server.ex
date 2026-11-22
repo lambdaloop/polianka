@@ -47,6 +47,8 @@ defmodule Polianka.Session.Server do
   @max_daemon_starts 3
   @ask_tools ~w(polianka_ask ask_user)
   @continue_text "[polianka] Your context was compacted while you were working and your turn stopped with nothing to resume it. Continue your task from where you left off; verify the current state before repeating any side effect."
+  @hold_gate "On hold, waiting for Lili. End your turn."
+  @hold_tool "On hold. Wait for the manager to resume this session."
   @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change launch_failed compaction)
 
   defmodule Data do
@@ -137,6 +139,9 @@ defmodule Polianka.Session.Server do
   @doc "Steer: while a turn runs the text goes into it at the next tool boundary (jcode soft_interrupt) and shows in the transcript; idle, it starts a turn."
   def steer(id, text), do: :gen_statem.call(via(id), {:steer, text}, 15_000)
   def subscribe(id), do: :gen_statem.call(via(id), {:subscribe, self()}, 5_000)
+
+  @doc "J36: mark the session on hold (autonomy hold): its gate and custom tools refuse until released."
+  def set_held(id, held?) when is_boolean(held?), do: :gen_statem.cast(via(id), {:set_held, held?})
 
   @doc "Owner token for this session: 32 random chars, persisted in the session home."
   def owner_token(home) do
@@ -423,6 +428,8 @@ defmodule Polianka.Session.Server do
   end
 
   def handle_event({:call, from}, {:jcall, _, _}, st, _d), do: {:keep_state_and_data, [{:reply, from, {:error, {:not_connected, st}}}]}
+
+  def handle_event(:cast, {:set_held, h}, _st, d), do: {:keep_state, Map.put(d, :on_hold, h)}
 
   def handle_event(:cast, {:jcall_drop, ref}, _st, d),
     do: {:keep_state, Map.put(d, :jcalls, Map.reject(Map.get(d, :jcalls, %{}), fn {_, {_, r}} -> r == ref end))}
@@ -762,6 +769,17 @@ defmodule Polianka.Session.Server do
   end
 
   # ------------------------------------------------------------ frames
+
+  # J36 (TS jcode-host held): on hold, the gate and custom tools refuse so the turn ends
+  defp frame(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => cid}, _st, %{on_hold: true} = d) do
+    gate_reply(d, cid, System.monotonic_time(:microsecond), {:block, @hold_gate}, :plain)
+    {:keep_state, d}
+  end
+
+  defp frame(%{"ev" => "tool_call", "call_id" => cid, "name" => name}, _st, %{on_hold: true} = d) when name not in @ask_tools do
+    Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: "", error: @hold_tool})
+    {:keep_state, d}
+  end
 
   defp frame(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => cid, "input" => inp}, _st, d) do
     t0 = System.monotonic_time(:microsecond)

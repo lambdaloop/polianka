@@ -62,4 +62,20 @@ defmodule Polianka.Session.TranscriptFramesTest do
     wait(fn -> Server.info(id)[:thinking] == "high" end)
     assert Server.info(id).model == "m-1"
   end
+
+  test "J36: on hold, the gate and custom tools refuse; released, they run again", %{id: id, h: h} do
+    Server.set_held(id, true)
+    push(h, %{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => "g1", "input" => %{"tool" => "bash", "input" => %{"command" => "ls"}}})
+    push(h, %{"ev" => "tool_call", "name" => "hub_status", "call_id" => "c1", "input" => %{}})
+    wait(fn -> length(results(h)) == 2 end)
+    [g, c] = results(h)
+    assert JSON.decode!(g["output"]) == %{"allow" => false, "reason" => "On hold, waiting for Lili. End your turn."}
+    assert c["error"] =~ "On hold"
+    Server.set_held(id, false)
+    push(h, %{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => "g2", "input" => %{"tool" => "read", "input" => %{"path" => "/tmp/x"}}})
+    wait(fn -> length(results(h)) == 3 end)
+    refute List.last(results(h))["output"] =~ "On hold"
+  end
+
+  defp results(h), do: for(%{"req" => "tool_result"} = f <- FakeHarness.frames(h), do: f)
 end
