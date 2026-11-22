@@ -665,7 +665,7 @@ defmodule Polianka.Edge.Runtime do
     if is_pid(st.hosts[topic]) and Process.alive?(st.hosts[topic]) or st.o[:hosts] == false do
       st
     else
-      opts = [topic: topic, root: st.root, repo: st.o[:repo], root_sid: s["id"]] ++ (st.o[:host_opts] || [])
+      opts = [topic: topic, root: st.root, repo: host_repo(st, s), root_sid: s["id"]] ++ (st.o[:host_opts] || [])
       case Hosts.start_link(opts) do
         {:ok, pid} ->
           rows = st.o[:watch_rows]
@@ -674,6 +674,14 @@ defmodule Polianka.Edge.Runtime do
         e -> Logger.warning("edge runtime: hosts #{topic} not started: #{inspect(e, limit: 5)}"); st
       end
     end
+  end
+
+  # actions read the topic folder's .pi/hub.json: an adopted manager's cwd (the TS topic
+  # folder) wins over the edge-wide repo
+  @doc false
+  def host_repo(st, s) do
+    cwd = s["cwd"]
+    if s["adopted"] == true and is_binary(cwd) and File.dir?(cwd), do: cwd, else: st.o[:repo]
   end
 
   # the per-topic budget (5 restarts / 60 s) is spent: retry a few times, slowly, then stay down

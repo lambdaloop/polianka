@@ -176,4 +176,12 @@ defmodule Polianka.Edge.RuntimeTest do
     assert byte_size(Path.join(run, "jcode-api.sock")) < 108
     assert Polianka.Edge.Runtime.default_run(%{o: [], root: "/tmp/e"}) == "/tmp/e/run"
   end
+
+  test "topic actions read the adopted manager's topic folder, else the edge repo" do
+    dir = System.tmp_dir!()
+    st = %{o: [repo: "/edge/repo"]}
+    assert Polianka.Edge.Runtime.host_repo(st, %{"adopted" => true, "cwd" => dir}) == dir
+    assert Polianka.Edge.Runtime.host_repo(st, %{"cwd" => dir}) == "/edge/repo"
+    assert Polianka.Edge.Runtime.host_repo(st, %{"adopted" => true, "cwd" => "/no/such/dir"}) == "/edge/repo"
+  end
 end
