@@ -112,7 +112,7 @@ defmodule PoliankaWeb.SessionLive.Components do
 
   defp img_shas(_), do: []
 
-  defp cap(t) when byte_size(t) > 20_000, do: String.slice(t, 0, 6000) <> "\n… (#{String.length(t) - 6000} more chars)"
+  defp cap(t) when byte_size(t) > 400_000, do: String.slice(t, 0, 200_000) <> "\n… (#{String.length(t) - 200_000} more chars)"
   defp cap(t), do: t
 
   attr :id, :string, required: true
@@ -154,6 +154,10 @@ defmodule PoliankaWeb.SessionLive.Components do
         <%= case @argv do %>
           <% {:md, t} -> %><div class="tmsg md">{Md.html(t)}</div>
           <% {:code, t} -> %><pre class="tcall">{t}</pre>
+          <% {:compress, kv, sums} -> %>
+            <div :if={kv != []} class="tdet tkv"><span :for={{k, v} <- kv} class="tkvi"><span class="tdk">{k}</span>{v} </span></div>
+            <div :for={{label, t} <- sums} class="tmsg md tsum"><div :if={label} class="tdk">{label}</div>{Md.html(t)}</div>
+          <% {:json, t} -> %><pre class="tcall tjson">{t}</pre>
         <% end %>
       </div>
       <.imgs list={@rimgs} />
@@ -170,11 +174,41 @@ defmodule PoliankaWeb.SessionLive.Components do
       name in ["ipython", "python"] and multi.(a["code"]) -> {:code, a["code"]}
       name in ["hub_send", "contact_parent"] and multi.(a["message"] || a["text"]) -> {:md, a["message"] || a["text"]}
       name == "write" and is_binary(a["content"]) -> {:code, a["content"]}
+      name == "compress" -> compress_argv(a)
+      map_size(Map.drop(a, ["intent"])) > 0 -> {:json, pretty_args(a)}
       true -> nil
     end
   end
 
+  # compress: the fold summary (or each range's) as markdown, start/end and the fold id as chips
+  defp compress_argv(a) do
+    kv = for k <- ["start", "end", "fold_id", "intent"], is_binary(a[k]) or is_integer(a[k]), do: {k, to_string(a[k])}
+    ranges = if is_list(a["ranges"]), do: Enum.filter(a["ranges"], &is_map/1), else: []
+    sums =
+      (if is_binary(a["summary"]), do: [{nil, a["summary"]}], else: []) ++
+        for r <- ranges, is_binary(r["summary"]), do: {"#{r["start"]} → #{r["end"]}", r["summary"]}
+    if kv == [] and sums == [], do: {:json, pretty_args(a)}, else: {:compress, kv, sums}
+  end
+
   defp tool_argv(_, _), do: nil
+
+  @doc "Args as indented JSON, with string newlines kept as real line breaks (readable long args)."
+  def pretty_args(a), do: pj(a, "")
+
+  defp pj(m, _) when is_map(m) and map_size(m) == 0, do: "{}"
+  defp pj(m, i) when is_map(m) do
+    j = i <> "  "
+    body = m |> Enum.sort_by(&to_string(elem(&1, 0))) |> Enum.map(fn {k, v} -> j <> JSON.encode!(to_string(k)) <> ": " <> pj(v, j) end)
+    "{\n" <> Enum.join(body, ",\n") <> "\n" <> i <> "}"
+  end
+  defp pj([], _), do: "[]"
+  defp pj(l, i) when is_list(l) do
+    j = i <> "  "
+    "[\n" <> Enum.map_join(l, ",\n", &(j <> pj(&1, j))) <> "\n" <> i <> "]"
+  end
+  defp pj(s, _) when is_binary(s), do: s |> JSON.encode!() |> String.replace("\\n", "\n")
+  defp pj(x, _) when is_number(x) or is_boolean(x) or is_nil(x), do: JSON.encode!(x)
+  defp pj(x, _), do: inspect(x)
 
   attr :id, :string, required: true
   attr :ts, :any

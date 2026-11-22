@@ -2654,3 +2654,11 @@ details.fold.fold-sent > summary .mnr-s { color: var(--muted); }
 .xrow.x-open { flex-wrap: wrap; }
 .xrow.x-open .mnr-x { display: block; flex-basis: 100%; margin: 4px 0 2px 22px; font-size: var(--fs-sm); color: var(--fg-2); }
 details[open] > summary .mnr-s { white-space: normal; overflow: visible; text-overflow: clip; }
+
+/* expanded tool cards show the full args: pretty JSON / compress summary, wrapped, scrolling inside the card */
+.entry.tool>pre.tcall{white-space:pre-wrap;overflow-wrap:anywhere;max-height:min(70vh,40em);overflow:auto}
+.entry.tool>.targv>pre.tcall{white-space:pre-wrap;overflow-wrap:anywhere;max-height:min(70vh,40em);overflow:auto;margin:0;border:0}
+.entry.tool>pre.tres{white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto}
+.entry.tool>.targv>.tsum{max-height:min(70vh,40em);overflow:auto;border-top:1px dashed var(--line)}
+.entry.tool>.targv>.tsum:first-child{border-top:0}
+.targv .tkv{display:flex;flex-wrap:wrap;gap:2px 12px}
