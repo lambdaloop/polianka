@@ -16,7 +16,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   @edge_only ~w(hub_worktree hub_git hub_kill hub_spec hub_fix hub_studio hub_treevee hub_cycle
     hub_delegate hub_approve hub_access_request hub_action hub_action_cancel hub_session hub_idea
-    hub_thread hub_suggest propose_skill hub_handoff)
+    hub_thread hub_suggest propose_skill hub_handoff hub_run_approved)
 
   alias Polianka.EdgeLink.Core, as: EdgeCore
 

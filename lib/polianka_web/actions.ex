@@ -68,8 +68,18 @@ defmodule PoliankaWeb.Actions do
         Map.drop(args, ["sha"]) == %{} -> {:error, {:bad_arg, "option or text required"}}
         Map.has_key?(args, "access") and args["access"] == nil -> {:error, {:bad_arg, "access must be an Access object"}}
         access? and args["option"] == "edit" and args["access"] == nil -> {:error, {:bad_arg, "option edit needs the edited access"}}
-        true -> cmd(ask["topic"] || opts[:topic], ask["node"], "answer_ask", Map.put(args, "ask", aid), opts)
+        true ->
+          broker_answer(ask, aid, args, opts)
+          cmd(ask["topic"] || opts[:topic], ask["node"], "answer_ask", Map.put(args, "ask", aid), opts)
       end
+    end
+  end
+
+  # a broker card (hub_run_approved): once | topic24 approve the run, deny drops it; the
+  # broker's ask id is the idempotency key, so a repeated answer never runs it twice
+  defp broker_answer(ask, aid, args, opts) do
+    if Polianka.Broker.Glue.broker_ask?(Map.put_new(ask, "id", aid)) and args["option"] do
+      Polianka.Broker.Glue.answer(opts[:broker] || Polianka.Broker, aid, opts[:approver] || "lili", args["option"])
     end
   end
 

@@ -26,7 +26,7 @@ defmodule Polianka.ToolsTest do
                ~w(hub_status hub_send hub_watch hub_post contact_parent hub_worktree hub_spawn report_update hub_spec hub_result)
 
       for p <- Defs.pruned(), do: refute(p in Defs.names())
-      assert length(Defs.names()) == 40 - length(Defs.pruned())
+      assert length(Defs.names()) == 41 - length(Defs.pruned())
 
       for s <- Tools.specs() do
         assert s["parameters"]["type"] == "object"

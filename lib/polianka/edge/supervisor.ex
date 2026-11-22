@@ -33,7 +33,8 @@ defmodule Polianka.Edge.Supervisor do
     machine =
       if Keyword.get(opts, :edge, false) do
         cache = Application.get_env(:polianka, :cache_dir)
-        [Polianka.Worktrees, {Polianka.BuildSlots, if(cache, do: [cache_dir: cache], else: [])}]
+        [Polianka.Worktrees, {Polianka.BuildSlots, if(cache, do: [cache_dir: cache], else: [])}] ++
+          broker()
       else
         []
       end
@@ -46,6 +47,12 @@ defmodule Polianka.Edge.Supervisor do
         local(opts)
 
     Supervisor.init(children, strategy: :one_for_one, max_restarts: 5, max_seconds: 60)
+  end
+
+  # approval broker (docs/approvals.md §2), edge role only; deps from Actions.Defaults
+  defp broker do
+    cfg = Application.get_env(:polianka, :broker, [])
+    if cfg == false, do: [], else: [{Polianka.Broker, Polianka.Broker.Glue.broker_opts(cfg)}]
   end
 
   # local.json Unix socket for pi adapters (§5.2), after Sessions so a hello can route at once
