@@ -3763,6 +3763,29 @@
       "required": ["node","subagent","entry_id","dir","text","ts"],
       "type": "object"
     },
+    "SubagentReconcilePayload": {
+      "additionalProperties": true,
+      "description": "jobs-accurate: the complete set of a jcode session's bg tasks and swarm members the host says are running now; the hub cancels the node's other live bg:/swarm: rows whose `at` is older than this event's `at`",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "live": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "node": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": ["node","live","at"],
+      "type": "object"
+    },
     "SubagentUpdatedPayload": {
       "additionalProperties": true,
       "description": "subagents-in-web: one rlm sub-agent or bg() task of a session as a snapshot derived from pi-ipython-subagents' session files; the hub keeps the newest `at` per (node, id), so replays and resyncs are idempotent",
@@ -5033,6 +5056,11 @@
     "subagent.message": {
       "class": "infra",
       "payload": "SubagentMessagePayload",
+      "takeaway_required": false
+    },
+    "subagent.reconcile": {
+      "class": "infra",
+      "payload": "SubagentReconcilePayload",
       "takeaway_required": false
     },
     "subagent.updated": {

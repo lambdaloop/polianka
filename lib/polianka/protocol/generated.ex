@@ -2,7 +2,7 @@
 defmodule Polianka.Protocol.Generated do
   @moduledoc false
   def proto_version, do: 2
-  def schema_hash, do: "907cc22c258071bd"
+  def schema_hash, do: "15a8a6488df354f4"
 
   def events do
     %{
@@ -234,6 +234,11 @@ defmodule Polianka.Protocol.Generated do
       "subagent.message" => %{
         class: "infra",
         payload: "SubagentMessagePayload",
+        takeaway_required: false
+      },
+      "subagent.reconcile" => %{
+        class: "infra",
+        payload: "SubagentReconcilePayload",
         takeaway_required: false
       },
       "subagent.updated" => %{
@@ -488,6 +493,7 @@ defmodule Polianka.Protocol.Generated do
       "StreamFrame",
       "StudioVersionPayload",
       "SubagentMessagePayload",
+      "SubagentReconcilePayload",
       "SubagentUpdatedPayload",
       "TableColumn",
       "ToolReqFrame",

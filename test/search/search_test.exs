@@ -10,6 +10,12 @@ defmodule Polianka.SearchTest do
     :exit, _ -> :ok
   end
 
+  defp stop_pubsub(pid) do
+    Supervisor.stop(pid, :shutdown, 5_000)
+  catch
+    :exit, _ -> :ok
+  end
+
   setup do
     dir = Path.join(System.tmp_dir!(), "pe-search-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
@@ -18,7 +24,7 @@ defmodule Polianka.SearchTest do
     unless Process.whereis(Polianka.PubSub) do
       {:ok, pid} = Phoenix.PubSub.Supervisor.start_link(name: Polianka.PubSub)
       Process.unlink(pid)
-      on_exit(fn -> Process.exit(pid, :shutdown) end)
+      on_exit(fn -> stop_pubsub(pid) end)
     end
 
     {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil)
