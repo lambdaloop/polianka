@@ -38,6 +38,8 @@ export default function polianka(pi) {
   });
   pi.on("tool_call", async (e) => {
     ev("tool_call", { tool: e.toolName, id: e.toolCallId });
+    // sandboxed sessions: the kernel sandbox is the guard, no per-call hub gate
+    if (process.env.POLIANKA_SANDBOX) return;
     try {
       const r = await edge.request({ t: "decide", hook: "tool_call", payload: { tool: e.toolName, input: e.input } }, 3000);
       if (r.decision?.block) return { block: true, reason: r.decision.reason ?? "blocked by polianka" };
