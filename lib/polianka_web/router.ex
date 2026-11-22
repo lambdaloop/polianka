@@ -103,6 +103,7 @@ defmodule PoliankaWeb.Router do
       live "/r/:rid", ResultLive
       live "/t/:tid/settings", TopicSettingsLive
       live "/t/:tid/cost", CostLive
+      live "/t/:tid/grants", GrantsLive
     end
   end
 end

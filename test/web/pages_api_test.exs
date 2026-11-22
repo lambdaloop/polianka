@@ -26,11 +26,15 @@ defmodule PoliankaWeb.PagesApiTest do
     def report("n1"), do: {:ok, %{"session" => "n1", "blocks" => []}}
     def report(_), do: {:error, :not_found}
     defdelegate workstations, to: PoliankaWeb.Read
+    def table("t1", "grants"),
+      do: {:ok, [%{"policy_id" => "p1", "d12_class" => "publish", "scope" => %{"hosts" => ["x.org"]}, "state" => "open", "created_at" => "2026-01-01T00:00:00Z", "created_by" => "human"},
+                 %{"policy_id" => "p0", "d12_class" => "upload", "state" => "revoked", "created_at" => "2025-01-01T00:00:00Z", "revoked_at" => "2025-02-01T00:00:00Z"}]}
   end
 
   defmodule FakeActions do
     defdelegate add_workstation(a), to: PoliankaWeb.Actions
     defdelegate revoke_workstation(a), to: PoliankaWeb.Actions
+    def revoke_policy(pid, opts), do: (send(Application.get_env(:polianka, :test_pid), {:revoked, pid, opts}); {:ok, %{}})
   end
 
   setup_all do
@@ -122,5 +126,16 @@ defmodule PoliankaWeb.PagesApiTest do
     assert html =~ ~s(id="online-pill") and html =~ "offline", html
     assert html =~ ~r/id="host-pill"[^>]*>gpu7/ and html =~ ~r/id="model-pill"[^>]*>opus/ and html =~ ~r/id="cost-pill"[^>]*>\$2.25/
     assert html =~ ~s(href="/t/t1/cost") and html =~ ~s(href="/t/t1/settings")
+  end
+
+  test "row 18: grants page lists open and past grants and revokes", %{conn: conn} do
+    Application.put_env(:polianka, :test_pid, self())
+    {:ok, v, html} = live_isolated(conn, PoliankaWeb.GrantsLive, session: %{"tid" => "t1"})
+    [_, open] = Regex.run(~r/id="grants-open"(.*?)<\/table>/s, html)
+    assert open =~ "publish" and open =~ "hosts: x.org" and open =~ "never"
+    [_, past] = Regex.run(~r/id="grants-past"(.*?)<\/table>/s, html)
+    assert past =~ "upload" and past =~ "revoked"
+    assert v |> element("#grant-p1 button") |> render_click() =~ "Grant revoked."
+    assert_receive {:revoked, "p1", [topic: "t1"]}
   end
 end
