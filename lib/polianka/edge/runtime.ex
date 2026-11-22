@@ -703,7 +703,11 @@ defmodule Polianka.Edge.Runtime do
       sid = s["id"]
       # the root watches the manager session: a turn that ends idle confirms what it took, a crash re-sends
       watch = [subscribe: {__MODULE__, :root_subscribe, [m]}, idle: {__MODULE__, :root_idle, [m, sid]}]
-      opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: st.o[:repo] || st.root, deliver: deliver] ++ watch ++ (st.o[:root_opts] || [])
+      repo = host_repo(st, s)
+      # stuck-proposal sweep (Root.Sweep, from the :sweep timer) and the tracked-code audit card (Root.AuditScan, after turns)
+      obl = [proposals: %{read: {__MODULE__, :root_rows, [topic]}, emit: {__MODULE__, :root_emit, []}},
+             audit: %{repo: repo, sessions: {__MODULE__, :root_access, [topic, repo]}, emit: {__MODULE__, :root_emit, []}}]
+      opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver] ++ watch ++ obl ++ (st.o[:root_opts] || [])
       case Polianka.Root.Server.start_link(opts) do
         {:ok, pid} -> ensure_hosts(%{st | roots: Map.put(st.roots, topic, pid)}, s)
         e -> Logger.warning("edge runtime: root #{topic} not started: #{inspect(e, limit: 5)}"); st
@@ -765,8 +769,37 @@ defmodule Polianka.Edge.Runtime do
     if hub && (ws != [] or gs != []), do: Polianka.Watches.restore(hub, ws || [], gs || [])
   end
 
+  # Root.Server callbacks (run in its tasks, never in its loop)
+  @doc false
+  def root_rows(topic, table), do: topic_rows(topic, table)
+
+  @doc false
+  def root_emit(type, node, payload), do: Polianka.Edge.Runtime.HostDeps.emit(type, node, payload, nil)
+
+  @doc false
+  # the topic's live sessions with what they may write, as repo-relative globs (Root.AuditScan)
+  def root_access(topic, repo) do
+    rr = Path.expand(repo) <> "/"
+    for {sid, s} <- sessions(), s["topic"] == topic do
+      w = for p <- Polianka.Broker.Glue.writable_roots(sid), is_binary(p), do: rel_glob(Path.expand(p), rr)
+      %{"id" => sid, "name" => s["name"] || sid, "write" => Enum.reject(w, &is_nil/1)}
+    end
+  catch
+    _, _ -> []
+  end
+
+  defp rel_glob(p, rr) do
+    cond do
+      p <> "/" == rr -> "**"
+      String.starts_with?(p, rr) -> String.replace_prefix(p, rr, "")
+      String.starts_with?(rr, p <> "/") -> "**"
+      true -> nil
+    end
+  end
+
   defp topic_rows(topic, kind) do
     case Polianka.Topic.rows(topic, kind) do
+      {:ok, rows} when is_list(rows) -> Enum.filter(rows, &is_map/1)
       rows when is_list(rows) -> Enum.filter(rows, &is_map/1)
       _ -> []
     end
