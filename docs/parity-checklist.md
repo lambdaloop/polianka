@@ -85,7 +85,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J29 | deliver: root custom message (c_<msg_id> dedupe, triggerTurn false=no-reply, delivered ack) | partial | visible | host-session | left: edge/runtime or root code, not lane files |
 | J3 | Follow-up queue (wait for turn end, first starts next turn, rest steer) | partial | visible | host-session | done 44746e9 |
 | J36 | Held/on-hold: refuse custom tools + gate while held | missing | visible | host-session | done 375007b (+glue runtime) |
-| J57 | Root: pi topic import/export sync (seed, delta, export after settle 15s) | partial | visible | host-session | left: edge/runtime or root code, not lane files |
+| J57 | Root: pi topic import/export sync (seed, delta, export after settle 15s) | partial | visible | host-session | done dc542c3 |
 | J63 | Root: ui.notify → polianka.notice custom message | partial | visible | host-session | left: edge/runtime or root code, not lane files |
 | J65 | Images in prompts/steers | missing | visible | host-session | done 959290b (+glue runtime) |
 | J8 | Clear queue (cancel_soft_interrupts_by_id + drop follow-ups) | missing | visible | host-session | done 7bb9d67 |
@@ -97,7 +97,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R2 | input.received marking for human input (presence credit, lili_note to named children) | done (lane-proot + 996d336 named-child note) | visible | host-root | done 996d336 |
 | R20 | set_mode + mode.changed + polianka.mode | done (lane-proot) | visible | host-root | verify |
 | R21 | Presence (presence/presence_ping cmds, presence.changed, Presence class) | partial | visible | host-root | verify |
-| R22 | Assumptions (assumption.made, polianka.assumption/override) | missing | visible | host-root | partial ccdf821 (agent hub_ask path; late conversion + override open) |
+| R22 | Assumptions (assumption.made, polianka.assumption/override) | missing | visible | host-root | partial ccdf821 b95b46a (override notify done; late conversion open: Elixir root has no presence timer/open-ask sweep) |
 | R27 | answer_ask human-only for access/action asks (D51/D71) | done | visible | host-root | done 1b24296 |
 | R28 | UI dialogs (ui.dialog_opened/closed, ui_response, askResolvedNotice) | dropped | visible | host-root | dropped by spec (still-open.md) |
 | R3 | input.delivered event | done (lane-proot) | visible | host-root | verify |
@@ -177,9 +177,9 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B32 | Transcript rows misordered / duplicated live frames | partial | visible | host-root | verify |
 | B33 | Non-blocking asks (handoff, recovery, retry, blocking:false) were invisible in Needs-you/counts/inbox | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | B34 | Prompt/git/context files leaked above project root; cwd lost on access edit; dev/ always writable | partial | visible | host-tools | open: outside lane files (glue/other lane) |
-| B38 | Manager conversation, model and cost were lost on a pi to jcode root switch (and back) | still present | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B38 | Manager conversation, model and cost were lost on a pi to jcode root switch (and back) | still present | visible | host-session | done e2ad2fe d5e45a7 |
 | B44 | The hub showed the requested model and effort, not jcode's real ones. Switches were invisible or silently drop | partial | visible | host-session | done (main, native.ex model_change) |
-| B48 | Messages sent while pi compacted were dropped; refused prompt reported success | still present | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B48 | Messages sent while pi compacted were dropped; refused prompt reported success | still present | visible | host-session | done 5862797 |
 | B50 | Proposal card stuck after failed Start; card cancel did not resolve; revising lock never expired | partial | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B63 | Restart stopgaps: dirty scans ran on finished sessions, hosts restarted repeatedly per deploy, bg tasks weren' | not applicable / partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B68 | Relaunched root died when its manager session was busy at start, and a deploy approved during the relaunch kil | not applicable / partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
