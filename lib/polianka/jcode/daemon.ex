@@ -73,22 +73,97 @@ defmodule Polianka.Jcode.Daemon do
   @doc """
   Reuse a live daemon or launch one. A daemon is relaunched only when it is
   provably gone (socket missing or refused, or its bridge pid no longer runs
-  with the recorded start time); a slow probe is retried for about 5 s and then
-  reported as `{:error, :daemon_unresponsive}` without killing anything.
-  Serialized per run dir so two callers never launch twice.
+  with the recorded start time). A slow probe is retried for at least
+  `opts[:unresponsive_ms]` (default 30 s). Only when every probe in that window
+  failed and the daemon showed no activity (log and socket untouched) is the
+  pid-file bridge (identity verified) stopped, SIGTERM then SIGKILL, and
+  replaced; otherwise `{:error, :daemon_unresponsive}` and nothing is killed.
+  Serialized per run dir by a bounded :global lock plus a lease file in the run
+  dir (other OS processes), so two callers never launch twice.
   """
   def ensure(opts) do
-    # :global.trans returns :aborted (truthy) when the lock is not taken, so
-    # block for it (retries: :infinity) instead of failing fast: the second
-    # caller then sees the first caller's daemon and reuses it.
     run = opts[:run]
-    case :global.trans({{__MODULE__, run}, self()}, fn -> ensure_locked(opts) end, [node()], :infinity) do
-      :aborted -> {:error, :locked}
-      res -> res
+    retries = opts[:lock_retries] || 60
+    try do
+      case :global.trans({{__MODULE__, run}, self()}, fn -> with_lease(opts, fn -> ensure_locked(opts) end) end, [node()], retries) do
+        :aborted -> {:error, :locked}
+        res -> res
+      end
+    rescue
+      e -> Logger.error("daemon ensure #{run}: #{Exception.message(e)}"); {:error, {:ensure_failed, Exception.message(e)}}
     end
   end
 
-  defp ensure_locked(opts, tries \\ 3) do
+  @lease "ensure.lease"
+
+  @doc false
+  def lease_path(run), do: Path.join(run, @lease)
+
+  # Lease file: "<os pid> <start time> <unix ms>". Another live holder with a
+  # fresh lease blocks us (polled up to lease_wait_ms); a dead or stale holder
+  # is taken over.
+  defp with_lease(opts, fun) do
+    run = opts[:run]
+    File.mkdir_p(run)
+    deadline = now() + (opts[:lease_wait_ms] || 60_000)
+    case acquire_lease(run, opts[:lease_ms] || 120_000, deadline) do
+      :ok ->
+        try do
+          fun.()
+        after
+          release_lease(run)
+        end
+      :timeout -> {:error, :locked}
+    end
+  end
+
+  defp acquire_lease(run, ttl, deadline) do
+    me = System.pid()
+    {:ok, my_st} = start_time(me)
+    mine = "#{me} #{my_st}"
+    held =
+      case File.read(lease_path(run)) do
+        {:ok, txt} ->
+          case String.split(String.trim(txt)) do
+            [pid, st, at] ->
+              holder = "#{pid} #{st}"
+              fresh = case Integer.parse(at) do
+                {t, ""} -> System.os_time(:millisecond) - t < ttl
+                _ -> false
+              end
+              holder != mine and fresh and start_time(pid) == {:ok, st}
+            _ -> false
+          end
+        _ -> false
+      end
+    cond do
+      not held ->
+        case File.write(lease_path(run), "#{mine} #{System.os_time(:millisecond)}\n") do
+          :ok -> :ok
+          {:error, e} -> Logger.warning("daemon lease #{run}: #{inspect(e)}"); :ok
+        end
+      now() > deadline -> :timeout
+      true -> Process.sleep(100); acquire_lease(run, ttl, deadline)
+    end
+  end
+
+  defp release_lease(run) do
+    me = System.pid()
+    case File.read(lease_path(run)) do
+      {:ok, txt} -> if hd(String.split(txt, " ", parts: 2)) == me, do: File.rm(lease_path(run))
+      _ -> :ok
+    end
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+
+  defp ensure_locked(opts) do
+    run = opts[:run]
+    window = opts[:unresponsive_ms] || 30_000
+    probe_until(opts, now() + window, activity(run), 1)
+  end
+
+  defp probe_until(opts, deadline, act0, n) do
     run = opts[:run]
     case (opts[:probe_fun] || &probe/2).(run, opts[:probe_ms] || 1000) do
       :up -> {:ok, :reused}
@@ -96,10 +171,65 @@ defmodule Polianka.Jcode.Daemon do
       :unknown ->
         cond do
           not bridge_running?(run) -> launch(opts)
-          tries > 1 -> Process.sleep(opts[:retry_ms] || 1500); ensure_locked(opts, tries - 1)
-          true -> {:error, :daemon_unresponsive}
+          now() < deadline or n < 2 -> Process.sleep(opts[:retry_ms] || 1500); probe_until(opts, deadline, act0, n + 1)
+          activity(run) != act0 -> {:error, :daemon_unresponsive}
+          true ->
+            # every probe failed over the whole window and nothing moved
+            case stop_pid_bridge(run, opts) do
+              [] -> {:error, :daemon_unresponsive}
+              _ -> launch(opts)
+            end
         end
     end
+  end
+
+  # size and mtime of the log and the API socket: a daemon that writes or
+  # touches either during the window is busy, not hung
+  defp activity(run) do
+    p = paths(run)
+    for f <- [p.log, p.api] do
+      case File.stat(f, time: :posix) do
+        {:ok, st} -> {st.size, st.mtime}
+        _ -> nil
+      end
+    end
+  end
+
+  @doc """
+  The pid-file bridge as `[{pid, start}]` when it is provably this run's bridge
+  (start time matches the record, cmdline has `api-bridge` and its env has this
+  run dir); `[]` otherwise.
+  """
+  def pid_bridge(run) do
+    with {:ok, txt} <- File.read(paths(run).pid),
+         [pid | rest] <- String.split(String.trim(txt)),
+         {:ok, st} <- start_time(pid),
+         true <- rest in [[st], []],
+         true <- bridge_proc?(pid, run) do
+      [{pid, st}]
+    else
+      _ -> []
+    end
+  end
+
+  # SIGTERM the verified pid-file bridge, wait up to term_ms, then SIGKILL
+  defp stop_pid_bridge(run, opts) do
+    want = "JCODE_RUNTIME_DIR=" <> run
+    term_kill(pid_bridge(run), &(want in &1), opts[:term_ms] || 3000)
+  end
+
+  @doc false
+  def term_kill(stamped, env_ok, term_ms) do
+    live = kill_verified(stamped, "TERM", env_ok)
+    deadline = now() + term_ms
+    wait_gone(stamped, deadline)
+    kill_verified(stamped, "KILL", env_ok)
+    live
+  end
+
+  defp wait_gone(stamped, deadline) do
+    alive = for {p, st} <- stamped, start_time(p) == {:ok, st}, do: p
+    if alive != [] and now() < deadline, do: (Process.sleep(50); wait_gone(stamped, deadline))
   end
 
   @doc "True when the recorded bridge pid still runs and is the same process (start time matches)."
@@ -150,11 +280,16 @@ defmodule Polianka.Jcode.Daemon do
     # socket: then stop just the old bridge processes and let the new bridge
     # attach to the live server. Otherwise a leftover server would hold the
     # main socket's lock while we delete its file: stop every process.
-    if main_up?(p.main) do
-      kill_bridges(run, "KILL")
+    # The main socket decides: a server that accepts (or is merely slow, i.e.
+    # not provably gone) is kept and only the verified pid-file bridge goes.
+    # Only a refused or missing main socket means no server serves this run:
+    # then its leftover processes get SIGTERM, then SIGKILL.
+    want = "JCODE_RUNTIME_DIR=" <> run
+    if main_state(p.main) != :down do
+      term_kill(pid_bridge(run), &(want in &1), opts[:term_ms] || 3000)
       for f <- [p.api, p.pid, p.bin], do: File.rm(f)
     else
-      kill_procs(run, "KILL")
+      term_kill(procs(run) |> stamp(), &(want in &1), opts[:term_ms] || 3000)
       for f <- [p.api, p.main, p.pid, p.bin], do: File.rm(f)
     end
     bin = opts[:jcode_bin] || System.find_executable("jcode")
@@ -163,7 +298,15 @@ defmodule Polianka.Jcode.Daemon do
     envs = Enum.map_join(env, " ", fn {k, v} -> "#{k}=#{shq(v)}" end)
     unset = Enum.map_join(inherited_jcode_vars(env), "", &" -u #{&1}")
     cmd = launch_cmd(opts, bin, p, envs, unset)
-    {_, 0} = System.cmd("sh", ["-c", cmd])
+    case System.cmd("sh", ["-c", cmd], stderr_to_stdout: true) do
+      {_, 0} -> launched(run, p, id)
+      {out, code} ->
+        Logger.error("daemon launch #{run} failed (#{code}): #{String.slice(out, 0, 500)}")
+        {:error, {:launch_failed, code}}
+    end
+  end
+
+  defp launched(run, p, id) do
     if id, do: Polianka.EventStore.Fsync.write_atomic(p.bin, id <> "\n")
     res = wait(run, System.monotonic_time(:millisecond) + 30_000, p.pid)
     with {:ok, _} <- res, {:ok, txt} <- File.read(p.pid), [pid] <- String.split(String.trim(txt)),
@@ -269,10 +412,11 @@ defmodule Polianka.Jcode.Daemon do
         want in String.split(env, <<0>>), do: pid
   end
 
-  defp main_up?(sock) do
+  defp main_state(sock) do
     case :gen_tcp.connect({:local, sock}, 0, [:binary, active: false], 1000) do
-      {:ok, s} -> :gen_tcp.close(s); true
-      _ -> false
+      {:ok, s} -> :gen_tcp.close(s); :up
+      {:error, e} when e in [:enoent, :econnrefused] -> :down
+      _ -> :unknown
     end
   end
 
@@ -280,12 +424,6 @@ defmodule Polianka.Jcode.Daemon do
   def bridge_procs(run) do
     for pid <- procs(run), {:ok, cmd} <- [File.read("/proc/#{pid}/cmdline")],
         "api-bridge" in String.split(cmd, <<0>>), do: pid
-  end
-
-  defp kill_bridges(run, sig) do
-    want = "JCODE_RUNTIME_DIR=" <> run
-    bridge_procs(run) |> stamp() |> kill_verified(sig, &(want in &1))
-    :ok
   end
 
   def kill_procs(run, sig) do
