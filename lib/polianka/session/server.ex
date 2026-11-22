@@ -78,6 +78,7 @@ defmodule Polianka.Session.Server do
     msg = %{"text" => text}
     msg = if c = opts[:cmd_id], do: Map.put(msg, "cmd_id", to_string(c)), else: msg
     msg = if a = opts[:actor], do: Map.put(msg, "actor", to_string(a)), else: msg
+    msg = put_images(msg, opts[:images])
     msg = if map_size(msg) == 1, do: text, else: msg
     timed(:send_message, fn -> :gen_statem.call(via(id), {:send_message, msg}, 15_000) end)
   end
@@ -138,6 +139,8 @@ defmodule Polianka.Session.Server do
 
   @doc "Steer: while a turn runs the text goes into it at the next tool boundary (jcode soft_interrupt) and shows in the transcript; idle, it starts a turn."
   def steer(id, text), do: :gen_statem.call(via(id), {:steer, text}, 15_000)
+  @doc "Steer with `images:` ([[mime, base64]] or [%{\"mime\", \"data\"}])."
+  def steer(id, text, opts), do: :gen_statem.call(via(id), {:steer, put_images(text, opts[:images])}, 15_000)
   def subscribe(id), do: :gen_statem.call(via(id), {:subscribe, self()}, 5_000)
 
   @doc "J36: mark the session on hold (autonomy hold): its gate and custom tools refuse until released."
@@ -317,7 +320,7 @@ defmodule Polianka.Session.Server do
     # R8: persisted as in flight before it leaves; recovery dedups it against the jcode history
     d1 = inflight_add(d, [msg])
     write_state(d1, :working)
-    case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)}) do
+    case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)} |> with_images(msg)) do
       {:ok, _id} ->
         d = user_event(%{d1 | accept_q: :queue.in(from, d1.accept_q)}, msg)
         {:next_state, :working, d}
@@ -359,7 +362,7 @@ defmodule Polianka.Session.Server do
     write_state(d, st)
     # J2: the transcript row comes with jcode's injection ack (soft_interrupt_injected), not now
     cid = "steer-#{System.unique_integer([:positive])}"
-    Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: msg_text(msg), urgent: false, client_id: cid})
+    Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: msg_text(msg), urgent: false, client_id: cid} |> with_images(msg))
     d = Map.put(d, :steers, Map.get(d, :steers, []) ++ [{cid, msg}])
     {:keep_state, queue_update(d), [{:reply, from, :ok}]}
   end
@@ -383,7 +386,7 @@ defmodule Polianka.Session.Server do
         write_state(d, st)
         d =
           Enum.reduce(msgs, d, fn m, acc ->
-            Conn.cast(acc.conn, %{req: "soft_interrupt", session_id: acc.jsid, content: msg_text(m), urgent: true})
+            Conn.cast(acc.conn, %{req: "soft_interrupt", session_id: acc.jsid, content: msg_text(m), urgent: true} |> with_images(m))
             user_event(acc, m)
           end)
         Conn.cast(d.conn, %{req: "background_tool", session_id: d.jsid})
@@ -927,12 +930,12 @@ defmodule Polianka.Session.Server do
         rest = :queue.to_list(q)
         d = inflight_add(%{d | follow_ups: :queue.new()}, [msg | rest])
         write_state(d, :working)
-        Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)})
+        Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)} |> with_images(msg))
         # J3 (TS flush): the first follow-up starts the turn, the rest join it as steers (their
         # transcript rows come with jcode's injection ack)
         st = for m <- rest do
           cid = "steer-#{System.unique_integer([:positive])}"
-          Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: msg_text(m), urgent: false, client_id: cid})
+          Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: msg_text(m), urgent: false, client_id: cid} |> with_images(m))
           {cid, m}
         end
         d = Map.delete(d, :held)
@@ -1040,6 +1043,19 @@ defmodule Polianka.Session.Server do
                 "follow_up" => Enum.map(:queue.to_list(d.follow_ups), &msg_text/1)}
                 |> then(&if(h = Map.get(d, :held), do: Map.put(&1, "held", h), else: &1)))
   end
+
+  # J65: images ride along as jcode's [mime, base64] pairs
+  defp with_images(req, %{"images" => [_ | _] = imgs}), do: Map.put(req, :images, Enum.map(imgs, &image_pair/1))
+  defp with_images(req, _), do: req
+
+  defp image_pair([m, b]), do: [m, b]
+  defp image_pair(%{"mime" => m, "data" => b}), do: [m, b]
+  defp image_pair(%{"mimeType" => m, "data" => b}), do: [m, b]
+
+  @doc false
+  def put_images(msg, nil), do: msg
+  def put_images(msg, []), do: msg
+  def put_images(msg, imgs) when is_list(imgs), do: Map.put(if(is_map(msg), do: msg, else: %{"text" => msg}), "images", imgs)
 
   defp msg_text(%{"text" => t}), do: t
   defp msg_text(t), do: t

@@ -77,5 +77,15 @@ defmodule Polianka.Session.TranscriptFramesTest do
     refute List.last(results(h))["output"] =~ "On hold"
   end
 
+  test "J65: images go with the prompt and the steer", %{id: id, h: h} do
+    :ok = Server.send_message(id, "hold look", images: [%{"mime" => "image/png", "data" => "aW1n"}])
+    :ok = Server.steer(id, "and this", images: [["image/jpeg", "anBn"]])
+    wait(fn -> reqs(h, "soft_interrupt") != [] end)
+    assert [%{"images" => [["image/png", "aW1n"]]}] = reqs(h, "send_message")
+    assert [%{"content" => "and this", "images" => [["image/jpeg", "anBn"]]}] = reqs(h, "soft_interrupt")
+    FakeHarness.release(h)
+  end
+
+  defp reqs(h, r), do: for(%{"req" => ^r} = f <- FakeHarness.frames(h), do: f)
   defp results(h), do: for(%{"req" => "tool_result"} = f <- FakeHarness.frames(h), do: f)
 end
