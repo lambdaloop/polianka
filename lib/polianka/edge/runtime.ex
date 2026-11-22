@@ -324,7 +324,7 @@ defmodule Polianka.Edge.Runtime do
       match?(%{"status" => s} when s in @live, st.sessions[sid]) -> {ok(%{"session" => sid, "dup" => true}), st}
       true ->
         s =
-          %{"id" => sid, "topic" => c["topic"] || sid, "role" => c["role"] || "worker", "name" => c["name"] || sid,
+          %{"id" => sid, "topic" => c["topic"] || sid, "role" => c["role"] || child_role(c), "name" => c["name"] || sid,
             "parent" => c["parent"], "spawn" => c["spawn"], "model" => c["model"], "thinking" => c["thinking"],
             "status" => "starting", "at" => now()}
           |> reject_nil()
@@ -638,6 +638,18 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # one Root.Server per topic that has a manager session on this edge, linked (restarted on EXIT)
+  # TS defaultChildRole (ext/src/prompts/kinds.ts): a child without a role gets its mode's
+  # default, which decides its tool list (build -> builder has hub_watch, worker does not)
+  @doc false
+  def child_role(c) do
+    case c["mode"] || get_in(c, ["spawn", "mode"]) do
+      "build" -> "builder"
+      "ops" -> "operator"
+      "studio" -> "studio"
+      _ -> "thread"
+    end
+  end
+
   defp ensure_root(st, %{"role" => r, "topic" => topic} = s) when r in ["manager", "root"] and is_binary(topic) do
     if is_pid(st.roots[topic]) and Process.alive?(st.roots[topic]) do
       st

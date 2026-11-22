@@ -184,4 +184,13 @@ defmodule Polianka.Edge.RuntimeTest do
     assert Polianka.Edge.Runtime.host_repo(st, %{"cwd" => dir}) == "/edge/repo"
     assert Polianka.Edge.Runtime.host_repo(st, %{"adopted" => true, "cwd" => "/no/such/dir"}) == "/edge/repo"
   end
+
+  test "a spawned child without a role gets its mode's default role" do
+    alias Polianka.Edge.Runtime
+    assert Runtime.child_role(%{"mode" => "build"}) == "builder"
+    assert Runtime.child_role(%{"spawn" => %{"mode" => "ops"}}) == "operator"
+    assert Runtime.child_role(%{"mode" => "studio"}) == "studio"
+    assert Runtime.child_role(%{}) == "thread"
+    assert "hub_watch" in Polianka.Tools.Defs.names_for("builder")
+  end
 end
