@@ -1,0 +1,217 @@
+defmodule Polianka.Adopt.TsTopic do
+  @moduledoc """
+  Read-only view of a topic the TS ext runs (the reference layout, see
+  `ext/host/jcode-root.ts` and `ext/src/runtime/children.ts`):
+
+    * root home: `<state>/jcode/<sha256(realpath(folder) <> "\\0" <> slug)[0:16]>`,
+      `<state>` = `$POLIANKA_STATE_DIR` or `~/.local/state/polianka`; it holds
+      `topic.json` `{entry: {topic_id, name, dir, root_session_id}, sid}`.
+    * registry: `<folder>/dev/topics/<entry.dir || entry.name>/sessions.json`
+      (`polianka.sessions/2`), one row per child: model (`provider/id`), thinking,
+      access, status, harness, session_file, cwd (the worktree).
+    * a jcode child's JCODE_HOME is `dirname(dirname(session_file))`, its jcode
+      session id the file's basename; `<home>/active_pids/<jsid>` names the daemon
+      that loaded it.
+    * root lock: `<folder>/.pi/polianka/<topic_id>/root.lock` `{pid, host, gen, ...}`.
+  """
+
+  @doc "The TS state dir."
+  def state_dir(env \\ System.get_env()) do
+    case env["POLIANKA_STATE_DIR"] do
+      d when is_binary(d) and d != "" -> d
+      _ -> Path.join(System.user_home!(), ".local/state/polianka")
+    end
+  end
+
+  @doc "The root's jcode home for a topic folder and slug (jcode-root.ts)."
+  def root_home(folder, slug, state \\ state_dir()) do
+    h = :crypto.hash(:sha256, [realpath(folder), 0, slug]) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+    Path.join([state, "jcode", h])
+  end
+
+  @doc "`topic.json` of a root home."
+  def topic_json(home), do: read_json(Path.join(home, "topic.json"))
+
+  def registry_path(folder, entry), do: Path.join([folder, "dev", "topics", entry["dir"] || entry["name"], "sessions.json"])
+  def lock_path(folder, topic_id), do: Path.join([folder, ".pi", "polianka", topic_id, "root.lock"])
+
+  @doc """
+  Everything about a topic: `{:ok, %{folder, slug, home, entry, root_jsid, lock, sessions}}`.
+  Each session: id name role parent status harness model thinking access cwd home jsid session_file daemon_pid.
+  """
+  def read(folder, slug, opts \\ []) do
+    folder = realpath(folder)
+    home = opts[:root_home] || root_home(folder, slug, opts[:state_dir] || state_dir())
+    with {:ok, tj} <- topic_json(home),
+         %{"topic_id" => tid} = entry <- tj["entry"] || {:error, :no_entry} do
+      reg = case read_json(registry_path(folder, entry)) do {:ok, r} -> r; _ -> %{"sessions" => []} end
+      lock = case read_json(lock_path(folder, tid)) do {:ok, l} -> l; _ -> nil end
+      {:ok, %{folder: folder, slug: slug, home: home, entry: entry, root_jsid: tj["sid"], lock: lock,
+              root_pid: live_pid(lock && lock["pid"]),
+              rows: reg["sessions"] || [], root_session: reg["root_session"] || entry["root_session_id"],
+              sessions: Enum.map(reg["sessions"] || [], &session/1)}}
+    end
+  end
+
+  @doc "One registry row with its jcode facts."
+  def session(row) do
+    sf = row["session_file"]
+    {home, jsid} = if is_binary(sf), do: {Path.dirname(Path.dirname(sf)), Path.basename(sf, ".json")}, else: {nil, nil}
+    %{id: row["id"], name: row["name"], role: row["role"], parent: row["parent"], mode: row["mode"],
+      status: row["status"], status_reason: row["status_reason"], harness: row["harness"] || row["kind"],
+      model: row["model"], thinking: row["thinking"], access: row["access"], cwd: row["cwd"],
+      home: home, jsid: jsid, session_file: sf, daemon_pid: home && jsid && daemon_pid(home, jsid)}
+  end
+
+  @doc "The live pid in `<home>/active_pids/<jsid>`, else nil."
+  def daemon_pid(home, jsid) do
+    case File.read(Path.join([home, "active_pids", jsid])) do
+      {:ok, t} -> t |> String.trim() |> Integer.parse() |> then(fn {p, _} -> live_pid(p); _ -> nil end)
+      _ -> nil
+    end
+  end
+
+  def live_pid(p) when is_integer(p) and p > 0, do: if(File.exists?("/proc/#{p}"), do: p, else: nil)
+  def live_pid(_), do: nil
+
+  @doc """
+  Rewrite registry rows (the hand-back marks them paused so the relaunched root
+  resumes them on demand). Only call it while the TS root is down and our
+  root.lock is held: the root is the registry's only other writer.
+  `patches` is `%{id => patch}`; an id with no row is an error, nothing written.
+  """
+  def update_rows(folder, entry, patches) do
+    path = registry_path(folder, entry)
+    with {:ok, reg} <- read_json(path),
+         rows = reg["sessions"] || [],
+         [] <- Map.keys(patches) -- Enum.map(rows, & &1["id"]) do
+      rows = Enum.map(rows, fn r -> Map.merge(r, patches[r["id"]] || %{}) end)
+      tmp = "#{path}.#{System.unique_integer([:positive])}.tmp"
+      with :ok <- File.write(tmp, JSON.encode!(Map.put(reg, "sessions", rows))), do: File.rename(tmp, path)
+    else
+      missing when is_list(missing) -> {:error, {:no_rows, missing}}
+      e -> e
+    end
+  end
+
+  @doc "Symlinks resolved per component, in-process (no external call); a missing tail stays as is."
+  def realpath(p), do: resolve(Path.split(Path.expand(p)), "/", 0)
+
+  defp resolve([], acc, _), do: acc
+  defp resolve(_, acc, n) when n > 40, do: acc
+  defp resolve(["/" | rest], _acc, n), do: resolve(rest, "/", n)
+  defp resolve([c | rest], acc, n) do
+    path = Path.join(acc, c)
+    case :file.read_link_all(String.to_charlist(path)) do
+      {:ok, l} -> resolve(Path.split(Path.expand(to_string(l), acc)) ++ rest, "/", n + 1)
+      _ -> resolve(rest, path, n)
+    end
+  end
+
+  def dev_dir(folder, entry), do: Path.join([folder, "dev", "topics", entry["dir"] || entry["name"]])
+
+  @doc """
+  Why each of `ids` is not between turns, from what the TS root persisted
+  (children.ts / asks.ts / watches): `%{id => [reason]}`, only busy ones.
+  Rows: status must be idle or paused (not access_pending), no
+  `interrupted.mid_turn`, no `pending_inputs`, not `completing`. Asks: an open
+  blocking ask, or an answered one not yet delivered. Watches: an armed watch
+  owned by the session. Daemon: a live jcode daemon with child processes
+  (an in-flight tool or bg job).
+  """
+  def busy(t, ids) do
+    rows = Map.new(t.rows, &{&1["id"], &1})
+    asks = asks(t.folder, t.entry)
+    watches = watches(t.folder, t.entry)
+    sess = Map.new(t.sessions, &{&1.id, &1})
+    for id <- ids, why = busy_reasons(rows[id], sess[id], asks, watches, id), why != [], into: %{}, do: {id, why}
+  end
+
+  defp busy_reasons(nil, _, _, _, _), do: [:no_row]
+  defp busy_reasons(r, s, asks, watches, id) do
+    [
+      r["status"] not in ~w(idle paused) && {:status, r["status"]},
+      r["status_reason"] == "access_pending" && :access_pending,
+      get_in(r, ["interrupted", "mid_turn"]) && :mid_turn,
+      r["pending_inputs"] not in [nil, []] && :pending_inputs,
+      r["completing"] && :completing,
+      Enum.any?(asks, &(&1["session"] == id and ((&1["status"] == "open" and &1["blocking"]) or (&1["status"] == "answered" and !&1["delivered_at"])))) && :ask,
+      Enum.any?(watches, &(&1["owner"] == id and &1["state"] == "armed")) && :watch,
+      s && s.daemon_pid && proc_children(s.daemon_pid) != [] && {:daemon_children, proc_children(s.daemon_pid)}
+    ]
+    |> Enum.filter(& &1)
+  end
+
+  @doc "Fold `asks.jsonl` like `AskStore.load` (asks.ts)."
+  def asks(folder, entry) do
+    case File.read(Path.join(dev_dir(folder, entry), "asks.jsonl")) do
+      {:ok, b} ->
+        b |> String.split("\n", trim: true)
+        |> Enum.reduce(%{}, fn line, m ->
+          case JSON.decode(line) do
+            {:ok, %{"op" => "open", "ask" => %{"id" => id} = a}} -> Map.put(m, id, a)
+            {:ok, %{"op" => op, "ask" => id} = r} when is_binary(id) and is_map_key(m, id) -> Map.update!(m, id, &fold_ask(&1, op, r))
+            _ -> m
+          end
+        end)
+        |> Map.values()
+      _ -> []
+    end
+  end
+
+  defp fold_ask(a, "answer", r), do: Map.merge(a, %{"status" => "answered", "answer" => r["answer"]})
+  defp fold_ask(a, "convert", r), do: Map.merge(a, %{"status" => "superseded", "delivered_at" => r["at"] || a["created_at"]})
+  defp fold_ask(a, "delivered", r), do: Map.put(a, "delivered_at", r["at"])
+  defp fold_ask(a, "withdraw", _), do: Map.merge(a, %{"status" => "open", "answer" => nil, "delivered_at" => nil})
+  defp fold_ask(a, "cancel", r), do: Map.put(a, "status", if(r["reason"] == "superseded", do: "superseded", else: "cancelled"))
+  defp fold_ask(a, _, _), do: a
+
+  def watches(folder, entry) do
+    case read_json(Path.join(dev_dir(folder, entry), "watches.json")) do
+      {:ok, l} when is_list(l) -> l
+      {:ok, %{"watches" => l}} when is_list(l) -> l
+      {:ok, m} when is_map(m) -> Enum.filter(Map.values(m), &is_map/1)
+      _ -> []
+    end
+  end
+
+  @doc "Child pids of every thread of `pid` (/proc/<pid>/task/*/children)."
+  def proc_children(pid) do
+    case File.ls("/proc/#{pid}/task") do
+      {:ok, tids} ->
+        for tid <- tids, {:ok, b} <- [File.read("/proc/#{pid}/task/#{tid}/children")],
+            c <- String.split(b), do: String.to_integer(c)
+      _ -> []
+    end
+  end
+
+  @doc "Process start time (clock ticks since boot, /proc/<pid>/stat field 22)."
+  def start_time(pid) do
+    with {:ok, stat} <- File.read("/proc/#{pid}/stat"),
+         [_, rest] <- String.split(stat, ") ", parts: 2),
+         f when length(f) > 19 <- String.split(rest, " ") do
+      {:ok, Enum.at(f, 19)}
+    else
+      _ -> :error
+    end
+  end
+
+  def cmdline(pid) do
+    case File.read("/proc/#{pid}/cmdline") do
+      {:ok, b} -> String.split(b, <<0>>, trim: true)
+      _ -> []
+    end
+  end
+
+  # node's os.hostname() is uname nodename (may be the FQDN); :inet.gethostname truncates at the dot
+  def hostname do
+    case File.read("/proc/sys/kernel/hostname") do
+      {:ok, h} when h != "" -> String.trim(h)
+      _ -> {:ok, h} = :inet.gethostname(); to_string(h)
+    end
+  end
+
+  def read_json(path) do
+    with {:ok, b} <- File.read(path), {:ok, m} <- JSON.decode(b), do: {:ok, m}, else: (_ -> {:error, {:unreadable, path}})
+  end
+end

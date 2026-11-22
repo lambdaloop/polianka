@@ -217,6 +217,21 @@ defmodule Polianka.Session.ServerTest do
     assert Server.max_heap_words("worker") < Server.max_heap_words(nil)
   end
 
+  test "an adopted session whose saved jcode session is gone stops, never starts a fresh one", %{id: id, home: home, opts: opts} do
+    File.write!(Path.join(home, "polianka-session.json"), JSON.encode!(%{"jsid" => "session_gone_1"}))
+    {:ok, _} = Supervisor.start(Keyword.put(opts, :adopted, true))
+    wait(fn -> status(id) == :errored end)
+    assert Server.info(id).errored =~ "attach_failed" and Server.info(id).adopted
+    assert state(home)["jsid"] == "session_gone_1"
+  end
+
+  test "a non-adopted session whose jcode session is gone starts over", %{id: id, home: home, opts: opts} do
+    File.write!(Path.join(home, "polianka-session.json"), JSON.encode!(%{"jsid" => "session_gone_2"}))
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+    refute state(home)["jsid"] == "session_gone_2"
+  end
+
   test "reconnect backoff grows and is capped" do
     assert Server.backoff(0) == 0
     assert Server.backoff(1, 250) == 250
@@ -225,16 +240,19 @@ defmodule Polianka.Session.ServerTest do
   end
 
   test "code_change upgrades the v1 map state" do
-    {:ok, :idle, %Data{id: "x", turns: 3, vsn: 4, subs: %{}}} = Server.code_change(1, :idle, %{id: "x", turns: 3, sock: nil}, [])
+    {:ok, :idle, %Data{id: "x", turns: 3, vsn: 5, subs: %{}}} = Server.code_change(1, :idle, %{id: "x", turns: 3, sock: nil}, [])
     # v2: struct-like map with an outbox and a subs list
-    {:ok, :working, %Data{vsn: 4, topic: "y", subs: subs}} =
+    {:ok, :working, %Data{vsn: 5, topic: "y", subs: subs}} =
       Server.code_change(2, :working, %{id: "y", outbox: %{1 => "b"}, seq: 1, subs: [self()]}, [])
     assert Map.values(subs) == [self()]
     # v3: a struct value without bg/swaps/bin_check_ms keeps its monitored subs
     ref = make_ref()
     v3 = %Data{id: "z", turns: 2, subs: %{ref => self()}} |> Map.drop([:bg, :swaps, :bin_check_ms]) |> Map.put(:vsn, 3)
-    {:ok, :idle, %Data{vsn: 4, id: "z", turns: 2, subs: %{^ref => _}, swaps: 0} = d} = Server.code_change(3, :idle, v3, [])
+    {:ok, :idle, %Data{vsn: 5, id: "z", turns: 2, subs: %{^ref => _}, swaps: 0} = d} = Server.code_change(3, :idle, v3, [])
     assert d.bg == MapSet.new()
+    # v4: no adopted flag
+    v4 = d |> Map.drop([:adopted]) |> Map.put(:vsn, 4)
+    {:ok, :idle, %Data{vsn: 5, adopted: false, id: "z"}} = Server.code_change(4, :idle, v4, [])
     # current state passes through
     {:ok, :idle, ^d} = Server.code_change(4, :idle, d, [])
   end
