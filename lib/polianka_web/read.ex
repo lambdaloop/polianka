@@ -263,8 +263,13 @@ defmodule PoliankaWeb.Read do
     with {:ok, l} <- topic_table(tid, "watches", opts), do: {:ok, Enum.sort_by(l, &(&1["created_at"] || ""), :desc)}
   end
 
-  @doc "Report of session `nid`: `%{report: reports row | nil, title, summary (= subtitle), blocks: [report_blocks rows by pos]}`."
-  @spec report(nid, opts) :: result(%{report: row | nil, title: String.t() | nil, summary: String.t() | nil, blocks: [row]})
+  @doc """
+  Report of session `nid`: `%{report: reports row | nil, title, summary (= subtitle), blocks: [report_blocks rows by pos]}`
+  plus what the report page derives its feed from (TS `outputs.derive`): `node`, `sessions` (the topic's), `posts`,
+  `results`, `attachments`, `asks`, `intents`, `worktrees`, `build_gates`, `revisions`, `reported` (session.reported
+  payloads, newest first) and `chat` (last 6 user / assistant_text transcript entries, oldest first).
+  """
+  @spec report(nid, opts) :: result(map)
   def report(nid, opts \\ []) do
     t = timeout(opts)
 
@@ -272,14 +277,65 @@ defmodule PoliankaWeb.Read do
          {:ok, reps} <- rows(tid, "reports", t),
          {:ok, blocks} <- rows(tid, "report_blocks", t) do
       rep = Enum.find(reps, &(&1["session"] == nid))
+      mine = fn table, key -> rep_rows(tid, table, t) |> Enum.filter(&(&1[key] == nid)) end
+      posts = mine.("posts", "node")
+      ids = MapSet.new(posts, & &1["id"])
+      results = mine.("results", "node")
+      rids = MapSet.new(results, & &1["post"])
 
       {:ok,
        %{
          report: rep,
          title: rep && rep["title"],
          summary: rep && rep["subtitle"],
-         blocks: blocks |> Enum.filter(&(&1["session"] == nid)) |> Enum.sort_by(&(&1["pos"] || 0))
+         blocks: blocks |> Enum.filter(&(&1["session"] == nid)) |> Enum.sort_by(&(&1["pos"] || 0)),
+         topic: tid,
+         topic_name: rep_rows(tid, "topics", t) |> Enum.find_value(&(&1["id"] == tid && &1["name"])),
+         node: rep_rows(tid, "sessions", t) |> Enum.find(&(&1["id"] == nid)),
+         sessions: rep_rows(tid, "sessions", t),
+         reports: Enum.map(reps, & &1["session"]),
+         posts: posts,
+         results: results,
+         attachments: rep_rows(tid, "attachments", t) |> Enum.filter(&(MapSet.member?(ids, &1["post"]) or MapSet.member?(rids, &1["post"]))),
+         asks: rep_rows(tid, "asks", t) |> Enum.filter(&(&1["node"] == nid or &1["session"] == nid)),
+         intents: mine.("intents", "node"),
+         worktrees: mine.("worktrees", "node"),
+         build_gates: mine.("build_gates", "node"),
+         revisions: mine.("report_revisions", "session") |> Enum.sort_by(&(&1["rev"] || 0), :desc),
+         reported: rep_reported(nid, t),
+         chat: rep_chat(nid, t)
        }}
+    end
+  end
+
+  defp rep_rows(tid, table, t) do
+    case rows(tid, table, t) do
+      {:ok, l} when is_list(l) -> l
+      _ -> []
+    end
+  end
+
+  defp rep_reported(nid, t) do
+    case q("SELECT ts, payload FROM events WHERE type = 'session.reported' AND node = ?1 ORDER BY rowid DESC", [nid], t) do
+      {:ok, rows} ->
+        for [ts, p] <- rows do
+          p = if is_binary(p), do: (case JSON.decode(p) do {:ok, m} when is_map(m) -> m; _ -> %{} end), else: p || %{}
+          Map.put_new(p, "at", ts)
+        end
+
+      _ ->
+        []
+    end
+  end
+
+  defp rep_chat(nid, t) do
+    sql =
+      "SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 AND " <>
+        "json_extract(data, '$.kind') IN ('user', 'assistant_text') ORDER BY json_extract(data, '$.ord') DESC LIMIT 6"
+
+    case q(sql, [nid], t) do
+      {:ok, rows} -> rows |> Enum.map(fn [d] -> JSON.decode!(d) end) |> Enum.reverse()
+      _ -> []
     end
   end
 

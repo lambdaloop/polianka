@@ -1,0 +1,381 @@
+defmodule PoliankaWeb.ReportLive.Model do
+  @moduledoc """
+  The report page model (port of the TS hub's `reports.page_model` + `outputs.derive` + `report_page._ctx`):
+  a pure function of what `PoliankaWeb.Read.report/2` returns. String keys in (projection rows), atom keys out.
+  """
+
+  @light_modes ~w(build ops)
+  @key_findings 3
+  @conf %{"low" => "low", "med" => "medium", "high" => "high"}
+  @reason %{"done" => "done", "blocked" => "blocked", "errored" => "errored", "aborted" => "stopped", "killed" => "killed",
+            "fyi" => "fyi", "waiting" => "waiting"}
+  @raster ~w(.png .jpg .jpeg .gif .webp .bmp .avif)
+  @fig_kinds ~w(image plot figure)
+
+  def status_label(st) do
+    %{"needs_you" => "needs you", "errored" => "error", "working" => "working", "waiting_watch" => "waiting on a job",
+      "claimed" => "in a terminal", "idle" => "idle", "paused" => "paused", "stopped" => "stopped", "complete" => "complete",
+      "waiting_ask" => "needs you"}[st] || st
+  end
+
+  @doc "Page model of `raw` (Read.report/2 value) or nil when there is nothing to show."
+  def build(raw, nid) when is_map(raw) do
+    rep = get(raw, :report)
+    s = get(raw, :node) || %{}
+    atts = get(raw, :attachments) || []
+    att_by = atts |> Enum.sort_by(&(&1["idx"] || 0)) |> Enum.group_by(& &1["post"])
+    posts_all = get(raw, :posts) || []
+    post_by = Map.new(posts_all, &{&1["id"], &1})
+    allres = (get(raw, :results) || []) |> Enum.sort_by(&{&1["created_at"] || "", &1["id"]}, :desc) |> Enum.map(&result(&1, post_by, att_by))
+    res_posts = MapSet.new(allres, & &1["post"])
+
+    posts =
+      posts_all
+      |> Enum.reject(&MapSet.member?(res_posts, &1["id"]))
+      |> Enum.sort_by(&{&1["created_at"] || "", &1["id"]}, :desc)
+      |> Enum.map(fn p ->
+        a = Map.get(att_by, p["id"], [])
+        %{"id" => p["id"], "takeaway" => one(p["takeaway"]), "text" => String.trim(p["text"] || ""), "level" => p["level"],
+          "created_at" => p["created_at"], "attachments" => a, "figs" => Enum.filter(a, &fig_kind/1)}
+      end)
+
+    results = heads(allres)
+    asks = (get(raw, :asks) || []) |> Enum.sort_by(&(&1["created_at"] || ""), :desc) |> Enum.map(&ask/1)
+    actions = (get(raw, :intents) || []) |> Enum.sort_by(&{&1["began_at"] || "", &1["id"]}, :desc) |> Enum.map(&action/1)
+    commits = derived_commits(raw)
+    reported = reported(get(raw, :reported) || [])
+    derived_figs0 = derive_figs(allres, posts)
+
+    head =
+      cond do
+        is_map(rep) ->
+          doc = if is_map(rep["report"]), do: rep["report"], else: %{}
+          doc = Map.merge(%{"title" => rep["title"], "subtitle" => rep["subtitle"], "result" => rep["result"]}, doc, fn _k, a, b -> b || a end)
+          doc = if doc["blocks"] in [nil, []], do: Map.put(doc, "blocks", Enum.map(get(raw, :blocks) || [], &block_of/1)), else: doc
+          %{rev: rep["rev"] || 0, updated_at: rep["updated_at"], variant: rep["variant"], doc: doc, fallback: false}
+
+        Enum.any?([results, posts, asks, actions, commits, reported], &(&1 != [])) ->
+          stamps = Enum.take(Enum.map(reported, & &1.at), 1) ++ Enum.flat_map([allres, posts], &(&1 |> Enum.take(1) |> Enum.map(fn x -> x["created_at"] end)))
+          %{rev: 0, updated_at: Enum.max(Enum.reject(stamps, &is_nil/1), fn -> "" end),
+            variant: if(s["mode"] in @light_modes, do: "light", else: "full"),
+            doc: %{"result" => reported |> List.first() |> then(&(&1 && &1.takeaway |> String.split("\n") |> hd()))}, fallback: true}
+
+        true ->
+          nil
+      end
+
+    if head, do: model(head, raw, s, nid, results, posts, asks, actions, commits, reported, derived_figs0, allres), else: nil
+  end
+
+  def build(_, _), do: nil
+
+  defp model(h, raw, s, nid, results, posts, asks, actions, commits0, reported, out_figs, allres) do
+    doc = h.doc
+    blocks = Enum.filter(doc["blocks"] || [], &is_map/1)
+    chg = fn _ -> true end
+    by = fn ks -> Enum.filter(blocks, &(&1["kind"] in ks)) end
+    light = (doc["variant"] || h.variant) == "light"
+    figs = by.(["figure"]) |> Enum.sort_by(&int(&1["rev"]), :desc)
+    key_res = Enum.filter(results, &(&1["key"] in [true, 1] and &1["status"] != "rejected")) |> then(&if(&1 == [], do: Enum.take(results, 1), else: &1))
+    fblocks = Enum.map(figs, &fig_block/1)
+    fig_blobs = MapSet.new(fblocks, & &1.sha)
+    derived_figs = Enum.reject(out_figs, &MapSet.member?(fig_blobs, &1.blob))
+    all_blobs = MapSet.new(out_figs, & &1.blob)
+    extra_figs = Enum.reject(fblocks, &MapSet.member?(all_blobs, &1.sha))
+    now_b = List.first(by.(["now"]))
+    own_res = MapSet.new(Enum.flat_map(results, &[&1["id"] | Enum.map(&1["older"], fn x -> x["id"] end)]))
+    res_by = Map.new(allres, &{&1["id"], &1})
+    claims = by.(["claim"]) |> Enum.reject(&MapSet.member?(own_res, &1["result"])) |> Enum.map(&claim(&1, res_by))
+    tables = by.(["table"])
+    assumptions = by.(["assumptions"])
+    notdone = Enum.flat_map(by.(["notdone"]), &items/1)
+    bcommits = Enum.flat_map(by.(["commits"]), &items/1)
+    have = Enum.map_join(bcommits, " ", fn i -> if is_map(i), do: "#{i["sha"]} #{i["msg"]}", else: to_string(i) end)
+    commits = bcommits ++ Enum.reject(commits0, fn c -> String.contains?(have, String.slice(c["sha"] || "", 0, 7)) or (c["msg"] && String.contains?(have, c["msg"])) end)
+    asks_by = Map.new(get(raw, :asks) || [], &{&1["id"], &1})
+
+    decisions =
+      for b <- by.(["decision"]) do
+        a = asks_by[b["ask"]]
+        %{id: b["id"], ask: b["ask"], title: one(b["title"]) || (a && a["takeaway"]) || "a decision", status: (a && a["status"]) || "unknown", chg: true}
+      end
+
+    notes = by.(["text", "list", "link"])
+    res_line = one(doc["result"])
+    res_c = Enum.find(claims, &(res_line && &1.text == res_line && &1.confidence))
+    conf = (res_c || Enum.find(claims, & &1.confidence) || %{}) |> Map.get(:confidence)
+    key_shown = results != [] and (h.fallback or Enum.any?(results, &(&1["key"] in [true, 1])))
+    fitems = feed_items(posts, results)
+    pins = pinned_ids(fitems, doc)
+    shown_res = if key_shown, do: MapSet.new(Enum.flat_map(key_res, &[&1["id"] | Enum.map(&1["older"], fn x -> x["id"] end)])), else: MapSet.new()
+    key = claims |> Enum.reject(&(&1.result && MapSet.member?(shown_res, &1.result.id))) |> Enum.take(@key_findings)
+    dw = Enum.map((now_b || %{})["done_when"] || [], fn
+      [t, d | _] -> {to_string(t), d in [true, 1]}
+      [t] -> {to_string(t), false}
+      d -> {to_string(d), false}
+    end)
+    n_dw_done = Enum.count(dw, &elem(&1, 1))
+    deploys = deploys(actions)
+
+    chips = %{
+      "commits" => {"commits", length(commits)}, "deploys" => {"deploys", length(deploys)}, "asks" => {"asks", length(asks)},
+      "actions" => {"actions", length(actions)}, "reports" => {"reports to manager", length(reported)},
+      "assumptions" => {"assumptions", assumptions |> Enum.map(&length(items(&1))) |> Enum.sum()},
+      "notdone" => {"not done", length(notdone)}, "now" => {"done when", if(dw != [], do: "#{n_dw_done}/#{length(dw)}", else: 0)},
+      "findings" => {"findings", length(claims)}, "numbers" => {"numbers", length(tables)}, "notes" => {"notes", length(notes)},
+      "open" => {"decisions", length(decisions)}
+    }
+
+    order =
+      if light, do: ~w(commits deploys asks actions reports assumptions notdone now findings numbers notes open),
+      else: ~w(asks actions reports commits deploys assumptions notdone now findings numbers notes open)
+
+    more = for k <- order, {l, n} = chips[k], n not in [0, nil], do: %{id: k, label: l, n: n, amber: k == "notdone"}
+    revs = get(raw, :revisions) || []
+    disp = PoliankaWeb.Sidebar.disp(s)
+
+    %{
+      sid: nid, rev: h.rev, light: light, fallback: h.fallback,
+      title: doc["title"] || s["name"] || nid,
+      subtitle: doc["subtitle"] || (if s["title"] && s["title"] != s["name"], do: s["title"]),
+      result: res_line, updated_at: h.updated_at || "", status: disp, cost: s["cost_usd"], confidence: conf,
+      mode: s["mode"], n_changed: Enum.count(blocks, chg), n_revs: length(revs), revisions: revs,
+      figures: fblocks ++ derived_figs, extra_figures: extra_figs,
+      feed: Enum.reject(fitems, &(&1.id in pins)), pinned: Enum.filter(fitems, &(&1.id in pins)),
+      n_feed_posts: Enum.count(fitems, &(&1.kind == "post")), n_feed_results: Enum.count(fitems, &(&1.kind == "result")),
+      now: now_b && %{doing: one(now_b["doing"]), next: one(now_b["next"]), done_when: dw, n_done: n_dw_done},
+      claims: claims, key: key, tables: tables, assumptions: Enum.flat_map(assumptions, &items/1), notdone: notdone,
+      commits: commits, decisions: decisions, notes: notes, more: more, asks: asks, actions: actions, deploys: deploys,
+      reported: reported
+    }
+  end
+
+  # ---- pieces
+
+  defp block_of(%{"kind" => nil} = b), do: block_of(Map.delete(b, "kind"))
+
+  defp block_of(b) when not is_map_key(b, "kind") do
+    md = [b["title"] && "**#{b["title"]}**", b["text"] || b["md"]] |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join("\n\n")
+    %{"id" => b["block_id"] || b["id"], "kind" => "text", "rev" => b["rev"], "md" => md}
+  end
+
+  defp block_of(b) do
+    body = if is_map(b["body"]), do: b["body"], else: %{}
+    Map.merge(%{"id" => b["block_id"], "kind" => b["kind"], "rev" => b["rev"]}, body)
+  end
+
+  defp result(r, post_by, att_by) do
+    p = post_by[r["post"]]
+    a = Map.get(att_by, r["post"], [])
+    st = r["status"]
+    word = if st in ["rejected", "superseded"], do: st, else: "accepted"
+    Map.merge(r, %{"word" => word, "post_text" => String.trim((p && p["text"]) || ""), "attachments" => a, "figs" => Enum.filter(a, &fig_kind/1)})
+  end
+
+  defp heads(results) do
+    by_id = Map.new(results, &{&1["id"], &1})
+    chain = fn r -> Stream.unfold({r["supersedes"], MapSet.new()}, fn {cur, seen} ->
+      if Map.has_key?(by_id, cur) and not MapSet.member?(seen, cur), do: {by_id[cur], {by_id[cur]["supersedes"], MapSet.put(seen, cur)}}, else: nil
+    end) |> Enum.to_list() end
+    under = results |> Enum.flat_map(chain) |> MapSet.new(& &1["id"])
+    for r <- results, not MapSet.member?(under, r["id"]), do: Map.put(r, "older", chain.(r))
+  end
+
+  def bare(nil), do: nil
+  def bare(sha), do: sha |> to_string() |> String.replace_prefix("sha256:", "")
+
+  def fig_kind(a) do
+    blob = a["blob"]
+    mime = String.downcase(a["mime"] || "")
+    meta = if is_map(a["meta"]), do: a["meta"], else: %{}
+
+    cond do
+      !blob -> nil
+      mime != "" and String.starts_with?(mime, "video/") -> "video"
+      mime != "" -> if String.starts_with?(mime, "image/") and mime != "image/svg+xml", do: "image"
+      a["kind"] == "video" -> "video"
+      true ->
+        name = String.downcase(meta["name"] || a["name"] || a["local_path"] || "")
+        if a["kind"] in @fig_kinds and (name == "" or String.ends_with?(name, @raster)), do: "image"
+    end
+  end
+
+  defp parts(atts) do
+    Enum.reduce(atts, {[], [], 0, []}, fn a, {f, t, o, d} ->
+      cond do
+        a["kind"] == "table" -> {f, t ++ [%{caption: a["caption"], title: nil, rows: [], columns: []}], o, d}
+        k = fig_kind(a) -> {f ++ [Map.merge(a, %{"blob" => bare(a["blob"]), "fig" => k})], t, o, d}
+        true -> {f, t, o + if(a["kind"] != "markdown", do: 1, else: 0), d ++ [a]}
+      end
+    end)
+  end
+
+  def thumb(figs) do
+    case Enum.find(figs, &(&1["fig"] == "image")) do
+      %{"blob" => b} = a -> %{src: "/blob/#{b}/d/thumb480", full: "/blob/#{b}", view: "/blob/#{b}/d/view1600", caption: a["caption"] || "", video: false}
+      nil ->
+        case Enum.find(figs, &(&1["fig"] == "video" and &1["preview_blob"])) do
+          nil -> nil
+          a -> %{src: "/blob/#{bare(a["preview_blob"])}", full: "/blob/#{a["blob"]}", view: nil, caption: a["caption"] || "", video: true}
+        end
+    end
+  end
+
+  defp fig_block(b) do
+    sha = bare(b["blob"])
+    kind = if sha, do: fig_kind(%{"blob" => sha, "kind" => "image", "name" => b["attachment"]})
+    %{id: b["id"], blob: if(kind == "image", do: sha), file: if(sha && is_nil(kind), do: sha), attachment: b["attachment"],
+      caption: one(b["caption"]), made_by: one(b["made_by"]), sha: sha}
+  end
+
+  defp derive_figs(allres, posts) do
+    rank = fn r -> if r["key"] in [true, 1] and r["status"] != "rejected", do: 0, else: 1 end
+    srcs =
+      Enum.map(Enum.sort_by(allres, rank), &{"res", &1["id"], &1["claim"], &1["figs"]}) ++
+        Enum.map(Enum.sort_by(posts, &if(&1["level"] in ~w(milestone plan scope_change), do: 0, else: 1)), &{"post", &1["id"], &1["takeaway"], &1["figs"]})
+
+    {figs, _} =
+      Enum.reduce(srcs, {[], MapSet.new()}, fn {_k, _id, cap, fs}, acc ->
+        Enum.reduce(fs, acc, fn a, {l, seen} ->
+          b = bare(a["blob"])
+          if fig_kind(a) != "image" or MapSet.member?(seen, b), do: {l, seen},
+          else: {l ++ [%{blob: b, sha: b, file: nil, attachment: nil, caption: one(a["caption"]) || one(cap), made_by: nil}], MapSet.put(seen, b)}
+        end)
+      end)
+
+    figs
+  end
+
+  defp feed_items(posts, results) do
+    ps =
+      for p <- posts do
+        {f, t, o, d} = parts(p["attachments"])
+        %{id: p["id"], kind: "post", level: p["level"], key: false, at: p["created_at"] || "", takeaway: p["takeaway"], text: p["text"],
+          figures: f, tables: t, files: o, docs: d, status: nil, older_items: [], supersedes: 0}
+      end
+
+    rs =
+      for r <- results do
+        {f, t, o, d} = parts(r["attachments"])
+        key = r["key"] in [true, 1] and r["status"] != "rejected"
+        %{id: r["id"], kind: "result", level: if(key, do: "key", else: "result"), key: key, at: r["created_at"] || "",
+          takeaway: one(r["claim"]), text: r["post_text"], figures: f, tables: t, files: o, docs: d, status: r["word"],
+          supersedes: length(r["older"]), older_items: Enum.map(r["older"], &%{id: &1["id"], claim: one(&1["claim"]), status: &1["word"]})}
+      end
+
+    (ps ++ rs)
+    |> Enum.sort_by(&{&1.at, &1.id}, :desc)
+    |> Enum.map(fn it ->
+      vids = Enum.filter(it.figures, &(&1["fig"] == "video"))
+      Map.merge(it, %{vids: vids, imgs: it.figures -- vids, thumb: thumb(it.figures), new: false, deployed: nil})
+    end)
+  end
+
+  defp pinned_ids(items, doc) do
+    have = MapSet.new(items, & &1.id)
+    pin = (doc["pin"] || []) |> List.wrap() |> Enum.filter(&(is_binary(&1) and MapSet.member?(have, &1))) |> Enum.take(3)
+    if pin != [], do: pin, else: items |> Enum.filter(&(&1.kind == "result" and &1.key)) |> Enum.map(& &1.id) |> Enum.take(3)
+  end
+
+  defp claim(b, res_by) do
+    lab = b["label"] || "observed"
+    rid = b["result"]
+
+    rs =
+      cond do
+        !rid -> nil
+        r = res_by[rid] -> %{id: rid, status: r["status"], word: r["word"]}
+        true -> %{id: rid, status: "unknown", word: "result not on the hub yet"}
+      end
+
+    %{id: b["id"], text: one(b["text"]), label: lab, mark: if(lab in ~w(inferred speculative), do: lab),
+      confidence: @conf[b["confidence"]], evidence: Enum.filter(b["evidence"] || [], &is_map/1), result: rs}
+  end
+
+  defp ask(a) do
+    ans = a["answer"]
+    opts = if is_list(a["options"]), do: a["options"], else: []
+
+    text =
+      cond do
+        a["status"] == "cancelled" -> "cancelled" <> if(a["cancel_reason"], do: ": #{a["cancel_reason"]}", else: "")
+        a["status"] != "answered" or not is_map(ans) -> ""
+        true ->
+          lab = ans["option"] && Enum.find_value(opts, ans["option"], &(is_map(&1) and &1["id"] == ans["option"] && (&1["label"] || &1["id"])))
+          [lab, ans["text"]] |> Enum.reject(&is_nil/1) |> Enum.map_join(" · ", &to_string/1)
+      end
+
+    body = if is_map(a["body"]), do: a["body"]["text"] || a["body"]["md"], else: a["body"]
+    %{id: a["id"], takeaway: a["takeaway"], status: a["status"], answer: text, body: body, created_at: a["created_at"], by: nil}
+  end
+
+  defp action(r) do
+    det = if is_map(r["details"]), do: r["details"], else: %{}
+    ex = if is_map(r["extracted"]), do: r["extracted"], else: %{}
+    %{id: r["id"], action: r["action"], name: det["action"] || r["action"], args: if(is_map(det["args"]), do: det["args"], else: %{}),
+      summary: String.slice(one(r["summary"] || r["cmd"]) || "", 0, 200), outcome: r["outcome"] || "running", extracted: ex,
+      began_at: r["began_at"], ended_at: r["ended_at"]}
+  end
+
+  defp deploys(actions) do
+    for a <- actions, a.name == "deploy", ref = a.args["ref"] do
+      secs =
+        with {:ok, t0, _} <- DateTime.from_iso8601(a.began_at || ""), {:ok, t1, _} <- DateTime.from_iso8601(a.ended_at || ""),
+             d when d >= 0 <- DateTime.diff(t1, t0), do: d, else: (_ -> nil)
+
+      %{id: a.id, ref: to_string(ref), target: to_string(a.args["target"] || "both"), outcome: a.outcome, at: a.began_at || "", secs: secs}
+    end
+  end
+
+  defp derived_commits(raw) do
+    ws = for w <- get(raw, :worktrees) || [], w["last_commit_sha"], do: %{"sha" => w["last_commit_sha"], "msg" => "worktree #{w["name"]}"}
+    gs = for g <- get(raw, :build_gates) || [], g["commit"], do: %{"sha" => g["commit"], "msg" => g["ref"]}
+    Enum.uniq_by(ws ++ gs, &(String.slice(&1["sha"] || "", 0, 7)))
+  end
+
+  defp reported(evs) do
+    for p <- evs, tk = String.trim(to_string(p["takeaway"] || "")), tk != "" do
+      d = p["duration_s"]
+      r = p["reason"] || "report"
+      %{at: p["at"], reason: r, label: @reason[r] || String.replace(to_string(r), "_", " "), takeaway: tk, cost: p["cost_usd"],
+        dur_min: if(is_number(d), do: round(d / 60))}
+    end
+  end
+
+  @doc "Last chat messages: [%{you, text, ts}]."
+  def chat(raw) do
+    for e <- get(raw, :chat) || [], body = if(is_map(e["body"]), do: e["body"], else: %{}),
+        text = to_string(body["text"] || e["text"] || ""), String.trim(text) != "" do
+      %{you: e["kind"] == "user", text: text, ts: e["ts"] || body["ts"]}
+    end
+  end
+
+  @doc "Nav position: this report among the topic's sessions that have one, sidebar order."
+  def nav(raw, nid) do
+    ss = get(raw, :sessions) || []
+    mgr = Enum.find_value(ss, &(&1["is_root"] in [1, true] && &1["id"]))
+
+    order =
+      try do
+        %{id: get(raw, :topic)} |> PoliankaWeb.Sidebar.model_topic(mgr, ss) |> Map.get(:kids, []) |> PoliankaWeb.Sidebar.flatten() |> Enum.map(& &1.id)
+      rescue
+        _ -> ss |> Enum.sort_by(&(&1["created_at"] || "")) |> Enum.map(& &1["id"])
+      end
+
+    have = MapSet.new(get(raw, :reports) || [])
+    seq = Enum.filter(order, &(MapSet.member?(have, &1) or &1 == nid)) |> Enum.reject(&(&1 == mgr))
+    seq = if seq == [], do: [nid], else: seq
+    i = Enum.find_index(seq, &(&1 == nid)) || 0
+    %{i: i + 1, n: length(seq), prev: if(i > 0, do: Enum.at(seq, i - 1)), next: Enum.at(seq, i + 1)}
+  end
+
+  # ---- utils
+
+  defp items(b), do: if(is_list(b["items"]), do: b["items"], else: [])
+  defp int(v) when is_integer(v), do: v
+  defp int(_), do: 0
+  def one(nil), do: nil
+  def one(v), do: v |> to_string() |> String.split() |> Enum.join(" ") |> then(&if(&1 == "", do: nil, else: &1))
+  defp get(m, k) when is_map(m), do: Map.get(m, k, Map.get(m, Atom.to_string(k)))
+  defp get(_, _), do: nil
+end
