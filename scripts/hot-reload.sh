@@ -7,7 +7,8 @@
 #   --no-restart  print why a restart is needed and exit 3 instead of restarting
 #   --check       build and compare only; load nothing
 set -euo pipefail
-export MIX_ENV=prod; unset MIX_BUILD_ROOT   # the release is always the prod build in _build
+export MIX_ENV=prod; unset MIX_BUILD_ROOT
+export PATH="$ROOT/.pixi/envs/default/bin:$PATH" MIX_HOME="$ROOT/var/mix" HEX_HOME="$ROOT/var/hex"   # the release is always the prod build in _build
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 no_restart=0 check=0
