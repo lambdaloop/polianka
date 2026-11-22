@@ -21,3 +21,11 @@ html.rail-off .qrail .rail-decided,.qrail .rail-needs[data-n="0"] .rail-decided{
 
 /* no Decisions rail: the manager chat uses the whole width, cards are inline */
 .qgrid:not(:has(>.qrail)){grid-template-columns:minmax(0,1fr)}
+
+/* hub-session B: decide cards (SessionCards #sx), withdraw / revoke buttons, archived chip */
+.sx{display:flex;flex-direction:column;gap:var(--s2);margin:var(--s2) 0}
+.sx:empty{display:none}
+.sx .opts{gap:6px;flex-wrap:wrap;margin-top:6px}
+.sx form.row{gap:6px;margin-top:6px}.sx form.row input[type=text]{flex:1;min-width:0}
+.ask-done .ask-wd,.cline .grant-rv{margin-left:8px;padding:0 8px;font-size:var(--fs-sm)}
+.chip.arch{color:var(--muted);border-style:dashed}
