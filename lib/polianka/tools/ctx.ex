@@ -79,7 +79,7 @@ defmodule Polianka.Tools.Ctx do
       alive?(client) -> Client.queue_tool(client, f)
       alive?(handler) ->
         # no edge link (core-only): answer locally, off the caller
-        Task.start(fn -> ToolHandler.handle(f, server: handler) end)
+        Polianka.Bg.start("core tool #{f["name"] || f["tool"]}", fn -> ToolHandler.handle(f, server: handler) end)
         :ok
       true -> {:error, "no edge link"}
     end

@@ -34,7 +34,7 @@ defmodule Polianka.Core.LinkListener do
 
   defp accept(l, dir, owner) do
     {:ok, s} = :gen_tcp.accept(l)
-    pid = spawn(fn -> receive(do: (:go -> conn(s, dir, "", nil))) end)
+    {:ok, pid} = Polianka.Bg.start("link_listener conn", fn -> receive(do: (:go -> conn(s, dir, "", nil))) end)
     :ok = :gen_tcp.controlling_process(s, pid)
     send(pid, :go)
     accept(l, dir, owner)

@@ -85,7 +85,7 @@ defmodule Polianka.EdgeLink.Core do
         end
       send(reply_to, {:edge_push, res})
     end
-    if Process.whereis(Polianka.Tasks), do: Task.Supervisor.start_child(Polianka.Tasks, run), else: spawn(run)
+    Polianka.Bg.start("core tool push", run)
     :ok
   end
 
@@ -242,7 +242,7 @@ defmodule Polianka.EdgeLink.Core do
         me = self()
         bopts = st.blob_opts
         # decode, verify and write off the single writer
-        spawn(fn ->
+        Polianka.Bg.start("blob #{sha} from #{edge}", fn ->
           r =
             with nil <- f["error"] && {:error, {:edge, f["error"]}},
                  {:ok, bytes} <- (is_binary(f["data"]) && Base.decode64(f["data"])) || {:error, :bad_frame},

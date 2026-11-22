@@ -28,7 +28,10 @@ defmodule Polianka.Root.Audit do
       "allow_free_text" => true,
       "meanwhile" => "continue with work that doesn't touch these files",
       "irreversible_class" => "tracked_code",
-      "audit" => %{"patch" => patch_rel, "paths" => paths, "suspects" => suspects}
+      "audit" => %{"patch" => patch_rel, "paths" => paths, "suspects" => suspects},
+      # the asks projection has no "audit" column; the gate column carries the same record so the
+      # hub's topic server can still recognize and act on the card (see audit/1)
+      "gate" => %{"module" => "audit", "patch" => patch_rel, "paths" => paths, "suspects" => suspects}
     }
   end
 
@@ -37,28 +40,79 @@ defmodule Polianka.Root.Audit do
   untouched. `worktree` reverts here; creating the worktree branch is the host's job (the result
   carries `"move" => patch`).
   """
+  @doc "The audit record of a card (payload `audit`, or the projected `gate` with module audit), or nil."
+  def audit(%{"audit" => a}) when is_map(a), do: a
+  def audit(%{"gate" => %{"module" => "audit"} = g}), do: g
+  def audit(_), do: nil
+
   def on_answer(repo, ask, ans) do
-    paths = get_in(ask, ["audit", "paths"]) || []
+    rec = audit(ask) || %{}
+    paths = rec["paths"] || []
     opt = ans["option"]
 
     cond do
       paths == [] -> %{"outcome" => "ignored"}
-      ans["actor"] not in [nil, "human"] -> %{"outcome" => "ignored"}
+      ans["actor"] != "human" -> %{"outcome" => "ignored"}
       opt == "keep" -> %{"outcome" => "kept", "deliver" => "Lili said it's fine: the changes to #{Enum.join(paths, ", ")} stay in the checkout."}
       opt in ["revert", "worktree"] ->
-        revert(repo, paths)
-        base = %{"outcome" => if(opt == "revert", do: "reverted", else: "moved"),
-                 "deliver" => "Reverted #{Enum.join(paths, ", ")} in the checkout (patch: #{get_in(ask, ["audit", "patch"])})."}
-        if opt == "worktree", do: Map.put(base, "move", get_in(ask, ["audit", "patch"])), else: base
+        case revert(repo, paths, rec["patch"]) do
+          :ok -> reverted(rec, paths, opt)
+          {:refused, why} -> %{"outcome" => "refused", "deliver" => "Not reverted: #{why}. Nothing was changed."}
+          {:error, e} -> %{"outcome" => "refused", "deliver" => "Not reverted: #{inspect(e)}. Nothing was changed."}
+        end
+
       true -> %{"outcome" => "ignored"}
     end
   end
 
-  defp revert(repo, paths) do
-    {out, _} = System.cmd("git", ["-C", repo, "ls-files", "-z", "--" | paths], stderr_to_stdout: true)
-    tracked = out |> String.split(<<0>>, trim: true)
-    if tracked != [], do: System.cmd("git", ["-C", repo, "checkout", "--" | tracked], stderr_to_stdout: true)
-    for p <- paths -- tracked, do: File.rm(Path.join(repo, p))
-    :ok
+  defp reverted(rec, paths, opt) do
+        base = %{"outcome" => if(opt == "revert", do: "reverted", else: "moved"),
+                 "deliver" => "Reverted #{Enum.join(paths, ", ")} in the checkout (patch: #{rec["patch"]})."}
+        if opt == "worktree", do: Map.put(base, "move", rec["patch"]), else: base
+  end
+
+  alias Polianka.Worktrees.Git
+  @git_ms 15_000
+
+  # Revert the recorded patch, not the paths (audit R10): `git apply -R --check` first, so a file
+  # edited again since the card keeps the later change and the card says why. New (untracked) files
+  # are not in the patch and are deleted as before. Git calls go through Worktrees.Git (timeout,
+  # per-repo serialization).
+  defp revert(repo, paths, patch_rel) do
+    Git.serial(repo, fn ->
+      patch = is_binary(patch_rel) && Path.expand(patch_rel, repo)
+
+      with {:ok, out} <- Git.run(repo, ["ls-files", "-z", "--" | paths], timeout: @git_ms),
+           tracked = String.split(out, <<0>>, trim: true),
+           :ok <- reverse_patch(repo, tracked, patch) do
+        for p <- paths -- tracked, do: File.rm(Path.join(repo, p))
+        :ok
+      else
+        {:refused, _} = r -> r
+        {:error, :timeout} -> {:refused, "git timed out"}
+        {:error, e} -> {:refused, "git failed (#{inspect(e)})"}
+      end
+    end)
+  end
+
+  defp reverse_patch(_repo, [], _patch), do: :ok
+  defp reverse_patch(_repo, _tracked, p) when p in [nil, false], do: {:refused, "no saved patch on the card"}
+
+  defp reverse_patch(repo, _tracked, patch) do
+    cond do
+      not File.regular?(patch) -> {:refused, "the saved patch #{patch} is missing"}
+      File.stat!(patch).size == 0 -> :ok
+      true ->
+        case Git.run(repo, ["apply", "-R", "--check", patch], timeout: @git_ms) do
+          {:ok, _} ->
+            case Git.run(repo, ["apply", "-R", patch], timeout: @git_ms) do
+              {:ok, _} -> :ok
+              {:error, e} -> {:error, e}
+            end
+
+          {:error, :timeout} -> {:error, :timeout}
+          {:error, _} -> {:refused, "files changed since the card"}
+        end
+    end
   end
 end
