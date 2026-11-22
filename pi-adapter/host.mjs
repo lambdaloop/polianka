@@ -74,7 +74,7 @@ const edge = new EdgeClient({
 
 // ---- welcome_child tools as pi custom tools: each call is a tool_req round trip to the edge.
 // The edge answers within its budget (a handle for long work), so the timeout here is a backstop.
-const TOOL_TIMEOUT_MS = Number(process.env.POLIANKA_TOOL_TIMEOUT_MS ?? 15000);
+const TOOL_TIMEOUT_MS = Number(process.env.POLIANKA_TOOL_TIMEOUT_MS ?? 5000);
 
 function edgeTools(specs) {
   return (Array.isArray(specs) ? specs : []).filter((s) => s?.name).map((s) => ({
@@ -212,11 +212,12 @@ function saveSeen() {
   if (!seenFile) return;
   const keys = Object.keys(seenDone);
   for (const k of keys.slice(0, Math.max(0, keys.length - SEEN_MAX))) delete seenDone[k];
-  const tmp = `${seenFile}.tmp`;
+  const tmp = `${seenFile}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
   try {
     const fd = fs.openSync(tmp, "w");
     try { fs.writeSync(fd, JSON.stringify(seenDone)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     fs.renameSync(tmp, seenFile);
+    try { const d = fs.openSync(path.dirname(seenFile), "r"); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } } catch {}
   } catch (e) { log(`saving ${seenFile} failed: ${e?.message ?? e}`); }
 }
 

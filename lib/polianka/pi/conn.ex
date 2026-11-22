@@ -293,6 +293,14 @@ defmodule Polianka.Pi.Conn do
         reply(from, if(f["ok"], do: {:ok, f["data"]}, else: {:error, f["error"] || "host error"}))
         st = %{st | pending: p}
 
+        if f["ok"] and is_map(f["data"]) and f["data"]["recovered"] do
+          # the host died mid-run on an earlier try: outcome unknown, make it visible
+          Logger.warning("pi #{st.id}: #{mid || rid} was cut off by a host restart, outcome unknown")
+          ev = %{"msg_id" => mid, "req_id" => rid, "reason" => "host_restart_mid_run"}
+          publish(st, %{"type" => "pi.possibly_lost", "payload" => ev})
+          fanout(st, Map.put(ev, "type", "possibly_lost"))
+        end
+
         cond do
           mid == nil -> st
           f["ok"] -> ack_queued(st, mid)
@@ -345,7 +353,11 @@ defmodule Polianka.Pi.Conn do
   defp pi_event(st, %{"type" => type} = ev) do
     st =
       case type do
-        "host_ready" -> %{st | session_file: ev["session_file"] || st.session_file} |> tap(&save_state/1)
+        "host_ready" ->
+          # a (re)started host has no pending dialogs: retire any the hub still shows
+          publish(st, %{"type" => "pi.ui_cancel", "payload" => %{"reason" => "host_ready", "all" => true}})
+          fanout(st, %{"type" => "ui_cancel", "all" => true})
+          %{st | session_file: ev["session_file"] || st.session_file} |> tap(&save_state/1)
         "agent_start" -> %{st | status: :working}
         t when t in ["agent_end", "agent_settled"] -> %{st | status: :idle}
         "turn_end" -> %{st | turns: st.turns + 1}
