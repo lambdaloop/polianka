@@ -7,6 +7,7 @@ The last user message drives the turn (directives, one per message):
   bg SECS         one background bash `sleep SECS; echo bg-done`, then text
   text N [MS]     stream N words, MS ms apart (default 20)
   sleep SECS      wait SECS, then text
+  cmds            one bash call per command of $FAKE_LLM_CMDS (JSON list), then text
 anything else     reply "ok"
 Every request is appended as one JSON line to $FAKE_LLM_LOG (if set).
 """
@@ -44,7 +45,7 @@ def plan(messages):
             t = text_of(m).strip()
             line = re.sub(r"^\s*\[[^\]]*\]\s*", "", t.splitlines()[0] if t else "")
             w = line.strip().split()
-            if len(t) < 200 and w and w[0] in ("loop", "bg", "text", "sleep"):
+            if len(t) < 200 and w and w[0] in ("loop", "bg", "text", "sleep", "cmds"):
                 directive = line.strip()
             break
     done = sum(1 for m in messages[last_user + 1 :] if m.get("role") == "tool")
@@ -62,6 +63,11 @@ def plan(messages):
         if done == 0:
             return ("tool", "bash", {"command": f"sleep {w[1]}; echo bg-done", "run_in_background": True, "wake": True})
         return ("text", ["bg started"], 0)
+    if w[0] == "cmds":
+        cmds = json.loads(os.environ.get("FAKE_LLM_CMDS", "[]"))
+        if done < len(cmds):
+            return ("tool", "bash", {"command": cmds[done]})
+        return ("text", [f"cmds done {len(cmds)}"], 0)
     if w[0] == "text":
         n = int(w[1]); ms = int(w[2]) if len(w) > 2 else 20
         return ("text", [f"w{i}" for i in range(n)], ms)
@@ -97,7 +103,8 @@ class H(BaseHTTPRequestHandler):
         p = plan(msgs)
         users = [text_of(m) for m in msgs if m.get("role") == "user"]
         log({"t": time.time(), "path": self.path, "n": len(msgs), "plan": p[:2], "stream": body.get("stream", False),
-             "roles": [m.get("role") for m in msgs], "last_user": (users[-1] if users else "")[-300:]})
+             "roles": [m.get("role") for m in msgs], "last_user": (users[-1] if users else "")[-300:],
+             "last_tool": next((text_of(m)[-2000:] for m in reversed(msgs) if m.get("role") == "tool"), None)})
         cid = f"chatcmpl-{int(time.time()*1000)}"
         if not body.get("stream"):
             if p[0] == "tool":
