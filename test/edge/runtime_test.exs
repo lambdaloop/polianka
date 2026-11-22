@@ -169,4 +169,11 @@ defmodule Polianka.Edge.RuntimeTest do
     assert Prompts.for_role("worker", prompts_dir: root) == "# custom worker"
     assert Prompts.for_role(:manager, prompts_dir: root) =~ "topic manager"
   end
+
+  test "the daemon run dir stays short enough for the api socket" do
+    long = Path.join(System.tmp_dir!(), String.duplicate("d", 90))
+    run = Polianka.Edge.Runtime.default_run(%{o: [], root: long})
+    assert byte_size(Path.join(run, "jcode-api.sock")) < 108
+    assert Polianka.Edge.Runtime.default_run(%{o: [], root: "/tmp/e"}) == "/tmp/e/run"
+  end
 end

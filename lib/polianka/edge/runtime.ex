@@ -306,7 +306,7 @@ defmodule Polianka.Edge.Runtime do
     case st.sessions[sid] do
       nil -> {err("release: unknown session #{inspect(sid)}"), st}
       s ->
-        run = s["run"] || st.o[:run] || Path.join(st.root, "run")
+        run = s["run"] || default_run(st)
         case release_fun(st.o).(sid, run) do
           r when r in [:ok, {:error, :not_found}] ->
             {ok(%{"session" => sid, "status" => "released", "run" => run}), update(st, sid, %{"status" => "released"})}
@@ -448,7 +448,7 @@ defmodule Polianka.Edge.Runtime do
     Task.Supervisor.start_child(Polianka.Tasks, fn ->
       r =
         try do
-          with {:ok, cwd} <- workdir(o, st.root, s),
+          with {:ok, cwd} <- workdir(topic_repo(o, st, s), st.root, s),
                opts = opts0 |> Keyword.put(:cwd, cwd) |> with_policy(st, s, cwd),
                {:ok, _} <- started(start_fun(o).(opts)) do
             send(me, {:spawned, sid, %{"cwd" => cwd, "status" => "live"}})
@@ -510,11 +510,14 @@ defmodule Polianka.Edge.Runtime do
 
   defp session_opts(st, s) do
     o = st.o
-    home = s["home"] || o[:home] || Path.join(st.root, "home")
+    # a child of an adopted (TS-started) topic shares its manager's jcode home and
+    # daemon: that home has the provider login; the edge home has none
+    mgr = if s["home"] == nil and s["role"] not in ["manager", "root"], do: adopted_manager(st, s["topic"])
+    home = s["home"] || (mgr && mgr["home"]) || o[:home] || Path.join(st.root, "home")
     File.mkdir_p!(home)
     base = [
       id: s["id"], topic: s["topic"], role: s["role"], home: home,
-      run: s["run"] || o[:run] || Path.join(st.root, "run"), jcode_bin: o[:jcode_bin],
+      run: s["run"] || (mgr && mgr["run"]) || default_run(st), jcode_bin: o[:jcode_bin],
       cwd: s["cwd"], adopted: if(s["adopted"], do: true)
     ]
     base = if s["cwd"], do: with_policy(base, st, s, s["cwd"], false), else: base
@@ -524,6 +527,30 @@ defmodule Polianka.Edge.Runtime do
 
   # the daemon's sandbox (config :polianka, :sandbox): its access, the worktree as repo;
   # a manager without an access spec writes nothing (like its policy)
+  # an adopted topic's workers get worktrees of the manager's checkout (TS does the same)
+  defp topic_repo(o, st, s) do
+    case !o[:repo] && s["role"] not in ["manager", "root"] && adopted_manager(st, s["topic"]) do
+      %{"cwd" => cwd} when is_binary(cwd) -> if File.dir?(Path.join(cwd, ".git")), do: Keyword.put(o, :repo, cwd), else: o
+      _ -> o
+    end
+  end
+
+  defp adopted_manager(st, topic) do
+    Enum.find_value(st.sessions, fn {_, m} ->
+      if m["topic"] == topic && m["role"] in ["manager", "root"] && m["adopted"] == true && is_binary(m["home"]) &&
+           is_binary(m["run"]) && m["status"] not in ["released", "stopped"], do: m
+    end)
+  end
+
+  # daemon run dir: `:run` or `<root>/run`, unless that path is too long for the
+  # api socket (Unix socket paths are capped at 108 bytes): then a short dir in tmp
+  @doc false
+  def default_run(st) do
+    run = st.o[:run] || Path.join(st.root, "run")
+    if byte_size(Path.join(run, "jcode-api.sock")) < 100, do: run,
+      else: Path.join([System.tmp_dir!(), "pe-edge", :crypto.hash(:sha256, run) |> Base.encode16(case: :lower) |> binary_part(0, 12)])
+  end
+
   defp sandbox(o, s, base) do
     if Polianka.Sandbox.Session.enabled?() do
       access = cond do
@@ -853,7 +880,7 @@ defmodule Polianka.Edge.Runtime do
     Logger.error("edge runtime: root.lock for topic #{t} was taken by someone else; released to ts: #{Enum.join(sids, ",")}")
     st =
       Enum.reduce(sids, st, fn sid, st ->
-        if booted, do: release_fun(st.o).(sid, st.sessions[sid]["run"] || st.o[:run] || Path.join(st.root, "run"))
+        if booted, do: release_fun(st.o).(sid, st.sessions[sid]["run"] || default_run(st))
         update(st, sid, %{"status" => "released", "reason" => "lock_lost"})
       end)
     runtimes = Map.put(st.runtimes, t, "ts")
