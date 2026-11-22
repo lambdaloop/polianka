@@ -6,15 +6,28 @@ defmodule PoliankaWeb.RequireLogin do
 
   def call(conn, _) do
     cond do
-      get_session(conn, :user) ->
+      get_session(conn, :user) && PoliankaWeb.Account.valid?(get_session(conn, :live_socket_id)) ->
         conn
+
+      # signed out elsewhere (Settings → Sign out everywhere): the cookie's login id was revoked
+      get_session(conn, :user) && !Application.get_env(:polianka, :autologin) ->
+        conn |> configure_session(drop: true) |> deny()
 
       # Throwaway screenshot nodes only (POLIANKA_AUTOLOGIN=1, never on 8452).
       user = Application.get_env(:polianka, :autologin) ->
         put_session(conn, :user, user)
 
       true ->
-        conn |> Phoenix.Controller.redirect(to: "/login") |> halt()
+        deny(conn)
     end
   end
+
+  # API, JSON and metrics clients get a 401 instead of the login page redirect.
+  defp deny(conn) do
+    if api?(conn),
+      do: conn |> put_resp_content_type("application/json") |> send_resp(401, ~s({"error":"login required"})) |> halt(),
+      else: conn |> Phoenix.Controller.redirect(to: "/login") |> halt()
+  end
+
+  defp api?(%{request_path: p}), do: String.starts_with?(p, "/api/") or p == "/metrics" or String.ends_with?(p, ".json")
 end
