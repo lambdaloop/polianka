@@ -251,7 +251,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
       # the launch goes to the host edge's link as an idempotent command (key = the session id)
       routed =
-        case host && EdgeCore.command(host, "spawn:" <> sid, %{"op" => "spawn", "session" => sid, "spawn" => p["spawn"], "name" => name, "topic" => ctx.topic, "parent" => ctx.session, "role" => a["role"] || "worker", "model" => a["model"], "thinking" => a["thinking"]}, 600_000, edge_core()) do
+        case host && EdgeCore.command(host, "spawn:" <> sid, %{"op" => "spawn", "session" => sid, "spawn" => p["spawn"], "name" => name, "topic" => ctx.topic, "parent" => ctx.session, "role" => a["role"], "mode" => a["mode"], "model" => a["model"], "thinking" => a["thinking"]}, 600_000, edge_core()) do
           nil -> :ok
           {:ok, _} -> :ok
           e -> e
