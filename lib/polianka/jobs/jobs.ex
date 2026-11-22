@@ -1,0 +1,103 @@
+defmodule Polianka.Jobs do
+  @moduledoc """
+  Per-node jcode job tracker (jcode-map.ts host timers): resync every 10 s from bg status files and swarm
+  snapshots, tail outputs every 5 s, and publish changed rows through `emit.("subagent.updated", node, row, nil)`.
+
+  opts: `node` (session id), `jcode_home`, `tmpdir`, `emit` (4-arity), `now` (0-arity ms), `resync_ms`, `tail_ms`,
+  `name`.
+  """
+  use GenServer
+  alias Polianka.Jobs.{Core, Sources}
+
+  @vsn 1
+
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: opts[:name])
+
+  def rows(s), do: GenServer.call(s, :rows)
+  def progress(s, f), do: GenServer.cast(s, {:progress, f})
+  def resync(s), do: GenServer.call(s, :resync)
+
+  @impl true
+  def init(o) do
+    st = %{
+      node: Keyword.fetch!(o, :node),
+      home: o[:jcode_home] || Path.join(System.user_home!(), ".jcode"),
+      tmp: o[:tmpdir] || System.tmp_dir!(),
+      emit: o[:emit] || fn _, _, _, _ -> :ok end,
+      now: o[:now] || fn -> System.system_time(:millisecond) end,
+      resync_ms: o[:resync_ms] || 10_000,
+      tail_ms: o[:tail_ms] || 5_000,
+      env: o[:env] || System.get_env(),
+      jobs: Core.new(),
+      prints: %{},
+      live: nil,
+      reconciled_at: 0
+    }
+
+    Process.send_after(self(), :resync, 0)
+    Process.send_after(self(), :tails, st.tail_ms)
+    {:ok, st}
+  end
+
+  @impl true
+  def code_change(_old, st, _extra), do: {:ok, Map.merge(%{prints: %{}, live: nil, reconciled_at: 0, env: %{}}, st)}
+
+  @impl true
+  def handle_call(:rows, _f, st), do: {:reply, Core.rows(st.jobs), st}
+  def handle_call(:resync, _f, st), do: (st = do_resync(st); {:reply, Core.rows(st.jobs), st})
+
+  @impl true
+  def handle_cast({:progress, f}, st), do: {:noreply, publish(%{st | jobs: Core.on_progress(st.jobs, f, st.now.())})}
+
+  @impl true
+  def handle_info(:resync, st) do
+    Process.send_after(self(), :resync, st.resync_ms)
+    {:noreply, do_resync(st)}
+  end
+
+  def handle_info(:tails, st) do
+    Process.send_after(self(), :tails, st.tail_ms)
+    jobs = Enum.reduce(Core.tail_ids(st.jobs), st.jobs, &Core.set_tail(&2, &1, Sources.tail_line(st.tmp, &1)))
+    {:noreply, publish(%{st | jobs: jobs})}
+  end
+
+  def handle_info(_, st), do: {:noreply, st}
+
+  defp do_resync(st) do
+    t = st.now.()
+    loaded = Sources.loaded_sessions(st.home)
+
+    members =
+      Sources.swarm_members(st.home, st.env)
+      |> Enum.filter(&(&1["report_back_to_session_id"] == st.node and &1["session_id"] != st.node))
+      |> Enum.map(&%{"session_id" => &1["session_id"], "parent_session_id" => st.node, "swarm_status" => &1["status"], "agent_label" => &1["task_label"]})
+
+    jobs = Core.on_sessions(st.jobs, st.node, members, loaded, t)
+
+    jobs =
+      case Sources.bg_status_files(st.tmp, st.node) do
+        {:ok, files} -> Core.on_bg_files(jobs, st.node, files, &Sources.pid_alive?/1, t, loaded != nil)
+        :error -> jobs
+      end
+
+    publish(%{st | jobs: jobs})
+  end
+
+  defp publish(st) do
+    rows = Enum.map(Core.rows(st.jobs), &Core.host_row(st.node, &1))
+    {changed, prints} = Core.diff(rows, st.prints, st.now.())
+    t = st.now.()
+    for r <- changed, do: st.emit.("subagent.updated", st.node, Map.put(r, "at", t), nil)
+    live = rows |> Enum.filter(&(&1["status"] == "running")) |> Enum.map(& &1["id"]) |> Enum.sort()
+
+    st =
+      if live != st.live or t - st.reconciled_at >= 300_000 do
+        st.emit.("subagent.reconcile", st.node, %{"node" => st.node, "live" => live, "at" => t, "reason" => "no longer running in jcode"}, nil)
+        %{st | live: live, reconciled_at: t}
+      else
+        st
+      end
+
+    %{st | prints: prints}
+  end
+end

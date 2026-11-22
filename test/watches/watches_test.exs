@@ -1,0 +1,146 @@
+defmodule Polianka.WatchesTest do
+  use ExUnit.Case, async: true
+  alias Polianka.Watches
+  alias Polianka.Watches.Core
+
+  defp r(out, exit \\ 0), do: %{exit: exit, stdout: out, stderr: "", ms: 1, error: false}
+
+  describe "core" do
+    test "parse_duration" do
+      assert Core.parse_duration("5m", 0) == 300
+      assert Core.parse_duration("1.5h", 0) == 5400.0
+      assert Core.parse_duration(nil, 60) == 60
+      assert_raise ArgumentError, fn -> Core.parse_duration("soon", 1) end
+    end
+
+    test "normalize validates and fills" do
+      s = Core.normalize(%{name: "train", check: "cat log", done_when: %{regex: "DONE"}, wake: "look", every: "1m"})
+      assert s["every"] == 60 and s["timeout"] == 60 and s["guard"] == "default"
+      assert "done" in s["wake_on"]
+      assert_raise ArgumentError, ~r/name/, fn -> Core.normalize(%{name: "Bad Name"}) end
+      assert_raise ArgumentError, ~r/every: at least/, fn -> Core.normalize(%{name: "a", check: "x", done_when: %{}, wake: "w", every: 5}) end
+      assert_raise ArgumentError, ~r/check_has_side_effects/, fn -> Core.normalize(%{name: "a", check: "rm -rf x", done_when: %{}, wake: "w"}) end
+    end
+
+    test "side effects" do
+      assert Core.side_effect_reason("squeue -u me") == nil
+      assert Core.side_effect_reason("cat x > /tmp/y") == nil
+      assert Core.side_effect_reason("echo hi > out.txt") =~ "redirect"
+      assert Core.side_effect_reason("sbatch job.sh") =~ "compute_submit"
+    end
+
+    test "cond_matches" do
+      assert Core.cond_matches(%{"regex" => "DONE"}, r("all DONE")) =~ "regex matched"
+      assert Core.cond_matches(%{"exit_code" => [1]}, r("", 1)) == "exit code 1"
+      assert Core.cond_matches(%{"json" => %{"path" => "$.state", "equals" => "ok"}}, r(~s({"state":"ok"}))) =~ "json"
+      assert Core.cond_matches(%{"regex" => "DONE"}, r("running")) == nil
+    end
+
+    test "progress emits on 5% steps" do
+      s = Core.normalize(%{name: "p", check: "x", done_when: %{regex: "Z"}, wake: "w", progress: %{regex: "(?<pct>\\d+)%", source: "check"}})
+      w = Core.new_watch(s, %{owner: "o", node: "o"}, 0, id: "w_1")
+      {w, e} = Core.update_progress(w, r("10%"), 1000)
+      assert {%{"pct" => 10}, "watch p: 10%"} = e
+      {w, e} = Core.update_progress(w, r("12%"), 2000)
+      assert e == nil
+      {_, e} = Core.update_progress(w, r("20%"), 3000)
+      assert {%{"pct" => 20}, _} = e
+    end
+
+    test "clean redacts secrets" do
+      assert Core.clean("token=abcdefghijklmnopqrstuvwxyz0123") =~ "[redacted]"
+    end
+  end
+
+  defp start(cfg) do
+    name = :"wh_#{System.unique_integer([:positive])}"
+    me = self()
+
+    base = %{
+      emit: fn t, n, p, tk -> send(me, {:emit, t, n, p, tk}) end,
+      wake: fn o, text, d, mode -> send(me, {:wake, o, text, d, mode}); :delivered end,
+      batch_ms: 20,
+      min_every: 1
+    }
+
+    start_supervised!({Watches, name: name, cfg: Map.merge(base, cfg)})
+    name
+  end
+
+  defp script(outs) do
+    {:ok, a} = Agent.start_link(fn -> outs end)
+
+    fn _cmd, _cwd, _t, _env ->
+      Agent.get_and_update(a, fn
+        [x] -> {x, [x]}
+        [x | rest] -> {x, rest}
+      end)
+    end
+  end
+
+  @spec_ %{name: "job", check: "squeue", done_when: %{regex: "DONE"}, fail_when: %{regex: "FAILED"}, wake: "check results", every: 1}
+
+  test "register runs a first check and reports" do
+    hub = start(%{run: script([r("RUNNING")])})
+    assert {:ok, text, d} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
+    assert text =~ ~s("job" armed: every 1s, first check exit 0 → "RUNNING")
+    assert d["first_check"]["matched"] == false
+    assert_receive {:emit, "watch.registered", "s1", %{"name" => "job"}, nil}
+    assert {:error, "name_taken" <> _} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
+    assert [%{"name" => "job"}] = Watches.list(hub)
+  end
+
+  test "done ends the watch and wakes the owner" do
+    hub = start(%{run: script([r("RUNNING"), r("all DONE")])})
+    {:ok, _, _} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
+    assert_receive {:emit, "watch.event", "s1", %{"kind" => "done"}, "watch job: done — regex matched" <> _}, 3000
+    assert_receive {:wake, "s1", text, %{"kinds" => ["done"]}, :followUp}, 1000
+    assert text =~ "DONE after"
+    assert text =~ ~s(Your wake note: "check results")
+    Process.sleep(50)
+    assert Watches.list(hub) == []
+  end
+
+  test "failures trip the advisory guard; success clears it" do
+    hub = start(%{run: script([r("FAILED")])})
+
+    for i <- 1..3 do
+      {:ok, _, %{"first_check" => %{"matched" => true}}} = Watches.register(hub, %{@spec_ | name: "j#{i}"}, %{owner: "s1", node: "s1"})
+    end
+
+    assert_receive {:emit, "watch.guard", _, %{"state" => "tripped", "kind" => "advisory"}, _}
+    assert_receive {:wake, "s1", _, _, :steer}, 1000
+    assert %{"default" => %{"state" => "tripped"}} = Watches.guards(hub)
+    Watches.reset_guard(hub, "default")
+    assert %{"default" => %{"state" => "ok"}} = Watches.guards(hub)
+  end
+
+  test "check errors back off and alert after 3" do
+    err = %{exit: 127, stdout: "", stderr: "nope", ms: 1, error: true}
+    hub = start(%{run: script([err])})
+    {:ok, _, _} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
+    for _ <- 1..2, do: {:ok, _} = Watches.check_now(hub, "job")
+    assert_receive {:emit, "watch.event", _, %{"kind" => "error"}, _}
+    w = Watches.get(hub, "job")
+    assert w["alerts"]["error"]["consecutive"] == 3
+    assert w["checks"]["backoff_s"] >= 1
+  end
+
+  test "edit and unregister" do
+    hub = start(%{run: script([r("x")])})
+    {:ok, _, _} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
+    assert {:ok, w} = Watches.edit(hub, "job", %{every: 30, check: "rm x"})
+    assert w["spec"]["every"] == 30 and w["spec"]["check"] == "squeue"
+    assert {:ok, %{"state" => "removed"}} = Watches.unregister(hub, "job", "no longer needed")
+    assert_receive {:emit, "watch.removed", "s1", %{"reason" => "no longer needed"}, _}
+    assert Watches.list(hub) == []
+  end
+
+  test "restore rearms armed rows from the projection" do
+    hub = start(%{run: script([r("x")])})
+    spec = Core.normalize(@spec_, min_every: 1)
+    row = %{"id" => "w_old", "name" => "job", "owner" => "s1", "spec" => JSON.encode!(spec), "state" => "armed", "created_at" => Core.iso(0)}
+    assert {:ok, 1} = Watches.restore(hub, [row, %{row | "id" => "w_done", "state" => "done"}], [])
+    assert %{"id" => "w_old"} = Watches.get(hub, "job")
+  end
+end
