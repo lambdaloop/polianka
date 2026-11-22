@@ -275,7 +275,13 @@ defmodule Polianka.Edge.Runtime do
   defp host_wake(st, owner, text) do
     if live?(st, owner) do
       m = mod(st)
-      run(st, fn -> m.send_message(owner, text) end)
+      s = st.sessions[owner]
+      # R6: a watch wake that starts a manager turn counts against the root's wake budget (logged, not blocked)
+      root = if s["role"] in ["manager", "root"], do: st.roots[s["topic"]]
+      run(st, fn ->
+        if is_pid(root), do: catch_exit(fn -> Polianka.Root.Server.record_wake(root, "watch", text) end)
+        m.send_message(owner, text)
+      end)
       {:reply, :delivered, st}
     else
       {:reply, :pending_resume, st}
@@ -722,6 +728,13 @@ defmodule Polianka.Edge.Runtime do
         publish(st, %{"id" => c["node"] || topic, "topic" => topic}, "ledger.appended", payload)
         {ok(%{"topic" => topic, "ledger" => payload}), st}
     end
+  end
+
+  # G43: a reviewed result (Topic.Server result review) delivers the review text to the owner if live
+  defp apply_cmd("review_result", c, st) do
+    a = c["args"] || %{}
+    sent = is_binary(a["deliver"]) and is_binary(a["owner"]) and live?(st, a["owner"]) and (mod(st).send_message(a["owner"], a["deliver"]); true)
+    {ok(%{"result" => a["result"], "fact" => a["fact"], "delivered" => sent}), st}
   end
 
   defp apply_cmd(op, _c, st), do: {err("unknown op #{inspect(op)}"), st}
@@ -1704,6 +1717,12 @@ defmodule Polianka.Edge.Runtime do
       %{"status" => s} when s not in @live -> {err("session #{sid} is #{s}"), st}
       s -> f.(s); {ok(%{"session" => sid}), st}
     end
+  end
+
+  defp catch_exit(f) do
+    f.()
+  catch
+    :exit, _ -> :error
   end
 
   defp run(_st, f) do

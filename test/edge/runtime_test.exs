@@ -373,6 +373,17 @@ defmodule Polianka.Edge.RuntimeTest do
       assert Enum.sort(r) == ["a1", "a2"]
     end
 
+    test "R6: a watch wake to the manager is recorded in the root wake budget", c do
+      {_, rt} = start(c, hosts: false)
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      root = GenServer.call(rt, {:root, "t1"})
+      assert is_pid(root)
+      assert :delivered = GenServer.call(rt, {:host_wake, "m1", "watch fired"})
+      assert_receive {:fake, {:send_message, "m1", "watch fired"}}, 1000
+      assert [%{"source" => "watch", "detail" => "watch fired"}] = :sys.get_state(root).wakes
+    end
+
     test "set_autonomy hold parks host deliveries until released", c do
       {_, rt} = start(c)
       Runtime.handle(rt, spawn_cmd("h1"))
@@ -415,6 +426,18 @@ defmodule Polianka.Edge.RuntimeTest do
       assert %{"cost" => 0.5} = Runtime.sync_rpc_result(%{"type" => "get_session_stats"}, req, ctx)
       assert %{"messages" => [_]} = Runtime.sync_rpc_result(%{"type" => "get_messages"}, req, ctx)
       assert %{"cleared" => 2} = Runtime.sync_rpc_result(%{"type" => "clear_queue"}, req, ctx)
+    end
+
+    test "review_result delivers the review to a live owner only", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, spawn_cmd("rv1"))
+      assert_receive {:fake, {:send_message, "rv1", _card}}
+      assert %{"accepted" => true, "delivered" => true, "result" => "r1", "fact" => "f"} =
+               Runtime.handle(rt, %{"op" => "review_result", "args" => %{"result" => "r1", "fact" => "f", "owner" => "rv1", "deliver" => "accepted: good"}})
+      assert_receive {:fake, {:send_message, "rv1", "accepted: good"}}
+      assert %{"delivered" => false} = Runtime.handle(rt, %{"op" => "review_result", "args" => %{"result" => "r1", "owner" => "nobody", "deliver" => "x"}})
+      assert %{"delivered" => false} = Runtime.handle(rt, %{"op" => "review_result", "args" => %{"result" => "r1", "owner" => "rv1"}})
+      refute_receive {:fake, {:send_message, _, _}}, 50
     end
 
     test "delegate prompts the topic manager with a delegate card", c do
