@@ -126,11 +126,13 @@ defmodule Polianka.Edge.Runtime do
     st = %{o: opts, db: db, root: root, sessions: sessions, runtimes: runtimes, locks: locks, autonomy: autonomy, tasks: %{}, roots: %{}, root_fails: %{}, hosts: %{}, host_fails: %{}}
     Enum.each(Map.keys(sessions), &reg_sid/1)
     st = beat_locks(st)
+    arm_root_watch(opts)
     if Keyword.get(opts, :boot, true), do: {:ok, st, {:continue, :boot}}, else: {:ok, st}
   end
 
   @impl true
   def handle_continue(:boot, st) do
+    st = Enum.reduce(for({id, %{"completing" => %{}}} <- st.sessions, do: id), st, &finalize_pending(&2, &1))
     live =
       st.sessions |> Map.values()
       |> Enum.filter(&(&1["status"] in @live and runtime_of(st, &1["topic"]) == "elixir"))
@@ -244,8 +246,10 @@ defmodule Polianka.Edge.Runtime do
     do: {:noreply, Enum.find_value(Map.values(st.sessions), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && ensure_root(st, &1)))}
 
   def handle_info({:access_restart, sid}, st), do: {:noreply, access_restart(st, sid)}
+  def handle_info({:finalize_complete, sid}, st), do: {:noreply, finalize_pending(st, sid)}
   def handle_info({:root_handler, kind, ask, ans}, st), do: {:noreply, apply_root_handler(st, kind, ask, ans)}
   def handle_info(:beat, st), do: {:noreply, beat_locks(st, true)}
+  def handle_info(:root_watch, st), do: (arm_root_watch(st.o); {:noreply, root_watch(st)})
   def handle_info(_m, st), do: {:noreply, st}
 
   # ---- host library callbacks (Polianka.Edge.Runtime.HostDeps): never block on a hub here
@@ -405,21 +409,34 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # complete_session (TS children.ts complete, D53): `when` "after_turn" on a working session marks it
+  # `completing` (persisted) and stops at the turn end; "now" or idle stops at once. `children`
+  # "complete" completes its live descendants first (parent_completed = this id).
   defp apply_cmd(op, c, st) when op in ["complete_session", "kill"] do
     sid = sid(c)
+    a = c["args"] || %{}
     case st.sessions[sid] do
       nil -> {err("#{op}: unknown session #{inspect(sid)}"), st}
+      %{"completing" => %{}} = s when op == "complete_session" ->
+        {ok(%{"session" => sid, "status" => s["status"], "pending" => true, "dup" => true}), st}
       s ->
-        stop_fun(st.o).(sid)
-        {status, type, p} =
-          if op == "kill",
-            do: {"killed", "session.stopped", %{"reason" => c["reason"] || "killed"}},
-            else: {"completed", "session.completed", reject_nil(%{"outcome" => get_in(c, ["args", "outcome"]) || c["outcome"]})}
-        st = update(st, sid, %{"status" => status})
-        # quiet: core already recorded the lifecycle event (hub_kill / hub_session on core)
-        if c["quiet"] != true, do: publish(st, s, type, p)
-        clean_tmp_after(st, s, op)
-        {ok(%{"session" => sid, "status" => status}), st}
+        when_ = a["when"] || c["when"]
+        {done, st} = if op == "complete_session" and (a["children"] || c["children"]) == "complete", do: complete_children(st, sid, when_, c), else: {[], st}
+        comp = reject_nil(%{"outcome" => a["outcome"] || c["outcome"], "parent_completed" => a["parent_completed"], "quiet" => c["quiet"],
+          "actor" => c["actor"], "via" => c["via"], "at" => now()})
+        if op == "complete_session" and when_ == "after_turn" and s["status"] in @live and busy?(st, sid) do
+          st = update(st, sid, %{"completing" => comp})
+          if c["quiet"] != true, do: publish(st, s, "session.status", %{"status" => "working", "status_detail" => "completing after this turn"})
+          me = self()
+          m = mod(st)
+          every = st.o[:restart_poll_ms] || 500
+          deadline = System.monotonic_time(:millisecond) + (st.o[:restart_wait_ms] || 6 * 3_600_000)
+          run(st, fn -> wait_idle(m, sid, every, deadline); send(me, {:finalize_complete, sid}) end)
+          {ok(%{"session" => sid, "status" => s["status"], "pending" => true, "completed" => done}), st}
+        else
+          {status, st} = finalize_stop(st, op, s, comp, c["reason"])
+          {ok(%{"session" => sid, "status" => status, "completed" => done ++ [sid]}), st}
+        end
     end
   end
 
@@ -596,12 +613,12 @@ defmodule Polianka.Edge.Runtime do
       nil -> {err("set_access: unknown session #{inspect(sid)}"), st}
       %{"role" => r} when r in ["manager", "root"] -> {err("set_access: the manager's access is fixed (read-only)"), st}
       _ when not is_map(acc) -> {err("set_access: access must be an Access object"), st}
+      # TS accessrt.ts cmdSet: narrowing applies at once, widening needs confirm_widen
       s ->
-        st = update(st, sid, %{"access" => acc, "access_pending_restart" => s["status"] in @live})
-        p = reject_nil(%{"node" => sid, "from" => s["access"], "access" => acc, "actor" => c["actor"], "via" => c["via"], "applies" => if(s["status"] in @live, do: "next_turn", else: "next_start")})
-        publish(st, s, "session.access_changed", p)
-        st = if s["status"] in @live, do: restart_when_idle(st, sid), else: st
-        {ok(%{"session" => sid, "access" => acc, "applies" => p["applies"]}), st}
+        widens = PoliankaWeb.Actions.Access.widens(s["access"], acc)
+        if widens != [] and (a["confirm_widen"] || c["confirm_widen"]) != true and c["internal"] != true,
+          do: {Map.put(err("confirm_needed: this widens access (restarts the session at the end of its turn)"), "widens", widens), st},
+          else: set_access(st, sid, s, acc, widens != [], c)
     end
   end
 
@@ -628,7 +645,30 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # R39 (TS relaunch_root): Lili's Relaunch button. The manager restarts once its turn ends (or now
+  # when idle or dead), an errored topic root is started again; the auto budget starts over.
+  defp apply_cmd("relaunch_root", c, st) do
+    topic = c["topic"] || get_in(c, ["args", "topic"])
+    case topic && manager_of(st, topic) do
+      nil -> {err("relaunch_root: no manager session for topic #{inspect(topic)}"), st}
+      s ->
+        st = %{st | root_fails: Map.delete(st.root_fails, topic), roots: if(st.roots[topic] == :errored, do: Map.delete(st.roots, topic), else: st.roots)}
+        st = Map.put(st, :mgr_relaunch, Map.delete(Map.get(st, :mgr_relaunch, %{}), topic))
+        {applies, st} = relaunch_manager(st, s, "button")
+        {ok(%{"topic" => topic, "session" => s["id"], "applies" => applies}), st}
+    end
+  end
+
   defp apply_cmd(op, _c, st), do: {err("unknown op #{inspect(op)}"), st}
+
+  defp set_access(st, sid, s, acc, widened?, c) do
+    live = s["status"] in @live
+    st = update(st, sid, %{"access" => acc, "access_pending_restart" => live})
+    p = reject_nil(%{"node" => sid, "from" => s["access"], "access" => acc, "widened" => widened?, "actor" => c["actor"], "via" => c["via"], "applies" => if(live, do: "next_turn", else: "next_start")})
+    publish(st, s, "session.access_changed", p)
+    st = if live, do: restart_when_idle(st, sid), else: st
+    {ok(%{"session" => sid, "access" => acc, "widened" => widened?, "applies" => p["applies"]}), st}
+  end
 
   defp do_resume(sid, s0, st) do
     case s0 do
@@ -649,6 +689,47 @@ defmodule Polianka.Edge.Runtime do
         {ok(%{"session" => sid}), st}
       s ->
         {ok(%{"session" => sid}), launch(update(st, sid, %{"status" => "starting"}), s, false)}
+    end
+  end
+
+  defp busy?(st, sid), do: match?(%{status: s} when s in [:working, :waiting_ask, :connecting], safe_info(mod(st), sid))
+
+  defp descendants(st, sid) do
+    kids = for {_, s} <- st.sessions, s["parent"] == sid, do: s
+    Enum.flat_map(Enum.sort_by(kids, & &1["id"]), &[&1 | descendants(st, &1["id"])])
+  end
+
+  defp complete_children(st, sid, when_, c) do
+    Enum.reduce(descendants(st, sid), {[], st}, fn k, {done, st} ->
+      if k["status"] in @live and not is_map(k["completing"]) do
+        a = %{"when" => when_, "children" => "keep", "parent_completed" => sid}
+        {r, st} = apply_cmd("complete_session", Map.merge(c, %{"session" => k["id"], "node" => k["id"], "args" => a}), st)
+        {if(r["pending"], do: done, else: done ++ [k["id"]]), st}
+      else
+        {done, st}
+      end
+    end)
+  end
+
+  # the stop + registry side of a kill or completion
+  defp finalize_stop(st, op, s, comp, reason) do
+    sid = s["id"]
+    stop_fun(st.o).(sid)
+    {status, type, p} =
+      if op == "kill",
+        do: {"killed", "session.stopped", %{"reason" => reason || "killed"}},
+        else: {"completed", "session.completed", Map.take(comp, ~w(outcome parent_completed))}
+    st = update(st, sid, %{"status" => status, "completing" => nil})
+    # quiet: core already recorded the lifecycle event (hub_kill / hub_session on core)
+    if comp["quiet"] != true, do: publish(st, s, type, p)
+    clean_tmp_after(st, s, op)
+    {status, st}
+  end
+
+  defp finalize_pending(st, sid) do
+    case st.sessions[sid] do
+      %{"completing" => %{} = comp, "status" => s0} = s when s0 in @live -> elem(finalize_stop(st, "complete_session", s, comp, nil), 1)
+      _ -> st
     end
   end
 
@@ -780,7 +861,7 @@ defmodule Polianka.Edge.Runtime do
       kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "request" ->
         access_request_answered(st, sid, ask, ans, c)
       kind == :access and yes? and is_map(ask["access"]) ->
-        {_, st} = apply_cmd("set_access", Map.put(c, "args", %{"node" => sid, "access" => ask["access"]}), st); st
+        {_, st} = apply_cmd("set_access", Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => ask["access"]}}), st); st
       kind in [:recovery, :sandbox] and yes? and not live?(st, sid) ->
         {_, st} = apply_cmd("resume", c, st); st
       live?(st, sid) ->
@@ -800,7 +881,7 @@ defmodule Polianka.Edge.Runtime do
     case Polianka.Core.ToolHandler.Tools.access_answer(ask, ans) do
       {:allow, next, stext, mtext} when is_map(next) ->
         st = update(st, sid, %{"after_restart" => (st.sessions[sid]["after_restart"] || []) ++ [stext]})
-        {_, st} = apply_cmd("set_access", Map.put(c, "args", %{"node" => sid, "access" => next}), st)
+        {_, st} = apply_cmd("set_access", Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => next}}), st)
         st = if st.sessions[sid]["access_pending_restart"] == true, do: st, else: deliver_after_restart(st, sid)
         run(st, fn -> Polianka.Edge.Runtime.HostDeps.manager_line(sid, mtext) end)
         st
@@ -976,6 +1057,70 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # ---- B29/B31/R11: a topic whose manager (its pi root) is gone or parked errored gets relaunched
+  @mgr_backoff_ms [5_000, 30_000, 120_000, 600_000]
+
+  defp arm_root_watch(o) do
+    ms = Keyword.get(List.wrap(o), :root_watch_ms, 30_000)
+    if is_integer(ms) and ms > 0, do: Process.send_after(self(), :root_watch, ms)
+  end
+
+  defp manager_of(st, topic),
+    do: Enum.find(Map.values(st.sessions), &(&1["topic"] == topic and &1["role"] in ["manager", "root"] and &1["status"] not in ["completed", "archived"]))
+
+  # one look per tick at each Elixir-hosted topic's manager: no Session process (supervisor gave up,
+  # node restart without adopt) or a session parked :errored counts as dead
+  defp root_watch(st) do
+    m = mod(st)
+    now = System.monotonic_time(:millisecond)
+    for s <- Map.values(st.sessions), s["role"] in ["manager", "root"], s["status"] in @live, is_binary(s["topic"]),
+        runtime_of(st, s["topic"]) == "elixir", reduce: st do
+      st ->
+        case safe_info(m, s["id"]) do
+          %{status: :errored} -> auto_relaunch(st, s, now, "errored")
+          nil -> auto_relaunch(st, s, now, "gone")
+          _ -> Map.update(st, :mgr_relaunch, %{}, &Map.delete(&1, s["topic"]))
+        end
+    end
+  end
+
+  defp auto_relaunch(st, s, now, why) do
+    topic = s["topic"]
+    rel = Map.get(st, :mgr_relaunch, %{})
+    a = rel[topic] || %{"n" => 0, "at" => nil}
+    backoff = st.o[:mgr_backoff_ms] || @mgr_backoff_ms
+    cond do
+      a["gave_up"] -> st
+      a["n"] >= length(backoff) + 1 ->
+        Logger.error("edge runtime: manager #{s["id"]} of #{topic} still #{why} after #{a["n"]} relaunches; gave up")
+        publish(st, s, "session.status", %{"status" => "errored", "status_detail" => "root relaunch gave up (#{why}); use Relaunch"})
+        Map.put(st, :mgr_relaunch, Map.put(rel, topic, Map.put(a, "gave_up", true)))
+      a["at"] && now < a["at"] + Enum.at(backoff, a["n"] - 1) -> st
+      true ->
+        Logger.warning("edge runtime: manager #{s["id"]} of #{topic} is #{why}; relaunch #{a["n"] + 1}")
+        st = Map.put(st, :mgr_relaunch, Map.put(rel, topic, %{"n" => a["n"] + 1, "at" => now}))
+        elem(relaunch_manager(st, s, "auto", why), 1)
+    end
+  end
+
+  # stop + start the manager from its saved state (the daemon resumes its jcode session); a live,
+  # working manager is restarted at its turn boundary (the after_restart path)
+  defp relaunch_manager(st, s, by, why \\ nil) do
+    sid = s["id"]
+    working = s["status"] in @live and busy?(st, sid)
+    {applies, st} =
+      if working do
+        {"after_turn", restart_when_idle(update(st, sid, %{"access_pending_restart" => true}), sid)}
+      else
+        if s["status"] in @live, do: stop_fun(st.o).(sid)
+        {_, st} = do_resume(sid, Map.put(s, "status", "stopped"), st)
+        {"now", st}
+      end
+    st = if st.roots[s["topic"]] in [nil, :errored], do: ensure_root(%{st | roots: Map.delete(st.roots, s["topic"])}, st.sessions[sid]), else: st
+    publish(st, st.sessions[sid] || s, "topic.relaunched", reject_nil(%{"topic" => s["topic"], "node" => sid, "by" => by, "why" => why, "applies" => applies}))
+    {applies, st}
+  end
+
   @root_budget 5
   @root_window_ms 60_000
 
@@ -1054,7 +1199,7 @@ defmodule Polianka.Edge.Runtime do
       # stuck-proposal sweep (Root.Sweep, from the :sweep timer) and the tracked-code audit card (Root.AuditScan, after turns)
       obl = [proposals: %{read: {__MODULE__, :root_rows, [topic]}, emit: {__MODULE__, :root_emit, []}},
              audit: audit_opt(repo, topic)]
-      opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver, handler: root_handler(self())] ++ watch ++ obl ++ (st.o[:root_opts] || [])
+      opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver, handler: root_handler(self()), emit: {__MODULE__, :root_emit, []}, extra: {__MODULE__, :root_extra, [topic, repo]}] ++ watch ++ obl ++ (st.o[:root_opts] || [])
       case Polianka.Root.Server.start_link(opts) do
         {:ok, pid} -> ensure_hosts(%{st | roots: Map.put(st.roots, topic, pid)}, s)
         e -> Logger.warning("edge runtime: root #{topic} not started: #{inspect(e, limit: 5)}"); st
@@ -1125,6 +1270,63 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # Root.Server callbacks (run in its tasks, never in its loop)
+  @doc false
+  # G32 (TS deliverAnswer): extra text for Lili's answer to a guard card. :audit "worktree" moves
+  # the saved patch onto a new worktree branch (the checkout revert is the topic server's audit task);
+  # :pre_approval mints a one-use grant for exactly that action (05 §6.7). nil = nothing to add.
+  def root_extra(topic, repo, kind, ask, ans)
+
+  def root_extra(_topic, repo, :audit, ask, %{"option" => "worktree"}) when is_binary(repo) do
+    a = Polianka.Root.Audit.audit(ask) || %{}
+    mover = Application.get_env(:polianka, :audit_mover, &audit_move/3)
+    case mover.(repo, a["patch"], List.first(List.wrap(a["suspects"]))) do
+      {:ok, name} -> name
+      e -> Logger.warning("edge runtime: audit move to worktree: #{inspect(e, limit: 5)}"); nil
+    end
+  end
+
+  def root_extra(topic, _repo, :pre_approval, ask, ans) do
+    opt = ans["option"]
+    act = ask["action"]
+    if is_map(act) and (opt in [nil, "approve", "yes", "edit"]) do
+      cls = to_string(ask["irreversible_class"])
+      input = act["input"] || %{}
+      pat = input["command"] || input["cmd"] || Jason.encode!(input)
+      now = System.system_time(:millisecond)
+      attrs = %{"cls" => cls, "class" => cls, "pattern" => pat, "scope" => %{"class" => cls, "pattern" => pat}, "when" => "session",
+                "session" => ask["session"], "topic" => topic, "ask" => ask["id"], "by" => ans["by"] || ans["actor"] || "human",
+                "max_uses" => 1, "uses_left" => 1, "via" => "card", "note" => "pre-approval: #{cls} #{String.slice(to_string(pat), 0, 120)}",
+                "expires_at" => (now + 2 * 3_600_000) |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601()}
+      grant = Application.get_env(:polianka, :pre_approval_grant, &Polianka.Broker.Glue.create_grant/1)
+      case grant.(attrs) do
+        {:error, _} = e -> Logger.warning("edge runtime: pre-approval grant: #{inspect(e)}"); nil
+        _ -> "Pre-approved: run exactly that command now."
+      end
+    end
+  end
+
+  def root_extra(_topic, _repo, _kind, _ask, _ans), do: nil
+
+  @doc false
+  # a new worktree branch from HEAD with the saved audit patch applied and committed
+  def audit_move(repo, patch_rel, _owner) do
+    name = "audit-" <> Calendar.strftime(DateTime.utc_now(), "%Y%m%d%H%M%S")
+    dest = Path.join([repo, "dev", "worktrees", name])
+    with {:ok, info} <- spawned(Polianka.Worktrees.spawn(repo, dest, name, base: "HEAD"), repo) do
+      patch = is_binary(patch_rel) && Path.expand(patch_rel, repo)
+      if patch && File.regular?(patch) do
+        case Polianka.Worktrees.Git.run(info.path, ["apply", "--whitespace=nowarn", patch], timeout: 20_000) do
+          {:ok, _} -> Polianka.Worktrees.commit(repo, info.path, "Move uncommitted changes out of the checkout")
+          e -> Logger.warning("edge runtime: audit move: git apply failed: #{inspect(e, limit: 5)}")
+        end
+      end
+      {:ok, name}
+    end
+  end
+
+  defp spawned({:pending, h}, repo), do: Polianka.Worktrees.await(repo, h)
+  defp spawned(r, _), do: r
+
   @doc false
   def root_rows(topic, table), do: topic_rows(topic, table)
 

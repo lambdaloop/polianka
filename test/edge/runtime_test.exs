@@ -10,7 +10,7 @@ defmodule Polianka.Edge.RuntimeTest do
     def answer(id, text), do: (note({:answer, id, text}); Process.get(:answer_reply, {:error, :no_question}))
     def request(id, body), do: note({:request, id, body})
     def resume(id), do: note({:resume, id})
-    def info(id), do: (note({:info, id}); %{status: :working})
+    def info(id), do: (note({:info, id}); %{status: :persistent_term.get({__MODULE__, :status}, :working)})
     defp note(m), do: (send(:persistent_term.get({__MODULE__, :test}), {:fake, m}); :ok)
   end
 
@@ -126,6 +126,33 @@ defmodule Polianka.Edge.RuntimeTest do
     assert text =~ "[polianka answer] a1" and text =~ ~s(Lili answered: "yes")
     assert_receive {:fake, {:send_message, "s1", ^text}}
     assert Prompts.answer_text(%{"ask" => "a2", "option" => "B"}) =~ "Lili chose B"
+  end
+
+  test "complete after_turn waits for the turn end and completes descendants (C43)", c do
+    :persistent_term.put({FakeSession, :status}, :working)
+    on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+    {_, rt} = start(c, restart_poll_ms: 20)
+    Runtime.handle(rt, spawn_cmd("p1", %{"spawn" => nil}))
+    Runtime.handle(rt, spawn_cmd("k1", %{"spawn" => nil, "parent" => "p1"}))
+    assert_receive {:start, _}
+    assert_receive {:start, _}
+    Process.sleep(20)
+    r = Runtime.handle(rt, %{"op" => "complete_session", "node" => "p1", "args" => %{"when" => "after_turn", "children" => "complete", "outcome" => "ok"}})
+    assert %{"pending" => true} = r
+    refute_receive {:stop, _}, 100
+    assert %{"p1" => %{"completing" => %{"outcome" => "ok"}}, "k1" => %{"completing" => %{"parent_completed" => "p1"}}} = Runtime.sessions(rt)
+    :persistent_term.put({FakeSession, :status}, :idle)
+    assert_receive {:stop, "p1"}, 1000
+    assert_receive {:stop, "k1"}, 1000
+    assert_receive {:pub, "p1", "t1", %{"type" => "session.completed", "payload" => %{"outcome" => "ok"}}}
+    assert_receive {:pub, "k1", "t1", %{"type" => "session.completed", "payload" => %{"parent_completed" => "p1"}}}
+    assert %{"p1" => %{"status" => "completed"}, "k1" => %{"status" => "completed"}} = Runtime.sessions(rt)
+    # idle or when=now: at once
+    Runtime.handle(rt, spawn_cmd("s3", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    Process.sleep(20)
+    assert %{"status" => "completed"} = Runtime.handle(rt, %{"op" => "complete_session", "node" => "s3", "args" => %{"when" => "after_turn"}})
+    assert_receive {:stop, "s3"}
   end
 
   test "kill, complete and resume", c do
@@ -387,6 +414,58 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:start, o}, 1000
       assert o[:id] == "ac1"
       assert_receive {:pub, "ac1", "t1", %{"type" => "sandbox.changed"}}, 1000
+    end
+
+    test "root :extra hooks: pre_approval mints a one-use grant, audit worktree moves the patch (G32)" do
+      me = self()
+      Application.put_env(:polianka, :pre_approval_grant, fn a -> send(me, {:grant, a}); {:ok, "g1"} end)
+      Application.put_env(:polianka, :audit_mover, fn repo, patch, owner -> send(me, {:move, repo, patch, owner}); {:ok, "audit-1"} end)
+      on_exit(fn -> Application.delete_env(:polianka, :pre_approval_grant); Application.delete_env(:polianka, :audit_mover) end)
+      ask = %{"id" => "a1", "session" => "w1", "irreversible_class" => "publish", "action" => %{"tool" => "bash", "input" => %{"command" => "git push origin x"}}}
+      assert "Pre-approved" <> _ = Runtime.root_extra("t1", "/r", :pre_approval, ask, %{"option" => "approve"})
+      assert_receive {:grant, %{"cls" => "publish", "pattern" => "git push origin x", "max_uses" => 1, "session" => "w1"}}
+      assert nil == Runtime.root_extra("t1", "/r", :pre_approval, ask, %{"option" => "reject"})
+      refute_receive {:grant, _}, 50
+      aud = %{"audit" => %{"patch" => "dev/guards/p.patch", "paths" => ["a"], "suspects" => ["w1"]}}
+      assert "audit-1" == Runtime.root_extra("t1", "/r", :audit, aud, %{"option" => "worktree"})
+      assert_receive {:move, "/r", "dev/guards/p.patch", "w1"}
+      assert nil == Runtime.root_extra("t1", "/r", :audit, aud, %{"option" => "keep"})
+    end
+
+    test "a dead or errored manager is relaunched with backoff, gives up on budget, Relaunch restarts it (B29/R11/R39)", c do
+      :persistent_term.put({FakeSession, :status}, :errored)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      {_, rt} = start(c, root_watch_ms: 20, mgr_backoff_ms: [30])
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      assert_receive {:stop, "m1"}, 1000
+      assert_receive {:start, o}, 1000
+      assert o[:id] == "m1"
+      assert_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched", "payload" => %{"by" => "auto", "why" => "errored"}}}
+      # second relaunch after the backoff, then the budget is spent: errored status (the sidebar's fail dot)
+      assert_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched", "payload" => %{"by" => "auto"}}}, 1000
+      assert_receive {:pub, "m1", "t1", %{"type" => "session.status", "payload" => %{"status" => "errored", "status_detail" => "root relaunch gave up" <> _}}}, 1000
+      refute_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched"}}, 150
+      :persistent_term.put({FakeSession, :status}, :idle)
+      assert %{"accepted" => true, "applies" => "now"} = Runtime.handle(rt, %{"op" => "relaunch_root", "topic" => "t1"})
+      assert_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched", "payload" => %{"by" => "button"}}}, 1000
+      assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "relaunch_root", "topic" => "nope"})
+    end
+
+    test "set_access refuses a widening without confirm_widen (G26)", c do
+      {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession)
+      Runtime.handle(rt, spawn_cmd("aw1"))
+      assert_receive {:start, _}
+      wide = %{"write" => ["/somewhere/else"], "network" => "on"}
+      assert %{"accepted" => false, "error" => "confirm_needed" <> _, "widens" => [_ | _]} =
+               Runtime.handle(rt, %{"op" => "set_access", "args" => %{"node" => "aw1", "access" => wide}})
+      refute_receive {:pub, "aw1", _, %{"type" => "session.access_changed"}}, 100
+      assert %{"accepted" => true, "widened" => true} =
+               Runtime.handle(rt, %{"op" => "set_access", "args" => %{"node" => "aw1", "access" => wide, "confirm_widen" => true}})
+      assert_receive {:pub, "aw1", "t1", %{"type" => "session.access_changed", "payload" => %{"widened" => true}}}
+      # narrowing back applies without a confirm
+      assert %{"accepted" => true, "widened" => false} =
+               Runtime.handle(rt, %{"op" => "set_access", "args" => %{"node" => "aw1", "access" => %{"write" => [], "network" => "off"}}})
     end
 
     test "an access request card: allow applies the proposed access and tells the session after the restart; deny tells it now", c do
