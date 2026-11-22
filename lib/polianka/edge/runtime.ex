@@ -752,7 +752,7 @@ defmodule Polianka.Edge.Runtime do
     text = if is_binary(text) and String.trim(text) != "", do: text
     case st.sessions[sid] do
       nil -> {err("reopen_session: unknown session #{inspect(sid)}"), st}
-      %{"status" => s0} = s when s0 in @live ->
+      %{"status" => s0} when s0 in @live ->
         if text, do: mod(st).send_message(sid, text)
         {ok(%{"session" => sid, "status" => s0, "dup" => true}), st}
       s ->

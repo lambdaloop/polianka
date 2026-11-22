@@ -500,6 +500,10 @@ defmodule Polianka.Core.ToolHandler.Tools do
           evs = targets |> Enum.with_index() |> Enum.map(fn {s, i} ->
             on(ev(ctx, i, "session.stopped", %{"actor" => "agent", "reason" => reason, "via" => "tool"}, "stopped #{s["name"]}"), s["id"]) end)
           n = length(targets)
+          # G29 (accessrt.ts onKill): withdraw a killed session's open access/start card
+          ids = Enum.map(targets, & &1["id"])
+          cards = Db.where(ctx.proj, "asks", &(&1["status"] == "open" and &1["irreversible_class"] == "access" and g(&1["access"], "session") in ids))
+          evs = evs ++ (cards |> Enum.with_index(n) |> Enum.map(fn {c, i} -> ev(ctx, i, "ask.cancelled", %{"ask" => c["id"], "reason" => "session_killed"}) end))
           ok(evs, "Stopped #{rec["name"]}#{if n > 1, do: " and #{n - 1} descendant(s)", else: ""}.", %{"stopped" => Enum.map(targets, & &1["id"])})
         end
     end

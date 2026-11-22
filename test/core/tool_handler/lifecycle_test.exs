@@ -71,6 +71,14 @@ defmodule Polianka.Core.ToolHandler.LifecycleTest do
     assert text(r2) =~ "already_stopped"
   end
 
+  test "hub_kill withdraws the killed session's open access card (G29)", %{h: h} do
+    kid = child(h)
+    inject(h, "ask.created", %{"id" => "a_acc", "session" => @root, "node" => @root, "kind" => "question", "takeaway" => "start kid?",
+      "status" => "open", "irreversible_class" => "access", "access" => %{"op" => "start", "session" => kid}, "options" => []}, @root)
+    assert call(h, 2, "hub_kill", %{"id" => "kid"}, @root)["ok"]
+    assert Polianka.Projection.Db.get(ToolHandler.projection(h), "asks", "a_acc")["status"] == "cancelled"
+  end
+
   test "hub_kill refuses a non-descendant and unknown targets", %{h: h} do
     kid = child(h)
     refute call(h, 2, "hub_kill", %{"id" => @root}, kid)["ok"]
