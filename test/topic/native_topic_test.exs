@@ -88,6 +88,18 @@ defmodule Polianka.Topic.NativeTest do
     assert {:error, {:already_answered, "answered"}} = Topic.command(t, %{"op" => "answer_ask", "node" => m, "args" => %{"ask" => "a_rt1", "option" => "no"}})
   end
 
+  test "R45 intent_resolve records intent.completed (by human) before reaching the edge" do
+    %{topic: t, manager: m} = create("intent #{System.unique_integer([:positive])}")
+    {:ok, _} = Topic.append(t, [%{"type" => "intent.recorded", "node" => m, "payload" => %{"id" => "i_r1", "node" => m, "action" => "run"}}])
+    assert {:error, "unknown intent" <> _} = Topic.command(t, %{"op" => "intent_resolve", "args" => %{"intent" => "nope", "verdict" => "happened"}, "actor" => "human"})
+    {:ok, c} = Topic.command(t, %{"op" => "intent_resolve", "args" => %{"intent" => "i_r1", "verdict" => "did_not_happen", "note" => "n"}, "actor" => "human"})
+    {:ok, rows} = Topic.rows(t, "intents")
+    assert %{"verdict" => "did_not_happen"} = Enum.find(rows, &(&1["id"] == "i_r1"))
+    assert_receive {:native, task, "edge-a", id, %{"op" => "intent_resolve", "args" => %{"node" => ^m}}}
+    assert id == c["id"]
+    send(task, {:reply, {:ok, %{"accepted" => true}}})
+  end
+
   test "edge refusal marks the command failed" do
     %{topic: t, manager: m} = create("refuse #{System.unique_integer([:positive])}")
     {:ok, c} = Topic.command(t, %{"op" => "kill", "node" => m})

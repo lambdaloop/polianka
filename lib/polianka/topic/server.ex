@@ -1066,6 +1066,23 @@ defmodule Polianka.Topic.Server do
     end
   end
 
+  # R45 (TS intents.ts resolveIntent): Lili's verdict on an intent; the edge then tells the owner
+  defp native_answer(st, %{"op" => "intent_resolve", "args" => a} = cmd) when is_map(a) do
+    id = a["intent"]
+    v = a["verdict"]
+    i = is_binary(id) && Enum.find(st.proj_mod.rows(st.proj, "intents"), &(&1["id"] == id))
+    cond do
+      v not in ~w(happened did_not_happen unknown) -> {:refused, "verdict: happened|did_not_happen|unknown", st}
+      !i -> {:refused, "unknown intent #{inspect(id)}", st}
+      true ->
+        p = %{"intent" => id, "outcome" => i["outcome"] || "unknown", "verdict" => v, "by" => "human", "note" => a["note"], "why" => nil}
+        case do_append(st, [build(st, %{type: "intent.completed", node: i["node"], payload: p}, "hub")]) do
+          {:ok, _, st} -> {:ok, st, put_in(cmd, ["args", "node"], a["node"] || i["node"])}
+          {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
+        end
+    end
+  end
+
   defp native_answer(st, cmd), do: {:ok, st, cmd}
 
   # A spec/fix gate ask (TS root.ts moduleAnswer): the file module acts on the answer in the
