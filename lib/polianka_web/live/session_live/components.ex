@@ -185,7 +185,7 @@ defmodule PoliankaWeb.SessionLive.Components do
     kv = for k <- ["start", "end", "fold_id", "intent"], is_binary(a[k]) or is_integer(a[k]), do: {k, to_string(a[k])}
     ranges = if is_list(a["ranges"]), do: Enum.filter(a["ranges"], &is_map/1), else: []
     sums =
-      (if is_binary(a["summary"]), do: [{nil, a["summary"]}], else: []) ++
+      (case Enum.find([a["summary"], a["content"]], &is_binary/1) do nil -> []; s -> [{nil, s}] end) ++
         for r <- ranges, is_binary(r["summary"]), do: {"#{r["start"]} → #{r["end"]}", r["summary"]}
     if kv == [] and sums == [], do: {:json, pretty_args(a)}, else: {:compress, kv, sums}
   end

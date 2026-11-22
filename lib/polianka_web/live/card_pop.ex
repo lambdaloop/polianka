@@ -56,14 +56,45 @@ defmodule PoliankaWeb.CardPop do
   def event(_, _, s), do: {:cont, s}
 
   # a report shown as a transcript entry: re-read the session's reports and match id
-  defp find_report(%{"id" => "rep-" <> _ = id, "s" => sid, "at" => _}) when is_binary(sid) and sid != "" do
+  # The transcript copy of a report can differ from the stored event in its time format or title, so
+  # an exact id miss falls back to the session's report nearest in time (within 10 min), shown
+  # under the clicked id.
+  defp find_report(%{"id" => "rep-" <> _ = id, "s" => sid} = p) when is_binary(sid) and sid != "" do
     case PoliankaWeb.Components.Data.read(:reported, [sid]) do
-      l when is_list(l) -> l |> Enum.map(&PoliankaWeb.ReportCard.item/1) |> Enum.find(&(&1.id == id))
-      _ -> nil
+      l when is_list(l) and l != [] ->
+        items = Enum.map(l, &PoliankaWeb.ReportCard.item/1)
+
+        Enum.find(items, &(&1.id == id)) ||
+          (with t when is_integer(t) <- ms(p["at"]),
+                {d, it} <- items |> Enum.map(&{dist(ms(&1.at), t), &1}) |> Enum.min_by(&elem(&1, 0), fn -> nil end),
+                true <- d <= 600_000 do
+             %{it | id: id}
+           else
+             _ -> nil
+           end)
+
+      _ ->
+        nil
     end
   end
 
   defp find_report(_), do: nil
+
+  defp dist(nil, _), do: :infinity
+  defp dist(a, b), do: abs(a - b)
+
+  @doc false
+  def ms(n) when is_integer(n), do: if(n < 100_000_000_000, do: n * 1000, else: n)
+  def ms(n) when is_float(n), do: ms(trunc(n))
+
+  def ms(s) when is_binary(s) and s != "" do
+    case Integer.parse(s) do
+      {n, ""} -> ms(n)
+      _ -> case DateTime.from_iso8601(s) do {:ok, d, _} -> DateTime.to_unix(d, :millisecond); _ -> nil end
+    end
+  end
+
+  def ms(_), do: nil
 
   defp step(s, k) do
     seq = seq(s.assigns[:cards], s.assigns[:card_extra])

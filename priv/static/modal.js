@@ -42,11 +42,18 @@
   // <details class="modelsel" phx-hook="MpOpen">: a picker opened before the LiveView connected (its phx-click was
   // never sent) or opened from the keyboard asks for its list once connected / on toggle (the server ignores repeats)
   Hooks.MpOpen = {
+    // the first list load re-renders the picker and the patch can drop the browser-owned `open` (the list then
+    // shut as soon as it arrived): remember the reader's open/closed per picker and restore it after each patch
     mounted: function () {
-      var el = this.el, self = this;
-      function ask() { if (el.open) self.pushEventTo(el, "open", {}); }
+      var el = this.el, self = this, want = (window.__mpOpen = window.__mpOpen || {});
+      if (want[el.id] && !el.open) el.open = true;
+      function ask() { want[el.id] = el.open; if (el.open) self.pushEventTo(el, "open", {}); }
       el.addEventListener("toggle", ask);
       ask();
+    },
+    updated: function () {
+      var want = window.__mpOpen || {};
+      if (want[this.el.id] && !this.el.open) this.el.open = true;
     }
   };
 
