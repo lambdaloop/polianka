@@ -27,7 +27,7 @@ defmodule Polianka.Test.FakeHarness do
     me = self()
     spawn_link(fn -> accept(l, me) end)
     caps = Keyword.get(opts, :caps, ["session_tool_reattach", "continue_on_disconnect"])
-    {:ok, %{l: l, caps: caps, clients: [], frames: [], sessions: %{}, n: 0, held: nil, current: nil}}
+    {:ok, %{l: l, caps: caps, clients: [], frames: [], sessions: %{}, n: 0, held: nil, current: nil, save_busy: Keyword.get(opts, :save_busy, 0)}}
   end
 
   defp accept(l, me) do
@@ -94,6 +94,16 @@ defmodule Polianka.Test.FakeHarness do
       nil -> reply(s, f, %{ev: "error", code: "unknown_session", message: "no such session"})
       sess -> reply(s, f, %{ev: "attached", session: %{session_id: sid, status: sess.status}})
     end
+    st
+  end
+
+  # jcode refuses while the session runs a turn
+  defp handle(%{"req" => "set_session_saved", "session_id" => sid} = f, s, st) do
+    busy = Map.get(st, :save_busy, 0)
+    st = Map.put(st, :save_busy, busy - 1)
+    if busy > 0 or get_in(st.sessions, [sid, :status]) == "running",
+      do: reply(s, f, %{ev: "error", code: "busy", message: "Session is busy"}),
+      else: reply(s, f, %{ev: "ok"})
     st
   end
 
