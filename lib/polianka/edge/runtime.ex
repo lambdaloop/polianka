@@ -82,7 +82,11 @@ defmodule Polianka.Edge.Runtime do
     do: %{id: Keyword.get(opts, :name, __MODULE__), start: {__MODULE__, :start_link, [opts]}, type: :worker}
 
   @doc "The `EdgeLink.Client` `:command_handler` fun for `server`."
-  def handler(server \\ __MODULE__), do: fn cmd -> handle(server, cmd) end
+  # an external capture for the default server survives hot code loads; a closure
+  # would point at purged code after two reloads of this module (badfun)
+  def handler(server \\ __MODULE__)
+  def handler(__MODULE__), do: &__MODULE__.handle/1
+  def handler(server), do: fn cmd -> handle(server, cmd) end
 
   @doc "Apply one command. Returns quickly: `%{\"accepted\" => true, ...}` or `%{\"accepted\" => false, \"error\" => ...}`."
   def handle(server \\ __MODULE__, cmd) do
