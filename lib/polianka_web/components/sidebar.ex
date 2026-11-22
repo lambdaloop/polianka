@@ -157,9 +157,68 @@ defmodule PoliankaWeb.Sidebar do
   def invalidate, do: (try do :ets.delete(@cache, :side) rescue ArgumentError -> true end; :ok)
 
   defp fill do
-    val = load_status()
+    val = load_status() |> keep_unloaded(cache_get())
     try do :ets.insert(@cache, {:side, now_ms(), val}) rescue ArgumentError -> true end
+    persist(val)
     val
+  end
+
+  # While topics are still replaying (cold start, store busy) a load misses some of them:
+  # keep the last known copy of each missing topic instead of dropping it from the page.
+  @doc false
+  def keep_unloaded({side, false}, {_, {prev, _}}) when is_list(prev) do
+    have = MapSet.new(side, & &1.id)
+    old = for t <- prev, is_map(t), not MapSet.member?(have, t[:id]), do: Map.put(t, :stale, true)
+    {Enum.sort_by(side ++ old, &(&1[:newest] || ""), :desc), false}
+  end
+
+  def keep_unloaded(val, _), do: val
+
+  # ------------------------------------------------------------------ persisted copy
+  #
+  # The ETS copy dies with the node, so a restart showed an empty page until every topic
+  # server replayed. A complete model is written to <data_dir>/web/sidebar.etf (at most every
+  # 10 s) and loaded back at boot as an old, incomplete copy: pages render it at once and
+  # reload it live as the topic servers come up.
+  @persist_every_ms 10_000
+
+  defp persist_path do
+    case Application.get_env(:polianka, :data_dir) do
+      d when is_binary(d) -> Path.join([d, "web", "sidebar.etf"])
+      _ -> nil
+    end
+  end
+
+  defp persist({side, true}) do
+    with path when is_binary(path) <- persist_path(),
+         last = (case :ets.lookup(@cache, :side_persisted_at) do [{_, t}] -> t; _ -> nil end),
+         true <- is_nil(last) or now_ms() - last > @persist_every_ms do
+      :ets.insert(@cache, {:side_persisted_at, now_ms()})
+      tmp = path <> ".tmp#{System.unique_integer([:positive])}"
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(tmp, :erlang.term_to_binary(%{v: 1, side: side}))
+      File.rename!(tmp, path)
+    end
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  defp persist(_), do: :ok
+
+  @doc "Boot: load the persisted sidebar model into the shared cache as a stale copy."
+  def restore(path \\ nil) do
+    with path when is_binary(path) <- path || persist_path(),
+         {:ok, bin} <- File.read(path),
+         %{v: 1, side: side} when is_list(side) <- :erlang.binary_to_term(bin, [:safe]) do
+      side = Enum.map(side, &Map.put(&1, :stale, true))
+      :ets.insert(@cache, {:side, now_ms() - 3_600_000, {side, false}})
+      {:ok, length(side)}
+    else
+      _ -> :none
+    end
+  rescue
+    _ -> :none
   end
 
   # one background fill at a time

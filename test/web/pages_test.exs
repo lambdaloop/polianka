@@ -225,6 +225,10 @@ defmodule PoliankaWeb.PagesRealReadTest do
   end
 
   setup do
+    # the topic id list is cached 30 s (PoliankaWeb.Read.store_topics): drop a copy left by an
+    # earlier test, or the freshly seeded topic is missing from the home page
+    :ets.delete(:polianka_web_page_cache, {PoliankaWeb.Read, :topic_ids})
+    PoliankaWeb.Sidebar.invalidate()
     {:ok, ids: Fixtures.seed_topic(), conn: build_conn()}
   end
 

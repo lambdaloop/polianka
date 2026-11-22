@@ -40,12 +40,28 @@ defmodule PoliankaWeb.HomeLive do
       |> Enum.sort_by(&to_string(&1.at), :desc)
 
     assign(socket,
+      starting: starting(side),
       tree: side,
       needs: need_sess,
       running: running,
       n_done: Enum.count(all, & &1.done)
     )
   end
+
+  # Never say "no topics" while the node is still warming topic servers or the store holds
+  # topics the page could not load yet: true, or a "done/total" progress string.
+  @doc false
+  def starting([_ | _]), do: false
+
+  def starting(_) do
+    case Polianka.Topic.Warmer.state() do
+      %{finished_at: nil, done: d, total: t} when is_integer(t) -> "#{d}/#{t}"
+      %{finished_at: nil} -> true
+      _ -> Application.get_env(:polianka, :warm_topics, true) and uptime_ms() < 120_000
+    end
+  end
+
+  defp uptime_ms, do: elem(:erlang.statistics(:wall_clock), 0)
 
   # The ⧗ jobs badges (watches + sub-agents + swarm workers + bg tasks, PoliankaWeb.Read.Jobs) on every session node
   # and an aggregate on the topic. Skipped when the sidebar model already carries them (`jb`).
@@ -145,7 +161,8 @@ defmodule PoliankaWeb.HomeLive do
         </section>
         <section class="ht-sec" id="topics" aria-label="Topics and sessions">
           <div class="ht-h">Topics<button :if={@n_done > 0} type="button" class="ht-donebtn" data-done-all aria-pressed="false">show completed ({@n_done})</button></div>
-          <div :if={@tree == []} class="ht-empty">No topics yet. Start <code>pi</code> in a folder with polianka enabled and it shows up here.</div>
+          <div :if={@tree == [] and @starting} class="ht-empty" id="topics-starting">Starting up: loading topics{if @starting != true, do: " (#{@starting})"}…</div>
+          <div :if={@tree == [] and not @starting} class="ht-empty">No topics yet. Start <code>pi</code> in a folder with polianka enabled and it shows up here.</div>
           <div id="home-tree" class="ht-tree" role="tree" aria-label="Topics and sessions" phx-hook="HomeTree">
             <.hnode :for={t <- @tree} n={t} />
           </div>
