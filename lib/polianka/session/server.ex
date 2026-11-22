@@ -264,6 +264,9 @@ defmodule Polianka.Session.Server do
           true ->
             {:repeat_state, Map.put(%{d | daemon_fails: n, backoff_ms: launch_retry_ms()}, :launch_retried, true)}
         end
+      {:error, :no_tool_gate} ->
+        Logger.error("session #{d.id}: this jcode build lacks session_tool_gate, parking")
+        {:next_state, :errored, %{d | why: {:no_tool_gate, d.jsid}}}
       {:error, :unknown_session} when d.adopted ->
         # an adopted session (Polianka.Adopt) must keep its jcode session: never start a fresh one in its home
         Logger.warning("session #{d.id}: adopted jcode session #{d.jsid} is gone, parking (no fresh session)")
@@ -608,7 +611,8 @@ defmodule Polianka.Session.Server do
       {:ok, how} ->
         opts = [socket: Daemon.paths(a.run).api, deadline: a.deadline, jsid: a.jsid, cwd: a.cwd,
                 tools: tools(a.policy, a[:role], a[:sandbox] != nil), owner_token: a.owner_token, client: a.client]
-        with {:ok, sock, info} <- Conn.handshake(opts) do
+        with {:ok, sock, info} <- Conn.handshake(opts),
+             :ok <- tool_gate_ok(sock, info, a[:sandbox] != nil) do
           pid = GenServer.whereis(conn)
           :ok = :gen_tcp.controlling_process(sock, pid)
           _ = owner
@@ -636,6 +640,17 @@ defmodule Polianka.Session.Server do
       {:next_state, :connecting, %{d | swaps: d.swaps + 1}, [{{:timeout, :bin_check}, :cancel}]}
     else
       {:keep_state_and_data, actions}
+    end
+  end
+
+  # J45 (TS: "jcode build lacks session_tool_gate"): an unsandboxed session relies on the
+  # per-call gate; a daemon without it would run tools unchecked. Opt-in: :require_tool_gate.
+  defp tool_gate_ok(sock, info, sandboxed) do
+    if sandboxed or not Application.get_env(:polianka, :require_tool_gate, false) or "session_tool_gate" in (info.caps || []) do
+      :ok
+    else
+      :gen_tcp.close(sock)
+      {:error, :no_tool_gate}
     end
   end
 
@@ -1526,6 +1541,7 @@ defmodule Polianka.Session.Server do
   end
 
   defp permanent_cause(%{why: {:attach_failed, _}}), do: "attach_failed"
+  defp permanent_cause(%{why: {:no_tool_gate, _}}), do: "no_tool_gate"
   defp permanent_cause(d) do
     bin = Daemon.configured_bin(d.jcode_bin)
     cond do

@@ -49,4 +49,21 @@ defmodule Polianka.Session.SandboxRequiredTest do
     {:ok, _} = Supervisor.start(opts ++ [role: :manager, sandbox: false])
     wait(fn -> status(id) == :idle end)
   end
+
+  test "J45: with :require_tool_gate a daemon lacking session_tool_gate parks errored", %{id: id, opts: opts} do
+    Application.put_env(:polianka, :require_tool_gate, true)
+    on_exit(fn -> Application.delete_env(:polianka, :require_tool_gate) end)
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :errored end)
+  end
+
+  test "J45: a daemon with session_tool_gate connects", %{id: id, run: run, h: h, opts: opts} do
+    FakeHarness.stop(h)
+    {:ok, h2} = FakeHarness.start(Daemon.paths(run).api, caps: ["session_tool_reattach", "continue_on_disconnect", "session_tool_gate"])
+    on_exit(fn -> if Process.alive?(h2), do: FakeHarness.stop(h2) end)
+    Application.put_env(:polianka, :require_tool_gate, true)
+    on_exit(fn -> Application.delete_env(:polianka, :require_tool_gate) end)
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+  end
 end
