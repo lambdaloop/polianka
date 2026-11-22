@@ -23,26 +23,35 @@ defmodule Polianka.Pi.Sandbox do
   Credentials (`~/.ssh`, `~/.config/gh`, …) are masked by `Sandbox.build`.
   The sandbox inputs come from `:sandbox` in the launch map (a
   `Sandbox.build` input map, or `:session` to ask
-  `Polianka.Sandbox.Input.for_session/1`).
+  `Polianka.Sandbox.Session.input/1`).
   """
 
   alias Polianka.Sandbox
 
-  @doc "Sandbox inputs for a launch: explicit map, or `Polianka.Sandbox.Input.for_session/1`."
+  @doc "Sandbox inputs for a launch: explicit map, or `Polianka.Sandbox.Session.input/1`."
   def inputs(%{sandbox: m}, _id) when is_map(m) or is_list(m), do: Map.new(m)
 
-  def inputs(%{sandbox: :session}, id) do
-    mod = Polianka.Sandbox.Input
-    if Code.ensure_loaded?(mod) and function_exported?(mod, :for_session, 1),
-      do: Map.new(apply(mod, :for_session, [id])),
-      else: raise(Sandbox.Error, "Polianka.Sandbox.Input.for_session/1 not available")
+  def inputs(%{sandbox: :session} = l, id) do
+    run = l[:run] || Path.dirname(l.sock)
+
+    Polianka.Sandbox.Session.input(
+      id: id,
+      run: run,
+      cwd: l[:cd] || run,
+      access: l[:access] || %{},
+      home: l[:home]
+    )
   end
 
   def inputs(_, _), do: nil
 
   @doc "pi's agent dir (auth, settings): `PI_CODING_AGENT_DIR` from the launch env, else `~/.pi/agent`."
   def agent_dir(launch, user_home) do
-    case List.keyfind(Map.get(launch, :env, []) |> Enum.map(fn {k, v} -> {to_string(k), v} end), "PI_CODING_AGENT_DIR", 0) do
+    case List.keyfind(
+           Map.get(launch, :env, []) |> Enum.map(fn {k, v} -> {to_string(k), v} end),
+           "PI_CODING_AGENT_DIR",
+           0
+         ) do
       {_, d} when is_binary(d) -> d
       _ -> Path.join([user_home, ".pi", "agent"])
     end
@@ -57,23 +66,39 @@ defmodule Polianka.Pi.Sandbox do
     fs = opts[:fs] || Sandbox.real_fs()
     user_home = inp[:user_home] || System.user_home!()
     sess_dir = session_dir(host_argv) || inp[:pi_session_dir]
-    host_rw = Enum.uniq(List.wrap(inp[:host_rw]) ++ List.wrap(sess_dir) ++ List.wrap(inp[:pi_home]))
+
+    host_rw =
+      Enum.uniq(List.wrap(inp[:host_rw]) ++ List.wrap(sess_dir) ++ List.wrap(inp[:pi_home]))
+
     agent = agent_dir(launch, user_home)
+
     inp =
       inp
       |> Map.put(:host_rw, host_rw)
       |> Map.put(:extra_ro, Enum.uniq(List.wrap(inp[:extra_ro]) ++ [agent]))
       |> Map.put(:argv, host_argv)
-      |> Map.update(:setenv, %{"POLIANKA_PI_SANDBOX" => "1"}, &Map.put(&1, "POLIANKA_PI_SANDBOX", "1"))
+      |> Map.update(
+        :setenv,
+        %{"POLIANKA_PI_SANDBOX" => "1"},
+        &Map.put(&1, "POLIANKA_PI_SANDBOX", "1")
+      )
+
     s = Sandbox.build(inp, fs)
     sock = Sandbox.realpath_loose(launch.sock, fs)
     extra = ["--die-with-parent", "--bind", sock, sock]
     {pre, post} = split_env(s.argv)
     argv = pre ++ extra ++ post
     sha = "sha256:" <> (:crypto.hash(:sha256, JSON.encode!(argv)) |> Base.encode16(case: :lower))
-    %{s | argv: argv, argv_sha: sha,
-          binds: s.binds ++ [%{op: "bind", src: sock, dst: sock, why: "edge local socket (Polianka.Local)"}],
-          flags: s.flags ++ ["--die-with-parent"]}
+
+    %{
+      s
+      | argv: argv,
+        argv_sha: sha,
+        binds:
+          s.binds ++
+            [%{op: "bind", src: sock, dst: sock, why: "edge local socket (Polianka.Local)"}],
+        flags: s.flags ++ ["--die-with-parent"]
+    }
     |> Map.put(:pi, %{sock: sock, session_dir: sess_dir, agent_dir: agent})
   end
 

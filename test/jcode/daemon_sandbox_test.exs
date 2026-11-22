@@ -6,13 +6,29 @@ defmodule Polianka.Jcode.DaemonSandboxTest do
   setup do
     dir = Path.join(System.tmp_dir!(), "pe-dst-#{System.unique_integer([:positive])}")
     for d <- ~w(run repo/w home uhome), do: File.mkdir_p!(Path.join(dir, d))
-    on_exit(fn -> Daemon.kill_procs(Path.join(dir, "run"), "KILL"); File.rm_rf(dir) end)
+
+    on_exit(fn ->
+      Daemon.kill_procs(Path.join(dir, "run"), "KILL")
+      File.rm_rf(dir)
+    end)
+
     {:ok, dir: dir, run: Path.join(dir, "run")}
   end
 
   defp sb(dir, extra \\ %{}) do
-    Map.merge(SbSession.input(id: "s1", access: %{"write" => ["w"]}, repo: Path.join(dir, "repo"), cwd: Path.join(dir, "repo"),
-      home: Path.join(dir, "home"), run: Path.join(dir, "run"), user_home: Path.join(dir, "uhome"), landlock: nil), extra)
+    Map.merge(
+      SbSession.input(
+        id: "s1",
+        access: %{"write" => ["w"]},
+        repo: Path.join(dir, "repo"),
+        cwd: Path.join(dir, "repo"),
+        home: Path.join(dir, "home"),
+        run: Path.join(dir, "run"),
+        user_home: Path.join(dir, "uhome"),
+        landlock: nil
+      ),
+      extra
+    )
   end
 
   test "unsandboxed launch execs jcode directly and records the pid", %{run: run} do
@@ -25,11 +41,17 @@ defmodule Polianka.Jcode.DaemonSandboxTest do
     refute File.exists?(Path.join(run, "sandbox.json"))
   end
 
-  test "sandboxed launch execs bwrap around jcode, makes its dirs and records sandbox.json", %{dir: dir, run: run} do
+  test "sandboxed launch execs bwrap around jcode, makes its dirs and records sandbox.json", %{
+    dir: dir,
+    run: run
+  } do
     p = Daemon.paths(run)
     cmd = Daemon.launch_cmd([run: run, sandbox: sb(dir)], "/bin/jc", p, "A=1", "")
     assert cmd =~ "exec '\\''bwrap'\\''"
-    assert cmd =~ "'\\''--'\\'' '\\''/bin/jc'\\'' '\\''--no-update'\\'' '\\''api-bridge'\\'' '\\''--api-socket'\\'' '\\''#{p.api}'\\''"
+
+    assert cmd =~
+             "'\\''--'\\'' '\\''/bin/jc'\\'' '\\''--no-update'\\'' '\\''api-bridge'\\'' '\\''--api-socket'\\'' '\\''#{p.api}'\\''"
+
     refute cmd =~ "die-with-parent"
     rec = JSON.decode!(File.read!(Path.join(run, "sandbox.json")))
     assert "sha256:" <> _ = rec["argv_sha"]
@@ -54,15 +76,36 @@ defmodule Polianka.Jcode.DaemonSandboxTest do
     assert rec["masked"] == spec.masked and rec["landlock"] == true
   end
 
-  test "input: access maps to writes, network off leaves host net unless egress is on and available", %{dir: dir} do
+  test "input: access maps to writes, network off leaves host net unless egress is on and available",
+       %{dir: dir} do
     i = sb(dir)
     assert i.access["write"] == ["w"]
     assert Path.join(dir, "home") in i.host_rw and Path.join(dir, "run") in i.host_rw
     refute Map.has_key?(i, :net_args)
-    off = SbSession.input(id: "s", access: %{"network" => false}, cwd: dir, run: Path.join(dir, "run"), egress: true, landlock: nil)
-    if Code.ensure_loaded?(Polianka.Egress), do: :ok, else: refute(Map.has_key?(off, :net_args))
+
+    unless Process.whereis(Polianka.Egress.Supervisor),
+      do: start_supervised!(Polianka.Egress.Supervisor)
+
+    off =
+      SbSession.input(
+        id: "s",
+        access: %{"network" => false},
+        cwd: dir,
+        run: Path.join(dir, "run"),
+        egress: true,
+        landlock: nil
+      )
+
+    assert "--unshare-net" in off.net_args and off.net_env["HTTPS_PROXY"] =~ "127.0.0.1"
     assert off.access["write"] == [dir]
-    assert SbSession.input(id: "s", access: %{"write" => false}, cwd: dir, run: dir, landlock: nil).access["write"] == []
+
+    assert SbSession.input(
+             id: "s",
+             access: %{"write" => false},
+             cwd: dir,
+             run: dir,
+             landlock: nil
+           ).access["write"] == []
   end
 
   test "the tool gate is off for a sandboxed session" do
@@ -73,22 +116,36 @@ defmodule Polianka.Jcode.DaemonSandboxTest do
   end
 
   @tag timeout: 60_000
-  test "a sandboxed fake daemon: pid file is bwrap, identity holds, reap kills it", %{dir: dir, run: run} do
+  test "a sandboxed fake daemon: pid file is bwrap, identity holds, reap kills it", %{
+    dir: dir,
+    run: run
+  } do
     if Polianka.Sandbox.probe(dir).ok != true, do: flunk("bwrap unusable here")
     bin = Path.join(dir, "home/fake-jcode")
+
     File.write!(bin, """
     #!/bin/sh
     touch "#{dir}/repo/escape" 2>/dev/null && echo escaped >> "#{run}/flags"
     exec python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); time.sleep(600)' "$4"
     """)
+
     File.chmod!(bin, 0o755)
     s = sb(dir, %{access: %{"write" => ["w"]}})
-    assert Daemon.ensure(run: run, home: Path.join(dir, "home"), jcode_bin: bin, sandbox: s) == {:ok, :launched}
+
+    assert Daemon.ensure(run: run, home: Path.join(dir, "home"), jcode_bin: bin, sandbox: s) ==
+             {:ok, :launched}
+
     [pid, _st] = String.split(File.read!(Daemon.paths(run).pid))
-    assert File.read!("/proc/#{pid}/cmdline") |> String.split(<<0>>) |> hd() |> Path.basename() == "bwrap"
+
+    assert File.read!("/proc/#{pid}/cmdline") |> String.split(<<0>>) |> hd() |> Path.basename() ==
+             "bwrap"
+
     assert Daemon.bridge_running?(run)
     refute File.exists?(Path.join(run, "flags"))
-    assert Daemon.ensure(run: run, home: Path.join(dir, "home"), jcode_bin: bin, sandbox: s) == {:ok, :reused}
+
+    assert Daemon.ensure(run: run, home: Path.join(dir, "home"), jcode_bin: bin, sandbox: s) ==
+             {:ok, :reused}
+
     Daemon.reap(run)
     Process.sleep(200)
     refute File.exists?("/proc/#{pid}")

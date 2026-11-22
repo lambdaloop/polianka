@@ -22,7 +22,11 @@ defmodule Polianka.Edge.Supervisor do
     link =
       case {edge?, Application.get_env(:polianka, :edge_link)} do
         {true, cfg} when is_list(cfg) ->
-          cfg = if runtime != [], do: Keyword.put_new(cfg, :command_handler, Polianka.Edge.Runtime.handler()), else: cfg
+          cfg =
+            if runtime != [],
+              do: Keyword.put_new(cfg, :command_handler, Polianka.Edge.Runtime.handler()),
+              else: cfg
+
           [{Polianka.EdgeLink.Client, cfg}]
 
         _ ->
@@ -38,11 +42,18 @@ defmodule Polianka.Edge.Supervisor do
         []
       end
 
+    # per-session egress proxies (network-off sandboxed sessions); before the runtime, which reattaches sessions
+    egress = if Keyword.get(opts, :edge, false), do: [Polianka.Egress.Supervisor], else: []
+
     children =
-      runtime ++
+      egress ++
+        runtime ++
         link ++
         machine ++
-        [{DynamicSupervisor, name: Polianka.Sessions, strategy: :one_for_one, max_restarts: 100, max_seconds: 10}] ++
+        [
+          {DynamicSupervisor,
+           name: Polianka.Sessions, strategy: :one_for_one, max_restarts: 100, max_seconds: 10}
+        ] ++
         local(opts)
 
     Supervisor.init(children, strategy: :one_for_one, max_restarts: 5, max_seconds: 60)
@@ -52,7 +63,11 @@ defmodule Polianka.Edge.Supervisor do
   defp local(opts) do
     if Keyword.get(opts, :edge, false) do
       # under a Keeper: a listener crash loop backs off on its own and never escalates here
-      [{Polianka.Keeper, {{Polianka.Local, path: Polianka.Local.default_path(), router: {Polianka.Pi, :route_hello, []}}, []}}]
+      [
+        {Polianka.Keeper,
+         {{Polianka.Local,
+           path: Polianka.Local.default_path(), router: {Polianka.Pi, :route_hello, []}}, []}}
+      ]
     else
       []
     end
