@@ -17,11 +17,15 @@ defmodule Polianka.Import do
   (`import.events` in the same transaction as the events; `import.transcript` and
   `import.blobs` right after their idempotent upserts), so a rerun only copies the delta.
   A delta run keeps a snapshot imported earlier even if the node has a newer one now. The hub db is opened read-only.
+  The `topic_ingest` cursors are refreshed after every successful import, including a
+  delta with no new events. Stop both hubs for the final cutover import so the source
+  cursors and the destination are not changing concurrently.
   """
   require Logger
   alias Exqlite.Sqlite3
   alias Polianka.EventStore
   alias Polianka.EventStore.Sql
+  alias Polianka.Topic.Ingest
 
   @batch 2_000
 
@@ -38,7 +42,8 @@ defmodule Polianka.Import do
 
   @doc """
   Options: `blob_src` (default `<dir of hub_db>/blobs`), `blobs: false` to skip blobs,
-  `log: true` for progress lines.
+  `refresh_transcript: true` to reread and upsert every transcript row (including
+  edits to existing rowids), `log: true` for progress lines.
   """
   @spec run(Path.t(), GenServer.server(), keyword) :: {:ok, stats} | {:error, term}
   def run(hub_db, store \\ EventStore, opts \\ []) do
@@ -49,8 +54,9 @@ defmodule Polianka.Import do
         st = %{src: src, store: store, log: opts[:log] || false, blobs_dir: opts[:blobs_dir]}
 
         with {:ok, ev} <- events(st),
-             {:ok, tr} <- transcript(st),
-             {:ok, bl} <- blobs(st, opts) do
+             {:ok, tr} <- transcript(st, opts),
+             {:ok, bl} <- blobs(st, opts),
+             :ok <- ingest(st) do
           {:ok,
            ev
            |> Map.merge(tr)
@@ -60,6 +66,53 @@ defmodule Polianka.Import do
       after
         Sqlite3.close(src)
       end
+    end
+  end
+
+  # Use the source event log, not the filtered import: a dropped event still occupied
+  # an ext sequence. TS `gaps` are already declared intervals, not pending receipts.
+  defp ingest(st) do
+    exists = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'topic_ingest'"
+
+    case Sql.all(st.src, exists) do
+      {:ok, []} -> :ok
+      {:ok, [[1]]} -> seed_ingest(st)
+      error -> error
+    end
+  end
+
+  defp seed_ingest(st) do
+    query = """
+    SELECT i.topic, i.contiguous_high, i.max_seen, e.seq
+    FROM topic_ingest AS i
+    LEFT JOIN events AS e ON e.topic = i.topic AND e.seq > i.contiguous_high AND e.origin = 'ext'
+    WHERE i.topic IS NOT NULL
+    ORDER BY i.topic
+    """
+
+    with {:ok, rows} <- Sql.all(st.src, query) do
+      rows
+      |> Enum.chunk_by(&hd/1)
+      |> Enum.reduce_while(:ok, fn [[topic, ch, max_seen, _] | _] = receipts, :ok ->
+        above = for [_, _, _, seq] <- receipts, is_integer(seq), into: MapSet.new(), do: seq
+        # A BEAM monotonic timestamp cannot be transferred across VMs. The next ext
+        # event starts the timer for any remaining gap.
+        cursor = %Ingest{ch: ch, max_seen: max_seen, above: above}
+
+        result =
+          case EventStore.last_seq(st.store, topic) do
+            seq when is_integer(seq) ->
+              EventStore.checkpoint_put(st.store, "ingest:" <> topic, seq, cursor, 120_000)
+
+            error ->
+              error
+          end
+
+        case result do
+          :ok -> {:cont, :ok}
+          error -> {:halt, error}
+        end
+      end)
     end
   end
 
@@ -149,13 +202,17 @@ defmodule Polianka.Import do
 
   # -------------------------------------------------------------- transcript
 
-  defp transcript(st) do
-    if table?(st.src, "transcript_entries"),
-      do: loop_transcript(st, last(st, "import.transcript"), 0),
-      else: {:ok, %{transcript: 0}}
+  defp transcript(st, opts) do
+    if table?(st.src, "transcript_entries") do
+      refresh? = opts[:refresh_transcript] == true
+      from = if refresh?, do: 0, else: last(st, "import.transcript")
+      loop_transcript(st, from, 0, refresh?)
+    else
+      {:ok, %{transcript: 0}}
+    end
   end
 
-  defp loop_transcript(st, from, n) do
+  defp loop_transcript(st, from, n, refresh?) do
     q = """
     SELECT rowid, node, entry_id, ord, ts, kind, role, body
     FROM transcript_entries WHERE rowid > ?1 ORDER BY rowid LIMIT #{@batch}
@@ -163,7 +220,8 @@ defmodule Polianka.Import do
 
     case Sql.all(st.src, q, [from]) do
       {:ok, []} ->
-        {:ok, %{transcript: n}}
+        with :ok <- if(refresh?, do: save_transcript_cursor(st, from), else: :ok),
+             do: {:ok, %{transcript: n}}
 
       {:ok, rows} ->
         last_rowid = rows |> List.last() |> hd()
@@ -180,16 +238,19 @@ defmodule Polianka.Import do
             {"transcript_entry", "#{node}/#{entry_id}", node, data}
           end)
 
-        # entity puts are upserts, so a crash between these two calls only redoes one batch
+        # Normal imports resume at a batch boundary. Refreshes restart the full scan.
         with :ok <- EventStore.entity_put_many(st.store, ents, 120_000),
-             :ok <- EventStore.meta_put(st.store, "import.transcript", last_rowid, 120_000) do
-          loop_transcript(st, last_rowid, n + length(rows))
+             :ok <- if(refresh?, do: :ok, else: save_transcript_cursor(st, last_rowid)) do
+          loop_transcript(st, last_rowid, n + length(rows), refresh?)
         end
 
       e ->
         e
     end
   end
+
+  defp save_transcript_cursor(st, rowid),
+    do: EventStore.meta_put(st.store, "import.transcript", rowid, 120_000)
 
   # ------------------------------------------------------------------- blobs
 

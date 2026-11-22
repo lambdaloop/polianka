@@ -19,7 +19,7 @@ defmodule Polianka.E2E.OneTopicTest do
 
   @root Path.expand("../..", __DIR__)
   @polianka Path.expand("../polianka", @root)
-  @jcode_bin Path.expand("~/.jcode/builds/versions/3780cbe6c/jcode")
+  @jcode_bin System.get_env("PE_JCODE_BIN") || Path.expand("~/.jcode/builds/versions/3780cbe6c/jcode")
   @jcode_sdk Path.expand("../jcode/sdk/typescript/dist/index.js", @root)
   @slug "e2e-one-topic"
   @token "tok-e2e-one-topic"
@@ -143,6 +143,15 @@ defmodule Polianka.E2E.OneTopicTest do
 
     # the child's next LLM turn carries the answer
     wait(fn -> llm_saw?(llm_log, "E2E-ANSWER") end, 60_000, "answer delivered to the child's LLM", diag)
+
+    {:ok, pull} = Topic.command(topic, %{"op" => "transcript_pull", "node" => child["id"],
+      "actor" => "human", "via" => "e2e", "args" => %{"node" => child["id"], "full" => true}})
+
+    pulled = wait(fn -> cmd_done(topic, pull["id"]) end, 30_000, "transcript pull result", diag)
+    assert pulled["status"] == "ok", inspect(pulled)
+    entries = Polianka.EventStore.Reader.entities(ctx.store, "transcript_entry", child["id"])
+    assert is_list(entries) and entries != []
+    assert Enum.any?(entries, fn {_id, entry} -> JSON.encode!(entry) =~ "E2E-ANSWER" end)
   end
 
   # ---------------------------------------------------------------- helpers

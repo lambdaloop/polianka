@@ -17,6 +17,7 @@ defmodule Polianka.Topic.Server do
 
   alias Polianka.Topic
   alias Polianka.Topic.Ingest
+  alias Polianka.Topic.Transcript
 
   @vsn 1
   @checkpoint_every 200
@@ -103,6 +104,14 @@ defmodule Polianka.Topic.Server do
         deleted: Map.get(term, :deleted, false),
         commands: Map.get(term, :commands, %{})
     }
+
+    stored = safe(fn -> st.store.entities(st.store_name, "hub_command", st.topic) end)
+
+    st =
+      case stored do
+        rows when is_list(rows) -> %{st | commands: Map.merge(st.commands, Map.new(rows))}
+        e -> throw({:store_unavailable, e})
+      end
 
     st = replay(st, seq)
     # a topic server coming up (e.g. an imported topic started on demand) adds/refreshes a home row
@@ -314,11 +323,13 @@ defmodule Polianka.Topic.Server do
   def handle_call({:command, attrs}, _from, st) do
     a = Map.new(attrs, fn {k, v} -> {to_string(k), v} end)
     op = a["op"]
-    q = queueable?(op)
+    args = a["args"] || %{}
+    {q, durable} = command_flags(op, args)
 
     dup =
-      a["idem_key"] &&
-        Enum.find_value(st.commands, fn {_, c} -> if c["idem_key"] == a["idem_key"], do: c end)
+      (a["id"] && st.commands[a["id"]]) ||
+        (a["idem_key"] &&
+           Enum.find_value(st.commands, fn {_, c} -> if c["idem_key"] == a["idem_key"], do: c end))
 
     cond do
       dup ->
@@ -331,25 +342,39 @@ defmodule Polianka.Topic.Server do
         cmd = %{
           "id" => a["id"] || "c_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower),
           "op" => op,
-          "args" => a["args"] || %{},
+          "args" => args,
           "node" => a["node"] || (st.hello && st.hello["node"]),
           "actor" => a["actor"],
           "via" => a["via"],
           "idem_key" => a["idem_key"],
           "created_at" => now_iso(),
           "queueable" => q,
+          "durable" => durable,
+          "expires_at" => if(!durable, do: DateTime.utc_now() |> DateTime.add(24 * 3600) |> DateTime.to_iso8601()),
           "status" => "queued",
           "gen" => nil
         }
 
         cmd =
-          cond do
-            st.conn -> send_cmd(st, cmd)
-            st.native -> send_native(st, cmd)
-            true -> cmd
+          if st.conn || st.native do
+            mark_sent(cmd, st.hello && st.hello["gen"])
+          else
+            cmd
           end
 
-        {:reply, {:ok, cmd}, %{st | commands: Map.put(st.commands, cmd["id"], cmd)}}
+        case persist_cmd(st, cmd) do
+          :ok ->
+            cond do
+              st.conn -> send_cmd(st, cmd)
+              st.native -> send_native(st, cmd)
+              true -> :ok
+            end
+
+            {:reply, {:ok, cmd}, put_cmd(st, cmd)}
+
+          {:error, e} ->
+            {:reply, {:error, {:store_unavailable, e}}, st}
+        end
     end
   end
 
@@ -399,12 +424,10 @@ defmodule Polianka.Topic.Server do
           Enum.reduce(Enum.sort_by(Map.values(st.commands), & &1["created_at"]), {[], st}, fn c, {acc, st} ->
             case {c["status"], c["queueable"]} do
               {"queued", _} ->
-                c = %{c | "status" => "sent", "gen" => gen}
-                {[cmd_frame(c, nil) | acc], put_cmd(st, c)}
+                pending_cmd(st, c, gen, acc)
 
               {"sent", true} ->
-                c = %{c | "gen" => gen}
-                {[cmd_frame(c, nil) | acc], put_cmd(st, c)}
+                pending_cmd(st, c, gen, acc)
 
               {"sent", _} ->
                 {acc, finish(st, c, "failed", "stale_generation", nil, nil)}
@@ -446,19 +469,35 @@ defmodule Polianka.Topic.Server do
 
       evs = Enum.reverse(evs)
 
-      case do_append(st, evs) do
-        {:ok, _, st} ->
-          ing = Enum.reduce(evs, st.ingest, &Ingest.note(&2, &1["ext_seq"], now))
-          {ing, _gap} = Ingest.declare_gap(ing, now, @gap_timeout_ms)
-          st = save_ingest(%{st | ingest: ing})
-          {:reply, {:ok, Ingest.contiguous_high(ing)}, st}
-
-        {:error, e, st} ->
-          {:reply, {:error, e}, st}
+      with :ok <- put_event_transcripts(st, evs),
+           {:ok, _, st} <- do_append(st, evs) do
+        ing = Enum.reduce(evs, st.ingest, &Ingest.note(&2, &1["ext_seq"], now))
+        {ing, _gap} = Ingest.declare_gap(ing, now, @gap_timeout_ms)
+        st = save_ingest(%{st | ingest: ing})
+        {:reply, {:ok, Ingest.contiguous_high(ing)}, st}
+      else
+        {:error, e, st} -> {:reply, {:error, e}, st}
+        e -> {:reply, {:error, e}, st}
       end
     else
       {:reply, {:error, :not_current}, st}
     end
+  end
+
+  def handle_call({:stream, pid, f}, _from, st) do
+    result =
+      if current?(st, pid) do
+        case f do
+          %{"node" => node, "ev" => %{"type" => "message_end", "entries" => entries}} ->
+            put_transcript(st, node, entries)
+
+          _ -> :ok
+        end
+      else
+        {:error, :not_current}
+      end
+
+    {:reply, result, st}
   end
 
   defp ext_event(st, env) do
@@ -505,26 +544,67 @@ defmodule Polianka.Topic.Server do
         {:noreply, st}
       else
         ev = build(st, %{"type" => "node.snapshot", "class" => "control", "node" => node, "payload" => payload}, "snapshot")
-        {_, _, st} = do_append(st, [ev])
-        {:noreply, %{st | snap_sha: Map.put(st.snap_sha, node, sha)}}
+        case do_append_snapshot(st, node, payload, ev) do
+          {:ok, _, st} -> {:noreply, %{st | snap_sha: Map.put(st.snap_sha, node, sha)}}
+          {:error, e, st} ->
+            Logger.error("topic #{st.topic}: snapshot not stored: #{inspect(e)}")
+            {:noreply, st}
+        end
       end
     else
       {:noreply, st}
     end
   end
 
-  def handle_cast({:cmd_result, _pid, f}, st) do
-    case Map.fetch(st.commands, f["id"]) do
-      {:ok, c} ->
+  def handle_cast({:cmd_result, pid, f}, st) do
+    case {current?(st, pid) or (is_nil(pid) and not is_nil(st.native)), Map.fetch(st.commands, f["id"])} do
+      {true, {:ok, %{"status" => "sent"} = c}} ->
         {status, err} = if f["ok"], do: {"ok", nil}, else: {"failed", f["error"] || "refused"}
-        {:noreply, finish(st, c, status, err, f["detail"], f["data"])}
 
-      :error ->
+        case put_pull_result(st, c, f) do
+          :ok -> {:noreply, finish(st, c, status, err, f["detail"], f["data"])}
+          e ->
+            Logger.error("topic #{st.topic}: transcript pull not stored: #{inspect(e)}")
+            {:noreply, finish(st, c, "failed", "store_unavailable", nil, nil)}
+        end
+
+      _ ->
         {:noreply, st}
     end
   end
 
   def handle_cast({:conn_closed, pid, reason, bye}, st), do: {:noreply, closed(st, pid, reason, bye)}
+
+  defp do_append_snapshot(st, node, payload, event) do
+    case put_transcript(st, node, payload["transcript_tail"]) do
+      :ok -> do_append(st, [event])
+      e -> {:error, e, st}
+    end
+  end
+
+  defp put_event_transcripts(st, events) do
+    Enum.reduce_while(events, :ok, fn
+      %{"type" => "node.snapshot", "node" => node, "payload" => %{"transcript_tail" => entries}}, :ok ->
+        case put_transcript(st, node, entries) do
+          :ok -> {:cont, :ok}
+          e -> {:halt, e}
+        end
+
+      _, :ok -> {:cont, :ok}
+    end)
+  end
+
+  defp put_pull_result(st, %{"op" => "transcript_pull", "node" => node, "args" => args},
+         %{"ok" => true, "data" => %{"entries" => entries}}) when is_list(entries) do
+    since = if args["entry"], do: nil, else: args["since"] || :start
+    put_transcript(st, node, entries, since)
+  end
+
+  defp put_pull_result(_, _, _), do: :ok
+
+  defp put_transcript(st, node, entries, since \\ nil) do
+    safe(fn -> Transcript.put(st.store, st.store_name, st.topic, node, entries, since) end)
+  end
 
   @impl true
   def handle_info({:DOWN, _ref, :process, pid, _}, st), do: {:noreply, closed(st, pid, "connection_lost", nil)}
@@ -551,6 +631,8 @@ defmodule Polianka.Topic.Server do
     follow(st)
     {:noreply, catch_up(st)}
   end
+
+  def handle_info({:persist_finished, done}, st), do: {:noreply, finish_persist(st, done)}
 
   def handle_info(_, st), do: {:noreply, st}
 
@@ -657,13 +739,28 @@ defmodule Polianka.Topic.Server do
   defp current?(%{conn: {p, _}}, pid), do: p == pid
   defp current?(_, _), do: false
 
-  defp queueable?(op) do
-    case Map.get(Polianka.Protocol.Generated.ops(), op) do
-      %{q: q} -> q == true
-      _ -> false
+  defp command_flags(op, args) do
+    meta = Map.get(Polianka.Protocol.Generated.ops(), op, %{})
+    q = if op == "rpc", do: get_in(args, ["rpc", "type"]) in ["prompt", "follow_up"], else: meta[:q] == true
+    {q, meta[:d] == true}
+  end
+
+  defp mark_sent(c, gen), do: Map.merge(c, %{"status" => "sent", "gen" => gen, "sent_at" => now_iso()})
+
+  defp pending_cmd(st, c, gen, acc) do
+    if !c["durable"] && is_binary(c["expires_at"]) &&
+         DateTime.compare(DateTime.from_iso8601(c["expires_at"]) |> elem(1), DateTime.utc_now()) == :lt do
+      {acc, finish(st, c, "failed", "expired", nil, nil)}
+    else
+      c = mark_sent(c, gen)
+
+      case persist_cmd(st, c) do
+        :ok -> {[cmd_frame(c, nil) | acc], put_cmd(st, c)}
+        {:error, e} ->
+          Logger.error("topic #{st.topic}: command dispatch deferred: #{inspect(e)}")
+          {acc, st}
+      end
     end
-  rescue
-    _ -> false
   end
 
   defp cmd_frame(c, gen) do
@@ -682,7 +779,6 @@ defmodule Polianka.Topic.Server do
 
   defp send_cmd(%{conn: {pid, _}, hello: h}, c) do
     send(pid, {:ext_send, cmd_frame(c, h["gen"])})
-    %{c | "status" => "sent", "gen" => h["gen"]}
   end
 
   # Native topics (§7): the command goes to the Elixir edge over EdgeLink. Core.command is durable
@@ -709,7 +805,7 @@ defmodule Polianka.Topic.Server do
       GenServer.cast(me, {:cmd_result, nil, Map.put(f, "id", c["id"])})
     end)
 
-    %{c | "status" => "sent"}
+    :ok
   end
 
   defp to_string_err(e) when is_binary(e), do: e
@@ -747,11 +843,27 @@ defmodule Polianka.Topic.Server do
 
   defp put_cmd(st, c), do: %{st | commands: Map.put(st.commands, c["id"], c)}
 
+  defp persist_cmd(st, c) do
+    safe(fn -> st.store.entity_put(st.store_name, "hub_command", c["id"], st.topic, c) end)
+  end
+
   defp finish(st, c, status, err, detail, data) do
-    c = Map.merge(c, %{"status" => status, "error" => err, "detail" => detail, "data" => data, "done_at" => now_iso()})
-    {ws, waiters} = Map.pop(st.waiters, c["id"], [])
-    Enum.each(ws, fn {from, _} -> GenServer.reply(from, {:ok, c}) end)
-    %{put_cmd(st, c) | waiters: waiters}
+    done = Map.merge(c, %{"status" => status, "error" => err, "detail" => detail, "data" => data, "done_at" => now_iso()})
+    finish_persist(st, done)
+  end
+
+  defp finish_persist(st, done) do
+    case persist_cmd(st, done) do
+      :ok ->
+        {ws, waiters} = Map.pop(st.waiters, done["id"], [])
+        Enum.each(ws, fn {from, _} -> GenServer.reply(from, {:ok, done}) end)
+        %{put_cmd(st, done) | waiters: waiters}
+
+      {:error, e} ->
+        Logger.error("topic #{st.topic}: retrying command result persistence: #{inspect(e)}")
+        Process.send_after(self(), {:persist_finished, done}, 1_000)
+        put_cmd(st, %{done | "status" => "persisting"})
+    end
   end
 
   defp supersede(%{conn: {old, ref}} = st, pid) when old != pid do

@@ -71,6 +71,12 @@ defmodule Polianka.TopicTest do
     l
   end
 
+  defp restart_topic(topic) do
+    old = Topic.whereis(topic)
+    :ok = GenServer.stop(old, :simulated_crash)
+    eventually(fn -> pid = Topic.whereis(topic); is_pid(pid) and pid != old end)
+  end
+
   defp op_with(q) do
     Polianka.Protocol.Generated.ops() |> Enum.find(fn {_, m} -> m.q == q end) |> elem(0)
   end
@@ -125,6 +131,51 @@ defmodule Polianka.TopicTest do
   end
 
   # ------------------------------------------------------------------ ExtSocket
+
+  test "TS snapshot, streamed completion and solicited pull share a durable transcript", %{topic: t, port: port} do
+    {_, c} = connect(port, t)
+    node = "s_transcript_#{t}"
+    entry = fn id, text ->
+      %{"entry_id" => id, "kind" => "user", "role" => "user", "text" => text,
+        "ts" => "2026-01-01T00:00:00Z", "truncated" => false}
+    end
+
+    send_snapshot = fn entries ->
+      WsClient.send_json(c, %{"t" => "snapshot", "node" => node, "session" => %{"id" => node}, "transcript_tail" => entries})
+    end
+
+    send_snapshot.([entry.("late", "snapshot")])
+    WsClient.send_json(c, %{"t" => "stream", "node" => node, "ep" => "epoch", "seq" => 1,
+      "ev" => %{"type" => "message_end", "entries" => [entry.("live", "streamed")]}})
+
+    WsClient.send_json(c, put_in(ev(t, 1, "node.snapshot", %{"session" => %{"id" => node},
+      "transcript_tail" => [entry.("live", "streamed"), entry.("final", "durable event")]}), ["event", "node"], node))
+    {%{"seq" => 1}, c} = WsClient.recv_t(c, "ack")
+
+    {:ok, cmd} = Topic.command(t, %{op: "transcript_pull", node: node, args: %{"node" => node, "since" => nil}})
+    {%{"id" => cid, "op" => "transcript_pull"}, c} = WsClient.recv_t(c, "cmd")
+    WsClient.send_json(c, %{"t" => "cmd_result", "id" => cid, "ok" => true,
+      "data" => %{"entries" => [entry.("first", "pulled history")], "more" => true}})
+    assert {:ok, %{"status" => "ok"}} = Topic.await_command(t, cmd["id"], 1_000)
+
+    rows = Polianka.EventStore.Reader.entities(:topic_test_store, "transcript_entry", node)
+    assert [{"first", 0}, {"late", 1}, {"live", 2}, {"final", 3}] ==
+      rows |> Enum.map(fn {_, row} -> {row["entry_id"], row["ord"]} end) |> Enum.sort_by(&elem(&1, 1))
+    assert %{"body" => %{"text" => "pulled history"}} =
+      Polianka.EventStore.Reader.entity_get(:topic_test_store, "transcript_entry", "#{node}/first")
+
+    {_, foreign} = connect(port, t <> "_foreign", %{"topic" => %{"id" => t <> "_foreign", "root_session" => "s_foreign"}})
+    WsClient.send_json(foreign, %{"t" => "stream", "node" => node,
+      "ev" => %{"type" => "message_end", "entries" => [entry.("first", "foreign overwrite")]}})
+    WsClient.send_json(foreign, %{"t" => "ping"})
+    {%{}, _} = WsClient.recv_t(foreign, "pong")
+    assert %{"body" => %{"text" => "pulled history"}} =
+      Polianka.EventStore.Reader.entity_get(:topic_test_store, "transcript_entry", "#{node}/first")
+
+    assert {:ok, [[_, _, _, plan]]} = Polianka.EventStore.Reader.q(:topic_test_store,
+      "EXPLAIN QUERY PLAN " <> Polianka.Topic.Transcript.owner_query(), [node], 5_000)
+    assert plan =~ "USING INDEX events_node"
+  end
 
   test "hello failures close with the hub's codes", %{topic: t, port: port} do
     for {extra, code} <- [{%{"proto" => 9}, 4003}, {%{"token" => "bad"}, 4002}, {%{"host" => "other"}, 4002},
@@ -189,6 +240,28 @@ defmodule Polianka.TopicTest do
     {w, _c} = connect(port, t, %{"gen" => "g2"})
     assert [%{"id" => id, "gen" => nil}] = w["pending_commands"]
     assert id == qc["id"]
+  end
+
+  test "command acceptance and result survive topic process restart", %{topic: t, port: port} do
+    {_, c} = connect(port, t)
+    attrs = %{op: "rpc", args: %{"rpc" => %{"type" => "prompt", "message" => "hi"}}, idem_key: "restart"}
+    assert {:ok, %{"id" => id, "status" => "sent"}} = Topic.command(t, attrs)
+    assert {%{"id" => ^id}, c} = WsClient.recv_t(c, "cmd")
+    restart_topic(t)
+    WsClient.close(c)
+
+    {w, c} = connect(port, t, %{"gen" => "g2"})
+    assert [%{"id" => ^id}] = w["pending_commands"]
+    assert {:ok, %{"id" => ^id}} = Topic.command(t, attrs)
+    WsClient.send_json(c, %{"t" => "cmd_result", "id" => id, "ok" => true})
+    assert {:ok, %{"status" => "ok"}} = Topic.await_command(t, id, 1_000)
+    restart_topic(t)
+    WsClient.close(c)
+
+    {w, c} = connect(port, t, %{"gen" => "g3"})
+    assert w["pending_commands"] == []
+    assert {:ok, %{"id" => ^id, "status" => "ok"}} = Topic.command(t, attrs)
+    WsClient.close(c)
   end
 
   test "a new connection supersedes the old one; a different host conflicts", %{topic: t, port: port} do

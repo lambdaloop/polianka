@@ -47,6 +47,7 @@ defmodule Polianka.EventStore.Sql do
     end
 
     exec!(db, "CREATE INDEX IF NOT EXISTS #{name}.events_ext_seq ON events(topic, ext_seq) WHERE ext_seq IS NOT NULL")
+    exec!(db, "CREATE INDEX IF NOT EXISTS #{name}.events_node ON events(node) WHERE node IS NOT NULL")
   end
 
   def exec!(db, sql) do

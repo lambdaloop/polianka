@@ -1,0 +1,95 @@
+defmodule Polianka.Topic.Transcript do
+  @moduledoc false
+  alias Polianka.EventStore.Reader
+
+  @kind "transcript_entry"
+  @owner_query "SELECT topic FROM events WHERE node = ?1 ORDER BY rowid LIMIT 1"
+
+  @doc false
+  def owner_query, do: @owner_query
+
+  # TS sends summaries in branch order, without ord. Use overlaps as anchors so
+  # reconnect tails and pulled history can fill gaps instead of appending duplicates.
+  def put(store, store_name, topic, node, entries, since) when is_binary(node) and is_list(entries) do
+    batch =
+      entries
+      |> Enum.filter(fn
+        %{"entry_id" => id} when is_binary(id) -> id != ""
+        _ -> false
+      end)
+      |> Enum.uniq_by(& &1["entry_id"])
+
+    if batch == [] do
+      :ok
+    else
+      # A new child may stream before its first durable event. Accept unknown nodes,
+      # but never overwrite an already-recorded node from a different topic.
+      with {:ok, owner} when owner in [[], [[topic]]] <- Reader.q(store_name, @owner_query, [node], 5_000),
+           rows when is_list(rows) <- Reader.entities(store_name, @kind, node) do
+          old = Map.new(rows, fn {_, row} -> {row["entry_id"], row} end)
+          anchor = if since == :start, do: :start, else: get_in(old, [since, "ord"])
+          {updated, _} = merge(batch, old, node, anchor)
+
+          writes =
+            for {id, row} <- updated, old[id] != row do
+              {@kind, "#{node}/#{id}", node, row}
+            end
+
+          if writes == [], do: :ok, else: store.entity_put_many(store_name, writes)
+
+      else
+        {:ok, [[_foreign]]} -> :ok
+        error -> error
+      end
+    end
+  end
+
+  def put(_, _, _, _, _, _), do: :ok
+
+  defp merge([], rows, _node, anchor), do: {rows, anchor}
+
+  defp merge([entry | rest], rows, node, anchor) do
+    id = entry["entry_id"]
+    cur = get_in(rows, [id, "ord"])
+
+    {ord, rows} =
+      cond do
+        is_integer(cur) and (not is_integer(anchor) or cur > anchor) ->
+          {cur, rows}
+
+        true ->
+          at =
+            if is_integer(anchor) do
+              anchor + 1
+            else
+              Enum.find_value(rest, &get_in(rows, [&1["entry_id"], "ord"])) ||
+                unanchored_ord(rows, anchor)
+            end
+
+          {at, Map.new(rows, fn {key, row} ->
+            {key, if(row["ord"] >= at, do: %{row | "ord" => row["ord"] + 1}, else: row)}
+          end)}
+      end
+
+    # A later short snapshot must not replace args recovered by a full-entry pull.
+    entry =
+      case {entry, get_in(rows, [id, "body"])} do
+        {%{"tool" => %{"args_cut" => _}}, %{"tool" => %{"args" => _} = old_tool}} ->
+          if Map.has_key?(old_tool, "args_cut"), do: entry, else: Map.put(entry, "tool", old_tool)
+
+        _ -> entry
+      end
+
+    row = %{"node" => node, "entry_id" => id, "ord" => ord, "ts" => entry["ts"] || "",
+      "kind" => entry["kind"] || "system", "role" => entry["role"], "body" => entry}
+    merge(rest, Map.put(rows, id, row), node, ord)
+  end
+
+  defp unanchored_ord(rows, :start) do
+    rows |> Map.values() |> Enum.map(& &1["ord"]) |> Enum.min(fn -> 0 end)
+  end
+
+  defp unanchored_ord(rows, _) do
+    Enum.reduce(rows, -1, fn {_, row}, max_ord -> max(row["ord"], max_ord) end) + 1
+  end
+end

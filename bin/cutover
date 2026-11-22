@@ -1,100 +1,163 @@
 #!/usr/bin/env bash
-# Cutover from the TS hub (:8442) to the Elixir hub, and back (plan Stage 4, spec §11).
-#
-#   bin/cutover            dry run: checks and prints every step, changes nothing
-#   bin/cutover --live     cut over: stop TS hub, final delta import, Elixir serves :8442 and https://<host>/
-#   bin/cutover --back     roll back: Elixir stops, TS hub runs on a hub.db rebuilt from the rollback stream
-#   bin/cutover --back --live
-#
-# Run by Lili (needs systemctl --user and tailscale). Never deletes anything: the live hub.db is
-# kept in place on cutover and renamed to hub.db.pre-rollback-<ts> on rollback.
+# Dry run by default. Lili runs --live to start the trial and --back --live to restore TS.
 set -euo pipefail
+umask 077
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PO=${POLIANKA_TS_ROOT:-$(cd "$ROOT/../polianka" && pwd)}
 HUB_TOML=${POLIANKA_HUB_TOML:-$ROOT/../polianka-data/config/hub.toml}
-UNIT_DIR=$HOME/.config/systemd/user
-DROPIN=$UNIT_DIR/polianka-elixir.service.d/cutover.conf
-DATA=${POLIANKA_DATA:-$ROOT/var/data}
-ROLLBACK_DB=${POLIANKA_ROLLBACK_DB:-$ROOT/var/rollback/hub-events.db}
+DROPIN=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/polianka-elixir.service.d/cutover.conf
+SEED=${POLIANKA_TRIAL_SEED:-$ROOT/var/l1a_import}
 TS_PORT=8442
 EL_PORT=8452
-TS=$(date +%Y%m%d%H%M%S)
-
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)-$$
+DATA=${POLIANKA_TRIAL_DATA:-$ROOT/var/trial-$STAMP}
 LIVE=0; BACK=0
 for a in "$@"; do
   case "$a" in
     --live) LIVE=1 ;;
     --back) BACK=1 ;;
-    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    -h|--help) printf 'Usage: %s [--back] [--live]\nDry run by default.\n' "$0"; exit 0 ;;
     *) echo "unknown option $a" >&2; exit 2 ;;
   esac
 done
 
+fail() { echo "$*" >&2; exit 1; }
 hub_db=$(sed -n 's/^db_path *= *"\([^"]*\)".*/\1/p' "$HUB_TOML" | head -1)
-[ -n "$hub_db" ] || { echo "no db_path in $HUB_TOML" >&2; exit 1; }
+blob_dir=$(sed -n 's/^data_dir *= *"\([^"]*\)".*/\1/p' "$HUB_TOML" | head -1)/blobs
+[[ "$hub_db" = /* && -f "$hub_db" ]] || fail "Missing absolute hub.db in $HUB_TOML"
+[[ "$blob_dir" != /blobs && -d "$blob_dir" ]] || fail "Missing hub blob directory in $HUB_TOML"
 
-step() { echo "==> $*"; }
+step() { printf '\n==> %s\n' "$*"; }
 do_() {
-  if [ "$LIVE" = 1 ]; then echo "    \$ $*"; eval "$@"; else echo "    (dry) $*"; fi
+  printf '    '; [[ $LIVE = 1 ]] || printf '(dry) '; printf ' %q' "$@"; printf '\n'
+  if [[ $LIVE = 1 ]]; then "$@"; fi
 }
-health() { curl -fsS --max-time 5 "http://127.0.0.1:$1/health" 2>/dev/null; }
+health() { curl -fsS --max-time 2 "http://127.0.0.1:$1/$2" 2>/dev/null; }
 wait_health() {
-  [ "$LIVE" = 1 ] || { echo "    (dry) wait for /health on :$1"; return 0; }
-  for _ in $(seq 1 90); do health "$1" >/dev/null && { echo "    :$1 healthy"; return 0; }; sleep 1; done
-  echo "    :$1 not healthy after 90 s" >&2; return 1
+  [[ $LIVE = 1 ]] || { echo "    (dry) wait for :$1/$2"; return 0; }
+  local deadline=$((SECONDS+90)) body
+  while (( SECONDS < deadline )); do
+    if body=$(health "$1" "$2") && [[ "$2" != health || "$body" =~ \"ok\"[[:space:]]*:[[:space:]]*true ]]; then
+      echo "    :$1/$2 healthy"
+      return 0
+    fi
+    sleep 1
+  done
+  fail "Service not healthy at :$1/$2 after 90 s"
 }
 mixenv() { (cd "$ROOT" && PATH="$ROOT/.pixi/envs/default/bin:$PATH" MIX_ENV=prod MIX_BUILD_ROOT=_build "$@"); }
+merge_into() { (cd "$PO/hub" && PATH="$ROOT/.pixi/envs/default/bin:$PATH" pixi run python "$ROOT/scripts/rollback_to_ts.py" "$@"); }
+assert_ts_queue_drained() {
+  local sqlite="$ROOT/.pixi/envs/default/bin/sqlite3" pending
+  pending=$("$sqlite" -batch -bail -readonly -cmd '.timeout 5000' "$hub_db" \
+    "SELECT count(*) FROM commands WHERE state IN ('queued', 'sent')") || fail 'Could not read the TS command queue.'
+  [[ "$pending" = 0 ]] || fail "TS has $pending queued or sent commands. Drain them on TS before starting the trial."
+}
+write_dropin() {
+  mkdir -p "$(dirname "$DROPIN")"
+  local tmp
+  tmp=$(mktemp "${DROPIN}.XXXXXX")
+  printf '[Service]\nEnvironment="POLIANKA_PORT=%s"\nEnvironment="POLIANKA_DATA=%s"\nEnvironment="POLIANKA_BACKUP_DIR=%s"\nEnvironment="POLIANKA_EXPORT=%s"\nEnvironment="POLIANKA_ROLLBACK=0"\nEnvironment="POLIANKA_USERS_DB=%s"\nEnvironment="POLIANKA_HOSTS_DB=%s"\n' \
+    "$TS_PORT" "$DATA" "$DATA/backups" "$DATA/export" "$hub_db" "$hub_db" > "$tmp"
+  mv -T -- "$tmp" "$DROPIN"
+}
+seed_trial() {
+  mkdir -- "$DATA"
+  cp --reflink=auto -- "$SEED/core.db" "$DATA/core.db"
+  cp -r --reflink=auto -- "$SEED/blobs" "$DATA/blobs"
+}
 
-if [ "$BACK" = 0 ]; then
-  step "preflight"
-  health $EL_PORT >/dev/null && echo "    elixir :$EL_PORT healthy" || { echo "    elixir :$EL_PORT not healthy" >&2; [ "$LIVE" = 0 ] || exit 1; }
-  [ -f "$hub_db" ] && echo "    live hub.db $hub_db ($(du -h "$hub_db" | cut -f1))" || { echo "    missing $hub_db" >&2; exit 1; }
-  [ -f "$ROLLBACK_DB" ] && echo "    rollback stream $ROLLBACK_DB" || echo "    WARNING: no rollback stream yet at $ROLLBACK_DB"
+swap_db() {
+  local next=$1 prior=$hub_db.pre-rollback-$STAMP
+  # With both services stopped, no base WAL may be left to replay over the replacement.
+  # The merger reads the base WAL, but never checkpoints or otherwise changes the base.
+  [[ ! -e "$hub_db-wal" && ! -e "$hub_db-shm" ]] || fail "Existing DB has WAL sidecars after stop; leave it in place and resolve before retrying. Candidate: $next"
+  [[ ! -e "$next-wal" && ! -e "$next-shm" ]] || fail "Merged DB still has WAL sidecars: $next"
+  ln -- "$hub_db" "$prior"
+  chmod --reference="$prior" "$next"
+  mv -T -- "$next" "$hub_db"
+  echo "    Retained original TS DB: $prior"
+}
 
-  step "stop the TS hub (its sockets too, so :$TS_PORT is free); TS root and session hosts keep running and reconnect"
+recovery=none
+on_exit() {
+  local rc=$?
+  (( rc != 0 )) || return 0
+  case $recovery in
+    pre_trial)
+      echo 'Trial has not started. Restoring the original service configuration.' >&2
+      if [[ -f "$DROPIN" ]]; then
+        mv -T -- "$DROPIN" "$DROPIN.aborted-$STAMP" || return "$rc"
+        systemctl --user daemon-reload || return "$rc"
+      fi
+      systemctl --user start polianka-hub.socket polianka-hub.service || return "$rc"
+      systemctl --user start polianka-elixir.service || return "$rc"
+      ;;
+    trial_may_have_writes)
+      echo 'Elixir may have accepted writes. Do not start TS over the old DB. Inspect the trial or use --back --live to merge its writes.' >&2
+      ;;
+    rollback)
+      echo 'Rollback stopped on error. Inspect the active DB, retained DB, drop-in and unit status before retrying.' >&2
+      ;;
+  esac
+  return "$rc"
+}
+
+if [[ $LIVE = 1 ]]; then
+  exec 9>"$ROOT/var/cutover.lock"
+  flock -n 9 || fail 'Another cutover or rollback is running'
+  trap on_exit EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+fi
+
+if [[ $BACK = 0 ]]; then
+  [[ ! -e "$DROPIN" ]] || fail "Trial drop-in already exists: $DROPIN"
+  [[ -f "$SEED/core.db" && -d "$SEED/blobs" && ! -s "$SEED/core.db-wal" ]] || fail "Missing or uncheckpointed offline import seed: $SEED"
+  [[ ! -e "$DATA" ]] || fail "Trial data directory already exists: $DATA"
+  step "Copy the pristine import seed to $DATA before stopping either service"
+  do_ seed_trial
+  step 'Preflight: both the TS hub and the isolated Elixir hub must be healthy'
+  wait_health "$TS_PORT" healthz
+  wait_health "$EL_PORT" health
+  do_ assert_ts_queue_drained
+  do_ mixenv mix compile
+  step 'Stop only the hub and its socket. Root and session hosts stay up.'
+  recovery=pre_trial
   do_ systemctl --user stop polianka-hub.socket polianka-hub.service
-
-  step "stop the Elixir node for the final delta import (the importer opens hub.db read-only and resumes)"
-  do_ systemctl --user stop polianka-elixir
-  do_ "mixenv mix polianka.import '$hub_db' --data '$DATA' --blob-src '$ROOT/../polianka-data/blobs'"
-
-  step "Elixir serves :$TS_PORT (drop-in $DROPIN)"
-  do_ "mkdir -p '$(dirname "$DROPIN")' && printf '[Service]\nEnvironment=POLIANKA_PORT=$TS_PORT\n' > '$DROPIN'"
+  # Recheck after stop to close the gap between preflight and shutdown.
+  do_ assert_ts_queue_drained
+  do_ systemctl --user stop polianka-elixir.service
+  step 'Import the final TS delta. The existing TS DB stays in place.'
+  do_ mixenv mix polianka.import "$hub_db" --data "$DATA" --blob-src "$blob_dir" --require-blobs --refresh-transcript
+  step 'Serve Elixir on the usual URL and use the unchanged TS auth database read-only'
+  do_ write_dropin
   do_ systemctl --user daemon-reload
-  do_ systemctl --user start polianka-elixir
-  wait_health $TS_PORT
-
-  step "tailnet https://<host>/ points at the Elixir hub (it listens on :$TS_PORT now, so the proxy target is unchanged)"
-  do_ "tailscale serve status"
-  do_ "tailscale serve --bg --https=10000 off || true"
-
-  step "launcher: 'polianka' on PATH (polianka-jcode stays for rollback)"
-  do_ "ln -sfn '$ROOT/bin/polianka' '$HOME/.local/bin/polianka'"
-
-  echo "cutover $([ "$LIVE" = 1 ] && echo done || echo 'dry run ok'). Roll back with: bin/cutover --back --live"
+  recovery=trial_may_have_writes
+  do_ systemctl --user start polianka-elixir.service
+  wait_health "$TS_PORT" health
+  echo 'The tailnet routes, TS launcher and provider credentials are unchanged.'
 else
-  step "preflight"
-  [ -f "$ROLLBACK_DB" ] || { echo "    missing rollback stream $ROLLBACK_DB" >&2; exit 1; }
-  new_db="$(dirname "$hub_db")/hub.db.rollback-$TS"
-  echo "    rollback stream $ROLLBACK_DB -> $new_db"
-
-  step "stop the Elixir node (its rollback stream is final once it stops)"
-  do_ systemctl --user stop polianka-elixir
-
-  step "rebuild a hub.db from the rollback stream with the hub's own migrations and reducers"
-  do_ "(cd '$PO/hub' && pixi run python '$ROOT/scripts/rollback_to_ts.py' '$ROLLBACK_DB' '$new_db')"
-
-  step "swap it in (old file kept as hub.db.pre-rollback-$TS)"
-  do_ "for x in '' -wal -shm; do [ -e '$hub_db'\$x ] && mv '$hub_db'\$x '$hub_db.pre-rollback-$TS'\$x; done; mv '$new_db' '$hub_db'"
-
-  step "Elixir back on :$EL_PORT, TS hub back on :$TS_PORT"
-  do_ "rm -f '$DROPIN'"
+  [[ -f "$DROPIN" || $LIVE = 0 ]] || fail "No active trial drop-in at $DROPIN"
+  if [[ -f "$DROPIN" ]]; then
+    DATA=$(awk -F '"' '$2 ~ /^POLIANKA_DATA=/ {sub(/^POLIANKA_DATA=/,"",$2); print $2}' "$DROPIN")
+    [[ "$DATA" = /* && -f "$DATA/core.db" ]] || fail "Invalid trial data directory in $DROPIN"
+  else
+    DATA='<trial data recorded in cutover.conf>'
+  fi
+  core_db=$DATA/core.db
+  new_db=$hub_db.rollback-$STAMP
+  step 'Stop Elixir and ensure TS is stopped before reading the final database state'
+  recovery=rollback
+  do_ systemctl --user stop polianka-hub.socket polianka-hub.service polianka-elixir.service
+  step 'Merge the stopped core DB into a new copy of the TS DB'
+  do_ merge_into "$hub_db" "$core_db" "$new_db" --core-blobs "$DATA/blobs" --ts-blobs "$blob_dir"
+  step 'Atomically replace the TS DB after a successful merge'
+  do_ swap_db "$new_db"
+  do_ mv -T -- "$DROPIN" "$DROPIN.ended-$STAMP"
   do_ systemctl --user daemon-reload
   do_ systemctl --user start polianka-hub.socket polianka-hub.service
-  wait_health $TS_PORT || true
-  do_ "tailscale serve --bg --https=10000 http://127.0.0.1:$EL_PORT"
-  do_ "rm -f '$HOME/.local/bin/polianka'"
-
-  echo "rollback $([ "$LIVE" = 1 ] && echo done || echo 'dry run ok')."
+  wait_health "$TS_PORT" healthz
+  echo 'Elixir stays stopped after rollback. Restart the side-by-side service separately when ready.'
 fi

@@ -142,6 +142,19 @@ defmodule PoliankaWeb.ExtSocket.Conn do
     {:ok, st}
   end
 
+  defp frame("stream", %{"ev" => %{"type" => "message_end"}} = f, st) do
+    case Topic.call(st.topic, {:stream, self(), f}, @call_timeout) do
+      :ok ->
+        relay(st.topic, f)
+        {:ok, st}
+
+      {:error, :not_current} -> close(4001, "superseded", st)
+      other ->
+        Logger.error("ext transcript for #{st.topic} not stored: #{inspect(other)}")
+        close(1011, "store_unavailable", st)
+    end
+  end
+
   defp frame(t, f, st) when t in ["stream", "stream_hb", "stream_replay"] do
     relay(st.topic, f)
     {:ok, st}

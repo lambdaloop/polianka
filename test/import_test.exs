@@ -3,6 +3,7 @@ defmodule Polianka.ImportTest do
   alias Exqlite.Sqlite3
   alias Polianka.{EventStore, Import}
   alias Polianka.EventStore.Reader
+  alias Polianka.Topic.Ingest
 
   @moduletag :tmp_dir
   @hub Path.expand("../var/import/hub.db", __DIR__)
@@ -81,6 +82,66 @@ defmodule Polianka.ImportTest do
     Sqlite3.close(db)
     assert {:ok, %{events: 1, transcript: 0, blobs: 0}} = Import.run(hub, s)
     assert Reader.count(s) == 4
+  end
+
+  test "refreshes the TS ack and committed out-of-order receipts on the final delta", %{tmp_dir: dir} do
+    {hub, _, _, _} = fake_hub(dir)
+    s = store(Path.join(dir, "out"))
+    assert {:ok, %{events: 3}} = Import.run(hub, s, blobs: false)
+    assert Reader.checkpoint_get(s, "ingest:t1") == nil
+
+    {:ok, db} = Sqlite3.open(hub)
+
+    :ok = Sqlite3.execute(db, """
+    CREATE TABLE topic_ingest (
+      topic TEXT PRIMARY KEY, contiguous_high INTEGER NOT NULL, max_seen INTEGER NOT NULL,
+      gaps TEXT NOT NULL DEFAULT '[]', last_event_at TEXT
+    );
+    INSERT INTO topic_ingest VALUES ('t1', 5, 8, '[[4,5]]', NULL);
+    INSERT INTO topic_ingest VALUES ('t2', 1, 1, '[]', NULL);
+    INSERT INTO events VALUES ('e6','t1',7,'n1','g','ts','ts','session.created','infra',NULL,'ext','{}');
+    INSERT INTO events VALUES ('e8','t1',9,'n1','g','ts','ts','session.created','infra',NULL,'hub','{}');
+    """)
+
+    exec(db, "INSERT INTO events VALUES ('e7','t1',8,'n1','g','ts','ts',?1,'infra',NULL,'ext','{}')", [
+      hd(Polianka.Protocol.Generated.dropped_events())
+    ])
+
+    Sqlite3.close(db)
+
+    assert {:ok, %{events: 2, skipped_dropped: 1}} = Import.run(hub, s, blobs: false)
+    assert {4, %Ingest{ch: 5, max_seen: 8, above: above, gap_since: nil} = cursor} =
+             Reader.checkpoint_get(s, "ingest:t1")
+
+    assert above == MapSet.new([7, 8])
+    assert Ingest.contiguous_high(Ingest.note(cursor, 6)) == 8
+    assert Reader.checkpoint_get(s, "ingest:t2") == {1, %Ingest{ch: 1, max_seen: 1}}
+
+    {:ok, db} = Sqlite3.open(hub)
+    exec(db, "UPDATE topic_ingest SET contiguous_high = 8, gaps = '[[4,5],[6,6]]' WHERE topic = 't1'")
+    Sqlite3.close(db)
+
+    assert {:ok, %{events: 0}} = Import.run(hub, s, blobs: false)
+    assert Reader.checkpoint_get(s, "ingest:t1") == {4, %Ingest{ch: 8, max_seen: 8}}
+  end
+
+  test "final transcript refresh includes in-place edits that a rowid delta misses", %{tmp_dir: dir} do
+    {hub, _, _, _} = fake_hub(dir)
+    s = store(Path.join(dir, "out"))
+    assert {:ok, %{transcript: 1}} = Import.run(hub, s, blobs: false)
+
+    {:ok, db} = Sqlite3.open(hub)
+    exec(db, "UPDATE transcript_entries SET ord = 2, body = ?1 WHERE node = 'n1' AND entry_id = 'x1'", [~s({"text":"edited"})])
+    exec(db, "INSERT INTO transcript_entries VALUES('n1','x0',1,'ts','msg','user','{}')")
+    Sqlite3.close(db)
+
+    assert {:ok, %{events: 0, transcript: 1}} = Import.run(hub, s, blobs: false)
+    assert %{"ord" => 1, "body" => %{"text" => "hi"}} = Reader.entity_get(s, "transcript_entry", "n1/x1")
+
+    assert {:ok, %{events: 0, transcript: 2}} = Import.run(hub, s, blobs: false, refresh_transcript: true)
+    assert %{"ord" => 2, "body" => %{"text" => "edited"}} = Reader.entity_get(s, "transcript_entry", "n1/x1")
+    assert %{"ord" => 1} = Reader.entity_get(s, "transcript_entry", "n1/x0")
+    assert {:ok, %{events: 0, transcript: 0}} = Import.run(hub, s, blobs: false)
   end
 
   @tag :slow
