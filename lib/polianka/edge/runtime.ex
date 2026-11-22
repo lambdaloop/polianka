@@ -841,8 +841,24 @@ defmodule Polianka.Edge.Runtime do
       base = reject_nil(%{"node" => sid, "cmd" => cid, "via" => c["via"]})
       publish(st, s, "input.received", Map.merge(base, %{"actor" => "human", "kind" => r["type"] || "prompt", "text" => r["message"]}))
       publish(st, s, "input.delivered", Map.merge(base, %{"how" => if(held?(st, sid), do: "held", else: r["type"] || "prompt")}))
+      if s["role"] in ["manager", "root"], do: note_named(st, s, r["message"])
     end
     st
+  end
+
+  # R2 (root.ts noteNamedSessions): Lili naming a live child in a manager message gets that child a passive note
+  defp note_named(st, mgr, text) do
+    gist = text |> String.replace(~r/\s+/, " ") |> String.trim() |> String.slice(0, 140)
+    for id <- named_children(st, mgr["topic"], mgr["id"], text),
+        do: host_note(st, mod(st), id, ~s([polianka] Lili said to the manager, naming you: "#{gist}"), false)
+  end
+
+  @doc false
+  def named_children(st, topic, mgr_id, text) do
+    for s <- Map.values(st.sessions), s["topic"] == topic, s["id"] != mgr_id, s["status"] in @live,
+        is_binary(s["name"]), String.length(s["name"]) >= 4,
+        Regex.match?(~r/(^|[^\w-])#{Regex.escape(s["name"])}($|[^\w-])/iu, text),
+        do: s["id"]
   end
 
   defp pause_one(st, sid, reason, c, extra) do

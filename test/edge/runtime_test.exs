@@ -534,4 +534,16 @@ defmodule Polianka.Edge.RuntimeTest do
       refute_receive {:stop, "ar1"}, 100
     end
   end
+
+  test "R2: Lili naming a live child in a manager message selects that child for a note" do
+    st = %{sessions: %{
+      "m" => %{"id" => "m", "topic" => "t", "role" => "manager", "status" => "live", "name" => "manager"},
+      "a" => %{"id" => "a", "topic" => "t", "status" => "live", "name" => "parser"},
+      "b" => %{"id" => "b", "topic" => "t", "status" => "live", "name" => "parser-v2"},
+      "c" => %{"id" => "c", "topic" => "t", "status" => "stopped", "name" => "lexer"},
+      "d" => %{"id" => "d", "topic" => "t", "status" => "live", "name" => "db"},
+      "e" => %{"id" => "e", "topic" => "u", "status" => "live", "name" => "parser"}}}
+    assert Runtime.named_children(st, "t", "m", "tell Parser to stop; lexer and db too") == ["a"]
+    assert Runtime.named_children(st, "t", "m", "parser-v2 please") == ["b"]
+  end
 end
