@@ -247,6 +247,10 @@ defmodule Polianka.EventStore do
 
   @doc false
   def call(store, msg, timeout) do
+    # The deadline travels with the request: a request still queued when its caller
+    # has given up is answered without doing the work, so a burst of timed-out
+    # callers (reconnect storms) can't keep the single writer busy for minutes.
+    msg = if is_integer(timeout), do: {:dl, System.monotonic_time(:millisecond) + timeout, msg}, else: msg
     GenServer.call(store, msg, timeout)
   catch
     :exit, {:timeout, _} -> {:error, :timeout}
@@ -459,9 +463,24 @@ defmodule Polianka.EventStore do
 
   @impl true
   def handle_call(msg, from, %{phase: :starting} = st) do
-    if st.starting == :fail and msg != :await_ready,
+    if st.starting == :fail and unwrap(msg) != :await_ready,
       do: {:reply, {:error, :starting}, st},
       else: {:noreply, %{st | pending: [{msg, from} | st.pending]}}
+  end
+
+  def handle_call({:dl, dl, msg}, from, st) do
+    if System.monotonic_time(:millisecond) >= dl do
+      expired(msg)
+      {:reply, {:error, :timeout}, st}
+    else
+      Process.put(:pe_deadline, dl)
+
+      try do
+        handle_call(msg, from, st)
+      after
+        Process.delete(:pe_deadline)
+      end
+    end
   end
 
   def handle_call(:await_ready, _from, st), do: {:reply, :ok, st}
@@ -474,7 +493,7 @@ defmodule Polianka.EventStore do
 
   def handle_call({:meta_get, k}, _from, st), do: {:reply, Sql.one(st.db, "SELECT v FROM meta WHERE k = ?1", [k]), st}
 
-  def handle_call({:q, sql, params}, _from, st), do: {:reply, Sql.all(st.db, sql, params), st}
+  def handle_call({:q, sql, params}, _from, st), do: {:reply, bounded_read(st.db, sql, params), st}
 
   def handle_call(:info, _from, st) do
     {:reply,
@@ -902,4 +921,66 @@ defmodule Polianka.EventStore do
     {:ok, h} = :inet.gethostname()
     to_string(h)
   end
+
+  # ---------------------------------------------------------------- bounded reads
+
+  @read_budget_ms 15_000
+
+  @doc false
+  def unwrap({:dl, _, msg}), do: msg
+  def unwrap(msg), do: msg
+
+  defp expired(msg) do
+    :telemetry.execute([:polianka, :store, :expired], %{count: 1}, %{req: req_kind(msg)})
+  end
+
+  defp req_kind(msg) when is_tuple(msg), do: elem(msg, 0)
+  defp req_kind(msg), do: msg
+
+  # Reads run on the writer's connection (EXCLUSIVE locking). A read may use at most
+  # what is left of its caller's deadline (capped at 15 s): past that, sqlite3_interrupt
+  # stops it, so one slow query can't hold every writer and reader behind it.
+  defp bounded_read(db, sql, params) do
+    budget =
+      case Process.get(:pe_deadline) do
+        nil -> @read_budget_ms
+        dl -> dl - System.monotonic_time(:millisecond)
+      end
+      |> min(@read_budget_ms)
+      |> max(1)
+
+    me = self()
+    ref = make_ref()
+
+    killer =
+      spawn(fn ->
+        mon = Process.monitor(me)
+
+        receive do
+          {^ref, :done} -> :ok
+          {:DOWN, ^mon, _, _, _} -> :ok
+        after
+          budget -> Sqlite3.interrupt(db)
+        end
+      end)
+
+    try do
+      case Sql.all(db, sql, params) do
+        {:error, e} = err ->
+          if is_binary(e) and String.contains?(e, "interrupt") do
+            :telemetry.execute([:polianka, :store, :read_interrupted], %{budget_ms: budget}, %{sql: String.slice(sql, 0, 120)})
+            Logger.warning("store read interrupted after #{budget} ms: #{String.slice(sql, 0, 120)}")
+            {:error, :timeout}
+          else
+            err
+          end
+
+        ok ->
+          ok
+      end
+    after
+      send(killer, {ref, :done})
+    end
+  end
+
 end

@@ -65,10 +65,10 @@ defmodule PoliankaWeb.Read do
         )
         |> Enum.zip(tids)
         |> Enum.flat_map(fn
-          {{:ok, {tid, {:ok, row}}}, _} -> [summary(tid, row)]
+          {{:ok, {tid, {:ok, row}}}, _} -> [remember_summary(tid, summary(tid, row))]
           {{:ok, {_tid, {:error, :not_found}}}, _} -> []
-          {{:ok, {tid, {:error, _}}}, _} -> [loading(tid)]
-          {{:exit, _}, tid} -> [loading(tid)]
+          {{:ok, {tid, {:error, _}}}, _} -> [stale_or_loading(tid)]
+          {{:exit, _}, tid} -> [stale_or_loading(tid)]
         end)
         |> Enum.sort_by(&(&1.updated_at || ""), :desc)
 
@@ -520,11 +520,65 @@ defmodule PoliankaWeb.Read do
     end
   end
 
+  # The topic id list changes rarely: serve it from a 30 s cache so page loads don't
+  # queue on the store writer, and when the store is slow or wedged fall back to the
+  # last good list plus the running topic servers instead of an empty page.
+  @topics_ttl_ms 30_000
   defp store_topics(t) do
-    case q("SELECT topic FROM events GROUP BY topic", [], t) do
-      {:ok, rows} -> {:ok, Enum.map(rows, &hd/1)}
-      e -> e
+    now = System.monotonic_time(:millisecond)
+
+    case page_cache_get(:topic_ids) do
+      {tids, at} when now - at < @topics_ttl_ms ->
+        {:ok, Enum.uniq(tids ++ running_topics())}
+
+      cached ->
+        case q("SELECT topic FROM events GROUP BY topic", [], t) do
+          {:ok, rows} ->
+            tids = Enum.map(rows, &hd/1)
+            page_cache_put(:topic_ids, {tids, now})
+            {:ok, tids}
+
+          e ->
+            known = Enum.uniq(cached_ids(cached) ++ running_topics())
+            if known == [], do: e, else: {:ok, known}
+        end
     end
+  end
+
+  defp cached_ids({tids, _}), do: tids
+  defp cached_ids(_), do: []
+
+  defp running_topics do
+    Registry.select(Polianka.Registry, [{{{:topic, :"$1"}, :_, :_}, [], [:"$1"]}])
+  rescue
+    _ -> []
+  end
+
+  defp remember_summary(tid, sum) do
+    page_cache_put({:topic_summary, tid}, sum)
+    sum
+  end
+
+  defp stale_or_loading(tid) do
+    case page_cache_get({:topic_summary, tid}) do
+      %{} = sum -> Map.put(sum, :stale, true)
+      _ -> loading(tid)
+    end
+  end
+
+  defp page_cache_get(k) do
+    case :ets.lookup(:polianka_web_page_cache, {__MODULE__, k}) do
+      [{_, v}] -> v
+      _ -> nil
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
+  defp page_cache_put(k, v) do
+    :ets.insert(:polianka_web_page_cache, {{__MODULE__, k}, v})
+  rescue
+    ArgumentError -> false
   end
 
   defp q(sql, params, t) do

@@ -1,0 +1,85 @@
+defmodule Polianka.EventStore.Watch do
+  @moduledoc """
+  Store watchdog. Every `every_ms` (5 s) it times a trivial read through the store
+  writer with a short timeout. Two misses in a row mark the store wedged: /health
+  reports `ok: false` with what the writer is doing (current function, queue length),
+  and a warning is logged once per state change, so a stuck core is visible instead
+  of /health saying ok while every page comes back empty.
+
+  `state/0` reads `:persistent_term` (no call into this process).
+  """
+  use GenServer
+  require Logger
+
+  @key {__MODULE__, :state}
+  @vsn 1
+
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+
+  @doc "Latest probe: `%{wedged, misses, latency_ms, last_ok_at, writer}`."
+  def state, do: :persistent_term.get(@key, %{wedged: false, misses: 0, latency_ms: nil, last_ok_at: nil, writer: nil})
+
+  @impl true
+  def init(opts) do
+    st = %{
+      store: Keyword.get(opts, :store, Polianka.EventStore),
+      every: Keyword.get(opts, :every_ms, 5_000),
+      timeout: Keyword.get(opts, :timeout_ms, 3_000),
+      misses: 0,
+      wedged: false
+    }
+
+    send(self(), :probe)
+    {:ok, st}
+  end
+
+  @impl true
+  def handle_info(:probe, st) do
+    Process.send_after(self(), :probe, st.every)
+    parent = self()
+
+    # The probe runs in its own process so a hung store never blocks this one.
+    spawn(fn ->
+      t0 = System.monotonic_time(:millisecond)
+      r = Polianka.EventStore.Reader.q(st.store, "SELECT 1", [], st.timeout)
+      send(parent, {:probed, r, System.monotonic_time(:millisecond) - t0})
+    end)
+
+    {:noreply, st}
+  end
+
+  def handle_info({:probed, {:ok, _}, ms}, st) do
+    if st.wedged, do: Logger.warning("store recovered (probe #{ms} ms)")
+    publish(%{wedged: false, misses: 0, latency_ms: ms, last_ok_at: DateTime.utc_now() |> DateTime.to_iso8601(), writer: nil})
+    {:noreply, %{st | misses: 0, wedged: false}}
+  end
+
+  def handle_info({:probed, err, ms}, st) do
+    misses = st.misses + 1
+    wedged = misses >= 2
+    writer = writer_info(st.store)
+
+    if wedged and not st.wedged,
+      do: Logger.error("store wedged: #{misses} probes failed (#{inspect(err)}), writer #{inspect(writer)}")
+
+    prev = state()
+    publish(%{wedged: wedged, misses: misses, latency_ms: ms, last_ok_at: prev.last_ok_at, writer: writer})
+    {:noreply, %{st | misses: misses, wedged: wedged}}
+  end
+
+  def handle_info(_, st), do: {:noreply, st}
+
+  @impl true
+  def code_change(_old, st, _extra), do: {:ok, st}
+
+  defp publish(m), do: :persistent_term.put(@key, m)
+
+  defp writer_info(store) do
+    with pid when is_pid(pid) <- GenServer.whereis(store),
+         info when is_list(info) <- Process.info(pid, [:current_function, :message_queue_len]) do
+      %{current: inspect(info[:current_function]), queue: info[:message_queue_len]}
+    else
+      _ -> %{current: "not running", queue: 0}
+    end
+  end
+end

@@ -4,10 +4,15 @@ defmodule Polianka.Health do
   def report do
     {up_ms, _} = :erlang.statistics(:wall_clock)
     banner = Polianka.EventStore.banner()
+    watch = Polianka.EventStore.Watch.state()
+    warm = :persistent_term.get({Polianka.Topic.Warmer, :state}, nil)
 
     %{
-      ok: banner == nil,
+      ok: banner == nil and not watch.wedged,
       store_banner: banner && inspect(banner),
+      store: %{wedged: watch.wedged, misses: watch.misses, latency_ms: watch.latency_ms,
+        last_ok_at: watch.last_ok_at, writer: watch.writer},
+      warming: warm,
       spawns_allowed: Polianka.EventStore.spawns_allowed?(),
       app: "polianka-elixir",
       version: to_string(Application.spec(:polianka, :vsn)),

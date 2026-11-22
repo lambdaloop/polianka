@@ -89,4 +89,24 @@ defmodule PoliankaWeb.ReadTest do
     {:ok, _} = Polianka.Topic.append(c.topic, [Fixtures.ev(c.child, "session.status", %{"status" => "idle"})])
     assert_receive {:topics_changed}, 1_000
   end
+
+  test "topic list survives a stuck store: last good ids, stale summaries, never empty", c do
+    :ets.delete(:polianka_web_page_cache, {Read, :topic_ids})
+    assert {:ok, list} = Read.topics()
+    assert Enum.any?(list, &(&1.id == c.topic))
+    [{key, {tids, _}}] = :ets.lookup(:polianka_web_page_cache, {Read, :topic_ids})
+    :ets.insert(:polianka_web_page_cache, {key, {tids, System.monotonic_time(:millisecond) - 120_000}})
+    store = Process.whereis(Polianka.Topic.store_name())
+    :ok = :sys.suspend(store)
+
+    try do
+      {us, r} = :timer.tc(fn -> Read.topics(timeout: 200) end)
+      assert {:ok, list2} = r
+      assert Enum.any?(list2, &(&1.id == c.topic))
+      assert us < 2_000_000
+    after
+      :sys.resume(store)
+    end
+  end
+
 end

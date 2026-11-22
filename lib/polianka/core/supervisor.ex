@@ -17,6 +17,8 @@ defmodule Polianka.Core.Supervisor do
 
     children = [
       {Polianka.EventStore, path: Path.join(data, "core.db"), backups_dir: backups},
+      # probes the writer every 5 s; /health turns not-ok when it stops answering
+      Polianka.EventStore.Watch,
       # PubSub plus its store followers, own budget: a PubSub crash costs the core one
       # restart, not one per subscriber. The tool handler takes agent tool calls forwarded
       # by edges (hub_post, hub_result, ...) as one serialized writer.
