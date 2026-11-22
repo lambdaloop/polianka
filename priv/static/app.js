@@ -22,10 +22,20 @@
         try { self.ta.value ? localStorage.setItem(key, self.ta.value) : localStorage.removeItem(key); } catch (e) {}
         self.grow();
       });
+      // Enter sends; Ctrl/Cmd/Shift+Enter inserts a newline. Never during an IME composition.
+      // Touch phones keep the on-screen return key as a newline (the Send button sends).
+      var touch = window.matchMedia && matchMedia("(hover: none) and (pointer: coarse)").matches;
       this.ta.addEventListener("keydown", function (ev) {
-        if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
-          ev.preventDefault();
-          var b = self.el.querySelector("[data-send]"); b ? b.click() : self.el.requestSubmit();
+        if (ev.key === "Enter" && !(ev.isComposing || ev.keyCode === 229)) {
+          if (ev.ctrlKey || ev.metaKey) {
+            ev.preventDefault();
+            var t = self.ta, s0 = t.selectionStart, s1 = t.selectionEnd;
+            t.setRangeText("\n", s0, s1, "end");
+            t.dispatchEvent(new Event("input", { bubbles: true }));
+          } else if (!ev.shiftKey && !ev.altKey && !touch) {
+            ev.preventDefault();
+            var b = self.el.querySelector("[data-send]"); b ? b.click() : self.el.requestSubmit();
+          }
         } else if (ev.key === "Escape") {
           var st = self.el.querySelector("[data-stop]"); if (st) st.click();
         }

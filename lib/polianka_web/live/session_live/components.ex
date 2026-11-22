@@ -448,10 +448,10 @@ defmodule PoliankaWeb.SessionLive.Components do
         <span class="hint hide-phone">Send (steers the current turn) · Esc stops</span>
         <button type="button" class="btn danger" data-stop phx-click="abort" title="Stop the current turn now (Esc)">■ Stop</button>
         <button class="btn" name="as" value="follow_up" title="Queue it for after the current turn">Follow-up</button>
-        <button class="btn primary" data-send name="as" value="steer" title="Send (steers the current turn)">Send</button>
+        <button class="btn primary" data-send name="as" value="steer" title="Send (Enter, steers the current turn)">Send</button>
       <% else %>
-        <span class="hint hide-phone">Ctrl+Enter to send</span>
-        <button class="btn primary" data-send name="as" value="send" title="Send (Ctrl+Enter)">Send</button>
+        <span class="hint hide-phone">Enter to send · Shift+Enter for a new line</span>
+        <button class="btn primary" data-send name="as" value="send" title="Send (Enter)">Send</button>
       <% end %>
     </div>
     """
