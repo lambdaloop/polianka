@@ -1,0 +1,33 @@
+defmodule Polianka.Root.DevRepoTest do
+  use ExUnit.Case, async: true
+  alias Polianka.Root.DevRepo
+
+  setup do
+    repo = Path.join(System.tmp_dir!(), "devrepo-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(Path.join(repo, "dev"))
+    on_exit(fn -> File.rm_rf!(repo) end)
+    {:ok, repo: repo}
+  end
+
+  test "init, managed gitignore, commit_now reports sha/files", %{repo: repo} do
+    assert DevRepo.init_repo(repo) == nil
+    assert File.read!(Path.join(repo, "dev/.gitignore")) =~ "polianka managed"
+    assert DevRepo.commit_now(repo, "auto") == :clean
+    File.write!(Path.join(repo, "dev/notes.md"), "hi")
+    File.write!(Path.join(repo, "dev/x.png"), "img")
+    assert {:ok, %{"sha" => sha, "files" => 1, "reason" => "auto"}} = DevRepo.commit_now(repo, "auto", ["n1"])
+    assert sha =~ ~r/^[0-9a-f]{40}$/
+  end
+
+  test "touch debounces into one commit and calls back", %{repo: repo} do
+    me = self()
+    DevRepo.init_repo(repo)
+    File.write!(Path.join(repo, "dev/a.md"), "a")
+    pid = DevRepo.touch(repo, "auto", "n1", fn r -> send(me, {:c, r}) end, debounce_ms: 50)
+    DevRepo.touch(repo, "auto", "n2", fn r -> send(me, {:c, r}) end)
+    assert_receive {:c, %{"nodes" => ["n1", "n2"], "sha" => _}}, 5_000
+    refute_receive {:c, _}, 200
+    assert DevRepo.flush(pid) == nil
+    GenServer.stop(pid)
+  end
+end

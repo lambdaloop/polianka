@@ -244,6 +244,7 @@ defmodule Polianka.Topic.Server do
         st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
         broadcast(st, fresh)
         wake_delegated(st, fresh)
+        dev_touch(st, fresh)
         {:ok, seqs, st}
 
       other ->
@@ -704,6 +705,16 @@ defmodule Polianka.Topic.Server do
 
   def handle_info({:persist_finished, done}, st), do: {:noreply, finish_persist(st, done)}
 
+  # R43: the debounced dev/ commit landed; record dev.committed (TS root.ts devRepo.onCommit)
+  def handle_info({:dev_committed, r}, st) do
+    p = Map.take(r, ["sha", "files", "bytes", "excluded", "reason", "message"])
+    node = List.first(r["nodes"] || [])
+    case do_append(st, [build(st, %{type: "dev.committed", node: node, payload: p}, "hub")]) do
+      {:ok, _, st} -> {:noreply, st}
+      {:error, e, st} -> Logger.warning("topic #{st.topic}: dev.committed not recorded: #{inspect(e)}"); {:noreply, st}
+    end
+  end
+
   def handle_info(_, st), do: {:noreply, st}
 
   defp follow(st) do
@@ -735,6 +746,7 @@ defmodule Polianka.Topic.Server do
         st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
         broadcast(st, fresh)
         wake_delegated(st, fresh)
+        dev_touch(st, fresh)
         catch_up(st)
     end
   end
@@ -1150,6 +1162,20 @@ defmodule Polianka.Topic.Server do
     end
 
     :ok
+  end
+
+  # R43: a turn end marks dev/ dirty; the repo's debouncer commits later and reports back
+  defp dev_touch(st, fresh) do
+    with true <- Map.get(st, :native) != nil and Application.get_env(:polianka, :dev_autocommit, true),
+         %{} = e <- Enum.find(fresh, &(&1["type"] == "turn.ended")),
+         f when is_binary(f) <- topic_folder(st),
+         true <- File.dir?(Path.join(f, "dev")) do
+      me = self()
+      Polianka.Root.DevRepo.touch(f, "auto", e["node"], fn r -> send(me, {:dev_committed, r}) end)
+    end
+    :ok
+  rescue
+    _ -> :ok
   end
 
   defp topic_folder(st) do

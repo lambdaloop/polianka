@@ -106,7 +106,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R39 | relaunch_root cmd | missing | visible | host-root | done (existing test/edge/runtime_test.exs:511) |
 | R41 | set_access / grant cmds | partial | visible | host-root | done (existing test/edge/runtime_test.exs:482) |
 | R42 | edit_doc / doc_get + doc.edited + polianka.edit_note | missing | visible | host-root | open: edit_doc op unknown (probe c3adf2c) |
-| R43 | dev autocommit + dev.committed | missing | visible | host-root | open: dev.committed never emitted |
+| R43 | dev autocommit + dev.committed | done | visible | host-root | Root.DevRepo (debounced commit of dev/ on turn.ended, native topics with dev/), Topic.Server records dev.committed; dev_repo_test |
 | R44 | revert_commit / review_result / request_review / result_update cmds | missing | visible | host-root | open: revert_commit/request_review unknown (probe c3adf2c) |
 | R46 | polianka.build_gate / worktree land notice | missing | visible | host-root | open: no build_gate/land notice |
 | R48 | guard.decision emission | dropped | visible | host-root | dropped: guard replaced by kernel sandbox (Lili 05:37) |
