@@ -22,7 +22,7 @@ defmodule PoliankaWeb.HomeLive do
         assign(socket, :side, Sidebar.load())
       end
 
-    {:ok, socket |> assign_new(:cur_topic, fn -> nil end) |> derive()}
+    {:ok, socket |> assign_new(:cur_topic, fn -> nil end) |> assign_new(:show_done, fn -> false end) |> derive()}
   end
 
   defp derive(socket) do
@@ -101,6 +101,8 @@ defmodule PoliankaWeb.HomeLive do
 
   # Native topic (spec §7): the manager runs on this node's edge (or :home_topic_edge).
   @impl true
+  def handle_event("home_done", %{"on" => on}, socket), do: {:noreply, assign(socket, :show_done, on == true)}
+
   def handle_event("new_topic", %{"name" => name}, socket) do
     name = String.trim(name || "")
     host = Application.get_env(:polianka, :home_topic_edge) || Polianka.CLI.default_edge()
@@ -164,7 +166,7 @@ defmodule PoliankaWeb.HomeLive do
           <div :if={@tree == [] and @starting} class="ht-empty" id="topics-starting">Starting up: loading topics{if @starting != true, do: " (#{@starting})"}…</div>
           <div :if={@tree == [] and not @starting} class="ht-empty">No topics yet. Start <code>pi</code> in a folder with polianka enabled and it shows up here.</div>
           <div id="home-tree" class="ht-tree" role="tree" aria-label="Topics and sessions" phx-hook="HomeTree">
-            <.hnode :for={t <- @tree} n={t} />
+            <.hnode :for={t <- @tree} n={t} show_done={@show_done} />
           </div>
         </section>
         <section class="ht-sec" id="new-topic" aria-label="New topic">
@@ -198,7 +200,12 @@ defmodule PoliankaWeb.HomeLive do
     """
   end
 
+  # completed sessions are most of the tree and hidden until "show completed": rendered only once the browser asks
+  defp shown(kids, true), do: kids
+  defp shown(kids, _), do: Enum.reject(kids, &(&1[:done] && !&1.hot))
+
   attr :n, :map, required: true
+  attr :show_done, :boolean, default: false
 
   defp hnode(assigns) do
     n = assigns.n
@@ -218,7 +225,7 @@ defmodule PoliankaWeb.HomeLive do
         <JC.marker badge={JC.of(@n)} nid={to_string(if @n.kind == "topic", do: @n[:manager] || "", else: @n[:id] || "")} name={@n.name} class="sb-jobs ht-jobs" tabindex="-1" />
         <.age at={@n.at} /><.cost v={@n.cost} />
       </div>
-      <div :if={@x} class="ht-kids" role="group"><.hnode :for={k <- @n.kids} n={k} /></div>
+      <div :if={@x} class="ht-kids" role="group"><.hnode :for={k <- shown(@n.kids, @show_done)} n={k} show_done={@show_done} /></div>
     </div>
     """
   end

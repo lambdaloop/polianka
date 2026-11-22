@@ -96,7 +96,7 @@ defmodule PoliankaWeb.Layouts do
     if(db){db.setAttribute('aria-pressed',st.d?'true':'false');db.textContent=db.textContent.replace(/^(show|hide)/,st.d?'hide':'show')}
     t.querySelectorAll('.ht-node[data-x]').forEach(function(n){var o=st.o[n.dataset.key];var open=o==null?n.dataset.auto==='1':o===1;
       n.classList.toggle('open',open);var l=n.querySelector(':scope > .ht-row > .ht-lbl');if(l)l.setAttribute('aria-expanded',open?'true':'false')})}
-  var mine={SideTree:{mounted:function(){var s=this;applySide();this._pf=function(e){s.pushEvent('prefetch',{href:e.detail.href})};window.addEventListener('plk:prefetch',this._pf)},updated:applySide,destroyed:function(){window.removeEventListener('plk:prefetch',this._pf)}},HomeTree:{mounted:applyHome,updated:applyHome}},hk=Object.assign({},mine);
+  var mine={SideTree:{mounted:function(){var s=this;applySide();window.__sideHook=this;var dn=J(KD,[]);if(dn.length)this.pushEvent('side_done',{keys:dn});this._pf=function(e){s.pushEvent('prefetch',{href:e.detail.href})};window.addEventListener('plk:prefetch',this._pf)},updated:applySide,destroyed:function(){if(window.__sideHook===this)window.__sideHook=null;window.removeEventListener('plk:prefetch',this._pf)}},HomeTree:{mounted:function(){applyHome();window.__homeHook=this;if(J(KH,{o:{},d:0}).d)this.pushEvent('home_done',{on:true})},updated:applyHome,destroyed:function(){if(window.__homeHook===this)window.__homeHook=null}}},hk=Object.assign({},mine);
   // app.js (deferred, runs after this) assigns window.PoliankaHooks = its Hooks object and boots with it: merge ours in on assignment
   Object.defineProperty(window,'PoliankaHooks',{configurable:true,get:function(){return hk},set:function(v){hk=Object.assign(v||{},mine)}});
   document.addEventListener('DOMContentLoaded',function(){applySide();applyHome();var s=document.querySelector('#side .sel');if(s&&s.scrollIntoView)s.scrollIntoView({block:'nearest'})});
@@ -105,11 +105,11 @@ defmodule PoliankaWeb.Layouts do
     if(x.closest('#tree-collapse')){S(KC,Array.prototype.map.call(document.querySelectorAll('#side-tree .sb-node.has-kids'),function(n){return n.dataset.key}));applySide();return}
     if(x.closest('#tree-expand')){S(KC,[]);applySide();return}
     if(x.closest('#side-filter')){S(KF,J(KF,0)===1?0:1);applySide();return}
-    if(el=x.closest('[data-done-toggle]')){var k=nodeOf(el).dataset.key,d=J(KD,[]),j=d.indexOf(k);if(j>=0)d.splice(j,1);else d.push(k);S(KD,d);applySide();return}
+    if(el=x.closest('[data-done-toggle]')){var k=nodeOf(el).dataset.key,d=J(KD,[]),j=d.indexOf(k);if(j>=0)d.splice(j,1);else d.push(k);S(KD,d);if(window.__sideHook)window.__sideHook.pushEvent('side_done',{keys:d});applySide();return}
     if(x.closest('#drawer-btn')){document.body.classList.add('drawer-open');return}
     if(x.closest('[data-drawer-close]')){document.body.classList.remove('drawer-open');return}
     if(el=x.closest('.ht-tw')){e.preventDefault();var hn=el.closest('.ht-node'),st=J(KH,{o:{},d:0});st.o[hn.dataset.key]=hn.classList.contains('open')?0:1;S(KH,st);applyHome();return}
-    if(x.closest('[data-done-all]')){var s2=J(KH,{o:{},d:0});s2.d=s2.d?0:1;S(KH,s2);applyHome();return}
+    if(x.closest('[data-done-all]')){var s2=J(KH,{o:{},d:0});s2.d=s2.d?0:1;S(KH,s2);if(window.__homeHook)window.__homeHook.pushEvent('home_done',{on:!!s2.d});applyHome();return}
     document.querySelectorAll('details.menu[open]').forEach(function(m){if(!m.contains(x))m.open=false})});
   // model picker: its `open` is client-owned (ignored by LiveView patches), so close it on any outside press
   document.addEventListener('pointerdown',function(e){document.querySelectorAll('details.modelsel[open]').forEach(function(m){if(!m.contains(e.target))m.open=false})},true);

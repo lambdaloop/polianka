@@ -6,6 +6,21 @@
 (function(){
   var timer = null;
   var PAGE = /^\/(n|t)\/[^/?#]+/;
+  // visited-page cache: the last rendered <main> of each session/topic page left through the sidebar is kept
+  // (cloned, inert, no ids) and shown instead of the skeleton when that page is opened again, until the live
+  // patch brings the fresh content. Newest 12 only.
+  var pages = new Map(), MAXP = 12;
+  function remember(){
+    var main = document.getElementById('main'); if (!main || !PAGE.test(location.pathname)) return;
+    if (main.querySelector('.partial, .pending, .composing')) { /* still streaming: skip */ }
+    var c = main.cloneNode(true);
+    c.removeAttribute('id'); c.removeAttribute('data-phx-main');
+    c.querySelectorAll('[id]').forEach(function(n){ n.removeAttribute('id'); });
+    c.querySelectorAll('script, form, textarea, input, .composer, .tx-more, [data-phx-session]').forEach(function(n){ n.remove(); });
+    var key = location.pathname;
+    pages.delete(key); pages.set(key, { html: c.outerHTML, cls: main.className, at: Date.now() });
+    while (pages.size > MAXP) pages.delete(pages.keys().next().value);
+  }
   function clear(){
     if (timer) { clearTimeout(timer); timer = null; }
     document.documentElement.classList.remove('navigating');
@@ -18,6 +33,7 @@
     if (u.origin !== location.origin || !PAGE.test(u.pathname)) return;
     if (u.pathname === location.pathname && u.search === location.search) return;
     clear();
+    try { remember(); } catch (_) {}
     var side = document.getElementById('side-tree');
     if (side && a.closest('#side-tree')) {   // select the clicked row now (applySide re-applies it afterwards)
       side.querySelectorAll('.sb-row.sel').forEach(function(r){ r.classList.remove('sel'); });
@@ -27,8 +43,10 @@
     if (main) {
       var sk = document.createElement('div'); sk.id = 'nav-skel'; sk.setAttribute('aria-hidden', 'true');
       var t = (a.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 90);
-      sk.innerHTML = '<div class="nav-skel-title"></div><div class="skeleton w40"></div><div class="skeleton block"></div><div class="skeleton w80"></div><div class="skeleton w60"></div><div class="skeleton block"></div><div class="skeleton w80"></div>';
-      sk.firstChild.textContent = t;
+      var hit = pages.get(u.pathname);
+      if (hit) { sk.className = 'cached'; sk.innerHTML = hit.html; }
+      else sk.innerHTML = '<div class="nav-skel-title"></div><div class="skeleton w40"></div><div class="skeleton block"></div><div class="skeleton w80"></div><div class="skeleton w60"></div><div class="skeleton block"></div><div class="skeleton w80"></div>';
+      if (!hit) sk.firstChild.textContent = t;
       var r = main.getBoundingClientRect();
       sk.style.left = r.left + 'px'; sk.style.width = r.width + 'px'; sk.style.top = Math.max(r.top, 0) + 'px';
       document.body.appendChild(sk);

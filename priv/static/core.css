@@ -1159,6 +1159,8 @@ details.entry.tool > .tlazy { padding: 6px 10px; }
 @keyframes navbar{to{transform:scaleX(.92)}}
 #nav-skel{position:fixed;bottom:0;z-index:20;box-sizing:border-box;padding:20px clamp(12px,4vw,40px);background:var(--bg);overflow:hidden;pointer-events:none}
 #nav-skel .nav-skel-title{font-size:1.25em;font-weight:var(--fw-strong);margin:0 0 14px;color:var(--fg-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#nav-skel.cached{padding:0;display:flex;flex-direction:column;justify-content:flex-end}
+#nav-skel.cached>.main{flex:none;margin:0;max-width:none;min-height:0;opacity:.96}
 @media (prefers-reduced-motion:reduce){#nav-bar{animation:none;transform:scaleX(.5)}}
 /* session-switch-speed: a page painted from the service worker's cache shows a thin line until pagecache.js has patched it */
 html.plk-cached::after{content:'';position:fixed;top:0;left:0;height:2px;width:100%;z-index:9999;background:var(--accent);opacity:.5;pointer-events:none;transform-origin:left;animation:navbar 3s cubic-bezier(.1,.6,.2,1) forwards}

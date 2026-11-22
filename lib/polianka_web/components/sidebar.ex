@@ -25,6 +25,7 @@ defmodule PoliankaWeb.Sidebar do
       socket
       |> mount_side()
       |> attach_hook(:side_prefetch, :handle_event, &prefetch/3)
+      |> attach_hook(:side_done, :handle_event, &side_done/3)
       |> assign(:side_hooked, true)
       |> assign(:cur_topic, params_topic(params))
       |> attach_hook(:side_refresh, :handle_info, &side_refresh/2)
@@ -63,6 +64,25 @@ defmodule PoliankaWeb.Sidebar do
   end
 
   def prefetch(_, _, s), do: {:cont, s}
+
+  # Completed sessions are most of the sidebar (211 of 237 here, 80% of its HTML) and hidden until "show completed"
+  # is pressed, so they are only rendered for the topics the browser asked for (its SideTree hook sends the
+  # list it keeps in localStorage on mount and on every toggle). Everything else ships without them.
+  @doc false
+  def side_done("side_done", %{"keys" => keys}, s) when is_list(keys) do
+    open = keys |> Enum.filter(&is_binary/1) |> Enum.take(200) |> MapSet.new()
+    {:halt, s |> assign(:side_done_open, open) |> put_side(s.assigns[:side])}
+  end
+
+  def side_done(_, _, s), do: {:cont, s}
+
+  # the model with each topic flagged for whether its completed sessions get rendered (see side_done/3)
+  defp put_side(s, side) when is_list(side) do
+    open = s.assigns[:side_done_open] || MapSet.new()
+    assign(s, :side, Enum.map(side, &Map.put(&1, :done_open, MapSet.member?(open, &1[:key]))))
+  end
+
+  defp put_side(s, side), do: assign(s, :side, side)
 
   # live-navigation attributes for a sidebar link (what `<.link navigate|patch>` renders)
   defp nav(href) do
@@ -121,7 +141,7 @@ defmodule PoliankaWeb.Sidebar do
     if cache?() do
       case cache_get() do
         {at, val} ->
-          s = s |> assign(:side, elem(val, 0)) |> assign(:side_retries, 0)
+          s = s |> put_side(elem(val, 0)) |> assign(:side_retries, 0)
           if connected?(s) and (now_ms() - at > @fresh_ms or not elem(val, 1)), do: reload_soon(s), else: s
 
         nil ->
@@ -250,9 +270,9 @@ defmodule PoliankaWeb.Sidebar do
 
     if not complete and connected?(s) and n < @retries and not (s.assigns[:side_reload_pending] || false) do
       Process.send_after(self(), :side_reload, @retry_ms)
-      s |> assign(:side, side) |> assign(:side_retries, n + 1) |> assign(:side_reload_pending, true)
+      s |> put_side(side) |> assign(:side_retries, n + 1) |> assign(:side_reload_pending, true)
     else
-      s |> assign(:side, side) |> assign(:side_retries, if(complete, do: 0, else: n))
+      s |> put_side(side) |> assign(:side_retries, if(complete, do: 0, else: n))
     end
   end
 
@@ -562,7 +582,7 @@ defmodule PoliankaWeb.Sidebar do
         </div>
         <div :if={t.kids != []} class="sb-kids" role="group">
           <div class="sb-sess-h"><span aria-hidden="true">sessions · {length(t.kids)}</span></div>
-          <.sess :for={s <- t.kids} s={s} />
+          <.sess :for={s <- visible(t)} s={s} />
           <div :if={t.n_done > 0} class="sb-donetog">
             <button type="button" class="sb-donebtn" data-done-toggle={t.id}>show completed ({t.n_done})</button>
           </div>
@@ -591,6 +611,9 @@ defmodule PoliankaWeb.Sidebar do
     </div>
     """
   end
+
+  defp visible(%{done_open: true, kids: kids}), do: kids
+  defp visible(%{kids: kids}), do: Enum.reject(kids, & &1.done)
 
   attr :s, :map, required: true
 

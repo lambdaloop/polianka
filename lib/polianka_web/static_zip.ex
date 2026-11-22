@@ -23,7 +23,7 @@ defmodule PoliankaWeb.StaticZip do
          {:ok, {app, only}} <- Map.fetch(@dirs, dir),
          true <- only == nil or file in only,
          enc when enc != nil <- encoding(conn),
-         {:ok, {body, etag, mime}} <- entry(app, file, enc) do
+         {:ok, {body, etag, mime}} <- safe_entry(app, file, enc) do
       send_zip(conn, body, etag, mime, enc)
     else
       _ -> conn
@@ -50,6 +50,13 @@ defmodule PoliankaWeb.StaticZip do
 
   defp zstd?, do: Code.ensure_loaded?(:zstd) and function_exported?(:zstd, :compress, 2)
 
+  # a compression failure must never turn into a 500: fall through to Plug.Static (plain file)
+  defp safe_entry(app, file, enc) do
+    entry(app, file, enc)
+  rescue
+    _ -> :error
+  end
+
   defp entry(app, file, enc) do
     path = Path.join(dir(app), file)
 
@@ -73,7 +80,7 @@ defmodule PoliankaWeb.StaticZip do
   defp dir(:polianka), do: PoliankaWeb.Assets.static_dir()
   defp dir(app), do: Application.app_dir(app, "priv/static")
 
-  defp compress(bin, :zstd), do: IO.iodata_to_binary(apply(:zstd, :compress, [bin, %{compression_level: 19}]))
+  defp compress(bin, :zstd), do: IO.iodata_to_binary(apply(:zstd, :compress, [bin, %{compressionLevel: 19}]))
   defp compress(bin, :gzip) do
     z = :zlib.open()
     :ok = :zlib.deflateInit(z, 9, :deflated, 16 + 15, 8, :default)
