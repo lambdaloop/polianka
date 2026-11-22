@@ -71,6 +71,12 @@ defmodule PoliankaWeb.Router do
       live "/n/:nid", SessionLive, :show
       live "/n/:nid/report", ReportLive
       live "/search", SearchLive
+      # hub pages lane
+      live "/settings", SettingsLive
+      live "/pair", PairLive
+      live "/archive", ArchiveLive
+      live "/r/:rid", ResultLive
+      live "/t/:tid/settings", TopicSettingsLive
     end
   end
 end
