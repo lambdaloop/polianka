@@ -56,6 +56,8 @@ defmodule Polianka.Edge.Runtime do
   require Logger
   @vsn 3
 
+  alias Polianka.Edge.Runtime.TmpCleanup
+
   alias Polianka.EdgeStore
   alias Polianka.Jcode.Catalog
   alias Polianka.Edge.Runtime.Prompts
@@ -147,6 +149,7 @@ defmodule Polianka.Edge.Runtime do
       end)
     end
     Enum.each(ready, &attached(st, &1))
+    boot_tmp_sweep(st)
     # a spawn that never got its cwd: run it again (idempotent on the session id)
     st = Enum.reduce(half, st, fn s, st -> launch(st, s, false) end)
     {:noreply, st}
@@ -415,6 +418,7 @@ defmodule Polianka.Edge.Runtime do
         st = update(st, sid, %{"status" => status})
         # quiet: core already recorded the lifecycle event (hub_kill / hub_session on core)
         if c["quiet"] != true, do: publish(st, s, type, p)
+        clean_tmp_after(st, s, op)
         {ok(%{"session" => sid, "status" => status}), st}
     end
   end
@@ -1469,6 +1473,31 @@ defmodule Polianka.Edge.Runtime do
     :ok = EdgeStore.kv_put(st.db, "runtimes", runtimes)
     if f = st.o[:publish], do: f.(nil, t, %{"type" => "lock_lost", "topic" => t, "released" => sids})
     %{st | runtimes: runtimes}
+  end
+
+  # A finished session's private sandbox tmp (<run>/tmp) goes once no live session uses its
+  # run dir: reap the daemon first (its process must have exited), then delete, in a task.
+  defp clean_tmp_after(st, s, why) do
+    run = s["run"] || default_run(st)
+    if st.o[:tmp_cleanup] != false and
+         TmpCleanup.run_idle?(Map.values(st.sessions), run, default_run(st)) do
+      reap = st.o[:reap] || (&Polianka.Jcode.Daemon.reap/1)
+      background(fn -> reap.(run); TmpCleanup.clean_all([run], why) end)
+    end
+  end
+
+  # boot: runs whose sessions all finished before the restart
+  defp boot_tmp_sweep(st) do
+    if st.o[:tmp_cleanup] != false do
+      runs = TmpCleanup.idle_runs(Map.values(st.sessions), default_run(st))
+      if runs != [], do: background(fn -> TmpCleanup.clean_all(runs, "boot sweep") end)
+    end
+  end
+
+  defp background(f) do
+    Task.Supervisor.start_child(Polianka.Tasks, f)
+  catch
+    :exit, _ -> :ok
   end
 
   defp runtime_of(st, topic), do: Map.get(st.runtimes, topic, st.o[:default_runtime] || "elixir")
