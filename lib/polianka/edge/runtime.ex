@@ -92,6 +92,16 @@ defmodule Polianka.Edge.Runtime do
   def handler(server), do: fn cmd -> handle(server, cmd) end
 
   @doc "Apply one command. Returns quickly: `%{\"accepted\" => true, ...}` or `%{\"accepted\" => false, \"error\" => ...}`."
+  @doc "G24: the files tools' `:auto_add` hook (sid, rel, note -> text | nil)."
+  def auto_add(server \\ __MODULE__, sid, entry, note) do
+    case handle(server, %{"op" => "auto_add", "session" => sid, "args" => %{"entry" => entry, "note" => note}}) do
+      %{"text" => t} when is_binary(t) -> t
+      _ -> nil
+    end
+  catch
+    _, _ -> nil
+  end
+
   def handle(server \\ __MODULE__, cmd) do
     case sync_rpc(cmd) do
       nil -> GenServer.call(server, {:cmd, cmd}, @call_ms)
@@ -634,6 +644,30 @@ defmodule Polianka.Edge.Runtime do
         if widens != [] and (a["confirm_widen"] || c["confirm_widen"]) != true and c["internal"] != true,
           do: {Map.put(err("confirm_needed: this widens access (restarts the session at the end of its turn)"), "widens", widens), st},
           else: set_access(st, sid, s, acc, widens != [], c)
+    end
+  end
+
+  # G24 (accessrt.ts autoAdd, D56): polianka adds a path it created for the session to its writes,
+  # visibly (a note on the path, session.access_changed via auto_add); nil text when already covered
+  defp apply_cmd("auto_add", c, st) do
+    a = c["args"] || %{}
+    sid = a["node"] || sid(c)
+    entry = a["entry"]
+    note = a["note"] || "added by polianka"
+    case st.sessions[sid] do
+      nil -> {err("auto_add: unknown session #{inspect(sid)}"), st}
+      %{"role" => r} when r in ["manager", "root"] -> {ok(%{"text" => nil}), st}
+      s ->
+        cur = s["access"] || %{}
+        next = Polianka.Core.ToolHandler.Tools.merge_access(cur, %{"write" => [entry]})
+        next = Map.update(next, "write_notes", %{entry => note}, &Map.put(&1 || %{}, entry, note))
+        if PoliankaWeb.Actions.Access.widens(cur, next) == [] do
+          {ok(%{"text" => nil}), st}
+        else
+          {r, st} = set_access(st, sid, s, next, true, Map.merge(c, %{"actor" => "polianka", "via" => "auto_add"}))
+          restart = r["applies"] == "next_turn"
+          {Map.put(r, "text", "Added #{entry} to your writes (#{note})#{if restart, do: "; it becomes writable when your session restarts at the end of this turn", else: ""}."), st}
+        end
     end
   end
 
