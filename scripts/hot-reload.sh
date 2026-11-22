@@ -9,7 +9,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
-export MIX_ENV=prod; unset MIX_BUILD_ROOT   # the release is always the prod build in _build
+REQ_NS=$(date +%s%N)
+export MIX_ENV=prod; unset MIX_BUILD_ROOT   # the release is always the prod build (deploy.sh picks its build dir)
 export PATH="$ROOT/.pixi/envs/default/bin:$PATH" MIX_HOME="$ROOT/var/mix" HEX_HOME="$ROOT/var/hex"
 no_restart=0 check=0
 for a in "$@"; do
@@ -20,6 +21,17 @@ for a in "$@"; do
   esac
 done
 log() { echo "[hot-reload $(date -u +%H:%M:%SZ)] $*" | tee -a "$ROOT/var/hot-reload.log"; }
+
+# One run at a time, and a run that waited for the lock is dropped when the run it waited for started building after it was
+# requested (that build already contains this request's change): N requests queued behind one build cost one more run, not N.
+. "$ROOT/scripts/build-env.sh"
+pe_lock || exit 1
+MARK="$(dirname "$PE_LOCK")/.hot-reload-last-ok"
+if [ $check = 0 ] && [ -s "$MARK" ] && [ "$(cat "$MARK")" -gt "$REQ_NS" ] 2>/dev/null; then
+  log "covered by a run that started after this request: nothing to do"; exit 0
+fi
+START_NS=$(date +%s%N)
+trap 'rc=$?; if [ $rc = 0 ] && [ $check = 0 ]; then echo "$START_NS" > "$MARK"; fi' EXIT
 
 # The unit's data dir (a drop-in such as the cutover's overrides the unit file): the node's cookie lives there.
 unit_env() {
@@ -49,8 +61,11 @@ if [ $check = 1 ]; then ln -sfn "$OLD" "$ROOT/var/releases/current.tmp" && mv -T
 
 restart_reasons=()
 # sys.config term with every list sorted: the compile-env list order varies between builds
-norm() { erl -noshell -eval 'N=fun F(L) when is_list(L)->lists:sort([F(X)||X<-L]);F(T) when is_tuple(T)->list_to_tuple([F(X)||X<-tuple_to_list(T)]);F(M) when is_map(M)->maps:map(fun(_,V)->F(V) end,M);F(X)->X end,{ok,[T]}=file:consult(hd(init:get_plain_arguments())),io:format("~p~n",[N(T)]),halt().' -extra "$1"; }
-same_config() { [ "$(norm "$1")" = "$(norm "$2")" ]; }
+# byte-equal files need no erl boot (about 1 s each); otherwise ONE boot compares both normalised terms
+same_config() {
+  cmp -s "$1" "$2" && return 0
+  erl -noshell -eval 'N=fun F(L) when is_list(L)->lists:sort([F(X)||X<-L]);F(T) when is_tuple(T)->list_to_tuple([F(X)||X<-tuple_to_list(T)]);F(M) when is_map(M)->maps:map(fun(_,V)->F(V) end,M);F(X)->X end,Rd=fun(F)->{ok,[T]}=file:consult(F),N(T) end,[A,B]=init:get_plain_arguments(),case Rd(A)=:=Rd(B) of true->halt(0);false->halt(1) end.' -extra "$1" "$2"
+}
 app_dir() { basename "$(ls -d "$1"/lib/polianka-*)"; }
 deps() { ls "$1/lib" | grep -v '^polianka-' | sort; }
 if [ "$(deps "$OLD")" != "$(deps "$NEW")" ]; then restart_reasons+=("dependencies changed"); fi

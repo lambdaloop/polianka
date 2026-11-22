@@ -3,9 +3,14 @@
 # Default (PE_DEPLOY_MODE=systemd): the unit restart is a separate step. PE_DEPLOY_MODE=direct
 # stops the old node and starts a detached one (no systemd).
 # Running from a copy keeps rebuilds clear of NFS "busy" files held by the live node.
+# PE_DEPLOY_MODE=build builds and copies the release only (no switch): prewarms the local build, used by tests.
+# The build and the releases live on node-local disk (scripts/build-env.sh); var/releases/current stays here and points at the copy.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
+. "$ROOT/scripts/build-env.sh"
+pe_lock
+[ -n "$PE_LOCAL" ] && export MIX_BUILD_ROOT="$PE_LOCAL/_build"
 export PATH="$ROOT/.pixi/envs/default/bin:$PATH" MIX_HOME="$ROOT/var/mix" HEX_HOME="$ROOT/var/hex"
 : "${POLIANKA_ROLE:=core,edge}" "${POLIANKA_PORT:=8452}" "${POLIANKA_DATA:=$ROOT/var/data}"
 export POLIANKA_ROLE POLIANKA_PORT POLIANKA_DATA PE_ROOT="$ROOT" POLIANKA_USERS_DB="${POLIANKA_USERS_DB:-$ROOT/var/import/hub.db}"
@@ -15,15 +20,33 @@ export RELEASE_COOKIE="$(cat "$POLIANKA_DATA/cookie")"
 # Landlock wrapper used by sandboxed sessions (priv/bin is not in git)
 make -s -C native/polianka_exec
 MIX_ENV=prod mix release --overwrite --quiet
-rel="$ROOT/var/releases/$(git rev-parse --short HEAD)$(git diff --quiet || echo -dirty)-$(date +%Y%m%d%H%M%S)"
-mkdir -p "$(dirname "$rel")"
-cp -r _build/prod/rel/polianka "$rel"
+rel="$PE_RELEASES/$(git rev-parse --short HEAD)$(git diff --quiet || echo -dirty)-$(date +%Y%m%d%H%M%S)"
+mkdir -p "$(dirname "$rel")" "$ROOT/var/releases"
+cp -r "${MIX_BUILD_ROOT:-_build}/prod/rel/polianka" "$rel"
 old="$ROOT/var/releases/current"
+# Local releases: keep the newest 8, the current and previous one, and the one the node booted from (it still serves priv/ files).
+prune_local() {
+  [ -n "$PE_LOCAL" ] || return 0
+  local keep="" pid d n=0 run
+  pid=$(systemctl --user show polianka-elixir -p MainPID --value 2>/dev/null || echo 0)
+  run=$(readlink -f "/proc/$pid/exe" 2>/dev/null | sed -n 's#^\(.*\)/erts-[^/]*/bin/.*$#\1#p' || true)
+  keep="$run $(readlink -f "$old" 2>/dev/null || true) $(readlink -f "$old.prev" 2>/dev/null || true) $rel"
+  [ -n "$run" ] || n=-7   # booted release unknown: keep 7 more
+  while IFS= read -r d; do
+    d="${d%/}"; case " $keep " in *" $d "*) continue;; esac
+    n=$((n+1)); [ "$n" -le 8 ] && continue
+    rm -rf "$d" 2>/dev/null || true
+  done < <(ls -1dt "$PE_RELEASES"/*/ 2>/dev/null)
+}
+if [ "${PE_DEPLOY_MODE:-systemd}" = build ]; then echo "built: $rel"; exit 0; fi
 if [ "${PE_DEPLOY_MODE:-systemd}" = systemd ]; then
   # The node runs as the systemd user unit polianka-elixir (rel/polianka-elixir.service);
   # switch the release and let systemd restart it. A node started from here would die
   # with the caller's sandbox.
+  prev=$(readlink -f "$old" 2>/dev/null || true)
   ln -sfn "$rel" "$old.new" && mv -T "$old.new" "$old"
+  if [ -n "$prev" ] && [ "$prev" != "$rel" ]; then ln -sfn "$prev" "$old.prev"; fi
+  prune_local
   echo "switched: $rel"
   echo "restart with: systemctl --user restart polianka-elixir"
   exit 0
