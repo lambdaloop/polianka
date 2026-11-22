@@ -1,0 +1,64 @@
+defmodule Polianka.Core.ToolHandler.DelegatedWakeTest do
+  # global :edge_core app env: not async
+  use ExUnit.Case, async: false
+  alias Polianka.Core.ToolHandler.Tools
+  alias Polianka.EdgeLink.Core
+  alias Polianka.EventStore
+  alias Polianka.Projection
+
+  @moduletag :tmp_dir
+  @topic "tp_dwake"
+  @root "s_root"
+  @kid "s_kid"
+  @now "2026-11-22T12:00:00Z"
+
+  setup %{tmp_dir: dir} do
+    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+    core = :"edge_core_#{System.unique_integer([:positive])}"
+    {:ok, _} = Core.start_link(name: core, store: store)
+    Application.put_env(:polianka, :edge_core, core)
+    on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
+    me = self()
+    pid = spawn(fn -> fwd(me) end)
+    {:ok, _} = Core.register("ws1", pid, core)
+    :ok
+  end
+
+  defp fwd(me) do
+    receive do
+      {:edge_push, f} -> send(me, {:pushed, f}); fwd(me)
+      _ -> fwd(me)
+    end
+  end
+
+  defp proj(delegation) do
+    ev = fn n, type, node, p -> %{"id" => "e#{n}", "seq" => n, "rowid" => n, "type" => type, "topic" => @topic, "node" => node, "ts" => @now, "received_at" => @now, "payload" => p} end
+    [
+      ev.(1, "topic.hello", @root, %{"topic" => %{"id" => @topic, "name" => "dw", "root_session" => @root, "host" => "ws1", "settings" => %{"delegation" => delegation}}}),
+      ev.(2, "session.spawned", @root, %{"session" => %{"id" => @root, "name" => "manager", "host" => "ws1", "role" => "manager"}}),
+      ev.(3, "session.spawned", @kid, %{"session" => %{"id" => @kid, "name" => "kid", "parent" => @root, "host" => "ws1"}})
+    ]
+    |> Enum.reduce(Projection.new(), &Projection.apply(&2, &1))
+  end
+
+  defp ask(id, cls), do: %{"id" => id, "session" => @kid, "node" => @kid, "status" => "open", "irreversible_class" => cls, "takeaway" => "approve the widget spec"}
+
+  @d %{"id" => "D1", "by" => "human", "until" => "2026-11-23T00:00:00Z", "sessions" => ["kid"], "classes" => [], "include" => ["build_spec"]}
+
+  test "a delegated card wakes the manager with an hub_approve hint, once per card" do
+    assert {:ok, line} = Tools.wake_for_delegated_card(proj(@d), @topic, ask("a_1", "build_spec"), @now)
+    assert line =~ ~s(hub_approve{ask: "a_1", option: "approve"})
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"type" => "follow_up", "message" => m}}}}
+    assert m =~ "a_1"
+    # the same card does not wake twice
+    Tools.wake_for_delegated_card(proj(@d), @topic, ask("a_1", "build_spec"), @now)
+    refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
+  end
+
+  test "cards that stay Lili's, or no delegation, wake nobody" do
+    assert nil == Tools.wake_for_delegated_card(proj(@d), @topic, ask("a_2", "action"), @now)
+    assert nil == Tools.wake_for_delegated_card(proj(nil), @topic, ask("a_3", "build_spec"), @now)
+    assert nil == Tools.wake_for_delegated_card(proj(Map.put(@d, "until", "2026-11-21T00:00:00Z")), @topic, ask("a_4", "build_spec"), @now)
+    refute_receive {:pushed, _}, 100
+  end
+end

@@ -945,6 +945,51 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
+  @doc """
+  A session under an active delegation opened a card the manager may answer (TS root.ts
+  wakeForDelegatedCard, guards/delegation.ts delegatedWakeOption): wake the manager with the card
+  id so it can hub_approve at once. Only for cards hub_approve would accept; one wake per card
+  (the delivery key is the ask id). Returns `{:ok, line}` after delivering, or `nil`.
+  """
+  def wake_for_delegated_card(proj, topic, ask, now) do
+    trow = Db.get(proj, "topics", topic)
+    host = g(trow, "host")
+    ctx = %{proj: proj, topic: topic, ts: now, key: "card" <> String.replace(to_string(ask["id"]), ~r/[^A-Za-z0-9]/, ""), session: nil,
+            edge: if(is_binary(host) and host != "", do: host)}
+    root = g(trow, "root_session")
+
+    with true <- is_binary(ask["id"]) and is_binary(root) and not truthy?(ask["reopened"]),
+         false <- ask["session"] == root and ask["irreversible_class"] != "access",
+         d when is_map(d) <- active_delegation(ctx),
+         opt when is_binary(opt) <- delegated_wake_option(ask, d, ctx) do
+      acc = ask["access"] || %{}
+      who = acc["session_name"] || node_name_or_nil(ctx, ask["session"]) || ask["session"]
+      kind = case acc["op"] do
+        "request" -> "access request"
+        "start" -> "start card"
+        _ -> "#{ask["irreversible_class"]} card"
+      end
+      line = "• #{who}: #{kind} #{ask["id"]} is open under delegation #{d["id"]}: #{String.slice(to_string(ask["takeaway"] || ""), 0, 140)} — answer it with hub_approve{ask: \"#{ask["id"]}\", option: \"#{opt}\"} (or decline)"
+      case deliver(ctx, root, "follow_up", line) do
+        {:ok, _} -> {:ok, line}
+        _ -> nil
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp delegated_wake_option(ask, d, ctx) do
+    cls = to_string(ask["irreversible_class"] || "")
+    kind = cond do
+      cls == "access" -> if (ask["access"] || %{})["op"] == "request", do: "request", else: "start"
+      cls in ~w(build_spec action) -> cls
+      true -> "gate"
+    end
+    opt = List.first(@approve[kind] || [])
+    if opt && match?({:ok, _}, check_delegated(ask, opt, d, ctx)), do: opt
+  end
+
   defp active_delegation(ctx) do
     d = g(g(Db.get(ctx.proj, "topics", ctx.topic), "settings"), "delegation")
     if is_map(d) and d["by"] == "human" and is_binary(d["until"]) and ms(d["until"]) > ms(ctx.ts), do: d
