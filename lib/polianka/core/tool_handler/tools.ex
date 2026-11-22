@@ -1663,6 +1663,28 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
+  @doc """
+  Core hook for freshly appended events (glue: `Polianka.Core.ToolHandler` `{:appended, ...}`, after
+  applying them): Lili's answers on start cards become the start/cancel/retry events to append.
+  """
+  def start_card_followups(proj, topic, events) do
+    Enum.flat_map(events, fn
+      %{"type" => "ask.answered", "payload" => %{"ask" => id} = p} = e ->
+        ask = Db.get(proj, "asks", id)
+        ans = p["answer"]
+        opt = (if is_map(ans), do: ans["option"] || ans["id"], else: ans) |> to_string() |> String.downcase()
+        if is_map(ask) and (ask["access"] || %{})["op"] == "start" do
+          case answer_start_card(proj, topic, ask, opt, e["ts"] || e["received_at"]) do
+            {:ok, evs, _} -> evs
+            _ -> []
+          end
+        else
+          []
+        end
+      _ -> []
+    end)
+  end
+
   # C41 (retryStart): a failed start keeps the proposal open with a fresh Retry/Stop card
   defp start_failed(ctx, prop, e) do
     {ask, card} = start_ask(ctx, 1, prop["id"], prop["name"], prop["body"] || %{}, nil, @retry_options, e)

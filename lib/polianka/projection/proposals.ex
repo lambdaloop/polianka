@@ -199,6 +199,43 @@ defmodule Polianka.Projection.Proposals do
     end
   end
 
+  @revise_ms 10 * 60_000
+
+  @doc """
+  B50: Lili's Edit (or feedback) on an open session proposal's start card sets `revising` while
+  the author rewrites it (TS proposals.ts); `revising?/2` lets the lock lapse after 10 minutes
+  so a crashed or silent author never leaves the Start button disabled.
+  """
+  def ask_answered(st, ev) do
+    p = ev["payload"] || %{}
+    ans = p["answer"]
+    opt = if is_map(ans), do: ans["option"] || ans["id"], else: ans
+    row = is_binary(p["ask"]) && Db.first(st, "proposals", &(&1["ask"] == p["ask"] and &1["state"] == "open" and &1["kind"] == "session"))
+
+    if is_map(row) and opt == "edit",
+      do: Db.update(st, "proposals", row["id"], %{"revising" => 1, "revising_at" => ev["received_at"] || ev["ts"]}),
+      else: st
+  end
+
+  def revising?(row, now) do
+    is_map(row) and row["revising"] in [1, true] and row["state"] == "open" and
+      case {ms(row["revising_at"]), ms(now)} do
+        {nil, _} -> true
+        {_, nil} -> true
+        {a, b} -> b - a < @revise_ms
+      end
+  end
+
+  defp ms(nil), do: nil
+  defp ms(%DateTime{} = d), do: DateTime.to_unix(d, :millisecond)
+  defp ms(s) when is_binary(s) do
+    case DateTime.from_iso8601(s) do
+      {:ok, d, _} -> DateTime.to_unix(d, :millisecond)
+      _ -> nil
+    end
+  end
+  defp ms(_), do: nil
+
   @doc "turn.ended wrapper tail (run after the core reducer)."
   def after_turn_ended(st, ev) do
     node = ev["node"]

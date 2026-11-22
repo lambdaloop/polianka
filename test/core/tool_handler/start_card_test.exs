@@ -140,6 +140,16 @@ defmodule Polianka.Core.ToolHandler.StartCardTest do
     assert Enum.find(evs, &(&1["type"] == "session.proposal_revised"))["payload"]["ask"] == new["id"]
   end
 
+  test "start_card_followups: an answered start card yields the start events; other answers none", %{h: h} do
+    assert spawn_call(h, 11, %{"task" => "v1", "name" => "k", "access" => %{"write" => ["src/**"]}, "host" => "ws1"})["ok"]
+    p = await(h, &(prop(&1, "k") != nil and ask(&1, prop(&1, "k")["ask"]) != nil))
+    id = prop(p, "k")["ask"]
+    ans = %{"id" => "ans", "type" => "ask.answered", "topic" => @topic, "ts" => "2024-11-20T00:02:00Z", "payload" => %{"ask" => id, "answer" => %{"option" => "start"}}}
+    evs = Tools.start_card_followups(p, @topic, [ans])
+    assert Enum.any?(evs, &(&1["type"] == "session.spawned"))
+    assert [] == Tools.start_card_followups(p, @topic, [put_in(ans, ["payload", "ask"], "nope")])
+  end
+
   describe "Starts bounds" do
     test "within? and routine" do
       assert Starts.within?(%{"write" => ["src/a/**"]}, %{"write" => ["src/**"]})
