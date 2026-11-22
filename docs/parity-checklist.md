@@ -282,7 +282,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 2 | An external sqlite client on core.db blocks the hub whenever it has to reacquire the lock (boot, failover, reo | p10-store | done d03086c (lane p10st) |
 | 3 | Cold start takes 15 to 75 s. If the store is busy at boot, the checkpoint read times out and causes a full pro | p10-coldstart | done caa9ba4 (lane p10cs) |
 | 4 | Hot reload invalidates closures held by live processes, causing BadFunctionError in LiveView hooks and Edge.Ru | p10-ops | done 17ffc00 (lane p10op) |
-| 5 | Hot reload changes the assigns shape of LiveViews that are already running, causing KeyError crashes and a rem | p10-ops | open |
+| 5 | Hot reload changes the assigns shape of LiveViews that are already running, causing KeyError crashes and a rem | p10-ops | done a44b9da |
 | 6 | A mount can exit on a slow store: `Task.await(t, 5_000)` covers `Timeline.cards`, which makes about 7 sequenti | hub-session | done 6d2c335 |
 | 7 | Bad release caused a crash loop | - | done (db7afaf boot check + restart rollback) |
 | 8 | Text streaming re-sends the whole partial on every delta (O(n²) bytes), and every SessionLive in a topic recei | hub-session | done 6d2c335 |
