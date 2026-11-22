@@ -629,6 +629,7 @@ defmodule Polianka.Pi.Conn do
 
       args =
         st.launch.args ++
+          Polianka.Pi.Child.args(st.launch) ++
           ["--session-id", st.id, "--sock", st.launch.sock, "--exit-on-stdin-eof"] ++
           if(st.session_file, do: ["--session", st.session_file], else: [])
 
@@ -641,7 +642,7 @@ defmodule Polianka.Pi.Conn do
           Polianka.Pi.Adapter.start_link(
             cmd: cmd,
             args: args,
-            env: Map.get(st.launch, :env, []),
+            env: Polianka.Pi.Child.env(st.launch, Map.get(st.launch, :env, [])),
             cd: Map.get(st.launch, :cd),
             log: st.home && Path.join(st.home, "adapter.log")
           )
