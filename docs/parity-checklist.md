@@ -201,27 +201,27 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 14 | Pages | Global settings page /settings | missing | hub-pages | done 382bacb |
 | 15 | Pages | Topic settings page /t/{tid}/settings | missing | hub-pages | done 382bacb |
 | 16 | Pages | Cost page /t/{tid}/cost | missing | hub-pages | done ed2d15b |
-| 17 | Pages | Build page /t/{tid}/build (worktrees, gates, suggestions, revert) | missing | hub-pages | verify |
+| 17 | Pages | Build page /t/{tid}/build (worktrees, gates, suggestions, revert) | missing | hub-pages | open: no route (probe d8bbdc8) |
 | 18 | Pages | Grants page (allow/create/revoke) | missing | hub-pages | done 6d0d867 (revoke; create stays on cards) |
-| 19 | Pages | Policies / access page | partial | hub-pages | verify |
-| 20 | Pages | Audit page + undo | missing | hub-pages | verify |
-| 21 | Pages | Compare page /compare | partial | hub-pages | verify |
-| 22 | Pages | Metrics view | partial | hub-pages | verify |
-| 23 | Pages | Docs view/edit | missing | hub-pages | verify |
-| 24 | Pages | Evals page | missing | hub-pages | verify |
-| 25 | Pages | Sandbox page | missing | hub-pages | verify |
+| 19 | Pages | Policies / access page | partial | hub-pages | open: no route (probe d8bbdc8) |
+| 20 | Pages | Audit page + undo | missing | hub-pages | open: no route (probe d8bbdc8) |
+| 21 | Pages | Compare page /compare | partial | hub-pages | open: no route (probe d8bbdc8) |
+| 22 | Pages | Metrics view | partial | hub-pages | open: no route (probe d8bbdc8) |
+| 23 | Pages | Docs view/edit | missing | hub-pages | open: no route (probe d8bbdc8) |
+| 24 | Pages | Evals page | missing | hub-pages | open: no route (probe d8bbdc8) |
+| 25 | Pages | Sandbox page | missing | hub-pages | open: no route (probe d8bbdc8) |
 | 27 | Pages | Archive list (archived topics/sessions, unarchive) | partial | hub-pages | done 382bacb (topics) |
-| 28 | Pages | Subagents page | partial | hub-pages | verify |
-| 29 | Pages | Tool output full view | partial | hub-pages | verify |
-| 30 | Pages | Diff view /diff | partial | hub-pages | verify |
-| 31 | Pages | Markdown blob view /md/{sha} | missing | hub-pages | verify |
+| 28 | Pages | Subagents page | partial | hub-pages | open: no route (probe d8bbdc8) |
+| 29 | Pages | Tool output full view | partial | hub-pages | open: no route (probe d8bbdc8) |
+| 30 | Pages | Diff view /diff | partial | hub-pages | open: no route (probe d8bbdc8) |
+| 31 | Pages | Markdown blob view /md/{sha} | missing | hub-pages | open: no route (probe d8bbdc8) |
 | 33 | Pages | Offline page | missing | hub-pages | done 80d1a40 (main) |
-| 34 | Pages | Admin ops /admin/* | partial | hub-pages | verify |
-| 37 | Pages | Mode sheet, ideas, cycles, prompts | missing | hub-pages | verify |
+| 34 | Pages | Admin ops /admin/* | partial | hub-pages | open: no route (probe d8bbdc8) |
+| 37 | Pages | Mode sheet, ideas, cycles, prompts | missing | hub-pages | open: no route (probe d8bbdc8) |
 | 49 | Topic head | Online/offline pill, host, model, cost | partial | hub-pages | done ed2d15b |
 | 50 | Topic head | Stale release chip + Relaunch now | partial | hub-pages | open: hello ext_release not projected |
 | 53 | Topic head | Presence I am here / away / auto | missing | hub-pages | done 382bacb + glue runtime presence |
-| 56 | Topic head | Digest (what happened while away) | missing | hub-pages | verify |
+| 56 | Topic head | Digest (what happened while away) | missing | hub-pages | open: no route (probe d8bbdc8) |
 | 57 | Topic settings | Auto relaunch toggle | missing | hub-pages | done 382bacb |
 | 58 | Topic settings | Auto-approve routine starts toggle | missing | hub-pages | done 382bacb |
 | 59 | Topic settings | Delegation settings | missing | hub-pages | partial 382bacb (models; glue delegate default) |
@@ -278,10 +278,10 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 
 | # | item | lane | state |
 |---|---|---|---|
-| 1 | Store wedge: all reads are serialized on the single writer GenServer (EXCLUSIVE lock, busy_timeout 0), so one  | p10-store | open |
-| 2 | An external sqlite client on core.db blocks the hub whenever it has to reacquire the lock (boot, failover, reo | p10-store | open |
-| 3 | Cold start takes 15 to 75 s. If the store is busy at boot, the checkpoint read times out and causes a full pro | p10-coldstart | open |
-| 4 | Hot reload invalidates closures held by live processes, causing BadFunctionError in LiveView hooks and Edge.Ru | p10-ops | open |
+| 1 | Store wedge: all reads are serialized on the single writer GenServer (EXCLUSIVE lock, busy_timeout 0), so one  | p10-store | done d03086c (lane p10st) |
+| 2 | An external sqlite client on core.db blocks the hub whenever it has to reacquire the lock (boot, failover, reo | p10-store | done d03086c (lane p10st) |
+| 3 | Cold start takes 15 to 75 s. If the store is busy at boot, the checkpoint read times out and causes a full pro | p10-coldstart | done caa9ba4 (lane p10cs) |
+| 4 | Hot reload invalidates closures held by live processes, causing BadFunctionError in LiveView hooks and Edge.Ru | p10-ops | done 17ffc00 (lane p10op) |
 | 5 | Hot reload changes the assigns shape of LiveViews that are already running, causing KeyError crashes and a rem | p10-ops | open |
 | 6 | A mount can exit on a slow store: `Task.await(t, 5_000)` covers `Timeline.cards`, which makes about 7 sequenti | hub-session | done 6d2c335 |
 | 7 | Bad release caused a crash loop | - | done (db7afaf boot check + restart rollback) |
