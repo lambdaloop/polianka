@@ -55,7 +55,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C53 | sandbox.changed | missing | visible | host-tools | verify |
 | C8 | session.spawned with sandbox field | partial | visible | host-tools | verify |
 | C9 | Report seed at spawn (reports.seed) | missing | visible | host-tools | verify |
-| G11 | Audit patch saved to dev/guards + 10s throttle + polianka.audit suspects msg | partial | visible | host-access | open |
+| G11 | Audit patch saved to dev/guards + 10s throttle + polianka.audit suspects msg | partial | visible | host-access | done d6f9352 (+glue) |
 | G12 | onAuditAnswer revert / move to worktree | partial | visible | host-access | done 8021991 |
 | G15 | Irreversible gate: upload class | missing | visible | host-access | open |
 | G2 | Gate card with option set once/similar(≤20/24h)/session/24h/topic | partial | visible | host-access | dropped: guard replaced by kernel sandbox + broker cards (Lili 05:37); once/topic24 options exist in broker |
