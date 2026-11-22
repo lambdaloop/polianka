@@ -54,7 +54,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
       # who started the turn and Lili's latest words (Polianka.Tools frame): hub_session D53, hub_delegate
       actor: frame["actor"],
       last_human: frame["last_human"],
-      last_settled_at: frame["last_settled_at"]
+      last_settled_at: frame["last_settled_at"],
+      # C3: the caller's available models (`[%{"provider", "id"}]`); nil = catalog unknown, the model passes through
+      models: frame["models"]
     }
   end
 
@@ -259,8 +261,18 @@ defmodule Polianka.Core.ToolHandler.Tools do
       match?({:error, _}, plan) ->
         {:error, "hub_spawn: " <> elem(plan, 1)}
 
+      # C5 (children.ts plan): jcode cannot fork a context
+      a["context"] == "fork" and (a["harness"] || "jcode") == "jcode" ->
+        {:error, ~s(hub_spawn: refused: Cross-harness and jcode forks are not supported; use context:"fresh")}
+
+      # C3: the model resolves against the caller's catalog before launch
+      match?({:error, _}, model = spawn_model(a, ctx)) ->
+        {:error, "hub_spawn: " <> elem(model, 1)}
+
       true ->
       {:ok, plan} = plan
+      {:ok, model, thinking} = spawn_model(a, ctx)
+      a = a |> Map.put("model", model) |> Map.put("thinking", a["thinking"] || thinking)
       sid = oid(ctx, "s")
       parent = Db.get(ctx.proj, "sessions", ctx.session)
       name = a["name"] || "child-#{String.slice(ctx.key, -6, 6)}"
@@ -1246,6 +1258,27 @@ defmodule Polianka.Core.ToolHandler.Tools do
       more = length(all) - 1
       ok(evs, "✔ #{rec["name"]} marked complete#{if outcome, do: ": #{outcome}", else: ""}#{if more > 0, do: " (with #{more} child session#{if more == 1, do: "", else: "s"})", else: ""}.",
          %{"completed" => Enum.map(all, & &1["id"])})
+    end
+  end
+
+  # C3 (children.ts plan): an explicit model resolves against the available models (exact provider/id,
+  # id, then fragment); unknown -> model_unavailable. No catalog (nil / []) or another harness's
+  # provider/id passes through: the host validates its own.
+  defp spawn_model(a, ctx) do
+    models = ctx[:models]
+    m = a["model"]
+    cond do
+      blank?(m) or not is_list(models) or models == [] -> {:ok, m, nil}
+      a["harness"] not in [nil, "jcode"] and String.contains?(to_string(m), "/") -> {:ok, m, nil}
+      true ->
+        prefer = case g(Db.get(ctx.proj, "sessions", ctx.session), "model") do
+          p when is_binary(p) -> p |> String.split("/") |> hd()
+          _ -> nil
+        end
+        case Polianka.Tools.Models.resolve(m, models, prefer) do
+          {:ok, r, th} -> {:ok, "#{r["provider"]}/#{r["id"]}", th}
+          {:error, e} -> {:error, "model_unavailable: #{m} (#{e}; available: #{Polianka.Tools.Models.summary(models, 12)})"}
+        end
     end
   end
 
