@@ -196,36 +196,36 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 
 | # | area | feature | status | lane | state |
 |---|---|---|---|---|---|
-| 6 | Pages | report.json export | missing | hub-pages | verify |
-| 7 | Pages | Result page /r/{rid} | missing | hub-pages | verify |
-| 14 | Pages | Global settings page /settings | missing | hub-pages | verify |
-| 15 | Pages | Topic settings page /t/{tid}/settings | missing | hub-pages | verify |
-| 16 | Pages | Cost page /t/{tid}/cost | missing | hub-pages | verify |
-| 17 | Pages | Build page /t/{tid}/build (worktrees, gates, suggestions, revert) | missing | hub-pages | verify |
-| 18 | Pages | Grants page (allow/create/revoke) | missing | hub-pages | verify |
-| 19 | Pages | Policies / access page | partial | hub-pages | verify |
-| 20 | Pages | Audit page + undo | missing | hub-pages | verify |
-| 21 | Pages | Compare page /compare | partial | hub-pages | verify |
-| 22 | Pages | Metrics view | partial | hub-pages | verify |
-| 23 | Pages | Docs view/edit | missing | hub-pages | verify |
-| 24 | Pages | Evals page | missing | hub-pages | verify |
-| 25 | Pages | Sandbox page | missing | hub-pages | verify |
-| 27 | Pages | Archive list (archived topics/sessions, unarchive) | partial | hub-pages | verify |
-| 28 | Pages | Subagents page | partial | hub-pages | verify |
-| 29 | Pages | Tool output full view | partial | hub-pages | verify |
-| 30 | Pages | Diff view /diff | partial | hub-pages | verify |
-| 31 | Pages | Markdown blob view /md/{sha} | missing | hub-pages | verify |
-| 33 | Pages | Offline page | missing | hub-pages | verify |
-| 34 | Pages | Admin ops /admin/* | partial | hub-pages | verify |
-| 37 | Pages | Mode sheet, ideas, cycles, prompts | missing | hub-pages | verify |
-| 49 | Topic head | Online/offline pill, host, model, cost | partial | hub-pages | verify |
-| 50 | Topic head | Stale release chip + Relaunch now | partial | hub-pages | verify |
-| 53 | Topic head | Presence I am here / away / auto | missing | hub-pages | verify |
-| 56 | Topic head | Digest (what happened while away) | missing | hub-pages | verify |
-| 57 | Topic settings | Auto relaunch toggle | missing | hub-pages | verify |
-| 58 | Topic settings | Auto-approve routine starts toggle | missing | hub-pages | verify |
-| 59 | Topic settings | Delegation settings | missing | hub-pages | verify |
-| 60 | Topic settings | Per-topic session models | missing | hub-pages | verify |
+| 6 | Pages | report.json export | missing | hub-pages | done ed2d15b |
+| 7 | Pages | Result page /r/{rid} | missing | hub-pages | done 382bacb |
+| 14 | Pages | Global settings page /settings | missing | hub-pages | done 382bacb |
+| 15 | Pages | Topic settings page /t/{tid}/settings | missing | hub-pages | done 382bacb |
+| 16 | Pages | Cost page /t/{tid}/cost | missing | hub-pages | done ed2d15b |
+| 17 | Pages | Build page /t/{tid}/build (worktrees, gates, suggestions, revert) | missing | hub-pages | open |
+| 18 | Pages | Grants page (allow/create/revoke) | missing | hub-pages | done 6d0d867 (revoke; create stays on cards) |
+| 19 | Pages | Policies / access page | partial | hub-pages | open |
+| 20 | Pages | Audit page + undo | missing | hub-pages | open |
+| 21 | Pages | Compare page /compare | partial | hub-pages | open |
+| 22 | Pages | Metrics view | partial | hub-pages | open |
+| 23 | Pages | Docs view/edit | missing | hub-pages | open |
+| 24 | Pages | Evals page | missing | hub-pages | open |
+| 25 | Pages | Sandbox page | missing | hub-pages | open |
+| 27 | Pages | Archive list (archived topics/sessions, unarchive) | partial | hub-pages | done 382bacb (topics) |
+| 28 | Pages | Subagents page | partial | hub-pages | open |
+| 29 | Pages | Tool output full view | partial | hub-pages | open |
+| 30 | Pages | Diff view /diff | partial | hub-pages | open |
+| 31 | Pages | Markdown blob view /md/{sha} | missing | hub-pages | open |
+| 33 | Pages | Offline page | missing | hub-pages | done 80d1a40 (main) |
+| 34 | Pages | Admin ops /admin/* | partial | hub-pages | open |
+| 37 | Pages | Mode sheet, ideas, cycles, prompts | missing | hub-pages | open |
+| 49 | Topic head | Online/offline pill, host, model, cost | partial | hub-pages | done ed2d15b |
+| 50 | Topic head | Stale release chip + Relaunch now | partial | hub-pages | open: hello ext_release not projected |
+| 53 | Topic head | Presence I am here / away / auto | missing | hub-pages | done 382bacb + glue runtime presence |
+| 56 | Topic head | Digest (what happened while away) | missing | hub-pages | open |
+| 57 | Topic settings | Auto relaunch toggle | missing | hub-pages | done 382bacb |
+| 58 | Topic settings | Auto-approve routine starts toggle | missing | hub-pages | done 382bacb |
+| 59 | Topic settings | Delegation settings | missing | hub-pages | partial 382bacb (models; glue delegate default) |
+| 60 | Topic settings | Per-topic session models | missing | hub-pages | done 382bacb + glue |
 | 64 | Session view | Archived chip (session / topic) | partial | hub-session | done 7b4d247 |
 | 68 | Session view | Delete session | missing | hub-session | left: no core delete op (needs session.deleted + tombstone in core) |
 | 69 | Session view | Archive all completed | missing | hub-session | done 7b4d247 |
@@ -242,12 +242,12 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 101 | Cards | Recovery latest/apply | missing | hub-session | left: no recovery briefing/apply in core |
 | 102 | Cards | Guard reset | missing | hub-session | dropped: guard replaced by kernel sandbox |
 | 103 | Cards | Command resend | missing | hub-session | left: needs command listing (see 90) |
-| 112 | Settings | Data saver auto/on/off | missing | hub-pages | verify |
-| 113 | Settings | Default session models per mode | missing | hub-pages | verify |
-| 114 | Settings | Workstations list, add token, revoke | missing | hub-pages | verify |
-| 115 | Settings | Pair page approve/deny (/pair) | missing | hub-pages | verify |
-| 116 | Settings | Account: password change, sessions, sign out everywhere | partial | hub-pages | verify |
-| 118 | Settings | About: db size, last backup | missing | hub-pages | verify |
+| 112 | Settings | Data saver auto/on/off | missing | hub-pages | partial 382bacb (stored toggle; app.js glue needed) |
+| 113 | Settings | Default session models per mode | missing | hub-pages | done 3fac742 |
+| 114 | Settings | Workstations list, add token, revoke | missing | hub-pages | done 382bacb |
+| 115 | Settings | Pair page approve/deny (/pair) | missing | hub-pages | done 56effb7 (main) |
+| 116 | Settings | Account: password change, sessions, sign out everywhere | partial | hub-pages | done 3fac742 |
+| 118 | Settings | About: db size, last backup | missing | hub-pages | done 382bacb |
 | 120 | Keyboard | Session list nav ↑↓ j/k, Enter, ←, Home/End | missing | hub-session | done 7b4d247 |
 | 121 | Keyboard | M reply, R report, ? help | missing | hub-session | done 7b4d247 |
 | 124 | PWA | Manifest, installable, apple meta | missing | hub-session | done 7b4d247 (glue: layouts/router) |
@@ -255,9 +255,9 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 126 | Notifications | Tab title / favicon badge for needs-you | partial | hub-session | done 7b4d247 |
 | 130 | Realtime | Reconnect + replay without loss | partial | hub-session | verify |
 | 132 | Realtime | Multi-tab shared SSE | partial | hub-session | verify |
-| 137 | API | /api tree/topics/nodes/feed/transcript/inbox/asks JSON | missing | hub-pages | verify |
-| 139 | API | /metrics (prometheus) | partial | hub-pages | verify |
-| 142 | API | Hosts add/delete HTTP | missing | hub-pages | verify |
+| 137 | API | /api tree/topics/nodes/feed/transcript/inbox/asks JSON | missing | hub-pages | done ed2d15b |
+| 139 | API | /metrics (prometheus) | partial | hub-pages | done ed2d15b |
+| 142 | API | Hosts add/delete HTTP | missing | hub-pages | done ed2d15b |
 
 ## Hub bug fixes (bugfixes.md)
 
@@ -286,10 +286,10 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 6 | A mount can exit on a slow store: `Task.await(t, 5_000)` covers `Timeline.cards`, which makes about 7 sequenti | hub-session | open |
 | 7 | Bad release caused a crash loop | - | done (db7afaf boot check + restart rollback) |
 | 8 | Text streaming re-sends the whole partial on every delta (O(n²) bytes), and every SessionLive in a topic recei | hub-session | open |
-| 9 | Plain HTTP on 0.0.0.0:8442 exposes the login form and session cookie to anyone on the LAN, with no brute-force | hub-pages | open |
+| 9 | Plain HTTP on 0.0.0.0:8442 exposes the login form and session cookie to anyone on the LAN, with no brute-force | hub-pages | partial 3fac742 (brute-force limit; TLS is deploy) |
 | 10 | Dist cookie and secret_key_base are readable from sandboxes (RCE into the hub) | - | done 50c9484 (lane-sec) |
 | 11 | Session restart storm on a bad cwd | host-session | open |
-| 12 | Static assets are served uncompressed with no max-age | hub-pages | open |
+| 12 | Static assets are served uncompressed with no max-age | hub-pages | done b5bb18f (main) |
 | 13 | Stale git index.lock (L-7JGF-0092) | - | done f1e944f (git-lock) |
 | 14 | Load-older grows the DOM without bound, and the client MutationObserver runs on every mutation | hub-session | open |
 | 15 | Multi-tab drafts are last-writer-wins | hub-session | open |
