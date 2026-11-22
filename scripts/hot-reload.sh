@@ -7,10 +7,10 @@
 #   --no-restart  print why a restart is needed and exit 3 instead of restarting
 #   --check       build and compare only; load nothing
 set -euo pipefail
-export MIX_ENV=prod; unset MIX_BUILD_ROOT
-export PATH="$ROOT/.pixi/envs/default/bin:$PATH" MIX_HOME="$ROOT/var/mix" HEX_HOME="$ROOT/var/hex"   # the release is always the prod build in _build
 cd "$(dirname "$0")/.."
 ROOT=$PWD
+export MIX_ENV=prod; unset MIX_BUILD_ROOT   # the release is always the prod build in _build
+export PATH="$ROOT/.pixi/envs/default/bin:$PATH" MIX_HOME="$ROOT/var/mix" HEX_HOME="$ROOT/var/hex"
 no_restart=0 check=0
 for a in "$@"; do
   case "$a" in
@@ -45,14 +45,19 @@ log "running release: $OLD"
 PE_DEPLOY_MODE=systemd scripts/deploy.sh >/dev/null
 NEW=$(readlink -f "$ROOT/var/releases/current")
 log "built release:   $NEW"
+if [ $check = 1 ]; then ln -sfn "$OLD" "$ROOT/var/releases/current.tmp" && mv -T "$ROOT/var/releases/current.tmp" "$ROOT/var/releases/current"; fi  # --check leaves current alone
 
 restart_reasons=()
+# sys.config term with every list sorted: the compile-env list order varies between builds
+norm() { erl -noshell -eval 'N=fun F(L) when is_list(L)->lists:sort([F(X)||X<-L]);F(T) when is_tuple(T)->list_to_tuple([F(X)||X<-tuple_to_list(T)]);F(M) when is_map(M)->maps:map(fun(_,V)->F(V) end,M);F(X)->X end,{ok,[T]}=file:consult(hd(init:get_plain_arguments())),io:format("~p~n",[N(T)]),halt().' -extra "$1"; }
+same_config() { [ "$(norm "$1")" = "$(norm "$2")" ]; }
 app_dir() { basename "$(ls -d "$1"/lib/polianka-*)"; }
 deps() { ls "$1/lib" | grep -v '^polianka-' | sort; }
 if [ "$(deps "$OLD")" != "$(deps "$NEW")" ]; then restart_reasons+=("dependencies changed"); fi
 for f in sys.config runtime.exs vm.args env.sh; do
   o=$(ls "$OLD"/releases/*/"$f" 2>/dev/null | head -1) n=$(ls "$NEW"/releases/*/"$f" 2>/dev/null | head -1)
-  if ! cmp -s "$o" "$n"; then restart_reasons+=("releases/$f changed"); fi
+  if [ "$f" = sys.config ]; then same_config "$o" "$n" && continue; elif cmp -s "$o" "$n"; then continue; fi
+  restart_reasons+=("releases/$f changed")
 done
 if [ "$(ls -d "$OLD"/erts-* | xargs -n1 basename)" != "$(ls -d "$NEW"/erts-* | xargs -n1 basename)" ]; then restart_reasons+=("ERTS changed"); fi
 
@@ -67,7 +72,7 @@ log "changed modules (${#mods[@]}): ${mods[*]:-none}; priv changed: $priv_change
 
 restart() {
   log "restart needed: $*"
-  if [ $no_restart = 1 ]; then exit 3; fi
+  if [ $no_restart = 1 ] || [ $check = 1 ]; then exit 3; fi
   exec "$ROOT/scripts/restart.sh"
 }
 if [ ${#restart_reasons[@]} -gt 0 ]; then restart "${restart_reasons[*]}"; fi
