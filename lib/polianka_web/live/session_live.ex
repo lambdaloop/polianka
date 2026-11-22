@@ -665,6 +665,7 @@ defmodule PoliankaWeb.SessionLive do
           <div :if={!@root and @asks != []} id={"asks-#{@nid}"} class="needs node-needs">
             <.ask_card :for={a <- @asks} a={a} />
           </div>
+          <.live_component module={PoliankaWeb.Controls.SessionCards} id="sx" nid={@nid} tid={@tid} root={@root} rev={length(@asks)} />
           <div class="composer">
             <form id={"composer-#{@nid}"} phx-submit="send" phx-hook="Draft" data-draft={"draft:#{@nid}"}>
               <input type="hidden" name="idem" value="" data-idem />
@@ -761,6 +762,7 @@ defmodule PoliankaWeb.SessionLive do
           <a :if={!@root && @mode} class={"chip k-#{@mode}"} href={"/n/#{@nid}/mode"}><span>{@mode}</span></a>
           <span :if={@harness && @harness != "pi"} class="chip">{@harness}</span>
           <span :if={!@online} class="chip warn" title="the workstation is not connected; you are looking at the last copy">offline</span>
+          <.archived_chips s={@s} root={@root} topic={assigns[:topic_row]} />
         </div>
         <div class="sh-side">
           <PoliankaWeb.Components.Decisions.chip open={@dec} names={@names} nid={@nid} tid={@tid} />

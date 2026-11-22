@@ -13,6 +13,13 @@ defmodule PoliankaWeb.Layouts do
         <title>{assigns[:page_title] || "polianka"}</title>
         <script>(function(){try{var t=localStorage.getItem('plk.theme');if(t)document.documentElement.dataset.theme=t;}catch(e){}})();</script>
         <link rel="icon" href={PoliankaWeb.Assets.url("favicon.svg")} type="image/svg+xml" />
+        <link rel="manifest" href="/manifest.webmanifest" />
+        <link rel="apple-touch-icon" href={PoliankaWeb.Assets.url("icon-192.png")} />
+        <meta name="theme-color" content="#ffffff" />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+        <meta name="apple-mobile-web-app-title" content="Polianka" />
         <link rel="stylesheet" href={PoliankaWeb.Assets.url("core.css")} />
         <link rel="stylesheet" href={PoliankaWeb.Assets.url("lv.css")} />
         <link rel="stylesheet" href={PoliankaWeb.Assets.url("shell.css")} />
@@ -36,6 +43,8 @@ defmodule PoliankaWeb.Layouts do
         <script defer src={PoliankaWeb.Assets.url("pop.js")}></script>
         <script defer src={PoliankaWeb.Assets.url("modal.js")}></script>
         <script defer src={PoliankaWeb.Assets.url("assets_reload.js")}></script>
+        <script defer src={PoliankaWeb.Assets.url("keys.js")}></script>
+        <script defer src={PoliankaWeb.Assets.url("pwa.js")}></script>
       </head>
       <body>
         <a class="sr-only" href="#main">Skip to content</a>
