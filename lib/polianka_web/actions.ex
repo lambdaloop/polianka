@@ -437,6 +437,15 @@ defmodule PoliankaWeb.Actions do
     end
   end
 
+  @doc "Archive a topic from the web (same op as the TUI's /api/topics/{tid}/archive): live sessions are paused first."
+  @spec archive_topic(String.t(), keyword) :: {:ok, map} | {:error, term}
+  def archive_topic(tid, _opts \\ []) do
+    case PoliankaWeb.ExtHttp.Ops.archive_topic(tid, true, "human", "web") do
+      {:ok, m} -> {:ok, m}
+      {:error, _code, %{} = m} -> {:error, m["detail"] || m["error"] || "archive failed"}
+    end
+  end
+
   @doc "Relaunch now (TS /api/topics/{tid}/relaunch): `relaunch_root {}`, the root reloads when its turn ends."
   @spec relaunch_root(String.t(), keyword) :: cmd_result
   def relaunch_root(tid, opts \\ []), do: topic_cmd(tid, "relaunch_root", %{}, opts)

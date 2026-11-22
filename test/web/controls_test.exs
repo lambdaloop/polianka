@@ -21,6 +21,8 @@ defmodule PoliankaWeb.ControlsTest do
     def defer_proposal(id, opts), do: (tell({:defer, id, opts}); {:ok, "c5"})
     for op <- [:pause, :clear_queue, :send_now], do: (def unquote(op)(nid), do: (tell({unquote(op), nid}); {:ok, "c"}))
     def relaunch_root(tid), do: (tell({:relaunch_root, tid}); {:ok, "c"})
+    def pause_all(tid, o \\ []), do: (tell({:pause_all, tid, o}); {:ok, "c"})
+    def archive_topic(tid), do: (tell({:archive_topic, tid}); {:ok, %{}})
     def handoff(nid, w), do: (tell({:handoff, nid, w}); {:ok, "c"})
     def rename_topic(_tid, ""), do: {:error, :empty_name}
     def rename_topic(tid, n), do: (tell({:rename_topic, tid, n}); {:ok, %{"name" => n}})
@@ -175,7 +177,14 @@ defmodule PoliankaWeb.ControlsTest do
       w = render_component(SessionMenu, id: "sm", node: Map.merge(@node, %{status: "working", topic: "t_1"}), actions: Fake)
       assert w =~ "⏸ Pause" and w =~ "Clear queue" and w =~ "Send now" and w =~ "Handoff" and not (w =~ "Relaunch")
       r = render_component(SessionMenu, id: "sm", node: Map.merge(@node, %{is_root: true, topic: "t_1"}), actions: Fake)
-      assert r =~ "⟳ Relaunch" and r =~ "Rename topic"
+      assert r =~ "⟳ Restart manager" and r =~ "Rename topic" and r =~ "Pause all sessions" and r =~ "Copy id" and r =~ "Archive topic" and r =~ "Model"
+      refute r =~ "Mark complete"
+      root = Map.merge(@node, %{is_root: true, topic: "t_1"})
+      for {op, msg} <- [{"pause_all", {:pause_all, "t_1", []}}, {"resume_all", {:pause_all, "t_1", [resume: true]}}, {"archive_topic", {:archive_topic, "t_1"}}] do
+        s = sock(SessionMenu, %{id: "sm", node: root, actions: Fake, notify: self()})
+        {:noreply, _} = SessionMenu.handle_event("op", %{"op" => op}, s)
+        assert_received ^msg
+      end
       n = Map.merge(@node, %{status: "working", topic: "t_1"})
       for {op, msg} <- [{"pause", {:pause, "n_1"}}, {"clear_queue", {:clear_queue, "n_1"}}, {"send_now", {:send_now, "n_1"}},
                         {"relaunch", {:relaunch_root, "t_1"}}, {"handoff", {:handoff, "n_1", "after_task"}}] do

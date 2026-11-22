@@ -448,6 +448,8 @@ defmodule PoliankaWeb.Sidebar do
           </a>
           <span :if={t.n > 0} class="sum"><span class="cnt">{t.n}</span></span>
           <span :if={t.need > 0} class="badge">{t.need}</span>
+          <button :if={t.manager} type="button" class="sb-more" tabindex="-1" title={"More for the #{t.name} manager…"} aria-label={"More for the #{t.name} manager"}
+            phx-click={Phoenix.LiveView.JS.push("open", value: %{id: to_string(t.manager)}, target: "#side-smenu")}>⋯</button>
         </div>
         <div :if={t.kids != []} class="sb-kids" role="group">
           <div class="sb-sess-h"><span aria-hidden="true">sessions · {length(t.kids)}</span></div>
