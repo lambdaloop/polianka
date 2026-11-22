@@ -129,7 +129,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
     n = assigns.node
     status = to_string(get(n, :status) || "")
     ds = to_string(get(n, :display_status) || status)
-    root = get(n, :is_root) == true
+    root = get(n, :is_root) in [true, 1]
     proc = get(n, :kind) == "process"
 
     assigns =
@@ -162,6 +162,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
           <div class="smenu-list">
             <a href={"/n/#{@nid}"}>Open chat<span class="hint">{@label}<span :if={@mode}> · {@mode}</span></span></a>
             <a :if={get(@node, :has_report) || @root} href={"/n/#{@nid}/report"}><span class="rp-ic" aria-hidden="true">📑</span> Open report<span class="hint">what it produced: results, posts, asks, commits</span></a>
+            <a :if={@can_topic} id="smenu-topic-settings" href={"/t/#{get(@node, :topic)}/settings"}>⚙ Topic settings<span class="hint">let the manager run deploys and actions without a tap, delegation</span></a>
             <button :if={@can_stop} class="danger" phx-click="op" phx-value-op="abort" phx-target={@myself}>■ Stop<span class="hint">stop the current turn</span></button>
             <button :if={@can_send_now} phx-click="op" phx-value-op="send_now" phx-target={@myself}>⏭ Send now<span class="hint">end this step and run the queued messages</span></button>
             <button :if={@can_pause} phx-click="op" phx-value-op="pause" phx-target={@myself}>⏸ Pause<span class="hint">finish this step, then wait</span></button>

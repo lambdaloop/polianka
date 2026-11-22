@@ -232,7 +232,8 @@ defmodule PoliankaWeb.ControlsTest do
       w = render_component(SessionMenu, id: "sm", node: Map.merge(@node, %{status: "working", topic: "t_1"}), actions: Fake)
       assert w =~ "⏸ Pause" and w =~ "Clear queue" and w =~ "Send now" and w =~ "Handoff" and not (w =~ "Relaunch")
       r = render_component(SessionMenu, id: "sm", node: Map.merge(@node, %{is_root: true, topic: "t_1"}), actions: Fake)
-      assert r =~ "⟳ Restart manager" and r =~ "Rename topic" and r =~ "Pause all sessions" and r =~ "Copy id" and r =~ "Archive topic" and r =~ "Model"
+      assert r =~ "⟳ Restart manager" and r =~ "Rename topic" and r =~ "Pause all sessions" and r =~ "Copy id" and r =~ "Archive topic" and r =~ "Model" and r =~ ~s(id="smenu-topic-settings" href="/t/t_1/settings")
+      refute w =~ "smenu-topic-settings"
       refute r =~ "Mark complete"
       root = Map.merge(@node, %{is_root: true, topic: "t_1"})
       for {op, msg} <- [{"pause_all", {:pause_all, "t_1", []}}, {"resume_all", {:pause_all, "t_1", [resume: true]}}, {"archive_topic", {:archive_topic, "t_1"}}] do
