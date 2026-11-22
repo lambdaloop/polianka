@@ -38,6 +38,8 @@ defmodule PoliankaWeb.Router do
     pipe_through [:browser, :login_required]
     get "/status", StatusController, :index
     get "/api/search", SearchController, :index
+    get "/blob/:sha", BlobController, :show
+    get "/blob/:sha/d/:kind", BlobController, :derivative
     live_dashboard "/dashboard", metrics: Polianka.Telemetry
 
     # LiveView pages (phase 3); on_mount re-checks the RequireLogin session key on the socket
