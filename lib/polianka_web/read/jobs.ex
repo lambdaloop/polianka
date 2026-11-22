@@ -177,11 +177,14 @@ defmodule PoliankaWeb.Read.Jobs do
     agents = Enum.filter(rows, &(&1["kind"] == "agent" and &1["live"]))
     tasks = Enum.filter(rows, &(&1["kind"] == "task" and &1["live"]))
 
+    waiting = Enum.count(agents, &(s(g(&1, :status)) == "idle"))
+
+    # an idle worker (jcode swarm "ready", waiting for a message) is alive but not running: not counted (Lili, 17:48)
     %{
       agents: length(agents),
-      waiting: Enum.count(agents, &(s(g(&1, :status)) == "idle")),
+      waiting: waiting,
       tasks: length(tasks),
-      total: length(agents) + length(tasks)
+      total: length(agents) - waiting + length(tasks)
     }
   end
 
@@ -543,12 +546,14 @@ defmodule PoliankaWeb.Read.Jobs do
   @doc """
   The calm list of a session (`session_jobs/6` output): running jobs only (alerting and quiet first, then oldest
   first), removed watches hidden, a watch registered twice under one name shown once; finished jobs only counted.
-  `%{running, finished, n_finished_jobs, n_watches_done}`.
+  Live workers waiting for a message (idle) are kept apart from the running ones.
+  `%{running, idle, finished, n_finished_jobs, n_watches_done}`.
   """
   def calm(%{watches: ws, subs: subs}, now \\ now_s()) do
     ws = ws |> Enum.reject(&(s(g(&1, :state)) == "removed")) |> dedupe()
     jobs = Enum.map(ws, &job(&1, now)) ++ Enum.map(subs, &job(&1, now))
     {run, fin} = Enum.split_with(jobs, & &1["live"])
+    {idle, run} = Enum.split_with(run, &idle?/1)
     day = now - @day
 
     fin =
@@ -564,11 +569,15 @@ defmodule PoliankaWeb.Read.Jobs do
 
     %{
       running: run,
+      idle: Enum.sort_by(idle, &{s(&1["started_at"]), &1["name"]}),
       finished: fin,
       n_watches_done: Enum.count(fin, &(&1["kind"] == "watch")),
       n_finished_jobs: Enum.count(fin, &(&1["kind"] != "watch"))
     }
   end
+
+  # a live worker / sub-agent waiting for a message (jcode swarm "ready") is not running
+  defp idle?(j), do: j["kind"] in ~w(worker agent) and j["status"] == "idle"
 
   # one watch per (name): the armed one, else the newest
   defp dedupe(ws) do

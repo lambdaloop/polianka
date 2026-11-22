@@ -83,6 +83,12 @@ defmodule PoliankaWeb.Components.Jobs do
         <li :for={x <- @calm.running}><.job_row job={x} nid={@nid} now={@now} /></li>
       </ul>
       <p :if={@calm.running == []} class="jp-none">Nothing running.</p>
+      <details :if={@calm.idle != []} class="jp-fold jp-idle">
+        <summary>{length(@calm.idle)} idle {if length(@calm.idle) == 1, do: "worker", else: "workers"} · waiting for a message</summary>
+        <ul class="jp-list">
+          <li :for={x <- @calm.idle}><.job_row job={x} nid={@nid} now={@now} /></li>
+        </ul>
+      </details>
       <details :if={@calm.finished != []} class="jp-fold">
         <summary>{@fold}</summary>
         <ul class="jp-list">
@@ -90,7 +96,7 @@ defmodule PoliankaWeb.Components.Jobs do
         </ul>
       </details>
       <p :if={@jobs.older_jobs > 0} class="jp-hint"><a href={"/t/#{@tid}/watches"}>All watches</a></p>
-      <p :if={@calm.running != [] or @calm.finished != []} class="jp-hint">Tap a job for its live output.</p>
+      <p :if={@calm.running != [] or @calm.idle != [] or @calm.finished != []} class="jp-hint">Tap a job for its live output.</p>
       <form method="dialog" class="jp-actions">
         <button type="submit" class="btn" phx-click={@on_close} data-jobs-close>Close</button>
       </form>

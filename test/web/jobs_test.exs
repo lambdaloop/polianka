@@ -99,10 +99,10 @@ defmodule PoliankaWeb.JobsTest do
     assert Jobs.badges(@sessions, true, [], [pi, fresh, sw], @now)["n1"].n == 2
   end
 
-  test "offline topic runs nothing, idle worker counts" do
+  test "offline topic runs nothing, an idle worker alone shows no badge" do
     assert Jobs.badges(@sessions, false, [], subs(), @now) == %{}
     s = [%{"id" => "i", "node" => "n1", "kind" => "agent", "name" => "w", "status" => "idle"}]
-    assert %{"n1" => %{n: 1}} = Jobs.badges(@sessions, true, [], s, @now)
+    assert Jobs.badges(@sessions, true, [], s, @now) == %{}
   end
 
   test "tooltip folds after 8 lines" do
@@ -141,8 +141,28 @@ defmodule PoliankaWeb.JobsTest do
       %{"id" => "swarm:i2", "kind" => "agent", "name" => "i2", "status" => "idle", "live" => true}
     ]
 
-    assert PoliankaWeb.Read.Jobs.badge([], subs).head == "1 sub-agent running, 2 sub-agents idle"
-    assert PoliankaWeb.Read.Jobs.badge([], tl(subs)).head == "2 sub-agents idle"
+    b = PoliankaWeb.Read.Jobs.badge([], subs)
+    assert b.head == "1 sub-agent running, 2 sub-agents idle"
+    assert b.n == 1
+    assert PoliankaWeb.Read.Jobs.badge([], tl(subs)) == nil
+    assert PoliankaWeb.Read.Jobs.live_counts(subs).total == 1
+  end
+
+  test "calm list: idle workers fold into their own group, out of the running count" do
+    subs = [
+      %{"id" => "swarm:r", "node" => "n1", "kind" => "agent", "name" => "busy", "status" => "running"},
+      %{"id" => "swarm:i", "node" => "n1", "kind" => "agent", "name" => "ready", "status" => "idle"},
+      %{"id" => "bg:t", "node" => "n1", "kind" => "task", "name" => "pytest", "status" => "running"}
+    ]
+
+    j = Jobs.session_jobs("n1", @sessions, true, [], subs, @now)
+    c = Jobs.calm(j, @now)
+    assert Enum.map(c.running, & &1["name"]) |> Enum.sort() == ["busy", "pytest"]
+    assert Enum.map(c.idle, & &1["name"]) == ["ready"]
+    assigns = %{j: j, now: @now}
+    html = rendered_to_string(~H"<PoliankaWeb.Components.Jobs.pop jobs={@j} now={@now} />")
+    assert html =~ "2 running"
+    assert html =~ ~r/<details class="jp-fold jp-idle">\s*<summary>1 idle worker/
   end
 
   test "calm list: running rows, finished folded, links to the sheet" do
