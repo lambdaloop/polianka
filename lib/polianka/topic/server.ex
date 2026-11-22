@@ -227,6 +227,7 @@ defmodule Polianka.Topic.Server do
         st = Enum.reduce(fresh, st, &fold/2)
         st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
         broadcast(st, fresh)
+        wake_delegated(st, fresh)
         {:ok, seqs, st}
 
       other ->
@@ -439,6 +440,18 @@ defmodule Polianka.Topic.Server do
     mod = get_in(ask, ["gate", "module"])
     folder = topic_folder(st)
 
+    cond do
+      is_map(ask["audit"]) and is_binary(folder) ->
+        r = Polianka.Root.Audit.on_answer(folder, ask, ans)
+        deliver = r["deliver"] || ""
+        {:ok, st, if(deliver == "", do: cmd, else: put_in(cmd, ["args", "extra"], deliver))}
+
+      true ->
+        gate_module_answer(st, ask, ans, cmd, mod, folder)
+    end
+  end
+
+  defp gate_module_answer(st, ask, ans, cmd, mod, folder) do
     if mod in ["spec", "fix"] and is_binary(folder) do
       {r, evs} = run_gate(st, folder, mod, ask, ans)
       evs = evs ++ agreement_events(st, r, ask)
@@ -489,6 +502,20 @@ defmodule Polianka.Topic.Server do
   end
 
   defp agreement_events(_st, _r, _ask), do: []
+
+  # Native topics: a new card from a session under an active delegation wakes the manager (TS
+  # root.ts wakeForDelegatedCard). Delivered off-process via MFA so the server never blocks.
+  defp wake_delegated(%{native: nil}, _fresh), do: :ok
+
+  defp wake_delegated(st, fresh) do
+    for %{"type" => "ask.created", "payload" => %{"id" => id}} <- fresh,
+        ask = Enum.find(st.proj_mod.rows(st.proj, "asks"), &(&1["id"] == id)),
+        ask != nil do
+      Task.start(Polianka.Core.ToolHandler.Tools, :wake_for_delegated_card, [st.proj, st.topic, ask, now_iso()])
+    end
+
+    :ok
+  end
 
   defp topic_folder(st) do
     case Enum.find(st.proj_mod.rows(st.proj, "topics"), &(&1["id"] == st.topic)) do
@@ -783,6 +810,7 @@ defmodule Polianka.Topic.Server do
         st = Enum.reduce(fresh, st, &fold/2)
         st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
         broadcast(st, fresh)
+        wake_delegated(st, fresh)
         catch_up(st)
     end
   end
