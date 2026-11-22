@@ -925,7 +925,6 @@ defmodule PoliankaWeb.SessionLive do
               </div>
             </div>
           </div>
-          <p :if={is_integer(assigns[:seen_prev]) and is_integer(assigns[:seen_now]) and @seen_now > @seen_prev} id={"unseen-#{@nid}"} class="tiny muted unseen" data-seen={@seen_prev}>New since your last visit</p>
           <ul :if={(assigns[:cmds] || []) != []} id={"cmdq-#{@nid}"} class="cmdq tiny muted" aria-label="Command queue">
             <li :for={c <- @cmds} id={"cmd-#{c["id"]}"} class={"cmd-#{c["status"]}"}>
               <span class="chip">{c["op"]}</span> <span>{c["status"]}</span>
