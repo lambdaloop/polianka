@@ -95,6 +95,13 @@ defmodule Polianka.Jcode.DaemonTest do
     assert Polianka.Jcode.Daemon.inherited_jcode_vars(env, sys) == ["JCODE_DEBUG_CONTROL"]
   end
 
+  test "the daemon env matches the TS host settings" do
+    env = Polianka.Jcode.Daemon.launch_env([home: "/h", edge: "e"], "/r", %{api: "/a", main: "/m"})
+    for kv <- [{"JCODE_DISABLE_TELEMETRY", "1"}, {"JCODE_INSTALL_DIR", ""},
+               {"JCODE_WEBSEARCH_PREFER_NATIVE", "0"}, {"JCODE_SWARM_MODEL", "inherit"}],
+        do: assert(kv in env)
+  end
+
   defp poll(fun, ms \\ 10_000) do
     deadline = System.monotonic_time(:millisecond) + ms
     Stream.repeatedly(fn -> fun.() end)
