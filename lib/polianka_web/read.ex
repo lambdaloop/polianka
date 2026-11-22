@@ -353,7 +353,8 @@ defmodule PoliankaWeb.Read do
 
   @doc """
   Model picker data for `nid`: `%{models: [catalog entry], current: model, thinking: level, effort, error: nil | msg}`.
-  The catalog is the root's `get_available_models` rpc answer, cached per topic for #{div(@models_ttl_ms, 1000)} s
+  The catalog is the session's own `get_available_models` rpc answer (a jcode child: its host; else the root
+  registry), cached per session for #{div(@models_ttl_ms, 1000)} s
   (`refresh: true` bypasses the cache). Offline topic or no answer within the timeout: last cached list (or [])
   with `error` set; never fails the whole read.
   """
@@ -363,7 +364,9 @@ defmodule PoliankaWeb.Read do
 
     with {:ok, s} <- node(nid, opts) do
       tid = s["topic"]
-      {models, err} = catalog(tid, opts[:refresh] == true, t)
+      # a refresh makes jcode re-discover every provider (about 5 s): it gets a longer wait
+      t = if opts[:refresh] == true, do: max(t, 15_000), else: max(t, 5_000)
+      {models, err} = catalog(tid, nid, opts[:refresh] == true, t)
       {:ok, %{models: models, current: s["model"], thinking: s["thinking"], effort: s["effort"], error: err}}
     end
   end
@@ -584,8 +587,8 @@ defmodule PoliankaWeb.Read do
 
   # ---- model catalog (per topic, :persistent_term; written at most once a minute per topic)
 
-  defp catalog(tid, refresh, t) do
-    key = {__MODULE__, :models, tid}
+  defp catalog(tid, nid, refresh, t) do
+    key = {__MODULE__, :models, tid, nid}
     now = System.monotonic_time(:millisecond)
     cached = :persistent_term.get(key, nil)
 
@@ -596,7 +599,7 @@ defmodule PoliankaWeb.Read do
       _ ->
         last = if cached, do: elem(cached, 1), else: []
 
-        case PoliankaWeb.Actions.list_models(tid, refresh, t) do
+        case PoliankaWeb.Actions.list_models(tid, refresh, t, nid) do
           {:ok, models} ->
             :persistent_term.put(key, {now, models})
             {models, nil}

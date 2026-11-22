@@ -254,19 +254,27 @@ defmodule PoliankaWeb.Actions do
   end
 
   @doc false
-  # used by Read.models/2: root rpc get_available_models, waits for the answer
-  def list_models(tid, refresh, t) do
+  # used by Read.models/2: rpc get_available_models to the session itself (TS answers a jcode child from its own host,
+  # a pi child from the root registry), else the root; waits for the answer. A done command carries it under "data".
+  def list_models(tid, refresh, t, node \\ nil) do
     rpc = if refresh, do: %{"type" => "get_available_models", "refresh" => true}, else: %{"type" => "get_available_models"}
+    sent = if is_binary(node), do: cmd(tid, node, "rpc", %{"rpc" => rpc}, timeout: t), else: root_cmd(tid, "rpc", %{"rpc" => rpc}, timeout: t)
 
-    with {:ok, id} <- root_cmd(tid, "rpc", %{"rpc" => rpc}, timeout: t) do
+    with {:ok, id} <- sent do
       case safe(fn -> Topic.await_command(tid, id, t) end) do
-        {:ok, %{"status" => "ok"} = c} -> {:ok, get_in(c, ["result", "models"]) || get_in(c, ["result", "data", "models"]) || []}
+        {:ok, %{"status" => s} = c} when s in ["ok", "applied"] -> {:ok, catalog_of(c["data"]) || catalog_of(c["result"]) || []}
+        {:ok, %{"status" => s} = c} when s in ["queued", "sent", "pending", nil] -> {:error, c["error"] || :no_answer}
         {:ok, %{} = c} -> {:error, c["error"] || c["status"]}
         {:error, e} -> {:error, e}
         other -> {:error, other}
       end
     end
   end
+
+  defp catalog_of(%{"models" => l}) when is_list(l), do: l
+  defp catalog_of(%{"data" => d}), do: catalog_of(d)
+  defp catalog_of(%{"result" => d}), do: catalog_of(d)
+  defp catalog_of(_), do: nil
 
 
   # ------------------------------------------------------------------ jobs dialog A: job_tail / job_stop

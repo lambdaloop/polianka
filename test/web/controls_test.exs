@@ -87,6 +87,19 @@ defmodule PoliankaWeb.ControlsTest do
       assert s.assigns.state == :applied
     end
 
+    test "groups the list by provider with readable names, cost tiers and the current model marked" do
+      s = sock(ModelPicker, %{id: "mp", node: @node, read: Fake, actions: Fake})
+      {:noreply, s} = ModelPicker.handle_event("open", %{}, s)
+      h = html(ModelPicker, s)
+      assert h =~ ~s(<optgroup label="Anthropic">) and h =~ ~s(<optgroup label="OpenAI">)
+      assert h =~ ~r/Opus 4 · top · current/
+      assert ModelPicker.pretty("claude-opus-5-5") == "Claude Opus 5.5"
+      assert ModelPicker.pretty("gpt-6.1-sol") == "GPT-6.1 Sol"
+      assert ModelPicker.pretty("deepseek-v4-flash") == "DeepSeek V4 Flash"
+      assert ModelPicker.label(%{"id" => "claude-opus-5-5", "name" => "claude-opus-5-5"}) == "Claude Opus 5.5"
+      assert ModelPicker.label(%{"id" => "gpt-6-luna", "name" => "GPT-6 Luna"}) == "GPT-6 Luna"
+    end
+
     test "offline read shows the error, never crashes" do
       s = sock(ModelPicker, %{id: "mp", node: %{@node | id: "n_off"}, read: Fake, actions: Fake})
       {:noreply, s} = ModelPicker.handle_event("open", %{}, s)

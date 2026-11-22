@@ -79,7 +79,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     mod = read_mod(a)
 
     res =
-      safe(2_500, fn ->
+      safe(if(refresh, do: 16_000, else: 6_000), fn ->
         if refresh and function_exported?(mod, :models, 2), do: mod.models(nid, refresh: true), else: mod.models(nid)
       end)
 
@@ -115,6 +115,56 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     Enum.find(refs, &(&1 == m)) || Enum.find(refs, &(model_short(&1) == model_short(m)))
   end
 
+  @doc false
+  # providers in first-seen order (the catalog's own order, current provider first), models in catalog order
+  def groups(models) do
+    models
+    |> Enum.with_index()
+    |> Enum.group_by(fn {m, _} -> to_string(get(m, :provider) || "other") end)
+    |> Enum.sort_by(fn {_, [{_, i} | _]} -> i end)
+    |> Enum.map(fn {p, l} -> {p, Enum.map(l, &elem(&1, 0))} end)
+  end
+
+  @provs %{"anthropic" => "Anthropic", "claude" => "Anthropic", "openai" => "OpenAI", "openai-codex" => "OpenAI (Codex)",
+           "deepseek" => "DeepSeek", "google" => "Google", "gemini" => "Google", "openrouter" => "OpenRouter", "xai" => "xAI"}
+  @doc false
+  def prov_label(p), do: Map.get(@provs, p, p)
+
+  @doc "Readable model name: the catalog's name, or one made from a bare id (claude-opus-5-5 → Claude Opus 5.5)."
+  def label(m) do
+    id = to_string(get(m, :id) || "")
+    name = get(m, :name)
+    if is_binary(name) and name != "" and name != id, do: name, else: pretty(id)
+  end
+
+  @upper ~w(gpt glm o1 o3 o4)
+  @doc false
+  def pretty(id) do
+    id
+    |> String.split(["-", "_"], trim: true)
+    |> Enum.reduce([], fn w, acc ->
+      case acc do
+        [prev | rest] when w != "" -> if digits?(w) and digits?(prev), do: [prev <> "." <> w | rest], else: [w | acc]
+        _ -> [w | acc]
+      end
+    end)
+    |> Enum.reverse()
+    |> Enum.map(fn w -> if w in @upper, do: String.upcase(w), else: String.capitalize(w) end)
+    |> Enum.join(" ")
+    |> String.replace(~r/^GPT (\d)/, "GPT-\\1")
+    |> String.replace("Deepseek", "DeepSeek")
+  end
+
+  defp digits?(w), do: w =~ ~r/^\d+(\.\d+)?$/
+
+  # "$".."$$$" cost tiers are shown; a subscription's "free" says nothing
+  defp tier(m) do
+    case get(m, :tier) do
+      t when is_binary(t) and t not in ["", "free"] -> " · #{t}"
+      _ -> ""
+    end
+  end
+
   @impl true
   def render(assigns) do
     a = assigns
@@ -140,7 +190,9 @@ defmodule PoliankaWeb.Controls.ModelPicker do
           </div>
           <div class="mp-row">
             <select name="model" form={@form} data-mp-model aria-label="model">
-              <option :for={m <- @models} value={ref(m)} selected={ref(m) == @sel_model} data-reasoning={if get(m, :reasoning) == false, do: "0"}>{get(m, :name) || get(m, :id)}{if get(m, :tier), do: " · #{get(m, :tier)}"}{if ref(m) == @dflt, do: " · default"}</option>
+              <optgroup :for={{prov, ms} <- groups(@models)} label={prov_label(prov)}>
+                <option :for={m <- ms} value={ref(m)} selected={ref(m) == @sel_model} data-reasoning={if get(m, :reasoning) == false, do: "0"}>{label(m)}{tier(m)}{if ref(m) == @cur, do: " · current"}{if ref(m) == @dflt, do: " · default"}</option>
+              </optgroup>
               <option :if={@cur && !@cur_listed} value={@cur} selected={@sel_model == @cur}>{model_short(@cur)} · current (not in the available list)</option>
             </select>
             <select name="thinking" form={@form} data-mp-think aria-label="thinking level">
