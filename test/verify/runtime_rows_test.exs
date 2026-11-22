@@ -1,0 +1,90 @@
+defmodule Polianka.Verify.RuntimeRowsTest do
+  # verify lane: probes parity rows against Edge.Runtime ops (R17 R20 R21 R42-R46 R49 R53)
+  use ExUnit.Case, async: false
+  alias Polianka.Edge.Runtime
+
+  defmodule FakeSession do
+    @moduledoc false
+    def send_message(id, text), do: note({:send_message, id, text})
+    def answer(id, text), do: (note({:answer, id, text}); Process.get(:answer_reply, {:error, :no_question}))
+    def request(id, body), do: note({:request, id, body})
+    def resume(id), do: note({:resume, id})
+    def info(id), do: (note({:info, id}); %{status: :persistent_term.get({__MODULE__, :status}, :working)})
+    defp note(m), do: (send(:persistent_term.get({__MODULE__, :test}), {:fake, m}); :ok)
+  end
+
+  setup do
+    for {name, spec} <- [{Polianka.Tasks, {Task.Supervisor, name: Polianka.Tasks}}], Process.whereis(name) == nil,
+        do: start_supervised!(spec)
+    root = Path.join(System.tmp_dir!(), "pe-runtime-#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf!(root) end)
+    me = self()
+    :persistent_term.put({FakeSession, :test}, me)
+    opts = [
+      name: :"rt#{System.unique_integer([:positive])}", root: root, edge: "e1",
+      start: fn o -> send(me, {:start, o}); {:ok, self()} end,
+      stop: fn id -> send(me, {:stop, id}); :ok end,
+      session: FakeSession,
+      publish: fn sid, topic, ev -> send(me, {:pub, sid, topic, ev}) end
+    ]
+    {:ok, root: root, opts: opts}
+  end
+
+  defp start(c, extra \\ []) do
+    opts = Keyword.merge(c.opts, extra)
+    pid = start_supervised!({Runtime, opts}, id: opts[:name])
+    {pid, opts[:name]}
+  end
+
+  defp spawn_cmd(sid, extra \\ %{}),
+    do: Map.merge(%{"op" => "spawn", "session" => sid, "topic" => "t1", "role" => "worker", "name" => "w",
+                    "spawn" => %{"task" => "do it", "done_when" => "done"}}, extra)
+
+  defp unknown?(r), do: match?(%{"error" => "unknown op" <> _}, r) or (is_map(r) and inspect(r) =~ "unknown op")
+
+  test "R17: pause publishes session.paused", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("p1"))
+    assert_receive {:start, _}
+    assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "pause", "session" => "p1"})
+    assert_receive {:pub, "p1", "t1", %{"type" => "session.paused"}}
+  end
+
+  @tag :pending_fix
+  @tag skip: "pending_fix: R17 pause/pause_all publish no control.applied"
+  test "R17: pause emits control.applied", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("p1"))
+    Runtime.handle(rt, %{"op" => "pause", "session" => "p1"})
+    assert_receive {:pub, _, "t1", %{"type" => "control.applied"}}
+  end
+
+  test "R20: set_mode publishes mode.changed", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("o1"))
+    assert_receive {:fake, {:send_message, "o1", _}}
+    Runtime.handle(rt, %{"op" => "set_mode", "session" => "o1", "args" => %{"mode" => "build"}})
+    assert_receive {:pub, "o1", "t1", %{"type" => "mode.changed"}}
+  end
+
+  @tag :pending_fix
+  @tag skip: "pending_fix: R20 no polianka.mode note delivered to the agent"
+  test "R20: set_mode tells the agent", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("o1"))
+    assert_receive {:fake, {:send_message, "o1", _}}
+    Runtime.handle(rt, %{"op" => "set_mode", "session" => "o1", "args" => %{"mode" => "build"}})
+    assert_receive {:fake, {:send_message, "o1", text}}
+    assert text =~ "polianka.mode"
+  end
+
+  # rows whose ops the runtime does not know yet; each probe flips when ported
+  for {row, op} <- [{"R21", "presence"}, {"R42", "edit_doc"}, {"R44", "revert_commit"}, {"R44", "request_review"},
+                    {"R45", "watch_ctl"}, {"R45", "intent_resolve"}, {"R49", "transcript_pull"}, {"R49", "subagent_pull"}] do
+    test "#{row}: op #{op} is still unknown (probe)", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, spawn_cmd("x1"))
+      assert unknown?(Runtime.handle(rt, %{"op" => unquote(op), "session" => "x1", "topic" => "t1", "args" => %{}}))
+    end
+  end
+end
