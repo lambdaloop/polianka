@@ -335,7 +335,8 @@ defmodule Polianka.Edge.Runtime do
 
   defp apply_cmd(op, c, st) when op in ["rpc", "send"] do
     r = c["rpc"] || get_in(c, ["args", "rpc"]) || c["args"] || c
-    with_live(c, st, fn s -> run(st, fn -> rpc(st, s, r) end) end)
+    cid = c["cmd_id"] || c["id"]
+    with_live(c, st, fn s -> run(st, fn -> rpc(st, s, r, cid) end) end)
   end
 
   defp apply_cmd(op, c, st) when op in ["set_model", "set_thinking_level"] do
@@ -753,15 +754,19 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  defp rpc(st, s, r) do
+  defp rpc(st, s, r, cid \\ nil) do
     m = mod(st)
     id = s["id"]
+    # the hub command id lands on the durable user event (the transcript shows the prompt once)
+    send = fn msg ->
+      if is_binary(cid) and function_exported?(m, :send_message, 3), do: m.send_message(id, msg, cmd_id: cid), else: m.send_message(id, msg)
+    end
     for req <- rpc_requests(r) do
       case req do
-        {:send, msg} when is_binary(msg) -> m.send_message(id, msg)
+        {:send, msg} when is_binary(msg) -> send.(msg)
         {:steer, msg} when is_binary(msg) ->
           case safe_info(m, id) do
-            %{status: :idle} -> m.send_message(id, msg)
+            %{status: :idle} -> send.(msg)
             _ -> m.request(id, %{req: "soft_interrupt", content: msg, urgent: false})
           end
         {:request, body} -> m.request(id, body)
