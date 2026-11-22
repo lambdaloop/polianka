@@ -3,8 +3,7 @@ defmodule PoliankaWeb.BlobControllerTest do
   alias Polianka.{Blobs, EventStore}
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "pe_blob_#{System.unique_integer([:positive])}")
-    File.mkdir_p!(dir)
+    dir = PoliankaWeb.Fixtures.tmp_dir!("pe_blob")
     name = :blob_test_store
     start_supervised!({EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off})
     Application.put_env(:polianka, :blob_store, name)

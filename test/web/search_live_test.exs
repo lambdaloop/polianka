@@ -28,8 +28,7 @@ defmodule PoliankaWeb.SearchLiveTest do
   end
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "pe-search-live-#{System.unique_integer([:positive])}")
-    File.mkdir_p!(dir)
+    dir = PoliankaWeb.Fixtures.tmp_dir!("pe-search-live")
     {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil)
     Process.unlink(store)
 

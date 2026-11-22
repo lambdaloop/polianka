@@ -9,8 +9,7 @@ defmodule PoliankaWeb.ExtHttpTest do
   end
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "pe_exth_#{System.unique_integer([:positive])}")
-    File.mkdir_p!(dir)
+    dir = PoliankaWeb.Fixtures.tmp_dir!("pe_exth")
     Application.put_env(:polianka, HostStore, path: Path.join(dir, "ext_hosts.db"))
     old_dd = Application.get_env(:polianka, :data_dir)
     Application.put_env(:polianka, :data_dir, dir)
