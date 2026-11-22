@@ -30,6 +30,17 @@ defmodule Polianka.Core.ToolHandler do
   require Logger
 
   @cache 4096
+  # projection checkpoint: row in the store's `checkpoints` table (its `seq` column holds the
+  # events rowid covered), written every @ckpt_every applied events / @ckpt_ms and on terminate
+  @ckpt_key "__core.tool_handler__"
+  @ckpt_version 1
+  @ckpt_every 5_000
+  @ckpt_ms 60_000
+  # small replay pages so other store callers interleave with the rebuild
+  @page 250
+
+  @doc "Checkpoint row key in the store's checkpoints table."
+  def checkpoint_key, do: @ckpt_key
 
   def start_link(opts \\ []) do
     name = Keyword.get(opts, :name, __MODULE__)
@@ -54,8 +65,19 @@ defmodule Polianka.Core.ToolHandler do
       topic: opts[:topic],
       applied: MapSet.new(),
       replies: %{},
-      order: :queue.new()
+      order: :queue.new(),
+      # events rowid fully covered by proj/applied (store-wide, rowid order)
+      rowid: 0,
+      since_ckpt: 0,
+      # a given projection is not derived from the store: never persist it as the store's
+      ckpt: Keyword.get(opts, :checkpoint, not Keyword.has_key?(opts, :projection)),
+      ckpt_every: Keyword.get(opts, :checkpoint_every, @ckpt_every),
+      page: Keyword.get(opts, :page, @page),
+      last_replay: nil
     }
+
+    Process.flag(:trap_exit, true)
+    if st.ckpt, do: Process.send_after(self(), :checkpoint_tick, Keyword.get(opts, :checkpoint_ms, @ckpt_ms))
 
     # Follow every other writer's commits (topic hosts, edge link) so replies never read a stale
     # projection; subscribed before the replay, so nothing falls between replay and live (ids dedupe).
@@ -74,24 +96,17 @@ defmodule Polianka.Core.ToolHandler do
   @impl true
   def handle_continue(:replay, st) do
     t0 = System.monotonic_time(:millisecond)
-    ref = make_ref()
-    Process.put(ref, {st.proj, st.applied, 0})
+    {st, from} = restore(st)
 
-    res =
-      Polianka.EventStore.Reader.stream(st.store, :all, fn ev ->
-        {proj, applied, n} = Process.get(ref)
-
-        unless MapSet.member?(applied, ev["id"]),
-          do: Process.put(ref, {Projection.apply(proj, ev), MapSet.put(applied, ev["id"]), n + 1})
-      end)
-
-    {proj, applied, n} = Process.delete(ref)
-    ms = System.monotonic_time(:millisecond) - t0
-
-    case res do
-      :ok ->
-        Logger.info("tool handler: projection rebuilt from #{n} events in #{ms} ms")
-        {:noreply, %{st | proj: proj, applied: applied}}
+    case catch_up(st) do
+      {:ok, st2, n} ->
+        ms = System.monotonic_time(:millisecond) - t0
+        info = %{from: from, events: n, ms: ms, rowid: st2.rowid}
+        Logger.info("tool handler: projection #{if from == :checkpoint, do: "restored from checkpoint + #{n} tail events", else: "rebuilt from #{n} events"} in #{ms} ms")
+        st2 = %{st2 | last_replay: info}
+        # a full rebuild is expensive: persist right away so the next boot only replays the tail
+        st2 = if from == :full and n > 0, do: checkpoint(st2), else: st2
+        {:noreply, st2}
 
       e ->
         # a half-built projection would answer reads wrongly: crash and let the
@@ -100,15 +115,122 @@ defmodule Polianka.Core.ToolHandler do
     end
   end
 
+  # {st, :checkpoint | :full}; anything wrong with the stored term means a full rebuild
+  defp restore(%{ckpt: false} = st), do: {st, :full}
+  defp restore(%{rowid: r} = st) when r > 0, do: {st, :live}
+
+  defp restore(st) do
+    case safe(fn -> Polianka.EventStore.checkpoint_get(st.store, @ckpt_key) end) do
+      {rowid, {:tool_handler_ckpt, @ckpt_version, pver, proj, applied}}
+      when is_integer(rowid) and is_struct(applied, MapSet) ->
+        if pver == proj_version() do
+          {%{st | proj: proj, applied: applied, rowid: rowid}, :checkpoint}
+        else
+          Logger.info("tool handler: checkpoint projection version changed, full rebuild")
+          {st, :full}
+        end
+
+      nil ->
+        {st, :full}
+
+      other ->
+        Logger.warning("tool handler: unusable checkpoint (#{inspect(other, limit: 5) |> String.slice(0, 200)}), full rebuild")
+        {st, :full}
+    end
+  end
+
+  # Apply every event with rowid > st.rowid, one small store call per page.
+  defp catch_up(st), do: catch_up(st, 0)
+
+  defp catch_up(st, n) do
+    sql = "SELECT #{Enum.join(Polianka.EventStore.Sql.event_cols(), ", ")} FROM events WHERE rowid > ?1 ORDER BY rowid LIMIT ?2"
+
+    case Polianka.EventStore.Reader.q(st.store, sql, [st.rowid, st.page], 10_000) do
+      {:ok, []} ->
+        {:ok, st, n}
+
+      {:ok, rows} ->
+        {proj, applied, k} =
+          Enum.reduce(rows, {st.proj, st.applied, 0}, fn row, {proj, applied, k} ->
+            ev = Polianka.EventStore.Reader.decode(row)
+
+            if MapSet.member?(applied, ev["id"]),
+              do: {proj, applied, k},
+              else: {Projection.apply(proj, ev), MapSet.put(applied, ev["id"]), k + 1}
+          end)
+
+        st = %{st | proj: proj, applied: applied, rowid: hd(List.last(rows)), since_ckpt: st.since_ckpt + k}
+        # let the store writer and other schedulers' callers in between pages
+        :erlang.yield()
+        if length(rows) < st.page, do: {:ok, st, n + k}, else: catch_up(st, n + k)
+
+      e ->
+        e
+    end
+  end
+
+  # Catch up to the store's current end (live events reach us via PubSub without a rowid, so the
+  # covered rowid is only known after reading the tail; ids dedupe), then persist.
+  defp checkpoint(%{ckpt: false} = st), do: st
+
+  defp checkpoint(st) do
+    case safe(fn -> catch_up(st) end) do
+      {:ok, st, _} ->
+        term = {:tool_handler_ckpt, @ckpt_version, proj_version(), st.proj, st.applied}
+
+        case safe(fn -> Polianka.EventStore.checkpoint_put(st.store, @ckpt_key, st.rowid, term, 30_000) end) do
+          {:error, e} -> Logger.warning("tool handler: checkpoint failed: #{inspect(e)}")
+          _ -> :ok
+        end
+
+        %{st | since_ckpt: 0}
+
+      e ->
+        Logger.warning("tool handler: checkpoint catch-up failed: #{inspect(e)}")
+        st
+    end
+  end
+
+  # the projection's term shape is tied to its code: any change invalidates old checkpoints
+  defp proj_version, do: Projection.module_info(:md5)
+
+  defp safe(f) do
+    f.()
+  rescue
+    e -> {:error, e}
+  catch
+    :exit, r -> {:error, r}
+  end
+
+  @doc "How the last replay went: %{from: :checkpoint | :full, events: n, ms: ms, rowid: r}."
+  def last_replay(server \\ __MODULE__), do: GenServer.call(server, :last_replay)
+
+  @doc "Write a checkpoint now (tests, shutdown hooks)."
+  def checkpoint_now(server \\ __MODULE__), do: GenServer.call(server, :checkpoint_now, 60_000)
+
+  @impl true
+  # only once the projection is complete (a crash mid-replay must not trigger a rebuild here)
+  def terminate(_reason, %{last_replay: %{}} = st), do: checkpoint(st)
+  def terminate(_reason, _st), do: :ok
+
   @impl true
   def handle_info({:appended, _topic, events}, st) do
     {:noreply,
-     Enum.reduce(events, st, fn ev, st ->
+     events
+     |> Enum.reduce(st, fn ev, st ->
        if MapSet.member?(st.applied, ev["id"]),
          do: st,
-         else: %{st | proj: Projection.apply(st.proj, ev), applied: MapSet.put(st.applied, ev["id"])}
-     end)}
+         else: %{st | proj: Projection.apply(st.proj, ev), applied: MapSet.put(st.applied, ev["id"]), since_ckpt: st.since_ckpt + 1}
+     end)
+     |> maybe_checkpoint()}
   end
+
+  def handle_info(:checkpoint_tick, st) do
+    Process.send_after(self(), :checkpoint_tick, @ckpt_ms)
+    {:noreply, if(st.since_ckpt > 0, do: checkpoint(st), else: st)}
+  end
+
+  def handle_info({:EXIT, _pid, reason}, st) when reason not in [:normal], do: {:stop, reason, st}
 
   def handle_info(:resubscribe, st) do
     if Polianka.PubSubSafe.subscribe(Polianka.EventStore.events_channel()) == :ok do
@@ -123,6 +245,8 @@ defmodule Polianka.Core.ToolHandler do
 
   @impl true
   def handle_call(:projection, _from, st), do: {:reply, st.proj, st}
+  def handle_call(:last_replay, _from, st), do: {:reply, st.last_replay, st}
+  def handle_call(:checkpoint_now, _from, st), do: {:reply, :ok, checkpoint(st)}
 
   def handle_call({:handle, frame, topic}, _from, st) do
     req_id = is_map(frame) && frame["req_id"]
@@ -175,10 +299,14 @@ defmodule Polianka.Core.ToolHandler do
         st
       else
         ev = ev |> Map.put("topic", topic) |> Map.put("seq", seq) |> Map.put_new("received_at", ev["ts"])
-        %{st | proj: Projection.apply(st.proj, ev), applied: MapSet.put(st.applied, ev["id"])}
+        %{st | proj: Projection.apply(st.proj, ev), applied: MapSet.put(st.applied, ev["id"]), since_ckpt: st.since_ckpt + 1}
       end
     end)
+    |> maybe_checkpoint()
   end
+
+  defp maybe_checkpoint(%{since_ckpt: n, ckpt_every: e} = st) when n >= e, do: checkpoint(st)
+  defp maybe_checkpoint(st), do: st
 
   defp remember(st, req_id, reply) do
     order = :queue.in(req_id, st.order)

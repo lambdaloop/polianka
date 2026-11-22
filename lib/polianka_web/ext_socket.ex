@@ -106,16 +106,35 @@ defmodule PoliankaWeb.ExtSocket.Conn do
         close(4000, "bad_frame", st)
 
       true ->
-        with {:ok, pid} <- Topic.ensure_started(tid),
-             {:ok, frames} <- Topic.call(tid, {:hello, self(), f}, @call_timeout) do
-          Process.send_after(self(), :ping, opt(:ping_ms, 15_000))
-          st = %{st | topic: tid, server: pid}
-          {:push, Enum.map(frames, &{:text, JSON.encode!(&1)}), st}
-        else
-          {:error, code, reason} when is_integer(code) -> close(code, reason, st)
-          other ->
-            Logger.error("ext hello for #{tid} failed: #{inspect(other)}")
+        # replaying a topic for a hello is a burst of store calls on the single writer: at most
+        # 2 run at once (Polianka.Admission), the rest queue (bounded) or are told to come back
+        adm = [server: opt(:admission, Polianka.Admission)]
+
+        case Polianka.Admission.run(tid, fn -> hello(tid, f) end, adm) do
+          {:ok, {:ok, pid, frames}} ->
+            Polianka.Admission.clear(tid, adm)
+            Process.send_after(self(), :ping, opt(:ping_ms, 15_000))
+            st = %{st | topic: tid, server: pid}
+            {:push, Enum.map(frames, &{:text, JSON.encode!(&1)}), st}
+
+          {:ok, {:error, code, reason}} when is_integer(code) ->
+            close(code, reason, st)
+
+          {:ok, other} ->
+            # a store timeout: refuse this topic's hellos for a jittered 5-30 s so the root's
+            # reconnects cannot keep re-triggering the replay against a busy writer
+            if timeout?(other) do
+              ms = Polianka.Admission.cooldown(tid, adm)
+              Logger.warning("ext hello for #{tid} timed out (#{inspect(other)}), cooling down #{ms} ms")
+            else
+              Logger.error("ext hello for #{tid} failed: #{inspect(other)}")
+            end
+
             close(1011, "topic_unavailable", st)
+
+          {:error, why, retry_ms} ->
+            Logger.info("ext hello for #{tid} deferred (#{why}, retry in ~#{retry_ms} ms)")
+            close(1013, "try_again", st)
         end
     end
   end
@@ -193,6 +212,25 @@ defmodule PoliankaWeb.ExtSocket.Conn do
   end
 
   defp frame(_t, _f, st), do: {:ok, st}
+
+  defp hello(tid, f) do
+    with {:ok, pid} <- Topic.ensure_started(tid),
+         {:ok, frames} <- Topic.call(tid, {:hello, self(), f}, @call_timeout) do
+      {:ok, pid, frames}
+    end
+  catch
+    :exit, r -> {:exit, r}
+  end
+
+  defp timeout?(r) do
+    case r do
+      {:error, :timeout} -> true
+      {:error, {:timeout, _}} -> true
+      {:exit, {:timeout, _}} -> true
+      {:exit, :timeout} -> true
+      _ -> false
+    end
+  end
 
   # ---- info
 

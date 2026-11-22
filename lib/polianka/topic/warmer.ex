@@ -7,25 +7,57 @@ defmodule Polianka.Topic.Warmer do
   """
   require Logger
 
+  @key {__MODULE__, :state}
+  @concurrency 2
+
+  @doc """
+  Warm-up progress: `%{started: ms | nil, done: n, total: n | nil, finished_at: ms | nil}`
+  (system ms; `nil` total while the topic list loads). `nil` when warm-up never ran.
+  """
+  def state, do: :persistent_term.get(@key, nil)
+
+  @doc "\"warming up N/M\" while running, nil otherwise."
+  def label do
+    case state() do
+      %{finished_at: nil, done: d, total: t} -> "warming up #{d}/#{t || "?"}"
+      _ -> nil
+    end
+  end
+
+  defp put(m), do: :persistent_term.put(@key, m)
+
   def child_spec(_), do: %{id: __MODULE__, start: {Task, :start_link, [&run/0]}, restart: :temporary}
 
-  def run do
+  def run(opts \\ []) do
     t0 = System.monotonic_time(:millisecond)
+    start = Keyword.get(opts, :start, &Polianka.Topic.ensure_started/1)
+    put(%{started: System.system_time(:millisecond), done: 0, total: nil, finished_at: nil})
 
     tids =
-      case Polianka.EventStore.Reader.q(Polianka.Topic.store_name(), "SELECT DISTINCT topic FROM events WHERE topic IS NOT NULL", [], 60_000) do
+      case opts[:topics] || Polianka.EventStore.Reader.q(Polianka.Topic.store_name(), "SELECT DISTINCT topic FROM events WHERE topic IS NOT NULL", [], 60_000) do
+        tids when is_list(tids) -> tids
         {:ok, rows} -> Enum.map(rows, &hd/1)
         e -> Logger.warning("topic warm-up skipped: #{inspect(e)}") && []
       end
 
+    put(%{state() | total: length(tids)})
+
+    # 2 at a time: each replay is a run of store calls on the single writer, more just queue there
     tids
-    |> Task.async_stream(&Polianka.Topic.ensure_started/1, max_concurrency: 4, timeout: 30_000, on_timeout: :kill_task)
+    |> Task.async_stream(start, max_concurrency: Keyword.get(opts, :concurrency, @concurrency), timeout: 60_000, on_timeout: :kill_task, ordered: false)
+    |> Stream.each(fn _ -> put(%{state() | done: state().done + 1}) end)
     |> Stream.run()
+
+    finish()
 
     Logger.info("topic warm-up started #{length(tids)} topics in #{System.monotonic_time(:millisecond) - t0} ms")
   rescue
-    e -> Logger.warning("topic warm-up failed: #{Exception.message(e)}")
+    e -> finish(); Logger.warning("topic warm-up failed: #{Exception.message(e)}")
   catch
-    :exit, r -> Logger.warning("topic warm-up failed: #{inspect(r)}")
+    :exit, r -> finish(); Logger.warning("topic warm-up failed: #{inspect(r)}")
+  end
+
+  defp finish do
+    put(Map.put(state() || %{started: nil, done: 0, total: 0}, :finished_at, System.system_time(:millisecond)))
   end
 end
