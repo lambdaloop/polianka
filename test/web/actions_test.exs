@@ -33,6 +33,9 @@ defmodule PoliankaWeb.ActionsTest do
     check(c, Actions.send(c.child, "hi", mode: :steer), "rpc", %{"rpc" => %{"type" => "steer", "message" => "hi"}})
     check(c, Actions.abort(c.child), "rpc", %{"rpc" => %{"type" => "abort"}})
     check(c, Actions.answer_ask(c.ask, "A", t), "answer_ask", %{"ask" => c.ask, "option" => "A"})
+    # access/action/start cards carry %{"id", "label"} options: the root gets the id, from either
+    check(c, Actions.answer_ask(c.access_ask, "allow", t), "answer_ask", %{"ask" => c.access_ask, "option" => "allow"})
+    check(c, Actions.answer_ask(c.access_ask, "Deny", t), "answer_ask", %{"ask" => c.access_ask, "option" => "deny"})
     check(c, Actions.set_model(c.child, "anthropic/opus", "high"), "rpc",
       %{"rpc" => %{"type" => "set_model", "provider" => "anthropic", "modelId" => "opus", "level" => "high"}})
     check(c, Actions.complete(c.child), "complete_session", %{"node" => c.child, "when" => "after_turn", "children" => "complete"})

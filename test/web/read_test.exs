@@ -27,9 +27,9 @@ defmodule PoliankaWeb.ReadTest do
 
   test "node, asks, feed, results, ledger, watches", c do
     assert {:ok, %{"model" => "openai/gpt"}} = Read.node(c.child)
-    assert {:ok, [%{"id" => aid}]} = Read.open_asks(c.child)
-    assert aid == c.ask
-    assert {:ok, [_]} = Read.asks(c.topic, state: "open")
+    assert {:ok, open} = Read.open_asks(c.child)
+    assert Enum.sort(Enum.map(open, & &1["id"])) == Enum.sort([c.ask, c.access_ask])
+    assert {:ok, [_, _]} = Read.asks(c.topic, state: "open")
     assert {:ok, %{items: items}} = Read.feed(c.topic)
     assert Enum.any?(items, &(&1["id"] == c.post))
     assert {:ok, [%{"id" => rid}]} = Read.results(c.topic)

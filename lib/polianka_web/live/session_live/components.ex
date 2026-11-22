@@ -233,6 +233,8 @@ defmodule PoliankaWeb.SessionLive.Components do
     qs = g(a, :questions) || []
     q = g(a, :question) || (qs |> List.first() |> then(&(g(&1, :question) || g(&1, :q))))
     opts = g(a, :options) || (qs |> List.first() |> then(&(g(&1, :options) || [])))
+    # "edit" needs the access editor, which this page does not have yet: offer the other options
+    opts = if to_string(g(a, :irreversible_class)) == "access", do: Enum.reject(opts, &(opt_id(&1) == "edit")), else: opts
     status = to_string(g(a, :status) || "open")
     assigns = assign(assigns, id: to_string(g(a, :id)), take: g(a, :takeaway), q: q, opts: opts, status: status)
 
@@ -247,7 +249,7 @@ defmodule PoliankaWeb.SessionLive.Components do
         <p :if={@q && @q != @take} class="ask-q">{@q}</p>
         <div :if={@status == "open"} class="opts row">
           <button :for={o <- @opts} type="button" class="btn" phx-click="answer" phx-value-ask={@id}
-            phx-value-answer={opt_label(o)}>{opt_label(o)}</button>
+            phx-value-answer={opt_id(o)} title={g(o, :consequence)}>{opt_label(o)}</button>
         </div>
         <form :if={@status == "open"} phx-submit="answer" class="ask-free row">
           <input type="hidden" name="ask" value={@id} />
@@ -258,6 +260,9 @@ defmodule PoliankaWeb.SessionLive.Components do
     </div>
     """
   end
+
+  defp opt_id(o) when is_binary(o), do: o
+  defp opt_id(o), do: to_string(g(o, :id) || g(o, :label) || g(o, :text) || g(o, :value))
 
   defp opt_label(o) when is_binary(o), do: o
   defp opt_label(o), do: to_string(g(o, :label) || g(o, :text) || g(o, :value) || inspect(o))

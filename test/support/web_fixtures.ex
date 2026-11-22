@@ -47,13 +47,15 @@ defmodule PoliankaWeb.Fixtures do
     tid = opts[:topic] || "t_web#{u}"
     root = "s_root#{u}"
     child = "s_child#{u}"
-    ids = %{topic: tid, root: root, child: child, ask: "a_#{u}", post: "p_#{u}", result: "r_#{u}", ledger: "l_#{u}", watch: "w_#{u}"}
+    ids = %{topic: tid, root: root, child: child, ask: "a_#{u}", post: "p_#{u}", result: "r_#{u}", ledger: "l_#{u}", watch: "w_#{u}", access_ask: "a_acc#{u}"}
 
     evs = [
       ev(root, "topic.hello", %{"topic" => %{"id" => tid, "name" => "web-#{u}", "title" => "Web topic #{u}", "root_session" => root}, "host" => "h", "gen" => "g1"}),
       ev(root, "session.spawned", %{"session" => %{"id" => root, "name" => "manager", "title" => "Manager", "model" => "anthropic/claude", "thinking" => "medium", "status" => "idle"}}),
       ev(child, "session.spawned", %{"session" => %{"id" => child, "name" => "worker", "title" => "Worker", "model" => "openai/gpt", "thinking" => "low", "status" => "running", "parent" => root}}),
       ev(child, "ask.created", %{"id" => ids.ask, "node" => child, "takeaway" => "Pick one", "body" => "A or B?", "options" => ["A", "B"], "status" => "open"}),
+      ev(child, "ask.created", %{"id" => ids.access_ask, "node" => child, "takeaway" => "More access", "irreversible_class" => "access", "status" => "open",
+        "options" => [%{"id" => "allow", "label" => "Allow"}, %{"id" => "edit", "label" => "Edit"}, %{"id" => "deny", "label" => "Deny"}]}),
       ev(child, "post.created", %{"id" => ids.post, "node" => child, "takeaway" => "Progress", "text" => "halfway", "level" => "info"}),
       ev(child, "result.created", %{"result" => %{"id" => ids.result, "claim" => "It works", "status" => "proposed"}, "post" => %{"id" => "p_r#{u}", "node" => child, "text" => "It works",
         "attachments" => [%{"blob" => String.duplicate("ab", 32), "kind" => "image", "mime" => "image/png", "name" => "plot.png", "bytes" => 10}]}}),

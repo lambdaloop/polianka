@@ -135,6 +135,16 @@ defmodule PoliankaWeb.SessionLiveTest do
     refute html =~ "live words"
   end
 
+  test "access cards send option ids and hide edit" do
+    a = %{"id" => "a1", "takeaway" => "More access", "irreversible_class" => "access", "status" => "open",
+          "options" => [%{"id" => "allow", "label" => "Allow"}, %{"id" => "edit", "label" => "Edit"}, %{"id" => "deny", "label" => "Deny"}]}
+    html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.ask_card/1, a: a)
+    assert html =~ ~s(phx-value-answer="allow")
+    assert html =~ ~s(phx-value-answer="deny")
+    assert html =~ ">Allow<"
+    refute html =~ ~s(phx-value-answer="edit")
+  end
+
   test "static assets are served", %{conn: conn} do
     for path <- ~w(/static/core.css /static/app.js /assets/phoenix/phoenix.min.js /assets/lv/phoenix_live_view.min.js) do
       assert get(conn, path).status == 200, path

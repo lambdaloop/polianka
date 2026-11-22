@@ -51,7 +51,11 @@ defmodule PoliankaWeb.Actions do
       args =
         case answer do
           %{} = m -> Map.take(m, ["option", "text", "answers"])
-          s when is_binary(s) -> if s in (ask["options"] || []), do: %{"option" => s}, else: %{"text" => s}
+          s when is_binary(s) ->
+            case option_id(ask["options"] || [], s) do
+              nil -> %{"text" => s}
+              id -> %{"option" => id}
+            end
         end
 
       cond do
@@ -60,6 +64,16 @@ defmodule PoliankaWeb.Actions do
         true -> cmd(ask["topic"] || opts[:topic], ask["node"], "answer_ask", Map.put(args, "ask", aid), opts)
       end
     end
+  end
+
+  # Options are plain strings or %{"id", "label"} maps (access, action and start cards):
+  # a button may send either the id or the label; the root expects the id.
+  defp option_id(opts, s) do
+    Enum.find_value(opts, fn
+      o when is_binary(o) -> if o == s, do: o
+      %{"id" => id} = o when is_binary(id) -> if id == s or o["label"] == s, do: id
+      _ -> nil
+    end)
   end
 
   @doc "Switch model (`\"provider/id\"`, nil keeps it) and/or thinking effort (nil keeps it)."
