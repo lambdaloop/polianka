@@ -131,7 +131,7 @@ defmodule PoliankaWeb.Read.Jobs do
     |> Enum.group_by(&s(g(&1, :node)))
     |> Map.new(fn {node, rs} ->
       on = online and not MapSet.member?(ended, node)
-      {node, Enum.map(rs, &sub(&1, on, now))}
+      {node, Enum.map(rs, &(sub(&1, on, now) |> named()))}
     end)
   end
 
@@ -536,6 +536,11 @@ defmodule PoliankaWeb.Read.Jobs do
       nil -> if label == "", do: s(id), else: label
       n -> if label in ["", n] or String.starts_with?(label, "session_"), do: n, else: n <> " · " <> label
     end
+  end
+
+  defp named(r) do
+    id = s(g(r, :id))
+    if String.starts_with?(id, "swarm:"), do: Map.put(r, "name", job_name(r, id)), else: r
   end
 
   @doc "Swarm name from a jcode session id or a `swarm:` job id, else nil."
