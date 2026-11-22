@@ -34,6 +34,13 @@ defmodule Polianka.ToolsTest do
       end
     end
 
+    test "hub_action_cancel: defined for the manager exactly as it is routed (still-open #13)" do
+      refute "hub_action_cancel" in Defs.pruned()
+      assert Defs.get("hub_action_cancel")["name"] == "hub_action_cancel"
+      assert "hub_action_cancel" in Defs.names_for("manager")
+      assert Enum.any?(Tools.specs("manager"), &(&1["name"] == "hub_action_cancel"))
+    end
+
     test "role filtering" do
       worker = Defs.names_for("worker")
       assert "hub_worktree" in worker

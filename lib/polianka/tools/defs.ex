@@ -7,9 +7,10 @@ defmodule Polianka.Tools.Defs do
   @external_resource @path
   @raw @path |> File.read!() |> JSON.decode!()
 
-  # §4.2: explore (idea/thread/cycle), treevee, skills, hub_rule, hub_result_update,
-  # hub_action_cancel.
-  @pruned ~w(hub_treevee hub_idea hub_thread hub_cycle propose_skill hub_rule hub_result_update hub_action_cancel)
+  # §4.2: explore (idea/thread/cycle), treevee, skills, hub_rule, hub_result_update.
+  # hub_action_cancel stays: Polianka.Tools routes it to the actions server and the TS
+  # role table gives it to the manager, so defs and routing agree (still-open #13).
+  @pruned ~w(hub_treevee hub_idea hub_thread hub_cycle propose_skill hub_rule hub_result_update)
   # §4.1 use order; the rest follow in TS table order.
   @top ~w(hub_status hub_send hub_watch hub_post contact_parent hub_worktree hub_spawn report_update hub_spec hub_result)
   # Answered from the edge cache (else core).
