@@ -47,19 +47,26 @@ defmodule Polianka.Root.PromptCompose do
 
   @doc """
   `load_library/1` cached in `:persistent_term`, keyed by `{shipped_dir, repo}`. A cheap
-  signature (path, size, mtime of every `.md` file) is checked on each call, so an edited,
+  signature (path, size, mtime of every `.md` file) is checked at most every 2 s, so an edited,
   added or removed prompt file reloads it; `reload_library/1` forces a reload.
   """
+  @sig_ms 2_000
   def cached_library(opts) do
     key = {__MODULE__, :lib, opts[:shipped_dir], opts[:repo]}
-    sig = signature(opts)
+    t = System.monotonic_time(:millisecond)
 
     case :persistent_term.get(key, nil) do
-      {^sig, lib} -> lib
-      _ ->
-        lib = load_library(opts)
-        :persistent_term.put(key, {sig, lib})
-        lib
+      # the signature (one stat per file) is checked at most every @sig_ms, not on each call
+      {_sig, lib, at} when t - at < @sig_ms -> lib
+      cached ->
+        sig = signature(opts)
+        case cached do
+          {^sig, lib, _} -> :persistent_term.put(key, {sig, lib, t}); lib
+          _ ->
+            lib = load_library(opts)
+            :persistent_term.put(key, {sig, lib, t})
+            lib
+        end
     end
   end
 

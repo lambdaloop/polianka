@@ -26,15 +26,86 @@ defmodule Polianka.Root.ServerTest do
     :ok = Server.enqueue(s, item("a"))
     assert_receive {:delivered, "mgr", text, "follow_up"}, 2_000
     assert text =~ "[polianka] a needs the manager"
+    assert text =~ ~r/\[mq_batch mq_[0-9a-f]+\]$/
+    # accepted, not consumed yet: still in flight
+    eventually(fn -> match?([%{"accepted" => true}], saved(dir)["inflight"]) end)
+    send(s, {:session_event, "mgr", %{"ev" => "turn_done"}})
     eventually(fn -> saved(dir)["inflight"] == [] and saved(dir)["pending"] == [] end)
     GenServer.stop(s)
+  end
+
+  defmodule Sess do
+    @moduledoc false
+    # stand-in manager session process: forwards nothing, just lives until killed
+    def start, do: spawn(fn -> Process.sleep(:infinity) end)
+  end
+
+  test "session crash between accept and consume: the batch is re-sent exactly once", %{dir: dir} do
+    me = self()
+    sess = :atomics.new(1, [])
+    pids = :ets.new(:pids, [:public, :set])
+    sub = fn "mgr" -> p = Sess.start(); :ets.insert(pids, {:p, p}); :atomics.add(sess, 1, 1); send(me, {:subscribed, p}); {:ok, p} end
+    s = start(dir, deliver: deliver_to(me), subscribe: sub, retry_ms: 50, idle: fn -> true end)
+    assert_receive {:subscribed, p1}, 2_000
+    :ok = Server.enqueue(s, item("a"))
+    assert_receive {:delivered, "mgr", t1, _}, 2_000
+    eventually(fn -> match?([%{"accepted" => true}], saved(dir)["inflight"]) end)
+    # the sweep does not resend an accepted batch while the session is watched
+    send(s, :sweep)
+    refute_receive {:delivered, _, _, _}, 200
+    Process.exit(p1, :kill)
+    assert_receive {:delivered, "mgr", t2, _}, 2_000
+    assert t2 =~ "a blocked" and t1 =~ "a blocked"
+    refute_receive {:delivered, _, _, _}, 400
+    assert_receive {:subscribed, _p2}, 2_000
+    # the new session finishes the turn that took it, idle: confirmed, never sent again
+    eventually(fn -> match?([%{"accepted" => true}], saved(dir)["inflight"]) end)
+    send(s, {:session_event, "mgr", %{"ev" => "turn_done"}})
+    eventually(fn -> saved(dir)["inflight"] == [] and saved(dir)["pending"] == [] end)
+    send(s, :sweep)
+    refute_receive {:delivered, _, _, _}, 300
+    GenServer.stop(s)
+  end
+
+  test "a turn that ends while follow-ups are still queued does not confirm", %{dir: dir} do
+    idle = :atomics.new(1, [])
+    s = start(dir, deliver: deliver_to(self()), idle: fn -> :atomics.get(idle, 1) == 1 end)
+    :ok = Server.enqueue(s, item("a"))
+    assert_receive {:delivered, _, _, _}, 2_000
+    eventually(fn -> match?([%{"accepted" => true}], saved(dir)["inflight"]) end)
+    send(s, {:session_event, "mgr", %{"ev" => "turn_done"}})
+    Process.sleep(150)
+    assert [_] = saved(dir)["inflight"]
+    :atomics.put(idle, 1, 1)
+    send(s, {:session_event, "mgr", %{"ev" => "turn_done"}})
+    eventually(fn -> saved(dir)["inflight"] == [] end)
+    GenServer.stop(s)
+  end
+
+  test "turn_failed (daemon restarted) re-sends what was accepted", %{dir: dir} do
+    s = start(dir, deliver: deliver_to(self()), retry_ms: 50)
+    :ok = Server.enqueue(s, item("a"))
+    assert_receive {:delivered, _, _, _}, 2_000
+    eventually(fn -> match?([%{"accepted" => true}], saved(dir)["inflight"]) end)
+    send(s, {:session_event, "mgr", %{"ev" => "turn_failed", "reason" => "daemon restarted"}})
+    assert_receive {:delivered, _, t, _}, 2_000
+    assert t =~ "a blocked"
+    refute_receive {:delivered, _, _, _}, 300
+    GenServer.stop(s)
+  end
+
+  test "init does no file IO: an unwritable dir crashes after start_link returned", %{dir: dir} do
+    File.write!(dir, "not a dir")
+    Process.flag(:trap_exit, true)
+    assert {:ok, pid} = Server.start_link(topic: "t", root_sid: "mgr", dir: Path.join(dir, "x"))
+    assert_receive {:EXIT, ^pid, _}, 2_000
   end
 
   test "killed mid-queue: the unconfirmed batch is re-sent exactly once after restart", %{dir: dir} do
     me = self()
     # first incarnation: the delivery hangs (pi never consumed it), then the server is killed
     hang = fn sid, text, _ -> send(me, {:hung, sid, text}); Process.sleep(:infinity) end
-    s1 = start(dir, deliver: hang, deliver_ms: 60_000)
+    s1 = start(dir, deliver: hang, deliver_ms: 60_000, group_wait_ms: 100)
     :ok = Server.enqueue(s1, item("a"))
     :ok = Server.enqueue(s1, item("b", false))
     assert_receive {:hung, "mgr", _}, 2_000
@@ -46,6 +117,7 @@ defmodule Polianka.Root.ServerTest do
     assert_receive {:delivered, "mgr", text, _}, 2_000
     assert text =~ "a blocked" and text =~ "b blocked"
     refute_receive {:delivered, _, _, _}, 300
+    send(s2, {:session_event, "mgr", %{"ev" => "turn_done"}})
     eventually(fn -> saved(dir)["inflight"] == [] and saved(dir)["pending"] == [] end)
     GenServer.stop(s2)
 
@@ -67,7 +139,7 @@ defmodule Polianka.Root.ServerTest do
       end
     end
 
-    s = start(dir, deliver: flaky, deliver_ms: 100, retry_ms: 50)
+    s = start(dir, deliver: flaky, deliver_ms: 100, retry_ms: 50, confirm_on_send: true)
     :ok = Server.enqueue(s, item("a"))
     assert_receive {:delivered, "mgr", _, _}, 3_000
     assert :counters.get(n, 1) == 3
@@ -154,14 +226,21 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
-  test "code_change upgrades a v0 state (no held list)", %{dir: dir} do
+  test "code_change upgrades a v1 plain-map state (and v0 without held) to the v2 struct", %{dir: dir} do
     s = start(dir, deliver: deliver_to(self()))
+    _ = Server.state(s)
     :sys.suspend(s)
-    :sys.replace_state(s, &Map.delete(&1, :held))
-    :ok = :sys.change_code(s, Server, "0", [])
+    :sys.replace_state(s, &(&1 |> Map.from_struct() |> Map.drop([:vsn, :held, :sub, :sub_ref, :seq])))
+    :ok = :sys.change_code(s, Server, 1, [])
     :sys.resume(s)
+    st = :sys.get_state(s)
+    assert %Server.State{vsn: 2, held: [], seq: 0} = st
     assert Server.state(s).held == []
-    assert Server.__info__(:attributes)[:vsn] == [1]
+    :ok = Server.enqueue(s, item("a"))
+    assert_receive {:delivered, _, _, _}, 2_000
+    # already current: unchanged
+    assert {:ok, ^st} = Server.code_change(2, st, [])
+    assert Server.__info__(:attributes)[:vsn] == [2]
     GenServer.stop(s)
   end
 

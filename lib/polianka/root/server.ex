@@ -17,20 +17,29 @@ defmodule Polianka.Root.Server do
 
   Options: `:topic` (required), `:dir` (state dir, required), `:root_sid` (the manager's session id),
   `:name`, `:deliver` (`fn sid, text, how -> :ok | {:error, _}`; `how` is `"follow_up"` | `"steer"`),
-  `:ready` (`fn -> bool`, pi bound / not on hold), `:confirm_on_send` (default true: a delivery the
-  session accepted is confirmed; false: wait for `confirm/2`), `:group_wait_ms`, `:redeliver_ms`,
+  `:ready` (`fn -> bool`, pi bound / not on hold), `:subscribe` (`fn sid -> {:ok, pid} | _`: subscribe
+  this process to the manager session's events, `{:session_event, sid, ev}`), `:idle` (`fn -> bool`,
+  the manager session has no turn running and no queued follow-up), `:confirm_on_send` (default false;
+  true confirms a batch as soon as the session accepted it), `:group_wait_ms`, `:redeliver_ms`,
   `:deliver_ms`, `:sweep_ms`, `:now` (`fn -> ms`), `:handler` (`fn route -> any` for ask routes owned
   by other runtimes), `:release` (`%{mine, live: fn -> sha, auto: bool, relaunch: fn sha -> any}`).
   """
   use GenServer
   require Logger
-  @vsn 1
+  @vsn 2
 
   alias Polianka.EventStore.Fsync
   alias Polianka.Root.{AskRouting, MgrQueue, Obligations, Stale, Wakes}
 
-  @call_ms 5_000
+  @call_ms 2_000
   @retry_ms 5_000
+
+  defmodule State do
+    @moduledoc false
+    # vsn 2: struct (vsn 1 was a plain map); acc/sub/sub_ref/seq for consume-confirmation
+    defstruct vsn: 2, o: [], topic: nil, root_sid: nil, file: nil, q: nil, wakes: [], obl: %{}, ledger: [],
+              view: %{}, held: [], watch: nil, tasks: %{}, flush_t: nil, sub: nil, sub_ref: nil, seq: 0
+  end
 
   # ------------------------------------------------------------ API
 
@@ -62,6 +71,14 @@ defmodule Polianka.Root.Server do
 
   @impl true
   def init(opts) do
+    Keyword.fetch!(opts, :dir)
+    Keyword.fetch!(opts, :topic)
+    # file IO in handle_continue: start_link returns at once (the caller is the shared edge runtime)
+    {:ok, %State{o: opts, topic: opts[:topic]}, {:continue, :load}}
+  end
+
+  @impl true
+  def handle_continue(:load, %State{o: opts}) do
     dir = Keyword.fetch!(opts, :dir)
     File.mkdir_p!(dir)
     saved = load(Path.join(dir, "root.json"))
@@ -77,7 +94,7 @@ defmodule Polianka.Root.Server do
 
     rel = opts[:release] || %{}
 
-    st = %{
+    st = %State{
       o: opts,
       topic: Keyword.fetch!(opts, :topic),
       root_sid: opts[:root_sid] || saved["root_sid"],
@@ -96,7 +113,7 @@ defmodule Polianka.Root.Server do
     if q.pending != [], do: Logger.info("root #{st.topic}: #{length(q.pending)} manager message(s) pending after start")
     save(st)
     send(self(), :flush)
-    {:ok, schedule_sweep(st)}
+    {:noreply, st |> subscribe() |> schedule_sweep()}
   end
 
   @impl true
@@ -152,7 +169,7 @@ defmodule Polianka.Root.Server do
     {:reply, route, st}
   end
 
-  def handle_call(:state, _f, st), do: {:reply, Map.drop(st, [:o, :tasks, :flush_t]), st}
+  def handle_call(:state, _f, st), do: {:reply, st |> Map.from_struct() |> Map.drop([:o, :tasks, :flush_t, :sub_ref]), st}
 
   @impl true
   def handle_info(:flush, st) do
@@ -161,9 +178,12 @@ defmodule Polianka.Root.Server do
   end
 
   def handle_info(:sweep, st) do
-    st = schedule_sweep(st)
+    st = st |> schedule_sweep() |> subscribe()
     t = now(st)
-    {stale, _keep} = Enum.split_with(st.q.inflight, &(t - (Polianka.Root.Text.parse_iso_ms(&1["sent_at"]) || 0) > st.q.redeliver_ms and not in_task?(st, &1["id"])))
+    # TS redeliverMs. An accepted batch sits in the session's persisted follow-up queue while we watch
+    # the session: it is confirmed by the turn that took it or re-sent when the session dies, not here.
+    watched? = st.sub != nil
+    {stale, _keep} = Enum.split_with(st.q.inflight, &(t - (Polianka.Root.Text.parse_iso_ms(&1["sent_at"]) || 0) > st.q.redeliver_ms and not in_task?(st, &1["id"]) and not (watched? and &1["accepted"])))
     st = Enum.reduce(stale, st, &unsend(&2, &1["id"]))
     st = overdue(st)
     st = stale_tick(st)
@@ -180,6 +200,32 @@ defmodule Polianka.Root.Server do
   def handle_info({:DOWN, ref, :process, _, reason}, st) when is_map_key(st.tasks, ref),
     do: {:noreply, done(st, ref, {:error, {:down, reason}})}
 
+  # the manager session process died: what it accepted but had not consumed is lost with it
+  def handle_info({:DOWN, ref, :process, _, reason}, %State{sub_ref: ref} = st) do
+    Logger.warning("root #{st.topic}: manager session down (#{inspect(reason, limit: 5)}); unconsumed messages go again")
+    Process.send_after(self(), :resubscribe, st.o[:retry_ms] || @retry_ms)
+    {:noreply, %{st | sub: nil, sub_ref: nil} |> unsend_accepted() |> retry()}
+  end
+
+  def handle_info(:resubscribe, st), do: {:noreply, subscribe(st)}
+
+  # TS message_end for the wake (root.ts: mq_batch confirm). jcode has no per-message consume event; a turn
+  # ends and the session is idle (no queued follow-up) => everything it accepted before was consumed.
+  def handle_info({:session_event, sid, %{"ev" => "turn_done"}}, %State{root_sid: sid} = st) do
+    st = %{st | seq: st.seq + 1}
+    seq = st.seq
+    me = self()
+    case st.o[:idle] do
+      nil -> {:noreply, confirm_accepted(st, seq)}
+      f -> run_task(fn -> send(me, {:idle_at, seq, safe(f) == true}) end); {:noreply, st}
+    end
+  end
+
+  def handle_info({:session_event, sid, %{"ev" => ev}}, %State{root_sid: sid} = st) when ev in ["turn_failed", "session_errored"],
+    do: {:noreply, st |> unsend_accepted() |> retry()}
+
+  def handle_info({:idle_at, seq, true}, st), do: {:noreply, confirm_accepted(st, seq)}
+
   def handle_info({:task_timeout, ref}, st) when is_map_key(st.tasks, ref) do
     {pid, _} = st.tasks[ref]
     Task.Supervisor.terminate_child(Polianka.Tasks, pid)
@@ -190,9 +236,11 @@ defmodule Polianka.Root.Server do
   def handle_info(_m, st), do: {:noreply, st}
 
   @impl true
-  def code_change(_old, st, _extra) do
-    # v0 -> v1: states without the held answers list
-    {:ok, Map.put_new(st, :held, [])}
+  def code_change(_old, %State{vsn: 2} = st, _extra), do: {:ok, st}
+  # v1: a plain map (v0 had no :held)
+  def code_change(_old, %{} = st, _extra) when not is_struct(st, State) do
+    m = st |> Map.drop([:__struct__]) |> Map.put_new(:held, []) |> Map.put(:vsn, 2)
+    {:ok, struct(State, m)}
   end
 
   # ------------------------------------------------------------ queue
@@ -206,7 +254,7 @@ defmodule Polianka.Root.Server do
       sent ->
         st = save(%{st | q: q})
         receive do
-          {:batch_out, b} -> {true, deliver_async(st, {:batch, b["id"]}, st.root_sid, MgrQueue.digest_text(b["items"]), "follow_up")}
+          {:batch_out, b} -> {true, deliver_async(st, {:batch, b["id"]}, st.root_sid, MgrQueue.digest_text(b["items"]) <> "\n[mq_batch #{b["id"]}]", "follow_up")}
         after
           0 -> {true, st}
         end
@@ -229,7 +277,7 @@ defmodule Polianka.Root.Server do
 
     case {what, res} do
       {{:batch, id}, ok} when ok in [:ok, {:ok}] or (is_tuple(ok) and elem(ok, 0) == :ok) ->
-        if Keyword.get(st.o, :confirm_on_send, true), do: elem(handle_call({:confirm, id}, nil, st), 2), else: st
+        if Keyword.get(st.o, :confirm_on_send, false), do: elem(handle_call({:confirm, id}, nil, st), 2), else: accepted(st, id)
 
       {{:batch, id}, err} ->
         Logger.warning("root #{st.topic}: manager message send failed (#{inspect(err, limit: 5)}); kept")
@@ -245,6 +293,32 @@ defmodule Polianka.Root.Server do
     {_, q} = MgrQueue.unsend(st.q, id)
     save(%{st | q: q})
   end
+
+  # the session took batch `id` (queued or started a turn); it waits for the turn that consumes it
+  defp accepted(st, id) do
+    inflight = Enum.map(st.q.inflight, &(if &1["id"] == id, do: Map.merge(&1, %{"accepted" => true, "acc" => st.seq}), else: &1))
+    save(%{st | q: %{st.q | inflight: inflight}})
+  end
+
+  defp confirm_accepted(st, seq) do
+    {done, keep} = Enum.split_with(st.q.inflight, &(&1["accepted"] && (&1["acc"] || 0) < seq))
+    if done == [], do: st, else: save(%{st | q: %{st.q | inflight: keep}})
+  end
+
+  defp unsend_accepted(st) do
+    st.q.inflight |> Enum.filter(& &1["accepted"]) |> Enum.reduce(st, &unsend(&2, &1["id"]))
+  end
+
+  defp subscribe(%State{sub: nil, root_sid: sid} = st) when is_binary(sid) do
+    with f when is_function(f, 1) <- st.o[:subscribe],
+         {:ok, pid} when is_pid(pid) <- (try do f.(sid) catch _, _ -> nil end) do
+      %{st | sub: pid, sub_ref: Process.monitor(pid)}
+    else
+      _ -> st
+    end
+  end
+
+  defp subscribe(st), do: st
 
   defp in_task?(st, id), do: Enum.any?(st.tasks, fn {_, {_, w}} -> w == {:batch, id} end)
 

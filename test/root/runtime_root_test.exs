@@ -29,23 +29,72 @@ defmodule Polianka.Root.RuntimeRootTest do
             stop: fn _ -> :ok end, session: FakeSession, publish: fn _, _, _ -> :ok end,
             root_opts: [sweep_ms: 3_600_000]]
     start_supervised!({Runtime, opts}, id: name)
-    {:ok, rt: name}
+    {:ok, rt: name, opts: opts, root: root}
   end
 
-  test "manager and child sessions start with the composed root prompt", %{rt: rt} do
-    Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
-    assert_receive {:start, o}, 2_000
+  # a second runtime on its own root dir, with `sessions` already in the registry (an edge restart)
+  defp boot_with(sessions, extra) do
+    root = Path.join(System.tmp_dir!(), "pe-rootrt-b#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf!(root) end)
+    File.mkdir_p!(root)
+    db = Polianka.EdgeStore.open(Path.join(root, "runtime.db"))
+    Polianka.EdgeStore.kv_put(db, "sessions", sessions)
+    Polianka.EdgeStore.close(db)
+    me = self()
+    name = :"rtb#{System.unique_integer([:positive])}"
+    opts = [name: name, root: root, edge: "e1", prompts_dir: @prompts,
+            start: fn o -> send(me, {:start, o}); {:ok, self()} end,
+            stop: fn _ -> :ok end, session: FakeSession, publish: fn sid, _, ev -> send(me, {:published, sid, ev}); :ok end,
+            boot_opts: [stagger_ms: 0], root_opts: [sweep_ms: 3_600_000]] ++ extra
+    start_supervised!({Runtime, opts}, id: name)
+    name
+  end
+
+  test "edge restart: reattached manager and child get the composed root prompt" do
+    cwd = System.tmp_dir!()
+    rt = boot_with(%{
+      "m1" => %{"id" => "m1", "topic" => "t1", "role" => "manager", "name" => "m1", "status" => "live", "cwd" => cwd},
+      "c1" => %{"id" => "c1", "topic" => "t1", "role" => "worker", "name" => "alpha", "status" => "live", "cwd" => cwd,
+                "spawn" => %{"task" => "do it", "mode" => "build"}}
+    }, [])
+    starts = for _ <- 1..2, do: (assert_receive({:start, o}, 3_000); {o[:id], o[:policy][:system_prompt_append]})
+    starts = Map.new(starts)
     root = Runtime.root(rt, "t1")
     assert is_pid(root)
-    {:ok, want, _} = Prompts.compose(Polianka.Root.Server.root_view(root, []), "m1", prompts_dir: @prompts)
-    assert o[:policy][:system_prompt_append] == want
-    assert want =~ "## Ledger card" and want =~ "Lili is"
+    assert starts["m1"] =~ "## Ledger card" and starts["m1"] != Prompts.for_role("manager", prompts_dir: @prompts)
+    assert starts["c1"] =~ "session alpha of topic t1"
+  end
 
-    Runtime.handle(rt, %{"op" => "spawn", "session" => "c1", "topic" => "t1", "role" => "worker", "name" => "alpha",
-                         "spawn" => %{"task" => "do it", "done_when" => "done", "mode" => "build"}})
-    assert_receive {:start, oc}, 2_000
-    child_prompt = oc[:policy][:system_prompt_append]
-    assert child_prompt != o[:policy][:system_prompt_append]
-    assert child_prompt =~ "alpha" and child_prompt =~ "session alpha of topic t1"
+  test "a dead root restarts with backoff; 5 deaths in 60 s mark it errored and report it" do
+    cwd = System.tmp_dir!()
+    rt = boot_with(%{"m1" => %{"id" => "m1", "topic" => "t1", "role" => "manager", "name" => "m1", "status" => "live", "cwd" => cwd}},
+                   root_backoff_ms: 40)
+    assert_receive {:start, _}, 3_000
+    p1 = wait_root(rt, [])
+    t0 = System.monotonic_time(:millisecond)
+    Process.exit(p1, :kill)
+    p2 = wait_root(rt, [p1])
+    assert System.monotonic_time(:millisecond) - t0 >= 40
+    # the root restarted from its saved state (same dir)
+    assert Polianka.Root.Server.state(p2).root_sid == "m1"
+    seen =
+      Enum.reduce(2..4, [p2, p1], fn _, [p | _] = acc ->
+        Process.exit(p, :kill)
+        [wait_root(rt, acc) | acc]
+      end)
+    Process.exit(hd(seen), :kill)
+    assert_receive {:published, "m1", %{"type" => "session.status", "payload" => %{"status" => "errored"} = pl}}, 2_000
+    assert pl["status_detail"] =~ "topic root failed"
+    Process.sleep(300)
+    assert Runtime.root(rt, "t1") == :errored
+  end
+
+  defp wait_root(rt, old, n \\ 100) do
+    p = Runtime.root(rt, "t1")
+    cond do
+      is_pid(p) and p not in old -> p
+      n == 0 -> flunk("root not restarted")
+      true -> Process.sleep(10); wait_root(rt, old, n - 1)
+    end
   end
 end

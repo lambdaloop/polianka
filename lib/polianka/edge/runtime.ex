@@ -90,7 +90,7 @@ defmodule Polianka.Edge.Runtime do
     Process.flag(:trap_exit, true)
     db = EdgeStore.open(opts[:db] || Path.join(root, "runtime.db"))
     sessions = EdgeStore.kv_get(db, "sessions") || %{}
-    st = %{o: opts, db: db, root: root, sessions: sessions, tasks: %{}, roots: %{}}
+    st = %{o: opts, db: db, root: root, sessions: sessions, tasks: %{}, roots: %{}, root_fails: %{}}
     if Keyword.get(opts, :boot, true), do: {:ok, st, {:continue, :boot}}, else: {:ok, st}
   end
 
@@ -98,17 +98,19 @@ defmodule Polianka.Edge.Runtime do
   def handle_continue(:boot, st) do
     live = st.sessions |> Map.values() |> Enum.filter(&(&1["status"] in @live)) |> Enum.sort_by(& &1["id"])
     {ready, half} = Enum.split_with(live, &is_binary(&1["cwd"]))
-    specs = Enum.map(ready, &session_opts(st, &1))
+    # roots first: reattached managers and children get the composed root prompt
+    st = Enum.reduce(live, st, &ensure_root(&2, &1))
     o = st.o
-    if specs != [] do
+    if ready != [] do
       boot = Keyword.merge([start: start_fun(o), edge: o[:edge]], o[:boot_opts] || [])
       Task.Supervisor.start_child(Polianka.Tasks, fn ->
+        # prompts (root view call + prompt files) are built here, off the runtime process
+        specs = Enum.map(ready, &with_prompt(session_opts(st, &1), st, &1))
         r = Polianka.Session.Boot.reattach(specs, boot)
         Logger.info("edge runtime: reattached #{length(r.started)} sessions")
       end)
     end
     # a spawn that never got its cwd: run it again (idempotent on the session id)
-    st = Enum.reduce(st.sessions |> Map.values() |> Enum.filter(&(&1["status"] in @live)), st, &ensure_root(&2, &1))
     st = Enum.reduce(half, st, fn s, st -> launch(st, s, false) end)
     {:noreply, st}
   end
@@ -141,15 +143,15 @@ defmodule Polianka.Edge.Runtime do
   # a topic root died: start it again from its saved state (unconfirmed manager messages are re-sent)
   def handle_info({:EXIT, pid, reason}, st) do
     case Enum.find(st.roots, fn {_, p} -> p == pid end) do
-      {topic, _} ->
-        Logger.warning("edge runtime: root #{topic} exited (#{inspect(reason, limit: 5)}); restarting")
-        st = %{st | roots: Map.delete(st.roots, topic)}
-        {:noreply, Enum.find_value(Map.values(st.sessions), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && ensure_root(st, &1)))}
+      {topic, _} -> {:noreply, root_died(%{st | roots: Map.delete(st.roots, topic)}, topic, reason)}
 
       nil ->
         {:noreply, st}
     end
   end
+
+  def handle_info({:restart_root, topic}, st),
+    do: {:noreply, Enum.find_value(Map.values(st.sessions), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && ensure_root(st, &1)))}
 
   def handle_info(_m, st), do: {:noreply, st}
 
@@ -228,7 +230,7 @@ defmodule Polianka.Edge.Runtime do
         start = start_fun(st.o)
         opts = session_opts(st, s)
         run(st, fn ->
-          case start.(opts) do
+          case start.(with_prompt(opts, st, s)) do
             {:error, {:already_started, _}} -> m.resume(sid)
             r -> r
           end
@@ -324,15 +326,48 @@ defmodule Polianka.Edge.Runtime do
       run: o[:run] || Path.join(st.root, "run"), jcode_bin: o[:jcode_bin],
       cwd: s["cwd"]
     ]
-    base = if s["cwd"], do: with_policy(base, st, s, s["cwd"]), else: base
+    base = if s["cwd"], do: with_policy(base, st, s, s["cwd"], false), else: base
     Keyword.merge(base, o[:session_opts] || []) |> Enum.reject(fn {_, v} -> v == nil end)
   end
 
-  defp with_policy(opts, st, s, cwd) do
+  # prompt? false: policy only (runtime process); the prompt is added by with_prompt/3 in a task
+  defp with_policy(opts, st, s, cwd, prompt? \\ true) do
     o = st.o
     writes = if s["role"] in ["manager", "root"], do: [], else: [cwd]
     p = Map.merge(%{writes: writes}, o[:policy] || %{})
-    Keyword.put(opts, :policy, Map.put(p, :system_prompt_append, system_prompt(st, s)))
+    opts = Keyword.put(opts, :policy, p)
+    if prompt?, do: with_prompt(opts, st, s), else: opts
+  end
+
+  defp with_prompt(opts, st, s) do
+    case opts[:policy] do
+      %{} = p -> Keyword.put(opts, :policy, Map.put(p, :system_prompt_append, system_prompt(st, s)))
+      _ -> opts
+    end
+  end
+
+  @root_budget 5
+  @root_window_ms 60_000
+
+  # a dead root restarts after 2^(n-1) * :root_backoff_ms (default 500 ms, cap 30 s); the 5th death in
+  # 60 s marks it errored and reports it (session.status errored on the manager) instead
+  defp root_died(st, topic, reason) do
+    t = System.monotonic_time(:millisecond)
+    fails = [t | Enum.filter(Map.get(st.root_fails, topic, []), &(t - &1 < @root_window_ms))]
+    st = %{st | root_fails: Map.put(st.root_fails, topic, fails)}
+    n = length(fails)
+
+    if n >= (st.o[:root_budget] || @root_budget) do
+      Logger.error("edge runtime: root #{topic} died #{n} times in 60 s (#{inspect(reason, limit: 5)}); errored")
+      for s <- Map.values(st.sessions), s["topic"] == topic, s["role"] in ["manager", "root"],
+          do: publish(st, s, "session.status", %{"status" => "errored", "status_detail" => "topic root failed: #{inspect(reason, limit: 5)}"})
+      %{st | roots: Map.put(st.roots, topic, :errored)}
+    else
+      ms = min(30_000, (st.o[:root_backoff_ms] || 500) * Integer.pow(2, n - 1))
+      Logger.warning("edge runtime: root #{topic} exited (#{inspect(reason, limit: 5)}); restart in #{ms} ms")
+      Process.send_after(self(), {:restart_root, topic}, ms)
+      st
+    end
   end
 
   # ------------------------------------------------------------ topic root (Polianka.Root.Server)
@@ -371,7 +406,10 @@ defmodule Polianka.Edge.Runtime do
       deliver = fn sid, text, how ->
         if how == "steer", do: m.request(sid, %{req: "soft_interrupt", content: text, urgent: false}), else: m.send_message(sid, text)
       end
-      opts = [topic: topic, root_sid: s["id"], dir: Path.join([st.root, "roots", topic]), repo: st.o[:repo] || st.root, deliver: deliver] ++ (st.o[:root_opts] || [])
+      sid = s["id"]
+      # the root watches the manager session: a turn that ends idle confirms what it took, a crash re-sends
+      watch = [subscribe: fn id -> subscribe_session(m, id) end, idle: fn -> idle?(m, sid) end]
+      opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: st.o[:repo] || st.root, deliver: deliver] ++ watch ++ (st.o[:root_opts] || [])
       case Polianka.Root.Server.start_link(opts) do
         {:ok, pid} -> %{st | roots: Map.put(st.roots, topic, pid)}
         e -> Logger.warning("edge runtime: root #{topic} not started: #{inspect(e, limit: 5)}"); st
@@ -380,6 +418,14 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp ensure_root(st, _), do: st
+
+  defp subscribe_session(m, id) do
+    if Code.ensure_loaded?(m) and function_exported?(m, :subscribe, 1) do
+      with :ok <- m.subscribe(id), pid when is_pid(pid) <- whereis_session(m, id), do: {:ok, pid}
+    end
+  end
+
+  defp whereis_session(m, id), do: if(function_exported?(m, :whereis, 1), do: m.whereis(id), else: GenServer.whereis(Polianka.Session.Server.via(id)))
 
   @doc "The topic root server for `topic` on this edge, or nil."
   def root(server \\ __MODULE__, topic), do: GenServer.call(server, {:root, topic}, @call_ms)
