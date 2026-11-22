@@ -49,7 +49,7 @@ defmodule Polianka.Session.Server do
   @continue_text "[polianka] Your context was compacted while you were working and your turn stopped with nothing to resume it. Continue your task from where you left off; verify the current state before repeating any side effect."
   @hold_gate "On hold, waiting for Lili. End your turn."
   @hold_tool "On hold. Wait for the manager to resume this session."
-  @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change launch_failed compaction status)
+  @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change launch_failed compaction status subagent_reconcile)
 
   defmodule Data do
     @moduledoc false
@@ -732,6 +732,11 @@ defmodule Polianka.Session.Server do
           do: fanout(d, %{"ev" => "turn_failed", "reason" => "daemon restarted", "id" => "#{info.jsid}:turn_failed:#{d.turns}"}),
           else: d
     d = if how == :launched and saved["jsid"] != nil, do: queue_resume(d, saved), else: d
+    # C20 (TS subagents.hostRestarted): a relaunched daemon runs no bg task or swarm member any more
+    d = case reconcile_event(d, saved, how) do
+      nil -> d
+      ev -> publish(d, ev)
+    end
     busy = info.tools_pending != nil or info.attached_status in ["running", "busy"]
     state = if busy, do: :working, else: :idle
     # R8: inputs sent but unconfirmed when we went down; a busy reattached turn will settle them itself
@@ -774,6 +779,13 @@ defmodule Polianka.Session.Server do
         d = if dirty != [], do: Map.put(d, :dirty_resumed, d.turns), else: d
         %{d | follow_ups: :queue.in_r(%{"text" => text, "actor" => "system", "resume" => true}, d.follow_ups)}
     end
+  end
+
+  @doc false
+  def reconcile_event(d, saved, how) do
+    if how == :launched and saved["jsid"] != nil,
+      do: %{"ev" => "subagent_reconcile", "id" => "#{d.jsid}:reconcile:#{d.turns}:#{System.system_time(:millisecond)}",
+            "live" => [], "reason" => "jcode daemon restarted", "at" => DateTime.utc_now() |> DateTime.to_iso8601()}
   end
 
   @doc false

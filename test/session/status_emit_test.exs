@@ -21,4 +21,13 @@ defmodule Polianka.Session.StatusEmitTest do
     assert [%{"type" => "session.status", "node" => "s1", "payload" => %{"status" => "working", "status_detail" => "bash"}}] =
              Native.protocol_events(ev)
   end
+
+  test "C20: a relaunched daemon reconciles the session's bg tasks to none" do
+    assert Server.reconcile_event(d(), %{"jsid" => "j0"}, :reattached) == nil
+    assert Server.reconcile_event(d(), %{}, :launched) == nil
+    ev = Server.reconcile_event(d(), %{"jsid" => "j0"}, :launched)
+    le = Server.link_event(ev) |> put_in(["payload", "sid"], "s1")
+    assert [%{"type" => "subagent.reconcile", "payload" => %{"node" => "s1", "live" => [], "reason" => "jcode daemon restarted"}}] =
+             Native.protocol_events(le)
+  end
 end

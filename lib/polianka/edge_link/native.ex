@@ -287,6 +287,12 @@ defmodule Polianka.EdgeLink.Native do
        "payload" => %{"status" => s, "status_detail" => p["status_detail"]}}]
   end
 
+  # C20: a relaunched daemon's bg tasks / swarm members are gone (subagent.reconcile live=[])
+  def protocol_events(%{"type" => "subagent_reconcile", "payload" => %{"sid" => sid} = p} = ev) when is_binary(sid) do
+    [%{"node" => sid, "ts" => ts(ev, p), "type" => "subagent.reconcile", "id" => pid("subagent.reconcile", ev["id"] || p["id"]),
+       "payload" => %{"node" => sid, "live" => List.wrap(p["live"]), "at" => p["at"] || ts(ev, p), "reason" => p["reason"]}}]
+  end
+
   def protocol_events(_), do: []
 
   # C33 (TS children.onSettled): a turn that did not reach its parent itself (contact_parent) reports
