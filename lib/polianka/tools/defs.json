@@ -955,9 +955,10 @@
       "enum": [
        "publish",
        "data_delete",
-       "jobs"
+       "jobs",
+       "upload"
       ],
-      "description": "publish: git push / uploads; data_delete: rm in data paths; jobs: job submission"
+      "description": "publish: git push / package releases; upload: copying data to a remote host (scp/rsync/curl -T/s3/hf upload); data_delete: rm in data paths; jobs: job submission"
      },
      "paths": {
       "type": "array",
