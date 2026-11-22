@@ -48,6 +48,14 @@ defmodule Polianka.EventStore.Sql do
 
     exec!(db, "CREATE INDEX IF NOT EXISTS #{name}.events_ext_seq ON events(topic, ext_seq) WHERE ext_seq IS NOT NULL")
     exec!(db, "CREATE INDEX IF NOT EXISTS #{name}.events_node ON events(node) WHERE node IS NOT NULL")
+
+    # Latest post/result/stop per session, read by every topic page (Read.last_updates).
+    exec!(
+      db,
+      "CREATE INDEX IF NOT EXISTS #{name}.events_topic_update ON events(topic, node) " <>
+        "WHERE type IN ('post.created','result.created','session.stopped') " <>
+        "AND takeaway IS NOT NULL AND node IS NOT NULL"
+    )
   end
 
   def exec!(db, sql) do

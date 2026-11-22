@@ -508,15 +508,22 @@ defmodule PoliankaWeb.Read do
 
   # Latest post/result/stop takeaway per session (the TS sidebar status line).
   # Best effort: a store error leaves the sessions without it.
+  # Indexed (events_topic_update), so this is sub-millisecond; it gets at most 1 s and
+  # on a slow store the last good map is reused, so a page never waits on it.
   defp last_updates(tid, t) do
     sql =
       "SELECT e.node, e.takeaway, e.ts FROM events e JOIN (SELECT node, MAX(rowid) AS m FROM events " <>
         "WHERE topic = ?1 AND type IN ('post.created','result.created','session.stopped') " <>
         "AND takeaway IS NOT NULL AND node IS NOT NULL GROUP BY node) x ON e.rowid = x.m"
 
-    case q(sql, [tid], t) do
-      {:ok, rows} -> Map.new(rows, fn [node, take, ts] -> {node, {take, ts}} end)
-      _ -> %{}
+    case q(sql, [tid], min(t, 1_000)) do
+      {:ok, rows} ->
+        m = Map.new(rows, fn [node, take, ts] -> {node, {take, ts}} end)
+        page_cache_put({:last_updates, tid}, m)
+        m
+
+      _ ->
+        page_cache_get({:last_updates, tid}) || %{}
     end
   end
 

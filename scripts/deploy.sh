@@ -23,6 +23,16 @@ MIX_ENV=prod mix release --overwrite --quiet
 rel="$PE_RELEASES/$(git rev-parse --short HEAD)$(git diff --quiet || echo -dirty)-$(date +%Y%m%d%H%M%S)"
 mkdir -p "$(dirname "$rel")" "$ROOT/var/releases"
 cp -r "${MIX_BUILD_ROOT:-_build}/prod/rel/polianka" "$rel"
+# Boot check before anything points at the new release: the NIFs (crypto, exqlite) must load with the
+# release's own env.sh. A release that cannot load them never becomes current.
+bc_data=$(mktemp -d)
+if ! out=$(cd "$bc_data" && env -u PE_ROOT -u LD_LIBRARY_PATH -u RELEASE_COOKIE POLIANKA_DATA="$bc_data" "$rel/bin/polianka" eval \
+    '_ = :crypto.hash(:sha256, "x"); {:ok, db} = Exqlite.Sqlite3.open(":memory:"); :ok = Exqlite.Sqlite3.close(db); IO.puts("boot-check-ok")' 2>&1) \
+    || ! grep -q boot-check-ok <<<"$out"; then
+  echo "boot check failed for $rel, not switching:" >&2; echo "$out" | tail -20 >&2
+  rm -rf "$rel" "$bc_data"; exit 4
+fi
+rm -rf "$bc_data"
 old="$ROOT/var/releases/current"
 # Local releases: keep the newest 8, the current and previous one, and the one the node booted from (it still serves priv/ files).
 prune_local() {

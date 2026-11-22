@@ -31,7 +31,20 @@ if [[ "${1:-}" == "--check" ]]; then
   exit
 fi
 
-echo "release: $(readlink -f "$(dirname "$0")/../var/releases/current")"
+# If the new release does not come up healthy, switch back to the release that was current before it
+# (deploy.sh keeps it as current.prev) and restart again, so a bad build never leaves the hub down.
+rels="$(cd "$(dirname "$0")/.." && pwd)/var/releases"
+cur=$(readlink -f "$rels/current")
+prev=$(readlink -f "$rels/current.prev" 2>/dev/null || true)
+echo "release: $cur"
 systemctl --user daemon-reload
 systemctl --user restart "$unit"
-health
+if health; then exit 0; fi
+if [ -n "$prev" ] && [ "$prev" != "$cur" ] && [ -x "$prev/bin/polianka" ]; then
+  echo "ROLLBACK: $cur is not healthy, switching back to $prev" >&2
+  ln -sfn "$prev" "$rels/current.new" && mv -T "$rels/current.new" "$rels/current"
+  ln -sfn "$cur" "$rels/current.failed"
+  systemctl --user restart "$unit"
+  health && echo "rolled back to $prev (the failed release is var/releases/current.failed)" >&2
+fi
+exit 1
