@@ -171,4 +171,61 @@ defmodule Polianka.Watches.HubTest do
     assert ["--tmpfs", "/tmp"] == Enum.slice(argv, Enum.find_index(argv, &(&1 == "--tmpfs")), 2)
     assert Runner.check_argv("ls", "/", []) == ["bash", "-lc", "ls"]
   end
+
+  test "a raising wake is retried, then held and redelivered on resume" do
+    me = self()
+    {:ok, mode} = Agent.start_link(fn -> :raise end)
+
+    wake = fn o, text, d, m ->
+      send(me, :wake_try)
+      if Agent.get(mode, & &1) == :raise, do: raise("host down")
+      send(me, {:wake, o, text, d, m})
+      :delivered
+    end
+
+    hub = start(%{run: by_cmd(%{"squeue" => r("DONE")}), wake: wake, batch_ms: 5})
+    {:ok, _, _} = reg(hub, spec("j"))
+    for _ <- 1..3, do: assert_receive(:wake_try, 2000)
+    assert_receive {:emit, "watch.registered", "s1", %{"state" => "done", "held_wakes" => [%{"kind" => "done"}]}, nil}, 1000
+    refute_received {:wake, _, _, _, _}
+    Agent.update(mode, fn _ -> :ok end)
+    Watches.owner_resumed(hub, "s1")
+    assert_receive {:wake, "s1", text, %{"kinds" => ["done"]}, _}, 1000
+    assert text =~ "DONE"
+  end
+
+  test "killing the hub mid-wake still delivers exactly once" do
+    me = self()
+
+    wake = fn o, _text, _d, _m ->
+      send(me, {:wake_started, self()})
+      receive do: (:go -> :ok)
+      send(me, {:wake, o})
+      :delivered
+    end
+
+    hub = start(%{run: by_cmd(%{"squeue" => r("DONE")}), wake: wake})
+    {:ok, _, _} = reg(hub, spec("j"))
+    assert_receive {:wake_started, task}, 1000
+    old = Process.whereis(hub)
+    Process.exit(old, :kill)
+    Process.sleep(50)
+    assert Process.whereis(hub) not in [nil, old]
+    send(task, :go)
+    assert_receive {:wake, "s1"}, 1000
+    Process.sleep(100)
+    refute_received {:wake, _}
+    refute_received {:wake_started, _}
+    assert :sys.get_state(hub).wakes == %{}
+  end
+
+  test "restore twice does not duplicate held wakes" do
+    hub = start(%{run: by_cmd(%{"squeue" => r("x")})})
+    s = Polianka.Watches.Core.normalize(spec("j"), min_every: 1)
+    row = %{"id" => "w1", "name" => "j", "owner" => "s1", "spec" => JSON.encode!(s), "state" => "done", "created_at" => "2026-01-01T00:00:00Z", "held_wakes" => [%{"kind" => "done", "digest" => "j DONE", "at" => "2026-01-01T00:00:00Z"}]}
+    Watches.restore(hub, [row], [])
+    Watches.restore(hub, [row], [])
+    Watches.owner_resumed(hub, "s1")
+    assert_receive {:wake, "s1", "j DONE", _, _}, 1000
+  end
 end
