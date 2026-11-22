@@ -14,7 +14,7 @@ defmodule Polianka.Root.ServerTest do
   defp deliver_to(pid), do: fn sid, text, how -> send(pid, {:delivered, sid, text, how}); :ok end
 
   defp start(dir, extra) do
-    {:ok, pid} = Server.start_link(Keyword.merge([topic: "t", root_sid: "mgr", dir: dir, sweep_ms: 3_600_000], extra))
+    {:ok, pid} = Server.start_link(Keyword.merge([topic: "t", root_sid: "mgr", dir: dir, sweep_ms: 3_600_000, group_wait_ms: 0], extra))
     Process.unlink(pid)
     pid
   end

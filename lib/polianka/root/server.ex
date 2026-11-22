@@ -30,15 +30,18 @@ defmodule Polianka.Root.Server do
 
   alias Polianka.EventStore.Fsync
   alias Polianka.Root.{AskRouting, MgrQueue, Obligations, Stale, Wakes}
+  alias Polianka.Wake.{AutoResume, Items}
 
   @call_ms 2_000
   @retry_ms 5_000
+  # TS mgrqueue groupWaitMs: what collects within 60 s wakes the manager once
+  @group_wait_ms 60_000
 
   defmodule State do
     @moduledoc false
     # vsn 2: struct (vsn 1 was a plain map); acc/sub/sub_ref/seq for consume-confirmation
     defstruct vsn: 2, o: [], topic: nil, root_sid: nil, file: nil, q: nil, wakes: [], obl: %{}, ledger: [],
-              view: %{}, held: [], watch: nil, tasks: %{}, flush_t: nil, sub: nil, sub_ref: nil, seq: 0
+              view: %{}, held: [], watch: nil, tasks: %{}, flush_t: nil, sub: nil, sub_ref: nil, seq: 0, resume: %{}, resume_t: nil
   end
 
   # ------------------------------------------------------------ API
@@ -65,6 +68,27 @@ defmodule Polianka.Root.Server do
   def root_view(s, children \\ []), do: GenServer.call(s, {:root_view, children}, @call_ms)
   @doc "Route Lili's answer (`AskRouting.route/4`) and carry it out. ctx: children, manager_idle."
   def deliver_answer(s, ask, text, ans, ctx \\ %{}), do: GenServer.call(s, {:answer, ask, text, ans, ctx}, @call_ms)
+  @doc """
+  A session's turn ended (`outcome` done | errored | aborted, `error`, `name`, `stopped_by`, `last_text`).
+  Errored: classify, schedule an auto-resume with backoff (persisted, re-armed after a restart) and
+  return the plan for the turn.ended/turn.error events (`Native.protocol_events/1`, payload
+  `turn.auto_resume`); a child's failed-for-good or aborted turn wakes the manager. Returns plan | nil.
+  """
+  def turn_ended(s, sid, t), do: GenServer.call(s, {:turn_ended, sid, t}, @call_ms)
+  @doc "`sid` started a turn some other way: drop its pending auto-resume (keep the failure count)."
+  def turn_started(s, sid), do: GenServer.call(s, {:turn_started, sid}, @call_ms)
+  @doc "A child report (`session name reason takeaway next retrying`): queue a wake when it needs the manager, else drop the earlier one."
+  def report(s, r), do: GenServer.call(s, {:report, r}, @call_ms)
+  @doc "An action outcome (`id name status summary`) for the manager (coalesced)."
+  def action_outcome(s, a), do: GenServer.call(s, {:action, a}, @call_ms)
+  @doc "The running Root.Server of `topic` on this node, or nil (for callers without the runtime's roots map)."
+  def whereis(topic) do
+    case :persistent_term.get({__MODULE__, topic}, nil) do
+      pid when is_pid(pid) -> if Process.alive?(pid), do: pid
+      _ -> nil
+    end
+  end
+
   def state(s), do: GenServer.call(s, :state, @call_ms)
 
   # ------------------------------------------------------------ server
@@ -74,6 +98,7 @@ defmodule Polianka.Root.Server do
     Keyword.fetch!(opts, :dir)
     Keyword.fetch!(opts, :topic)
     # file IO in handle_continue: start_link returns at once (the caller is the shared edge runtime)
+    :persistent_term.put({__MODULE__, opts[:topic]}, self())
     {:ok, %State{o: opts, topic: opts[:topic]}, {:continue, :load}}
   end
 
@@ -85,7 +110,7 @@ defmodule Polianka.Root.Server do
 
     q =
       MgrQueue.new(
-        group_wait_ms: opts[:group_wait_ms],
+        group_wait_ms: Keyword.get(opts, :group_wait_ms, @group_wait_ms),
         redeliver_ms: opts[:redeliver_ms],
         pending: saved["pending"] || [],
         inflight: saved["inflight"] || []
@@ -107,13 +132,14 @@ defmodule Polianka.Root.Server do
       held: saved["held"] || [],
       watch: Stale.new_watch(rel[:mine], attempts: saved["stale_attempts"] || %{}),
       tasks: %{},
-      flush_t: nil
+      flush_t: nil,
+      resume: saved["resume"] || %{}
     }
 
     if q.pending != [], do: Logger.info("root #{st.topic}: #{length(q.pending)} manager message(s) pending after start")
     save(st)
     send(self(), :flush)
-    {:noreply, st |> subscribe() |> schedule_sweep()}
+    {:noreply, st |> subscribe() |> schedule_sweep() |> arm_resume()}
   end
 
   @impl true
@@ -121,6 +147,35 @@ defmodule Polianka.Root.Server do
     it = Map.put_new_lazy(it, "at", fn -> Polianka.Root.Text.iso(now(st)) end)
     st = %{st | q: MgrQueue.add(st.q, it)} |> save()
     {:reply, :ok, arm(st)}
+  end
+
+  def handle_call({:turn_ended, sid, t}, _f, st) do
+    t = Map.new(t, fn {k, v} -> {to_string(k), v} end)
+    n = now(st)
+
+    {plan, res} =
+      case t["outcome"] do
+        "errored" -> AutoResume.failed(st.resume, sid, Polianka.EdgeLink.Native.classify_error(t["error"] || "error"), n, resume_cfg(st))
+        _ -> {nil, AutoResume.ok(st.resume, sid)}
+      end
+
+    if plan && plan["in_s"], do: Logger.info("root #{st.topic}: #{sid} turn failed (#{t["error"]}); auto-resume #{plan["attempts"] + 1} in #{AutoResume.in_text(plan["in_s"])}")
+    st = %{st | resume: res}
+    st = if sid != st.root_sid, do: queue(st, Items.turn_end(sid, t, plan, n), "report:#{sid}", false), else: st
+    {:reply, plan, st |> save() |> arm_resume()}
+  end
+
+  def handle_call({:turn_started, sid}, _f, st),
+    do: {:reply, :ok, %{st | resume: AutoResume.started(st.resume, sid)} |> save() |> arm_resume()}
+
+  def handle_call({:report, r}, _f, st) do
+    r = Map.new(r, fn {k, v} -> {to_string(k), v} end)
+    {:reply, :ok, st |> queue(Items.report(r, now(st)), "report:#{r["session"]}", true) |> save()}
+  end
+
+  def handle_call({:action, a}, _f, st) do
+    a = Map.new(a, fn {k, v} -> {to_string(k), v} end)
+    {:reply, :ok, st |> queue(Items.action(a, now(st)), nil, false) |> save()}
   end
 
   def handle_call({:drop, key}, _f, st) do
@@ -169,7 +224,7 @@ defmodule Polianka.Root.Server do
     {:reply, route, st}
   end
 
-  def handle_call(:state, _f, st), do: {:reply, st |> Map.from_struct() |> Map.drop([:o, :tasks, :flush_t, :sub_ref]), st}
+  def handle_call(:state, _f, st), do: {:reply, st |> Map.from_struct() |> Map.drop([:o, :tasks, :flush_t, :sub_ref, :resume_t]), st}
 
   @impl true
   def handle_info(:flush, st) do
@@ -205,6 +260,25 @@ defmodule Polianka.Root.Server do
     Logger.warning("root #{st.topic}: manager session down (#{inspect(reason, limit: 5)}); unconsumed messages go again")
     Process.send_after(self(), :resubscribe, st.o[:retry_ms] || @retry_ms)
     {:noreply, %{st | sub: nil, sub_ref: nil} |> unsend_accepted() |> retry()}
+  end
+
+  def handle_info(:auto_resume, st) do
+    {due, res} = AutoResume.take_due(st.resume, now(st))
+    st = %{st | resume: res, resume_t: nil}
+    ok? = st.o[:resume_ok] || fn _sid -> true end
+
+    st =
+      Enum.reduce(due, st, fn {sid, s}, acc ->
+        if safe(fn -> ok?.(sid) end) == false do
+          Logger.info("root #{acc.topic}: auto-resume of #{sid} skipped (moved on)")
+          acc
+        else
+          Logger.info("root #{acc.topic}: auto-resume #{s["attempt"]} of #{sid} after #{s["label"]}")
+          deliver_async(acc, {:resume, sid}, sid, AutoResume.text(s["label"]), "follow_up")
+        end
+      end)
+
+    {:noreply, st |> save() |> arm_resume()}
   end
 
   def handle_info(:resubscribe, st), do: {:noreply, subscribe(st)}
@@ -283,6 +357,10 @@ defmodule Polianka.Root.Server do
         Logger.warning("root #{st.topic}: manager message send failed (#{inspect(err, limit: 5)}); kept")
         retry(unsend(st, id))
 
+      {{:resume, sid}, r} ->
+        if r != :ok and not match?({:ok, _}, r), do: Logger.warning("root #{st.topic}: auto-resume of #{sid} not delivered: #{inspect(r, limit: 5)}")
+        st
+
       {{:answer, ask}, r} ->
         if r != :ok and not match?({:ok, _}, r), do: Logger.warning("root #{st.topic}: answer #{ask} not delivered: #{inspect(r, limit: 5)}")
         st
@@ -336,6 +414,32 @@ defmodule Polianka.Root.Server do
     %{st | flush_t: Process.send_after(self(), :flush, st.o[:retry_ms] || @retry_ms)}
   end
 
+  # enqueue a wake item (and count it), or drop `drop_key` (keep-last: a later quiet report ends the need)
+  defp queue(st, nil, key, drop?) do
+    if drop? and key, do: %{st | q: elem(MgrQueue.drop(st.q, key), 1)}, else: st
+  end
+
+  defp queue(st, it, _key, _drop?) do
+    if it["needs"] do
+      {n, log, recs} = Wakes.record(st.wakes, it["kind"], it["key"], now(st))
+      if n > Wakes.budget(), do: Logger.warning(log), else: Logger.info(log)
+      arm(%{st | wakes: recs, q: MgrQueue.add(st.q, it)})
+    else
+      arm(%{st | q: MgrQueue.add(st.q, it)})
+    end
+  end
+
+  defp resume_cfg(st), do: AutoResume.config(st.o[:auto_resume] || %{})
+
+  defp arm_resume(st) do
+    if st.resume_t, do: Process.cancel_timer(st.resume_t)
+
+    case AutoResume.next_due(st.resume) do
+      nil -> %{st | resume_t: nil}
+      due -> %{st | resume_t: Process.send_after(self(), :auto_resume, max(0, due - now(st)))}
+    end
+  end
+
   defp schedule_sweep(st) do
     Process.send_after(self(), :sweep, st.o[:sweep_ms] || 60_000)
     st
@@ -387,7 +491,7 @@ defmodule Polianka.Root.Server do
     data = %{
       "root_sid" => st.root_sid, "pending" => st.q.pending, "inflight" => st.q.inflight, "wakes" => st.wakes,
       "obligations" => st.obl, "ledger_lines" => st.ledger, "view" => st.view, "held" => st.held,
-      "stale_attempts" => st.watch.attempts
+      "stale_attempts" => st.watch.attempts, "resume" => st.resume
     }
 
     case Fsync.write_atomic(st.file, JSON.encode!(data)) do

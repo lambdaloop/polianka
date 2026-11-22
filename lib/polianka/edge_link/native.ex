@@ -13,6 +13,8 @@ defmodule Polianka.EdgeLink.Native do
     * `tool_start` -> kind `tool_call` (name only; `tool_done` later fills in the input)
     * `tool_done` -> kind `tool_call` (name + input) and kind `tool_result` (output / error)
 
+    * `turn_failed` -> kind `error` (role system: the failure, its class and any scheduled auto-resume)
+
   Everything else (message_accepted, turn_done, ...) yields no entry.
 
   `protocol_events/1` turns a turn end (`turn_done` / `turn_stopped` / `turn_failed`) into the
@@ -57,6 +59,17 @@ defmodule Polianka.EdgeLink.Native do
       entry("tc:" <> c, "tool_call", "assistant", ts, %{"tool" => call}),
       entry("tr:" <> c, "tool_result", "tool", ts, %{"text" => if(p["error"], do: text(p["error"]), else: out), "tool" => res})
     ]
+  end
+
+  # a failed turn is visible in the transcript (TS: the turn.error card); one row per turn end
+  defp entries("turn_failed", p, id, ts) when is_binary(id) do
+    t = if is_map(p["turn"]), do: p["turn"], else: %{}
+    err = text(t["error"] || p["reason"] || p["error"] || "turn failed")
+    info = classify_error(err)
+    plan = if is_map(t["auto_resume"]), do: t["auto_resume"], else: %{}
+    tail = if plan["in_s"], do: " · auto-retry in #{Polianka.Wake.AutoResume.in_text(plan["in_s"])}", else: ""
+    [entry("err:" <> id, "error", "system", ts, %{"text" => "Turn failed (#{info.label}): #{err}#{tail}",
+       "error" => %{"message" => err, "error_class" => info.cls, "retryable" => info.retryable, "auto_resume" => plan["in_s"] && plan}})]
   end
 
   defp entries(_, _, _, _), do: []
@@ -138,15 +151,20 @@ defmodule Polianka.EdgeLink.Native do
 
     info = if error, do: classify_error(error)
     payload = if error, do: Map.put(payload, "error_class", info.cls), else: payload
+    # the auto-resume plan (`Root.Server.turn_ended/3`) under turn.auto_resume: while a resume is
+    # scheduled the error stays hub-only until notify; without a plan it reaches Lili at once
+    plan = if is_map(t["auto_resume"]), do: t["auto_resume"], else: nil
+    payload = if plan && plan["in_s"], do: Map.put(payload, "auto_resume", %{"attempt" => (plan["attempts"] || 0) + 1, "in_s" => plan["in_s"], "max" => plan["max"]}), else: payload
+
     base = %{"node" => sid, "ts" => at}
     ended = Map.merge(base, %{"type" => "turn.ended", "id" => pid("turn.ended", id), "payload" => payload})
 
-    # Elixir has no auto-resume: every errored turn reaches Lili at once (TS plan.notify on attempt 0)
     errs =
-      if outcome == "errored" do
+      if outcome == "errored" and (plan == nil or plan["notify"] != false) do
         [Map.merge(base, %{"type" => "turn.error", "id" => pid("turn.error", id), "takeaway" => truncate("turn failed: #{error}", 120),
            "payload" => %{"error" => error, "retryable" => info.retryable, "error_class" => info.cls, "label" => info.label,
-                          "auto_retrying" => false, "attempts" => 0, "since" => at, "retried" => 0}})]
+                          "auto_retrying" => (plan && plan["auto_retrying"]) == true, "attempts" => (plan && plan["attempts"]) || 0,
+                          "since" => (plan && plan["since"]) || at, "retried" => t["retried"] || 0}})]
       else
         []
       end
