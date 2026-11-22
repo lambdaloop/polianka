@@ -108,11 +108,11 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R42 | edit_doc / doc_get + doc.edited + polianka.edit_note | done | visible | host-root | Root.EdgeCmds edit_doc/doc_get (edge_cmds_test); routed via runtime glue |
 | R43 | dev autocommit + dev.committed | done | visible | host-root | Root.DevRepo (debounced commit of dev/ on turn.ended, native topics with dev/), Topic.Server records dev.committed; dev_repo_test |
 | R44 | revert_commit / review_result / request_review / result_update cmds | done | visible | host-root | revert_commit in Root.EdgeCmds; request_review -> reviewer spawn + result.updated in Topic.Server (native_topic_test) |
-| R46 | polianka.build_gate / worktree land notice | missing | visible | host-root | done 7dbb5d3 (build_gate spec re-edit part open: tools/files.ex) |
+| R46 | polianka.build_gate / worktree land notice | missing | visible | host-root | done 7dbb5d3, 5b90ca7 (spec re-edit: Files.on_spec_edited + on_agent_file_write; edit_doc re-binds; agent write/edit tool hook not yet wired on the edge) |
 | R48 | guard.decision emission | dropped | visible | host-root | dropped: guard replaced by kernel sandbox (Lili 05:37) |
 | R6 | Wake budget (6 per 14h) + polianka.wake delivery | done fa8ac7c | visible | host-root | done fa8ac7c (watch wakes count in root budget) |
 | R8 | Ledger card in prompt | done (lane-proot + bf4b9b0 ledger lines fed) | visible | host-root | done bf4b9b0 |
-| R9 | polianka.ledger_refresh / ledger_delta / session_delta | missing | visible | host-root | open: ledger_delta/session_delta never produced |
+| R9 | polianka.ledger_refresh / ledger_delta / session_delta | missing | visible | host-root | done e252568 (session_delta/ledger_delta notes prepended to the next prompt) |
 | X12 | TUI-typed prompt → hub transcript | partial | visible | host-tools | partial e9448ca: HumanInput helper; glue server.ex foreign_users |
 | X5 | contact_parent reason "done" → session.reported + report.json | partial | visible | host-tools | done 899fc9b |
 | X7 | 26 protocol events never emitted by Elixir | partial | visible | host-tools | open: outside lane files (glue/other lane) |
