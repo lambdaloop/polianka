@@ -26,6 +26,18 @@ defmodule Polianka.Pi.Conn do
   `:launch` (`%{cmd: path, args: [...], env: [{k, v}], sock: path, cd: dir, sandbox: inputs | :session}`:
   start and relaunch the Node host, see `Polianka.Pi.Adapter`; with `:sandbox` inside
   `Polianka.Pi.Sandbox`).
+
+  Controls: `clear_queue/1`, `send_now/1`, `set_model/4`, `set_thinking_level/2`,
+  `compact/2`, `stats/1`, `models/1`, `get_state/1`. Input sent while pi compacts is
+  held by the host and run when compaction ends (status `:compacting` meanwhile).
+  `set_model`/`set_thinking_level` are queued like input while detached.
+
+  pi <-> jcode root sync on a harness switch (G59/B38) is not done here: the Elixir
+  hub has no harness-switch path yet (a session is either `Pi.Conn` or
+  `Jcode.Conn` for life), and pi and jcode keep separate transcripts, model
+  catalogs and cost ledgers with no shared format. Once a switch exists, its
+  caller can carry over model/thinking with `get_state/1` + `set_model/4` and cost
+  with `stats/1`. History cannot be carried over without a transcript converter.
   """
   use GenServer, restart: :transient
   require Logger
@@ -42,7 +54,10 @@ defmodule Polianka.Pi.Conn do
   @backoff_max_ms 10_000
   @vsn 1
   # pi event types that carry final state (the rest, e.g. message_update, are droppable)
-  @durable ~w(host_ready agent_start agent_end turn_end message_end tool_execution_end compaction_end)
+  @durable ~w(host_ready agent_start agent_end turn_end message_end tool_execution_end compaction_start compaction_end)
+  # commands kept (persisted, replayed on the next attach) while the adapter is away: input, and the
+  # model/thinking choice a detached session takes for its next start
+  @queueable ~w(prompt steer follow_up set_model set_thinking_level)
 
   defstruct vsn: @vsn,
             id: nil,
@@ -59,6 +74,7 @@ defmodule Polianka.Pi.Conn do
             launch: nil,
             gen: nil,
             status: :detached,
+            prev_status: nil,
             adapter: nil,
             adapter_mon: nil,
             hellos: 0,
@@ -111,6 +127,31 @@ defmodule Polianka.Pi.Conn do
   @doc "Root-injected custom message (`deliver`), fire and forget."
   def deliver(id, custom_type, content, extra \\ %{}),
     do: GenServer.cast(via(id), {:deliver, custom_type, content, extra})
+
+  @doc "Clear pi's steering/follow-up queue (and held messages); replies `{:ok, %{\"steering\" => [...], \"followUp\" => [...]}}`."
+  def clear_queue(id), do: command(id, %{"type" => "clear_queue"})
+
+  @doc "Abort the running step and run the queued messages at once (`{:ok, %{\"sent\" => bool, ...}}`)."
+  def send_now(id), do: command(id, %{"type" => "send_now"})
+
+  @doc "Switch model (`provider`, `model_id`, optional thinking `level`). Queued while detached."
+  def set_model(id, provider, model_id, level \\ nil),
+    do:
+      command(
+        id,
+        %{"type" => "set_model", "provider" => provider, "modelId" => model_id}
+        |> then(&if(level, do: Map.put(&1, "level", level), else: &1))
+      )
+
+  def set_thinking_level(id, level),
+    do: command(id, %{"type" => "set_thinking_level", "level" => level})
+
+  def compact(id, instructions \\ nil),
+    do: command(id, %{"type" => "compact", "customInstructions" => instructions})
+
+  def stats(id), do: command(id, %{"type" => "get_session_stats"})
+  def models(id), do: command(id, %{"type" => "get_available_models"})
+  def get_state(id), do: command(id, %{"type" => "get_state"})
 
   def answer_ui(id, ui_id, answer), do: GenServer.cast(via(id), {:ui_answer, ui_id, answer})
   def info(id), do: GenServer.call(via(id), :info, 5_000)
@@ -209,7 +250,7 @@ defmodule Polianka.Pi.Conn do
 
   def handle_call({:cmd, cmd}, _from, %{adapter: nil} = st) do
     cond do
-      cmd["type"] not in ["prompt", "steer", "follow_up"] ->
+      cmd["type"] not in @queueable ->
         {:reply, {:error, :detached}, st}
 
       st.qlen >= st.max_queue ->
@@ -467,6 +508,13 @@ defmodule Polianka.Pi.Conn do
 
         t when t in ["agent_end", "agent_settled"] ->
           %{st | status: :idle}
+
+        # messages sent now are held by the host and run when it ends (G50)
+        "compaction_start" ->
+          %{st | status: :compacting, prev_status: st.status}
+
+        "compaction_end" ->
+          %{st | status: if(st.status == :compacting, do: st.prev_status || :idle, else: st.status)}
 
         "turn_end" ->
           %{st | turns: st.turns + 1}

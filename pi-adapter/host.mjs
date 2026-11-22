@@ -52,7 +52,43 @@ function state() {
     isStreaming: !!session?.isStreaming,
     sessionFile: session?.sessionFile ?? null,
     sessionId: session?.sessionId ?? null,
+    isCompacting: !!session?.isCompacting,
+    pendingMessageCount: (session?.getSteeringMessages?.()?.length ?? 0) + (session?.getFollowUpMessages?.()?.length ?? 0) + held.length,
+    heldMessageCount: held.length + heldDeliver.length,
   };
+}
+
+// Messages that arrive while pi compacts are held and sent when it ends (pi's own TUI does the same):
+// a prompt then throws "Cannot submit a prompt while compaction is in progress", and a steer queued with
+// no turn running waits for some later prompt. Either way it was lost while the command said "handled".
+let held = []; // {as, message, images}
+let heldDeliver = [];
+async function flushHeld(willRetry) {
+  const msgs = held;
+  held = [];
+  if (!msgs.length) return;
+  try {
+    let i = 0;
+    if (!willRetry && !session.isStreaming) {
+      // nothing runs after a plain compaction: the first held message starts the turn, the rest queue behind it
+      const first = msgs[0];
+      session.prompt(first.message, { images: first.images, source: "rpc" }).catch((e) => log(`held prompt failed: ${e?.message ?? e}`));
+      await new Promise((r) => setImmediate(r));
+      i = 1;
+    }
+    for (; i < msgs.length; i++) {
+      const m = msgs[i];
+      if (m.as === "follow_up") await session.followUp(m.message, m.images);
+      else await session.steer(m.message, m.images);
+    }
+  } catch (e) {
+    log(`held messages failed: ${e?.message ?? e}`);
+    held = msgs.concat(held); // never drop them: they go out with the next compaction end
+  }
+}
+function hold(as, cmd) {
+  held.push({ as, message: cmd.message, images: cmd.images });
+  return { disposition: "queued", held: true };
 }
 
 const edge = new EdgeClient({
@@ -146,6 +182,9 @@ async function openSession(w) {
   });
   loadSeen();
   session.subscribe((ev) => {
+    if (ev.type === "compaction_start" || ev.type === "compaction_end") log(`${ev.type}${held.length ? ` (${held.length} held)` : ""}`);
+    if (ev.type === "compaction_end")
+      setTimeout(() => { void flushHeld(!!ev.willRetry); const d = heldDeliver; heldDeliver = []; for (const f of d) void deliver(f); }, 0);
     edge.send({ t: "host_event", ev: slim(ev) });
   });
   const entries = session.sessionManager?.getEntries?.() ?? [];
@@ -162,21 +201,78 @@ async function ready() {
 async function run(cmd) {
   const s = await ready();
   switch (cmd.type) {
-    case "prompt":
+    case "prompt": {
+      if (s.isCompacting) return hold("prompt", cmd);
       if (s.isStreaming) return { disposition: await s.followUp(cmd.message, cmd.images) };
-      void s.prompt(cmd.message, { images: cmd.images, source: "rpc" }).catch((e) => log(`prompt failed: ${e?.message ?? e}`));
+      let failed = null;
+      s.prompt(cmd.message, { images: cmd.images, source: "rpc" }).catch((e) => { failed = e ?? new Error("prompt failed"); log(`prompt failed: ${e?.message ?? e}`); });
+      await new Promise((r) => setImmediate(r));
+      if (failed) throw failed; // refused up front (no model, ...): the edge says so instead of "handled"
       return { disposition: "handled" };
+    }
     case "steer":
+      if (s.isCompacting) return hold("steer", cmd);
       if (s.isStreaming) return { disposition: await s.steer(cmd.message, cmd.images) };
       void s.prompt(cmd.message, { source: "rpc" }).catch(() => {});
       return { disposition: "handled" };
     case "follow_up":
+      if (s.isCompacting) return hold("follow_up", cmd);
       if (s.isStreaming) return { disposition: await s.followUp(cmd.message, cmd.images) };
       void s.prompt(cmd.message, { source: "rpc" }).catch(() => {});
       return { disposition: "handled" };
-    case "abort":
-      await s.abort();
-      return { aborted: true };
+    case "abort": {
+      // answers within 5 s even when pi is still unwinding a long tool
+      const done = s.abort().then(() => true);
+      const quick = await Promise.race([done, new Promise((r) => setTimeout(() => r(false), 5000))]);
+      if (!quick) done.catch((e) => log(`abort: ${e?.message ?? e}`));
+      return { aborted: true, ...(quick ? {} : { unwinding: true }) };
+    }
+    case "clear_queue": {
+      const q = s.clearQueue?.() ?? { steering: [], followUp: [] };
+      // held (compaction) messages are queued too: clearing returns them as well
+      for (const h of held.splice(0)) (h.as === "follow_up" ? q.followUp : q.steering).push(h.message);
+      return q;
+    }
+    case "send_now": {
+      // the queued messages wait behind a long step: end the step and run them at once
+      const q = s.clearQueue?.() ?? { steering: [], followUp: [] };
+      const msgs = [...(q.steering ?? []), ...(q.followUp ?? []), ...held.splice(0).map((h) => h.message)];
+      if (!msgs.length) return { sent: false, reason: "nothing queued" };
+      if (s.isCompacting) { for (const m of msgs) held.push({ as: "steer", message: m }); return { sent: false, reason: "compacting", count: msgs.length }; }
+      try {
+        await s.abort();
+        s.prompt(msgs[0], { source: "rpc" }).catch((e) => log(`send_now prompt failed: ${e?.message ?? e}`));
+        await new Promise((r) => setImmediate(r));
+        for (const m of msgs.slice(1)) await s.steer(m);
+        return { sent: true, count: msgs.length };
+      } catch (e) {
+        log(`send_now failed: ${e?.message ?? e}`);
+        for (const m of msgs) await s.followUp(m).catch(() => {}); // never drop what was written
+        throw e;
+      }
+    }
+    case "set_model": {
+      const m = s.modelRuntime?.getModel?.(cmd.provider, cmd.modelId) ?? s.modelRegistry?.find?.(cmd.provider, cmd.modelId);
+      if (!m) throw new Error(`unknown model ${cmd.provider}/${cmd.modelId}`);
+      await s.setModel(m);
+      if (cmd.level != null) s.setThinkingLevel(cmd.level);
+      return { model: `${s.model?.provider}/${s.model?.id}`, level: s.thinkingLevel ?? null };
+    }
+    case "set_thinking_level":
+      s.setThinkingLevel(cmd.level);
+      return { level: s.thinkingLevel };
+    case "compact":
+      if (s.isCompacting) return { started: false, reason: "already compacting" };
+      void s.compact(cmd.customInstructions).catch((e) => log(`compact: ${e?.message ?? e}`));
+      return { started: true };
+    case "get_session_stats":
+      return { ...(s.getSessionStats?.() ?? {}), contextUsage: s.getContextUsage?.() ?? null };
+    case "get_available_models": {
+      const ms = s.modelRuntime?.getAvailableSnapshot?.() ?? s.modelRegistry?.getAvailable?.() ?? [];
+      return { models: ms.map((m) => ({ provider: m.provider, id: m.id, name: m.name ?? null })), current: state().model };
+    }
+    case "get_messages":
+      return { messages: s.messages ?? [] };
     case "get_state":
       return state();
     case "get_entries": {
@@ -236,6 +332,19 @@ async function runOnce(cmd) {
   return p;
 }
 
+async function deliver(f) {
+  try {
+    const s = await ready();
+    // a custom message that arrives while pi compacts is held and sent when it ends
+    if (s.isCompacting) { heldDeliver.push(f); return; }
+    await s.sendCustomMessage(
+      { customType: f.customType, content: f.content, display: f.display ?? true, details: { ...(f.details ?? {}), msg_id: f.msg_id } },
+      { deliverAs: f.deliverAs ?? (s.isStreaming ? "steer" : "followUp"), triggerTurn: f.triggerTurn ?? true },
+    );
+    edge.send({ t: "delivered", msg_id: f.msg_id, at: new Date().toISOString() });
+  } catch (e) { log(`deliver failed: ${e?.message ?? e}`); }
+}
+
 async function onFrame(f) {
   switch (f.t) {
     case "host_cmd":
@@ -246,15 +355,7 @@ async function onFrame(f) {
       }
       return;
     case "deliver":
-      try {
-        const s = await ready();
-        await s.sendCustomMessage(
-          { customType: f.customType, content: f.content, display: f.display ?? true, details: { ...(f.details ?? {}), msg_id: f.msg_id } },
-          { deliverAs: f.deliverAs ?? (s.isStreaming ? "steer" : "followUp"), triggerTurn: f.triggerTurn ?? true },
-        );
-        edge.send({ t: "delivered", msg_id: f.msg_id, at: new Date().toISOString() });
-      } catch (e) { log(`deliver failed: ${e?.message ?? e}`); }
-      return;
+      return deliver(f);
     case "ui_answer": {
       const r = uiPending.get(f.id);
       if (r) r(f);

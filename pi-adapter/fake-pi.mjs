@@ -5,6 +5,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 
+const FAKE_MODELS = [
+  { provider: "fake", id: "echo", name: "Fake echo" },
+  { provider: "fake", id: "echo-2", name: "Fake echo 2" },
+];
+
 class FakeSession {
   constructor(file, entries, tools = [], ui = null) {
     this.tools = new Map(tools.map((t) => [t.name, t]));
@@ -30,6 +35,7 @@ class FakeSession {
     return e.message;
   }
   async prompt(text) {
+    if (this.isCompacting) throw new Error("Cannot submit a prompt while compaction is in progress");
     if (this.isStreaming) return this.followUp(text);
     this.isStreaming = true;
     this.aborted = false;
@@ -46,7 +52,7 @@ class FakeSession {
       this.#emit({ type: "message_update", message: a });
       this.#emit({ type: "message_end", message: a });
       this.#emit({ type: "turn_end", message: a });
-      next = this.queue.shift() ?? null;
+      next = this.queue.shift()?.text ?? null;
     }
     this.isStreaming = false;
     this.#emit({ type: "agent_end" });
@@ -79,12 +85,58 @@ class FakeSession {
     if (m && this.ui) return `confirmed: ${await this.ui.confirm(m[1], "fake", { timeout: 5000 })}`;
     return `echo: ${text}`;
   }
-  async steer(text) { this.queue.unshift(text); return "queued"; }
-  async followUp(text) { this.queue.push(text); return "queued"; }
-  async abort() { this.aborted = true; this.queue = []; }
+  // a steer goes ahead of follow-ups (after earlier steers); both run when the current turn ends
+  async steer(text) {
+    const i = this.queue.findIndex((q) => q.kind !== "steer");
+    this.queue.splice(i < 0 ? this.queue.length : i, 0, { kind: "steer", text });
+    return "queued";
+  }
+  async followUp(text) { this.queue.push({ kind: "followUp", text }); return "queued"; }
+  getSteeringMessages() { return this.queue.filter((q) => q.kind === "steer").map((q) => q.text); }
+  getFollowUpMessages() { return this.queue.filter((q) => q.kind === "followUp").map((q) => q.text); }
+  clearQueue() {
+    const r = { steering: this.getSteeringMessages(), followUp: this.getFollowUpMessages() };
+    this.queue = [];
+    return r;
+  }
+  async abort() {
+    this.aborted = true;
+    this.queue = [];
+    // like pi: abort resolves once the run has unwound
+    const deadline = Date.now() + 5000;
+    while (this.isStreaming && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+  }
+  // compaction: FAKE_PI_COMPACT_MS long; prompts are refused meanwhile (as in pi)
+  async compact(customInstructions) {
+    if (this.isCompacting) throw new Error("already compacting");
+    this.isCompacting = true;
+    this.#emit({ type: "compaction_start", reason: "manual" });
+    await new Promise((r) => setTimeout(r, Number(process.env.FAKE_PI_COMPACT_MS ?? 300)));
+    this.#append("compactionSummary", `summary${customInstructions ? `: ${customInstructions}` : ""}`);
+    this.isCompacting = false;
+    this.#emit({ type: "compaction_end", reason: "manual", aborted: false, willRetry: false });
+  }
+  get modelRuntime() {
+    const all = FAKE_MODELS;
+    return { getModel: (p, id) => all.find((m) => m.provider === p && m.id === id), getAvailableSnapshot: () => all };
+  }
+  async setModel(m) { this.model = m; }
+  setThinkingLevel(l) { this.thinkingLevel = l; }
+  getSessionStats() {
+    const msgs = this.entries.filter((e) => e.type === "message");
+    return {
+      sessionFile: this.sessionFile, sessionId: this.sessionId,
+      userMessages: msgs.filter((e) => e.message.role === "user").length,
+      assistantMessages: msgs.filter((e) => e.message.role === "assistant").length,
+      totalMessages: msgs.length, tokens: { input: 0, output: 0, total: 0 }, cost: 0,
+    };
+  }
+  getContextUsage() { return { tokens: 0, contextWindow: 1000, percent: 0 }; }
+  get messages() { return this.entries.filter((e) => e.type === "message").map((e) => e.message); }
   async sendCustomMessage(m, o = {}) {
     const text = typeof m.content === "string" ? m.content : JSON.stringify(m.content);
-    if (this.isStreaming) return void this.queue.push(`[${m.customType}] ${text}`);
+    if (this.isCompacting) throw new Error("Cannot send while compaction is in progress");
+    if (this.isStreaming) return void this.queue.push({ kind: "steer", text: `[${m.customType}] ${text}` });
     if (o.triggerTurn !== false) void this.prompt(`[${m.customType}] ${text}`);
     else this.#append("custom", text, { customType: m.customType });
   }
