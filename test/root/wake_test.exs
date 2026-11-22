@@ -75,6 +75,14 @@ defmodule Polianka.Root.WakeTest do
     GenServer.stop(s)
   end
 
+  test "a manager line is queued, and a failure line wakes the manager", %{dir: dir} do
+    s = start(dir, group_wait_ms: 100)
+    :ok = Server.line(s, "line:w:1", "[polianka action] deploy for w failed: exit 1", true)
+    assert_receive {:delivered, "mgr", text, "follow_up"}, 2_000
+    assert text =~ "deploy for w failed"
+    GenServer.stop(s)
+  end
+
   test "the default coalescing window is 60 s and a quiet later report drops the need", %{dir: dir} do
     s = start(dir, [])
     :ok = Server.report(s, %{"session" => "c", "reason" => "blocked"})

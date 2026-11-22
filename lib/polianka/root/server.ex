@@ -81,6 +81,8 @@ defmodule Polianka.Root.Server do
   def report(s, r), do: GenServer.call(s, {:report, r}, @call_ms)
   @doc "An action outcome (`id name status summary`) for the manager (coalesced)."
   def action_outcome(s, a), do: GenServer.call(s, {:action, a}, @call_ms)
+  @doc "A plain line for the manager (TS managerLine), coalesced under `key`; `needs` wakes it."
+  def line(s, key, text, needs), do: GenServer.call(s, {:line, key, text, needs}, @call_ms)
   @doc "The running Root.Server of `topic` on this node, or nil (for callers without the runtime's roots map)."
   def whereis(topic) do
     case :persistent_term.get({__MODULE__, topic}, nil) do
@@ -176,6 +178,12 @@ defmodule Polianka.Root.Server do
   def handle_call({:action, a}, _f, st) do
     a = Map.new(a, fn {k, v} -> {to_string(k), v} end)
     {:reply, :ok, st |> queue(Items.action(a, now(st)), nil, false) |> save()}
+  end
+
+  def handle_call({:line, key, text, needs}, _f, st) do
+    it = %{"key" => key, "kind" => "line", "needs" => needs == true, "at" => Polianka.Root.Text.iso(now(st)),
+           "line" => to_string(text), "item" => %{}}
+    {:reply, :ok, st |> queue(it, nil, false) |> save()}
   end
 
   def handle_call({:drop, key}, _f, st) do

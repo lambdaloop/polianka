@@ -59,7 +59,25 @@ defmodule Polianka.Edge.Runtime.HostDeps do
     :ok
   end
 
-  def manager_line(sid, text), do: note(sid, text, false)
+  @doc """
+  A line about `sid` for its topic's manager (TS managerLine): queued on the topic's
+  `Polianka.Root.Server` (coalesced, flushed into the manager's next turn); failures, rejections
+  and "not run" wake it. Without a root (TS-hosted or not started) the line is dropped.
+  """
+  def manager_line(sid, text) do
+    with %{topic: t} when is_binary(t) <- who(sid),
+         pid when is_pid(pid) <- Polianka.Root.Server.whereis(t) do
+      needs = Regex.match?(~r/fail|reject|not run|error|denied|timed out/i, to_string(text))
+      key = "line:#{sid}:" <> (:crypto.hash(:sha, to_string(text)) |> Base.encode16(case: :lower) |> binary_part(0, 8))
+      try do
+        Polianka.Root.Server.line(pid, key, text, needs)
+      catch
+        :exit, _ -> :ok
+      end
+    end
+
+    :ok
+  end
 
   @doc "A post (`post.created`) by `sid`; returns its id."
   def post(attrs, sid) do

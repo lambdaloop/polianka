@@ -170,7 +170,7 @@ defmodule Polianka.Edge.Runtime do
         nil -> nil
         s ->
           mode = s["mode"] || get_in(s, ["spawn", "mode"]) || "build"
-          %{name: s["name"] || sid, mode: mode, manager: s["role"] in ["manager", "root"]}
+          %{name: s["name"] || sid, mode: mode, manager: s["role"] in ["manager", "root"], topic: s["topic"]}
       end
     {:reply, reply, st}
   end
