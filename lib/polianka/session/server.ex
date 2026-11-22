@@ -726,9 +726,21 @@ defmodule Polianka.Session.Server do
           do: fanout(d, %{"ev" => "recovery_briefing", "daemon" => to_string(how), "interrupted" => saved["interrupted"],
                           "inflight" => length(Map.get(d, :inflight, [])), "id" => "#{info.jsid}:recovery:#{d.turns}"}),
           else: d
-    d = d |> Map.put(:interrupted, nil) |> Map.put(:clean_exit, false)
+    d = d |> Map.put(:interrupted, nil) |> Map.put(:clean_exit, false) |> Map.delete(:save_req) |> mark_saved()
     write_state(d, state)
     if state == :idle, do: kick_follow_up(d), else: {:next_state, state, d}
+  end
+
+  # J47 (TS saveSessionWhenFree): mark the jcode session saved, labelled with our id, once per jsid
+  defp mark_saved(d) do
+    if Map.get(d, :saved_jsid) == d.jsid or d.jsid == nil or Map.has_key?(d, :save_req) do
+      d
+    else
+      case Conn.request(d.conn, %{req: "set_session_saved", session_id: d.jsid, saved: true, label: d.id}) do
+        {:ok, rid} -> d |> Map.put(:save_req, rid) |> Map.delete(:save_pending)
+        _ -> Map.put(d, :save_pending, true)
+      end
+    end
   end
 
   # A relaunched daemon lost the turn in flight and every background task it ran: queue one
@@ -908,6 +920,18 @@ defmodule Polianka.Session.Server do
     {:keep_state, fanout(%{d | tool_in: tin}, ev)}
   end
 
+  # J47: set_session_saved reply; jcode refuses while a turn runs, retried when it ends
+  defp frame(%{"reply_to" => r} = ev, _st, d) when r != nil and r == :erlang.map_get(:save_req, d) do
+    d = Map.delete(d, :save_req)
+    cond do
+      ev["ev"] != "error" -> {:keep_state, d |> Map.put(:saved_jsid, d.jsid) |> Map.delete(:save_pending)}
+      Regex.match?(~r/busy/i, to_string(ev["message"])) -> {:keep_state, Map.put(d, :save_pending, true)}
+      true ->
+        Logger.warning("session #{d.id}: set_session_saved failed: #{ev["message"]}")
+        {:keep_state, Map.delete(d, :save_pending)}
+    end
+  end
+
   # error reply to our send_message: release the caller
   defp frame(%{"ev" => "error", "reply_to" => _} = ev, :working, d) do
     case :queue.out(d.accept_q) do
@@ -966,6 +990,7 @@ defmodule Polianka.Session.Server do
   # J10/B27: after a stopped turn the queue is held (listed, Send now or her next message sends it)
   # unless she sent something after the Stop
   defp after_turn(d) do
+    d = if Map.get(d, :save_pending), do: mark_saved(d), else: d
     case Map.pop(d, :stop_mark) do
       {nil, d} -> kick_follow_up(d)
       {mark, d} ->
