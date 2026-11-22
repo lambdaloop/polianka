@@ -32,12 +32,16 @@ defmodule Polianka.Sandbox.Session do
   @doc """
   Input map. Opts: `:id`, `:access` (map, string or atom keys), `:repo`
   (default cwd), `:cwd`, `:home` (jcode home), `:run`, `:git_repos`,
-  `:user_home`, `:config_dir`, `:landlock`, `:egress`.
+  `:user_home`, `:config_dir`, `:landlock`, `:egress`, `:role`.
+  Raises `Polianka.Sandbox.Error` when the access asks for sandbox `none`
+  and `none_allowed?/1` is false for `:role`.
   """
   def input(o) do
     o = Map.new(o)
     cwd = o[:cwd] || o[:run]
     acc = Map.new(o[:access] || %{}, fn {k, v} -> {to_string(k), v} end)
+    if none?(acc) and not none_allowed?(o[:role]),
+      do: raise(Polianka.Sandbox.Error, "refusing sandbox none for #{o[:role] || "a child"} session #{o[:id]} (set config :polianka, :allow_sandbox_none)")
     acc = Map.put(acc, "write", writes(acc, cwd))
     acc = Map.put(acc, "data_write", List.wrap(acc["data_write"]))
     user_home = o[:user_home] || System.user_home!()
@@ -52,6 +56,17 @@ defmodule Polianka.Sandbox.Session do
     base = if b = Application.get_env(:polianka, :bwrap), do: Map.put(base, :bwrap, b), else: base
     Map.merge(base, net(acc, o))
   end
+
+  @doc "True when the access asks for no sandbox (`sandbox: none|off|false`)."
+  def none?(acc), do: Map.get(Map.new(acc, fn {k, v} -> {to_string(k), v} end), "sandbox") in ["none", "off", false, :none]
+
+  @doc """
+  Whether a session of `role` may run unsandboxed (still-open #5): managers
+  and roots may; anyone else only with `config :polianka, :allow_sandbox_none,
+  true`. A missing role counts as a child (fail closed).
+  """
+  def none_allowed?(role),
+    do: to_string(role) in ["manager", "root"] or Application.get_env(:polianka, :allow_sandbox_none, false) == true
 
   # access write: false → none, a list → it, absent → the session's cwd
   defp writes(acc, cwd) do
