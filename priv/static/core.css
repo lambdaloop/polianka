@@ -2662,3 +2662,4 @@ details[open] > summary .mnr-s { white-space: normal; overflow: visible; text-ov
 .entry.tool>.targv>.tsum{max-height:min(70vh,40em);overflow:auto;border-top:1px dashed var(--line)}
 .entry.tool>.targv>.tsum:first-child{border-top:0}
 .targv .tkv{display:flex;flex-wrap:wrap;gap:2px 12px}
+/* asset fast path proof */
