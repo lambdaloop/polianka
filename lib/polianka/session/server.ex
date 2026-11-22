@@ -864,6 +864,10 @@ defmodule Polianka.Session.Server do
     t = Map.get(d, :turn) || Turn.new()
     t = if kind == "model_info" and is_binary(ev["model"]), do: Turn.set_model(t, ev["model"], ev["provider"]), else: t
     t = Turn.observe(t, ev)
+    {t, ev} = if kind == "text_done", do: (case Turn.take_usage(t) do
+      {nil, t} -> {t, ev}
+      {u, t} -> {t, Map.put(ev, "usage", u)}
+    end), else: {t, ev}
     ev = if kind == "turn_stopped", do: Map.put_new(ev, "id", "#{d.jsid}:turn_stopped:#{d.turns}"), else: ev
     if kind == "user", do: root_wake(d, &Polianka.Root.Server.turn_started(&1, d.id))
     if kind in @turn_ends and not Map.has_key?(ev, "turn") do

@@ -44,7 +44,7 @@ defmodule Polianka.EdgeLink.Native do
   defp entries("text_done", p, id, ts) when is_binary(id) do
     case text(p["text"]) do
       "" -> []
-      t -> [entry("a:" <> id, "assistant_text", "assistant", ts, maybe(%{"text" => t}, "message_id", p["message_id"]))]
+      t -> [entry("a:" <> id, "assistant_text", "assistant", ts, %{"text" => t} |> maybe("message_id", p["message_id"]) |> maybe("usage", is_map(p["usage"]) && p["usage"] || nil))]
     end
   end
 
@@ -331,7 +331,7 @@ defmodule Polianka.EdgeLink.Native.Turn do
   """
   alias Polianka.EdgeLink.Native.Cost
   defstruct active: false, started_ms: nil, tools: MapSet.new(), error: nil, last_text: nil,
-            cost: %Cost{}, cost_at_start: 0.0, tokens_at_start: 0, model: nil, provider: nil
+            cost: %Cost{}, cost_at_start: 0.0, tokens_at_start: 0, model: nil, provider: nil, usage: nil
 
   def new(opts \\ []), do: %__MODULE__{model: opts[:model], provider: opts[:provider]}
 
@@ -347,7 +347,7 @@ defmodule Polianka.EdgeLink.Native.Turn do
         if is_binary(ev["name"]), do: %{t | tools: MapSet.put(t.tools, ev["name"])}, else: t
       "token_usage" ->
         model = ev["model"] || t.model
-        if model, do: %{t | cost: Cost.observe(t.cost, ev, ev["provider"] || t.provider, model)}, else: t
+        if model, do: add_usage(%{t | cost: Cost.observe(t.cost, ev, ev["provider"] || t.provider, model)}, t.cost), else: t
       "error" -> if t.active, do: %{t | error: to_string(ev["message"] || "error")}, else: t
       "text_done" -> if is_binary(ev["text"]) and ev["text"] != "", do: %{t | last_text: ev["text"]}, else: t
       _ -> t
@@ -355,6 +355,25 @@ defmodule Polianka.EdgeLink.Native.Turn do
   end
 
   def observe(t, _, _), do: t
+
+  # usage of the calls since the last text_done (tool-only steps roll into the next one), for the
+  # assistant_text entry: input / cache_read / cache_write let the web show the cache hit rate (TS e44ad9d)
+  defp add_usage(%__MODULE__{cost: %Cost{last: l} = c} = t, %Cost{last: l0} = c0) when l != l0 do
+    same = l0 != nil and l0.key == l.key and l0.input == l.input and l0.cache_read == l.cache_read and l0.cache_write == l.cache_write
+    d = if same, do: %{input: 0, cache_read: 0, cache_write: 0, output: l.output - l0.output},
+          else: %{input: l.input, cache_read: l.cache_read, cache_write: l.cache_write, output: l.output}
+    u = t.usage || %{"input" => 0, "cache_read" => 0, "cache_write" => 0, "output" => 0, "total_tokens" => 0, "cost_usd" => 0.0}
+    u = %{u | "input" => u["input"] + d.input, "cache_read" => u["cache_read"] + d.cache_read, "cache_write" => u["cache_write"] + d.cache_write,
+              "output" => u["output"] + d.output, "total_tokens" => u["total_tokens"] + d.input + d.cache_read + d.cache_write + d.output,
+              "cost_usd" => u["cost_usd"] + (c.total - c0.total)}
+    %{t | usage: u}
+  end
+
+  defp add_usage(t, _), do: t
+
+  @doc "`{usage | nil, t}`: the usage gathered since the last call (put on the text_done that closes the step)."
+  def take_usage(%__MODULE__{usage: nil} = t), do: {nil, t}
+  def take_usage(%__MODULE__{usage: u} = t), do: {Map.update!(u, "cost_usd", &Cost.r6/1), %{t | usage: nil}}
 
   defp start(t, now),
     do: %{t | active: true, started_ms: now, tools: MapSet.new(), error: nil, cost_at_start: t.cost.total, tokens_at_start: t.cost.tokens}

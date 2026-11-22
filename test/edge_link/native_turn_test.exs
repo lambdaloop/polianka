@@ -91,4 +91,19 @@ defmodule Polianka.EdgeLink.NativeTurnTest do
     Native.project(FakeStore, :native_turn_test_store, "t1", [link(%{"ev" => "turn_done", "id" => "j:td:9", "sid" => "s_9"})])
     assert_received {:appended, "t1", [%{"type" => "turn.ended", "node" => "s_9"}]}
   end
+
+  test "usage since the last text_done goes on the assistant_text entry (cache hit chip)" do
+    t =
+      Turn.new(model: "claude-opus-4-8")
+      |> Turn.observe(%{"ev" => "token_usage", "input" => 100, "output" => 10, "cache_read_input" => 900, "cache_creation_input" => 50}, 1)
+      # stream repeat with more output: only the output grows
+      |> Turn.observe(%{"ev" => "token_usage", "input" => 100, "output" => 30, "cache_read_input" => 900, "cache_creation_input" => 50}, 2)
+      |> Turn.observe(%{"ev" => "token_usage", "input" => 20, "output" => 5, "cache_read_input" => 1000, "cache_creation_input" => 0}, 3)
+    {u, t} = Turn.take_usage(t)
+    assert %{"input" => 120, "cache_read" => 1900, "cache_write" => 50, "output" => 35, "total_tokens" => 2105} = u
+    assert u["cost_usd"] > 0
+    assert {nil, _} = Turn.take_usage(t)
+    [e] = Native.entries(link(%{"ev" => "text_done", "id" => "j:td:1", "sid" => "s_1", "text" => "hi", "usage" => u}))
+    assert e["kind"] == "assistant_text" and e["usage"]["cache_read"] == 1900
+  end
 end
