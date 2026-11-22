@@ -3,6 +3,27 @@
 The tool-call guard is gone (Lili, 05:37). The kernel enforces access, and the
 irreversible actions still wait for Lili's tap.
 
+## Quiet by default (Lili, 05:43: "it shouldn't constantly ask me")
+
+Cards are only for the truly irreversible, and each card can be remembered:
+
+- Code, worktrees, scratch, the session's tmp and home: full read/write/delete,
+  never a card. Commits are local and undoable, so no card.
+- Data paths: create and append freely; only deleting or overwriting an
+  existing file needs a card.
+- Network-on sessions keep the full network (as today). git push is gated by
+  credentials, not by network: ~/.ssh keys, gh tokens and git credential
+  helpers are masked inside the sandbox, so clone/fetch work and a push fails
+  with "no credentials" until the broker runs it. No proxy prompts.
+- Network-off sessions get model hosts plus common read-only hosts (package
+  registries, GitHub/GitLab fetch, docs sites) without a card.
+- Every card offers "once" and "for this topic, 24 h" (a standing grant, like
+  L-7JGF-0022). A standing grant covers later matching requests silently, so a
+  session that pushes ten times asks once.
+- Denials never page Lili by themselves: the agent gets a clear error and
+  decides whether the action is needed; repeated identical asks within a grant
+  window are merged into one card.
+
 ## What the sandbox denies by default
 
 | Action | Enforced by | Default |
@@ -11,7 +32,7 @@ irreversible actions still wait for Lili's tap.
 | Write outside the session's writable paths | bwrap binds + Landlock | denied |
 | Network for sessions without network access | bwrap `--unshare-net` + egress proxy allowlist (model hosts only) | denied |
 | Upload / publish to a host (HTTPS) | egress proxy | denied unless allowed or granted |
-| git push (ssh or https) | no ssh (port 22 blocked), no forge host on the proxy | denied |
+| git push (ssh or https) | credentials masked (~/.ssh, gh/git tokens); fetch still works | denied |
 | Job submission (bsub, sbatch) | LSF/Slurm bin dirs `--noexec` | denied |
 
 Landlock rules can only be tightened in a running process, never loosened, so an
