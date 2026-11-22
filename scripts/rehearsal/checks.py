@@ -152,7 +152,7 @@ class Dry:
         toks = TOKEN_RE.findall(text)
         if "hub_spawn" in text:
             self.asks.append({"id": "a_start", "node": nid, "status": "open", "options": [{"id": "start"}, {"id": "cancel"}],
-                              "kind": "start", "spawn": {"name": "rh-worker", "tokens": toks}})
+                              "kind": "start", "spawn": {"name": (re.search(r"named (\S+)", text) or [0, "rh-worker"])[1], "tokens": toks}})
             return {"ok": True}
         if "request access" in text.lower():
             self.asks.append({"id": "a_acc", "node": nid, "status": "open", "options": [{"id": "allow"}, {"id": "deny"}],
@@ -172,7 +172,7 @@ class Dry:
         if self._broken():
             return {"ok": True}
         if aid == "a_start" and option == "start":
-            self.sessions["s_w"] = {"id": "s_w", "name": "rh-worker", "role": "worker", "status": "idle", "parent": "s_mgr"}
+            self.sessions["s_w"] = {"id": "s_w", "name": a["spawn"]["name"], "role": "worker", "status": "idle", "parent": "s_mgr"}
             self.model["s_w"] = "claude/claude-opus-4-5"
             self._entry("s_w", "assistant", " ".join(a["spawn"]["tokens"]))
         if aid == "a_acc":
@@ -322,14 +322,18 @@ class Run:
 
     def spawn(self):
         w = self.tok("W1")
-        self.hub.send(self.ctx["mgr"], f"Rehearsal check: use hub_spawn to start a worker named rh-worker with the task "
+        wn = "rh-worker-" + w.split("-")[-1][-4:] + str(int(time.time()) % 1000)
+        self.ctx["wname"] = wn
+        # a routine spawn starts without a card (TS startsWithoutCard); network access widens it, so Lili gets a Start card
+        self.hub.send(self.ctx["mgr"], f"Rehearsal check: use hub_spawn to start a worker named {wn} with access "
+                      f'{{"network": "on"}} and the task '
                       f"'Reply with exactly {w} and then wait for instructions.' Do nothing else.")
         st, ask = wait(self.hub, lambda s: next((a for a in s["asks"] if a.get("status") == "open" and
                                                  any(o.get("id") == "start" for o in a.get("options") or [])), None),
                        self.t, "a start card")
         self.hub.answer(ask["id"], "start")
-        st, wk = wait(self.hub, lambda s: (lambda x: x if x and said(s, x["id"], w) else None)(by_name(s, "rh-worker")),
-                      self.t, f"worker rh-worker saying {w}")
+        st, wk = wait(self.hub, lambda s: (lambda x: x if x and said(s, x["id"], w) else None)(by_name(s, wn)),
+                      self.t, f"worker {wn} saying {w}")
         self.ctx["w"] = wk["id"]
         return f"start card {ask['id']} answered start; worker {wk['id']} said {w}"
 
@@ -348,7 +352,7 @@ class Run:
         w = self.ctx.get("w") or _need("worker")
         a, b, c = self.tok("SEND"), self.tok("STEER"), self.tok("QUEUE")
         self.hub.send(w, f"Rehearsal check: run `sleep 20` in bash, then reply with {a}.", "send")
-        wait(self.hub, lambda s: (by_name(s, "rh-worker") or {}).get("status") == "working", 60, "worker working")
+        wait(self.hub, lambda s: (by_name(s, self.ctx["wname"]) or {}).get("status") == "working", 60, "worker working")
         self.hub.send(w, f"Also put {b} in your reply.", "steer")
         self.hub.send(w, f"After that, reply with exactly {c}.", "follow_up")
         wait(self.hub, lambda s: all(said(s, w, x) for x in (a, b, c)), self.t * 2, f"{a}, {b} and {c}")
@@ -370,7 +374,7 @@ class Run:
         tok = self.tok("RESTART-DONE")
         STAMP_HOLDER[0] = self.s
         self.hub.send(w, f"Rehearsal check: run `sleep 60` in bash, then reply with exactly {tok}.", "send")
-        wait(self.hub, lambda s: (by_name(s, "rh-worker") or {}).get("status") == "working", 60, "worker working")
+        wait(self.hub, lambda s: (by_name(s, self.ctx["wname"]) or {}).get("status") == "working", 60, "worker working")
         self.hub.lili(f"Restart the Elixir node NOW, while worker {w} is mid-turn (sleep 60):\n"
                       f"    systemctl --user restart polianka-elixir\n"
                       f"then press Enter here once the hub page loads again.", not self.a.non_interactive)
