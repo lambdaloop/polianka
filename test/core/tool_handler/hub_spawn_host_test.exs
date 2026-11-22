@@ -99,6 +99,16 @@ defmodule Polianka.Core.ToolHandler.HubSpawnHostTest do
     assert (r["error"] || r["text"]) =~ "host nowhere is offline since never"
   end
 
+  test "a child session may not hub_spawn; a human-started turn or the root may", %{core: core, h: h} do
+    link(core, "ws1")
+    r = spawn_call(h, 7, %{"task" => "x"}, %{"session_id" => "s_kid", "edge" => "ws1"})
+    refute r["ok"]
+    msg = r["error"] || r["text"]
+    assert msg =~ "manager only" and msg =~ "subagents" and msg =~ "swarm"
+    refute_received {:pushed, "ws1", _}
+    assert spawn_call(h, 8, %{"task" => "x"}, %{"session_id" => "s_kid", "edge" => "ws1", "actor" => "human"})["ok"]
+  end
+
   defp until(f, n \\ 100) do
     cond do
       f.() -> :ok

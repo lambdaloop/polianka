@@ -19,6 +19,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   alias Polianka.EdgeLink.Core, as: EdgeCore
 
+  @child_spawn_refused "hub_spawn is for the topic manager only. For parallel work use subagents: jcode's swarm or subagent tools (pi: its subagent tool), never hub sessions. For something only a new hub session can do (another mode, harness or access), ask your manager with contact_parent."
+  def child_spawn_refused, do: @child_spawn_refused
+
   @handoff_headings ["## Takeaway", "## State", "## Next steps", "## Open loops"]
   @delegable ~w(access upload publish data_delete)
   @optional_classes ~w(build_spec action)
@@ -238,6 +241,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
     limit = live_limit(ctx)
 
     cond do
+      not root?(ctx) and ctx[:actor] != "human" ->
+        {:error, @child_spawn_refused}
+
       blank?(a["task"]) and blank?(a["name"]) ->
       {:error, "hub_spawn: task is required"}
 
