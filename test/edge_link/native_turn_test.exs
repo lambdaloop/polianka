@@ -1,0 +1,85 @@
+defmodule Polianka.EdgeLink.NativeTurnTest do
+  use ExUnit.Case, async: true
+  alias Polianka.EdgeLink.Native
+  alias Polianka.EdgeLink.Native.{Cost, Turn}
+  alias Polianka.Session.Server
+
+  defmodule FakeStore do
+    def append(name, topic, evs) do
+      send(name, {:appended, topic, evs})
+      {:ok, Enum.map(evs, fn _ -> 1 end)}
+    end
+  end
+
+  defp link(ev), do: Server.link_event(ev)
+
+  test "turn_done without a summary -> turn.ended done (turn state reaches the hub)" do
+    [e] = Native.protocol_events(link(%{"ev" => "turn_done", "id" => "j:turn_done:1", "sid" => "s_1"}))
+    assert %{"type" => "turn.ended", "id" => "turn.ended:j:turn_done:1", "node" => "s_1", "payload" => %{"outcome" => "done", "tools_used" => []}} = e
+    assert is_binary(e["ts"])
+  end
+
+  test "turn_stopped -> aborted, no turn.error" do
+    assert [%{"type" => "turn.ended", "payload" => %{"outcome" => "aborted"}}] =
+             Native.protocol_events(link(%{"ev" => "turn_stopped", "id" => "j:stop:1", "sid" => "s_1"}))
+  end
+
+  test "turn_failed -> turn.ended errored + turn.error with TS classification and takeaway" do
+    evs = Native.protocol_events(link(%{"ev" => "turn_failed", "id" => "j:turn_failed:2", "sid" => "s_1", "reason" => "429 rate limit exceeded"}))
+    assert [%{"type" => "turn.ended", "payload" => %{"outcome" => "errored", "error" => "429 rate limit exceeded", "error_class" => "rate_limit"}},
+            %{"type" => "turn.error", "id" => "turn.error:j:turn_failed:2", "takeaway" => "turn failed: 429 rate limit exceeded",
+              "payload" => %{"error" => "429 rate limit exceeded", "retryable" => true, "error_class" => "rate_limit", "label" => "rate limit", "auto_retrying" => false}}] = evs
+  end
+
+  test "non-turn events and events without sid -> nothing" do
+    assert Native.protocol_events(link(%{"ev" => "text_done", "id" => "x", "sid" => "s_1", "text" => "hi"})) == []
+    assert Native.protocol_events(link(%{"ev" => "turn_done", "id" => "x"})) == []
+  end
+
+  test "Turn accumulates tools, cost and error; finish summary drives turn.ended, turn.error and cost session.status" do
+    t =
+      Turn.new(model: "claude-opus-4-8")
+      |> Turn.observe(%{"ev" => "message_accepted"}, 1_000)
+      |> Turn.observe(%{"ev" => "tool_start", "name" => "bash", "call_id" => "c1"}, 1_100)
+      |> Turn.observe(%{"ev" => "tool_done", "name" => "bash", "call_id" => "c1"}, 1_200)
+      |> Turn.observe(%{"ev" => "tool_start", "name" => "read", "call_id" => "c2"}, 1_300)
+      # 1M input, 100k output on opus-4-8: (5 + 2.5) * 0.1 = 0.75 USD
+      |> Turn.observe(%{"ev" => "token_usage", "input" => 1_000_000, "output" => 100_000}, 1_400)
+      # jcode's end-of-stream repeat: not counted again
+      |> Turn.observe(%{"ev" => "token_usage", "input" => 1_000_000, "output" => 100_000}, 1_500)
+      |> Turn.observe(%{"ev" => "text_done", "text" => "all done"}, 1_600)
+
+    {s, t} = Turn.finish(t, %{"ev" => "turn_done"}, 3_500)
+    assert %{"outcome" => "done", "duration_s" => 2.5, "tools_used" => ["bash", "read"], "cost_delta_usd" => 0.75, "tokens" => 1_100_000,
+             "cost" => %{"cost_usd" => 0.75, "tokens" => 1_100_000}} = s
+    refute t.active
+
+    [ended, status] = Native.protocol_events(link(%{"ev" => "turn_done", "id" => "j:td:1", "sid" => "s_1", "turn" => s}))
+    assert %{"type" => "turn.ended", "payload" => %{"outcome" => "done", "cost_delta_usd" => 0.75, "tools_used" => ["bash", "read"],
+             "last_text_excerpt" => "all done", "duration_s" => 2.5}} = ended
+    assert %{"type" => "session.status", "id" => "session.status:j:td:1", "node" => "s_1", "payload" => %{"cost_usd" => 0.75}} = status
+    refute Map.has_key?(status["payload"], "status")
+
+    # second turn: only its own delta; an error frame makes it errored
+    t = t |> Turn.observe(%{"ev" => "user"}, 4_000) |> Turn.observe(%{"ev" => "token_usage", "input" => 0, "output" => 100_000}, 4_100)
+          |> Turn.observe(%{"ev" => "error", "message" => "overloaded_error"}, 4_200)
+    {s2, _} = Turn.finish(t, %{"ev" => "turn_done"}, 5_000)
+    assert %{"outcome" => "errored", "error" => "overloaded_error", "cost_delta_usd" => 0.25, "tools_used" => [], "cost" => %{"cost_usd" => 1.0}} = s2
+    assert [_, %{"type" => "turn.error", "payload" => %{"error_class" => "overloaded", "retryable" => true}}, _] =
+             Native.protocol_events(link(%{"ev" => "turn_done", "id" => "j:td:2", "sid" => "s_1", "turn" => s2}))
+  end
+
+  test "Cost: growing call counts the difference; unpriced model leaves cost unknown" do
+    c = Cost.new() |> Cost.observe(%{"input" => 1_000_000, "output" => 0}, "openai", "gpt-5") |> Cost.observe(%{"input" => 1_000_000, "output" => 1_000_000}, "openai", "gpt-5")
+    assert_in_delta c.total, 11.25, 1.0e-9
+    u = Cost.observe(Cost.new(), %{"input" => 10, "output" => 5}, nil, "mystery-1")
+    assert u.unpriced == %{"unknown/mystery-1" => 15}
+    refute Map.has_key?(Cost.stats(u), "cost_usd")
+  end
+
+  test "project/4 appends the protocol events for a turn end" do
+    Process.register(self(), :native_turn_test_store)
+    Native.project(FakeStore, :native_turn_test_store, "t1", [link(%{"ev" => "turn_done", "id" => "j:td:9", "sid" => "s_9"})])
+    assert_received {:appended, "t1", [%{"type" => "turn.ended", "node" => "s_9"}]}
+  end
+end

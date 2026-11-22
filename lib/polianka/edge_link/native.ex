@@ -15,6 +15,12 @@ defmodule Polianka.EdgeLink.Native do
 
   Everything else (message_accepted, turn_done, ...) yields no entry.
 
+  `protocol_events/1` turns a turn end (`turn_done` / `turn_stopped` / `turn_failed`) into the
+  protocol events the TS host emits at settle (root.ts settle): `turn.ended` (outcome, duration,
+  tools_used, cost_delta_usd), `turn.error` for an errored turn, and a cost-only `session.status`
+  when the turn carries cumulative cost. The edge attaches the turn summary (`Native.Turn.finish/3`)
+  under payload `"turn"`; without it the turn state still reaches the hub, with null cost.
+
   `project/4` writes the entries and broadcasts live frames; `relay_delta/3` relays a coalesced
   live text delta on `"node:" <> sid` as `{:stream, sid, %{"ev" => "text_delta", "text" => t}}`.
   """
@@ -90,6 +96,11 @@ defmodule Polianka.EdgeLink.Native do
             :ok = Transcript.put(store, store_name, topic, sid, es, nil)
             broadcast("stream:" <> topic, {:ext_stream, topic, %{"node" => sid, "ev" => %{"type" => "message_end"}}})
         end
+
+        case Enum.flat_map(list, &protocol_events/1) do
+          [] -> :ok
+          pes -> {:ok, _} = store.append(store_name, topic, pes)
+        end
       _ -> :ok
     end)
   end
@@ -100,8 +111,257 @@ defmodule Polianka.EdgeLink.Native do
 
   def relay_delta(_, _, _), do: :ok
 
+  @doc """
+  Protocol events for one link event (pure): `turn.ended` (+ `turn.error`, + cost `session.status`)
+  for a turn end of session `payload.sid`; `[]` for anything else. Ids derive from the link event id.
+  """
+  def protocol_events(%{"type" => type, "payload" => %{"sid" => sid} = p} = ev)
+      when type in ~w(turn_done turn_stopped turn_failed) and is_binary(sid) do
+    id = ev["id"] || p["id"]
+    t = if is_map(p["turn"]), do: p["turn"], else: %{}
+    error = t["error"] || (type == "turn_failed" && text(p["reason"] || p["error"] || "turn failed")) || nil
+    outcome = t["outcome"] || outcome(type, error)
+    error = if outcome == "errored", do: error || "error", else: error
+    at = ts(ev, p)
+
+    payload =
+      %{
+        "outcome" => outcome,
+        "last_text_excerpt" => truncate(t["last_text"] || "", 300),
+        "duration_s" => t["duration_s"],
+        "tools_used" => t["tools_used"] || [],
+        "cost_delta_usd" => t["cost_delta_usd"],
+        "nudged" => nil
+      }
+      |> maybe("tokens", t["tokens"])
+      |> maybe("error", error)
+
+    info = if error, do: classify_error(error)
+    payload = if error, do: Map.put(payload, "error_class", info.cls), else: payload
+    base = %{"node" => sid, "ts" => at}
+    ended = Map.merge(base, %{"type" => "turn.ended", "id" => pid("turn.ended", id), "payload" => payload})
+
+    # Elixir has no auto-resume: every errored turn reaches Lili at once (TS plan.notify on attempt 0)
+    errs =
+      if outcome == "errored" do
+        [Map.merge(base, %{"type" => "turn.error", "id" => pid("turn.error", id), "takeaway" => truncate("turn failed: #{error}", 120),
+           "payload" => %{"error" => error, "retryable" => info.retryable, "error_class" => info.cls, "label" => info.label,
+                          "auto_retrying" => false, "attempts" => 0, "since" => at, "retried" => 0}})]
+      else
+        []
+      end
+
+    cost =
+      case t["cost"] do
+        %{"cost_usd" => c} = cm when is_number(c) ->
+          [Map.merge(base, %{"type" => "session.status", "id" => pid("session.status", id), "payload" => Map.take(cm, ~w(cost_usd cost_by_model tokens))})]
+        _ -> []
+      end
+
+    [ended | errs] ++ cost
+  end
+
+  def protocol_events(_), do: []
+
+  defp outcome("turn_stopped", _), do: "aborted"
+  defp outcome("turn_failed", _), do: "errored"
+  defp outcome(_, nil), do: "done"
+  defp outcome(_, _), do: "errored"
+
+  defp pid(_, nil), do: nil
+  defp pid(kind, id), do: kind <> ":" <> id
+
+  defp truncate(s, n) do
+    s = text(s)
+    if String.length(s) > n, do: String.slice(s, 0, n - 1) <> "…", else: s
+  end
+
+  # runtime/errors.ts RULES, in order
+  @error_rules [
+    {~r/context[_ ](length|window|overflow)|prompt is too long|too many tokens|maximum context|exceeds the (context|limit)|input is too long/i, "context", "context length", false},
+    {~r/insufficient_quota|quota exceeded|out of budget|billing|usage limit (reached|exceeded)|monthly usage limit|available balance/i, "quota", "usage limit", false},
+    {~r/\b429\b|rate[_ -]?limit|too many requests|resourceexhausted/i, "rate_limit", "rate limit", true},
+    {~r/\b529\b|overloaded/i, "overloaded", "overloaded", true},
+    {~r/\b40[13]\b|unauthori[sz]ed|authentication|invalid[_ ]api[_ ]key|oauth|forbidden|permission[_ ]denied/i, "auth", "authentication", false},
+    {~r/\b(400|413|422)\b|invalid[_ ]request|bad request/i, "bad_request", "bad request", false},
+    {~r/\b5\d\d\b|internal.?error|server.?error|bad gateway|service.?(is.?)?(temporarily.?)?unavailable|gateway timeout|provider returned (an )?error|upstream.?(request failed|connect)|unable to forward/i, "server", "server error", true},
+    {~r/EAI_AGAIN|ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EPIPE|socket hang up|connection.?(error|lost|refused)|other side closed|fetch failed|getaddrinfo|network|WebSocket|terminated|stream (was interrupted|ended|disconnected)|ended without|cut short/i, "network", "network", true},
+    {~r/timed out|timeout/i, "timeout", "timeout", true}
+  ]
+
+  @doc "TS classifyError: `%{cls, label, retryable}` for an error message."
+  def classify_error(e) do
+    e = text(e)
+    Enum.find_value(@error_rules, %{cls: "other", label: "error", retryable: false}, fn {re, cls, label, r} ->
+      if Regex.match?(re, e), do: %{cls: cls, label: label, retryable: r}
+    end)
+  end
+
   defp broadcast(topic, msg) do
     if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, topic, msg)
     :ok
+  end
+end
+
+defmodule Polianka.EdgeLink.Native.Cost do
+  @moduledoc """
+  Running cost of one jcode session from its `token_usage` frames (port of TS host/jcode-cost.ts):
+  list prices (jcode's pricing.rs) times a per-provider multiplier (anthropic 0.1). Counts identical
+  to the previous frame are jcode's end-of-stream repeat (skipped); the same prompt with more output
+  is the same call growing (only the difference counts); an unpriced model is counted as unpriced
+  tokens, never as $0.
+  """
+  defstruct total: 0.0, by_model: %{}, unpriced: %{}, tokens: 0, last: nil
+
+  @anthropic %{
+    "claude-opus-5-5" => {4, 20, 0.2}, "claude-fable-5-2" => {8, 40, 0.2}, "claude-fable-5-1" => {10, 50, 0.25},
+    "claude-fable-5" => {10, 50, 1}, "claude-opus-5" => {5, 25, 0.5}, "claude-opus-4-8" => {5, 25, 0.5},
+    "claude-opus-4-7" => {5, 25, 0.5}, "claude-opus-4-6" => {5, 25, 0.5}, "claude-opus-4-5" => {5, 25, 0.5},
+    "claude-sonnet-5-5" => {2, 10, 0.1}, "claude-sonnet-5" => {2, 10, 0.2}, "claude-sonnet-4-6" => {3, 15, 0.3},
+    "claude-sonnet-4-5" => {3, 15, 0.3}, "claude-sonnet-4-20250514" => {3, 15, 0.3}, "claude-haiku-5-5" => {0.1, 0.5, 0.01},
+    "claude-haiku-4-5" => {1, 5, 0.1}
+  }
+  @openai %{
+    "gpt-6.1-sol" => {2, 10, 0.1}, "gpt-6-astra" => {10, 50, 1}, "gpt-5.5" => {5, 30, 0.5}, "gpt-5.4" => {2.5, 15, 0.25},
+    "gpt-5.4-mini" => {0.75, 4.5, 0.075}, "gpt-5.4-nano" => {0.2, 1.25, 0.02}, "gpt-5.3-codex" => {1.75, 14, 0.175},
+    "gpt-5.2" => {1.75, 14, 0.175}, "gpt-5.2-codex" => {1.75, 14, 0.175}, "gpt-5.1" => {1.25, 10, 0.125},
+    "gpt-5.1-codex" => {1.25, 10, 0.125}, "gpt-5" => {1.25, 10, 0.125}, "gpt-5-mini" => {0.25, 2, 0.025},
+    "gpt-5-nano" => {0.05, 0.4, 0.005}
+  }
+  @multipliers %{"anthropic" => 0.1}
+
+  def new, do: %__MODULE__{}
+
+  @doc "List price `{input, output, cache_read}` USD per million tokens, or nil."
+  def price(provider, model) do
+    id = String.replace(to_string(model || ""), ~r/\[1m\]$/, "")
+    cond do
+      provider == "anthropic" or String.starts_with?(id, "claude-") -> @anthropic[id]
+      provider == "openai" or String.starts_with?(id, "gpt-") -> @openai[id]
+      true -> nil
+    end
+  end
+
+  def multiplier(provider, cfg \\ nil) do
+    case cfg && cfg[provider] do
+      v when is_number(v) and v >= 0 -> v
+      _ -> Map.get(@multipliers, provider, 1)
+    end
+  end
+
+  @doc "USD cost of one call's tokens (multiplier applied), or nil when unpriced."
+  def call_cost(provider, model, t, opts \\ []) do
+    case price(provider, model) do
+      nil -> nil
+      {pi, po, pc} ->
+        anthropic = provider == "anthropic" or String.starts_with?(to_string(model), "claude-")
+        split = anthropic or t.cache_write > 0 or t.cache_read > t.input
+        fresh = if split, do: t.input, else: max(0, t.input - t.cache_read - t.cache_write)
+        write = if anthropic and opts[:cache_ttl_1h], do: 2, else: 1.25
+        k = Keyword.get(opts, :multiplier, multiplier(provider)) / 1.0e6
+        fresh * pi * k + t.output * po * k + t.cache_read * pc * k + t.cache_write * pi * write * k
+    end
+  end
+
+  @doc "Account one `token_usage` frame priced as `provider/model`."
+  def observe(%__MODULE__{} = c, f, provider, model, opts \\ []) do
+    n = fn k -> case f[k] do v when is_number(v) -> v; _ -> 0 end end
+    t = %{input: n.("input"), output: n.("output"), cache_read: n.("cache_read_input"), cache_write: n.("cache_creation_input")}
+    provider = provider || provider_of(model)
+    key = "#{provider}/#{model}"
+    l = c.last
+    same = l != nil and l.key == key and l.input == t.input and l.cache_read == t.cache_read and l.cache_write == t.cache_write and t.output >= l.output
+
+    if same and t.output == l.output do
+      c
+    else
+      usage = call_cost(provider, model, t, opts)
+      all = t.input + t.output + t.cache_read + t.cache_write
+      ntok = if same, do: t.output - l.output, else: all
+      delta = if same and usage && l.usage, do: usage - l.usage, else: usage
+      c = %{c | last: Map.merge(t, %{key: key, usage: usage}), tokens: c.tokens + ntok}
+      if delta == nil,
+        do: %{c | unpriced: Map.update(c.unpriced, key, ntok, &(&1 + ntok))},
+        else: %{c | total: c.total + delta, by_model: Map.update(c.by_model, key, delta, &(&1 + delta))}
+    end
+  end
+
+  defp provider_of(model) do
+    m = to_string(model)
+    cond do
+      String.starts_with?(m, "claude-") -> "anthropic"
+      String.starts_with?(m, "gpt-") -> "openai"
+      true -> "unknown"
+    end
+  end
+
+  @doc "session.status cost fields; `cost_usd` only when something was priced or nothing was spent (unknown is not $0)."
+  def stats(%__MODULE__{} = c) do
+    base = %{"cost_by_model" => Map.new(c.by_model, fn {k, v} -> {k, r6(v)} end), "tokens" => c.tokens}
+    if c.total > 0 or c.unpriced == %{}, do: Map.put(base, "cost_usd", r6(c.total)), else: base
+  end
+
+  def r6(x), do: Float.round(x / 1, 6)
+end
+
+defmodule Polianka.EdgeLink.Native.Turn do
+  @moduledoc """
+  Per-session turn accumulator the edge keeps (pure). `observe/3` takes every jcode frame;
+  `finish/3` at a turn end returns the summary to attach to the durable turn event as `"turn"`
+  (read by `Polianka.EdgeLink.Native.protocol_events/1`) and resets for the next turn.
+  Mirrors TS root.ts: tools_used (sorted names), duration_s, cost_delta_usd, last text, error.
+  """
+  alias Polianka.EdgeLink.Native.Cost
+  defstruct active: false, started_ms: nil, tools: MapSet.new(), error: nil, last_text: nil,
+            cost: %Cost{}, cost_at_start: 0.0, tokens_at_start: 0, model: nil, provider: nil
+
+  def new(opts \\ []), do: %__MODULE__{model: opts[:model], provider: opts[:provider]}
+
+  def set_model(%__MODULE__{} = t, model, provider \\ nil), do: %{t | model: model, provider: provider}
+
+  def observe(t, ev, now_ms \\ System.monotonic_time(:millisecond))
+
+  def observe(%__MODULE__{} = t, %{"ev" => kind} = ev, now) do
+    t = if not t.active and kind in ~w(user message_accepted tool_start text_delta token_usage session_status), do: start(t, now), else: t
+
+    case kind do
+      k when k in ~w(tool_start tool_done tool_call) ->
+        if is_binary(ev["name"]), do: %{t | tools: MapSet.put(t.tools, ev["name"])}, else: t
+      "token_usage" ->
+        model = ev["model"] || t.model
+        if model, do: %{t | cost: Cost.observe(t.cost, ev, ev["provider"] || t.provider, model)}, else: t
+      "error" -> if t.active, do: %{t | error: to_string(ev["message"] || "error")}, else: t
+      "text_done" -> if is_binary(ev["text"]) and ev["text"] != "", do: %{t | last_text: ev["text"]}, else: t
+      _ -> t
+    end
+  end
+
+  def observe(t, _, _), do: t
+
+  defp start(t, now),
+    do: %{t | active: true, started_ms: now, tools: MapSet.new(), error: nil, cost_at_start: t.cost.total, tokens_at_start: t.cost.tokens}
+
+  @doc "`{summary, t}` for a turn end frame (`turn_done`, `turn_stopped`, `turn_failed`)."
+  def finish(%__MODULE__{} = t, %{"ev" => kind} = ev, now \\ System.monotonic_time(:millisecond)) do
+    error = if kind == "turn_failed", do: to_string(ev["reason"] || ev["error"] || t.error || "turn failed"), else: t.error
+    outcome =
+      case kind do
+        "turn_stopped" -> "aborted"
+        _ -> if error, do: "errored", else: "done"
+      end
+
+    s =
+      %{
+        "outcome" => outcome,
+        "duration_s" => if(t.started_ms, do: Float.round((now - t.started_ms) / 1000, 1)),
+        "tools_used" => t.tools |> MapSet.to_list() |> Enum.sort(),
+        "cost_delta_usd" => Cost.r6(t.cost.total - t.cost_at_start),
+        "tokens" => t.cost.tokens - t.tokens_at_start,
+        "last_text" => t.last_text,
+        "cost" => Cost.stats(t.cost)
+      }
+      |> then(fn s -> if error, do: Map.put(s, "error", error), else: s end)
+
+    {s, %{t | active: false, started_ms: nil, tools: MapSet.new(), error: nil}}
   end
 end
