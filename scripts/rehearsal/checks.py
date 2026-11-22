@@ -277,9 +277,12 @@ class Run:
         self.hub, self.s, self.a, self.out = hub, stamp, args, out
         self.results, self.ctx = [], {}
         self.t = args.turn_timeout
+        # per-run suffix: the copy topic keeps every earlier run's replies, so a stamp-only token
+        # could match an old answer
+        self.run_id = f"{self.s}-{time.strftime('%H%M%S')}"
 
     def tok(self, name):
-        return f"RH-{name}-{self.s}"
+        return f"RH-{name}-{self.run_id}"
 
     def check(self, cid, title, fn):
         if hasattr(self.hub, "check"):
@@ -405,7 +408,7 @@ class Run:
     def restart(self):
         w = self.ctx.get("w") or _need("worker")
         tok = self.tok("RESTART-DONE")
-        STAMP_HOLDER[0] = self.s
+        STAMP_HOLDER[0] = self.run_id
         secs = self.a.restart_sleep
         self.ctx["restart_sleep"] = secs
         self.hub.send(w, f"Rehearsal check: run `sleep {secs}` in a shell (ipython or bash, in the foreground), "
