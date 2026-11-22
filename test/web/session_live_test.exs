@@ -7,6 +7,7 @@ defmodule PoliankaWeb.SessionLiveTest do
   defmodule StubRead do
     def node("n1"), do: {:ok, %{id: "n1", name: "worker-a", status: :persistent_term.get({__MODULE__, :status}, "idle"),
       model: "claude-opus", thinking: "high", topic: "t1", topic_name: "Topic One"}}
+    def node("n2"), do: {:ok, %{id: "n2", name: "worker-b", status: "idle", model: "claude-opus", thinking: "high", topic: "t1", topic_name: "Topic One"}}
     def node(_), do: {:error, :not_found}
 
     def transcript("n1", opts) do
@@ -20,6 +21,8 @@ defmodule PoliankaWeb.SessionLiveTest do
       end
     end
 
+    def transcript("n2", _opts), do: {:ok, %{entries: [%{entry_id: "9", kind: "user", text: "second session text"}], cursor: nil}}
+    def open_asks("n2"), do: {:ok, []}
     def open_asks("n1"), do: {:ok, [%{id: "a1", takeaway: "Pick a db", status: "open", options: ["sqlite", "pg"]}]}
     def models(_), do: {:ok, %{models: [], current: "claude-opus", effort: "high"}}
   end
@@ -65,6 +68,17 @@ defmodule PoliankaWeb.SessionLiveTest do
     # older entries go above
     [a, b] = Enum.map(["very first", "hello there"], &(:binary.match(html, &1) |> elem(0)))
     assert a < b
+  end
+
+  test "patching to another session swaps the transcript in place", %{conn: conn} do
+    {:ok, lv, html} = live(conn, "/n/n1")
+    assert html =~ "hello there"
+    html = lv |> render_patch("/n/n2")
+    assert html =~ "worker-b" and html =~ "second session text"
+    refute html =~ "hello there" or html =~ "Pick a db"
+    html = lv |> render_patch("/n/n1")
+    assert html =~ "hello there" and html =~ "Pick a db"
+    refute html =~ "second session text"
   end
 
   test "send with idem key shows a pending bubble until the entry arrives", %{conn: conn} do

@@ -25,6 +25,7 @@ defmodule PoliankaWeb.Layouts do
         <link rel="stylesheet" href="/static/pop.css" />
         <script defer src="/assets/phoenix/phoenix.min.js"></script>
         <script defer src="/assets/lv/phoenix_live_view.min.js"></script>
+        <script defer src="/static/nav.js"></script>
         <script defer src="/static/app.js"></script>
         <script defer src="/static/jobs.js"></script>
         <script defer src="/static/start_card.js"></script>
@@ -94,7 +95,7 @@ defmodule PoliankaWeb.Layouts do
     if(db){db.setAttribute('aria-pressed',st.d?'true':'false');db.textContent=db.textContent.replace(/^(show|hide)/,st.d?'hide':'show')}
     t.querySelectorAll('.ht-node[data-x]').forEach(function(n){var o=st.o[n.dataset.key];var open=o==null?n.dataset.auto==='1':o===1;
       n.classList.toggle('open',open);var l=n.querySelector(':scope > .ht-row > .ht-lbl');if(l)l.setAttribute('aria-expanded',open?'true':'false')})}
-  var mine={SideTree:{mounted:applySide,updated:applySide},HomeTree:{mounted:applyHome,updated:applyHome}},hk=Object.assign({},mine);
+  var mine={SideTree:{mounted:function(){var s=this;applySide();this._pf=function(e){s.pushEvent('prefetch',{href:e.detail.href})};window.addEventListener('plk:prefetch',this._pf)},updated:applySide,destroyed:function(){window.removeEventListener('plk:prefetch',this._pf)}},HomeTree:{mounted:applyHome,updated:applyHome}},hk=Object.assign({},mine);
   // app.js (deferred, runs after this) assigns window.PoliankaHooks = its Hooks object and boots with it: merge ours in on assignment
   Object.defineProperty(window,'PoliankaHooks',{configurable:true,get:function(){return hk},set:function(v){hk=Object.assign(v||{},mine)}});
   document.addEventListener('DOMContentLoaded',function(){applySide();applyHome();var s=document.querySelector('#side .sel');if(s&&s.scrollIntoView)s.scrollIntoView({block:'nearest'})});

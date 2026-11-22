@@ -9,7 +9,7 @@ defmodule PoliankaWeb.Endpoint do
     max_age: 30 * 24 * 3600
   ]
 
-  socket "/live", Phoenix.LiveView.Socket, websocket: [connect_info: [session: @session_options]]
+  socket "/live", Phoenix.LiveView.Socket, websocket: [connect_info: [session: @session_options], compress: true]
 
   # no node build: phoenix / LiveView JS straight from the deps, our CSS + hooks from priv/static
   plug Plug.Static, at: "/assets/phoenix", from: {:phoenix, "priv/static"}, only: ~w(phoenix.js phoenix.min.js)
