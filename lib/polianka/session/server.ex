@@ -282,10 +282,30 @@ defmodule Polianka.Session.Server do
   def handle_event({:call, from}, {:send_message, _}, :errored, _d),
     do: {:keep_state_and_data, [{:reply, from, {:error, :errored}}]}
 
+  # J6 (TS JcodeQueue.claim): a hub command id is taken once; a re-sent command (its host died
+  # before answering) is acknowledged and not sent again. The ids survive restarts (state file).
+  def handle_event({:call, from}, {:send_message, %{"cmd_id" => c} = msg}, st, d) when is_binary(c) and st != :errored and not is_map_key(msg, "claimed") do
+    seen = Map.get(d, :seen_cmds, [])
+    if c in seen do
+      Logger.info("session #{d.id}: duplicate send #{c}: already taken")
+      {:keep_state_and_data, [{:reply, from, :ok}]}
+    else
+      d = Map.put(d, :seen_cmds, Enum.take(seen ++ [c], -500))
+      handle_event({:call, from}, {:send_message, Map.put(msg, "claimed", true)}, st, d)
+    end
+  end
+
   def handle_event({:call, from}, {:send_message, text}, st, d) when st in [:connecting, :working, :waiting_ask] do
     d = %{d | follow_ups: :queue.in(text, d.follow_ups)}
     write_state(d, st)
     {:keep_state, queue_update(d), [{:reply, from, :ok}]}
+  end
+
+  # J10: follow-ups held after a Stop go first, this message joins them (TS send: flush, then send)
+  def handle_event({:call, from}, {:send_message, msg}, :idle, d) when d.follow_ups != {[], []} do
+    d = Map.delete(%{d | follow_ups: :queue.in(msg, d.follow_ups)}, :held)
+    {:next_state, ns, d} = kick_follow_up(d)
+    {:next_state, ns, d, [{:reply, from, :ok}]}
   end
 
   def handle_event({:call, from}, {:send_message, msg}, :idle, d) do
@@ -382,6 +402,9 @@ defmodule Polianka.Session.Server do
     {by, body} = Map.pop(body, :stopped_by)
     Conn.cast(d.conn, Map.put(body, :session_id, d.jsid))
     d = if by, do: Map.put(d, :stop_by, by), else: d
+    # J10/B27 (TS noteStop): what is queued when Lili stops the turn waits for her; what she sends
+    # after the Stop goes out when the turn ends
+    d = if body[:req] == "cancel", do: Map.put(d, :stop_mark, :queue.len(d.follow_ups) + length(Map.get(d, :steers, []))), else: d
     # a bare cancel_soft_interrupts (clear queue) drops the steers it cancels
     d = if body[:req] == "cancel_soft_interrupts" and not Map.has_key?(body, :client_ids) and Map.get(d, :steers, []) != [],
           do: queue_update(Map.put(d, :steers, [])), else: d
@@ -790,8 +813,9 @@ defmodule Polianka.Session.Server do
         Metrics.event(d.id, :tools_reconfigured, %{})
         %{d | pending_tools: nil}
     end
-    kick_follow_up(d)
+    after_turn(d)
   end
+
 
   defp frame(%{"ev" => "background_progress", "task_id" => tid} = ev, st, d) when is_binary(tid) do
     bg = if ev["done"] == true, do: MapSet.delete(d.bg, tid), else: MapSet.put(d.bg, tid)
@@ -870,9 +894,19 @@ defmodule Polianka.Session.Server do
     case :queue.out(d.follow_ups) do
       {{:value, msg}, q} ->
         # persisted as in flight before sending: recovery dedups against the jcode history
-        d = inflight_add(%{d | follow_ups: q}, [msg])
+        rest = :queue.to_list(q)
+        d = inflight_add(%{d | follow_ups: :queue.new()}, [msg | rest])
         write_state(d, :working)
         Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)})
+        # J3 (TS flush): the first follow-up starts the turn, the rest join it as steers (their
+        # transcript rows come with jcode's injection ack)
+        st = for m <- rest do
+          cid = "steer-#{System.unique_integer([:positive])}"
+          Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: msg_text(m), urgent: false, client_id: cid})
+          {cid, m}
+        end
+        d = Map.delete(d, :held)
+        d = if st == [], do: d, else: queue_update(Map.put(d, :steers, Map.get(d, :steers, []) ++ st))
         # a re-sent recovered input already has its transcript row
         d = if is_map(msg) and msg["recovered"],
               do: d |> Map.put(:own_sent, Enum.take([Polianka.ContextRef.strip(msg_text(msg)) | Map.get(d, :own_sent, [])], 20)) |> bump_seq(),
@@ -881,6 +915,23 @@ defmodule Polianka.Session.Server do
       {:empty, _} ->
         write_state(d, :idle)
         {:next_state, :idle, d}
+    end
+  end
+
+  # J10/B27: after a stopped turn the queue is held (listed, Send now or her next message sends it)
+  # unless she sent something after the Stop
+  defp after_turn(d) do
+    case Map.pop(d, :stop_mark) do
+      {nil, d} -> kick_follow_up(d)
+      {mark, d} ->
+        n = :queue.len(d.follow_ups)
+        if n > mark or n == 0 do
+          kick_follow_up(Map.delete(d, :held))
+        else
+          d = Map.put(d, :held, "stopped")
+          write_state(d, :idle)
+          {:next_state, :idle, queue_update(d)}
+        end
     end
   end
 
@@ -950,7 +1001,8 @@ defmodule Polianka.Session.Server do
   defp queue_update(d) do
     fanout(d, %{"ev" => "queue_update", "id" => "#{d.jsid}:queue:#{System.unique_integer([:positive])}",
                 "steering" => Enum.map(Map.get(d, :steers, []), fn {_, m} -> msg_text(m) end),
-                "follow_up" => Enum.map(:queue.to_list(d.follow_ups), &msg_text/1)})
+                "follow_up" => Enum.map(:queue.to_list(d.follow_ups), &msg_text/1)}
+                |> then(&if(h = Map.get(d, :held), do: Map.put(&1, "held", h), else: &1)))
   end
 
   defp msg_text(%{"text" => t}), do: t
@@ -1298,6 +1350,7 @@ defmodule Polianka.Session.Server do
         |> Map.put(:inflight, for(m <- s["inflight"] || [], is_binary(m) or (is_map(m) and is_binary(m["text"])), do: m))
         |> Map.put(:errored_attempts, (case s["errored_attempts"] do n when is_integer(n) -> n; _ -> 0 end))
         |> Map.put(:interrupted, (case s["interrupted"] do %{} = i -> i; _ -> nil end))
+        |> Map.put(:seen_cmds, for(c <- List.wrap(s["seen_cmds"]), is_binary(c), do: c))
         |> seed_cost(s["cost"])
       nil -> d
     end
@@ -1314,7 +1367,8 @@ defmodule Polianka.Session.Server do
       bg: MapSet.to_list(d.bg), bg_names: Map.get(d, :bg_names, %{}), dirty_resumed: Map.get(d, :dirty_resumed),
       cost: cost_state(Map.get(d, :turn)),
       inflight: Map.get(d, :inflight, []), errored_attempts: Map.get(d, :errored_attempts, 0),
-      interrupted: Map.get(d, :interrupted), clean: Map.get(d, :clean_exit, false)
+      interrupted: Map.get(d, :interrupted), clean: Map.get(d, :clean_exit, false),
+      seen_cmds: Map.get(d, :seen_cmds, [])
     })
     f = state_file(d)
     tmp = "#{f}.#{System.unique_integer([:positive])}.tmp"
