@@ -131,6 +131,8 @@ defmodule Polianka.BrokerTest do
       Broker.request(b, "s", %{argv: ["sh", "-c", "echo y >> log"], cwd: w, class: "jobs"})
 
     assert :ok = Broker.deny(b, id2)
+    # deny wakes the waiter once with the outcome; nothing runs
+    assert_receive {:delivered, "s", %{id: ^id2, denied: true}}, 2000
     assert {:error, :denied} = Broker.approve(b, id2)
     refute_receive {:delivered, _, _}, 300
     assert File.read!(log) == "x\n"

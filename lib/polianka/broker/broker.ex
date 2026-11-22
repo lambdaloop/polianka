@@ -13,7 +13,7 @@ defmodule Polianka.Broker do
   never runs again; after a restart a run marked `started` becomes `unknown` and is not re-run.
 
   Options: `:name`, `:data_dir`, `:deliver` (`fn session, %{id, exit, output_tail, ms} end`),
-  `:grants` (`fn session -> [%{class, pattern}] end`), `:writable_roots` (list or
+  `:grants` (`fn session -> [%{class, pattern}] end` or `fn session, topic -> .. end`), `:writable_roots` (list or
   `fn session -> [..] end`), `:timeout_ms` (default 600_000), `:exec` (default Runner exec),
   `:create_grant` (`fn session, %{class, pattern, ttl_ms} end`, called on "topic24"),
   `:emit` (`fn type, map end`: broker.requested / approved / ran / denied, each with `id`),
@@ -109,7 +109,8 @@ defmodule Polianka.Broker do
            "cwd" => Path.expand(cwd),
            "class" => class,
            "paths" => Enum.map(paths, &Path.expand/1),
-           "reason" => to_string(g(req, :reason) || "")
+           "reason" => to_string(g(req, :reason) || ""),
+           "topic" => g(req, :topic)
          }}
     end
   end
@@ -163,6 +164,8 @@ defmodule Polianka.Broker do
     %{
       "id" => id,
       "session" => session,
+      "node" => session,
+      "topic" => r["topic"],
       "kind" => "question",
       "irreversible_class" => r["class"],
       "takeaway" => trunc("Run `#{shell_join(r["argv"])}`?", 120),
@@ -348,12 +351,14 @@ defmodule Polianka.Broker do
 
         grant =
           if option == "topic24" do
-            gr = %{class: rec["class"], pattern: grant_key(rec), ttl_ms: 24 * 3600 * 1000}
+            gr = %{class: rec["class"], pattern: grant_key(rec), ttl_ms: 24 * 3600 * 1000,
+                   topic: rec["topic"], ask: id, approver: approver}
             st.create_grant.(rec["session"], gr)
             gr
           end
 
-        st.emit.("broker.approved", %{id: id, approver: approver, option: option, grant: grant})
+        st.emit.("broker.approved", %{id: id, session: rec["session"], topic: rec["topic"],
+                                      approver: approver, option: option, grant: grant})
         {:reply, {:ok, :running}, start_run(st, Map.put(rec, "approver", approver))}
 
       %{"state" => "started"} ->
@@ -370,8 +375,11 @@ defmodule Polianka.Broker do
   def handle_call({:deny, id}, _from, st) do
     case st.recs[id] do
       %{"state" => "asked"} = rec ->
-        st.emit.("broker.denied", %{id: id})
-        {:reply, :ok, put(st, Map.put(rec, "state", "denied"))}
+        st.emit.("broker.denied", %{id: id, session: rec["session"], topic: rec["topic"]})
+        rec = Map.merge(rec, %{"state" => "denied", "result" => %{"exit" => nil, "output_tail" => "denied by Lili, not run", "ms" => nil}})
+        st = put(st, rec)
+        for _ <- 1..(rec["waiters"] || 1), do: st.deliver.(rec["session"], Map.put(result(rec), :denied, true))
+        {:reply, :ok, st}
 
       nil ->
         {:reply, {:error, :not_found}, st}
@@ -386,26 +394,31 @@ defmodule Polianka.Broker do
   defp find_open(st, session, r) do
     Enum.find_value(st.recs, fn {_, rec} ->
       if rec["state"] in ["asked", "started"] and rec["session"] == session and
-           rec["class"] == r["class"] and rec["argv"] == r["argv"] and rec["cwd"] == r["cwd"],
+           rec["topic"] == r["topic"] and rec["class"] == r["class"] and rec["argv"] == r["argv"] and rec["cwd"] == r["cwd"],
          do: rec
     end)
   end
 
   defp attach(st, rec) do
     rec = Map.update(rec, "waiters", 2, &(&1 + 1))
-    st.emit.("broker.requested", %{id: rec["id"], attached: true})
+    st.emit.("broker.requested", %{id: rec["id"], session: rec["session"], topic: rec["topic"], attached: true})
     {:reply, {:attached, rec["id"]}, put(st, rec)}
   end
 
   defp new_request(st, id, session, r, rec) do
-    st.emit.("broker.requested", %{id: id, session: session, class: r["class"], argv: r["argv"]})
+    st.emit.("broker.requested", %{id: id, session: session, topic: r["topic"], class: r["class"], argv: r["argv"]})
 
-    if granted?(st.grants.(session), r) do
+    if granted?(grants(st, session, r["topic"]), r) do
       {:reply, {:run, id}, start_run(st, Map.put(rec, "approver", "grant"))}
     else
       spec = card(id, session, r)
       {:reply, {:ask, spec}, put(st, Map.merge(rec, %{"state" => "asked", "ask" => spec}))}
     end
+  end
+
+  # `:grants` is `fn session -> .. end` or `fn session, topic -> .. end` (topic24 grants are per topic)
+  defp grants(st, session, topic) do
+    if is_function(st.grants, 2), do: st.grants.(session, topic), else: st.grants.(session)
   end
 
   @impl true
@@ -550,6 +563,8 @@ defmodule Polianka.Broker do
 
         st.emit.("broker.ran", %{
           id: id,
+          session: rec["session"],
+          topic: rec["topic"],
           exit: res.exit,
           ms: res.ms,
           output_sha256:

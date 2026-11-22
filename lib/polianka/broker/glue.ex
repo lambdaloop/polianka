@@ -13,6 +13,7 @@ defmodule Polianka.Broker.Glue do
   """
   alias Polianka.Broker
   alias Polianka.Actions.Defaults
+  alias Polianka.Broker.Grants
 
   @classes ~w(publish data_delete jobs)
   @day_ms 24 * 3600 * 1000
@@ -25,23 +26,128 @@ defmodule Polianka.Broker.Glue do
 
     [
       data_dir: Application.get_env(:polianka, :data_dir) || Path.join(System.tmp_dir!(), "polianka"),
-      grants: fn sid -> broker_grants(d.grants.(), sid) end,
+      writable_roots: &writable_roots/1,
+      grants: fn sid, topic -> broker_grants(d.grants.(), sid, topic) end,
       create_grant: fn sid, gr -> d.create_grant.(grant_attrs(sid, gr)) end,
-      emit: fn type, m -> d.emit.(type, m[:session], m, nil) end,
-      deliver: fn sid, r -> d.note.(sid, result_text(r), true) end
+      emit: fn type, m -> d.emit.(type, m[:session], stringify(m), nil) end,
+      deliver: fn sid, r -> wake(sid, result_text(r)) end
     ]
     |> Keyword.merge(extra)
   end
 
-  @doc "Standing grants (Defaults/action-server shape) that the broker matches: `[%{class, pattern}]`."
-  def broker_grants(grants, sid, now_ms \\ System.system_time(:millisecond)) do
+  @doc """
+  Standing grants (Defaults/action-server shape) that the broker matches: `[%{class, pattern}]`.
+  A grant with a topic (`"topic"` or `scope.topic`) covers that topic only; a grant without one
+  falls back to its session (`nil` = any).
+  """
+  def broker_grants(grants, sid, topic \\ nil, now_ms \\ System.system_time(:millisecond))
+
+  def broker_grants(grants, sid, now_ms, _) when is_integer(now_ms), do: broker_grants(grants, sid, nil, now_ms)
+
+  def broker_grants(grants, sid, topic, now_ms) do
     for g <- grants || [],
         cls = to_string(g["class"] || g["cls"]),
         cls in @classes,
-        g["session"] in [nil, sid],
+        g["state"] in [nil, "open"],
+        covers?(g, sid, topic),
         not expired?(g["expires_at"], now_ms),
         do: %{class: cls, pattern: g["pattern"] || get_in(g, ["scope", "pattern"])}
   end
+
+  defp covers?(g, sid, topic) do
+    case g["topic"] || get_in(g, ["scope", "topic"]) do
+      nil -> g["session"] in [nil, sid]
+      t -> t == topic
+    end
+  end
+
+  @doc """
+  The session's writable roots, from `Polianka.Sandbox.Session.input/1` over its registry entry
+  (`Polianka.Edge.Runtime.sessions/0`): access `write` plus `data_write`. `[]` for an unknown
+  session (every request is refused).
+  """
+  def writable_roots(sid, info \\ &session_info/1) do
+    case info.(sid) do
+      %{} = s ->
+        cwd = s["cwd"]
+        input =
+          Polianka.Sandbox.Session.input(%{
+            id: sid, access: s["access"] || %{}, cwd: cwd, run: s["run"] || cwd, home: s["home"],
+            repo: s["repo"], egress: false, landlock: nil, user_home: s["user_home"] || System.user_home!()
+          })
+
+        (List.wrap(input.access["write"]) ++ List.wrap(input.access["data_write"]))
+        |> Enum.filter(&is_binary/1)
+        |> Enum.uniq()
+
+      _ ->
+        []
+    end
+  end
+
+  @doc "The edge runtime's registry entry for a session (nil when unknown or no runtime)."
+  def session_info(sid) do
+    Map.get(Polianka.Edge.Runtime.sessions(), sid)
+  catch
+    :exit, _ -> nil
+  end
+
+  @doc "Topic of a session, from the edge registry."
+  def topic_of(sid), do: (session_info(sid) || %{})["topic"]
+
+  @doc "Wake the session with the outcome: a real message that starts a turn (`Session.Server.send_message/2`)."
+  def wake(sid, text) do
+    case Application.get_env(:polianka, :broker_wake) do
+      f when is_function(f, 2) -> f.(sid, text)
+      _ -> Polianka.Session.Server.send_message(sid, text)
+    end
+  catch
+    :exit, _ -> {:error, :no_session}
+  end
+
+  @doc """
+  Publish a hub event for `sid` through the edge link (`EdgeLink.Client.publish/4`); a no-op
+  without a running link. `topic` nil = the session's topic from the registry.
+  """
+  def publish(sid, topic, type, payload, takeaway \\ nil) do
+    topic = topic || payload["topic"] || topic_of(sid)
+
+    ev =
+      %{"type" => type, "node" => sid, "ts" => DateTime.utc_now() |> DateTime.to_iso8601(),
+        "class" => "agent", "origin" => "elixir", "takeaway" => takeaway, "payload" => payload}
+      |> Map.reject(fn {_, v} -> v == nil end)
+
+    case Application.get_env(:polianka, :broker_publish) do
+      f when is_function(f, 3) ->
+        f.(sid, topic, ev)
+
+      _ ->
+        link = Polianka.EdgeLink.Client
+        if Process.whereis(link), do: Polianka.EdgeLink.Client.publish(link, sid, topic, ev), else: :ok
+    end
+  end
+
+  @doc """
+  A topic24 grant: `grant.changed` (op created) published to core and reduced into the edge
+  projection (`Polianka.Broker.Grants`). Returns the grant id.
+  """
+  def create_grant(attrs, path \\ Grants.path()) do
+    p = Grants.created_payload(attrs)
+    Grants.record(path, p)
+    publish(attrs["session"], attrs["topic"], "grant.changed", p, attrs["note"] || "broker grant #{p["class"]}")
+    p["grant"]
+  end
+
+  @doc "Revoke a grant: `grant.changed` (op revoked), projected and published."
+  def revoke_grant(gid, sid \\ nil, topic \\ nil, path \\ Grants.path()) do
+    g = Grants.load(path)[gid] || %{}
+    p = Grants.revoked_payload(gid)
+    Grants.record(path, p)
+    publish(sid || g["session"], topic || g["topic"], "grant.changed", p, "grant #{gid} revoked")
+    :ok
+  end
+
+  defp stringify(m), do: Map.new(m, fn {k, v} -> {to_string(k), v} end)
 
   @doc "Attrs for `create_grant` from a broker topic24 grant."
   def grant_attrs(sid, %{class: c, pattern: p} = gr, now_ms \\ System.system_time(:millisecond)) do
@@ -54,6 +160,9 @@ defmodule Polianka.Broker.Glue do
       "scope" => %{"class" => c, "pattern" => p},
       "when" => "24h",
       "session" => sid,
+      "topic" => gr[:topic],
+      "ask" => gr[:ask],
+      "by" => gr[:approver],
       "expires_at" => (now_ms + ttl) |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601(),
       "via" => "card",
       "note" => "broker grant: #{c} #{p} (24 h)"
@@ -86,7 +195,8 @@ defmodule Polianka.Broker.Glue do
       "cwd" => args["cwd"],
       "class" => args["class"],
       "paths" => args["paths"] || [],
-      "reason" => args["reason"] || ""
+      "reason" => args["reason"] || "",
+      "topic" => ctx[:topic]
     }
 
     case Broker.request(server, sid, req) do
@@ -114,7 +224,7 @@ defmodule Polianka.Broker.Glue do
   @doc "Emit the broker card as `ask.created`."
   def emit_card(ctx, spec) do
     emit = ctx[:emit] || (&Defaults.emit/4)
-    payload = spec |> Map.put("topic", ctx[:topic]) |> Map.put("status", "open")
+    payload = spec |> Map.put("topic", spec["topic"] || ctx[:topic]) |> Map.put("node", spec["session"]) |> Map.put("status", "open")
     emit.("ask.created", spec["session"], payload, spec["takeaway"])
   end
 
@@ -138,6 +248,10 @@ defmodule Polianka.Broker.Glue do
   @doc "The one message a session gets with the outcome."
   def result_text(r) do
     r = Map.new(r, fn {k, v} -> {to_string(k), v} end)
+    if r["denied"], do: "hub_run_approved #{r["id"]}: denied by Lili, not run.", else: run_text(r)
+  end
+
+  defp run_text(r) do
     "hub_run_approved #{r["id"]}: exit #{inspect(r["exit"])}#{if r["ms"], do: " (#{r["ms"]} ms)"}\n#{r["output_tail"]}"
   end
 end

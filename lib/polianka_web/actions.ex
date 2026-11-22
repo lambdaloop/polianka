@@ -76,12 +76,36 @@ defmodule PoliankaWeb.Actions do
   end
 
   # a broker card (hub_run_approved): once | topic24 approve the run, deny drops it; the
-  # broker's ask id is the idempotency key, so a repeated answer never runs it twice
+  # broker's ask id is the idempotency key, so a repeated answer never runs it twice. The broker
+  # lives on the session's edge: called directly when it runs in this node, else sent to that
+  # edge as an EdgeLink command (`broker_answer`, idem `broker:<ask>`).
   defp broker_answer(ask, aid, args, opts) do
-    if Polianka.Broker.Glue.broker_ask?(Map.put_new(ask, "id", aid)) and args["option"] do
-      Polianka.Broker.Glue.answer(opts[:broker] || Polianka.Broker, aid, opts[:approver] || "lili", args["option"])
+    ask = Map.put_new(ask, "id", aid)
+
+    if Polianka.Broker.Glue.broker_ask?(ask) and args["option"] do
+      server = opts[:broker] || Polianka.Broker
+      approver = opts[:approver] || "lili"
+
+      if local_broker?(server) do
+        Polianka.Broker.Glue.answer(server, aid, approver, args["option"])
+      else
+        core = opts[:edge_core] || Polianka.EdgeLink.Core
+        sid = ask["session"] || ask["node"]
+        edge = opts[:edge] || ask["edge"] || safe(fn -> Polianka.EdgeLink.Core.owner(sid, core) end)
+
+        if is_binary(edge) do
+          c = %{"op" => "broker_answer", "ask" => aid, "option" => args["option"], "approver" => approver, "session" => sid}
+          safe(fn -> Polianka.EdgeLink.Core.command(edge, "broker:" <> aid, c, opts[:ttl_ms] || 24 * 3600 * 1000, core) end)
+        else
+          {:error, :no_edge}
+        end
+      end
     end
   end
+
+  defp local_broker?(pid) when is_pid(pid), do: Process.alive?(pid)
+  defp local_broker?(name) when is_atom(name), do: Process.whereis(name) != nil
+  defp local_broker?(_), do: false
 
   # Options are plain strings or %{"id", "label"} maps (access, action and start cards):
   # a button may send either the id or the label; the root expects the id.
