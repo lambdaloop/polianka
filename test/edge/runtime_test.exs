@@ -546,4 +546,17 @@ defmodule Polianka.Edge.RuntimeTest do
     assert Runtime.named_children(st, "t", "m", "tell Parser to stop; lexer and db too") == ["a"]
     assert Runtime.named_children(st, "t", "m", "parser-v2 please") == ["b"]
   end
+
+  test "R27: agents cannot answer access or action cards", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "agent",
+          "args" => %{"ask" => "a9", "option" => "Start", "ask_record" => %{"irreversible_class" => "access"}}})
+    assert inspect(r) =~ "access_needs_lili"
+    refute_receive {:fake, {:answer, "s1", _}}, 100
+    r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "manager", "args" => %{"ask" => "a8", "irreversible_class" => "action"}})
+    assert inspect(r) =~ "action_needs_lili"
+    assert Runtime.human_actor?(%{"actor" => "human"}) and not Runtime.human_actor?(%{"actor" => "agent"})
+  end
 end

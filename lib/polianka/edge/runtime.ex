@@ -404,8 +404,14 @@ defmodule Polianka.Edge.Runtime do
 
   defp apply_cmd("answer_ask", c, st) do
     a = Map.merge(c["args"] || %{}, Map.take(c, ~w(ask option text answers)))
-    # a broker card's outcome reaches the session as the broker's one result message
-    if broker_card?(st, a["ask"]), do: {ok(%{"ask" => a["ask"], "broker" => true}), st}, else: answer_ask(c, a, st)
+    cls = get_in(a, ["ask_record", "irreversible_class"]) || a["irreversible_class"]
+    cond do
+      # D51/D71 (R27): only Lili answers access cards and approves actions
+      cls in ["access", "action"] and not human_actor?(c) -> {err("refused: #{cls}_needs_lili"), st}
+      # a broker card's outcome reaches the session as the broker's one result message
+      broker_card?(st, a["ask"]) -> {ok(%{"ask" => a["ask"], "broker" => true}), st}
+      true -> answer_ask(c, a, st)
+    end
   end
 
   # a broker card answered on core (PoliankaWeb.Actions.answer_ask): approve/deny on this edge's
@@ -852,6 +858,9 @@ defmodule Polianka.Edge.Runtime do
     for id <- named_children(st, mgr["topic"], mgr["id"], text),
         do: host_note(st, mod(st), id, ~s([polianka] Lili said to the manager, naming you: "#{gist}"), false)
   end
+
+  @doc false
+  def human_actor?(c), do: c["actor"] in [nil, "human", "lili"]
 
   @doc false
   def named_children(st, topic, mgr_id, text) do
