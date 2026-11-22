@@ -205,15 +205,15 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 18 | Pages | Grants page (allow/create/revoke) | missing | hub-pages | done 6d0d867 (revoke; create stays on cards) |
 | 19 | Pages | Policies / access page | partial | hub-pages | open: no route (probe d8bbdc8) |
 | 20 | Pages | Audit page + undo | missing | hub-pages | open: no route (probe d8bbdc8) |
-| 21 | Pages | Compare page /compare | partial | hub-pages | open: no route (probe d8bbdc8) |
-| 22 | Pages | Metrics view | partial | hub-pages | open: no route (probe d8bbdc8) |
-| 23 | Pages | Docs view/edit | missing | hub-pages | open: no route (probe d8bbdc8) |
-| 24 | Pages | Evals page | missing | hub-pages | open: no route (probe d8bbdc8) |
+| 21 | Pages | Compare page /compare | partial | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
+| 22 | Pages | Metrics view | partial | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
+| 23 | Pages | Docs view/edit | missing | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
+| 24 | Pages | Evals page | missing | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
 | 25 | Pages | Sandbox page | missing | hub-pages | open: no route (probe d8bbdc8) |
 | 27 | Pages | Archive list (archived topics/sessions, unarchive) | partial | hub-pages | done 382bacb (topics) |
 | 28 | Pages | Subagents page | partial | hub-pages | open: no route (probe d8bbdc8) |
 | 29 | Pages | Tool output full view | partial | hub-pages | open: no route (probe d8bbdc8) |
-| 30 | Pages | Diff view /diff | partial | hub-pages | open: no route (probe d8bbdc8) |
+| 30 | Pages | Diff view /diff | partial | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
 | 31 | Pages | Markdown blob view /md/{sha} | missing | hub-pages | open: no route (probe d8bbdc8) |
 | 33 | Pages | Offline page | missing | hub-pages | done 80d1a40 (main) |
 | 34 | Pages | Admin ops /admin/* | partial | hub-pages | open: no route (probe d8bbdc8) |
