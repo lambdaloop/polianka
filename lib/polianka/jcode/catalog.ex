@@ -1,0 +1,165 @@
+defmodule Polianka.Jcode.Catalog do
+  @moduledoc """
+  jcode's live model catalog, login checks and thinking levels for the hub pickers
+  (port of TS ext/host/jcode-map.ts jcodeCatalog, liveJcodeCatalog, jcodeUnavailable*,
+  applyJcodeThinking).
+
+  The IO functions take `req`, a `fn body -> {:ok, frame} | {:error, why} end` that sends one
+  harness request for the session and waits for its reply (`Session.Server.call/3`).
+  """
+
+  @doc "The picker's provider key for a jcode provider name (Claude spellings are anthropic)."
+  def provider_key(name) do
+    case name |> to_string() |> String.trim() |> String.downcase() do
+      "" -> "jcode"
+      k when k in ["claude", "claude-oauth", "claude-api"] -> "anthropic"
+      k -> k
+    end
+  end
+
+  @doc "The provider of a bare model id when jcode's routes say nothing."
+  def provider_of_model("claude-" <> _), do: "anthropic"
+  def provider_of_model("gpt-" <> _), do: "openai"
+  def provider_of_model(_), do: "jcode"
+
+  @doc "The model spec jcode's set_model takes: provider-qualified (`claude:<id>`), so jcode never guesses."
+  def model_spec(provider, id) do
+    p = provider_key(provider)
+    known = if p == "jcode", do: provider_of_model(id), else: p
+    cond do
+      known == "jcode" -> id
+      known == "anthropic" -> "claude:" <> id
+      true -> known <> ":" <> id
+    end
+  end
+
+  @doc "Picker rows `%{provider, id, name, reasoning}`: one per model and provider with a usable login."
+  def catalog(models, routes) do
+    routes = Enum.filter(routes || [], &(is_map(&1) and &1["model"] != nil))
+    by = Enum.group_by(routes, &to_string(&1["model"]))
+    ids =
+      case models || [] do
+        [] -> routes |> Enum.filter(& &1["available"]) |> Enum.map(&to_string(&1["model"])) |> Enum.uniq()
+        ms -> ms
+      end
+    rows =
+      for id <- ids, provider <- providers(by[id], id) do
+        %{"provider" => provider, "id" => id, "name" => id, "reasoning" => true}
+      end
+    Enum.uniq_by(rows, &{&1["provider"], &1["id"]})
+  end
+
+  defp providers(rs, id) when rs in [nil, []], do: [provider_of_model(id)]
+  defp providers(rs, _id), do: rs |> Enum.filter(& &1["available"]) |> Enum.map(&provider_key(&1["provider"])) |> Enum.uniq()
+
+  @doc "One line saying why jcode cannot run provider/id (missing login), or nil."
+  def unavailable(routes, provider, id) do
+    rs = Enum.filter(routes || [], &(is_map(&1) and &1["model"] == id and provider_key(&1["provider"]) == provider))
+    if rs == [] or Enum.any?(rs, & &1["available"]) do
+      nil
+    else
+      why = rs |> Enum.map(&String.trim(to_string(&1["detail"] || ""))) |> Enum.find(&(&1 != "")) || "no login"
+      "#{id} is not available on #{provider}: #{why}. Log in with: jcode login --provider #{login_name(provider)}"
+    end
+  end
+
+  defp login_name("anthropic"), do: "claude"
+  defp login_name(p), do: p
+
+  @doc "A jcode refusal as one line: first line, `invalid_request:` prefix and auth-retry tail dropped."
+  def refusal(e) do
+    (if is_binary(e), do: e, else: inspect(e))
+    |> String.split("\n")
+    |> hd()
+    |> String.replace(~r/^invalid_request:\s*/, "")
+    |> String.replace(~r/\s*\(retried after reloading auth from disk:.*$/, "")
+    |> String.trim()
+  end
+
+  @doc "polianka thinking level -> jcode reasoning effort (`off` is `none`)."
+  def effort("off"), do: "none"
+  def effort(l), do: to_string(l)
+
+  @doc "Routes from get_runtime_info (nil when unanswered)."
+  def routes(req) do
+    case req.(%{req: "get_runtime_info"}) do
+      {:ok, %{"routes" => rs}} when is_list(rs) -> rs
+      _ -> nil
+    end
+  end
+
+  @doc "The rows jcode can switch to now; `refresh: true` re-discovers and waits up to `wait_ms` (4 s) for a changed list."
+  def live(req, opts \\ []) do
+    first = read(req)
+    if opts[:refresh] do
+      _ = req.(%{req: "runtime_command", command: "refresh_model_list", args: []})
+      deadline = now() + Keyword.get(opts, :wait_ms, 4_000)
+      poll(req, first, deadline, Keyword.get(opts, :poll_ms, 400))
+    else
+      first
+    end
+  end
+
+  defp poll(req, first, deadline, step) do
+    if now() >= deadline do
+      first
+    else
+      Process.sleep(step)
+      rows = read(req)
+      if rows != [] and keys(rows) != keys(first), do: rows, else: poll(req, first, deadline, step)
+    end
+  end
+
+  defp keys(rows), do: Enum.map(rows, &{&1["provider"], &1["id"]})
+
+  defp read(req) do
+    models =
+      case req.(%{req: "list_models"}) do
+        {:ok, %{"models" => ms}} when is_list(ms) -> ms
+        _ -> []
+      end
+    catalog(models, routes(req))
+  end
+
+  @doc """
+  The login check for a switch: nil when jcode can run provider/id. A missing login sends
+  notify_auth_changed (a login made after the session started reloads) and re-checks for `wait_ms`.
+  """
+  def unavailable_after_auth_refresh(req, provider, id, opts \\ []) do
+    case unavailable(routes(req), provider, id) do
+      nil ->
+        nil
+      why ->
+        _ = req.(%{req: "notify_auth_changed", provider: login_name(provider), session_id: nil})
+        deadline = now() + Keyword.get(opts, :wait_ms, 2_000)
+        recheck(req, provider, id, why, deadline, Keyword.get(opts, :poll_ms, 200))
+    end
+  end
+
+  defp recheck(req, provider, id, why, deadline, step) do
+    Process.sleep(step)
+    cond do
+      unavailable(routes(req), provider, id) == nil -> nil
+      now() >= deadline -> why
+      true -> recheck(req, provider, id, why, deadline, step)
+    end
+  end
+
+  @doc """
+  Set the reasoning effort for a polianka level. `{:ok, applied}`, `{:queued, level}` when jcode did
+  not answer in time (it applies it before the turn's next request) or `{:error, refusal}`;
+  `minimal`, which Anthropic lacks, falls back to `low`.
+  """
+  def apply_thinking(req, level) do
+    tries = if level == "minimal", do: ["minimal", "low"], else: [level]
+    Enum.reduce_while(tries, {:error, "no level"}, fn l, _ ->
+      case req.(%{req: "set_reasoning_effort", effort: effort(l)}) do
+        {:ok, _} -> {:halt, {:ok, l}}
+        {:error, :timeout} -> {:halt, {:queued, l}}
+        {:error, e} -> {:cont, {:error, refusal(e)}}
+      end
+    end)
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+end

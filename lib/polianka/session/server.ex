@@ -103,6 +103,27 @@ defmodule Polianka.Session.Server do
   def request(id, body), do: :gen_statem.call(via(id), {:request, body}, 5_000)
 
   @doc """
+  Send a jcode request and wait for its reply frame (matched by `reply_to`). `session_id` is
+  added unless the body sets it (`session_id: nil` sends none, e.g. notify_auth_changed).
+  `{:ok, frame}`, `{:error, message}` for an error reply, or `{:error, :timeout}`.
+  """
+  def call(id, body, timeout \\ 3_000) do
+    ref = make_ref()
+    case :gen_statem.call(via(id), {:jcall, body, ref}, 5_000) do
+      :ok ->
+        receive do
+          {:jcall_reply, ^ref, %{"ev" => "error"} = f} -> {:error, f["message"] || f["code"] || "error"}
+          {:jcall_reply, ^ref, f} -> {:ok, f}
+        after
+          timeout -> :gen_statem.cast(via(id), {:jcall_drop, ref}); {:error, :timeout}
+        end
+      other -> other
+    end
+  catch
+    :exit, e -> {:error, {:unavailable, e}}
+  end
+
+  @doc """
   Send now (TS jcode-map.ts sendNow): queued follow-ups go into the running turn at once as urgent
   soft interrupts and a long running tool moves to the background. Never cancels the turn. Idle:
   the next follow-up starts a turn. Returns `{:ok, %{sent:, count:, reason:}}`.
@@ -306,6 +327,26 @@ defmodule Polianka.Session.Server do
   end
 
   def handle_event({:call, from}, {:request, _}, st, _d), do: {:keep_state_and_data, [{:reply, from, {:error, {:not_connected, st}}}]}
+
+  # synchronous request (call/3): pending replies live outside the struct (hot loads keep working)
+  def handle_event({:call, {pid, _} = from}, {:jcall, body, ref}, st, d) when st not in [:connecting, :errored] and d.jsid != nil do
+    body = if Map.has_key?(body, :session_id), do: Map.reject(body, fn {k, v} -> k == :session_id and v == nil end), else: Map.put(body, :session_id, d.jsid)
+    case Conn.request(d.conn, body) do
+      {:ok, rid} -> {:keep_state, Map.put(d, :jcalls, Map.put(Map.get(d, :jcalls, %{}), rid, {pid, ref})), [{:reply, from, :ok}]}
+      {:error, e} -> {:keep_state_and_data, [{:reply, from, {:error, e}}]}
+    end
+  end
+
+  def handle_event({:call, from}, {:jcall, _, _}, st, _d), do: {:keep_state_and_data, [{:reply, from, {:error, {:not_connected, st}}}]}
+
+  def handle_event(:cast, {:jcall_drop, ref}, _st, d),
+    do: {:keep_state, Map.put(d, :jcalls, Map.reject(Map.get(d, :jcalls, %{}), fn {_, {_, r}} -> r == ref end))}
+
+  def handle_event(:info, {:jcode, _conn, %{"reply_to" => rid} = ev}, _st, d) when is_map_key(:erlang.map_get(:jcalls, d), rid) do
+    {{pid, ref}, rest} = Map.pop(d.jcalls, rid)
+    send(pid, {:jcall_reply, ref, ev})
+    {:keep_state, %{d | jcalls: rest}}
+  end
 
   def handle_event({:call, from}, :info, st, d) do
     i = Map.take(d, [:id, :jsid, :events, :turns, :run, :home, :published, :dropped, :swaps, :adopted])

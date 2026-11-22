@@ -15,6 +15,8 @@ defmodule Polianka.Test.FakeHarness do
   def release(h), do: GenServer.call(h, :release)
   def drop_clients(h), do: GenServer.call(h, :drop)
   def stop(h), do: GenServer.stop(h)
+  @doc "Catalog replies: `%{models:, routes:, refreshed: %{models, routes}, after_auth: routes, refuse_efforts: [..], refuse_models: %{spec => msg}, silent: [req]}`."
+  def set_catalog(h, cat), do: GenServer.call(h, {:catalog, cat})
 
   @impl true
   def init({path, opts}) do
@@ -37,6 +39,7 @@ defmodule Polianka.Test.FakeHarness do
   end
 
   @impl true
+  def handle_call({:catalog, cat}, _f, st), do: {:reply, :ok, Map.put(st, :catalog, cat)}
   def handle_call(:frames, _f, st), do: {:reply, Enum.reverse(st.frames), st}
   def handle_call(:drop, _f, st) do
     Enum.each(st.clients, &:gen_tcp.close/1)
@@ -112,7 +115,43 @@ defmodule Polianka.Test.FakeHarness do
     end
   end
 
+  defp handle(%{"req" => r} = f, s, st) when r in ~w(list_models get_runtime_info runtime_command notify_auth_changed set_model set_reasoning_effort) do
+    cat = Map.get(st, :catalog, %{})
+    if r in Map.get(cat, :silent, []), do: st, else: catalog_reply(r, f, s, st, cat)
+  end
+
   defp handle(_f, _s, st), do: st
+
+  defp catalog_reply("list_models", f, s, st, cat), do: (reply(s, f, %{ev: "models", models: Map.get(cat, :models, [])}); st)
+  defp catalog_reply("get_runtime_info", f, s, st, cat),
+    do: (reply(s, f, %{ev: "runtime_info", session_id: f["session_id"], routes: Map.get(cat, :routes, [])}); st)
+  defp catalog_reply("runtime_command", f, s, st, cat) do
+    reply(s, f, %{ev: "runtime_command_result", session_id: f["session_id"], command: f["command"], data: nil, message: "ok"})
+    case cat[:refreshed] do
+      nil -> st
+      new -> Map.put(st, :catalog, cat |> Map.merge(new) |> Map.delete(:refreshed))
+    end
+  end
+  defp catalog_reply("notify_auth_changed", f, s, st, cat) do
+    reply(s, f, %{ev: "ok"})
+    case cat[:after_auth] do
+      nil -> st
+      rs -> Map.put(st, :catalog, Map.put(cat, :routes, rs))
+    end
+  end
+  defp catalog_reply("set_model", f, s, st, cat) do
+    case Map.get(cat, :refuse_models, %{})[f["model"]] do
+      nil -> reply(s, f, %{ev: "ok"})
+      msg -> reply(s, f, %{ev: "error", code: "invalid_request", message: msg})
+    end
+    st
+  end
+  defp catalog_reply("set_reasoning_effort", f, s, st, cat) do
+    if f["effort"] in Map.get(cat, :refuse_efforts, []),
+      do: reply(s, f, %{ev: "error", code: "invalid_request", message: "invalid_request: effort #{f["effort"]} not supported\ndetail"}),
+      else: reply(s, f, %{ev: "ok"})
+    st
+  end
 
   # events go to the most recent live client (the session owner)
   defp emit(st, ev) do
