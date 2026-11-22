@@ -372,8 +372,8 @@ defmodule Polianka.Topic.Server do
             cmd
           end
 
-        case persist_cmd(st, cmd) do
-          :ok ->
+        with {:ok, st} <- native_answer(st, cmd),
+             :ok <- persist_cmd(st, cmd) do
             cond do
               st.conn -> send_cmd(st, cmd)
               st.native -> send_native(st, cmd)
@@ -381,12 +381,43 @@ defmodule Polianka.Topic.Server do
             end
 
             {:reply, {:ok, cmd}, put_cmd(st, cmd)}
-
-          {:error, e} ->
-            {:reply, {:error, {:store_unavailable, e}}, st}
+        else
+          {:refused, why, st} -> {:reply, {:error, why}, st}
+          {:error, e} -> {:reply, {:error, {:store_unavailable, e}}, st}
         end
     end
   end
+
+  # A TS root records ask.answered itself (asks.ts answer). On a native topic the hub owns the
+  # card, so it checks the answer and records it before the edge delivers the text to the session.
+  defp native_answer(%{native: nil} = st, _cmd), do: {:ok, st}
+  defp native_answer(%{conn: c} = st, _cmd) when c != nil, do: {:ok, st}
+
+  defp native_answer(st, %{"op" => "answer_ask", "args" => args} = cmd) do
+    aid = args["ask"]
+    ask = aid && Enum.find(st.proj_mod.rows(st.proj, "asks"), &(&1["id"] == aid))
+    option = args["option"] || args["answer"]
+    ids = for o <- List.wrap(ask && ask["options"]), do: (if is_map(o), do: to_string(o["id"] || o["label"]), else: to_string(o))
+
+    cond do
+      ask == nil -> {:ok, st}
+      ask["status"] != "open" -> {:refused, {:already_answered, ask["status"]}, st}
+      option != nil and ids != [] and to_string(option) not in ids -> {:refused, {:invalid_option, ids}, st}
+      true ->
+        ans =
+          %{"option" => option && to_string(option), "text" => args["text"], "actor" => cmd["actor"] || "human", "via" => cmd["via"] || "web", "at" => now_iso()}
+          |> then(fn m -> if args["answers"], do: Map.put(m, "answers", args["answers"]), else: m end)
+
+        ev = build(st, %{type: "ask.answered", node: ask["node"] || cmd["node"], payload: %{"ask" => aid, "answer" => ans}}, "hub")
+
+        case do_append(st, [ev]) do
+          {:ok, _, st} -> {:ok, st}
+          {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
+        end
+    end
+  end
+
+  defp native_answer(st, _cmd), do: {:ok, st}
 
   # ---- ext queries (hub query.py, core §7.7): the subset a root needs to run a topic
 

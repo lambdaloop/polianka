@@ -52,6 +52,25 @@ defmodule Polianka.Topic.NativeTest do
     assert done["status"] == "ok"
   end
 
+  test "an answer on a native topic marks the card answered, then reaches the edge; a second answer is refused" do
+    %{topic: t, manager: m} = create("answer #{System.unique_integer([:positive])}")
+    ask = %{"type" => "ask.created", "node" => m,
+            "payload" => %{"id" => "a_rt1", "node" => m, "session" => m, "kind" => "question", "status" => "open", "takeaway" => "Go?",
+                           "options" => [%{"id" => "yes", "label" => "Yes"}, %{"id" => "no", "label" => "No"}]}}
+    {:ok, _} = Topic.append(t, [ask])
+    :ok = Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> t)
+    assert {:error, {:invalid_option, _}} = Topic.command(t, %{"op" => "answer_ask", "node" => m, "args" => %{"ask" => "a_rt1", "option" => "maybe"}, "actor" => "human"})
+    {:ok, c} = Topic.command(t, %{"op" => "answer_ask", "node" => m, "args" => %{"ask" => "a_rt1", "option" => "yes"}, "actor" => "human", "via" => "web"})
+    assert_receive {:events, [%{"type" => "ask.answered", "payload" => %{"ask" => "a_rt1", "answer" => %{"option" => "yes", "actor" => "human"}}}]}
+    {:ok, asks} = Topic.rows(t, "asks")
+    assert %{"status" => "answered"} = Enum.find(asks, &(&1["id"] == "a_rt1"))
+    assert_receive {:native, task, "edge-a", id, %{"op" => "answer_ask", "args" => %{"ask" => "a_rt1"}}}
+    assert id == c["id"]
+    send(task, {:reply, {:ok, %{"accepted" => true}}})
+    {:ok, _} = Topic.await_command(t, c["id"], 2000)
+    assert {:error, {:already_answered, "answered"}} = Topic.command(t, %{"op" => "answer_ask", "node" => m, "args" => %{"ask" => "a_rt1", "option" => "no"}})
+  end
+
   test "edge refusal marks the command failed" do
     %{topic: t, manager: m} = create("refuse #{System.unique_integer([:positive])}")
     {:ok, c} = Topic.command(t, %{"op" => "kill", "node" => m})
