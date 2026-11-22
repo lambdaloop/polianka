@@ -1,0 +1,95 @@
+// node --test: pi-adapter/packages.mjs (extension dedupe, polianka drop, settings, trust, fire throttle)
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import * as P from "../../pi-adapter/packages.mjs";
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ppkg-"));
+const pkg = (dir, name) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name })); fs.writeFileSync(path.join(dir, "index.ts"), ""); return dir; };
+const tsPoli = pkg(path.join(tmp, "polianka-ext-live", "ext"), "polianka-ext");
+const other = pkg(path.join(tmp, "node_modules", "pi-zulip-brain"), "pi-zulip-brain");
+const other2 = pkg(path.join(tmp, "copy", "pi-zulip-brain"), "pi-zulip-brain");
+
+test("settings: polianka package entries are dropped, others kept", () => {
+  const s = { packages: [tsPoli, "npm:polianka-ext@1.2", { source: other }, "npm:pi-foo", "git:github.com/x/polianka-ext"], theme: "dark" };
+  const d = P.dropPolianka(s, tmp);
+  assert.deepEqual(d.packages, [{ source: other }, "npm:pi-foo", "git:github.com/x/polianka-ext"]);
+  assert.equal(d.theme, "dark");
+  const clean = { packages: ["npm:pi-foo"] };
+  assert.equal(P.dropPolianka(clean, tmp), clean);
+  assert.equal(P.dropPolianka(undefined, tmp), undefined);
+});
+
+test("this repo's pi-adapter counts as polianka", () => {
+  assert.ok(P.isPoliankaPath(path.join(P.ADAPTER_DIR, "extension.mjs")));
+  assert.ok(!P.isPoliankaPath(other));
+});
+
+test("extensions: polianka dropped, same package file loaded once, order kept", () => {
+  const exts = [
+    { path: path.join(other, "index.ts") },
+    { path: path.join(tsPoli, "index.ts") },
+    { path: path.join(P.ADAPTER_DIR, "extension.mjs") },
+    { path: path.join(other2, "index.ts") },
+    { path: "<inline>" },
+  ];
+  const { keep, dropped } = P.dedupeExtensions(exts);
+  assert.deepEqual(keep.map((e) => e.path), [exts[0].path, "<inline>"]);
+  assert.equal(dropped.length, 3);
+  assert.match(dropped[2].why, /duplicate of pi-zulip-brain:index.ts/);
+  assert.match(P.describeExtensions({ extensions: keep, errors: [] }, ["x (y)"]), /extensions \(2\).*dropped: x \(y\)/);
+});
+
+test("project trust: given wins, else trust store, else needs-trust check, errors trust", () => {
+  const pi = (stored, needs) => ({ ProjectTrustStore: class { get() { return stored; } }, hasTrustRequiringProjectResources: () => needs });
+  assert.equal(P.resolveProjectTrusted(pi(true, true), tmp, tmp, false), false);
+  assert.equal(P.resolveProjectTrusted(pi(false, false), tmp, tmp), false);
+  assert.equal(P.resolveProjectTrusted(pi(undefined, true), tmp, tmp), false);
+  assert.equal(P.resolveProjectTrusted(pi(undefined, false), tmp, tmp), true);
+  assert.equal(P.resolveProjectTrusted({}, tmp, tmp), true);
+  assert.equal(P.parseTrust("yes"), true);
+  assert.equal(P.parseTrust("no"), false);
+  assert.equal(P.parseTrust(undefined), undefined);
+});
+
+test("child loader: trust, quiet overrides (also after reload), polianka dropped from settings and loaded extensions", async () => {
+  let created, loaderOpts, overrides = [];
+  const fakePi = {
+    ProjectTrustStore: class { get() { return undefined; } },
+    hasTrustRequiringProjectResources: () => true,
+    SettingsManager: { create: (cwd, agentDir, o) => { created = o; return {
+      getGlobalSettings: () => ({ packages: [tsPoli, "npm:pi-foo"] }),
+      getProjectSettings: () => ({ packages: ["npm:polianka-ext"] }),
+      reload: async () => {}, applyOverrides: (x) => overrides.push(x) }; } },
+    DefaultResourceLoader: class { constructor(o) { loaderOpts = o; } },
+  };
+  const { settings, dropped } = P.createChildLoader(fakePi, { cwd: tmp, agentDir: tmp, extensions: [path.join(P.ADAPTER_DIR, "extension.mjs"), "/x/e.ts"], noExtensions: true });
+  assert.deepEqual(created, { projectTrusted: false });
+  assert.deepEqual(settings.getGlobalSettings().packages, ["npm:pi-foo"]);
+  assert.deepEqual(settings.getProjectSettings().packages, []);
+  assert.deepEqual(loaderOpts.additionalExtensionPaths, ["/x/e.ts"]);
+  assert.equal(loaderOpts.noExtensions, true);
+  await settings.reload();
+  assert.equal(overrides.length, 2);
+  assert.deepEqual(overrides[1], P.CHILD_SETTINGS_OVERRIDES);
+  const r = loaderOpts.extensionsOverride({ extensions: [{ path: path.join(tsPoli, "index.ts") }, { path: "/x/e.ts" }], errors: [{ path: path.join(tsPoli, "index.ts"), error: "dup tool" }] });
+  assert.deepEqual(r.extensions.map((e) => e.path), ["/x/e.ts"]);
+  assert.deepEqual(r.errors, []);
+  assert.equal(dropped.length, 1);
+});
+
+test("fire throttle: repeats dropped, bursts coalesce to the last value, other methods pass", async () => {
+  const sent = [];
+  const fire = P.makeFireThrottle((m, p) => sent.push([m, p.statusText ?? p.message]), 50);
+  fire("setStatus", { statusKey: "a", statusText: "1" });
+  fire("setStatus", { statusKey: "a", statusText: "1" });
+  for (let i = 2; i <= 9; i++) fire("setStatus", { statusKey: "a", statusText: String(i) });
+  fire("setStatus", { statusKey: "b", statusText: "x" });
+  fire("notify", { message: "hi" });
+  fire("notify", { message: "hi" });
+  assert.deepEqual(sent, [["setStatus", "1"], ["setStatus", "x"], ["notify", "hi"], ["notify", "hi"]]);
+  await new Promise((r) => setTimeout(r, 120));
+  assert.deepEqual(sent.slice(4), [["setStatus", "9"]]);
+});

@@ -1,0 +1,153 @@
+// Which pi packages a pi host loads, and its settings (port of TS ext/host/packages.ts + host.ts helpers).
+//
+// A host loads the same pi packages as the user's own pi (agent dir settings.json `packages`, project
+// packages when the project is trusted, auto-discovered extensions) plus `--extension` paths, unless
+// `--no-extensions`. Polianka itself is never loaded as a pi extension here: the edge gives the host its
+// tools (welcome_child), so a settings entry for the TS polianka-ext package or this repo's
+// pi-adapter/extension.mjs (interactive pi) would register a second copy of every tool and connect twice.
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+export const POLIANKA_PKG = "polianka-ext";
+export const ADAPTER_DIR = path.dirname(new URL(import.meta.url).pathname);
+/** Forced on in a host: nothing about a package's update/changelog/startup display (non-interactive). */
+export const CHILD_SETTINGS_OVERRIDES = { quietStartup: true, collapseChangelog: true };
+
+const realOr = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+const inside = (p, d) => p === d || p.startsWith(d.endsWith(path.sep) ? d : d + path.sep);
+export const expandHome = (p) => (p === "~" || p.startsWith("~/") ? path.join(os.homedir(), p.slice(1)) : p);
+
+/** The nearest package.json with a `name` at or above `file`: { name, root, rel }. */
+export function packageOf(file) {
+  const real = realOr(file);
+  let dir = real;
+  try { if (!fs.statSync(real).isDirectory()) dir = path.dirname(real); } catch { dir = path.dirname(real); }
+  for (let i = 0; i < 8; i++) {
+    try {
+      const name = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"))?.name;
+      if (typeof name === "string" && name) return { name, root: dir, rel: path.relative(dir, real) };
+    } catch {}
+    const up = path.dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  return null;
+}
+
+/** Any polianka extension: inside `ownDir` (this pi-adapter) or in a package named polianka-ext. */
+export function isPoliankaPath(p, ownDir = ADAPTER_DIR) {
+  const real = realOr(p);
+  if (ownDir && inside(real, realOr(ownDir))) return true;
+  return packageOf(real)?.name === POLIANKA_PKG;
+}
+
+/** A settings.json `packages` entry (string or {source}) that resolves to polianka. */
+export function sourceIsPolianka(entry, baseDir, ownDir = ADAPTER_DIR) {
+  const src = typeof entry === "string" ? entry : entry?.source;
+  if (typeof src !== "string" || !src) return false;
+  if (/^(git:|https?:|ssh:|git@)/.test(src)) return false;
+  if (src.startsWith("npm:")) return src.slice(4).replace(/^(@?[^@]+)@.*$/, "$1") === POLIANKA_PKG;
+  const abs = path.resolve(baseDir, expandHome(src));
+  return fs.existsSync(abs) && isPoliankaPath(abs, ownDir);
+}
+
+/** A copy of pi settings without polianka package entries. */
+export function dropPolianka(settings, baseDir, ownDir = ADAPTER_DIR) {
+  if (!settings || !Array.isArray(settings.packages) || !settings.packages.some((e) => sourceIsPolianka(e, baseDir, ownDir))) return settings;
+  return { ...settings, packages: settings.packages.filter((e) => !sourceIsPolianka(e, baseDir, ownDir)) };
+}
+
+/** One extension per (package, file), first wins, order kept; every polianka extension is dropped. */
+export function dedupeExtensions(exts, ownDir = ADAPTER_DIR) {
+  const keyOf = (e) => {
+    const p = e.resolvedPath ?? e.path ?? "";
+    if (!p || p.startsWith("<") || p.startsWith("builtin:")) return `x:${e.path ?? p}`;
+    if (isPoliankaPath(p, ownDir)) return "polianka";
+    const pkg = packageOf(p);
+    return pkg ? `${pkg.name}:${pkg.rel}` : `f:${realOr(p)}`;
+  };
+  const keep = [], dropped = [], seen = new Set();
+  for (const e of exts) {
+    const k = keyOf(e);
+    if (k === "polianka") dropped.push({ ext: e, why: "polianka tools come from the edge" });
+    else if (seen.has(k)) dropped.push({ ext: e, why: `duplicate of ${k}` });
+    else { seen.add(k); keep.push(e); }
+  }
+  return { keep, dropped };
+}
+
+/** pi's project-trust decision for `cwd` when the launcher passed none (trust store, else "nothing here needs trust"). */
+export function resolveProjectTrusted(pi, cwd, agentDir, given) {
+  if (typeof given === "boolean") return given;
+  try {
+    const d = new pi.ProjectTrustStore(agentDir).get(cwd);
+    if (typeof d === "boolean") return d;
+    return !pi.hasTrustRequiringProjectResources(cwd);
+  } catch { return true; }
+}
+
+/** `--project-trusted yes|no` -> boolean, anything else undefined. */
+export const parseTrust = (v) => (v === "yes" || v === "true" ? true : v === "no" || v === "false" ? false : undefined);
+
+/** The host's settings: agent dir (+ project when trusted), polianka entries dropped, quiet overrides kept after reload. */
+export function childSettings(pi, cwd, agentDir, trusted) {
+  const s = pi.SettingsManager.create(cwd, agentDir, { projectTrusted: trusted });
+  for (const [name, base] of [["getGlobalSettings", agentDir], ["getProjectSettings", path.join(cwd, ".pi")]]) {
+    const orig = s[name]?.bind(s);
+    if (orig) s[name] = () => dropPolianka(orig(), base);
+  }
+  const reload = s.reload?.bind(s);
+  if (reload) s.reload = async () => { await reload(); s.applyOverrides?.(CHILD_SETTINGS_OVERRIDES); };
+  s.applyOverrides?.(CHILD_SETTINGS_OVERRIDES);
+  return s;
+}
+
+/** The host's resource loader: pi's discovery unless noExtensions, plus `extensions`, polianka never loaded. */
+export function createChildLoader(pi, o) {
+  const settings = childSettings(pi, o.cwd, o.agentDir, resolveProjectTrusted(pi, o.cwd, o.agentDir, o.projectTrusted));
+  const dropped = [];
+  const loader = new pi.DefaultResourceLoader({
+    cwd: o.cwd, agentDir: o.agentDir, settingsManager: settings,
+    additionalExtensionPaths: (o.extensions ?? []).filter((e) => !isPoliankaPath(e)), noExtensions: !!o.noExtensions,
+    extensionsOverride: (r) => {
+      const d = dedupeExtensions(r.extensions ?? []);
+      dropped.splice(0, dropped.length, ...d.dropped.map((x) => `${x.ext.path} (${x.why})`));
+      if (!d.dropped.length) return r;
+      const gone = new Set(d.dropped.map((x) => x.ext.path));
+      return { ...r, extensions: d.keep, errors: (r.errors ?? []).filter((e) => !gone.has(e.path)) };
+    },
+  });
+  return { loader, settings, dropped };
+}
+
+/** One log line: loaded extensions, dropped duplicates, load errors. */
+export function describeExtensions(r, dropped = []) {
+  const short = (p) => p.replace(/^.*\/node_modules\//, "").replace(/\/(src\/|dist\/|extensions\/)?index\.[cm]?[jt]s$/, "");
+  const exts = r?.extensions ?? [], errs = r?.errors ?? [];
+  return `extensions (${exts.length}): ${exts.map((e) => short(String(e.path))).join(", ")}` +
+    (dropped.length ? `; dropped: ${dropped.join("; ")}` : "") +
+    (errs.length ? `; load errors: ${errs.map((e) => `${short(String(e.path))}: ${e.error}`).join("; ")}` : "");
+}
+
+/**
+ * Throttle for the fire-and-forget status/widget updates packages make on every message:
+ * the same payload again is dropped, else at most one per `minMs` per key, the last one wins.
+ */
+export function makeFireThrottle(send, minMs = 1000) {
+  const last = new Map();
+  return (method, payload) => {
+    if (method !== "setStatus" && method !== "setWidget") return send(method, payload);
+    const key = `${method}:${String(payload.statusKey ?? payload.widgetKey ?? "")}`;
+    const json = JSON.stringify(payload);
+    const cur = last.get(key) ?? { at: 0, json: "" };
+    if (cur.json === json && !cur.timer) return;
+    if (cur.timer) clearTimeout(cur.timer);
+    const emit = () => { last.set(key, { at: Date.now(), json }); send(method, payload); };
+    const wait = cur.at + minMs - Date.now();
+    if (wait <= 0) return emit();
+    const timer = setTimeout(emit, wait);
+    timer.unref?.();
+    last.set(key, { ...cur, timer });
+  };
+}

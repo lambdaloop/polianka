@@ -81,6 +81,9 @@ class FakeSession {
       const r = spawnSync("sh", ["-c", m[1]], { encoding: "utf8" });
       return `sh exit=${r.status}: ${(r.stdout ?? "") + (r.stderr ?? "")}`.trim();
     }
+    // "ui:status N" sets one status key N times in a burst (as packages do on every message)
+    m = /^ui:status\s+(\d+)$/.exec(text);
+    if (m && this.ui) { for (let i = 1; i <= Number(m[1]); i++) this.ui.setStatus("fake", `s${i}`); return `status x${m[1]}`; }
     m = /^ui:confirm\s*(.*)$/s.exec(text);
     if (m && this.ui) return `confirmed: ${await this.ui.confirm(m[1], "fake", { timeout: 5000 })}`;
     return `echo: ${text}`;
@@ -102,6 +105,8 @@ class FakeSession {
   async abort() {
     this.aborted = true;
     this.queue = [];
+    // FAKE_PI_ABORT_MS: a long tool that takes this long to unwind
+    await new Promise((r) => setTimeout(r, Number(process.env.FAKE_PI_ABORT_MS ?? 0)));
     // like pi: abort resolves once the run has unwound
     const deadline = Date.now() + 5000;
     while (this.isStreaming && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));

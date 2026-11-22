@@ -32,12 +32,12 @@ defmodule Polianka.Pi.Conn do
   held by the host and run when compaction ends (status `:compacting` meanwhile).
   `set_model`/`set_thinking_level` are queued like input while detached.
 
-  pi <-> jcode root sync on a harness switch (G59/B38) is not done here: the Elixir
-  hub has no harness-switch path yet (a session is either `Pi.Conn` or
-  `Jcode.Conn` for life), and pi and jcode keep separate transcripts, model
-  catalogs and cost ledgers with no shared format. Once a switch exists, its
-  caller can carry over model/thinking with `get_state/1` + `set_model/4` and cost
-  with `stats/1`. History cannot be carried over without a transcript converter.
+  pi <-> jcode root sync on a harness switch (G59/B38): the converters are in
+  `Polianka.Pi.Sync` (delta export/import, model pref, cost) and `Polianka.Pi.Import`
+  (seed a jcode session from a pi topic). The Elixir hub has no harness-switch path
+  yet (a session is either `Pi.Conn` or `Jcode.Conn` for life); a switch caller
+  runs `Sync.import_pi_delta/1` before the jcode root starts and
+  `Sync.export_jcode_to_pi/1` when it stops.
   """
   use GenServer, restart: :transient
   require Logger
@@ -629,6 +629,7 @@ defmodule Polianka.Pi.Conn do
 
       args =
         st.launch.args ++
+          Polianka.Pi.Child.args(st.launch) ++
           ["--session-id", st.id, "--sock", st.launch.sock, "--exit-on-stdin-eof"] ++
           if(st.session_file, do: ["--session", st.session_file], else: [])
 
@@ -641,7 +642,7 @@ defmodule Polianka.Pi.Conn do
           Polianka.Pi.Adapter.start_link(
             cmd: cmd,
             args: args,
-            env: Map.get(st.launch, :env, []),
+            env: Polianka.Pi.Child.env(st.launch, Map.get(st.launch, :env, [])),
             cd: Map.get(st.launch, :cd),
             log: st.home && Path.join(st.home, "adapter.log")
           )

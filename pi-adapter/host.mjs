@@ -5,12 +5,14 @@
 // session_file the edge returns in welcome_child) it reopens the transcript.
 //
 //   node host.mjs --session-id ID --sock PATH [--session FILE] [--backend pi|fake|MODULE]
-//                 [--session-dir DIR] [--pi-pkg DIR]
+//                 [--session-dir DIR] [--pi-pkg DIR] [--extension PATH]... [--no-extensions]
+//                 [--project-trusted yes|no]
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { EdgeClient } from "./edge-client.mjs";
+import { makeFireThrottle, parseTrust } from "./packages.mjs";
 
 function parseArgs(argv) {
   const a = {};
@@ -19,7 +21,9 @@ function parseArgs(argv) {
     if (!k.startsWith("--")) continue;
     const key = k.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
     const v = argv[i + 1];
-    if (v === undefined || v.startsWith("--")) a[key] = true; else { a[key] = v; i++; }
+    const val = v === undefined || v.startsWith("--") ? true : (i++, v);
+    // repeatable flags (--extension A --extension B) collect into a list
+    a[key] = key in a && key === "extension" ? [].concat(a[key], val) : key === "extension" ? [val] : val;
   }
   return a;
 }
@@ -148,7 +152,10 @@ function dialog(opts, dflt, req, parse) {
     edge.send({ t: "ui_request", id, ...req, timeout: opts?.timeout ?? UI_TIMEOUT_MS });
   });
 }
-const fire = (req) => edge.send({ t: "ui_request", id: randomUUID(), ...req });
+// status/widget updates are throttled per key (packages send them on every message)
+const FIRE_MIN_MS = Number(process.env.POLIANKA_FIRE_MIN_MS ?? 1000);
+const fireThrottled = makeFireThrottle((method, payload) => edge.send({ t: "ui_request", id: randomUUID(), method, ...payload }), FIRE_MIN_MS);
+const fire = ({ method, ...payload }) => fireThrottled(method, payload);
 const val = (r) => (r.cancelled ? undefined : r.value);
 
 const uiContext = {
@@ -179,6 +186,7 @@ async function openSession(w) {
     cwd: process.cwd(), session: args.session ?? w.session_file ?? undefined, sessionId: args.sessionId,
     sessionDir: args.sessionDir ?? process.env.PI_CODING_AGENT_SESSION_DIR, piPkg: args.piPkg,
     customTools: edgeTools(w.tools), uiContext,
+    extensions: args.extension ?? [], noExtensions: !!args.noExtensions, projectTrusted: parseTrust(args.projectTrusted), log,
   });
   loadSeen();
   session.subscribe((ev) => {
@@ -197,6 +205,8 @@ async function ready() {
   if (!session) throw new Error("session not open");
   return session;
 }
+
+const ABORT_QUICK_MS = Number(process.env.POLIANKA_ABORT_QUICK_MS ?? 5000);
 
 async function run(cmd) {
   const s = await ready();
@@ -223,7 +233,7 @@ async function run(cmd) {
     case "abort": {
       // answers within 5 s even when pi is still unwinding a long tool
       const done = s.abort().then(() => true);
-      const quick = await Promise.race([done, new Promise((r) => setTimeout(() => r(false), 5000))]);
+      const quick = await Promise.race([done, new Promise((r) => setTimeout(() => r(false), ABORT_QUICK_MS))]);
       if (!quick) done.catch((e) => log(`abort: ${e?.message ?? e}`));
       return { aborted: true, ...(quick ? {} : { unwinding: true }) };
     }
