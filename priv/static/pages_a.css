@@ -1,0 +1,14 @@
+/* lane A pages: build, policies, audit, sandbox. Compact rows never wrap: truncate with ellipsis. */
+.pa-page .pa-line,.pa-page .pa-take{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.pa-page .pa-take{font-weight:var(--fw-strong);margin:2px 0 var(--s2)}
+.pa-page .pa-scroll{overflow-x:auto;max-width:100%}
+.pa-page .pa-tbl td,.pa-page .pa-tbl th{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:16em}
+.pa-page .pa-tbl td.pa-wide{max-width:32em}
+.pa-page .pa-btns{display:flex;gap:var(--s2)}
+.pa-page .pa-diff{max-height:24em;overflow:auto;font-size:var(--fs-ui)}
+.pa-page .pa-diff .add{color:var(--green)}.pa-page .pa-diff .del{color:var(--red)}.pa-page .pa-diff .hunk{color:var(--blue)}
+@media (max-width:700px){
+  .pa-page .pa-tbl td,.pa-page .pa-tbl th{max-width:9em}
+  .pa-page .pa-tbl td.pa-wide{max-width:14em}
+  .pa-page .page-head .actions{margin-left:0}
+}

@@ -201,15 +201,15 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 14 | Pages | Global settings page /settings | missing | hub-pages | done 382bacb |
 | 15 | Pages | Topic settings page /t/{tid}/settings | missing | hub-pages | done 382bacb |
 | 16 | Pages | Cost page /t/{tid}/cost | missing | hub-pages | done ed2d15b |
-| 17 | Pages | Build page /t/{tid}/build (worktrees, gates, suggestions, revert) | missing | hub-pages | open: no route (probe d8bbdc8) |
+| 17 | Pages | Build page /t/{tid}/build (worktrees, gates, suggestions, revert) | missing | hub-pages | done 949a8e3 (routes via /tmp/pagesa-glue.diff) |
 | 18 | Pages | Grants page (allow/create/revoke) | missing | hub-pages | done 6d0d867 (revoke; create stays on cards) |
-| 19 | Pages | Policies / access page | partial | hub-pages | open: no route (probe d8bbdc8) |
-| 20 | Pages | Audit page + undo | missing | hub-pages | open: no route (probe d8bbdc8) |
+| 19 | Pages | Policies / access page | partial | hub-pages | done 949a8e3 (routes via /tmp/pagesa-glue.diff) |
+| 20 | Pages | Audit page + undo | missing | hub-pages | done 949a8e3 (routes via /tmp/pagesa-glue.diff) |
 | 21 | Pages | Compare page /compare | partial | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
 | 22 | Pages | Metrics view | partial | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
 | 23 | Pages | Docs view/edit | missing | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
 | 24 | Pages | Evals page | missing | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
-| 25 | Pages | Sandbox page | missing | hub-pages | open: no route (probe d8bbdc8) |
+| 25 | Pages | Sandbox page | missing | hub-pages | done 949a8e3 (routes via /tmp/pagesa-glue.diff) |
 | 27 | Pages | Archive list (archived topics/sessions, unarchive) | partial | hub-pages | done 382bacb (topics) |
 | 28 | Pages | Subagents page | partial | hub-pages | open: no route (probe d8bbdc8) |
 | 29 | Pages | Tool output full view | partial | hub-pages | open: no route (probe d8bbdc8) |
