@@ -104,6 +104,13 @@ defmodule PoliankaWeb.Router do
       live "/t/:tid/settings", TopicSettingsLive
       live "/t/:tid/cost", CostLive
       live "/t/:tid/grants", GrantsLive
+      # hub pages B lane
+      live "/compare", PagesB.CompareLive
+      live "/metrics/view", PagesB.MetricsLive
+      live "/n/:nid/doc/:doc", PagesB.DocLive
+      live "/evals", PagesB.EvalsLive
+      live "/evals/:topic/:run", PagesB.EvalsLive
+      live "/diff/:sha", PagesB.DiffLive
     end
   end
 end
