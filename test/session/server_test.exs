@@ -87,6 +87,16 @@ defmodule Polianka.Session.ServerTest do
     :ok = FakeHarness.release(h)
   end
 
+  test "a turn end carries its summary for turn.ended", %{id: id, h: h, opts: opts} do
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+    :ok = Server.subscribe(id)
+    assert :ok = Server.send_message(id, "hold on")
+    :ok = FakeHarness.release(h)
+    assert_receive {:session_event, ^id, %{"ev" => "turn_done", "turn" => %{"outcome" => "done", "tools_used" => tu}}}, 3_000
+    assert is_list(tu)
+  end
+
   test "owner token: 32 chars, persisted, sent with grace when the daemon supports it", %{id: id, h: h, home: home, opts: opts} do
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)

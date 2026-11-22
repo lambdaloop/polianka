@@ -46,7 +46,7 @@ defmodule Polianka.Session.Server do
   @max_heap_words %{manager: 100_000_000, root: 100_000_000, worker: 25_000_000, default: 50_000_000}
   @max_daemon_starts 3
   @ask_tools ~w(polianka_ask ask_user)
-  @durable ~w(user text_done tool_done turn_done turn_failed message_accepted)
+  @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted)
 
   defmodule Data do
     @moduledoc false
@@ -725,6 +725,7 @@ defmodule Polianka.Session.Server do
   # ------------------------------------------------------------ fanout / outbox
 
   defp fanout(d, ev) do
+    {d, ev} = turn_track(d, ev)
     n = d.published
     d = publish(d, ev)
     for {_, p} <- d.subs, do: send(p, {:session_event, d.id, ev})
@@ -735,6 +736,24 @@ defmodule Polianka.Session.Server do
     if not relayed and Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> d.id, {:stream, d.id, ev})
     d
   end
+
+  # turn accumulator (tools used, duration, cost) kept outside the Data struct so hot loads keep
+  # working; a turn end carries its summary as "turn" (EdgeLink.Native emits turn.ended from it)
+  alias Polianka.EdgeLink.Native.Turn
+  @turn_ends ~w(turn_done turn_failed turn_stopped)
+  defp turn_track(d, %{"ev" => kind} = ev) do
+    t = Map.get(d, :turn) || Turn.new()
+    t = if kind == "model_info" and is_binary(ev["model"]), do: Turn.set_model(t, ev["model"], ev["provider"]), else: t
+    t = Turn.observe(t, ev)
+    ev = if kind == "turn_stopped", do: Map.put_new(ev, "id", "#{d.jsid}:turn_stopped:#{d.turns}"), else: ev
+    if kind in @turn_ends and not Map.has_key?(ev, "turn") do
+      {s, t} = Turn.finish(t, ev)
+      {Map.put(d, :turn, t), Map.put(ev, "turn", s)}
+    else
+      {Map.put(d, :turn, t), ev}
+    end
+  end
+  defp turn_track(d, ev), do: {d, ev}
 
   # edge.db (via EdgeLink.Client) is the outbox: never wait, never keep a copy
   defp publish(d, %{"ev" => kind} = ev) when kind in @durable or kind == "text_delta" do
