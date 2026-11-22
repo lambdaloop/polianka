@@ -64,7 +64,14 @@ tr = Map.new(ss, fn s ->
   end
 end)
 ph = Polianka.Adopt.phase(folder, slug)
-rt = try do Polianka.Edge.Runtime.runtime(tid) catch _, _ -> if(ph && ph["phase"] == "adopted", do: "elixir", else: nil) end
+flag = try do Polianka.Edge.Runtime.runtime(tid) catch _, _ -> nil end
+# the edge flag defaults to "elixir" for topics it never saw (native topics), so a live TS root wins unless adopted
+rt = cond do
+  ph && ph["phase"] == "adopted" -> "elixir"
+  flag == "adopting" -> "adopting"
+  t.root_pid -> "ts"
+  true -> flag
+end
 info = case Polianka.Topic.info(tid) do {:ok, i} -> %{"seq" => i.seq, "online" => i.online}; _ -> %{} end
 %{"topic" => tid, "manager" => t.root_session || t.entry["root_session_id"], "root_pid" => t.root_pid,
   "root_jsid" => t.root_jsid, "runtime" => rt || "ts", "info" => info, "phase" => ph,
