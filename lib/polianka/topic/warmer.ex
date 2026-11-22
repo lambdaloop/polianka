@@ -1,14 +1,26 @@
 defmodule Polianka.Topic.Warmer do
   @moduledoc """
-  Boot warm-up: starts every known topic server in the background so their replays run
-  before the first page load (a cold read otherwise times out and the home page shows no
-  topics). Temporary, never blocks boot, does no file or git work; a failure only means
-  topics start lazily on first read as before. Off with `config :polianka, warm_topics: false`.
+  Background topic pre-warm. Topics start lazily on first demand (a page read, an ext
+  hello, a command: `Polianka.Topic.ensure_started/2`); this task only pre-starts the rest so
+  later first reads are fast, and stays out of the way of demand and of the single store
+  writer:
+
+    * it waits for boot to settle (the tool handler's projection restored, at most
+      `settle_max_ms`) plus `settle_ms`;
+    * most recently written topics first;
+    * one at a time (`concurrency`), with a `gap_ms` pause between starts;
+    * before each start it waits while any demand start is in flight
+      (`Polianka.Topic.demand/0`) or the store's probe latency is above `busy_ms`
+      (each wait bounded by `yield_max_ms`);
+    * topics already running (started by demand) are skipped.
+
+  Temporary, never blocks boot, does no file or git work. Off with
+  `config :polianka, warm_topics: false`; options also from `config :polianka, Polianka.Topic.Warmer, [...]`.
   """
   require Logger
 
   @key {__MODULE__, :state}
-  @concurrency 2
+  @defaults [concurrency: 1, settle_ms: 1_000, settle_max_ms: 120_000, gap_ms: 100, busy_ms: 1_000, yield_max_ms: 5_000]
 
   @doc """
   Warm-up progress: `%{started: ms | nil, done: n, total: n | nil, finished_at: ms | nil}`
@@ -58,32 +70,113 @@ defmodule Polianka.Topic.Warmer do
   def child_spec(_), do: %{id: __MODULE__, start: {Task, :start_link, [&run/0]}, restart: :temporary}
 
   def run(opts \\ []) do
-    t0 = System.monotonic_time(:millisecond)
-    start = Keyword.get(opts, :start, &Polianka.Topic.ensure_started/1)
+    opts = Keyword.merge(@defaults, Keyword.merge(Application.get_env(:polianka, __MODULE__, []), opts))
     put(%{started: System.system_time(:millisecond), done: 0, total: nil, finished_at: nil})
+    settle(opts)
+    t0 = System.monotonic_time(:millisecond)
+    start = Keyword.get(opts, :start, &Polianka.Topic.ensure_started(&1, warm: true))
+    running? = Keyword.get(opts, :running?, &(Polianka.Topic.whereis(&1) != nil))
 
     tids =
-      case opts[:topics] || Polianka.EventStore.Reader.q(Polianka.Topic.store_name(), Polianka.EventStore.Reader.topics_sql(), [], 60_000) do
+      case opts[:topics] || recent_topics() do
         tids when is_list(tids) -> tids
-        {:ok, rows} -> Enum.map(rows, &hd/1)
         e -> Logger.warning("topic warm-up skipped: #{inspect(e)}") && []
       end
 
     put(%{state() | total: length(tids)})
 
-    # 2 at a time: each replay is a run of store calls on the single writer, more just queue there
-    tids
-    |> Task.async_stream(start, max_concurrency: Keyword.get(opts, :concurrency, @concurrency), timeout: 60_000, on_timeout: :kill_task, ordered: false)
-    |> Stream.each(fn _ -> put(%{state() | done: state().done + 1}) end)
-    |> Stream.run()
+    # one at a time by default: each replay is a run of store calls on the single writer
+    stats =
+      tids
+      |> Task.async_stream(
+        fn tid ->
+          if running?.(tid) do
+            :running
+          else
+            yield(opts)
+            r = start.(tid)
+            Process.sleep(opts[:gap_ms])
+            r
+          end
+        end,
+        max_concurrency: opts[:concurrency], timeout: 120_000, on_timeout: :kill_task, ordered: false
+      )
+      |> Enum.map(fn r -> put(%{state() | done: state().done + 1}) && r end)
+      |> Enum.frequencies_by(fn
+        {:ok, :running} -> :already_running
+        {:ok, {:ok, _}} -> :started
+        _ -> :failed
+      end)
 
     finish()
 
-    Logger.info("topic warm-up started #{length(tids)} topics in #{System.monotonic_time(:millisecond) - t0} ms")
+    Logger.info("topic warm-up: #{length(tids)} topics in #{System.monotonic_time(:millisecond) - t0} ms after settling #{inspect(stats)}")
   rescue
     e -> finish(); Logger.warning("topic warm-up failed: #{Exception.message(e)}")
   catch
     :exit, r -> finish(); Logger.warning("topic warm-up failed: #{inspect(r)}")
+  end
+
+  # boot has settled once the tool handler's projection is up (its checkpoint read and
+  # tail replay are the big boot-time store users) or settle_max_ms passed
+  defp settle(opts) do
+    deadline = System.monotonic_time(:millisecond) + opts[:settle_max_ms]
+    ready? = Keyword.get(opts, :ready?, &tool_handler_ready?/0)
+    wait_until(ready?, deadline, 200)
+    Process.sleep(opts[:settle_ms])
+  end
+
+  defp tool_handler_ready? do
+    case Process.whereis(Polianka.Core.ToolHandler) do
+      nil -> true
+      pid -> (try do Polianka.Core.ToolHandler.last_replay(pid) != nil catch _, _ -> false end)
+    end
+  end
+
+  # demand first: wait while a page/hello/command is starting a topic or the store is slow
+  defp yield(opts) do
+    deadline = System.monotonic_time(:millisecond) + opts[:yield_max_ms]
+    busy? = Keyword.get(opts, :busy?, fn -> Polianka.Topic.demand() > 0 or store_slow?(opts[:busy_ms]) end)
+    wait_until(fn -> not busy?.() end, deadline, 100)
+  end
+
+  defp store_slow?(ms) do
+    case Process.whereis(Polianka.EventStore.Watch) && Polianka.EventStore.Watch.state() do
+      %{wedged: true} -> true
+      %{latency_ms: l} when is_integer(l) -> l > ms
+      _ -> false
+    end
+  catch
+    _, _ -> false
+  end
+
+  defp wait_until(f, deadline, every) do
+    cond do
+      f.() -> :ok
+      System.monotonic_time(:millisecond) >= deadline -> :timeout
+      true -> Process.sleep(every) && wait_until(f, deadline, every)
+    end
+  end
+
+  # every topic, most recently written first (the open tabs are most likely there):
+  # one indexed tail lookup per topic, no scan of the events table
+  @doc false
+  def recent_topics do
+    store = Polianka.Topic.store_name()
+    alias Polianka.EventStore.Reader
+
+    with {:ok, rows} <- Reader.q(store, Reader.topics_sql(), [], 60_000) do
+      rows
+      |> Enum.map(&hd/1)
+      |> Enum.map(fn tid ->
+        case Reader.q(store, "SELECT rowid FROM events WHERE topic = ?1 ORDER BY seq DESC LIMIT 1", [tid], 10_000) do
+          {:ok, [[r]]} -> {tid, r}
+          _ -> {tid, 0}
+        end
+      end)
+      |> Enum.sort_by(&elem(&1, 1), :desc)
+      |> Enum.map(&elem(&1, 0))
+    end
   end
 
   defp finish do

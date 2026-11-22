@@ -37,8 +37,53 @@ defmodule Polianka.Topic do
   @doc "Create a native topic hosted on an Elixir edge (`host:` required). See `Polianka.Topic.Create`."
   defdelegate create(name, opts), to: Polianka.Topic.Create
 
-  @doc "Start the topic's supervisor if needed. {:ok, server_pid} | {:error, :errored | term}."
+  @doc """
+  Start the topic's supervisor if needed. {:ok, server_pid} | {:error, :errored | term}.
+
+  A start on demand (any caller but the background `Polianka.Topic.Warmer`, which passes
+  `warm: true`) is counted in `demand/0` while it runs, so the warmer holds back and the
+  demanded topic's replay gets the store writer first.
+  """
   def ensure_started(topic, opts \\ []) when is_binary(topic) do
+    case whereis(topic) do
+      pid when is_pid(pid) ->
+        {:ok, pid}
+
+      nil ->
+        {warm, opts} = Keyword.pop(opts, :warm, false)
+
+        if warm do
+          start(topic, opts)
+        else
+          c = demand_counter()
+          :counters.add(c, 1, 1)
+
+          try do
+            start(topic, opts)
+          after
+            :counters.sub(c, 1, 1)
+          end
+        end
+    end
+  end
+
+  @doc "Topic starts on demand in flight right now (see `ensure_started/2`)."
+  def demand, do: :counters.get(demand_counter(), 1)
+
+  defp demand_counter do
+    case :persistent_term.get({__MODULE__, :demand}, nil) do
+      nil ->
+        # two first callers may each make one; each pairs its add/sub on the counter it got
+        c = :counters.new(1, [:write_concurrency])
+        :persistent_term.put({__MODULE__, :demand}, c)
+        c
+
+      c ->
+        c
+    end
+  end
+
+  defp start(topic, opts) do
     case whereis(topic) do
       pid when is_pid(pid) ->
         {:ok, pid}

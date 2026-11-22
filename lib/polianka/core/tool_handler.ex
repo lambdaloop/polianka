@@ -42,6 +42,13 @@ defmodule Polianka.Core.ToolHandler do
   @chunk 2_000_000
   # backoff (ms) for store reads failing under contention before giving up
   @retries [500, 1_000, 2_000, 4_000, 8_000]
+  # the boot checkpoint read gets its own long deadline: while the store is busy or
+  # restarting it is retried (doubling backoff from @ckpt_backoff, capped at @ckpt_backoff_max)
+  # instead of falling back to a full rebuild, which costs far more store time (~48 s over
+  # 180K events) than waiting for the store does
+  @ckpt_deadline 600_000
+  @ckpt_backoff 250
+  @ckpt_backoff_max 10_000
 
   @doc "Checkpoint row key in the store's checkpoints table."
   def checkpoint_key, do: @ckpt_key
@@ -77,6 +84,9 @@ defmodule Polianka.Core.ToolHandler do
       ckpt: Keyword.get(opts, :checkpoint, not Keyword.has_key?(opts, :projection)),
       ckpt_every: Keyword.get(opts, :checkpoint_every, @ckpt_every),
       page: Keyword.get(opts, :page, @page),
+      ckpt_get: Keyword.get(opts, :checkpoint_get, &Polianka.EventStore.checkpoint_get/2),
+      ckpt_deadline: Keyword.get(opts, :checkpoint_deadline_ms, @ckpt_deadline),
+      ckpt_backoff: Keyword.get(opts, :checkpoint_backoff_ms, @ckpt_backoff),
       last_replay: nil
     }
 
@@ -124,7 +134,7 @@ defmodule Polianka.Core.ToolHandler do
   defp restore(%{rowid: r} = st) when r > 0, do: {st, :live}
 
   defp restore(st) do
-    case read_checkpoint(st.store) do
+    case read_checkpoint(st) do
       {rowid, {:tool_handler_ckpt, @ckpt_version, pver, proj, applied}}
       when is_integer(rowid) and is_struct(applied, MapSet) ->
         if pver == proj_version() do
@@ -135,6 +145,13 @@ defmodule Polianka.Core.ToolHandler do
         end
 
       nil ->
+        {st, :full}
+
+      {:error, e} = other when not is_exception(e) ->
+        # still transient after the whole deadline: the store has been unusable for
+        # minutes, a full rebuild could not run either; crash and let the supervisor retry
+        if transient?(other), do: exit({:checkpoint_unreadable, e})
+        Logger.warning("tool handler: unusable checkpoint (#{inspect(other, limit: 5) |> String.slice(0, 200)}), full rebuild")
         {st, :full}
 
       other ->
@@ -149,12 +166,41 @@ defmodule Polianka.Core.ToolHandler do
   # error (timeout under a boot storm, store restarting) is retried with backoff:
   # giving up on a good checkpoint means a full rebuild, the most expensive thing to
   # put on a contended writer.
-  defp read_checkpoint(store), do: retry(fn -> safe(fn -> fetch_checkpoint(store) end) end, @retries)
+  # Each row (header, every chunk) is retried on its own, so a timeout mid-way never
+  # re-reads the chunks already fetched; only a corrupt or missing row means a rebuild.
+  defp read_checkpoint(st) do
+    t0 = System.monotonic_time(:millisecond)
+    get = fn key -> ckpt_retry(st, fn -> safe(fn -> st.ckpt_get.(st.store, key) end) end, t0, st.ckpt_backoff, 0) end
+    safe(fn -> fetch_checkpoint(get) end)
+  end
 
-  defp fetch_checkpoint(store) do
-    case Polianka.EventStore.checkpoint_get(store, @ckpt_key) do
+  defp ckpt_retry(st, f, t0, wait, n) do
+    r = f.()
+    left = st.ckpt_deadline - (System.monotonic_time(:millisecond) - t0)
+
+    if transient?(r) and left > 0 do
+      ms = min(wait, left)
+      if n in [0, 3] or rem(n, 10) == 0,
+        do: Logger.warning("tool handler: checkpoint read failed (#{inspect(r, limit: 5) |> String.slice(0, 120)}), retry #{n + 1} in #{ms} ms")
+      Process.sleep(ms)
+      ckpt_retry(st, f, t0, min(wait * 2, @ckpt_backoff_max), n + 1)
+    else
+      if n > 0 and not transient?(r), do: Logger.info("tool handler: checkpoint read ok after #{n} retries")
+      r
+    end
+  end
+
+  # store busy, restarting or a call timing out: worth waiting for, never a reason to rebuild
+  @doc false
+  def transient?({:error, e}) when e in [:timeout, :starting, :busy, :noproc, :wedged], do: true
+  def transient?({:error, {k, _}}) when k in [:down, :timeout, :noproc, :shutdown, :normal, :busy], do: true
+  def transient?({:error, %{message: m}}) when is_binary(m), do: m =~ ~r/busy|locked/i
+  def transient?(_), do: false
+
+  defp fetch_checkpoint(get) do
+    case get.(@ckpt_key) do
       {rowid, {:tool_handler_ckpt_chunked, @ckpt_version, pver, n, sha}} ->
-        with {:ok, bins} <- fetch_chunks(store, n, rowid) do
+        with {:ok, bins} <- fetch_chunks(get, n, rowid) do
           bin = IO.iodata_to_binary(bins)
 
           if :crypto.hash(:sha256, bin) == sha do
@@ -170,9 +216,9 @@ defmodule Polianka.Core.ToolHandler do
     end
   end
 
-  defp fetch_chunks(store, n, rowid) do
+  defp fetch_chunks(get, n, rowid) do
     Enum.reduce_while(0..(n - 1)//1, {:ok, []}, fn i, {:ok, acc} ->
-      case Polianka.EventStore.checkpoint_get(store, chunk_key(i)) do
+      case get.(chunk_key(i)) do
         {^rowid, bin} when is_binary(bin) -> {:cont, {:ok, [acc, bin]}}
         {:error, _} = e -> {:halt, e}
         other -> {:halt, {:corrupt, {:chunk, i, other && elem(other, 0)}}}
