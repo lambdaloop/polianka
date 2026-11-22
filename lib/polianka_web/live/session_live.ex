@@ -55,7 +55,7 @@ defmodule PoliankaWeb.SessionLive do
 
   defp blank(nid) do
     [nid: nid, node: nil, error: nil, cursor: nil, more: false, empty: true, top: nil, tx_error: nil,
-     pending: [], partial: nil, live: nil, live_ms: 0, live_top: nil, live_stalled: false, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, cache_us: %{}, menu_open: false, send_error: nil, page_title: "polianka"]
+     pending: [], partial: nil, live: nil, live_ms: 0, live_top: nil, live_stalled: false, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, cache_us: %{}, older_n: 0, menu_open: false, send_error: nil, page_title: "polianka"]
   end
 
   # Hot reload can add assigns that a running LV never got from mount (robustness 5): fill any
@@ -490,6 +490,7 @@ defmodule PoliankaWeb.SessionLive do
 
   @impl true
   def handle_event("load_older", _p, %{assigns: %{cursor: nil}} = socket), do: {:noreply, socket}
+  def handle_event("load_older", _p, %{assigns: %{older_n: n}} = socket) when n >= @max_dom, do: {:noreply, socket}
 
   def handle_event("load_older", _p, socket) do
     case Data.read(:transcript, [socket.assigns.nid, [before: socket.assigns.cursor, limit: @page]]) do
@@ -501,7 +502,10 @@ defmodule PoliankaWeb.SessionLive do
         socket = assign(socket, cache_us: cache_track(socket.assigns.cache_us, entries))
         lo = card_lo(entries, g(page, :cursor))
         lo = if is_number(socket.assigns.card_lo) and is_number(lo), do: min(lo, socket.assigns.card_lo), else: lo
-        {:noreply, assign(socket, cursor: g(page, :cursor), more: g(page, :cursor) != nil, empty: false, card_lo: lo)}
+        # robustness 14: older pages stop once @max_dom entries were added, so the DOM stays bounded
+        n = (socket.assigns[:older_n] || 0) + length(paired)
+        more = g(page, :cursor) != nil and n < @max_dom
+        {:noreply, assign(socket, cursor: g(page, :cursor), more: more, empty: false, card_lo: lo, older_n: n)}
 
       {:error, _} ->
         {:noreply, assign(socket, send_error: "Couldn't load earlier messages, try again.")}

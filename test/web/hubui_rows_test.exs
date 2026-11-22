@@ -28,4 +28,12 @@ defmodule PoliankaWeb.HubUiRowsTest do
     assert a.nid == "n1"
     assert {:cont, _} = PoliankaWeb.SessionLive.shape_info(:x, sock)
   end
+
+  test "rob14: load_older stops at the DOM bound; stamp observer is frame-throttled" do
+    a = Map.new([__changed__: %{}, nid: "n1", node: nil, cursor: "c9", cards: [], older_n: 1000, send_error: nil])
+    sock = %Phoenix.LiveView.Socket{assigns: a}
+    assert {:noreply, ^sock} = PoliankaWeb.SessionLive.handle_event("load_older", %{}, sock)
+    js = File.read!(Path.join(:code.priv_dir(:polianka), "static/app.js"))
+    assert js =~ "addedNodes.length" and js =~ "stampQ"
+  end
 end

@@ -155,7 +155,12 @@
       if (sm) sm.dataset.hm = hm;
     }
   }
-  new MutationObserver(function () { stamp(); }).observe(document.documentElement, { childList: true, subtree: true });
+  // one stamp pass per frame, and only when nodes were added (robustness 14)
+  var stampQ = false;
+  new MutationObserver(function (ms) {
+    if (stampQ) return;
+    for (var i = 0; i < ms.length; i++) if (ms[i].addedNodes.length) { stampQ = true; requestAnimationFrame(function () { stampQ = false; stamp(); }); return; }
+  }).observe(document.documentElement, { childList: true, subtree: true });
   window.PoliankaHooks = Hooks;
   function boot() {
     if (!window.LiveView || !window.Phoenix) return;
