@@ -180,7 +180,7 @@ defmodule Polianka.Session.ServerTest do
     assert [%{"payload" => %{"text" => "hold please"}}] = Enum.filter(evs, &(&1["type"] == "user"))
     assert Enum.all?(evs, &(is_map(&1["payload"]) and not Map.has_key?(&1["payload"], "ev")))
     # the state file carries no outbox or seq, only the session's resumable state
-    assert state(home) |> Map.keys() |> Enum.sort() == ~w(bg follow_ups id jsid turns working)
+    assert state(home) |> Map.keys() |> Enum.sort() == ~w(bg bg_names cost dirty_resumed follow_ups id jsid turns working)
   end
 
   defp collect(id, topic, acc \\ []) do
@@ -341,5 +341,18 @@ defmodule Polianka.Session.ServerTest do
     :ok = FakeHarness.set_catalog(h, %{silent: ["set_model"]})
     assert {:error, :timeout} = Server.call(id, %{req: "set_model", model: "x"}, 100)
     assert status(id) == :idle
+  end
+
+  test "cost and served model persist in the state file and are seeded on restart", %{id: id, home: home, opts: opts} do
+    cost = %{"total" => 1.25, "by_model" => %{"anthropic/claude-opus-4-6" => 1.25}, "unpriced" => %{}, "tokens" => 4200,
+             "model" => "claude-opus-4-6", "provider" => "anthropic"}
+    File.write!(Path.join(home, "polianka-session.#{id}.json"), JSON.encode!(%{"id" => id, "turns" => 3, "cost" => cost}))
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+    i = Server.info(id)
+    assert i.model == "claude-opus-4-6"
+    assert i.cost["cost_usd"] == 1.25 and i.cost["tokens"] == 4200
+    # written back on the next state write, not reset to $0
+    assert %{"total" => 1.25, "tokens" => 4200, "model" => "claude-opus-4-6"} = state(home)["cost"]
   end
 end

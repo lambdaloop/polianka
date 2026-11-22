@@ -376,7 +376,8 @@ defmodule Polianka.EdgeLink.Native.Turn do
         "cost_delta_usd" => Cost.r6(t.cost.total - t.cost_at_start),
         "tokens" => t.cost.tokens - t.tokens_at_start,
         "last_text" => t.last_text,
-        "cost" => Cost.stats(t.cost)
+        "cost" => Cost.stats(t.cost),
+        "model" => t.model
       }
       |> then(fn s -> if error, do: Map.put(s, "error", error), else: s end)
 
