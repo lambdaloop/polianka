@@ -126,6 +126,7 @@ defmodule Polianka.Edge.Runtime do
     st = %{o: opts, db: db, root: root, sessions: sessions, runtimes: runtimes, locks: locks, autonomy: autonomy, tasks: %{}, roots: %{}, root_fails: %{}, hosts: %{}, host_fails: %{}}
     Enum.each(Map.keys(sessions), &reg_sid/1)
     st = beat_locks(st)
+    arm_root_watch(opts)
     if Keyword.get(opts, :boot, true), do: {:ok, st, {:continue, :boot}}, else: {:ok, st}
   end
 
@@ -248,6 +249,7 @@ defmodule Polianka.Edge.Runtime do
   def handle_info({:finalize_complete, sid}, st), do: {:noreply, finalize_pending(st, sid)}
   def handle_info({:root_handler, kind, ask, ans}, st), do: {:noreply, apply_root_handler(st, kind, ask, ans)}
   def handle_info(:beat, st), do: {:noreply, beat_locks(st, true)}
+  def handle_info(:root_watch, st), do: (arm_root_watch(st.o); {:noreply, root_watch(st)})
   def handle_info(_m, st), do: {:noreply, st}
 
   # ---- host library callbacks (Polianka.Edge.Runtime.HostDeps): never block on a hub here
@@ -640,6 +642,20 @@ defmodule Polianka.Edge.Runtime do
         if is_binary(gid), do: (Polianka.Broker.Glue.revoke_grant(gid, sid(c), c["topic"], path); {ok(%{"grant" => gid, "revoked" => true}), st}),
           else: {err("grant: policy id required"), st}
       op -> {err("grant: unknown op #{inspect(op)}"), st}
+    end
+  end
+
+  # R39 (TS relaunch_root): Lili's Relaunch button. The manager restarts once its turn ends (or now
+  # when idle or dead), an errored topic root is started again; the auto budget starts over.
+  defp apply_cmd("relaunch_root", c, st) do
+    topic = c["topic"] || get_in(c, ["args", "topic"])
+    case topic && manager_of(st, topic) do
+      nil -> {err("relaunch_root: no manager session for topic #{inspect(topic)}"), st}
+      s ->
+        st = %{st | root_fails: Map.delete(st.root_fails, topic), roots: if(st.roots[topic] == :errored, do: Map.delete(st.roots, topic), else: st.roots)}
+        st = Map.put(st, :mgr_relaunch, Map.delete(Map.get(st, :mgr_relaunch, %{}), topic))
+        {applies, st} = relaunch_manager(st, s, "button")
+        {ok(%{"topic" => topic, "session" => s["id"], "applies" => applies}), st}
     end
   end
 
@@ -1039,6 +1055,70 @@ defmodule Polianka.Edge.Runtime do
       %{} = p -> Keyword.put(opts, :policy, Map.put(p, :system_prompt_append, system_prompt(st, s)))
       _ -> opts
     end
+  end
+
+  # ---- B29/B31/R11: a topic whose manager (its pi root) is gone or parked errored gets relaunched
+  @mgr_backoff_ms [5_000, 30_000, 120_000, 600_000]
+
+  defp arm_root_watch(o) do
+    ms = Keyword.get(List.wrap(o), :root_watch_ms, 30_000)
+    if is_integer(ms) and ms > 0, do: Process.send_after(self(), :root_watch, ms)
+  end
+
+  defp manager_of(st, topic),
+    do: Enum.find(Map.values(st.sessions), &(&1["topic"] == topic and &1["role"] in ["manager", "root"] and &1["status"] not in ["completed", "archived"]))
+
+  # one look per tick at each Elixir-hosted topic's manager: no Session process (supervisor gave up,
+  # node restart without adopt) or a session parked :errored counts as dead
+  defp root_watch(st) do
+    m = mod(st)
+    now = System.monotonic_time(:millisecond)
+    for s <- Map.values(st.sessions), s["role"] in ["manager", "root"], s["status"] in @live, is_binary(s["topic"]),
+        runtime_of(st, s["topic"]) == "elixir", reduce: st do
+      st ->
+        case safe_info(m, s["id"]) do
+          %{status: :errored} -> auto_relaunch(st, s, now, "errored")
+          nil -> auto_relaunch(st, s, now, "gone")
+          _ -> Map.update(st, :mgr_relaunch, %{}, &Map.delete(&1, s["topic"]))
+        end
+    end
+  end
+
+  defp auto_relaunch(st, s, now, why) do
+    topic = s["topic"]
+    rel = Map.get(st, :mgr_relaunch, %{})
+    a = rel[topic] || %{"n" => 0, "at" => nil}
+    backoff = st.o[:mgr_backoff_ms] || @mgr_backoff_ms
+    cond do
+      a["gave_up"] -> st
+      a["n"] >= length(backoff) + 1 ->
+        Logger.error("edge runtime: manager #{s["id"]} of #{topic} still #{why} after #{a["n"]} relaunches; gave up")
+        publish(st, s, "session.status", %{"status" => "errored", "status_detail" => "root relaunch gave up (#{why}); use Relaunch"})
+        Map.put(st, :mgr_relaunch, Map.put(rel, topic, Map.put(a, "gave_up", true)))
+      a["at"] && now < a["at"] + Enum.at(backoff, a["n"] - 1) -> st
+      true ->
+        Logger.warning("edge runtime: manager #{s["id"]} of #{topic} is #{why}; relaunch #{a["n"] + 1}")
+        st = Map.put(st, :mgr_relaunch, Map.put(rel, topic, %{"n" => a["n"] + 1, "at" => now}))
+        elem(relaunch_manager(st, s, "auto", why), 1)
+    end
+  end
+
+  # stop + start the manager from its saved state (the daemon resumes its jcode session); a live,
+  # working manager is restarted at its turn boundary (the after_restart path)
+  defp relaunch_manager(st, s, by, why \\ nil) do
+    sid = s["id"]
+    working = s["status"] in @live and busy?(st, sid)
+    {applies, st} =
+      if working do
+        {"after_turn", restart_when_idle(update(st, sid, %{"access_pending_restart" => true}), sid)}
+      else
+        if s["status"] in @live, do: stop_fun(st.o).(sid)
+        {_, st} = do_resume(sid, Map.put(s, "status", "stopped"), st)
+        {"now", st}
+      end
+    st = if st.roots[s["topic"]] in [nil, :errored], do: ensure_root(%{st | roots: Map.delete(st.roots, s["topic"])}, st.sessions[sid]), else: st
+    publish(st, st.sessions[sid] || s, "topic.relaunched", reject_nil(%{"topic" => s["topic"], "node" => sid, "by" => by, "why" => why, "applies" => applies}))
+    {applies, st}
   end
 
   @root_budget 5

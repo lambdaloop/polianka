@@ -432,6 +432,26 @@ defmodule Polianka.Edge.RuntimeTest do
       assert nil == Runtime.root_extra("t1", "/r", :audit, aud, %{"option" => "keep"})
     end
 
+    test "a dead or errored manager is relaunched with backoff, gives up on budget, Relaunch restarts it (B29/R11/R39)", c do
+      :persistent_term.put({FakeSession, :status}, :errored)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      {_, rt} = start(c, root_watch_ms: 20, mgr_backoff_ms: [30])
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      assert_receive {:stop, "m1"}, 1000
+      assert_receive {:start, o}, 1000
+      assert o[:id] == "m1"
+      assert_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched", "payload" => %{"by" => "auto", "why" => "errored"}}}
+      # second relaunch after the backoff, then the budget is spent: errored status (the sidebar's fail dot)
+      assert_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched", "payload" => %{"by" => "auto"}}}, 1000
+      assert_receive {:pub, "m1", "t1", %{"type" => "session.status", "payload" => %{"status" => "errored", "status_detail" => "root relaunch gave up" <> _}}}, 1000
+      refute_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched"}}, 150
+      :persistent_term.put({FakeSession, :status}, :idle)
+      assert %{"accepted" => true, "applies" => "now"} = Runtime.handle(rt, %{"op" => "relaunch_root", "topic" => "t1"})
+      assert_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched", "payload" => %{"by" => "button"}}}, 1000
+      assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "relaunch_root", "topic" => "nope"})
+    end
+
     test "set_access refuses a widening without confirm_widen (G26)", c do
       {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession)
       Runtime.handle(rt, spawn_cmd("aw1"))
