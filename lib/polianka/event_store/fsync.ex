@@ -8,6 +8,7 @@ defmodule Polianka.EventStore.Fsync do
   sync runs GNU coreutils `sync <dir>` (which opens the path read-only and calls
   fsync). It costs one short subprocess per call; blob imports batch it per directory.
   """
+  require Logger
 
   @doc "Write `data` to `path` atomically and durably. `verify` (optional) checks the synced temp file before the rename."
   def write_atomic(path, data, verify \\ nil) do
@@ -58,12 +59,28 @@ defmodule Polianka.EventStore.Fsync do
   @doc "fsync several directories with one `sync` process."
   def sync_dirs([]), do: :ok
 
+  # A hung NFS server must not pin the caller forever (audit R2): `sync` runs under MuonTrap with a
+  # timeout (the process is killed on timeout or when the caller dies) and a failure is logged.
   def sync_dirs(dirs) do
-    case System.cmd("sync", dirs, stderr_to_stdout: true) do
-      {_, 0} -> :ok
-      {out, st} -> {:error, {:sync_dir, dirs, st, String.trim(out)}}
+    ms = Application.get_env(:polianka, :fsync_dir_ms, 20_000)
+    exe = Application.get_env(:polianka, :fsync_sync_bin, "sync")
+
+    r =
+      try do
+        case MuonTrap.cmd(exe, dirs, stderr_to_stdout: true, timeout: ms) do
+          {_, 0} -> :ok
+          {_, :timeout} -> {:error, {:sync_dir, dirs, :timeout}}
+          {out, st} -> {:error, {:sync_dir, dirs, st, String.trim(out)}}
+        end
+      rescue
+        e -> {:error, {:sync_dir, dirs, Exception.message(e)}}
+      end
+
+    with {:error, e} <- r do
+      Logger.error("fsync: directory sync failed: #{inspect(e, limit: 10)}")
+      :telemetry.execute([:polianka, :fsync, :dir_failed], %{count: 1}, %{dirs: dirs, error: e})
     end
-  rescue
-    e -> {:error, {:sync_dir, dirs, Exception.message(e)}}
+
+    r
   end
 end

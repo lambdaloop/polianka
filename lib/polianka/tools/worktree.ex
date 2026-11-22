@@ -20,6 +20,7 @@ defmodule Polianka.Tools.Worktree do
   `:on_landed` (`fn info -> any end`).
   """
   alias Polianka.Worktrees.Git
+  require Logger
 
   @purposes ~w(experiment suggestion fix)
   @strategies ~w(ff merge rebase squash)

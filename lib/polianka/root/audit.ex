@@ -35,16 +35,16 @@ defmodule Polianka.Root.Audit do
     }
   end
 
-  @doc """
-  Act on Lili's answer in `repo`. Returns `%{"outcome", "deliver"}`; `keep` leaves the checkout
-  untouched. `worktree` reverts here; creating the worktree branch is the host's job (the result
-  carries `"move" => patch`).
-  """
   @doc "The audit record of a card (payload `audit`, or the projected `gate` with module audit), or nil."
   def audit(%{"audit" => a}) when is_map(a), do: a
   def audit(%{"gate" => %{"module" => "audit"} = g}), do: g
   def audit(_), do: nil
 
+  @doc """
+  Act on Lili's answer in `repo`. Returns `%{"outcome", "deliver"}`; `keep` leaves the checkout
+  untouched. `worktree` reverts here; creating the worktree branch is the host's job (the result
+  carries `"move" => patch`).
+  """
   def on_answer(repo, ask, ans) do
     rec = audit(ask) || %{}
     paths = rec["paths"] || []

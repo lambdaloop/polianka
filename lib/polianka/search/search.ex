@@ -145,7 +145,7 @@ defmodule Polianka.Search do
   defp try_open(path) do
     with {:ok, db} <- Sqlite3.open(path) do
       try do
-        Sql.exec!(db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=2000")
+        Sql.exec!(db, "PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=2000")
 
         case Sql.one(db, "PRAGMA user_version") do
           {:ok, @schema_version} -> :ok
