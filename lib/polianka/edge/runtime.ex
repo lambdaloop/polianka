@@ -405,8 +405,10 @@ defmodule Polianka.Edge.Runtime do
     # C24/C26: a human abort carries who stopped the turn into the session's turn.ended
     r = if r["type"] == "abort" and r["send_now"] != true and c["actor"] in [nil, "human", "lili"],
           do: Map.put(r, "stopped_by", reject_nil(%{"by" => "lili", "via" => c["via"], "at" => System.os_time(:millisecond), "cmd" => cid})), else: r
-    case with_live(c, st, fn s -> run(st, fn -> rpc(st, s, r, cid, c["actor"]) end) end) do
-      {%{"accepted" => true} = reply, st} -> {reply, human_control(input_events(st, sid(c), r, c, cid), sid(c), r, c)}
+    {rn, st1} = with_notes(st, sid(c), r)
+    case with_live(c, st1, fn s -> run(st1, fn -> rpc(st1, s, rn, cid, c["actor"]) end) end) do
+      {%{"accepted" => true} = reply, st1} -> {reply, human_control(input_events(st1, sid(c), r, c, cid), sid(c), r, c)}
+      {_, _} = res when st1 != st -> put_elem(res, 1, st)
       res -> res
     end
   end
@@ -635,7 +637,8 @@ defmodule Polianka.Edge.Runtime do
         cid = c["cmd_id"] || c["id"]
         publish(st, mgr, "input.received", reject_nil(%{"node" => mgr["id"], "kind" => "delegate", "actor" => c["actor"], "via" => c["via"],
           "text_excerpt" => String.slice(task, 0, 2048), "chars" => String.length(task), "cmd_id" => cid, "mode" => mode}))
-        run(st, fn -> rpc(st, mgr, %{"type" => "prompt", "message" => text}, cid, c["actor"] || "human") end)
+        {r, st} = with_notes(st, mgr["id"], %{"type" => "prompt", "message" => text})
+        run(st, fn -> rpc(st, mgr, r, cid, c["actor"] || "human") end)
         {ok(%{"session" => mgr["id"], "mode" => mode}), st}
     end
   end
@@ -796,6 +799,7 @@ defmodule Polianka.Edge.Runtime do
       payload == nil -> {err("ledger: op #{inspect(a["op"])} needs an entry with text, id or kind status"), st}
       true ->
         publish(st, %{"id" => c["node"] || topic, "topic" => topic}, "ledger.appended", payload)
+        st = ledger_delta(st, topic, c["node"], payload)
         {ok(%{"topic" => topic, "ledger" => payload}), st}
     end
   end
@@ -825,6 +829,7 @@ defmodule Polianka.Edge.Runtime do
           _ ->
             st = update(st, sid, %{"completing" => nil, "stopped_by" => nil})
             publish(st, s, "session.reopened", reject_nil(%{"actor" => c["actor"] || "human", "via" => c["via"], "prev_status" => s["status"], "with_message" => text != nil}))
+            st = session_delta(st, s, "↺ #{s["name"] || sid} reopened")
             {r, st} = do_resume(sid, st.sessions[sid], st)
             if text do
               m = mod(st)
@@ -985,6 +990,8 @@ defmodule Polianka.Edge.Runtime do
     st = update(st, sid, %{"status" => status, "completing" => nil})
     # quiet: core already recorded the lifecycle event (hub_kill / hub_session on core)
     if comp["quiet"] != true, do: publish(st, s, type, p)
+    st = if op == "kill", do: st,
+           else: session_delta(st, s, "✔ #{s["name"] || sid} complete" <> if(is_binary(comp["outcome"]) and comp["outcome"] != "", do: ": " <> String.slice(comp["outcome"], 0, 300), else: ""))
     clean_tmp_after(st, s, op)
     {status, st}
   end
@@ -2146,6 +2153,52 @@ defmodule Polianka.Edge.Runtime do
       s -> put(st, Map.merge(s, attrs))
     end
   end
+
+  # R9 (TS root.ts sessionDeltaToRoot / onLedgerChange): hidden next-turn notes. They are kept on
+  # the session ("notes") and prepended to its next prompt; no turn is triggered by them.
+  defp add_note(st, sid, kind, text) do
+    case st.sessions[sid] do
+      nil -> st
+      s -> update(st, sid, %{"notes" => (s["notes"] || []) ++ [%{"kind" => kind, "text" => text}]})
+    end
+  end
+
+  defp session_delta(st, s, text) do
+    me = s["id"]
+    case topic_root(st, s["topic"]) do
+      %{"id" => rid} when rid != me -> add_note(st, rid, "polianka.session_delta", text)
+      _ -> st
+    end
+  end
+
+  defp ledger_delta(st, topic, author, payload) do
+    line =
+      case payload do
+        %{"kind" => "entry", "entry" => e} -> "+ #{e["type"]} [#{e["id"]}] #{String.slice(to_string(e["text"]), 0, 300)}"
+        %{"kind" => "status", "status" => %{"target" => t} = x} -> "- [#{t}] no longer applies (#{x["op"]})"
+        _ -> nil
+      end
+    if line do
+      text = "[polianka] Ledger update (binding like your ledger card):\n" <> line
+      for {id, s} <- st.sessions, s["topic"] == topic, id != author, s["status"] in @live, reduce: st do
+        st -> add_note(st, id, "polianka.ledger_delta", text)
+      end
+    else
+      st
+    end
+  end
+
+  @doc false
+  def notes_prefix(notes), do: notes |> Enum.map(& &1["text"]) |> Enum.join("\n\n")
+
+  defp with_notes(st, sid, %{"message" => msg} = r) when is_binary(msg) and :erlang.map_get("type", r) in ["prompt", "follow_up"] do
+    case st.sessions[sid] do
+      %{"notes" => [_ | _] = notes} -> {Map.put(r, "message", notes_prefix(notes) <> "\n\n" <> msg), update(st, sid, %{"notes" => []})}
+      _ -> {r, st}
+    end
+  end
+
+  defp with_notes(st, _sid, r), do: {r, st}
 
   defp ok(m), do: Map.put(m, "accepted", true)
   defp err(e), do: %{"accepted" => false, "error" => e}

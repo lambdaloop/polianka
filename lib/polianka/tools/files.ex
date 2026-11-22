@@ -1,4 +1,5 @@
 defmodule Polianka.Tools.Files do
+  require Logger
   @moduledoc """
   Edge-side file tools: `hub_spec`, `hub_fix`, `hub_studio`, ported from the TS runtime
   (`ext/src/runtime/root.ts:4907-4994`, `build/spec.ts`, `build/fix.ts`, `build/studio.ts`).
@@ -1021,6 +1022,110 @@ defmodule Polianka.Tools.Files do
       for t <- created, do: emit(ctx, "build.task", a.node, %{"op" => "created", "task" => Map.put(t, "spec", g["spec_path"])}, "build task #{t["id"]}: #{t["title"]}")
       %{"ok" => true, "errors" => [], "warnings" => v.warnings, "tasks" => tasks}
     end
+  end
+
+  # ---------------------------------------------------------- spec edited (R46, TS spec.ts onSpecEdited)
+
+  @doc """
+  The spec file changed (edit_doc, tool write/edit). Lili's edit of an approved spec re-binds (D36);
+  an agent edit adds no files -> folded in as an amendment, adds files -> back to drafting (restart);
+  an agent edit of a submitted spec withdraws the pending approval. No-op when the sha is unchanged.
+  Returns `%{"op" => none|spec_rebound|spec_superseded|spec_stale|spec_amended, ...}`.
+  """
+  def on_spec_edited(ctx, spec_path, by, node \\ nil) when by in ["human", "agent"] do
+    g = get(ctx, spec_path)
+    cur_sha = fn g -> case File.read(abs(ctx, g["spec_path"])) do
+      {:ok, t} -> spec_sha(t)
+      _ -> nil
+    end end
+    g =
+      if g && g["submitted"] && by == "human" do
+        case cur_sha.(g) do
+          nil -> g
+          sha -> put(ctx, %{g | "submitted" => Map.put(g["submitted"], "sha", sha)})
+        end
+      else
+        g
+      end
+    cond do
+      g == nil -> %{"op" => "none"}
+      g["submitted"] && by == "human" && !g["spec"] -> %{"op" => "none"}
+      g["submitted"] && by == "agent" && !(g["spec"] && g["submitted"]["revise"]) ->
+        if cur_sha.(g) == g["submitted"]["sha"] do
+          %{"op" => "none"}
+        else
+          ask = g["submitted"]["ask"]
+          g = put(ctx, Map.merge(g, %{"state" => "drafting", "submitted" => nil}))
+          emit_gate(ctx, "state", g, node || g["owner"], %{"by" => node || "agent", "stale" => true, "ask" => ask,
+            "why" => %{"summary" => "the spec changed after it was submitted; the pending approval was withdrawn — resubmit", "by" => "rule", "rule" => "spec_sha"}},
+            "build spec changed after submission: #{g["title"] || g["spec_path"]} (approval request withdrawn)")
+          %{"op" => "spec_stale", "ask" => ask,
+            "deliver" => "You changed #{g["spec_path"]} after submitting it, so Lili's pending approval was withdrawn (it would approve a text that no longer exists). Finish editing, then submit again (hub_spec submit)."}
+        end
+      !g["spec"] or g["state"] not in ["approved", "integrating"] -> %{"op" => "none"}
+      true -> spec_edited_approved(ctx, g, by, node)
+    end
+  end
+
+  defp spec_edited_approved(ctx, g, by, node) do
+    case File.read(abs(ctx, g["spec_path"])) do
+      {:error, _} -> %{"op" => "none"}
+      {:ok, text} ->
+        sha = spec_sha(text)
+        sessions = Enum.uniq(Enum.filter([g["owner"] | g["sessions"] || []], &is_binary/1))
+        p = parse_spec(text)
+        cond do
+          sha == g["spec"]["sha"] -> %{"op" => "none"}
+          by == "human" ->
+            removed = Enum.reject(g["gate_files"], &(&1 in p.gate_files))
+            added = Enum.reject(p.gate_files, &(&1 in g["gate_files"]))
+            spec = Map.merge(g["spec"], %{"rebound" => (g["spec"]["rebound"] || []) ++ [%{"sha" => sha, "at" => now(ctx), "by" => "human"}],
+                                          "sha" => sha, "snap" => snapshot(ctx, g["spec_path"], text, sha)})
+            g = put(ctx, Map.merge(g, %{"spec" => spec, "gate_files" => p.gate_files}))
+            emit_gate(ctx, "spec_rebound", g, g["owner"], %{"by" => "human", "spec_sha" => sha, "removed_files" => removed, "added_files" => added},
+              "Lili edited the approved spec #{g["title"] || g["spec_path"]}; approval kept")
+            changed = changed_since_base(ctx, g)
+            out = Enum.filter(removed, fn f -> Enum.any?(changed, &(glob_match(&1, f) or &1 == f)) end)
+            %{"op" => "spec_rebound", "removed_files" => removed, "added_files" => added,
+              "deliver" => "Lili edited your spec #{g["spec_path"]}; the approval re-binds to the new version (sha #{String.slice(sha, 0, 12)}). Re-read it." <>
+                if(added != [], do: " Added files: #{Enum.join(added, ", ")}.", else: "") <>
+                if(removed != [], do: " Removed files: #{Enum.join(removed, ", ")}.", else: "") <>
+                if(out != [], do: " You already changed #{Enum.join(out, ", ")}, which left the list: revert those changes.", else: "")}
+          p.errors == [] and widened_files(g["gate_files"], p.gate_files) == [] ->
+            am = amend(ctx, g, %{text: text, p: p, sha: sha, note: "edited the approved spec; no new files, so the approval carries over", kind: "auto", owner: node || g["owner"] || ""})
+            %{"op" => "spec_amended", "added_files" => am.amendment["added_files"], "removed_files" => am.amendment["removed_files"],
+              "deliver" => "Your edit of #{g["spec_path"]} adds no files to the approved list, so Lili's approval carries over; it is recorded as an amendment. (If Lili asked for the change, say so next time with hub_spec submit {amend: \"<what she asked>\"}; a change that adds files needs hub_spec submit.)"}
+          true ->
+            s = g["spec"]
+            g = put(ctx, Map.merge(g, %{"last_approved" => %{"sha" => s["sha"], "snap" => s["snap"], "base_commit" => s["base_commit"], "ask" => s["ask"], "agreement" => s["agreement"]},
+                                        "state" => "drafting", "spec" => nil, "submitted" => nil}))
+            emit_gate(ctx, "spec_superseded", g, node || g["owner"], %{"by" => node || "agent", "spec_sha" => sha,
+              "why" => %{"summary" => "an agent edited the approved spec; it needs re-approval", "by" => "rule", "rule" => "D36"}},
+              "approved spec #{g["title"] || g["spec_path"]} edited by an agent: needs re-approval")
+            %{"op" => "spec_superseded", "restart" => %{"sessions" => sessions},
+              "deliver" => "You added files to the approved spec #{g["spec_path"]}, so the approval is paused (D36). If Lili asked for this change, run hub_spec submit {amend: \"<what she asked and who relayed it>\"}: it is recorded and no new approval is needed. Otherwise hub_spec submit asks her ONCE, showing only what changed since she approved."}
+        end
+    end
+  end
+
+  @doc """
+  An agent write/edit of `path` (TS root.ts onAgentFileWrite): for a `dev/specs/*.md` file runs
+  `on_spec_edited/4`, cancels a withdrawn ask, restarts gated sessions via `ctx[:restart]` and sends
+  the `polianka.build_gate` note to the writer via `ctx[:send]`. Returns the on_spec_edited result.
+  """
+  def on_agent_file_write(ctx, path, cwd \\ nil) do
+    rel = rel(ctx, Path.expand(to_string(path), cwd || repo(ctx)))
+    if path && Regex.match?(~r/^dev\/specs\/[^\/]+\.md$/, rel) do
+      r = on_spec_edited(ctx, rel, "agent", ctx.session_id)
+      if r["op"] == "spec_stale" and r["ask"], do: cancel_ask(ctx, r["ask"], "spec_changed")
+      with %{"sessions" => [_ | _] = ss} <- r["restart"], f when is_function(f, 1) <- ctx[:restart], do: f.(ss)
+      if r["deliver"] && is_function(ctx[:send], 2), do: ctx.send.(ctx.session_id, "[polianka.build_gate] " <> r["deliver"])
+      r
+    else
+      %{"op" => "none"}
+    end
+  rescue
+    e in BuildError -> Logger.warning("spec edit check: #{e.message}"); %{"op" => "none"}
   end
 
   defp changed_since_base(ctx, g) do

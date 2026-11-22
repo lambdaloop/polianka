@@ -187,6 +187,30 @@ defmodule Polianka.Edge.RuntimeTest do
     assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "nope"})
   end
 
+  test "R9: session_delta and ledger_delta reach the manager's next prompt as hidden notes", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("m1", %{"role" => "manager", "name" => "mgr", "spawn" => nil}))
+    Runtime.handle(rt, spawn_cmd("s1", %{"name" => "calib-fix", "spawn" => nil}))
+    assert_receive {:start, _}
+    assert_receive {:start, _}
+    Process.sleep(20)
+    assert %{"status" => "completed"} = Runtime.handle(rt, %{"op" => "complete_session", "node" => "s1", "args" => %{"outcome" => "fixed"}})
+    assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "ledger", "node" => "s1", "topic" => "t1", "args" => %{"op" => "append", "entry" => %{"id" => "L1", "type" => "decision", "text" => "use v2"}}})
+    assert %{"reopened" => true} = Runtime.handle(rt, %{"op" => "reopen_session", "node" => "s1"})
+    # no turn is triggered by the notes
+    refute_receive {:fake, {:send_message, "m1", _}}, 100
+    assert [_, _, _] = Runtime.sessions(rt)["m1"]["notes"]
+    Runtime.handle(rt, %{"op" => "rpc", "node" => "m1", "rpc" => %{"type" => "prompt", "message" => "hi"}})
+    assert_receive {:fake, {:send_message, "m1", text}}, 1000
+    assert text =~ "✔ calib-fix complete: fixed"
+    assert text =~ "[polianka] Ledger update (binding like your ledger card):\n+ decision [L1] use v2"
+    assert text =~ "↺ calib-fix reopened"
+    assert String.ends_with?(text, "\n\nhi")
+    assert Runtime.sessions(rt)["m1"]["notes"] == []
+    Runtime.handle(rt, %{"op" => "rpc", "node" => "m1", "rpc" => %{"type" => "prompt", "message" => "again"}})
+    assert_receive {:fake, {:send_message, "m1", "again"}}, 1000
+  end
+
   test "reopen_session restarts a completed session and delivers the text (R40)", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
