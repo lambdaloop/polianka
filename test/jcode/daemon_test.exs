@@ -49,8 +49,9 @@ defmodule Polianka.Jcode.DaemonTest do
     File.write!(Daemon.paths(run).pid, "#{me} #{st}\n")
     n = :counters.new(1, [])
     probe = fn _, _ -> :counters.add(n, 1, 1); :unknown end
-    assert Daemon.ensure(run: run, jcode_bin: "/bin/false", retry_ms: 10, probe_fun: probe) == {:error, :daemon_unresponsive}
-    assert :counters.get(n, 1) == 3
+    # the pid file names this test VM (not a bridge of the run): never a kill target
+    assert Daemon.ensure(run: run, jcode_bin: "/bin/false", retry_ms: 10, unresponsive_ms: 100, probe_fun: probe) == {:error, :daemon_unresponsive}
+    assert :counters.get(n, 1) >= 2
     refute File.exists?(Path.join(run, "launches"))
   end
 
@@ -92,5 +93,104 @@ defmodule Polianka.Jcode.DaemonTest do
     sys = %{"JCODE_STATE_DIR" => "/other/state", "JCODE_DEBUG_CONTROL" => "1",
             "JCODE_OPENAI_COMPAT_API_BASE" => "http://127.0.0.1:1/v1", "PATH" => "/bin"}
     assert Polianka.Jcode.Daemon.inherited_jcode_vars(env, sys) == ["JCODE_DEBUG_CONTROL"]
+  end
+
+  defp poll(fun, ms \\ 10_000) do
+    deadline = System.monotonic_time(:millisecond) + ms
+    Stream.repeatedly(fn -> fun.() end)
+    |> Enum.find(fn v -> v || (System.monotonic_time(:millisecond) > deadline and flunk("poll timed out")) || (Process.sleep(20); false) end)
+  end
+
+  defp pidfile_pid(run), do: Daemon.paths(run).pid |> File.read!() |> String.split() |> hd()
+
+  defp stopped?(pid) do
+    case File.read("/proc/#{pid}/stat") do
+      {:ok, s} -> s |> String.split(")") |> List.last() |> String.split() |> hd() == "T"
+      _ -> false
+    end
+  end
+
+  defp start_server(run) do
+    main = Daemon.paths(run).main
+    {_, 0} = System.cmd("sh", ["-c", "JCODE_RUNTIME_DIR=#{run} setsid -f python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); time.sleep(600)' #{main} </dev/null >/dev/null 2>&1"])
+    poll(fn -> File.exists?(main) end)
+    [server] = Daemon.procs(run)
+    server
+  end
+
+  test "a daemon stopped for 5 s and then continued is reused, not killed", %{run: run} do
+    bin = fake_bin(run)
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin) == {:ok, :launched}
+    pid = pidfile_pid(run)
+    {_, 0} = System.cmd("kill", ["-STOP", pid])
+    poll(fn -> stopped?(pid) end)
+    # a stopped listener may still accept into its backlog: model the hung probe
+    probe = fn r, t -> if stopped?(pid), do: :unknown, else: Daemon.probe(r, t) end
+    t0 = System.monotonic_time(:millisecond)
+    cont = Task.async(fn -> Process.sleep(5_000); System.cmd("kill", ["-CONT", pid]) end)
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin, probe_fun: probe, retry_ms: 200) == {:ok, :reused}
+    Task.await(cont, 10_000)
+    assert System.monotonic_time(:millisecond) - t0 >= 4_000
+    assert pidfile_pid(run) == pid
+    assert File.exists?("/proc/#{pid}")
+    assert File.read!(Path.join(run, "launches")) == "launch\n"
+  end
+
+  test "an unresponsive daemon with activity in the window is never killed", %{run: run} do
+    bin = fake_bin(run)
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin) == {:ok, :launched}
+    pid = pidfile_pid(run)
+    log = Daemon.paths(run).log
+    probe = fn _, _ -> File.write!(log, "busy\n", [:append]); :unknown end
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin, probe_fun: probe, retry_ms: 20, unresponsive_ms: 200) ==
+             {:error, :daemon_unresponsive}
+    assert File.exists?("/proc/#{pid}")
+    assert File.read!(Path.join(run, "launches")) == "launch\n"
+  end
+
+  test "a hung silent bridge is replaced after the window; the live server is kept", %{run: run} do
+    bin = fake_bin(run)
+    server = start_server(run)
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin) == {:ok, :launched}
+    pid = pidfile_pid(run)
+    {_, 0} = System.cmd("kill", ["-STOP", pid])
+    probe = fn r, t -> if File.exists?("/proc/#{pid}"), do: :unknown, else: Daemon.probe(r, t) end
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin, probe_fun: probe, retry_ms: 20, unresponsive_ms: 300, term_ms: 300) ==
+             {:ok, :launched}
+    poll(fn -> not File.exists?("/proc/#{pid}") end)
+    assert pidfile_pid(run) != pid
+    assert File.exists?("/proc/#{server}")
+  end
+
+  test "killing only the bridge keeps the server pid", %{run: run} do
+    bin = fake_bin(run)
+    server = start_server(run)
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin) == {:ok, :launched}
+    bridge = pidfile_pid(run)
+    {_, 0} = System.cmd("kill", ["-KILL", bridge])
+    poll(fn -> Daemon.probe(run) == :down end)
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin) == {:ok, :launched}
+    assert Daemon.procs(run) |> Enum.member?(server)
+    assert File.exists?("/proc/#{server}")
+    assert pidfile_pid(run) != bridge
+  end
+
+  test "a failing launch command is an error, not a MatchError", %{run: run} do
+    assert {:error, {:launch_failed, _}} =
+             Daemon.ensure(run: run, home: run, jcode_bin: "/bin/true", cwd: Path.join(run, "missing-dir"))
+  end
+
+  test "a fresh lease held by another live OS process blocks; a stale one is taken over", %{run: run} do
+    port = Port.open({:spawn_executable, System.find_executable("sleep")}, [args: ["600"]])
+    {:os_pid, os} = Port.info(port, :os_pid)
+    on_exit(fn -> System.cmd("kill", ["-KILL", "#{os}"]) end)
+    {:ok, st} = Daemon.start_time(os)
+    lease = Daemon.lease_path(run)
+    File.write!(lease, "#{os} #{st} #{System.os_time(:millisecond)}\n")
+    up = fn _, _ -> :up end
+    assert Daemon.ensure(run: run, probe_fun: up, lease_wait_ms: 200) == {:error, :locked}
+    File.write!(lease, "#{os} #{st} #{System.os_time(:millisecond) - 600_000}\n")
+    assert Daemon.ensure(run: run, probe_fun: up, lease_wait_ms: 200) == {:ok, :reused}
+    refute File.exists?(lease)
   end
 end

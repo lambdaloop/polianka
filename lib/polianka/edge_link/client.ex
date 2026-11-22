@@ -3,7 +3,11 @@ defmodule Polianka.EdgeLink.Client do
   Edge side of the link (spec §9): one websocket to core's `/ws/edge`, a durable outbox in
   edge.db (`Polianka.EdgeStore`), the persisted policy snapshot, and Lili's commands.
 
-  * `publish/4` never waits: it assigns the edge ULID in the caller, casts, and returns it.
+  * `publish/4` assigns the edge ULID in the caller. Text deltas are cast (never wait); any
+    other event is a call that returns `{:ok, id}` only once the row is durably in edge.db. If
+    edge.db fails (IO error, disk full) the event is kept in memory in order, retried every
+    heartbeat, a banner is raised and the caller gets `{:error, {:store, reason}}`; the client
+    never crashes on a store error.
   * Text deltas (`type: "text_delta"`, `payload.text`) are coalesced per session for ~50 ms or 4 KB
     and sent live as a `stream {sid, topic, ev}` frame, never stored in the outbox; a non-delta
     event of the session flushes the pending delta first (order kept). Offline or under lag
@@ -41,11 +45,36 @@ defmodule Polianka.EdgeLink.Client do
   def child_spec(opts),
     do: %{id: Keyword.get(opts, :name, __MODULE__), start: {__MODULE__, :start_link, [opts]}, shutdown: 10_000}
 
-  @doc "Queue an event for core; returns `{:ok, edge_ulid}` at once."
+  @doc """
+  Queue an event for core. A `text_delta` is cast and returns at once; any other event returns
+  only after its outbox row is durable in edge.db (or the client failed). Always `{:ok, edge_ulid}`
+  so existing `{:ok, _} =` callers never crash; a failure is logged. Use `publish_durable/4` to
+  see the failure.
+  """
   def publish(client \\ __MODULE__, sid, topic, ev) do
+    ev = Map.put_new_lazy(ev, "id", &Ulid.generate/0)
+    case publish_durable(client, sid, topic, ev) do
+      {:ok, id} -> {:ok, id}
+      {:error, e} ->
+        Logger.error("edge link publish #{sid}/#{ev["type"]} #{ev["id"]} not durable: #{inspect(e)}")
+        {:ok, ev["id"]}
+    end
+  end
+
+  @doc """
+  Like `publish/4`, but a non-delta event that is not durable returns `{:error, {:store, reason}}`
+  (edge.db refused the write; the client holds it in memory, retries every heartbeat and shows a
+  banner) or `{:error, :timeout | {:down, reason}}`.
+  """
+  def publish_durable(client \\ __MODULE__, sid, topic, ev) do
     id = ev["id"] || Ulid.generate()
-    GenServer.cast(client, {:pub, sid, topic, Map.put(ev, "id", id)})
-    {:ok, id}
+    ev = Map.put(ev, "id", id)
+    if ev["type"] == "text_delta" do
+      GenServer.cast(client, {:pub, sid, topic, ev})
+      {:ok, id}
+    else
+      call(client, {:pub, sid, topic, ev}, 15_000)
+    end
   end
 
   def status(client \\ __MODULE__), do: call(client, :status, 5_000)
@@ -99,7 +128,8 @@ defmodule Polianka.EdgeLink.Client do
       o: Map.new(o), db: db, sock: nil, buf: "", frag: nil, up: false, acked: acked, sent: acked,
       stall: nil, count: EdgeStore.count(db), pending: %{}, dropped: 0, banner: nil, down_since: now(),
       attempt: 0, last_rx: 0, checks: %{}, policy: EdgeStore.kv_get(db, "policy") || %{}, connects: 0,
-      core_behind: nil, pruned_at: 0, vsn: @vsn, proto: nil, refused: nil, tool_waits: %{}, tool_sent: 0
+      core_behind: nil, pruned_at: 0, vsn: @vsn, proto: nil, refused: nil, tool_waits: %{}, tool_sent: 0,
+      unstored: [], store_err: nil
     }
     send(self(), :connect)
     Process.send_after(self(), :heartbeat, st.o.ping_ms)
@@ -109,7 +139,8 @@ defmodule Polianka.EdgeLink.Client do
   @impl true
   def code_change(_old, st, _extra) when is_map(st),
     do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:core_behind, nil) |> Map.put_new(:pruned_at, 0) |> Map.put_new(:proto, nil) |> Map.put_new(:refused, nil)
-              |> Map.put_new(:tool_waits, %{}) |> Map.put_new(:tool_sent, 0)}
+              |> Map.put_new(:tool_waits, %{}) |> Map.put_new(:tool_sent, 0)
+              |> Map.put_new(:unstored, []) |> Map.put_new(:store_err, nil)}
 
   @impl true
   def handle_cast({:pub, sid, topic, %{"type" => "text_delta"} = ev}, st) do
@@ -140,6 +171,12 @@ defmodule Polianka.EdgeLink.Client do
   def handle_call(:blob_dir, _f, st), do: {:reply, blob_dir(st), st}
 
   def handle_call(:policy, _f, st), do: {:reply, st.policy, st}
+
+  def handle_call({:pub, sid, topic, ev}, _f, st) do
+    st = st |> flush_delta(sid) |> insert(sid, topic, ev, false)
+    reply = if st.unstored == [], do: {:ok, ev["id"]}, else: {:error, {:store, st.store_err}}
+    {:reply, reply, pump(st)}
+  end
   def handle_call(:flush, _f, st), do: {:reply, :ok, st |> flush_all() |> pump()}
 
   def handle_call({:check, _c, _a, _t}, _f, %{up: false} = st), do: {:reply, {:error, :offline}, st}
@@ -163,8 +200,12 @@ defmodule Polianka.EdgeLink.Client do
   def handle_call({:tool_req, _f, _t}, _from, st), do: {:reply, {:error, :bad_frame}, st}
 
   def handle_call({:queue_tool, f}, _from, st) do
-    EdgeStore.tool_put(st.db, f)
-    {:reply, :ok, if(st.up, do: tx(st, f), else: st)}
+    case EdgeStore.tool_put(st.db, f) do
+      :ok -> {:reply, :ok, if(st.up, do: tx(st, f), else: st)}
+      {:error, e} ->
+        Logger.error("edge.db tool_put failed: #{inspect(e)}")
+        {:reply, {:error, {:store, e}}, %{st | store_err: e}}
+    end
   end
 
   @impl true
@@ -186,7 +227,7 @@ defmodule Polianka.EdgeLink.Client do
 
   def handle_info(:heartbeat, st) do
     Process.send_after(self(), :heartbeat, st.o.ping_ms)
-    st = maybe_prune(st)
+    st = st |> maybe_prune() |> drain_unstored()
     cond do
       st.sock == nil -> {:noreply, st}
       mono() - st.last_rx > st.o.dead_ms ->
@@ -248,14 +289,29 @@ defmodule Polianka.EdgeLink.Client do
     end
   end
 
+  # Events wait in `unstored` (in order) while edge.db refuses writes; a new event goes behind
+  # them so seq order matches publish order.
   defp insert(st, sid, topic, ev, delta?) do
-    EdgeStore.put(st.db, sid, topic, ev["id"], ev, delta?)
-    st = %{st | count: st.count + 1}
-    if st.count > st.o.cap and st.banner == nil, do: Logger.error("edge outbox above #{st.o.cap} rows: core unreachable?")
-    %{st | banner: if(st.count > st.o.cap, do: :outbox_full)}
+    drain_unstored(%{st | unstored: st.unstored ++ [{sid, topic, ev, delta?}]})
+  end
+
+  defp drain_unstored(%{unstored: []} = st), do: st
+  defp drain_unstored(%{unstored: [{sid, topic, ev, delta?} | rest]} = st) do
+    case EdgeStore.put(st.db, sid, topic, ev["id"], ev, delta?) do
+      seq when is_integer(seq) ->
+        st = %{st | count: st.count + 1, unstored: rest}
+        st = if rest == [] and st.store_err != nil, do: (Logger.info("edge.db writable again"); %{st | store_err: nil}), else: st
+        if st.count > st.o.cap and st.banner == nil, do: Logger.error("edge outbox above #{st.o.cap} rows: core unreachable?")
+        drain_unstored(%{st | banner: if(st.count > st.o.cap, do: :outbox_full)})
+      {:error, e} ->
+        if st.store_err == nil, do: Logger.error("edge.db write failed (#{length(st.unstored)} events held in memory, retrying): #{inspect(e)}")
+        %{st | store_err: e}
+    end
   end
 
   defp banner(%{refused: r}) when is_binary(r), do: "Core refused this edge: #{r} (upgrade the edge)"
+  defp banner(%{store_err: e, unstored: u}) when e != nil,
+    do: "Edge store write failing (#{length(u)} events held in memory, retrying): #{inspect(e)}"
   defp banner(%{core_behind: %{ack: a, acked: b, lost: l}}) when is_integer(a),
     do: "Core lost acked events (core ack #{a} < edge ack #{b}; #{l} not recoverable): core.db restored?"
   defp banner(%{banner: :outbox_full, count: n}), do: "Outbox full (#{n} events waiting for core)"
@@ -344,11 +400,15 @@ defmodule Polianka.EdgeLink.Client do
               is_integer(f["expires_at"]) and System.os_time(:millisecond) > f["expires_at"] -> %{"status" => "expired"}
               true ->
                 # the 'started' record is durable before the handler runs: exactly once, not at least once
-                EdgeStore.kv_put(st.db, key, %{"status" => "started", "at" => System.os_time(:millisecond)})
-                try do
-                  %{"status" => "applied", "result" => json_safe(handler(st).(f["cmd"]))}
-                rescue
-                  e -> %{"status" => "failed", "result" => Exception.message(e)}
+                case EdgeStore.kv_put(st.db, key, %{"status" => "started", "at" => System.os_time(:millisecond)}) do
+                  :ok ->
+                    try do
+                      %{"status" => "applied", "result" => json_safe(handler(st).(f["cmd"]))}
+                    rescue
+                      e -> %{"status" => "failed", "result" => Exception.message(e)}
+                    end
+                  # not durable: do not apply (exactly once needs the record first)
+                  {:error, e} -> %{"status" => "failed", "result" => "edge store write failed: #{inspect(e)}"}
                 end
             end
           EdgeStore.kv_put(st.db, key, Map.put(r, "at", System.os_time(:millisecond)))
@@ -387,13 +447,28 @@ defmodule Polianka.EdgeLink.Client do
   # welcome.ack below our ack: core.db was restored and lost events we already dropped from
   # the send window. Shout, raise a banner, and re-send what the retention window still holds.
   defp core_behind(st, a) when is_integer(a) and a < st.acked do
-    {first, lost} = EdgeStore.unack(st.db, a, st.acked)
-    Logger.error("edge link: CORE ACK WENT BACKWARDS (core #{a} < edge #{st.acked}): core.db restored? " <>
-                   "re-sending retained rows from #{inspect(first)}, #{lost} acked events no longer retained")
-    %{st | acked: a, sent: a, count: EdgeStore.count(st.db), core_behind: %{ack: a, acked: st.acked, lost: lost}}
+    case EdgeStore.unack(st.db, a, st.acked) do
+      {:error, e} ->
+        Logger.error("edge link: core ack went backwards (#{a} < #{st.acked}) and edge.db unack failed: #{inspect(e)}")
+        %{st | core_behind: %{ack: a, acked: st.acked, lost: 0}}
+      {first, lost} -> core_behind_ok(st, a, first, lost)
+    end
   end
 
   defp core_behind(st, _), do: st
+
+  defp core_behind_ok(st, a, first, lost) do
+    Logger.error("edge link: CORE ACK WENT BACKWARDS (core #{a} < edge #{st.acked}): core.db restored? " <>
+                   "re-sending retained rows from #{inspect(first)}, #{lost} acked events no longer retained")
+    %{st | acked: a, sent: a, count: count(st), core_behind: %{ack: a, acked: st.acked, lost: lost}}
+  end
+
+  defp count(st) do
+    case EdgeStore.count(st.db) do
+      n when is_integer(n) -> n
+      _ -> st.count
+    end
+  end
 
   defp maybe_prune(st) do
     t = now()
@@ -406,8 +481,9 @@ defmodule Polianka.EdgeLink.Client do
   end
 
   defp do_ack(st, a) when is_integer(a) and a > st.acked do
-    EdgeStore.ack(st.db, a)
-    st = %{st | acked: a, sent: max(st.sent, a), count: EdgeStore.count(st.db)}
+    # a failed ack write only means rows are re-sent later (at least once): keep going
+    with {:error, e} <- EdgeStore.ack(st.db, a), do: Logger.warning("edge.db ack #{a} failed: #{inspect(e)}")
+    st = %{st | acked: a, sent: max(st.sent, a), count: count(st)}
     %{st | banner: if(st.count > st.o.cap, do: :outbox_full)}
   end
 
