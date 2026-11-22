@@ -35,7 +35,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C2 | Spawn mode/role defaults + "only build may spawn build" | partial | visible | host-tools | done 95f41e7 + glue edge access |
 | C20 | subagents.hostRestarted (mark bg tasks gone) | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | C21 | subagent.message | missing | visible | host-tools | open: outside lane files (glue/other lane) |
-| C23 | Dialogs: ui_cancelled → ui.dialog_closed; stale dialogs closed on host exit | missing | visible | host-tools | open: outside lane files (glue/other lane) |
+| C23 | Dialogs: ui_cancelled → ui.dialog_closed; stale dialogs closed on host exit | missing | visible | host-tools | dropped pi dialogs, spec §4.2 merge into ask cards |
 | C26 | Lili stop recorded (stopped_by), never auto-resumed | partial | visible | host-tools | done e2334e3 d22d2ed |
 | C27 | Cost reconcile via get_session_stats + context usage | partial | visible | host-tools | done 4b7d70f |
 | C28 | Reviewer sessions: results.onChildSettled | missing | visible | host-tools | open: outside lane files (glue/other lane) |
@@ -115,13 +115,13 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R9 | polianka.ledger_refresh / ledger_delta / session_delta | missing | visible | host-root | verify |
 | X12 | TUI-typed prompt → hub transcript | partial | visible | host-tools | partial e9448ca: HumanInput helper; glue server.ex foreign_users |
 | X5 | contact_parent reason "done" → session.reported + report.json | partial | visible | host-tools | done 899fc9b |
-| X7 | 26 protocol events never emitted by Elixir | partial | visible | host-tools | open: outside lane files (glue/other lane) |
+| X7 | 26 protocol events never emitted by Elixir | partial | visible | host-tools | dropped spec §4.2 never-emitted event types |
 | X8 | Cost tracking + persistence | partial | visible | host-tools | done 4b7d70f (pricing parity unverified) |
 | C12 | registerProcess (treevee process nodes) | missing | minor | host-tools | open: outside lane files (glue/other lane) |
 | C17 | agent_start → first_turn_at, run state, autoResume.started | missing | minor | host-tools | open: outside lane files (glue/other lane) |
-| C22 | extension_ui notify/setStatus → ui stream, ui_status | missing | minor | host-tools | open: outside lane files (glue/other lane) |
+| C22 | extension_ui notify/setStatus → ui stream, ui_status | missing | minor | host-tools | dropped pi extension_ui only, spec §4.2 pi dialogs merge into ask cards |
 | C29 | studioRt.end turn record / changed-files chip | missing | minor | host-tools | open: outside lane files (glue/other lane) |
-| C31 | restartPending deferred host restart | missing | minor | host-tools | open: outside lane files (glue/other lane) |
+| C31 | restartPending deferred host restart | missing | minor | host-tools | dropped spec §8 daemon replaced only after its turn (idle-only swap) |
 | C35 | noteCommit → reports commits block | missing | minor | host-tools | open: outside lane files (glue/other lane) |
 | C39 | refreshWork (s.work outstanding snapshot) | missing | minor | host-tools | partial d18bff5: SessionStatus helper; emitter in glue |
 | C5 | Fork context (refused for jcode) | missing | minor | host-tools | done e9448ca |
@@ -176,14 +176,14 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B31 | Stale/rootless topics looked healthy, no Relaunch | partial | visible | host-root | verify |
 | B32 | Transcript rows misordered / duplicated live frames | partial | visible | host-root | verify |
 | B33 | Non-blocking asks (handoff, recovery, retry, blocking:false) were invisible in Needs-you/counts/inbox | partial | visible | host-tools | open: outside lane files (glue/other lane) |
-| B34 | Prompt/git/context files leaked above project root; cwd lost on access edit; dev/ always writable | partial | visible | host-tools | open: outside lane files (glue/other lane) |
+| B34 | Prompt/git/context files leaked above project root; cwd lost on access edit; dev/ always writable | partial | visible | host-tools | done 53adb97 (daemon git ceiling; prompt/access cwd parts belong to host-tools) |
 | B38 | Manager conversation, model and cost were lost on a pi to jcode root switch (and back) | still present | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B44 | The hub showed the requested model and effort, not jcode's real ones. Switches were invisible or silently drop | partial | visible | host-session | done (main, native.ex model_change) |
 | B48 | Messages sent while pi compacted were dropped; refused prompt reported success | still present | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B50 | Proposal card stuck after failed Start; card cancel did not resolve; revising lock never expired | partial | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B63 | Restart stopgaps: dirty scans ran on finished sessions, hosts restarted repeatedly per deploy, bg tasks weren' | not applicable / partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B68 | Relaunched root died when its manager session was busy at start, and a deploy approved during the relaunch kil | not applicable / partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
-| B77 | TUI ask/access dialogs stayed open after resolution elsewhere and late answer applied twice; plain-string opti | not applicable / partial | minor | host-tools | open: outside lane files (glue/other lane) |
+| B77 | TUI ask/access dialogs stayed open after resolution elsewhere and late answer applied twice; plain-string opti | not applicable / partial | minor | host-tools | dropped TUI dialogs n/a, spec §4.2 pi dialogs merge into ask cards |
 | B83 | Host signal deaths were reported as anonymous exits, and hosts weren't detached (setsid), so a killed root too | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B84 | Under a jcode root, children stayed pi, a resumed jcode child opened in the wrong home after a harness switch, | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B85 | Recovery asked Lili about in-doubt effects; finished sessions got Retry/Stop cards after crash | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
