@@ -372,7 +372,7 @@ defmodule Polianka.Edge.Runtime do
         stop_fun(st.o).(sid)
         {status, type, p} =
           if op == "kill",
-            do: {"killed", "session.stopped", %{"reason" => "killed"}},
+            do: {"killed", "session.stopped", %{"reason" => c["reason"] || "killed"}},
             else: {"completed", "session.completed", reject_nil(%{"outcome" => get_in(c, ["args", "outcome"]) || c["outcome"]})}
         st = update(st, sid, %{"status" => status})
         publish(st, s, type, p)

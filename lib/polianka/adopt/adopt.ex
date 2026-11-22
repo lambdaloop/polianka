@@ -182,6 +182,10 @@ defmodule Polianka.Adopt do
     dl = deadline(opts)
     topic = rec["topic"]
     ours = adopted(rt, topic, Keyword.delete(opts, :only))
+    # sessions spawned while the topic ran on Elixir have no TS host to go back to:
+    # stop them with a reason (they share the manager's daemon, which is released next)
+    for s <- native_children(rt, topic),
+        do: Runtime.handle(rt, %{"op" => "kill", "session" => s["id"], "reason" => "topic moved back to TS"})
     released = for s <- ours, do: {s, Runtime.handle(rt, %{"op" => "release", "session" => s["id"]})}
     bad = for {s, r} <- released, r["accepted"] != true, do: {s["id"], r["error"]}
     runs = for {_, r} <- released, r["accepted"] == true, do: r["run"]
@@ -290,8 +294,13 @@ defmodule Polianka.Adopt do
     end
   end
 
+  defp native_children(rt, topic) do
+    Runtime.sessions(rt) |> Map.values()
+    |> Enum.filter(&(&1["topic"] == topic and &1["adopted"] != true and &1["status"] in ~w(starting live)))
+  end
+
   defp adopted(rt, topic, opts) do
-    ours = Runtime.sessions(rt) |> Map.values() |> Enum.filter(&(&1["topic"] == topic and &1["adopted"] and &1["status"] in ~w(starting live)))
+    ours = Runtime.sessions(rt) |> Map.values() |> Enum.filter(&(&1["topic"] == topic and &1["adopted"] == true and &1["status"] in ~w(starting live)))
     if opts[:only], do: Enum.filter(ours, &(&1["id"] in opts[:only])), else: ours
   end
 
