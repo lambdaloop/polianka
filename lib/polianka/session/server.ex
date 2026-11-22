@@ -323,7 +323,7 @@ defmodule Polianka.Session.Server do
     case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)} |> with_images(msg)) do
       {:ok, _id} ->
         d = user_event(%{d1 | accept_q: :queue.in(from, d1.accept_q)}, msg)
-        {:next_state, :working, d}
+        {:next_state, :working, d, stall_timer(:working)}
       {:error, e} ->
         write_state(d, :idle)
         {:keep_state_and_data, [{:reply, from, {:error, e}}]}
@@ -454,6 +454,7 @@ defmodule Polianka.Session.Server do
         |> Map.put(:context, context_usage(Map.get(d, :turn)))
         |> Map.put(:steering, length(Map.get(d, :steers, [])))
         |> Map.put(:compactions, Map.get(d, :compactions, 0))
+        |> Map.put(:stalled, Map.get(d, :stalled, false))
         |> then(fn i -> case Map.get(d, :model_seen) do
              {m, e} -> i |> Map.put(:model, m) |> Map.put(:thinking, e)
              _ -> i
@@ -470,11 +471,22 @@ defmodule Polianka.Session.Server do
 
   def handle_event(:info, {:jcode, _conn, ev}, st, d) do
     d = note_tool(%{d | events: d.events + 1}, ev) |> foreign_activity(ev, st) |> demote_steers(ev) |> turn_notes(ev) |> track_turn_end(ev, st)
+    d = if Map.get(d, :stalled), do: d |> Map.put(:stalled, false) |> fanout(%{"ev" => "stream_resumed"}), else: d
     case frame(ev, st, d) do
-      {:keep_state, d2} -> {:keep_state, d2, continue_timer(d2, ev)}
-      {:next_state, s2, d2} -> {:next_state, s2, d2, continue_timer(d2, ev)}
+      {:keep_state, d2} -> {:keep_state, d2, continue_timer(d2, ev) ++ stall_timer(st)}
+      {:next_state, s2, d2} -> {:next_state, s2, d2, continue_timer(d2, ev) ++ stall_timer(s2)}
     end
   end
+
+  # B24: no frame from jcode for :session_stall_ms during a turn: the stream is flagged stalled
+  # (live stream_stalled event, info stalled: true) until the next frame
+  def handle_event({:timeout, :stall}, _, :working, d) do
+    Logger.warning("session #{d.id}: no frame from jcode for #{stall_ms()} ms during a turn")
+    Metrics.event(d.id, :stream_stalled, %{})
+    {:keep_state, d |> Map.put(:stalled, true) |> fanout(%{"ev" => "stream_stalled", "ms" => stall_ms()})}
+  end
+
+  def handle_event({:timeout, :stall}, _, _st, _d), do: :keep_state_and_data
 
   # B6/C16: a compaction during a turn, then the turn failed and nothing carried on (no new turn
   # within :session_continue_ms): queue one continue message, at most 3 per hour
@@ -1079,6 +1091,10 @@ defmodule Polianka.Session.Server do
       else: []
   end
   defp continue_timer(_d, _ev), do: []
+
+  defp stall_ms, do: Application.get_env(:polianka, :session_stall_ms, 120_000)
+  defp stall_timer(:working), do: [{{:timeout, :stall}, stall_ms(), nil}]
+  defp stall_timer(_), do: [{{:timeout, :stall}, :infinity, nil}]
 
   # ---- R8 / J5 B4: inputs in flight at a restart, deduped against the jcode history
 

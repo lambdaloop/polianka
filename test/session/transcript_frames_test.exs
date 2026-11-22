@@ -86,6 +86,20 @@ defmodule Polianka.Session.TranscriptFramesTest do
     FakeHarness.release(h)
   end
 
+  test "B24: a turn with no frames for a while is flagged stalled until the next frame", %{id: id, h: h} do
+    Application.put_env(:polianka, :session_stall_ms, 150)
+    on_exit(fn -> Application.delete_env(:polianka, :session_stall_ms) end)
+    :ok = Server.send_message(id, "hold quiet")
+    assert_receive {:session_event, ^id, %{"ev" => "stream_stalled"}}, 2_000
+    assert Server.info(id).stalled
+    push(h, %{"ev" => "text_delta", "text" => "back"})
+    assert_receive {:session_event, ^id, %{"ev" => "stream_resumed"}}, 2_000
+    refute Server.info(id).stalled
+    FakeHarness.release(h)
+    wait(fn -> status(id) == :idle end)
+    refute_receive {:session_event, ^id, %{"ev" => "stream_stalled"}}, 400
+  end
+
   defp reqs(h, r), do: for(%{"req" => ^r} = f <- FakeHarness.frames(h), do: f)
   defp results(h), do: for(%{"req" => "tool_result"} = f <- FakeHarness.frames(h), do: f)
 end
