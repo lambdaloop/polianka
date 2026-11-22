@@ -14,7 +14,27 @@ defmodule Polianka.Broker do
 
   Options: `:name`, `:data_dir`, `:deliver` (`fn session, %{id, exit, output_tail, ms} end`),
   `:grants` (`fn session -> [%{class, pattern}] end`), `:writable_roots` (list or
-  `fn session -> [..] end`), `:timeout_ms` (default 600_000), `:exec` (default Runner exec).
+  `fn session -> [..] end`), `:timeout_ms` (default 600_000), `:exec` (default Runner exec),
+  `:create_grant` (`fn session, %{class, pattern, ttl_ms} end`, called on "topic24"),
+  `:emit` (`fn type, map end`: broker.requested / approved / ran / denied, each with `id`),
+  `:home` (default `System.user_home!()`, source of `~/.ssh` for publish runs).
+
+  Quiet asks: the card offers "Allow once" (`once`), "Allow for this topic, 24 h" (`topic24`,
+  creates a grant via `:create_grant`) and "Deny". Grant patterns are matched against the
+  request's grant key (`grant_key/1`): publish = the git remote URL (or repo path), data_delete =
+  every path inside the pattern dir, jobs = glob over the shell-joined argv (`*` = any). An
+  identical request (same session/topic + class + argv + cwd) while one is asked or running
+  attaches to it (`{:attached, id}`): it runs once and every requester is delivered the result.
+
+  data_delete confinement (what bwrap actually enforces): symlinks among `paths` are refused
+  (lstat). A listed regular file is removed through its parent directory, so the parent is bound
+  rw and every other existing entry in it is re-bound read-only on itself: removing or renaming
+  those fails with EBUSY (a mountpoint). Binding the file itself rw would not help, rm would then
+  fail on the dir entry. Not enforced: new files may be created in that parent while the run
+  lasts, and symlink siblings (bwrap cannot bind a symlink on itself) stay removable.
+
+  Publish runs get `~/.ssh` read-only from the host, a writable temp known_hosts (seeded from
+  `~/.ssh/known_hosts`) via `GIT_SSH_COMMAND`, and a private tmpfs `/tmp`.
   """
   use GenServer
   @vsn 1
@@ -37,8 +57,8 @@ defmodule Polianka.Broker do
     do: GenServer.call(server, {:request, session, req})
 
   @doc "Approve an ask: `{:ok, :running}` while it runs, `{:ok, result}` once done, never a second run."
-  def approve(server \\ __MODULE__, id, approver \\ nil),
-    do: GenServer.call(server, {:approve, id, approver})
+  def approve(server \\ __MODULE__, id, approver \\ nil, option \\ "once"),
+    do: GenServer.call(server, {:approve, id, approver, option})
 
   @doc "Deny an ask; it never runs."
   def deny(server \\ __MODULE__, id), do: GenServer.call(server, {:deny, id})
@@ -74,6 +94,10 @@ defmodule Polianka.Broker do
       class == "data_delete" and paths == [] ->
         {:error, "data_delete needs the paths it deletes"}
 
+      class == "data_delete" and Enum.any?(paths, &symlink?/1) ->
+        {:error,
+         "data_delete paths must not be symlinks: #{Enum.join(Enum.filter(paths, &symlink?/1), ", ")}"}
+
       class == "data_delete" and outside_targets(argv, cwd, paths) != [] ->
         {:error,
          "rm targets outside paths: #{Enum.join(outside_targets(argv, cwd, paths), ", ")}"}
@@ -89,6 +113,8 @@ defmodule Polianka.Broker do
          }}
     end
   end
+
+  defp symlink?(p), do: match?({:ok, %{type: :symlink}}, File.lstat(p))
 
   # rm targets (non-flag args; everything after `--`) must sit inside one of `paths`.
   defp outside_targets([cmd | args], cwd, paths) do
@@ -142,7 +168,8 @@ defmodule Polianka.Broker do
       "takeaway" => trunc("Run `#{shell_join(r["argv"])}`?", 120),
       "body" => body,
       "options" => [
-        %{"id" => "allow", "label" => "Allow once"},
+        %{"id" => "once", "label" => "Allow once"},
+        %{"id" => "topic24", "label" => "Allow for this topic, 24 h"},
         %{"id" => "deny", "label" => "Deny"}
       ],
       "blocking" => true,
@@ -154,14 +181,53 @@ defmodule Polianka.Broker do
   @doc "Does a standing grant cover this request? A publish grant with no pattern covers any publish."
   def granted?(grants, r) do
     line = shell_join(r["argv"])
+    key = grant_key(r)
 
     Enum.any?(grants, fn gr ->
       to_string(g(gr, :class)) == r["class"] and
-        case g(gr, :pattern) do
-          p when p in [nil, ""] -> r["class"] == "publish"
-          p -> glob_match?(to_string(p), line)
+        case {r["class"], g(gr, :pattern)} do
+          {c, p} when p in [nil, ""] -> c == "publish"
+          {"data_delete", p} -> Enum.all?(r["paths"], &inside?(&1, to_string(p)))
+          {_, p} -> glob_match?(to_string(p), key) or glob_match?(to_string(p), line)
         end
     end)
+  end
+
+  @doc "The pattern a topic24 grant stores for this request (and is matched against)."
+  def grant_key(%{"class" => "publish"} = r), do: remote_url(r["argv"], r["cwd"])
+  def grant_key(%{"class" => "data_delete", "paths" => ps}), do: common_parent(ps)
+  def grant_key(%{"class" => "jobs"}), do: "*"
+
+  defp remote_url(argv, cwd) do
+    remote =
+      case Enum.drop_while(argv, &(&1 != "push")) do
+        ["push" | rest] -> Enum.find(rest, &(not String.starts_with?(&1, "-"))) || "origin"
+        _ -> "origin"
+      end
+
+    git = fn args ->
+      case System.cmd("git", ["-C", cwd | args], stderr_to_stdout: true) do
+        {o, 0} -> String.trim(o)
+        _ -> nil
+      end
+    end
+
+    if String.contains?(remote, ["/", ":"]),
+      do: remote,
+      else: git.(["remote", "get-url", remote]) || git.(["rev-parse", "--show-toplevel"]) || cwd
+  rescue
+    _ -> cwd
+  end
+
+  @doc "Deepest directory containing every path (a path's own dir counts if it is a dir)."
+  def common_parent(paths) do
+    paths
+    |> Enum.map(fn p -> if File.dir?(p), do: p, else: Path.dirname(p) end)
+    |> Enum.map(&Path.split/1)
+    |> Enum.reduce(fn a, b ->
+      Enum.zip(a, b) |> Enum.take_while(fn {x, y} -> x == y end) |> Enum.map(&elem(&1, 0))
+    end)
+    |> Path.join()
   end
 
   defp glob_match?(pat, s) do
@@ -170,7 +236,7 @@ defmodule Polianka.Broker do
   end
 
   @doc "bwrap argv confining a run: / read-only, cwd + paths writable, siblings of listed files pinned read-only."
-  def bwrap_argv(r) do
+  def bwrap_argv(r, extra \\ []) do
     rw = Enum.uniq([r["cwd"] | r["paths"]]) |> Enum.filter(&File.exists?/1)
     files = Enum.filter(r["paths"], &File.regular?/1)
 
@@ -190,6 +256,7 @@ defmodule Polianka.Broker do
           do: p
 
     ["bwrap", "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"] ++
+      extra ++
       Enum.flat_map(binds, &["--bind", &1, &1]) ++
       Enum.flat_map(pinned, &["--ro-bind", &1, &1]) ++
       ["--chdir", r["cwd"], "--"] ++ r["argv"]
@@ -209,6 +276,9 @@ defmodule Polianka.Broker do
       roots: Keyword.get(opts, :writable_roots, []),
       timeout_ms: Keyword.get(opts, :timeout_ms, @timeout_ms),
       exec: Keyword.get(opts, :exec, &Runner.default_exec/2),
+      create_grant: Keyword.get(opts, :create_grant, fn _, _ -> :ok end),
+      emit: Keyword.get(opts, :emit, fn _, _ -> :ok end),
+      home: Keyword.get_lazy(opts, :home, &System.user_home!/0),
       recs: %{},
       tasks: %{}
     }
@@ -258,21 +328,32 @@ defmodule Polianka.Broker do
 
         rec = Map.merge(r, %{"id" => id, "session" => session, "created_at" => now()})
 
-        if granted?(st.grants.(session), r) do
-          {:reply, {:run, id}, start_run(st, Map.put(rec, "approver", "grant"))}
-        else
-          spec = card(id, session, r)
-          {:reply, {:ask, spec}, put(st, Map.merge(rec, %{"state" => "asked", "ask" => spec}))}
+        case find_open(st, session, r) do
+          nil -> new_request(st, id, session, r, rec)
+          open -> attach(st, open)
         end
     end
   end
 
-  def handle_call({:approve, id, approver}, _from, st) do
+  def handle_call({:approve, id, approver}, from, st),
+    do: handle_call({:approve, id, approver, "once"}, from, st)
+
+  def handle_call({:approve, id, approver, option}, _from, st) do
     case st.recs[id] do
       nil ->
         {:reply, {:error, :not_found}, st}
 
       %{"state" => "asked"} = rec ->
+        option = to_string(option)
+
+        grant =
+          if option == "topic24" do
+            gr = %{class: rec["class"], pattern: grant_key(rec), ttl_ms: 24 * 3600 * 1000}
+            st.create_grant.(rec["session"], gr)
+            gr
+          end
+
+        st.emit.("broker.approved", %{id: id, approver: approver, option: option, grant: grant})
         {:reply, {:ok, :running}, start_run(st, Map.put(rec, "approver", approver))}
 
       %{"state" => "started"} ->
@@ -288,13 +369,44 @@ defmodule Polianka.Broker do
 
   def handle_call({:deny, id}, _from, st) do
     case st.recs[id] do
-      %{"state" => "asked"} = rec -> {:reply, :ok, put(st, Map.put(rec, "state", "denied"))}
-      nil -> {:reply, {:error, :not_found}, st}
-      %{"state" => s} -> {:reply, {:error, {:already, s}}, st}
+      %{"state" => "asked"} = rec ->
+        st.emit.("broker.denied", %{id: id})
+        {:reply, :ok, put(st, Map.put(rec, "state", "denied"))}
+
+      nil ->
+        {:reply, {:error, :not_found}, st}
+
+      %{"state" => s} ->
+        {:reply, {:error, {:already, s}}, st}
     end
   end
 
   def handle_call({:get, id}, _from, st), do: {:reply, st.recs[id], st}
+
+  defp find_open(st, session, r) do
+    Enum.find_value(st.recs, fn {_, rec} ->
+      if rec["state"] in ["asked", "started"] and rec["session"] == session and
+           rec["class"] == r["class"] and rec["argv"] == r["argv"] and rec["cwd"] == r["cwd"],
+         do: rec
+    end)
+  end
+
+  defp attach(st, rec) do
+    rec = Map.update(rec, "waiters", 2, &(&1 + 1))
+    st.emit.("broker.requested", %{id: rec["id"], attached: true})
+    {:reply, {:attached, rec["id"]}, put(st, rec)}
+  end
+
+  defp new_request(st, id, session, r, rec) do
+    st.emit.("broker.requested", %{id: id, session: session, class: r["class"], argv: r["argv"]})
+
+    if granted?(st.grants.(session), r) do
+      {:reply, {:run, id}, start_run(st, Map.put(rec, "approver", "grant"))}
+    else
+      spec = card(id, session, r)
+      {:reply, {:ask, spec}, put(st, Map.merge(rec, %{"state" => "asked", "ask" => spec}))}
+    end
+  end
 
   @impl true
   def handle_info({:broker_res, id, res}, st), do: finish(st, id, res)
@@ -324,17 +436,53 @@ defmodule Polianka.Broker do
     st = put(st, rec)
     exec = st.exec
     timeout = st.timeout_ms
+    home = st.home
     parent = self()
     id = rec["id"]
 
     {_pid, mref} =
-      spawn_monitor(fn -> send(parent, {:broker_res, id, run(exec, rec, timeout)}) end)
+      spawn_monitor(fn -> send(parent, {:broker_res, id, run(exec, rec, timeout, home)}) end)
 
     %{st | tasks: Map.put(st.tasks, mref, id)}
   end
 
-  defp run(exec, rec, timeout) do
+  @doc "Extra bwrap args for a publish run (and the host temp dir to remove afterwards)."
+  def publish_sandbox(%{"class" => "publish"}, home) do
+    tmp =
+      Path.join(
+        System.tmp_dir!(),
+        "broker-kh-" <> Integer.to_string(System.unique_integer([:positive]))
+      )
+
+    File.mkdir_p!(tmp)
+    kh = Path.join(tmp, "known_hosts")
+    ssh = Path.join(home, ".ssh")
+    _ = File.cp(Path.join(ssh, "known_hosts"), kh)
+    File.touch!(kh)
+
+    args =
+      ["--tmpfs", "/tmp"] ++
+        if(File.dir?(ssh), do: ["--ro-bind", ssh, ssh], else: []) ++
+        [
+          "--bind",
+          tmp,
+          tmp,
+          "--setenv",
+          "HOME",
+          home,
+          "--setenv",
+          "GIT_SSH_COMMAND",
+          "ssh -o UserKnownHostsFile=#{kh} -o StrictHostKeyChecking=accept-new"
+        ]
+
+    {args, tmp}
+  end
+
+  def publish_sandbox(_, _), do: {[], nil}
+
+  defp run(exec, rec, timeout, home) do
     t0 = System.monotonic_time(:millisecond)
+    {extra, tmp} = publish_sandbox(rec, home)
     Process.put(:broker_out, {0, []})
 
     sink = fn chunk ->
@@ -354,7 +502,15 @@ defmodule Polianka.Broker do
       Process.put(:broker_out, {n, acc})
     end
 
-    r = exec.(bwrap_argv(rec), %{cwd: rec["cwd"], timeout_ms: timeout, on_output: sink, env: nil})
+    r =
+      exec.(bwrap_argv(rec, extra), %{
+        cwd: rec["cwd"],
+        timeout_ms: timeout,
+        on_output: sink,
+        env: nil
+      })
+
+    if tmp, do: File.rm_rf(tmp)
     {_, acc} = Process.get(:broker_out)
     out = tail(acc, @cap)
 
@@ -391,7 +547,16 @@ defmodule Polianka.Broker do
           })
 
         st = put(st, rec)
-        st.deliver.(rec["session"], result(rec))
+
+        st.emit.("broker.ran", %{
+          id: id,
+          exit: res.exit,
+          ms: res.ms,
+          output_sha256:
+            :crypto.hash(:sha256, res.output_tail || "") |> Base.encode16(case: :lower)
+        })
+
+        for _ <- 1..(rec["waiters"] || 1), do: st.deliver.(rec["session"], result(rec))
         {:noreply, st}
 
       _ ->

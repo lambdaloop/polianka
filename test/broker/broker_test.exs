@@ -218,4 +218,213 @@ defmodule Polianka.BrokerTest do
     refute File.exists?(log)
     assert JSON.decode!(File.read!(Path.join(dir, "brX.json")))["state"] == "unknown"
   end
+
+  defp ev(ctx, opts \\ []) do
+    me = self()
+    start(ctx, Keyword.merge([emit: fn t, m -> send(me, {:ev, t, m}) end], opts))
+  end
+
+  defp git_repo(dir, url) do
+    File.mkdir_p!(dir)
+    {_, 0} = System.cmd("git", ["init", "-q", dir])
+    {_, 0} = System.cmd("git", ["-C", dir, "remote", "add", "origin", url])
+    dir
+  end
+
+  test "card offers once / topic24 / deny", ctx do
+    b = start(ctx)
+    {:ask, spec} = Broker.request(b, "s", %{argv: ["true"], cwd: work(ctx), class: "jobs"})
+
+    assert Enum.map(spec["options"], &{&1["id"], &1["label"]}) == [
+             {"once", "Allow once"},
+             {"topic24", "Allow for this topic, 24 h"},
+             {"deny", "Deny"}
+           ]
+  end
+
+  test "topic24 creates a grant per class; later matching requests run without a card", ctx do
+    {:ok, ag} = Agent.start_link(fn -> [] end)
+    me = self()
+
+    b =
+      start(ctx,
+        grants: fn _ -> Agent.get(ag, & &1) end,
+        create_grant: fn s, gr ->
+          send(me, {:grant, s, gr})
+          Agent.update(ag, &[gr | &1])
+        end
+      )
+
+    repo = git_repo(Path.join(ctx.tmp_dir, "repo"), "git@example.org:x/y.git")
+    other = git_repo(Path.join(ctx.tmp_dir, "other"), "git@example.org:x/z.git")
+
+    {:ask, %{"id" => id}} =
+      Broker.request(b, "s", %{
+        argv: ["git", "push", "origin", "main"],
+        cwd: repo,
+        class: "publish"
+      })
+
+    Broker.approve(b, id, "lili", "topic24")
+
+    assert_receive {:grant, "s",
+                    %{class: "publish", pattern: "git@example.org:x/y.git", ttl_ms: 86_400_000}}
+
+    assert_receive {:delivered, "s", %{id: ^id}}, 5000
+    assert {:run, _} = Broker.request(b, "s", %{argv: ["true"], cwd: repo, class: "publish"})
+    assert {:ask, _} = Broker.request(b, "s", %{argv: ["true"], cwd: other, class: "publish"})
+
+    d = Path.join(ctx.tmp_dir, "dd")
+    File.mkdir_p!(Path.join(d, "a"))
+    File.mkdir_p!(Path.join(d, "b"))
+    for f <- ["a/1", "b/2", "a/3"], do: File.write!(Path.join(d, f), "x")
+    w = work(ctx)
+
+    {:ask, %{"id" => id}} =
+      Broker.request(b, "s", %{
+        argv: ["rm", "#{d}/a/1", "#{d}/b/2"],
+        cwd: w,
+        class: "data_delete",
+        paths: ["#{d}/a/1", "#{d}/b/2"]
+      })
+
+    Broker.approve(b, id, "lili", "topic24")
+    assert_receive {:grant, "s", %{class: "data_delete", pattern: ^d}}
+    assert_receive {:delivered, "s", %{id: ^id, exit: 0}}, 5000
+
+    assert {:run, _} =
+             Broker.request(b, "s", %{
+               argv: ["rm", "#{d}/a/3"],
+               cwd: w,
+               class: "data_delete",
+               paths: ["#{d}/a/3"]
+             })
+
+    assert {:ask, _} =
+             Broker.request(b, "s", %{
+               argv: ["rm", "#{w}/q"],
+               cwd: w,
+               class: "data_delete",
+               paths: ["#{w}/q"]
+             })
+
+    {:ask, %{"id" => id}} =
+      Broker.request(b, "s", %{argv: ["sbatch", "a"], cwd: w, class: "jobs"})
+
+    Broker.approve(b, id, "lili", "topic24")
+    assert_receive {:grant, "s", %{class: "jobs", pattern: "*"}}
+    assert {:run, _} = Broker.request(b, "s", %{argv: ["true"], cwd: w, class: "jobs"})
+  end
+
+  test "identical pending requests attach to one card and run once", ctx do
+    b = start(ctx)
+    w = work(ctx)
+    req = %{argv: ["sh", "-c", "echo x >> log; echo hi"], cwd: w, class: "jobs"}
+    {:ask, %{"id" => id}} = Broker.request(b, "s", req)
+    assert {:attached, ^id} = Broker.request(b, "s", req)
+    assert {:attached, ^id} = Broker.request(b, "s", req)
+    assert {:ask, %{"id" => id2}} = Broker.request(b, "s", %{req | cwd: ctx.tmp_dir})
+    assert id2 != id
+    assert {:ask, _} = Broker.request(b, "s2", req)
+    Broker.approve(b, id)
+    for _ <- 1..3, do: assert_receive({:delivered, "s", %{id: ^id, output_tail: "hi\n"}}, 5000)
+    refute_receive {:delivered, "s", %{id: ^id}}, 300
+    assert File.read!(Path.join(w, "log")) == "x\n"
+    # once done, a new identical request gets a new card
+    assert {:ask, %{"id" => id3}} = Broker.request(b, "s", req)
+    assert id3 != id
+  end
+
+  test "publish run: ~/.ssh read-only, writable seeded known_hosts, private /tmp", ctx do
+    home = Path.join(ctx.tmp_dir, "home")
+    File.mkdir_p!(Path.join(home, ".ssh"))
+    File.write!(Path.join([home, ".ssh", "known_hosts"]), "seed\n")
+    File.write!(Path.join([home, ".ssh", "id_x"]), "KEY")
+    b = start(ctx, home: home)
+    w = work(ctx)
+    marker = "/tmp/broker-test-#{System.unique_integer([:positive])}"
+
+    script = """
+    cat ~/.ssh/id_x; echo
+    touch ~/.ssh/new 2>/dev/null && echo ssh-writable || echo ssh-ro
+    kh=$(echo "$GIT_SSH_COMMAND" | sed 's/.*UserKnownHostsFile=\\([^ ]*\\).*/\\1/')
+    cat "$kh"; echo added >> "$kh" && echo kh-ok
+    echo "$GIT_SSH_COMMAND"
+    touch #{marker} && echo tmp-ok
+    """
+
+    {:ask, %{"id" => id}} =
+      Broker.request(b, "s", %{argv: ["sh", "-c", script], cwd: w, class: "publish"})
+
+    Broker.approve(b, id)
+    assert_receive {:delivered, _, %{id: ^id, exit: 0, output_tail: out}}, 5000
+    assert out =~ "KEY\nssh-ro\nseed\nkh-ok\n"
+    assert out =~ "ssh -o UserKnownHostsFile="
+    assert out =~ "-o StrictHostKeyChecking=accept-new"
+    assert out =~ "tmp-ok"
+    refute File.exists?(marker)
+    refute File.exists?(Path.join([home, ".ssh", "new"]))
+    assert File.read!(Path.join([home, ".ssh", "known_hosts"])) == "seed\n"
+  end
+
+  test "events: requested, approved, ran, denied with the ask id", ctx do
+    b = ev(ctx)
+    w = work(ctx)
+    {:ask, %{"id" => id}} = Broker.request(b, "s", %{argv: ["echo", "hi"], cwd: w, class: "jobs"})
+    assert_receive {:ev, "broker.requested", %{id: ^id}}
+    Broker.approve(b, id, "lili")
+    assert_receive {:ev, "broker.approved", %{id: ^id, approver: "lili", option: "once"}}
+    sha = :crypto.hash(:sha256, "hi\n") |> Base.encode16(case: :lower)
+    assert_receive {:ev, "broker.ran", %{id: ^id, exit: 0, ms: ms, output_sha256: ^sha}}, 5000
+    assert is_integer(ms)
+
+    {:ask, %{"id" => id2}} =
+      Broker.request(b, "s", %{argv: ["echo", "no"], cwd: w, class: "jobs"})
+
+    Broker.deny(b, id2)
+    assert_receive {:ev, "broker.denied", %{id: ^id2}}
+  end
+
+  test "data_delete: symlinks refused, siblings of a listed file cannot be removed or renamed",
+       ctx do
+    b = start(ctx)
+    w = work(ctx)
+    d = Path.join(ctx.tmp_dir, "area")
+    File.mkdir_p!(d)
+    target = Path.join(d, "real")
+    File.write!(target, "r")
+    link = Path.join(d, "link")
+    File.ln_s!(target, link)
+
+    assert {:error, msg} =
+             Broker.request(b, "s", %{
+               argv: ["rm", link],
+               cwd: w,
+               class: "data_delete",
+               paths: [link]
+             })
+
+    assert msg =~ "symlink"
+    gone = Path.join(d, "gone")
+    File.write!(gone, "g")
+
+    {:ask, %{"id" => id}} =
+      Broker.request(b, "s", %{
+        argv: [
+          "sh",
+          "-c",
+          "mv #{target} #{d}/moved; rm -f #{target}; rm -f #{link}; rm #{gone}; touch #{d}/new"
+        ],
+        cwd: w,
+        class: "jobs",
+        paths: [gone]
+      })
+
+    Broker.approve(b, id)
+    assert_receive {:delivered, _, %{id: ^id, output_tail: _}}, 5000
+    assert File.read!(target) == "r"
+    refute File.exists?(gone)
+    # documented gap: new entries can be created next to a listed file
+    assert File.exists?(Path.join(d, "new"))
+  end
 end
