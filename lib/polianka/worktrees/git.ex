@@ -106,7 +106,51 @@ defmodule Polianka.Worktrees.Git do
     end
   end
 
-  defp exec1(dir, args, opts) do
+  # MuonTrap's port is linked to the caller, and now and then (first run on a fresh node, NFS)
+  # the caller dies from a stray :epipe exit signal that try/rescue can't catch, although git
+  # itself is fine. Run each call in a monitored child process and retry once on such a death.
+  defp exec1(dir, args, opts), do: exec_isolated(fn -> exec_port(dir, args, opts) end, opts, 2)
+
+  @doc false
+  def exec_isolated(fun, opts, tries) do
+    limit = Keyword.get(opts, :timeout, @default_timeout) + Polianka.GitLock.grace_ms() + 10_000
+    caller = self()
+
+    {pid, ref} =
+      spawn_monitor(fn ->
+        me = self()
+        # the git process group must still go when the caller dies (MuonTrap closes on our exit)
+        spawn(fn ->
+          cref = Process.monitor(caller)
+          wref = Process.monitor(me)
+
+          receive do
+            {:DOWN, ^cref, :process, _, why} -> Process.exit(me, if(why == :normal, do: :kill, else: why))
+            {:DOWN, ^wref, :process, _, _} -> :ok
+          end
+        end)
+
+        exit({:git_result, fun.()})
+      end)
+
+    receive do
+      {:DOWN, ^ref, :process, ^pid, {:git_result, r}} ->
+        r
+
+      {:DOWN, ^ref, :process, ^pid, why} when tries > 1 ->
+        Logger.warning("git call died (#{inspect(why)}), retrying once")
+        exec_isolated(fun, opts, tries - 1)
+
+      {:DOWN, ^ref, :process, ^pid, why} ->
+        {:ok, "git call died: #{inspect(why)}", 127}
+    after
+      limit ->
+        Process.exit(pid, :kill)
+        {:error, :timeout}
+    end
+  end
+
+  defp exec_port(dir, args, opts) do
     timeout = Keyword.get(opts, :timeout, @default_timeout)
     env = env_for(args, Keyword.get(opts, :env, []))
     grace = Polianka.GitLock.grace_ms()

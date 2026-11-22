@@ -194,7 +194,7 @@ defmodule Polianka.Worktrees.Repo do
 
   def handle_info({:DOWN, ref, :process, _, reason}, st) when is_map_key(st.tasks, ref) do
     {tag, st} = pop_task(st, ref)
-    Logger.error("worktrees #{st.repo}: task #{inspect(elem(tag, 0))} crashed: #{inspect(reason)}")
+    Logger.error("worktrees #{st.repo}: task #{inspect(task_name(tag))} crashed: #{inspect(reason)}")
     {:noreply, result(tag, {:error, {:crashed, reason}}, st)}
   end
 
@@ -216,6 +216,10 @@ defmodule Polianka.Worktrees.Repo do
   end
 
   def handle_info(_, st), do: {:noreply, st}
+
+  @doc false
+  def task_name(tag) when is_tuple(tag) and tuple_size(tag) > 0, do: elem(tag, 0)
+  def task_name(tag), do: tag
 
   defp result(:boot_list, {:ok, out}, st) do
     spares =
