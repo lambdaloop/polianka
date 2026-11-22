@@ -174,6 +174,22 @@ defmodule Polianka.Topic.Server do
     end
   end
 
+  @doc "50: the newest `ext_live` a root reported (TS stale.note_live): kept in the store meta for the topic head's stale chip."
+  def ext_live_key, do: "ext_live"
+
+  defp note_ext_live(st, sha) when is_binary(sha) do
+    if Regex.match?(~r/^[0-9A-Za-z._-]{4,64}$/, sha) and function_exported?(st.store, :meta_put, 3) do
+      safe(fn ->
+        if st.store.meta_get(st.store_name, "ext_live") != {:ok, sha} do
+          st.store.meta_put(st.store_name, "ext_live", sha)
+          st.store.meta_put(st.store_name, "ext_live_at", DateTime.utc_now() |> DateTime.to_iso8601())
+        end
+      end)
+    end
+  end
+
+  defp note_ext_live(_, _), do: :ok
+
   defp safe(f) do
     f.()
   rescue
@@ -436,6 +452,7 @@ defmodule Polianka.Topic.Server do
         st = %{st | conn: {pid, ref}, host: host || st.host, hello: %{"gen" => gen, "node" => node}, ext_offline: false}
         ev = build(st, %{"type" => "topic.hello", "payload" => payload, "node" => node, "gen" => gen}, "hub")
         {_, _, st} = do_append(st, [ev])
+        note_ext_live(st, f["ext_live"])
 
         # pending commands: queued ones resent with this gen; sent non-queueable ones are stale
         {pending, st} =

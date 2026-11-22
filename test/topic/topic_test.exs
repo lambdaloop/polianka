@@ -193,6 +193,14 @@ defmodule Polianka.TopicTest do
     assert {{:close, 1001, "hello_timeout"}, _} = WsClient.recv(c, 2_000)
   end
 
+  test "50: hello notes the newest ext_live in the store meta", %{topic: t, port: port} do
+    {_w, _c} = connect(port, t, %{"ext_release" => "old1234", "root_mode" => "release", "ext_live" => "new5678"})
+    assert Polianka.EventStore.meta_get(:topic_test_store, "ext_live") == {:ok, "new5678"}
+    assert {:ok, at} = Polianka.EventStore.meta_get(:topic_test_store, "ext_live_at")
+    assert is_binary(at)
+    assert [%{"payload" => %{"ext_release" => "old1234"}}] = events(t)
+  end
+
   test "hello stores topic.hello, events are acked contiguously", %{topic: t, port: port} do
     {w, c} = connect(port, t)
     assert w["hub_seq_high"] == 0 and w["pending_commands"] == []
