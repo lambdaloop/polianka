@@ -3,6 +3,7 @@
 // (one entry per message) so a restarted host resumes the transcript.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { spawnSync } from "node:child_process";
 
 class FakeSession {
   constructor(file, entries, tools = [], ui = null) {
@@ -67,6 +68,12 @@ class FakeSession {
         this.#emit({ type: "tool_execution_end", toolCallId: id, toolName: t.name, isError: true });
         return `tool ${t.name} error: ${e.message}`;
       }
+    }
+    // "sh:CMD" stands in for pi's bash tool: a child process of the host (inside its sandbox)
+    m = /^sh:(.*)$/s.exec(text);
+    if (m) {
+      const r = spawnSync("sh", ["-c", m[1]], { encoding: "utf8" });
+      return `sh exit=${r.status}: ${(r.stdout ?? "") + (r.stderr ?? "")}`.trim();
     }
     m = /^ui:confirm\s*(.*)$/s.exec(text);
     if (m && this.ui) return `confirmed: ${await this.ui.confirm(m[1], "fake", { timeout: 5000 })}`;
