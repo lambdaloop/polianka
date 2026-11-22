@@ -20,6 +20,10 @@ defmodule PoliankaWeb.NotesHarnessTest do
     assert %{k: "bg", err: false, summary: "846096jihn · ipython · ✓ completed" <> _} = Notes.harness_view(@bg_ok)
     assert %{k: "bg", err: true} = Notes.harness_view(@bg_fail)
     assert %{k: "todo", summary: "2 incomplete · Run full suite, Verify defaults"} = Notes.harness_view(@todo)
+    assert %{k: "agent", label: "message", summary: "hippo · Moved: guard files" <> _} =
+             Notes.harness_view("DM from hippo: Moved: guard files are now in var/wt/guard.\nDone: shell.")
+    assert %{k: "agent", label: "broadcast"} = Notes.harness_view("[2026-11-22T05:15:13Z] Broadcast from tigress: rebase on main")
+    assert Notes.harness_view("DM me later about the guard") == nil
     assert %{k: "resume"} = Notes.harness_view("Resume your task. Your last turn stopped on an error.")
     assert %{k: "todo", label: "lane updated"} = Notes.harness_view("[lane updated by coordinator] Your todo list changed.")
   end

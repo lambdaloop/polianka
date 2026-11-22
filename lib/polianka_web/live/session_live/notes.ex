@@ -200,6 +200,11 @@ defmodule PoliankaWeb.SessionLive.Notes do
         summ = "#{Enum.at(m, 1)} incomplete" <> if(items != [], do: " · " <> Enum.join(items, ", "), else: "")
         minor("todo", "☐", "todo nudge", short(summ, 160), t)
 
+      m = Regex.run(~r/^(DM|Broadcast|Message) from ([^\s:]{1,80})(?: in #?[^\s:]{1,80})?:\s*(.*)/su, tt) ->
+        [_, kind, who, body] = m
+        label = if kind == "Broadcast", do: "broadcast", else: "message"
+        minor("agent", "✉", label, "#{who} · " <> preview(body, 1, 160), t) |> Map.merge(%{exp: true})
+
       String.starts_with?(t, "[lane updated by coordinator]") ->
         minor("todo", "☐", "lane updated", preview(String.replace_prefix(t, "[lane updated by coordinator]", ""), 1, 140), t)
 
