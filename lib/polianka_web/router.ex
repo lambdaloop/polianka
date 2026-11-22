@@ -104,12 +104,6 @@ defmodule PoliankaWeb.Router do
       live "/t/:tid/settings", TopicSettingsLive
       live "/t/:tid/cost", CostLive
       live "/t/:tid/grants", GrantsLive
-      # hub pages C lane
-      live "/t/:tid/subagents", SubagentsLive
-      live "/t/:tid/digest", DigestLive
-      live "/admin", AdminLive
-      live "/prompts", PromptsLive
-      live "/prompts/:hash", PromptsLive
     end
   end
 end
