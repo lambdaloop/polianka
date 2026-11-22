@@ -603,7 +603,7 @@ defmodule PoliankaWeb.SessionLive do
                   placeholder={if @root, do: "Tell the manager what you need…", else: "Message #{g(@s, :name)}…"}></textarea>
                 <div class="bar">
                   <%!-- L3b slot: model + thinking picker --%>
-                  <.live_component :if={@mp} module={@mp} id={"mp-#{@nid}"} node={@s} read={@read} actions={@actions} />
+                  <.live_component :if={@mp} module={@mp} id={"mp-#{@nid}"} form={"mpf-#{@nid}"} node={@s} read={@read} actions={@actions} />
                   <span :if={!@mp} class="chip model" id={"msum-#{@nid}"}><span class="mfull">{model_label(@s)} ▾</span></span>
                   <label class="attach" title="attach files or images"><PoliankaWeb.Sidebar.icon name="clip" /><span class="hide-phone">Attach</span><input type="file" multiple hidden data-attach /></label><span class="attached" id={"attached-#{@nid}"} phx-update="ignore"></span>
                   <.ctx_usage s={@s} nid={@nid} />
@@ -612,6 +612,8 @@ defmodule PoliankaWeb.SessionLive do
               </div>
               <p :if={@send_error} class="banner danger small" id={"senderr-#{@nid}"} phx-click="dismiss_error">{@send_error}</p>
             </form>
+            <%!-- the model picker's own form: outside the composer form (forms can't nest) --%>
+            <PoliankaWeb.Controls.ModelPicker.form_shell :if={@mp} id={"mpf-#{@nid}"} target={"#mp-#{@nid}"} />
           </div>
           {pin_script(@nid)}
         </div>

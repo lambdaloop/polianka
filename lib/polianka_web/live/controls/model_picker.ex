@@ -34,7 +34,8 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     node = socket.assigns.node
     # a node update that reports the model we asked for confirms the switch
     socket =
-      if socket.assigns.state == :pending and get(node, :model) == socket.assigns.sel_model,
+      if socket.assigns.state == :pending and same_model?(get(node, :model), socket.assigns.sel_model) and
+           (is_nil(socket.assigns.sel_thinking) or get(node, :thinking) == socket.assigns.sel_thinking),
         do: assign(socket, state: :applied, state_msg: nil),
         else: socket
 
@@ -60,8 +61,10 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     thinking = params["thinking"] || a.sel_thinking || get(a.node, :thinking)
     nid = get(a.node, :id)
     mod = actions_mod(a)
+    # same model, other thinking level: a thinking switch only (a bare current id has no provider to resend)
+    send_model = if model in [a.cur, get(a.node, :model)], do: nil, else: model
 
-    case safe(fn -> mod.set_model(nid, model, thinking) end) do
+    case safe(fn -> mod.set_model(nid, send_model, thinking) end) do
       {:ok, _cmd} ->
         {:noreply, assign(socket, state: :pending, state_msg: nil, sel_model: model, sel_thinking: thinking)}
 
@@ -104,6 +107,8 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     if p, do: "#{p}/#{id}", else: to_string(id)
   end
 
+  defp same_model?(a, b), do: a == b or (is_binary(a) and is_binary(b) and model_short(a) == model_short(b))
+
   # the session row may carry "claude-opus-4" while the list says "anthropic/claude-opus-4"
   defp match_ref(nil, _), do: nil
   defp match_ref(m, refs) do
@@ -114,7 +119,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
   def render(assigns) do
     a = assigns
     refs = Enum.map(a.models, &ref/1)
-    assigns = assign(assigns, thinks: @thinks, nid: get(a.node, :id), model: get(a.node, :model),
+    assigns = assign(assigns, form: Map.get(a, :form), thinks: @thinks, nid: get(a.node, :id), model: get(a.node, :model),
       thinking: get(a.node, :thinking), cur_listed: a.cur in refs)
 
     ~H"""
@@ -126,29 +131,60 @@ defmodule PoliankaWeb.Controls.ModelPicker do
       <div class="models muted small" phx-click={nil}>
         <div :if={@error} class="warn">{@error}</div>
         <div :if={!@loaded and !@error} class="skeleton w60"></div>
-        <form :if={@loaded} class="mp" data-mp phx-change="change" phx-submit="apply" phx-target={@myself}>
+        <%!-- inside the composer <form> a nested <form> is dropped by the browser: there the fields join an
+             outer `<form id={@form}>` (see form_shell/1) through the `form` attribute --%>
+        <.mp_wrap :if={@loaded} form={@form} myself={@myself}>
           <div class="mp-now small muted" id={"mnow-#{@nid}"}>
             Now: <b>{model_short(@model)}<span :if={@thinking}> · {@thinking}</span></b>
             <button type="button" class="btn sm" phx-click="refresh" phx-target={@myself} phx-disable-with="…" title="Ask jcode to re-discover every provider's models">↻ refresh list</button>
           </div>
           <div class="mp-row">
-            <select name="model" data-mp-model aria-label="model">
+            <select name="model" form={@form} data-mp-model aria-label="model">
               <option :for={m <- @models} value={ref(m)} selected={ref(m) == @sel_model} data-reasoning={if get(m, :reasoning) == false, do: "0"}>{get(m, :name) || get(m, :id)}{if get(m, :tier), do: " · #{get(m, :tier)}"}{if ref(m) == @dflt, do: " · default"}</option>
               <option :if={@cur && !@cur_listed} value={@cur} selected={@sel_model == @cur}>{model_short(@cur)} · current (not in the available list)</option>
             </select>
-            <select name="thinking" data-mp-think aria-label="thinking level">
+            <select name="thinking" form={@form} data-mp-think aria-label="thinking level">
               <option :for={l <- @thinks} value={l} selected={l == @sel_thinking}>{l}{if l == @dflt_thinking, do: " · default"}</option>
             </select>
-            <button type="submit" class="btn primary" phx-disable-with="Apply">Apply</button>
+            <button type="submit" form={@form} class="btn primary" phx-disable-with="Apply">Apply</button>
           </div>
           <div id={"mstate-#{@nid}"} class={"mstate #{@state}"} aria-live="polite">
             <span :if={@state == :pending}>switching to {model_short(@sel_model)} · {@sel_thinking}…</span>
             <span :if={@state == :applied}>✓ now {model_short(@model)} · {@thinking}</span>
             <span :if={@state == :failed} class="warn">failed: {@state_msg}</span>
           </div>
-        </form>
+        </.mp_wrap>
       </div>
     </details>
+    """
+  end
+
+  attr :form, :string, default: nil
+  attr :myself, :any, required: true
+  slot :inner_block, required: true
+
+  defp mp_wrap(%{form: nil} = assigns) do
+    ~H"""
+    <form class="mp" data-mp phx-change="change" phx-submit="apply" phx-target={@myself}>{render_slot(@inner_block)}</form>
+    """
+  end
+
+  defp mp_wrap(assigns) do
+    ~H"""
+    <div class="mp" data-mp>{render_slot(@inner_block)}</div>
+    """
+  end
+
+  @doc """
+  The empty form the picker's fields submit through when the picker sits inside another form (the composer):
+  render it outside that form with the same `form` id the picker got and `target` = the picker's DOM id.
+  """
+  attr :id, :string, required: true
+  attr :target, :string, required: true
+
+  def form_shell(assigns) do
+    ~H"""
+    <form id={@id} class="mp-shell" hidden phx-change="change" phx-submit="apply" phx-target={@target}></form>
     """
   end
 end

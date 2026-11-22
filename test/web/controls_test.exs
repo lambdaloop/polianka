@@ -71,6 +71,22 @@ defmodule PoliankaWeb.ControlsTest do
       assert s.assigns.state == :applied
     end
 
+    test "inside the composer form: no nested form, fields and Apply point at the outside shell form" do
+      s = sock(ModelPicker, %{id: "mp-n_1", form: "mpf-n_1", node: @node, read: Fake, actions: Fake})
+      {:noreply, s} = ModelPicker.handle_event("open", %{}, s)
+      h = html(ModelPicker, s)
+      refute h =~ "<form"
+      assert h =~ ~s(name="model" form="mpf-n_1") and h =~ ~s(name="thinking" form="mpf-n_1")
+      assert h =~ ~r/type="submit" form="mpf-n_1"/
+      shell = render_component(&ModelPicker.form_shell/1, id: "mpf-n_1", target: "#mp-n_1")
+      assert shell =~ ~s(id="mpf-n_1") and shell =~ ~s(phx-submit="apply") and shell =~ ~s(phx-target="#mp-n_1")
+      # same model, other thinking level: a thinking switch only; a bare row model confirms the provider ref
+      {:noreply, s} = ModelPicker.handle_event("apply", %{"model" => "anthropic/claude-opus-4", "thinking" => "high"}, s)
+      assert_received {:set_model, "n_1", nil, "high"}
+      {:ok, s} = ModelPicker.update(%{node: %{@node | thinking: "high"}}, s)
+      assert s.assigns.state == :applied
+    end
+
     test "offline read shows the error, never crashes" do
       s = sock(ModelPicker, %{id: "mp", node: %{@node | id: "n_off"}, read: Fake, actions: Fake})
       {:noreply, s} = ModelPicker.handle_event("open", %{}, s)
