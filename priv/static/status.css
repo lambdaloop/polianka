@@ -1,0 +1,37 @@
+/* Running vs idle contrast (Lili, 2026-11-22): running rows get a bright pulsing dot, an accent bar and a bright,
+   heavier name; idle rows a hollow dot and a dimmed name; rows waiting on Lili an amber bar. Loaded after core.css. */
+:root{--run:#3b9bff;--run-glow:color-mix(in srgb,var(--run) 45%,transparent);--wait:#f5a623}
+@media (prefers-color-scheme:light){:root{--run:#0a6cff;--wait:#c77700}}
+:root[data-theme=light]{--run:#0a6cff;--wait:#c77700}
+:root[data-theme=dark]{--run:#3b9bff;--wait:#f5a623}
+
+.dot.s-working{background:var(--run);width:10px;height:10px;box-shadow:0 0 0 3px var(--run-glow),0 0 8px var(--run)}
+#side .dot.s-working{animation:st-run 1.6s ease-in-out infinite}
+@keyframes st-run{0%,100%{box-shadow:0 0 0 2px var(--run-glow),0 0 6px var(--run)}50%{box-shadow:0 0 0 5px transparent,0 0 12px var(--run)}}
+@media (prefers-reduced-motion:reduce){#side .dot.s-working{animation:none}}
+
+.dot.s-idle{background:transparent;border:1.5px solid color-mix(in srgb,var(--grey) 80%,transparent);width:9px;height:9px;box-sizing:border-box}
+.dot.s-needs_you,.dot.s-waiting_ask{background:var(--wait);box-shadow:0 0 0 3px color-mix(in srgb,var(--wait) 35%,transparent)}
+
+.sb-row.sess{position:relative}
+.sb-row.sess:has(.s-working){background:color-mix(in srgb,var(--run) 11%,transparent)}
+.sb-row.sess:has(.s-working)::before,.sb-row.sess:has(.s-needs_you)::before,.sb-row.sess:has(.s-waiting_ask)::before{
+  content:"";position:absolute;left:0;top:3px;bottom:3px;width:3px;border-radius:2px;background:var(--run)}
+.sb-row.sess:has(.s-needs_you)::before,.sb-row.sess:has(.s-waiting_ask)::before{background:var(--wait)}
+.sb-row.sess:has(.s-needs_you),.sb-row.sess:has(.s-waiting_ask){background:color-mix(in srgb,var(--wait) 10%,transparent)}
+.sb-row.sess:has(.s-working) .name,.sb-row.sess:has(.s-needs_you) .name,.sb-row.sess:has(.s-waiting_ask) .name{font-weight:500;opacity:1}
+.sb-row.sess:has(.s-idle):not(:has(.sb-jobs)) .name,.sb-row.sess:has(.s-paused):not(:has(.sb-jobs)) .name{opacity:.58}
+.sb-row.sess:has(.s-idle):hover .name,.sb-row.sess.sel:has(.s-idle) .name{opacity:.9}
+
+/* Third state (Lili): idle, but with live jobs (bg tasks, swarm workers, armed watches; the same count as the
+   ⧗ marker .sb-jobs). Between running and fully idle: a blue ring breathing slowly, a thin dashed bar, the name
+   at near full strength, the ⧗ in the running colour. Fully idle rows stay hollow grey and dimmed. */
+.sb-row.sess:has(.s-idle):has(.sb-jobs) .dot,.sb-row.sess:has(.s-paused):has(.sb-jobs) .dot{
+  background:color-mix(in srgb,var(--run) 25%,transparent);border:1.5px solid var(--run);width:9px;height:9px;box-sizing:border-box}
+#side .sb-row.sess:has(.s-idle):has(.sb-jobs) .dot,#side .sb-row.sess:has(.s-paused):has(.sb-jobs) .dot{animation:st-jobs 3.2s ease-in-out infinite}
+@keyframes st-jobs{0%,100%{box-shadow:0 0 0 0 transparent}50%{box-shadow:0 0 0 3px var(--run-glow)}}
+@media (prefers-reduced-motion:reduce){#side .sb-row.sess:has(.sb-jobs) .dot{animation:none}}
+.sb-row.sess:has(.s-idle):has(.sb-jobs)::before,.sb-row.sess:has(.s-paused):has(.sb-jobs)::before{
+  content:"";position:absolute;left:0;top:5px;bottom:5px;width:0;border-left:2px dashed color-mix(in srgb,var(--run) 70%,transparent)}
+.sb-row.sess:has(.s-idle):has(.sb-jobs) .name,.sb-row.sess:has(.s-paused):has(.sb-jobs) .name{opacity:1;font-weight:500}
+.sb-row.sess:has(.s-idle) .sb-jobs,.sb-row.sess:has(.s-paused) .sb-jobs{color:var(--run);opacity:1}

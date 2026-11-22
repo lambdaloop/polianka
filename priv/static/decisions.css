@@ -1,0 +1,27 @@
+/* Top-bar Decisions control (PoliankaWeb.Components.Decisions) */
+.dec{position:relative;display:inline-block}
+.dec>summary{list-style:none;cursor:pointer}
+.dec>summary::-webkit-details-marker{display:none}
+.dec-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;
+  border:1px solid color-mix(in srgb,var(--wait,#e0a020) 60%,transparent);
+  background:color-mix(in srgb,var(--wait,#e0a020) 14%,transparent);font-size:13px;white-space:nowrap}
+.dec-dot{width:8px;height:8px;border-radius:50%;background:var(--wait,#e0a020)}
+.dec-n{font-variant-numeric:tabular-nums}
+.dec[open]>.dec-chip{background:color-mix(in srgb,var(--wait,#e0a020) 26%,transparent)}
+.dec-pop{position:absolute;right:0;top:calc(100% + 6px);z-index:60;width:min(480px,92vw);
+  max-height:70vh;overflow:auto;padding:8px;border-radius:10px;background:var(--bg,#16161a);
+  border:1px solid var(--line,#333);box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.dec-head{padding:2px 4px 6px}
+.dec-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.dec-item{border-top:1px solid var(--line,#333);padding-top:6px}
+.dec-item:first-child{border-top:0;padding-top:0}
+.dec-meta{display:flex;gap:8px;align-items:baseline;padding:0 4px 4px}
+.dec-from{font-weight:600}
+.dec-jump{margin-left:auto}
+.dec-item .card.ask{margin:0}
+/* the popover copy is answered in place: no click-to-open popup there */
+.dec-item .card.ask[data-pop]{cursor:default}
+@media (max-width:700px){
+  .dec-lbl{display:none}
+  .dec-pop{position:fixed;left:6px;right:6px;top:52px;width:auto;max-height:calc(100vh - 70px)}
+}

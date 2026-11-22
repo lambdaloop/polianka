@@ -1,0 +1,259 @@
+{
+ "cases": [
+  {
+   "name": "Start card of this build",
+   "mode": "build",
+   "access": {
+    "write": [
+     "polianka/hub/**",
+     "polianka/ext/**",
+     "polianka/e2e/**",
+     "polianka/dev/reports/ux_decisions.md",
+     "dev/specs/**",
+     "docs/**"
+    ],
+    "cwd": "polianka",
+    "commit": true,
+    "network": "hub-only",
+    "notes": "Network is only for loopback to the live hub."
+   },
+   "line": "in polianka/ · changes hub code, ext code, e2e tests, the ux decision notes, spec drafts · ⚠ outside polianka/: docs · commits · loopback network",
+   "parts": [
+    "Works in: polianka/",
+    "Can change: hub code, ext code, e2e tests, the ux decision notes, spec drafts, docs",
+    "Can: commit ✓ · network (loopback only) · background jobs ✗ · delete files (no asking)",
+    "Notes: Network is only for loopback to the live hub.",
+    "Heads-up: can change files outside polianka/"
+   ],
+   "chip": "in polianka/ · hub code, ext code +4 · commits · net loopback",
+   "risks": [
+    "outside"
+   ]
+  },
+  {
+   "name": "calibration fix, one folder",
+   "mode": "build",
+   "access": {
+    "write": [
+     "src/calib/**"
+    ],
+    "commit": true,
+    "network": "hub-only"
+   },
+   "line": "changes src/calib/** · commits · loopback network",
+   "parts": [
+    "Works in: the folder root",
+    "Can change: src/calib/**",
+    "Can: commit ✓ · network (loopback only) · background jobs ✗ · delete files (no asking)"
+   ],
+   "chip": "src/calib/** · commits · net loopback",
+   "risks": []
+  },
+  {
+   "name": "research read-only",
+   "mode": "research",
+   "access": {
+    "write": [],
+    "network": "on"
+   },
+   "line": "read-only · full network",
+   "parts": [
+    "Works in: the folder root",
+    "Can change: nothing (read-only)",
+    "Can: commit ✗ · network (full) · background jobs ✗"
+   ],
+   "chip": "read-only · net on",
+   "risks": []
+  },
+  {
+   "name": "ops with data and jobs",
+   "mode": "ops",
+   "access": {
+    "write": [],
+    "data_write": [
+     "/nrs/lab/run7/**"
+    ],
+    "jobs": true,
+    "job_hosts": [
+     "login1",
+     "login2"
+    ],
+    "confirm_deletes": true,
+    "network": "on"
+   },
+   "line": "read-only · data: /nrs/lab/run7/** · full network · background jobs (login1, login2) · asks before deleting",
+   "parts": [
+    "Works in: the folder root",
+    "Can change: nothing (read-only)",
+    "Can change data: /nrs/lab/run7/**",
+    "Can: commit ✗ · network (full) · background jobs ✓ (login1, login2) · delete files (asks first)"
+   ],
+   "chip": "read-only · data /nrs/lab/run7/** · jobs · net on · deletes: ask",
+   "risks": []
+  },
+  {
+   "name": "ops that skips the delete prompt",
+   "mode": "ops",
+   "access": {
+    "write": [
+     "analysis/**"
+    ],
+    "cwd": "analysis",
+    "jobs": true,
+    "confirm_deletes": false,
+    "network": "on"
+   },
+   "line": "in analysis/ · changes all of analysis/ · full network · background jobs · ⚠ deletes without asking",
+   "parts": [
+    "Works in: analysis/",
+    "Can change: all of analysis/",
+    "Can: commit ✗ · network (full) · background jobs ✓ · delete files (no asking)",
+    "Heads-up: deletes files without asking"
+   ],
+   "chip": "in analysis/ · all of analysis/ · jobs · net on",
+   "risks": [
+    "delete"
+   ]
+  },
+  {
+   "name": "build with full network and jobs",
+   "mode": "build",
+   "access": {
+    "write": [
+     "hub/src/a.py",
+     "hub/tests/t.py",
+     "docs/**"
+    ],
+    "commit": true,
+    "network": "on",
+    "jobs": true
+   },
+   "line": "changes hub code, hub tests, docs · commits · ⚠ full network · ⚠ background jobs",
+   "parts": [
+    "Works in: the folder root",
+    "Can change: hub code, hub tests, docs",
+    "Can: commit ✓ · network (full) · background jobs ✓ · delete files (no asking)",
+    "Heads-up: full network access; can run background jobs"
+   ],
+   "chip": "hub code, hub tests +1 · commits · jobs · net on",
+   "risks": [
+    "network",
+    "jobs"
+   ]
+  },
+  {
+   "name": "whole folder",
+   "mode": "build",
+   "access": {
+    "write": [
+     "**"
+    ],
+    "commit": true,
+    "network": "hub-only"
+   },
+   "line": "⚠ changes the whole folder · commits · loopback network · ⚠ deletes without asking",
+   "parts": [
+    "Works in: the folder root",
+    "Can change: the whole folder",
+    "Can: commit ✓ · network (loopback only) · background jobs ✗ · delete files (no asking)",
+    "Heads-up: can change everything in the folder; deletes files without asking"
+   ],
+   "chip": "the whole folder · commits · net loopback",
+   "risks": [
+    "root",
+    "delete"
+   ]
+  },
+  {
+   "name": "writes outside the folder",
+   "mode": "build",
+   "access": {
+    "write": [
+     "/etc/x/**",
+     "/tmp/scratch/**",
+     "polianka/hub/**"
+    ],
+    "cwd": "polianka",
+    "commit": true,
+    "network": "hub-only",
+    "confirm_deletes": true
+   },
+   "line": "in polianka/ · changes /tmp, hub code · ⚠ outside the folder: /etc/x/** · commits · loopback network · asks before deleting",
+   "parts": [
+    "Works in: polianka/",
+    "Can change: /etc/x/**, /tmp, hub code",
+    "Can: commit ✓ · network (loopback only) · background jobs ✗ · delete files (asks first)",
+    "Heads-up: can change files outside the folder"
+   ],
+   "chip": "in polianka/ · /etc/x/**, /tmp +1 · commits · net loopback · deletes: ask",
+   "risks": [
+    "abs"
+   ]
+  },
+  {
+   "name": "unknown paths stay raw, no mode",
+   "mode": null,
+   "access": {
+    "write": [
+     "src/a/**",
+     "src/b/**",
+     "src/c/**",
+     "src/d/**",
+     "src/e/**",
+     "protocol/**",
+     "scripts/x.sh"
+    ],
+    "commit": false,
+    "network": "off"
+   },
+   "line": "changes src/a/**, src/b/**, src/c/**, src/d/** +3 more",
+   "parts": [
+    "Works in: the folder root",
+    "Can change: src/a/**, src/b/**, src/c/**, src/d/**, src/e/**, protocol schemas, scripts",
+    "Can: commit ✗ · network ✗ · background jobs ✗ · delete files (no asking)"
+   ],
+   "chip": "src/a/**, src/b/** +5",
+   "risks": []
+  },
+  {
+   "name": "session's own folder",
+   "mode": "build",
+   "access": {
+    "write": [
+     "polianka",
+     "polianka/hub/**"
+    ],
+    "cwd": "polianka",
+    "commit": true,
+    "network": "hub-only"
+   },
+   "line": "in polianka/ · changes all of polianka/, hub code · commits · loopback network",
+   "parts": [
+    "Works in: polianka/",
+    "Can change: all of polianka/, hub code",
+    "Can: commit ✓ · network (loopback only) · background jobs ✗ · delete files (no asking)"
+   ],
+   "chip": "in polianka/ · all of polianka/, hub code · commits · net loopback",
+   "risks": []
+  }
+ ],
+ "friendly": {
+  "polianka/hub/**": "hub code",
+  "polianka/hub/src/x.py": "hub code",
+  "hub/tests/test_x.py": "hub tests",
+  "polianka/ext/**": "ext code",
+  "ext/test/a.test.ts": "ext tests",
+  "polianka/e2e/**": "e2e tests",
+  "polianka/dev/reports/ux_decisions.md": "the ux decision notes",
+  "dev/reports/other.md": "dev reports",
+  "dev/specs/**": "spec drafts",
+  "docs/a.md": "docs",
+  "scripts/x.sh": "scripts",
+  "protocol/schemas/a.json": "protocol schemas",
+  "**": "the whole folder",
+  "/tmp/x": "/tmp",
+  "/nrs/a": "/nrs/a",
+  "src/calib/**": "src/calib/**",
+  "other/x": "other/x"
+ }
+}

@@ -18,11 +18,15 @@ defmodule PoliankaWeb.Layouts do
         <link rel="stylesheet" href="/static/shell.css" />
         <link rel="stylesheet" href="/static/cards.css" />
         <link rel="stylesheet" href="/static/jobs.css" />
+        <link rel="stylesheet" href="/static/start_card.css" />
         <link rel="stylesheet" href="/static/ptable.css" />
+        <link rel="stylesheet" href="/static/status.css" />
+        <link rel="stylesheet" href="/static/decisions.css" />
         <script defer src="/assets/phoenix/phoenix.min.js"></script>
         <script defer src="/assets/lv/phoenix_live_view.min.js"></script>
         <script defer src="/static/app.js"></script>
         <script defer src="/static/jobs.js"></script>
+        <script defer src="/static/start_card.js"></script>
         <script defer src="/static/attach.js"></script>
         <script defer src="/static/presence.js"></script>
       </head>
@@ -58,6 +62,7 @@ defmodule PoliankaWeb.Layouts do
       </div>
     </div>
     <div id="plk-toasts" class="fb-toasts" aria-live="polite"></div>
+    <.live_component :if={@side && Process.get(:plk_side_menu)} module={PoliankaWeb.Controls.SideMenu} id="side-smenu" />
     """
   end
 
@@ -99,7 +104,11 @@ defmodule PoliankaWeb.Layouts do
     if(el=x.closest('.ht-tw')){e.preventDefault();var hn=el.closest('.ht-node'),st=J(KH,{o:{},d:0});st.o[hn.dataset.key]=hn.classList.contains('open')?0:1;S(KH,st);applyHome();return}
     if(x.closest('[data-done-all]')){var s2=J(KH,{o:{},d:0});s2.d=s2.d?0:1;S(KH,s2);applyHome();return}
     document.querySelectorAll('details.menu[open]').forEach(function(m){if(!m.contains(x))m.open=false})});
-  document.addEventListener('keydown',function(e){if(e.key==='Escape'){document.body.classList.remove('drawer-open');document.querySelectorAll('details.menu[open]').forEach(function(m){m.open=false})}});
+  // model picker: its `open` is client-owned (ignored by LiveView patches), so close it on any outside press
+  document.addEventListener('pointerdown',function(e){document.querySelectorAll('details.modelsel[open]').forEach(function(m){if(!m.contains(e.target))m.open=false})},true);
+  document.addEventListener('contextmenu',function(e){var r=e.target.closest&&e.target.closest('#side .sb-row.sess');if(!r||e.shiftKey)return;var b=r.querySelector('.sb-more');if(!b)return;e.preventDefault();b.click()});
+  (function(){var t=null,fired=false;document.addEventListener('touchstart',function(e){var r=e.target.closest&&e.target.closest('#side .sb-row.sess');if(!r)return;fired=false;t=setTimeout(function(){var b=r.querySelector('.sb-more');if(b){fired=true;b.click()}},550)},{passive:true});['touchend','touchmove','touchcancel'].forEach(function(n){document.addEventListener(n,function(e){clearTimeout(t);if(n==='touchend'&&fired){e.preventDefault();fired=false}},{passive:false})})})();
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'){document.body.classList.remove('drawer-open');document.querySelectorAll('details.menu[open],details.modelsel[open]').forEach(function(m){m.open=false})}});
   window.addEventListener('phx:page-loading-stop',function(){document.body.classList.remove('drawer-open');applySide()});
   })();
   """

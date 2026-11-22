@@ -39,7 +39,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
     a = socket.assigns
     nid = get(a.node, :id)
     mod = actions_mod(a)
-    fun = String.to_existing_atom(op)
+    fun = op_atom(op)
 
     case safe(fn -> apply(mod, fun, [nid]) end) do
       {:ok, _} ->
@@ -61,7 +61,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
       case op do
         "relaunch" -> {:relaunch_root, fn -> mod.relaunch_root(tid) end}
         "handoff" -> {:handoff, fn -> mod.handoff(nid, p["when"] || "after_task") end}
-        o -> {String.to_existing_atom(o), fn -> apply(mod, String.to_existing_atom(o), [nid]) end}
+        o -> {op_atom(o), fn -> apply(mod, op_atom(o), [nid]) end}
       end
 
     done(socket, fun, nid, safe(call))
@@ -77,6 +77,12 @@ defmodule PoliankaWeb.Controls.SessionMenu do
 
   def handle_event("complete", _p, socket), do: {:noreply, assign(socket, completing: true)}
   def handle_event("close", _p, socket), do: {:noreply, assign(socket, show: false, completing: false)}
+
+  # literal atoms: String.to_existing_atom/1 crashed the LiveView on a fresh node, before the
+  # Actions module (which defines these function names) was loaded
+  @ops %{"abort" => :abort, "resume" => :resume, "kill" => :kill, "reopen" => :reopen, "archive" => :archive,
+         "unarchive" => :unarchive, "pause" => :pause, "clear_queue" => :clear_queue, "send_now" => :send_now}
+  defp op_atom(op), do: Map.fetch!(@ops, op)
 
   defp done(socket, fun, id, res) do
     case res do
@@ -118,7 +124,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
 
     ~H"""
     <div id={@id}>
-      <dialog :if={@show and not @completing} class="cdlg smenu" id={"#{@id}-dlg"} open data-autoshow aria-labelledby={"#{@id}-h"}>
+      <dialog :if={@show and not @completing} class="cdlg smenu" id={"#{@id}-dlg"} open data-autoshow phx-window-keydown={@close} phx-key="Escape" aria-labelledby={"#{@id}-h"}>
         <div class="cdlg-body">
           <h2 id={"#{@id}-h"}><span :if={@status == "complete"} class="done-ck" aria-label="complete">✔</span> {@name}</h2>
           <p :if={@status == "complete" and get(@node, :outcome)} class="small muted">{get(@node, :outcome)}</p>
@@ -146,7 +152,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
       </dialog>
       <.live_component :if={@show and @completing} module={PoliankaWeb.Controls.CompleteDialog} id={"#{@id}-cmpl"}
         node={@node} live_kids={@live_kids} outcome={@outcome} actions={@actions_override} notify={@notify}
-        on_close={JS.push("close", target: @myself)} />
+        on_close={@on_close || JS.push("close", target: @myself)} />
     </div>
     """
   end

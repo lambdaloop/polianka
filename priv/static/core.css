@@ -2472,3 +2472,19 @@ a:hover>.rp-ic,button:hover>.rp-ic,a.rx-open:hover::before,.rptr a:hover .ptr-k:
 /* jcode harness notifications (user-role) rendered as quiet notes */
 .entry.hnotes{display:block;margin:0}
 .entry.hnotes>.entry.mnr .mnr-d pre{white-space:pre-wrap;max-height:26em;overflow:auto;font-size:var(--fs-sm)}
+
+/* session header chip popovers (view filter, cost, access): toggled by JS ops in SessionLive.shead */
+.chpop-anchor{position:relative;display:inline-flex}
+.chpop{position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:180px;max-width:min(92vw,420px);max-height:72vh;overflow:auto;background:var(--surface);border:1px solid var(--line-2);border-radius:10px;box-shadow:var(--shadow-lg);padding:6px;display:flex;flex-direction:column;gap:2px}
+.chpop[hidden]{display:none}
+.chpop.apop{min-width:min(92vw,360px);padding:8px 10px}
+.chpop-h{font-weight:600;font-size:.85em;padding:2px 4px 6px}
+.chpop.vpop button{all:unset;cursor:pointer;padding:6px 10px;border-radius:6px}
+.chpop.vpop button:hover,.chpop.vpop button[aria-pressed=true]{background:var(--line)}
+.chpop .kv{display:flex;justify-content:space-between;gap:12px;padding:3px 4px}
+@media (max-width:640px){.chpop{position:fixed;left:8px;right:8px;top:auto;bottom:8px;max-width:none}}
+/* transcript view filter (html[data-txf], set by app.js) */
+html[data-txf=msgs] .tx .entry:not(.user):not(.assistant):not(.hnotes){display:none}
+html[data-txf=notools] .tx .entry.tool,html[data-txf=notools] .tx .entry.folded{display:none}
+html[data-txf=nothink] .tx .entry.thinking{display:none}
+html[data-txf=errors] .tx .entry:not(.tool.err){display:none}

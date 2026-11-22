@@ -46,6 +46,8 @@ defmodule PoliankaWeb.Router do
     patch "/api/uploads/:uid", UploadController, :chunk
     post "/api/nodes/:nid/visible", PresenceController, :visible
     get "/frag/jobs/:nid", JobsController, :show
+    get "/frag/start/:aid", StartCardController, :show
+    post "/frag/start/:aid/answer", StartCardController, :answer
     get "/blob/:sha", BlobController, :show
     get "/blob/:sha/d/:kind", BlobController, :derivative
     live_dashboard "/dashboard", metrics: Polianka.Telemetry

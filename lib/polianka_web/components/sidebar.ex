@@ -15,6 +15,8 @@ defmodule PoliankaWeb.Sidebar do
   # ------------------------------------------------------------------ lifecycle
 
   def on_mount(:default, params, _session, socket) do
+    # tells Layouts.app this process is a live page that can host the sidebar ⋯ menu component
+    Process.put(:plk_side_menu, true)
     if connected?(socket), do: Pages.subscribe("topics")
 
     socket =
@@ -493,7 +495,8 @@ defmodule PoliankaWeb.Sidebar do
         </a>
         <a :if={@s[:report]} class="sb-rp" href={"#{@s.href}/report"} tabindex="-1" title={"#{@s.name}: open its report"}><span class="rp-ic" aria-hidden="true">📑</span></a>
         <PoliankaWeb.Components.Jobs.marker badge={PoliankaWeb.Components.Jobs.of(@s)} nid={to_string(@s.id)} name={to_string(@s.name)} tabindex="-1" />
-        <button type="button" class="sb-more" tabindex="-1" title={"More for #{@s.name}…"}>⋯</button>
+        <button type="button" class="sb-more" tabindex="-1" title={"More for #{@s.name}…"} aria-label={"More for #{@s.name}"}
+          phx-click={Phoenix.LiveView.JS.push("open", value: %{id: to_string(@s.id)}, target: "#side-smenu")}>⋯</button>
       </div>
       <div :if={@s.kids != []} class="sb-kids" role="group"><.sess :for={k <- @s.kids} s={k} /></div>
     </div>

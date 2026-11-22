@@ -14,6 +14,7 @@ defmodule PoliankaWeb.SessionLive do
   * controls (lane L3b): ModelPicker in the composer bar, SessionMenu behind ⋯
   """
   use Phoenix.LiveView
+  on_mount PoliankaWeb.JobSheet
   import PoliankaWeb.SessionLive.Components
   alias PoliankaWeb.Components.Data
   import Data, only: [g: 2]
@@ -453,7 +454,8 @@ defmodule PoliankaWeb.SessionLive do
     {:noreply, assign(socket, send_error: match?({:error, _}, res) && PoliankaWeb.Controls.Helpers.err_text(elem(res, 1)))}
   end
 
-  def handle_event("menu", _p, socket), do: {:noreply, assign(socket, menu_open: !socket.assigns.menu_open)}
+  # ⋯ sends open=1; the sheet's Close / Esc send no value (closes). Explicit state, so a client-side close never desyncs it.
+  def handle_event("menu", p, socket), do: {:noreply, assign(socket, menu_open: p["open"] in ["1", true])}
   def handle_event("dismiss_error", _p, socket), do: {:noreply, assign(socket, send_error: nil)}
 
   @impl true
@@ -468,7 +470,7 @@ defmodule PoliankaWeb.SessionLive do
     if to_string(node) == socket.assigns.nid, do: {:noreply, on_ext_stream(socket, ev)}, else: {:noreply, socket}
   end
 
-  def handle_info({:control_done, _op, _nid}, socket), do: {:noreply, refresh_node(socket)}
+  def handle_info({:control_done, _op, _nid}, socket), do: {:noreply, socket |> assign(menu_open: false) |> refresh_node()}
   def handle_info(:resync, socket), do: {:noreply, if(socket.assigns.node, do: resync(socket), else: socket)}
   def handle_info(_, socket), do: {:noreply, socket}
 
@@ -557,13 +559,13 @@ defmodule PoliankaWeb.SessionLive do
       cur_topic={assigns[:cur_topic] || topic_id(@node)}
     >
       <:crumbs><a href={"/t/#{@tid}"}>{@tname}</a><span class="sep">›</span>{g(@s, :name)}</:crumbs>
-      <.shead :if={!@root} s={@s} nid={@nid} tid={@tid} tname={@tname} root={false} online={assigns[:topic_online] != false} jobs={assigns[:jobs] || 0} jb={assigns[:jb]} has_report={assigns[:has_report] || false} />
+      <.shead :if={!@root} s={@s} nid={@nid} tid={@tid} tname={@tname} root={false} online={assigns[:topic_online] != false} jobs={assigns[:jobs] || 0} jb={assigns[:jb]} has_report={assigns[:has_report] || false} dec={@asks} names={dec_names(@cards)} />
       <%!-- L3b slot: session menu (resume / kill / reopen / complete) --%>
       <.live_component :if={@sm && @menu_open} module={@sm} id="smenu" node={Map.merge(%{"topic" => @tid, "topic_name" => @tname}, Map.new(@s, fn {k, v} -> {to_string(k), v} end))} show={true}
         actions={@actions} notify={self()} on_close={Phoenix.LiveView.JS.push("menu")} />
       <div class={"session-grid#{if @root, do: " qgrid"}"} id={"sg-#{@nid}"} data-pane="chat">
         <div class={"tx#{if @root, do: " qchat"}"} data-transcript-node={@nid} data-root={@root && "1"}>
-          <.shead :if={@root} s={@s} nid={@nid} tid={@tid} tname={@tname} root={true} online={assigns[:topic_online] != false} jobs={assigns[:jobs] || 0} jb={assigns[:jb]} has_report={assigns[:has_report] || false} />
+          <.shead :if={@root} s={@s} nid={@nid} tid={@tid} tname={@tname} root={true} online={assigns[:topic_online] != false} jobs={assigns[:jobs] || 0} jb={assigns[:jb]} has_report={assigns[:has_report] || false} dec={@asks} names={dec_names(@cards)} />
           <div :if={@root} class="hdr-ops row">
             <button class="btn sm ghost" phx-click="topic_op" phx-value-op="pause_all">⏸ Pause all</button>
             <button class="btn sm ghost" phx-click="topic_op" phx-value-op="resume_all">▶ Resume all</button>
@@ -614,6 +616,7 @@ defmodule PoliankaWeb.SessionLive do
         </div>
         <%!-- manager page: asks, access, Start and action cards and their outcomes sit inline in the transcript at their time (Timeline.cards), no separate rail --%>
       </div>
+      <PoliankaWeb.JobSheet.sheet nid={@nid} job={@job_sheet} />
     </PoliankaWeb.Layouts.app>
     """
   end
@@ -644,6 +647,8 @@ defmodule PoliankaWeb.SessionLive do
   attr :jobs, :integer, default: 0
   attr :jb, :any, default: nil
   attr :has_report, :boolean, default: false
+  attr :dec, :list, default: [], doc: "open asks for the top-bar Decisions control"
+  attr :names, :map, default: %{}
 
   defp shead(assigns) do
     s = assigns.s
@@ -661,6 +666,8 @@ defmodule PoliankaWeb.SessionLive do
         slabel: if(disp == "complete", do: "✔Completed", else: disp |> String.replace("_", " ") |> String.capitalize()),
         cost: shown,
         sigma: roll && cost && roll > cost + 0.005,
+        own_cost: cost,
+        roll: roll,
         harness: g(s, :harness),
         mode: g(s, :mode),
         online: online,
@@ -680,20 +687,46 @@ defmodule PoliankaWeb.SessionLive do
           <span :if={!@online} class="chip warn" title="the workstation is not connected; you are looking at the last copy">offline</span>
         </div>
         <div class="sh-side">
+          <PoliankaWeb.Components.Decisions.chip open={@dec} names={@names} nid={@nid} tid={@tid} />
           <a :if={@has_report} class="btn primary sm rep-btn" href={"/n/#{@nid}/report"}><span class="rp-ic" aria-hidden="true">📑</span> Report</a>
-          <button :if={@access} type="button" class="chip acc" id={"accchip-#{@nid}"} title="access"><PoliankaWeb.Sidebar.icon name="lock" /><span class="acc-k">Access</span></button>
+          <span :if={@access} class="chpop-anchor" phx-click-away={pop_hide("accpop-#{@nid}")}>
+            <button type="button" class="chip acc" id={"accchip-#{@nid}"} title="access" aria-haspopup="true" aria-controls={"accpop-#{@nid}"}
+              phx-click={pop_toggle("accpop-#{@nid}")}><PoliankaWeb.Sidebar.icon name="lock" /><span class="acc-k">Access</span></button>
+            <div class="chpop apop" id={"accpop-#{@nid}"} hidden phx-window-keydown={pop_hide("accpop-#{@nid}")} phx-key="Escape">
+              <div class="chpop-h">Access</div>
+              <.live_component module={PoliankaWeb.Controls.AccessEditor} id={"acc-ed-#{@nid}"} node={@s} notify={self()} />
+            </div>
+          </span>
           <PoliankaWeb.Components.Jobs.chip :if={@jb} badge={@jb} nid={@nid} />
           <button :if={!@jb and @jobs > 0} type="button" class="chip jobs" data-jobs-pop={@nid} title={"#{@jobs} job(s) running"}>⧗ <span class="jn">{@jobs}</span></button>
-          <button :if={!@root} type="button" class="chip view" data-chpop={"viewpop-#{@nid}"}><span data-view-l>Everything</span> ▾</button>
-          <button :if={@cost} type="button" class="cost" title={"Cost so far#{if @sigma, do: " (incl. sub-sessions)"}"}>{PoliankaWeb.Sidebar.money(@cost)}{if @sigma, do: " Σ"}</button>
+          <span :if={!@root} class="chpop-anchor" phx-click-away={pop_hide("viewpop-#{@nid}")}>
+            <button type="button" class="chip view" aria-haspopup="true" aria-controls={"viewpop-#{@nid}"} phx-click={pop_toggle("viewpop-#{@nid}")}><span data-view-l>Everything</span> ▾</button>
+            <div class="chpop vpop" id={"viewpop-#{@nid}"} hidden phx-window-keydown={pop_hide("viewpop-#{@nid}")} phx-key="Escape">
+              <button :for={{k, l} <- [{"all", "Everything"}, {"msgs", "Messages"}, {"notools", "No tools"}, {"nothink", "No thinking"}, {"errors", "Errors"}]}
+                type="button" data-txf-k={k} phx-click={pop_hide("viewpop-#{@nid}")}>{l}</button>
+            </div>
+          </span>
+          <span :if={@cost} class="chpop-anchor" phx-click-away={pop_hide("costpop-#{@nid}")}>
+            <button type="button" class="cost" aria-haspopup="true" aria-controls={"costpop-#{@nid}"} phx-click={pop_toggle("costpop-#{@nid}")}
+              title={"Cost so far#{if @sigma, do: " (incl. sub-sessions)"}"}>{PoliankaWeb.Sidebar.money(@cost)}{if @sigma, do: " Σ"}</button>
+            <div class="chpop cpop" id={"costpop-#{@nid}"} hidden phx-window-keydown={pop_hide("costpop-#{@nid}")} phx-key="Escape">
+              <div class="chpop-h">Cost so far</div>
+              <div class="kv"><span>This session</span><b>{PoliankaWeb.Sidebar.money(@own_cost || 0.0)}</b></div>
+              <div :if={@roll} class="kv"><span>With sub-sessions</span><b>{PoliankaWeb.Sidebar.money(@roll)}</b></div>
+            </div>
+          </span>
           <span :if={@online} class="controls">
-            <button type="button" class="btn ghost" phx-click="menu" aria-label="Session menu" title="More">⋯</button>
+            <button type="button" class="btn ghost" phx-click="menu" phx-value-open="1" aria-label="Session menu" title="More">⋯</button>
           </span>
         </div>
       </div>
     </div>
     """
   end
+
+  # header chip popovers: client-side JS ops (sticky across patches), closed by click-away / Esc
+  defp pop_toggle(id), do: Phoenix.LiveView.JS.toggle_attribute({"hidden", "hidden"}, to: "#" <> id)
+  defp pop_hide(id), do: Phoenix.LiveView.JS.set_attribute({"hidden", "hidden"}, to: "#" <> id)
 
   defp num(n) when is_number(n), do: n * 1.0
   defp num(_), do: nil
@@ -730,4 +763,11 @@ defmodule PoliankaWeb.SessionLive do
   defp trim0(f), do: f |> Float.round(1) |> :erlang.float_to_binary(decimals: 1) |> String.replace_suffix(".0", "")
 
   defp grp(n), do: n |> round() |> Integer.to_string() |> String.reverse() |> String.replace(~r/(\d{3})(?=\d)/, "\\1,") |> String.reverse()
+
+  # session id -> name for the Decisions control, from the inline ask cards (Timeline.cards' `from`)
+  defp dec_names(cards) do
+    for %{_card: :ask, row: row, from: from} <- List.wrap(cards), from not in [nil, ""],
+        node = g(row, :node) || g(row, :session), node != nil, into: %{}, do: {to_string(node), from}
+  end
+
 end

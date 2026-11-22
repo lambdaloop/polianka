@@ -46,7 +46,7 @@ defmodule PoliankaWeb.SessionLive.Components do
       <% @kind == "assistant_text" -> %>
         <div class="entry assistant" id={@id} data-ts={@ts}>{Md.html(@text)}</div>
       <% @kind == "thinking" -> %>
-        <details class={"entry thinking#{if !@q, do: " plain"}"} id={@id} data-ts={@ts} open={!@q}>
+        <details class={"entry thinking#{if !@q, do: " plain"}"} id={@id} data-ts={@ts} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])} open={!@q}>
           <summary>💭 Thought for a moment <span class="tiny">({String.length(@text)} chars)</span></summary>
           <pre>{@text}</pre>
         </details>
@@ -56,7 +56,7 @@ defmodule PoliankaWeb.SessionLive.Components do
       <% @kind == "tool_result" and g(@e, :_folded) -> %>
         <span hidden class="entry folded" id={@id} data-call={g(@tool, :call_id)}></span>
       <% @kind == "tool_result" -> %>
-        <details class={"entry tool #{if g(@tool, :is_error), do: "err", else: "ok"}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} open={!!g(@tool, :is_error)}>
+        <details class={"entry tool #{if g(@tool, :is_error), do: "err", else: "ok"}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])} open={!!g(@tool, :is_error)}>
           <summary><span class="ticon" aria-hidden="true">{if g(@tool, :is_error), do: "✕", else: "✓"}</span><span class="tname">{g(@tool, :name) || "tool"}</span><span class="targs"></span></summary>
           <pre :if={@text != ""} class="tres">{cap(@text)}</pre>
         </details>
@@ -122,7 +122,7 @@ defmodule PoliankaWeb.SessionLive.Components do
       )
 
     ~H"""
-    <details class={"entry tool #{@cls}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} open={@err}>
+    <details class={"entry tool #{@cls}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])} open={@err}>
       <summary><span class="ticon" aria-hidden="true">{case @cls do
             "err" -> "✕"
             "ok" -> "✓"
@@ -256,10 +256,13 @@ defmodule PoliankaWeb.SessionLive.Components do
 
     assigns =
       assign(assigns, id: to_string(g(a, :id)), take: g(a, :takeaway), q: q, opts: opts, status: status, kind: kind,
-        kicker: PoliankaWeb.Read.Timeline.kicker(kind, status == "open"), node: node && to_string(node), atid: tid && to_string(tid), edit: edit?)
+        kicker: PoliankaWeb.Read.Timeline.kicker(kind, status == "open"), node: node && to_string(node), atid: tid && to_string(tid), edit: edit?,
+        # Start / access-request card: click opens the full popup (PoliankaWeb.StartCardController)
+        pop: access? && "/frag/start/#{g(a, :id)}?" <> URI.encode_query(if(node, do: [node: node], else: [topic: tid])))
 
     ~H"""
-    <div class={"card ask pcx ask-#{@kind} #{if @status != "open", do: @status}"} id={"#{@dom}-#{@id}"} data-pc={"ask:#{@id}"} data-node={@node}>
+    <div class={"card ask pcx ask-#{@kind} #{if @status != "open", do: @status}"} id={"#{@dom}-#{@id}"} data-pc={"ask:#{@id}"} data-node={@node}
+      data-pop={@pop} tabindex={@pop && "0"} title={@pop && "Open the full card"}>
       <div class="meta pc-head">
         <span class="ask-kicker">{@kicker}</span>
         <span :if={@from} class="ask-from tiny muted">· {@from}</span>

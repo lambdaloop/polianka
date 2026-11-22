@@ -1,0 +1,46 @@
+/* Start / access-request popup (TS #plk-pop + _access_card.html). */
+[data-pop] { cursor: pointer; }
+dialog.sc-dialog { border: 1px solid var(--line, #d0d0d0); border-radius: 10px; padding: 0; width: min(760px, 94vw); max-height: 88vh; overflow: auto; background: var(--bg, #fff); color: inherit; box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+dialog.sc-dialog::backdrop { background: rgba(0,0,0,.35); }
+.sc-pop { padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.45; }
+.sc-pop .sc-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.sc-pop .sc-title { font-size: 17px; font-weight: 600; margin: 0; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.sc-pop .sc-x { border: 0; background: none; font-size: 16px; cursor: pointer; color: inherit; opacity: .6; margin-left: auto; }
+.sc-pop .sc-x:hover { opacity: 1; }
+.sc-pop .vchip { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--chip, #eef1f6); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.sc-pop .pa-h { font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .03em; opacity: .7; margin-bottom: 4px; }
+.sc-pop .sc-task > .md { position: relative; max-height: 14em; overflow: hidden; }
+.sc-pop .sc-task.sc-open > .md { max-height: none; }
+.sc-pop .sc-task:not(.sc-open) > .md::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3em; background: linear-gradient(transparent, var(--bg, #fff)); pointer-events: none; }
+.sc-pop .ask-more { border: 0; background: none; color: var(--accent, #2563eb); cursor: pointer; padding: 0; font-size: 13px; }
+.sc-pop .sc-done { margin: 4px 0 0; padding-left: 0; list-style: none; }
+.sc-pop .sc-done li::before { content: "☐ "; opacity: .7; }
+.sc-pop .pc-meta { margin-top: 6px; }
+.sc-pop .pdiff { border-left: 3px solid var(--accent, #2563eb); padding: 4px 10px; background: var(--soft, #f7f8fa); border-radius: 4px; }
+.sc-pop .pdiff summary { cursor: pointer; font-weight: 600; }
+.sc-pop .d-add { color: #15803d; } .sc-pop .d-rm { color: #b91c1c; text-decoration: line-through; }
+.sc-pop .pa-row { display: flex; gap: 8px; } .sc-pop .pa-k { flex: 0 0 9em; opacity: .7; }
+.sc-pop .pa-risks, .sc-pop .risk { color: #b45309; }
+.sc-pop .pa-warn { font-weight: 700; }
+.sc-pop .mono, .sc-pop code { font-family: ui-monospace, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
+.sc-pop .sc-note { font-size: 12.5px; opacity: .75; font-style: italic; }
+.sc-pop .sc-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line, #e3e3e3); padding-top: 10px; }
+.sc-pop .sc-msg { margin-left: auto; }
+.sc-pop .sc-err { color: #b91c1c; }
+.sc-loading { opacity: .6; }
+.sc-pop .acc-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sc-pop .acc-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.sc-pop .pc-title { font-size: 17px; font-weight: 600; margin-bottom: 4px; }
+.sc-pop .pa-check { list-style: none; padding-left: 0; margin: 2px 0; } .sc-pop .pa-box { margin-right: 6px; opacity: .7; }
+.sc-pop .pdf-fields { list-style: none; padding-left: 0; margin: 4px 0; }
+.sc-pop .pa-add, .sc-pop .dp, .sc-pop .dp-n { color: #15803d; } .sc-pop .pa-rm, .sc-pop .dm, .sc-pop .dm-n { color: #b91c1c; }
+.sc-pop .pa-add, .sc-pop .pa-rm { margin-left: 8px; }
+.sc-pop .pdf { font-family: ui-monospace, monospace; font-size: 12px; max-height: 18em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sc-pop .pdf .pm { display: inline-block; width: 1.2em; opacity: .7; }
+.sc-pop .acc-lines { padding-left: 0; list-style: none; } .sc-pop .acc-plus { color: #15803d; font-weight: 700; }
+.sc-pop .acc-k { font-size: 12px; opacity: .6; margin-right: 4px; }
+.sc-pop .pa-can .pa-i + .pa-i::before { content: " · "; opacity: .6; }
+.sc-pop .pa-v .pa-chip + .pa-chip::before { content: ", "; }
+.sc-pop .pa-i.off { opacity: .65; }
+.sc-pop .pa-chip.risk { color: #b45309; }
+.sc-pop .pa-raw summary { cursor: pointer; font-size: 12.5px; opacity: .75; }

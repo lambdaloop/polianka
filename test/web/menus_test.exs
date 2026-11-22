@@ -1,0 +1,135 @@
+defmodule PoliankaWeb.MenusTest do
+  @moduledoc "⋯ menus, header chip popovers and model picker: the server half of scripts/click_check.py."
+  use ExUnit.Case, async: false
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+  @endpoint PoliankaWeb.Endpoint
+
+  defmodule StubRead do
+    def node("n1"), do: {:ok, %{id: "n1", name: "worker-a", status: "idle", model: "claude-opus", thinking: "high",
+      topic: "t1", topic_name: "Topic One", cost_usd: 1.25, rollup_cost: 3.5, access: %{"read" => ["**"]}}}
+    def node(_), do: {:error, :not_found}
+    def transcript("n1", _), do: {:ok, %{entries: [%{entry_id: "1", kind: "user", text: "hello"}], cursor: nil}}
+    def open_asks(_), do: {:ok, []}
+    def models(_), do: {:ok, %{models: [], current: "claude-opus", effort: "high"}}
+  end
+
+  defmodule StubActions do
+    defp tell(m), do: send(:persistent_term.get(:menus_test_pid), m)
+    def clear_queue(nid) do
+      tell({:act, :clear_queue, nid})
+      if :persistent_term.get({__MODULE__, :fail}, false), do: {:error, :offline_node}, else: {:ok, "c1"}
+    end
+    def pause(nid), do: (tell({:act, :pause, nid}); {:ok, "c2"})
+  end
+
+  defmodule Host do
+    use Phoenix.LiveView
+    def mount(_, _, s), do: (Process.put(:plk_side_menu, true); {:ok, s})
+  def render(assigns), do: ~H(<.live_component module={PoliankaWeb.Controls.SideMenu} id="side-smenu" />)
+  end
+
+  setup_all do
+    Application.put_env(:polianka, PoliankaWeb.Endpoint,
+      Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []),
+        secret_key_base: String.duplicate("k", 64), server: false))
+    unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
+    unless Process.whereis(PoliankaWeb.Endpoint), do: start_supervised!(PoliankaWeb.Endpoint)
+    Application.put_env(:polianka, :web_read, StubRead)
+    Application.put_env(:polianka, :web_actions, StubActions)
+    on_exit(fn -> Application.delete_env(:polianka, :web_read); Application.delete_env(:polianka, :web_actions) end)
+    :ok
+  end
+
+  setup do
+    :persistent_term.put(:menus_test_pid, self())
+    :persistent_term.put({StubActions, :fail}, false)
+    {:ok, conn: build_conn() |> Plug.Test.init_test_session(%{"user" => "lili"})}
+  end
+
+  defp open_menu(lv), do: lv |> element("button[aria-label='Session menu']") |> render_click()
+
+  test "session ⋯: an action closes the sheet and ⋯ opens it again (no toggle desync)", %{conn: conn} do
+    {:ok, lv, _} = live(conn, "/n/n1")
+    refute has_element?(lv, "dialog.smenu")
+    open_menu(lv)
+    assert has_element?(lv, "dialog.smenu[open]")
+    lv |> element("dialog.smenu button", "Clear queue") |> render_click()
+    assert_receive {:act, :clear_queue, "n1"}
+    _ = render(lv)
+    refute has_element?(lv, "dialog.smenu")
+    open_menu(lv)
+    assert has_element?(lv, "dialog.smenu[open]")
+    # pressing ⋯ again while open keeps it open (explicit open, not a toggle)
+    open_menu(lv)
+    assert has_element?(lv, "dialog.smenu[open]")
+  end
+
+  test "session ⋯: a failing action keeps the sheet open with the error (no crash)", %{conn: conn} do
+    :persistent_term.put({StubActions, :fail}, true)
+    {:ok, lv, _} = live(conn, "/n/n1")
+    open_menu(lv)
+    html = lv |> element("dialog.smenu button", "Clear queue") |> render_click()
+    assert html =~ "offline"
+    assert has_element?(lv, "dialog.smenu[open] .warn")
+  end
+
+  test "session ⋯: Close, Esc and the complete dialog's Cancel all close it; reopen works", %{conn: conn} do
+    {:ok, lv, _} = live(conn, "/n/n1")
+    open_menu(lv)
+    lv |> element("dialog.smenu [data-dlg-close]") |> render_click()
+    refute has_element?(lv, "dialog.smenu")
+
+    open_menu(lv)
+    assert render(lv) =~ ~s(phx-key="Escape")
+    lv |> element("dialog.smenu") |> render_keydown(%{"key" => "Escape"})
+    refute has_element?(lv, "dialog.smenu")
+
+    open_menu(lv)
+    lv |> element("dialog.smenu button", "Mark complete") |> render_click()
+    assert has_element?(lv, "dialog.cdlg[open]")
+    lv |> element("dialog.cdlg [data-dlg-close]") |> render_click()
+    refute has_element?(lv, "dialog.cdlg")
+    open_menu(lv)
+    assert has_element?(lv, "dialog.smenu[open]")
+  end
+
+  test "header chips: access, view filter and cost each own a popover", %{conn: conn} do
+    {:ok, lv, html} = live(conn, "/n/n1")
+    for {chip, pop} <- [{".chip.acc", "#accpop-n1"}, {".chip.view", "#viewpop-n1"}, {"button.cost", "#costpop-n1"}] do
+      assert has_element?(lv, ".shead #{chip}[aria-controls]")
+      assert has_element?(lv, "#{pop}.chpop[hidden]")
+    end
+    for k <- ~w(all msgs notools nothink errors), do: assert(has_element?(lv, "#viewpop-n1 [data-txf-k='#{k}']"))
+    assert html =~ "With sub-sessions"
+    # the access popover hosts the editor
+    lv |> element("#accpop-n1 .acc-ed button", "Change access") |> render_click()
+    assert has_element?(lv, "#accpop-n1 form.acc-form")
+  end
+
+  test "model picker and transcript details keep their browser-owned `open` across patches", %{conn: conn} do
+    {:ok, _lv, html} = live(conn, "/n/n1")
+    [details] = Regex.run(~r/<details[^>]*class="modelsel"[^>]*>/, html)
+    assert details =~ "phx-mounted"
+    assert details =~ "ignore_attrs"
+  end
+
+  test "sidebar ⋯ host: open loads the session's menu, Close removes it, reopen gives a fresh sheet" do
+    {:ok, lv, html} = live_isolated(build_conn(), Host)
+    refute html =~ "<dialog"
+    lv |> with_target("#side-smenu") |> render_click("open", %{"id" => "n1"})
+    assert has_element?(lv, "dialog.smenu[open]", "worker-a")
+    lv |> element("dialog.smenu [data-dlg-close]") |> render_click()
+    refute has_element?(lv, "dialog.smenu")
+    lv |> with_target("#side-smenu") |> render_click("open", %{"id" => "n1"})
+    lv |> element("dialog.smenu button", "Clear queue") |> render_click()
+    assert_receive {:act, :clear_queue, "n1"}
+    refute has_element?(lv, "dialog.smenu[open]")
+    lv |> with_target("#side-smenu") |> render_click("open", %{"id" => "n1"})
+    assert has_element?(lv, "dialog.smenu[open]")
+    # unknown id: nothing opens, no crash
+    lv |> with_target("#side-smenu") |> render_click("open", %{"id" => "nope"})
+    refute has_element?(lv, "dialog.smenu")
+  end
+
+end
