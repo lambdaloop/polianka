@@ -174,7 +174,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
 
     ~H"""
     <%!-- keep the browser-owned `open` across patches (list load, select change), else the picker snaps shut --%>
-    <details class="modelsel" id={@id} phx-click="open" phx-target={@myself} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
+    <details class="modelsel" id={@id} phx-hook="MpOpen" phx-click="open" phx-target={@myself} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
       <summary class="chip model" title="change model or thinking level">
         <span id={"msum-#{@nid}"}><span class="mfull">{model_short(@model)} · {@thinking || "?"} ▾</span><span class="mshort" aria-hidden="true">⚙</span></span>
       </summary>

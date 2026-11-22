@@ -38,4 +38,15 @@
       }
     }
   };
+
+  // <details class="modelsel" phx-hook="MpOpen">: a picker opened before the LiveView connected (its phx-click was
+  // never sent) or opened from the keyboard asks for its list once connected / on toggle (the server ignores repeats)
+  Hooks.MpOpen = {
+    mounted: function () {
+      var el = this.el, self = this;
+      function ask() { if (el.open) self.pushEventTo(el, "open", {}); }
+      el.addEventListener("toggle", ask);
+      ask();
+    }
+  };
 })();
