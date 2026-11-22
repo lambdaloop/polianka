@@ -149,6 +149,7 @@ defmodule Polianka.Root.Server do
     }
 
     if q.pending != [], do: Logger.info("root #{st.topic}: #{length(q.pending)} manager message(s) pending after start")
+    st = if saved != %{}, do: recovery(st, saved["clean"] == true), else: st
     save(st)
     send(self(), :flush)
     {:noreply, st |> subscribe() |> schedule_sweep() |> arm_resume()}
@@ -265,7 +266,10 @@ defmodule Polianka.Root.Server do
 
   def handle_call({:answer, ask, text, ans, ctx}, _f, st) do
     ask = if ask["session"] in [nil, ""], do: Map.put(ask, "session", st.root_sid), else: ask
-    route = AskRouting.route(ask, text, ans, Map.merge(%{root_sid: st.root_sid}, ctx))
+    # G32: the guard/module hooks (audit worktree, pre_approval ...) come from the host's :extra MFA
+    base = %{root_sid: st.root_sid}
+    base = if f = st.o[:extra], do: Map.put(base, :extra, fn k, a, an -> safe(fn -> cb(f, [k, a, an]) end) end), else: base
+    route = AskRouting.route(ask, text, ans, Map.merge(base, ctx))
 
     st =
       case route do
@@ -384,6 +388,10 @@ defmodule Polianka.Root.Server do
   end
 
   def handle_info(_m, st), do: {:noreply, st}
+
+  @impl true
+  def terminate(_r, %State{file: f} = st) when is_binary(f), do: save(st, true)
+  def terminate(_r, _st), do: :ok
 
   @impl true
   def code_change(_old, %State{vsn: 2} = st, _extra), do: {:ok, st}
@@ -639,6 +647,34 @@ defmodule Polianka.Root.Server do
     |> Map.merge(obl_fields(st))
   end
 
+  # R13 (TS root.ts recovery briefing): after a restart one recovery.briefing event on the root session
+  # and one polianka.recovery line to the manager listing who waits on whom; nothing to report, no line
+  defp recovery(%{root_sid: nil} = st, _clean), do: st
+
+  defp recovery(st, clean?) do
+    n = now(st)
+    v = obl_view(st)
+    owed = Obligations.lines(v, nil, n)
+    asks = length(st.view["asks"] || [])
+    intents = length(st.view["intents"] || st.view["in_doubt"] || [])
+    pend = length(st.q.pending) + length(st.q.inflight)
+    for_mgr =
+      [if(asks > 0, do: "#{asks} open ask#{if asks == 1, do: "", else: "s"} still wait for an answer."),
+       if(intents > 0, do: "#{intents} in-doubt intent#{if intents == 1, do: "", else: "s"} to check."),
+       if(st.held != [], do: "The root is on hold.")] |> Enum.reject(&is_nil/1)
+    bits = [if(pend > 0, do: "#{pend} manager message#{if pend == 1, do: "", else: "s"} re-queued")] |> Enum.reject(&is_nil/1)
+    hm = n |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601() |> String.slice(11, 5)
+    header = "**Recovery — restarted #{hm}Z#{if clean?, do: "", else: " after an unclean exit"}#{Enum.map_join(bits, "", &" · #{&1}")}.**"
+    mgr? = owed != [] or for_mgr != []
+    md = Enum.join([header] ++ if(owed != [], do: [""] ++ owed, else: []) ++ if(for_mgr != [], do: ["", "For the manager:"] ++ Enum.map(for_mgr, &"- #{&1}"), else: []), "\n")
+    payload = %{"briefing_md" => md, "generated_at" => Polianka.Root.Text.iso(n), "clean_shutdown" => clean?, "resumes_require_choice" => false,
+                "waits" => Obligations.list(v, n), "open_asks" => asks, "in_doubt" => intents, "requeued" => pend, "checklist_ask" => nil}
+    if e = st.o[:emit], do: (try do cb(e, ["recovery.briefing", st.root_sid, payload]) catch k, x -> Logger.warning("root #{st.topic}: recovery.briefing #{k} #{inspect(x, limit: 5)}") end)
+    if mgr? or bits != [],
+      do: %{st | q: MgrQueue.add(st.q, %{"key" => "recovery", "kind" => "recovery", "needs" => false, "at" => Polianka.Root.Text.iso(n), "line" => "[polianka.recovery]\n" <> md})},
+      else: st
+  end
+
   # TS root.ts: who waits on whom (recovery briefing / compaction refresh) and the manager's waiting_on
   defp obl_fields(%{root_sid: nil}), do: %{}
 
@@ -649,8 +685,9 @@ defmodule Polianka.Root.Server do
       "manager_waiting_on" => Obligations.for_session(v, st.root_sid, n)}
   end
 
-  defp save(st) do
+  defp save(st, clean \\ false) do
     data = %{
+      "clean" => clean,
       "root_sid" => st.root_sid, "pending" => st.q.pending, "inflight" => st.q.inflight, "wakes" => st.wakes,
       "obligations" => st.obl, "ledger_lines" => st.ledger, "view" => st.view, "held" => st.held,
       "stale_attempts" => st.watch.attempts, "resume" => st.resume

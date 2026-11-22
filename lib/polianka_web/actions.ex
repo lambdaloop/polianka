@@ -349,6 +349,20 @@ defmodule PoliankaWeb.Actions do
       else: {:error, {:bad_arg, "only bg tasks and swarm workers can be stopped"}}
   end
 
+  @doc "Wait (≤ t ms) for a session command's answer: `{:ok, data}` when done, `{:error, reason}` when it failed or got no answer."
+  def await_cmd(nid, id, t) do
+    with {:ok, tid} <- Read.topic_of(nid, min(t, 5_000)) do
+      case safe(fn -> Topic.await_command(tid, id, t) end) do
+        {:ok, %{"status" => s} = c} when s in ["ok", "applied"] -> {:ok, unwrap(c["data"] || c["result"])}
+        {:ok, %{"status" => "failed"} = c} -> {:error, Enum.join(Enum.reject([c["error"], c["detail"]], &(&1 in [nil, ""])), ": ")}
+        {:ok, %{"status" => s} = c} when s in ["queued", "sent", "pending", nil] -> {:error, c["error"] || "no answer from the session's host"}
+        {:ok, %{} = c} -> {:error, c["error"] || c["status"]}
+        {:error, e} -> {:error, e}
+        other -> {:error, other}
+      end
+    end
+  end
+
   defp host_rpc(nid, rpc, opts) do
     t = Read.timeout(opts)
 

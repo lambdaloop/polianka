@@ -2665,3 +2665,42 @@ details[open] > summary .mnr-s { white-space: normal; overflow: visible; text-ov
 .entry.tool>.targv>.tsum:first-child{border-top:0}
 .targv .tkv{display:flex;flex-wrap:wrap;gap:2px 12px}
 /* asset fast path proof */
+
+/* build-spec popup: a click on an "Approve build spec" card opens the whole spec (spec_card.ex, start_card.js [data-pop]) */
+.spec-pop .spec-k{font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.spec-pop .spec-path{font-family:var(--mono,monospace);font-size:var(--fs-xs);color:var(--muted);overflow-wrap:anywhere}
+.spec-pop .spec-goal{margin:0;color:var(--fg)}
+.spec-pop .spec-delta{font-size:var(--fs-sm);color:var(--amber);margin:0}
+.spec-pop .spec-l{margin:2px 0;padding-left:1.2em;font-size:var(--fs-ui)}
+.spec-pop .spec-l li{margin:2px 0}
+.spec-pop details.spec-files>summary,.spec-pop details.spec-full>summary{cursor:pointer;font-size:var(--fs-sm);color:var(--muted)}
+.spec-pop details.spec-files ul{font-family:var(--mono,monospace);font-size:var(--fs-xs);margin:4px 0;padding-left:1.2em;overflow-wrap:anywhere}
+.spec-pop .spec-md{font-size:var(--fs-ui);max-height:min(60vh,40em);overflow:auto;border-top:1px solid var(--line);padding-top:6px;margin-top:4px}
+.spec-pop .spec-md pre{white-space:pre-wrap;overflow-wrap:anywhere}
+[data-pop].cline{cursor:pointer}
+@media (max-width:640px){dialog.sc-dialog{width:100vw;max-width:100vw;max-height:92vh;margin:auto 0 0;border-radius:14px 14px 0 0}}
+
+/* fat-finger composer on phones: 44 px targets, Send set apart, 16 px input (no iOS zoom) */
+@media (max-width:640px){
+  :is(.qchat,.sessmain) .composer .box textarea{font-size:16px;min-height:48px;padding:12px 2px 10px;line-height:1.45}
+  :is(.qchat,.sessmain) .composer .box .bar{min-height:52px;gap:6px;padding:4px 0 0;flex-wrap:wrap;row-gap:8px}
+  :is(.qchat,.sessmain) .composer .modelsel>summary{max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  :is(.qchat,.sessmain) .composer .modelsel>summary{min-height:44px;min-width:44px;justify-content:center;align-items:center;padding:0 10px 0 4px;font-size:var(--fs-ui);border-radius:10px}
+  :is(.qchat,.sessmain) .composer .box .bar .attach{min-width:44px;min-height:44px;justify-content:center;padding:0;border-radius:10px;cursor:pointer}
+  :is(.qchat,.sessmain) .composer .box .bar .attach .icon{width:22px;height:22px}
+  :is(.qchat,.sessmain) .composer .modelsel>summary:active,:is(.qchat,.sessmain) .composer .box .bar .attach:active{background:var(--hover)}
+  :is(.qchat,.sessmain) .composer .box .bar .cachehit{display:none}
+  :is(.qchat,.sessmain) .composer .box .bar .ctxu .ctxu-t{display:none}
+  :is(.qchat,.sessmain) .composer .box .bar .cmode,:is(.qchat,.sessmain) .composer .box .bar .ctxu + .cmode{min-width:0;gap:10px;padding-left:12px;margin-left:auto;flex:1 0 auto;justify-content:flex-end}
+  :is(.qchat,.sessmain) .composer .box .bar .btn{min-height:44px;min-width:44px;padding:0 14px;font-size:var(--fs-ui);line-height:1;border-radius:12px}
+  :is(.qchat,.sessmain) .composer .box .bar .btn.primary{min-width:76px;min-height:48px;margin-left:6px;font-size:16px}
+}
+
+/* phone: the model control shows its short name ("Opus 5.5 ▾"), not a lone gear */
+.composer .modelsel .mmid{display:none}
+@media (max-width:640px){
+  :is(.qchat,.sessmain) .composer .modelsel .mshort,:is(.qchat,.sessmain) .composer .modelsel .mfull{display:none}
+  :is(.qchat,.sessmain) .composer .modelsel .mmid{display:inline;font-size:15px;font-weight:500}
+  :is(.qchat,.sessmain) .composer .modelsel>summary{min-width:72px;max-width:42vw;padding:0 12px;border:1px solid var(--line, rgba(255,255,255,.14))}
+  :is(.qchat,.sessmain) .composer .box .bar .attach .icon{width:24px;height:24px}
+}

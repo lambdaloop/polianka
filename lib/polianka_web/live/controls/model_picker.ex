@@ -32,6 +32,11 @@ defmodule PoliankaWeb.Controls.ModelPicker do
   def update(assigns, socket) do
     socket = assign(socket, assigns)
     node = socket.assigns.node
+    # `cur` follows the session row (a switch made here or elsewhere), never the row seen when the list loaded
+    socket =
+      if socket.assigns.loaded and get(node, :model),
+        do: assign(socket, cur: match_ref(get(node, :model), Enum.map(socket.assigns.models, &ref/1)) || get(node, :model)),
+        else: socket
     # a node update that reports the model we asked for confirms the switch
     socket =
       if socket.assigns.state == :pending and same_model?(get(node, :model), socket.assigns.sel_model) and
@@ -61,17 +66,58 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     thinking = params["thinking"] || a.sel_thinking || get(a.node, :thinking)
     nid = get(a.node, :id)
     mod = actions_mod(a)
-    # same model, other thinking level: a thinking switch only (a bare current id has no provider to resend)
-    send_model = if model in [a.cur, get(a.node, :model)], do: nil, else: model
+    # same model as the session runs NOW, other thinking level: a thinking switch only (a bare current id has no
+    # provider to resend). Compared with the live row, not the list-load `cur`: after deepseek, Opus is a real switch.
+    send_model = if same_model?(model, get(a.node, :model)), do: nil, else: model
 
     case safe(fn -> mod.set_model(nid, send_model, thinking) end) do
-      {:ok, _cmd} ->
-        {:noreply, assign(socket, state: :pending, state_msg: nil, sel_model: model, sel_thinking: thinking)}
+      {:ok, cmd} ->
+        socket = assign(socket, state: :pending, state_msg: nil, sel_model: model, sel_thinking: thinking)
+        # the host's answer says what it now runs: a refusal or another model is shown, never a silent no-op
+        socket =
+          if is_binary(cmd) and function_exported?(mod, :await_cmd, 3),
+            do: start_async(socket, :switch, fn -> mod.await_cmd(nid, cmd, 20_000) end),
+            else: socket
+
+        {:noreply, socket}
 
       {:error, r} ->
         {:noreply, assign(socket, state: :failed, state_msg: err_text(r))}
     end
   end
+
+  @impl true
+  def handle_async(:switch, {:ok, res}, socket), do: {:noreply, switched(socket, res)}
+  def handle_async(:switch, {:exit, r}, socket), do: {:noreply, switched(socket, {:error, r})}
+
+  @doc false
+  # the host's answer to set_model / set_thinking_level: `%{"model" => "prov/id", "level" => l, "clamped" => bool}`
+  def switched(%{assigns: %{state: :pending} = a} = socket, res) do
+    case res do
+      {:ok, %{} = d} ->
+        m = d["model"]
+        l = d["level"]
+
+        cond do
+          is_binary(m) and not same_model?(m, a.sel_model) ->
+            assign(socket, state: :failed, state_msg: "the session still runs #{model_short(m)}#{if l, do: " · #{l}"}")
+
+          is_binary(l) and is_binary(a.sel_thinking) and l != a.sel_thinking ->
+            assign(socket, state: :failed, state_msg: "#{model_short(m || a.sel_model)} runs thinking #{l}, not #{a.sel_thinking}")
+
+          true ->
+            socket
+        end
+
+      {:ok, _} ->
+        socket
+
+      {:error, r} ->
+        assign(socket, state: :failed, state_msg: err_text(r))
+    end
+  end
+
+  def switched(socket, _), do: socket
 
   defp load(socket, refresh) do
     a = socket.assigns
@@ -176,7 +222,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     <%!-- keep the browser-owned `open` across patches (list load, select change), else the picker snaps shut --%>
     <details class="modelsel" id={@id} phx-hook="MpOpen" phx-click="open" phx-target={@myself} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
       <summary class="chip model" title="change model or thinking level">
-        <span id={"msum-#{@nid}"}><span class="mfull">{model_short(@model)} · {@thinking || "?"} ▾</span><span class="mshort" aria-hidden="true">⚙</span></span>
+        <span id={"msum-#{@nid}"}><span class="mfull">{model_short(@model)} · {@thinking || "?"} ▾</span><span class="mshort" aria-hidden="true">⚙</span><span class="mmid">{model_short(@model)} ▾</span></span>
       </summary>
       <div class="models muted small" phx-click={nil}>
         <div :if={@error} class="warn">{@error}</div>

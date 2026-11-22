@@ -87,6 +87,32 @@ defmodule PoliankaWeb.ControlsTest do
       assert s.assigns.state == :applied
     end
 
+    test "after a switch elsewhere, picking the list-load model again is a real switch (deepseek -> Opus back)" do
+      s = sock(ModelPicker, %{id: "mp", node: @node, read: Fake, actions: Fake})
+      {:noreply, s} = ModelPicker.handle_event("open", %{}, s)
+      # the session now runs gpt-5 high (switched here or elsewhere); the list was loaded while it ran opus
+      {:ok, s} = ModelPicker.update(%{node: %{@node | model: "openai/gpt-5", thinking: "high"}}, s)
+      assert s.assigns.cur == "openai/gpt-5"
+      {:noreply, s} = ModelPicker.handle_event("apply", %{"model" => "anthropic/claude-opus-4", "thinking" => "medium"}, s)
+      assert_received {:set_model, "n_1", "anthropic/claude-opus-4", "medium"}
+      assert s.assigns.state == :pending
+    end
+
+    test "a host answer with another model or a refusal shows an error, never a silent no-op" do
+      s = sock(ModelPicker, %{id: "mp", node: @node, read: Fake, actions: Fake})
+      {:noreply, s} = ModelPicker.handle_event("open", %{}, s)
+      {:noreply, s} = ModelPicker.handle_event("apply", %{"model" => "openai/gpt-5", "thinking" => "low"}, s)
+      f = ModelPicker.switched(s, {:ok, %{"model" => "anthropic/claude-opus-4", "level" => "medium"}})
+      assert f.assigns.state == :failed and f.assigns.state_msg =~ "still runs claude-opus-4 · medium"
+      assert html(ModelPicker, f) =~ "failed: the session still runs claude-opus-4"
+      f = ModelPicker.switched(s, {:ok, %{"model" => "openai/gpt-5", "level" => "medium", "clamped" => true}})
+      assert f.assigns.state == :failed and f.assigns.state_msg =~ "thinking medium, not low"
+      f = ModelPicker.switched(s, {:error, "unknown model gpt-5"})
+      assert f.assigns.state == :failed and f.assigns.state_msg == "unknown model gpt-5"
+      ok = ModelPicker.switched(s, {:ok, %{"model" => "openai/gpt-5", "level" => "low"}})
+      assert ok.assigns.state == :pending
+    end
+
     test "groups the list by provider with readable names, cost tiers and the current model marked" do
       s = sock(ModelPicker, %{id: "mp", node: @node, read: Fake, actions: Fake})
       {:noreply, s} = ModelPicker.handle_event("open", %{}, s)
