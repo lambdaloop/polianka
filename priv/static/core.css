@@ -2618,3 +2618,21 @@ details.fold .mnr-ic{flex:none;width:1.15em;text-align:center;opacity:.85}
 details.fold .mnr-s{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 details.fold.fold-card>summary .mnr-s{font-size:var(--fs-ui)}
 details.fold[open]>summary .mnr-s{white-space:normal}
+
+/* thumbnails everywhere (Lili 19:05): images in opened cards, popups and report pages stay small (160 px tall), several as a wrap grid; click zooms */
+.f-fig,.f-mo .f-fig,.f-mo.wide .f-fig{width:fit-content;max-width:100%}
+.f-fig img,.f-mo .f-fig img,.f-mo.wide .f-fig img,.f-hero img,.f-fig.f-hero img{width:auto;max-width:100%;max-height:160px;min-height:0;height:auto}
+.f-mo:has(>.f-fig){grid-template-columns:minmax(0,1fr) auto}
+.p-figs,.p-figs.one{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
+.p-figs figure,.p-figs figure.wide{margin:0;flex:none;max-width:100%}
+.p-figs img,.p-figs:not(.one) img,.p-figs figure.wide img{width:auto;max-width:100%;height:auto;max-height:160px;object-fit:contain}
+.p-figs figcaption{max-width:20rem;font-size:var(--fs-sm)}
+.rp-two{display:flex;flex-wrap:wrap;gap:8px}
+.rp-fig,.rp-fig.wide{flex:none;max-width:100%;width:fit-content}
+.rp-fig img,.rp-fig.wide img{width:auto;max-width:100%;height:auto;min-height:0;max-height:160px}
+.rp-fig figcaption{max-width:20rem}
+.rp-fig.rp-chipfig{flex:1 1 100%;width:auto}
+.rp-ratt{flex-direction:row;flex-wrap:wrap}
+.rp-ratt .att img{max-height:160px;width:auto}
+.md img{max-height:160px;max-width:min(100%,20rem);width:auto;height:auto}
+.p-figs img,.rp-fig img,.rp-ratt .att img{cursor:zoom-in}
