@@ -33,7 +33,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C16 | compaction_start / afterCompaction re-queue (polianka.continue) | missing | visible | host-tools | done 6b89409 |
 | C18 | polianka_setting_applied (queued model/thinking switch, refusal notify) | missing | visible | host-tools | done 4b7d70f |
 | C2 | Spawn mode/role defaults + "only build may spawn build" | partial | visible | host-tools | done 95f41e7 + glue edge access |
-| C20 | subagents.hostRestarted (mark bg tasks gone) | partial | visible | host-tools | open: outside lane files (glue/other lane) |
+| C20 | subagents.hostRestarted (mark bg tasks gone) | partial | visible | host-tools | done 86a9565 |
 | C21 | subagent.message | missing | visible | host-tools | open: outside lane files (glue/other lane) |
 | C23 | Dialogs: ui_cancelled → ui.dialog_closed; stale dialogs closed on host exit | missing | visible | host-tools | dropped pi dialogs, spec §4.2 merge into ask cards |
 | C26 | Lili stop recorded (stopped_by), never auto-resumed | partial | visible | host-tools | done e2334e3 d22d2ed |
@@ -43,8 +43,8 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C30 | guard.audit post-turn audit (audit.auto) | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | C32 | Watch nudge (polianka.watch_nudge) | missing | visible | host-tools | open: outside lane files (glue/other lane) |
 | C34 | report.json / report.snapshot | missing | visible | host-tools | done 899fc9b |
-| C37 | status computation (working tool+elapsed, waiting_ask, on hold, stopped_by, completing) | partial | visible | host-tools | partial d18bff5: SessionStatus helper; emitter in glue |
-| C38 | session.status board fields (report_takeaway, last_post, waiting_on, cost, context, sandbox_state, autonomy) | partial | visible | host-tools | partial d18bff5: SessionStatus helper; emitter in glue |
+| C37 | status computation (working tool+elapsed, waiting_ask, on hold, stopped_by, completing) | partial | visible | host-tools | done db6d878 |
+| C38 | session.status board fields (report_takeaway, last_post, waiting_on, cost, context, sandbox_state, autonomy) | partial | visible | host-tools | partial db6d878: status/status_detail emitted; report/post board fields stay core-side |
 | C4 | Access spec parse + accessRt.propose at spawn | partial | visible | host-tools | done 95f41e7 |
 | C41 | Start-failure card (Retry/Stop ask), retryStart, settleAfterFailedIdleStart, kickoffFromCard | missing | visible | host-tools | open: outside lane files (glue/other lane) |
 | C43 | complete_session now / after_turn (completing, finalizeComplete) | partial | visible | host-tools | done ac24db2 |
@@ -113,7 +113,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R6 | Wake budget (6 per 14h) + polianka.wake delivery | done fa8ac7c | visible | host-root | done fa8ac7c (watch wakes count in root budget) |
 | R8 | Ledger card in prompt | done (lane-proot + bf4b9b0 ledger lines fed) | visible | host-root | done bf4b9b0 |
 | R9 | polianka.ledger_refresh / ledger_delta / session_delta | missing | visible | host-root | verify |
-| X12 | TUI-typed prompt → hub transcript | partial | visible | host-tools | partial e9448ca: HumanInput helper; glue server.ex foreign_users |
+| X12 | TUI-typed prompt → hub transcript | partial | visible | host-tools | done 74c2374 |
 | X5 | contact_parent reason "done" → session.reported + report.json | partial | visible | host-tools | done 899fc9b |
 | X7 | 26 protocol events never emitted by Elixir | partial | visible | host-tools | dropped spec §4.2 never-emitted event types |
 | X8 | Cost tracking + persistence | partial | visible | host-tools | done 4b7d70f (pricing parity unverified) |
