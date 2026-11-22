@@ -151,4 +151,24 @@ defmodule Polianka.Core.ToolHandlerTest do
     send(h1, {:appended, @topic, evs})
     assert %{"ok" => true} = call(h1, 3, "hub_ask_cancel", %{"id" => ask})
   end
+
+  # C3/C5 (children.ts plan): model resolved against the caller's catalog; jcode forks refused
+  test "hub_spawn resolves the model, refuses an unknown one and jcode forks", %{tmp_dir: dir} do
+    {store, h} = start(dir)
+    models = [%{"provider" => "anthropic", "id" => "claude-opus-4-5"}, %{"provider" => "anthropic", "id" => "claude-opus-4-5-20251101"},
+              %{"provider" => "openai", "id" => "gpt-5.1"}]
+    m = fn n, args -> ToolHandler.handle(Map.put(frame(n, "hub_spawn", args, @root), "models", models), server: h) end
+    bad = m.(1, %{"task" => "t", "model" => "gemini"})
+    refute bad["ok"]
+    assert (bad["error"] || bad["text"]) =~ "model_unavailable: gemini"
+    assert (bad["error"] || bad["text"]) =~ "available: anthropic: claude-opus-4-5"
+    assert m.(2, %{"task" => "t", "model" => "opus:high"})["ok"]
+    spawned = Reader.read(store, @topic, 0, 100) |> elem(1) |> Enum.find(&(&1["type"] == "session.spawned"))
+    assert %{"model" => "anthropic/claude-opus-4-5", "thinking" => "high"} = spawned["payload"]["session"]
+    fork = call(h, 3, "hub_spawn", %{"task" => "t", "context" => "fork"})
+    refute fork["ok"]
+    assert (fork["error"] || fork["text"]) =~ "jcode forks are not supported"
+    # no catalog: passes through
+    assert call(h, 4, "hub_spawn", %{"task" => "t", "model" => "whatever"})["ok"]
+  end
 end
