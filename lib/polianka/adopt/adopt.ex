@@ -132,6 +132,8 @@ defmodule Polianka.Adopt do
       cmd = %{"op" => "adopt", "session" => s.id, "topic" => topic, "role" => s.role || "worker", "name" => s.name,
               "parent" => s.parent, "home" => s.home, "run" => run_dir(opts, s.home), "cwd" => s.cwd, "jsid" => s.jsid,
               "access" => s.access, "model" => s.model, "thinking" => s.thinking}
+      # J57: the manager exports to the pi topic of this folder/slug after it settles (edge runtime pi_sync)
+      cmd = if mgr && s.id == mgr.id, do: Map.merge(cmd, %{"pi_name" => t.slug, "pi_cwd" => t.folder}), else: cmd
       case accepted(Runtime.handle(rt, reject_nil(cmd))) do
         :ok -> {:cont, :ok}
         {:error, e} -> {:halt, {:error, {:adopt_refused, s.id, e}}}

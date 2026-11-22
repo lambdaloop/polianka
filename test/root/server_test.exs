@@ -34,6 +34,16 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
+  test "J57: a settled manager turn exports to pi after export_ms, debounced across turns", %{dir: dir} do
+    me = self()
+    s = start(dir, deliver: deliver_to(me), pi_export: fn -> send(me, :exported) end, export_ms: 100)
+    send(s, {:session_event, "mgr", %{"ev" => "turn_done"}})
+    send(s, {:session_event, "mgr", %{"ev" => "turn_done"}})
+    assert_receive :exported, 2_000
+    refute_receive :exported, 300
+    GenServer.stop(s)
+  end
+
   defmodule Sess do
     @moduledoc false
     # stand-in manager session process: forwards nothing, just lives until killed

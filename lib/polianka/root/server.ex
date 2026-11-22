@@ -23,6 +23,10 @@ defmodule Polianka.Root.Server do
   true confirms a batch as soon as the session accepted it), `:group_wait_ms`, `:redeliver_ms`,
   `:deliver_ms`, `:sweep_ms`, `:now` (`fn -> ms`), `:handler` (`fn route -> any` for ask routes owned
   by other runtimes), `:release` (`%{mine, live: fn -> sha, auto: bool, relaunch: fn sha -> any}`).
+
+  J57 (TS jcode-root.ts agent_settled): with `:pi_sync` (`%{home, cwd, name}`, a jcode manager of a topic pi
+  may resume) or `:pi_export` (`fn -> any`), the manager's conversation, model and cost are exported to the pi
+  session file `:export_ms` (default 15 s) after each settled manager turn (restarted by every turn), in a task.
   """
   use GenServer
   require Logger
@@ -36,12 +40,14 @@ defmodule Polianka.Root.Server do
   @retry_ms 5_000
   # TS mgrqueue groupWaitMs: what collects within 60 s wakes the manager once
   @group_wait_ms 60_000
+  # TS jcode-root.ts: export to pi 15 s after the manager settles (debounced)
+  @export_ms 15_000
 
   defmodule State do
     @moduledoc false
     # vsn 2: struct (vsn 1 was a plain map); acc/sub/sub_ref/seq for consume-confirmation
     defstruct vsn: 2, o: [], topic: nil, root_sid: nil, file: nil, q: nil, wakes: [], obl: %{}, ledger: [],
-              view: %{}, held: [], watch: nil, tasks: %{}, flush_t: nil, sub: nil, sub_ref: nil, seq: 0, resume: %{}, resume_t: nil
+              view: %{}, held: [], watch: nil, tasks: %{}, flush_t: nil, sub: nil, sub_ref: nil, seq: 0, resume: %{}, resume_t: nil, export_t: nil
   end
 
   # ------------------------------------------------------------ API
@@ -283,7 +289,7 @@ defmodule Polianka.Root.Server do
     {:reply, route, st}
   end
 
-  def handle_call(:state, _f, st), do: {:reply, st |> Map.from_struct() |> Map.drop([:o, :tasks, :flush_t, :sub_ref, :resume_t]), st}
+  def handle_call(:state, _f, st), do: {:reply, st |> Map.from_struct() |> Map.drop([:o, :tasks, :flush_t, :sub_ref, :resume_t, :export_t]), st}
 
   @impl true
   def handle_info(:flush, st) do
@@ -350,7 +356,7 @@ defmodule Polianka.Root.Server do
     # an errored turn keeps a hold (the auto-resume releases it); a good one settles it
     st = %{st | seq: st.seq + 1}
     st = if get_in(ev, ["turn", "outcome"]) == "errored", do: st, else: release(st)
-    st = arm(st)
+    st = st |> arm() |> arm_export()
     seq = st.seq
     me = self()
     case st.o[:idle] do
@@ -380,6 +386,15 @@ defmodule Polianka.Root.Server do
   end
 
   def handle_info({:appended, _, _}, st), do: {:noreply, st}
+
+  def handle_info(:pi_export, st) do
+    case export_fun(st.o) do
+      nil -> :ok
+      f -> run_task(fn -> safe(f) end)
+    end
+
+    {:noreply, Map.put(st, :export_t, nil)}
+  end
 
   def handle_info({:idle_at, seq, true}, st), do: {:noreply, confirm_accepted(st, seq)}
 
@@ -708,6 +723,23 @@ defmodule Polianka.Root.Server do
 
   defp ready?(st), do: (f = st.o[:ready]) == nil or safe(f) == true
   defp now(st), do: (st.o[:now] || fn -> System.os_time(:millisecond) end).()
+  defp export_fun(o) do
+    case {o[:pi_export], o[:pi_sync]} do
+      {nil, %{home: h, cwd: c, name: n}} -> fn -> Polianka.Pi.Switch.finish_jcode_root(h, c, n) end
+      {nil, _} -> nil
+      {f, _} -> fn -> cb(f, []) end
+    end
+  end
+
+  defp arm_export(st) do
+    if export_fun(st.o) do
+      if t = Map.get(st, :export_t), do: Process.cancel_timer(t)
+      Map.put(st, :export_t, Process.send_after(self(), :pi_export, Keyword.get(st.o, :export_ms, @export_ms)))
+    else
+      st
+    end
+  end
+
   defp safe(f), do: (try do f.() catch _, _ -> nil end)
 
   # callbacks are funs or {mod, fun, extra_args} (extra args first): an MFA survives hot loads of the
