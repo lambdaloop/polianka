@@ -161,7 +161,9 @@ defmodule Polianka.Session.ServerTest do
 
   test "crash continuity: Server killed mid-turn, durable events go to the edge link once", %{id: id, h: h, home: home, opts: opts} do
     link = :"link_#{id}"
-    Process.register(self(), link)
+    # EdgeLink.Client.publish/4 is a durable call for non-delta events: answer it, forward as before
+    me = self()
+    Process.register(spawn_link(fn -> relay(me) end), link)
     {:ok, _} = Supervisor.start(Keyword.merge(opts, link: link, topic: "t-#{id}"))
     wait(fn -> status(id) == :idle end)
     :ok = Server.send_message(id, "hold please")
@@ -181,6 +183,14 @@ defmodule Polianka.Session.ServerTest do
     assert Enum.all?(evs, &(is_map(&1["payload"]) and not Map.has_key?(&1["payload"], "ev")))
     # the state file carries no outbox or seq, only the session's resumable state
     assert state(home) |> Map.keys() |> Enum.sort() == ~w(bg bg_names clean cost dirty_resumed errored_attempts follow_ups id inflight interrupted jsid turns working)
+  end
+
+  defp relay(to) do
+    receive do
+      {:"$gen_call", from, {:pub, _, _, ev} = m} -> GenServer.reply(from, {:ok, ev["id"]}); send(to, {:"$gen_cast", m})
+      m -> send(to, m)
+    end
+    relay(to)
   end
 
   defp collect(id, topic, acc \\ []) do
