@@ -198,23 +198,72 @@ defmodule Polianka.Sandbox do
         do: {binds ++ [%{op: "tmpfs", dst: config, why: "token mask"}], skipped},
         else: {binds, skipped ++ [%{path: config, reason: "missing (no mask needed)"}]}
 
-    flags = @flags ++ if(Map.get(inp, :new_session, true) != false, do: ["--new-session"], else: [])
+    flags = net_flags(@flags, inp[:net_args]) ++ if(Map.get(inp, :new_session, true) != false, do: ["--new-session"], else: [])
     argv = [inp[:bwrap] || "bwrap" | Enum.flat_map(binds, &bind_argv/1)] ++ flags ++ ["--chdir", cwd]
     t = if over_tmp, do: "/tmp", else: tmp
     profile = if Enum.any?(rw, fn {p, _} -> inside?(p, repo) and not inside?(p, dev) and not Enum.any?(own, &inside?(p, &1)) end),
                 do: "code_rw", else: "code_ro"
-    env = Map.merge(inp[:setenv] || %{}, %{
+    env = Map.merge(Map.merge(inp[:net_env] || %{}, inp[:setenv] || %{}), %{
       "POLIANKA_SANDBOX" => profile, "TMPDIR" => t, "XDG_CACHE_HOME" => "#{t}/.cache", "npm_config_cache" => "#{t}/.cache/npm",
       "PIP_CACHE_DIR" => "#{t}/.cache/pip", "UV_CACHE_DIR" => "#{t}/.cache/uv", "PIXI_CACHE_DIR" => "#{t}/.cache/pixi",
       "RATTLER_CACHE_DIR" => "#{t}/.cache/rattler", "PYTHONPYCACHEPREFIX" => "#{t}/pycache", "MPLCONFIGDIR" => "#{t}/.cache/matplotlib"
     })
-    argv = argv ++ Enum.flat_map(Enum.sort(env), fn {k, v} -> ["--setenv", k, v] end) ++ ["--" | inp[:argv] || []]
+    {binds2, masked} = cred_masks(inp, fs)
+    argv = argv ++ Enum.flat_map(binds2, &bind_argv/1)
+    binds = binds ++ binds2
+    argv = argv ++ Enum.flat_map(Enum.sort(env), fn {k, v} -> ["--setenv", k, v] end) ++
+      ["--" | landlock_argv(inp, eff, tmp) ++ prelude_argv(inp[:prelude]) ++ (inp[:argv] || [])]
     sha = "sha256:" <> (:crypto.hash(:sha256, JSON.encode!(argv)) |> Base.encode16(case: :lower))
     %{schema: "polianka.sandbox/1", session: inp[:session], profile: profile, state: "on", binds: binds, flags: flags,
       argv: argv, argv_sha: sha, rw: for({p, _} <- rw, do: p), ro_overlays: for({p, _} <- ro, do: p), mkdir: mkdir,
-      skipped: skipped, effective: %{eff | readonly: for({p, why} <- ro, do: %{path: p, why: why})},
+      skipped: skipped, masked: masked, landlock: inp[:landlock] != nil, effective: %{eff | readonly: for({p, why} <- ro, do: %{path: p, why: why})},
       inputs: %{repo: repo, dev: dev, cwd: cwd, access: acc}}
   end
+
+  @doc """
+  Credentials hidden inside the sandbox so `git push` (and other uploads that
+  need the user's keys) fail until the broker runs them (docs/approvals.md).
+  `:cred_masks` overrides the list; default: ~/.ssh, ~/.config/gh,
+  ~/.git-credentials, ~/.netrc of `:user_home` (default $HOME). Directories
+  get an empty tmpfs, files are bound to /dev/null.
+  """
+  def cred_masks(inp, fs \\ real_fs()) do
+    home = inp[:user_home] || System.user_home!()
+    paths = inp[:cred_masks] || Enum.map(~w(.ssh .config/gh .git-credentials .netrc), &Path.join(home, &1))
+    Enum.reduce(paths, {[], []}, fn p, {b, m} ->
+      cond do
+        fs.realpath.(p) == nil -> {b, m}
+        File.dir?(p) -> {b ++ [%{op: "tmpfs", dst: p, why: "credentials masked (push via broker)"}], m ++ [p]}
+        true -> {b ++ [%{op: "ro-bind", src: "/dev/null", dst: p, why: "credentials masked (push via broker)"}], m ++ [p]}
+      end
+    end)
+  end
+
+  @doc """
+  `polianka-exec` prefix (Landlock) when `:landlock` (the binary path) is set:
+  data_write paths get `--nodelete` (create and append, never delete or
+  overwrite), every other writable path `--rw`; without jobs access the
+  `:jobs_bin_dirs` get `--noexec`. Empty when Landlock is off.
+  """
+  def landlock_argv(inp, eff, tmp) do
+    case inp[:landlock] do
+      nil -> []
+      bin ->
+        all = eff.writes ++ eff.always
+        data = for w <- all, w.kind == :data_write, do: w.path
+        rw = Enum.uniq(for(w <- all, w.kind != :data_write, do: w.path) ++ [tmp])
+        noexec = if eff.jobs, do: [], else: inp[:jobs_bin_dirs] || []
+        [bin] ++ Enum.flat_map(rw, &["--rw", &1]) ++ Enum.flat_map(Enum.uniq(data) -- rw, &["--nodelete", &1]) ++
+          Enum.flat_map(noexec, &["--noexec", &1]) ++ ["--"]
+    end
+  end
+
+  @doc "Network flags: `--share-net` unless egress args (e.g. `--unshare-net` plus the proxy socket bind) replace it."
+  def net_flags(flags, nil), do: flags
+  def net_flags(flags, args) when is_list(args), do: List.delete(flags, "--share-net") ++ args
+
+  defp prelude_argv(nil), do: []
+  defp prelude_argv(p), do: ["sh", "-c", p, "polianka-egress"]
 
   defp bind_argv(%{op: "proc", dst: d}), do: ["--proc", d]
   defp bind_argv(%{op: "tmpfs", dst: d}), do: ["--tmpfs", d]

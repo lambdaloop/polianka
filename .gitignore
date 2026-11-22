@@ -5,3 +5,4 @@ deps/
 *.beam
 _build_*/
 tmp/
+priv/bin/

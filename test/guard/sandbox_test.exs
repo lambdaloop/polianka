@@ -107,4 +107,34 @@ defmodule Polianka.SandboxTest do
       refute out =~ "SECRET"
     end
   end
+
+  test "network off, credential masks, landlock wrapper and egress prelude", %{l: l, mk: mk} do
+    for d <- [".ssh", ".config/gh"], do: File.mkdir_p!(Path.join(l.home, d))
+    File.write!(Path.join(l.home, ".netrc"), "x")
+    s = mk.(%{access: acc(%{write: [Path.join(l.repo, "src") <> "/**"], data_write: [Path.join(l.base, "data") <> "/**"]}),
+              user_home: l.home, landlock: "/opt/polianka-exec",
+              net_args: ["--unshare-net", "--bind", "/r/egress.sock", "/r/egress.sock"],
+              net_env: %{"HTTPS_PROXY" => "http://127.0.0.1:18080"}, prelude: "socat x y & exec \"$@\""})
+    a = s.argv
+    refute "--share-net" in s.flags
+    assert "--unshare-net" in s.flags
+    assert Enum.join(a, " ") =~ "--setenv HTTPS_PROXY http://127.0.0.1:18080"
+    assert Path.join(l.home, ".ssh") in s.masked
+    assert Path.join(l.home, ".netrc") in s.masked
+    [_, cmd] = Enum.split_while(a, &(&1 != "--")) |> then(fn {_, rest} -> [nil, tl(rest)] end)
+    assert hd(cmd) == "/opt/polianka-exec"
+    assert s.landlock
+    {ll, rest} = Enum.split_while(cmd, &(&1 != "--"))
+    assert "--nodelete" in ll
+    assert Enum.take(tl(rest), 2) == ["sh", "-c"]
+    assert List.last(a) == "api-bridge"
+  end
+
+  test "without net args the session keeps the host network and no landlock wrapper", %{mk: mk} do
+    s = mk.(%{})
+    assert "--share-net" in s.flags
+    refute s.landlock
+    {_, ["--" | cmd]} = Enum.split_while(s.argv, &(&1 != "--"))
+    assert cmd == ["jcode", "api-bridge"]
+  end
 end
