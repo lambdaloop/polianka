@@ -1,0 +1,295 @@
+defmodule Polianka.AdoptTest do
+  use ExUnit.Case, async: false
+
+  alias Polianka.Adopt
+  alias Polianka.Adopt.TsTopic
+  alias Polianka.Edge.Runtime
+
+  defmodule FakeSession do
+    def send_message(_id, _t), do: :ok
+    def answer(_id, _t), do: :ok
+    def resume(_id), do: :ok
+    def info(_id), do: %{status: :idle}
+    def request(id, body), do: (send(:adopt_test, {:request, id, body}); :ok)
+  end
+
+  setup do
+    for {name, spec} <- [{Polianka.Tasks, {Task.Supervisor, name: Polianka.Tasks}}], Process.whereis(name) == nil,
+        do: start_supervised!(spec)
+    Process.register(self(), :adopt_test)
+    dir = Path.join(System.tmp_dir!(), "adopt-#{System.unique_integer([:positive])}")
+    folder = Path.join(dir, "topic")
+    state = Path.join(dir, "state")
+    File.mkdir_p!(folder)
+    folder = TsTopic.realpath(folder)
+    slug = "t-slug"
+    home = TsTopic.root_home(folder, slug, state)
+    File.mkdir_p!(home)
+    File.write!(Path.join(home, "topic.json"),
+      JSON.encode!(%{entry: %{topic_id: "tp1", name: "t-slug", dir: "t-slug", root_session_id: "root"}, sid: "session_root"}))
+    child_home = Path.join(dir, "own/w1/home")
+    File.mkdir_p!(Path.join(child_home, "sessions"))
+    sf = Path.join(child_home, "sessions/session_abc.json")
+    File.write!(sf, "{}")
+    wt = Path.join(dir, "wt")
+    File.mkdir_p!(wt)
+    rows = [
+      %{id: "w1", name: "worker", role: "worker", status: "idle", harness: "jcode", model: "openai/gpt-x", thinking: "high",
+        access: %{read: true, write: true}, session_file: sf, cwd: wt},
+      %{id: "old", name: "old", role: "worker", status: "complete", harness: "jcode", session_file: sf, cwd: wt}
+    ]
+    reg = Path.join([folder, "dev/topics/t-slug/sessions.json"])
+    File.mkdir_p!(Path.dirname(reg))
+    File.write!(reg, JSON.encode!(%{schema: "polianka.sessions/2", topic: "t-slug", sessions: rows}))
+    me = self()
+    :persistent_term.put(:adopt_test_start, :ok)
+    rt =
+      start_supervised!({Runtime,
+        name: :adopt_rt, root: Path.join(dir, "rt"), boot: false, session: FakeSession, lock_every: 200,
+        start: fn opts -> send(me, {:start, opts}); if :persistent_term.get(:adopt_test_start) == :ok, do: {:ok, self()}, else: {:error, :boom} end,
+        release: fn sid, run -> send(me, {:release, sid, run}); :ok end,
+        publish: fn sid, topic, ev -> send(me, {:pub, sid, topic, ev}) end})
+    on_exit(fn ->
+      for p <- Process.get(:procs, []), do: System.cmd("kill", ["-KILL", Integer.to_string(p)], stderr_to_stdout: true)
+      File.rm_rf!(dir)
+    end)
+    %{reg: reg, dir: dir, folder: folder, slug: slug, state: state, home: home, child_home: child_home, wt: wt, rt: rt}
+  end
+
+  # a stand-in TS root: a shell loop holding a fresh root.lock on this host;
+  # `on_term` runs (as shell) when it gets SIGTERM
+  defp root_proc(c, on_term \\ "") do
+    lock = TsTopic.lock_path(c.folder, "tp1")
+    File.mkdir_p!(Path.dirname(lock))
+    script = "trap '#{on_term}; exit 0' TERM; while :; do sleep 0.05; done"
+    {out, 0} = System.cmd("sh", ["-c", "sh -c #{shq(script)} >/dev/null 2>&1 & echo $!"])
+    pid = out |> String.trim() |> String.to_integer()
+    track(pid)
+    File.write!(lock, JSON.encode!(lock_info(pid, "g-#{pid}")))
+    pid
+  end
+
+  defp lock_info(pid, gen, host \\ nil),
+    do: %{pid: pid, host: host || TsTopic.hostname(), gen: gen, started_at: now(), heartbeat_at: now()}
+
+  defp now, do: DateTime.utc_now() |> DateTime.to_iso8601()
+  defp shq(s), do: "'" <> String.replace(s, "'", "'\\''") <> "'"
+  defp track(pid), do: Process.put(:procs, [pid | Process.get(:procs, [])])
+  defp sleeper do
+    {out, 0} = System.cmd("sh", ["-c", "sleep 60 >/dev/null 2>&1 & echo $!"])
+    pid = out |> String.trim() |> String.to_integer()
+    track(pid)
+    pid
+  end
+
+  defp opts(c, extra \\ []) do
+    me = self()
+    launch = fn folder, _slug -> send(me, {:launch, folder}); {:ok, root_proc(c)} end
+    [state_dir: c.state, runtime: :adopt_rt, run_root: Path.join(c.dir, "r"), timeout_ms: 5_000, session: FakeSession,
+     root_match: fn _ -> true end, ts_launch: launch, daemon_alive: fn _ -> false end] |> Keyword.merge(extra)
+  end
+
+  defp set_row(c, id, patch) do
+    {:ok, reg} = TsTopic.read_json(c.reg)
+    rows = Enum.map(reg["sessions"], fn r -> if r["id"] == id, do: Map.merge(r, patch), else: r end)
+    File.write!(c.reg, JSON.encode!(Map.put(reg, "sessions", rows)))
+  end
+
+  defp lock(c), do: Polianka.Adopt.Lock.read(TsTopic.lock_path(c.folder, "tp1"))
+  defp phase_file(c), do: Path.join(c.home, "elixir-adopt.json")
+
+  test "list reads home, jsid, model, access and worktree", c do
+    {:ok, t} = Adopt.list(c.folder, c.slug, state_dir: c.state)
+    w = Enum.find(t.sessions, &(&1.id == "w1"))
+    assert w.home == c.child_home and w.jsid == "session_abc" and w.cwd == c.wt
+    assert w.model == "openai/gpt-x" and w.thinking == "high" and w.access["write"] == true
+    assert t.root_jsid == "session_root" and t.entry["topic_id"] == "tp1"
+  end
+
+  test "to_elixir takes root.lock, stops the root, adopts the same home and jsid; to_ts hands back", c do
+    pid = root_proc(c)
+    assert {:ok, [%{id: "w1", jsid: "session_abc"}]} = Adopt.to_elixir(c.folder, c.slug, opts(c))
+    refute TsTopic.live_pid(pid)
+    assert_received {:start, so}
+    assert so[:home] == c.child_home and so[:cwd] == c.wt and so[:policy][:writes] == [c.wt]
+    assert {:ok, %{"jsid" => "session_abc"}} = TsTopic.read_json(Path.join(c.child_home, "polianka-session.json"))
+    assert_receive {:request, "w1", %{req: "set_model", model: "openai/gpt-x"}}, 2_000
+    assert_receive {:request, "w1", %{req: "set_reasoning_effort", effort: "high"}}, 2_000
+    assert_received {:pub, "tp1", "tp1", %{"type" => "topic.settings_changed", "payload" => %{"patch" => %{"runtime" => "adopting"}}}}
+    assert_received {:pub, "tp1", "tp1", %{"type" => "topic.settings_changed", "payload" => %{"patch" => %{"runtime" => "elixir"}}}}
+    assert Runtime.runtime(:adopt_rt, "tp1") == "elixir"
+    # our lock: this BEAM, fresh, heartbeated by the runtime
+    l = lock(c)
+    assert l["pid"] == String.to_integer(System.pid()) and String.starts_with?(l["gen"], "elixir-adopt-")
+    hb = l["heartbeat_at"]
+    Process.sleep(450)
+    assert lock(c)["heartbeat_at"] != hb and not Polianka.Adopt.Lock.stale?(lock(c))
+    assert %{"phase" => "adopted", "root" => %{"argv" => [_ | _], "pid" => ^pid}} = Adopt.phase(c.folder, c.slug, opts(c))
+    assert File.stat!(phase_file(c)).mode |> Bitwise.band(0o777) == 0o600
+    assert {:error, :already_adopted} = Adopt.to_elixir(c.folder, c.slug, opts(c))
+    # the flag can't go back to ts behind the adopted sessions' back
+    assert %{"accepted" => false} = Runtime.handle(:adopt_rt, %{"op" => "set_runtime", "topic" => "tp1", "runtime" => "ts"})
+
+    assert {:ok, new_pid} = Adopt.to_ts(c.folder, c.slug, opts(c))
+    assert_received {:release, "w1", _}
+    assert_received {:launch, _}
+    assert lock(c)["pid"] == new_pid
+    assert Runtime.runtime(:adopt_rt, "tp1") == "ts"
+    {:ok, t} = Adopt.list(c.folder, c.slug, state_dir: c.state)
+    assert %{status: "paused", status_reason: "settled"} = Enum.find(t.sessions, &(&1.id == "w1"))
+    refute File.exists?(phase_file(c))
+  end
+
+  test "busy: working, open blocking ask, unsent input or a busy root session keep the root running", c do
+    pid = root_proc(c)
+    o = opts(c, timeout_ms: 600)
+    set_row(c, "w1", %{"status" => "working"})
+    assert {:error, {:busy, %{"w1" => [{:status, "working"}]}}} = Adopt.to_elixir(c.folder, c.slug, o)
+    set_row(c, "w1", %{"status" => "idle", "pending_inputs" => [%{"text" => "x"}]})
+    assert {:error, {:busy, %{"w1" => [:pending_inputs]}}} = Adopt.to_elixir(c.folder, c.slug, o)
+    set_row(c, "w1", %{"pending_inputs" => []})
+    asks = Path.join(Path.dirname(c.reg), "asks.jsonl")
+    File.write!(asks, JSON.encode!(%{op: "open", ask: %{id: "a1", session: "w1", blocking: true, status: "open"}}) <> "\n")
+    assert {:error, {:busy, %{"w1" => [:ask]}}} = Adopt.to_elixir(c.folder, c.slug, o)
+    File.write!(asks, JSON.encode!(%{op: "answer", ask: "a1", answer: "y"}) <> "\n", [:append])
+    assert {:error, {:busy, %{"w1" => [:ask]}}} = Adopt.to_elixir(c.folder, c.slug, o)
+    File.write!(asks, JSON.encode!(%{op: "delivered", ask: "a1", at: "t"}) <> "\n", [:append])
+    {:ok, reg} = TsTopic.read_json(c.reg)
+    File.write!(c.reg, JSON.encode!(Map.put(reg, "sessions", reg["sessions"] ++ [%{id: "root", role: "manager", status: "working"}])))
+    assert {:error, {:busy, %{"root" => _}}} = Adopt.to_elixir(c.folder, c.slug, o)
+    assert TsTopic.live_pid(pid) != nil and Runtime.runtime(:adopt_rt, "tp1") == "elixir" and not File.exists?(phase_file(c))
+  end
+
+  test "the root is signalled only when host, argv and start time match", c do
+    pid = root_proc(c)
+    lockf = TsTopic.lock_path(c.folder, "tp1")
+    File.write!(lockf, JSON.encode!(lock_info(pid, "g", "some-other-host")))
+    assert {:error, {:root_on_other_host, "some-other-host"}} = Adopt.to_elixir(c.folder, c.slug, opts(c))
+    File.write!(lockf, JSON.encode!(lock_info(pid, "g")))
+    assert {:error, {:not_a_root, ^pid, _}} = Adopt.to_elixir(c.folder, c.slug, Keyword.delete(opts(c), :root_match))
+    assert TsTopic.live_pid(pid)
+    refute_received {:start, _}
+  end
+
+  test "a failure after the root stopped rolls back to TS and relaunches it", c do
+    _pid = root_proc(c)
+    :persistent_term.put(:adopt_test_start, :fail)
+    assert {:error, {:rolled_back, {:adopt_failed, [{"w1", _}]}, {:ok, new_pid}}} = Adopt.to_elixir(c.folder, c.slug, opts(c))
+    assert_received {:launch, _}
+    assert lock(c)["pid"] == new_pid
+    assert Runtime.runtime(:adopt_rt, "tp1") == "ts"
+    refute File.exists?(phase_file(c))
+  end
+
+  test "a shadow that takes the lock during the stop wins: rolled back, nothing relaunched", c do
+    shadow = sleeper()
+    lockf = TsTopic.lock_path(c.folder, "tp1")
+    sf = Path.join(c.dir, "shadow.lock")
+    File.write!(sf, JSON.encode!(lock_info(shadow, "shadow-gen")))
+    _pid = root_proc(c, "cp #{sf} #{lockf}")
+    res = Adopt.to_elixir(c.folder, c.slug, opts(c))
+    assert {:error, {:rolled_back, {:lock_lost, {:held, %{"pid" => ^shadow}}}, {:ok, {:held_by, ^shadow}}}} = res
+    refute_received {:launch, _}
+    assert lock(c)["pid"] == shadow and Runtime.runtime(:adopt_rt, "tp1") == "ts"
+  end
+
+  test "a switch that crashed half way is rolled back by the next call", c do
+    pid = root_proc(c)
+    gen = Polianka.Adopt.Lock.new_gen()
+    lockf = TsTopic.lock_path(c.folder, "tp1")
+    :ok = Polianka.Adopt.Lock.take(lockf, gen, lock(c))
+    System.cmd("kill", [Integer.to_string(pid)])
+    Runtime.handle(:adopt_rt, %{"op" => "set_runtime", "topic" => "tp1", "runtime" => "adopting"})
+    File.write!(phase_file(c), JSON.encode!(%{phase: "adopting", topic: "tp1", gen: gen, lock: lockf,
+      root: %{pid: pid}, sessions: [%{id: "w1"}]}))
+    assert :ok = Adopt.recover(c.folder, c.slug, opts(c))
+    assert_received {:launch, _}
+    assert Runtime.runtime(:adopt_rt, "tp1") == "ts"
+    refute File.exists?(phase_file(c))
+    {:ok, t} = Adopt.list(c.folder, c.slug, state_dir: c.state)
+    assert %{status: "paused"} = Enum.find(t.sessions, &(&1.id == "w1"))
+  end
+
+  test "adopt of a live session with another home is refused; code_change adds the new state", _c do
+    a = %{"op" => "adopt", "session" => "x1", "topic" => "tz", "home" => "/tmp/h1", "cwd" => "/tmp", "jsid" => "j1"}
+    assert %{"accepted" => true} = Runtime.handle(:adopt_rt, a)
+    Process.sleep(100)
+    assert %{"accepted" => true, "dup" => true} = Runtime.handle(:adopt_rt, a)
+    assert %{"accepted" => false} = Runtime.handle(:adopt_rt, %{a | "home" => "/tmp/h2"})
+    assert {:ok, st} = Runtime.code_change(2, %{o: [], sessions: %{}}, nil)
+    assert st.runtimes == %{} and st.locks == %{}
+  end
+
+  test "a ts topic refuses spawn, resume and adopt", _c do
+    assert %{"accepted" => true} = Runtime.handle(:adopt_rt, %{"op" => "set_runtime", "topic" => "tq", "runtime" => "ts"})
+    assert %{"accepted" => false} = Runtime.handle(:adopt_rt, %{"op" => "spawn", "session" => "s1", "topic" => "tq"})
+    assert %{"accepted" => false} =
+             Runtime.handle(:adopt_rt, %{"op" => "adopt", "session" => "s1", "topic" => "tq", "home" => "/tmp", "cwd" => "/tmp"})
+    assert %{"accepted" => false} = Runtime.handle(:adopt_rt, %{"op" => "set_runtime", "topic" => "tq", "runtime" => "x"})
+    assert %{"accepted" => true} = Runtime.handle(:adopt_rt, %{"op" => "set_runtime", "topic" => "tq", "runtime" => "elixir"})
+    assert %{"accepted" => true} = Runtime.handle(:adopt_rt, %{"op" => "spawn", "session" => "s1", "topic" => "tq"})
+  end
+
+  # BEAM restart: a new runtime on the same root, booting
+  defp restart(c) do
+    me = self()
+    :ok = stop_supervised(:adopt_rt)
+    start_supervised!({Runtime,
+      name: :adopt_rt, root: Path.join(c.dir, "rt"), session: FakeSession, lock_every: 200,
+      start: fn opts -> send(me, {:start, opts}); {:ok, self()} end,
+      release: fn sid, run -> send(me, {:release, sid, run}); :ok end,
+      publish: fn sid, topic, ev -> send(me, {:pub, sid, topic, ev}) end})
+  end
+
+  defp adopted(c) do
+    root_proc(c)
+    assert {:ok, [_]} = Adopt.to_elixir(c.folder, c.slug, opts(c))
+    assert_received {:start, _}
+    lock(c)
+  end
+
+  defp w1(), do: Runtime.sessions(:adopt_rt)["w1"]
+
+  test "boot with a live root.lock held by TS: no reattach, released to ts", c do
+    adopted(c)
+    ts = sleeper()
+    File.write!(TsTopic.lock_path(c.folder, "tp1"), JSON.encode!(lock_info(ts, "ts-gen")))
+    restart(c)
+    refute_receive {:start, _}, 300
+    assert Runtime.runtime(:adopt_rt, "tp1") == "ts"
+    assert %{"status" => "released", "reason" => "lock_lost"} = w1()
+    assert_received {:pub, nil, "tp1", %{"type" => "lock_lost", "released" => ["w1"]}}
+    assert lock(c)["pid"] == ts
+    # persisted: a second restart keeps it released
+    restart(c)
+    refute_receive {:start, _}, 300
+    assert w1()["status"] == "released"
+  end
+
+  test "boot with our stale root.lock (BEAM died): reacquired, then reattached", c do
+    l = adopted(c)
+    dead = sleeper()
+    System.cmd("kill", ["-KILL", Integer.to_string(dead)])
+    Process.sleep(50)
+    old = DateTime.utc_now() |> DateTime.add(-600, :second) |> DateTime.to_iso8601()
+    File.write!(TsTopic.lock_path(c.folder, "tp1"), JSON.encode!(%{l | "pid" => dead, "heartbeat_at" => old}))
+    assert Polianka.Adopt.Lock.stale?(lock(c))
+    restart(c)
+    assert_receive {:start, so}, 2_000
+    assert so[:home] == c.child_home
+    assert lock(c)["pid"] == String.to_integer(System.pid()) and lock(c)["gen"] == l["gen"]
+    refute Polianka.Adopt.Lock.stale?(lock(c))
+    assert Runtime.runtime(:adopt_rt, "tp1") == "elixir"
+  end
+
+  test "lock stolen while running: adopted sessions detached and released to ts", c do
+    adopted(c)
+    ts = sleeper()
+    File.write!(TsTopic.lock_path(c.folder, "tp1"), JSON.encode!(lock_info(ts, "ts-gen")))
+    assert_receive {:release, "w1", _}, 1_000
+    assert %{"status" => "released", "reason" => "lock_lost"} = w1()
+    assert Runtime.runtime(:adopt_rt, "tp1") == "ts"
+    assert %{"accepted" => false} = Runtime.handle(:adopt_rt, %{"op" => "resume", "session" => "w1"})
+    assert lock(c)["pid"] == ts
+  end
+end

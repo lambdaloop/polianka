@@ -38,7 +38,7 @@ defmodule Polianka.Session.Server do
   alias Polianka.Session.Budget
   alias Polianka.Jcode.{Conn, Daemon}
 
-  @vsn 4
+  @vsn 5
   @connect_ms 30_000
   @git_timeout_ms 2_000
   # per-role heap cap in words (8 bytes): a runaway session is killed (and
@@ -50,12 +50,12 @@ defmodule Polianka.Session.Server do
 
   defmodule Data do
     @moduledoc false
-    defstruct vsn: 4, id: nil, home: nil, run: nil, cwd: nil, jcode_bin: nil, policy: %{}, git: "git",
+    defstruct vsn: 5, id: nil, home: nil, run: nil, cwd: nil, jcode_bin: nil, policy: %{}, git: "git",
               client: nil, conn: nil, jsid: nil, info: %{}, task: nil, subs: %{}, accept_q: :queue.new(),
               follow_ups: :queue.new(), pending_tools: nil, ask: nil, text: [], events: 0, turns: 0,
               daemon_fails: 0, why: nil, connect_ms: 30_000, owner_token: nil, topic: nil,
               link: Polianka.EdgeLink.Client, published: 0, dropped: 0, backoff_ms: 0,
-              bg: MapSet.new(), swaps: 0, bin_check_ms: 5_000, role: nil, tool_ctx: nil, tool_tasks: %{}
+              bg: MapSet.new(), swaps: 0, bin_check_ms: 5_000, role: nil, tool_ctx: nil, tool_tasks: %{}, adopted: false
   end
 
   # ------------------------------------------------------------ API
@@ -126,7 +126,7 @@ defmodule Polianka.Session.Server do
       policy: opts[:policy] || %{}, git: opts[:git] || "git", client: opts[:client],
       conn: opts[:conn] || conn_name(opts[:id]), connect_ms: opts[:connect_ms] || @connect_ms,
       topic: opts[:topic] || opts[:id], link: Keyword.get(opts, :link, Polianka.EdgeLink.Client),
-      role: opts[:role], tool_ctx: opts[:tool_ctx],
+      role: opts[:role], tool_ctx: opts[:tool_ctx], adopted: opts[:adopted] == true,
       bin_check_ms: opts[:bin_check_ms] || Application.get_env(:polianka, :jcode_bin_check_ms, 5_000)
     }
     d = recover(d)
@@ -188,6 +188,10 @@ defmodule Polianka.Session.Server do
         if n >= @max_daemon_starts,
           do: {:next_state, :errored, %{d | daemon_fails: n, why: {:daemon_start, why}}},
           else: {:repeat_state, %{d | daemon_fails: n}}
+      {:error, :unknown_session} when d.adopted ->
+        # an adopted session (Polianka.Adopt) must keep its jcode session: never start a fresh one in its home
+        Logger.warning("session #{d.id}: adopted jcode session #{d.jsid} is gone, parking (no fresh session)")
+        {:next_state, :errored, %{d | why: {:attach_failed, d.jsid}}}
       {:error, :unknown_session} ->
         # jcode lost the session (fresh daemon home): start over, report the turn lost
         write_state(%{d | jsid: nil})
@@ -249,7 +253,7 @@ defmodule Polianka.Session.Server do
   def handle_event({:call, from}, {:request, _}, st, _d), do: {:keep_state_and_data, [{:reply, from, {:error, {:not_connected, st}}}]}
 
   def handle_event({:call, from}, :info, st, d) do
-    i = Map.take(d, [:id, :jsid, :events, :turns, :run, :home, :published, :dropped, :swaps])
+    i = Map.take(d, [:id, :jsid, :events, :turns, :run, :home, :published, :dropped, :swaps, :adopted])
         |> Map.merge(%{status: st, guard: Guard.version(), reattach: d.info[:reattach] || false,
                        follow_ups: :queue.len(d.follow_ups), errored: d.why && inspect(d.why),
                        background: MapSet.to_list(d.bg), daemon_bin: Daemon.launched_bin_id(d.run)})
@@ -298,12 +302,17 @@ defmodule Polianka.Session.Server do
   end
 
   @impl true
-  def code_change(_old, state, %Data{vsn: 4} = d, _extra) when map_size(d) == map_size(%Data{}), do: {:ok, state, d}
+  def code_change(_old, state, %Data{vsn: 5} = d, _extra) when map_size(d) == map_size(%Data{}), do: {:ok, state, d}
+  # v4 lacked adopted (false: not taken over from a TS host)
+  def code_change(_old, state, %{vsn: 4} = m, _extra) do
+    m = Map.from_struct(m)
+    {:ok, state, %{struct(Data, Map.take(m, Map.keys(%Data{}) -- [:__struct__, :vsn])) | vsn: 5}}
+  end
   # v3 lacked bg/swaps/bin_check_ms (an old struct value keeps its old keys after a hot
   # load); its subs map {ref => pid} is already monitored, so keep it as is.
   def code_change(_old, state, %{vsn: 3} = m, _extra) do
     m = Map.from_struct(m)
-    {:ok, state, %{struct(Data, Map.take(m, Map.keys(%Data{}) -- [:__struct__, :vsn])) | vsn: 4}}
+    {:ok, state, %{struct(Data, Map.take(m, Map.keys(%Data{}) -- [:__struct__, :vsn])) | vsn: 5}}
   end
 
   # v1 (spike) kept a plain map; v2 had no vsn, an outbox and a subs list.
@@ -312,7 +321,7 @@ defmodule Polianka.Session.Server do
     m = if(is_struct(m), do: Map.from_struct(m), else: m)
     d = struct(Data, Map.take(m, Map.keys(%Data{}) -- [:__struct__, :vsn, :subs]))
     subs = for p <- subs_list(m[:subs] || []), is_pid(p), into: %{}, do: {Process.monitor(p), p}
-    {:ok, state, %{d | vsn: 4, subs: subs, topic: d.topic || d.id}}
+    {:ok, state, %{d | vsn: 5, subs: subs, topic: d.topic || d.id}}
   end
 
   defp subs_list(%{} = m), do: Map.values(m)

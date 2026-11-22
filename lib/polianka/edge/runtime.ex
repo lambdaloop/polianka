@@ -21,6 +21,16 @@ defmodule Polianka.Edge.Runtime do
     * `complete_session` - stops the session, publishes `session.completed`.
     * `kill` - stops the session, publishes `session.stopped`.
     * `resume` - restarts a stopped session or resumes an errored one.
+    * `set_runtime` - `topic`, `runtime` (`ts` | `elixir`): the per-topic runtime
+      flag (kv `runtimes`, published as `topic.settings_changed` with
+      `patch.runtime`). A `ts` topic belongs to the TS root: spawn/resume/adopt are
+      refused and boot does not reattach its sessions.
+    * `adopt` - takes over a session the TS host ran (`Polianka.Adopt`): `session`,
+      `topic`, `home` (its JCODE_HOME), `run`, `cwd`, `access`, `model`, `thinking`,
+      `role`, `name`, `parent`. Starts it with that home (Session.Server attaches
+      the saved jcode session id), then applies model and thinking.
+    * `release` - stops a session (daemon reaped) and marks it `released`, for the
+      hand-back to the TS root.
 
   Topic.Server's native routing sends `%{"op", "node", "topic", "args"}`; `node`
   is the session id.
@@ -42,6 +52,7 @@ defmodule Polianka.Edge.Runtime do
   """
   use GenServer
   require Logger
+  @vsn 3
 
   alias Polianka.EdgeStore
   alias Polianka.Edge.Runtime.Prompts
@@ -90,13 +101,25 @@ defmodule Polianka.Edge.Runtime do
     Process.flag(:trap_exit, true)
     db = EdgeStore.open(opts[:db] || Path.join(root, "runtime.db"))
     sessions = EdgeStore.kv_get(db, "sessions") || %{}
-    st = %{o: opts, db: db, root: root, sessions: sessions, tasks: %{}, roots: %{}, root_fails: %{}}
+    # before the runtime flag existed every topic here was Elixir-run: flag them so a
+    # later default never hands them to anyone else
+    runtimes =
+      EdgeStore.kv_get(db, "runtimes") ||
+        Map.new(Map.values(sessions), &{&1["topic"], "elixir"})
+
+    locks = EdgeStore.kv_get(db, "locks") || %{}
+
+    st = %{o: opts, db: db, root: root, sessions: sessions, runtimes: runtimes, locks: locks, tasks: %{}, roots: %{}, root_fails: %{}}
+    st = beat_locks(st)
     if Keyword.get(opts, :boot, true), do: {:ok, st, {:continue, :boot}}, else: {:ok, st}
   end
 
   @impl true
   def handle_continue(:boot, st) do
-    live = st.sessions |> Map.values() |> Enum.filter(&(&1["status"] in @live)) |> Enum.sort_by(& &1["id"])
+    live =
+      st.sessions |> Map.values()
+      |> Enum.filter(&(&1["status"] in @live and runtime_of(st, &1["topic"]) == "elixir"))
+      |> Enum.sort_by(& &1["id"])
     {ready, half} = Enum.split_with(live, &is_binary(&1["cwd"]))
     # roots first: reattached managers and children get the composed root prompt
     st = Enum.reduce(live, st, &ensure_root(&2, &1))
@@ -118,6 +141,7 @@ defmodule Polianka.Edge.Runtime do
   @impl true
   def handle_call(:sessions, _f, st), do: {:reply, st.sessions, st}
   def handle_call({:root, topic}, _f, st), do: {:reply, st.roots[topic], st}
+  def handle_call({:runtime, topic}, _f, st), do: {:reply, runtime_of(st, topic), st}
 
   def handle_call({:cmd, cmd}, _f, st) when is_map(cmd) do
     {reply, st} =
@@ -153,17 +177,79 @@ defmodule Polianka.Edge.Runtime do
   def handle_info({:restart_root, topic}, st),
     do: {:noreply, Enum.find_value(Map.values(st.sessions), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && ensure_root(st, &1)))}
 
+  def handle_info(:beat, st), do: {:noreply, beat_locks(st, true)}
   def handle_info(_m, st), do: {:noreply, st}
 
   @impl true
   def terminate(_r, st), do: EdgeStore.close(st.db)
 
+  @impl true
+  def code_change(_old, st, _extra),
+    do: {:ok, st |> Map.put_new(:runtimes, %{}) |> Map.put_new(:locks, %{})}
+
   # ------------------------------------------------------------ ops
+
+  defp apply_cmd("set_runtime", c, st) do
+    topic = c["topic"] || get_in(c, ["args", "topic"])
+    rt = c["runtime"] || get_in(c, ["args", "runtime"])
+    cond do
+      not is_binary(topic) -> {err("set_runtime: topic required"), st}
+      rt not in ~w(ts adopting elixir) -> {err("set_runtime: runtime must be ts, adopting or elixir"), st}
+      rt == "ts" and c["force"] != true and live_adopted(st, topic) != [] ->
+        {err("set_runtime: topic #{topic} has live adopted sessions #{Enum.join(live_adopted(st, topic), ",")}; release them first"), st}
+      true ->
+        runtimes = Map.put(st.runtimes, topic, rt)
+        :ok = EdgeStore.kv_put(st.db, "runtimes", runtimes)
+        st = %{st | runtimes: runtimes}
+        publish(st, %{"id" => topic, "topic" => topic}, "topic.settings_changed",
+          %{"patch" => %{"runtime" => rt}, "actor" => c["actor"] || "edge", "from" => "edge.runtime"})
+        {ok(%{"topic" => topic, "runtime" => rt}), st}
+    end
+  end
+
+  defp apply_cmd("adopt", c, st) do
+    sid = c["session"]
+    cond do
+      not is_binary(sid) or sid == "" -> {err("adopt: session required"), st}
+      not is_binary(c["home"]) or not is_binary(c["cwd"]) -> {err("adopt: home and cwd required"), st}
+      runtime_of(st, c["topic"]) == "ts" -> {err("adopt: topic #{c["topic"]} runtime is ts"), st}
+      match?(%{"status" => s} when s in @live, st.sessions[sid]) ->
+        old = st.sessions[sid]
+        if old["home"] == c["home"] and old["jsid"] == c["jsid"] and old["topic"] == c["topic"],
+          do: {ok(%{"session" => sid, "dup" => true}), st},
+          else: {err("adopt: session #{sid} is live with another home/jsid/topic"), st}
+      true ->
+        s =
+          %{"id" => sid, "topic" => c["topic"] || sid, "role" => c["role"] || "worker", "name" => c["name"] || sid,
+            "parent" => c["parent"], "model" => c["model"], "thinking" => c["thinking"], "home" => c["home"],
+            "run" => c["run"], "cwd" => c["cwd"], "access" => c["access"], "jsid" => c["jsid"], "adopted" => true,
+            "status" => "starting", "at" => now()}
+          |> reject_nil()
+        st = put(st, s)
+        {ok(%{"session" => sid}), launch(st, s, false)}
+    end
+  end
+
+  defp apply_cmd("release", c, st) do
+    sid = sid(c)
+    case st.sessions[sid] do
+      nil -> {err("release: unknown session #{inspect(sid)}"), st}
+      s ->
+        run = s["run"] || st.o[:run] || Path.join(st.root, "run")
+        case release_fun(st.o).(sid, run) do
+          r when r in [:ok, {:error, :not_found}] ->
+            {ok(%{"session" => sid, "status" => "released", "run" => run}), update(st, sid, %{"status" => "released"})}
+          other -> {err("release: #{inspect(other)}"), st}
+        end
+    end
+  end
 
   defp apply_cmd("spawn", c, st) do
     sid = c["session"]
     cond do
       not is_binary(sid) or sid == "" -> {err("spawn: session required"), st}
+      runtime_of(st, c["topic"] || sid) != "elixir" ->
+        {err("spawn: topic #{c["topic"] || sid} runtime is #{runtime_of(st, c["topic"] || sid)}"), st}
       match?(%{"status" => s} when s in @live, st.sessions[sid]) -> {ok(%{"session" => sid, "dup" => true}), st}
       true ->
         s =
@@ -223,7 +309,44 @@ defmodule Polianka.Edge.Runtime do
 
   defp apply_cmd("resume", c, st) do
     sid = sid(c)
-    case st.sessions[sid] do
+    s0 = st.sessions[sid]
+    case s0 && runtime_of(st, s0["topic"]) do
+      rt when rt not in [nil, "elixir"] -> {err("resume: topic #{s0["topic"]} runtime is #{rt}"), st}
+      _ -> do_resume(sid, s0, st)
+    end
+  end
+
+  # root.lock held for a topic whose TS root was stopped (Polianka.Adopt): the
+  # heartbeat keeps TS roots and shadows from taking the topic back
+  defp apply_cmd("hold_lock", c, st) do
+    with t when is_binary(t) <- c["topic"], p when is_binary(p) <- c["path"], g when is_binary(g) <- c["gen"] do
+      case Polianka.Adopt.Lock.beat(p, g) do
+        :ok ->
+          locks = Map.put(st.locks, t, %{"path" => p, "gen" => g})
+          :ok = EdgeStore.kv_put(st.db, "locks", locks)
+          {ok(%{"topic" => t, "gen" => g}), %{st | locks: locks}}
+        {:error, why} -> {err("hold_lock: #{inspect(why)}"), st}
+      end
+    else
+      _ -> {err("hold_lock: topic, path and gen required"), st}
+    end
+  end
+
+  defp apply_cmd("drop_lock", c, st) do
+    case st.locks[c["topic"]] do
+      nil -> {ok(%{"topic" => c["topic"]}), st}
+      %{"path" => p, "gen" => g} ->
+        Polianka.Adopt.Lock.release(p, g)
+        locks = Map.delete(st.locks, c["topic"])
+        :ok = EdgeStore.kv_put(st.db, "locks", locks)
+        {ok(%{"topic" => c["topic"]}), %{st | locks: locks}}
+    end
+  end
+
+  defp apply_cmd(op, _c, st), do: {err("unknown op #{inspect(op)}"), st}
+
+  defp do_resume(sid, s0, st) do
+    case s0 do
       nil -> {err("resume: unknown session #{inspect(sid)}"), st}
       %{"cwd" => _} = s ->
         m = mod(st)
@@ -243,8 +366,6 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  defp apply_cmd(op, _c, st), do: {err("unknown op #{inspect(op)}"), st}
-
   # ------------------------------------------------------------ spawn
 
   # worktree + start + task card, off the GenServer; result back as {:spawned, sid, attrs}
@@ -262,6 +383,7 @@ defmodule Polianka.Edge.Runtime do
                opts = opts0 |> Keyword.put(:cwd, cwd) |> with_policy(st, s, cwd),
                {:ok, _} <- started(start_fun(o).(opts)) do
             send(me, {:spawned, sid, %{"cwd" => cwd, "status" => "live"}})
+            if s["adopted"], do: restore_model(m, sid, s)
             if first? and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""],
               do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
             :ok
@@ -319,12 +441,12 @@ defmodule Polianka.Edge.Runtime do
 
   defp session_opts(st, s) do
     o = st.o
-    home = o[:home] || Path.join(st.root, "home")
+    home = s["home"] || o[:home] || Path.join(st.root, "home")
     File.mkdir_p!(home)
     base = [
       id: s["id"], topic: s["topic"], role: s["role"], home: home,
-      run: o[:run] || Path.join(st.root, "run"), jcode_bin: o[:jcode_bin],
-      cwd: s["cwd"]
+      run: s["run"] || o[:run] || Path.join(st.root, "run"), jcode_bin: o[:jcode_bin],
+      cwd: s["cwd"], adopted: if(s["adopted"], do: true)
     ]
     base = if s["cwd"], do: with_policy(base, st, s, s["cwd"], false), else: base
     Keyword.merge(base, o[:session_opts] || []) |> Enum.reject(fn {_, v} -> v == nil end)
@@ -333,7 +455,13 @@ defmodule Polianka.Edge.Runtime do
   # prompt? false: policy only (runtime process); the prompt is added by with_prompt/3 in a task
   defp with_policy(opts, st, s, cwd, prompt? \\ true) do
     o = st.o
-    writes = if s["role"] in ["manager", "root"], do: [], else: [cwd]
+
+    writes =
+      cond do
+        is_map(s["access"]) -> if s["access"]["write"] == false, do: [], else: [cwd]
+        s["role"] in ["manager", "root"] -> []
+        true -> [cwd]
+      end
     p = Map.merge(%{writes: writes}, o[:policy] || %{})
     opts = Keyword.put(opts, :policy, p)
     if prompt?, do: with_prompt(opts, st, s), else: opts
@@ -467,6 +595,14 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # an adopted session keeps the model and thinking level the TS host ran it with
+  defp restore_model(m, sid, s) do
+    reqs = rpc_requests(%{"type" => "set_model", "model" => s["model"], "level" => s["thinking"]})
+    for {:request, body} <- reqs, body[:model] not in [nil, ""] or body[:effort] not in [nil, ""] do
+      try do m.request(sid, body) catch k, e -> Logger.warning("edge runtime: adopt #{sid} #{k} #{inspect(e, limit: 5)}") end
+    end
+  end
+
   defp safe_info(m, id), do: (try do m.info(id) catch _, _ -> nil end)
 
   # ------------------------------------------------------------ helpers
@@ -496,6 +632,42 @@ defmodule Polianka.Edge.Runtime do
   defp mod(st), do: st.o[:session] || Polianka.Session.Server
   defp start_fun(o), do: o[:start] || (&Polianka.Session.Supervisor.start/1)
   defp stop_fun(o), do: o[:stop] || (&Polianka.Session.Supervisor.stop/1)
+  defp release_fun(o), do: o[:release] || (&Polianka.Session.Supervisor.finish/2)
+
+  defp live_adopted(st, topic),
+    do: for(s <- Map.values(st.sessions), s["topic"] == topic, s["adopted"], s["status"] in @live, do: s["id"]) |> Enum.sort()
+
+  # rewrite each held lock's heartbeat (pid = this BEAM); one lost to someone
+  # else is dropped and logged, never fought over
+  defp beat_locks(st, booted \\ false) do
+    lost = for {t, %{"path" => p, "gen" => g}} <- st.locks, Polianka.Adopt.Lock.beat(p, g) != :ok, do: t
+    if lost != [], do: :ok = EdgeStore.kv_put(st.db, "locks", Map.drop(st.locks, lost))
+    st = Enum.reduce(lost, %{st | locks: Map.drop(st.locks, lost)}, &release_lost(&2, &1, booted))
+    Process.send_after(self(), :beat, st.o[:lock_every] || 15_000)
+    st
+  end
+
+  # root.lock lost (TS took it, or removed it): TS may run this topic's hosts now, so
+  # its adopted sessions must not stay attached: stop them (at init nothing runs
+  # yet: no reattach), mark them released and hand the topic to TS, persisted
+  defp release_lost(st, t, booted) do
+    sids = live_adopted(st, t)
+    Logger.error("edge runtime: root.lock for topic #{t} was taken by someone else; released to ts: #{Enum.join(sids, ",")}")
+    st =
+      Enum.reduce(sids, st, fn sid, st ->
+        if booted, do: release_fun(st.o).(sid, st.sessions[sid]["run"] || st.o[:run] || Path.join(st.root, "run"))
+        update(st, sid, %{"status" => "released", "reason" => "lock_lost"})
+      end)
+    runtimes = Map.put(st.runtimes, t, "ts")
+    :ok = EdgeStore.kv_put(st.db, "runtimes", runtimes)
+    if f = st.o[:publish], do: f.(nil, t, %{"type" => "lock_lost", "topic" => t, "released" => sids})
+    %{st | runtimes: runtimes}
+  end
+
+  defp runtime_of(st, topic), do: Map.get(st.runtimes, topic, st.o[:default_runtime] || "elixir")
+
+  @doc "The runtime flag (`ts` | `adopting` | `elixir`) of `topic`."
+  def runtime(server \\ __MODULE__, topic), do: GenServer.call(server, {:runtime, topic}, @call_ms)
 
   defp publish(st, s, type, payload) do
     ev = %{"type" => type, "node" => s["id"], "payload" => payload}
