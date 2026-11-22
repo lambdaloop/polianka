@@ -57,7 +57,7 @@ defmodule PoliankaWeb.SessionLive.Components do
       <% @kind == "tool_result" and g(@e, :_folded) -> %>
         <span hidden class="entry folded" id={@id} data-call={g(@tool, :call_id)}></span>
       <% @kind == "tool_result" -> %>
-        <details class={"entry tool #{if g(@tool, :is_error), do: "err", else: "ok"}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} data-fold phx-hook="Fold" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])} open={!!g(@tool, :is_error)}>
+        <details class={"entry tool #{if g(@tool, :is_error), do: "err", else: "ok"}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} data-fold phx-hook="Fold" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
           <summary><span class="ticon" aria-hidden="true">{if g(@tool, :is_error), do: "✕", else: "✓"}</span><span class="tname">{g(@tool, :name) || "tool"}</span><span class="targs"></span></summary>
           <.imgs list={g(@body, :images)} />
           <pre :if={@text != ""} class="tres">{cap(@text)}</pre>
@@ -144,7 +144,7 @@ defmodule PoliankaWeb.SessionLive.Components do
       )
 
     ~H"""
-    <details class={"entry tool #{@cls}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} data-fold phx-hook="Fold" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])} open={@err}>
+    <details class={"entry tool #{@cls}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} data-fold phx-hook="Fold" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
       <summary><span class="ticon" aria-hidden="true">{case @cls do
             "err" -> "✕"
             "ok" -> "✓"
