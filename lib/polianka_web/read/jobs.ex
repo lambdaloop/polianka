@@ -492,7 +492,8 @@ defmodule PoliankaWeb.Read.Jobs do
       "pct" => nil,
       "eta" => nil,
       "elapsed_s" => r["elapsed_s"],
-      "quiet" => live and quiet_for > @quiet_s,
+      # an idle worker waits for a message: silence is expected, not a warning
+      "quiet" => live and s(g(r, :status)) != "idle" and quiet_for > @quiet_s,
       "alert" => r["dot"] == "failed",
       "dot" => r["dot"],
       "status" => s(g(r, :status)),

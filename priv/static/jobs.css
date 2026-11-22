@@ -85,3 +85,6 @@
   .jsheet{top:auto;left:0;width:100%;max-height:88vh;border-radius:14px 14px 0 0;box-shadow:0 -4px 24px rgba(0,0,0,.3)}
   .js-tail{max-height:34vh}
 }
+
+/* idle workers (waiting for a message): their own folded group, calm grey ring */
+.jp-idle .jp-dot.d-idle{border-color:var(--grey)}
