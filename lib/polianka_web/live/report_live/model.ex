@@ -105,7 +105,7 @@ defmodule PoliankaWeb.ReportLive.Model do
     res_c = Enum.find(claims, &(res_line && &1.text == res_line && &1.confidence))
     conf = (res_c || Enum.find(claims, & &1.confidence) || %{}) |> Map.get(:confidence)
     key_shown = results != [] and (h.fallback or Enum.any?(results, &(&1["key"] in [true, 1])))
-    fitems = feed_items(posts, results)
+    fitems = (feed_items(posts, results) ++ Enum.map(reported, &PoliankaWeb.ReportCard.item(&1.raw))) |> Enum.sort_by(&{&1.at, &1.id}, :desc)
     pins = pinned_ids(fitems, doc)
     shown_res = if key_shown, do: MapSet.new(Enum.flat_map(key_res, &[&1["id"] | Enum.map(&1["older"], fn x -> x["id"] end)])), else: MapSet.new()
     key = claims |> Enum.reject(&(&1.result && MapSet.member?(shown_res, &1.result.id))) |> Enum.take(@key_findings)
@@ -143,6 +143,7 @@ defmodule PoliankaWeb.ReportLive.Model do
       figures: fblocks ++ derived_figs, extra_figures: extra_figs,
       feed: Enum.reject(fitems, &(&1.id in pins)), pinned: Enum.filter(fitems, &(&1.id in pins)),
       n_feed_posts: Enum.count(fitems, &(&1.kind == "post")), n_feed_results: Enum.count(fitems, &(&1.kind == "result")),
+      n_feed_reports: Enum.count(fitems, &(&1.kind == "report")),
       now: now_b && %{doing: one(now_b["doing"]), next: one(now_b["next"]), done_when: dw, n_done: n_dw_done},
       claims: claims, key: key, tables: tables, assumptions: Enum.flat_map(assumptions, &items/1), notdone: notdone,
       commits: commits, decisions: decisions, notes: notes, more: more, asks: asks, actions: actions, deploys: deploys,

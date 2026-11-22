@@ -22,6 +22,7 @@ defmodule PoliankaWeb.Layouts do
         <link rel="stylesheet" href="/static/ptable.css" />
         <link rel="stylesheet" href="/static/status.css" />
         <link rel="stylesheet" href="/static/decisions.css" />
+        <link rel="stylesheet" href="/static/pop.css" />
         <script defer src="/assets/phoenix/phoenix.min.js"></script>
         <script defer src="/assets/lv/phoenix_live_view.min.js"></script>
         <script defer src="/static/app.js"></script>
@@ -31,6 +32,7 @@ defmodule PoliankaWeb.Layouts do
         <script defer src="/static/presence.js"></script>
         <script defer src="/static/mermaid.js"></script>
         <script defer src="/static/lightbox.js"></script>
+        <script defer src="/static/pop.js"></script>
       </head>
       <body>
         <a class="sr-only" href="#main">Skip to content</a>

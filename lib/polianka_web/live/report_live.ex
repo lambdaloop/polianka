@@ -118,8 +118,6 @@ defmodule PoliankaWeb.ReportLive do
     <aside class="rp-chat" id="rp-chat" aria-label={"Chat with #{@name}"}><.chatbox chat={@chat} name={@name} rev={(@m && @m.rev) || 1} /><p :if={@send_error} class="small err">{@send_error}</p></aside>
     </div></div>
     <.popup seq={pseq(assigns)} pop={@pop} rows={@rows} />
-    <link rel="stylesheet" href="/static/pop.css" />
-    <script defer src="/static/pop.js"></script>
     </PoliankaWeb.Layouts.app>
     """
   end
@@ -156,7 +154,7 @@ defmodule PoliankaWeb.ReportLive do
     <h1 class="rp-title">{@m.title}</h1>
     <p :if={@m.subtitle && !@m.fallback && String.trim(@m.subtitle) != String.trim(to_string(@m.title))} class="rp-sub">{@m.subtitle}</p>
     <section :if={@m.result} class="rp-b rp-res" aria-label="Result"><p class="rp-result">{@m.result}</p></section>
-    <p class="rp-fsub">{plural(@m.n_feed_posts, "post")} · {plural(@m.n_feed_results, "result")}{if @m.fallback, do: " · hub-listed: #{plural(length(@m.asks), "ask")} · #{plural(length(@m.actions), "action")} · #{plural(length(@m.commits), "commit")} · #{plural(length(@m.reported), "report")}"}<%= if @m.now && @live do %> · <span class="rp-chg">now: {@m.now.doing || "—"}{if @m.now.next, do: " · next: #{@m.now.next}"}</span><% end %></p>
+    <p class="rp-fsub">{plural(@m.n_feed_posts, "post")} · {plural(@m.n_feed_results, "result")}{if @m.n_feed_reports > 0, do: " · #{plural(@m.n_feed_reports, "report")}"}{if @m.fallback, do: " · hub-listed: #{plural(length(@m.asks), "ask")} · #{plural(length(@m.actions), "action")} · #{plural(length(@m.commits), "commit")} · #{plural(length(@m.reported), "report")}"}<%= if @m.now && @live do %> · <span class="rp-chg">now: {@m.now.doing || "—"}{if @m.now.next, do: " · next: #{@m.now.next}"}</span><% end %></p>
     <section :if={@m.pinned != []} class="rp-keyres f-pins" aria-label="Key results"><div class="f-tl"><.pinrow :for={it <- @m.pinned} it={it} /></div></section>
     <section :if={@strip != []} class={["rp-b rp-figs rp-chg", @figs_all && "all"]} aria-label="Figures">
     <div class="rp-two"><%= for {f, i} <- Enum.with_index(@strip, 1) do %><figure class={["rp-fig", i > 2 && "rp-extra", !f.blob && "rp-chipfig"]}><%= cond do %><% f.blob -> %><a class="lb" data-lightbox href={"/blob/#{f.blob}/d/view1600"} data-full={"/blob/#{f.blob}"} data-caption={f.caption} target="_blank"><img onerror={miss_js()} loading={if i <= 2, do: "eager", else: "lazy"} decoding="async" src={"/blob/#{f.blob}/d/thumb480"} alt={f.caption} /></a><% f.file -> %><div class="rp-nofig small"><a href={"/blob/#{f.file}"} download>📎 {(f.attachment || f.caption || "file") |> String.split("/") |> List.last()}</a></div><% true -> %><div class="rp-nofig small muted">not uploaded · {(f.attachment || "no file") |> String.split("/") |> List.last()}</div><% end %><figcaption>{f.caption}<span :if={f.made_by} class="rp-madeby"> · {f.made_by}</span></figcaption></figure><% end %></div>
@@ -169,7 +167,6 @@ defmodule PoliankaWeb.ReportLive do
     <div class="f-empty" hidden={@any > 0 or @m.feed == []}>No items match this filter.</div>
     </section>
     <% end %>
-    <section :if={@m.reported != []} class="rp-reps" id="rp-s-reports" aria-label="Reports to the manager"><div class="rp-k">Reports to the manager · {length(@m.reported)}</div><div class="rcards"><PoliankaWeb.ReportCard.rcard :for={{x, i} <- Enum.with_index(@m.reported)} r={x.raw} id={"rp-rep-#{i}"} date who={false} /></div></section>
     <%= if @m.more != [] do %>
     <div class="rp-morerow f-proc small"><button type="button" class="rp-link rp-more" phx-click="more" aria-expanded={to_string(@depth >= 2)}>{if @depth >= 2, do: "▾", else: "▸"} more</button><button :for={x <- @m.more} type="button" class={["f-chip", x.amber && "rp-amber", @drawer == x.id && "on"]} phx-click="drawer" phx-value-id={x.id} aria-expanded={to_string(@drawer == x.id)}>{x.label}{if x.n, do: " #{x.n}"}</button><button :if={@m.n_revs > 1} type="button" class="f-chip">history</button></div>
     <div class={["rp-morebody", @drawer && "dr-mode"]} id="rp-morebody">

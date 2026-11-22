@@ -14,7 +14,6 @@ defmodule PoliankaWeb.ReportCardTest do
     assert v.rest =~ "running only"
     assert v.dur == "13m" and v.cost == "$1.23"
     assert v.commits == ["abcdef1 calm list"] and v.next == ["deploy"]
-    refute v.long
   end
 
   test "a long one-line takeaway splits at its first sentence" do
@@ -24,13 +23,38 @@ defmodule PoliankaWeb.ReportCardTest do
     assert rest =~ "More detail"
   end
 
-  test "rcard renders title, chips, markdown and the full-report link" do
-    html = render_component(&ReportCard.rcard/1, r: @rep, id: "rc1")
-    assert html =~ ~s(class="rc-t") and html =~ "Jobs list is calm now"
-    assert html =~ "⏱ 13m" and html =~ "$1.23"
-    assert html =~ "<strong>finished</strong>"
-    assert html =~ ~s(href="/n/s1/report")
-    assert html =~ "abcdef1 calm list"
+  test "a report becomes a quiet feed item that opens the popup" do
+    it = ReportCard.item(@rep)
+    assert it.kind == "report" and it.takeaway == "Jobs list is calm now" and it.node == "s1"
+    assert it.id == ReportCard.item(@rep).id and String.starts_with?(it.id, "rep-")
+    line = render_component(&PoliankaWeb.ReportLive.Components.chat_item/1, it: it, from: "builder")
+    assert line =~ "f-rep" and line =~ ~s(phx-click="pop") and line =~ ~s(phx-value-id="#{it.id}") and line =~ ~s(phx-value-s="s1")
+    assert line =~ "13m" and line =~ "$1.23" and line =~ "builder"
+    refute line =~ "running only"
+    pop = render_component(&PoliankaWeb.ReportLive.Components.popcard/1, it: it)
+    assert pop =~ "Jobs list is calm now" and pop =~ "<strong>finished</strong>" and pop =~ "abcdef1 calm list"
+    assert pop =~ "⏱ 13m" and pop =~ ~s(href="/n/s1/report")
+  end
+
+  test "CardPop: pop, page through the page's cards in time order, close" do
+    items = [%{id: "r1", kind: "result", level: "key", key: true, at: "2026-11-22T15:00:00Z", takeaway: "Key", text: nil,
+               figures: [], tables: [], files: [], docs: [], status: nil, older_items: [], supersedes: 0, metrics: [], confidence: nil,
+               vids: [], imgs: [], thumb: nil, new: false, deployed: nil, node: "s2"}]
+    cards = [%{_card: :report, row: @rep}, %{_card: :item, row: hd(items)}, %{_card: :ask, row: %{}}]
+    rid = ReportCard.item(@rep).id
+    assert Enum.map(PoliankaWeb.CardPop.seq(cards), & &1.id) == ["r1", rid]
+    s = %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, cards: cards, card_pop: nil, card_extra: nil}}
+    {:halt, s} = PoliankaWeb.CardPop.event("pop", %{"id" => "r1"}, s)
+    assert s.assigns.card_pop == "r1"
+    {:halt, s} = PoliankaWeb.CardPop.event("popkey", %{"key" => "ArrowRight"}, s)
+    assert s.assigns.card_pop == rid
+    html = render_component(&PoliankaWeb.CardPop.popup/1, cards: cards, pop: rid, extra: nil)
+    assert html =~ ~s(data-open="#{rid}") and html =~ "2 / 2" and html =~ "p-card"
+    {:halt, s} = PoliankaWeb.CardPop.event("popclose", %{}, s)
+    assert s.assigns.card_pop == nil
+    assert {:cont, _} = PoliankaWeb.CardPop.event("send", %{}, s)
+    {:halt, s2} = PoliankaWeb.CardPop.event("pop", %{"id" => "nope"}, s)
+    assert s2.assigns.card_pop == nil
   end
 
   test "report_rows drops reports that repeat a post of the same session" do
@@ -68,17 +92,17 @@ defmodule PoliankaWeb.ReportCardTest do
       assert Enum.map(cards, &{&1._card, &1.row.id, &1.from}) == [{:item, "p1", "builder"}, {:item, "r1", "tester"}, {:item, "r2", "tester"}]
     end
 
-    test "key result and milestone render full, other results fold" do
+    test "key result and milestone render as the full card, other results as one line" do
       items = Map.new(Model.chat_items(@posts, @results, @atts), &{&1.id, &1})
       ms = render_component(&PoliankaWeb.ReportLive.Components.chat_item/1, it: items["p1"], from: "builder")
       assert ms =~ "Milestone" and ms =~ "builder" and ms =~ ~s(href="/n/s1/report")
       assert ms =~ "data-lightbox" and ms =~ "data-mermaid"
       key = render_component(&PoliankaWeb.ReportLive.Components.chat_item/1, it: items["r1"], from: "tester")
-      assert key =~ "citem" and key =~ "key" and key =~ "Key result" and key =~ ~s(href="/r/r1") and key =~ "f-met"
-      refute key =~ "ci-more"
+      assert key =~ "citem" and key =~ "f-card res key" and key =~ "Key result" and key =~ ~s(phx-value-id="r1") and key =~ "f-met"
+      assert ms =~ "f-card" and ms =~ " ms"
       minor = render_component(&PoliankaWeb.ReportLive.Components.chat_item/1, it: items["r2"], from: "tester")
-      assert minor =~ "ci-more" and minor =~ "Minor finding"
-      refute minor =~ "phx-click"
+      assert minor =~ "f-res" and minor =~ "Minor finding" and minor =~ ~s(phx-click="pop")
+      refute minor =~ "f-card"
     end
   end
 end

@@ -15,6 +15,7 @@ defmodule PoliankaWeb.SessionLive do
   """
   use Phoenix.LiveView
   on_mount PoliankaWeb.JobSheet
+  on_mount PoliankaWeb.CardPop
   import PoliankaWeb.SessionLive.Components
   alias PoliankaWeb.Components.Data
   import Data, only: [g: 2]
@@ -617,6 +618,7 @@ defmodule PoliankaWeb.SessionLive do
         <%!-- manager page: asks, access, Start and action cards and their outcomes sit inline in the transcript at their time (Timeline.cards), no separate rail --%>
       </div>
       <PoliankaWeb.JobSheet.sheet nid={@nid} job={@job_sheet} />
+      <PoliankaWeb.CardPop.popup cards={@cards} pop={@card_pop} extra={@card_extra} />
     </PoliankaWeb.Layouts.app>
     """
   end

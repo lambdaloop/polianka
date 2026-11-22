@@ -4,13 +4,12 @@ defmodule PoliankaWeb.ReportCard do
   `polianka.report` entry) as a readable card: the takeaway's first sentence as the title, the rest
   as markdown (bullets, tables, links, images), duration and cost chips, the structured report's
   commits / not done / next lists when present, and the result ids it already posted as links.
-  Long bodies start collapsed. Used in the manager chat, a session's own transcript and the
-  report page's dated list.
+  Rendered through the shared feed card (`item/1`): a quiet one-line row that opens the popup.
   """
   use Phoenix.Component
   alias PoliankaWeb.SessionLive.Md
 
-  @long 480
+  @long 180
   @rlabel %{"done" => "done", "blocked" => "blocked · needs you", "errored" => "errored", "aborted" => "stopped",
     "killed" => "killed", "fyi" => "fyi", "waiting" => "waiting"}
 
@@ -38,11 +37,17 @@ defmodule PoliankaWeb.ReportCard do
       not_done: texts(get(rep, "not_done")),
       next: texts(get(rep, "next")),
       results: Enum.filter(List.wrap(get(r, "result_ids")), &is_binary/1),
-      long: String.length(rest) > @long or length(String.split(rest, "\n")) > 10
+      long: false
     }
+    |> then(&Map.put(&1, :long, long?(&1)))
   end
 
   def view(_), do: view(%{})
+
+  defp long?(v) do
+    lists = length(v.commits) + length(v.not_done) + length(v.next)
+    String.length(v.rest) > @long or length(String.split(v.rest, "\n")) > 3 or lists > 2 or (lists > 0 and v.rest != "")
+  end
 
   @doc "Normalised title, for matching a report against the session's own posts."
   def key(text), do: text |> to_string() |> split() |> elem(0) |> plain() |> String.downcase() |> String.replace(~r/[^\p{L}\p{N}]+/u, " ") |> String.trim()
@@ -80,44 +85,25 @@ defmodule PoliankaWeb.ReportCard do
 
   defp get(m, k), do: Map.get(m, k) || Map.get(m, String.to_atom(k))
 
-  attr :r, :map, required: true
-  attr :id, :string, required: true
-  attr :date, :boolean, default: false, doc: "show the date with the time (report page list)"
-  attr :who, :boolean, default: true, doc: "show the session name (manager chat)"
+  @doc """
+  Report → feed item (the same map shape as `ReportLive.Model` feed items, kind "report"), so turn
+  reports share the report page's card, its quiet one-line form and the popup viewer. The id is
+  stable for the same report (session + time), so a click can find it again.
+  """
+  def item(r) when is_map(r) do
+    v = view(r)
+    at = to_string(v.at || "")
+    id = "rep-" <> (:crypto.hash(:sha256, "#{v.session}|#{at}|#{v.title}") |> Base.encode16(case: :lower) |> binary_part(0, 12))
 
-  def rcard(assigns) do
-    assigns = assign(assigns, v: view(assigns.r))
-
-    ~H"""
-    <article class={"rcard rr-#{@v.reason}"} id={@id}>
-      <header class="rc-h">
-        <span class="rc-k">report</span>
-        <%= if @who && @v.name do %>
-          <a :if={@v.session} class="rc-who" href={"/n/#{@v.session}/report"}>{@v.name}</a>
-          <span :if={!@v.session} class="rc-who">{@v.name}</span>
-        <% end %>
-        <span class="rc-lab">{@v.label}</span>
-        <span :if={@v.dur} class="rc-chip" title="turn duration">⏱ {@v.dur}</span>
-        <span :if={@v.cost} class="rc-chip" title="turn cost">{@v.cost}</span>
-        <time :if={@v.at} class="rc-at" datetime={@v.at}>{stamp(@v.at, @date)}</time>
-      </header>
-      <h3 :if={@v.title != ""} class="rc-t">{@v.title}</h3>
-      <%= if @v.long do %>
-        <details class="rc-more"><summary>more</summary><.rbody v={@v} /></details>
-      <% else %>
-        <.rbody v={@v} />
-      <% end %>
-      <footer :if={@v.results != [] or @v.session} class="rc-f">
-        <a :for={r <- @v.results} :if={@v.session} class="rc-res" href={"/n/#{@v.session}/report#" <> r}>result {String.slice(r, -6, 6)}</a>
-        <a :if={@v.session} class="rc-open" href={"/n/#{@v.session}/report"}>full report ›</a>
-      </footer>
-    </article>
-    """
+    %{id: id, kind: "report", level: "report", key: false, at: at, takeaway: if(v.title == "", do: "report", else: v.title),
+      text: v.rest, figures: [], tables: [], files: [], docs: [], status: v.label, older_items: [], supersedes: 0,
+      metrics: [], confidence: nil, vids: [], imgs: [], thumb: nil, new: false, deployed: nil, node: v.session, rep: v}
   end
 
   attr :v, :map, required: true
 
-  defp rbody(assigns) do
+  @doc "The report body for the popup: markdown rest, waiting, commits / not done / next."
+  def body(assigns) do
     ~H"""
     <div :if={@v.rest != ""} class="md rc-b">{Md.html(@v.rest)}</div>
     <p :if={@v.waiting} class="rc-wait small muted">waiting for {@v.waiting}</p>
@@ -125,12 +111,5 @@ defmodule PoliankaWeb.ReportCard do
     <div :if={@v.not_done != []} class="rc-l"><span class="rc-lk">not done</span><ul><li :for={t <- @v.not_done}>{t}</li></ul></div>
     <div :if={@v.next != []} class="rc-l"><span class="rc-lk">next</span><ul><li :for={t <- @v.next}>{t}</li></ul></div>
     """
-  end
-
-  defp stamp(ts, date?) do
-    case DateTime.from_iso8601(to_string(ts)) do
-      {:ok, dt, _} -> if date?, do: Calendar.strftime(dt, "%b %-d · %H:%M"), else: Calendar.strftime(dt, "%H:%M")
-      _ -> to_string(ts)
-    end
   end
 end

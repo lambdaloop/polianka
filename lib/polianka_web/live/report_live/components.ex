@@ -24,8 +24,10 @@ defmodule PoliankaWeb.ReportLive.Components do
   def plural(n, w), do: "#{n} #{w}#{if n != 1, do: "s"}"
 
   def lvl(%{kind: "result", key: k}), do: if(k, do: "Key result", else: "Result")
+  def lvl(%{kind: "report"}), do: "Report"
   def lvl(it), do: %{"milestone" => "Milestone", "plan" => "Plan", "scope_change" => "Scope change"}[it.level] || ""
   def lc(%{kind: "result"}), do: "res"
+  def lc(%{kind: "report"}), do: "rep"
   def lc(it), do: %{"milestone" => "ms", "plan" => "plan", "scope_change" => "plan"}[it.level] || ""
 
   def pass(_it, "all"), do: true
@@ -158,10 +160,12 @@ defmodule PoliankaWeb.ReportLive.Components do
 
     ~H"""
     <div class={["f-it", lc(@it), @it.new && "new", @fday && "fday", !@on && "is-off"]} data-id={@it.id} data-kind={@it.kind} data-lv={@it.level} data-day={String.slice(@it.at, 0, 10)}><div class="f-day">{daylabel(@it.at)}</div>
-    <%= if @line do %>
+    <%= if @it.kind == "report" do %>
+    <.repline it={@it} />
+    <% else %><%= if @line do %>
     <div class="f-line" phx-click="pop" phx-value-id={@it.id} tabindex="0" role="button" title="Open the full card">{@it.takeaway}<button :if={@it.text not in [nil, ""]} type="button" class="f-x" phx-click="exp" phx-value-id={@it.id} aria-expanded={to_string(@exp)} title="Show the text here">›</button><time datetime={@it.at}>{hm(@it.at)}</time></div><div :if={@it.text not in [nil, ""]} class="f-txt open md" hidden={!@exp}>{Md.html(@it.text)}</div>
     <% else %>
-    <div class={["f-card", @it.kind == "result" && "res"]} phx-click="pop" phx-value-id={@it.id} title="Open the full card">
+    <div class={["f-card", @it.kind == "result" && "res", @it.key && "key", @it.level == "milestone" && "ms"]} phx-click="pop" phx-value-id={@it.id} title="Open the full card">
     <%= cond do %>
     <% @hero -> %>
     <.kline it={@it} l={@l} /><div class="f-take">{@it.takeaway}</div><figure class="f-fig f-hero"><.img a={hd(@it.imgs)} it={@it} cls="f-himg" eager /></figure><div :if={length(@it.imgs) > 1} class="f-more-figs"><.img :for={a <- Enum.slice(@it.imgs, 1, 5)} a={a} it={@it} cls="f-mini" /></div><.extras list={Enum.drop(@it.imgs, 6) ++ @it.vids} it={@it} /><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.mets it={@it} /><.foot it={@it} />
@@ -171,8 +175,18 @@ defmodule PoliankaWeb.ReportLive.Components do
     <.kline it={@it} l={@l} /><div class="f-take">{@it.takeaway}</div><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.mets it={@it} /><.ftab it={@it} /><.foot it={@it} />
     <% end %>
     </div>
-    <% end %>
+    <% end %><% end %>
     </div>
+    """
+  end
+
+  attr :it, :map, required: true
+  attr :who, :string, default: nil
+
+  @doc "A turn report as one quiet line (label, title, duration and cost): a click opens the popup."
+  def repline(assigns) do
+    ~H"""
+    <div class={"f-line f-rep rr-#{@it.rep.reason}"} phx-click="pop" phx-value-id={@it.id} phx-value-s={@it.node} phx-value-at={@it.at} tabindex="0" role="button" title="Open the report"><span class="lv rep">{@it.rep.label}</span><a :if={@who && @it.node} class="ci-who" href={"/n/#{@it.node}/report"}>{@who}</a><span class="f-rt">{@it.takeaway}</span><span :if={@it.rep.dur} class="f-rc">{@it.rep.dur}</span><span :if={@it.rep.cost} class="f-rc">{@it.rep.cost}</span><time datetime={@it.at}>{hm(@it.at)}</time></div>
     """
   end
 
@@ -180,24 +194,38 @@ defmodule PoliankaWeb.ReportLive.Components do
   attr :from, :string, default: nil
 
   @doc """
-  A session's milestone or result inside the topic manager chat: key results and milestones as the full
-  feed card, other results as one line that opens in place. Labelled with the session, linked to its report.
+  A session's milestone, result or turn report inside a chat (manager chat, session transcript), as the
+  report page's card: key results and milestones as the full accented card, other results as one line,
+  reports as the quiet report line. A click anywhere opens the popup viewer (`PoliankaWeb.CardPop`).
   """
   def chat_item(assigns) do
     it = assigns.it
-    full = it.key or it.kind == "post"
-    assigns = assign(assigns, full: full, l: lvl(it), node: it[:node], body?: it.text not in [nil, ""] or it.figures != [] or it.tables != [] or it.metrics != [] or it.docs != [])
+    full = it.key or it.level == "milestone"
+    assigns = assign(assigns, full: full, l: lvl(it), node: it[:node])
 
     ~H"""
     <article class={["citem", lc(@it), @full && "full", @it.key && "key"]} data-id={@it.id}>
-    <div class="ci-h"><span :if={@l != ""} class={"lv #{lc(@it)}"}>{@l}</span><a :if={@node} class="ci-who" href={"/n/#{@node}/report"}>{@from || @node}</a><span :if={@it[:confidence]} class="f-conf">confidence {@it.confidence}</span><a class="ci-src" href={if @it.kind == "result", do: "/r/#{@it.id}", else: "/n/#{@node}/report"} title="Open the source">›</a><time datetime={@it.at}>{hm(@it.at)}</time></div>
-    <%= if @full do %>
-    <div class="f-take">{@it.takeaway}</div><.ci_body it={@it} />
-    <% else %>
-    <details :if={@body?} class="ci-more"><summary class="f-take">{@it.takeaway}</summary><.ci_body it={@it} /></details>
-    <div :if={!@body?} class="f-take">{@it.takeaway}</div>
+    <%= cond do %>
+    <% @it.kind == "report" -> %><.repline it={@it} who={@from} />
+    <% @full -> %>
+    <div class={["f-card", @it.kind == "result" && "res", @it.key && "key", @it.level == "milestone" && "ms"]} phx-click="pop" phx-value-id={@it.id} title="Open the full card">
+    <.ci_head it={@it} l={@l} node={@node} from={@from} /><div class="f-take">{@it.takeaway}</div><.ci_body it={@it} />
+    </div>
+    <% true -> %>
+    <div class="f-line f-res" phx-click="pop" phx-value-id={@it.id} tabindex="0" role="button" title="Open the full card"><span class="lv res">{@l}</span><a :if={@node} class="ci-who" href={"/n/#{@node}/report"}>{@from || @node}</a><span class="f-rt">{@it.takeaway}</span><span :if={@it[:confidence]} class="f-conf">{@it.confidence}</span><time datetime={@it.at}>{hm(@it.at)}</time></div>
     <% end %>
     </article>
+    """
+  end
+
+  attr :it, :map, required: true
+  attr :l, :string, required: true
+  attr :node, :string, default: nil
+  attr :from, :string, default: nil
+
+  defp ci_head(assigns) do
+    ~H"""
+    <div class="ci-h f-k"><span :if={@l != ""} class={"lv #{lc(@it)}"}>{@l}</span><a :if={@node} class="ci-who" href={"/n/#{@node}/report"}>{@from || @node}</a><span :if={@it[:confidence]} class="f-conf">confidence {@it.confidence}</span><time datetime={@it.at}>{hm(@it.at)}</time></div>
     """
   end
 
@@ -249,11 +277,12 @@ defmodule PoliankaWeb.ReportLive.Components do
   def popcard(assigns) do
     ~H"""
     <div class="p-card" data-pop-card data-title={@it.takeaway} data-id={@it.id}>
-    <div class="p-k"><span :if={lvl(@it) != ""} class={"lv #{lc(@it)}"}>{lvl(@it)}</span><span :if={@it.status} class="chip">{@it.status}</span><span :if={@it[:confidence]} class="chip">confidence {@it.confidence}</span><time datetime={@it.at}>{md_hm(@it.at)}</time></div>
+    <div class="p-k"><span :if={lvl(@it) != ""} class={"lv #{lc(@it)}"}>{lvl(@it)}</span><span :if={@it.status} class="chip">{@it.status}</span><span :if={@it[:confidence]} class="chip">confidence {@it.confidence}</span><span :if={@it[:rep] && @it.rep.dur} class="chip">⏱ {@it.rep.dur}</span><span :if={@it[:rep] && @it.rep.cost} class="chip">{@it.rep.cost}</span><a :if={@it[:node] && @it.kind != "result"} class="chip" href={"/n/#{@it.node}/report"}>{(@it[:rep] && @it.rep.name) || "report"} ›</a><time datetime={@it.at}>{md_hm(@it.at)}</time></div>
     <div class="p-take">{@it.takeaway}</div>
     <div :if={@it.imgs != []} class={["p-figs", length(@it.imgs) == 1 && "one"]}><figure :for={a <- @it.imgs}><.img a={a} it={@it} cls="p-img" /><figcaption :if={a["caption"]}>{a["caption"]}</figcaption></figure></div>
     <div :for={a <- @it.vids} class="p-vid"><video controls preload="metadata" src={"/blob/#{a["blob"]}"}></video><div :if={a["caption"]} class="small muted">{a["caption"]}</div></div>
-    <div :if={@it.text not in [nil, ""]} class="p-txt md">{Md.html(@it.text)}</div>
+    <div :if={@it.kind == "report"} class="p-txt p-rep"><PoliankaWeb.ReportCard.body v={@it.rep} /></div>
+    <div :if={@it.kind != "report" and @it.text not in [nil, ""]} class="p-txt md">{Md.html(@it.text)}</div>
     <div :for={{tb, i} <- Enum.with_index(@it.tables)} class="p-tabw"><PoliankaWeb.Ptable.ptable t={tb} id={"pt-#{@it.id}-#{i}"} limit={if @rows, do: 0, else: 12} /></div>
     <.mets it={@it} /><div :if={@it.docs != []} class="f-docs"><.doc :for={a <- @it.docs} a={a} /></div>
     <details :if={@it.older_items != []} class="rp-old" open><summary>supersedes {@it.supersedes} earlier</summary><ul><li :for={o <- @it.older_items}>{o.claim} <span class="muted">· {o.status}</span></li></ul></details>

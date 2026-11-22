@@ -189,7 +189,7 @@ defmodule PoliankaWeb.SessionLive.Components do
       <%= if @items == [] do %>
         <span class="rq-t">{Notes.preview(@text, 1, 300)}</span>
       <% end %>
-      <PoliankaWeb.ReportCard.rcard :for={{r, i} <- Enum.with_index(@items)} r={r} id={"#{@id}-r#{i}"} />
+      <PoliankaWeb.ReportLive.Components.chat_item :for={r <- @items} it={PoliankaWeb.ReportCard.item(r)} from={g(r, :name)} />
     </div>
     """
   end
@@ -326,7 +326,7 @@ defmodule PoliankaWeb.SessionLive.Components do
           <% {verb, what, via} = PoliankaWeb.Read.Timeline.grant_line(@row) %>
           <div class={"mnr cline grant-#{verb} muted"}><span class="mnr-ic" aria-hidden="true">🔑</span><span class="mnr-s">{@from || "session"} · {verb} <code>{what}</code><span :if={via}> · via {via}</span></span></div>
         <% :report -> %>
-          <PoliankaWeb.ReportCard.rcard r={@row} id={"#{@id}-rc"} who={false} />
+          <PoliankaWeb.ReportLive.Components.chat_item it={PoliankaWeb.ReportCard.item(@row)} />
         <% :item -> %>
           <PoliankaWeb.ReportLive.Components.chat_item it={@row} from={@from} />
         <% :done -> %>
