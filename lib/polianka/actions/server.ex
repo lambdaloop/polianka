@@ -28,7 +28,7 @@ defmodule Polianka.Actions.Server do
 
   @vsn 2
   @keep_runs 100
-  @answer_options ~w(approve grant_session grant_24h grant_topic approve_grant reject)
+  @answer_options ~w(approve grant_session grant_24h grant_topic grant_all_24h grant_all_7d grant_all_topic approve_grant reject)
   @keep_keys 200
   @grant_days 30
   @day_ms 24 * 3600_000
@@ -42,6 +42,13 @@ defmodule Polianka.Actions.Server do
     %{"id" => "grant_24h", "label" => "This topic · 24 h", "consequence" => "always allow this for the whole topic, for 24 hours"},
     %{"id" => "grant_topic", "label" => "This topic · always", "consequence" => "always allow this for the whole topic until you revoke it"}
   ]
+  # all-actions grants (scope.actions ["*"]): Lili lets the manager run every action of the topic without a tap
+  @all_grant_options [
+    %{"id" => "grant_all_24h", "label" => "All actions · 24 h", "consequence" => "let the manager run every action of this topic without asking, for 24 hours"},
+    %{"id" => "grant_all_7d", "label" => "All actions · 7 d", "consequence" => "let the manager run every action of this topic without asking, for 7 days"},
+    %{"id" => "grant_all_topic", "label" => "All actions · until revoked", "consequence" => "let the manager run every action of this topic without asking until you revoke it"}
+  ]
+  @any_action "*"
   @ref_args ~w(ref sha)
 
   # ------------------------------------------------------------------ API
@@ -425,9 +432,17 @@ defmodule Polianka.Actions.Server do
     uses = (st.grant_uses[id] || 0) + 1
     st = %{st | grant_uses: Map.put(st.grant_uses, id, uses)} |> save()
     cls = Decl.grant_class()
+    f = Enum.find_value(call(st, :grants, []) || [], %{}, fn g -> if g["id"] == id, do: g["fields"] || %{} end)
+    any? = @any_action in (get_in(f, ["scope", "actions"]) || [])
+    name = case who(st, sid) do %{name: n} -> n; _ -> sid end
+    # a wildcard grant is "run actions without a tap": the audit line says so (its Undo revokes the grant)
+    why =
+      if any?,
+        do: "#{name} ran #{summary} unsupervised under the all-actions grant #{id}#{if f["expires_at"], do: " (until #{f["expires_at"]})"}",
+        else: "#{name} ran #{summary} under grant #{id}"
 
-    emit(st, "grant.changed", sid, %{"op" => "used", "grant" => id, "policy" => id, "class" => cls, "d12_class" => cls, "uses" => uses, "node" => sid, "cmd_excerpt" => summary},
-      String.slice("grant #{id} used: #{summary}", 0, 120))
+    emit(st, "grant.changed", sid, %{"op" => "used", "grant" => id, "policy" => id, "class" => cls, "d12_class" => cls, "uses" => uses, "node" => sid, "cmd_excerpt" => summary, "why" => why, "unsupervised" => any?},
+      String.slice(if(any?, do: "#{name} ran #{summary} unsupervised (grant #{id})", else: "grant #{id} used: #{summary}"), 0, 120))
 
     st
   end
@@ -441,19 +456,31 @@ defmodule Polianka.Actions.Server do
   def describe_grant(scope) do
     args = (scope["args"] || %{}) |> Enum.sort() |> Enum.map_join(" ", fn {k, v} -> "#{k}=#{Enum.join(v, "|")}" end)
     acts = Enum.join(scope["actions"] || [], ", ")
-    "run #{if acts == "", do: "an action", else: acts}#{if args != "", do: " (#{args})"}"
+
+    if @any_action in (scope["actions"] || []),
+      do: "run any action without asking",
+      else: "run #{if acts == "", do: "an action", else: acts}#{if args != "", do: " (#{args})"}"
   end
 
-  defp when_of("grant_session"), do: "session"
-  defp when_of("grant_24h"), do: "24h"
-  defp when_of("grant_topic"), do: "topic"
-  defp when_of(_), do: nil
+  # duration and breadth of an "always allow" option: {when, all_actions?}
+  defp grant_opt("grant_session"), do: {"session", false}
+  defp grant_opt("grant_24h"), do: {"24h", false}
+  defp grant_opt("grant_topic"), do: {"topic", false}
+  defp grant_opt("grant_all_24h"), do: {"24h", true}
+  defp grant_opt("grant_all_7d"), do: {"7d", true}
+  defp grant_opt("grant_all_topic"), do: {"topic", true}
+  defp grant_opt(_), do: nil
 
   defp when_text("session"), do: "this session"
   defp when_text("24h"), do: "this topic, 24 h"
+  defp when_text("7d"), do: "this topic, 7 d"
   defp when_text(_), do: "this topic, always"
 
-  defp create_grant(st, decl, values, mode, ask_id, wh, sid) do
+  defp when_expiry("24h", st), do: iso_ms(now(st) + @day_ms)
+  defp when_expiry("7d", st), do: iso_ms(now(st) + 7 * @day_ms)
+  defp when_expiry(_, _), do: nil
+
+  defp create_grant(st, decl, values, mode, ask_id, wh, sid, all? \\ false) do
     attrs =
       if wh == nil do
         scope = %{"actions" => [decl.name]} |> then(&if(mode, do: Map.put(&1, "modes", [mode]), else: &1))
@@ -462,10 +489,10 @@ defmodule Polianka.Actions.Server do
         %{"cls" => Decl.grant_class(), "scope" => scope, "when" => nil, "expires_at" => iso_ms(now(st) + @grant_days * @day_ms),
           "note" => trunc("action grant: #{decl.name} #{JSON.encode!(values)} (#{mode || "any"}, #{@grant_days} days)", 300), "ask" => ask_id, "via" => "card"}
       else
-        scope = grant_scope_of(decl, values)
+        scope = if all?, do: %{"actions" => [@any_action]}, else: grant_scope_of(decl, values)
 
         %{"cls" => Decl.grant_class(), "scope" => scope, "when" => wh, "session" => sid, "ask" => ask_id, "via" => "card", "allows" => describe_grant(scope),
-          "expires_at" => if(wh == "24h", do: iso_ms(now(st) + @day_ms))}
+          "expires_at" => when_expiry(wh, st)}
       end
 
     try do
@@ -492,7 +519,9 @@ defmodule Polianka.Actions.Server do
          ["", "Runs: `#{Enum.join(decl.run, " ")}`#{if decl.health, do: " · health `#{Enum.join(decl.health, " ")}`"}#{if decl.rollback, do: " · rolls back on failure"} · timeout #{decl.timeout_s}s"])
       |> Enum.join("\n")
 
-    options = [hd(@action_options)] ++ Enum.map(@grant_options, &Map.update!(&1, "consequence", fn c -> "#{c}: #{allows}" end)) ++ tl(@action_options)
+    options =
+      [hd(@action_options)] ++
+        Enum.map(@grant_options, &Map.update!(&1, "consequence", fn c -> "#{c}: #{allows}" end)) ++ @all_grant_options ++ tl(@action_options)
     id = new_id("a")
 
     ask = %{
@@ -537,11 +566,11 @@ defmodule Polianka.Actions.Server do
   end
 
   defp approved(st, ask, req, opt, sid, w, decl, values, reqs) do
-    wh = when_of(opt)
+    {wh, all?} = grant_opt(opt) || {nil, false}
     grant_id =
       cond do
         opt == "approve_grant" -> create_grant(st, decl, values, w.mode, ask["id"], nil, nil)
-        wh -> create_grant(st, decl, values, w.mode, ask["id"], wh, sid)
+        wh -> create_grant(st, decl, values, w.mode, ask["id"], wh, sid, all?)
         true -> nil
       end
 
@@ -564,7 +593,7 @@ defmodule Polianka.Actions.Server do
         extra =
           cond do
             opt == "approve_grant" -> " and created a 30-day grant for it"
-            wh -> " and created a standing grant#{if grant_id, do: " #{grant_id}"} (#{when_text(wh)}): #{describe_grant(grant_scope_of(decl, values))}"
+            wh -> " and created a standing grant#{if grant_id, do: " #{grant_id}"} (#{when_text(wh)}): #{describe_grant(if all?, do: %{"actions" => [@any_action]}, else: grant_scope_of(decl, values))}"
             true -> ""
           end
 

@@ -465,7 +465,7 @@ defmodule Polianka.Actions.Decl do
       (g["status"] in [nil, ""] or g["status"] in ~w(active pinned confirmed)) and
       not expired?(f["expires_at"], now_ms) and
       not (f["uses_left"] != nil and num(f["uses_left"]) <= 0) and
-      is_list(sc["actions"]) and name in sc["actions"] and
+      is_list(sc["actions"]) and (name in sc["actions"] or "*" in sc["actions"]) and
       (sc["modes"] == nil or (mode != nil and mode in sc["modes"])) and
       (sc["nodes"] == nil or node in sc["nodes"]) and
       Enum.all?(sc["args"] || %{}, fn {k, allowed} ->

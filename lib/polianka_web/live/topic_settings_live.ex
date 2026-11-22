@@ -41,6 +41,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
 
   defp load(s) do
     s = Pages.assign_read(s, :row, :topic_settings_row, [s.assigns.tid], nil)
+    s = Pages.assign_read(s, :grants, :table, [s.assigns.tid, "grants"], [])
     assign(s, models: SessionModels.get(s.assigns.tid), global: SessionModels.get(nil))
   end
 
@@ -81,11 +82,40 @@ defmodule PoliankaWeb.TopicSettingsLive do
     end
   end
 
+  # Manager runs actions without a tap: a human wildcard topic_action grant (24 h / 7 d / until revoked); Stop revokes it
+  def handle_event("unsup", %{"stop" => pid}, s),
+    do: {:noreply, say(s, Pages.action(:revoke_policy, [pid, [topic: s.assigns.tid]]), "Unsupervised actions stopped.")}
+
+  def handle_event("unsup", %{"when" => w}, s) when w in ~w(24h 7d topic),
+    do: {:noreply, say(s, Pages.action(:allow_all_actions, [s.assigns.tid, w, [idem: Pages.idem()]]), "The manager runs actions without a tap (#{unsup_label(w)}).")}
+
   def handle_event("presence", %{"state" => st}, s),
     do: {:noreply, say(s, Pages.action(:set_presence, [s.assigns.tid, st, [idem: Pages.idem()]]), "Presence: #{st}.")}
 
   def handle_event("archive", _, s), do: {:noreply, say(s, Pages.action(:archive_topic, [s.assigns.tid, []]), "Archived.")}
   def handle_event("unarchive", _, s), do: {:noreply, say(s, Pages.action(:unarchive_topic, [s.assigns.tid, []]), "Restored.")}
+
+  defp unsup_label("24h"), do: "24 h"
+  defp unsup_label("7d"), do: "7 days"
+  defp unsup_label("topic"), do: "until revoked"
+
+  @doc "Open wildcard `topic_action` grants (the manager may run any action without a tap), newest first, with a readable expiry."
+  def unsupervised(rows, now \\ DateTime.utc_now()) do
+    for r <- List.wrap(rows), is_map(r), to_string(Pages.g(r, :state)) == "open",
+        to_string(Pages.g(r, :d12_class)) in ~w(topic_action project_action),
+        "*" in List.wrap((Pages.g(r, :scope) || %{})["actions"]),
+        live?(Pages.g(r, :expires_at), now),
+        into: [] do
+      %{policy: Pages.g(r, :policy_id), until: expiry_text(Pages.g(r, :expires_at)), created_at: to_string(Pages.g(r, :created_at))}
+    end
+    |> Enum.sort_by(& &1.created_at, :desc)
+  end
+
+  defp live?(e, _) when e in [nil, ""], do: true
+  defp live?(e, now), do: (case DateTime.from_iso8601(to_string(e)) do {:ok, t, _} -> DateTime.compare(t, now) == :gt; _ -> true end)
+
+  defp expiry_text(e) when e in [nil, ""], do: "until revoked"
+  defp expiry_text(e), do: (case DateTime.from_iso8601(to_string(e)) do {:ok, t, _} -> "until " <> Calendar.strftime(t, "%a %H:%M"); _ -> "until " <> to_string(e) end)
 
   @impl true
   def handle_info({:events, _}, s), do: {:noreply, load(s)}
@@ -94,7 +124,8 @@ defmodule PoliankaWeb.TopicSettingsLive do
   @impl true
   def render(assigns) do
     set = settings(assigns.row)
-    assigns = assign(assigns, set: set, switches: @switches, dg: delegation_current(set))
+    assigns = assign(assigns, set: set, switches: @switches, dg: delegation_current(set),
+                      unsup: unsupervised(assigns[:grants]))
 
     ~H"""
     <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || @tid}>
@@ -123,6 +154,20 @@ defmodule PoliankaWeb.TopicSettingsLive do
           <button class="btn sm" name="hours" value="72" id="dg-72">3 days</button>
         </form>
         <p class="small muted">The manager answers access within the template and the task's paths, uploads to hosts the session used and deletes in its own folder. Never spec approval, deploy or always-allow unless ticked.</p>
+      </section>
+
+      <section class="card unsup-sec" id="unsup"><h2>Manager runs actions without a tap</h2>
+        <p class="small unsup-state" id="unsup-state">
+          <span :for={u <- @unsup} class="chip unsup-chip" id={"unsup-" <> to_string(u.policy)}>
+            <b>Any action runs without a tap, {u.until}</b>
+            <button type="button" class="btn sm ghost" phx-click="unsup" phx-value-stop={u.policy} id={"unsup-stop-" <> to_string(u.policy)}>Revoke</button>
+          </span>
+          <b :if={@unsup == []}>Off: every action waits for your tap</b>
+        </p>
+        <button class="btn sm" phx-click="unsup" phx-value-when="24h" id="unsup-24h">24 h</button>
+        <button class="btn sm" phx-click="unsup" phx-value-when="7d" id="unsup-7d">7 days</button>
+        <button class="btn sm" phx-click="unsup" phx-value-when="topic" id="unsup-topic">Until revoked</button>
+        <p class="small muted">The manager runs deploys and the other declared actions at once, no card. Each run is still health-checked and rolls back on failure, is logged with Undo, and shows in the feed. Only you can turn this on.</p>
       </section>
 
       <section class="card" id="presence"><h2>Presence</h2>

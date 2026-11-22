@@ -15,6 +15,7 @@ defmodule PoliankaWeb.PagesHubTest do
     def topic_settings_row("t1"), do: {:ok, %{"id" => "t1", "name" => "alpha", "title" => "Alpha", "presence" => "away",
                                                "archived" => 0, "settings" => ~s({"auto_relaunch":true})}}
     def archived_topics, do: {:ok, [%{id: "t3", name: "old", title: "Old topic", archived: true}]}
+    def table("t1", "grants"), do: {:ok, Application.get_env(:polianka, :pages_test_grants, [])}
     def result("r1"), do: {:ok, %{"id" => "r1", "title" => "Speedup 2x", "topic" => "t1", "session" => "n2", "summary" => "it is faster"}}
     def result(_), do: {:error, :not_found}
   end
@@ -29,6 +30,8 @@ defmodule PoliankaWeb.PagesHubTest do
     def archive_topic(tid, _), do: (tell({:archive, tid}); {:ok, %{}})
     def unarchive_topic(tid, _), do: (tell({:unarchive, tid}); {:ok, %{}})
     def set_delegation(tid, d, _), do: (tell({:delegation, tid, d}); {:ok, "c3"})
+    def allow_all_actions(tid, w, _), do: (tell({:allow_all, tid, w}); {:ok, "c4"})
+    def revoke_policy(pid, opts), do: (tell({:revoke, pid, opts}); {:ok, "c5"})
   end
 
   setup_all do
@@ -138,6 +141,35 @@ defmodule PoliankaWeb.PagesHubTest do
     assert %{extra: ["deploy"]} = PoliankaWeb.TopicSettingsLive.delegation_current(set)
     assert PoliankaWeb.TopicSettingsLive.delegation_current(%{"delegation" => %{"until" => "2000-01-01T00:00:00Z"}}) == nil
     assert PoliankaWeb.TopicSettingsLive.delegation_current(%{"delegation" => nil}) == nil
+  end
+
+  test "topic settings: manager runs actions without a tap (24 h / 7 d / until revoked), chip with Revoke", %{conn: conn} do
+    {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t1"})
+    assert html =~ "Manager runs actions without a tap" and html =~ "Off: every action waits for your tap"
+    v |> element("#unsup-24h") |> render_click()
+    assert_received {:allow_all, "t1", "24h"}
+    v |> element("#unsup-7d") |> render_click()
+    assert_received {:allow_all, "t1", "7d"}
+    v |> element("#unsup-topic") |> render_click()
+    assert_received {:allow_all, "t1", "topic"}
+
+    future = DateTime.utc_now() |> DateTime.add(3600) |> DateTime.to_iso8601()
+    past = DateTime.utc_now() |> DateTime.add(-3600) |> DateTime.to_iso8601()
+    rows = [
+      %{"policy_id" => "L_a", "d12_class" => "topic_action", "scope" => %{"actions" => ["*"]}, "state" => "open", "expires_at" => future, "created_at" => "2026-11-22T10:00:00Z"},
+      %{"policy_id" => "L_old", "d12_class" => "topic_action", "scope" => %{"actions" => ["*"]}, "state" => "open", "expires_at" => past, "created_at" => "2026-11-21T10:00:00Z"},
+      %{"policy_id" => "L_rev", "d12_class" => "topic_action", "scope" => %{"actions" => ["*"]}, "state" => "revoked", "expires_at" => nil, "created_at" => "2026-11-20T10:00:00Z"},
+      %{"policy_id" => "L_one", "d12_class" => "topic_action", "scope" => %{"actions" => ["deploy"]}, "state" => "open", "expires_at" => nil, "created_at" => "2026-11-19T10:00:00Z"},
+      %{"policy_id" => "L_up", "d12_class" => "upload", "scope" => %{"actions" => ["*"]}, "state" => "open", "expires_at" => nil, "created_at" => "2026-11-18T10:00:00Z"}
+    ]
+    assert [%{policy: "L_a"}] = PoliankaWeb.TopicSettingsLive.unsupervised(rows)
+
+    Application.put_env(:polianka, :pages_test_grants, rows)
+    on_exit(fn -> Application.delete_env(:polianka, :pages_test_grants) end)
+    {:ok, v2, html2} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t1"})
+    assert html2 =~ ~s(id="unsup-L_a") and not (html2 =~ "L_old") and not (html2 =~ "L_one") and not (html2 =~ "Off: every action")
+    v2 |> element("#unsup-stop-L_a") |> render_click()
+    assert_received {:revoke, "L_a", [topic: "t1"]}
   end
 
   test "archive page lists archived topics and restores one", %{conn: conn} do

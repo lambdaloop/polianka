@@ -746,6 +746,32 @@ defmodule PoliankaWeb.Actions do
   end
 
   @doc """
+  "Manager runs actions without a tap": one human `topic_action` grant covering EVERY action of the topic (`scope.actions ["*"]`),
+  `w` = "24h" | "7d" | "topic" (until revoked). Only a human UI call reaches here (the root refuses a non-human `grant` actor); the
+  runs it covers are still health-checked, roll back and are audited with Undo. Revoke = `revoke_policy/2`.
+  """
+  @spec allow_all_actions(String.t(), String.t(), keyword) :: cmd_result
+  def allow_all_actions(tid, w, opts \\ []) do
+    secs = %{"24h" => 86_400, "7d" => 7 * 86_400}
+
+    if w in ["24h", "7d", "topic"] do
+      label = %{"24h" => "24 h", "7d" => "7 days", "topic" => "until revoked"}[w]
+      args = %{"op" => "create", "d12_class" => "topic_action", "scope" => %{"actions" => ["*"]}, "via" => "settings", "when" => w,
+               "allows" => "run any action without asking", "note" => "manager runs actions without a tap (#{label})"}
+
+      args =
+        case secs[w] do
+          nil -> args
+          n -> Map.put(args, "expires_at", DateTime.utc_now() |> DateTime.add(n) |> DateTime.truncate(:second) |> DateTime.to_iso8601())
+        end
+
+      root_cmd(tid, "grant", args, opts)
+    else
+      {:error, {:bad_arg, "when must be 24h|7d|topic"}}
+    end
+  end
+
+  @doc """
   Create a grant from the form (TS /api/topics/{tid}/grants). With `"d12_class"` (data_delete | publish | upload):
   `grant {op: create}` to the root (scope from `scope` / `paths` / `hosts` / `remotes` / `cmd_regex`, optional
   `expires_at`, `max_uses`, `note`). Without: a non-D12 allow policy appended to the ledger.
