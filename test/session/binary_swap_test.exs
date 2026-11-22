@@ -166,6 +166,18 @@ defmodule Polianka.Session.BinarySwapTest do
     wait(fn -> info(c.id).background == [] end)
   end
 
+  test "background_progress without done (jcode's started frame) tracks the task, named by label", c do
+    {:ok, _} = Supervisor.start(c.opts)
+    wait(fn -> info(c.id).status == :idle end)
+    pid = GenServer.whereis(Polianka.Session.Server.via(c.id))
+    jcode(c.id, %{"ev" => "background_progress", "task_id" => "bgx", "label" => "sleep 60;", "summary" => "started"})
+    wait(fn -> info(c.id).background == ["bgx"] end)
+    assert GenServer.whereis(Polianka.Session.Server.via(c.id)) == pid
+    saved = JSON.decode!(File.read!(Path.join(c.opts[:home], "polianka-session.#{c.id}.json")))
+    assert saved["bg_names"] == %{"bgx" => "sleep 60;"}
+    assert Polianka.Session.Server.lost_bg(saved) == ["sleep 60;"]
+  end
+
   test "unknown launch record (older daemon) is never replaced on a guess", c do
     refute Daemon.stale_bin?(c.run, c.v2)
     File.write!(Daemon.paths(c.run).bin, Daemon.bin_id(c.v1))
