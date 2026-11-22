@@ -157,7 +157,7 @@ defmodule Polianka.Jcode.Daemon do
     env = launch_env(opts, run, p)
     envs = Enum.map_join(env, " ", fn {k, v} -> "#{k}=#{shq(v)}" end)
     unset = Enum.map_join(inherited_jcode_vars(env), "", &" -u #{&1}")
-    cmd = "cd #{shq(opts[:cwd] || run)} && env#{unset} #{envs} setsid -f sh -c 'echo $$ > #{p.pid}; exec #{shq(bin)} --no-update api-bridge --api-socket #{p.api}' >> #{shq(p.log)} 2>&1 < /dev/null"
+    cmd = launch_cmd(opts, bin, p, envs, unset)
     {_, 0} = System.cmd("sh", ["-c", cmd])
     if id, do: Polianka.EventStore.Fsync.write_atomic(p.bin, id <> "\n")
     res = wait(run, System.monotonic_time(:millisecond) + 30_000, p.pid)
@@ -166,6 +166,38 @@ defmodule Polianka.Jcode.Daemon do
       Polianka.EventStore.Fsync.write_atomic(p.pid, "#{pid} #{st}\n")
     end
     res
+  end
+
+  @doc """
+  The shell command that starts the daemon detached. With `opts[:sandbox]`
+  (the `Polianka.Sandbox.build/2` input minus `:argv`) the exec'd command is
+  the bwrap argv around jcode: its mkdir list is created first and the spec
+  summary is written to `<run>/sandbox.json`. Either way the pid file holds the
+  exec'd process (bwrap or jcode), whose exit means the daemon is gone.
+  """
+  def launch_cmd(opts, bin, p, envs, unset) do
+    run = opts[:run]
+    jcode = [bin, "--no-update", "api-bridge", "--api-socket", p.api]
+    inner =
+      case opts[:sandbox] do
+        sb when is_map(sb) or (is_list(sb) and sb != []) ->
+          spec = sandbox_spec(sb, jcode, run, opts[:sandbox_fs])
+          Enum.map_join(spec.argv, " ", &shq/1)
+        _ -> Enum.map_join(jcode, " ", &shq/1)
+      end
+    "cd #{shq(opts[:cwd] || run)} && env#{unset} #{envs} setsid -f sh -c #{shq("echo $$ > #{shq(p.pid)}; exec " <> inner)} >> #{shq(p.log)} 2>&1 < /dev/null"
+  end
+
+  @doc "Build the sandbox spec for jcode, create its mkdirs and record it in `<run>/sandbox.json`."
+  def sandbox_spec(sb, jcode, run, fs \\ nil) do
+    inp = sb |> Map.new() |> Map.put(:argv, jcode)
+    for d <- inp[:host_rw] || [], do: File.mkdir_p!(d)
+    spec = if fs, do: Polianka.Sandbox.build(inp, fs), else: Polianka.Sandbox.build(inp)
+    for d <- spec.mkdir, do: File.mkdir_p!(d)
+    rec = %{schema: "polianka.daemon_sandbox/1", argv_sha: spec.argv_sha, profile: spec.profile, masked: spec.masked,
+            landlock: spec.landlock, rw: spec.rw, ro_overlays: spec.ro_overlays, argv: spec.argv}
+    Polianka.EventStore.Fsync.write_atomic(Path.join(run, "sandbox.json"), JSON.encode!(rec) <> "\n")
+    spec
   end
 
   @doc """

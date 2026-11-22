@@ -14,3 +14,6 @@ config :polianka, :runtime_dir, Path.join(System.tmp_dir!(), "pe-test-run-#{Syst
 
 config :polianka, warm_topics: false,
   search: false
+
+# sessions are unsandboxed in tests unless a test opts in (sandbox: true / a map)
+config :polianka, sandbox: false, egress: false

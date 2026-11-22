@@ -55,7 +55,8 @@ defmodule Polianka.Session.Server do
               follow_ups: :queue.new(), pending_tools: nil, ask: nil, text: [], events: 0, turns: 0,
               daemon_fails: 0, why: nil, connect_ms: 30_000, owner_token: nil, topic: nil,
               link: Polianka.EdgeLink.Client, published: 0, dropped: 0, backoff_ms: 0,
-              bg: MapSet.new(), swaps: 0, bin_check_ms: 5_000, role: nil, tool_ctx: nil, tool_tasks: %{}, adopted: false
+              bg: MapSet.new(), swaps: 0, bin_check_ms: 5_000, role: nil, tool_ctx: nil, tool_tasks: %{}, adopted: false,
+              sandbox: nil
   end
 
   # ------------------------------------------------------------ API
@@ -127,6 +128,7 @@ defmodule Polianka.Session.Server do
       conn: opts[:conn] || conn_name(opts[:id]), connect_ms: opts[:connect_ms] || @connect_ms,
       topic: opts[:topic] || opts[:id], link: Keyword.get(opts, :link, Polianka.EdgeLink.Client),
       role: opts[:role], tool_ctx: opts[:tool_ctx], adopted: opts[:adopted] == true,
+      sandbox: sandbox_input(opts),
       bin_check_ms: opts[:bin_check_ms] || Application.get_env(:polianka, :jcode_bin_check_ms, 5_000)
     }
     d = recover(d)
@@ -332,7 +334,24 @@ defmodule Polianka.Session.Server do
   defp connect_args(d) do
     %{id: d.id, home: d.home, run: d.run, cwd: d.cwd, jcode_bin: Daemon.configured_bin(d.jcode_bin), jsid: d.jsid,
       client: d.client, policy: d.policy, role: d.role, deadline: now() + d.connect_ms - 500,
-      owner_token: owner_token(d.home)}
+      owner_token: owner_token(d.home), sandbox: d.sandbox}
+  end
+
+  @doc """
+  The daemon's sandbox input (`Polianka.Sandbox.Session.input/1`): `opts[:sandbox]`
+  as given when a map, none when `false`; otherwise built from `opts[:access]`
+  (and `:repo`, `:git_repos`) when `config :polianka, :sandbox` is on.
+  """
+  def sandbox_input(opts) do
+    case opts[:sandbox] do
+      %{} = m -> m
+      false -> nil
+      v when v == true or v == nil ->
+        if v == true or Polianka.Sandbox.Session.enabled?() do
+          Polianka.Sandbox.Session.input(id: opts[:id], access: opts[:access], repo: opts[:repo], cwd: opts[:cwd],
+            home: opts[:home], run: opts[:run], git_repos: opts[:git_repos])
+        end
+    end
   end
 
   @doc false
@@ -340,7 +359,7 @@ defmodule Polianka.Session.Server do
     case Daemon.ensure(Map.to_list(a)) do
       {:ok, how} ->
         opts = [socket: Daemon.paths(a.run).api, deadline: a.deadline, jsid: a.jsid, cwd: a.cwd,
-                tools: tools(a.policy, a[:role]), owner_token: a.owner_token, client: a.client]
+                tools: tools(a.policy, a[:role], a[:sandbox] != nil), owner_token: a.owner_token, client: a.client]
         with {:ok, sock, info} <- Conn.handshake(opts) do
           pid = GenServer.whereis(conn)
           :ok = :gen_tcp.controlling_process(sock, pid)
@@ -373,8 +392,9 @@ defmodule Polianka.Session.Server do
   end
 
   @doc false
-  def tools(policy, role \\ nil) do
-    t = %{"gate" => true, "system_prompt_append" => prompt_append(policy), "custom" => custom_specs(role)}
+  def tools(policy, role \\ nil, sandboxed \\ false) do
+    # a sandboxed daemon is confined by the kernel (bwrap + Landlock): no per-call gate
+    t = %{"gate" => not sandboxed, "system_prompt_append" => prompt_append(policy), "custom" => custom_specs(role)}
     if policy[:enabled], do: Map.put(t, "enabled", policy[:enabled]), else: t
   end
 
