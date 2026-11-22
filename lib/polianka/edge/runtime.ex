@@ -603,7 +603,7 @@ defmodule Polianka.Edge.Runtime do
         true -> %{}
       end
       Polianka.Sandbox.Session.input(id: s["id"], access: access, repo: s["cwd"], cwd: s["cwd"], home: base[:home],
-        run: base[:run], git_repos: Enum.reject([o[:repo]], &is_nil/1))
+        run: base[:run], role: s["role"], git_repos: Enum.reject([o[:repo]], &is_nil/1))
     end
   end
 

@@ -161,7 +161,7 @@ defmodule Polianka.Jcode.Daemon do
     id = bin_id(bin)
     env = launch_env(opts, run, p)
     envs = Enum.map_join(env, " ", fn {k, v} -> "#{k}=#{shq(v)}" end)
-    unset = Enum.map_join(inherited_jcode_vars(env), "", &" -u #{&1}")
+    unset = Enum.map_join(inherited_jcode_vars(env) ++ ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN), "", &" -u #{&1}")
     cmd = launch_cmd(opts, bin, p, envs, unset)
     {_, 0} = System.cmd("sh", ["-c", cmd])
     if id, do: Polianka.EventStore.Fsync.write_atomic(p.bin, id <> "\n")

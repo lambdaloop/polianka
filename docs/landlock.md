@@ -125,3 +125,52 @@ binary on ext4:
 - `/proc` and `/sys` are readable through the default `/` rule.
 - chmod, chown, utime and xattr changes are not Landlock rights, so they are
   allowed wherever the inode can be reached.
+
+## Hub secrets and the Erlang distribution (audit R1)
+
+Decision: **masking plus a Landlock TCP deny is enough; distribution stays on
+TCP loopback** (no TLS dist, no `RELEASE_DISTRIBUTION=none`), so
+`hot-reload.sh` and `restart.sh` keep using `bin/polianka rpc` from outside
+any sandbox unchanged. Erlang distribution authenticates with the cookie, so a
+sandbox that cannot learn the cookie cannot run code on the hub. Every path to
+the cookie is closed, and the ports are blocked as a second layer:
+
+- **Files.** `Polianka.Sandbox.secret_masks/3` runs in every profile. It puts
+  an empty tmpfs over `$POLIANKA_DATA` (cookie, secret_key_base, edge_token,
+  core.db, edge.db, every session's run dir and the shared jcode home under
+  `edge/`), `~/.jcode`, `~/.claude`, `~/.codex` and `~/.local/share/opencode`.
+  It binds `/dev/null` over `$RELEASE_ROOT/releases/COOKIE`, `~/.erlang.cookie`
+  and `$XDG_RUNTIME_DIR/jcode*.sock`. Then it replays the session's own binds
+  under a masked dir (its jcode home, run dir and private tmp) and binds back
+  `~/.jcode/builds` (the jcode binary) read-only. The daemon logs in with
+  the auth in its own `JCODE_HOME`. jcode reads `~/.claude` style external
+  credentials from under `JCODE_HOME/external`, never from the real home, so
+  masking the user's copies does not break login. The session's own jcode
+  home stays readable by its tools, because the daemon in the same sandbox
+  needs it.
+- **Environment.** bwrap `--unsetenv RELEASE_COOKIE SECRET_KEY_BASE
+  POLIANKA_EDGE_TOKEN`, so a daemon launched from the node does not inherit them.
+- **/proc.** Every profile has `--unshare-pid` and mounts its own `/proc`, so
+  `/proc/<hub pid>/environ` (which holds `RELEASE_COOKIE`) is not visible.
+- **Ports.** rel/vm.args.eex pins the distribution listener to 4370-4379, and
+  `polianka-exec` gets `--deny-tcp-connect` for 4369 and that range
+  (`Polianka.Sandbox.deny_tcp/1`, `config :polianka, :sandbox_deny_tcp`).
+  This is a one-time ~33 ms cost at daemon exec. Children inherit it. Kernels
+  below ABI 4 ignore it, and the masks above still hold. `rpc`/`remote` clients
+  use remote.vm.args, so they are not pinned and still connect from outside.
+- **Cookie mode.** rel/env.sh.eex runs `chmod 600` on the cookie at every
+  boot. This does not stop the sandbox, because bwrap keeps the uid, but it
+  stops other local users.
+
+Tests: test/sandbox/secrets_test.exs asserts the plan (the last mount over
+each sensitive path is a mask, own binds come back). e2e/sandbox/secrets_test.exs
+runs bwrap + polianka-exec. Inside, reads, `$RELEASE_COOKIE`, epmd and a
+dist-range port all fail, while another loopback port and the own run dir
+still work.
+
+## Sandbox `none` (still-open #5)
+
+`Polianka.Sandbox.Session.input/1` raises `Polianka.Sandbox.Error` when the
+access asks for `sandbox: none|off|false` and the session's `:role` is not
+`manager`/`root`. A missing role counts as a child. `config :polianka,
+:allow_sandbox_none, true` lifts this.

@@ -26,6 +26,9 @@ defmodule Polianka.Sandbox do
   end
 
   @dev_root_state [".git", ".polianka", "ledger.jsonl", "ledger-bodies", "topics"]
+  # hub secrets that a node-launched daemon would otherwise inherit (R1)
+  @unset_env ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN)
+  @hub_ports [4369 | Enum.to_list(4370..4379)]
   @flags ~w(--unshare-user --unshare-pid --unshare-ipc --unshare-uts --share-net)
 
   @doc "Real filesystem probe."
@@ -208,16 +211,71 @@ defmodule Polianka.Sandbox do
       "PIP_CACHE_DIR" => "#{t}/.cache/pip", "UV_CACHE_DIR" => "#{t}/.cache/uv", "PIXI_CACHE_DIR" => "#{t}/.cache/pixi",
       "RATTLER_CACHE_DIR" => "#{t}/.cache/rattler", "PYTHONPYCACHEPREFIX" => "#{t}/pycache", "MPLCONFIGDIR" => "#{t}/.cache/matplotlib"
     })
+    {binds1, hidden} = secret_masks(inp, binds, fs)
     {binds2, masked} = cred_masks(inp, fs)
-    argv = argv ++ Enum.flat_map(binds2, &bind_argv/1)
-    binds = binds ++ binds2
-    argv = argv ++ Enum.flat_map(Enum.sort(env), fn {k, v} -> ["--setenv", k, v] end) ++
+    argv = argv ++ Enum.flat_map(binds1 ++ binds2, &bind_argv/1)
+    binds = binds ++ binds1 ++ binds2
+    masked = Enum.uniq(hidden ++ masked)
+    argv = argv ++ Enum.flat_map(@unset_env, &["--unsetenv", &1]) ++
+      Enum.flat_map(Enum.sort(env), fn {k, v} -> ["--setenv", k, v] end) ++
       ["--" | landlock_argv(inp, eff, tmp) ++ prelude_argv(inp[:prelude]) ++ (inp[:argv] || [])]
     sha = "sha256:" <> (:crypto.hash(:sha256, JSON.encode!(argv)) |> Base.encode16(case: :lower))
     %{schema: "polianka.sandbox/1", session: inp[:session], profile: profile, state: "on", binds: binds, flags: flags,
       argv: argv, argv_sha: sha, rw: for({p, _} <- rw, do: p), ro_overlays: for({p, _} <- ro, do: p), mkdir: mkdir,
       skipped: skipped, masked: masked, landlock: inp[:landlock] != nil, effective: %{eff | readonly: for({p, why} <- ro, do: %{path: p, why: why})},
       inputs: %{repo: repo, dev: dev, cwd: cwd, access: acc}}
+  end
+
+  @doc """
+  Hub secrets hidden inside every profile (audit R1). Default set
+  (`:secret_masks` replaces it, `:extra_masks` adds to it):
+
+    * `:data_dir` (default the `:polianka, :data_dir` env, i.e. `$POLIANKA_DATA`):
+      cookie, secret_key_base, edge_token, core.db, edge.db and every
+      session's run dir and the shared jcode home under `edge/`;
+    * `$RELEASE_ROOT/releases/COOKIE` and `~/.erlang.cookie`;
+    * `~/.jcode` (auth.json, sockets), `~/.claude`, `~/.codex`,
+      `~/.local/share/opencode` of `:user_home`: the daemon runs with its own
+      `JCODE_HOME` and reads provider auth from there, never from these;
+    * `jcode*.sock` in `:runtime_dir` (default `$XDG_RUNTIME_DIR`).
+
+  Directories get an empty tmpfs, files `/dev/null`. Afterwards every
+  earlier bind whose target lies inside a masked directory is replayed (the
+  session's own home, run dir, private tmp and their read-only overlays), and
+  the `:mask_keep` paths (default `~/.jcode/builds`, plus the command and the
+  Landlock binary) plus repo and cwd are bound back read-only. Returns
+  `{binds, masked_paths}`.
+  """
+  def secret_masks(inp, binds, fs \\ real_fs()) do
+    inp = Map.new(inp)
+    home = inp[:user_home] || System.user_home!()
+    paths = (inp[:secret_masks] || default_secret_paths(inp, home)) ++ (inp[:extra_masks] || [])
+    paths = for p <- paths, is_binary(p), r = fs.realpath.(Path.expand(p)), uniq: true, do: r
+    dirs = Enum.filter(paths, &fs.dir?.(&1))
+    # a directory inside another masked directory needs no own mount
+    dirs = Enum.reject(dirs, fn d -> Enum.any?(dirs, &(&1 != d and inside?(d, &1))) end)
+    files = Enum.reject(paths, fn f -> f in dirs or fs.dir?.(f) or Enum.any?(dirs, &inside?(f, &1)) end)
+    under = fn p -> Enum.any?(dirs, &inside?(p, &1)) end
+    masks =
+      for(d <- dirs, do: %{op: "tmpfs", dst: d, why: "hub secrets masked (R1)"}) ++
+      for(f <- files, do: %{op: "ro-bind", src: "/dev/null", dst: f, why: "hub secret masked (R1)"})
+    replay = for b <- binds, b.op in ["bind", "ro-bind"], under.(b.dst), do: b
+    keep = (inp[:mask_keep] || [Path.join(home, ".jcode/builds")]) ++
+      [List.first(inp[:argv] || []), inp[:landlock], inp[:repo], inp[:cwd]]
+    keep =
+      for k <- keep, is_binary(k), String.starts_with?(k, "/"), r = fs.realpath.(k), under.(r),
+          not Enum.any?(replay, &(inside?(r, &1.dst))), uniq: true,
+          do: %{op: "ro-bind", src: r, dst: r, why: "needed inside a masked dir (read-only)"}
+    {masks ++ keep ++ replay, dirs ++ files}
+  end
+
+  defp default_secret_paths(inp, home) do
+    data = inp[:data_dir] || Application.get_env(:polianka, :data_dir)
+    rel = System.get_env("RELEASE_ROOT")
+    rt = inp[:runtime_dir] || System.get_env("XDG_RUNTIME_DIR")
+    socks = if rt && File.dir?(rt), do: for(f <- File.ls!(rt), String.starts_with?(f, "jcode"), String.ends_with?(f, ".sock"), do: Path.join(rt, f)), else: []
+    [data, rel && Path.join(rel, "releases/COOKIE"), Path.join(home, ".erlang.cookie")] ++
+      Enum.map(~w(.jcode .claude .codex .local/share/opencode), &Path.join(home, &1)) ++ socks
   end
 
   @doc """
@@ -254,8 +312,18 @@ defmodule Polianka.Sandbox do
         rw = Enum.uniq(for(w <- all, w.kind != :data_write, do: w.path) ++ [tmp])
         noexec = if eff.jobs, do: [], else: inp[:jobs_bin_dirs] || []
         [bin] ++ Enum.flat_map(rw, &["--rw", &1]) ++ Enum.flat_map(Enum.uniq(data) -- rw, &["--nodelete", &1]) ++
-          Enum.flat_map(noexec, &["--noexec", &1]) ++ ["--"]
+          Enum.flat_map(noexec, &["--noexec", &1]) ++
+          Enum.flat_map(deny_tcp(inp), &["--deny-tcp-connect", to_string(&1)]) ++ ["--"]
     end
+  end
+
+  @doc """
+  TCP ports a sandbox may not connect to (R1): epmd (4369) and the hub's
+  pinned distribution range (rel/vm.args.eex, 4370-4379). `:deny_tcp` or
+  `config :polianka, :sandbox_deny_tcp` overrides; `[]` disables.
+  """
+  def deny_tcp(inp) do
+    inp[:deny_tcp] || Application.get_env(:polianka, :sandbox_deny_tcp) || @hub_ports
   end
 
   @doc "Network flags: `--share-net` unless egress args (e.g. `--unshare-net` plus the proxy socket bind) replace it."
