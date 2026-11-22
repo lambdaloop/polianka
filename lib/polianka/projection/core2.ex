@@ -409,7 +409,7 @@ defmodule Polianka.Projection.Core2 do
 
     st =
       if Db.exists?(st, "results", rid) do
-        Enum.reduce(["key", "series", "thread", "superseded_by", "status"], st, fn k, st ->
+        Enum.reduce(["key", "series", "thread", "superseded_by", "status", "review_requests"], st, fn k, st ->
           if Map.has_key?(patch, k) do
             v = if k == "key", do: bool_int(patch[k]), else: patch[k]
             v = if k == "status" and v in ["unreviewed", "noted"], do: "accepted", else: v

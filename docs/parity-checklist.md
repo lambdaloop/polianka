@@ -105,9 +105,9 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R38 | topic_settings op (llm_ranking, auto_approve_starts, auto_relaunch) | done (lane-proot) | visible | host-root | done (existing test/edge/runtime_test.exs:365) |
 | R39 | relaunch_root cmd | missing | visible | host-root | done (existing test/edge/runtime_test.exs:511) |
 | R41 | set_access / grant cmds | partial | visible | host-root | done (existing test/edge/runtime_test.exs:482) |
-| R42 | edit_doc / doc_get + doc.edited + polianka.edit_note | missing | visible | host-root | open: edit_doc op unknown (probe c3adf2c) |
-| R43 | dev autocommit + dev.committed | missing | visible | host-root | open: dev.committed never emitted |
-| R44 | revert_commit / review_result / request_review / result_update cmds | missing | visible | host-root | open: revert_commit/request_review unknown (probe c3adf2c) |
+| R42 | edit_doc / doc_get + doc.edited + polianka.edit_note | done | visible | host-root | Root.EdgeCmds edit_doc/doc_get (edge_cmds_test); routed via runtime glue |
+| R43 | dev autocommit + dev.committed | done | visible | host-root | Root.DevRepo (debounced commit of dev/ on turn.ended, native topics with dev/), Topic.Server records dev.committed; dev_repo_test |
+| R44 | revert_commit / review_result / request_review / result_update cmds | done | visible | host-root | revert_commit in Root.EdgeCmds; request_review -> reviewer spawn + result.updated in Topic.Server (native_topic_test) |
 | R46 | polianka.build_gate / worktree land notice | missing | visible | host-root | open: no build_gate/land notice |
 | R48 | guard.decision emission | dropped | visible | host-root | dropped: guard replaced by kernel sandbox (Lili 05:37) |
 | R6 | Wake budget (6 per 14h) + polianka.wake delivery | done fa8ac7c | visible | host-root | done fa8ac7c (watch wakes count in root budget) |
@@ -153,9 +153,9 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R25 | hub_ask validation (MAX_OPEN 6, MAX_QUESTIONS 8, AGENT_IRREVERSIBLE) | partial | minor | host-root | done ccdf821 |
 | R29 | claim/release cmds + claim.changed | dropped | minor | host-root | dropped by spec |
 | R40 | kill / complete / reopen / resume session | partial | minor | host-root | done ccdf821 |
-| R45 | watch_ctl / intent_resolve cmds; polianka.watch_nudge | partial | minor | host-root | open: watch_ctl/intent_resolve unknown (probe c3adf2c) |
+| R45 | watch_ctl / intent_resolve cmds; polianka.watch_nudge | done | minor | host-root | watch_ctl in Root.EdgeCmds; intent_resolve records intent.completed (native_topic_test) |
 | R47 | polianka.untriaged / polianka.trace | dropped | minor | host-root | dropped by spec |
-| R49 | transcript_pull / subagent_pull / fetch_local | partial | minor | host-root | open: transcript_pull/subagent_pull unknown (probe c3adf2c) |
+| R49 | transcript_pull / subagent_pull / fetch_local | partial | minor | host-root | transcript_pull done; subagent_pull returns not_supported (no subagent tracker) |
 | R50 | skill_* cmds | dropped | minor | host-root | dropped by spec |
 | R53 | Sandbox capability | partial | minor | host-root | open: no capability reporting from edge |
 | X10 | dev autocommit (dev.committed) | missing | minor | host-tools | open: outside lane files (glue/other lane) |

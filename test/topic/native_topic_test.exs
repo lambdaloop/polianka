@@ -88,6 +88,28 @@ defmodule Polianka.Topic.NativeTest do
     assert {:error, {:already_answered, "answered"}} = Topic.command(t, %{"op" => "answer_ask", "node" => m, "args" => %{"ask" => "a_rt1", "option" => "no"}})
   end
 
+  test "R45 intent_resolve records intent.completed (by human) before reaching the edge" do
+    %{topic: t, manager: m} = create("intent #{System.unique_integer([:positive])}")
+    {:ok, _} = Topic.append(t, [%{"type" => "intent.recorded", "node" => m, "payload" => %{"id" => "i_r1", "node" => m, "action" => "run"}}])
+    assert {:error, "unknown intent" <> _} = Topic.command(t, %{"op" => "intent_resolve", "args" => %{"intent" => "nope", "verdict" => "happened"}, "actor" => "human"})
+    {:ok, c} = Topic.command(t, %{"op" => "intent_resolve", "args" => %{"intent" => "i_r1", "verdict" => "did_not_happen", "note" => "n"}, "actor" => "human"})
+    {:ok, rows} = Topic.rows(t, "intents")
+    assert %{"verdict" => "did_not_happen"} = Enum.find(rows, &(&1["id"] == "i_r1"))
+    assert_receive {:native, task, "edge-a", id, %{"op" => "intent_resolve", "args" => %{"node" => ^m}}}
+    assert id == c["id"]
+    send(task, {:reply, {:ok, %{"accepted" => true}}})
+  end
+
+  test "R44 request_review spawns a reviewer and records the request" do
+    %{topic: t, manager: m} = create("rev #{System.unique_integer([:positive])}")
+    {:ok, _} = Topic.append(t, [%{"type" => "result.created", "node" => m, "payload" => %{"result" => %{"id" => "r_abcd1234", "claim" => "Loss drops fast", "key" => false, "node" => m}}}])
+      assert {:error, "unknown_result" <> _} = Topic.command(t, %{"op" => "request_review", "args" => %{"result" => "nope"}, "actor" => "human"})
+      {:ok, _} = Topic.command(t, %{"op" => "request_review", "args" => %{"result" => "r_abcd1234"}, "actor" => "human"})
+      assert_receive {:native, task, "edge-a", _, %{"op" => "spawn", "role" => "reviewer", "name" => "review-loss-drops-fast-1234", "spawn" => %{"task" => "You are an independent REVIEWER" <> _}}}
+      send(task, {:reply, {:ok, %{"accepted" => true}}})
+      assert {:error, "review_running" <> _} = Topic.command(t, %{"op" => "request_review", "args" => %{"result" => "r_abcd1234"}, "actor" => "human"})
+  end
+
   test "edge refusal marks the command failed" do
     %{topic: t, manager: m} = create("refuse #{System.unique_integer([:positive])}")
     {:ok, c} = Topic.command(t, %{"op" => "kill", "node" => m})

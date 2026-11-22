@@ -50,8 +50,6 @@ defmodule Polianka.Verify.RuntimeRowsTest do
     assert_receive {:pub, "p1", "t1", %{"type" => "session.paused"}}
   end
 
-  @tag :pending_fix
-  @tag skip: "pending_fix: R17 pause/pause_all publish no control.applied"
   test "R17: pause emits control.applied", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("p1"))
@@ -67,8 +65,6 @@ defmodule Polianka.Verify.RuntimeRowsTest do
     assert_receive {:pub, "o1", "t1", %{"type" => "mode.changed"}}
   end
 
-  @tag :pending_fix
-  @tag skip: "pending_fix: R20 no polianka.mode note delivered to the agent"
   test "R20: set_mode tells the agent", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("o1"))
@@ -78,13 +74,13 @@ defmodule Polianka.Verify.RuntimeRowsTest do
     assert text =~ "polianka.mode"
   end
 
-  # rows whose ops the runtime does not know yet; each probe flips when ported
+  # ported ops: the runtime routes them (validation errors, not unknown op)
   for {row, op} <- [{"R42", "edit_doc"}, {"R44", "revert_commit"}, {"R44", "request_review"},
                     {"R45", "watch_ctl"}, {"R45", "intent_resolve"}, {"R49", "transcript_pull"}, {"R49", "subagent_pull"}] do
-    test "#{row}: op #{op} is still unknown (probe)", c do
+    test "#{row}: op #{op} is routed", c do
       {_, rt} = start(c)
       Runtime.handle(rt, spawn_cmd("x1"))
-      assert unknown?(Runtime.handle(rt, %{"op" => unquote(op), "session" => "x1", "topic" => "t1", "args" => %{}}))
+      refute unknown?(Runtime.handle(rt, %{"op" => unquote(op), "session" => "x1", "topic" => "t1", "args" => %{}}))
     end
   end
 end
