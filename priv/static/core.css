@@ -2693,3 +2693,12 @@ details[open] > summary .mnr-s { white-space: normal; overflow: visible; text-ov
   :is(.qchat,.sessmain) .composer .box .bar .btn{min-height:44px;min-width:44px;padding:0 14px;font-size:var(--fs-ui);line-height:1;border-radius:12px}
   :is(.qchat,.sessmain) .composer .box .bar .btn.primary{min-width:76px;min-height:48px;margin-left:6px;font-size:16px}
 }
+
+/* phone: the model control shows its short name ("Opus 5.5 ▾"), not a lone gear */
+.composer .modelsel .mmid{display:none}
+@media (max-width:640px){
+  :is(.qchat,.sessmain) .composer .modelsel .mshort,:is(.qchat,.sessmain) .composer .modelsel .mfull{display:none}
+  :is(.qchat,.sessmain) .composer .modelsel .mmid{display:inline;font-size:15px;font-weight:500}
+  :is(.qchat,.sessmain) .composer .modelsel>summary{min-width:72px;max-width:42vw;padding:0 12px;border:1px solid var(--line, rgba(255,255,255,.14))}
+  :is(.qchat,.sessmain) .composer .box .bar .attach .icon{width:24px;height:24px}
+}
