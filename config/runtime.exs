@@ -24,7 +24,7 @@ if "core" in roles do
   port = String.to_integer(System.get_env("POLIANKA_PORT", "8452"))
 
   # Screenshot nodes on a data copy only; refused on the public port.
-  if System.get_env("POLIANKA_AUTOLOGIN") == "1" and port != 8452 do
+  if System.get_env("POLIANKA_AUTOLOGIN") == "1" and port not in [8442, 8452] do
     config :polianka, autologin: "lili"
   end
   # Random secret kept in the data dir (0600), so session cookies cannot be forged.

@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Cutover from the TS hub (:8442) to the Elixir hub, and back (plan Stage 4, spec §11).
+#
+#   bin/cutover            dry run: checks and prints every step, changes nothing
+#   bin/cutover --live     cut over: stop TS hub, final delta import, Elixir serves :8442 and https://<host>/
+#   bin/cutover --back     roll back: Elixir stops, TS hub runs on a hub.db rebuilt from the rollback stream
+#   bin/cutover --back --live
+#
+# Run by Lili (needs systemctl --user and tailscale). Never deletes anything: the live hub.db is
+# kept in place on cutover and renamed to hub.db.pre-rollback-<ts> on rollback.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+PO=${POLIANKA_TS_ROOT:-$(cd "$ROOT/../polianka" && pwd)}
+HUB_TOML=${POLIANKA_HUB_TOML:-$ROOT/../polianka-data/config/hub.toml}
+UNIT_DIR=$HOME/.config/systemd/user
+DROPIN=$UNIT_DIR/polianka-elixir.service.d/cutover.conf
+DATA=${POLIANKA_DATA:-$ROOT/var/data}
+ROLLBACK_DB=${POLIANKA_ROLLBACK_DB:-$ROOT/var/rollback/hub-events.db}
+TS_PORT=8442
+EL_PORT=8452
+TS=$(date +%Y%m%d%H%M%S)
+
+LIVE=0; BACK=0
+for a in "$@"; do
+  case "$a" in
+    --live) LIVE=1 ;;
+    --back) BACK=1 ;;
+    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    *) echo "unknown option $a" >&2; exit 2 ;;
+  esac
+done
+
+hub_db=$(sed -n 's/^db_path *= *"\([^"]*\)".*/\1/p' "$HUB_TOML" | head -1)
+[ -n "$hub_db" ] || { echo "no db_path in $HUB_TOML" >&2; exit 1; }
+
+step() { echo "==> $*"; }
+do_() {
+  if [ "$LIVE" = 1 ]; then echo "    \$ $*"; eval "$@"; else echo "    (dry) $*"; fi
+}
+health() { curl -fsS --max-time 5 "http://127.0.0.1:$1/health" 2>/dev/null; }
+wait_health() {
+  [ "$LIVE" = 1 ] || { echo "    (dry) wait for /health on :$1"; return 0; }
+  for _ in $(seq 1 90); do health "$1" >/dev/null && { echo "    :$1 healthy"; return 0; }; sleep 1; done
+  echo "    :$1 not healthy after 90 s" >&2; return 1
+}
+mixenv() { (cd "$ROOT" && PATH="$ROOT/.pixi/envs/default/bin:$PATH" MIX_ENV=prod MIX_BUILD_ROOT=_build "$@"); }
+
+if [ "$BACK" = 0 ]; then
+  step "preflight"
+  health $EL_PORT >/dev/null && echo "    elixir :$EL_PORT healthy" || { echo "    elixir :$EL_PORT not healthy" >&2; [ "$LIVE" = 0 ] || exit 1; }
+  [ -f "$hub_db" ] && echo "    live hub.db $hub_db ($(du -h "$hub_db" | cut -f1))" || { echo "    missing $hub_db" >&2; exit 1; }
+  [ -f "$ROLLBACK_DB" ] && echo "    rollback stream $ROLLBACK_DB" || echo "    WARNING: no rollback stream yet at $ROLLBACK_DB"
+
+  step "stop the TS hub (its sockets too, so :$TS_PORT is free); TS root and session hosts keep running and reconnect"
+  do_ systemctl --user stop polianka-hub.socket polianka-hub.service
+
+  step "stop the Elixir node for the final delta import (the importer opens hub.db read-only and resumes)"
+  do_ systemctl --user stop polianka-elixir
+  do_ "mixenv mix polianka.import '$hub_db' --data '$DATA' --blob-src '$ROOT/../polianka-data/blobs'"
+
+  step "Elixir serves :$TS_PORT (drop-in $DROPIN)"
+  do_ "mkdir -p '$(dirname "$DROPIN")' && printf '[Service]\nEnvironment=POLIANKA_PORT=$TS_PORT\n' > '$DROPIN'"
+  do_ systemctl --user daemon-reload
+  do_ systemctl --user start polianka-elixir
+  wait_health $TS_PORT
+
+  step "tailnet https://<host>/ points at the Elixir hub (it listens on :$TS_PORT now, so the proxy target is unchanged)"
+  do_ "tailscale serve status"
+  do_ "tailscale serve --bg --https=10000 off || true"
+
+  step "launcher: 'polianka' on PATH (polianka-jcode stays for rollback)"
+  do_ "ln -sfn '$ROOT/bin/polianka' '$HOME/.local/bin/polianka'"
+
+  echo "cutover $([ "$LIVE" = 1 ] && echo done || echo 'dry run ok'). Roll back with: bin/cutover --back --live"
+else
+  step "preflight"
+  [ -f "$ROLLBACK_DB" ] || { echo "    missing rollback stream $ROLLBACK_DB" >&2; exit 1; }
+  new_db="$(dirname "$hub_db")/hub.db.rollback-$TS"
+  echo "    rollback stream $ROLLBACK_DB -> $new_db"
+
+  step "stop the Elixir node (its rollback stream is final once it stops)"
+  do_ systemctl --user stop polianka-elixir
+
+  step "rebuild a hub.db from the rollback stream with the hub's own migrations and reducers"
+  do_ "(cd '$PO/hub' && pixi run python '$ROOT/scripts/rollback_to_ts.py' '$ROLLBACK_DB' '$new_db')"
+
+  step "swap it in (old file kept as hub.db.pre-rollback-$TS)"
+  do_ "for x in '' -wal -shm; do [ -e '$hub_db'\$x ] && mv '$hub_db'\$x '$hub_db.pre-rollback-$TS'\$x; done; mv '$new_db' '$hub_db'"
+
+  step "Elixir back on :$EL_PORT, TS hub back on :$TS_PORT"
+  do_ "rm -f '$DROPIN'"
+  do_ systemctl --user daemon-reload
+  do_ systemctl --user start polianka-hub.socket polianka-hub.service
+  wait_health $TS_PORT || true
+  do_ "tailscale serve --bg --https=10000 http://127.0.0.1:$EL_PORT"
+  do_ "rm -f '$HOME/.local/bin/polianka'"
+
+  echo "rollback $([ "$LIVE" = 1 ] && echo done || echo 'dry run ok')."
+fi
