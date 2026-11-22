@@ -63,7 +63,7 @@ defmodule Polianka.Root.AuditScan do
   @doc """
   One scan. o: `repo`, `swap` (fn cur -> previous snapshot | nil; called under the repo lock so
   serialized scans see each other's snapshot), `sessions`, `suspect_sids`, `root_sid`, `now`, `emit`
-  ({m, f, a}: type, node, payload). Returns `{:ok, cur_snapshot, ask | nil}` or `{:error, why}`.
+  ({m, f, a}: type, node, payload), `notify` ({m, f, a}: sid, kind, text, meta; one call per suspect). Returns `{:ok, cur_snapshot, ask | nil}` or `{:error, why}`.
   """
   def scan(o) do
     :global.trans({{__MODULE__, o.repo}, self()}, fn -> do_scan(o) end, [node()], 30)
@@ -84,9 +84,22 @@ defmodule Polianka.Root.AuditScan do
         File.write(abs, patch)
         a = ask(paths, suspects(o.sessions, o.suspect_sids), rel, o.root_sid, o.now)
         if e = o[:emit], do: call(e, ["ask.created", a["node"], a])
+        # G11 (TS guardrt.ts:752): each suspect is told to stop and redo the change in a worktree
+        if n = o[:notify] do
+          text = message(paths, a["id"])
+          for s <- suspects(o.sessions, o.suspect_sids), do: call(n, [s["id"], "polianka.audit", text, %{"ask" => a["id"], "paths" => paths}])
+        end
         {:ok, cur, a}
       end
     end
+  end
+
+  @doc "The polianka.audit system message sent to each suspect (TS guardrt.ts:752)."
+  def message(paths, ask_id) do
+    "[polianka] Tracked files changed in the checkout outside your access: #{Enum.join(paths, ", ")}. Stop editing there. " <>
+      ~s|Next: hub_worktree{op:"create", name:"<task>"} and redo the change in dev/worktrees/<task>/ (writable at once), | <>
+      ~s|or hub_access_request{add:{write:[<the paths>]}, why:"<what for>"} if it is yours to change, then end your turn. | <>
+      "These changes will be reverted or moved to a worktree (ask #{ask_id || "pending"})."
   end
 
   defp call({m, f, a}, args), do: apply(m, f, a ++ args)
