@@ -231,17 +231,17 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 69 | Session view | Archive all completed | missing | hub-session | done 7b4d247 |
 | 72 | Session view | Context usage indicator | missing | hub-session | done ca393fe (pre-existing) |
 | 74 | Transcript | Live streaming partial | partial | hub-session | done 6d2c335 |
-| 82 | Transcript | Seen/unread markers | missing | hub-session | done 0cdebc0 |
+| 82 | Transcript | Seen/unread markers | missing | hub-session | done ef75920 |
 | 85 | Composer | Ctrl/Cmd+Enter to send | partial | hub-session | done 6d2c335 |
 | 87 | Composer | Optimistic pending bubbles + Retry/Resend kept | partial | hub-session | done 6d2c335 |
-| 90 | Composer | Command chips | missing | hub-session | done 13bbc70 |
+| 90 | Composer | Command chips | missing | hub-session | done e163507 |
 | 94 | Cards | Ask withdraw | missing | hub-session | done 7b4d247 |
 | 98 | Cards | Grant ask cards (allow once/standing) | partial | hub-session | partial 7b4d247: revoke on grant line; allow once/standing ask card needs grant-ask event shape |
 | 99 | Cards | Assumption keep/override | missing | hub-session | done 7b4d247 |
 | 100 | Cards | Intent resolve | missing | hub-session | done 7b4d247 |
 | 101 | Cards | Recovery latest/apply | missing | hub-session | left: no recovery briefing/apply in core |
 | 102 | Cards | Guard reset | missing | hub-session | dropped: guard replaced by kernel sandbox |
-| 103 | Cards | Command resend | missing | hub-session | done 13bbc70 |
+| 103 | Cards | Command resend | missing | hub-session | done e163507 |
 | 112 | Settings | Data saver auto/on/off | missing | hub-pages | partial 382bacb (stored toggle; app.js glue needed) |
 | 113 | Settings | Default session models per mode | missing | hub-pages | done 3fac742 |
 | 114 | Settings | Workstations list, add token, revoke | missing | hub-pages | done 382bacb |
@@ -282,7 +282,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 2 | An external sqlite client on core.db blocks the hub whenever it has to reacquire the lock (boot, failover, reo | p10-store | done d03086c (lane p10st) |
 | 3 | Cold start takes 15 to 75 s. If the store is busy at boot, the checkpoint read times out and causes a full pro | p10-coldstart | done caa9ba4 (lane p10cs) |
 | 4 | Hot reload invalidates closures held by live processes, causing BadFunctionError in LiveView hooks and Edge.Ru | p10-ops | done 17ffc00 (lane p10op) |
-| 5 | Hot reload changes the assigns shape of LiveViews that are already running, causing KeyError crashes and a rem | p10-ops | done a44b9da |
+| 5 | Hot reload changes the assigns shape of LiveViews that are already running, causing KeyError crashes and a rem | p10-ops | done a95d07e |
 | 6 | A mount can exit on a slow store: `Task.await(t, 5_000)` covers `Timeline.cards`, which makes about 7 sequenti | hub-session | done 6d2c335 |
 | 7 | Bad release caused a crash loop | - | done (db7afaf boot check + restart rollback) |
 | 8 | Text streaming re-sends the whole partial on every delta (O(n²) bytes), and every SessionLive in a topic recei | hub-session | done 6d2c335 |
@@ -291,5 +291,5 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 11 | Session restart storm on a bad cwd | host-session | done 6b89409 |
 | 12 | Static assets are served uncompressed with no max-age | hub-pages | done b5bb18f (main) |
 | 13 | Stale git index.lock (L-7JGF-0092) | - | done f1e944f (git-lock) |
-| 14 | Load-older grows the DOM without bound, and the client MutationObserver runs on every mutation | hub-session | done 6f1fa08 |
+| 14 | Load-older grows the DOM without bound, and the client MutationObserver runs on every mutation | hub-session | done 7c2d186 |
 | 15 | Multi-tab drafts are last-writer-wins | hub-session | done 6d2c335 |
