@@ -1,0 +1,336 @@
+defmodule Polianka.Root.Server do
+  @moduledoc """
+  One per topic on the edge (started by `Polianka.Edge.Runtime`): the topic root's state that the TS
+  RootRuntime keeps in memory + files, around the pure `Polianka.Root.*` modules.
+
+  Holds: the manager queue (`MgrQueue`), the wake budget (`Wakes`), the obligations store
+  (`Obligations`), the stale-release watch (`Stale`), the ledger lines and the prompt view
+  (topic, presence, autonomy, actions, tv, models line). Every change is saved to
+  `<dir>/root.json` with `Polianka.EventStore.Fsync.write_atomic/2` before it is acted on, so a
+  crash loses nothing: on start, batches that were in flight (sent, never confirmed) go back to
+  pending and are sent again, once.
+
+  No long work in the loop: deliveries run in tasks under `Polianka.Tasks` with a timeout
+  (`:deliver_ms`, default 5 s); the result comes back as a message. Timers: the group window
+  (`MgrQueue.next_due`), the redelivery sweep + overdue obligations + stale-release tick every
+  `:sweep_ms` (default 60 s), and a retry 5 s after a failed or not-ready flush.
+
+  Options: `:topic` (required), `:dir` (state dir, required), `:root_sid` (the manager's session id),
+  `:name`, `:deliver` (`fn sid, text, how -> :ok | {:error, _}`; `how` is `"follow_up"` | `"steer"`),
+  `:ready` (`fn -> bool`, pi bound / not on hold), `:confirm_on_send` (default true: a delivery the
+  session accepted is confirmed; false: wait for `confirm/2`), `:group_wait_ms`, `:redeliver_ms`,
+  `:deliver_ms`, `:sweep_ms`, `:now` (`fn -> ms`), `:handler` (`fn route -> any` for ask routes owned
+  by other runtimes), `:release` (`%{mine, live: fn -> sha, auto: bool, relaunch: fn sha -> any}`).
+  """
+  use GenServer
+  require Logger
+  @vsn 1
+
+  alias Polianka.EventStore.Fsync
+  alias Polianka.Root.{AskRouting, MgrQueue, Obligations, Stale, Wakes}
+
+  @call_ms 5_000
+  @retry_ms 5_000
+
+  # ------------------------------------------------------------ API
+
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
+
+  def child_spec(opts),
+    do: %{id: {__MODULE__, opts[:topic]}, start: {__MODULE__, :start_link, [opts]}, restart: :transient}
+
+  @doc "Queue an item for the manager (`key kind at needs line item`); keep-last per key."
+  def enqueue(s, item), do: GenServer.call(s, {:enqueue, item}, @call_ms)
+  def drop(s, key), do: GenServer.call(s, {:drop, key}, @call_ms)
+  @doc "pi consumed batch `id` (message_end)."
+  def confirm(s, id), do: GenServer.call(s, {:confirm, id}, @call_ms)
+  def flush(s, force \\ true), do: GenServer.call(s, {:flush, force}, @call_ms)
+  @doc "Count one manager wake; returns the count in the 14 h window."
+  def record_wake(s, source, detail), do: GenServer.call(s, {:wake, source, detail}, @call_ms)
+  @doc "Apply `fun` to the obligations store (`%{waits needs msgs nudged}`), e.g. note a need or a message."
+  def update_obligations(s, fun), do: GenServer.call(s, {:obligations, fun}, @call_ms)
+  def append_ledger(s, lines), do: GenServer.call(s, {:ledger, List.wrap(lines)}, @call_ms)
+  @doc "Merge prompt-view fields (topic, presence, autonomy, actions, tv, models_line, root_model ...)."
+  def put_view(s, map), do: GenServer.call(s, {:view, map}, @call_ms)
+  @doc "The root state view `Polianka.Root.PromptsRt` / `Prompts.compose/3` take; `children` from the caller's registry."
+  def root_view(s, children \\ []), do: GenServer.call(s, {:root_view, children}, @call_ms)
+  @doc "Route Lili's answer (`AskRouting.route/4`) and carry it out. ctx: children, manager_idle."
+  def deliver_answer(s, ask, text, ans, ctx \\ %{}), do: GenServer.call(s, {:answer, ask, text, ans, ctx}, @call_ms)
+  def state(s), do: GenServer.call(s, :state, @call_ms)
+
+  # ------------------------------------------------------------ server
+
+  @impl true
+  def init(opts) do
+    dir = Keyword.fetch!(opts, :dir)
+    File.mkdir_p!(dir)
+    saved = load(Path.join(dir, "root.json"))
+
+    q =
+      MgrQueue.new(
+        group_wait_ms: opts[:group_wait_ms],
+        redeliver_ms: opts[:redeliver_ms],
+        pending: saved["pending"] || [],
+        inflight: saved["inflight"] || []
+      )
+      |> MgrQueue.start()
+
+    rel = opts[:release] || %{}
+
+    st = %{
+      o: opts,
+      topic: Keyword.fetch!(opts, :topic),
+      root_sid: opts[:root_sid] || saved["root_sid"],
+      file: Path.join(dir, "root.json"),
+      q: q,
+      wakes: saved["wakes"] || [],
+      obl: Map.merge(%{"waits" => %{}, "needs" => %{}, "msgs" => [], "nudged" => %{}}, saved["obligations"] || %{}),
+      ledger: saved["ledger_lines"] || [],
+      view: saved["view"] || %{},
+      held: saved["held"] || [],
+      watch: Stale.new_watch(rel[:mine], attempts: saved["stale_attempts"] || %{}),
+      tasks: %{},
+      flush_t: nil
+    }
+
+    if q.pending != [], do: Logger.info("root #{st.topic}: #{length(q.pending)} manager message(s) pending after start")
+    save(st)
+    send(self(), :flush)
+    {:ok, schedule_sweep(st)}
+  end
+
+  @impl true
+  def handle_call({:enqueue, it}, _f, st) do
+    it = Map.put_new_lazy(it, "at", fn -> Polianka.Root.Text.iso(now(st)) end)
+    st = %{st | q: MgrQueue.add(st.q, it)} |> save()
+    {:reply, :ok, arm(st)}
+  end
+
+  def handle_call({:drop, key}, _f, st) do
+    {ch, q} = MgrQueue.drop(st.q, key)
+    {:reply, ch, save(%{st | q: q})}
+  end
+
+  def handle_call({:confirm, id}, _f, st) do
+    {ch, q} = MgrQueue.confirm(st.q, id)
+    {:reply, ch, save(%{st | q: q})}
+  end
+
+  def handle_call({:flush, force}, _f, st) do
+    {sent, st} = do_flush(st, force)
+    {:reply, sent, st}
+  end
+
+  def handle_call({:wake, source, detail}, _f, st) do
+    {n, log, recs} = Wakes.record(st.wakes, source, detail, now(st))
+    if n > Wakes.budget(), do: Logger.warning(log), else: Logger.info(log)
+    {:reply, n, save(%{st | wakes: recs})}
+  end
+
+  def handle_call({:obligations, fun}, _f, st) do
+    obl = fun.(st.obl)
+    {:reply, :ok, save(%{st | obl: obl})}
+  end
+
+  def handle_call({:ledger, lines}, _f, st), do: {:reply, :ok, save(%{st | ledger: st.ledger ++ lines})}
+  def handle_call({:view, m}, _f, st), do: {:reply, :ok, save(%{st | view: Map.merge(st.view, m)})}
+  def handle_call({:root_view, children}, _f, st), do: {:reply, view(st, children), st}
+
+  def handle_call({:answer, ask, text, ans, ctx}, _f, st) do
+    ask = if ask["session"] in [nil, ""], do: Map.put(ask, "session", st.root_sid), else: ask
+    route = AskRouting.route(ask, text, ans, Map.merge(%{root_sid: st.root_sid}, ctx))
+
+    st =
+      case route do
+        {:manager, t, how} -> deliver_async(st, {:answer, ask["id"]}, st.root_sid, t, how)
+        {:child, sid, t} -> deliver_async(st, {:answer, ask["id"]}, sid, t, "follow_up")
+        {:hold, sid, t} -> save(%{st | held: st.held ++ [%{"session" => sid, "ask" => ask["id"], "text" => t}]})
+        {:unknown, sid} -> Logger.info("root #{st.topic}: answer for unknown session #{sid} kept"); st
+        {:handler, _, _, _} = h -> (if f = st.o[:handler], do: run_task(fn -> f.(h) end)); st
+      end
+
+    {:reply, route, st}
+  end
+
+  def handle_call(:state, _f, st), do: {:reply, Map.drop(st, [:o, :tasks, :flush_t]), st}
+
+  @impl true
+  def handle_info(:flush, st) do
+    {_, st} = do_flush(%{st | flush_t: nil}, false)
+    {:noreply, st}
+  end
+
+  def handle_info(:sweep, st) do
+    st = schedule_sweep(st)
+    t = now(st)
+    {stale, _keep} = Enum.split_with(st.q.inflight, &(t - (Polianka.Root.Text.parse_iso_ms(&1["sent_at"]) || 0) > st.q.redeliver_ms and not in_task?(st, &1["id"])))
+    st = Enum.reduce(stale, st, &unsend(&2, &1["id"]))
+    st = overdue(st)
+    st = stale_tick(st)
+    {_, st} = do_flush(st, false)
+    {:noreply, st}
+  end
+
+  # a delivery task finished
+  def handle_info({ref, res}, st) when is_reference(ref) and is_map_key(st.tasks, ref) do
+    Process.demonitor(ref, [:flush])
+    {:noreply, done(st, ref, res)}
+  end
+
+  def handle_info({:DOWN, ref, :process, _, reason}, st) when is_map_key(st.tasks, ref),
+    do: {:noreply, done(st, ref, {:error, {:down, reason}})}
+
+  def handle_info({:task_timeout, ref}, st) when is_map_key(st.tasks, ref) do
+    {pid, _} = st.tasks[ref]
+    Task.Supervisor.terminate_child(Polianka.Tasks, pid)
+    Process.demonitor(ref, [:flush])
+    {:noreply, done(st, ref, {:error, :timeout})}
+  end
+
+  def handle_info(_m, st), do: {:noreply, st}
+
+  @impl true
+  def code_change(_old, st, _extra) do
+    # v0 -> v1: states without the held answers list
+    {:ok, Map.put_new(st, :held, [])}
+  end
+
+  # ------------------------------------------------------------ queue
+
+  defp do_flush(st, force) do
+    ready = ready?(st)
+    me = self()
+    {sent, q} = MgrQueue.flush(st.q, now: now(st), ready: ready, force: force, send: &send(me, {:batch_out, &1}))
+
+    cond do
+      sent ->
+        st = save(%{st | q: q})
+        receive do
+          {:batch_out, b} -> {true, deliver_async(st, {:batch, b["id"]}, st.root_sid, MgrQueue.digest_text(b["items"]), "follow_up")}
+        after
+          0 -> {true, st}
+        end
+
+      st.q.pending != [] and not ready -> {false, retry(%{st | q: q})}
+      true -> {false, arm(%{st | q: q})}
+    end
+  end
+
+  defp deliver_async(st, what, sid, text, how) do
+    f = st.o[:deliver] || fn _, _, _ -> {:error, :no_deliver} end
+    t = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> f.(sid, text, how) end)
+    Process.send_after(self(), {:task_timeout, t.ref}, st.o[:deliver_ms] || 5_000)
+    %{st | tasks: Map.put(st.tasks, t.ref, {t.pid, what})}
+  end
+
+  defp done(st, ref, res) do
+    {{_pid, what}, tasks} = Map.pop(st.tasks, ref)
+    st = %{st | tasks: tasks}
+
+    case {what, res} do
+      {{:batch, id}, ok} when ok in [:ok, {:ok}] or (is_tuple(ok) and elem(ok, 0) == :ok) ->
+        if Keyword.get(st.o, :confirm_on_send, true), do: elem(handle_call({:confirm, id}, nil, st), 2), else: st
+
+      {{:batch, id}, err} ->
+        Logger.warning("root #{st.topic}: manager message send failed (#{inspect(err, limit: 5)}); kept")
+        retry(unsend(st, id))
+
+      {{:answer, ask}, r} ->
+        if r != :ok and not match?({:ok, _}, r), do: Logger.warning("root #{st.topic}: answer #{ask} not delivered: #{inspect(r, limit: 5)}")
+        st
+    end
+  end
+
+  defp unsend(st, id) do
+    {_, q} = MgrQueue.unsend(st.q, id)
+    save(%{st | q: q})
+  end
+
+  defp in_task?(st, id), do: Enum.any?(st.tasks, fn {_, {_, w}} -> w == {:batch, id} end)
+
+  defp arm(st) do
+    if st.flush_t, do: Process.cancel_timer(st.flush_t)
+
+    case MgrQueue.next_due(st.q, now(st)) do
+      nil -> %{st | flush_t: nil}
+      due -> %{st | flush_t: Process.send_after(self(), :flush, max(0, due - now(st)))}
+    end
+  end
+
+  defp retry(st) do
+    if st.flush_t, do: Process.cancel_timer(st.flush_t)
+    %{st | flush_t: Process.send_after(self(), :flush, st.o[:retry_ms] || @retry_ms)}
+  end
+
+  defp schedule_sweep(st) do
+    Process.send_after(self(), :sweep, st.o[:sweep_ms] || 60_000)
+    st
+  end
+
+  # ------------------------------------------------------------ obligations, stale
+
+  defp overdue(%{root_sid: nil} = st), do: st
+
+  defp overdue(st) do
+    v = %{root_sid: st.root_sid, asks: st.view["asks"] || [], actions_queued: st.view["actions_queued"] || [],
+          children: st.view["obligation_children"] || [], store: st.obl}
+
+    case Obligations.take_overdue(v, now(st)) do
+      {[], _} -> st
+      {over, store} ->
+        lines = Enum.map(over, &"- #{&1["owner_name"]} waits on you · #{Obligations.age_text(&1["age_s"])} (#{&1["kind"]} #{&1["ref"]}): #{&1["text"]}")
+        item = %{"key" => "overdue", "kind" => "ledger", "needs" => true, "at" => Polianka.Root.Text.iso(now(st)),
+                 "line" => "Overdue, waiting on you:\n" <> Enum.join(lines, "\n")}
+        {_, _, recs} = Wakes.record(st.wakes, "overdue", Enum.map_join(over, ", ", & &1["id"]), now(st))
+        %{st | obl: store, wakes: recs, q: MgrQueue.add(st.q, item)} |> save()
+    end
+  end
+
+  defp stale_tick(st) do
+    case st.o[:release] do
+      %{live: live} = rel ->
+        {d, w} = Stale.tick(st.watch, %{now: now(st), live: safe(live), auto: Map.get(rel, :auto, true), gate: rel[:gate] && safe(rel[:gate]) || %{idle: true, why: nil}})
+        if d.kind == "relaunch" and rel[:relaunch], do: run_task(fn -> rel.relaunch.(d.live) end)
+        save(%{st | watch: w})
+
+      _ -> st
+    end
+  end
+
+  # ------------------------------------------------------------ view, persistence
+
+  defp view(st, children) do
+    Map.merge(
+      %{"topic" => %{"name" => st.topic, "title" => st.topic, "settings" => %{}}, "presence" => %{}, "autonomy" => %{},
+        "actions" => %{}, "tv" => [], "tasks" => %{}, "ext_version" => "0.1.0", "dir_key" => st.topic,
+        "repo" => st.o[:repo] || Path.dirname(st.file)},
+      st.view
+    )
+    |> Map.merge(%{"root_sid" => st.root_sid, "children" => children, "ledger_lines" => st.ledger, "now" => now(st)})
+  end
+
+  defp save(st) do
+    data = %{
+      "root_sid" => st.root_sid, "pending" => st.q.pending, "inflight" => st.q.inflight, "wakes" => st.wakes,
+      "obligations" => st.obl, "ledger_lines" => st.ledger, "view" => st.view, "held" => st.held,
+      "stale_attempts" => st.watch.attempts
+    }
+
+    case Fsync.write_atomic(st.file, JSON.encode!(data)) do
+      :ok -> st
+      e -> Logger.error("root #{st.topic}: state save failed: #{inspect(e)}"); st
+    end
+  end
+
+  defp load(file) do
+    with {:ok, b} <- File.read(file), {:ok, m} when is_map(m) <- JSON.decode(b), do: m, else: (_ -> %{})
+  end
+
+  defp ready?(st), do: (f = st.o[:ready]) == nil or safe(f) == true
+  defp now(st), do: (st.o[:now] || fn -> System.os_time(:millisecond) end).()
+  defp safe(f), do: (try do f.() catch _, _ -> nil end)
+
+  defp run_task(f) do
+    Task.Supervisor.start_child(Polianka.Tasks, fn -> try do f.() catch k, e -> Logger.warning("root task #{k}: #{inspect(e, limit: 5)}") end end)
+  end
+end

@@ -1,0 +1,553 @@
+{
+ "digest": [
+  "[polianka] fix-calib needs the manager (blocked, failed, aborted, not run, landed or ready to deploy, or asked for you via next: manager). Act on it: deploy, start the next build, or relay to Lili in one line:\nfix-calib blocked: tests fail",
+  "[polianka] 1 thing needs the manager (blocked, failed, aborted, not run, landed or ready to deploy, or asked for you via next: manager). Act on it: deploy, start the next build, or relay to Lili in one line:\ndeploy failed",
+  "[polianka] a session needs the manager (blocked, failed, aborted, not run, landed or ready to deploy, or asked for you via next: manager). Act on it: deploy, start the next build, or relay to Lili in one line:\nr1",
+  "[polianka] 2 things need the manager (blocked, failed, aborted, not run, landed or ready to deploy, or asked for you via next: manager). Act on it: deploy, start the next build, or relay to Lili in one line:\none\ntwo\n\nAlso, for information (no action unless one changes a plan):\nfyi word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word …",
+  "[polianka] 11 updates for you, for information. Act only if one changes a plan or needs a relay to Lili; if none does, end your turn without text:\nfyi 0\nfyi 1\nfyi 2\nfyi 3\nfyi 4\nfyi 5\nfyi 6\nfyi 7\n…and 3 more",
+  "[polianka] 1 update for you, for information. Act only if one changes a plan or needs a relay to Lili; if none does, end your turn without text:\nonly fyi",
+  "[polianka] 9 things need the manager (blocked, failed, aborted, not run, landed or ready to deploy, or asked for you via next: manager). Act on it: deploy, start the next build, or relay to Lili in one line:\nneed 0\nneed 1\nneed 2\nneed 3\nneed 4\nneed 5\nneed 6\nneed 7\n…and 1 more\n\nAlso, for information (no action unless one changes a plan):\nz"
+ ],
+ "says_waiting": [
+  false,
+  false,
+  true,
+  true,
+  false,
+  true,
+  true,
+  true,
+  false,
+  true,
+  true,
+  true,
+  true
+ ],
+ "waiting_why": [
+  null,
+  null,
+  "a watch",
+  "2 watches, an ask, 3 sessions, a reply",
+  "2 asks, a session",
+  "a run",
+  "a reply"
+ ],
+ "outstanding": [
+  {
+   "reasons": [],
+   "watches": [],
+   "resume": false,
+   "excluded": null,
+   "in_process": false
+  },
+  {
+   "reasons": [
+    "1 running job"
+   ],
+   "watches": [],
+   "resume": false,
+   "excluded": "complete",
+   "in_process": true
+  },
+  {
+   "reasons": [
+    "watch w"
+   ],
+   "watches": [
+    "w"
+   ],
+   "resume": false,
+   "excluded": "lili_stopped",
+   "in_process": false
+  },
+  {
+   "reasons": [],
+   "watches": [],
+   "resume": false,
+   "excluded": null,
+   "in_process": false
+  },
+  {
+   "reasons": [
+    "1 queued delivery"
+   ],
+   "watches": [],
+   "resume": true,
+   "excluded": null,
+   "in_process": false
+  },
+  {
+   "reasons": [],
+   "watches": [],
+   "resume": false,
+   "excluded": "guarded",
+   "in_process": false
+  },
+  {
+   "reasons": [
+    "watch a"
+   ],
+   "watches": [
+    "a"
+   ],
+   "resume": true,
+   "excluded": null,
+   "in_process": false
+  },
+  {
+   "reasons": [
+    "4 watches (a, b, c, …)",
+    "2 running jobs",
+    "1 sub-agent",
+    "child c1, c2, c3, …",
+    "waiting on w1",
+    "4 background tasks lost with the host (l1, l2, l3)",
+    "uncommitted changes in d1",
+    "1 in-flight side effect",
+    "bash in flight",
+    "2 queued deliveries"
+   ],
+   "watches": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "resume": true,
+   "excluded": null,
+   "in_process": true
+  },
+  {
+   "reasons": [
+    "1 queued delivery"
+   ],
+   "watches": [],
+   "resume": true,
+   "excluded": null,
+   "in_process": false
+  },
+  {
+   "reasons": [
+    "2 watches (a, b)"
+   ],
+   "watches": [
+    "a",
+    "b"
+   ],
+   "resume": true,
+   "excluded": null,
+   "in_process": false
+  }
+ ],
+ "idle_gate": [
+  {
+   "idle": true,
+   "why": null
+  },
+  {
+   "idle": false,
+   "why": "a relaunch is already running"
+  },
+  {
+   "idle": false,
+   "why": "the manager is in a turn"
+  },
+  {
+   "idle": false,
+   "why": "pi is busy"
+  },
+  {
+   "idle": false,
+   "why": "1 open ask"
+  },
+  {
+   "idle": false,
+   "why": "3 open asks"
+  },
+  {
+   "idle": false,
+   "why": "b is waiting ask"
+  },
+  {
+   "idle": false,
+   "why": "a is in a turn"
+  },
+  {
+   "idle": false,
+   "why": "a is running background tasks"
+  },
+  {
+   "idle": false,
+   "why": "e is errored"
+  },
+  {
+   "idle": false,
+   "why": "1 in-doubt intent"
+  },
+  {
+   "idle": false,
+   "why": "2 in-doubt intents"
+  },
+  {
+   "idle": false,
+   "why": "manager messages are still queued"
+  },
+  {
+   "idle": false,
+   "why": "an action (deploy…) is running"
+  }
+ ],
+ "age_text": [
+  "1s",
+  "1s",
+  "1s",
+  "59s",
+  "60s",
+  "1m",
+  "1m",
+  "2m",
+  "60m",
+  "1h",
+  "1h",
+  "1h1m",
+  "2h",
+  "23h60m",
+  "1d",
+  "2d"
+ ],
+ "relaunch_outcome": [
+  null,
+  {
+   "ok": true,
+   "sha": "abc",
+   "by": "idle",
+   "from": "old"
+  },
+  {
+   "ok": false,
+   "sha": "abc",
+   "by": "idle",
+   "from": "old"
+  },
+  {
+   "ok": false,
+   "sha": "abc",
+   "by": "idle",
+   "from": "old"
+  },
+  null
+ ],
+ "release_id": [
+  "abc123",
+  null,
+  null,
+  "a",
+  "sha"
+ ],
+ "release_watch": [
+  [
+   {
+    "d": {
+     "kind": "current"
+    },
+    "stale": false,
+    "stale_for": 0,
+    "attempts": {}
+   },
+   {
+    "d": {
+     "kind": "settling",
+     "live": "B"
+    },
+    "stale": false,
+    "stale_for": 0,
+    "attempts": {}
+   },
+   {
+    "d": {
+     "kind": "settling",
+     "live": "B"
+    },
+    "stale": false,
+    "stale_for": 60000,
+    "attempts": {}
+   },
+   {
+    "d": {
+     "kind": "busy",
+     "live": "B",
+     "why": "x busy"
+    },
+    "stale": false,
+    "stale_for": 120000,
+    "attempts": {}
+   },
+   {
+    "d": {
+     "kind": "busy",
+     "live": "B",
+     "why": "busy"
+    },
+    "stale": false,
+    "stale_for": 180000,
+    "attempts": {}
+   },
+   {
+    "d": {
+     "kind": "relaunch",
+     "live": "B"
+    },
+    "stale": false,
+    "stale_for": 240000,
+    "attempts": {
+     "B": {
+      "n": 1,
+      "at": 300000
+     }
+    }
+   },
+   {
+    "d": {
+     "kind": "backoff",
+     "live": "B",
+     "until": 2100000
+    },
+    "stale": false,
+    "stale_for": 300000,
+    "attempts": {
+     "B": {
+      "n": 1,
+      "at": 300000
+     }
+    }
+   },
+   {
+    "d": {
+     "kind": "backoff",
+     "live": "B",
+     "until": 2100000
+    },
+    "stale": true,
+    "stale_for": 660000,
+    "attempts": {
+     "B": {
+      "n": 1,
+      "at": 300000
+     }
+    }
+   },
+   {
+    "d": {
+     "kind": "relaunch",
+     "live": "B"
+    },
+    "stale": true,
+    "stale_for": 2340000,
+    "attempts": {
+     "B": {
+      "n": 2,
+      "at": 2400000
+     }
+    }
+   },
+   {
+    "d": {
+     "kind": "settling",
+     "live": "C"
+    },
+    "stale": true,
+    "stale_for": 2400000,
+    "attempts": {
+     "B": {
+      "n": 2,
+      "at": 2400000
+     }
+    }
+   },
+   {
+    "d": {
+     "kind": "relaunch",
+     "live": "C"
+    },
+    "stale": true,
+    "stale_for": 2580000,
+    "attempts": {
+     "B": {
+      "n": 2,
+      "at": 2400000
+     },
+     "C": {
+      "n": 1,
+      "at": 2640000
+     }
+    }
+   },
+   {
+    "d": {
+     "kind": "current"
+    },
+    "stale": false,
+    "stale_for": 0,
+    "attempts": {
+     "B": {
+      "n": 2,
+      "at": 2400000
+     },
+     "C": {
+      "n": 1,
+      "at": 2640000
+     }
+    }
+   },
+   {
+    "d": {
+     "kind": "off"
+    },
+    "stale": false,
+    "stale_for": 0,
+    "attempts": {
+     "B": {
+      "n": 2,
+      "at": 2400000
+     },
+     "C": {
+      "n": 1,
+      "at": 2640000
+     }
+    }
+   }
+  ],
+  [
+   {
+    "d": {
+     "kind": "off"
+    },
+    "stale": false,
+    "stale_for": 0,
+    "attempts": {}
+   }
+  ],
+  [
+   {
+    "d": {
+     "kind": "settling",
+     "live": "B"
+    },
+    "stale": false,
+    "stale_for": 0,
+    "attempts": {}
+   },
+   {
+    "d": {
+     "kind": "stale_noauto",
+     "live": "B"
+    },
+    "stale": false,
+    "stale_for": 0,
+    "attempts": {}
+   },
+   {
+    "d": {
+     "kind": "stale_noauto",
+     "live": "B"
+    },
+    "stale": true,
+    "stale_for": 1020000,
+    "attempts": {}
+   }
+  ],
+  [
+   {
+    "d": {
+     "kind": "settling",
+     "live": "B"
+    },
+    "stale": false,
+    "stale_for": 0,
+    "attempts": {
+     "B": {
+      "n": 4,
+      "at": 0
+     },
+     "C": {
+      "n": 3,
+      "at": 0
+     }
+    }
+   },
+   {
+    "d": {
+     "kind": "gave_up",
+     "live": "B"
+    },
+    "stale": false,
+    "stale_for": 0,
+    "attempts": {
+     "B": {
+      "n": 4,
+      "at": 0
+     },
+     "C": {
+      "n": 3,
+      "at": 0
+     }
+    }
+   },
+   {
+    "d": {
+     "kind": "settling",
+     "live": "C"
+    },
+    "stale": false,
+    "stale_for": 60000,
+    "attempts": {
+     "B": {
+      "n": 4,
+      "at": 0
+     },
+     "C": {
+      "n": 3,
+      "at": 0
+     }
+    }
+   },
+   {
+    "d": {
+     "kind": "backoff",
+     "live": "C",
+     "until": 28800000
+    },
+    "stale": false,
+    "stale_for": 240000,
+    "attempts": {
+     "B": {
+      "n": 4,
+      "at": 0
+     },
+     "C": {
+      "n": 3,
+      "at": 0
+     }
+    }
+   },
+   {
+    "d": {
+     "kind": "relaunch",
+     "live": "C"
+    },
+    "stale": true,
+    "stale_for": 28680000,
+    "attempts": {
+     "B": {
+      "n": 4,
+      "at": 0
+     },
+     "C": {
+      "n": 4,
+      "at": 28860000
+     }
+    }
+   }
+  ]
+ ]
+}

@@ -4,8 +4,9 @@ defmodule Polianka.Edge.Runtime.Prompts do
   (`system_prompt_append`). Looked up as `<dir>/<role>.md`, then
   `<dir>/build/<role>.md` (the TS `ext/prompts` layout; YAML front matter is
   stripped), else a short built-in text. `dir`: the `:prompts_dir` option or
-  the `:polianka, :prompts_dir` app env. Template variables are not rendered:
-  the TS compose layering (modes, overview, ledger card) is not ported.
+  the `:polianka, :prompts_dir` app env. `for_role/2` does not render
+  template variables; `compose/3` is the full TS compose layering
+  (modes, folder overrides, ledger card, presence) from `Polianka.Root`.
   """
 
   @builtin %{
@@ -38,6 +39,27 @@ defmodule Polianka.Edge.Runtime.Prompts do
         end)
 
     from_dir || Map.get(@builtin, role, @builtin["worker"])
+  end
+
+  @doc """
+  Full TS-equivalent prompt for a session via the ported compose layering
+  (`Polianka.Root.PromptsRt.compose_for/4`): base, mode, role layers, folder
+  overrides, overview, ledger card (+actions), task, presence. `st` is the root
+  state view (see `test/root/fixtures/input_compose.json`). Returns
+  `{:ok, text, composed}` (sections joined by a blank line, as the TS
+  prompt_sections are delivered in order) or `{:error, %PromptError{}}`.
+  Shipped prompts: `:prompts_dir` option or app env; folder overrides from
+  `st["repo"]` when `st["folder"] != false`.
+  """
+  def compose(st, sid, opts \\ []) do
+    alias Polianka.Root.{PromptCompose, PromptsRt}
+    dir = opts[:prompts_dir] || Application.get_env(:polianka, :prompts_dir) || raise(Polianka.Root.PromptError.new("no_prompts_dir", "no :prompts_dir configured"))
+    repo = if st["folder"] != false, do: opts[:repo] || st["repo"]
+    lib = opts[:library] || PromptCompose.cached_library(shipped_dir: dir, repo: repo)
+    c = PromptsRt.compose_for(st, lib, sid, Keyword.take(opts, [:read_task, :over]))
+    {:ok, c.sections |> Enum.map(&elem(&1, 1)) |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join("\n\n"), c}
+  rescue
+    e in Polianka.Root.PromptError -> {:error, e}
   end
 
   @doc false

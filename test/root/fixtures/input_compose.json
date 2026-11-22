@@ -1,0 +1,3267 @@
+{
+ "compose_cases": [
+  {
+   "name": "base",
+   "state": {
+    "now": 1795176000000,
+    "repo": "/work/repo",
+    "root_sid": "s_root",
+    "dir_key": "demo",
+    "root_model": "claude-opus-4",
+    "root_thinking": "high",
+    "ext_version": "0.1.0",
+    "explore": false,
+    "models_line": "opus-4 (high cost) \u00b7 gpt-5 (mid) \u00b7 haiku (low)",
+    "topic": {
+     "name": "demo",
+     "title": "Demo topic",
+     "settings": {
+      "max_depth": 4,
+      "plan_fyi": {
+       "hours": 2,
+       "jobs": 7
+      }
+     }
+    },
+    "children": [
+     {
+      "id": "s_r1",
+      "name": "calib-drift",
+      "mode": "research",
+      "role": "thread",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/calib-drift",
+      "status": "idle"
+     },
+     {
+      "id": "s_r2",
+      "name": "tvi-sweep1",
+      "mode": "research",
+      "role": "treevee_init",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/tvi-sweep1",
+      "status": "idle"
+     },
+     {
+      "id": "s_b1",
+      "name": "fix-calib",
+      "mode": "build",
+      "role": "builder",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/fix-calib",
+      "status": "idle",
+      "cwd": "/work/repo/dev/worktrees/fix-calib",
+      "access": {
+       "read": [
+        "**"
+       ],
+       "write": [
+        "src/calib/**"
+       ],
+       "commit": true,
+       "network": "on",
+       "jobs": false,
+       "job_hosts": [],
+       "data_write": [],
+       "confirm_deletes": false,
+       "notes": null,
+       "cwd": "src/calib"
+      }
+     },
+     {
+      "id": "s_b2",
+      "name": "fix-calib-w",
+      "mode": "build",
+      "role": "worker",
+      "depth": 2,
+      "parent": "s_b1",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/fix-calib-w",
+      "status": "idle",
+      "effective": {
+       "lines": {},
+       "writes": [
+        {
+         "path": "/w/a",
+         "entry": "src/a/**"
+        },
+        {
+         "path": ".git",
+         "kind": "commit"
+        }
+       ],
+       "always": [
+        {
+         "by": "agent",
+         "path": "/w/sess"
+        },
+        {
+         "by": "agent",
+         "kind": "tmp",
+         "path": "/tmp/x"
+        },
+        {
+         "by": "sys",
+         "path": "/z"
+        }
+       ],
+       "tmp": {
+        "inside": "/tmp/inside"
+       },
+       "commit": true,
+       "network": "hub-only",
+       "jobs": false,
+       "confirm_deletes": true
+      }
+     },
+     {
+      "id": "s_o1",
+      "name": "convert",
+      "mode": "ops",
+      "role": "operator",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/convert",
+      "status": "idle",
+      "access": {
+       "read": [
+        "**"
+       ],
+       "write": [],
+       "commit": false,
+       "network": "on",
+       "jobs": true,
+       "job_hosts": [
+        "h1",
+        "h2",
+        "h3",
+        "h4"
+       ],
+       "data_write": [
+        "/data/a"
+       ],
+       "confirm_deletes": true,
+       "notes": null
+      }
+     },
+     {
+      "id": "s_s1",
+      "name": "figs",
+      "mode": "studio",
+      "role": null,
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/figs",
+      "status": "idle"
+     },
+     {
+      "id": "s_v1",
+      "name": "review-1",
+      "mode": "build",
+      "role": "reviewer",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/review-1",
+      "status": "idle"
+     },
+     {
+      "id": "s_x1",
+      "name": "ops-as-thread",
+      "mode": "ops",
+      "role": "thread",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/ops-as-thread",
+      "status": "idle"
+     }
+    ],
+    "tasks": {
+     "dev/sessions/calib-drift/task.md": "# Task\nFind the drift.\n",
+     "dev/sessions/fix-calib/task.md": "Fix it.\n"
+    },
+    "presence": {
+     "forced": null,
+     "present": true
+    },
+    "autonomy": {
+     "s_root": "assume",
+     "s_r1": "ask"
+    },
+    "actions": {
+     "s_root": "## Actions\n- deploy (approve)"
+    },
+    "tv": [
+     {
+      "name": "sweep1",
+      "initializer": "s_r2",
+      "reviewer": null
+     }
+    ],
+    "ledger_lines": [
+     {
+      "kind": "entry",
+      "id": "T1",
+      "type": "question",
+      "text": "Why does calibration drift on rig B7?",
+      "ts": "2026-11-10T10:00:00Z",
+      "pinned": true,
+      "fields": {
+       "main": true
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T2",
+      "type": "policy",
+      "text": "Never delete raw data",
+      "ts": "2026-11-01T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "deny",
+       "sticky": true
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T3",
+      "type": "policy",
+      "text": "Ask before pushing",
+      "ts": "2026-11-02T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "require_ask"
+      },
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T4",
+      "type": "policy",
+      "text": "write roots",
+      "ts": "2026-11-03T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "role": "write_root",
+       "paths": [
+        "src/calib/**",
+        "docs"
+       ],
+       "expires_at": "2026-12-01T00:00:00Z"
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T5",
+      "type": "policy",
+      "text": "prefer uv",
+      "ts": "2026-11-04T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "prefer"
+      },
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T6",
+      "type": "agreement",
+      "text": "Use B7 rig data from 2026 only",
+      "ts": "2026-11-05T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T7",
+      "type": "fact",
+      "text": "Rig B7 camera runs at 200 Hz",
+      "ts": "2026-11-06T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T8",
+      "type": "fact",
+      "text": "Accepted result: drift is thermal",
+      "ts": "2026-11-07T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "result_accept"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T9",
+      "type": "fact",
+      "text": "old fact",
+      "ts": "2026-11-07T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T10",
+      "type": "fact",
+      "text": "new fact replacing T9",
+      "ts": "2026-11-08T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      },
+      "supersedes": "T9"
+     },
+     {
+      "kind": "entry",
+      "id": "T11",
+      "type": "glossary",
+      "text": "B7",
+      "ts": "2026-11-08T00:00:00Z",
+      "fields": {
+       "term": "B7",
+       "expansion": "the second behaviour rig"
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T12",
+      "type": "agreement",
+      "text": "research only scoped",
+      "ts": "2026-11-08T00:00:00Z",
+      "pinned": true,
+      "scope": {
+       "modes": [
+        "research"
+       ]
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T13",
+      "type": "agreement",
+      "text": "node scoped",
+      "ts": "2026-11-08T00:00:00Z",
+      "pinned": true,
+      "scope": {
+       "nodes": [
+        "s_b1"
+       ]
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T14",
+      "type": "fact",
+      "text": "unpinned fact",
+      "ts": "2026-11-08T00:00:00Z",
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "status",
+      "target": "T5",
+      "op": "unpin",
+      "ts": "2026-11-09T00:00:00Z",
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T15",
+      "type": "policy",
+      "text": "grant net",
+      "ts": "2026-11-09T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "role": "grant",
+       "d12_class": "network"
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T16",
+      "type": "policy",
+      "text": "warn on big files",
+      "ts": "2026-11-09T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "warn"
+      },
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T17",
+      "type": "assumption",
+      "text": "x",
+      "ts": "2026-11-09T00:00:00Z",
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "status",
+      "target": "T17",
+      "op": "confirm",
+      "ts": "2026-11-09T01:00:00Z",
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     }
+    ],
+    "folder": false
+   }
+  },
+  {
+   "name": "folder_explore_away",
+   "state": {
+    "now": 1795176000000,
+    "repo": "/work/repo",
+    "root_sid": "s_root",
+    "dir_key": "demo",
+    "root_model": "claude-opus-4",
+    "root_thinking": "high",
+    "ext_version": "0.1.0",
+    "explore": true,
+    "models_line": "opus-4 (high cost) \u00b7 gpt-5 (mid) \u00b7 haiku (low)",
+    "topic": {
+     "name": "demo",
+     "title": null,
+     "settings": {
+      "commit_policy": "branch",
+      "plan_fyi": {
+       "hours": "two days"
+      },
+      "ledger": {
+       "task_card_budget": 60
+      }
+     }
+    },
+    "children": [
+     {
+      "id": "s_r1",
+      "name": "calib-drift",
+      "mode": "research",
+      "role": "thread",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/calib-drift",
+      "status": "idle"
+     },
+     {
+      "id": "s_r2",
+      "name": "tvi-sweep1",
+      "mode": "research",
+      "role": "treevee_init",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/tvi-sweep1",
+      "status": "idle"
+     },
+     {
+      "id": "s_b1",
+      "name": "fix-calib",
+      "mode": "build",
+      "role": "builder",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/fix-calib",
+      "status": "idle",
+      "cwd": "/work/repo/dev/worktrees/fix-calib",
+      "access": {
+       "read": [
+        "**"
+       ],
+       "write": [
+        "src/calib/**"
+       ],
+       "commit": true,
+       "network": "on",
+       "jobs": false,
+       "job_hosts": [],
+       "data_write": [],
+       "confirm_deletes": false,
+       "notes": null,
+       "cwd": "src/calib"
+      }
+     },
+     {
+      "id": "s_b2",
+      "name": "fix-calib-w",
+      "mode": "build",
+      "role": "worker",
+      "depth": 2,
+      "parent": "s_b1",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/fix-calib-w",
+      "status": "idle",
+      "effective": {
+       "lines": {},
+       "writes": [
+        {
+         "path": "/w/a",
+         "entry": "src/a/**"
+        },
+        {
+         "path": ".git",
+         "kind": "commit"
+        }
+       ],
+       "always": [
+        {
+         "by": "agent",
+         "path": "/w/sess"
+        },
+        {
+         "by": "agent",
+         "kind": "tmp",
+         "path": "/tmp/x"
+        },
+        {
+         "by": "sys",
+         "path": "/z"
+        }
+       ],
+       "tmp": {
+        "inside": "/tmp/inside"
+       },
+       "commit": true,
+       "network": "hub-only",
+       "jobs": false,
+       "confirm_deletes": true
+      }
+     },
+     {
+      "id": "s_o1",
+      "name": "convert",
+      "mode": "ops",
+      "role": "operator",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/convert",
+      "status": "idle",
+      "access": {
+       "read": [
+        "**"
+       ],
+       "write": [],
+       "commit": false,
+       "network": "on",
+       "jobs": true,
+       "job_hosts": [
+        "h1",
+        "h2",
+        "h3",
+        "h4"
+       ],
+       "data_write": [
+        "/data/a"
+       ],
+       "confirm_deletes": true,
+       "notes": null
+      }
+     },
+     {
+      "id": "s_s1",
+      "name": "figs",
+      "mode": "studio",
+      "role": null,
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/figs",
+      "status": "idle"
+     },
+     {
+      "id": "s_v1",
+      "name": "review-1",
+      "mode": "build",
+      "role": "reviewer",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/review-1",
+      "status": "idle"
+     },
+     {
+      "id": "s_x1",
+      "name": "ops-as-thread",
+      "mode": "ops",
+      "role": "thread",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/ops-as-thread",
+      "status": "idle"
+     }
+    ],
+    "tasks": {
+     "dev/sessions/calib-drift/task.md": "# Task\nFind the drift.\n",
+     "dev/sessions/fix-calib/task.md": "Fix it.\n"
+    },
+    "presence": {
+     "forced": {
+      "state": "away",
+      "until": "2026-11-20T15:30:00Z"
+     },
+     "present": false
+    },
+    "autonomy": {
+     "s_root": "assume",
+     "s_r1": "ask"
+    },
+    "actions": {
+     "s_root": "## Actions\n- deploy (approve)"
+    },
+    "tv": [
+     {
+      "name": "sweep1",
+      "initializer": "s_r2",
+      "reviewer": null
+     }
+    ],
+    "ledger_lines": [
+     {
+      "kind": "entry",
+      "id": "T1",
+      "type": "question",
+      "text": "Why does calibration drift on rig B7?",
+      "ts": "2026-11-10T10:00:00Z",
+      "pinned": true,
+      "fields": {
+       "main": true
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T2",
+      "type": "policy",
+      "text": "Never delete raw data",
+      "ts": "2026-11-01T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "deny",
+       "sticky": true
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T3",
+      "type": "policy",
+      "text": "Ask before pushing",
+      "ts": "2026-11-02T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "require_ask"
+      },
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T4",
+      "type": "policy",
+      "text": "write roots",
+      "ts": "2026-11-03T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "role": "write_root",
+       "paths": [
+        "src/calib/**",
+        "docs"
+       ],
+       "expires_at": "2026-12-01T00:00:00Z"
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T5",
+      "type": "policy",
+      "text": "prefer uv",
+      "ts": "2026-11-04T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "prefer"
+      },
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T6",
+      "type": "agreement",
+      "text": "Use B7 rig data from 2026 only",
+      "ts": "2026-11-05T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T7",
+      "type": "fact",
+      "text": "Rig B7 camera runs at 200 Hz",
+      "ts": "2026-11-06T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T8",
+      "type": "fact",
+      "text": "Accepted result: drift is thermal",
+      "ts": "2026-11-07T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "result_accept"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T9",
+      "type": "fact",
+      "text": "old fact",
+      "ts": "2026-11-07T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T10",
+      "type": "fact",
+      "text": "new fact replacing T9",
+      "ts": "2026-11-08T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      },
+      "supersedes": "T9"
+     },
+     {
+      "kind": "entry",
+      "id": "T11",
+      "type": "glossary",
+      "text": "B7",
+      "ts": "2026-11-08T00:00:00Z",
+      "fields": {
+       "term": "B7",
+       "expansion": "the second behaviour rig"
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T12",
+      "type": "agreement",
+      "text": "research only scoped",
+      "ts": "2026-11-08T00:00:00Z",
+      "pinned": true,
+      "scope": {
+       "modes": [
+        "research"
+       ]
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T13",
+      "type": "agreement",
+      "text": "node scoped",
+      "ts": "2026-11-08T00:00:00Z",
+      "pinned": true,
+      "scope": {
+       "nodes": [
+        "s_b1"
+       ]
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T14",
+      "type": "fact",
+      "text": "unpinned fact",
+      "ts": "2026-11-08T00:00:00Z",
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "status",
+      "target": "T5",
+      "op": "unpin",
+      "ts": "2026-11-09T00:00:00Z",
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T15",
+      "type": "policy",
+      "text": "grant net",
+      "ts": "2026-11-09T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "role": "grant",
+       "d12_class": "network"
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T16",
+      "type": "policy",
+      "text": "warn on big files",
+      "ts": "2026-11-09T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "warn"
+      },
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T17",
+      "type": "assumption",
+      "text": "x",
+      "ts": "2026-11-09T00:00:00Z",
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "status",
+      "target": "T17",
+      "op": "confirm",
+      "ts": "2026-11-09T01:00:00Z",
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     }
+    ],
+    "folder": true
+   }
+  },
+  {
+   "name": "forced_present",
+   "state": {
+    "now": 1795176000000,
+    "repo": "/work/repo",
+    "root_sid": "s_root",
+    "dir_key": "demo",
+    "root_model": "claude-opus-4",
+    "root_thinking": "high",
+    "ext_version": "0.1.0",
+    "explore": false,
+    "models_line": null,
+    "topic": {
+     "name": "demo",
+     "title": "Demo topic",
+     "settings": {
+      "max_depth": 4,
+      "plan_fyi": {
+       "hours": 2,
+       "jobs": 7
+      }
+     }
+    },
+    "children": [
+     {
+      "id": "s_r1",
+      "name": "calib-drift",
+      "mode": "research",
+      "role": "thread",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/calib-drift",
+      "status": "idle"
+     },
+     {
+      "id": "s_r2",
+      "name": "tvi-sweep1",
+      "mode": "research",
+      "role": "treevee_init",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/tvi-sweep1",
+      "status": "idle"
+     },
+     {
+      "id": "s_b1",
+      "name": "fix-calib",
+      "mode": "build",
+      "role": "builder",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/fix-calib",
+      "status": "idle",
+      "cwd": "/work/repo/dev/worktrees/fix-calib",
+      "access": {
+       "read": [
+        "**"
+       ],
+       "write": [
+        "src/calib/**"
+       ],
+       "commit": true,
+       "network": "on",
+       "jobs": false,
+       "job_hosts": [],
+       "data_write": [],
+       "confirm_deletes": false,
+       "notes": null,
+       "cwd": "src/calib"
+      }
+     },
+     {
+      "id": "s_b2",
+      "name": "fix-calib-w",
+      "mode": "build",
+      "role": "worker",
+      "depth": 2,
+      "parent": "s_b1",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/fix-calib-w",
+      "status": "idle",
+      "effective": {
+       "lines": {},
+       "writes": [
+        {
+         "path": "/w/a",
+         "entry": "src/a/**"
+        },
+        {
+         "path": ".git",
+         "kind": "commit"
+        }
+       ],
+       "always": [
+        {
+         "by": "agent",
+         "path": "/w/sess"
+        },
+        {
+         "by": "agent",
+         "kind": "tmp",
+         "path": "/tmp/x"
+        },
+        {
+         "by": "sys",
+         "path": "/z"
+        }
+       ],
+       "tmp": {
+        "inside": "/tmp/inside"
+       },
+       "commit": true,
+       "network": "hub-only",
+       "jobs": false,
+       "confirm_deletes": true
+      }
+     },
+     {
+      "id": "s_o1",
+      "name": "convert",
+      "mode": "ops",
+      "role": "operator",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/convert",
+      "status": "idle",
+      "access": {
+       "read": [
+        "**"
+       ],
+       "write": [],
+       "commit": false,
+       "network": "on",
+       "jobs": true,
+       "job_hosts": [
+        "h1",
+        "h2",
+        "h3",
+        "h4"
+       ],
+       "data_write": [
+        "/data/a"
+       ],
+       "confirm_deletes": true,
+       "notes": null
+      }
+     },
+     {
+      "id": "s_s1",
+      "name": "figs",
+      "mode": "studio",
+      "role": null,
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/figs",
+      "status": "idle"
+     },
+     {
+      "id": "s_v1",
+      "name": "review-1",
+      "mode": "build",
+      "role": "reviewer",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/review-1",
+      "status": "idle"
+     },
+     {
+      "id": "s_x1",
+      "name": "ops-as-thread",
+      "mode": "ops",
+      "role": "thread",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/ops-as-thread",
+      "status": "idle"
+     }
+    ],
+    "tasks": {
+     "dev/sessions/calib-drift/task.md": "# Task\nFind the drift.\n",
+     "dev/sessions/fix-calib/task.md": "Fix it.\n"
+    },
+    "presence": {
+     "forced": {
+      "state": "present",
+      "until": null
+     },
+     "present": false
+    },
+    "autonomy": {
+     "s_root": "assume",
+     "s_r1": "ask"
+    },
+    "actions": {
+     "s_root": "## Actions\n- deploy (approve)"
+    },
+    "tv": [
+     {
+      "name": "sweep1",
+      "initializer": "s_r2",
+      "reviewer": null
+     }
+    ],
+    "ledger_lines": [
+     {
+      "kind": "entry",
+      "id": "T1",
+      "type": "question",
+      "text": "Why does calibration drift on rig B7?",
+      "ts": "2026-11-10T10:00:00Z",
+      "pinned": true,
+      "fields": {
+       "main": true
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T2",
+      "type": "policy",
+      "text": "Never delete raw data",
+      "ts": "2026-11-01T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "deny",
+       "sticky": true
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T3",
+      "type": "policy",
+      "text": "Ask before pushing",
+      "ts": "2026-11-02T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "require_ask"
+      },
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T4",
+      "type": "policy",
+      "text": "write roots",
+      "ts": "2026-11-03T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "role": "write_root",
+       "paths": [
+        "src/calib/**",
+        "docs"
+       ],
+       "expires_at": "2026-12-01T00:00:00Z"
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T5",
+      "type": "policy",
+      "text": "prefer uv",
+      "ts": "2026-11-04T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "prefer"
+      },
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T6",
+      "type": "agreement",
+      "text": "Use B7 rig data from 2026 only",
+      "ts": "2026-11-05T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T7",
+      "type": "fact",
+      "text": "Rig B7 camera runs at 200 Hz",
+      "ts": "2026-11-06T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T8",
+      "type": "fact",
+      "text": "Accepted result: drift is thermal",
+      "ts": "2026-11-07T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "result_accept"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T9",
+      "type": "fact",
+      "text": "old fact",
+      "ts": "2026-11-07T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T10",
+      "type": "fact",
+      "text": "new fact replacing T9",
+      "ts": "2026-11-08T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      },
+      "supersedes": "T9"
+     },
+     {
+      "kind": "entry",
+      "id": "T11",
+      "type": "glossary",
+      "text": "B7",
+      "ts": "2026-11-08T00:00:00Z",
+      "fields": {
+       "term": "B7",
+       "expansion": "the second behaviour rig"
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T12",
+      "type": "agreement",
+      "text": "research only scoped",
+      "ts": "2026-11-08T00:00:00Z",
+      "pinned": true,
+      "scope": {
+       "modes": [
+        "research"
+       ]
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T13",
+      "type": "agreement",
+      "text": "node scoped",
+      "ts": "2026-11-08T00:00:00Z",
+      "pinned": true,
+      "scope": {
+       "nodes": [
+        "s_b1"
+       ]
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T14",
+      "type": "fact",
+      "text": "unpinned fact",
+      "ts": "2026-11-08T00:00:00Z",
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "status",
+      "target": "T5",
+      "op": "unpin",
+      "ts": "2026-11-09T00:00:00Z",
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T15",
+      "type": "policy",
+      "text": "grant net",
+      "ts": "2026-11-09T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "role": "grant",
+       "d12_class": "network"
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T16",
+      "type": "policy",
+      "text": "warn on big files",
+      "ts": "2026-11-09T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "warn"
+      },
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T17",
+      "type": "assumption",
+      "text": "x",
+      "ts": "2026-11-09T00:00:00Z",
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "status",
+      "target": "T17",
+      "op": "confirm",
+      "ts": "2026-11-09T01:00:00Z",
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     }
+    ],
+    "folder": false
+   }
+  },
+  {
+   "name": "expired_forced_away",
+   "state": {
+    "now": 1795176000000,
+    "repo": "/work/repo",
+    "root_sid": "s_root",
+    "dir_key": "demo",
+    "root_model": "claude-opus-4",
+    "root_thinking": "high",
+    "ext_version": "0.1.0",
+    "explore": false,
+    "models_line": "opus-4 (high cost) \u00b7 gpt-5 (mid) \u00b7 haiku (low)",
+    "topic": {
+     "name": "demo",
+     "title": "Demo topic",
+     "settings": {
+      "max_depth": 4,
+      "plan_fyi": {
+       "hours": 2,
+       "jobs": 7
+      }
+     }
+    },
+    "children": [
+     {
+      "id": "s_r1",
+      "name": "calib-drift",
+      "mode": "research",
+      "role": "thread",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/calib-drift",
+      "status": "idle"
+     },
+     {
+      "id": "s_r2",
+      "name": "tvi-sweep1",
+      "mode": "research",
+      "role": "treevee_init",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/tvi-sweep1",
+      "status": "idle"
+     },
+     {
+      "id": "s_b1",
+      "name": "fix-calib",
+      "mode": "build",
+      "role": "builder",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/fix-calib",
+      "status": "idle",
+      "cwd": "/work/repo/dev/worktrees/fix-calib",
+      "access": {
+       "read": [
+        "**"
+       ],
+       "write": [
+        "src/calib/**"
+       ],
+       "commit": true,
+       "network": "on",
+       "jobs": false,
+       "job_hosts": [],
+       "data_write": [],
+       "confirm_deletes": false,
+       "notes": null,
+       "cwd": "src/calib"
+      }
+     },
+     {
+      "id": "s_b2",
+      "name": "fix-calib-w",
+      "mode": "build",
+      "role": "worker",
+      "depth": 2,
+      "parent": "s_b1",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/fix-calib-w",
+      "status": "idle",
+      "effective": {
+       "lines": {},
+       "writes": [
+        {
+         "path": "/w/a",
+         "entry": "src/a/**"
+        },
+        {
+         "path": ".git",
+         "kind": "commit"
+        }
+       ],
+       "always": [
+        {
+         "by": "agent",
+         "path": "/w/sess"
+        },
+        {
+         "by": "agent",
+         "kind": "tmp",
+         "path": "/tmp/x"
+        },
+        {
+         "by": "sys",
+         "path": "/z"
+        }
+       ],
+       "tmp": {
+        "inside": "/tmp/inside"
+       },
+       "commit": true,
+       "network": "hub-only",
+       "jobs": false,
+       "confirm_deletes": true
+      }
+     },
+     {
+      "id": "s_o1",
+      "name": "convert",
+      "mode": "ops",
+      "role": "operator",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/convert",
+      "status": "idle",
+      "access": {
+       "read": [
+        "**"
+       ],
+       "write": [],
+       "commit": false,
+       "network": "on",
+       "jobs": true,
+       "job_hosts": [
+        "h1",
+        "h2",
+        "h3",
+        "h4"
+       ],
+       "data_write": [
+        "/data/a"
+       ],
+       "confirm_deletes": true,
+       "notes": null
+      }
+     },
+     {
+      "id": "s_s1",
+      "name": "figs",
+      "mode": "studio",
+      "role": null,
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/figs",
+      "status": "idle"
+     },
+     {
+      "id": "s_v1",
+      "name": "review-1",
+      "mode": "build",
+      "role": "reviewer",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/review-1",
+      "status": "idle"
+     },
+     {
+      "id": "s_x1",
+      "name": "ops-as-thread",
+      "mode": "ops",
+      "role": "thread",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/ops-as-thread",
+      "status": "idle"
+     }
+    ],
+    "tasks": {
+     "dev/sessions/calib-drift/task.md": "# Task\nFind the drift.\n",
+     "dev/sessions/fix-calib/task.md": "Fix it.\n"
+    },
+    "presence": {
+     "forced": {
+      "state": "away",
+      "until": "2026-11-19T15:30:00Z"
+     },
+     "present": false
+    },
+    "autonomy": {
+     "s_root": "assume",
+     "s_r1": "ask"
+    },
+    "actions": {
+     "s_root": "## Actions\n- deploy (approve)"
+    },
+    "tv": [
+     {
+      "name": "sweep1",
+      "initializer": "s_r2",
+      "reviewer": null
+     }
+    ],
+    "ledger_lines": [
+     {
+      "kind": "entry",
+      "id": "T1",
+      "type": "question",
+      "text": "Why does calibration drift on rig B7?",
+      "ts": "2026-11-10T10:00:00Z",
+      "pinned": true,
+      "fields": {
+       "main": true
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T2",
+      "type": "policy",
+      "text": "Never delete raw data",
+      "ts": "2026-11-01T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "deny",
+       "sticky": true
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T3",
+      "type": "policy",
+      "text": "Ask before pushing",
+      "ts": "2026-11-02T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "require_ask"
+      },
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T4",
+      "type": "policy",
+      "text": "write roots",
+      "ts": "2026-11-03T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "role": "write_root",
+       "paths": [
+        "src/calib/**",
+        "docs"
+       ],
+       "expires_at": "2026-12-01T00:00:00Z"
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T5",
+      "type": "policy",
+      "text": "prefer uv",
+      "ts": "2026-11-04T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "prefer"
+      },
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T6",
+      "type": "agreement",
+      "text": "Use B7 rig data from 2026 only",
+      "ts": "2026-11-05T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T7",
+      "type": "fact",
+      "text": "Rig B7 camera runs at 200 Hz",
+      "ts": "2026-11-06T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T8",
+      "type": "fact",
+      "text": "Accepted result: drift is thermal",
+      "ts": "2026-11-07T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "result_accept"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T9",
+      "type": "fact",
+      "text": "old fact",
+      "ts": "2026-11-07T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T10",
+      "type": "fact",
+      "text": "new fact replacing T9",
+      "ts": "2026-11-08T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      },
+      "supersedes": "T9"
+     },
+     {
+      "kind": "entry",
+      "id": "T11",
+      "type": "glossary",
+      "text": "B7",
+      "ts": "2026-11-08T00:00:00Z",
+      "fields": {
+       "term": "B7",
+       "expansion": "the second behaviour rig"
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T12",
+      "type": "agreement",
+      "text": "research only scoped",
+      "ts": "2026-11-08T00:00:00Z",
+      "pinned": true,
+      "scope": {
+       "modes": [
+        "research"
+       ]
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T13",
+      "type": "agreement",
+      "text": "node scoped",
+      "ts": "2026-11-08T00:00:00Z",
+      "pinned": true,
+      "scope": {
+       "nodes": [
+        "s_b1"
+       ]
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T14",
+      "type": "fact",
+      "text": "unpinned fact",
+      "ts": "2026-11-08T00:00:00Z",
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "status",
+      "target": "T5",
+      "op": "unpin",
+      "ts": "2026-11-09T00:00:00Z",
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T15",
+      "type": "policy",
+      "text": "grant net",
+      "ts": "2026-11-09T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "role": "grant",
+       "d12_class": "network"
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T16",
+      "type": "policy",
+      "text": "warn on big files",
+      "ts": "2026-11-09T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "warn"
+      },
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T17",
+      "type": "assumption",
+      "text": "x",
+      "ts": "2026-11-09T00:00:00Z",
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "status",
+      "target": "T17",
+      "op": "confirm",
+      "ts": "2026-11-09T01:00:00Z",
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     }
+    ],
+    "folder": false
+   }
+  },
+  {
+   "name": "big_ledger",
+   "state": {
+    "now": 1795176000000,
+    "repo": "/work/repo",
+    "root_sid": "s_root",
+    "dir_key": "demo",
+    "root_model": "claude-opus-4",
+    "root_thinking": "high",
+    "ext_version": "0.1.0",
+    "explore": false,
+    "models_line": "opus-4 (high cost) \u00b7 gpt-5 (mid) \u00b7 haiku (low)",
+    "topic": {
+     "name": "demo",
+     "title": "Demo topic",
+     "settings": {
+      "max_depth": 4,
+      "plan_fyi": {
+       "hours": 2,
+       "jobs": 7
+      }
+     }
+    },
+    "children": [
+     {
+      "id": "s_r1",
+      "name": "calib-drift",
+      "mode": "research",
+      "role": "thread",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/calib-drift",
+      "status": "idle"
+     },
+     {
+      "id": "s_r2",
+      "name": "tvi-sweep1",
+      "mode": "research",
+      "role": "treevee_init",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/tvi-sweep1",
+      "status": "idle"
+     },
+     {
+      "id": "s_b1",
+      "name": "fix-calib",
+      "mode": "build",
+      "role": "builder",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/fix-calib",
+      "status": "idle",
+      "cwd": "/work/repo/dev/worktrees/fix-calib",
+      "access": {
+       "read": [
+        "**"
+       ],
+       "write": [
+        "src/calib/**"
+       ],
+       "commit": true,
+       "network": "on",
+       "jobs": false,
+       "job_hosts": [],
+       "data_write": [],
+       "confirm_deletes": false,
+       "notes": null,
+       "cwd": "src/calib"
+      }
+     },
+     {
+      "id": "s_b2",
+      "name": "fix-calib-w",
+      "mode": "build",
+      "role": "worker",
+      "depth": 2,
+      "parent": "s_b1",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/fix-calib-w",
+      "status": "idle",
+      "effective": {
+       "lines": {},
+       "writes": [
+        {
+         "path": "/w/a",
+         "entry": "src/a/**"
+        },
+        {
+         "path": ".git",
+         "kind": "commit"
+        }
+       ],
+       "always": [
+        {
+         "by": "agent",
+         "path": "/w/sess"
+        },
+        {
+         "by": "agent",
+         "kind": "tmp",
+         "path": "/tmp/x"
+        },
+        {
+         "by": "sys",
+         "path": "/z"
+        }
+       ],
+       "tmp": {
+        "inside": "/tmp/inside"
+       },
+       "commit": true,
+       "network": "hub-only",
+       "jobs": false,
+       "confirm_deletes": true
+      }
+     },
+     {
+      "id": "s_o1",
+      "name": "convert",
+      "mode": "ops",
+      "role": "operator",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/convert",
+      "status": "idle",
+      "access": {
+       "read": [
+        "**"
+       ],
+       "write": [],
+       "commit": false,
+       "network": "on",
+       "jobs": true,
+       "job_hosts": [
+        "h1",
+        "h2",
+        "h3",
+        "h4"
+       ],
+       "data_write": [
+        "/data/a"
+       ],
+       "confirm_deletes": true,
+       "notes": null
+      }
+     },
+     {
+      "id": "s_s1",
+      "name": "figs",
+      "mode": "studio",
+      "role": null,
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/figs",
+      "status": "idle"
+     },
+     {
+      "id": "s_v1",
+      "name": "review-1",
+      "mode": "build",
+      "role": "reviewer",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/review-1",
+      "status": "idle"
+     },
+     {
+      "id": "s_x1",
+      "name": "ops-as-thread",
+      "mode": "ops",
+      "role": "thread",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/ops-as-thread",
+      "status": "idle"
+     }
+    ],
+    "tasks": {
+     "dev/sessions/calib-drift/task.md": "# Task\nFind the drift.\n",
+     "dev/sessions/fix-calib/task.md": "Fix it.\n"
+    },
+    "presence": {
+     "forced": null,
+     "present": true
+    },
+    "autonomy": {
+     "s_root": "assume",
+     "s_r1": "ask"
+    },
+    "actions": {
+     "s_root": "## Actions\n- deploy (approve)"
+    },
+    "tv": [
+     {
+      "name": "sweep1",
+      "initializer": "s_r2",
+      "reviewer": null
+     }
+    ],
+    "ledger_lines": [
+     {
+      "kind": "entry",
+      "id": "T1",
+      "type": "question",
+      "text": "Why does calibration drift on rig B7?",
+      "ts": "2026-11-10T10:00:00Z",
+      "pinned": true,
+      "fields": {
+       "main": true
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T2",
+      "type": "policy",
+      "text": "Never delete raw data",
+      "ts": "2026-11-01T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "deny",
+       "sticky": true
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T3",
+      "type": "policy",
+      "text": "Ask before pushing",
+      "ts": "2026-11-02T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "require_ask"
+      },
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T4",
+      "type": "policy",
+      "text": "write roots",
+      "ts": "2026-11-03T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "role": "write_root",
+       "paths": [
+        "src/calib/**",
+        "docs"
+       ],
+       "expires_at": "2026-12-01T00:00:00Z"
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T5",
+      "type": "policy",
+      "text": "prefer uv",
+      "ts": "2026-11-04T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "prefer"
+      },
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T6",
+      "type": "agreement",
+      "text": "Use B7 rig data from 2026 only",
+      "ts": "2026-11-05T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T7",
+      "type": "fact",
+      "text": "Rig B7 camera runs at 200 Hz",
+      "ts": "2026-11-06T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T8",
+      "type": "fact",
+      "text": "Accepted result: drift is thermal",
+      "ts": "2026-11-07T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "result_accept"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T9",
+      "type": "fact",
+      "text": "old fact",
+      "ts": "2026-11-07T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T10",
+      "type": "fact",
+      "text": "new fact replacing T9",
+      "ts": "2026-11-08T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      },
+      "supersedes": "T9"
+     },
+     {
+      "kind": "entry",
+      "id": "T11",
+      "type": "glossary",
+      "text": "B7",
+      "ts": "2026-11-08T00:00:00Z",
+      "fields": {
+       "term": "B7",
+       "expansion": "the second behaviour rig"
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T12",
+      "type": "agreement",
+      "text": "research only scoped",
+      "ts": "2026-11-08T00:00:00Z",
+      "pinned": true,
+      "scope": {
+       "modes": [
+        "research"
+       ]
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T13",
+      "type": "agreement",
+      "text": "node scoped",
+      "ts": "2026-11-08T00:00:00Z",
+      "pinned": true,
+      "scope": {
+       "nodes": [
+        "s_b1"
+       ]
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T14",
+      "type": "fact",
+      "text": "unpinned fact",
+      "ts": "2026-11-08T00:00:00Z",
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "status",
+      "target": "T5",
+      "op": "unpin",
+      "ts": "2026-11-09T00:00:00Z",
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T15",
+      "type": "policy",
+      "text": "grant net",
+      "ts": "2026-11-09T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "role": "grant",
+       "d12_class": "network"
+      },
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T16",
+      "type": "policy",
+      "text": "warn on big files",
+      "ts": "2026-11-09T00:00:00Z",
+      "pinned": true,
+      "fields": {
+       "effect": "warn"
+      },
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T17",
+      "type": "assumption",
+      "text": "x",
+      "ts": "2026-11-09T00:00:00Z",
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "status",
+      "target": "T17",
+      "op": "confirm",
+      "ts": "2026-11-09T01:00:00Z",
+      "by": {
+       "kind": "human",
+       "node": null,
+       "via": "web"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T100",
+      "type": "fact",
+      "text": "Long fact number 0 about the rig Long fact number 0 about the rig Long fact number 0 about the rig Long fact number 0 about the rig Long fact number 0 about the rig Long fact number 0 about the rig ",
+      "ts": "2026-11-10T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T101",
+      "type": "fact",
+      "text": "Long fact number 1 about the rig Long fact number 1 about the rig Long fact number 1 about the rig Long fact number 1 about the rig Long fact number 1 about the rig Long fact number 1 about the rig ",
+      "ts": "2026-11-11T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T102",
+      "type": "fact",
+      "text": "Long fact number 2 about the rig Long fact number 2 about the rig Long fact number 2 about the rig Long fact number 2 about the rig Long fact number 2 about the rig Long fact number 2 about the rig ",
+      "ts": "2026-11-12T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T103",
+      "type": "fact",
+      "text": "Long fact number 3 about the rig Long fact number 3 about the rig Long fact number 3 about the rig Long fact number 3 about the rig Long fact number 3 about the rig Long fact number 3 about the rig ",
+      "ts": "2026-11-13T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T104",
+      "type": "fact",
+      "text": "Long fact number 4 about the rig Long fact number 4 about the rig Long fact number 4 about the rig Long fact number 4 about the rig Long fact number 4 about the rig Long fact number 4 about the rig ",
+      "ts": "2026-11-14T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T105",
+      "type": "fact",
+      "text": "Long fact number 5 about the rig Long fact number 5 about the rig Long fact number 5 about the rig Long fact number 5 about the rig Long fact number 5 about the rig Long fact number 5 about the rig ",
+      "ts": "2026-11-15T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T106",
+      "type": "fact",
+      "text": "Long fact number 6 about the rig Long fact number 6 about the rig Long fact number 6 about the rig Long fact number 6 about the rig Long fact number 6 about the rig Long fact number 6 about the rig ",
+      "ts": "2026-11-16T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T107",
+      "type": "fact",
+      "text": "Long fact number 7 about the rig Long fact number 7 about the rig Long fact number 7 about the rig Long fact number 7 about the rig Long fact number 7 about the rig Long fact number 7 about the rig ",
+      "ts": "2026-11-17T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T108",
+      "type": "fact",
+      "text": "Long fact number 8 about the rig Long fact number 8 about the rig Long fact number 8 about the rig Long fact number 8 about the rig Long fact number 8 about the rig Long fact number 8 about the rig ",
+      "ts": "2026-11-18T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T109",
+      "type": "fact",
+      "text": "Long fact number 9 about the rig Long fact number 9 about the rig Long fact number 9 about the rig Long fact number 9 about the rig Long fact number 9 about the rig Long fact number 9 about the rig ",
+      "ts": "2026-11-19T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T110",
+      "type": "fact",
+      "text": "Long fact number 10 about the rig Long fact number 10 about the rig Long fact number 10 about the rig Long fact number 10 about the rig Long fact number 10 about the rig Long fact number 10 about the rig ",
+      "ts": "2026-11-10T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T111",
+      "type": "fact",
+      "text": "Long fact number 11 about the rig Long fact number 11 about the rig Long fact number 11 about the rig Long fact number 11 about the rig Long fact number 11 about the rig Long fact number 11 about the rig ",
+      "ts": "2026-11-11T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T112",
+      "type": "fact",
+      "text": "Long fact number 12 about the rig Long fact number 12 about the rig Long fact number 12 about the rig Long fact number 12 about the rig Long fact number 12 about the rig Long fact number 12 about the rig ",
+      "ts": "2026-11-12T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T113",
+      "type": "fact",
+      "text": "Long fact number 13 about the rig Long fact number 13 about the rig Long fact number 13 about the rig Long fact number 13 about the rig Long fact number 13 about the rig Long fact number 13 about the rig ",
+      "ts": "2026-11-13T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T114",
+      "type": "fact",
+      "text": "Long fact number 14 about the rig Long fact number 14 about the rig Long fact number 14 about the rig Long fact number 14 about the rig Long fact number 14 about the rig Long fact number 14 about the rig ",
+      "ts": "2026-11-14T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T115",
+      "type": "fact",
+      "text": "Long fact number 15 about the rig Long fact number 15 about the rig Long fact number 15 about the rig Long fact number 15 about the rig Long fact number 15 about the rig Long fact number 15 about the rig ",
+      "ts": "2026-11-15T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T116",
+      "type": "fact",
+      "text": "Long fact number 16 about the rig Long fact number 16 about the rig Long fact number 16 about the rig Long fact number 16 about the rig Long fact number 16 about the rig Long fact number 16 about the rig ",
+      "ts": "2026-11-16T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T117",
+      "type": "fact",
+      "text": "Long fact number 17 about the rig Long fact number 17 about the rig Long fact number 17 about the rig Long fact number 17 about the rig Long fact number 17 about the rig Long fact number 17 about the rig ",
+      "ts": "2026-11-17T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T118",
+      "type": "fact",
+      "text": "Long fact number 18 about the rig Long fact number 18 about the rig Long fact number 18 about the rig Long fact number 18 about the rig Long fact number 18 about the rig Long fact number 18 about the rig ",
+      "ts": "2026-11-18T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T119",
+      "type": "fact",
+      "text": "Long fact number 19 about the rig Long fact number 19 about the rig Long fact number 19 about the rig Long fact number 19 about the rig Long fact number 19 about the rig Long fact number 19 about the rig ",
+      "ts": "2026-11-19T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T120",
+      "type": "fact",
+      "text": "Long fact number 20 about the rig Long fact number 20 about the rig Long fact number 20 about the rig Long fact number 20 about the rig Long fact number 20 about the rig Long fact number 20 about the rig ",
+      "ts": "2026-11-10T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T121",
+      "type": "fact",
+      "text": "Long fact number 21 about the rig Long fact number 21 about the rig Long fact number 21 about the rig Long fact number 21 about the rig Long fact number 21 about the rig Long fact number 21 about the rig ",
+      "ts": "2026-11-11T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T122",
+      "type": "fact",
+      "text": "Long fact number 22 about the rig Long fact number 22 about the rig Long fact number 22 about the rig Long fact number 22 about the rig Long fact number 22 about the rig Long fact number 22 about the rig ",
+      "ts": "2026-11-12T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T123",
+      "type": "fact",
+      "text": "Long fact number 23 about the rig Long fact number 23 about the rig Long fact number 23 about the rig Long fact number 23 about the rig Long fact number 23 about the rig Long fact number 23 about the rig ",
+      "ts": "2026-11-13T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T124",
+      "type": "fact",
+      "text": "Long fact number 24 about the rig Long fact number 24 about the rig Long fact number 24 about the rig Long fact number 24 about the rig Long fact number 24 about the rig Long fact number 24 about the rig ",
+      "ts": "2026-11-14T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T125",
+      "type": "fact",
+      "text": "Long fact number 25 about the rig Long fact number 25 about the rig Long fact number 25 about the rig Long fact number 25 about the rig Long fact number 25 about the rig Long fact number 25 about the rig ",
+      "ts": "2026-11-15T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T126",
+      "type": "fact",
+      "text": "Long fact number 26 about the rig Long fact number 26 about the rig Long fact number 26 about the rig Long fact number 26 about the rig Long fact number 26 about the rig Long fact number 26 about the rig ",
+      "ts": "2026-11-16T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T127",
+      "type": "fact",
+      "text": "Long fact number 27 about the rig Long fact number 27 about the rig Long fact number 27 about the rig Long fact number 27 about the rig Long fact number 27 about the rig Long fact number 27 about the rig ",
+      "ts": "2026-11-17T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T128",
+      "type": "fact",
+      "text": "Long fact number 28 about the rig Long fact number 28 about the rig Long fact number 28 about the rig Long fact number 28 about the rig Long fact number 28 about the rig Long fact number 28 about the rig ",
+      "ts": "2026-11-18T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T129",
+      "type": "fact",
+      "text": "Long fact number 29 about the rig Long fact number 29 about the rig Long fact number 29 about the rig Long fact number 29 about the rig Long fact number 29 about the rig Long fact number 29 about the rig ",
+      "ts": "2026-11-19T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T130",
+      "type": "fact",
+      "text": "Long fact number 30 about the rig Long fact number 30 about the rig Long fact number 30 about the rig Long fact number 30 about the rig Long fact number 30 about the rig Long fact number 30 about the rig ",
+      "ts": "2026-11-10T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T131",
+      "type": "fact",
+      "text": "Long fact number 31 about the rig Long fact number 31 about the rig Long fact number 31 about the rig Long fact number 31 about the rig Long fact number 31 about the rig Long fact number 31 about the rig ",
+      "ts": "2026-11-11T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T132",
+      "type": "fact",
+      "text": "Long fact number 32 about the rig Long fact number 32 about the rig Long fact number 32 about the rig Long fact number 32 about the rig Long fact number 32 about the rig Long fact number 32 about the rig ",
+      "ts": "2026-11-12T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T133",
+      "type": "fact",
+      "text": "Long fact number 33 about the rig Long fact number 33 about the rig Long fact number 33 about the rig Long fact number 33 about the rig Long fact number 33 about the rig Long fact number 33 about the rig ",
+      "ts": "2026-11-13T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T134",
+      "type": "fact",
+      "text": "Long fact number 34 about the rig Long fact number 34 about the rig Long fact number 34 about the rig Long fact number 34 about the rig Long fact number 34 about the rig Long fact number 34 about the rig ",
+      "ts": "2026-11-14T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T135",
+      "type": "fact",
+      "text": "Long fact number 35 about the rig Long fact number 35 about the rig Long fact number 35 about the rig Long fact number 35 about the rig Long fact number 35 about the rig Long fact number 35 about the rig ",
+      "ts": "2026-11-15T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T136",
+      "type": "fact",
+      "text": "Long fact number 36 about the rig Long fact number 36 about the rig Long fact number 36 about the rig Long fact number 36 about the rig Long fact number 36 about the rig Long fact number 36 about the rig ",
+      "ts": "2026-11-16T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T137",
+      "type": "fact",
+      "text": "Long fact number 37 about the rig Long fact number 37 about the rig Long fact number 37 about the rig Long fact number 37 about the rig Long fact number 37 about the rig Long fact number 37 about the rig ",
+      "ts": "2026-11-17T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T138",
+      "type": "fact",
+      "text": "Long fact number 38 about the rig Long fact number 38 about the rig Long fact number 38 about the rig Long fact number 38 about the rig Long fact number 38 about the rig Long fact number 38 about the rig ",
+      "ts": "2026-11-18T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     },
+     {
+      "kind": "entry",
+      "id": "T139",
+      "type": "fact",
+      "text": "Long fact number 39 about the rig Long fact number 39 about the rig Long fact number 39 about the rig Long fact number 39 about the rig Long fact number 39 about the rig Long fact number 39 about the rig ",
+      "ts": "2026-11-19T00:00:00Z",
+      "pinned": true,
+      "by": {
+       "kind": "agent",
+       "node": "s_b1",
+       "via": "tool"
+      }
+     }
+    ],
+    "folder": false
+   }
+  },
+  {
+   "name": "empty_ledger",
+   "state": {
+    "now": 1795176000000,
+    "repo": "/work/repo",
+    "root_sid": "s_root",
+    "dir_key": "demo",
+    "root_model": "claude-opus-4",
+    "root_thinking": "high",
+    "ext_version": "0.1.0",
+    "explore": false,
+    "models_line": "opus-4 (high cost) \u00b7 gpt-5 (mid) \u00b7 haiku (low)",
+    "topic": {
+     "name": "demo",
+     "title": "Demo topic",
+     "settings": {
+      "max_depth": 4,
+      "plan_fyi": {
+       "hours": 2,
+       "jobs": 7
+      }
+     }
+    },
+    "children": [
+     {
+      "id": "s_r1",
+      "name": "calib-drift",
+      "mode": "research",
+      "role": "thread",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/calib-drift",
+      "status": "idle"
+     },
+     {
+      "id": "s_r2",
+      "name": "tvi-sweep1",
+      "mode": "research",
+      "role": "treevee_init",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/tvi-sweep1",
+      "status": "idle"
+     },
+     {
+      "id": "s_b1",
+      "name": "fix-calib",
+      "mode": "build",
+      "role": "builder",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/fix-calib",
+      "status": "idle",
+      "cwd": "/work/repo/dev/worktrees/fix-calib",
+      "access": {
+       "read": [
+        "**"
+       ],
+       "write": [
+        "src/calib/**"
+       ],
+       "commit": true,
+       "network": "on",
+       "jobs": false,
+       "job_hosts": [],
+       "data_write": [],
+       "confirm_deletes": false,
+       "notes": null,
+       "cwd": "src/calib"
+      }
+     },
+     {
+      "id": "s_b2",
+      "name": "fix-calib-w",
+      "mode": "build",
+      "role": "worker",
+      "depth": 2,
+      "parent": "s_b1",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/fix-calib-w",
+      "status": "idle",
+      "effective": {
+       "lines": {},
+       "writes": [
+        {
+         "path": "/w/a",
+         "entry": "src/a/**"
+        },
+        {
+         "path": ".git",
+         "kind": "commit"
+        }
+       ],
+       "always": [
+        {
+         "by": "agent",
+         "path": "/w/sess"
+        },
+        {
+         "by": "agent",
+         "kind": "tmp",
+         "path": "/tmp/x"
+        },
+        {
+         "by": "sys",
+         "path": "/z"
+        }
+       ],
+       "tmp": {
+        "inside": "/tmp/inside"
+       },
+       "commit": true,
+       "network": "hub-only",
+       "jobs": false,
+       "confirm_deletes": true
+      }
+     },
+     {
+      "id": "s_o1",
+      "name": "convert",
+      "mode": "ops",
+      "role": "operator",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/convert",
+      "status": "idle",
+      "access": {
+       "read": [
+        "**"
+       ],
+       "write": [],
+       "commit": false,
+       "network": "on",
+       "jobs": true,
+       "job_hosts": [
+        "h1",
+        "h2",
+        "h3",
+        "h4"
+       ],
+       "data_write": [
+        "/data/a"
+       ],
+       "confirm_deletes": true,
+       "notes": null
+      }
+     },
+     {
+      "id": "s_s1",
+      "name": "figs",
+      "mode": "studio",
+      "role": null,
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/figs",
+      "status": "idle"
+     },
+     {
+      "id": "s_v1",
+      "name": "review-1",
+      "mode": "build",
+      "role": "reviewer",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/review-1",
+      "status": "idle"
+     },
+     {
+      "id": "s_x1",
+      "name": "ops-as-thread",
+      "mode": "ops",
+      "role": "thread",
+      "depth": 1,
+      "parent": "s_root",
+      "model": "gpt-5",
+      "thinking": "medium",
+      "scratch_dir": "dev/sessions/ops-as-thread",
+      "status": "idle"
+     }
+    ],
+    "tasks": {
+     "dev/sessions/calib-drift/task.md": "# Task\nFind the drift.\n",
+     "dev/sessions/fix-calib/task.md": "Fix it.\n"
+    },
+    "presence": {
+     "forced": null,
+     "present": true
+    },
+    "autonomy": {
+     "s_root": "assume",
+     "s_r1": "ask"
+    },
+    "actions": {},
+    "tv": [
+     {
+      "name": "sweep1",
+      "initializer": "s_r2",
+      "reviewer": null
+     }
+    ],
+    "ledger_lines": [],
+    "folder": false
+   }
+  }
+ ]
+}

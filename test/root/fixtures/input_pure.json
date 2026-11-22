@@ -1,0 +1,840 @@
+{
+ "digest": [
+  [
+   {
+    "key": "a",
+    "kind": "report",
+    "at": "2026-11-20T10:00:00Z",
+    "needs": true,
+    "line": "fix-calib blocked: tests fail",
+    "item": {
+     "name": "fix-calib"
+    }
+   }
+  ],
+  [
+   {
+    "key": "a",
+    "kind": "action",
+    "at": "x",
+    "needs": true,
+    "line": "deploy failed"
+   }
+  ],
+  [
+   {
+    "key": "a",
+    "kind": "report",
+    "at": "x",
+    "needs": true,
+    "line": "r1"
+   }
+  ],
+  [
+   {
+    "key": "a",
+    "kind": "report",
+    "at": "x",
+    "needs": true,
+    "line": "one"
+   },
+   {
+    "key": "b",
+    "kind": "ledger",
+    "at": "x",
+    "needs": false,
+    "line": "fyi word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t word  \n\t "
+   },
+   {
+    "key": "c",
+    "kind": "action",
+    "at": "x",
+    "needs": true,
+    "line": "two"
+   }
+  ],
+  [
+   {
+    "key": "f0",
+    "kind": "ledger",
+    "at": "x",
+    "needs": false,
+    "line": "fyi 0"
+   },
+   {
+    "key": "f1",
+    "kind": "ledger",
+    "at": "x",
+    "needs": false,
+    "line": "fyi 1"
+   },
+   {
+    "key": "f2",
+    "kind": "ledger",
+    "at": "x",
+    "needs": false,
+    "line": "fyi 2"
+   },
+   {
+    "key": "f3",
+    "kind": "ledger",
+    "at": "x",
+    "needs": false,
+    "line": "fyi 3"
+   },
+   {
+    "key": "f4",
+    "kind": "ledger",
+    "at": "x",
+    "needs": false,
+    "line": "fyi 4"
+   },
+   {
+    "key": "f5",
+    "kind": "ledger",
+    "at": "x",
+    "needs": false,
+    "line": "fyi 5"
+   },
+   {
+    "key": "f6",
+    "kind": "ledger",
+    "at": "x",
+    "needs": false,
+    "line": "fyi 6"
+   },
+   {
+    "key": "f7",
+    "kind": "ledger",
+    "at": "x",
+    "needs": false,
+    "line": "fyi 7"
+   },
+   {
+    "key": "f8",
+    "kind": "ledger",
+    "at": "x",
+    "needs": false,
+    "line": "fyi 8"
+   },
+   {
+    "key": "f9",
+    "kind": "ledger",
+    "at": "x",
+    "needs": false,
+    "line": "fyi 9"
+   },
+   {
+    "key": "f10",
+    "kind": "ledger",
+    "at": "x",
+    "needs": false,
+    "line": "fyi 10"
+   }
+  ],
+  [
+   {
+    "key": "f",
+    "kind": "ledger",
+    "at": "x",
+    "needs": false,
+    "line": "only fyi"
+   }
+  ],
+  [
+   {
+    "key": "n0",
+    "kind": "report",
+    "at": "x",
+    "needs": true,
+    "line": "need 0"
+   },
+   {
+    "key": "n1",
+    "kind": "report",
+    "at": "x",
+    "needs": true,
+    "line": "need 1"
+   },
+   {
+    "key": "n2",
+    "kind": "report",
+    "at": "x",
+    "needs": true,
+    "line": "need 2"
+   },
+   {
+    "key": "n3",
+    "kind": "report",
+    "at": "x",
+    "needs": true,
+    "line": "need 3"
+   },
+   {
+    "key": "n4",
+    "kind": "report",
+    "at": "x",
+    "needs": true,
+    "line": "need 4"
+   },
+   {
+    "key": "n5",
+    "kind": "report",
+    "at": "x",
+    "needs": true,
+    "line": "need 5"
+   },
+   {
+    "key": "n6",
+    "kind": "report",
+    "at": "x",
+    "needs": true,
+    "line": "need 6"
+   },
+   {
+    "key": "n7",
+    "kind": "report",
+    "at": "x",
+    "needs": true,
+    "line": "need 7"
+   },
+   {
+    "key": "n8",
+    "kind": "report",
+    "at": "x",
+    "needs": true,
+    "line": "need 8"
+   },
+   {
+    "key": "z",
+    "kind": "ledger",
+    "at": "x",
+    "needs": false,
+    "line": "z"
+   }
+  ]
+ ],
+ "says_waiting": [
+  null,
+  "",
+  "I'm waiting for the build",
+  "I\u2019ll check back later",
+  "Done. Results attached.",
+  "The job will resume when it finishes",
+  "watch is armed",
+  "registered a watch",
+  "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx waiting for",
+  "Once the run is done I report",
+  "once the sweep complete",
+  "I will report soon",
+  "STILL WAITING"
+ ],
+ "waiting_why": [
+  {
+   "finalReport": false,
+   "watches": 0,
+   "asks": 0,
+   "kids": 0,
+   "replies": 0,
+   "text": null
+  },
+  {
+   "finalReport": true,
+   "watches": 2,
+   "asks": 0,
+   "kids": 0,
+   "replies": 0,
+   "text": null
+  },
+  {
+   "finalReport": false,
+   "watches": 1,
+   "asks": 0,
+   "kids": 0,
+   "replies": 0,
+   "text": null
+  },
+  {
+   "finalReport": false,
+   "watches": 2,
+   "asks": 1,
+   "kids": 3,
+   "replies": 1,
+   "text": null
+  },
+  {
+   "finalReport": false,
+   "watches": 0,
+   "asks": 2,
+   "kids": 1,
+   "replies": 0,
+   "text": null
+  },
+  {
+   "finalReport": false,
+   "watches": 0,
+   "asks": 0,
+   "kids": 0,
+   "replies": 0,
+   "text": "waiting for job"
+  },
+  {
+   "finalReport": false,
+   "watches": 0,
+   "asks": 0,
+   "kids": 0,
+   "replies": 2,
+   "text": "waiting for job"
+  }
+ ],
+ "outstanding": [
+  {
+   "status": "idle",
+   "watches": [],
+   "jobs": [],
+   "agents": [],
+   "children": [],
+   "waiting": [],
+   "intents": [],
+   "tool": null,
+   "queued": 0
+  },
+  {
+   "status": "complete",
+   "watches": [],
+   "jobs": [
+    "j"
+   ],
+   "agents": [],
+   "children": [],
+   "waiting": [],
+   "intents": [],
+   "tool": null,
+   "queued": 0
+  },
+  {
+   "status": "idle",
+   "watches": [
+    {
+     "name": "w"
+    }
+   ],
+   "jobs": [],
+   "agents": [],
+   "children": [],
+   "waiting": [],
+   "intents": [],
+   "tool": null,
+   "queued": 0,
+   "stoppedByLili": true
+  },
+  {
+   "status": "idle",
+   "watches": [],
+   "jobs": [],
+   "agents": [],
+   "children": [],
+   "waiting": [],
+   "intents": [],
+   "tool": null,
+   "queued": 0,
+   "stoppedByLili": true,
+   "humanInput": true
+  },
+  {
+   "status": "idle",
+   "watches": [],
+   "jobs": [],
+   "agents": [],
+   "children": [],
+   "waiting": [],
+   "intents": [],
+   "tool": null,
+   "queued": 1,
+   "stoppedByLili": true,
+   "humanInput": true
+  },
+  {
+   "status": "idle",
+   "watches": [
+    {
+     "name": "g",
+     "hard": true
+    }
+   ],
+   "jobs": [],
+   "agents": [],
+   "children": [],
+   "waiting": [],
+   "intents": [],
+   "tool": null,
+   "queued": 0
+  },
+  {
+   "status": "idle",
+   "watches": [
+    {
+     "name": "a"
+    }
+   ],
+   "jobs": [],
+   "agents": [],
+   "children": [],
+   "waiting": [],
+   "intents": [],
+   "tool": null,
+   "queued": 0
+  },
+  {
+   "status": "idle",
+   "watches": [
+    {
+     "name": "a"
+    },
+    {
+     "name": "b"
+    },
+    {
+     "name": "c"
+    },
+    {
+     "name": "d"
+    },
+    {
+     "name": "h",
+     "hard": true
+    }
+   ],
+   "jobs": [
+    "1",
+    "2"
+   ],
+   "agents": [
+    "x"
+   ],
+   "children": [
+    "c1",
+    "c2",
+    "c3",
+    "c4"
+   ],
+   "waiting": [
+    "w1"
+   ],
+   "intents": [
+    "i"
+   ],
+   "tool": "bash",
+   "queued": 2,
+   "lostJobs": [
+    "l1",
+    "l2",
+    "l3",
+    "l4"
+   ],
+   "dirty": [
+    "d1"
+   ]
+  },
+  {
+   "status": "idle",
+   "watches": [],
+   "jobs": [],
+   "agents": [],
+   "children": [],
+   "waiting": [],
+   "intents": [],
+   "tool": null,
+   "queued": 1
+  },
+  {
+   "status": "idle",
+   "watches": [
+    {
+     "name": "a"
+    },
+    {
+     "name": "b"
+    }
+   ],
+   "jobs": [],
+   "agents": [],
+   "children": [],
+   "waiting": [],
+   "intents": [],
+   "tool": null,
+   "queued": 0,
+   "lostJobs": [],
+   "dirty": []
+  }
+ ],
+ "idle_gate": [
+  {
+   "runActive": false,
+   "sessions": [],
+   "openAsks": 0,
+   "openIntents": 0,
+   "queued": 0,
+   "actionsBusy": 0,
+   "relaunching": false,
+   "piIdle": null
+  },
+  {
+   "runActive": true,
+   "sessions": [],
+   "openAsks": 0,
+   "openIntents": 0,
+   "queued": 0,
+   "actionsBusy": 0,
+   "relaunching": true,
+   "piIdle": null
+  },
+  {
+   "runActive": true,
+   "sessions": [],
+   "openAsks": 0,
+   "openIntents": 0,
+   "queued": 0,
+   "actionsBusy": 0,
+   "relaunching": false,
+   "piIdle": null
+  },
+  {
+   "runActive": false,
+   "sessions": [],
+   "openAsks": 0,
+   "openIntents": 0,
+   "queued": 0,
+   "actionsBusy": 0,
+   "relaunching": false,
+   "piIdle": false
+  },
+  {
+   "runActive": false,
+   "sessions": [],
+   "openAsks": 1,
+   "openIntents": 0,
+   "queued": 0,
+   "actionsBusy": 0,
+   "relaunching": false,
+   "piIdle": true
+  },
+  {
+   "runActive": false,
+   "sessions": [],
+   "openAsks": 3,
+   "openIntents": 0,
+   "queued": 0,
+   "actionsBusy": 0,
+   "relaunching": false,
+   "piIdle": null
+  },
+  {
+   "runActive": false,
+   "sessions": [
+    {
+     "name": "a",
+     "status": "idle",
+     "runActive": false
+    },
+    {
+     "name": "b",
+     "status": "waiting_ask",
+     "runActive": false
+    }
+   ],
+   "openAsks": 0,
+   "openIntents": 0,
+   "queued": 0,
+   "actionsBusy": 0,
+   "relaunching": false,
+   "piIdle": null
+  },
+  {
+   "runActive": false,
+   "sessions": [
+    {
+     "name": "a",
+     "status": "idle",
+     "runActive": true
+    }
+   ],
+   "openAsks": 0,
+   "openIntents": 0,
+   "queued": 0,
+   "actionsBusy": 0,
+   "relaunching": false,
+   "piIdle": null
+  },
+  {
+   "runActive": false,
+   "sessions": [
+    {
+     "name": "a",
+     "status": "idle",
+     "runActive": false,
+     "bg": 2
+    }
+   ],
+   "openAsks": 0,
+   "openIntents": 0,
+   "queued": 0,
+   "actionsBusy": 0,
+   "relaunching": false,
+   "piIdle": null
+  },
+  {
+   "runActive": false,
+   "sessions": [
+    {
+     "name": "e",
+     "status": "errored",
+     "runActive": false
+    }
+   ],
+   "openAsks": 0,
+   "openIntents": 0,
+   "queued": 0,
+   "actionsBusy": 0,
+   "relaunching": false,
+   "piIdle": null
+  },
+  {
+   "runActive": false,
+   "sessions": [],
+   "openAsks": 0,
+   "openIntents": 1,
+   "queued": 0,
+   "actionsBusy": 0,
+   "relaunching": false,
+   "piIdle": null
+  },
+  {
+   "runActive": false,
+   "sessions": [],
+   "openAsks": 0,
+   "openIntents": 2,
+   "queued": 0,
+   "actionsBusy": 0,
+   "relaunching": false,
+   "piIdle": null
+  },
+  {
+   "runActive": false,
+   "sessions": [],
+   "openAsks": 0,
+   "openIntents": 0,
+   "queued": 1,
+   "actionsBusy": 0,
+   "relaunching": false,
+   "piIdle": null
+  },
+  {
+   "runActive": false,
+   "sessions": [],
+   "openAsks": 0,
+   "openIntents": 0,
+   "queued": 0,
+   "actionsBusy": 1,
+   "relaunching": false,
+   "piIdle": null
+  }
+ ],
+ "age_text": [
+  0,
+  0.4,
+  1,
+  59,
+  59.6,
+  60,
+  89,
+  90,
+  3599,
+  3600,
+  3629,
+  3630,
+  7200,
+  86399,
+  86400,
+  200000
+ ],
+ "relaunch_outcome": [
+  [
+   null,
+   "abc"
+  ],
+  [
+   {
+    "sha": "abc",
+    "at": "2026",
+    "by": "idle",
+    "from": "old"
+   },
+   "abc"
+  ],
+  [
+   {
+    "sha": "abc",
+    "at": "2026",
+    "by": "idle",
+    "from": "old"
+   },
+   "zzz"
+  ],
+  [
+   {
+    "sha": "abc",
+    "at": "2026",
+    "by": "idle",
+    "from": "old"
+   },
+   null
+  ],
+  [
+   {
+    "sha": "",
+    "at": "",
+    "by": "button",
+    "from": null
+   },
+   "x"
+  ]
+ ],
+ "release_id": [
+  "/x/polianka-releases/abc123/ext",
+  "/x/polianka/ext",
+  "ext",
+  "/polianka-releases/a/ext",
+  "/x/y/polianka-releases/sha/ext/"
+ ],
+ "release_watch": [
+  {
+   "mine": "A",
+   "settle_ms": 120000,
+   "ticks": [
+    {
+     "now": 0,
+     "live": "A"
+    },
+    {
+     "now": 60000,
+     "live": "B"
+    },
+    {
+     "now": 120000,
+     "live": "B"
+    },
+    {
+     "now": 180000,
+     "live": "B",
+     "gate": {
+      "idle": false,
+      "why": "x busy"
+     }
+    },
+    {
+     "now": 240000,
+     "live": "B",
+     "gate": {
+      "idle": false,
+      "why": null
+     }
+    },
+    {
+     "now": 300000,
+     "live": "B"
+    },
+    {
+     "now": 360000,
+     "live": "B"
+    },
+    {
+     "now": 720000,
+     "live": "B"
+    },
+    {
+     "now": 2400000,
+     "live": "B"
+    },
+    {
+     "now": 2460000,
+     "live": "C"
+    },
+    {
+     "now": 2640000,
+     "live": "C"
+    },
+    {
+     "now": 2700000,
+     "live": "A"
+    },
+    {
+     "now": 2760000,
+     "live": null
+    }
+   ]
+  },
+  {
+   "mine": null,
+   "ticks": [
+    {
+     "now": 5,
+     "live": "A"
+    }
+   ]
+  },
+  {
+   "mine": "A",
+   "auto": false,
+   "ticks": [
+    {
+     "now": 0,
+     "live": "B"
+    },
+    {
+     "now": 180000,
+     "live": "B"
+    },
+    {
+     "now": 1200000,
+     "live": "B"
+    }
+   ]
+  },
+  {
+   "mine": "A",
+   "attempts": {
+    "B": {
+     "n": 4,
+     "at": 0
+    },
+    "C": {
+     "n": 3,
+     "at": 0
+    }
+   },
+   "ticks": [
+    {
+     "now": 0,
+     "live": "B"
+    },
+    {
+     "now": 180000,
+     "live": "B"
+    },
+    {
+     "now": 240000,
+     "live": "C"
+    },
+    {
+     "now": 420000,
+     "live": "C"
+    },
+    {
+     "now": 28860000,
+     "live": "C"
+    }
+   ]
+  }
+ ]
+}

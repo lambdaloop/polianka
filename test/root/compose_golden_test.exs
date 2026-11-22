@@ -1,0 +1,41 @@
+defmodule Polianka.Root.ComposeGoldenTest do
+  use ExUnit.Case, async: true
+  alias Polianka.Root.{PromptCompose, PromptsRt}
+
+  @fx Path.join(__DIR__, "fixtures")
+
+  defp j(v), do: v |> JSON.encode!() |> JSON.decode!()
+
+  test "composeFor matches the TS reference for every case and session" do
+    inp = File.read!(Path.join(@fx, "input_compose.json")) |> JSON.decode!()
+    exp = File.read!(Path.join(@fx, "expected_compose.json")) |> JSON.decode!()
+    cases = Map.new(inp["compose_cases"], &{&1["name"], &1["state"]})
+
+    for e <- exp do
+      st = cases[e["case"]] |> Map.put("utc_offset_min", 0)  # fixtures were generated with TZ=UTC
+      lib = PromptCompose.load_library(shipped_dir: Path.join(@fx, "prompts"), repo: if(st["folder"], do: Path.join(@fx, "folder_repo")))
+      sid = e["sid"]
+      tag = "#{e["case"]}/#{sid}"
+
+      try do
+        c = PromptsRt.compose_for(st, lib, sid)
+        card = PromptsRt.card_for(st, sid)
+        refute Map.has_key?(e, "error"), "#{tag}: expected error #{e["error"]}"
+        assert j(Map.new(c.sections)) == e["sections"], tag
+        assert Map.delete(j(c.record), "composed_at") == e["record"], tag
+        assert j(c.warnings) == e["warnings"], tag
+        assert {card.hash, card.ids, card.omitted} == {e["card_hash"], e["card_ids"], e["card_omitted"]}, tag
+      rescue
+        err in Polianka.Root.PromptError -> assert err.code == e["error"], tag
+      end
+    end
+  end
+
+  test "presence times are local: an explicit offset shifts HH:MM, nil uses the host zone" do
+    ms = 1_795_176_000_000
+    assert PromptsRt.local_hhmm(ms, 0) == "12:00"
+    assert PromptsRt.local_hhmm(ms, 90) == "13:30"
+    {{_, _, _}, {h, m, _}} = :calendar.universal_time_to_local_time({{2026, 11, 20}, {12, 0, 0}})
+    assert PromptsRt.local_hhmm(ms) == :io_lib.format("~2..0B:~2..0B", [h, m]) |> IO.iodata_to_binary()
+  end
+end

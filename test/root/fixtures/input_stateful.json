@@ -1,0 +1,512 @@
+{
+ "obligations": [
+  {
+   "root_sid": "R",
+   "now": 1795176000000,
+   "asks": [
+    {
+     "id": "a1",
+     "session": "c1",
+     "created_at": "2026-11-20T11:30:00.000Z",
+     "takeaway": "pick a rig"
+    },
+    {
+     "id": "a2",
+     "node": null,
+     "created_at": "garbage",
+     "takeaway": null
+    },
+    {
+     "id": "a3",
+     "session": "gone",
+     "created_at": "2026-11-20T11:59:00.000Z"
+    }
+   ],
+   "actions_queued": [
+    {
+     "id": "q1",
+     "session": "c2",
+     "queued_at": "2026-11-20T11:59:55.000Z",
+     "summary": "deploy",
+     "behind": "build"
+    }
+   ],
+   "children": [
+    {
+     "s": {
+      "id": "c1",
+      "name": "alpha",
+      "status": "idle"
+     },
+     "run": {
+      "active": false,
+      "sentTo": [
+       "c2",
+       "c3"
+      ],
+      "sentAt": {
+       "c2": 1795175880000
+      },
+      "startedAt": 1795175400000
+     }
+    },
+    {
+     "s": {
+      "id": "c2",
+      "name": "beta",
+      "status": "idle"
+     },
+     "run": {
+      "active": true
+     }
+    },
+    {
+     "s": {
+      "id": "c3",
+      "name": "gamma",
+      "status": "idle",
+      "pending_inputs": [
+       "x"
+      ]
+     },
+     "run": {
+      "active": false
+     }
+    },
+    {
+     "s": {
+      "id": "c4",
+      "name": "delta",
+      "status": "paused",
+      "interrupted": {
+       "mid_turn": true,
+       "since": "2026-11-20T10:00:00.000Z"
+      },
+      "status_reason": "lili hold"
+     },
+     "run": {
+      "active": false
+     }
+    },
+    {
+     "s": {
+      "id": "c5",
+      "name": "eps",
+      "status": "complete"
+     },
+     "run": {
+      "active": false
+     }
+    },
+    {
+     "s": {
+      "id": "c6",
+      "name": "zeta",
+      "status": "paused",
+      "interrupted": {
+       "mid_turn": false
+      }
+     },
+     "run": {
+      "active": false
+     }
+    }
+   ],
+   "store": {
+    "waits": {
+     "c1": [
+      {
+       "target": "c2",
+       "since": "2026-11-20T11:57:00.000Z"
+      }
+     ],
+     "c3": [
+      {
+       "target": "c5",
+       "since": "2026-11-20T12:00:00.000Z"
+      }
+     ],
+     "c6": [
+      {
+       "target": "R",
+       "since": "2026-11-20T11:59:59.000Z"
+      }
+     ]
+    },
+    "needs": {
+     "c2": {
+      "since": "2026-11-20T11:40:00.000Z",
+      "reason": "blocked",
+      "next": true,
+      "takeaway": "need decision yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+      "acked_at": null
+     },
+     "c3": {
+      "since": "2026-11-20T11:30:00.000Z",
+      "reason": "done",
+      "next": false,
+      "takeaway": "t",
+      "acked_at": "2026-11-20T12:00:00.000Z"
+     },
+     "c4": {
+      "since": "2026-11-20T11:55:00.000Z",
+      "reason": "failed",
+      "next": false,
+      "takeaway": "oops"
+     }
+    },
+    "msgs": [
+     {
+      "from": "c1",
+      "at": "2026-11-20T11:49:00.000Z",
+      "text": "hello manager"
+     },
+     {
+      "from": "c6",
+      "at": "2026-11-20T10:30:00.000Z",
+      "text": "old"
+     }
+    ],
+    "nudged": {
+     "message:c1:c1": "x",
+     "stale:id": "y"
+    }
+   },
+   "lines_for": [
+    "R",
+    "c1",
+    "c2",
+    "c4",
+    "c9"
+   ]
+  },
+  {
+   "root_sid": "R",
+   "now": 1795176000000,
+   "asks": [
+    {
+     "id": "b0",
+     "session": "R",
+     "created_at": "2026-11-20T12:00:00.000Z"
+    },
+    {
+     "id": "b1",
+     "session": "R",
+     "created_at": "2026-11-20T11:59:59.000Z"
+    },
+    {
+     "id": "b2",
+     "session": "R",
+     "created_at": "2026-11-20T11:59:58.000Z"
+    },
+    {
+     "id": "b3",
+     "session": "R",
+     "created_at": "2026-11-20T11:59:57.000Z"
+    },
+    {
+     "id": "b4",
+     "session": "R",
+     "created_at": "2026-11-20T11:59:56.000Z"
+    },
+    {
+     "id": "b5",
+     "session": "R",
+     "created_at": "2026-11-20T11:59:55.000Z"
+    },
+    {
+     "id": "b6",
+     "session": "R",
+     "created_at": "2026-11-20T11:59:54.000Z"
+    },
+    {
+     "id": "b7",
+     "session": "R",
+     "created_at": "2026-11-20T11:59:53.000Z"
+    },
+    {
+     "id": "b8",
+     "session": "R",
+     "created_at": "2026-11-20T11:59:52.000Z"
+    },
+    {
+     "id": "b9",
+     "session": "R",
+     "created_at": "2026-11-20T11:59:51.000Z"
+    },
+    {
+     "id": "b10",
+     "session": "R",
+     "created_at": "2026-11-20T11:59:50.000Z"
+    },
+    {
+     "id": "b11",
+     "session": "R",
+     "created_at": "2026-11-20T11:59:49.000Z"
+    },
+    {
+     "id": "b12",
+     "session": "R",
+     "created_at": "2026-11-20T11:59:48.000Z"
+    },
+    {
+     "id": "b13",
+     "session": "R",
+     "created_at": "2026-11-20T11:59:47.000Z"
+    }
+   ],
+   "actions_queued": [],
+   "children": [],
+   "store": {
+    "waits": {},
+    "needs": {},
+    "msgs": [],
+    "nudged": {}
+   },
+   "lines_for": [
+    "R",
+    "x"
+   ]
+  }
+ ],
+ "wakes": [
+  {
+   "recs": [
+    {
+     "at": "2026-11-12T12:00:00.000Z",
+     "source": "old",
+     "detail": "x"
+    },
+    {
+     "at": "2026-11-19T16:00:00.000Z",
+     "source": "report",
+     "detail": "d"
+    },
+    {
+     "at": "2026-11-20T11:00:00.000Z",
+     "source": "report",
+     "detail": "d"
+    }
+   ],
+   "record": [
+    {
+     "source": "report",
+     "detail": "c1 blocked",
+     "now": 1795176000000
+    },
+    {
+     "source": "overdue",
+     "detail": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+     "now": 1795176001000
+    },
+    {
+     "source": "report",
+     "detail": "n0",
+     "now": 1795176002000
+    },
+    {
+     "source": "report",
+     "detail": "n1",
+     "now": 1795176002001
+    },
+    {
+     "source": "report",
+     "detail": "n2",
+     "now": 1795176002002
+    },
+    {
+     "source": "report",
+     "detail": "n3",
+     "now": 1795176002003
+    },
+    {
+     "source": "report",
+     "detail": "n4",
+     "now": 1795176002004
+    }
+   ],
+   "query_now": 1795176010000
+  },
+  {
+   "recs": [],
+   "record": [
+    {
+     "source": "a",
+     "detail": "",
+     "now": 1795176000000
+    }
+   ],
+   "query_now": 1795230000000
+  }
+ ],
+ "queue": [
+  {
+   "start": 1795176000000,
+   "group_wait_ms": 0,
+   "redeliver_ms": 300000,
+   "ops": [
+    {
+     "op": "add",
+     "item": {
+      "key": "a",
+      "kind": "report",
+      "at": "2026-11-20T12:00:00.000Z",
+      "needs": false,
+      "line": "line a"
+     }
+    },
+    {
+     "op": "add",
+     "item": {
+      "key": "b",
+      "kind": "report",
+      "at": "2026-11-20T12:00:00.000Z",
+      "needs": false,
+      "line": "line b"
+     }
+    },
+    {
+     "op": "add",
+     "item": {
+      "key": "a",
+      "kind": "report",
+      "at": "2026-11-20T12:00:00.001Z",
+      "needs": false,
+      "line": "line a"
+     }
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "confirm",
+     "batch": 0
+    },
+    {
+     "op": "confirm",
+     "batch": 0
+    },
+    {
+     "op": "add",
+     "item": {
+      "key": "c",
+      "kind": "report",
+      "at": "2026-11-20T12:00:00.000Z",
+      "needs": false,
+      "line": "line c"
+     }
+    },
+    {
+     "op": "flush",
+     "ready": false
+    },
+    {
+     "op": "flush",
+     "ready": true,
+     "fail": true
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "add",
+     "item": {
+      "key": "c",
+      "kind": "report",
+      "at": "2026-11-20T12:00:00.005Z",
+      "needs": false,
+      "line": "line c"
+     }
+    },
+    {
+     "op": "sweep",
+     "now": 1795176360000
+    },
+    {
+     "op": "sweep"
+    },
+    {
+     "op": "drop",
+     "key": "c"
+    },
+    {
+     "op": "drop",
+     "key": "zz"
+    },
+    {
+     "op": "confirm"
+    }
+   ]
+  },
+  {
+   "start": 1795176000000,
+   "group_wait_ms": 120000,
+   "redeliver_ms": 60000,
+   "ops": [
+    {
+     "op": "add",
+     "item": {
+      "key": "a",
+      "kind": "report",
+      "at": "2026-11-20T11:59:00.000Z",
+      "needs": false,
+      "line": "line a"
+     }
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "flush",
+     "force": true
+    },
+    {
+     "op": "add",
+     "item": {
+      "key": "b",
+      "kind": "report",
+      "at": "2026-11-20T12:00:00.000Z",
+      "needs": false,
+      "line": "line b"
+     }
+    },
+    {
+     "op": "flush",
+     "now": 1795176060000
+    },
+    {
+     "op": "tick",
+     "now": 1795176120000
+    },
+    {
+     "op": "flush"
+    },
+    {
+     "op": "add",
+     "item": {
+      "key": "x",
+      "kind": "report",
+      "at": "2026-11-20T12:03:00.000Z",
+      "needs": false,
+      "line": "line x"
+     }
+    },
+    {
+     "op": "sweep",
+     "now": 1795176180001
+    },
+    {
+     "op": "sweep",
+     "now": 1795176600000
+    },
+    {
+     "op": "flush",
+     "force": true
+    }
+   ]
+  }
+ ]
+}

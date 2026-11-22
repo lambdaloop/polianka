@@ -1,0 +1,1020 @@
+{
+ "obligations": [
+  {
+   "list": [
+    {
+     "id": "paused:c4:c4",
+     "kind": "paused",
+     "owner": "c4",
+     "owner_name": "delta",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "c4",
+     "since": "2026-11-20T10:00:00.000Z",
+     "age_s": 7200,
+     "text": "paused mid-turn (lili hold)"
+    },
+    {
+     "id": "message:c6:c6",
+     "kind": "message",
+     "owner": "c6",
+     "owner_name": "zeta",
+     "owed_by": "R",
+     "owed_by_name": "manager",
+     "ref": "c6",
+     "since": "2026-11-20T10:30:00.000Z",
+     "age_s": 5400,
+     "text": "old"
+    },
+    {
+     "id": "ask:c1:a1",
+     "kind": "ask",
+     "owner": "c1",
+     "owner_name": "alpha",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "a1",
+     "since": "2026-11-20T11:30:00.000Z",
+     "age_s": 1800,
+     "text": "pick a rig"
+    },
+    {
+     "id": "report:c2:c2",
+     "kind": "report",
+     "owner": "c2",
+     "owner_name": "beta",
+     "owed_by": "R",
+     "owed_by_name": "manager",
+     "ref": "c2",
+     "since": "2026-11-20T11:40:00.000Z",
+     "age_s": 1200,
+     "text": "blocked (next: manager): need decision yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy…"
+    },
+    {
+     "id": "message:c1:c1",
+     "kind": "message",
+     "owner": "c1",
+     "owner_name": "alpha",
+     "owed_by": "R",
+     "owed_by_name": "manager",
+     "ref": "c1",
+     "since": "2026-11-20T11:49:00.000Z",
+     "age_s": 660,
+     "text": "hello manager"
+    },
+    {
+     "id": "send:c1:c3",
+     "kind": "send",
+     "owner": "c1",
+     "owner_name": "alpha",
+     "owed_by": "c3",
+     "owed_by_name": "gamma",
+     "ref": "c3",
+     "since": "2026-11-20T11:50:00.000Z",
+     "age_s": 600,
+     "text": "waits for gamma's reply"
+    },
+    {
+     "id": "report:c4:c4",
+     "kind": "report",
+     "owner": "c4",
+     "owner_name": "delta",
+     "owed_by": "R",
+     "owed_by_name": "manager",
+     "ref": "c4",
+     "since": "2026-11-20T11:55:00.000Z",
+     "age_s": 300,
+     "text": "failed: oops"
+    },
+    {
+     "id": "waiting_on:c1:c2",
+     "kind": "waiting_on",
+     "owner": "c1",
+     "owner_name": "alpha",
+     "owed_by": "c2",
+     "owed_by_name": "beta",
+     "ref": "c2",
+     "since": "2026-11-20T11:57:00.000Z",
+     "age_s": 180,
+     "text": "waits for beta"
+    },
+    {
+     "id": "send:c1:c2",
+     "kind": "send",
+     "owner": "c1",
+     "owner_name": "alpha",
+     "owed_by": "c2",
+     "owed_by_name": "beta",
+     "ref": "c2",
+     "since": "2026-11-20T11:58:00.000Z",
+     "age_s": 120,
+     "text": "waits for beta's reply"
+    },
+    {
+     "id": "action:c2:q1",
+     "kind": "action",
+     "owner": "c2",
+     "owner_name": "beta",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "q1",
+     "since": "2026-11-20T11:59:55.000Z",
+     "age_s": 5,
+     "text": "deploy waits for build"
+    },
+    {
+     "id": "waiting_on:c6:R",
+     "kind": "waiting_on",
+     "owner": "c6",
+     "owner_name": "zeta",
+     "owed_by": "R",
+     "owed_by_name": "manager",
+     "ref": "R",
+     "since": "2026-11-20T11:59:59.000Z",
+     "age_s": 1,
+     "text": "waits for manager"
+    },
+    {
+     "id": "ask:R:a2",
+     "kind": "ask",
+     "owner": "R",
+     "owner_name": "manager",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "a2",
+     "since": "2026-11-20T12:00:00.000Z",
+     "age_s": 0,
+     "text": ""
+    }
+   ],
+   "lines_all": [
+    "Who waits on whom:",
+    "- delta waits on Lili · 2h (paused c4): paused mid-turn (lili hold)",
+    "- zeta waits on manager · 1h30m (message c6): old",
+    "- alpha waits on Lili · 30m (ask a1): pick a rig",
+    "- beta waits on manager · 20m (report c2): blocked (next: manager): need decision yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy…",
+    "- alpha waits on manager · 11m (message c1): hello manager",
+    "- alpha waits on gamma · 10m (send c3): waits for gamma's reply",
+    "- delta waits on manager · 5m (report c4): failed: oops",
+    "- alpha waits on beta · 3m (waiting_on c2): waits for beta",
+    "- alpha waits on beta · 2m (send c2): waits for beta's reply",
+    "- beta waits on Lili · 5s (action q1): deploy waits for build",
+    "- zeta waits on manager · 1s (waiting_on R): waits for manager",
+    "- manager waits on Lili · 1s (ask a2): "
+   ],
+   "lines_for": {
+    "R": [
+     "Who waits on whom:",
+     "- delta waits on Lili · 2h (paused c4): paused mid-turn (lili hold)",
+     "- zeta waits on manager · 1h30m (message c6): old",
+     "- alpha waits on Lili · 30m (ask a1): pick a rig",
+     "- beta waits on manager · 20m (report c2): blocked (next: manager): need decision yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy…",
+     "- alpha waits on manager · 11m (message c1): hello manager",
+     "- alpha waits on gamma · 10m (send c3): waits for gamma's reply",
+     "- delta waits on manager · 5m (report c4): failed: oops",
+     "- alpha waits on beta · 3m (waiting_on c2): waits for beta",
+     "- alpha waits on beta · 2m (send c2): waits for beta's reply",
+     "- beta waits on Lili · 5s (action q1): deploy waits for build",
+     "- zeta waits on manager · 1s (waiting_on R): waits for manager",
+     "- manager waits on Lili · 1s (ask a2): "
+    ],
+    "c1": [
+     "Who waits on whom:",
+     "- alpha waits on Lili · 30m (ask a1): pick a rig",
+     "- alpha waits on manager · 11m (message c1): hello manager",
+     "- alpha waits on gamma · 10m (send c3): waits for gamma's reply",
+     "- alpha waits on beta · 3m (waiting_on c2): waits for beta",
+     "- alpha waits on beta · 2m (send c2): waits for beta's reply"
+    ],
+    "c2": [
+     "Who waits on whom:",
+     "- beta waits on manager · 20m (report c2): blocked (next: manager): need decision yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy…",
+     "- alpha waits on beta · 3m (waiting_on c2): waits for beta",
+     "- alpha waits on beta · 2m (send c2): waits for beta's reply",
+     "- beta waits on Lili · 5s (action q1): deploy waits for build"
+    ],
+    "c4": [
+     "Who waits on whom:",
+     "- delta waits on Lili · 2h (paused c4): paused mid-turn (lili hold)",
+     "- delta waits on manager · 5m (report c4): failed: oops"
+    ],
+    "c9": []
+   },
+   "for_session": {
+    "R": [
+     {
+      "owed_by": "lili",
+      "owed_by_name": "Lili",
+      "kind": "ask",
+      "ref": "a2",
+      "since": "2026-11-20T12:00:00.000Z",
+      "text": ""
+     }
+    ],
+    "c1": [
+     {
+      "owed_by": "lili",
+      "owed_by_name": "Lili",
+      "kind": "ask",
+      "ref": "a1",
+      "since": "2026-11-20T11:30:00.000Z",
+      "text": "pick a rig"
+     },
+     {
+      "owed_by": "R",
+      "owed_by_name": "manager",
+      "kind": "message",
+      "ref": "c1",
+      "since": "2026-11-20T11:49:00.000Z",
+      "text": "hello manager"
+     },
+     {
+      "owed_by": "c3",
+      "owed_by_name": "gamma",
+      "kind": "send",
+      "ref": "c3",
+      "since": "2026-11-20T11:50:00.000Z",
+      "text": "waits for gamma's reply"
+     },
+     {
+      "owed_by": "c2",
+      "owed_by_name": "beta",
+      "kind": "waiting_on",
+      "ref": "c2",
+      "since": "2026-11-20T11:57:00.000Z",
+      "text": "waits for beta"
+     }
+    ],
+    "c2": [
+     {
+      "owed_by": "R",
+      "owed_by_name": "manager",
+      "kind": "report",
+      "ref": "c2",
+      "since": "2026-11-20T11:40:00.000Z",
+      "text": "blocked (next: manager): need decision yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy…"
+     },
+     {
+      "owed_by": "lili",
+      "owed_by_name": "Lili",
+      "kind": "action",
+      "ref": "q1",
+      "since": "2026-11-20T11:59:55.000Z",
+      "text": "deploy waits for build"
+     }
+    ],
+    "c4": [
+     {
+      "owed_by": "lili",
+      "owed_by_name": "Lili",
+      "kind": "paused",
+      "ref": "c4",
+      "since": "2026-11-20T10:00:00.000Z",
+      "text": "paused mid-turn (lili hold)"
+     },
+     {
+      "owed_by": "R",
+      "owed_by_name": "manager",
+      "kind": "report",
+      "ref": "c4",
+      "since": "2026-11-20T11:55:00.000Z",
+      "text": "failed: oops"
+     }
+    ],
+    "c9": []
+   },
+   "overdue": [
+    "message:c6:c6",
+    "report:c2:c2"
+   ],
+   "overdue_again": [],
+   "nudged_keys": [
+    "message:c1:c1",
+    "message:c6:c6",
+    "report:c2:c2"
+   ]
+  },
+  {
+   "list": [
+    {
+     "id": "ask:R:b13",
+     "kind": "ask",
+     "owner": "R",
+     "owner_name": "manager",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "b13",
+     "since": "2026-11-20T11:59:47.000Z",
+     "age_s": 13,
+     "text": ""
+    },
+    {
+     "id": "ask:R:b12",
+     "kind": "ask",
+     "owner": "R",
+     "owner_name": "manager",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "b12",
+     "since": "2026-11-20T11:59:48.000Z",
+     "age_s": 12,
+     "text": ""
+    },
+    {
+     "id": "ask:R:b11",
+     "kind": "ask",
+     "owner": "R",
+     "owner_name": "manager",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "b11",
+     "since": "2026-11-20T11:59:49.000Z",
+     "age_s": 11,
+     "text": ""
+    },
+    {
+     "id": "ask:R:b10",
+     "kind": "ask",
+     "owner": "R",
+     "owner_name": "manager",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "b10",
+     "since": "2026-11-20T11:59:50.000Z",
+     "age_s": 10,
+     "text": ""
+    },
+    {
+     "id": "ask:R:b9",
+     "kind": "ask",
+     "owner": "R",
+     "owner_name": "manager",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "b9",
+     "since": "2026-11-20T11:59:51.000Z",
+     "age_s": 9,
+     "text": ""
+    },
+    {
+     "id": "ask:R:b8",
+     "kind": "ask",
+     "owner": "R",
+     "owner_name": "manager",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "b8",
+     "since": "2026-11-20T11:59:52.000Z",
+     "age_s": 8,
+     "text": ""
+    },
+    {
+     "id": "ask:R:b7",
+     "kind": "ask",
+     "owner": "R",
+     "owner_name": "manager",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "b7",
+     "since": "2026-11-20T11:59:53.000Z",
+     "age_s": 7,
+     "text": ""
+    },
+    {
+     "id": "ask:R:b6",
+     "kind": "ask",
+     "owner": "R",
+     "owner_name": "manager",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "b6",
+     "since": "2026-11-20T11:59:54.000Z",
+     "age_s": 6,
+     "text": ""
+    },
+    {
+     "id": "ask:R:b5",
+     "kind": "ask",
+     "owner": "R",
+     "owner_name": "manager",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "b5",
+     "since": "2026-11-20T11:59:55.000Z",
+     "age_s": 5,
+     "text": ""
+    },
+    {
+     "id": "ask:R:b4",
+     "kind": "ask",
+     "owner": "R",
+     "owner_name": "manager",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "b4",
+     "since": "2026-11-20T11:59:56.000Z",
+     "age_s": 4,
+     "text": ""
+    },
+    {
+     "id": "ask:R:b3",
+     "kind": "ask",
+     "owner": "R",
+     "owner_name": "manager",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "b3",
+     "since": "2026-11-20T11:59:57.000Z",
+     "age_s": 3,
+     "text": ""
+    },
+    {
+     "id": "ask:R:b2",
+     "kind": "ask",
+     "owner": "R",
+     "owner_name": "manager",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "b2",
+     "since": "2026-11-20T11:59:58.000Z",
+     "age_s": 2,
+     "text": ""
+    },
+    {
+     "id": "ask:R:b1",
+     "kind": "ask",
+     "owner": "R",
+     "owner_name": "manager",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "b1",
+     "since": "2026-11-20T11:59:59.000Z",
+     "age_s": 1,
+     "text": ""
+    },
+    {
+     "id": "ask:R:b0",
+     "kind": "ask",
+     "owner": "R",
+     "owner_name": "manager",
+     "owed_by": "lili",
+     "owed_by_name": "Lili",
+     "ref": "b0",
+     "since": "2026-11-20T12:00:00.000Z",
+     "age_s": 0,
+     "text": ""
+    }
+   ],
+   "lines_all": [
+    "Who waits on whom:",
+    "- manager waits on Lili · 13s (ask b13): ",
+    "- manager waits on Lili · 12s (ask b12): ",
+    "- manager waits on Lili · 11s (ask b11): ",
+    "- manager waits on Lili · 10s (ask b10): ",
+    "- manager waits on Lili · 9s (ask b9): ",
+    "- manager waits on Lili · 8s (ask b8): ",
+    "- manager waits on Lili · 7s (ask b7): ",
+    "- manager waits on Lili · 6s (ask b6): ",
+    "- manager waits on Lili · 5s (ask b5): ",
+    "- manager waits on Lili · 4s (ask b4): ",
+    "- manager waits on Lili · 3s (ask b3): ",
+    "- manager waits on Lili · 2s (ask b2): ",
+    "…and 2 more"
+   ],
+   "lines_for": {
+    "R": [
+     "Who waits on whom:",
+     "- manager waits on Lili · 13s (ask b13): ",
+     "- manager waits on Lili · 12s (ask b12): ",
+     "- manager waits on Lili · 11s (ask b11): ",
+     "- manager waits on Lili · 10s (ask b10): ",
+     "- manager waits on Lili · 9s (ask b9): ",
+     "- manager waits on Lili · 8s (ask b8): ",
+     "- manager waits on Lili · 7s (ask b7): ",
+     "- manager waits on Lili · 6s (ask b6): ",
+     "- manager waits on Lili · 5s (ask b5): ",
+     "- manager waits on Lili · 4s (ask b4): ",
+     "- manager waits on Lili · 3s (ask b3): ",
+     "- manager waits on Lili · 2s (ask b2): ",
+     "…and 2 more"
+    ],
+    "x": []
+   },
+   "for_session": {
+    "R": [
+     {
+      "owed_by": "lili",
+      "owed_by_name": "Lili",
+      "kind": "ask",
+      "ref": "b13",
+      "since": "2026-11-20T11:59:47.000Z",
+      "text": ""
+     },
+     {
+      "owed_by": "lili",
+      "owed_by_name": "Lili",
+      "kind": "ask",
+      "ref": "b12",
+      "since": "2026-11-20T11:59:48.000Z",
+      "text": ""
+     },
+     {
+      "owed_by": "lili",
+      "owed_by_name": "Lili",
+      "kind": "ask",
+      "ref": "b11",
+      "since": "2026-11-20T11:59:49.000Z",
+      "text": ""
+     },
+     {
+      "owed_by": "lili",
+      "owed_by_name": "Lili",
+      "kind": "ask",
+      "ref": "b10",
+      "since": "2026-11-20T11:59:50.000Z",
+      "text": ""
+     }
+    ],
+    "x": []
+   },
+   "overdue": [],
+   "overdue_again": [],
+   "nudged_keys": []
+  }
+ ],
+ "wakes": [
+  {
+   "counts": [
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+   ],
+   "logs": [
+    "manager wake #2 in 14h (budget 6) · report: c1 blocked",
+    "manager wake #3 in 14h (budget 6) · overdue: zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+    "manager wake #4 in 14h (budget 6) · report: n0",
+    "manager wake #5 in 14h (budget 6) · report: n1",
+    "manager wake #6 in 14h (budget 6) · report: n2",
+    "manager wake #7 in 14h (budget 6) · report: n3 · OVER BUDGET",
+    "manager wake #8 in 14h (budget 6) · report: n4 · OVER BUDGET"
+   ],
+   "recs": [
+    {
+     "at": "2026-11-19T16:00:00.000Z",
+     "source": "report",
+     "detail": "d"
+    },
+    {
+     "at": "2026-11-20T11:00:00.000Z",
+     "source": "report",
+     "detail": "d"
+    },
+    {
+     "at": "2026-11-20T12:00:00.000Z",
+     "source": "report",
+     "detail": "c1 blocked"
+    },
+    {
+     "at": "2026-11-20T12:00:01.000Z",
+     "source": "overdue",
+     "detail": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    },
+    {
+     "at": "2026-11-20T12:00:02.000Z",
+     "source": "report",
+     "detail": "n0"
+    },
+    {
+     "at": "2026-11-20T12:00:02.001Z",
+     "source": "report",
+     "detail": "n1"
+    },
+    {
+     "at": "2026-11-20T12:00:02.002Z",
+     "source": "report",
+     "detail": "n2"
+    },
+    {
+     "at": "2026-11-20T12:00:02.003Z",
+     "source": "report",
+     "detail": "n3"
+    },
+    {
+     "at": "2026-11-20T12:00:02.004Z",
+     "source": "report",
+     "detail": "n4"
+    }
+   ],
+   "by_source": {
+    "report": 7,
+    "overdue": 1
+   },
+   "count": 8
+  },
+  {
+   "counts": [
+    1
+   ],
+   "logs": [
+    "manager wake #1 in 14h (budget 6) · a: "
+   ],
+   "recs": [
+    {
+     "at": "2026-11-20T12:00:00.000Z",
+     "source": "a",
+     "detail": ""
+    }
+   ],
+   "by_source": {},
+   "count": 0
+  }
+ ],
+ "queue": [
+  [
+   {
+    "r": null,
+    "pending": [
+     "a"
+    ],
+    "inflight": 0,
+    "sent": []
+   },
+   {
+    "r": null,
+    "pending": [
+     "a",
+     "b"
+    ],
+    "inflight": 0,
+    "sent": []
+   },
+   {
+    "r": null,
+    "pending": [
+     "b",
+     "a"
+    ],
+    "inflight": 0,
+    "sent": []
+   },
+   {
+    "r": true,
+    "pending": [],
+    "inflight": 1,
+    "sent": [
+     [
+      "b",
+      "a"
+     ]
+    ]
+   },
+   {
+    "r": false,
+    "pending": [],
+    "inflight": 1,
+    "sent": [
+     [
+      "b",
+      "a"
+     ]
+    ]
+   },
+   {
+    "r": true,
+    "pending": [],
+    "inflight": 0,
+    "sent": [
+     [
+      "b",
+      "a"
+     ]
+    ]
+   },
+   {
+    "r": false,
+    "pending": [],
+    "inflight": 0,
+    "sent": [
+     [
+      "b",
+      "a"
+     ]
+    ]
+   },
+   {
+    "r": null,
+    "pending": [
+     "c"
+    ],
+    "inflight": 0,
+    "sent": [
+     [
+      "b",
+      "a"
+     ]
+    ]
+   },
+   {
+    "r": false,
+    "pending": [
+     "c"
+    ],
+    "inflight": 0,
+    "sent": [
+     [
+      "b",
+      "a"
+     ]
+    ]
+   },
+   {
+    "r": false,
+    "pending": [
+     "c"
+    ],
+    "inflight": 0,
+    "sent": [
+     [
+      "b",
+      "a"
+     ]
+    ]
+   },
+   {
+    "r": true,
+    "pending": [],
+    "inflight": 1,
+    "sent": [
+     [
+      "b",
+      "a"
+     ],
+     [
+      "c"
+     ]
+    ]
+   },
+   {
+    "r": null,
+    "pending": [
+     "c"
+    ],
+    "inflight": 1,
+    "sent": [
+     [
+      "b",
+      "a"
+     ],
+     [
+      "c"
+     ]
+    ]
+   },
+   {
+    "r": null,
+    "pending": [],
+    "inflight": 1,
+    "sent": [
+     [
+      "b",
+      "a"
+     ],
+     [
+      "c"
+     ],
+     [
+      "c"
+     ]
+    ]
+   },
+   {
+    "r": null,
+    "pending": [],
+    "inflight": 1,
+    "sent": [
+     [
+      "b",
+      "a"
+     ],
+     [
+      "c"
+     ],
+     [
+      "c"
+     ]
+    ]
+   },
+   {
+    "r": false,
+    "pending": [],
+    "inflight": 1,
+    "sent": [
+     [
+      "b",
+      "a"
+     ],
+     [
+      "c"
+     ],
+     [
+      "c"
+     ]
+    ]
+   },
+   {
+    "r": false,
+    "pending": [],
+    "inflight": 1,
+    "sent": [
+     [
+      "b",
+      "a"
+     ],
+     [
+      "c"
+     ],
+     [
+      "c"
+     ]
+    ]
+   },
+   {
+    "r": false,
+    "pending": [],
+    "inflight": 1,
+    "sent": [
+     [
+      "b",
+      "a"
+     ],
+     [
+      "c"
+     ],
+     [
+      "c"
+     ]
+    ]
+   }
+  ],
+  [
+   {
+    "r": null,
+    "pending": [
+     "a"
+    ],
+    "inflight": 0,
+    "sent": []
+   },
+   {
+    "r": false,
+    "pending": [
+     "a"
+    ],
+    "inflight": 0,
+    "sent": []
+   },
+   {
+    "r": true,
+    "pending": [],
+    "inflight": 1,
+    "sent": [
+     [
+      "a"
+     ]
+    ]
+   },
+   {
+    "r": null,
+    "pending": [
+     "b"
+    ],
+    "inflight": 1,
+    "sent": [
+     [
+      "a"
+     ]
+    ]
+   },
+   {
+    "r": false,
+    "pending": [
+     "b"
+    ],
+    "inflight": 1,
+    "sent": [
+     [
+      "a"
+     ]
+    ]
+   },
+   {
+    "r": null,
+    "pending": [
+     "b"
+    ],
+    "inflight": 1,
+    "sent": [
+     [
+      "a"
+     ]
+    ]
+   },
+   {
+    "r": true,
+    "pending": [],
+    "inflight": 2,
+    "sent": [
+     [
+      "a"
+     ],
+     [
+      "b"
+     ]
+    ]
+   },
+   {
+    "r": null,
+    "pending": [
+     "x"
+    ],
+    "inflight": 2,
+    "sent": [
+     [
+      "a"
+     ],
+     [
+      "b"
+     ]
+    ]
+   },
+   {
+    "r": null,
+    "pending": [],
+    "inflight": 1,
+    "sent": [
+     [
+      "a"
+     ],
+     [
+      "b"
+     ],
+     [
+      "a",
+      "b",
+      "x"
+     ]
+    ]
+   },
+   {
+    "r": null,
+    "pending": [],
+    "inflight": 1,
+    "sent": [
+     [
+      "a"
+     ],
+     [
+      "b"
+     ],
+     [
+      "a",
+      "b",
+      "x"
+     ],
+     [
+      "a",
+      "b",
+      "x"
+     ]
+    ]
+   },
+   {
+    "r": false,
+    "pending": [],
+    "inflight": 1,
+    "sent": [
+     [
+      "a"
+     ],
+     [
+      "b"
+     ],
+     [
+      "a",
+      "b",
+      "x"
+     ],
+     [
+      "a",
+      "b",
+      "x"
+     ]
+    ]
+   }
+  ]
+ ]
+}
