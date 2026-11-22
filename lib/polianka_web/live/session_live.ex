@@ -216,7 +216,7 @@ defmodule PoliankaWeb.SessionLive do
         {:noreply, assign(socket, cursor: g(page, :cursor), more: g(page, :cursor) != nil, empty: false)}
 
       {:error, _} ->
-        {:noreply, put_flash(socket, :error, "Couldn't load earlier messages, try again.")}
+        {:noreply, assign(socket, send_error: "Couldn't load earlier messages, try again.")}
     end
   end
 
@@ -261,13 +261,15 @@ defmodule PoliankaWeb.SessionLive do
     else
       idem = "ask:" <> aid <> ":" <> Base.url_encode64(:crypto.hash(:sha256, ans), padding: false)
 
-      case Data.act(:answer_ask, [aid, ans, [idem: idem]]) do
+      opts = [idem: idem, node: socket.assigns.nid] ++ List.wrap(if t = topic_id(socket.assigns.node), do: {:topic, t})
+
+      case Data.act(:answer_ask, [aid, ans, opts]) do
         {:ok, _} ->
           asks = Enum.map(socket.assigns.asks, &if(to_string(g(&1, :id)) == aid, do: Map.put(&1, :status, "answered"), else: &1))
           {:noreply, assign(socket, asks: asks)}
 
         {:error, r} ->
-          {:noreply, put_flash(socket, :error, "Answer not sent (#{fmt(r)}).")}
+          {:noreply, assign(socket, send_error: "Answer not sent (#{fmt(r)}).")}
       end
     end
   end

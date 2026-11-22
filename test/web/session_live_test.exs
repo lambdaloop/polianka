@@ -103,7 +103,8 @@ defmodule PoliankaWeb.SessionLiveTest do
   test "ask card answers via Actions.answer_ask", %{conn: conn} do
     {:ok, lv, _} = live(conn, "/n/n1")
     lv |> element(~s(#ask-a1 button[phx-value-answer="pg"])) |> render_click()
-    assert_receive {:act, :answer, "a1", "pg", [idem: "ask:a1:" <> _]}
+    # the answer carries the page's node (and topic), else Read.ask can't find the ask
+    assert_receive {:act, :answer, "a1", "pg", [{:idem, "ask:a1:" <> _}, {:node, "n1"} | _]}
     refute has_element?(lv, "#ask-a1 .opts")
   end
 
