@@ -321,6 +321,197 @@ defmodule PoliankaWeb.Read.Jobs do
     end
   end
 
+  # ------------------------------------------------------------------ the calm list (jobs dialog design A)
+
+  @quiet_s 600
+
+  @doc """
+  One job of a session, normalised for the calm list and the job sheet, from a decorated watch (`watch/3`) or sub
+  row (`sub/3`): `jid` (`watch:<id>`, `bg:<id>`, `swarm:<sid>` or the sub id), `kind` ("bg" | "watch" | "worker" |
+  "agent"), `name`, `live`, `last_line`, `pct`, `eta`, `elapsed_s`, `quiet` (running but no output for 10 min),
+  `dot`, `started_at`, `last_out_at`, `command`, `log_path`, `row` (the source row).
+  """
+  def job(row, now \\ now_s())
+
+  def job(%{"badge" => _} = w, now) do
+    spec = g(w, :spec) || %{}
+    live = w["live"] == true
+    kind = s(g(w, :last_kind))
+    last_out = g(w, :last_check_at) || g(w, :updated_at)
+
+    %{"jid" => "watch:" <> s(g(w, :id)), "kind" => "watch", "name" => s(g(w, :name)), "live" => live,
+      "last_line" => last_line(g(w, :last_digest)) || s(g(w, :title)), "pct" => num(g(w, :pct)), "eta" => g(w, :eta),
+      "elapsed_s" => elapsed(g(w, :created_at), if(live, do: nil, else: g(w, :ended_at) || g(w, :updated_at)), now),
+      "quiet" => live and kind in ~w(stalled idle), "alert" => w["alert"] == true,
+      "dot" => cond do
+        w["alert"] -> "failed"
+        live -> "running"
+        true -> s(g(w, :state))
+      end,
+      "status" => w["badge_word"], "started_at" => g(w, :created_at), "last_out_at" => last_out,
+      "command" => g(spec, :check) || g(spec, :cmd), "log_path" => watch_log(spec),
+      "wakes" => g(spec, :wake), "owner" => s(g(w, :owner)), "row" => w}
+  end
+
+  def job(r, now) do
+    id = s(g(r, :id))
+    kind =
+      cond do
+        r["kind"] == "task" -> "bg"
+        String.starts_with?(id, "swarm:") -> "worker"
+        true -> "agent"
+      end
+
+    live = r["live"] == true
+    last_out = g(r, :last_activity_at) || g(r, :started_at)
+    quiet_for = case unix(last_out) do
+      nil -> 0
+      t -> now - t
+    end
+
+    line = Enum.find([g(r, :last_line), g(r, :activity), r["task_line"]], &(s(&1) |> String.trim() != ""))
+
+    %{"jid" => id, "kind" => kind, "name" => s(g(r, :name) || id), "live" => live, "last_line" => last_line(line),
+      "pct" => nil, "eta" => nil, "elapsed_s" => r["elapsed_s"], "quiet" => live and quiet_for > @quiet_s,
+      "alert" => r["dot"] == "failed", "dot" => r["dot"], "status" => s(g(r, :status)), "started_at" => g(r, :started_at),
+      "last_out_at" => last_out, "command" => g(r, :command) || r["task_line"], "log_path" => g(r, :log_path),
+      "wakes" => nil, "owner" => s(g(r, :node)), "row" => r}
+  end
+
+  defp num(p) when is_number(p), do: p
+  defp num(_), do: nil
+
+  defp watch_log(spec) do
+    Enum.find_value([g(g(spec, :stalled_when), :log_path), g(g(spec, :progress), :log_path), g(spec, :log_path)],
+      &(is_binary(&1) and &1 != "" and &1))
+  end
+
+  defp elapsed(start, stop, now) do
+    case unix(start) do
+      nil -> nil
+      t0 -> max(0, (unix(stop) || now) - t0)
+    end
+  end
+
+  @doc "The last non-blank line of a text (nil when blank), at most 200 chars."
+  def last_line(nil), do: nil
+
+  def last_line(t) do
+    t
+    |> to_string()
+    |> String.split("\n")
+    |> Enum.map(&String.trim_trailing/1)
+    |> Enum.reject(&(String.trim(&1) == ""))
+    |> List.last()
+    |> case do
+      nil -> nil
+      l -> if String.length(l) <= 200, do: l, else: String.slice(l, 0, 199) <> "…"
+    end
+  end
+
+  @doc """
+  The calm list of a session (`session_jobs/6` output): running jobs only (alerting and quiet first, then oldest
+  first), removed watches hidden, a watch registered twice under one name shown once; finished jobs only counted.
+  `%{running, finished, n_finished_jobs, n_watches_done}`.
+  """
+  def calm(%{watches: ws, subs: subs}, now \\ now_s()) do
+    ws = ws |> Enum.reject(&(s(g(&1, :state)) == "removed")) |> dedupe()
+    jobs = Enum.map(ws, &job(&1, now)) ++ Enum.map(subs, &job(&1, now))
+    {run, fin} = Enum.split_with(jobs, & &1["live"])
+    day = now - @day
+
+    fin =
+      fin
+      |> Enum.filter(&((unix(g(&1["row"], :ended_at)) || unix(&1["last_out_at"]) || now) >= day))
+      |> Enum.sort_by(&s(g(&1["row"], :ended_at) || &1["last_out_at"]), :desc)
+
+    run = Enum.sort_by(run, &{if(&1["alert"] or &1["quiet"], do: 0, else: 1), s(&1["started_at"]), &1["name"]})
+
+    %{running: run, finished: fin, n_watches_done: Enum.count(fin, &(&1["kind"] == "watch")),
+      n_finished_jobs: Enum.count(fin, &(&1["kind"] != "watch"))}
+  end
+
+  # one watch per (name): the armed one, else the newest
+  defp dedupe(ws) do
+    ws
+    |> Enum.group_by(&s(g(&1, :name)))
+    |> Enum.map(fn {_, l} ->
+      Enum.max_by(l, &{if(&1["live"], do: 1, else: 0), s(g(&1, :updated_at) || g(&1, :created_at))})
+    end)
+  end
+
+  @doc "Find one job (`jid`) in a session's `session_jobs/6` output, including folded / older ones (nil if absent)."
+  def find_job(%{watches: ws, subs: subs}, jid, now \\ now_s()) do
+    case jid do
+      "watch:" <> wid -> Enum.find(ws, &(s(g(&1, :id)) == wid))
+      _ -> Enum.find(subs, &(s(g(&1, :id)) == jid))
+    end
+    |> case do
+      nil -> nil
+      row -> job(row, now)
+    end
+  end
+
+  @doc "\"ETA 14h\" from a watch eta: seconds left, an ISO time or free text."
+  def fmt_eta(nil, _now), do: nil
+  def fmt_eta("", _now), do: nil
+  def fmt_eta(sec, _now) when is_number(sec), do: "ETA " <> fmt_dur(round(sec))
+
+  def fmt_eta(e, now) when is_binary(e) do
+    case unix(e) do
+      nil -> "ETA " <> e
+      t -> "ETA " <> fmt_dur(max(0, t - now))
+    end
+  end
+
+  def fmt_eta(_, _), do: nil
+
+  @doc "A short duration: 45s, 12m, 3h 05m, 2d 4h."
+  def fmt_dur(sec) when sec < 60, do: "#{sec}s"
+  def fmt_dur(sec) when sec < 3600, do: "#{div(sec, 60)}m"
+  def fmt_dur(sec) when sec < @day, do: "#{div(sec, 3600)}h #{String.pad_leading("#{div(rem(sec, 3600), 60)}", 2, "0")}m"
+  def fmt_dur(sec), do: "#{div(sec, @day)}d #{div(rem(sec, @day), 3600)}h"
+
+  @doc "Seconds since an ISO time (nil when unknown)."
+  def since(ts, now \\ now_s()) do
+    case unix(ts) do
+      nil -> nil
+      t -> max(0, now - t)
+    end
+  end
+
+  @doc """
+  A check time for people: epoch ms / s or ISO → "in 4m" / "3m ago" / "now", with the clock time (UTC) for the title.
+  """
+  def fmt_when(nil, _now), do: nil
+  def fmt_when("", _now), do: nil
+
+  def fmt_when(v, now) do
+    t =
+      cond do
+        is_integer(v) and v > 100_000_000_000 -> div(v, 1000)
+        is_integer(v) -> v
+        is_float(v) and v > 100_000_000_000 -> round(v / 1000)
+        is_float(v) -> round(v)
+        is_binary(v) -> unix(v) || (case Integer.parse(v) do
+          {i, ""} -> if i > 100_000_000_000, do: div(i, 1000), else: i
+          _ -> nil
+        end)
+        true -> nil
+      end
+
+    case t do
+      nil -> to_string(v)
+      t ->
+        d = t - now
+        cond do
+          abs(d) < 30 -> "now"
+          d > 0 -> "in " <> fmt_dur(d)
+          true -> fmt_dur(-d) <> " ago"
+        end
+    end
+  end
+
   @doc "Elapsed seconds as the TS hub shows them."
   def fmt_elapsed(nil), do: ""
   def fmt_elapsed(sec) when sec < 60, do: "#{sec}s"

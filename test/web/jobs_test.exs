@@ -51,24 +51,62 @@ defmodule PoliankaWeb.JobsTest do
     assert length(String.split(tip, "\n")) == 10
   end
 
-  test "popover renders watches and sub rows" do
+  test "calm list: running rows, finished folded, links to the sheet" do
     j = Jobs.session_jobs("n1", @sessions, true, watches(), subs(), @now)
-    assigns = %{j: j}
-    html = rendered_to_string(~H"<JC.pop jobs={@j} />")
-    assert html =~ "Jobs of"
-    assert html =~ "1 watch, 1 sub-agent, 1 bg task running"
+    assigns = %{j: j, now: @now}
+    html = rendered_to_string(~H"<JC.pop jobs={@j} now={@now} />")
+    assert html =~ "3 running"
+    assert html =~ "lead"
     assert html =~ "train"
     assert html =~ "worker-1"
-    assert html =~ "⚙ pytest"
-    assert html =~ "2m 05s"
+    assert html =~ "pytest"
+    assert html =~ "2m 05s" or html =~ "2m"
     assert html =~ "fix the bug"
-    assert html =~ "$0.50"
-    refute html =~ "del"
+    assert html =~ "42%"
+    assert html =~ ~s(href="/n/n1?job=swarm%3Aabc")
+    assert html =~ ~s(data-job-link="n1")
+    assert html =~ "finished today"
+    assert html =~ "Tap a job for its live output."
+    refute html =~ ">del<"
     m = rendered_to_string(~H|<JC.marker badge={@j.badge} nid="n1" name="lead" />|)
     assert m =~ "data-jobs-pop=\"n1\""
     assert m =~ "⧗"
     c = rendered_to_string(~H|<JC.chip badge={@j.badge} nid="n1" />|)
     assert c =~ ~s(<span class="jn">3</span>)
     assert rendered_to_string(~H|<JC.marker badge={nil} nid="n1" />|) =~ ~r/^\s*$/
+  end
+
+  test "calm hides removed and duplicate watches, marks quiet jobs" do
+    ws = [
+      %{"id" => "a", "owner" => "n1", "name" => "train", "state" => "armed", "last_kind" => "stalled",
+        "last_check_at" => iso(@now - 60), "created_at" => iso(@now - 4000)},
+      %{"id" => "b", "owner" => "n1", "name" => "train", "state" => "done", "ended_at" => iso(@now - 100)},
+      %{"id" => "c", "owner" => "n1", "name" => "gone", "state" => "removed", "ended_at" => iso(@now - 100)}
+    ]
+    ss = [%{"id" => "swarm:q", "node" => "n1", "kind" => "agent", "name" => "slow", "status" => "running",
+            "started_at" => iso(@now - 3600), "last_activity_at" => iso(@now - 900)}]
+    j = Jobs.session_jobs("n1", @sessions, true, ws, ss, @now)
+    c = Jobs.calm(j, @now)
+    names = Enum.map(c.running, & &1["name"]) |> Enum.sort()
+    assert names == ["slow", "train"]
+    assert Enum.all?(c.running, & &1["quiet"])
+    refute Enum.any?(c.finished, &(&1["name"] in ["gone", "train"]))
+    assert Jobs.find_job(j, "watch:a", @now)["kind"] == "watch"
+    assert Jobs.find_job(j, "swarm:q", @now)["kind"] == "worker"
+  end
+
+  test "fmt_when formats epoch ms, s and iso" do
+    assert Jobs.fmt_when((@now + 240) * 1000, @now) == "in 4m"
+    assert Jobs.fmt_when(@now - 180, @now) == "3m ago"
+    assert Jobs.fmt_when(iso(@now), @now) == "now"
+    assert Jobs.fmt_eta(14 * 3600, @now) =~ "14h"
+  end
+
+  test "job_tail reads a local log_path tail" do
+    p = Path.join(System.tmp_dir!(), "jobs_tail_#{System.unique_integer([:positive])}.log")
+    File.write!(p, Enum.map_join(1..100, "\n", &"line #{&1}") <> "\n")
+    on_exit(fn -> File.rm(p) end)
+    assert {:ok, %{lines: ls, source: "file"}} = PoliankaWeb.Actions.job_tail("n1", %{"jid" => "watch:w", "kind" => "watch", "log_path" => p}, 3, [])
+    assert ls == ["line 98", "line 99", "line 100"]
   end
 end

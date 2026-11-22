@@ -13,7 +13,20 @@ defmodule PoliankaWeb.WatchesLive do
 
   defp load(socket) do
     s = Pages.assign_read(socket, :watches, :watches, [socket.assigns.tid], [])
-    assign(s, :watches, PoliankaWeb.Read.Jobs.watches(s.assigns.watches || []))
+    assign(s, watches: PoliankaWeb.Read.Jobs.watches(s.assigns.watches || []), names: names(socket.assigns.tid))
+  end
+
+  # session id -> name, for the owner line (a failed read leaves the ids)
+  defp names(tid) do
+    case Pages.read(:topic, [tid]) do
+      {:ok, %{sessions: ss}} -> Map.new(ss, &{&1["id"], &1["name"]})
+      _ -> %{}
+    end
+  end
+
+  defp owner(w, names) do
+    id = g(w, :owner)
+    g(w, :owner_name) || names[id] || id
   end
 
   @impl true
@@ -47,10 +60,10 @@ defmodule PoliankaWeb.WatchesLive do
           <div>
             <strong>{g(w, :name)}</strong>
             <span class={["chip", g(w, :alert) && "hold"]}>{g(w, :badge_word) || g(w, :state)}</span>
-            <span class="small muted">{g(w, :title)} · owner {g(w, :owner_name) || g(w, :owner)}</span>
+            <span class="small muted">{g(w, :title)} · owner <a :if={g(w, :owner)} href={"/n/#{g(w, :owner)}"}>{owner(w, @names)}</a></span>
           </div>
           <div :if={g(w, :pct)} class="small"><progress max="100" value={g(w, :pct)}></progress> {round(g(w, :pct))}%</div>
-          <div class="small muted">last check {ago(g(w, :last_check_at))}<span :if={g(w, :next_check_at)}> · next {g(w, :next_check_at)}</span></div>
+          <div class="small muted">last check {ago(g(w, :last_check_at))}<span :if={g(w, :next_check_at)}> · next {PoliankaWeb.Read.Jobs.fmt_when(g(w, :next_check_at), PoliankaWeb.Read.Jobs.now_s())}</span></div>
           <details :if={g(w, :last_digest)}><summary class="small">{String.slice(hd(String.split(g(w, :last_digest), "\n")), 0, 120)}</summary><pre>{g(w, :last_digest)}</pre></details>
           <button class="btn" phx-click="check" phx-value-wid={g(w, :id)} id={"check-#{g(w, :id)}"}>Check now</button>
         </div>

@@ -235,6 +235,96 @@ defmodule PoliankaWeb.Actions do
   end
 
 
+  # ------------------------------------------------------------------ jobs dialog A: job_tail / job_stop
+  # Host contract (polianka TS host, jcode-host.ts run()): node rpc {type: "job_tail", id, lines} answers
+  # {lines: [..]} or {text}; {type: "job_stop", id} stops a bg task (SIGTERM) or a swarm worker (cancel).
+  # An older host answers "unsupported host_cmd job_tail": the sheet then shows the job's last line.
+
+  @tail_max_bytes 256 * 1024
+
+  @doc """
+  The tail of one job's output (`job` = `Read.Jobs.job/2` map, `nid` = its session), at most `lines` lines:
+  a readable `log_path` is read here; otherwise the owner's host is asked (rpc job_tail, bg tasks and swarm
+  workers); a watch without a log falls back to its last check digest.
+  `{:ok, %{lines: [String.t()], source: "file" | "host" | "last check"}}` or `{:error, why}`.
+  """
+  def job_tail(nid, job, lines \\ 40, opts \\ []) do
+    path = job["log_path"]
+
+    cond do
+      is_binary(path) and path != "" and File.regular?(path) ->
+        {:ok, %{lines: tail_file(path, lines), source: "file"}}
+
+      job["kind"] in ["bg", "worker"] ->
+        host_tail(nid, job["jid"], lines, opts)
+
+      true ->
+        digest = get_in(job, ["row", "last_digest"])
+
+        if is_binary(digest) and digest != "",
+          do: {:ok, %{lines: digest |> String.split("\n") |> Enum.take(-lines), source: "last check"}},
+          else: {:error, :no_output}
+    end
+  end
+
+  @doc false
+  def tail_file(path, lines) do
+    with {:ok, %{size: size}} <- File.stat(path),
+         {:ok, f} <- File.open(path, [:read, :binary]) do
+      try do
+        n = min(size, @tail_max_bytes)
+        {:ok, bin} = :file.pread(f, size - n, n)
+        ls = bin |> String.replace_invalid() |> String.split(~r/\r?\n/)
+        ls = if n < size, do: tl(ls), else: ls
+        ls = if List.last(ls) == "", do: Enum.drop(ls, -1), else: ls
+        Enum.take(ls, -lines)
+      rescue
+        _ -> []
+      after
+        File.close(f)
+      end
+    else
+      _ -> []
+    end
+  end
+
+  defp host_tail(nid, jid, lines, opts) do
+    case host_rpc(nid, %{"type" => "job_tail", "id" => jid, "lines" => lines}, opts) do
+      {:ok, r} ->
+        ls = r["lines"] || (is_binary(r["text"]) && String.split(r["text"], "\n")) || []
+        {:ok, %{lines: Enum.take(ls, -lines), source: "host"}}
+
+      e ->
+        e
+    end
+  end
+
+  @doc "Stop a bg task (`bg:<id>`) or a swarm worker (`swarm:<sid>`) of session `nid`: rpc job_stop to its host."
+  @spec job_stop(String.t(), String.t(), keyword) :: {:ok, map} | {:error, term}
+  def job_stop(nid, jid, opts \\ []) do
+    if String.starts_with?(jid, "bg:") or String.starts_with?(jid, "swarm:"),
+      do: host_rpc(nid, %{"type" => "job_stop", "id" => jid}, opts),
+      else: {:error, {:bad_arg, "only bg tasks and swarm workers can be stopped"}}
+  end
+
+  defp host_rpc(nid, rpc, opts) do
+    t = Read.timeout(opts)
+
+    with {:ok, tid} <- Read.topic_of(nid, t),
+         {:ok, id} <- cmd(tid, nid, "rpc", %{"rpc" => rpc}, opts) do
+      case safe(fn -> Topic.await_command(tid, id, t) end) do
+        {:ok, %{"status" => "ok"} = c} -> {:ok, unwrap(c["result"])}
+        {:ok, %{} = c} -> {:error, c["error"] || c["status"]}
+        {:error, e} -> {:error, e}
+        other -> {:error, other}
+      end
+    end
+  end
+
+  defp unwrap(%{"data" => %{} = d}), do: d
+  defp unwrap(%{} = r), do: r
+  defp unwrap(_), do: %{}
+
   # ------------------------------------------------------------------ audit #3 write ops (TS web/routes.py)
   # Root commands unless noted. Errors mirror the TS JSON errors: invalid_args → {:bad_arg, detail},
   # refused → {:refused, detail}, confirm_needed → {:confirm_needed, detail, widens},

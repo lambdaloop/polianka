@@ -50,53 +50,47 @@ defmodule PoliankaWeb.Components.Jobs do
     """
   end
 
-  @doc "Popover body for `Jobs.session_jobs/6` output (`jobs`). `on_close` = phx-click event (optional)."
+  @doc "The job list of design A for `Jobs.session_jobs/6` output (`jobs`): running jobs only, finished ones folded."
   attr :jobs, :map, required: true
   attr :on_close, :string, default: nil
   attr :tid, :string, default: nil
+  attr :now, :integer, default: nil
 
   def pop(assigns) do
     j = assigns.jobs
     sess = j.session
+    now = assigns.now || Jobs.now_s()
+    c = Jobs.calm(j, now)
+
     assigns =
       assign(assigns,
         nid: sess["id"],
         name: sess["name"] || sess["id"],
-        head: (j.badge && j.badge.head) || "nothing running",
-        tid: assigns.tid || sess["topic"]
+        tid: assigns.tid || sess["topic"],
+        calm: c,
+        now: now,
+        fold:
+          [{c.n_finished_jobs, "finished today"}, {c.n_watches_done, "watches done"}]
+          |> Enum.reject(fn {n, _} -> n == 0 end)
+          |> Enum.map_join(" · ", fn {n, w} -> if(w == "watches done" and n == 1, do: "1 watch done", else: "#{n} #{w}") end)
       )
 
     ~H"""
-    <dialog class="cdlg jobspop" id="jobs-dlg" aria-labelledby="jobs-dlg-h">
-      <h2 id="jobs-dlg-h">⧗ Jobs of <a href={"/n/#{@nid}"}>{@name}</a></h2>
-      <p class="jp-head">{@head}</p>
-      <div :if={@jobs.watches != []} class="jp-sec">Watches <span class="dim">{length(@jobs.watches)}</span></div>
-      <ul :if={@jobs.watches != []} class="jp-list">
-        <li :for={w <- @jobs.watches} class={["jp-row jp-watch", w["alert"] && "alert"]}>
-          <a href={"/t/#{@tid}/watches"} class="jp-name">{w["name"]}</a>
-          <span class="jp-st">{w["badge_word"]}</span>
-          <progress :if={is_number(w["pct"])} max="100" value={w["pct"]}></progress><span :if={is_number(w["pct"])} class="jp-pct">{round(w["pct"])}%</span>
-          <span :if={w["eta"] not in [nil, ""]} class="dim">ETA {w["eta"]}</span>
-          <div :if={w["title"] not in [nil, ""]} class="jp-sub">{w["title"]}</div>
-          <div :if={w["last_check_at"] not in [nil, ""]} class="jp-sub dim">last check {PoliankaWeb.HomeLive.Pages.ago(w["last_check_at"])}</div>
-          <div :if={w["last_digest"] not in [nil, ""]} class="jp-sub dim">{first_line(w["last_digest"])}</div>
-        </li>
+    <dialog class="cdlg jobspop jp-a" id="jobs-dlg" aria-labelledby="jobs-dlg-h">
+      <h2 id="jobs-dlg-h"><span class="jp-count">{length(@calm.running)} running</span>
+        <span class="jp-of">· <a href={"/n/#{@nid}"}>{@name}</a> · updated now</span></h2>
+      <ul :if={@calm.running != []} class="jp-list">
+        <li :for={x <- @calm.running}><.job_row job={x} nid={@nid} now={@now} /></li>
       </ul>
-      <div :if={@jobs.subs != []} class="jp-sec">Sub-agents and bg tasks <span class="dim">{length(@jobs.subs)}</span></div>
-      <ul :if={@jobs.subs != []} class="jp-list">
-        <li :for={r <- @jobs.subs} class={["jp-row jp-sub-row d-#{r["dot"]}", r["live"] && "live"]} style={"--lvl:#{r["level"] || 0}"}>
-          <span class={"jp-dot d-#{r["dot"]}"}></span>
-          <span class="jp-name">{if r["kind"] == "task", do: "⚙ "}{r["name"] || r["id"]}</span>
-          <span class="jp-st">{stat_label(r)}</span>
-          <span :if={r["elapsed_s"]} class="dim">{Jobs.fmt_elapsed(r["elapsed_s"])}</span>
-          <span :if={r["kind"] == "agent" and is_number(r["cost_usd"])} class="dim">${:erlang.float_to_binary(r["cost_usd"] / 1, decimals: 2)}</span>
-          <div :if={r["task_line"] != ""} class="jp-sub">{r["task_line"]}</div>
-          <div :if={r["live"] and r["activity"] not in [nil, ""]} class="jp-sub dim">{r["activity"]}</div>
-          <div :if={!r["live"] and r["status"] != "done" and r["reason"] not in [nil, ""]} class="jp-sub dim">{r["reason"]}</div>
-        </li>
-      </ul>
-      <p :if={@jobs.older_jobs > 0} class="dim">{@jobs.older_jobs} older job(s): <a href={"/t/#{@tid}/watches"}>all watches</a></p>
-      <p :if={@jobs.watches == [] and @jobs.subs == []} class="dim">No jobs.</p>
+      <p :if={@calm.running == []} class="jp-none">Nothing running.</p>
+      <details :if={@calm.finished != []} class="jp-fold">
+        <summary>{@fold}</summary>
+        <ul class="jp-list">
+          <li :for={x <- @calm.finished}><.job_row job={x} nid={@nid} now={@now} /></li>
+        </ul>
+      </details>
+      <p :if={@jobs.older_jobs > 0} class="jp-hint"><a href={"/t/#{@tid}/watches"}>All watches</a></p>
+      <p :if={@calm.running != [] or @calm.finished != []} class="jp-hint">Tap a job for its live output.</p>
       <form method="dialog" class="jp-actions">
         <button type="submit" class="btn" phx-click={@on_close} data-jobs-close>Close</button>
       </form>
@@ -104,5 +98,41 @@ defmodule PoliankaWeb.Components.Jobs do
     """
   end
 
-  defp first_line(s), do: s |> to_string() |> String.split("\n", parts: 2) |> hd()
+  @doc "One row of the calm list: a link to the job sheet (`/n/<nid>?job=<jid>`)."
+  attr :job, :map, required: true
+  attr :nid, :string, required: true
+  attr :now, :integer, required: true
+
+  def job_row(assigns) do
+    x = assigns.job
+
+    assigns =
+      assign(assigns,
+        href: "/n/#{assigns.nid}?" <> URI.encode_query(%{"job" => x["jid"]}),
+        eta: Jobs.fmt_eta(x["eta"], assigns.now),
+        quiet_for: x["quiet"] && Jobs.since(x["last_out_at"], assigns.now)
+      )
+
+    ~H"""
+    <a class={["jp-row jp-job", "k-#{@job["kind"]}", @job["live"] && "live", @job["alert"] && "alert", @job["quiet"] && "quiet"]}
+      href={@href} data-job-link={@nid} id={"job-" <> String.replace(@job["jid"], ~r/[^A-Za-z0-9_-]/, "-")}>
+      <span class={["jp-dot", "d-#{@job["dot"]}", @job["quiet"] && "d-quiet"]} title={if @job["quiet"], do: "quiet: no output for over 10 min"}></span>
+      <span class="jp-body">
+        <span class="jp-top">
+          <span class="jp-name">{@job["name"]}</span>
+          <span class="jp-tag">{@job["kind"]}</span>
+          <span class="jp-n">{if @job["elapsed_s"], do: Jobs.fmt_dur(@job["elapsed_s"])}</span>
+        </span>
+        <span :if={@job["last_line"] not in [nil, ""]} class="jp-last">{@job["last_line"]}</span>
+        <span :if={@job["pct"] || @quiet_for || (@job["live"] && @eta)} class="jp-prog">
+          <progress :if={@job["pct"]} max="100" value={@job["pct"]}></progress>
+          <span class="jp-pe">{Enum.join(Enum.reject([@job["pct"] && "#{round(@job["pct"])}%", @eta], &is_nil/1), " · ")}</span>
+          <span :if={@quiet_for} class="jp-quiet">quiet {Jobs.fmt_dur(@quiet_for)}</span>
+        </span>
+        <span :if={!@job["live"]} class="jp-sub">{@job["status"]}</span>
+      </span>
+    </a>
+    """
+  end
+
 end
