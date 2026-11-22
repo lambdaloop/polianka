@@ -30,9 +30,11 @@ defmodule Polianka.StormTest do
           after
             0 ->
               {us, r} = :timer.tc(fn -> Read.topics(timeout: 2_000) end)
+              # uncached: the cached topic list hides store latency, so also time a raw read
+              {sus, sr} = :timer.tc(fn -> Polianka.EventStore.Reader.q(Fixtures.store(), Polianka.EventStore.Reader.topics_sql(), [], 2_000) end)
               w = Polianka.EventStore.Watch.state()
               Process.sleep(20)
-              loop.(loop, [{us, r, w.wedged} | acc])
+              loop.(loop, [{us, r, w.wedged, sus, sr} | acc])
           end
         end
 
@@ -65,11 +67,17 @@ defmodule Polianka.StormTest do
     polls = receive do: ({:polled, acc} -> acc)
     assert length(polls) > 3
 
-    for {_, r, wedged} <- polls do
+    for {_, r, wedged, _, sr} <- polls do
       assert {:ok, list} = r
       assert list != []
       refute wedged
+      assert {:ok, [_ | _]} = sr
     end
+
+    slat = polls |> Enum.map(&elem(&1, 3)) |> Enum.sort()
+    sp99 = Enum.at(slat, min(length(slat) - 1, trunc(length(slat) * 0.99)))
+    IO.puts("storm uncached store read: p99 #{div(sp99, 1000)} ms, max #{div(List.last(slat), 1000)} ms")
+    assert sp99 < 1_000_000, "uncached store read p99 #{div(sp99, 1000)} ms"
 
     lat = polls |> Enum.map(&elem(&1, 0)) |> Enum.sort()
     p99 = Enum.at(lat, min(length(lat) - 1, trunc(length(lat) * 0.99)))
