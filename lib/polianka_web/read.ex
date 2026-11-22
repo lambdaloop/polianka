@@ -140,9 +140,62 @@ defmodule PoliankaWeb.Read do
       more = length(rows) > limit
       entries = rows |> Enum.take(limit) |> Enum.map(fn [d] -> d |> JSON.decode!() |> clean_entry() end) |> Enum.reverse()
       cursor = if more and entries != [], do: hd(entries)["ord"], else: nil
-      {:ok, %{entries: entries, cursor: cursor}}
+      {ext_results, ext_calls} = outside_pairs(nid, entries, t)
+      {:ok, %{entries: entries, cursor: cursor, ext_results: ext_results, ext_calls: ext_calls}}
     end
   end
+
+  @pair_span 400
+
+  @doc """
+  Tool call/result pairs a page window cuts in two (parallel calls sit right before their results, so a page
+  edge often lands between them): `{%{call_id => result entry}` for the page's calls whose result is stored
+  after the page, `[call_id]` of the page's results whose call is stored before it`}`. The page folds a result
+  into its call row by call id, so a pair stays together however the window falls (TS 809fca4).
+  """
+  @spec outside_pairs(nid, [entry], timeout()) :: {%{optional(String.t()) => entry}, [String.t()]}
+  def outside_pairs(_nid, [], _t), do: {%{}, []}
+
+  def outside_pairs(nid, entries, t) do
+    lo = hd(entries)["ord"]
+    hi = List.last(entries)["ord"]
+    cid = fn e -> get_in(e, ["body", "tool", "call_id"]) end
+    ids = fn k -> for e <- entries, e["kind"] == k, c = cid.(e), is_binary(c), into: MapSet.new(), do: c end
+    calls = ids.("tool_call")
+    results = ids.("tool_result")
+
+    if not is_number(lo) or not is_number(hi) do
+      {%{}, []}
+    else
+      look = fn kind, need, a, b, cmp ->
+        need
+        |> Enum.sort()
+        |> Enum.chunk_every(200)
+        |> Enum.flat_map(fn part ->
+          ph = Enum.map_join(1..length(part), ",", &"?#{&1 + 4}")
+          sql =
+            "SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 AND json_extract(data, '$.kind') = ?2 " <>
+              "AND json_extract(data, '$.ord') #{cmp_sql(cmp)} AND json_extract(data, '$.body.tool.call_id') IN (#{ph}) " <>
+              "ORDER BY json_extract(data, '$.ord')"
+
+          case q(sql, [nid, kind, a, b | part], t) do
+            {:ok, rows} -> Enum.map(rows, fn [d] -> d |> JSON.decode!() |> clean_entry() end)
+            _ -> []
+          end
+        end)
+      end
+
+      ext_res =
+        look.("tool_result", MapSet.difference(calls, results), hi, hi + @pair_span, :after)
+        |> Map.new(&{cid.(&1), &1})
+
+      ext_calls = look.("tool_call", MapSet.difference(results, calls), lo - @pair_span, lo, :before) |> Enum.map(cid) |> Enum.uniq()
+      {ext_res, ext_calls}
+    end
+  end
+
+  defp cmp_sql(:after), do: "> ?3 AND json_extract(data, '$.ord') <= ?4"
+  defp cmp_sql(:before), do: ">= ?3 AND json_extract(data, '$.ord') < ?4"
 
   @doc "Open asks addressed by `nid` (oldest first)."
   @spec open_asks(nid, opts) :: result([row])

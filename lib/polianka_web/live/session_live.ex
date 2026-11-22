@@ -333,7 +333,7 @@ defmodule PoliankaWeb.SessionLive do
         entries = if first? or not is_number(cur), do: entries, else: Enum.filter(entries, &(not is_number(g(&1, :ord)) or g(&1, :ord) >= cur))
         entries = if keep, do: Enum.filter(entries, keep), else: entries
         entries = PoliankaWeb.Read.Timeline.merge(entries, socket.assigns.cards, complete: first? and g(page, :cursor) == nil, open_last: first?)
-        {paired, socket} = pair(entries, socket)
+        {paired, socket} = pair(entries, socket, page)
         socket = Enum.reduce(paired, socket, &stream_insert(&2, :entries, &1, limit: -@max_dom))
         socket = assign(socket, cache_us: cache_track(socket.assigns.cache_us, entries))
         top = entries |> Enum.map(&g(&1, :ord)) |> Enum.reject(&is_nil/1) |> Enum.max(fn -> socket.assigns.top end)
@@ -353,12 +353,16 @@ defmodule PoliankaWeb.SessionLive do
   # A tool call and its result are one row (keyed by call id, like the Python hub): the call carries
   # its result (`_res`), the result entry stays in the stream as a hidden placeholder. A result whose
   # call arrived in an earlier batch re-inserts that call (same dom id, updates in place).
-  defp pair(entries, socket) do
+  # B87: a pair the page window cuts in two stays one row: `ext_results` (results stored after the page) attach
+  # to their calls, a result whose call lies before the page (`ext_calls`) is hidden until that page loads.
+  defp pair(entries, socket, page \\ %{}) do
     cid = fn e -> g(g(g(e, :body) || %{}, :tool) || %{}, :call_id) end
     kind = fn e -> to_string(g(e, :kind)) end
-    results = for e <- entries, kind.(e) == "tool_result", c = cid.(e), into: %{}, do: {c, e}
+    ext = g(page, :ext_results) || %{}
+    results = for e <- entries, kind.(e) == "tool_result", c = cid.(e), into: ext, do: {c, e}
     known = socket.assigns[:calls] || %{}
     in_batch = for e <- entries, kind.(e) == "tool_call", c = cid.(e), into: MapSet.new(), do: c
+    before = MapSet.new(g(page, :ext_calls) || [])
 
     paired =
       Enum.flat_map(entries, fn e ->
@@ -373,6 +377,7 @@ defmodule PoliankaWeb.SessionLive do
             cond do
               MapSet.member?(in_batch, c) -> [Map.put(e, :_folded, true)]
               call = known[c] -> [Map.put(call, :_res, e), Map.put(e, :_folded, true)]
+              MapSet.member?(before, c) -> [Map.put(e, :_folded, true)]
               true -> [e]
             end
 
@@ -508,7 +513,7 @@ defmodule PoliankaWeb.SessionLive do
       {:ok, page} ->
         entries = g(page, :entries) || []
         entries = PoliankaWeb.Read.Timeline.merge(entries, socket.assigns.cards, complete: g(page, :cursor) == nil, newest: false)
-        {paired, socket} = pair(entries, socket)
+        {paired, socket} = pair(entries, socket, page)
         socket = paired |> Enum.reverse() |> Enum.reduce(socket, &stream_insert(&2, :entries, &1, at: 0))
         socket = assign(socket, cache_us: cache_track(socket.assigns.cache_us, entries))
         lo = card_lo(entries, g(page, :cursor))
