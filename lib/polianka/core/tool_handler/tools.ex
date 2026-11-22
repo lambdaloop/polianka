@@ -239,6 +239,8 @@ defmodule Polianka.Core.ToolHandler.Tools do
   # hub_spawn (children.ts spawn): session.spawned; launching the process is the edge's job
   def build("hub_spawn", a, ctx) do
     limit = live_limit(ctx)
+    parent_mode = if root?(ctx), do: nil, else: g(Db.get(ctx.proj, "sessions", ctx.session), "mode")
+    plan = Polianka.Core.ToolHandler.SpawnPlan.resolve(a, parent_mode, ctx[:actor])
 
     cond do
       not root?(ctx) and ctx[:actor] != "human" ->
@@ -253,7 +255,12 @@ defmodule Polianka.Core.ToolHandler.Tools do
       (host = spawn_host(a, ctx)) && match?({:error, _}, edge_up(host)) ->
         {:error, "hub_spawn: " <> elem(edge_up(host), 1)}
 
+      # C2/C4: mode, role and access resolved and validated before anything is written
+      match?({:error, _}, plan) ->
+        {:error, "hub_spawn: " <> elem(plan, 1)}
+
       true ->
+      {:ok, plan} = plan
       sid = oid(ctx, "s")
       parent = Db.get(ctx.proj, "sessions", ctx.session)
       name = a["name"] || "child-#{String.slice(ctx.key, -6, 6)}"
@@ -261,9 +268,11 @@ defmodule Polianka.Core.ToolHandler.Tools do
       s =
         %{"id" => sid, "name" => name, "title" => a["title"], "parent" => ctx.session, "depth" => (g(parent, "depth") || 0) + 1,
           "kind" => a["harness"] || "jcode", "status" => "idle", "model" => a["model"], "thinking" => a["thinking"],
-          "mode" => a["mode"], "role" => a["role"], "created_at" => ctx.ts}
+          "mode" => plan.mode, "role" => plan.role, "created_at" => ctx.ts}
         |> Enum.reject(fn {_, v} -> v == nil end)
         |> Map.new()
+        # C8: session.spawned carries the resolved access; the sandbox state follows in the edge's sandbox.changed
+        |> Map.merge(%{"access" => plan.access, "sandbox" => nil})
 
       p = %{"session" => s, "task_card_ref" => nil, "task_excerpt" => a["task"] && trunc(a["task"], 300), "actor" => ctx.session, "spawn" => Map.take(a, ~w(task context done_when access start thread waiting_on effort))}
       host = spawn_host(a, ctx)
@@ -271,7 +280,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
       # the launch goes to the host edge's link as an idempotent command (key = the session id)
       routed =
-        case host && EdgeCore.command(host, "spawn:" <> sid, %{"op" => "spawn", "session" => sid, "spawn" => p["spawn"], "name" => name, "topic" => ctx.topic, "parent" => ctx.session, "role" => a["role"], "mode" => a["mode"], "model" => a["model"], "thinking" => a["thinking"]}, 600_000, edge_core()) do
+        case host && EdgeCore.command(host, "spawn:" <> sid, %{"op" => "spawn", "session" => sid, "spawn" => p["spawn"], "name" => name, "topic" => ctx.topic, "parent" => ctx.session, "role" => plan.role, "mode" => plan.mode, "access" => plan.access, "model" => a["model"], "thinking" => a["thinking"]}, 600_000, edge_core()) do
           nil -> :ok
           {:ok, _} -> :ok
           e -> e

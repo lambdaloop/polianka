@@ -1,0 +1,134 @@
+defmodule Polianka.Core.ToolHandler.SpawnPlan do
+  @moduledoc """
+  hub_spawn plan (TS children.ts `plan`, access/index.ts `normalizeAccess`): the child's
+  mode, role and access, validated before anything is written. Pure.
+
+      SpawnPlan.resolve(args, parent_mode, actor) #=> {:ok, %{mode, role, access}} | {:error, msg}
+
+  * mode: the given one, else the caller's mode (a root caller: research). Unknown → error.
+  * a non-human caller may not spawn treevee (kind_not_allowed); build is started by Lili,
+    the manager or another build session.
+  * role: a build caller's build children default to worker, otherwise the mode's default
+    child role; a role that doesn't fit the mode falls back to that default.
+  * access: the mode/role template with the given fields validated over it (errors listed);
+    a build non-reviewer also writes dev/specs/** (D56).
+  """
+  alias Polianka.Root.{Access, PromptKinds, PromptError}
+
+  @nets ~w(off hub-only on)
+  @fields "an object {write, commit, network, jobs, data_write, confirm_deletes, notes}"
+
+  def resolve(a, parent_mode, actor) do
+    with :ok <- allowed(a, a["mode"] || parent_mode, parent_mode, actor),
+         {:ok, mode} <- mode(a["mode"] || parent_mode) do
+      role = role(a["role"], mode, parent_mode)
+
+      with {:ok, access} <- access(a["access"], mode, role),
+           do: {:ok, %{mode: mode, role: role, access: dev_specs(access, mode, role)}}
+    end
+  end
+
+  defp mode(m) do
+    {:ok, PromptKinds.normalize_mode!(m || "research")}
+  rescue
+    PromptError -> {:error, "mode: unknown #{m} (research, ops, build or studio)"}
+  end
+
+  defp allowed(a, mode, parent_mode, actor) do
+    cond do
+      actor == "human" -> :ok
+      a["mode"] == "treevee" or a["role"] == "treevee_init" -> {:error, "kind_not_allowed: only Lili starts treevee sessions"}
+      mode == "build" and parent_mode not in [nil, "build"] -> {:error, "kind_not_allowed: only Lili, the manager or a build session may spawn a build session"}
+      true -> :ok
+    end
+  end
+
+  defp role(given, mode, parent_mode) do
+    dflt = if mode == "build" and parent_mode == "build", do: "worker", else: PromptKinds.default_child_role!(mode)
+    if is_binary(given) and given != "" and PromptKinds.role_allowed?(mode, given, false),
+      do: PromptKinds.normalize_role!(given),
+      else: dflt
+  end
+
+  @doc "normalizeAccess: the template for mode/role with `raw` validated over it."
+  def access(raw, mode, role) do
+    t = Access.template_for(mode, role)
+
+    case decode(raw) do
+      nil -> {:ok, t}
+      r when is_map(r) -> fields(r, t)
+      _ -> {:error, "access: " <> @fields}
+    end
+  end
+
+  defp decode(s) when is_binary(s) do
+    case String.trim(s) do
+      "" -> nil
+      v -> case JSON.decode(v), do: ({:ok, m} -> m; _ -> :bad)
+    end
+  end
+
+  defp decode(x), do: x
+
+  defp fields(r, t) do
+    {errs, list} = {[], fn k, d, errs -> list(r, k, d, errs) end}
+    {read, errs} = list.("read", t["read"] || ["**"], errs)
+    {write, errs} = list.("write", t["write"], errs)
+    {hosts, errs} = list.("job_hosts", t["job_hosts"] || [], errs)
+    {dw, errs} = list.("data_write", t["data_write"], errs)
+
+    net = if r["network"] == nil, do: t["network"], else: r["network"] |> to_string() |> String.trim() |> String.downcase() |> String.replace(~r/^(hub|hub_only)$/, "hub-only")
+    errs = if net in @nets, do: errs, else: errs ++ ["network: off | hub-only | on (got #{r["network"]})"]
+    {cwd, errs} = cwd(r["cwd"], errs)
+    errs = errs ++ for p <- dw, not String.starts_with?(p, "/"), do: "data_write: absolute paths under data roots (got #{p})"
+
+    a = %{"read" => read, "write" => write, "commit" => bool(r["commit"], t["commit"]), "network" => (if net in @nets, do: net, else: t["network"]),
+          "jobs" => bool(r["jobs"], t["jobs"]), "job_hosts" => Enum.map(hosts, &String.downcase/1), "data_write" => dw,
+          "confirm_deletes" => bool(r["confirm_deletes"], t["confirm_deletes"] || false),
+          "notes" => if(r["notes"] in [nil, ""], do: nil, else: r["notes"] |> to_string() |> String.slice(0, 500))}
+    a = if cwd, do: Map.put(a, "cwd", cwd), else: a
+
+    notes = for {k, v} <- (if is_map(r["write_notes"]), do: r["write_notes"], else: %{}), is_binary(v), String.trim(v) != "", k in write or k in dw,
+              into: %{}, do: {k, v |> String.trim() |> String.slice(0, 200)}
+    a = if notes != %{}, do: Map.put(a, "write_notes", notes), else: a
+
+    if errs == [], do: {:ok, a}, else: {:error, "access: " <> Enum.join(errs, "; ")}
+  end
+
+  defp list(r, k, d, errs) do
+    case r[k] do
+      nil -> {d, errs}
+      s when is_binary(s) -> {[s] |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")) |> Enum.uniq(), errs}
+      l when is_list(l) ->
+        if Enum.all?(l, &is_binary/1),
+          do: {l |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")) |> Enum.uniq(), errs},
+          else: {d, errs ++ ["#{k}: a list of strings"]}
+      _ -> {d, errs ++ ["#{k}: a list of strings"]}
+    end
+  end
+
+  defp cwd(nil, errs), do: {nil, errs}
+  defp cwd(c, errs) when is_binary(c) do
+    v = c |> String.trim() |> String.trim_trailing("/")
+    cond do
+      v in ["", "."] -> {nil, errs}
+      String.starts_with?(v, "/") or ".." in Path.split(v) -> {nil, errs ++ ["cwd: a folder relative to the root folder (got #{c})"]}
+      true -> {v, errs}
+    end
+  end
+  defp cwd(c, errs), do: {nil, errs ++ ["cwd: a folder relative to the root folder (got #{inspect(c)})"]}
+
+  defp bool(nil, d), do: d
+  defp bool(v, _) when is_boolean(v), do: v
+  defp bool(v, d) when is_binary(v), do: (case String.downcase(v), do: ("true" -> true; "false" -> false; _ -> d))
+  defp bool(_, d), do: d
+
+  # D56: a builder drafts its spec in dev/specs (hub_spec): a listed write with a note
+  defp dev_specs(a, "build", role) when role != "reviewer" do
+    if Enum.any?(a["write"], &(&1 in ["**", "dev/**", "dev/specs/**"])),
+      do: a,
+      else: a |> Map.update!("write", &(&1 ++ ["dev/specs/**"])) |> Map.update("write_notes", %{"dev/specs/**" => "build spec drafts (hub_spec)"}, &Map.put(&1, "dev/specs/**", "build spec drafts (hub_spec)"))
+  end
+
+  defp dev_specs(a, _, _), do: a
+end
