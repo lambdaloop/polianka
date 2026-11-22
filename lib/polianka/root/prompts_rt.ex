@@ -49,6 +49,16 @@ defmodule Polianka.Root.PromptsRt do
     end
   end
 
+  @doc "The manager's card gets who-waits-on-whom (TS root.ts lines(null)) when the view carries `obligation_lines`."
+  def with_obligations(st, sid, card) do
+    root = st["root_sid"]
+
+    case st["obligation_lines"] do
+      [_ | _] = ls when sid == root -> card <> "\n\n" <> Enum.join(ls, "\n")
+      _ -> card
+    end
+  end
+
   @doc "HH:MM of `ms` in local time (TS formats with the host's timezone). `offset_min` overrides the host zone (tests, a topic's configured zone)."
   def local_hhmm(ms, offset_min \\ nil)
 
@@ -139,7 +149,7 @@ defmodule Polianka.Root.PromptsRt do
       explore: root? and !!st["explore"], access: access,
       models: if(root?, do: st["models_line"], else: nil),
       sections: %{
-        polianka_ledger_card: with_actions(st, sid, card_for(st, sid).text),
+        polianka_ledger_card: with_obligations(st, sid, with_actions(st, sid, card_for(st, sid).text)),
         polianka_task: task,
         polianka_presence: presence_section(st, sid)
       },

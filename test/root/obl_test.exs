@@ -1,0 +1,184 @@
+defmodule Polianka.Root.OblTest do
+  use ExUnit.Case, async: false
+  alias Polianka.Root.{AuditScan, Obligations, PromptsRt, Server, Sweep, Text}
+
+  setup do
+    unless Process.whereis(Polianka.Tasks), do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
+    dir = Path.join(System.tmp_dir!(), "root-obl-#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf(dir) end)
+    %{dir: dir}
+  end
+
+  defp start(dir, extra) do
+    {:ok, pid} = Server.start_link(Keyword.merge([topic: "t", root_sid: "mgr", dir: dir, sweep_ms: 3_600_000, group_wait_ms: 0,
+                                                   deliver: {Server, :no_deliver, []}], extra))
+    Process.unlink(pid)
+    pid
+  end
+
+  defp saved(dir) do
+    case File.read(Path.join(dir, "root.json")) do
+      {:ok, b} -> JSON.decode!(b)
+      _ -> %{"pending" => [], "obligations" => %{}}
+    end
+  end
+
+  defp eventually(f, n \\ 100) do
+    cond do
+      f.() -> :ok
+      n == 0 -> flunk("condition never held")
+      true -> Process.sleep(20); eventually(f, n - 1)
+    end
+  end
+
+  # ------------------------------------------------------------ obligations store
+
+  describe "obligations writers" do
+    test "waiting, satisfy, needs, ack, messages, forget" do
+      t0 = 1_700_000_000_000
+      st = Obligations.new() |> Obligations.declare_waiting("a", ["b", "c", "a"], t0)
+      assert Obligations.waiting_on(st, "a") == ["b", "c"]
+      assert Obligations.dependents(st, "b") == ["a"]
+      {who, st} = Obligations.satisfy(st, "b")
+      assert who == ["a"] and Obligations.waiting_on(st, "a") == ["c"]
+
+      st = Obligations.note_needs(st, %{"session" => "k", "reason" => "blocked", "takeaway" => "need key"}, t0)
+      assert st["needs"]["k"]["acked_at"] == nil
+      st = Obligations.ack_manager(st, t0 + 1000)
+      assert st["needs"]["k"]["acked_at"] == Text.iso(t0 + 1000)
+
+      st = Obligations.note_message(st, "k", "hi   there", t0) |> Obligations.note_message("k", "again", t0)
+      assert [%{"from" => "k", "text" => "again"}] = st["msgs"]
+      st = Obligations.answered(st, "k")
+      assert st["msgs"] == [] and st["needs"] == %{}
+
+      st = Obligations.forget(st, "c")
+      assert Obligations.waiting_on(st, "a") == []
+    end
+  end
+
+  test "reports write needs; done satisfies waiters; root turn acks; view and manager card show it", %{dir: dir} do
+    s = start(dir, [])
+    :ok = Server.declare_waiting(s, "x", ["k"])
+    :ok = Server.report(s, %{"session" => "k", "name" => "kid", "reason" => "blocked", "takeaway" => "need a token"})
+    obl = saved(dir)["obligations"]
+    assert obl["needs"]["k"]["reason"] == "blocked"
+
+    :ok = Server.put_obligation_children(s, [%{"id" => "k", "name" => "kid", "status" => "idle"}, %{"id" => "x", "name" => "ex", "status" => "idle"}])
+    v = Server.root_view(s, [])
+    assert Enum.any?(v["obligations"], &(&1["owner"] == "k" and &1["owed_by"] == "mgr"))
+    assert ["Who waits on whom:" | _] = v["obligation_lines"]
+    assert PromptsRt.with_obligations(v, "mgr", "CARD") =~ "Who waits on whom:"
+    assert PromptsRt.with_obligations(v, "k", "CARD") == "CARD"
+
+    :ok = Server.turn_started(s, "mgr")
+    assert saved(dir)["obligations"]["needs"]["k"]["acked_at"]
+
+    :ok = Server.report(s, %{"session" => "k", "name" => "kid", "reason" => "done", "takeaway" => "ok"})
+    obl = saved(dir)["obligations"]
+    assert obl["needs"] == %{} and obl["waits"] == %{}
+
+    :ok = Server.note_message(s, "x", "question?")
+    assert [%{"from" => "x"}] = saved(dir)["obligations"]["msgs"]
+    :ok = Server.answered(s, "x")
+    assert saved(dir)["obligations"]["msgs"] == []
+    GenServer.stop(s)
+  end
+
+  test "a child's failed-for-good turn records a need", %{dir: dir} do
+    s = start(dir, [])
+    Server.turn_ended(s, "k", %{"outcome" => "aborted", "name" => "kid", "last_text" => "gave up"})
+    assert saved(dir)["obligations"]["needs"]["k"]["reason"] == "aborted"
+    GenServer.stop(s)
+  end
+
+  # ------------------------------------------------------------ stuck proposals
+
+  describe "stuck proposal sweep" do
+    @now 1_700_000_000_000
+    defp iso(ms_ago), do: Text.iso(@now - ms_ago)
+
+    test "plan: cancelled card resolves, answered-but-not-started and old open resurface, fresh untouched" do
+      props = [
+        %{"id" => "p1", "state" => "open", "ask" => "a1", "node" => "mgr", "name" => "one", "created_at" => iso(1000)},
+        %{"id" => "p2", "state" => "open", "ask" => "a2", "node" => "mgr", "name" => "two", "created_at" => iso(1000)},
+        %{"id" => "p3", "state" => "open", "node" => "mgr", "name" => "three", "created_at" => iso(Sweep.open_stuck_ms() + 1)},
+        %{"id" => "p4", "state" => "open", "node" => "mgr", "name" => "four", "created_at" => iso(1000)},
+        %{"id" => "p5", "state" => "resolved", "ask" => "a1", "node" => "mgr", "created_at" => iso(10 * 86_400_000)}
+      ]
+      asks = [%{"id" => "a1", "status" => "cancelled"}, %{"id" => "a2", "status" => "answered", "closed_at" => iso(Sweep.start_stuck_ms() + 1)}]
+      plan = Sweep.plan(props, asks, @now)
+      assert [{:resolve, %{"id" => "p1"}, %{"outcome" => "cancelled", "by" => "system", "ask" => "a1"}},
+              {:resurface, %{"id" => "p2"}, "proposal:p2:start", l2}, {:resurface, %{"id" => "p3"}, "proposal:p3:open", _}] = plan
+      assert l2 =~ "Proposal two is stuck"
+      assert [{:resolve, _, _}] = Sweep.plan(props, asks, @now, ["proposal:p2:start", "proposal:p3:open"])
+    end
+
+    def read_rows(table), do: (if table == "proposals", do: [%{"id" => "p1", "state" => "open", "ask" => "a1", "node" => "mgr", "name" => "one", "created_at" => "2020-01-01T00:00:00.000Z"}], else: [%{"id" => "a1", "status" => "answered", "closed_at" => "2020-01-01T00:00:00.000Z"}])
+    def emit(pid, type, node, payload), do: send(pid, {:emitted, type, node, payload})
+
+    test "the :sweep timer surfaces a stuck proposal to the manager once", %{dir: dir} do
+      s = start(dir, proposals: %{read: {__MODULE__, :read_rows, []}, emit: {__MODULE__, :emit, [self()]}})
+      send(s, :sweep)
+      eventually(fn -> Enum.any?(saved(dir)["pending"], &(&1["key"] == "proposal:p1:start")) end)
+      send(s, :sweep)
+      Process.sleep(100)
+      assert saved(dir)["obligations"]["surfaced"]["proposal:p1:start"]
+      assert Enum.count(saved(dir)["pending"], &(&1["key"] == "proposal:p1:start")) == 1
+      GenServer.stop(s)
+    end
+  end
+
+  # ------------------------------------------------------------ audit card
+
+  describe "tracked-code audit" do
+    test "pure parts" do
+      out = Enum.join([" M lib/a.ex", "?? new.txt", "R  b2.ex", "b.ex", " M dev/x.md", " M .pi/y"], <<0>>) <> <<0>>
+      assert AuditScan.parse_status(out) == ["lib/a.ex", "new.txt", "b2.ex"]
+      assert AuditScan.fresh(nil, ["a"]) == []
+      assert AuditScan.fresh(["a"], ["a", "b"]) == ["b"]
+      assert AuditScan.unauthorized(["lib/a.ex", "src/b.ex", "x.md"], [%{"write" => ["lib/"]}, %{"write" => ["*.md"]}]) == ["src/b.ex"]
+      a = AuditScan.ask(["src/b.ex"], [%{"id" => "k", "name" => "kid"}], "dev/guards/p.patch", "mgr", 1_700_000_000_000)
+      assert a["session"] == "k" and a["kind"] == "review"
+      assert Enum.map(a["options"], & &1["id"]) == ["keep", "revert", "worktree"]
+      assert hd(a["options"])["label"] == "It's fine"
+      assert AuditScan.ask(["x"], [], "p", "mgr", 1)["session"] == "mgr"
+    end
+
+    def sessions, do: [%{"id" => "k", "name" => "kid", "write" => ["allowed/"]}]
+
+    test "a turn end opens the card for an out-of-access change in a git checkout", %{dir: dir} do
+      repo = Path.join(dir, "repo")
+      File.mkdir_p!(Path.join(repo, "allowed"))
+      git = fn args -> {_, 0} = System.cmd("git", ["-C", repo | args], stderr_to_stdout: true) end
+      {_, 0} = System.cmd("git", ["init", "-q", repo])
+      git.(["config", "user.email", "t@t"]); git.(["config", "user.name", "t"])
+      File.write!(Path.join(repo, "code.ex"), "a\n")
+      File.write!(Path.join(repo, "allowed/x.ex"), "a\n")
+      git.(["add", "."]); git.(["commit", "-qm", "init"])
+
+      clock = :counters.new(1, [])
+      :counters.put(clock, 1, 1_700_000_000_000)
+      s = start(Path.join(dir, "st"), now: fn -> :counters.get(clock, 1) end,
+                audit: %{repo: repo, sessions: {__MODULE__, :sessions, []}, emit: {__MODULE__, :emit, [self()]}})
+
+      # first scan only takes the snapshot
+      Server.turn_ended(s, "k", %{"outcome" => "done"})
+      eventually(fn -> Map.has_key?(saved(Path.join(dir, "st"))["obligations"], "audit_snapshot") end)
+      refute_received {:emitted, _, _, _}
+
+      File.write!(Path.join(repo, "code.ex"), "b\n")
+      File.write!(Path.join(repo, "allowed/x.ex"), "b\n")
+      :counters.add(clock, 1, 11_000)
+      Server.turn_ended(s, "k", %{"outcome" => "done"})
+      assert_receive {:emitted, "ask.created", "k", ask}, 5_000
+      assert ask["audit"]["paths"] == ["code.ex"]
+      assert File.read!(Path.join(repo, ask["audit"]["patch"])) =~ "+b"
+
+      # throttled: a turn end within 10 s does not scan
+      Server.turn_ended(s, "k", %{"outcome" => "done"})
+      refute_receive {:emitted, _, _, _}, 300
+      GenServer.stop(s)
+    end
+  end
+end

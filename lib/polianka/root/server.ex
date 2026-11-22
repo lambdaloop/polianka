@@ -61,6 +61,16 @@ defmodule Polianka.Root.Server do
   def record_wake(s, source, detail), do: GenServer.call(s, {:wake, source, detail}, @call_ms)
   @doc "Apply `fun` to the obligations store (`%{waits needs msgs nudged}`), e.g. note a need or a message."
   def update_obligations(s, fun), do: GenServer.call(s, {:obligations, fun}, @call_ms)
+  @doc "`from` messaged the manager (it owes an answer until `answered/2`)."
+  def note_message(s, from, text), do: GenServer.call(s, {:obl, :message, [from, text]}, @call_ms)
+  @doc "The manager answered `to` (message/follow-up sent to it): its message and need are settled."
+  def answered(s, to), do: GenServer.call(s, {:obl, :answered, [to]}, @call_ms)
+  @doc "`sid` ended or was removed: nothing is owed to or by it."
+  def forget(s, sid), do: GenServer.call(s, {:obl, :forget, [sid]}, @call_ms)
+  @doc "`sid` waits on `targets` (session ids; spawn/hub_status waiting_on)."
+  def declare_waiting(s, sid, targets), do: GenServer.call(s, {:obl, :declare_waiting, [sid, List.wrap(targets)]}, @call_ms)
+  @doc "Children (session maps `id status name pending_inputs run`) the overdue sweep looks at."
+  def put_obligation_children(s, kids), do: put_view(s, %{"obligation_children" => Obligations.children(kids)})
   def append_ledger(s, lines), do: GenServer.call(s, {:ledger, List.wrap(lines)}, @call_ms)
   @doc "Merge prompt-view fields (topic, presence, autonomy, actions, tv, models_line, root_model ...)."
   def put_view(s, map), do: GenServer.call(s, {:view, map}, @call_ms)
@@ -162,20 +172,54 @@ defmodule Polianka.Root.Server do
       end
 
     if plan && plan["in_s"], do: Logger.info("root #{st.topic}: #{sid} turn failed (#{t["error"]}); auto-resume #{plan["attempts"] + 1} in #{AutoResume.in_text(plan["in_s"])}")
-    st = %{st | resume: res}
-    st = if sid != st.root_sid, do: queue(st, Items.turn_end(sid, t, plan, n), "report:#{sid}", false), else: st
+    st = %{st | resume: res} |> audit(sid)
+    it = if sid != st.root_sid, do: Items.turn_end(sid, t, plan, n)
+    st = if sid != st.root_sid, do: queue(st, it, "report:#{sid}", false), else: st
+    st = if it && it["needs"], do: %{st | obl: Obligations.note_needs(st.obl, it["item"], n)}, else: st
     {:reply, plan, st |> save() |> arm_resume()}
   end
 
   def handle_call({:turn_started, sid}, _f, st) do
     st = %{st | resume: AutoResume.started(st.resume, sid)}
-    st = if sid == st.root_sid, do: release(st), else: st
+    st = if sid == st.root_sid, do: release(%{st | obl: Obligations.ack_manager(st.obl, now(st))}), else: st
     {:reply, :ok, st |> save() |> arm_resume() |> arm()}
   end
 
   def handle_call({:report, r}, _f, st) do
     r = Map.new(r, fn {k, v} -> {to_string(k), v} end)
-    {:reply, :ok, st |> queue(Items.report(r, now(st)), "report:#{r["session"]}", true) |> save()}
+    {:reply, :ok, st |> queue(Items.report(r, now(st)), "report:#{r["session"]}", true) |> note_report(r) |> save()}
+  end
+
+  # a stuck proposal the sweep task found: queued for the manager once per key
+  def handle_call({:surfaced, key, line}, _f, st) do
+    seen = (st.obl || %{})["surfaced"] || %{}
+
+    if Map.has_key?(seen, key) do
+      {:reply, false, st}
+    else
+      it = %{"key" => key, "kind" => "line", "needs" => true, "at" => Polianka.Root.Text.iso(now(st)), "line" => line, "item" => %{}}
+      st = %{st | obl: Map.put(st.obl || %{}, "surfaced", Map.put(seen, key, Polianka.Root.Text.iso(now(st))))}
+      {:reply, true, st |> queue(it, nil, false) |> save()}
+    end
+  end
+
+  # the audit scan's snapshot of changed paths, swapped under the repo lock (persisted in obl)
+  def handle_call({:audit_swap, cur}, _f, st) do
+    obl = st.obl || %{}
+    {:reply, obl["audit_snapshot"], save(%{st | obl: Map.put(obl, "audit_snapshot", cur)})}
+  end
+
+  def handle_call({:obl, op, args}, _f, st) do
+    obl = st.obl || Obligations.new()
+
+    obl =
+      case op do
+        :message -> apply(Obligations, :note_message, [obl | args] ++ [now(st)])
+        :declare_waiting -> apply(Obligations, :declare_waiting, [obl | args] ++ [now(st)])
+        op when op in [:answered, :forget] -> apply(Obligations, op, [obl | args])
+      end
+
+    {:reply, :ok, save(%{st | obl: obl})}
   end
 
   def handle_call({:action, a}, _f, st) do
@@ -252,6 +296,7 @@ defmodule Polianka.Root.Server do
     {stale, _keep} = Enum.split_with(st.q.inflight, &(t - (Polianka.Root.Text.parse_iso_ms(&1["sent_at"]) || 0) > st.q.redeliver_ms and not in_task?(st, &1["id"]) and not (watched? and &1["accepted"])))
     st = Enum.reduce(stale, st, &unsend(&2, &1["id"]))
     st = overdue(st)
+    st = proposal_sweep(st)
     st = stale_tick(st)
     {_, st} = do_flush(st, false)
     {:noreply, st}
@@ -503,8 +548,7 @@ defmodule Polianka.Root.Server do
   defp overdue(%{root_sid: nil} = st), do: st
 
   defp overdue(st) do
-    v = %{root_sid: st.root_sid, asks: st.view["asks"] || [], actions_queued: st.view["actions_queued"] || [],
-          children: st.view["obligation_children"] || [], store: st.obl}
+    v = obl_view(st)
 
     case Obligations.take_overdue(v, now(st)) do
       {[], _} -> st
@@ -514,6 +558,76 @@ defmodule Polianka.Root.Server do
                  "line" => "Overdue, waiting on you:\n" <> Enum.join(lines, "\n")}
         {_, _, recs} = Wakes.record(st.wakes, "overdue", Enum.map_join(over, ", ", & &1["id"]), now(st))
         %{st | obl: store, wakes: recs, q: MgrQueue.add(st.q, item)} |> save()
+    end
+  end
+
+  # children.ts 2273-2283: a report satisfies those waiting on the child; for the manager it records or
+  # clears the need (an errored report being auto-resumed changes nothing yet).
+  defp note_report(st, r) do
+    sid = r["session"]
+    obl = st.obl || Obligations.new()
+    obl = if r["reason"] == "done", do: elem(Obligations.satisfy(obl, sid), 1), else: obl
+
+    obl =
+      cond do
+        r["retrying"] == true and r["reason"] == "errored" -> obl
+        r["reason"] in ["blocked", "errored", "aborted"] or r["next"] == "manager" -> Obligations.note_needs(obl, r, now(st))
+        true -> Obligations.clear_needs(obl, sid)
+      end
+
+    %{st | obl: obl}
+  end
+
+  defp obl_view(st) do
+    %{root_sid: st.root_sid, asks: st.view["asks"] || [], actions_queued: st.view["actions_queued"] || [],
+      children: st.view["obligation_children"] || [], store: st.obl}
+  end
+
+  # o[:proposals] = %{read: {m, f, a} (table -> rows), emit: {m, f, a} (type, node, payload)}: projection
+  # reads and event appends run in a task, never in this loop
+  defp proposal_sweep(st) do
+    case st.o[:proposals] do
+      %{read: _, emit: _} = o ->
+        me = self()
+        seen = Map.keys((st.obl || %{})["surfaced"] || %{})
+        o = Map.put(o, :now, now(st))
+
+        run_task(fn ->
+          {_, lines} = Polianka.Root.Sweep.run(o, seen)
+          Enum.each(lines, &GenServer.call(me, {:surfaced, &1["key"], &1["line"]}, @call_ms))
+        end)
+
+        st
+
+      _ -> st
+    end
+  end
+
+  # o[:audit] = %{repo, sessions: {m, f, a} (-> [%{id name write}]), emit: {m, f, a}}: after a turn ends,
+  # open the tracked-code audit card (AuditScan) in a task, throttled like TS (10 s)
+  defp audit(st, sid) do
+    a = st.o[:audit]
+    last = (st.obl || %{})["audit_at"] || 0
+    n = now(st)
+
+    if is_map(a) and n - last >= Polianka.Root.AuditScan.throttle_ms() do
+      me = self()
+      root = st.root_sid
+
+      run_task(fn ->
+        o = %{repo: a.repo, sessions: cb(a.sessions, []), suspect_sids: [sid], root_sid: root, now: n, emit: a[:emit],
+              swap: &GenServer.call(me, {:audit_swap, &1}, @call_ms)}
+
+        case Polianka.Root.AuditScan.scan(o) do
+          {:ok, _, nil} -> :ok
+          {:ok, _, ask} -> Logger.info("root: audit card #{ask["id"]} for #{inspect(get_in(ask, ["audit", "paths"]))}")
+          e -> Logger.info("root: audit scan skipped: #{inspect(e, limit: 5)}")
+        end
+      end)
+
+      %{st | obl: Map.put(st.obl || %{}, "audit_at", n)}
+    else
+      st
     end
   end
 
@@ -538,6 +652,17 @@ defmodule Polianka.Root.Server do
       st.view
     )
     |> Map.merge(%{"root_sid" => st.root_sid, "children" => children, "ledger_lines" => st.ledger, "now" => now(st)})
+    |> Map.merge(obl_fields(st))
+  end
+
+  # TS root.ts: who waits on whom (recovery briefing / compaction refresh) and the manager's waiting_on
+  defp obl_fields(%{root_sid: nil}), do: %{}
+
+  defp obl_fields(st) do
+    v = obl_view(st)
+    n = now(st)
+    %{"obligations" => Obligations.list(v, n), "obligation_lines" => Obligations.lines(v, nil, n),
+      "manager_waiting_on" => Obligations.for_session(v, st.root_sid, n)}
   end
 
   defp save(st) do

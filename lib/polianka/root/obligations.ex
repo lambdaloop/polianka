@@ -148,6 +148,80 @@ defmodule Polianka.Root.Obligations do
     end
   end
 
+  # ------------------------------------------------------------ store writers (obligations.ts stored facts)
+  # Pure edits of the store map `%{"waits", "needs", "msgs", "nudged"}`; the Root.Server owns and saves it.
+
+  @doc "Empty store."
+  def new, do: %{"waits" => %{}, "needs" => %{}, "msgs" => [], "nudged" => %{}}
+
+  defp waits(st), do: Map.new(pairs(st["waits"]))
+  defp needs(st), do: Map.new(pairs(st["needs"]))
+
+  @doc "`waiting_on` (spawn / hub_status): replaces `sid`'s list with resolved session ids (`since` kept for old targets)."
+  def declare_waiting(st, sid, targets, now) do
+    prev = Map.new((waits(st)[sid] || []), &{&1["target"], &1["since"]})
+    next = targets |> Enum.reject(&(&1 == sid)) |> Enum.uniq() |> Enum.map(&%{"target" => &1, "since" => prev[&1] || Text.iso(now)})
+    w = if next == [], do: Map.delete(waits(st), sid), else: Map.put(waits(st), sid, next)
+    Map.put(st, "waits", w)
+  end
+
+  def waiting_on(st, sid), do: Enum.map(waits(st)[sid] || [], & &1["target"])
+
+  @doc "Sessions that declared they wait on `target`."
+  def dependents(st, target), do: for({sid, ws} <- waits(st), Enum.any?(ws, &(&1["target"] == target)), do: sid)
+
+  @doc "`target` finished: those waiting on it no longer wait. Returns {who, store}."
+  def satisfy(st, target) do
+    who = dependents(st, target)
+
+    w =
+      Enum.reduce(who, waits(st), fn sid, acc ->
+        case Enum.reject(acc[sid], &(&1["target"] == target)) do
+          [] -> Map.delete(acc, sid)
+          rest -> Map.put(acc, sid, rest)
+        end
+      end)
+
+    {who, Map.put(st, "waits", w)}
+  end
+
+  @doc "A report that needs the manager (blocked, errored for good, aborted, next: manager)."
+  def note_needs(st, item, now) do
+    n = %{"since" => Text.iso(now), "reason" => item["reason"], "next" => item["next"] == "manager",
+          "takeaway" => Text.truncate(to_string(item["takeaway"] || ""), 160), "acked_at" => nil}
+    Map.put(st, "needs", Map.put(needs(st), item["session"], n))
+  end
+
+  def clear_needs(st, sid), do: Map.put(st, "needs", Map.delete(needs(st), sid))
+
+  @doc "The manager started a turn: what it was told is now in front of it (messages stay until answered)."
+  def ack_manager(st, now) do
+    Map.put(st, "needs", Map.new(needs(st), fn {k, n} -> {k, if(n["acked_at"], do: n, else: Map.put(n, "acked_at", Text.iso(now)))} end))
+  end
+
+  @doc "`from` messaged the manager: it owes an answer (one per sender, last 30)."
+  def note_message(st, from, text, now) do
+    m = %{"from" => from, "at" => Text.iso(now), "text" => Text.truncate(String.replace(to_string(text), ~r/\s+/u, " "), 120)}
+    Map.put(st, "msgs", ((st["msgs"] || []) |> Enum.reject(&(&1["from"] == from))) ++ [m] |> Enum.take(-30))
+  end
+
+  @doc "The manager answered `to` (or acted on it)."
+  def answered(st, to), do: st |> Map.put("msgs", Enum.reject(st["msgs"] || [], &(&1["from"] == to))) |> clear_needs(to)
+
+  @doc "`sid` ended: nothing is owed to or by it."
+  def forget(st, sid) do
+    st = st |> Map.put("waits", Map.delete(waits(st), sid)) |> clear_needs(sid) |> Map.put("msgs", Enum.reject(st["msgs"] || [], &(&1["from"] == sid)))
+    elem(satisfy(st, sid), 1)
+  end
+
+  @doc "Children for `list/2` from session maps (`id status name pending_inputs run`) or `%{\"s\", \"run\"}` pairs."
+  def children(kids) do
+    Enum.map(kids || [], fn
+      %{"s" => _} = c -> Map.put_new(c, "run", %{})
+      c -> %{"s" => c, "run" => c["run"] || %{}}
+    end)
+  end
+
   def age_text(s) when s < 60, do: "#{max(1, Text.js_round(s))}s"
   def age_text(s) when s < 3600, do: "#{Text.js_round(s / 60)}m"
 
