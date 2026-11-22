@@ -781,7 +781,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       "level" => a["level"] || "fyi", "links" => links, "created_at" => ctx.ts,
       "attachments" => Enum.map(List.wrap(a["attachments"]), &attachment/1)
     }
-    |> then(fn p -> if a["to_topic"], do: Map.put(p, "to_topic", a["to_topic"]), else: p end)
+    |> then(fn p -> if a["to_topic"] == true, do: Map.put(p, "to_topic", true), else: p end)
   end
 
   defp attachment(a) when is_binary(a), do: %{"local_path" => a, "kind" => "file", "name" => Path.basename(a)}

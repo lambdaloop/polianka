@@ -39,7 +39,7 @@ defmodule PoliankaWeb.ReportLive.Components do
 
   @doc "Feed layout (feed.js apply): [{item, card_on, tile_on, fday}] plus tail count."
   def layout(feed, view, filter, cap) do
-    capn = if cap == "all", do: :infinity, else: String.to_integer(cap)
+    capn = if cap == "all", do: :infinity, else: (case Integer.parse(to_string(cap)) do {n, ""} when n >= 0 -> n; _ -> 8 end)
 
     {rows, {_, _, tail, any}} =
       Enum.map_reduce(feed, {0, nil, 0, 0}, fn it, {rank, prev, tail, any} ->

@@ -279,6 +279,7 @@ defmodule PoliankaWeb.ExtSocket.Conn do
     case Topic.call(st.topic, {:ext_events, self(), envs}, @call_timeout) do
       {:ok, ack} -> push(%{"t" => "ack", "seq" => ack}, st)
       {:error, :not_current} -> {:stop, :normal, {4001, "superseded"}, %{st | topic: nil}}
+      {:error, :topic_deleted} -> {:stop, :normal, {4006, "topic_deleted"}, %{st | topic: nil}}
       other ->
         Logger.error("ext events for #{st.topic} not stored: #{inspect(other)}")
         close(1011, "store_unavailable", st)
