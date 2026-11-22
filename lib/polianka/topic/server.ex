@@ -138,7 +138,7 @@ defmodule Polianka.Topic.Server do
 
   defp replay(st, after_seq) do
     evs =
-      case safe(fn -> st.store.read(st.store_name, st.topic, after_seq, 1000) end) do
+      case safe(fn -> st.store.read(st.store_name, st.topic, after_seq, 250) end) do
         {:ok, l} when is_list(l) -> l
         l when is_list(l) -> l
         e -> throw({:store_unavailable, e})
@@ -682,7 +682,7 @@ defmodule Polianka.Topic.Server do
   end
 
   defp catch_up(st) do
-    case safe(fn -> st.store.read(st.store_name, st.topic, st.seq, 1000) end) do
+    case safe(fn -> st.store.read(st.store_name, st.topic, st.seq, 250) end) do
       {:ok, l} when is_list(l) -> catch_up_page(st, l)
       l when is_list(l) -> catch_up_page(st, l)
       e ->

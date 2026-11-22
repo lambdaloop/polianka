@@ -540,7 +540,7 @@ defmodule PoliankaWeb.Read do
         {:ok, Enum.uniq(tids ++ running_topics())}
 
       cached ->
-        case q("SELECT topic FROM events GROUP BY topic", [], t) do
+        case q(Polianka.EventStore.Reader.topics_sql(), [], t) do
           {:ok, rows} ->
             tids = Enum.map(rows, &hd/1)
             page_cache_put(:topic_ids, {tids, now})
