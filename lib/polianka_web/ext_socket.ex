@@ -273,7 +273,7 @@ defmodule PoliankaWeb.ExtSocket.Conn do
             bin = IO.iodata_to_binary(b.acc)
             st = %{st | blobs: Map.delete(st.blobs, sha)}
 
-            if Base.encode16(:crypto.hash(:sha256, bin), case: :lower) == sha and b.offset == b.bytes and store_blob(bin) do
+            if Base.encode16(:crypto.hash(:sha256, bin), case: :lower) == sha and b.offset == b.bytes and store_blob(bin, b.mime) do
               push(%{"t" => "blob_have", "sha256" => sha, "offset" => b.bytes}, st)
             else
               push(%{"t" => "blob_want", "sha256" => sha, "offset" => 0}, %{st | blobs: Map.put(st.blobs, sha, %{b | acc: [], offset: 0})})
@@ -291,8 +291,10 @@ defmodule PoliankaWeb.ExtSocket.Conn do
 
   defp blob_chunk(_, st), do: close(4000, "bad_frame", st)
 
-  defp store_blob(bin) do
-    match?({:ok, _}, Topic.blobs().put(bin, store: Topic.store_name(), origin: "ext"))
+  # the offer's mime goes into the blobs row: the web serves and thumbnails by it
+  defp store_blob(bin, mime) do
+    mime = if is_binary(mime) and mime != "", do: mime, else: PoliankaWeb.BlobController.sniff(bin)
+    match?({:ok, _}, Topic.blobs().put(bin, store: Topic.store_name(), origin: "ext", mime: mime))
   rescue
     e ->
       Logger.error("blob put failed: #{inspect(e)}")

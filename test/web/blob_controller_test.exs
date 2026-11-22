@@ -38,6 +38,19 @@ defmodule PoliankaWeb.BlobControllerTest do
     assert get("/blob/" <> sha, %{}).status == 302
   end
 
+  test "a blob stored without a mime is sniffed: image served inline, thumbnails redirect", %{store: s} do
+    png = <<137, 80, 78, 71, 13, 10, 26, 10, "no-mime">>
+    {:ok, sha} = Blobs.put(png, store: s)
+    c = get("/blob/" <> sha)
+    assert c.status == 200
+    assert ["image/png" <> _] = Plug.Conn.get_resp_header(c, "content-type")
+    assert Plug.Conn.get_resp_header(c, "content-disposition") == []
+    c = get("/blob/#{sha}/d/thumb480")
+    assert c.status == 302 and Plug.Conn.get_resp_header(c, "location") == ["/blob/" <> sha]
+    assert PoliankaWeb.BlobController.sniff(<<0xFF, 0xD8, 0xFF, 0>>) == "image/jpeg"
+    assert PoliankaWeb.BlobController.sniff("<svg onload=x>") == "application/octet-stream"
+  end
+
   describe "lazy edge blobs" do
     setup %{store: s} do
       core = :"blob_edge_core_#{System.unique_integer([:positive])}"
