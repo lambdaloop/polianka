@@ -84,6 +84,10 @@ defmodule Polianka.EdgeLink.Native do
   defp entries("model_change", p, id, ts) when is_binary(id),
     do: [entry("mc:" <> id, "model_change", "system", ts, %{"text" => text(p["text"])})]
 
+  # J20: a context compaction row
+  defp entries("compaction", p, id, ts) when is_binary(id),
+    do: [entry("cp:" <> id, "compaction", nil, ts, %{"text" => text(p["text"] || "compacted")})]
+
   defp entries(_, _, _, _), do: []
 
   # B88 (TS transcript.ts toolCallInfo/capArgs): write/edit args keep 256 kB, other tools 16 kB per

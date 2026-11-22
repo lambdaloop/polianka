@@ -368,6 +368,12 @@ defmodule Polianka.Jcode.Daemon do
       # Background-task completions come back as wake_requested events and the
       # session delivers them itself (it also works across node restarts).
       {"JCODE_WAKE_MODE", "external"},
+      # same daemon settings as the TS host: no telemetry, no self-install,
+      # the session's own web search tool, swarm workers inherit the model
+      {"JCODE_DISABLE_TELEMETRY", "1"},
+      {"JCODE_INSTALL_DIR", ""},
+      {"JCODE_WEBSEARCH_PREFER_NATIVE", "0"},
+      {"JCODE_SWARM_MODEL", "inherit"},
       # ownership marker for the boot sweep: never touch another edge's daemons
       {"POLIANKA_EDGE", opts[:edge] || edge_id()}
     ]

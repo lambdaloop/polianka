@@ -23,9 +23,9 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G26 | cmdSet (Lili edits access, confirm_widen, manager fixed) | missing | blocker | host-access | done e65aa03 |
 | G32 | Root Server handler hooks (access/actions/recovery/sandbox) | partial | blocker | host-access | done 8021991+645435c |
 | G50 | pi host: hold prompts/delivers while compacting | missing | blocker | host-pi | verify |
-| J2 | Steer shown in hub transcript (user entry on injection) | partial | blocker | host-session | verify |
-| J39 | Sandbox required for children (refuse none) | partial | blocker | host-session | verify |
-| J5 | Persistent send queue + recovery after restart (dedupe vs history) | partial | blocker | host-session | verify |
+| J2 | Steer shown in hub transcript (user entry on injection) | partial | blocker | host-session | done 08d82c6 |
+| J39 | Sandbox required for children (refuse none) | partial | blocker | host-session | done 8294839 (+glue config) |
+| J5 | Persistent send queue + recovery after restart (dedupe vs history) | partial | blocker | host-session | done 6b89409 |
 | R13 | recovery.briefing + polianka.recovery | missing | blocker | host-root | verify |
 | R19 | set_autonomy + autonomy.changed | missing | blocker | host-root | verify |
 | R32 | hub_kill / hub_spec / hub_fix / hub_session / hub_suggest / hub_handoff / hub_access_request | partial | blocker | host-root | verify |
@@ -75,21 +75,21 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G53 | pi host: set_model / set_thinking_level / compact / stats / models | missing | visible | host-pi | verify |
 | G59 | pi-sync: jcode↔pi harness switch (export/import delta, model pref, cost) | done 2b60fd4 | visible | host-pi | verify |
 | G6 | onPreApproval (manager pre-approves a gate) | missing | visible | host-access | done 8021991 |
-| J1 | Steer while busy → soft_interrupt | partial | visible | host-session | verify |
-| J10 | Stop/abort ordered with sends (later msg held for next turn) | partial | visible | host-session | verify |
-| J13 | polianka_setting_applied (model/thinking confirmed or refused) | partial | visible | host-session | verify |
-| J14 | Model/thinking switch dividers in transcript | missing | visible | host-session | verify |
-| J16 | Thinking/reasoning deltas → transcript thinking | missing | visible | host-session | verify |
-| J20 | Compaction entry + compaction_end | missing | visible | host-session | verify |
-| J22 | Context usage (tokens/window) in state | missing | visible | host-session | verify |
-| J29 | deliver: root custom message (c_<msg_id> dedupe, triggerTurn false=no-reply, delivered ack) | partial | visible | host-session | verify |
-| J3 | Follow-up queue (wait for turn end, first starts next turn, rest steer) | partial | visible | host-session | verify |
-| J36 | Held/on-hold: refuse custom tools + gate while held | missing | visible | host-session | verify |
-| J57 | Root: pi topic import/export sync (seed, delta, export after settle 15s) | partial | visible | host-session | verify |
-| J63 | Root: ui.notify → polianka.notice custom message | partial | visible | host-session | verify |
-| J65 | Images in prompts/steers | missing | visible | host-session | verify |
-| J8 | Clear queue (cancel_soft_interrupts_by_id + drop follow-ups) | missing | visible | host-session | verify |
-| J9 | queue_update events (pending steering/followUp lists to hub) | missing | visible | host-session | verify |
+| J1 | Steer while busy → soft_interrupt | partial | visible | host-session | done 08d82c6 |
+| J10 | Stop/abort ordered with sends (later msg held for next turn) | partial | visible | host-session | done 44746e9 |
+| J13 | polianka_setting_applied (model/thinking confirmed or refused) | partial | visible | host-session | done (main, native.ex model_change) |
+| J14 | Model/thinking switch dividers in transcript | missing | visible | host-session | done 08d82c6 |
+| J16 | Thinking/reasoning deltas → transcript thinking | missing | visible | host-session | done 08d82c6 |
+| J20 | Compaction entry + compaction_end | missing | visible | host-session | done 5ac532a |
+| J22 | Context usage (tokens/window) in state | missing | visible | host-session | done 08d82c6 |
+| J29 | deliver: root custom message (c_<msg_id> dedupe, triggerTurn false=no-reply, delivered ack) | partial | visible | host-session | left: edge/runtime or root code, not lane files |
+| J3 | Follow-up queue (wait for turn end, first starts next turn, rest steer) | partial | visible | host-session | done 44746e9 |
+| J36 | Held/on-hold: refuse custom tools + gate while held | missing | visible | host-session | done 375007b (+glue runtime) |
+| J57 | Root: pi topic import/export sync (seed, delta, export after settle 15s) | partial | visible | host-session | left: edge/runtime or root code, not lane files |
+| J63 | Root: ui.notify → polianka.notice custom message | partial | visible | host-session | left: edge/runtime or root code, not lane files |
+| J65 | Images in prompts/steers | missing | visible | host-session | done 959290b (+glue runtime) |
+| J8 | Clear queue (cancel_soft_interrupts_by_id + drop follow-ups) | missing | visible | host-session | done 7bb9d67 |
+| J9 | queue_update events (pending steering/followUp lists to hub) | missing | visible | host-session | done 08d82c6 |
 | R11 | Stale release watch + topic.relaunched | partial | visible | host-root | verify |
 | R15 | Compress/compact nudge (maybeCompact 150k) | partial | visible | host-root | a9e709c Root.Compact policy+test; session turn-end hook in glue (session/server.ex) |
 | R16 | rpc compact / clear_queue / get_state / get_session_stats / get_available_models / get_messages | partial | visible | host-root | verify |
@@ -138,18 +138,18 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G58 | pi host: fire throttle for UI events | missing | minor | host-pi | verify |
 | G60 | pi-import: seed jcode session from pi topic | done 2b60fd4 | minor | host-pi | verify |
 | G7 | Duplicate-intent detection (dupIntent) | missing | minor | host-access | dropped: guard intent dedupe (kernel sandbox) |
-| J17 | text_replace handling | missing | minor | host-session | verify |
-| J23 | Session stats (get_session_stats) | missing | minor | host-session | verify |
-| J24 | get_state rpc (model, thinking, streaming, queue count, daemon socket) | partial | minor | host-session | verify |
-| J38 | patch/apply_patch targets in gate plan | partial | minor | host-session | verify |
-| J43 | Daemon env (telemetry off, websearch, JCODE_SWARM_MODEL=inherit, inherit logins) | partial | minor | host-session | verify |
-| J45 | Capability check session_tool_gate | partial | minor | host-session | verify |
-| J46 | Initial model/thinking/name on spawn | partial | minor | host-session | verify |
-| J47 | saveSessionWhenFree (mark saved, retry on busy) | missing | minor | host-session | verify |
-| J55 | Startup phase timings | partial | minor | host-session | verify |
-| J56 | Root: topic slug, hub.json create, topic.json identity | partial | minor | host-session | verify |
-| J6 | cmd_id claim (idempotent sends) | partial | minor | host-session | verify |
-| J62 | Root: catalog reload on runtime_info push | missing | minor | host-session | verify |
+| J17 | text_replace handling | missing | minor | host-session | done 5ac532a |
+| J23 | Session stats (get_session_stats) | missing | minor | host-session | done (main, edge/runtime rpc) |
+| J24 | get_state rpc (model, thinking, streaming, queue count, daemon socket) | partial | minor | host-session | done 5ac532a |
+| J38 | patch/apply_patch targets in gate plan | partial | minor | host-session | left: edge/runtime or root code, not lane files |
+| J43 | Daemon env (telemetry off, websearch, JCODE_SWARM_MODEL=inherit, inherit logins) | partial | minor | host-session | done de088fe |
+| J45 | Capability check session_tool_gate | partial | minor | host-session | done c3c8902 (+glue config) |
+| J46 | Initial model/thinking/name on spawn | partial | minor | host-session | left: edge/runtime or root code, not lane files |
+| J47 | saveSessionWhenFree (mark saved, retry on busy) | missing | minor | host-session | done 799b61f |
+| J55 | Startup phase timings | partial | minor | host-session | left: edge/runtime or root code, not lane files |
+| J56 | Root: topic slug, hub.json create, topic.json identity | partial | minor | host-session | left: edge/runtime or root code, not lane files |
+| J6 | cmd_id claim (idempotent sends) | partial | minor | host-session | done 44746e9 |
+| J62 | Root: catalog reload on runtime_info push | missing | minor | host-session | left: edge/runtime or root code, not lane files |
 | R25 | hub_ask validation (MAX_OPEN 6, MAX_QUESTIONS 8, AGENT_IRREVERSIBLE) | partial | minor | host-root | verify |
 | R29 | claim/release cmds + claim.changed | dropped | minor | host-root | dropped by spec |
 | R40 | kill / complete / reopen / resume session | partial | minor | host-root | verify |
@@ -164,33 +164,33 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 
 | id | bug | status@review | impact | lane | state |
 |---|---|---|---|---|---|
-| B4 | Switching model on a busy session blocked the caller. Messages sent during a host restart were lost. A re-sent | partial | blocker | host-session | verify |
-| B5 | Messages lost or delivered twice across root restarts (no ok-duplicate replay, welcome replay, bind wait); err | partial | blocker | host-session | verify |
-| B6 | Passive context lost on restart; only running sessions resumed (not ones with watches/jobs/children/queued); s | partial | blocker | host-session | verify |
-| B24 | Stream frames could be lost or reordered, resync didn't replay the live turn, and stalled streams went unnotic | partial | visible | host-session | verify |
-| B25 | The manager could not withdraw a stale action card, and a newer ref left duplicate cards | partial | visible | host-session | verify |
-| B27 | Lili's Stop was undone: manager/recovery resumed the stopped session; queued messages gave no reason | partial | visible | host-session | verify |
-| B28 | Watch guard hard-stopped on infra failures and never cleared; no reset | partial | visible | host-session | verify |
-| B29 | Topic left rootless when lock holder died; stale roots not relaunched | partial | visible | host-session | verify |
-| B30 | Delegation not bounded to named sessions/paths | partial | visible | host-session | verify |
+| B4 | Switching model on a busy session blocked the caller. Messages sent during a host restart were lost. A re-sent | partial | blocker | host-session | done 6b89409 |
+| B5 | Messages lost or delivered twice across root restarts (no ok-duplicate replay, welcome replay, bind wait); err | partial | blocker | host-session | done 6b89409 |
+| B6 | Passive context lost on restart; only running sessions resumed (not ones with watches/jobs/children/queued); s | partial | blocker | host-session | done 6b89409 |
+| B24 | Stream frames could be lost or reordered, resync didn't replay the live turn, and stalled streams went unnotic | partial | visible | host-session | done f5c26cc |
+| B25 | The manager could not withdraw a stale action card, and a newer ref left duplicate cards | partial | visible | host-session | done 4fb331b |
+| B27 | Lili's Stop was undone: manager/recovery resumed the stopped session; queued messages gave no reason | partial | visible | host-session | done 44746e9 |
+| B28 | Watch guard hard-stopped on infra failures and never cleared; no reset | partial | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B29 | Topic left rootless when lock holder died; stale roots not relaunched | partial | visible | host-session | done d1d0e94 |
+| B30 | Delegation not bounded to named sessions/paths | partial | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B31 | Stale/rootless topics looked healthy, no Relaunch | partial | visible | host-root | verify |
 | B32 | Transcript rows misordered / duplicated live frames | partial | visible | host-root | verify |
 | B33 | Non-blocking asks (handoff, recovery, retry, blocking:false) were invisible in Needs-you/counts/inbox | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | B34 | Prompt/git/context files leaked above project root; cwd lost on access edit; dev/ always writable | partial | visible | host-tools | open: outside lane files (glue/other lane) |
-| B38 | Manager conversation, model and cost were lost on a pi to jcode root switch (and back) | still present | visible | host-session | verify |
-| B44 | The hub showed the requested model and effort, not jcode's real ones. Switches were invisible or silently drop | partial | visible | host-session | verify |
-| B48 | Messages sent while pi compacted were dropped; refused prompt reported success | still present | visible | host-session | verify |
-| B50 | Proposal card stuck after failed Start; card cancel did not resolve; revising lock never expired | partial | visible | host-session | verify |
-| B63 | Restart stopgaps: dirty scans ran on finished sessions, hosts restarted repeatedly per deploy, bg tasks weren' | not applicable / partial | minor | host-session | verify |
-| B68 | Relaunched root died when its manager session was busy at start, and a deploy approved during the relaunch kil | not applicable / partial | minor | host-session | verify |
+| B38 | Manager conversation, model and cost were lost on a pi to jcode root switch (and back) | still present | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B44 | The hub showed the requested model and effort, not jcode's real ones. Switches were invisible or silently drop | partial | visible | host-session | done (main, native.ex model_change) |
+| B48 | Messages sent while pi compacted were dropped; refused prompt reported success | still present | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B50 | Proposal card stuck after failed Start; card cancel did not resolve; revising lock never expired | partial | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B63 | Restart stopgaps: dirty scans ran on finished sessions, hosts restarted repeatedly per deploy, bg tasks weren' | not applicable / partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B68 | Relaunched root died when its manager session was busy at start, and a deploy approved during the relaunch kil | not applicable / partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B77 | TUI ask/access dialogs stayed open after resolution elsewhere and late answer applied twice; plain-string opti | not applicable / partial | minor | host-tools | open: outside lane files (glue/other lane) |
-| B83 | Host signal deaths were reported as anonymous exits, and hosts weren't detached (setsid), so a killed root too | partial | minor | host-session | verify |
-| B84 | Under a jcode root, children stayed pi, a resumed jcode child opened in the wrong home after a harness switch, | partial | minor | host-session | verify |
-| B85 | Recovery asked Lili about in-doubt effects; finished sessions got Retry/Stop cards after crash | partial | minor | host-session | verify |
-| B86 | Rename lost on stale snapshot/hello; renamed topic lost dev/topics folder | partial | minor | host-session | verify |
+| B83 | Host signal deaths were reported as anonymous exits, and hosts weren't detached (setsid), so a killed root too | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B84 | Under a jcode root, children stayed pi, a resumed jcode child opened in the wrong home after a harness switch, | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B85 | Recovery asked Lili about in-doubt effects; finished sessions got Retry/Stop cards after crash | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B86 | Rename lost on stale snapshot/hello; renamed topic lost dev/topics folder | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B87 | Tool result lost its call row when page window split the pair | partial | minor | host-root | verify |
 | B88 | write/edit args and tool-call args truncated too hard; edit diff lost | partial | minor | host-tools | done e9448ca (+glue server.ex @tool_in_cap) |
-| B89 | Context usage was not shown | still present | minor | host-session | verify |
+| B89 | Context usage was not shown | still present | minor | host-session | done 08d82c6 |
 
 ## Hub features (hub-parity-review/parity.md)
 
@@ -288,7 +288,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 8 | Text streaming re-sends the whole partial on every delta (O(n²) bytes), and every SessionLive in a topic recei | hub-session | done 6d2c335 |
 | 9 | Plain HTTP on 0.0.0.0:8442 exposes the login form and session cookie to anyone on the LAN, with no brute-force | hub-pages | open |
 | 10 | Dist cookie and secret_key_base are readable from sandboxes (RCE into the hub) | - | done 50c9484 (lane-sec) |
-| 11 | Session restart storm on a bad cwd | host-session | open |
+| 11 | Session restart storm on a bad cwd | host-session | done 6b89409 |
 | 12 | Static assets are served uncompressed with no max-age | hub-pages | open |
 | 13 | Stale git index.lock (L-7JGF-0092) | - | done f1e944f (git-lock) |
 | 14 | Load-older grows the DOM without bound, and the client MutationObserver runs on every mutation | hub-session | open |
