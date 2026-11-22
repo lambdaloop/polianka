@@ -26,6 +26,18 @@ defmodule Polianka.Pi.Conn do
   `:launch` (`%{cmd: path, args: [...], env: [{k, v}], sock: path, cd: dir, sandbox: inputs | :session}`:
   start and relaunch the Node host, see `Polianka.Pi.Adapter`; with `:sandbox` inside
   `Polianka.Pi.Sandbox`).
+
+  Controls: `clear_queue/1`, `send_now/1`, `set_model/4`, `set_thinking_level/2`,
+  `compact/2`, `stats/1`, `models/1`, `get_state/1`. Input sent while pi compacts is
+  held by the host and run when compaction ends (status `:compacting` meanwhile).
+  `set_model`/`set_thinking_level` are queued like input while detached.
+
+  pi <-> jcode root sync on a harness switch (G59/B38) is not done here: the Elixir
+  hub has no harness-switch path yet (a session is either `Pi.Conn` or
+  `Jcode.Conn` for life), and pi and jcode keep separate transcripts, model
+  catalogs and cost ledgers with no shared format. Once a switch exists, its
+  caller can carry over model/thinking with `get_state/1` + `set_model/4` and cost
+  with `stats/1`. History cannot be carried over without a transcript converter.
   """
   use GenServer, restart: :transient
   require Logger
