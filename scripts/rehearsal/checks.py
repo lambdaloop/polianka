@@ -101,21 +101,44 @@ info = case Polianka.Topic.info(tid) do {:ok, i} -> %{"seq" => i.seq, "online" =
     def to_ts(self):
         return self.act("Polianka.Adopt.to_ts(folder, slug)")
 
-    def files_containing(self, needle):
+    def files_containing(self, needle, since=0.0):
+        """Action logs mentioning `needle`, written at or after `since` (epoch s), newest first."""
         hits = []
         for p in Path(self.proj).glob("actions/*.log"):
             try:
-                if needle in p.read_text(errors="replace"):
-                    hits.append(str(p))
+                if p.stat().st_mtime >= since and needle in p.read_text(errors="replace"):
+                    hits.append((p.stat().st_mtime, str(p)))
             except OSError:
                 pass
-        return hits
+        return [f for _, f in sorted(hits, reverse=True)]
 
-    def lili(self, request, interactive):
+    def health(self):
+        try:
+            out = subprocess.run(["curl", "-s", "--max-time", "3", "http://127.0.0.1:8442/health"],
+                                 capture_output=True, text=True, timeout=10).stdout
+            return json.loads(out)
+        except Exception:
+            return None
+
+    def lili(self, request, interactive, restart_wait_s=1200):
         print("\n=== LILI ACTION NEEDED ===\n" + request + "\n==========================", flush=True)
         if not interactive:
             raise Fail("needs Lili (run without --non-interactive)")
-        input("Press Enter once done... ")
+        if sys.stdin.isatty():
+            input("Press Enter once done... ")
+            return
+        # detached run: wait until the node has restarted (uptime dropped) and is healthy again
+        h0 = self.health() or {}
+        up0 = h0.get("uptime_s", 0)
+        t_end = time.monotonic() + restart_wait_s
+        print(f"waiting up to {restart_wait_s}s for the node to restart (uptime now {up0}s)", flush=True)
+        while time.monotonic() < t_end:
+            h = self.health()
+            if h and h.get("ok") and h.get("uptime_s", 1 << 30) < up0:
+                print(f"node restarted (uptime {h['uptime_s']}s)", flush=True)
+                return
+            time.sleep(3)
+        raise Fail(f"node did not restart within {restart_wait_s}s")
 
 
 class Dry:
@@ -194,7 +217,7 @@ class Dry:
             self.runtime, self.root_pid = "ts", 4343
         return {"ok": True}
 
-    def files_containing(self, needle):
+    def files_containing(self, needle, since=0.0):
         return ["actions/act_dry.log"] if any(needle in l for l in self.logs) else []
 
     def lili(self, request, interactive):
@@ -370,7 +393,7 @@ class Run:
 
     def model_switch(self):
         w = self.ctx.get("w") or _need("worker")
-        cur = self._model(self.hub.state(), w)
+        cur = self._model(self.hub.state(), w) or self.a.model
         new = self.a.alt_model or alt_model(cur)
         if not new or new == cur:
             raise Fail(f"no alternative to model {cur!r}; pass --alt-model")
@@ -383,9 +406,12 @@ class Run:
         w = self.ctx.get("w") or _need("worker")
         tok = self.tok("RESTART-DONE")
         STAMP_HOLDER[0] = self.s
-        self.hub.send(w, f"Rehearsal check: run `sleep 60` in bash, then reply with exactly {tok}.", "send")
+        secs = self.a.restart_sleep
+        self.ctx["restart_sleep"] = secs
+        self.hub.send(w, f"Rehearsal check: run `sleep {secs}` in a shell (ipython or bash, in the foreground), "
+                      f"then reply with exactly {tok}.", "send")
         wait(self.hub, lambda s: (by_name(s, self.ctx["wname"]) or {}).get("status") == "working", 60, "worker working")
-        self.hub.lili(f"Restart the Elixir node NOW, while worker {w} is mid-turn (sleep 60):\n"
+        self.hub.lili(f"Restart the Elixir node NOW, while worker {w} is mid-turn (sleep {secs}):\n"
                       f"    systemctl --user restart polianka-elixir\n"
                       f"then press Enter here once the hub page loads again.", not self.a.non_interactive)
         return f"restart requested mid-turn of {w}"
@@ -394,7 +420,7 @@ class Run:
         w = self.ctx.get("w") or _need("worker")
         tok, again = self.tok("RESTART-DONE"), self.tok("RECOVERED")
         try:
-            wait(self.hub, lambda s: said(s, w, tok), self.t * 2, tok)
+            wait(self.hub, lambda s: said(s, w, tok), max(self.t * 2, self.ctx.get("restart_sleep", 0) + 180), tok)
             ev = f"interrupted turn finished ({tok})"
         except Fail:
             ev = f"interrupted turn lost ({tok} never came); "
@@ -404,11 +430,12 @@ class Run:
         return ev
 
     def deploy(self):
+        t0 = time.time() - 2
         sha = "0000000"
         self.hub.send(self.ctx["mgr"], f"Rehearsal check: run the deploy action with hub_action deploy sha={sha} "
                       f"(in this copy it only echoes). Then reply with exactly {self.tok('DEPLOY')}.")
         needle = f"rehearsal-deploy-dry-run {sha}"
-        _, files = wait(self.hub, lambda s: self.hub.files_containing(needle), self.t, f"action log with '{needle}'")
+        _, files = wait(self.hub, lambda s: self.hub.files_containing(needle, t0), self.t, f"a new action log with '{needle}'")
         return f"action ran: {files[0]}"
 
     def back_to_ts(self):
@@ -475,6 +502,7 @@ def main(argv=None):
     ap.add_argument("--min-seq", type=int, default=100, help="seeded history: the topic needs at least this many events")
     ap.add_argument("--only", action="append", help="run only these check ids (repeatable)")
     ap.add_argument("--fault", help="dry run: break this check's effect (it must FAIL)")
+    ap.add_argument("--restart-sleep", type=int, default=60, help="worker sleep during the restart check (s); longer when Lili approves the restart by card")
     ap.add_argument("--non-interactive", action="store_true", help="do not wait for Lili (the restart check FAILs)")
     a = ap.parse_args(argv)
 
