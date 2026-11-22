@@ -743,7 +743,44 @@ defmodule Polianka.Edge.Runtime do
     {ok(%{"result" => a["result"], "fact" => a["fact"], "delivered" => sent}), st}
   end
 
+  # R40 (TS children.ts reopen): a completed/killed session restarts from its saved state; the
+  # optional text reaches it as its next prompt once the daemon is up. A live session just gets the text.
+  defp apply_cmd("reopen_session", c, st) do
+    sid = sid(c)
+    a = c["args"] || %{}
+    text = a["text"] || c["text"]
+    text = if is_binary(text) and String.trim(text) != "", do: text
+    case st.sessions[sid] do
+      nil -> {err("reopen_session: unknown session #{inspect(sid)}"), st}
+      %{"status" => s0} = s when s0 in @live ->
+        if text, do: mod(st).send_message(sid, text)
+        {ok(%{"session" => sid, "status" => s0, "dup" => true}), st}
+      s ->
+        case runtime_of(st, s["topic"]) do
+          rt when rt not in [nil, "elixir"] -> {err("reopen_session: topic #{s["topic"]} runtime is #{rt}"), st}
+          _ ->
+            st = update(st, sid, %{"completing" => nil, "stopped_by" => nil})
+            publish(st, s, "session.reopened", reject_nil(%{"actor" => c["actor"] || "human", "via" => c["via"], "prev_status" => s["status"], "with_message" => text != nil}))
+            {r, st} = do_resume(sid, st.sessions[sid], st)
+            if text do
+              m = mod(st)
+              deadline = System.monotonic_time(:millisecond) + (st.o[:reopen_wait_ms] || 120_000)
+              run(st, fn -> wait_up(m, sid, st.o[:restart_poll_ms] || 200, deadline) && m.send_message(sid, text) end)
+            end
+            {Map.put(r, "reopened", true), st}
+        end
+    end
+  end
+
   defp apply_cmd(op, _c, st), do: {err("unknown op #{inspect(op)}"), st}
+
+  defp wait_up(m, sid, every, deadline) do
+    cond do
+      safe_info(m, sid) != nil -> true
+      System.monotonic_time(:millisecond) > deadline -> false
+      true -> Process.sleep(every); wait_up(m, sid, every, deadline)
+    end
+  end
 
   defp set_access(st, sid, s, acc, widened?, c) do
     live = s["status"] in @live
