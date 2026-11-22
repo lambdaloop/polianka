@@ -574,6 +574,7 @@ defmodule Polianka.Edge.Runtime do
         topic = c["topic"] || a["topic"]
         if is_binary(topic) do
           st = set_topic_autonomy(st, topic, lv, c, nil)
+          for s <- Map.values(st.sessions), s["topic"] == topic, do: safe_held(s["id"], effective_autonomy(st, s) == "hold")
           {ok(%{"topic" => topic, "level" => lv, "effective" => lv || "assume"}), flush_topic(st, topic)}
         else
           {err("set_autonomy: topic required for a topic level"), st}
@@ -584,6 +585,7 @@ defmodule Polianka.Edge.Runtime do
         from = s["autonomy"]
         st = update(st, node, %{"autonomy" => lv})
         eff = effective_autonomy(st, st.sessions[node])
+        safe_held(node, eff == "hold")
         publish(st, s, "autonomy.changed", %{"node" => node, "scope" => "session", "from" => from, "to" => lv, "effective" => eff,
           "actor" => c["actor"], "via" => c["via"]})
         if lv == "hold", do: publish(st, s, "control.applied", %{"cmd" => c["cmd_id"] || c["id"], "op" => "hold", "node" => node, "affected" => [node], "initiator" => c["actor"]})
@@ -1406,7 +1408,7 @@ defmodule Polianka.Edge.Runtime do
     if is_map(act) and (opt in [nil, "approve", "yes", "edit"]) do
       cls = to_string(ask["irreversible_class"])
       input = act["input"] || %{}
-      pat = input["command"] || input["cmd"] || Jason.encode!(input)
+      pat = input["command"] || input["cmd"] || JSON.encode!(input)
       now = System.system_time(:millisecond)
       attrs = %{"cls" => cls, "class" => cls, "pattern" => pat, "scope" => %{"class" => cls, "pattern" => pat}, "when" => "session",
                 "session" => ask["session"], "topic" => topic, "ask" => ask["id"], "by" => ans["by"] || ans["actor"] || "human",
@@ -1652,15 +1654,17 @@ defmodule Polianka.Edge.Runtime do
     id = s["id"]
     # the hub command id lands on the durable user event (the transcript shows the prompt once);
     # the actor ("human" when Lili sent it) feeds the human-only tool checks (hub_delegate, hub_session)
+    imgs = if is_map(r) and is_list(r["images"]) and r["images"] != [], do: r["images"]
     send = fn msg ->
-      if (is_binary(cid) or is_binary(actor)) and function_exported?(m, :send_message, 3),
-        do: m.send_message(id, msg, cmd_id: cid, actor: actor), else: m.send_message(id, msg)
+      if (is_binary(cid) or is_binary(actor) or imgs != nil) and function_exported?(m, :send_message, 3),
+        do: m.send_message(id, msg, cmd_id: cid, actor: actor, images: imgs), else: m.send_message(id, msg)
     end
     for req <- rpc_requests(r) do
       case req do
         {:send, msg} when is_binary(msg) -> send.(msg)
         {:steer, msg} when is_binary(msg) ->
           cond do
+            imgs && function_exported?(m, :steer, 3) -> m.steer(id, msg, images: imgs)
             function_exported?(m, :steer, 2) -> m.steer(id, msg)
             match?(%{status: :idle}, safe_info(m, id)) -> send.(msg)
             true -> m.request(id, %{req: "soft_interrupt", content: msg, urgent: false})
@@ -1856,4 +1860,15 @@ defmodule Polianka.Edge.Runtime do
   defp err(e), do: %{"accepted" => false, "error" => e}
   defp reject_nil(m), do: m |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
   defp now, do: System.os_time(:millisecond)
+
+  # J36: hold/unhold the session's queued sends; a session that isn't running is a no-op
+  @doc false
+  def safe_held(id, held?) do
+    if function_exported?(Polianka.Session.Server, :set_held, 2) and Registry.lookup(Polianka.Registry, {:session, id}) != [] do
+      Polianka.Session.Server.set_held(id, held?)
+    end
+  catch
+    _, _ -> :ok
+  end
+
 end

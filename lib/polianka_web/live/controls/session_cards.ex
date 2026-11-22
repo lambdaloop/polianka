@@ -87,9 +87,10 @@ defmodule PoliankaWeb.Controls.SessionCards do
 
   defp topic(p, socket), do: [topic: (p["topic"] not in [nil, ""] && p["topic"]) || socket.assigns.tid]
 
-  defp act(socket, fun, args, key, ok) do
+  defp act(socket, fun, args, key, _ok) do
     case Data.act(fun, args) do
-      {:ok, _} -> {:noreply, socket |> assign(msg: ok, done: MapSet.put(socket.assigns.done, key)) |> load()}
+      # success needs no text: the card leaves the list (a lingering "Kept." read like a session message)
+      {:ok, _} -> {:noreply, socket |> assign(msg: nil, done: MapSet.put(socket.assigns.done, key)) |> load()}
       {:error, r} -> {:noreply, assign(socket, msg: "Not done (#{PoliankaWeb.Controls.Helpers.err_text(r)}).")}
       _ -> {:noreply, assign(socket, msg: "Not done.")}
     end

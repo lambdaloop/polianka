@@ -59,7 +59,7 @@ defmodule PoliankaWeb.CardsExtraTest do
     s = sock(%{nid: "n1", tid: "t1", root: false})
     {:noreply, s1} = SessionCards.handle_event("keep", %{"id" => "L1"}, s)
     assert_receive {:keep, "L1", [topic: "t1"]}
-    assert s1.assigns.msg == "Kept."
+    assert s1.assigns.msg == nil
     assert MapSet.member?(s1.assigns.done, "as:L1")
     {:noreply, _} = SessionCards.handle_event("override", %{"id" => "L1", "option" => "o8"}, s)
     assert_receive {:override, "L1", [topic: "t1", option: "o8"]}
@@ -74,7 +74,7 @@ defmodule PoliankaWeb.CardsExtraTest do
     s = sock(%{nid: "n1", tid: "t1", root: false})
     {:noreply, s1} = SessionCards.handle_event("intent", %{"id" => "I1", "verdict" => "did_not_happen"}, s)
     assert_receive {:intent, "I1", "did_not_happen", [topic: "t1"]}
-    assert s1.assigns.msg == "Settled."
+    assert s1.assigns.msg == nil
   end
 
   test "row 94/98: withdraw an answer and revoke a grant (topic from the card, errors shown)" do
