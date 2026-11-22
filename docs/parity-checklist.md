@@ -57,7 +57,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C9 | Report seed at spawn (reports.seed) | missing | visible | host-tools | done 899fc9b |
 | G11 | Audit patch saved to dev/guards + 10s throttle + polianka.audit suspects msg | partial | visible | host-access | done d6f9352 (+glue) |
 | G12 | onAuditAnswer revert / move to worktree | partial | visible | host-access | done 8021991 |
-| G15 | Irreversible gate: upload class | missing | visible | host-access | open |
+| G15 | Irreversible gate: upload class | missing | visible | host-access | done 386f4c6 (defs.json enum glue in /tmp/review-glue.diff) |
 | G2 | Gate card with option set once/similar(≤20/24h)/session/24h/topic | partial | visible | host-access | dropped: guard replaced by kernel sandbox + broker cards (Lili 05:37); once/topic24 options exist in broker |
 | G21 | Start card on hub_spawn (access_pending; Start/Edit/Cancel) | missing | visible | host-access | open |
 | G22 | startsWithoutCard / routine bounds (auto_approve_starts, routine_roots) | missing | visible | host-access | open |
@@ -66,7 +66,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G3 | Gate card destructive "loss" warning text | missing | visible | host-access | dropped: guard gate cards replaced by kernel sandbox (Lili 05:37) |
 | G31 | Proposal start card (P2 Start/Edit/Cancel) | partial | visible | host-access | open |
 | G4 | guard.decision hub event per decision | missing | visible | host-access | dropped: no guard decisions (kernel sandbox) |
-| G40 | In-doubt intent triage | missing | visible | host-access | open |
+| G40 | In-doubt intent triage | missing | visible | host-access | done da076df (Intents.Triage; recovery hook in /tmp/review-glue.diff) |
 | G43 | acceptFact / result.reviewed on review | missing | visible | host-access | done de675bb + fa8ac7c runtime review_result |
 | G45 | Reviewer sessions (requestReview, onChildSettled) | missing | visible | host-access | done 7fc2c25 (Review.Reviewer; request_review/settle hook in /tmp/review-glue.diff) |
 | G46 | Skill proposals propose/adopt/write/resolve | missing | visible | host-access | dropped: skills in §4.2 drop list (propose_skill, skill_*) |
@@ -186,7 +186,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B77 | TUI ask/access dialogs stayed open after resolution elsewhere and late answer applied twice; plain-string opti | not applicable / partial | minor | host-tools | open: outside lane files (glue/other lane) |
 | B83 | Host signal deaths were reported as anonymous exits, and hosts weren't detached (setsid), so a killed root too | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B84 | Under a jcode root, children stayed pi, a resumed jcode child opened in the wrong home after a harness switch, | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
-| B85 | Recovery asked Lili about in-doubt effects; finished sessions got Retry/Stop cards after crash | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B85 | Recovery asked Lili about in-doubt effects; finished sessions got Retry/Stop cards after crash | partial | minor | host-session | done da076df (Triage.plan/retry_card?; hook in /tmp/review-glue.diff) |
 | B86 | Rename lost on stale snapshot/hello; renamed topic lost dev/topics folder | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B87 | Tool result lost its call row when page window split the pair | partial | minor | host-root | verify |
 | B88 | write/edit args and tool-call args truncated too hard; edit diff lost | partial | minor | host-tools | done e9448ca (+glue server.ex @tool_in_cap) |
