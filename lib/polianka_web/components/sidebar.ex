@@ -400,8 +400,32 @@ defmodule PoliankaWeb.Sidebar do
       running: Enum.filter(all, & &1.live) ++ manager_live(mrow, by_parent),
       hot: Enum.any?(all, &(&1.live or &1.status == "needs_you")),
       newest: newest,
+      rel_stale: rel_stale(t, rest),
       level: 1
     }
+  end
+
+  @live_st ~w(running starting working waiting_ask needs_you)
+  @no_root_ms 600_000
+
+  @doc """
+  B31 (TS c5159ab no_root): an offline topic whose root left for more than 10 minutes while
+  non-root sessions are still marked live looks stale: `{kind, tip}` or nil. Online version skew
+  ("stale"/"older") is reported by the topic page head.
+  """
+  def rel_stale(t, rest, now \\ DateTime.utc_now()) do
+    live = Enum.filter(rest, &(str(Pages.g(&1, :status)) in @live_st))
+
+    if Pages.g(t, :online) != true and live != [] and old?(Pages.g(t, :updated_at), now) do
+      {"no_root", "Root offline with #{length(live)} live session(s): relaunch the topic to resume them"}
+    end
+  end
+
+  defp old?(at, now) do
+    case DateTime.from_iso8601(str(at)) do
+      {:ok, d, _} -> DateTime.diff(now, d, :millisecond) > @no_root_ms
+      _ -> false
+    end
   end
 
   defp manager_live(nil, _), do: []
@@ -574,6 +598,7 @@ defmodule PoliankaWeb.Sidebar do
           <a class="lbl" href={t.alt || t.href} data-alt={t.alt && t.href} role="treeitem" tabindex="-1" {nav(t.alt || t.href)}>
             <span class="st ti"><.icon name="topic" class="icon t-ic" /><.dot st={t.status} /></span>
             <span class="name">{t.name}</span>
+            <span :if={Map.get(t, :rel_stale)} class="stale-dot" title={elem(t.rel_stale, 1)} aria-label="Stale: root offline"></span>
           </a>
           <span :if={t.n > 0} class="sum"><span class="cnt">{t.n}</span></span>
           <span :if={t.need > 0} class="badge">{t.need}</span>

@@ -173,8 +173,8 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B28 | Watch guard hard-stopped on infra failures and never cleared; no reset | partial | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B29 | Topic left rootless when lock holder died; stale roots not relaunched | partial | visible | host-session | done d1d0e94 |
 | B30 | Delegation not bounded to named sessions/paths | partial | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
-| B31 | Stale/rootless topics looked healthy, no Relaunch | partial | visible | host-root | open: hub-side, unverified |
-| B32 | Transcript rows misordered / duplicated live frames | partial | visible | host-root | open: hub-side, unverified |
+| B31 | Stale/rootless topics looked healthy, no Relaunch | partial | visible | host-root | done 10c6a43 |
+| B32 | Transcript rows misordered / duplicated live frames | partial | visible | host-root | done ea15e07 |
 | B33 | Non-blocking asks (handoff, recovery, retry, blocking:false) were invisible in Needs-you/counts/inbox | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | B34 | Prompt/git/context files leaked above project root; cwd lost on access edit; dev/ always writable | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | B38 | Manager conversation, model and cost were lost on a pi to jcode root switch (and back) | still present | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
@@ -188,7 +188,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B84 | Under a jcode root, children stayed pi, a resumed jcode child opened in the wrong home after a harness switch, | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B85 | Recovery asked Lili about in-doubt effects; finished sessions got Retry/Stop cards after crash | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B86 | Rename lost on stale snapshot/hello; renamed topic lost dev/topics folder | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
-| B87 | Tool result lost its call row when page window split the pair | partial | minor | host-root | open: hub-side, unverified |
+| B87 | Tool result lost its call row when page window split the pair | partial | minor | host-root | done 6bf633b |
 | B88 | write/edit args and tool-call args truncated too hard; edit diff lost | partial | minor | host-tools | done e9448ca (+glue server.ex @tool_in_cap) |
 | B89 | Context usage was not shown | still present | minor | host-session | done 08d82c6 |
 
