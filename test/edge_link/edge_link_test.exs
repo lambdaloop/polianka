@@ -371,7 +371,8 @@ defmodule Polianka.EdgeLinkTest do
     link.(%{"ev" => "tool_done", "id" => "session_x:tool_done:call_1", "call_id" => "call_1", "name" => "bash",
             "input" => %{"command" => "ls"}, "output" => "a\nb", "session_id" => "session_x"})
     link.(%{"ev" => "turn_done", "id" => "session_x:turn_done:1", "session_id" => "session_x"})
-    until(fn -> Client.status(c).outbox == 0 and length(events(ctx, "t_native")) == 5 end)
+    until(fn -> Client.status(c).outbox == 0 and length(events(ctx, "t_native")) == 6 end)
+    assert [%{"node" => ^sid, "payload" => %{"outcome" => "done"}}] = Enum.filter(events(ctx, "t_native"), &(&1["type"] == "turn.ended"))
     refute Enum.any?(events(ctx, "t_native"), &(&1["type"] == "text_delta"))
 
     assert_receive {:stream, ^sid, %{"ev" => "text_delta", "text" => "HISTORY: READY-1"}}, 2_000
