@@ -36,18 +36,32 @@ defmodule Polianka.Actions.Runner do
   # MuonTrap's SIGTERM into TERM to the whole group, then KILL after 3 s (TS: detached + kill -pgid).
   @wrapper ~S"""
   errf=$1; shift
-  if [ -n "$errf" ]; then setsid "$@" 2>"$errf" & else setsid "$@" & fi
+  dr=
+  if [ -n "$errf" ]; then
+    # stderr goes through a fifo: the first 1 MB is kept, the rest is drained and dropped
+    mkfifo "$errf.p" || exit 127
+    { head -c 1048576 >"$errf"; cat >/dev/null; } <"$errf.p" &
+    dr=$!
+    setsid "$@" 2>"$errf.p" &
+  else
+    setsid "$@" &
+  fi
   pid=$!
   stop() {
     kill -TERM -$pid 2>/dev/null
     i=0
     while [ $i -lt 30 ] && kill -0 -$pid 2>/dev/null; do sleep 0.1; i=$((i+1)); done
     kill -KILL -$pid 2>/dev/null
+    [ -n "$dr" ] && kill $dr 2>/dev/null
+    rm -f "$errf.p"
     exit 143
   }
   trap stop TERM INT HUP
   wait $pid
-  exit $?
+  rc=$?
+  [ -n "$dr" ] && wait $dr
+  [ -n "$errf" ] && rm -f "$errf.p"
+  exit $rc
   """
 
   @doc """
@@ -82,7 +96,7 @@ defmodule Polianka.Actions.Runner do
         rescue
           e -> %{code: nil, signal: nil, stdout: "", timed_out: false, error: Exception.message(e)}
         after
-          if errf != "", do: File.rm(errf)
+          if errf != "", do: (File.rm(errf); File.rm(errf <> ".p"))
         end
     end
   end

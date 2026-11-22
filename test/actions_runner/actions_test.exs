@@ -300,17 +300,43 @@ defmodule Polianka.ActionsRunnerTest do
     assert [%{"state" => "aborted"}] = Server.snapshot(s).runs
   end
 
-  test "deploy of an unlanded ref is refused", %{tmp_dir: dir} do
+  defp sh!(dir, cmd), do: {_, 0} = System.cmd("sh", ["-c", cmd], cd: dir, stderr_to_stdout: true)
+
+  test "deploy: a feature-branch commit is refused even when it is checked out; main ships", %{tmp_dir: dir} do
+    sh!(dir, "git init -q -b main . && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m a && git checkout -q -b feat && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m b")
     hub(dir, %{"deploy" => %{"run" => "echo {ref}", "args" => %{"ref" => %{"pattern" => "[a-z0-9]+"}}, "approve" => "auto"}})
-    git = fn
-      _, ["rev-parse", "--verify" | _] -> {"abcdef0123456789\n", 0}
-      r, ["rev-parse", "--show-toplevel"] -> {r <> "\n", 0}
-      _, ["symbolic-ref" | _] -> {"main\n", 0}
-      _, ["merge-base", "--is-ancestor", _, _] -> {"", 1}
-    end
-    s = start(dir, %{git: git})
-    assert {:error, "refused", m} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"ref" => "feat"}})
-    assert m =~ "deploy refused: feat (abcdef0123) is not on main"
+    s = start(dir)
+    assert {:error, "refused", m} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"ref" => "feat"}, "__landed_ok" => true}, "kd")
+    assert m =~ ~r/deploy refused: feat \([0-9a-f]{10}\) is not on main/
+    assert Server.snapshot(s).runs == []
+    assert {:ok, %{details: %{"run" => _}}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"ref" => "main"}})
+    wait_note("s1", ~r/deploy main ✓ done/)
+  end
+
+  test "deploy: a slow landed check refuses instead of blocking the server", %{tmp_dir: dir} do
+    hub(dir, %{"deploy" => %{"run" => "echo {ref}", "args" => %{"ref" => %{"pattern" => "[a-z0-9]+"}}, "approve" => "auto"}})
+    s = start(dir, %{git: fn _, _ -> Process.sleep(10_000) end})
+    me = self()
+    spawn(fn -> send(me, {:r, Server.request(s, "s1", %{"name" => "deploy", "args" => %{"ref" => "x"}})}) end)
+    Process.sleep(100)
+    assert %{runs: []} = Server.snapshot(s)
+    assert_receive {:r, {:error, "refused", m}}, 2_500
+    assert m =~ "could not check in time"
+  end
+
+  test "stderr capture is capped at 1 MB", %{tmp_dir: dir} do
+    r = Runner.default_exec(["sh", "-c", "head -c 3000000 /dev/zero | tr '\\0' x >&2; echo out"], %{cwd: dir, timeout_ms: 10_000, env: nil})
+    assert r.code == 0 and r.stdout =~ "out"
+    assert byte_size(r.stderr) <= 1_048_576
+  end
+
+  test "code_change swaps stale anonymous deps for module captures" do
+    # this test module stands in for the reloaded Server: its anonymous funs are the stale ones
+    stale = %{now_ms: fn -> 0 end, emit: &IO.puts/2}
+    d = Polianka.Actions.Defaults.refresh(stale, __MODULE__)
+    assert Function.info(d.now_ms, :type) == {:type, :external}
+    assert d.emit == (&IO.puts/2)
+    assert Function.info(Server.code_change(1, %{deps: %{}}, nil) |> elem(1) |> Map.get(:deps) |> Map.get(:sleep), :type) == {:type, :external}
   end
 
   test "code_change migrates v1 state" do

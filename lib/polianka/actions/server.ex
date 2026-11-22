@@ -99,7 +99,7 @@ defmodule Polianka.Actions.Server do
   def code_change(_old, st, _extra) do
     base = %{runs: [], queued: [], cards: %{}, grant_uses: %{}, keys: [], live: %{}, tasks: %{}, root_sid: nil}
     st = Map.merge(base, st)
-    {:ok, %{st | deps: Map.merge(default_deps(), st[:deps] || %{})}}
+    {:ok, %{st | deps: Polianka.Actions.Defaults.refresh(st[:deps], __MODULE__)}}
   end
 
   defp load(st) do
@@ -158,7 +158,10 @@ defmodule Polianka.Actions.Server do
   # ------------------------------------------------------------------ calls
 
   @impl true
-  def handle_call({:request, sid, p, key}, _from, st) do
+  def handle_call({:request, sid, p, key}, from, st) do
+    # the internal "landed check passed" marker can never come from tool input
+    p = if is_map(p), do: Map.delete(p, "__landed_ok"), else: p
+
     case key && Enum.find(st.keys, &match?([^key, _], &1)) do
       [_, "pending"] ->
         {:reply, {:error, "unknown", "this request (same idempotency key) was in flight when the root restarted: its outcome is unknown, check the log (hub_action runs) before requesting again"}, st}
@@ -168,10 +171,7 @@ defmodule Polianka.Actions.Server do
 
       _ ->
         st = if key, do: %{st | keys: (st.keys ++ [[key, "pending"]]) |> Enum.take(-@keep_keys)}, else: st
-        {reply, st} = safe(st, fn -> do_request(st, sid, p) end)
-        st = if key, do: save(%{st | keys: Enum.map(st.keys, fn [^key, _] -> [key, encode_reply(reply)]; k -> k end)}), else: st
-        reply = decode_reply(encode_reply(reply))
-        {:reply, reply, st}
+        run_request(st, from, sid, p, key)
     end
   end
 
@@ -228,6 +228,41 @@ defmodule Polianka.Actions.Server do
 
   # ------------------------------------------------------------------ request
 
+  # runs the request; a deploy ref first goes through the landed check in a separate process
+  # (its git calls must not block this server), and the reply then comes from handle_info
+  defp run_request(st, from, sid, p, key) do
+    case (try do
+            {:done, safe(st, fn -> do_request(st, sid, p) end)}
+          catch
+            {:needs_landed, ref} -> {:check, ref}
+          end) do
+      {:done, {reply, st}} ->
+        {reply, st} = settle_key(st, key, reply)
+        {:reply, reply, st}
+
+      {:check, ref} ->
+        me = self()
+        repos = (st.deps.known_repos && call(st, :known_repos, [])) || [st.repo]
+        git = st.deps.git
+
+        spawn(fn ->
+          t = Task.async(Polianka.Actions.Server, :landed_check, [git, repos, ref])
+          res = case Task.yield(t, 2_000) || Task.shutdown(t, :brutal_kill) do
+            {:ok, r} -> r
+            _ -> :timeout
+          end
+          send(me, {:landed, from, sid, p, key, res})
+        end)
+
+        {:noreply, st}
+    end
+  end
+
+  defp settle_key(st, nil, reply), do: {decode_reply(encode_reply(reply)), st}
+
+  defp settle_key(st, key, reply),
+    do: {decode_reply(encode_reply(reply)), save(%{st | keys: Enum.map(st.keys, fn [^key, _] -> [key, encode_reply(reply)]; k -> k end)})}
+
   defp do_request(st, sid, p) do
     explicit = if p["supersedes"], do: withdrawable!(st, sid, to_string(p["supersedes"]))["id"]
     {reply, st} = request_inner(st, sid, p)
@@ -274,7 +309,9 @@ defmodule Polianka.Actions.Server do
           {:error, es} -> fail!("invalid_args", Enum.join(es, "; "))
         end
 
-      refuse_unlanded!(st, decl, values)
+      if decl.name == "deploy" and values["ref"] not in [nil, ""] and p["__landed_ok"] != true,
+        do: throw({:needs_landed, values["ref"]})
+
       summary = Decl.summary_of(decl, values)
       live = live_run(st, name)
       me = %{"sid" => sid, "name" => w.name, "ask" => nil}
@@ -643,6 +680,24 @@ defmodule Polianka.Actions.Server do
     end
   end
 
+  def handle_info({:landed, from, sid, p, key, res}, st) do
+    {reply, st} =
+      case res do
+        :ok ->
+          safe(st, fn -> do_request(st, sid, Map.put(p, "__landed_ok", true)) end)
+
+        {:refused, msg} ->
+          {{:error, "refused", msg}, st}
+
+        _ ->
+          {{:error, "refused", "deploy refused: could not check in time that #{p["args"]["ref"]} is landed on main (git was slow). Nothing ran; request it again."}, st}
+      end
+
+    {reply, st} = settle_key(st, key, reply)
+    GenServer.reply(from, reply)
+    {:noreply, st}
+  end
+
   def handle_info(_, st), do: {:noreply, st}
 
   defp finish(st, id, decl, res) do
@@ -691,36 +746,33 @@ defmodule Polianka.Actions.Server do
 
   # ------------------------------------------------------------------ helpers
 
-  # #6: `deploy` ships only what is on main (TS refuseUnlanded)
-  defp refuse_unlanded!(st, decl, values) do
-    ref = values["ref"]
+  @doc """
+  #6 (TS refuseUnlanded): `deploy` ships only what is on the repo's main line. For each known
+  repo where `ref` resolves, the commit must be an ancestor of the main line: `origin/HEAD`,
+  else a local `main`, else `master` (never the checked-out branch). `:ok` or `{:refused, msg}`.
+  """
+  def landed_check(git, repos, ref) do
+    Enum.reduce_while(repos, :ok, fn repo, ok ->
+      case git.(repo, ["rev-parse", "--verify", "-q", ref <> "^{commit}"]) do
+        {sha, 0} when is_binary(sha) and sha != "" ->
+          sha = String.trim(sha)
+          main = main_line(git, repo)
 
-    if decl.name == "deploy" and ref not in [nil, ""] do
-      Enum.reduce_while((st.deps.known_repos && call(st, :known_repos, [])) || [st.repo], nil, fn repo, _ ->
-        case call(st, :git, [repo, ["rev-parse", "--verify", "-q", ref <> "^{commit}"]]) do
-          {sha, 0} when is_binary(sha) and sha != "" ->
-            sha = String.trim(sha)
-            top = case call(st, :git, [repo, ["rev-parse", "--show-toplevel"]]) do
-              {t, 0} -> String.trim(t)
-              _ -> repo
-            end
-            main = case call(st, :git, [top, ["symbolic-ref", "--short", "-q", "HEAD"]]) do
-              {m, 0} -> if String.trim(m) == "", do: nil, else: String.trim(m)
-              _ -> nil
-            end
-            if main && match?({_, 0}, call(st, :git, [top, ["merge-base", "--is-ancestor", sha, main]])) do
-              {:halt, :ok}
-            else
-              fail!("refused", "deploy refused: #{ref} (#{String.slice(sha, 0, 10)}) is not on #{main || "main"}, so it is not landed. Next: land it first — hub_worktree{op:\"land\", name:\"<your worktree>\", tests:\"<what you ran>\"} — then request the deploy again with the landed sha (or main). Only landed commits ship.")
-            end
+          if main && match?({_, 0}, git.(repo, ["merge-base", "--is-ancestor", sha, main])),
+            do: {:halt, :ok},
+            else: {:halt, {:refused, "deploy refused: #{ref} (#{String.slice(sha, 0, 10)}) is not on #{main || "main"}, so it is not landed. Next: land it first — hub_worktree{op:\"land\", name:\"<your worktree>\", tests:\"<what you ran>\"} — then request the deploy again with the landed sha (or main). Only landed commits ship."}}
 
-          _ ->
-            {:cont, nil}
-        end
-      end)
+        _ ->
+          {:cont, ok}
+      end
+    end)
+  end
+
+  defp main_line(git, repo) do
+    case git.(repo, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]) do
+      {m, 0} when m != "" -> String.trim(m)
+      _ -> Enum.find(["main", "master"], &match?({_, 0}, git.(repo, ["rev-parse", "--verify", "-q", "refs/heads/" <> &1])))
     end
-
-    :ok
   end
 
   defp read(st), do: Decl.read_file(Path.join(st.repo, ".pi/hub.json"))
@@ -789,30 +841,5 @@ defmodule Polianka.Actions.Server do
 
   defp trunc(s, n), do: if(String.length(s) > n, do: String.slice(s, 0, n - 1) <> "…", else: s)
 
-  defp git(repo, args) do
-    try do
-      MuonTrap.cmd("git", ["-C", repo | args], stderr_to_stdout: false, timeout: 10_000)
-    rescue
-      _ -> {"", 1}
-    end
-  end
-
-  defp default_deps do
-    %{
-      emit: fn _, _, _, _ -> :ok end,
-      note: fn _, _, _ -> :ok end,
-      manager_line: fn _, _ -> :ok end,
-      post: fn _, _ -> nil end,
-      who: fn _ -> nil end,
-      grants: fn -> [] end,
-      create_grant: fn _ -> nil end,
-      log: fn m -> Logger.info(m) end,
-      exec: &Runner.default_exec/2,
-      sleep: &Process.sleep/1,
-      now_ms: fn -> System.system_time(:millisecond) end,
-      env: fn -> Runner.runner_env() |> Enum.to_list() end,
-      known_repos: nil,
-      git: &git/2
-    }
-  end
+  defp default_deps, do: Polianka.Actions.Defaults.deps()
 end
