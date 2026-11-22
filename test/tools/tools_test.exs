@@ -110,12 +110,12 @@ defmodule Polianka.ToolsTest do
       assert {:error, "hub_results: core unavailable"} = Tools.call(ctx(), "hub_results", %{})
     end
 
-    test "hub_spec status is a read, other ops write" do
-      c = ctx(%{cache: fn "hub_spec", _ -> {:ok, "approved", 5} end})
-      assert {:ok, %{"text" => "approved"}} = Tools.call(c, "hub_spec", %{"op" => "status"})
-
-      assert {:ok, %{"details" => %{"queued" => true}}} =
-               Tools.call(c, "hub_spec", %{"op" => "draft", "title" => "x"})
+    test "hub_spec runs on the edge (Tools.Files), never queued" do
+      c = ctx(%{})
+      r = Tools.call(c, "hub_spec", %{"op" => "status"})
+      refute match?({:ok, %{"details" => %{"queued" => true}}}, r)
+      r = Tools.call(c, "hub_spec", %{"op" => "draft", "title" => "x"})
+      refute match?({:ok, %{"details" => %{"queued" => true}}}, r)
     end
   end
 

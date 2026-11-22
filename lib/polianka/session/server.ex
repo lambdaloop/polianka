@@ -474,7 +474,20 @@ defmodule Polianka.Session.Server do
   defp default_ctx(d) do
     id = d.id
     Polianka.Tools.Ctx.build(id, d.topic, d.cwd, d.role, budget_ms: @tool_budget_ms,
+      wt_root: topic_folder(d.cwd), emit: &Polianka.Edge.Runtime.HostDeps.emit/4,
       wake: fn handle, r -> send_message(id, "[polianka] #{handle} finished: #{custom_output(r) |> elem(0)}") end)
+  end
+
+  # the topic folder (holds .pi/hub.json and dev/): nearest ancestor of the cwd with .pi/hub.json
+  @doc false
+  def topic_folder(nil), do: nil
+  def topic_folder(cwd) do
+    dir = Path.expand(cwd)
+    cond do
+      File.regular?(Path.join([dir, ".pi", "hub.json"])) -> dir
+      Path.dirname(dir) == dir -> nil
+      true -> topic_folder(Path.dirname(dir))
+    end
   end
 
   defp custom_reply(d, cid, result) do

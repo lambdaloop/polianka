@@ -138,7 +138,15 @@ defmodule Polianka.Tools do
   end
 
   defp route(ctx, "hub_ask", %{"blocking" => true}, req), do: core(ctx, req)
-  defp route(ctx, "hub_spec", %{"op" => "status"}, req), do: read(ctx, req)
+
+  # edge only: spec/fix/studio files live in the topic folder (TS root.ts:4907-4994)
+  defp route(ctx, name, args, _req) when name in ["hub_spec", "hub_fix", "hub_studio"] do
+    try do
+      Polianka.Tools.Files.call(ctx, name, args)
+    rescue
+      e -> {:error, "#{name}: " <> Exception.message(e)}
+    end
+  end
 
   defp route(ctx, name, _args, req) do
     if name in Defs.reads(), do: read(ctx, req), else: write(ctx, req)
