@@ -21,4 +21,15 @@ defmodule Polianka.Root.ObligationEventsTest do
     # unrelated events change nothing
     assert Server.obl_from_events(o, "root", [ev("post.created", "w2", %{})], 5_000) == o
   end
+
+  test "R8: committed ledger.appended events feed the manager ledger card lines" do
+    evs = [ev("ledger.appended", "w1", %{"kind" => "entry", "entry" => %{"id" => "L1", "type" => "decision", "text" => "use pg"}}),
+           ev("input.received", "root", %{"from" => "w1", "text" => "x"}),
+           ev("ledger.appended", "w1", %{"kind" => "status", "status" => %{"target" => "L1", "op" => "pin"}})]
+    lines = Server.ledger_from_events([], evs)
+    assert [%{"kind" => "entry", "id" => "L1"}, %{"kind" => "status", "target" => "L1", "op" => "pin"}] = lines
+    f = Polianka.Root.Ledger.fold_lines(lines)
+    assert f.entries["L1"]["pinned"] == true
+    assert Server.ledger_from_events(lines, []) == lines
+  end
 end

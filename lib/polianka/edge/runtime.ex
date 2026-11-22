@@ -275,7 +275,13 @@ defmodule Polianka.Edge.Runtime do
   defp host_wake(st, owner, text) do
     if live?(st, owner) do
       m = mod(st)
-      run(st, fn -> m.send_message(owner, text) end)
+      s = st.sessions[owner]
+      # R6: a watch wake that starts a manager turn counts against the root's wake budget (logged, not blocked)
+      root = if s["role"] in ["manager", "root"], do: st.roots[s["topic"]]
+      run(st, fn ->
+        if is_pid(root), do: catch_exit(fn -> Polianka.Root.Server.record_wake(root, "watch", text) end)
+        m.send_message(owner, text)
+      end)
       {:reply, :delivered, st}
     else
       {:reply, :pending_resume, st}
@@ -398,8 +404,14 @@ defmodule Polianka.Edge.Runtime do
 
   defp apply_cmd("answer_ask", c, st) do
     a = Map.merge(c["args"] || %{}, Map.take(c, ~w(ask option text answers)))
-    # a broker card's outcome reaches the session as the broker's one result message
-    if broker_card?(st, a["ask"]), do: {ok(%{"ask" => a["ask"], "broker" => true}), st}, else: answer_ask(c, a, st)
+    cls = get_in(a, ["ask_record", "irreversible_class"]) || a["irreversible_class"]
+    cond do
+      # D51/D71 (R27): only Lili answers access cards and approves actions
+      cls in ["access", "action"] and not human_actor?(c) -> {err("refused: #{cls}_needs_lili"), st}
+      # a broker card's outcome reaches the session as the broker's one result message
+      broker_card?(st, a["ask"]) -> {ok(%{"ask" => a["ask"], "broker" => true}), st}
+      true -> answer_ask(c, a, st)
+    end
   end
 
   # a broker card answered on core (PoliankaWeb.Actions.answer_ask): approve/deny on this edge's
@@ -724,6 +736,13 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # G43: a reviewed result (Topic.Server result review) delivers the review text to the owner if live
+  defp apply_cmd("review_result", c, st) do
+    a = c["args"] || %{}
+    sent = is_binary(a["deliver"]) and is_binary(a["owner"]) and live?(st, a["owner"]) and (mod(st).send_message(a["owner"], a["deliver"]); true)
+    {ok(%{"result" => a["result"], "fact" => a["fact"], "delivered" => sent}), st}
+  end
+
   defp apply_cmd(op, _c, st), do: {err("unknown op #{inspect(op)}"), st}
 
   defp set_access(st, sid, s, acc, widened?, c) do
@@ -828,8 +847,27 @@ defmodule Polianka.Edge.Runtime do
       base = reject_nil(%{"node" => sid, "cmd" => cid, "via" => c["via"]})
       publish(st, s, "input.received", Map.merge(base, %{"actor" => "human", "kind" => r["type"] || "prompt", "text" => r["message"]}))
       publish(st, s, "input.delivered", Map.merge(base, %{"how" => if(held?(st, sid), do: "held", else: r["type"] || "prompt")}))
+      if s["role"] in ["manager", "root"], do: note_named(st, s, r["message"])
     end
     st
+  end
+
+  # R2 (root.ts noteNamedSessions): Lili naming a live child in a manager message gets that child a passive note
+  defp note_named(st, mgr, text) do
+    gist = text |> String.replace(~r/\s+/, " ") |> String.trim() |> String.slice(0, 140)
+    for id <- named_children(st, mgr["topic"], mgr["id"], text),
+        do: host_note(st, mod(st), id, ~s([polianka] Lili said to the manager, naming you: "#{gist}"), false)
+  end
+
+  @doc false
+  def human_actor?(c), do: c["actor"] in [nil, "human", "lili"]
+
+  @doc false
+  def named_children(st, topic, mgr_id, text) do
+    for s <- Map.values(st.sessions), s["topic"] == topic, s["id"] != mgr_id, s["status"] in @live,
+        is_binary(s["name"]), String.length(s["name"]) >= 4,
+        Regex.match?(~r/(^|[^\w-])#{Regex.escape(s["name"])}($|[^\w-])/iu, text),
+        do: s["id"]
   end
 
   defp pause_one(st, sid, reason, c, extra) do
@@ -1704,6 +1742,12 @@ defmodule Polianka.Edge.Runtime do
       %{"status" => s} when s not in @live -> {err("session #{sid} is #{s}"), st}
       s -> f.(s); {ok(%{"session" => sid}), st}
     end
+  end
+
+  defp catch_exit(f) do
+    f.()
+  catch
+    :exit, _ -> :error
   end
 
   defp run(_st, f) do

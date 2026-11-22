@@ -373,6 +373,17 @@ defmodule Polianka.Edge.RuntimeTest do
       assert Enum.sort(r) == ["a1", "a2"]
     end
 
+    test "R6: a watch wake to the manager is recorded in the root wake budget", c do
+      {_, rt} = start(c, hosts: false)
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      root = GenServer.call(rt, {:root, "t1"})
+      assert is_pid(root)
+      assert :delivered = GenServer.call(rt, {:host_wake, "m1", "watch fired"})
+      assert_receive {:fake, {:send_message, "m1", "watch fired"}}, 1000
+      assert [%{"source" => "watch", "detail" => "watch fired"}] = :sys.get_state(root).wakes
+    end
+
     test "set_autonomy hold parks host deliveries until released", c do
       {_, rt} = start(c)
       Runtime.handle(rt, spawn_cmd("h1"))
@@ -415,6 +426,18 @@ defmodule Polianka.Edge.RuntimeTest do
       assert %{"cost" => 0.5} = Runtime.sync_rpc_result(%{"type" => "get_session_stats"}, req, ctx)
       assert %{"messages" => [_]} = Runtime.sync_rpc_result(%{"type" => "get_messages"}, req, ctx)
       assert %{"cleared" => 2} = Runtime.sync_rpc_result(%{"type" => "clear_queue"}, req, ctx)
+    end
+
+    test "review_result delivers the review to a live owner only", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, spawn_cmd("rv1"))
+      assert_receive {:fake, {:send_message, "rv1", _card}}
+      assert %{"accepted" => true, "delivered" => true, "result" => "r1", "fact" => "f"} =
+               Runtime.handle(rt, %{"op" => "review_result", "args" => %{"result" => "r1", "fact" => "f", "owner" => "rv1", "deliver" => "accepted: good"}})
+      assert_receive {:fake, {:send_message, "rv1", "accepted: good"}}
+      assert %{"delivered" => false} = Runtime.handle(rt, %{"op" => "review_result", "args" => %{"result" => "r1", "owner" => "nobody", "deliver" => "x"}})
+      assert %{"delivered" => false} = Runtime.handle(rt, %{"op" => "review_result", "args" => %{"result" => "r1", "owner" => "rv1"}})
+      refute_receive {:fake, {:send_message, _, _}}, 50
     end
 
     test "delegate prompts the topic manager with a delegate card", c do
@@ -510,5 +533,30 @@ defmodule Polianka.Edge.RuntimeTest do
       assert text2 =~ "not now"
       refute_receive {:stop, "ar1"}, 100
     end
+  end
+
+  test "R2: Lili naming a live child in a manager message selects that child for a note" do
+    st = %{sessions: %{
+      "m" => %{"id" => "m", "topic" => "t", "role" => "manager", "status" => "live", "name" => "manager"},
+      "a" => %{"id" => "a", "topic" => "t", "status" => "live", "name" => "parser"},
+      "b" => %{"id" => "b", "topic" => "t", "status" => "live", "name" => "parser-v2"},
+      "c" => %{"id" => "c", "topic" => "t", "status" => "stopped", "name" => "lexer"},
+      "d" => %{"id" => "d", "topic" => "t", "status" => "live", "name" => "db"},
+      "e" => %{"id" => "e", "topic" => "u", "status" => "live", "name" => "parser"}}}
+    assert Runtime.named_children(st, "t", "m", "tell Parser to stop; lexer and db too") == ["a"]
+    assert Runtime.named_children(st, "t", "m", "parser-v2 please") == ["b"]
+  end
+
+  test "R27: agents cannot answer access or action cards", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "agent",
+          "args" => %{"ask" => "a9", "option" => "Start", "ask_record" => %{"irreversible_class" => "access"}}})
+    assert inspect(r) =~ "access_needs_lili"
+    refute_receive {:fake, {:answer, "s1", _}}, 100
+    r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "manager", "args" => %{"ask" => "a8", "irreversible_class" => "action"}})
+    assert inspect(r) =~ "action_needs_lili"
+    assert Runtime.human_actor?(%{"actor" => "human"}) and not Runtime.human_actor?(%{"actor" => "agent"})
   end
 end

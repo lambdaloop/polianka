@@ -373,7 +373,10 @@ defmodule Polianka.Root.Server do
   # answers sent, waiting_on, sessions that ended
   def handle_info({:appended, topic, evs}, %State{topic: topic} = st) do
     obl = obl_from_events(st.obl || Obligations.new(), st.root_sid, evs, now(st))
-    {:noreply, if(obl == st.obl, do: st, else: save(%{st | obl: obl}))}
+    old = Map.get(st, :ledger) || []
+    ledger = ledger_from_events(old, evs)
+    st2 = %{st | obl: obl} |> Map.put(:ledger, ledger)
+    {:noreply, if(obl == st.obl and ledger == old, do: st, else: save(st2))}
   end
 
   def handle_info({:appended, _, _}, st), do: {:noreply, st}
@@ -777,6 +780,20 @@ defmodule Polianka.Root.Server do
         _ -> obl
       end
     end)
+  end
+
+  @doc false
+  # R8: committed ledger.appended events become ledger lines (fed to the manager prompt card)
+  def ledger_from_events(lines, evs) do
+    new =
+      Enum.flat_map(evs, fn ev ->
+        case {ev["type"], ev["payload"]} do
+          {"ledger.appended", %{"kind" => "entry", "entry" => %{"id" => _} = e}} -> [Map.put(e, "kind", "entry")]
+          {"ledger.appended", %{"kind" => "status", "status" => %{"target" => _} = s}} -> [Map.put(s, "kind", "status")]
+          _ -> []
+        end
+      end)
+    if new == [], do: lines, else: Enum.take(lines ++ new, -500)
   end
 
   defp follow_events(st) do
