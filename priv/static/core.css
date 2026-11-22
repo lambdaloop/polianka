@@ -1621,6 +1621,9 @@ dialog.qpal::backdrop{background:rgba(0,0,0,.5)}
 /* context usage: the flexible gap between the model chip and Send (empty = just the gap); "42k / 200k" + bar + %, never wraps: the text truncates, the bar and % stay */
 :is(.qchat,.sessmain) .composer .box .bar .ctxu{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex:1 1 0;min-width:0;overflow:hidden;white-space:nowrap;font-variant-numeric:tabular-nums;font-size:var(--fs-sm);color:var(--muted)}
 :is(.qchat,.sessmain) .composer .box .bar .ctxu + .cmode{margin-left:0}
+:is(.qchat,.sessmain) .composer .box .bar .cachehit{flex:1 1 0;min-width:0;text-align:right;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums;font-size:var(--fs-sm);color:var(--muted);cursor:help}
+:is(.qchat,.sessmain) .composer .box .bar .cachehit + .ctxu{flex:0 1 auto}
+.cachehit.low{color:var(--amber-fg)}
 .ctxu-t{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .ctxu-b{flex:none;width:36px;height:5px;border-radius:99px;background:var(--surface-3);overflow:hidden}
 .ctxu-b i{display:block;height:100%;background:var(--blue);border-radius:99px;transition:width .4s}

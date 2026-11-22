@@ -33,7 +33,7 @@ defmodule PoliankaWeb.SessionLive do
     socket =
       socket
       |> assign(nid: nid, node: nil, error: nil, cursor: nil, more: false, empty: true, top: nil,
-        pending: [], partial: nil, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, menu_open: false, send_error: nil, page_title: "polianka")
+        pending: [], partial: nil, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, cache_us: %{}, menu_open: false, send_error: nil, page_title: "polianka")
       |> stream_configure(:entries, dom_id: &entry_dom_id/1)
       |> stream(:entries, [])
 
@@ -232,6 +232,7 @@ defmodule PoliankaWeb.SessionLive do
         entries = PoliankaWeb.Read.Timeline.merge(entries, socket.assigns.cards, complete: first? and g(page, :cursor) == nil, open_last: first?)
         {paired, socket} = pair(entries, socket)
         socket = Enum.reduce(paired, socket, &stream_insert(&2, :entries, &1, limit: -@max_dom))
+        socket = assign(socket, cache_us: cache_track(socket.assigns.cache_us, entries))
         top = entries |> Enum.map(&g(&1, :ord)) |> Enum.reject(&is_nil/1) |> Enum.max(fn -> socket.assigns.top end)
         top = if socket.assigns.top && top && socket.assigns.top > top, do: socket.assigns.top, else: top
 
@@ -368,6 +369,7 @@ defmodule PoliankaWeb.SessionLive do
         entries = PoliankaWeb.Read.Timeline.merge(entries, socket.assigns.cards, complete: g(page, :cursor) == nil, newest: false)
         {paired, socket} = pair(entries, socket)
         socket = paired |> Enum.reverse() |> Enum.reduce(socket, &stream_insert(&2, :entries, &1, at: 0))
+        socket = assign(socket, cache_us: cache_track(socket.assigns.cache_us, entries))
         lo = card_lo(entries, g(page, :cursor))
         lo = if is_number(socket.assigns.card_lo) and is_number(lo), do: min(lo, socket.assigns.card_lo), else: lo
         {:noreply, assign(socket, cursor: g(page, :cursor), more: g(page, :cursor) != nil, empty: false, card_lo: lo)}
@@ -606,6 +608,7 @@ defmodule PoliankaWeb.SessionLive do
                   <.live_component :if={@mp} module={@mp} id={"mp-#{@nid}"} form={"mpf-#{@nid}"} node={@s} read={@read} actions={@actions} />
                   <span :if={!@mp} class="chip model" id={"msum-#{@nid}"}><span class="mfull">{model_label(@s)} ▾</span></span>
                   <label class="attach" title="attach files or images"><PoliankaWeb.Sidebar.icon name="clip" /><span class="hide-phone">Attach</span><input type="file" multiple hidden data-attach /></label><span class="attached" id={"attached-#{@nid}"} phx-update="ignore"></span>
+                  <.cache_hit us={@cache_us} nid={@nid} />
                   <.ctx_usage s={@s} nid={@nid} />
                   <.composer_mode s={@s} />
                 </div>
@@ -758,6 +761,59 @@ defmodule PoliankaWeb.SessionLive do
       """
     else
       ~H""
+    end
+  end
+
+  @cache_keep 400
+
+  @doc """
+  Cache usage of the loaded assistant messages, keyed by entry id: `{ord, cache_read, prompt}` where prompt =
+  input + cache_read + cache_write (pi usage: input excludes the cached part). Only entries whose usage carries
+  `cache_read` count; the newest #{@cache_keep} are kept.
+  """
+  def cache_track(us, entries) do
+    new =
+      for e <- entries, b = g(e, :body) || %{}, u = g(b, :usage) || g(e, :usage), is_map(u),
+          read = g(u, :cache_read), is_number(read), into: %{} do
+        prompt = read + num0(g(u, :input)) + num0(g(u, :cache_write))
+        {to_string(g(e, :entry_id) || g(b, :entry_id)), {g(e, :ord) || 0, read, prompt}}
+      end
+
+    us = Map.merge(us || %{}, new)
+    if map_size(us) > @cache_keep, do: us |> Enum.sort_by(fn {_, {o, _, _}} -> -o end) |> Enum.take(@cache_keep) |> Map.new(), else: us
+  end
+
+  defp num0(n) when is_number(n), do: n
+  defp num0(_), do: 0
+
+  @doc "Cache hit of the last request and of all loaded ones: %{pct, read, prompt, all_pct, all_read, all_prompt, n} or nil."
+  def cache_stat(us) do
+    vals = us |> Map.values() |> Enum.filter(fn {_, _, p} -> p > 0 end)
+
+    case Enum.max_by(vals, fn {o, _, _} -> o end, fn -> nil end) do
+      nil -> nil
+      {_, read, prompt} ->
+        ar = vals |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+        ap = vals |> Enum.map(&elem(&1, 2)) |> Enum.sum()
+        %{pct: round(read * 100 / prompt), read: read, prompt: prompt, all_pct: round(ar * 100 / ap), all_read: ar, all_prompt: ap, n: length(vals)}
+    end
+  end
+
+  attr :us, :map, required: true
+  attr :nid, :string, required: true
+
+  defp cache_hit(assigns) do
+    case cache_stat(assigns.us) do
+      nil -> ~H""
+      c ->
+        assigns = assign(assigns, c: c, level: if(c.pct < 50, do: " low", else: ""))
+
+        ~H"""
+        <span class={"cachehit#{@level}"} id={"cache-#{@nid}"}
+          title={"Prompt cache hit. Last request: #{grp(@c.read)} of #{grp(@c.prompt)} input tokens from cache (#{@c.pct}%). Last #{@c.n} requests: #{grp(@c.all_read)} of #{grp(@c.all_prompt)} (#{@c.all_pct}%)."}>
+          <span class="hide-phone">cache </span>{@c.pct}%
+        </span>
+        """
     end
   end
 
