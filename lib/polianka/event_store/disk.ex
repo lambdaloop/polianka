@@ -22,11 +22,29 @@ defmodule Polianka.EventStore.Disk do
 
     case st.disk_task do
       nil ->
-        task = Task.async(fn -> df.(dir) end)
+        task = Task.async(fn -> safe_df(df, dir, 2) end)
         %{st | disk_task: Map.put(task, :waiters, List.wrap(from))}
 
       t ->
         %{st | disk_task: %{t | waiters: List.wrap(from) ++ t.waiters}}
+    end
+  end
+
+  # The task exits with :epipe now and then (seen as the first check of a fresh node,
+  # under the unit and in tests) while df itself works: catch it and retry once.
+  @doc false
+  def safe_df(df, dir, tries) do
+    res =
+      try do
+        df.(dir)
+      catch
+        kind, why -> {:error, {kind, why}}
+      end
+
+    case res do
+      {:ok, _} -> res
+      _ when tries > 1 -> Process.sleep(500); safe_df(df, dir, tries - 1)
+      _ -> res
     end
   end
 
@@ -95,8 +113,8 @@ defmodule Polianka.EventStore.Disk do
       {out, 0} -> parse_df(out)
       {out, status} -> {:error, {status, out}}
     end
-  rescue
-    e -> {:error, e}
+  catch
+    kind, why -> {:error, {kind, why}}
   end
 
   @doc "Parse POSIX `df -Pk` output (1024-byte blocks) into bytes."
