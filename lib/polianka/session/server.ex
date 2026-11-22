@@ -98,6 +98,16 @@ defmodule Polianka.Session.Server do
   def info(id), do: :gen_statem.call(via(id), :info, 5_000)
   @doc "Send a raw jcode request for this session (`%{req: \"cancel\"}`, `set_model`, `soft_interrupt`, ...)."
   def request(id, body), do: :gen_statem.call(via(id), {:request, body}, 5_000)
+
+  @doc """
+  Send now (TS jcode-map.ts sendNow): queued follow-ups go into the running turn at once as urgent
+  soft interrupts and a long running tool moves to the background. Never cancels the turn. Idle:
+  the next follow-up starts a turn. Returns `{:ok, %{sent:, count:, reason:}}`.
+  """
+  def send_now(id), do: :gen_statem.call(via(id), :send_now, 10_000)
+
+  @doc "Steer: while a turn runs the text goes into it at the next tool boundary (jcode soft_interrupt) and shows in the transcript; idle, it starts a turn."
+  def steer(id, text), do: :gen_statem.call(via(id), {:steer, text}, 15_000)
   def subscribe(id), do: :gen_statem.call(via(id), {:subscribe, self()}, 5_000)
 
   @doc "Owner token for this session: 32 random chars, persisted in the session home."
@@ -251,6 +261,40 @@ defmodule Polianka.Session.Server do
   end
 
   def handle_event({:call, from}, :resume, _st, _d), do: {:keep_state_and_data, [{:reply, from, :ok}]}
+
+  def handle_event({:call, from}, {:steer, msg}, st, d) when st in [:working, :waiting_ask] do
+    Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: msg_text(msg), urgent: false})
+    {:keep_state, user_event(d, msg), [{:reply, from, :ok}]}
+  end
+
+  def handle_event({:call, from}, {:steer, msg}, st, d), do: handle_event({:call, from}, {:send_message, msg}, st, d)
+
+  def handle_event({:call, from}, :send_now, st, d) when st in [:working, :waiting_ask, :idle] do
+    msgs = :queue.to_list(d.follow_ups)
+    n = length(msgs)
+    cond do
+      n == 0 ->
+        {:keep_state_and_data, [{:reply, from, {:ok, %{sent: false, count: 0, reason: "nothing queued"}}}]}
+
+      st == :idle ->
+        {:next_state, ns, d2} = kick_follow_up(d)
+        {:next_state, ns, d2, [{:reply, from, {:ok, %{sent: true, count: n}}}]}
+
+      true ->
+        # persisted as sent before sending: at most once across a node kill
+        d = %{d | follow_ups: :queue.new()}
+        write_state(d, st)
+        d =
+          Enum.reduce(msgs, d, fn m, acc ->
+            Conn.cast(acc.conn, %{req: "soft_interrupt", session_id: acc.jsid, content: msg_text(m), urgent: true})
+            user_event(acc, m)
+          end)
+        Conn.cast(d.conn, %{req: "background_tool", session_id: d.jsid})
+        {:keep_state, d, [{:reply, from, {:ok, %{sent: true, count: n}}}]}
+    end
+  end
+
+  def handle_event({:call, from}, :send_now, st, _d), do: {:keep_state_and_data, [{:reply, from, {:error, {:not_connected, st}}}]}
 
   # raw jcode session request (cancel, soft_interrupt, set_model, set_reasoning_effort): fire and forget
   def handle_event({:call, from}, {:request, body}, st, d) when st not in [:connecting, :errored] and d.jsid != nil do

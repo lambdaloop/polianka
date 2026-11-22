@@ -55,6 +55,38 @@ defmodule Polianka.Session.ServerTest do
     assert_received {:session_event, ^id, %{"ev" => "turn_done", "id" => "fake-1:turn_done:1"}}
   end
 
+  test "send now injects queued follow-ups into the running turn, never cancels it", %{id: id, h: h, opts: opts} do
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+    assert {:ok, %{sent: false, reason: "nothing queued"}} = Server.send_now(id)
+    assert :ok = Server.send_message(id, "hold on")
+    assert :ok = Server.send_message(id, "now please")
+    assert {:ok, %{sent: true, count: 1}} = Server.send_now(id)
+    assert Server.info(id).follow_ups == 0
+    assert status(id) == :working
+    wait(fn -> Enum.any?(FakeHarness.frames(h), &(&1["req"] == "background_tool")) end)
+    frames = FakeHarness.frames(h)
+    assert [%{"content" => "now please", "urgent" => true}] = for(%{"req" => "soft_interrupt"} = f <- frames, do: f)
+    refute Enum.any?(frames, &(&1["req"] == "cancel"))
+    :ok = FakeHarness.release(h)
+    wait(fn -> status(id) == :idle end)
+    # nothing was sent twice as a later follow-up
+    assert (for %{"req" => "send_message", "content" => c} <- FakeHarness.frames(h), do: c) == ["hold on"]
+  end
+
+  test "a steer while working goes into the turn and shows in the transcript", %{id: id, h: h, opts: opts} do
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+    :ok = Server.subscribe(id)
+    assert :ok = Server.send_message(id, "hold on")
+    assert :ok = Server.steer(id, "go left")
+    assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "go left"}}, 2_000
+    wait(fn -> Enum.any?(FakeHarness.frames(h), &(&1["req"] == "soft_interrupt")) end)
+    assert [%{"content" => "go left", "urgent" => false}] = for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)
+    assert Server.info(id).follow_ups == 0
+    :ok = FakeHarness.release(h)
+  end
+
   test "owner token: 32 chars, persisted, sent with grace when the daemon supports it", %{id: id, h: h, home: home, opts: opts} do
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)

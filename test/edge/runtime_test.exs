@@ -193,4 +193,10 @@ defmodule Polianka.Edge.RuntimeTest do
     assert Runtime.child_role(%{}) == "thread"
     assert "hub_watch" in Polianka.Tools.Defs.names_for("builder")
   end
+
+  test "send now maps to the session's send_now, a plain abort to cancel" do
+    assert Polianka.Edge.Runtime.rpc_requests(%{"type" => "abort", "send_now" => true}) == [:send_now]
+    assert Polianka.Edge.Runtime.rpc_requests(%{"type" => "abort"}) == [{:request, %{req: "cancel"}}]
+  end
+
 end

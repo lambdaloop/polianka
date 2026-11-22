@@ -768,7 +768,7 @@ defmodule Polianka.Edge.Runtime do
     case r["type"] do
       t when t in ["prompt", "follow_up", nil] -> [{:send, r["message"]}]
       "steer" -> [{:steer, r["message"]}]
-      "abort" -> [{:request, %{req: "cancel"}}]
+      "abort" -> if(r["send_now"] == true, do: [:send_now], else: [{:request, %{req: "cancel"}}])
       "set_thinking_level" -> [{:request, %{req: "set_reasoning_effort", effort: level}}]
       "set_model" ->
         model = r["model"] || Enum.join(Enum.reject([r["provider"], r["modelId"]], &is_nil/1), "/")
@@ -789,11 +789,14 @@ defmodule Polianka.Edge.Runtime do
       case req do
         {:send, msg} when is_binary(msg) -> send.(msg)
         {:steer, msg} when is_binary(msg) ->
-          case safe_info(m, id) do
-            %{status: :idle} -> send.(msg)
-            _ -> m.request(id, %{req: "soft_interrupt", content: msg, urgent: false})
+          cond do
+            function_exported?(m, :steer, 2) -> m.steer(id, msg)
+            match?(%{status: :idle}, safe_info(m, id)) -> send.(msg)
+            true -> m.request(id, %{req: "soft_interrupt", content: msg, urgent: false})
           end
         {:request, body} -> m.request(id, body)
+        # Send now (TS sendNow): queued follow-ups go in urgently, the turn is never cancelled
+        :send_now -> if function_exported?(m, :send_now, 1), do: m.send_now(id), else: Logger.warning("edge runtime: rpc #{id} send_now unsupported")
         other -> Logger.warning("edge runtime: rpc #{id} skipped #{inspect(other)}")
       end
     end
