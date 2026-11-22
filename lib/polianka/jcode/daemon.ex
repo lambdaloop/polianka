@@ -225,10 +225,15 @@ defmodule Polianka.Jcode.Daemon do
     ]
   end
 
-  @doc "JCODE_* variables of this node's environment that the daemon must not inherit."
+  @doc """
+  JCODE_* variables of this node's environment that the daemon must not inherit.
+  Provider configuration (JCODE_OPENAI_COMPAT_*: endpoint, default model) is
+  not session state and passes through.
+  """
   def inherited_jcode_vars(env, sys \\ System.get_env()) do
     set = MapSet.new(env, &elem(&1, 0))
-    for {k, _} <- sys, String.starts_with?(k, "JCODE_"), not MapSet.member?(set, k),
+    for {k, _} <- sys, String.starts_with?(k, "JCODE_"), not String.starts_with?(k, "JCODE_OPENAI_COMPAT_"),
+        not MapSet.member?(set, k),
         Regex.match?(~r/^[A-Z0-9_]+$/, k), do: k
   end
 

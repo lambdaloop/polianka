@@ -108,7 +108,19 @@ defmodule Polianka.E2E.AdoptTest do
     assert wait(fn -> cmd_done(topic, c1["id"]) end, 30_000, "spawn rpc", diag)["status"] == "ok"
     wait(fn -> llm_saw?(llm_log, ~s("noted", "PINEAPPLE")) end, 90_000, "child's first turn", diag)
 
-    opts = [state_dir: state, runtime: :e2e_adopt_rt, run_root: Path.join(tmp, "r"), timeout_ms: 60_000]
+    # the topic.hello (native) Adopt emits goes straight onto the core topic; native hub commands go to the runtime
+    opts = [state_dir: state, runtime: :e2e_adopt_rt, run_root: Path.join(tmp, "r"), timeout_ms: 60_000, edge: "e2e-edge",
+            publish: fn _sid, t, ev -> {:ok, _} = Topic.append(t, [ev]) end]
+    Application.put_env(:polianka, :native_command_sender, fn _edge, _id, frame ->
+      {:ok, Runtime.handle(:e2e_adopt_rt, Map.put(frame, "session", frame["node"]))}
+    end)
+    on_exit(fn -> Application.delete_env(:polianka, :native_command_sender) end)
+    rpc = fn node, msg ->
+      {:ok, c} = Topic.command(topic, %{"op" => "rpc", "node" => node, "actor" => "human", "via" => "e2e",
+                                        "args" => %{"rpc" => %{"type" => "prompt", "message" => msg}}})
+      wait(fn -> cmd_done(topic, c["id"]) end, 30_000, "rpc #{msg} done", diag)
+      |> then(&if(&1["status"] == "ok", do: &1, else: (Process.sleep(2_000); nil)))
+    end
     child = wait(fn ->
       with {:ok, t} <- Adopt.list(project, @slug, opts),
            %{status: s} = c when s != "working" <- Enum.find(t.sessions, &(&1.harness == "jcode" and is_binary(&1.jsid) and &1.parent not in [nil, ""])),
@@ -121,8 +133,16 @@ defmodule Polianka.E2E.AdoptTest do
     for {k, v} <- llm_env, do: System.put_env(k, v)
     start_supervised!({Runtime, name: :e2e_adopt_rt, root: Path.join(tmp, "rt"), boot: false, jcode_bin: @jcode_bin,
                        publish: fn _sid, _topic, _ev -> :ok end})
-    assert {:ok, [%{id: id, jsid: jsid}]} = Adopt.to_elixir(project, @slug, opts)
+    {:ok, t0} = Adopt.list(project, @slug, opts)
+    root_jsid = t0.root_jsid
+    assert is_binary(root_jsid)
+    assert {:ok, res} = Adopt.to_elixir(project, @slug, opts)
+    assert [%{id: id, jsid: jsid}] = Enum.reject(res, &(&1.role == "manager"))
     assert id == child.id and jsid == child.jsid
+    # the manager moved too: the root's own jcode session, same id
+    assert [%{id: ^root_id, jsid: ^root_jsid}] = Enum.filter(res, &(&1.role == "manager"))
+    wait(fn -> match?(%{jsid: ^root_jsid}, safe_info(root_id)) end, 30_000, "manager attached the root's jcode session", diag)
+    wait(fn -> topic_native(topic) == "e2e-edge" end, 10_000, "topic routed natively", diag)
     assert Runtime.runtime(:e2e_adopt_rt, topic_id(project, opts)) == "elixir"
     wait(fn -> match?(%{jsid: ^jsid}, safe_info(id)) end, 30_000, "Session.Server attached the saved jcode session", diag)
     assert safe_info(id).adopted
@@ -138,11 +158,19 @@ defmodule Polianka.E2E.AdoptTest do
     wait(fn -> llm_saw?(llm_log, ~s("elixir", "turn", "done")) and idle?(id) end, 60_000, "Elixir turn done", diag)
     assert safe_info(id).jsid == child.jsid
 
+    # 3b. a hub prompt reaches the adopted manager (Topic.Server -> edge runtime), with the root's transcript
+    assert wait(fn -> rpc.(root_id, "E2E-BOSS who runs the topic?") end, 60_000, "manager rpc", diag)["status"] == "ok"
+    reqm = wait(fn -> llm_request(llm_log, "E2E-BOSS") end, 60_000, "manager turn reached the LLM", diag)
+    assert reqm =~ ~s("manager", "answers", "ROOTHIST"), "manager turn lacks the root's conversation: #{String.slice(reqm, 0, 2000)}"
+    wait(fn -> llm_saw?(llm_log, ~s("manager", "answers", "ROOTHIST")) and idle?(root_id) end, 60_000, "manager answered", diag)
+    assert safe_info(root_id).jsid == root_jsid
+
     # 4. hand back to TS: the root is relaunched with its recorded command; the child's next TS turn sees the Elixir turn
     assert {:ok, new_root} = Adopt.to_ts(project, @slug, opts)
     IO.puts("e2e adopt: root relaunched pid #{new_root}")
     assert Runtime.runtime(:e2e_adopt_rt, topic_id(project, opts)) == "ts"
     wait(fn -> topic_ids() != [] and root_session(topic) end, 60_000, "root back on the core", diag)
+    wait(fn -> topic_native(topic) == nil end, 60_000, "TS root's hello cleared native", diag)
     send_child = fn ->
       {:ok, c} = Topic.command(topic, %{"op" => "rpc", "node" => id, "actor" => "human", "via" => "e2e",
                                         "args" => %{"rpc" => %{"type" => "prompt", "message" => "E2E-THIRD back on ts"}}})
@@ -156,6 +184,20 @@ defmodule Polianka.E2E.AdoptTest do
     assert req3 =~ ~s("history", "PINEAPPLE", "SECOND"), "TS turn lacks history: #{req3}"
     {:ok, t} = Adopt.list(project, @slug, opts)
     assert Enum.find(t.sessions, &(&1.id == id)).jsid == child.jsid
+
+    # 5. the relaunched TS root resumes the same jcode session: a hub prompt reaches it with the Elixir turn in history
+    assert t.root_jsid == root_jsid
+    assert wait(fn -> rpc.(root_id, "E2E-BACK still there?") end, 60_000, "root rpc after hand-back", diag)["status"] == "ok"
+    reqb = wait(fn -> llm_request(llm_log, "E2E-BACK") end, 90_000, "TS root turn after hand-back", diag)
+    assert reqb =~ ~s("root", "back", "BOSSHIST"), "TS root lacks the manager's Elixir turn: #{String.slice(reqb, 0, 2000)}"
+    wait(fn -> llm_saw?(llm_log, ~s("root", "back", "BOSSHIST")) end, 60_000, "TS root answered", diag)
+  end
+
+  defp topic_native(topic) do
+    case Registry.lookup(Polianka.Registry, {:topic, topic}) do
+      [{pid, _} | _] -> :sys.get_state(pid).native
+      _ -> :none
+    end
   end
 
   # ---------------------------------------------------------------- helpers
@@ -231,7 +273,9 @@ defmodule Polianka.E2E.AdoptTest do
     tail = fn p, n -> if File.exists?(p), do: p |> File.read!() |> String.slice(-n, n), else: "(none)" end
     children = Path.wildcard(Path.join(project, "**/*.stderr.log")) |> Enum.map_join("\n", &tail.(&1, 2000))
     daemons = Path.wildcard(Path.join(tmp, "r/*/*.log")) |> Enum.map_join("\n", &tail.(&1, 2000))
-    "--- launcher ---\n#{tail.(log, 5000)}\n--- children ---\n#{children}\n--- elixir daemons ---\n#{daemons}\n--- llm ---\n#{tail.(llm_log, 2000)}"
+    jlogs = Path.wildcard(Path.join(tmp, "**/logs/*.log")) |> Enum.map_join("\n", &("== #{&1}\n" <> tail.(&1, 3000)))
+    infos = topic_ids() |> Enum.flat_map(&rows(&1, "sessions")) |> Enum.map_join("\n", &inspect(safe_info(&1["id"]), limit: 30))
+    "--- launcher ---\n#{tail.(log, 5000)}\n--- children ---\n#{children}\n--- elixir daemons ---\n#{daemons}\n--- llm ---\n#{tail.(llm_log, 2000)}\n--- sessions ---\n#{infos}\n--- jcode logs ---\n#{jlogs}"
   end
 
   # kill exactly the processes carrying this test's private dirs

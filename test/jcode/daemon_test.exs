@@ -89,7 +89,8 @@ defmodule Polianka.Jcode.DaemonTest do
     p = %{api: "/r/a.sock", main: "/r/m.sock"}
     env = Polianka.Jcode.Daemon.launch_env([home: "/h/home", edge: "e"], "/r", p)
     assert {"JCODE_STATE_DIR", "/h/home/state"} in env
-    sys = %{"JCODE_STATE_DIR" => "/other/state", "JCODE_DEBUG_CONTROL" => "1", "PATH" => "/bin"}
+    sys = %{"JCODE_STATE_DIR" => "/other/state", "JCODE_DEBUG_CONTROL" => "1",
+            "JCODE_OPENAI_COMPAT_API_BASE" => "http://127.0.0.1:1/v1", "PATH" => "/bin"}
     assert Polianka.Jcode.Daemon.inherited_jcode_vars(env, sys) == ["JCODE_DEBUG_CONTROL"]
   end
 end
