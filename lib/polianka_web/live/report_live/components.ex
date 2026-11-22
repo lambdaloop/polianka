@@ -74,6 +74,56 @@ defmodule PoliankaWeb.ReportLive.Components do
     """
   end
 
+  # ---- inline table, metrics, documents
+
+  attr :it, :map, required: true
+
+  @doc "The first table of a feed card, inline and short (5 rows, then +N more rows); the popup shows all tables."
+  def ftab(assigns) do
+    ~H"""
+    <div :if={@it.tables != []} class="f-tab" data-no-pop><PoliankaWeb.Ptable.ptable t={hd(@it.tables)} id={"ft-#{@it.id}"} limit={5} /></div>
+    """
+  end
+
+  attr :it, :map, required: true
+
+  def mets(assigns) do
+    ~H"""
+    <div :if={(@it[:metrics] || []) != []} class="f-mets"><span :for={m <- @it.metrics} class="f-met"><span class="mn">{m.name}</span> <b>{m.text}</b><span :if={m.arrow} class="ma" title={if m.arrow == "↑", do: "higher is better", else: "lower is better"}>{m.arrow}</span></span></div>
+    """
+  end
+
+  attr :a, :map, required: true
+
+  @doc "An attachment that is neither a figure nor a table: markdown and text open as a readable page, others download."
+  def doc(assigns) do
+    a = assigns.a
+    name = doc_name(a)
+    sha = bare(a["blob"])
+    assigns = assign(assigns, name: name, sha: sha, text: text_doc?(a, name), size: size(a["bytes"]),
+      icon: cond do a["kind"] == "markdown" -> "📄"; a["kind"] == "diff" -> "±"; text_doc?(a, name) -> "🗒"; true -> "📎" end)
+
+    ~H"""
+    <a :if={@sha && @text} class="f-doc" href={"/blob/#{@sha}/d/text?name=#{URI.encode_www_form(@name)}"} target="_blank" rel="noopener" title={@a["caption"] || @name}>{@icon} {@a["caption"] || @name}<span :if={@size} class="f-dsz"> · {@size}</span></a><a :if={@sha && !@text} class="f-doc" href={"/blob/#{@sha}"} download={@name} title={@a["caption"] || @name}>{@icon} {@a["caption"] || @name}<span :if={@size} class="f-dsz"> · {@size}</span></a><span :if={!@sha} class="f-doc miss" title="not uploaded">{@icon} {@a["caption"] || @name}</span>
+    """
+  end
+
+  @text_ext ~w(.md .markdown .txt .log .json .jsonl .py .ex .exs .ts .js .rs .sh .toml .yaml .yml .csv .tsv .tex .diff .patch .html .css)
+  def text_doc?(a, name) do
+    m = to_string(a["mime"])
+    a["kind"] in ["markdown", "diff", "html"] or String.starts_with?(m, "text/") or m == "application/json" or
+      String.downcase(Path.extname(name)) in @text_ext
+  end
+
+  defp doc_name(a), do: (get_in(a, ["meta", "name"]) || a["name"] || Path.basename(to_string(a["local_path"] || "file"))) |> to_string()
+  defp bare("sha256:" <> s), do: s
+  defp bare(s) when is_binary(s) and s != "", do: s
+  defp bare(_), do: nil
+  defp size(b) when is_integer(b) and b >= 1_048_576, do: "#{Float.round(b / 1_048_576, 1)} MB"
+  defp size(b) when is_integer(b) and b >= 1024, do: "#{round(b / 1024)} KB"
+  defp size(b) when is_integer(b), do: "#{b} B"
+  defp size(_), do: nil
+
   attr :it, :map, required: true
 
   def foot(assigns) do
@@ -84,14 +134,14 @@ defmodule PoliankaWeb.ReportLive.Components do
         if(it.kind == "result", do: it.status || ""),
         if(it.files > 0, do: "#{it.files} #{if it.files == 1, do: "file", else: "files"}"),
         if(length(it.figures) > 1, do: "#{length(it.figures)} figures"),
-        if(it.tables != [], do: "#{length(it.tables)} #{if length(it.tables) == 1, do: "table", else: "tables"}")
+        if(length(it.tables) > 1, do: "+#{length(it.tables) - 1} more #{if length(it.tables) == 2, do: "table", else: "tables"}")
       ]
       |> Enum.reject(&(&1 in [nil, ""]))
 
     assigns = assign(assigns, parts: parts)
 
     ~H"""
-    <div :if={@parts != []} class="f-foot"><span :for={x <- @parts}>{x}</span></div><div :if={@it.docs != []} class="f-docs"><span :for={a <- @it.docs} class="f-doc">{if a["kind"] == "markdown", do: "📄", else: if(a["mime"] == "image/svg+xml", do: "🖼", else: "📎")} {a["caption"] || get_in(a, ["meta", "name"]) || a["name"] || "file"}</span></div><details :if={@it.older_items != []} class="rp-old" data-no-pop><summary>supersedes {@it.supersedes} earlier</summary><ul><li :for={o <- @it.older_items} data-rp-res={o.id}>{o.claim} <span class="muted">· {o.status}</span></li></ul></details>
+    <div :if={@parts != []} class="f-foot"><span :for={x <- @parts}>{x}</span></div><div :if={@it.docs != []} class="f-docs"><.doc :for={a <- @it.docs} a={a} /></div><details :if={@it.older_items != []} class="rp-old" data-no-pop><summary>supersedes {@it.supersedes} earlier</summary><ul><li :for={o <- @it.older_items} data-rp-res={o.id}>{o.claim} <span class="muted">· {o.status}</span></li></ul></details>
     """
   end
 
@@ -114,11 +164,11 @@ defmodule PoliankaWeb.ReportLive.Components do
     <div class={["f-card", @it.kind == "result" && "res"]} phx-click="pop" phx-value-id={@it.id} title="Open the full card">
     <%= cond do %>
     <% @hero -> %>
-    <.kline it={@it} l={@l} /><div class="f-take">{@it.takeaway}</div><figure class="f-fig f-hero"><.img a={hd(@it.imgs)} it={@it} cls="f-himg" eager /></figure><div :if={length(@it.imgs) > 1} class="f-more-figs"><.img :for={a <- Enum.slice(@it.imgs, 1, 5)} a={a} it={@it} cls="f-mini" /></div><.extras list={Enum.drop(@it.imgs, 6) ++ @it.vids} it={@it} /><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.foot it={@it} />
+    <.kline it={@it} l={@l} /><div class="f-take">{@it.takeaway}</div><figure class="f-fig f-hero"><.img a={hd(@it.imgs)} it={@it} cls="f-himg" eager /></figure><div :if={length(@it.imgs) > 1} class="f-more-figs"><.img :for={a <- Enum.slice(@it.imgs, 1, 5)} a={a} it={@it} cls="f-mini" /></div><.extras list={Enum.drop(@it.imgs, 6) ++ @it.vids} it={@it} /><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.mets it={@it} /><.foot it={@it} />
     <% @it.figures != [] -> %>
-    <div class="f-mo"><div><.kline it={@it} l={@l} /><div class="f-take">{@it.takeaway}</div><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.foot it={@it} /></div><figure class="f-fig"><.img :if={@it.imgs != []} a={hd(@it.imgs)} it={@it} /><a :if={@it.imgs == []} class="att" href={"/blob/#{hd(@it.vids)["blob"]}"} target="_blank">▶ video</a><button :if={length(@it.figures) > 1} type="button" class="f-n" phx-click="pop" phx-value-id={@it.id} title={"#{length(@it.figures) - 1} more — open in the viewer"}>+{length(@it.figures) - 1}</button></figure></div><.extras list={if @it.imgs != [], do: tl(@it.imgs) ++ @it.vids, else: Enum.drop(@it.vids, 1)} it={@it} />
+    <div class="f-mo"><div><.kline it={@it} l={@l} /><div class="f-take">{@it.takeaway}</div><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.mets it={@it} /><.foot it={@it} /></div><figure class="f-fig"><.img :if={@it.imgs != []} a={hd(@it.imgs)} it={@it} /><a :if={@it.imgs == []} class="att" href={"/blob/#{hd(@it.vids)["blob"]}"} target="_blank">▶ video</a><button :if={length(@it.figures) > 1} type="button" class="f-n" phx-click="pop" phx-value-id={@it.id} title={"#{length(@it.figures) - 1} more — open in the viewer"}>+{length(@it.figures) - 1}</button></figure></div><.extras list={if @it.imgs != [], do: tl(@it.imgs) ++ @it.vids, else: Enum.drop(@it.vids, 1)} it={@it} /><.ftab it={@it} />
     <% true -> %>
-    <.kline it={@it} l={@l} /><div class="f-take">{@it.takeaway}</div><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.foot it={@it} />
+    <.kline it={@it} l={@l} /><div class="f-take">{@it.takeaway}</div><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.mets it={@it} /><.ftab it={@it} /><.foot it={@it} />
     <% end %>
     </div>
     <% end %>
@@ -131,7 +181,7 @@ defmodule PoliankaWeb.ReportLive.Components do
 
   def kline(assigns) do
     ~H"""
-    <div class="f-k"><span :if={@l != ""} class={"lv #{lc(@it)}"}>{@l}</span><time datetime={@it.at}>{hm(@it.at)}</time></div>
+    <div class="f-k"><span :if={@l != ""} class={"lv #{lc(@it)}"}>{@l}</span><span :if={@it[:confidence]} class="f-conf">confidence {@it.confidence}</span><time datetime={@it.at}>{hm(@it.at)}</time></div>
     """
   end
 
@@ -166,13 +216,13 @@ defmodule PoliankaWeb.ReportLive.Components do
   def popcard(assigns) do
     ~H"""
     <div class="p-card" data-pop-card data-title={@it.takeaway} data-id={@it.id}>
-    <div class="p-k"><span :if={lvl(@it) != ""} class={"lv #{lc(@it)}"}>{lvl(@it)}</span><span :if={@it.status} class="chip">{@it.status}</span><time datetime={@it.at}>{md_hm(@it.at)}</time></div>
+    <div class="p-k"><span :if={lvl(@it) != ""} class={"lv #{lc(@it)}"}>{lvl(@it)}</span><span :if={@it.status} class="chip">{@it.status}</span><span :if={@it[:confidence]} class="chip">confidence {@it.confidence}</span><time datetime={@it.at}>{md_hm(@it.at)}</time></div>
     <div class="p-take">{@it.takeaway}</div>
     <div :if={@it.imgs != []} class={["p-figs", length(@it.imgs) == 1 && "one"]}><figure :for={a <- @it.imgs}><.img a={a} it={@it} cls="p-img" /><figcaption :if={a["caption"]}>{a["caption"]}</figcaption></figure></div>
     <div :for={a <- @it.vids} class="p-vid"><video controls preload="metadata" src={"/blob/#{a["blob"]}"}></video><div :if={a["caption"]} class="small muted">{a["caption"]}</div></div>
     <div :if={@it.text not in [nil, ""]} class="p-txt md">{Md.html(@it.text)}</div>
     <div :for={{tb, i} <- Enum.with_index(@it.tables)} class="p-tabw"><PoliankaWeb.Ptable.ptable t={tb} id={"pt-#{@it.id}-#{i}"} limit={if @rows, do: 0, else: 12} /></div>
-    <div :if={@it.docs != []} class="f-docs"><span :for={a <- @it.docs} class="f-doc">{a["caption"] || get_in(a, ["meta", "name"]) || a["name"] || "file"}</span></div>
+    <.mets it={@it} /><div :if={@it.docs != []} class="f-docs"><.doc :for={a <- @it.docs} a={a} /></div>
     <details :if={@it.older_items != []} class="rp-old" open><summary>supersedes {@it.supersedes} earlier</summary><ul><li :for={o <- @it.older_items}>{o.claim} <span class="muted">· {o.status}</span></li></ul></details>
     <p :if={@it.kind == "result"} class="small"><a href={"/r/#{@it.id}"}>result page →</a></p>
     </div>
@@ -185,9 +235,9 @@ defmodule PoliankaWeb.ReportLive.Components do
   def claim(assigns) do
     ~H"""
     <div class={["rp-claim rp-chg", @open && "ev-open"]} data-rp-claim={@c.id}>
-    <p class="rp-ctext">{@c.text}<em :if={@c.mark} class="rp-inf"> {@c.mark}</em><span :if={@c.result} class={"rp-rstate rs-#{@c.result.status}"}> · {@c.result.word}</span>
+    <p class="rp-ctext">{@c.text}<span :if={@c.result} class={"rp-rstate rs-#{@c.result.status}"}> · {@c.result.word}</span><span :if={@c.mark} class={"chip rp-lab lab-#{@c.mark}"}>{@c.mark}</span><span :if={@c.confidence} class={"chip rp-conf conf-#{@c.confidence}"}>confidence {@c.confidence}</span>
     <button :if={@c.evidence != [] || @c.confidence || @c.result} type="button" class="rp-ev" phx-click="ev" phx-value-id={@c.id} aria-expanded={to_string(@open)}>evidence ▸</button></p>
-    <div :if={@c.evidence != [] || @c.confidence || @c.result} class="rp-evc small"><span :if={!@c.mark} class="chip">{@c.label}</span><span :if={@c.confidence} class="chip">confidence {@c.confidence}</span><%= for e <- @c.evidence do %><%= cond do %><% e["type"] == "result" -> %><a class="chip" href={"/r/#{e["ref"]}"}>result {e["ref"]}</a><% e["type"] == "commit" -> %><span class="chip mono">commit {String.slice(to_string(e["ref"]), 0, 9)}</span><% e["type"] == "paper" and String.starts_with?(to_string(e["ref"]), "http") -> %><a class="chip" href={e["ref"]} target="_blank" rel="noopener noreferrer nofollow">paper</a><% true -> %><span class="chip" title={e["ref"]}>{e["type"]} · {trunc(to_string(e["ref"]), 48)}</span><% end %><% end %><span :if={@c.result && @c.result.status != "unknown"} class="rp-racts"><a class="small" href={"/r/#{@c.result.id}"}>card</a></span></div>
+    <div :if={@c.evidence != [] || @c.confidence || @c.result} class="rp-evc small"><span :if={!@c.mark} class="chip">{@c.label}</span><%= for e <- @c.evidence do %><%= cond do %><% e["type"] == "result" -> %><a class="chip" href={"/r/#{e["ref"]}"}>result {e["ref"]}</a><% e["type"] == "commit" -> %><span class="chip mono">commit {String.slice(to_string(e["ref"]), 0, 9)}</span><% e["type"] == "paper" and String.starts_with?(to_string(e["ref"]), "http") -> %><a class="chip" href={e["ref"]} target="_blank" rel="noopener noreferrer nofollow">paper</a><% true -> %><span class="chip" title={e["ref"]}>{e["type"]} · {trunc(to_string(e["ref"]), 48)}</span><% end %><% end %><span :if={@c.result && @c.result.status != "unknown"} class="rp-racts"><a class="small" href={"/r/#{@c.result.id}"}>card</a></span></div>
     </div>
     """
   end

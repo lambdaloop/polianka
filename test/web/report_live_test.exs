@@ -90,10 +90,18 @@ defmodule PoliankaWeb.ReportLivePopTest do
            %{"id" => "p1", "node" => "s1", "takeaway" => "a milestone", "text" => "milestone body", "level" => "milestone", "created_at" => "2026-11-21T09:00:00Z"},
            %{"id" => "p3", "node" => "s1", "takeaway" => "one liner", "text" => "hidden line text", "level" => "fyi", "created_at" => "2026-11-21T08:00:00Z"},
            %{"id" => "p2", "node" => "s1", "takeaway" => "res post", "level" => "fyi", "created_at" => "2026-11-21T09:30:00Z"},
-           %{"id" => "p4", "node" => "s1", "takeaway" => "two figs", "level" => "fyi", "created_at" => "2026-11-21T07:00:00Z"}
+           %{"id" => "p4", "node" => "s1", "takeaway" => "two figs", "level" => "fyi", "created_at" => "2026-11-21T07:00:00Z"},
+           %{"id" => "p5", "node" => "s1", "takeaway" => "plain claim", "level" => "fyi", "created_at" => "2026-11-21T06:00:00Z"}
          ],
-         results: [%{"id" => "r1", "post" => "p2", "node" => "s1", "claim" => "key claim", "key" => 1, "status" => "accepted", "created_at" => "2026-11-21T09:30:00Z"}],
+         results: [%{"id" => "r1", "post" => "p2", "node" => "s1", "claim" => "key claim", "key" => 1, "status" => "accepted", "created_at" => "2026-11-21T09:30:00Z",
+                     "confidence" => "med", "metrics" => %{"tests_passed" => %{"value" => 27, "better" => "higher"}}},
+                   %{"id" => "r2", "post" => "p5", "node" => "s1", "claim" => "plain claim", "key" => 0, "status" => "accepted", "created_at" => "2026-11-21T06:00:00Z",
+                     "confidence" => "med", "metrics" => %{"tests_passed" => %{"value" => 27, "better" => "higher"}}}],
          attachments:
+           [%{"post" => "p5", "idx" => 0, "kind" => "table", "meta" => %{"table" => %{"title" => "timings", "columns" => [%{"name" => "step"}, %{"name" => "s", "unit" => "s", "better" => "lower"}],
+                "rows" => for(i <- 1..7, do: ["step#{i}", i * 1.5])}}},
+            %{"post" => "p5", "idx" => 1, "kind" => "markdown", "blob" => "sha256:" <> String.duplicate("ee", 32), "name" => "notes.md", "bytes" => 4096},
+            %{"post" => "p5", "idx" => 2, "kind" => "file", "blob" => "sha256:" <> String.duplicate("ef", 32), "name" => "run.bin"}] ++
            for(i <- 0..2, do: %{"post" => "p1", "idx" => i, "blob" => "sha256:" <> String.duplicate("c#{i}", 32), "kind" => "image", "mime" => "image/png", "caption" => "pf#{i}"}) ++
              for(i <- 0..1, do: %{"post" => "p4", "idx" => i, "blob" => "sha256:" <> String.duplicate("d#{i}", 32), "kind" => "image", "mime" => "image/png", "caption" => "q#{i}"}),
          revisions: [%{"rev" => 3}]
@@ -188,14 +196,26 @@ defmodule PoliankaWeb.ReportLivePopTest do
     lv |> element(".rp-ev") |> render_click()
     refute has_element?(lv, ".rp-claim.ev-open")
 
-    assert has_element?(lv, "tr.rp-xrow")
-    refute has_element?(lv, ".rp-tbl.all")
-    assert lv |> element(".rp-tbl .f-morerows") |> render_click() =~ "fewer rows"
-    assert has_element?(lv, ".rp-tbl.all")
+    # Numbers drawer tables are the shared table card: units, best-value marks, a CSS "+N more rows"
+    assert has_element?(lv, ".rp-tbl .ptable")
+    assert has_element?(lv, ".rp-tbl label.tmore")
 
     refute has_element?(lv, ".rp-figs.all")
     lv |> element(".rp-figs button.rp-link") |> render_click()
     assert has_element?(lv, ".rp-figs.all")
     assert has_element?(lv, ~s(.rp-figs a.lb[data-lightbox][data-full]))
+  end
+
+  test "result card: inline table, metrics, confidence, openable docs", %{lv: lv} do
+    card = lv |> element(~s(.f-it[data-id="r2"])) |> render()
+    assert card =~ "timings" and card =~ ~s(class="f-tab")
+    assert card =~ "tests passed" and card =~ "27" and card =~ "↑"
+    assert card =~ "confidence medium"
+    assert card =~ ~s(href="/blob/#{String.duplicate("ee", 32)}/d/text?name=notes.md") and card =~ "4 KB"
+    assert card =~ ~s(download="run.bin")
+
+    render_click(lv, "pop", %{"id" => "r2"})
+    d = dialog(lv)
+    assert d =~ "tests passed" and d =~ "confidence medium" and d =~ "notes.md" and d =~ "timings"
   end
 end

@@ -210,6 +210,20 @@ defmodule PoliankaWeb.ReportLive.Model do
     end)
   end
 
+  @doc "Result metrics `%{name => %{value, better?} | number}` as display chips, in name order."
+  def metrics(m) when is_map(m) and map_size(m) > 0 do
+    for {k, v} <- Enum.sort_by(m, &to_string(elem(&1, 0))), {val, better} = metric_val(v), val != nil do
+      %{name: String.replace(to_string(k), "_", " "), text: PoliankaWeb.Ptable.fmt_cell(val, nil),
+        arrow: %{"higher" => "↑", "lower" => "↓"}[better]}
+    end
+  end
+
+  def metrics(_), do: []
+
+  defp metric_val(%{} = v), do: {v["value"], v["better"]}
+  defp metric_val(v) when is_number(v) or is_binary(v), do: {v, nil}
+  defp metric_val(_), do: {nil, nil}
+
   def thumb(figs) do
     case Enum.find(figs, &(&1["fig"] == "image")) do
       %{"blob" => b} = a -> %{src: "/blob/#{b}/d/thumb480", full: "/blob/#{b}", view: "/blob/#{b}/d/view1600", caption: a["caption"] || "", video: false}
@@ -251,7 +265,7 @@ defmodule PoliankaWeb.ReportLive.Model do
       for p <- posts do
         {f, t, o, d} = parts(p["attachments"])
         %{id: p["id"], kind: "post", level: p["level"], key: false, at: p["created_at"] || "", takeaway: p["takeaway"], text: p["text"],
-          figures: f, tables: t, files: o, docs: d, status: nil, older_items: [], supersedes: 0}
+          figures: f, tables: t, files: o, docs: d, status: nil, older_items: [], supersedes: 0, metrics: [], confidence: nil}
       end
 
     rs =
@@ -260,6 +274,7 @@ defmodule PoliankaWeb.ReportLive.Model do
         key = r["key"] in [true, 1] and r["status"] != "rejected"
         %{id: r["id"], kind: "result", level: if(key, do: "key", else: "result"), key: key, at: r["created_at"] || "",
           takeaway: one(r["claim"]), text: r["post_text"], figures: f, tables: t, files: o, docs: d, status: r["word"],
+          metrics: metrics(r["metrics"]), confidence: @conf[r["confidence"]],
           supersedes: length(r["older"]), older_items: Enum.map(r["older"], &%{id: &1["id"], claim: one(&1["claim"]), status: &1["word"]})}
       end
 

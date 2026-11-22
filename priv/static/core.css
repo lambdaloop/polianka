@@ -2488,3 +2488,10 @@ html[data-txf=msgs] .tx .entry:not(.user):not(.assistant):not(.hnotes){display:n
 html[data-txf=notools] .tx .entry.tool,html[data-txf=notools] .tx .entry.folded{display:none}
 html[data-txf=nothink] .tx .entry.thinking{display:none}
 html[data-txf=errors] .tx .entry:not(.tool.err){display:none}
+
+/* report cards: inline first table, metrics, openable documents, label/confidence chips */
+.f-tab{margin-top:8px;max-width:100%;overflow-x:auto}.f-tab .ptable{margin:0;font-size:var(--fs-ui)}
+.f-mets{margin-top:8px;display:flex;flex-wrap:wrap;gap:6px}.f-met{display:inline-flex;align-items:baseline;gap:4px;padding:2px 8px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);font-size:var(--fs-ui);font-variant-numeric:tabular-nums}.f-met .mn{color:var(--muted)}.f-met b{color:var(--fg);font-weight:var(--fw-strong)}.f-met .ma{color:var(--green-fg);font-size:var(--fs-sm)}
+a.f-doc{color:var(--fg-2);text-decoration:none;border:1px solid var(--line);border-radius:var(--r-sm);padding:1px 8px;background:var(--surface)}a.f-doc:hover{color:var(--fg);border-color:var(--line-2);background:var(--hover)}.f-dsz{color:var(--muted)}
+.f-conf{font-size:var(--fs-sm);color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:0 7px}
+.rp-lab,.rp-conf{margin-left:6px;font-size:var(--fs-sm)}.rp-lab.lab-inferred{color:var(--amber-fg)}.rp-lab.lab-speculative{color:var(--red-fg)}.rp-conf.conf-low{color:var(--amber-fg)}.rp-conf.conf-high{color:var(--green-fg)}

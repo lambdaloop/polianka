@@ -26,11 +26,46 @@ defmodule PoliankaWeb.BlobController do
     end
   end
 
+  # `text`: a markdown or text attachment as a readable page (markdown rendered, other text in
+  # a <pre>), so a card can open it in a tab instead of downloading a file named by its sha.
+  @text_cap 2_000_000
+  @text_css "body{margin:0;font:15px/1.55 system-ui,sans-serif;color:#1d1d1f;background:#fff}header{position:sticky;top:0;padding:.6rem 1rem;background:#f6f6f4;border-bottom:1px solid #e3e3df;display:flex;gap:1rem;align-items:baseline}header a{color:#5b4fc4;font-size:13px}main{max-width:52rem;margin:0 auto;padding:1rem}pre{white-space:pre-wrap;word-break:break-word;font:12.5px/1.5 ui-monospace,monospace;margin:0}main.md pre{background:#f6f6f4;padding:.6rem;border-radius:6px;overflow:auto}table{border-collapse:collapse}td,th{border:1px solid #e3e3df;padding:.2rem .5rem}img{max-width:100%}code{font:13px ui-monospace,monospace}.cut{color:#888}@media(prefers-color-scheme:dark){body{background:#151515;color:#e6e6e6}header,main.md pre{background:#222;border-color:#333}td,th{border-color:#333}}"
+  def derivative(conn, %{"sha" => sha, "kind" => "text"} = p) do
+    with true <- Regex.match?(@hex, sha),
+         {:ok, bytes} <- get_or_fetch(sha),
+         true <- String.valid?(bytes) and not String.contains?(binary_part(bytes, 0, min(byte_size(bytes), 8192)), <<0>>) do
+      name = p["name"] |> to_string() |> String.slice(0, 200)
+      cut = byte_size(bytes) > @text_cap
+      text = if cut, do: bytes |> binary_part(0, @text_cap) |> String.chunk(:valid) |> Enum.filter(&String.valid?/1) |> Enum.join(), else: bytes
+      md = (mime(sha) || "") in ["text/markdown", "text/x-markdown"] or String.downcase(Path.extname(name)) in [".md", ".markdown"]
+      body = if md, do: elem(PoliankaWeb.SessionLive.Md.html(text), 1), else: ["<pre>", esc(text), "</pre>"]
+      title = esc(if name == "", do: String.slice(sha, 0, 12), else: name)
+
+      html = [
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
+        "<title>", title, "</title><style>", @text_css, "</style></head><body><header><b>", title, "</b> <a href=\"/blob/", sha,
+        "\" download=\"", title, "\">download</a></header><main class=\"", if(md, do: "md", else: "txt"), "\">", body,
+        if(cut, do: "<p class=\"cut\">… cut at 2 MB, download for the rest</p>", else: ""), "</main></body></html>"
+      ]
+
+      conn
+      |> Plug.Conn.put_resp_header("cache-control", "private, max-age=3600")
+      |> Plug.Conn.put_resp_header("x-content-type-options", "nosniff")
+      |> Plug.Conn.put_resp_header("content-security-policy", "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'")
+      |> Plug.Conn.put_resp_content_type("text/html")
+      |> Plug.Conn.send_resp(200, html)
+    else
+      _ -> Plug.Conn.send_resp(conn, 404, "not found")
+    end
+  end
+
   def derivative(conn, %{"sha" => sha}) do
     if Regex.match?(@hex, sha) and String.starts_with?(mime(sha) || sniffed(sha), "image/"),
       do: conn |> Plug.Conn.put_resp_header("location", "/blob/" <> sha) |> Plug.Conn.send_resp(302, ""),
       else: Plug.Conn.send_resp(conn, 404, "not found")
   end
+
+  defp esc(s), do: s |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
 
   # Inline only for types a browser renders safely; everything else downloads.
   @inline ~w(image/png image/jpeg image/gif image/webp video/mp4 video/webm text/plain application/pdf)

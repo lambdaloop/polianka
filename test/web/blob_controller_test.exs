@@ -114,4 +114,21 @@ defmodule PoliankaWeb.BlobControllerTest do
       assert us < 1_000_000
     end
   end
+
+  test "text derivative: markdown renders as a page, text in a pre, binary 404", %{store: s} do
+    {:ok, md} = Blobs.put("# Title\n\n<script>x</script> **bold**\n", store: s, mime: "text/markdown")
+    {:ok, log} = Blobs.put("line <1>\nline 2\n", store: s, mime: "text/plain")
+    {:ok, bin} = Blobs.put(<<0, 1, 2, 255>>, store: s)
+
+    c = get("/blob/#{md}/d/text?name=notes.md")
+    assert c.status == 200 and c.resp_body =~ "<h1" and c.resp_body =~ "<strong>bold</strong>"
+    refute c.resp_body =~ "<script>"
+    assert ["text/html" <> _] = Plug.Conn.get_resp_header(c, "content-type")
+    assert [_] = Plug.Conn.get_resp_header(c, "content-security-policy")
+
+    c = get("/blob/#{log}/d/text?name=run.log")
+    assert c.status == 200 and c.resp_body =~ "<pre>line &lt;1&gt;"
+    assert get("/blob/#{bin}/d/text").status == 404
+    assert get("/blob/#{log}/d/text", %{}).status == 302
+  end
 end

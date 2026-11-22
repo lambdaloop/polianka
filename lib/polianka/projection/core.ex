@@ -736,6 +736,7 @@ defmodule Polianka.Projection.Core do
           "status" => status,
           "series" => res["series"],
           "metrics" => por(res["metrics"], %{}),
+          "confidence" => res["confidence"],
           "provenance" => por(res["provenance"], %{}),
           "supersedes" => res["supersedes"],
           "superseded_by" => res["superseded_by"],
