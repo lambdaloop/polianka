@@ -19,6 +19,8 @@ defmodule Polianka.Worktrees do
   @impl true
   def init(_opts) do
     children = [
+      # first, so it stops last: its terminate waits for in-flight git writes and recovers
+      Polianka.GitLock,
       {Registry, keys: :unique, name: Polianka.Worktrees.Registry},
       {Task.Supervisor, name: Polianka.Worktrees.Tasks},
       {DynamicSupervisor, name: Polianka.Worktrees.Repos, strategy: :one_for_one, max_restarts: 20, max_seconds: 60},

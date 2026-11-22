@@ -1,7 +1,9 @@
 defmodule Polianka.Worktrees.Git do
   @moduledoc """
-  `git` as an OS process under MuonTrap (§13a): every call has a timeout, the whole process
-  group is killed on timeout or when the calling process dies. Never a bare `System.cmd`.
+  `git` as an OS process under MuonTrap (§13a): every call has a timeout; on timeout or when
+  the calling process dies the git process group gets SIGTERM, then SIGKILL after the grace
+  (`Polianka.GitLock.grace_ms/0`). Writes hold the per-repo lock (`Polianka.GitLock`), reads
+  run with GIT_OPTIONAL_LOCKS=0. Never a bare `System.cmd`.
 
   Returns `{:ok, stdout}`, `{:error, {:exit, code, output}}` or `{:error, :timeout}`.
   """
@@ -9,33 +11,115 @@ defmodule Polianka.Worktrees.Git do
 
   @default_timeout 30_000
 
-  @doc "Run `git -C dir args...`. Options: `timeout` (ms), `env` (list of {k, v}), `ok_codes`."
+  # Subcommands that may write the index, refs or the work tree. Everything else is a read and
+  # runs with GIT_OPTIONAL_LOCKS=0 (so `status` never takes index.lock to refresh stat data).
+  @writes ~w(add am apply branch checkout cherry-pick clean commit fetch gc merge mv notes prune
+             pull push read-tree rebase reset restore revert rm stash switch symbolic-ref tag
+             update-index update-ref worktree)
+  @ro_worktree ~w(list)
+
+  # Process-group aware runner: git runs in its own session/group (setsid); SIGTERM from
+  # MuonTrap (timeout, or the calling process died) is forwarded to the whole group, which
+  # gets SIGKILL only after the grace. Git removes its index.lock on SIGTERM.
+  @wrapper ~S"""
+  setsid "$0" "$@" &
+  p=$!
+  trap 'kill -TERM -$p 2>/dev/null; i=0; while kill -0 $p 2>/dev/null && [ $i -lt "$PK_GIT_GRACE_TENTHS" ]; do sleep 0.1; i=$((i+1)); done; kill -KILL -$p 2>/dev/null; exit 143' TERM INT HUP
+  wait $p
+  """
+
+  @doc """
+  Run `git -C dir args...`. Options: `timeout` (ms), `env` (list of {k, v}), `ok_codes`,
+  `lock` (default: true for writes; false skips the per-repo write lock), `lock_timeout`.
+  """
   def run(dir, args, opts \\ []) do
-    timeout = Keyword.get(opts, :timeout, @default_timeout)
-    env = [{"GIT_TERMINAL_PROMPT", "0"}, {"LC_ALL", "C"} | Keyword.get(opts, :env, [])]
     ok_codes = Keyword.get(opts, :ok_codes, [0])
+    timeout = Keyword.get(opts, :timeout, @default_timeout)
     t0 = System.monotonic_time(:millisecond)
-
-    {out, status} =
-      try do
-        MuonTrap.cmd(git(), ["-C", dir | args], timeout: timeout, stderr_to_stdout: true, env: env)
-      rescue
-        e -> {Exception.message(e), 127}
-      end
-
+    r = exec(dir, args, opts)
     ms = System.monotonic_time(:millisecond) - t0
+    status = case r do {:ok, _, c} -> c; {:error, e} -> e end
     :telemetry.execute([:polianka, :git], %{ms: ms}, %{cmd: hd(args), status: status})
 
-    cond do
-      status == :timeout ->
+    case r do
+      {:error, :timeout} ->
         Logger.warning("git #{Enum.join(args, " ")} in #{dir} timed out after #{timeout} ms")
         {:error, :timeout}
 
-      status in ok_codes ->
-        {:ok, out}
+      {:error, :lock_timeout} ->
+        {:error, :lock_timeout}
 
-      true ->
-        {:error, {:exit, status, out}}
+      {:ok, out, c} ->
+        if c in ok_codes, do: {:ok, out}, else: {:error, {:exit, c, out}}
+    end
+  end
+
+  @doc "True for a subcommand that only reads (gets GIT_OPTIONAL_LOCKS=0 and no write lock)."
+  def read_only?(args) do
+    case skip_globals(args) do
+      ["worktree", sub | _] -> sub in @ro_worktree
+      ["branch" | rest] -> rest == [] or Enum.all?(rest, &(&1 in ~w(--list -l -a -r -v -vv --show-current) or String.starts_with?(&1, "--format=") or String.starts_with?(&1, "--sort=")))
+      [sub | _] -> sub not in @writes
+      [] -> true
+    end
+  end
+
+  defp skip_globals(["-c", _ | rest]), do: skip_globals(rest)
+  defp skip_globals(["-C", _ | rest]), do: skip_globals(rest)
+  defp skip_globals(["--no-pager" | rest]), do: skip_globals(rest)
+  defp skip_globals(args), do: args
+
+  @doc "The environment a git call gets (exposed for tests)."
+  def env_for(args, extra \\ []) do
+    base = [{"GIT_TERMINAL_PROMPT", "0"}, {"LC_ALL", "C"}, {"PK_GIT_GRACE_TENTHS", to_string(max(div(Polianka.GitLock.grace_ms(), 100), 1))}]
+    ro = if read_only?(args), do: [{"GIT_OPTIONAL_LOCKS", "0"}], else: []
+    base ++ ro ++ extra
+  end
+
+  # {:ok, out, code} | {:error, :timeout | :lock_timeout}
+  defp exec(dir, args, opts) do
+    write? = not read_only?(args)
+
+    if write? and Keyword.get(opts, :lock, true) do
+      Polianka.GitLock.with_lock(dir, fn -> exec_retry(dir, args, opts) end, Keyword.get(opts, :lock_timeout, 60_000))
+    else
+      if write?, do: exec_retry(dir, args, opts), else: exec1(dir, args, opts)
+    end
+  end
+
+  # A write that hit an existing index.lock: clear it if provably stale, retry once.
+  # A write that timed out (its group got TERM, then KILL): leave the checkout consistent.
+  defp exec_retry(dir, args, opts) do
+    case exec1(dir, args, opts) do
+      {:error, :timeout} = r ->
+        Polianka.GitLock.recover(dir)
+        r
+
+      {:ok, out, c} = r when c != 0 ->
+        if String.contains?(out, "index.lock") and String.contains?(out, "File exists") and
+             Polianka.GitLock.clear_stale(dir) == :cleared,
+           do: exec1(dir, args, opts),
+           else: r
+
+      r ->
+        r
+    end
+  end
+
+  defp exec1(dir, args, opts) do
+    timeout = Keyword.get(opts, :timeout, @default_timeout)
+    env = env_for(args, Keyword.get(opts, :env, []))
+    grace = Polianka.GitLock.grace_ms()
+    stderr? = Keyword.get(opts, :stderr, true)
+
+    try do
+      case MuonTrap.cmd("sh", ["-c", @wrapper, git(), "-C", dir | args],
+             timeout: timeout, stderr_to_stdout: stderr?, env: env, delay_to_sigkill: grace + 2_000) do
+        {_out, :timeout} -> {:error, :timeout}
+        {out, c} -> {:ok, out, c}
+      end
+    rescue
+      e -> {:ok, Exception.message(e), 127}
     end
   end
 
@@ -57,18 +141,11 @@ defmodule Polianka.Worktrees.Git do
     end
   end
 
-  @doc "Run and return `{:ok, exit_code, output}` (any code) or `{:error, :timeout}`."
+  @doc "Run and return `{:ok, exit_code, output}` (any code) or `{:error, :timeout | :lock_timeout}`."
   def code(dir, args, opts \\ []) do
-    timeout = Keyword.get(opts, :timeout, @default_timeout)
-    env = [{"GIT_TERMINAL_PROMPT", "0"}, {"LC_ALL", "C"} | Keyword.get(opts, :env, [])]
-
-    try do
-      case MuonTrap.cmd(git(), ["-C", dir | args], timeout: timeout, stderr_to_stdout: true, env: env) do
-        {_out, :timeout} -> {:error, :timeout}
-        {out, c} -> {:ok, c, out}
-      end
-    rescue
-      e -> {:error, {:exit, 127, Exception.message(e)}}
+    case exec(dir, args, opts) do
+      {:ok, out, c} -> {:ok, c, out}
+      e -> e
     end
   end
 
@@ -78,13 +155,7 @@ defmodule Polianka.Worktrees.Git do
   processes never race on `.git/index.lock`. `timeout` bounds the wait for the lock.
   """
   def serial(dir, fun, timeout \\ 60_000) do
-    key = {{__MODULE__, Path.expand(dir)}, self()}
-    retries = max(div(timeout, 50), 1)
-
-    case :global.trans(key, fun, [node()], retries) do
-      :aborted -> {:error, :lock_timeout}
-      r -> r
-    end
+    Polianka.GitLock.with_lock(dir, fun, timeout)
   end
 
   defp git, do: System.get_env("PE_GIT_BIN") || System.find_executable("git") || "git"

@@ -22,8 +22,9 @@ defmodule Polianka.Actions.Defaults do
 
   @doc "git in `repo` with a hard timeout; `{stdout, exit_code}` (`{\"\", 1}` on error or timeout)."
   def git(repo, args, timeout_ms \\ 2_000) do
-    case MuonTrap.cmd("git", ["-C", repo | args], stderr_to_stdout: false, timeout: timeout_ms) do
-      {out, code} when is_integer(code) -> {out, code}
+    # Worktrees.Git: GIT_OPTIONAL_LOCKS=0 for reads, TERM-then-KILL on timeout, write lock
+    case Polianka.Worktrees.Git.code(repo, args, timeout: timeout_ms, stderr: false) do
+      {:ok, code, out} -> {out, code}
       _ -> {"", 1}
     end
   rescue
