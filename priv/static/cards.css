@@ -8,3 +8,13 @@
 .ccard .grant-revoked .mnr-s { text-decoration: line-through; }
 .ccard .ask-done.ask-approved .mnr-ic, .ccard .ask-done.ask-answered .mnr-ic { color: var(--ok, #2e8b57); }
 .ccard .ask-done.ask-denied .mnr-ic, .ccard .ask-done.ask-rejected .mnr-ic { color: var(--err, #c0392b); }
+
+/* decided asks under the rail: only in the open rail, bounded; the collapsed rail is a floating pill
+   (fixed, no background) so anything else inside it would draw over the transcript */
+html.rail-off .qrail .rail-decided,.qrail .rail-needs[data-n="0"] .rail-decided{display:none}
+.qrail .rail-decided{max-height:40vh;overflow:auto;border-top:1px solid var(--line);margin-top:var(--s2);padding-top:var(--s1)}
+.rail-decided .ask-done{display:flex;gap:6px;align-items:baseline;font-size:var(--fs-sm)}
+.rail-decided .ask-done .mnr-s,.ccard .ask-done .mnr-s{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ask-done .ask-lines{margin:2px 0 4px 1.4em;padding:0;list-style:none;font-size:var(--fs-sm);color:var(--muted)}
+.ask-done .ask-lines .q{color:var(--fg-2)}
+.ask-done{flex-wrap:wrap}.ask-done .ask-lines{flex-basis:100%}

@@ -94,23 +94,91 @@ defmodule PoliankaWeb.Read.Timeline do
 
   def status(a), do: to_string(g(a, :status) || "open")
 
-  # answers can be stored raw or as JSON ({"choice": id} / {"text": ..}); show the option's label when it is one
+  # answers can be stored raw or as JSON: "id", {"choice"|"option"|"id": id, "text": note},
+  # {"options": [ids]}, or a question set {"answers": {qid: {option(s), text}}}. Never show a raw map.
   defp answer_label(a, ans) do
-    s =
-      case ans do
-        %{} = m -> to_string(g(m, :choice) || g(m, :id) || g(m, :text) || inspect(m))
-        b when is_binary(b) ->
-          case JSON.decode(b) do
-            {:ok, %{} = m} -> to_string(m["choice"] || m["id"] || m["text"] || b)
-            {:ok, v} when is_binary(v) -> v
-            _ -> b
-          end
-        v -> to_string(v)
+    case decode_answer(ans) do
+      %{} = m -> map_answer(a, m)
+      l when is_list(l) -> l |> Enum.map(&label_of(opts(a), to_string(&1))) |> Enum.join(", ")
+      nil -> ""
+      v -> label_of(opts(a), to_string(v))
+    end
+  end
+
+  defp decode_answer(b) when is_binary(b) do
+    case JSON.decode(b) do
+      {:ok, v} when is_map(v) or is_list(v) or is_binary(v) -> v
+      _ -> b
+    end
+  end
+  defp decode_answer(v), do: v
+
+  defp map_answer(a, m) do
+    cond do
+      is_map(g(m, :answers)) -> set_lines(a, g(m, :answers)) |> Enum.map(fn {_q, txt} -> txt end) |> Enum.join("; ")
+      true -> option_text(opts(a), m)
+    end
+  end
+
+  # one answer object → "Label, Label — note"
+  defp option_text(os, m) do
+    ids =
+      case g(m, :options) do
+        l when is_list(l) -> Enum.map(l, &to_string/1)
+        _ -> Enum.reject([g(m, :option) || g(m, :choice) || g(m, :id)], &(&1 in [nil, ""])) |> Enum.map(&to_string/1)
       end
 
-    case Enum.find(opts(a), &(opt_id(&1) == s)) do
-      nil -> s
+    labels = ids |> Enum.map(&label_of(os, &1)) |> Enum.join(", ")
+    txt = g(m, :text)
+    txt = if is_binary(txt) and txt != "", do: txt, else: nil
+
+    cond do
+      labels != "" and txt -> labels <> " — " <> txt
+      labels != "" -> labels
+      txt -> txt
+      true -> "answered"
+    end
+  end
+
+  @doc "A question set's answers as [{question, text}] (option labels, then the note after ' — '); [] otherwise."
+  def answer_lines(a) do
+    case decode_answer(g(a, :answer)) do
+      %{} = m -> if is_map(g(m, :answers)), do: set_lines(a, g(m, :answers)), else: []
+      _ -> []
+    end
+  end
+
+  defp set_lines(a, answers) do
+    qs = case decode_answer(g(a, :questions)) do l when is_list(l) -> l; _ -> [] end
+    qs = if qs == [], do: Enum.map(answers, fn {k, _} -> %{"id" => to_string(k)} end), else: qs
+
+    Enum.map(qs, fn q ->
+      qid = to_string(g(q, :id))
+      s = Map.get(answers, qid) || Map.get(answers, String.to_atom(qid)) || %{}
+      os = case g(q, :options) do l when is_list(l) -> l; _ -> [] end
+      txt = if is_map(s), do: option_text(os, s), else: label_of(os, to_string(s))
+      {to_string(g(q, :question) || qid), txt}
+    end)
+  end
+
+  defp label_of(os, id) do
+    case Enum.find(os, &(opt_id(&1) == id)) do
+      nil -> id
       o -> opt_label(o)
+    end
+  end
+
+  @doc "Short time of the decision (HH:MM, UTC) or nil."
+  def decided_time(a) do
+    at =
+      case decode_answer(g(a, :answer)) do
+        %{} = m -> g(m, :at)
+        _ -> nil
+      end || g(a, :closed_at) || g(a, :answered_at)
+
+    case at && DateTime.from_iso8601(to_string(at)) do
+      {:ok, dt, _} -> Calendar.strftime(dt, "%H:%M")
+      _ -> nil
     end
   end
 

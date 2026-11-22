@@ -293,11 +293,13 @@ defmodule PoliankaWeb.SessionLive.Components do
   def ask_outcome(assigns) do
     {kicker, take, verdict} = PoliankaWeb.Read.Timeline.outcome(assigns.a)
     assigns = assign(assigns, id: to_string(g(assigns.a, :id)), kicker: kicker, take: take, verdict: verdict,
-      st: PoliankaWeb.Read.Timeline.status(assigns.a))
+      st: PoliankaWeb.Read.Timeline.status(assigns.a), at: PoliankaWeb.Read.Timeline.decided_time(assigns.a),
+      lines: PoliankaWeb.Read.Timeline.answer_lines(assigns.a))
 
     ~H"""
     <div class={"mnr cline ask-done ask-#{@st} muted"} id={"#{@dom}-#{@id}"} data-pc={"ask:#{@id}"}>
-      <span class="mnr-s">{@kicker}<span :if={@from}> · {@from}</span> · {@take} → <b>{@verdict}</b></span>
+      <span class="mnr-s">{@kicker}<span :if={@from}> · {@from}</span> · {@take} → <b>{@verdict}</b><span :if={@at} class="ask-at"> · {@at}</span></span>
+      <ul :if={length(@lines) > 1} class="ask-lines"><li :for={{q, txt} <- @lines}><span class="q">{q}</span> → {txt}</li></ul>
     </div>
     """
   end
@@ -333,7 +335,7 @@ defmodule PoliankaWeb.SessionLive.Components do
   defp opt_id(o), do: to_string(g(o, :id) || g(o, :label) || g(o, :text) || g(o, :value))
 
   defp opt_label(o) when is_binary(o), do: o
-  defp opt_label(o), do: to_string(g(o, :label) || g(o, :text) || g(o, :value) || inspect(o))
+  defp opt_label(o), do: to_string(g(o, :label) || g(o, :text) || g(o, :value) || g(o, :id) || "option")
 
   attr :s, :map, required: true
 

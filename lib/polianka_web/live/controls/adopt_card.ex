@@ -60,7 +60,7 @@ defmodule PoliankaWeb.Controls.AdoptCard do
   defp sent_label("reject"), do: "rejected (sent)"
   defp sent_label("defer"), do: "deferred (sent)"
 
-  defp ev_link(e) when is_map(e), do: ev_link(to_string(get(e, :result) || get(e, :ref) || get(e, :id) || inspect(e)))
+  defp ev_link(e) when is_map(e), do: ev_link(to_string(get(e, :result) || get(e, :ref) || get(e, :id) || ""))
   defp ev_link("r_" <> _ = e), do: {"/r/#{e}", e}
   defp ev_link("L-" <> _ = e), do: {"/ledger/#{e}", e}
   defp ev_link("P-" <> _ = e), do: {"/ledger/#{e}", e}
