@@ -53,7 +53,7 @@ defmodule PoliankaWeb.Router do
     live_dashboard "/dashboard", metrics: Polianka.Telemetry
 
     # LiveView pages (phase 3); on_mount re-checks the RequireLogin session key on the socket
-    live_session :authed, on_mount: [PoliankaWeb.LiveAuth, PoliankaWeb.Sidebar] do
+    live_session :authed, on_mount: [PoliankaWeb.LiveAuth, PoliankaWeb.Sidebar, PoliankaWeb.Assets] do
       live "/", HomeLive
       live "/t/:tid", TopicLive, :manager
       live "/t/:tid/overview", TopicLive, :overview

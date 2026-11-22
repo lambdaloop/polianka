@@ -54,6 +54,31 @@ case "$old_lib" in /*) ;; *) echo "node not reachable over rpc: $old_lib" >&2; e
 OLD=$(cd "$old_lib/../.." && pwd)
 log "running release: $OLD"
 
+# Asset fast path: when nothing but priv/static differs from the running release (its .src-fingerprint matches the tree), copy
+# the changed files into the running release (atomic renames, `current` is that release so a restart serves them too) and tell
+# the open pages: no build, no restart, no module load.
+app_dir() { basename "$(ls -d "$1"/lib/polianka-*)"; }
+if [ -s "$OLD/.src-fingerprint" ] && [ "$(readlink -f "$ROOT/var/releases/current")" = "$OLD" ] \
+   && [ "$(pe_src_fp)" = "$(cat "$OLD/.src-fingerprint")" ]; then
+  src="$ROOT/priv/static" dst="$OLD/lib/$(app_dir "$OLD")/priv/static" files=()
+  while IFS= read -r f; do
+    cmp -s "$src/$f" "$dst/$f" 2>/dev/null && continue
+    files+=("$f")
+    [ $check = 1 ] && continue
+    mkdir -p "$(dirname "$dst/$f")"; cp "$src/$f" "$dst/.$$.tmp" && mv -T "$dst/.$$.tmp" "$dst/$f"
+  done < <(cd "$src" && find . -type f -printf '%P\n' | sort)
+  while IFS= read -r f; do   # files removed from the tree
+    [ -e "$src/$f" ] && continue
+    files+=("$f"); [ $check = 1 ] || rm -f "$dst/$f"
+  done < <(cd "$dst" && find . -type f -printf '%P\n' | sort)
+  if [ ${#files[@]} = 0 ]; then log "nothing to load"; exit 0; fi
+  if [ $check = 1 ]; then log "check only: asset fast path would copy: ${files[*]}"; exit 0; fi
+  list=$(printf '"%s",' "${files[@]}"); list="[${list%,}]"
+  out=$(rpc "IO.puts(length(PoliankaWeb.Assets.changed($list)))" 2>&1 | tail -1) || true
+  log "asset fast path: ${#files[@]} file(s): ${files[*]}; pages told: $out"
+  exit 0
+fi
+
 PE_DEPLOY_MODE=systemd scripts/deploy.sh >/dev/null
 NEW=$(readlink -f "$ROOT/var/releases/current")
 log "built release:   $NEW"
@@ -66,7 +91,6 @@ same_config() {
   cmp -s "$1" "$2" && return 0
   erl -noshell -eval 'N=fun F(L) when is_list(L)->lists:sort([F(X)||X<-L]);F(T) when is_tuple(T)->list_to_tuple([F(X)||X<-tuple_to_list(T)]);F(M) when is_map(M)->maps:map(fun(_,V)->F(V) end,M);F(X)->X end,Rd=fun(F)->{ok,[T]}=file:consult(F),N(T) end,[A,B]=init:get_plain_arguments(),case Rd(A)=:=Rd(B) of true->halt(0);false->halt(1) end.' -extra "$1" "$2"
 }
-app_dir() { basename "$(ls -d "$1"/lib/polianka-*)"; }
 deps() { ls "$1/lib" | grep -v '^polianka-' | sort; }
 if [ "$(deps "$OLD")" != "$(deps "$NEW")" ]; then restart_reasons+=("dependencies changed"); fi
 for f in sys.config runtime.exs vm.args env.sh; do
@@ -102,4 +126,6 @@ case "$out" in
   "{:restart, "*) restart "$out" ;;
   *) echo "unexpected answer from the node: $out" >&2; exit 1 ;;
 esac
+# a release switched in by the load serves priv/ from its own dir: forget the cached asset hashes and tell the open pages
+[ "$priv_changed" = yes ] && { rpc 'PoliankaWeb.Assets.changed(:all)' >/dev/null 2>&1 || true; }
 curl -fsS --max-time 5 "http://127.0.0.1:$(unit_env POLIANKA_PORT)/health" >/dev/null && log "healthy"

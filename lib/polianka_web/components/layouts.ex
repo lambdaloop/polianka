@@ -12,29 +12,30 @@ defmodule PoliankaWeb.Layouts do
         <meta name="csrf-token" content={Plug.CSRFProtection.get_csrf_token()} />
         <title>{assigns[:page_title] || "polianka"}</title>
         <script>(function(){try{var t=localStorage.getItem('plk.theme');if(t)document.documentElement.dataset.theme=t;}catch(e){}})();</script>
-        <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
-        <link rel="stylesheet" href="/static/core.css" />
-        <link rel="stylesheet" href="/static/lv.css" />
-        <link rel="stylesheet" href="/static/shell.css" />
-        <link rel="stylesheet" href="/static/cards.css" />
-        <link rel="stylesheet" href="/static/jobs.css" />
-        <link rel="stylesheet" href="/static/start_card.css" />
-        <link rel="stylesheet" href="/static/ptable.css" />
-        <link rel="stylesheet" href="/static/status.css" />
-        <link rel="stylesheet" href="/static/decisions.css" />
-        <link rel="stylesheet" href="/static/pop.css" />
+        <link rel="icon" href={PoliankaWeb.Assets.url("favicon.svg")} type="image/svg+xml" />
+        <link rel="stylesheet" href={PoliankaWeb.Assets.url("core.css")} />
+        <link rel="stylesheet" href={PoliankaWeb.Assets.url("lv.css")} />
+        <link rel="stylesheet" href={PoliankaWeb.Assets.url("shell.css")} />
+        <link rel="stylesheet" href={PoliankaWeb.Assets.url("cards.css")} />
+        <link rel="stylesheet" href={PoliankaWeb.Assets.url("jobs.css")} />
+        <link rel="stylesheet" href={PoliankaWeb.Assets.url("start_card.css")} />
+        <link rel="stylesheet" href={PoliankaWeb.Assets.url("ptable.css")} />
+        <link rel="stylesheet" href={PoliankaWeb.Assets.url("status.css")} />
+        <link rel="stylesheet" href={PoliankaWeb.Assets.url("decisions.css")} />
+        <link rel="stylesheet" href={PoliankaWeb.Assets.url("pop.css")} />
         <script defer src="/assets/phoenix/phoenix.min.js"></script>
         <script defer src="/assets/lv/phoenix_live_view.min.js"></script>
-        <script defer src="/static/nav.js"></script>
-        <script defer src="/static/app.js"></script>
-        <script defer src="/static/jobs.js"></script>
-        <script defer src="/static/start_card.js"></script>
-        <script defer src="/static/attach.js"></script>
-        <script defer src="/static/presence.js"></script>
-        <script defer src="/static/mermaid.js"></script>
-        <script defer src="/static/lightbox.js"></script>
-        <script defer src="/static/pop.js"></script>
-        <script defer src="/static/modal.js"></script>
+        <script defer src={PoliankaWeb.Assets.url("nav.js")}></script>
+        <script defer src={PoliankaWeb.Assets.url("app.js")}></script>
+        <script defer src={PoliankaWeb.Assets.url("jobs.js")}></script>
+        <script defer src={PoliankaWeb.Assets.url("start_card.js")}></script>
+        <script defer src={PoliankaWeb.Assets.url("attach.js")}></script>
+        <script defer src={PoliankaWeb.Assets.url("presence.js")}></script>
+        <script defer src={PoliankaWeb.Assets.url("mermaid.js")}></script>
+        <script defer src={PoliankaWeb.Assets.url("lightbox.js")}></script>
+        <script defer src={PoliankaWeb.Assets.url("pop.js")}></script>
+        <script defer src={PoliankaWeb.Assets.url("modal.js")}></script>
+        <script defer src={PoliankaWeb.Assets.url("assets_reload.js")}></script>
       </head>
       <body>
         <a class="sr-only" href="#main">Skip to content</a>

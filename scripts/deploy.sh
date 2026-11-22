@@ -19,10 +19,12 @@ if [ ! -s "$POLIANKA_DATA/cookie" ]; then mkdir -p "$POLIANKA_DATA"; (umask 077;
 export RELEASE_COOKIE="$(cat "$POLIANKA_DATA/cookie")"
 # Landlock wrapper used by sandboxed sessions (priv/bin is not in git)
 make -s -C native/polianka_exec
+src_fp=$(pe_src_fp)   # before the build: a tree that changes meanwhile then mismatches, which only costs the fast path
 MIX_ENV=prod mix release --overwrite --quiet
 rel="$PE_RELEASES/$(git rev-parse --short HEAD)$(git diff --quiet || echo -dirty)-$(date +%Y%m%d%H%M%S)"
 mkdir -p "$(dirname "$rel")" "$ROOT/var/releases"
 cp -r "${MIX_BUILD_ROOT:-_build}/prod/rel/polianka" "$rel"
+echo "$src_fp" > "$rel/.src-fingerprint"
 # Boot check before anything points at the new release: the NIFs (crypto, exqlite) must load with the
 # release's own env.sh. A release that cannot load them never becomes current.
 bc_data=$(mktemp -d)

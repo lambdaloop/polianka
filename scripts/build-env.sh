@@ -20,3 +20,11 @@ pe_lock() {
   flock -w "${PE_LOCK_WAIT:-600}" 7 || { echo "another build/reload is running (waited ${PE_LOCK_WAIT:-600}s)" >&2; return 1; }
   export PE_LOCK_HELD=1
 }
+
+# Fingerprint of everything that goes into a release except priv/static (content of the tracked + untracked, not ignored, files).
+# deploy.sh stores it in the release (.src-fingerprint); hot-reload.sh takes the asset fast path when the tree still has the
+# running release's fingerprint, i.e. only priv/static can differ. Needs $ROOT.
+pe_src_fp() {
+  (cd "$ROOT" && git ls-files -co --exclude-standard -z -- lib config rel mix.exs mix.lock native priv ':(exclude)priv/static' 2>/dev/null \
+    | xargs -0 sha1sum 2>/dev/null | sha1sum | cut -c1-40)
+}
