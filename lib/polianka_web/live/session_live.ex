@@ -32,17 +32,52 @@ defmodule PoliankaWeb.SessionLive do
   def mount(%{"nid" => nid}, _session, socket) do
     socket =
       socket
-      |> assign(nid: nid, node: nil, error: nil, cursor: nil, more: false, empty: true, top: nil,
-        pending: [], partial: nil, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, cache_us: %{}, menu_open: false, send_error: nil, page_title: "polianka")
+      |> assign(blank(nid))
       |> stream_configure(:entries, dom_id: &entry_dom_id/1)
       |> stream(:entries, [])
 
-    # Dead render: every read runs concurrently and the result is kept briefly; the connected mount
-    # renders that snapshot (no second round of reads before the join reply) and resyncs right after.
+    {:ok, load(socket, nid)}
+  end
+
+  # A sidebar click between sessions is a live patch: same process and DOM (sidebar untouched), the
+  # page below is swapped for the new session. The first call (right after mount) and ?job= patches
+  # keep the same nid and change nothing here.
+  @impl true
+  def handle_params(%{"nid" => nid}, _uri, socket) do
+    if socket.assigns.nid == nid, do: {:noreply, socket}, else: {:noreply, switch(socket, nid)}
+  end
+
+  def handle_params(_params, _uri, socket), do: {:noreply, socket}
+
+  defp blank(nid) do
+    [nid: nid, node: nil, error: nil, cursor: nil, more: false, empty: true, top: nil, tx_error: nil,
+     pending: [], partial: nil, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, cache_us: %{}, menu_open: false, send_error: nil, page_title: "polianka"]
+  end
+
+  defp switch(socket, nid) do
+    old = socket.assigns.nid
+    Phoenix.PubSub.unsubscribe(Polianka.PubSub, "node:" <> old)
+
+    if tid = socket.assigns.node && topic_id(socket.assigns.node) do
+      Phoenix.PubSub.unsubscribe(Polianka.PubSub, "topic:" <> tid)
+      Phoenix.PubSub.unsubscribe(Polianka.PubSub, "stream:" <> tid)
+    end
+
+    socket
+    |> assign(blank(nid))
+    |> assign(job_sheet: nil, card_pop: nil, card_extra: nil)
+    |> stream(:entries, [], reset: true)
+    |> load(nid)
+  end
+
+  # Dead render: every read runs concurrently and the result is kept briefly; the connected mount
+  # renders that snapshot (no second round of reads before the join reply) and resyncs right after.
+  # A prefetch (sidebar hover, `warm/1`) leaves the same kind of snapshot for a live patch.
+  defp load(socket, nid) do
     {snap, resync?} =
       if connected?(socket) do
         case take_snap(nid) do
-          nil -> {fetch(nid), false}
+          nil -> {fetch(nid, snap_on?()), if(snap_on?(), do: :late, else: false)}
           snap -> {snap, true}
         end
       else
@@ -51,35 +86,41 @@ defmodule PoliankaWeb.SessionLive do
         {snap, false}
       end
 
-    socket =
-      case snap do
-        {:ok, %{node: node} = d} ->
-          if connected?(socket) do
-            Phoenix.PubSub.subscribe(Polianka.PubSub, "node:" <> nid)
-            if tid = topic_id(node) do
-              Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> tid)
-              # live text and finished messages relayed from a TS root's /ws/ext stream frames
-              Phoenix.PubSub.subscribe(Polianka.PubSub, "stream:" <> tid)
-            end
-            if resync?, do: send(self(), :resync)
+    case snap do
+      {:ok, %{node: node} = d} ->
+        if connected?(socket) do
+          Phoenix.PubSub.subscribe(Polianka.PubSub, "node:" <> nid)
+          if tid = topic_id(node) do
+            Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> tid)
+            # live text and finished messages relayed from a TS root's /ws/ext stream frames
+            Phoenix.PubSub.subscribe(Polianka.PubSub, "stream:" <> tid)
           end
+          if resync? == true, do: send(self(), :resync)
+          if resync? == :late, do: late(nid, tid_of(node))
+        end
 
-          socket
-          |> assign(tname: topic_name_of(d.topic))
-          |> assign(head_info(node, nid, d))
-          |> assign(node: node, page_title: "#{g(node, :name) || nid} · polianka", cards: d.cards)
-          |> apply_page(d.page)
-          |> apply_asks(d.asks)
+        socket
+        |> assign(tname: topic_name_of(d.topic))
+        |> assign(head_info(node, nid, d))
+        |> assign(node: node, page_title: "#{g(node, :name) || nid} · polianka", cards: d.cards)
+        |> apply_page(d.page)
+        |> apply_asks(d.asks)
 
-        {:error, reason} ->
-          assign(socket, error: reason)
-      end
+      {:error, reason} ->
+        assign(socket, error: reason)
+    end
+  end
 
-    {:ok, socket}
+  @doc "Reads a session's first page ahead of a visit (sidebar hover), unless a fresh snapshot exists."
+  def warm(nid) when is_binary(nid) do
+    if snap_on?() and take_snap(nid) == nil, do: put_snap(nid, fetch(nid))
+    :ok
   end
 
   # node first (it names the topic), then everything else at once
-  defp fetch(nid) do
+  # `late?`: the watches and the "has a report" probe (6 more reads, only header chips) are left out of
+  # the first paint and fill in a moment later (`late/2`).
+  defp fetch(nid, late? \\ false) do
     with {:ok, node} <- Data.read(:node, [nid]) do
       tid = topic_id(node)
       root = truthy(g(node, :is_root))
@@ -87,11 +128,11 @@ defmodule PoliankaWeb.SessionLive do
 
       jobs = [
         topic: if(tid, do: fn -> memo({:topic, tid}, fn -> Data.read(:topic, [tid]) end) end, else: no),
-        watches: if(tid, do: fn -> Data.read(:watches, [tid]) end, else: no),
+        watches: if(tid && not late?, do: fn -> Data.read(:watches, [tid]) end, else: no),
         page: fn -> Data.read(:transcript, [nid, [before: nil, limit: @first]]) end,
         asks: fn -> Data.read(:open_asks, [nid]) end,
         cards: fn -> memo({:cards, nid}, fn -> PoliankaWeb.Read.Timeline.cards(nid, tid, root) end) end,
-        report: if(tid && not root, do: fn -> report?(tid, nid) end, else: fn -> false end)
+        report: if(tid && not root && not late?, do: fn -> report?(tid, nid) end, else: fn -> false end)
       ]
 
       res =
@@ -154,6 +195,20 @@ defmodule PoliankaWeb.SessionLive do
     end
   rescue
     ArgumentError -> nil
+  end
+
+  defp tid_of(node), do: topic_id(node)
+
+  defp late(nid, tid) do
+    me = self()
+
+    Task.start(fn ->
+      if tid && snap_on?() do
+        watches = Data.read(:watches, [tid])
+        report = if(report?(tid, nid), do: true, else: false)
+        send(me, {:late, nid, %{topic: nil, watches: watches, report: report}})
+      end
+    end)
   end
 
   defp topic_id(node) do
@@ -303,6 +358,10 @@ defmodule PoliankaWeb.SessionLive do
   # snapshot asks; a root page needs the topic-wide ask table (Timeline.load), so it reads it here
   defp apply_asks(socket, res) do
     cond do
+      truthy(g(socket.assigns.node, :is_root)) and connected?(socket) and snap_on?() ->
+        send(self(), {:root_asks, socket.assigns.nid})   # topic-wide asks + cards: right after the first paint
+        socket
+
       truthy(g(socket.assigns.node, :is_root)) and connected?(socket) -> load_asks(socket)
       truthy(g(socket.assigns.node, :is_root)) -> socket
       match?({:ok, l} when is_list(l), res) -> assign(socket, asks: elem(res, 1))
@@ -474,6 +533,16 @@ defmodule PoliankaWeb.SessionLive do
   end
 
   def handle_info({:control_done, _op, _nid}, socket), do: {:noreply, socket |> assign(menu_open: false) |> refresh_node()}
+  def handle_info({:late, nid, d}, %{assigns: %{nid: nid, node: node}} = socket) when not is_nil(node),
+    do: {:noreply, assign(socket, Map.delete(head_info(node, nid, d), :topic_online))}
+
+  def handle_info({:late, _, _}, socket), do: {:noreply, socket}
+
+  def handle_info({:root_asks, nid}, %{assigns: %{nid: nid, node: node}} = socket) when not is_nil(node),
+    do: {:noreply, load_asks(socket)}
+
+  def handle_info({:root_asks, _}, socket), do: {:noreply, socket}
+
   def handle_info(:resync, socket), do: {:noreply, if(socket.assigns.node, do: resync(socket), else: socket)}
   def handle_info(_, socket), do: {:noreply, socket}
 

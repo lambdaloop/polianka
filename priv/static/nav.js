@@ -1,0 +1,68 @@
+// snappy-navigation: instant click feedback for sidebar page links, before any server round trip:
+// the clicked row is selected, a progress bar runs and a skeleton (title, lines, composer) covers <main>.
+// The live navigation (patch/navigate) or page load that follows replaces it: cleared on
+// phx:page-loading-stop, pageshow (back/forward) and after 8 s if nothing happened.
+// Also: hovering/pressing a session link asks the server to read its first page ahead (event "prefetch").
+(function(){
+  var timer = null;
+  var PAGE = /^\/(n|t)\/[^/?#]+/;
+  function clear(){
+    if (timer) { clearTimeout(timer); timer = null; }
+    document.documentElement.classList.remove('navigating');
+    var sk = document.getElementById('nav-skel'); if (sk) sk.remove();
+    var bar = document.getElementById('nav-bar'); if (bar) bar.remove();
+  }
+  function start(a){
+    var u;
+    try { u = new URL(a.href, location.href); } catch (_) { return; }
+    if (u.origin !== location.origin || !PAGE.test(u.pathname)) return;
+    if (u.pathname === location.pathname && u.search === location.search) return;
+    clear();
+    var side = document.getElementById('side-tree');
+    if (side && a.closest('#side-tree')) {   // select the clicked row now (applySide re-applies it afterwards)
+      side.querySelectorAll('.sb-row.sel').forEach(function(r){ r.classList.remove('sel'); });
+      var row = a.closest('.sb-row'); if (row) row.classList.add('sel');
+    }
+    var main = document.getElementById('main');
+    if (main) {
+      var sk = document.createElement('div'); sk.id = 'nav-skel'; sk.setAttribute('aria-hidden', 'true');
+      var t = (a.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+      sk.innerHTML = '<div class="nav-skel-title"></div><div class="skeleton w40"></div><div class="skeleton block"></div><div class="skeleton w80"></div><div class="skeleton w60"></div><div class="skeleton block"></div><div class="skeleton w80"></div>';
+      sk.firstChild.textContent = t;
+      var r = main.getBoundingClientRect();
+      sk.style.left = r.left + 'px'; sk.style.width = r.width + 'px'; sk.style.top = Math.max(r.top, 0) + 'px';
+      document.body.appendChild(sk);
+    }
+    var bar = document.createElement('div'); bar.id = 'nav-bar'; document.body.appendChild(bar);
+    document.documentElement.classList.add('navigating');
+    timer = setTimeout(clear, 8000);
+    if (window.performance && performance.mark) performance.mark('plk-nav-click');
+  }
+  // capture phase: runs before LiveView's own click handler turns the link into a patch
+  document.addEventListener('click', function(e){
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    var a = e.target.closest && e.target.closest('a[href]');
+    if (!a || (a.target && a.target !== '_self') || a.hasAttribute('download')) return;
+    if (!a.closest('#side')) return;
+    start(a);
+  }, true);
+  window.addEventListener('pageshow', clear);
+  window.addEventListener('phx:page-loading-stop', clear);
+
+  // prefetch: pressing a session link, or resting on it for 80 ms, reads its first page on the server
+  var seen = {}, hov = null;
+  function warm(a){
+    var h = a && a.getAttribute('href');
+    if (!h || !/^\/n\/[^/?#]+$/.test(h)) return;
+    var now = Date.now(); if (seen[h] && now - seen[h] < 8000) return;
+    seen[h] = now;
+    window.dispatchEvent(new CustomEvent('plk:prefetch', { detail: { href: h } }));
+  }
+  function link(e){ return e.target.closest && e.target.closest('#side-tree a.lbl'); }
+  document.addEventListener('pointerdown', function(e){ warm(link(e)); }, true);
+  document.addEventListener('mouseover', function(e){
+    var a = link(e); clearTimeout(hov);
+    if (a) hov = setTimeout(function(){ warm(a); }, 80);
+  });
+  document.addEventListener('mouseout', function(){ clearTimeout(hov); });
+})();

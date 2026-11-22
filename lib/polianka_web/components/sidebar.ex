@@ -17,11 +17,14 @@ defmodule PoliankaWeb.Sidebar do
   def on_mount(:default, params, _session, socket) do
     # tells Layouts.app this process is a live page that can host the sidebar ⋯ menu component
     Process.put(:plk_side_menu, true)
+    # session -> session sidebar clicks patch the live view in place; every other link navigates (no page load)
+    Process.put(:plk_side_nav, if(socket.view == PoliankaWeb.SessionLive, do: "patch", else: "redirect"))
     if connected?(socket), do: Pages.subscribe("topics")
 
     socket =
       socket
       |> mount_side()
+      |> attach_hook(:side_prefetch, :handle_event, &prefetch/3)
       |> assign(:side_hooked, true)
       |> assign(:cur_topic, params_topic(params))
       |> attach_hook(:side_refresh, :handle_info, &side_refresh/2)
@@ -50,6 +53,22 @@ defmodule PoliankaWeb.Sidebar do
   end
 
   def side_refresh(_, s), do: {:cont, s}
+
+  # hover on a session link: read its first page now so the click renders from the snapshot
+  @doc false
+  def prefetch("prefetch", %{"href" => "/n/" <> nid}, s) do
+    nid = nid |> String.split(["/", "?", "#"], parts: 2) |> hd()
+    if nid != "" and connected?(s), do: Task.start(fn -> PoliankaWeb.SessionLive.warm(nid) end)
+    {:halt, s}
+  end
+
+  def prefetch(_, _, s), do: {:cont, s}
+
+  # live-navigation attributes for a sidebar link (what `<.link navigate|patch>` renders)
+  defp nav(href) do
+    mode = if Regex.match?(~r{^/n/[^/?#]+$}, href), do: Process.get(:plk_side_nav, "redirect"), else: "redirect"
+    [{"data-phx-link", mode}, {"data-phx-link-state", "push"}]
+  end
 
   defp params_topic(%{"tid" => tid}), do: tid
   defp params_topic(_), do: nil
@@ -449,7 +468,7 @@ defmodule PoliankaWeb.Sidebar do
 
     ~H"""
     <div class="side-head">
-      <a class="brand" href="/" aria-label="polianka home"><span class="mark" aria-hidden="true"></span><span class="brand-name">polianka</span></a>
+      <a class="brand" href="/" aria-label="polianka home" {nav("/")}><span class="mark" aria-hidden="true"></span><span class="brand-name">polianka</span></a>
       <span class="conn" role="status"></span>
       <button type="button" class="btn ghost icon-btn side-close" data-drawer-close aria-label="Close menu"><.icon name="x" /></button>
     </div>
@@ -473,7 +492,7 @@ defmodule PoliankaWeb.Sidebar do
         <div class="sb-row topic">
           <button :if={t.kids != []} type="button" class="tw" tabindex="-1" aria-hidden="true"><.icon name="chev" /></button>
           <span :if={t.kids == []} class="tw-sp" aria-hidden="true"></span>
-          <a class="lbl" href={t.href} data-alt={t.alt} role="treeitem" tabindex="-1">
+          <a class="lbl" href={t.alt || t.href} data-alt={t.alt && t.href} role="treeitem" tabindex="-1" {nav(t.alt || t.href)}>
             <span class="st ti"><.icon name="topic" class="icon t-ic" /><.dot st={t.status} /></span>
             <span class="name">{t.name}</span>
           </a>
@@ -522,11 +541,11 @@ defmodule PoliankaWeb.Sidebar do
       <div class="sb-row sess">
         <button :if={@s.kids != []} type="button" class="tw" tabindex="-1" aria-hidden="true"><.icon name="chev" /></button>
         <span :if={@s.kids == []} class="tw-sp" aria-hidden="true"></span>
-        <a class="lbl" href={@s.href} role="treeitem" tabindex="-1">
+        <a class="lbl" href={@s.href} role="treeitem" tabindex="-1" {nav(@s.href)}>
           <span class="st"><%= if @s.done do %><span class="done-ck" aria-hidden="true">✔</span><% else %><.dot st={@s.status} /><% end %></span>
           <span class="name">{@s.name}</span>
         </a>
-        <a :if={@s[:report]} class="sb-rp" href={"#{@s.href}/report"} tabindex="-1" title={"#{@s.name}: open its report"}><span class="rp-ic" aria-hidden="true">📑</span></a>
+        <a :if={@s[:report]} class="sb-rp" href={"#{@s.href}/report"} tabindex="-1" {nav("#{@s.href}/report")} title={"#{@s.name}: open its report"}><span class="rp-ic" aria-hidden="true">📑</span></a>
         <PoliankaWeb.Components.Jobs.marker badge={PoliankaWeb.Components.Jobs.of(@s)} nid={to_string(@s.id)} name={to_string(@s.name)} tabindex="-1" />
         <button type="button" class="sb-more" tabindex="-1" title={"More for #{@s.name}…"} aria-label={"More for #{@s.name}"}
           phx-click={Phoenix.LiveView.JS.push("open", value: %{id: to_string(@s.id)}, target: "#side-smenu")}>⋯</button>
