@@ -1312,7 +1312,10 @@ defmodule Polianka.Session.Server do
 
   defp put_status(d, {st, det} = sd) do
     n = Map.get(d, :status_seq, 0) + 1
-    d = publish(d, %{"ev" => "status", "id" => "#{d.jsid}:status:#{d.turns}:#{n}", "status" => st, "status_detail" => det})
+    # C38: the board field this session knows (cost/context ride on turn.ended, posts/waits come from core,
+    # autonomy from the runtime)
+    d = publish(d, %{"ev" => "status", "id" => "#{d.jsid}:status:#{d.turns}:#{n}", "status" => st, "status_detail" => det,
+                     "sandbox_state" => if(Map.get(d, :sandbox) == nil, do: "off", else: "on")})
     d |> Map.put(:last_status, sd) |> Map.put(:status_seq, n)
   end
 

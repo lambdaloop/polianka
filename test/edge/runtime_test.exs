@@ -417,6 +417,8 @@ defmodule Polianka.Edge.RuntimeTest do
       Runtime.handle(rt, spawn_cmd("h1"))
       assert_receive {:fake, {:send_message, "h1", _card}}
       assert %{"effective" => "hold"} = Runtime.handle(rt, %{"op" => "set_autonomy", "session" => "h1", "args" => %{"node" => "h1", "level" => "hold"}})
+      # C38: the board's autonomy column rides on session.status
+      assert_receive {:pub, "h1", _, %{"type" => "session.status", "payload" => %{"autonomy_effective" => "hold"}}}
       assert :delivered = GenServer.call(rt, {:host_wake, "h1", "child done"})
       refute_receive {:fake, {:send_message, "h1", "child done"}}, 100
       Runtime.handle(rt, %{"op" => "set_autonomy", "session" => "h1", "args" => %{"node" => "h1", "level" => nil}})

@@ -585,7 +585,12 @@ defmodule Polianka.Edge.Runtime do
         topic = c["topic"] || a["topic"]
         if is_binary(topic) do
           st = set_topic_autonomy(st, topic, lv, c, nil)
-          for s <- Map.values(st.sessions), s["topic"] == topic, do: safe_held(s["id"], effective_autonomy(st, s) == "hold")
+          for s <- Map.values(st.sessions), s["topic"] == topic do
+            eff = effective_autonomy(st, s)
+            safe_held(s["id"], eff == "hold")
+            # C38: the board's autonomy column
+            publish(st, s, "session.status", %{"autonomy_effective" => eff})
+          end
           {ok(%{"topic" => topic, "level" => lv, "effective" => lv || "assume"}), flush_topic(st, topic)}
         else
           {err("set_autonomy: topic required for a topic level"), st}
@@ -597,6 +602,7 @@ defmodule Polianka.Edge.Runtime do
         st = update(st, node, %{"autonomy" => lv})
         eff = effective_autonomy(st, st.sessions[node])
         safe_held(node, eff == "hold")
+        publish(st, s, "session.status", %{"autonomy_effective" => eff})
         publish(st, s, "autonomy.changed", %{"node" => node, "scope" => "session", "from" => from, "to" => lv, "effective" => eff,
           "actor" => c["actor"], "via" => c["via"]})
         if lv == "hold", do: publish(st, s, "control.applied", %{"cmd" => c["cmd_id"] || c["id"], "op" => "hold", "node" => node, "affected" => [node], "initiator" => c["actor"]})

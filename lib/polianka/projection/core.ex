@@ -302,7 +302,7 @@ defmodule Polianka.Projection.Core do
 
   @activity ~w(status status_detail cost_usd context_tokens compactions pending_inputs_count)
   @status_keys ~w(status status_detail status_reason next_step pending_inputs_count cost_usd context_tokens context_window
-    compactions model thinking completed_at completed_by outcome)
+    compactions model thinking completed_at completed_by outcome autonomy_effective)
 
   def session_status(st, ev) do
     p = ev["payload"]
@@ -329,6 +329,9 @@ defmodule Polianka.Projection.Core do
 
         st = cost_on_status(st, ev, cur["cost_usd"])
         f = Map.take(p, @status_keys)
+        # a complete session stays complete: the host's turn-end idle (or the stop that finalizes it) can land
+        # after session.completed; only real work (a reopen's working) moves it on. Board fields still apply.
+        f = if cur["status"] == "complete" and p["status"] != "working", do: Map.drop(f, ["status", "status_detail"]), else: f
         f = if truthy?(p["sandbox_state"]), do: Map.put(f, "sandbox_state", p["sandbox_state"]), else: f
 
         f =
@@ -344,7 +347,7 @@ defmodule Polianka.Projection.Core do
         f = Enum.reduce(["model", "thinking"], f, fn k, f -> if Map.has_key?(f, k) and f[k] == nil, do: Map.put(f, k, ""), else: f end)
         f = if Enum.any?(@activity, &(Map.has_key?(f, &1) and not num_eq(f[&1], cur[&1]))), do: Map.put(f, "last_activity_at", at), else: f
         st = Db.update(st, "sessions", node, Map.put(f, "updated_at", at))
-        new = p["status"]
+        new = f["status"]
 
         if truthy?(new) and new != cur["status"] do
           st = st |> open_interval(node, new, at) |> Inbox.recompute_node_floors(node, at)
