@@ -22,7 +22,7 @@ Status: draft for Lili's approval. Nothing live changes before she approves it.
 1. **Lanes A-F built in parallel** on the Elixir side, behind a per-topic flag `runtime = ts | elixir` (default ts). No live effect.
 2. **Shadow guard:** replay recorded guard.decision events from the store through the Elixir guard: 0 mismatches (or each one explained) before any switch.
 3. **Copy topic:** clone a small finished topic into a new topic id with copies of its session homes, run it on Elixir with the real model: manager turn, spawn a child, ask/answer, hub_watch, a dry-run action, a bg task across a node restart, complete. Checklist plus playwright check of its pages.
-4. **One real low-risk topic** that Lili picks: switch between turns, use it for a while, check transcripts and jobs.
+4. **First real topic: polianka** (Lili, 04:31, ask a_01M80RB2KPJ6JRN7EVTTSD9X8Z): switch between turns, use it for a while, check transcripts and jobs.
 5. **The other topics one by one.** The jcode topic goes last: it hosts the manager and me, so the manager coordinates that switch.
 6. pi topics after a real pi run on a copy topic.
 
