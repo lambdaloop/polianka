@@ -1321,6 +1321,12 @@ defmodule Polianka.Edge.Runtime do
       else: Path.join([System.tmp_dir!(), "pe-edge", :crypto.hash(:sha256, run) |> Base.encode16(case: :lower) |> binary_part(0, 12)])
   end
 
+  @doc """
+  R53 (TS root.ts hello `capabilities`): what this edge reports to the hub for its native topics:
+  stream + query, and `sandbox.bwrap` when sessions run sandboxed, else `sandbox.off`.
+  """
+  def capabilities, do: ["stream", "query", if(Polianka.Sandbox.Session.enabled?(), do: "sandbox.bwrap", else: "sandbox.off")]
+
   defp sandbox(o, s, base) do
     if Polianka.Sandbox.Session.enabled?() do
       access = cond do

@@ -27,6 +27,7 @@ defmodule Polianka.Topic.Create do
         "edge" => edge,
         "native" => true,
         "root_mode" => "native",
+        "capabilities" => Polianka.Edge.Runtime.capabilities(),
         "topic" => %{"id" => id, "name" => name, "title" => title, "root_session" => sid}
       }
     }

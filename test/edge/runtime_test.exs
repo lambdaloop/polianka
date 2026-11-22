@@ -612,4 +612,9 @@ defmodule Polianka.Edge.RuntimeTest do
     assert inspect(r) =~ "action_needs_lili"
     assert Runtime.human_actor?(%{"actor" => "human"}) and not Runtime.human_actor?(%{"actor" => "agent"})
   end
+  test "R53: capabilities report the sandbox mode" do
+    caps = Polianka.Edge.Runtime.capabilities()
+    assert "stream" in caps
+    assert Enum.any?(caps, &(&1 in ["sandbox.bwrap", "sandbox.off"]))
+  end
 end
