@@ -119,8 +119,9 @@ defmodule Polianka.Edge.Runtime do
         Map.new(Map.values(sessions), &{&1["topic"], "elixir"})
 
     locks = EdgeStore.kv_get(db, "locks") || %{}
+    autonomy = EdgeStore.kv_get(db, "autonomy") || %{}
 
-    st = %{o: opts, db: db, root: root, sessions: sessions, runtimes: runtimes, locks: locks, tasks: %{}, roots: %{}, root_fails: %{}, hosts: %{}, host_fails: %{}}
+    st = %{o: opts, db: db, root: root, sessions: sessions, runtimes: runtimes, locks: locks, autonomy: autonomy, tasks: %{}, roots: %{}, root_fails: %{}, hosts: %{}, host_fails: %{}}
     Enum.each(Map.keys(sessions), &reg_sid/1)
     st = beat_locks(st)
     if Keyword.get(opts, :boot, true), do: {:ok, st, {:continue, :boot}}, else: {:ok, st}
@@ -192,12 +193,9 @@ defmodule Polianka.Edge.Runtime do
   end
 
   def handle_call({:host_wake, owner, text}, _f, st) do
-    if live?(st, owner) do
-      m = mod(st)
-      run(st, fn -> m.send_message(owner, text) end)
-      {:reply, :delivered, st}
-    else
-      {:reply, :pending_resume, st}
+    cond do
+      live?(st, owner) and held?(st, owner) -> {:reply, :delivered, hold_input(st, owner, text, true)}
+      true -> host_wake(st, owner, text)
     end
   end
 
@@ -242,6 +240,8 @@ defmodule Polianka.Edge.Runtime do
   def handle_info({:restart_root, topic}, st),
     do: {:noreply, Enum.find_value(Map.values(st.sessions), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && ensure_root(st, &1)))}
 
+  def handle_info({:access_restart, sid}, st), do: {:noreply, access_restart(st, sid)}
+  def handle_info({:root_handler, kind, ask, ans}, st), do: {:noreply, apply_root_handler(st, kind, ask, ans)}
   def handle_info(:beat, st), do: {:noreply, beat_locks(st, true)}
   def handle_info(_m, st), do: {:noreply, st}
 
@@ -256,6 +256,26 @@ defmodule Polianka.Edge.Runtime do
 
   def handle_cast({:host_note, sid, text, wake?}, st) do
     m = mod(st)
+    if live?(st, sid) and held?(st, sid) and wake? do
+      {:noreply, hold_input(st, sid, text, true)}
+    else
+      host_note(st, m, sid, text, wake?)
+    end
+  end
+
+  def handle_cast(_m, st), do: {:noreply, st}
+
+  defp host_wake(st, owner, text) do
+    if live?(st, owner) do
+      m = mod(st)
+      run(st, fn -> m.send_message(owner, text) end)
+      {:reply, :delivered, st}
+    else
+      {:reply, :pending_resume, st}
+    end
+  end
+
+  defp host_note(st, m, sid, text, wake?) do
     if live?(st, sid) do
       run(st, fn ->
         cond do
@@ -268,7 +288,6 @@ defmodule Polianka.Edge.Runtime do
     {:noreply, st}
   end
 
-  def handle_cast(_m, st), do: {:noreply, st}
 
 
   @impl true
@@ -276,7 +295,7 @@ defmodule Polianka.Edge.Runtime do
 
   @impl true
   def code_change(_old, st, _extra),
-    do: {:ok, st |> Map.put_new(:runtimes, %{}) |> Map.put_new(:locks, %{}) |> Map.put_new(:hosts, %{}) |> Map.put_new(:host_fails, %{})}
+    do: {:ok, st |> Map.put_new(:runtimes, %{}) |> Map.put_new(:locks, %{}) |> Map.put_new(:hosts, %{}) |> Map.put_new(:host_fails, %{}) |> Map.put_new(:autonomy, %{})}
 
   # ------------------------------------------------------------ ops
 
@@ -356,7 +375,10 @@ defmodule Polianka.Edge.Runtime do
   defp apply_cmd(op, c, st) when op in ["rpc", "send"] do
     r = c["rpc"] || get_in(c, ["args", "rpc"]) || c["args"] || c
     cid = c["cmd_id"] || c["id"]
-    with_live(c, st, fn s -> run(st, fn -> rpc(st, s, r, cid, c["actor"]) end) end)
+    case with_live(c, st, fn s -> run(st, fn -> rpc(st, s, r, cid, c["actor"]) end) end) do
+      {%{"accepted" => true} = reply, st} -> {reply, human_control(st, sid(c), r, c)}
+      res -> res
+    end
   end
 
   defp apply_cmd(op, c, st) when op in ["set_model", "set_thinking_level"] do
@@ -455,6 +477,153 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # ---- pause / autonomy / delegate / presence (TS children.ts pause, root.ts cmdSetAutonomy, cmdPauseAll, cmdDelegate)
+
+  # pause: the daemon stops (resume restarts it from its saved state); deliveries to it wait (host_wake
+  # answers pending_resume while it is not live)
+  defp apply_cmd("pause", c, st) do
+    sid = sid(c) || get_in(c, ["args", "node"])
+    case st.sessions[sid] do
+      nil -> {err("pause: unknown session #{inspect(sid)}"), st}
+      %{"status" => "paused"} -> {ok(%{"session" => sid, "status" => "paused", "dup" => true}), st}
+      %{"status" => s} when s not in @live -> {err("pause: session #{sid} is #{s}"), st}
+      _ ->
+        st = pause_one(st, sid, c["reason"] || get_in(c, ["args", "reason"]) || "manual", c, %{})
+        {ok(%{"session" => sid, "status" => "paused"}), st}
+    end
+  end
+
+  defp apply_cmd("pause_all", c, st) do
+    topic = c["topic"] || get_in(c, ["args", "topic"]) || get_in(st.sessions, [sid(c) || "", "topic"])
+    resume? = get_in(c, ["args", "resume"]) == true or c["resume"] == true
+    pa = get_in(st.autonomy, ["pause_all", topic || ""])
+    cond do
+      not is_binary(topic) -> {err("pause_all: topic required"), st}
+      resume? and pa == nil -> {err("pause_all: no pause_all in effect"), st}
+      resume? ->
+        st = set_topic_autonomy(st, topic, pa["prev"], c, "pause all undone")
+        st = %{st | autonomy: Map.update(st.autonomy, "pause_all", %{}, &Map.delete(&1, topic))}
+        save_autonomy(st)
+        {st, resumed} =
+          Enum.reduce(pa["set"] || [], {st, []}, fn sid, {st, acc} ->
+            case st.sessions[sid] do
+              %{"status" => "paused", "paused_by_pause_all" => true} = s ->
+                {_, st} = do_resume(sid, Map.delete(s, "paused_by_pause_all"), update(st, sid, %{"paused_by_pause_all" => false}))
+                {st, [sid | acc]}
+              _ -> {st, acc}
+            end
+          end)
+        {ok(%{"topic" => topic, "resumed" => Enum.reverse(resumed)}), st}
+      true ->
+        set = for s <- Map.values(st.sessions), s["topic"] == topic, s["role"] not in ["manager", "root"], s["status"] in @live, do: s["id"]
+        set = Enum.sort(set)
+        prev = get_in(st.autonomy, ["topics", topic])
+        st = Enum.reduce(set, st, &pause_one(&2, &1, "pause_all", c, %{"paused_by_pause_all" => true}))
+        st = set_topic_autonomy(st, topic, "hold", c, "pause all")
+        st = %{st | autonomy: Map.update(st.autonomy, "pause_all", %{topic => %{"set" => set, "prev" => prev}}, &Map.put(&1, topic, %{"set" => set, "prev" => prev}))}
+        save_autonomy(st)
+        {ok(%{"topic" => topic, "affected" => set}), st}
+    end
+  end
+
+  # autonomy hold | ask | assume | nil (inherit), per session (node) or per topic (node nil);
+  # a held session's agent deliveries wait and go out when the hold ends
+  defp apply_cmd("set_autonomy", c, st) do
+    a = Map.merge(c["args"] || %{}, Map.take(c, ~w(level)))
+    node = if Map.has_key?(a, "node"), do: a["node"], else: sid(c)
+    lv = a["level"]
+    cond do
+      lv not in [nil, "hold", "ask", "assume"] -> {err("set_autonomy: level must be hold, ask, assume or null"), st}
+      node == nil ->
+        topic = c["topic"] || a["topic"]
+        if is_binary(topic) do
+          st = set_topic_autonomy(st, topic, lv, c, nil)
+          {ok(%{"topic" => topic, "level" => lv, "effective" => lv || "assume"}), flush_topic(st, topic)}
+        else
+          {err("set_autonomy: topic required for a topic level"), st}
+        end
+      st.sessions[node] == nil -> {err("set_autonomy: unknown session #{inspect(node)}"), st}
+      true ->
+        s = st.sessions[node]
+        from = s["autonomy"]
+        st = update(st, node, %{"autonomy" => lv})
+        eff = effective_autonomy(st, st.sessions[node])
+        publish(st, s, "autonomy.changed", %{"node" => node, "scope" => "session", "from" => from, "to" => lv, "effective" => eff,
+          "actor" => c["actor"], "via" => c["via"]})
+        if lv == "hold", do: publish(st, s, "control.applied", %{"cmd" => c["cmd_id"] || c["id"], "op" => "hold", "node" => node, "affected" => [node], "initiator" => c["actor"]})
+        {ok(%{"session" => node, "level" => lv, "effective" => eff}), flush_held(st, node)}
+    end
+  end
+
+  # Lili's task for the topic manager (web "Ask manager"): a polianka delegate message that starts a turn
+  defp apply_cmd("delegate", c, st) do
+    a = c["args"] || %{}
+    task = String.trim(to_string(a["task"] || c["task"] || ""))
+    topic = c["topic"] || get_in(st.sessions, [sid(c) || "", "topic"])
+    mgr = Enum.find(Map.values(st.sessions), &(&1["topic"] == topic and &1["role"] in ["manager", "root"]))
+    mode = blank_nil(a["mode"]) || "research"
+    name = blank_nil(a["name"])
+    cond do
+      task == "" -> {err("delegate: task required"), st}
+      mode not in ~w(research ops build studio) -> {err("delegate: unknown mode #{inspect(mode)}"), st}
+      name && not Regex.match?(~r/\A[a-z0-9][a-z0-9-]{0,39}\z/, name) -> {err("delegate: name must be a slug [a-z0-9-]{1,40}"), st}
+      mgr == nil -> {err("delegate: topic #{inspect(topic)} has no manager on this edge"), st}
+      sid(c) not in [nil, mgr["id"]] -> {err("delegate goes to the topic manager"), st}
+      mgr["status"] not in @live -> {err("delegate: manager #{mgr["id"]} is #{mgr["status"]}"), st}
+      true ->
+        text = Prompts.delegate_text(%{task: task, mode: mode, name: name, model: blank_nil(a["model"]), thinking: blank_nil(a["thinking"]), via: c["via"]})
+        cid = c["cmd_id"] || c["id"]
+        publish(st, mgr, "input.received", reject_nil(%{"node" => mgr["id"], "kind" => "delegate", "actor" => c["actor"], "via" => c["via"],
+          "text_excerpt" => String.slice(task, 0, 2048), "chars" => String.length(task), "cmd_id" => cid, "mode" => mode}))
+        run(st, fn -> rpc(st, mgr, %{"type" => "prompt", "message" => text}, cid, c["actor"] || "human") end)
+        {ok(%{"session" => mgr["id"], "mode" => mode}), st}
+    end
+  end
+
+  # the web view credits presence on the core; the edge has no presence model: acknowledged
+  defp apply_cmd("presence_ping", _c, st), do: {ok(%{"state" => "present"}), st}
+
+  # ---- access (TS accessrt.ts cmdSet): persist, rebuild the sandbox, restart at the next turn boundary
+  defp apply_cmd("set_access", c, st) do
+    a = c["args"] || %{}
+    sid = a["node"] || sid(c)
+    acc = a["access"] || c["access"]
+    case st.sessions[sid] do
+      nil -> {err("set_access: unknown session #{inspect(sid)}"), st}
+      %{"role" => r} when r in ["manager", "root"] -> {err("set_access: the manager's access is fixed (read-only)"), st}
+      _ when not is_map(acc) -> {err("set_access: access must be an Access object"), st}
+      s ->
+        st = update(st, sid, %{"access" => acc, "access_pending_restart" => s["status"] in @live})
+        p = reject_nil(%{"node" => sid, "from" => s["access"], "access" => acc, "actor" => c["actor"], "via" => c["via"], "applies" => if(s["status"] in @live, do: "next_turn", else: "next_start")})
+        publish(st, s, "session.access_changed", p)
+        st = if s["status"] in @live, do: restart_when_idle(st, sid), else: st
+        {ok(%{"session" => sid, "access" => acc, "applies" => p["applies"]}), st}
+    end
+  end
+
+  # standing grants (TS guard.grantCmd): create / revoke on this edge's broker grant projection
+  defp apply_cmd("grant", c, st) do
+    a = c["args"] || c
+    path = st.o[:grants_path] || Polianka.Broker.Grants.path()
+    case a["op"] do
+      "create" ->
+        cls = a["d12_class"] || a["class"]
+        if is_binary(cls) and is_map(a["scope"] || %{}) do
+          attrs = reject_nil(%{"class" => cls, "scope" => a["scope"] || %{}, "topic" => c["topic"], "session" => a["session"] || sid(c),
+            "by" => if(c["actor"] in [nil, "human"], do: "human", else: c["actor"]), "via" => a["via"] || "web", "when" => a["when"],
+            "expires_at" => a["expires_at"], "allows" => a["allows"] || a["note"], "note" => a["note"]})
+          {ok(%{"grant" => Polianka.Broker.Glue.create_grant(attrs, path)}), st}
+        else
+          {err("grant: d12_class required"), st}
+        end
+      "revoke" ->
+        gid = a["policy"] || a["grant"]
+        if is_binary(gid), do: (Polianka.Broker.Glue.revoke_grant(gid, sid(c), c["topic"], path); {ok(%{"grant" => gid, "revoked" => true}), st}),
+          else: {err("grant: policy id required"), st}
+      op -> {err("grant: unknown op #{inspect(op)}"), st}
+    end
+  end
+
   defp apply_cmd(op, _c, st), do: {err("unknown op #{inspect(op)}"), st}
 
   defp do_resume(sid, s0, st) do
@@ -478,6 +647,141 @@ defmodule Polianka.Edge.Runtime do
         {ok(%{"session" => sid}), launch(update(st, sid, %{"status" => "starting"}), s, false)}
     end
   end
+
+  # ------------------------------------------------------------ pause / hold helpers
+
+  # TS stopped_by: Lili's abort of a working session parks agent deliveries until she speaks again
+  defp human_control(st, sid, r, c) do
+    human? = c["actor"] in [nil, "human", "lili"]
+    s = st.sessions[sid]
+    send_now? = r["send_now"] == true
+    case r["type"] do
+      "abort" when human? and not send_now? ->
+        if match?(%{status: :working}, safe_info(mod(st), sid)) do
+          by = reject_nil(%{"by" => "lili", "via" => c["via"], "at" => System.os_time(:millisecond), "cmd" => c["cmd_id"] || c["id"]})
+          publish(st, s, "control.applied", %{"cmd" => by["cmd"], "op" => "abort", "node" => sid, "affected" => [sid], "initiator" => c["actor"], "stopped_by" => by})
+          update(st, sid, %{"stopped_by" => by})
+        else
+          st
+        end
+      t when human? and t in ["prompt", "follow_up", "steer", nil] ->
+        if s["stopped_by"], do: flush_held(update(st, sid, %{"stopped_by" => nil}), sid), else: st
+      _ -> st
+    end
+  end
+
+  defp pause_one(st, sid, reason, c, extra) do
+    s = st.sessions[sid]
+    stop_fun(st.o).(sid)
+    st = update(st, sid, Map.merge(%{"status" => "paused", "status_reason" => reason}, extra))
+    publish(st, s, "session.paused", %{"reason" => reason, "actor" => c["actor"], "via" => c["via"]})
+    st
+  end
+
+  defp set_topic_autonomy(st, topic, lv, c, why) do
+    from = get_in(st.autonomy, ["topics", topic])
+    st = %{st | autonomy: Map.update(st.autonomy, "topics", %{topic => lv}, &Map.put(&1, topic, lv))}
+    save_autonomy(st)
+    p = %{"node" => nil, "scope" => "topic", "topic" => topic, "from" => from, "to" => lv, "effective" => lv || "assume", "actor" => c["actor"], "via" => c["via"]}
+    p = if why, do: Map.put(p, "why", %{"summary" => why, "by" => "human"}), else: p
+    publish(st, %{"id" => topic, "topic" => topic}, "autonomy.changed", p)
+    st
+  end
+
+  defp save_autonomy(st), do: :ok = EdgeStore.kv_put(st.db, "autonomy", st.autonomy)
+
+  @doc false
+  def effective_autonomy(st, s), do: s["autonomy"] || get_in(st.autonomy, ["topics", s["topic"] || ""]) || "assume"
+
+  # agent deliveries wait while Lili stopped the session or it is on hold
+  defp held?(st, sid) do
+    case st.sessions[sid] do
+      nil -> false
+      s -> is_map(s["stopped_by"]) or effective_autonomy(st, s) == "hold"
+    end
+  end
+
+  defp hold_input(st, sid, text, wake?),
+    do: update(st, sid, %{"held" => (st.sessions[sid]["held"] || []) ++ [%{"text" => text, "wake" => wake?}]})
+
+  # the hold ended (or Lili spoke): held deliveries go out in order, one queued message each
+  defp flush_held(st, sid) do
+    s = st.sessions[sid]
+    case s && s["held"] do
+      [_ | _] = held ->
+        if held?(st, sid) or not live?(st, sid) do
+          st
+        else
+          m = mod(st)
+          run(st, fn -> Enum.each(held, &m.send_message(sid, &1["text"])) end)
+          update(st, sid, %{"held" => []})
+        end
+      _ -> st
+    end
+  end
+
+  defp flush_topic(st, topic),
+    do: Enum.reduce(for(s <- Map.values(st.sessions), s["topic"] == topic, do: s["id"]), st, &flush_held(&2, &1))
+
+  # access changed on a live session: restart its daemon (new sandbox) once no turn runs
+  defp restart_when_idle(st, sid) do
+    me = self()
+    m = mod(st)
+    every = st.o[:restart_poll_ms] || 500
+    deadline = System.monotonic_time(:millisecond) + (st.o[:restart_wait_ms] || 6 * 3_600_000)
+    run(st, fn -> wait_idle(m, sid, every, deadline); send(me, {:access_restart, sid}) end)
+    st
+  end
+
+  defp wait_idle(m, sid, every, deadline) do
+    case safe_info(m, sid) do
+      %{status: s} when s in [:working, :waiting_ask, :connecting] ->
+        if System.monotonic_time(:millisecond) < deadline, do: (Process.sleep(every); wait_idle(m, sid, every, deadline))
+      _ -> :ok
+    end
+  end
+
+  defp access_restart(st, sid) do
+    case st.sessions[sid] do
+      %{"access_pending_restart" => true, "status" => s0, "cwd" => _} when s0 in @live ->
+        stop_fun(st.o).(sid)
+        st = update(st, sid, %{"access_pending_restart" => false})
+        s = st.sessions[sid]
+        opts = session_opts(st, s)
+        start = start_fun(st.o)
+        run(st, fn -> start.(with_prompt(opts, st, s)) end)
+        publish(st, s, "sandbox.changed", reject_nil(%{"node" => sid, "access" => s["access"], "reason" => "access_changed",
+          "profile" => opts[:sandbox] && inspect(opts[:sandbox], limit: 20)}))
+        st
+      _ -> st
+    end
+  end
+
+  # Root.Server routes answers it does not deliver itself (actions/access/recovery/sandbox asks) here
+  defp root_handler(rt), do: fn {:handler, kind, ask, ans} -> send(rt, {:root_handler, kind, ask, ans}) end
+
+  defp apply_root_handler(st, kind, ask, ans) do
+    sid = ask["session"]
+    opt = to_string(ans["option"] || "") |> String.downcase()
+    yes? = opt in ~w(approve approved allow yes grant ok resume retry restart)
+    c = %{"actor" => "human", "via" => ans["via"] || "web", "session" => sid}
+    cond do
+      st.sessions[sid] == nil -> Logger.info("edge runtime: #{kind} answer for unknown session #{inspect(sid)}"); st
+      kind == :access and yes? and is_map(ask["access"]) ->
+        {_, st} = apply_cmd("set_access", Map.put(c, "args", %{"node" => sid, "access" => ask["access"]}), st); st
+      kind in [:recovery, :sandbox] and yes? and not live?(st, sid) ->
+        {_, st} = apply_cmd("resume", c, st); st
+      live?(st, sid) ->
+        m = mod(st)
+        text = Prompts.answer_text(Map.merge(ans, %{"ask" => ask["id"]}))
+        run(st, fn -> m.send_message(sid, text) end)
+        st
+      true -> st
+    end
+  end
+
+  defp blank_nil(v) when is_binary(v), do: (case String.trim(v) do "" -> nil; t -> t end)
+  defp blank_nil(_), do: nil
 
   # ------------------------------------------------------------ spawn
 
@@ -707,7 +1011,7 @@ defmodule Polianka.Edge.Runtime do
       # stuck-proposal sweep (Root.Sweep, from the :sweep timer) and the tracked-code audit card (Root.AuditScan, after turns)
       obl = [proposals: %{read: {__MODULE__, :root_rows, [topic]}, emit: {__MODULE__, :root_emit, []}},
              audit: audit_opt(repo, topic)]
-      opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver] ++ watch ++ obl ++ (st.o[:root_opts] || [])
+      opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver, handler: root_handler(self())] ++ watch ++ obl ++ (st.o[:root_opts] || [])
       case Polianka.Root.Server.start_link(opts) do
         {:ok, pid} -> ensure_hosts(%{st | roots: Map.put(st.roots, topic, pid)}, s)
         e -> Logger.warning("edge runtime: root #{topic} not started: #{inspect(e, limit: 5)}"); st
@@ -849,7 +1153,7 @@ defmodule Polianka.Edge.Runtime do
 
   # ------------------------------------------------------------ rpc
 
-  @sync_types ["get_available_models", "set_model", "set_thinking_level"]
+  @sync_types ["get_available_models", "set_model", "set_thinking_level", "get_state", "get_session_stats", "get_messages", "clear_queue"]
 
   # the rpc a command carries when it needs jcode's answer (not fire and forget), else nil
   defp sync_rpc(%{"op" => op} = c) when op in ["rpc", "send"] do
@@ -868,7 +1172,9 @@ defmodule Polianka.Edge.Runtime do
       {:ok, sid, m} ->
         if function_exported?(m, :call, 3) do
           req = fn body -> m.call(sid, body, sync_timeout(body)) end
-          Map.put(sync_rpc_result(r, req), "session", sid)
+          ctx = %{sid: sid, info: fn -> safe_info(m, sid) end,
+            clear: fn -> if function_exported?(m, :clear_queue, 1), do: m.clear_queue(sid), else: {:error, :unsupported} end}
+          Map.put(sync_rpc_result(r, req, ctx), "session", sid)
         else
           # a session module without request->reply: the old fire-and-forget path
           GenServer.call(server, {:cmd, cmd}, @call_ms)
@@ -881,17 +1187,48 @@ defmodule Polianka.Edge.Runtime do
   defp sync_timeout(_), do: 2_000
 
   @doc false
-  def sync_rpc_result(%{"type" => "get_available_models"} = r, req),
+  def sync_rpc_result(r, req, ctx \\ %{})
+
+  # TS get_state / get_session_stats / get_messages, from the session's info and jcode history
+  def sync_rpc_result(%{"type" => "get_state"}, _req, ctx) do
+    i = info_of(ctx)
+    ok(%{"model" => i[:model], "provider" => i[:provider], "thinkingLevel" => i[:thinking] || i[:effort], "isStreaming" => i[:status] == :working,
+      "status" => i[:status] && to_string(i[:status]), "sessionId" => ctx[:sid] || i[:id], "pendingMessageCount" => (case i[:follow_ups] do n when is_integer(n) -> n; l -> length(List.wrap(l)) end),
+      "messageCount" => i[:turns] || 0})
+  end
+
+  def sync_rpc_result(%{"type" => "get_session_stats"}, _req, ctx) do
+    i = info_of(ctx)
+    ok(%{"cost" => i[:cost], "contextUsage" => i[:context] || i[:context_usage], "compactions" => i[:compactions] || 0, "turns" => i[:turns] || 0})
+  end
+
+  def sync_rpc_result(%{"type" => "get_messages"}, req, _ctx) do
+    case req.(%{req: "get_history"}) do
+      {:ok, %{"messages" => ms}} -> ok(%{"messages" => ms})
+      {:ok, ms} when is_list(ms) -> ok(%{"messages" => ms})
+      {:ok, other} -> ok(%{"messages" => List.wrap(other["history"] || other[:messages] || [])})
+      {:error, e} -> err("get_messages: #{inspect(e)}")
+    end
+  end
+
+  # clear_queue: the queued follow-ups (session server) and jcode's pending soft interrupts
+  def sync_rpc_result(%{"type" => "clear_queue"}, req, ctx) do
+    cleared = case (ctx[:clear] || fn -> {:error, :unsupported} end).() do {:ok, n} -> n; n when is_integer(n) -> n; _ -> nil end
+    req.(%{req: "cancel_soft_interrupts"})
+    if cleared == nil, do: ok(%{"cleared" => nil, "follow_ups" => "unsupported"}), else: ok(%{"cleared" => cleared})
+  end
+
+  def sync_rpc_result(%{"type" => "get_available_models"} = r, req, _ctx),
     do: ok(%{"models" => Catalog.live(req, refresh: r["refresh"] == true, wait_ms: Application.get_env(:polianka, :catalog_refresh_ms, 4_000))})
 
-  def sync_rpc_result(%{"type" => "set_thinking_level"} = r, req) do
+  def sync_rpc_result(%{"type" => "set_thinking_level"} = r, req, _ctx) do
     case level_of(r) do
       nil -> err("set_thinking_level: no level")
       level -> thinking_result(Catalog.apply_thinking(req, level), %{})
     end
   end
 
-  def sync_rpc_result(%{"type" => "set_model"} = r, req) do
+  def sync_rpc_result(%{"type" => "set_model"} = r, req, _ctx) do
     {provider, id} = model_of(r)
     cond do
       id in [nil, ""] -> err("set_model: no model")
@@ -906,6 +1243,8 @@ defmodule Polianka.Edge.Runtime do
         end
     end
   end
+
+  defp info_of(ctx), do: (case ctx[:info] && ctx[:info].() do %{} = i -> i; _ -> %{} end)
 
   defp after_model(base, r, req) do
     case level_of(r) do
@@ -936,6 +1275,7 @@ defmodule Polianka.Edge.Runtime do
     case r["type"] do
       t when t in ["prompt", "follow_up", nil] -> [{:send, r["message"]}]
       "steer" -> [{:steer, r["message"]}]
+      "compact" -> [{:request, %{req: "compact"}}]
       "abort" -> if(r["send_now"] == true, do: [:send_now], else: [{:request, %{req: "cancel"}}])
       "set_thinking_level" -> [{:request, %{req: "set_reasoning_effort", effort: level}}]
       "set_model" ->
