@@ -749,7 +749,10 @@ defmodule Polianka.Edge.Runtime do
         s = st.sessions[sid]
         opts = session_opts(st, s)
         start = start_fun(st.o)
-        run(st, fn -> start.(with_prompt(opts, st, s)) end)
+        texts = s["after_restart"] || []
+        st = update(st, sid, %{"after_restart" => []})
+        m = mod(st)
+        run(st, fn -> start.(with_prompt(opts, st, s)); Enum.each(texts, &m.send_message(sid, &1)) end)
         publish(st, s, "sandbox.changed", reject_nil(%{"node" => sid, "access" => s["access"], "reason" => "access_changed",
           "profile" => opts[:sandbox] && inspect(opts[:sandbox], limit: 20)}))
         st
@@ -758,7 +761,10 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # Root.Server routes answers it does not deliver itself (actions/access/recovery/sandbox asks) here
-  defp root_handler(rt), do: fn {:handler, kind, ask, ans} -> send(rt, {:root_handler, kind, ask, ans}) end
+  defp root_handler(rt), do: {__MODULE__, :root_handler_send, [rt]}
+
+  @doc false
+  def root_handler_send(rt, {:handler, kind, ask, ans}), do: send(rt, {:root_handler, kind, ask, ans})
 
   defp apply_root_handler(st, kind, ask, ans) do
     sid = ask["session"]
@@ -767,6 +773,8 @@ defmodule Polianka.Edge.Runtime do
     c = %{"actor" => "human", "via" => ans["via"] || "web", "session" => sid}
     cond do
       st.sessions[sid] == nil -> Logger.info("edge runtime: #{kind} answer for unknown session #{inspect(sid)}"); st
+      kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "request" ->
+        access_request_answered(st, sid, ask, ans, c)
       kind == :access and yes? and is_map(ask["access"]) ->
         {_, st} = apply_cmd("set_access", Map.put(c, "args", %{"node" => sid, "access" => ask["access"]}), st); st
       kind in [:recovery, :sandbox] and yes? and not live?(st, sid) ->
@@ -777,6 +785,37 @@ defmodule Polianka.Edge.Runtime do
         run(st, fn -> m.send_message(sid, text) end)
         st
       true -> st
+    end
+  end
+
+  # hub_access_request card (accessrt.ts onAnswer): allow applies the proposed (or edited) access,
+  # restarts the session's sandbox at the turn boundary and tells it after the restart; deny tells
+  # it now. The manager gets one line either way.
+  defp access_request_answered(st, sid, ask, ans, c) do
+    m = mod(st)
+    case Polianka.Core.ToolHandler.Tools.access_answer(ask, ans) do
+      {:allow, next, stext, mtext} when is_map(next) ->
+        st = update(st, sid, %{"after_restart" => (st.sessions[sid]["after_restart"] || []) ++ [stext]})
+        {_, st} = apply_cmd("set_access", Map.put(c, "args", %{"node" => sid, "access" => next}), st)
+        st = if st.sessions[sid]["access_pending_restart"] == true, do: st, else: deliver_after_restart(st, sid)
+        run(st, fn -> Polianka.Edge.Runtime.HostDeps.manager_line(sid, mtext) end)
+        st
+      {:allow, _, _, _} ->
+        Logger.warning("edge runtime: access allow for #{sid} without a proposed access"); st
+      {:deny, stext, mtext} ->
+        if live?(st, sid), do: run(st, fn -> m.send_message(sid, stext) end)
+        run(st, fn -> Polianka.Edge.Runtime.HostDeps.manager_line(sid, mtext) end)
+        st
+    end
+  end
+
+  defp deliver_after_restart(st, sid) do
+    case st.sessions[sid] && st.sessions[sid]["after_restart"] do
+      [_ | _] = texts ->
+        m = mod(st)
+        run(st, fn -> Enum.each(texts, &m.send_message(sid, &1)) end)
+        update(st, sid, %{"after_restart" => []})
+      _ -> st
     end
   end
 

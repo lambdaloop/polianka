@@ -273,7 +273,7 @@ defmodule Polianka.Root.Server do
         {:child, sid, t} -> deliver_async(st, {:answer, ask["id"]}, sid, t, "follow_up")
         {:hold, sid, t} -> save(%{st | held: st.held ++ [%{"session" => sid, "ask" => ask["id"], "text" => t}]})
         {:unknown, sid} -> Logger.info("root #{st.topic}: answer for unknown session #{sid} kept"); st
-        {:handler, _, _, _} = h -> (if f = st.o[:handler], do: run_task(fn -> f.(h) end)); st
+        {:handler, _, _, _} = h -> (if f = st.o[:handler], do: run_task(fn -> cb(f, [h]) end)); st
       end
 
     {:reply, route, st}

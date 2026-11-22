@@ -17,7 +17,7 @@ defmodule Polianka.Edge.RuntimeTest do
   defmodule CallSession do
     @moduledoc false
     # a session that answers requests (Session.Server.call/3): replies from a scripted fun
-    def send_message(_, _), do: :ok
+    def send_message(id, text), do: send(:persistent_term.get({FakeSession, :test}), {:fake, {:send_message, id, text}}) && :ok
     def request(id, body), do: call(id, body, 0)
     def info(_), do: %{status: :idle}
     def call(id, body, _t) do
@@ -387,6 +387,24 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:start, o}, 1000
       assert o[:id] == "ac1"
       assert_receive {:pub, "ac1", "t1", %{"type" => "sandbox.changed"}}, 1000
+    end
+
+    test "an access request card: allow applies the proposed access and tells the session after the restart; deny tells it now", c do
+      {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession)
+      Runtime.handle(rt, spawn_cmd("ar1"))
+      assert_receive {:start, _}
+      prop = %{"write" => ["/x"], "network" => "on"}
+      ask = %{"id" => "a_1", "session" => "ar1", "access" => %{"op" => "request", "session" => "ar1", "session_name" => "w", "proposed" => prop, "lines" => ["+ network: on"]}}
+      send(rt, {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
+      assert_receive {:pub, "ar1", "t1", %{"type" => "session.access_changed"} = ev}, 1000
+      assert inspect(ev) =~ "/x"
+      assert_receive {:stop, "ar1"}, 1000
+      assert_receive {:start, _}, 1000
+      assert_receive {:fake, {:send_message, "ar1", "[polianka access] Lili allowed request a_1" <> _}}, 1000
+      send(rt, {:root_handler, :access, %{ask | "id" => "a_2"}, %{"option" => "deny", "text" => "not now"}})
+      assert_receive {:fake, {:send_message, "ar1", "[polianka access] Lili denied your access request a_2" <> _ = text2}}, 1000
+      assert text2 =~ "not now"
+      refute_receive {:stop, "ar1"}, 100
     end
   end
 end
