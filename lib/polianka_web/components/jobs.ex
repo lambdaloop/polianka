@@ -126,7 +126,7 @@ defmodule PoliankaWeb.Components.Jobs do
         <span :if={@job["last_line"] not in [nil, ""]} class="jp-last">{@job["last_line"]}</span>
         <span :if={@job["pct"] || @quiet_for || (@job["live"] && @eta)} class="jp-prog">
           <progress :if={@job["pct"]} max="100" value={@job["pct"]}></progress>
-          <span class="jp-pe">{Enum.join(Enum.reject([@job["pct"] && "#{round(@job["pct"])}%", @eta], &is_nil/1), " · ")}</span>
+          <span :if={@job["pct"] || (@job["live"] && @eta)} class="jp-pe">{Enum.join(Enum.reject([@job["pct"] && "#{round(@job["pct"])}%", @eta], &is_nil/1), " · ")}</span>
           <span :if={@quiet_for} class="jp-quiet">quiet {Jobs.fmt_dur(@quiet_for)}</span>
         </span>
         <span :if={!@job["live"]} class="jp-sub">{@job["status"]}</span>

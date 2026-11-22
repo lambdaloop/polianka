@@ -35,7 +35,8 @@
 .chip.jobs{cursor:pointer}
 
 /* design A: calm job list (running only, finished folded) */
-.jp-a h2{flex-wrap:wrap;gap:4px 8px;margin-bottom:var(--s2)}
+.jobspop.jp-a{padding:var(--s3);width:min(34rem,94vw);box-sizing:border-box}
+.jp-a h2{flex-wrap:wrap;gap:4px 8px;margin:0 0 var(--s2);padding:0 var(--s2)}
 .jp-a .jp-of{font-size:var(--fs-sm);font-weight:normal;color:var(--muted)}.jp-a .jp-of a{color:inherit}
 .jp-a .jp-job{display:flex;flex-wrap:nowrap;gap:var(--s2);color:inherit;text-decoration:none;padding:8px var(--s2);border-bottom:1px solid var(--border,rgba(127,127,127,.18));border-radius:0}
 .jp-a .jp-job:hover,.jp-a .jp-job:focus-visible{background:var(--hover)}
@@ -70,9 +71,9 @@
 .js-prog{display:flex;align-items:center;gap:var(--s2);font-size:var(--fs-sm);color:var(--muted);font-variant-numeric:tabular-nums}.js-prog progress{flex:1;height:6px}
 .js-outhead{display:flex;justify-content:space-between;align-items:baseline;font-size:var(--fs-sm);font-weight:var(--fw-strong);margin-top:var(--s1)}
 .js-live{color:var(--green-fg,var(--green));font-weight:normal}.js-src{color:var(--muted);font-weight:normal}
-.js-tail{display:flex;flex-direction:column-reverse;background:#15171c;color:#d6dae2;border-radius:var(--r-sm);max-height:42vh;min-height:8em;overflow:auto;padding:8px 10px}
+.js-tail{display:flex;flex-direction:column-reverse;background:#15171c;color:#d6dae2;border-radius:var(--r-sm);max-height:42vh;min-height:8em;overflow:auto;padding:8px 10px;box-sizing:border-box}
 .js-tail.full{max-height:70vh}
-.js-tail pre{margin:0;font-family:var(--mono,ui-monospace,monospace);font-size:12px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+.js-tail pre{margin:0;padding:0;border:0;background:none;color:inherit;max-height:none;overflow:visible;font-family:var(--mono,ui-monospace,monospace);font-size:12px;line-height:1.45;white-space:pre}
 .js-tail .js-wait{color:#8a909c}
 .js-err{margin:0;color:#e6b3b3;font-size:var(--fs-sm)}.js-err code{color:#d6dae2}
 .js-kv{display:grid;grid-template-columns:auto 1fr;gap:4px var(--s2);margin:var(--s1) 0 0;font-size:var(--fs-sm)}
