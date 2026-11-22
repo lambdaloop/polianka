@@ -22,13 +22,13 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G25 | Access set → restart at turn boundary with new bwrap profile | missing | blocker | host-access | done e2334e3 |
 | G26 | cmdSet (Lili edits access, confirm_widen, manager fixed) | missing | blocker | host-access | done e65aa03 |
 | G32 | Root Server handler hooks (access/actions/recovery/sandbox) | partial | blocker | host-access | done 8021991+645435c |
-| G50 | pi host: hold prompts/delivers while compacting | missing | blocker | host-pi | verify |
+| G50 | pi host: hold prompts/delivers while compacting | missing | blocker | host-pi | done d8bbdc8 |
 | J2 | Steer shown in hub transcript (user entry on injection) | partial | blocker | host-session | done 08d82c6 |
 | J39 | Sandbox required for children (refuse none) | partial | blocker | host-session | done 8294839 (+glue config) |
 | J5 | Persistent send queue + recovery after restart (dedupe vs history) | partial | blocker | host-session | done 6b89409 |
-| R13 | recovery.briefing + polianka.recovery | missing | blocker | host-root | verify |
-| R19 | set_autonomy + autonomy.changed | missing | blocker | host-root | verify |
-| R32 | hub_kill / hub_spec / hub_fix / hub_session / hub_suggest / hub_handoff / hub_access_request | partial | blocker | host-root | verify |
+| R13 | recovery.briefing + polianka.recovery | missing | blocker | host-root | done (existing test/root/server_test.exs:190) |
+| R19 | set_autonomy + autonomy.changed | missing | blocker | host-root | done (existing test/edge/runtime_test.exs:415) |
+| R32 | hub_kill / hub_spec / hub_fix / hub_session / hub_suggest / hub_handoff / hub_access_request | partial | blocker | host-root | done (existing test/core/tool_handler/lifecycle_test.exs) |
 | X2 | Hub tool routing: non-core hub tools | partial | blocker | host-tools | done 679d810 4fb331b (idea/thread/treevee/cycle/propose_skill: spec drop §4.2) |
 | C16 | compaction_start / afterCompaction re-queue (polianka.continue) | missing | visible | host-tools | done 6b89409 |
 | C18 | polianka_setting_applied (queued model/thinking switch, refusal notify) | missing | visible | host-tools | done 4b7d70f |
@@ -71,9 +71,9 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G45 | Reviewer sessions (requestReview, onChildSettled) | missing | visible | host-access | open |
 | G46 | Skill proposals propose/adopt/write/resolve | missing | visible | host-access | dropped: skills in §4.2 drop list (propose_skill, skill_*) |
 | G47 | Claims (TUI take-over: stop host, pty in sandbox, resume) | missing | visible | host-access | dropped: TUI claims never used (L-7JGF-0060), §4.2 |
-| G52 | pi host: clear_queue / send_now | missing | visible | host-pi | verify |
-| G53 | pi host: set_model / set_thinking_level / compact / stats / models | missing | visible | host-pi | verify |
-| G59 | pi-sync: jcode↔pi harness switch (export/import delta, model pref, cost) | done 2b60fd4 | visible | host-pi | verify |
+| G52 | pi host: clear_queue / send_now | missing | visible | host-pi | done d8bbdc8 |
+| G53 | pi host: set_model / set_thinking_level / compact / stats / models | missing | visible | host-pi | done d8bbdc8 |
+| G59 | pi-sync: jcode↔pi harness switch (export/import delta, model pref, cost) | done 2b60fd4 | visible | host-pi | done d8bbdc8 |
 | G6 | onPreApproval (manager pre-approves a gate) | missing | visible | host-access | done 8021991 |
 | J1 | Steer while busy → soft_interrupt | partial | visible | host-session | done 08d82c6 |
 | J10 | Stop/abort ordered with sends (later msg held for next turn) | partial | visible | host-session | done 44746e9 |
@@ -90,29 +90,29 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J65 | Images in prompts/steers | missing | visible | host-session | done 959290b (+glue runtime) |
 | J8 | Clear queue (cancel_soft_interrupts_by_id + drop follow-ups) | missing | visible | host-session | done 7bb9d67 |
 | J9 | queue_update events (pending steering/followUp lists to hub) | missing | visible | host-session | done 08d82c6 |
-| R11 | Stale release watch + topic.relaunched | partial | visible | host-root | verify |
+| R11 | Stale release watch + topic.relaunched | partial | visible | host-root | open: relaunch done (runtime_test:511), topic.stale never emitted |
 | R15 | Compress/compact nudge (maybeCompact 150k) | partial | visible | host-root | a9e709c Root.Compact policy+test; session turn-end hook in glue (session/server.ex) |
-| R16 | rpc compact / clear_queue / get_state / get_session_stats / get_available_models / get_messages | partial | visible | host-root | verify |
-| R17 | control.applied pause / hold / pause_all | missing | visible | host-root | verify |
+| R16 | rpc compact / clear_queue / get_state / get_session_stats / get_available_models / get_messages | partial | visible | host-root | done (existing test/edge/runtime_test.exs:445) |
+| R17 | control.applied pause / hold / pause_all | missing | visible | host-root | open: pause/pause_all emit no control.applied (c3adf2c pending_fix) |
 | R2 | input.received marking for human input (presence credit, lili_note to named children) | done (lane-proot + 996d336 named-child note) | visible | host-root | done 996d336 |
-| R20 | set_mode + mode.changed + polianka.mode | done (lane-proot) | visible | host-root | verify |
-| R21 | Presence (presence/presence_ping cmds, presence.changed, Presence class) | partial | visible | host-root | verify |
+| R20 | set_mode + mode.changed + polianka.mode | done (lane-proot) | visible | host-root | open: no polianka.mode note to agent (c3adf2c pending_fix) |
+| R21 | Presence (presence/presence_ping cmds, presence.changed, Presence class) | partial | visible | host-root | open: presence op unknown (probe c3adf2c) |
 | R22 | Assumptions (assumption.made, polianka.assumption/override) | missing | visible | host-root | partial ccdf821 (agent hub_ask path; late conversion + override open) |
 | R27 | answer_ask human-only for access/action asks (D51/D71) | done | visible | host-root | done 1b24296 |
 | R28 | UI dialogs (ui.dialog_opened/closed, ui_response, askResolvedNotice) | dropped | visible | host-root | dropped by spec (still-open.md) |
-| R3 | input.delivered event | done (lane-proot) | visible | host-root | verify |
-| R31 | delegate cmd (polianka.delegate) | missing | visible | host-root | verify |
-| R38 | topic_settings op (llm_ranking, auto_approve_starts, auto_relaunch) | done (lane-proot) | visible | host-root | verify |
-| R39 | relaunch_root cmd | missing | visible | host-root | verify |
-| R41 | set_access / grant cmds | partial | visible | host-root | verify |
-| R42 | edit_doc / doc_get + doc.edited + polianka.edit_note | missing | visible | host-root | verify |
-| R43 | dev autocommit + dev.committed | missing | visible | host-root | verify |
-| R44 | revert_commit / review_result / request_review / result_update cmds | missing | visible | host-root | verify |
-| R46 | polianka.build_gate / worktree land notice | missing | visible | host-root | verify |
+| R3 | input.delivered event | done (lane-proot) | visible | host-root | done (existing test/edge/runtime_test.exs:356) |
+| R31 | delegate cmd (polianka.delegate) | missing | visible | host-root | done (existing test/edge/runtime_test.exs:471) |
+| R38 | topic_settings op (llm_ranking, auto_approve_starts, auto_relaunch) | done (lane-proot) | visible | host-root | done (existing test/edge/runtime_test.exs:365) |
+| R39 | relaunch_root cmd | missing | visible | host-root | done (existing test/edge/runtime_test.exs:511) |
+| R41 | set_access / grant cmds | partial | visible | host-root | done (existing test/edge/runtime_test.exs:482) |
+| R42 | edit_doc / doc_get + doc.edited + polianka.edit_note | missing | visible | host-root | open: edit_doc op unknown (probe c3adf2c) |
+| R43 | dev autocommit + dev.committed | missing | visible | host-root | open: dev.committed never emitted |
+| R44 | revert_commit / review_result / request_review / result_update cmds | missing | visible | host-root | open: revert_commit/request_review unknown (probe c3adf2c) |
+| R46 | polianka.build_gate / worktree land notice | missing | visible | host-root | open: no build_gate/land notice |
 | R48 | guard.decision emission | dropped | visible | host-root | dropped: guard replaced by kernel sandbox (Lili 05:37) |
 | R6 | Wake budget (6 per 14h) + polianka.wake delivery | done fa8ac7c | visible | host-root | done fa8ac7c (watch wakes count in root budget) |
 | R8 | Ledger card in prompt | done (lane-proot + bf4b9b0 ledger lines fed) | visible | host-root | done bf4b9b0 |
-| R9 | polianka.ledger_refresh / ledger_delta / session_delta | missing | visible | host-root | verify |
+| R9 | polianka.ledger_refresh / ledger_delta / session_delta | missing | visible | host-root | open: ledger_delta/session_delta never produced |
 | X12 | TUI-typed prompt → hub transcript | partial | visible | host-tools | partial e9448ca: HumanInput helper; glue server.ex foreign_users |
 | X5 | contact_parent reason "done" → session.reported + report.json | partial | visible | host-tools | done 899fc9b |
 | X7 | 26 protocol events never emitted by Elixir | partial | visible | host-tools | open: outside lane files (glue/other lane) |
@@ -132,11 +132,11 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G36 | restartHold / releaseHeld (hold restarts mid-turn) | different | minor | host-access | covered by idle-only daemon swap session/server.ex:84-90,557-574 |
 | G39 | Auto intent classification (IntentLog) | missing | minor | host-access | dropped: guard intent classification (kernel sandbox) |
 | G44 | Key inflation drift.flagged | missing | minor | host-access | dropped: drift_flag in spec §4.2 drop list |
-| G51 | pi host: abort 5s quick return (unwinding) | missing | minor | host-pi | verify |
-| G56 | pi host: extension loading / dedupe / drop polianka pkg | partial | minor | host-pi | verify |
-| G57 | pi host: project trust, child cache retention, env | missing | minor | host-pi | verify |
-| G58 | pi host: fire throttle for UI events | missing | minor | host-pi | verify |
-| G60 | pi-import: seed jcode session from pi topic | done 2b60fd4 | minor | host-pi | verify |
+| G51 | pi host: abort 5s quick return (unwinding) | missing | minor | host-pi | done d8bbdc8 |
+| G56 | pi host: extension loading / dedupe / drop polianka pkg | partial | minor | host-pi | done d8bbdc8 |
+| G57 | pi host: project trust, child cache retention, env | missing | minor | host-pi | done d8bbdc8 |
+| G58 | pi host: fire throttle for UI events | missing | minor | host-pi | done d8bbdc8 |
+| G60 | pi-import: seed jcode session from pi topic | done 2b60fd4 | minor | host-pi | done d8bbdc8 |
 | G7 | Duplicate-intent detection (dupIntent) | missing | minor | host-access | dropped: guard intent dedupe (kernel sandbox) |
 | J17 | text_replace handling | missing | minor | host-session | done 5ac532a |
 | J23 | Session stats (get_session_stats) | missing | minor | host-session | done (main, edge/runtime rpc) |
@@ -153,11 +153,11 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R25 | hub_ask validation (MAX_OPEN 6, MAX_QUESTIONS 8, AGENT_IRREVERSIBLE) | partial | minor | host-root | done ccdf821 |
 | R29 | claim/release cmds + claim.changed | dropped | minor | host-root | dropped by spec |
 | R40 | kill / complete / reopen / resume session | partial | minor | host-root | done ccdf821 |
-| R45 | watch_ctl / intent_resolve cmds; polianka.watch_nudge | partial | minor | host-root | verify |
+| R45 | watch_ctl / intent_resolve cmds; polianka.watch_nudge | partial | minor | host-root | open: watch_ctl/intent_resolve unknown (probe c3adf2c) |
 | R47 | polianka.untriaged / polianka.trace | dropped | minor | host-root | dropped by spec |
-| R49 | transcript_pull / subagent_pull / fetch_local | partial | minor | host-root | verify |
+| R49 | transcript_pull / subagent_pull / fetch_local | partial | minor | host-root | open: transcript_pull/subagent_pull unknown (probe c3adf2c) |
 | R50 | skill_* cmds | dropped | minor | host-root | dropped by spec |
-| R53 | Sandbox capability | partial | minor | host-root | verify |
+| R53 | Sandbox capability | partial | minor | host-root | open: no capability reporting from edge |
 | X10 | dev autocommit (dev.committed) | missing | minor | host-tools | open: outside lane files (glue/other lane) |
 
 ## Host bug fixes (bugfix-parity.md)
@@ -173,8 +173,8 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B28 | Watch guard hard-stopped on infra failures and never cleared; no reset | partial | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B29 | Topic left rootless when lock holder died; stale roots not relaunched | partial | visible | host-session | done d1d0e94 |
 | B30 | Delegation not bounded to named sessions/paths | partial | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
-| B31 | Stale/rootless topics looked healthy, no Relaunch | partial | visible | host-root | verify |
-| B32 | Transcript rows misordered / duplicated live frames | partial | visible | host-root | verify |
+| B31 | Stale/rootless topics looked healthy, no Relaunch | partial | visible | host-root | open: hub-side, unverified |
+| B32 | Transcript rows misordered / duplicated live frames | partial | visible | host-root | open: hub-side, unverified |
 | B33 | Non-blocking asks (handoff, recovery, retry, blocking:false) were invisible in Needs-you/counts/inbox | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | B34 | Prompt/git/context files leaked above project root; cwd lost on access edit; dev/ always writable | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | B38 | Manager conversation, model and cost were lost on a pi to jcode root switch (and back) | still present | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
@@ -188,7 +188,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B84 | Under a jcode root, children stayed pi, a resumed jcode child opened in the wrong home after a harness switch, | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B85 | Recovery asked Lili about in-doubt effects; finished sessions got Retry/Stop cards after crash | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B86 | Rename lost on stale snapshot/hello; renamed topic lost dev/topics folder | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
-| B87 | Tool result lost its call row when page window split the pair | partial | minor | host-root | verify |
+| B87 | Tool result lost its call row when page window split the pair | partial | minor | host-root | open: hub-side, unverified |
 | B88 | write/edit args and tool-call args truncated too hard; edit diff lost | partial | minor | host-tools | done e9448ca (+glue server.ex @tool_in_cap) |
 | B89 | Context usage was not shown | still present | minor | host-session | done 08d82c6 |
 
