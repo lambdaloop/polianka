@@ -1,0 +1,147 @@
+defmodule Polianka.Core.ToolHandler.LifecycleTest do
+  # global :edge_core app env: not async
+  use ExUnit.Case, async: false
+  alias Polianka.Core.ToolHandler
+  alias Polianka.EdgeLink.Core
+  alias Polianka.EventStore
+
+  @moduletag :tmp_dir
+  @topic "tp_life"
+  @root "s_root"
+
+  setup %{tmp_dir: dir} do
+    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+    core = :"edge_core_#{System.unique_integer([:positive])}"
+    {:ok, _} = Core.start_link(name: core, store: store)
+    Application.put_env(:polianka, :edge_core, core)
+    on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
+    at = "2024-11-20T00:00:00Z"
+    hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
+              "payload" => %{"topic" => %{"id" => @topic, "name" => "send", "root_session" => @root, "host" => "h", "settings" => %{}}}}
+    {:ok, h} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: Polianka.Projection.apply(Polianka.Projection.new(), hello))
+    me = self()
+    pid = spawn(fn -> fwd(me) end)
+    {:ok, _} = Core.register("ws1", pid, core)
+    %{h: h}
+  end
+
+  defp fwd(me) do
+    receive do
+      {:edge_push, f} -> send(me, {:pushed, f}); fwd(me)
+      _ -> fwd(me)
+    end
+  end
+
+  defp req(n), do: "01JD5Z8K7Q" <> String.pad_leading(Integer.to_string(n), 16, "0")
+
+  defp call(h, n, tool, args, from, extra \\ %{}) do
+    f = Map.merge(%{"t" => "tool_req", "req_id" => req(n), "tool" => tool, "args" => args, "session_id" => from, "cwd" => "/w", "edge" => "ws1"}, extra)
+    ToolHandler.handle(f, server: h)
+  end
+
+  defp text(r), do: r["text"] || get_in(r, ["result", "text"]) || inspect(r)
+
+  defp inject(h, type, payload, node) do
+    at = "2024-11-21T00:00:00Z"
+    ev = %{"id" => "ev_#{System.unique_integer([:positive])}", "seq" => 1, "type" => type, "topic" => @topic, "node" => node, "ts" => at, "received_at" => at, "payload" => payload}
+    send(h, {:appended, @topic, [ev]})
+    _ = ToolHandler.projection(h)
+  end
+
+  defp status(h, sid), do: Polianka.Projection.Db.get(ToolHandler.projection(h), "sessions", sid)["status"]
+
+  defp child(h) do
+    assert call(h, 1, "hub_spawn", %{"task" => "x", "name" => "kid"}, @root)["ok"]
+    assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
+    "s_" <> String.downcase(req(1))
+  end
+
+
+  @human %{"actor" => "human"}
+
+  test "hub_kill stops a descendant through its edge and records it", %{h: h} do
+    kid = child(h)
+    r = call(h, 2, "hub_kill", %{"id" => "kid"}, @root)
+    assert r["ok"], inspect(r)
+    assert text(r) =~ "Stopped kid."
+    assert_receive {:pushed, %{"t" => "cmd", "cmd" => %{"op" => "kill", "session" => ^kid, "quiet" => true}}}
+    assert status(h, kid) in ["stopped", "killed"]
+    r2 = call(h, 3, "hub_kill", %{"id" => "kid"}, @root)
+    refute r2["ok"]
+    assert text(r2) =~ "already_stopped"
+  end
+
+  test "hub_kill refuses a non-descendant and unknown targets", %{h: h} do
+    kid = child(h)
+    refute call(h, 2, "hub_kill", %{"id" => @root}, kid)["ok"]
+    refute call(h, 3, "hub_kill", %{"id" => "ghost"}, @root)["ok"]
+    refute_receive {:pushed, %{"cmd" => %{"op" => "kill"}}}, 100
+  end
+
+  test "hub_session complete needs Lili's words; then completes and reopens", %{h: h} do
+    kid = child(h)
+    r = call(h, 2, "hub_session", %{"op" => "complete", "name" => "kid"}, @root)
+    refute r["ok"]
+    assert text(r) =~ "only Lili marks sessions complete"
+    r = call(h, 3, "hub_session", %{"op" => "complete", "name" => "kid", "outcome" => "shipped"}, @root,
+             %{"last_human" => %{"text" => "ok mark it done", "at" => "2024-11-20T00:00:01Z"}})
+    assert r["ok"], inspect(r)
+    assert text(r) =~ "✔ kid marked complete: shipped"
+    assert_receive {:pushed, %{"cmd" => %{"op" => "complete_session", "session" => ^kid, "quiet" => true}}}
+    assert status(h, kid) == "complete"
+    assert text(call(h, 4, "hub_kill", %{"id" => "kid"}, @root)) =~ "already_complete"
+    r = call(h, 5, "hub_session", %{"op" => "reopen", "name" => "kid"}, @root, @human)
+    assert r["ok"], inspect(r)
+    assert text(r) =~ "kid reopened"
+    assert status(h, kid) != "complete"
+  end
+
+  test "hub_session archive is manager only and validates op", %{h: h} do
+    kid = child(h)
+    refute call(h, 2, "hub_session", %{"op" => "archive", "name" => "kid"}, kid, @human)["ok"]
+    refute call(h, 3, "hub_session", %{"op" => "explode", "name" => "kid"}, @root, @human)["ok"]
+    r = call(h, 4, "hub_session", %{"op" => "archive", "name" => "kid"}, @root, @human)
+    assert r["ok"], inspect(r)
+    assert text(r) =~ "kid archived."
+    assert Polianka.Projection.Db.get(ToolHandler.projection(h), "sessions", kid)["archived_at"]
+  end
+
+  test "hub_handoff requires the note headings", %{h: h} do
+    r = call(h, 2, "hub_handoff", %{"note" => "## Takeaway\nx"}, @root)
+    refute r["ok"]
+    assert text(r) =~ "## State"
+    note = "## Takeaway\nall good\n## State\ns\n## Next steps\nn\n## Open loops\nnone"
+    r = call(h, 3, "hub_handoff", %{"note" => note}, @root)
+    assert r["ok"], inspect(r)
+    assert text(r) =~ "Handoff note kept."
+  end
+
+  test "hub_delegate only in Lili's turn; hub_approve answers an in-bounds card", %{h: h} do
+    kid = child(h)
+    args = %{"sessions" => ["kid"], "quote" => "let the manager handle kid's uploads", "hours" => 2}
+    assert text(call(h, 2, "hub_delegate", args, @root)) =~ "only created in a turn Lili started"
+    r = call(h, 3, "hub_delegate", args, @root, @human)
+    assert r["ok"], inspect(r)
+    assert text(r) =~ "Delegation D"
+    gate = %{"fingerprint" => "fp1", "classes" => ["upload"], "hosts" => ["example.org"], "allows" => "upload to example.org"}
+    inject(h, "ask.created", %{"id" => "ask_g", "node" => kid, "session" => kid, "irreversible_class" => "upload", "gate" => gate,
+                                "options" => [%{"id" => "approve"}, %{"id" => "reject"}], "takeaway" => "upload?"}, kid)
+    # grant_ options are never delegated
+    r = call(h, 4, "hub_approve", %{"ask" => "ask_g", "option" => "grant_always"}, @root)
+    refute r["ok"]
+    assert text(r) =~ "not delegated"
+    r = call(h, 5, "hub_approve", %{"for" => "kid", "option" => "reject"}, @root)
+    assert r["ok"], inspect(r)
+    assert text(r) =~ "Declined"
+    assert_receive {:pushed, %{"cmd" => %{"op" => "answer_ask", "ask" => "ask_g", "option" => "reject"}}}
+  end
+
+  test "hub_approve without a delegation stays Lili's", %{h: h} do
+    kid = child(h)
+    inject(h, "ask.created", %{"id" => "ask_x", "node" => kid, "session" => kid, "irreversible_class" => "upload", "gate" => %{"fingerprint" => "f"}}, kid)
+    r = call(h, 2, "hub_approve", %{"ask" => "ask_x", "option" => "reject"}, @root)
+    refute r["ok"]
+    assert text(r) =~ "no delegation is active"
+    refute call(h, 3, "hub_approve", %{"ask" => "nope", "option" => "reject"}, @root)["ok"]
+  end
+end

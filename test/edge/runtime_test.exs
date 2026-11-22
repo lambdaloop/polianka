@@ -140,6 +140,31 @@ defmodule Polianka.Edge.RuntimeTest do
     assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "nope"})
   end
 
+  test "core-driven kill/complete are quiet (core already recorded them)", c do
+    {_, rt} = start(c)
+    for s <- ~w(s1 s2), do: Runtime.handle(rt, spawn_cmd(s, %{"spawn" => nil}))
+    assert_receive {:start, _}
+    assert_receive {:start, _}
+    Process.sleep(20)
+    assert %{"status" => "killed"} = Runtime.handle(rt, %{"op" => "kill", "session" => "s1", "quiet" => true})
+    assert_receive {:stop, "s1"}
+    assert %{"status" => "completed"} = Runtime.handle(rt, %{"op" => "complete_session", "session" => "s2", "quiet" => true})
+    assert_receive {:stop, "s2"}
+    refute_receive {:pub, _, _, %{"type" => "session.stopped"}}, 100
+    refute_received {:pub, _, _, %{"type" => "session.completed"}}
+  end
+
+  test "write_files writes relative files under an absolute root and refuses escapes", c do
+    {_, rt} = start(c)
+    dir = Path.join(c.root, "proj")
+    assert %{"accepted" => true} =
+             Runtime.handle(rt, %{"op" => "write_files", "root" => dir, "files" => [%{"path" => "dev/suggestions/pr_1.md", "text" => "# hi\n"}]})
+    assert File.read!(Path.join(dir, "dev/suggestions/pr_1.md")) == "# hi\n"
+    assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "write_files", "root" => dir, "files" => [%{"path" => "../x", "text" => "no"}]})
+    refute File.exists?(Path.join(c.root, "x"))
+    assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "write_files", "root" => "rel", "files" => []})
+  end
+
   test "registry is durable and live sessions are reattached at boot", c do
     {pid, rt} = start(c, boot: false)
     for s <- ~w(s1 s2 s3), do: Runtime.handle(rt, spawn_cmd(s, %{"spawn" => nil}))

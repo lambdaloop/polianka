@@ -375,8 +375,31 @@ defmodule Polianka.Edge.Runtime do
             do: {"killed", "session.stopped", %{"reason" => c["reason"] || "killed"}},
             else: {"completed", "session.completed", reject_nil(%{"outcome" => get_in(c, ["args", "outcome"]) || c["outcome"]})}
         st = update(st, sid, %{"status" => status})
-        publish(st, s, type, p)
+        # quiet: core already recorded the lifecycle event (hub_kill / hub_session on core)
+        if c["quiet"] != true, do: publish(st, s, type, p)
         {ok(%{"session" => sid, "status" => status}), st}
+    end
+  end
+
+  # files a core tool wrote for this edge's checkout (hub_suggest: dev/suggestions/<id>.md);
+  # relative paths only, kept under `root`
+  defp apply_cmd("write_files", c, st) do
+    root = c["root"]
+    files = c["files"] || []
+    bad = Enum.find(files, fn f -> not is_binary(f["path"]) or Path.type(f["path"]) != :relative or ".." in Path.split(f["path"]) or not is_binary(f["text"]) end)
+    cond do
+      not is_binary(root) or Path.type(root) != :absolute -> {err("write_files: root must be an absolute path"), st}
+      bad != nil -> {err("write_files: bad file #{inspect(bad["path"])}"), st}
+      true ->
+        r =
+          Enum.reduce_while(files, :ok, fn f, :ok ->
+            dest = Path.join(root, f["path"])
+            with :ok <- File.mkdir_p(Path.dirname(dest)), :ok <- File.write(dest, f["text"]), do: {:cont, :ok}, else: (e -> {:halt, e})
+          end)
+        case r do
+          :ok -> {ok(%{"written" => Enum.map(files, & &1["path"])}), st}
+          {:error, e} -> {err("write_files: #{inspect(e)}"), st}
+        end
     end
   end
 

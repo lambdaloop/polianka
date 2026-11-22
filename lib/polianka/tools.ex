@@ -53,6 +53,14 @@ defmodule Polianka.Tools do
 
   @default_budget 10_000
 
+  # built on core (Polianka.Core.ToolHandler.Tools), answered synchronously
+  @lifecycle ~w(hub_kill hub_session hub_handoff hub_delegate hub_approve hub_suggest)
+  # core refuses these (edge-only) and this edge has no route for them unless a clause above
+  # matched: queueing would answer "queued" and do nothing, so write/2 refuses instead
+  # (hub_spec/hub_fix/hub_studio are routed by their own lane)
+  @unrouted ~w(hub_worktree hub_git hub_treevee hub_cycle
+    hub_access_request hub_action hub_action_cancel hub_idea hub_thread propose_skill hub_run_approved)
+
   @doc "The jcode `configure` custom tool list for a role (nil = all ported tools)."
   def specs(role \\ nil), do: Defs.specs(role)
 
@@ -138,11 +146,30 @@ defmodule Polianka.Tools do
   end
 
   defp route(ctx, "hub_ask", %{"blocking" => true}, req), do: core(ctx, req)
+
+  # synchronous on core so the agent sees "Delivered" or the refusal; queued only without core
+  defp route(ctx, name, _args, req) when name in ["hub_send", "contact_parent"] do
+    case sync(ctx, req) do
+      :unavailable -> write(ctx, req)
+      r -> r
+    end
+  end
+
+  # lifecycle tools are built on core (events + routing to the session's edge)
+  defp route(ctx, name, _args, req) when name in @lifecycle do
+    case sync(ctx, req) do
+      :unavailable -> {:error, "#{name}: core unavailable; nothing was done, try again later"}
+      r -> r
+    end
+  end
   defp route(ctx, "hub_spec", %{"op" => "status"}, req), do: read(ctx, req)
 
   defp route(ctx, name, _args, req) do
     if name in Defs.reads(), do: read(ctx, req), else: write(ctx, req)
   end
+
+  defp write(_ctx, %{"tool" => t}) when t in @unrouted,
+    do: {:error, "#{t}: not available on this host yet (no route for it here); nothing was done"}
 
   defp write(ctx, req) do
     with :ok <- Polianka.Protocol.validate("ToolReqFrame", req) |> label("frame"),
@@ -167,6 +194,24 @@ defmodule Polianka.Tools do
       _ ->
         with {:ok, %{"details" => d} = r} <- core(ctx, req),
              do: {:ok, %{r | "details" => Map.put(d, "source", "core")}}
+    end
+  end
+
+  # a core round trip whose reply text reaches the agent as is; :unavailable without core
+  defp sync(ctx, req) do
+    tool = req["tool"]
+
+    if ctx[:core] do
+      case safe(fn -> ctx.core.(req, budget(ctx)) end) do
+        {:ok, %{"text" => t} = d} when is_binary(t) -> {:ok, %{"text" => t, "details" => Map.delete(d, "text")}}
+        {:ok, t} when is_binary(t) -> {:ok, %{"text" => t, "details" => %{}}}
+        {:ok, d} -> {:ok, %{"text" => text(d), "details" => %{"data" => d}}}
+        {:error, :offline} -> :unavailable
+        {:error, m} when is_binary(m) -> {:error, if(String.starts_with?(m, tool <> ":"), do: m, else: "#{tool}: #{m}")}
+        other -> err(other, tool)
+      end
+    else
+      :unavailable
     end
   end
 
@@ -300,7 +345,14 @@ defmodule Polianka.Tools do
       # the requesting edge: core's hub_spawn routes host-less spawns to it
       "edge" => ctx[:edge] || Polianka.Jcode.Daemon.edge_id()
     }
+    # who started this turn and Lili's latest words: core's hub_session (D53) and hub_delegate check them
+    |> put_some("actor", ctx[:actor])
+    |> put_some("last_human", ctx[:last_human])
+    |> put_some("last_settled_at", ctx[:last_settled_at])
   end
+
+  defp put_some(m, _k, nil), do: m
+  defp put_some(m, k, v), do: Map.put(m, k, v)
 
   defp budget(ctx), do: ctx[:budget_ms] || @default_budget
 

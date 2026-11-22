@@ -14,12 +14,22 @@ defmodule Polianka.Core.ToolHandler.Tools do
   """
   alias Polianka.Projection.Db
 
-  @edge_only ~w(hub_worktree hub_git hub_kill hub_spec hub_fix hub_studio hub_treevee hub_cycle
-    hub_delegate hub_approve hub_access_request hub_action hub_action_cancel hub_session hub_idea
-    hub_thread hub_suggest propose_skill hub_handoff hub_run_approved)
+  @edge_only ~w(hub_worktree hub_git hub_spec hub_fix hub_studio hub_treevee hub_cycle
+    hub_access_request hub_action hub_action_cancel hub_idea hub_thread propose_skill hub_run_approved)
 
   alias Polianka.EdgeLink.Core, as: EdgeCore
 
+  @handoff_headings ["## Takeaway", "## State", "## Next steps", "## Open loops"]
+  @delegable ~w(access upload publish data_delete)
+  @optional_classes ~w(build_spec action)
+  @approve %{"start" => ~w(start cancel), "request" => ~w(allow deny), "gate" => ~w(approve reject), "build_spec" => ~w(approve reject), "action" => ~w(approve reject)}
+
+  @session_words %{
+    "complete" => ~r/(\b(complete[ds]?|done|finish(ed)?|resolved?|close[ds]?|wrap(ped)?\s+(it\s+)?up|mark\s+(it\s+)?(as\s+)?(complete|done|resolved))\b|✔|✅)/iu,
+    "reopen" => ~r/\b(re-?open(ed)?|resume|continue)\b/i,
+    "archive" => ~r/\barchive\b/i,
+    "unarchive" => ~r/\bunarchive\b/i
+  }
   @ledger_types ~w(fact decision policy agreement question idea todo risk result note assumption)
 
   # --------------------------------------------------------------------- ctx
@@ -37,7 +47,11 @@ defmodule Polianka.Core.ToolHandler.Tools do
       cwd: frame["cwd"],
       edge: frame["edge"],
       ts: ulid_ts(req),
-      proj: proj
+      proj: proj,
+      # who started the turn and Lili's latest words (Polianka.Tools frame): hub_session D53, hub_delegate
+      actor: frame["actor"],
+      last_human: frame["last_human"],
+      last_settled_at: frame["last_settled_at"]
     }
   end
 
@@ -316,41 +330,190 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-  # the target's edge (session row host, else the link's owner of the session, else the caller's edge);
-  # no edge link (core only / TS-hosted) → the event alone, the TS root delivers it
-  defp deliver(ctx, sid, as, msg) do
-    host = msg_host(ctx, sid)
-    if host == nil do
-      {:ok, :recorded}
-    else
-      cmd = %{"op" => "rpc", "session" => sid, "topic" => ctx.topic, "rpc" => %{"type" => as, "message" => msg}}
-      # durable on core and delivered once; a message waits up to a day for an offline host
-      case EdgeCore.command(host, "msg:" <> ctx.key, cmd, 86_400_000, edge_core()) do
-        {:ok, _} -> {:ok, if(edge_up(host) == :ok, do: :delivered, else: :queued)}
-        {:error, e} -> {:error, "could not deliver via host #{host}: #{inspect(e)}"}
-        other -> {:error, "could not deliver via host #{host}: #{inspect(other)}"}
-      end
-    end
-  end
-
-  defp msg_host(ctx, sid) do
-    row = Db.get(ctx.proj, "sessions", sid)
+  # core records session.stopped and tells each session's edge to stop it quietly
+  def build("hub_kill", a, ctx) do
+    rec = find_session(ctx, a["id"])
     cond do
-      is_binary(g(row, "host")) and g(row, "host") != "" -> row["host"]
-      Process.whereis(edge_core_name()) == nil -> nil
-      is_binary(o = EdgeCore.owner(sid, edge_core())) -> o
-      is_binary(ctx[:edge]) -> ctx[:edge]
-      true -> nil
+      rec == nil -> {:error, "hub_kill: unknown_target #{a["id"]}"}
+      not descendant?(ctx, rec["id"]) -> {:error, "hub_kill: not_your_descendant"}
+      rec["status"] in ["stopped", "killed"] -> {:error, "hub_kill: already_stopped"}
+      rec["status"] == "complete" -> {:error, "hub_kill: already_complete: #{rec["name"]} is marked complete (✔) and not running"}
+      claimed = Enum.find([rec | descendants(ctx, rec["id"])], &truthy_claim?/1) ->
+        {:error, "hub_kill: #{claimed["name"]} is claimed by Lili (release it first)"}
+      true ->
+        reason = "killed by #{node_name(ctx, ctx.session)}#{if blank?(a["reason"]), do: "", else: ": #{a["reason"]}"}"
+        targets = [rec | Enum.reject(descendants(ctx, rec["id"]), &(&1["status"] in ["stopped", "killed", "complete"]))]
+        with :ok <- edge_all(ctx, targets, "kill", &%{"op" => "kill", "session" => &1["id"], "topic" => ctx.topic, "reason" => reason, "quiet" => true}) do
+          evs = targets |> Enum.with_index() |> Enum.map(fn {s, i} ->
+            on(ev(ctx, i, "session.stopped", %{"actor" => "agent", "reason" => reason, "via" => "tool"}, "stopped #{s["name"]}"), s["id"]) end)
+          n = length(targets)
+          ok(evs, "Stopped #{rec["name"]}#{if n > 1, do: " and #{n - 1} descendant(s)", else: ""}.", %{"stopped" => Enum.map(targets, & &1["id"])})
+        end
     end
   end
 
-  defp ancestor?(ctx, anc, sid, n \\ 0)
-  defp ancestor?(_ctx, _anc, nil, _), do: false
-  defp ancestor?(_ctx, _anc, _sid, n) when n > 20, do: false
-  defp ancestor?(ctx, anc, sid, n) do
-    case g(Db.get(ctx.proj, "sessions", sid), "parent") do
-      ^anc -> true
-      p -> ancestor?(ctx, anc, p, n + 1)
+
+  # hub_session (root.ts:4434): manager only; an agent acts only when Lili's latest words ask (D53)
+  def build("hub_session", a, ctx) do
+    op = to_string(a["op"] || "")
+    rec = find_session(ctx, a["name"] || a["id"])
+    human = ctx[:actor] == "human"
+    cond do
+      op not in ~w(complete reopen archive unarchive) -> {:error, "hub_session: op: complete|reopen|archive|unarchive"}
+      not root?(ctx) -> {:error, "hub_session: manager only"}
+      rec == nil -> {:error, "hub_session: unknown_target #{a["name"] || ""}"}
+      not human and not human_asked?(ctx, @session_words[op]) ->
+        {:error, "hub_session: " <> if(op == "complete",
+          do: "only Lili marks sessions complete — her latest message must ask for it (complete/done/wrap up …); tell her it looks finished and let her decide",
+          else: "only Lili #{%{"reopen" => "reopens", "archive" => "archives", "unarchive" => "unarchives"}[op]} sessions — her latest message must ask for it")}
+      true -> session_op(op, rec, a, ctx, if(human, do: {"human", "tui"}, else: {"agent", "socket"}))
+    end
+  end
+
+  # hub_handoff (handoff.ts:261): the note must carry the required headings; core records it
+  # (the edge's handoff flow picks up session.handoff)
+  def build("hub_handoff", a, ctx) do
+    note = to_string(a["note"] || "")
+    missing = Enum.reject(@handoff_headings, fn h -> Regex.match?(Regex.compile!("^" <> String.replace(h, " ", "\\s+") <> "\\b", "mi"), note) end)
+    me = Db.get(ctx.proj, "sessions", ctx.session)
+    cond do
+      missing != [] -> {:error, "hub_handoff: note is missing headings: #{Enum.join(missing, ", ")}"}
+      true ->
+        t = Db.get(ctx.proj, "topics", ctx.topic)
+        next =
+          cond do
+            g(t, "presence") == "present" -> "Lili approves the handoff (inbox); keep working until then."
+            (g(me, "autonomy_effective") || "assume") == "assume" -> "Lili is away: the handoff proceeds after this turn."
+            true -> "Lili is away and autonomy isn't 'assume': it waits for her."
+          end
+        take = note |> String.split("\n") |> Enum.drop_while(&(not Regex.match?(~r/^##\s+Takeaway\b/i, &1))) |> Enum.drop(1) |> Enum.find("", &(String.trim(&1) != "")) |> String.trim()
+        ok([ev(ctx, 0, "session.handoff", %{"trigger" => "agent", "state" => "offered", "note" => note}, "handoff offered: #{default(take, node_name(ctx, ctx.session))}")],
+           "Handoff note kept. #{next}", %{"state" => "offered"})
+    end
+  end
+
+  # hub_delegate (root.ts:2858): only in a turn Lili started; written to the topic settings
+  def build("hub_delegate", a, ctx) do
+    names = (if is_list(a["sessions"]), do: a["sessions"], else: []) |> Enum.map(&String.trim(to_string(&1))) |> Enum.reject(&(&1 == ""))
+    quote = to_string(a["quote"] || "")
+    q = String.downcase(quote)
+    folder = g(Db.get(ctx.proj, "topics", ctx.topic), "folder") || ctx.cwd || "/"
+    raw = (if is_list(a["extra_paths"]), do: a["extra_paths"], else: []) |> Enum.map(&String.trim(to_string(&1))) |> Enum.reject(&(&1 == ""))
+    extra = Enum.map(raw, &(Path.expand(&1, folder) |> String.trim_trailing("/")))
+    unquoted =
+      Enum.zip(extra, raw) |> Enum.reject(fn {abs, r} ->
+        r = String.trim_trailing(r, "/")
+        String.contains?(q, String.downcase(abs)) or String.contains?(q, String.downcase(r)) or
+          (String.length(Path.basename(abs)) >= 4 and String.contains?(q, String.downcase(Path.basename(abs))))
+      end) |> Enum.map(&elem(&1, 0))
+    hours = min(168, max(1, num(a["hours"], 24)))
+    cond do
+      not root?(ctx) -> {:error, "hub_delegate: hub_delegate is the manager's tool"}
+      ctx[:actor] != "human" -> {:error, "hub_delegate: delegation is only created in a turn Lili started (she must say it to you). Next: ask her to tap \"Let the manager decide these\" on a card or in the topic settings."}
+      names == [] -> {:error, "hub_delegate: sessions: the names of the sessions she named (a topic-wide delegation is set by her in Settings)"}
+      (unknown = Enum.reject(names, &find_session(ctx, &1))) != [] -> {:error, "hub_delegate: unknown session(s): #{Enum.join(unknown, ", ")}"}
+      unquoted != [] -> {:error, "hub_delegate: extra_paths: her quote must mention #{Enum.join(unquoted, ", ")} (a path she did not name is never added). Ask her which folders she means, then pass her words in quote."}
+      a["jobs"] == true and not Regex.match?(~r/\b(jobs?|cluster|background)\b/i, quote) -> {:error, "hub_delegate: jobs: her quote must mention jobs (background/cluster) for the delegation to cover them. Ask her, then pass her words in quote."}
+      Enum.reject(List.wrap(a["classes"]), &(&1 in @delegable ++ @optional_classes)) != [] -> {:error, "hub_delegate: delegation.classes: any of #{Enum.join(@delegable ++ @optional_classes, ", ")}"}
+      true ->
+        now = ms(ctx.ts)
+        classes = if is_list(a["classes"]) and a["classes"] != [], do: a["classes"], else: @delegable
+        d =
+          %{"id" => "D" <> String.downcase(Integer.to_string(div(now, 1000), 36)), "classes" => Enum.filter(classes, &(&1 in @delegable)),
+            "include" => Enum.filter(classes, &(&1 in @optional_classes)), "until" => iso(now + trunc_h(hours) ), "created_at" => ctx.ts,
+            "by" => "human", "via" => "chat", "sessions" => Enum.uniq(names)}
+          |> put_if("quote", if(quote != "", do: String.slice(quote, 0, 300)))
+          |> put_if("extra_paths", if(extra != [], do: Enum.uniq(extra)))
+          |> put_if("jobs", if(a["jobs"] == true, do: true))
+        from = g(g(Db.get(ctx.proj, "topics", ctx.topic), "settings"), "delegation")
+        ok([ev(ctx, 0, "topic.settings_changed", %{"patch" => %{"delegation" => d}, "actor" => "human", "via" => "chat", "from" => %{"delegation" => from}}, "delegation #{d["id"]} for #{Enum.join(names, ", ")}")],
+           "Delegation #{d["id"]} is on for #{Enum.join(names, ", ")} until #{d["until"]} (#{fmt_h(hours)} h#{if extra != [], do: "; extra paths #{Enum.join(d["extra_paths"], ", ")}", else: ""}#{if d["jobs"], do: "; jobs", else: ""}). Answer their cards with hub_approve{for: \"<session>\", option}; the bounds are checked in code and anything outside stays Lili's. She sees a chip with Undo.",
+           %{"delegation" => d["id"], "sessions" => names, "until" => d["until"]})
+    end
+  end
+
+  # hub_approve (root.ts:2883, guards/delegation.ts checkDelegated): the manager answers a
+  # routine card under Lili's delegation; anything outside the bounds stays hers
+  def build("hub_approve", a, ctx) do
+    option = to_string(a["option"] || "")
+    with :ok <- (if root?(ctx), do: :ok, else: {:error, "hub_approve: hub_approve is the manager's tool"}),
+         {:ok, id} <- approve_target(a, ctx),
+         ask when is_map(ask) <- Db.get(ctx.proj, "asks", id) || {:error, "hub_approve: unknown ask #{id}"},
+         d = active_delegation(ctx),
+         {:ok, chk} <- check_delegated(ask, option, d, ctx) do
+      sess = (chk.session && Db.get(ctx.proj, "sessions", chk.session)) || (g(ask["access"], "session_name") && find_session(ctx, ask["access"]["session_name"]))
+      sid2 = g(sess, "id") || chk.session
+      sname = g(sess, "name") || g(ask["access"], "session_name") || node_name(ctx, ask["session"] || ask["node"])
+      what = if option in ~w(reject deny cancel), do: "declined", else: "approved"
+      summary =
+        case chk.kind do
+          "start" -> "start of #{sname}"
+          "request" -> "#{sname}'s access request"
+          "gate" -> "#{chk.class}: #{trunc(to_string(g(ask["gate"], "allows") || ask["takeaway"] || ""), 100)}"
+          k -> to_string(ask["takeaway"] || k)
+        end
+      prev = if chk.kind == "request", do: g(ask["access"], "current")
+      undo =
+        cond do
+          what == "declined" -> nil
+          chk.kind == "start" and sid2 -> %{"op" => "kill", "args" => %{"node" => sid2}, "label" => "Undo: stop the session"}
+          chk.kind == "request" and sid2 && prev -> %{"op" => "set_access", "args" => %{"node" => sid2, "access" => prev}, "label" => "Undo: restore the previous access"}
+          true -> nil
+        end
+      asker = ask["session"] || ask["node"]
+      cmd = %{"op" => "answer_ask", "session" => asker, "topic" => ctx.topic, "ask" => id, "option" => option, "args" => %{"actor" => "manager", "via" => "delegation"}}
+      with {:ok, how} <- edge_cmd(ctx, asker, "ans:" <> ctx.key, cmd) do
+        p = %{"ask" => id, "option" => option, "session" => sid2, "session_name" => sname, "class" => chk.class, "kind" => chk.kind, "summary" => summary,
+              "delegated_by" => d["id"], "actor" => "manager", "bounds" => chk.bounds, "undo" => undo, "what" => what}
+        evs = [on(ev(ctx, 0, "approval.delegated", p, String.slice("manager #{what} #{summary} under #{d["id"]}", 0, 120)), asker)]
+        # no edge link: the answer is recorded on core alone
+        evs = if how == :recorded, do: evs ++ [on(ev(ctx, 1, "ask.answered", %{"ask" => id, "answer" => %{"option" => option}, "actor" => "manager", "via" => "delegation"}), asker)], else: evs
+        ok(evs, "#{String.capitalize(what)} #{summary} under delegation #{d["id"]} (#{chk.bounds}). Lili sees one muted line and can undo it.",
+           %{"ask" => id, "option" => option, "delegated_by" => d["id"], "undo" => undo})
+      else
+        {:error, e} -> {:error, "hub_approve: #{e}"}
+      end
+    else
+      {:error, "hub_approve: " <> _ = e} -> {:error, e}
+      {:error, e} -> {:error, "hub_approve: #{e}"}
+    end
+  end
+
+  # hub_suggest (root.ts:4995, build/suggest.ts fileSuggestion): proposal.created + the
+  # dev/suggestions/<id>.md (+ .patch) files written by the caller's edge
+  def build("hub_suggest", a, ctx) do
+    me = Db.get(ctx.proj, "sessions", ctx.session)
+    mode = mode_or(g(me, "mode"))
+    title = String.trim(to_string(a["title"] || ""))
+    errs =
+      [if(title == "" or String.length(title) > 120 or String.contains?(title, "\n"), do: "title: one line, at most 120 chars"),
+       if(blank?(a["what"]), do: "what: describe the code change"),
+       if(blank?(a["why"]), do: "why: say why it should be built"),
+       if(not blank?(a["worktree"]) and not blank?(a["patch"]), do: "give either worktree or patch, not both")] |> Enum.reject(&is_nil/1)
+    cond do
+      not root?(ctx) and mode not in ["research", "studio"] -> {:error, "hub_suggest: wrong_kind: hub_suggest is for research and studio sessions (you are #{mode}); build sessions change code through their spec"}
+      errs != [] -> {:error, "hub_suggest: invalid: #{Enum.join(errs, "; ")}"}
+      not blank?(a["worktree"]) -> {:error, "hub_suggest: worktree patches are not available on this host yet; pass the diff as patch"}
+      true ->
+        id = oid(ctx, "pr")
+        patch = if blank?(a["patch"]), do: nil, else: (if String.ends_with?(a["patch"], "\n"), do: a["patch"], else: a["patch"] <> "\n")
+        md = "dev/suggestions/#{id}.md"
+        pp = patch && "dev/suggestions/#{id}.patch"
+        stats = patch && patch_stats(patch)
+        evidence = Enum.map(List.wrap(a["evidence"]), fn e when is_binary(e) -> %{"ref" => e}; e -> %{"ref" => to_string(e["ref"]), "note" => e["note"]} end)
+        body = %{"title" => title, "what" => String.trim(a["what"]), "why" => String.trim(a["why"]), "evidence" => evidence, "path" => md, "patch_path" => pp,
+                 "patch_stats" => stats, "patch" => patch && byte_size(patch) <= 256 * 1024 && patch || nil, "patch_truncated" => !!(patch && byte_size(patch) > 256 * 1024),
+                 "worktree" => nil, "base_commit" => nil, "from_node" => ctx.session, "mode" => mode, "graduated_from" => a["graduated_from"]}
+        files = [%{"path" => md, "text" => render_suggestion(id, body, ctx.ts)}] ++ if(patch, do: [%{"path" => pp, "text" => patch}], else: [])
+        root = g(Db.get(ctx.proj, "topics", ctx.topic), "folder") || ctx.cwd
+        cmd = %{"op" => "write_files", "session" => ctx.session, "topic" => ctx.topic, "root" => root, "files" => files}
+        case edge_cmd(ctx, ctx.session, "sug:" <> ctx.key, cmd) do
+          {:ok, _} ->
+            ok([ev(ctx, 0, "proposal.created", %{"proposal" => id, "kind" => "build_suggestion", "body" => body}, "build suggestion: #{title}")],
+               "Build suggestion #{id} filed (#{md}#{if pp, do: ", patch #{pp}", else: ""}). Lili decides whether to build it.",
+               %{"proposal" => id, "path" => md, "patch_path" => pp})
+          {:error, e} -> {:error, "hub_suggest: #{e}"}
+        end
     end
   end
 
@@ -508,6 +671,46 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   def build(tool, _a, _ctx), do: {:error, "unknown tool #{tool}"}
 
+  defp deliver(ctx, sid, as, msg) do
+    host = msg_host(ctx, sid)
+    if host == nil do
+      {:ok, :recorded}
+    else
+      cmd = %{"op" => "rpc", "session" => sid, "topic" => ctx.topic, "rpc" => %{"type" => as, "message" => msg}}
+      # durable on core and delivered once; a message waits up to a day for an offline host
+      case EdgeCore.command(host, "msg:" <> ctx.key, cmd, 86_400_000, edge_core()) do
+        {:ok, _} -> {:ok, if(edge_up(host) == :ok, do: :delivered, else: :queued)}
+        {:error, e} -> {:error, "could not deliver via host #{host}: #{inspect(e)}"}
+        other -> {:error, "could not deliver via host #{host}: #{inspect(other)}"}
+      end
+    end
+  end
+
+  defp msg_host(ctx, sid) do
+    row = Db.get(ctx.proj, "sessions", sid)
+    cond do
+      is_binary(g(row, "host")) and g(row, "host") != "" -> row["host"]
+      Process.whereis(edge_core_name()) == nil -> nil
+      is_binary(o = EdgeCore.owner(sid, edge_core())) -> o
+      is_binary(ctx[:edge]) -> ctx[:edge]
+      true -> nil
+    end
+  end
+
+  defp ancestor?(ctx, anc, sid, n \\ 0)
+  defp ancestor?(_ctx, _anc, nil, _), do: false
+  defp ancestor?(_ctx, _anc, _sid, n) when n > 20, do: false
+  defp ancestor?(ctx, anc, sid, n) do
+    case g(Db.get(ctx.proj, "sessions", sid), "parent") do
+      ^anc -> true
+      p -> ancestor?(ctx, anc, p, n + 1)
+    end
+  end
+
+  # ------------------------------------------------------------------ lifecycle (root.ts)
+
+  # hub_kill (root.ts:4720): root or an ancestor stops a session and its live descendants;
+
   # --------------------------------------------------------------------- helpers
 
   defp post(ctx, a, id) do
@@ -634,4 +837,229 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
+  # ------------------------------------------------------------------ lifecycle helpers
+
+  defp on(e, node), do: Map.put(e, "node", node)
+  defp node_name(ctx, sid), do: g(Db.get(ctx.proj, "sessions", sid), "name") || sid
+  defp truthy_claim?(s), do: s["claimed_by"] not in [nil, ""]
+
+  defp descendants(ctx, sid) do
+    Db.where(ctx.proj, "sessions", &(&1["topic"] == ctx.topic and &1["id"] != sid))
+    |> Enum.filter(&ancestor?(ctx, sid, &1["id"]))
+    |> Enum.sort_by(&{&1["depth"] || 0, &1["created_at"] || ""})
+  end
+
+  # the human's latest words (frame "last_human" %{"text", "at"}) asked for this op, and came after
+  # the last settled turn (frame "last_settled_at"), as TS lastHumanInput / lastSettledAt
+  defp human_asked?(ctx, re) do
+    case ctx[:last_human] do
+      %{"text" => t} = h when is_binary(t) ->
+        settled = ctx[:last_settled_at]
+        fresh = settled == nil or h["at"] == nil or to_string(h["at"]) >= to_string(settled)
+        fresh and Regex.match?(re, t)
+      _ -> false
+    end
+  end
+
+  # one edge command per session (idem key per tool call + session); the first failure stops
+  defp edge_all(ctx, sessions, tag, cmd_fun) do
+    Enum.reduce_while(sessions, :ok, fn s, :ok ->
+      case edge_cmd(ctx, s["id"], "#{tag}:#{ctx.key}:#{s["id"]}", cmd_fun.(s)) do
+        {:ok, _} -> {:cont, :ok}
+        {:error, e} -> {:halt, {:error, "#{tag}: #{e}"}}
+      end
+    end)
+  end
+
+  # a durable edge command for the session's host; no edge link -> the event alone
+  defp edge_cmd(ctx, sid, idem, cmd) do
+    case msg_host(ctx, sid) do
+      nil -> {:ok, :recorded}
+      host ->
+        case EdgeCore.command(host, idem, cmd, 86_400_000, edge_core()) do
+          {:ok, _} -> {:ok, :sent}
+          {:error, e} -> {:error, "could not reach host #{host}: #{inspect(e)}"}
+          other -> {:error, "could not reach host #{host}: #{inspect(other)}"}
+        end
+    end
+  end
+
+  defp session_op("complete", rec, a, ctx, {actor, via}) do
+    kids = if a["children"] == "keep", do: [], else: Enum.reject(descendants(ctx, rec["id"]), &(&1["status"] == "complete"))
+    all = [rec | kids]
+    live = Enum.reject(all, &(&1["status"] in ["stopped", "killed"]))
+    outcome = if is_binary(a["outcome"]), do: a["outcome"]
+    with :ok <- edge_all(ctx, live, "complete", &%{"op" => "complete_session", "session" => &1["id"], "topic" => ctx.topic, "quiet" => true}) do
+      evs = all |> Enum.with_index() |> Enum.map(fn {s, i} ->
+        p = %{"completed_at" => ctx.ts, "completed_by" => actor, "actor" => actor, "via" => via, "when" => "now",
+              "children" => if(a["children"] == "keep", do: "keep", else: "complete")}
+        p = if s["id"] == rec["id"], do: put_if(p, "outcome", outcome), else: Map.put(p, "parent_completed", rec["id"])
+        on(ev(ctx, i, "session.completed", p, "✔ #{s["name"]} complete"), s["id"])
+      end)
+      more = length(all) - 1
+      ok(evs, "✔ #{rec["name"]} marked complete#{if outcome, do: ": #{outcome}", else: ""}#{if more > 0, do: " (with #{more} child session#{if more == 1, do: "", else: "s"})", else: ""}.",
+         %{"completed" => Enum.map(all, & &1["id"])})
+    end
+  end
+
+  defp session_op("reopen", rec, a, ctx, {actor, via}) do
+    status = if rec["status"] == "complete", do: "idle", else: rec["status"]
+    text = if is_binary(a["text"]) and String.trim(a["text"]) != "", do: a["text"]
+    routed = if text, do: deliver(ctx, rec["id"], "follow_up", text), else: {:ok, :recorded}
+    case routed do
+      {:ok, _} ->
+        p = %{"actor" => actor, "via" => via, "prev_completed_at" => rec["completed_at"], "prev_outcome" => rec["outcome"], "with_message" => text != nil}
+        ok([on(ev(ctx, 0, "session.reopened", p, "↺ #{rec["name"]} reopened"), rec["id"])], "↺ #{rec["name"]} reopened (#{status}).", %{"session" => rec["id"], "status" => status})
+      {:error, e} -> {:error, "hub_session: #{e}"}
+    end
+  end
+
+  defp session_op(op, rec, _a, ctx, {actor, via}) do
+    type = if op == "archive", do: "session.archived", else: "session.unarchived"
+    word = if op == "archive", do: "archived", else: "unarchived"
+    ok([on(ev(ctx, 0, type, %{"node" => rec["id"], "topic" => ctx.topic, "actor" => actor, "via" => via}, "#{rec["name"]} #{word}"), rec["id"])],
+       "#{rec["name"]} #{word}.", %{"session" => rec["id"], "archived" => op == "archive"})
+  end
+
+  defp approve_target(a, ctx) do
+    cond do
+      not blank?(a["ask"]) -> {:ok, a["ask"]}
+      not blank?(a["for"]) ->
+        who = a["for"]
+        cands =
+          Db.where(ctx.proj, "asks", &(&1["topic"] == ctx.topic and &1["status"] == "open" and
+            to_string(&1["irreversible_class"]) in ~w(access upload publish data_delete build_spec action) and
+            (g(&1["access"], "session_name") == who or node_name(ctx, &1["session"] || &1["node"]) == who)))
+        case cands do
+          [one] -> {:ok, one["id"]}
+          [] -> {:error, "hub_approve: #{who} has no open card"}
+          many -> {:error, "hub_approve: #{who} has #{length(many)} open cards (#{Enum.map_join(many, ", ", & &1["id"])}): give the ask id"}
+        end
+      true -> {:error, "hub_approve: unknown ask "}
+    end
+  end
+
+  defp active_delegation(ctx) do
+    d = g(g(Db.get(ctx.proj, "topics", ctx.topic), "settings"), "delegation")
+    if is_map(d) and d["by"] == "human" and is_binary(d["until"]) and ms(d["until"]) > ms(ctx.ts), do: d
+  end
+
+  defp refuse(why), do: {:error, "not delegated: #{why}. This card stays Lili's: leave it on her list (don't work around it); tell her only if it blocks something."}
+
+  # guards/delegation.ts checkDelegated; access approvals need the routine-access bounds, which
+  # are not ported, so they stay Lili's (declines are always in bounds)
+  defp check_delegated(_ask, _opt, nil, _ctx), do: refuse("no delegation is active for this topic (Lili can allow one on a card or in Settings)")
+  defp check_delegated(ask, opt, d, ctx) do
+    cls = to_string(ask["irreversible_class"] || "")
+    gate = ask["gate"] || %{}
+    acc = ask["access"] || %{}
+    who = Enum.reject([acc["session_name"], node_name_or_nil(ctx, acc["session"] || ask["session"])], &is_nil/1)
+    sessions = d["sessions"] || []
+    include = d["include"] || []
+    classes = d["classes"] || []
+    cond do
+      ask["status"] != "open" -> refuse("that ask is not open")
+      String.starts_with?(opt, "grant_") or g(gate, "proposal") -> refuse("standing grants are only ever created by Lili's own tap")
+      sessions != [] and not Enum.any?(who, &(&1 in sessions)) -> refuse("this delegation covers only #{Enum.join(sessions, ", ")}")
+      cls == "access" ->
+        kind = if acc["op"] == "request", do: "request", else: "start"
+        cond do
+          "access" not in classes -> refuse("access cards are not in the delegation")
+          opt not in @approve[kind] -> refuse("on a #{kind} card the manager may answer #{Enum.join(@approve[kind], " or ")} (edits and other options are Lili's)")
+          opt in ~w(cancel deny) -> chk(kind, "declining is always within bounds", "access", acc["session"])
+          true -> refuse("outside the bounds: the access bounds check is not available on this host, so access approvals stay Lili's")
+        end
+      cls in @optional_classes ->
+        cond do
+          cls not in include -> refuse("#{if cls == "build_spec", do: "spec approval", else: "actions (deploy)"} stay Lili's unless she adds them to the delegation")
+          opt not in @approve[cls] -> refuse("only #{Enum.join(@approve[cls], " or ")}")
+          true -> chk(cls, "added by Lili to the delegation", cls, ask["session"])
+        end
+      cls in ~w(upload publish data_delete) ->
+        sid = ask["session"]
+        s = sid && Db.get(ctx.proj, "sessions", sid)
+        task = String.downcase(to_string(g(s, "prompt") || g(s, "task_excerpt") || ""))
+        cond do
+          cls not in classes -> refuse("#{cls} cards are not in the delegation")
+          not truthy?(gate["fingerprint"]) -> refuse("not a gate card")
+          (gate["policy_ids"] || []) != [] or gate["check"] == "policy" -> refuse("protected by a policy: only Lili decides")
+          "tracked_code" in (gate["classes"] || []) -> refuse("tracked code is never delegated")
+          opt not in @approve["gate"] -> refuse("on a gate card the manager may answer approve or reject (never always-allow, never \"never\")")
+          opt == "reject" -> chk("gate", "declining is always within bounds", cls, sid)
+          s == nil -> refuse("the asking session is gone")
+          cls in ~w(upload publish) -> gate_hosts(gate, task, cls, sid)
+          true -> gate_delete(gate, s, task, cls, sid, ctx)
+        end
+      true -> refuse("#{if cls == "", do: "this kind of", else: cls} card is not delegable")
+    end
+  end
+
+  defp chk(kind, bounds, cls, sid), do: {:ok, %{kind: kind, bounds: bounds, class: cls, session: sid}}
+  defp node_name_or_nil(_ctx, nil), do: nil
+  defp node_name_or_nil(ctx, sid), do: g(Db.get(ctx.proj, "sessions", sid), "name")
+  defp truthy?(v), do: v not in [nil, false, "", 0]
+
+  # used hosts (answered gate cards, grants) are not projected here: only the task's names count
+  defp gate_hosts(gate, task, cls, sid) do
+    sc = gate["grant_scope"] || %{}
+    dests = Enum.map((sc["hosts"] || []) ++ (sc["remotes"] || []), &String.downcase(to_string(&1)))
+    cond do
+      sc["any"] -> refuse("no destination is named on this card (any host): only Lili decides")
+      dests == [] -> refuse("no destination host or remote on the card")
+      (bad = Enum.reject(dests, &String.contains?(task, &1))) != [] -> refuse("#{Enum.join(bad, ", ")} is not a host this session already used or its task names")
+      true -> chk("gate", "destinations already used or named in the task: #{Enum.join(dests, ", ")}", cls, sid)
+    end
+  end
+
+  defp gate_delete(gate, s, task, cls, sid, ctx) do
+    targets = Enum.map(gate["targets"] || [], &to_string/1)
+    root = String.trim_trailing(g(Db.get(ctx.proj, "topics", ctx.topic), "folder") || ctx.cwd || "", "/")
+    wts = Db.where(ctx.proj, "worktrees", &(&1["topic"] == ctx.topic and &1["node"] == sid)) |> Enum.map(& &1["path"]) |> Enum.reject(&is_nil/1)
+    own = Enum.reject([s["scratch_dir"] && "#{root}/#{s["scratch_dir"]}"], &is_nil/1) ++ wts ++ ["/tmp"]
+    under = fn p, d -> p == d or String.starts_with?(p, String.trim_trailing(d, "/") <> "/") end
+    bad = Enum.filter(targets, fn t ->
+      not String.starts_with?(t, "/") or String.contains?(t, "..") or not (Enum.any?(own, &under.(t, &1)) or String.contains?(task, String.downcase(t)))
+    end)
+    cond do
+      targets == [] -> refuse("the card names no paths")
+      bad != [] -> refuse("#{hd(bad)} is not inside the session's scratch dir or worktree, nor named in its task")
+      true -> chk("gate", "deletes inside the session's own scratch/worktree or named in its task", cls, sid)
+    end
+  end
+
+  defp ms(iso) do
+    case DateTime.from_iso8601(to_string(iso)) do
+      {:ok, dt, _} -> DateTime.to_unix(dt, :millisecond)
+      _ -> 0
+    end
+  end
+
+  defp num(v, _d) when is_number(v), do: v
+  defp num(_, d), do: d
+  defp trunc_h(h), do: round(h * 3_600_000)
+  defp fmt_h(h) when is_float(h), do: if(h == Float.round(h), do: trunc(h), else: h)
+  defp fmt_h(h), do: h
+
+  defp mode_or(m) when m in ["research", "build", "studio"], do: m
+  defp mode_or("exploration"), do: "research"
+  defp mode_or("experiment"), do: "research"
+  defp mode_or(nil), do: "research"
+  defp mode_or(m), do: to_string(m)
+
+  defp patch_stats(patch) do
+    lines = String.split(patch, "\n")
+    files = lines |> Enum.filter(&String.starts_with?(&1, "+++ ")) |> length()
+    changed = Enum.count(lines, &((String.starts_with?(&1, "+") and not String.starts_with?(&1, "+++")) or (String.starts_with?(&1, "-") and not String.starts_with?(&1, "---"))))
+    %{"files" => files, "lines" => changed}
+  end
+
+  defp render_suggestion(id, b, at) do
+    fm = [
+      "proposal: #{id}", "kind: build_suggestion", "title: #{JSON.encode!(b["title"])}", "from_node: #{b["from_node"]}", "mode: #{b["mode"]}",
+      b["graduated_from"] && "graduated_from: #{b["graduated_from"]}", "created_at: #{at}"
+    ] |> Enum.reject(&is_nil/1) |> Enum.join("\n")
+    ev = if b["evidence"] == [], do: "- (none given)", else: Enum.map_join(b["evidence"], "\n", &"- #{&1["ref"]}#{if &1["note"], do: " — #{&1["note"]}", else: ""}")
+    patch = if b["patch_path"], do: "[`#{Path.basename(b["patch_path"])}`](#{Path.basename(b["patch_path"])}) — #{b["patch_stats"]["files"]} file(s), #{b["patch_stats"]["lines"]} changed line(s)", else: "(no patch)"
+    "---\n#{fm}\n---\n# #{b["title"]}\n\n## What\n#{b["what"]}\n\n## Why\n#{b["why"]}\n\n## Evidence\n#{ev}\n\n## Patch\n#{patch}\n"
+  end
 end
