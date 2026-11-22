@@ -1,12 +1,12 @@
 defmodule Polianka.EventStore.Reader do
   @moduledoc """
-  Reads. The SQL runs on the writer's connection (exclusive WAL allows no second
-  connection, see `Polianka.EventStore`); every call is bounded by a timeout and a
-  row limit, and JSON decoding plus upcasting run here, in the caller's process.
-  `stream/3` pages through the log 1,000 rows per call, `read/4` is capped at 1,000
-  rows and `entities/3` pages 500 rows per call, so no read holds the writer for
-  more than one page (measured worst page, 500 entities of ~2 KiB: see
-  test/event_store/bench_test.exs; target < 50 ms).
+  Reads. The SQL runs on the read pool (`Polianka.EventStore.ReadPool`, see
+  docs/read-pool.md): read-only connections beside the writer, so reads never wait
+  behind appends and appends never wait behind reads. Every call is bounded by a
+  timeout (sqlite3_interrupt past it) and a row limit; JSON decoding plus upcasting
+  run here, in the caller's process. `stream/3` pages through the log 1,000 rows per
+  call, `read/4` is capped at 1,000 rows and `entities/3` pages 500 rows per call,
+  so no read holds a pool connection for more than one page.
   """
   alias Polianka.EventStore
   alias Polianka.EventStore.Sql
@@ -144,7 +144,7 @@ defmodule Polianka.EventStore.Reader do
   end
 
   @doc false
-  def q(store, sql, params, timeout), do: EventStore.call(store, {:q, sql, params}, timeout)
+  def q(store, sql, params, timeout), do: EventStore.pool_read(store, sql, params, timeout)
 
   @doc "Row (in `Sql.event_cols/0` order) to the event map, payload decoded and upcast."
   def decode([rowid, id, topic, seq, node, gen, ts, rat, type, class, take, origin, v, payload, ext_seq]) do
