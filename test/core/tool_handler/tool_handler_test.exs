@@ -52,7 +52,7 @@ defmodule Polianka.Core.ToolHandlerTest do
       {"ledger_append", %{"type" => "bogus", "text" => "x"}, @root, false, "ledger_append: type must be one of", []},
       {"ledger_supersede", %{"id" => "L_#{k.(8)}", "entry" => %{"text" => "use dataset c"}, "reason" => "b is broken"}, @root, true, "Ledger L_#{k.(10)} supersedes L_#{k.(8)}.", ~w(ledger.appended)},
       {"ledger_query", %{"types" => ["decision"]}, @root, true, "L_#{k.(10)} [decision] use dataset c", []},
-      {"hub_spawn", %{"task" => "run the sweep", "name" => "sweeper"}, @root, true, "Spawned sweeper (s_#{k.(12)}).", ~w(session.spawned)},
+      {"hub_spawn", %{"task" => "run the sweep", "name" => "sweeper"}, @root, true, "Spawned sweeper (s_#{k.(12)}).", ~w(session.spawned report.updated)},
       {"hub_status", %{"status_detail" => "sweeping", "next_step" => "plot"}, @root, true, "Status set: sweeping.", ~w(session.status)},
       {"report_update", %{"title" => "Sweep", "body" => "running", "note" => "start"}, @root, true, "Report updated to rev 1.", ~w(report.updated)},
       {"hub_watch", %{"name" => "job-done", "check" => %{"kind" => "file", "path" => "/w/done"}}, @root, true, "Watch w_#{k.(15)} (job-done) armed.", ~w(watch.registered session.status)},

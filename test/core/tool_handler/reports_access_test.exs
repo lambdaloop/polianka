@@ -1,0 +1,187 @@
+defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
+  # global :edge_core app env: not async
+  use ExUnit.Case, async: false
+  alias Polianka.Core.ToolHandler
+  alias Polianka.Core.ToolHandler.Tools
+  alias Polianka.EdgeLink.Core
+  alias Polianka.EventStore
+  alias Polianka.Projection.Db
+
+  @moduletag :tmp_dir
+  @topic "tp_rep"
+  @root "s_root"
+
+  setup %{tmp_dir: dir} do
+    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+    core = :"edge_core_#{System.unique_integer([:positive])}"
+    {:ok, _} = Core.start_link(name: core, store: store)
+    Application.put_env(:polianka, :edge_core, core)
+    on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
+    at = "2024-11-20T00:00:00Z"
+    folder = Path.join(dir, "repo")
+    File.mkdir_p!(folder)
+    hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
+              "payload" => %{"topic" => %{"id" => @topic, "name" => "rep", "root_session" => @root, "host" => "ws1", "folder" => folder, "settings" => %{}}}}
+    {:ok, h} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: Polianka.Projection.apply(Polianka.Projection.new(), hello))
+    me = self()
+    pid = spawn(fn -> fwd(me) end)
+    {:ok, _} = Core.register("ws1", pid, core)
+    %{h: h, folder: folder, store: store}
+  end
+
+  defp fwd(me) do
+    receive do
+      {:edge_push, f} -> send(me, {:pushed, f}); fwd(me)
+      _ -> fwd(me)
+    end
+  end
+
+  defp req(n), do: "01JD5Z8K7Q" <> String.pad_leading(Integer.to_string(n), 16, "0")
+  defp sid(n), do: "s_" <> String.downcase(req(n))
+
+  defp call(h, n, tool, args, from) do
+    ToolHandler.handle(%{"t" => "tool_req", "req_id" => req(n), "tool" => tool, "args" => args, "session_id" => from, "cwd" => "/w", "edge" => "ws1"}, server: h)
+  end
+
+  defp spawn_kid(h, n, args) do
+    assert call(h, n, "hub_spawn", Map.merge(%{"task" => "x"}, args), @root)["ok"]
+    assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
+    sid(n)
+  end
+
+  defp events(store), do: elem(EventStore.read(store, @topic, 0, 100_000), 1)
+  defp proj(h), do: ToolHandler.projection(h)
+
+  test "spawn seeds the report (v1: Now + done-when) and records the spawn's waiting_on (C9, C10)", %{h: h} do
+    kid = spawn_kid(h, 1, %{"name" => "kid", "task" => "# T\n- fix the parser\n- more", "done_when" => ["tests green"]})
+    sib = spawn_kid(h, 2, %{"name" => "sib", "waiting_on" => ["kid"]})
+    rep = Db.get(proj(h), "reports", kid)
+    assert rep["rev"] == 1
+    now = Enum.find(rep["report"]["blocks"], &(&1["kind"] == "now"))
+    assert now["doing"] == "Starting: fix the parser"
+    assert now["done_when"] == [["tests green", false]]
+    assert [%{"session" => "kid"}] = Db.get(proj(h), "sessions", sib)["waiting_on"]
+    assert Enum.map(Tools.dependents(proj(h), @topic, Db.get(proj(h), "sessions", kid)), & &1["id"]) == [sib]
+  end
+
+  test "contact_parent done: session.reported, report.json + report.snapshot, waiting siblings told (X5, C33, C34, C36)", %{h: h, folder: folder, store: store} do
+    kid = spawn_kid(h, 1, %{"name" => "kid", "done_when" => ["it works"]})
+    sib = spawn_kid(h, 2, %{"name" => "sib", "waiting_on" => ["kid"]})
+    assert call(h, 3, "report_update", %{"result" => "parser fixed"}, kid)["ok"]
+    r = call(h, 4, "contact_parent", %{"reason" => "done", "message" => "built it"}, kid)
+    assert r["ok"], inspect(r)
+    assert r["text"] =~ "Delivered to"
+    msgs = drain([])
+    assert Enum.any?(msgs, &(&1["session"] == @root and &1["rpc"]["message"] =~ "report from kid (done)"))
+    assert Enum.any?(msgs, &(&1["session"] == sib and &1["rpc"]["message"] =~ "[polianka] kid finished: parser fixed"))
+    path = Path.join([folder, "dev/sessions/kid", "report.json"])
+    rj = JSON.decode!(File.read!(path))
+    assert rj["schema"] == "polianka.report/thread/1"
+    assert rj["takeaway"] == "parser fixed"
+    assert rj["derived_from"] == "report v2"
+    assert rj["done_when"] == [%{"text" => "it works", "done" => false}]
+    for k <- ~w(found ruled_out next result_ids outputs), do: assert(Map.has_key?(rj, k), k)
+    evs = events(store)
+    types = Enum.map(evs, & &1["type"])
+    assert "session.reported" in types
+    assert "report.snapshot" in types
+    rep = Enum.find(evs, &(&1["type"] == "session.reported"))
+    assert rep["node"] == kid
+    assert rep["payload"]["reason"] == "done"
+    assert rep["payload"]["report_path"] == "dev/sessions/kid/report.json"
+    assert rep["payload"]["parent"] == @root
+    # a resent call (same req id) delivers nothing again
+    assert call(h, 4, "contact_parent", %{"reason" => "done", "message" => "built it"}, kid)["ok"]
+    refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
+  end
+
+  test "a hand-written report.json wins and is not overwritten", %{h: h, folder: folder, store: store} do
+    kid = spawn_kid(h, 1, %{"name" => "kid", "role" => "builder"})
+    path = Path.join([folder, "dev/sessions/kid", "report.json"])
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, JSON.encode!(%{"schema" => "polianka.report/builder/1", "takeaway" => "mine", "commits" => [], "not_done" => []}))
+    assert call(h, 2, "contact_parent", %{"reason" => "done", "message" => "x"}, kid)["ok"]
+    assert JSON.decode!(File.read!(path)) == %{"schema" => "polianka.report/builder/1", "takeaway" => "mine", "commits" => [], "not_done" => []}
+    snap = Enum.find(events(store), &(&1["type"] == "report.snapshot"))
+    assert snap["payload"]["report_json"]["takeaway"] == "mine"
+    assert Map.has_key?(snap["payload"]["report_json"], "outputs")
+  end
+
+  test "session_report at settle builds the same report events", %{h: h, folder: folder} do
+    kid = spawn_kid(h, 1, %{"name" => "kid"})
+    {:ok, evs} = Tools.session_report(proj(h), @topic, kid, "done", "finished the sweep", "2024-11-20T01:00:00Z", "turn1")
+    assert Enum.map(evs, & &1["type"]) == ["session.reported", "report.snapshot"]
+    assert File.exists?(Path.join([folder, "dev/sessions/kid", "report.json"]))
+    {:ok, [e]} = Tools.session_report(proj(h), @topic, kid, "errored", "boom", "2024-11-20T01:00:00Z", "turn2")
+    assert e["payload"]["reason"] == "errored" and e["payload"]["report_path"] == nil
+  end
+
+  describe "hub_access_request (still-open #1)" do
+    test "opens a Lili-only access card and session.access_proposed", %{h: h, store: store} do
+      kid = spawn_kid(h, 1, %{"name" => "kid"})
+      r = call(h, 2, "hub_access_request", %{"add" => %{"write" => ["src/**"], "commit" => true}, "why" => "the fix needs edits"}, kid)
+      assert r["ok"], inspect(r)
+      assert r["text"] =~ "is with Lili (only she decides). End your turn now"
+      ask = Db.get(proj(h), "asks", "a_" <> String.downcase(req(2)))
+      assert ask["status"] == "open"
+      assert ask["irreversible_class"] == "access"
+      assert ask["access"]["op"] == "request"
+      assert ask["access"]["lines_add"] == ["+ writes src/**", "+ commits"]
+      assert Enum.map(ask["options"], & &1["id"]) == ~w(allow deny edit)
+      assert ask["takeaway"] == "kid asks for more access: + writes src/**, + commits"
+      assert "session.access_proposed" in Enum.map(events(store), & &1["type"])
+      # the same request again: already with Lili
+      r2 = call(h, 3, "hub_access_request", %{"access" => %{"write" => ["src/**"], "commit" => true}, "why" => "again"}, kid)
+      assert r2["text"] =~ "is already with Lili"
+      # a wider one merges into a new card and cancels the old
+      r3 = call(h, 4, "hub_access_request", %{"network" => "on", "jobs" => true, "why" => "and jobs"}, kid)
+      assert r3["ok"]
+      assert Db.get(proj(h), "asks", ask["id"])["status"] == "cancelled"
+      assert Db.get(proj(h), "asks", "a_" <> String.downcase(req(4)))["access"]["lines_add"] == ["+ writes src/**", "+ commits", "+ jobs"]
+    end
+
+    test "refusals: manager, missing why, nothing new", %{h: h} do
+      kid = spawn_kid(h, 1, %{"name" => "kid"})
+      refute call(h, 2, "hub_access_request", %{"write" => ["a"], "why" => "w"}, @root)["ok"]
+      r = call(h, 3, "hub_access_request", %{"write" => ["a"]}, kid)
+      refute r["ok"]
+      assert inspect(r) =~ "why"
+      refute call(h, 5, "hub_access_request", %{"add" => %{"upload" => %{"hosts" => ["x.org"]}}, "why" => "w"}, kid)["ok"]
+      r = call(h, 4, "hub_access_request", %{"network" => "on", "why" => "w"}, kid)
+      assert r["text"] =~ "Already within your access"
+    end
+
+    test "answers: deny is delivered to the session, allow is returned for the edge to apply", %{h: h} do
+      kid = spawn_kid(h, 1, %{"name" => "kid"})
+      assert call(h, 2, "hub_access_request", %{"write" => ["src/**"], "why" => "edits"}, kid)["ok"]
+      ask = Db.get(proj(h), "asks", "a_" <> String.downcase(req(2)))
+      assert {:deny, text} = Tools.access_answered(proj(h), @topic, ask, %{"option" => "deny", "text" => "not now"}, "2024-11-20T02:00:00Z")
+      assert text == "[polianka access] Lili denied your access request #{ask["id"]} (+ writes src/**): \"not now\". Don't retry it or work around it; continue without it or report what you can't do."
+      msgs = drain([])
+      assert Enum.any?(msgs, &(&1["session"] == kid and &1["rpc"]["message"] == text))
+      assert Enum.any?(msgs, &(&1["session"] == @root and &1["rpc"]["message"] =~ "Lili denied kid's access request"))
+      assert {:allow, next, stext} = Tools.access_answered(proj(h), @topic, ask, %{"option" => "allow"}, "2024-11-20T02:00:00Z")
+      assert next["write"] == ["src/**"]
+      assert stext =~ "Lili allowed request #{ask["id"]}. Your access now: writes: src/**"
+      assert {:allow, %{"write" => ["x"]}, _} = Tools.access_answered(proj(h), @topic, ask, %{"option" => "edit", "access" => %{"write" => ["x"]}}, "t")
+    end
+  end
+
+  test "the egress deny text points at the working hub_access_request call", %{h: h} do
+    body = Polianka.Egress.Conn.deny_body("example.org")
+    assert body =~ ~s|hub_access_request {add:{network:"on"}, why:|
+    kid = spawn_kid(h, 1, %{"name" => "kid", "role" => "reviewer"})
+    r = call(h, 2, "hub_access_request", %{"add" => %{"network" => "on"}, "why" => "needs example.org"}, kid)
+    assert r["ok"] and r["text"] =~ "is with Lili"
+  end
+
+  # every rpc pushed until 200 ms of quiet
+  defp drain(acc) do
+    receive do
+      {:pushed, %{"cmd" => %{"op" => "rpc"} = c}} -> drain([c | acc])
+      {:pushed, _} -> drain(acc)
+    after
+      200 -> Enum.reverse(acc)
+    end
+  end
+end
