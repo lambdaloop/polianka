@@ -77,7 +77,8 @@ defmodule Polianka.Adopt do
       lock = TsTopic.lock_path(t.folder, t.entry["topic_id"])
       rec = %{"phase" => "stopping", "topic" => topic, "gen" => gen, "lock" => lock, "root" => root,
               "sessions" => Enum.map(picks, &%{"id" => &1.id, "jsid" => &1.jsid, "home" => &1.home}), "at" => System.os_time(:millisecond)}
-      rec = if mgr, do: Map.put(rec, "manager", %{"id" => mgr.id, "jsid" => mgr.jsid, "home" => mgr.home}), else: rec
+      # "run": the manager daemon's run dir, so `polianka-jcode <slug>` (and /topic) attach a TUI to it
+      rec = if mgr, do: Map.put(rec, "manager", %{"id" => mgr.id, "jsid" => mgr.jsid, "home" => mgr.home, "run" => run_dir(opts, mgr.home)}), else: rec
       undo = fn why -> undo_prestop(t, rt, topic, lock, gen); {:error, why} end
       with :ok <- save(t, rec),
            :ok <- setrt(rt, topic, "adopting", false),
