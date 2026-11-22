@@ -63,12 +63,45 @@ defmodule Polianka.Adopt.TsTopic do
       home: home, jsid: jsid, session_file: sf, daemon_pid: home && jsid && daemon_pid(home, jsid)}
   end
 
-  @doc "The live pid in `<home>/active_pids/<jsid>`, else nil."
+  @doc """
+  The live daemon pid for `home`, else nil. `<home>/active_pids/<jsid>` holds
+  the pid as the daemon saw it; inside a sandbox pid namespace that number
+  names some unrelated host process, so a pid counts only when its environment
+  carries `JCODE_HOME=<home>`. Otherwise /proc is searched for a jcode process
+  with that home.
+  """
   def daemon_pid(home, jsid) do
     case File.read(Path.join([home, "active_pids", jsid])) do
-      {:ok, t} -> t |> String.trim() |> Integer.parse() |> then(fn {p, _} -> live_pid(p); _ -> nil end)
+      {:ok, t} ->
+        p = case Integer.parse(String.trim(t)) do {p, _} -> live_pid(p); _ -> nil end
+        if p && home_of?(p, home), do: p, else: find_daemon(home)
       _ -> nil
     end
+  end
+
+  @doc false
+  def home_of?(p, home) do
+    case File.read("/proc/#{p}/environ") do
+      {:ok, env} -> Enum.member?(String.split(env, <<0>>), "JCODE_HOME=" <> home)
+      _ -> false
+    end
+  end
+
+  @doc false
+  def find_daemon(home) do
+    case File.ls("/proc") do
+      {:ok, ds} ->
+        ds
+        |> Enum.flat_map(fn d -> case Integer.parse(d) do {p, ""} -> [p]; _ -> [] end end)
+        |> Enum.find(fn p ->
+          home_of?(p, home) and
+            match?({:ok, c} when is_binary(c), File.read("/proc/#{p}/cmdline")) and
+            String.contains?(File.read!("/proc/#{p}/cmdline"), "jcode")
+        end)
+      _ -> nil
+    end
+  rescue
+    _ -> nil
   end
 
   def live_pid(p) when is_integer(p) and p > 0, do: if(File.exists?("/proc/#{p}"), do: p, else: nil)
