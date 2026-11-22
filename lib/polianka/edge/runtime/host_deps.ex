@@ -1,0 +1,113 @@
+defmodule Polianka.Edge.Runtime.HostDeps do
+  @moduledoc """
+  Production deps for the per-topic host libraries the edge runtime starts
+  (`Polianka.Actions.Server`, `Polianka.Watches`, `Polianka.Jobs`), as external captures
+  (`&Mod.fun/arity`) so a hot reload never leaves a stale fun behind.
+
+  Every callback is keyed by a session id: the runtime that owns the session is found in
+  `Polianka.Registry` under `{:edge_rt_sid, sid}` (registered by `Polianka.Edge.Runtime`),
+  and events and messages go through it (its `publish` and its session module), exactly
+  like the runtime's own lifecycle events and deliveries. Without an owning runtime,
+  events fall back to `Polianka.Broker.Glue.publish/5` and deliveries are dropped.
+  """
+  alias Polianka.Actions.Defaults
+
+  @call_ms 2_000
+
+  @doc "Deps for `Polianka.Actions.Server` (`deps:` option)."
+  def actions do
+    Map.merge(Defaults.deps(), %{
+      emit: &__MODULE__.emit/4,
+      note: &__MODULE__.note/3,
+      manager_line: &__MODULE__.manager_line/2,
+      post: &__MODULE__.post/2,
+      who: &__MODULE__.who/1
+    })
+  end
+
+  @doc "Callbacks for `Polianka.Watches` (`cfg:` option); `extra` overrides (plain values only)."
+  def watches(extra \\ %{}) do
+    Map.merge(
+      %{
+        emit: &__MODULE__.emit/4,
+        wake: &__MODULE__.wake/4,
+        resolve_owner: &__MODULE__.resolve_owner/1,
+        owner_name: &__MODULE__.owner_name/1,
+        default_cwd: &__MODULE__.cwd_of/1,
+        guard_config: &__MODULE__.guard_config/1,
+        sandboxed: sandboxed?()
+      },
+      Map.new(extra || %{})
+    )
+  end
+
+  # ------------------------------------------------------------ callbacks
+
+  @doc "Publish a hub event for session `node` through its runtime."
+  def emit(type, node, payload, takeaway) do
+    case rt(node) do
+      nil -> Polianka.Broker.Glue.publish(node, nil, type, payload || %{}, takeaway)
+      pid -> GenServer.cast(pid, {:host_publish, node, type, payload || %{}, takeaway})
+    end
+
+    :ok
+  end
+
+  @doc "Deliver a note to `sid`; `wake?` false only reaches a busy session (as a soft steer)."
+  def note(sid, text, wake?) do
+    if pid = rt(sid), do: GenServer.cast(pid, {:host_note, sid, text, wake?})
+    :ok
+  end
+
+  def manager_line(sid, text), do: note(sid, text, false)
+
+  @doc "A post (`post.created`) by `sid`; returns its id."
+  def post(attrs, sid) do
+    id = "p" <> Polianka.Tools.Id.ulid()
+    attrs = Map.new(attrs || %{}, fn {k, v} -> {to_string(k), v} end)
+    emit("post.created", sid, Map.put(attrs, "id", id), attrs["takeaway"])
+    id
+  end
+
+  def who(sid), do: call(sid, {:host_who, sid}, nil)
+
+  @doc "A watch wake for `owner`: `:delivered` when live, else `:pending_resume` (held until `owner_resumed`)."
+  def wake(owner, text, _details, _mode), do: call(owner, {:host_wake, owner, text}, :pending_resume)
+
+  def resolve_owner(owner), do: call(owner, {:host_owner, owner}, {owner, nil})
+
+  def owner_name(owner), do: (who(owner) || %{})[:name] || owner
+
+  def cwd_of(owner), do: call(owner, {:host_cwd, owner}, nil) || System.user_home!()
+
+  def guard_config(g), do: get_in(Application.get_env(:polianka, :watch_guards) || %{}, [g])
+
+  # ------------------------------------------------------------ helpers
+
+  @doc "The runtime owning session `sid`, or nil."
+  def rt(sid) when is_binary(sid) do
+    case Registry.lookup(Polianka.Registry, {:edge_rt_sid, sid}) do
+      [{pid, _}] -> pid
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  def rt(_), do: nil
+
+  defp call(sid, msg, default) do
+    case rt(sid) do
+      nil -> default
+      pid -> GenServer.call(pid, msg, @call_ms)
+    end
+  catch
+    :exit, _ -> default
+  end
+
+  defp sandboxed? do
+    Polianka.Sandbox.Session.enabled?()
+  rescue
+    _ -> false
+  end
+end
