@@ -93,11 +93,18 @@ defmodule Polianka.Adopt.TsTopic do
       {:ok, ds} ->
         ds
         |> Enum.flat_map(fn d -> case Integer.parse(d) do {p, ""} -> [p]; _ -> [] end end)
-        |> Enum.find(fn p ->
-          home_of?(p, home) and
-            match?({:ok, c} when is_binary(c), File.read("/proc/#{p}/cmdline")) and
-            String.contains?(File.read!("/proc/#{p}/cmdline"), "jcode")
+        |> Enum.flat_map(fn p ->
+          with true <- home_of?(p, home), {:ok, c} <- File.read("/proc/#{p}/cmdline"),
+               argv = String.split(c, <<0>>, trim: true), true <- Enum.any?(argv, &String.contains?(&1, "jcode")) do
+            [{p, argv}]
+          else
+            _ -> []
+          end
         end)
+        # the server (`jcode ... serve`) runs the tools; the api bridge's only child is the server
+        |> Enum.sort_by(fn {_, argv} -> if "serve" in argv, do: 0, else: 1 end)
+        |> Enum.map(&elem(&1, 0))
+        |> List.first()
       _ -> nil
     end
   rescue

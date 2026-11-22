@@ -9,9 +9,9 @@ defmodule Polianka.Adopt.DaemonPidTest do
     %{home: home}
   end
 
-  defp fake_daemon(home) do
+  defp fake_daemon(home, args \\ ["-c", "exec -a jcode-fake-daemon sleep 30"]) do
     port = Port.open({:spawn_executable, "/bin/bash"},
-      [:binary, args: ["-c", "exec -a jcode-fake-daemon sleep 30"], env: [{~c"JCODE_HOME", String.to_charlist(home)}]])
+      [:binary, args: args, env: [{~c"JCODE_HOME", String.to_charlist(home)}]])
     {:os_pid, p} = Port.info(port, :os_pid)
     on_exit(fn -> System.cmd("kill", ["-9", "#{p}"]) end)
     Process.sleep(100)
@@ -29,5 +29,12 @@ defmodule Polianka.Adopt.DaemonPidTest do
     assert TsTopic.daemon_pid(home, "j1") == p
     File.write!(Path.join([home, "active_pids", "j1"]), "#{p}")
     assert TsTopic.daemon_pid(home, "j1") == p
+  end
+
+  test "the jcode server is preferred over the api bridge", %{home: home} do
+    _bridge = fake_daemon(home, ["-c", "exec -a jcode-bridge bash -c 'sleep 30; true'"])
+    server = fake_daemon(home, ["-c", "exec -a jcode-serve bash -c 'sleep 30; true' serve"])
+    File.write!(Path.join([home, "active_pids", "j1"]), "1")
+    assert TsTopic.daemon_pid(home, "j1") == server
   end
 end
