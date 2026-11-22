@@ -78,9 +78,17 @@ defmodule Polianka.Verify.RuntimeRowsTest do
     assert text =~ "polianka.mode"
   end
 
+  test "B28: watch_ctl is a known op (no watches -> explicit error)", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("x1"))
+    r = Runtime.handle(rt, %{"op" => "watch_ctl", "session" => "x1", "topic" => "nope-topic", "args" => %{"op" => "check_now", "watch" => "w"}})
+    refute unknown?(r)
+    assert inspect(r) =~ "watch_ctl"
+  end
+
   # rows whose ops the runtime does not know yet; each probe flips when ported
   for {row, op} <- [{"R42", "edit_doc"}, {"R44", "revert_commit"}, {"R44", "request_review"},
-                    {"R45", "watch_ctl"}, {"R45", "intent_resolve"}, {"R49", "transcript_pull"}, {"R49", "subagent_pull"}] do
+                    {"R45", "intent_resolve"}, {"R49", "transcript_pull"}, {"R49", "subagent_pull"}] do
     test "#{row}: op #{op} is still unknown (probe)", c do
       {_, rt} = start(c)
       Runtime.handle(rt, spawn_cmd("x1"))

@@ -355,7 +355,7 @@ defmodule Polianka.Edge.Runtime do
         s =
           %{"id" => sid, "topic" => c["topic"] || sid, "role" => c["role"] || "worker", "name" => c["name"] || sid,
             "parent" => c["parent"], "model" => c["model"], "thinking" => c["thinking"], "home" => c["home"],
-            "run" => c["run"], "cwd" => c["cwd"], "access" => c["access"], "jsid" => c["jsid"], "adopted" => true,
+            "run" => c["run"], "cwd" => c["cwd"], "access" => c["access"], "jsid" => c["jsid"], "pi_name" => c["pi_name"], "pi_cwd" => c["pi_cwd"], "adopted" => true,
             "status" => "starting", "at" => now()}
           |> reject_nil()
         st = st |> put(s) |> ensure_root(s)
@@ -818,6 +818,20 @@ defmodule Polianka.Edge.Runtime do
             end
             {Map.put(r, "reopened", true), st}
         end
+    end
+  end
+
+  # B28 (TS actions.ts watch_ctl): Lili clears a tripped/hard-stopped watch guard or forces a check from the web
+  defp apply_cmd("watch_ctl", c, st) do
+    topic = c["topic"] || get_in(c, ["args", "topic"]) || get_in(st.sessions, [sid(c), "topic"])
+    case is_binary(topic) && Hosts.watches(topic) do
+      hub when hub not in [nil, false] ->
+        case Polianka.Watches.ctl(hub, c["args"] || %{}, %{"kind" => "human", "via" => c["via"] || "web"}) do
+          {:ok, r} -> {ok(%{"state" => if(is_map(r), do: r["state"], else: r)}), st}
+          {:error, e} -> {err(e), st}
+          other -> {ok(%{"state" => inspect(other)}), st}
+        end
+      _ -> {err("watch_ctl: no watches for this topic"), st}
     end
   end
 
@@ -1402,7 +1416,10 @@ defmodule Polianka.Edge.Runtime do
       # stuck-proposal sweep (Root.Sweep, from the :sweep timer) and the tracked-code audit card (Root.AuditScan, after turns)
       obl = [proposals: %{read: {__MODULE__, :root_rows, [topic]}, emit: {__MODULE__, :root_emit, []}},
              audit: audit_opt(repo, topic)]
-      opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver, handler: root_handler(self()), emit: {__MODULE__, :root_emit, []}, extra: {__MODULE__, :root_extra, [topic, repo]}] ++ watch ++ obl ++ (st.o[:root_opts] || [])
+      # J57: an adopted jcode manager of a topic pi may resume exports to pi after it settles
+      pi = if is_binary(s["pi_name"]) and is_binary(s["home"]),
+             do: [pi_sync: %{home: s["home"], cwd: s["pi_cwd"] || s["cwd"], name: s["pi_name"]}], else: []
+      opts = pi ++ [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver, handler: root_handler(self()), emit: {__MODULE__, :root_emit, []}, extra: {__MODULE__, :root_extra, [topic, repo]}] ++ watch ++ obl ++ (st.o[:root_opts] || [])
       case Polianka.Root.Server.start_link(opts) do
         {:ok, pid} -> ensure_hosts(%{st | roots: Map.put(st.roots, topic, pid)}, s)
         e -> Logger.warning("edge runtime: root #{topic} not started: #{inspect(e, limit: 5)}"); st
