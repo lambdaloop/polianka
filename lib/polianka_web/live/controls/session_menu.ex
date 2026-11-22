@@ -29,7 +29,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
 
   @impl true
   def mount(socket),
-    do: {:ok, assign(socket, show: true, completing: false, error: nil, last: nil, renaming: false, live_kids: [], outcome: "", notify: nil, on_close: nil)}
+    do: {:ok, assign(socket, show: true, completing: false, error: nil, last: nil, renaming: false, note: nil, live_kids: [], outcome: "", notify: nil, on_close: nil)}
 
   @impl true
   def update(assigns, socket), do: {:ok, assign(socket, assigns)}
@@ -81,6 +81,19 @@ defmodule PoliankaWeb.Controls.SessionMenu do
       end
 
     done(socket, fun, tid, safe(call))
+  end
+
+  # manager only: archive every completed session of the topic (TS archive_completed); the menu stays open with the count
+  def handle_event("op", %{"op" => "archive_completed"}, socket) do
+    a = socket.assigns
+    tid = get(a.node, :topic)
+    mod = actions_mod(a)
+    mod = if function_exported?(mod, :archive_completed, 2), do: mod, else: PoliankaWeb.Actions.Extra
+
+    case safe(fn -> mod.archive_completed(tid, []) end) do
+      {:ok, r} -> {:noreply, assign(socket, error: nil, note: PoliankaWeb.Actions.Extra.archived_text(r))}
+      {:error, r} -> {:noreply, assign(socket, error: err_text(r), note: nil)}
+    end
   end
 
   def handle_event("rename", _p, socket), do: {:noreply, assign(socket, renaming: true, error: nil)}
@@ -169,9 +182,11 @@ defmodule PoliankaWeb.Controls.SessionMenu do
             <button :if={@can_archive and not @archived} phx-click="op" phx-value-op="archive" phx-target={@myself}>🗄 Archive<span class="hint">hide it from the topic; the chat is kept</span></button>
             <button :if={@archived} phx-click="op" phx-value-op="unarchive" phx-target={@myself}>🗄 Unarchive<span class="hint">show it in the topic again</span></button>
             <button :if={@can_topic} class="danger" phx-click="op" phx-value-op="archive_topic" phx-target={@myself} data-confirm={"Archive the topic #{get(@node, :topic_name) || @name}? Its running sessions are paused first."}>🗄 Archive topic…<span class="hint">pause its sessions and hide the topic; chats are kept</span></button>
+            <button :if={@can_topic} phx-click="op" phx-value-op="archive_completed" phx-target={@myself}>🗄 Archive all completed<span class="hint">hide every completed session; chats are kept</span></button>
             <button :if={@can_kill} class="danger" phx-click="op" phx-value-op="kill" phx-target={@myself} data-confirm={"Kill #{@name}? Its process stops now."}>✕ Kill<span class="hint">stop its process now, without completing it</span></button>
           </div>
           <div :if={@error} class="warn">{@error}</div>
+          <div :if={assigns[:note]} class="small muted smenu-note" role="status">{assigns[:note]}</div>
           <div class="cdlg-acts"><button type="button" class="btn ghost" data-dlg-close phx-click={@close}>Close</button></div>
         </div>
       </dialog>

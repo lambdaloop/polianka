@@ -1,0 +1,140 @@
+defmodule PoliankaWeb.Controls.SessionCards do
+  @moduledoc """
+  The session page's "decide" cards and card buttons (parity rows 94, 98, 99, 100). One per page, dom id `sx`:
+  transcript cards elsewhere on the page send their buttons here with `phx-target="#sx"`.
+
+    * assumptions made while Lili was away (ledger type `assumption`, active): Keep / Override (an option or
+      Other… with text) → `Actions.keep_assumption` / `override_assumption` (TS _inbox_item.html)
+    * intents in doubt (outcome unknown / aborted, no verdict): Happened / Didn't happen / Unknown →
+      `Actions.resolve_intent` (TS watches.html)
+    * events from cards: `withdraw` (an answered-on-the-web ask, TS _ask_card.html "Withdraw my answer") →
+      `Actions.withdraw_ask`; `revoke` (a granted line) → `Actions.revoke_policy`
+
+  Mount: `<.live_component module={PoliankaWeb.Controls.SessionCards} id="sx" nid={@nid} tid={@tid} root={@root} />`.
+  Assigns are read with `Map.get` so a hot load over an older shape renders nothing rather than crashing.
+  """
+  use Phoenix.LiveComponent
+  import PoliankaWeb.Components.Data, only: [g: 2]
+  alias PoliankaWeb.Components.Data
+
+  @impl true
+  def mount(socket), do: {:ok, assign(socket, assumptions: [], intents: [], msg: nil, other: nil, done: MapSet.new())}
+
+  @impl true
+  def update(assigns, socket) do
+    # parent re-renders (streaming) must not re-read the tables: load on first mount, a page change or a new `rev`
+    key = {Map.get(assigns, :nid), Map.get(assigns, :tid), Map.get(assigns, :rev)}
+    stale = Map.get(socket.assigns, :key) != key
+    socket = assign(socket, key: key, nid: Map.get(assigns, :nid), tid: Map.get(assigns, :tid), root: Map.get(assigns, :root, false) == true)
+    {:ok, if(stale, do: load(socket), else: socket)}
+  end
+
+  @doc false
+  def load(socket) do
+    %{tid: tid, nid: nid, root: root} = socket.assigns
+
+    if is_binary(tid) do
+      mine = fn r -> root or to_string(g(r, :node) || g(r, :session) || "") in [to_string(nid), ""] end
+
+      ass =
+        case Data.read(:ledger, [tid, [status: "active"]]) do
+          {:ok, l} when is_list(l) -> Enum.filter(l, &(g(&1, :type) == "assumption" and mine.(&1)))
+          _ -> []
+        end
+
+      ints =
+        case Data.read(:table, [tid, "intents"]) do
+          {:ok, l} when is_list(l) -> Enum.filter(l, &(doubt?(&1) and mine.(&1)))
+          _ -> []
+        end
+
+      assign(socket, assumptions: ass, intents: ints)
+    else
+      socket
+    end
+  end
+
+  @doc "An intent Lili can settle: it ended without a known outcome and nobody gave a verdict."
+  def doubt?(i), do: g(i, :outcome) in ["unknown", "aborted"] and g(i, :verdict) in [nil, ""]
+
+  @doc "An answered ask Lili answered on the web (so she can take it back)."
+  def withdrawable?(a) do
+    ans = g(a, :answer)
+    ans = if is_binary(ans), do: (case JSON.decode(ans) do {:ok, %{} = m} -> m; _ -> %{} end), else: ans || %{}
+    to_string(g(a, :status)) == "answered" and (g(ans, :via) == "web" or g(a, :answered_via) == "web")
+  end
+
+  @impl true
+  def handle_event("withdraw", %{"ask" => aid} = p, socket),
+    do: act(socket, :withdraw_ask, [aid, topic(p, socket)], "ask:" <> aid, "Answer withdrawn.")
+
+  def handle_event("revoke", %{"policy" => pid} = p, socket),
+    do: act(socket, :revoke_policy, [pid, topic(p, socket)], "grant:" <> pid, "Grant revoked.")
+
+  def handle_event("keep", %{"id" => lid}, socket),
+    do: act(socket, :keep_assumption, [lid, [topic: socket.assigns.tid]], "as:" <> lid, "Kept.")
+
+  def handle_event("override", %{"id" => lid, "option" => o}, socket),
+    do: act(socket, :override_assumption, [lid, [topic: socket.assigns.tid, option: o]], "as:" <> lid, "Overridden.")
+
+  def handle_event("override", %{"lid" => lid, "text" => t}, socket),
+    do: act(assign(socket, other: nil), :override_assumption, [lid, [topic: socket.assigns.tid, text: t]], "as:" <> lid, "Overridden.")
+
+  def handle_event("other", %{"id" => lid}, socket), do: {:noreply, assign(socket, other: lid)}
+
+  def handle_event("intent", %{"id" => iid, "verdict" => v}, socket),
+    do: act(socket, :resolve_intent, [iid, v, [topic: socket.assigns.tid]], "in:" <> iid, "Settled.")
+
+  defp topic(p, socket), do: [topic: (p["topic"] not in [nil, ""] && p["topic"]) || socket.assigns.tid]
+
+  defp act(socket, fun, args, key, ok) do
+    case Data.act(fun, args) do
+      {:ok, _} -> {:noreply, socket |> assign(msg: ok, done: MapSet.put(socket.assigns.done, key)) |> load()}
+      {:error, r} -> {:noreply, assign(socket, msg: "Not done (#{PoliankaWeb.Controls.Helpers.err_text(r)}).")}
+      _ -> {:noreply, assign(socket, msg: "Not done.")}
+    end
+  end
+
+  @impl true
+  def render(assigns) do
+    assigns = assign(assigns, ass: Enum.reject(assigns.assumptions, &MapSet.member?(assigns.done, "as:#{g(&1, :id)}")),
+      ints: Enum.reject(assigns.intents, &MapSet.member?(assigns.done, "in:#{g(&1, :id)}")))
+
+    ~H"""
+    <div id="sx" class="sx">
+      <div :if={@msg} class="sx-msg small muted" role="status">{@msg}</div>
+      <div :for={a <- @ass} class="card pcx sx-as" id={"sx-as-#{g(a, :id)}"}>
+        <div class="meta pc-head"><span class="level">Decided while you were away</span></div>
+        <div class="take">{g(a, :text)}</div>
+        <div class="opts row">
+          <button type="button" class="btn primary" phx-click="keep" phx-value-id={g(a, :id)} phx-target={@myself}>Keep</button>
+          <button :for={o <- options(a)} type="button" class="btn" phx-click="override" phx-value-id={g(a, :id)} phx-value-option={g(o, :id)} phx-target={@myself}>{g(o, :label) || g(o, :id)}</button>
+          <button :if={@other != to_string(g(a, :id))} type="button" class="btn ghost" phx-click="other" phx-value-id={g(a, :id)} phx-target={@myself}>{if options(a) == [], do: "Override…", else: "Other…"}</button>
+        </div>
+        <form :if={@other == to_string(g(a, :id))} class="row" phx-submit="override" phx-target={@myself}>
+          <input type="hidden" name="lid" value={g(a, :id)} />
+          <input type="text" name="text" placeholder="What should it be instead?" autocomplete="off" maxlength="300" />
+          <button class="btn primary">Override</button>
+        </form>
+      </div>
+      <div :for={i <- @ints} class="card pcx sx-in" id={"sx-in-#{g(i, :id)}"}>
+        <div class="meta pc-head"><span class="level">Did it happen?</span><span class="tiny muted">{g(i, :outcome)}</span></div>
+        <div class="take"><strong>{g(i, :action)}</strong> {g(i, :summary) || g(i, :cmd)}</div>
+        <div class="opts row">
+          <button :for={{v, l} <- [{"happened", "Happened"}, {"did_not_happen", "Didn't happen"}, {"unknown", "Unknown"}]} type="button" class="btn"
+            phx-click="intent" phx-value-id={g(i, :id)} phx-value-verdict={v} phx-target={@myself}>{l}</button>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  defp options(a) do
+    f = g(a, :fields)
+    f = if is_binary(f), do: (case JSON.decode(f) do {:ok, %{} = m} -> m; _ -> %{} end), else: f || %{}
+    case g(f, :options) do
+      l when is_list(l) -> Enum.filter(l, &is_map/1)
+      _ -> []
+    end
+  end
+end

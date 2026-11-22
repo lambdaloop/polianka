@@ -361,6 +361,9 @@ defmodule PoliankaWeb.SessionLive.Components do
       phx-click={!@pop && Phoenix.LiveView.JS.toggle_class("x-open")}>
       <span class="mnr-s">{@kicker}<span :if={@from}> · {@from}</span> · {@take} → <b>{@verdict}</b><span :if={@at} class="ask-at"> · {@at}</span></span>
       <ul :if={length(@lines) > 1} class="ask-lines"><li :for={{q, txt} <- @lines}><span class="q">{q}</span> → {txt}</li></ul>
+      <button :if={PoliankaWeb.Controls.SessionCards.withdrawable?(@a)} type="button" class="btn ghost tiny ask-wd"
+        phx-click="withdraw" phx-value-ask={@id} phx-value-topic={g(@a, :topic)} phx-target="#sx"
+        data-confirm="Withdraw your answer? The agent will be asked again.">Withdraw my answer</button>
     </div>
     """
   end
@@ -385,7 +388,7 @@ defmodule PoliankaWeb.SessionLive.Components do
           <.ask_outcome :if={!@open} a={@row} from={@from} dom="caskd" />
         <% :grant -> %>
           <% {verb, what, via} = PoliankaWeb.Read.Timeline.grant_line(@row) %>
-          <div class={"mnr cline xrow grant-#{verb} muted"} phx-click={Phoenix.LiveView.JS.toggle_class("x-open")}><span class="mnr-ic" aria-hidden="true">🔑</span><span class="mnr-s">{@from || "session"} · {verb} <code>{what}</code><span :if={via}> · via {via}</span></span></div>
+          <div class={"mnr cline xrow grant-#{verb} muted"} phx-click={Phoenix.LiveView.JS.toggle_class("x-open")}><span class="mnr-ic" aria-hidden="true">🔑</span><span class="mnr-s">{@from || "session"} · {verb} <code>{what}</code><span :if={via}> · via {via}</span></span><button :if={verb == "granted" and g(@row, :policy_id) && !g(@row, :revoked_at)} type="button" class="btn ghost tiny grant-rv" phx-click="revoke" phx-value-policy={g(@row, :policy_id)} phx-value-topic={g(@row, :topic)} phx-target="#sx" data-confirm="Revoke this standing grant?">Revoke</button></div>
         <% :report -> %>
           <PoliankaWeb.ReportLive.Components.chat_item it={PoliankaWeb.ReportCard.item(@row)} />
         <% :item -> %>
@@ -456,4 +459,23 @@ defmodule PoliankaWeb.SessionLive.Components do
     </div>
     """
   end
+  attr :s, :map, required: true
+  attr :root, :boolean, default: false
+  attr :topic, :any, default: nil, doc: "topic row (its archived_at), when the page has it"
+
+  @doc "Archived chips in the session header (TS _status.html): the topic's and the session's own."
+  def archived_chips(assigns) do
+    s = assigns.s || %{}
+    t = assigns.topic || %{}
+    tarch = present?(g(s, :topic_archived)) or (assigns.root and present?(g(t, :archived_at) || g(t, :archived)))
+    assigns = assign(assigns, tarch: tarch, sarch: not assigns.root and present?(g(s, :archived_at)))
+
+    ~H"""
+    <span :if={@tarch} class="chip arch" title="hidden from the sidebar, home and pickers">archived</span>
+    <span :if={@sarch} class="chip arch" title="hidden from the tree, the manager's chat and Needs you">archived</span>
+    """
+  end
+
+  defp present?(v), do: v not in [nil, "", false, 0]
+
 end
