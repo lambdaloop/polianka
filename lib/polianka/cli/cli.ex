@@ -7,6 +7,7 @@ defmodule Polianka.CLI do
       polianka topic [name]          start or resume the topic's manager session, exec jcode on it
       polianka attach <session>      attach jcode to any local session
       polianka attach <session> --host H   remote: ssh socket forward, then jcode
+      polianka topic new <name> [--host EDGE]   create a native topic; its manager runs on EDGE
       polianka topics                list topics on this edge
       polianka socket <session>      print the daemon socket path (used by remote attach)
 
@@ -31,6 +32,7 @@ defmodule Polianka.CLI do
   def run(argv, api \\ nil) do
     api = api || Application.get_env(:polianka, :cli_sessions, Polianka.Sessions)
     case argv do
+      ["topic", "new" | rest] -> new_topic(api, rest)
       ["topic"] -> manager(api, nil)
       ["topic", name] -> manager(api, name)
       ["attach", sid] -> with {:ok, path} <- safe(fn -> api.socket_for(sid) end), do: {:exec, jcode(path)}
@@ -42,6 +44,35 @@ defmodule Polianka.CLI do
 
   defp manager(api, name) do
     with {:ok, %{socket: path}} <- safe(fn -> api.ensure_manager(name) end), do: {:exec, jcode(path)}
+  end
+
+  defp new_topic(api, args) do
+    {host, words} = take_host(args, nil, [])
+
+    case Enum.join(words, " ") |> String.trim() do
+      "" ->
+        {:error, usage()}
+
+      name ->
+        host = host || default_edge()
+
+        create =
+          if Code.ensure_loaded?(api) and function_exported?(api, :create_topic, 2),
+            do: fn -> api.create_topic(name, host: host) end,
+            else: fn -> Polianka.Topic.create(name, host: host) end
+
+        with {:ok, %{topic: t, manager: m}} <- safe(create),
+             do: {:print, "created topic #{t} on #{host} (manager #{m}); `polianka topic #{t}` to attach"}
+    end
+  end
+
+  defp take_host(["--host", h | rest], _, acc), do: take_host(rest, h, acc)
+  defp take_host([w | rest], h, acc), do: take_host(rest, h, [w | acc])
+  defp take_host([], h, acc), do: {h, Enum.reverse(acc)}
+
+  @doc false
+  def default_edge do
+    (Application.get_env(:polianka, :edge_link) || [])[:edge] || Polianka.Jcode.Daemon.edge_id()
   end
 
   defp safe(f) do
@@ -65,5 +96,5 @@ defmodule Polianka.CLI do
   defp table([]), do: "(no topics)"
   defp table(l), do: Enum.map_join(l, "\n", fn t -> "#{t[:id] || t["id"]}\t#{t[:state] || t["state"]}\t#{t[:title] || t["title"]}" end)
 
-  def usage, do: "usage: polianka topic [name] | attach <session> [--host H] | topics | socket <session>"
+  def usage, do: "usage: polianka topic [name] | topic new <name> [--host EDGE] | attach <session> [--host H] | topics | socket <session>"
 end

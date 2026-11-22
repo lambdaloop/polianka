@@ -1,0 +1,64 @@
+defmodule Polianka.Topic.NativeTest do
+  use ExUnit.Case, async: false
+
+  alias Polianka.Topic
+
+  setup_all do
+    unless Process.whereis(Polianka.Topics), do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+    unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
+    dir = Path.join(System.tmp_dir!(), "pe_native_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    store = :native_topic_store
+    start_supervised!({Polianka.EventStore, path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
+    Application.put_env(:polianka, Polianka.Topic, store: Polianka.EventStore, store_name: store, projection: Polianka.Projection, blobs: Polianka.Blobs)
+    :ok
+  end
+
+  setup do
+    me = self()
+    Application.put_env(:polianka, :native_command_sender, fn edge, id, frame ->
+      send(me, {:native, self(), edge, id, frame})
+      receive do
+        {:reply, r} -> r
+      after
+        2000 -> {:error, "no reply"}
+      end
+    end)
+    on_exit(fn -> Application.delete_env(:polianka, :native_command_sender) end)
+    :ok
+  end
+
+  defp create(name) do
+    me = self()
+    {:ok, r} = Topic.create(name, host: "edge-a", command: fn e, idem, cmd -> send(me, {:spawn, e, idem, cmd}); {:ok, "pending"} end)
+    r
+  end
+
+  test "create appends hello + manager and routes a manager spawn to the edge" do
+    %{topic: t, manager: m} = create("My Native #{System.unique_integer([:positive])}")
+    assert_receive {:spawn, "edge-a", "spawn:" <> ^m, %{"op" => "spawn", "role" => "manager", "topic" => ^t, "session" => ^m}}
+    {:ok, rows} = Topic.rows(t, "sessions")
+    assert Enum.any?(rows, &(&1["id"] == m))
+  end
+
+  test "native topic delivers commands over EdgeLink and records the result" do
+    %{topic: t, manager: m} = create("routing #{System.unique_integer([:positive])}")
+    {:ok, c} = Topic.command(t, %{"op" => "kill", "node" => m, "args" => %{"node" => m}, "actor" => "u"})
+    assert c["status"] == "sent"
+    assert_receive {:native, task, "edge-a", id, %{"op" => "kill", "node" => ^m, "topic" => ^t}}
+    assert id == c["id"]
+    send(task, {:reply, {:ok, %{"accepted" => true}}})
+    {:ok, done} = Topic.await_command(t, c["id"], 2000)
+    assert done["status"] == "ok"
+  end
+
+  test "edge refusal marks the command failed" do
+    %{topic: t, manager: m} = create("refuse #{System.unique_integer([:positive])}")
+    {:ok, c} = Topic.command(t, %{"op" => "kill", "node" => m})
+    assert_receive {:native, task, _, _, _}
+    send(task, {:reply, {:ok, %{"accepted" => false, "error" => "unknown_session"}}})
+    {:ok, done} = Topic.await_command(t, c["id"], 2000)
+    assert done["status"] == "failed" and done["error"] == "unknown_session"
+  end
+
+end

@@ -8,6 +8,7 @@ defmodule Polianka.CLITest do
     def ensure_manager(t), do: {:ok, %{socket: "/tmp/pe-run/#{t}.sock"}}
     def socket_for("s1"), do: {:ok, "/tmp/pe-run/s1.sock"}
     def socket_for(_), do: {:error, "unknown session"}
+    def create_topic(name, host: h), do: {:ok, %{topic: "t-" <> name, manager: "s_m", host: h}}
     def list_topics, do: [%{id: "t_1", title: "Edge link", state: "working"}]
   end
 
@@ -24,6 +25,12 @@ defmodule Polianka.CLITest do
     assert {:print, "t_1\tworking\tEdge link"} = CLI.run(["topics"], Api)
     assert {:error, "usage:" <> _} = CLI.run(["nope"], Api)
     assert {:error, "polianka: the edge has no session service yet"} = CLI.run(["topics"], NoSuchModule)
+  end
+
+  test "topic new creates a native topic on the given or default edge" do
+    assert {:print, "created topic t-my thing on e9 (manager s_m)" <> _} = CLI.run(["topic", "new", "my", "--host", "e9", "thing"], Api)
+    assert {:print, "created topic t-x on " <> _} = CLI.run(["topic", "new", "x"], Api)
+    assert {:error, "usage:" <> _} = CLI.run(["topic", "new"], Api)
   end
 
   test "reply format and the shell wrapper act on it" do

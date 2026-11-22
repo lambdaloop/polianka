@@ -54,6 +54,8 @@ defmodule Polianka.Topic.Server do
           ingest: Ingest.new(),
           conn: nil,
           host: nil,
+          # edge name when the topic runs on an Elixir edge (topic.hello payload "native" => true)
+          native: nil,
           hello: nil,
           ext_offline: false,
           commands: %{},
@@ -93,6 +95,7 @@ defmodule Polianka.Topic.Server do
         proj: Map.get(term, :proj) || st.proj_mod.new(),
         ingest: Map.get(term, :ingest) || Ingest.new(),
         host: Map.get(term, :host),
+        native: Map.get(term, :native),
         deleted: Map.get(term, :deleted, false),
         commands: Map.get(term, :commands, %{})
     }
@@ -140,7 +143,8 @@ defmodule Polianka.Topic.Server do
 
     case ev do
       %{"origin" => "ext", "ext_seq" => n} when is_integer(n) -> %{st | ingest: Ingest.note(st.ingest, n)}
-      %{"type" => "topic.hello", "payload" => %{"host" => h}} -> %{st | host: h}
+      %{"type" => "topic.hello", "payload" => %{"host" => h} = p} ->
+        %{st | host: h, native: if(p["native"] == true, do: p["edge"] || h, else: st.native)}
       # tombstone (hub archive.py): the topic was deleted permanently; roots are refused with 4006
       %{"type" => "topic.deleted"} -> %{st | deleted: true}
       _ -> st
@@ -252,7 +256,7 @@ defmodule Polianka.Topic.Server do
   defp maybe_checkpoint(st), do: checkpoint(st)
 
   defp checkpoint(st) do
-    term = %{proj: st.proj, ingest: st.ingest, host: st.host, commands: st.commands, deleted: st.deleted}
+    term = %{proj: st.proj, ingest: st.ingest, host: st.host, native: st.native, commands: st.commands, deleted: st.deleted}
     safe(fn -> st.store.checkpoint_put(st.store_name, st.topic, st.seq, term) end)
     %{st | since_ckpt: 0}
   end
@@ -316,7 +320,7 @@ defmodule Polianka.Topic.Server do
       dup ->
         {:reply, {:ok, dup}, st}
 
-      st.conn == nil and not q ->
+      st.conn == nil and st.native == nil and not q ->
         {:reply, {:error, :offline_node}, st}
 
       true ->
@@ -334,7 +338,13 @@ defmodule Polianka.Topic.Server do
           "gen" => nil
         }
 
-        cmd = if st.conn, do: send_cmd(st, cmd), else: cmd
+        cmd =
+          cond do
+            st.conn -> send_cmd(st, cmd)
+            st.native -> send_native(st, cmd)
+            true -> cmd
+          end
+
         {:reply, {:ok, cmd}, %{st | commands: Map.put(st.commands, cmd["id"], cmd)}}
     end
   end
@@ -625,6 +635,66 @@ defmodule Polianka.Topic.Server do
   defp send_cmd(%{conn: {pid, _}, hello: h}, c) do
     send(pid, {:ext_send, cmd_frame(c, h["gen"])})
     %{c | "status" => "sent", "gen" => h["gen"]}
+  end
+
+  # Native topics (§7): the command goes to the Elixir edge over EdgeLink. Core.command is durable
+  # and async; a task polls its status and reports back through the same :cmd_result cast as ext.
+  defp send_native(st, c) do
+    edge = st.native
+    me = self()
+    sender = Application.get_env(:polianka, :native_command_sender, &__MODULE__.native_command/3)
+
+    frame = %{"op" => c["op"], "node" => c["node"], "topic" => st.topic, "args" => c["args"], "actor" => c["actor"]}
+
+    Task.start(fn ->
+      f =
+        try do
+          case sender.(edge, c["id"], frame) do
+            {:ok, r} when is_map(r) -> %{"ok" => r["accepted"] != false, "error" => r["error"], "data" => r}
+            {:ok, r} -> %{"ok" => true, "data" => r}
+            {:error, e} -> %{"ok" => false, "error" => to_string_err(e)}
+          end
+        catch
+          k, e -> %{"ok" => false, "error" => "native_crash: #{inspect({k, e})}"}
+        end
+
+      GenServer.cast(me, {:cmd_result, nil, Map.put(f, "id", c["id"])})
+    end)
+
+    %{c | "status" => "sent"}
+  end
+
+  defp to_string_err(e) when is_binary(e), do: e
+  defp to_string_err(e) when is_atom(e), do: Atom.to_string(e)
+  defp to_string_err(e), do: inspect(e)
+
+  @doc false
+  # Default native sender: enqueue on EdgeLink.Core and poll until applied/failed/expired (30 s).
+  def native_command(edge, id, frame, timeout \\ 30_000) do
+    core = Polianka.EdgeLink.Core
+
+    case core.command(edge, "topic:" <> id, frame, timeout) do
+      {:ok, _} -> poll_native(core, "topic:" <> id, System.monotonic_time(:millisecond) + timeout)
+      other -> {:error, other}
+    end
+  end
+
+  defp poll_native(core, idem, deadline) do
+    case core.command_status(idem) do
+      %{"status" => "applied", "result" => r} ->
+        {:ok, r}
+
+      %{"status" => s} = r when s in ["failed", "expired"] ->
+        {:error, (is_map(r["result"]) && r["result"]["error"]) || s}
+
+      _ ->
+        if System.monotonic_time(:millisecond) > deadline do
+          {:error, "timeout"}
+        else
+          Process.sleep(100)
+          poll_native(core, idem, deadline)
+        end
+    end
   end
 
   defp put_cmd(st, c), do: %{st | commands: Map.put(st.commands, c["id"], c)}

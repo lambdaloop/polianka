@@ -33,6 +33,9 @@ defmodule Polianka.Topic do
     end
   end
 
+  @doc "Create a native topic hosted on an Elixir edge (`host:` required). See `Polianka.Topic.Create`."
+  defdelegate create(name, opts), to: Polianka.Topic.Create
+
   @doc "Start the topic's supervisor if needed. {:ok, server_pid} | {:error, :errored | term}."
   def ensure_started(topic, opts \\ []) when is_binary(topic) do
     case whereis(topic) do

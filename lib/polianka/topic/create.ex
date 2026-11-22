@@ -1,0 +1,68 @@
+defmodule Polianka.Topic.Create do
+  @moduledoc """
+  Native topic creation (spec §7): a topic whose sessions run on an Elixir edge.
+
+  Appends `topic.hello` (host = edge, `"native" => true`, root_session = manager) and the
+  manager's `session.spawned`, then routes a durable `spawn` (role manager) to the edge via
+  `Polianka.EdgeLink.Core.command/4`. Topic.Server marks the topic native from that hello and
+  sends UI commands over EdgeLink instead of /ws/ext.
+  """
+
+  alias Polianka.Topic
+
+  @spec create(String.t(), keyword) :: {:ok, %{topic: String.t(), manager: String.t()}} | {:error, term}
+  def create(name, opts) when is_binary(name) do
+    edge = Keyword.fetch!(opts, :host)
+    id = opts[:id] || slug(name) <> "-" <> rand(3)
+    sid = opts[:manager] || "s_" <> rand(8)
+    title = opts[:title] || name
+    task = opts[:task] || "You manage the topic \"#{title}\". Wait for Lili's instructions; use hub_post to report and hub_spawn for workers."
+    command = opts[:command] || fn e, idem, cmd -> Polianka.EdgeLink.Core.command(e, idem, cmd, 60_000) end
+
+    hello = %{
+      "type" => "topic.hello",
+      "node" => sid,
+      "payload" => %{
+        "host" => edge,
+        "edge" => edge,
+        "native" => true,
+        "root_mode" => "native",
+        "topic" => %{"id" => id, "name" => name, "title" => title, "root_session" => sid}
+      }
+    }
+
+    spawned = %{
+      "type" => "session.spawned",
+      "node" => sid,
+      "payload" => %{
+        "session" => %{"id" => sid, "name" => "manager", "parent" => nil, "depth" => 0, "kind" => "jcode", "status" => "starting", "role" => "manager"}
+      }
+    }
+
+    cmd = %{
+      "op" => "spawn",
+      "session" => sid,
+      "topic" => id,
+      "role" => "manager",
+      "name" => "manager",
+      "model" => opts[:model],
+      "spawn" => %{"task" => task, "context" => opts[:context]}
+    }
+
+    with {:ok, _} <- Topic.ensure_started(id),
+         {:ok, _} <- Topic.append(id, [hello, spawned]),
+         {:ok, _} <- command.(edge, "spawn:" <> sid, cmd) do
+      {:ok, %{topic: id, manager: sid}}
+    else
+      {:error, _} = e -> e
+      other -> {:error, other}
+    end
+  end
+
+  defp slug(name) do
+    s = name |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "-") |> String.trim("-") |> String.slice(0, 40)
+    if s == "", do: "topic", else: s
+  end
+
+  defp rand(n), do: Base.encode16(:crypto.strong_rand_bytes(n), case: :lower)
+end

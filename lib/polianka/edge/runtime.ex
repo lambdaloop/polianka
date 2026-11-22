@@ -1,0 +1,409 @@
+defmodule Polianka.Edge.Runtime do
+  @moduledoc """
+  The edge's command handler (spec §3, §5, §7): applies core commands routed over
+  the EdgeLink (`EdgeLink.Client` option `command_handler: Polianka.Edge.Runtime.handler()`)
+  to this edge's jcode sessions, and keeps a durable registry of them.
+
+  Ops (`cmd["op"]`):
+
+    * `spawn` - `session`, `topic`, `role` (default worker), `name`, `parent`,
+      `spawn` (task context done_when access), `model`, `thinking`. Takes a worktree
+      from the `Polianka.Worktrees` spare pool (workers, when `:repo` is set),
+      starts `Session.Supervisor.start/1` with the role prompt as
+      `system_prompt_append`, then sends the task card as the first message.
+    * `rpc` / `send` - `session` (or `node`), `rpc: %{type, message}` (or the fields at
+      top level, or under `args`): `prompt`, `follow_up` (queued when busy), `steer`
+      (jcode soft_interrupt when busy), `abort` (jcode cancel), `set_model`
+      (`provider`/`modelId` or `model`, plus `level`), `set_thinking_level` (`level`).
+    * `set_model` - as the rpc type of the same name.
+    * `answer_ask` - `ask`, `option` | `text` | `answers`: answers a pending jcode
+      question, else delivers `[polianka answer] ...` as a message (TS asks.ts).
+    * `complete_session` - stops the session, publishes `session.completed`.
+    * `kill` - stops the session, publishes `session.stopped`.
+    * `resume` - restarts a stopped session or resumes an errored one.
+
+  Topic.Server's native routing sends `%{"op", "node", "topic", "args"}`; `node`
+  is the session id.
+
+  `EdgeLink.Client` runs the handler synchronously in its loop, so `handle/2` only
+  validates and records (a `GenServer.call`, at most #{5_000} ms) and returns
+  `%{"accepted" => true}`; worktree, daemon start and message delivery run in
+  tasks under `Polianka.Tasks`.
+
+  Registry: `kv["sessions"]` in its own sqlite file (`:db`, default
+  `<root>/runtime.db`; edge.db is held EXCLUSIVE by the link client). On start,
+  live sessions are reattached with `Session.Boot.reattach/2` (staggered) from
+  the registry only, never by scanning worktrees.
+
+  Lifecycle events go to the core through `EdgeLink.Client.publish/4` (the path
+  Session.Server's own events use): `session.status` (running) after a start,
+  `session.resumed`, `session.stopped`, `session.completed`, and `session.status`
+  `errored` when a spawn fails.
+  """
+  use GenServer
+  require Logger
+
+  alias Polianka.EdgeStore
+  alias Polianka.Edge.Runtime.Prompts
+
+  @call_ms 5_000
+  @live ~w(starting live)
+
+  # ------------------------------------------------------------ API
+
+  @doc """
+  Options: `:name` (default `#{inspect(__MODULE__)}`), `:root` (state dir, required),
+  `:db`, `:edge`, `:jcode_bin`, `:home` (jcode home, default `<root>/home`), `:run`
+  (daemon run dir, default `<root>/run`), `:repo` (git checkout: workers get a
+  worktree from its spare pool under `:worktrees_dir`), `:cwd` (cwd without a
+  repo), `:prompts_dir`, `:policy` (merged into each session's policy),
+  `:session_opts` (extra Session.Server opts), `:boot` (reattach at start, default
+  true), `:boot_opts` (Session.Boot opts), and for tests `:start`, `:stop`,
+  `:session` (module with `send_message/2 answer/2 request/2 resume/1 info/1`),
+  `:publish` (fun sid, topic, ev), `:worktree` (fun repo, dest, branch -> {:ok, path}).
+  """
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+
+  def child_spec(opts),
+    do: %{id: Keyword.get(opts, :name, __MODULE__), start: {__MODULE__, :start_link, [opts]}, type: :worker}
+
+  @doc "The `EdgeLink.Client` `:command_handler` fun for `server`."
+  def handler(server \\ __MODULE__), do: fn cmd -> handle(server, cmd) end
+
+  @doc "Apply one command. Returns quickly: `%{\"accepted\" => true, ...}` or `%{\"accepted\" => false, \"error\" => ...}`."
+  def handle(server \\ __MODULE__, cmd) do
+    GenServer.call(server, {:cmd, cmd}, @call_ms)
+  catch
+    :exit, e -> %{"accepted" => false, "error" => "runtime unavailable: #{inspect(e, limit: 5)}"}
+  end
+
+  @doc "Registry: session id -> spec map."
+  def sessions(server \\ __MODULE__), do: GenServer.call(server, :sessions, @call_ms)
+
+  # ------------------------------------------------------------ server
+
+  @impl true
+  def init(opts) do
+    root = Keyword.fetch!(opts, :root)
+    File.mkdir_p!(root)
+    # trap exits so terminate/2 closes the sqlite handle (a restart would otherwise hit 'database is locked')
+    Process.flag(:trap_exit, true)
+    db = EdgeStore.open(opts[:db] || Path.join(root, "runtime.db"))
+    sessions = EdgeStore.kv_get(db, "sessions") || %{}
+    st = %{o: opts, db: db, root: root, sessions: sessions, tasks: %{}}
+    if Keyword.get(opts, :boot, true), do: {:ok, st, {:continue, :boot}}, else: {:ok, st}
+  end
+
+  @impl true
+  def handle_continue(:boot, st) do
+    live = st.sessions |> Map.values() |> Enum.filter(&(&1["status"] in @live)) |> Enum.sort_by(& &1["id"])
+    {ready, half} = Enum.split_with(live, &is_binary(&1["cwd"]))
+    specs = Enum.map(ready, &session_opts(st, &1))
+    o = st.o
+    if specs != [] do
+      boot = Keyword.merge([start: start_fun(o), edge: o[:edge]], o[:boot_opts] || [])
+      Task.Supervisor.start_child(Polianka.Tasks, fn ->
+        r = Polianka.Session.Boot.reattach(specs, boot)
+        Logger.info("edge runtime: reattached #{length(r.started)} sessions")
+      end)
+    end
+    # a spawn that never got its cwd: run it again (idempotent on the session id)
+    st = Enum.reduce(half, st, fn s, st -> launch(st, s, false) end)
+    {:noreply, st}
+  end
+
+  @impl true
+  def handle_call(:sessions, _f, st), do: {:reply, st.sessions, st}
+
+  def handle_call({:cmd, cmd}, _f, st) when is_map(cmd) do
+    {reply, st} =
+      try do
+        apply_cmd(cmd["op"], cmd, st)
+      rescue
+        e -> {err(Exception.message(e)), st}
+      end
+    {:reply, reply, st}
+  end
+
+  def handle_call({:cmd, _}, _f, st), do: {:reply, err("bad command"), st}
+
+  @impl true
+  def handle_info({:spawned, sid, attrs}, st) do
+    st = update(st, sid, attrs)
+    s = st.sessions[sid]
+    if s && attrs["status"] == "live", do: publish(st, s, "session.status", %{"status" => "running"})
+    if s && attrs["status"] == "failed", do: publish(st, s, "session.status", %{"status" => "errored", "status_detail" => attrs["error"]})
+    {:noreply, st}
+  end
+
+  def handle_info(_m, st), do: {:noreply, st}
+
+  @impl true
+  def terminate(_r, st), do: EdgeStore.close(st.db)
+
+  # ------------------------------------------------------------ ops
+
+  defp apply_cmd("spawn", c, st) do
+    sid = c["session"]
+    cond do
+      not is_binary(sid) or sid == "" -> {err("spawn: session required"), st}
+      match?(%{"status" => s} when s in @live, st.sessions[sid]) -> {ok(%{"session" => sid, "dup" => true}), st}
+      true ->
+        s =
+          %{"id" => sid, "topic" => c["topic"] || sid, "role" => c["role"] || "worker", "name" => c["name"] || sid,
+            "parent" => c["parent"], "spawn" => c["spawn"], "model" => c["model"], "thinking" => c["thinking"],
+            "status" => "starting", "at" => now()}
+          |> reject_nil()
+        st = put(st, s)
+        {ok(%{"session" => sid}), launch(st, s, true)}
+    end
+  end
+
+  defp apply_cmd(op, c, st) when op in ["rpc", "send"] do
+    r = c["rpc"] || get_in(c, ["args", "rpc"]) || c["args"] || c
+    with_live(c, st, fn s -> run(st, fn -> rpc(st, s, r) end) end)
+  end
+
+  defp apply_cmd(op, c, st) when op in ["set_model", "set_thinking_level"] do
+    r = Map.merge(c["args"] || %{}, Map.take(c, ~w(provider modelId model level)))
+    with_live(c, st, fn s -> run(st, fn -> rpc(st, s, Map.put(r, "type", op)) end) end)
+  end
+
+  defp apply_cmd("answer_ask", c, st) do
+    a = Map.merge(c["args"] || %{}, Map.take(c, ~w(ask option text answers)))
+    with_live(c, st, fn s ->
+      text = Prompts.answer_text(a)
+      m = mod(st)
+      run(st, fn ->
+        case m.answer(s["id"], text) do
+          :ok -> :ok
+          _ -> m.send_message(s["id"], text)
+        end
+      end)
+    end)
+  end
+
+  defp apply_cmd(op, c, st) when op in ["complete_session", "kill"] do
+    sid = sid(c)
+    case st.sessions[sid] do
+      nil -> {err("#{op}: unknown session #{inspect(sid)}"), st}
+      s ->
+        stop_fun(st.o).(sid)
+        {status, type, p} =
+          if op == "kill",
+            do: {"killed", "session.stopped", %{"reason" => "killed"}},
+            else: {"completed", "session.completed", reject_nil(%{"outcome" => get_in(c, ["args", "outcome"]) || c["outcome"]})}
+        st = update(st, sid, %{"status" => status})
+        publish(st, s, type, p)
+        {ok(%{"session" => sid, "status" => status}), st}
+    end
+  end
+
+  defp apply_cmd("resume", c, st) do
+    sid = sid(c)
+    case st.sessions[sid] do
+      nil -> {err("resume: unknown session #{inspect(sid)}"), st}
+      %{"cwd" => _} = s ->
+        m = mod(st)
+        start = start_fun(st.o)
+        opts = session_opts(st, s)
+        run(st, fn ->
+          case start.(opts) do
+            {:error, {:already_started, _}} -> m.resume(sid)
+            r -> r
+          end
+        end)
+        st = update(st, sid, %{"status" => "live"})
+        publish(st, s, "session.resumed", %{"reason" => "resumed"})
+        {ok(%{"session" => sid}), st}
+      s ->
+        {ok(%{"session" => sid}), launch(update(st, sid, %{"status" => "starting"}), s, false)}
+    end
+  end
+
+  defp apply_cmd(op, _c, st), do: {err("unknown op #{inspect(op)}"), st}
+
+  # ------------------------------------------------------------ spawn
+
+  # worktree + start + task card, off the GenServer; result back as {:spawned, sid, attrs}
+  defp launch(st, s, first?) do
+    me = self()
+    o = st.o
+    sid = s["id"]
+    opts0 = session_opts(st, s)
+    m = mod(st)
+
+    Task.Supervisor.start_child(Polianka.Tasks, fn ->
+      r =
+        try do
+          with {:ok, cwd} <- workdir(o, st.root, s),
+               opts = opts0 |> Keyword.put(:cwd, cwd) |> with_policy(o, s, cwd),
+               {:ok, _} <- started(start_fun(o).(opts)) do
+            send(me, {:spawned, sid, %{"cwd" => cwd, "status" => "live"}})
+            if first? and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""],
+              do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
+            :ok
+          end
+        rescue
+          e -> {:error, Exception.message(e)}
+        catch
+          k, e -> {:error, "#{k}: #{inspect(e, limit: 10)}"}
+        end
+
+      with {:error, e} <- r do
+        Logger.warning("edge runtime: spawn #{sid} failed: #{inspect(e)}")
+        send(me, {:spawned, sid, %{"status" => "failed", "error" => inspect(e, limit: 10)}})
+      end
+    end)
+
+    st
+  end
+
+  defp started({:ok, pid}), do: {:ok, pid}
+  defp started({:error, {:already_started, pid}}), do: {:ok, pid}
+  defp started(e), do: {:error, e}
+
+  defp workdir(o, root, s) do
+    cond do
+      is_binary(s["cwd"]) -> {:ok, s["cwd"]}
+      o[:repo] && s["role"] not in ["manager", "root"] ->
+        dest = Path.join(o[:worktrees_dir] || Path.join(root, "worktrees"), s["id"])
+        branch = "pe/" <> s["id"]
+        case o[:worktree] do
+          f when is_function(f, 3) -> f.(o[:repo], dest, branch)
+          nil -> worktree(o[:repo], dest, branch)
+        end
+      o[:repo] -> {:ok, o[:repo]}
+      o[:cwd] -> {:ok, o[:cwd]}
+      true ->
+        d = Path.join([root, "work", s["id"]])
+        File.mkdir_p!(d)
+        {:ok, d}
+    end
+  end
+
+  defp worktree(repo, dest, branch) do
+    case Polianka.Worktrees.spawn(repo, dest, branch, owner: Process.whereis(__MODULE__) || self()) do
+      {:ok, %{path: p}} -> {:ok, p}
+      {:pending, h} ->
+        case Polianka.Worktrees.await(repo, h, 300_000) do
+          {:ok, %{path: p}} -> {:ok, p}
+          {:ok, _} -> {:ok, dest}
+          e -> e
+        end
+      e -> e
+    end
+  end
+
+  defp session_opts(st, s) do
+    o = st.o
+    home = o[:home] || Path.join(st.root, "home")
+    File.mkdir_p!(home)
+    base = [
+      id: s["id"], topic: s["topic"], role: s["role"], home: home,
+      run: o[:run] || Path.join(st.root, "run"), jcode_bin: o[:jcode_bin],
+      cwd: s["cwd"]
+    ]
+    base = if s["cwd"], do: with_policy(base, o, s, s["cwd"]), else: base
+    Keyword.merge(base, o[:session_opts] || []) |> Enum.reject(fn {_, v} -> v == nil end)
+  end
+
+  defp with_policy(opts, o, s, cwd) do
+    writes = if s["role"] in ["manager", "root"], do: [], else: [cwd]
+    p = Map.merge(%{writes: writes}, o[:policy] || %{})
+    Keyword.put(opts, :policy, Map.put(p, :system_prompt_append, Prompts.for_role(s["role"], o)))
+  end
+
+  # ------------------------------------------------------------ rpc
+
+  @doc false
+  def rpc_requests(r) do
+    level = r["level"] || r["thinking"]
+    case r["type"] do
+      t when t in ["prompt", "follow_up", nil] -> [{:send, r["message"]}]
+      "steer" -> [{:steer, r["message"]}]
+      "abort" -> [{:request, %{req: "cancel"}}]
+      "set_thinking_level" -> [{:request, %{req: "set_reasoning_effort", effort: level}}]
+      "set_model" ->
+        model = r["model"] || Enum.join(Enum.reject([r["provider"], r["modelId"]], &is_nil/1), "/")
+        [{:request, %{req: "set_model", model: model}}] ++
+          if(level, do: [{:request, %{req: "set_reasoning_effort", effort: level}}], else: [])
+      t -> [{:error, "unknown rpc type #{inspect(t)}"}]
+    end
+  end
+
+  defp rpc(st, s, r) do
+    m = mod(st)
+    id = s["id"]
+    for req <- rpc_requests(r) do
+      case req do
+        {:send, msg} when is_binary(msg) -> m.send_message(id, msg)
+        {:steer, msg} when is_binary(msg) ->
+          case safe_info(m, id) do
+            %{status: :idle} -> m.send_message(id, msg)
+            _ -> m.request(id, %{req: "soft_interrupt", content: msg, urgent: false})
+          end
+        {:request, body} -> m.request(id, body)
+        other -> Logger.warning("edge runtime: rpc #{id} skipped #{inspect(other)}")
+      end
+    end
+  end
+
+  defp safe_info(m, id), do: (try do m.info(id) catch _, _ -> nil end)
+
+  # ------------------------------------------------------------ helpers
+
+  defp with_live(c, st, f) do
+    sid = sid(c)
+    case st.sessions[sid] do
+      nil -> {err("unknown session #{inspect(sid)}"), st}
+      %{"status" => s} when s not in @live -> {err("session #{sid} is #{s}"), st}
+      s -> f.(s); {ok(%{"session" => sid}), st}
+    end
+  end
+
+  defp run(_st, f) do
+    {:ok, _} = Task.Supervisor.start_child(Polianka.Tasks, fn ->
+      try do
+        f.()
+      catch
+        k, e -> Logger.warning("edge runtime: command task #{k}: #{inspect(e, limit: 10)}")
+      end
+    end)
+    :ok
+  end
+
+  defp sid(c), do: c["session"] || c["node"]
+
+  defp mod(st), do: st.o[:session] || Polianka.Session.Server
+  defp start_fun(o), do: o[:start] || (&Polianka.Session.Supervisor.start/1)
+  defp stop_fun(o), do: o[:stop] || (&Polianka.Session.Supervisor.stop/1)
+
+  defp publish(st, s, type, payload) do
+    ev = %{"type" => type, "node" => s["id"], "payload" => payload}
+    case st.o[:publish] do
+      f when is_function(f, 3) -> f.(s["id"], s["topic"], ev)
+      _ ->
+        link = st.o[:link] || Polianka.EdgeLink.Client
+        if is_pid(link) or Process.whereis(link), do: Polianka.EdgeLink.Client.publish(link, s["id"], s["topic"], ev)
+    end
+  end
+
+  defp put(st, s) do
+    sessions = Map.put(st.sessions, s["id"], s)
+    :ok = EdgeStore.kv_put(st.db, "sessions", sessions)
+    %{st | sessions: sessions}
+  end
+
+  defp update(st, sid, attrs) do
+    case st.sessions[sid] do
+      nil -> st
+      s -> put(st, Map.merge(s, attrs))
+    end
+  end
+
+  defp ok(m), do: Map.put(m, "accepted", true)
+  defp err(e), do: %{"accepted" => false, "error" => e}
+  defp reject_nil(m), do: m |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
+  defp now, do: System.os_time(:millisecond)
+end

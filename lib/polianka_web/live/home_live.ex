@@ -10,7 +10,7 @@ defmodule PoliankaWeb.HomeLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    socket = socket |> assign(:page_title, "polianka") |> assign(:load_error, nil)
+    socket = socket |> assign(:page_title, "polianka") |> assign(:load_error, nil) |> assign(:new_topic_msg, nil)
 
     socket =
       if Map.has_key?(socket.assigns, :side) do
@@ -54,6 +54,32 @@ defmodule PoliankaWeb.HomeLive do
 
   def handle_info(_, socket), do: {:noreply, socket}
 
+  # Native topic (spec §7): the manager runs on this node's edge (or :home_topic_edge).
+  @impl true
+  def handle_event("new_topic", %{"name" => name}, socket) do
+    name = String.trim(name || "")
+    host = Application.get_env(:polianka, :home_topic_edge) || Polianka.CLI.default_edge()
+    create = Application.get_env(:polianka, :home_topic_create, &Polianka.Topic.create/2)
+
+    msg =
+      cond do
+        name == "" ->
+          "Name required"
+
+        true ->
+          case (try do
+                  create.(name, host: host)
+                catch
+                  k, e -> {:error, {k, e}}
+                end) do
+            {:ok, %{topic: t}} -> "Created #{t} on #{host}"
+            {:error, e} -> "Could not create topic: #{inspect(e)}"
+          end
+      end
+
+    {:noreply, assign(socket, :new_topic_msg, msg)}
+  end
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -94,6 +120,14 @@ defmodule PoliankaWeb.HomeLive do
           <div id="home-tree" class="ht-tree" role="tree" aria-label="Topics and sessions" phx-hook="HomeTree">
             <.hnode :for={t <- @tree} n={t} />
           </div>
+        </section>
+        <section class="ht-sec" id="new-topic" aria-label="New topic">
+          <div class="ht-h">New topic</div>
+          <form id="new-topic-form" phx-submit="new_topic" class="ht-new">
+            <input type="text" name="name" placeholder="Topic name" required autocomplete="off" />
+            <button type="submit">Create</button>
+          </form>
+          <p :if={@new_topic_msg} class="small" id="new-topic-msg">{@new_topic_msg}</p>
         </section>
       </div>
     </Layouts.app>

@@ -89,6 +89,8 @@ defmodule Polianka.Session.Server do
   end
   def resume(id), do: :gen_statem.call(via(id), :resume, 5_000)
   def info(id), do: :gen_statem.call(via(id), :info, 5_000)
+  @doc "Send a raw jcode request for this session (`%{req: \"cancel\"}`, `set_model`, `soft_interrupt`, ...)."
+  def request(id, body), do: :gen_statem.call(via(id), {:request, body}, 5_000)
   def subscribe(id), do: :gen_statem.call(via(id), {:subscribe, self()}, 5_000)
 
   @doc "Owner token for this session: 32 random chars, persisted in the session home."
@@ -238,6 +240,14 @@ defmodule Polianka.Session.Server do
 
   def handle_event({:call, from}, :resume, _st, _d), do: {:keep_state_and_data, [{:reply, from, :ok}]}
 
+  # raw jcode session request (cancel, soft_interrupt, set_model, set_reasoning_effort): fire and forget
+  def handle_event({:call, from}, {:request, body}, st, d) when st not in [:connecting, :errored] and d.jsid != nil do
+    Conn.cast(d.conn, Map.put(body, :session_id, d.jsid))
+    {:keep_state_and_data, [{:reply, from, :ok}]}
+  end
+
+  def handle_event({:call, from}, {:request, _}, st, _d), do: {:keep_state_and_data, [{:reply, from, {:error, {:not_connected, st}}}]}
+
   def handle_event({:call, from}, :info, st, d) do
     i = Map.take(d, [:id, :jsid, :events, :turns, :run, :home, :published, :dropped, :swaps])
         |> Map.merge(%{status: st, guard: Guard.version(), reattach: d.info[:reattach] || false,
@@ -355,8 +365,16 @@ defmodule Polianka.Session.Server do
 
   @doc false
   def tools(policy, role \\ nil) do
-    t = %{"gate" => true, "system_prompt_append" => "You run under polianka-elixir.", "custom" => custom_specs(role)}
+    t = %{"gate" => true, "system_prompt_append" => prompt_append(policy), "custom" => custom_specs(role)}
     if policy[:enabled], do: Map.put(t, "enabled", policy[:enabled]), else: t
+  end
+
+  defp prompt_append(policy) do
+    case policy[:system_prompt_append] do
+      p when is_binary(p) and p != "" ->
+        String.slice(String.trim("You run under polianka-elixir.\n\n" <> String.replace(p, <<0>>, "")), 0, 60_000)
+      _ -> "You run under polianka-elixir."
+    end
   end
 
   defp custom_specs(role) do
