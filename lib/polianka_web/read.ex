@@ -138,7 +138,7 @@ defmodule PoliankaWeb.Read do
 
     with {:ok, rows} <- q(sql, params, t) do
       more = length(rows) > limit
-      entries = rows |> Enum.take(limit) |> Enum.map(fn [d] -> JSON.decode!(d) end) |> Enum.reverse()
+      entries = rows |> Enum.take(limit) |> Enum.map(fn [d] -> d |> JSON.decode!() |> clean_entry() end) |> Enum.reverse()
       cursor = if more and entries != [], do: hd(entries)["ord"], else: nil
       {:ok, %{entries: entries, cursor: cursor}}
     end
@@ -335,10 +335,21 @@ defmodule PoliankaWeb.Read do
         "json_extract(data, '$.kind') IN ('user', 'assistant_text') ORDER BY json_extract(data, '$.ord') DESC LIMIT 6"
 
     case q(sql, [nid], t) do
-      {:ok, rows} -> rows |> Enum.map(fn [d] -> JSON.decode!(d) end) |> Enum.reverse()
+      {:ok, rows} -> rows |> Enum.map(fn [d] -> d |> JSON.decode!() |> clean_entry() end) |> Enum.reverse()
       _ -> []
     end
   end
+
+  @doc false
+  # jcode's model-facing `[context-ref: m…]` labels never reach the page (older entries were stored with them)
+  def clean_entry(%{} = e) do
+    e = if is_binary(e["text"]), do: Map.update!(e, "text", &Polianka.ContextRef.strip/1), else: e
+    case e["body"] do
+      %{"text" => t} = b when is_binary(t) -> Map.put(e, "body", Map.put(b, "text", Polianka.ContextRef.strip(t)))
+      _ -> e
+    end
+  end
+  def clean_entry(e), do: e
 
   @doc """
   Model picker data for `nid`: `%{models: [catalog entry], current: model, thinking: level, effort, error: nil | msg}`.

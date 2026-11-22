@@ -275,7 +275,7 @@ defmodule Polianka.Session.Server do
 
   # ------------------------------------------------------------ jcode frames
 
-  def handle_event(:info, {:jcode, _conn, ev}, st, d), do: frame(ev, st, note_tool(%{d | events: d.events + 1}, ev))
+  def handle_event(:info, {:jcode, _conn, ev}, st, d), do: frame(ev, st, note_tool(%{d | events: d.events + 1}, ev) |> foreign_activity(ev, st))
 
   def handle_event(:info, {:gate_done, cid, t0, decision}, _st, d) do
     gate_reply(d, cid, t0, decision, :tracked)
@@ -539,11 +539,17 @@ defmodule Polianka.Session.Server do
   # A turn we did not start (a TUI attached to the same daemon): fetch the history so the
   # prompt reaches the hub transcript too.
   defp frame(%{"ev" => "session_status", "status" => "running"} = ev, :idle, d),
-    do: {:next_state, :working, d |> fanout(ev) |> Map.put(:foreign_turn, true) |> request_history()}
-  defp frame(%{"ev" => "text_delta"} = ev, _st, d), do: {:keep_state, fanout(%{d | text: [d.text | [ev["text"] || ""]]}, ev)}
+    do: {:next_state, :working, fanout(d, ev)}
+  defp frame(%{"ev" => "text_delta"} = ev, _st, d) do
+    raw = ev["text"] || ""
+    {safe, held} = Polianka.ContextRef.push(Map.get(d, :ctx_held, ""), raw)
+    d = Map.put(%{d | text: [d.text | [raw]]}, :ctx_held, held)
+    {:keep_state, if(safe == "", do: d, else: fanout(d, Map.put(ev, "text", safe)))}
+  end
 
   defp frame(%{"ev" => "text_done"} = ev, _st, d) do
-    text = ev["text"] || IO.iodata_to_binary(d.text)
+    text = Polianka.ContextRef.strip(ev["text"] || IO.iodata_to_binary(d.text))
+    d = Map.put(d, :ctx_held, "")
     h = :crypto.hash(:sha256, [d.jsid || "", to_string(d.turns), text]) |> Base.encode16(case: :lower) |> binary_part(0, 16)
     {:keep_state, fanout(%{d | text: []}, ev |> Map.put("text", text) |> Map.put_new("id", "#{d.jsid}:text:#{h}"))}
   end
@@ -552,6 +558,7 @@ defmodule Polianka.Session.Server do
     # the durable event carries the call's name and input so core can render the tool call
     {t, tin} = Map.pop(d.tool_in, cid)
     ev = ev |> Map.put_new("id", "#{d.jsid}:tool_done:#{cid}") |> put_tool(t)
+    ev = if is_binary(ev["output"]), do: Map.update!(ev, "output", &Polianka.ContextRef.strip/1), else: ev
     {:keep_state, fanout(%{d | tool_in: tin}, ev)}
   end
 
@@ -594,12 +601,21 @@ defmodule Polianka.Session.Server do
   # Durable record of the prompt (message_accepted carries no content); id is deterministic
   # per turn and text so a re-emit after restart dedups in core.
   defp user_event(d, msg) do
-    text = msg_text(msg)
+    text = Polianka.ContextRef.strip(msg_text(msg))
     h = :crypto.hash(:sha256, [d.jsid || "", to_string(d.turns), text]) |> Base.encode16(case: :lower) |> binary_part(0, 16)
     ev = %{"ev" => "user", "id" => "#{d.jsid}:user:#{h}", "session_id" => d.jsid, "text" => text}
     d = Map.put(d, :own_sent, Enum.take([text | Map.get(d, :own_sent, [])], 20))
     fanout(d, if(is_map(msg) and msg["cmd_id"], do: Map.put(ev, "cmd_id", msg["cmd_id"]), else: ev))
   end
+
+  # Turn activity while idle means another client (a TUI on the daemon socket) started a turn:
+  # jcode does not send that client's prompt, so read it from the history (again at turn_done).
+  @turn_activity ~w(text_delta text_done tool_start tool_exec reasoning_delta session_status message_accepted)
+  defp foreign_activity(d, %{"ev" => e} = ev, :idle) when e in @turn_activity do
+    if Map.get(d, :foreign_turn) == true or (e == "session_status" and ev["status"] != "running"),
+      do: d, else: d |> Map.put(:foreign_turn, true) |> request_history()
+  end
+  defp foreign_activity(d, _ev, _st), do: d
 
   defp request_history(%{conn: c, jsid: j} = d) when c != nil and is_binary(j) do
     case Conn.request(c, %{req: "get_history", session_id: j}) do
@@ -616,7 +632,8 @@ defmodule Polianka.Session.Server do
   # seen index count; with no baseline yet, only the newest one (the prompt of this turn).
   # Ids are per history index, so a re-fetch never duplicates.
   def foreign_users(d, msgs) do
-    users = for {%{"role" => "user", "content" => t}, i} <- Enum.with_index(msgs), is_binary(t), String.trim(t) != "", do: {i, t}
+    users = for {%{"role" => "user", "content" => t0}, i} <- Enum.with_index(msgs), is_binary(t0),
+                t = Polianka.ContextRef.strip(t0), String.trim(t) != "", do: {i, t}
     seen = Map.get(d, :hist_seen)
     fresh = case seen do
       nil -> Enum.take(users, -1)
