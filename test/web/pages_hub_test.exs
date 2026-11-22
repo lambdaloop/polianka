@@ -79,8 +79,15 @@ defmodule PoliankaWeb.PagesHubTest do
     assert SessionModels.default_for(nil, "build") == {"sonnet", "high"}
     assert v |> element("#models-form") |> render_submit(%{"thinking_ops" => "max"}) =~ "thinking must be"
 
-    v |> element("#toggle-data-saver") |> render_click()
-    assert HubSettings.get("data_saver:lili") == true
+    assert render(v) =~ ~s(data-ds-mode="auto")
+    v |> element("#ds-on") |> render_click()
+    assert HubSettings.get("data_saver:lili") == "on"
+    assert render(v) =~ ~s(data-ds-mode="on")
+    v |> element("#ds-off") |> render_click()
+    assert HubSettings.get("data_saver:lili") == "off"
+    # 112: app.js consumes the stored mode (localStorage plk.ds, cookie plk_ds, html.data-saver)
+    js = File.read!(Path.join(:code.priv_dir(:polianka), "static/app.js"))
+    assert js =~ "[data-ds-mode]" and js =~ "plk_ds=" and js =~ "data-saver"
   end
 
   test "settings: sign-ins list, sign out other devices revokes them", %{conn: conn} do
