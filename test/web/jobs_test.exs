@@ -37,6 +37,17 @@ defmodule PoliankaWeb.JobsTest do
     refute tip =~ "old"
   end
 
+  test "pi sub-agent row silent for a day is not live, a quiet swarm worker still is" do
+    pi = %{"id" => "01a1e5ff", "node" => "n1", "kind" => "agent", "name" => "reader", "status" => "running",
+      "started_at" => iso(@now - 3 * 86_400), "last_activity_at" => iso(@now - 2 * 86_400)}
+    fresh = %{pi | "id" => "01b", "last_activity_at" => iso(@now - 60)}
+    sw = %{pi | "id" => "swarm:q"}
+    assert %{"live" => false, "dot" => "stale"} = Jobs.sub(pi, true, @now)
+    assert %{"live" => true} = Jobs.sub(fresh, true, @now)
+    assert %{"live" => true} = Jobs.sub(sw, true, @now)
+    assert Jobs.badges(@sessions, true, [], [pi, fresh, sw], @now)["n1"].n == 2
+  end
+
   test "offline topic runs nothing, idle worker counts" do
     assert Jobs.badges(@sessions, false, [], subs(), @now) == %{}
     s = [%{"id" => "i", "node" => "n1", "kind" => "agent", "name" => "w", "status" => "idle"}]

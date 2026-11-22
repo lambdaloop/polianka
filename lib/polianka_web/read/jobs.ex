@@ -91,8 +91,16 @@ defmodule PoliankaWeb.Read.Jobs do
   @doc "Decorate a subagents row (TS subagents._decorate): live, stale, elapsed_s, task_line, dot."
   def sub(r, online, now \\ now_s()) do
     st = s(g(r, :status))
-    live = st in @live and online and not truthy?(g(r, :deleted))
-    stale = st in @live and not online
+    # pi sub-agent rows are never reconciled by the host (bg:/swarm: rows are): one silent for a day is a
+    # leftover of a restarted session, not a running job.
+    lost = st in @live and not String.starts_with?(s(g(r, :id)), ["bg:", "swarm:"]) and
+      (case unix(g(r, :last_activity_at)) || unix(g(r, :started_at)) do
+        nil -> false
+        t -> now - t > @day
+      end)
+
+    live = st in @live and online and not lost and not truthy?(g(r, :deleted))
+    stale = st in @live and (not online or lost)
 
     elapsed =
       case unix(g(r, :started_at)) do
