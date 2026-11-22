@@ -1,69 +1,112 @@
 # Evaluated inside the running node by scripts/hot-reload.sh (via `bin/polianka rpc`).
 # Binding: new_ebin (charlist dir of the new release's polianka ebin), mods (list of module name strings
-# whose .beam changed or is new), apply (true loads, false only checks).
-# Returns {:ok, loaded} | {:restart, reasons}. Refuses (restart instead) when a change is unsafe to load live:
+# whose .beam changed or is new), apply (true loads, false only checks), new_structs (see below), watch_s (seconds of post-load watch, 0 = none).
+# Returns {:ok, loaded} | {:restart, reasons}. The decision is Polianka.HotLoad.Decide.preload/1 (pure, unit tested).
+# Refuses (restart instead) when a change is unsafe to load live:
 #   - the application callback module or a supervisor (the tree shape lives in running processes)
 #   - a process module whose @vsn changed (its state needs code_change; a restart rebuilds it)
+#   - a struct whose keys changed while running processes hold it in their state, unless the holding
+#     process module exports code_change/3 (then it is called via :sys.change_code after the load)
 #   - old code still running from a previous load (soft_purge fails)
+# After a load it starts Polianka.HotLoad.Watch (Logger/crash report watch) for watch_s seconds; the script polls it.
 new_ebin = Keyword.fetch!(binding(), :new_ebin)
 mods = Keyword.fetch!(binding(), :mods)
 apply? = Keyword.fetch!(binding(), :apply)
+watch_s = Keyword.get(binding(), :watch_s, 0)
 
 beam = fn m -> Path.join(to_string(new_ebin), m <> ".beam") end
 
-attrs_new = fn m ->
+# The decision modules come from the NEW release (they may not exist in the running one yet). Pure, so safe to load first.
+for m <- ["Elixir.Polianka.HotLoad.Decide", "Elixir.Polianka.HotLoad.Watch"], File.exists?(beam.(m)) do
+  mod = String.to_atom(m)
+  if m in mods or :code.is_loaded(mod) == false do
+    :code.soft_purge(mod)
+    {:ok, bin} = File.read(beam.(m))
+    {:module, ^mod} = :code.load_binary(mod, String.to_charlist(beam.(m)), bin)
+  end
+end
+
+alias Polianka.HotLoad.Decide
+
+chunks = fn m ->
   {:ok, {_, [attributes: a]}} = :beam_lib.chunks(String.to_charlist(beam.(m)), [:attributes])
   a
 end
 
-behaviours = fn a -> Keyword.get_values(a, :behaviour) |> List.flatten() end
-process_behaviours = [:gen_server, :gen_statem, GenServer, :gen_event]
-# an explicit @vsn is a small integer; without one the compiler sets the module md5 (changes every build)
-explicit = fn v -> match?([n] when is_integer(n) and n < 1_000_000, v) end
+# struct keys per changed module in the NEW release, computed by hot-reload.sh in a separate `bin/polianka eval`
+# VM (release beams carry no debug_info): %{module => sorted keys}; a module missing from it defines no struct.
+# nil (binding absent or the eval failed) = unknown, treated as unchanged.
+new_structs = Keyword.get(binding(), :new_structs)
 
-checks =
+# processes of this application: their callback module and state (bounded :sys.get_state)
+procs =
+  for pid <- Process.list(),
+      {:dictionary, d} <- [Process.info(pid, :dictionary) || {:dictionary, []}],
+      {m, _, _} <- [Keyword.get(d, :"$initial_call")],
+      is_atom(m),
+      String.starts_with?(Atom.to_string(m), ["Elixir.Polianka", "Elixir.PoliankaWeb"]),
+      state <- [(try do :sys.get_state(pid, 500) catch _, _ -> :__no_state end)],
+      state != :__no_state,
+      do: {pid, m, state}
+
+infos =
   for m <- mods do
     mod = String.to_atom(m)
-    a = attrs_new.(m)
-    bs = behaviours.(a)
+    a = chunks.(m)
     loaded? = :code.is_loaded(mod) != false
+    old_struct = if loaded? and function_exported?(mod, :__struct__, 0), do: Decide.struct_keys(mod.__struct__()), else: nil
+    new_struct = if is_map(new_structs), do: Map.get(new_structs, mod), else: old_struct
+    live = if old_struct, do: Decide.live_structs(procs, [mod]), else: %{}
+    owners = for {_, o} <- Map.get(live, mod, []), uniq: true, do: o
 
-    old_vsn = if loaded?, do: Keyword.get(mod.module_info(:attributes), :vsn), else: nil
-    new_vsn = Keyword.get(a, :vsn)
-
-    cond do
-      mod == Polianka.Application -> {:restart, "#{m}: application callback"}
-      Enum.any?(bs, &(&1 in [:supervisor, Supervisor, DynamicSupervisor])) -> {:restart, "#{m}: supervisor"}
-      loaded? and old_vsn != new_vsn and Enum.any?(bs, &(&1 in process_behaviours)) and
-          (explicit.(old_vsn) or explicit.(new_vsn)) ->
-        {:restart, "#{m}: @vsn changed #{inspect(old_vsn)} -> #{inspect(new_vsn)} (state needs code_change)"}
-      loaded? and :erlang.check_old_code(mod) and not :code.soft_purge(mod) -> {:restart, "#{m}: old code still running"}
-      true -> {:ok, mod}
-    end
+    %{
+      mod: mod,
+      behaviours: Keyword.get_values(a, :behaviour) |> List.flatten(),
+      loaded?: loaded?,
+      old_vsn: if(loaded?, do: Keyword.get(mod.module_info(:attributes), :vsn)),
+      new_vsn: Keyword.get(a, :vsn),
+      old_struct: old_struct,
+      new_struct: new_struct,
+      live_structs: live,
+      code_change?: Enum.filter(owners, &function_exported?(&1, :code_change, 3)),
+      old_code_blocked?: loaded? and :erlang.check_old_code(mod) and not :code.soft_purge(mod)
+    }
   end
 
-case for({:restart, r} <- checks, do: r) do
-  [] ->
-    mods_ok = for {:ok, mod} <- checks, do: mod
+case Decide.preload_all(infos) do
+  {:ok, mods_ok} when apply? ->
+    # point the app's code path (and priv_dir) at the new release, then load every changed module
+    :code.replace_path(:polianka, new_ebin)
 
-    if apply? do
-      # point the app's code path (and priv_dir) at the new release, then load every changed module
-      :code.replace_path(:polianka, new_ebin)
+    loaded =
+      for mod <- mods_ok do
+        file = String.to_charlist(beam.(Atom.to_string(mod)))
+        {:ok, bin} = File.read(file)
+        :code.soft_purge(mod)
+        {:module, ^mod} = :code.load_binary(mod, file, bin)
+        mod
+      end
 
-      loaded =
-        for mod <- mods_ok do
-          file = String.to_charlist(beam.(Atom.to_string(mod)))
-          {:ok, bin} = File.read(file)
-          :code.soft_purge(mod)
-          {:module, ^mod} = :code.load_binary(mod, file, bin)
-          mod
-        end
-
-      {:ok, loaded}
-    else
-      {:ok, mods_ok}
+    # structs that changed under processes whose module has code_change/3: migrate their state now
+    for %{mod: mod, old_struct: o, new_struct: n, live_structs: live, code_change?: cc} <- infos,
+        Decide.struct_changed?(o, n),
+        {pid, owner} <- Map.get(live, mod, []),
+        owner in cc do
+      try do
+        :sys.suspend(pid, 2_000)
+        :sys.change_code(pid, owner, :hot_load, {:struct_changed, mod}, 5_000)
+      catch
+        _, _ -> :ok
+      after
+        try do :sys.resume(pid, 2_000) catch _, _ -> :ok end
+      end
     end
 
-  reasons ->
-    {:restart, reasons}
+    if watch_s > 0 and function_exported?(Polianka.HotLoad.Watch, :start, 2),
+      do: Polianka.HotLoad.Watch.start(watch_s, loaded)
+
+    {:ok, loaded}
+
+  other ->
+    other
 end

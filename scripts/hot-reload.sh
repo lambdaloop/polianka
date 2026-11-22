@@ -3,24 +3,73 @@
 # running node without a restart. Falls back to scripts/restart.sh when a live load is not safe:
 # dependencies, runtime config, vm.args/env.sh or ERTS changed, or scripts/hot_load.exs refuses a module
 # (application callback, supervisors, process modules whose @vsn changed, old code still running).
-# Usage: scripts/hot-reload.sh [--no-restart] [--check]
-#   --no-restart  print why a restart is needed and exit 3 instead of restarting
-#   --check       build and compare only; load nothing
+# After a live load it watches the node for --watch-seconds (default 20): crash reports and Logger errors
+# (Polianka.HotLoad.Watch, decided by Polianka.HotLoad.Decide.watch_verdict/4) and /health. A BadFunctionError
+# (stale closure), KeyError/BadStruct (old state shape), undef in a loaded module, a failed health probe or a burst
+# of errors falls back to scripts/restart.sh (which rolls back to the previous release when that is unhealthy too).
+# Every decision and its reason goes to var/hot-reload.log.
+# Usage: scripts/hot-reload.sh [--no-restart] [--check] [--watch-seconds N] [--dry-run-watch EVENTS_FILE]
+#   --no-restart     print why a restart is needed and exit 3 instead of restarting
+#   --check          build and compare only; load nothing
+#   --watch-seconds  post-load watch window (0 = no watch)
+#   --dry-run-watch  touch no node: run the post-load watch over EVENTS_FILE (lines "level<TAB>text"), health from
+#                    HOT_RELOAD_SIM_HEALTH (true|false, default true); exit 0 = keep, 3 = would restart
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 REQ_NS=$(date +%s%N)
 export MIX_ENV=prod; unset MIX_BUILD_ROOT   # the release is always the prod build (deploy.sh picks its build dir)
 export PATH="$ROOT/.pixi/envs/default/bin:$PATH" MIX_HOME="$ROOT/var/mix" HEX_HOME="$ROOT/var/hex"
-no_restart=0 check=0
-for a in "$@"; do
-  case "$a" in
+no_restart=0 check=0 watch_s=${HOT_RELOAD_WATCH_S:-20} dry_events="" WATCH_STEP=${HOT_RELOAD_WATCH_STEP:-2}
+while [ $# -gt 0 ]; do
+  case "$1" in
     --no-restart) no_restart=1 ;;
     --check) check=1 ;;
-    *) echo "unknown option $a" >&2; exit 2 ;;
+    --watch-seconds) watch_s=$2; shift ;;
+    --dry-run-watch) dry_events=$2; shift ;;
+    *) echo "unknown option $1" >&2; exit 2 ;;
   esac
+  shift
 done
-log() { echo "[hot-reload $(date -u +%H:%M:%SZ)] $*" | tee -a "$ROOT/var/hot-reload.log"; }
+HR_LOG=${HOT_RELOAD_LOG:-$ROOT/var/hot-reload.log}
+log() { echo "[hot-reload $(date -u +%H:%M:%SZ)] $*" | tee -a "$HR_LOG"; }
+
+restart() {
+  log "restart needed: $*"
+  if [ $no_restart = 1 ] || [ $check = 1 ] || [ -n "$dry_events" ]; then exit 3; fi
+  exec "$ROOT/scripts/restart.sh"
+}
+
+# Post-load watch: every WATCH_STEP s ask the node for its verdict (with our /health probe), restart on the first bad one.
+watch_node() {
+  local secs=$1 end=$((SECONDS + $1)) h v
+  [ "$secs" -gt 0 ] || return 0
+  log "post-load watch: ${secs}s (crash reports, Logger errors, /health)"
+  while :; do
+    sleep "$WATCH_STEP"
+    h=$(probe_health); v=$(probe_verdict "$h")
+    case "$v" in
+      :ok) ;;
+      *) restart "post-load watch: $v (health: $h)" ;;
+    esac
+    [ $SECONDS -ge $end ] && break
+  done
+  log "post-load watch: clean for ${secs}s"
+}
+
+if [ -n "$dry_events" ]; then
+  # Script-level dry run of the watch: the real decision code (lib/polianka/hot_load/decide.ex) in a plain elixir VM.
+  probe_health() { echo "${HOT_RELOAD_SIM_HEALTH:-true}"; }
+  probe_verdict() {
+    elixir -r "$ROOT/lib/polianka/hot_load/decide.ex" -e '
+      [f, h] = System.argv()
+      evs = for l <- File.read!(f) |> String.split("\n", trim: true), [lv, t] = String.split(l, "\t", parts: 2), do: {String.to_atom(lv), t}
+      IO.inspect(Polianka.HotLoad.Decide.watch_verdict(evs, h == "true"), width: :infinity)' "$dry_events" "$1" 2>&1 | tail -1
+  }
+  log "dry run: post-load watch over $dry_events"
+  watch_node "$watch_s"
+  exit 0
+fi
 
 # One run at a time, and a run that waited for the lock is dropped when the run it waited for started building after it was
 # requested (that build already contains this request's change): N requests queued behind one build cost one more run, not N.
@@ -109,17 +158,17 @@ done
 priv_changed=$(diff -rq "$OLD/lib/$(app_dir "$OLD")/priv" "$NEW/lib/$(app_dir "$NEW")/priv" >/dev/null 2>&1 && echo no || echo yes)
 log "changed modules (${#mods[@]}): ${mods[*]:-none}; priv changed: $priv_changed"
 
-restart() {
-  log "restart needed: $*"
-  if [ $no_restart = 1 ] || [ $check = 1 ]; then exit 3; fi
-  exec "$ROOT/scripts/restart.sh"
-}
 if [ ${#restart_reasons[@]} -gt 0 ]; then restart "${restart_reasons[*]}"; fi
 if [ ${#mods[@]} = 0 ] && [ "$priv_changed" = no ]; then log "nothing to load"; exit 0; fi
 
 list=""; [ ${#mods[@]} -gt 0 ] && list=$(printf '"%s",' "${mods[@]}"); list="[${list%,}]"
 apply=true; [ $check = 1 ] && apply=false
-out=$(rpc "IO.inspect(elem(Code.eval_string(File.read!(\"$ROOT/scripts/hot_load.exs\"), new_ebin: ~c\"$new_ebin\", mods: $list, apply: $apply), 0), limit: :infinity, width: :infinity)" | tail -1)
+# struct keys the NEW release defines for the changed modules, from a separate VM (no apps started, no distribution):
+# hot_load.exs refuses a struct whose keys changed while running processes still hold the old shape
+new_structs=$("$NEW/bin/polianka" eval "IO.inspect(Map.new(for m <- $list, mod = String.to_atom(m), Code.ensure_loaded?(mod), function_exported?(mod, :__struct__, 0), do: {mod, mod.__struct__() |> Map.from_struct() |> Map.keys() |> Enum.sort()}), limit: :infinity, width: :infinity)" 2>/dev/null | tail -1) || true
+case "$new_structs" in %\{*) ;; *) log "struct keys of the new release unknown ($new_structs): struct check skipped"; new_structs=nil ;; esac
+ws=$watch_s; [ $check = 1 ] && ws=0
+out=$(rpc "IO.inspect(elem(Code.eval_string(File.read!(\"$ROOT/scripts/hot_load.exs\"), new_ebin: ~c\"$new_ebin\", mods: $list, apply: $apply, new_structs: $new_structs, watch_s: $ws), 0), limit: :infinity, width: :infinity)" | tail -1)
 log "node: $out"
 case "$out" in
   "{:ok, "*) if [ $check = 1 ]; then log "check only: these would load live"; exit 0; else log "loaded live, no restart"; fi ;;
@@ -128,4 +177,13 @@ case "$out" in
 esac
 # a release switched in by the load serves priv/ from its own dir: forget the cached asset hashes and tell the open pages
 [ "$priv_changed" = yes ] && { rpc 'PoliankaWeb.Assets.changed(:all)' >/dev/null 2>&1 || true; }
-curl -fsS --max-time 5 "http://127.0.0.1:$(unit_env POLIANKA_PORT)/health" >/dev/null && log "healthy"
+probe_health() {
+  curl -fsS --max-time 5 "http://127.0.0.1:$(unit_env POLIANKA_PORT)/health" 2>/dev/null | grep -q '"ok":true' && echo true || echo false
+}
+probe_verdict() {
+  local v
+  v=$(rpc "IO.inspect(Polianka.HotLoad.Watch.verdict($1), width: :infinity)" 2>&1 | tail -1) || v='{:restart, ["node not reachable over rpc"]}'
+  case "$v" in :ok|"{:restart, "*) echo "$v" ;; *) echo "{:restart, [\"unexpected watch answer: $v\"]}" ;; esac
+}
+watch_node "$watch_s"
+log "healthy"
