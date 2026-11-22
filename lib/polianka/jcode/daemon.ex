@@ -254,6 +254,22 @@ defmodule Polianka.Jcode.Daemon do
     end
   end
 
+  @doc """
+  Identity of the daemon that serves `run` ("<bridge pid>-<start time>"), or nil. jcode numbers
+  custom tool calls per daemon ("sdk-1", "sdk-2", ...), so a call id alone repeats after a daemon
+  restart; prefixing it with this identity keeps idempotency keys unique.
+  """
+  def epoch(nil), do: nil
+  def epoch(run) do
+    with {:ok, txt} <- File.read(paths(run).pid),
+         [pid | rest] <- String.split(String.trim(txt)),
+         {:ok, st} <- (case rest do [st | _] -> {:ok, st}; [] -> start_time(pid) end) do
+      pid <> "-" <> st
+    else
+      _ -> nil
+    end
+  end
+
   def start_time(pid) do
     with {:ok, stat} <- File.read("/proc/#{pid}/stat"),
          [_, after_comm] <- :binary.split(stat, ")", [:trim]) |> rsplit(stat),

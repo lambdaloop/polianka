@@ -677,7 +677,7 @@ defmodule Polianka.Session.Server do
 
   # Polianka hub tools run off the gen_statem; Tools.call keeps its own reply budget (< 10 s)
   defp run_custom(d, cid, name, input) do
-    ctx = (d.tool_ctx || default_ctx(d)) |> Map.put_new(:call_id, cid) |> Polianka.Tools.Ctx.with_hosts()
+    ctx = (d.tool_ctx || default_ctx(d)) |> Map.put_new(:call_id, call_key(d, cid)) |> Polianka.Tools.Ctx.with_hosts()
     t = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> Polianka.Tools.call(ctx, name, input || %{}) end)
     %{d | tool_tasks: Map.put(d.tool_tasks || %{}, t.ref, cid)}
   end
@@ -1634,4 +1634,13 @@ defmodule Polianka.Session.Server do
   defp usage_info(nil), do: %{model: nil, provider: nil, cost: nil}
   defp usage_info(t), do: %{model: t.model, provider: t.provider, cost: Polianka.EdgeLink.Native.Cost.stats(t.cost)}
 
+
+  # Idempotency key for a custom tool call. jcode's call ids ("sdk-N") restart with each daemon,
+  # so the session's jcode id and the daemon identity are part of the key (a call re-sent to the
+  # same daemon after a reattach keeps its key; a fresh daemon's "sdk-2" doesn't hit an old reply).
+  @doc false
+  def call_key(d, cid) do
+    epoch = Map.get(d, :daemon_epoch) || Daemon.epoch(Map.get(d, :run)) || "nd"
+    "#{Map.get(d, :jsid) || Map.get(d, :id)}/#{epoch}/#{cid}"
+  end
 end

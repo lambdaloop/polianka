@@ -330,13 +330,17 @@ class Run:
         w = self.tok("W1")
         wn = "rh-worker-" + w.split("-")[-1][-4:] + str(int(time.time()) % 1000)
         self.ctx["wname"] = wn
-        # a routine spawn starts without a card (TS startsWithoutCard); network access widens it, so Lili gets a Start card
-        self.hub.send(self.ctx["mgr"], f"Rehearsal check: use hub_spawn to start a worker named {wn} with access "
-                      f'{{"network": "on"}} and the task '
+        # a routine spawn starts without a card (TS startsWithoutCard); network is already in the research
+        # template, so ask for commits, which research doesn't include: that needs Lili's Start card
+        self.hub.send(self.ctx["mgr"], f"Rehearsal check: use hub_spawn to start a worker named {wn} in mode research with access "
+                      f'{{"commit": true}} and the task '
                       f"'Reply with exactly {w} and then wait for instructions.' Do nothing else.")
-        st, ask = wait(self.hub, lambda s: next((a for a in s["asks"] if a.get("status") == "open" and
-                                                 any(o.get("id") == "start" for o in a.get("options") or [])), None),
-                       self.t, "a start card")
+        def card(s):
+            if by_name(s, wn):
+                raise Fail(f"{wn} started without a start card")
+            return next((a for a in s["asks"] if a.get("status") == "open" and
+                         any(o.get("id") == "start" for o in a.get("options") or [])), None)
+        st, ask = wait(self.hub, card, self.t, "a start card")
         self.hub.answer(ask["id"], "start")
         st, wk = wait(self.hub, lambda s: (lambda x: x if x and said(s, x["id"], w) else None)(by_name(s, wn)),
                       self.t, f"worker {wn} saying {w}")
