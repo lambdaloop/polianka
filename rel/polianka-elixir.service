@@ -12,7 +12,9 @@ Environment=POLIANKA_USERS_DB=/groups/karashchuk/home/karashchukl/projects/pi/po
 # The release cookie is read by env.sh from $POLIANKA_DATA/cookie (0600); distribution
 # listens on loopback only (env.sh). Runs from the copy deploy.sh switched in.
 ExecStart=/groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir/var/releases/current/bin/polianka start
-ExecStop=/groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir/var/releases/current/bin/polianka stop
+# No ExecStop: `bin/polianka stop` needs distribution to the node and failed with :noconnection.
+# systemd sends SIGTERM to the beam, which runs a graceful init:stop (event store flushes, 30 s).
+TimeoutStopSec=45
 # jcode daemons are started with setsid and must outlive a node restart (spec §5.1, §8):
 # only the beam is killed; KillMode=control-group would SIGKILL every daemon with it.
 KillMode=process
