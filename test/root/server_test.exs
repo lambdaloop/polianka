@@ -82,8 +82,8 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
-  test "turn_failed (daemon restarted) re-sends what was accepted", %{dir: dir} do
-    s = start(dir, deliver: deliver_to(self()), retry_ms: 50)
+  test "turn_failed (daemon restarted) re-sends what was accepted once the hold expires", %{dir: dir} do
+    s = start(dir, deliver: deliver_to(self()), retry_ms: 50, hold_ms: 150)
     :ok = Server.enqueue(s, item("a"))
     assert_receive {:delivered, _, _, _}, 2_000
     eventually(fn -> match?([%{"accepted" => true}], saved(dir)["inflight"]) end)

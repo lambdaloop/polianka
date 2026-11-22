@@ -126,4 +126,33 @@ defmodule Polianka.Root.WakeTest do
     refute_receive {:delivered, "c2", _, _}, 400
     GenServer.stop(s)
   end
+
+  test "a failed manager turn holds its accepted batch: no instant re-send, it rides with the auto-resume in one turn", %{dir: dir} do
+    s = start(dir, auto_resume: %{"delays_s" => [0.2]}, group_wait_ms: 0)
+    :ok = Server.line(s, "l1", "build failed on main", true)
+    assert_receive {:delivered, "mgr", first, "follow_up"}, 2_000
+    assert first =~ "build failed on main"
+    send(s, {:session_event, "mgr", %{"ev" => "turn_failed"}})
+    refute_receive {:delivered, "mgr", _, _}, 400
+    assert Server.held?(:sys.get_state(s))
+    Server.turn_ended(s, "mgr", %{"outcome" => "errored", "error" => "ECONNRESET"})
+    assert_receive {:delivered, "mgr", again, "follow_up"}, 2_000
+    assert again =~ "Resume your task"
+    assert again =~ "build failed on main"
+    refute_receive {:delivered, "mgr", _, _}, 300
+    refute Server.held?(:sys.get_state(s))
+    GenServer.stop(s)
+  end
+
+  test "a held batch leaves with the next manager turn someone else starts", %{dir: dir} do
+    s = start(dir, group_wait_ms: 0)
+    :ok = Server.line(s, "l1", "deploy failed", true)
+    assert_receive {:delivered, "mgr", _, _}, 2_000
+    send(s, {:session_event, "mgr", %{"ev" => "turn_failed"}})
+    refute_receive {:delivered, "mgr", _, _}, 300
+    :ok = Server.turn_started(s, "mgr")
+    assert_receive {:delivered, "mgr", again, _}, 2_000
+    assert again =~ "deploy failed"
+    GenServer.stop(s)
+  end
 end

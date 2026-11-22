@@ -167,8 +167,11 @@ defmodule Polianka.Root.Server do
     {:reply, plan, st |> save() |> arm_resume()}
   end
 
-  def handle_call({:turn_started, sid}, _f, st),
-    do: {:reply, :ok, %{st | resume: AutoResume.started(st.resume, sid)} |> save() |> arm_resume()}
+  def handle_call({:turn_started, sid}, _f, st) do
+    st = %{st | resume: AutoResume.started(st.resume, sid)}
+    st = if sid == st.root_sid, do: release(st), else: st
+    {:reply, :ok, st |> save() |> arm_resume() |> arm()}
+  end
 
   def handle_call({:report, r}, _f, st) do
     r = Map.new(r, fn {k, v} -> {to_string(k), v} end)
@@ -282,19 +285,50 @@ defmodule Polianka.Root.Server do
           acc
         else
           Logger.info("root #{acc.topic}: auto-resume #{s["attempt"]} of #{sid} after #{s["label"]}")
-          deliver_async(acc, {:resume, sid}, sid, AutoResume.text(s["label"]), "follow_up")
+          resume_one(acc, sid, s)
         end
       end)
 
     {:noreply, st |> save() |> arm_resume()}
   end
 
+  # the manager resumes through its queue, so held (and new) items ride in the same turn
+  defp resume_one(st, sid, s) when sid == st.root_sid do
+    it = %{"key" => "resume:#{sid}", "kind" => "line", "needs" => false, "at" => Polianka.Root.Text.iso(now(st)),
+           "line" => AutoResume.text(s["label"]), "item" => %{}}
+    {_, st} = %{st | q: MgrQueue.add(st.q, it)} |> release() |> do_flush(true)
+    st
+  end
+
+  defp resume_one(st, sid, s), do: deliver_async(st, {:resume, sid}, sid, AutoResume.text(s["label"]), "follow_up")
+
+  # the hold lives in the persisted resume map (hot-load safe: no new struct field)
+  @hold "#hold"
+  # the hold expires (hold_ms, default 2 min) so a turn that fails for good still gets its batch, once
+  defp hold(st) do
+    ms = st.o[:hold_ms] || 120_000
+    Process.send_after(self(), :flush, ms + 5)
+    %{st | resume: Map.put(st.resume, @hold, %{"hold" => true, "until" => now(st) + ms})}
+  end
+  defp release(st), do: %{st | resume: Map.delete(st.resume, @hold)}
+  @doc false
+  def held?(st) do
+    case (st.resume || %{})[@hold] do
+      %{"until" => u} when is_integer(u) -> u > now(st)
+      nil -> false
+      _ -> true
+    end
+  end
+
   def handle_info(:resubscribe, st), do: {:noreply, subscribe(st)}
 
   # TS message_end for the wake (root.ts: mq_batch confirm). jcode has no per-message consume event; a turn
   # ends and the session is idle (no queued follow-up) => everything it accepted before was consumed.
-  def handle_info({:session_event, sid, %{"ev" => "turn_done"}}, %State{root_sid: sid} = st) do
+  def handle_info({:session_event, sid, %{"ev" => "turn_done"} = ev}, %State{root_sid: sid} = st) do
+    # an errored turn keeps a hold (the auto-resume releases it); a good one settles it
     st = %{st | seq: st.seq + 1}
+    st = if get_in(ev, ["turn", "outcome"]) == "errored", do: st, else: release(st)
+    st = arm(st)
     seq = st.seq
     me = self()
     case st.o[:idle] do
@@ -303,7 +337,14 @@ defmodule Polianka.Root.Server do
     end
   end
 
-  def handle_info({:session_event, sid, %{"ev" => ev}}, %State{root_sid: sid} = st) when ev in ["turn_failed", "session_errored"],
+  # a failed manager turn: what it accepted goes back to the queue, but is HELD (not re-sent at once).
+  # It leaves with the auto-resume (one turn: the resume line plus the batch), with the next turn
+  # anything else starts, or when the manager settles. Re-sending at once doubled the manager's
+  # turns and, on a persistent error, looped every retry_ms past the auto-resume backoff.
+  def handle_info({:session_event, sid, %{"ev" => "turn_failed"}}, %State{root_sid: sid} = st),
+    do: {:noreply, st |> unsend_accepted() |> hold() |> save() |> arm()}
+
+  def handle_info({:session_event, sid, %{"ev" => "session_errored"}}, %State{root_sid: sid} = st),
     do: {:noreply, st |> unsend_accepted() |> retry()}
 
   def handle_info({:idle_at, seq, true}, st), do: {:noreply, confirm_accepted(st, seq)}
@@ -328,6 +369,10 @@ defmodule Polianka.Root.Server do
   # ------------------------------------------------------------ queue
 
   defp do_flush(st, force) do
+    if held?(st) and not force, do: {false, st}, else: flush_now(st, force)
+  end
+
+  defp flush_now(st, force) do
     ready = ready?(st)
     me = self()
     {sent, q} = MgrQueue.flush(st.q, now: now(st), ready: ready, force: force, send: &send(me, {:batch_out, &1}))
