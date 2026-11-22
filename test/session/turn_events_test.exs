@@ -1,0 +1,161 @@
+Code.require_file("support/fake_harness.exs", __DIR__)
+
+defmodule Polianka.Session.TurnEventsTest do
+  @moduledoc "Steer acks (J2), turn.ended notes (C24), thinking (J16), model switches (J13/J14), context (J22), queue (J9), compaction continue (B6)."
+  use ExUnit.Case, async: false
+  alias Polianka.Session.{Server, Supervisor}
+  alias Polianka.Jcode.Daemon
+  alias Polianka.Test.FakeHarness
+
+  setup do
+    id = "te-#{System.unique_integer([:positive])}"
+    base = Path.join(System.tmp_dir!(), "pe-te-#{id}")
+    home = Path.join(base, "home")
+    run = Path.join(base, "run")
+    File.mkdir_p!(home)
+    File.mkdir_p!(run)
+    {:ok, h} = FakeHarness.start(Daemon.paths(run).api)
+    on_exit(fn ->
+      Supervisor.stop(id)
+      if Process.alive?(h), do: FakeHarness.stop(h)
+      File.rm_rf(base)
+    end)
+    {:ok, _} = Supervisor.start(id: id, home: home, run: run, cwd: base, policy: %{})
+    wait(fn -> status(id) == :idle end)
+    :ok = Server.subscribe(id)
+    {:ok, id: id, h: h}
+  end
+
+  defp wait(f, ms \\ 5_000) do
+    deadline = System.monotonic_time(:millisecond) + ms
+    Stream.repeatedly(fn -> f.() end)
+    |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)
+    f.() || flunk("timed out")
+  end
+
+  defp status(id), do: (try do Server.info(id).status catch _, _ -> nil end)
+  defp reqs(h, r), do: for(%{"req" => ^r} = f <- FakeHarness.frames(h), do: f)
+  defp push(h, ev), do: FakeHarness.push(h, Map.put(ev, "session_id", "fake-1"))
+
+  defp turn_end(id) do
+    receive do
+      {:session_event, ^id, %{"ev" => e, "turn" => t}} when e in ~w(turn_done turn_failed turn_stopped) -> t
+    after 3_000 -> flunk("no turn end")
+    end
+  end
+
+  test "J2: a steer's transcript row waits for jcode's injection ack", %{id: id, h: h} do
+    :ok = Server.send_message(id, "hold on")
+    :ok = Server.steer(id, "go left")
+    assert_receive {:session_event, ^id, %{"ev" => "queue_update", "steering" => ["go left"]}}, 2_000
+    wait(fn -> reqs(h, "soft_interrupt") != [] end)
+    [%{"content" => "go left", "urgent" => false, "client_id" => cid}] = reqs(h, "soft_interrupt")
+    refute_receive {:session_event, ^id, %{"ev" => "user", "text" => "go left"}}, 200
+    push(h, %{"ev" => "soft_interrupt_injected", "client_ids" => [cid], "point" => "after_tool"})
+    assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "go left"}}, 2_000
+    assert_receive {:session_event, ^id, %{"ev" => "queue_update", "steering" => []}}, 2_000
+    :ok = FakeHarness.release(h)
+    wait(fn -> status(id) == :idle end)
+    assert (for %{"content" => c} <- reqs(h, "send_message"), do: c) == ["hold on"]
+  end
+
+  test "J2: a steer not injected by the turn end is cancelled and sent as the next message", %{id: id, h: h} do
+    :ok = Server.send_message(id, "hold on")
+    :ok = Server.steer(id, "go right")
+    wait(fn -> reqs(h, "soft_interrupt") != [] end)
+    [%{"client_id" => cid}] = reqs(h, "soft_interrupt")
+    :ok = FakeHarness.release(h)
+    wait(fn -> length(reqs(h, "send_message")) == 2 end)
+    assert [%{"client_ids" => [^cid]}] = reqs(h, "cancel_soft_interrupts")
+    assert (for %{"content" => c} <- reqs(h, "send_message"), do: c) == ["hold on", "go right"]
+    assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "go right"}}, 2_000
+  end
+
+  test "J9: queued follow-ups publish queue_update", %{id: id, h: h} do
+    :ok = Server.send_message(id, "hold on")
+    :ok = Server.send_message(id, "later")
+    assert_receive {:session_event, ^id, %{"ev" => "queue_update", "follow_up" => ["later"], "steering" => []}}, 2_000
+    assert {:ok, 1} = Server.clear_queue(id)
+    assert_receive {:session_event, ^id, %{"ev" => "queue_update", "follow_up" => []}}, 2_000
+    :ok = FakeHarness.release(h)
+  end
+
+  test "C24/C26: turn.ended carries who stopped the turn; jcode never sees stopped_by", %{id: id, h: h} do
+    :ok = Server.send_message(id, "hold on")
+    by = %{"by" => "lili", "via" => "web"}
+    :ok = Server.request(id, %{req: "cancel", stopped_by: by})
+    wait(fn -> reqs(h, "cancel") != [] end)
+    [c] = reqs(h, "cancel")
+    refute Map.has_key?(c, "stopped_by")
+    push(h, %{"ev" => "turn_stopped", "reason" => "cancelled"})
+    t = turn_end(id)
+    assert t["outcome"] == "aborted"
+    assert t["stopped_by"] == by
+    refute Map.has_key?(t, "interrupted_by")
+  end
+
+  test "C24: send-now interruption, retries and a quiet turn reach the turn summary", %{id: id, h: h} do
+    :ok = Server.send_message(id, "hold on")
+    :ok = Server.send_message(id, "now")
+    {:ok, %{sent: true}} = Server.send_now(id)
+    push(h, %{"ev" => "connection_phase", "phase" => "retrying (2/4)"})
+    push(h, %{"ev" => "tool_call", "call_id" => "c1", "name" => "hub_status", "input" => %{"quiet" => true}})
+    push(h, %{"ev" => "turn_stopped", "reason" => "interrupted"})
+    t = turn_end(id)
+    assert t["interrupted_by"] == "send_now"
+    refute Map.has_key?(t, "stopped_by")
+    assert %{"count" => 1} = t["retried"]
+    assert t["quiet"] == true
+  end
+
+  test "J16: reasoning deltas close into a thinking row before the text", %{id: id, h: h} do
+    :ok = Server.send_message(id, "hold on")
+    push(h, %{"ev" => "reasoning_delta", "text" => "let me "})
+    push(h, %{"ev" => "reasoning_delta", "text" => "think"})
+    :ok = FakeHarness.release(h)
+    assert_receive {:session_event, ^id, %{"ev" => "thinking", "text" => "let me think", "id" => tid}}, 2_000
+    assert is_binary(tid)
+    assert_receive {:session_event, ^id, %{"ev" => "text_done"}}, 2_000
+  end
+
+  test "J13/J14: model and thinking switches emit model_change", %{id: id, h: h} do
+    push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-sonnet-4-6", "reasoning_effort" => "low"})
+    push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-sonnet-4-6", "reasoning_effort" => "low"})
+    refute_receive {:session_event, ^id, %{"ev" => "model_change"}}, 300
+    push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-opus-4-7", "reasoning_effort" => "low"})
+    assert_receive {:session_event, ^id, %{"ev" => "model_change", "text" => "claude/claude-opus-4-7", "model" => "claude/claude-opus-4-7"}}, 2_000
+    push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-opus-4-7", "reasoning_effort" => "high"})
+    assert_receive {:session_event, ^id, %{"ev" => "model_change", "text" => "thinking: high", "level" => "high"}}, 2_000
+  end
+
+  test "J22: session info carries context usage from token_usage", %{id: id, h: h} do
+    assert Server.info(id).context == nil
+    :ok = Server.send_message(id, "hold on")
+    push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-sonnet-4-5"})
+    push(h, %{"ev" => "token_usage", "input" => 1000, "cache_read_input" => 9000, "cache_creation_input" => 0, "output" => 10})
+    wait(fn -> Server.info(id).context != nil end)
+    assert %{"tokens" => 10_000, "contextWindow" => 200_000, "percent" => 5.0} = Server.info(id).context
+    :ok = FakeHarness.release(h)
+    assert %{"context" => %{"tokens" => 10_000, "context_window" => 200_000}} = turn_end(id)
+  end
+
+  test "B6: a compaction then a failed turn with nothing following queues one continue", %{id: id, h: h} do
+    Application.put_env(:polianka, :session_continue_ms, 100)
+    on_exit(fn -> Application.delete_env(:polianka, :session_continue_ms) end)
+    :ok = Server.send_message(id, "hold on")
+    push(h, %{"ev" => "compaction", "trigger" => "auto"})
+    push(h, %{"ev" => "turn_failed", "reason" => "stream ended"})
+    wait(fn -> length(reqs(h, "send_message")) == 2 end)
+    [_, %{"content" => c}] = reqs(h, "send_message")
+    assert c =~ "Your context was compacted"
+  end
+
+  test "B6: no continue after a failed turn without a compaction", %{id: id, h: h} do
+    Application.put_env(:polianka, :session_continue_ms, 50)
+    on_exit(fn -> Application.delete_env(:polianka, :session_continue_ms) end)
+    :ok = Server.send_message(id, "hold on")
+    push(h, %{"ev" => "turn_failed", "reason" => "stream ended"})
+    Process.sleep(300)
+    assert length(reqs(h, "send_message")) == 1
+  end
+end

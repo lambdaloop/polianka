@@ -72,6 +72,18 @@ defmodule Polianka.EdgeLink.Native do
        "error" => %{"message" => err, "error_class" => info.cls, "retryable" => info.retryable, "auto_resume" => plan["in_s"] && plan}})]
   end
 
+  # J16: the assistant's reasoning of one step (closed at its text / tool / turn end)
+  defp entries("thinking", p, id, ts) when is_binary(id) do
+    case text(p["text"]) do
+      "" -> []
+      t -> [entry("th:" <> id, "thinking", "assistant", ts, %{"text" => t})]
+    end
+  end
+
+  # J13/J14: the transcript divider of a model / thinking switch
+  defp entries("model_change", p, id, ts) when is_binary(id),
+    do: [entry("mc:" <> id, "model_change", "system", ts, %{"text" => text(p["text"])})]
+
   defp entries(_, _, _, _), do: []
 
   defp entry(id, kind, role, ts, extra),
@@ -148,6 +160,11 @@ defmodule Polianka.EdgeLink.Native do
       }
       |> maybe("tokens", t["tokens"])
       |> maybe("error", error)
+      # C24/C26: who stopped it, a send-now interruption, harness retries, an agent-declared quiet turn
+      |> maybe("stopped_by", t["stopped_by"])
+      |> maybe("interrupted_by", t["interrupted_by"])
+      |> maybe("retried", t["retried"])
+      |> then(fn pl -> if t["quiet"] == true, do: Map.merge(pl, %{"quiet" => true, "turn_kind" => "housekeeping"}), else: pl end)
 
     info = if error, do: classify_error(error)
     payload = if error, do: Map.put(payload, "error_class", info.cls), else: payload
@@ -164,22 +181,80 @@ defmodule Polianka.EdgeLink.Native do
         [Map.merge(base, %{"type" => "turn.error", "id" => pid("turn.error", id), "takeaway" => truncate("turn failed: #{error}", 120),
            "payload" => %{"error" => error, "retryable" => info.retryable, "error_class" => info.cls, "label" => info.label,
                           "auto_retrying" => (plan && plan["auto_retrying"]) == true, "attempts" => (plan && plan["attempts"]) || 0,
-                          "since" => (plan && plan["since"]) || at, "retried" => t["retried"] || 0}})]
+                          "since" => (plan && plan["since"]) || at, "retried" => (is_map(t["retried"]) && t["retried"]["count"]) || 0}})]
       else
         []
       end
 
+    ctx = case t["context"] do
+      %{"tokens" => tok} = c -> %{"context_tokens" => tok, "context_window" => c["context_window"]}
+      _ -> %{}
+    end
     cost =
       case t["cost"] do
         %{"cost_usd" => c} = cm when is_number(c) ->
-          [Map.merge(base, %{"type" => "session.status", "id" => pid("session.status", id), "payload" => Map.take(cm, ~w(cost_usd cost_by_model tokens))})]
+          [Map.merge(base, %{"type" => "session.status", "id" => pid("session.status", id), "payload" => Map.merge(Map.take(cm, ~w(cost_usd cost_by_model tokens)), ctx)})]
+        _ when ctx != %{} -> [Map.merge(base, %{"type" => "session.status", "id" => pid("session.status", id), "payload" => ctx})]
         _ -> []
       end
 
-    [ended | errs] ++ cost
+    [ended | errs] ++ settle_report(sid, id, at, outcome, t, p) ++ cost
+  end
+
+  # C40: a session whose launch failed for good: turn.error + an errored report (not for the root)
+  def protocol_events(%{"type" => "launch_failed", "payload" => %{"sid" => sid} = p} = ev) when is_binary(sid) do
+    id = ev["id"] || p["id"]
+    at = ts(ev, p)
+    err = "launch failed: #{text(p["reason"])}"
+    info = classify_error(err)
+    base = %{"node" => sid, "ts" => at}
+    terr = Map.merge(base, %{"type" => "turn.error", "id" => pid("turn.error", id), "takeaway" => truncate(err, 120),
+             "payload" => %{"error" => err, "retryable" => info.retryable, "error_class" => info.cls, "label" => info.label,
+                            "auto_retrying" => false, "attempts" => 0, "since" => at, "retried" => 0}})
+    rep = Map.merge(base, %{"type" => "session.reported", "id" => pid("session.reported", id),
+            "payload" => %{"session" => sid, "reason" => "errored", "takeaway" => truncate(err, 400), "ask_ids" => [], "at" => at} |> maybe("name", p["name"])})
+    if p["role"] in ["root", "manager"], do: [terr], else: [terr, rep]
+  end
+
+  # J9: pending inputs (steers awaiting injection + queued follow-ups)
+  def protocol_events(%{"type" => "queue_update", "payload" => %{"sid" => sid} = p} = ev) when is_binary(sid) do
+    n = length(List.wrap(p["steering"])) + length(List.wrap(p["follow_up"]))
+    [%{"node" => sid, "ts" => ts(ev, p), "type" => "session.status", "id" => pid("session.status", ev["id"] || p["id"]),
+       "payload" => %{"pending_inputs_count" => n}}]
+  end
+
+  # J13/J14/B44: an applied model / thinking switch (TS polianka_setting_applied) updates the session row
+  def protocol_events(%{"type" => "model_change", "payload" => %{"sid" => sid} = p} = ev) when is_binary(sid) do
+    pl = %{} |> maybe("model", p["model"]) |> maybe("thinking", p["level"])
+    if pl == %{}, do: [], else: [%{"node" => sid, "ts" => ts(ev, p), "type" => "session.status", "id" => pid("session.status", ev["id"] || p["id"]), "payload" => pl}]
   end
 
   def protocol_events(_), do: []
+
+  # C33 (TS children.onSettled): a turn that did not reach its parent itself (contact_parent) reports
+  # at settle: interim `waiting` when a done turn waits on something (D65 waitingWhy, G8 quiet),
+  # else the outcome; never after a send-now interruption
+  defp settle_report(sid, id, at, outcome, t, p) do
+    contacted = Enum.any?(t["tools_used"] || [], &(&1 in ["contact_parent", "session_report"]))
+    why = if outcome == "done", do: (if t["quiet"] == true, do: "nothing (housekeeping)", else: Polianka.Root.Settle.waiting_why(%{"text" => t["last_text"]}))
+    reason = cond do
+      not is_map(p["turn"]) -> nil
+      # an auto-resume is scheduled: the session is not settled yet
+      is_map(t["auto_resume"]) and t["auto_resume"]["in_s"] != nil -> nil
+      contacted or t["interrupted_by"] != nil or t["role"] in ["root", "manager"] -> nil
+      why != nil -> "waiting"
+      outcome in ~w(done errored aborted) -> outcome
+      true -> nil
+    end
+    if reason do
+      tk = if outcome == "errored", do: t["error"] || p["reason"] || "error", else: t["last_text"] || ""
+      pl = %{"session" => sid, "reason" => reason, "takeaway" => truncate(to_string(tk), 400), "ask_ids" => [], "at" => at}
+           |> maybe("waiting_for", why) |> maybe("name", t["name"]) |> maybe("stopped_by", t["stopped_by"])
+      [%{"node" => sid, "ts" => at, "type" => "session.reported", "id" => pid("session.reported", id), "payload" => pl}]
+    else
+      []
+    end
+  end
 
   defp outcome("turn_stopped", _), do: "aborted"
   defp outcome("turn_failed", _), do: "errored"
@@ -375,6 +450,45 @@ defmodule Polianka.EdgeLink.Native.Turn do
   def take_usage(%__MODULE__{usage: nil} = t), do: {nil, t}
   def take_usage(%__MODULE__{usage: u} = t), do: {Map.update!(u, "cost_usd", &Cost.r6/1), %{t | usage: nil}}
 
+  @doc """
+  Context usage now (TS jcodeContextUsage): `%{"tokens", "context_window", "percent"}` from the last
+  token_usage (input + cache read + cache write), nil before any usage.
+  """
+  def context(%__MODULE__{cost: %Cost{last: %{input: i, cache_read: r, cache_write: w}}} = t) when i + r + w > 0 do
+    tok = i + r + w
+    win = context_window(t.model)
+    %{"tokens" => tok, "context_window" => win, "percent" => win && Float.round(tok / win * 100, 1)}
+  end
+  def context(_), do: nil
+
+  @doc "A model's context window (TS jcodeContextWindow); nil when unknown (a wrong denominator is worse than none)."
+  def context_window(id) do
+    m = id |> to_string() |> String.downcase() |> String.replace(~r{^[^/]*/}, "")
+    cond do
+      m == "" -> nil
+      String.starts_with?(m, "claude") ->
+        case Regex.run(~r/(opus|sonnet|haiku|fable)[-_ ]?(\d+)(?:[-_.](\d+))?/, m) do
+          nil -> 200_000
+          [_, fam, a | rest] ->
+            b = case rest do [x] when byte_size(x) <= 2 -> String.to_integer(x); _ -> 0 end
+            ver = String.to_integer(a) * 100 + b
+            cond do
+              fam == "haiku" and ver < 500 -> 200_000
+              ver >= 407 -> 1_000_000
+              ver == 406 -> if String.contains?(m, "[1m]"), do: 1_048_576, else: 200_000
+              true -> 200_000
+            end
+        end
+      Regex.match?(~r/^gpt-5\.3-codex-spark|^gpt-5(\.\d)?-chat/, m) -> 128_000
+      Regex.match?(~r/^gpt-5\.([4-9]|\d\d)|^gpt-([6-9]|\d\d)/, m) -> 1_000_000
+      String.starts_with?(m, "gpt-5") -> 272_000
+      Regex.match?(~r/^gemini-(2\.0-flash|2\.5|3)/, m) -> 1_000_000
+      Regex.match?(~r/glm-?(5[.p]?[23])/, m) -> 1_000_000
+      String.contains?(m, "glm") -> 200_000
+      true -> nil
+    end
+  end
+
   defp start(t, now),
     do: %{t | active: true, started_ms: now, tools: MapSet.new(), error: nil, cost_at_start: t.cost.total, tokens_at_start: t.cost.tokens}
 
@@ -398,6 +512,7 @@ defmodule Polianka.EdgeLink.Native.Turn do
         "cost" => Cost.stats(t.cost),
         "model" => t.model
       }
+      |> then(fn s -> case context(t) do nil -> s; c -> Map.put(s, "context", c) end end)
       |> then(fn s -> if error, do: Map.put(s, "error", error), else: s end)
 
     {s, %{t | active: false, started_ms: nil, tools: MapSet.new(), error: nil}}
