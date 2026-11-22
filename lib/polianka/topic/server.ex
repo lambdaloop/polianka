@@ -307,6 +307,8 @@ defmodule Polianka.Topic.Server do
         seq: st.seq,
         host: st.host,
         connected: st.conn != nil,
+        # live presence: a connected ext root, or the native edge's link is up
+        online: st.conn != nil or native_up?(Map.get(st, :native)),
         gen: st.hello && st.hello["gen"],
         ack: Ingest.contiguous_high(st.ingest),
         commands: map_size(st.commands)
@@ -390,6 +392,17 @@ defmodule Polianka.Topic.Server do
 
   # A TS root records ask.answered itself (asks.ts answer). On a native topic the hub owns the
   # card, so it checks the answer and records it before the edge delivers the text to the session.
+  defp native_up?(nil), do: false
+
+  defp native_up?(edge) do
+    case Polianka.EdgeLink.Core.edges(Application.get_env(:polianka, :edge_core, Polianka.EdgeLink.Core)) do
+      %{^edge => %{up: true}} -> true
+      _ -> false
+    end
+  catch
+    _, _ -> false
+  end
+
   defp native_answer(%{native: nil} = st, _cmd), do: {:ok, st}
   defp native_answer(%{conn: c} = st, _cmd) when c != nil, do: {:ok, st}
 

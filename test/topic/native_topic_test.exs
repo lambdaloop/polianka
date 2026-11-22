@@ -124,4 +124,17 @@ defmodule Polianka.Topic.NativeTest do
     {:ok, pid2} = Topic.ensure_started(t)
     assert %{native: "edge-b", ts_host: "ws-host"} = :sys.get_state(pid2)
   end
+
+  test "info reports a native topic online while its edge's link is up (sidebar paused dots)" do
+    core = :"edge_core_native_#{System.unique_integer([:positive])}"
+    {:ok, _} = Polianka.EdgeLink.Core.start_link(name: core, store: :native_topic_store)
+    Application.put_env(:polianka, :edge_core, core)
+    on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
+    %{topic: t} = create("online #{System.unique_integer([:positive])}")
+    pid = Topic.whereis(t)
+    assert {:ok, %{online: false, connected: false}} = GenServer.call(pid, :info)
+    link = spawn(fn -> Process.sleep(:infinity) end)
+    {:ok, _} = Polianka.EdgeLink.Core.register("edge-a", link, core)
+    assert {:ok, %{online: true}} = GenServer.call(pid, :info)
+  end
 end

@@ -182,7 +182,7 @@ defmodule PoliankaWeb.Sidebar do
     case Pages.read(:topic, [tid]) do
       {:ok, %{sessions: ss0} = m} ->
         ss = Enum.filter(ss0, &(Pages.g(&1, :archived_at) in [nil, ""]))
-        offline = Pages.g(m[:topic] || %{}, :online) in [0, false]
+        offline = topic_offline?(tid, m[:topic])
 
         # watches + sub-agents + swarm workers + bg tasks (TS jobs.badge)
         ws =
@@ -203,6 +203,37 @@ defmodule PoliankaWeb.Sidebar do
 
       _ ->
         {nil, []}
+    end
+  end
+
+  @doc """
+  Whether a topic's sessions show as paused. A running topic server is the truth (a
+  connected root or an up native edge); the projection's `online` column can be a stale
+  quit replayed after the newer hello (TS a8a3413), so it is only used when no topic
+  server runs.
+  """
+  def topic_offline?(tid, row) do
+    case live_online(tid) do
+      nil -> Pages.g(row || %{}, :online) in [0, false]
+      online -> not online
+    end
+  end
+
+  defp live_online(tid) do
+    case Polianka.Topic.whereis(tid) do
+      pid when is_pid(pid) ->
+        try do
+          case GenServer.call(pid, :info, 300) do
+            {:ok, %{online: o}} -> o
+            {:ok, %{connected: c}} -> c
+            _ -> nil
+          end
+        catch
+          :exit, _ -> nil
+        end
+
+      _ ->
+        nil
     end
   end
 
