@@ -28,7 +28,8 @@ defmodule Polianka.Topic do
 
   def whereis(topic) do
     case Registry.lookup(Polianka.Registry, {:topic, topic}) do
-      [{pid, _}] -> pid
+      # a stopped server stays registered until the registry sees its exit: never hand out a dead pid
+      [{pid, _}] -> if Process.alive?(pid), do: pid, else: nil
       [] -> nil
     end
   end

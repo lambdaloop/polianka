@@ -106,6 +106,8 @@ defmodule Polianka.Edge.Runtime.Prompts do
         true -> "Lili answered."
       end
 
-    "[polianka answer] #{ask}\n#{body}\n(answered via web)"
+    # a spec/fix gate's deliver text (set by the topic server, TS moduleAnswer)
+    extra = if is_binary(args["extra"]) and args["extra"] != "", do: "\n" <> args["extra"], else: ""
+    "[polianka answer] #{ask}\n#{body}\n(answered via web)" <> extra
   end
 end

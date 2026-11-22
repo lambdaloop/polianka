@@ -122,6 +122,7 @@ defmodule Polianka.Topic.NativeTest do
     # replay after a restart folds to the same state
     :ok = GenServer.stop(pid)
     {:ok, pid2} = Topic.ensure_started(t)
+    assert pid2 != pid
     assert %{native: "edge-b", ts_host: "ws-host"} = :sys.get_state(pid2)
   end
 
