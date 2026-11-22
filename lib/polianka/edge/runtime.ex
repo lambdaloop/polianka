@@ -382,6 +382,9 @@ defmodule Polianka.Edge.Runtime do
   defp apply_cmd(op, c, st) when op in ["rpc", "send"] do
     r = c["rpc"] || get_in(c, ["args", "rpc"]) || c["args"] || c
     cid = c["cmd_id"] || c["id"]
+    # C24/C26: a human abort carries who stopped the turn into the session's turn.ended
+    r = if r["type"] == "abort" and r["send_now"] != true and c["actor"] in [nil, "human", "lili"],
+          do: Map.put(r, "stopped_by", reject_nil(%{"by" => "lili", "via" => c["via"], "at" => System.os_time(:millisecond), "cmd" => cid})), else: r
     case with_live(c, st, fn s -> run(st, fn -> rpc(st, s, r, cid, c["actor"]) end) end) do
       {%{"accepted" => true} = reply, st} -> {reply, human_control(st, sid(c), r, c)}
       res -> res
@@ -1521,7 +1524,7 @@ defmodule Polianka.Edge.Runtime do
       t when t in ["prompt", "follow_up", nil] -> [{:send, r["message"]}]
       "steer" -> [{:steer, r["message"]}]
       "compact" -> [{:request, %{req: "compact"}}]
-      "abort" -> if(r["send_now"] == true, do: [:send_now], else: [{:request, %{req: "cancel"}}])
+      "abort" -> if(r["send_now"] == true, do: [:send_now], else: [{:request, reject_nil(%{req: "cancel", stopped_by: r["stopped_by"]})}])
       "set_thinking_level" -> [{:request, %{req: "set_reasoning_effort", effort: level}}]
       "set_model" ->
         model = if(is_binary(r["modelId"]), do: Catalog.model_spec(r["provider"], r["modelId"]), else: r["model"])
