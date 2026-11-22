@@ -281,6 +281,12 @@ defmodule Polianka.EdgeLink.Native do
     if pl == %{}, do: [], else: [%{"node" => sid, "ts" => ts(ev, p), "type" => "session.status", "id" => pid("session.status", ev["id"] || p["id"]), "payload" => pl}]
   end
 
+  # C37/C38: the session's run status (Session.Server emit_status via Tools.SessionStatus)
+  def protocol_events(%{"type" => "status", "payload" => %{"sid" => sid, "status" => s} = p} = ev) when is_binary(sid) and is_binary(s) do
+    [%{"node" => sid, "ts" => ts(ev, p), "type" => "session.status", "id" => pid("session.status", ev["id"] || p["id"]),
+       "payload" => %{"status" => s, "status_detail" => p["status_detail"]}}]
+  end
+
   def protocol_events(_), do: []
 
   # C33 (TS children.onSettled): a turn that did not reach its parent itself (contact_parent) reports

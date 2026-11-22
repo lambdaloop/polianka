@@ -49,7 +49,7 @@ defmodule Polianka.Session.Server do
   @continue_text "[polianka] Your context was compacted while you were working and your turn stopped with nothing to resume it. Continue your task from where you left off; verify the current state before repeating any side effect."
   @hold_gate "On hold, waiting for Lili. End your turn."
   @hold_tool "On hold. Wait for the manager to resume this session."
-  @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change launch_failed compaction)
+  @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change launch_failed compaction status)
 
   defmodule Data do
     @moduledoc false
@@ -1278,6 +1278,7 @@ defmodule Polianka.Session.Server do
     {d, ev} = turn_track(d, ev)
     n = d.published
     d = publish(d, ev)
+    d = emit_status(d, ev)
     for {_, p} <- d.subs, do: send(p, {:session_event, d.id, ev})
     Metrics.stream(d.id, ev)
     # live view of the node page (text deltas, tool events, ...); best effort, never blocks
@@ -1285,6 +1286,48 @@ defmodule Polianka.Session.Server do
     relayed = ev["ev"] == "text_delta" and d.published > n
     if not relayed and Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> d.id, {:stream, d.id, ev})
     d
+  end
+
+  # C37/C38: the session row's working / waiting_ask / idle status and detail, computed by
+  # Tools.SessionStatus at each turn transition and published only when it changes
+  defp emit_status(d, ev) do
+    case status_for(d, ev) do
+      nil -> d
+      sd ->
+        if sd == Map.get(d, :last_status), do: d, else: put_status(d, sd)
+    end
+  end
+
+  defp put_status(d, {st, det} = sd) do
+    n = Map.get(d, :status_seq, 0) + 1
+    d = publish(d, %{"ev" => "status", "id" => "#{d.jsid}:status:#{d.turns}:#{n}", "status" => st, "status_detail" => det})
+    d |> Map.put(:last_status, sd) |> Map.put(:status_seq, n)
+  end
+
+  @doc false
+  # {status, detail} for an event that moves the session's run state, else nil (pure)
+  def status_for(d, %{"ev" => kind} = ev) do
+    alias Polianka.Tools.SessionStatus
+    rec = %{"status" => "idle", "stopped_by" => ev["stopped_by"]}
+    cond do
+      kind == "user" -> SessionStatus.compute(rec, %{"active" => true, "detail" => "thinking"})
+      kind == "tool_call" and ev["name"] in @ask_tools ->
+        q = get_in(ev, ["input", "question"]) || get_in(ev, ["input", "title"]) || "a question"
+        SessionStatus.compute(rec, %{"blocking_asks" => [%{"takeaway" => trunc_line(q, 100)}]})
+      kind == "tool_start" and is_binary(ev["name"]) -> SessionStatus.compute(rec, %{"active" => true, "detail" => ev["name"]})
+      kind in ~w(turn_done turn_failed turn_stopped) ->
+        t = if is_map(ev["turn"]), do: ev["turn"], else: %{}
+        take = if is_binary(t["last_text"]) and String.trim(t["last_text"]) != "", do: trunc_line(t["last_text"], 100)
+        rt = %{"last_takeaway" => take, "autonomy" => if(Map.get(d, :on_hold) == true, do: "hold")}
+        SessionStatus.compute(Map.put(rec, "stopped_by", t["stopped_by"]), rt)
+      true -> nil
+    end
+  end
+  def status_for(_d, _ev), do: nil
+
+  defp trunc_line(t, n) do
+    l = t |> String.trim() |> String.split("\n") |> hd()
+    if String.length(l) > n, do: String.slice(l, 0, n - 1) <> "…", else: l
   end
 
   # turn accumulator (tools used, duration, cost) kept outside the Data struct so hot loads keep
