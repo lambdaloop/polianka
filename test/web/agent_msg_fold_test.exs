@@ -25,6 +25,19 @@ defmodule PoliankaWeb.AgentMsgFoldTest do
     nv = Notes.view("custom", "polianka.msg", "[from jcode (manager)] Lili 17:48: idle workers out of the count")
     assert nv.kind == :note
     html = render_component(&Components.entry/1, id: "e-x1", e: custom("[from jcode (manager)] Lili 17:48: idle workers out of the count"))
-    assert html =~ "cnote" and html =~ "Message from jcode (manager)"
+    assert html =~ "fold-note" and html =~ "Message from jcode (manager)"
+    assert html =~ ~r/<details[^>]*fold-note[^>]*open/
+  end
+
+  test "cards fold to one line by default; an open ask stays open" do
+    it = %{id: "r9", kind: "result", level: "result", key: true, takeaway: "Count 20/20", text: "", at: "2026-11-22T15:00:00Z",
+           figures: [], tables: [], files: [], docs: [], status: "accepted", metrics: [], confidence: nil, imgs: [], vids: [], full: true, older_items: [], supersedes: 0}
+    html = render_component(&Components.chat_card/1, id: "c1", c: %{_card: :item, row: it, from: "tester", ts: it.at})
+    assert html =~ ~r/<details[^>]*fold-card[^>]*data-fold/
+    refute html =~ ~r/<details[^>]*fold-card[^>]*\sopen/
+    assert html =~ "Count 20/20"
+    ask = %{"id" => "a1", "status" => "open", "takeaway" => "Deploy?", "options" => [%{"id" => "yes", "label" => "Deploy"}]}
+    html = render_component(&Components.chat_card/1, id: "c2", c: %{_card: :ask, row: ask, from: "b", ts: "2026-11-22T15:00:00Z"})
+    assert html =~ ~r/<details[^>]*fold-ask[^>]*open/
   end
 end

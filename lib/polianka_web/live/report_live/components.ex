@@ -165,6 +165,7 @@ defmodule PoliankaWeb.ReportLive.Components do
     <% else %><%= if @line do %>
     <div class="f-line" phx-click="pop" phx-value-id={@it.id} tabindex="0" role="button" title="Open the full card">{@it.takeaway}<button :if={@it.text not in [nil, ""]} type="button" class="f-x" phx-click="exp" phx-value-id={@it.id} aria-expanded={to_string(@exp)} title="Show the text here">›</button><time datetime={@it.at}>{hm(@it.at)}</time></div><div :if={@it.text not in [nil, ""]} class="f-txt open md" hidden={!@exp}>{Md.html(@it.text)}</div>
     <% else %>
+    <PoliankaWeb.SessionLive.Components.fold id={"rf-#{@it.id}"} k={"card #{lc(@it)}#{if @it.key, do: " key"}"} icon={if @it.key, do: "★", else: "◆"} badge={@l} title={@it.takeaway} open={@exp}>
     <div class={["f-card", @it.kind == "result" && "res", @it.key && "key", @it.level == "milestone" && "ms"]} phx-click="pop" phx-value-id={@it.id} title="Open the full card">
     <%= cond do %>
     <% @hero -> %>
@@ -175,6 +176,7 @@ defmodule PoliankaWeb.ReportLive.Components do
     <.kline it={@it} l={@l} /><div class="f-take">{@it.takeaway}</div><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.mets it={@it} /><.ftab it={@it} /><.foot it={@it} />
     <% end %>
     </div>
+    </PoliankaWeb.SessionLive.Components.fold>
     <% end %><% end %>
     </div>
     """

@@ -91,7 +91,7 @@ defmodule PoliankaWeb.SessionLive.Notes do
             [whole, from] = m
             rest = String.replace_prefix(body, whole, "")
             # a relay of Lili's own words stays open; other agent-to-agent messages fold to one line
-            if Regex.match?(~r/^Lili\b/, rest), do: note("Message from #{from}", rest), else: msg(from, rest)
+            if Regex.match?(~r/^Lili\b/, rest), do: Map.put(note("Message from #{from}", rest), :lili, true), else: msg(from, rest)
 
           m = short == "msg" && Regex.run(~r/^message from ([^\s(:]{1,80})[^\n:]*:\s*/, body) ->
             [whole, from] = m

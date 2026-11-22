@@ -49,4 +49,16 @@
       ask();
     }
   };
+
+  // <details data-fold phx-hook="Fold">: foldable cards and lines remember open / folded per card for this browser
+  // session (sessionStorage); the server's default applies until the reader toggles one.
+  Hooks.Fold = {
+    mounted: function () {
+      var el = this.el, k = "fold:" + location.pathname.replace(/\/report$/, "") + ":" + el.id;
+      try { var v = sessionStorage.getItem(k); if (v !== null) el.open = v === "1"; } catch (e) {}
+      this._t = function () { try { sessionStorage.setItem(k, el.open ? "1" : "0"); } catch (e) {} };
+      el.addEventListener("toggle", this._t);
+    },
+    destroyed: function () { if (this._t) this.el.removeEventListener("toggle", this._t); }
+  };
 })();

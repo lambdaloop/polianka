@@ -57,7 +57,7 @@ defmodule PoliankaWeb.SessionLive.Components do
       <% @kind == "tool_result" and g(@e, :_folded) -> %>
         <span hidden class="entry folded" id={@id} data-call={g(@tool, :call_id)}></span>
       <% @kind == "tool_result" -> %>
-        <details class={"entry tool #{if g(@tool, :is_error), do: "err", else: "ok"}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])} open={!!g(@tool, :is_error)}>
+        <details class={"entry tool #{if g(@tool, :is_error), do: "err", else: "ok"}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} data-fold phx-hook="Fold" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])} open={!!g(@tool, :is_error)}>
           <summary><span class="ticon" aria-hidden="true">{if g(@tool, :is_error), do: "✕", else: "✓"}</span><span class="tname">{g(@tool, :name) || "tool"}</span><span class="targs"></span></summary>
           <.imgs list={g(@body, :images)} />
           <pre :if={@text != ""} class="tres">{cap(@text)}</pre>
@@ -144,7 +144,7 @@ defmodule PoliankaWeb.SessionLive.Components do
       )
 
     ~H"""
-    <details class={"entry tool #{@cls}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])} open={@err}>
+    <details class={"entry tool #{@cls}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} data-fold phx-hook="Fold" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])} open={@err}>
       <summary><span class="ticon" aria-hidden="true">{case @cls do
             "err" -> "✕"
             "ok" -> "✓"
@@ -211,20 +211,22 @@ defmodule PoliankaWeb.SessionLive.Components do
       <% :trace -> %>
         <div class="entry trace" id={@id} data-ts={@ts}><span class="tr-in"><span class="tr-to">you → <span class="tr-who">{@nv.who}</span>:</span> <span class="tr-t">{@nv.text}</span></span></div>
       <% :ctx -> %>
-        <details class="entry ctxsum mnr" id={@id} data-ts={@ts}>
+        <details class="entry ctxsum mnr" id={@id} data-ts={@ts} data-fold phx-hook="Fold" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
           <summary><span class="cn-chev cs-chev" aria-hidden="true"></span><span class="cs-ic mnr-ic" aria-hidden="true">≡</span><span class="cs-t">{@nv.label}</span><span :if={@nv.sub != ""} class="cs-sub">{@nv.sub}</span><span class="cs-n">{@nv.chars} chars</span><span class="cs-prev">{@nv.preview}</span></summary>
           <div class="md cs-body">{Md.html(@nv.text)}</div>
         </details>
       <% :cmd -> %>
-        <details class="entry tool ok" id={@id} data-ts={@ts}>
+        <details class="entry tool ok" id={@id} data-ts={@ts} data-fold phx-hook="Fold" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
           <summary><span class="ticon" aria-hidden="true">$</span><span class="tname">bash</span><span class="targs">{@nv.label}</span></summary>
           <pre :if={@nv.text != ""} class="tres">{@nv.text}</pre>
         </details>
       <% :note -> %>
-        <div class="entry cnote" id={@id} data-ts={@ts}><span class="cn-l">{@nv.label}</span><div class="md cn-body">{Md.html(@nv.text)}</div></div>
+        <.fold entry id={@id} ts={@ts} k="note" icon="✉" badge={@nv.label} title={Notes.preview(@nv.text, 1, 140)} open={!!@nv[:lili]}>
+          <div class="md cn-body">{Md.html(@nv.text)}</div>
+        </.fold>
       <% :minor -> %>
         <%= if @nv.exp do %>
-          <details class={"entry mnr mnr-#{@nv.k}#{if @nv.err, do: " mnr-err"}"} id={@id} data-ts={@ts}>
+          <details class={"entry mnr mnr-#{@nv.k}#{if @nv.err, do: " mnr-err"}"} id={@id} data-ts={@ts} data-fold phx-hook="Fold" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
             <summary><span class="mnr-ic" aria-hidden="true">{@nv.icon}</span><span class="mnr-s">{@nv.label} · {@nv.summary}</span><span class="mnr-n"></span></summary>
             <div class="mnr-d"><%= if @nv.raw do %><pre>{@nv.text}</pre><% else %><div class="md">{Md.html(@nv.text)}</div><% end %></div>
           </details>
@@ -325,7 +327,9 @@ defmodule PoliankaWeb.SessionLive.Components do
     <div class={"entry ccard ccard-#{@type}"} id={@id} data-ts={@ts}>
       <%= case @type do %>
         <% :ask -> %>
-          <.ask_card :if={@open} a={@row} from={@from} dom="cask" />
+          <.fold :if={@open} id={"#{@id}-f"} k="ask" icon="" badge={PoliankaWeb.Read.Timeline.kicker(PoliankaWeb.Read.Timeline.kind(@row), true)} title={to_string(g(@row, :takeaway) || g(@row, :question) || "")} open={true}>
+            <.ask_card a={@row} from={@from} dom="cask" />
+          </.fold>
           <.ask_outcome :if={!@open} a={@row} from={@from} dom="caskd" />
         <% :grant -> %>
           <% {verb, what, via} = PoliankaWeb.Read.Timeline.grant_line(@row) %>
@@ -333,12 +337,45 @@ defmodule PoliankaWeb.SessionLive.Components do
         <% :report -> %>
           <PoliankaWeb.ReportLive.Components.chat_item it={PoliankaWeb.ReportCard.item(@row)} />
         <% :item -> %>
-          <PoliankaWeb.ReportLive.Components.chat_item it={@row} from={@from} />
+          <%= if folds?(@row) do %>
+            <.fold id={"#{@id}-f"} k={"card #{PoliankaWeb.ReportLive.Components.lc(@row)}#{if @row.key, do: " key"}"} icon={if @row.key, do: "★", else: "◆"} badge={PoliankaWeb.ReportLive.Components.lvl(@row)} title={@row.takeaway} who={@from}>
+              <PoliankaWeb.ReportLive.Components.chat_item it={@row} from={@from} />
+            </.fold>
+          <% else %>
+            <PoliankaWeb.ReportLive.Components.chat_item it={@row} from={@from} />
+          <% end %>
         <% :done -> %>
           <div class="mnr cline done muted"><span class="mnr-ic" aria-hidden="true">✔</span><span class="mnr-s"><a href={"/n/#{g(@row, :id)}"}>{@from}</a> completed<span :if={o = g(@row, :outcome)}> · {if is_binary(o), do: o, else: g(o, :summary) || g(o, :text) || "done"}</span></span></div>
         <% _ -> %>
       <% end %>
     </div>
+    """
+  end
+
+  defp folds?(it), do: it[:kind] != "report" and (it[:full] == true or it[:key] == true or it[:level] == "milestone")
+
+  attr :id, :string, required: true
+  attr :ts, :any, default: nil
+  attr :k, :string, default: "card", doc: "kind class suffix (fold-<k>)"
+  attr :icon, :string, default: "▸"
+  attr :badge, :string, default: ""
+  attr :who, :any, default: nil
+  attr :title, :string, default: ""
+  attr :open, :boolean, default: false, doc: "open by default (cards waiting on Lili); the browser session remembers each toggle"
+  attr :entry, :boolean, default: false, doc: "top-level transcript entry (gets the .entry class)"
+  slot :inner_block, required: true
+
+  @doc """
+  A foldable card: folded it is one line (type badge + takeaway), a click on the line toggles it. The open
+  state is per card and survives re-renders (ignore_attributes) and reloads in this browser session
+  (`Hooks.Fold` in modal.js, sessionStorage). Same look as the folded agent messages (`.mnr`).
+  """
+  def fold(assigns) do
+    ~H"""
+    <details class={["mnr fold", "fold-#{@k}", @entry && "entry"]} id={@id} data-ts={@ts} data-fold phx-hook="Fold" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])} open={@open}>
+      <summary><span :if={@icon != ""} class="mnr-ic" aria-hidden="true">{@icon}</span><span :if={@badge != ""} class="fd-b">{@badge}</span><span :if={@who} class="fd-who">{@who}</span><span class="mnr-s">{@title}</span></summary>
+      <div class="fd-body">{render_slot(@inner_block)}</div>
+    </details>
     """
   end
 

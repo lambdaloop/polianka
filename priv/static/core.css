@@ -2572,3 +2572,46 @@ dialog.smenu:modal{max-height:min(80vh,40rem);overflow:auto}
 .smenu-mp{display:flex;align-items:center;gap:var(--s2,8px);padding:6px 10px;flex-wrap:wrap}
 .smenu-mp .smenu-k{color:var(--muted);font-size:var(--fs-sm,12px);min-width:3.5rem}
 .smenu-copy .hint{font-family:var(--mono,monospace)}
+
+/* foldable cards (Lili 18:49): every card folds to one line "icon · type badge · takeaway", a click toggles it;
+   open asks stay open. Same look as the folded agent messages (.mnr), a little stronger for cards. */
+details.fold.mnr{margin:2px 0}
+details.fold.mnr>summary{gap:6px;align-items:center}
+details.fold .fd-b{flex:none;font-size:var(--fs-xs);line-height:1.5;padding:0 6px;border-radius:999px;background:var(--surface-2);color:var(--fg-2);font-weight:var(--fw-strong);white-space:nowrap}
+details.fold .fd-who{flex:none;color:var(--muted);font-size:var(--fs-sm)}
+details.fold.fold-card .mnr-s{color:var(--fg-2)}
+details.fold.fold-card.key .fd-b{background:var(--accent-soft);color:var(--fg)}
+details.fold.fold-card.key .mnr-ic{color:var(--accent)}
+details.fold.fold-card.ms .fd-b{color:var(--violet-fg)}
+details.fold.fold-ask .fd-b{background:var(--amber-soft,var(--surface-2));color:var(--amber-fg,var(--fg))}
+details.fold[open]>summary .mnr-s{white-space:normal}
+details.fold>.fd-body{margin:4px 0 6px}
+details.fold.fold-note>.fd-body{margin-left:calc(1.15em + 6px);font-size:var(--fs-ui);color:var(--fg-2)}
+details.fold.fold-note>.fd-body .md>:first-child{margin-top:0}
+details.fold.fold-note>.fd-body .md>:last-child{margin-bottom:0}
+.f-it details.fold.mnr{padding-left:0}
+.f-it details.fold.mnr::before{display:none}
+
+/* compact cards (Lili 18:50): less padding, smaller headers, compact tables, small thumbnails that zoom */
+.f-card{padding:8px 12px 9px;border-radius:10px}
+.f-card .f-k,.citem .f-k{font-size:var(--fs-xs);margin-bottom:2px}
+.f-card .f-take{font-size:var(--fs-ui);line-height:1.35}
+.f-card .f-txt{font-size:var(--fs-sm);margin-top:4px}
+.f-card .ptable table.data,.citem .ptable table.data,.entry .ptable table.data,.p-card .ptable table.data{font-size:var(--fs-xs)}
+.f-card .ptable table.data td,.f-card .ptable table.data th,.citem .ptable table.data td,.citem .ptable table.data th,.entry .ptable table.data td,.entry .ptable table.data th{padding:.08rem .35rem}
+.f-card .ptable .tbar,.citem .ptable .tbar{padding:3px 6px;font-size:var(--fs-sm)}
+.f-tab{margin-top:6px}
+.f-fig{margin:6px 0 0}
+.f-fig img,.f-himg,.f-fig.f-hero img{width:auto;max-width:100%;max-height:160px;min-height:0}
+.f-mini{max-height:72px}
+.timgs img{max-height:160px;max-width:min(100%,20rem)}
+.md-img{max-height:160px;max-width:min(100%,20rem)}
+.timgs{gap:6px;margin:4px 0}
+.f-fig img,.f-himg,.timgs img,.md-img{cursor:zoom-in}
+details.fold>summary{display:flex;align-items:center;gap:6px;cursor:pointer;list-style:none;min-width:0;padding:2px 0;border:0;background:none;min-height:0;color:var(--muted);font-size:var(--fs-sm)}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary:hover{color:var(--fg-2)}
+details.fold .mnr-ic{flex:none;width:1.15em;text-align:center;opacity:.85}
+details.fold .mnr-s{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+details.fold.fold-card>summary .mnr-s{font-size:var(--fs-ui)}
+details.fold[open]>summary .mnr-s{white-space:normal}
