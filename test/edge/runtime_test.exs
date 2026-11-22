@@ -416,6 +416,22 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:pub, "ac1", "t1", %{"type" => "sandbox.changed"}}, 1000
     end
 
+    test "set_access refuses a widening without confirm_widen (G26)", c do
+      {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession)
+      Runtime.handle(rt, spawn_cmd("aw1"))
+      assert_receive {:start, _}
+      wide = %{"write" => ["/somewhere/else"], "network" => "on"}
+      assert %{"accepted" => false, "error" => "confirm_needed" <> _, "widens" => [_ | _]} =
+               Runtime.handle(rt, %{"op" => "set_access", "args" => %{"node" => "aw1", "access" => wide}})
+      refute_receive {:pub, "aw1", _, %{"type" => "session.access_changed"}}, 100
+      assert %{"accepted" => true, "widened" => true} =
+               Runtime.handle(rt, %{"op" => "set_access", "args" => %{"node" => "aw1", "access" => wide, "confirm_widen" => true}})
+      assert_receive {:pub, "aw1", "t1", %{"type" => "session.access_changed", "payload" => %{"widened" => true}}}
+      # narrowing back applies without a confirm
+      assert %{"accepted" => true, "widened" => false} =
+               Runtime.handle(rt, %{"op" => "set_access", "args" => %{"node" => "aw1", "access" => %{"write" => [], "network" => "off"}}})
+    end
+
     test "an access request card: allow applies the proposed access and tells the session after the restart; deny tells it now", c do
       {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession)
       Runtime.handle(rt, spawn_cmd("ar1"))

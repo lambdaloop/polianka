@@ -611,12 +611,12 @@ defmodule Polianka.Edge.Runtime do
       nil -> {err("set_access: unknown session #{inspect(sid)}"), st}
       %{"role" => r} when r in ["manager", "root"] -> {err("set_access: the manager's access is fixed (read-only)"), st}
       _ when not is_map(acc) -> {err("set_access: access must be an Access object"), st}
+      # TS accessrt.ts cmdSet: narrowing applies at once, widening needs confirm_widen
       s ->
-        st = update(st, sid, %{"access" => acc, "access_pending_restart" => s["status"] in @live})
-        p = reject_nil(%{"node" => sid, "from" => s["access"], "access" => acc, "actor" => c["actor"], "via" => c["via"], "applies" => if(s["status"] in @live, do: "next_turn", else: "next_start")})
-        publish(st, s, "session.access_changed", p)
-        st = if s["status"] in @live, do: restart_when_idle(st, sid), else: st
-        {ok(%{"session" => sid, "access" => acc, "applies" => p["applies"]}), st}
+        widens = PoliankaWeb.Actions.Access.widens(s["access"], acc)
+        if widens != [] and (a["confirm_widen"] || c["confirm_widen"]) != true and c["internal"] != true,
+          do: {Map.put(err("confirm_needed: this widens access (restarts the session at the end of its turn)"), "widens", widens), st},
+          else: set_access(st, sid, s, acc, widens != [], c)
     end
   end
 
@@ -644,6 +644,15 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp apply_cmd(op, _c, st), do: {err("unknown op #{inspect(op)}"), st}
+
+  defp set_access(st, sid, s, acc, widened?, c) do
+    live = s["status"] in @live
+    st = update(st, sid, %{"access" => acc, "access_pending_restart" => live})
+    p = reject_nil(%{"node" => sid, "from" => s["access"], "access" => acc, "widened" => widened?, "actor" => c["actor"], "via" => c["via"], "applies" => if(live, do: "next_turn", else: "next_start")})
+    publish(st, s, "session.access_changed", p)
+    st = if live, do: restart_when_idle(st, sid), else: st
+    {ok(%{"session" => sid, "access" => acc, "widened" => widened?, "applies" => p["applies"]}), st}
+  end
 
   defp do_resume(sid, s0, st) do
     case s0 do
@@ -836,7 +845,7 @@ defmodule Polianka.Edge.Runtime do
       kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "request" ->
         access_request_answered(st, sid, ask, ans, c)
       kind == :access and yes? and is_map(ask["access"]) ->
-        {_, st} = apply_cmd("set_access", Map.put(c, "args", %{"node" => sid, "access" => ask["access"]}), st); st
+        {_, st} = apply_cmd("set_access", Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => ask["access"]}}), st); st
       kind in [:recovery, :sandbox] and yes? and not live?(st, sid) ->
         {_, st} = apply_cmd("resume", c, st); st
       live?(st, sid) ->
@@ -856,7 +865,7 @@ defmodule Polianka.Edge.Runtime do
     case Polianka.Core.ToolHandler.Tools.access_answer(ask, ans) do
       {:allow, next, stext, mtext} when is_map(next) ->
         st = update(st, sid, %{"after_restart" => (st.sessions[sid]["after_restart"] || []) ++ [stext]})
-        {_, st} = apply_cmd("set_access", Map.put(c, "args", %{"node" => sid, "access" => next}), st)
+        {_, st} = apply_cmd("set_access", Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => next}}), st)
         st = if st.sessions[sid]["access_pending_restart"] == true, do: st, else: deliver_after_restart(st, sid)
         run(st, fn -> Polianka.Edge.Runtime.HostDeps.manager_line(sid, mtext) end)
         st
