@@ -76,6 +76,28 @@ defmodule Polianka.ActionsRunnerTest do
     assert Runner.outcome_line("h", r, true) =~ "✗ health failed → rolled back"
   end
 
+  test "runner: the health check after a rollback tests the previous ref, not the failed one", %{tmp_dir: dir} do
+    log = Path.join(dir, "r.log")
+    deps = %{exec: &Runner.default_exec/2, sleep: fn _ -> :ok end, now: fn -> System.system_time(:millisecond) end, log: Runner.log_sink(log), cwd: dir, env: nil}
+    File.write!(Path.join(dir, "live"), "aaa1111\n")
+    File.write!(Path.join(dir, "set.sh"), "echo $1 > live\n")
+    File.write!(Path.join(dir, "check.sh"), "test \"$(cat live)\" = \"$1\" && test \"$1\" != bad0000\n")
+
+    {:ok, d} =
+      Decl.parse_action("deploy", %{
+        "run" => "sh set.sh {ref}",
+        "args" => %{"ref" => %{"pattern" => "[0-9a-f]{7,40}"}},
+        "previous" => "cat live",
+        "rollback" => "sh set.sh {previous_ref}",
+        "health" => "sh check.sh {ref}",
+        "health_retries" => 0
+      })
+
+    r = Runner.run(d, %{"ref" => "bad0000"}, deps)
+    assert r.outcome == "rolled_back" and r.failed_at == "health"
+    assert File.read!(log) =~ "[health after rollback] ok"
+  end
+
   # ------------------------------------------------------------------ server
 
   test "auto action runs, logs, posts and records intents", %{tmp_dir: dir} do

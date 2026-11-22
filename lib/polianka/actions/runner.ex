@@ -221,11 +221,20 @@ defmodule Polianka.Actions.Runner do
     ok? = fn r -> r.code == 0 and not r.timed_out and is_nil(r[:error]) end
     prev_vals = fn -> case Agent.get(st, & &1.prev) do nil -> values; p -> Map.put(values, "previous_ref", p) end end
 
-    health = fn label ->
+    # After a rollback the live ref is the previous one: a health check templated on {ref} must test that, not the failed deploy's ref.
+    rolled_back_vals = fn ->
+      vals = prev_vals.()
+      case Agent.get(st, & &1.prev) do
+        nil -> vals
+        p -> if Map.has_key?(vals, "ref"), do: Map.put(vals, "ref", p), else: vals
+      end
+    end
+
+    health = fn label, vals ->
       if decl.health == nil do
         true
       else
-        argv = Decl.build_argv(decl.health, prev_vals.())
+        argv = Decl.build_argv(decl.health, vals)
 
         Enum.reduce_while(0..decl.health_retries, false, fn i, _ ->
           r = exec.("#{label}#{if i > 0, do: " retry #{i}"}", argv, decl.health_timeout_s * 1000, true)
@@ -272,7 +281,7 @@ defmodule Polianka.Actions.Runner do
       failed_at =
         cond do
           not ok?.(run) -> "run"
-          not health.("health") -> "health"
+          not health.("health", prev_vals.()) -> "health"
           true -> nil
         end
 
@@ -289,7 +298,7 @@ defmodule Polianka.Actions.Runner do
 
           cond do
             not ok?.(rb) -> result.("rollback_failed", failed_at)
-            not health.("health after rollback") -> result.("rollback_failed", failed_at)
+            not health.("health after rollback", rolled_back_vals.()) -> result.("rollback_failed", failed_at)
             true -> result.("rolled_back", failed_at)
           end
       end
