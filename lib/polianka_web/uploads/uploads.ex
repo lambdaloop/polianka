@@ -1,0 +1,208 @@
+defmodule PoliankaWeb.Uploads do
+  @moduledoc """
+  Composer attachments (port of the TS hub's routes.py `/api/uploads` + api_send, 01 §4.11.4).
+
+  Resumable upload: `offer/4` (POST /api/uploads) names a blob by sha256 and size, `write_chunk/3`
+  (PATCH /api/uploads/:sha with `Upload-Offset`) appends bytes. The partial file lives under
+  `<data>/uploads/<sha>`; once all bytes are there the sha256 is verified and the blob is stored
+  through `Polianka.Blobs` (origin "web"). A file is attached only once complete.
+
+  `send/4` builds the rpc exactly as TS api_send does: `rpc.images` = `[{type: "image", data: <b64>,
+  mimeType}]`, `args.files` = `[{sha256, name, bytes, mime}]`.
+  """
+  alias Polianka.{Blobs, EventStore, Topic}
+  alias PoliankaWeb.Read
+
+  @hex ~r/\A[0-9a-f]{64}\z/
+  @max_chunk 4 * 1024 * 1024
+  @image_mimes ~w(image/png image/jpeg image/gif image/webp)
+
+  def max_chunk, do: @max_chunk
+  def max_bytes, do: Application.get_env(:polianka, :max_upload_bytes, 200 * 1024 * 1024)
+  def store, do: Application.get_env(:polianka, :blob_store, EventStore)
+  def hex?(s), do: is_binary(s) and Regex.match?(@hex, s)
+
+  @doc "Partial-upload directory (beside the blobs dir unless `:upload_dir` is configured)."
+  def dir do
+    case Application.get_env(:polianka, :upload_dir) do
+      nil ->
+        case EventStore.info(store()) do
+          %{blobs_dir: d} -> Path.join(Path.dirname(d), "uploads")
+          _ -> Path.join(System.tmp_dir!(), "polianka_uploads")
+        end
+
+      d ->
+        d
+    end
+  end
+
+  @doc "Start (or resume) an upload. `{:ok, offset}`; offset == bytes when the hub already has the blob."
+  def offer(sha, n, mime, name) do
+    cond do
+      not hex?(sha) or not is_integer(n) or n <= 0 -> {:error, :invalid_args}
+      n > max_bytes() -> {:error, :too_large}
+      true ->
+        d = dir()
+        File.mkdir_p!(d)
+        if is_binary(name) and name != "", do: File.write!(name_path(d, sha), String.slice(name, 0, 200))
+
+        if complete?(sha) do
+          {:ok, n}
+        else
+          old = with {:ok, mj} <- File.read(meta_path(d, sha)), %{} = m <- JSON.decode!(mj), do: m, else: (_ -> %{})
+          meta = %{"bytes" => n, "mime" => mime || old["mime"] || "application/octet-stream"}
+          File.write!(meta_path(d, sha), JSON.encode!(meta))
+          p = part_path(d, sha)
+          size = case File.stat(p) do {:ok, %{size: s}} when s <= n -> s; _ -> File.write!(p, ""); 0 end
+          {:ok, size}
+        end
+    end
+  end
+
+  @doc "Append a chunk at `off`. `{:want, offset}` | `{:have, offset}` | `{:error, reason}` (`{:conflict, offset}` on a wrong offset)."
+  def write_chunk(sha, off, data) do
+    cond do
+      not hex?(sha) -> {:error, :not_found}
+      byte_size(data) > @max_chunk -> {:error, :too_large}
+      true -> :global.trans({__MODULE__, sha}, fn -> do_chunk(sha, off, data) end)
+    end
+  end
+
+  defp do_chunk(sha, off, data) do
+    d = dir()
+
+    with {:ok, mj} <- File.read(meta_path(d, sha)), %{"bytes" => n, "mime" => mime} <- JSON.decode!(mj) do
+      p = part_path(d, sha)
+      cur = case File.stat(p) do {:ok, %{size: s}} -> s; _ -> 0 end
+
+      cond do
+        off != cur -> {:conflict, cur}
+        cur + byte_size(data) > n -> {:error, :too_large}
+        true ->
+          File.write!(p, data, [:append])
+          new = cur + byte_size(data)
+          if new < n, do: {:want, new}, else: finish(d, sha, p, mime, n)
+      end
+    else
+      _ -> if complete?(sha), do: {:have, 0}, else: {:error, :not_found}
+    end
+  end
+
+  defp finish(d, sha, p, mime, n) do
+    bytes = File.read!(p)
+    File.rm(p)
+    File.rm(meta_path(d, sha))
+
+    if :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower) == sha do
+      case Blobs.put_hashed(sha, bytes, store: store(), mime: mime, origin: "web") do
+        {:ok, _} -> {:have, n}
+        e -> {:error, e}
+      end
+    else
+      {:error, :hash_mismatch}
+    end
+  end
+
+  @doc "Index row `%{\"bytes\", \"mime\"}` of a stored blob, or nil."
+  def row(sha) do
+    if hex?(sha) do
+      case EventStore.Reader.q(store(), "SELECT bytes, mime FROM blobs WHERE sha256 = ?1", [sha], 5_000) do
+        {:ok, [[b, m]]} -> if Blobs.exists?(sha, store: store()), do: %{"bytes" => b, "mime" => m}
+        _ -> nil
+      end
+    end
+  catch
+    :exit, _ -> nil
+  end
+
+  def complete?(sha), do: row(sha) != nil
+
+  def name(sha) do
+    case File.read(name_path(dir(), sha)) do
+      {:ok, n} when n != "" -> n
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  @doc "`{rpc_images, files}` from the composer's params (`images[]`, `files[]`, `names[sha]`); incomplete blobs are skipped."
+  def parts(p) do
+    names = if is_map(p["names"]), do: p["names"], else: %{}
+    imgs = list(p["images"]) |> Enum.map(&image_content/1) |> Enum.reject(&is_nil/1)
+
+    files =
+      for sha <- list(p["files"]), r = row(sha), r != nil do
+        %{"sha256" => sha, "name" => present(names[sha]) || name(sha) || String.slice(sha, 0, 12),
+          "bytes" => r["bytes"], "mime" => r["mime"]}
+      end
+
+    {imgs, files}
+  end
+
+  @doc "True when the params name any attachment (complete or not)."
+  def any?(p), do: list(p["images"]) != [] or list(p["files"]) != []
+
+  # TS re-encodes to a ≤2048 px JPEG with PIL; there is no image library here, so a browser-renderable
+  # image goes as-is (its mime kept), anything else is dropped.
+  defp image_content(sha) do
+    with %{"mime" => m} when m in @image_mimes <- row(sha), {:ok, bytes} <- Blobs.get(sha, store: store()) do
+      %{"type" => "image", "data" => Base.encode64(bytes), "mimeType" => m}
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
+  Send text with attachments (TS api_send). Same rpc as `PoliankaWeb.Actions.send/3` plus `rpc.images`
+  and `args.files`. `{:error, :empty_message}` when nothing is left once incomplete uploads are dropped.
+  """
+  def send(nid, text, p, opts \\ []) do
+    {imgs, files} = parts(p)
+
+    with {:ok, s} <- Read.node(nid, opts) do
+      type = case Keyword.get(opts, :mode, :send) do :send -> "prompt"; :steer -> "steer"; :follow_up -> "follow_up" end
+      rpc = %{"type" => type, "message" => text}
+      rpc = if type == "prompt", do: Map.put(rpc, "streamingBehavior", "steer"), else: rpc
+      rpc = if list(p["images"]) != [], do: Map.put(rpc, "images", imgs), else: rpc
+      args = %{"rpc" => rpc}
+      args = if list(p["files"]) != [], do: Map.put(args, "files", files), else: args
+
+      cond do
+        String.trim(text) == "" and imgs == [] and files == [] -> {:error, :empty_message}
+        s["status"] == "complete" -> {:error, :target_complete}
+        true -> cmd(s["topic"], nid, args, opts)
+      end
+    end
+  end
+
+  defp cmd(tid, nid, args, opts) do
+    t = Read.timeout(opts)
+
+    with {:ok, _} <- Read.ensure_topic(tid, t) do
+      c = %{"op" => "rpc", "args" => args, "node" => nid, "actor" => "human", "via" => "web", "idem_key" => opts[:idem]}
+
+      case Topic.command(tid, c, t) do
+        {:ok, %{"id" => id}} -> {:ok, id}
+        {:error, e} -> {:error, e}
+        other -> {:error, other}
+      end
+    end
+  catch
+    :exit, {:timeout, _} -> {:error, :timeout}
+    :exit, r -> {:error, {:exit, r}}
+  end
+
+  defp list(nil), do: []
+  defp list(s) when is_binary(s), do: if(hex?(s), do: [s], else: [])
+  defp list(l) when is_list(l), do: l |> Enum.filter(&hex?/1) |> Enum.uniq()
+  defp list(%{} = m), do: m |> Map.values() |> list()
+  defp list(_), do: []
+
+  defp present(s) when is_binary(s) and s != "", do: s
+  defp present(_), do: nil
+
+  defp part_path(d, sha), do: Path.join(d, sha <> ".part")
+  defp meta_path(d, sha), do: Path.join(d, sha <> ".json")
+  defp name_path(d, sha), do: Path.join(d, sha <> ".name")
+end

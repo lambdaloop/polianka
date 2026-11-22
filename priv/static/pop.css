@@ -1,0 +1,7 @@
+/* report page: popup viewer + expand toggles (pop.js); the base .plk-pop / .p-* rules live in core.css */
+.rp-tbl tr.rp-xrow{display:none}.rp-tbl.all tr.rp-xrow{display:table-row}
+.plk-pop .p-vid{margin:4px 0 14px}.plk-pop .p-vid video{width:100%;max-height:60vh;border-radius:10px;background:#000}
+.plk-pop .p-figs a.lb{display:block}
+html.pop-open{overflow:hidden}
+.f-line:focus-visible,.f-tile:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+dialog.lightbox.rp-lb .lb-wrap{position:relative}

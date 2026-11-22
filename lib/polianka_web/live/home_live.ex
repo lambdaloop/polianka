@@ -7,6 +7,8 @@ defmodule PoliankaWeb.HomeLive do
   use Phoenix.LiveView
   alias PoliankaWeb.{Sidebar, Layouts}
   alias PoliankaWeb.HomeLive.Pages
+  alias PoliankaWeb.Components.Jobs, as: JC
+  alias PoliankaWeb.Read.Jobs
 
   @impl true
   def mount(_params, _session, socket) do
@@ -24,7 +26,7 @@ defmodule PoliankaWeb.HomeLive do
   end
 
   defp derive(socket) do
-    side = socket.assigns.side || []
+    side = Enum.map(socket.assigns.side || [], &with_jobs/1)
     all = Enum.flat_map(side, &Sidebar.flatten(&1.kids))
 
     need_sess =
@@ -43,6 +45,33 @@ defmodule PoliankaWeb.HomeLive do
       running: running,
       n_done: Enum.count(all, & &1.done)
     )
+  end
+
+  # The ⧗ jobs badges (watches + sub-agents + swarm workers + bg tasks, PoliankaWeb.Read.Jobs) on every session node
+  # and an aggregate on the topic. Skipped when the sidebar model already carries them (`jb`).
+  defp with_jobs(%{kind: "topic", id: tid} = t) do
+    if Enum.any?(Sidebar.flatten(t.kids), &Map.has_key?(&1, :jb)) do
+      t
+    else
+      b = Jobs.load(tid)
+      put = fn n -> Map.put(n, :jb, b[to_string(n.id)]) end
+      kids = deep(t.kids, put)
+      running = Enum.map(t.running, put)
+      mine = b[to_string(t.manager)]
+      Map.merge(t, %{kids: kids, running: running, jb: topic_badge(b), mgr_jb: mine})
+    end
+  end
+
+  defp with_jobs(t), do: t
+
+  defp deep(ns, f), do: Enum.map(ns, fn n -> f.(%{n | kids: deep(n.kids, f)}) end)
+
+  defp topic_badge(b) when map_size(b) == 0, do: nil
+
+  defp topic_badge(b) do
+    n = b |> Map.values() |> Enum.map(& &1.n) |> Enum.sum()
+    head = "#{n} job#{if n == 1, do: "", else: "s"} running in this topic"
+    %{n: n, text: "⧗", head: head, tip: Enum.join([head | Enum.map(Map.values(b), & &1.head)], "\n")}
   end
 
   @impl true
@@ -109,7 +138,7 @@ defmodule PoliankaWeb.HomeLive do
             <a :for={r <- @running} class="ht-prim run" role="listitem" href={r.href}>
               <span class="ht-st"><Sidebar.dot st={r.status} /></span><span class="ht-name">{r.name}</span>
               <span class="ht-take">{r.now || "working"}</span><span class="ht-who">{r.topic}</span>
-              <span :if={r.jobs > 0} class="ht-jb" title={"#{r.jobs} job(s) running"}>⧗</span>
+              <span :if={JC.of(r)} class="ht-jb" title={JC.of(r)[:tip]}>⧗</span>
               <.age at={r.at} /><.cost v={r.cost} />
             </a>
           </div>
@@ -169,7 +198,7 @@ defmodule PoliankaWeb.HomeLive do
           <span :if={@n[:now]} class={"ht-now k-#{@n[:now_kind]}"}>{@n[:now]}</span>
         </a>
         <span :if={@n.kind == "topic" and @n.need > 0} class="badge" title={"#{@n.need} waiting for you"}>{@n.need}</span>
-        <button :if={(@n[:jobs] || 0) > 0} type="button" class="sb-jobs ht-jobs" tabindex="-1" title={"#{@n.jobs} job(s) running"}>⧗</button>
+        <JC.marker badge={JC.of(@n)} nid={to_string(if @n.kind == "topic", do: @n[:manager] || "", else: @n[:id] || "")} name={@n.name} class="sb-jobs ht-jobs" tabindex="-1" />
         <.age at={@n.at} /><.cost v={@n.cost} />
       </div>
       <div :if={@x} class="ht-kids" role="group"><.hnode :for={k <- @n.kids} n={k} /></div>

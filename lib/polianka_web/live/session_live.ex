@@ -19,20 +19,39 @@ defmodule PoliankaWeb.SessionLive do
   import Data, only: [g: 2]
 
   @page 100
+  # first paint: the newest @first entries only; older pages load on scroll-up (hook TxStick)
+  @first 40
   @max_dom 1000
+  # the dead render's reads are kept this long for the connected mount of the same page
+  @snap_ms 10_000
+  @cache :polianka_web_page_cache
 
   @impl true
   def mount(%{"nid" => nid}, _session, socket) do
     socket =
       socket
-      |> assign(nid: nid, node: nil, error: nil, cursor: nil, more: false, empty: true,
-        pending: [], partial: nil, calls: %{}, asks: [], menu_open: false, send_error: nil, page_title: "polianka")
+      |> assign(nid: nid, node: nil, error: nil, cursor: nil, more: false, empty: true, top: nil,
+        pending: [], partial: nil, calls: %{}, asks: [], decided: [], cards: [], menu_open: false, send_error: nil, page_title: "polianka")
       |> stream_configure(:entries, dom_id: &entry_dom_id/1)
       |> stream(:entries, [])
 
+    # Dead render: every read runs concurrently and the result is kept briefly; the connected mount
+    # renders that snapshot (no second round of reads before the join reply) and resyncs right after.
+    {snap, resync?} =
+      if connected?(socket) do
+        case take_snap(nid) do
+          nil -> {fetch(nid), false}
+          snap -> {snap, true}
+        end
+      else
+        snap = fetch(nid)
+        put_snap(nid, snap)
+        {snap, false}
+      end
+
     socket =
-      case Data.read(:node, [nid]) do
-        {:ok, node} ->
+      case snap do
+        {:ok, %{node: node} = d} ->
           if connected?(socket) do
             Phoenix.PubSub.subscribe(Polianka.PubSub, "node:" <> nid)
             if tid = topic_id(node) do
@@ -40,20 +59,99 @@ defmodule PoliankaWeb.SessionLive do
               # live text and finished messages relayed from a TS root's /ws/ext stream frames
               Phoenix.PubSub.subscribe(Polianka.PubSub, "stream:" <> tid)
             end
+            if resync?, do: send(self(), :resync)
           end
 
           socket
-          |> assign(tname: lookup_topic_name(node))
-          |> assign(head_info(node, nid))
-          |> assign(node: node, page_title: "#{g(node, :name) || nid} · polianka")
-          |> load_latest()
-          |> load_asks()
+          |> assign(tname: topic_name_of(d.topic))
+          |> assign(head_info(node, nid, d))
+          |> assign(node: node, page_title: "#{g(node, :name) || nid} · polianka", cards: d.cards)
+          |> apply_page(d.page)
+          |> apply_asks(d.asks)
 
         {:error, reason} ->
           assign(socket, error: reason)
       end
 
     {:ok, socket}
+  end
+
+  # node first (it names the topic), then everything else at once
+  defp fetch(nid) do
+    with {:ok, node} <- Data.read(:node, [nid]) do
+      tid = topic_id(node)
+      root = truthy(g(node, :is_root))
+      no = fn -> {:error, :no_topic} end
+
+      jobs = [
+        topic: if(tid, do: fn -> memo({:topic, tid}, fn -> Data.read(:topic, [tid]) end) end, else: no),
+        watches: if(tid, do: fn -> Data.read(:watches, [tid]) end, else: no),
+        page: fn -> Data.read(:transcript, [nid, [before: nil, limit: @first]]) end,
+        asks: fn -> Data.read(:open_asks, [nid]) end,
+        cards: fn -> memo({:cards, nid}, fn -> PoliankaWeb.Read.Timeline.cards(nid, tid, root) end) end,
+        report: if(tid && not root, do: fn -> report?(tid, nid) end, else: fn -> false end)
+      ]
+
+      res =
+        jobs
+        |> Enum.map(fn {k, f} -> {k, Task.async(f)} end)
+        |> Map.new(fn {k, t} -> {k, Task.await(t, 5_000)} end)
+
+      {:ok, Map.put(res, :node, node)}
+    end
+  end
+
+  # short-lived memo for the two slowest mount reads (topic row, inline cards); live events refresh them anyway
+  defp memo(key, f) do
+    now = System.monotonic_time(:millisecond)
+
+    case snap_on?() && :ets.lookup(@cache, {:memo, key}) do
+      [{_, at, v}] when now - at < 5_000 ->
+        if now - at > 1_000, do: Task.start(fn -> :ets.insert(@cache, {{:memo, key}, System.monotonic_time(:millisecond), f.()}) end)
+        v
+
+      _ ->
+        v = f.()
+        if snap_on?(), do: :ets.insert(@cache, {{:memo, key}, now, v})
+        v
+    end
+  rescue
+    ArgumentError -> f.()
+  end
+
+  defp report?(tid, nid) do
+    ~w(reports results posts asks intents)
+    |> Task.async_stream(fn tb ->
+      key = if tb == "reports", do: :session, else: :node
+
+      case Data.read(:table, [tid, tb]) do
+        {:ok, l} when is_list(l) -> Enum.any?(l, &(to_string(g(&1, key) || g(&1, :session)) == nid))
+        _ -> false
+      end
+    end, timeout: 5_000, on_timeout: :kill_task)
+    |> Enum.any?(&match?({:ok, true}, &1))
+  end
+
+  defp snap_on?, do: Data.read_mod() == PoliankaWeb.Read
+
+  defp put_snap(nid, {:ok, _} = snap) do
+    if snap_on?(), do: :ets.insert(@cache, {{:sess, nid}, System.monotonic_time(:millisecond), snap})
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp put_snap(_, _), do: :ok
+
+  defp take_snap(nid) do
+    with true <- snap_on?(),
+         [{_, at, snap}] <- :ets.lookup(@cache, {:sess, nid}),
+         true <- System.monotonic_time(:millisecond) - at < @snap_ms do
+      snap
+    else
+      _ -> nil
+    end
+  rescue
+    ArgumentError -> nil
   end
 
   defp topic_id(node) do
@@ -64,10 +162,8 @@ defmodule PoliankaWeb.SessionLive do
     end
   end
 
-  defp lookup_topic_name(node) do
-    with tid when is_binary(tid) <- topic_id(node),
-         {:ok, t} <- Data.read(:topic, [tid]),
-         row when is_map(row) <- g(t, :topic),
+  defp topic_name_of({:ok, t}) do
+    with row when is_map(row) <- g(t, :topic),
          name when not is_nil(name) <- g(row, :name) || g(row, :title) do
       to_string(name)
     else
@@ -75,37 +171,32 @@ defmodule PoliankaWeb.SessionLive do
     end
   end
 
-  # Header facts the TS hub shows: topic online, armed jobs owned by this session, report present.
-  defp head_info(node, nid) do
-    tid = topic_id(node)
-    rd = fn fun, args -> if tid, do: Data.read(fun, args), else: {:error, :no_topic} end
+  defp topic_name_of(_), do: nil
 
+  # Header facts the TS hub shows: topic online, armed jobs owned by this session, report present.
+  defp head_info(_node, nid, d) do
     online =
-      case rd.(:topic, [tid]) do
+      case d.topic do
         {:ok, t} -> g(g(t, :topic) || %{}, :online) not in [0, false]
         _ -> true
       end
 
     ws =
-      case rd.(:watches, [tid]) do
+      case d.watches do
         {:ok, ws} when is_list(ws) -> Enum.filter(ws, &(to_string(g(&1, :owner)) == nid))
         _ -> []
       end
 
-    jobs = Enum.count(ws, &(to_string(g(&1, :state)) == "armed"))
+    jb =
+      case PoliankaWeb.Read.Jobs.pop(nid) do
+        {:ok, j} -> j.badge
+        _ -> nil
+      end
+
+    jobs = (jb && jb.n) || Enum.count(ws, &(to_string(g(&1, :state)) == "armed"))
     wmap = Map.new(ws, &{to_string(g(&1, :name)), %{id: g(&1, :id), name: g(&1, :name), at: g(&1, :created_at)}})
 
-    report =
-      not truthy(g(node, :is_root)) and Enum.any?(~w(reports results posts asks intents), fn tb ->
-        key = if tb == "reports", do: :session, else: :node
-
-        case rd.(:table, [tid, tb]) do
-          {:ok, l} when is_list(l) -> Enum.any?(l, &(to_string(g(&1, key) || g(&1, :session)) == nid))
-          _ -> false
-        end
-      end)
-
-    %{topic_online: online, jobs: jobs, has_report: report, wmap: wmap}
+    %{topic_online: online, jobs: jobs, jb: jb, has_report: d.report == true, wmap: wmap}
   end
 
   defp topic_name(node) do
@@ -115,16 +206,35 @@ defmodule PoliankaWeb.SessionLive do
     end
   end
 
-  defp load_latest(socket) do
-    case Data.read(:transcript, [socket.assigns.nid, [before: nil, limit: @page]]) do
+  defp load_latest(socket), do: apply_page(socket, Data.read(:transcript, [socket.assigns.nid, [before: nil, limit: @page]]))
+
+  # after a snapshot mount: only what is newer than the snapshot
+  defp resync(socket) do
+    top = socket.assigns.top
+
+    socket
+    |> refresh_node()
+    |> apply_page(Data.read(:transcript, [socket.assigns.nid, [before: nil, limit: @page]]), fn e -> top == nil or (g(e, :ord) || 0) > top end)
+    |> load_asks()
+  end
+
+  defp apply_page(socket, res, keep \\ nil) do
+    case res do
       {:ok, page} ->
         entries = g(page, :entries) || []
+        first? = socket.assigns.cursor == nil and socket.assigns.empty
+        cur = socket.assigns.cursor
+        # a refresh never inserts what lies before the first page (it would land at the bottom)
+        entries = if first? or not is_number(cur), do: entries, else: Enum.filter(entries, &(not is_number(g(&1, :ord)) or g(&1, :ord) >= cur))
+        entries = if keep, do: Enum.filter(entries, keep), else: entries
+        entries = PoliankaWeb.Read.Timeline.merge(entries, socket.assigns.cards, complete: first? and g(page, :cursor) == nil)
         {paired, socket} = pair(entries, socket)
         socket = Enum.reduce(paired, socket, &stream_insert(&2, :entries, &1, limit: -@max_dom))
-        first? = socket.assigns.cursor == nil and socket.assigns.empty
+        top = entries |> Enum.map(&g(&1, :ord)) |> Enum.reject(&is_nil/1) |> Enum.max(fn -> socket.assigns.top end)
+        top = if socket.assigns.top && top && socket.assigns.top > top, do: socket.assigns.top, else: top
 
         socket
-        |> assign(empty: socket.assigns.empty and entries == [])
+        |> assign(empty: socket.assigns.empty and entries == [], top: top)
         |> then(fn s -> if first?, do: assign(s, cursor: g(page, :cursor), more: g(page, :cursor) != nil), else: s end)
         |> clear_pending(entries)
 
@@ -186,11 +296,32 @@ defmodule PoliankaWeb.SessionLive do
 
   defp job_of(e, _), do: e
 
-  defp load_asks(socket) do
-    case Data.read(:open_asks, [socket.assigns.nid]) do
-      {:ok, asks} when is_list(asks) -> assign(socket, asks: asks)
-      _ -> socket
+  # snapshot asks; a root page needs the topic-wide ask table (Timeline.load), so it reads it here
+  defp apply_asks(socket, res) do
+    cond do
+      truthy(g(socket.assigns.node, :is_root)) and connected?(socket) -> load_asks(socket)
+      truthy(g(socket.assigns.node, :is_root)) -> socket
+      match?({:ok, l} when is_list(l), res) -> assign(socket, asks: elem(res, 1))
+      true -> socket
     end
+  end
+
+  defp load_asks(socket) do
+    root = truthy(g(socket.assigns.node, :is_root))
+
+    case PoliankaWeb.Read.Timeline.load(socket.assigns.nid, topic_id(socket.assigns.node), root) do
+      {:ok, %{open: open, decided: decided}} -> assign(socket, asks: open, decided: decided)
+      :error -> socket
+    end
+    |> load_cards(root)
+  end
+
+  # new or changed inline cards: same dom id updates in place, a new one lands at the bottom (it is the newest)
+  defp load_cards(socket, root) do
+    cards = PoliankaWeb.Read.Timeline.cards(socket.assigns.nid, topic_id(socket.assigns.node), root)
+    old = MapSet.new(socket.assigns.cards)
+    socket = cards |> Enum.reject(&MapSet.member?(old, &1)) |> Enum.reduce(socket, &stream_insert(&2, :entries, &1))
+    assign(socket, cards: cards)
   end
 
   defp clear_pending(socket, entries) do
@@ -211,6 +342,7 @@ defmodule PoliankaWeb.SessionLive do
     case Data.read(:transcript, [socket.assigns.nid, [before: socket.assigns.cursor, limit: @page]]) do
       {:ok, page} ->
         entries = g(page, :entries) || []
+        entries = PoliankaWeb.Read.Timeline.merge(entries, socket.assigns.cards, complete: g(page, :cursor) == nil, newest: false)
         {paired, socket} = pair(entries, socket)
         socket = paired |> Enum.reverse() |> Enum.reduce(socket, &stream_insert(&2, :entries, &1, at: 0))
         {:noreply, assign(socket, cursor: g(page, :cursor), more: g(page, :cursor) != nil, empty: false)}
@@ -226,19 +358,27 @@ defmodule PoliankaWeb.SessionLive do
     mode = case p["as"] do "steer" -> :steer; "follow_up" -> :follow_up; _ -> :send end
 
     cond do
-      String.trim(text) == "" ->
-        {:noreply, assign(socket, send_error: "Nothing to send: type a message.")}
+      String.trim(text) == "" and not PoliankaWeb.Uploads.any?(p) ->
+        {:noreply, assign(socket, send_error: "Nothing to send: type a message or attach a file.")}
 
       Enum.any?(socket.assigns.pending, &(&1.idem == idem)) ->
         {:noreply, socket}
 
       true ->
-        case Data.act(:send, [socket.assigns.nid, text, [mode: mode, idem: idem]]) do
+        sent =
+          if PoliankaWeb.Uploads.any?(p),
+            do: PoliankaWeb.Uploads.send(socket.assigns.nid, text, p, mode: mode, idem: idem),
+            else: Data.act(:send, [socket.assigns.nid, text, [mode: mode, idem: idem]])
+
+        case sent do
           {:ok, _cmd} ->
             {:noreply,
              socket
              |> assign(send_error: nil, pending: socket.assigns.pending ++ [%{idem: idem, text: text, mode: mode}])
              |> push_event("sent", %{nid: socket.assigns.nid, idem: idem})}
+
+          {:error, :empty_message} ->
+            {:noreply, assign(socket, send_error: "Nothing to send: the attachment isn't uploaded yet, wait for the ✓ and try again.")}
 
           {:error, reason} ->
             {:noreply, assign(socket, send_error: "Not sent (#{fmt(reason)}): your draft is kept, try again.")}
@@ -253,7 +393,7 @@ defmodule PoliankaWeb.SessionLive do
     end
   end
 
-  def handle_event("answer", %{"ask" => aid, "answer" => ans}, socket) do
+  def handle_event("answer", %{"ask" => aid, "answer" => ans} = p, socket) do
     ans = String.trim(ans)
 
     if ans == "" do
@@ -261,7 +401,8 @@ defmodule PoliankaWeb.SessionLive do
     else
       idem = "ask:" <> aid <> ":" <> Base.url_encode64(:crypto.hash(:sha256, ans), padding: false)
 
-      opts = [idem: idem, node: socket.assigns.nid] ++ List.wrap(if t = topic_id(socket.assigns.node), do: {:topic, t})
+      node = present(p["node"]) || socket.assigns.nid
+      opts = [idem: idem, node: node] ++ List.wrap(if t = present(p["topic"]) || topic_id(socket.assigns.node), do: {:topic, t})
 
       case Data.act(:answer_ask, [aid, ans, opts]) do
         {:ok, _} ->
@@ -272,6 +413,21 @@ defmodule PoliankaWeb.SessionLive do
           {:noreply, assign(socket, send_error: "Answer not sent (#{fmt(r)}).")}
       end
     end
+  end
+
+  def handle_event("topic_op", %{"op" => op}, socket) do
+    a = Data.actions_mod()
+    tid = topic_id(socket.assigns.node)
+
+    res =
+      case op do
+        "pause_all" -> a.pause_all(tid)
+        "resume_all" -> a.pause_all(tid, resume: true)
+        "stop_all" -> a.stop_all(tid)
+        "hold" -> a.hold(tid)
+      end
+
+    {:noreply, assign(socket, send_error: match?({:error, _}, res) && PoliankaWeb.Controls.Helpers.err_text(elem(res, 1)))}
   end
 
   def handle_event("menu", _p, socket), do: {:noreply, assign(socket, menu_open: !socket.assigns.menu_open)}
@@ -290,6 +446,7 @@ defmodule PoliankaWeb.SessionLive do
   end
 
   def handle_info({:control_done, _op, _nid}, socket), do: {:noreply, refresh_node(socket)}
+  def handle_info(:resync, socket), do: {:noreply, if(socket.assigns.node, do: resync(socket), else: socket)}
   def handle_info(_, socket), do: {:noreply, socket}
 
   @doc false
@@ -322,10 +479,10 @@ defmodule PoliankaWeb.SessionLive do
     nid = socket.assigns.nid
     mine = Enum.filter(List.wrap(evs), fn e -> n = g(e, :node) || g(e, :nid); n == nil or to_string(n) == nid end)
 
-    if mine == [] do
-      socket
-    else
-      socket |> assign(partial: nil) |> refresh_node() |> load_latest() |> load_asks()
+    cond do
+      mine != [] -> socket |> assign(partial: nil) |> refresh_node() |> load_latest() |> load_asks()
+      truthy(g(socket.assigns.node, :is_root)) and Enum.any?(List.wrap(evs), &PoliankaWeb.Read.Timeline.card_event?/1) -> load_asks(socket)
+      true -> socket
     end
   end
 
@@ -377,13 +534,19 @@ defmodule PoliankaWeb.SessionLive do
       cur_topic={assigns[:cur_topic] || topic_id(@node)}
     >
       <:crumbs><a href={"/t/#{@tid}"}>{@tname}</a><span class="sep">›</span>{g(@s, :name)}</:crumbs>
-      <.shead :if={!@root} s={@s} nid={@nid} tid={@tid} tname={@tname} root={false} online={assigns[:topic_online] != false} jobs={assigns[:jobs] || 0} has_report={assigns[:has_report] || false} />
+      <.shead :if={!@root} s={@s} nid={@nid} tid={@tid} tname={@tname} root={false} online={assigns[:topic_online] != false} jobs={assigns[:jobs] || 0} jb={assigns[:jb]} has_report={assigns[:has_report] || false} />
       <%!-- L3b slot: session menu (resume / kill / reopen / complete) --%>
-      <.live_component :if={@sm && @menu_open} module={@sm} id="smenu" node={@s} show={true}
+      <.live_component :if={@sm && @menu_open} module={@sm} id="smenu" node={Map.merge(%{"topic" => @tid, "topic_name" => @tname}, Map.new(@s, fn {k, v} -> {to_string(k), v} end))} show={true}
         actions={@actions} notify={self()} on_close={Phoenix.LiveView.JS.push("menu")} />
       <div class={"session-grid#{if @root, do: " qgrid"}"} id={"sg-#{@nid}"} data-pane="chat">
         <div class={"tx#{if @root, do: " qchat"}"} data-transcript-node={@nid} data-root={@root && "1"}>
-          <.shead :if={@root} s={@s} nid={@nid} tid={@tid} tname={@tname} root={true} online={assigns[:topic_online] != false} jobs={assigns[:jobs] || 0} has_report={assigns[:has_report] || false} />
+          <.shead :if={@root} s={@s} nid={@nid} tid={@tid} tname={@tname} root={true} online={assigns[:topic_online] != false} jobs={assigns[:jobs] || 0} jb={assigns[:jb]} has_report={assigns[:has_report] || false} />
+          <div :if={@root} class="hdr-ops row">
+            <button class="btn sm ghost" phx-click="topic_op" phx-value-op="pause_all">⏸ Pause all</button>
+            <button class="btn sm ghost" phx-click="topic_op" phx-value-op="resume_all">▶ Resume all</button>
+            <button class="btn sm danger" phx-click="topic_op" phx-value-op="stop_all" data-confirm="Stop every working session?">■ Stop all</button>
+            <button class="btn sm ghost" phx-click="topic_op" phx-value-op="hold">✋ Hold</button>
+          </div>
           <div :if={@more} class="tx-more" style="text-align:center">
             <button class="btn sm ghost" phx-click="load_older" data-load-older>Load earlier messages</button>
           </div>
@@ -416,7 +579,7 @@ defmodule PoliankaWeb.SessionLive do
                   <%!-- L3b slot: model + thinking picker --%>
                   <.live_component :if={@mp} module={@mp} id={"mp-#{@nid}"} node={@s} read={@read} actions={@actions} />
                   <span :if={!@mp} class="chip model" id={"msum-#{@nid}"}><span class="mfull">{model_label(@s)} ▾</span></span>
-                  <label class="attach" title="attach files or images"><PoliankaWeb.Sidebar.icon name="clip" /><span class="hide-phone">Attach</span><input type="file" multiple hidden data-attach /></label><span class="attached"></span>
+                  <label class="attach" title="attach files or images"><PoliankaWeb.Sidebar.icon name="clip" /><span class="hide-phone">Attach</span><input type="file" multiple hidden data-attach /></label><span class="attached" id={"attached-#{@nid}"} phx-update="ignore"></span>
                   <.ctx_usage s={@s} nid={@nid} />
                   <.composer_mode s={@s} />
                 </div>
@@ -424,6 +587,7 @@ defmodule PoliankaWeb.SessionLive do
               <p :if={@send_error} class="banner danger small" id={"senderr-#{@nid}"} phx-click="dismiss_error">{@send_error}</p>
             </form>
           </div>
+          {pin_script(@nid)}
         </div>
         <aside :if={@root} class="qrail" id={"rail-#{@nid}"} aria-label="Decisions">
           <div id={"needs-#{@nid}"} class="needs rail-needs" data-n={length(@asks)}>
@@ -435,8 +599,11 @@ defmodule PoliankaWeb.SessionLive do
               </button>
             </div>
             <div id={"asks-#{@nid}"} class="rail-cards node-needs">
-              <.ask_card :for={a <- @asks} a={a} />
+              <.ask_card :for={a <- @asks} a={a} tid={@tid} />
               <p :if={@asks == []} class="rail-empty">Nothing waits on you.</p>
+            </div>
+            <div :if={@decided != []} id={"decided-#{@nid}"} class="rail-decided">
+              <.ask_outcome :for={a <- @decided} a={a} />
             </div>
           </div>
         </aside>
@@ -446,6 +613,16 @@ defmodule PoliankaWeb.SessionLive do
   end
 
   defp truthy(v), do: v in [true, 1, "1", "true"]
+
+  # Runs while the dead render is parsed (stylesheets are loaded by then, nothing painted yet): put the
+  # transcript's scroller at the bottom before the first frame, so the page opens on the newest
+  # message without a visible scroll. Inert after LiveView patches (scripts are not re-run).
+  defp pin_script(nid) do
+    Phoenix.HTML.raw(~s|<script>(function(){try{history.scrollRestoration="manual";var e=document.getElementById("transcript-#{nid}");| <>
+      ~s|for(var n=e&&e.parentElement;n&&n!==document.body;n=n.parentElement){var o=getComputedStyle(n).overflowY;| <>
+      ~s|if((o==="auto"\|\|o==="scroll")&&n.scrollHeight>n.clientHeight+1){n.scrollTop=n.scrollHeight;return}}| <>
+      ~s|var s=document.scrollingElement\|\|document.documentElement;s.scrollTop=s.scrollHeight}catch(x){}})();</script>|)
+  end
 
   defp model_label(s) do
     m = to_string(g(s, :model) || "default") |> String.split("/") |> List.last()
@@ -459,6 +636,7 @@ defmodule PoliankaWeb.SessionLive do
   attr :root, :boolean, default: false
   attr :online, :boolean, default: true
   attr :jobs, :integer, default: 0
+  attr :jb, :any, default: nil
   attr :has_report, :boolean, default: false
 
   defp shead(assigns) do
@@ -498,7 +676,8 @@ defmodule PoliankaWeb.SessionLive do
         <div class="sh-side">
           <a :if={@has_report} class="btn primary sm rep-btn" href={"/n/#{@nid}/report"}><span class="rp-ic" aria-hidden="true">📑</span> Report</a>
           <button :if={@access} type="button" class="chip acc" id={"accchip-#{@nid}"} title="access"><PoliankaWeb.Sidebar.icon name="lock" /><span class="acc-k">Access</span></button>
-          <button :if={@jobs > 0} type="button" class="chip jobs" data-jobs-pop={@nid} title={"#{@jobs} job(s) running"}>⧗ <span class="jn">{@jobs}</span></button>
+          <PoliankaWeb.Components.Jobs.chip :if={@jb} badge={@jb} nid={@nid} />
+          <button :if={!@jb and @jobs > 0} type="button" class="chip jobs" data-jobs-pop={@nid} title={"#{@jobs} job(s) running"}>⧗ <span class="jn">{@jobs}</span></button>
           <button :if={!@root} type="button" class="chip view" data-chpop={"viewpop-#{@nid}"}><span data-view-l>Everything</span> ▾</button>
           <button :if={@cost} type="button" class="cost" title={"Cost so far#{if @sigma, do: " (incl. sub-sessions)"}"}>{PoliankaWeb.Sidebar.money(@cost)}{if @sigma, do: " Σ"}</button>
           <span :if={@online} class="controls">

@@ -9,6 +9,7 @@ defmodule PoliankaWeb.Actions do
   """
   alias Polianka.Topic
   alias PoliankaWeb.Read
+  alias PoliankaWeb.Actions.{Access, Grants}
 
   @type cmd_result :: {:ok, String.t()} | {:error, term}
 
@@ -50,7 +51,7 @@ defmodule PoliankaWeb.Actions do
     with {:ok, ask} <- Read.ask(aid, opts) do
       args =
         case answer do
-          %{} = m -> Map.take(m, ["option", "text", "answers"])
+          %{} = m -> m |> Map.take(["option", "text", "answers", "access", "model", "thinking", "sha"]) |> Map.reject(fn {_, v} -> v in [nil, ""] end)
           s when is_binary(s) ->
             case option_id(ask["options"] || [], s) do
               nil -> %{"text" => s}
@@ -58,9 +59,15 @@ defmodule PoliankaWeb.Actions do
             end
         end
 
+      access? = to_string(ask["irreversible_class"]) == "access"
+      args = if args["option"] != "edit" or not access?, do: Map.delete(args, "access"), else: args
+      args = if args["access"], do: Map.put(args, "access", Access.arg(args["access"])), else: args
+
       cond do
         ask["status"] != "open" -> {:error, :not_open}
-        args == %{} -> {:error, {:bad_arg, "empty answer"}}
+        Map.drop(args, ["sha"]) == %{} -> {:error, {:bad_arg, "option or text required"}}
+        Map.has_key?(args, "access") and args["access"] == nil -> {:error, {:bad_arg, "access must be an Access object"}}
+        access? and args["option"] == "edit" and args["access"] == nil -> {:error, {:bad_arg, "option edit needs the edited access"}}
         true -> cmd(ask["topic"] || opts[:topic], ask["node"], "answer_ask", Map.put(args, "ask", aid), opts)
       end
     end
@@ -116,7 +123,10 @@ defmodule PoliankaWeb.Actions do
   def adopt(pid, opts \\ []), do: root_cmd(opts[:topic], "proposal_resolve", %{"proposal" => pid, "outcome" => "adopted"}, opts)
 
   @spec resume(String.t(), keyword) :: cmd_result
-  def resume(nid, opts \\ []), do: node_cmd(nid, "resume", %{"node" => nid, "reason" => "manual"}, opts)
+  def resume(nid, opts \\ []) do
+    args = %{"node" => nid, "reason" => opts[:reason] || "manual"}
+    node_cmd(nid, "resume", if(opts[:idle], do: Map.put(args, "idle", true), else: args), opts)
+  end
 
   @spec kill(String.t(), keyword) :: cmd_result
   def kill(nid, opts \\ []), do: node_cmd(nid, "kill", %{"node" => nid}, opts)
@@ -223,6 +233,480 @@ defmodule PoliankaWeb.Actions do
       end
     end
   end
+
+
+  # ------------------------------------------------------------------ audit #3 write ops (TS web/routes.py)
+  # Root commands unless noted. Errors mirror the TS JSON errors: invalid_args → {:bad_arg, detail},
+  # refused → {:refused, detail}, confirm_needed → {:confirm_needed, detail, widens},
+  # grant_scope_too_broad → {:grant_scope_too_broad, detail}, tracked_code_not_grantable, 404 → :not_found.
+
+  @doc "Pause a session (TS /api/nodes/{nid}/pause): `pause {node}` to the session."
+  @spec pause(String.t(), keyword) :: cmd_result
+  def pause(nid, opts \\ []), do: node_cmd(nid, "pause", %{"node" => nid}, opts)
+
+  @doc "Drop the session's queued messages (TS /clear_queue): rpc clear_queue."
+  @spec clear_queue(String.t(), keyword) :: cmd_result
+  def clear_queue(nid, opts \\ []), do: node_cmd(nid, "rpc", %{"rpc" => %{"type" => "clear_queue"}}, opts)
+
+  @doc "Send now (TS /send_now, routes.py:969): end the running step and run the queued messages. Not a Stop."
+  @spec send_now(String.t(), keyword) :: cmd_result
+  def send_now(nid, opts \\ []), do: node_cmd(nid, "rpc", %{"rpc" => %{"type" => "abort", "send_now" => true}}, opts)
+
+  @doc "Compact the session's context (TS /compact): rpc compact."
+  @spec compact(String.t(), keyword) :: cmd_result
+  def compact(nid, opts \\ []), do: node_cmd(nid, "rpc", %{"rpc" => %{"type" => "compact"}}, opts)
+
+  @doc "Handoff (TS /api/nodes/{sid}/handoff): `when` now | after_task | never."
+  @spec handoff(String.t(), String.t(), keyword) :: cmd_result
+  def handoff(nid, w, opts \\ []) do
+    if w in ~w(now after_task never),
+      do: node_cmd(nid, "handoff", %{"node" => nid, "when" => w}, opts),
+      else: {:error, {:bad_arg, "when must be now|after_task|never"}}
+  end
+
+  @doc "Autonomy level of a session (TS /api/nodes/{nid}/autonomy): \"hold\" | \"ask\" | \"assume\" | nil (inherit)."
+  @spec set_autonomy(String.t(), String.t() | nil, keyword) :: cmd_result
+  def set_autonomy(nid, level, opts \\ []) do
+    with {:ok, lv} <- level(level), do: node_cmd(nid, "set_autonomy", %{"node" => nid, "level" => lv}, opts)
+  end
+
+  @doc "Autonomy level of a whole topic (TS /api/topics/{tid}/autonomy): `set_autonomy {node: nil, level}`."
+  @spec set_topic_autonomy(String.t(), String.t() | nil, keyword) :: cmd_result
+  def set_topic_autonomy(tid, level, opts \\ []) do
+    with {:ok, lv} <- level(level), do: topic_cmd(tid, "set_autonomy", %{"node" => nil, "level" => lv}, opts)
+  end
+
+  @doc "Hold: autonomy \"hold\" for a session (`s_…`) or a topic (`t_…`)."
+  @spec hold(String.t(), keyword) :: cmd_result
+  def hold("t_" <> _ = tid, opts), do: set_topic_autonomy(tid, "hold", opts)
+  def hold(nid, opts), do: set_autonomy(nid, "hold", opts)
+  def hold(id), do: hold(id, [])
+
+  defp level(v) when v in [nil, "", "null", "None"], do: {:ok, nil}
+  defp level(v) when v in ~w(hold ask assume), do: {:ok, v}
+  defp level(_), do: {:error, {:bad_arg, "level must be hold|ask|assume"}}
+
+  @doc "Pause (or `resume: true` resume) every session of a topic (TS /pause_all): `pause_all {resume}`."
+  @spec pause_all(String.t(), keyword) :: cmd_result
+  def pause_all(tid, opts \\ []), do: topic_cmd(tid, "pause_all", %{"resume" => opts[:resume] == true}, opts)
+
+  @doc """
+  ■ Stop all (TS /stop_all): rpc abort to every working/claimed session of the topic, manager first. Returns
+  `{:ok, [command_id]}` (`[]` when nothing is working). `idem:` becomes `"<idem>:<nid>"` per session.
+  """
+  @spec stop_all(String.t(), keyword) :: {:ok, [String.t()]} | {:error, term}
+  def stop_all(tid, opts \\ []) do
+    with {:ok, rows} <- Read.table(tid, "sessions", opts) do
+      rows
+      |> Enum.filter(&(&1["topic"] in [tid, nil] and &1["status"] in ~w(working claimed)))
+      |> Enum.sort_by(&{if(&1["is_root"] in [true, 1], do: 0, else: 1), &1["depth"] || 0, &1["id"]})
+      |> Enum.reduce_while({:ok, []}, fn s, {:ok, acc} ->
+        o = if opts[:idem], do: Keyword.put(opts, :idem, "#{opts[:idem]}:#{s["id"]}"), else: opts
+
+        case cmd(tid, s["id"], "rpc", %{"rpc" => %{"type" => "abort"}}, o) do
+          {:ok, id} -> {:cont, {:ok, acc ++ [id]}}
+          e -> {:halt, e}
+        end
+      end)
+    end
+  end
+
+  @doc "Relaunch now (TS /api/topics/{tid}/relaunch): `relaunch_root {}`, the root reloads when its turn ends."
+  @spec relaunch_root(String.t(), keyword) :: cmd_result
+  def relaunch_root(tid, opts \\ []), do: topic_cmd(tid, "relaunch_root", %{}, opts)
+
+  @topic_settings ~w(llm_ranking auto_approve_starts auto_relaunch)
+
+  @doc "Topic switches (TS /llm_ranking, /auto_approve_starts, /auto_relaunch): `topic_settings {patch}`; the ext validates."
+  @spec topic_settings(String.t(), map, keyword) :: cmd_result
+  def topic_settings(tid, patch, opts \\ []) when is_map(patch) do
+    patch = for {k, v} <- patch, k = to_string(k), k in @topic_settings, into: %{}, do: {k, truthy(v)}
+
+    if patch == %{},
+      do: {:error, {:bad_arg, "patch: " <> Enum.join(@topic_settings, "|")}},
+      else: topic_cmd(tid, "topic_settings", %{"patch" => patch}, opts)
+  end
+
+  defp truthy(v) when is_boolean(v), do: v
+  defp truthy(v), do: String.downcase(to_string(v)) in ~w(true 1 on yes)
+
+  @modes ~w(research ops build studio)
+  @stop ~w(the a an and or to of for in on at with from by is are be please can you could should it this that my our all into then check)
+
+  @doc """
+  Delegate a task (TS /api/topics/{tid}/delegate, routes.py:338). `how:` "manager" (default: `delegate` to the
+  manager, queued while offline) | "direct" (`spawn` a fresh session, `context: fresh`). opts: `mode:` (default
+  research), `name:`, `model:`, `thinking:`, `harness:` "pi" | "jcode" (direct only).
+  """
+  @spec delegate(String.t(), String.t(), keyword) :: cmd_result
+  def delegate(tid, task, opts \\ []) do
+    task = String.trim(task || "")
+    how = to_string(opts[:how] || "manager")
+    mode = to_string(opts[:mode] || "research")
+    harness = to_string(opts[:harness] || "")
+    name = blank(opts[:name])
+
+    with {:ok, ts} <- Read.table(tid, "topics", opts),
+         %{} = tr <- Enum.find(ts, &(&1["id"] == tid)) || {:error, :not_found} do
+      err =
+        cond do
+          task == "" -> "Write the task first."
+          how not in ~w(manager direct) -> "unknown action #{inspect(how)}"
+          mode not in @modes -> "unknown mode #{inspect(mode)}"
+          harness not in ["", "pi", "jcode"] or (harness != "" and how != "direct") -> "Choose pi or jcode when starting a session directly."
+          not is_binary(tr["root_session"]) -> "This topic's manager hasn't connected yet."
+          name && not Regex.match?(~r/\A[a-z0-9][a-z0-9-]{0,39}\z/, name) -> "Name: lowercase letters, digits and dashes (max 40)."
+          true -> nil
+        end
+
+      extra = %{"model" => blank(opts[:model]), "thinking" => blank(opts[:thinking])}
+
+      cond do
+        err ->
+          {:error, {:bad_arg, err}}
+
+        how == "manager" ->
+          args = Map.merge(%{"task" => task, "mode" => mode, "name" => name}, extra) |> drop_nil()
+          cmd(tid, tr["root_session"], "delegate", args, opts)
+
+        true ->
+          args =
+            %{"name" => name || slug_name(tid, task, opts), "task" => task, "mode" => mode, "context" => "fresh",
+              "harness" => blank(harness)}
+            |> Map.merge(extra)
+            |> drop_nil()
+
+          cmd(tid, tr["root_session"], "spawn", args, opts)
+      end
+    end
+  end
+
+  @doc "Start a session directly (TS delegate how=direct → `spawn`)."
+  @spec spawn(String.t(), String.t(), keyword) :: cmd_result
+  def spawn(tid, task, opts \\ []), do: delegate(tid, task, Keyword.put(opts, :how, "direct"))
+
+  defp slug_name(tid, task, opts) do
+    words = Regex.scan(~r/[a-z0-9]+/, String.downcase(task)) |> List.flatten() |> Enum.reject(&(&1 in @stop)) |> Enum.take(3)
+    base = (if(words == [], do: ["task"], else: words) |> Enum.join("-") |> String.slice(0, 32) |> String.trim("-")) |> then(&if(&1 == "", do: "task", else: &1))
+    taken = case Read.table(tid, "sessions", opts) do {:ok, rs} -> MapSet.new(rs, & &1["name"]); _ -> MapSet.new() end
+    Stream.iterate(2, &(&1 + 1)) |> Enum.reduce_while(base, fn i, n ->
+      if MapSet.member?(taken, n), do: {:cont, "#{String.slice(base, 0, 30)}-#{i}"}, else: {:halt, n}
+    end)
+  end
+
+  @doc "Review a result (TS /api/results/{rid}/review): status accepted | rejected | unreview. opts `note:`, `superseded_by:`, `topic:`."
+  @spec review_result(String.t(), String.t(), keyword) :: cmd_result
+  def review_result(rid, status, opts \\ []) do
+    if status in ~w(accepted rejected unreview) do
+      args = for k <- [:note, :superseded_by], v = blank(opts[k]), into: %{"result" => rid, "status" => status}, do: {to_string(k), v}
+      with {:ok, tid} <- result_topic(rid, opts), do: root_cmd(tid, "review_result", args, opts)
+    else
+      {:error, {:bad_arg, "status must be accepted|rejected|unreview"}}
+    end
+  end
+
+  @spec accept_result(String.t(), keyword) :: cmd_result
+  def accept_result(rid, opts \\ []), do: review_result(rid, "accepted", opts)
+
+  @doc "Ask for an independent review (TS /request-review): `request_review {result, model?, focus?}`."
+  @spec request_review(String.t(), keyword) :: cmd_result
+  def request_review(rid, opts \\ []) do
+    args = for k <- [:model, :focus], v = blank(opts[k]), into: %{"result" => rid}, do: {to_string(k), v}
+    with {:ok, tid} <- result_topic(rid, opts), do: root_cmd(tid, "request_review", args, opts)
+  end
+
+  defp result_topic(rid, opts) do
+    with {:ok, tid} <- need_topic(opts), {:ok, _} <- find_row(tid, "results", rid, opts), do: {:ok, tid}
+  end
+
+  @doc "Withdraw an open ask (TS /api/asks/{aid}/withdraw): `answer_ask {ask, withdraw: true}` to the asking session."
+  @spec withdraw_ask(String.t(), keyword) :: cmd_result
+  def withdraw_ask(aid, opts \\ []) do
+    with {:ok, ask} <- Read.ask(aid, opts),
+         do: cmd(ask["topic"] || opts[:topic], ask["node"], "answer_ask", %{"ask" => aid, "withdraw" => true}, opts)
+  end
+
+  @doc "Keep an assumption (TS /api/assumptions/{lid}/keep): ledger append status confirm. Needs `topic:`."
+  @spec keep_assumption(String.t(), keyword) :: cmd_result
+  def keep_assumption(lid, opts \\ []) do
+    with {:ok, t} <- ledger_target(lid, opts),
+         do: ledger_cmd(t["topic"], "append", %{"kind" => "status", "target" => lid, "op" => "confirm"}, opts)
+  end
+
+  @doc "Override an assumption (TS /override): an agreement superseding it, from `option:` (its id) or `text:`. Needs `topic:`."
+  @spec override_assumption(String.t(), keyword) :: cmd_result
+  def override_assumption(lid, opts \\ []) do
+    with {:ok, t} <- ledger_target(lid, opts) do
+      f = fields(t)
+      os = Map.new(List.wrap(f["options"]), &{to_string(&1["id"]), &1})
+      opt = opts[:option]
+      text = String.trim(opts[:text] || "")
+
+      text =
+        if text == "" and opt != nil and Map.has_key?(os, to_string(opt)),
+          do: "#{f["question"] || t["text"]} → #{os[to_string(opt)]["label"]}",
+          else: text
+
+      if text == "" do
+        {:error, {:bad_arg, "option or text required"}}
+      else
+        text = String.slice(text, 0, 300)
+
+        e = %{"kind" => "entry", "type" => "agreement", "topic" => t["topic"], "text" => text, "supersedes" => lid,
+              "status" => "active", "links" => [%{"kind" => "ledger", "ref" => lid}],
+              "fields" => %{"decision" => text, "decided_by" => "human", "option" => opt}} |> Map.merge(by_human())
+
+        ledger_cmd(t["topic"], "supersede", e, opts)
+      end
+    end
+  end
+
+  @doc "Supersede a ledger entry with new text (TS /api/ledger/{eid}/supersede). opts `body:`, `reason:`, `topic:`."
+  @spec supersede_ledger(String.t(), String.t(), keyword) :: cmd_result
+  def supersede_ledger(eid, text, opts \\ []) do
+    text = (text || "") |> String.split() |> Enum.join(" ")
+
+    with {:ok, t} <- ledger_target(eid, opts) do
+      if text == "" or String.length(text) > 300 do
+        {:error, {:bad_arg, "text must be 1–300 chars"}}
+      else
+        f = fields(t)
+        f = if t["type"] == "policy" and Map.has_key?(f, "verbatim"), do: Map.put(f, "verbatim", text), else: f
+
+        e = %{"kind" => "entry", "type" => t["type"], "topic" => t["topic"], "text" => text,
+              "body" => if(opts[:body] != nil, do: opts[:body], else: t["body"]), "tags" => dec(t["tags"]) || [],
+              "links" => dec(t["links"]) || [], "thread" => t["thread"], "scope" => dec(t["scope"]), "fields" => f,
+              "supersedes" => eid, "supersede_reason" => blank(opts[:reason]), "status" => "active"} |> Map.merge(by_human())
+
+        ledger_cmd(t["topic"], "supersede", e, opts)
+      end
+    end
+  end
+
+  @doc "Ledger status op (TS /api/ledger/{eid}/status): revert | pin | unpin | confirm | reject. opts `note:`, `topic:`."
+  @spec ledger_status(String.t(), String.t(), keyword) :: cmd_result
+  def ledger_status(eid, op, opts \\ []) do
+    if op in ~w(revert pin unpin confirm reject) do
+      with {:ok, t} <- ledger_target(eid, opts) do
+        rec = %{"kind" => "status", "target" => eid, "op" => op, "note" => blank(opts[:note])}
+        ledger_cmd(t["topic"], if(op == "revert", do: "revert", else: "append"), rec, opts)
+      end
+    else
+      {:error, {:bad_arg, "op must be revert|pin|unpin|confirm|reject"}}
+    end
+  end
+
+  @doc "Revoke a policy (TS /api/policies/{pid}/revoke): a grant's policy → `grant {op: revoke}`, else ledger revert. Needs `topic:`."
+  @spec revoke_policy(String.t(), keyword) :: cmd_result
+  def revoke_policy(pid, opts \\ []) do
+    with {:ok, t} <- ledger_target(pid, opts) do
+      if fields(t)["role"] == "grant" or t["role"] == "grant",
+        do: root_cmd(t["topic"], "grant", %{"op" => "revoke", "policy" => pid}, opts),
+        else: ledger_cmd(t["topic"], "revert", %{"kind" => "status", "target" => pid, "op" => "revert", "note" => blank(opts[:note])}, opts)
+    end
+  end
+
+  @doc "Reset a guard group (TS /api/topics/{tid}/guards/{group}/reset): `watch_ctl {guard, op: reset_guard}` to the root."
+  @spec reset_guard(String.t(), String.t(), keyword) :: cmd_result
+  def reset_guard(tid, group, opts \\ []), do: root_cmd(tid, "watch_ctl", %{"guard" => group, "op" => "reset_guard"}, opts)
+
+  @doc "Resolve an intent (TS /api/intents/{iid}/resolve): verdict happened | did_not_happen | unknown; to its owner, else the root. Needs `topic:`."
+  @spec resolve_intent(String.t(), String.t(), keyword) :: cmd_result
+  def resolve_intent(iid, verdict, opts \\ []) do
+    with {:ok, tid} <- need_topic(opts), {:ok, i} <- find_row(tid, "intents", iid, opts) do
+      if verdict in ~w(happened did_not_happen unknown) do
+        with {:ok, node} <- owner_or_root(tid, i["node"], opts),
+             do: cmd(tid, node, "intent_resolve", %{"intent" => iid, "verdict" => verdict, "note" => opts[:note] || ""}, opts)
+      else
+        {:error, {:bad_arg, "verdict must be happened|did_not_happen|unknown"}}
+      end
+    end
+  end
+
+  @doc """
+  Change a session's access (TS /api/nodes/{nid}/access, D51): `set_access {node, access, confirm_widen}`. The manager's
+  access is fixed (`{:refused, _}`); a widening without `confirm_widen: true` is `{:confirm_needed, msg, widens}`.
+  """
+  @spec set_access(String.t(), map | String.t(), keyword) :: cmd_result | {:error, {:confirm_needed, String.t(), [String.t()]}}
+  def set_access(nid, access, opts \\ []) do
+    with {:ok, s} <- Read.node(nid, opts) do
+      acc = Access.arg(access)
+      confirm = opts[:confirm_widen] == true
+      wide = if acc, do: Access.widens(dec(s["access"]), acc), else: []
+
+      cond do
+        s["is_root"] in [true, 1] -> {:error, {:refused, "the manager's access is fixed (read-only)"}}
+        acc == nil -> {:error, {:bad_arg, "access must be an Access object"}}
+        wide != [] and not confirm -> {:error, {:confirm_needed, "widens access (#{Enum.join(wide, "; ")}): confirm first", wide}}
+        true -> cmd(s["topic"], nid, "set_access", %{"node" => nid, "access" => acc, "confirm_widen" => confirm}, opts)
+      end
+    end
+  end
+
+  @doc """
+  One-tap grant from a suggestion (TS /api/grants/allow): `class` (action → topic_action), a narrow `scope`
+  (hosts / remotes / paths / actions; never `any` or a regex), `when` "24h" | "topic". `grant {op: create}` to the root.
+  """
+  @spec allow_grant(String.t(), String.t(), map | String.t(), String.t(), keyword) :: cmd_result
+  def allow_grant(tid, cls, scope, w, opts \\ []) do
+    cls = if cls == "action", do: "topic_action", else: cls
+    raw = if is_binary(scope), do: (case JSON.decode(scope) do {:ok, m} -> m; _ -> nil end), else: scope
+
+    cond do
+      cls == "tracked_code" -> {:error, :tracked_code_not_grantable}
+      cls not in Grants.classes() -> {:error, {:bad_arg, "class must be " <> Enum.join(Grants.classes(), "|")}}
+      w not in ~w(24h topic) -> {:error, {:bad_arg, "when must be 24h|topic"}}
+      not is_map(raw) or raw["any"] not in [nil, false] or raw["cmd_regex"] not in [nil, ""] ->
+        {:error, {:grant_scope_too_broad, "only a narrow scope (hosts, remotes, paths, actions) can be allowed in one tap"}}
+      true ->
+        sc = for k <- Grants.narrow_keys(), raw[k] not in [nil, "", []], into: %{}, do: {k, Grants.split(raw[k])}
+
+        case Grants.scope_problem(sc) do
+          nil ->
+            allows = Grants.describe(cls, sc)
+            args = %{"op" => "create", "d12_class" => cls, "scope" => sc, "via" => "suggestion", "allows" => allows, "when" => w,
+                     "note" => "#{allows} (allowed from a suggestion, #{if w == "24h", do: "24 h", else: "always"})"}
+            args = if w == "24h", do: Map.put(args, "expires_at", DateTime.utc_now() |> DateTime.add(86_400) |> DateTime.truncate(:second) |> DateTime.to_iso8601()), else: args
+            root_cmd(tid, "grant", args, opts)
+
+          p ->
+            {:error, {:grant_scope_too_broad, p}}
+        end
+    end
+  end
+
+  @doc """
+  Create a grant from the form (TS /api/topics/{tid}/grants). With `"d12_class"` (data_delete | publish | upload):
+  `grant {op: create}` to the root (scope from `scope` / `paths` / `hosts` / `remotes` / `cmd_regex`, optional
+  `expires_at`, `max_uses`, `note`). Without: a non-D12 allow policy appended to the ledger.
+  """
+  @spec create_grant(String.t(), map, keyword) :: cmd_result
+  def create_grant(tid, b, opts \\ []) when is_map(b) do
+    case b["d12_class"] do
+      "tracked_code" ->
+        {:error, :tracked_code_not_grantable}
+
+      cls when cls in ~w(data_delete publish upload) ->
+        sc = if is_map(b["scope"]), do: b["scope"], else: %{}
+        sc = Enum.reduce(~w(paths hosts remotes), sc, fn k, a -> if b[k] not in [nil, "", []], do: Map.put(a, k, Grants.split(b[k])), else: a end)
+        sc = if b["cmd_regex"] not in [nil, ""], do: Map.put(sc, "cmd_regex", b["cmd_regex"]), else: sc
+
+        case Grants.scope_problem(sc) do
+          nil ->
+            args = %{"op" => "create", "d12_class" => cls, "scope" => sc, "note" => b["note"] || "", "via" => "form"}
+            args = if b["expires_at"] not in [nil, ""], do: Map.put(args, "expires_at", b["expires_at"]), else: args
+            args = if b["max_uses"] not in [nil, ""], do: Map.put(args, "max_uses", to_int(b["max_uses"])), else: args
+            root_cmd(tid, "grant", args, opts)
+
+          p ->
+            {:error, {:grant_scope_too_broad, p}}
+        end
+
+      nil ->
+        text = (b["text"] || b["note"] || "allowed") |> to_string() |> String.split() |> Enum.join(" ")
+        m = for k <- ~w(class cmd_regex path_glob), b[k] not in [nil, ""], into: %{}, do: {k, b[k]}
+        f = %{"effect" => "allow", "match" => m, "enforce" => if(m == %{}, do: "prompt", else: "code"), "verbatim" => text}
+        e = %{"kind" => "entry", "type" => "policy", "topic" => tid, "text" => text, "body" => nil, "tags" => [], "status" => "active", "fields" => f} |> Map.merge(by_human())
+        ledger_cmd(tid, "append", e, opts)
+
+      _ ->
+        {:error, {:bad_arg, "d12_class must be data_delete|publish|upload"}}
+    end
+  end
+
+  @doc "Resend a command (TS /api/commands/{cid}/resend): same node, op and args, no idem key. Needs `topic:`."
+  @spec resend_command(String.t(), keyword) :: cmd_result
+  def resend_command(cid, opts \\ []) do
+    with {:ok, tid} <- need_topic(opts),
+         {:ok, %{} = c} <- safe(fn -> Topic.get_command(tid, cid, Read.timeout(opts)) end) |> found() do
+      cmd(tid, c["node"], c["op"], c["args"] || %{}, Keyword.delete(opts, :idem))
+    end
+  end
+
+  defp found({:ok, %{} = c}), do: {:ok, c}
+  defp found({:ok, _}), do: {:error, :not_found}
+  defp found({:error, _} = e), do: e
+  defp found(nil), do: {:error, :not_found}
+  defp found(other), do: {:error, other}
+
+  @doc """
+  Rename a topic (hub-side like TS rename.py: a `topic.renamed` event, never sent to the root). Names are slugs
+  (`[a-z0-9-]`, max 40); `{:error, :empty_name}` / `{:error, {:name_taken, tid}}`. Returns `{:ok, %{"name", "title", "from"}}`.
+  """
+  @spec rename_topic(String.t(), String.t(), keyword) :: {:ok, map} | {:error, term}
+  def rename_topic(tid, new_name, opts \\ []) do
+    raw = String.trim(new_name || "")
+    name = raw |> String.downcase() |> String.replace(~r/[^a-z0-9-]+/, "-") |> String.replace(~r/-+/, "-") |> String.trim("-") |> String.slice(0, 40)
+    t = Read.timeout(opts)
+
+    with {:ok, ts} <- Read.table(tid, "topics", opts),
+         %{} = row <- Enum.find(ts, &(&1["id"] == tid)) || {:error, :not_found} do
+      old = row["name"]
+      old_title = row["title"] || ""
+
+      taken =
+        case Read.topics(opts) do
+          {:ok, l} -> Enum.find_value(l, &(Map.get(&1, :name) == name and Map.get(&1, :id) != tid and Map.get(&1, :id)))
+          _ -> nil
+        end
+
+      cond do
+        name == "" -> {:error, :empty_name}
+        name == old -> {:ok, %{"topic" => tid, "name" => old, "title" => old_title, "from" => old, "unchanged" => true}}
+        taken -> {:error, {:name_taken, taken}}
+        true ->
+          title = if old_title in ["", old], do: name, else: old_title
+
+          ev = %{"type" => "topic.renamed", "node" => row["root_session"], "takeaway" => "renamed from #{old} to #{name}",
+                 "payload" => %{"topic" => tid, "from" => old, "to" => name, "title_from" => old_title, "title_to" => title,
+                                "actor" => "human", "via" => "web"}}
+
+          case safe(fn -> Topic.append(tid, [ev], t) end) do
+            {:ok, _} -> {:ok, %{"topic" => tid, "name" => name, "title" => title, "from" => old, "slug_changed" => raw != name}}
+            {:error, e} -> {:error, e}
+            other -> {:error, other}
+          end
+      end
+    end
+  end
+
+  # -------- helpers for the ops above
+
+  defp topic_cmd(tid, op, args, opts) when is_binary(tid), do: cmd(tid, nil, op, args, opts)
+  defp topic_cmd(_, _, _, _), do: {:error, {:bad_arg, "topic: required"}}
+
+  defp ledger_cmd(tid, op, entry, opts) when is_binary(tid), do: root_cmd(tid, "ledger", %{"op" => op, "entry" => entry}, opts)
+  defp ledger_cmd(_, _, _, _), do: {:error, {:bad_arg, "topic required"}}
+
+  defp ledger_target(eid, opts) do
+    with {:ok, tid} <- need_topic(opts), {:ok, r} <- find_row(tid, "ledger_entries", eid, opts),
+         do: {:ok, Map.update(r, "topic", tid, &(&1 || tid))}
+  end
+
+  defp need_topic(opts), do: if(is_binary(opts[:topic]), do: {:ok, opts[:topic]}, else: {:error, {:bad_arg, "topic: required"}})
+
+  defp find_row(tid, table, id, opts) do
+    with {:ok, rows} <- Read.table(tid, table, opts),
+         do: (case Enum.find(rows, &(&1["id"] == id)) do nil -> {:error, :not_found}; r -> {:ok, r} end)
+  end
+
+  defp owner_or_root(tid, owner, opts) do
+    case is_binary(owner) && find_row(tid, "sessions", owner, opts) do
+      {:ok, _} -> {:ok, owner}
+      _ -> root_of(tid, opts)
+    end
+  end
+
+  defp fields(t), do: dec(t["fields"]) || %{}
+  defp dec(v) when is_binary(v), do: (case JSON.decode(v) do {:ok, x} -> x; _ -> nil end)
+  defp dec(v), do: v
+  defp by_human, do: %{"by" => %{"kind" => "human", "node" => nil, "via" => "web"}, "source" => %{"by" => "human"}}
+  defp blank(v) when v in [nil, ""], do: nil
+  defp blank(v) when is_binary(v), do: (case String.trim(v) do "" -> nil; s -> s end)
+  defp blank(v), do: v
+  defp drop_nil(m), do: Map.reject(m, fn {_, v} -> v == nil end)
+  defp to_int(v) when is_integer(v), do: v
+  defp to_int(v), do: String.to_integer(String.trim(to_string(v)))
 
   # ------------------------------------------------------------------ plumbing
 

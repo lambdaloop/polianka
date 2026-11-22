@@ -467,6 +467,10 @@ defmodule PoliankaWeb.Read do
     if :ets.whereis(@node_cache) == :undefined,
       do: :ets.new(@node_cache, [:named_table, :public, :set, read_concurrency: true, write_concurrency: true])
 
+    # page-level caches (sidebar model, session page snapshots): see PoliankaWeb.Sidebar / SessionLive
+    if :ets.whereis(:polianka_web_page_cache) == :undefined,
+      do: :ets.new(:polianka_web_page_cache, [:named_table, :public, :set, read_concurrency: true, write_concurrency: true])
+
     :ok
   end
 

@@ -74,6 +74,7 @@ defmodule Polianka.Projection do
     "drift.flagged" => [{Signals, :drift_flagged}],
     "drift.cleared" => [{Signals, :drift_cleared}],
     "subagent.updated" => [{Subagents, :subagent_updated}],
+    "subagent.reconcile" => [{Subagents, :subagent_reconcile}],
     "subagent.message" => [{Subagents, :subagent_message}]
   }
 

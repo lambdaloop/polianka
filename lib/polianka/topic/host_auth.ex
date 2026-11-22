@@ -9,17 +9,9 @@ defmodule Polianka.Topic.HostAuth do
   """
   @key {__MODULE__, :hosts}
 
+  # /ws/ext honours pairing-minted tokens and revocations (ext_hosts.db overrides hub.db per alias).
   def check(token, alias \\ nil)
-  def check(token, alias) when is_binary(token) and token != "" do
-    h = :crypto.hash(:sha256, token) |> Base.encode16(case: :lower)
-
-    case Map.fetch(hosts(), h) do
-      {:ok, a} when alias == nil or a == alias -> {:ok, a}
-      _ -> :error
-    end
-  end
-
-  def check(_, _), do: :error
+  def check(token, alias), do: PoliankaWeb.ExtHttp.HostStore.check(token, alias)
 
   def hosts do
     case :persistent_term.get(@key, nil) do

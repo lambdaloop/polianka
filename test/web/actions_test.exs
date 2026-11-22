@@ -74,4 +74,71 @@ defmodule PoliankaWeb.ActionsTest do
     assert {:error, {:bad_arg, _}} = Actions.adopt("pr_1")
     assert {:error, :not_found} = Actions.kill("s_nope")
   end
+
+  describe "audit #3 write ops" do
+    test "root commands: op + args", c do
+      t = [topic: c.topic]
+      check(c, Actions.pause(c.child), "pause", %{"node" => c.child})
+      check(c, Actions.clear_queue(c.child), "rpc", %{"rpc" => %{"type" => "clear_queue"}})
+      check(c, Actions.send_now(c.child), "rpc", %{"rpc" => %{"type" => "abort", "send_now" => true}})
+      check(c, Actions.handoff(c.child, "after_task"), "handoff", %{"node" => c.child, "when" => "after_task"})
+      check(c, Actions.set_autonomy(c.child, "ask"), "set_autonomy", %{"node" => c.child, "level" => "ask"})
+      check(c, Actions.hold(c.topic), "set_autonomy", %{"node" => nil, "level" => "hold"})
+      check(c, Actions.pause_all(c.topic), "pause_all", %{"resume" => false})
+      check(c, Actions.pause_all(c.topic, resume: true), "pause_all", %{"resume" => true})
+      check(c, Actions.relaunch_root(c.topic), "relaunch_root", %{})
+      check(c, Actions.topic_settings(c.topic, %{"auto_relaunch" => "on"}), "topic_settings", %{"patch" => %{"auto_relaunch" => true}})
+      check(c, Actions.accept_result(c.result, t), "review_result", %{"result" => c.result, "status" => "accepted"})
+      check(c, Actions.request_review(c.result, Keyword.put(t, :focus, "tests")), "request_review", %{"result" => c.result, "focus" => "tests"})
+      check(c, Actions.withdraw_ask(c.ask, t), "answer_ask", %{"ask" => c.ask, "withdraw" => true})
+      check(c, Actions.keep_assumption(c.ledger, t), "ledger", %{"op" => "append"})
+      check(c, Actions.override_assumption(c.ledger, Keyword.put(t, :text, "use B")), "ledger", %{"op" => "supersede"})
+      check(c, Actions.supersede_ledger(c.ledger, "new  text", t), "ledger", %{"op" => "supersede"})
+      check(c, Actions.ledger_status(c.ledger, "pin", t), "ledger", %{"op" => "append"})
+      check(c, Actions.ledger_status(c.ledger, "revert", t), "ledger", %{"op" => "revert"})
+      check(c, Actions.revoke_policy(c.ledger, t), "ledger", %{"op" => "revert"})
+      check(c, Actions.reset_guard(c.topic, "net"), "watch_ctl", %{"guard" => "net", "op" => "reset_guard"})
+      check(c, Actions.allow_grant(c.topic, "upload", %{"hosts" => "a.example"}, "topic"), "grant",
+        %{"op" => "create", "d12_class" => "upload", "scope" => %{"hosts" => ["a.example"]}, "when" => "topic"})
+      check(c, Actions.create_grant(c.topic, %{"d12_class" => "publish", "remotes" => "origin"}), "grant", %{"op" => "create", "d12_class" => "publish"})
+      check(c, Actions.answer_ask(c.access_ask, %{"option" => "edit", "access" => %{"write" => ["src/"]}}, t), "answer_ask",
+        %{"ask" => c.access_ask, "option" => "edit"})
+    end
+
+    test "errors match TS", c do
+      t = [topic: c.topic]
+      assert {:error, {:bad_arg, _}} = Actions.handoff(c.child, "later")
+      assert {:error, {:bad_arg, _}} = Actions.set_autonomy(c.child, "yolo")
+      assert {:error, {:bad_arg, _}} = Actions.topic_settings(c.topic, %{"x" => 1})
+      assert {:error, {:bad_arg, "Write the task first."}} = Actions.delegate(c.topic, " ")
+      assert {:error, {:bad_arg, _}} = Actions.delegate(c.topic, "do it", mode: "nope")
+      assert {:error, {:bad_arg, _}} = Actions.review_result(c.result, "meh", t)
+      assert {:error, {:bad_arg, _}} = Actions.review_result(c.result, "accepted")
+      assert {:error, :not_found} = Actions.accept_result("r_nope", t)
+      assert {:error, {:bad_arg, _}} = Actions.ledger_status(c.ledger, "explode", t)
+      assert {:error, {:bad_arg, _}} = Actions.supersede_ledger(c.ledger, "  ", t)
+      assert {:error, {:bad_arg, _}} = Actions.override_assumption(c.ledger, t)
+      assert {:error, :tracked_code_not_grantable} = Actions.allow_grant(c.topic, "tracked_code", %{}, "24h")
+      assert {:error, {:grant_scope_too_broad, _}} = Actions.allow_grant(c.topic, "upload", %{"any" => true}, "24h")
+      assert {:error, {:bad_arg, _}} = Actions.allow_grant(c.topic, "upload", %{"hosts" => "x"}, "forever")
+      assert {:error, {:refused, _}} = Actions.set_access(c.root, %{"write" => ["**"]})
+      assert {:error, {:confirm_needed, _, ["commits"]}} = Actions.set_access(c.child, %{"commit" => true})
+      check(c, Actions.set_access(c.child, %{"commit" => true}, confirm_widen: true), "set_access", %{"node" => c.child, "confirm_widen" => true})
+      assert {:error, {:bad_arg, _}} = Actions.resolve_intent("i_x", "maybe")
+      assert {:error, {:bad_arg, _}} = Actions.answer_ask(c.access_ask, %{"option" => "edit"}, t)
+    end
+
+    test "stop_all, resend, rename_topic (hub-side event)", c do
+      assert {:ok, ids} = Actions.stop_all(c.topic)
+      assert is_list(ids)
+      case Actions.pause(c.child) do
+        {:ok, id} ->
+          assert {:ok, id2} = Actions.resend_command(id, topic: c.topic)
+          assert id2 != id
+        {:error, :offline_node} -> :ok
+      end
+      assert {:error, :empty_name} = Actions.rename_topic(c.topic, "  !! ")
+      assert {:ok, %{"name" => "renamed-topic"}} = Actions.rename_topic(c.topic, "Renamed Topic")
+    end
+  end
 end

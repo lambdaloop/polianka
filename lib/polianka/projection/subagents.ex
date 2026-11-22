@@ -52,6 +52,31 @@ defmodule Polianka.Projection.Subagents do
     end
   end
 
+  # subagents.py r_reconcile: the host's full running set of bg tasks and swarm members for a jcode session; the
+  # node's other live bg:/swarm: rows not touched after the event are phantoms and get cancelled.
+  def subagent_reconcile(st, ev) do
+    p = ev["payload"] || %{}
+    node = por(p["node"], ev["node"])
+    live = p["live"]
+
+    if not truthy?(node) or not is_list(live) do
+      st
+    else
+      keep = MapSet.new(live, &to_string/1)
+      at = por(canon(p["at"]), canon(ev["ts"]), DateTime.utc_now() |> DateTime.to_iso8601())
+      reason = String.slice(to_string(por(p["reason"], "no longer running in jcode")), 0, 200)
+
+      Db.update_where(st, "subagents", fn r ->
+        r["node"] == node and r["status"] in ["running", "idle"] and r["deleted"] in [0, nil, false] and
+          String.starts_with?(to_string(r["id"]), ["bg:", "swarm:"]) and not MapSet.member?(keep, to_string(r["id"])) and
+          (r["at"] || "") <= at
+      end, fn r ->
+        Map.merge(r, %{"status" => "cancelled", "reason" => reason, "ended_at" => r["ended_at"] || at,
+                       "at" => at, "event_rowid" => ev["rowid"]})
+      end)
+    end
+  end
+
   def subagent_message(st, ev) do
     p = ev["payload"] || %{}
     node = por(p["node"], ev["node"])

@@ -63,3 +63,139 @@ defmodule PoliankaWeb.ReportLiveTest do
     assert tail == 2 and any == 10 and Enum.count(rows, &elem(&1, 1)) == 8
   end
 end
+
+
+defmodule PoliankaWeb.ReportLivePopTest do
+  use ExUnit.Case, async: false
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+
+  @endpoint PoliankaWeb.Endpoint
+
+  defmodule FakeRead do
+    @sha String.duplicate("ab", 32)
+    def report(_nid) do
+      blk = fn id, kind, body, pos -> %{"session" => "s1", "block_id" => id, "kind" => kind, "body" => body, "rev" => 1, "pos" => pos} end
+      figs = for i <- 1..3, do: blk.("f#{i}", "figure", %{"blob" => "sha256:" <> String.duplicate("#{i}a", 32), "caption" => "fig #{i}"}, 10 + i)
+
+      {:ok,
+       %{
+         report: %{"session" => "s1", "rev" => 3, "variant" => "full", "title" => "T", "updated_at" => "2026-11-21T10:20:00Z"},
+         blocks: [
+           blk.("c1", "claim", %{"text" => "X is faster", "label" => "inferred", "confidence" => "high"}, 1),
+           blk.("t1", "table", %{"title" => "nums", "columns" => ["k", "v"], "rows" => for(i <- 1..12, do: ["r#{i}", i])}, 3)
+         ] ++ figs,
+         node: %{"id" => "s1", "name" => "sess", "status" => "idle"},
+         posts: [
+           %{"id" => "p1", "node" => "s1", "takeaway" => "a milestone", "text" => "milestone body", "level" => "milestone", "created_at" => "2026-11-21T09:00:00Z"},
+           %{"id" => "p3", "node" => "s1", "takeaway" => "one liner", "text" => "hidden line text", "level" => "fyi", "created_at" => "2026-11-21T08:00:00Z"},
+           %{"id" => "p2", "node" => "s1", "takeaway" => "res post", "level" => "fyi", "created_at" => "2026-11-21T09:30:00Z"},
+           %{"id" => "p4", "node" => "s1", "takeaway" => "two figs", "level" => "fyi", "created_at" => "2026-11-21T07:00:00Z"}
+         ],
+         results: [%{"id" => "r1", "post" => "p2", "node" => "s1", "claim" => "key claim", "key" => 1, "status" => "accepted", "created_at" => "2026-11-21T09:30:00Z"}],
+         attachments:
+           for(i <- 0..2, do: %{"post" => "p1", "idx" => i, "blob" => "sha256:" <> String.duplicate("c#{i}", 32), "kind" => "image", "mime" => "image/png", "caption" => "pf#{i}"}) ++
+             for(i <- 0..1, do: %{"post" => "p4", "idx" => i, "blob" => "sha256:" <> String.duplicate("d#{i}", 32), "kind" => "image", "mime" => "image/png", "caption" => "q#{i}"}),
+         revisions: [%{"rev" => 3}]
+       }}
+    end
+
+    def sha, do: @sha
+  end
+
+  setup_all do
+    unless Process.whereis(PoliankaWeb.Endpoint) do
+      Application.put_env(:polianka, PoliankaWeb.Endpoint,
+        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []), secret_key_base: String.duplicate("k", 64), server: false))
+
+      {:ok, pid} = PoliankaWeb.Endpoint.start_link()
+      Process.unlink(pid)
+      on_exit(fn -> if Process.alive?(pid), do: Supervisor.stop(pid) end)
+    end
+
+    :ok
+  end
+
+  setup do
+    Application.put_env(:polianka, :web_read, FakeRead)
+    on_exit(fn -> Application.delete_env(:polianka, :web_read) end)
+    {:ok, lv, html} = live_isolated(build_conn(), PoliankaWeb.ReportLive, session: %{"nid" => "s1"})
+    {:ok, lv: lv, html: html}
+  end
+
+  defp dialog(lv), do: lv |> element("#rp-pop") |> render()
+
+  test "cards are clickable and the popup starts closed", %{lv: lv, html: html} do
+    assert html =~ ~s(phx-hook="RpPop")
+    refute dialog(lv) =~ "data-open"
+    assert has_element?(lv, ~s(.f-card[phx-click="pop"][phx-value-id="p1"]))
+    assert has_element?(lv, ~s(.f-line[phx-click="pop"][phx-value-id="p3"]))
+    assert has_element?(lv, ~s(.f-pin[phx-click="pop"][phx-value-id="r1"]))
+    assert has_element?(lv, ~s(.f-tile[phx-click="pop"]))
+  end
+
+  test "clicking a card opens the full card; next/prev page through; close closes", %{lv: lv} do
+    lv |> element(~s(.f-card[phx-value-id="p1"])) |> render_click()
+    d = dialog(lv)
+    assert d =~ ~s(data-open="p1") and d =~ "milestone body" and d =~ "pf0" and d =~ "pf2" and d =~ "/d/view1600"
+    # sequence: pinned r1, then feed p1, p2?, p3 (filter all)
+    assert d =~ ~r{\d / \d}
+    lv |> element("#rp-pop .p-next") |> render_click()
+    assert dialog(lv) =~ ~s(data-open="p3")
+    lv |> element("#rp-pop .p-prev") |> render_click()
+    assert dialog(lv) =~ ~s(data-open="p1")
+    lv |> element("#rp-pop .p-x") |> render_click()
+    refute dialog(lv) =~ "data-open"
+  end
+
+  test "keys: j/k/arrows step, Escape closes, unknown ids are ignored", %{lv: lv} do
+    render_click(lv, "pop", %{"id" => "r1"})
+    assert dialog(lv) =~ ~s(data-open="r1")
+    assert dialog(lv) =~ "1 / "
+    render_hook(lv, "popkey", %{"key" => "k"})
+    assert dialog(lv) =~ ~s(data-open="r1")
+    render_hook(lv, "popkey", %{"key" => "j"})
+    assert dialog(lv) =~ ~s(data-open="p1")
+    render_hook(lv, "popkey", %{"key" => "ArrowLeft"})
+    assert dialog(lv) =~ ~s(data-open="r1")
+    render_hook(lv, "popkey", %{"key" => "Escape"})
+    refute dialog(lv) =~ "data-open"
+    render_click(lv, "pop", %{"id" => "nope"})
+    refute dialog(lv) =~ "data-open"
+  end
+
+  test "+N figures opens the viewer, sheet tile opens it too", %{lv: lv} do
+    lv |> element(~s(.f-n[phx-value-id="p4"])) |> render_click()
+    assert dialog(lv) =~ ~s(data-open="p4") and dialog(lv) =~ "q1"
+    render_click(lv, "popclose", %{})
+    lv |> element(~s(.f-tile[phx-value-id="p4"])) |> render_click()
+    assert dialog(lv) =~ ~s(data-open="p4")
+  end
+
+  test "the › on a one-line post shows its text in place", %{lv: lv} do
+    assert has_element?(lv, ~s(.f-it[data-id="p3"] .f-txt[hidden]))
+    lv |> element(~s(.f-line .f-x[phx-value-id="p3"])) |> render_click()
+    refute has_element?(lv, ~s(.f-it[data-id="p3"] .f-txt[hidden]))
+    assert has_element?(lv, ~s(.f-x[phx-value-id="p3"][aria-expanded="true"]))
+    refute dialog(lv) =~ "data-open"
+  end
+
+  test "evidence toggle, table more rows, all figures", %{lv: lv} do
+    lv |> element(".rp-more") |> render_click()
+    refute has_element?(lv, ".rp-claim.ev-open")
+    lv |> element(".rp-ev") |> render_click()
+    assert has_element?(lv, ".rp-claim.ev-open")
+    lv |> element(".rp-ev") |> render_click()
+    refute has_element?(lv, ".rp-claim.ev-open")
+
+    assert has_element?(lv, "tr.rp-xrow")
+    refute has_element?(lv, ".rp-tbl.all")
+    assert lv |> element(".rp-tbl .f-morerows") |> render_click() =~ "fewer rows"
+    assert has_element?(lv, ".rp-tbl.all")
+
+    refute has_element?(lv, ".rp-figs.all")
+    lv |> element(".rp-figs button.rp-link") |> render_click()
+    assert has_element?(lv, ".rp-figs.all")
+    assert has_element?(lv, ~s(.rp-figs a.lb[data-lightbox][data-full]))
+  end
+end

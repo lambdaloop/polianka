@@ -1,0 +1,90 @@
+defmodule PoliankaWeb.AttachTest do
+  use ExUnit.Case, async: false
+  alias PoliankaWeb.{Fixtures, Uploads, UploadController}
+  alias Polianka.{Blobs, Topic}
+
+  setup_all do
+    Fixtures.start_core()
+    :ok
+  end
+
+  setup do
+    d = Path.join(System.tmp_dir!(), "pe_att_#{System.unique_integer([:positive])}")
+    Application.put_env(:polianka, :upload_dir, d)
+    Application.put_env(:polianka, :blob_store, Fixtures.store())
+    on_exit(fn -> Application.delete_env(:polianka, :upload_dir); Application.delete_env(:polianka, :blob_store); File.rm_rf(d) end)
+    {:ok, Fixtures.seed_topic()}
+  end
+
+  defp sha(b), do: :crypto.hash(:sha256, b) |> Base.encode16(case: :lower)
+
+  defp post(params) do
+    Plug.Test.conn(:post, "/api/uploads", params) |> UploadController.call(:create)
+  end
+
+  defp patch(uid, off, body) do
+    Plug.Test.conn(:patch, "/api/uploads/#{uid}", body)
+    |> Plug.Conn.put_req_header("upload-offset", to_string(off))
+    |> Map.put(:path_params, %{"uid" => uid}) |> Map.put(:params, %{"uid" => uid})
+    |> UploadController.call(:chunk)
+  end
+
+  defp j(c), do: JSON.decode!(c.resp_body)
+
+  test "resumable upload: offer, chunks, wrong offset 409, sha verified, then complete" do
+    data = :crypto.strong_rand_bytes(5000) <> "tail-#{System.unique_integer()}"
+    h = sha(data)
+    c = post(%{"sha256" => h, "bytes" => byte_size(data), "mime" => "text/csv", "name" => "x.csv"})
+    assert c.status == 200 and j(c) == %{"upload_id" => h, "offset" => 0}
+
+    <<a::binary-size(3000), b::binary>> = data
+    c = patch(h, 0, a)
+    assert c.status == 200 and j(c) == %{"offset" => 3000, "complete" => false}
+    c = patch(h, 10, b)
+    assert c.status == 409 and j(c) == %{"offset" => 3000}
+    # an interrupted client re-offers and resumes from the hub's offset
+    assert j(post(%{"sha256" => h, "bytes" => byte_size(data)}))["offset"] == 3000
+    c = patch(h, 3000, b)
+    assert c.status == 200 and j(c)["complete"] == true
+
+    assert {:ok, ^data} = Blobs.get(h, store: Fixtures.store())
+    assert Uploads.row(h)["mime"] == "text/csv"
+    assert Uploads.name(h) == "x.csv"
+    # already on the hub: the offer says "all of it"
+    assert j(post(%{"sha256" => h, "bytes" => byte_size(data)}))["offset"] == byte_size(data)
+  end
+
+  test "bad args, too large, hash mismatch" do
+    assert post(%{"sha256" => "nope", "bytes" => 3}).status == 400
+    assert post(%{"sha256" => String.duplicate("a", 64), "bytes" => 0}).status == 400
+    assert post(%{"sha256" => String.duplicate("a", 64), "bytes" => Uploads.max_bytes() + 1}).status == 413
+    h = String.duplicate("b", 64)
+    assert post(%{"sha256" => h, "bytes" => 3}).status == 200
+    c = patch(h, 0, "abc")
+    assert c.status == 400 and j(c)["error"] =~ "hash_mismatch"
+    refute Uploads.complete?(h)
+    assert patch(h, "x", "abc").status == 400
+  end
+
+  test "send puts rpc.images and args.files in the command like the TS hub", c do
+    png = <<137, 80, 78, 71, 13, 10, 26, 10>> <> "img-#{System.unique_integer()}"
+    {:ok, ih} = Blobs.put(png, mime: "image/png", store: Fixtures.store())
+    {:ok, fh} = Blobs.put("a,b\n#{System.unique_integer()}\n", mime: "text/csv", store: Fixtures.store())
+    missing = String.duplicate("c", 64)
+    p = %{"images" => [ih, missing], "files" => [fh], "names" => %{fh => "data.csv"}}
+
+    assert {:ok, id} = Uploads.send(c.child, "look", p, idem: "att-1")
+    {:ok, cmd} = Topic.get_command(c.topic, id)
+    assert cmd["op"] == "rpc" and cmd["via"] == "web"
+    rpc = cmd["args"]["rpc"]
+    assert rpc["type"] == "prompt" and rpc["message"] == "look" and rpc["streamingBehavior"] == "steer"
+    assert rpc["images"] == [%{"type" => "image", "data" => Base.encode64(png), "mimeType" => "image/png"}]
+    [f] = cmd["args"]["files"]
+    assert f["sha256"] == fh and f["name"] == "data.csv" and f["mime"] == "text/csv" and is_integer(f["bytes"])
+
+    # attachments alone are a message; incomplete ones alone are not
+    assert {:ok, _} = Uploads.send(c.child, "", %{"images" => [ih]})
+    assert {:error, :empty_message} = Uploads.send(c.child, " ", %{"files" => [missing]})
+    assert Uploads.any?(%{"files" => [missing]}) and not Uploads.any?(%{"text" => "x"})
+  end
+end

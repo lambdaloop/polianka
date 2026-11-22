@@ -1,0 +1,10 @@
+/* inline transcript cards: asks from sessions, grants, completed sessions */
+.entry.ccard { margin: 6px 0; max-width: 46rem; }
+.entry.ccard .ask-card { border-left: 3px solid var(--accent, #c08a2b); }
+.ccard .cline { display: flex; gap: .5em; align-items: baseline; font-size: .9em; padding: 2px 0; }
+.ccard .cline .mnr-s { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ccard .cline code { font-size: .92em; }
+.ccard .cline.done a { font-weight: 600; }
+.ccard .grant-revoked .mnr-s { text-decoration: line-through; }
+.ccard .ask-done.ask-approved .mnr-ic, .ccard .ask-done.ask-answered .mnr-ic { color: var(--ok, #2e8b57); }
+.ccard .ask-done.ask-denied .mnr-ic, .ccard .ask-done.ask-rejected .mnr-ic { color: var(--err, #c0392b); }

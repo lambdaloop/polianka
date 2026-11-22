@@ -19,7 +19,7 @@ defmodule PoliankaWeb.Sidebar do
 
     socket =
       socket
-      |> load_into()
+      |> mount_side()
       |> assign(:side_hooked, true)
       |> assign(:cur_topic, params_topic(params))
       |> attach_hook(:side_refresh, :handle_info, &side_refresh/2)
@@ -30,6 +30,8 @@ defmodule PoliankaWeb.Sidebar do
   # "topics" broadcasts are throttled per topic; each LiveView also coalesces them into one
   # reload per @reload_ms, so a busy topic costs one Sidebar.load/0 per page per window.
   @reload_ms 500
+  # a sidebar copy younger than this is shared by all pages reloading on the same broadcast
+  @shared_ms 400
   @doc false
   def side_refresh({:topics_changed}, s) do
     if s.assigns[:side_reload_pending] do
@@ -41,7 +43,7 @@ defmodule PoliankaWeb.Sidebar do
   end
 
   def side_refresh(:side_reload, s) do
-    s = s |> assign(:side_reload_pending, false) |> load_into()
+    s = s |> assign(:side_reload_pending, false) |> load_into(@shared_ms)
     if Code.ensure_loaded?(s.view) and function_exported?(s.view, :handle_info, 2), do: {:cont, s}, else: {:halt, s}
   end
 
@@ -80,11 +82,90 @@ defmodule PoliankaWeb.Sidebar do
     end
   end
 
+  # ------------------------------------------------------------------ cache
+  #
+  # The model costs one topic-server round trip set per topic (~100 ms warm, seconds on a cold start)
+  # and every page mounts twice (dead render + connected), so it is shared through ETS:
+  #  * dead render: any cached copy (however old), or an empty sidebar plus a background fill;
+  #    the HTML never waits for the sidebar
+  #  * connected mount: the cached copy, then a `:side_reload` right after the join if it is older
+  #    than @fresh_ms (or missing)
+  #  * `:side_reload` (topic events, retries): reuses a copy younger than @shared_ms, so N open
+  #    pages reloading on the same broadcast cost one load
+  # Only for the real read module: test stubs always load directly.
+  @fresh_ms 2_000
+  @cache :polianka_web_page_cache
+
+  defp mount_side(s) do
+    if cache?() do
+      case cache_get() do
+        {at, val} ->
+          s = s |> assign(:side, elem(val, 0)) |> assign(:side_retries, 0)
+          if connected?(s) and (now_ms() - at > @fresh_ms or not elem(val, 1)), do: reload_soon(s), else: s
+
+        nil ->
+          if connected?(s), do: s |> assign(:side, []) |> reload_soon(), else: (warm_async(); assign(s, :side, []))
+      end
+    else
+      load_into(s)
+    end
+  end
+
+  defp reload_soon(s) do
+    if s.assigns[:side_reload_pending] do
+      s
+    else
+      send(self(), :side_reload)
+      assign(s, :side_reload_pending, true)
+    end
+  end
+
+  @doc false
+  def cached_status(max_age) do
+    if cache?() do
+      case cache_get() do
+        {at, val} when is_integer(max_age) -> if now_ms() - at <= max_age, do: val, else: fill()
+        _ -> fill()
+      end
+    else
+      load_status()
+    end
+  end
+
+  @doc "Drop the shared sidebar copy (tests, admin)."
+  def invalidate, do: (try do :ets.delete(@cache, :side) rescue ArgumentError -> true end; :ok)
+
+  defp fill do
+    val = load_status()
+    try do :ets.insert(@cache, {:side, now_ms(), val}) rescue ArgumentError -> true end
+    val
+  end
+
+  # one background fill at a time
+  defp warm_async do
+    lock = {:side_lock, div(now_ms(), 5_000)}
+
+    if (try do :ets.insert_new(@cache, {lock}) rescue ArgumentError -> false end),
+      do: Task.start(fn -> fill(); try do :ets.delete(@cache, lock) rescue ArgumentError -> true end end)
+  end
+
+  defp cache_get do
+    case :ets.lookup(@cache, :side) do
+      [{_, at, val}] -> {at, val}
+      _ -> nil
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
+  defp cache?, do: Pages.read_mod() == PoliankaWeb.Read and :ets.whereis(@cache) != :undefined
+  defp now_ms, do: System.monotonic_time(:millisecond)
+
   @retry_ms 2_000
   @retries 30
   # cold start: keep reloading until every topic loaded (bounded)
-  defp load_into(s) do
-    {side, complete} = load_status()
+  defp load_into(s, max_age \\ nil) do
+    {side, complete} = cached_status(max_age)
     n = s.assigns[:side_retries] || 0
 
     if not complete and connected?(s) and n < @retries and not (s.assigns[:side_reload_pending] || false) do
@@ -99,22 +180,23 @@ defmodule PoliankaWeb.Sidebar do
     case Pages.read(:topic, [tid]) do
       {:ok, %{sessions: ss0} = m} ->
         ss = Enum.filter(ss0, &(Pages.g(&1, :archived_at) in [nil, ""]))
-        jobs =
-          case Pages.read(:watches, [tid]) do
-            {:ok, ws} when is_list(ws) ->
-              ws |> Enum.filter(&(str(Pages.g(&1, :state)) == "armed")) |> Enum.frequencies_by(&Pages.g(&1, :owner))
+        offline = Pages.g(m[:topic] || %{}, :online) in [0, false]
 
-            _ ->
-              %{}
+        # watches + sub-agents + swarm workers + bg tasks (TS jobs.badge)
+        ws =
+          case Pages.read(:watches, [tid]) do
+            {:ok, l} when is_list(l) -> l
+            _ -> []
           end
 
-        offline = Pages.g(m[:topic] || %{}, :online) in [0, false]
+        jobs = PoliankaWeb.Read.Jobs.badges(ss0, not offline, ws, PoliankaWeb.Read.Jobs.subagents(tid))
         reps = reported(tid)
 
         {m[:manager],
          Enum.map(ss, fn s ->
            id = Pages.g(s, :id)
-           Map.merge(s, %{"_jobs" => Map.get(jobs, id, 0), "_offline" => offline, "_report" => MapSet.member?(reps, to_string(id))})
+           jb = Map.get(jobs, to_string(id))
+           Map.merge(s, %{"_jobs" => (jb && jb.n) || 0, "_jb" => jb, "_offline" => offline, "_report" => MapSet.member?(reps, to_string(id))})
          end)}
 
       _ ->
@@ -224,6 +306,7 @@ defmodule PoliankaWeb.Sidebar do
       status: st,
       done: st == "complete",
       jobs: jobs(s),
+      jb: Pages.g(s, :_jb),
       report: Pages.g(s, :_report) == true and Pages.g(s, :is_root) not in [true, 1],
       live: st not in ["complete"] and (st in @running or jobs(s) > 0 or str(Pages.g(s, :status)) in @running),
       hot: st in @running or jobs(s) > 0 or st == "needs_you" or Enum.any?(kids, & &1.hot),
@@ -409,7 +492,7 @@ defmodule PoliankaWeb.Sidebar do
           <span class="name">{@s.name}</span>
         </a>
         <a :if={@s[:report]} class="sb-rp" href={"#{@s.href}/report"} tabindex="-1" title={"#{@s.name}: open its report"}><span class="rp-ic" aria-hidden="true">📑</span></a>
-        <button :if={@s.jobs > 0} type="button" class="sb-jobs" tabindex="-1" title={"#{@s.jobs} job(s) running"}>⧗</button>
+        <PoliankaWeb.Components.Jobs.marker badge={PoliankaWeb.Components.Jobs.of(@s)} nid={to_string(@s.id)} name={to_string(@s.name)} tabindex="-1" />
         <button type="button" class="sb-more" tabindex="-1" title={"More for #{@s.name}…"}>⋯</button>
       </div>
       <div :if={@s.kids != []} class="sb-kids" role="group"><.sess :for={k <- @s.kids} s={k} /></div>

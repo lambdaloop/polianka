@@ -1,0 +1,250 @@
+defmodule PoliankaWeb.Read.Timeline do
+  @moduledoc """
+  Which ask cards and decided-ask lines a session page shows (port of the TS hub rule in
+  web/views.py `needs_for`: "the topic manager's page collects every session's open items (asks
+  bubble up to the topic)", and web/timeline.py `card_events`' ask keep rules + `seen_asks` dedupe).
+
+  * root (topic manager) page: every open ask of the topic, from any session (access, Start,
+    action approval, questions), oldest first; plus the recently decided ones (answered, allowed,
+    denied, started, cancelled, expired) as one muted line each, newest first
+  * other pages: only the asks addressed by that session; decided lines are not shown (unchanged)
+
+  `select/3` is pure; `load/4` reads through `PoliankaWeb.Components.Data`.
+  """
+  import PoliankaWeb.Components.Data, only: [g: 2]
+  alias PoliankaWeb.Components.Data
+
+  @decided_max 20
+
+  @doc "Topic asks (any state, any order) → `%{open: [ask], decided: [ask]}` for page `nid`."
+  @spec select([map], String.t(), boolean) :: %{open: [map], decided: [map]}
+  def select(asks, nid, root?) do
+    asks = asks |> List.wrap() |> dedupe()
+    # non-root lists come from open_asks(nid), already scoped to the page (rows may lack node)
+    mine? = fn a -> g(a, :node) in [nil, ""] or to_string(g(a, :node)) == nid or to_string(g(a, :session)) == nid end
+    scoped = if root?, do: asks, else: Enum.filter(asks, mine?)
+    {open, decided} = Enum.split_with(scoped, &(status(&1) == "open"))
+
+    %{
+      open: Enum.sort_by(open, &created/1),
+      decided: if(root?, do: decided |> Enum.sort_by(&decided_at/1, :desc) |> Enum.take(@decided_max), else: [])
+    }
+  end
+
+  @doc """
+  Load for a page. Root pages read the whole topic's asks; other pages keep `open_asks(nid)`.
+  Returns `{:ok, %{open, decided}}` or `:error` (keep what the page has).
+  """
+  def load(nid, tid, root?, read \\ &Data.read/2) do
+    res = if root? and is_binary(tid), do: read.(:asks, [tid]), else: read.(:open_asks, [nid])
+
+    case res do
+      {:ok, l} when is_list(l) -> {:ok, select(l, nid, root?)}
+      _ -> :error
+    end
+  end
+
+  @doc "Events that should refresh the root page's cards (any session of the topic)."
+  def card_event?(e) do
+    t = to_string(g(e, :type) || g(e, :kind))
+
+    String.starts_with?(t, "ask.") or
+      t in ~w(session.access_proposed session.access_changed session.proposed session.proposal_resolved
+              session.proposal_revised grant.changed approval.delegated)
+  end
+
+  @doc "Card kind of an ask: :start | :access | :action | :question."
+  def kind(a) do
+    cls = to_string(g(a, :irreversible_class))
+    acc = g(a, :access)
+    op = if is_map(acc), do: to_string(g(acc, :op)), else: ""
+
+    cond do
+      cls == "access" and (op == "start" or to_string(g(a, :kind)) == "start" or has_opt?(a, "start")) -> :start
+      cls == "access" -> :access
+      cls == "action" -> :action
+      to_string(g(a, :kind)) == "start" -> :start
+      true -> :question
+    end
+  end
+
+  @doc "One muted line for a decided ask: `\"<kicker> <takeaway> → <outcome>\"`."
+  def outcome(a) do
+    st = status(a)
+    ans = g(a, :answer)
+
+    verdict =
+      cond do
+        st in ["cancelled", "expired", "superseded"] -> st
+        ans not in [nil, ""] -> answer_label(a, ans)
+        true -> st
+      end
+
+    {kicker(kind(a), false), to_string(g(a, :takeaway) || ""), to_string(verdict)}
+  end
+
+  def kicker(:start, true), do: "▶ Start session"
+  def kicker(:start, false), do: "✓ Start"
+  def kicker(:access, true), do: "🔑 Access request"
+  def kicker(:access, false), do: "✓ Access"
+  def kicker(:action, true), do: "⚠ Approve action"
+  def kicker(:action, false), do: "✓ Action"
+  def kicker(_, true), do: "❓ Question"
+  def kicker(_, false), do: "✓ Question"
+
+  def status(a), do: to_string(g(a, :status) || "open")
+
+  # answers can be stored raw or as JSON ({"choice": id} / {"text": ..}); show the option's label when it is one
+  defp answer_label(a, ans) do
+    s =
+      case ans do
+        %{} = m -> to_string(g(m, :choice) || g(m, :id) || g(m, :text) || inspect(m))
+        b when is_binary(b) ->
+          case JSON.decode(b) do
+            {:ok, %{} = m} -> to_string(m["choice"] || m["id"] || m["text"] || b)
+            {:ok, v} when is_binary(v) -> v
+            _ -> b
+          end
+        v -> to_string(v)
+      end
+
+    case Enum.find(opts(a), &(opt_id(&1) == s)) do
+      nil -> s
+      o -> opt_label(o)
+    end
+  end
+
+  defp has_opt?(a, id), do: Enum.any?(opts(a), &(opt_id(&1) == id))
+
+  defp opts(a) do
+    case g(a, :options) do
+      l when is_list(l) -> l
+      b when is_binary(b) -> case JSON.decode(b) do {:ok, l} when is_list(l) -> l; _ -> [] end
+      _ -> []
+    end
+  end
+
+  defp opt_id(o) when is_binary(o), do: o
+  defp opt_id(o) when is_map(o), do: to_string(g(o, :id) || g(o, :label) || g(o, :text) || g(o, :value))
+  defp opt_id(o), do: to_string(o)
+  defp opt_label(o) when is_map(o), do: to_string(g(o, :label) || g(o, :text) || opt_id(o))
+  defp opt_label(o), do: opt_id(o)
+
+  # an ask re-sent (resync) shows once: keep the newest row per id
+  defp dedupe(asks) do
+    asks
+    |> Enum.reduce(%{}, fn a, acc ->
+      id = to_string(g(a, :id))
+      case acc do
+        %{^id => b} -> if decided_at(a) >= decided_at(b), do: Map.put(acc, id, a), else: acc
+        _ -> Map.put(acc, id, a)
+      end
+    end)
+    |> Map.values()
+  end
+
+  defp created(a), do: to_string(g(a, :created_at) || "")
+  defp decided_at(a), do: to_string(g(a, :closed_at) || g(a, :answered_at) || g(a, :updated_at) || g(a, :created_at) || "")
+  # ---- inline chat cards (TS web/timeline.py card_events + anchor) ----------------------------
+
+  @doc """
+  Chat cards for page `nid` as pseudo transcript entries (`kind: "card"`, stable `entry_id`, `ts`),
+  oldest first. Root (topic manager): every session's asks (open card, or its decided line), grant
+  made/revoked lines, and ✔ completed lines of all sessions. Other pages: grants made for that
+  session and ✔ lines of its children (asks keep their own box there).
+  """
+  def cards(nid, tid, root?, read \\ &Data.read/2) do
+    tab = fn t -> case is_binary(tid) && read.(:table, [tid, t]) do {:ok, l} when is_list(l) -> l; _ -> [] end end
+    sessions = tab.("sessions")
+    names = Map.new(sessions, &{to_string(g(&1, :id)), to_string(g(&1, :name) || g(&1, :title) || g(&1, :id))})
+    from = fn id -> id && names[to_string(id)] end
+    build_cards(nid, root?, %{asks: if(root?, do: tab.("asks"), else: []), grants: tab.("grants"), sessions: sessions}, from)
+  end
+
+  @doc false
+  def build_cards(nid, root?, %{asks: asks, grants: grants, sessions: sessions}, from) do
+    archived = for s <- sessions, g(s, :archived_at) not in [nil, ""], into: MapSet.new(), do: to_string(g(s, :id))
+
+    ask_cards =
+      for a <- dedupe(asks), src = to_string(g(a, :node) || g(a, :session)), src != nid or root?, not MapSet.member?(archived, src) do
+        card(:ask, g(a, :id), g(a, :created_at), a, from.(src))
+      end
+
+    grant_cards =
+      Enum.flat_map(grants, fn gr ->
+        gs = to_string(g(gr, :node) || "")
+        if root? or gs == nid do
+          id = g(gr, :policy_id) || g(gr, :grant_id)
+          made = card(:grant, "#{id}-c", g(gr, :created_at), Map.put(gr, :op, "created"), from.(gs))
+          rev = g(gr, :revoked_at) not in [nil, ""] && card(:grant, "#{id}-r", g(gr, :revoked_at), Map.put(gr, :op, "revoked"), from.(gs))
+          if rev, do: [made, rev], else: [made]
+        else
+          []
+        end
+      end)
+
+    done_cards =
+      for s <- sessions, sid = to_string(g(s, :id)), sid != nid, g(s, :completed_at) not in [nil, ""],
+          not MapSet.member?(archived, sid), root? or to_string(g(s, :parent)) == nid do
+        card(:done, sid, g(s, :completed_at), s, from.(sid))
+      end
+
+    (ask_cards ++ grant_cards ++ done_cards) |> Enum.reject(&(&1.ts in [nil, ""])) |> Enum.sort_by(&tkey(&1.ts))
+  end
+
+  defp card(type, id, ts, row, from),
+    do: %{kind: "card", entry_id: "card-#{type}-#{id}", ts: ts && to_string(ts), _card: type, row: row, from: from}
+
+  @doc """
+  Interleave `cards` into a transcript page (TS `anchor`): each card goes after the latest entry at or
+  before it. Cards older than the page's first entry are kept only when `complete:` (the page starts
+  the transcript); cards newer than its last entry only when `newest:` (it is the latest page).
+  """
+  def merge(entries, cards, opts \\ []) do
+    ets = for e <- entries, t = ets(e), do: tkey(t)
+    lo = if opts[:complete] or ets == [], do: nil, else: Enum.min(ets)
+    hi = if opts[:newest] != false or ets == [], do: nil, else: Enum.max(ets)
+    cards = Enum.filter(cards, fn c -> k = tkey(c.ts); (lo == nil or k >= lo) and (hi == nil or k <= hi) end)
+    if cards == [], do: entries, else: interleave(entries, Enum.sort_by(cards, &tkey(&1.ts)), [])
+  end
+
+  defp interleave([], cards, acc), do: Enum.reverse(acc, cards)
+  defp interleave(es, [], acc), do: Enum.reverse(acc, es)
+
+  defp interleave([e | es] = all, [c | cs] = cards, acc) do
+    case ets(e) do
+      nil -> interleave(es, cards, [e | acc])
+      t -> if tkey(c.ts) < tkey(t), do: interleave(all, cs, [c | acc]), else: interleave(es, cards, [e | acc])
+    end
+  end
+
+  defp ets(e), do: g(g(e, :body) || %{}, :ts) || g(e, :ts)
+
+  @doc "Sortable key of a timestamp (ISO 8601 string, unix seconds or ms)."
+  def tkey(nil), do: 0
+  def tkey(n) when is_integer(n), do: if(n > 10_000_000_000, do: n / 1000, else: n * 1.0)
+  def tkey(n) when is_float(n), do: n
+
+  def tkey(s) when is_binary(s) do
+    case DateTime.from_iso8601(s) do
+      {:ok, dt, _} -> DateTime.to_unix(dt, :microsecond) / 1_000_000
+      _ ->
+        case NaiveDateTime.from_iso8601(s) do
+          {:ok, n} -> DateTime.from_naive!(n, "Etc/UTC") |> DateTime.to_unix(:microsecond) |> Kernel./(1_000_000)
+          _ -> case Float.parse(s) do {f, _} -> tkey(f); :error -> 0 end
+        end
+    end
+  end
+
+  def tkey(_), do: 0
+
+  @doc "Muted line for a grant row (`op` created|revoked)."
+  def grant_line(gr) do
+    what = g(gr, :allows) || g(gr, :scope) || g(gr, :d12_class) || "access"
+    what = if is_binary(what), do: what, else: JSON.encode!(what)
+    verb = if g(gr, :op) == "revoked", do: "revoked", else: "granted"
+    via = g(gr, :via)
+    {verb, String.slice(what, 0, 160), via && to_string(via)}
+  end
+
+end

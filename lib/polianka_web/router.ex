@@ -22,6 +22,8 @@ defmodule PoliankaWeb.Router do
     plug PoliankaWeb.RequireLogin
   end
 
+  forward "/ext", PoliankaWeb.ExtHttp.Router
+
   scope "/", PoliankaWeb do
     pipe_through :api
     get "/health", HealthController, :show
@@ -38,6 +40,10 @@ defmodule PoliankaWeb.Router do
     pipe_through [:browser, :login_required]
     get "/status", StatusController, :index
     get "/api/search", SearchController, :index
+    post "/api/uploads", UploadController, :create
+    patch "/api/uploads/:uid", UploadController, :chunk
+    post "/api/nodes/:nid/visible", PresenceController, :visible
+    get "/frag/jobs/:nid", JobsController, :show
     get "/blob/:sha", BlobController, :show
     get "/blob/:sha/d/:kind", BlobController, :derivative
     live_dashboard "/dashboard", metrics: Polianka.Telemetry

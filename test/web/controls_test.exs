@@ -1,7 +1,7 @@
 defmodule PoliankaWeb.ControlsTest do
   use ExUnit.Case, async: true
   import Phoenix.LiveViewTest
-  alias PoliankaWeb.Controls.{ModelPicker, CompleteDialog, AdoptCard, SessionMenu}
+  alias PoliankaWeb.Controls.{ModelPicker, CompleteDialog, AdoptCard, SessionMenu, AccessEditor}
 
   defmodule Fake do
     # Calls run inside a Task (2 s cap); report to the test process via $callers.
@@ -19,6 +19,17 @@ defmodule PoliankaWeb.ControlsTest do
     def adopt(id, opts), do: (tell({:adopt, id, opts}); {:ok, "c3"})
     def reject_proposal(id, opts), do: (tell({:reject, id, opts}); {:ok, "c4"})
     def defer_proposal(id, opts), do: (tell({:defer, id, opts}); {:ok, "c5"})
+    for op <- [:pause, :clear_queue, :send_now], do: (def unquote(op)(nid), do: (tell({unquote(op), nid}); {:ok, "c"}))
+    def relaunch_root(tid), do: (tell({:relaunch_root, tid}); {:ok, "c"})
+    def handoff(nid, w), do: (tell({:handoff, nid, w}); {:ok, "c"})
+    def rename_topic(_tid, ""), do: {:error, :empty_name}
+    def rename_topic(tid, n), do: (tell({:rename_topic, tid, n}); {:ok, %{"name" => n}})
+    def answer_ask(id, ans), do: (tell({:answer_ask, id, ans}); {:ok, "c"})
+    def set_access(nid, acc, opts) do
+      if acc["commit"] and opts[:confirm_widen] != true,
+        do: {:error, {:confirm_needed, "widens access (commits): confirm first", ["commits"]}},
+        else: (tell({:set_access, nid, acc, opts}); {:ok, "c"})
+    end
     for op <- [:abort, :resume, :kill, :reopen, :archive, :unarchive], do: (def unquote(op)(nid), do: (tell({unquote(op), nid}); {:ok, "c"}))
   end
 
@@ -156,6 +167,55 @@ defmodule PoliankaWeb.ControlsTest do
       s = sock(SessionMenu, %{id: "sm", node: @node, actions: Fake})
       {:noreply, s} = SessionMenu.handle_event("complete", %{}, s)
       assert s.assigns.completing
+    end
+  end
+
+  describe "SessionMenu write ops" do
+    test "pause / clear queue / send now / handoff / relaunch / rename" do
+      w = render_component(SessionMenu, id: "sm", node: Map.merge(@node, %{status: "working", topic: "t_1"}), actions: Fake)
+      assert w =~ "⏸ Pause" and w =~ "Clear queue" and w =~ "Send now" and w =~ "Handoff" and not (w =~ "Relaunch")
+      r = render_component(SessionMenu, id: "sm", node: Map.merge(@node, %{is_root: true, topic: "t_1"}), actions: Fake)
+      assert r =~ "⟳ Relaunch" and r =~ "Rename topic"
+      n = Map.merge(@node, %{status: "working", topic: "t_1"})
+      for {op, msg} <- [{"pause", {:pause, "n_1"}}, {"clear_queue", {:clear_queue, "n_1"}}, {"send_now", {:send_now, "n_1"}},
+                        {"relaunch", {:relaunch_root, "t_1"}}, {"handoff", {:handoff, "n_1", "after_task"}}] do
+        s = sock(SessionMenu, %{id: "sm", node: n, actions: Fake, notify: self()})
+        {:noreply, s} = SessionMenu.handle_event("op", %{"op" => op}, s)
+        assert_received ^msg
+        refute s.assigns.show
+      end
+      s = sock(SessionMenu, %{id: "sm", node: Map.put(n, :is_root, true), actions: Fake, notify: self()})
+      {:noreply, s} = SessionMenu.handle_event("rename", %{}, s)
+      assert s.assigns.renaming and html(SessionMenu, s) =~ "rename_save"
+      {:noreply, s2} = SessionMenu.handle_event("rename_save", %{"name" => ""}, s)
+      assert s2.assigns.error =~ "empty"
+      {:noreply, _} = SessionMenu.handle_event("rename_save", %{"name" => "new-name"}, s)
+      assert_received {:rename_topic, "t_1", "new-name"}
+      assert_received {:control_done, :rename_topic, "t_1"}
+    end
+  end
+
+  describe "AccessEditor" do
+    @ask %{id: "a_1", irreversible_class: "access", fields: ~s({"access":{"write":["src/**"],"network":"hub-only"}})}
+
+    test "edit an access ask: prefilled, sends option edit with the access" do
+      s = sock(AccessEditor, %{id: "acc", ask: @ask, actions: Fake, notify: self()})
+      {:noreply, s} = AccessEditor.handle_event("toggle", %{}, s)
+      h = html(AccessEditor, s)
+      assert h =~ "src/**" and h =~ "Allow edited"
+      {:noreply, s} = AccessEditor.handle_event("save", %{"write" => "src/**\ndocs/", "network" => "off"}, s)
+      assert_received {:answer_ask, "a_1", %{"option" => "edit", "access" => %{"write" => ["src/**", "docs/"], "network" => "off"}}}
+      assert s.assigns.done
+    end
+
+    test "session access: a widening asks to confirm first" do
+      s = sock(AccessEditor, %{id: "acc", node: %{id: "n_1", access: %{"write" => []}}, actions: Fake, notify: self()})
+      {:noreply, s} = AccessEditor.handle_event("save", %{"commit" => "true"}, s)
+      assert s.assigns.confirm =~ "commits" and html(AccessEditor, Map.update!(s, :assigns, &Map.put(&1, :open, true))) =~ "Confirm wider access"
+      {:noreply, s} = AccessEditor.handle_event("save", %{"commit" => "true", "confirm_widen" => "true"}, s)
+      assert_received {:set_access, "n_1", %{"commit" => true}, [confirm_widen: true]}
+      assert_received {:control_done, :set_access, "n_1"}
+      assert s.assigns.done
     end
   end
 end

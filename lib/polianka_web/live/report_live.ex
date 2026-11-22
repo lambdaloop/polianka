@@ -6,6 +6,7 @@ defmodule PoliankaWeb.ReportLive do
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.ReportLive.Model
   alias PoliankaWeb.SessionLive.Md
+  alias Phoenix.LiveView.JS
 
   @impl true
   def mount(params, session, socket) do
@@ -14,7 +15,7 @@ defmodule PoliankaWeb.ReportLive do
     socket =
       socket
       |> assign(nid: nid, load_error: nil, depth: 1, view: "cards", filter: "all", cap: "8", drawer: nil,
-        ev: MapSet.new(), exp: MapSet.new(), send_error: nil)
+        ev: MapSet.new(), exp: MapSet.new(), rows: MapSet.new(), figs_all: false, pop: nil, send_error: nil)
       |> Pages.assign_read(:report, :report, [nid], nil)
       |> derive()
 
@@ -50,6 +51,25 @@ defmodule PoliankaWeb.ReportLive do
   def handle_event("drawer", %{"id" => id}, s), do: {:noreply, assign(s, drawer: if(s.assigns.drawer == id, do: nil, else: id))}
   def handle_event("ev", %{"id" => id}, s), do: {:noreply, assign(s, ev: toggle(s.assigns.ev, id))}
   def handle_event("exp", %{"id" => id}, s), do: {:noreply, assign(s, exp: toggle(s.assigns.exp, id))}
+  def handle_event("figsall", _, s), do: {:noreply, assign(s, figs_all: !s.assigns.figs_all)}
+  def handle_event("rows", %{"id" => id}, s), do: {:noreply, assign(s, rows: toggle(s.assigns.rows, id))}
+
+  # the full-card popup viewer (feed.js PlkPop): open on a card, page through the visible set, close
+  def handle_event("pop", %{"id" => id}, s),
+    do: {:noreply, if(Enum.any?(pseq(s.assigns), &(&1.id == id)), do: assign(s, pop: id), else: s)}
+
+  def handle_event("popclose", _, s), do: {:noreply, assign(s, pop: nil)}
+  def handle_event("popnav", %{"d" => d}, s), do: {:noreply, step(s, if(d in ["-1", -1], do: -1, else: 1))}
+
+  def handle_event("popkey", %{"key" => k}, s) do
+    cond do
+      s.assigns.pop == nil -> {:noreply, s}
+      k in ["ArrowRight", "j"] -> {:noreply, step(s, 1)}
+      k in ["ArrowLeft", "k"] -> {:noreply, step(s, -1)}
+      k == "Escape" -> {:noreply, assign(s, pop: nil)}
+      true -> {:noreply, s}
+    end
+  end
 
   def handle_event("send", %{"text" => text}, socket) do
     if String.trim(text) == "" do
@@ -66,6 +86,18 @@ defmodule PoliankaWeb.ReportLive do
 
   def handle_event(_, _, s), do: {:noreply, s}
 
+  @doc false
+  def pseq(%{m: nil}), do: []
+  def pseq(%{m: m, filter: f}), do: Enum.uniq_by(m.pinned ++ Enum.filter(m.feed, &pass(&1, f)), & &1.id)
+
+  defp step(s, k) do
+    seq = pseq(s.assigns)
+    case Enum.find_index(seq, &(&1.id == s.assigns.pop)) do
+      nil -> s
+      i -> assign(s, pop: Enum.at(seq, max(0, min(i + k, length(seq) - 1))).id)
+    end
+  end
+
   defp toggle(set, id), do: if(MapSet.member?(set, id), do: MapSet.delete(set, id), else: MapSet.put(set, id))
 
   @impl true
@@ -78,14 +110,30 @@ defmodule PoliankaWeb.ReportLive do
     <article class="rp-doc" aria-label="Report">
     <nav class="rp-nav small" aria-label="Report navigation"><a href={"/t/#{@tid}"}>← Topic</a><span class="rp-pos"> · {@nav.i} of {@nav.n}</span><a :if={@nav.prev} class="rp-pn" href={"/n/#{@nav.prev}/report"} title="previous report" aria-label="previous report">‹</a><span :if={!@nav.prev} class="rp-pn off" aria-hidden="true">‹</span><a :if={@nav.next} class="rp-pn" href={"/n/#{@nav.next}/report"} title="next report" aria-label="next report">›</a><span :if={!@nav.next} class="rp-pn off" aria-hidden="true">›</span><span class="grow"></span><a href={"/n/#{@nid}"}>transcript</a><span aria-hidden="true"> · </span><a href="#rp-chat">chat</a></nav>
     <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
-    <.body m={@m} s={@s} name={@name} nid={@nid} view={@view} filter={@filter} cap={@cap} depth={@depth} drawer={@drawer} ev={@ev} exp={@exp} />
+    <.body m={@m} s={@s} name={@name} nid={@nid} view={@view} filter={@filter} cap={@cap} depth={@depth} drawer={@drawer} ev={@ev} exp={@exp} rowsopen={@rows} figs_all={@figs_all} />
     <details class="rp-foot small"><summary>What agents see · what is measured</summary>
     <p>Agents see this report as an outline: block ids and one-line gists, at most ~400 tokens, after each <code>report_update</code> and after a compaction. They never re-read the whole page.</p>
     <p>Measured passively, never shown inside a report: how long the page was visible, whether “more” was opened, evidence opens per claim, the default page height, and ask → answer time. Weekly counts are on <a href="/metrics/view">Hub health</a>.</p></details>
     </article>
     <aside class="rp-chat" id="rp-chat" aria-label={"Chat with #{@name}"}><.chatbox chat={@chat} name={@name} rev={(@m && @m.rev) || 1} /><p :if={@send_error} class="small err">{@send_error}</p></aside>
     </div></div>
+    <.popup seq={pseq(assigns)} pop={@pop} rows={@rows} />
+    <link rel="stylesheet" href="/static/pop.css" />
+    <script defer src="/static/pop.js"></script>
     </PoliankaWeb.Layouts.app>
+    """
+  end
+
+  defp popup(assigns) do
+    seq = assigns.seq
+    i = Enum.find_index(seq, &(&1.id == assigns.pop))
+    assigns = assign(assigns, i: i, it: i && Enum.at(seq, i), n: length(seq))
+
+    ~H"""
+    <dialog id="rp-pop" class={["plk-pop", @n <= 1 && "single"]} phx-hook="RpPop" phx-mounted={JS.ignore_attributes(["open"])} data-open={@it && @it.id} aria-label={(@it && @it.takeaway) || "Full card"}>
+    <div class="p-wrap"><div :if={@it} class="p-box"><div class="p-bar"><button type="button" class="p-nav p-prev" phx-click="popnav" phx-value-d="-1" disabled={@i == 0} aria-label="Previous card" title="Previous (←)">‹</button><button type="button" class="p-nav p-next" phx-click="popnav" phx-value-d="1" disabled={@i >= @n - 1} aria-label="Next card" title="Next (→)">›</button><span class="p-ct" aria-live="polite">{if @n > 1, do: "#{@i + 1} / #{@n}"}</span><button type="button" class="p-x" phx-click="popclose" aria-label="Close" title="Close (Esc)">✕</button></div>
+    <div class="p-body" tabindex="-1"><.popcard it={@it} rows={MapSet.member?(@rows, "pop:" <> @it.id)} /></div></div></div>
+    </dialog>
     """
   end
 
@@ -110,9 +158,9 @@ defmodule PoliankaWeb.ReportLive do
     <section :if={@m.result} class="rp-b rp-res" aria-label="Result"><p class="rp-result">{@m.result}</p></section>
     <p class="rp-fsub">{plural(@m.n_feed_posts, "post")} · {plural(@m.n_feed_results, "result")}{if @m.fallback, do: " · hub-listed: #{plural(length(@m.asks), "ask")} · #{plural(length(@m.actions), "action")} · #{plural(length(@m.commits), "commit")} · #{plural(length(@m.reported), "report")}"}<%= if @m.now && @live do %> · <span class="rp-chg">now: {@m.now.doing || "—"}{if @m.now.next, do: " · next: #{@m.now.next}"}</span><% end %></p>
     <section :if={@m.pinned != []} class="rp-keyres f-pins" aria-label="Key results"><div class="f-tl"><.pinrow :for={it <- @m.pinned} it={it} /></div></section>
-    <section :if={@strip != []} class="rp-b rp-figs rp-chg" aria-label="Figures">
+    <section :if={@strip != []} class={["rp-b rp-figs rp-chg", @figs_all && "all"]} aria-label="Figures">
     <div class="rp-two"><%= for {f, i} <- Enum.with_index(@strip, 1) do %><figure class={["rp-fig", i > 2 && "rp-extra", !f.blob && "rp-chipfig"]}><%= cond do %><% f.blob -> %><a class="lb" data-lightbox href={"/blob/#{f.blob}/d/view1600"} data-full={"/blob/#{f.blob}"} data-caption={f.caption} target="_blank"><img onerror={miss_js()} loading={if i <= 2, do: "eager", else: "lazy"} decoding="async" src={"/blob/#{f.blob}/d/thumb480"} alt={f.caption} /></a><% f.file -> %><div class="rp-nofig small"><a href={"/blob/#{f.file}"} download>📎 {(f.attachment || f.caption || "file") |> String.split("/") |> List.last()}</a></div><% true -> %><div class="rp-nofig small muted">not uploaded · {(f.attachment || "no file") |> String.split("/") |> List.last()}</div><% end %><figcaption>{f.caption}<span :if={f.made_by} class="rp-madeby"> · {f.made_by}</span></figcaption></figure><% end %></div>
-    <button :if={length(@strip) > 2} type="button" class="rp-link small">all {length(@strip)} figures</button></section>
+    <button :if={length(@strip) > 2} type="button" class="rp-link small" phx-click="figsall" aria-expanded={to_string(@figs_all)}>{if @figs_all, do: "fewer figures", else: "all #{length(@strip)} figures"}</button></section>
     <%= if @m.feed != [] or @m.pinned != [] do %>
     <div class="f-bar"><span class="f-seg" role="group" aria-label="View"><button :for={v <- ~w(cards sheet)} type="button" phx-click="view" phx-value-v={v} class={@view == v && "on"}>{String.capitalize(v)}</button></span><span class="f-new none">nothing new</span><span class="f-fl" role="group" aria-label="Filter"><button :for={{f, l} <- [{"all", "All"}, {"new", "New 0"}, {"ms", "Milestones"}, {"res", "Results"}, {"fig", "With figures"}]} type="button" phx-click="filter" phx-value-f={f} class={@filter == f && "on"}>{l}</button></span><span class="f-cap" role="group" aria-label="Cards before the sheet">cards <button :for={c <- ~w(4 8 16 all)} type="button" phx-click="cap" phx-value-c={c} class={@cap == c && "on"}>{c}</button></span></div>
     <section class="rp-feed f-feed" id="rp-s-posts" data-view={@view} data-cap={@cap} data-filter={@filter} aria-label="Posts and results">
@@ -125,7 +173,7 @@ defmodule PoliankaWeb.ReportLive do
     <div class="rp-morerow f-proc small"><button type="button" class="rp-link rp-more" phx-click="more" aria-expanded={to_string(@depth >= 2)}>{if @depth >= 2, do: "▾", else: "▸"} more</button><button :for={x <- @m.more} type="button" class={["f-chip", x.amber && "rp-amber", @drawer == x.id && "on"]} phx-click="drawer" phx-value-id={x.id} aria-expanded={to_string(@drawer == x.id)}>{x.label}{if x.n, do: " #{x.n}"}</button><button :if={@m.n_revs > 1} type="button" class="f-chip">history</button></div>
     <div class={["rp-morebody", @drawer && "dr-mode"]} id="rp-morebody">
     <section :if={@m.claims != []} class={sect(@drawer, "findings")} id="rp-s-findings"><div class="rp-k">Findings</div><.claim :for={c <- @m.claims} c={c} open={MapSet.member?(@ev, c.id) or @depth >= 3} /></section>
-    <section :if={@m.tables != []} class={sect(@drawer, "numbers")} id="rp-s-numbers"><div class="rp-k">Numbers</div><div :for={tb <- @m.tables} class="rp-tbl rp-chg"><div :if={tb["title"]} class="small muted">{tb["title"]}</div><div class="rp-tscroll" tabindex="0" role="region" aria-label={tb["title"] || "table"}><table class="data rp-ctab"><thead><tr><th :for={col <- tb["columns"] || []}>{cell(col)}</th></tr></thead><tbody><tr :for={row <- tb["rows"] || []}><td :for={v <- List.wrap(row)}>{cell(v)}</td></tr></tbody></table></div></div></section>
+    <section :if={@m.tables != []} class={sect(@drawer, "numbers")} id="rp-s-numbers"><div class="rp-k">Numbers</div><div :for={{tb, ti} <- Enum.with_index(@m.tables)} class={["rp-tbl rp-chg", MapSet.member?(@rowsopen, "t#{ti}") && "all"]}><div :if={tb["title"]} class="small muted">{tb["title"]}</div><div class="rp-tscroll" tabindex="0" role="region" aria-label={tb["title"] || "table"}><table class="data rp-ctab"><thead><tr><th :for={col <- tb["columns"] || []}>{cell(col)}</th></tr></thead><tbody><tr :for={{row, ri} <- Enum.with_index(tb["rows"] || [], 1)} class={ri > 8 && "rp-xrow"}><td :for={v <- List.wrap(row)}>{cell(v)}</td></tr></tbody></table></div><button :if={length(tb["rows"] || []) > 8} type="button" class="f-morerows" phx-click="rows" phx-value-id={"t#{ti}"} aria-expanded={to_string(MapSet.member?(@rowsopen, "t#{ti}"))}>{if MapSet.member?(@rowsopen, "t#{ti}"), do: "fewer rows", else: "+#{length(tb["rows"]) - 8} more rows"}</button></div></section>
     <section :if={@m.assumptions != []} class={[sect(@drawer, "assumptions"), "rp-chg"]} id="rp-s-assumptions"><div class="rp-k">Assumptions</div><ul class="rp-list"><li :for={x <- @m.assumptions}>{cell(x)}</li></ul></section>
     <section :if={@m.notes != []} class={sect(@drawer, "notes")} id="rp-s-notes"><div class="rp-k">Notes</div><div :for={n <- @m.notes} class="rp-note rp-chg"><div :if={n["title"] && n["kind"] != "link"} class="small muted">{n["title"]}</div><%= case n["kind"] do %><% "text" -> %><div class="md">{Md.html(n["md"] || n["text"])}</div><% "link" -> %><a href={safe_url(n["href"])} target="_blank" rel="noopener noreferrer nofollow">{n["title"] || n["href"]}</a><% _ -> %><ul class="rp-list"><li :for={x <- List.wrap(n["items"])}>{cell(x)}</li></ul><% end %></div></section>
     <section :if={@m.now && @m.now.done_when != []} class={sect(@drawer, "now")} id="rp-s-now"><div class="rp-k">Done when · {@m.now.n_done} of {length(@m.now.done_when)}</div><p class="rp-ticks small"><%= for {t, d} <- @m.now.done_when do %><span class={["rp-tick", d && "done"]}>{if d, do: "✓", else: "○"} {t}</span> <% end %></p></section>

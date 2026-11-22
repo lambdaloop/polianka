@@ -11,7 +11,10 @@ defmodule PoliankaWeb.WatchesLive do
     {:ok, socket |> assign(tid: tid, load_error: nil, flash_msg: nil, page_title: "Jobs") |> load()}
   end
 
-  defp load(socket), do: Pages.assign_read(socket, :watches, :watches, [socket.assigns.tid], [])
+  defp load(socket) do
+    s = Pages.assign_read(socket, :watches, :watches, [socket.assigns.tid], [])
+    assign(s, :watches, PoliankaWeb.Read.Jobs.watches(s.assigns.watches || []))
+  end
 
   @impl true
   def handle_event("check", %{"wid" => wid}, socket) do
@@ -43,7 +46,7 @@ defmodule PoliankaWeb.WatchesLive do
         <div :for={w <- @watches} class={"card #{cls(w)}"} id={"w-#{g(w, :id)}"}>
           <div>
             <strong>{g(w, :name)}</strong>
-            <span class={["chip", g(w, :alert) && "hold"]}>{g(w, :badge) || g(w, :state)}</span>
+            <span class={["chip", g(w, :alert) && "hold"]}>{g(w, :badge_word) || g(w, :state)}</span>
             <span class="small muted">{g(w, :title)} · owner {g(w, :owner_name) || g(w, :owner)}</span>
           </div>
           <div :if={g(w, :pct)} class="small"><progress max="100" value={g(w, :pct)}></progress> {round(g(w, :pct))}%</div>

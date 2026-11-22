@@ -16,9 +16,14 @@ defmodule PoliankaWeb.Layouts do
         <link rel="stylesheet" href="/static/core.css" />
         <link rel="stylesheet" href="/static/lv.css" />
         <link rel="stylesheet" href="/static/shell.css" />
+        <link rel="stylesheet" href="/static/cards.css" />
+        <link rel="stylesheet" href="/static/jobs.css" />
         <script defer src="/assets/phoenix/phoenix.min.js"></script>
         <script defer src="/assets/lv/phoenix_live_view.min.js"></script>
         <script defer src="/static/app.js"></script>
+        <script defer src="/static/jobs.js"></script>
+        <script defer src="/static/attach.js"></script>
+        <script defer src="/static/presence.js"></script>
       </head>
       <body>
         <a class="sr-only" href="#main">Skip to content</a>

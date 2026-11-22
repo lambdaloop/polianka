@@ -61,8 +61,27 @@
       setTimeout(function () { self.bottom(); }, 120);
       this.onclick = function (e) { if (e.target.closest("[data-load-older]")) self.older = true; };
       document.addEventListener("click", this.onclick, true);
+      // older pages load by themselves when the reader scrolls up to the top of the transcript
+      if (window.IntersectionObserver) {
+        this.io = new IntersectionObserver(function (es) {
+          for (var i = 0; i < es.length; i++) {
+            if (es[i].isIntersecting && !self.loading && self.ready) {
+              self.loading = true; self.older = true;
+              self.pushEvent("load_older", {}, function () { self.loading = false; });
+            }
+          }
+        }, { rootMargin: "600px 0px 0px 0px" });
+        this.watchOlder();
+      }
+      // no auto-load until the page has been shown at the bottom
+      setTimeout(function () { self.ready = true; self.watchOlder(true); }, 300);
     },
-    destroyed: function () { document.removeEventListener("click", this.onclick, true); },
+    watchOlder: function (again) {
+      if (!this.io) return;
+      var tx = this.el.closest(".tx") || document, b = tx.querySelector("[data-load-older]");
+      if (b !== this.olderEl || again) { this.io.disconnect(); this.olderEl = b; if (b) this.io.observe(b); }
+    },
+    destroyed: function () { document.removeEventListener("click", this.onclick, true); if (this.io) this.io.disconnect(); },
     bottom: function () { var s = scroller(this.el); s.scrollTop = s.scrollHeight; },
     beforeUpdate: function () {
       var s = scroller(this.el);
@@ -74,6 +93,7 @@
       var s = scroller(this.el);
       if (this.older) { s.scrollTop = s.scrollHeight - this.fromBottom; this.older = false; }
       else if (this.pinned) s.scrollTop = s.scrollHeight;
+      this.watchOlder(true);
     }
   };
   // Timestamps: entries carry data-ts (ISO); CSS shows data-hm (local HH:MM), like the hub's quiet.js.

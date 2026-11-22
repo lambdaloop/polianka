@@ -33,6 +33,8 @@ defmodule PoliankaWeb.SessionLive.Components do
 
     ~H"""
     <%= cond do %>
+      <% @kind == "card" -> %>
+        <.chat_card id={@id} c={@e} />
       <% @kind == "user" -> %>
         <div class="entry user" id={@id} data-ts={@ts}><div class="bubble">{Md.html(@text)}</div></div>
       <% @kind == "assistant_text" -> %>
@@ -227,21 +229,34 @@ defmodule PoliankaWeb.SessionLive.Components do
   def para(text), do: Md.html(text)
 
   attr :a, :map, required: true
+  attr :tid, :any, default: nil, doc: "topic of the ask: answers go with it (topic manager page shows other sessions' asks)"
+  attr :from, :any, default: nil, doc: "asking session's name, shown on the topic manager's page"
+  attr :dom, :string, default: "ask", doc: "dom id prefix (inline chat copies use \"cask\" so they don't clash with the rail)"
 
   def ask_card(assigns) do
     a = assigns.a
     qs = g(a, :questions) || []
     q = g(a, :question) || (qs |> List.first() |> then(&(g(&1, :question) || g(&1, :q))))
     opts = g(a, :options) || (qs |> List.first() |> then(&(g(&1, :options) || [])))
-    # "edit" needs the access editor, which this page does not have yet: offer the other options
-    opts = if to_string(g(a, :irreversible_class)) == "access", do: Enum.reject(opts, &(opt_id(&1) == "edit")), else: opts
+    opts = if is_binary(opts), do: (case JSON.decode(opts) do {:ok, l} when is_list(l) -> l; _ -> [] end), else: opts
+    # access asks: "edit" opens PoliankaWeb.Controls.AccessEditor (answer_ask option=edit + access)
+    access? = to_string(g(a, :irreversible_class)) == "access"
+    edit? = access? and Enum.any?(opts, &(opt_id(&1) == "edit"))
+    opts = if access?, do: Enum.reject(opts, &(opt_id(&1) == "edit")), else: opts
     status = to_string(g(a, :status) || "open")
-    assigns = assign(assigns, id: to_string(g(a, :id)), take: g(a, :takeaway), q: q, opts: opts, status: status)
+    kind = PoliankaWeb.Read.Timeline.kind(a)
+    node = g(a, :node) || g(a, :session)
+    tid = assigns.tid || g(a, :topic)
+
+    assigns =
+      assign(assigns, id: to_string(g(a, :id)), take: g(a, :takeaway), q: q, opts: opts, status: status, kind: kind,
+        kicker: PoliankaWeb.Read.Timeline.kicker(kind, status == "open"), node: node && to_string(node), atid: tid && to_string(tid), edit: edit?)
 
     ~H"""
-    <div class={"card ask pcx #{if @status != "open", do: @status}"} id={"ask-#{@id}"} data-pc={"ask:#{@id}"}>
+    <div class={"card ask pcx ask-#{@kind} #{if @status != "open", do: @status}"} id={"#{@dom}-#{@id}"} data-pc={"ask:#{@id}"} data-node={@node}>
       <div class="meta pc-head">
-        <span class="ask-kicker">{if @status == "open", do: "❓ Question", else: "✓ Question"}</span>
+        <span class="ask-kicker">{@kicker}</span>
+        <span :if={@from} class="ask-from tiny muted">· {@from}</span>
         <span class="pc-take">{@take}</span>
       </div>
       <div class="pc-body">
@@ -249,14 +264,61 @@ defmodule PoliankaWeb.SessionLive.Components do
         <p :if={@q && @q != @take} class="ask-q">{@q}</p>
         <div :if={@status == "open"} class="opts row">
           <button :for={o <- @opts} type="button" class="btn" phx-click="answer" phx-value-ask={@id}
-            phx-value-answer={opt_id(o)} title={g(o, :consequence)}>{opt_label(o)}</button>
+            phx-value-answer={opt_id(o)} phx-value-node={@node} phx-value-topic={@atid} title={g(o, :consequence)}>{opt_label(o)}</button>
+          <.live_component :if={@edit} module={PoliankaWeb.Controls.AccessEditor} id={"#{@dom}-acc-#{@id}"} ask={@a} />
         </div>
         <form :if={@status == "open"} phx-submit="answer" class="ask-free row">
           <input type="hidden" name="ask" value={@id} />
+          <input :if={@node} type="hidden" name="node" value={@node} />
+          <input :if={@atid} type="hidden" name="topic" value={@atid} />
           <input type="text" name="answer" placeholder="Answer in your own words…" autocomplete="off" />
           <button class="btn primary">Answer</button>
         </form>
       </div>
+    </div>
+    """
+  end
+
+  attr :a, :map, required: true
+  attr :from, :any, default: nil
+  attr :dom, :string, default: "askd"
+
+  @doc "A decided ask (answered / allowed / denied / started / cancelled) as one muted line."
+  def ask_outcome(assigns) do
+    {kicker, take, verdict} = PoliankaWeb.Read.Timeline.outcome(assigns.a)
+    assigns = assign(assigns, id: to_string(g(assigns.a, :id)), kicker: kicker, take: take, verdict: verdict,
+      st: PoliankaWeb.Read.Timeline.status(assigns.a))
+
+    ~H"""
+    <div class={"mnr cline ask-done ask-#{@st} muted"} id={"#{@dom}-#{@id}"} data-pc={"ask:#{@id}"}>
+      <span class="mnr-s">{@kicker}<span :if={@from}> · {@from}</span> · {@take} → <b>{@verdict}</b></span>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :c, :map, required: true
+
+  @doc "An inline chat card (pseudo entry from `PoliankaWeb.Read.Timeline.cards/4`), placed at its time."
+  def chat_card(assigns) do
+    c = assigns.c
+    row = c.row
+    assigns = assign(assigns, type: c._card, row: row, from: c.from, ts: c.ts,
+      open: c._card == :ask and PoliankaWeb.Read.Timeline.status(row) == "open")
+
+    ~H"""
+    <div class={"entry ccard ccard-#{@type}"} id={@id} data-ts={@ts}>
+      <%= case @type do %>
+        <% :ask -> %>
+          <.ask_card :if={@open} a={@row} from={@from} dom="cask" />
+          <.ask_outcome :if={!@open} a={@row} from={@from} dom="caskd" />
+        <% :grant -> %>
+          <% {verb, what, via} = PoliankaWeb.Read.Timeline.grant_line(@row) %>
+          <div class={"mnr cline grant-#{verb} muted"}><span class="mnr-ic" aria-hidden="true">🔑</span><span class="mnr-s">{@from || "session"} · {verb} <code>{what}</code><span :if={via}> · via {via}</span></span></div>
+        <% :done -> %>
+          <div class="mnr cline done muted"><span class="mnr-ic" aria-hidden="true">✔</span><span class="mnr-s"><a href={"/n/#{g(@row, :id)}"}>{@from}</a> completed<span :if={o = g(@row, :outcome)}> · {if is_binary(o), do: o, else: g(o, :summary) || g(o, :text) || "done"}</span></span></div>
+        <% _ -> %>
+      <% end %>
     </div>
     """
   end
