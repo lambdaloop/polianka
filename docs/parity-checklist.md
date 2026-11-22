@@ -43,8 +43,8 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C30 | guard.audit post-turn audit (audit.auto) | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | C32 | Watch nudge (polianka.watch_nudge) | missing | visible | host-tools | open: outside lane files (glue/other lane) |
 | C34 | report.json / report.snapshot | missing | visible | host-tools | done 899fc9b |
-| C37 | status computation (working tool+elapsed, waiting_ask, on hold, stopped_by, completing) | partial | visible | host-tools | open: outside lane files (glue/other lane) |
-| C38 | session.status board fields (report_takeaway, last_post, waiting_on, cost, context, sandbox_state, autonomy) | partial | visible | host-tools | open: outside lane files (glue/other lane) |
+| C37 | status computation (working tool+elapsed, waiting_ask, on hold, stopped_by, completing) | partial | visible | host-tools | partial d18bff5: SessionStatus helper; emitter in glue |
+| C38 | session.status board fields (report_takeaway, last_post, waiting_on, cost, context, sandbox_state, autonomy) | partial | visible | host-tools | partial d18bff5: SessionStatus helper; emitter in glue |
 | C4 | Access spec parse + accessRt.propose at spawn | partial | visible | host-tools | done 95f41e7 |
 | C41 | Start-failure card (Retry/Stop ask), retryStart, settleAfterFailedIdleStart, kickoffFromCard | missing | visible | host-tools | open: outside lane files (glue/other lane) |
 | C43 | complete_session now / after_turn (completing, finalizeComplete) | partial | visible | host-tools | done ac24db2 |
@@ -123,7 +123,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C29 | studioRt.end turn record / changed-files chip | missing | minor | host-tools | open: outside lane files (glue/other lane) |
 | C31 | restartPending deferred host restart | missing | minor | host-tools | open: outside lane files (glue/other lane) |
 | C35 | noteCommit → reports commits block | missing | minor | host-tools | open: outside lane files (glue/other lane) |
-| C39 | refreshWork (s.work outstanding snapshot) | missing | minor | host-tools | open: outside lane files (glue/other lane) |
+| C39 | refreshWork (s.work outstanding snapshot) | missing | minor | host-tools | partial d18bff5: SessionStatus helper; emitter in glue |
 | C5 | Fork context (refused for jcode) | missing | minor | host-tools | done e9448ca |
 | C50 | node.snapshot emission | partial | minor | host-tools | open: outside lane files (glue/other lane) |
 | G23 | Access within parent → auto start | missing | minor | host-access | open |
