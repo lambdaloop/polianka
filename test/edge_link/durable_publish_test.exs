@@ -1,0 +1,88 @@
+defmodule Polianka.EdgeLinkDurablePublishTest do
+  @moduledoc "Audit R8: non-delta publish is durable before it returns; edge.db IO errors never crash the client."
+  use ExUnit.Case, async: true
+  import ExUnit.CaptureLog
+  alias Polianka.EdgeStore
+  alias Polianka.EdgeLink.Client
+  alias Exqlite.Sqlite3
+
+  setup do
+    dir = Path.join(System.tmp_dir!(), "pe-ldp-#{System.unique_integer([:positive])}-#{System.pid()}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf(dir) end)
+    {:ok, dir: dir}
+  end
+
+  # offline client: nothing listens on port 1
+  defp client(dir) do
+    {:ok, pid} = Client.start_link(name: nil, url: "ws://127.0.0.1:1/ws/edge", token: "t", edge: "e",
+                                   db: Path.join(dir, "edge.db"), ping_ms: 50, backoff_ms: 60_000, backoff_max_ms: 60_000)
+    Process.unlink(pid)
+    on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
+    pid
+  end
+
+  defp until(f, ms \\ 10_000) do
+    cond do
+      f.() -> :ok
+      ms <= 0 -> flunk("condition not met")
+      true -> Process.sleep(20); until(f, ms - 20)
+    end
+  end
+
+  defp kill_and_wait(pid) do
+    ref = Process.monitor(pid)
+    Process.exit(pid, :kill)
+    assert_receive {:DOWN, ^ref, _, _, _}, 5_000
+  end
+
+  test "a returned non-delta publish survives an immediate brutal kill", %{dir: dir} do
+    pid = client(dir)
+    ids = for n <- 1..20, do: elem(Client.publish(pid, "s", "t", %{"type" => "text_done", "payload" => %{"n" => n}}), 1)
+    kill_and_wait(pid)
+    db = EdgeStore.open(Path.join(dir, "edge.db"))
+    assert EdgeStore.count(db) == 20
+    assert Enum.map(EdgeStore.page(db, 0, 100), & &1["ev"]["id"]) == ids
+    EdgeStore.close(db)
+  end
+
+  test "edge.db write errors return an error, keep the event in order and recover", %{dir: dir} do
+    pid = client(dir)
+    assert {:ok, a} = Client.publish(pid, "s", "t", %{"type" => "x", "payload" => %{}})
+    db = :sys.get_state(pid).db
+    :ok = Sqlite3.execute(db, "PRAGMA query_only=ON")
+    log = capture_log(fn ->
+      assert {:error, {:store, _}} = Client.publish_durable(pid, "s", "t", %{"type" => "x", "id" => "b"})
+      # the compat publish/4 never fails its caller's {:ok, _} match
+      assert {:ok, "c"} = Client.publish(pid, "s", "t", %{"type" => "x", "id" => "c"})
+      assert Process.alive?(pid)
+      assert Client.status(pid).banner =~ "Edge store write failing (2 events"
+    end)
+    assert log =~ "edge.db write failed"
+    :ok = Sqlite3.execute(db, "PRAGMA query_only=OFF")
+    # the heartbeat retries the held events
+    until(fn -> Client.status(pid).outbox == 3 end)
+    assert Client.status(pid).banner =~ "offline"
+    # what is on disk, read through the (still referenced) handle after the client is gone
+    kill_and_wait(pid)
+    assert Enum.map(EdgeStore.page(db, 0, 10), & &1["ev"]["id"]) == [a, "b", "c"]
+    EdgeStore.close(db)
+  end
+
+  test "store functions return errors instead of raising on a read-only handle", %{dir: dir} do
+    db = EdgeStore.open(Path.join(dir, "edge.db"))
+    _ = EdgeStore.put(db, "s", "t", "i1", %{})
+    :ok = Sqlite3.execute(db, "PRAGMA query_only=ON")
+    assert {:error, _} = EdgeStore.put(db, "s", "t", "i2", %{})
+    assert {:error, _} = EdgeStore.ack(db, 1)
+    assert {:error, _} = EdgeStore.unack(db, 0, 1)
+    assert {:error, _} = EdgeStore.prune(db, System.os_time(:millisecond) + 1)
+    assert {:error, _} = EdgeStore.kv_put(db, "k", 1)
+    assert {:error, _} = EdgeStore.tool_put(db, %{"req_id" => "r"})
+    :ok = Sqlite3.execute(db, "PRAGMA query_only=OFF")
+    # the failed transactions were rolled back: the handle still works
+    assert :ok = EdgeStore.ack(db, 1)
+    assert EdgeStore.count(db) == 0
+    EdgeStore.close(db)
+  end
+end
