@@ -47,7 +47,7 @@ defmodule Polianka.Session.Server do
   @max_daemon_starts 3
   @ask_tools ~w(polianka_ask ask_user)
   @continue_text "[polianka] Your context was compacted while you were working and your turn stopped with nothing to resume it. Continue your task from where you left off; verify the current state before repeating any side effect."
-  @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change launch_failed)
+  @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change launch_failed compaction)
 
   defmodule Data do
     @moduledoc false
@@ -443,6 +443,11 @@ defmodule Polianka.Session.Server do
         |> Map.merge(usage_info(Map.get(d, :turn)))
         |> Map.put(:context, context_usage(Map.get(d, :turn)))
         |> Map.put(:steering, length(Map.get(d, :steers, [])))
+        |> Map.put(:compactions, Map.get(d, :compactions, 0))
+        |> then(fn i -> case Map.get(d, :model_seen) do
+             {m, e} -> i |> Map.put(:model, m) |> Map.put(:thinking, e)
+             _ -> i
+           end end)
     {:keep_state_and_data, [{:reply, from, i}]}
   end
 
@@ -848,6 +853,13 @@ defmodule Polianka.Session.Server do
     {:keep_state, if(safe == "", do: d, else: fanout(d, Map.put(ev, "text", safe)))}
   end
 
+  # J17: jcode replaced the step's streamed text: restart the buffer (and the live copy) with it
+  defp frame(%{"ev" => "text_replace"} = ev, _st, d) do
+    raw = ev["text"] || ""
+    d = d |> Map.put(:text, [raw]) |> Map.put(:ctx_held, "")
+    {:keep_state, fanout(d, Map.put(ev, "text", Polianka.ContextRef.strip(raw)))}
+  end
+
   defp frame(%{"ev" => "text_done"} = ev, _st, d) do
     text = Polianka.ContextRef.strip(ev["text"] || IO.iodata_to_binary(d.text))
     d = Map.put(d, :ctx_held, "")
@@ -984,6 +996,12 @@ defmodule Polianka.Session.Server do
           true -> d
         end
     end
+  end
+  # J20 (TS jcode-map "compacted"): a compaction row in the transcript, counted for get_session_stats
+  defp turn_notes(d, %{"ev" => "compacted"} = ev) do
+    n = Map.get(d, :compactions, 0) + 1
+    msg = if is_binary(ev["message"]) and ev["message"] != "", do: ev["message"], else: "compacted"
+    d |> Map.put(:compactions, n) |> fanout(%{"ev" => "compaction", "text" => msg, "id" => "#{d.jsid}:compaction:#{d.turns}:#{n}"})
   end
   defp turn_notes(d, _), do: d
 

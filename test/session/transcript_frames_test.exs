@@ -1,0 +1,65 @@
+Code.require_file("support/fake_harness.exs", __DIR__)
+
+defmodule Polianka.Session.TranscriptFramesTest do
+  @moduledoc "Compaction rows (J20), text_replace (J17), get_state fields in info (J24)."
+  use ExUnit.Case, async: false
+  alias Polianka.Session.{Server, Supervisor}
+  alias Polianka.Jcode.Daemon
+  alias Polianka.EdgeLink.Native
+  alias Polianka.Test.FakeHarness
+
+  setup do
+    id = "tf-#{System.unique_integer([:positive])}"
+    base = Path.join(System.tmp_dir!(), "pe-tf-#{id}")
+    home = Path.join(base, "home")
+    run = Path.join(base, "run")
+    File.mkdir_p!(home)
+    File.mkdir_p!(run)
+    {:ok, h} = FakeHarness.start(Daemon.paths(run).api)
+    on_exit(fn ->
+      Supervisor.stop(id)
+      if Process.alive?(h), do: FakeHarness.stop(h)
+      File.rm_rf(base)
+    end)
+    {:ok, _} = Supervisor.start(id: id, home: home, run: run, cwd: base, policy: %{})
+    wait(fn -> status(id) == :idle end)
+    :ok = Server.subscribe(id)
+    {:ok, id: id, h: h}
+  end
+
+  defp wait(f, ms \\ 5_000) do
+    deadline = System.monotonic_time(:millisecond) + ms
+    Stream.repeatedly(fn -> f.() end)
+    |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)
+    f.() || flunk("timed out")
+  end
+
+  defp status(id), do: (try do Server.info(id).status catch _, _ -> nil end)
+  defp push(h, ev), do: FakeHarness.push(h, Map.put(ev, "session_id", "fake-1"))
+
+  test "J20: a compaction is a transcript row and counts in info", %{id: id, h: h} do
+    push(h, %{"ev" => "compacted", "message" => "context compacted (12k tokens)"})
+    assert_receive {:session_event, ^id, %{"ev" => "compaction", "text" => "context compacted (12k tokens)", "id" => cid}}, 2_000
+    assert Server.info(id).compactions == 1
+    [e] = Native.entries(%{"type" => "compaction", "id" => cid, "payload" => %{"text" => "context compacted (12k tokens)"}})
+    assert e["kind"] == "compaction" and e["text"] =~ "12k"
+  end
+
+  test "J17: text_replace restarts the step's text", %{id: id, h: h} do
+    :ok = Server.send_message(id, "hold on")
+    wait(fn -> status(id) == :working end)
+    push(h, %{"ev" => "text_delta", "text" => "old draft"})
+    push(h, %{"ev" => "text_replace", "text" => "new"})
+    assert_receive {:session_event, ^id, %{"ev" => "text_replace", "text" => "new"}}, 2_000
+    push(h, %{"ev" => "text_delta", "text" => " text"})
+    push(h, %{"ev" => "text_done"})
+    assert_receive {:session_event, ^id, %{"ev" => "text_done", "text" => "new text"}}, 2_000
+    FakeHarness.release(h)
+  end
+
+  test "J24: info carries the model and thinking level", %{id: id, h: h} do
+    push(h, %{"ev" => "model_info", "model" => "m-1", "reasoning_effort" => "high"})
+    wait(fn -> Server.info(id)[:thinking] == "high" end)
+    assert Server.info(id).model == "m-1"
+  end
+end
