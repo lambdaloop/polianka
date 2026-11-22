@@ -200,7 +200,7 @@ defmodule PoliankaWeb.ReportLive.Components do
   """
   def chat_item(assigns) do
     it = assigns.it
-    full = it.key or it.level == "milestone"
+    full = it[:full] == true or it.key or it.level == "milestone"
     assigns = assign(assigns, full: full, l: lvl(it), node: it[:node])
 
     ~H"""

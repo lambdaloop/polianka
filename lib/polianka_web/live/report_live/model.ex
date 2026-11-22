@@ -262,10 +262,15 @@ defmodule PoliankaWeb.ReportLive.Model do
   end
 
   @doc """
-  Cards for the topic manager chat: sessions' milestone posts and their results (head of each
-  supersede chain), as feed items with `node` set. fyi/plan posts stay out.
+  Cards for a chat, as feed items with `node` set. The topic manager chat (default): sessions'
+  milestone posts and key results (head of each supersede chain); fyi/plan posts stay out.
+  `only: nid` (a session's own page): every post and result of that session.
   """
-  def chat_items(posts_all, results_all, atts) do
+  def chat_items(posts_all, results_all, atts, opts \\ []) do
+    only = opts[:only] && to_string(opts[:only])
+    mine = fn r -> only == nil or to_string(r["node"] || "") == only end
+    posts_all = Enum.filter(posts_all, mine)
+    results_all = Enum.filter(results_all, mine)
     att_by = atts |> Enum.filter(&is_map/1) |> Enum.sort_by(&(&1["idx"] || 0)) |> Enum.group_by(& &1["post"])
     post_by = Map.new(posts_all, &{&1["id"], &1})
     allres = Enum.map(results_all, &result(&1, post_by, att_by))
@@ -273,13 +278,13 @@ defmodule PoliankaWeb.ReportLive.Model do
     node = Map.new(posts_all ++ results_all, &{&1["id"], &1["node"]})
 
     ps =
-      for p <- posts_all, p["level"] == "milestone", not MapSet.member?(res_posts, p["id"]) do
+      for p <- posts_all, only != nil or p["level"] == "milestone", not MapSet.member?(res_posts, p["id"]) do
         a = Map.get(att_by, p["id"], [])
         %{"id" => p["id"], "takeaway" => one(p["takeaway"]), "text" => String.trim(p["text"] || ""), "level" => p["level"],
           "created_at" => p["created_at"], "attachments" => a}
       end
 
-    rs = for r <- heads(allres), r["status"] not in ["superseded", "rejected"], do: r
+    rs = for r <- heads(allres), r["status"] not in ["superseded", "rejected"], only != nil or r["key"] in [true, 1], do: r
     for it <- feed_items(ps, rs), do: Map.put(it, :node, node[it.id])
   end
 

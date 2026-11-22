@@ -79,9 +79,9 @@ defmodule PoliankaWeb.ReportCardTest do
               %{"id" => "r0", "post" => "p4", "node" => "s2", "claim" => "old", "status" => "superseded", "created_at" => "2026-11-22T14:00:00Z"}]
     @atts [%{"post" => "p1", "idx" => 0, "blob" => "sha256:" <> String.duplicate("a", 64), "kind" => "image", "mime" => "image/png", "caption" => "shot"}]
 
-    test "milestones and live results only; fyi posts stay out" do
+    test "milestones and key results only; fyi posts and minor results stay out" do
       items = Model.chat_items(@posts, @results, @atts)
-      assert Enum.sort(Enum.map(items, & &1.id)) == ["p1", "r1", "r2"]
+      assert Enum.sort(Enum.map(items, & &1.id)) == ["p1", "r1"]
       assert Enum.find(items, &(&1.id == "r1")).node == "s2"
     end
 
@@ -89,11 +89,11 @@ defmodule PoliankaWeb.ReportCardTest do
       items = Model.chat_items(@posts, @results, @atts)
       names = %{"s1" => "builder", "s2" => "tester"}
       cards = Timeline.build_cards("root", true, %{asks: [], grants: [], sessions: [], items: items}, &names[&1])
-      assert Enum.map(cards, &{&1._card, &1.row.id, &1.from}) == [{:item, "p1", "builder"}, {:item, "r1", "tester"}, {:item, "r2", "tester"}]
+      assert Enum.map(cards, &{&1._card, &1.row.id, &1.from}) == [{:item, "p1", "builder"}, {:item, "r1", "tester"}]
     end
 
     test "key result and milestone render as the full card, other results as one line" do
-      items = Map.new(Model.chat_items(@posts, @results, @atts), &{&1.id, &1})
+      items = Map.new(Model.chat_items(@posts, @results, @atts) ++ Model.chat_items(@posts, @results, @atts, only: "s2"), &{&1.id, &1})
       ms = render_component(&PoliankaWeb.ReportLive.Components.chat_item/1, it: items["p1"], from: "builder")
       assert ms =~ "Milestone" and ms =~ "builder" and ms =~ ~s(href="/n/s1/report")
       assert ms =~ "data-lightbox" and ms =~ "data-mermaid"
@@ -103,6 +103,16 @@ defmodule PoliankaWeb.ReportCardTest do
       minor = render_component(&PoliankaWeb.ReportLive.Components.chat_item/1, it: items["r2"], from: "tester")
       assert minor =~ "f-res" and minor =~ "Minor finding" and minor =~ ~s(phx-click="pop")
       refute minor =~ "f-card"
+    end
+
+    test "a session's own page gets every post and result of that session as a full card" do
+      items = Model.chat_items(@posts, @results, @atts, only: "s2")
+      assert Enum.sort(Enum.map(items, & &1.id)) == ["r1", "r2"]
+      assert Enum.sort(Enum.map(Model.chat_items(@posts, @results, @atts, only: "s1"), & &1.id)) == ["p1", "p2"]
+      cards = Timeline.build_cards("s2", false, %{asks: [], grants: [], sessions: [], items: items}, fn _ -> "tester" end)
+      assert Enum.map(cards, &{&1._card, &1.row.id}) == [{:item, "r1"}, {:item, "r2"}]
+      minor = render_component(&PoliankaWeb.ReportLive.Components.chat_item/1, it: Enum.at(cards, 1).row, from: "tester")
+      assert minor =~ "f-card" and minor =~ "Minor finding"
     end
   end
 end

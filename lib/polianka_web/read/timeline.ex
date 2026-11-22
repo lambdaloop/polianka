@@ -229,10 +229,13 @@ defmodule PoliankaWeb.Read.Timeline do
     from = fn id -> id && names[to_string(id)] end
     # a session's own turn reports (the manager chat already has them as polianka.report entries)
     reports = if root?, do: [], else: (case read.(:reported, [nid]) do {:ok, l} when is_list(l) -> l; _ -> [] end)
-    posts = if reports == [], do: [], else: tab.("posts") ++ tab.("results")
+    posts = if reports == [] or root?, do: [], else: tab.("posts") ++ tab.("results")
 
-    # the manager chat also shows every session's milestones and results, at their time
-    items = if root?, do: PoliankaWeb.ReportLive.Model.chat_items(tab.("posts"), tab.("results"), tab.("attachments")), else: []
+    # the manager chat shows every session's milestones and key results at their time; a session's own
+    # page shows each of its posts and results as a card at its time
+    items =
+      if root?, do: PoliankaWeb.ReportLive.Model.chat_items(tab.("posts"), tab.("results"), tab.("attachments")),
+        else: PoliankaWeb.ReportLive.Model.chat_items(tab.("posts"), tab.("results"), tab.("attachments"), only: nid)
 
     build_cards(nid, root?, %{asks: if(root?, do: tab.("asks"), else: []), grants: tab.("grants"), sessions: sessions,
       reports: reports, posts: posts, items: items}, from)
@@ -273,7 +276,7 @@ defmodule PoliankaWeb.Read.Timeline do
 
     item_cards =
       for it <- src[:items] || [], src = to_string(it[:node] || ""), not MapSet.member?(archived, src) do
-        card(:item, it.id, it.at, it, from.(src))
+        card(:item, it.id, it.at, Map.put(it, :full, not root?), from.(src))
       end
 
     (ask_cards ++ grant_cards ++ done_cards ++ report_cards ++ item_cards) |> Enum.reject(&(&1.ts in [nil, ""])) |> Enum.sort_by(&tkey(&1.ts))
