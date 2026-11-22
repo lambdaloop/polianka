@@ -58,6 +58,7 @@ defmodule Polianka.Edge.Runtime do
 
   alias Polianka.EdgeStore
   alias Polianka.Edge.Runtime.Prompts
+  alias Polianka.Edge.Runtime.{Hosts, JobsFeed}
 
   @call_ms 5_000
   @live ~w(starting live)
@@ -111,7 +112,8 @@ defmodule Polianka.Edge.Runtime do
 
     locks = EdgeStore.kv_get(db, "locks") || %{}
 
-    st = %{o: opts, db: db, root: root, sessions: sessions, runtimes: runtimes, locks: locks, tasks: %{}, roots: %{}, root_fails: %{}}
+    st = %{o: opts, db: db, root: root, sessions: sessions, runtimes: runtimes, locks: locks, tasks: %{}, roots: %{}, root_fails: %{}, hosts: %{}, host_fails: %{}}
+    Enum.each(Map.keys(sessions), &reg_sid/1)
     st = beat_locks(st)
     if Keyword.get(opts, :boot, true), do: {:ok, st, {:continue, :boot}}, else: {:ok, st}
   end
@@ -135,6 +137,7 @@ defmodule Polianka.Edge.Runtime do
         Logger.info("edge runtime: reattached #{length(r.started)} sessions")
       end)
     end
+    Enum.each(ready, &attached(st, &1))
     # a spawn that never got its cwd: run it again (idempotent on the session id)
     st = Enum.reduce(half, st, fn s, st -> launch(st, s, false) end)
     {:noreply, st}
@@ -157,11 +160,45 @@ defmodule Polianka.Edge.Runtime do
 
   def handle_call({:cmd, _}, _f, st), do: {:reply, err("bad command"), st}
 
+  def handle_call({:host_who, sid}, _f, st) do
+    reply =
+      case st.sessions[sid] do
+        nil -> nil
+        s ->
+          mode = s["mode"] || get_in(s, ["spawn", "mode"]) || "build"
+          %{name: s["name"] || sid, mode: mode, manager: s["role"] in ["manager", "root"]}
+      end
+    {:reply, reply, st}
+  end
+
+  def handle_call({:host_wake, owner, text}, _f, st) do
+    if live?(st, owner) do
+      m = mod(st)
+      run(st, fn -> m.send_message(owner, text) end)
+      {:reply, :delivered, st}
+    else
+      {:reply, :pending_resume, st}
+    end
+  end
+
+  def handle_call({:host_owner, o}, _f, st) do
+    reply =
+      case st.sessions[o] do
+        %{"status" => s, "parent" => p} when s not in @live and is_binary(p) ->
+          if live?(st, p), do: {p, "stopped"}, else: {o, nil}
+        _ -> {o, nil}
+      end
+    {:reply, reply, st}
+  end
+
+  def handle_call({:host_cwd, o}, _f, st), do: {:reply, get_in(st.sessions, [o, "cwd"]), st}
+  def handle_call({:hosts, topic}, _f, st), do: {:reply, st.hosts[topic], st}
+
   @impl true
   def handle_info({:spawned, sid, attrs}, st) do
     st = update(st, sid, attrs)
     s = st.sessions[sid]
-    if s && attrs["status"] == "live", do: publish(st, s, "session.status", %{"status" => "running"})
+    if s && attrs["status"] == "live", do: (publish(st, s, "session.status", %{"status" => "running"}); attached(st, s))
     if s && attrs["status"] == "failed", do: publish(st, s, "session.status", %{"status" => "errored", "status_detail" => attrs["error"]})
     {:noreply, st}
   end
@@ -172,9 +209,15 @@ defmodule Polianka.Edge.Runtime do
       {topic, _} -> {:noreply, root_died(%{st | roots: Map.delete(st.roots, topic)}, topic, reason)}
 
       nil ->
-        {:noreply, st}
+        case Enum.find(st.hosts, fn {_, p} -> p == pid end) do
+          {topic, _} -> {:noreply, hosts_died(%{st | hosts: Map.delete(st.hosts, topic)}, topic, reason)}
+          nil -> {:noreply, st}
+        end
     end
   end
+
+  def handle_info({:restart_hosts, topic}, st),
+    do: {:noreply, Enum.find_value(Map.values(st.sessions), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && &1["status"] in @live && ensure_hosts(st, &1)))}
 
   def handle_info({:restart_root, topic}, st),
     do: {:noreply, Enum.find_value(Map.values(st.sessions), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && ensure_root(st, &1)))}
@@ -182,12 +225,38 @@ defmodule Polianka.Edge.Runtime do
   def handle_info(:beat, st), do: {:noreply, beat_locks(st, true)}
   def handle_info(_m, st), do: {:noreply, st}
 
+  # ---- host library callbacks (Polianka.Edge.Runtime.HostDeps): never block on a hub here
+  @impl true
+  def handle_cast({:host_publish, sid, type, payload, takeaway}, st) do
+    s = st.sessions[sid] || %{"id" => sid}
+    payload = if takeaway && is_map(payload), do: Map.put_new(payload, "takeaway", takeaway), else: payload
+    publish(st, s, type, payload)
+    {:noreply, st}
+  end
+
+  def handle_cast({:host_note, sid, text, wake?}, st) do
+    m = mod(st)
+    if live?(st, sid) do
+      run(st, fn ->
+        cond do
+          wake? -> m.send_message(sid, text)
+          not idle?(m, sid) -> m.request(sid, %{req: "soft_interrupt", content: text, urgent: false})
+          true -> :ok
+        end
+      end)
+    end
+    {:noreply, st}
+  end
+
+  def handle_cast(_m, st), do: {:noreply, st}
+
+
   @impl true
   def terminate(_r, st), do: EdgeStore.close(st.db)
 
   @impl true
   def code_change(_old, st, _extra),
-    do: {:ok, st |> Map.put_new(:runtimes, %{}) |> Map.put_new(:locks, %{})}
+    do: {:ok, st |> Map.put_new(:runtimes, %{}) |> Map.put_new(:locks, %{}) |> Map.put_new(:hosts, %{}) |> Map.put_new(:host_fails, %{})}
 
   # ------------------------------------------------------------ ops
 
@@ -359,6 +428,7 @@ defmodule Polianka.Edge.Runtime do
         end)
         st = update(st, sid, %{"status" => "live"})
         publish(st, s, "session.resumed", %{"reason" => "resumed"})
+        attached(st, st.sessions[sid])
         {ok(%{"session" => sid}), st}
       s ->
         {ok(%{"session" => sid}), launch(update(st, sid, %{"status" => "starting"}), s, false)}
@@ -553,13 +623,77 @@ defmodule Polianka.Edge.Runtime do
       watch = [subscribe: fn id -> subscribe_session(m, id) end, idle: fn -> idle?(m, sid) end]
       opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: st.o[:repo] || st.root, deliver: deliver] ++ watch ++ (st.o[:root_opts] || [])
       case Polianka.Root.Server.start_link(opts) do
-        {:ok, pid} -> %{st | roots: Map.put(st.roots, topic, pid)}
+        {:ok, pid} -> ensure_hosts(%{st | roots: Map.put(st.roots, topic, pid)}, s)
         e -> Logger.warning("edge runtime: root #{topic} not started: #{inspect(e, limit: 5)}"); st
       end
     end
   end
 
   defp ensure_root(st, _), do: st
+
+  # the topic's host libraries (actions, watches, jobs feeds) under their own per-topic
+  # supervisor, linked like the root; a crash there never touches the root or sessions
+  defp ensure_hosts(st, %{"topic" => topic} = s) do
+    if is_pid(st.hosts[topic]) and Process.alive?(st.hosts[topic]) or st.o[:hosts] == false do
+      st
+    else
+      opts = [topic: topic, root: st.root, repo: st.o[:repo], root_sid: s["id"]] ++ (st.o[:host_opts] || [])
+      case Hosts.start_link(opts) do
+        {:ok, pid} ->
+          rows = st.o[:watch_rows]
+          run(st, fn -> restore_watches(topic, rows) end)
+          %{st | hosts: Map.put(st.hosts, topic, pid)}
+        e -> Logger.warning("edge runtime: hosts #{topic} not started: #{inspect(e, limit: 5)}"); st
+      end
+    end
+  end
+
+  # the per-topic budget (5 restarts / 60 s) is spent: retry a few times, slowly, then stay down
+  defp hosts_died(st, topic, reason) do
+    n = Map.get(st.host_fails, topic, 0) + 1
+    Logger.error("edge runtime: hosts for #{topic} down (#{n}): #{inspect(reason, limit: 5)}")
+    if n <= 3, do: Process.send_after(self(), {:restart_hosts, topic}, st.o[:hosts_retry_ms] || 30_000)
+    %{st | host_fails: Map.put(st.host_fails, topic, n)}
+  end
+
+  defp restore_watches(topic, rows) do
+    hub = Hosts.watches(topic)
+    {ws, gs} =
+      case rows do
+        f when is_function(f, 1) -> {f.("watches"), f.("watch_guards")}
+        {w, g} -> {w, g}
+        _ -> {topic_rows(topic, "watches"), topic_rows(topic, "watch_guards")}
+      end
+    if hub && (ws != [] or gs != []), do: Polianka.Watches.restore(hub, ws || [], gs || [])
+  end
+
+  defp topic_rows(topic, kind) do
+    case Polianka.Topic.rows(topic, kind) do
+      rows when is_list(rows) -> Enum.filter(rows, &is_map/1)
+      _ -> []
+    end
+  catch
+    _, _ -> []
+  end
+
+  # a session (re)attached: its jobs feed, and any watch wakes held for it
+  defp attached(st, s) do
+    topic = s["topic"]
+    m = mod(st)
+    o = st.o
+    run(st, fn ->
+      if feeds = Hosts.feeds(topic), do: DynamicSupervisor.start_child(feeds, {JobsFeed, [sid: s["id"], session: m] ++ (o[:jobs_opts] || [])})
+      if hub = Hosts.watches(topic), do: Polianka.Watches.owner_resumed(hub, s["id"])
+    end)
+  end
+
+  defp live?(st, sid), do: match?(%{"status" => s} when s in @live, st.sessions[sid])
+
+  defp reg_sid(sid) do
+    Registry.register(Polianka.Registry, {:edge_rt_sid, sid}, nil)
+  rescue
+    _ -> :ok
+  end
 
   defp subscribe_session(m, id) do
     if Code.ensure_loaded?(m) and function_exported?(m, :subscribe, 1) do
@@ -637,15 +771,36 @@ defmodule Polianka.Edge.Runtime do
       root = st.roots[s["topic"]]
       ask = Map.merge(%{"id" => a["ask"], "session" => s["id"]}, a["ask_record"] || %{})
       kids = st.sessions |> Map.values() |> Enum.filter(&(&1["topic"] == s["topic"])) |> Map.new(&{&1["id"], %{}})
+      # an action card is owned by the topic's Actions.Server (its outcome is the one message);
+      # any other ask (not open there) takes the normal answer path
+      actions = Hosts.actions(s["topic"])
+      by = c["actor"] || a["by"] || "human"
       run(st, fn ->
+        case is_pid(actions) && action_answer(actions, a, by) do
+          :ok -> :ok
+          {:error, e} when e in [:not_human, :unknown_option] -> Logger.warning("edge runtime: action answer #{a["ask"]} rejected: #{e}")
+          _ -> deliver_answer(m, s, root, ask, text, a, kids)
+        end
+      end)
+    end)
+  end
+
+  defp action_answer(pid, a, by) do
+    Polianka.Actions.Server.answer(pid, a["ask"], %{"by" => by, "option" => a["option"] || a["answer"], "text" => a["text"]})
+  catch
+    :exit, _ -> :error
+  end
+
+  defp deliver_answer(m, s, root, ask, text, a, kids) do
+    begin = fn ->
         case m.answer(s["id"], text) do
           :ok -> :ok
           # TS deliverAnswer: routed by the topic root (manager: follow-up/steer, child, held, handlers)
           _ when is_pid(root) -> Polianka.Root.Server.deliver_answer(root, ask, text, a, %{children: kids, manager_idle: idle?(m, s["id"])})
           _ -> m.send_message(s["id"], text)
         end
-      end)
-    end)
+    end
+    begin.()
   end
 
   # ------------------------------------------------------------ helpers
@@ -723,6 +878,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp put(st, s) do
+    reg_sid(s["id"])
     sessions = Map.put(st.sessions, s["id"], s)
     :ok = EdgeStore.kv_put(st.db, "sessions", sessions)
     %{st | sessions: sessions}

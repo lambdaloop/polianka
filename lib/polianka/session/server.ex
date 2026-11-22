@@ -414,7 +414,7 @@ defmodule Polianka.Session.Server do
 
   # Polianka hub tools run off the gen_statem; Tools.call keeps its own reply budget (< 10 s)
   defp run_custom(d, cid, name, input) do
-    ctx = d.tool_ctx || default_ctx(d)
+    ctx = (d.tool_ctx || default_ctx(d)) |> Map.put_new(:call_id, cid) |> Polianka.Tools.Ctx.with_hosts()
     t = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> Polianka.Tools.call(ctx, name, input || %{}) end)
     %{d | tool_tasks: Map.put(d.tool_tasks || %{}, t.ref, cid)}
   end

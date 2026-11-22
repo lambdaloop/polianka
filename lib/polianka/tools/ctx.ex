@@ -34,7 +34,28 @@ defmodule Polianka.Tools.Ctx do
     |> put(:wake, opts[:wake])
     |> put(:budget_ms, opts[:budget_ms])
     |> put(:edge, opts[:edge])
+    |> with_hosts()
   end
+
+  @doc """
+  Add the topic's host servers on this edge (`Polianka.Edge.Runtime.Hosts`) when running:
+  `:actions` (Actions.Server, for hub_action) and `:watches` (Watches hub, for hub_watch /
+  hub_watches). Keys already set are kept.
+  """
+  def with_hosts(%{topic: topic} = ctx) when is_binary(topic) do
+    alias Polianka.Edge.Runtime.Hosts
+
+    ctx
+    |> put_new(:actions, Hosts.actions(topic) && Hosts.actions_name(topic))
+    |> put_new(:watches, Hosts.watches(topic))
+  rescue
+    _ -> ctx
+  end
+
+  def with_hosts(ctx), do: ctx
+
+  defp put_new(m, _k, nil), do: m
+  defp put_new(m, k, v), do: Map.put_new(m, k, v)
 
   defp put(m, _k, nil), do: m
   defp put(m, k, v), do: Map.put(m, k, v)

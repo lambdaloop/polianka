@@ -100,8 +100,33 @@ defmodule Polianka.Tools do
     if ctx[:spawn], do: via(ctx, :spawn, args, "hub_spawn"), else: core(ctx, req)
   end
 
+  # the topic's Watches hub on this edge (Polianka.Edge.Runtime.Hosts): register + first check
+  defp route(%{watches: hub} = ctx, "hub_watch", args, req) when hub != nil do
+    host(fn -> Polianka.Watches.register(hub, args, %{owner: ctx.session_id, node: ctx.session_id, tool_call: ctx[:call_id] || req["req_id"]}) end, "hub_watch")
+  end
+
   defp route(ctx, "hub_watch", args, req) do
     if ctx[:watch], do: via(ctx, :watch, args, "hub_watch"), else: write(ctx, req)
+  end
+
+  defp route(%{watches: hub}, "hub_watches", args, _req) when hub != nil do
+    case args["reset_guard"] do
+      g when is_binary(g) and g != "" ->
+        host(fn -> Polianka.Watches.reset_guard(hub, g, %{"kind" => "manager", "reason" => args["note"]}) end, "hub_watches")
+
+      _ ->
+        host(fn -> {:ok, Polianka.Watches.list_text(hub), %{}} end, "hub_watches")
+    end
+  end
+
+  # the topic's Actions.Server (Polianka.Edge.Runtime.Hosts); the tool call id is the
+  # idempotency key, so a retried call never queues or runs twice
+  defp route(%{actions: srv} = ctx, "hub_action", args, req) when srv != nil do
+    host(fn -> Polianka.Actions.Server.request(srv, ctx.session_id, args, ctx[:call_id] || req["req_id"]) end, "hub_action")
+  end
+
+  defp route(%{actions: srv} = ctx, "hub_action_cancel", args, _req) when srv != nil do
+    host(fn -> Polianka.Actions.Server.cancel(srv, ctx.session_id, args) end, "hub_action")
   end
 
   # edge only: the approval broker (docs/approvals.md §2) asks Lili or runs under a grant
@@ -155,6 +180,25 @@ defmodule Polianka.Tools do
       {:error, "#{req["tool"]}: core unavailable"}
     end
   end
+
+  # a host library call (2.5 s GenServer calls inside): exits become tool errors
+  defp host(f, name) do
+    case f.() do
+      {:ok, %{text: t} = r} -> {:ok, %{"text" => t, "details" => stringify(r[:details] || %{})}}
+      {:ok, t, d} when is_binary(t) -> {:ok, %{"text" => t, "details" => stringify(d || %{})}}
+      :ok -> {:ok, %{"text" => "#{name}: done", "details" => %{}}}
+      {:ok, d} -> {:ok, %{"text" => text(d), "details" => %{"data" => d}}}
+      {:error, _code, msg} -> {:error, "#{name}: #{msg}"}
+      {:error, msg} -> {:error, "#{name}: #{if is_binary(msg), do: msg, else: inspect(msg)}"}
+      other -> {:error, "#{name}: #{inspect(other, limit: 5)}"}
+    end
+  catch
+    :exit, {:timeout, _} -> {:error, "#{name}: the topic host timed out; try again"}
+    :exit, _ -> {:error, "#{name}: the topic host is not running on this edge"}
+  end
+
+  defp stringify(m) when is_map(m), do: Map.new(m, fn {k, v} -> {to_string(k), v} end)
+  defp stringify(m), do: %{"data" => m}
 
   defp via(ctx, key, args, name) do
     case ctx[key] do
