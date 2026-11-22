@@ -38,10 +38,10 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C23 | Dialogs: ui_cancelled → ui.dialog_closed; stale dialogs closed on host exit | missing | visible | host-tools | open: outside lane files (glue/other lane) |
 | C26 | Lili stop recorded (stopped_by), never auto-resumed | partial | visible | host-tools | done e2334e3 d22d2ed |
 | C27 | Cost reconcile via get_session_stats + context usage | partial | visible | host-tools | done 4b7d70f |
-| C28 | Reviewer sessions: results.onChildSettled | missing | visible | host-tools | open: outside lane files (glue/other lane) |
+| C28 | Reviewer sessions: results.onChildSettled | missing | visible | host-tools | done 7fc2c25 (Review.Reviewer.settled; hook in /tmp/review-glue.diff) |
 | C3 | Model resolution / `model_unavailable` refusal | missing | visible | host-tools | done e9448ca (+glue server.ex default_ctx models) |
-| C30 | guard.audit post-turn audit (audit.auto) | partial | visible | host-tools | open: outside lane files (glue/other lane) |
-| C32 | Watch nudge (polianka.watch_nudge) | missing | visible | host-tools | open: outside lane files (glue/other lane) |
+| C30 | guard.audit post-turn audit (audit.auto) | partial | visible | host-tools | open: post-turn hook outside lane, patch note in /tmp/review-glue.diff |
+| C32 | Watch nudge (polianka.watch_nudge) | missing | visible | host-tools | done b1df5ad (Watches.Nudge; post-turn hook in /tmp/review-glue.diff) |
 | C34 | report.json / report.snapshot | missing | visible | host-tools | done 899fc9b |
 | C37 | status computation (working tool+elapsed, waiting_ask, on hold, stopped_by, completing) | partial | visible | host-tools | partial d18bff5: SessionStatus helper; emitter in glue |
 | C38 | session.status board fields (report_takeaway, last_post, waiting_on, cost, context, sandbox_state, autonomy) | partial | visible | host-tools | partial d18bff5: SessionStatus helper; emitter in glue |
@@ -68,7 +68,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G4 | guard.decision hub event per decision | missing | visible | host-access | dropped: no guard decisions (kernel sandbox) |
 | G40 | In-doubt intent triage | missing | visible | host-access | open |
 | G43 | acceptFact / result.reviewed on review | missing | visible | host-access | done de675bb + fa8ac7c runtime review_result |
-| G45 | Reviewer sessions (requestReview, onChildSettled) | missing | visible | host-access | open |
+| G45 | Reviewer sessions (requestReview, onChildSettled) | missing | visible | host-access | done 7fc2c25 (Review.Reviewer; request_review/settle hook in /tmp/review-glue.diff) |
 | G46 | Skill proposals propose/adopt/write/resolve | missing | visible | host-access | dropped: skills in §4.2 drop list (propose_skill, skill_*) |
 | G47 | Claims (TUI take-over: stop host, pty in sandbox, resume) | missing | visible | host-access | dropped: TUI claims never used (L-7JGF-0060), §4.2 |
 | G52 | pi host: clear_queue / send_now | missing | visible | host-pi | verify |
@@ -170,9 +170,9 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B24 | Stream frames could be lost or reordered, resync didn't replay the live turn, and stalled streams went unnotic | partial | visible | host-session | done f5c26cc |
 | B25 | The manager could not withdraw a stale action card, and a newer ref left duplicate cards | partial | visible | host-session | done 4fb331b |
 | B27 | Lili's Stop was undone: manager/recovery resumed the stopped session; queued messages gave no reason | partial | visible | host-session | done 44746e9 |
-| B28 | Watch guard hard-stopped on infra failures and never cleared; no reset | partial | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B28 | Watch guard hard-stopped on infra failures and never cleared; no reset | partial | visible | host-session | done 8ec50e6 (Watches.ctl; runtime watch_ctl clause in /tmp/review-glue.diff) |
 | B29 | Topic left rootless when lock holder died; stale roots not relaunched | partial | visible | host-session | done d1d0e94 |
-| B30 | Delegation not bounded to named sessions/paths | partial | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B30 | Delegation not bounded to named sessions/paths | partial | visible | host-session | open: bounds live in core/tool_handler/tools.ex (other owner) |
 | B31 | Stale/rootless topics looked healthy, no Relaunch | partial | visible | host-root | verify |
 | B32 | Transcript rows misordered / duplicated live frames | partial | visible | host-root | verify |
 | B33 | Non-blocking asks (handoff, recovery, retry, blocking:false) were invisible in Needs-you/counts/inbox | partial | visible | host-tools | open: outside lane files (glue/other lane) |
