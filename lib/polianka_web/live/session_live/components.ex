@@ -445,7 +445,7 @@ defmodule PoliankaWeb.SessionLive.Components do
     ~H"""
     <div class="row cmode" id={"cmode-#{g(@s, :id)}"}>
       <%= if @status in ["working", "claimed"] do %>
-        <span class="hint hide-phone">Send (steers the current turn) · Esc stops</span>
+        <span class="hint hide-phone">Enter steers the current turn · Shift+Enter for a new line · Esc stops</span>
         <button type="button" class="btn danger" data-stop phx-click="abort" title="Stop the current turn now (Esc)">■ Stop</button>
         <button class="btn" name="as" value="follow_up" title="Queue it for after the current turn">Follow-up</button>
         <button class="btn primary" data-send name="as" value="steer" title="Send (Enter, steers the current turn)">Send</button>
