@@ -887,6 +887,8 @@ defmodule Polianka.Topic.Server do
     sender = Application.get_env(:polianka, :native_command_sender, &__MODULE__.native_command/3)
 
     frame = %{"op" => c["op"], "node" => c["node"], "topic" => st.topic, "args" => c["args"], "actor" => c["actor"]}
+    # a native rewrite (request_review -> spawn) carries extra top-level edge fields in "wire"
+    frame = if is_map(c["wire"]), do: Map.merge(frame, c["wire"]), else: frame
 
     Polianka.Bg.start("topic #{st.topic} native command #{c["id"]}", fn ->
       f =
@@ -1083,7 +1085,60 @@ defmodule Polianka.Topic.Server do
     end
   end
 
+  # R44 (TS resultsrt.ts requestReview): a native topic turns request_review into a fresh
+  # reviewer spawn (research, thinking high) and records the request on the result card.
+  defp native_answer(st, %{"op" => "request_review", "args" => a} = cmd) when is_map(a) do
+    rows = &st.proj_mod.rows(st.proj, &1)
+    r = is_binary(a["result"]) && Enum.find(rows.("results"), &(&1["id"] == a["result"]))
+    reqs = if r, do: dec_list(r["review_requests"]), else: []
+    cond do
+      !r -> {:refused, "unknown_result", st}
+      Enum.any?(reqs, &(&1["state"] == "running")) -> {:refused, "review_running", st}
+      true ->
+        root = Enum.find(rows.("sessions"), &(&1["depth"] in [0, "0"] or &1["parent"] in [nil, ""]))
+        name = review_name(r)
+        sid = "s_" <> (:crypto.strong_rand_bytes(6) |> Base.encode16(case: :lower))
+        cid = cmd["id"] || sid
+        req = %{"id" => cid, "reviewer" => sid, "model" => a["model"], "thinking" => "high", "at" => now_iso(), "state" => "running"}
+        task = review_task(r, name, a)
+        evs = [
+          build(st, %{type: "session.spawned", node: sid, payload: %{"session" => %{"id" => sid, "name" => name, "parent" => root && root["id"], "depth" => 1, "kind" => "jcode", "status" => "starting", "role" => "reviewer", "mode" => "research"}}}, "hub"),
+          build(st, %{type: "result.updated", node: r["node"], payload: %{"result" => r["id"], "patch" => %{"review_requests" => reqs ++ [req]}}, takeaway: "review requested for #{r["id"]}"}, "hub")
+        ]
+        case do_append(st, evs) do
+          {:ok, _, st} ->
+            {:ok, st, Map.merge(cmd, %{"op" => "spawn", "wire" => %{"session" => sid, "name" => name, "role" => "reviewer", "mode" => "research", "thinking" => "high", "model" => a["model"], "parent" => root && root["id"], "spawn" => %{"task" => task, "context" => "fresh", "mode" => "research"}}})}
+          {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
+        end
+    end
+  end
+
   defp native_answer(st, cmd), do: {:ok, st, cmd}
+
+  defp dec_list(l) when is_list(l), do: l
+  defp dec_list(s) when is_binary(s) and s != "", do: (case JSON.decode(s) do {:ok, l} when is_list(l) -> l; _ -> [] end)
+  defp dec_list(_), do: []
+
+  defp review_name(r) do
+    base = r["series"] || (to_string(r["claim"]) |> String.downcase() |> String.replace(~r/[^a-z0-9 ]/, "") |> String.split() |> Enum.take(3) |> Enum.join("-"))
+    base = if base in [nil, ""], do: "result", else: base
+    String.replace(String.slice("review-" <> base, 0, 34), ~r/-+$/, "") <> "-" <> String.downcase(String.slice(r["id"], -4, 4))
+  end
+
+  defp review_task(r, name, a) do
+    Enum.join([
+      "You are an independent REVIEWER for one result card. You did not produce it; its author cannot see your work.",
+      "Result #{r["id"]}: \"#{r["claim"]}\"  (key=#{r["key"]}, by session #{r["node"]})",
+      "Focus from Lili: #{a["focus"] || "none"}",
+      "",
+      "Task: decide whether the claim follows from the evidence.",
+      "1. Check each part of the claim against the artifacts. Open the files yourself; do not trust captions.",
+      "2. Where cheap (< ~10 min compute), recompute key numbers or re-run the command in dev/sessions/#{name}/. You run read-only except dev/sessions/#{name}/ and /tmp. Never submit large jobs.",
+      "3. Look for the usual failures: wrong split/data, cherry-picked examples, metric on the wrong subset, numbers that don't match the table, comparisons across different conditions.",
+      "4. Write dev/sessions/#{name}/report.json: {\"schema\":\"polianka.review_report/1\",\"result\":\"#{r["id"]}\",\"verdict\":\"pass|pass_with_notes|fail\",\"reproduced\":\"yes|partial|no|not_attempted\",\"items\":[...],\"summary\":\"one line\"}. Every item cites evidence.",
+      "5. Then end your turn. Do not post result cards or ask Lili questions. Your verdict is advisory; Lili decides."
+    ], "\n")
+  end
 
   # A spec/fix gate ask (TS root.ts moduleAnswer): the file module acts on the answer in the
   # topic folder; its events (build.gate, post.created, a ledger agreement) are recorded here
