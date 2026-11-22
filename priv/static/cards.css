@@ -18,3 +18,6 @@ html.rail-off .qrail .rail-decided,.qrail .rail-needs[data-n="0"] .rail-decided{
 .ask-done .ask-lines{margin:2px 0 4px 1.4em;padding:0;list-style:none;font-size:var(--fs-sm);color:var(--muted)}
 .ask-done .ask-lines .q{color:var(--fg-2)}
 .ask-done{flex-wrap:wrap}.ask-done .ask-lines{flex-basis:100%}
+
+/* no Decisions rail: the manager chat uses the whole width, cards are inline */
+.qgrid:not(:has(>.qrail)){grid-template-columns:minmax(0,1fr)}

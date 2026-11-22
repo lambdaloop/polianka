@@ -268,13 +268,26 @@ defmodule PoliankaWeb.Read.Timeline do
   before it. Cards older than the page's first entry are kept only when `complete:` (the page starts
   the transcript); cards newer than its last entry only when `newest:` (it is the latest page).
   """
-  def merge(entries, cards, opts \\ []) do
+  def merge(entries, cards, opts \\ [])
+
+  # an empty partial page (a refresh with nothing new) places no cards: load_cards handles new ones
+  def merge([], cards, [_ | _] = opts) do
+    if opts[:complete] == true or opts[:open_last] == true, do: merge_page([], cards, opts), else: []
+  end
+
+  def merge(entries, cards, opts), do: merge_page(entries, cards, opts)
+
+  defp merge_page(entries, cards, opts) do
     ets = for e <- entries, t = ets(e), do: tkey(t)
     lo = if opts[:complete] or ets == [], do: nil, else: Enum.min(ets)
     hi = if opts[:newest] != false or ets == [], do: nil, else: Enum.max(ets)
+    {old_open, cards} = Enum.split_with(cards, fn c -> opts[:open_last] == true and lo != nil and tkey(c.ts) < lo and open_card?(c) end)
     cards = Enum.filter(cards, fn c -> k = tkey(c.ts); (lo == nil or k >= lo) and (hi == nil or k <= hi) end)
-    if cards == [], do: entries, else: interleave(entries, Enum.sort_by(cards, &tkey(&1.ts)), [])
+    merged = if cards == [], do: entries, else: interleave(entries, Enum.sort_by(cards, &tkey(&1.ts)), [])
+    merged ++ Enum.sort_by(old_open, &tkey(&1.ts))
   end
+
+  defp open_card?(c), do: c[:_card] == :ask and status(c.row) == "open"
 
   defp interleave([], cards, acc), do: Enum.reverse(acc, cards)
   defp interleave(es, [], acc), do: Enum.reverse(acc, es)

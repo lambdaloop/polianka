@@ -31,7 +31,7 @@ defmodule PoliankaWeb.SessionLive do
     socket =
       socket
       |> assign(nid: nid, node: nil, error: nil, cursor: nil, more: false, empty: true, top: nil,
-        pending: [], partial: nil, calls: %{}, asks: [], decided: [], cards: [], menu_open: false, send_error: nil, page_title: "polianka")
+        pending: [], partial: nil, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, menu_open: false, send_error: nil, page_title: "polianka")
       |> stream_configure(:entries, dom_id: &entry_dom_id/1)
       |> stream(:entries, [])
 
@@ -227,7 +227,7 @@ defmodule PoliankaWeb.SessionLive do
         # a refresh never inserts what lies before the first page (it would land at the bottom)
         entries = if first? or not is_number(cur), do: entries, else: Enum.filter(entries, &(not is_number(g(&1, :ord)) or g(&1, :ord) >= cur))
         entries = if keep, do: Enum.filter(entries, keep), else: entries
-        entries = PoliankaWeb.Read.Timeline.merge(entries, socket.assigns.cards, complete: first? and g(page, :cursor) == nil)
+        entries = PoliankaWeb.Read.Timeline.merge(entries, socket.assigns.cards, complete: first? and g(page, :cursor) == nil, open_last: first?)
         {paired, socket} = pair(entries, socket)
         socket = Enum.reduce(paired, socket, &stream_insert(&2, :entries, &1, limit: -@max_dom))
         top = entries |> Enum.map(&g(&1, :ord)) |> Enum.reject(&is_nil/1) |> Enum.max(fn -> socket.assigns.top end)
@@ -237,6 +237,7 @@ defmodule PoliankaWeb.SessionLive do
         |> assign(empty: socket.assigns.empty and entries == [], top: top)
         |> then(fn s -> if first?, do: assign(s, cursor: g(page, :cursor), more: g(page, :cursor) != nil), else: s end)
         |> clear_pending(entries)
+        |> then(fn s -> if first?, do: assign(s, card_lo: card_lo(entries, g(page, :cursor))), else: s end)
 
       {:error, _} ->
         assign(socket, tx_error: true)
@@ -316,12 +317,32 @@ defmodule PoliankaWeb.SessionLive do
     |> load_cards(root)
   end
 
-  # new or changed inline cards: same dom id updates in place, a new one lands at the bottom (it is the newest)
+  # new or changed inline cards: same dom id updates in place, a new one lands at the bottom (it is the newest).
+  # Cards older than the loaded transcript window stay out (they come in with "load older"), except open asks:
+  # those must stay answerable, so an old open ask is shown at the bottom.
   defp load_cards(socket, root) do
     cards = PoliankaWeb.Read.Timeline.cards(socket.assigns.nid, topic_id(socket.assigns.node), root)
     old = MapSet.new(socket.assigns.cards)
-    socket = cards |> Enum.reject(&MapSet.member?(old, &1)) |> Enum.reduce(socket, &stream_insert(&2, :entries, &1))
+    lo = socket.assigns.card_lo
+
+    socket =
+      cards
+      |> Enum.reject(&MapSet.member?(old, &1))
+      |> Enum.filter(&card_in_window?(&1, lo))
+      |> Enum.reduce(socket, &stream_insert(&2, :entries, &1))
+
     assign(socket, cards: cards)
+  end
+
+  defp card_in_window?(_c, :unloaded), do: false
+  defp card_in_window?(c, lo), do: PoliankaWeb.Read.Timeline.tkey(c.ts) >= lo or open_card?(c)
+
+  defp open_card?(c), do: c._card == :ask and PoliankaWeb.Read.Timeline.status(c.row) == "open"
+
+  # oldest loaded time: cards before it are not on the page (0 when the whole transcript is loaded)
+  def card_lo(entries, cursor) do
+    ts = for e <- entries, g(e, :kind) != "card", t = g(g(e, :body) || %{}, :ts) || g(e, :ts), do: PoliankaWeb.Read.Timeline.tkey(t)
+    if cursor == nil or ts == [], do: 0, else: Enum.min(ts)
   end
 
   defp clear_pending(socket, entries) do
@@ -345,7 +366,9 @@ defmodule PoliankaWeb.SessionLive do
         entries = PoliankaWeb.Read.Timeline.merge(entries, socket.assigns.cards, complete: g(page, :cursor) == nil, newest: false)
         {paired, socket} = pair(entries, socket)
         socket = paired |> Enum.reverse() |> Enum.reduce(socket, &stream_insert(&2, :entries, &1, at: 0))
-        {:noreply, assign(socket, cursor: g(page, :cursor), more: g(page, :cursor) != nil, empty: false)}
+        lo = card_lo(entries, g(page, :cursor))
+        lo = if is_number(socket.assigns.card_lo) and is_number(lo), do: min(lo, socket.assigns.card_lo), else: lo
+        {:noreply, assign(socket, cursor: g(page, :cursor), more: g(page, :cursor) != nil, empty: false, card_lo: lo)}
 
       {:error, _} ->
         {:noreply, assign(socket, send_error: "Couldn't load earlier messages, try again.")}
@@ -589,24 +612,7 @@ defmodule PoliankaWeb.SessionLive do
           </div>
           {pin_script(@nid)}
         </div>
-        <aside :if={@root} class="qrail" id={"rail-#{@nid}"} aria-label="Decisions">
-          <div id={"needs-#{@nid}"} class="needs rail-needs" data-n={length(@asks)}>
-            <div class="rail-head">
-              <button type="button" class="rail-tog" data-rail-toggle>
-                <span class="rail-chev" aria-hidden="true">▾</span><span class="rail-t">Decisions</span>
-                <span class="rail-n" data-rail-count>{length(@asks)}</span>
-                <span class="rail-sub">{if @asks == [], do: "nothing waiting", else: "#{length(@asks)} waiting on you"}</span>
-              </button>
-            </div>
-            <div id={"asks-#{@nid}"} class="rail-cards node-needs">
-              <.ask_card :for={a <- @asks} a={a} tid={@tid} />
-              <p :if={@asks == []} class="rail-empty">Nothing waits on you.</p>
-            </div>
-            <div :if={@decided != []} id={"decided-#{@nid}"} class="rail-decided">
-              <.ask_outcome :for={a <- @decided} a={a} />
-            </div>
-          </div>
-        </aside>
+        <%!-- manager page: asks, access, Start and action cards and their outcomes sit inline in the transcript at their time (Timeline.cards), no separate rail --%>
       </div>
     </PoliankaWeb.Layouts.app>
     """

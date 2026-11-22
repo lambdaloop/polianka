@@ -106,11 +106,14 @@ defmodule PoliankaWeb.ChatCardsTest do
   # needs the session_live.ex glue (Timeline.load in load_asks, node/topic in the "answer" event)
   @tag :glue
   test "root page shows the child's asks, answers go with the child's node/topic; child page unchanged", ids do
-    {:ok, lv, html} = live(ids.conn, "/n/#{ids.root}")
-    assert html =~ ~s(id="ask-#{ids.access_ask}")
-    assert html =~ ~s(id="ask-#{ids.start}")
+    {:ok, lv, _html} = live(ids.conn, "/n/#{ids.root}")
+    html = render(lv)
+    # inline in the transcript, no Decisions rail
+    assert html =~ ~s(id="cask-#{ids.access_ask}")
+    assert html =~ ~s(id="cask-#{ids.start}")
+    refute html =~ "qrail"
 
-    lv |> element(~s(#ask-#{ids.start} button[phx-value-answer="start"])) |> render_click()
+    lv |> element(~s(#cask-#{ids.start} button[phx-value-answer="start"])) |> render_click()
     assert_receive {:act, :answer, aid, "start", opts}
     assert aid == ids.start
     assert opts[:node] == ids.child
@@ -128,5 +131,21 @@ defmodule PoliankaWeb.ChatCardsTest do
     assert html =~ ~s(id="e-card-ask-#{ids.access_ask}")
     assert html =~ ~s(id="cask-#{ids.access_ask}")
     if p = System.get_env("CARDS_SHOT"), do: File.write!(p, html)
+  end
+
+  test "cards interleave by time; older cards stay out of a partial page, except open asks, which go last" do
+    e = fn id, ts -> %{"entry_id" => id, "ts" => ts, "kind" => "assistant"} end
+    card = fn id, ts, st -> %{kind: "card", entry_id: id, ts: ts, _card: :ask, row: %{"status" => st}, from: "x"} end
+    entries = [e.("e1", "2026-11-21T10:00:00Z"), e.("e2", "2026-11-21T12:00:00Z")]
+    cards = [card.("old-done", "2026-11-21T09:00:00Z", "answered"), card.("old-open", "2026-11-21T08:00:00Z", "open"),
+             card.("mid", "2026-11-21T11:00:00Z", "answered")]
+
+    ids = fn l -> Enum.map(l, &(&1[:entry_id] || &1["entry_id"])) end
+    assert ids.(Timeline.merge(entries, cards, complete: false, open_last: true)) == ["e1", "mid", "e2", "old-open"]
+    assert ids.(Timeline.merge(entries, cards, complete: true)) == ["old-open", "old-done", "e1", "mid", "e2"]
+    assert PoliankaWeb.SessionLive.card_lo(entries, "cur") == Timeline.tkey("2026-11-21T10:00:00Z")
+    assert PoliankaWeb.SessionLive.card_lo(entries, nil) == 0
+    # a refresh that brought nothing new must not dump every card at the bottom
+    assert Timeline.merge([], cards, complete: false) == []
   end
 end
