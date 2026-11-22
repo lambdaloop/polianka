@@ -1,0 +1,295 @@
+# Parity checklist (Lili: implement every missing/partial item of both reviews, except spec drops)
+
+Sources: jcode/dev/sessions/elixir-host-parity/{parity,bugfix-parity,still-open}.md (host, @631eeef), jcode/dev/sessions/hub-parity-review/{parity,bugfixes,robustness}.md (hub).
+State: open | done <sha> | dropped <reason> | verify (lane must first check whether a later commit already fixed it).
+
+Lanes: host-tools (X, C, bug lane L5), host-access (G approvals/access/start cards), host-root (R, L4), host-session (J, L1-L3, robustness 11), host-pi (G50-G60 + pi bugs), hub-pages (pages/settings/topic head/API, robustness 9, 12), hub-session (session view/composer/cards/transcript/keyboard/PWA/realtime + hub bug fixes + robustness 6, 8, 14, 15).
+
+Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
+
+## Host features (parity.md)
+
+| id | feature | status@review | impact | lane | state |
+|---|---|---|---|---|---|
+| C10 | obligations.declareWaiting (parent waits on child) | partial | blocker | host-tools | verify |
+| C24 | turn.ended payload (outcome, duration, tools_used, cost_delta, stopped_by, interrupted_by send_now, retried, a | partial | blocker | host-tools | verify |
+| C33 | Auto report on settle / reportInterim (D65 waitingWhy) → session.reported | partial | blocker | host-tools | verify |
+| C36 | onCommit/notifyDependents: sibling waiting_on messages | partial | blocker | host-tools | verify |
+| C40 | Host exit: interrupted.mid_turn, one launch retry, turn.error, setErrored, errored report | partial | blocker | host-tools | verify |
+| G17 | Network access card | partial | blocker | host-access | verify |
+| G19 | hub_access_request → Lili-only ask card | missing | blocker | host-access | verify |
+| G20 | Access request answer: allow / edit / deny texts to child + manager passive line | missing | blocker | host-access | verify |
+| G25 | Access set → restart at turn boundary with new bwrap profile | missing | blocker | host-access | verify |
+| G26 | cmdSet (Lili edits access, confirm_widen, manager fixed) | missing | blocker | host-access | verify |
+| G32 | Root Server handler hooks (access/actions/recovery/sandbox) | partial | blocker | host-access | verify |
+| G50 | pi host: hold prompts/delivers while compacting | missing | blocker | host-pi | verify |
+| J2 | Steer shown in hub transcript (user entry on injection) | partial | blocker | host-session | verify |
+| J39 | Sandbox required for children (refuse none) | partial | blocker | host-session | verify |
+| J5 | Persistent send queue + recovery after restart (dedupe vs history) | partial | blocker | host-session | verify |
+| R13 | recovery.briefing + polianka.recovery | missing | blocker | host-root | verify |
+| R19 | set_autonomy + autonomy.changed | missing | blocker | host-root | verify |
+| R32 | hub_kill / hub_spec / hub_fix / hub_session / hub_suggest / hub_handoff / hub_access_request | partial | blocker | host-root | verify |
+| X2 | Hub tool routing: non-core hub tools | partial | blocker | host-tools | verify |
+| C16 | compaction_start / afterCompaction re-queue (polianka.continue) | missing | visible | host-tools | verify |
+| C18 | polianka_setting_applied (queued model/thinking switch, refusal notify) | missing | visible | host-tools | verify |
+| C2 | Spawn mode/role defaults + "only build may spawn build" | partial | visible | host-tools | verify |
+| C20 | subagents.hostRestarted (mark bg tasks gone) | partial | visible | host-tools | verify |
+| C21 | subagent.message | missing | visible | host-tools | verify |
+| C23 | Dialogs: ui_cancelled → ui.dialog_closed; stale dialogs closed on host exit | missing | visible | host-tools | verify |
+| C26 | Lili stop recorded (stopped_by), never auto-resumed | partial | visible | host-tools | verify |
+| C27 | Cost reconcile via get_session_stats + context usage | partial | visible | host-tools | verify |
+| C28 | Reviewer sessions: results.onChildSettled | missing | visible | host-tools | verify |
+| C3 | Model resolution / `model_unavailable` refusal | missing | visible | host-tools | verify |
+| C30 | guard.audit post-turn audit (audit.auto) | partial | visible | host-tools | verify |
+| C32 | Watch nudge (polianka.watch_nudge) | missing | visible | host-tools | verify |
+| C34 | report.json / report.snapshot | missing | visible | host-tools | verify |
+| C37 | status computation (working tool+elapsed, waiting_ask, on hold, stopped_by, completing) | partial | visible | host-tools | verify |
+| C38 | session.status board fields (report_takeaway, last_post, waiting_on, cost, context, sandbox_state, autonomy) | partial | visible | host-tools | verify |
+| C4 | Access spec parse + accessRt.propose at spawn | partial | visible | host-tools | verify |
+| C41 | Start-failure card (Retry/Stop ask), retryStart, settleAfterFailedIdleStart, kickoffFromCard | missing | visible | host-tools | verify |
+| C43 | complete_session now / after_turn (completing, finalizeComplete) | partial | visible | host-tools | verify |
+| C44 | Pause (session.paused) | missing | visible | host-tools | verify |
+| C46 | Reopen completed session (session.reopened) | partial | visible | host-tools | verify |
+| C51 | Handoff (session.handoff, ho.onSettled, preparing/switching) | partial | visible | host-tools | verify |
+| C52 | Session proposals (proposal.created / proposal_*) | partial | visible | host-tools | verify |
+| C53 | sandbox.changed | missing | visible | host-tools | verify |
+| C8 | session.spawned with sandbox field | partial | visible | host-tools | verify |
+| C9 | Report seed at spawn (reports.seed) | missing | visible | host-tools | verify |
+| G11 | Audit patch saved to dev/guards + 10s throttle + polianka.audit suspects msg | partial | visible | host-access | verify |
+| G12 | onAuditAnswer revert / move to worktree | partial | visible | host-access | verify |
+| G15 | Irreversible gate: upload class | missing | visible | host-access | verify |
+| G2 | Gate card with option set once/similar(≤20/24h)/session/24h/topic | partial | visible | host-access | dropped: guard replaced by kernel sandbox + broker cards (Lili 05:37); once/topic24 options exist in broker |
+| G21 | Start card on hub_spawn (access_pending; Start/Edit/Cancel) | missing | visible | host-access | verify |
+| G22 | startsWithoutCard / routine bounds (auto_approve_starts, routine_roots) | missing | visible | host-access | verify |
+| G27 | Web grant create/revoke/allow cmds | missing | visible | host-access | verify |
+| G28 | session.access_proposed / session.access_changed events | missing | visible | host-access | verify |
+| G3 | Gate card destructive "loss" warning text | missing | visible | host-access | dropped: guard gate cards replaced by kernel sandbox (Lili 05:37) |
+| G31 | Proposal start card (P2 Start/Edit/Cancel) | partial | visible | host-access | verify |
+| G4 | guard.decision hub event per decision | missing | visible | host-access | dropped: no guard decisions (kernel sandbox) |
+| G40 | In-doubt intent triage | missing | visible | host-access | verify |
+| G43 | acceptFact / result.reviewed on review | missing | visible | host-access | verify |
+| G45 | Reviewer sessions (requestReview, onChildSettled) | missing | visible | host-access | verify |
+| G46 | Skill proposals propose/adopt/write/resolve | missing | visible | host-access | dropped: skills in §4.2 drop list (propose_skill, skill_*) |
+| G47 | Claims (TUI take-over: stop host, pty in sandbox, resume) | missing | visible | host-access | dropped: TUI claims never used (L-7JGF-0060), §4.2 |
+| G52 | pi host: clear_queue / send_now | missing | visible | host-pi | verify |
+| G53 | pi host: set_model / set_thinking_level / compact / stats / models | missing | visible | host-pi | verify |
+| G59 | pi-sync: jcode↔pi harness switch (export/import delta, model pref, cost) | missing | visible | host-pi | verify |
+| G6 | onPreApproval (manager pre-approves a gate) | missing | visible | host-access | verify |
+| J1 | Steer while busy → soft_interrupt | partial | visible | host-session | verify |
+| J10 | Stop/abort ordered with sends (later msg held for next turn) | partial | visible | host-session | verify |
+| J13 | polianka_setting_applied (model/thinking confirmed or refused) | partial | visible | host-session | verify |
+| J14 | Model/thinking switch dividers in transcript | missing | visible | host-session | verify |
+| J16 | Thinking/reasoning deltas → transcript thinking | missing | visible | host-session | verify |
+| J20 | Compaction entry + compaction_end | missing | visible | host-session | verify |
+| J22 | Context usage (tokens/window) in state | missing | visible | host-session | verify |
+| J29 | deliver: root custom message (c_<msg_id> dedupe, triggerTurn false=no-reply, delivered ack) | partial | visible | host-session | verify |
+| J3 | Follow-up queue (wait for turn end, first starts next turn, rest steer) | partial | visible | host-session | verify |
+| J36 | Held/on-hold: refuse custom tools + gate while held | missing | visible | host-session | verify |
+| J57 | Root: pi topic import/export sync (seed, delta, export after settle 15s) | partial | visible | host-session | verify |
+| J63 | Root: ui.notify → polianka.notice custom message | partial | visible | host-session | verify |
+| J65 | Images in prompts/steers | missing | visible | host-session | verify |
+| J8 | Clear queue (cancel_soft_interrupts_by_id + drop follow-ups) | missing | visible | host-session | verify |
+| J9 | queue_update events (pending steering/followUp lists to hub) | missing | visible | host-session | verify |
+| R11 | Stale release watch + topic.relaunched | partial | visible | host-root | verify |
+| R15 | Compress/compact nudge (maybeCompact 150k) | missing | visible | host-root | verify |
+| R16 | rpc compact / clear_queue / get_state / get_session_stats / get_available_models / get_messages | partial | visible | host-root | verify |
+| R17 | control.applied pause / hold / pause_all | missing | visible | host-root | verify |
+| R2 | input.received marking for human input (presence credit, lili_note to named children) | partial | visible | host-root | verify |
+| R20 | set_mode + mode.changed + polianka.mode | missing | visible | host-root | verify |
+| R21 | Presence (presence/presence_ping cmds, presence.changed, Presence class) | partial | visible | host-root | verify |
+| R22 | Assumptions (assumption.made, polianka.assumption/override) | missing | visible | host-root | verify |
+| R27 | answer_ask human-only for access/action asks (D51/D71) | partial | visible | host-root | verify |
+| R28 | UI dialogs (ui.dialog_opened/closed, ui_response, askResolvedNotice) | missing | visible | host-root | verify |
+| R3 | input.delivered event | missing | visible | host-root | verify |
+| R31 | delegate cmd (polianka.delegate) | missing | visible | host-root | verify |
+| R38 | topic_settings op (llm_ranking, auto_approve_starts, auto_relaunch) | partial | visible | host-root | verify |
+| R39 | relaunch_root cmd | missing | visible | host-root | verify |
+| R41 | set_access / grant cmds | partial | visible | host-root | verify |
+| R42 | edit_doc / doc_get + doc.edited + polianka.edit_note | missing | visible | host-root | verify |
+| R43 | dev autocommit + dev.committed | missing | visible | host-root | verify |
+| R44 | revert_commit / review_result / request_review / result_update cmds | missing | visible | host-root | verify |
+| R46 | polianka.build_gate / worktree land notice | missing | visible | host-root | verify |
+| R48 | guard.decision emission | partial | visible | host-root | verify |
+| R6 | Wake budget (6 per 14h) + polianka.wake delivery | partial | visible | host-root | verify |
+| R8 | Ledger card in prompt | partial | visible | host-root | verify |
+| R9 | polianka.ledger_refresh / ledger_delta / session_delta | missing | visible | host-root | verify |
+| X12 | TUI-typed prompt → hub transcript | partial | visible | host-tools | verify |
+| X5 | contact_parent reason "done" → session.reported + report.json | partial | visible | host-tools | verify |
+| X7 | 26 protocol events never emitted by Elixir | partial | visible | host-tools | verify |
+| X8 | Cost tracking + persistence | partial | visible | host-tools | verify |
+| C12 | registerProcess (treevee process nodes) | missing | minor | host-tools | verify |
+| C17 | agent_start → first_turn_at, run state, autoResume.started | missing | minor | host-tools | verify |
+| C22 | extension_ui notify/setStatus → ui stream, ui_status | missing | minor | host-tools | verify |
+| C29 | studioRt.end turn record / changed-files chip | missing | minor | host-tools | verify |
+| C31 | restartPending deferred host restart | missing | minor | host-tools | verify |
+| C35 | noteCommit → reports commits block | missing | minor | host-tools | verify |
+| C39 | refreshWork (s.work outstanding snapshot) | missing | minor | host-tools | verify |
+| C5 | Fork context (refused for jcode) | missing | minor | host-tools | verify |
+| C50 | node.snapshot emission | partial | minor | host-tools | verify |
+| G23 | Access within parent → auto start | missing | minor | host-access | verify |
+| G24 | autoAdd write entry (polianka auto_add) | partial | minor | host-access | verify |
+| G29 | onKill of access_pending card / withdraw | missing | minor | host-access | verify |
+| G36 | restartHold / releaseHeld (hold restarts mid-turn) | missing | minor | host-access | verify |
+| G39 | Auto intent classification (IntentLog) | missing | minor | host-access | dropped: guard intent classification (kernel sandbox) |
+| G44 | Key inflation drift.flagged | missing | minor | host-access | dropped: drift_flag in spec §4.2 drop list |
+| G51 | pi host: abort 5s quick return (unwinding) | missing | minor | host-pi | verify |
+| G56 | pi host: extension loading / dedupe / drop polianka pkg | partial | minor | host-pi | verify |
+| G57 | pi host: project trust, child cache retention, env | missing | minor | host-pi | verify |
+| G58 | pi host: fire throttle for UI events | missing | minor | host-pi | verify |
+| G60 | pi-import: seed jcode session from pi topic | missing | minor | host-pi | verify |
+| G7 | Duplicate-intent detection (dupIntent) | missing | minor | host-access | dropped: guard intent dedupe (kernel sandbox) |
+| J17 | text_replace handling | missing | minor | host-session | verify |
+| J23 | Session stats (get_session_stats) | missing | minor | host-session | verify |
+| J24 | get_state rpc (model, thinking, streaming, queue count, daemon socket) | partial | minor | host-session | verify |
+| J38 | patch/apply_patch targets in gate plan | partial | minor | host-session | verify |
+| J43 | Daemon env (telemetry off, websearch, JCODE_SWARM_MODEL=inherit, inherit logins) | partial | minor | host-session | verify |
+| J45 | Capability check session_tool_gate | partial | minor | host-session | verify |
+| J46 | Initial model/thinking/name on spawn | partial | minor | host-session | verify |
+| J47 | saveSessionWhenFree (mark saved, retry on busy) | missing | minor | host-session | verify |
+| J55 | Startup phase timings | partial | minor | host-session | verify |
+| J56 | Root: topic slug, hub.json create, topic.json identity | partial | minor | host-session | verify |
+| J6 | cmd_id claim (idempotent sends) | partial | minor | host-session | verify |
+| J62 | Root: catalog reload on runtime_info push | missing | minor | host-session | verify |
+| R25 | hub_ask validation (MAX_OPEN 6, MAX_QUESTIONS 8, AGENT_IRREVERSIBLE) | partial | minor | host-root | verify |
+| R29 | claim/release cmds + claim.changed | missing | minor | host-root | verify |
+| R40 | kill / complete / reopen / resume session | partial | minor | host-root | verify |
+| R45 | watch_ctl / intent_resolve cmds; polianka.watch_nudge | partial | minor | host-root | verify |
+| R47 | polianka.untriaged / polianka.trace | missing | minor | host-root | verify |
+| R49 | transcript_pull / subagent_pull / fetch_local | partial | minor | host-root | verify |
+| R50 | skill_* cmds | missing | minor | host-root | verify |
+| R53 | Sandbox capability | partial | minor | host-root | verify |
+| X10 | dev autocommit (dev.committed) | missing | minor | host-tools | verify |
+
+## Host bug fixes (bugfix-parity.md)
+
+| id | bug | status@review | impact | lane | state |
+|---|---|---|---|---|---|
+| B4 | Switching model on a busy session blocked the caller. Messages sent during a host restart were lost. A re-sent | partial | blocker | host-session | verify |
+| B5 | Messages lost or delivered twice across root restarts (no ok-duplicate replay, welcome replay, bind wait); err | partial | blocker | host-session | verify |
+| B6 | Passive context lost on restart; only running sessions resumed (not ones with watches/jobs/children/queued); s | partial | blocker | host-session | verify |
+| B24 | Stream frames could be lost or reordered, resync didn't replay the live turn, and stalled streams went unnotic | partial | visible | host-session | verify |
+| B25 | The manager could not withdraw a stale action card, and a newer ref left duplicate cards | partial | visible | host-session | verify |
+| B27 | Lili's Stop was undone: manager/recovery resumed the stopped session; queued messages gave no reason | partial | visible | host-session | verify |
+| B28 | Watch guard hard-stopped on infra failures and never cleared; no reset | partial | visible | host-session | verify |
+| B29 | Topic left rootless when lock holder died; stale roots not relaunched | partial | visible | host-session | verify |
+| B30 | Delegation not bounded to named sessions/paths | partial | visible | host-session | verify |
+| B31 | Stale/rootless topics looked healthy, no Relaunch | partial | visible | host-root | verify |
+| B32 | Transcript rows misordered / duplicated live frames | partial | visible | host-root | verify |
+| B33 | Non-blocking asks (handoff, recovery, retry, blocking:false) were invisible in Needs-you/counts/inbox | partial | visible | host-tools | verify |
+| B34 | Prompt/git/context files leaked above project root; cwd lost on access edit; dev/ always writable | partial | visible | host-tools | verify |
+| B38 | Manager conversation, model and cost were lost on a pi to jcode root switch (and back) | still present | visible | host-session | verify |
+| B44 | The hub showed the requested model and effort, not jcode's real ones. Switches were invisible or silently drop | partial | visible | host-session | verify |
+| B48 | Messages sent while pi compacted were dropped; refused prompt reported success | still present | visible | host-session | verify |
+| B50 | Proposal card stuck after failed Start; card cancel did not resolve; revising lock never expired | partial | visible | host-session | verify |
+| B63 | Restart stopgaps: dirty scans ran on finished sessions, hosts restarted repeatedly per deploy, bg tasks weren' | not applicable / partial | minor | host-session | verify |
+| B68 | Relaunched root died when its manager session was busy at start, and a deploy approved during the relaunch kil | not applicable / partial | minor | host-session | verify |
+| B77 | TUI ask/access dialogs stayed open after resolution elsewhere and late answer applied twice; plain-string opti | not applicable / partial | minor | host-tools | verify |
+| B83 | Host signal deaths were reported as anonymous exits, and hosts weren't detached (setsid), so a killed root too | partial | minor | host-session | verify |
+| B84 | Under a jcode root, children stayed pi, a resumed jcode child opened in the wrong home after a harness switch, | partial | minor | host-session | verify |
+| B85 | Recovery asked Lili about in-doubt effects; finished sessions got Retry/Stop cards after crash | partial | minor | host-session | verify |
+| B86 | Rename lost on stale snapshot/hello; renamed topic lost dev/topics folder | partial | minor | host-session | verify |
+| B87 | Tool result lost its call row when page window split the pair | partial | minor | host-root | verify |
+| B88 | write/edit args and tool-call args truncated too hard; edit diff lost | partial | minor | host-tools | verify |
+| B89 | Context usage was not shown | still present | minor | host-session | verify |
+
+## Hub features (hub-parity-review/parity.md)
+
+| # | area | feature | status | lane | state |
+|---|---|---|---|---|---|
+| 6 | Pages | report.json export | missing | hub-pages | verify |
+| 7 | Pages | Result page /r/{rid} | missing | hub-pages | verify |
+| 14 | Pages | Global settings page /settings | missing | hub-pages | verify |
+| 15 | Pages | Topic settings page /t/{tid}/settings | missing | hub-pages | verify |
+| 16 | Pages | Cost page /t/{tid}/cost | missing | hub-pages | verify |
+| 17 | Pages | Build page /t/{tid}/build (worktrees, gates, suggestions, revert) | missing | hub-pages | verify |
+| 18 | Pages | Grants page (allow/create/revoke) | missing | hub-pages | verify |
+| 19 | Pages | Policies / access page | partial | hub-pages | verify |
+| 20 | Pages | Audit page + undo | missing | hub-pages | verify |
+| 21 | Pages | Compare page /compare | partial | hub-pages | verify |
+| 22 | Pages | Metrics view | partial | hub-pages | verify |
+| 23 | Pages | Docs view/edit | missing | hub-pages | verify |
+| 24 | Pages | Evals page | missing | hub-pages | verify |
+| 25 | Pages | Sandbox page | missing | hub-pages | verify |
+| 27 | Pages | Archive list (archived topics/sessions, unarchive) | partial | hub-pages | verify |
+| 28 | Pages | Subagents page | partial | hub-pages | verify |
+| 29 | Pages | Tool output full view | partial | hub-pages | verify |
+| 30 | Pages | Diff view /diff | partial | hub-pages | verify |
+| 31 | Pages | Markdown blob view /md/{sha} | missing | hub-pages | verify |
+| 33 | Pages | Offline page | missing | hub-pages | verify |
+| 34 | Pages | Admin ops /admin/* | partial | hub-pages | verify |
+| 37 | Pages | Mode sheet, ideas, cycles, prompts | missing | hub-pages | verify |
+| 49 | Topic head | Online/offline pill, host, model, cost | partial | hub-pages | verify |
+| 50 | Topic head | Stale release chip + Relaunch now | partial | hub-pages | verify |
+| 53 | Topic head | Presence I am here / away / auto | missing | hub-pages | verify |
+| 56 | Topic head | Digest (what happened while away) | missing | hub-pages | verify |
+| 57 | Topic settings | Auto relaunch toggle | missing | hub-pages | verify |
+| 58 | Topic settings | Auto-approve routine starts toggle | missing | hub-pages | verify |
+| 59 | Topic settings | Delegation settings | missing | hub-pages | verify |
+| 60 | Topic settings | Per-topic session models | missing | hub-pages | verify |
+| 64 | Session view | Archived chip (session / topic) | partial | hub-session | verify |
+| 68 | Session view | Delete session | missing | hub-session | verify |
+| 69 | Session view | Archive all completed | missing | hub-session | verify |
+| 72 | Session view | Context usage indicator | missing | hub-session | verify |
+| 74 | Transcript | Live streaming partial | partial | hub-session | verify |
+| 82 | Transcript | Seen/unread markers | missing | hub-session | verify |
+| 85 | Composer | Ctrl/Cmd+Enter to send | partial | hub-session | verify |
+| 87 | Composer | Optimistic pending bubbles + Retry/Resend kept | partial | hub-session | verify |
+| 90 | Composer | Command chips | missing | hub-session | verify |
+| 94 | Cards | Ask withdraw | missing | hub-session | verify |
+| 98 | Cards | Grant ask cards (allow once/standing) | partial | hub-session | verify |
+| 99 | Cards | Assumption keep/override | missing | hub-session | verify |
+| 100 | Cards | Intent resolve | missing | hub-session | verify |
+| 101 | Cards | Recovery latest/apply | missing | hub-session | verify |
+| 102 | Cards | Guard reset | missing | hub-session | verify |
+| 103 | Cards | Command resend | missing | hub-session | verify |
+| 112 | Settings | Data saver auto/on/off | missing | hub-pages | verify |
+| 113 | Settings | Default session models per mode | missing | hub-pages | verify |
+| 114 | Settings | Workstations list, add token, revoke | missing | hub-pages | verify |
+| 115 | Settings | Pair page approve/deny (/pair) | missing | hub-pages | verify |
+| 116 | Settings | Account: password change, sessions, sign out everywhere | partial | hub-pages | verify |
+| 118 | Settings | About: db size, last backup | missing | hub-pages | verify |
+| 120 | Keyboard | Session list nav ↑↓ j/k, Enter, ←, Home/End | missing | hub-session | verify |
+| 121 | Keyboard | M reply, R report, ? help | missing | hub-session | verify |
+| 124 | PWA | Manifest, installable, apple meta | missing | hub-session | verify |
+| 125 | PWA | Service worker app-shell + page cache | missing | hub-session | verify |
+| 126 | Notifications | Tab title / favicon badge for needs-you | partial | hub-session | verify |
+| 130 | Realtime | Reconnect + replay without loss | partial | hub-session | verify |
+| 132 | Realtime | Multi-tab shared SSE | partial | hub-session | verify |
+| 137 | API | /api tree/topics/nodes/feed/transcript/inbox/asks JSON | missing | hub-pages | verify |
+| 139 | API | /metrics (prometheus) | partial | hub-pages | verify |
+| 142 | API | Hosts add/delete HTTP | missing | hub-pages | verify |
+
+## Hub bug fixes (bugfixes.md)
+
+| id | bug | status | lane | state |
+|---|---|---|---|---|
+| H2 | Ctrl+Enter after picking a model re-applied the model instead of sending | partial | hub-session | verify |
+| H3 | Stream frames could be lost silently; no replay of the live turn on resync, no stalled-stream flag | partial | hub-session | verify |
+| H19 | Underscores in words/paths (__init__.py, __dunders__) rendered as emphasis | partial | hub-session | verify |
+| H25 | Chevrons did not follow real fold state | partial | hub-session | verify |
+| H27 | Re-rendered tool card lost Show all / Raw state | partial | hub-session | verify |
+| H29 | Live copy dropped before committed entry arrived (vanish/reappear) | still-present | hub-session | verify |
+| H41 | Deleting newest topic broke rowid monotonicity, kept ingesting its frames | partial | hub-session | verify |
+| H42 | Malformed numbers gave 500 instead of 400 | partial | hub-session | verify |
+| H52 | Composer image thumbnail did not resolve (JPEG copy dropped) | partial | hub-session | verify |
+| H56 | Details did not close menu; any topic id relayed a post | partial | hub-session | verify |
+
+## Hub robustness (robustness.md)
+
+| # | item | lane | state |
+|---|---|---|---|
+| 1 | Store wedge: all reads are serialized on the single writer GenServer (EXCLUSIVE lock, busy_timeout 0), so one  | p10-store | open |
+| 2 | An external sqlite client on core.db blocks the hub whenever it has to reacquire the lock (boot, failover, reo | p10-store | open |
+| 3 | Cold start takes 15 to 75 s. If the store is busy at boot, the checkpoint read times out and causes a full pro | p10-coldstart | open |
+| 4 | Hot reload invalidates closures held by live processes, causing BadFunctionError in LiveView hooks and Edge.Ru | p10-ops | open |
+| 5 | Hot reload changes the assigns shape of LiveViews that are already running, causing KeyError crashes and a rem | p10-ops | open |
+| 6 | A mount can exit on a slow store: `Task.await(t, 5_000)` covers `Timeline.cards`, which makes about 7 sequenti | hub-session | open |
+| 7 | Bad release caused a crash loop | - | done (db7afaf boot check + restart rollback) |
+| 8 | Text streaming re-sends the whole partial on every delta (O(n²) bytes), and every SessionLive in a topic recei | hub-session | open |
+| 9 | Plain HTTP on 0.0.0.0:8442 exposes the login form and session cookie to anyone on the LAN, with no brute-force | hub-pages | open |
+| 10 | Dist cookie and secret_key_base are readable from sandboxes (RCE into the hub) | - | done 50c9484 (lane-sec) |
+| 11 | Session restart storm on a bad cwd | host-session | open |
+| 12 | Static assets are served uncompressed with no max-age | hub-pages | open |
+| 13 | Stale git index.lock (L-7JGF-0092) | - | done f1e944f (git-lock) |
+| 14 | Load-older grows the DOM without bound, and the client MutationObserver runs on every mutation | hub-session | open |
+| 15 | Multi-tab drafts are last-writer-wins | hub-session | open |
