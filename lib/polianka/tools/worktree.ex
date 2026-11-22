@@ -1,0 +1,969 @@
+defmodule Polianka.Tools.Worktree do
+  @moduledoc """
+  `hub_worktree` and `hub_git` on the edge: a port of TS `ext/src/build/worktree.ts`
+  (WorktreeManager), `ext/src/build/hubgit.ts` (HubGit) and the tool cases in
+  `ext/src/runtime/root.ts:4680-4695,4838-4906`.
+
+  Layout (as in TS): the root folder `root` holds `dev/`; worktrees live in
+  `<root>/dev/worktrees/<name>` on branch `polianka/wt/<topic>/<name>`; the registry is
+  `<root>/dev/topics/<topic>/worktrees.json` (`polianka.worktrees/1`), merges are logged to
+  `merges.jsonl` next to it, and land/merge hold the lock dir `<root>/dev/.land.lock`.
+
+  `create` takes a ready spare from `Polianka.Worktrees` (the spare pool; ~0.3 s) when the
+  base is the main tip, and otherwise falls back to `worktree add --no-checkout` + a
+  parallel checkout, exactly like TS.
+
+  ctx keys used (all optional except `:session_id`, `:topic`): `:cwd`, `:role`,
+  `:wt_root` (root folder; default the parent of the cwd's main checkout), `:root_sid`,
+  `:lineage` (ancestor session ids), `:descendant?` (`fn owner_sid -> bool end`),
+  `:emit` (`fn type, sid, payload, takeaway end`), `:owner_pid` (pool lease owner),
+  `:on_landed` (`fn info -> any end`).
+  """
+  alias Polianka.Worktrees.Git
+
+  @purposes ~w(experiment suggestion fix)
+  @strategies ~w(ff merge rebase squash)
+  @diff_cap 200 * 1024
+  @dep_links ["node_modules", "ext/node_modules", "e2e/node_modules", "hub/.pixi", "deps", ".pixi"]
+  @parallel ["-c", "checkout.workers=32", "-c", "checkout.thresholdForParallelism=64"]
+  @git_ro ~w(log diff show status rev-parse ls-files ls-tree blame grep describe shortlog reflog cat-file
+             rev-list merge-base name-rev show-ref for-each-ref whatchanged count-objects check-ignore var help version --version)
+  @max_out 24_000
+  @long 600_000
+
+  defmodule Fail do
+    defexception [:code, :message]
+  end
+
+  @doc "The `ctx.worktree` callback: `{:ok, text} | {:error, text}`."
+  def tool(ctx, args) do
+    case run(ctx, args) do
+      {:ok, %{"text" => t}} -> {:ok, t}
+      e -> e
+    end
+  end
+
+  @doc "`{:ok, %{\"text\" => t, \"details\" => d}} | {:error, \"code: message\"}`."
+  def run(ctx, args) do
+    args = args || %{}
+    {text, details} = if args["git"], do: hub_git(ctx, Map.delete(args, "git")), else: hub_worktree(ctx, args)
+    {:ok, %{"text" => text, "details" => details}}
+  rescue
+    e in Fail -> {:error, "#{e.code}: #{e.message}"}
+  end
+
+  defp fail(code, msg), do: raise(Fail, code: code, message: msg)
+
+  # ------------------------------------------------------------------ tool cases (root.ts)
+
+  defp manager?(ctx), do: ctx[:role] in ["manager", "root"] or (ctx[:root_sid] != nil and ctx[:root_sid] == ctx.session_id)
+
+  defp hub_git(ctx, args) do
+    unless manager?(ctx), do: fail("refused", "hub_git is the manager's tool; sessions use hub_worktree")
+    op = to_string(args["op"] || "read")
+
+    case op do
+      "read" -> {git_read(ctx, List.wrap(args["args"]) |> Enum.map(&to_string/1)), %{}}
+      "apply" -> {git_apply(ctx, s(args["worktree"]), s(args["patch"])), %{}}
+      "commit" ->
+        w = git_must(ctx, s(args["worktree"]))
+        r = commit(ctx, w["name"], args["message"], nil)
+        {if(r.sha,
+            do: "Committed #{short(r.sha)} on #{w["name"]} (#{r.diff_files} files, #{r.diff_lines} lines vs base). Next: hub_git{op:\"land\", worktree:\"#{w["name"]}\", tests:\"…\"}.",
+            else: "Nothing to commit in #{w["name"]}."), %{}}
+      "land" ->
+        w = git_must(ctx, s(args["worktree"]))
+        r = land(ctx, w["name"], args["tests"], args["check"], nil)
+        {"Landed #{w["name"]} on #{r.main}: #{short(r.sha)} (#{r.commits} commit#{pl(r.commits)}, #{r.files} files, #{r.lines} lines). The worktree is removed. Deploy it: hub_action deploy #{short(r.sha)}.",
+         %{"sha" => r.sha, "main" => r.main}}
+      "merge" ->
+        r = merge(ctx, %{from: s(args["from"]), into: s(args["into"]), strategy: args["strategy"], message: args["message"], tests: args["tests"], check: args["check"], repo: args["repo"], node: nil})
+        if r.noop do
+          {"#{r.into} already contains #{r.from}: nothing to merge (#{short(r.sha)}).", %{"sha" => r.sha, "noop" => true}}
+        else
+          where = if r.checked_out_at, do: " (checked out at #{r.checked_out_at}; fast-forwarded there, its edits kept)", else: ""
+          next = if r.main, do: " It is on #{r.into}: deploy it with hub_action deploy #{short(r.sha)}.", else: ""
+          {"Merged #{r.from} into #{r.into} (#{r.strategy}): #{short(r.before)} → #{short(r.sha)}, #{r.commits} commit#{pl(r.commits)}, #{r.files} files, #{r.lines} lines#{if r.checked, do: "; your check passed on the result", else: ""}#{where}.#{next}",
+           %{"sha" => r.sha, "noop" => false}}
+        end
+      _ -> fail("invalid_args", "op: read|apply|commit|land|merge")
+    end
+  end
+
+  defp hub_worktree(ctx, args) do
+    sid = ctx.session_id
+
+    case to_string(args["op"] || "list") do
+      "create" ->
+        cwd = ctx[:cwd] || File.cwd!()
+        dir = if args["repo"], do: Path.expand(to_string(args["repo"]), cwd), else: cwd
+        w = create(ctx, %{name: s(args["name"]), base: args["base"], purpose: args["purpose"], owner: sid, cwd: dir})
+        rel = Path.relative_to(w["path"], root(ctx))
+        repo_rel = case Path.relative_to(w["repo"], root(ctx)) do r when r in ["", "."] -> "."; r -> r end
+        {"Worktree #{w["name"]} created at #{rel} (repo #{repo_rel}) on branch #{w["branch"]} (base #{short(w["base_commit"])}). It is writable now (no restart): cd #{rel} and edit/test there; node_modules and hub/.pixi are linked. Commit with hub_worktree{op:\"commit\", name:\"#{w["name"]}\", message}, and when tests pass hub_worktree{op:\"land\", name:\"#{w["name"]}\", tests:\"<what you ran>\"}.",
+         w}
+
+      "commit" ->
+        name = s(args["name"])
+        mine(ctx, name)
+        r = commit(ctx, name, args["message"], sid)
+        {if(r.sha, do: "Committed #{short(r.sha)} on #{name} (#{r.diff_files} files, #{r.diff_lines} lines vs base).", else: "Nothing to commit in #{name}."), smap(r)}
+
+      "diff" ->
+        r = diff(ctx, s(args["name"]), args["base"])
+        {"#{r.files} files, #{r.lines} lines#{if r.truncated, do: " (truncated; full diff at #{r.path})", else: ""}\n#{r.text}",
+         %{"files" => r.files, "lines" => r.lines, "truncated" => r.truncated, "path" => r.path}}
+
+      "list" ->
+        xs = list(ctx)
+        text =
+          if xs == [], do: "no worktrees",
+            else: Enum.map_join(xs, "\n", fn w -> "#{w["name"]} [#{w["purpose"]}] #{w["branch"]} owner #{w["owner"] || "-"}#{if w["dirty"], do: " · dirty", else: ""}#{if w["present"], do: "", else: " · missing"}" end)
+        {text, %{"worktrees" => xs}}
+
+      "land" ->
+        name = s(args["name"])
+        mine(ctx, name)
+        r = land(ctx, name, args["tests"], args["check"], sid)
+        if f = ctx[:on_landed], do: safe(fn -> f.(Map.merge(r, %{name: name, tests: args["tests"], node: sid})) end)
+        {"Landed #{name} on #{r.main}: #{short(r.sha)} (#{r.commits} commit#{pl(r.commits)}, #{r.files} files, #{r.lines} lines)#{if r.checked, do: "; your check passed after the rebase", else: ""}. The worktree is removed. The manager deploys main (hub_action deploy #{short(r.sha)}); say it is landed in your report.",
+         smap(r)}
+
+      "merge" ->
+        into = s(args["into"] || args["name"])
+        w = Enum.find(load(ctx), &(&1["name"] == into or &1["branch"] == into)) ||
+              fail("refused", "into must be one of your worktrees (name or branch), e.g. hub_worktree{op:\"merge\", from:\"main\", into:\"<worktree>\"}; merging into main is hub_worktree{op:\"land\"}, other targets are the manager's hub_git merge")
+        mine(ctx, w["name"])
+        r = merge(ctx, %{from: s(args["from"]), into: w["name"], strategy: args["strategy"], message: args["message"], tests: args["tests"], check: args["check"], repo: nil, node: sid})
+        if r.noop do
+          {"#{w["name"]} already contains #{r.from}: nothing to merge.", smap(r)}
+        else
+          {"Merged #{r.from} into #{w["name"]} (#{r.strategy}): #{short(r.before)} → #{short(r.sha)}, #{r.commits} commit#{pl(r.commits)}, #{r.files} files, #{r.lines} lines#{if r.checked, do: "; your check passed on the result", else: ""}. Your worktree is updated#{if r.checked_out_at, do: "", else: " (ref only)"}; run your tests again, commit if needed, then land.",
+           smap(r)}
+        end
+
+      "remove" ->
+        name = s(args["name"])
+        mine(ctx, name)
+        r = remove(ctx, name, false, sid, args["reason"])
+        if r.removed do
+          {"Worktree #{name} removed#{if r.branch_deleted, do: " (branch deleted)", else: " (branch kept)"}.", smap(r)}
+        else
+          {"Worktree #{name} has uncommitted work (#{Enum.join(Enum.take(r.files, 4), ", ")}); it was not removed. Commit what you want to keep (hub_worktree commit), or ask Lili to confirm deleting it.",
+           %{"removed" => false, "dirty" => true, "files" => r.files}}
+        end
+
+      _ ->
+        fail("invalid_args", "op: create|commit|diff|list|land|merge|remove")
+    end
+  end
+
+  defp mine(ctx, name) do
+    w = must(ctx, name)
+    o = w["owner"]
+    ok = manager?(ctx) or o in [nil, ctx.session_id] or o in List.wrap(ctx[:lineage]) or
+           (is_function(ctx[:descendant?], 1) and ctx.descendant?.(o) == true)
+    unless ok, do: fail("refused", "worktree #{name} belongs to #{o}")
+    w
+  end
+
+  # ------------------------------------------------------------------ paths and registry
+
+  @doc false
+  def root(ctx) do
+    ctx[:wt_root] || Application.get_env(:polianka, :worktree_root) ||
+      case main_checkout(ctx[:cwd] || File.cwd!()) do
+        nil -> ctx[:cwd] || File.cwd!()
+        top -> Path.dirname(top)
+      end
+  end
+
+  defp dev(ctx), do: Path.join(root(ctx), "dev")
+  defp wt_root(ctx), do: Path.join(dev(ctx), "worktrees")
+  defp topic_dir(ctx), do: Path.join([dev(ctx), "topics", ctx.topic])
+  defp reg_file(ctx), do: Path.join(topic_dir(ctx), "worktrees.json")
+  defp branch_of(ctx, name), do: "polianka/wt/#{ctx.topic}/#{name}"
+
+  @doc "The registry entries (string keys, TS shape)."
+  def load(ctx) do
+    with {:ok, b} <- File.read(reg_file(ctx)), {:ok, j} <- JSON.decode(b) do
+      case j do
+        l when is_list(l) -> l
+        %{"worktrees" => l} when is_list(l) -> l
+        _ -> []
+      end
+    else
+      _ -> []
+    end
+  end
+
+  defp save(ctx, list) do
+    f = reg_file(ctx)
+    File.mkdir_p!(Path.dirname(f))
+    tmp = f <> ".tmp#{System.unique_integer([:positive])}"
+    File.write!(tmp, JSON.encode!(%{"schema" => "polianka.worktrees/1", "worktrees" => list}))
+    File.rename!(tmp, f)
+  end
+
+  defp get(ctx, name), do: Enum.find(load(ctx), &(&1["name"] == name))
+
+  defp must(ctx, name), do: get(ctx, name) || fail("not_found", "no worktree named #{name} in this topic (hub_worktree{op:\"list\"})")
+
+  defp git_must(ctx, name),
+    do: (name != "" && get(ctx, name)) || fail("not_found", "no worktree named #{if name == "", do: "(none)", else: name}: create one first (hub_spawn a build session, which gets its own) or use hub_worktree{op:\"list\"} via a session; hub_git never writes main")
+
+  defp update(ctx, name, patch) do
+    list = load(ctx)
+    i = Enum.find_index(list, &(&1["name"] == name)) || fail("not_found", "no worktree named #{name}")
+    e = Map.merge(Enum.at(list, i), patch)
+    save(ctx, List.replace_at(list, i, e))
+    e
+  end
+
+  defp repo_of(ctx, w), do: w["repo"] || main_checkout(root(ctx)) || root(ctx)
+
+  defp payload(w, op, extra \\ %{}) do
+    Map.merge(%{"op" => op, "name" => w["name"], "path" => w["path"], "branch" => w["branch"], "base_commit" => w["base_commit"],
+      "node" => w["owner"], "purpose" => w["purpose"], "diff_lines" => w["diff_lines"] || 0, "diff_files" => w["diff_files"] || 0}, extra)
+  end
+
+  defp emit(ctx, sid, payload, takeaway) do
+    if f = ctx[:emit], do: safe(fn -> f.("worktree.changed", sid, payload, takeaway) end)
+  end
+
+  # ------------------------------------------------------------------ repo resolution
+
+  # the main checkout of the repo containing `dir` (a worktree resolves to its main checkout,
+  # so the spare pool, keyed by the main checkout, is shared)
+  defp main_checkout(dir) do
+    case Git.run(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"], timeout: 10_000) do
+      {:ok, out} ->
+        cd = String.trim(out)
+        if Path.basename(cd) == ".git", do: Path.dirname(cd), else: toplevel(dir)
+      _ -> nil
+    end
+  end
+
+  defp toplevel(dir) do
+    case Git.run(dir, ["rev-parse", "--show-toplevel"], timeout: 10_000) do
+      {:ok, out} -> String.trim(out)
+      _ -> nil
+    end
+  end
+
+  defp real(p), do: p |> Path.expand() |> realpath()
+
+  defp realpath(p) do
+    case System.cmd("realpath", ["-m", p], stderr_to_stdout: true) do
+      {o, 0} -> String.trim(o)
+      _ -> p
+    end
+  rescue
+    _ -> p
+  end
+
+  defp resolve_repo(ctx, dir) do
+    root = real(root(ctx))
+    from = Path.expand(dir || root(ctx), root(ctx))
+    unless File.dir?(from), do: fail("bad_repo", "#{from} is not a directory")
+    inside = fn p -> p == root or String.starts_with?(p, root <> "/") end
+    unless inside.(real(from)), do: fail("bad_repo", "#{from} is outside the root folder (#{root})")
+    top = main_checkout(from) || fail("not_a_git_repo", "#{from} is not inside a git repo; worktrees need one. Run from the repo's folder or pass repo:<dir inside the repo>")
+    unless inside.(real(top)), do: fail("bad_repo", "the git repo of #{from} is #{top}, outside the root folder (#{root})")
+    top
+  end
+
+  # ------------------------------------------------------------------ create
+
+  @doc false
+  def create(ctx, a) do
+    name = a.name
+    unless slug?(name, 48), do: fail("bad_name", "name: a slug (a-z, 0-9, . _ -), at most 48 chars")
+    purpose = a[:purpose] || "experiment"
+    unless purpose in @purposes, do: fail("bad_purpose", "purpose: one of #{Enum.join(@purposes, ", ")}")
+    if get(ctx, name), do: fail("exists", "worktree #{name} already exists (hub_worktree{op:\"list\"})")
+    repo = resolve_repo(ctx, a[:cwd])
+    path = Path.join(wt_root(ctx), name)
+    if File.exists?(path), do: fail("exists", "#{path} already exists on disk")
+    b = a[:base] || "HEAD"
+    base =
+      case Git.run(repo, ["rev-parse", "--verify", b <> "^{commit}"], timeout: 10_000) do
+        {:ok, o} -> String.trim(o)
+        {:error, e} -> fail("bad_base", "base #{b} is not a commit: #{detail(e)}")
+      end
+    branch = branch_of(ctx, name)
+    File.mkdir_p!(wt_root(ctx))
+    from_spare = add_tree(ctx, repo, path, branch, base)
+    w = %{"name" => name, "path" => path, "branch" => branch, "base_commit" => base, "owner" => a[:owner], "purpose" => purpose,
+      "created_at" => DateTime.utc_now() |> DateTime.to_iso8601(), "repo" => repo, "last_commit" => nil, "suggestion" => nil,
+      "diff_lines" => 0, "diff_files" => 0}
+    save(ctx, load(ctx) ++ [w])
+    link_deps(repo, path)
+    emit(ctx, w["owner"], payload(w, "created"), "worktree #{name} created (#{purpose})")
+    Map.put(w, "from_spare", from_spare)
+  end
+
+  # the spare pool first (a `worktree move` + `git branch`, no checkout); git directly when
+  # the pool is not running, has no main branch, or fails
+  defp add_tree(ctx, repo, path, branch, base) do
+    pool =
+      try do
+        owner = ctx[:owner_pid] || Process.whereis(Polianka.Worktrees) || self()
+        case Polianka.Worktrees.spawn(repo, path, branch, base: base, owner: owner) do
+          {:ok, %{path: _} = i} -> {:ok, i}
+          {:pending, h} -> Polianka.Worktrees.await(repo, h, @long)
+          {:ok, h} -> Polianka.Worktrees.await(repo, h, @long)
+          e -> e
+        end
+      rescue
+        e -> {:error, e}
+      catch
+        _, e -> {:error, e}
+      end
+
+    case pool do
+      {:ok, %{path: _} = i} -> Map.get(i, :from_spare, false)
+      _ ->
+        if File.exists?(path) and not File.exists?(Path.join(path, ".git")), do: File.rm_rf(path)
+        with {:ok, _} <- Git.run(repo, ["worktree", "add", "-q", "--no-checkout", "-b", branch, path, base], timeout: @long),
+             {:ok, _} <- Git.run(path, @parallel ++ ["checkout", "-q", "-f"], timeout: @long) do
+          false
+        else
+          {:error, e} -> fail("git_failed", "git worktree add failed: #{detail(e)}")
+        end
+    end
+  end
+
+  # a fresh worktree has no dependencies: link them from the checkout and exclude the links
+  defp link_deps(repo, path) do
+    linked =
+      for rel <- @dep_links, src = Path.join(repo, rel), dst = Path.join(path, rel),
+          File.exists?(src), not File.exists?(dst), File.dir?(Path.dirname(dst)),
+          File.ln_s(src, dst) == :ok, do: rel
+
+    if linked != [] do
+      case Git.run(repo, ["rev-parse", "--git-path", "info/exclude"], timeout: 10_000) do
+        {:ok, o} ->
+          f = Path.expand(String.trim(o), repo)
+          cur = case File.read(f) do {:ok, c} -> c; _ -> "" end
+          have = cur |> String.split("\n") |> Enum.map(&String.trim/1) |> MapSet.new()
+          add = linked |> Enum.map(&("/" <> &1)) |> Enum.reject(&MapSet.member?(have, &1))
+          if add != [] do
+            File.mkdir_p(Path.dirname(f))
+            sep = if cur != "" and not String.ends_with?(cur, "\n"), do: "\n", else: ""
+            File.write(f, "#{sep}# polianka: worktree dependency links\n#{Enum.join(add, "\n")}\n", [:append])
+          end
+        _ -> :ok
+      end
+    end
+
+    linked
+  end
+
+  # ------------------------------------------------------------------ commit / diff / list
+
+  @doc false
+  def commit(ctx, name, message, node) do
+    w = must(ctx, name)
+    msg = case String.trim(to_string(message || "")) do "" -> "Save work in progress"; m -> m end
+    gitok!(w["path"], ["add", "-A"], "git_failed")
+
+    case Git.code(w["path"], ["diff", "--cached", "--quiet"]) do
+      {:ok, 0, _} ->
+        st = stats(w, nil)
+        %{sha: nil, diff_lines: st.lines, diff_files: st.files, nothing: true}
+
+      _ ->
+        case Git.run(w["path"], ["commit", "-q", "--no-verify", "-m", msg], timeout: 120_000) do
+          {:ok, _} -> :ok
+          {:error, e} -> fail("commit_failed", "git commit failed in #{name}: #{detail(e)}")
+        end
+        sha = gitok!(w["path"], ["rev-parse", "HEAD"])
+        s = shortstat(w["path"], [w["base_commit"], "HEAD"])
+        ent = update(ctx, name, %{"last_commit" => sha, "diff_lines" => s.ins + s.del, "diff_files" => s.files})
+        safe(fn -> Polianka.Worktrees.Dirty.refresh(w["path"]) end)
+        emit(ctx, node || w["owner"], payload(ent, "committed", %{"sha" => sha}), "worktree #{name} committed #{String.slice(sha, 0, 8)}")
+        %{sha: sha, diff_lines: ent["diff_lines"], diff_files: ent["diff_files"]}
+    end
+  end
+
+  # git with a throwaway index that has the whole working tree staged (untracked included)
+  defp with_full_index(w, fun) do
+    idx = gitok!(w["path"], ["rev-parse", "--git-path", "index"]) |> Path.expand(w["path"])
+    tmp = Path.join(System.tmp_dir!(), "pk-wt-index-#{System.unique_integer([:positive])}")
+    try do
+      if File.exists?(idx), do: File.cp!(idx, tmp)
+      env = [{"GIT_INDEX_FILE", tmp}]
+      case Git.run(w["path"], ["add", "-A"], env: env, timeout: 120_000) do
+        {:ok, _} -> fun.(env)
+        {:error, e} -> fail("git_failed", detail(e))
+      end
+    after
+      File.rm(tmp)
+    end
+  end
+
+  defp stats(w, base) do
+    with_full_index(w, fn env ->
+      {:ok, o} = Git.run(w["path"], ["diff", "--cached", "--shortstat", base || w["base_commit"]], env: env, timeout: 120_000)
+      s = parse_shortstat(o)
+      %{lines: s.ins + s.del, files: s.files}
+    end)
+  end
+
+  @doc false
+  def diff(ctx, name, base) do
+    w = must(ctx, name)
+    text = with_full_index(w, fn env ->
+      case Git.run(w["path"], ["diff", "--cached", "--binary", base || w["base_commit"]], env: env, timeout: 120_000) do
+        {:ok, o} -> o
+        {:error, e} -> fail("git_failed", detail(e))
+      end
+    end)
+    st = stats(w, base)
+    bytes = byte_size(text)
+    if bytes <= @diff_cap do
+      %{text: text, bytes: bytes, truncated: false, path: nil, lines: st.lines, files: st.files}
+    else
+      out = Path.join([dev(ctx), "sessions", to_string(w["owner"] || "root"), "wt-#{w["name"]}.diff"])
+      File.mkdir_p!(Path.dirname(out))
+      File.write!(out, text)
+      %{text: binary_part(text, 0, 8000) <> "\n… (#{bytes} bytes; full diff in #{out})\n", bytes: bytes, truncated: true, path: out, lines: st.lines, files: st.files}
+    end
+  end
+
+  @doc "Uncommitted paths (porcelain, incl. untracked) of a worktree path."
+  def dirty_files(path) do
+    case Git.run(path, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], timeout: 60_000) do
+      {:ok, o} -> parse_porcelain(String.split(o, <<0>>), [])
+      _ -> []
+    end
+  end
+
+  defp parse_porcelain([], acc), do: Enum.reverse(acc)
+  defp parse_porcelain([e | rest], acc) when byte_size(e) < 4, do: parse_porcelain(rest, acc)
+  defp parse_porcelain([<<x, _, _, f::binary>> | rest], acc) when x in [?R, ?C], do: parse_porcelain(Enum.drop(rest, 1), [f | acc])
+  defp parse_porcelain([<<_, _, _, f::binary>> | rest], acc), do: parse_porcelain(rest, [f | acc])
+
+  defp git_worktrees(repo) do
+    case Git.run(repo, ["worktree", "list", "--porcelain"], timeout: 60_000) do
+      {:ok, o} ->
+        o
+        |> String.split("\n")
+        |> Enum.reduce([], fn
+          "worktree " <> p, acc -> [%{path: p, branch: nil, head: nil, prunable: false} | acc]
+          "branch " <> b, [c | acc] -> [%{c | branch: String.replace_prefix(b, "refs/heads/", "")} | acc]
+          "HEAD " <> h, [c | acc] -> [%{c | head: h} | acc]
+          "prunable" <> _, [c | acc] -> [%{c | prunable: true} | acc]
+          _, acc -> acc
+        end)
+        |> Enum.reverse()
+      _ -> []
+    end
+  end
+
+  @doc false
+  def list(ctx) do
+    entries = load(ctx)
+    repos = entries |> Enum.map(&repo_of(ctx, &1)) |> Enum.uniq()
+    present = for r <- repos, g <- git_worktrees(r), not g.prunable, into: MapSet.new(), do: real(g.path)
+    Enum.map(entries, fn w ->
+      p = MapSet.member?(present, real(w["path"]))
+      Map.merge(w, %{"present" => p, "dirty" => p and dirty_files(w["path"]) != []})
+    end)
+  end
+
+  # ------------------------------------------------------------------ land / merge
+
+  defp main_branch(repo) do
+    case Git.code(repo, ["symbolic-ref", "--short", "-q", "HEAD"]) do
+      {:ok, 0, o} -> case String.trim(o) do "" -> nil; b -> b end
+      _ -> nil
+    end
+  end
+
+  defp with_land_lock(ctx, fun) do
+    lock = Path.join(dev(ctx), ".land.lock")
+    File.mkdir_p!(dev(ctx))
+    take = fn ->
+      case File.mkdir(lock) do
+        :ok -> File.write(Path.join(lock, "owner"), "#{System.pid()} #{System.os_time(:millisecond)}\n"); true
+        _ -> false
+      end
+    end
+    unless take.() do
+      age = case File.stat(lock, time: :posix) do {:ok, st} -> System.os_time(:second) - st.mtime; _ -> 0 end
+      if age > 600 do
+        File.rm_rf(lock)
+        unless take.(), do: fail("busy", "another land or merge is running; retry in a minute")
+      else
+        fail("busy", "another land or merge is running (the checkout is locked while it rebases and fast-forwards); retry in a minute")
+      end
+    end
+    try do
+      fun.()
+    after
+      File.rm_rf(lock)
+    end
+  end
+
+  defp run_check(cmd, dir, timeout \\ 120_000) do
+    case MuonTrap.cmd("sh", ["-c", cmd], cd: dir, stderr_to_stdout: true, timeout: timeout) do
+      {_, 0} -> :ok
+      {out, :timeout} -> {:error, " (timed out)", out}
+      {out, code} -> {:error, " (exit #{code})", out}
+    end
+  end
+
+  defp tail(out), do: out |> String.trim() |> String.split("\n") |> Enum.take(-25) |> Enum.join("\n")
+
+  @doc false
+  def land(ctx, name, tests, check, node) do
+    w = must(ctx, name)
+    repo = repo_of(ctx, w)
+    tests = String.trim(to_string(tests || ""))
+    check = if check in [nil, ""], do: nil, else: to_string(check)
+    if tests == "" and check == nil, do: fail("tests_required", "say what you ran: hub_worktree{op:\"land\", name:\"#{name}\", tests:\"<the suites that passed, e.g. ext 906 pass, e2e 124 pass>\"} (or check:\"<command>\" to have it run in the worktree first)")
+    main = main_branch(repo) || fail("no_main", "the checkout of #{repo} is on a detached HEAD; land needs a branch to fast-forward")
+    dirty = dirty_files(w["path"])
+    if dirty != [], do: fail("dirty", "#{name} has uncommitted work (#{Enum.join(Enum.take(dirty, 4), ", ")}#{if length(dirty) > 4, do: ", …", else: ""}). Next: hub_worktree{op:\"commit\", name:\"#{name}\", message:\"<one line>\"}, then land again.")
+
+    with_land_lock(ctx, fn ->
+      {sha, before} = land_loop(w, repo, main, check, 0)
+      s = shortstat(repo, [before, sha])
+      commits = count(repo, "#{before}..#{sha}")
+      update(ctx, name, %{"landed_sha" => sha, "last_commit" => sha, "diff_lines" => s.ins + s.del, "diff_files" => s.files})
+      rm = remove(ctx, name, false, node || w["owner"], "landed")
+      safe(fn -> Polianka.Worktrees.main_moved(repo) end)
+      %{sha: sha, main: main, files: s.files, lines: s.ins + s.del, commits: commits, checked: check != nil, removed: rm.removed}
+    end)
+  end
+
+  defp land_loop(w, repo, main, check, attempt) do
+    case Git.code(w["path"], ["rebase", main], timeout: @long) do
+      {:ok, 0, _} -> :ok
+      _ ->
+        files = conflict_files(w["path"])
+        Git.code(w["path"], ["rebase", "--abort"])
+        fail("conflict", "rebasing #{w["branch"]} on #{main} conflicts in #{files}. Nothing changed (the rebase was aborted). Next: hub_worktree{op:\"create\", name:\"#{w["name"]}-2\"} from the new #{main}, port your change (hub_worktree{op:\"diff\", name:\"#{w["name"]}\"} shows it), commit and land the new one.")
+    end
+
+    if check do
+      case run_check(check, w["path"]) do
+        :ok -> :ok
+        {:error, why, out} -> fail("tests_failed", "check `#{check}` failed#{why} after rebasing on #{main}; nothing landed. Fix, commit, land again.\n#{tail(out)}")
+      end
+    end
+
+    before = gitok!(repo, ["rev-parse", "HEAD"])
+    case Git.code(repo, ["merge", "--ff-only", w["branch"]], timeout: @long) do
+      {:ok, 0, _} -> {gitok!(repo, ["rev-parse", "HEAD"]), before}
+      {_, _, out} ->
+        moved = not ancestor?(repo, main, w["branch"])
+        if moved and attempt < 2, do: land_loop(w, repo, main, check, attempt + 1),
+          else: fail("ff_failed", "fast-forwarding #{main} to #{w["branch"]} failed: #{first_lines(out, 6)}. The shared checkout may have another session's uncommitted edits on the same files; wait for them to commit, then land again.")
+      _ -> fail("ff_failed", "fast-forwarding #{main} to #{w["branch"]} timed out")
+    end
+  end
+
+  defp conflict_files(dir) do
+    case Git.run(dir, ["diff", "--name-only", "--diff-filter=U"]) do
+      {:ok, o} -> case String.split(o, "\n", trim: true) do [] -> "some files"; xs -> Enum.join(xs, ", ") end
+      _ -> "some files"
+    end
+  end
+
+  defp branch_hint(repo) do
+    case Git.run(repo, ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads"]) do
+      {:ok, o} ->
+        case String.split(o, "\n", trim: true) do
+          [] -> "no local branches"
+          xs -> "branches: " <> Enum.join(Enum.take(xs, 8), ", ") <> if(length(xs) > 8, do: ", …", else: "")
+        end
+      _ -> "no local branches"
+    end
+  end
+
+  defp resolve_side(ctx, repo, ref, side) do
+    r = String.trim(to_string(ref || ""))
+    if r == "", do: fail("bad_args", "#{side}: a branch, a worktree name#{if side == :from, do: ", a tag or a sha", else: ""}")
+    if Regex.match?(~r/[\s\x00]/, r) or String.starts_with?(r, "-"), do: fail("bad_args", "#{side}: #{inspect(r)} is not a ref")
+    w = get(ctx, r)
+    branch = if w && repo_of(ctx, w) == repo, do: w["branch"], else: String.replace_prefix(r, "refs/heads/", "")
+    case Git.code(repo, ["rev-parse", "--verify", "-q", "refs/heads/#{branch}^{commit}"]) do
+      {:ok, 0, o} -> %{label: branch, branch: branch, commit: String.trim(o)}
+      _ ->
+        if side == :into, do: fail("unknown_ref", "into: no local branch or worktree named #{r} in #{Path.basename(repo)} (#{branch_hint(repo)}). The target must be a branch; to start one: hub_worktree{op:\"create\", name, base}.")
+        case Git.code(repo, ["rev-parse", "--verify", "-q", "#{r}^{commit}"]) do
+          {:ok, 0, o} -> %{label: r, branch: nil, commit: String.trim(o)}
+          _ -> fail("unknown_ref", "from: #{r} is not a branch, worktree, tag or commit in #{Path.basename(repo)} (#{branch_hint(repo)}).")
+        end
+    end
+  end
+
+  defp with_temp_tree(repo, sha, link?, fun) do
+    dir = Path.join(realpath(System.tmp_dir!()), "pk-merge-#{System.unique_integer([:positive])}-#{:erlang.phash2(make_ref())}")
+    case Git.run(repo, ["worktree", "add", "-q", "--detach", dir, sha], timeout: @long) do
+      {:ok, _} -> :ok
+      {:error, e} -> fail("git_failed", "could not create a temporary worktree: #{detail(e)}")
+    end
+    try do
+      if link?, do: link_deps(repo, dir)
+      fun.(dir)
+    after
+      case Git.run(repo, ["worktree", "remove", "--force", dir], timeout: @long) do
+        {:ok, _} -> :ok
+        _ -> File.rm_rf(dir)
+      end
+      Git.run(repo, ["worktree", "prune"])
+    end
+  end
+
+  defp conflict_of(dir, label, into, what),
+    do: %Fail{code: "conflict", message: "#{what} #{label} into #{into} conflicts in #{conflict_files(dir)}. Nothing changed (the merge ran in a temporary worktree and was aborted; no ref moved). Next: resolve it on a branch of your own: hub_worktree{op:\"merge\", from:\"#{into}\", into:\"<your worktree>\"} fixes the conflicts there, commit, then merge again."}
+
+  @doc false
+  def merge(ctx, a) do
+    strategy = a[:strategy] || "merge"
+    strategy = if strategy == "", do: "merge", else: to_string(strategy)
+    unless strategy in @strategies, do: fail("bad_args", "strategy: one of #{Enum.join(@strategies, ", ")} (default merge: a fast-forward when the target is simply behind, else a merge commit)")
+    named = get(ctx, to_string(a.into)) || get(ctx, to_string(a.from))
+    repo =
+      cond do
+        a[:repo] -> resolve_repo(ctx, Path.expand(to_string(a.repo), ctx[:cwd] || root(ctx)))
+        named -> repo_of(ctx, named)
+        true -> default_repo(ctx)
+      end
+    from = resolve_side(ctx, repo, a.from, :from)
+    into = resolve_side(ctx, repo, a.into, :into)
+    if from.branch && from.branch == into.branch, do: fail("bad_args", "from and into are the same branch (#{into.label})")
+    tests = String.trim(to_string(a[:tests] || ""))
+    check = if a[:check] in [nil, ""], do: nil, else: to_string(a.check)
+    main = main_branch(repo)
+    if into.branch == main and tests == "" and check == nil, do: fail("tests_required", "#{into.label} is the checkout's main branch: say what you ran: {tests:\"<the suites that passed, e.g. ext 906 pass, e2e 124 pass>\"} (or check:\"<command>\" to have it run on the merged result first)")
+    msg0 = if strategy == "squash", do: "Squash #{from.label} into #{into.label}", else: "Merge #{from.label} into #{into.label}"
+    message = case String.trim(to_string(a[:message] || "")) do "" -> msg0; m -> m end
+    st = %{repo: repo, from: from, into: into, strategy: strategy, message: message, check: check, main: main, tests: tests, node: a[:node]}
+    with_land_lock(ctx, fn -> merge_loop(ctx, st, 0) end)
+  end
+
+  defp default_repo(ctx) do
+    resolve_repo(ctx, nil)
+  rescue
+    _ in Fail ->
+      known = known_repos(ctx)
+      case known do
+        [one] -> one
+        _ -> fail("bad_repo", "which repo? #{if known != [], do: "known: #{Enum.map_join(known, ", ", &Path.basename/1)}; ", else: ""}pass repo:<a dir inside it>")
+      end
+  end
+
+  defp known_repos(ctx) do
+    reg = for w <- load(ctx), w["repo"], do: w["repo"]
+    r = root(ctx)
+    kids =
+      case File.ls(r) do
+        {:ok, xs} -> for d <- xs, not String.starts_with?(d, "."), d not in ["dev", "node_modules"], File.exists?(Path.join([r, d, ".git"])), do: Path.join(r, d)
+        _ -> []
+      end
+    ((reg ++ [main_checkout(r)] ++ Enum.map(kids, &main_checkout/1)) |> Enum.reject(&is_nil/1) |> Enum.uniq())
+  end
+
+  defp noop(st, before), do: %{sha: before, before: before, into: st.into.label, from: st.from.label, strategy: st.strategy, noop: true, commits: 0, files: 0, lines: 0, checked: false, checked_out_at: nil, main: st.into.branch == st.main}
+
+  defp merge_loop(_ctx, _st, attempt) when attempt >= 3, do: fail("ref_moved", "the target kept moving; nothing changed. Retry.")
+
+  defp merge_loop(ctx, st, attempt) do
+    %{repo: repo, from: from, into: into, strategy: strategy} = st
+    before = gitok!(repo, ["rev-parse", "refs/heads/#{into.branch}"])
+    from_sha = if from.branch, do: gitok!(repo, ["rev-parse", "refs/heads/#{from.branch}"]), else: from.commit
+
+    if ancestor?(repo, from_sha, before) do
+      noop(st, before)
+    else
+      can_ff = ancestor?(repo, before, from_sha)
+      if strategy == "ff" and not can_ff do
+        n = count(repo, "#{from_sha}..#{before}")
+        fail("not_ff", "#{into.label} is not an ancestor of #{from.label} (#{into.label} has #{n} commit#{pl(n)} that #{from.label} lacks), so it cannot fast-forward. Nothing changed. Next: strategy:\"merge\" (merge commit), \"rebase\" (replay #{from.label} on #{into.label}, then fast-forward) or \"squash\".")
+      end
+
+      build = fn dir ->
+        case strategy do
+          "merge" when can_ff -> from_sha
+          "merge" ->
+            case Git.code(dir, ["merge", "--no-ff", "--no-edit", "-m", st.message, from_sha], timeout: @long) do
+              {:ok, 0, _} -> gitok!(dir, ["rev-parse", "HEAD"])
+              _ -> raise conflict_of(dir, from.label, into.label, "merging")
+            end
+          "squash" ->
+            case Git.code(dir, ["merge", "--squash", from_sha], timeout: @long) do
+              {:ok, 0, _} -> :ok
+              _ -> raise conflict_of(dir, from.label, into.label, "squashing")
+            end
+            case Git.code(dir, ["diff", "--cached", "--quiet"]) do
+              {:ok, 0, _} -> before
+              _ ->
+                case Git.run(dir, ["commit", "-q", "--no-verify", "-m", st.message], timeout: 120_000) do
+                  {:ok, _} -> gitok!(dir, ["rev-parse", "HEAD"])
+                  {:error, e} -> fail("commit_failed", "squash commit failed: #{detail(e)}")
+                end
+            end
+          "rebase" ->
+            case Git.code(dir, ["rebase", before], timeout: @long) do
+              {:ok, 0, _} -> gitok!(dir, ["rev-parse", "HEAD"])
+              _ ->
+                e = conflict_of(dir, from.label, into.label, "rebasing")
+                Git.code(dir, ["rebase", "--abort"])
+                raise e
+            end
+          "ff" -> from_sha
+        end
+      end
+
+      needs_tree = strategy in ["squash", "rebase"] or (strategy == "merge" and not can_ff) or st.check != nil
+      tip =
+        if needs_tree do
+          start_at = if strategy == "rebase" or strategy == "ff" or (strategy == "merge" and can_ff), do: from_sha, else: before
+          with_temp_tree(repo, start_at, st.check != nil, fn dir ->
+            t = build.(dir)
+            if st.check do
+              case run_check(st.check, dir) do
+                :ok -> :ok
+                {:error, why, out} -> fail("tests_failed", "check `#{st.check}` failed#{why} on the merge of #{from.label} into #{into.label}; #{into.label} was not changed. Fix, then merge again.\n#{tail(out)}")
+              end
+            end
+            t
+          end)
+        else
+          from_sha
+        end
+
+      cond do
+        tip == before -> noop(st, before)
+        not ancestor?(repo, before, tip) ->
+          fail("rewrites_history", "refusing: merging #{from.label} would rewrite #{into.label} (its tip #{short(before)} is not an ancestor of the result). Nothing changed.")
+        true ->
+          where = Enum.find_value(git_worktrees(repo), fn g -> if g.branch == into.branch and not g.prunable, do: g.path end)
+          moved =
+            if where do
+              case Git.code(where, ["merge", "--ff-only", tip], timeout: @long) do
+                {:ok, 0, _} -> :ok
+                {_, _, out} ->
+                  if String.trim(gitok!(repo, ["rev-parse", "refs/heads/#{into.branch}"])) != before and attempt < 2, do: :retry,
+                    else: fail("ff_failed", "fast-forwarding #{into.label} to #{short(tip)} in #{where} failed: #{first_lines(out, 6)}. That working tree may have uncommitted edits on the same files; wait for them to commit, then merge again.")
+                _ -> fail("ff_failed", "fast-forwarding #{into.label} timed out")
+              end
+            else
+              case Git.code(repo, ["update-ref", "-m", "polianka merge #{from.label}", "refs/heads/#{into.branch}", tip, before]) do
+                {:ok, 0, _} -> :ok
+                _ -> if attempt < 2, do: :retry, else: fail("ref_moved", "#{into.label} moved while merging; nothing changed. Retry.")
+              end
+            end
+
+          if moved == :retry do
+            merge_loop(ctx, st, attempt + 1)
+          else
+            s = shortstat(repo, [before, tip])
+            res = %{sha: tip, before: before, into: into.label, from: from.label, strategy: strategy, noop: false,
+              commits: count(repo, "#{before}..#{tip}"), files: s.files, lines: s.ins + s.del, checked: st.check != nil,
+              checked_out_at: where, main: into.branch == st.main}
+            log_merge(ctx, res, st.node, st.tests)
+            if into.branch == st.main, do: safe(fn -> Polianka.Worktrees.main_moved(repo) end)
+            res
+          end
+      end
+    end
+  end
+
+  defp log_merge(ctx, r, node, tests) do
+    safe(fn ->
+      f = Path.join(topic_dir(ctx), "merges.jsonl")
+      File.mkdir_p!(Path.dirname(f))
+      line = %{"at" => DateTime.utc_now() |> DateTime.to_iso8601(), "node" => node, "from" => r.from, "into" => r.into, "strategy" => r.strategy,
+        "before" => r.before, "sha" => r.sha, "commits" => r.commits, "files" => r.files, "lines" => r.lines, "tests" => if(tests == "", do: nil, else: tests)}
+      File.write!(f, JSON.encode!(line) <> "\n", [:append])
+    end)
+    if w = Enum.find(load(ctx), &(&1["branch"] == r.into)),
+      do: emit(ctx, node || w["owner"], payload(w, "committed", %{"sha" => r.sha, "merged_from" => r.from}), "worktree #{w["name"]} merged #{r.from} (#{String.slice(r.sha, 0, 8)})")
+  end
+
+  # ------------------------------------------------------------------ remove
+
+  @doc false
+  def remove(ctx, name, force, node, _reason) do
+    w = must(ctx, name)
+    exists = File.exists?(w["path"])
+    dirty = if exists, do: dirty_files(w["path"]), else: []
+    repo = repo_of(ctx, w)
+
+    if dirty != [] and not force do
+      %{removed: false, dirty: true, files: dirty}
+    else
+      if exists do
+        trash = Path.join(wt_root(ctx), ".trash")
+        dest = Path.join(trash, "#{w["name"]}-#{System.unique_integer([:positive])}")
+        File.mkdir_p(trash)
+        case File.rename(w["path"], dest) do
+          :ok ->
+            Git.run(repo, ["worktree", "prune"])
+            discard(dest)
+          _ ->
+            case Git.run(repo, ["worktree", "remove"] ++ (if dirty != [], do: ["--force"], else: []) ++ [w["path"]], timeout: @long) do
+              {:ok, _} -> :ok
+              _ -> File.rm_rf(w["path"]); Git.run(repo, ["worktree", "prune"])
+            end
+        end
+      else
+        Git.run(repo, ["worktree", "prune"])
+      end
+      safe(fn -> Polianka.Worktrees.Dirty.forget(w["path"]) end)
+      deleted = branch_safe_to_delete?(repo, w) and match?({:ok, 0, _}, Git.code(repo, ["branch", "-D", w["branch"]]))
+      save(ctx, Enum.reject(load(ctx), &(&1["name"] == name)))
+      emit(ctx, node || w["owner"], payload(w, "removed", %{"dirty" => dirty != [], "branch_deleted" => deleted}),
+        "worktree #{name} removed#{if dirty != [], do: " (uncommitted work discarded)", else: ""}")
+      %{removed: true, branch_deleted: deleted, dirty: dirty != []}
+    end
+  end
+
+  defp branch_safe_to_delete?(repo, w) do
+    cond do
+      w["suggestion"] -> true
+      true ->
+        case Git.code(repo, ["rev-parse", "--verify", "-q", "refs/heads/#{w["branch"]}"]) do
+          {:ok, 0, o} -> (h = String.trim(o)) == w["base_commit"] or ancestor?(repo, h, "HEAD")
+          _ -> false
+        end
+    end
+  end
+
+  defp discard(dir) do
+    Task.start(fn -> System.cmd("rm", ["-rf", "--", dir], stderr_to_stdout: true) end)
+  end
+
+  # ------------------------------------------------------------------ hub_git read / apply
+
+  @doc false
+  def git_read(ctx, args) do
+    if args == [], do: fail("bad_args", "op read needs args, e.g. {op:\"read\", args:[\"log\",\"--oneline\",\"-5\"]}")
+    if Enum.any?(args, &String.contains?(&1, ["\n", <<0>>])), do: fail("bad_args", "no newlines in git arguments")
+    if why = git_not_ro(args), do: fail("not_read_only", "git #{hd(args)} is not read-only here (#{why}). To change things: hub_git apply/commit on a worktree, then land.")
+    dir = main_checkout(ctx[:cwd] || root(ctx)) || root(ctx)
+    {out, _} =
+      try do
+        MuonTrap.cmd(System.find_executable("git") || "git", args, cd: dir, stderr_to_stdout: true, timeout: 30_000,
+          env: [{"GIT_OPTIONAL_LOCKS", "0"}, {"GIT_PAGER", "cat"}])
+      rescue
+        e -> {Exception.message(e), 1}
+      end
+    out = String.trim(out)
+    cond do
+      out == "" -> "(no output)"
+      String.length(out) > @max_out -> String.slice(out, 0, @max_out) <> "\n… (#{String.length(out)} chars; narrow the query)"
+      true -> out
+    end
+  end
+
+  @doc "Why `git args` is not read-only (TS guards/readonly.ts:70-83), or nil."
+  def git_not_ro(args) do
+    {_, rest0} = skip_opts(args)
+    {sub, rest} = case rest0 do [] -> {"status", []}; [s | r] -> {s, r} end
+    br = ~r/^(-a|-r|-v|-vv|--all|--remotes|--list|-l|--show-current|--contains|--merged|--no-merged|--points-at|--sort=.*|--format=.*)$/
+    cond do
+      sub in @git_ro ->
+        if sub == "diff" and Enum.any?(rest, &(&1 == "--output" or String.starts_with?(&1, "--output="))), do: "git diff --output writes a file"
+      sub == "branch" and Enum.all?(rest, fn x -> Regex.match?(br, x) or (not String.starts_with?(x, "-") and ("--list" in rest or Enum.any?(rest, &Regex.match?(~r/^--(contains|merged|no-merged|points-at)$/, &1)))) end) -> nil
+      sub == "tag" and Enum.all?(rest, fn x -> Regex.match?(~r/^(-l|--list|-n\d*|--contains|--sort=.*)$/, x) or "-l" in rest or "--list" in rest end) -> nil
+      sub == "remote" and Enum.all?(rest, fn x -> x in ["-v", "show", "get-url"] or (not String.starts_with?(x, "-") and List.first(rest) in ["show", "get-url"]) end) -> nil
+      sub == "stash" and List.first(rest) in ["list", "show"] -> nil
+      sub == "worktree" and List.first(rest) == "list" -> nil
+      sub == "config" and Enum.any?(rest, &(&1 in ["--get", "--get-all", "--list", "-l", "--get-regexp"])) -> nil
+      true -> "git #{sub} changes the repository"
+    end
+  end
+
+  defp skip_opts([o, _ | rest]) when o in ["-C", "-c", "--git-dir", "--work-tree"], do: skip_opts(rest)
+  defp skip_opts(["-" <> _ | rest]), do: skip_opts(rest)
+  defp skip_opts(rest), do: {nil, rest}
+
+  defp git_apply(ctx, name, patch) do
+    w = git_must(ctx, name)
+    if String.trim(patch) == "", do: fail("bad_args", "patch: the unified diff text")
+    if byte_size(patch) > 2_000_000, do: fail("bad_args", "patch is over 2 MB; split it")
+    for [_, f] <- Regex.scan(~r/^(?:---|\+\+\+) (?:a\/|b\/)?(\S+)/m, patch), f != "/dev/null" do
+      if String.starts_with?(f, "/") or ".." in String.split(f, "/") or Regex.match?(~r/^\.git(\/|$)/, f),
+        do: fail("bad_args", "patch path #{f} is outside the worktree (no absolute paths, .., .git)")
+    end
+    pf = Path.join(System.tmp_dir!(), "pk-patch-#{System.unique_integer([:positive])}")
+    File.write!(pf, patch)
+    try do
+      case Git.run(w["path"], ["apply", "--check", "--whitespace=nowarn", pf]) do
+        {:ok, _} -> :ok
+        {:error, e} -> fail("apply_failed", "the patch does not apply to #{w["name"]}: #{detail(e)}. Regenerate it against the worktree's files (hub_git read {args:[\"-C\",\"#{w["path"]}\",\"diff\"]}).")
+      end
+      case Git.run(w["path"], ["apply", "--whitespace=nowarn", pf]) do
+        {:ok, _} -> :ok
+        {:error, e} -> fail("apply_failed", detail(e))
+      end
+    after
+      File.rm(pf)
+    end
+    st = case Git.run(w["path"], ["diff", "--shortstat"]) do {:ok, o} -> String.trim(o); _ -> "" end
+    "Applied to #{w["name"]} (not committed): #{if st == "", do: "no change", else: st}. Next: hub_git{op:\"commit\", worktree:\"#{w["name"]}\", message:\"<one line>\"}, then {op:\"land\", worktree:\"#{w["name"]}\", tests:\"…\"}."
+  end
+
+  # ------------------------------------------------------------------ helpers
+
+  defp gitok!(dir, args, code \\ "git_failed") do
+    case Git.run(dir, args, timeout: @long) do
+      {:ok, o} -> String.trim(o)
+      {:error, e} -> fail(code, detail(e))
+    end
+  end
+
+  defp ancestor?(repo, a, b), do: match?({:ok, 0, _}, Git.code(repo, ["merge-base", "--is-ancestor", a, b]))
+
+  defp count(repo, range) do
+    case Git.run(repo, ["rev-list", "--count", range]) do
+      {:ok, o} -> case Integer.parse(String.trim(o)) do {n, _} -> n; _ -> 0 end
+      _ -> 0
+    end
+  end
+
+  defp shortstat(dir, refs) do
+    case Git.run(dir, ["diff", "--shortstat" | refs], timeout: @long) do
+      {:ok, o} -> parse_shortstat(o)
+      _ -> %{files: 0, ins: 0, del: 0}
+    end
+  end
+
+  @doc false
+  def parse_shortstat(s) do
+    n = fn re -> case Regex.run(re, s) do [_, d] -> String.to_integer(d); _ -> 0 end end
+    %{files: n.(~r/(\d+) files? changed/), ins: n.(~r/(\d+) insertions?\(\+\)/), del: n.(~r/(\d+) deletions?\(-\)/)}
+  end
+
+  @doc false
+  def slug?(s, max), do: is_binary(s) and s != "" and String.length(s) <= max and Regex.match?(~r/^[a-z0-9][a-z0-9._-]*$/, s) and not String.contains?(s, "..")
+
+  defp detail({:exit, _, out}), do: first_lines(out, 4)
+  defp detail(:timeout), do: "timed out"
+
+  defp first_lines(out, n), do: to_string(out) |> String.trim() |> String.split("\n") |> Enum.take(n) |> Enum.join(" | ")
+
+  defp short(nil), do: ""
+  defp short(sha), do: String.slice(sha, 0, 10)
+  defp pl(1), do: ""
+  defp pl(_), do: "s"
+  defp s(nil), do: ""
+  defp s(v), do: to_string(v)
+
+  defp smap(m), do: Map.new(m, fn {k, v} -> {to_string(k), v} end)
+
+  defp safe(f) do
+    f.()
+  rescue
+    _ -> nil
+  catch
+    _, _ -> nil
+  end
+end

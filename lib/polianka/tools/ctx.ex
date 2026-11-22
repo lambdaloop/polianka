@@ -8,7 +8,10 @@ defmodule Polianka.Tools.Ctx do
   * `:core` is a round trip over the edge link (`EdgeLink.Client.tool_req/3`).
   * Without a running `EdgeLink.Client` but with a local `Polianka.Core.ToolHandler`
     (core-only node, tests) both call the handler directly.
-  * `:worktree`, `:spawn`, `:watch`, `:cache` are not wired yet: those tools fall back to
+  * `:worktree` (hub_worktree / hub_git) runs `Polianka.Tools.Worktree` on this edge, with
+    the `Polianka.Worktrees` spare pool for fast create. Options passed through to it:
+    `:wt_root`, `:root_sid`, `:lineage`, `:descendant?`, `:emit`, `:owner_pid`, `:on_landed`.
+  * `:spawn`, `:watch`, `:cache` are not wired yet: those tools fall back to
     core or return an error (see `Polianka.Tools`).
 
   Every frame gets `"topic"` (ToolReqFrame allows extra keys), so core files the events
@@ -17,6 +20,8 @@ defmodule Polianka.Tools.Ctx do
   """
   alias Polianka.EdgeLink.Client
   alias Polianka.Core.ToolHandler
+
+  @wt_keys [:wt_root, :root_sid, :lineage, :descendant?, :emit, :owner_pid, :on_landed]
 
   def build(session_id, topic, cwd, role, opts \\ []) do
     client = Keyword.get(opts, :client, Client)
@@ -34,7 +39,15 @@ defmodule Polianka.Tools.Ctx do
     |> put(:wake, opts[:wake])
     |> put(:budget_ms, opts[:budget_ms])
     |> put(:edge, opts[:edge])
+    |> then(fn m -> Enum.reduce(@wt_keys, m, &put(&2, &1, opts[&1])) end)
     |> with_hosts()
+    |> with_worktree()
+  end
+
+  @doc "Wire `:worktree` (hub_worktree / hub_git) to `Polianka.Tools.Worktree` unless set."
+  def with_worktree(ctx) do
+    base = Map.drop(ctx, [:worktree])
+    Map.put_new(ctx, :worktree, fn args -> Polianka.Tools.Worktree.tool(base, args) end)
   end
 
   @doc """
