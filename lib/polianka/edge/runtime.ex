@@ -296,7 +296,7 @@ defmodule Polianka.Edge.Runtime do
             "run" => c["run"], "cwd" => c["cwd"], "access" => c["access"], "jsid" => c["jsid"], "adopted" => true,
             "status" => "starting", "at" => now()}
           |> reject_nil()
-        st = put(st, s)
+        st = st |> put(s) |> ensure_root(s)
         {ok(%{"session" => sid}), launch(st, s, false)}
     end
   end

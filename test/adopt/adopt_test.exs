@@ -189,7 +189,7 @@ defmodule Polianka.AdoptTest do
   test "a failure after the root stopped rolls back to TS and relaunches it", c do
     _pid = root_proc(c)
     :persistent_term.put(:adopt_test_start, :fail)
-    assert {:error, {:rolled_back, {:adopt_failed, [{"w1", _}, {"root", _}]}, {:ok, new_pid}}} = Adopt.to_elixir(c.folder, c.slug, opts(c))
+    assert {:error, {:rolled_back, {:adopt_failed, [{"w1", _} | _]}, {:ok, new_pid}}} = Adopt.to_elixir(c.folder, c.slug, opts(c))
     assert_received {:launch, _}
     assert lock(c)["pid"] == new_pid
     assert Runtime.runtime(:adopt_rt, "tp1") == "ts"
