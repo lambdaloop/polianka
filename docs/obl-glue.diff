@@ -1,0 +1,36 @@
+Glue for lane obl (edge/runtime.ex is not owned by this lane; the lead applies this by hand).
+Root.Server takes two new optional opts; without them both features stay off (no behaviour change).
+Helper bodies are sketches: plug in the runtime's existing projection read and event append.
+
+--- a/lib/polianka/edge/runtime.ex
++++ b/lib/polianka/edge/runtime.ex
+@@ ensure_root/2
+       watch = [subscribe: {__MODULE__, :root_subscribe, [m]}, idle: {__MODULE__, :root_idle, [m, sid]}]
+-      opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: st.o[:repo] || st.root, deliver: deliver] ++ watch ++ (st.o[:root_opts] || [])
++      repo = st.o[:repo] || st.root
++      # stuck-proposal sweep (Root.Sweep, from the :sweep timer) and the tracked-code audit card (Root.AuditScan, after turns)
++      obl = [proposals: %{read: {__MODULE__, :root_rows, [m, topic]}, emit: {__MODULE__, :root_emit, [m, topic]}},
++             audit: %{repo: repo, sessions: {__MODULE__, :root_access, [m, topic]}, emit: {__MODULE__, :root_emit, [m, topic]}}]
++      opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver] ++ watch ++ obl ++ (st.o[:root_opts] || [])
+@@ new public helpers (called from Root.Server tasks, never inside its loop)
++  @doc false
++  # projection rows of `table` ("proposals" | "asks") for the topic
++  def root_rows(_m, topic, table), do: PoliankaWeb.Read.rows(topic, table)
++
++  @doc false
++  # append one event for the topic (session.proposal_resolved, ask.created) through the topic's event path
++  def root_emit(m, topic, type, node, payload), do: m.emit_event(topic, type, node, payload)
++
++  @doc false
++  # live sessions of the topic with their writable access, `[%{"id", "name", "write" => [glob]}]`
++  def root_access(_m, topic) do
++    for s <- PoliankaWeb.Read.rows(topic, "sessions"), s["status"] not in ["ended", "dead"],
++        do: %{"id" => s["id"], "name" => s["name"], "write" => List.wrap(s["write_roots"])}
++  end
+@@ obligations writers (where the runtime routes these today)
++  # manager -> child message/follow-up sent:     Polianka.Root.Server.answered(root, child_sid)
++  # child -> manager message (hub_message):      Polianka.Root.Server.note_message(root, from_sid, text)
++  # spawn / hub_status waiting_on:               Polianka.Root.Server.declare_waiting(root, sid, target_sids)
++  # session ended / removed:                     Polianka.Root.Server.forget(root, sid)
++  # children registry changed (overdue sweep):   Polianka.Root.Server.put_obligation_children(root, child_session_maps)
++  # reports / turn ends / manager turn start already flow through report/2, turn_ended/3, turn_started/2.

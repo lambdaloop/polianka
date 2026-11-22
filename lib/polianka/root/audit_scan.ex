@@ -1,0 +1,93 @@
+defmodule Polianka.Root.AuditScan do
+  @moduledoc """
+  Opens the tracked-code audit card (TS guardrt.ts audit, ~L684-754) for Elixir-hosted topics: after a
+  turn ends, `git status` the topic checkout, take the paths that changed since the last scan, drop
+  those inside some session's writable access, save `git diff` to dev/guards/<ts>.patch and emit
+  ask.created with `Polianka.Root.Audit.card/4` (keep "It's fine" / revert / move to a worktree).
+
+  Pure parts: `parse_status/1`, `fresh/2`, `unauthorized/2`, `suspects/2`, `ask/5`. `scan/1` does the git
+  work; it runs in a task (`Root.Server` never waits on git), serialized per repo with `:global.trans`.
+  """
+  alias Polianka.Root.{Audit, Text}
+  alias Polianka.Worktrees.Git
+
+  @throttle_ms 10_000
+  @git_ms 15_000
+  def throttle_ms, do: @throttle_ms
+
+  @doc "Paths of `git status --porcelain=v1 -z` output (rename sources skipped), minus dev/ and .pi/."
+  def parse_status(out) do
+    out
+    |> String.split(<<0>>, trim: true)
+    |> parse([])
+    |> Enum.reject(&(String.starts_with?(&1, "dev/") or String.starts_with?(&1, ".pi/")))
+    |> Enum.uniq()
+  end
+
+  defp parse([], acc), do: Enum.reverse(acc)
+  defp parse([<<x, _y, " ", path::binary>> | rest], acc) when x in [?R, ?C], do: parse(Enum.drop(rest, 1), [path | acc])
+  defp parse([<<_x, _y, " ", path::binary>> | rest], acc), do: parse(rest, [path | acc])
+  defp parse([_ | rest], acc), do: parse(rest, acc)
+
+  @doc "Changed now and not in the previous snapshot. A nil snapshot (first scan) yields nothing."
+  def fresh(nil, _cur), do: []
+  def fresh(prev, cur), do: cur -- prev
+
+  @doc """
+  `sessions`: `[%{"id", "name", "write" => [glob]}]` (globs relative to the repo, as in access write roots).
+  Paths no session may write.
+  """
+  def unauthorized(paths, sessions) do
+    globs = Enum.flat_map(sessions || [], &(&1["write"] || []))
+    Enum.reject(paths, fn p -> Enum.any?(globs, &covers?(&1, p)) end)
+  end
+
+  defp covers?(g, p) do
+    g = String.trim_leading(to_string(g), "./")
+    g in ["", ".", "**"] or p == g or String.starts_with?(p, String.trim_trailing(g, "/") <> "/") or
+      Polianka.Tools.Files.glob_match(p, g)
+  end
+
+  @doc "Sessions whose turn just ended (the suspects), as `[%{\"id\", \"name\"}]`."
+  def suspects(sessions, sids), do: Enum.filter(sessions || [], &(&1["id"] in List.wrap(sids)))
+
+  @doc "The ask.created payload (TS: node = the single suspect, else the root)."
+  def ask(paths, suspects, patch_rel, root_sid, now) do
+    node = case suspects do [s] -> s["id"]; _ -> root_sid end
+    id = "audit-" <> Integer.to_string(now, 36) <> "-" <> Integer.to_string(:erlang.phash2(paths), 36)
+
+    Audit.card(paths, Enum.map(suspects, & &1["name"] || &1["id"]), patch_rel, Enum.map(suspects, & &1["id"]))
+    |> Map.merge(%{"id" => id, "session" => node, "node" => node, "created_at" => Text.iso(now)})
+  end
+
+  @doc """
+  One scan. o: `repo`, `swap` (fn cur -> previous snapshot | nil; called under the repo lock so
+  serialized scans see each other's snapshot), `sessions`, `suspect_sids`, `root_sid`, `now`, `emit`
+  ({m, f, a}: type, node, payload). Returns `{:ok, cur_snapshot, ask | nil}` or `{:error, why}`.
+  """
+  def scan(o) do
+    :global.trans({{__MODULE__, o.repo}, self()}, fn -> do_scan(o) end, [node()], 30)
+  end
+
+  defp do_scan(o) do
+    with {:ok, out} <- Git.run(o.repo, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], timeout: @git_ms) do
+      cur = parse_status(out)
+      paths = o.swap.(cur) |> fresh(cur) |> unauthorized(o.sessions)
+
+      if paths == [] do
+        {:ok, cur, nil}
+      else
+        rel = Path.join("dev/guards", "#{Text.iso(o.now) |> String.replace(~r/[:.]/, "-")}.patch")
+        patch = case Git.run(o.repo, ["diff", "--" | paths], timeout: @git_ms) do {:ok, d} -> d; _ -> "" end
+        abs = Path.join(o.repo, rel)
+        File.mkdir_p(Path.dirname(abs))
+        File.write(abs, patch)
+        a = ask(paths, suspects(o.sessions, o.suspect_sids), rel, o.root_sid, o.now)
+        if e = o[:emit], do: call(e, ["ask.created", a["node"], a])
+        {:ok, cur, a}
+      end
+    end
+  end
+
+  defp call({m, f, a}, args), do: apply(m, f, a ++ args)
+end
