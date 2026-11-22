@@ -376,7 +376,23 @@ defmodule Polianka.Jcode.Daemon do
       {"JCODE_SWARM_MODEL", "inherit"},
       # ownership marker for the boot sweep: never touch another edge's daemons
       {"POLIANKA_EDGE", opts[:edge] || edge_id()}
-    ]
+    ] ++ if(opts[:cwd], do: [{"GIT_CEILING_DIRECTORIES", git_ceiling(opts[:cwd])}], else: [])
+  end
+
+  @doc "GIT_CEILING_DIRECTORIES for a root folder: its parent (logical and real), so git never finds a repo above it."
+  def git_ceiling(root) do
+    root = Path.expand(root)
+    real = resolve(root)
+    [Path.dirname(root), Path.dirname(real)] |> Enum.uniq() |> Enum.join(":")
+  end
+
+  defp resolve(path) do
+    case System.cmd("realpath", ["-m", path], stderr_to_stdout: true) do
+      {out, 0} -> String.trim(out)
+      _ -> path
+    end
+  rescue
+    _ -> path
   end
 
   @doc """

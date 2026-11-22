@@ -102,6 +102,13 @@ defmodule Polianka.Jcode.DaemonTest do
         do: assert(kv in env)
   end
 
+  test "the daemon's git is bounded to the session's root folder" do
+    root = Path.join(System.tmp_dir!(), "pk-ceil-#{System.unique_integer([:positive])}/proj")
+    env = Polianka.Jcode.Daemon.launch_env([home: "/h", edge: "e", cwd: root], "/r", %{api: "/a", main: "/m"})
+    {_, ceil} = List.keyfind(env, "GIT_CEILING_DIRECTORIES", 0)
+    assert Path.dirname(root) in String.split(ceil, ":")
+  end
+
   defp poll(fun, ms \\ 10_000) do
     deadline = System.monotonic_time(:millisecond) + ms
     Stream.repeatedly(fn -> fun.() end)

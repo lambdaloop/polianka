@@ -178,8 +178,11 @@ defmodule Polianka.Session.ServerTest do
     evs = collect(id, topic)
     ids = for e <- evs, e["type"] != "text_delta", do: e["id"]
     assert ids == Enum.uniq(ids)
-    kinds = evs |> Enum.map(& &1["type"]) |> Enum.reject(&(&1 in ["message_accepted", "text_delta"])) |> Enum.sort()
+    kinds = evs |> Enum.map(& &1["type"]) |> Enum.reject(&(&1 in ["message_accepted", "text_delta", "status"])) |> Enum.sort()
     assert kinds == ~w(text_done turn_done user)
+    # C37: the run status went working then idle
+    assert ["working" | _] = for(%{"type" => "status", "payload" => p} <- evs, do: p["status"])
+    assert "idle" == evs |> Enum.filter(&(&1["type"] == "status")) |> List.last() |> get_in(["payload", "status"])
     # the prompt is recorded durably (message_accepted carries no content)
     assert [%{"payload" => %{"text" => "hold please"}}] = Enum.filter(evs, &(&1["type"] == "user"))
     assert Enum.all?(evs, &(is_map(&1["payload"]) and not Map.has_key?(&1["payload"], "ev")))
