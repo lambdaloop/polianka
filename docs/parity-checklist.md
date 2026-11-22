@@ -128,7 +128,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C50 | node.snapshot emission | partial | minor | host-tools | open: outside lane files (glue/other lane) |
 | G23 | Access within parent → auto start | missing | minor | host-access | open |
 | G24 | autoAdd write entry (polianka auto_add) | partial | minor | host-access | open |
-| G29 | onKill of access_pending card / withdraw | missing | minor | host-access | open |
+| G29 | onKill of access_pending card / withdraw | missing | minor | host-access | done 572e718 |
 | G36 | restartHold / releaseHeld (hold restarts mid-turn) | different | minor | host-access | covered by idle-only daemon swap session/server.ex:84-90,557-574 |
 | G39 | Auto intent classification (IntentLog) | missing | minor | host-access | dropped: guard intent classification (kernel sandbox) |
 | G44 | Key inflation drift.flagged | missing | minor | host-access | dropped: drift_flag in spec §4.2 drop list |
