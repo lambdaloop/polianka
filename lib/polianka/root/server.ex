@@ -381,7 +381,7 @@ defmodule Polianka.Root.Server do
     obl = obl_from_events(st.obl || Obligations.new(), st.root_sid, evs, now(st))
     old = Map.get(st, :ledger) || []
     ledger = ledger_from_events(old, evs)
-    st2 = %{st | obl: obl} |> Map.put(:ledger, ledger)
+    st2 = %{st | obl: obl} |> Map.put(:ledger, ledger) |> notify_overrides(old, evs)
     {:noreply, if(obl == st.obl and ledger == old, do: st, else: save(st2))}
   end
 
@@ -826,6 +826,39 @@ defmodule Polianka.Root.Server do
         end
       end)
     if new == [], do: lines, else: Enum.take(lines ++ new, -500)
+  end
+
+  # R22 (root.ts notifyOverride): Lili superseded an assumption -> tell the session that made it
+  defp notify_overrides(st, old, evs) do
+    Enum.reduce(evs, st, fn
+      %{"type" => "ledger.appended", "payload" => %{"kind" => "entry", "entry" => %{"supersedes" => lid} = e}}, st when is_binary(lid) ->
+        case Enum.find(old, &(&1["id"] == lid and &1["type"] == "assumption")) do
+          nil -> st
+          a -> deliver_async(st, {:answer, "override #{lid}"}, override_owner(a, st.root_sid), override_text(a, e), "follow_up")
+        end
+
+      _, st ->
+        st
+    end)
+  end
+
+  defp override_owner(a, root) do
+    get_in(a, ["by", "node"]) || get_in(a, ["source", "node"]) ||
+      Enum.find_value(List.wrap(a["links"]), &(&1["kind"] == "session" && &1["ref"])) || root
+  end
+
+  @doc false
+  def override_text(a, e) do
+    note = get_in(e, ["fields", "note"])
+    mw = get_in(a, ["fields", "meanwhile"])
+    txt = a["text"] || ""
+    txt = if String.length(txt) > 120, do: String.slice(txt, 0, 119) <> "…", else: txt
+
+    Enum.join([
+      ~s|[polianka override] Lili overrode your assumption #{a["id"]} ("#{txt}").|,
+      "Decision now (#{e["id"]}): #{e["text"]}.#{if note, do: ~s| Her note: "#{note}"|, else: ""}",
+      "#{if mw, do: ~s|You noted meanwhile: "#{mw}". |, else: ""}Stop or redo work that depended on it, then say what you changed. Don't argue or re-ask unless you have new evidence."
+    ], "\n")
   end
 
   defp follow_events(st) do
