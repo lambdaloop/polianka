@@ -989,6 +989,22 @@ defmodule Polianka.Topic.Server do
     end
   end
 
+  # G43 (TS resultsrt.ts review): Lili's accept/reject on a result. The hub records
+  # result.reviewed (+ the accepted ledger fact or its revert); the edge then delivers the notice.
+  defp native_answer(st, %{"op" => "review_result"} = cmd) do
+    case Polianka.Broker.ResultReview.review(cmd, &st.proj_mod.rows(st.proj, &1), now_iso()) do
+      {:error, why} -> {:refused, why, st}
+      {:ok, evs, info} ->
+        evs = Enum.map(evs, &build(st, &1, "hub"))
+        case do_append(st, evs) do
+          {:ok, _, st} ->
+            args = Map.merge(cmd["args"] || %{}, %{"owner" => info.owner, "deliver" => info.deliver, "fact" => info.fact})
+            {:ok, st, Map.put(cmd, "args", args)}
+          {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
+        end
+    end
+  end
+
   defp native_answer(st, cmd), do: {:ok, st, cmd}
 
   # A spec/fix gate ask (TS root.ts moduleAnswer): the file module acts on the answer in the
