@@ -19,6 +19,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   alias Polianka.EdgeLink.Core, as: EdgeCore
 
+  @child_spawn_refused "hub_spawn is for the topic manager only. For parallel work use subagents: jcode's swarm or subagent tools (pi: its subagent tool), never hub sessions. For something only a new hub session can do (another mode, harness or access), ask your manager with contact_parent."
+  def child_spawn_refused, do: @child_spawn_refused
+
   @handoff_headings ["## Takeaway", "## State", "## Next steps", "## Open loops"]
   @delegable ~w(access upload publish data_delete)
   @optional_classes ~w(build_spec action)
@@ -238,6 +241,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
     limit = live_limit(ctx)
 
     cond do
+      not root?(ctx) and ctx[:actor] != "human" ->
+        {:error, @child_spawn_refused}
+
       blank?(a["task"]) and blank?(a["name"]) ->
       {:error, "hub_spawn: task is required"}
 
@@ -937,6 +943,51 @@ defmodule Polianka.Core.ToolHandler.Tools do
         end
       true -> {:error, "hub_approve: unknown ask "}
     end
+  end
+
+  @doc """
+  A session under an active delegation opened a card the manager may answer (TS root.ts
+  wakeForDelegatedCard, guards/delegation.ts delegatedWakeOption): wake the manager with the card
+  id so it can hub_approve at once. Only for cards hub_approve would accept; one wake per card
+  (the delivery key is the ask id). Returns `{:ok, line}` after delivering, or `nil`.
+  """
+  def wake_for_delegated_card(proj, topic, ask, now) do
+    trow = Db.get(proj, "topics", topic)
+    host = g(trow, "host")
+    ctx = %{proj: proj, topic: topic, ts: now, key: "card" <> String.replace(to_string(ask["id"]), ~r/[^A-Za-z0-9]/, ""), session: nil,
+            edge: if(is_binary(host) and host != "", do: host)}
+    root = g(trow, "root_session")
+
+    with true <- is_binary(ask["id"]) and is_binary(root) and not truthy?(ask["reopened"]),
+         false <- ask["session"] == root and ask["irreversible_class"] != "access",
+         d when is_map(d) <- active_delegation(ctx),
+         opt when is_binary(opt) <- delegated_wake_option(ask, d, ctx) do
+      acc = ask["access"] || %{}
+      who = acc["session_name"] || node_name_or_nil(ctx, ask["session"]) || ask["session"]
+      kind = case acc["op"] do
+        "request" -> "access request"
+        "start" -> "start card"
+        _ -> "#{ask["irreversible_class"]} card"
+      end
+      line = "• #{who}: #{kind} #{ask["id"]} is open under delegation #{d["id"]}: #{String.slice(to_string(ask["takeaway"] || ""), 0, 140)} — answer it with hub_approve{ask: \"#{ask["id"]}\", option: \"#{opt}\"} (or decline)"
+      case deliver(ctx, root, "follow_up", line) do
+        {:ok, _} -> {:ok, line}
+        _ -> nil
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp delegated_wake_option(ask, d, ctx) do
+    cls = to_string(ask["irreversible_class"] || "")
+    kind = cond do
+      cls == "access" -> if (ask["access"] || %{})["op"] == "request", do: "request", else: "start"
+      cls in ~w(build_spec action) -> cls
+      true -> "gate"
+    end
+    opt = List.first(@approve[kind] || [])
+    if opt && match?({:ok, _}, check_delegated(ask, opt, d, ctx)), do: opt
   end
 
   defp active_delegation(ctx) do

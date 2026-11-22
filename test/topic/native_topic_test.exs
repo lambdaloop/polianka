@@ -124,4 +124,49 @@ defmodule Polianka.Topic.NativeTest do
     {:ok, pid2} = Topic.ensure_started(t)
     assert %{native: "edge-b", ts_host: "ws-host"} = :sys.get_state(pid2)
   end
+
+  test "info reports a native topic online while its edge's link is up (sidebar paused dots)" do
+    core = :"edge_core_native_#{System.unique_integer([:positive])}"
+    {:ok, _} = Polianka.EdgeLink.Core.start_link(name: core, store: :native_topic_store)
+    Application.put_env(:polianka, :edge_core, core)
+    on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
+    %{topic: t} = create("online #{System.unique_integer([:positive])}")
+    pid = Topic.whereis(t)
+    assert {:ok, %{online: false, connected: false}} = GenServer.call(pid, :info)
+    link = spawn(fn -> Process.sleep(:infinity) end)
+    {:ok, _} = Polianka.EdgeLink.Core.register("edge-a", link, core)
+    assert {:ok, %{online: true}} = GenServer.call(pid, :info)
+  end
+
+  test "answering a spec gate ask on a native topic runs the gate action and delivers its text" do
+    %{topic: t, manager: m} = create("gate #{System.unique_integer([:positive])}")
+    dir = Path.join(System.tmp_dir!(), "pe_gate_#{System.unique_integer([:positive])}")
+    rel = "dev/specs/widget.md"
+    File.mkdir_p!(Path.join(dir, "dev/specs"))
+    File.write!(Path.join(dir, rel), File.read!(Path.expand("../tools/files/good_spec.md", __DIR__)))
+    on_exit(fn -> File.rm_rf!(dir) end)
+    hello = %{"type" => "topic.hello", "node" => m, "payload" => %{"host" => "edge-a", "native" => true, "topic" => %{"id" => t, "name" => t, "root_session" => m, "folder" => dir}}}
+    {:ok, _} = Topic.append(t, [hello])
+
+    ctx = %{session_id: m, topic: t, repo: dir, cwd: dir, emit: fn ty, n, p, k -> send(self(), {:ev, ty, n, p, k}) end}
+    {:ok, _} = Polianka.Tools.Files.call(ctx, "hub_spec", %{"op" => "submit", "path" => rel})
+    ask = receive_ask()
+    {:ok, _} = Topic.append(t, [%{"type" => "ask.created", "node" => m, "payload" => ask}])
+
+    {:ok, c} = Topic.command(t, %{"op" => "answer_ask", "node" => m, "args" => %{"ask" => ask["id"], "option" => "approve"}, "actor" => "human", "via" => "web"})
+    assert_receive {:native, task, "edge-a", _, %{"op" => "answer_ask", "args" => %{"extra" => extra}}}, 5_000
+    assert extra =~ "approved" or extra =~ "Approved"
+    send(task, {:reply, {:ok, %{"accepted" => true}}})
+    {:ok, _} = Topic.await_command(t, c["id"], 2000)
+    assert Polianka.Tools.Files.get(ctx, rel)["state"] == "approved"
+  end
+
+  defp receive_ask do
+    receive do
+      {:ev, "ask.created", _, p, _} -> p
+      {:ev, _, _, _, _} -> receive_ask()
+    after
+      1000 -> flunk("no ask")
+    end
+  end
 end
