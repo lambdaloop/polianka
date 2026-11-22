@@ -129,7 +129,9 @@ defmodule Polianka.Session.ServerTest do
     ids = for e <- evs, e["type"] != "text_delta", do: e["id"]
     assert ids == Enum.uniq(ids)
     kinds = evs |> Enum.map(& &1["type"]) |> Enum.reject(&(&1 in ["message_accepted", "text_delta"])) |> Enum.sort()
-    assert kinds == ~w(text_done turn_done)
+    assert kinds == ~w(text_done turn_done user)
+    # the prompt is recorded durably (message_accepted carries no content)
+    assert [%{"payload" => %{"text" => "hold please"}}] = Enum.filter(evs, &(&1["type"] == "user"))
     assert Enum.all?(evs, &(is_map(&1["payload"]) and not Map.has_key?(&1["payload"], "ev")))
     # the state file carries no outbox or seq, only the session's resumable state
     assert state(home) |> Map.keys() |> Enum.sort() == ~w(bg follow_ups jsid turns working)
@@ -240,19 +242,19 @@ defmodule Polianka.Session.ServerTest do
   end
 
   test "code_change upgrades the v1 map state" do
-    {:ok, :idle, %Data{id: "x", turns: 3, vsn: 5, subs: %{}}} = Server.code_change(1, :idle, %{id: "x", turns: 3, sock: nil}, [])
+    {:ok, :idle, %Data{id: "x", turns: 3, vsn: 6, subs: %{}}} = Server.code_change(1, :idle, %{id: "x", turns: 3, sock: nil}, [])
     # v2: struct-like map with an outbox and a subs list
-    {:ok, :working, %Data{vsn: 5, topic: "y", subs: subs}} =
+    {:ok, :working, %Data{vsn: 6, topic: "y", subs: subs}} =
       Server.code_change(2, :working, %{id: "y", outbox: %{1 => "b"}, seq: 1, subs: [self()]}, [])
     assert Map.values(subs) == [self()]
     # v3: a struct value without bg/swaps/bin_check_ms keeps its monitored subs
     ref = make_ref()
     v3 = %Data{id: "z", turns: 2, subs: %{ref => self()}} |> Map.drop([:bg, :swaps, :bin_check_ms]) |> Map.put(:vsn, 3)
-    {:ok, :idle, %Data{vsn: 5, id: "z", turns: 2, subs: %{^ref => _}, swaps: 0} = d} = Server.code_change(3, :idle, v3, [])
+    {:ok, :idle, %Data{vsn: 6, id: "z", turns: 2, subs: %{^ref => _}, swaps: 0} = d} = Server.code_change(3, :idle, v3, [])
     assert d.bg == MapSet.new()
     # v4: no adopted flag
     v4 = d |> Map.drop([:adopted]) |> Map.put(:vsn, 4)
-    {:ok, :idle, %Data{vsn: 5, adopted: false, id: "z"}} = Server.code_change(4, :idle, v4, [])
+    {:ok, :idle, %Data{vsn: 6, adopted: false, id: "z"}} = Server.code_change(4, :idle, v4, [])
     # current state passes through
     {:ok, :idle, ^d} = Server.code_change(4, :idle, d, [])
   end

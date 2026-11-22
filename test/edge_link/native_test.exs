@@ -1,0 +1,43 @@
+defmodule Polianka.EdgeLink.NativeTest do
+  use ExUnit.Case, async: true
+  alias Polianka.EdgeLink.Native
+  alias Polianka.Session.Server
+
+  defp link(ev), do: Server.link_event(ev)
+
+  test "user event -> user entry with command id" do
+    [e] = Native.entries(link(%{"ev" => "user", "id" => "session_x:user:ab", "session_id" => "session_x", "text" => "do it", "cmd_id" => "c1"}))
+    assert %{"entry_id" => "u:session_x:user:ab", "kind" => "user", "role" => "user", "text" => "do it", "cmd_id" => "c1", "ts" => ts} = e
+    assert is_binary(ts)
+  end
+
+  test "text_done -> assistant_text, deterministic id" do
+    ev = link(%{"ev" => "text_done", "id" => "session_x:text:b906e7a099d6c9fa", "message_id" => "text-1",
+                "session_id" => "session_x", "sid" => "s_1", "text" => "HISTORY: READY-1"})
+    assert [%{"entry_id" => "a:session_x:text:b906e7a099d6c9fa", "kind" => "assistant_text", "role" => "assistant",
+              "text" => "HISTORY: READY-1", "message_id" => "text-1"}] = Native.entries(ev)
+    assert Enum.map(Native.entries(ev), & &1["entry_id"]) == Enum.map(Native.entries(ev), & &1["entry_id"])
+  end
+
+  test "empty text_done, turn_done, message_accepted, deltas -> nothing" do
+    assert Native.entries(link(%{"ev" => "text_done", "id" => "x:text:1", "text" => ""})) == []
+    assert Native.entries(link(%{"ev" => "turn_done", "id" => "session_x:turn_done:1", "session_id" => "session_x"})) == []
+    assert Native.entries(link(%{"ev" => "message_accepted", "id" => "session_x:accepted:0:"})) == []
+    assert Native.entries(link(%{"ev" => "text_delta", "text" => "hi"})) == []
+    assert Native.entries(%{"no" => "type"}) == []
+  end
+
+  test "tool_start -> tool_call; tool_done -> tool_call (with input) and tool_result" do
+    assert [%{"entry_id" => "tc:call_1", "kind" => "tool_call", "tool" => %{"name" => "bash"}}] =
+             Native.entries(link(%{"ev" => "tool_start", "call_id" => "call_1", "name" => "bash"}))
+
+    done = link(%{"ev" => "tool_done", "id" => "session_x:tool_done:call_1", "call_id" => "call_1", "name" => "bash",
+                  "input" => %{"command" => "ls"}, "output" => "a\nb"})
+    assert [%{"entry_id" => "tc:call_1", "kind" => "tool_call", "tool" => %{"name" => "bash", "args" => %{"command" => "ls"}}},
+            %{"entry_id" => "tr:call_1", "kind" => "tool_result", "role" => "tool", "text" => "a\nb", "tool" => %{"output" => "a\nb"}}] =
+             Native.entries(done)
+
+    err = link(%{"ev" => "tool_done", "call_id" => "c2", "name" => "read", "output" => "", "error" => "denied"})
+    assert [_, %{"text" => "denied", "tool" => %{"error" => "denied"}}] = Native.entries(err)
+  end
+end

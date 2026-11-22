@@ -5,7 +5,7 @@ defmodule PoliankaWeb.EdgeSocket do
   `Polianka.EdgeLink.Core`; this process only parses frames and pushes replies.
 
   Frames (JSON text). Edge -> core: `hello {proto, token, edge}` (first frame, required),
-  `evs {items: [{seq, sid, topic, ev}]}`, `ping`, `cmd_ack {id, status, result}`,
+  `evs {items: [{seq, sid, topic, ev}]}`, `stream {sid, topic, ev}` (live text delta, relayed, not stored), `ping`, `cmd_ack {id, status, result}`,
   `check {ref, class, args}`, `tool_req` (ToolReqFrame, answered `tool_res` by
   `Polianka.Core.ToolHandler` off the writer loop), `blob {ref, sha256, data (base64) | error}`. Core -> edge:
   `welcome {ack, policy, proto}` (`proto` = the negotiated version, the edge speaks it),
@@ -92,6 +92,12 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
       {:ok, a, nacks} -> {:push, txt(%{"t" => "ack", "seq" => a, "nacks" => nacks}), st}
       _ -> {:ok, st}
     end
+  end
+
+  # live coalesced text delta of an Elixir-hosted session (never stored)
+  defp frame("stream", %{"sid" => sid, "topic" => topic, "ev" => ev}, st) when is_binary(sid) and is_binary(topic) and is_map(ev) do
+    Polianka.EdgeLink.Native.relay_delta(sid, topic, ev)
+    {:ok, st}
   end
 
   defp frame("cmd_ack", f, st) do

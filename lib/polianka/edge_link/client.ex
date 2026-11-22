@@ -4,8 +4,9 @@ defmodule Polianka.EdgeLink.Client do
   edge.db (`Polianka.EdgeStore`), the persisted policy snapshot, and Lili's commands.
 
   * `publish/4` never waits: it assigns the edge ULID in the caller, casts, and returns it.
-  * Text deltas (`type: "text_delta"`, `payload.text`) are coalesced per session for ~50 ms or 4 KB;
-    a non-delta event of the session flushes the pending delta first (order kept). Under lag
+  * Text deltas (`type: "text_delta"`, `payload.text`) are coalesced per session for ~50 ms or 4 KB
+    and sent live as a `stream {sid, topic, ev}` frame, never stored in the outbox; a non-delta
+    event of the session flushes the pending delta first (order kept). Offline or under lag
     (outbox at or above `lag_rows`) a coalesced delta is dropped and counted; final entries are
     never dropped. Past `cap` rows finals are still kept and a banner is set (deltas stop at
     `lag_rows` long before), so the outbox is bounded by the lag window plus finals.
@@ -238,9 +239,12 @@ defmodule Polianka.EdgeLink.Client do
       {nil, _} -> st
       {p, pending} ->
         st = %{st | pending: pending}
-        if st.count >= st.o.lag_rows,
-          do: %{st | dropped: st.dropped + 1},
-          else: insert(st, sid, p.topic, put_in(p.ev, ["payload"], Map.put(p.ev["payload"] || %{}, "text", IO.iodata_to_binary(p.text))), true)
+        # live only (never in the outbox): offline or lagging, the delta is dropped and
+        # the durable text_done carries the full text
+        ev = put_in(p.ev, ["payload"], Map.put(p.ev["payload"] || %{}, "text", IO.iodata_to_binary(p.text)))
+        if st.up and st.count < st.o.lag_rows,
+          do: tx(st, %{"t" => "stream", "sid" => sid, "topic" => p.topic, "ev" => ev}),
+          else: %{st | dropped: st.dropped + 1}
     end
   end
 

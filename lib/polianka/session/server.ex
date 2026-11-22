@@ -38,7 +38,7 @@ defmodule Polianka.Session.Server do
   alias Polianka.Session.Budget
   alias Polianka.Jcode.{Conn, Daemon}
 
-  @vsn 5
+  @vsn 6
   @connect_ms 30_000
   @git_timeout_ms 2_000
   # per-role heap cap in words (8 bytes): a runaway session is killed (and
@@ -46,17 +46,17 @@ defmodule Polianka.Session.Server do
   @max_heap_words %{manager: 100_000_000, root: 100_000_000, worker: 25_000_000, default: 50_000_000}
   @max_daemon_starts 3
   @ask_tools ~w(polianka_ask ask_user)
-  @durable ~w(text_done tool_done turn_done turn_failed message_accepted)
+  @durable ~w(user text_done tool_done turn_done turn_failed message_accepted)
 
   defmodule Data do
     @moduledoc false
-    defstruct vsn: 5, id: nil, home: nil, run: nil, cwd: nil, jcode_bin: nil, policy: %{}, git: "git",
+    defstruct vsn: 6, id: nil, home: nil, run: nil, cwd: nil, jcode_bin: nil, policy: %{}, git: "git",
               client: nil, conn: nil, jsid: nil, info: %{}, task: nil, subs: %{}, accept_q: :queue.new(),
               follow_ups: :queue.new(), pending_tools: nil, ask: nil, text: [], events: 0, turns: 0,
               daemon_fails: 0, why: nil, connect_ms: 30_000, owner_token: nil, topic: nil,
               link: Polianka.EdgeLink.Client, published: 0, dropped: 0, backoff_ms: 0,
               bg: MapSet.new(), swaps: 0, bin_check_ms: 5_000, role: nil, tool_ctx: nil, tool_tasks: %{}, adopted: false,
-              sandbox: nil
+              sandbox: nil, tool_in: %{}
   end
 
   # ------------------------------------------------------------ API
@@ -69,6 +69,12 @@ defmodule Polianka.Session.Server do
   def conn_name(id), do: {:via, Registry, {Polianka.Registry, {:session_conn, id}}}
 
   def send_message(id, text), do: timed(:send_message, fn -> :gen_statem.call(via(id), {:send_message, text}, 15_000) end)
+
+  @doc "Like `send_message/2`; `cmd_id:` (hub command id) is recorded on the durable `user` event."
+  def send_message(id, text, opts) when is_binary(text) do
+    msg = if c = opts[:cmd_id], do: %{"text" => text, "cmd_id" => to_string(c)}, else: text
+    timed(:send_message, fn -> :gen_statem.call(via(id), {:send_message, msg}, 15_000) end)
+  end
   def answer(id, text), do: timed(:answer, fn -> :gen_statem.call(via(id), {:answer, text}, 5_000) end)
 
   @doc """
@@ -222,10 +228,10 @@ defmodule Polianka.Session.Server do
     {:keep_state, d, [{:reply, from, :ok}]}
   end
 
-  def handle_event({:call, from}, {:send_message, text}, :idle, d) do
-    case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: text}) do
+  def handle_event({:call, from}, {:send_message, msg}, :idle, d) do
+    case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)}) do
       {:ok, _id} ->
-        d = %{d | accept_q: :queue.in(from, d.accept_q)}
+        d = user_event(%{d | accept_q: :queue.in(from, d.accept_q)}, msg)
         write_state(d, :working)
         {:next_state, :working, d}
       {:error, e} -> {:keep_state_and_data, [{:reply, from, {:error, e}}]}
@@ -269,7 +275,7 @@ defmodule Polianka.Session.Server do
 
   # ------------------------------------------------------------ jcode frames
 
-  def handle_event(:info, {:jcode, _conn, ev}, st, d), do: frame(ev, st, %{d | events: d.events + 1})
+  def handle_event(:info, {:jcode, _conn, ev}, st, d), do: frame(ev, st, note_tool(%{d | events: d.events + 1}, ev))
 
   def handle_event(:info, {:gate_done, cid, t0, decision}, _st, d) do
     gate_reply(d, cid, t0, decision, :tracked)
@@ -304,17 +310,18 @@ defmodule Polianka.Session.Server do
   end
 
   @impl true
-  def code_change(_old, state, %Data{vsn: 5} = d, _extra) when map_size(d) == map_size(%Data{}), do: {:ok, state, d}
+  def code_change(_old, state, %Data{vsn: 6} = d, _extra) when map_size(d) == map_size(%Data{}), do: {:ok, state, d}
   # v4 lacked adopted (false: not taken over from a TS host)
-  def code_change(_old, state, %{vsn: 4} = m, _extra) do
+  # v5 lacked tool_in, v4 also adopted
+  def code_change(_old, state, %{vsn: v} = m, _extra) when v in [4, 5] do
     m = Map.from_struct(m)
-    {:ok, state, %{struct(Data, Map.take(m, Map.keys(%Data{}) -- [:__struct__, :vsn])) | vsn: 5}}
+    {:ok, state, %{struct(Data, Map.take(m, Map.keys(%Data{}) -- [:__struct__, :vsn])) | vsn: 6}}
   end
   # v3 lacked bg/swaps/bin_check_ms (an old struct value keeps its old keys after a hot
   # load); its subs map {ref => pid} is already monitored, so keep it as is.
   def code_change(_old, state, %{vsn: 3} = m, _extra) do
     m = Map.from_struct(m)
-    {:ok, state, %{struct(Data, Map.take(m, Map.keys(%Data{}) -- [:__struct__, :vsn])) | vsn: 5}}
+    {:ok, state, %{struct(Data, Map.take(m, Map.keys(%Data{}) -- [:__struct__, :vsn])) | vsn: 6}}
   end
 
   # v1 (spike) kept a plain map; v2 had no vsn, an outbox and a subs list.
@@ -323,7 +330,7 @@ defmodule Polianka.Session.Server do
     m = if(is_struct(m), do: Map.from_struct(m), else: m)
     d = struct(Data, Map.take(m, Map.keys(%Data{}) -- [:__struct__, :vsn, :subs]))
     subs = for p <- subs_list(m[:subs] || []), is_pid(p), into: %{}, do: {Process.monitor(p), p}
-    {:ok, state, %{d | vsn: 5, subs: subs, topic: d.topic || d.id}}
+    {:ok, state, %{d | vsn: 6, subs: subs, topic: d.topic || d.id}}
   end
 
   defp subs_list(%{} = m), do: Map.values(m)
@@ -536,8 +543,12 @@ defmodule Polianka.Session.Server do
     {:keep_state, fanout(%{d | text: []}, ev |> Map.put("text", text) |> Map.put_new("id", "#{d.jsid}:text:#{h}"))}
   end
 
-  defp frame(%{"ev" => "tool_done", "call_id" => cid} = ev, _st, d),
-    do: {:keep_state, fanout(d, Map.put_new(ev, "id", "#{d.jsid}:tool_done:#{cid}"))}
+  defp frame(%{"ev" => "tool_done", "call_id" => cid} = ev, _st, d) do
+    # the durable event carries the call's name and input so core can render the tool call
+    {t, tin} = Map.pop(d.tool_in, cid)
+    ev = ev |> Map.put_new("id", "#{d.jsid}:tool_done:#{cid}") |> put_tool(t)
+    {:keep_state, fanout(%{d | tool_in: tin}, ev)}
+  end
 
   # error reply to our send_message: release the caller
   defp frame(%{"ev" => "error", "reply_to" => _} = ev, :working, d) do
@@ -556,11 +567,12 @@ defmodule Polianka.Session.Server do
 
   defp kick_follow_up(d) do
     case :queue.out(d.follow_ups) do
-      {{:value, text}, q} ->
+      {{:value, msg}, q} ->
         # persisted as sent before sending: at most once across a node kill
         d = %{d | follow_ups: q}
         write_state(d, :working)
-        Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: text})
+        Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)})
+        d = user_event(d, msg)
         {:next_state, :working, d}
       {:empty, _} ->
         write_state(d, :idle)
@@ -568,14 +580,57 @@ defmodule Polianka.Session.Server do
     end
   end
 
+  defp msg_text(%{"text" => t}), do: t
+  defp msg_text(t), do: t
+
+  # Durable record of the prompt (message_accepted carries no content); id is deterministic
+  # per turn and text so a re-emit after restart dedups in core.
+  defp user_event(d, msg) do
+    text = msg_text(msg)
+    h = :crypto.hash(:sha256, [d.jsid || "", to_string(d.turns), text]) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+    ev = %{"ev" => "user", "id" => "#{d.jsid}:user:#{h}", "session_id" => d.jsid, "text" => text}
+    fanout(d, if(is_map(msg) and msg["cmd_id"], do: Map.put(ev, "cmd_id", msg["cmd_id"]), else: ev))
+  end
+
+  # Collect a tool call's name and input (tool_start / tool_input_delta / tool_call) for tool_done.
+  @tool_in_cap 65_536
+  defp note_tool(d, %{"ev" => "tool_start", "call_id" => c, "name" => n}) when is_binary(c),
+    do: %{d | tool_in: Map.update(d.tool_in, c, %{name: n, input: []}, &%{&1 | name: n})}
+  defp note_tool(d, %{"ev" => "tool_input_delta", "call_id" => c, "delta" => x}) when is_binary(c) and c != "" and is_binary(x) do
+    t = Map.get(d.tool_in, c, %{name: nil, input: []})
+    if IO.iodata_length(t.input) > @tool_in_cap, do: d, else: %{d | tool_in: Map.put(d.tool_in, c, %{t | input: [t.input, x]})}
+  end
+  defp note_tool(d, %{"ev" => "tool_call", "call_id" => c, "name" => n} = ev) when is_binary(c),
+    do: %{d | tool_in: Map.put(d.tool_in, c, %{name: n, input: ev["input"]})}
+  defp note_tool(d, _), do: d
+
+  defp put_tool(ev, nil), do: ev
+  defp put_tool(ev, %{name: n, input: i}) do
+    input =
+      case i do
+        l when is_list(l) or is_binary(l) ->
+          raw = IO.iodata_to_binary(l)
+          case raw != "" && JSON.decode(raw) do
+            {:ok, v} -> v
+            _ -> if raw == "", do: nil, else: raw
+          end
+        v -> v
+      end
+    ev = if n, do: Map.put_new(ev, "name", n), else: ev
+    if input == nil, do: ev, else: Map.put_new(ev, "input", input)
+  end
+
   # ------------------------------------------------------------ fanout / outbox
 
   defp fanout(d, ev) do
+    n = d.published
     d = publish(d, ev)
     for {_, p} <- d.subs, do: send(p, {:session_event, d.id, ev})
     Metrics.stream(d.id, ev)
     # live view of the node page (text deltas, tool events, ...); best effort, never blocks
-    if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> d.id, {:stream, d.id, ev})
+    # a text delta that went to the link is relayed to the page by core (once, coalesced)
+    relayed = ev["ev"] == "text_delta" and d.published > n
+    if not relayed and Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> d.id, {:stream, d.id, ev})
     d
   end
 
@@ -662,7 +717,7 @@ defmodule Polianka.Session.Server do
   defp recover(d) do
     case read_state(d) do
       %{} = s ->
-        %{d | jsid: s["jsid"], follow_ups: :queue.from_list(for(m <- s["follow_ups"] || [], is_binary(m), do: m)),
+        %{d | jsid: s["jsid"], follow_ups: :queue.from_list(for(m <- s["follow_ups"] || [], is_binary(m) or (is_map(m) and is_binary(m["text"])), do: m)),
               turns: s["turns"] || 0, bg: MapSet.new(for(t <- s["bg"] || [], is_binary(t), do: t))}
       nil -> d
     end
