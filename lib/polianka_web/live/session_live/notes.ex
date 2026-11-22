@@ -122,6 +122,98 @@ defmodule PoliankaWeb.SessionLive.Notes do
     end
   end
 
+  # ---- jcode harness notifications delivered as user-role messages ----
+
+  @doc """
+  Split a user-role message into harness notes and the human remainder:
+  `{[minor note view], rest}`. Leading `<system-reminder>` blocks become notes; if the remaining
+  text is itself a harness notification (agent finished, swarm await, background task, todo nudge,
+  lane update, resume nudge, attached image) it becomes a note too and `rest` is `""`.
+  Real Lili text is returned unchanged in `rest` and stays a user bubble.
+  """
+  def harness_split(text) do
+    {rems, rest} = take_reminders(to_string(text || ""), [])
+    rest = String.trim(rest)
+
+    case harness_view(rest) do
+      nil -> {rems, rest}
+      hv -> {rems ++ [hv], ""}
+    end
+  end
+
+  defp take_reminders(text, acc) do
+    t = String.trim_leading(text)
+
+    with "<system-reminder>" <> after_open <- t,
+         [body, rest] <- String.split(after_open, "</system-reminder>", parts: 2) do
+      take_reminders(rest, acc ++ [reminder_view(body)])
+    else
+      _ -> {acc, text}
+    end
+  end
+
+  defp reminder_view(body) do
+    b = String.trim(body)
+
+    summ =
+      cond do
+        String.starts_with?(b, "# Session Context") -> "session context"
+        String.starts_with?(b, "This is an efficiency nudge") -> "fold context nudge"
+        true -> preview(b, 1, 140)
+      end
+
+    minor("sysrem", "·", "system reminder", summ, b) |> Map.merge(%{exp: true, raw: true})
+  end
+
+  @doc "One harness notification → minor note view, or nil for a real user message."
+  def harness_view(text) do
+    t = String.trim(to_string(text || ""))
+    # todo nudges may carry a leading "[2026-…] " timestamp
+    tt = Regex.replace(~r/^\[\d{4}-\d\d-\d\d[^\]]*\]\s*/, t, "")
+
+    cond do
+      t == "" ->
+        nil
+
+      m = Regex.run(~r/^Agent (\S+) finished their work and is ready for more\./, t) ->
+        fin = case Regex.run(~r/\nFinal response:\s*\n(.*)/s, t) do
+          [_, r] -> " · " <> preview(r, 1, 140)
+          _ -> ""
+        end
+        minor("agent", "✓", "agent", "#{Enum.at(m, 1)} finished#{fin}", t)
+
+      String.starts_with?(t, "🐝 **Swarm await finished**") ->
+        rest = t |> String.replace_prefix("🐝 **Swarm await finished**", "") |> preview(1, 140)
+        minor("agent", "🐝", "swarm await finished", rest, t)
+
+      m = Regex.run(~r/^\*\*Background task\*\* `([^`]+)`((?: · [^\n]*)?)/u, t) ->
+        [_, id, tail] = m
+        parts = tail |> String.split(" · ", trim: true) |> Enum.map(&String.trim/1) |> Enum.map(&String.replace(&1, "`", ""))
+        err = Enum.any?(parts, &Regex.match?(~r/failed|✗|error|cancel/u, &1)) or
+          Regex.match?(~r/exit [1-9]/, tail)
+        summ = Enum.join([id | parts], " · ")
+        minor("bg", if(err, do: "✕", else: "⚙"), "background task", summ, t)
+        |> Map.merge(%{exp: true, err: err})
+
+      m = Regex.run(~r/^You have (\d+) incomplete todos?\. Continue working, or update the todo tool\./, tt) ->
+        items = Regex.scan(~r/^- "(.*)"\s*$/m, tt) |> Enum.map(&Enum.at(&1, 1))
+        summ = "#{Enum.at(m, 1)} incomplete" <> if(items != [], do: " · " <> Enum.join(items, ", "), else: "")
+        minor("todo", "☐", "todo nudge", short(summ, 160), t)
+
+      String.starts_with?(t, "[lane updated by coordinator]") ->
+        minor("todo", "☐", "lane updated", preview(String.replace_prefix(t, "[lane updated by coordinator]", ""), 1, 140), t)
+
+      String.starts_with?(t, "Resume your task.") ->
+        minor("resume", "⟲", "resume", preview(String.replace_prefix(t, "Resume your task.", ""), 1, 140) |> then(&if(&1 == "", do: "nudge", else: &1)), t)
+
+      m = Regex.run(~r/^\[Attached image associated with the preceding tool result: ([^\]]+)\]$/, t) ->
+        minor("action", "▣", "image", tail(Enum.at(m, 1)), t)
+
+      true ->
+        nil
+    end
+  end
+
   defp note(label, body) do
     lines = body |> String.split("\n") |> Enum.reject(&(String.trim(&1) == ""))
     %{kind: :note, label: label, text: body, preview: preview(body),

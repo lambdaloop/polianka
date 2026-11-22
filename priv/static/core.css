@@ -2468,3 +2468,7 @@ a:hover>.rp-ic,button:hover>.rp-ic,a.rx-open:hover::before,.rptr a:hover .ptr-k:
 /* the topic chat keeps its rows as they were: cards (tool / thinking) show no time there */
 .qchat details.entry[data-hm]::after{display:none}
 
+
+/* jcode harness notifications (user-role) rendered as quiet notes */
+.entry.hnotes{display:block;margin:0}
+.entry.hnotes>.entry.mnr .mnr-d pre{white-space:pre-wrap;max-height:26em;overflow:auto;font-size:var(--fs-sm)}

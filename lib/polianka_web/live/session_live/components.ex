@@ -28,15 +28,21 @@ defmodule PoliankaWeb.SessionLive.Components do
         body: body,
         ts: g(body, :ts) || g(e, :ts),
         res: g(e, :_res),
-        nv: if(kind in ["custom", "system", "compaction"] and ct != "polianka.report", do: Notes.view(kind, ct, text))
+        nv: if(kind in ["custom", "system", "compaction"] and ct != "polianka.report", do: Notes.view(kind, ct, text)),
+        hs: if(kind == "user", do: Notes.harness_split(text))
       )
 
     ~H"""
     <%= cond do %>
       <% @kind == "card" -> %>
         <.chat_card id={@id} c={@e} />
-      <% @kind == "user" -> %>
+      <% @kind == "user" and elem(@hs, 0) == [] -> %>
         <div class="entry user" id={@id} data-ts={@ts}><div class="bubble">{Md.html(@text)}</div></div>
+      <% @kind == "user" -> %>
+        <div class="entry hnotes" id={@id} data-ts={@ts}>
+          <.note_entry :for={{nv, i} <- Enum.with_index(elem(@hs, 0))} id={"#{@id}-h#{i}"} ts={@ts} nv={nv} />
+          <div :if={elem(@hs, 1) != ""} class="entry user"><div class="bubble">{Md.html(elem(@hs, 1))}</div></div>
+        </div>
       <% @kind == "assistant_text" -> %>
         <div class="entry assistant" id={@id} data-ts={@ts}>{Md.html(@text)}</div>
       <% @kind == "thinking" -> %>

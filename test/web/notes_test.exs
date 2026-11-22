@@ -1,0 +1,48 @@
+defmodule PoliankaWeb.NotesHarnessTest do
+  use ExUnit.Case, async: true
+  import Phoenix.LiveViewTest, only: [render_component: 2]
+  alias PoliankaWeb.SessionLive.{Components, Notes}
+
+  @agent "Agent rhino finished their work and is ready for more.\n\nLane plan:\nl1c-topic: 1/1 completed\n\nFinal response:\nI've closed the `l1c-topic` todo."
+  @await "🐝 **Swarm await finished**\n\nAwait satisfied. Matched 1 member: whale\n\nMember statuses:\n  ✓ whale (ready)"
+  @bg_ok "**Background task** `846096jihn` · `ipython` · ✓ completed · 15.7s · exit 0\n\n```text\nok\n```"
+  @bg_fail "**Background task** `9a` · `build` (`ipython`) · ✗ failed · 2.0s · exit 1\n\n```text\nboom\n```"
+  @todo "[2026-11-22T03:00:00Z] You have 2 incomplete todos. Continue working, or update the todo tool.\nActionable todos:\n- \"Run full suite\"\n- \"Verify defaults\""
+  @rem "<system-reminder>\n# Session Context\nDate: 2026-11-21\n</system-reminder>"
+
+  defp render(text) do
+    render_component(&Components.entry/1, e: %{kind: "user", entry_id: "x1", body: %{text: text}}, id: "e-x1")
+  end
+
+  test "classifies harness notifications" do
+    assert %{k: "agent", summary: "rhino finished" <> _} = Notes.harness_view(@agent)
+    assert %{k: "agent", label: "swarm await finished"} = Notes.harness_view(@await)
+    assert %{k: "bg", err: false, summary: "846096jihn · ipython · ✓ completed" <> _} = Notes.harness_view(@bg_ok)
+    assert %{k: "bg", err: true} = Notes.harness_view(@bg_fail)
+    assert %{k: "todo", summary: "2 incomplete · Run full suite, Verify defaults"} = Notes.harness_view(@todo)
+    assert %{k: "resume"} = Notes.harness_view("Resume your task. Your last turn stopped on an error.")
+    assert %{k: "todo", label: "lane updated"} = Notes.harness_view("[lane updated by coordinator] Your todo list changed.")
+  end
+
+  test "real user messages stay bubbles" do
+    for t <- ["do a long job", "Agent rhino is slow, check it", "You have 2 cats"] do
+      assert Notes.harness_split(t) == {[], t}
+      assert render(t) =~ ~s(class="entry user")
+    end
+  end
+
+  test "system reminders split from a real message" do
+    assert {[%{k: "sysrem", summary: "session context"}], "hello there"} = Notes.harness_split(@rem <> "hello there")
+    html = render(@rem <> "hello there")
+    assert html =~ "mnr-sysrem" and html =~ ~s(<div class="bubble">)
+  end
+
+  test "harness messages render as notes, not bubbles" do
+    for t <- [@agent, @await, @bg_ok, @bg_fail, @todo, @rem, @rem <> @todo] do
+      html = render(t)
+      assert html =~ "entry mnr"
+      refute html =~ ~s(class="bubble")
+    end
+    assert render(@bg_fail) =~ "mnr-err"
+  end
+end
