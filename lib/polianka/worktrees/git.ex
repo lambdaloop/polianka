@@ -72,5 +72,20 @@ defmodule Polianka.Worktrees.Git do
     end
   end
 
+  @doc """
+  Run `fun` while holding the per-repo git lock (one writer per checkout at a time). Callers that
+  mutate a checkout (checkout, apply, worktree add) wrap their calls in this so two long-lived
+  processes never race on `.git/index.lock`. `timeout` bounds the wait for the lock.
+  """
+  def serial(dir, fun, timeout \\ 60_000) do
+    key = {{__MODULE__, Path.expand(dir)}, self()}
+    retries = max(div(timeout, 50), 1)
+
+    case :global.trans(key, fun, [node()], retries) do
+      :aborted -> {:error, :lock_timeout}
+      r -> r
+    end
+  end
+
   defp git, do: System.get_env("PE_GIT_BIN") || System.find_executable("git") || "git"
 end

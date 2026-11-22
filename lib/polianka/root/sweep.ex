@@ -64,11 +64,13 @@ defmodule Polianka.Root.Sweep do
   `type, node, payload`). Returns `{resolved_count, [%{key, line}]}` for the caller to queue.
   """
   def run(%{read: read, emit: emit} = o, seen) do
-    plan = plan(call(read, ["proposals"]), call(read, ["asks"]), o[:now] || System.os_time(:millisecond), seen)
+    asks = call(read, ["asks"])
+    plan = plan(call(read, ["proposals"]), asks, o[:now] || System.os_time(:millisecond), seen)
+    have = MapSet.new(asks || [], & &1["id"])
 
     Enum.reduce(plan, {0, []}, fn
       {:resolve, p, payload}, {n, ls} -> call(emit, ["session.proposal_resolved", p["node"], payload]); {n + 1, ls}
-      {:reopen, p, ask}, {n, ls} -> reopen(o, p, ask); {n, ls}
+      {:reopen, p, ask}, {n, ls} -> reopen(o, p, ask, have); {n, ls}
       {:resurface, _p, key, line}, {n, ls} -> {n, ls ++ [%{"key" => key, "line" => line}]}
     end)
   end
@@ -95,11 +97,23 @@ defmodule Polianka.Root.Sweep do
     {card, rev}
   end
 
-  defp reopen(o, p, ask) do
+  @doc """
+  The reopened card's id, derived from (proposal id, old ask id): a crash between the two emits
+  re-derives the same id on the next sweep, so `ask.created` lands on the same card (idempotent by
+  id) and only one Start card is ever open (robustness audit section 6).
+  """
+  def reopen_id(p, ask) do
+    h = :crypto.hash(:sha256, "#{p["id"]}\0#{ask["id"]}") |> Base.encode32(case: :lower, padding: false) |> binary_part(0, 26)
+    "a_r" <> h
+  end
+
+  defp reopen(o, p, ask, have) do
     now = o[:now] || System.os_time(:millisecond)
     iso = now |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601()
-    {card, rev} = reopen_events(p, ask, "a_" <> Polianka.Tools.Id.ulid(now), iso)
-    call(o.emit, ["ask.created", p["node"], card])
+    id = reopen_id(p, ask)
+    {card, rev} = reopen_events(p, ask, id, iso)
+    # a previous sweep crashed after creating the card: only the revision is still missing
+    unless MapSet.member?(have, id), do: call(o.emit, ["ask.created", p["node"], card])
     call(o.emit, ["session.proposal_revised", p["node"], rev])
   end
 

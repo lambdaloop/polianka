@@ -377,13 +377,18 @@ defmodule Polianka.Topic.Server do
 
         with {:ok, st, cmd} <- native_answer(st, cmd),
              :ok <- persist_cmd(st, cmd) do
+            {audit, st} = Map.pop(st, :audit_next)
+
             cond do
+              audit != nil -> :ok
               st.conn -> send_cmd(st, cmd)
               st.native -> send_native(st, cmd)
               true -> :ok
             end
 
-            {:reply, {:ok, cmd}, put_cmd(st, cmd)}
+            st = put_cmd(st, cmd)
+            st = if audit, do: start_audit(st, cmd, audit), else: st
+            {:reply, {:ok, cmd}, st}
         else
           {:refused, why, st} -> {:reply, {:error, why}, st}
           {:error, e} -> {:reply, {:error, {:store_unavailable, e}}, st}
@@ -620,6 +625,24 @@ defmodule Polianka.Topic.Server do
   end
 
   @impl true
+  # An audit answer task (audit R5): git runs off the topic process; the command goes to the edge
+  # once the revert is done, with its outcome as the delivered text.
+  def handle_info({ref, r}, st) when is_reference(ref) do
+    case Map.pop(Map.get(st, :audit_tasks, %{}), ref) do
+      {nil, _} -> {:noreply, st}
+      {cmd, rest} ->
+        Process.demonitor(ref, [:flush])
+        {:noreply, audit_done(Map.put(st, :audit_tasks, rest), cmd, r)}
+    end
+  end
+
+  def handle_info({:DOWN, ref, :process, _pid, why}, st) when is_map_key(st, :audit_tasks) and is_map_key(st.audit_tasks, ref) do
+    {cmd, rest} = Map.pop(st.audit_tasks, ref)
+    Logger.error("topic #{st.topic}: audit answer task crashed: #{inspect(why, limit: 20)}")
+    r = %{"outcome" => "failed", "deliver" => "(audit action failed: #{inspect(why, limit: 5)}; nothing was reverted)"}
+    {:noreply, audit_done(%{st | audit_tasks: rest}, cmd, r)}
+  end
+
   def handle_info({:DOWN, _ref, :process, pid, _}, st), do: {:noreply, closed(st, pid, "connection_lost", nil)}
 
   def handle_info({:await_timeout, id, ref}, st) do
@@ -804,7 +827,7 @@ defmodule Polianka.Topic.Server do
 
     frame = %{"op" => c["op"], "node" => c["node"], "topic" => st.topic, "args" => c["args"], "actor" => c["actor"]}
 
-    Task.start(fn ->
+    Polianka.Bg.start("topic #{st.topic} native command #{c["id"]}", fn ->
       f =
         try do
           case sender.(edge, c["id"], frame) do
@@ -976,14 +999,26 @@ defmodule Polianka.Topic.Server do
     folder = topic_folder(st)
 
     cond do
-      is_map(ask["audit"]) and is_binary(folder) ->
-        r = Polianka.Root.Audit.on_answer(folder, ask, ans)
-        deliver = r["deliver"] || ""
-        {:ok, st, if(deliver == "", do: cmd, else: put_in(cmd, ["args", "extra"], deliver))}
+      Polianka.Root.Audit.audit(ask) != nil and is_binary(folder) ->
+        # git runs in a task after the command is recorded (start_audit); never inline here
+        {:ok, Map.put(st, :audit_next, {folder, ask, ans}), cmd}
 
       true ->
         gate_module_answer(st, ask, ans, cmd, mod, folder)
     end
+  end
+
+  defp start_audit(st, cmd, {folder, ask, ans}) do
+    audit = Application.get_env(:polianka, :audit_module, Polianka.Root.Audit)
+    t = Task.Supervisor.async_nolink(Polianka.Tasks, audit, :on_answer, [folder, ask, ans])
+    Map.update(st, :audit_tasks, %{t.ref => cmd}, &Map.put(&1, t.ref, cmd))
+  end
+
+  defp audit_done(st, cmd, r) do
+    deliver = (is_map(r) && r["deliver"]) || ""
+    cmd = if deliver == "", do: cmd, else: put_in(cmd, ["args", "extra"], deliver)
+    if st.native, do: send_native(st, cmd)
+    st
   end
 
   defp gate_module_answer(st, ask, ans, cmd, mod, folder) do
@@ -1046,7 +1081,7 @@ defmodule Polianka.Topic.Server do
     for %{"type" => "ask.created", "payload" => %{"id" => id}} <- fresh,
         ask = Enum.find(st.proj_mod.rows(st.proj, "asks"), &(&1["id"] == id)),
         ask != nil do
-      Task.start(Polianka.Core.ToolHandler.Tools, :wake_for_delegated_card, [st.proj, st.topic, ask, now_iso()])
+      Polianka.Bg.start("topic #{st.topic} wake_for_delegated_card", {Polianka.Core.ToolHandler.Tools, :wake_for_delegated_card, [st.proj, st.topic, ask, now_iso()]})
     end
 
     :ok

@@ -20,6 +20,7 @@ defmodule Polianka.Tools.Worktree do
   `:on_landed` (`fn info -> any end`).
   """
   alias Polianka.Worktrees.Git
+  require Logger
 
   @purposes ~w(experiment suggestion fix)
   @strategies ~w(ff merge rebase squash)
@@ -837,7 +838,12 @@ defmodule Polianka.Tools.Worktree do
   end
 
   defp discard(dir) do
-    Task.start(fn -> System.cmd("rm", ["-rf", "--", dir], stderr_to_stdout: true) end)
+    Polianka.Bg.start("worktree discard #{dir}", fn ->
+      case System.cmd("rm", ["-rf", "--", dir], stderr_to_stdout: true) do
+        {_, 0} -> :ok
+        {out, st} -> Logger.warning("worktree discard #{dir}: rm exited #{st}: #{String.trim(out)}")
+      end
+    end)
   end
 
   # ------------------------------------------------------------------ hub_git read / apply

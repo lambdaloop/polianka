@@ -162,6 +162,64 @@ defmodule Polianka.Topic.NativeTest do
     assert Polianka.Tools.Files.get(ctx, rel)["state"] == "approved"
   end
 
+  defmodule SlowAudit do
+    def on_answer(folder, ask, ans) do
+      send(:persistent_term.get(:slow_audit_test), {:audit_started, self(), folder, ask["id"], ans["option"]})
+      receive do
+        {:go, r} -> r
+      end
+    end
+  end
+
+  test "an audit answer runs git off the topic process and delivers its outcome afterwards (audit R5)" do
+    %{topic: t, manager: m} = create("audit #{System.unique_integer([:positive])}")
+    dir = Path.join(System.tmp_dir!(), "pe_audit_#{System.unique_integer([:positive])}_#{System.pid()}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+    :persistent_term.put(:slow_audit_test, self())
+    Application.put_env(:polianka, :audit_module, SlowAudit)
+    on_exit(fn -> Application.delete_env(:polianka, :audit_module) end)
+    hello = %{"type" => "topic.hello", "node" => m, "payload" => %{"host" => "edge-a", "native" => true, "topic" => %{"id" => t, "name" => t, "root_session" => m, "folder" => dir}}}
+    {:ok, _} = Topic.append(t, [hello])
+    ask = Polianka.Root.Audit.card(["a.ex"], [], "dev/guards/x.patch") |> Map.merge(%{"id" => "a_aud", "node" => m, "session" => m, "status" => "open"})
+    {:ok, _} = Topic.append(t, [%{"type" => "ask.created", "node" => m, "payload" => ask}])
+
+    {:ok, c} = Topic.command(t, %{"op" => "answer_ask", "node" => m, "args" => %{"ask" => "a_aud", "option" => "revert"}, "actor" => "human", "via" => "web"})
+    assert_receive {:audit_started, audit, ^dir, "a_aud", "revert"}, 5_000
+    # the audit is still running: the topic answers other calls and nothing went to the edge yet
+    assert {:ok, asks} = Topic.rows(t, "asks")
+    assert %{"status" => "answered"} = Enum.find(asks, &(&1["id"] == "a_aud"))
+    refute_received {:native, _, _, _, _}
+    send(audit, {:go, %{"outcome" => "reverted", "deliver" => "Reverted a.ex"}})
+    assert_receive {:native, task, "edge-a", id, %{"op" => "answer_ask", "args" => %{"extra" => "Reverted a.ex"}}}, 5_000
+    assert id == c["id"]
+    send(task, {:reply, {:ok, %{"accepted" => true}}})
+    {:ok, _} = Topic.await_command(t, c["id"], 2000)
+  end
+
+  test "a crashed audit task is reported and the answer still reaches the edge" do
+    %{topic: t, manager: m} = create("audit crash #{System.unique_integer([:positive])}")
+    dir = Path.join(System.tmp_dir!(), "pe_audit_#{System.unique_integer([:positive])}_#{System.pid()}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+    :persistent_term.put(:slow_audit_test, self())
+    Application.put_env(:polianka, :audit_module, SlowAudit)
+    on_exit(fn -> Application.delete_env(:polianka, :audit_module) end)
+    hello = %{"type" => "topic.hello", "node" => m, "payload" => %{"host" => "edge-a", "native" => true, "topic" => %{"id" => t, "name" => t, "root_session" => m, "folder" => dir}}}
+    {:ok, _} = Topic.append(t, [hello])
+    ask = Polianka.Root.Audit.card(["a.ex"], [], "dev/guards/x.patch") |> Map.merge(%{"id" => "a_aud2", "node" => m, "session" => m, "status" => "open"})
+    {:ok, _} = Topic.append(t, [%{"type" => "ask.created", "node" => m, "payload" => ask}])
+    {:ok, c} = Topic.command(t, %{"op" => "answer_ask", "node" => m, "args" => %{"ask" => "a_aud2", "option" => "revert"}, "actor" => "human"})
+    assert_receive {:audit_started, audit, _, "a_aud2", _}, 5_000
+    ExUnit.CaptureLog.capture_log(fn ->
+      Process.exit(audit, :boom)
+      assert_receive {:native, task, "edge-a", _, %{"args" => %{"extra" => extra}}}, 5_000
+      assert extra =~ "nothing was reverted"
+      send(task, {:reply, {:ok, %{"accepted" => true}}})
+    end)
+    {:ok, _} = Topic.await_command(t, c["id"], 2000)
+  end
+
   defp receive_ask do
     receive do
       {:ev, "ask.created", _, p, _} -> p

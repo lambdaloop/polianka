@@ -143,6 +143,38 @@ defmodule Polianka.Root.OblTest do
       assert Enum.find(Polianka.Projection.rows(st, "asks"), &(&1["id"] == "a_new"))["status"] == "open"
     end
 
+    def proj_read(agent, table), do: Polianka.Projection.rows(Agent.get(agent, & &1.st), table)
+
+    # applies the event to the projection; raises once (on the first session.proposal_revised) when asked
+    def proj_emit(agent, type, node, payload) do
+      Agent.update(agent, fn a -> %{a | emitted: a.emitted ++ [{type, payload}]} end)
+      if type == "session.proposal_revised" and Agent.get_and_update(agent, &{&1.crash, %{&1 | crash: false}}), do: raise("crash between emits")
+      ev = %{"id" => "e#{System.unique_integer([:positive])}", "type" => type, "topic" => "t", "node" => node,
+             "ts" => "2026-01-01T00:00:00Z", "received_at" => "2026-01-01T00:00:00Z", "payload" => payload}
+      Agent.update(agent, fn a -> %{a | st: Polianka.Projection.apply(a.st, ev)} end)
+    end
+
+    test "a crash between the reopen's two emits does not open a second Start card on the next sweep" do
+      ev = fn type, payload -> %{"id" => "e#{System.unique_integer([:positive])}", "type" => type, "topic" => "t", "node" => "mgr",
+                                 "ts" => "2020-01-01T00:00:00Z", "received_at" => "2020-01-01T00:00:00Z", "payload" => payload} end
+      st =
+        Polianka.Projection.new()
+        |> Polianka.Projection.apply(ev.("ask.created", %{"id" => "a2", "node" => "mgr", "session" => "mgr", "takeaway" => "Start two?"}))
+        |> Polianka.Projection.apply(ev.("session.proposed", %{"proposal" => "p2", "parent" => "mgr", "version" => 1, "sha" => "s1", "ask" => "a2", "name" => "two", "body" => %{}}))
+        |> Polianka.Projection.apply(ev.("ask.answered", %{"ask" => "a2", "answer" => %{"option" => "start", "actor" => "human"}}))
+
+      {:ok, agent} = Agent.start_link(fn -> %{st: st, emitted: [], crash: true} end)
+      o = %{read: {__MODULE__, :proj_read, [agent]}, emit: {__MODULE__, :proj_emit, [agent]}, now: System.os_time(:millisecond)}
+      assert_raise RuntimeError, fn -> Sweep.run(o, []) end
+      Sweep.run(o, [])
+      st = Agent.get(agent, & &1.st)
+      open = for a <- Polianka.Projection.rows(st, "asks"), a["status"] == "open", do: a["id"]
+      assert [card] = open
+      assert card == Sweep.reopen_id(%{"id" => "p2"}, %{"id" => "a2"})
+      assert Enum.find(Polianka.Projection.rows(st, "proposals"), &(&1["id"] == "p2"))["ask"] == card
+      assert 1 == Enum.count(Agent.get(agent, & &1.emitted), &match?({"ask.created", _}, &1))
+    end
+
     def read_rows(table), do: (if table == "proposals", do: [%{"id" => "p1", "state" => "open", "ask" => "a1", "node" => "mgr", "name" => "one", "created_at" => "2020-01-01T00:00:00.000Z"}], else: [%{"id" => "a1", "status" => "answered", "closed_at" => "2020-01-01T00:00:00.000Z"}])
     def emit(pid, type, node, payload), do: send(pid, {:emitted, type, node, payload})
 

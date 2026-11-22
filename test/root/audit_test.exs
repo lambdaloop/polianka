@@ -12,6 +12,9 @@ defmodule Polianka.Root.AuditTest do
     git.(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"])
     File.write!(Path.join(dir, "a.ex"), "two\n")
     File.write!(Path.join(dir, "new.ex"), "n\n")
+    {patch, 0} = System.cmd("git", ["-C", dir, "diff", "--", "a.ex"])
+    File.mkdir_p!(Path.join(dir, "dev/guards"))
+    File.write!(Path.join(dir, "dev/guards/x.patch"), patch)
     Audit.card(["a.ex", "new.ex"], ["kid"], "dev/guards/x.patch", ["s_kid"]) |> Map.put("id", "a_1")
   end
 
@@ -32,5 +35,27 @@ defmodule Polianka.Root.AuditTest do
     assert %{"outcome" => "reverted"} = Audit.on_answer(dir, c, %{"option" => "revert", "actor" => "human"})
     assert File.read!(Path.join(dir, "a.ex")) == "one\n"
     refute File.exists?(Path.join(dir, "new.ex"))
+  end
+
+  test "revert refuses when a file changed again since the card, and keeps the later change", %{tmp_dir: dir} do
+    c = repo(dir)
+    File.write!(Path.join(dir, "a.ex"), "three\n")
+    assert %{"outcome" => "refused", "deliver" => d} = Audit.on_answer(dir, c, %{"option" => "revert", "actor" => "human"})
+    assert d =~ "files changed since the card"
+    assert File.read!(Path.join(dir, "a.ex")) == "three\n"
+    assert File.exists?(Path.join(dir, "new.ex"))
+  end
+
+  test "an answer with no actor is ignored", %{tmp_dir: dir} do
+    c = repo(dir)
+    assert %{"outcome" => "ignored"} = Audit.on_answer(dir, c, %{"option" => "revert"})
+    assert File.read!(Path.join(dir, "a.ex")) == "two\n"
+  end
+
+  test "a missing patch refuses instead of checking out the paths", %{tmp_dir: dir} do
+    c = repo(dir)
+    File.rm!(Path.join(dir, "dev/guards/x.patch"))
+    assert %{"outcome" => "refused"} = Audit.on_answer(dir, c, %{"option" => "worktree", "actor" => "human"})
+    assert File.read!(Path.join(dir, "a.ex")) == "two\n"
   end
 end
