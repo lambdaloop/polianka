@@ -108,10 +108,23 @@ defmodule Polianka.AdoptTest do
 
   test "to_elixir takes root.lock, stops the root, adopts the same home and jsid; to_ts hands back", c do
     pid = root_proc(c)
-    assert {:ok, [%{id: "w1", jsid: "session_abc"}]} = Adopt.to_elixir(c.folder, c.slug, opts(c))
+    me = self()
+    o = opts(c, edge: "edge-x", publish: fn sid, topic, ev -> send(me, {:hello, sid, topic, ev}) end)
+    assert {:ok, [%{id: "w1", jsid: "session_abc"}, %{id: "root", jsid: "session_root", role: "manager", home: home}]} =
+             Adopt.to_elixir(c.folder, c.slug, o)
+    assert home == c.home
     refute TsTopic.live_pid(pid)
     assert_received {:start, so}
     assert so[:home] == c.child_home and so[:cwd] == c.wt and so[:policy][:writes] == [c.wt]
+    # the manager: the root's own jcode session (root home, topic.json sid, cwd the topic folder)
+    assert_received {:start, mo}
+    assert mo[:home] == c.home and mo[:cwd] == c.folder
+    assert {:ok, %{"jsid" => "session_root"}} = TsTopic.read_json(Path.join(c.home, "polianka-session.json"))
+    assert %{"role" => "manager", "jsid" => "session_root", "adopted" => true, "status" => "live"} = Runtime.sessions(:adopt_rt)["root"]
+    assert %{"manager" => %{"id" => "root", "jsid" => "session_root"}} = Adopt.phase(c.folder, c.slug, o)
+    # topic.hello (native) so Topic.Server routes hub commands to this edge
+    assert_received {:hello, "root", "tp1", %{"type" => "topic.hello", "node" => "root",
+                     "payload" => %{"native" => true, "edge" => "edge-x", "host" => "edge-x", "topic" => %{"id" => "tp1", "root_session" => "root"}}}}
     assert {:ok, %{"jsid" => "session_abc"}} = TsTopic.read_json(Path.join(c.child_home, "polianka-session.json"))
     assert_receive {:request, "w1", %{req: "set_model", model: "openai/gpt-x"}}, 2_000
     assert_receive {:request, "w1", %{req: "set_reasoning_effort", effort: "high"}}, 2_000
@@ -132,6 +145,8 @@ defmodule Polianka.AdoptTest do
 
     assert {:ok, new_pid} = Adopt.to_ts(c.folder, c.slug, opts(c))
     assert_received {:release, "w1", _}
+    assert_received {:release, "root", _}
+    assert Runtime.sessions(:adopt_rt)["root"]["status"] == "released"
     assert_received {:launch, _}
     assert lock(c)["pid"] == new_pid
     assert Runtime.runtime(:adopt_rt, "tp1") == "ts"
@@ -174,7 +189,7 @@ defmodule Polianka.AdoptTest do
   test "a failure after the root stopped rolls back to TS and relaunches it", c do
     _pid = root_proc(c)
     :persistent_term.put(:adopt_test_start, :fail)
-    assert {:error, {:rolled_back, {:adopt_failed, [{"w1", _}]}, {:ok, new_pid}}} = Adopt.to_elixir(c.folder, c.slug, opts(c))
+    assert {:error, {:rolled_back, {:adopt_failed, [{"w1", _}, {"root", _}]}, {:ok, new_pid}}} = Adopt.to_elixir(c.folder, c.slug, opts(c))
     assert_received {:launch, _}
     assert lock(c)["pid"] == new_pid
     assert Runtime.runtime(:adopt_rt, "tp1") == "ts"
@@ -241,9 +256,23 @@ defmodule Polianka.AdoptTest do
       publish: fn sid, topic, ev -> send(me, {:pub, sid, topic, ev}) end})
   end
 
+  test "the manager takes the root's pending model and thinking; only: [root] adopts just the manager", c do
+    File.write!(Path.join(c.home, "topic.json"),
+      JSON.encode!(%{entry: %{topic_id: "tp1", name: "t-slug", dir: "t-slug", root_session_id: "root"}, sid: "session_root",
+                     pending_model: %{provider: "anthropic", id: "claude-x", thinking: "medium"}}))
+    root_proc(c)
+    assert {:ok, [%{id: "root", role: "manager"}]} = Adopt.to_elixir(c.folder, c.slug, opts(c, only: ["root"], publish: fn _, _, _ -> :ok end))
+    assert_receive {:request, "root", %{req: "set_model", model: "anthropic/claude-x"}}, 2_000
+    assert_receive {:request, "root", %{req: "set_reasoning_effort", effort: "medium"}}, 2_000
+    refute Runtime.sessions(:adopt_rt)["w1"]
+    assert {:ok, _} = Adopt.to_ts(c.folder, c.slug, opts(c))
+    {:ok, t} = Adopt.list(c.folder, c.slug, state_dir: c.state)
+    assert Enum.find(t.sessions, &(&1.id == "w1")).status == "idle"
+  end
+
   defp adopted(c) do
     root_proc(c)
-    assert {:ok, [_]} = Adopt.to_elixir(c.folder, c.slug, opts(c))
+    assert {:ok, [_]} = Adopt.to_elixir(c.folder, c.slug, opts(c, manager: false))
     assert_received {:start, _}
     lock(c)
   end
