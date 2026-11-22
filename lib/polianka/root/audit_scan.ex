@@ -20,7 +20,7 @@ defmodule Polianka.Root.AuditScan do
     out
     |> String.split(<<0>>, trim: true)
     |> parse([])
-    |> Enum.reject(&(String.starts_with?(&1, "dev/") or String.starts_with?(&1, ".pi/")))
+    |> Enum.reject(&(String.starts_with?(&1, "dev/") or Polianka.GitIgnore.ignored?(&1)))
     |> Enum.uniq()
   end
 
@@ -70,7 +70,7 @@ defmodule Polianka.Root.AuditScan do
   end
 
   defp do_scan(o) do
-    with {:ok, out} <- Git.run(o.repo, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], timeout: @git_ms) do
+    with {:ok, out} <- Git.run(o.repo, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--" | Polianka.GitIgnore.pathspecs()], timeout: @git_ms) do
       cur = parse_status(out)
       paths = o.swap.(cur) |> fresh(cur) |> unauthorized(o.sessions)
 

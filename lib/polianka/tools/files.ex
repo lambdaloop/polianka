@@ -1028,7 +1028,7 @@ defmodule Polianka.Tools.Files do
       b when is_binary(b) and b != "" ->
         r = git(repo_of(ctx, g), ["diff", "--name-only", b])
         u = git(repo_of(ctx, g), ["ls-files", "--others", "--exclude-standard"])
-        (String.split(r.stdout, "\n") ++ String.split(u.stdout, "\n")) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "dev/"))) |> Enum.uniq()
+        (String.split(r.stdout, "\n") ++ String.split(u.stdout, "\n")) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "dev/") or Polianka.GitIgnore.ignored?(&1))) |> Enum.uniq()
       _ -> []
     end
   end
