@@ -43,7 +43,7 @@ defmodule PoliankaWeb.ReportLive.Model do
     asks = (get(raw, :asks) || []) |> Enum.sort_by(&(&1["created_at"] || ""), :desc) |> Enum.map(&ask/1)
     actions = (get(raw, :intents) || []) |> Enum.sort_by(&{&1["began_at"] || "", &1["id"]}, :desc) |> Enum.map(&action/1)
     commits = derived_commits(raw)
-    reported = reported(get(raw, :reported) || [])
+    reported = reported(PoliankaWeb.Read.Timeline.report_rows(nid, get(raw, :reported) || [], posts_all ++ (get(raw, :results) || [])))
     derived_figs0 = derive_figs(allres, posts)
 
     head =
@@ -119,7 +119,7 @@ defmodule PoliankaWeb.ReportLive.Model do
 
     chips = %{
       "commits" => {"commits", length(commits)}, "deploys" => {"deploys", length(deploys)}, "asks" => {"asks", length(asks)},
-      "actions" => {"actions", length(actions)}, "reports" => {"reports to manager", length(reported)},
+      "actions" => {"actions", length(actions)}, "reports" => {"reports to manager", 0},
       "assumptions" => {"assumptions", assumptions |> Enum.map(&length(items(&1))) |> Enum.sum()},
       "notdone" => {"not done", length(notdone)}, "now" => {"done when", if(dw != [], do: "#{n_dw_done}/#{length(dw)}", else: 0)},
       "findings" => {"findings", length(claims)}, "numbers" => {"numbers", length(tables)}, "notes" => {"notes", length(notes)},
@@ -260,6 +260,28 @@ defmodule PoliankaWeb.ReportLive.Model do
     figs
   end
 
+  @doc """
+  Cards for the topic manager chat: sessions' milestone posts and their results (head of each
+  supersede chain), as feed items with `node` set. fyi/plan posts stay out.
+  """
+  def chat_items(posts_all, results_all, atts) do
+    att_by = atts |> Enum.filter(&is_map/1) |> Enum.sort_by(&(&1["idx"] || 0)) |> Enum.group_by(& &1["post"])
+    post_by = Map.new(posts_all, &{&1["id"], &1})
+    allres = Enum.map(results_all, &result(&1, post_by, att_by))
+    res_posts = MapSet.new(allres, & &1["post"])
+    node = Map.new(posts_all ++ results_all, &{&1["id"], &1["node"]})
+
+    ps =
+      for p <- posts_all, p["level"] == "milestone", not MapSet.member?(res_posts, p["id"]) do
+        a = Map.get(att_by, p["id"], [])
+        %{"id" => p["id"], "takeaway" => one(p["takeaway"]), "text" => String.trim(p["text"] || ""), "level" => p["level"],
+          "created_at" => p["created_at"], "attachments" => a}
+      end
+
+    rs = for r <- heads(allres), r["status"] not in ["superseded", "rejected"], do: r
+    for it <- feed_items(ps, rs), do: Map.put(it, :node, node[it.id])
+  end
+
   defp feed_items(posts, results) do
     ps =
       for p <- posts do
@@ -353,7 +375,7 @@ defmodule PoliankaWeb.ReportLive.Model do
       d = p["duration_s"]
       r = p["reason"] || "report"
       %{at: p["at"], reason: r, label: @reason[r] || String.replace(to_string(r), "_", " "), takeaway: tk, cost: p["cost_usd"],
-        dur_min: if(is_number(d), do: round(d / 60))}
+        dur_min: if(is_number(d), do: round(d / 60)), raw: p}
     end
   end
 

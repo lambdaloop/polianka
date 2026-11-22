@@ -177,6 +177,39 @@ defmodule PoliankaWeb.ReportLive.Components do
   end
 
   attr :it, :map, required: true
+  attr :from, :string, default: nil
+
+  @doc """
+  A session's milestone or result inside the topic manager chat: key results and milestones as the full
+  feed card, other results as one line that opens in place. Labelled with the session, linked to its report.
+  """
+  def chat_item(assigns) do
+    it = assigns.it
+    full = it.key or it.kind == "post"
+    assigns = assign(assigns, full: full, l: lvl(it), node: it[:node], body?: it.text not in [nil, ""] or it.figures != [] or it.tables != [] or it.metrics != [] or it.docs != [])
+
+    ~H"""
+    <article class={["citem", lc(@it), @full && "full", @it.key && "key"]} data-id={@it.id}>
+    <div class="ci-h"><span :if={@l != ""} class={"lv #{lc(@it)}"}>{@l}</span><a :if={@node} class="ci-who" href={"/n/#{@node}/report"}>{@from || @node}</a><span :if={@it[:confidence]} class="f-conf">confidence {@it.confidence}</span><a class="ci-src" href={if @it.kind == "result", do: "/r/#{@it.id}", else: "/n/#{@node}/report"} title="Open the source">›</a><time datetime={@it.at}>{hm(@it.at)}</time></div>
+    <%= if @full do %>
+    <div class="f-take">{@it.takeaway}</div><.ci_body it={@it} />
+    <% else %>
+    <details :if={@body?} class="ci-more"><summary class="f-take">{@it.takeaway}</summary><.ci_body it={@it} /></details>
+    <div :if={!@body?} class="f-take">{@it.takeaway}</div>
+    <% end %>
+    </article>
+    """
+  end
+
+  attr :it, :map, required: true
+
+  defp ci_body(assigns) do
+    ~H"""
+    <figure :if={@it.imgs != []} class="f-fig ci-fig"><.img a={hd(@it.imgs)} it={@it} cls="f-himg" /></figure><div :if={length(@it.imgs) > 1} class="f-more-figs"><.img :for={a <- Enum.slice(@it.imgs, 1, 5)} a={a} it={@it} cls="f-mini" /></div><.extras list={Enum.drop(@it.imgs, 6) ++ @it.vids} it={@it} /><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.mets it={@it} /><.ftab it={@it} /><.foot it={@it} />
+    """
+  end
+
+  attr :it, :map, required: true
   attr :l, :string, required: true
 
   def kline(assigns) do

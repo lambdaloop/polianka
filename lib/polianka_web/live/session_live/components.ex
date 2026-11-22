@@ -185,37 +185,14 @@ defmodule PoliankaWeb.SessionLive.Components do
     assigns = assign(assigns, items: items)
 
     ~H"""
-    <div class="entry qline rq rcq" id={@id} data-ts={@ts}>
+    <div class="entry rcards" id={@id} data-ts={@ts}>
       <%= if @items == [] do %>
         <span class="rq-t">{Notes.preview(@text, 1, 300)}</span>
       <% end %>
-      <div :for={r <- @items} class={"rq-row#{if g(r, :reason) in ["blocked", "errored"], do: " rq-alert"}"} data-rq-row>
-        <div class="rq-main">
-          <div class="rq-head">
-            <span class="ql-k">report</span>
-            <%= if g(r, :session) do %>
-              <a class="rq-sess" href={"/n/#{g(r, :session)}/report"} title={"open #{g(r, :name)}'s report"}>{g(r, :name)}</a>
-            <% else %>
-              <span class="rq-sess">{g(r, :name)}</span>
-            <% end %>
-            <span class="rq-lab">{report_label(g(r, :reason))}</span>
-          </div>
-          <span :if={tk = takeaway(r)} class="rq-t">{tk}</span>
-        </div>
-        <div :if={g(r, :session)} class="rq-side"><a class="rq-open" href={"/n/#{g(r, :session)}/report"} data-rq-open>open report ›</a></div>
-      </div>
+      <PoliankaWeb.ReportCard.rcard :for={{r, i} <- Enum.with_index(@items)} r={r} id={"#{@id}-r#{i}"} />
     </div>
     """
   end
-
-  defp takeaway(r) do
-    t = g(r, :takeaway) || g(g(r, :report) || %{}, :takeaway)
-    if t in [nil, ""], do: nil, else: t |> to_string() |> String.replace(~r/\[([^\]]*)\]\([^)]*\)/, "\\1") |> String.replace(~r/(\*\*|`|~~)/, "") |> String.split() |> Enum.join(" ")
-  end
-
-  @rlabel %{"done" => "done", "blocked" => "blocked — needs you", "errored" => "errored", "aborted" => "stopped",
-    "killed" => "killed", "fyi" => "fyi", "waiting" => "waiting"}
-  defp report_label(r), do: @rlabel[r] || String.replace(to_string(r || "report"), "_", " ")
 
   attr :id, :string, required: true
   attr :ts, :any
@@ -348,6 +325,10 @@ defmodule PoliankaWeb.SessionLive.Components do
         <% :grant -> %>
           <% {verb, what, via} = PoliankaWeb.Read.Timeline.grant_line(@row) %>
           <div class={"mnr cline grant-#{verb} muted"}><span class="mnr-ic" aria-hidden="true">🔑</span><span class="mnr-s">{@from || "session"} · {verb} <code>{what}</code><span :if={via}> · via {via}</span></span></div>
+        <% :report -> %>
+          <PoliankaWeb.ReportCard.rcard r={@row} id={"#{@id}-rc"} who={false} />
+        <% :item -> %>
+          <PoliankaWeb.ReportLive.Components.chat_item it={@row} from={@from} />
         <% :done -> %>
           <div class="mnr cline done muted"><span class="mnr-ic" aria-hidden="true">✔</span><span class="mnr-s"><a href={"/n/#{g(@row, :id)}"}>{@from}</a> completed<span :if={o = g(@row, :outcome)}> · {if is_binary(o), do: o, else: g(o, :summary) || g(o, :text) || "done"}</span></span></div>
         <% _ -> %>

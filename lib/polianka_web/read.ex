@@ -302,7 +302,7 @@ defmodule PoliankaWeb.Read do
          worktrees: mine.("worktrees", "node"),
          build_gates: mine.("build_gates", "node"),
          revisions: mine.("report_revisions", "session") |> Enum.sort_by(&(&1["rev"] || 0), :desc),
-         reported: rep_reported(nid, t),
+         reported: reported(nid, t),
          chat: rep_chat(nid, t)
        }}
     end
@@ -315,7 +315,8 @@ defmodule PoliankaWeb.Read do
     end
   end
 
-  defp rep_reported(nid, t) do
+  @doc "A session's turn reports (session.reported payloads, `at` filled from the event), newest first."
+  def reported(nid, t \\ 2_000) do
     case q("SELECT ts, payload FROM events WHERE type = 'session.reported' AND node = ?1 ORDER BY rowid DESC", [nid], t) do
       {:ok, rows} ->
         for [ts, p] <- rows do

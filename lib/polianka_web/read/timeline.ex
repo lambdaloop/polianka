@@ -49,6 +49,7 @@ defmodule PoliankaWeb.Read.Timeline do
     t = to_string(g(e, :type) || g(e, :kind))
 
     String.starts_with?(t, "ask.") or
+      String.starts_with?(t, "result.") or t == "post.created" or
       t in ~w(session.access_proposed session.access_changed session.proposed session.proposal_resolved
               session.proposal_revised grant.changed approval.delegated)
   end
@@ -226,11 +227,19 @@ defmodule PoliankaWeb.Read.Timeline do
     sessions = tab.("sessions")
     names = Map.new(sessions, &{to_string(g(&1, :id)), to_string(g(&1, :name) || g(&1, :title) || g(&1, :id))})
     from = fn id -> id && names[to_string(id)] end
-    build_cards(nid, root?, %{asks: if(root?, do: tab.("asks"), else: []), grants: tab.("grants"), sessions: sessions}, from)
+    # a session's own turn reports (the manager chat already has them as polianka.report entries)
+    reports = if root?, do: [], else: (case read.(:reported, [nid]) do {:ok, l} when is_list(l) -> l; _ -> [] end)
+    posts = if reports == [], do: [], else: tab.("posts") ++ tab.("results")
+
+    # the manager chat also shows every session's milestones and results, at their time
+    items = if root?, do: PoliankaWeb.ReportLive.Model.chat_items(tab.("posts"), tab.("results"), tab.("attachments")), else: []
+
+    build_cards(nid, root?, %{asks: if(root?, do: tab.("asks"), else: []), grants: tab.("grants"), sessions: sessions,
+      reports: reports, posts: posts, items: items}, from)
   end
 
   @doc false
-  def build_cards(nid, root?, %{asks: asks, grants: grants, sessions: sessions}, from) do
+  def build_cards(nid, root?, %{asks: asks, grants: grants, sessions: sessions} = src, from) do
     archived = for s <- sessions, g(s, :archived_at) not in [nil, ""], into: MapSet.new(), do: to_string(g(s, :id))
 
     ask_cards =
@@ -257,7 +266,28 @@ defmodule PoliankaWeb.Read.Timeline do
         card(:done, sid, g(s, :completed_at), s, from.(sid))
       end
 
-    (ask_cards ++ grant_cards ++ done_cards) |> Enum.reject(&(&1.ts in [nil, ""])) |> Enum.sort_by(&tkey(&1.ts))
+    report_cards =
+      for r <- report_rows(nid, src[:reports] || [], src[:posts] || []) do
+        card(:report, "#{g(r, :at)}", g(r, :at), r, from.(nid))
+      end
+
+    item_cards =
+      for it <- src[:items] || [], src = to_string(it[:node] || ""), not MapSet.member?(archived, src) do
+        card(:item, it.id, it.at, it, from.(src))
+      end
+
+    (ask_cards ++ grant_cards ++ done_cards ++ report_cards ++ item_cards) |> Enum.reject(&(&1.ts in [nil, ""])) |> Enum.sort_by(&tkey(&1.ts))
+  end
+
+  @doc """
+  Turn reports worth a card: with a takeaway, and not a repeat of a post or result the session
+  already made (same normalised title).
+  """
+  def report_rows(nid, reports, posts) do
+    seen = for p <- posts, to_string(g(p, :node) || g(p, :session) || nid) == nid, k = PoliankaWeb.ReportCard.key(g(p, :takeaway) || g(p, :claim) || ""), k != "", into: MapSet.new(), do: k
+
+    for r <- reports, is_map(r), tk = to_string(g(r, :takeaway) || ""), String.trim(tk) != "",
+        not MapSet.member?(seen, PoliankaWeb.ReportCard.key(tk)), do: r
   end
 
   defp card(type, id, ts, row, from),
