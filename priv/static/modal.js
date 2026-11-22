@@ -10,6 +10,27 @@
   function modal(d) { try { return d.matches(":modal"); } catch (e) { return false; } }
   function closeBtn(d) { return d.querySelector("[data-dlg-close]"); }
   function dismiss(d) { var b = closeBtn(d); if (b) b.click(); else d.close(); }
+  // close() is a no-op once `open` is gone, but the dialog stays in the top layer and the page stays inert:
+  // put `open` back first so close() really runs
+  function forceClose(d) {
+    try { if (!d.hasAttribute("open")) d.setAttribute("open", ""); d.close(); } catch (e) {}
+  }
+  function hiddenEl(d) {
+    if (!d.isConnected || d.hidden) return true;
+    var s = window.getComputedStyle(d);
+    return s.display === "none" || s.visibility === "hidden";
+  }
+  // safety net: after any LiveView patch, no hidden or detached dialog may stay modal (it blocks every click)
+  function releaseStuck() {
+    var ms = document.querySelectorAll("dialog");
+    for (var i = 0; i < ms.length; i++) {
+      var d = ms[i];
+      if (modal(d) && (!d.hasAttribute("open") || hiddenEl(d))) { forceClose(d); }
+    }
+  }
+  window.PoliankaReleaseModals = releaseStuck;
+  window.addEventListener("phx:page-loading-stop", releaseStuck);
+  document.addEventListener("plk:dlg-close", function () { setTimeout(releaseStuck, 0); }, true);
 
   Hooks.AutoModal = {
     mounted: function () {
@@ -23,18 +44,27 @@
       var downOnSelf = false;
       d.addEventListener("pointerdown", function (e) { downOnSelf = e.target === d; });
       d.addEventListener("click", function (e) { if (e.target === d && downOnSelf) dismiss(d); downOnSelf = false; });
+      // a modal dialog that loses `open` (server patch) or is hidden (JS.hide) without close() keeps the rest of
+      // the page inert: watch for both and close it properly
+      var self = this;
+      this._mo = new MutationObserver(function () { self.sync(); });
+      this._mo.observe(d, {attributes: true, attributeFilter: ["open", "style", "class", "hidden"]});
       this.sync();
     },
     updated: function () { this.sync(); },
+    destroyed: function () {
+      if (this._mo) this._mo.disconnect();
+      if (modal(this.el)) forceClose(this.el);
+      releaseStuck();
+    },
     sync: function () {
-      var d = this.el, want = d.hasAttribute("open");
+      var d = this.el, want = d.hasAttribute("open") && !hiddenEl(d);
+      if (!want && modal(d)) { forceClose(d); return; }
       if (want && !modal(d)) {
         d.removeAttribute("open");
         try { d.showModal(); } catch (e) { d.setAttribute("open", ""); }
         var f = d.querySelector("[autofocus]");
         if (f) f.focus();
-      } else if (!want && modal(d)) {
-        d.close();
       }
     }
   };

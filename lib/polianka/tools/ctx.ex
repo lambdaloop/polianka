@@ -61,6 +61,7 @@ defmodule Polianka.Tools.Ctx do
     ctx
     |> put_new(:actions, Hosts.actions(topic) && Hosts.actions_name(topic))
     |> put_new(:watches, Hosts.watches(topic))
+    |> put_new(:auto_add, if(Process.whereis(Polianka.Edge.Runtime), do: &Polianka.Edge.Runtime.auto_add/3))
   rescue
     _ -> ctx
   end

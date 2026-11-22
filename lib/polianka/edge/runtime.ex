@@ -631,6 +631,19 @@ defmodule Polianka.Edge.Runtime do
   # the web view credits presence on the core; the edge has no presence model: acknowledged
   defp apply_cmd("presence_ping", _c, st), do: {ok(%{"state" => "present"}), st}
 
+  # TS /api/topics/{tid}/presence: forced present/away (until optional), auto clears; fed to the root prompt view
+  defp apply_cmd("presence", c, st) do
+    a = c["args"] || %{}
+    tid = c["topic"] || a["topic"]
+    forced = if a["state"] in ~w(present away), do: %{"state" => a["state"], "until" => a["until"]}, else: nil
+
+    with root when is_pid(root) <- st.roots[tid] do
+      try do Polianka.Root.Server.put_view(root, %{"presence" => %{"forced" => forced, "present" => a["state"] == "present"}}) catch :exit, _ -> :ok end
+    end
+
+    {ok(%{"state" => a["state"] || "auto", "until" => a["until"]}), st}
+  end
+
   # ---- access (TS accessrt.ts cmdSet): persist, rebuild the sandbox, restart at the next turn boundary
   defp apply_cmd("set_access", c, st) do
     a = c["args"] || %{}

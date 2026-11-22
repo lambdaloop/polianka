@@ -516,7 +516,8 @@ defmodule PoliankaWeb.Actions do
           true -> nil
         end
 
-      extra = %{"model" => blank(opts[:model]), "thinking" => blank(opts[:thinking])}
+      {dm, dt} = PoliankaWeb.SessionModels.default_for(tid, mode)
+      extra = %{"model" => blank(opts[:model]) || dm, "thinking" => blank(opts[:thinking]) || dt}
 
       cond do
         err ->

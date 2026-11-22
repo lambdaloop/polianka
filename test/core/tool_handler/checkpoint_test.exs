@@ -83,7 +83,7 @@ defmodule Polianka.Core.ToolHandler.CheckpointTest do
 
     # undecodable bytes
     :ok = EventStore.checkpoint_put(store, @key, 20, :x) |> ok()
-    {:ok, _} = EventStore.Reader.q(store, "UPDATE checkpoints SET term = x'00ff13' WHERE topic = ?1", [@key], 5_000)
+    {:ok, _} = EventStore.call(store, {:q, "UPDATE checkpoints SET term = x'00ff13' WHERE topic = ?1", [@key]}, 5_000)
     {h, r} = start(store)
     assert %{from: :full, events: 20} = r
     assert ToolHandler.projection(h) == full
