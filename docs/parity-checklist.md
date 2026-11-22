@@ -234,14 +234,14 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 82 | Transcript | Seen/unread markers | missing | hub-session | left: needs core last_seen store |
 | 85 | Composer | Ctrl/Cmd+Enter to send | partial | hub-session | done 6d2c335 |
 | 87 | Composer | Optimistic pending bubbles + Retry/Resend kept | partial | hub-session | done 6d2c335 |
-| 90 | Composer | Command chips | missing | hub-session | left: commands only in topic server memory, no read API |
+| 90 | Composer | Command chips | missing | hub-session | done 13bbc70 |
 | 94 | Cards | Ask withdraw | missing | hub-session | done 7b4d247 |
 | 98 | Cards | Grant ask cards (allow once/standing) | partial | hub-session | partial 7b4d247: revoke on grant line; allow once/standing ask card needs grant-ask event shape |
 | 99 | Cards | Assumption keep/override | missing | hub-session | done 7b4d247 |
 | 100 | Cards | Intent resolve | missing | hub-session | done 7b4d247 |
 | 101 | Cards | Recovery latest/apply | missing | hub-session | left: no recovery briefing/apply in core |
 | 102 | Cards | Guard reset | missing | hub-session | dropped: guard replaced by kernel sandbox |
-| 103 | Cards | Command resend | missing | hub-session | left: needs command listing (see 90) |
+| 103 | Cards | Command resend | missing | hub-session | done 13bbc70 |
 | 112 | Settings | Data saver auto/on/off | missing | hub-pages | partial 382bacb (stored toggle; app.js glue needed) |
 | 113 | Settings | Default session models per mode | missing | hub-pages | done 3fac742 |
 | 114 | Settings | Workstations list, add token, revoke | missing | hub-pages | done 382bacb |
