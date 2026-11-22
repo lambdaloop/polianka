@@ -62,3 +62,68 @@
     destroyed: function () { if (this._t) this.el.removeEventListener("toggle", this._t); }
   };
 })();
+
+// Answered cards fold at once: a click on an answer (ask buttons, the free-text form, the Start popup) folds every
+// copy of that card on the page to one line showing the answer, before the server replies. Kept per browser
+// session (sessionStorage "asksent:<id>") and re-applied when LiveView re-renders the card, until the server
+// shows the decided outcome line instead.
+(function () {
+  var NEG = /^(no|reject|rejected|deny|denied|cancel|stop|decline|skip|never)\b/i;
+  function verdict(id, label) {
+    label = (label || "").replace(/\s+/g, " ").trim();
+    if (label.length > 60) label = label.slice(0, 59) + "…";
+    return (NEG.test(id || label) ? "✕ " : "✓ ") + (label || "Answered");
+  }
+  function key(id) { return "asksent:" + id; }
+  function apply(id, v) {
+    var cards = document.querySelectorAll('[data-pc="ask:' + id + '"]');
+    for (var i = 0; i < cards.length; i++) {
+      var c = cards[i];
+      if (!c.classList.contains("ask")) continue;          // decided outcome lines are already one line
+      if (c.classList.contains("ask-sent") && c.dataset.sent === v) continue;
+      c.classList.add("ask-sent"); c.dataset.sent = v;
+      var head = c.querySelector(".pc-head"), tag = head && head.querySelector(".ask-verdict");
+      if (head && !tag) { tag = document.createElement("b"); tag.className = "ask-verdict"; head.insertBefore(tag, head.firstChild); }
+      if (tag) tag.textContent = v;
+      var f = c.closest("details.fold");
+      if (f) {
+        var s = f.querySelector(":scope > summary .mnr-s"), take = c.querySelector(".pc-take");
+        f.classList.add("fold-sent");
+        if (s) s.textContent = v + " · " + ((take && take.textContent) || s.textContent);
+        if (f.open) f.open = false;
+        try { sessionStorage.setItem("fold:" + location.pathname.replace(/\/report$/, "") + ":" + f.id, "0"); } catch (e) {}
+      }
+    }
+  }
+  function sent(id, label, optId) {
+    if (!id) return;
+    var v = verdict(optId, label);
+    try { sessionStorage.setItem(key(id), v); } catch (e) {}
+    apply(id, v);
+  }
+  window.PoliankaAnswered = sent;
+  function reapply() {
+    try {
+      for (var i = 0; i < sessionStorage.length; i++) {
+        var k = sessionStorage.key(i);
+        if (k && k.indexOf("asksent:") === 0) apply(k.slice(8), sessionStorage.getItem(k));
+      }
+    } catch (e) {}
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest('button[phx-click="answer"][phx-value-ask]');
+    if (b) sent(b.getAttribute("phx-value-ask"), b.textContent, b.getAttribute("phx-value-answer"));
+  }, true);
+  document.addEventListener("submit", function (e) {
+    var f = e.target;
+    if (!f.matches || !f.matches('form[phx-submit="answer"]')) return;
+    var a = f.querySelector('input[name="ask"]'), t = f.querySelector('input[name="answer"]');
+    if (a && t && t.value.trim()) sent(a.value, t.value, "");
+  }, true);
+  var pend = false;
+  new MutationObserver(function () {
+    if (pend) return; pend = true;
+    requestAnimationFrame(function () { pend = false; reapply(); });
+  }).observe(document.documentElement, {childList: true, subtree: true});
+  document.addEventListener("DOMContentLoaded", reapply);
+})();

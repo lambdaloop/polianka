@@ -2636,3 +2636,9 @@ details.fold[open]>summary .mnr-s{white-space:normal}
 .rp-ratt .att img{max-height:160px;width:auto}
 .md img{max-height:160px;max-width:min(100%,20rem);width:auto;height:auto}
 .p-figs img,.rp-fig img,.rp-ratt .att img{cursor:zoom-in}
+
+/* answered cards fold at once (modal.js PoliankaAnswered) */
+.card.ask.ask-sent .pc-body { display: none; }
+.card.ask.ask-sent .pc-head { opacity: .8; }
+.card.ask .ask-verdict { margin-right: 6px; font-weight: 600; color: var(--fg-2); }
+details.fold.fold-sent > summary .mnr-s { color: var(--muted); }

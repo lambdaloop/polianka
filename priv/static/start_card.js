@@ -33,6 +33,7 @@
         }
         var fd = new URLSearchParams({option: b.dataset.scAnswer, sha: b.dataset.sha || "", node: root.dataset.node || "", topic: root.dataset.topic || ""});
         b.disabled = true;
+        if (window.PoliankaAnswered) window.PoliankaAnswered(root.dataset.startCard, b.textContent, b.dataset.scAnswer);
         fetch(root.dataset.answer, {method: "POST", credentials: "same-origin", headers: {"x-csrf-token": csrf()}, body: fd})
           .then(function (r) { return r.json(); })
           .then(function (j) { if (msg) msg.textContent = j.ok ? "Sent: " + b.dataset.scAnswer : "Failed: " + j.error; if (j.ok) setTimeout(function () { d.close(); }, 600); else b.disabled = false; })
