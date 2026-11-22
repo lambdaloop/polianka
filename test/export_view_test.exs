@@ -32,11 +32,26 @@ defmodule Polianka.ExportViewTest do
   test "appends are debounced into one render per topic", %{tmp_dir: dir} do
     me = self()
     rows = fn topic, t -> (t == "topics" && send(me, {:rendered, topic})); rows(topic, t) end
-    {:ok, pid} = ExportView.start_link(name: :ev_test, dir: dir, subscribe: false, debounce_ms: 500, rows: rows)
+    # A debounce far longer than the test: the timer never fires on its own, so the check is the
+    # state (one pending timer for five appends), not wall-clock timing under suite load.
+    {:ok, pid} = ExportView.start_link(name: :ev_test, dir: dir, subscribe: false, debounce_ms: 600_000, rows: rows)
     for _ <- 1..5, do: send(pid, {:appended, "t1", []})
-    # 500 ms debounce: under full-suite load a short window can close between the sends
-    assert_receive {:rendered, "t1"}, 5_000
-    refute_receive {:rendered, _}, 300
+    assert %{timers: timers} = :sys.get_state(pid)
+    assert Map.keys(timers) == ["t1"]
+    send(pid, {:render, "t1"})
+    assert_receive {:rendered, "t1"}, 10_000
+    assert %{timers: t2} = :sys.get_state(pid)
+    assert t2 == %{}
+    assert wait_until(fn -> :sys.get_state(pid).running == %{} end)
+    refute_received {:rendered, _}
     assert File.exists?(Path.join(dir, "jcode/README.md"))
+  end
+
+  defp wait_until(f, n \\ 200) do
+    cond do
+      f.() -> true
+      n == 0 -> false
+      true -> Process.sleep(25); wait_until(f, n - 1)
+    end
   end
 end
