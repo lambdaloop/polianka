@@ -1,6 +1,6 @@
 defmodule Polianka.Broker do
   @moduledoc """
-  Broker for push, data deletes and job submission (docs/approvals.md §2). One per edge.
+  Broker for push, uploads, data deletes and job submission (docs/approvals.md §2). One per edge.
 
   A session asks to run ONE exact argv outside its kernel sandbox. The broker validates the
   request, then either returns an ask card (`{:ask, spec}`) or, when a standing grant matches,
@@ -42,7 +42,7 @@ defmodule Polianka.Broker do
   alias Polianka.EventStore.Fsync
   alias Polianka.Actions.Runner
 
-  @classes ~w(publish data_delete jobs)
+  @classes ~w(publish data_delete jobs upload)
   @timeout_ms 600_000
   @cap 256 * 1024
   @unknown "state unknown, not re-run"
@@ -90,6 +90,9 @@ defmodule Polianka.Broker do
 
       not (is_list(paths) and Enum.all?(paths, &(is_binary(&1) and abs?(&1)))) ->
         {:error, "paths must be absolute"}
+
+      class == "upload" and upload_dest(argv) == nil ->
+        {:error, "upload needs a remote destination in argv (host:path, user@host:path or an http(s)/s3/gs/hf url)"}
 
       class == "data_delete" and paths == [] ->
         {:error, "data_delete needs the paths it deletes"}
@@ -200,6 +203,38 @@ defmodule Polianka.Broker do
   def grant_key(%{"class" => "publish"} = r), do: remote_url(r["argv"], r["cwd"])
   def grant_key(%{"class" => "data_delete", "paths" => ps}), do: common_parent(ps)
   def grant_key(%{"class" => "jobs"}), do: "*"
+  def grant_key(%{"class" => "upload"} = r), do: upload_dest(r["argv"]) || "*"
+
+  @doc """
+  G15 (TS guards upload class): the destination host of an upload argv, or nil. The last
+  non-flag argument that names a remote wins: `user@host:path` / `host:path` (scp, rsync),
+  a `scheme://host/...` url (curl -T, rclone, aws s3 cp, gsutil), or `hf upload <repo>`.
+  """
+  def upload_dest(argv) when is_list(argv) do
+    args = Enum.reject(argv, &String.starts_with?(&1, "-"))
+
+    hf =
+      case args do
+        [c, "upload", repo | _] when c in ["hf", "huggingface-cli"] -> "huggingface.co/" <> repo
+        _ -> nil
+      end
+
+    hf ||
+      args
+      |> Enum.drop(1)
+      |> Enum.reverse()
+      |> Enum.find_value(&remote_host/1)
+  end
+
+  def upload_dest(_), do: nil
+
+  defp remote_host(a) do
+    cond do
+      m = Regex.run(~r{^([a-z][a-z0-9+.-]*)://([^/\s]+)}i, a) -> [_, sch, host] = m; String.downcase(sch) <> "://" <> host
+      m = Regex.run(~r{^(?:[^@/:\s]+@)?([A-Za-z0-9][A-Za-z0-9.-]*):(?!//)}, a) -> Enum.at(m, 1)
+      true -> nil
+    end
+  end
 
   defp remote_url(argv, cwd) do
     remote =

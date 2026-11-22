@@ -57,7 +57,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C9 | Report seed at spawn (reports.seed) | missing | visible | host-tools | done 899fc9b |
 | G11 | Audit patch saved to dev/guards + 10s throttle + polianka.audit suspects msg | partial | visible | host-access | done d6f9352 (+glue) |
 | G12 | onAuditAnswer revert / move to worktree | partial | visible | host-access | done 8021991 |
-| G15 | Irreversible gate: upload class | missing | visible | host-access | open |
+| G15 | Irreversible gate: upload class | missing | visible | host-access | done 386f4c6 (defs.json enum glue in /tmp/review-glue.diff) |
 | G2 | Gate card with option set once/similar(≤20/24h)/session/24h/topic | partial | visible | host-access | dropped: guard replaced by kernel sandbox + broker cards (Lili 05:37); once/topic24 options exist in broker |
 | G21 | Start card on hub_spawn (access_pending; Start/Edit/Cancel) | missing | visible | host-access | open |
 | G22 | startsWithoutCard / routine bounds (auto_approve_starts, routine_roots) | missing | visible | host-access | open |
@@ -66,9 +66,9 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G3 | Gate card destructive "loss" warning text | missing | visible | host-access | dropped: guard gate cards replaced by kernel sandbox (Lili 05:37) |
 | G31 | Proposal start card (P2 Start/Edit/Cancel) | partial | visible | host-access | open |
 | G4 | guard.decision hub event per decision | missing | visible | host-access | dropped: no guard decisions (kernel sandbox) |
-| G40 | In-doubt intent triage | missing | visible | host-access | open |
+| G40 | In-doubt intent triage | missing | visible | host-access | done da076df (Intents.Triage; recovery hook in /tmp/review-glue.diff) |
 | G43 | acceptFact / result.reviewed on review | missing | visible | host-access | done de675bb + fa8ac7c runtime review_result |
-| G45 | Reviewer sessions (requestReview, onChildSettled) | missing | visible | host-access | open |
+| G45 | Reviewer sessions (requestReview, onChildSettled) | missing | visible | host-access | done 7fc2c25 (Review.Reviewer; request_review/settle hook in /tmp/review-glue.diff) |
 | G46 | Skill proposals propose/adopt/write/resolve | missing | visible | host-access | dropped: skills in §4.2 drop list (propose_skill, skill_*) |
 | G47 | Claims (TUI take-over: stop host, pty in sandbox, resume) | missing | visible | host-access | dropped: TUI claims never used (L-7JGF-0060), §4.2 |
 | G52 | pi host: clear_queue / send_now | missing | visible | host-pi | done d8bbdc8 |

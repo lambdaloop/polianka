@@ -126,6 +126,21 @@ defmodule Polianka.WatchesTest do
     assert w["checks"]["backoff_s"] >= 1
   end
 
+  test "web watch_ctl clears a hard-stopped guard" do
+    me = self()
+    hub = start(%{run: script([r("FAILED")]), hard_stop: fn g, _ -> send(me, {:hard, g}) end})
+
+    for i <- 1..9 do
+      {:ok, _, _} = Watches.register(hub, %{@spec_ | name: "h#{i}"}, %{owner: "s1", node: "s1"})
+    end
+
+    assert_receive {:hard, "default"}, 2000
+    assert %{"default" => %{"state" => "tripped", "kind" => "hard"}} = Watches.guards(hub)
+    assert {:ok, "ok"} = Watches.ctl(hub, %{"op" => "reset_guard", "guard" => "default"}, nil)
+    assert %{"default" => %{"state" => "ok", "kind" => "advisory", "reset" => %{"by" => "human", "via" => "web"}}} = Watches.guards(hub)
+    assert {:error, _} = Watches.ctl(hub, %{"op" => "nope"}, nil)
+  end
+
   test "edit and unregister" do
     hub = start(%{run: script([r("x")])})
     {:ok, _, _} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
