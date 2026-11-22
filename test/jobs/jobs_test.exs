@@ -8,6 +8,29 @@ defmodule Polianka.JobsTest do
     assert Core.swarm_status("crashed") == "failed"
     assert Core.swarm_status("killed") == "cancelled"
     assert Core.swarm_status("running") == "running"
+    assert Core.swarm_status(nil) == "running"
+    # jcode's idle lifecycle states are alive but not in a turn: never "running"
+    for x <- ~w(ready spawned queued blocked pending todo READY), do: assert(Core.swarm_status(x) == "idle", x)
+  end
+
+  test "sessions: a ready member is idle, running only while in a turn, done when finished" do
+    s = fn st -> [%{"session_id" => "a", "swarm_status" => st, "agent_label" => "a"}] end
+    loaded = MapSet.new(["a"])
+    st = Core.on_sessions(Core.new(), "o", s.("running"), loaded, 0)
+    assert st.rows["a"]["status"] == "running"
+    st = Core.on_sessions(st, "o", s.("ready"), loaded, 1)
+    assert st.rows["a"]["status"] == "idle"
+    st = Core.on_sessions(st, "o", s.("running"), loaded, 2)
+    assert st.rows["a"]["status"] == "running"
+    st = Core.on_sessions(st, "o", s.("ready"), loaded, 3)
+    assert st.rows["a"]["status"] == "idle"
+    # an idle member that jcode no longer lists or has unloaded retires too
+    gone = Core.on_sessions(st, "o", [], loaded, 4)
+    assert %{"status" => "cancelled", "reason" => "no longer listed by jcode"} = gone.rows["a"]
+    unl = Core.on_sessions(st, "o", s.("ready"), MapSet.new([]), 4)
+    assert %{"status" => "cancelled", "reason" => "no longer loaded by jcode"} = unl.rows["a"]
+    done = Core.on_sessions(st, "o", s.("completed"), loaded, 4)
+    assert done.rows["a"]["status"] == "done"
   end
 
   test "put keeps started_at and does not revive terminal rows" do
@@ -107,5 +130,28 @@ defmodule Polianka.JobsTest do
     Jobs.resync(pid)
     assert_receive {"subagent.reconcile", "n", %{"live" => [], "at" => t1}}
     assert t1 - t0 >= 300_000
+  end
+
+  @tag :tmp_dir
+  test "tracker: a ready swarm member is published idle and stays in the live set", %{tmp_dir: d} do
+    snap = Path.join([d, "home", "state", "swarm", "s.json"])
+    File.mkdir_p!(Path.dirname(snap))
+    File.mkdir_p!(Path.join([d, "home", "active_pids"]))
+    File.write!(Path.join([d, "home", "active_pids", "c1"]), System.pid())
+    put = fn st -> File.write!(snap, JSON.encode!(%{updated_at_unix_ms: 1, members: [%{session_id: "c1", report_back_to_session_id: "n", task_label: "child", status: st}]})) end
+    me = self()
+    pid = start_supervised!({Jobs, node: "n", jcode_home: Path.join(d, "home"), tmpdir: d, env: %{}, tail_ms: 60_000, resync_ms: 3_600_000, emit: fn t, n, r, _ -> send(me, {t, n, r}) end})
+    put.("running")
+    Jobs.resync(pid)
+    assert_receive {"subagent.updated", "n", %{"id" => "swarm:c1", "status" => "running"}}
+    assert_receive {"subagent.reconcile", "n", %{"live" => ["swarm:c1"]}}
+    put.("ready")
+    Jobs.resync(pid)
+    assert_receive {"subagent.updated", "n", %{"id" => "swarm:c1", "status" => "idle"}}
+    refute_receive {"subagent.reconcile", _, %{"live" => []}}, 50
+    put.("completed")
+    Jobs.resync(pid)
+    assert_receive {"subagent.updated", "n", %{"id" => "swarm:c1", "status" => "done"}}
+    assert_receive {"subagent.reconcile", "n", %{"live" => []}}
   end
 end

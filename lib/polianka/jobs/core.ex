@@ -3,8 +3,8 @@ defmodule Polianka.Jobs.Core do
   Pure job table from ext/host/jcode-map.ts (JcodeJobs): jcode background tasks (`bg`) and swarm members (`swarm`)
   folded into rows keyed by id. No clock and no IO: `now` is ms and every source is passed in.
 
-  A row: `%{"id", "kind" ("bg" | "swarm"), "owner", "name", "status" ("running" | "done" | "failed" |
-  "cancelled"), "reason", "started_at", "ended_at", "last_line", "summary", "model", "parent", "pid", "exit_code"}`.
+  A row: `%{"id", "kind" ("bg" | "swarm"), "owner", "name", "status" ("running" | "idle" | "done" | "failed" |
+  "cancelled"; idle = a swarm member alive but not in a turn), "reason", "started_at", "ended_at", "last_line", "summary", "model", "parent", "pid", "exit_code"}`.
   """
 
   @cap 200
@@ -14,15 +14,22 @@ defmodule Polianka.Jobs.Core do
 
   def terminal?(s), do: s in ["done", "failed", "cancelled"]
 
-  @doc "jcode swarm status -> row status (SWARM_DONE); anything else is running."
+  @doc """
+  jcode swarm status -> row status (jcode-map.ts SWARM_DONE): terminal ones end the row, `running` (and a missing
+  status) is running, every other live status (`ready`, `spawned`, `queued`, ...) is a member that is alive but not
+  in a turn: "idle", never "running".
+  """
   def swarm_status(s) do
     case s && String.downcase(to_string(s)) do
       x when x in ["completed", "done"] -> "done"
       x when x in ["failed", "error", "crashed"] -> "failed"
       x when x in ["stopped", "cancelled", "killed"] -> "cancelled"
-      _ -> "running"
+      x when x in [nil, "", "running", "running_stale", "streaming", "thinking"] -> "running"
+      _ -> "idle"
     end
   end
+
+  defp live?(status), do: status in ["running", "idle"]
 
   def new, do: %{rows: %{}, seen_files: MapSet.new(), first_seen: %{}}
 
@@ -93,7 +100,7 @@ defmodule Polianka.Jobs.Core do
         status = swarm_status(s["swarm_status"])
 
         {status, reason} =
-          if status == "running" and loaded != nil and not MapSet.member?(loaded, id),
+          if live?(status) and loaded != nil and not MapSet.member?(loaded, id),
             do: {"cancelled", "no longer loaded by jcode"},
             else: {status, nil}
 
@@ -101,7 +108,7 @@ defmodule Polianka.Jobs.Core do
       end)
 
     listed = MapSet.new(sessions, & &1["session_id"])
-    gone = for {id, r} <- st.rows, r["kind"] == "swarm", r["owner"] == owner, r["status"] == "running", not MapSet.member?(listed, id), do: id
+    gone = for {id, r} <- st.rows, r["kind"] == "swarm", r["owner"] == owner, live?(r["status"]), not MapSet.member?(listed, id), do: id
     retire(st, gone, "no longer listed by jcode", now)
   end
 

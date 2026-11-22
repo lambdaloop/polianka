@@ -88,7 +88,7 @@ defmodule Polianka.Jobs do
     {changed, prints} = Core.diff(rows, st.prints, st.now.())
     t = st.now.()
     for r <- changed, do: st.emit.("subagent.updated", st.node, Map.put(r, "at", t), nil)
-    live = rows |> Enum.filter(&(&1["status"] == "running")) |> Enum.map(& &1["id"]) |> Enum.sort()
+    live = rows |> Enum.filter(&(&1["status"] in ["running", "idle"])) |> Enum.map(& &1["id"]) |> Enum.sort()
 
     st =
       if live != st.live or t - st.reconciled_at >= 300_000 do
