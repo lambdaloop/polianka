@@ -16,7 +16,7 @@ defmodule PoliankaWeb.SettingsLive do
     |> Pages.assign_read(:pending, :pairings_pending, [], [])
     |> Pages.assign_read(:about, :about, [], nil)
     |> assign(logins: Account.logins(s.assigns.user), models: SessionModels.get(nil),
-              data_saver: HubSettings.get("data_saver:" <> to_string(s.assigns.user), false) == true)
+              data_saver: ds_mode(HubSettings.get("data_saver:" <> to_string(s.assigns.user), "auto")))
   end
 
   defp say(s, m), do: s |> assign(:flash_msg, m) |> load()
@@ -47,10 +47,17 @@ defmodule PoliankaWeb.SettingsLive do
     end
   end
 
-  def handle_event("data_saver", _, s) do
-    HubSettings.put("data_saver:" <> to_string(s.assigns.user), not s.assigns.data_saver)
-    {:noreply, say(s, "Data saver #{if s.assigns.data_saver, do: "off", else: "on"}.")}
+  # 112: auto / on / off; app.js mirrors the mode into localStorage plk.ds and applies it (cookie plk_ds, html.data-saver)
+  def handle_event("data_saver", %{"mode" => m}, s) when m in ~w(auto on off) do
+    HubSettings.put("data_saver:" <> to_string(s.assigns.user), m)
+    {:noreply, say(s, "Data saver: #{m}.")}
   end
+
+  def handle_event("data_saver", _, s), do: {:noreply, s}
+
+  defp ds_mode(true), do: "on"
+  defp ds_mode(m) when m in ~w(auto on off), do: m
+  defp ds_mode(_), do: "auto"
 
   @impl true
   def handle_info(_, s), do: {:noreply, s}
@@ -111,8 +118,10 @@ defmodule PoliankaWeb.SettingsLive do
       </section>
 
       <section class="card" id="data-saver"><h2>Data saver</h2>
-        <p class="small">Load images and media only on tap. Now: <strong>{if @data_saver, do: "on", else: "off"}</strong></p>
-        <button class="btn" phx-click="data_saver" id="toggle-data-saver">{if @data_saver, do: "Turn off", else: "Turn on"}</button>
+        <p class="small">Load images and media only on tap. Auto turns it on when the browser asks to save data or the connection is 2G/3G. Mode: <strong>{@data_saver}</strong> · <span id="ds-state"></span></p>
+        <div class="seg" role="group" aria-label="Data saver" id="ds-mode" data-ds-mode={@data_saver}>
+          <button :for={m <- ~w(auto on off)} type="button" class="btn" id={"ds-#{m}"} data-set-ds={m} phx-click="data_saver" phx-value-mode={m} aria-pressed={to_string(@data_saver == m)}>{String.capitalize(m)}</button>
+        </div>
       </section>
 
       <section :if={@about} class="card" id="about"><h2>About</h2>

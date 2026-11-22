@@ -155,7 +155,12 @@
       if (sm) sm.dataset.hm = hm;
     }
   }
-  new MutationObserver(function () { stamp(); }).observe(document.documentElement, { childList: true, subtree: true });
+  // one stamp pass per frame, and only when nodes were added (robustness 14)
+  var stampQ = false;
+  new MutationObserver(function (ms) {
+    if (stampQ) return;
+    for (var i = 0; i < ms.length; i++) if (ms[i].addedNodes.length) { stampQ = true; requestAnimationFrame(function () { stampQ = false; stamp(); }); return; }
+  }).observe(document.documentElement, { childList: true, subtree: true });
   window.PoliankaHooks = Hooks;
   function boot() {
     if (!window.LiveView || !window.Phoenix) return;
@@ -185,4 +190,30 @@
   document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-txf-k]');if(b)apply(b.dataset.txfK)});
   // reset on navigation to another page (labels re-render as "Everything")
   window.addEventListener('phx:page-loading-stop',function(){apply(document.documentElement.dataset.txf||'all')});
+})();
+
+// 112 data saver (port of the hub's datasaver.js): mode auto/on/off from Settings (server-stored, mirrored into
+// localStorage plk.ds via [data-ds-mode]); on = html.data-saver + cookie plk_ds=1; tapping a .ds-ph loads that one image.
+(function(){
+  function mode(){ var el=document.querySelector('[data-ds-mode]'); if(el){ try{localStorage.setItem('plk.ds',el.dataset.dsMode)}catch(e){} return el.dataset.dsMode; }
+    try { return localStorage.getItem('plk.ds') || 'auto'; } catch (e) { return 'auto'; } }
+  function slow(){ var c = navigator.connection; return !!(c && (c.saveData || /(^|-)2g$|^3g$/.test(c.effectiveType || ''))); }
+  function on(){ var m = mode(); return m === 'on' || (m === 'auto' && slow()); }
+  function sync(){ var want = on(), has = /(^|;\s*)plk_ds=1/.test(document.cookie);
+    if (want !== has) document.cookie = 'plk_ds=' + (want ? '1' : '0') + ';path=/;max-age=31536000;samesite=lax';
+    document.documentElement.classList.toggle('data-saver', want);
+    var st = document.getElementById('ds-state'); if (st) st.textContent = want ? 'on now' : 'off now'; }
+  window.polianka_ds = {on: on, sync: sync};
+  sync();
+  if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener('change', sync);
+  window.addEventListener('phx:page-loading-stop', sync);
+  document.addEventListener('click', function(e){
+    var b = e.target.closest && e.target.closest('[data-set-ds]');
+    if (b) { try { localStorage.setItem('plk.ds', b.dataset.setDs); } catch (x) {} setTimeout(sync, 0); return; }
+    var ph = e.target.closest && e.target.closest('.ds-ph[data-ds-src]');
+    if (!ph) return;
+    e.preventDefault(); e.stopPropagation();
+    var img = document.createElement('img'); img.src = ph.dataset.dsSrc; img.alt = ph.dataset.dsAlt || 'image'; img.decoding = 'async';
+    ph.replaceWith(img);
+  }, true);
 })();

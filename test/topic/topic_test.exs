@@ -193,6 +193,31 @@ defmodule Polianka.TopicTest do
     assert {{:close, 1001, "hello_timeout"}, _} = WsClient.recv(c, 2_000)
   end
 
+  test "50: hello notes the newest ext_live in the store meta", %{topic: t, port: port} do
+    {_w, _c} = connect(port, t, %{"ext_release" => "old1234", "root_mode" => "release", "ext_live" => "new5678"})
+    assert Polianka.EventStore.meta_get(:topic_test_store, "ext_live") == {:ok, "new5678"}
+    assert {:ok, at} = Polianka.EventStore.meta_get(:topic_test_store, "ext_live_at")
+    assert is_binary(at)
+    assert [%{"payload" => %{"ext_release" => "old1234"}}] = events(t)
+  end
+
+  test "90/103: the commands query lists a session's pending commands, newest first", %{topic: t, port: port} do
+    {_w, _c} = connect(port, t)
+    {:ok, c1} = Topic.command(t, %{"op" => "kill", "node" => "s_root", "args" => %{"node" => "s_root"}})
+    {:ok, _} = Topic.command(t, %{"op" => "kill", "node" => "s_other", "args" => %{"node" => "s_other"}})
+    assert {:ok, %{"commands" => [c]}} = Topic.call(t, {:query, "commands", %{"node" => "s_root"}}, 5_000)
+    assert c["id"] == c1["id"] and c["op"] == "kill"
+    assert {:ok, %{"commands" => all}} = Topic.call(t, {:query, "commands", %{"status" => ["all"]}}, 5_000)
+    assert length(all) == 2
+  end
+
+  test "82: mark_seen stores the last seen rowid per session", %{topic: t, port: port} do
+    {_w, _c} = connect(port, t)
+    assert {:ok, %{"prev" => nil, "seen" => s1}} = Topic.call(t, {:mark_seen, "s_root"}, 5_000)
+    assert {:ok, %{"prev" => ^s1}} = Topic.call(t, {:mark_seen, "s_root"}, 5_000)
+    assert {:ok, %{"prev" => nil}} = Topic.call(t, {:mark_seen, "s_other"}, 5_000)
+  end
+
   test "hello stores topic.hello, events are acked contiguously", %{topic: t, port: port} do
     {w, c} = connect(port, t)
     assert w["hub_seq_high"] == 0 and w["pending_commands"] == []

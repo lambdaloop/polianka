@@ -28,6 +28,7 @@ defmodule PoliankaWeb.PagesHubTest do
     def set_presence(tid, st, _), do: (tell({:presence, tid, st}); {:ok, "c2"})
     def archive_topic(tid, _), do: (tell({:archive, tid}); {:ok, %{}})
     def unarchive_topic(tid, _), do: (tell({:unarchive, tid}); {:ok, %{}})
+    def set_delegation(tid, d, _), do: (tell({:delegation, tid, d}); {:ok, "c3"})
   end
 
   setup_all do
@@ -79,8 +80,15 @@ defmodule PoliankaWeb.PagesHubTest do
     assert SessionModels.default_for(nil, "build") == {"sonnet", "high"}
     assert v |> element("#models-form") |> render_submit(%{"thinking_ops" => "max"}) =~ "thinking must be"
 
-    v |> element("#toggle-data-saver") |> render_click()
-    assert HubSettings.get("data_saver:lili") == true
+    assert render(v) =~ ~s(data-ds-mode="auto")
+    v |> element("#ds-on") |> render_click()
+    assert HubSettings.get("data_saver:lili") == "on"
+    assert render(v) =~ ~s(data-ds-mode="on")
+    v |> element("#ds-off") |> render_click()
+    assert HubSettings.get("data_saver:lili") == "off"
+    # 112: app.js consumes the stored mode (localStorage plk.ds, cookie plk_ds, html.data-saver)
+    js = File.read!(Path.join(:code.priv_dir(:polianka), "static/app.js"))
+    assert js =~ "[data-ds-mode]" and js =~ "plk_ds=" and js =~ "data-saver"
   end
 
   test "settings: sign-ins list, sign out other devices revokes them", %{conn: conn} do
@@ -114,6 +122,22 @@ defmodule PoliankaWeb.PagesHubTest do
     assert SessionModels.default_for("t2", "research") == {"haiku", nil}
     v |> element("#archive-btn") |> render_click()
     assert_received {:archive, "t1"}
+  end
+
+  test "59: topic settings delegation: start with opt-ins, show current, stop", %{conn: conn} do
+    {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t1"})
+    assert html =~ "Manager decides routine cards" and html =~ "Off"
+    v |> element("#dg-form") |> render_submit(%{"hours" => "72", "spec" => "on"})
+    assert_received {:delegation, "t1", %{"classes" => classes, "until" => until}}
+    assert classes == ~w(access upload publish data_delete build_spec)
+    {:ok, t, _} = DateTime.from_iso8601(until)
+    assert_in_delta DateTime.diff(t, DateTime.utc_now()), 72 * 3600, 60
+    assert v |> element("#dg-form") |> render_submit(%{"hours" => "999"}) =~ "hours must be 1..168"
+
+    set = %{"delegation" => PoliankaWeb.TopicSettingsLive.delegation_patch(24, false, true)}
+    assert %{extra: ["deploy"]} = PoliankaWeb.TopicSettingsLive.delegation_current(set)
+    assert PoliankaWeb.TopicSettingsLive.delegation_current(%{"delegation" => %{"until" => "2000-01-01T00:00:00Z"}}) == nil
+    assert PoliankaWeb.TopicSettingsLive.delegation_current(%{"delegation" => nil}) == nil
   end
 
   test "archive page lists archived topics and restores one", %{conn: conn} do

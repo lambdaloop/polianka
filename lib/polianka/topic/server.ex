@@ -174,6 +174,22 @@ defmodule Polianka.Topic.Server do
     end
   end
 
+  @doc "50: the newest `ext_live` a root reported (TS stale.note_live): kept in the store meta for the topic head's stale chip."
+  def ext_live_key, do: "ext_live"
+
+  defp note_ext_live(st, sha) when is_binary(sha) do
+    if Regex.match?(~r/^[0-9A-Za-z._-]{4,64}$/, sha) and function_exported?(st.store, :meta_put, 3) do
+      safe(fn ->
+        if st.store.meta_get(st.store_name, "ext_live") != {:ok, sha} do
+          st.store.meta_put(st.store_name, "ext_live", sha)
+          st.store.meta_put(st.store_name, "ext_live_at", DateTime.utc_now() |> DateTime.to_iso8601())
+        end
+      end)
+    end
+  end
+
+  defp note_ext_live(_, _), do: :ok
+
   defp safe(f) do
     f.()
   rescue
@@ -398,6 +414,20 @@ defmodule Polianka.Topic.Server do
 
   # ---- ext queries (hub query.py, core §7.7): the subset a root needs to run a topic
 
+  # hub row 82 (TS last_seen node:<id>): remember how far a reader has seen a session; replies with
+  # the previous mark (nil on a first visit) and the new one
+  def handle_call({:mark_seen, node}, _from, st) when is_binary(node) do
+    k = "seen:node:" <> node
+    prev = case safe(fn -> st.store.meta_get(st.store_name, k) end) do
+      {:ok, v} when is_integer(v) -> v
+      {:ok, v} when is_binary(v) -> (case Integer.parse(v) do {n, ""} -> n; _ -> nil end)
+      _ -> nil
+    end
+
+    safe(fn -> st.store.meta_put(st.store_name, k, Integer.to_string(st.seq)) end)
+    {:reply, {:ok, %{"prev" => prev, "seen" => st.seq}}, st}
+  end
+
   def handle_call({:query, op, args}, _from, st) do
     {:reply, query(op, args, st), st}
   end
@@ -436,6 +466,7 @@ defmodule Polianka.Topic.Server do
         st = %{st | conn: {pid, ref}, host: host || st.host, hello: %{"gen" => gen, "node" => node}, ext_offline: false}
         ev = build(st, %{"type" => "topic.hello", "payload" => payload, "node" => node, "gen" => gen}, "hub")
         {_, _, st} = do_append(st, [ev])
+        note_ext_live(st, f["ext_live"])
 
         # pending commands: queued ones resent with this gen; sent non-queueable ones are stale
         {pending, st} =
@@ -741,6 +772,21 @@ defmodule Polianka.Topic.Server do
 
   # D123: the hub tracks which ext release is live; a single-core install has no stale topics to list
   def query("stale_topics", args, _st), do: {:ok, %{"live" => args["live"], "topics" => []}}
+
+  # hub rows 90/103: the command queue as a read (newest first); `node`, `status` (list) and `limit` filter
+  def query("commands", args, st) when is_map(args) do
+    want = List.wrap(args["status"] || ["queued", "sent"])
+
+    cmds =
+      st.commands
+      |> Map.values()
+      |> Enum.filter(&((args["node"] == nil or &1["node"] == args["node"]) and (want == ["all"] or &1["status"] in want)))
+      |> Enum.sort_by(&(&1["created_at"] || ""), :desc)
+      |> Enum.take(limit(args, 50))
+      |> Enum.map(&Map.take(&1, ["id", "node", "op", "args", "status", "created_at", "sent_at", "actor"]))
+
+    {:ok, %{"commands" => cmds}}
+  end
 
   def query("seen", %{"node" => n}, st) when is_binary(n), do: {:ok, %{"ok" => true, "rowid" => st.seq}}
   def query("seen", _, _), do: {:error, "invalid_args"}
