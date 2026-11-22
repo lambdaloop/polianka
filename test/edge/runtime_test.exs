@@ -53,6 +53,14 @@ defmodule Polianka.Edge.RuntimeTest do
     do: Map.merge(%{"op" => "spawn", "session" => sid, "topic" => "t1", "role" => "worker", "name" => "w",
                     "spawn" => %{"task" => "do it", "done_when" => "done"}}, extra)
 
+  test "J46: spawn applies its model and thinking level before the task card", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("mt1", %{"model" => "openai/gpt-5", "thinking" => "high"}))
+    assert_receive {:fake, {:request, "mt1", %{req: "set_model", model: "openai/gpt-5"}}}
+    assert_receive {:fake, {:request, "mt1", %{req: "set_reasoning_effort"}}}
+    assert_receive {:fake, {:send_message, "mt1", _card}}
+  end
+
   test "spawn starts the session with role prompt, cwd and topic, then sends the task card", c do
     {_, rt} = start(c)
     assert %{"accepted" => true, "session" => "s1"} = Runtime.handle(rt, spawn_cmd("s1"))

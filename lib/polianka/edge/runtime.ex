@@ -1187,7 +1187,8 @@ defmodule Polianka.Edge.Runtime do
                opts = opts0 |> Keyword.put(:cwd, cwd) |> with_policy(st, s, cwd),
                {:ok, _} <- started(start_fun(o).(opts)) do
             send(me, {:spawned, sid, %{"cwd" => cwd, "status" => "live"}})
-            if s["adopted"], do: restore_model(m, sid, s)
+            # J46: a spawn's model/thinking (an adopted session: the ones the TS host ran it with)
+            restore_model(m, sid, s)
             if first? and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""],
               do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
             :ok
@@ -1908,10 +1909,10 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  # an adopted session keeps the model and thinking level the TS host ran it with
+  # the session starts on its spawn's model and thinking level (an adopted one: what the TS host ran)
   defp restore_model(m, sid, s) do
     reqs = rpc_requests(%{"type" => "set_model", "model" => s["model"], "level" => s["thinking"]})
-    for {:request, body} <- reqs, body[:model] not in [nil, ""] or body[:effort] not in [nil, ""] do
+    for {:request, body} <- reqs, body[:req] == "set_model" and body[:model] not in [nil, ""] or body[:req] != "set_model" and body[:effort] not in [nil, ""] do
       try do m.request(sid, body) catch k, e -> Logger.warning("edge runtime: adopt #{sid} #{k} #{inspect(e, limit: 5)}") end
     end
   end
