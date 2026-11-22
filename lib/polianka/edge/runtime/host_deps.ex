@@ -59,6 +59,22 @@ defmodule Polianka.Edge.Runtime.HostDeps do
     :ok
   end
 
+  @doc "R46 (TS onLanded): a worktree landed on main; tell the topic's manager it is deployable."
+  def landed(r) do
+    text = landed_text(r)
+    if is_binary(r[:node]), do: manager_line(r[:node], text)
+    :ok
+  end
+
+  def landed_text(r) do
+    sha = String.slice(to_string(r[:sha]), 0, 10)
+    tests = if r[:tests] in [nil, ""], do: "", else: "; tests: #{r[:tests]}"
+
+    "[polianka] #{r[:name] || r[:node]} landed worktree #{r[:worktree] || r[:name]} on #{r[:main] || "main"}: #{sha} " <>
+      "(#{r[:commits] || 0} commits, #{length(List.wrap(r[:files]))} files, #{r[:lines] || 0} lines#{tests}). " <>
+      "It is deployable: hub_action deploy #{sha}."
+  end
+
   @doc """
   A line about `sid` for its topic's manager (TS managerLine): queued on the topic's
   `Polianka.Root.Server` (coalesced, flushed into the manager's next turn); failures, rejections

@@ -617,4 +617,11 @@ defmodule Polianka.Edge.RuntimeTest do
     assert "stream" in caps
     assert Enum.any?(caps, &(&1 in ["sandbox.bwrap", "sandbox.off"]))
   end
+  test "R46: land notice names sha and deploy hint" do
+    t = Polianka.Edge.Runtime.HostDeps.landed_text(%{name: "w1", sha: "abcdef1234567", files: ["a", "b"], lines: 9, commits: 2, tests: "ok"})
+    assert t =~ "w1 landed worktree"
+    assert t =~ "abcdef1234: " or t =~ "abcdef1234 "
+    assert t =~ "2 files"
+    assert t =~ "hub_action deploy abcdef1234"
+  end
 end

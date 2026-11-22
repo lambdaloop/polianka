@@ -686,7 +686,7 @@ defmodule Polianka.Session.Server do
   defp default_ctx(d) do
     id = d.id
     Polianka.Tools.Ctx.build(id, d.topic, d.cwd, d.role, budget_ms: @tool_budget_ms,
-      wt_root: topic_folder(d.cwd), emit: &Polianka.Edge.Runtime.HostDeps.emit/4,
+      wt_root: topic_folder(d.cwd), emit: &Polianka.Edge.Runtime.HostDeps.emit/4, on_landed: &Polianka.Edge.Runtime.HostDeps.landed/1,
       actor: Map.get(d, :turn_actor), last_human: Map.get(d, :last_human), last_settled_at: Map.get(d, :last_settled_at),
       wake: fn handle, r -> send_message(id, "[polianka] #{handle} finished: #{custom_output(r) |> elem(0)}") end)
   end
