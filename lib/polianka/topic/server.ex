@@ -759,6 +759,21 @@ defmodule Polianka.Topic.Server do
   # D123: the hub tracks which ext release is live; a single-core install has no stale topics to list
   def query("stale_topics", args, _st), do: {:ok, %{"live" => args["live"], "topics" => []}}
 
+  # hub rows 90/103: the command queue as a read (newest first); `node`, `status` (list) and `limit` filter
+  def query("commands", args, st) when is_map(args) do
+    want = List.wrap(args["status"] || ["queued", "sent"])
+
+    cmds =
+      st.commands
+      |> Map.values()
+      |> Enum.filter(&((args["node"] == nil or &1["node"] == args["node"]) and (want == ["all"] or &1["status"] in want)))
+      |> Enum.sort_by(&(&1["created_at"] || ""), :desc)
+      |> Enum.take(limit(args, 50))
+      |> Enum.map(&Map.take(&1, ["id", "node", "op", "args", "status", "created_at", "sent_at", "actor"]))
+
+    {:ok, %{"commands" => cmds}}
+  end
+
   def query("seen", %{"node" => n}, st) when is_binary(n), do: {:ok, %{"ok" => true, "rowid" => st.seq}}
   def query("seen", _, _), do: {:error, "invalid_args"}
   def query(_, _, _), do: {:error, "not_supported"}

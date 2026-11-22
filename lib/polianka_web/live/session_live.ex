@@ -55,7 +55,7 @@ defmodule PoliankaWeb.SessionLive do
 
   defp blank(nid) do
     [nid: nid, node: nil, error: nil, cursor: nil, more: false, empty: true, top: nil, tx_error: nil,
-     pending: [], partial: nil, live: nil, live_ms: 0, live_top: nil, live_stalled: false, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, cache_us: %{}, older_n: 0, menu_open: false, send_error: nil, page_title: "polianka"]
+     pending: [], partial: nil, live: nil, live_ms: 0, live_top: nil, live_stalled: false, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, cache_us: %{}, older_n: 0, cmds: [], menu_open: false, send_error: nil, page_title: "polianka"]
   end
 
   # Hot reload can add assigns that a running LV never got from mount (robustness 5): fill any
@@ -115,6 +115,7 @@ defmodule PoliankaWeb.SessionLive do
           # live text (native and TS-root streams), this session's only, coalesced (LiveText)
           Phoenix.PubSub.subscribe(Polianka.PubSub, LiveText.topic(nid))
           LiveText.watch(topic_id(node), nid)
+          send(self(), :load_cmds)
           if resync? == true, do: send(self(), :resync)
           if resync? == :late, do: late(nid, tid_of(node))
         end
@@ -310,6 +311,15 @@ defmodule PoliankaWeb.SessionLive do
     |> refresh_node()
     |> apply_page(Data.read(:transcript, [socket.assigns.nid, [before: nil, limit: @page]]), fn e -> top == nil or (g(e, :ord) || 0) > top end)
     |> load_asks()
+    |> load_cmds()
+  end
+
+  # hub rows 90/103: the session's queued/sent commands under the composer, each resendable
+  defp load_cmds(socket) do
+    case Data.read(:commands, [socket.assigns.nid]) do
+      {:ok, cs} when is_list(cs) -> assign(socket, cmds: cs)
+      _ -> socket
+    end
   end
 
   defp apply_page(socket, res, keep \\ nil) do
@@ -539,6 +549,19 @@ defmodule PoliankaWeb.SessionLive do
   end
 
   # 87: Resend a failed / unconfirmed bubble with its own idem key
+  def handle_event("cmd_resend", %{"cid" => cid}, socket) do
+    case Enum.find(socket.assigns[:cmds] || [], &(&1["id"] == cid)) do
+      %{"topic" => tid} ->
+        case Data.act(:resend_command, [cid, [topic: tid]]) do
+          {:ok, _} -> {:noreply, socket |> assign(send_error: nil) |> load_cmds()}
+          _ -> {:noreply, assign(socket, send_error: "Couldn't resend the command, try again.")}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
   def handle_event("resend", %{"idem" => idem}, socket) do
     case Enum.find(socket.assigns[:pending] || [], &(&1.idem == idem)) do
       nil ->
@@ -659,6 +682,7 @@ defmodule PoliankaWeb.SessionLive do
 
   def handle_info({:root_asks, _}, socket), do: {:noreply, socket}
 
+  def handle_info(:load_cmds, socket), do: {:noreply, load_cmds(socket)}
   def handle_info(:resync, socket), do: {:noreply, if(socket.assigns.node, do: resync(socket), else: socket)}
   def handle_info(_, socket), do: {:noreply, socket}
 
@@ -854,6 +878,12 @@ defmodule PoliankaWeb.SessionLive do
               </div>
             </div>
           </div>
+          <ul :if={(assigns[:cmds] || []) != []} id={"cmdq-#{@nid}"} class="cmdq tiny muted" aria-label="Command queue">
+            <li :for={c <- @cmds} id={"cmd-#{c["id"]}"} class={"cmd-#{c["status"]}"}>
+              <span class="chip">{c["op"]}</span> <span>{c["status"]}</span>
+              <button type="button" class="btn ghost small" phx-click="cmd_resend" phx-value-cid={c["id"]}>Resend</button>
+            </li>
+          </ul>
           <div :if={!@root and @asks != []} id={"asks-#{@nid}"} class="needs node-needs">
             <.ask_card :for={a <- @asks} a={a} />
           </div>

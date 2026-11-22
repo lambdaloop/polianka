@@ -1,0 +1,32 @@
+defmodule PoliankaWeb.HubuiCmdqTest do
+  use ExUnit.Case, async: false
+  alias PoliankaWeb.SessionLive
+
+  defmodule FakeRead do
+    def commands("n1"), do: {:ok, [%{"id" => "c1", "op" => "kill", "status" => "queued", "topic" => "t1"}]}
+  end
+
+  defmodule FakeActions do
+    def resend_command(cid, opts) do
+      send(Application.get_env(:polianka, :hubui_test_pid), {:resend, cid, opts})
+      {:ok, %{"id" => "c2"}}
+    end
+  end
+
+  setup do
+    for k <- [:web_read, :web_actions, :hubui_test_pid], do: Application.delete_env(:polianka, k)
+    Application.put_env(:polianka, :web_read, FakeRead)
+    Application.put_env(:polianka, :web_actions, FakeActions)
+    Application.put_env(:polianka, :hubui_test_pid, self())
+    on_exit(fn -> for k <- [:web_read, :web_actions, :hubui_test_pid], do: Application.delete_env(:polianka, k) end)
+  end
+
+  test "90/103: the composer queue loads a session's commands and resends one" do
+    sock = %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, nid: "n1", node: nil, cmds: [], send_error: nil}}
+    {:noreply, sock} = SessionLive.handle_info(:load_cmds, sock)
+    assert [%{"id" => "c1"}] = sock.assigns.cmds
+    {:noreply, sock} = SessionLive.handle_event("cmd_resend", %{"cid" => "c1"}, sock)
+    assert_received {:resend, "c1", [topic: "t1"]}
+    assert sock.assigns.send_error == nil
+  end
+end

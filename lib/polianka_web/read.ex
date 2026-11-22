@@ -155,6 +155,23 @@ defmodule PoliankaWeb.Read do
     end
   end
 
+  @doc "Pending commands of a session (hub rows 90/103), newest first: `Topic` query `commands`."
+  @spec commands(nid, opts) :: result([row])
+  def commands(nid, opts \\ []) do
+    t = timeout(opts)
+
+    with {:ok, tid} <- topic_of(nid, t),
+         {:ok, %{"commands" => cs}} <- safe_call(fn -> Polianka.Topic.call(tid, {:query, "commands", %{"node" => nid}}, t) end) do
+      {:ok, Enum.map(cs, &Map.put(&1, "topic", tid))}
+    end
+  end
+
+  defp safe_call(f) do
+    f.()
+  catch
+    :exit, r -> {:error, {:exit, r}}
+  end
+
   @doc "Asks of a topic (all states, newest first). `state:` \"open\" to filter."
   @spec asks(tid, opts) :: result([row])
   def asks(tid, opts \\ []) do
