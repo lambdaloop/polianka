@@ -360,6 +360,9 @@ defmodule Polianka.Edge.Runtime do
             "status" => "starting", "at" => now()}
           |> reject_nil()
         st = st |> put(s) |> ensure_root(s)
+        # C50: the hub row learns the new harness (a status event carries none); TS children.ts pi→jcode
+        publish(st, s, "node.snapshot", %{"transcript_tail" => [],
+          "session" => Map.merge(Map.take(s, ~w(id name role parent model thinking cwd)), %{"harness" => "jcode", "status" => "starting"})})
         {ok(%{"session" => sid}), launch(st, s, false)}
     end
   end

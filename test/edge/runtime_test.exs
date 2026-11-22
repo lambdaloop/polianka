@@ -412,6 +412,12 @@ defmodule Polianka.Edge.RuntimeTest do
       assert [%{"source" => "watch", "detail" => "watch fired"}] = :sys.get_state(root).wakes
     end
 
+    test "C50: adopt publishes a node.snapshot with the jcode harness", c do
+      {_, rt} = start(c)
+      assert %{"session" => "a1"} = Runtime.handle(rt, %{"op" => "adopt", "session" => "a1", "topic" => "t1", "home" => "/tmp/ha1", "cwd" => "/tmp", "name" => "ad"})
+      assert_receive {:pub, "a1", "t1", %{"type" => "node.snapshot", "payload" => %{"session" => %{"id" => "a1", "harness" => "jcode", "name" => "ad"}}}}
+    end
+
     test "set_autonomy hold parks host deliveries until released", c do
       {_, rt} = start(c)
       Runtime.handle(rt, spawn_cmd("h1"))
