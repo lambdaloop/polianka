@@ -46,12 +46,12 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C37 | status computation (working tool+elapsed, waiting_ask, on hold, stopped_by, completing) | partial | visible | host-tools | partial d18bff5: SessionStatus helper; emitter in glue |
 | C38 | session.status board fields (report_takeaway, last_post, waiting_on, cost, context, sandbox_state, autonomy) | partial | visible | host-tools | partial d18bff5: SessionStatus helper; emitter in glue |
 | C4 | Access spec parse + accessRt.propose at spawn | partial | visible | host-tools | done 95f41e7 |
-| C41 | Start-failure card (Retry/Stop ask), retryStart, settleAfterFailedIdleStart, kickoffFromCard | missing | visible | host-tools | open: outside lane files (glue/other lane) |
+| C41 | Start-failure card (Retry/Stop ask), retryStart, settleAfterFailedIdleStart, kickoffFromCard | missing | visible | host-tools | done a3a3020 (core hook bd67a9c; glue /tmp/starts-glue.diff) |
 | C43 | complete_session now / after_turn (completing, finalizeComplete) | partial | visible | host-tools | done ac24db2 |
 | C44 | Pause (session.paused) | missing | visible | host-tools | done e2334e3 |
 | C46 | Reopen completed session (session.reopened) | partial | visible | host-tools | done 7d3684d (+glue runtime resume reason) |
 | C51 | Handoff (session.handoff, ho.onSettled, preparing/switching) | partial | visible | host-tools | open: outside lane files (glue/other lane) |
-| C52 | Session proposals (proposal.created / proposal_*) | partial | visible | host-tools | open: outside lane files (glue/other lane) |
+| C52 | Session proposals (proposal.created / proposal_*) | partial | visible | host-tools | done a3a3020 |
 | C53 | sandbox.changed | missing | visible | host-tools | done e2334e3 |
 | C8 | session.spawned with sandbox field | partial | visible | host-tools | done 95f41e7 + glue edge access |
 | C9 | Report seed at spawn (reports.seed) | missing | visible | host-tools | done 899fc9b |
@@ -59,12 +59,12 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G12 | onAuditAnswer revert / move to worktree | partial | visible | host-access | done 8021991 |
 | G15 | Irreversible gate: upload class | missing | visible | host-access | done 386f4c6 (defs.json enum glue in /tmp/review-glue.diff) |
 | G2 | Gate card with option set once/similar(≤20/24h)/session/24h/topic | partial | visible | host-access | dropped: guard replaced by kernel sandbox + broker cards (Lili 05:37); once/topic24 options exist in broker |
-| G21 | Start card on hub_spawn (access_pending; Start/Edit/Cancel) | missing | visible | host-access | open |
-| G22 | startsWithoutCard / routine bounds (auto_approve_starts, routine_roots) | missing | visible | host-access | open |
+| G21 | Start card on hub_spawn (access_pending; Start/Edit/Cancel) | missing | visible | host-access | done a3a3020 |
+| G22 | startsWithoutCard / routine bounds (auto_approve_starts, routine_roots) | missing | visible | host-access | done a3a3020 |
 | G27 | Web grant create/revoke/allow cmds | missing | visible | host-access | done e2334e3 |
 | G28 | session.access_proposed / session.access_changed events | missing | visible | host-access | done 899fc9b+e2334e3 |
 | G3 | Gate card destructive "loss" warning text | missing | visible | host-access | dropped: guard gate cards replaced by kernel sandbox (Lili 05:37) |
-| G31 | Proposal start card (P2 Start/Edit/Cancel) | partial | visible | host-access | open |
+| G31 | Proposal start card (P2 Start/Edit/Cancel) | partial | visible | host-access | done bd67a9c (answers need /tmp/starts-glue.diff) |
 | G4 | guard.decision hub event per decision | missing | visible | host-access | dropped: no guard decisions (kernel sandbox) |
 | G40 | In-doubt intent triage | missing | visible | host-access | done da076df (Intents.Triage; recovery hook in /tmp/review-glue.diff) |
 | G43 | acceptFact / result.reviewed on review | missing | visible | host-access | done de675bb + fa8ac7c runtime review_result |
@@ -126,7 +126,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C39 | refreshWork (s.work outstanding snapshot) | missing | minor | host-tools | partial d18bff5: SessionStatus helper; emitter in glue |
 | C5 | Fork context (refused for jcode) | missing | minor | host-tools | done e9448ca |
 | C50 | node.snapshot emission | partial | minor | host-tools | open: outside lane files (glue/other lane) |
-| G23 | Access within parent → auto start | missing | minor | host-access | open |
+| G23 | Access within parent → auto start | missing | minor | host-access | done a3a3020 |
 | G24 | autoAdd write entry (polianka auto_add) | partial | minor | host-access | done c686b55 (+glue) |
 | G29 | onKill of access_pending card / withdraw | missing | minor | host-access | done 572e718 |
 | G36 | restartHold / releaseHeld (hold restarts mid-turn) | different | minor | host-access | covered by idle-only daemon swap session/server.ex:84-90,557-574 |
@@ -180,7 +180,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B38 | Manager conversation, model and cost were lost on a pi to jcode root switch (and back) | still present | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B44 | The hub showed the requested model and effort, not jcode's real ones. Switches were invisible or silently drop | partial | visible | host-session | done (main, native.ex model_change) |
 | B48 | Messages sent while pi compacted were dropped; refused prompt reported success | still present | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
-| B50 | Proposal card stuck after failed Start; card cancel did not resolve; revising lock never expired | partial | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B50 | Proposal card stuck after failed Start; card cancel did not resolve; revising lock never expired | partial | visible | host-session | done bd67a9c (lock read needs /tmp/starts-glue.diff) |
 | B63 | Restart stopgaps: dirty scans ran on finished sessions, hosts restarted repeatedly per deploy, bg tasks weren' | not applicable / partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B68 | Relaunched root died when its manager session was busy at start, and a deploy approved during the relaunch kil | not applicable / partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
 | B77 | TUI ask/access dialogs stayed open after resolution elsewhere and late answer applied twice; plain-string opti | not applicable / partial | minor | host-tools | open: outside lane files (glue/other lane) |
