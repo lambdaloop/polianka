@@ -337,34 +337,6 @@ defmodule Polianka.Root.Server do
     {:noreply, st |> save() |> arm_resume()}
   end
 
-  # the manager resumes through its queue, so held (and new) items ride in the same turn
-  defp resume_one(st, sid, s) when sid == st.root_sid do
-    it = %{"key" => "resume:#{sid}", "kind" => "line", "needs" => false, "at" => Polianka.Root.Text.iso(now(st)),
-           "line" => AutoResume.text(s["label"]), "item" => %{}}
-    {_, st} = %{st | q: MgrQueue.add(st.q, it)} |> release() |> do_flush(true)
-    st
-  end
-
-  defp resume_one(st, sid, s), do: deliver_async(st, {:resume, sid}, sid, AutoResume.text(s["label"]), "follow_up")
-
-  # the hold lives in the persisted resume map (hot-load safe: no new struct field)
-  @hold "#hold"
-  # the hold expires (hold_ms, default 2 min) so a turn that fails for good still gets its batch, once
-  defp hold(st) do
-    ms = st.o[:hold_ms] || 120_000
-    Process.send_after(self(), :flush, ms + 5)
-    %{st | resume: Map.put(st.resume, @hold, %{"hold" => true, "until" => now(st) + ms})}
-  end
-  defp release(st), do: %{st | resume: Map.delete(st.resume, @hold)}
-  @doc false
-  def held?(st) do
-    case (st.resume || %{})[@hold] do
-      %{"until" => u} when is_integer(u) -> u > now(st)
-      nil -> false
-      _ -> true
-    end
-  end
-
   def handle_info(:resubscribe, st), do: {:noreply, subscribe(st)}
 
   # TS message_end for the wake (root.ts: mq_batch confirm). jcode has no per-message consume event; a turn
@@ -697,4 +669,33 @@ defmodule Polianka.Root.Server do
   defp run_task(f) do
     Task.Supervisor.start_child(Polianka.Tasks, fn -> try do f.() catch k, e -> Logger.warning("root task #{k}: #{inspect(e, limit: 5)}") end end)
   end
+
+  # the manager resumes through its queue, so held (and new) items ride in the same turn
+  defp resume_one(st, sid, s) when sid == st.root_sid do
+    it = %{"key" => "resume:#{sid}", "kind" => "line", "needs" => false, "at" => Polianka.Root.Text.iso(now(st)),
+           "line" => AutoResume.text(s["label"]), "item" => %{}}
+    {_, st} = %{st | q: MgrQueue.add(st.q, it)} |> release() |> do_flush(true)
+    st
+  end
+
+  defp resume_one(st, sid, s), do: deliver_async(st, {:resume, sid}, sid, AutoResume.text(s["label"]), "follow_up")
+
+  # the hold lives in the persisted resume map (hot-load safe: no new struct field)
+  @hold "#hold"
+  # the hold expires (hold_ms, default 2 min) so a turn that fails for good still gets its batch, once
+  defp hold(st) do
+    ms = st.o[:hold_ms] || 120_000
+    Process.send_after(self(), :flush, ms + 5)
+    %{st | resume: Map.put(st.resume, @hold, %{"hold" => true, "until" => now(st) + ms})}
+  end
+  defp release(st), do: %{st | resume: Map.delete(st.resume, @hold)}
+  @doc false
+  def held?(st) do
+    case (st.resume || %{})[@hold] do
+      %{"until" => u} when is_integer(u) -> u > now(st)
+      nil -> false
+      _ -> true
+    end
+  end
+
 end

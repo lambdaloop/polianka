@@ -706,7 +706,7 @@ defmodule Polianka.Edge.Runtime do
       repo = host_repo(st, s)
       # stuck-proposal sweep (Root.Sweep, from the :sweep timer) and the tracked-code audit card (Root.AuditScan, after turns)
       obl = [proposals: %{read: {__MODULE__, :root_rows, [topic]}, emit: {__MODULE__, :root_emit, []}},
-             audit: %{repo: repo, sessions: {__MODULE__, :root_access, [topic, repo]}, emit: {__MODULE__, :root_emit, []}}]
+             audit: audit_opt(repo, topic)]
       opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver] ++ watch ++ obl ++ (st.o[:root_opts] || [])
       case Polianka.Root.Server.start_link(opts) do
         {:ok, pid} -> ensure_hosts(%{st | roots: Map.put(st.roots, topic, pid)}, s)
@@ -767,6 +767,14 @@ defmodule Polianka.Edge.Runtime do
         _ -> {topic_rows(topic, "watches"), topic_rows(topic, "watch_guards")}
       end
     if hub && (ws != [] or gs != []), do: Polianka.Watches.restore(hub, ws || [], gs || [])
+  end
+
+  # the audit runs only on a checkout that is its own git repo: a folder inside a bigger repo (the home
+  # dir is one here) would report the whole outer repo's changes as outside every session's access
+  defp audit_opt(repo, topic) do
+    if is_binary(repo) and File.exists?(Path.join(repo, ".git")),
+      do: %{repo: repo, sessions: {__MODULE__, :root_access, [topic, repo]}, emit: {__MODULE__, :root_emit, []}},
+      else: nil
   end
 
   # Root.Server callbacks (run in its tasks, never in its loop)
