@@ -15,6 +15,8 @@ defmodule Polianka.Test.FakeHarness do
   def release(h), do: GenServer.call(h, :release)
   def drop_clients(h), do: GenServer.call(h, :drop)
   def stop(h), do: GenServer.stop(h)
+  @doc "Emit a raw jcode event to the session owner."
+  def push(h, ev), do: GenServer.call(h, {:push, ev})
   @doc "Catalog replies: `%{models:, routes:, refreshed: %{models, routes}, after_auth: routes, refuse_efforts: [..], refuse_models: %{spec => msg}, silent: [req]}`."
   def set_catalog(h, cat), do: GenServer.call(h, {:catalog, cat})
 
@@ -41,6 +43,7 @@ defmodule Polianka.Test.FakeHarness do
   @impl true
   def handle_call({:catalog, cat}, _f, st), do: {:reply, :ok, Map.put(st, :catalog, cat)}
   def handle_call(:frames, _f, st), do: {:reply, Enum.reverse(st.frames), st}
+  def handle_call({:push, ev}, _f, st), do: {:reply, :ok, emit(st, ev)}
   def handle_call(:drop, _f, st) do
     Enum.each(st.clients, &:gen_tcp.close/1)
     {:reply, :ok, %{st | clients: [], current: nil}}

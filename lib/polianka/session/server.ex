@@ -47,7 +47,7 @@ defmodule Polianka.Session.Server do
   @max_daemon_starts 3
   @ask_tools ~w(polianka_ask ask_user)
   @continue_text "[polianka] Your context was compacted while you were working and your turn stopped with nothing to resume it. Continue your task from where you left off; verify the current state before repeating any side effect."
-  @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted)
+  @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change launch_failed)
 
   defmodule Data do
     @moduledoc false
@@ -208,10 +208,14 @@ defmodule Polianka.Session.Server do
   # so a supervisor restart does not reset it. A missing binary, a bad cwd or a lost adopted session stays parked.
   def handle_event(:enter, _old, :errored, d) do
     Metrics.event(d.id, :errored, %{why: inspect(d.why)})
+    # C40: the final launch failure reports errored (TS setErrored + errored report), once per errored run
+    d = if match?({:daemon_start, _}, d.why) and Map.get(d, :errored_attempts, 0) == 0,
+          do: fanout(d, %{"ev" => "launch_failed", "reason" => inspect(d.why), "name" => Map.get(d, :name),
+                          "role" => d.role && to_string(d.role), "id" => "#{d.id}:launch_failed:#{System.system_time(:millisecond)}"}),
+          else: d
     case retry_plan(d) do
       {:stop, why} ->
-        fanout(d, %{"ev" => "session_errored", "reason" => inspect(d.why), "status" => "errored", "retry" => false, "permanent" => why})
-        :keep_state_and_data
+        {:keep_state, fanout(d, %{"ev" => "session_errored", "reason" => inspect(d.why), "status" => "errored", "retry" => false, "permanent" => why})}
       {:retry, ms} ->
         n = Map.get(d, :errored_attempts, 0)
         at = System.system_time(:millisecond) + ms
@@ -281,7 +285,7 @@ defmodule Polianka.Session.Server do
   def handle_event({:call, from}, {:send_message, text}, st, d) when st in [:connecting, :working, :waiting_ask] do
     d = %{d | follow_ups: :queue.in(text, d.follow_ups)}
     write_state(d, st)
-    {:keep_state, d, [{:reply, from, :ok}]}
+    {:keep_state, queue_update(d), [{:reply, from, :ok}]}
   end
 
   def handle_event({:call, from}, {:send_message, msg}, :idle, d) do
@@ -328,8 +332,11 @@ defmodule Polianka.Session.Server do
     # R8: persisted before the ack and before it goes to the daemon
     d = inflight_add(d, [msg])
     write_state(d, st)
-    Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: msg_text(msg), urgent: false})
-    {:keep_state, user_event(d, msg), [{:reply, from, :ok}]}
+    # J2: the transcript row comes with jcode's injection ack (soft_interrupt_injected), not now
+    cid = "steer-#{System.unique_integer([:positive])}"
+    Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: msg_text(msg), urgent: false, client_id: cid})
+    d = Map.put(d, :steers, Map.get(d, :steers, []) ++ [{cid, msg}])
+    {:keep_state, queue_update(d), [{:reply, from, :ok}]}
   end
 
   def handle_event({:call, from}, {:steer, msg}, st, d), do: handle_event({:call, from}, {:send_message, msg}, st, d)
@@ -355,6 +362,7 @@ defmodule Polianka.Session.Server do
             user_event(acc, m)
           end)
         Conn.cast(d.conn, %{req: "background_tool", session_id: d.jsid})
+        d = d |> Map.put(:send_now_at, now()) |> queue_update()
         {:keep_state, d, [{:reply, from, {:ok, %{sent: true, count: n}}}]}
     end
   end
@@ -363,15 +371,21 @@ defmodule Polianka.Session.Server do
     n = :queue.len(d.follow_ups)
     d = %{d | follow_ups: :queue.new()}
     if n > 0, do: write_state(d, st)
-    {:keep_state, d, [{:reply, from, {:ok, n}}]}
+    {:keep_state, if(n > 0, do: queue_update(d), else: d), [{:reply, from, {:ok, n}}]}
   end
 
   def handle_event({:call, from}, :send_now, st, _d), do: {:keep_state_and_data, [{:reply, from, {:error, {:not_connected, st}}}]}
 
   # raw jcode session request (cancel, soft_interrupt, set_model, set_reasoning_effort): fire and forget
   def handle_event({:call, from}, {:request, body}, st, d) when st not in [:connecting, :errored] and d.jsid != nil do
+    # C24: a cancel may name who stopped the turn (turn.ended.stopped_by); jcode never sees it
+    {by, body} = Map.pop(body, :stopped_by)
     Conn.cast(d.conn, Map.put(body, :session_id, d.jsid))
-    {:keep_state_and_data, [{:reply, from, :ok}]}
+    d = if by, do: Map.put(d, :stop_by, by), else: d
+    # a bare cancel_soft_interrupts (clear queue) drops the steers it cancels
+    d = if body[:req] == "cancel_soft_interrupts" and not Map.has_key?(body, :client_ids) and Map.get(d, :steers, []) != [],
+          do: queue_update(Map.put(d, :steers, [])), else: d
+    {:keep_state, d, [{:reply, from, :ok}]}
   end
 
   def handle_event({:call, from}, {:request, _}, st, _d), do: {:keep_state_and_data, [{:reply, from, {:error, {:not_connected, st}}}]}
@@ -404,6 +418,8 @@ defmodule Polianka.Session.Server do
                        inflight: length(Map.get(d, :inflight, [])),
                        background: MapSet.to_list(d.bg), daemon_bin: Daemon.launched_bin_id(d.run)})
         |> Map.merge(usage_info(Map.get(d, :turn)))
+        |> Map.put(:context, context_usage(Map.get(d, :turn)))
+        |> Map.put(:steering, length(Map.get(d, :steers, [])))
     {:keep_state_and_data, [{:reply, from, i}]}
   end
 
@@ -415,7 +431,7 @@ defmodule Polianka.Session.Server do
   # ------------------------------------------------------------ jcode frames
 
   def handle_event(:info, {:jcode, _conn, ev}, st, d) do
-    d = note_tool(%{d | events: d.events + 1}, ev) |> foreign_activity(ev, st) |> track_turn_end(ev, st)
+    d = note_tool(%{d | events: d.events + 1}, ev) |> foreign_activity(ev, st) |> demote_steers(ev) |> turn_notes(ev) |> track_turn_end(ev, st)
     case frame(ev, st, d) do
       {:keep_state, d2} -> {:keep_state, d2, continue_timer(d2, ev)}
       {:next_state, s2, d2} -> {:next_state, s2, d2, continue_timer(d2, ev)}
@@ -747,6 +763,14 @@ defmodule Polianka.Session.Server do
     end
   end
 
+  # J2: jcode injected queued steers into the turn: now they are user rows
+  defp frame(%{"ev" => "soft_interrupt_injected"} = ev, _st, d) do
+    ids = List.wrap(ev["client_ids"])
+    {hit, rest} = Enum.split_with(Map.get(d, :steers, []), fn {cid, _} -> cid in ids end)
+    d = Enum.reduce(hit, Map.put(d, :steers, rest), fn {_, m}, acc -> user_event(acc, m) end)
+    {:keep_state, if(hit == [], do: d, else: queue_update(d))}
+  end
+
   defp frame(%{"ev" => "message_accepted"} = ev, _st, d) do
     d = case :queue.out(d.accept_q) do
       {{:value, from}, q} -> :gen_statem.reply(from, :ok); %{d | accept_q: q}
@@ -858,6 +882,75 @@ defmodule Polianka.Session.Server do
         write_state(d, :idle)
         {:next_state, :idle, d}
     end
+  end
+
+  # J2: steers jcode did not inject before the turn ended are cancelled there and become the next
+  # follow-ups (TS JcodeSender.onTurnEnd)
+  defp demote_steers(d, %{"ev" => k}) when k in ~w(turn_done turn_failed turn_stopped) do
+    case Map.get(d, :steers, []) do
+      [] -> d
+      st ->
+        Conn.cast(d.conn, %{req: "cancel_soft_interrupts", session_id: d.jsid, client_ids: Enum.map(st, &elem(&1, 0))})
+        q = Enum.reduce(Enum.reverse(st), d.follow_ups, fn {_, m}, q -> :queue.in_r(m, q) end)
+        queue_update(%{Map.put(d, :steers, []) | follow_ups: q})
+    end
+  end
+  defp demote_steers(d, _), do: d
+
+  # per-turn notes for turn.ended (kept outside the Data struct): J16 reasoning closed into a
+  # thinking row at the step's text / tool / turn end, C24 retries and an agent-declared quiet turn
+  @step_ends ~w(text_done tool_start tool_call turn_done turn_failed turn_stopped)
+  defp turn_notes(d, %{"ev" => "reasoning_delta", "text" => x}) when is_binary(x),
+    do: Map.put(d, :thinking, [Map.get(d, :thinking, []) | [x]])
+  defp turn_notes(d, %{"ev" => k} = ev) when k in @step_ends do
+    d = case IO.iodata_to_binary(Map.get(d, :thinking, [])) do
+      "" -> d
+      t ->
+        n = Map.get(d, :thinking_n, 0) + 1
+        d |> Map.put(:thinking, []) |> Map.put(:thinking_n, n)
+        |> fanout(%{"ev" => "thinking", "text" => t, "id" => "#{d.jsid}:thinking:#{d.turns}:#{n}"})
+    end
+    quiet_note(d, ev)
+  end
+  defp turn_notes(d, %{"ev" => "connection_phase", "phase" => "retrying" <> _} = ev) do
+    r = Map.get(d, :retried) || %{"count" => 0}
+    Map.put(d, :retried, Map.merge(r, %{"count" => r["count"] + 1, "label" => ev["phase"]}))
+  end
+  defp turn_notes(d, %{"ev" => "tool_done", "call_id" => c} = ev), do: quiet_note(d, Map.put(ev, "input", ev["input"] || (d.tool_in[c] && d.tool_in[c].input)) |> Map.put_new("name", d.tool_in[c] && d.tool_in[c].name))
+  defp turn_notes(d, %{"ev" => "model_info"} = ev) do
+    now = {ev["model"], ev["reasoning_effort"]}
+    case Map.get(d, :model_seen) do
+      nil -> Map.put(d, :model_seen, now)
+      ^now -> d
+      {m0, e0} ->
+        {m, e} = now
+        d = Map.put(d, :model_seen, now)
+        spec = if is_binary(ev["provider"]) and ev["provider"] != "", do: "#{ev["provider"]}/#{m}", else: m
+        id = "#{d.jsid}:model:#{System.unique_integer([:positive])}"
+        cond do
+          m != m0 and is_binary(m) -> fanout(d, %{"ev" => "model_change", "text" => spec, "model" => spec, "level" => e, "id" => id})
+          e != e0 and is_binary(e) -> fanout(d, %{"ev" => "model_change", "text" => "thinking: #{e}", "level" => e, "id" => id})
+          true -> d
+        end
+    end
+  end
+  defp turn_notes(d, _), do: d
+
+  defp quiet_note(d, %{"name" => name, "input" => input}) when name in ["hub_status", "contact_parent"] do
+    a = case input do
+      m when is_map(m) -> m
+      x when is_binary(x) or is_list(x) -> (case JSON.decode(IO.iodata_to_binary(x)) do {:ok, m} when is_map(m) -> m; _ -> %{} end)
+      _ -> %{}
+    end
+    if a["quiet"] == true or a["turn_kind"] == "housekeeping", do: Map.put(d, :quiet, true), else: d
+  end
+  defp quiet_note(d, _), do: d
+
+  # J9: steering (awaiting injection) and follow-up (queued for the next turn) inputs
+  defp queue_update(d) do
+    fanout(d, %{"ev" => "queue_update", "id" => "#{d.jsid}:queue:#{System.unique_integer([:positive])}",
+                "steering" => Enum.map(Map.get(d, :steers, []), fn {_, m} -> msg_text(m) end),
+                "follow_up" => Enum.map(:queue.to_list(d.follow_ups), &msg_text/1)})
   end
 
   defp msg_text(%{"text" => t}), do: t
@@ -1054,7 +1147,15 @@ defmodule Polianka.Session.Server do
       # turn summary so EdgeLink.Native emits turn.ended.auto_resume / a notify-gated turn.error
       te = %{"outcome" => s["outcome"] || %{"turn_failed" => "errored", "turn_stopped" => "aborted"}[kind] || "done",
              "error" => s["error"] || ev["reason"] || ev["error"], "name" => Map.get(d, :name), "last_text" => s["last_text"],
-             "stopped_by" => ev["stopped_by"]}
+             "stopped_by" => ev["stopped_by"] || (kind == "turn_stopped" and not Map.has_key?(d, :send_now_at) && Map.get(d, :stop_by)) || nil}
+      s = s
+          |> put_some("stopped_by", te["stopped_by"])
+          |> put_some("interrupted_by", kind == "turn_stopped" && Map.get(d, :send_now_at) && "send_now")
+          |> put_some("retried", Map.get(d, :retried))
+          |> put_some("quiet", Map.get(d, :quiet))
+          |> put_some("name", Map.get(d, :name))
+          |> put_some("role", d.role && to_string(d.role))
+      d = Map.drop(d, [:stop_by, :send_now_at, :retried, :quiet])
       s = case root_wake(d, &Polianka.Root.Server.turn_ended(&1, d.id, te)) do
         plan when is_map(plan) -> Map.put(s, "auto_resume", plan)
         _ -> s
@@ -1066,6 +1167,18 @@ defmodule Polianka.Session.Server do
     end
   end
   defp turn_track(d, ev), do: {d, ev}
+
+  # J22/B89: pi's getContextUsage shape (get_session_stats contextUsage), nil before any usage
+  defp context_usage(%Turn{} = t) do
+    case Turn.context(t) do
+      nil -> nil
+      c -> %{"tokens" => c["tokens"], "contextWindow" => c["context_window"], "percent" => c["percent"]}
+    end
+  end
+  defp context_usage(_), do: nil
+
+  defp put_some(m, _k, v) when v in [nil, false], do: m
+  defp put_some(m, k, v), do: Map.put(m, k, v)
 
   # best effort: never let the root (or its absence) break the session loop
   defp root_wake(d, f) do

@@ -80,9 +80,11 @@ defmodule Polianka.Session.ServerTest do
     :ok = Server.subscribe(id)
     assert :ok = Server.send_message(id, "hold on")
     assert :ok = Server.steer(id, "go left")
-    assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "go left"}}, 2_000
     wait(fn -> Enum.any?(FakeHarness.frames(h), &(&1["req"] == "soft_interrupt")) end)
-    assert [%{"content" => "go left", "urgent" => false}] = for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)
+    assert [%{"content" => "go left", "urgent" => false, "client_id" => cid}] = for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)
+    # J2: the transcript row comes with jcode's injection ack
+    :ok = FakeHarness.push(h, %{"ev" => "soft_interrupt_injected", "client_ids" => [cid], "session_id" => "fake-1"})
+    assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "go left"}}, 2_000
     assert Server.info(id).follow_ups == 0
     :ok = FakeHarness.release(h)
   end
