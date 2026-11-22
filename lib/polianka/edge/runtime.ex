@@ -57,6 +57,7 @@ defmodule Polianka.Edge.Runtime do
   @vsn 3
 
   alias Polianka.EdgeStore
+  alias Polianka.Jcode.Catalog
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Edge.Runtime.{Hosts, JobsFeed}
 
@@ -90,7 +91,10 @@ defmodule Polianka.Edge.Runtime do
 
   @doc "Apply one command. Returns quickly: `%{\"accepted\" => true, ...}` or `%{\"accepted\" => false, \"error\" => ...}`."
   def handle(server \\ __MODULE__, cmd) do
-    GenServer.call(server, {:cmd, cmd}, @call_ms)
+    case sync_rpc(cmd) do
+      nil -> GenServer.call(server, {:cmd, cmd}, @call_ms)
+      r -> sync(server, cmd, r)
+    end
   catch
     :exit, e -> %{"accepted" => false, "error" => "runtime unavailable: #{inspect(e, limit: 5)}"}
   end
@@ -163,6 +167,18 @@ defmodule Polianka.Edge.Runtime do
   end
 
   def handle_call({:cmd, _}, _f, st), do: {:reply, err("bad command"), st}
+
+  # a synchronous rpc (model catalog, model / thinking switch) runs in the caller: the session to ask
+  def handle_call({:live_session, cmd}, _f, st) do
+    sid = sid(cmd)
+    reply =
+      case st.sessions[sid] do
+        nil -> {:error, err("unknown session #{inspect(sid)}")}
+        %{"status" => s} when s not in @live -> {:error, err("session #{sid} is #{s}")}
+        _ -> {:ok, sid, mod(st)}
+      end
+    {:reply, reply, st}
+  end
 
   def handle_call({:host_who, sid}, _f, st) do
     reply =
@@ -785,18 +801,100 @@ defmodule Polianka.Edge.Runtime do
 
   # ------------------------------------------------------------ rpc
 
+  @sync_types ["get_available_models", "set_model", "set_thinking_level"]
+
+  # the rpc a command carries when it needs jcode's answer (not fire and forget), else nil
+  defp sync_rpc(%{"op" => op} = c) when op in ["rpc", "send"] do
+    r = c["rpc"] || get_in(c, ["args", "rpc"]) || c["args"] || c
+    if is_map(r) and r["type"] in @sync_types, do: r
+  end
+
+  defp sync_rpc(%{"op" => op} = c) when op in ["set_model", "set_thinking_level"],
+    do: Map.merge(c["args"] || %{}, Map.take(c, ~w(provider modelId model level))) |> Map.put("type", op)
+
+  defp sync_rpc(_), do: nil
+
+  defp sync(server, cmd, r) do
+    case GenServer.call(server, {:live_session, cmd}, @call_ms) do
+      {:error, e} -> e
+      {:ok, sid, m} ->
+        if function_exported?(m, :call, 3) do
+          req = fn body -> m.call(sid, body, sync_timeout(body)) end
+          Map.put(sync_rpc_result(r, req), "session", sid)
+        else
+          # a session module without request->reply: the old fire-and-forget path
+          GenServer.call(server, {:cmd, cmd}, @call_ms)
+        end
+    end
+  end
+
+  # a switch sent during a turn is answered when jcode applies it: past this it is reported queued
+  defp sync_timeout(%{req: r}) when r in ["set_model", "set_reasoning_effort"], do: Application.get_env(:polianka, :switch_reply_ms, 3_000)
+  defp sync_timeout(_), do: 2_000
+
+  @doc false
+  def sync_rpc_result(%{"type" => "get_available_models"} = r, req),
+    do: ok(%{"models" => Catalog.live(req, refresh: r["refresh"] == true, wait_ms: Application.get_env(:polianka, :catalog_refresh_ms, 4_000))})
+
+  def sync_rpc_result(%{"type" => "set_thinking_level"} = r, req) do
+    case level_of(r) do
+      nil -> err("set_thinking_level: no level")
+      level -> thinking_result(Catalog.apply_thinking(req, level), %{})
+    end
+  end
+
+  def sync_rpc_result(%{"type" => "set_model"} = r, req) do
+    {provider, id} = model_of(r)
+    cond do
+      id in [nil, ""] -> err("set_model: no model")
+      why = Catalog.unavailable_after_auth_refresh(req, provider, id, wait_ms: Application.get_env(:polianka, :auth_refresh_ms, 2_000)) -> err(why)
+      true ->
+        spec = "#{provider}/#{id}"
+        base = %{"model" => spec}
+        case req.(%{req: "set_model", model: Catalog.model_spec(provider, id)}) do
+          {:error, :timeout} -> after_model(Map.merge(base, %{"applies" => "next_request", "queued" => true}), r, req)
+          {:error, e} -> err("#{spec} not applied: #{Catalog.refusal(e)}") |> Map.put("refused", Catalog.refusal(e))
+          {:ok, _} -> after_model(base, r, req)
+        end
+    end
+  end
+
+  defp after_model(base, r, req) do
+    case level_of(r) do
+      nil -> ok(base)
+      level -> thinking_result(Catalog.apply_thinking(req, level), base)
+    end
+  end
+
+  defp thinking_result({:ok, l}, base), do: ok(Map.put(base, "level", l))
+  defp thinking_result({:queued, l}, base), do: ok(Map.merge(base, %{"level" => l, "applies" => "next_request", "queued" => true}))
+  defp thinking_result({:error, e}, base), do: base |> Map.merge(err("thinking not applied: #{e}")) |> Map.put("refused", e)
+
+  defp level_of(r), do: (case r["level"] || r["thinking"] do l when is_binary(l) and l != "" -> l; _ -> nil end)
+
+  # provider/modelId, or model as "provider/id", "provider:id" or a bare id
+  defp model_of(%{"modelId" => id} = r) when is_binary(id) and id != "", do: {Catalog.provider_key(r["provider"] || Catalog.provider_of_model(id)), id}
+  defp model_of(%{"model" => m}) when is_binary(m) and m != "" do
+    case Regex.run(~r{^([^/:]+)[/:](.+)$}, m) do
+      [_, p, id] -> {Catalog.provider_key(p), id}
+      _ -> {Catalog.provider_of_model(m), m}
+    end
+  end
+  defp model_of(_), do: {nil, nil}
+
   @doc false
   def rpc_requests(r) do
-    level = r["level"] || r["thinking"]
+    level = case r["level"] || r["thinking"] do "minimal" -> "low"; l when is_binary(l) -> Catalog.effort(l); l -> l end
     case r["type"] do
       t when t in ["prompt", "follow_up", nil] -> [{:send, r["message"]}]
       "steer" -> [{:steer, r["message"]}]
       "abort" -> if(r["send_now"] == true, do: [:send_now], else: [{:request, %{req: "cancel"}}])
       "set_thinking_level" -> [{:request, %{req: "set_reasoning_effort", effort: level}}]
       "set_model" ->
-        model = r["model"] || Enum.join(Enum.reject([r["provider"], r["modelId"]], &is_nil/1), "/")
+        model = if(is_binary(r["modelId"]), do: Catalog.model_spec(r["provider"], r["modelId"]), else: r["model"])
         [{:request, %{req: "set_model", model: model}}] ++
           if(level, do: [{:request, %{req: "set_reasoning_effort", effort: level}}], else: [])
+      "get_available_models" -> [{:error, "get_available_models needs a session that answers requests"}]
       t -> [{:error, "unknown rpc type #{inspect(t)}"}]
     end
   end

@@ -14,6 +14,18 @@ defmodule Polianka.Edge.RuntimeTest do
     defp note(m), do: (send(:persistent_term.get({__MODULE__, :test}), {:fake, m}); :ok)
   end
 
+  defmodule CallSession do
+    @moduledoc false
+    # a session that answers requests (Session.Server.call/3): replies from a scripted fun
+    def send_message(_, _), do: :ok
+    def request(id, body), do: call(id, body, 0)
+    def info(_), do: %{status: :idle}
+    def call(id, body, _t) do
+      send(:persistent_term.get({FakeSession, :test}), {:call, id, body})
+      :persistent_term.get({__MODULE__, :reply}).(body)
+    end
+  end
+
   setup do
     for {name, spec} <- [{Polianka.Tasks, {Task.Supervisor, name: Polianka.Tasks}}], Process.whereis(name) == nil,
         do: start_supervised!(spec)
@@ -98,7 +110,7 @@ defmodule Polianka.Edge.RuntimeTest do
     ok.(%{"op" => "rpc", "node" => "s1", "args" => %{"rpc" => %{"type" => "abort"}}})
     assert_receive {:fake, {:request, "s1", %{req: "cancel"}}}
     ok.(%{"op" => "set_model", "node" => "s1", "args" => %{"type" => "set_model", "provider" => "p", "modelId" => "m", "level" => "high"}})
-    assert_receive {:fake, {:request, "s1", %{req: "set_model", model: "p/m"}}}
+    assert_receive {:fake, {:request, "s1", %{req: "set_model", model: "p:m"}}}
     assert_receive {:fake, {:request, "s1", %{req: "set_reasoning_effort", effort: "high"}}}
     ok.(%{"op" => "rpc", "node" => "s1", "args" => %{"rpc" => %{"type" => "set_thinking_level", "level" => "low"}}})
     assert_receive {:fake, {:request, "s1", %{req: "set_reasoning_effort", effort: "low"}}}
@@ -224,4 +236,64 @@ defmodule Polianka.Edge.RuntimeTest do
     assert Polianka.Edge.Runtime.rpc_requests(%{"type" => "abort"}) == [{:request, %{req: "cancel"}}]
   end
 
+
+  describe "synchronous model rpcs (jcode answers)" do
+    setup c do
+      routes = [
+        %{"provider" => "Claude", "model" => "claude-opus-4-7", "available" => true},
+        %{"provider" => "OpenAI", "model" => "gpt-5.5", "available" => false, "detail" => "no OpenAI login"}
+      ]
+      :persistent_term.put({CallSession, :routes}, routes)
+      :persistent_term.put({CallSession, :reply}, fn
+        %{req: "list_models"} -> {:ok, %{"ev" => "models", "models" => ["claude-opus-4-7", "gpt-5.5"]}}
+        %{req: "get_runtime_info"} -> {:ok, %{"ev" => "runtime_info", "routes" => :persistent_term.get({CallSession, :routes})}}
+        %{req: "set_reasoning_effort", effort: "minimal"} -> {:error, "invalid_request: minimal is not supported by claude\nmore"}
+        %{req: "set_reasoning_effort", effort: "xhigh"} -> {:error, "invalid_request: xhigh is not supported"}
+        %{req: "set_model", model: "claude:slow"} -> {:error, :timeout}
+        _ -> {:ok, %{"ev" => "ok"}}
+      end)
+      Application.put_env(:polianka, :auth_refresh_ms, 50)
+      on_exit(fn -> Application.delete_env(:polianka, :auth_refresh_ms) end)
+      {_, rt} = start(c, session: CallSession)
+      Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+      assert_receive {:start, _}
+      {:ok, rt: rt}
+    end
+
+    test "get_available_models answers jcode's live catalog", %{rt: rt} do
+      assert %{"models" => [%{"provider" => "anthropic", "id" => "claude-opus-4-7", "name" => "claude-opus-4-7", "reasoning" => true}]} =
+               Runtime.handle(rt, %{"op" => "rpc", "session" => "s1", "rpc" => %{"type" => "get_available_models"}})
+      assert_receive {:call, "s1", %{req: "list_models"}}
+    end
+
+    test "thinking: off is none, minimal falls back to low, a refusal is an error", %{rt: rt} do
+      th = fn l -> Runtime.handle(rt, %{"op" => "rpc", "session" => "s1", "rpc" => %{"type" => "set_thinking_level", "level" => l}}) end
+      assert %{"accepted" => true, "level" => "off"} = th.("off")
+      assert_receive {:call, "s1", %{req: "set_reasoning_effort", effort: "none"}}
+      assert %{"accepted" => true, "level" => "low"} = th.("minimal")
+      assert_receive {:call, "s1", %{req: "set_reasoning_effort", effort: "low"}}
+      assert %{"accepted" => false, "refused" => "xhigh is not supported", "error" => "thinking not applied: xhigh is not supported"} = th.("xhigh")
+    end
+
+    test "set_model checks the login first, sends a qualified spec, reports the level", %{rt: rt} do
+      assert %{"accepted" => false, "error" => err} =
+               Runtime.handle(rt, %{"op" => "set_model", "node" => "s1", "provider" => "openai", "modelId" => "gpt-5.5"})
+      assert err =~ "gpt-5.5 is not available on openai: no OpenAI login" and err =~ "jcode login --provider openai"
+      assert_receive {:call, "s1", %{req: "notify_auth_changed", provider: "openai", session_id: nil}}
+      refute_received {:call, "s1", %{req: "set_model"}}
+
+      assert %{"accepted" => true, "model" => "anthropic/claude-opus-4-7", "level" => "high"} =
+               Runtime.handle(rt, %{"op" => "set_model", "node" => "s1", "provider" => "anthropic", "modelId" => "claude-opus-4-7", "level" => "high"})
+      assert_receive {:call, "s1", %{req: "set_model", model: "claude:claude-opus-4-7"}}
+
+      # a login that landed after the session started: auth reload makes it available
+      :persistent_term.put({CallSession, :routes}, [%{"provider" => "openai", "model" => "gpt-5.5", "available" => true}])
+      assert %{"accepted" => true, "model" => "openai/gpt-5.5"} =
+               Runtime.handle(rt, %{"op" => "rpc", "session" => "s1", "rpc" => %{"type" => "set_model", "model" => "openai/gpt-5.5"}})
+
+      # busy session: no answer in time means it applies before the next request
+      assert %{"accepted" => true, "queued" => true, "applies" => "next_request"} =
+               Runtime.handle(rt, %{"op" => "set_model", "node" => "s1", "model" => "claude:slow"})
+    end
+  end
 end

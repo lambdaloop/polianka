@@ -315,4 +315,31 @@ defmodule Polianka.Session.ServerTest do
     # current state passes through
     {:ok, :idle, ^d} = Server.code_change(4, :idle, d, [])
   end
+
+  test "call/3 waits for jcode's reply: live catalog with refresh, refusals as errors", %{id: id, h: h, opts: opts} do
+    :ok = FakeHarness.set_catalog(h, %{
+      models: ["claude-opus-4-7"],
+      routes: [%{provider: "Claude", model: "claude-opus-4-7", available: true}],
+      refreshed: %{models: ["claude-opus-4-7", "claude-future-9"], routes: []},
+      refuse_efforts: ["xhigh"]
+    })
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+    req = fn body -> Server.call(id, body, 1_000) end
+    assert {:ok, %{"ev" => "models", "models" => ["claude-opus-4-7"]}} = req.(%{req: "list_models"})
+    assert [%{"provider" => "anthropic", "id" => "claude-opus-4-7"}] = Polianka.Jcode.Catalog.live(req)
+    rows = Polianka.Jcode.Catalog.live(req, refresh: true, wait_ms: 2_000, poll_ms: 20)
+    assert Enum.map(rows, & &1["id"]) == ["claude-opus-4-7", "claude-future-9"]
+    assert {:error, "invalid_request: effort xhigh" <> _} = req.(%{req: "set_reasoning_effort", effort: "xhigh"})
+    assert {:ok, "off"} = Polianka.Jcode.Catalog.apply_thinking(req, "off")
+    assert Enum.any?(FakeHarness.frames(h), &(&1["req"] == "set_reasoning_effort" and &1["effort"] == "none" and &1["session_id"] == "fake-1"))
+    # notify_auth_changed carries no session id
+    assert {:ok, _} = req.(%{req: "notify_auth_changed", provider: "claude", session_id: nil})
+    assert [f] = for(%{"req" => "notify_auth_changed"} = f <- FakeHarness.frames(h), do: f)
+    refute Map.has_key?(f, "session_id")
+    # no reply: a timeout, and the session keeps working
+    :ok = FakeHarness.set_catalog(h, %{silent: ["set_model"]})
+    assert {:error, :timeout} = Server.call(id, %{req: "set_model", model: "x"}, 100)
+    assert status(id) == :idle
+  end
 end
