@@ -24,6 +24,35 @@ defmodule Polianka.Topic.Warmer do
     end
   end
 
+  @doc """
+  True once boot warm-up is over, so background bulk readers of the store (search
+  backfill, transcript indexing, rollback catch-up) can start without competing with
+  topic replays for the single writer. Also true when no core tree runs (library use,
+  tests) or warm-up is off.
+  """
+  def done? do
+    cond do
+      not Application.get_env(:polianka, :warm_topics, true) -> true
+      Process.whereis(Polianka.Core.Supervisor) == nil -> true
+      true -> match?(%{finished_at: f} when f != nil, state())
+    end
+  end
+
+  @doc """
+  Run `fun` (in the calling process's mailbox: sends `msg` to self) once `done?/0`,
+  polling every `every` ms, at most `max_ms` (then runs anyway).
+  """
+  def after_warmup(msg, every \\ 1_000, max_ms \\ 120_000), do: after_warmup(msg, every, max_ms, System.monotonic_time(:millisecond))
+
+  @doc false
+  def after_warmup(msg, every, max_ms, t0) do
+    if done?() or System.monotonic_time(:millisecond) - t0 >= max_ms,
+      do: send(self(), msg),
+      else: Process.send_after(self(), {__MODULE__, :wait, msg, every, max_ms, t0}, every)
+
+    :ok
+  end
+
   defp put(m), do: :persistent_term.put(@key, m)
 
   def child_spec(_), do: %{id: __MODULE__, start: {Task, :start_link, [&run/0]}, restart: :temporary}

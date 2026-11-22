@@ -30,7 +30,9 @@ defmodule Polianka.Search do
 
   @schema_version 1
   @timeout 5_000
-  @page 1_000
+  @page 500
+  # transcript entries carry their text (~1.5 KiB average): smaller pages
+  @tpage 200
   @inactive ~w(superseded reverted rejected expired)
   @kind_weight %{"ledger" => 1.6, "result" => 1.5, "msg_user" => 1.4, "ask" => 1.3, "post" => 1.2, "briefing" => 1.2,
                  "proposal" => 1.2, "report" => 1.2, "grant" => 1.0, "msg_agent" => 1.0, "tool" => 0.8, "watch" => 0.6,
@@ -123,8 +125,10 @@ defmodule Polianka.Search do
     }
 
     send(self(), :subscribe)
-    if st.want_backfill, do: send(self(), :backfill)
-    if st.transcript_ms, do: send(self(), :transcripts)
+    # bulk store reads wait for topic warm-up: they share the single store writer with
+    # the topic replays a fresh boot (and every reconnecting root) is waiting on
+    if st.want_backfill, do: Polianka.Topic.Warmer.after_warmup(:backfill)
+    if st.transcript_ms, do: Polianka.Topic.Warmer.after_warmup(:transcripts)
     if st.want_backfill, do: Process.send_after(self(), :catch_up_tick, @catch_up_ms)
     {:ok, st}
   end
@@ -296,6 +300,11 @@ defmodule Polianka.Search do
     {:noreply, %{st | ttask: nil}}
   end
 
+  def handle_info({Polianka.Topic.Warmer, :wait, msg, every, max, t0}, st) do
+    Polianka.Topic.Warmer.after_warmup(msg, every, max, t0)
+    {:noreply, st}
+  end
+
   def handle_info(_, st), do: {:noreply, st}
 
   @impl true
@@ -334,9 +343,12 @@ defmodule Polianka.Search do
 
   @doc false
   def transcripts(server, store, after_rowid) do
-    sql = "SELECT rowid, topic, data FROM entities WHERE kind = 'transcript_entry' AND rowid > ?1 ORDER BY rowid LIMIT ?2"
+    # `+kind`: walk the rowid range (primary key) from the cursor. With the (kind, topic)
+    # index SQLite instead read every transcript entry (data included) into a temp
+    # b-tree to sort by rowid on every page: 1-2 s holding the store writer at boot.
+    sql = "SELECT rowid, topic, data FROM entities WHERE +kind = 'transcript_entry' AND rowid > ?1 ORDER BY rowid LIMIT ?2"
 
-    case Reader.q(store, sql, [after_rowid, @page], 30_000) do
+    case Reader.q(store, sql, [after_rowid, @tpage], 30_000) do
       {:ok, []} ->
         :ok
 
@@ -352,7 +364,7 @@ defmodule Polianka.Search do
         last = rows |> List.last() |> hd()
 
         with :ok <- GenServer.call(server, {:page, ops, "transcript_rowid", last}, 60_000) do
-          if length(rows) < @page, do: :ok, else: transcripts(server, store, last)
+          if length(rows) < @tpage, do: :ok, else: transcripts(server, store, last)
         end
 
       e ->

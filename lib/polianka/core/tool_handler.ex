@@ -38,6 +38,10 @@ defmodule Polianka.Core.ToolHandler do
   @ckpt_ms 60_000
   # small replay pages so other store callers interleave with the rebuild
   @page 250
+  # checkpoint chunk size (uncompressed term bytes); ~0.5 MB compressed, one short read each
+  @chunk 2_000_000
+  # backoff (ms) for store reads failing under contention before giving up
+  @retries [500, 1_000, 2_000, 4_000, 8_000]
 
   @doc "Checkpoint row key in the store's checkpoints table."
   def checkpoint_key, do: @ckpt_key
@@ -120,7 +124,7 @@ defmodule Polianka.Core.ToolHandler do
   defp restore(%{rowid: r} = st) when r > 0, do: {st, :live}
 
   defp restore(st) do
-    case safe(fn -> Polianka.EventStore.checkpoint_get(st.store, @ckpt_key) end) do
+    case read_checkpoint(st.store) do
       {rowid, {:tool_handler_ckpt, @ckpt_version, pver, proj, applied}}
       when is_integer(rowid) and is_struct(applied, MapSet) ->
         if pver == proj_version() do
@@ -139,13 +143,91 @@ defmodule Polianka.Core.ToolHandler do
     end
   end
 
+  # The checkpoint (projection + applied ids, several MB) is stored in chunks of
+  # @chunk bytes so no single store read holds the writer for long; the header row
+  # under @ckpt_key names the chunk count and the sha256 of the whole binary. A store
+  # error (timeout under a boot storm, store restarting) is retried with backoff:
+  # giving up on a good checkpoint means a full rebuild, the most expensive thing to
+  # put on a contended writer.
+  defp read_checkpoint(store), do: retry(fn -> safe(fn -> fetch_checkpoint(store) end) end, @retries)
+
+  defp fetch_checkpoint(store) do
+    case Polianka.EventStore.checkpoint_get(store, @ckpt_key) do
+      {rowid, {:tool_handler_ckpt_chunked, @ckpt_version, pver, n, sha}} ->
+        with {:ok, bins} <- fetch_chunks(store, n, rowid) do
+          bin = IO.iodata_to_binary(bins)
+
+          if :crypto.hash(:sha256, bin) == sha do
+            {proj, applied} = :erlang.binary_to_term(bin)
+            {rowid, {:tool_handler_ckpt, @ckpt_version, pver, proj, applied}}
+          else
+            {:corrupt, :chunk_hash}
+          end
+        end
+
+      other ->
+        other
+    end
+  end
+
+  defp fetch_chunks(store, n, rowid) do
+    Enum.reduce_while(0..(n - 1)//1, {:ok, []}, fn i, {:ok, acc} ->
+      case Polianka.EventStore.checkpoint_get(store, chunk_key(i)) do
+        {^rowid, bin} when is_binary(bin) -> {:cont, {:ok, [acc, bin]}}
+        {:error, _} = e -> {:halt, e}
+        other -> {:halt, {:corrupt, {:chunk, i, other && elem(other, 0)}}}
+      end
+    end)
+  end
+
+  defp chunk_key(i), do: "#{@ckpt_key}/#{i}"
+
+  # retry `f` while the store is busy or restarting (timeout / down / starting), with backoff;
+  # anything else (a corrupt row) is final
+  defp retry(f, [ms | rest]) do
+    case f.() do
+      {:error, e} when e in [:timeout, :starting] or (is_tuple(e) and elem(e, 0) == :down) ->
+        Logger.warning("tool handler: store read failed (#{inspect(e, limit: 5) |> String.slice(0, 120)}), retry in #{ms} ms")
+        Process.sleep(ms)
+        retry(f, rest)
+
+      r ->
+        r
+    end
+  end
+
+  defp retry(f, []), do: f.()
+
+  defp write_checkpoint(st, term) do
+    {:tool_handler_ckpt, v, pver, proj, applied} = term
+    bin = :erlang.term_to_binary({proj, applied})
+    chunks = for <<c::binary-size(@chunk) <- bin>>, do: c
+    rest = binary_part(bin, length(chunks) * @chunk, byte_size(bin) - length(chunks) * @chunk)
+    chunks = if rest == "", do: chunks, else: chunks ++ [rest]
+
+    # chunks first, header last: a crash in between leaves an old header whose rowid
+    # no longer matches the chunks, which reads as corrupt (full rebuild), never wrong
+    with :ok <-
+           chunks
+           |> Enum.with_index()
+           |> Enum.reduce_while(:ok, fn {c, i}, :ok ->
+             case Polianka.EventStore.checkpoint_put(st.store, chunk_key(i), st.rowid, c, 30_000) do
+               {:error, _} = e -> {:halt, e}
+               _ -> {:cont, :ok}
+             end
+           end) do
+      Polianka.EventStore.checkpoint_put(st.store, @ckpt_key, st.rowid,
+        {:tool_handler_ckpt_chunked, v, pver, length(chunks), :crypto.hash(:sha256, bin)}, 30_000)
+    end
+  end
+
   # Apply every event with rowid > st.rowid, one small store call per page.
   defp catch_up(st), do: catch_up(st, 0)
 
   defp catch_up(st, n) do
     sql = "SELECT #{Enum.join(Polianka.EventStore.Sql.event_cols(), ", ")} FROM events WHERE rowid > ?1 ORDER BY rowid LIMIT ?2"
 
-    case Polianka.EventStore.Reader.q(st.store, sql, [st.rowid, st.page], 10_000) do
+    case retry(fn -> Polianka.EventStore.Reader.q(st.store, sql, [st.rowid, st.page], 10_000) end, @retries) do
       {:ok, []} ->
         {:ok, st, n}
 
@@ -178,7 +260,7 @@ defmodule Polianka.Core.ToolHandler do
       {:ok, st, _} ->
         term = {:tool_handler_ckpt, @ckpt_version, proj_version(), st.proj, st.applied}
 
-        case safe(fn -> Polianka.EventStore.checkpoint_put(st.store, @ckpt_key, st.rowid, term, 30_000) end) do
+        case safe(fn -> write_checkpoint(st, term) end) do
           {:error, e} -> Logger.warning("tool handler: checkpoint failed: #{inspect(e)}")
           _ -> :ok
         end
