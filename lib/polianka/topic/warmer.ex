@@ -63,7 +63,7 @@ defmodule Polianka.Topic.Warmer do
     put(%{started: System.system_time(:millisecond), done: 0, total: nil, finished_at: nil})
 
     tids =
-      case opts[:topics] || Polianka.EventStore.Reader.q(Polianka.Topic.store_name(), "SELECT DISTINCT topic FROM events WHERE topic IS NOT NULL", [], 60_000) do
+      case opts[:topics] || Polianka.EventStore.Reader.q(Polianka.Topic.store_name(), Polianka.EventStore.Reader.topics_sql(), [], 60_000) do
         tids when is_list(tids) -> tids
         {:ok, rows} -> Enum.map(rows, &hd/1)
         e -> Logger.warning("topic warm-up skipped: #{inspect(e)}") && []

@@ -11,6 +11,8 @@ t0 = System.monotonic_time(:millisecond)
   :ets.insert(:trace, {System.monotonic_time(:millisecond) - :persistent_term.get(:trace_t0), us, m.req, m.sql})
 end, nil)
 {:ok, _} = Application.ensure_all_started(:polianka)
+Polianka.EventStore.await_ready()
+ready_at = System.monotonic_time(:millisecond) - t0
 probe = Task.async(fn ->
   Enum.reduce(1..(secs * 2), {0, nil}, fn _, {miss, _} ->
     Process.sleep(500)
@@ -26,7 +28,7 @@ reqs = for {t, us, k, sql} when is_integer(t) <- rows, do: {t, us, k, sql}
 probes = for {:probe, t, m, w, l, ws} <- rows, do: {t, m, w, l, ws}
 sorted = Enum.sort_by(reqs, &(-elem(&1, 1)))
 lines = [
-  "requests: #{length(reqs)}  total busy ms: #{div(Enum.sum(Enum.map(reqs, &elem(&1, 1))), 1000)}",
+  "store ready at #{ready_at} ms; requests: #{length(reqs)}  total busy ms: #{div(Enum.sum(Enum.map(reqs, &elem(&1, 1))), 1000)}",
   "over 200ms: #{Enum.count(reqs, &(elem(&1, 1) > 200_000))}  over 50ms: #{Enum.count(reqs, &(elem(&1, 1) > 50_000))}",
   "max misses: #{Enum.max(Enum.map(probes, &elem(&1, 1)), fn -> 0 end)}  wedged ever: #{Enum.any?(probes, &elem(&1, 2))}",
   "max probe latency: #{inspect(Enum.max(Enum.map(probes, &(elem(&1, 3) || 0)), fn -> nil end))}",
