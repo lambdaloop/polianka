@@ -3,7 +3,76 @@ defmodule Polianka.Topic.WarmerTest do
   use ExUnit.Case, async: false
   alias Polianka.Topic.Warmer
 
-  test "runs at most 2 topics at once and records progress" do
+  @quick [settle_ms: 0, gap_ms: 0, ready?: &__MODULE__.yes/0, busy?: &__MODULE__.no/0, running?: &__MODULE__.no/1]
+  def yes, do: true
+  def no, do: false
+  def no(_), do: false
+
+  defp flag, do: :counters.new(1, [])
+  defp set(c), do: :counters.put(c, 1, 1)
+  defp set?(c), do: :counters.get(c, 1) == 1
+
+  test "defaults to one topic at a time" do
+    {:ok, gauge} = Agent.start_link(fn -> {0, 0} end)
+
+    start = fn _ ->
+      Agent.update(gauge, fn {c, m} -> {c + 1, max(m, c + 1)} end)
+      Process.sleep(5)
+      Agent.update(gauge, fn {c, m} -> {c - 1, m} end)
+      {:ok, self()}
+    end
+
+    Warmer.run(Keyword.merge(@quick, [topics: Enum.map(1..6, &"t_c#{&1}"), start: start]))
+    assert {0, 1} = Agent.get(gauge, & &1)
+    assert %{done: 6, total: 6} = Warmer.state()
+  end
+
+  test "waits for boot to settle, then yields to demand and a slow store" do
+    me = self()
+    ready = flag()
+    idle = flag()
+    start = fn tid -> send(me, {:started, tid}) && {:ok, self()} end
+
+    runner =
+      Task.async(fn ->
+        Warmer.run(Keyword.merge(@quick, [topics: ["t_a", "t_b"], start: start, ready?: fn -> set?(ready) end, busy?: fn -> not set?(idle) end]))
+      end)
+
+    Process.sleep(150)
+    assert %{finished_at: nil, total: nil} = Warmer.state()
+    refute_received {:started, _}
+    set(ready)
+    # settled, but demand / store busy: still nothing started
+    refute_receive {:started, _}, 300
+    set(idle)
+    assert_receive {:started, "t_a"}, 1_000
+    assert_receive {:started, "t_b"}, 1_000
+    Task.await(runner)
+  end
+
+  test "a busy store delays each start at most yield_max_ms" do
+    me = self()
+    start = fn tid -> send(me, {:started, tid}) && {:ok, self()} end
+    t0 = System.monotonic_time(:millisecond)
+    Warmer.run(Keyword.merge(@quick, [topics: ["t_y"], start: start, busy?: &yes/0, yield_max_ms: 200]))
+    assert_received {:started, "t_y"}
+    assert System.monotonic_time(:millisecond) - t0 >= 200
+  end
+
+  test "skips topics demand already started" do
+    me = self()
+    start = fn tid -> send(me, {:started, tid}) && {:ok, self()} end
+    Warmer.run(Keyword.merge(@quick, [topics: ["t_r1", "t_r2"], start: start, running?: &(&1 == "t_r1")]))
+    assert_received {:started, "t_r2"}
+    refute_received {:started, "t_r1"}
+    assert %{done: 2, total: 2} = Warmer.state()
+  end
+
+  test "demand counter is zero when no start is in flight" do
+    assert Polianka.Topic.demand() == 0
+  end
+
+  test "concurrency: 2 runs at most 2 topics at once and records progress" do
     me = self()
     {:ok, gauge} = Agent.start_link(fn -> {0, 0} end)
     tids = for i <- 1..7, do: "t_w#{i}"
@@ -16,7 +85,7 @@ defmodule Polianka.Topic.WarmerTest do
       {:ok, self()}
     end
 
-    runner = Task.async(fn -> Warmer.run(topics: tids, start: start) end)
+    runner = Task.async(fn -> Warmer.run(Keyword.merge(@quick, [topics: tids, start: start, concurrency: 2])) end)
 
     for k <- 1..7 do
       assert_receive {:started, _, pid}, 5_000

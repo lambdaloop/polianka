@@ -93,4 +93,84 @@ defmodule Polianka.Core.ToolHandler.CheckpointTest do
   defp ok(:ok), do: :ok
   defp ok({:ok, _}), do: :ok
   defp ok(other), do: other
+
+  # flaky store: the first `n` reads of any checkpoint row time out
+  defp flaky(n, err \\ {:error, :timeout}) do
+    c = :counters.new(1, [])
+
+    fun = fn store, key ->
+      :counters.add(c, 1, 1)
+      if :counters.get(c, 1) <= n, do: err, else: EventStore.checkpoint_get(store, key)
+    end
+
+    {fun, c}
+  end
+
+  test "a checkpoint read that times out is retried with backoff, never a full rebuild", %{store: store} do
+    seed(store, 1, 30)
+    {h, %{from: :full}} = start(store)
+    stop(h)
+    seed(store, 31, 33)
+
+    # more failures than the old 5-step retry list allowed
+    {get, c} = flaky(8)
+    {h, r} = start(store, checkpoint_get: get, checkpoint_backoff_ms: 1)
+    assert %{from: :checkpoint, events: 3} = r
+    assert :counters.get(c, 1) >= 9
+    stop(h)
+
+    for err <- [{:error, :starting}, {:error, {:down, :killed}}, {:error, {:timeout, {GenServer, :call, []}}}] do
+      {get, _} = flaky(3, err)
+      {h, r} = start(store, checkpoint_get: get, checkpoint_backoff_ms: 1)
+      assert %{from: :checkpoint} = r, inspect(err)
+      stop(h)
+    end
+  end
+
+  test "chunk reads are retried one by one", %{store: store} do
+    seed(store, 1, 10)
+    {h, _} = start(store)
+    stop(h)
+    me = self()
+    c = :counters.new(1, [])
+
+    get = fn store, key ->
+      send(me, {:read, key})
+      # every chunk row times out once
+      if String.contains?(key, "/") and :counters.get(c, 1) == 0 do
+        :counters.put(c, 1, 1)
+        {:error, :timeout}
+      else
+        :counters.put(c, 1, 0)
+        EventStore.checkpoint_get(store, key)
+      end
+    end
+
+    {h, r} = start(store, checkpoint_get: get, checkpoint_backoff_ms: 1)
+    assert %{from: :checkpoint} = r
+    # the header is read exactly once: a chunk timeout does not restart the whole read
+    reads = Stream.repeatedly(fn -> receive do: ({:read, k} -> k), after: (0 -> nil) end) |> Enum.take_while(& &1)
+    assert Enum.count(reads, &(&1 == @key)) == 1
+    stop(h)
+  end
+
+  test "a store that stays unreachable past the deadline crashes the replay instead of rebuilding", %{store: store} do
+    seed(store, 1, 5)
+    {h, _} = start(store)
+    stop(h)
+    Process.flag(:trap_exit, true)
+    {get, _} = flaky(1_000_000)
+
+    {:ok, h} = ToolHandler.start_link(name: nil, store: store, page: 7, checkpoint_get: get, checkpoint_backoff_ms: 1, checkpoint_deadline_ms: 50)
+    assert_receive {:EXIT, ^h, {:checkpoint_unreadable, :timeout}}, 2_000
+  end
+
+  test "transient?/1 tells waiting apart from corruption" do
+    assert ToolHandler.transient?({:error, :timeout})
+    assert ToolHandler.transient?({:error, {:down, :x}})
+    assert ToolHandler.transient?({:error, %{message: "database is locked"}})
+    refute ToolHandler.transient?({:error, %ArgumentError{}})
+    refute ToolHandler.transient?({:corrupt, :chunk_hash})
+    refute ToolHandler.transient?(nil)
+  end
 end
