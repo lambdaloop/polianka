@@ -234,9 +234,9 @@ defmodule Polianka.Sandbox do
       cookie, secret_key_base, edge_token, core.db, edge.db and every
       session's run dir and the shared jcode home under `edge/`;
     * `$RELEASE_ROOT/releases/COOKIE` and `~/.erlang.cookie`;
-    * `~/.jcode` (auth.json, sockets), `~/.claude`, `~/.codex`,
-      `~/.local/share/opencode` of `:user_home`: the daemon runs with its own
-      `JCODE_HOME` and reads provider auth from there, never from these;
+    * model-provider logins (`~/.jcode`, `~/.claude`, `~/.codex`, opencode) are
+      NOT masked: the session's jcode home links its `auth.json` to `~/.jcode`
+      and the daemon (inside this sandbox) needs them to reach the model;
     * `jcode*.sock` in `:runtime_dir` (default `$XDG_RUNTIME_DIR`).
 
   Directories get an empty tmpfs, files `/dev/null`. Afterwards every
@@ -274,8 +274,7 @@ defmodule Polianka.Sandbox do
     rel = System.get_env("RELEASE_ROOT")
     rt = inp[:runtime_dir] || System.get_env("XDG_RUNTIME_DIR")
     socks = if rt && File.dir?(rt), do: for(f <- File.ls!(rt), String.starts_with?(f, "jcode"), String.ends_with?(f, ".sock"), do: Path.join(rt, f)), else: []
-    [data, rel && Path.join(rel, "releases/COOKIE"), Path.join(home, ".erlang.cookie")] ++
-      Enum.map(~w(.jcode .claude .codex .local/share/opencode), &Path.join(home, &1)) ++ socks
+    [data, rel && Path.join(rel, "releases/COOKIE"), Path.join(home, ".erlang.cookie")] ++ socks
   end
 
   @doc """

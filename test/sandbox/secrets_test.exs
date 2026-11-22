@@ -57,20 +57,21 @@ defmodule Polianka.Sandbox.SecretsTest do
 
       for f <- ~w(cookie secret_key_base edge_token core.db), do: assert(hidden?(s, Path.join(b.data, f)), f)
       assert hidden?(s, b.other), "another session's run dir"
-      assert hidden?(s, Path.join(b.uh, ".jcode/auth.json"))
-      assert hidden?(s, Path.join(b.uh, ".claude/.credentials.json"))
-      assert hidden?(s, Path.join(b.uh, ".codex"))
-      assert hidden?(s, Path.join(b.uh, ".local/share/opencode"))
+      # model logins stay readable: the daemon in this sandbox needs them (its home links auth.json there)
+      refute hidden?(s, Path.join(b.uh, ".jcode/auth.json"))
+      refute hidden?(s, Path.join(b.uh, ".claude/.credentials.json"))
+      refute hidden?(s, Path.join(b.uh, ".codex"))
+      refute hidden?(s, Path.join(b.uh, ".local/share/opencode"))
       assert hidden?(s, Path.join(b.uh, ".erlang.cookie"))
       assert hidden?(s, Path.join(b.rt, "jcode.sock"))
       refute hidden?(s, Path.join(b.rt, "other.sock"))
-      assert Enum.all?([b.data, Path.join(b.uh, ".jcode"), Path.join(b.uh, ".claude")], &(&1 in s.masked))
+      assert b.data in s.masked
+      refute Enum.any?([Path.join(b.uh, ".jcode"), Path.join(b.uh, ".claude")], &(&1 in s.masked))
 
       # what the daemon itself needs comes back after the mask
       assert %{op: "bind", src: jh} = view(s, Path.join(b.jhome, "auth.json")); assert jh == b.jhome
       assert %{op: "bind"} = view(s, Path.join(b.run, "x"))
-      assert %{op: "ro-bind", src: k} = view(s, Path.join(b.uh, ".jcode/builds/current/jcode"))
-      assert k == Path.join(b.uh, ".jcode/builds")
+      refute hidden?(s, Path.join(b.uh, ".jcode/builds/current/jcode"))
 
       a = s.argv
       for v <- ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN), do: assert(Enum.chunk_every(a, 2, 1) |> Enum.member?(["--unsetenv", v]))
