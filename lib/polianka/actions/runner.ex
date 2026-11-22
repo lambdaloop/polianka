@@ -1,0 +1,303 @@
+defmodule Polianka.Actions.Runner do
+  @moduledoc """
+  Action runner (D71), port of `ext/src/actions/runner.ts`: previous → run → health
+  (retries) → rollback → health. Deterministic, no LLM. Commands run under MuonTrap (§13a):
+  no shell, a timeout per step, the whole process group killed on timeout. The exec function
+  is injectable (`deps.exec`) so tests need no real processes.
+
+  `exec.(argv, %{cwd, timeout_ms, env, on_output})` returns
+  `%{code: int | nil, signal: nil, stdout: binary, timed_out: bool, error: binary | nil}`.
+  """
+  alias Polianka.Actions.Decl
+
+  @max_capture 64 * 1024
+
+  # ------------------------------------------------------------------ exec
+
+  defmodule Sink do
+    @moduledoc false
+    defstruct [:fun]
+
+    defimpl Collectable do
+      def into(%{fun: f} = s) do
+        {s,
+         fn
+           acc, {:cont, chunk} -> f.(IO.iodata_to_binary(chunk)); acc
+           acc, :done -> acc
+           _, :halt -> :ok
+         end}
+      end
+    end
+  end
+
+
+  # The command runs in its own session (setsid), so it and everything it spawns share one
+  # process group. MuonTrap only signals its direct child (this wrapper), so the wrapper turns
+  # MuonTrap's SIGTERM into TERM to the whole group, then KILL after 3 s (TS: detached + kill -pgid).
+  @wrapper ~S"""
+  errf=$1; shift
+  if [ -n "$errf" ]; then setsid "$@" 2>"$errf" & else setsid "$@" & fi
+  pid=$!
+  stop() {
+    kill -TERM -$pid 2>/dev/null
+    i=0
+    while [ $i -lt 30 ] && kill -0 -$pid 2>/dev/null; do sleep 0.1; i=$((i+1)); done
+    kill -KILL -$pid 2>/dev/null
+    exit 143
+  }
+  trap stop TERM INT HUP
+  wait $pid
+  exit $?
+  """
+
+  @doc """
+  Real exec: MuonTrap, stdout captured (≤ 64 KB) or streamed to `on_output` (stderr merged in).
+  In capture mode stderr comes back separately as `stderr` (the runner logs it). A relative
+  command (`./x`, `bin/x`) resolves against `cwd` only; a bare name searches the PATH of the
+  env given to the runner. On timeout the whole process group is killed.
+  """
+  def default_exec([cmd | args], o) do
+    cap = o[:on_output] == nil
+
+    case resolve(cmd, o.cwd, o[:env]) do
+      nil ->
+        %{code: nil, signal: nil, stdout: "", timed_out: false, error: "spawn #{cmd} ENOENT"}
+
+      exe ->
+        errf = if cap, do: Path.join(System.tmp_dir!(), "pol-act-err-#{System.unique_integer([:positive])}"), else: ""
+        into = if cap, do: "", else: %__MODULE__.Sink{fun: o.on_output}
+
+        opts =
+          [cd: o.cwd, timeout: o.timeout_ms, into: into, stderr_to_stdout: not cap, delay_to_sigkill: 6_000] ++
+            if(o[:env], do: [env: o.env], else: [])
+
+        try do
+          {out, res} = MuonTrap.cmd("/bin/sh", ["-c", @wrapper, "pol-action", errf, exe | args], opts)
+          err = if cap, do: read_err(errf), else: ""
+
+          case res do
+            :timeout -> %{code: nil, signal: "SIGTERM", stdout: capture(out, cap), stderr: err, timed_out: true, error: nil}
+            code -> %{code: code, signal: nil, stdout: capture(out, cap), stderr: err, timed_out: false, error: nil}
+          end
+        rescue
+          e -> %{code: nil, signal: nil, stdout: "", timed_out: false, error: Exception.message(e)}
+        after
+          if errf != "", do: File.rm(errf)
+        end
+    end
+  end
+
+  defp read_err(f) do
+    case File.read(f) do
+      {:ok, b} -> binary_part(b, 0, min(byte_size(b), @max_capture))
+      _ -> ""
+    end
+  end
+
+  @doc "Resolve a command: with a `/` against `cwd` only, else on the env's PATH (falling back to ours)."
+  def resolve(cmd, cwd, env) do
+    if String.contains?(cmd, "/") do
+      p = Path.expand(cmd, cwd)
+      if File.regular?(p), do: p
+    else
+      path = Enum.find_value(env || [], fn {k, v} -> if to_string(k) == "PATH", do: to_string(v) end) || System.get_env("PATH", "")
+
+      path
+      |> String.split(":", trim: true)
+      |> Enum.map(&Path.join(Path.expand(&1, cwd), cmd))
+      |> Enum.find(&(File.regular?(&1) and executable?(&1)))
+    end
+  end
+
+  defp executable?(p) do
+    case File.stat(p) do
+      {:ok, %{mode: m}} -> Bitwise.band(m, 0o111) != 0
+      _ -> false
+    end
+  end
+
+  defp capture(out, true) when is_binary(out), do: binary_part(out, 0, min(byte_size(out), @max_capture))
+  defp capture(_, _), do: ""
+
+  @doc "XDG_RUNTIME_DIR / DBUS for `systemctl --user` when there is no login session."
+  def runner_env(base \\ System.get_env(), uid \\ uid(), exists \\ &File.exists?/1) do
+    env = base
+    env = if !env["XDG_RUNTIME_DIR"] and exists.("/run/user/#{uid}"), do: Map.put(env, "XDG_RUNTIME_DIR", "/run/user/#{uid}"), else: env
+
+    if !env["DBUS_SESSION_BUS_ADDRESS"] and env["XDG_RUNTIME_DIR"] && exists.("#{env["XDG_RUNTIME_DIR"]}/bus"),
+      do: Map.put(env, "DBUS_SESSION_BUS_ADDRESS", "unix:path=#{env["XDG_RUNTIME_DIR"]}/bus"),
+      else: env
+  end
+
+  defp uid do
+    case File.stat("/proc/self") do
+      {:ok, %{uid: u}} -> u
+      _ -> 0
+    end
+  end
+
+  # ------------------------------------------------------------------ log sink
+
+  @doc "Log sink that stops (with a notice) after a size cap. Returns a line function."
+  def log_sink(file, cap \\ 512 * 1024) do
+    File.mkdir_p!(Path.dirname(file))
+    size = :atomics.new(2, [])
+    # slot 1: bytes written, slot 2: capped flag
+
+    w = fn s ->
+      if :atomics.get(size, 2) == 0 do
+        if :atomics.get(size, 1) + byte_size(s) > cap do
+          :atomics.put(size, 2, 1)
+          File.write!(file, "\n[log truncated]\n", [:append])
+        else
+          File.write!(file, s, [:append])
+          :atomics.add(size, 1, byte_size(s))
+        end
+      end
+
+      :ok
+    end
+
+    fn s -> w.(if String.ends_with?(s, "\n"), do: s, else: s <> "\n") end
+  end
+
+  # ------------------------------------------------------------------ run
+
+  defp q(argv), do: Enum.map_join(argv, " ", fn a -> if Regex.match?(~r/^[\w@%+=:,.\/-]+$/, a), do: a, else: JSON.encode!(a) end)
+
+  @doc """
+  Run one action. `deps`: `exec`, `sleep` (ms), `now` (ms), `log` (line), `cwd`, `env`.
+  Returns `%{ok, outcome, failed_at, steps, previous_ref, ms}` (outcome "ok" | "rolled_back"
+  | "failed" | "rollback_failed").
+  """
+  def run(decl, values, d) do
+    t0 = d.now.()
+    {:ok, st} = Agent.start_link(fn -> %{steps: [], prev: nil} end)
+
+    result = fn outcome, failed_at ->
+      s = Agent.get(st, & &1)
+      Agent.stop(st)
+      %{ok: outcome == "ok", outcome: outcome, failed_at: failed_at, steps: Enum.reverse(s.steps), previous_ref: s.prev, ms: d.now.() - t0}
+    end
+
+    exec = fn step, argv, timeout_ms, capture ->
+      s0 = d.now.()
+      d.log.("$ [#{step}] #{q(argv)}")
+      on = if capture, do: nil, else: fn c -> d.log.(String.replace(c, ~r/\n$/, "")) end
+      r = d.exec.(argv, %{cwd: d.cwd, timeout_ms: timeout_ms, env: d[:env], on_output: on})
+      if is_binary(r[:stderr]) and String.trim(r.stderr) != "", do: d.log.(String.trim_trailing(r.stderr))
+      ok = r.code == 0 and not r.timed_out and is_nil(r[:error])
+
+      note =
+        cond do
+          r[:error] -> "error: #{r.error}"
+          r.timed_out -> "timed out after #{round(timeout_ms / 1000)}s"
+          r[:signal] -> "signal #{r.signal}"
+          true -> nil
+        end
+
+      ms = d.now.() - s0
+      rec = %{step: step, argv: argv, code: r.code, ok: ok, ms: ms} |> then(&if(note, do: Map.put(&1, :note, note), else: &1))
+      Agent.update(st, &%{&1 | steps: [rec | &1.steps]})
+      fail = "failed#{if r.code != nil, do: " (exit #{r.code})"}#{if note, do: ": #{note}"}"
+      d.log.("[#{step}] #{if ok, do: "ok", else: fail} · #{:erlang.float_to_binary(ms / 1000, decimals: 1)}s")
+      r
+    end
+
+    ok? = fn r -> r.code == 0 and not r.timed_out and is_nil(r[:error]) end
+    prev_vals = fn -> case Agent.get(st, & &1.prev) do nil -> values; p -> Map.put(values, "previous_ref", p) end end
+
+    health = fn label ->
+      if decl.health == nil do
+        true
+      else
+        argv = Decl.build_argv(decl.health, prev_vals.())
+
+        Enum.reduce_while(0..decl.health_retries, false, fn i, _ ->
+          r = exec.("#{label}#{if i > 0, do: " retry #{i}"}", argv, decl.health_timeout_s * 1000, true)
+
+          cond do
+            ok?.(r) -> {:halt, true}
+            i < decl.health_retries -> d.sleep.(decl.health_interval_s * 1000); {:cont, false}
+            true -> {:cont, false}
+          end
+        end)
+      end
+    end
+
+    needs_prev = decl.rollback != nil and Enum.any?(decl.rollback, &String.contains?(&1, "{previous_ref}"))
+
+    abort =
+      if decl.previous do
+        r = exec.("previous", Decl.build_argv(decl.previous, values), 30_000, true)
+        ref = r.stdout |> String.trim() |> String.split("\n") |> hd() |> String.trim()
+
+        cond do
+          r.code == 0 and Regex.match?(Decl.ref_re(), ref) and not String.starts_with?(ref, "-") ->
+            Agent.update(st, &%{&1 | prev: ref})
+            d.log.("previous_ref = #{ref}")
+            false
+
+          needs_prev ->
+            d.log.("previous did not print a usable ref (#{JSON.encode!(String.slice(ref, 0, 60))}); not running: the rollback needs it")
+            true
+
+          true ->
+            d.log.("previous did not print a usable ref; continuing (the rollback does not use it)")
+            false
+        end
+      else
+        false
+      end
+
+    if abort do
+      result.("failed", "previous")
+    else
+      run = exec.("run", Decl.build_argv(decl.run, values), decl.timeout_s * 1000, false)
+
+      failed_at =
+        cond do
+          not ok?.(run) -> "run"
+          not health.("health") -> "health"
+          true -> nil
+        end
+
+      cond do
+        failed_at == nil ->
+          result.("ok", nil)
+
+        decl.rollback == nil ->
+          result.("failed", failed_at)
+
+        true ->
+          d.log.("#{failed_at} failed: rolling back")
+          rb = exec.("rollback", Decl.build_argv(decl.rollback, prev_vals.()), decl.timeout_s * 1000, false)
+
+          cond do
+            not ok?.(rb) -> result.("rollback_failed", failed_at)
+            not health.("health after rollback") -> result.("rollback_failed", failed_at)
+            true -> result.("rolled_back", failed_at)
+          end
+      end
+    end
+  end
+
+  @doc "`✓ healthy` / `✗ health failed → rolled back` … one line for the post and the message."
+  def outcome_line(title, r, has_health) do
+    s = "#{max(1, round(r.ms / 1000))}s"
+    hf = if r.failed_at == "health", do: "health failed", else: "failed"
+
+    case r.outcome do
+      "ok" -> "#{title} ✓ #{if has_health, do: "healthy", else: "done"} (#{s})"
+      "rolled_back" -> "#{title} ✗ #{hf} → rolled back (#{s})"
+      "rollback_failed" -> "#{title} ✗ #{hf}, ROLLBACK FAILED (#{s})"
+      _ ->
+        why = cond do
+          r.failed_at == "previous" -> "not run (no previous ref)"
+          true -> hf
+        end
+
+        "#{title} ✗ #{why}, no rollback (#{s})"
+    end
+  end
+end
