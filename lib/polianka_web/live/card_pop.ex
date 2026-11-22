@@ -61,7 +61,7 @@ defmodule PoliankaWeb.CardPop do
   # under the clicked id.
   defp find_report(%{"id" => "rep-" <> _ = id, "s" => sid} = p) when is_binary(sid) and sid != "" do
     case PoliankaWeb.Components.Data.read(:reported, [sid]) do
-      l when is_list(l) and l != [] ->
+      {:ok, l} when is_list(l) and l != [] ->
         items = Enum.map(l, &PoliankaWeb.ReportCard.item/1)
 
         Enum.find(items, &(&1.id == id)) ||
