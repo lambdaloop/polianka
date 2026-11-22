@@ -342,15 +342,25 @@ defmodule Polianka.Core.ToolHandler do
   def terminate(_reason, _st), do: :ok
 
   @impl true
-  def handle_info({:appended, _topic, events}, st) do
-    {:noreply,
-     events
-     |> Enum.reduce(st, fn ev, st ->
-       if MapSet.member?(st.applied, ev["id"]),
-         do: st,
-         else: %{st | proj: Projection.apply(st.proj, ev), applied: MapSet.put(st.applied, ev["id"]), since_ckpt: st.since_ckpt + 1}
-     end)
-     |> maybe_checkpoint()}
+  def handle_info({:appended, topic, events}, st) do
+    fresh = Enum.reject(events, &MapSet.member?(st.applied, &1["id"]))
+    st =
+      Enum.reduce(fresh, st, fn ev, st ->
+        %{st | proj: Projection.apply(st.proj, ev), applied: MapSet.put(st.applied, ev["id"]), since_ckpt: st.since_ckpt + 1}
+      end)
+
+    # G31/C41: Lili's start-card answers launch, cancel or retry the session proposal
+    st =
+      case Polianka.Core.ToolHandler.Tools.start_card_followups(st.proj, topic, fresh) do
+        [] -> st
+        evs ->
+          case append(st, topic, evs) do
+            {:ok, st} -> st
+            _ -> st
+          end
+      end
+
+    {:noreply, maybe_checkpoint(st)}
   end
 
   def handle_info(:checkpoint_tick, st) do

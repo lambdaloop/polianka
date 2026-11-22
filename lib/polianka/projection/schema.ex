@@ -16,7 +16,7 @@ defmodule Polianka.Projection.Schema do
     "ledger_entries" => %{pk: ["id"], cols: ["id", "topic", "type", "text", "body", "ts", "by_kind", "by_node", "via", "human_owned", "pinned", "tags", "links", "thread", "scope", "supersedes", "status", "superseded_by", "fields", "capture", "role", "why", "qid", "source", "supersede_reason", "event_id", "event_rowid", "updated_at"], defaults: %{}},
     "ledger_status_log" => %{pk: [], cols: ["target", "op", "ts", "by_kind", "via", "note", "data", "event_id", "event_rowid"], defaults: %{}},
     "posts" => %{pk: ["id"], cols: ["id", "node", "topic", "event_rowid", "takeaway", "text", "level", "links", "result_id", "studio", "created_at"], defaults: %{"level" => "fyi", "links" => %{}}},
-    "proposals" => %{pk: ["id"], cols: ["id", "topic", "node", "kind", "body", "state", "outcome", "target", "note", "takeaway", "created_at", "resolved_at", "event_rowid", "name", "version", "current_sha", "versions", "ask", "revising"], defaults: %{"revising" => 0}},
+    "proposals" => %{pk: ["id"], cols: ["id", "topic", "node", "kind", "body", "state", "outcome", "target", "note", "takeaway", "created_at", "resolved_at", "event_rowid", "name", "version", "current_sha", "versions", "ask", "revising", "revising_at"], defaults: %{"revising" => 0}},
     "quiet_reports" => %{pk: ["session", "at"], cols: ["session", "at", "event_id"], defaults: %{}},
     "quiet_turns" => %{pk: ["node", "ended_at"], cols: ["node", "started_at", "ended_at", "event_rowid"], defaults: %{}},
     "report_blocks" => %{pk: ["session", "block_id"], cols: ["session", "block_id", "kind", "body", "rev", "pos"], defaults: %{}},

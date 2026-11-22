@@ -154,7 +154,7 @@ defmodule PoliankaWeb.Components.StartCard do
       done_diff: done_diff,
       access_diff: access_diff,
       n_versions: length(vers),
-      revising: row != nil and row["revising"] in [1, true] and row["state"] == "open",
+      revising: Polianka.Projection.Proposals.revising?(row, DateTime.utc_now()),
       author_name: author_name || "the author",
       full: if(cb["task_md"] || cb["access"] || cb["done_when"], do: cb)
     }

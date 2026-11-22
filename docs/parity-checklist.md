@@ -96,7 +96,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R17 | control.applied pause / hold / pause_all | missing | visible | host-root | open: pause/pause_all emit no control.applied (c3adf2c pending_fix) |
 | R2 | input.received marking for human input (presence credit, lili_note to named children) | done (lane-proot + 996d336 named-child note) | visible | host-root | done 996d336 |
 | R20 | set_mode + mode.changed + polianka.mode | done (lane-proot) | visible | host-root | open: no polianka.mode note to agent (c3adf2c pending_fix) |
-| R21 | Presence (presence/presence_ping cmds, presence.changed, Presence class) | partial | visible | host-root | open: presence op unknown (probe c3adf2c) |
+| R21 | Presence (presence/presence_ping cmds, presence.changed, Presence class) | done | visible | host-root | done ad58a6a: presence op in the edge runtime |
 | R22 | Assumptions (assumption.made, polianka.assumption/override) | missing | visible | host-root | partial ccdf821 (agent hub_ask path; late conversion + override open) |
 | R27 | answer_ask human-only for access/action asks (D51/D71) | done | visible | host-root | done 1b24296 |
 | R28 | UI dialogs (ui.dialog_opened/closed, ui_response, askResolvedNotice) | dropped | visible | host-root | dropped by spec (still-open.md) |

@@ -1061,6 +1061,8 @@ defmodule Polianka.Edge.Runtime do
       st.sessions[sid] == nil -> Logger.info("edge runtime: #{kind} answer for unknown session #{inspect(sid)}"); st
       kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "request" ->
         access_request_answered(st, sid, ask, ans, c)
+      # G31/C41: start cards are core's (Tools.start_card_followups); never set_access the parent
+      kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "start" -> st
       kind == :access and yes? and is_map(ask["access"]) ->
         {_, st} = apply_cmd("set_access", Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => ask["access"]}}), st); st
       kind in [:recovery, :sandbox] and yes? and not live?(st, sid) ->

@@ -487,6 +487,18 @@ defmodule PoliankaWeb.Actions do
   defp truthy(v) when is_boolean(v), do: v
   defp truthy(v), do: String.downcase(to_string(v)) in ~w(true 1 on yes)
 
+  @doc """
+  59: topic manager delegation (TS /api/topics/{tid}/delegation): `topic_settings {patch: {delegation: d}}`,
+  d = %{"classes" => [...], "until" => iso} (built by TopicSettingsLive.delegation_patch/3) or nil to stop.
+  The ext validates the record again and echoes topic.settings_changed.
+  """
+  @spec set_delegation(String.t(), map | nil, keyword) :: cmd_result
+  def set_delegation(tid, d, opts \\ []) when is_map(d) or is_nil(d) do
+    if is_map(d) and not (is_list(d["classes"]) and is_binary(d["until"])),
+      do: {:error, {:bad_arg, "delegation: {classes, until} | nil"}},
+      else: topic_cmd(tid, "topic_settings", %{"patch" => %{"delegation" => d}}, opts)
+  end
+
   @modes ~w(research ops build studio)
   @stop ~w(the a an and or to of for in on at with from by is are be please can you could should it this that my our all into then check)
 

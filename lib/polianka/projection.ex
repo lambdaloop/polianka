@@ -37,7 +37,7 @@ defmodule Polianka.Projection do
     "post.created" => [{Core, :post_created}, {StudioBuild, :after_post_created}],
     "result.created" => [{Core, :result_created}],
     "ask.created" => [{Core2, :ask_created}],
-    "ask.answered" => [{Core2, :ask_answered}],
+    "ask.answered" => [{Core2, :ask_answered}, {Proposals, :ask_answered}],
     "ask.cancelled" => [{Core2, :ask_cancelled}],
     "ui.dialog_opened" => [{Core2, :dialog_opened}],
     "ui.dialog_closed" => [{Core2, :dialog_closed}],

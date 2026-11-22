@@ -79,7 +79,7 @@ defmodule Polianka.Verify.RuntimeRowsTest do
   end
 
   # rows whose ops the runtime does not know yet; each probe flips when ported
-  for {row, op} <- [{"R21", "presence"}, {"R42", "edit_doc"}, {"R44", "revert_commit"}, {"R44", "request_review"},
+  for {row, op} <- [{"R42", "edit_doc"}, {"R44", "revert_commit"}, {"R44", "request_review"},
                     {"R45", "watch_ctl"}, {"R45", "intent_resolve"}, {"R49", "transcript_pull"}, {"R49", "subagent_pull"}] do
     test "#{row}: op #{op} is still unknown (probe)", c do
       {_, rt} = start(c)
