@@ -32,11 +32,11 @@ defmodule PoliankaWeb.ExtHttp.Controller do
 
   defp approve_urls(conn, code) do
     base = "#{conn.scheme}://#{conn.host}#{port(conn)}"
-    first = "#{base}/pair?code=#{code}"
+    first = "#{base}/pair/#{code}"
     ph = System.get_env("POLIANKA_PUBLIC_HOST")
 
     if ph not in [nil, "", "127.0.0.1", "localhost"] and not String.contains?(first, ph),
-      do: [first, "https://#{ph}/pair?code=#{code}"],
+      do: [first, "https://#{ph}/pair/#{code}"],
       else: [first]
   end
 
