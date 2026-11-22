@@ -391,139 +391,6 @@ defmodule Polianka.Topic.Server do
     end
   end
 
-  defp native_up?(nil), do: false
-
-  defp native_up?(edge) do
-    case Polianka.EdgeLink.Core.edges(Application.get_env(:polianka, :edge_core, Polianka.EdgeLink.Core)) do
-      %{^edge => %{up: true}} -> true
-      _ -> false
-    end
-  catch
-    _, _ -> false
-  end
-
-  # A TS root records ask.answered itself (asks.ts answer). On a native topic the hub owns the
-  # card, so it checks the answer and records it before the edge delivers the text to the session.
-  defp native_answer(%{native: nil} = st, cmd), do: {:ok, st, cmd}
-  defp native_answer(%{conn: c} = st, cmd) when c != nil, do: {:ok, st, cmd}
-
-  defp native_answer(st, %{"op" => "answer_ask", "args" => args} = cmd) do
-    aid = args["ask"]
-    ask = aid && Enum.find(st.proj_mod.rows(st.proj, "asks"), &(&1["id"] == aid))
-    option = args["option"] || args["answer"]
-    ids = for o <- List.wrap(ask && ask["options"]), do: (if is_map(o), do: to_string(o["id"] || o["label"]), else: to_string(o))
-
-    cond do
-      ask == nil -> {:ok, st, cmd}
-      ask["status"] != "open" -> {:refused, {:already_answered, ask["status"]}, st}
-      option != nil and ids != [] and to_string(option) not in ids -> {:refused, {:invalid_option, ids}, st}
-      true ->
-        ans =
-          %{"option" => option && to_string(option), "text" => args["text"], "actor" => cmd["actor"] || "human", "via" => cmd["via"] || "web", "at" => now_iso()}
-          |> then(fn m -> if args["answers"], do: Map.put(m, "answers", args["answers"]), else: m end)
-
-        ev = build(st, %{type: "ask.answered", node: ask["node"] || cmd["node"], payload: %{"ask" => aid, "answer" => ans}}, "hub")
-
-        case do_append(st, [ev]) do
-          {:ok, _, st} -> gate_answer(st, ask, ans, cmd)
-          {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
-        end
-    end
-  end
-
-  defp native_answer(st, cmd), do: {:ok, st, cmd}
-
-  # A spec/fix gate ask (TS root.ts moduleAnswer): the file module acts on the answer in the
-  # topic folder; its events (build.gate, post.created, a ledger agreement) are recorded here
-  # and its `deliver` text rides on the command (args "extra") to the session with the answer.
-  defp gate_answer(st, ask, ans, cmd) do
-    mod = get_in(ask, ["gate", "module"])
-    folder = topic_folder(st)
-
-    cond do
-      is_map(ask["audit"]) and is_binary(folder) ->
-        r = Polianka.Root.Audit.on_answer(folder, ask, ans)
-        deliver = r["deliver"] || ""
-        {:ok, st, if(deliver == "", do: cmd, else: put_in(cmd, ["args", "extra"], deliver))}
-
-      true ->
-        gate_module_answer(st, ask, ans, cmd, mod, folder)
-    end
-  end
-
-  defp gate_module_answer(st, ask, ans, cmd, mod, folder) do
-    if mod in ["spec", "fix"] and is_binary(folder) do
-      {r, evs} = run_gate(st, folder, mod, ask, ans)
-      evs = evs ++ agreement_events(st, r, ask)
-
-      st =
-        case evs != [] && do_append(st, evs) do
-          {:ok, _, st} -> st
-          {:error, e, st} -> Logger.warning("topic #{st.topic}: gate events not recorded: #{inspect(e)}"); st
-          _ -> st
-        end
-
-      deliver = r["deliver"] || ""
-      cmd = if deliver == "", do: cmd, else: put_in(cmd, ["args", "extra"], deliver)
-      {:ok, st, cmd}
-    else
-      {:ok, st, cmd}
-    end
-  end
-
-  defp run_gate(st, folder, mod, ask, ans) do
-    key = {__MODULE__, :gate_events}
-    Process.put(key, [])
-
-    ctx = %{session_id: ask["session"] || ask["node"], topic: st.topic, cwd: folder, repo: folder, present: fn -> true end,
-            emit: fn type, node, payload, take -> Process.put(key, [{type, node, payload, take} | Process.get(key, [])]) end}
-
-    r =
-      try do
-        case mod do
-          "spec" -> Polianka.Tools.Files.on_spec_answered(ctx, ask, ans)
-          "fix" -> Polianka.Tools.Files.on_fix_answered(ctx, ask, ans)
-        end
-      rescue
-        e -> %{"outcome" => "failed", "deliver" => "(#{mod} action failed: #{Exception.message(e)})"}
-      end
-
-    evs = for {type, node, payload, take} <- Enum.reverse(Process.delete(key) || []),
-              do: build(st, %{type: type, node: node, payload: payload, takeaway: take}, "hub")
-
-    {r || %{}, evs}
-  end
-
-  defp agreement_events(st, %{"agreement" => a}, ask) when is_map(a) do
-    entry = %{"id" => "L" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower), "type" => "agreement", "text" => a["text"], "tags" => a["tags"] || [],
-              "links" => Enum.map(List.wrap(a["links"]), &%{"kind" => "ref", "ref" => &1}), "pinned" => true, "fields" => a["meta"] || %{},
-              "source" => a["source"], "supersedes" => a["supersedes"], "status" => "active", "by" => a["by"], "created_at" => now_iso(), "ask" => ask["id"]}
-    [build(st, %{type: "ledger.appended", node: ask["node"], payload: %{"kind" => "entry", "entry" => entry}, takeaway: "agreement: #{a["text"]}"}, "hub")]
-  end
-
-  defp agreement_events(_st, _r, _ask), do: []
-
-  # Native topics: a new card from a session under an active delegation wakes the manager (TS
-  # root.ts wakeForDelegatedCard). Delivered off-process via MFA so the server never blocks.
-  defp wake_delegated(%{native: nil}, _fresh), do: :ok
-
-  defp wake_delegated(st, fresh) do
-    for %{"type" => "ask.created", "payload" => %{"id" => id}} <- fresh,
-        ask = Enum.find(st.proj_mod.rows(st.proj, "asks"), &(&1["id"] == id)),
-        ask != nil do
-      Task.start(Polianka.Core.ToolHandler.Tools, :wake_for_delegated_card, [st.proj, st.topic, ask, now_iso()])
-    end
-
-    :ok
-  end
-
-  defp topic_folder(st) do
-    case Enum.find(st.proj_mod.rows(st.proj, "topics"), &(&1["id"] == st.topic)) do
-      %{"folder" => f} when is_binary(f) and f != "" -> f
-      _ -> nil
-    end
-  end
-
   # ---- ext queries (hub query.py, core §7.7): the subset a root needs to run a topic
 
   def handle_call({:query, op, args}, _from, st) do
@@ -1058,4 +925,138 @@ defmodule Polianka.Topic.Server do
       st
     end
   end
+
+  defp native_up?(nil), do: false
+
+  defp native_up?(edge) do
+    case Polianka.EdgeLink.Core.edges(Application.get_env(:polianka, :edge_core, Polianka.EdgeLink.Core)) do
+      %{^edge => %{up: true}} -> true
+      _ -> false
+    end
+  catch
+    _, _ -> false
+  end
+
+  # A TS root records ask.answered itself (asks.ts answer). On a native topic the hub owns the
+  # card, so it checks the answer and records it before the edge delivers the text to the session.
+  defp native_answer(%{native: nil} = st, cmd), do: {:ok, st, cmd}
+  defp native_answer(%{conn: c} = st, cmd) when c != nil, do: {:ok, st, cmd}
+
+  defp native_answer(st, %{"op" => "answer_ask", "args" => args} = cmd) do
+    aid = args["ask"]
+    ask = aid && Enum.find(st.proj_mod.rows(st.proj, "asks"), &(&1["id"] == aid))
+    option = args["option"] || args["answer"]
+    ids = for o <- List.wrap(ask && ask["options"]), do: (if is_map(o), do: to_string(o["id"] || o["label"]), else: to_string(o))
+
+    cond do
+      ask == nil -> {:ok, st, cmd}
+      ask["status"] != "open" -> {:refused, {:already_answered, ask["status"]}, st}
+      option != nil and ids != [] and to_string(option) not in ids -> {:refused, {:invalid_option, ids}, st}
+      true ->
+        ans =
+          %{"option" => option && to_string(option), "text" => args["text"], "actor" => cmd["actor"] || "human", "via" => cmd["via"] || "web", "at" => now_iso()}
+          |> then(fn m -> if args["answers"], do: Map.put(m, "answers", args["answers"]), else: m end)
+
+        ev = build(st, %{type: "ask.answered", node: ask["node"] || cmd["node"], payload: %{"ask" => aid, "answer" => ans}}, "hub")
+
+        case do_append(st, [ev]) do
+          {:ok, _, st} -> gate_answer(st, ask, ans, cmd)
+          {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
+        end
+    end
+  end
+
+  defp native_answer(st, cmd), do: {:ok, st, cmd}
+
+  # A spec/fix gate ask (TS root.ts moduleAnswer): the file module acts on the answer in the
+  # topic folder; its events (build.gate, post.created, a ledger agreement) are recorded here
+  # and its `deliver` text rides on the command (args "extra") to the session with the answer.
+  defp gate_answer(st, ask, ans, cmd) do
+    mod = get_in(ask, ["gate", "module"])
+    folder = topic_folder(st)
+
+    cond do
+      is_map(ask["audit"]) and is_binary(folder) ->
+        r = Polianka.Root.Audit.on_answer(folder, ask, ans)
+        deliver = r["deliver"] || ""
+        {:ok, st, if(deliver == "", do: cmd, else: put_in(cmd, ["args", "extra"], deliver))}
+
+      true ->
+        gate_module_answer(st, ask, ans, cmd, mod, folder)
+    end
+  end
+
+  defp gate_module_answer(st, ask, ans, cmd, mod, folder) do
+    if mod in ["spec", "fix"] and is_binary(folder) do
+      {r, evs} = run_gate(st, folder, mod, ask, ans)
+      evs = evs ++ agreement_events(st, r, ask)
+
+      st =
+        case evs != [] && do_append(st, evs) do
+          {:ok, _, st} -> st
+          {:error, e, st} -> Logger.warning("topic #{st.topic}: gate events not recorded: #{inspect(e)}"); st
+          _ -> st
+        end
+
+      deliver = r["deliver"] || ""
+      cmd = if deliver == "", do: cmd, else: put_in(cmd, ["args", "extra"], deliver)
+      {:ok, st, cmd}
+    else
+      {:ok, st, cmd}
+    end
+  end
+
+  defp run_gate(st, folder, mod, ask, ans) do
+    key = {__MODULE__, :gate_events}
+    Process.put(key, [])
+
+    ctx = %{session_id: ask["session"] || ask["node"], topic: st.topic, cwd: folder, repo: folder, present: fn -> true end,
+            emit: fn type, node, payload, take -> Process.put(key, [{type, node, payload, take} | Process.get(key, [])]) end}
+
+    r =
+      try do
+        case mod do
+          "spec" -> Polianka.Tools.Files.on_spec_answered(ctx, ask, ans)
+          "fix" -> Polianka.Tools.Files.on_fix_answered(ctx, ask, ans)
+        end
+      rescue
+        e -> %{"outcome" => "failed", "deliver" => "(#{mod} action failed: #{Exception.message(e)})"}
+      end
+
+    evs = for {type, node, payload, take} <- Enum.reverse(Process.delete(key) || []),
+              do: build(st, %{type: type, node: node, payload: payload, takeaway: take}, "hub")
+
+    {r, evs}
+  end
+
+  defp agreement_events(st, %{"agreement" => a}, ask) when is_map(a) do
+    entry = %{"id" => "L" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower), "type" => "agreement", "text" => a["text"], "tags" => a["tags"] || [],
+              "links" => Enum.map(List.wrap(a["links"]), &%{"kind" => "ref", "ref" => &1}), "pinned" => true, "fields" => a["meta"] || %{},
+              "source" => a["source"], "supersedes" => a["supersedes"], "status" => "active", "by" => a["by"], "created_at" => now_iso(), "ask" => ask["id"]}
+    [build(st, %{type: "ledger.appended", node: ask["node"], payload: %{"kind" => "entry", "entry" => entry}, takeaway: "agreement: #{a["text"]}"}, "hub")]
+  end
+
+  defp agreement_events(_st, _r, _ask), do: []
+
+  # Native topics: a new card from a session under an active delegation wakes the manager (TS
+  # root.ts wakeForDelegatedCard). Delivered off-process via MFA so the server never blocks.
+  defp wake_delegated(%{native: nil}, _fresh), do: :ok
+
+  defp wake_delegated(st, fresh) do
+    for %{"type" => "ask.created", "payload" => %{"id" => id}} <- fresh,
+        ask = Enum.find(st.proj_mod.rows(st.proj, "asks"), &(&1["id"] == id)),
+        ask != nil do
+      Task.start(Polianka.Core.ToolHandler.Tools, :wake_for_delegated_card, [st.proj, st.topic, ask, now_iso()])
+    end
+
+    :ok
+  end
+
+  defp topic_folder(st) do
+    case Enum.find(st.proj_mod.rows(st.proj, "topics"), &(&1["id"] == st.topic)) do
+      %{"folder" => f} when is_binary(f) and f != "" -> f
+      _ -> nil
+    end
+  end
+
 end

@@ -138,7 +138,6 @@ defmodule PoliankaWeb.Ptable do
   defp norm_col(_), do: nil
 
   defp g(m, k) when is_map(m), do: Map.get(m, k, Map.get(m, String.to_atom(k)))
-  defp g(_, _), do: nil
 
   @num_types ~w(TINYINT SMALLINT INTEGER BIGINT HUGEINT UTINYINT USMALLINT UINTEGER UBIGINT FLOAT REAL DOUBLE DECIMAL INT)
 

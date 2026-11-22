@@ -357,9 +357,6 @@ defmodule Polianka.Session.Server do
     {:keep_state_and_data, [{:reply, from, i}]}
   end
 
-  defp usage_info(nil), do: %{model: nil, provider: nil, cost: nil}
-  defp usage_info(t), do: %{model: t.model, provider: t.provider, cost: Polianka.EdgeLink.Native.Cost.stats(t.cost)}
-
   def handle_event({:call, from}, {:subscribe, pid}, _st, d) do
     subs = if Enum.any?(d.subs, fn {_, p} -> p == pid end), do: d.subs, else: Map.put(d.subs, Process.monitor(pid), pid)
     {:keep_state, %{d | subs: subs}, [{:reply, from, :ok}]}
@@ -1051,4 +1048,8 @@ defmodule Polianka.Session.Server do
   def backoff(0, _base), do: 0
   def backoff(n, base), do: min(base * Integer.pow(2, n - 1), 5_000)
   defp now, do: System.monotonic_time(:millisecond)
+
+  defp usage_info(nil), do: %{model: nil, provider: nil, cost: nil}
+  defp usage_info(t), do: %{model: t.model, provider: t.provider, cost: Polianka.EdgeLink.Native.Cost.stats(t.cost)}
+
 end

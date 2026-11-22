@@ -40,7 +40,7 @@ defmodule PoliankaWeb.TableController do
       sort = if p["sort"] in Enum.map(t.columns, & &1["name"]), do: p["sort"]
       pg = page(t, offset, @page, sort, p["dir"] == "desc", p["q"])
       spec = %{"columns" => Enum.map(t.columns, &Map.take(&1, ["name"])), "rows" => pg.rows}
-      v = Ptable.view(spec, sha: sha, name: t.name) |> Map.put(:title, t.name || String.slice(sha, 0, 12))
+      v = Ptable.view(spec, sha: sha, name: t.name) |> Map.put(:title, title(t.name, sha))
 
       conn
       |> put_view(html: __MODULE__.HTML)
@@ -86,6 +86,9 @@ defmodule PoliankaWeb.TableController do
 
   defp sort_key(v) when is_number(v), do: {0, v, ""}
   defp sort_key(v), do: {1, 0, to_string(v)}
+
+  defp title(n, _sha) when is_binary(n) and n != "", do: n
+  defp title(_, sha), do: String.slice(sha, 0, 12)
 
   # ---------------------------------------------------------------- parse
   @doc false
