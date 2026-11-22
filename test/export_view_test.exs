@@ -32,10 +32,11 @@ defmodule Polianka.ExportViewTest do
   test "appends are debounced into one render per topic", %{tmp_dir: dir} do
     me = self()
     rows = fn topic, t -> (t == "topics" && send(me, {:rendered, topic})); rows(topic, t) end
-    {:ok, pid} = ExportView.start_link(name: :ev_test, dir: dir, subscribe: false, debounce_ms: 30, rows: rows)
+    {:ok, pid} = ExportView.start_link(name: :ev_test, dir: dir, subscribe: false, debounce_ms: 500, rows: rows)
     for _ <- 1..5, do: send(pid, {:appended, "t1", []})
-    assert_receive {:rendered, "t1"}, 1_000
-    refute_receive {:rendered, _}, 200
+    # 500 ms debounce: under full-suite load a short window can close between the sends
+    assert_receive {:rendered, "t1"}, 5_000
+    refute_receive {:rendered, _}, 300
     assert File.exists?(Path.join(dir, "jcode/README.md"))
   end
 end
