@@ -37,14 +37,14 @@ defmodule PoliankaWeb.SessionLive.Components do
       <% @kind == "card" -> %>
         <.chat_card id={@id} c={@e} />
       <% @kind == "user" and elem(@hs, 0) == [] -> %>
-        <div class="entry user" id={@id} data-ts={@ts}><div class="bubble">{Md.html(@text)}</div></div>
+        <div class="entry user" id={@id} data-ts={@ts}><div class="bubble">{Md.html(@text)}<.imgs list={g(@body, :images)} /></div></div>
       <% @kind == "user" -> %>
         <div class="entry hnotes" id={@id} data-ts={@ts}>
           <.note_entry :for={{nv, i} <- Enum.with_index(elem(@hs, 0))} id={"#{@id}-h#{i}"} ts={@ts} nv={nv} />
           <div :if={elem(@hs, 1) != ""} class="entry user"><div class="bubble">{Md.html(elem(@hs, 1))}</div></div>
         </div>
       <% @kind == "assistant_text" -> %>
-        <div class="entry assistant" id={@id} data-ts={@ts}>{Md.html(@text)}</div>
+        <div class="entry assistant" id={@id} data-ts={@ts}>{Md.html(@text)}<.imgs list={g(@body, :images)} /></div>
       <% @kind == "thinking" -> %>
         <details class={"entry thinking#{if !@q, do: " plain"}"} id={@id} data-ts={@ts} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])} open={!@q}>
           <summary>💭 Thought for a moment <span class="tiny">({String.length(@text)} chars)</span></summary>
@@ -58,6 +58,7 @@ defmodule PoliankaWeb.SessionLive.Components do
       <% @kind == "tool_result" -> %>
         <details class={"entry tool #{if g(@tool, :is_error), do: "err", else: "ok"}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])} open={!!g(@tool, :is_error)}>
           <summary><span class="ticon" aria-hidden="true">{if g(@tool, :is_error), do: "✕", else: "✓"}</span><span class="tname">{g(@tool, :name) || "tool"}</span><span class="targs"></span></summary>
+          <.imgs list={g(@body, :images)} />
           <pre :if={@text != ""} class="tres">{cap(@text)}</pre>
         </details>
       <% @kind == "model_change" -> %>
@@ -91,6 +92,25 @@ defmodule PoliankaWeb.SessionLive.Components do
     end
   end
 
+  attr :list, :any, default: nil
+
+  @doc "Images a transcript entry carries (body.images: [%{blob, mime}]), inline thumbnails opening the original."
+  def imgs(assigns) do
+    assigns = assign(assigns, :shas, img_shas(assigns.list))
+
+    ~H"""
+    <div :if={@shas != []} class="timgs">
+      <a :for={sha <- @shas} href={"/blob/#{sha}"} target="_blank" rel="noopener" data-no-pop><img src={"/blob/#{sha}/d/view1600"} loading="lazy" alt="image" /></a>
+    </div>
+    """
+  end
+
+  defp img_shas(l) when is_list(l) do
+    for im <- l, is_map(im), sha = g(im, :blob) || g(im, :sha), is_binary(sha), Regex.match?(~r/^[0-9a-f]{16,128}$/, sha), do: sha
+  end
+
+  defp img_shas(_), do: []
+
   defp cap(t) when byte_size(t) > 20_000, do: String.slice(t, 0, 6000) <> "\n… (#{String.length(t) - 6000} more chars)"
   defp cap(t), do: t
 
@@ -118,7 +138,8 @@ defmodule PoliankaWeb.SessionLive.Components do
         name: name,
         key: Notes.tool_key(name, args, g(assigns.tool, :args_summary) || assigns.text),
         argv: tool_argv(name, args),
-        out: res && to_string(g(g(res, :body) || %{}, :text) || "")
+        out: res && to_string(g(g(res, :body) || %{}, :text) || ""),
+        rimgs: res && g(g(res, :body) || %{}, :images)
       )
 
     ~H"""
@@ -134,6 +155,7 @@ defmodule PoliankaWeb.SessionLive.Components do
           <% {:code, t} -> %><pre class="tcall">{t}</pre>
         <% end %>
       </div>
+      <.imgs list={@rimgs} />
       <pre :if={@out && @out != ""} class="tres">{cap(@out)}</pre>
     </details>
     """

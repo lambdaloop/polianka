@@ -2495,3 +2495,16 @@ html[data-txf=errors] .tx .entry:not(.tool.err){display:none}
 a.f-doc{color:var(--fg-2);text-decoration:none;border:1px solid var(--line);border-radius:var(--r-sm);padding:1px 8px;background:var(--surface)}a.f-doc:hover{color:var(--fg);border-color:var(--line-2);background:var(--hover)}.f-dsz{color:var(--muted)}
 .f-conf{font-size:var(--fs-sm);color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:0 7px}
 .rp-lab,.rp-conf{margin-left:6px;font-size:var(--fs-sm)}.rp-lab.lab-inferred{color:var(--amber-fg)}.rp-lab.lab-speculative{color:var(--red-fg)}.rp-conf.conf-low{color:var(--amber-fg)}.rp-conf.conf-high{color:var(--green-fg)}
+
+/* ```mermaid diagrams and inline images in transcripts (mermaid.js) */
+.mmd{margin:var(--s2,.5rem) 0;max-width:100%;overflow-x:auto}
+.mmd-fig{background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-sm,6px);padding:var(--s2,.5rem);overflow-x:auto}
+.mmd-fig svg{max-width:100%;height:auto;display:block;margin:0 auto}
+.mmd-srcbox{font-size:var(--fs-sm,.85em);color:var(--muted)}
+.mmd-srcbox>summary{cursor:pointer;width:max-content}
+.mmd-err{font-size:var(--fs-sm,.85em);color:var(--amber,#b80);margin-bottom:.25rem}
+.md-imgl{display:inline-block;max-width:100%}
+.md-img{max-width:min(100%,40rem);max-height:30rem;height:auto;border-radius:var(--r-sm,6px);border:1px solid var(--line);display:block}
+.md-imgpath{font-family:var(--mono,monospace);font-size:var(--fs-sm,.85em);color:var(--muted);overflow-wrap:anywhere}
+.timgs{display:flex;flex-wrap:wrap;gap:var(--s2,.5rem);margin:var(--s2,.5rem) 0}
+.timgs img{max-width:min(100%,32rem);max-height:24rem;height:auto;border-radius:var(--r-sm,6px);border:1px solid var(--line);display:block}

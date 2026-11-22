@@ -36,8 +36,15 @@ defmodule PoliankaWeb.SessionLive.Md do
       m = Regex.run(~r/^\s{0,3}(```+|~~~+)\s*([\w+#.-]*)/, line) ->
         [_, fence, lang] = m
         {code, rest} = take_fence(rest, String.first(fence), String.length(fence), [])
+        src = Enum.join(code, "\n")
         cls = if lang != "", do: ~s( class="language-#{esc(lang)}"), else: ""
-        blocks(rest, [~s(<pre><code#{cls}>#{esc(Enum.join(code, "\n"))}</code></pre>) | acc])
+
+        html =
+          if String.downcase(lang) == "mermaid",
+            do: mermaid(src),
+            else: ~s(<pre><code#{cls}>#{esc(src)}</code></pre>)
+
+        blocks(rest, [html | acc])
 
       m = Regex.run(~r/^\s{0,3}(\#{1,6})\s+(.*?)\s*#*\s*$/, line) ->
         [_, h, t] = m
@@ -65,6 +72,14 @@ defmodule PoliankaWeb.SessionLive.Md do
         {para, rest} = take_para(lines, [])
         blocks(rest, ["<p>" <> (para |> Enum.map(&inline(String.trim(&1))) |> Enum.join("<br>\n")) <> "</p>" | acc])
     end
+  end
+
+  # ```mermaid: the source stays in the page (shown if the diagram can't be drawn); /static/mermaid.js
+  # draws it client-side. phx-update=ignore + a content id keep the drawn SVG across LiveView patches.
+  defp mermaid(src) do
+    id = "mmd-" <> (:crypto.hash(:sha256, src) |> binary_part(0, 6) |> Base.encode16(case: :lower))
+
+    ~s(<div class="mmd" id="#{id}" phx-update="ignore" data-mermaid><pre class="mmd-src"><code class="language-mermaid">#{esc(src)}</code></pre></div>)
   end
 
   defp take_fence([], _c, _n, acc), do: {Enum.reverse(acc), []}
@@ -288,7 +303,26 @@ defmodule PoliankaWeb.SessionLive.Md do
     end)
   end
 
+  # images a session can show: hub blobs, hub static files, web urls. Other paths (a file on the
+  # agent's machine) stay a link-like chip: the hub never serves arbitrary local files.
+  defp images(t) do
+    Regex.replace(~r/!\[([^\]\n]*)\]\(([^\s)]+)\)/, t, fn whole, alt, src ->
+      cond do
+        Regex.match?(~r/^(https?:\/\/|\/blob\/|\/static\/)/, src) ->
+          ~s(<a class="md-imgl" href="#{src}" target="_blank" rel="noopener noreferrer"><img class="md-img" src="#{src}" alt="#{alt}" loading="lazy"></a>)
+
+        String.starts_with?(src, "/") or String.starts_with?(src, "./") ->
+          ~s(<span class="md-imgpath" title="image on the agent's machine">🖼 #{if alt != "", do: alt <> " · "}#{src}</span>)
+
+        true ->
+          whole
+      end
+    end)
+  end
+
   defp links(t) do
+    t = images(t)
+
     t =
       Regex.replace(~r/\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|\/)[^\s)]+)\)/, t, fn _, label, href ->
         ~s(<a href="#{href}" target="_blank" rel="noopener noreferrer">#{label}</a>)
