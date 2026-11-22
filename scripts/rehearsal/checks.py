@@ -305,7 +305,13 @@ class Run:
     def manager_ts(self):
         return self.turn(self.ctx["mgr"], self.tok("TS1"))
 
+    def _idle(self, nid, why):
+        # a switch refuses a busy manager (busy_after_stop): let the last turn settle first
+        wait(self.hub, lambda s: (next((x for x in s["sessions"] if x["id"] == nid), {}).get("status")
+                                  not in ("working", "running", "waiting")) or None, self.t, f"{nid} idle before {why}")
+
     def to_elixir(self):
+        self._idle(self.ctx["mgr"], "the switch")
         t0 = time.monotonic()
         self.hub.to_elixir()
         st, _ = wait(self.hub, lambda s: s["runtime"] == "elixir", 60, "runtime elixir")
@@ -402,6 +408,7 @@ class Run:
         return f"action ran: {files[0]}"
 
     def back_to_ts(self):
+        self._idle(self.ctx["mgr"], "the switch back")
         t0 = time.monotonic()
         self.hub.to_ts()
         st, _ = wait(self.hub, lambda s: s["runtime"] == "ts" and s.get("root_pid"), 90, "runtime ts with a live root")

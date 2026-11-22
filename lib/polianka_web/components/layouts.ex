@@ -26,6 +26,7 @@ defmodule PoliankaWeb.Layouts do
         <link rel="stylesheet" href={PoliankaWeb.Assets.url("cards.css")} />
         <link rel="stylesheet" href={PoliankaWeb.Assets.url("jobs.css")} />
         <link rel="stylesheet" href={PoliankaWeb.Assets.url("start_card.css")} />
+        <link rel="stylesheet" href={PoliankaWeb.Assets.url("pages_a.css")} />
         <link rel="stylesheet" href={PoliankaWeb.Assets.url("ptable.css")} />
         <link rel="stylesheet" href={PoliankaWeb.Assets.url("status.css")} />
         <link rel="stylesheet" href={PoliankaWeb.Assets.url("decisions.css")} />
