@@ -80,7 +80,7 @@ if [ ${#mods[@]} = 0 ] && [ "$priv_changed" = no ]; then log "nothing to load"; 
 
 list=""; [ ${#mods[@]} -gt 0 ] && list=$(printf '"%s",' "${mods[@]}"); list="[${list%,}]"
 apply=true; [ $check = 1 ] && apply=false
-out=$(rpc "IO.inspect(elem(Code.eval_string(File.read!(\"$ROOT/scripts/hot_load.exs\"), new_ebin: ~c\"$new_ebin\", mods: $list, apply: $apply), 0), limit: :infinity, width: 200)" | tail -1)
+out=$(rpc "IO.inspect(elem(Code.eval_string(File.read!(\"$ROOT/scripts/hot_load.exs\"), new_ebin: ~c\"$new_ebin\", mods: $list, apply: $apply), 0), limit: :infinity, width: :infinity)" | tail -1)
 log "node: $out"
 case "$out" in
   "{:ok, "*) if [ $check = 1 ]; then log "check only: these would load live"; exit 0; else log "loaded live, no restart"; fi ;;
