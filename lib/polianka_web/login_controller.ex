@@ -5,10 +5,20 @@ defmodule PoliankaWeb.LoginController do
   def new(conn, _), do: form(conn, nil)
 
   def create(conn, %{"username" => u, "password" => p}) do
-    case Polianka.Auth.verify(u, p) do
+    ip = conn.remote_ip |> :inet.ntoa() |> to_string()
+
+    res = if PoliankaWeb.Account.limited?(ip), do: :limited, else: PoliankaWeb.Account.verify(u, p)
+
+    case res do
+      :limited ->
+        conn |> put_status(429) |> form("Too many failed sign-ins from this address. Wait 5 minutes.")
+
       {:ok, user} ->
+        PoliankaWeb.Account.succeeded(ip)
         # live_socket_id lets logout disconnect this login's open LiveView sockets
         sock_id = "login:" <> Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
+
+        PoliankaWeb.Account.record_login(user, sock_id, ip, conn |> get_req_header("user-agent") |> List.first())
 
         conn
         |> configure_session(renew: true)
@@ -17,6 +27,7 @@ defmodule PoliankaWeb.LoginController do
         |> redirect(to: "/")
 
       :error ->
+        PoliankaWeb.Account.failed(ip)
         Process.sleep(1000)
         conn |> put_status(401) |> form("Wrong username or password.")
     end
@@ -25,7 +36,7 @@ defmodule PoliankaWeb.LoginController do
   def create(conn, _), do: form(conn, "Enter a username and a password.")
 
   def delete(conn, _) do
-    if id = get_session(conn, :live_socket_id), do: PoliankaWeb.Endpoint.broadcast(id, "disconnect", %{})
+    if id = get_session(conn, :live_socket_id), do: PoliankaWeb.Account.revoke(get_session(conn, :user), id)
     conn |> configure_session(drop: true) |> redirect(to: "/login")
   end
 

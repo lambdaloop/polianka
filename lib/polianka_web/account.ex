@@ -1,0 +1,96 @@
+defmodule PoliankaWeb.Account do
+  @moduledoc """
+  Web account (TS auth_routes.py): password change, signed-in sessions, sign out everywhere, and the
+  login brute-force limit (robustness 9). The imported hub.db users stay read-only (`Polianka.Auth`);
+  a changed password is an argon2 hash override in `HubSettings` ("password:<user>"), which wins over
+  hub.db. Each login is recorded ("logins": id, user, at, ip, ua); its id is the LiveView
+  `live_socket_id`, so revoking it disconnects open pages, and `RequireLogin` drops cookies whose
+  login id is in "revoked_logins" (a deny list, so cookies from before tracking stay valid).
+  """
+  alias PoliankaWeb.HubSettings
+
+  @max_logins 50
+  @fail_window_ms 300_000
+  @max_fails 5
+
+  # ---------------------------------------------------------------- passwords
+
+  def verify(user, pass) when is_binary(user) and is_binary(pass) do
+    case HubSettings.get("password:" <> user) do
+      h when is_binary(h) -> if Argon2.verify_pass(pass, h), do: {:ok, user}, else: :error
+      _ -> Polianka.Auth.verify(user, pass)
+    end
+  end
+
+  def verify(_, _), do: :error
+
+  @spec change_password(String.t(), String.t(), String.t(), String.t()) :: :ok | {:error, String.t()}
+  def change_password(user, old, new, confirm) do
+    cond do
+      verify(user, old || "") == :error -> {:error, "The current password is wrong."}
+      String.length(new || "") < 8 -> {:error, "The new password needs at least 8 characters."}
+      new != confirm -> {:error, "The two new passwords differ."}
+      true -> HubSettings.put("password:" <> user, Argon2.hash_pwd_salt(new)) && :ok
+    end
+  end
+
+  # ---------------------------------------------------------------- logins
+
+  def record_login(user, id, ip, ua) do
+    row = %{"id" => id, "user" => user, "at" => DateTime.utc_now() |> DateTime.to_iso8601(), "ip" => ip,
+            "ua" => String.slice(ua || "", 0, 160)}
+    HubSettings.update("logins", [], fn l -> Enum.take([row | List.wrap(l)], @max_logins) end)
+    :ok
+  end
+
+  def logins(user), do: Enum.filter(List.wrap(HubSettings.get("logins", [])), &(&1["user"] == user))
+
+  @doc "Is this login id still valid (not revoked)?"
+  def valid?(nil), do: true
+  def valid?(id), do: id not in List.wrap(HubSettings.get("revoked_logins", []))
+
+  defp deny(ids), do: HubSettings.update("revoked_logins", [], &Enum.take(ids ++ List.wrap(&1), 500))
+
+  def revoke(user, id) do
+    HubSettings.update("logins", [], fn l -> Enum.reject(List.wrap(l), &(&1["user"] == user and &1["id"] == id)) end)
+    deny([id])
+    kick(id)
+    :ok
+  end
+
+  @doc "Sign out everywhere except `keep` (the current login id, or nil for all)."
+  def revoke_all(user, keep \\ nil) do
+    gone = Enum.reject(logins(user), &(&1["id"] == keep))
+    HubSettings.update("logins", [], fn l -> Enum.reject(List.wrap(l), &(&1["user"] == user and &1["id"] != keep)) end)
+    deny(Enum.map(gone, & &1["id"]))
+    Enum.each(gone, &kick(&1["id"]))
+    length(gone)
+  end
+
+  # live sockets of a revoked login drop now; no endpoint (tests, scripts) is fine
+  defp kick(id) do
+    PoliankaWeb.Endpoint.broadcast(id, "disconnect", %{})
+  rescue
+    ArgumentError -> :ok
+  end
+
+  # ---------------------------------------------------------------- brute-force limit
+
+  @rl {__MODULE__, :fails}
+  def reset_limits, do: :persistent_term.put(@rl, %{})
+
+  def limited?(ip) do
+    t = System.monotonic_time(:millisecond)
+    length(Enum.filter(Map.get(:persistent_term.get(@rl, %{}), ip, []), &(t - &1 <= @fail_window_ms))) >= @max_fails
+  end
+
+  def failed(ip) do
+    t = System.monotonic_time(:millisecond)
+    m = :persistent_term.get(@rl, %{})
+    recent = Enum.filter(Map.get(m, ip, []), &(t - &1 <= @fail_window_ms))
+    m = m |> Map.filter(fn {_, l} -> Enum.any?(l, &(t - &1 <= @fail_window_ms)) end) |> Map.put(ip, [t | recent])
+    :persistent_term.put(@rl, m)
+  end
+
+  def succeeded(ip), do: :persistent_term.put(@rl, Map.delete(:persistent_term.get(@rl, %{}), ip))
+end

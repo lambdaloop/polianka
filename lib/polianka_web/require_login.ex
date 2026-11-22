@@ -6,8 +6,12 @@ defmodule PoliankaWeb.RequireLogin do
 
   def call(conn, _) do
     cond do
-      get_session(conn, :user) ->
+      get_session(conn, :user) && PoliankaWeb.Account.valid?(get_session(conn, :live_socket_id)) ->
         conn
+
+      # signed out elsewhere (Settings → Sign out everywhere): the cookie's login id was revoked
+      get_session(conn, :user) && !Application.get_env(:polianka, :autologin) ->
+        conn |> configure_session(drop: true) |> Phoenix.Controller.redirect(to: "/login") |> halt()
 
       # Throwaway screenshot nodes only (POLIANKA_AUTOLOGIN=1, never on 8452).
       user = Application.get_env(:polianka, :autologin) ->
