@@ -113,8 +113,8 @@ defmodule Polianka.Watches.Watch do
     end
   end
 
-  def handle_info({:pending_wake, item}, st) do
-    w = Map.update(st.w, "held_wakes", [item], &Enum.take((&1 || []) ++ [item], -10))
+  def handle_info({:held_wakes, list}, st) do
+    w = Map.put(st.w, "held_wakes", list)
     st.cfg.emit.("watch.registered", w["owner"], w, nil)
     {:noreply, %{st | w: w}}
   end
@@ -123,8 +123,6 @@ defmodule Polianka.Watches.Watch do
     keep = Map.take(w, ["owner", "owner_history"])
     {:noreply, %{st | w: st.w |> Map.merge(keep) |> put_in(["spec", "owner"], w["owner"])}}
   end
-
-  def handle_info(:pending_wake_clear, st), do: {:noreply, %{st | w: Map.put(st.w, "held_wakes", [])}}
 
   def handle_info(_, st), do: {:noreply, st}
 

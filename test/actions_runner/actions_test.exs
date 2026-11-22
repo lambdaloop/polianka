@@ -1,0 +1,347 @@
+defmodule Polianka.ActionsRunnerTest do
+  use ExUnit.Case, async: true
+  alias Polianka.Actions.{Decl, Runner, Server}
+
+  @moduletag :tmp_dir
+
+  # ------------------------------------------------------------------ setup helpers
+
+  defp hub(dir, actions) do
+    File.mkdir_p!(Path.join(dir, ".pi"))
+    File.write!(Path.join(dir, ".pi/hub.json"), JSON.encode!(%{"actions" => actions}))
+  end
+
+  defp start(dir, extra \\ %{}) do
+    me = self()
+
+    deps =
+      Map.merge(
+        %{
+          emit: fn t, n, p, tk -> send(me, {:ev, t, n, p, tk}) end,
+          note: fn sid, text, wake -> send(me, {:note, sid, text, wake}) end,
+          manager_line: fn sid, text -> send(me, {:mgr, sid, text}) end,
+          post: fn attrs, s -> send(me, {:post, attrs, s}); "p_1" end,
+          who: fn
+            "s1" -> %{name: "worker-1", mode: "build"}
+            "s2" -> %{name: "worker-2", mode: "build"}
+            "rev" -> %{name: "rev", mode: nil}
+            _ -> nil
+          end,
+          env: fn -> [] end
+        },
+        extra
+      )
+
+    {:ok, pid} = Server.start_link(repo: dir, rt_dir: Path.join(dir, "rt"), dev_dir: Path.join(dir, "dev"), root_sid: "root", deps: deps)
+    pid
+  end
+
+  defp wait_note(sid, re, t \\ 5_000) do
+    receive do
+      {:note, ^sid, text, true} -> if text =~ re, do: text, else: wait_note(sid, re, t)
+    after
+      t -> flunk("no note for #{sid} matching #{inspect(re)}")
+    end
+  end
+
+  # ------------------------------------------------------------------ declarations
+
+  test "parses, validates args, refuses unknown keys" do
+    {:ok, d} = Decl.parse_action("echo", %{"run" => "echo {msg}", "args" => %{"msg" => %{"pattern" => "[a-z]+"}}, "approve" => "auto"})
+    assert {:ok, %{"msg" => "hi"}} = Decl.validate_args(d, %{"msg" => "hi"})
+    assert {:error, [_]} = Decl.validate_args(d, %{"msg" => "HI; rm"})
+    assert {:error, [m]} = Decl.validate_args(d, %{"msg" => "a", "x" => "1"})
+    assert m =~ "not an argument"
+    assert {:error, _} = Decl.parse_action("bad", %{"run" => "x", "shell" => true})
+  end
+
+  # ------------------------------------------------------------------ runner (real MuonTrap)
+
+  test "runner: echo ok, timeout, failing health with rollback", %{tmp_dir: dir} do
+    log = Path.join(dir, "r.log")
+    deps = %{exec: &Runner.default_exec/2, sleep: fn _ -> :ok end, now: fn -> System.system_time(:millisecond) end, log: Runner.log_sink(log), cwd: dir, env: nil}
+
+    {:ok, d} = Decl.parse_action("e", %{"run" => "echo hello", "health" => "true"})
+    r = Runner.run(d, %{}, deps)
+    assert r.ok and r.outcome == "ok"
+    assert File.read!(log) =~ "hello"
+
+    {:ok, d} = Decl.parse_action("s", %{"run" => "sleep 5", "timeout_s" => 1})
+    r = Runner.run(d, %{}, deps)
+    assert r.outcome == "failed" and hd(r.steps).note =~ "timed out"
+
+    {:ok, d} = Decl.parse_action("h", %{"run" => "rm -f flag", "health" => "test -f flag", "health_retries" => 1, "health_interval_s" => 0, "rollback" => "touch flag"})
+    r = Runner.run(d, %{}, deps)
+    assert r.outcome == "rolled_back" and r.failed_at == "health"
+    assert Runner.outcome_line("h", r, true) =~ "✗ health failed → rolled back"
+  end
+
+  # ------------------------------------------------------------------ server
+
+  test "auto action runs, logs, posts and records intents", %{tmp_dir: dir} do
+    hub(dir, %{"echo" => %{"run" => "echo {msg}", "args" => %{"msg" => %{"pattern" => "[a-z]+"}}, "approve" => "auto", "health" => "true", "restart_hosts" => "all"}})
+    s = start(dir)
+    assert {:ok, %{details: %{"run" => id}}} = Server.request(s, "s1", %{"name" => "echo", "args" => %{"msg" => "hi"}})
+    assert_receive {:ev, "intent.recorded", "s1", %{"action" => "custom", "auto" => false, "details" => %{"cmd" => "echo hi", "cmd_hash" => "sha1:" <> _}}, _}
+    text = wait_note("s1", ~r/echo hi ✓ healthy/)
+    assert text =~ "(post p_1)"
+    assert_receive {:ev, "intent.completed", "s1", %{"outcome" => "ok", "exit" => nil, "extracted" => %{}, "note" => nil}, _}
+    assert_receive {:post, %{"level" => "milestone", "attachments" => [%{"caption" => "log " <> ^id}]}, "s1"}
+    log = File.read!(Path.join([dir, "dev/actions", id <> ".log"]))
+    assert log =~ "# echo hi · requested by worker-1 (build) · approved: auto"
+    assert log =~ "restart_hosts=all: no-op"
+    assert [%{"state" => "done", "outcome" => "ok"}] = Server.snapshot(s).runs
+  end
+
+  test "invalid args and modes are refused", %{tmp_dir: dir} do
+    hub(dir, %{"echo" => %{"run" => "echo {msg}", "args" => %{"msg" => %{"enum" => ["a", "b"]}}, "approve" => "auto"}})
+    s = start(dir)
+    assert {:error, "invalid_args", m} = Server.request(s, "s1", %{"name" => "echo", "args" => %{"msg" => "c"}})
+    assert m =~ "args.msg"
+    assert {:error, "refused", _} = Server.request(s, "rev", %{"name" => "echo", "args" => %{"msg" => "a"}})
+    assert {:error, "invalid_args", "no action nope" <> _} = Server.request(s, "s1", %{"name" => "nope"})
+    assert {:error, "no_such_node", _} = Server.request(s, "zz", %{"name" => "echo"})
+  end
+
+  test "ask mode opens a card; approve runs it; reject tells the requester", %{tmp_dir: dir} do
+    hub(dir, %{"deploy" => %{"run" => "echo deploying {target}", "args" => %{"target" => %{"enum" => ["ext", "hub"]}}}})
+    s = start(dir)
+    assert {:ok, %{details: %{"ask" => a}, terminate: true}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"target" => "ext"}, "why" => "ship"})
+    assert_receive {:ev, "ask.created", "s1", ask, "Run deploy ext?"}
+    assert ask["irreversible_class"] == "action" and ask["auto_assume"] == false
+    assert Enum.map(ask["options"], & &1["id"]) == ~w(approve grant_session grant_24h grant_topic reject)
+    assert ask["gate"]["allows"] == "run deploy (target=ext)"
+    assert ask["action_req"]["decl_hash"] |> is_binary()
+
+    # duplicate request points at the card
+    assert {:ok, %{details: %{"ask" => ^a, "duplicate" => true}}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"target" => "ext"}})
+
+    :ok = Server.answer(s, a, %{"by" => "human", "option" => "approve"})
+    wait_note("s1", ~r/deploy ext ✓ done/)
+
+    assert {:ok, %{details: %{"ask" => b}}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"target" => "hub"}})
+    :ok = Server.answer(s, b, %{"by" => "human", "option" => "reject", "text" => "not now"})
+    assert wait_note("s1", ~r/Lili rejected/) =~ "\"not now\""
+  end
+
+  test "card answered after the declaration changed does not run", %{tmp_dir: dir} do
+    hub(dir, %{"x" => %{"run" => "echo one"}})
+    s = start(dir)
+    {:ok, %{details: %{"ask" => a}}} = Server.request(s, "s1", %{"name" => "x"})
+    hub(dir, %{"x" => %{"run" => "echo two"}})
+    :ok = Server.answer(s, a, %{"by" => "human", "option" => "approve"})
+    assert wait_note("s1", ~r/NOT run/) =~ "declaration changed"
+    assert Server.snapshot(s).runs == []
+  end
+
+  test "standing grant covers a request and emits grant.changed used", %{tmp_dir: dir} do
+    hub(dir, %{"deploy" => %{"run" => "echo d {target}", "args" => %{"target" => %{"enum" => ["ext"]}}, "approve" => "grant"}})
+    g = %{"id" => "L_g1", "status" => "active", "source_by" => "human", "fields" => %{"role" => "grant", "d12_class" => "topic_action", "scope" => %{"actions" => ["deploy"]}}}
+    s = start(dir, %{grants: fn -> [g] end})
+    assert {:ok, %{details: %{"grant" => "L_g1"}}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"target" => "ext"}})
+    assert_receive {:ev, "grant.changed", "s1", %{"op" => "used", "grant" => "L_g1", "class" => "topic_action", "uses" => 1}, "grant L_g1 used: deploy ext"}
+    wait_note("s1", ~r/✓ done/)
+  end
+
+  test "grant option on the card creates a grant", %{tmp_dir: dir} do
+    hub(dir, %{"x" => %{"run" => "true"}})
+    me = self()
+    s = start(dir, %{create_grant: fn attrs -> send(me, {:grant, attrs}); "L_new" end})
+    {:ok, %{details: %{"ask" => a}}} = Server.request(s, "s1", %{"name" => "x"})
+    :ok = Server.answer(s, a, %{"by" => "human", "option" => "grant_24h"})
+    assert_receive {:grant, %{"when" => "24h", "scope" => %{"actions" => ["x"]}, "expires_at" => e}} when is_binary(e)
+    assert_receive {:note, "s1", t, false}
+    assert t =~ "standing grant L_new (this topic, 24 h): run x"
+  end
+
+  test "same args join the live run; other args queue and drain", %{tmp_dir: dir} do
+    hub(dir, %{"slow" => %{"run" => "sleep {n}", "args" => %{"n" => %{"type" => "int", "min" => 0, "max" => 5}}, "approve" => "auto"}})
+    s = start(dir)
+    {:ok, %{details: %{"run" => r1}}} = Server.request(s, "s1", %{"name" => "slow", "args" => %{"n" => 1}})
+    assert {:ok, %{details: %{"run" => ^r1, "joined" => true}}} = Server.request(s, "s2", %{"name" => "slow", "args" => %{"n" => 1}})
+    assert {:ok, %{details: %{"queued" => _}}} = Server.request(s, "s2", %{"name" => "slow", "args" => %{"n" => 0}})
+    wait_note("s1", ~r/slow 1 ✓ done/)
+    wait_note("s2", ~r/slow 1 ✓ done/)
+    wait_note("s2", ~r/slow 0 ✓ done/)
+  end
+
+  test "failing health reports failure with log tail", %{tmp_dir: dir} do
+    hub(dir, %{"bad" => %{"run" => "echo started", "health" => "false", "health_retries" => 0, "approve" => "auto"}})
+    s = start(dir)
+    {:ok, _} = Server.request(s, "s1", %{"name" => "bad"})
+    t = wait_note("s1", ~r/bad ✗ health failed, no rollback/)
+    assert t =~ "Don't re-run it blindly"
+    assert t =~ "Last log lines:"
+    assert_receive {:ev, "intent.completed", _, %{"outcome" => "failed"}, _}
+  end
+
+  test "idempotency key returns the first reply without running twice", %{tmp_dir: dir} do
+    hub(dir, %{"echo" => %{"run" => "echo x", "approve" => "auto"}})
+    s = start(dir)
+    {:ok, %{details: %{"run" => id}}} = Server.request(s, "s1", %{"name" => "echo"}, "call-1")
+    wait_note("s1", ~r/✓ done/)
+    assert {:ok, %{details: %{"run" => ^id}}} = Server.request(s, "s1", %{"name" => "echo"}, "call-1")
+    assert length(Server.snapshot(s).runs) == 1
+  end
+
+  test "restart mid-run: aborted with state unknown, never re-run", %{tmp_dir: dir} do
+    hub(dir, %{"slow" => %{"run" => "sleep 30", "approve" => "auto"}})
+    marker = Path.join(dir, "ran")
+    me = self()
+    s = start(dir, %{exec: fn _argv, _o -> File.write!(marker, "x", [:append]); send(me, :executing); Process.sleep(:infinity) end})
+    {:ok, %{details: %{"run" => id}}} = Server.request(s, "s1", %{"name" => "slow"})
+    assert_receive :executing, 5_000
+    Process.unlink(s)
+    Process.exit(s, :kill)
+
+    s2 = start(dir)
+    t = wait_note("s1", ~r/aborted/)
+    assert t =~ "state unknown"
+    assert t =~ "Check the state by hand (log: dev/actions/#{id}.log)"
+    assert [%{"state" => "aborted"}] = Server.snapshot(s2).runs
+    assert File.read!(marker) == "x"
+    assert File.read!(Path.join([dir, "dev/actions", id <> ".log"])) =~ "aborted"
+  end
+
+  test "withdraw a card via cancel", %{tmp_dir: dir} do
+    hub(dir, %{"x" => %{"run" => "true"}})
+    s = start(dir)
+    {:ok, %{details: %{"ask" => a}}} = Server.request(s, "s1", %{"name" => "x"})
+    assert {:error, "refused", _} = Server.cancel(s, "s2", %{"id" => a, "reason" => "r"})
+    assert {:ok, %{details: %{status: "cancelled"}}} = Server.cancel(s, "s1", %{"id" => a, "reason" => "changed my mind"})
+    assert_receive {:ev, "ask.cancelled", _, %{"ask" => ^a, "reason" => "withdrawn by worker-1: changed my mind"}, _}
+  end
+  # ------------------------------------------------------------------ review round 2
+
+  test "timeout kills the whole process group, grandchildren included", %{tmp_dir: dir} do
+    File.write!(Path.join(dir, "spawn.sh"), "sleep 300 &\necho $! > #{dir}/gc.pid\nwait\n")
+    log = Path.join(dir, "g.log")
+    deps = %{exec: &Runner.default_exec/2, sleep: fn _ -> :ok end, now: fn -> System.system_time(:millisecond) end, log: Runner.log_sink(log), cwd: dir, env: nil}
+    {:ok, d} = Decl.parse_action("g", %{"run" => "sh spawn.sh", "timeout_s" => 1})
+    r = Runner.run(d, %{}, deps)
+    assert r.outcome == "failed" and hd(r.steps).note =~ "timed out"
+    pid = File.read!(Path.join(dir, "gc.pid")) |> String.trim()
+    Process.sleep(300)
+    {_, code} = System.cmd("kill", ["-0", pid], stderr_to_stdout: true)
+    assert code != 0, "grandchild #{pid} still alive"
+  end
+
+  test "only a human answer with a known option counts", %{tmp_dir: dir} do
+    hub(dir, %{"x" => %{"run" => "true"}})
+    s = start(dir)
+    {:ok, %{details: %{"ask" => a}}} = Server.request(s, "s1", %{"name" => "x"})
+    assert {:error, :not_human} = Server.answer(s, a, %{"by" => "agent", "option" => "approve"})
+    assert {:error, :not_human} = Server.answer(s, a, %{"option" => "approve"})
+    assert {:error, :unknown_option} = Server.answer(s, a, %{"by" => "human", "option" => "yes"})
+    assert Server.snapshot(s).runs == []
+    :ok = Server.answer(s, a, %{"by" => "human", "option" => "approve"})
+    wait_note("s1", ~r/✓ done/)
+  end
+
+  test "args with spaces and shell syntax stay one argv word", %{tmp_dir: dir} do
+    hub(dir, %{"say" => %{"run" => "echo {msg}", "args" => %{"msg" => %{"pattern" => "[ -~]+"}}, "approve" => "auto"}})
+    me = self()
+    s = start(dir, %{exec: fn argv, _o -> send(me, {:argv, argv}); %{code: 0, signal: nil, stdout: "", timed_out: false, error: nil} end})
+    evil = "a b; rm -rf / $(id) `x`"
+    {:ok, _} = Server.request(s, "s1", %{"name" => "say", "args" => %{"msg" => evil}})
+    assert_receive {:argv, ["echo", ^evil]}, 5_000
+  end
+
+  test "an agent-sourced grant does not cover; a card opens", %{tmp_dir: dir} do
+    hub(dir, %{"deploy" => %{"run" => "echo d", "approve" => "grant"}})
+    g = %{"id" => "L_g1", "status" => "active", "source_by" => "agent", "fields" => %{"role" => "grant", "d12_class" => "topic_action", "scope" => %{"actions" => ["deploy"]}}}
+    s = start(dir, %{grants: fn -> [g] end})
+    assert {:ok, %{details: %{"ask" => _}}} = Server.request(s, "s1", %{"name" => "deploy"})
+  end
+
+  test "run state is fsynced as running before exec", %{tmp_dir: dir} do
+    hub(dir, %{"x" => %{"run" => "true", "approve" => "auto"}})
+    me = self()
+    file = Path.join(dir, "rt/actions.json")
+    s = start(dir, %{exec: fn _, _ -> send(me, {:saved, JSON.decode!(File.read!(file))}); %{code: 0, signal: nil, stdout: "", timed_out: false, error: nil} end})
+    {:ok, %{details: %{"run" => id}}} = Server.request(s, "s1", %{"name" => "x"}, "k1")
+    assert_receive {:saved, %{"runs" => [%{"id" => ^id, "state" => "running"}], "keys" => [["k1", "pending"]]}}, 5_000
+    wait_note("s1", ~r/✓ done/)
+  end
+
+  test "restart: same idempotency key reports unknown, queued run dropped", %{tmp_dir: dir} do
+    hub(dir, %{"slow" => %{"run" => "sleep {n}", "args" => %{"n" => %{"type" => "int", "min" => 0, "max" => 9}}, "approve" => "auto"}})
+    me = self()
+    s = start(dir, %{exec: fn _, _ -> send(me, :executing); Process.sleep(:infinity) end})
+    {:ok, _} = Server.request(s, "s1", %{"name" => "slow", "args" => %{"n" => 1}}, "k1")
+    assert_receive :executing, 5_000
+    {:ok, %{details: %{"queued" => _}}} = Server.request(s, "s2", %{"name" => "slow", "args" => %{"n" => 2}}, "k2")
+    Process.unlink(s)
+    Process.exit(s, :kill)
+    s2 = start(dir, %{exec: fn _, _ -> send(me, :ran_again); %{code: 0, signal: nil, stdout: "", timed_out: false, error: nil} end})
+    wait_note("s2", ~r/did NOT run/)
+    assert Server.snapshot(s2).queued == []
+    # k1 finished its call before the kill so its reply replays; a key still pending would say unknown
+    assert {:ok, _} = Server.request(s2, "s1", %{"name" => "slow", "args" => %{"n" => 1}}, "k1")
+    refute_receive :ran_again, 300
+  end
+
+  test "pending idempotency key after a crash reports unknown, never re-runs", %{tmp_dir: dir} do
+    File.mkdir_p!(Path.join(dir, "rt"))
+    File.write!(Path.join(dir, "rt/actions.json"), JSON.encode!(%{"runs" => [], "queued" => [], "keys" => [["k9", "pending"]]}))
+    hub(dir, %{"x" => %{"run" => "true", "approve" => "auto"}})
+    s = start(dir)
+    assert {:error, "unknown", m} = Server.request(s, "s1", %{"name" => "x"}, "k9")
+    assert m =~ "check the log"
+    assert Server.snapshot(s).runs == []
+  end
+
+  test "a runner process that dies is reported aborted, state unknown", %{tmp_dir: dir} do
+    hub(dir, %{"x" => %{"run" => "true", "approve" => "auto"}})
+    s = start(dir, %{exec: fn _, _ -> exit(:boom) end})
+    {:ok, _} = Server.request(s, "s1", %{"name" => "x"})
+    t = wait_note("s1", ~r/aborted/)
+    assert t =~ "runner died mid-run; state unknown"
+    assert [%{"state" => "aborted"}] = Server.snapshot(s).runs
+  end
+
+  defp sh!(dir, cmd), do: {_, 0} = System.cmd("sh", ["-c", cmd], cd: dir, stderr_to_stdout: true)
+
+  test "deploy: a feature-branch commit is refused even when it is checked out; main ships", %{tmp_dir: dir} do
+    sh!(dir, "git init -q -b main . && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m a && git checkout -q -b feat && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m b")
+    hub(dir, %{"deploy" => %{"run" => "echo {ref}", "args" => %{"ref" => %{"pattern" => "[a-z0-9]+"}}, "approve" => "auto"}})
+    s = start(dir)
+    assert {:error, "refused", m} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"ref" => "feat"}, "__landed_ok" => true}, "kd")
+    assert m =~ ~r/deploy refused: feat \([0-9a-f]{10}\) is not on main/
+    assert Server.snapshot(s).runs == []
+    assert {:ok, %{details: %{"run" => _}}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"ref" => "main"}})
+    wait_note("s1", ~r/deploy main ✓ done/)
+  end
+
+  test "deploy: a slow landed check refuses instead of blocking the server", %{tmp_dir: dir} do
+    hub(dir, %{"deploy" => %{"run" => "echo {ref}", "args" => %{"ref" => %{"pattern" => "[a-z0-9]+"}}, "approve" => "auto"}})
+    s = start(dir, %{git: fn _, _ -> Process.sleep(10_000) end})
+    me = self()
+    spawn(fn -> send(me, {:r, Server.request(s, "s1", %{"name" => "deploy", "args" => %{"ref" => "x"}})}) end)
+    Process.sleep(100)
+    assert %{runs: []} = Server.snapshot(s)
+    assert_receive {:r, {:error, "refused", m}}, 2_500
+    assert m =~ "could not check in time"
+  end
+
+  test "stderr capture is capped at 1 MB", %{tmp_dir: dir} do
+    r = Runner.default_exec(["sh", "-c", "head -c 3000000 /dev/zero | tr '\\0' x >&2; echo out"], %{cwd: dir, timeout_ms: 10_000, env: nil})
+    assert r.code == 0 and r.stdout =~ "out"
+    assert byte_size(r.stderr) <= 1_048_576
+  end
+
+  test "code_change swaps stale anonymous deps for module captures" do
+    # this test module stands in for the reloaded Server: its anonymous funs are the stale ones
+    stale = %{now_ms: fn -> 0 end, emit: &IO.puts/2}
+    d = Polianka.Actions.Defaults.refresh(stale, __MODULE__)
+    assert Function.info(d.now_ms, :type) == {:type, :external}
+    assert d.emit == (&IO.puts/2)
+    assert Function.info(Server.code_change(1, %{deps: %{}}, nil) |> elem(1) |> Map.get(:deps) |> Map.get(:sleep), :type) == {:type, :external}
+  end
+
+  test "code_change migrates v1 state" do
+    old = %{repo: "/r", file: "/r/a.json", dev_dir: "/d", deps: %{}, runs: [], queued: [], cards: %{}, keys: []}
+    assert {:ok, st} = Server.code_change(1, old, nil)
+    assert st.tasks == %{} and st.live == %{} and st.grant_uses == %{} and is_function(st.deps.exec, 2)
+  end
+end

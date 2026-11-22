@@ -9,6 +9,10 @@ defmodule Polianka.Watches.Hub do
   `wake(owner, text, details, :steer | :followUp) :: :delivered | :queued | :pending_resume`, `resolve_owner(owner) ::
   {owner, reason | nil}`, `owner_name(sid)`, `default_cwd(owner)`, `guard_config(group) :: map | nil`,
   `infra_now() :: String.t() | nil`, `hard_stop(group, text)`, `now() :: ms`, `run(cmd, cwd, timeout_ms, env)`.
+
+  Every callback except `wake` and `run` runs inside this topic-wide process: it must not block (cast/send only).
+  `wake` runs in a supervised task with a deadline; a failure is retried #{3} times with backoff, then the wakes are
+  held (persisted on the watch rows as `held_wakes`) until `owner_resumed`.
   """
   use GenServer
   require Logger
@@ -25,6 +29,7 @@ defmodule Polianka.Watches.Hub do
   @infra_window_ms 120_000
   @tick_lag_ms 20_000
   @max_held 20
+  @wake_tries 3
   @max_batch 50
   @max_batch_age 5
 
@@ -52,9 +57,18 @@ defmodule Polianka.Watches.Hub do
         dsup: Keyword.fetch!(opts, :dsup),
         armed: armed,
         guards: Map.get(saved, :guards, %{}),
-        pending: Map.get(saved, :pending, %{})
+        pending: Map.get(saved, :pending, %{}),
+        wakes: Map.get(saved, :wakes, %{}),
+        tsup: opts[:tsup]
       })
 
+    # wakes in flight when the previous Hub died: their task still reports to our name; if not, the deadline retries
+    for {wid, _} <- st.wakes, do: Process.send_after(self(), {:wake_deadline, wid}, Map.get(cfg, :wake_timeout_ms, 30_000) + 5_000)
+    # retries and buffered batches that were waiting on the old Hub's timers go out again now
+    st =
+      Enum.reduce(Map.get(saved, :retrying, %{}), st, fn {_, wk}, st -> send_wake(st, wk.owner, wk.items, wk.tries) end)
+
+    st = Enum.reduce(Map.get(saved, :wake_buf, %{}), st, fn {owner, items}, st -> buffer(st, owner, items) end)
     {:ok, persist(st)}
   end
 
@@ -67,6 +81,9 @@ defmodule Polianka.Watches.Hub do
        armed: %{},
        guards: %{},
        pending: %{},
+       wakes: %{},
+       retrying: %{},
+       tsup: nil,
        persisted: nil,
        wake_buf: %{},
        inflight: 0,
@@ -99,7 +116,8 @@ defmodule Polianka.Watches.Hub do
   defp persist(%{store: nil} = st), do: st
 
   defp persist(st) do
-    snap = %{armed: st.armed, guards: st.guards, pending: st.pending}
+    buf = Map.new(st.wake_buf, fn {o, b} -> {o, b.items} end)
+    snap = %{armed: st.armed, guards: st.guards, pending: st.pending, wakes: st.wakes, retrying: st.retrying, wake_buf: buf}
     if snap != st.persisted, do: Agent.update(st.store, fn _ -> snap end)
     %{st | persisted: snap}
   end
@@ -158,8 +176,8 @@ defmodule Polianka.Watches.Hub do
         case row["held_wakes"] do
           [_ | _] = hw ->
             w = Core.from_row(row, t)
-            items = Enum.map(hw, &%{id: w["id"], kind: &1["kind"], text: &1["digest"], w: w})
-            update_in(st.pending[w["owner"]], &Enum.take((&1 || []) ++ items, -@max_held))
+            items = Enum.map(hw, &%{id: w["id"], kind: &1["kind"], text: &1["digest"], w: w, at: &1["at"]})
+            update_in(st.pending[w["owner"]], &((&1 || []) ++ items) |> Enum.uniq_by(fn i -> key(i) end) |> Enum.take(-@max_held))
 
           _ ->
             st
@@ -318,7 +336,7 @@ defmodule Polianka.Watches.Hub do
 
     text = Core.wake_text(w, kind, digest, note, st.guards[w["spec"]["guard"]], now(st), st.cfg.owner_name.(w["owner"]))
     st = if st.armed[w["id"]], do: put_in(st.armed[w["id"]].owner, w["owner"]), else: st
-    {:noreply, buffer(st, w["owner"], [%{id: w["id"], kind: kind, text: text, w: w}])}
+    {:noreply, buffer(st, w["owner"], [%{id: w["id"], kind: kind, text: text, w: w, at: Core.iso(now(st))}])}
   end
 
   def do_cast({:untrack, id}, st), do: {:noreply, %{st | armed: Map.delete(st.armed, id)}}
@@ -330,8 +348,8 @@ defmodule Polianka.Watches.Hub do
     {held, pending} = Map.pop(st.pending, owner, [])
     st = %{st | pending: pending}
 
-    for i <- held do
-      if a = st.armed[i.id], do: send(a.pid, :pending_wake_clear), else: emit(st, "watch.registered", owner, Map.put(i.w, "held_wakes", []), nil)
+    for i <- Enum.uniq_by(held, & &1.id) do
+      if a = st.armed[i.id], do: send(a.pid, {:held_wakes, []}), else: emit(st, "watch.registered", owner, Map.put(i.w, "held_wakes", []), nil)
     end
 
     {:noreply, if(held == [], do: st, else: buffer(st, owner, held))}
@@ -351,55 +369,43 @@ defmodule Polianka.Watches.Hub do
 
   def do_info({:flush, owner}, st) do
     {buf, rest} = Map.pop(st.wake_buf, owner)
-
-    if buf do
-      items = Enum.sort_by(buf.items, &Core.wake_order(&1.kind))
-      steer = Enum.any?(items, &(&1.kind in ["failed", "stalled", "idle", "error"]))
-      text = Enum.map_join(items, "\n\n", & &1.text)
-      details = %{"watches" => Enum.map(items, & &1.id), "kinds" => Enum.map(items, & &1.kind)}
-      hub = self()
-      wake = st.cfg.wake
-      tmo = Map.get(st.cfg, :wake_timeout_ms, 30_000)
-
-      # never block the topic-wide Hub on the host: the wake runs in its own process with a deadline
-      spawn(fn ->
-        t = Task.async(fn -> wake.(owner, text, details, if(steer, do: :steer, else: :followUp)) end)
-
-        res =
-          try do
-            case Task.yield(t, tmo) || Task.shutdown(t, :brutal_kill) do
-              {:ok, r} -> r
-              _ -> :pending_resume
-            end
-          catch
-            _, _ -> :pending_resume
-          end
-
-        send(hub, {:wake_done, owner, items, res})
-      end)
-    end
-
-    {:noreply, %{st | wake_buf: rest}}
+    st = %{st | wake_buf: rest}
+    {:noreply, if(buf && buf.items != [], do: send_wake(st, owner, buf.items, 0), else: st)}
   end
 
-  def do_info({:wake_done, owner, items, res}, st) do
-    if res == :pending_resume do
-      Logger.info("watch wakes for #{owner} held until it resumes")
-      at = Core.iso(now(st))
+  # the wake task reports to the Hub's registered name, so a restarted Hub still gets it (the batch is persisted)
+  def do_info({:wake_done, wid, res}, st) do
+    case Map.pop(st.wakes, wid) do
+      {nil, _} ->
+        {:noreply, st}
 
-      for i <- items do
-        held = %{"kind" => i.kind, "at" => at, "digest" => Core.truncate(i.text, 400)}
+      {wk, wakes} ->
+        st = %{st | wakes: wakes}
 
-        case st.armed[i.id] do
-          %{pid: pid} -> send(pid, {:pending_wake, held})
-          _ -> emit(st, "watch.registered", owner, Map.update(i.w, "held_wakes", [held], &Enum.take(&1 ++ [held], -10)), nil)
+        cond do
+          res in [:delivered, :queued, :ok] ->
+            {:noreply, st}
+
+          res != :pending_resume and wk.tries + 1 < @wake_tries ->
+            Logger.warning("watch wake to #{wk.owner} failed (#{Core.truncate(inspect(res), 200)}); retrying")
+            Process.send_after(self(), {:wake_retry, wk.owner, wk.items, wk.tries + 1}, st.cfg.batch_ms * Integer.pow(4, wk.tries + 1))
+            {:noreply, %{st | retrying: Map.put(st.retrying, wid, wk)}}
+
+          true ->
+            {:noreply, hold(st, wk.owner, wk.items)}
         end
-      end
-
-      {:noreply, update_in(st.pending[owner], &Enum.take((&1 || []) ++ items, -@max_held))}
-    else
-      {:noreply, st}
     end
+  end
+
+  def do_info({:wake_retry, owner, items, tries}, st) do
+    keys = MapSet.new(items, &key/1)
+    st = %{st | retrying: st.retrying |> Enum.reject(fn {_, wk} -> wk.owner == owner and MapSet.new(wk.items, &key/1) == keys end) |> Map.new()}
+    {:noreply, send_wake(st, owner, items, tries)}
+  end
+
+  # a wake that never reported back (task supervisor gone, or lost across a restart): treat it as failed
+  def do_info({:wake_deadline, wid}, st) do
+    if Map.has_key?(st.wakes, wid), do: do_info({:wake_done, wid, {:error, :no_report}}, st), else: {:noreply, st}
   end
 
   def do_info({:DOWN, _, :process, pid, reason}, st) do
@@ -433,6 +439,70 @@ defmodule Polianka.Watches.Hub do
     st.cfg.emit.(type, node, payload, takeaway)
   catch
     k, e -> Logger.warning("watch emit #{type} failed: #{inspect({k, e})}")
+  end
+
+  defp key(i), do: {i.id, i.kind, i[:at]}
+
+  defp send_wake(st, owner, items, tries) do
+    items = Enum.sort_by(items, &Core.wake_order(&1.kind))
+    steer = Enum.any?(items, &(&1.kind in ["failed", "stalled", "idle", "error"]))
+    text = Enum.map_join(items, "\n\n", & &1.text)
+    details = %{"watches" => Enum.map(items, & &1.id), "kinds" => Enum.map(items, & &1.kind)}
+    wake = st.cfg.wake
+    tmo = Map.get(st.cfg, :wake_timeout_ms, 30_000)
+    wid = System.unique_integer([:positive])
+    hub = st.name
+
+    run = fn ->
+      # trap exits so a crashing wake (linked task) becomes a result we can report, never a silent loss
+      Process.flag(:trap_exit, true)
+      t = Task.async(fn -> wake.(owner, text, details, if(steer, do: :steer, else: :followUp)) end)
+
+      res =
+        case Task.yield(t, tmo) || Task.shutdown(t, :brutal_kill) do
+          {:ok, r} -> r
+          {:exit, why} -> {:error, why}
+          nil -> {:error, :timeout}
+        end
+
+      send(hub, {:wake_done, wid, res})
+    end
+
+    started =
+      case st.tsup && Task.Supervisor.start_child(st.tsup, run) do
+        {:ok, _} -> true
+        nil -> (spawn(run); true)
+        _ -> false
+      end
+
+    st = %{st | wakes: Map.put(st.wakes, wid, %{owner: owner, items: items, tries: tries})}
+
+    if started do
+      Process.send_after(self(), {:wake_deadline, wid}, tmo + 5_000)
+      st
+    else
+      {:noreply, st} = do_info({:wake_done, wid, {:error, :no_task_supervisor}}, st)
+      st
+    end
+  end
+
+  # keep wakes for an owner that is away (or after retries ran out) until owner_resumed; deduped, bounded
+  defp hold(st, owner, items) do
+    Logger.info("watch wakes for #{owner} held until it resumes")
+    held = Enum.uniq_by((st.pending[owner] || []) ++ items, &key/1) |> Enum.take(-@max_held)
+    st = put_in(st.pending[owner], held)
+
+    for id <- items |> Enum.map(& &1.id) |> Enum.uniq() do
+      mine = Enum.filter(held, &(&1.id == id))
+      list = Enum.map(mine, &%{"kind" => &1.kind, "at" => &1[:at], "digest" => Core.truncate(&1.text, 400)})
+
+      case st.armed[id] do
+        %{pid: pid} -> send(pid, {:held_wakes, list})
+        _ -> emit(st, "watch.registered", owner, Map.put(List.last(mine).w, "held_wakes", list), nil)
+      end
+    end
+
+    st
   end
 
   # per-owner wake batch: capped, and flushed at most batch_ms * @max_batch_age after its first item

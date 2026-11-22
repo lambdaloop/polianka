@@ -49,8 +49,9 @@ defmodule Polianka.Watches do
     Supervisor.init(
       [
         %{id: :store, start: {Agent, :start_link, [fn -> %{} end, [name: store]]}},
+        {Task.Supervisor, name: Module.concat(name, Tasks)},
         {DynamicSupervisor, name: dsup, strategy: :one_for_one},
-        {Hub, name: name, cfg: cfg, dsup: dsup, store: store}
+        {Hub, name: name, cfg: cfg, dsup: dsup, store: store, tsup: Module.concat(name, Tasks)}
       ],
       strategy: :rest_for_one
     )
