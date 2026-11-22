@@ -14,11 +14,28 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
     def init(real), do: {:ok, %{real: real, mode: :ok, appends: 0}}
     def handle_call({:__mode, m}, _, st), do: {:reply, :ok, %{st | mode: m}}
     def handle_call(:__appends, _, st), do: {:reply, st.appends, st}
-    def handle_call({:meta_get, _}, _, %{mode: :starting} = st), do: {:reply, {:error, :starting}, st}
-    def handle_call({:meta_get, _}, _, %{mode: :timeout} = st), do: {:reply, {:error, :timeout}, st}
-    def handle_call(msg, _, st) do
+    # Store calls arrive wrapped with the caller's deadline ({:dl, deadline, msg}).
+    def handle_call({:dl, _, msg} = wrapped, _from, st) do
+      case handle_inner(msg, st) do
+        :pass -> forward(wrapped, msg, st)
+        reply -> reply
+      end
+    end
+
+    def handle_call(msg, _from, st) do
+      case handle_inner(msg, st) do
+        :pass -> forward(msg, msg, st)
+        reply -> reply
+      end
+    end
+
+    defp handle_inner({:meta_get, _}, %{mode: :starting} = st), do: {:reply, {:error, :starting}, st}
+    defp handle_inner({:meta_get, _}, %{mode: :timeout} = st), do: {:reply, {:error, :timeout}, st}
+    defp handle_inner(_, _), do: :pass
+
+    defp forward(wrapped, msg, st) do
       st = if match?({:append, _, _}, msg), do: %{st | appends: st.appends + 1}, else: st
-      {:reply, GenServer.call(st.real, msg, 15_000), st}
+      {:reply, GenServer.call(st.real, wrapped, 15_000), st}
     end
   end
 

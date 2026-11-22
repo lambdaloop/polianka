@@ -24,9 +24,8 @@ defmodule Polianka.Topic.Transcript do
     else
       # A new child may stream before its first durable event. Accept unknown nodes,
       # but never overwrite an already-recorded node from a different topic.
-      with {:ok, owner} when owner in [[], [[topic]]] <- Reader.q(store_name, @owner_query, [node], 5_000),
-           rows when is_list(rows) <- Reader.entities(store_name, @kind, node) do
-          old = Map.new(rows, fn {_, row} -> {row["entry_id"], row} end)
+      with {:ok, owner} when owner in [[], [[topic]]] <- owner(store_name, node),
+           {:ok, old} <- cached_rows(store_name, node) do
           anchor = if since == :start, do: :start, else: get_in(old, [since, "ord"])
           {updated, _} = merge(batch, old, node, anchor)
 
@@ -35,7 +34,15 @@ defmodule Polianka.Topic.Transcript do
               {@kind, "#{node}/#{id}", node, row}
             end
 
-          if writes == [], do: :ok, else: store.entity_put_many(store_name, writes)
+          result = if writes == [], do: :ok, else: store.entity_put_many(store_name, writes)
+
+          case result do
+            :ok -> remember(node, updated)
+            {:ok, _} -> remember(node, updated)
+            _ -> forget(node)
+          end
+
+          result
 
       else
         {:ok, [[_foreign]]} -> :ok
@@ -45,6 +52,41 @@ defmodule Polianka.Topic.Transcript do
   end
 
   def put(_, _, _, _, _, _), do: :ok
+
+  # Reconnect snapshots repeat every few seconds per node. Reading all of a node's
+  # entries through the single store writer each time stalls the store under a
+  # reconnect storm, so the calling topic server keeps the last rows of its most
+  # recent nodes (only it writes them) and reads the store once per node.
+  @cache_nodes 8
+
+  defp owner(store_name, node) do
+    if List.keymember?(Process.get({__MODULE__, :cache}, []), node, 0),
+      do: {:ok, []},
+      else: Reader.q(store_name, @owner_query, [node], 5_000)
+  end
+
+  defp cached_rows(store_name, node) do
+    cache = Process.get({__MODULE__, :cache}, [])
+
+    case List.keyfind(cache, node, 0) do
+      {^node, rows} ->
+        {:ok, rows}
+
+      nil ->
+        case Reader.entities(store_name, @kind, node) do
+          rows when is_list(rows) -> {:ok, Map.new(rows, fn {_, row} -> {row["entry_id"], row} end)}
+          error -> error
+        end
+    end
+  end
+
+  defp remember(node, rows) do
+    cache = Process.get({__MODULE__, :cache}, []) |> List.keydelete(node, 0)
+    Process.put({__MODULE__, :cache}, Enum.take([{node, rows} | cache], @cache_nodes))
+  end
+
+  @doc false
+  def forget(node), do: Process.put({__MODULE__, :cache}, List.keydelete(Process.get({__MODULE__, :cache}, []), node, 0))
 
   defp merge([], rows, _node, anchor), do: {rows, anchor}
 
