@@ -244,5 +244,44 @@ defmodule Polianka.Root.OblTest do
       refute_receive {:emitted, _, _, _}, 300
       GenServer.stop(s)
     end
+
+    test "a .pi/ edit in the main checkout opens no card, a real code edit still does", %{dir: dir} do
+      repo = Path.join(dir, "repo")
+      File.mkdir_p!(Path.join(repo, ".pi"))
+      git = fn args -> {_, 0} = System.cmd("git", ["-C", repo | args], stderr_to_stdout: true) end
+      {_, 0} = System.cmd("git", ["init", "-q", repo])
+      git.(["config", "user.email", "t@t"]); git.(["config", "user.name", "t"])
+      File.write!(Path.join(repo, "code.ex"), "a\n")
+      File.write!(Path.join(repo, ".pi/hub.json"), "{}\n")
+      git.(["add", "."]); git.(["commit", "-qm", "init"])
+
+      clock = :counters.new(1, [])
+      :counters.put(clock, 1, 1_700_000_000_000)
+      s = start(Path.join(dir, "st"), now: fn -> :counters.get(clock, 1) end,
+                audit: %{repo: repo, sessions: {__MODULE__, :sessions, []}, emit: {__MODULE__, :emit, [self()]}})
+
+      Server.turn_ended(s, "k", %{"outcome" => "done"})
+      eventually(fn -> Map.has_key?(saved(Path.join(dir, "st"))["obligations"], "audit_snapshot") end)
+
+      # tracked edit + new untracked file under .pi/: nothing to flag
+      File.write!(Path.join(repo, ".pi/hub.json"), "{\"a\": 1}\n")
+      File.mkdir_p!(Path.join(repo, ".pi/rt"))
+      File.write!(Path.join(repo, ".pi/rt/state.json"), "{}\n")
+      :counters.add(clock, 1, 11_000)
+      Server.turn_ended(s, "k", %{"outcome" => "done"})
+      refute_receive {:emitted, _, _, _}, 1_000
+      assert git_status(repo) =~ ".pi/"
+
+      # a real change next to it is still flagged, without any .pi path in the card
+      File.write!(Path.join(repo, "code.ex"), "b\n")
+      :counters.add(clock, 1, 11_000)
+      Server.turn_ended(s, "k", %{"outcome" => "done"})
+      assert_receive {:emitted, "ask.created", "k", ask}, 5_000
+      assert ask["audit"]["paths"] == ["code.ex"]
+      refute File.read!(Path.join(repo, ask["audit"]["patch"])) =~ ".pi/"
+      GenServer.stop(s)
+    end
+
+    defp git_status(repo), do: elem(System.cmd("git", ["-C", repo, "status", "--porcelain"], stderr_to_stdout: true), 0)
   end
 end
