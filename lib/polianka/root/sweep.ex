@@ -18,7 +18,8 @@ defmodule Polianka.Root.Sweep do
   def open_stuck_ms, do: @open_stuck_ms
 
   @doc """
-  Decisions for open proposals. Returns `[{:resolve, proposal, payload} | {:resurface, proposal, key, line}]`.
+  Decisions for open proposals. Returns
+  `[{:resolve, proposal, payload} | {:reopen, proposal, old_ask} | {:resurface, proposal, key, line}]`.
   `seen` = keys already re-surfaced (`MapSet` or list); they are not repeated.
   """
   def plan(proposals, asks, now, seen \\ []) do
@@ -29,6 +30,7 @@ defmodule Polianka.Root.Sweep do
   end
 
   defp seen?({:resurface, _, key, _}, seen), do: MapSet.member?(seen, key)
+  defp seen?({:reopen, p, _}, seen), do: MapSet.member?(seen, "proposal:#{p["id"]}:start")
   defp seen?(_, _), do: false
 
   defp decide(p, ask, now) do
@@ -41,8 +43,11 @@ defmodule Polianka.Root.Sweep do
                          "via" => "start card #{ask["status"]}", "ask" => ask["id"], "name" => p["name"], "version" => p["version"]}}]
 
       ask != nil and ask["status"] in ["answered", "closed"] and age.(ask["closed_at"] || ask["created_at"]) > @start_stuck_ms ->
-        [{:resurface, p, "proposal:#{p["id"]}:start",
-          "Proposal #{name} is stuck: its Start card was answered #{ago(age.(ask["closed_at"] || ask["created_at"]))} ago but no session started. Re-propose it or cancel it."}]
+        # TS proposals.ts start(): nothing was started, so the proposal keeps a fresh Start card
+        # (the old one is used up) and the manager hears about it once
+        [{:reopen, p, ask},
+         {:resurface, p, "proposal:#{p["id"]}:start",
+          "Proposal #{name} is stuck: its Start card was answered #{ago(age.(ask["closed_at"] || ask["created_at"]))} ago but no session started. A fresh Start card is open for Lili; re-propose it or cancel it if it is no longer wanted."}]
 
       age.(p["created_at"]) > @open_stuck_ms ->
         [{:resurface, p, "proposal:#{p["id"]}:open",
@@ -63,8 +68,39 @@ defmodule Polianka.Root.Sweep do
 
     Enum.reduce(plan, {0, []}, fn
       {:resolve, p, payload}, {n, ls} -> call(emit, ["session.proposal_resolved", p["node"], payload]); {n + 1, ls}
+      {:reopen, p, ask}, {n, ls} -> reopen(o, p, ask); {n, ls}
       {:resurface, _p, key, line}, {n, ls} -> {n, ls ++ [%{"key" => key, "line" => line}]}
     end)
+  end
+
+  @doc """
+  A fresh open Start card copied from the used-up one, linked to the proposal's current version.
+  Returns `{ask_payload, revised_payload}` (pure, for tests).
+  """
+  def reopen_events(p, ask, new_id, now_iso) do
+    keep = ~w(node session kind takeaway body evidence options recommended allow_free_text blocking
+              irreversible_class meanwhile access questions unblocks reversible files risk)
+
+    card =
+      ask
+      |> Map.take(keep)
+      |> Enum.reject(fn {_, v} -> v == nil end)
+      |> Map.new()
+      |> Map.merge(%{"id" => new_id, "status" => "open", "created_at" => now_iso, "reopened_from" => ask["id"],
+                     "proposal" => p["id"]})
+
+    rev = %{"proposal" => p["id"], "version" => p["version"], "sha" => p["current_sha"], "parent" => p["node"],
+            "name" => p["name"], "ask" => new_id, "body" => p["body"] || %{}, "changed" => [], "reopened" => true}
+
+    {card, rev}
+  end
+
+  defp reopen(o, p, ask) do
+    now = o[:now] || System.os_time(:millisecond)
+    iso = now |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601()
+    {card, rev} = reopen_events(p, ask, "a_" <> Polianka.Tools.Id.ulid(now), iso)
+    call(o.emit, ["ask.created", p["node"], card])
+    call(o.emit, ["session.proposal_revised", p["node"], rev])
   end
 
   defp call({m, f, a}, args), do: apply(m, f, a ++ args)

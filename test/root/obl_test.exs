@@ -109,9 +109,38 @@ defmodule Polianka.Root.OblTest do
       asks = [%{"id" => "a1", "status" => "cancelled"}, %{"id" => "a2", "status" => "answered", "closed_at" => iso(Sweep.start_stuck_ms() + 1)}]
       plan = Sweep.plan(props, asks, @now)
       assert [{:resolve, %{"id" => "p1"}, %{"outcome" => "cancelled", "by" => "system", "ask" => "a1"}},
+              {:reopen, %{"id" => "p2"}, %{"id" => "a2"}},
               {:resurface, %{"id" => "p2"}, "proposal:p2:start", l2}, {:resurface, %{"id" => "p3"}, "proposal:p3:open", _}] = plan
       assert l2 =~ "Proposal two is stuck"
+      assert l2 =~ "fresh Start card"
       assert [{:resolve, _, _}] = Sweep.plan(props, asks, @now, ["proposal:p2:start", "proposal:p3:open"])
+    end
+
+    test "reopen copies the used-up Start card as a fresh open card linked to the proposal" do
+      p = %{"id" => "p2", "node" => "mgr", "name" => "two", "version" => 3, "current_sha" => "abc", "body" => %{"task_md" => "x"}}
+      old = %{"id" => "a2", "status" => "answered", "kind" => "question", "takeaway" => "Start two?", "irreversible_class" => "access",
+              "access" => %{"op" => "start"}, "options" => [%{"id" => "start"}, %{"id" => "cancel"}], "answer" => %{"option" => "start"},
+              "closed_at" => "2020-01-01T00:00:00Z", "session" => "mgr"}
+      {card, rev} = Sweep.reopen_events(p, old, "a_new", "2026-01-01T00:00:00Z")
+      assert %{"id" => "a_new", "status" => "open", "reopened_from" => "a2", "proposal" => "p2", "irreversible_class" => "access",
+               "access" => %{"op" => "start"}, "takeaway" => "Start two?"} = card
+      refute Map.has_key?(card, "answer")
+      refute Map.has_key?(card, "closed_at")
+      assert %{"proposal" => "p2", "version" => 3, "sha" => "abc", "ask" => "a_new"} = rev
+    end
+
+    test "reopened card becomes the proposal's ask in the projection" do
+      evs = fn type, payload -> %{"id" => "e" <> Integer.to_string(System.unique_integer([:positive])), "type" => type, "topic" => "t", "node" => "mgr",
+                                  "ts" => "2026-01-01T00:00:00Z", "received_at" => "2026-01-01T00:00:00Z", "payload" => payload} end
+      p0 = %{"proposal" => "p2", "parent" => "mgr", "version" => 1, "sha" => "s1", "ask" => "a2", "name" => "two", "body" => %{}}
+      st = Polianka.Projection.new() |> Polianka.Projection.apply(evs.("session.proposed", p0))
+      p = Enum.find(Polianka.Projection.rows(st, "proposals"), &(&1["id"] == "p2"))
+      {card, rev} = Sweep.reopen_events(p, %{"id" => "a2", "status" => "answered", "takeaway" => "Start two?"}, "a_new", "2026-01-01T00:00:00Z")
+      st = st |> Polianka.Projection.apply(evs.("ask.created", card)) |> Polianka.Projection.apply(evs.("session.proposal_revised", rev))
+      p = Enum.find(Polianka.Projection.rows(st, "proposals"), &(&1["id"] == "p2"))
+      assert p["ask"] == "a_new"
+      assert p["version"] == 1
+      assert Enum.find(Polianka.Projection.rows(st, "asks"), &(&1["id"] == "a_new"))["status"] == "open"
     end
 
     def read_rows(table), do: (if table == "proposals", do: [%{"id" => "p1", "state" => "open", "ask" => "a1", "node" => "mgr", "name" => "one", "created_at" => "2020-01-01T00:00:00.000Z"}], else: [%{"id" => "a1", "status" => "answered", "closed_at" => "2020-01-01T00:00:00.000Z"}])
@@ -125,6 +154,9 @@ defmodule Polianka.Root.OblTest do
       Process.sleep(100)
       assert saved(dir)["obligations"]["surfaced"]["proposal:p1:start"]
       assert Enum.count(saved(dir)["pending"], &(&1["key"] == "proposal:p1:start")) == 1
+      assert_received {:emitted, "ask.created", "mgr", %{"reopened_from" => "a1", "status" => "open"}}
+      assert_received {:emitted, "session.proposal_revised", "mgr", %{"proposal" => "p1"}}
+      refute_received {:emitted, "ask.created", _, _}
       GenServer.stop(s)
     end
   end
