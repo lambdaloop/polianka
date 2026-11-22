@@ -92,6 +92,16 @@ defmodule Polianka.Edge.Runtime do
   def handler(server), do: fn cmd -> handle(server, cmd) end
 
   @doc "Apply one command. Returns quickly: `%{\"accepted\" => true, ...}` or `%{\"accepted\" => false, \"error\" => ...}`."
+  @doc "G24: the files tools' `:auto_add` hook (sid, rel, note -> text | nil)."
+  def auto_add(server \\ __MODULE__, sid, entry, note) do
+    case handle(server, %{"op" => "auto_add", "session" => sid, "args" => %{"entry" => entry, "note" => note}}) do
+      %{"text" => t} when is_binary(t) -> t
+      _ -> nil
+    end
+  catch
+    _, _ -> nil
+  end
+
   def handle(server \\ __MODULE__, cmd) do
     case sync_rpc(cmd) do
       nil -> GenServer.call(server, {:cmd, cmd}, @call_ms)
@@ -639,6 +649,30 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # G24 (accessrt.ts autoAdd, D56): polianka adds a path it created for the session to its writes,
+  # visibly (a note on the path, session.access_changed via auto_add); nil text when already covered
+  defp apply_cmd("auto_add", c, st) do
+    a = c["args"] || %{}
+    sid = a["node"] || sid(c)
+    entry = a["entry"]
+    note = a["note"] || "added by polianka"
+    case st.sessions[sid] do
+      nil -> {err("auto_add: unknown session #{inspect(sid)}"), st}
+      %{"role" => r} when r in ["manager", "root"] -> {ok(%{"text" => nil}), st}
+      s ->
+        cur = s["access"] || %{}
+        next = Polianka.Core.ToolHandler.Tools.merge_access(cur, %{"write" => [entry]})
+        next = Map.update(next, "write_notes", %{entry => note}, &Map.put(&1 || %{}, entry, note))
+        if PoliankaWeb.Actions.Access.widens(cur, next) == [] do
+          {ok(%{"text" => nil}), st}
+        else
+          {r, st} = set_access(st, sid, s, next, true, Map.merge(c, %{"actor" => "polianka", "via" => "auto_add"}))
+          restart = r["applies"] == "next_turn"
+          {Map.put(r, "text", "Added #{entry} to your writes (#{note})#{if restart, do: "; it becomes writable when your session restarts at the end of this turn", else: ""}."), st}
+        end
+    end
+  end
+
   # standing grants (TS guard.grantCmd): create / revoke on this edge's broker grant projection
   defp apply_cmd("grant", c, st) do
     a = c["args"] || c
@@ -745,7 +779,44 @@ defmodule Polianka.Edge.Runtime do
     {ok(%{"result" => a["result"], "fact" => a["fact"], "delivered" => sent}), st}
   end
 
+  # R40 (TS children.ts reopen): a completed/killed session restarts from its saved state; the
+  # optional text reaches it as its next prompt once the daemon is up. A live session just gets the text.
+  defp apply_cmd("reopen_session", c, st) do
+    sid = sid(c)
+    a = c["args"] || %{}
+    text = a["text"] || c["text"]
+    text = if is_binary(text) and String.trim(text) != "", do: text
+    case st.sessions[sid] do
+      nil -> {err("reopen_session: unknown session #{inspect(sid)}"), st}
+      %{"status" => s0} when s0 in @live ->
+        if text, do: mod(st).send_message(sid, text)
+        {ok(%{"session" => sid, "status" => s0, "dup" => true}), st}
+      s ->
+        case runtime_of(st, s["topic"]) do
+          rt when rt not in [nil, "elixir"] -> {err("reopen_session: topic #{s["topic"]} runtime is #{rt}"), st}
+          _ ->
+            st = update(st, sid, %{"completing" => nil, "stopped_by" => nil})
+            publish(st, s, "session.reopened", reject_nil(%{"actor" => c["actor"] || "human", "via" => c["via"], "prev_status" => s["status"], "with_message" => text != nil}))
+            {r, st} = do_resume(sid, st.sessions[sid], st)
+            if text do
+              m = mod(st)
+              deadline = System.monotonic_time(:millisecond) + (st.o[:reopen_wait_ms] || 120_000)
+              run(st, fn -> wait_up(m, sid, st.o[:restart_poll_ms] || 200, deadline) && m.send_message(sid, text) end)
+            end
+            {Map.put(r, "reopened", true), st}
+        end
+    end
+  end
+
   defp apply_cmd(op, _c, st), do: {err("unknown op #{inspect(op)}"), st}
+
+  defp wait_up(m, sid, every, deadline) do
+    cond do
+      safe_info(m, sid) != nil -> true
+      System.monotonic_time(:millisecond) > deadline -> false
+      true -> Process.sleep(every); wait_up(m, sid, every, deadline)
+    end
+  end
 
   defp set_access(st, sid, s, acc, widened?, c) do
     live = s["status"] in @live

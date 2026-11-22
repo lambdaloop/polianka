@@ -97,7 +97,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R2 | input.received marking for human input (presence credit, lili_note to named children) | done (lane-proot + 996d336 named-child note) | visible | host-root | done 996d336 |
 | R20 | set_mode + mode.changed + polianka.mode | done (lane-proot) | visible | host-root | verify |
 | R21 | Presence (presence/presence_ping cmds, presence.changed, Presence class) | partial | visible | host-root | verify |
-| R22 | Assumptions (assumption.made, polianka.assumption/override) | missing | visible | host-root | verify |
+| R22 | Assumptions (assumption.made, polianka.assumption/override) | missing | visible | host-root | partial ccdf821 (agent hub_ask path; late conversion + override open) |
 | R27 | answer_ask human-only for access/action asks (D51/D71) | done | visible | host-root | done 1b24296 |
 | R28 | UI dialogs (ui.dialog_opened/closed, ui_response, askResolvedNotice) | dropped | visible | host-root | dropped by spec (still-open.md) |
 | R3 | input.delivered event | done (lane-proot) | visible | host-root | verify |
@@ -127,8 +127,8 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C5 | Fork context (refused for jcode) | missing | minor | host-tools | done e9448ca |
 | C50 | node.snapshot emission | partial | minor | host-tools | open: outside lane files (glue/other lane) |
 | G23 | Access within parent → auto start | missing | minor | host-access | open |
-| G24 | autoAdd write entry (polianka auto_add) | partial | minor | host-access | open |
-| G29 | onKill of access_pending card / withdraw | missing | minor | host-access | open |
+| G24 | autoAdd write entry (polianka auto_add) | partial | minor | host-access | done c686b55 (+glue) |
+| G29 | onKill of access_pending card / withdraw | missing | minor | host-access | done 572e718 |
 | G36 | restartHold / releaseHeld (hold restarts mid-turn) | different | minor | host-access | covered by idle-only daemon swap session/server.ex:84-90,557-574 |
 | G39 | Auto intent classification (IntentLog) | missing | minor | host-access | dropped: guard intent classification (kernel sandbox) |
 | G44 | Key inflation drift.flagged | missing | minor | host-access | dropped: drift_flag in spec §4.2 drop list |
@@ -150,9 +150,9 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J56 | Root: topic slug, hub.json create, topic.json identity | partial | minor | host-session | left: edge/runtime or root code, not lane files |
 | J6 | cmd_id claim (idempotent sends) | partial | minor | host-session | done 44746e9 |
 | J62 | Root: catalog reload on runtime_info push | missing | minor | host-session | left: edge/runtime or root code, not lane files |
-| R25 | hub_ask validation (MAX_OPEN 6, MAX_QUESTIONS 8, AGENT_IRREVERSIBLE) | partial | minor | host-root | verify |
+| R25 | hub_ask validation (MAX_OPEN 6, MAX_QUESTIONS 8, AGENT_IRREVERSIBLE) | partial | minor | host-root | done ccdf821 |
 | R29 | claim/release cmds + claim.changed | dropped | minor | host-root | dropped by spec |
-| R40 | kill / complete / reopen / resume session | partial | minor | host-root | verify |
+| R40 | kill / complete / reopen / resume session | partial | minor | host-root | done ccdf821 |
 | R45 | watch_ctl / intent_resolve cmds; polianka.watch_nudge | partial | minor | host-root | verify |
 | R47 | polianka.untriaged / polianka.trace | dropped | minor | host-root | dropped by spec |
 | R49 | transcript_pull / subagent_pull / fetch_local | partial | minor | host-root | verify |

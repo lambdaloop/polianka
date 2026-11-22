@@ -179,6 +179,34 @@ defmodule Polianka.Edge.RuntimeTest do
     assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "nope"})
   end
 
+  test "reopen_session restarts a completed session and delivers the text (R40)", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    Process.sleep(20)
+    assert %{"status" => "completed"} = Runtime.handle(rt, %{"op" => "complete_session", "node" => "s1"})
+    assert_receive {:stop, "s1"}
+    assert %{"reopened" => true} = Runtime.handle(rt, %{"op" => "reopen_session", "node" => "s1", "args" => %{"text" => "go on"}})
+    assert_receive {:pub, "s1", "t1", %{"type" => "session.reopened", "payload" => %{"with_message" => true}}}
+    assert_receive {:start, o}
+    assert o[:id] == "s1"
+    assert_receive {:fake, {:send_message, "s1", "go on"}}, 2000
+    assert %{"dup" => true} = Runtime.handle(rt, %{"op" => "reopen_session", "node" => "s1"})
+    assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "reopen_session", "node" => "zz"})
+  end
+
+  test "auto_add widens writes visibly, nil when covered (G24)", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil, "access" => %{"write" => ["src"]}}))
+    assert_receive {:start, _}
+    Process.sleep(20)
+    assert Runtime.auto_add(rt, "s1", "specs/x.md", "spec draft x") =~ "Added specs/x.md to your writes (spec draft x)"
+    assert_receive {:pub, "s1", "t1", %{"type" => "session.access_changed", "payload" => %{"via" => "auto_add", "access" => %{"write" => w}}}}
+    assert "specs/x.md" in w
+    assert Runtime.auto_add(rt, "s1", "specs/x.md", "again") == nil
+    assert Runtime.auto_add(rt, "zz", "a", "b") == nil
+  end
+
   test "core-driven kill/complete are quiet (core already recorded them)", c do
     {_, rt} = start(c)
     for s <- ~w(s1 s2), do: Runtime.handle(rt, spawn_cmd(s, %{"spawn" => nil}))
