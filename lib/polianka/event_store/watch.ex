@@ -41,7 +41,8 @@ defmodule Polianka.EventStore.Watch do
     # The probe runs in its own process so a hung store never blocks this one.
     spawn(fn ->
       t0 = System.monotonic_time(:millisecond)
-      r = Polianka.EventStore.Reader.q(st.store, "SELECT 1", [], st.timeout)
+      # probes the writer itself (reads go to the read pool)
+      r = Polianka.EventStore.call(st.store, {:q, "SELECT 1", []}, st.timeout)
       send(parent, {:probed, r, System.monotonic_time(:millisecond) - t0})
     end)
 

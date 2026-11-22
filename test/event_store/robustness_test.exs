@@ -37,7 +37,8 @@ defmodule Polianka.EventStore.RobustnessTest do
     {us, {:ok, s2}} = :timer.tc(fn -> EventStore.start_link(opts(dir, lock_wait: 1_500)) end)
     assert us < 500_000
     assert {:error, {:locked, msg}} = EventStore.append(s2, "t", [ev("a.x")])
-    assert msg =~ "locked"
+    # same VM: unix-excl grants the lock, the lease refuses; other OS processes get "locked"
+    assert msg =~ ~r/locked|leased/
     assert_receive {:EXIT, ^s2, {:locked, _}}, 5_000
     GenServer.stop(s)
     assert Process.alive?(start(dir))
@@ -55,7 +56,7 @@ defmodule Polianka.EventStore.RobustnessTest do
     Process.flag(:trap_exit, true)
     s = start(dir)
     {:ok, [1]} = EventStore.append(s, "t", [ev("a.x")])
-    {:ok, _} = Reader.q(s, "UPDATE lease SET boot = 'someone-else', os_pid = '1'", [], 5_000)
+    {:ok, _} = EventStore.call(s, {:q, "UPDATE lease SET boot = 'someone-else', os_pid = '1'", []}, 5_000)
     assert {:error, :lease_lost} = EventStore.append(s, "t", [ev("a.y")])
     assert_receive {:EXIT, ^s, {:lease_lost, _}}, 5_000
     with_db(Path.join(dir, "core.db"), fn db -> assert {:ok, 1} = Sql.one(db, "SELECT count(*) FROM events") end)
@@ -64,7 +65,7 @@ defmodule Polianka.EventStore.RobustnessTest do
   test "fencing: the heartbeat notices a lost lease with no writes pending", %{tmp_dir: dir} do
     Process.flag(:trap_exit, true)
     s = start(dir, heartbeat_ms: 100)
-    {:ok, _} = Reader.q(s, "UPDATE lease SET boot = 'someone-else'", [], 5_000)
+    {:ok, _} = EventStore.call(s, {:q, "UPDATE lease SET boot = 'someone-else'", []}, 5_000)
     assert_receive {:EXIT, ^s, {:lease_lost, _}}, 5_000
   end
 
@@ -176,11 +177,11 @@ defmodule Polianka.EventStore.RobustnessTest do
   test "SQLITE_FULL: the batch fails with :full, banner set, writes resume when space returns", %{tmp_dir: dir} do
     s = start(dir, heartbeat_ms: 100)
     {:ok, [n]} = Reader.q(s, "PRAGMA page_count", [], 5_000) |> then(fn {:ok, [r]} -> {:ok, r} end)
-    {:ok, _} = Reader.q(s, "PRAGMA max_page_count = #{n + 2}", [], 5_000)
+    {:ok, _} = EventStore.call(s, {:q, "PRAGMA max_page_count = #{n + 2}", []}, 5_000)
     big = String.duplicate("x", 200_000)
     assert {:error, :full} = EventStore.append(s, "t", [ev("a.x", %{"b" => big})])
     assert EventStore.banner(s) =~ ~r/full|space/i
-    {:ok, _} = Reader.q(s, "PRAGMA max_page_count = 1073741823", [], 5_000)
+    {:ok, _} = EventStore.call(s, {:q, "PRAGMA max_page_count = 1073741823", []}, 5_000)
     Process.sleep(400)
     assert {:ok, [1]} = EventStore.append(s, "t", [ev("a.x", %{"b" => big})])
   end

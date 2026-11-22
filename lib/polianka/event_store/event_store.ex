@@ -2,12 +2,13 @@ defmodule Polianka.EventStore do
   @moduledoc """
   The core event store (spec §6.2-6.3): one writer GenServer per database file.
 
-  * Opens the file with `locking_mode=EXCLUSIVE` (before WAL), `journal_mode=WAL`,
-    `synchronous=FULL`. Exclusive WAL keeps the wal-index in heap memory, so no `-shm`
-    file exists on NFS, and no other connection (even read-only, even in this OS
-    process) can open the file. Reads therefore go through this process too: the
-    writer runs one bounded, indexed SELECT page and returns raw rows; JSON decoding
-    and upcasting run in the caller (`Polianka.EventStore.Reader`).
+  * Opens the file through the `unix-excl` VFS in normal locking, `journal_mode=WAL`,
+    `synchronous=FULL` (docs/read-pool.md). The OS process holds one exclusive POSIX
+    lock on the file, so other processes can't open it, and the wal-index lives in
+    heap memory shared by this process's connections, so no `-shm` file exists on
+    NFS. Reads run on `Polianka.EventStore.ReadPool` (read-only connections started
+    once the store is ready) and return raw rows; JSON decoding and upcasting run in
+    the caller (`Polianka.EventStore.Reader`).
   * Startup never blocks the supervisor: `init/1` returns at once and the file is
     opened in `handle_continue/2`, retried every second until `lock_wait` (default
     120 s). Calls made meanwhile wait in a pending list (bounded by their own call
@@ -53,7 +54,7 @@ defmodule Polianka.EventStore do
   use GenServer
   require Logger
   alias Exqlite.Sqlite3
-  alias Polianka.EventStore.{Sql, Reader, Segments, Backup, Disk}
+  alias Polianka.EventStore.{Sql, Reader, Segments, Backup, Disk, ReadPool}
 
   @cap 500
   @default_timeout 5_000
@@ -245,6 +246,48 @@ defmodule Polianka.EventStore do
   def backup_now(store \\ __MODULE__, timeout \\ 600_000), do: call(store, :backup_now, timeout)
   def check_disk(store \\ __MODULE__, timeout \\ 30_000), do: call(store, :disk_now, timeout)
 
+  @doc """
+  Bounded read on the read pool (docs/read-pool.md); falls back to the writer when the
+  pool is not up (starting, `read_pool: 0`). Same results as a `{:q, ...}` call.
+  """
+  def pool_read(store, sql, params, timeout) do
+    case :persistent_term.get({__MODULE__, store, :pool}, nil) do
+      pid when is_pid(pid) and is_integer(timeout) ->
+        try do
+          case ReadPool.q(pid, sql, params, System.monotonic_time(:millisecond) + timeout, timeout) do
+            {:error, :stopped} -> call(store, {:q, sql, params}, timeout)
+            r -> r
+          end
+        catch
+          :exit, {:timeout, _} -> {:error, :timeout}
+          :exit, {:noproc, _} -> call(store, {:q, sql, params}, timeout)
+          :exit, {reason, _} -> {:error, {:down, reason}}
+        end
+
+      _ ->
+        call(store, {:q, sql, params}, timeout)
+    end
+  end
+
+  @doc """
+  Consistent, verified copy of the live database at `dest` (must not exist), taken
+  inside this node with `VACUUM INTO` on a separate read connection: the writer keeps
+  committing meanwhile. Returns `{:ok, %{path, bytes, events, max_rowid, ms}}`.
+  """
+  def snapshot(store \\ __MODULE__, dest, timeout \\ 600_000) do
+    case :persistent_term.get({__MODULE__, store, :pool}, nil) do
+      pid when is_pid(pid) ->
+        try do
+          ReadPool.snapshot(pid, dest, System.monotonic_time(:millisecond) + timeout, timeout + 5_000)
+        catch
+          :exit, {reason, _} -> {:error, {:down, reason}}
+        end
+
+      _ ->
+        {:error, :no_read_pool}
+    end
+  end
+
   @doc false
   def call(store, msg, timeout) do
     # The deadline travels with the request: a request still queued when its caller
@@ -310,11 +353,14 @@ defmodule Polianka.EventStore do
       seg: %{last: 0, task: nil, waiters: []},
       backup: nil,
       backup_day: nil,
-      backup_retry: 0
+      backup_retry: 0,
+      pool: nil,
+      pool_size: Keyword.get(opts, :read_pool, 4)
     }
 
     put_term(st, :banner, nil)
     put_term(st, :disk, :ok)
+    put_term(st, :pool, nil)
     {:ok, st, {:continue, :open}}
   end
 
@@ -345,6 +391,7 @@ defmodule Polianka.EventStore do
   defp ready(st) do
     {:ok, last} = Sql.one(st.db, "SELECT v FROM meta WHERE k = 'segment_last_rowid'")
     st = %{st | phase: :ready, seg: %{st.seg | last: String.to_integer(last || "0")}}
+    st = start_pool(st)
     Process.send_after(self(), :heartbeat, st.heartbeat_ms)
     if is_integer(st.segment_ms), do: Process.send_after(self(), :segment, st.segment_ms)
     if is_integer(st.disk_ms), do: send(self(), :disk)
@@ -359,11 +406,44 @@ defmodule Polianka.EventStore do
     end)
   end
 
+  # Read connections (ReadPool) share this process's unix-excl lock and heap
+  # wal-index; none when `read_pool: 0` (reads then run on the writer).
+  defp start_pool(%{pool_size: n} = st) when is_integer(n) and n > 0 do
+    {:ok, pid} = ReadPool.start_link(path: st.path, size: n)
+    put_term(st, :pool, pid)
+    %{st | pool: pid}
+  end
+
+  defp start_pool(st), do: st
+
+  defp stop_pool(st) do
+    case Map.get(st, :pool) do
+      pid when is_pid(pid) ->
+        put_term(st, :pool, nil)
+        Process.unlink(pid)
+        ref = Process.monitor(pid)
+        Process.exit(pid, :shutdown)
+        receive do
+          {:DOWN, ^ref, _, _, _} -> :ok
+        after
+          5_000 -> Process.exit(pid, :kill)
+        end
+        %{st | pool: nil}
+
+      _ ->
+        st
+    end
+  end
+
+  # unix-excl VFS (docs/read-pool.md): one exclusive POSIX lock per OS process (other
+  # processes, e.g. an outside sqlite3, get SQLITE_BUSY as before) and an in-heap
+  # wal-index, so no -shm file on NFS. Normal locking mode lets the read pool's
+  # connections in this process read committed snapshots while we write.
   defp try_open(st) do
-    {:ok, db} = Sqlite3.open(st.path)
+    {:ok, db} = Sqlite3.open(ReadPool.uri(st.path))
     Sqlite3.set_busy_timeout(db, 0)
 
-    with :ok <- Sqlite3.execute(db, "PRAGMA locking_mode=EXCLUSIVE"),
+    with :ok <- Sqlite3.execute(db, "PRAGMA locking_mode=NORMAL"),
          {:ok, "wal"} <- Sql.one(db, "PRAGMA journal_mode=WAL"),
          :ok <- Sqlite3.execute(db, "PRAGMA synchronous=FULL"),
          :ok <- Sqlite3.execute(db, "BEGIN IMMEDIATE") do
@@ -392,8 +472,8 @@ defmodule Polianka.EventStore do
     end
   end
 
-  # We already hold the SQLite lock here, so a live holder in EXCLUSIVE mode is not
-  # writing; the lease decides whether it may come back.
+  # We already hold the SQLite lock here, so a live holder in another OS process is
+  # not writing (a holder in this VM shares our process lock: the lease decides); the lease decides whether it may come back.
   defp takeover?(st, h, p, hb) do
     owner = :global.whereis_name({__MODULE__, st.path})
 
@@ -862,6 +942,12 @@ defmodule Polianka.EventStore do
     end
   end
 
+  def handle_info({:EXIT, pid, why}, %{pool: pid} = st) when is_pid(pid) do
+    Logger.error("event store read pool exited: #{inspect(why)}; restarting")
+    put_term(st, :pool, nil)
+    {:noreply, start_pool(%{st | pool: nil})}
+  end
+
   def handle_info({:EXIT, _, _}, st), do: {:noreply, st}
   def handle_info(_, st), do: {:noreply, st}
 
@@ -890,6 +976,8 @@ defmodule Polianka.EventStore do
 
   @impl true
   def terminate(_reason, st) do
+    st = stop_pool(st)
+
     cond do
       st.db == nil ->
         :ok
@@ -955,16 +1043,20 @@ defmodule Polianka.EventStore do
   defp req_kind(msg) when is_tuple(msg), do: elem(msg, 0)
   defp req_kind(msg), do: msg
 
-  # Reads run on the writer's connection (EXCLUSIVE locking). A read may use at most
+  # Reads (pool workers, or the writer when no pool). A read may use at most
   # what is left of its caller's deadline (capped at 15 s): past that, sqlite3_interrupt
   # stops it, so one slow query can't hold every writer and reader behind it.
-  defp bounded_read(db, sql, params) do
+  defp bounded_read(db, sql, params), do: bounded_read(db, sql, params, Process.get(:pe_deadline))
+
+  @doc false
+  # `dl`: caller's monotonic deadline in ms (nil: none); `cap`: max budget in ms.
+  def bounded_read(db, sql, params, dl, cap \\ @read_budget_ms) do
     budget =
-      case Process.get(:pe_deadline) do
-        nil -> @read_budget_ms
+      case dl do
+        nil -> cap
         dl -> dl - System.monotonic_time(:millisecond)
       end
-      |> min(@read_budget_ms)
+      |> min(cap)
       |> max(1)
 
     me = self()
