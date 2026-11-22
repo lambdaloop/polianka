@@ -1243,24 +1243,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-  defp session_op("complete", rec, a, ctx, {actor, via}) do
-    kids = if a["children"] == "keep", do: [], else: Enum.reject(descendants(ctx, rec["id"]), &(&1["status"] == "complete"))
-    all = [rec | kids]
-    live = Enum.reject(all, &(&1["status"] in ["stopped", "killed"]))
-    outcome = if is_binary(a["outcome"]), do: a["outcome"]
-    with :ok <- edge_all(ctx, live, "complete", &%{"op" => "complete_session", "session" => &1["id"], "topic" => ctx.topic, "quiet" => true}) do
-      evs = all |> Enum.with_index() |> Enum.map(fn {s, i} ->
-        p = %{"completed_at" => ctx.ts, "completed_by" => actor, "actor" => actor, "via" => via, "when" => "now",
-              "children" => if(a["children"] == "keep", do: "keep", else: "complete")}
-        p = if s["id"] == rec["id"], do: put_if(p, "outcome", outcome), else: Map.put(p, "parent_completed", rec["id"])
-        on(ev(ctx, i, "session.completed", p, "✔ #{s["name"]} complete"), s["id"])
-      end)
-      more = length(all) - 1
-      ok(evs, "✔ #{rec["name"]} marked complete#{if outcome, do: ": #{outcome}", else: ""}#{if more > 0, do: " (with #{more} child session#{if more == 1, do: "", else: "s"})", else: ""}.",
-         %{"completed" => Enum.map(all, & &1["id"])})
-    end
-  end
-
   # C3 (children.ts plan): an explicit model resolves against the available models (exact provider/id,
   # id, then fragment); unknown -> model_unavailable. No catalog (nil / []) or another harness's
   # provider/id passes through: the host validates its own.
@@ -1282,13 +1264,39 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
+  defp session_op("complete", rec, a, ctx, {actor, via}) do
+    kids = if a["children"] == "keep", do: [], else: Enum.reject(descendants(ctx, rec["id"]), &(&1["status"] == "complete"))
+    all = [rec | kids]
+    live = Enum.reject(all, &(&1["status"] in ["stopped", "killed"]))
+    outcome = if is_binary(a["outcome"]), do: a["outcome"]
+    with :ok <- edge_all(ctx, live, "complete", &%{"op" => "complete_session", "session" => &1["id"], "topic" => ctx.topic, "quiet" => true}) do
+      evs = all |> Enum.with_index() |> Enum.map(fn {s, i} ->
+        p = %{"completed_at" => ctx.ts, "completed_by" => actor, "actor" => actor, "via" => via, "when" => "now",
+              "children" => if(a["children"] == "keep", do: "keep", else: "complete")}
+        p = if s["id"] == rec["id"], do: put_if(p, "outcome", outcome), else: Map.put(p, "parent_completed", rec["id"])
+        on(ev(ctx, i, "session.completed", p, "✔ #{s["name"]} complete"), s["id"])
+      end)
+      more = length(all) - 1
+      ok(evs, "✔ #{rec["name"]} marked complete#{if outcome, do: ": #{outcome}", else: ""}#{if more > 0, do: " (with #{more} child session#{if more == 1, do: "", else: "s"})", else: ""}.",
+         %{"completed" => Enum.map(all, & &1["id"])})
+    end
+  end
+
   defp session_op("reopen", rec, a, ctx, {actor, via}) do
     status = if rec["status"] == "complete", do: "idle", else: rec["status"]
     text = if is_binary(a["text"]) and String.trim(a["text"]) != "", do: a["text"]
-    routed = if text, do: deliver(ctx, rec["id"], "follow_up", text), else: {:ok, :recorded}
+    # C46: a completed / stopped session has no process: relaunch it from its session file (edge resume)
+    # before any follow-up, which then queues behind the relaunch on the same durable link
+    relaunch = rec["status"] in ["complete", "stopped", "killed", "paused", "errored"]
+    routed =
+      with {:ok, _} <- (if relaunch, do: edge_cmd(ctx, rec["id"], "reopen:#{ctx.key}:#{rec["id"]}",
+                          %{"op" => "resume", "session" => rec["id"], "topic" => ctx.topic, "reason" => "reopened", "actor" => actor}),
+                        else: {:ok, :live}) do
+        if text, do: deliver(ctx, rec["id"], "follow_up", text), else: {:ok, :recorded}
+      end
     case routed do
       {:ok, _} ->
-        p = %{"actor" => actor, "via" => via, "prev_completed_at" => rec["completed_at"], "prev_outcome" => rec["outcome"], "with_message" => text != nil}
+        p = %{"actor" => actor, "via" => via, "prev_completed_at" => rec["completed_at"], "prev_outcome" => rec["outcome"], "with_message" => text != nil, "relaunched" => relaunch}
         ok([on(ev(ctx, 0, "session.reopened", p, "↺ #{rec["name"]} reopened"), rec["id"])], "↺ #{rec["name"]} reopened (#{status}).", %{"session" => rec["id"], "status" => status})
       {:error, e} -> {:error, "hub_session: #{e}"}
     end
