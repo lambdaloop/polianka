@@ -1,0 +1,84 @@
+defmodule Polianka.Sandbox.Session do
+  @moduledoc """
+  The `Polianka.Sandbox.build/2` input (minus `:argv`) for one session's
+  jcode daemon, from its access (write, data_write, commit, network, jobs)
+  and its repo, cwd, jcode home and run dir. `Polianka.Jcode.Daemon.launch/1`
+  adds the argv.
+
+  Config (`:polianka`): `:sandbox` (on/off, default false; prod sets true),
+  `:polianka_exec` (Landlock wrapper, default `priv/bin/polianka-exec` when it
+  exists; `false` disables), `:egress` (default false: when true, a session
+  without network access gets the egress proxy from `Polianka.Egress` if that
+  module is available), `:sandbox_config_dir` (token dir masked inside),
+  `:bwrap`.
+  """
+
+  @doc "True when sessions are sandboxed (`config :polianka, :sandbox`)."
+  def enabled?, do: Application.get_env(:polianka, :sandbox, false) == true
+
+  @doc "Landlock wrapper path or nil."
+  def polianka_exec do
+    case Application.get_env(:polianka, :polianka_exec) do
+      false -> nil
+      nil ->
+        p = Application.app_dir(:polianka, "priv/bin/polianka-exec")
+        if File.regular?(p), do: p, else: nil
+      p -> p
+    end
+  rescue
+    _ -> nil
+  end
+
+  @doc """
+  Input map. Opts: `:id`, `:access` (map, string or atom keys), `:repo`
+  (default cwd), `:cwd`, `:home` (jcode home), `:run`, `:git_repos`,
+  `:user_home`, `:config_dir`, `:landlock`, `:egress`.
+  """
+  def input(o) do
+    o = Map.new(o)
+    cwd = o[:cwd] || o[:run]
+    acc = Map.new(o[:access] || %{}, fn {k, v} -> {to_string(k), v} end)
+    acc = Map.put(acc, "write", writes(acc, cwd))
+    acc = Map.put(acc, "data_write", List.wrap(acc["data_write"]))
+    user_home = o[:user_home] || System.user_home!()
+    base = %{
+      session: o[:id], access: acc, repo: o[:repo] || cwd, cwd: cwd,
+      private_tmp: Path.join(o.run, "tmp"), home: user_home, user_home: user_home,
+      config_dir: o[:config_dir] || Application.get_env(:polianka, :sandbox_config_dir) || Path.join(user_home, ".config/polianka"),
+      host_rw: Enum.uniq(Enum.reject([o[:home], o.run], &is_nil/1)),
+      git_repos: o[:git_repos] || [],
+      landlock: Map.get_lazy(o, :landlock, &polianka_exec/0)
+    }
+    base = if b = Application.get_env(:polianka, :bwrap), do: Map.put(base, :bwrap, b), else: base
+    Map.merge(base, net(acc, o))
+  end
+
+  # access write: false → none, a list → it, absent → the session's cwd
+  defp writes(acc, cwd) do
+    case acc["write"] do
+      false -> []
+      nil -> [cwd]
+      true -> [cwd]
+      w -> List.wrap(w)
+    end
+  end
+
+  @doc """
+  Network inputs: network true (or absent) is host net. Off: nothing yet,
+  unless `:egress` is on and `Polianka.Egress` is loaded, then its proxy.
+  """
+  def net(acc, o) do
+    off = acc["network"] in [false, "off"]
+    egress = Map.get(o, :egress, Application.get_env(:polianka, :egress, false))
+    mod = Polianka.Egress
+    if off and egress == true and Code.ensure_loaded?(mod) and function_exported?(mod, :sandbox_args, 2) do
+      policy = acc["egress"] || %{}
+      sock = apply(mod, :sock_path, [o.run])
+      _ = apply(mod, :start_session, [[session: o[:id], run_dir: o.run, sock: sock, policy: policy]])
+      {args, env, prelude} = apply(mod, :sandbox_args, [policy, sock])
+      %{net_args: args, net_env: Map.new(env), prelude: prelude}
+    else
+      %{}
+    end
+  end
+end

@@ -449,7 +449,22 @@ defmodule Polianka.Edge.Runtime do
       cwd: s["cwd"], adopted: if(s["adopted"], do: true)
     ]
     base = if s["cwd"], do: with_policy(base, st, s, s["cwd"], false), else: base
+    base = if s["cwd"], do: Keyword.put(base, :sandbox, sandbox(o, s, base)), else: base
     Keyword.merge(base, o[:session_opts] || []) |> Enum.reject(fn {_, v} -> v == nil end)
+  end
+
+  # the daemon's sandbox (config :polianka, :sandbox): its access, the worktree as repo;
+  # a manager without an access spec writes nothing (like its policy)
+  defp sandbox(o, s, base) do
+    if Polianka.Sandbox.Session.enabled?() do
+      access = cond do
+        is_map(s["access"]) -> s["access"]
+        s["role"] in ["manager", "root"] -> %{"write" => false}
+        true -> %{}
+      end
+      Polianka.Sandbox.Session.input(id: s["id"], access: access, repo: s["cwd"], cwd: s["cwd"], home: base[:home],
+        run: base[:run], git_repos: Enum.reject([o[:repo]], &is_nil/1))
+    end
   end
 
   # prompt? false: policy only (runtime process); the prompt is added by with_prompt/3 in a task
