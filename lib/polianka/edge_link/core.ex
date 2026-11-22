@@ -63,6 +63,9 @@ defmodule Polianka.EdgeLink.Core do
     :exit, {r, _} -> {:error, {:down, r}}
   end
 
+  @doc "The edge whose events referenced blob `sha` (`%{\"sha256\", \"size\"}`), or nil."
+  def blob_source(sha, core \\ __MODULE__), do: call(core, {:blob_source, sha})
+
   @doc false
   def blob_reply(edge, f, core \\ __MODULE__), do: GenServer.cast(core, {:blob_reply, edge, f})
 
@@ -124,6 +127,7 @@ defmodule Polianka.EdgeLink.Core do
         {:reply, {:error, {:store, e}}, st}
 
       {:ok, last, st} ->
+        note_blobs(st, edge, items, last)
         {new_last, nacks} = apply_items(Enum.sort_by(items, & &1["seq"]), edge, last, st)
         st =
           if new_last != last do
@@ -175,6 +179,18 @@ defmodule Polianka.EdgeLink.Core do
   def handle_call({:transfer, sid, edge}, _f, st), do: {:reply, set_owner(st, sid, edge), st}
   def handle_call({:owner, sid}, _f, st), do: {:reply, owner_of(st, sid), st}
   def handle_call(:edges, _f, st), do: {:reply, st.status, st}
+
+  def handle_call({:blob_source, sha}, _f, st) do
+    r = case EventStore.entity_get(st.store, "blob_src", sha) do
+      %{"edge" => e} -> e
+      _ -> nil
+    end
+    {:reply, r, st}
+  rescue
+    _ -> {:reply, nil, st}
+  catch
+    :exit, _ -> {:reply, nil, st}
+  end
 
   def handle_call({:fetch_blob, edge, sha, t}, from, st) do
     cond do
@@ -245,6 +261,23 @@ defmodule Polianka.EdgeLink.Core do
       _ -> st
     end
   end
+
+  # Remember which edge holds each blob its new events reference, so a later reader (blob
+  # controller, report figures) knows whom to `fetch_blob/3` from. First reporter wins.
+  defp note_blobs(st, edge, items, last) do
+    for %{"seq" => n, "ev" => ev} when is_integer(n) and n > last <- items, sha <- blob_refs(ev, []) |> Enum.uniq(),
+        EventStore.entity_get(st.store, "blob_src", sha) == nil,
+        do: EventStore.entity_put(st.store, "blob_src", sha, "edge:" <> edge, %{"edge" => edge, "at" => now()})
+    :ok
+  rescue
+    e -> Logger.warning("edge #{edge}: blob refs not recorded: #{Exception.message(e)}")
+  end
+
+  defp blob_refs(%{"sha256" => sha, "size" => n} = m, acc) when is_binary(sha) and is_integer(n),
+    do: blob_refs(Map.drop(m, ["sha256"]), [sha | acc])
+  defp blob_refs(m, acc) when is_map(m), do: Enum.reduce(Map.values(m), acc, &blob_refs/2)
+  defp blob_refs(l, acc) when is_list(l), do: Enum.reduce(l, acc, &blob_refs/2)
+  defp blob_refs(_, acc), do: acc
 
   # Plan the batch (dedupe, gap stop, ownership), then append each contiguous same-topic run of
   # events in one store call (review S5): one group commit per run instead of per event.

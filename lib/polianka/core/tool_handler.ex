@@ -20,7 +20,8 @@ defmodule Polianka.Core.ToolHandler do
   and the append happen atomically). Options of `start_link/1`: `:name` (default
   `__MODULE__`), `:store` (EventStore server, default `Polianka.EventStore`),
   `:projection` (initial state, default `Projection.new/0`), `:topic` (fallback topic).
-  `handle/2` takes `server:` and, for frames without `"topic"`, `topic:`.
+  `handle/2` takes `server:`, `edge:` (the requesting edge, sets the frame's `"edge"`,
+  which becomes `ctx.edge` and the default hub_spawn host) and, for frames without `"topic"`, `topic:`.
   """
   use GenServer
   alias Polianka.Projection
@@ -37,6 +38,8 @@ defmodule Polianka.Core.ToolHandler do
 
   @doc "Handle one tool_req frame. Returns a ToolResFrame map."
   def handle(frame, opts \\ []) do
+    # `edge:` is the link identity the frame arrived on; it beats whatever the frame claims
+    frame = if is_map(frame) and is_binary(opts[:edge]), do: Map.put(frame, "edge", opts[:edge]), else: frame
     GenServer.call(Keyword.get(opts, :server, __MODULE__), {:handle, frame, opts[:topic]}, opts[:timeout] || 15_000)
   end
 

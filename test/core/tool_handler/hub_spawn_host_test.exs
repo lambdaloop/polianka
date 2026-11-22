@@ -62,6 +62,27 @@ defmodule Polianka.Core.ToolHandler.HubSpawnHostTest do
     refute_received {:pushed, "ws2", _}
   end
 
+  test "Polianka.Tools sets the frame edge from ctx.edge, and core routes the spawn to it", %{core: core, h: h} do
+    link(core, "ws1")
+    link(core, "ws2")
+    me = self()
+    ctx = %{session_id: @root, topic: @topic, edge: "ws2", outbox: fn _ -> :ok end, new_id: fn -> req(5) end,
+            core: fn f, _t -> send(me, {:frame, f}); r = ToolHandler.handle(f, server: h); if r["ok"], do: {:ok, r["details"]}, else: {:error, r["error"] || r["text"]} end}
+    assert {:ok, _} = Polianka.Tools.call(ctx, "hub_spawn", %{"task" => "x", "name" => "n"})
+    assert_receive {:frame, %{"edge" => "ws2"}}
+    assert_receive {:pushed, "ws2", %{"t" => "cmd", "cmd" => %{"op" => "spawn"}}}
+    refute_received {:pushed, "ws1", _}
+  end
+
+  test "handle edge: (link identity) overrides the frame's edge", %{core: core, h: h} do
+    link(core, "ws1")
+    link(core, "ws2")
+    frame = %{"t" => "tool_req", "req_id" => req(6), "tool" => "hub_spawn", "args" => %{"task" => "x"}, "session_id" => @root, "edge" => "ws1"}
+    assert ToolHandler.handle(frame, server: h, edge: "ws2")["ok"]
+    assert_receive {:pushed, "ws2", %{"t" => "cmd", "cmd" => %{"op" => "spawn"}}}
+    refute_received {:pushed, "ws1", _}
+  end
+
   test "an offline host errors with since", %{core: core, h: h} do
     pid = link(core, "ws2")
     ref = Process.monitor(pid)

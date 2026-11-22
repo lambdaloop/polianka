@@ -37,4 +37,68 @@ defmodule PoliankaWeb.BlobControllerTest do
     assert get("/blob/..%2Fetc").status == 404
     assert get("/blob/" <> sha, %{}).status == 302
   end
+
+  describe "lazy edge blobs" do
+    setup %{store: s} do
+      core = :"blob_edge_core_#{System.unique_integer([:positive])}"
+      start_supervised!({Polianka.EdgeLink.Core, name: core, store: s})
+      Application.put_env(:polianka, :edge_core, core)
+      on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
+      %{core: core}
+    end
+
+    defp report(core, edge, seq, bytes) do
+      sha = :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
+      ev = %{"id" => "ev_#{edge}_#{seq}", "type" => "report.figure", "ts" => "2024-11-20T00:00:00Z",
+             "payload" => %{"figures" => [%{"sha256" => sha, "size" => byte_size(bytes)}]}}
+      {:ok, ^seq, []} = Polianka.EdgeLink.Core.events(edge, [%{"seq" => seq, "sid" => "s_#{edge}", "topic" => "tp_b", "ev" => ev}], core)
+      sha
+    end
+
+    # a fake edge link that answers blob_get from `blobs`
+    defp edge(core, name, blobs) do
+      pid = spawn(fn -> serve(core, name, blobs) end)
+      {:ok, _} = Polianka.EdgeLink.Core.register(name, pid, core)
+      pid
+    end
+
+    defp serve(core, name, blobs) do
+      receive do
+        {:edge_push, %{"t" => "blob_get", "ref" => ref, "sha256" => sha}} ->
+          f = case blobs[sha] do
+            nil -> %{"ref" => ref, "sha256" => sha, "error" => "enoent"}
+            b -> %{"ref" => ref, "sha256" => sha, "data" => Base.encode64(b)}
+          end
+          Polianka.EdgeLink.Core.blob_reply(name, f, core)
+          serve(core, name, blobs)
+        _ -> serve(core, name, blobs)
+      end
+    end
+
+    test "a reported, not uploaded blob is fetched from its edge and cached", %{core: core, store: s} do
+      bytes = "figure-bytes"
+      sha = :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
+      pid = edge(core, "ws1", %{sha => bytes})
+      ^sha = report(core, "ws1", 1, bytes)
+      refute Blobs.exists?(sha, store: s)
+      c = get("/blob/" <> sha)
+      assert c.status == 200 and c.resp_body == bytes
+      assert Blobs.exists?(sha, store: s)
+      # cached: served with the edge gone
+      Process.exit(pid, :kill)
+      assert get("/blob/" <> sha).status == 200
+    end
+
+    test "edge offline: fast 404", %{core: core} do
+      pid = edge(core, "ws2", %{})
+      sha = report(core, "ws2", 1, "never uploaded")
+      ref = Process.monitor(pid)
+      Process.exit(pid, :kill)
+      assert_receive {:DOWN, ^ref, _, _, _}
+      Process.sleep(50)
+      {us, c} = :timer.tc(fn -> get("/blob/" <> sha) end)
+      assert c.status == 404
+      assert us < 1_000_000
+    end
+  end
 end

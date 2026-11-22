@@ -3,6 +3,7 @@ defmodule PoliankaWeb.BlobController do
   `/blob/:sha` serves a content-addressed blob (login required), like the TS hub.
   `/blob/:sha/d/:kind` (thumb480, view1600) has no derivative table yet: images fall
   back to the original, like the TS hub does when a derivative is missing.
+  A blob core does not have but an edge reported is fetched lazily from that edge (≤5 s).
   """
   use Phoenix.Controller, formats: []
   alias Polianka.{Blobs, EventStore}
@@ -11,7 +12,7 @@ defmodule PoliankaWeb.BlobController do
 
   def show(conn, %{"sha" => sha}) do
     with true <- Regex.match?(@hex, sha),
-         {:ok, bytes} <- Blobs.get(sha, store: store()) do
+         {:ok, bytes} <- get_or_fetch(sha) do
       mime = mime(sha)
 
       conn
@@ -37,6 +38,25 @@ defmodule PoliankaWeb.BlobController do
     if mime in @inline,
       do: conn,
       else: Plug.Conn.put_resp_header(conn, "content-disposition", ~s(attachment; filename="#{String.slice(sha, 0, 12)}"))
+  end
+
+  # Lazy blobs (§9): an edge event may reference `{sha256, size}` without uploading the bytes.
+  # Fetch them from the reporting edge on demand (cached in the core store by the fetch); an
+  # offline or unknown edge is a fast 404, a slow one gives up after @fetch_ms.
+  @fetch_ms 5_000
+  defp get_or_fetch(sha) do
+    with {:error, _} = miss <- Blobs.get(sha, store: store()) do
+      core = Application.get_env(:polianka, :edge_core, Polianka.EdgeLink.Core)
+      with pid when pid != nil <- GenServer.whereis(core),
+           edge when is_binary(edge) <- Polianka.EdgeLink.Core.blob_source(sha, core),
+           {:ok, _} <- Polianka.EdgeLink.Core.fetch_blob(edge, sha, core: core, timeout: @fetch_ms) do
+        Blobs.get(sha, store: store())
+      else
+        _ -> miss
+      end
+    end
+  catch
+    :exit, _ -> {:error, :unavailable}
   end
 
   defp store, do: Application.get_env(:polianka, :blob_store, EventStore)

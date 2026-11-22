@@ -17,6 +17,8 @@ defmodule Polianka.Tools do
   No callback may raise past us: exceptions and exits are caught and become `{:error, _}`.
 
     * `:session_id` (string), `:topic` (string), `:cwd` (string | nil), `:role` (string | nil).
+    * `:edge` (string): this edge's id, sent as the frame's `"edge"` (default
+      `Polianka.Jcode.Daemon.edge_id/0`); core uses it as the default `hub_spawn` host.
     * `:outbox` `(frame :: map) -> :ok | {:error, term}`: durably queue a `ToolReqFrame`
       (`%{"t" => "tool_req", "req_id" => ulid, "tool", "args", "session_id", "cwd"}`) in
       the edge outbox. `req_id` is the idempotency key: the edge must dedupe on it.
@@ -240,7 +242,9 @@ defmodule Polianka.Tools do
       "tool" => name,
       "args" => args,
       "session_id" => ctx.session_id,
-      "cwd" => ctx[:cwd]
+      "cwd" => ctx[:cwd],
+      # the requesting edge: core's hub_spawn routes host-less spawns to it
+      "edge" => ctx[:edge] || Polianka.Jcode.Daemon.edge_id()
     }
   end
 

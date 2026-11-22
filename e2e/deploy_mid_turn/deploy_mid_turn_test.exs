@@ -11,6 +11,9 @@ defmodule Polianka.E2E.DeployMidTurnTest do
       with the `session_tool_reattach` capability (master >= 899b74eb8a), set by
       PE_JCODE_BIN_REATTACH; skipped otherwise.
 
+  Binary swap: a new jcode binary path configured mid-turn is picked up only after
+  `turn_done` (the turn is not aborted), then the next turn runs on the new daemon.
+
   Each phase is its own BEAM (`e2e/deploy_mid_turn/node.exs`), so the kill is a
   real node death. Private everything: JCODE_HOME/run dirs under /tmp/pe-run,
   JCODE_TEST_SESSION=1, fake LLM test/support/fake_llm.py.
@@ -23,9 +26,9 @@ defmodule Polianka.E2E.DeployMidTurnTest do
   @moduletag timeout: 400_000
 
   @root Path.expand("../..", __DIR__)
-  @bin Path.expand("~/.jcode/builds/versions/3780cbe6c/jcode")
+  @bin System.get_env("PE_JCODE_BIN") || Path.expand("~/.jcode/builds/versions/3780cbe6c/jcode")
 
-  defp run(kill_on, bin) do
+  defp run(kill_on, bin, phases \\ ["a", "b"]) do
     dir = Path.join("/tmp/pe-run", "dmt-#{kill_on}-#{System.unique_integer([:positive])}")
     File.rm_rf!(dir)
     File.mkdir_p!(dir)
@@ -48,12 +51,15 @@ defmodule Polianka.E2E.DeployMidTurnTest do
         cd: @root, env: env, stderr_to_stdout: true)
     end
 
-    {out_a, code_a} = node.("a")
-    {out_b, code_b} = node.("b")
+    [{out_a, code_a}, {out_b, code_b}] =
+      case Enum.map(phases, node) do
+        [one] -> [one, {"", 0}]
+        two -> two
+      end
     System.cmd("kill", ["#{llm_pid}"])
     Polianka.Jcode.Daemon.reap(Path.join(dir, "run"))
     reqs = llm_log |> File.read!() |> String.split("\n", trim: true) |> Enum.map(&JSON.decode!/1)
-    evs = for f <- ["events-a.jsonl", "events-b.jsonl"], l <- String.split(File.read!(Path.join(dir, f)), "\n", trim: true),
+    evs = for p <- phases, f = "events-#{p}.jsonl", l <- String.split(File.read!(Path.join(dir, f)), "\n", trim: true),
               do: JSON.decode!(l)
     %{a: {out_a, code_a}, b: {out_b, code_b}, reqs: reqs, evs: evs, dir: dir}
   end
@@ -84,5 +90,19 @@ defmodule Polianka.E2E.DeployMidTurnTest do
       nil -> IO.puts("skip: set PE_JCODE_BIN_REATTACH to a jcode >= 899b74eb8a")
       bin -> assert_no_aborts(run("tool_start", bin))
     end
+  end
+
+  test "binary swap configured mid-turn happens after turn_done, the turn is not aborted" do
+    r = run("none", @bin, ["swap"])
+    {out, code} = r.a
+    assert code == 0, out
+    assert out =~ "MIDTURN swaps=0"
+    assert out =~ "TURN1_DONE swaps=0"
+    assert out =~ "SWAPPED_AT_IDLE launched_new=true"
+    assert out =~ "DONE"
+    evs = Enum.map(r.evs, & &1["ev"])
+    refute Enum.any?(evs, &(&1 in ["turn_failed", "turn_aborted", "error", "session_errored"])), inspect(evs)
+    assert Enum.count(evs, &(&1 == "turn_done")) == 2
+    assert Enum.any?(r.reqs, &(&1["last_user"] =~ "after-swap"))
   end
 end
