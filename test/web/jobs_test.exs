@@ -8,22 +8,65 @@ defmodule PoliankaWeb.JobsTest do
   @now 1_800_000_000
   defp iso(t), do: t |> DateTime.from_unix!() |> DateTime.to_iso8601()
 
-  @sessions [%{"id" => "n1", "name" => "lead", "topic" => "t1", "status" => "running"},
-             %{"id" => "n2", "name" => "gone", "topic" => "t1", "status" => "stopped"}]
-
-  defp watches, do: [
-    %{"id" => "w1", "owner" => "n1", "name" => "train", "state" => "armed", "pct" => 42.4},
-    %{"id" => "w2", "owner" => "n1", "name" => "old", "state" => "done", "ended_at" => iso(@now - 10)}
+  @sessions [
+    %{"id" => "n1", "name" => "lead", "topic" => "t1", "status" => "running"},
+    %{"id" => "n2", "name" => "gone", "topic" => "t1", "status" => "stopped"}
   ]
 
-  defp subs, do: [
-    %{"id" => "swarm:abc", "node" => "n1", "kind" => "agent", "name" => "worker-1", "status" => "running",
-      "task" => "fix the bug\nmore", "started_at" => iso(@now - 125), "cost_usd" => 0.5},
-    %{"id" => "bg:7", "node" => "n1", "kind" => "task", "name" => "pytest", "status" => "running"},
-    %{"id" => "swarm:old", "node" => "n1", "kind" => "agent", "name" => "done-w", "status" => "done"},
-    %{"id" => "swarm:del", "node" => "n1", "kind" => "agent", "name" => "del", "status" => "running", "deleted" => 1},
-    %{"id" => "swarm:x", "node" => "n2", "kind" => "agent", "name" => "orphan", "status" => "running"}
-  ]
+  defp watches,
+    do: [
+      %{"id" => "w1", "owner" => "n1", "name" => "train", "state" => "armed", "pct" => 42.4},
+      %{
+        "id" => "w2",
+        "owner" => "n1",
+        "name" => "old",
+        "state" => "done",
+        "ended_at" => iso(@now - 10)
+      }
+    ]
+
+  defp subs,
+    do: [
+      %{
+        "id" => "swarm:abc",
+        "node" => "n1",
+        "kind" => "agent",
+        "name" => "worker-1",
+        "status" => "running",
+        "task" => "fix the bug\nmore",
+        "started_at" => iso(@now - 125),
+        "cost_usd" => 0.5
+      },
+      %{
+        "id" => "bg:7",
+        "node" => "n1",
+        "kind" => "task",
+        "name" => "pytest",
+        "status" => "running"
+      },
+      %{
+        "id" => "swarm:old",
+        "node" => "n1",
+        "kind" => "agent",
+        "name" => "done-w",
+        "status" => "done"
+      },
+      %{
+        "id" => "swarm:del",
+        "node" => "n1",
+        "kind" => "agent",
+        "name" => "del",
+        "status" => "running",
+        "deleted" => 1
+      },
+      %{
+        "id" => "swarm:x",
+        "node" => "n2",
+        "kind" => "agent",
+        "name" => "orphan",
+        "status" => "running"
+      }
+    ]
 
   test "badge counts live watch + swarm worker + bg task, not ended/deleted/ended-session rows" do
     b = Jobs.badges(@sessions, true, watches(), subs(), @now)
@@ -38,8 +81,16 @@ defmodule PoliankaWeb.JobsTest do
   end
 
   test "pi sub-agent row silent for a day is not live, a quiet swarm worker still is" do
-    pi = %{"id" => "01a1e5ff", "node" => "n1", "kind" => "agent", "name" => "reader", "status" => "running",
-      "started_at" => iso(@now - 3 * 86_400), "last_activity_at" => iso(@now - 2 * 86_400)}
+    pi = %{
+      "id" => "01a1e5ff",
+      "node" => "n1",
+      "kind" => "agent",
+      "name" => "reader",
+      "status" => "running",
+      "started_at" => iso(@now - 3 * 86_400),
+      "last_activity_at" => iso(@now - 2 * 86_400)
+    }
+
     fresh = %{pi | "id" => "01b", "last_activity_at" => iso(@now - 60)}
     sw = %{pi | "id" => "swarm:q"}
     assert %{"live" => false, "dot" => "stale"} = Jobs.sub(pi, true, @now)
@@ -55,11 +106,43 @@ defmodule PoliankaWeb.JobsTest do
   end
 
   test "tooltip folds after 8 lines" do
-    s = for i <- 1..12, do: %{"id" => "s#{i}", "node" => "n1", "kind" => "agent", "name" => "a#{i}", "status" => "running"}
+    s =
+      for i <- 1..12,
+          do: %{
+            "id" => "s#{i}",
+            "node" => "n1",
+            "kind" => "agent",
+            "name" => "a#{i}",
+            "status" => "running"
+          }
+
     tip = Jobs.badges(@sessions, true, [], s, @now)["n1"].tip
     assert tip =~ "12 sub-agents running"
     assert tip =~ "… +4 more"
     assert length(String.split(tip, "\n")) == 10
+  end
+
+  test "idle workers are counted as idle, not running" do
+    subs = [
+      %{
+        "id" => "swarm:r",
+        "kind" => "agent",
+        "name" => "r",
+        "status" => "running",
+        "live" => true
+      },
+      %{
+        "id" => "swarm:i1",
+        "kind" => "agent",
+        "name" => "i1",
+        "status" => "idle",
+        "live" => true
+      },
+      %{"id" => "swarm:i2", "kind" => "agent", "name" => "i2", "status" => "idle", "live" => true}
+    ]
+
+    assert PoliankaWeb.Read.Jobs.badge([], subs).head == "1 sub-agent running, 2 sub-agents idle"
+    assert PoliankaWeb.Read.Jobs.badge([], tl(subs)).head == "2 sub-agents idle"
   end
 
   test "calm list: running rows, finished folded, links to the sheet" do
@@ -89,13 +172,43 @@ defmodule PoliankaWeb.JobsTest do
 
   test "calm hides removed and duplicate watches, marks quiet jobs" do
     ws = [
-      %{"id" => "a", "owner" => "n1", "name" => "train", "state" => "armed", "last_kind" => "stalled",
-        "last_check_at" => iso(@now - 60), "created_at" => iso(@now - 4000)},
-      %{"id" => "b", "owner" => "n1", "name" => "train", "state" => "done", "ended_at" => iso(@now - 100)},
-      %{"id" => "c", "owner" => "n1", "name" => "gone", "state" => "removed", "ended_at" => iso(@now - 100)}
+      %{
+        "id" => "a",
+        "owner" => "n1",
+        "name" => "train",
+        "state" => "armed",
+        "last_kind" => "stalled",
+        "last_check_at" => iso(@now - 60),
+        "created_at" => iso(@now - 4000)
+      },
+      %{
+        "id" => "b",
+        "owner" => "n1",
+        "name" => "train",
+        "state" => "done",
+        "ended_at" => iso(@now - 100)
+      },
+      %{
+        "id" => "c",
+        "owner" => "n1",
+        "name" => "gone",
+        "state" => "removed",
+        "ended_at" => iso(@now - 100)
+      }
     ]
-    ss = [%{"id" => "swarm:q", "node" => "n1", "kind" => "agent", "name" => "slow", "status" => "running",
-            "started_at" => iso(@now - 3600), "last_activity_at" => iso(@now - 900)}]
+
+    ss = [
+      %{
+        "id" => "swarm:q",
+        "node" => "n1",
+        "kind" => "agent",
+        "name" => "slow",
+        "status" => "running",
+        "started_at" => iso(@now - 3600),
+        "last_activity_at" => iso(@now - 900)
+      }
+    ]
+
     j = Jobs.session_jobs("n1", @sessions, true, ws, ss, @now)
     c = Jobs.calm(j, @now)
     names = Enum.map(c.running, & &1["name"]) |> Enum.sort()
@@ -117,7 +230,15 @@ defmodule PoliankaWeb.JobsTest do
     p = Path.join(System.tmp_dir!(), "jobs_tail_#{System.unique_integer([:positive])}.log")
     File.write!(p, Enum.map_join(1..100, "\n", &"line #{&1}") <> "\n")
     on_exit(fn -> File.rm(p) end)
-    assert {:ok, %{lines: ls, source: "file"}} = PoliankaWeb.Actions.job_tail("n1", %{"jid" => "watch:w", "kind" => "watch", "log_path" => p}, 3, [])
+
+    assert {:ok, %{lines: ls, source: "file"}} =
+             PoliankaWeb.Actions.job_tail(
+               "n1",
+               %{"jid" => "watch:w", "kind" => "watch", "log_path" => p},
+               3,
+               []
+             )
+
     assert ls == ["line 98", "line 99", "line 100"]
   end
 

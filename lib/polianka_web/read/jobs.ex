@@ -57,29 +57,56 @@ defmodule PoliankaWeb.Read.Jobs do
     badge =
       if alert,
         do: String.upcase(kind),
-        else: Map.get(%{"armed" => "RUNNING", "done" => "DONE", "failed" => "FAILED", "expired" => "EXPIRED", "removed" => "REMOVED"}, state, state)
+        else:
+          Map.get(
+            %{
+              "armed" => "RUNNING",
+              "done" => "DONE",
+              "failed" => "FAILED",
+              "expired" => "EXPIRED",
+              "removed" => "REMOVED"
+            },
+            state,
+            state
+          )
 
     word =
-      Map.get(%{"RUNNING" => "running", "DONE" => "done", "FAILED" => "failed", "EXPIRED" => "expired", "REMOVED" => "removed"}, badge,
-        badge |> String.downcase() |> String.replace("_", " "))
+      Map.get(
+        %{
+          "RUNNING" => "running",
+          "DONE" => "done",
+          "FAILED" => "failed",
+          "EXPIRED" => "expired",
+          "REMOVED" => "removed"
+        },
+        badge,
+        badge |> String.downcase() |> String.replace("_", " ")
+      )
 
     ended = unix(g(w, :ended_at)) || unix(g(w, :updated_at)) || 0
     live = state == "armed"
     alert = alert or state == "failed"
 
-    Map.merge(w, %{"badge" => badge, "badge_word" => word, "alert" => alert, "live" => live,
-      "recent" => live or alert or now - ended < keep_ended_s})
+    Map.merge(w, %{
+      "badge" => badge,
+      "badge_word" => word,
+      "alert" => alert,
+      "live" => live,
+      "recent" => live or alert or now - ended < keep_ended_s
+    })
   end
 
   @doc "Decorated watches sorted like the TS hub: alerting, then armed, then the rest; by eta, then name."
   def watches(ws, keep_ended_s \\ @day, now \\ now_s()) do
     ws
     |> Enum.map(&watch(&1, keep_ended_s, now))
-    |> Enum.sort_by(&{cond do
-        &1["alert"] -> 0
-        &1["live"] -> 1
-        true -> 2
-      end, s(g(&1, :eta)) |> then(fn e -> if e == "", do: "~", else: e end), s(g(&1, :name))})
+    |> Enum.sort_by(
+      &{cond do
+         &1["alert"] -> 0
+         &1["live"] -> 1
+         true -> 2
+       end, s(g(&1, :eta)) |> then(fn e -> if e == "", do: "~", else: e end), s(g(&1, :name))}
+    )
   end
 
   @doc "owner -> decorated watches."
@@ -91,13 +118,15 @@ defmodule PoliankaWeb.Read.Jobs do
   @doc "Decorate a subagents row (TS subagents._decorate): live, stale, elapsed_s, task_line, dot."
   def sub(r, online, now \\ now_s()) do
     st = s(g(r, :status))
+
     # pi sub-agent rows are never reconciled by the host (bg:/swarm: rows are): one silent for a day is a
     # leftover of a restarted session, not a running job.
-    lost = st in @live and not String.starts_with?(s(g(r, :id)), ["bg:", "swarm:"]) and
-      (case unix(g(r, :last_activity_at)) || unix(g(r, :started_at)) do
-        nil -> false
-        t -> now - t > @day
-      end)
+    lost =
+      st in @live and not String.starts_with?(s(g(r, :id)), ["bg:", "swarm:"]) and
+        case unix(g(r, :last_activity_at)) || unix(g(r, :started_at)) do
+          nil -> false
+          t -> now - t > @day
+        end
 
     live = st in @live and online and not lost and not truthy?(g(r, :deleted))
     stale = st in @live and (not online or lost)
@@ -108,15 +137,23 @@ defmodule PoliankaWeb.Read.Jobs do
           nil
 
         start ->
-          stop = if live, do: now, else: unix(g(r, :ended_at)) || unix(g(r, :last_activity_at)) || now
+          stop =
+            if live, do: now, else: unix(g(r, :ended_at)) || unix(g(r, :last_activity_at)) || now
+
           max(0, stop - start)
       end
 
     first = g(r, :task) |> s() |> String.trim() |> String.split("\n", parts: 2) |> hd()
     line = if String.length(first) <= 160, do: first, else: String.slice(first, 0, 159) <> "…"
 
-    Map.merge(r, %{"kind" => g(r, :kind) || "agent", "live" => live, "stale" => stale, "elapsed_s" => elapsed,
-      "task_line" => line, "dot" => if(stale, do: "stale", else: st)})
+    Map.merge(r, %{
+      "kind" => g(r, :kind) || "agent",
+      "live" => live,
+      "stale" => stale,
+      "elapsed_s" => elapsed,
+      "task_line" => line,
+      "dot" => if(stale, do: "stale", else: st)
+    })
   end
 
   @doc """
@@ -139,8 +176,13 @@ defmodule PoliankaWeb.Read.Jobs do
   def live_counts(rows) do
     agents = Enum.filter(rows, &(&1["kind"] == "agent" and &1["live"]))
     tasks = Enum.filter(rows, &(&1["kind"] == "task" and &1["live"]))
-    %{agents: length(agents), waiting: Enum.count(agents, &(s(g(&1, :status)) == "idle")), tasks: length(tasks),
-      total: length(agents) + length(tasks)}
+
+    %{
+      agents: length(agents),
+      waiting: Enum.count(agents, &(s(g(&1, :status)) == "idle")),
+      tasks: length(tasks),
+      total: length(agents) + length(tasks)
+    }
   end
 
   # ------------------------------------------------------------------ the badge
@@ -161,11 +203,21 @@ defmodule PoliankaWeb.Read.Jobs do
     if n == 0 do
       nil
     else
-      head =
-        [{w, "watch", "watches"}, {a, "sub-agent", "sub-agents"}, {t, "bg task", "bg tasks"}]
+      {ar, ai} = Enum.split_with(a, &(g(&1, :status) == "running"))
+
+      run =
+        [{w, "watch", "watches"}, {ar, "sub-agent", "sub-agents"}, {t, "bg task", "bg tasks"}]
         |> Enum.reject(fn {l, _, _} -> l == [] end)
         |> Enum.map_join(", ", fn {l, one, many} -> plural(length(l), one, many) end)
-        |> Kernel.<>(" running")
+
+      # idle workers (waiting for a message) are live but not running: say so (Lili, 06:04)
+      head =
+        [
+          run != "" && run <> " running",
+          ai != [] && plural(length(ai), "sub-agent", "sub-agents") <> " idle"
+        ]
+        |> Enum.filter(&is_binary/1)
+        |> Enum.join(", ")
 
       lines =
         [head] ++
@@ -223,10 +275,11 @@ defmodule PoliankaWeb.Read.Jobs do
   @doc "Impure: node -> badge for topic `tid` (reads topic, watches, subagents)."
   def load(tid) do
     with {:ok, %{} = m} <- Pages.read(:topic, [tid]) do
-      ws = case Pages.read(:watches, [tid]) do
-        {:ok, l} when is_list(l) -> l
-        _ -> []
-      end
+      ws =
+        case Pages.read(:watches, [tid]) do
+          {:ok, l} when is_list(l) -> l
+          _ -> []
+        end
 
       badges(m[:sessions] || [], online?(m[:topic]), ws, subagents(tid))
     else
@@ -245,7 +298,9 @@ defmodule PoliankaWeb.Read.Jobs do
         p = s(g(r, :parent))
         if p != "" and MapSet.member?(ids, p), do: p, else: nil
       end)
-      |> Map.new(fn {k, v} -> {k, Enum.sort_by(v, &{s(g(&1, :started_at) || g(&1, :first_seen)), s(g(&1, :id))})} end)
+      |> Map.new(fn {k, v} ->
+        {k, Enum.sort_by(v, &{s(g(&1, :started_at) || g(&1, :first_seen)), s(g(&1, :id))})}
+      end)
 
     walk(kids, nil, 0, MapSet.new())
   end
@@ -253,7 +308,10 @@ defmodule PoliankaWeb.Read.Jobs do
   defp walk(kids, par, level, seen) do
     Enum.flat_map(Map.get(kids, par, []), fn r ->
       id = s(g(r, :id))
-      if MapSet.member?(seen, id), do: [], else: [Map.put(r, "level", level) | walk(kids, id, level + 1, MapSet.put(seen, id))]
+
+      if MapSet.member?(seen, id),
+        do: [],
+        else: [Map.put(r, "level", level) | walk(kids, id, level + 1, MapSet.put(seen, id))]
     end)
   end
 
@@ -272,7 +330,9 @@ defmodule PoliankaWeb.Read.Jobs do
           |> Enum.reject(&MapSet.member?(keep, s(g(&1, :id))))
           |> Enum.sort_by(&s(g(&1, :last_activity_at) || g(&1, :started_at)), :desc)
           |> Enum.reduce_while(keep, fn r, k ->
-            if MapSet.size(k) >= fold_at, do: {:halt, k}, else: {:cont, MapSet.put(k, s(g(r, :id)))}
+            if MapSet.size(k) >= fold_at,
+              do: {:halt, k},
+              else: {:cont, MapSet.put(k, s(g(r, :id)))}
           end)
           |> ancestors(by_id)
 
@@ -281,8 +341,15 @@ defmodule PoliankaWeb.Read.Jobs do
         {rows, []}
       end
 
-    %{rows: shown, folded: folded, total: length(rows), n_running: lc.total, n_agents_running: lc.agents,
-      n_waiting: lc.waiting, n_tasks_running: lc.tasks}
+    %{
+      rows: shown,
+      folded: folded,
+      total: length(rows),
+      n_running: lc.total,
+      n_agents_running: lc.agents,
+      n_waiting: lc.waiting,
+      n_tasks_running: lc.tasks
+    }
   end
 
   defp ancestors(keep, by_id) do
@@ -308,8 +375,15 @@ defmodule PoliankaWeb.Read.Jobs do
     ro = roster(rows)
     recent = Enum.filter(ws, & &1["recent"])
 
-    %{session: sess, online: online, watches: recent, older_jobs: length(ws) - length(recent),
-      subs: ro.rows ++ ro.folded, roster: ro, badge: badge(ws, rows)}
+    %{
+      session: sess,
+      online: online,
+      watches: recent,
+      older_jobs: length(ws) - length(recent),
+      subs: ro.rows ++ ro.folded,
+      roster: ro,
+      badge: badge(ws, rows)
+    }
   end
 
   @doc "Impure: `session_jobs/6` for node `nid` (resolves its topic)."
@@ -317,10 +391,11 @@ defmodule PoliankaWeb.Read.Jobs do
     with {:ok, node} <- Pages.read(:node, [nid]),
          tid when is_binary(tid) <- g(node, :topic),
          {:ok, %{} = m} <- Pages.read(:topic, [tid]) do
-      ws = case Pages.read(:watches, [tid]) do
-        {:ok, l} when is_list(l) -> l
-        _ -> []
-      end
+      ws =
+        case Pages.read(:watches, [tid]) do
+          {:ok, l} when is_list(l) -> l
+          _ -> []
+        end
 
       {:ok, session_jobs(nid, m[:sessions] || [node], online?(m[:topic]), ws, subagents(tid))}
     else
@@ -347,22 +422,42 @@ defmodule PoliankaWeb.Read.Jobs do
     kind = s(g(w, :last_kind))
     last_out = g(w, :last_check_at) || g(w, :updated_at)
 
-    %{"jid" => "watch:" <> s(g(w, :id)), "kind" => "watch", "name" => s(g(w, :name)), "live" => live,
-      "last_line" => last_line(g(w, :last_digest)) || s(g(w, :title)), "pct" => num(g(w, :pct)), "eta" => g(w, :eta),
-      "elapsed_s" => elapsed(g(w, :created_at), if(live, do: nil, else: g(w, :ended_at) || g(w, :updated_at)), now),
-      "quiet" => live and kind in ~w(stalled idle), "alert" => w["alert"] == true,
-      "dot" => cond do
-        w["alert"] -> "failed"
-        live -> "running"
-        true -> s(g(w, :state))
-      end,
-      "status" => w["badge_word"], "started_at" => g(w, :created_at), "last_out_at" => last_out,
-      "command" => g(spec, :check) || g(spec, :cmd), "log_path" => watch_log(spec),
-      "wakes" => g(spec, :wake), "owner" => s(g(w, :owner)), "row" => w}
+    %{
+      "jid" => "watch:" <> s(g(w, :id)),
+      "kind" => "watch",
+      "name" => s(g(w, :name)),
+      "live" => live,
+      "last_line" => last_line(g(w, :last_digest)) || s(g(w, :title)),
+      "pct" => num(g(w, :pct)),
+      "eta" => g(w, :eta),
+      "elapsed_s" =>
+        elapsed(
+          g(w, :created_at),
+          if(live, do: nil, else: g(w, :ended_at) || g(w, :updated_at)),
+          now
+        ),
+      "quiet" => live and kind in ~w(stalled idle),
+      "alert" => w["alert"] == true,
+      "dot" =>
+        cond do
+          w["alert"] -> "failed"
+          live -> "running"
+          true -> s(g(w, :state))
+        end,
+      "status" => w["badge_word"],
+      "started_at" => g(w, :created_at),
+      "last_out_at" => last_out,
+      "command" => g(spec, :check) || g(spec, :cmd),
+      "log_path" => watch_log(spec),
+      "wakes" => g(spec, :wake),
+      "owner" => s(g(w, :owner)),
+      "row" => w
+    }
   end
 
   def job(r, now) do
     id = s(g(r, :id))
+
     kind =
       cond do
         r["kind"] == "task" -> "bg"
@@ -372,26 +467,54 @@ defmodule PoliankaWeb.Read.Jobs do
 
     live = r["live"] == true
     last_out = g(r, :last_activity_at) || g(r, :started_at)
-    quiet_for = case unix(last_out) do
-      nil -> 0
-      t -> now - t
-    end
 
-    line = Enum.find([g(r, :last_line), g(r, :activity), r["task_line"]], &(s(&1) |> String.trim() != ""))
+    quiet_for =
+      case unix(last_out) do
+        nil -> 0
+        t -> now - t
+      end
 
-    %{"jid" => id, "kind" => kind, "name" => job_name(r, id), "live" => live, "last_line" => last_line(line),
-      "pct" => nil, "eta" => nil, "elapsed_s" => r["elapsed_s"], "quiet" => live and quiet_for > @quiet_s,
-      "alert" => r["dot"] == "failed", "dot" => r["dot"], "status" => s(g(r, :status)), "started_at" => g(r, :started_at),
-      "last_out_at" => last_out, "command" => g(r, :command) || r["task_line"], "log_path" => g(r, :log_path),
-      "wakes" => nil, "owner" => s(g(r, :node)), "row" => r}
+    line =
+      Enum.find(
+        [g(r, :last_line), g(r, :activity), r["task_line"]],
+        &(s(&1) |> String.trim() != "")
+      )
+
+    %{
+      "jid" => id,
+      "kind" => kind,
+      "name" => job_name(r, id),
+      "live" => live,
+      "last_line" => last_line(line),
+      "pct" => nil,
+      "eta" => nil,
+      "elapsed_s" => r["elapsed_s"],
+      "quiet" => live and quiet_for > @quiet_s,
+      "alert" => r["dot"] == "failed",
+      "dot" => r["dot"],
+      "status" => s(g(r, :status)),
+      "started_at" => g(r, :started_at),
+      "last_out_at" => last_out,
+      "command" => g(r, :command) || r["task_line"],
+      "log_path" => g(r, :log_path),
+      "wakes" => nil,
+      "owner" => s(g(r, :node)),
+      "row" => r
+    }
   end
 
   defp num(p) when is_number(p), do: p
   defp num(_), do: nil
 
   defp watch_log(spec) do
-    Enum.find_value([g(g(spec, :stalled_when), :log_path), g(g(spec, :progress), :log_path), g(spec, :log_path)],
-      &(is_binary(&1) and &1 != "" and &1))
+    Enum.find_value(
+      [
+        g(g(spec, :stalled_when), :log_path),
+        g(g(spec, :progress), :log_path),
+        g(spec, :log_path)
+      ],
+      &(is_binary(&1) and &1 != "" and &1)
+    )
   end
 
   defp elapsed(start, stop, now) do
@@ -433,10 +556,18 @@ defmodule PoliankaWeb.Read.Jobs do
       |> Enum.filter(&((unix(g(&1["row"], :ended_at)) || unix(&1["last_out_at"]) || now) >= day))
       |> Enum.sort_by(&s(g(&1["row"], :ended_at) || &1["last_out_at"]), :desc)
 
-    run = Enum.sort_by(run, &{if(&1["alert"] or &1["quiet"], do: 0, else: 1), s(&1["started_at"]), &1["name"]})
+    run =
+      Enum.sort_by(
+        run,
+        &{if(&1["alert"] or &1["quiet"], do: 0, else: 1), s(&1["started_at"]), &1["name"]}
+      )
 
-    %{running: run, finished: fin, n_watches_done: Enum.count(fin, &(&1["kind"] == "watch")),
-      n_finished_jobs: Enum.count(fin, &(&1["kind"] != "watch"))}
+    %{
+      running: run,
+      finished: fin,
+      n_watches_done: Enum.count(fin, &(&1["kind"] == "watch")),
+      n_finished_jobs: Enum.count(fin, &(&1["kind"] != "watch"))
+    }
   end
 
   # one watch per (name): the armed one, else the newest
@@ -444,7 +575,10 @@ defmodule PoliankaWeb.Read.Jobs do
     ws
     |> Enum.group_by(&s(g(&1, :name)))
     |> Enum.map(fn {_, l} ->
-      Enum.max_by(l, &{if(&1["live"], do: 1, else: 0), s(g(&1, :updated_at) || g(&1, :created_at))})
+      Enum.max_by(
+        l,
+        &{if(&1["live"], do: 1, else: 0), s(g(&1, :updated_at) || g(&1, :created_at))}
+      )
     end)
   end
 
@@ -477,7 +611,10 @@ defmodule PoliankaWeb.Read.Jobs do
   @doc "A short duration: 45s, 12m, 3h 05m, 2d 4h."
   def fmt_dur(sec) when sec < 60, do: "#{sec}s"
   def fmt_dur(sec) when sec < 3600, do: "#{div(sec, 60)}m"
-  def fmt_dur(sec) when sec < @day, do: "#{div(sec, 3600)}h #{String.pad_leading("#{div(rem(sec, 3600), 60)}", 2, "0")}m"
+
+  def fmt_dur(sec) when sec < @day,
+    do: "#{div(sec, 3600)}h #{String.pad_leading("#{div(rem(sec, 3600), 60)}", 2, "0")}m"
+
   def fmt_dur(sec), do: "#{div(sec, @day)}d #{div(rem(sec, @day), 3600)}h"
 
   @doc "Seconds since an ISO time (nil when unknown)."
@@ -497,21 +634,36 @@ defmodule PoliankaWeb.Read.Jobs do
   def fmt_when(v, now) do
     t =
       cond do
-        is_integer(v) and v > 100_000_000_000 -> div(v, 1000)
-        is_integer(v) -> v
-        is_float(v) and v > 100_000_000_000 -> round(v / 1000)
-        is_float(v) -> round(v)
-        is_binary(v) -> unix(v) || (case Integer.parse(v) do
-          {i, ""} -> if i > 100_000_000_000, do: div(i, 1000), else: i
-          _ -> nil
-        end)
-        true -> nil
+        is_integer(v) and v > 100_000_000_000 ->
+          div(v, 1000)
+
+        is_integer(v) ->
+          v
+
+        is_float(v) and v > 100_000_000_000 ->
+          round(v / 1000)
+
+        is_float(v) ->
+          round(v)
+
+        is_binary(v) ->
+          unix(v) ||
+            case Integer.parse(v) do
+              {i, ""} -> if i > 100_000_000_000, do: div(i, 1000), else: i
+              _ -> nil
+            end
+
+        true ->
+          nil
       end
 
     case t do
-      nil -> to_string(v)
+      nil ->
+        to_string(v)
+
       t ->
         d = t - now
+
         cond do
           abs(d) < 30 -> "now"
           d > 0 -> "in " <> fmt_dur(d)
@@ -523,8 +675,12 @@ defmodule PoliankaWeb.Read.Jobs do
   @doc "Elapsed seconds as the TS hub shows them."
   def fmt_elapsed(nil), do: ""
   def fmt_elapsed(sec) when sec < 60, do: "#{sec}s"
-  def fmt_elapsed(sec) when sec < 3600, do: "#{div(sec, 60)}m #{String.pad_leading("#{rem(sec, 60)}", 2, "0")}s"
-  def fmt_elapsed(sec), do: "#{div(sec, 3600)}h #{String.pad_leading("#{div(rem(sec, 3600), 60)}", 2, "0")}m"
+
+  def fmt_elapsed(sec) when sec < 3600,
+    do: "#{div(sec, 60)}m #{String.pad_leading("#{rem(sec, 60)}", 2, "0")}s"
+
+  def fmt_elapsed(sec),
+    do: "#{div(sec, 3600)}h #{String.pad_leading("#{div(rem(sec, 3600), 60)}", 2, "0")}m"
 
   @doc """
   Display name of a job row. jcode swarm workers (`swarm:session_<name>_<ms>_<hex>`) show their
@@ -532,9 +688,15 @@ defmodule PoliankaWeb.Read.Jobs do
   """
   def job_name(r, id) do
     label = s(g(r, :name))
+
     case swarm_name(s(id)) || swarm_name(s(g(r, :id))) do
-      nil -> if label == "", do: s(id), else: label
-      n -> if label in ["", n] or String.starts_with?(label, "session_"), do: n, else: n <> " · " <> label
+      nil ->
+        if label == "", do: s(id), else: label
+
+      n ->
+        if label in ["", n] or String.starts_with?(label, "session_"),
+          do: n,
+          else: n <> " · " <> label
     end
   end
 
