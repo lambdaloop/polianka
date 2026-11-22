@@ -266,21 +266,91 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-  # hub_send / contact_parent: input.received addressed to another session
+  # hub_send / contact_parent: input.received addressed to another session, and the message
+  # routed to the target's edge as an idempotent rpc command (key = the tool call), as TS root.ts
   def build("hub_send", a, ctx) do
-    case find_session(ctx, a["to"]) do
-      nil -> {:error, "hub_send: unknown session #{a["to"]}"}
-      to -> ok([ev(ctx, 0, "input.received", %{"node" => to["id"], "from" => ctx.session, "actor" => "agent", "text" => a["text"], "as" => a["as"] || "message"})],
-               "Sent to #{to["name"] || to["id"]}.", %{"to" => to["id"], "delivered" => "queued"})
+    to = find_session(ctx, a["to"])
+    text = String.trim(to_string(a["text"] || ""))
+    cond do
+      to == nil -> {:error, "hub_send: unknown session #{a["to"]}"}
+      to["id"] == ctx.session -> {:error, "hub_send: that is you"}
+      to["status"] in ["stopped", "killed"] -> {:error, "hub_send: target_stopped"}
+      to["status"] == "complete" -> {:error, "hub_send: target_complete: #{to["name"]} is marked complete. Reopen it only if Lili asked, else start a new session."}
+      text == "" -> {:error, "hub_send: text required"}
+      true ->
+        me = Db.get(ctx.proj, "sessions", ctx.session)
+        from = (me && (me["name"] || me["id"])) || ctx.session
+        anc = ancestor?(ctx, ctx.session, to["id"])
+        msg = "[from #{from}#{if anc, do: "", else: "; reply with hub_send to \"#{from}\""}] #{text}"
+        as = if a["as"] == "steer", do: "steer", else: "follow_up"
+        case deliver(ctx, to["id"], as, msg) do
+          {:ok, how} ->
+            ok([ev(ctx, 0, "input.received", %{"node" => to["id"], "from" => ctx.session, "actor" => "agent", "text" => text, "as" => as})],
+               "Delivered to #{to["name"] || to["id"]}#{if how == :queued, do: " (queued; it gets it when its host reconnects)", else: ""}. Don't wait or poll; continue or end your turn.",
+               %{"to" => to["id"], "delivered" => to_string(how)})
+          {:error, e} -> {:error, "hub_send: #{e}"}
+        end
     end
   end
 
   def build("contact_parent", a, ctx) do
-    case g(Db.get(ctx.proj, "sessions", ctx.session), "parent") do
+    me = Db.get(ctx.proj, "sessions", ctx.session)
+    reason = if a["reason"] in ~w(blocked fyi done message), do: a["reason"], else: "fyi"
+    case g(me, "parent") do
       nil -> {:error, "contact_parent: this session has no parent"}
       parent ->
-        p = %{"node" => parent, "from" => ctx.session, "actor" => "agent", "text" => a["message"], "reason" => a["reason"], "turn_kind" => a["turn_kind"]}
-        ok([ev(ctx, 0, "input.received", p, a["message"])], "Message sent to your parent.", %{"to" => parent})
+        name = g(me, "name") || ctx.session
+        body = to_string(a["message"] || "")
+        msg =
+          if reason == "message",
+            do: "[polianka] message from #{name} (reply with hub_send to \"#{name}\"):\n#{body}",
+            else: "[polianka] report from #{name} (#{reason}):\n#{body}"
+        # reports for Lili (fyi) stay cards; messages, blocked and done reach the parent agent
+        routed = if reason == "fyi", do: {:ok, :recorded}, else: deliver(ctx, parent, "follow_up", msg)
+        case routed do
+          {:ok, _} ->
+            p = %{"node" => parent, "from" => ctx.session, "actor" => "agent", "text" => body, "reason" => reason, "turn_kind" => a["turn_kind"]}
+            ok([ev(ctx, 0, "input.received", p, body)], "Delivered to your parent. Don't wait or poll; continue other work or end your turn.", %{"to" => parent, "reason" => reason})
+          {:error, e} -> {:error, "contact_parent: #{e}"}
+        end
+    end
+  end
+
+  # the target's edge (session row host, else the link's owner of the session, else the caller's edge);
+  # no edge link (core only / TS-hosted) → the event alone, the TS root delivers it
+  defp deliver(ctx, sid, as, msg) do
+    host = msg_host(ctx, sid)
+    if host == nil do
+      {:ok, :recorded}
+    else
+      cmd = %{"op" => "rpc", "session" => sid, "topic" => ctx.topic, "rpc" => %{"type" => as, "message" => msg}}
+      # durable on core and delivered once; a message waits up to a day for an offline host
+      case EdgeCore.command(host, "msg:" <> ctx.key, cmd, 86_400_000, edge_core()) do
+        {:ok, _} -> {:ok, if(edge_up(host) == :ok, do: :delivered, else: :queued)}
+        {:error, e} -> {:error, "could not deliver via host #{host}: #{inspect(e)}"}
+        other -> {:error, "could not deliver via host #{host}: #{inspect(other)}"}
+      end
+    end
+  end
+
+  defp msg_host(ctx, sid) do
+    row = Db.get(ctx.proj, "sessions", sid)
+    cond do
+      is_binary(g(row, "host")) and g(row, "host") != "" -> row["host"]
+      Process.whereis(edge_core_name()) == nil -> nil
+      is_binary(o = EdgeCore.owner(sid, edge_core())) -> o
+      is_binary(ctx[:edge]) -> ctx[:edge]
+      true -> nil
+    end
+  end
+
+  defp ancestor?(ctx, anc, sid, n \\ 0)
+  defp ancestor?(_ctx, _anc, nil, _), do: false
+  defp ancestor?(_ctx, _anc, _sid, n) when n > 20, do: false
+  defp ancestor?(ctx, anc, sid, n) do
+    case g(Db.get(ctx.proj, "sessions", sid), "parent") do
+      ^anc -> true
+      p -> ancestor?(ctx, anc, p, n + 1)
     end
   end
 

@@ -1,0 +1,77 @@
+defmodule Polianka.Core.ToolHandler.HubSendTest do
+  # global :edge_core app env: not async
+  use ExUnit.Case, async: false
+  alias Polianka.Core.ToolHandler
+  alias Polianka.EdgeLink.Core
+  alias Polianka.EventStore
+
+  @moduletag :tmp_dir
+  @topic "tp_send"
+  @root "s_root"
+
+  setup %{tmp_dir: dir} do
+    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+    core = :"edge_core_#{System.unique_integer([:positive])}"
+    {:ok, _} = Core.start_link(name: core, store: store)
+    Application.put_env(:polianka, :edge_core, core)
+    on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
+    at = "2024-11-20T00:00:00Z"
+    hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
+              "payload" => %{"topic" => %{"id" => @topic, "name" => "send", "root_session" => @root, "host" => "h", "settings" => %{}}}}
+    {:ok, h} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: Polianka.Projection.apply(Polianka.Projection.new(), hello))
+    me = self()
+    pid = spawn(fn -> fwd(me) end)
+    {:ok, _} = Core.register("ws1", pid, core)
+    %{h: h}
+  end
+
+  defp fwd(me) do
+    receive do
+      {:edge_push, f} -> send(me, {:pushed, f}); fwd(me)
+      _ -> fwd(me)
+    end
+  end
+
+  defp req(n), do: "01JD5Z8K7Q" <> String.pad_leading(Integer.to_string(n), 16, "0")
+
+  defp call(h, n, tool, args, from) do
+    ToolHandler.handle(%{"t" => "tool_req", "req_id" => req(n), "tool" => tool, "args" => args, "session_id" => from, "cwd" => "/w", "edge" => "ws1"}, server: h)
+  end
+
+  defp child(h) do
+    assert call(h, 1, "hub_spawn", %{"task" => "x", "name" => "kid"}, @root)["ok"]
+    assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
+    "s_" <> String.downcase(req(1))
+  end
+
+  test "hub_send reaches the target session's edge as a follow-up rpc", %{h: h} do
+    kid = child(h)
+    r = call(h, 2, "hub_send", %{"to" => "kid", "text" => "please rebase"}, @root)
+    assert r["ok"], inspect(r)
+    assert_receive {:pushed, %{"t" => "cmd", "cmd" => %{"op" => "rpc", "session" => ^kid, "rpc" => %{"type" => "follow_up", "message" => m}}}}
+    assert m =~ "please rebase"
+    assert m =~ "[from "
+    # a resent tool call (same req id) is not delivered twice
+    assert call(h, 2, "hub_send", %{"to" => "kid", "text" => "please rebase"}, @root)["ok"]
+    refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
+  end
+
+  test "contact_parent done and message wake the parent; fyi stays a card", %{h: h} do
+    _kid = child(h)
+    kid = "s_" <> String.downcase(req(1))
+    assert call(h, 3, "contact_parent", %{"reason" => "done", "message" => "built it"}, kid)["ok"]
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"type" => "follow_up", "message" => m}}}}
+    assert m =~ "report from kid (done)"
+    assert m =~ "built it"
+    assert call(h, 4, "contact_parent", %{"reason" => "message", "message" => "which branch?"}, kid)["ok"]
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"message" => m2}}}}
+    assert m2 =~ "reply with hub_send"
+    assert call(h, 5, "contact_parent", %{"reason" => "fyi", "message" => "fyi"}, kid)["ok"]
+    refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
+  end
+
+  test "hub_send refuses yourself and unknown targets", %{h: h} do
+    refute call(h, 6, "hub_send", %{"to" => @root, "text" => "x"}, @root)["ok"]
+    refute call(h, 7, "hub_send", %{"to" => "nobody", "text" => "x"}, @root)["ok"]
+  end
+end
