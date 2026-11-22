@@ -68,6 +68,10 @@ defmodule Polianka.Topic.Server do
         # A store read error (timeout, store still :starting, down) is an init failure, never an
         # empty stream: coming up with a partial projection would later be checkpointed at a
         # higher seq and lose ext_seq dedup (review S4). The restart budget applies.
+        # follow appends by other writers (tool handler, edge link core) so live pages update;
+        # subscribe before the replay so nothing committed in between is missed
+        follow(st)
+
         try do
           {:ok, restore(st)}
         catch
@@ -536,7 +540,51 @@ defmodule Polianka.Topic.Server do
     {:noreply, st}
   end
 
+  # another writer committed to this topic: read what we have not folded, in store order
+  def handle_info({:appended, topic, evs}, %{topic: topic} = st) do
+    if Enum.any?(evs, &((&1["seq"] || 0) > st.seq)), do: {:noreply, catch_up(st)}, else: {:noreply, st}
+  end
+
+  def handle_info({:appended, _, _}, st), do: {:noreply, st}
+
+  def handle_info(:resubscribe, st) do
+    follow(st)
+    {:noreply, catch_up(st)}
+  end
+
   def handle_info(_, st), do: {:noreply, st}
+
+  defp follow(st) do
+    if st.store_name == Polianka.EventStore and Process.whereis(Polianka.PubSub) do
+      if Polianka.PubSubSafe.subscribe(Polianka.EventStore.events_channel()) != :ok,
+        do: Process.send_after(self(), :resubscribe, 1_000)
+    end
+
+    :ok
+  end
+
+  defp catch_up(st) do
+    case safe(fn -> st.store.read(st.store_name, st.topic, st.seq, 1000) end) do
+      {:ok, l} when is_list(l) -> catch_up_page(st, l)
+      l when is_list(l) -> catch_up_page(st, l)
+      e ->
+        Logger.warning("topic #{st.topic}: catch-up read failed #{inspect(e, limit: 5)}")
+        st
+    end
+  end
+
+  defp catch_up_page(st, evs) do
+    case Enum.filter(evs, &((&1["seq"] || 0) > st.seq)) do
+      [] ->
+        st
+
+      fresh ->
+        st = Enum.reduce(fresh, st, &fold/2)
+        st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
+        broadcast(st, fresh)
+        catch_up(st)
+    end
+  end
 
   @impl true
   def terminate(_reason, st), do: checkpoint(st)

@@ -98,3 +98,19 @@ if "edge" in roles and System.get_env("POLIANKA_CORE_URL") do
     edge: System.get_env("POLIANKA_EDGE", elem(:inet.gethostname(), 1) |> to_string()),
     token: System.fetch_env!("POLIANKA_EDGE_TOKEN")
 end
+
+# The edge runtime (native topics): applies core commands to this machine's jcode sessions.
+# POLIANKA_REPO gives workers a worktree from its spare pool; POLIANKA_JCODE_BIN pins the binary.
+if "edge" in roles and config_env() != :test do
+  data_dir = System.get_env("POLIANKA_DATA", Path.expand("var/data"))
+  edge_root = Path.join(data_dir, "edge")
+
+  config :polianka, :edge_runtime,
+    root: edge_root,
+    edge: System.get_env("POLIANKA_EDGE", elem(:inet.gethostname(), 1) |> to_string()),
+    home: System.get_env("POLIANKA_JCODE_HOME", Path.join(edge_root, "home")),
+    repo: System.get_env("POLIANKA_REPO"),
+    worktrees_dir: System.get_env("POLIANKA_WORKTREES", Path.expand("var/worktrees"))
+
+  if bin = System.get_env("POLIANKA_JCODE_BIN"), do: config(:polianka, jcode_bin: bin)
+end

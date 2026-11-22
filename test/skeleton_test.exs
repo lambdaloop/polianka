@@ -118,4 +118,24 @@ defmodule Polianka.SkeletonTest do
     start_core()
     assert Process.whereis(Polianka.Core.ToolHandler)
   end
+
+  test "role edge with a runtime config starts the edge runtime before the link, which gets its command handler" do
+    Application.put_env(:polianka, :edge_runtime, root: "/tmp/pe-rt-unused")
+    Application.put_env(:polianka, :edge_link, db: "/tmp/pe-edge-unused.db", url: "ws://127.0.0.1:1/ws/edge", edge: "e", token: "t")
+    on_exit(fn ->
+      Application.delete_env(:polianka, :edge_runtime)
+      Application.delete_env(:polianka, :edge_link)
+    end)
+
+    {:ok, {_flags, specs}} = Polianka.Edge.Supervisor.init(edge: true)
+    ids = Enum.map(specs, & &1.id)
+    rt = Enum.find_index(ids, &(&1 == Polianka.Edge.Runtime))
+    link = Enum.find_index(specs, &match?(%{start: {Polianka.EdgeLink.Client, _, _}}, &1))
+    assert rt && link && rt < link
+    %{start: {_, _, [cfg]}} = Enum.at(specs, link)
+    assert is_function(cfg[:command_handler], 1)
+
+    {:ok, {_flags, lib}} = Polianka.Edge.Supervisor.init(edge: false)
+    refute Enum.any?(lib, &(&1.id == Polianka.Edge.Runtime))
+  end
 end

@@ -13,10 +13,20 @@ defmodule Polianka.Edge.Supervisor do
 
   @impl true
   def init(opts) do
+    edge? = Keyword.get(opts, :edge, false)
+    rt_cfg = Application.get_env(:polianka, :edge_runtime)
+
+    # the runtime starts before the link so the link's command handler finds it
+    runtime = if edge? and is_list(rt_cfg), do: [{Polianka.Edge.Runtime, rt_cfg}], else: []
+
     link =
-      case {Keyword.get(opts, :edge, false), Application.get_env(:polianka, :edge_link)} do
-        {true, cfg} when is_list(cfg) -> [{Polianka.EdgeLink.Client, cfg}]
-        _ -> []
+      case {edge?, Application.get_env(:polianka, :edge_link)} do
+        {true, cfg} when is_list(cfg) ->
+          cfg = if runtime != [], do: Keyword.put_new(cfg, :command_handler, Polianka.Edge.Runtime.handler()), else: cfg
+          [{Polianka.EdgeLink.Client, cfg}]
+
+        _ ->
+          []
       end
 
     # per-machine services (§7): spare worktree pools and warm build slots, only with role edge
@@ -29,7 +39,8 @@ defmodule Polianka.Edge.Supervisor do
       end
 
     children =
-      link ++
+      runtime ++
+        link ++
         machine ++
         [{DynamicSupervisor, name: Polianka.Sessions, strategy: :one_for_one, max_restarts: 100, max_seconds: 10}] ++
         local(opts)
