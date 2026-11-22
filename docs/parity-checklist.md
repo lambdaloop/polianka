@@ -94,15 +94,15 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R15 | Compress/compact nudge (maybeCompact 150k) | missing | visible | host-root | verify |
 | R16 | rpc compact / clear_queue / get_state / get_session_stats / get_available_models / get_messages | partial | visible | host-root | verify |
 | R17 | control.applied pause / hold / pause_all | missing | visible | host-root | verify |
-| R2 | input.received marking for human input (presence credit, lili_note to named children) | partial | visible | host-root | verify |
-| R20 | set_mode + mode.changed + polianka.mode | missing | visible | host-root | verify |
+| R2 | input.received marking for human input (presence credit, lili_note to named children) | done (lane-proot) | visible | host-root | verify |
+| R20 | set_mode + mode.changed + polianka.mode | done (lane-proot) | visible | host-root | verify |
 | R21 | Presence (presence/presence_ping cmds, presence.changed, Presence class) | partial | visible | host-root | verify |
 | R22 | Assumptions (assumption.made, polianka.assumption/override) | missing | visible | host-root | verify |
 | R27 | answer_ask human-only for access/action asks (D51/D71) | partial | visible | host-root | verify |
 | R28 | UI dialogs (ui.dialog_opened/closed, ui_response, askResolvedNotice) | missing | visible | host-root | verify |
-| R3 | input.delivered event | missing | visible | host-root | verify |
+| R3 | input.delivered event | done (lane-proot) | visible | host-root | verify |
 | R31 | delegate cmd (polianka.delegate) | missing | visible | host-root | verify |
-| R38 | topic_settings op (llm_ranking, auto_approve_starts, auto_relaunch) | partial | visible | host-root | verify |
+| R38 | topic_settings op (llm_ranking, auto_approve_starts, auto_relaunch) | done (lane-proot) | visible | host-root | verify |
 | R39 | relaunch_root cmd | missing | visible | host-root | verify |
 | R41 | set_access / grant cmds | partial | visible | host-root | verify |
 | R42 | edit_doc / doc_get + doc.edited + polianka.edit_note | missing | visible | host-root | verify |
@@ -111,7 +111,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R46 | polianka.build_gate / worktree land notice | missing | visible | host-root | verify |
 | R48 | guard.decision emission | partial | visible | host-root | verify |
 | R6 | Wake budget (6 per 14h) + polianka.wake delivery | partial | visible | host-root | verify |
-| R8 | Ledger card in prompt | partial | visible | host-root | verify |
+| R8 | Ledger card in prompt | done (lane-proot) | visible | host-root | verify |
 | R9 | polianka.ledger_refresh / ledger_delta / session_delta | missing | visible | host-root | verify |
 | X12 | TUI-typed prompt → hub transcript | partial | visible | host-tools | verify |
 | X5 | contact_parent reason "done" → session.reported + report.json | partial | visible | host-tools | verify |

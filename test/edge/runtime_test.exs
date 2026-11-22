@@ -325,6 +325,31 @@ defmodule Polianka.Edge.RuntimeTest do
   end
 
   describe "ops" do
+    test "human prompt publishes input.received and input.delivered", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, spawn_cmd("i1"))
+      assert_receive {:fake, {:send_message, "i1", _}}
+      Runtime.handle(rt, %{"op" => "rpc", "session" => "i1", "actor" => "human", "via" => "web", "id" => "c9", "rpc" => %{"type" => "prompt", "message" => "hi"}})
+      assert_receive {:pub, "i1", "t1", %{"type" => "input.received", "payload" => %{"actor" => "human", "text" => "hi", "cmd" => "c9"}}}
+      assert_receive {:pub, "i1", "t1", %{"type" => "input.delivered", "payload" => %{"node" => "i1", "cmd" => "c9"}}}
+    end
+
+    test "topic_settings, set_mode and ledger ops publish their events", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, spawn_cmd("o1"))
+      assert_receive {:fake, {:send_message, "o1", _}}
+      assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "topic_settings", "topic" => "t1", "args" => %{"patch" => %{"auto_relaunch" => false, "bogus" => 1}}})
+      assert_receive {:pub, _, "t1", %{"type" => "topic.settings_changed", "payload" => %{"patch" => p, "from" => %{"auto_relaunch" => nil}}}}
+      assert p == %{"auto_relaunch" => false}
+      assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "topic_settings", "topic" => "t1", "args" => %{"patch" => %{}}})
+      assert %{"mode" => "build"} = Runtime.handle(rt, %{"op" => "set_mode", "session" => "o1", "args" => %{"mode" => "build"}})
+      assert_receive {:pub, "o1", "t1", %{"type" => "mode.changed", "payload" => %{"to" => "build"}}}
+      assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "ledger", "topic" => "t1", "actor" => "human", "args" => %{"op" => "append", "entry" => %{"text" => "use X", "type" => "decision"}}})
+      assert_receive {:pub, _, "t1", %{"type" => "ledger.appended", "payload" => %{"kind" => "entry", "entry" => %{"text" => "use X", "by" => %{"kind" => "human"}}}}}
+      Runtime.handle(rt, %{"op" => "ledger", "topic" => "t1", "args" => %{"op" => "revert", "entry" => %{"id" => "L1"}}})
+      assert_receive {:pub, _, "t1", %{"type" => "ledger.appended", "payload" => %{"kind" => "status", "status" => %{"target" => "L1", "op" => "revert"}}}}
+    end
+
     test "pause stops the daemon and publishes session.paused; resume restarts it", c do
       {_, rt} = start(c)
       Runtime.handle(rt, spawn_cmd("p1"))
