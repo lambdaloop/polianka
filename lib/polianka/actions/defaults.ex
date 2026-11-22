@@ -1,0 +1,59 @@
+defmodule Polianka.Actions.Defaults do
+  @moduledoc """
+  Default deps for `Polianka.Actions.Server`, as external function captures. External funs
+  (`&Mod.fun/arity`) resolve by name at call time, so reloading the Server (or this module)
+  never leaves a running job or the server holding a fun into purged code.
+  """
+  require Logger
+
+  def emit(_type, _sid, _payload, _takeaway), do: :ok
+  def note(_sid, _text, _wake), do: :ok
+  def manager_line(_sid, _text), do: :ok
+  def post(_attrs, _sid), do: nil
+  def who(_sid), do: nil
+  def grants, do: []
+  def create_grant(_attrs), do: nil
+  def log(m), do: Logger.info(m)
+  def now_ms, do: System.system_time(:millisecond)
+  def env, do: Polianka.Actions.Runner.runner_env() |> Enum.to_list()
+
+  @doc "git in `repo` with a hard timeout; `{stdout, exit_code}` (`{\"\", 1}` on error or timeout)."
+  def git(repo, args, timeout_ms \\ 2_000) do
+    case MuonTrap.cmd("git", ["-C", repo | args], stderr_to_stdout: false, timeout: timeout_ms) do
+      {out, code} when is_integer(code) -> {out, code}
+      _ -> {"", 1}
+    end
+  rescue
+    _ -> {"", 1}
+  end
+
+  def deps do
+    %{
+      emit: &__MODULE__.emit/4,
+      note: &__MODULE__.note/3,
+      manager_line: &__MODULE__.manager_line/2,
+      post: &__MODULE__.post/2,
+      who: &__MODULE__.who/1,
+      grants: &__MODULE__.grants/0,
+      create_grant: &__MODULE__.create_grant/1,
+      log: &__MODULE__.log/1,
+      exec: &Polianka.Actions.Runner.default_exec/2,
+      sleep: &Process.sleep/1,
+      now_ms: &__MODULE__.now_ms/0,
+      env: &__MODULE__.env/0,
+      known_repos: nil,
+      git: &__MODULE__.git/2
+    }
+  end
+
+  @doc "Drop deps that are anonymous funs of `mod` (stale after a reload) in favour of the defaults."
+  def refresh(deps, mod) do
+    fresh = deps()
+
+    Map.new(Map.merge(fresh, deps || %{}), fn {k, f} ->
+      if is_function(f) and Function.info(f, :type) == {:type, :local} and Function.info(f, :module) == {:module, mod},
+        do: {k, fresh[k]},
+        else: {k, f}
+    end)
+  end
+end

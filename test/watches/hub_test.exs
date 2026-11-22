@@ -1,0 +1,231 @@
+defmodule Polianka.Watches.HubTest do
+  use ExUnit.Case, async: true
+  alias Polianka.Watches
+  alias Polianka.Watches.Runner
+
+  defp r(out, exit \\ 0), do: %{exit: exit, stdout: out, stderr: "", ms: 1, error: false}
+
+  defp clock(t0 \\ 1_000_000_000) do
+    {:ok, a} = Agent.start_link(fn -> t0 end)
+    {fn -> Agent.get(a, & &1) end, fn d -> Agent.update(a, &(&1 + d)) end}
+  end
+
+  defp start(cfg) do
+    name = :"hub_#{System.unique_integer([:positive])}"
+    me = self()
+
+    base = %{
+      emit: fn t, n, p, tk -> send(me, {:emit, t, n, p, tk}) end,
+      wake: fn o, text, d, mode -> send(me, {:wake, o, text, d, mode}); :delivered end,
+      batch_ms: 20,
+      min_every: 1
+    }
+
+    start_supervised!({Watches, name: name, cfg: Map.merge(base, cfg)})
+    name
+  end
+
+  defp by_cmd(map), do: fn cmd, _, _, _ -> Map.fetch!(map, cmd) end
+  defp spec(name, extra \\ %{}), do: Map.merge(%{name: name, check: "squeue", done_when: %{regex: "DONE"}, fail_when: %{regex: "FAILED"}, wake: "look", every: 60}, extra)
+  defp reg(hub, s, owner \\ "s1"), do: Watches.register(hub, s, %{owner: owner, node: owner})
+
+  test "hub crash keeps armed watches and tripped guards" do
+    hub = start(%{run: by_cmd(%{"squeue" => r("RUNNING"), "bad" => r("FAILED")})})
+    for i <- 1..3, do: {:ok, _, _} = reg(hub, spec("f#{i}", %{check: "bad"}))
+    {:ok, _, _} = reg(hub, spec("live"))
+    assert %{"default" => %{"state" => "tripped"}} = Watches.guards(hub)
+    old = Process.whereis(hub)
+    Process.exit(old, :kill)
+    Process.sleep(50)
+    assert Process.whereis(hub) not in [nil, old]
+    assert [%{"name" => "live"}] = Watches.list(hub)
+    assert %{"default" => %{"state" => "tripped"}} = Watches.guards(hub)
+    # the surviving watch still reaches the new hub (acquire budget and end guard accounting)
+    assert {:ok, _} = Watches.check_now(hub, "live")
+    assert {:error, "name_taken" <> _} = reg(hub, spec("live"))
+  end
+
+  test "runaway hard stop blocks registration and submits" do
+    me = self()
+    hub = start(%{run: by_cmd(%{"bad" => r("FAILED")}), hard_stop: fn g, text -> send(me, {:hard_stop, g, text}) end, guard_config: fn _ -> %{"submit_regex" => "^sbatch"} end})
+    for i <- 1..9, do: {:ok, _, _} = reg(hub, spec("f#{i}", %{check: "bad"}))
+    assert_receive {:hard_stop, "default", text}
+    assert text =~ "hard-stopped"
+    assert_receive {:emit, "watch.guard", _, %{"kind" => "hard", "why" => %{"fail_log" => [_ | _]}}, _}
+    assert {:error, "Blocked" <> _} = reg(hub, spec("f10", %{check: "bad"}))
+    assert %{block: true, hard: true} = Watches.submit_verdict(hub, "sbatch x", "n1")
+    assert %{block: true, hard: true} = Watches.submit_verdict(hub, "sbatch x", "n1")
+    # a hard trip clears only by the manager
+    Watches.on_diagnosis(hub, "s1", "fact", false)
+    assert %{"default" => %{"kind" => "hard"}} = Watches.guards(hub)
+    Watches.on_diagnosis(hub, "mgr", "dead_end", true)
+    assert %{"default" => %{"state" => "ok"}} = Watches.guards(hub)
+  end
+
+  test "advisory submit verdict blocks once per node; invalid regex never matches" do
+    cfgs = %{"default" => %{"submit_regex" => "^sbatch"}, "odd" => %{"submit_regex" => "("}}
+    hub = start(%{run: by_cmd(%{"bad" => r("FAILED")}), guard_config: &cfgs[&1]})
+    for i <- 1..3, do: {:ok, _, _} = reg(hub, spec("f#{i}", %{check: "bad"}))
+    for i <- 1..3, do: {:ok, _, _} = reg(hub, spec("o#{i}", %{check: "bad", guard: "odd"}))
+    assert %{block: true, hard: false, reason: reason} = Watches.submit_verdict(hub, "sbatch run.sh", "n1")
+    assert reason =~ "Advisory"
+    assert %{block: false} = Watches.submit_verdict(hub, "sbatch run.sh", "n1")
+    assert %{block: true} = Watches.submit_verdict(hub, "sbatch run.sh", "n2")
+    assert %{block: false} = Watches.submit_verdict(hub, "ls", "n3")
+    assert %{"odd" => %{"state" => "tripped"}} = Watches.guards(hub)
+    # an owner's own diagnosis clears an advisory trip
+    Watches.on_diagnosis(hub, "s1", "fact", false)
+    assert %{"default" => %{"state" => "ok"}} = Watches.guards(hub)
+  end
+
+  test "stalled and idle alerts" do
+    {now, adv} = clock()
+    run = by_cmd(%{"squeue" => r("RUNNING"), "du" => r("100"), "util" => r("1")})
+    hub = start(%{run: run, now: now})
+    {:ok, _, _} = reg(hub, spec("st", %{stalled_when: %{size_cmd: "du", no_log_growth: 60}, idle_when: %{cmd: "util", threshold: 5, for: 60, grace: 0, every: 1}}))
+    adv.(120_000)
+    {:ok, _} = Watches.check_now(hub, "st")
+    assert_receive {:emit, "watch.event", "s1", %{"kind" => "stalled"}, _}
+    assert_receive {:emit, "watch.event", "s1", %{"kind" => "idle"}, _}
+    assert_receive {:wake, "s1", _, %{"kinds" => kinds}, :steer}, 1000
+    assert "stalled" in kinds
+  end
+
+  test "near_limit and expiry" do
+    {now, adv} = clock()
+    hub = start(%{run: by_cmd(%{"squeue" => r("RUNNING")}), now: now})
+    {:ok, _, _} = reg(hub, spec("lim", %{max_runtime: "1h"}))
+    adv.(31 * 60_000)
+    {:ok, _} = Watches.check_now(hub, "lim")
+    assert_receive {:emit, "watch.event", _, %{"kind" => "near_limit"}, _}
+    adv.(30 * 60_000)
+    {:ok, %{"state" => "expired"}} = Watches.check_now(hub, "lim")
+    assert_receive {:emit, "watch.event", _, %{"kind" => "expired"}, _}
+  end
+
+  test "a stopped owner hands the wake to its parent" do
+    hub = start(%{run: by_cmd(%{"squeue" => r("DONE")}), resolve_owner: fn "s1" -> {"p1", "stopped"}; o -> {o, nil} end})
+    {:ok, _, _} = reg(hub, spec("j"))
+    assert_receive {:wake, "p1", text, _, _}, 1000
+    assert text =~ "re-owned"
+    assert_receive {:emit, "watch.registered", "p1", %{"owner_history" => [%{"owner" => "s1"}]}, nil}
+  end
+
+  test "wakes for an away owner are held, persisted and redelivered on resume" do
+    me = self()
+    {:ok, mode} = Agent.start_link(fn -> :pending_resume end)
+    wake = fn o, text, d, m -> send(me, {:wake_try, o}); (Agent.get(mode, & &1) == :delivered && send(me, {:wake, o, text, d, m})); Agent.get(mode, & &1) end
+    hub = start(%{run: by_cmd(%{"squeue" => r("DONE")}), wake: wake})
+    {:ok, _, _} = reg(hub, spec("j"))
+    assert_receive {:wake_try, "s1"}, 1000
+    assert_receive {:emit, "watch.registered", "s1", %{"state" => "done", "held_wakes" => [%{"kind" => "done"}]}, nil}, 1000
+    Agent.update(mode, fn _ -> :delivered end)
+    Watches.owner_resumed(hub, "s1")
+    assert_receive {:wake, "s1", text, %{"kinds" => ["done"]}, _}, 1000
+    assert text =~ "DONE"
+    assert_receive {:emit, "watch.registered", "s1", %{"held_wakes" => []}, nil}
+  end
+
+  test "held wakes come back from the projection on restore" do
+    hub = start(%{run: by_cmd(%{"squeue" => r("x")})})
+    s = Polianka.Watches.Core.normalize(spec("j"), min_every: 1)
+    row = %{"id" => "w1", "name" => "j", "owner" => "s1", "spec" => JSON.encode!(s), "state" => "done", "created_at" => "2026-01-01T00:00:00Z", "held_wakes" => [%{"kind" => "done", "digest" => "j DONE"}]}
+    assert {:ok, 0} = Watches.restore(hub, [row], [])
+    Watches.owner_resumed(hub, "s1")
+    assert_receive {:wake, "s1", "j DONE", _, _}, 1000
+  end
+
+  test "a slow host wake does not block the hub or the watches" do
+    hub = start(%{run: by_cmd(%{"squeue" => r("DONE"), "q2" => r("RUNNING")}), wake: fn _, _, _, _ -> Process.sleep(5_000); :delivered end, wake_timeout_ms: 100})
+    {:ok, _, _} = reg(hub, spec("a"))
+    Process.sleep(60)
+    {t, {:ok, _, _}} = :timer.tc(fn -> reg(hub, spec("b", %{check: "q2"})) end)
+    assert t < 1_000_000
+    assert_receive {:emit, "watch.registered", "s1", %{"name" => "a", "held_wakes" => [_]}, nil}, 1000
+  end
+
+  test "a crashed watch is reported" do
+    hub = start(%{run: by_cmd(%{"squeue" => r("RUNNING")})})
+    {:ok, _, _} = reg(hub, spec("c"))
+    pid = GenServer.call(hub, {:lookup, "c"})
+    Process.exit(pid, :boom)
+    assert_receive {:emit, "watch.removed", "s1", %{"reason" => "watch process crashed" <> _}, _}
+    assert_receive {:wake, "s1", text, %{"kinds" => ["error"]}, :steer}, 1000
+    assert text =~ "stopped unexpectedly"
+  end
+
+  test "runner: timeout kills the whole process tree" do
+    marker = "100.#{System.unique_integer([:positive])}"
+    res = Runner.run("sleep #{marker} & sleep #{marker}", System.tmp_dir!(), 300, %{})
+    assert res.error and res.exit == nil and res.stderr =~ "timeout"
+    Process.sleep(300)
+    {out, _} = System.cmd("pgrep", ["-f", "sleep #{marker}"])
+    assert out == ""
+  end
+
+  test "runner: bwrap argv" do
+    argv = Runner.check_argv("ls", "/", sandbox: true, bwrap: "/usr/bin/bwrap")
+    assert hd(argv) == "/usr/bin/bwrap"
+    assert "--die-with-parent" in argv and "--unshare-pid" in argv
+    assert Enum.take(argv, -4) == ["--", "bash", "-lc", "ls"]
+    assert ["--tmpfs", "/tmp"] == Enum.slice(argv, Enum.find_index(argv, &(&1 == "--tmpfs")), 2)
+    assert Runner.check_argv("ls", "/", []) == ["bash", "-lc", "ls"]
+  end
+
+  test "a raising wake is retried, then held and redelivered on resume" do
+    me = self()
+    {:ok, mode} = Agent.start_link(fn -> :raise end)
+
+    wake = fn o, text, d, m ->
+      send(me, :wake_try)
+      if Agent.get(mode, & &1) == :raise, do: raise("host down")
+      send(me, {:wake, o, text, d, m})
+      :delivered
+    end
+
+    hub = start(%{run: by_cmd(%{"squeue" => r("DONE")}), wake: wake, batch_ms: 5})
+    {:ok, _, _} = reg(hub, spec("j"))
+    for _ <- 1..3, do: assert_receive(:wake_try, 2000)
+    assert_receive {:emit, "watch.registered", "s1", %{"state" => "done", "held_wakes" => [%{"kind" => "done"}]}, nil}, 1000
+    refute_received {:wake, _, _, _, _}
+    Agent.update(mode, fn _ -> :ok end)
+    Watches.owner_resumed(hub, "s1")
+    assert_receive {:wake, "s1", text, %{"kinds" => ["done"]}, _}, 1000
+    assert text =~ "DONE"
+  end
+
+  test "killing the hub mid-wake still delivers exactly once" do
+    me = self()
+
+    wake = fn o, _text, _d, _m ->
+      send(me, {:wake_started, self()})
+      receive do: (:go -> :ok)
+      send(me, {:wake, o})
+      :delivered
+    end
+
+    hub = start(%{run: by_cmd(%{"squeue" => r("DONE")}), wake: wake})
+    {:ok, _, _} = reg(hub, spec("j"))
+    assert_receive {:wake_started, task}, 1000
+    old = Process.whereis(hub)
+    Process.exit(old, :kill)
+    Process.sleep(50)
+    assert Process.whereis(hub) not in [nil, old]
+    send(task, :go)
+    assert_receive {:wake, "s1"}, 1000
+    Process.sleep(100)
+    refute_received {:wake, _}
+    refute_received {:wake_started, _}
+    assert :sys.get_state(hub).wakes == %{}
+  end
+
+  test "restore twice does not duplicate held wakes" do
+    hub = start(%{run: by_cmd(%{"squeue" => r("x")})})
+    s = Polianka.Watches.Core.normalize(spec("j"), min_every: 1)
+    row = %{"id" => "w1", "name" => "j", "owner" => "s1", "spec" => JSON.encode!(s), "state" => "done", "created_at" => "2026-01-01T00:00:00Z", "held_wakes" => [%{"kind" => "done", "digest" => "j DONE", "at" => "2026-01-01T00:00:00Z"}]}
+    Watches.restore(hub, [row], [])
+    Watches.restore(hub, [row], [])
+    Watches.owner_resumed(hub, "s1")
+    assert_receive {:wake, "s1", "j DONE", _, _}, 1000
+  end
+end

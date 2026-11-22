@@ -1,0 +1,71 @@
+defmodule Polianka.Watches.Runner do
+  @moduledoc """
+  Runs one watch check (ext/src/watch/runner.ts): `bash -lc` under MuonTrap with a hard timeout (the whole process
+  tree dies with it), under the bwrap `check` profile when the sandbox is on. stdout and stderr come back merged in
+  `stdout` (MuonTrap has one pipe); a timeout is reported in `stderr` like TS.
+  """
+
+  @cap 64 * 1024
+
+  def check_argv(cmd, cwd, opts) do
+    if not Keyword.get(opts, :sandbox, false) do
+      ["bash", "-lc", cmd]
+    else
+      real = fn p ->
+        case :file.read_link_all(p) do
+          {:ok, r} -> to_string(r)
+          _ -> if File.exists?(p), do: Path.expand(p), else: nil
+        end
+      end
+
+      rcwd = real.(cwd) || cwd
+      argv = [Keyword.get(opts, :bwrap, "bwrap"), "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc"]
+      argv = if rcwd == "/tmp" or String.starts_with?(rcwd, "/tmp/"), do: argv, else: argv ++ ["--tmpfs", "/tmp"]
+      argv = if c = opts[:config_dir] && real.(opts[:config_dir]), do: argv ++ ["--tmpfs", c], else: argv
+      argv ++ ["--unshare-user", "--unshare-pid", "--share-net", "--die-with-parent", "--chdir", rcwd, "--", "bash", "-lc", cmd]
+    end
+  end
+
+  @doc "Returns `%{exit, stdout, stderr, ms, error}`. Never raises."
+  def run(cmd, cwd, timeout_ms, env, opts \\ []) do
+    # GNU timeout puts the check in its own process group and SIGKILLs the whole group at the deadline, so
+    # backgrounded children (`a & b`) die too; MuonTrap's own (later) timeout is the backstop.
+    secs = :erlang.float_to_binary(max(1, timeout_ms) / 1000, decimals: 3)
+    [exe | args] = [Keyword.get(opts, :timeout_bin, "timeout"), "-s", "KILL", secs | check_argv(cmd, cwd, opts)]
+    t0 = System.monotonic_time(:millisecond)
+    dir = if is_binary(cwd) and File.dir?(cwd), do: cwd, else: System.user_home!()
+
+    res =
+      try do
+        MuonTrap.cmd(exe, args,
+          cd: dir,
+          env: Enum.map(env, fn {k, v} -> {to_string(k), to_string(v)} end),
+          stderr_to_stdout: true,
+          timeout: max(1, round(timeout_ms)) + 2_000
+        )
+      rescue
+        e -> {:spawn_error, Exception.message(e)}
+      end
+
+    ms = System.monotonic_time(:millisecond) - t0
+
+    case res do
+      {:spawn_error, msg} ->
+        %{exit: nil, stdout: "", stderr: msg, ms: ms, error: true}
+
+      {out, :timeout} ->
+        %{exit: nil, stdout: tail(out), stderr: "timeout after #{round(timeout_ms)} ms\n", ms: ms, error: true}
+
+      {out, 137} when ms >= timeout_ms ->
+        %{exit: nil, stdout: tail(out), stderr: "timeout after #{round(timeout_ms)} ms\n", ms: ms, error: true}
+
+      {out, code} when is_integer(code) ->
+        %{exit: code, stdout: tail(out), stderr: "", ms: ms, error: code in [126, 127, 255]}
+    end
+  end
+
+  defp tail(out) do
+    out = if String.valid?(out), do: out, else: :unicode.characters_to_binary(out, :latin1)
+    if byte_size(out) > @cap, do: binary_part(out, byte_size(out) - @cap, @cap), else: out
+  end
+end
