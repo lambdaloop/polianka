@@ -219,12 +219,12 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 34 | Pages | Admin ops /admin/* | partial | hub-pages | open: no route (probe d8bbdc8) |
 | 37 | Pages | Mode sheet, ideas, cycles, prompts | missing | hub-pages | open: no route (probe d8bbdc8) |
 | 49 | Topic head | Online/offline pill, host, model, cost | partial | hub-pages | done ed2d15b |
-| 50 | Topic head | Stale release chip + Relaunch now | partial | hub-pages | open: hello ext_release not projected |
+| 50 | Topic head | Stale release chip + Relaunch now | partial | hub-pages | done 5f2c1f2 |
 | 53 | Topic head | Presence I am here / away / auto | missing | hub-pages | done 382bacb + glue runtime presence |
 | 56 | Topic head | Digest (what happened while away) | missing | hub-pages | open: no route (probe d8bbdc8) |
 | 57 | Topic settings | Auto relaunch toggle | missing | hub-pages | done 382bacb |
 | 58 | Topic settings | Auto-approve routine starts toggle | missing | hub-pages | done 382bacb |
-| 59 | Topic settings | Delegation settings | missing | hub-pages | partial 382bacb (models; glue delegate default) |
+| 59 | Topic settings | Delegation settings | missing | hub-pages | done cbcbd1a (needs glue /tmp/hubui-glue.diff: Actions.set_delegation) |
 | 60 | Topic settings | Per-topic session models | missing | hub-pages | done 382bacb + glue |
 | 64 | Session view | Archived chip (session / topic) | partial | hub-session | done 7b4d247 |
 | 68 | Session view | Delete session | missing | hub-session | left: no core delete op (needs session.deleted + tombstone in core) |
@@ -242,7 +242,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 101 | Cards | Recovery latest/apply | missing | hub-session | left: no recovery briefing/apply in core |
 | 102 | Cards | Guard reset | missing | hub-session | dropped: guard replaced by kernel sandbox |
 | 103 | Cards | Command resend | missing | hub-session | done e163507 |
-| 112 | Settings | Data saver auto/on/off | missing | hub-pages | partial 382bacb (stored toggle; app.js glue needed) |
+| 112 | Settings | Data saver auto/on/off | missing | hub-pages | done 51fec92 |
 | 113 | Settings | Default session models per mode | missing | hub-pages | done 3fac742 |
 | 114 | Settings | Workstations list, add token, revoke | missing | hub-pages | done 382bacb |
 | 115 | Settings | Pair page approve/deny (/pair) | missing | hub-pages | done 56effb7 (main) |
