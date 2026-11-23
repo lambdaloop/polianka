@@ -1092,7 +1092,8 @@ defmodule Polianka.Topic.Server do
     core = Polianka.EdgeLink.Core
 
     case core.command(edge, "topic:" <> id, frame, timeout) do
-      {:ok, _} -> poll_native(core, "topic:" <> id, System.monotonic_time(:millisecond) + timeout, 5)
+      # a resume answers with its first start (the edge waits up to 30 s for it)
+      {:ok, _} -> poll_native(core, "topic:" <> id, System.monotonic_time(:millisecond) + if(frame["op"] == "resume", do: max(timeout, 45_000), else: timeout), 5)
       other -> {:error, other}
     end
   end

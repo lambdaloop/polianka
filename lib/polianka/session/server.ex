@@ -121,6 +121,20 @@ defmodule Polianka.Session.Server do
     end
   end
   def resume(id), do: :gen_statem.call(via(id), :resume, 5_000)
+
+  @doc """
+  Explicit resume (Lili / the manager asked): an errored session's restart budget and
+  backoff are reset, and the call waits up to `timeout` ms for the first start.
+  `:ok` (connected), `{:ok, :starting}` (still starting at the deadline) or
+  `{:error, reason}` with a short reason when the start failed.
+  """
+  def resume_wait(id, timeout \\ 30_000) do
+    :gen_statem.call(via(id), {:resume_wait, timeout}, timeout + 5_000)
+  catch
+    :exit, {:noproc, _} -> {:error, "session not running"}
+    :exit, {:timeout, _} -> {:ok, :starting}
+    :exit, {why, _} -> {:error, "session stopped while starting: #{short_reason(why)}"}
+  end
   def info(id), do: :gen_statem.call(via(id), :info, 5_000)
   @doc "Send a raw jcode request for this session (`%{req: \"cancel\"}`, `set_model`, `soft_interrupt`, ...)."
   def request(id, body), do: :gen_statem.call(via(id), {:request, body}, 5_000)
@@ -254,6 +268,9 @@ defmodule Polianka.Session.Server do
   # so a supervisor restart does not reset it. A missing binary, a bad cwd or a lost adopted session stays parked.
   def handle_event(:enter, _old, :errored, d) do
     Metrics.event(d.id, :errored, %{why: inspect(d.why)})
+    # the session row says errored (with why), never the stale "stopped" of before a resume
+    d = put_status(d, {"errored", short_reason(d.why)})
+    d = reply_waiters(d, {:error, short_reason(d.why)})
     # C40: the final launch failure reports errored (TS setErrored + errored report), once per errored run
     d = if match?({:daemon_start, _}, d.why) and Map.get(d, :errored_attempts, 0) == 0,
           do: fanout(d, %{"ev" => "launch_failed", "reason" => inspect(d.why), "name" => Map.get(d, :name),
@@ -347,14 +364,21 @@ defmodule Polianka.Session.Server do
   def handle_event({:call, from}, {:send_message, text}, st, d) when st in [:connecting, :working, :waiting_ask] do
     d = %{d | follow_ups: :queue.in(text, d.follow_ups)}
     write_state(d, st)
-    {:keep_state, queue_update(d), [{:reply, from, :ok}]}
+    {:keep_state, d |> queue_update() |> mark_queued(st), [{:reply, from, :ok}]}
   end
 
-  # a turn jcode started itself (TUI prompt, swarm/background wake) is running: queue, never collide
+  # a turn jcode started itself (TUI prompt, swarm/background wake) is running: queue, never collide.
+  # A foreign turn that went quiet (no turn_done after a background swarm wait, say) holds nothing:
+  # the message goes out and starts a turn.
   def handle_event({:call, from}, {:send_message, text}, :idle, d) when is_map_key(d, :foreign_turn) and :erlang.map_get(:foreign_turn, d) == true do
-    d = %{d | follow_ups: :queue.in(text, d.follow_ups)}
-    write_state(d, :idle)
-    {:keep_state, queue_update(d), [{:reply, from, :ok}]}
+    if foreign_stale?(d) do
+      Logger.info("session #{d.id}: foreign turn quiet for #{foreign_stale_ms()} ms, sending")
+      handle_event({:call, from}, {:send_message, text}, :idle, Map.put(d, :foreign_turn, false))
+    else
+      d = %{d | follow_ups: :queue.in(text, d.follow_ups)}
+      write_state(d, :idle)
+      {:keep_state, d |> queue_update() |> mark_queued(:idle), [{:reply, from, :ok}]}
+    end
   end
 
   # J10: follow-ups held after a Stop go first, this message joins them (TS send: flush, then send)
@@ -397,10 +421,21 @@ defmodule Polianka.Session.Server do
   def handle_event({:call, from}, {:answer, _}, _st, _d), do: {:keep_state_and_data, [{:reply, from, {:error, :no_question}}]}
 
   def handle_event({:call, from}, :resume, :errored, d) do
-    Budget.reset(d.id)
-    {:next_state, :connecting, Map.put(%{d | daemon_fails: 0, why: nil}, :next_attempt_at, nil),
-     [{:reply, from, :ok}, {{:timeout, :errored_retry}, :cancel}]}
+    {:next_state, :connecting, explicit_reset(d), [{:reply, from, :ok}, {{:timeout, :errored_retry}, :cancel}]}
   end
+
+  # an explicit resume: restart budget and backoff reset, the caller waits for the first start
+  def handle_event({:call, from}, {:resume_wait, t}, :errored, d) do
+    d = d |> explicit_reset() |> add_waiter(from)
+    {:next_state, :connecting, d, [{{:timeout, :errored_retry}, :cancel}, {{:timeout, :resume_wait}, t, :expire}]}
+  end
+
+  def handle_event({:call, from}, {:resume_wait, t}, :connecting, d),
+    do: {:keep_state, add_waiter(d, from), [{{:timeout, :resume_wait}, t, :expire}]}
+
+  def handle_event({:call, from}, {:resume_wait, _}, _st, _d), do: {:keep_state_and_data, [{:reply, from, :ok}]}
+
+  def handle_event({:timeout, :resume_wait}, :expire, _st, d), do: {:keep_state, reply_waiters(d, {:ok, :starting})}
 
   def handle_event({:timeout, :errored_retry}, :retry, :errored, d) do
     Budget.reset(d.id)
@@ -519,7 +554,7 @@ defmodule Polianka.Session.Server do
                        follow_ups: :queue.len(d.follow_ups), errored: d.why && inspect(d.why),
                        next_attempt_at: Map.get(d, :next_attempt_at), errored_attempts: Map.get(d, :errored_attempts, 0),
                        inflight: length(Map.get(d, :inflight, [])),
-                       background: MapSet.to_list(d.bg), daemon_bin: Daemon.launched_bin_id(d.run)})
+                       background: MapSet.to_list(d.bg), daemon_bin: Daemon.launched_bin_id(d.run), busy: busy_why(st, d)})
         |> Map.merge(usage_info(Map.get(d, :turn)))
         |> Map.put(:context, context_usage(Map.get(d, :turn)))
         |> Map.put(:steering, length(Map.get(d, :steers, [])))
@@ -837,6 +872,8 @@ defmodule Polianka.Session.Server do
   defp custom_output(other), do: {"", "unexpected tool result #{inspect(other, limit: 10)}"}
 
   defp connected(d, info, how) do
+    d = reply_waiters(d, :ok)
+    d = if match?({"errored", _}, Map.get(d, :last_status)), do: put_status(d, {"idle", "resumed"}), else: d
     saved = read_state(d) || %{}
     d = %{d | jsid: info.jsid, info: info, pending_tools: info.tools_pending, daemon_fails: 0} |> Map.put(:errored_attempts, 0)
     if Map.get(info, :sent_tools), do: write_tools(d.home, d.id, info.sent_tools)
@@ -1060,6 +1097,10 @@ defmodule Polianka.Session.Server do
   # prompt reaches the hub transcript too.
   defp frame(%{"ev" => "session_status", "status" => "running"} = ev, :idle, d),
     do: {:next_state, :working, fanout(d, ev)}
+  # jcode says the session is idle: a foreign turn that never sent turn_done is over, queued messages go
+  defp frame(%{"ev" => "session_status", "status" => "idle"} = ev, :idle, d) when is_map_key(d, :foreign_turn) and :erlang.map_get(:foreign_turn, d) == true do
+    kick_follow_up(d |> Map.put(:foreign_turn, false) |> request_history() |> fanout(ev))
+  end
   defp frame(%{"ev" => "text_delta"} = ev, _st, d) do
     raw = ev["text"] || ""
     {safe, held} = Polianka.ContextRef.push(Map.get(d, :ctx_held, ""), raw)
@@ -1205,7 +1246,7 @@ defmodule Polianka.Session.Server do
       d = Map.put(d, :busy_wait, true)
       st = if st == :idle, do: :working, else: st
       write_state(d, st)
-      {:next_state, st, queue_update(d)}
+      {:next_state, st, d |> queue_update() |> mark_queued(st)}
     end
   end
 
@@ -1455,10 +1496,15 @@ defmodule Polianka.Session.Server do
   # Turn activity while idle means another client (a TUI on the daemon socket) started a turn:
   # jcode does not send that client's prompt, so read it from the history (again at turn_done).
   @turn_activity ~w(text_delta text_done tool_start tool_exec reasoning_delta session_status message_accepted)
+  defp foreign_activity(d, %{"session_id" => sid}, :idle) when is_binary(sid) and sid != "" and sid != d.jsid and d.jsid != nil, do: d
   defp foreign_activity(d, %{"ev" => e} = ev, :idle) when e in @turn_activity do
-    if Map.get(d, :foreign_turn) == true or (e == "session_status" and ev["status"] != "running"),
-      do: d,
-      else: d |> Map.put(:foreign_turn, true) |> Map.put(:foreign_turn_at, before_now()) |> request_history()
+    cond do
+      e == "session_status" and ev["status"] != "running" -> d
+      Map.get(d, :foreign_turn) == true -> Map.put(d, :foreign_last, now())
+      true ->
+        d |> Map.put(:foreign_turn, true) |> Map.put(:foreign_turn_at, before_now()) |> Map.put(:foreign_last, now())
+          |> request_history()
+    end
   end
   defp foreign_activity(d, _ev, _st), do: d
 
@@ -2105,6 +2151,63 @@ defmodule Polianka.Session.Server do
   def backoff(0, _base), do: 0
   def backoff(n, base), do: min(base * Integer.pow(2, n - 1), 5_000)
   defp now, do: System.monotonic_time(:millisecond)
+
+  defp foreign_stale_ms, do: Application.get_env(:polianka, :session_foreign_stale_ms, 120_000)
+  defp foreign_stale?(d), do: now() - (Map.get(d, :foreign_last) || now()) >= foreign_stale_ms()
+
+  @doc false
+  # why a message sent now would wait instead of starting a turn (nil: it starts one)
+  def busy_why(st, d) do
+    cond do
+      Map.get(d, :busy_wait) -> "jcode reports the agent busy, e.g. a background swarm wait; retrying every #{div(@busy_retry_ms, 1000)} s"
+      st == :idle and Map.get(d, :foreign_turn) == true -> "a turn jcode started itself is running (TUI prompt, swarm or background wake)"
+      st == :idle -> nil
+      st == :working -> "a turn is running; it gets the message when the turn ends"
+      st == :waiting_ask -> "waiting for an answer to its question"
+      st == :connecting -> "starting"
+      st == :errored -> "errored: " <> short_reason(d.why)
+      true -> to_string(st)
+    end
+  end
+
+  # the session row says a message is waiting, and why
+  defp mark_queued(d, st) do
+    case busy_why(st, d) do
+      nil -> d
+      why ->
+        cur = case Map.get(d, :last_status) do {s, _} when is_binary(s) -> s; _ -> if(st == :idle, do: "idle", else: "working") end
+        sd = {cur, "queued: busy (#{why})"}
+        if sd == Map.get(d, :last_status), do: d, else: put_status(d, sd)
+    end
+  end
+
+  defp explicit_reset(d) do
+    Budget.reset(d.id)
+    %{d | daemon_fails: 0, why: nil} |> Map.put(:next_attempt_at, nil) |> Map.put(:errored_attempts, 0)
+  end
+
+  defp add_waiter(d, from), do: Map.update(d, :resume_waiters, [from], &[from | &1])
+
+  defp reply_waiters(d, r) do
+    for w <- Map.get(d, :resume_waiters, []), do: :gen_statem.reply(w, r)
+    Map.delete(d, :resume_waiters)
+  end
+
+  @doc false
+  # one line for a person: the refusal text of an ensure/daemon failure, not the nested tuple
+  def short_reason(why) do
+    t =
+      case why do
+        {:daemon_start, w} -> short_reason(w)
+        {:error, w} -> short_reason(w)
+        {:ensure_failed, m} when is_binary(m) -> m
+        {tag, m} when is_atom(tag) and is_binary(m) -> "#{tag}: #{m}"
+        m when is_binary(m) -> m
+        a when is_atom(a) and a != nil -> Atom.to_string(a)
+        other -> inspect(other, limit: 8)
+      end
+    if String.length(t) > 200, do: String.slice(t, 0, 199) <> "…", else: t
+  end
 
   defp launch_retry_ms, do: Application.get_env(:polianka, :session_launch_retry_ms, 1_500)
 

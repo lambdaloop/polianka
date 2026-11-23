@@ -98,8 +98,6 @@ defmodule Polianka.Sandbox do
     inp = Map.new(inp)
     acc = access(inp)
     repo = realpath_loose(inp.repo, fs)
-    home = realpath_loose(inp.home, fs)
-    config = realpath_loose(inp.config_dir, fs)
     cwd = realpath_loose(inp.cwd, fs)
     writes =
       for(w <- acc["write"], do: %{path: realpath_loose(bind_of(w, repo, fs), fs), kind: :write, entry: w, by: :agent, why: "write #{w}"}) ++

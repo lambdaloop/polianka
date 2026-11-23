@@ -363,8 +363,11 @@ defmodule Polianka.Core.ToolHandler.Tools do
         case deliver(ctx, to["id"], as, msg) do
           {:ok, how} ->
             ok([ev(ctx, 0, "input.received", %{"node" => to["id"], "from" => ctx.session, "actor" => "agent", "text" => text, "as" => as})],
-               "Delivered to #{to["name"] || to["id"]}#{if how == :queued, do: " (queued; it gets it when its host reconnects)", else: ""}. Don't wait or poll; continue or end your turn.",
-               %{"to" => to["id"], "delivered" => to_string(how)})
+               case busy_note(to) do
+                 nil -> "Delivered to #{to["name"] || to["id"]}#{if how == :queued, do: " (queued; it gets it when its host reconnects)", else: ""}. Don't wait or poll; continue or end your turn."
+                 why -> "queued: #{to["name"] || to["id"]} is busy (#{why}); it gets your message when that ends. Don't wait or poll; continue or end your turn."
+               end,
+               %{"to" => to["id"], "delivered" => to_string(how)} |> then(&if(w = busy_note(to), do: Map.put(&1, "queued", w), else: &1)))
           {:error, e} -> {:error, "hub_send: #{e}"}
         end
     end
@@ -791,7 +794,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     ss = ss |> Enum.sort_by(& &1["id"]) |> Enum.map(&(Map.take(&1, ~w(id name status status_detail parent)) |> Map.put("jobs", Map.get(jobs, &1["id"], []))))
     line = fn x ->
       js = Enum.map_join(x["jobs"], ", ", &"#{&1["name"]} (#{&1["status"]})")
-      "#{x["name"]} (#{x["id"]}) #{x["status"]}" <> if(js == "", do: "", else: " · jobs: " <> js)
+      "#{x["name"]} (#{x["id"]}) #{status_text(x)}" <> if(js == "", do: "", else: " · jobs: " <> js)
     end
     ok([], ss |> Enum.map(line) |> Enum.join("\n") |> default("No sessions."), %{"sessions" => ss})
   end
@@ -1611,6 +1614,35 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
+  # an explicit resume waits for the host's answer (its first start, bounded ~30 s on the edge): a start
+  # failure comes back as "resume failed: <reason>", not as a resume that failed in the background
+  # The wait itself runs after the tool's commands are pushed, outside the handler (see
+  # ToolHandler.await_resumes/2): here the resume is only registered as one to wait for.
+  defp resume_cmd(ctx, sid, idem, cmd) do
+    case edge_cmd(ctx, sid, idem, cmd) do
+      {:ok, :sent} = ok -> Process.put(:pk_await, [idem | Process.get(:pk_await, [])]); ok
+      other -> other
+    end
+  end
+
+  @doc false
+  def resume_ack_ms, do: Application.get_env(:polianka, :resume_ack_ms, 40_000)
+
+  @doc "Waits for an edge command's answer: :ok, {:error, reason}, or :pending at the deadline."
+  def await_ack(core, idem, deadline) do
+    st = try do EdgeCore.command_status(idem, core) catch _, _ -> nil end
+    case st do
+      %{"status" => "applied", "result" => %{"accepted" => false} = r} -> {:error, to_string(r["error"] || "resume failed")}
+      %{"status" => "applied"} -> :ok
+      %{"status" => "failed", "result" => r} -> {:error, to_string((is_map(r) && r["error"]) || "resume failed")}
+      %{"status" => "expired"} -> {:error, "resume failed: the host did not answer"}
+      _ ->
+        if System.monotonic_time(:millisecond) >= deadline,
+          do: :pending,
+          else: (Process.sleep(100); await_ack(core, idem, deadline))
+    end
+  end
+
   # C3 (children.ts plan): an explicit model resolves against the available models (exact provider/id,
   # id, then fragment); unknown -> model_unavailable. No catalog (nil / []) or another harness's
   # provider/id passes through: the host validates its own.
@@ -1657,7 +1689,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     # before any follow-up, which then queues behind the relaunch on the same durable link
     relaunch = rec["status"] in ["complete", "stopped", "killed", "paused", "errored"]
     routed =
-      with {:ok, _} <- (if relaunch, do: edge_cmd(ctx, rec["id"], "reopen:#{ctx.key}:#{rec["id"]}",
+      with {:ok, _} <- (if relaunch, do: resume_cmd(ctx, rec["id"], "reopen:#{ctx.key}:#{rec["id"]}",
                           %{"op" => "resume", "session" => rec["id"], "topic" => ctx.topic, "reason" => "reopened", "actor" => actor}),
                         else: {:ok, :live}) do
         if text, do: deliver(ctx, rec["id"], "follow_up", text), else: {:ok, :recorded}
@@ -2247,6 +2279,23 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   # Lili asked (the manager says so with lili_asked: true): relaunch a stopped session from its session
   # file (edge resume, like hub_session reopen) and queue the message behind the relaunch.
+  @doc false
+  # why a message to this session waits (its row's queued detail, a running turn or question), nil when it starts a turn
+  def busy_note(%{"status_detail" => "queued: busy (" <> rest}), do: String.trim_trailing(rest, ")")
+  def busy_note(%{"status" => "working"}), do: "working on a turn"
+  def busy_note(%{"status" => "asking"}), do: "waiting for an answer"
+  def busy_note(%{"status" => "starting"}), do: "starting"
+  def busy_note(_), do: nil
+
+  @doc false
+  # an errored session says why ("errored: <short reason>"), a busy one what holds its messages
+  def status_text(%{"status" => "errored"} = x), do: "errored" <> detail_suffix(x["status_detail"])
+  def status_text(%{"status" => st, "status_detail" => "queued" <> _ = d}), do: "#{st} (#{d})"
+  def status_text(x), do: to_string(x["status"])
+
+  defp detail_suffix(d) when is_binary(d) and d != "", do: ": " <> d
+  defp detail_suffix(_), do: ""
+
   defp resume_and_send(ctx, to, text, a) do
     me = Db.get(ctx.proj, "sessions", ctx.session)
     from = (me && (me["name"] || me["id"])) || ctx.session
@@ -2254,7 +2303,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     as = if a["as"] == "steer", do: "steer", else: "follow_up"
 
     routed =
-      with {:ok, _} <- edge_cmd(ctx, to["id"], "resume:#{ctx.key}:#{to["id"]}",
+      with {:ok, _} <- resume_cmd(ctx, to["id"], "resume:#{ctx.key}:#{to["id"]}",
                                %{"op" => "resume", "session" => to["id"], "topic" => ctx.topic, "reason" => "resumed (Lili asked)", "actor" => "human", "via" => "manager"}) do
         deliver(ctx, to["id"], as, msg)
       end

@@ -426,4 +426,40 @@ defmodule Polianka.Session.ServerTest do
       assert Server.resume_note(false, [], nil, []) == nil
     end
   end
+  test "an explicit resume of an errored session resets the budget and waits for its start", %{id: id, opts: opts} do
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+    for _ <- 1..5 do
+      wait(fn -> status(id) == :idle end)
+      pid = server_pid(id)
+      Process.exit(pid, :kill)
+      wait(fn -> server_pid(id) not in [nil, pid] and status(id) != nil end)
+    end
+    wait(fn -> status(id) == :errored end)
+    assert {"errored", _} = :sys.get_state(Server.via(id)) |> elem(1) |> Map.get(:last_status)
+    assert :ok = Server.resume_wait(id, 5_000)
+    assert status(id) == :idle
+    assert Polianka.Session.Budget.failures(id) == []
+    assert {"idle", "resumed"} = :sys.get_state(Server.via(id)) |> elem(1) |> Map.get(:last_status)
+  end
+
+  test "an explicit resume whose start fails returns the failure", %{id: id, home: home, opts: opts} do
+    File.write!(Path.join(home, "polianka-session.json"), JSON.encode!(%{"jsid" => "session_gone_3"}))
+    {:ok, _} = Supervisor.start(Keyword.put(opts, :adopted, true))
+    wait(fn -> status(id) == :errored end)
+    assert {"errored", why} = :sys.get_state(Server.via(id)) |> elem(1) |> Map.get(:last_status)
+    assert why =~ "attach_failed"
+    assert {:error, e} = Server.resume_wait(id, 5_000)
+    assert e =~ "attach_failed"
+    assert status(id) == :errored
+    assert Server.resume_wait("st-none-#{id}", 100) == {:error, "session not running"}
+  end
+
+  test "short_reason: the refusal text, not the nested tuple" do
+    why = {:daemon_start, {:error, {:ensure_failed, "refusing writable bind /p (write /p/**): live state (Polianka.Sandbox.Blocklist)"}}}
+    assert Server.short_reason(why) == "refusing writable bind /p (write /p/**): live state (Polianka.Sandbox.Blocklist)"
+    assert Server.short_reason({:attach_failed, "gone"}) == "attach_failed: gone"
+    assert String.length(Server.short_reason(String.duplicate("x", 500))) == 200
+  end
+
 end
