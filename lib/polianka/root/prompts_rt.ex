@@ -42,6 +42,9 @@ defmodule Polianka.Root.PromptsRt do
     Ledger.card(fold(st), node_info(st, sid), label, to_num(budget), st["now"])
   end
 
+  @doc "The task card's ledger slice for `sid` (TS children.ts spawn: ledger.slice(ni, task, [], null, 1000))."
+  def slice_for(st, sid, task), do: Ledger.slice(fold(st), node_info(st, sid), to_string(task || ""), [], nil, 1000)
+
   def with_actions(st, sid, card) do
     case (st["actions"] || %{})[sid] do
       a when a in [nil, ""] -> card

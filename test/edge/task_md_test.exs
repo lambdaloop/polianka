@@ -39,4 +39,29 @@ defmodule Polianka.Edge.TaskMdTest do
     assert PromptsRt.presence_section(Map.put(st, "presence_ping_at", 990_000), "s_1") =~ "Lili is PRESENT"
     assert PromptsRt.presence_section(Map.put(st, "presence_ping_at", 1), "s_1") =~ "Lili is AWAY"
   end
+
+  @tag :tmp_dir
+  test "task.md gets the task-relevant ledger slice (TS ledger.slice)", %{tmp_dir: d} do
+    alias Polianka.Root.PromptsRt
+    lines = [
+      %{"kind" => "entry", "id" => "L1", "type" => "dead_end", "text" => "parser rewrite in rust failed", "tags" => []},
+      %{"kind" => "entry", "id" => "L2", "type" => "fact", "text" => "the parser lives in lib/parse", "tags" => []},
+      %{"kind" => "entry", "id" => "L3", "type" => "fact", "text" => "unrelated cooking notes", "tags" => []},
+      %{"kind" => "entry", "id" => "L4", "type" => "question", "text" => "which tokenizer?", "fields" => %{}},
+      %{"kind" => "entry", "id" => "L5", "type" => "fact", "text" => "pinned parser rule", "pinned" => true}
+    ]
+    st = %{"root_sid" => "r", "children" => [%{"id" => "s_1", "parent" => "r"}], "ledger_lines" => lines}
+    sl = PromptsRt.slice_for(st, "s_1", "speed up the parser")
+    assert sl =~ "Relevant notes:\n"
+    assert sl =~ "- dead_end parser rewrite in rust failed [L1]"
+    assert sl =~ "- fact the parser lives in lib/parse [L2]"
+    assert sl =~ "- question which tokenizer? [L4]"
+    refute sl =~ "L3"
+    refute sl =~ "L5"
+    assert PromptsRt.slice_for(%{st | "ledger_lines" => []}, "s_1", "x") == ""
+
+    s = %{"id" => "s_1", "name" => "kid", "role" => "builder", "spawn" => %{"task" => "speed up the parser"}}
+    assert :ok = Runtime.write_task_md(s, d, sl)
+    assert File.read!(Path.join(d, "dev/sessions/kid/task.md")) =~ "## Relevant ledger entries\nRelevant notes:\n- dead_end"
+  end
 end

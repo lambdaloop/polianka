@@ -1696,12 +1696,14 @@ defmodule Polianka.Edge.Runtime do
     sid = s["id"]
     opts0 = session_opts(st, s)
     m = mod(st)
+    root = st.roots[s["topic"]]
+    kids = root_children(st, s["topic"])
 
     Task.Supervisor.start_child(Polianka.Tasks, fn ->
       r =
         try do
           with {:ok, cwd} <- workdir(topic_repo(o, st, s), st.root, s),
-               :ok <- write_task_md(s, cwd),
+               :ok <- write_task_md(s, cwd, ledger_slice(root, kids, s)),
                opts = opts0 |> Keyword.put(:cwd, cwd) |> with_policy(st, Map.put(s, "cwd", cwd), cwd),
                {:ok, _} <- started(start_fun(o).(opts)) do
             # J46: a spawn's model/thinking (an adopted session: the ones the TS host ran it with)
@@ -1732,18 +1734,32 @@ defmodule Polianka.Edge.Runtime do
   # TS children.ts: the task card lives in <cwd>/dev/sessions/<name>/task.md (<polianka_task>);
   # written once (a relaunch keeps a card Lili may have edited)
   @doc false
-  def write_task_md(s, cwd) do
+  def write_task_md(s, cwd, ledger \\ nil) do
     with true <- is_map(s["spawn"]) and s["role"] not in ["manager", "root"] and is_binary(s["name"]),
          path = task_md_path(s, cwd),
          false <- File.exists?(path) do
       branch = if String.contains?(cwd, "/worktrees/"), do: "pe/" <> s["id"]
       File.mkdir_p!(Path.dirname(path))
-      File.write!(path, Prompts.task_md(s["name"], s["spawn"], role: s["role"], cwd: cwd, branch: branch))
+      File.write!(path, Prompts.task_md(s["name"], s["spawn"], role: s["role"], cwd: cwd, branch: branch, ledger: ledger))
     end
     :ok
   rescue
     e -> Logger.warning("edge runtime: task.md for #{s["id"]}: #{Exception.message(e)}"); :ok
   end
+
+  # TS children.ts spawn: the task-relevant ledger slice goes in task.md ("" / nil: none)
+  defp ledger_slice(root, kids, s) when is_pid(root) and is_map(s) do
+    with %{} = view <- Polianka.Root.Server.root_view(root, kids),
+         t when t != "" <- Polianka.Root.PromptsRt.slice_for(view, s["id"], get_in(s, ["spawn", "task"])) do
+      t
+    else
+      _ -> nil
+    end
+  catch
+    _, _ -> nil
+  end
+
+  defp ledger_slice(_, _, _), do: nil
 
   defp task_md_path(s, cwd), do: Path.join([cwd, "dev/sessions", s["name"] || s["id"], "task.md"])
 

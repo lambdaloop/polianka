@@ -246,6 +246,43 @@ defmodule Polianka.Root.Ledger do
     if n < 3, do: MapSet.new(), else: MapSet.new(0..(n - 3), &String.slice(t, &1, 3))
   end
 
+  @doc """
+  Task-card slice (ledger.ts slice, 03 §4.4): dead ends and key/accepted results of the
+  thread or tags, then entries whose text shares words (> 3 letters) with the task, then
+  open (non-main) questions; budgeted in tokens. "" when nothing is relevant.
+  """
+  def slice(fold, n, task, tags \\ [], thread \\ nil, budget \\ 1000) do
+    eff = effective(fold, n)
+    f = &(&1["fields"] || %{})
+    rel = Enum.filter(eff, fn e ->
+      (e["type"] == "dead_end" or (e["type"] == "result" and (truthy(f.(e)["key"]) or f.(e)["review_status"] == "accepted"))) and
+        ((thread != nil and e["thread"] == thread) or Enum.any?(e["tags"] || [], &(&1 in tags)))
+    end)
+    words = norm_text(task) |> String.split(" ") |> Enum.filter(&(String.length(&1) > 3)) |> MapSet.new()
+    scored =
+      eff
+      |> Enum.reject(&(truthy(&1["pinned"]) or &1 in rel))
+      |> Enum.map(fn e -> {e, norm_text(e["text"]) |> String.split(" ") |> Enum.count(&MapSet.member?(words, &1))} end)
+      |> Enum.filter(&(elem(&1, 1) > 0))
+      |> Enum.sort_by(&elem(&1, 1), :desc)
+      |> Enum.take(12)
+      |> Enum.map(&elem(&1, 0))
+    qs = Enum.filter(eff, &(&1["type"] == "question" and not truthy(f.(&1)["main"]) and (thread == nil or &1["thread"] == thread)))
+
+    {out, _} =
+      Enum.reduce_while(rel ++ scored ++ qs, {[], 0}, fn e, {out, total} ->
+        l = "- #{e["type"]} #{e["text"]} [#{e["id"]}]"
+        t = tok(l)
+        cond do
+          total + t > budget -> {:halt, {out, total}}
+          l in out -> {:cont, {out, total + t}}
+          true -> {:cont, {out ++ [l], total + t}}
+        end
+      end)
+
+    if out == [], do: "", else: Enum.join(["Relevant notes:" | out], "\n")
+  end
+
   @doc "Trigram Jaccard similarity of two texts (ledger.ts trigramJaccard)."
   def trigram_jaccard(a, b) do
     {x, y} = {trigrams(a), trigrams(b)}
