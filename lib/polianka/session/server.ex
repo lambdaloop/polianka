@@ -1552,9 +1552,13 @@ defmodule Polianka.Session.Server do
     case Polianka.Root.Compact.decide(tokens, limit, Map.get(d, :compact_state)) do
       {:compact, cs} ->
         Logger.info("session #{d.id}: context #{tokens} >= #{limit} tokens: compacting")
-        if Map.get(d, :conn) && Map.get(d, :jsid),
-          do: Conn.cast(d.conn, %{req: "compact", session_id: d.jsid, instructions: @compact_instr})
-        Map.put(d, :compact_state, cs)
+        if Map.get(d, :conn) && Map.get(d, :jsid) do
+          Conn.cast(d.conn, %{req: "compact", session_id: d.jsid, instructions: @compact_instr})
+          Map.put(d, :compact_state, cs)
+        else
+          # nothing was sent: not busy (a later settled turn tries again)
+          d
+        end
       {:skip, cs} -> Map.put(d, :compact_state, cs)
     end
   end

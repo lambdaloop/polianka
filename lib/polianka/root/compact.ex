@@ -5,8 +5,13 @@ defmodule Polianka.Root.Compact do
   Polianka compacts its own sessions once they settle above `compact_at_tokens` (topic setting,
   default 150k, 0 = leave it to the model host). A compaction that could not get under the limit is
   not retried until the context grew again by a quarter of the limit. State is a plain map
-  `%{"busy" => bool, "after" => tokens}` (hot-load safe).
+  `%{"busy" => bool, "busy_at" => ms, "before" => tokens, "after" => tokens}` (hot-load safe).
+  A compaction with no `compacted` reply within #{div(10 * 60_000, 60_000)} min is presumed lost, so
+  `busy` never sticks; one that reports no size counts as not having shrunk (`after` = `before`).
   """
+
+  @busy_timeout_ms 10 * 60_000
+  def busy_timeout_ms, do: @busy_timeout_ms
 
   @default 150_000
   def default, do: @default
@@ -25,15 +30,22 @@ defmodule Polianka.Root.Compact do
   end
 
   @doc "At a settled turn: `{:compact, state}` (state marked busy) or `{:skip, state}`."
-  def decide(tokens, limit, state \\ %{}, idle? \\ true) do
+  def decide(tokens, limit, state \\ %{}, idle? \\ true, now \\ System.system_time(:millisecond)) do
     state = state || %{}
     cond do
-      not is_number(limit) or limit <= 0 or state["busy"] == true or not idle? or not is_number(tokens) -> {:skip, state}
+      not is_number(limit) or limit <= 0 or busy?(state, now) or not idle? or not is_number(tokens) -> {:skip, state}
       tokens < max(limit, (state["after"] || 0) + limit / 4) -> {:skip, state}
-      true -> {:compact, Map.put(state, "busy", true)}
+      true -> {:compact, Map.merge(state, %{"busy" => true, "busy_at" => now, "before" => tokens})}
     end
   end
 
+  # busy without a timestamp (state from before the timeout existed) also counts as lost
+  defp busy?(%{"busy" => true} = s, now), do: is_integer(s["busy_at"]) and now - s["busy_at"] < @busy_timeout_ms
+  defp busy?(_, _), do: false
+
   @doc "A compaction finished (`after` = estimated tokens after, nil on failure)."
-  def done(_state, after_tokens), do: %{"busy" => false, "after" => (is_number(after_tokens) && after_tokens) || 0}
+  def done(state, after_tokens) do
+    before = is_map(state) && state["before"]
+    %{"busy" => false, "after" => (is_number(after_tokens) && after_tokens) || (is_number(before) && before) || 0}
+  end
 end
