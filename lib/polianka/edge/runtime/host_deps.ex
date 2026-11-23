@@ -21,7 +21,9 @@ defmodule Polianka.Edge.Runtime.HostDeps do
       note: &__MODULE__.note/3,
       manager_line: &__MODULE__.manager_line/2,
       post: &__MODULE__.post/2,
-      who: &__MODULE__.who/1
+      who: &__MODULE__.who/1,
+      # the topic's standing action grants (edge projection of grant.changed), incl. the settings all-actions grant
+      grants: &Defaults.grants/1
     })
   end
 

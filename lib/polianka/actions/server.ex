@@ -87,6 +87,7 @@ defmodule Polianka.Actions.Server do
       file: Path.join(rt_dir, "actions.json"),
       dev_dir: Keyword.get(opts, :dev_dir, Path.join(repo, ".pi/dev")),
       root_sid: Keyword.get(opts, :root_sid),
+      topic: Keyword.get(opts, :topic),
       deps: deps,
       runs: [],
       queued: [],
@@ -104,7 +105,7 @@ defmodule Polianka.Actions.Server do
 
   @impl true
   def code_change(_old, st, _extra) do
-    base = %{runs: [], queued: [], cards: %{}, grant_uses: %{}, keys: [], live: %{}, tasks: %{}, root_sid: nil}
+    base = %{runs: [], queued: [], cards: %{}, grant_uses: %{}, keys: [], live: %{}, tasks: %{}, root_sid: nil, topic: nil}
     st = Map.merge(base, st)
     {:ok, %{st | deps: Polianka.Actions.Defaults.refresh(st[:deps], __MODULE__)}}
   end
@@ -419,8 +420,16 @@ defmodule Polianka.Actions.Server do
 
   # ------------------------------------------------------------------ grants
 
+  # grants dep: arity 1 gets the topic (so one topic's grants never cover another's), arity 0 the legacy list
+  defp grants(st) do
+    case st.deps[:grants] do
+      f when is_function(f, 1) -> call(st, :grants, [st[:topic]])
+      _ -> call(st, :grants, [])
+    end
+  end
+
   defp find_grant(st, name, values, mode, sid) do
-    Enum.find_value(call(st, :grants, []) || [], fn g ->
+    Enum.find_value(grants(st) || [], fn g ->
       f = g["fields"] || %{}
       used = st.grant_uses[g["id"]] || 0
       f = if f["max_uses"] != nil, do: Map.put(f, "uses_left", to_num(f["max_uses"]) - used), else: f
@@ -432,7 +441,7 @@ defmodule Polianka.Actions.Server do
     uses = (st.grant_uses[id] || 0) + 1
     st = %{st | grant_uses: Map.put(st.grant_uses, id, uses)} |> save()
     cls = Decl.grant_class()
-    f = Enum.find_value(call(st, :grants, []) || [], %{}, fn g -> if g["id"] == id, do: g["fields"] || %{} end)
+    f = Enum.find_value(grants(st) || [], %{}, fn g -> if g["id"] == id, do: g["fields"] || %{} end)
     any? = @any_action in (get_in(f, ["scope", "actions"]) || [])
     name = case who(st, sid) do %{name: n} -> n; _ -> sid end
     # a wildcard grant is "run actions without a tap": the audit line says so (its Undo revokes the grant)
@@ -494,6 +503,8 @@ defmodule Polianka.Actions.Server do
         %{"cls" => Decl.grant_class(), "scope" => scope, "when" => wh, "session" => sid, "ask" => ask_id, "via" => "card", "allows" => describe_grant(scope),
           "expires_at" => when_expiry(wh, st)}
       end
+
+    attrs = if st[:topic], do: Map.put(attrs, "topic", st[:topic]), else: attrs
 
     try do
       call(st, :create_grant, [attrs])

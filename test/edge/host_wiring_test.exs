@@ -17,6 +17,12 @@ defmodule Polianka.Edge.HostWiringTest do
     defp note(m), do: (send(:persistent_term.get({__MODULE__, :test}), {:fake, m}); :ok)
   end
 
+  test "hosts give Actions.Server the topic and topic-scoped action grants" do
+    deps = Polianka.Edge.Runtime.HostDeps.actions()
+    assert is_function(deps.grants, 1)
+    assert Function.info(deps.grants, :type) == {:type, :external}
+  end
+
   setup do
     root = Path.join(System.tmp_dir!(), "pe-hostwire-#{System.unique_integer([:positive])}")
     repo = Path.join(root, "repo")
