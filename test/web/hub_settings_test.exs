@@ -1,0 +1,57 @@
+defmodule PoliankaWeb.HubSettingsTest do
+  use ExUnit.Case, async: false
+  import ExUnit.CaptureLog
+  alias PoliankaWeb.HubSettings
+
+  setup do
+    dir = Path.join(System.tmp_dir!(), "hubsettings-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    old = Application.get_env(:polianka, HubSettings)
+    Application.put_env(:polianka, HubSettings, path: Path.join(dir, "web_settings.json"))
+
+    on_exit(fn ->
+      if old, do: Application.put_env(:polianka, HubSettings, old), else: Application.delete_env(:polianka, HubSettings)
+      File.rm_rf(dir)
+    end)
+
+    {:ok, dir: dir}
+  end
+
+  test "concurrent saves of different keys all survive" do
+    1..40
+    |> Enum.map(fn i -> Task.async(fn -> HubSettings.update("k#{i}", nil, fn _ -> Process.sleep(2); i end) end) end)
+    |> Enum.each(&Task.await(&1, 30_000))
+
+    m = HubSettings.all()
+    assert for(i <- 1..40, do: m["k#{i}"]) == Enum.to_list(1..40)
+  end
+
+  test "concurrent updates of one counter are serialized" do
+    1..30
+    |> Enum.map(fn _ -> Task.async(fn -> HubSettings.update("n", 0, &(&1 + 1)) end) end)
+    |> Enum.each(&Task.await(&1, 30_000))
+
+    assert HubSettings.get("n") == 30
+  end
+
+  test "a corrupt file is kept aside and the last good settings are used", %{dir: dir} do
+    HubSettings.put("a", 1)
+    HubSettings.put("b", 2)
+    File.write!(HubSettings.path(), "{not json")
+    assert HubSettings.get("a") == 1
+
+    log = capture_log(fn -> HubSettings.put("c", 3) end)
+    assert log =~ "unusable"
+    assert HubSettings.all() == %{"a" => 1, "b" => 2, "c" => 3}
+    assert [aside] = Path.wildcard(Path.join(dir, "web_settings.json.corrupt-*"))
+    assert File.read!(aside) == "{not json"
+  end
+
+  test "a corrupt file with no last good copy is never overwritten", %{dir: dir} do
+    File.write!(HubSettings.path(), "[1,2]")
+
+    capture_log(fn -> assert_raise RuntimeError, ~r/no last good/, fn -> HubSettings.put("c", 3) end end)
+    assert File.read!(HubSettings.path()) == "[1,2]"
+    assert [_] = Path.wildcard(Path.join(dir, "web_settings.json.corrupt-*"))
+  end
+end
