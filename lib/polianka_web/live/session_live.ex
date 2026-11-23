@@ -603,10 +603,12 @@ defmodule PoliankaWeb.SessionLive do
     # rows carry Lili's "[Lili · <date> <time>Z]" header (Session.Server.lili_mark): compare without it
     text = String.trim(String.replace(to_string(text), ~r/\A\[Lili · [^\]]*\]\s*/u, ""))
     pt = String.trim(to_string(p[:text] || ""))
+    # a row written before this send is an earlier message with the same text ("hello" twice), never this one
+    recent = not (is_integer(p[:at]) and is_integer(ms)) or ms >= p[:at] - 10_000
     cond do
-      pt == "" -> false
+      pt == "" or not recent -> false
       text == pt -> true
-      is_integer(p[:at]) and is_integer(ms) and ms >= p[:at] - 10_000 -> String.contains?(text, pt)
+      is_integer(p[:at]) and is_integer(ms) -> String.contains?(text, pt)
       true -> false
     end
   end

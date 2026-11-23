@@ -168,6 +168,22 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert has_element?(lv2, "#e-pend-k-h.entry.user", "read")
   end
 
+  test "sending the same text again: one bubble, the earlier identical row is not taken for it", %{conn: conn} do
+    on_exit(fn -> :persistent_term.erase({StubRead, :extra}) end)
+    old = DateTime.utc_now() |> DateTime.add(-3600) |> DateTime.to_iso8601()
+    :persistent_term.put({StubRead, :extra}, [%{entry_id: "8", kind: "user", text: "hello", ts: old}])
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> form("#composer-n1", %{"text" => "hello"}) |> render_submit(%{"as" => "send", "idem" => "k-hh"})
+    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    assert has_element?(lv, "#e-pend-k-hh.pend")
+    now = DateTime.utc_now() |> DateTime.to_iso8601()
+    :persistent_term.put({StubRead, :extra}, [%{entry_id: "8", kind: "user", text: "hello", ts: old}, %{entry_id: "9", kind: "user", text: "[Lili · 2026-11-23 22:02Z]\nhello", ts: now}])
+    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    assert has_element?(lv, "#e-8") and has_element?(lv, "#e-pend-k-hh.entry.user")
+    refute has_element?(lv, "#e-9")
+    refute has_element?(lv, ".pend")
+  end
+
   test "a failed send tells the browser so the optimistic echo can be rolled back", %{conn: conn} do
     {:ok, lv, _} = live(conn, "/n/n1")
     lv |> form("#composer-n1", %{"text" => "boom"}) |> render_submit(%{"as" => "send", "idem" => "k-f"})
