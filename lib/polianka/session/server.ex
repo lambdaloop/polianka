@@ -1504,10 +1504,7 @@ defmodule Polianka.Session.Server do
   # that are only system-reminder blocks.
   def harness_row?(t) do
     n = Polianka.Tools.HumanInput.norm(t)
-    n == "" or String.starts_with?(n, ["[polianka", "[from ", "[Background Task", "**Background task**",
-      "🐝 **Swarm", "[lane updated by coordinator]", "trace: "]) or
-      Regex.match?(~r/^Agent \S+ finished their work/, n) or
-      Regex.match?(~r/^(DM|Broadcast|Message) from \S+( in \S+)?:/, n)
+    n == "" or Polianka.Notice.start?(n)
   end
 
   @doc false
