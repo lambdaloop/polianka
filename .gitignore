@@ -10,3 +10,4 @@ priv/bin/
 /.pixi
 /deps
 /_build
+/dev/worktrees/

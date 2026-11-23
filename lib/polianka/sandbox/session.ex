@@ -32,7 +32,7 @@ defmodule Polianka.Sandbox.Session do
   @doc """
   Input map. Opts: `:id`, `:access` (map, string or atom keys), `:repo`
   (default cwd), `:cwd`, `:home` (jcode home), `:run`, `:git_repos`,
-  `:user_home`, `:config_dir`, `:landlock`, `:egress`, `:role`.
+  `:user_home`, `:config_dir`, `:landlock`, `:egress`, `:role`, `:worktree_dirs`.
   Raises `Polianka.Sandbox.Error` when the access asks for sandbox `none`
   and `none_allowed?/1` is false for `:role`.
   """
@@ -42,7 +42,7 @@ defmodule Polianka.Sandbox.Session do
     acc = Map.new(o[:access] || %{}, fn {k, v} -> {to_string(k), v} end)
     if none?(acc) and not none_allowed?(o[:role]),
       do: raise(Polianka.Sandbox.Error, "refusing sandbox none for #{o[:role] || "a child"} session #{o[:id]} (set config :polianka, :allow_sandbox_none)")
-    acc = Map.put(acc, "write", Enum.uniq(writes(acc, cwd) ++ own_dirs(o, cwd)))
+    acc = Map.put(acc, "write", Enum.uniq(writes(acc, cwd) ++ own_dirs(o, cwd) ++ worktree_dirs(o)))
     acc = Map.put(acc, "data_write", List.wrap(acc["data_write"]))
     user_home = o[:user_home] || System.user_home!()
     base = %{
@@ -75,6 +75,11 @@ defmodule Polianka.Sandbox.Session do
   def own_dirs(o, cwd) do
     Polianka.Access.own_dirs(o[:name], [o[:topic_root], cwd])
     |> Enum.filter(fn d -> File.mkdir_p(d) == :ok end)
+  end
+
+  @doc "Worktree dirs (`:worktree_dirs`, `<repo>/dev/worktrees`), created when missing so the bind works."
+  def worktree_dirs(o) do
+    o |> Map.get(:worktree_dirs, []) |> List.wrap() |> Enum.filter(fn d -> is_binary(d) and File.mkdir_p(d) == :ok end)
   end
 
   # access write: false → none, a list → it, absent → the session's cwd

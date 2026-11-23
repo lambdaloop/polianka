@@ -5,7 +5,7 @@ defmodule Polianka.Tools.Worktree do
   `ext/src/runtime/root.ts:4680-4695,4838-4906`.
 
   Layout (as in TS): the root folder `root` holds `dev/`; worktrees live in
-  `<root>/dev/worktrees/<name>` on branch `polianka/wt/<topic>/<name>`; the registry is
+  `<repo>/dev/worktrees/<name>` (in the repo it belongs to) on branch `polianka/wt/<topic>/<name>`; the registry is
   `<root>/dev/topics/<topic>/worktrees.json` (`polianka.worktrees/1`), merges are logged to
   `merges.jsonl` next to it, and land/merge hold the lock dir `<root>/dev/.land.lock`.
 
@@ -109,9 +109,8 @@ defmodule Polianka.Tools.Worktree do
         cwd = ctx[:cwd] || File.cwd!()
         dir = if args["repo"], do: Path.expand(to_string(args["repo"]), cwd), else: cwd
         w = create(ctx, %{name: s(args["name"]), base: args["base"], purpose: args["purpose"], owner: sid, cwd: dir})
-        rel = Path.relative_to(w["path"], root(ctx))
-        repo_rel = case Path.relative_to(w["repo"], root(ctx)) do r when r in ["", "."] -> "."; r -> r end
-        {"Worktree #{w["name"]} created at #{rel} (repo #{repo_rel}) on branch #{w["branch"]} (base #{short(w["base_commit"])}). It is writable now (no restart): cd #{rel} and edit/test there; node_modules and hub/.pixi are linked. Commit with hub_worktree{op:\"commit\", name:\"#{w["name"]}\", message}, and when tests pass hub_worktree{op:\"land\", name:\"#{w["name"]}\", tests:\"<what you ran>\"}.",
+        path = w["path"]
+        {"Worktree #{w["name"]} created at #{path} (repo #{w["repo"]}) on branch #{w["branch"]} (base #{short(w["base_commit"])}). It is writable now (no restart): cd #{path} and edit/test there; node_modules and hub/.pixi are linked. Commit with hub_worktree{op:\"commit\", name:\"#{w["name"]}\", message}, and when tests pass hub_worktree{op:\"land\", name:\"#{w["name"]}\", tests:\"<what you ran>\"}.",
          w}
 
       "commit" ->
@@ -190,7 +189,9 @@ defmodule Polianka.Tools.Worktree do
   end
 
   defp dev(ctx), do: Path.join(root(ctx), "dev")
-  defp wt_root(ctx), do: Path.join(dev(ctx), "worktrees")
+  # worktrees live in the repo they belong to: <repo>/dev/worktrees/<name>
+  @doc false
+  def wt_dir(repo), do: Path.join([repo, "dev", "worktrees"])
   defp topic_dir(ctx), do: Path.join([dev(ctx), "topics", ctx.topic])
   defp reg_file(ctx), do: Path.join(topic_dir(ctx), "worktrees.json")
   defp branch_of(ctx, name), do: "polianka/wt/#{ctx.topic}/#{name}"
@@ -307,7 +308,7 @@ defmodule Polianka.Tools.Worktree do
     unless purpose in @purposes, do: fail("bad_purpose", "purpose: one of #{Enum.join(@purposes, ", ")}")
     if get(ctx, name), do: fail("exists", "worktree #{name} already exists (hub_worktree{op:\"list\"})")
     repo = resolve_repo(ctx, a[:cwd])
-    path = Path.join(wt_root(ctx), name)
+    path = Path.join(wt_dir(repo), name)
     if File.exists?(path), do: fail("exists", "#{path} already exists on disk")
     b = a[:base] || "HEAD"
     base =
@@ -316,7 +317,7 @@ defmodule Polianka.Tools.Worktree do
         {:error, e} -> fail("bad_base", "base #{b} is not a commit: #{detail(e)}")
       end
     branch = branch_of(ctx, name)
-    File.mkdir_p!(wt_root(ctx))
+    File.mkdir_p!(wt_dir(repo))
     from_spare = add_tree(ctx, repo, path, branch, base)
     w = %{"name" => name, "path" => path, "branch" => branch, "base_commit" => base, "owner" => a[:owner], "purpose" => purpose,
       "created_at" => DateTime.utc_now() |> DateTime.to_iso8601(), "repo" => repo, "last_commit" => nil, "suggestion" => nil,
@@ -842,7 +843,7 @@ defmodule Polianka.Tools.Worktree do
       %{removed: false, dirty: true, files: dirty}
     else
       if exists do
-        trash = Path.join(wt_root(ctx), ".trash")
+        trash = Path.join(Path.dirname(w["path"]), ".trash")
         dest = Path.join(trash, "#{w["name"]}-#{System.unique_integer([:positive])}")
         File.mkdir_p(trash)
         case File.rename(w["path"], dest) do

@@ -2128,7 +2128,30 @@ defmodule Polianka.Edge.Runtime do
       end
       Polianka.Sandbox.Session.input(id: s["id"], access: access, repo: troot || s["cwd"], cwd: s["cwd"], home: base[:home],
         run: base[:run], role: s["role"], name: s["name"], topic_root: troot,
-        git_repos: Enum.reject([o[:repo]], &is_nil/1))
+        git_repos: Enum.reject([o[:repo]], &is_nil/1),
+        worktree_dirs: worktree_dirs(access, troot, s["topic"]))
+    end
+  end
+
+  # hub_worktree create puts worktrees in <repo>/dev/worktrees of the topic folder's repo or an
+  # approved project root: those dirs are bound writable up front, so a new worktree is
+  # writable at once, with no access card and no relaunch (sessions that may write at all)
+  @doc false
+  def worktree_dirs(access, troot, topic) do
+    if is_map(access) and access["write"] == false do
+      []
+    else
+      roots =
+        try do
+          if is_binary(topic), do: Polianka.ProjectRoots.for_topic(topic), else: []
+        rescue
+          _ -> []
+        end
+
+      ([troot] ++ roots)
+      |> Enum.filter(&(is_binary(&1) and File.dir?(Path.join(&1, ".git"))))
+      |> Enum.map(&Polianka.Tools.Worktree.wt_dir/1)
+      |> Enum.uniq()
     end
   end
 

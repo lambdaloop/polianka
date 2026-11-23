@@ -47,8 +47,8 @@ defmodule Polianka.Tools.WorktreeTest do
 
   test "create, commit, diff, land: main fast-forwards and the worktree is removed", %{ctx: ctx, repo: repo, root: root} do
     assert {:ok, %{"text" => t}} = wt(ctx, %{"op" => "create", "name" => "fix1"})
-    assert t =~ "Worktree fix1 created at dev/worktrees/fix1"
-    path = Path.join([root, "dev", "worktrees", "fix1"])
+    assert t =~ "Worktree fix1 created at #{Path.join([repo, "dev", "worktrees", "fix1"])} (repo #{repo})"
+    path = Path.join([repo, "dev", "worktrees", "fix1"])
     assert git!(path, ~w(rev-parse --abbrev-ref HEAD)) == "polianka/wt/t1/fix1"
     assert_received {:emit, "worktree.changed", "s1", "created"}
     File.write!(Path.join(path, "b.txt"), "b\n")
@@ -87,7 +87,7 @@ defmodule Polianka.Tools.WorktreeTest do
 
   test "land conflict aborts and leaves main untouched", %{ctx: ctx, repo: repo, root: root} do
     {:ok, _} = wt(ctx, %{"op" => "create", "name" => "cf"})
-    path = Path.join([root, "dev", "worktrees", "cf"])
+    path = Path.join([repo, "dev", "worktrees", "cf"])
     File.write!(Path.join(path, "a.txt"), "x\n")
     {:ok, _} = wt(ctx, %{"op" => "commit", "name" => "cf", "message" => "x"})
     File.write!(Path.join(repo, "a.txt"), "y\n")
@@ -102,7 +102,7 @@ defmodule Polianka.Tools.WorktreeTest do
 
   test "merge main into a worktree, and ownership is enforced", %{ctx: ctx, repo: repo, root: root} do
     {:ok, _} = wt(ctx, %{"op" => "create", "name" => "m1"})
-    path = Path.join([root, "dev", "worktrees", "m1"])
+    path = Path.join([repo, "dev", "worktrees", "m1"])
     File.write!(Path.join(path, "w.txt"), "w\n")
     {:ok, _} = wt(ctx, %{"op" => "commit", "name" => "m1", "message" => "w"})
     File.write!(Path.join(repo, "m.txt"), "m\n")
@@ -118,9 +118,9 @@ defmodule Polianka.Tools.WorktreeTest do
     assert e2 =~ "into must be one of your worktrees"
   end
 
-  test "remove refuses dirty, then removes", %{ctx: ctx, root: root} do
+  test "remove refuses dirty, then removes", %{ctx: ctx, repo: repo} do
     {:ok, _} = wt(ctx, %{"op" => "create", "name" => "r1"})
-    path = Path.join([root, "dev", "worktrees", "r1"])
+    path = Path.join([repo, "dev", "worktrees", "r1"])
     File.write!(Path.join(path, "z"), "z")
     assert {:ok, %{"text" => t}} = wt(ctx, %{"op" => "remove", "name" => "r1"})
     assert t =~ "uncommitted work"

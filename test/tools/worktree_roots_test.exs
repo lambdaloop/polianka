@@ -36,10 +36,30 @@ defmodule Polianka.Tools.WorktreeRootsTest do
     assert Polianka.ProjectRoots.for_topic("t_roots") == [Path.join(base, "projects")]
     assert {:ok, %{"text" => t}} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "s1", "repo" => sib})
     assert t =~ "Worktree s1 created"
+    # it lives in the repo it belongs to, and the message gives the absolute path
+    wt = Path.join([sib, "dev", "worktrees", "s1"])
+    assert File.dir?(wt)
+    assert t =~ "created at #{wt} (repo #{sib})"
+    refute File.exists?(Path.join([ctx.wt_root, "dev", "worktrees", "s1"]))
     # another topic's roots do not count
     ctx2 = Ctx.build("s2", "t_other", ctx.cwd, "build", wt_root: ctx.wt_root, emit: fn _, _, _, _ -> :ok end)
     assert {:error, e2} = Tools.call(ctx2, "hub_worktree", %{"op" => "create", "name" => "s2", "repo" => sib})
     assert e2 =~ "bad_repo"
+  end
+
+  test "the sandbox binds dev/worktrees of the topic repo and approved roots up front", %{ctx: ctx, sib: sib, base: base} do
+    Polianka.ProjectRoots.record("t_wtd", [%{"path" => sib, "by" => "human", "at" => "x"}])
+    repo = ctx.cwd
+    dirs = Polianka.Edge.Runtime.worktree_dirs(%{}, repo, "t_wtd")
+    assert dirs == [Path.join([repo, "dev", "worktrees"]), Path.join([sib, "dev", "worktrees"])]
+    # no git repo there, no bind; write: false sessions get none
+    assert Polianka.Edge.Runtime.worktree_dirs(%{}, base, nil) == []
+    assert Polianka.Edge.Runtime.worktree_dirs(%{"write" => false}, repo, "t_wtd") == []
+    inp = Polianka.Sandbox.Session.input(id: "s9", access: %{}, cwd: repo, run: Path.join(base, "run"), landlock: nil, worktree_dirs: dirs)
+    for d <- dirs do
+      assert d in inp.access["write"]
+      assert File.dir?(d)
+    end
   end
 
   test "project_roots/1 prefers ctx :project_roots" do
