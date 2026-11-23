@@ -72,6 +72,7 @@ defmodule Polianka.Pi.Conn do
             cmd_timeout: @cmd_timeout,
             max_queue: @max_queue,
             launch: nil,
+            token: nil,
             gen: nil,
             status: :detached,
             prev_status: nil,
@@ -191,6 +192,10 @@ defmodule Polianka.Pi.Conn do
       cmd_timeout: opts[:cmd_timeout] || @cmd_timeout,
       max_queue: opts[:max_queue] || @max_queue,
       launch: default_sandbox(opts[:launch]),
+      # S1: a per-session secret the host must echo in its hello. Passed to the launched host via
+      # its env (POLIANKA_PI_TOKEN), never through the shared socket dir. A conn without a launch
+      # accepts `:token` for an external adapter; with neither, hellos are unauthenticated.
+      token: opts[:token] || (opts[:launch] && (saved["token"] || Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false))),
       gen: rand_id(),
       status: :detached,
       adapter: nil,
@@ -225,6 +230,10 @@ defmodule Polianka.Pi.Conn do
 
   @impl true
   def handle_call({:attach, hello, local}, _from, st) do
+    if not token_ok?(st.token, hello["token"]) do
+      Logger.warning("pi #{st.id}: hello refused (missing or wrong session token)")
+      {:reply, {:error, "bad_token"}, st}
+    else
     st = drop_adapter(st, "replaced")
     mon = Process.monitor(local)
     file = hello["session_file"] || st.session_file
@@ -255,6 +264,7 @@ defmodule Polianka.Pi.Conn do
     fanout(st, %{"type" => "adapter_attached", "pid" => hello["pid"], "resume" => resumed})
     send(self(), :flush_queue)
     {:reply, {:ok, self(), welcome}, st}
+    end
   end
 
   def handle_call({:cmd, cmd}, _from, %{adapter: nil} = st) do
@@ -689,6 +699,10 @@ defmodule Polianka.Pi.Conn do
 
   defp default_sandbox(l), do: l
 
+  defp token_ok?(nil, _), do: true
+  defp token_ok?(tok, given) when is_binary(given) and byte_size(given) == byte_size(tok), do: :crypto.hash_equals(given, tok)
+  defp token_ok?(_, _), do: false
+
   defp maybe_launch(%{launch: nil} = st), do: st
   defp maybe_launch(%{launcher: l} = st) when l != nil, do: st
   defp maybe_launch(%{status: :errored} = st), do: st
@@ -719,7 +733,7 @@ defmodule Polianka.Pi.Conn do
           Polianka.Pi.Adapter.start_link(
             cmd: cmd,
             args: args,
-            env: Polianka.Pi.Child.env(st.launch, Map.get(st.launch, :env, [])),
+            env: Polianka.Pi.Child.env(st.launch, Map.get(st.launch, :env, [])) ++ [{"POLIANKA_PI_TOKEN", st.token}],
             cd: Map.get(st.launch, :cd),
             log: st.home && Path.join(st.home, "adapter.log")
           )
@@ -815,12 +829,15 @@ defmodule Polianka.Pi.Conn do
         "topic" => st.topic,
         "session_file" => st.session_file,
         "id" => st.id,
-        "queue" => st.queue
+        "queue" => st.queue,
+        # kept so a restarted Pi.Conn still accepts the surviving host (file is 0600)
+        "token" => st.token
       })
 
     # never raise: a disk error is logged, the session keeps running
     with :ok <- File.mkdir_p(st.home),
          {:ok, fd} <- :file.open(tmp, [:write, :binary, :raw]),
+         _ <- File.chmod(tmp, 0o600),
          :ok <- write_sync(fd, data),
          :ok <- :file.rename(tmp, path) do
       :ok

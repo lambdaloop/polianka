@@ -218,4 +218,16 @@ defmodule Polianka.Pi.ConnTest do
     id = start(c, tool_fun: {Conn, :no_tool_ctx, []})
     assert inspect(:sys.get_state(Conn.whereis(id)), limit: :infinity) =~ "no_tool_ctx"
   end
+
+  # accholes 6 (S1): a session with a token refuses hellos that lack it or carry another one
+  test "hello must carry the session token", c do
+    id = start(c, token: "sekret-token")
+    {_s, w} = connect(c.path, id)
+    assert w == %{"t" => "error", "error" => "bad_token"}
+    {_s, w} = connect(c.path, id, %{"token" => "sekret-tokeX"})
+    assert w == %{"t" => "error", "error" => "bad_token"}
+    {_s, w} = connect(c.path, id, %{"token" => "sekret-token"})
+    assert w["t"] == "welcome_child"
+  end
+
 end
