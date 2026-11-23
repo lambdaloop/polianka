@@ -40,4 +40,11 @@ defmodule PoliankaWeb.AgentMsgFoldTest do
     html = render_component(&Components.chat_card/1, id: "c2", c: %{_card: :ask, row: ask, from: "b", ts: "2026-11-22T15:00:00Z"})
     assert html =~ ~r/<details[^>]*fold-ask[^>]*open/
   end
+
+  test "a user row delivered from an agent renders as a folded msg, not Lili's words" do
+    t = ~s{[polianka] message from kid (reply with hub_send to "kid"):\nall green\nmore}
+    html = render_component(&Components.entry/1, id: "e-u1", e: %{entry_id: "u1", kind: "user", body: %{text: t, ts: "2026-11-23T01:12:34Z"}}, me: "jcode")
+    assert html =~ "mnr-msg"
+    assert html =~ "kid → jcode · all green"
+  end
 end

@@ -211,6 +211,19 @@ defmodule PoliankaWeb.SessionLive.Notes do
         label = if kind == "Broadcast", do: "broadcast", else: "message"
         minor("agent", "✉", label, "#{who} · " <> preview(body, 1, 160), t) |> Map.merge(%{exp: true})
 
+      # agent-to-agent deliveries (hub_send / contact_parent) reach the session as user rows: fold them
+      m = Regex.run(~r/^\[polianka\] message from ([^\s(:]{1,80})[^\n:]*:\s*/, t) ->
+        [whole, from] = m
+        msg(from, String.replace_prefix(t, whole, ""))
+
+      m = Regex.run(~r/^\[from ([^\]\n]{1,80})\]\s*/, t) ->
+        [whole, from] = m
+        msg(from |> String.split([" (", ";"]) |> hd() |> String.trim(), String.replace_prefix(t, whole, ""))
+
+      String.starts_with?(t, "[polianka]") ->
+        body = t |> String.replace_prefix("[polianka]", "") |> String.trim_leading()
+        minor("note", "◈", "polianka", preview(body, 1, 160), t)
+
       String.starts_with?(t, "[lane updated by coordinator]") ->
         minor("todo", "☐", "lane updated", preview(String.replace_prefix(t, "[lane updated by coordinator]", ""), 1, 140), t)
 
