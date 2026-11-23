@@ -96,6 +96,7 @@ defmodule PoliankaWeb.ReportLive.Components do
   end
 
   attr :a, :map, required: true
+  attr :key, :string, default: ""
 
   @doc "An attachment that is neither a figure nor a table: markdown and text open as a readable page, others download."
   def doc(assigns) do
@@ -105,14 +106,38 @@ defmodule PoliankaWeb.ReportLive.Components do
     assigns = assign(assigns, name: name, sha: sha, text: text_doc?(a, name), size: size(a["bytes"]),
       icon: cond do a["kind"] == "markdown" -> "📄"; a["kind"] == "diff" -> "±"; text_doc?(a, name) -> "🗒"; true -> "📎" end)
 
-    if vega?(a) and sha do
-      ~H"""
-      <div class="f-vega" id={"vega-#{@sha}"} phx-update="ignore" data-vega={"/blob/#{@sha}"} title={@a["caption"] || @name}></div>
-      """
-    else
-      doc_link(assigns)
+    cond do
+      vega?(a) and sha -> vega(assigns)
+      sha && md?(a, name) -> md_fold(assigns)
+      true -> doc_link(assigns)
     end
   end
+
+  defp vega(assigns) do
+    ~H"""
+    <div class="f-vega" id={"vega-#{@sha}"} phx-update="ignore" data-vega={"/blob/#{@sha}"} title={@a["caption"] || @name}></div>
+    """
+  end
+
+  defp md?(a, name), do: a["kind"] == "markdown" or String.downcase(Path.extname(name)) in [".md", ".markdown"]
+
+  @doc "A markdown attachment as a collapsed fold titled by its # heading; the text loads when opened (`/frag/md/:sha`)."
+  def md_fold(assigns) do
+    meta = assigns.a["meta"] || %{}
+    title = one_line(meta["title"]) || one_line(assigns.a["caption"]) || Path.rootname(assigns.name)
+    words = meta["words"]
+
+    assigns =
+      assign(assigns, title: title, words: is_integer(words) && words > 0 && words, preview: one_line(meta["preview"]),
+        fid: "mdx-#{assigns.key}-#{String.slice(assigns.sha, 0, 12)}")
+
+    ~H"""
+    <details class="mdx" id={@fid} phx-update="ignore" data-src={"/frag/md/#{@sha}"} data-no-pop><summary class="mdx-head"><span class="mdx-row"><span class="mdx-chev" aria-hidden="true"></span><span class="mdx-ico" aria-hidden="true">📄</span><span class="mdx-title">{@title}</span><span :if={@words} class="mdx-meta">{@words} words</span></span><span :if={@preview} class="mdx-preview">{@preview}</span></summary><div class="mdx-panel"><div class="mdx-bar"><a class="mbtn" href={"/md/#{@sha}"} target="_blank" rel="noopener" title="open as a readable page">⤢ Full page</a><a class="mbtn" href={"/blob/#{@sha}"} download={@name}>↓ Download</a><span class="grow"></span><button type="button" class="mbtn" data-mdclose title="collapse">▴ Collapse</button></div><div class="mdx-body md"><span class="small muted">loading…</span></div></div></details>
+    """
+  end
+
+  defp one_line(s) when is_binary(s), do: (case String.trim(s) do "" -> nil; t -> t end)
+  defp one_line(_), do: nil
 
   @doc "Vega-Lite spec attachments render as charts (the hub's `data-vega` island)."
   def vega?(a), do: String.contains?(String.downcase(to_string(a["mime"])), "vegalite")
@@ -156,7 +181,7 @@ defmodule PoliankaWeb.ReportLive.Components do
     assigns = assign(assigns, parts: parts)
 
     ~H"""
-    <div :if={@parts != []} class="f-foot"><span :for={x <- @parts}>{x}</span></div><div :if={@it.docs != []} class="f-docs"><.doc :for={a <- @it.docs} a={a} /></div><details :if={@it.older_items != []} class="rp-old" data-no-pop><summary>supersedes {@it.supersedes} earlier</summary><ul><li :for={o <- @it.older_items} data-rp-res={o.id}>{o.claim} <span class="muted">· {o.status}</span></li></ul></details>
+    <div :if={@parts != []} class="f-foot"><span :for={x <- @parts}>{x}</span></div><div :if={@it.docs != []} class="f-docs"><.doc :for={a <- @it.docs} a={a} key={to_string(@it.id)} /></div><details :if={@it.older_items != []} class="rp-old" data-no-pop><summary>supersedes {@it.supersedes} earlier</summary><ul><li :for={o <- @it.older_items} data-rp-res={o.id}>{o.claim} <span class="muted">· {o.status}</span></li></ul></details>
     """
   end
 
@@ -334,7 +359,7 @@ defmodule PoliankaWeb.ReportLive.Components do
     <div :if={@it.kind == "report"} class="p-txt p-rep"><PoliankaWeb.ReportCard.body v={@it.rep} /></div>
     <div :if={@it.kind != "report" and @it.text not in [nil, ""]} class="p-txt md">{Md.html(@it.text)}</div>
     <div :for={{tb, i} <- Enum.with_index(@it.tables)} class="p-tabw"><PoliankaWeb.Ptable.ptable t={tb} id={"pt-#{@it.id}-#{i}"} limit={if @rows, do: 0, else: 12} /></div>
-    <.mets it={@it} /><div :if={@it.docs != []} class="f-docs"><.doc :for={a <- @it.docs} a={a} /></div>
+    <.mets it={@it} /><div :if={@it.docs != []} class="f-docs"><.doc :for={a <- @it.docs} a={a} key={"pop-#{@it.id}"} /></div>
     <details :if={@it.older_items != []} class="rp-old" open><summary>supersedes {@it.supersedes} earlier</summary><ul><li :for={o <- @it.older_items}>{o.claim} <span class="muted">· {o.status}</span></li></ul></details>
     <p :if={@it.kind == "result"} class="small"><a href={"/r/#{@it.id}"}>result page →</a></p>
     </div>
