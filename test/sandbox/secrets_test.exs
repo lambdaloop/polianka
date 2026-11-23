@@ -113,4 +113,17 @@ defmodule Polianka.Sandbox.SecretsTest do
       if prev == nil, do: Application.delete_env(:polianka, :allow_sandbox_none), else: Application.put_env(:polianka, :allow_sandbox_none, prev)
     end
   end
+
+  test "a session's own dev/sessions/<name> (topic folder and cwd) is writable even with write: false", %{b: b} do
+    troot = Path.join(b.repo, "topic")
+    File.mkdir_p!(troot)
+    o = [id: "c2", run: b.run, cwd: b.repo, home: b.jhome, user_home: b.uh, access: %{"write" => false}, role: "manager",
+         name: "w7", topic_root: troot]
+    %{access: %{"write" => w}} = Sandbox.Session.input(o)
+    assert Enum.sort(w) == Enum.sort([Path.join([troot, "dev", "sessions", "w7"]), Path.join([b.repo, "dev", "sessions", "w7"])])
+    assert Enum.all?(w, &File.dir?/1)
+    # a name that could escape is ignored
+    %{access: %{"write" => []}} = Sandbox.Session.input(Keyword.put(o, :name, "../x"))
+  end
+
 end

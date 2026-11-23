@@ -81,7 +81,9 @@ defmodule Polianka.Topic.NativeTest do
     assert answered_broadcast("a_rt1", 5_000)
     {:ok, asks} = Topic.rows(t, "asks")
     assert %{"status" => "answered"} = Enum.find(asks, &(&1["id"] == "a_rt1"))
-    assert_receive {:native, task, "edge-a", id, %{"op" => "answer_ask", "args" => %{"ask" => "a_rt1"}}}
+    assert_receive {:native, task, "edge-a", id, %{"op" => "answer_ask", "args" => %{"ask" => "a_rt1", "ask_record" => rec}}}
+    # the edge routes by the card's record (access/action cards go to the runtime handlers)
+    assert %{"id" => "a_rt1", "session" => ^m, "kind" => "question"} = rec
     assert id == c["id"]
     send(task, {:reply, {:ok, %{"accepted" => true}}})
     {:ok, _} = Topic.await_command(t, c["id"], 2000)

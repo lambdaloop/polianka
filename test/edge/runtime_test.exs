@@ -653,9 +653,18 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:stop, "k1"}, 2000
     run = o[:run]
     assert_receive {:reap, ^run}, 2000
-    assert_receive {:start, o3}, 2000
+    # other starts (the manager's) may arrive first
+    o3 = Enum.find_value(1..5, fn _ -> receive do {:start, x} -> if x[:id] == "k1", do: x after 2000 -> :none end end)
     assert o3[:id] == "k1"
     assert_receive {:fake, {:send_message, "k1", "[polianka access] Lili allowed request a_9" <> _}}, 2000
+  end
+
+  test "a spawned child keeps its planned access and mode (they shape its sandbox)", c do
+    {_, rt} = start(c, session: Polianka.Edge.RuntimeTest.CallSession)
+    Runtime.handle(rt, spawn_cmd("ka1", %{"access" => %{"write" => ["dev/out"], "network" => "on"}, "mode" => "build"}))
+    s = :sys.get_state(rt).sessions["ka1"]
+    assert s["access"] == %{"write" => ["dev/out"], "network" => "on"}
+    assert s["mode"] == "build"
   end
 
   test "a child still in the manager's daemon is moved to its own home and daemon on the root watch tick", c do

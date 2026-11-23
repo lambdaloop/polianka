@@ -1046,7 +1046,7 @@ defmodule Polianka.Topic.Server do
         ev = build(st, %{type: "ask.answered", node: ask["node"] || cmd["node"], payload: %{"ask" => aid, "answer" => ans}}, "hub")
 
         case do_append(st, [ev]) do
-          {:ok, _, st} -> gate_answer(st, ask, ans, cmd)
+          {:ok, _, st} -> gate_answer(st, ask, ans, put_in(cmd, ["args", "ask_record"], ask_record(ask)))
           {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
         end
     end
@@ -1256,5 +1256,11 @@ defmodule Polianka.Topic.Server do
       _ -> nil
     end
   end
+
+
+  # the edge routes answers by the card's class (access/action go to runtime handlers, not as text)
+  @doc false
+  def ask_record(ask) when is_map(ask),
+    do: Map.take(ask, ~w(id session node irreversible_class access action action_req gate audit kind takeaway options))
 
 end

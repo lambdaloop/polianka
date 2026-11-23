@@ -392,6 +392,8 @@ defmodule Polianka.Edge.Runtime do
         s =
           %{"id" => sid, "topic" => c["topic"] || sid, "role" => c["role"] || child_role(c), "name" => c["name"] || sid,
             "parent" => c["parent"], "spawn" => c["spawn"], "model" => c["model"], "thinking" => c["thinking"],
+            # the planned access (core SpawnPlan) shapes the child's sandbox; without it the child got code_rw only
+            "access" => c["access"], "mode" => c["mode"],
             "status" => "starting", "at" => now()}
           |> reject_nil()
         st = st |> put(s) |> ensure_root(s)
@@ -1340,7 +1342,8 @@ defmodule Polianka.Edge.Runtime do
       cwd: s["cwd"], adopted: if(s["adopted"], do: true)
     ]
     base = if s["cwd"], do: with_policy(base, st, s, s["cwd"], false), else: base
-    base = if s["cwd"], do: Keyword.put(base, :sandbox, sandbox(o, s, base)), else: base
+    troot = sbx_root(mgr, s)
+    base = if s["cwd"], do: Keyword.put(base, :sandbox, sandbox(o, s, base, troot)), else: base
     Keyword.merge(base, o[:session_opts] || []) |> Enum.reject(fn {_, v} -> v == nil end)
   end
 
@@ -1422,15 +1425,26 @@ defmodule Polianka.Edge.Runtime do
   """
   def capabilities, do: ["stream", "query", if(Polianka.Sandbox.Session.enabled?(), do: "sandbox.bwrap", else: "sandbox.off")]
 
-  defp sandbox(o, s, base) do
+  # the topic folder: an adopted topic's manager cwd, else the nearest folder with .pi/hub.json
+  defp sbx_root(mgr, s) do
+    case mgr do
+      %{"cwd" => c} when is_binary(c) -> c
+      _ -> s["cwd"] && Polianka.Session.Server.topic_folder(s["cwd"])
+    end
+  end
+
+  # relative access entries resolve against the topic folder (TS), not the child's worktree;
+  # the session's own dev/sessions/<name> (topic folder and cwd) is always writable
+  defp sandbox(o, s, base, troot) do
     if Polianka.Sandbox.Session.enabled?() do
       access = cond do
         is_map(s["access"]) -> s["access"]
         s["role"] in ["manager", "root"] -> %{"write" => false}
         true -> %{}
       end
-      Polianka.Sandbox.Session.input(id: s["id"], access: access, repo: s["cwd"], cwd: s["cwd"], home: base[:home],
-        run: base[:run], role: s["role"], git_repos: Enum.reject([o[:repo]], &is_nil/1))
+      Polianka.Sandbox.Session.input(id: s["id"], access: access, repo: troot || s["cwd"], cwd: s["cwd"], home: base[:home],
+        run: base[:run], role: s["role"], name: s["name"], topic_root: troot,
+        git_repos: Enum.reject([o[:repo]], &is_nil/1))
     end
   end
 
@@ -2113,7 +2127,8 @@ defmodule Polianka.Edge.Runtime do
 
   defp deliver_answer(m, s, root, ask, text, a, kids) do
     begin = fn ->
-        case m.answer(s["id"], text) do
+        handler? = ask["irreversible_class"] in ["access", "action"]
+        case if(handler? and is_pid(root), do: :route, else: m.answer(s["id"], text)) do
           :ok -> :ok
           # TS deliverAnswer: routed by the topic root (manager: follow-up/steer, child, held, handlers)
           _ when is_pid(root) -> Polianka.Root.Server.deliver_answer(root, ask, text, a, %{children: kids, manager_idle: idle?(m, s["id"])})

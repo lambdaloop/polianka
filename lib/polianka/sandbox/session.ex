@@ -42,7 +42,7 @@ defmodule Polianka.Sandbox.Session do
     acc = Map.new(o[:access] || %{}, fn {k, v} -> {to_string(k), v} end)
     if none?(acc) and not none_allowed?(o[:role]),
       do: raise(Polianka.Sandbox.Error, "refusing sandbox none for #{o[:role] || "a child"} session #{o[:id]} (set config :polianka, :allow_sandbox_none)")
-    acc = Map.put(acc, "write", writes(acc, cwd))
+    acc = Map.put(acc, "write", Enum.uniq(writes(acc, cwd) ++ own_dirs(o, cwd)))
     acc = Map.put(acc, "data_write", List.wrap(acc["data_write"]))
     user_home = o[:user_home] || System.user_home!()
     base = %{
@@ -67,6 +67,23 @@ defmodule Polianka.Sandbox.Session do
   """
   def none_allowed?(role),
     do: to_string(role) in ["manager", "root"] or Application.get_env(:polianka, :allow_sandbox_none, false) == true
+
+  @doc """
+  The session's own folders, writable whatever its access (TS parity): `dev/sessions/<name>`
+  under the topic folder (`:topic_root`) and under its cwd. Created when missing so the bind works.
+  """
+  def own_dirs(o, cwd) do
+    name = o[:name]
+    if is_binary(name) and name != "" and not String.contains?(name, ["/", ".."]) do
+      [o[:topic_root], cwd]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.map(&Path.join([&1, "dev", "sessions", name]))
+      |> Enum.uniq()
+      |> Enum.filter(fn d -> File.mkdir_p(d) == :ok end)
+    else
+      []
+    end
+  end
 
   # access write: false → none, a list → it, absent → the session's cwd
   defp writes(acc, cwd) do
