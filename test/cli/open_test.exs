@@ -73,6 +73,27 @@ defmodule Polianka.CLI.OpenTest do
     assert Api.get(:handled) == nil
   end
 
+  test "topic list: this folder's Elixir managers and TS topics not moved yet, newest first", %{tmp: tmp, opts: opts} do
+    Api.put(:sessions, [
+      %{"id" => "s1", "role" => "manager", "status" => "idle", "cwd" => tmp, "slug" => "alpha", "topic" => "t_a", "updated_at" => "2026-11-23T10:00"},
+      %{"id" => "s2", "role" => "manager", "status" => "complete", "cwd" => tmp, "slug" => "done", "topic" => "t_d"},
+      %{"id" => "s3", "role" => "manager", "status" => "idle", "cwd" => "/elsewhere", "slug" => "far", "topic" => "t_f"},
+      %{"id" => "s4", "role" => "builder", "status" => "idle", "cwd" => tmp, "slug" => "kid", "topic" => "t_a"}])
+    for {dir, topic, name, at} <- [{"alpha", "t_a", "alpha", "2026-11-23T11:00"}, {"beta", "t_b", "beta", "2026-11-22T09:00"}] do
+      File.mkdir_p!(Path.join([tmp, "dev/topics", dir]))
+      File.write!(Path.join([tmp, "dev/topics", dir, "sessions.json"]), JSON.encode!(%{"topic" => topic, "root_session" => "r",
+        "updated_at" => at, "sessions" => [%{"id" => "r", "name" => name, "status" => "idle"}]}))
+    end
+    assert [%{slug: "alpha", host: "elixir"}, %{slug: "beta", host: "ts", topic: "t_b"}] = Open.list(tmp, opts)
+    assert {:print, "alpha\telixir\tidle\t2026-11-23T10:00\nbeta\tts\tidle\t2026-11-22T09:00"} = Open.list_text(tmp, opts)
+  end
+
+  test "pjcode with no slug shows the picker (shell test)" do
+    {out, code} = System.cmd("bash", ["test/cli/pjcode_picker_test.sh"], stderr_to_stdout: true, env: [{"TMPDIR", System.tmp_dir!()}])
+    assert code == 0, out
+    refute out =~ "FAIL"
+  end
+
   test "a topic still on the TS host is moved to Elixir and opened, never created twice", %{tmp: tmp, opts: opts} do
     home = Open.ts_home(tmp, "rodent", opts[:state_dir])
     File.mkdir_p!(home)
