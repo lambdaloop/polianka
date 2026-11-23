@@ -33,7 +33,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C16 | compaction_start / afterCompaction re-queue (polianka.continue) | missing | visible | host-tools | done 6b89409 |
 | C18 | polianka_setting_applied (queued model/thinking switch, refusal notify) | missing | visible | host-tools | done 4b7d70f |
 | C2 | Spawn mode/role defaults + "only build may spawn build" | partial | visible | host-tools | done 95f41e7 + glue edge access |
-| C20 | subagents.hostRestarted (mark bg tasks gone) | partial | visible | host-tools | open: outside lane files (glue/other lane) |
+| C20 | subagents.hostRestarted (mark bg tasks gone) | done 91d027a | visible | host-tools | verified: subagent_reconcile live=[] on relaunch (test/session/status_emit_test.exs C20, projection/subagent_reconcile_test) |
 | C21 | subagent.message | missing | visible | host-tools | left: no subagent tracker in the elixir host (TS runtime/subagents.ts); separate feature |
 | C23 | Dialogs: ui_cancelled → ui.dialog_closed; stale dialogs closed on host exit | missing | visible | host-tools | open: outside lane files (glue/other lane) |
 | C26 | Lili stop recorded (stopped_by), never auto-resumed | partial | visible | host-tools | done e2334e3 d22d2ed |
@@ -43,7 +43,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C30 | guard.audit post-turn audit (audit.auto) | partial | visible | host-tools | done 9626c34 |
 | C32 | Watch nudge (polianka.watch_nudge) | missing | visible | host-tools | done 932a08f |
 | C34 | report.json / report.snapshot | missing | visible | host-tools | done 899fc9b |
-| C37 | status computation (working tool+elapsed, waiting_ask, on hold, stopped_by, completing) | partial | visible | host-tools | partial d18bff5: SessionStatus helper; emitter in glue |
+| C37 | status computation (working tool+elapsed, waiting_ask, on hold, stopped_by, completing) | done 91d027a | visible | host-tools | verified: Session.Server.emit_status via Tools.SessionStatus (test/session/status_emit_test.exs); live tool elapsed not ticked |
 | C38 | session.status board fields (report_takeaway, last_post, waiting_on, cost, context, sandbox_state, autonomy) | partial | visible | host-tools | done 783bbd7 (autonomy_effective from runtime set_autonomy, sandbox_state from session put_status; core keeps cost/context). Note: edge_link/native.ex status mapping drops sandbox_state (not lane file) |
 | C4 | Access spec parse + accessRt.propose at spawn | partial | visible | host-tools | done 95f41e7 |
 | C41 | Start-failure card (Retry/Stop ask), retryStart, settleAfterFailedIdleStart, kickoffFromCard | missing | visible | host-tools | done a3a3020 (core hook bd67a9c; glue /tmp/starts-glue.diff) |
