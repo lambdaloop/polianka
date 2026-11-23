@@ -640,6 +640,9 @@ defmodule Polianka.Edge.Runtime do
       grant_answer?(a) and not human_actor?(c) -> {err("refused: grant_needs_lili: only Lili creates standing grants"), st}
       # TS asks.ts:393 (#4): the manager answers for Lili only under a delegation (hub_approve checked
       # its bounds on core before sending; the command carries actor manager, via delegation)
+      # option C: core's Tools.auto_access answers an access card inside the topic's approved project
+      # roots as "auto (project root)" via project_root (only core sends it); it applies like Lili's Allow
+      cls == "access" and project_root_auto?(a) and not grant_answer?(a) -> answer_ask(c, a, st)
       cls in ["access", "action"] and not human_actor?(c) and not delegated?(a) -> {err("refused: #{cls}_needs_lili"), st}
       # an action card answered with an option the Actions.Server does not know never reports success
       cls == "action" and (a["option"] || a["answer"]) != nil and to_string(a["option"] || a["answer"]) not in Polianka.Actions.Server.answer_options() ->
@@ -1488,6 +1491,8 @@ defmodule Polianka.Edge.Runtime do
     gate = get_in(a, ["ask_record", "gate"]) || a["gate"]
     String.starts_with?(to_string(option || ""), "grant_") or (is_map(gate) and gate["proposal"] not in [nil, false] and option != nil)
   end
+
+  defp project_root_auto?(a), do: a["actor"] == Polianka.ProjectRoots.auto_by() and a["via"] == "project_root"
 
   defp delegated?(a), do: a["actor"] == "manager" and a["via"] == "delegation"
 

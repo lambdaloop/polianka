@@ -67,7 +67,12 @@ defmodule Polianka.Core.ToolHandler.ProjectRootsTest do
     assert r["ok"], inspect(r)
     assert text(r) =~ "Allowed at once"
     id = "a_" <> String.downcase(req(2))
-    assert_receive {:pushed, %{"cmd" => %{"op" => "answer_ask", "ask" => ^id, "option" => "allow", "args" => %{"actor" => "auto (project root)"}}}}
+    assert_receive {:pushed, %{"cmd" => %{"op" => "answer_ask", "ask" => ^id, "option" => "allow", "args" => %{"actor" => "auto (project root)"} = args}}}
+    # the edge routes the allow to its access handler only with the ask record (proposed access)
+    assert args["via"] == "project_root"
+    assert args["ask_record"]["id"] == id and args["ask_record"]["irreversible_class"] == "access"
+    assert args["ask_record"]["access"]["op"] == "request" and "src/**" in args["ask_record"]["access"]["proposed"]["write"]
+    refute Map.has_key?(r["details"] || %{}, "ask_record")
     ev = Enum.find(events(store), &(&1["type"] == "approval.delegated"))
     assert ev["payload"]["by"] == "auto (project root)"
     assert ev["payload"]["ask"] == id

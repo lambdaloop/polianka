@@ -307,7 +307,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
                %{"ask" => open["id"], "duplicate" => true})
           true ->
             case auto_access(ctx, me, name, cur, add, open, why) do
-              nil -> access_card(ctx, me, name, cur, add, open, why, a["meanwhile"])
+              nil ->
+                {:ok, evs, res} = access_card(ctx, me, name, cur, add, open, why, a["meanwhile"])
+                {:ok, evs, update_in(res["details"], &Map.delete(&1, "ask_record"))}
               res -> res
             end
         end
@@ -1297,7 +1299,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       if meanwhile,
         do: "Access request #{id} is with Lili (only she decides). Continue with: #{meanwhile}. Her answer arrives as a message.",
         else: "Access request #{id} is with Lili (only she decides). End your turn now; her answer arrives as a message (if she allows, after a restart with the new access)."
-    ok(evs, text, %{"ask" => id, "lines" => lines, "proposed" => next, "merged" => open && open["id"]})
+    ok(evs, text, %{"ask" => id, "lines" => lines, "proposed" => next, "merged" => open && open["id"], "ask_record" => ask})
   end
 
   # the args as an access delta (TS accepts the fields flat or under `access`)
@@ -1967,7 +1969,11 @@ defmodule Polianka.Core.ToolHandler.Tools do
     with {:ok, bounds} <- Polianka.ProjectRoots.routine_add(add, roots, base, commit: g(cur, "commit") == true),
          {:ok, evs, %{"details" => %{"ask" => id} = det}} <- access_card(ctx, me, name, cur, add, open, why, "continue: allowed by the project root") do
       by = Polianka.ProjectRoots.auto_by()
-      cmd = %{"op" => "answer_ask", "session" => ctx.session, "topic" => ctx.topic, "ask" => id, "option" => "allow", "args" => %{"actor" => by, "via" => "project_root"}}
+      {rec, det} = Map.pop(det, "ask_record")
+      # the ask record routes the answer to the edge's access handler (Root.Server → access_request_answered);
+      # without it the edge took the allow for a plain answer and never set the access
+      cmd = %{"op" => "answer_ask", "session" => ctx.session, "topic" => ctx.topic, "ask" => id, "option" => "allow",
+              "args" => %{"actor" => by, "via" => "project_root", "ask_record" => rec}}
       case edge_cmd(ctx, ctx.session, "auto:" <> ctx.key, cmd) do
         {:ok, how} ->
           p = %{"ask" => id, "option" => "allow", "session" => ctx.session, "session_name" => name, "class" => "access", "kind" => "request",

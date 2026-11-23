@@ -1194,4 +1194,81 @@ defmodule Polianka.Edge.RuntimeTest do
     assert Polianka.Edge.Runtime.host_dev_dir(repo, %{"pi_name" => "other"}) == Path.join([repo, "dev", "topics", "other"])
     assert Polianka.Edge.Runtime.host_dev_dir(repo, %{}) == Path.join([repo, ".pi", "dev"])
   end
+
+  # live bug (s_01M7ZQZ…): an adopted child (own home + run dir from Adopt.to_elixir) whose access request
+  # core auto-allowed inside the project roots (Tools.auto_access) never got the access nor a relaunch
+  test "an adopted child's project-root auto answer sets its access and relaunches its stale daemon at the next tool call", c do
+    me = self()
+    base = Path.join(c.root, "adopted")
+    mh = Path.join(base, "mhome")
+    ch = Path.join([mh, "sessions", "polianka", "ad1", "jcode", "home"])
+    crun = Path.join(base, "crun")
+    cwd = Path.join(base, "repo")
+    for d <- [mh, ch, crun, cwd], do: File.mkdir_p!(d)
+    stale = fn opts ->
+      send(me, {:stale_opts, opts[:id], opts})
+      w = get_in(opts, [:sandbox, :access, "write"]) || []
+      if opts[:id] == "ad1" and Enum.any?(w, &String.ends_with?(&1, "/out")), do: "rw [\"#{Path.join(cwd, "out")}\"]"
+    end
+    Application.put_env(:polianka, :sandbox, true)
+    Application.put_env(:polianka, :polianka_exec, false)
+    on_exit(fn -> Application.delete_env(:polianka, :sandbox); Application.delete_env(:polianka, :polianka_exec) end)
+    {_, rt} = start(c, restart_poll_ms: 10, root_watch_ms: 0, session: Polianka.Edge.RuntimeTest.BoundarySession,
+                    stale_fun: stale, reap: fn run -> send(me, {:reap, run}) end)
+    Runtime.handle(rt, %{"op" => "adopt", "session" => "m1", "topic" => "t1", "role" => "manager", "home" => mh,
+                         "run" => Path.join(base, "mrun"), "cwd" => cwd, "name" => "manager"})
+    Runtime.handle(rt, %{"op" => "adopt", "session" => "ad1", "topic" => "t1", "role" => "worker", "home" => ch,
+                         "run" => crun, "cwd" => cwd, "name" => "w", "access" => %{"write" => ["src/**"], "cwd" => cwd}})
+    o = Enum.find_value(1..5, fn _ -> receive do {:start, x} -> if x[:id] == "ad1", do: x after 2000 -> :none end end)
+    assert o[:home] == ch and o[:run] == crun
+    # before the grant: a respec candidate with its own run dir, nothing stale
+    send(rt, :root_watch)
+    assert_receive {:stale_opts, "ad1", so}, 2000
+    assert so[:run] == crun and so[:respec] == true
+    prop = %{"write" => ["src/**", Path.join(cwd, "out")], "cwd" => cwd}
+    rec = %{"id" => "a_auto", "session" => "ad1", "irreversible_class" => "access",
+            "access" => %{"op" => "request", "session" => "ad1", "session_name" => "w", "proposed" => prop, "lines" => ["+ write out"]}}
+    by = Polianka.ProjectRoots.auto_by()
+    # exactly what core's Tools.auto_access sends
+    r = Runtime.handle(rt, %{"op" => "answer_ask", "session" => "ad1", "topic" => "t1", "ask" => "a_auto", "option" => "allow",
+                             "args" => %{"actor" => by, "via" => "project_root", "ask_record" => rec}})
+    refute match?(%{"error" => _}, r), inspect(r)
+    assert eventually(fn -> get_in(:sys.get_state(rt).sessions, ["ad1", "access", "write"]) == prop["write"] end)
+    # the access restart waits for the tool-call boundary; the root watch also reports the stale sandbox
+    assert_receive {:boundary, "ad1", _}, 2000
+    s = :sys.get_state(rt).sessions["ad1"]
+    assert s["access_pending_restart"] == true
+    # once the pending restart is cleared (e.g. it never ran), the respec tick still catches the mismatch
+    :sys.replace_state(rt, fn st -> put_in(st.sessions["ad1"]["access_pending_restart"], false) end)
+    Process.delete(:respec_seen)
+    send(rt, :root_watch)
+    assert_receive {:stale_opts, "ad1", so2}, 2000
+    assert so2[:run] == crun
+    assert Path.join(cwd, "out") in get_in(so2, [:sandbox, :access, "write"])
+    assert_receive {:boundary, "ad1", _}, 2000
+  end
+
+  test "the project-root auto answer is accepted only with actor auto and via project_root", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("pr1"))
+    assert_receive {:start, _}, 2000
+    rec = %{"irreversible_class" => "access"}
+    assert %{"error" => "refused: access_needs_lili"} =
+      Runtime.handle(rt, %{"op" => "answer_ask", "session" => "pr1", "ask" => "x1", "option" => "allow",
+                           "args" => %{"actor" => Polianka.ProjectRoots.auto_by(), "via" => "web", "ask_record" => rec}})
+    assert %{"error" => "refused: access_needs_lili"} =
+      Runtime.handle(rt, %{"op" => "answer_ask", "session" => "pr1", "ask" => "x2", "option" => "allow",
+                           "args" => %{"actor" => "manager", "via" => "project_root", "ask_record" => rec}})
+    refute match?(%{"error" => _},
+      Runtime.handle(rt, %{"op" => "answer_ask", "session" => "pr1", "ask" => "x3", "option" => "allow",
+                           "args" => %{"actor" => Polianka.ProjectRoots.auto_by(), "via" => "project_root", "ask_record" => rec}}))
+  end
+
+  defp eventually(f, n \\ 100) do
+    cond do
+      f.() -> true
+      n == 0 -> false
+      true -> Process.sleep(20); eventually(f, n - 1)
+    end
+  end
 end
