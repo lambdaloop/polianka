@@ -7,7 +7,6 @@ usage: scripts/card_buttons_check.sh BASE_URL NID OUT_DIR [--widths 390,360] [--
 import os
 import sys
 
-sys.path.insert(0, os.environ.get("POLIANKA_REPO", "/groups/karashchuk/home/karashchukl/projects/pi/polianka") + "/scripts")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 try:

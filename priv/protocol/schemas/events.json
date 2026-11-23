@@ -1,0 +1,3779 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "events.json",
+  "title": "PoliankaEvents",
+  "definitions": {
+    "EventClass": {
+      "type": "string",
+      "enum": [
+        "behavior",
+        "infra",
+        "control"
+      ]
+    },
+    "Envelope": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "seq": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "topic": {
+          "type": "string"
+        },
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gen": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ts": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "class": {
+          "$ref": "#/definitions/EventClass"
+        },
+        "takeaway": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "id",
+        "topic",
+        "ts",
+        "type",
+        "class",
+        "payload"
+      ],
+      "additionalProperties": true,
+      "description": "Event envelope (core §6.1). seq/gen null only for hub-origin rows."
+    },
+    "TopicHelloPayload": {
+      "type": "object",
+      "properties": {
+        "topic": {
+          "$ref": "entities.json#/definitions/Topic"
+        },
+        "host": {
+          "type": "string"
+        },
+        "hostname": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "gen": {
+          "type": "string"
+        },
+        "last_acked_seq": {
+          "type": "integer"
+        },
+        "ext_release": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the ext release id (sha12 of polianka-releases/<sha>) this root runs; null for the dev checkout (stale-root-detect)"
+        },
+        "root_mode": {
+          "type": "string",
+          "enum": [
+            "active",
+            "shadow",
+            "none"
+          ],
+          "description": "active = this process holds root.lock and runs the runtime"
+        },
+        "ext_live": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "basename(realpath(polianka-ext-live)) as the root saw it at hello"
+        }
+      },
+      "required": [
+        "topic",
+        "host"
+      ],
+      "additionalProperties": true
+    },
+    "TopicOfflinePayload": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": true
+    },
+    "NodeSnapshotPayload": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "entities.json#/definitions/Session"
+        },
+        "transcript_tail": {
+          "type": "array",
+          "items": {
+            "$ref": "entities.json#/definitions/TranscriptEntrySummary"
+          }
+        }
+      },
+      "required": [
+        "session",
+        "transcript_tail"
+      ],
+      "additionalProperties": true
+    },
+    "ReplayGapPayload": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "integer"
+        },
+        "to": {
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "reason"
+      ],
+      "additionalProperties": true
+    },
+    "CommandExpiredPayload": {
+      "type": "object",
+      "properties": {
+        "cmd": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string"
+        },
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "cmd",
+        "op"
+      ],
+      "additionalProperties": true
+    },
+    "SessionSpawnedPayload": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "$ref": "entities.json#/definitions/Session"
+        },
+        "task_card_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "actor": {
+          "$ref": "entities.json#/definitions/Actor"
+        },
+        "via": {
+          "$ref": "entities.json#/definitions/Via"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "additionalProperties": true,
+      "description": "DECISION: core says 'Session + {task_card_ref…}'; we nest the Session under `session` for codegen clarity."
+    },
+    "SessionStatusPayload": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "entities.json#/definitions/SessionStatus"
+        },
+        "status_detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "next_step": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "context_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cost_usd": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "cost_by_model": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "compactions": {
+          "type": "integer"
+        },
+        "pending_inputs_count": {
+          "type": "integer"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thinking": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sandbox_state": {
+          "enum": [
+            "on",
+            "unavailable",
+            "off",
+            null
+          ]
+        },
+        "cost_by_purpose": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "overview": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "waiting_on": {
+          "type": "array",
+          "description": "agent-comms #5: who this session waits on (its obligations): derived by the root; the hub shows the oldest as a 'waiting on X · 12m' chip",
+          "items": {
+            "type": "object",
+            "properties": {
+              "owed_by": {
+                "type": "string"
+              },
+              "owed_by_name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "ref": {
+                "type": "string"
+              },
+              "since": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "owed_by",
+              "owed_by_name",
+              "kind",
+              "ref",
+              "since"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "status",
+        "model",
+        "thinking"
+      ],
+      "additionalProperties": true
+    },
+    "SessionLifecyclePayload": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "actor": {
+          "$ref": "entities.json#/definitions/Actor"
+        },
+        "via": {
+          "$ref": "entities.json#/definitions/Via"
+        }
+      },
+      "additionalProperties": true
+    },
+    "TurnEndedPayload": {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "done",
+            "waiting_watch",
+            "waiting_ask",
+            "assumption",
+            "errored",
+            "aborted"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_text_excerpt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "duration_s": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "tools_used": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "cost_delta_usd": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "nudged": {
+          "enum": [
+            "empty",
+            "no_wake",
+            null
+          ]
+        },
+        "quiet": {
+          "type": "boolean",
+          "description": "quiet hub P4 (G8): the agent declared this a housekeeping turn (hub_status quiet / contact_parent turn_kind); the topic view hides it"
+        },
+        "turn_kind": {
+          "enum": [
+            "work",
+            "housekeeping"
+          ]
+        }
+      },
+      "required": [
+        "outcome"
+      ],
+      "additionalProperties": true
+    },
+    "TurnErrorPayload": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "error",
+        "retryable"
+      ],
+      "additionalProperties": true
+    },
+    "InputReceivedPayload": {
+      "type": "object",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "prompt",
+            "steer",
+            "follow_up",
+            "answer",
+            "ui_response",
+            "delegate"
+          ]
+        },
+        "actor": {
+          "$ref": "entities.json#/definitions/Actor"
+        },
+        "via": {
+          "$ref": "entities.json#/definitions/Via"
+        },
+        "text_excerpt": {
+          "type": "string"
+        },
+        "chars": {
+          "type": "integer"
+        },
+        "streaming_behavior": {
+          "enum": [
+            "steer",
+            "followUp",
+            null
+          ]
+        },
+        "cmd_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "node",
+        "kind",
+        "actor",
+        "via",
+        "text_excerpt",
+        "chars"
+      ],
+      "additionalProperties": true
+    },
+    "InputDeliveredPayload": {
+      "type": "object",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "cmd_id": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "disposition": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "handled"
+          ]
+        },
+        "dropped": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "node",
+        "cmd_id",
+        "at",
+        "disposition"
+      ],
+      "additionalProperties": true
+    },
+    "UiDialogOpenedPayload": {
+      "type": "object",
+      "properties": {
+        "dialog_id": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "select",
+            "confirm",
+            "input",
+            "editor"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "options": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "placeholder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prefill": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeout_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "remote_answerable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "dialog_id",
+        "node",
+        "method",
+        "title",
+        "remote_answerable"
+      ],
+      "additionalProperties": true
+    },
+    "UiDialogClosedPayload": {
+      "type": "object",
+      "properties": {
+        "dialog_id": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "answered",
+            "timed_out",
+            "cancelled",
+            "stale"
+          ]
+        },
+        "via": {
+          "anyOf": [
+            {
+              "$ref": "entities.json#/definitions/Via"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "dialog_id",
+        "outcome"
+      ],
+      "additionalProperties": true
+    },
+    "ControlAppliedPayload": {
+      "type": "object",
+      "properties": {
+        "cmd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "op": {
+          "type": "string",
+          "enum": [
+            "abort",
+            "pause",
+            "hold",
+            "pause_all",
+            "global_hold"
+          ]
+        },
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "affected": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "at": {
+          "type": "string"
+        },
+        "latency_ms": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "affected",
+        "at"
+      ],
+      "additionalProperties": true
+    },
+    "ResultCreatedPayload": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "entities.json#/definitions/Result"
+        },
+        "post": {
+          "$ref": "entities.json#/definitions/Post"
+        }
+      },
+      "required": [
+        "result",
+        "post"
+      ],
+      "additionalProperties": true,
+      "description": "DECISION: core says 'Result + Post'; encoded as {result, post}."
+    },
+    "AskAnsweredPayload": {
+      "type": "object",
+      "properties": {
+        "ask": {
+          "type": "string"
+        },
+        "answer": {
+          "$ref": "entities.json#/definitions/AskAnswer"
+        }
+      },
+      "required": [
+        "ask",
+        "answer"
+      ],
+      "additionalProperties": true
+    },
+    "AskCancelledPayload": {
+      "type": "object",
+      "properties": {
+        "ask": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ask",
+        "reason"
+      ],
+      "additionalProperties": true
+    },
+    "BlobAvailablePayload": {
+      "type": "object",
+      "properties": {
+        "sha256": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "mime": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sha256",
+        "bytes"
+      ],
+      "additionalProperties": true
+    },
+    "AutonomyChangedPayload": {
+      "type": "object",
+      "properties": {
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "session",
+            "topic",
+            "global"
+          ]
+        },
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effective": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "actor": {
+          "$ref": "entities.json#/definitions/Actor"
+        },
+        "via": {
+          "$ref": "entities.json#/definitions/Via"
+        },
+        "why": {
+          "anyOf": [
+            {
+              "$ref": "entities.json#/definitions/Why"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "scope",
+        "to"
+      ],
+      "additionalProperties": true
+    },
+    "ResultUpdatedPayload": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "type": "string"
+        },
+        "patch": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "result",
+        "patch"
+      ],
+      "additionalProperties": true
+    },
+    "TopicSettingsChangedPayload": {
+      "type": "object",
+      "properties": {
+        "patch": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "from": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "actor": {
+          "type": "string"
+        },
+        "via": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "patch"
+      ],
+      "additionalProperties": true
+    },
+    "GuardDecisionPayload": {
+      "type": "object",
+      "description": "core §6.5 (BS1 uses check:\"hold\" only)",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "tool_call_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "check": {
+          "type": "string"
+        },
+        "class": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "decision": {
+          "type": "string"
+        },
+        "ask": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "node",
+        "tool",
+        "check",
+        "decision"
+      ],
+      "additionalProperties": true
+    },
+    "SandboxChangedPayload": {
+      "type": "object",
+      "description": "core §6.2 (v2.2/v2.3): a host started or restarted with a different sandbox",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "on",
+            "unavailable",
+            "off"
+          ]
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rw_added": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "restart": {
+          "type": "boolean"
+        },
+        "argv_sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "node",
+        "state",
+        "restart"
+      ],
+      "additionalProperties": true
+    },
+    "ProposalCreatedPayload": {
+      "type": "object",
+      "description": "core §6.2/§6.6",
+      "properties": {
+        "proposal": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "body": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "proposal",
+        "kind",
+        "body"
+      ],
+      "additionalProperties": true
+    },
+    "ProposalResolvedPayload": {
+      "type": "object",
+      "description": "core §6.2",
+      "properties": {
+        "proposal": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "proposal",
+        "kind",
+        "outcome"
+      ],
+      "additionalProperties": true
+    },
+    "DevCommittedPayload": {
+      "type": "object",
+      "description": "core §6.2, 03 §8.3",
+      "properties": {
+        "sha": {
+          "type": "string"
+        },
+        "files": {
+          "type": "integer"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "ledger_range": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "excluded": {
+          "type": "array"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "reverts": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sha",
+        "files",
+        "reason"
+      ],
+      "additionalProperties": true
+    },
+    "WatchRegisteredPayload": {
+      "type": "object",
+      "description": "04: the full Watch (upsert)",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": true
+    },
+    "WatchRemovedPayload": {
+      "type": "object",
+      "description": "04",
+      "properties": {
+        "watch": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "watch",
+        "reason"
+      ],
+      "additionalProperties": true
+    },
+    "WatchEventPayload": {
+      "type": "object",
+      "description": "04",
+      "properties": {
+        "watch": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "digest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pct": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "eta": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "watch",
+        "kind"
+      ],
+      "additionalProperties": true
+    },
+    "WatchGuardPayload": {
+      "type": "object",
+      "description": "04 §3.7",
+      "properties": {
+        "group": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "failures": {
+          "type": "integer"
+        },
+        "threshold": {
+          "type": "integer"
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "reset: human | manager | auto | diagnosis"
+        },
+        "kind": {
+          "type": "string",
+          "description": "tripped: advisory (default) | hard (runaway)"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "cooldown_until": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repeat": {
+          "type": "boolean",
+          "description": "the 3rd trip in 24 h, or a hard stop: the hub makes one fyi inbox item"
+        },
+        "trips": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "group",
+        "state"
+      ],
+      "additionalProperties": true
+    },
+    "IntentRecordedPayload": {
+      "type": "object",
+      "description": "04: the full Intent",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": true
+    },
+    "IntentCompletedPayload": {
+      "type": "object",
+      "description": "04",
+      "properties": {
+        "intent": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "intent",
+        "outcome"
+      ],
+      "additionalProperties": true
+    },
+    "RecoveryBriefingPayload": {
+      "type": "object",
+      "description": "04 §5",
+      "properties": {
+        "briefing_md": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array"
+        }
+      },
+      "required": [
+        "briefing_md",
+        "items"
+      ],
+      "additionalProperties": true
+    },
+    "PresenceChangedPayload": {
+      "type": "object",
+      "description": "05 §2.2",
+      "properties": {
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "present",
+            "away"
+          ]
+        },
+        "cause": {
+          "type": "string"
+        },
+        "last_input_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "forced": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "why": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "state",
+        "cause"
+      ],
+      "additionalProperties": true
+    },
+    "AssumptionMadePayload": {
+      "type": "object",
+      "description": "05 §4.1",
+      "properties": {
+        "ledger_id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "ask": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ask_like": {
+          "type": "object"
+        },
+        "why": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "ledger_id",
+        "session"
+      ],
+      "additionalProperties": true
+    },
+    "GrantChangedPayload": {
+      "type": "object",
+      "description": "05 §7 / core §16.6",
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "created",
+            "used",
+            "revoked",
+            "expired"
+          ]
+        },
+        "grant": {
+          "type": "string"
+        },
+        "class": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uses": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "intent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ask": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "when": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expires_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "allows": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "d12_class": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "nodes": {
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "grant"
+      ],
+      "additionalProperties": true
+    },
+    "DocEditedPayload": {
+      "type": "object",
+      "description": "core §7.5 edit_doc audit",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "doc": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "base_hash_before": {
+          "type": "string"
+        },
+        "base_hash_after": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "actor": {
+          "type": "string"
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "node",
+        "doc",
+        "path"
+      ],
+      "additionalProperties": true
+    },
+    "InboxTriagePayload": {
+      "type": "object",
+      "description": "core §6.2, 06 §3.4: root triage of its topic's inbox items",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "id"
+                ],
+                "additionalProperties": true
+              },
+              "priority": {
+                "enum": [
+                  "now",
+                  "soon",
+                  "fyi"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              },
+              "why": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "suggested": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": true
+              },
+              "group": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "resolve": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "required": [
+              "source",
+              "priority",
+              "why"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "rank_version": {
+          "type": "integer"
+        },
+        "prompt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "rank_version"
+      ],
+      "additionalProperties": true
+    },
+    "DriftFlaggedPayload": {
+      "type": "object",
+      "description": "core §6.2, 06 §6.4",
+      "properties": {
+        "flag_id": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "low",
+            "med",
+            "high"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "heuristics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "why": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "by": {
+          "enum": [
+            "rule",
+            "model"
+          ],
+          "description": "P4 (A4): rule = the always-on deterministic checks"
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "what repeated and since when, one line"
+        }
+      },
+      "required": [
+        "flag_id",
+        "node",
+        "severity",
+        "reason"
+      ],
+      "additionalProperties": true
+    },
+    "DriftClearedPayload": {
+      "type": "object",
+      "description": "core §6.2, 06 §6.4",
+      "properties": {
+        "flag_id": {
+          "type": "string"
+        },
+        "by": {
+          "enum": [
+            "human",
+            "root"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "flag_id",
+        "by"
+      ],
+      "additionalProperties": true
+    },
+    "ModeChangedPayload": {
+      "type": "object",
+      "description": "08 §2.4; D38: from/to are modes",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "from": {
+          "$ref": "#/definitions/Mode"
+        },
+        "to": {
+          "$ref": "#/definitions/Mode"
+        },
+        "restart": {
+          "type": "boolean"
+        },
+        "by": {
+          "type": "string"
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prompt_label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prompt": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "why": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "node",
+        "from",
+        "to"
+      ],
+      "additionalProperties": true
+    },
+    "BuildGatePayload": {
+      "type": "object",
+      "description": "08 §2.6 / 09",
+      "properties": {
+        "op": {
+          "type": "string"
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "spec_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "spec_sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "additionalProperties": true
+    },
+    "ExploreIdeaPayload": {
+      "type": "object",
+      "description": "08",
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "recorded",
+            "triaged"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "action": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ledger": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "op",
+        "id"
+      ],
+      "additionalProperties": true
+    },
+    "ExploreThreadPayload": {
+      "type": "object",
+      "description": "08",
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "created",
+            "updated",
+            "concluded",
+            "dropped"
+          ]
+        },
+        "thread": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "op",
+        "thread"
+      ],
+      "additionalProperties": true
+    },
+    "ExploreCyclePayload": {
+      "type": "object",
+      "description": "08",
+      "properties": {
+        "cycle": {},
+        "state": {
+          "type": "string"
+        },
+        "budget": {},
+        "threads": {},
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": true
+    },
+    "BuildTaskPayload": {
+      "type": "object",
+      "description": "08",
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "created",
+            "live",
+            "reviewed",
+            "committed",
+            "blocked"
+          ]
+        },
+        "task": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "op",
+        "task"
+      ],
+      "additionalProperties": true
+    },
+    "TreeveeEventPayload": {
+      "type": "object",
+      "description": "08 §3.6.4",
+      "properties": {
+        "run": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run",
+        "kind"
+      ],
+      "additionalProperties": true
+    },
+    "DiffAlarmPayload": {
+      "type": "object",
+      "description": "08",
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": [
+            "warn",
+            "alarm"
+          ]
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "task",
+            "topic"
+          ]
+        },
+        "task": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lines": {
+          "type": "integer"
+        },
+        "files": {
+          "type": "integer"
+        },
+        "budget": {}
+      },
+      "required": [
+        "level",
+        "scope"
+      ],
+      "additionalProperties": true
+    },
+    "WorktreeChangedPayload": {
+      "type": "object",
+      "description": "core §17.1",
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "created",
+            "removed",
+            "committed"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "base_commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "purpose": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "diff_lines": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "diff_files": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "name"
+      ],
+      "additionalProperties": true
+    },
+    "StudioTurnPayload": {
+      "type": "object",
+      "description": "D48: one studio turn's checkout edits (op changed: files + capped patch; op undone)",
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "changed",
+            "undone"
+          ]
+        },
+        "node": {
+          "type": "string"
+        },
+        "n": {
+          "type": "integer"
+        },
+        "files": {
+          "type": "array"
+        },
+        "added": {
+          "type": "integer"
+        },
+        "deleted": {
+          "type": "integer"
+        },
+        "patch": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "op",
+        "node",
+        "n"
+      ],
+      "additionalProperties": true
+    },
+    "StudioVersionPayload": {
+      "type": "object",
+      "description": "core §17.8",
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "posted",
+            "picked",
+            "discarded"
+          ]
+        },
+        "set": {
+          "type": "string"
+        },
+        "v": {},
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "post": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {},
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "op",
+        "set"
+      ],
+      "additionalProperties": true
+    },
+    "ClaimChangedPayload": {
+      "type": "object",
+      "description": "07 §3.6",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "claimed_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "claim": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "surface": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "held_count": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "end_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "node"
+      ],
+      "additionalProperties": true
+    },
+    "SessionInterventionPayload": {
+      "type": "object",
+      "description": "07 §3.7",
+      "properties": {
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "claim": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": true
+    },
+    "SessionHandoffPayload": {
+      "type": "object",
+      "description": "04 §6",
+      "properties": {
+        "from_session_file": {
+          "type": "string"
+        },
+        "to_session_file": {
+          "type": "string"
+        },
+        "note_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "k": {},
+        "trigger": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "approved": {},
+        "quality": {}
+      },
+      "required": [],
+      "additionalProperties": true
+    },
+    "ResultReviewedPayload": {
+      "type": "object",
+      "description": "07",
+      "properties": {
+        "result": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "review": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "additionalProperties": true
+    },
+    "HubGlobalHoldPayload": {
+      "type": "object",
+      "description": "01 §16.3 (hub-origin)",
+      "properties": {
+        "on": {
+          "type": "boolean"
+        },
+        "actor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "additionalProperties": true
+    },
+    "TopicRehostedPayload": {
+      "type": "object",
+      "description": "01 (hub-origin)",
+      "properties": {
+        "topic": {
+          "type": "string"
+        },
+        "from_host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_host": {
+          "type": "string"
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "topic",
+        "to_host"
+      ],
+      "additionalProperties": true
+    },
+    "CommitRevertedPayload": {
+      "type": "object",
+      "description": "01 F37 / core revert_commit: a polianka-made commit was reverted (Undo)",
+      "properties": {
+        "sha": {
+          "type": "string"
+        },
+        "revert_sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "fix_commit|build_commit|studio_commit|dev_commit|worktree_commit"
+        },
+        "cmd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "actor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sha"
+      ],
+      "additionalProperties": true
+    },
+    "RenamedPayload": {
+      "type": "object",
+      "description": "hub-origin: a topic was renamed (web inline edit / ⋯ → Rename, /topic rename). The topic id, its folders and every stored path stay as they are; only the display name (slug) and title change. `from`/`to` are the topic names; the pi `polianka.topic` entry keeps `dir` as the stable folder key.",
+      "properties": {
+        "topic": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "title_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title_to": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "actor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "additionalProperties": true
+    },
+    "ArchivedPayload": {
+      "type": "object",
+      "description": "hub-origin: a topic was archived/unarchived (web ⋯ → Archive, /topic archive). Archived topics are hidden from the sidebar, inbox and pickers; nothing is stopped unless stop_sessions.",
+      "properties": {
+        "topic": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stop_sessions": {
+          "type": "boolean"
+        },
+        "actor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "AuditAutoPayload": {
+      "type": "object",
+      "description": "An action the extension took on its own under a rule (e.g. auto handoff while Lili is away); shown in the topic audit with its why and undo hint",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why": {
+          "$ref": "entities.json#/definitions/Why"
+        },
+        "undo": {}
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": true
+    },
+    "SessionAccessProposedPayload": {
+      "type": "object",
+      "description": "D51: an access card for a pending session (op start) or a session's request for more access (op request)",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "enum": [
+            "start",
+            "request"
+          ]
+        },
+        "ask": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "access": {
+          "$ref": "entities.json#/definitions/Access"
+        },
+        "current": {
+          "anyOf": [
+            {
+              "$ref": "entities.json#/definitions/Access"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "add": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "by": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "node",
+        "session",
+        "op",
+        "access"
+      ],
+      "additionalProperties": true
+    },
+    "SessionAccessChangedPayload": {
+      "type": "object",
+      "description": "D51: a session's access spec was set (start) or changed",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "access": {
+          "$ref": "entities.json#/definitions/Access"
+        },
+        "prev": {
+          "anyOf": [
+            {
+              "$ref": "entities.json#/definitions/Access"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "widened": {
+          "type": "boolean"
+        },
+        "restart": {
+          "type": "boolean"
+        },
+        "by": {
+          "type": "string"
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ask": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "node",
+        "access"
+      ],
+      "additionalProperties": true
+    },
+    "SessionReportedPayload": {
+      "type": "object",
+      "description": "A session reported to its parent (02 §7.3): done / blocked / errored / aborted / killed / fyi, or waiting (an interim settle: no polianka.report message, the session's status line says what it waits for). The parent gets a polianka.report message (compact for the model, full items in its details); this event lets the hub show blocked reports in Needs you (closed when the session resumes, gets input, completes or reports again).",
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "takeaway": {
+          "type": "string",
+          "description": "the full report text (≤ 8 kB)"
+        },
+        "report_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ask_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "duration_s": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "cost_usd": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "reason"
+      ],
+      "additionalProperties": true
+    },
+    "SessionCompletedPayload": {
+      "type": "object",
+      "description": "D53: a session was marked complete (✔). Its host was stopped (gracefully: at the end of its turn, or now), claims/watches released, open asks closed with reason 'completed'; it never auto-resumes. Reopened by session.reopened.",
+      "properties": {
+        "outcome": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "completed_at": {
+          "type": "string"
+        },
+        "completed_by": {
+          "type": "string",
+          "description": "human | agent"
+        },
+        "when": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "now",
+            "after_turn",
+            "idle",
+            null
+          ],
+          "description": "how the host was stopped: idle (was not running), after_turn, now (aborted)"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "descendant session ids completed with it"
+        },
+        "parent_completed": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "set on a child completed because its parent was"
+        },
+        "actor": {
+          "$ref": "entities.json#/definitions/Actor"
+        },
+        "via": {
+          "$ref": "entities.json#/definitions/Via"
+        }
+      },
+      "required": [
+        "completed_at"
+      ],
+      "additionalProperties": true
+    },
+    "SessionReopenedPayload": {
+      "type": "object",
+      "description": "D53: a completed session was reopened (Reopen button, or a message sent to it); its host resumes from the same session file.",
+      "properties": {
+        "prev_outcome": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prev_completed_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "with_message": {
+          "type": "boolean"
+        },
+        "actor": {
+          "$ref": "entities.json#/definitions/Actor"
+        },
+        "via": {
+          "$ref": "entities.json#/definitions/Via"
+        }
+      },
+      "additionalProperties": true
+    },
+    "SessionArchivedPayload": {
+      "type": "object",
+      "description": "hub-origin (D53): a session was archived/unarchived (web ⋯ → Archive, topic ⋯ → Archive completed sessions, /subs archive). Archived sessions are hidden from the sidebar tree, the topic chat relays and needs-you; only completed or stopped sessions can be archived.",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "topic": {
+          "type": "string"
+        },
+        "actor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "node"
+      ],
+      "additionalProperties": true
+    },
+    "SessionProposalBody": {
+      "type": "object",
+      "description": "quiet hub P2: what a session proposal would start with",
+      "properties": {
+        "mode": {
+          "type": "string"
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "thinking": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "task_md": {
+          "type": "string"
+        },
+        "done_when": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "access": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "context": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "mode",
+        "model",
+        "thinking",
+        "task_md"
+      ],
+      "additionalProperties": true
+    },
+    "SessionProposedPayload": {
+      "type": "object",
+      "description": "quiet hub P2 (G12): a session proposal v1 — a versioned record, not a session",
+      "properties": {
+        "proposal": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        },
+        "sha": {
+          "type": "string"
+        },
+        "ask": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "body": {
+          "$ref": "#/definitions/SessionProposalBody"
+        }
+      },
+      "required": [
+        "proposal",
+        "name",
+        "parent",
+        "version",
+        "sha",
+        "body"
+      ],
+      "additionalProperties": true
+    },
+    "SessionProposalRevisedPayload": {
+      "type": "object",
+      "description": "quiet hub P2: a new version of a session proposal (every field revisable)",
+      "properties": {
+        "proposal": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        },
+        "sha": {
+          "type": "string"
+        },
+        "ask": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prev_version": {
+          "type": "integer"
+        },
+        "prev_sha": {
+          "type": "string"
+        },
+        "body": {
+          "$ref": "#/definitions/SessionProposalBody"
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "diff_stats": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "after_msg": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "proposal",
+        "name",
+        "parent",
+        "version",
+        "sha",
+        "body",
+        "changed"
+      ],
+      "additionalProperties": true
+    },
+    "SessionProposalResolvedPayload": {
+      "type": "object",
+      "description": "quiet hub P2: Start (promoted to a session) or Cancel (nothing is left)",
+      "properties": {
+        "proposal": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        },
+        "sha": {
+          "type": "string"
+        },
+        "ask": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "started",
+            "cancelled"
+          ]
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "proposal",
+        "name",
+        "outcome",
+        "version",
+        "sha"
+      ],
+      "additionalProperties": true
+    },
+    "ReportUpdatedPayload": {
+      "type": "object",
+      "description": "quiet hub P3: a session's living report changed (minor = only now.doing/next via hub_status; no new revision)",
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "minor": {
+          "type": "boolean"
+        },
+        "ops": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "diff_line": {
+          "type": "string"
+        },
+        "changed_blocks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "figure_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "report": {
+          "type": "object",
+          "description": "the materialized report {session, rev, variant, title, subtitle, result, blocks[], folded[], updated_at}"
+        }
+      },
+      "required": [
+        "session",
+        "rev",
+        "minor",
+        "diff_line",
+        "report"
+      ],
+      "additionalProperties": true
+    },
+    "ReportSnapshotPayload": {
+      "type": "object",
+      "description": "quiet hub P3: the session's report.json at done (hand-written or derived from the report)",
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "report_json": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "session",
+        "rev",
+        "report_json"
+      ],
+      "additionalProperties": true
+    },
+    "SubagentUpdatedPayload": {
+      "type": "object",
+      "description": "subagents-in-web: one rlm sub-agent or bg() task of a session as a snapshot derived from pi-ipython-subagents' session files; the hub keeps the newest `at` per (node, id), so replays and resyncs are idempotent",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "task"
+          ]
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "owning sub-agent id; null = the node's own session"
+        },
+        "name": {
+          "type": "string"
+        },
+        "task": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the task (agent) or command (bg task), ≤ 600 chars"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thinking": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "depth": {
+          "type": "integer",
+          "description": "1 = a direct sub-agent of the node"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "running",
+            "idle",
+            "done",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "started_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ended_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_activity_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "activity": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "≤ 160 chars: what it last did"
+        },
+        "cost_usd": {
+          "type": "number"
+        },
+        "tokens": {
+          "type": "integer"
+        },
+        "turns": {
+          "type": "integer"
+        },
+        "msgs_in": {
+          "type": "integer"
+        },
+        "msgs_out": {
+          "type": "integer"
+        },
+        "session_file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "log_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_line": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exit_code": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "at": {
+          "type": "string",
+          "description": "observation time (ISO); the newest wins"
+        }
+      },
+      "required": [
+        "node",
+        "id",
+        "kind",
+        "parent",
+        "name",
+        "depth",
+        "status",
+        "at"
+      ],
+      "additionalProperties": true
+    },
+    "SubagentMessagePayload": {
+      "type": "object",
+      "description": "subagents-in-web: a message between a sub-agent and its parent/sibling/the user (pi-rlm-runtime.message), keyed by (node, subagent, entry_id)",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "subagent": {
+          "type": "string"
+        },
+        "entry_id": {
+          "type": "string"
+        },
+        "dir": {
+          "type": "string",
+          "enum": [
+            "from_parent",
+            "to_parent",
+            "from_sibling",
+            "from_user"
+          ]
+        },
+        "from_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "description": "≤ 2000 chars"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "ts": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "node",
+        "subagent",
+        "entry_id",
+        "dir",
+        "text",
+        "ts"
+      ],
+      "additionalProperties": true
+    },
+    "SubagentReconcilePayload": {
+      "type": "object",
+      "description": "jobs-accurate: the complete set of a jcode session's bg tasks and swarm members the host says are running now; the hub cancels the node's other live bg:/swarm: rows whose `at` is older than this event's `at`",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "live": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "at": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "node",
+        "live",
+        "at"
+      ],
+      "additionalProperties": true
+    },
+    "ApprovalDelegatedPayload": {
+      "type": "object",
+      "description": "permissions revamp #4: the manager answered an ask for Lili under a delegation (bounds checked in code); undo = a command the hub can send to reverse it",
+      "properties": {
+        "ask": {
+          "type": "string"
+        },
+        "option": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "class": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "delegated_by": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string"
+        },
+        "bounds": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "undo": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "{op, args, label} for the Undo button, null = not undoable"
+        }
+      },
+      "required": [
+        "ask",
+        "delegated_by"
+      ],
+      "additionalProperties": true
+    },
+    "TopicRelaunchedPayload": {
+      "type": "object",
+      "description": "a root relaunched itself onto a new ext release (idle auto-relaunch, or the Relaunch now button): one muted row",
+      "properties": {
+        "sha": {
+          "type": "string"
+        },
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "by": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "button"
+          ]
+        },
+        "ok": {
+          "type": "boolean",
+          "description": "false: the new root still runs another release (backoff applies)"
+        }
+      },
+      "required": [
+        "sha",
+        "by",
+        "ok"
+      ],
+      "additionalProperties": true
+    },
+    "TopicStalePayload": {
+      "type": "object",
+      "description": "hub-origin: a topic's root runs an ext release other than the live one for > 10 min (kind stale), or has sessions but no root (kind no_root): one muted row per (topic, kind, live sha)",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "stale",
+            "no_root"
+          ]
+        },
+        "release": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "live": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "topic_name": {
+          "type": "string"
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": true
+    }
+  },
+  "x-event-catalog": {
+    "topic.hello": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "TopicHelloPayload"
+    },
+    "topic.offline": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "TopicOfflinePayload"
+    },
+    "node.snapshot": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "NodeSnapshotPayload"
+    },
+    "replay_gap": {
+      "class": "infra",
+      "takeaway_required": false,
+      "payload": "ReplayGapPayload"
+    },
+    "command.expired": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "CommandExpiredPayload"
+    },
+    "session.spawned": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "SessionSpawnedPayload"
+    },
+    "session.status": {
+      "class": "infra",
+      "takeaway_required": false,
+      "payload": "SessionStatusPayload"
+    },
+    "session.paused": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "SessionLifecyclePayload"
+    },
+    "session.resumed": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "SessionLifecyclePayload"
+    },
+    "session.stopped": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "SessionLifecyclePayload"
+    },
+    "session.reported": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "SessionReportedPayload"
+    },
+    "session.completed": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "SessionCompletedPayload"
+    },
+    "session.reopened": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "SessionReopenedPayload"
+    },
+    "session.archived": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "SessionArchivedPayload"
+    },
+    "session.unarchived": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "SessionArchivedPayload"
+    },
+    "turn.ended": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "TurnEndedPayload"
+    },
+    "turn.error": {
+      "class": "infra",
+      "takeaway_required": true,
+      "payload": "TurnErrorPayload"
+    },
+    "input.received": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "InputReceivedPayload"
+    },
+    "input.delivered": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "InputDeliveredPayload"
+    },
+    "ui.dialog_opened": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "UiDialogOpenedPayload"
+    },
+    "ui.dialog_closed": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "UiDialogClosedPayload"
+    },
+    "control.applied": {
+      "class": "control",
+      "takeaway_required": true,
+      "payload": "ControlAppliedPayload"
+    },
+    "autonomy.changed": {
+      "class": "control",
+      "takeaway_required": true,
+      "payload": "AutonomyChangedPayload"
+    },
+    "post.created": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "Post"
+    },
+    "result.created": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "ResultCreatedPayload"
+    },
+    "ask.created": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "Ask"
+    },
+    "ask.answered": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "AskAnsweredPayload"
+    },
+    "ask.cancelled": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "AskCancelledPayload"
+    },
+    "blob.available": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "BlobAvailablePayload"
+    },
+    "result.updated": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "ResultUpdatedPayload"
+    },
+    "topic.settings_changed": {
+      "class": "control",
+      "takeaway_required": true,
+      "payload": "TopicSettingsChangedPayload"
+    },
+    "guard.decision": {
+      "class": "infra",
+      "takeaway_required": true,
+      "payload": "GuardDecisionPayload"
+    },
+    "sandbox.changed": {
+      "class": "infra",
+      "takeaway_required": true,
+      "payload": "SandboxChangedPayload"
+    },
+    "ledger.appended": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "LedgerAppendedPayload"
+    },
+    "proposal.created": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "ProposalCreatedPayload"
+    },
+    "proposal.resolved": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "ProposalResolvedPayload"
+    },
+    "dev.committed": {
+      "class": "infra",
+      "takeaway_required": false,
+      "payload": "DevCommittedPayload"
+    },
+    "watch.registered": {
+      "class": "infra",
+      "takeaway_required": false,
+      "payload": "WatchRegisteredPayload"
+    },
+    "watch.removed": {
+      "class": "infra",
+      "takeaway_required": false,
+      "payload": "WatchRemovedPayload"
+    },
+    "watch.event": {
+      "class": "infra",
+      "takeaway_required": true,
+      "payload": "WatchEventPayload"
+    },
+    "watch.guard": {
+      "class": "infra",
+      "takeaway_required": true,
+      "payload": "WatchGuardPayload"
+    },
+    "intent.recorded": {
+      "class": "infra",
+      "takeaway_required": false,
+      "payload": "IntentRecordedPayload"
+    },
+    "intent.completed": {
+      "class": "infra",
+      "takeaway_required": false,
+      "payload": "IntentCompletedPayload"
+    },
+    "recovery.briefing": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "RecoveryBriefingPayload"
+    },
+    "presence.changed": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "PresenceChangedPayload"
+    },
+    "assumption.made": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "AssumptionMadePayload"
+    },
+    "grant.changed": {
+      "class": "control",
+      "takeaway_required": true,
+      "payload": "GrantChangedPayload"
+    },
+    "doc.edited": {
+      "class": "control",
+      "takeaway_required": true,
+      "payload": "DocEditedPayload"
+    },
+    "inbox.triage": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "InboxTriagePayload"
+    },
+    "drift.flagged": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "DriftFlaggedPayload"
+    },
+    "drift.cleared": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "DriftClearedPayload"
+    },
+    "mode.changed": {
+      "class": "control",
+      "takeaway_required": true,
+      "payload": "ModeChangedPayload"
+    },
+    "build.gate": {
+      "class": "control",
+      "takeaway_required": true,
+      "payload": "BuildGatePayload"
+    },
+    "explore.idea": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "ExploreIdeaPayload"
+    },
+    "explore.thread": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "ExploreThreadPayload"
+    },
+    "explore.cycle": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "ExploreCyclePayload"
+    },
+    "build.task": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "BuildTaskPayload"
+    },
+    "treevee.event": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "TreeveeEventPayload"
+    },
+    "diff.alarm": {
+      "class": "infra",
+      "takeaway_required": true,
+      "payload": "DiffAlarmPayload"
+    },
+    "worktree.changed": {
+      "class": "infra",
+      "takeaway_required": false,
+      "payload": "WorktreeChangedPayload"
+    },
+    "studio.version": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "StudioVersionPayload"
+    },
+    "studio.turn": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "StudioTurnPayload"
+    },
+    "claim.changed": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "ClaimChangedPayload"
+    },
+    "session.intervention": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "SessionInterventionPayload"
+    },
+    "session.handoff": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "SessionHandoffPayload"
+    },
+    "audit.auto": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "AuditAutoPayload"
+    },
+    "result.reviewed": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "ResultReviewedPayload"
+    },
+    "hub.global_hold": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "HubGlobalHoldPayload"
+    },
+    "topic.rehosted": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "TopicRehostedPayload"
+    },
+    "commit.reverted": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "CommitRevertedPayload"
+    },
+    "topic.archived": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "ArchivedPayload"
+    },
+    "topic.unarchived": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "ArchivedPayload"
+    },
+    "topic.renamed": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "RenamedPayload"
+    },
+    "session.access_proposed": {
+      "class": "control",
+      "takeaway_required": true,
+      "payload": "SessionAccessProposedPayload"
+    },
+    "session.access_changed": {
+      "class": "control",
+      "takeaway_required": true,
+      "payload": "SessionAccessChangedPayload"
+    },
+    "session.proposed": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "SessionProposedPayload"
+    },
+    "session.proposal_revised": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "SessionProposalRevisedPayload"
+    },
+    "session.proposal_resolved": {
+      "class": "behavior",
+      "takeaway_required": true,
+      "payload": "SessionProposalResolvedPayload"
+    },
+    "report.updated": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "ReportUpdatedPayload"
+    },
+    "report.snapshot": {
+      "class": "behavior",
+      "takeaway_required": false,
+      "payload": "ReportSnapshotPayload"
+    },
+    "subagent.updated": {
+      "class": "infra",
+      "takeaway_required": false,
+      "payload": "SubagentUpdatedPayload"
+    },
+    "subagent.message": {
+      "class": "infra",
+      "takeaway_required": false,
+      "payload": "SubagentMessagePayload"
+    },
+    "subagent.reconcile": {
+      "class": "infra",
+      "takeaway_required": false,
+      "payload": "SubagentReconcilePayload"
+    },
+    "approval.delegated": {
+      "class": "control",
+      "takeaway_required": true,
+      "payload": "ApprovalDelegatedPayload"
+    },
+    "topic.relaunched": {
+      "class": "control",
+      "takeaway_required": true,
+      "payload": "TopicRelaunchedPayload"
+    },
+    "topic.stale": {
+      "class": "control",
+      "takeaway_required": true,
+      "payload": "TopicStalePayload"
+    }
+  }
+}

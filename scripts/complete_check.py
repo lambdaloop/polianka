@@ -4,11 +4,10 @@
 Regression check for "after marking a session as complete I can't interact with the UI" (a modal <dialog>
 that lost `open` or was hidden without close() kept the whole page inert).
 
-usage: complete_check.py URL [--cookie NAME=VALUE] [--session NID]  (run with the polianka hub pixi python)
+usage: complete_check.py URL [--cookie NAME=VALUE] [--session NID]  (run with `pixi run -e web python`)
 Exit 0 when every step passes. Only use against a throwaway node: it really marks a session complete.
 """
 import sys, argparse
-sys.path.insert(0, "/groups/karashchuk/home/karashchukl/projects/pi/polianka/scripts")
 from shots import chromium_path
 from playwright.sync_api import sync_playwright
 

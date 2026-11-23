@@ -1,0 +1,964 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "local.json",
+  "title": "PoliankaLocal",
+  "definitions": {
+    "HelloChildFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "hello_child",
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "session_file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "claimed": {
+          "type": "boolean"
+        },
+        "sandbox_profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "argv_sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "t",
+        "session_id",
+        "pid",
+        "cwd"
+      ],
+      "additionalProperties": true
+    },
+    "WelcomeChildFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "welcome_child",
+          "type": "string"
+        },
+        "topic": {
+          "type": "string"
+        },
+        "gen": {
+          "type": "string"
+        },
+        "policies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "presence": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "mode": { "anyOf": [{ "$ref": "entities.json#/definitions/Mode" }, { "type": "null" }] },
+        "role": { "type": ["string", "null"] },
+        "compact_at_tokens": { "type": ["integer", "null"], "description": "context size at which the child compacts" },
+        "task_card_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prompt_sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "t",
+        "topic",
+        "gen"
+      ],
+      "additionalProperties": true
+    },
+    "LocalEventFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "event",
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "class": {
+          "$ref": "events.json#/definitions/EventClass"
+        },
+        "takeaway": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "t",
+        "type",
+        "class",
+        "payload"
+      ],
+      "additionalProperties": true
+    },
+    "PiEventFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "pi_event",
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "tool_call",
+            "tool_execution_end",
+            "tool_result",
+            "user_bash",
+            "message_end",
+            "input",
+            "keystroke",
+            "turn_end",
+            "agent_settled"
+          ]
+        },
+        "meta": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "t",
+        "kind",
+        "meta"
+      ],
+      "additionalProperties": true
+    },
+    "ToolReqFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "tool_req",
+          "type": "string"
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "args": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "t",
+        "req_id",
+        "tool",
+        "args"
+      ],
+      "additionalProperties": true
+    },
+    "ToolResFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "tool_res",
+          "type": "string"
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "details": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "is_error": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "t",
+        "req_id",
+        "ok"
+      ],
+      "additionalProperties": true
+    },
+    "DecideFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "decide",
+          "type": "string"
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "hook": {
+          "type": "string"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "t",
+        "req_id",
+        "hook",
+        "payload"
+      ],
+      "additionalProperties": true
+    },
+    "DecidedFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "decided",
+          "type": "string"
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "decision": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "t",
+        "req_id",
+        "decision"
+      ],
+      "additionalProperties": true
+    },
+    "DeliverFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "deliver",
+          "type": "string"
+        },
+        "msg_id": {
+          "type": "string"
+        },
+        "customType": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "details": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "deliverAs": {
+          "type": "string",
+          "enum": [
+            "steer",
+            "followUp",
+            "nextTurn"
+          ]
+        },
+        "triggerTurn": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "t",
+        "msg_id",
+        "customType",
+        "content"
+      ],
+      "additionalProperties": true
+    },
+    "DeliveredFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "delivered",
+          "type": "string"
+        },
+        "msg_id": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "msg_id",
+        "at"
+      ],
+      "additionalProperties": true
+    },
+    "ControlUpdateFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "control_update",
+          "type": "string"
+        },
+        "autonomy_effective": {
+          "type": "string"
+        },
+        "held": {
+          "type": "boolean"
+        },
+        "paused_all": {
+          "type": "boolean"
+        },
+        "global_hold": {
+          "type": "boolean"
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "held",
+        "at"
+      ],
+      "additionalProperties": true
+    },
+    "AskShowFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "ask_show",
+          "type": "string"
+        },
+        "ask": {
+          "$ref": "entities.json#/definitions/Ask"
+        }
+      },
+      "required": [
+        "t",
+        "ask"
+      ],
+      "additionalProperties": true
+    },
+    "AskClosedFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "ask_closed",
+          "type": "string"
+        },
+        "ask": {
+          "type": "string"
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "t",
+        "ask"
+      ],
+      "additionalProperties": true
+    },
+    "PromptSectionsFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "prompt_sections",
+          "type": "string"
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "record": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Mode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "t",
+        "sections"
+      ],
+      "additionalProperties": true
+    },
+    "LocalPingFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "ping",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t"
+      ],
+      "additionalProperties": true
+    },
+    "LocalPongFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "pong",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t"
+      ],
+      "additionalProperties": true
+    },
+    "HostCmd": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "prompt",
+            "steer",
+            "follow_up",
+            "abort",
+            "clear_queue",
+            "set_model",
+            "set_thinking_level",
+            "compact",
+            "get_state",
+            "get_messages",
+            "get_entries",
+            "get_session_stats",
+            "get_available_models",
+            "shutdown"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "modelId": {
+          "type": "string"
+        },
+        "level": {
+          "type": "string"
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "streamingBehavior": {
+          "type": "string",
+          "enum": [
+            "steer",
+            "followUp"
+          ]
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": true
+    },
+    "HostCmdFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "host_cmd",
+          "type": "string"
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "cmd": {
+          "$ref": "#/definitions/HostCmd"
+        }
+      },
+      "required": [
+        "t",
+        "req_id",
+        "cmd"
+      ],
+      "additionalProperties": true
+    },
+    "HostResFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "host_res",
+          "type": "string"
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "data": {},
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "t",
+        "req_id",
+        "ok"
+      ],
+      "additionalProperties": true
+    },
+    "HostEventFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "host_event",
+          "type": "string"
+        },
+        "ev": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "t",
+        "ev"
+      ],
+      "additionalProperties": true
+    },
+    "UiRequestFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "ui_request",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "select",
+            "confirm",
+            "input",
+            "editor"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "options": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "placeholder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prefill": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeout_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "t",
+        "id",
+        "method",
+        "title"
+      ],
+      "additionalProperties": true
+    },
+    "UiAnswerFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "ui_answer",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "value": {},
+        "confirmed": {
+          "type": "boolean"
+        },
+        "cancelled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "t",
+        "id"
+      ],
+      "additionalProperties": true
+    },
+    "HelloCliFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "hello_cli",
+          "type": "string"
+        },
+        "client": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "t",
+        "client"
+      ],
+      "additionalProperties": true
+    },
+    "CmdReqFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "cmd_req",
+          "type": "string"
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "op": {
+          "$ref": "wire.json#/definitions/Op"
+        },
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "args": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "t",
+        "req_id",
+        "op",
+        "args"
+      ],
+      "additionalProperties": true
+    },
+    "CmdResFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "cmd_res",
+          "type": "string"
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {}
+      },
+      "required": [
+        "t",
+        "req_id",
+        "ok"
+      ],
+      "additionalProperties": true
+    },
+    "RpcReqFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "rpc_req",
+          "type": "string"
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "rpc": {
+          "$ref": "wire.json#/definitions/RpcCommand"
+        }
+      },
+      "required": [
+        "t",
+        "req_id",
+        "node",
+        "rpc"
+      ],
+      "additionalProperties": true
+    },
+    "RpcResFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "rpc_res",
+          "type": "string"
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "data": {},
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "t",
+        "req_id",
+        "ok"
+      ],
+      "additionalProperties": true
+    },
+    "QueryReqFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "query_req",
+          "type": "string"
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string"
+        },
+        "args": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "t",
+        "req_id",
+        "op",
+        "args"
+      ],
+      "additionalProperties": true
+    },
+    "QueryResFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "query_res",
+          "type": "string"
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "data": {},
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "t",
+        "req_id",
+        "ok"
+      ],
+      "additionalProperties": true
+    },
+    "ResolveFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "resolve",
+          "type": "string"
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "name_or_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "req_id",
+        "name_or_id"
+      ],
+      "additionalProperties": true
+    },
+    "ResolveResFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "resolve_res",
+          "type": "string"
+        },
+        "req_id": {
+          "type": "string"
+        },
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session_file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "t",
+        "req_id"
+      ],
+      "additionalProperties": true
+    }
+  }
+}

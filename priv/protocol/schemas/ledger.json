@@ -1,0 +1,393 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "ledger.json",
+  "title": "Ledger (03 \u00a72; core \u00a75 note: single schema)",
+  "definitions": {
+    "LedgerBy": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "human",
+            "agent",
+            "system"
+          ]
+        },
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "tool|tui|web|cli|pty|auto_capture|hub_queue|handoff|recovery|result_accept|spec_approval|grant_op|write_paths_answer"
+        }
+      }
+    },
+    "LedgerSource": {
+      "type": "object",
+      "properties": {
+        "by": {
+          "enum": [
+            "human",
+            "agent",
+            "auto"
+          ]
+        },
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "msg": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "session_file": {
+              "type": "string"
+            },
+            "entry_id": {
+              "type": "string"
+            }
+          }
+        },
+        "quote": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "LedgerLink": {
+      "type": "object",
+      "required": [
+        "kind",
+        "ref"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "result",
+            "post",
+            "file",
+            "url",
+            "ledger",
+            "watch",
+            "ask",
+            "session",
+            "commit"
+          ]
+        },
+        "ref": {
+          "type": "string"
+        }
+      }
+    },
+    "LedgerScope": {
+      "type": "object",
+      "properties": {
+        "nodes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "modes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/Mode"
+          }
+        }
+      }
+    },
+    "LedgerType": {
+      "enum": [
+        "fact",
+        "agreement",
+        "policy",
+        "assumption",
+        "result",
+        "thread",
+        "dead_end",
+        "question",
+        "glossary",
+        "skill_proposal"
+      ]
+    },
+    "LedgerStatus": {
+      "enum": [
+        "active",
+        "proposed",
+        "superseded",
+        "reverted",
+        "expired",
+        "resolved",
+        "rejected"
+      ]
+    },
+    "LedgerEntry": {
+      "type": "object",
+      "description": "03 \u00a72.2 LedgerEntry (kind:'entry' line of a ledger.jsonl)",
+      "required": [
+        "id",
+        "type",
+        "text",
+        "ts",
+        "by",
+        "status"
+      ],
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "entry"
+        },
+        "id": {
+          "type": "string",
+          "description": "L-<short>-<n> (older ledgers also have P-<n>: former project-level entries, now topic entries)"
+        },
+        "type": {
+          "$ref": "#/definitions/LedgerType"
+        },
+        "topic": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "body_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ts": {
+          "type": "string"
+        },
+        "by": {
+          "$ref": "#/definitions/LedgerBy"
+        },
+        "source": {
+          "$ref": "#/definitions/LedgerSource"
+        },
+        "human_owned": {
+          "type": "boolean"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/LedgerLink"
+          }
+        },
+        "thread": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LedgerScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "supersedes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "supersede_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "active",
+            "proposed"
+          ]
+        },
+        "capture": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "why": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Why"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fields": {
+          "type": "object",
+          "description": "type-specific (03 \u00a72.3/\u00a72.4); policy: effect, role, match, verbatim, expires_at, uses_left, sticky, enforce, ask_always; grant: d12_class, scope{paths,hosts,remotes,cmd_regex}, max_uses; write_root: paths, ask"
+        }
+      }
+    },
+    "StatusRecord": {
+      "type": "object",
+      "description": "03 \u00a72.5 (kind:'status' line)",
+      "required": [
+        "target",
+        "op",
+        "ts",
+        "by"
+      ],
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "status"
+        },
+        "target": {
+          "type": "string"
+        },
+        "op": {
+          "enum": [
+            "revert",
+            "expire",
+            "confirm",
+            "reject",
+            "pin",
+            "unpin",
+            "review",
+            "use"
+          ]
+        },
+        "ts": {
+          "type": "string"
+        },
+        "by": {
+          "$ref": "#/definitions/LedgerBy"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "why": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Why"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "LedgerAppendedPayload": {
+      "type": "object",
+      "description": "ledger.appended: one event per ledger line",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "entry",
+            "status"
+          ]
+        },
+        "entry": {
+          "$ref": "#/definitions/LedgerEntry"
+        },
+        "status": {
+          "$ref": "#/definitions/StatusRecord"
+        }
+      }
+    },
+    "LedgerOpArgs": {
+      "type": "object",
+      "description": "cmd op 'ledger' args (core \u00a77.5): append takes a LedgerEntry (new; hub sends without id) or a StatusRecord; supersede entry carries supersedes; revert entry = StatusRecord{op:'revert'}",
+      "required": [
+        "op",
+        "entry"
+      ],
+      "properties": {
+        "op": {
+          "enum": [
+            "append",
+            "supersede",
+            "revert"
+          ]
+        },
+        "entry": {
+          "type": "object"
+        }
+      }
+    },
+    "LedgerQueryData": {
+      "type": "object",
+      "description": "query op 'ledger' result (a topic's ledger lines)",
+      "required": [
+        "entries"
+      ],
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  }
+}
