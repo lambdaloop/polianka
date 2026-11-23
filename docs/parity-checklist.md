@@ -86,7 +86,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J3 | Follow-up queue (wait for turn end, first starts next turn, rest steer) | partial | visible | host-session | done 44746e9 |
 | J36 | Held/on-hold: refuse custom tools + gate while held | missing | visible | host-session | done 375007b (+glue runtime) |
 | J57 | Root: pi topic import/export sync (seed, delta, export after settle 15s) | partial | visible | host-session | done b7b0e14 (root pi_sync opts on adopt) |
-| J63 | Root: ui.notify → polianka.notice custom message | partial | visible | host-session | left: not reviewed this lane (pi ui.notify; no elixir equivalent found) |
+| J63 | Root: ui.notify → polianka.notice custom message | done 5c6526c | visible | host-session | left: not reviewed this lane (pi ui.notify; no elixir equivalent found) | Root.Server.notice: passive line, rides next manager message |
 | J65 | Images in prompts/steers | missing | visible | host-session | done 959290b (+glue runtime) |
 | J8 | Clear queue (cancel_soft_interrupts_by_id + drop follow-ups) | missing | visible | host-session | done 7bb9d67 |
 | J9 | queue_update events (pending steering/followUp lists to hub) | missing | visible | host-session | done 08d82c6 |
@@ -121,8 +121,8 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C17 | agent_start → first_turn_at, run state, autoResume.started | done df8d357 | minor | host-tools | first_turn_at via Runtime.turn_started; resume resends the task card when no turn ran |
 | C22 | extension_ui notify/setStatus → ui stream, ui_status | missing | minor | host-tools | open: outside lane files (glue/other lane) |
 | C29 | studioRt.end turn record / changed-files chip | done b7c461e | minor | host-tools | Polianka.Studio.Turns (snapshot/refs/patch); checkpoint at turn start (TS: first edit), studio.turn chip at turn end; undo not ported |
-| C31 | restartPending deferred host restart | missing | minor | host-tools | open: outside lane files (glue/other lane) |
-| C35 | noteCommit → reports commits block | missing | minor | host-tools | left: needs git-commit detection on tool end plus the report commits block (report store in tools.ex); not started |
+| C31 | restartPending deferred host restart | done 04d577c | minor | host-tools | open: outside lane files (glue/other lane) | restart_pending routes asks; :hold rides after_restart |
+| C35 | noteCommit → reports commits block | done 350d92b | minor | host-tools | left: needs git-commit detection on tool end plus the report commits block (report store in tools.ex); not started | commit on tool end -> report commits block |
 | C39 | refreshWork (s.work outstanding snapshot) | done 391435d | minor | host-tools | Jobs rows -> Runtime.work/3 -> registry "work" (SessionStatus.work) |
 | C5 | Fork context (refused for jcode) | missing | minor | host-tools | done e9448ca |
 | C50 | node.snapshot emission | partial | minor | host-tools | done cc41751 |
@@ -141,12 +141,12 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J17 | text_replace handling | missing | minor | host-session | done 5ac532a |
 | J23 | Session stats (get_session_stats) | missing | minor | host-session | done (main, edge/runtime rpc) |
 | J24 | get_state rpc (model, thinking, streaming, queue count, daemon socket) | partial | minor | host-session | done 5ac532a |
-| J38 | patch/apply_patch targets in gate plan | partial | minor | host-session | left: not reviewed this lane |
+| J38 | patch/apply_patch targets in gate plan | done f07042b | minor | host-session | left: not reviewed this lane | Guard.patch_targets: per-file write checks, no-path block |
 | J43 | Daemon env (telemetry off, websearch, JCODE_SWARM_MODEL=inherit, inherit logins) | partial | minor | host-session | done de088fe |
 | J45 | Capability check session_tool_gate | partial | minor | host-session | done c3c8902 (+glue config) |
 | J46 | Initial model/thinking/name on spawn | partial | minor | host-session | done 6f9d18c |
 | J47 | saveSessionWhenFree (mark saved, retry on busy) | missing | minor | host-session | done 799b61f |
-| J55 | Startup phase timings | partial | minor | host-session | left: not reviewed this lane |
+| J55 | Startup phase timings | done 55ecd93 | minor | host-session | left: not reviewed this lane | Root.Server timings: root_started/state_loaded/manager_ready |
 | J56 | Root: topic slug, hub.json create, topic.json identity | partial | minor | host-session | left: not reviewed this lane |
 | J6 | cmd_id claim (idempotent sends) | partial | minor | host-session | done 44746e9 |
 | J62 | Root: catalog reload on runtime_info push | missing | minor | host-session | left: not reviewed this lane (no runtime_info/catalog push in elixir found) |

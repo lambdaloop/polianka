@@ -36,6 +36,7 @@ defmodule Polianka.Guard do
     p = Policy.coerce(policy)
     cond do
       tool == "bash" -> bash(p, input["command"] || "")
+      tool in ~w(apply_patch patch) and path_of(input) == nil -> patch(p, input, cwd, fs)
       tool in @write_tools -> write(p, path_of(input), cwd, fs)
       true -> :allow
     end
@@ -101,6 +102,48 @@ defmodule Polianka.Guard do
       String.contains?(g, ["*", "?"]) -> Policy.glob_match?(g, rel)
       true -> Paths.inside?(rel, g)
     end
+  end
+
+  # J38 (TS patchTargets): an apply_patch is decided once per file it touches; the first block refuses the call
+  defp patch(p, input, cwd, fs) do
+    case patch_targets(to_string(input["patch_text"] || input["patch"] || "")) do
+      [] ->
+        {:block, "[polianka] Not run: no file paths found in this patch, so it could not be checked. Use *** Update File: / *** Add File: headers or a unified diff with ---/+++ lines."}
+
+      paths ->
+        rs = Enum.map(paths, &write(p, &1, cwd, fs))
+        Enum.find(rs, &match?({:block, _}, &1)) || Enum.find(rs, &match?({:check_tracked, _}, &1)) || :allow
+    end
+  end
+
+  @doc "Files an apply_patch touches (Codex envelope or unified diff), in order, deduped."
+  def patch_targets(text) do
+    lines = String.split(text, ~r/\r?\n/)
+    file = fn l -> l |> String.replace(~r/^(---|\+\+\+) ?/, "") |> String.split("\t") |> hd() |> String.trim() end
+    strip = fn s, pre -> if String.starts_with?(s, pre), do: binary_part(s, byte_size(pre), byte_size(s) - byte_size(pre)), else: s end
+
+    lines
+    |> Enum.zip(tl(lines) ++ [nil])
+    |> Enum.flat_map(fn {l, nxt} ->
+      case Regex.run(~r/^\*\*\* (?:Add File|Delete File|Update File|Move to): (.+)$/, l) do
+        [_, f] -> [String.trim(f)]
+        nil ->
+          if String.starts_with?(l, "---") and is_binary(nxt) and String.starts_with?(nxt, "+++ ") do
+            {o, n} = {file.(l), file.(nxt)}
+            {o, n} = {strip.(o, "a/"), strip.(n, "b/")}
+            cond do
+              n == "/dev/null" -> [o]
+              o == "/dev/null" -> [n]
+              o != n -> [n, o]
+              true -> [n]
+            end
+          else
+            []
+          end
+      end
+    end)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
   end
 
   defp path_of(input), do: input["file_path"] || input["path"] || input["file"]

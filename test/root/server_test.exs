@@ -37,6 +37,26 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
+  test "J63: a notice is a passive manager line: no wake, rides the next digest", %{dir: dir} do
+    s = start(dir, deliver: deliver_to(self()))
+    :ok = Server.notice(s, "deploy check failed")
+    refute_receive {:delivered, _, _, _}, 300
+    :ok = Server.enqueue(s, item("a"))
+    assert_receive {:delivered, "mgr", text, "follow_up"}, 2_000
+    assert text =~ "[polianka] deploy check failed"
+    GenServer.stop(s)
+  end
+
+  test "J55: startup phase timings are recorded once", %{dir: dir} do
+    s = start(dir, [])
+    :ok = Server.turn_started(s, "mgr")
+    :ok = Server.turn_started(s, "mgr")
+    tm = Server.state(s).timings
+    assert Enum.sort(Map.keys(tm)) == ~w(manager_ready root_started state_loaded)
+    assert tm["root_started"] <= tm["state_loaded"] and tm["state_loaded"] <= tm["manager_ready"]
+    GenServer.stop(s)
+  end
+
   test "an item is delivered to the manager as one digest and confirmed", %{dir: dir} do
     s = start(dir, deliver: deliver_to(self()))
     :ok = Server.enqueue(s, item("a"))
@@ -309,7 +329,9 @@ defmodule Polianka.Root.ServerTest do
     assert {:hold, "c2", "t\nX"} =
              Server.deliver_answer(s, %{"id" => "a3", "session" => "c2", "gate" => %{"module" => "m"}}, "t", %{},
                %{children: %{"c2" => %{"restart_pending" => true}}, extra: fn :module_gate, _, _ -> "X" end})
-    assert [%{"ask" => "a3"}] = Server.state(s).held
+    # C31: with a handler, the held answer goes to the edge (the session's after-restart inputs)
+    assert_receive {:handled, :hold}, 1_000
+    assert Server.state(s).held == []
     assert {:handler, :actions, _, _} = Server.deliver_answer(s, %{"id" => "a4", "irreversible_class" => "action"}, "t", %{})
     assert_receive {:handled, :actions}, 1_000
     assert {:unknown, "zz"} = Server.deliver_answer(s, %{"id" => "a5", "session" => "zz"}, "t", %{})

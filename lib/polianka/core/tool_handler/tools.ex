@@ -772,6 +772,33 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
+  # C35 (reports.ts noteCommit): a git commit the session made joins its report's commits block,
+  # a minor update (no new revision); already listed, or no report / block room: nothing
+  def build("report_update", %{"commit" => %{"sha" => sha} = c}, ctx) when is_binary(sha) do
+    cur = Db.get(ctx.proj, "reports", ctx.session)
+    short = String.slice(sha, 0, 7)
+    msg = trunc(to_string(c["msg"] || ""), 200)
+    doc = cur && cur["report"]
+    blocks = (doc && doc["blocks"]) || []
+    blk = Enum.find(blocks, &(&1["kind"] == "commits"))
+    said = Enum.any?(List.wrap(blk && blk["items"]), fn
+      i when is_binary(i) -> String.contains?(i, short)
+      i -> String.contains?("#{i["sha"]} #{i["msg"]}", short)
+    end)
+    cond do
+      not Regex.match?(~r/^[0-9a-f]{7,40}$/, sha) -> {:error, "report_update: bad commit sha"}
+      doc == nil or said or (blk == nil and length(blocks) >= 24) -> ok([], "Commit #{short} already noted.", %{"noted" => false})
+      true ->
+        rev = cur["rev"] || doc["rev"] || 0
+        blk = blk || %{"id" => "commits", "kind" => "commits", "rev" => rev, "items" => []}
+        blk = Map.put(blk, "items", List.wrap(blk["items"]) ++ [%{"sha" => short, "msg" => msg}])
+        doc = doc |> put_block(blk, blk["rev"] || rev) |> Map.put("updated_at", ctx.ts)
+        p = %{"session" => ctx.session, "rev" => rev, "minor" => true, "ops" => [%{"op" => "set", "id" => blk["id"], "kind" => "commits"}],
+              "diff_line" => "commits changed", "changed_blocks" => [blk["id"]], "figure_ids" => [], "report" => doc}
+        ok([ev(ctx, 0, "report.updated", p, "commits changed")], "Commit #{short} noted.", %{"noted" => true})
+    end
+  end
+
   # report_update (reports.ts): a new report revision
   def build("report_update", a, ctx) do
     cur = Db.get(ctx.proj, "reports", ctx.session)
