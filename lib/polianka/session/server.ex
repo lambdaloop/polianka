@@ -50,6 +50,7 @@ defmodule Polianka.Session.Server do
   @continue_text "[polianka] Your context was compacted while you were working and your turn stopped with nothing to resume it. Continue your task from where you left off; verify the current state before repeating any side effect."
   @hold_gate "On hold, waiting for Lili. End your turn."
   @hold_tool "On hold. Wait for the manager to resume this session."
+  @busy_reply "Already processing a message"
   @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change launch_failed compaction status subagent_reconcile guard_decision)
 
   defmodule Data do
@@ -348,8 +349,8 @@ defmodule Polianka.Session.Server do
     d1 = inflight_add(d, [msg])
     write_state(d1, :working)
     case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)} |> with_images(msg)) do
-      {:ok, _id} ->
-        d = user_event(%{d1 | accept_q: :queue.in(from, d1.accept_q)}, msg)
+      {:ok, id} ->
+        d = user_event(%{note_send(d1, id, msg) | accept_q: :queue.in(from, d1.accept_q)}, msg)
         {:next_state, :working, d, stall_timer(:working)}
       {:error, e} ->
         write_state(d, :idle)
@@ -500,6 +501,17 @@ defmodule Polianka.Session.Server do
   end
 
   # ------------------------------------------------------------ jcode frames
+
+  # jcode refused our send_message because it is mid-turn (a turn it started itself that we did
+  # not see yet): the message goes back to the head of the queue, never fails the caller or the turn
+  def handle_event(:info, {:jcode, _conn, %{"ev" => "error", "reply_to" => rid, "message" => @busy_reply}}, st, d) when rid != nil do
+    busy_rejected(rid, st, d)
+  end
+
+  def handle_event(:info, :busy_retry, st, d) when st in [:idle, :working] do
+    if Map.get(d, :busy_wait), do: kick_follow_up(Map.delete(d, :busy_wait)), else: :keep_state_and_data
+  end
+  def handle_event(:info, :busy_retry, _st, _d), do: :keep_state_and_data
 
   def handle_event(:info, {:jcode, _conn, ev}, st, d) do
     d = note_tool(%{d | events: d.events + 1}, ev) |> foreign_activity(ev, st) |> demote_steers(ev) |> turn_notes(ev) |> track_turn_end(ev, st)
@@ -1096,6 +1108,34 @@ defmodule Polianka.Session.Server do
   defp frame(%{"reply_to" => _}, _st, d), do: {:keep_state, d}
   defp frame(ev, _st, d), do: {:keep_state, fanout(d, ev)}
 
+  @busy_retry_ms 3_000
+  defp note_send(d, id, msg), do: Map.put(d, :sent_reqs, Map.put(Map.get(d, :sent_reqs, %{}), id, msg) |> Map.take(Enum.take(Enum.sort([id | Map.keys(Map.get(d, :sent_reqs, %{}))], :desc), 20)))
+
+  defp busy_rejected(rid, st, d) do
+    {msg, reqs} = Map.pop(Map.get(d, :sent_reqs, %{}), rid)
+    if msg == nil do
+      :keep_state_and_data
+    else
+      Logger.info("session #{d.id}: jcode busy, message re-queued")
+      Metrics.event(d.id, :send_busy_requeued, %{})
+      d = case :queue.out(d.accept_q) do
+        {{:value, from}, q} -> :gen_statem.reply(from, :ok); %{d | accept_q: q}
+        {:empty, _} -> d
+      end
+      inflight = Map.get(d, :inflight, [])
+      i = Enum.find_index(inflight, &(&1 == msg))
+      d = if i, do: Map.put(d, :inflight, List.delete_at(inflight, i)), else: d
+      # its transcript row is already written: the re-send must not add another
+      again = if is_map(msg), do: Map.put(msg, "recovered", true), else: %{"text" => msg, "recovered" => true}
+      d = %{d | follow_ups: :queue.in_r(again, d.follow_ups)} |> Map.put(:sent_reqs, reqs)
+      unless Map.get(d, :busy_wait), do: Process.send_after(self(), :busy_retry, @busy_retry_ms)
+      d = Map.put(d, :busy_wait, true)
+      st = if st == :idle, do: :working, else: st
+      write_state(d, st)
+      {:next_state, st, queue_update(d)}
+    end
+  end
+
   defp kick_follow_up(d) do
     case :queue.out(d.follow_ups) do
       {{:value, msg}, q} ->
@@ -1103,7 +1143,10 @@ defmodule Polianka.Session.Server do
         rest = :queue.to_list(q)
         d = inflight_add(%{d | follow_ups: :queue.new()}, [msg | rest])
         write_state(d, :working)
-        Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)} |> with_images(msg))
+        d = case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)} |> with_images(msg)) do
+          {:ok, id} -> note_send(d, id, msg)
+          _ -> d
+        end
         # J3 (TS flush): the first follow-up starts the turn, the rest join it as steers (their
         # transcript rows come with jcode's injection ack)
         st = for m <- rest do
@@ -1127,6 +1170,7 @@ defmodule Polianka.Session.Server do
   # J10/B27: after a stopped turn the queue is held (listed, Send now or her next message sends it)
   # unless she sent something after the Stop
   defp after_turn(d) do
+    d = Map.delete(d, :busy_wait)
     d = if Map.get(d, :save_pending), do: mark_saved(d), else: d
     case Map.pop(d, :stop_mark) do
       {nil, d} -> kick_follow_up(d)

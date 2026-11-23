@@ -120,4 +120,25 @@ defmodule Polianka.Session.BusyReattachTest do
     :ok = FakeHarness.release(h)
     wait(fn -> length(configs(h)) > n end)
   end
+
+  test "sends refused with Already processing a message are re-queued and delivered in order after the turn" do
+    {id, h} = boot([])
+    jsid = Server.info(id).jsid
+    :ok = FakeHarness.busy(h, jsid)
+    :ok = Server.send_message(id, "first")
+    wait(fn -> length(sends(h)) == 1 end)
+    :ok = Server.send_message(id, "second")
+    Process.sleep(200)
+    assert Server.info(id).status == :working
+    :ok = FakeHarness.release(h)
+    # first re-sent once jcode's own turn ends, second joins it as a steer (here demoted to a send)
+    wait(fn -> Enum.map(sends(h), & &1["content"]) == ["first", "first", "second"] end)
+    assert Server.info(id).status == :idle
+  end
+
+  test "a refused send never marks the running turn failed" do
+    t = Polianka.EdgeLink.Native.Turn.observe(%Polianka.EdgeLink.Native.Turn{}, %{"ev" => "text_delta", "text" => "x"}, 0)
+    t = Polianka.EdgeLink.Native.Turn.observe(t, %{"ev" => "error", "message" => "Already processing a message"}, 1)
+    assert t.error == nil
+  end
 end

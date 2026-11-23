@@ -503,7 +503,8 @@ defmodule Polianka.EdgeLink.Native.Turn do
       "token_usage" ->
         model = ev["model"] || t.model
         if model, do: add_usage(%{t | cost: Cost.observe(t.cost, ev, ev["provider"] || t.provider, model)}, t.cost), else: t
-      "error" -> if t.active, do: %{t | error: to_string(ev["message"] || "error")}, else: t
+      # a refused request ("Already processing a message") is not the running turn's error
+      "error" -> if t.active and ev["message"] != "Already processing a message", do: %{t | error: to_string(ev["message"] || "error")}, else: t
       "text_done" -> if is_binary(ev["text"]) and ev["text"] != "", do: %{t | last_text: ev["text"]}, else: t
       _ -> t
     end
