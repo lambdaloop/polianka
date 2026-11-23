@@ -91,11 +91,11 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J8 | Clear queue (cancel_soft_interrupts_by_id + drop follow-ups) | missing | visible | host-session | done 7bb9d67 |
 | J9 | queue_update events (pending steering/followUp lists to hub) | missing | visible | host-session | done 08d82c6 |
 | R11 | Stale release watch + topic.relaunched | partial | visible | host-root | done cff70ca |
-| R15 | Compress/compact nudge (maybeCompact 150k) | partial | visible | host-root | a9e709c Root.Compact policy+test; session turn-end hook in glue (session/server.ex) |
+| R15 | Compress/compact nudge (maybeCompact 150k) | done 967f8b9 | visible | host-root | Session.Server.maybe_compact at turn_done (test/session/compact_nudge_test.exs) |
 | R16 | rpc compact / clear_queue / get_state / get_session_stats / get_available_models / get_messages | partial | visible | host-root | done (existing test/edge/runtime_test.exs:445) |
-| R17 | control.applied pause / hold / pause_all | missing | visible | host-root | open: pause/pause_all emit no control.applied (c3adf2c pending_fix) |
+| R17 | control.applied pause / hold / pause_all | done 91d027a | visible | host-root | verified: edge/runtime pause/pause_all/hold emit control.applied (test/verify/runtime_rows_test.exs) |
 | R2 | input.received marking for human input (presence credit, lili_note to named children) | done (lane-proot + 996d336 named-child note) | visible | host-root | done 996d336 |
-| R20 | set_mode + mode.changed + polianka.mode | done (lane-proot) | visible | host-root | open: no polianka.mode note to agent (c3adf2c pending_fix) |
+| R20 | set_mode + mode.changed + polianka.mode | done 91d027a | visible | host-root | verified: set_mode sends [polianka.mode] note (runtime_rows_test) |
 | R21 | Presence (presence/presence_ping cmds, presence.changed, Presence class) | done | visible | host-root | done ad58a6a: presence op in the edge runtime |
 | R22 | Assumptions (assumption.made, polianka.assumption/override) | missing | visible | host-root | partial ccdf821 (agent hub_ask path; late conversion + override open) |
 | R27 | answer_ask human-only for access/action asks (D51/D71) | done | visible | host-root | done 1b24296 |
@@ -113,7 +113,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R6 | Wake budget (6 per 14h) + polianka.wake delivery | done fa8ac7c | visible | host-root | done fa8ac7c (watch wakes count in root budget) |
 | R8 | Ledger card in prompt | done (lane-proot + bf4b9b0 ledger lines fed) | visible | host-root | done bf4b9b0 |
 | R9 | polianka.ledger_refresh / ledger_delta / session_delta | missing | visible | host-root | done e252568 (session_delta/ledger_delta notes prepended to the next prompt) |
-| X12 | TUI-typed prompt → hub transcript | partial | visible | host-tools | partial e9448ca: HumanInput helper; glue server.ex foreign_users |
+| X12 | TUI-typed prompt → hub transcript | done 91d027a | visible | host-tools | verified: Server.foreign_users wired on get_history (test/session/foreign_prompt_test.exs) |
 | X5 | contact_parent reason "done" → session.reported + report.json | partial | visible | host-tools | done 899fc9b |
 | X7 | 26 protocol events never emitted by Elixir | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | X8 | Cost tracking + persistence | partial | visible | host-tools | done 4b7d70f (pricing parity unverified) |
