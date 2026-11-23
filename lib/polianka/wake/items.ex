@@ -42,7 +42,7 @@ defmodule Polianka.Wake.Items do
         if o == "aborted" and t["stopped_by"] do
           nil
         else
-          tk = if o == "errored", do: "turn failed: #{t["error"] || "error"}", else: t["last_text"] || "turn aborted"
+          tk = if o == "errored", do: "turn failed: #{t["error"] || "no reason recorded"}", else: t["last_text"] || "turn aborted"
           report(%{"session" => sid, "name" => t["name"], "reason" => o, "takeaway" => tk}, now)
         end
       _ -> nil
