@@ -121,8 +121,8 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C17 | agent_start → first_turn_at, run state, autoResume.started | missing | minor | host-tools | left: needs a turn-start signal in runtime plus kickoff-on-restart use; not started |
 | C22 | extension_ui notify/setStatus → ui stream, ui_status | missing | minor | host-tools | open: outside lane files (glue/other lane) |
 | C29 | studioRt.end turn record / changed-files chip | missing | minor | host-tools | left: studio turn record/changed-files chip not started |
-| C31 | restartPending deferred host restart | missing | minor | host-tools | open: outside lane files (glue/other lane) |
-| C35 | noteCommit → reports commits block | missing | minor | host-tools | left: needs git-commit detection on tool end plus the report commits block (report store in tools.ex); not started |
+| C31 | restartPending deferred host restart | done 04d577c | minor | host-tools | open: outside lane files (glue/other lane) | restart_pending routes asks; :hold rides after_restart |
+| C35 | noteCommit → reports commits block | done 350d92b | minor | host-tools | left: needs git-commit detection on tool end plus the report commits block (report store in tools.ex); not started | commit on tool end -> report commits block |
 | C39 | refreshWork (s.work outstanding snapshot) | missing | minor | host-tools | left: Tools.SessionStatus.work/2 exists, no emitter wired (needs subagent rows, C21) |
 | C5 | Fork context (refused for jcode) | missing | minor | host-tools | done e9448ca |
 | C50 | node.snapshot emission | partial | minor | host-tools | done cc41751 |
