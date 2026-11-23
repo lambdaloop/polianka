@@ -88,10 +88,10 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
   defp frame("ping", _, st), do: {:push, txt(%{"t" => "pong"}), st}
 
   defp frame("evs", %{"items" => items}, st) when is_list(items) do
-    case Core.events(st.edge, items, st.core) do
-      {:ok, a, nacks} -> {:push, txt(%{"t" => "ack", "seq" => a, "nacks" => nacks}), st}
-      _ -> {:ok, st}
-    end
+    # The writer commits the batch in its own time and pushes the ack here; this loop stays free
+    # for tool_req / tool_res / ping frames instead of queueing them behind a slow commit.
+    Core.events_async(st.edge, items, self(), st.core)
+    {:ok, st}
   end
 
   # live coalesced text delta of an Elixir-hosted session (never stored)

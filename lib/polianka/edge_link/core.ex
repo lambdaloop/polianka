@@ -39,6 +39,8 @@ defmodule Polianka.EdgeLink.Core do
 
   def register(edge, pid, core \\ __MODULE__), do: call(core, {:register, edge, pid})
   def events(edge, items, core \\ __MODULE__), do: call(core, {:events, edge, items})
+  @doc "Like `events/3` but returns at once: the `ack` frame arrives at `reply_to` as `{:edge_push, frame}`."
+  def events_async(edge, items, reply_to, core \\ __MODULE__), do: GenServer.cast(core, {:events, edge, items, reply_to})
   def cmd_ack(edge, f, core \\ __MODULE__), do: call(core, {:cmd_ack, edge, f})
   def check(edge, f, core \\ __MODULE__), do: call(core, {:check, edge, f})
 
@@ -233,9 +235,27 @@ defmodule Polianka.EdgeLink.Core do
   end
 
   def handle_call({:events, edge, items}, _f, st) do
+    {reply, st} = ingest(edge, items, st)
+    {:reply, reply, st}
+  end
+
+  # The same batch for a connection's socket process, which must go on serving its other frames
+  # (tool_req, tool_res pushes, pings) while the store commits: the ack is pushed when done.
+  def handle_cast({:events, edge, items, reply_to}, st) do
+    {reply, st} = ingest(edge, items, st)
+
+    case reply do
+      {:ok, a, nacks} -> send(reply_to, {:edge_push, %{"t" => "ack", "seq" => a, "nacks" => nacks}})
+      _ -> :ok
+    end
+
+    {:noreply, st}
+  end
+
+  defp ingest(edge, items, st) do
     case last_seq(st, edge) do
       {:error, e} ->
-        {:reply, {:error, {:store, e}}, st}
+        {{:error, {:store, e}}, st}
 
       {:ok, last, st} ->
         note_blobs(st, edge, items, last)
@@ -247,10 +267,10 @@ defmodule Polianka.EdgeLink.Core do
           else
             st
           end
-        {:reply, {:ok, new_last, nacks}, st}
+        {{:ok, new_last, nacks}, st}
     end
   rescue
-    e in MatchError -> {:reply, {:error, Exception.message(e)}, st}
+    e in MatchError -> {{:error, Exception.message(e)}, st}
   end
 
   def handle_call({:command, edge, idem, cmd, ttl}, _f, st) do

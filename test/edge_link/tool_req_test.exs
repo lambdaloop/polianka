@@ -122,4 +122,26 @@ defmodule Polianka.EdgeLinkToolReqTest do
     end)
     assert :sys.get_state(pid).tool_waits == %{}
   end
+  test "a tool_req is answered while the core is busy committing a batch of events", ctx do
+    {:ok, _} = FakeHandler.start_link(ctx.handler)
+    ctx = web(ctx)
+    {cl, pid} = client(ctx, ctx.port)
+    until(fn -> :sys.get_state(pid).up end)
+
+    # the writer is stuck (a long commit); a batch is on its way to it
+    :sys.suspend(ctx.core)
+
+    try do
+      Client.publish(cl, "s1", "t1", %{"id" => "e_busy", "type" => "note", "payload" => %{"text" => "x"}})
+      Process.sleep(150)
+      t0 = System.monotonic_time(:millisecond)
+      assert {:ok, %{"ok" => true}} = Client.tool_req(cl, frame("r-busy"), 2_000)
+      assert System.monotonic_time(:millisecond) - t0 < 500
+    after
+      :sys.resume(ctx.core)
+    end
+
+    # the batch is committed and acked once the writer is back
+    until(fn -> :sys.get_state(pid).acked >= 1 end)
+  end
 end
