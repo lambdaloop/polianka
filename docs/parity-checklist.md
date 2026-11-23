@@ -86,7 +86,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J3 | Follow-up queue (wait for turn end, first starts next turn, rest steer) | partial | visible | host-session | done 44746e9 |
 | J36 | Held/on-hold: refuse custom tools + gate while held | missing | visible | host-session | done 375007b (+glue runtime) |
 | J57 | Root: pi topic import/export sync (seed, delta, export after settle 15s) | partial | visible | host-session | done b7b0e14 (root pi_sync opts on adopt) |
-| J63 | Root: ui.notify → polianka.notice custom message | partial | visible | host-session | left: not reviewed this lane (pi ui.notify; no elixir equivalent found) |
+| J63 | Root: ui.notify → polianka.notice custom message | done 5c6526c | visible | host-session | left: not reviewed this lane (pi ui.notify; no elixir equivalent found) | Root.Server.notice: passive line, rides next manager message |
 | J65 | Images in prompts/steers | missing | visible | host-session | done 959290b (+glue runtime) |
 | J8 | Clear queue (cancel_soft_interrupts_by_id + drop follow-ups) | missing | visible | host-session | done 7bb9d67 |
 | J9 | queue_update events (pending steering/followUp lists to hub) | missing | visible | host-session | done 08d82c6 |
