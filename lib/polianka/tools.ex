@@ -157,7 +157,7 @@ defmodule Polianka.Tools do
   end
 
   # synchronous on core so the agent sees "Delivered" or the refusal; queued only without core
-  defp route(ctx, name, _args, req) when name in ["hub_send", "contact_parent", "hub_access_request"] do
+  defp route(ctx, name, _args, req) when name in ["hub_send", "contact_parent", "hub_access_request", "hub_propose_roots"] do
     case sync(ctx, req) do
       :unavailable -> write(ctx, req)
       r -> r

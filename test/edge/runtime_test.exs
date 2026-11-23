@@ -765,6 +765,22 @@ defmodule Polianka.Edge.RuntimeTest do
       assert text2 =~ "not now"
       refute_receive {:stop, "ar1"}, 100
     end
+
+    test "a project roots card: Lili's approve saves the roots to topic settings, a manager answer or reject does not", c do
+      {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession)
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      p1 = Path.join([System.tmp_dir!(), "pe-roots", "proj", "a"])
+      ask = %{"id" => "a_r", "session" => "m1", "irreversible_class" => "access", "access" => %{"op" => "project_roots", "session" => "m1", "paths" => [p1]}}
+      send(rt, {:root_handler, :access, ask, %{"option" => "approve", "actor" => "manager", "via" => "delegation"}})
+      send(rt, {:root_handler, :access, ask, %{"option" => "reject", "via" => "web"}})
+      refute_receive {:pub, _, "t1", %{"type" => "topic.settings_changed"}}, 200
+      send(rt, {:root_handler, :access, ask, %{"option" => "approve", "actor" => "human", "via" => "web"}})
+      assert_receive {:pub, _, "t1", %{"type" => "topic.settings_changed", "payload" => %{"patch" => %{"project_roots" => [r]}}}}, 1000
+      assert r["path"] == p1 and r["by"] == "human"
+      assert p1 in Polianka.ProjectRoots.for_topic("t1")
+      refute_receive {:stop, "m1"}, 100
+    end
   end
 
   test "a child of an adopted topic gets its own home (login seeded) and daemon; an access grant restarts it at once with a new daemon", c do

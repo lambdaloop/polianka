@@ -158,7 +158,8 @@ defmodule Polianka.ProjectRoots do
   @doc "Approved root paths for `topic` from the edge projection."
   def for_topic(topic, file \\ path()), do: paths(%{"project_roots" => load(file)[topic]})
 
-  defp load(file) do
+  @doc false
+  def load(file) do
     with {:ok, b} <- File.read(file), {:ok, %{} = m} <- JSON.decode(b), do: m, else: (_ -> %{})
   end
 end

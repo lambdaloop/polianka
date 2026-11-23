@@ -1523,6 +1523,8 @@ defmodule Polianka.Edge.Runtime do
       st.sessions[sid] == nil -> Logger.info("edge runtime: #{kind} answer for unknown session #{inspect(sid)}"); st
       # C31: an answer for a session whose host restart waits on its turn rides the restart
       kind == :hold -> hold_for_restart(st, sid, ans["text"])
+      kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "project_roots" ->
+        roots_answered(st, sid, ask, ans, yes?)
       kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "request" ->
         access_request_answered(st, sid, ask, ans, c)
       # G31/C41: start cards are core's (Tools.start_card_followups); never set_access the parent
@@ -1537,6 +1539,33 @@ defmodule Polianka.Edge.Runtime do
         run(st, fn -> m.send_message(sid, text) end)
         st
       true -> st
+    end
+  end
+
+  # hub_propose_roots card: Lili's Approve saves the proposed roots to the topic settings (the same
+  # topic_settings command the settings page sends); Reject leaves them; the manager gets one line
+  defp roots_answered(st, sid, ask, ans, yes?) do
+    topic = (st.sessions[sid] || %{})["topic"]
+    paths = List.wrap(get_in(ask, ["access", "paths"]))
+    human? = to_string(ans["actor"] || "human") in ["human", "lili"]
+    cond do
+      not is_binary(topic) -> Logger.warning("edge runtime: project roots answer without a topic (#{sid})"); st
+      yes? and human? ->
+        cur = List.wrap((Map.get(st, :topic_settings, %{})[topic] || %{})["project_roots"])
+        cur = if cur == [], do: List.wrap(Polianka.ProjectRoots.load(Polianka.ProjectRoots.path())[topic]), else: cur
+        at = DateTime.utc_now() |> DateTime.to_iso8601()
+        list = Enum.reduce(paths, cur, fn p, acc -> case Polianka.ProjectRoots.add(acc, p, at) do {:ok, l} -> l; _ -> acc end end)
+        {res, st} = apply_cmd("topic_settings", %{"topic" => topic, "actor" => "human", "via" => ans["via"] || "web",
+                                                  "args" => %{"patch" => %{"project_roots" => list}}}, st)
+        line = if res["accepted"] == true,
+                 do: "Lili approved project roots: #{Enum.join(paths, ", ")}.",
+                 else: "Saving the approved project roots failed: #{inspect(res)}"
+        run(st, fn -> Polianka.Edge.Runtime.HostDeps.manager_line(sid, line) end)
+        st
+      yes? -> Logger.warning("edge runtime: project roots card #{ask["id"]} answered by #{inspect(ans["actor"])}: ignored"); st
+      true ->
+        run(st, fn -> Polianka.Edge.Runtime.HostDeps.manager_line(sid, "Lili rejected the proposed project roots (#{Enum.join(paths, ", ")}); they stay as they were.") end)
+        st
     end
   end
 

@@ -333,6 +333,41 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
+  # hub_propose_roots: the manager proposes project roots; Lili's card (Approve/Reject) saves them
+  # to the topic settings exactly as the settings page does (edge runtime, :access handler,
+  # access op "project_roots"). The manager can neither save roots nor answer this card.
+  @roots_options [
+    %{"id" => "approve", "label" => "Approve", "description" => "saved as the topic's project roots, as in topic settings"},
+    %{"id" => "reject", "label" => "Reject", "description" => "project roots stay as they are"}
+  ]
+  def build("hub_propose_roots", a, ctx) do
+    why = String.trim(to_string(a["why"] || ""))
+    raw = List.wrap(a["paths"] || a["roots"]) |> Enum.filter(&is_binary/1) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+    checked = Enum.map(raw, &{&1, Polianka.ProjectRoots.validate(&1)})
+    bad = for {p, {:error, e}} <- checked, do: "#{p}: #{e}"
+    {have, _} = topic_roots(ctx)
+    paths = for({_, {:ok, p}} <- checked, uniq: true, do: p) -- have
+    cond do
+      not root?(ctx) -> {:error, "hub_propose_roots: the topic manager's tool"}
+      raw == [] -> {:error, "hub_propose_roots: paths: the absolute folders to approve as project roots"}
+      bad != [] -> {:error, "hub_propose_roots: " <> Enum.join(bad, "; ")}
+      paths == [] -> ok([], "Already approved project roots; nothing to ask.", %{"noop" => true})
+      why == "" -> {:error, "hub_propose_roots: why: one line on why the topic needs these roots"}
+      true ->
+        id = oid(ctx, "a")
+        access = %{"op" => "project_roots", "session" => ctx.session, "paths" => paths, "lines" => paths, "current" => have, "why" => why}
+        list = Enum.map_join(paths, "\n", &("- `" <> &1 <> "`"))
+        ask = %{"id" => id, "node" => ctx.session, "session" => ctx.session, "status" => "open", "created_at" => ctx.ts,
+                "kind" => "question", "takeaway" => "Approve #{length(paths)} project root#{if length(paths) == 1, do: "", else: "s"}: #{Enum.map_join(paths, ", ", &Path.basename/1)}",
+                "body" => "The manager proposes these project roots:\n\n#{list}\n\nWhy: #{why}" <>
+                          if(have == [], do: "", else: "\n\nAlready approved: #{Enum.join(have, ", ")}"),
+                "options" => @roots_options, "blocking" => false, "meanwhile" => "carries on without them",
+                "allow_free_text" => false, "irreversible_class" => "access", "auto_assume" => false, "access" => access}
+        ok([ev(ctx, 0, "ask.created", ask, ask["takeaway"])],
+           "Project roots card #{id} is with Lili (only she decides). Carry on; her answer arrives as a message.", %{"ask" => id, "paths" => paths})
+    end
+  end
+
   # hub_send / contact_parent: input.received addressed to another session, and the message
   # routed to the target's edge as an idempotent rpc command (key = the tool call), as TS root.ts
   def build("hub_send", a, ctx) do
@@ -1676,6 +1711,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   # a live delegation first; else (option C) a routine card inside the topic's approved project roots
+  defp approve_check(%{"access" => %{"op" => "project_roots"}}, _opt, _ctx),
+    do: {:error, "hub_approve: project roots are Lili's to approve (she answers that card herself)"}
+
   defp approve_check(ask, opt, ctx) do
     case check_delegated(ask, opt, active_delegation(ctx), ctx) do
       {:ok, chk} -> {:ok, chk, active_delegation(ctx)}

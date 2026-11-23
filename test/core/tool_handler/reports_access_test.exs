@@ -206,4 +206,27 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
     refute Polianka.Session.Server.commit_call?(%{"name" => "bash", "input" => %{"command" => "git commit"}, "error" => "boom"})
   end
 
+
+  test "hub_propose_roots: the manager's card lists the roots for Lili; children and hub_approve can't use it", %{h: h, folder: folder} do
+    p = Path.join(folder, "sub/repo")
+    kid = spawn_kid(h, 1, %{"name" => "kid"})
+    r1 = call(h, 2, "hub_propose_roots", %{"paths" => [p], "why" => "x"}, kid)
+    refute r1["ok"]
+    assert inspect(r1) =~ "manager"
+    r2 = call(h, 3, "hub_propose_roots", %{"paths" => ["relative/x"], "why" => "x"}, @root)
+    refute r2["ok"]
+    assert inspect(r2) =~ "absolute"
+    r = call(h, 4, "hub_propose_roots", %{"paths" => [p, p], "why" => "sibling repos"}, @root)
+    assert r["ok"], inspect(r)
+    [id] = Regex.run(~r/a_[0-9a-z]+/i, r["text"])
+    ask = Db.get(proj(h), "asks", id)
+    assert ask["irreversible_class"] == "access" and ask["access"]["op"] == "project_roots"
+    assert ask["access"]["paths"] == [p]
+    assert Enum.map(ask["options"], & &1["id"]) == ["approve", "reject"]
+    assert ask["body"] =~ p
+    refused = call(h, 5, "hub_approve", %{"ask" => id, "option" => "approve"}, @root)
+    refute refused["ok"]
+    assert inspect(refused) =~ "Lili"
+  end
 end
+

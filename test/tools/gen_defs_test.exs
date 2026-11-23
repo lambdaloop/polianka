@@ -23,10 +23,11 @@ defmodule Polianka.Tools.GenDefsTest do
 
     {out, 0} = System.cmd(node, [@gen, dir])
     j = JSON.decode!(out)
-    assert j["names"] == ["hub_action", "hub_action_cancel", "hub_run_approved", "hub_git"]
-    assert j["roles"]["manager"] == ["hub_action", "hub_run_approved", "hub_git"]
+    # elixir_only.json tools whose anchor is missing from this tiny table go last
+    assert j["names"] == ["hub_action", "hub_action_cancel", "hub_run_approved", "hub_git", "hub_propose_roots"]
+    assert j["roles"]["manager"] == ["hub_action", "hub_run_approved", "hub_git", "hub_propose_roots"]
     assert j["roles"]["reviewer"] == ["hub_git"]
-    assert Enum.map(j["defs"], & &1["name"]) == ["hub_action", "hub_action_cancel", "hub_run_approved", "hub_git"]
+    assert Enum.map(j["defs"], & &1["name"]) == ["hub_action", "hub_action_cancel", "hub_run_approved", "hub_git", "hub_propose_roots"]
     assert Enum.find(j["defs"], &(&1["name"] == "hub_git"))["parameters"]["required"] == []
   end
 

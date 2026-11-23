@@ -39,6 +39,7 @@
   "hub_rule",
   "report_update",
   "hub_approve",
+  "hub_propose_roots",
   "hub_delegate",
   "hub_git"
  ],
@@ -70,6 +71,7 @@
    "hub_watches",
    "hub_unwatch",
    "hub_approve",
+   "hub_propose_roots",
    "hub_delegate",
    "hub_git",
    "intent_begin",
@@ -2087,6 +2089,31 @@
     },
     "required": [
      "option"
+    ]
+   }
+  },
+  {
+   "name": "hub_propose_roots",
+   "label": "Propose project roots",
+   "description": "Manager only. Propose folders as this topic's project roots (approved repos where sessions get routine write/commit access without asking): paths [absolute folders], why. Lili gets one card listing them with Approve/Reject; Approve saves them to the topic settings exactly like the settings page. You can't save roots yourself or answer that card. Returns at once; her answer arrives as a message.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "paths": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "minItems": 1,
+      "description": "absolute folders, e.g. /groups/x/projects/repo"
+     },
+     "why": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "paths",
+     "why"
     ]
    }
   },
