@@ -15,6 +15,8 @@ defmodule PoliankaWeb.SessionLive do
   """
   use Phoenix.LiveView
   on_mount PoliankaWeb.JobSheet
+  @jobs_debounce_ms 1_000
+  @jobs_tick_ms 30_000
   on_mount PoliankaWeb.CardPop
   import PoliankaWeb.SessionLive.Components
   alias PoliankaWeb.Components.Data
@@ -116,6 +118,7 @@ defmodule PoliankaWeb.SessionLive do
           Phoenix.PubSub.subscribe(Polianka.PubSub, LiveText.topic(nid))
           LiveText.watch(topic_id(node), nid)
           send(self(), :load_cmds)
+          unless Process.get(:jobs_ticking), do: (Process.put(:jobs_ticking, true); Process.send_after(self(), :jobs_tick, @jobs_tick_ms))
           send(self(), :mark_seen)
           if resync? == true, do: send(self(), :resync)
           if resync? == :late, do: late(nid, tid_of(node))
@@ -739,6 +742,13 @@ defmodule PoliankaWeb.SessionLive do
 
   def handle_info({:late, _, _}, socket), do: {:noreply, socket}
 
+  # the header's job count follows job events (sub-agents, bg tasks, watches) and a slow tick for age-based states
+  def handle_info(:jobs_refresh, socket), do: {:noreply, socket |> assign(:jobs_pending, false) |> refresh_jobs()}
+  def handle_info(:jobs_tick, socket) do
+    Process.send_after(self(), :jobs_tick, @jobs_tick_ms)
+    {:noreply, refresh_jobs(socket)}
+  end
+
   def handle_info({:root_asks, nid}, %{assigns: %{nid: nid, node: node}} = socket) when not is_nil(node),
     do: {:noreply, load_asks(socket)}
 
@@ -866,6 +876,8 @@ defmodule PoliankaWeb.SessionLive do
   defp on_events(socket, evs) do
     nid = socket.assigns.nid
     mine = Enum.filter(List.wrap(evs), fn e -> n = g(e, :node) || g(e, :nid); n == nil or to_string(n) == nid end)
+
+    socket = if Enum.any?(List.wrap(evs), &job_event?/1), do: schedule_jobs(socket), else: socket
 
     cond do
       mine != [] -> socket |> refresh_node() |> load_latest() |> load_asks() |> live_settle(0)
@@ -1218,4 +1230,33 @@ defmodule PoliankaWeb.SessionLive do
         node = g(row, :node) || g(row, :session), node != nil, into: %{}, do: {to_string(node), from}
   end
 
+
+
+  @doc false
+  def job_event?(e) do
+    t = to_string(g(e, :type) || "")
+    String.starts_with?(t, "subagent.") or String.starts_with?(t, "watch.") or String.starts_with?(t, "job.") or
+      t in ~w(session.status session.stopped session.completed)
+  end
+
+  defp schedule_jobs(socket) do
+    if socket.assigns[:jobs_pending] do
+      socket
+    else
+      Process.send_after(self(), :jobs_refresh, @jobs_debounce_ms)
+      assign(socket, :jobs_pending, true)
+    end
+  end
+
+  defp refresh_jobs(socket) do
+    case socket.assigns[:nid] && PoliankaWeb.Read.Jobs.pop(socket.assigns.nid) do
+      {:ok, j} ->
+        jb = j.badge
+        jobs = (jb && jb.n) || socket.assigns[:jobs] || 0
+        assign(socket, jb: jb, jobs: jobs)
+
+      _ ->
+        socket
+    end
+  end
 end
