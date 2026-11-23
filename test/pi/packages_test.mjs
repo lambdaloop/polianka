@@ -112,3 +112,64 @@ test("B84: a read-only billion-context data dir is redirected to the session dir
   assert.equal(P.redirectReadonlyPackageData({ sessionDir: sd, env, writable: ro }), null);
   assert.equal(P.redirectReadonlyPackageData({ env: { XDG_DATA_HOME: tmp }, writable: () => true }), null);
 });
+
+test("deliver: hidden types and details.display=false are hidden, explicit display wins", () => {
+  assert.equal(P.deliverDisplay({ customType: "polianka.skill_nudge" }), false);
+  assert.equal(P.deliverDisplay({ customType: "polianka.ledger_refresh" }), false);
+  assert.equal(P.deliverDisplay({ customType: "polianka.wake", details: { display: false } }), false);
+  assert.equal(P.deliverDisplay({ customType: "polianka.wake" }), true);
+  assert.equal(P.deliverDisplay({ customType: "polianka.skill_nudge", display: true }), true);
+});
+
+test("signal exit codes are never 0", () => {
+  assert.equal(P.signalExitCode("SIGTERM"), 143);
+  assert.equal(P.signalExitCode("SIGINT"), 130);
+});
+
+test("waitIdle waits for a streaming session", async () => {
+  const s = { isStreaming: true };
+  setTimeout(() => { s.isStreaming = false; }, 50);
+  const t0 = Date.now();
+  await P.waitIdle(s, { pollMs: 5 });
+  assert.ok(Date.now() - t0 >= 40);
+  let called = false;
+  await P.waitIdle({ waitForIdle: async () => { called = true; } });
+  assert.ok(called);
+});
+
+test("survival: package-only stacks survive, own frames die", () => {
+  const ext = (f) => { const e = new Error("x"); e.stack = `Error: x\n    at f (${f}:1:1)`; return e; };
+  assert.ok(P.isThirdPartyFailure(ext("/a/node_modules/foo/index.js")));
+  assert.ok(!P.isThirdPartyFailure(ext(path.join(P.ADAPTER_DIR, "host.mjs"))));
+  assert.ok(!P.isThirdPartyFailure(new Error("no frames").message));
+  const ev = {}; const target = { on: (k, fn) => { ev[k] = fn; } };
+  const died = []; P.installSurvivalHandlers(() => {}, (c) => died.push(c), target);
+  ev.uncaughtException(ext("/a/node_modules/foo/index.js"));
+  assert.deepEqual(died, []);
+  ev.unhandledRejection(ext(path.join(P.ADAPTER_DIR, "host.mjs")));
+  assert.deepEqual(died, [1]);
+});
+
+test("guardPackageExit passes the host's own exits through", () => {
+  const calls = []; const target = { exit: (c) => { calls.push(c); } };
+  const restore = P.guardPackageExit(() => {}, target);
+  target.exit(3);
+  assert.deepEqual(calls, [3]);
+  restore();
+});
+
+test("host.mjs: SIGTERM exits 143, not 0", async () => {
+  const { spawn } = await import("node:child_process");
+  const net = await import("node:net");
+  const sock = path.join(tmp, "edge.sock");
+  const srv = net.createServer((c) => c.on("error", () => {})).listen(sock);
+  await new Promise((r) => srv.on("listening", r));
+  const host = path.join(P.ADAPTER_DIR, "host.mjs");
+  const p = spawn(process.execPath, [host, "--session-id", "s1", "--sock", sock, "--backend", "fake"], { stdio: ["ignore", "ignore", "pipe"] });
+  let err = ""; p.stderr.on("data", (d) => { err += d; });
+  await new Promise((r) => setTimeout(r, 400));
+  p.kill("SIGTERM");
+  const code = await new Promise((r) => { if (p.exitCode !== null) r(p.exitCode); else p.on("exit", (c) => r(c)); });
+  srv.close();
+  assert.equal(code, 143, err);
+});

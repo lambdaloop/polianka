@@ -12,7 +12,7 @@ import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { EdgeClient } from "./edge-client.mjs";
-import { makeFireThrottle, parseTrust, redirectReadonlyPackageData } from "./packages.mjs";
+import { deliverDisplay, guardPackageExit, installSurvivalHandlers, makeFireThrottle, parseTrust, redirectReadonlyPackageData, signalExitCode, waitIdle } from "./packages.mjs";
 
 function parseArgs(argv) {
   const a = {};
@@ -32,6 +32,9 @@ const args = parseArgs(process.argv.slice(2));
 const piToken = process.env.POLIANKA_PI_TOKEN ?? null;
 delete process.env.POLIANKA_PI_TOKEN;
 const log = (m) => process.stderr.write(`[pi-host ${process.pid}] ${m}\n`);
+// a package's background error must not kill the session; billion-context's process.exit(1) on EROFS must not either
+installSurvivalHandlers(log, (code) => shutdown(code));
+guardPackageExit(log);
 if (!args.sessionId || !args.sock) { log("need --session-id and --sock"); process.exit(64); }
 
 const here = path.dirname(new URL(import.meta.url).pathname);
@@ -292,10 +295,16 @@ async function run(cmd) {
       return state();
     case "get_entries": {
       const all = s.sessionManager?.getBranch?.() ?? s.sessionManager?.getEntries?.() ?? [];
+      if (cmd.since) {
+        const i = all.findIndex((e) => e.id === cmd.since);
+        return { total: all.length, entries: i >= 0 ? all.slice(i + 1) : all };
+      }
       const n = Math.max(0, Math.min(Number(cmd.limit ?? 50), 500));
       return { total: all.length, entries: all.slice(-n) };
     }
     case "shutdown":
+      // like TS host: let the running turn finish unless forced
+      if (!cmd.force) await waitIdle(s);
       setTimeout(() => shutdown(0), 10);
       return { shutting_down: true };
     default:
@@ -353,7 +362,7 @@ async function deliver(f) {
     // a custom message that arrives while pi compacts is held and sent when it ends
     if (s.isCompacting) { heldDeliver.push(f); return; }
     await s.sendCustomMessage(
-      { customType: f.customType, content: f.content, display: f.display ?? true, details: { ...(f.details ?? {}), msg_id: f.msg_id } },
+      { customType: f.customType, content: f.content, display: deliverDisplay(f), details: { ...(f.details ?? {}), msg_id: f.msg_id } },
       { deliverAs: f.deliverAs ?? (s.isStreaming ? "steer" : "followUp"), triggerTurn: f.triggerTurn ?? true },
     );
     edge.send({ t: "delivered", msg_id: f.msg_id, at: new Date().toISOString() });
@@ -396,8 +405,8 @@ async function shutdown(code) {
   setTimeout(() => process.exit(code), 20);
 }
 
-process.on("SIGTERM", () => shutdown(0));
-process.on("SIGINT", () => shutdown(0));
+// a signal death is reported truthfully (143 / 130), never as a clean exit
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { log(`received ${sig}`); shutdown(signalExitCode(sig)); });
 // launched by the edge (Polianka.Pi.Adapter): stdin is the port pipe, EOF means the owner is gone
 if (args.exitOnStdinEof) {
   process.stdin.on("end", () => { log("stdin closed, owner gone"); shutdown(0); });

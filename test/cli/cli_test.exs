@@ -48,7 +48,13 @@ defmodule Polianka.CLITest do
     File.chmod!(fake, 0o755)
     bin = Path.expand("bin/polianka")
     {out, 0} = System.cmd(bin, ["topic", "my topic"], env: [{"POLIANKA_RELEASE", fake}])
-    assert out == ~s(GOT ["topic", "my topic"]\n)
+    assert out =~ ~s("argv": ["topic", "my topic"])
+    assert out =~ ~s("cwd": )
+    # coded errors (pi-hub exit codes) become the wrapper's exit status
+    File.write!(fake, "#!/usr/bin/env bash\nprintf 'error 3\\nno such ask\\n'\n")
+    {err, 3} = System.cmd(bin, ["hub", "answer", "x"], env: [{"POLIANKA_RELEASE", fake}], stderr_to_stdout: true)
+    assert err =~ "no such ask"
+    assert CLI.format({:error, "m", 2}) == "error 2\nm\n"
     File.rm_rf!(tmp)
   end
 end

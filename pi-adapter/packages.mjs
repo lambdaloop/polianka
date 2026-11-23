@@ -200,3 +200,69 @@ export function redirectReadonlyPackageData({ sessionDir, env = process.env, log
   log(`billion-context data dir ${def} is read-only and no writable fallback was found`);
   return null;
 }
+
+
+// ---- host lifecycle helpers (TS host.ts / survive.ts / signal-trace.ts / readonly-data.ts) ----
+
+/** Custom message types the root injects that must not show in the pi transcript (TS host.ts HIDDEN_TYPES). */
+export const HIDDEN_TYPES = new Set(["polianka.skill_nudge", "polianka.watch_nudge", "polianka.ledger_refresh", "polianka.untriaged"]);
+
+/** display flag for a deliver frame: explicit f.display wins, else hidden types / details.display=false are hidden. */
+export function deliverDisplay(f) {
+  if (f?.display !== undefined && f?.display !== null) return !!f.display;
+  return !(f?.details?.display === false || HIDDEN_TYPES.has(f?.customType));
+}
+
+/** exit code for a signal death, so the edge reports it truthfully (143 / 130, never 0). */
+export function signalExitCode(sig) {
+  return { SIGTERM: 143, SIGINT: 130, SIGHUP: 129 }[sig] ?? 1;
+}
+
+/** waits until the session is idle (pi's waitForIdle, else polls isStreaming). */
+export async function waitIdle(s, { pollMs = 20 } = {}) {
+  if (!s) return;
+  if (typeof s.waitForIdle === "function") return void (await s.waitForIdle());
+  while (s.isStreaming) await new Promise((r) => setTimeout(r, pollMs));
+}
+
+const frameLines = (stack) => String(stack ?? "").split("\n").filter((l) => /^\s+at /.test(l)).filter((l) => !/node:internal|\(node:|^\s+at node:/.test(l));
+
+/** true when every non-internal frame is in a node_modules package and none is in the adapter's own code. */
+export function isThirdPartyFailure(err, own = ADAPTER_DIR) {
+  const frames = frameLines(typeof err?.stack === "string" ? err.stack : "");
+  if (!frames.length) return false;
+  const mine = (l) => l.includes(own + path.sep) && !l.includes(`${path.sep}node_modules${path.sep}`);
+  return frames.some((l) => /[\\/]node_modules[\\/]/.test(l)) && !frames.some(mine);
+}
+
+/** a package's background error must not kill the host: survive third-party failures, die(1) on our own. */
+export function installSurvivalHandlers(log, die, target = process) {
+  target.on("unhandledRejection", (reason) => {
+    if (isThirdPartyFailure(reason)) return log(`survived a rejection from a package: ${String(reason?.message ?? reason).split("\n")[0]}`);
+    log(`unhandled rejection: ${reason?.stack ?? reason}`);
+    die(1);
+  });
+  target.on("uncaughtException", (err) => {
+    if (isThirdPartyFailure(err)) return log(`survived an exception from a package: ${String(err?.message ?? err).split("\n")[0]}`);
+    log(`${err?.stack ?? err}`);
+    die(1);
+  });
+}
+
+/** Wrap target.exit so a nonzero exit requested by billion-context's own code throws instead of killing the host. */
+export function guardPackageExit(log, target = process, pkg = "billion-context") {
+  const real = target.exit;
+  const re = new RegExp(`[\\\\/]node_modules[\\\\/]${pkg}[\\\\/]`);
+  target.exit = (code) => {
+    const c = code ?? process.exitCode ?? 0;
+    const frames = frameLines(new Error().stack).filter((l) => !/packages\.mjs/.test(l));
+    if (c !== 0 && frames[0] && re.test(frames[0])) {
+      log(`blocked process.exit(${c}) from ${pkg}: the host keeps running`);
+      const err = new Error(`process.exit(${c}) blocked: requested by ${pkg}`);
+      err.stack = `${err.name}: ${err.message}\n${frames.filter((l) => /[\\/]node_modules[\\/]/.test(l)).join("\n")}`;
+      throw err;
+    }
+    return real.call(target, code);
+  };
+  return () => { target.exit = real; };
+}
