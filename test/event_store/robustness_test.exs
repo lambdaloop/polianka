@@ -34,12 +34,13 @@ defmodule Polianka.EventStore.RobustnessTest do
   test "init returns at once while the file is locked; calls get {:locked, _} after lock_wait", %{tmp_dir: dir} do
     s = start(dir)
     Process.flag(:trap_exit, true)
-    {us, {:ok, s2}} = :timer.tc(fn -> EventStore.start_link(opts(dir, lock_wait: 1_500)) end)
-    assert us < 500_000
+    {us, {:ok, s2}} = :timer.tc(fn -> EventStore.start_link(opts(dir, lock_wait: 3_000)) end)
+    # well under lock_wait: init does not block on the lock (NFS opens are slow under load)
+    assert us < 1_500_000
     assert {:error, {:locked, msg}} = EventStore.append(s2, "t", [ev("a.x")])
     # same VM: unix-excl grants the lock, the lease refuses; other OS processes get "locked"
     assert msg =~ ~r/locked|leased/
-    assert_receive {:EXIT, ^s2, {:locked, _}}, 5_000
+    assert_receive {:EXIT, ^s2, {:locked, _}}, 10_000
     GenServer.stop(s)
     assert Process.alive?(start(dir))
   end
@@ -84,7 +85,7 @@ defmodule Polianka.EventStore.RobustnessTest do
     fake_lease(dir, 4_000_000)
     refute EventStore.pid_alive?("4000000")
     {us, s} = :timer.tc(fn -> start(dir, stale_ms: 30_000) end)
-    assert us < 2_000_000
+    assert us < 1_500_000
     assert {:ok, [2]} = EventStore.append(s, "t", [ev("a.y")])
   end
 

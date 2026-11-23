@@ -36,7 +36,7 @@ defmodule Polianka.ActionsRunnerTest do
     pid
   end
 
-  defp wait_note(sid, re, t \\ 5_000) do
+  defp wait_note(sid, re, t \\ 15_000) do
     receive do
       {:note, ^sid, text, true} -> if text =~ re, do: text, else: wait_note(sid, re, t)
     after

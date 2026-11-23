@@ -16,6 +16,8 @@ defmodule Polianka.StormTest do
 
   defp storm(n, events, entries) do
     topics = for _ <- 1..n, do: Fixtures.seed_topic(transcript: 0)
+    # an earlier test may have left a fresh 30 s topic-id cache that predates these topics
+    :ets.delete(:polianka_web_page_cache, {Read, :topic_ids})
     {:ok, before} = Read.topics()
     assert length(before) >= n
 

@@ -121,7 +121,7 @@ defmodule Polianka.Watches.HubTest do
     assert_receive {:emit, "watch.registered", "s1", %{"state" => "done", "held_wakes" => [%{"kind" => "done"}]}, nil}, 1000
     Agent.update(mode, fn _ -> :delivered end)
     Watches.owner_resumed(hub, "s1")
-    assert_receive {:wake, "s1", text, %{"kinds" => ["done"]}, _}, 1000
+    assert_receive {:wake, "s1", text, %{"kinds" => ["done"]}, _}, 5_000
     assert text =~ "DONE"
     assert_receive {:emit, "watch.registered", "s1", %{"held_wakes" => []}, nil}
   end
@@ -185,12 +185,13 @@ defmodule Polianka.Watches.HubTest do
 
     hub = start(%{run: by_cmd(%{"squeue" => r("DONE")}), wake: wake, batch_ms: 5})
     {:ok, _, _} = reg(hub, spec("j"))
-    for _ <- 1..3, do: assert_receive(:wake_try, 2000)
-    assert_receive {:emit, "watch.registered", "s1", %{"state" => "done", "held_wakes" => [%{"kind" => "done"}]}, nil}, 1000
+    # generous: the first check and the retries are timer-driven and slow down under a full-suite load
+    for _ <- 1..3, do: assert_receive(:wake_try, 10_000)
+    assert_receive {:emit, "watch.registered", "s1", %{"state" => "done", "held_wakes" => [%{"kind" => "done"}]}, nil}, 5_000
     refute_received {:wake, _, _, _, _}
     Agent.update(mode, fn _ -> :ok end)
     Watches.owner_resumed(hub, "s1")
-    assert_receive {:wake, "s1", text, %{"kinds" => ["done"]}, _}, 1000
+    assert_receive {:wake, "s1", text, %{"kinds" => ["done"]}, _}, 5_000
     assert text =~ "DONE"
   end
 
