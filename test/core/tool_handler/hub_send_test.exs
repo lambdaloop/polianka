@@ -66,11 +66,11 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
     assert Enum.any?(rows, fn {_, c} -> c["cmd"]["op"] == "rpc" and c["cmd"]["session"] == kid end)
   end
 
-  test "hub_send reaches the target session's edge as a follow-up rpc", %{h: h} do
+  test "hub_send reaches the target session's edge as a steer by default (interleaved)", %{h: h} do
     kid = child(h)
     r = call(h, 2, "hub_send", %{"to" => "kid", "text" => "please rebase"}, @root)
     assert r["ok"], inspect(r)
-    assert_receive {:pushed, %{"t" => "cmd", "cmd" => %{"op" => "rpc", "session" => ^kid, "actor" => "agent", "rpc" => %{"type" => "follow_up", "message" => m}}}}
+    assert_receive {:pushed, %{"t" => "cmd", "cmd" => %{"op" => "rpc", "session" => ^kid, "actor" => "agent", "rpc" => %{"type" => "steer", "message" => m}}}}
     assert m =~ "please rebase"
     # a notice, never a user prompt: jcode's TUI renders "[polianka] ..." as one dim row
     assert String.starts_with?(m, "[polianka] message from ")
@@ -79,6 +79,9 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
     # a resent tool call (same req id) is not delivered twice
     assert call(h, 2, "hub_send", %{"to" => "kid", "text" => "please rebase"}, @root)["ok"]
     refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
+    # as: follow_up waits for the target's turn to end
+    assert call(h, 7, "hub_send", %{"to" => "kid", "text" => "later", "as" => "follow_up"}, @root)["ok"]
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => ^kid, "rpc" => %{"type" => "follow_up"}}}}
   end
 
   test "contact_parent done and message wake the parent; fyi stays a card", %{h: h} do
