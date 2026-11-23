@@ -575,7 +575,7 @@ defmodule PoliankaWeb.SessionLive do
         {:noreply, assign(socket, send_error: "Nothing to send: type a message or attach a file.")}
 
       Enum.any?(socket.assigns[:pending] || [], &(&1.idem == idem and pend_state(&1) == :sending)) ->
-        {:noreply, socket}
+        {:noreply, push_event(socket, "sent", %{nid: socket.assigns.nid, idem: idem})}
 
       true ->
         case do_send(socket, text, idem, mode, p) do
@@ -583,10 +583,10 @@ defmodule PoliankaWeb.SessionLive do
             {:noreply, socket |> assign(send_error: nil) |> push_event("sent", %{nid: socket.assigns.nid, idem: idem})}
 
           {:error, :empty_message, socket} ->
-            {:noreply, assign(socket, send_error: "Nothing to send: the attachment isn't uploaded yet, wait for the ✓ and try again.")}
+            {:noreply, socket |> assign(send_error: "Nothing to send: the attachment isn't uploaded yet, wait for the ✓ and try again.") |> push_event("send_failed", %{nid: socket.assigns.nid, idem: idem})}
 
           {:error, reason, socket} ->
-            {:noreply, assign(socket, send_error: "Not sent (#{fmt(reason)}): your draft is kept, try again.")}
+            {:noreply, socket |> assign(send_error: "Not sent (#{fmt(reason)}): your draft is kept, try again.") |> push_event("send_failed", %{nid: socket.assigns.nid, idem: idem})}
         end
     end
   end

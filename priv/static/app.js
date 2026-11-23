@@ -40,15 +40,29 @@
       // 87: what was submitted stays in localStorage ("pend:<nid>") until the transcript shows it; after a
       // reload or reconnect it comes back as an unconfirmed bubble with Resend
       this.pkey = "pend:" + key.slice(6);
+      this.inflight = {};
       this.el.addEventListener("submit", function () {
         var t = self.ta.value;
         if (t.trim()) self.pend(function (a) { a.push({ idem: self.idem.value, text: t, mode: (self.el.querySelector("[name=as]:checked") || {}).value || "send", at: Date.now() }); return a; });
+        // optimistic echo: LiveView serializes the form during this very event, so clear the box and show
+        // the bubble right after it (next task), without waiting for the server round trip. "send_failed"
+        // (or no answer within 6 s) puts the text back; "sent" confirms and the server bubble takes over.
+        var idem = self.idem.value, att = self.el.querySelector(".attached");
+        if (!t.trim() || (att && att.childElementCount) || !window.liveSocket || !liveSocket.isConnected()) return;
+        setTimeout(function () { self.optimistic(idem, t); }, 0);
       }, true);
       this.handleEvent("sent", function (p) {
         if (key !== "draft:" + p.nid) return;
+        // optimistic path: the box was cleared and the idem rotated at submit; the server bubble (same id)
+        // replaces the ghost in this patch
+        if (self.settle(p.idem)) return;
         self.ta.value = ""; self.grow();
         try { localStorage.removeItem(key); } catch (e) {}
         self.idem.value = rid(); sessionStorage.setItem("idem:" + key, self.idem.value);
+      });
+      this.handleEvent("send_failed", function (p) {
+        if (key !== "draft:" + p.nid) return;
+        self.revert(p.idem);
       });
       this.handleEvent("pend_done", function (p) {
         if (key !== "draft:" + p.nid) return;
@@ -65,6 +79,40 @@
     },
     reconnected: function () { this.restore(); },
     destroyed: function () { if (this.onstorage) window.removeEventListener("storage", this.onstorage); },
+    // show the sent text at once: clear the composer, rotate the idem key (a second message typed while
+    // this one is in flight must not reuse it), and add a ghost bubble that the server's own pending
+    // bubble (same id) patches over
+    optimistic: function (idem, text) {
+      var self = this, nid = this.el.dataset.draft.slice(6), box = document.getElementById("pending-" + nid);
+      this.ta.value = ""; this.grow();
+      try { localStorage.removeItem(this.el.dataset.draft); } catch (e) {}
+      this.idem.value = rid(); sessionStorage.setItem("idem:" + this.el.dataset.draft, this.idem.value);
+      var ghost = null;
+      if (box && !document.getElementById("pend-" + idem)) {
+        ghost = document.createElement("div");
+        ghost.className = "entry user pend pend-sending"; ghost.id = "pend-" + idem; ghost.dataset.idem = idem; ghost.dataset.ghost = "1";
+        var b = document.createElement("div"); b.className = "bubble";
+        var pp = document.createElement("p"); pp.style.whiteSpace = "pre-wrap"; pp.textContent = text; b.appendChild(pp);
+        var st = document.createElement("span"); st.className = "tiny muted pend-state"; st.textContent = "sending…"; b.appendChild(st);
+        ghost.appendChild(b); box.appendChild(ghost);
+        var s = scroller(box); s.scrollTop = s.scrollHeight;
+      }
+      this.inflight[idem] = { text: text, ghost: ghost, timer: setTimeout(function () { self.revert(idem); }, 6000) };
+    },
+    settle: function (idem) {
+      var f = this.inflight[idem]; if (!f) return false;
+      clearTimeout(f.timer); delete this.inflight[idem];
+      return true;
+    },
+    revert: function (idem) {
+      var f = this.inflight[idem]; if (!f) return;
+      clearTimeout(f.timer); delete this.inflight[idem];
+      if (f.ghost && f.ghost.parentNode) f.ghost.parentNode.removeChild(f.ghost);
+      var cur = this.ta.value;
+      this.ta.value = cur ? f.text + "\n" + cur : f.text; this.grow();
+      try { localStorage.setItem(this.el.dataset.draft, this.ta.value); } catch (e) {}
+      if (!cur) { this.idem.value = idem; sessionStorage.setItem("idem:" + this.el.dataset.draft, idem); }
+    },
     submit: function () {
       var b = this.el.querySelector("[data-send]"); b ? b.click() : this.el.requestSubmit();
     },

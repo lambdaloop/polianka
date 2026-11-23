@@ -31,7 +31,7 @@ defmodule PoliankaWeb.SessionLiveTest do
   end
 
   defmodule StubActions do
-    def send(nid, text, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :send, nid, text, opts}); {:ok, "c1"})
+    def send(nid, text, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :send, nid, text, opts}); if text == "boom", do: {:error, :unavailable}, else: {:ok, "c1"})
     def abort(nid), do: (send(:persistent_term.get(:sl_test_pid), {:act, :abort, nid}); {:ok, "c2"})
     def allow_all_actions(tid, w, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :allow_all_actions, tid, w, opts}); {:ok, "c4"})
     def answer_ask(id, ans, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :answer, id, ans, opts}); {:ok, "c3"})
@@ -98,6 +98,15 @@ defmodule PoliankaWeb.SessionLiveTest do
     send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
     refute has_element?(lv, "#pend-k-1")
     assert render(lv) =~ "do it"
+  end
+
+  test "a failed send tells the browser so the optimistic echo can be rolled back", %{conn: conn} do
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> form("#composer-n1", %{"text" => "boom"}) |> render_submit(%{"as" => "send", "idem" => "k-f"})
+    assert_receive {:act, :send, "n1", "boom", _}
+    assert_push_event(lv, "send_failed", %{nid: "n1", idem: "k-f"})
+    refute has_element?(lv, "#pend-k-f")
+    assert render(lv) =~ "Not sent"
   end
 
   test "working session: steer, follow-up and abort", %{conn: conn} do

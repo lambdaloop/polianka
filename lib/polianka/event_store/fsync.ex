@@ -4,9 +4,11 @@ defmodule Polianka.EventStore.Fsync do
   rename it into place, then `fsync` the directory so the rename itself survives a
   crash or power loss.
 
-  OTP cannot open a directory (`:file.open/2` returns `:eisdir`), so the directory
-  sync runs GNU coreutils `sync <dir>` (which opens the path read-only and calls
-  fsync). It costs one short subprocess per call; blob imports batch it per directory.
+  The directory sync opens the directory with `:file.open(dir, [:read, :raw, :directory])`
+  (OTP 26+) and calls `:file.sync/1`: a plain fsync, no subprocess (the old `sync <dir>`
+  OS process cost ~9 ms per call on a local disk and showed up on every session state write).
+  Setting `:fsync_sync_bin` (tests, or an OTP without the `:directory` mode) runs that
+  executable under MuonTrap instead.
   """
   require Logger
 
@@ -63,17 +65,11 @@ defmodule Polianka.EventStore.Fsync do
   # timeout (the process is killed on timeout or when the caller dies) and a failure is logged.
   def sync_dirs(dirs) do
     ms = Application.get_env(:polianka, :fsync_dir_ms, 20_000)
-    exe = Application.get_env(:polianka, :fsync_sync_bin, "sync")
 
     r =
-      try do
-        case MuonTrap.cmd(exe, dirs, stderr_to_stdout: true, timeout: ms) do
-          {_, 0} -> :ok
-          {_, :timeout} -> {:error, {:sync_dir, dirs, :timeout}}
-          {out, st} -> {:error, {:sync_dir, dirs, st, String.trim(out)}}
-        end
-      rescue
-        e -> {:error, {:sync_dir, dirs, Exception.message(e)}}
+      case Application.get_env(:polianka, :fsync_sync_bin) do
+        nil -> native_sync(dirs, ms)
+        exe -> cmd_sync(exe, dirs, ms)
       end
 
     with {:error, e} <- r do
@@ -82,5 +78,45 @@ defmodule Polianka.EventStore.Fsync do
     end
 
     r
+  end
+
+  defp cmd_sync(exe, dirs, ms) do
+    case MuonTrap.cmd(exe, dirs, stderr_to_stdout: true, timeout: ms) do
+      {_, 0} -> :ok
+      {_, :timeout} -> {:error, {:sync_dir, dirs, :timeout}}
+      {out, st} -> {:error, {:sync_dir, dirs, st, String.trim(out)}}
+    end
+  rescue
+    e -> {:error, {:sync_dir, dirs, Exception.message(e)}}
+  end
+
+  # one short-lived task per call so a hung NFS server cannot pin the caller (audit R2): on timeout the
+  # caller gets {:error, ...} and the task is dropped (a blocked fsync ends when the server answers)
+  defp native_sync(dirs, ms) do
+    task = Task.async(fn -> Enum.find_value(dirs, :ok, &sync_one/1) end)
+
+    case Task.yield(task, ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, :ok} -> :ok
+      {:ok, {:error, e}} -> {:error, {:sync_dir, dirs, e}}
+      {:exit, why} -> {:error, {:sync_dir, dirs, {:exit, why}}}
+      nil -> {:error, {:sync_dir, dirs, :timeout}}
+    end
+  end
+
+  defp sync_one(dir) do
+    case :file.open(String.to_charlist(dir), [:read, :raw, :directory]) do
+      {:ok, fd} ->
+        try do
+          case :file.sync(fd) do
+            :ok -> nil
+            {:error, e} -> {:error, e}
+          end
+        after
+          :file.close(fd)
+        end
+
+      {:error, e} ->
+        {:error, e}
+    end
   end
 end
