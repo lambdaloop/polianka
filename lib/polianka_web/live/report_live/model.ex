@@ -156,7 +156,7 @@ defmodule PoliankaWeb.ReportLive.Model do
       now: now_b && %{doing: one(now_b["doing"]), next: one(now_b["next"]), done_when: dw, n_done: n_dw_done},
       claims: claims, key: key, tables: tables, assumptions: Enum.flat_map(assumptions, &items/1), notdone: notdone,
       commits: commits, checks: checks, done_when: dw, access_now: access_now(dw, get(raw, :worktrees) || []), decisions: decisions, notes: notes, more: more, asks: asks, actions: actions, deploys: deploys,
-      reported: reported, blocks: blocks, changed: changed, seen_rev: nil, n_new: 0
+      reported: reported, blocks: blocks, changed: changed, seen_rev: nil, n_new: 0, footer: footer(raw)
     }
   end
 
@@ -642,6 +642,65 @@ defmodule PoliankaWeb.ReportLive.Model do
   defp int(_), do: 0
   def one(nil), do: nil
   def one(v), do: v |> to_string() |> String.split() |> Enum.join(" ") |> then(&if(&1 == "", do: nil, else: &1))
+  @doc """
+  Footer blocks of the report (spec 1.5, 2.1): `choices` (ledger agreements and assumptions this session made plus
+  its answered asks, newest first), `connected` (the session that started it and the ones it started), `problems`
+  (failed watches and actions, an errored session, each with its resolution) and `compute` (job and watch counts).
+  """
+  def footer(raw) do
+    node = get(raw, :node) || %{}
+    nid = node["id"]
+    led = Enum.filter(get(raw, :ledger) || [], &is_map/1)
+    qids = MapSet.new(led, & &1["qid"])
+
+    choices =
+      (for e <- led, e["status"] not in ~w(superseded rejected expired) do
+         who = cond do
+           e["type"] == "agreement" -> "you"
+           e["status"] in ~w(confirmed active) and e["by_kind"] == "human" -> "you"
+           e["status"] == "reverted" -> "withdrawn"
+           true -> "assumed"
+         end
+         %{at: e["ts"], text: one(e["text"]) || "", why: one(e["why"]), who: who, id: e["id"]}
+       end) ++
+        (for a <- get(raw, :asks) || [], a["status"] == "answered", not MapSet.member?(qids, a["id"]) do
+           x = ask(a)
+           %{at: a["closed_at"] || a["created_at"], text: "#{one(a["takeaway"])} → #{x.answer}", why: nil, who: "you", id: a["id"]}
+         end)
+
+    sessions = Enum.filter(get(raw, :sessions) || [], &is_map/1)
+    name = fn s -> s["name"] || s["title"] || s["id"] end
+
+    connected =
+      (case Enum.find(sessions, &(&1["id"] == node["parent"] and node["parent"] != nil)) do
+         nil -> []
+         p -> [%{rel: "started by", name: name.(p), id: p["id"]}]
+       end) ++
+        for(s <- sessions, nid != nil and s["parent"] == nid, do: %{rel: "started", name: name.(s), id: s["id"]})
+
+    watches = Enum.filter(get(raw, :watches) || [], &is_map/1)
+    intents = Enum.filter(get(raw, :intents) || [], &is_map/1)
+
+    problems =
+      (for w <- watches, w["state"] in ~w(failed expired) do
+         %{at: w["ended_at"] || w["updated_at"], text: "#{w["title"] || w["name"]} #{w["state"]}", res: one(w["end_reason"] || w["last_digest"])}
+       end) ++
+        (for r <- intents, r["outcome"] == "failed" do
+           %{at: r["ended_at"] || r["began_at"], text: "#{r["action"]} failed: #{String.slice(one(r["summary"] || r["cmd"]) || "", 0, 120)}", res: one(r["note"])}
+         end) ++
+        if(node["status_reason"] == "errored" or node["status"] == "errored" or node["last_turn_outcome"] == "errored",
+          do: [%{at: node["last_turn_at"] || node["updated_at"], text: "turn errored",
+                 res: if(node["status"] in ~w(working idle done complete), do: "recovered", else: nil)}],
+          else: [])
+
+    jobs = watches |> Enum.map(fn w -> s = if is_map(w["spec"]), do: w["spec"], else: %{}; length(List.wrap(s["jobs"])) end) |> Enum.sum()
+    subs = Enum.count(intents, &(&1["action"] == "compute_submit"))
+    compute = %{jobs: max(jobs, subs), watches: length(watches), running: Enum.count(watches, &(&1["state"] in ~w(armed running)))}
+
+    %{choices: Enum.sort_by(choices, &(&1.at || ""), :desc), connected: connected,
+      problems: Enum.sort_by(problems, &(&1.at || ""), :desc), compute: compute}
+  end
+
   defp get(m, k) when is_map(m), do: Map.get(m, k, Map.get(m, Atom.to_string(k)))
   defp get(_, _), do: nil
 

@@ -537,4 +537,42 @@ defmodule PoliankaWeb.ReportLive.Components do
   end
 
   def st_label(s), do: Model.status_label(s)
+
+  attr :f, :map, required: true
+
+  @doc "Footer blocks (spec 1.5): Choices made, Connected, Problems, Compute. Each shows only when it has rows."
+  def footblocks(assigns) do
+    f = assigns.f
+    assigns = assign(assigns, ch: f.choices, co: f.connected, pr: f.problems, cp: f.compute,
+                      any: f.choices != [] or f.connected != [] or f.problems != [] or f.compute.watches > 0 or f.compute.jobs > 0)
+
+    ~H"""
+    <section :if={@any} class="rp-foot" id="rp-s-foot" aria-label="Choices, connections, problems, compute">
+      <div :if={@ch != []} class="rp-fb" id="rp-choices">
+        <div class="rp-k">Choices made · {length(@ch)}</div>
+        <div :for={c <- @ch} class="fb-row">
+          <span class="fb-t">{if c.at, do: PoliankaWeb.ReportLive.Model.et(c.at)}</span>
+          <span class="fb-x">{c.text}<span :if={c.why} class="fb-why"> · {c.why}</span></span>
+          <span class={["fb-who", c.who == "assumed" && "fb-as"]}>{c.who}</span>
+        </div>
+      </div>
+      <div :if={@co != []} class="rp-fb" id="rp-connected">
+        <div class="rp-k">Connected</div>
+        <div :for={c <- @co} class="fb-row"><span class="fb-t">{c.rel}</span><a class="fb-x" href={"/n/#{c.id}/report"}>{c.name}</a></div>
+      </div>
+      <div :if={@pr != []} class="rp-fb" id="rp-problems">
+        <div class="rp-k">Problems · {length(@pr)}</div>
+        <div :for={p <- @pr} class="fb-row">
+          <span class="fb-t">{if p.at, do: PoliankaWeb.ReportLive.Model.et(p.at)}</span>
+          <span class="fb-x">{p.text}<span class="fb-why"> → {p.res || "unresolved"}</span></span>
+        </div>
+      </div>
+      <div :if={@cp.watches > 0 or @cp.jobs > 0} class="rp-fb" id="rp-compute">
+        <div class="rp-k">Compute</div>
+        <div class="fb-row"><span class="fb-x">{@cp.jobs} jobs · {@cp.watches} watches{if @cp.running > 0, do: " · #{@cp.running} running"}</span></div>
+      </div>
+    </section>
+    """
+  end
+
 end
