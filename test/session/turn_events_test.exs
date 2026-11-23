@@ -158,4 +158,15 @@ defmodule Polianka.Session.TurnEventsTest do
     Process.sleep(300)
     assert length(reqs(h, "send_message")) == 1
   end
+
+  test "hub_session waits for jcode's history so a TUI prompt typed mid-turn counts", %{h: h} do
+    push(h, %{"ev" => "tool_call", "name" => "hub_session", "call_id" => "c1", "input" => %{"op" => "complete", "name" => "kid"}})
+    wait(fn -> reqs(h, "get_history") != [] end)
+    [%{"id" => rid}] = reqs(h, "get_history")
+    Process.sleep(100)
+    assert reqs(h, "tool_result") == []
+    push(h, %{"ev" => "history", "reply_to" => rid,
+              "messages" => [%{"role" => "user", "content" => "mark stuff done"}]})
+    wait(fn -> Enum.any?(reqs(h, "tool_result"), &(&1["call_id"] == "c1")) end)
+  end
 end
