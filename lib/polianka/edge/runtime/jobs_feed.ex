@@ -56,4 +56,15 @@ defmodule Polianka.Edge.Runtime.JobsFeed do
 
   @impl true
   def handle_call(:rows, _f, st), do: {:reply, Polianka.Jobs.rows(st.jobs), st}
+  def handle_call({:pull, id, opts}, _f, st), do: {:reply, Polianka.Jobs.pull(st.jobs, id, opts), st}
+
+  @doc "R49: `subagent_pull` against session `sid`'s tracker (`{:error, :no_tracker}` when none runs)."
+  def pull(sid, id, opts) do
+    case whereis(sid) do
+      nil -> {:error, :no_tracker}
+      pid -> GenServer.call(pid, {:pull, id, opts}, 10_000)
+    end
+  catch
+    :exit, _ -> {:error, :no_tracker}
+  end
 end

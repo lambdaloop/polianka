@@ -40,7 +40,7 @@ defmodule PoliankaWeb.SubagentsLive do
       <table :if={@rows != []} class="tbl" id="subs">
         <tr><th>Kind</th><th>Task</th><th>Session</th><th>Status</th><th>Started</th><th>Last activity</th></tr>
         <tr :for={r <- @rows} id={"sub-#{g(r, :id)}"} class={if r["live"], do: "live"}>
-          <td>{g(r, :kind)}</td><td>{g(r, :description) || g(r, :title) || g(r, :id)}</td>
+          <td>{g(r, :kind)}</td><td><a href={"/n/#{g(r, :node)}/sub/#{g(r, :id)}"}>{g(r, :description) || g(r, :title) || g(r, :id)}</a></td>
           <td><a href={"/n/#{g(r, :node)}"}>{r["node_name"]}</a></td>
           <td>{if r["live"], do: "live", else: g(r, :status)}</td>
           <td>{Pages.ago(g(r, :started_at))}</td><td>{Pages.ago(g(r, :last_activity_at))}</td>

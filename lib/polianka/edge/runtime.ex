@@ -997,6 +997,7 @@ defmodule Polianka.Edge.Runtime do
           e -> e
         end), else: {:error, :unsupported}
       end,
+      subagent_pull: fn id, sub, o -> Polianka.Edge.Runtime.JobsFeed.pull(id, sub, o) end,
       watches: topic && Polianka.Edge.Runtime.Hosts.watches_name(topic),
       git: st.o[:git]
     }
