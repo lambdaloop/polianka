@@ -14,6 +14,13 @@ defmodule Polianka.Edge.RuntimeTest do
     defp note(m), do: (send(:persistent_term.get({__MODULE__, :test}), {:fake, m}); :ok)
   end
 
+  defmodule SharedSession do
+    @moduledoc false
+    # a child still running inside the manager's daemon (started before children got their own home)
+    def send_message(id, text), do: send(:persistent_term.get({FakeSession, :test}), {:fake, {:send_message, id, text}}) && :ok
+    def info(id), do: %{status: :idle, run: :persistent_term.get({__MODULE__, :runs}, %{})[id]}
+  end
+
   defmodule CallSession do
     @moduledoc false
     # a session that answers requests (Session.Server.call/3): replies from a scripted fun
@@ -649,6 +656,26 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:start, o3}, 2000
     assert o3[:id] == "k1"
     assert_receive {:fake, {:send_message, "k1", "[polianka access] Lili allowed request a_9" <> _}}, 2000
+  end
+
+  test "a child still in the manager's daemon is moved to its own home and daemon on the root watch tick", c do
+    base = Path.join(System.tmp_dir!(), "pe-rh-#{System.unique_integer([:positive])}")
+    mh = Path.join(base, "mh"); mrun = Path.join(base, "mrun"); cwd = Path.join(base, "proj")
+    File.mkdir_p!(mh); File.mkdir_p!(cwd)
+    :persistent_term.put({SharedSession, :runs}, %{"k2" => mrun, "k3" => Path.join(base, "own")})
+    {_, rt} = start(c, restart_poll_ms: 10, root_watch_ms: 0, session: SharedSession)
+    Runtime.handle(rt, %{"op" => "adopt", "session" => "m1", "topic" => "t1", "role" => "manager", "home" => mh,
+                         "run" => mrun, "cwd" => cwd, "name" => "manager"})
+    Runtime.handle(rt, spawn_cmd("k2"))
+    Runtime.handle(rt, spawn_cmd("k3"))
+    for _ <- 1..3, do: assert_receive({:start, _}, 2000)
+    send(rt, :root_watch)
+    assert_receive {:stop, "k2"}, 2000
+    assert_receive {:start, o}, 2000
+    assert o[:id] == "k2" and o[:home] == Path.join([mh, "sessions", "polianka", "k2", "jcode", "home"]) and o[:run] != mrun
+    refute_receive {:stop, "k3"}, 200
+    assert Runtime.shared_run?(mrun <> "/", %{"run" => mrun})
+    refute Runtime.shared_run?(mrun, %{})
   end
 
   test "R2: Lili naming a live child in a manager message selects that child for a note" do

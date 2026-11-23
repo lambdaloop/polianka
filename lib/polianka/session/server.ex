@@ -1,4 +1,5 @@
 defmodule Polianka.Session.Server do
+  @adopt_resume "[polianka] Your session moved to the Elixir hub. Your last turn ended without a reply (it failed or was cut off); continue where you left off."
   @moduledoc """
   One agent session (§3.2, §5): a `gen_statem` with states
 
@@ -1241,7 +1242,6 @@ defmodule Polianka.Session.Server do
   end
   defp foreign_activity(d, _ev, _st), do: d
 
-  @adopt_resume "[polianka] Your session moved to the Elixir hub. Your last turn ended without a reply (it failed or was cut off); continue where you left off."
 
   # once per adopted session: read its history and resume a turn the TS host left unanswered
   @doc false

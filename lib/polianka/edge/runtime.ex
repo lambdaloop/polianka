@@ -259,7 +259,7 @@ defmodule Polianka.Edge.Runtime do
   def handle_info({:finalize_complete, sid}, st), do: {:noreply, finalize_pending(st, sid)}
   def handle_info({:root_handler, kind, ask, ans}, st), do: {:noreply, apply_root_handler(st, kind, ask, ans)}
   def handle_info(:beat, st), do: {:noreply, beat_locks(st, true)}
-  def handle_info(:root_watch, st), do: (arm_root_watch(st.o); {:noreply, root_watch(st)})
+  def handle_info(:root_watch, st), do: (arm_root_watch(st.o); {:noreply, st |> root_watch() |> rehome_shared()})
   def handle_info(_m, st), do: {:noreply, st}
 
   # ---- host library callbacks (Polianka.Edge.Runtime.HostDeps): never block on a hub here
@@ -1150,6 +1150,29 @@ defmodule Polianka.Edge.Runtime do
       _ -> st
     end
   end
+
+  # Children of an adopted topic started before 21bd113 still run inside the manager's daemon
+  # (the manager's read-only sandbox: no write path, no grant applies). Each root_watch tick moves
+  # them to their own home and daemon: restart now (a cut turn is resumed by the relaunch note).
+  defp rehome_shared(st) do
+    m = mod(st)
+    Enum.reduce(Map.values(st.sessions), st, fn s, st ->
+      with true <- s["status"] in @live and s["home"] == nil and s["role"] not in ["manager", "root"],
+           true <- s["access_pending_restart"] != true,
+           %{} = mgr <- adopted_manager(st, s["topic"]),
+           %{run: run} when is_binary(run) <- safe_info(m, s["id"]),
+           true <- shared_run?(run, mgr) do
+        Logger.warning("edge runtime: #{s["id"]} runs in the manager's daemon (#{run}); moving it to its own home and sandbox")
+        st = update(st, s["id"], %{"access_pending_restart" => true, "access_now" => true})
+        restart_when_idle(st, s["id"])
+      else
+        _ -> st
+      end
+    end)
+  end
+
+  @doc false
+  def shared_run?(run, mgr), do: is_binary(mgr["run"]) and Path.expand(run) == Path.expand(mgr["run"])
 
   # a child of an adopted topic runs its own daemon (child_home/2); native sessions share default_run
   defp own_daemon?(st, s, opts) do
