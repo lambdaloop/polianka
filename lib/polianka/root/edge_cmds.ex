@@ -30,10 +30,21 @@ defmodule Polianka.Root.EdgeCmds do
   def handle("intent_resolve", c, ctx), do: intent_resolve(c, ctx)
   def handle("transcript_pull", c, ctx), do: transcript_pull(c, ctx)
 
-  # the TS tracker reads subagent files under the node; the Elixir edge has no subagent tracker yet
-  def handle("subagent_pull", c, _ctx) do
+  # TS subagents.pull: only rows the node's job tracker found can be pulled (never a path from the command)
+  def handle("subagent_pull", c, ctx) do
     a = c["args"] || %{}
-    if is_binary(a["subagent"]), do: {:error, "not_supported: no subagent tracker on this edge"}, else: {:error, "node and subagent required"}
+    pull = ctx[:subagent_pull] || fn _, _, _ -> {:error, :no_tracker} end
+
+    cond do
+      not is_binary(a["subagent"]) -> {:error, "node and subagent required"}
+      ctx[:session] == nil -> {:error, "no_such_node"}
+      true ->
+        case pull.(ctx[:session]["id"], a["subagent"], since: a["since"], max_bytes: a["max_bytes"]) do
+          {:ok, page} -> {:ok, page}
+          {:error, :no_such_subagent} -> {:error, "no_such_node: no sub-agent #{a["subagent"]} in #{ctx[:session]["id"]}"}
+          {:error, e} -> {:error, "subagent_pull: #{inspect(e)}"}
+        end
+    end
   end
 
   # native topics: Topic.Server turns request_review into a reviewer spawn before it reaches the edge

@@ -103,6 +103,7 @@ defmodule PoliankaWeb.Router do
       live "/t/:tid/media", MediaLive
       live "/n/:nid", SessionLive, :show
       live "/n/:nid/report", ReportLive
+      live "/n/:nid/sub/:sid", SubagentLive
       live "/search", SearchLive
       # hub pages lane
       live "/settings", SettingsLive

@@ -7,7 +7,7 @@ defmodule Polianka.Jobs do
   `name`, `on_rows` (1-arity, gets the host rows after a change).
   """
   use GenServer
-  alias Polianka.Jobs.{Core, Sources}
+  alias Polianka.Jobs.{Core, Sources, Transcript}
 
   @vsn 1
 
@@ -16,6 +16,9 @@ defmodule Polianka.Jobs do
   def rows(s), do: GenServer.call(s, :rows)
   def progress(s, f), do: GenServer.cast(s, {:progress, f})
   def resync(s), do: GenServer.call(s, :resync)
+
+  @doc "R49 subagent_pull: a page of host row `id`'s transcript (`swarm:<sid>`) or log tail (`bg:<id>`)."
+  def pull(s, id, opts \\ []), do: GenServer.call(s, {:pull, id, opts})
 
   @impl true
   def init(o) do
@@ -32,7 +35,9 @@ defmodule Polianka.Jobs do
       jobs: Core.new(),
       prints: %{},
       live: nil,
-      reconciled_at: 0
+      reconciled_at: 0,
+      msg_seen: %{},
+      msg_sent: MapSet.new()
     }
 
     Process.send_after(self(), :resync, 0)
@@ -41,11 +46,12 @@ defmodule Polianka.Jobs do
   end
 
   @impl true
-  def code_change(_old, st, _extra), do: {:ok, Map.merge(%{prints: %{}, live: nil, reconciled_at: 0, env: %{}}, st)}
+  def code_change(_old, st, _extra), do: {:ok, Map.merge(%{prints: %{}, live: nil, reconciled_at: 0, env: %{}, msg_seen: %{}, msg_sent: MapSet.new()}, st)}
 
   @impl true
   def handle_call(:rows, _f, st), do: {:reply, Core.rows(st.jobs), st}
   def handle_call(:resync, _f, st), do: (st = do_resync(st); {:reply, Core.rows(st.jobs), st})
+  def handle_call({:pull, id, opts}, _f, st), do: {:reply, do_pull(st, id, opts), st}
 
   @impl true
   def handle_cast({:progress, f}, st), do: {:noreply, publish(%{st | jobs: Core.on_progress(st.jobs, f, st.now.())})}
@@ -81,7 +87,51 @@ defmodule Polianka.Jobs do
         :error -> jobs
       end
 
-    publish(%{st | jobs: jobs})
+    st |> Map.put(:jobs, jobs) |> publish() |> emit_messages()
+  end
+
+  # C21: parent <-> swarm member traffic read from the member's jcode session files, once per entry id
+  defp emit_messages(st) do
+    Enum.reduce(Core.rows(st.jobs), st, fn r, st ->
+      sid = r["id"]
+      mt = r["kind"] == "swarm" && Transcript.mtime(st.home, sid)
+
+      if !mt or Map.get(st.msg_seen, sid) == mt do
+        st
+      else
+        hid = "swarm:#{sid}"
+        ms = Transcript.parent_messages(Transcript.messages(st.home, sid), name: r["name"] || sid)
+
+        sent =
+          Enum.reduce(ms, st.msg_sent, fn m, sent ->
+            key = {hid, m["entry_id"]}
+            if MapSet.member?(sent, key) do
+              sent
+            else
+              st.emit.("subagent.message", st.node, Map.merge(m, %{"node" => st.node, "subagent" => hid}), nil)
+              MapSet.put(sent, key)
+            end
+          end)
+
+        %{st | msg_sent: sent, msg_seen: Map.put(st.msg_seen, sid, mt)}
+      end
+    end)
+  end
+
+  defp do_pull(st, hid, opts) do
+    {kind, id} = case String.split(to_string(hid), ":", parts: 2) do [k, i] -> {k, i}; _ -> {nil, hid} end
+    row = Enum.find(Core.rows(st.jobs), &(&1["id"] == id and (kind == nil or &1["kind"] == kind)))
+
+    cond do
+      row == nil -> {:error, :no_such_subagent}
+      row["kind"] == "bg" ->
+        path = Path.join([st.tmp, "jcode-bg-tasks", id <> ".output"])
+        log = if Regex.match?(~r/^[A-Za-z0-9_-]{1,64}$/, id), do: Polianka.Watches.Core.read_log_tail(path, 20_000), else: ""
+        {:ok, %{"kind" => "task", "log" => log, "path" => path, "bytes" => byte_size(log), "status" => row["status"]}}
+      true ->
+        page = Polianka.Root.EdgeCmds.page(Transcript.entries(Transcript.messages(st.home, id)), opts[:since], opts[:max_bytes] || 256 * 1024)
+        {:ok, Map.merge(page, %{"kind" => "agent", "status" => row["status"]})}
+    end
   end
 
   defp publish(st) do
