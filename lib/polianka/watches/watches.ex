@@ -79,7 +79,7 @@ defmodule Polianka.Watches do
         r = r || %{exit: nil, ms: 0, stdout: "", stderr: ""}
         excerpt = Core.truncate(w["checks"]["last_excerpt"] || "", 160)
         matched = w["state"] != "armed"
-        warnings = if advisory, do: [advisory], else: []
+        warnings = if(advisory, do: [advisory], else: []) ++ first_check_warnings(w, r)
 
         lines =
           [~s(Watch #{w["id"]} "#{w["name"]}" armed: every #{Core.fmt_dur(w["spec"]["every"])}, first check exit #{r.exit || "null"} → "#{excerpt}".)] ++
@@ -88,6 +88,27 @@ defmodule Polianka.Watches do
         {:ok, Enum.join(lines, "\n"),
          %{"id" => w["id"], "name" => w["name"], "next_check_at" => Core.iso(w["checks"]["next_at"]), "first_check" => %{"exit_code" => r.exit, "ms" => r.ms, "excerpt" => excerpt, "matched" => matched}, "warnings" => warnings}}
     end
+  end
+
+  # the first check is a dry run: say plainly when the command itself is broken or a rule fired on it
+  defp first_check_warnings(w, r) do
+    out = "#{r.stdout}\n#{r.stderr}"
+
+    broken =
+      cond do
+        r.exit in [126, 127] or out =~ ~r/command not found|No such file or directory|Permission denied/ ->
+          ["The check command looks broken (exit #{r.exit || "null"}: #{Core.truncate(String.trim(r.stderr || ""), 160)}); a path or command your session sees may be missing from the sandbox the check runs in. Fix it with hub_watch edit or remove and re-register."]
+
+        true ->
+          []
+      end
+
+    fired =
+      if w["state"] == "failed",
+        do: ["fail_when matched on the very first check (#{w["end_reason"]}). If the job has not really failed, the fail_when rule is wrong: re-register with a narrower one."],
+        else: []
+
+    broken ++ fired
   end
 
   def restore(hub, rows, guard_rows \\ []), do: GenServer.call(hub, {:restore, rows, guard_rows})
