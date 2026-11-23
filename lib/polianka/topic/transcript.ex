@@ -105,6 +105,7 @@ defmodule Polianka.Topic.Transcript do
               anchor + 1
             else
               Enum.find_value(rest, &get_in(rows, [&1["entry_id"], "ord"])) ||
+                ts_ord(rows, anchor, entry["ts"]) ||
                 unanchored_ord(rows, anchor)
             end
 
@@ -126,6 +127,22 @@ defmodule Polianka.Topic.Transcript do
       "kind" => entry["kind"] || "system", "role" => entry["role"], "body" => entry}
     merge(rest, Map.put(rows, id, row), node, ord)
   end
+
+  # A new entry without an anchor goes before the first row stamped later than it (both ISO
+  # timestamps), so a late-arriving entry (a TUI prompt read from history) lands in time order.
+  defp ts_ord(_rows, :start, _ts), do: nil
+  defp ts_ord(rows, _anchor, ts) do
+    if iso?(ts) do
+      rows
+      |> Map.values()
+      |> Enum.filter(&(iso?(&1["ts"]) and &1["ts"] > ts))
+      |> Enum.map(& &1["ord"])
+      |> Enum.min(fn -> nil end)
+    end
+  end
+
+  defp iso?(<<y::binary-size(4), "-", _::binary-size(2), "-", _::binary-size(2), "T", _::binary>>), do: y =~ ~r/^\d{4}$/
+  defp iso?(_), do: false
 
   defp unanchored_ord(rows, :start) do
     rows |> Map.values() |> Enum.map(& &1["ord"]) |> Enum.min(fn -> 0 end)

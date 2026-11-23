@@ -235,8 +235,13 @@ defmodule Polianka.Session.ServerTest do
   end
 
   test "link events have the EventStore shape" do
-    assert Server.link_event(%{"ev" => "turn_done", "id" => "j:turn_done:1", "x" => 1}) ==
-             %{"type" => "turn_done", "id" => "j:turn_done:1", "payload" => %{"id" => "j:turn_done:1", "x" => 1}}
+    assert %{"type" => "turn_done", "id" => "j:turn_done:1", "payload" => %{"id" => "j:turn_done:1", "x" => 1, "ts" => ts}} =
+             Server.link_event(%{"ev" => "turn_done", "id" => "j:turn_done:1", "x" => 1})
+
+    assert {:ok, _, 0} = DateTime.from_iso8601(ts)
+    # an event that already carries its time keeps it
+    assert %{"payload" => %{"ts" => "2026-01-01T00:00:00Z"}} =
+             Server.link_event(%{"ev" => "user", "id" => "u", "ts" => "2026-01-01T00:00:00Z"})
   end
 
   test "a clean stop is not counted; a Conn crash takes the pair down once", %{id: id, opts: opts} do

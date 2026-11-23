@@ -391,6 +391,15 @@ defmodule Polianka.EdgeLinkTest do
     Polianka.EdgeLink.Native.project(EventStore, ctx.store, "t_native",
       Enum.map(events(ctx, "t_native"), &update_in(&1, ["payload"], fn p -> Map.put(p, "sid", sid) end)))
     assert length(rows.()) == 4
+
+    # a TUI prompt read from history after its reply carries the turn's start time: it lands before the reply
+    reply = Enum.find(rows.(), &(&1["kind"] == "assistant_text"))
+    early = reply["ts"] |> DateTime.from_iso8601() |> elem(1) |> DateTime.add(-1, :millisecond) |> DateTime.to_iso8601()
+    Polianka.EdgeLink.Native.project(EventStore, ctx.store, "t_native", [
+      %{"id" => "session_x:user:hist:2:abcd", "type" => "user",
+        "payload" => %{"sid" => sid, "text" => "from tui", "via" => "tui", "actor" => "human", "ts" => early}}])
+    assert ["user", "user", "assistant_text", "tool_call", "tool_result"] == Enum.map(rows.(), & &1["kind"])
+    assert %{"body" => %{"text" => "from tui"}} = Enum.at(rows.(), 1)
     stop(c)
   end
 end

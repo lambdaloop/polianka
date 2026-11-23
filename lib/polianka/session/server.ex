@@ -1236,7 +1236,8 @@ defmodule Polianka.Session.Server do
   @turn_activity ~w(text_delta text_done tool_start tool_exec reasoning_delta session_status message_accepted)
   defp foreign_activity(d, %{"ev" => e} = ev, :idle) when e in @turn_activity do
     if Map.get(d, :foreign_turn) == true or (e == "session_status" and ev["status"] != "running"),
-      do: d, else: d |> Map.put(:foreign_turn, true) |> request_history()
+      do: d,
+      else: d |> Map.put(:foreign_turn, true) |> Map.put(:foreign_turn_at, before_now()) |> request_history()
   end
   defp foreign_activity(d, _ev, _st), do: d
 
@@ -1268,6 +1269,9 @@ defmodule Polianka.Session.Server do
     end
   end
 
+  # just before now (ISO): a prompt read later sorts ahead of the turn it started
+  defp before_now, do: DateTime.utc_now() |> DateTime.add(-1, :millisecond) |> DateTime.to_iso8601()
+
   defp request_history(%{conn: c, jsid: j} = d) when c != nil and is_binary(j) do
     case Conn.request(c, %{req: "get_history", session_id: j}) do
       {:ok, id} -> Map.put(d, :hist_req, id)
@@ -1297,7 +1301,10 @@ defmodule Polianka.Session.Server do
         h = :crypto.hash(:sha256, t) |> Base.encode16(case: :lower) |> binary_part(0, 8)
         # typed by the human at a TUI: credit it like a hub prompt (human-input gates read last_human)
         d = d |> Map.put(:turn_actor, "human") |> Map.put(:last_human, %{"text" => t, "at" => System.system_time(:millisecond)})
-        {fanout(d, %{"ev" => "user", "id" => "#{d.jsid}:user:hist:#{i}:#{h}", "session_id" => d.jsid, "text" => t, "via" => "tui", "actor" => "human"}), own}
+        ev = %{"ev" => "user", "id" => "#{d.jsid}:user:hist:#{i}:#{h}", "session_id" => d.jsid, "text" => t, "via" => "tui", "actor" => "human"}
+        # the prompt came before the turn's first event, not when the history reply arrived
+        ev = case Map.get(d, :foreign_turn_at) do at when is_binary(at) -> Map.put(ev, "ts", at); _ -> ev end
+        {fanout(d, ev), own}
       end
     end)
     d |> Map.put(:own_sent, own) |> Map.put(:hist_seen, length(msgs))
@@ -1473,7 +1480,9 @@ defmodule Polianka.Session.Server do
   @doc false
   # EventStore shape: "type" + "payload" (text deltas carry payload.text, which the client coalesces)
   def link_event(ev) do
-    base = %{"type" => ev["ev"], "payload" => Map.delete(ev, "ev")}
+    # the edge's own clock: the transcript orders a late entry (a TUI prompt read from history) by it
+    p = ev |> Map.delete("ev") |> Map.put_new_lazy("ts", fn -> DateTime.utc_now() |> DateTime.to_iso8601() end)
+    base = %{"type" => ev["ev"], "payload" => p}
     if is_binary(ev["id"]), do: Map.put(base, "id", ev["id"]), else: base
   end
 
