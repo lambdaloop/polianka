@@ -401,4 +401,41 @@ defmodule Polianka.ActionsRunnerTest do
     assert {:ok, st} = Server.code_change(1, old, nil)
     assert st.tasks == %{} and st.live == %{} and st.grant_uses == %{} and is_function(st.deps.exec, 2)
   end
+
+  test "settings all-actions grant in the edge projection lets the manager run an ask action with no card", %{tmp_dir: dir} do
+    hub(dir, %{"hot-reload-polianka-elixir" => %{"run" => "echo hr", "approve" => "ask", "modes" => ["manager"]}})
+    path = Path.join(dir, "broker_grants.json")
+    exp = DateTime.utc_now() |> DateTime.add(3600) |> DateTime.to_iso8601()
+    # exactly what the edge runtime's grant cmd records for the topic setting
+    p = Polianka.Broker.Grants.created_payload(%{"class" => "topic_action", "scope" => %{"actions" => ["*"]}, "topic" => "T1", "by" => "human",
+          "via" => "settings", "when" => "24h", "expires_at" => exp, "allows" => "run any action without asking"})
+    Polianka.Broker.Grants.record(path, p)
+    other = Polianka.Broker.Grants.created_payload(%{"class" => "topic_action", "scope" => %{"actions" => ["*"]}, "topic" => "T2", "by" => "human"})
+    agent = Polianka.Broker.Grants.created_payload(%{"class" => "topic_action", "scope" => %{"actions" => ["*"]}, "topic" => "T3", "by" => "agent"})
+    Polianka.Broker.Grants.record(path, other)
+    Polianka.Broker.Grants.record(path, agent)
+    gid = p["grant"]
+    grants = fn topic -> Polianka.Broker.Grants.action_grants(topic, path) end
+
+    me = self()
+
+    {:ok, s} = Server.start_link(repo: dir, rt_dir: Path.join(dir, "rt"), dev_dir: Path.join(dir, "dev"), root_sid: "root", topic: "T1",
+      deps: %{emit: fn t, n, pl, tk -> send(me, {:ev, t, n, pl, tk}) end, note: fn sid, x, w -> send(me, {:note, sid, x, w}) end,
+              manager_line: fn _, _ -> :ok end, post: fn _, _ -> "p" end, who: fn _ -> nil end, env: fn -> [] end, grants: grants})
+    assert {:ok, %{details: %{"grant" => ^gid}}} = Server.request(s, "root", %{"name" => "hot-reload-polianka-elixir"})
+    assert Server.snapshot(s).cards == %{}
+
+    # another topic's grant, or one not made by a human, does not cover it
+    for topic <- ["T2x", "T3"] do
+      {:ok, s2} = Server.start_link(repo: dir, rt_dir: Path.join(dir, "rt_" <> topic), dev_dir: Path.join(dir, "dev"), root_sid: "root", topic: topic,
+        deps: %{emit: fn _, _, _, _ -> :ok end, note: fn _, _, _ -> :ok end, manager_line: fn _, _ -> :ok end, post: fn _, _ -> nil end,
+                who: fn _ -> nil end, env: fn -> [] end, grants: grants})
+      assert {:ok, %{details: %{"ask" => _}}} = Server.request(s2, "root", %{"name" => "hot-reload-polianka-elixir"})
+    end
+
+    # revoked: back to a card
+    Polianka.Broker.Grants.record(path, Polianka.Broker.Grants.revoked_payload(gid))
+    assert Polianka.Broker.Grants.action_grants("T1", path) == []
+  end
+
 end

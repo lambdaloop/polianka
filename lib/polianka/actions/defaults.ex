@@ -14,6 +14,8 @@ defmodule Polianka.Actions.Defaults do
   def who(_sid), do: nil
   @doc "Open grants from the edge projection of `grant.changed` events (`Polianka.Broker.Grants`)."
   def grants, do: Polianka.Broker.Grants.list()
+  @doc "Open action grants for `topic`, in the `Decl.grant_covers?/6` view."
+  def grants(topic), do: Polianka.Broker.Grants.action_grants(topic)
   @doc "Create a grant: a `grant.changed` hub event plus the edge projection; returns its id."
   def create_grant(attrs), do: Polianka.Broker.Glue.create_grant(attrs)
   def log(m), do: Logger.info(m)

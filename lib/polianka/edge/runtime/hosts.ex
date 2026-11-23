@@ -44,7 +44,7 @@ defmodule Polianka.Edge.Runtime.Hosts do
         start:
           {Polianka.Actions.Server, :start_link,
            [[repo: opts[:repo] || root, rt_dir: Path.join(dir, "actions"), dev_dir: opts[:dev_dir] || opts[:repo] || root,
-             root_sid: opts[:root_sid], name: actions_name(topic), deps: Map.merge(HostDeps.actions(), opts[:actions_deps] || %{})]]}
+             root_sid: opts[:root_sid], topic: topic, name: actions_name(topic), deps: Map.merge(HostDeps.actions(), opts[:actions_deps] || %{})]]}
       },
       %{
         id: :watches,
