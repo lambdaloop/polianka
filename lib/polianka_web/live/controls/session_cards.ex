@@ -4,8 +4,9 @@ defmodule PoliankaWeb.Controls.SessionCards do
   transcript cards elsewhere on the page send their buttons here with `phx-target="#sx"`.
 
     * assumptions made while Lili was away (ledger type `assumption`, active): one muted line in the chat
-      ("assumed: …") with ✓ (fine: `Actions.keep_assumption`, recorded as Lili's answer, dismisses it) and Undo to
-      another option or Other… with text → `Actions.override_assumption`.
+      ("assumed: …") with ✓ (fine: `Actions.keep_assumption`, recorded as Lili's answer, dismisses it). Tapping the
+      line pops up the question (body, every option with its consequence, the assumed one marked, free text when
+      allowed): the assumed option keeps it, another option or text → `Actions.override_assumption`.
       Never a card (Lili: no "decided while you were away" cards).
     * intents in doubt (outcome unknown / aborted, no verdict): Happened / Didn't happen / Unknown →
       `Actions.resolve_intent` (TS watches.html)
@@ -20,7 +21,7 @@ defmodule PoliankaWeb.Controls.SessionCards do
   alias PoliankaWeb.Components.Data
 
   @impl true
-  def mount(socket), do: {:ok, assign(socket, assumptions: [], intents: [], msg: nil, other: nil, done: MapSet.new())}
+  def mount(socket), do: {:ok, assign(socket, assumptions: [], intents: [], msg: nil, other: nil, pop: nil, done: MapSet.new())}
 
   @impl true
   def update(assigns, socket) do
@@ -116,6 +117,8 @@ defmodule PoliankaWeb.Controls.SessionCards do
     do: act(assign(socket, other: nil), :override_assumption, [lid, [topic: socket.assigns.tid, text: t]], "as:" <> lid, "Overridden.")
 
   def handle_event("other", %{"id" => lid}, socket), do: {:noreply, assign(socket, other: lid)}
+  def handle_event("pop", %{"id" => lid}, socket), do: {:noreply, assign(socket, pop: lid)}
+  def handle_event("unpop", _, socket), do: {:noreply, assign(socket, pop: nil)}
 
   def handle_event("intent", %{"id" => iid, "verdict" => v}, socket),
     do: act(socket, :resolve_intent, [iid, v, [topic: socket.assigns.tid]], "in:" <> iid, "Settled.")
@@ -125,7 +128,7 @@ defmodule PoliankaWeb.Controls.SessionCards do
   defp act(socket, fun, args, key, _ok) do
     case Data.act(fun, args) do
       # success needs no text: the card leaves the list (a lingering "Kept." read like a session message)
-      {:ok, _} -> {:noreply, socket |> assign(msg: nil, done: MapSet.put(socket.assigns.done, key)) |> load()}
+      {:ok, _} -> {:noreply, socket |> assign(msg: nil, pop: nil, done: MapSet.put(socket.assigns.done, key)) |> load()}
       {:error, r} -> {:noreply, assign(socket, msg: "Not done (#{PoliankaWeb.Controls.Helpers.err_text(r)}).")}
       _ -> {:noreply, assign(socket, msg: "Not done.")}
     end
@@ -140,26 +143,31 @@ defmodule PoliankaWeb.Controls.SessionCards do
     <div id="sx" class="sx">
       <div :if={@msg} class="sx-msg small muted" role="status">{@msg}</div>
       <div :for={a <- @ass} class="entry xcard status mnr sx-as" id={"sx-as-#{g(a, :id)}"}>
-        <details class="sx-as-d" id={"sx-as-d-#{g(a, :id)}"} open={@other == to_string(g(a, :id))}>
-          <summary class="muted">assumed: {g(a, :text)}<span :if={a["from"]} class="sx-from"> · from {a["from"]}</span></summary>
-          <dl class="sx-as-body small">
-            <dt>Chose</dt><dd>{chosen_labels(a)}</dd>
-            <dt :if={g(fields(a), :meanwhile) not in [nil, ""]}>Meanwhile</dt><dd :if={g(fields(a), :meanwhile) not in [nil, ""]}>{g(fields(a), :meanwhile)}</dd>
-            <dt :if={g(a, :ts)}>When</dt><dd :if={g(a, :ts)}>{g(a, :ts)}</dd>
-          </dl>
-          <div :if={@other != to_string(g(a, :id))} class="sx-as-acts">
-            <span class="small muted">Use instead:</span>
-            <button :for={o <- undo_options(a)} type="button" class="btn ghost tiny" phx-click="override" phx-value-id={g(a, :id)} phx-value-option={g(o, :id)} phx-target={@myself} title="Use this instead">↶ {g(o, :label) || g(o, :id)}</button>
-            <button type="button" class="btn ghost tiny" phx-click="other" phx-value-id={g(a, :id)} phx-target={@myself}>{if undo_options(a) == [], do: "Undo…", else: "Other…"}</button>
-          </div>
-          <form :if={@other == to_string(g(a, :id))} class="row" phx-submit="override" phx-target={@myself}>
-            <input type="hidden" name="lid" value={g(a, :id)} />
-            <input type="text" name="text" placeholder="What should it be instead?" autocomplete="off" maxlength="300" />
-            <button class="btn sm primary">Override</button>
-          </form>
-        </details>
+        <button type="button" class="sx-as-q muted" phx-click="pop" phx-value-id={g(a, :id)} phx-target={@myself} title="Open the question">assumed: {g(a, :text)}<span :if={a["from"]} class="sx-from"> · from {a["from"]}</span></button>
         <button type="button" class="btn ghost tiny sx-ok" phx-click="keep" phx-value-id={g(a, :id)} phx-target={@myself} title="That's fine: keep it as my answer" aria-label="Fine, keep it">✓</button>
       </div>
+      <dialog :if={p = Enum.find(@ass, &(to_string(g(&1, :id)) == @pop))} class="cdlg sx-pop" id="sx-pop" open data-autoshow phx-hook="AutoModal"
+        phx-window-keydown="unpop" phx-key="Escape" phx-target={@myself} aria-labelledby="sx-pop-h">
+        <div class="cdlg-body">
+          <div class="tiny muted">Assumed<span :if={p["from"]}> by {p["from"]}</span><span :if={g(p, :ts)}> · {g(p, :ts)}</span></div>
+          <h2 id="sx-pop-h">{question(p)}</h2>
+          <div :if={g(fields(p), :body) not in [nil, ""]} class="small md">{PoliankaWeb.SessionLive.Md.html(to_string(g(fields(p), :body)))}</div>
+          <p :if={g(fields(p), :meanwhile) not in [nil, ""]} class="small muted">Meanwhile: {g(fields(p), :meanwhile)}</p>
+          <div class="sx-pop-opts">
+            <button :for={o <- options(p)} type="button" class={["btn sx-opt", chosen?(p, o) && "assumed"]}
+              phx-click={if chosen?(p, o), do: "keep", else: "override"} phx-value-id={g(p, :id)} phx-value-option={g(o, :id)} phx-target={@myself}>
+              <b>{g(o, :label) || g(o, :id)}</b><span :if={chosen?(p, o)} class="sx-tag tiny">assumed</span>
+              <span :if={g(o, :consequence) not in [nil, ""]} class="small muted sx-cons">{g(o, :consequence)}</span>
+            </button>
+          </div>
+          <form :if={free_text?(p)} class="row" phx-submit="override" phx-target={@myself}>
+            <input type="hidden" name="lid" value={g(p, :id)} />
+            <input type="text" name="text" placeholder="Something else…" autocomplete="off" maxlength="300" aria-label="Your own answer" />
+            <button class="btn sm primary">Answer</button>
+          </form>
+          <div class="cdlg-acts"><button type="button" class="btn ghost" data-dlg-close phx-click="unpop" phx-target={@myself}>Close</button></div>
+        </div>
+      </dialog>
       <div :for={i <- @ints} class="card pcx sx-in" id={"sx-in-#{g(i, :id)}"}>
         <div class="meta pc-head"><span class="level">Did it happen?</span><span class="tiny muted">{g(i, :outcome)}</span></div>
         <div class="take"><strong>{g(i, :action)}</strong> {g(i, :summary) || g(i, :cmd)}</div>
@@ -172,29 +180,28 @@ defmodule PoliankaWeb.Controls.SessionCards do
     """
   end
 
-  defp chosen_labels(a) do
-    chosen = a |> fields() |> g(:chosen) |> to_string() |> String.split(",", trim: true)
-    os = options(a)
-    Enum.map_join(chosen, ", ", fn id -> Enum.find_value(os, id, &(to_string(g(&1, :id)) == id && (g(&1, :label) || id))) end)
-  end
-
-  # the options Lili can switch to: everything but what was assumed
-  defp undo_options(a) do
-    chosen = a |> fields() |> g(:chosen) |> to_string() |> String.split(",", trim: true)
-    Enum.reject(options(a), &(to_string(g(&1, :id)) in chosen))
-  end
-
   defp fields(a) do
     f = g(a, :fields)
     if is_binary(f), do: (case JSON.decode(f) do {:ok, %{} = m} -> m; _ -> %{} end), else: f || %{}
   end
 
   defp options(a) do
-    f = g(a, :fields)
-    f = if is_binary(f), do: (case JSON.decode(f) do {:ok, %{} = m} -> m; _ -> %{} end), else: f || %{}
-    case g(f, :options) do
-      l when is_list(l) -> Enum.filter(l, &is_map/1)
+    case g(fields(a), :options) do
+      l when is_list(l) -> Enum.flat_map(l, fn o -> if is_map(o), do: [o], else: if(is_binary(o), do: [%{"id" => o, "label" => o}], else: []) end)
       _ -> []
     end
   end
+
+  defp chosen?(a, o), do: to_string(g(o, :id)) in (a |> fields() |> g(:chosen) |> to_string() |> String.split(",", trim: true))
+
+  # the question as asked; older entries only have "<labels> — <question>"
+  defp question(a) do
+    case g(fields(a), :question) do
+      q when is_binary(q) and q != "" -> q
+      _ -> a |> g(:text) |> to_string() |> String.split(" — ", parts: 2) |> List.last()
+    end
+  end
+
+  # free text when the ask allowed it (or it had no options to pick from)
+  defp free_text?(a), do: g(fields(a), :allow_free_text) in [true, "true"] or options(a) == []
 end

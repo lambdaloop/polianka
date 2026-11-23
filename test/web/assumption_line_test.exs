@@ -2,27 +2,43 @@ defmodule PoliankaWeb.AssumptionLineTest do
   use ExUnit.Case, async: true
     alias PoliankaWeb.Controls.SessionCards
 
-  test "an assumption made while Lili was away is one muted line with Undo, never a card" do
-    a = %{"id" => "L1", "type" => "assumption", "text" => "Opus — which model?",
-      "fields" => %{"chosen" => "opus", "options" => [%{"id" => "opus", "label" => "Opus"}, %{"id" => "sonnet", "label" => "Sonnet"}]}}
+  defp html(a, pop) do
+    SessionCards.render(%{assumptions: [a], intents: [], done: MapSet.new(), msg: nil, other: nil, pop: pop, myself: nil, __changed__: nil})
+    |> Phoenix.HTML.Safe.to_iodata()
+    |> IO.iodata_to_binary()
+  end
 
-    h =
-      SessionCards.render(%{assumptions: [a], intents: [], done: MapSet.new(), msg: nil, other: nil, myself: nil, __changed__: nil})
-      |> Phoenix.HTML.Safe.to_iodata()
-      |> IO.iodata_to_binary()
+  @a %{"id" => "L1", "type" => "assumption", "text" => "Opus — which model?",
+    "fields" => %{"chosen" => "opus", "question" => "which model?", "body" => "cost matters", "allow_free_text" => true,
+      "options" => [%{"id" => "opus", "label" => "Opus", "consequence" => "slower"}, %{"id" => "sonnet", "label" => "Sonnet"}]}}
 
+  test "an assumption made while Lili was away is one muted line with ✓, never a card" do
+    h = html(@a, nil)
     refute h =~ "Decided while you were away"
     refute h =~ ~s(class="card)
     assert h =~ "assumed: Opus — which model?"
-    assert h =~ "Sonnet"
-    # the correction sits inside the expansion; ✓ is outside it, one tap
-    [inside, outside] = String.split(h, "</details>", parts: 2)
-    assert inside =~ ~s(phx-click="override")
-    assert outside =~ ~s(phx-click="keep")
-    refute h =~ ~s(phx-value-option="opus")
-    # one tap ✓: keep the assumed option as Lili's answer
-    assert h =~ ~s(phx-click="keep")
-    assert h =~ "✓"
+    assert h =~ ~s(phx-click="pop")
+    # one tap ✓: keep the assumed option as Lili's answer; the question pops only on tap
+    assert h =~ ~s(phx-click="keep") and h =~ "✓"
+    refute h =~ "<dialog"
+  end
+
+  test "tapping the line pops up the question: body, every option with consequence, the assumed one marked" do
+    h = html(@a, "L1")
+    [_, dlg] = String.split(h, "<dialog", parts: 2)
+    assert dlg =~ "which model?"
+    assert dlg =~ "cost matters"
+    assert dlg =~ "slower"
+    # the assumed option keeps it, another option overrides it
+    assert dlg =~ ~r/phx-click="keep"[^>]*phx-value-option="opus"/
+    assert dlg =~ ~r/phx-click="override"[^>]*phx-value-option="sonnet"/
+    assert dlg =~ "assumed</span>"
+    assert dlg =~ ~s(name="text")
+    # no free text unless the ask allowed it; older entries keep their question from the text
+    old = %{@a | "fields" => Map.drop(@a["fields"], ["question", "allow_free_text"])}
+    h2 = html(old, "L1")
+    refute h2 =~ ~s(name="text")
+    assert h2 =~ ~s(<h2 id="sx-pop-h">which model?</h2>)
   end
 
   test "an assumption shows only in its session and that session's manager, named in the manager" do

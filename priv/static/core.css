@@ -2729,3 +2729,10 @@ details[open] > summary .mnr-s { white-space: normal; overflow: visible; text-ov
 .sx-from{color:var(--muted)}
 .btn.sx-ok{min-width:2.2rem;min-height:2rem;color:var(--green-fg)}
 .sx-as-acts{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:4px}
+.sx-as-q{flex:1 1 16rem;min-width:0;text-align:left;background:none;border:0;padding:0;font:inherit;color:var(--muted);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sx-as-q:hover{color:var(--fg-2);text-decoration:underline}
+.sx-pop-opts{display:flex;flex-direction:column;gap:6px;margin:10px 0}
+.btn.sx-opt{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;text-align:left;justify-content:flex-start;height:auto;padding:8px 12px}
+.btn.sx-opt.assumed{border-color:var(--accent);background:var(--accent-soft)}
+.sx-tag{border:1px solid var(--accent);border-radius:8px;padding:0 6px}
+.sx-cons{flex-basis:100%}
