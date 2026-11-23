@@ -1,0 +1,164 @@
+defmodule Polianka.ProjectRoots do
+  @moduledoc """
+  Project roots (access review option C): folders Lili approves once per topic
+  (`settings.project_roots`: `[%{"path", "by", "at"}]`, only `by: "human"` entries count).
+
+  Inside an approved root, routine work no longer needs her:
+
+  * `hub_access_request` for writes/commit inside the roots is allowed at once, card-less,
+    recorded with `by: "auto (project root)"`.
+  * `hub_approve` answers routine cards inside the roots without a delegation window.
+  * `hub_worktree` may make worktrees of sibling repos inside the roots.
+  * actions (deploy, hot-reload) with a standing action grant run without a card
+    (`Polianka.Actions.Server`, unchanged); without a grant they stay Lili's card.
+
+  Always Lili's (irreversible or leaving the machine): push/publish, upload, data delete,
+  data_write areas, live state (`blocked?/1`), actions declared `approve: "ask"`, jobs/job
+  hosts and network widening. Network off -> on stays hers: it is the upload channel, so a
+  root cannot imply it.
+
+  The edge has no core projection, so the edge-side readers (`for_topic/1`, actions,
+  worktrees) use a small JSON projection (`record/2`), like `Polianka.Broker.Grants`.
+  """
+  alias Polianka.EventStore.Fsync
+  alias Polianka.PathSafe
+
+  @auto_by "auto (project root)"
+  def auto_by, do: @auto_by
+
+  @doc "Suggested roots for a topic (shown in settings until approved)."
+  def suggestion("jcode"),
+    do: Enum.map(~w(jcode polianka polianka-elixir), &("/groups/karashchuk/home/karashchukl/projects/pi/" <> &1))
+
+  def suggestion(_), do: []
+
+  # ------------------------------------------------------------------ settings
+
+  @doc "Approved root paths from topic settings (Lili's entries only, valid paths only)."
+  def paths(settings) when is_map(settings) do
+    for e <- List.wrap(settings["project_roots"]), is_map(e), e["by"] == "human",
+        {:ok, p} <- [validate(e["path"])], uniq: true, do: p
+  end
+
+  def paths(_), do: []
+
+  @doc "A path Lili may approve as a root: absolute, normalised, no `..`, at least 3 levels deep, not live state."
+  def validate(p) when is_binary(p) do
+    p = String.trim(p)
+    cond do
+      not String.starts_with?(p, "/") -> {:error, "a root is an absolute path"}
+      PathSafe.dotdot?(p) or String.contains?(p, ["*", "?", "[", "{"]) -> {:error, "no .. or wildcards in a root"}
+      true ->
+        n = Path.expand(p)
+        cond do
+          length(Path.split(n)) < 4 -> {:error, "#{n} is too wide for a project root"}
+          n == Path.expand(System.user_home() || "/nonexistent") -> {:error, "the home folder is too wide for a project root"}
+          blocked?(n) or Enum.any?(blocklist(), &PathSafe.under?(&1, n)) -> {:error, "#{n} holds live state (core.db, auth, builds): never a project root"}
+          true -> {:ok, n}
+        end
+    end
+  end
+
+  def validate(_), do: {:error, "path required"}
+
+  @doc "The settings list after approving `path` (by Lili, at `at`); replaces an existing entry."
+  def add(list, path, at) do
+    with {:ok, p} <- validate(path) do
+      keep = Enum.reject(List.wrap(list), &(is_map(&1) and &1["path"] == p))
+      {:ok, keep ++ [%{"path" => p, "by" => "human", "at" => at}]}
+    end
+  end
+
+  @doc "The settings list without `path`."
+  def remove(list, path), do: Enum.reject(List.wrap(list), &(is_map(&1) and &1["path"] == path))
+
+  # ------------------------------------------------------------------ checks
+
+  @doc "`path` (absolute, normalised) lies inside one of `roots` and is not live state."
+  def inside?(path, roots) when is_binary(path) do
+    not PathSafe.dotdot?(path) and String.starts_with?(path, "/") and not blocked?(Path.expand(path)) and
+      Enum.any?(roots, &PathSafe.under?(Path.expand(path), &1))
+  end
+
+  def inside?(_, _), do: false
+
+  @doc "A write glob resolved against `base`: its literal prefix (up to the first wildcard)."
+  def glob_dir(g, base) do
+    lit = g |> String.split(~r/[*?\[{]/, parts: 2) |> hd() |> String.trim_trailing("/")
+    lit = String.replace_prefix(lit, "./", "")
+    cond do
+      PathSafe.dotdot?(g) -> nil
+      String.starts_with?(lit, "/") -> Path.expand(lit)
+      is_binary(base) and String.starts_with?(base, "/") -> Path.expand(lit, base)
+      true -> nil
+    end
+  end
+
+  @doc """
+  Is an access delta (`hub_access_request` add: write, data_write, commit, jobs, job_hosts,
+  network) routine inside `roots`? `{:ok, why}` or `{:error, why}`. `base` resolves relative globs.
+  """
+  def routine_add(add, roots, base) do
+    writes = List.wrap(add["write"])
+    cond do
+      roots == [] -> {:error, "no approved project root"}
+      List.wrap(add["data_write"]) != [] -> {:error, "data areas stay Lili's"}
+      add["network"] not in [nil, "off"] -> {:error, "network widening stays Lili's"}
+      add["jobs"] == true or List.wrap(add["job_hosts"]) != [] -> {:error, "jobs stay Lili's"}
+      (bad = Enum.reject(writes, &inside?(glob_dir(&1, base), roots))) != [] -> {:error, "#{hd(bad)} is outside the approved project roots"}
+      true -> {:ok, "inside approved project roots #{Enum.join(roots, ", ")}"}
+    end
+  end
+
+  @doc "A whole access profile (a start card's proposed access) is routine inside `roots`."
+  def routine_access(acc, roots, base) do
+    acc = if is_map(acc), do: acc, else: %{}
+    routine_add(Map.take(acc, ~w(write data_write jobs job_hosts network)), roots, base)
+  end
+
+  # ------------------------------------------------------------------ live state (option D adapter)
+
+  @doc "Live state a root never covers. Uses `Polianka.Access.blocked?/1` when that module exists."
+  def blocked?(p) when is_binary(p) do
+    mod = Polianka.Access
+    if Code.ensure_loaded?(mod) and function_exported?(mod, :blocked?, 1) do
+      apply(mod, :blocked?, [p]) == true
+    else
+      Enum.any?(blocklist(), &PathSafe.under?(p, &1)) or Path.basename(p) in ~w(core.db auth.json)
+    end
+  end
+
+  def blocked?(_), do: true
+
+  @doc false
+  def blocklist do
+    home = System.user_home() || "/nonexistent"
+    data = Application.get_env(:polianka, :live_data_dir, "/nvme1/karashchukl/polianka-data")
+    [data, Path.join(home, ".jcode/builds"), Path.join(home, ".local/state/polianka"), Path.join(home, ".config/systemd")]
+  end
+
+  # ------------------------------------------------------------------ edge projection
+
+  @doc "Default edge projection file (`<data_dir>/project_roots.json`)."
+  def path do
+    dir = Application.get_env(:polianka, :data_dir) || Path.join(System.tmp_dir!(), "polianka")
+    Path.join(dir, "project_roots.json")
+  end
+
+  @doc "Record a topic's settings list in the edge projection (atomic, under a global lock)."
+  def record(topic, list, file \\ path()) when is_binary(topic) do
+    :global.trans({__MODULE__, file}, fn ->
+      m = Map.put(load(file), topic, List.wrap(list))
+      File.mkdir_p!(Path.dirname(file))
+      :ok = Fsync.write_atomic(file, JSON.encode!(m))
+      m
+    end)
+  end
+
+  @doc "Approved root paths for `topic` from the edge projection."
+  def for_topic(topic, file \\ path()), do: paths(%{"project_roots" => load(file)[topic]})
+
+  defp load(file) do
+    with {:ok, b} <- File.read(file), {:ok, %{} = m} <- JSON.decode(b), do: m, else: (_ -> %{})
+  end
+end

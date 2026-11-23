@@ -317,7 +317,11 @@ defmodule Polianka.Core.ToolHandler.Tools do
           lines == [] -> ok([], "Already within your access (#{Polianka.Root.Access.access_line(cur)}); nothing to request.", %{"noop" => true})
           open && open["access"]["proposed"] == merge_access(cur, add) ->
             ok([], "Access request #{open["id"]} is already with Lili; wait for her answer.", %{"ask" => open["id"], "duplicate" => true})
-          true -> access_card(ctx, me, name, cur, add, open, why, a["meanwhile"])
+          true ->
+            case auto_access(ctx, me, name, cur, add, open, why) do
+              nil -> access_card(ctx, me, name, cur, add, open, why, a["meanwhile"])
+              res -> res
+            end
         end
     end
   end
@@ -350,32 +354,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
                %{"to" => to["id"], "delivered" => to_string(how)})
           {:error, e} -> {:error, "hub_send: #{e}"}
         end
-    end
-  end
-
-  # Lili asked (the manager says so with lili_asked: true): relaunch a stopped session from its session
-  # file (edge resume, like hub_session reopen) and queue the message behind the relaunch.
-  defp resume_and_send(ctx, to, text, a) do
-    me = Db.get(ctx.proj, "sessions", ctx.session)
-    from = (me && (me["name"] || me["id"])) || ctx.session
-    msg = "[polianka] message from #{from}:\n#{text}"
-    as = if a["as"] == "steer", do: "steer", else: "follow_up"
-
-    routed =
-      with {:ok, _} <- edge_cmd(ctx, to["id"], "resume:#{ctx.key}:#{to["id"]}",
-                               %{"op" => "resume", "session" => to["id"], "topic" => ctx.topic, "reason" => "resumed (Lili asked)", "actor" => "human", "via" => "manager"}) do
-        deliver(ctx, to["id"], as, msg)
-      end
-
-    case routed do
-      {:ok, how} ->
-        p = %{"actor" => "human", "via" => "manager", "prev_completed_at" => to["completed_at"], "prev_outcome" => to["outcome"], "with_message" => true, "relaunched" => true}
-        ok([on(ev(ctx, 0, "session.reopened", p, "↺ #{to["name"]} resumed"), to["id"]),
-            ev(ctx, 1, "input.received", %{"node" => to["id"], "from" => ctx.session, "actor" => "agent", "text" => text, "as" => as})],
-           "Resumed #{to["name"] || to["id"]} (it was #{to["status"]}) and delivered your message#{if how == :queued, do: " (queued until its host reconnects)", else: ""}. Don't wait or poll; continue or end your turn.",
-           %{"to" => to["id"], "resumed" => true, "delivered" => to_string(how)})
-
-      {:error, e} -> {:error, "hub_send: #{e}"}
     end
   end
 
@@ -525,8 +503,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     with :ok <- (if root?(ctx), do: :ok, else: {:error, "hub_approve: hub_approve is the manager's tool"}),
          {:ok, id} <- approve_target(a, ctx),
          ask when is_map(ask) <- Db.get(ctx.proj, "asks", id) || {:error, "hub_approve: unknown ask #{id}"},
-         d = active_delegation(ctx),
-         {:ok, chk} <- check_delegated(ask, option, d, ctx) do
+         {:ok, chk, d} <- approve_check(ask, option, ctx) do
       sess = (chk.session && Db.get(ctx.proj, "sessions", chk.session)) || (g(ask["access"], "session_name") && find_session(ctx, ask["access"]["session_name"]))
       sid2 = g(sess, "id") || chk.session
       sname = g(sess, "name") || g(ask["access"], "session_name") || node_name(ctx, ask["session"] || ask["node"])
@@ -551,10 +528,10 @@ defmodule Polianka.Core.ToolHandler.Tools do
       with {:ok, how} <- edge_cmd(ctx, asker, "ans:" <> ctx.key, cmd) do
         p = %{"ask" => id, "option" => option, "session" => sid2, "session_name" => sname, "class" => chk.class, "kind" => chk.kind, "summary" => summary,
               "delegated_by" => d["id"], "actor" => "manager", "bounds" => chk.bounds, "undo" => undo, "what" => what}
-        evs = [on(ev(ctx, 0, "approval.delegated", p, String.slice("manager #{what} #{summary} under #{d["id"]}", 0, 120)), asker)]
+        evs = [on(ev(ctx, 0, "approval.delegated", p, String.slice("manager #{what} #{summary} #{under(d)}", 0, 120)), asker)]
         # no edge link: the answer is recorded on core alone
         evs = if how == :recorded, do: evs ++ [on(ev(ctx, 1, "ask.answered", %{"ask" => id, "answer" => %{"option" => option}, "actor" => "manager", "via" => "delegation"}), asker)], else: evs
-        ok(evs, "#{String.capitalize(what)} #{summary} under delegation #{d["id"]} (#{chk.bounds}). Lili sees one muted line and can undo it.",
+        ok(evs, "#{String.capitalize(what)} #{summary} #{under(d)} (#{chk.bounds}). Lili sees one muted line and can undo it.",
            %{"ask" => id, "option" => option, "delegated_by" => d["id"], "undo" => undo})
       else
         {:error, e} -> {:error, "hub_approve: #{e}"}
@@ -1525,8 +1502,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
     with true <- is_binary(ask["id"]) and is_binary(root) and not truthy?(ask["reopened"]),
          false <- ask["session"] == root and ask["irreversible_class"] != "access",
-         d when is_map(d) <- active_delegation(ctx),
-         opt when is_binary(opt) <- delegated_wake_option(ask, d, ctx) do
+         {d, opt} when is_binary(opt) <- wake_option(ask, ctx) do
       acc = ask["access"] || %{}
       who = acc["session_name"] || node_name_or_nil(ctx, ask["session"]) || ask["session"]
       kind = case acc["op"] do
@@ -1534,13 +1510,25 @@ defmodule Polianka.Core.ToolHandler.Tools do
         "start" -> "start card"
         _ -> "#{ask["irreversible_class"]} card"
       end
-      line = "• #{who}: #{kind} #{ask["id"]} is open under delegation #{d["id"]}: #{String.slice(to_string(ask["takeaway"] || ""), 0, 140)} — answer it with hub_approve{ask: \"#{ask["id"]}\", option: \"#{opt}\"} (or decline)"
+      line = "• #{who}: #{kind} #{ask["id"]} is open #{under(d)}: #{String.slice(to_string(ask["takeaway"] || ""), 0, 140)} — answer it with hub_approve{ask: \"#{ask["id"]}\", option: \"#{opt}\"} (or decline)"
       case deliver(ctx, root, "follow_up", line) do
         {:ok, _} -> {:ok, line}
         _ -> nil
       end
     else
       _ -> nil
+    end
+  end
+
+  defp under(%{"id" => "project root"}), do: "inside the approved project roots"
+  defp under(d), do: "under delegation #{d["id"]}"
+
+  defp wake_option(ask, ctx) do
+    case active_delegation(ctx) do
+      d when is_map(d) -> {d, delegated_wake_option(ask, d, ctx)}
+      _ ->
+        opt = if (ask["access"] || %{})["op"] == "request", do: "allow", else: "start"
+        if match?({:ok, _}, check_rooted(ask, opt, ctx)), do: {%{"id" => "project root"}, opt}, else: nil
     end
   end
 
@@ -1607,6 +1595,99 @@ defmodule Polianka.Core.ToolHandler.Tools do
           true -> gate_delete(gate, s, task, cls, sid, ctx, sessions != [])
         end
       true -> refuse("#{if cls == "", do: "this kind of", else: cls} card is not delegable")
+    end
+  end
+
+  # Lili asked (the manager says so with lili_asked: true): relaunch a stopped session from its session
+  # file (edge resume, like hub_session reopen) and queue the message behind the relaunch.
+  defp resume_and_send(ctx, to, text, a) do
+    me = Db.get(ctx.proj, "sessions", ctx.session)
+    from = (me && (me["name"] || me["id"])) || ctx.session
+    msg = "[polianka] message from #{from}:\n#{text}"
+    as = if a["as"] == "steer", do: "steer", else: "follow_up"
+
+    routed =
+      with {:ok, _} <- edge_cmd(ctx, to["id"], "resume:#{ctx.key}:#{to["id"]}",
+                               %{"op" => "resume", "session" => to["id"], "topic" => ctx.topic, "reason" => "resumed (Lili asked)", "actor" => "human", "via" => "manager"}) do
+        deliver(ctx, to["id"], as, msg)
+      end
+
+    case routed do
+      {:ok, how} ->
+        p = %{"actor" => "human", "via" => "manager", "prev_completed_at" => to["completed_at"], "prev_outcome" => to["outcome"], "with_message" => true, "relaunched" => true}
+        ok([on(ev(ctx, 0, "session.reopened", p, "↺ #{to["name"]} resumed"), to["id"]),
+            ev(ctx, 1, "input.received", %{"node" => to["id"], "from" => ctx.session, "actor" => "agent", "text" => text, "as" => as})],
+           "Resumed #{to["name"] || to["id"]} (it was #{to["status"]}) and delivered your message#{if how == :queued, do: " (queued until its host reconnects)", else: ""}. Don't wait or poll; continue or end your turn.",
+           %{"to" => to["id"], "resumed" => true, "delivered" => to_string(how)})
+
+      {:error, e} -> {:error, "hub_send: #{e}"}
+    end
+  end
+
+  # option C: a request inside the topic's approved project roots (writes/commit only, no data areas,
+  # network or jobs) is allowed at once, card-less: the ask is created and answered in one go by
+  # "auto (project root)" so the edge applies it exactly as Lili's Allow; anything else stays her card
+  defp auto_access(ctx, me, name, cur, add, open, why) do
+    {roots, base} = topic_roots(ctx)
+    with {:ok, bounds} <- Polianka.ProjectRoots.routine_add(add, roots, base),
+         {:ok, evs, %{"details" => %{"ask" => id} = det}} <- access_card(ctx, me, name, cur, add, open, why, "continue: allowed by the project root") do
+      by = Polianka.ProjectRoots.auto_by()
+      cmd = %{"op" => "answer_ask", "session" => ctx.session, "topic" => ctx.topic, "ask" => id, "option" => "allow", "args" => %{"actor" => by, "via" => "project_root"}}
+      case edge_cmd(ctx, ctx.session, "auto:" <> ctx.key, cmd) do
+        {:ok, how} ->
+          p = %{"ask" => id, "option" => "allow", "session" => ctx.session, "session_name" => name, "class" => "access", "kind" => "request",
+                "summary" => "#{name}'s access request", "actor" => by, "by" => by, "bounds" => bounds, "what" => "approved",
+                "undo" => %{"op" => "set_access", "args" => %{"node" => ctx.session, "access" => cur}, "label" => "Undo: restore the previous access"}}
+          n = length(evs)
+          evs = evs ++ [on(ev(ctx, n, "approval.delegated", p, String.slice("auto (project root) allowed #{name}: #{Enum.join(det["lines"], ", ")}", 0, 120)), ctx.session)]
+          evs = if how == :recorded, do: evs ++ [on(ev(ctx, n + 1, "ask.answered", %{"ask" => id, "answer" => %{"option" => "allow"}, "actor" => by, "via" => "project_root"}), ctx.session)], else: evs
+          ok(evs, "Allowed at once (#{bounds}): #{Enum.join(det["lines"], ", ")}. Your session restarts with it at the end of this turn; continue, then re-run what was blocked.",
+             Map.merge(det, %{"auto" => by}))
+        {:error, _} -> nil
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  # the topic's approved project roots (Lili's settings entries) and its folder for relative globs
+  defp topic_roots(ctx) do
+    t = Db.get(ctx.proj, "topics", ctx.topic)
+    {Polianka.ProjectRoots.paths(g(t, "settings") || %{}), g(t, "folder") || ctx[:cwd]}
+  end
+
+  # a live delegation first; else (option C) a routine card inside the topic's approved project roots
+  defp approve_check(ask, opt, ctx) do
+    case check_delegated(ask, opt, active_delegation(ctx), ctx) do
+      {:ok, chk} -> {:ok, chk, active_delegation(ctx)}
+      {:error, deleg} ->
+        case check_rooted(ask, opt, ctx) do
+          {:ok, chk} -> {:ok, chk, %{"id" => "project root"}}
+          {:error, nil} -> {:error, deleg}
+          {:error, why} -> refuse(why)
+        end
+    end
+  end
+
+  # routine = an access request/start card whose access stays inside the approved roots (writes,
+  # commit; no data areas, network or jobs). Irreversible classes (upload, publish, data_delete),
+  # spec approval and action cards (an action without a grant) stay Lili's. {:error, nil}: roots
+  # do not apply here (the delegation's refusal is shown).
+  defp check_rooted(ask, opt, ctx) do
+    {roots, base} = topic_roots(ctx)
+    acc = ask["access"] || %{}
+    cond do
+      roots == [] or ask["status"] != "open" or ask["irreversible_class"] != "access" -> {:error, nil}
+      true ->
+        kind = if acc["op"] == "request", do: "request", else: "start"
+        res = if kind == "request", do: Polianka.ProjectRoots.routine_add(acc["add"] || %{}, roots, base),
+                else: Polianka.ProjectRoots.routine_access(acc["proposed"], roots, base)
+        cond do
+          opt not in @approve[kind] -> {:error, "on a #{kind} card the manager may answer #{Enum.join(@approve[kind], " or ")} (edits and other options are Lili's)"}
+          opt in ~w(cancel deny) -> chk(kind, "declining is always within bounds", "access", acc["session"])
+          match?({:ok, _}, res) -> chk(kind, elem(res, 1), "access", acc["session"])
+          true -> {:error, "outside the project roots: #{elem(res, 1)}"}
+        end
     end
   end
 

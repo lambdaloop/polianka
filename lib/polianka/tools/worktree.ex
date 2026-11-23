@@ -277,11 +277,24 @@ defmodule Polianka.Tools.Worktree do
     root = real(root(ctx))
     from = Path.expand(dir || root(ctx), root(ctx))
     unless File.dir?(from), do: fail("bad_repo", "#{from} is not a directory")
-    inside = fn p -> p == root or String.starts_with?(p, root <> "/") end
-    unless inside.(real(from)), do: fail("bad_repo", "#{from} is outside the root folder (#{root})")
+    roots = [root | Enum.map(project_roots(ctx), &real/1)]
+    inside = fn p -> Enum.any?(roots, fn r -> p == r or String.starts_with?(p, r <> "/") end) end
+    unless inside.(real(from)), do: fail("bad_repo", "#{from} is outside the root folder (#{root}) and the topic's approved project roots")
     top = main_checkout(from) || fail("not_a_git_repo", "#{from} is not inside a git repo; worktrees need one. Run from the repo's folder or pass repo:<dir inside the repo>")
-    unless inside.(real(top)), do: fail("bad_repo", "the git repo of #{from} is #{top}, outside the root folder (#{root})")
+    unless inside.(real(top)), do: fail("bad_repo", "the git repo of #{from} is #{top}, outside the root folder (#{root}) and the topic's approved project roots")
     top
+  end
+
+  # option C: a sibling repo inside one of the topic's approved project roots is fine too
+  # (ctx :project_roots, else the edge projection written when Lili approves a root)
+  @doc false
+  def project_roots(ctx) do
+    case ctx[:project_roots] do
+      l when is_list(l) -> l
+      _ -> if is_binary(ctx[:topic]), do: Polianka.ProjectRoots.for_topic(ctx.topic), else: []
+    end
+  rescue
+    _ -> []
   end
 
   # ------------------------------------------------------------------ create

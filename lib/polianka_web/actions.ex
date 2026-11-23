@@ -646,6 +646,20 @@ defmodule PoliankaWeb.Actions do
       else: topic_cmd(tid, "topic_settings", %{"patch" => %{"delegation" => d}}, opts)
   end
 
+  @doc """
+  Option C: the topic's approved project roots (`topic_settings {patch: {project_roots: list}}`), the
+  whole list of `%{"path", "by", "at"}` (built with `Polianka.ProjectRoots.add/3` / `remove/2`). Every
+  path must pass `Polianka.ProjectRoots.validate/1`; the edge validates again.
+  """
+  @spec set_project_roots(String.t(), list, keyword) :: cmd_result
+  def set_project_roots(tid, list, opts \\ []) when is_list(list) do
+    bad = Enum.find(list, &(not (is_map(&1) and match?({:ok, _}, Polianka.ProjectRoots.validate(&1["path"])))))
+
+    if bad,
+      do: {:error, {:bad_arg, "project_roots: #{inspect(bad)}"}},
+      else: topic_cmd(tid, "topic_settings", %{"patch" => %{"project_roots" => list}}, opts)
+  end
+
   @modes ~w(research ops build studio)
   @stop ~w(the a an and or to of for in on at with from by is are be please can you could should it this that my our all into then check)
 
