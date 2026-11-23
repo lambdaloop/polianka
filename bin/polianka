@@ -32,10 +32,24 @@ ask() {
 
 # act reads the reply from a variable, never from a pipe: exec'd jcode must keep the terminal's own stdin
 # (a `ask | act` pipeline gave it the pipe, and jcode refused to start: "requires an interactive terminal").
+# The TUI runs as a child, not via exec, so the terminal modes saved here are put back however it ends
+# (normal exit, Ctrl+C, the child killed): a TUI that dies in raw mode left the shell with no echo.
+run_restoring_tty() {
+  local saved="" rc=0
+  [[ -t 0 ]] && saved="$(stty -g 2>/dev/null)" || true
+  restore() { [[ -n $saved ]] && { stty "$saved" 2>/dev/null || stty sane 2>/dev/null; printf '\e[?1049l\e[?25h\e[?1000l\e[?1002l\e[?1003l\e[?1006l\e[?2004l' >/dev/tty 2>/dev/null; } || true; }
+  trap restore EXIT
+  trap '' INT QUIT
+  "$@" || rc=$?
+  restore
+  trap - EXIT INT QUIT
+  exit "$rc"
+}
+
 act() {
   mapfile -t out <<<"$1"
   case "${out[0]:-error}" in
-    exec) exec "${out[@]:1}" ;;
+    exec) run_restoring_tty "${out[@]:1}" ;;
     print) printf '%s\n' "${out[@]:1}" ;;
     "error "[0-9]*) printf '%s\n' "${out[@]:1}" >&2; exit "${out[0]#error }" ;;
     *) printf '%s\n' "${out[@]}" >&2; exit 1 ;;
@@ -50,8 +64,7 @@ if [[ "${1:-}" == attach && "${3:-}" == --host && -n "${4:-}" ]]; then
   fwd=$!
   trap 'kill $fwd 2>/dev/null; rm -f "$local_sock"' EXIT
   for _ in $(seq 100); do [[ -S "$local_sock" ]] && break; sleep 0.1; done
-  "${PE_JCODE_BIN:-jcode}" --socket "$local_sock"
-  exit $?
+  run_restoring_tty "${PE_JCODE_BIN:-jcode}" --socket "$local_sock"
 fi
 
 reply="$(ask "$@")" || true
