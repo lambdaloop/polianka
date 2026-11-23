@@ -961,7 +961,7 @@ defmodule PoliankaWeb.SessionLive do
             <button class="btn sm ghost" phx-click="load_older" data-load-older>Load earlier messages</button>
           </div>
           <div id={"transcript-#{@nid}"} aria-live="polite" phx-update="stream" phx-hook="TxStick">
-            <.entry :for={{id, e} <- @streams.entries} id={id} e={e} q={@root} me={g(@node, :name)} />
+            <.entry :for={{id, e} <- @streams.entries} id={id} e={e} q={@root} me={g(@node, :name)} nid={@nid} />
           </div>
           <div :if={@empty and not @more} class="empty tx-empty" style="margin:var(--s4) 0">
             <div class="em-ico">💬</div><div class="em-title">No messages yet</div>

@@ -11,6 +11,7 @@ defmodule PoliankaWeb.SessionLive.Components do
   attr :id, :string, required: true
   attr :q, :boolean, default: true, doc: "quiet chat (manager): thinking closed, reports as one line"
   attr :me, :any, default: nil, doc: "this session's name: receiver of folded agent messages"
+  attr :nid, :any, default: nil, doc: "this session's id: hub tool rows open their card popup"
 
   def entry(assigns) do
     e = assigns.e
@@ -52,8 +53,8 @@ defmodule PoliankaWeb.SessionLive.Components do
           <pre>{@text}</pre>
         </details>
       <% @kind == "tool_call" -> %>
-        <.tool_row :if={!g(@e, :_job)} id={@id} ts={@ts} tool={@tool} text={@text} res={@res} />
-        <div :if={j = g(@e, :_job)} id={@id} style="display:contents"><.tool_row id={"#{@id}-t"} ts={@ts} tool={@tool} text={@text} res={@res} /><div class="entry xcard status mnr st-working"><PoliankaWeb.Sidebar.icon name="job" class="icon xc-ic j-working" /><span>Job <a href={"/watches/#{j.id}"}>{j.name}</a> started</span><time class="tiny muted">{job_ago(j.at)}</time></div></div>
+        <.tool_row :if={!g(@e, :_job)} id={@id} ts={@ts} tool={@tool} text={@text} res={@res} pop={tool_pop(@nid, @e, @tool)} />
+        <div :if={j = g(@e, :_job)} id={@id} style="display:contents"><.tool_row id={"#{@id}-t"} ts={@ts} tool={@tool} text={@text} res={@res} pop={tool_pop(@nid, @e, @tool)} /><div class="entry xcard status mnr st-working"><PoliankaWeb.Sidebar.icon name="job" class="icon xc-ic j-working" /><span>Job <a href={"/watches/#{j.id}"}>{j.name}</a> started</span><time class="tiny muted">{job_ago(j.at)}</time></div></div>
       <% @kind == "tool_result" and g(@e, :_folded) -> %>
         <span hidden class="entry folded" id={@id} data-call={g(@tool, :call_id)}></span>
       <% @kind == "tool_result" -> %>
@@ -136,6 +137,7 @@ defmodule PoliankaWeb.SessionLive.Components do
   attr :tool, :map
   attr :text, :string
   attr :res, :any
+  attr :pop, :any, default: nil
 
   defp tool_row(assigns) do
     res = assigns.res
@@ -165,7 +167,7 @@ defmodule PoliankaWeb.SessionLive.Components do
             "err" -> "✕"
             "ok" -> "✓"
             _ -> "›"
-          end}</span><span class="tname">{@name}</span><span class="targs">{@key}</span><span class="tlive"></span><span class="sr-only">{if @res, do: "done", else: "call"}</span></summary>
+          end}</span><span :if={!@pop} class="tname">{@name}</span><span :if={!@pop} class="targs">{@key}</span><span :if={@pop} class="tpop" data-pop={@pop} title="Open the card"><span class="tname">{@name}</span><span class="targs">{@key}</span><span class="tpop-ic" aria-hidden="true">↗</span></span><span class="tlive"></span><span class="sr-only">{if @res, do: "done", else: "call"}</span></summary>
       <div :if={@argv} class="targv">
         <%= case @argv do %>
           <% {:md, t} -> %><div class="tmsg md" data-tc-md>{Md.html(t)}</div><pre class="tcall" data-tc-src hidden>{t}</pre><div class="tcfoot"><button type="button" class="tcbtn" data-tc-raw aria-pressed="false">Raw</button></div>
@@ -180,6 +182,13 @@ defmodule PoliankaWeb.SessionLive.Components do
       <.tres :if={@out && @out != ""} out={@out} />
     </details>
     """
+  end
+
+  @doc "Card popup URL for a hub tool call (hub_spawn, hub_send, contact_parent, hub_action), or nil."
+  def tool_pop(nid, e, tool) do
+    eid = g(e, :entry_id) || g(e, :id)
+    if is_binary(nid) and eid not in [nil, ""] and g(tool, :name) in PoliankaWeb.ToolCardController.tools(),
+      do: "/frag/toolcard/#{nid}/#{eid}"
   end
 
   defp tool_argv(name, %{} = a) do

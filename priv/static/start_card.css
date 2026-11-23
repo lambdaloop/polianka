@@ -44,3 +44,10 @@ dialog.sc-dialog::backdrop { background: rgba(0,0,0,.35); }
 .sc-pop .pa-i.off { opacity: .65; }
 .sc-pop .pa-chip.risk { color: #b45309; }
 .sc-pop .pa-raw summary { cursor: pointer; font-size: 12.5px; opacity: .75; }
+
+/* hub tool rows (hub_spawn, hub_send, contact_parent, hub_action): name + args open the card popup */
+.entry.tool .tpop{cursor:pointer;display:inline-flex;gap:.4em;align-items:baseline;min-width:0}
+.entry.tool .tpop:hover .tname,.entry.tool .tpop:focus .tname{text-decoration:underline}
+.entry.tool .tpop-ic{opacity:.55;font-size:.85em}
+.tc-card .tc-res{margin-top:.6em}
+.tc-card .tc-res pre{max-height:40vh;overflow:auto;white-space:pre-wrap}

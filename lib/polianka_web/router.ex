@@ -88,6 +88,7 @@ defmodule PoliankaWeb.Router do
     get "/blob/:sha/d/:kind", BlobController, :derivative
     get "/md/:sha", FullViewController, :md
     get "/frag/toolcall/:nid/*eid", FullViewController, :toolcall
+    get "/frag/toolcard/:nid/*eid", ToolCardController, :show
     live_dashboard "/dashboard", metrics: Polianka.Telemetry
 
     # LiveView pages (phase 3); on_mount re-checks the RequireLogin session key on the socket
