@@ -230,14 +230,12 @@ defmodule PoliankaWeb.ReportLive do
     strip = if m.light and m.feed == [] and m.pinned == [], do: m.figures, else: m.extra_figures
     {rows, tail, any} = layout(m.feed, assigns.view, assigns.filter, assigns.cap)
     st = assigns.m.status
-    needs = Enum.filter(g(assigns.report_raw || %{}, :asks) || [], &(&1["status"] in [nil, "open"]))
-    assigns = assign(assigns, needs: needs, strip: strip, rows: rows, tail: tail, any: any, st: st, live: st not in ["complete", "stopped"])
+    assigns = assign(assigns, strip: strip, rows: rows, tail: tail, any: any, st: st, live: st not in ["complete", "stopped"])
 
     ~H"""
     <div id="rp-body" data-rp-rev={@m.rev}>
     <p class="rp-meta">{if @m.mode, do: "#{@m.mode} · "}{if @m.fallback, do: "no living report", else: "v#{@m.rev}"} · <span class={"rp-st st-#{@st}"} title={st_label(@st)}>{@m.state}</span><span :if={Model.et(@m.as_of)}> · as of <time datetime={@m.as_of}>{Model.et(@m.as_of)} ET</time></span> · ${:erlang.float_to_binary((@m.cost || 0) / 1, decimals: 2)} spent{if @m.confidence, do: " · confidence #{@m.confidence}"}<%= if @m.n_revs > 1 do %> · <button type="button" class="rp-link" phx-click="hist" aria-expanded={to_string(@hist != nil)}>history</button><% end %></p>
     <.history :if={@hist} h={Model.rev_model(@m.revisions, @hist)} />
-    <section :if={@needs != []} class="rp-b rp-needs" id="rp-needs" aria-label="Needs you"><div class="rp-k">Needs you · {length(@needs)}</div><div :for={a <- @needs} id={"ask-#{a["id"]}"}><PoliankaWeb.SessionLive.Components.ask_card a={a} tid={@tid} dom="rask" /></div><p :if={@needs_error} class="small err">{@needs_error}</p></section>
     <h1 class="rp-title">{@m.title}</h1>
     <p :if={@m.subtitle && !@m.fallback && String.trim(@m.subtitle) != String.trim(to_string(@m.title))} class="rp-sub">{@m.subtitle}</p>
     <section :if={@m.result} class="rp-b rp-res" aria-label="Result"><p class={["rp-result", @m.stale && "rp-stale"]}>{@m.result}<span :if={@m.stale && Model.et(@m.result_at)} class="rp-asof" title="Older than the newest claim or commit"> · as of {Model.et(@m.result_at)}</span></p></section>
@@ -268,7 +266,7 @@ defmodule PoliankaWeb.ReportLive do
     <section :if={@m.actions != []} class={sect(@drawer, "actions")} id="rp-s-actions"><div class="rp-k">Actions · {length(@m.actions)}</div><ul class="rp-list"><li :for={x <- @m.actions}><b>{x.action}</b> · {x.outcome}<%= for {k, v} <- x.extracted do %> · {k} {cell(v)}<% end %> <span class="muted small">{trunc(x.summary, 120)}</span></li></ul></section>
     <section :if={@m.deploys != []} class={sect(@drawer, "deploys")} id="rp-s-deploys"><div class="rp-k">Deploys · {length(@m.deploys)}</div><ul class="rp-list"><li :for={d <- @m.deploys}><code class="rp-sha">{String.slice(d.ref, 0, 7)}</code> → {d.target} · {d.outcome}{if d.secs, do: " · #{d.secs} s"} <span class="muted small"><time datetime={d.at}>{hm(d.at)}</time></span></li></ul></section>
     <section :if={@m.notdone != []} class={[sect(@drawer, "notdone"), Model.any_chg?(@m, ["notdone"]) && "rp-chg"]} id="rp-s-notdone"><div class="rp-k">Not done · not checked</div><ul class="rp-list"><li :for={x <- @m.notdone}>{if is_map(x), do: x["text"] || cell(x), else: x}</li></ul></section>
-    <section :if={@m.decisions != []} class={sect(@drawer, "open")} id="rp-s-open"><div class="rp-k">Decisions</div><div :for={d <- @m.decisions} class={["rp-dec", d[:chg] && "rp-chg"]}><p :if={d.status == "open"}><a href={"#ask-#{d.ask}"} class="ptr-a">→ decision · {d.title}</a> <span class="muted small">· in Needs you above</span></p><p :if={d.status != "open"} class="muted">✓ decided · {d.title}</p></div></section>
+    <section :if={@m.decisions != []} class={sect(@drawer, "open")} id="rp-s-open"><div class="rp-k">Decisions</div><div :for={d <- @m.decisions} class={["rp-dec", d[:chg] && "rp-chg"]}><p :if={d.status == "open"}><a href="/inbox" class="ptr-a">→ decision · {d.title}</a> <span class="muted small">· in Needs you</span></p><p :if={d.status != "open"} class="muted">✓ decided · {d.title}</p></div></section>
     </div>
     <% end %>
     </div>
