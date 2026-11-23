@@ -4,7 +4,7 @@ defmodule Polianka.Studio.Turns do
   the working tree (tracked + untracked non-ignored files <= 2 MB, outside dev/ and .pi/) into a tree
   through a temporary index; `finish/3` snapshots again, keeps both as commits under
   `refs/polianka/studio/<node>/<n>` and returns the `studio.turn{op:"changed"}` payload (the
-  changed-files chip), or nil when nothing changed. Never touches HEAD, branches or the real index.
+  changed-files chip), or nil when nothing changed; `undo/3` restores the last turn's files. Never touches HEAD, branches or the real index.
   """
 
   @untracked_max 2 * 1024 * 1024
@@ -25,7 +25,7 @@ defmodule Polianka.Studio.Turns do
     else
       msg = fn w -> ["-m", "Checkpoint #{w} turn"] end
       bc = git!(repo, ["commit-tree", before] ++ (if open["head"], do: ["-p", open["head"]], else: []) ++ msg.("before"))
-      ac = git!(repo, ["commit-tree", after_, "-p", bc] ++ msg.("after"))
+      ac = git!(repo, ["commit-tree", after_, "-p", bc] ++ msg.("after") ++ (if head_after, do: ["-m", "head: #{head_after}"], else: []))
       ns = list(repo, node)
       n = (List.last(ns) || 0) + 1
       ref = "refs/polianka/studio/#{node}/#{n}"
@@ -39,6 +39,57 @@ defmodule Polianka.Studio.Turns do
         "commits" => head_after != nil and head_after != open["head"], "ref" => ref,
         "patch" => String.slice(p, 0, @patch_max), "truncated" => String.length(p) > @patch_max}
     end
+  end
+
+  @doc """
+  Undo the last recorded turn of `node` (TS build/turns.ts undo): its files go back to the
+  before-snapshot (added files removed, staged changes unstaged). Refused with `conflict` when a
+  file changed again since the turn, unless `force: true`. Commits made in the turn stay. The ref
+  moves to `refs/polianka/studio-undone/<node>/<n>`, so the next undo takes the turn before.
+  """
+  def undo(repo, node, opts \\ []) do
+    case List.last(list(repo, node)) do
+      nil -> {:error, "not_found", "no studio turn to undo"}
+      n ->
+        ref = "refs/polianka/studio/#{node}/#{n}"
+        ac = git!(repo, ["rev-parse", ref])
+        bc = git!(repo, ["rev-parse", ac <> "^"])
+        head_before = case git(repo, ["rev-parse", "-q", "--verify", bc <> "^"]) do {o, 0} -> String.trim(o); _ -> nil end
+        {body, _} = git(repo, ["log", "-1", "--format=%B", ac])
+        head_after = case Regex.run(~r/^head: (\w+)$/m, body) do [_, h] -> h; _ -> nil end
+        files = diff_files(repo, bc, ac)
+        bad = for f <- files, wt_blob(repo, f["path"]) != blob(repo, ac, f["path"]), do: f["path"]
+        if bad != [] and not Keyword.get(opts, :force, false) do
+          {:error, "conflict", "changed again since that turn: #{Enum.join(bad, ", ")} (force to discard those edits)"}
+        else
+          {added, restore} = Enum.split_with(files, &(&1["status"] == "A"))
+          restore = Enum.map(restore, & &1["path"])
+          remove = Enum.map(added, & &1["path"])
+          all = restore ++ remove
+          if all != [] and head(repo), do: git(repo, ["reset", "-q", "--" | all])
+          if restore != [], do: git!(repo, ["restore", "--source=#{bc}", "--worktree", "--" | restore])
+          notes = for p <- remove, {:error, e} <- [File.rm(Path.join(repo, p)) |> ok_enoent()], do: "could not remove #{p}: #{inspect(e)}"
+          kept = head_after != nil and head_after != head_before
+          notes = if kept, do: notes ++ ["commits made in that turn stay in history (#{String.slice(head_before || "", 0, 8)}..#{String.slice(head_after, 0, 8)}); the files are back to their earlier text as uncommitted edits"], else: notes
+          git!(repo, ["update-ref", "refs/polianka/studio-undone/#{node}/#{n}", ac])
+          git!(repo, ["update-ref", "-d", ref])
+          {:ok, %{"n" => n, "files" => files, "restored" => all, "commits_kept" => kept, "notes" => notes}}
+        end
+    end
+  end
+
+  defp ok_enoent({:error, :enoent}), do: :ok
+  defp ok_enoent(r), do: r
+
+  defp wt_blob(repo, p) do
+    abs = Path.join(repo, p)
+    if File.exists?(abs) or match?({:ok, _}, File.read_link(abs)) do
+      case git(repo, ["hash-object", "--no-filters", "--", p]) do {o, 0} -> String.trim(o); _ -> nil end
+    end
+  end
+
+  defp blob(repo, c, p) do
+    case git(repo, ["rev-parse", "-q", "--verify", "#{c}:#{p}"]) do {o, 0} -> String.trim(o); _ -> nil end
   end
 
   @doc "Turn numbers recorded for `node`, ascending."
