@@ -15,6 +15,15 @@ defmodule Polianka.Edge.RuntimeTest do
     defp note(m), do: (send(:persistent_term.get({__MODULE__, :test}), {:fake, m}); :ok)
   end
 
+  defmodule GoneSession do
+    @moduledoc false
+    # a session process that died: every call exits
+    def answer(id, _), do: exit({:noproc, {GenServer, :call, [id]}})
+    def send_message(id, _), do: exit({:noproc, {GenServer, :call, [id]}})
+    def note_human(_, _), do: :ok
+    def info(_), do: %{status: :idle}
+  end
+
   defmodule SharedSession do
     @moduledoc false
     # a child still running inside the manager's daemon (started before children got their own home)
@@ -808,6 +817,21 @@ defmodule Polianka.Edge.RuntimeTest do
     r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "manager", "args" => %{"ask" => "a8", "irreversible_class" => "action"}})
     assert inspect(r) =~ "action_needs_lili"
     assert Runtime.human_actor?(%{"actor" => "human"}) and not Runtime.human_actor?(%{"actor" => "agent"})
+  end
+
+  test "a command without an actor is not treated as Lili" do
+    refute Runtime.human_actor?(%{})
+    refute Runtime.human_actor?(%{"actor" => nil})
+  end
+
+  test "an answer to a session that died does not crash the runtime", c do
+    {pid, rt} = start(c, session: GoneSession)
+    Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "human", "args" => %{"ask" => "a1", "text" => "yes"}})
+    Process.sleep(100)
+    assert Process.alive?(pid)
+    assert is_map(:sys.get_state(pid))
   end
   test "R53: capabilities report the sandbox mode" do
     caps = Polianka.Edge.Runtime.capabilities()
