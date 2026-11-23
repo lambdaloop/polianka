@@ -88,7 +88,7 @@ defmodule Polianka.Session.Server do
     msg = if c = opts[:cmd_id], do: Map.put(msg, "cmd_id", to_string(c)), else: msg
     msg = if a = opts[:actor], do: Map.put(msg, "actor", to_string(a)), else: msg
     msg = if v = opts[:via], do: Map.put(msg, "via", to_string(v)), else: msg
-    msg = put_images(msg, opts[:images])
+    msg = put_images(msg, opts[:images]) |> stamp_human()
     msg = if is_binary(opts[:reminder]) and opts[:reminder] != "", do: Map.put(msg, "reminder", opts[:reminder]), else: msg
     msg = if map_size(msg) == 1, do: text, else: msg
     timed(:send_message, fn -> :gen_statem.call(via(id), {:send_message, msg}, 15_000) end)
@@ -203,7 +203,7 @@ defmodule Polianka.Session.Server do
     msg = if c = opts[:cmd_id], do: Map.put(msg, "cmd_id", to_string(c)), else: msg
     msg = if a = opts[:actor], do: Map.put(msg, "actor", to_string(a)), else: msg
     msg = if v = opts[:via], do: Map.put(msg, "via", to_string(v)), else: msg
-    msg = put_images(msg, opts[:images])
+    msg = put_images(msg, opts[:images]) |> stamp_human()
     msg = if is_binary(opts[:reminder]) and opts[:reminder] != "", do: Map.put(msg, "reminder", opts[:reminder]), else: msg
     msg = if map_size(msg) == 1, do: text, else: msg
     :gen_statem.call(via(id), {:steer, msg}, 15_000)
@@ -422,7 +422,7 @@ defmodule Polianka.Session.Server do
     # R8: persisted as in flight before it leaves; recovery dedups it against the jcode history
     d1 = inflight_add(d, [msg])
     write_state(d1, :working)
-    case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)} |> with_images(msg) |> with_reminder(msg)) do
+    case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: wire_text(msg)} |> with_images(msg) |> with_reminder(msg)) do
       {:ok, id} ->
         d = user_event(%{note_send(d1, id, msg) | accept_q: :queue.in(from, d1.accept_q)}, msg)
         {:next_state, :working, d, stall_timer(:working)}
@@ -530,7 +530,7 @@ defmodule Polianka.Session.Server do
         write_state(d, st)
         d =
           Enum.reduce(msgs, d, fn m, acc ->
-            Conn.cast(acc.conn, %{req: "soft_interrupt", session_id: acc.jsid, content: msg_text(m), urgent: true} |> with_images(m))
+            Conn.cast(acc.conn, %{req: "soft_interrupt", session_id: acc.jsid, content: wire_text(m), urgent: true} |> with_images(m))
             user_event(acc, m)
           end)
         Conn.cast(d.conn, %{req: "background_tool", session_id: d.jsid})
@@ -997,7 +997,7 @@ defmodule Polianka.Session.Server do
     d = inflight_add(d, [msg])
     write_state(d, st)
     cid = "steer-#{System.unique_integer([:positive])}"
-    Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: msg_text(msg), urgent: false, client_id: cid} |> with_images(msg))
+    Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: wire_text(msg), urgent: false, client_id: cid} |> with_images(msg))
     Map.put(d, :steers, Map.get(d, :steers, []) ++ [{cid, msg}])
   end
 
@@ -1376,7 +1376,7 @@ defmodule Polianka.Session.Server do
         rest = :queue.to_list(q)
         d = inflight_add(%{d | follow_ups: :queue.new()}, [msg | rest])
         write_state(d, :working)
-        d = case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)} |> with_images(msg) |> with_reminder(msg)) do
+        d = case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: wire_text(msg)} |> with_images(msg) |> with_reminder(msg)) do
           {:ok, id} -> note_send(d, id, msg)
           _ -> d
         end
@@ -1384,7 +1384,7 @@ defmodule Polianka.Session.Server do
         # transcript rows come with jcode's injection ack)
         st = for m <- rest do
           cid = "steer-#{System.unique_integer([:positive])}"
-          Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: msg_text(m), urgent: false, client_id: cid} |> with_images(m))
+          Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: wire_text(m), urgent: false, client_id: cid} |> with_images(m))
           {cid, m}
         end
         d = Map.delete(d, :held)
@@ -1534,6 +1534,25 @@ defmodule Polianka.Session.Server do
 
   defp msg_text(%{"text" => t}), do: t
   defp msg_text(t), do: t
+
+  # What the agent receives: Lili's messages carry an explicit "[Lili · <time>]" header on every
+  # path (send, steer, queued, re-sent after restart); the durable transcript keeps msg_text.
+  defp wire_text(%{"actor" => a} = m) when a in ["human", "lili"], do: lili_mark(msg_text(m), m["at"])
+  defp wire_text(m), do: msg_text(m)
+
+  @doc "Prefix `text` with Lili's header (idempotent)."
+  def lili_mark(text, at \\ nil) do
+    if String.starts_with?(text, "[Lili · "), do: text, else: lili_header(at) <> "\n" <> text
+  end
+
+  @doc "`[Lili · 2026-11-23 21:49Z]`: the marker the agent sees on every message Lili sends."
+  def lili_header(at \\ nil) do
+    t = case at && DateTime.from_iso8601(at) do {:ok, dt, _} -> dt; _ -> DateTime.utc_now() end
+    "[Lili · " <> Calendar.strftime(t, "%Y-%m-%d %H:%MZ") <> "]"
+  end
+
+  defp stamp_human(%{"actor" => a} = m) when a in ["human", "lili"], do: Map.put_new(m, "at", DateTime.utc_now() |> DateTime.to_iso8601())
+  defp stamp_human(m), do: m
 
   defp inflight_add(d, msgs), do: Map.put(d, :inflight, Map.get(d, :inflight, []) ++ msgs)
   defp bump_seq(d), do: Map.put(d, :turn_seq, Map.get(d, :turn_seq, 0) + 1)

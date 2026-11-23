@@ -2942,6 +2942,8 @@ defmodule Polianka.Edge.Runtime do
   defp rpc(st, s, r, cid \\ nil, actor \\ nil) do
     m = mod(st)
     id = s["id"]
+    # a hub command with no agent actor is Lili's: the session server marks it "[Lili · time]"
+    actor = if actor in [nil, "lili"] and is_binary(cid), do: "human", else: actor
     # the hub command id lands on the durable user event (the transcript shows the prompt once);
     # the actor ("human" when Lili sent it) feeds the human-only tool checks (hub_delegate, hub_session)
     imgs = if is_map(r) and is_list(r["images"]) and r["images"] != [], do: r["images"]

@@ -105,7 +105,8 @@ defmodule Polianka.Session.ServerTest do
     # busy: it goes into the turn, nothing is queued as a follow-up
     assert :ok = Server.steer(id, "go left", cmd_id: "c-2", actor: "human")
     wait(fn -> Enum.any?(FakeHarness.frames(h), &(&1["req"] == "soft_interrupt")) end)
-    assert [%{"content" => "go left", "urgent" => false}] = for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)
+    assert [%{"content" => "[Lili · " <> _ = c, "urgent" => false}] = for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)
+    assert String.ends_with?(c, "\ngo left")
     assert Server.info(id).follow_ups == 0
     # follow_up stays queued
     assert [{:send, "later"}] = Polianka.Edge.Runtime.rpc_requests(%{"type" => "follow_up", "message" => "later"})
