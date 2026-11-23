@@ -1,17 +1,7 @@
 defmodule Polianka.Root.Access do
   @moduledoc "Access templates and prompt lines (port of access/index.ts templateFor/accessParts/accessLine and access/cwd.ts effectivePromptLine)."
 
-  def template_for(mode, role) do
-    base = %{"read" => ["**"], "write" => [], "commit" => false, "network" => "on", "jobs" => false, "job_hosts" => [],
-      "data_write" => [], "confirm_deletes" => false, "notes" => nil}
-    case if(role == "reviewer", do: :reviewer, else: mode) do
-      :reviewer -> %{base | "network" => "hub-only"}
-      "ops" -> %{base | "jobs" => true, "confirm_deletes" => true}
-      "build" -> %{base | "commit" => true}
-      "studio" -> %{base | "commit" => true, "network" => "hub-only"}
-      _ -> base
-    end
-  end
+  def template_for(mode, role), do: Polianka.Access.template(mode, role)
 
   defp short_list(xs, n \\ 3) do
     if length(xs) <= n, do: Enum.join(xs, ", "), else: Enum.join(Enum.take(xs, n), ", ") <> " +#{length(xs) - n}"
@@ -35,6 +25,10 @@ defmodule Polianka.Root.Access do
   def access_line(a), do: Enum.join(access_parts(a), " · ")
 
   def effective_prompt_line(e, fallback) do
+    if Polianka.Access.record?(e), do: Polianka.Access.line(e), else: legacy_prompt_line(e, fallback)
+  end
+
+  defp legacy_prompt_line(e, fallback) do
     if not is_map(e) or e["error"] not in [nil, false, ""] or !e["lines"] do
       fallback
     else

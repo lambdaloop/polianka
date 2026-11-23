@@ -360,8 +360,9 @@ defmodule Polianka.Jcode.Daemon do
     for d <- spec.mkdir, do: File.mkdir_p!(d)
     rec = %{schema: "polianka.daemon_sandbox/1", argv_sha: spec.argv_sha, profile: spec.profile, masked: spec.masked,
             landlock: spec.landlock, rw: spec.rw, ro_overlays: spec.ro_overlays, argv: spec.argv,
-            tmp: spec.effective.tmp}
+            tmp: spec.effective.tmp, access: Polianka.Access.from_spec(spec, inp)}
     Polianka.EventStore.Fsync.write_atomic(Path.join(run, "sandbox.json"), JSON.encode!(rec) <> "\n")
+    if is_binary(inp[:session]), do: Polianka.Access.announce(inp[:session], rec.access)
     spec
   end
 

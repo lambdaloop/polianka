@@ -71,73 +71,22 @@ defmodule Polianka.Broker.Glue do
   end
 
   @doc """
-  The session's writable roots, from `Polianka.Sandbox.Session.input/1` over its registry entry
-  (`Polianka.Edge.Runtime.sessions/0`): access `write` plus `data_write`. `[]` for an unknown
-  session (every request is refused).
+  The session's writable roots: `Polianka.Access.writable/1` of `Polianka.Access.of/2` (its
+  daemon's sandbox record, else its registry access). `[]` for an unknown session.
   """
-  def writable_roots(sid, info \\ &session_info/1) do
-    case info.(sid) do
-      %{} = s ->
-        cwd = s["cwd"]
-        input =
-          Polianka.Sandbox.Session.input(%{
-            id: sid, access: s["access"] || %{}, cwd: cwd, run: s["run"] || cwd, home: s["home"],
-            repo: s["repo"], egress: false, landlock: nil, user_home: s["user_home"] || System.user_home!()
-          })
+  def writable_roots(sid, info \\ &session_info/1, sinfo \\ &Polianka.Session.Server.info/1),
+    do: Polianka.Access.writable(Polianka.Access.of(sid, info: sinfo, registry: info))
 
-        (List.wrap(input.access["write"]) ++ List.wrap(input.access["data_write"]) ++ sandbox_rw(sid) ++
-           List.wrap(private_tmp(sid)))
-        |> Enum.filter(&is_binary/1)
-        |> Enum.uniq()
-
-      _ ->
-        []
-    end
-  end
-
-  @doc """
-  The rw binds of the sandbox the session's daemon actually runs in (`<run>/sandbox.json`, written
-  at launch). The registry entry can lack the access of an adopted session (its sandbox was built
-  from the TS access), so what the session can already write counts too; the daemon's own run dir
-  and jcode home are left out.
-  """
-  def sandbox_rw(sid, info \\ &Polianka.Session.Server.info/1) do
-    with %{} = i <- (try do info.(sid) catch :exit, _ -> nil end),
-         run when is_binary(run) <- i[:run] || i["run"],
-         {:ok, bin} <- File.read(Path.join(run, "sandbox.json")),
-         {:ok, %{"rw" => rw}} when is_list(rw) <- JSON.decode(bin) do
-      skip = Enum.reject([run, i[:home] || i["home"]], &is_nil/1)
-      Enum.filter(rw, &(is_binary(&1) and &1 not in skip))
-    else
-      _ -> []
-    end
-  end
-
-  @doc """
-  The host dir mounted at the session's /tmp (from `<run>/sandbox.json`), or nil. Every session
-  can write its /tmp, so it is a writable root, and request paths under /tmp mean this dir.
-  """
-  def private_tmp(sid, info \\ &Polianka.Session.Server.info/1) do
-    with %{} = i <- (try do info.(sid) catch :exit, _ -> nil end),
-         run when is_binary(run) <- i[:run] || i["run"],
-         {:ok, bin} <- File.read(Path.join(run, "sandbox.json")),
-         {:ok, %{"tmp" => %{"host" => src, "inside" => "/tmp"}}} when is_binary(src) <- JSON.decode(bin) do
-      src
-    else
-      _ -> nil
-    end
-  end
+  @doc "The host dir mounted at the session's /tmp (`Polianka.Access.tmp_host/1`), or nil."
+  def private_tmp(sid, info \\ &Polianka.Session.Server.info/1),
+    do: Polianka.Access.tmp_host(Polianka.Access.of(sid, info: info, registry: fn _ -> nil end))
 
   @doc "A path under /tmp, as the session sees it, mapped onto its private tmp dir on the host."
-  def map_tmp(p, tmp) when is_binary(p) and is_binary(tmp) do
-    cond do
-      p == "/tmp" -> tmp
-      String.starts_with?(p, "/tmp/") and not String.starts_with?(p, tmp) -> Path.join(tmp, String.replace_prefix(p, "/tmp/", ""))
-      true -> p
-    end
-  end
+  def map_tmp(p, tmp) when is_binary(p) and is_binary(tmp),
+    do: Polianka.Access.host_path(%{"tmp" => %{"host" => tmp, "inside" => "/tmp"}}, p)
 
   def map_tmp(p, _), do: p
+
 
   @doc "The edge runtime's registry entry for a session (nil when unknown or no runtime)."
   def session_info(sid) do

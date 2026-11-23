@@ -89,15 +89,15 @@ defmodule Polianka.Broker.GlueWiringTest do
     refute_receive {:exec, _}, 100
   end
 
-  test "writable_roots from Sandbox.Session.input; unknown session → []", ctx do
+  test "writable_roots: declared access without a sandbox; unknown session → []", ctx do
     info = fn
-      "s1" -> %{"cwd" => ctx.tmp_dir, "access" => %{"write" => [ctx.tmp_dir]}}
+      "s1" -> %{"cwd" => ctx.tmp_dir, "access" => %{"write" => [ctx.tmp_dir], "data_write" => ["/data/d"]}}
       _ -> nil
     end
 
-    roots = Glue.writable_roots("s1", info)
-    assert is_list(roots) and Enum.all?(roots, &is_binary/1)
-    assert Glue.writable_roots("nope", info) == []
+    none = fn _ -> nil end
+    assert Glue.writable_roots("s1", info, none) == [ctx.tmp_dir, "/data/d"]
+    assert Glue.writable_roots("nope", info, none) == []
   end
 
   test "Grants.reduce: created/revoked/expired over hub events" do
@@ -108,12 +108,14 @@ defmodule Polianka.Broker.GlueWiringTest do
     refute g2[p["grant"]]["state"] == "open"
   end
 
-  test "sandbox_rw: the rw binds the daemon really runs with count, minus its run dir and jcode home", ctx do
+  test "writable_roots: the daemon's sandbox record (legacy rw), minus its run dir and home, plus private tmp", ctx do
     run = Path.join(ctx.tmp_dir, "run")
     File.mkdir_p!(run)
-    File.write!(Path.join(run, "sandbox.json"), JSON.encode!(%{"rw" => [run, "/repo/a", "/h/home", "/data/x"]}))
-    info = fn "s1" -> %{run: run, home: "/h/home"}; _ -> exit(:noproc) end
-    assert Glue.sandbox_rw("s1", info) == ["/repo/a", "/data/x"]
-    assert Glue.sandbox_rw("nope", info) == []
+    File.write!(Path.join(run, "sandbox.json"),
+      JSON.encode!(%{"rw" => [run, "/repo/a", "/h/home", "/data/x"], "tmp" => %{"host" => "/p/tmp", "inside" => "/tmp"}}))
+    sinfo = fn "s1" -> %{run: run, home: "/h/home"}; _ -> exit(:noproc) end
+    assert Glue.writable_roots("s1", fn _ -> nil end, sinfo) == ["/repo/a", "/data/x", "/p/tmp"]
+    assert Glue.private_tmp("s1", sinfo) == "/p/tmp"
+    assert Glue.private_tmp("nope", sinfo) == nil
   end
 end

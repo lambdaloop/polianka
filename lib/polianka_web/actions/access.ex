@@ -6,10 +6,12 @@ defmodule PoliankaWeb.Actions.Access do
   """
 
   @network_order %{"off" => 0, "hub-only" => 1, "on" => 2}
-  @default %{"read" => ["**"], "write" => [], "commit" => false, "network" => "off", "jobs" => false,
-             "job_hosts" => [], "data_write" => [], "confirm_deletes" => false, "notes" => nil}
+  @default Polianka.Access.blank()
 
   def default, do: @default
+
+  @doc "What the session really has, for display: `Polianka.Access.of_row/1` of its row."
+  def effective(row), do: Polianka.Access.of_row(row)
 
   @doc "Fill the defaults. Lists become non-empty stripped strings (deduplicated, order kept). Text is split on commas and newlines."
   @spec normalize(map | nil) :: map
