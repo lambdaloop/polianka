@@ -802,4 +802,27 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:fake, {:request, "cu1", %{req: "soft_interrupt", content: "[r] go"}}}
     end
   end
+  describe "C51 handoff" do
+    test "now -> prep, note -> clear + kickoff + session.handoff; after_task waits for turn end; never rejects", c do
+      {_, rt} = start(c)
+      Runtime.handle(rt, spawn_cmd("ho1"))
+      assert_receive {:fake, {:send_message, "ho1", _}}
+      assert %{"handoff" => "preparing"} = Runtime.handle(rt, %{"op" => "handoff", "session" => "ho1", "when" => "now"})
+      assert_receive {:fake, {_, "ho1", _prep}}
+      assert %{"error" => _} = Runtime.handle(rt, %{"op" => "handoff_note", "session" => "ho1", "note" => "## Takeaway"})
+      assert %{"handoff" => "idle"} = Runtime.handle(rt, %{"op" => "handoff_note", "session" => "ho1", "note" => "## Takeaway\nx\n## State\ny\n## Next steps\n1. do z\n## Open loops\n- none"})
+      assert_receive {:fake, {:request, "ho1", %{req: "clear"}}}
+      assert_receive {:fake, {:send_message, "ho1", kick}}
+      assert kick =~ "after handoff #1" and kick =~ "Start with: 1. do z"
+      assert_receive {:pub, "ho1", _, %{"type" => "session.handoff", "payload" => %{"outcome" => "done", "k" => 1, "quality" => "agent"}}}
+      assert %{"handoff" => "deferred"} = Runtime.handle(rt, %{"op" => "handoff", "session" => "ho1", "when" => "after_task"})
+      GenServer.cast(rt, {:turn_ended, "ho1"})
+      assert_receive {:fake, {_, "ho1", _prep2}}
+      GenServer.cast(rt, {:turn_ended, "ho1"})
+      GenServer.cast(rt, {:turn_ended, "ho1"})
+      assert_receive {:pub, "ho1", _, %{"type" => "session.handoff", "payload" => %{"k" => 2, "quality" => "fallback"}}}
+      assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "handoff", "session" => "ho1", "when" => "never"})
+      assert_receive {:pub, "ho1", _, %{"type" => "session.handoff", "payload" => %{"outcome" => "rejected"}}}
+    end
+  end
 end

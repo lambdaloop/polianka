@@ -532,6 +532,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
             (g(me, "autonomy_effective") || "assume") == "assume" -> "Lili is away: the handoff proceeds after this turn."
             true -> "Lili is away and autonomy isn't 'assume': it waits for her."
           end
+        _ = edge_cmd(ctx, ctx.session, "hnote:" <> ctx.key, %{"op" => "handoff_note", "session" => ctx.session, "topic" => ctx.topic, "note" => note})
         take = note |> String.split("\n") |> Enum.drop_while(&(not Regex.match?(~r/^##\s+Takeaway\b/i, &1))) |> Enum.drop(1) |> Enum.find("", &(String.trim(&1) != "")) |> String.trim()
         ok([ev(ctx, 0, "session.handoff", %{"trigger" => "agent", "state" => "offered", "note" => note}, "handoff offered: #{default(take, node_name(ctx, ctx.session))}")],
            "Handoff note kept. #{next}", %{"state" => "offered"})
