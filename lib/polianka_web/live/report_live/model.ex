@@ -353,6 +353,7 @@ defmodule PoliankaWeb.ReportLive.Model do
   end
 
   defp heads(results) do
+    results = infer_chains(results)
     by_id = Map.new(results, &{&1["id"], &1})
     chain = fn r -> Stream.unfold({r["supersedes"], MapSet.new()}, fn {cur, seen} ->
       if Map.has_key?(by_id, cur) and not MapSet.member?(seen, cur), do: {by_id[cur], {by_id[cur]["supersedes"], MapSet.put(seen, cur)}}, else: nil
@@ -360,6 +361,47 @@ defmodule PoliankaWeb.ReportLive.Model do
     under = results |> Enum.flat_map(chain) |> MapSet.new(& &1["id"])
     for r <- results, not MapSet.member?(under, r["id"]), do: Map.put(r, "older", chain.(r))
   end
+
+  @doc """
+  Read-time migration for old sessions: a result whose claim starts with `vN`
+  (N >= 2) and names no earlier version is linked to the latest earlier result
+  of the same session and series (preferring one that starts with `v(N-1)`),
+  as a `revised` version with reason "migrated (vN in text)". Nothing is written.
+  """
+  def infer_chains(results) do
+    sorted = Enum.sort_by(results, &to_string(&1["created_at"]))
+
+    {out, _} =
+      Enum.map_reduce(sorted, [], fn r, prev ->
+        n = vnum(r["claim"])
+        linked? = r["supersedes"] not in [nil, ""] or r["claim_id"] not in [nil, "", r["id"]]
+        same = Enum.filter(prev, &(&1["node"] == r["node"] and &1["series"] == r["series"]))
+
+        r =
+          if n && n >= 2 && not linked? && same != [] do
+            p = Enum.find(same, &(vnum(&1["claim"]) == n - 1)) || hd(same)
+            d = if is_map(r["detail"]), do: r["detail"], else: %{}
+            r |> Map.put("supersedes", p["id"])
+            |> Map.put("detail", Map.merge(%{"version_kind" => "revised", "reason" => "migrated (v#{n} in text)"}, d))
+          else
+            r
+          end
+
+        {r, [r | prev]}
+      end)
+
+    order = Map.new(Enum.with_index(results), fn {r, i} -> {r["id"], i} end)
+    Enum.sort_by(out, &order[&1["id"]])
+  end
+
+  defp vnum(c) when is_binary(c) do
+    case Regex.run(~r/^\s*v(\d{1,2})\b/i, c) do
+      [_, n] -> String.to_integer(n)
+      _ -> nil
+    end
+  end
+
+  defp vnum(_), do: nil
 
   def bare(nil), do: nil
   def bare(sha), do: sha |> to_string() |> String.replace_prefix("sha256:", "")
