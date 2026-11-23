@@ -94,4 +94,30 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
     assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"message" => m2}}}}
     assert m2 =~ "hi parent"
   end
+
+  test "hub_send with lili_asked resumes a stopped session and delivers the message; without it, refused", %{h: h} do
+    kid = child(h)
+    r = call(h, 2, "hub_kill", %{"id" => "kid", "reason" => "done for now"}, @root)
+    assert r["ok"], inspect(r)
+    flush_pushed()
+    r = call(h, 3, "hub_send", %{"to" => "kid", "text" => "carry on"}, @root)
+    refute r["ok"]
+    assert inspect(r) =~ "target_stopped"
+    r = call(h, 4, "hub_send", %{"to" => "kid", "text" => "carry on", "lili_asked" => true}, kid)
+    refute r["ok"], "only the manager resumes"
+    r = call(h, 5, "hub_send", %{"to" => "kid", "text" => "carry on", "lili_asked" => true}, @root)
+    assert r["ok"], inspect(r)
+    assert_receive {:pushed, %{"cmd" => %{"op" => "resume", "session" => ^kid}}}
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => ^kid, "rpc" => %{"message" => m}}}}
+    assert m =~ "carry on"
+  end
+
+  defp flush_pushed do
+    receive do
+      {:pushed, _} -> flush_pushed()
+    after
+      100 -> :ok
+    end
+  end
+
 end
