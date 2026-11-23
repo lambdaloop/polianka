@@ -182,4 +182,40 @@ defmodule Polianka.Session.TurnEventsTest do
     assert %{"text" => "okay mark it done", "at" => at} = Map.get(d, :last_human)
     assert at >= (Map.get(d, :last_settled_at) || 0)
   end
+
+  defp hub_call(h, cid), do:
+    push(h, %{"ev" => "tool_call", "name" => "hub_session", "call_id" => cid, "input" => %{"op" => "complete", "name" => "kid"}})
+  defp result?(h, cid), do: Enum.any?(reqs(h, "tool_result"), &(&1["call_id"] == cid))
+
+  test "a get_history error reply releases the gated call", %{h: h} do
+    hub_call(h, "c1")
+    wait(fn -> reqs(h, "get_history") != [] end)
+    [%{"id" => rid}] = reqs(h, "get_history")
+    push(h, %{"ev" => "error", "reply_to" => rid, "message" => "nope"})
+    wait(fn -> result?(h, "c1") end)
+  end
+
+  test "an oversized history is fetched once, not re-downloaded per gated call", %{h: h} do
+    hub_call(h, "c1")
+    wait(fn -> reqs(h, "get_history") != [] end)
+    [%{"id" => rid}] = reqs(h, "get_history")
+    push(h, %{"ev" => "frame_dropped", "orig_ev" => "history", "reply_to" => rid, "bytes" => 20_000_000})
+    wait(fn -> result?(h, "c1") end)
+    hub_call(h, "c2")
+    wait(fn -> result?(h, "c2") end)
+    assert length(reqs(h, "get_history")) == 1
+  end
+
+  test "an unanswered get_history times out and releases the gated call", %{h: h} do
+    Application.put_env(:polianka, :session_history_timeout_ms, 200)
+    on_exit(fn -> Application.delete_env(:polianka, :session_history_timeout_ms) end)
+    hub_call(h, "c1")
+    wait(fn -> reqs(h, "get_history") != [] end)
+    wait(fn -> result?(h, "c1") end)
+  end
+
+  test "a dropped oversized tool_call is answered with an error, not left hanging", %{h: h} do
+    push(h, %{"ev" => "frame_dropped", "orig_ev" => "tool_call", "call_id" => "big1", "bytes" => 20_000_000})
+    wait(fn -> Enum.any?(reqs(h, "tool_result"), &(&1["call_id"] == "big1" and &1["error"] =~ "too large")) end)
+  end
 end

@@ -1272,7 +1272,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   @doc false
-  def human_actor?(c), do: c["actor"] in [nil, "human", "lili"]
+  def human_actor?(c), do: c["actor"] in ["human", "lili"]
 
   @doc false
   def named_children(st, topic, mgr_id, text) do
@@ -2388,7 +2388,8 @@ defmodule Polianka.Edge.Runtime do
       # an action card is owned by the topic's Actions.Server (its outcome is the one message);
       # any other ask (not open there) takes the normal answer path
       actions = Hosts.actions(s["topic"])
-      by = c["actor"] || a["by"] || "human"
+      # a missing actor is never a human approval (a delegated answer carries args.actor "manager")
+      by = c["actor"] || a["actor"] || a["by"] || "unknown"
       run(st, fn ->
         case is_pid(actions) && action_answer(actions, a, by) do
           :ok -> :ok
@@ -2415,11 +2416,16 @@ defmodule Polianka.Edge.Runtime do
   defp deliver_answer(m, s, root, ask, text, a, kids) do
     begin = fn ->
         handler? = ask["irreversible_class"] in ["access", "action"]
-        case if(handler? and is_pid(root), do: :route, else: m.answer(s["id"], text)) do
+        # the session may be gone (restart): an exit falls back to the root route / a message
+        case if(handler? and is_pid(root), do: :route, else: catch_exit(fn -> m.answer(s["id"], text) end)) do
           :ok -> :ok
           # TS deliverAnswer: routed by the topic root (manager: follow-up/steer, child, held, handlers)
           _ when is_pid(root) -> Polianka.Root.Server.deliver_answer(root, ask, text, a, %{children: kids, manager_idle: idle?(m, s["id"])})
-          _ -> m.send_message(s["id"], text)
+          _ ->
+            case catch_exit(fn -> m.send_message(s["id"], text) end) do
+              :error -> Logger.error("edge runtime: answer to #{ask["id"]} for #{s["id"]} lost: session not reachable")
+              r -> r
+            end
         end
     end
     begin.()

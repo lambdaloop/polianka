@@ -50,4 +50,14 @@ defmodule Polianka.Jcode.ConnTest do
     assert st.skip == nil and st.buf == ""
     :gen_udp.close(sock)
   end
+
+  test "a dropped tool_call frame keeps its call_id" do
+    {:ok, sock} = :gen_udp.open(0)
+    st = %{sock: sock, buf: "", owner: self(), frames: 0}
+    big = ~s({"ev":"tool_call","call_id":"cX","input":") <> String.duplicate("x", Conn.max_line() + 10)
+    {:noreply, st} = Conn.handle_info({:tcp, sock, big}, st)
+    {:noreply, _} = Conn.handle_info({:tcp, sock, ~s("}\n)}, st)
+    assert_receive {:jcode, _, %{"ev" => "frame_dropped", "orig_ev" => "tool_call", "call_id" => "cX"}}
+    :gen_udp.close(sock)
+  end
 end

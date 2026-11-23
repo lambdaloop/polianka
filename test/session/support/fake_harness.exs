@@ -19,6 +19,8 @@ defmodule Polianka.Test.FakeHarness do
   def push(h, ev), do: GenServer.call(h, {:push, ev})
   @doc "Catalog replies: `%{models:, routes:, refreshed: %{models, routes}, after_auth: routes, refuse_efforts: [..], refuse_models: %{spec => msg}, silent: [req]}`."
   def set_tools(h, cfg), do: GenServer.call(h, {:set_tools, cfg})
+  @doc "Refuse the next `n` configure_tools requests."
+  def fail_tools(h, n), do: GenServer.call(h, {:fail_tools, n})
   def set_catalog(h, cat), do: GenServer.call(h, {:catalog, cat})
 
   @impl true
@@ -44,6 +46,7 @@ defmodule Polianka.Test.FakeHarness do
   @impl true
   def handle_call({:set_tools, cfg}, _f, st),
     do: {:reply, :ok, Map.put(st, :tools, Map.new(Map.get(st, :tools, %{}), fn {k, _} -> {k, cfg} end))}
+  def handle_call({:fail_tools, n}, _f, st), do: {:reply, :ok, Map.put(st, :fail_tools, n)}
   def handle_call({:catalog, cat}, _f, st), do: {:reply, :ok, Map.put(st, :catalog, cat)}
   def handle_call(:frames, _f, st), do: {:reply, Enum.reverse(st.frames), st}
   def handle_call({:push, ev}, _f, st), do: {:reply, :ok, emit(st, ev)}
@@ -113,12 +116,18 @@ defmodule Polianka.Test.FakeHarness do
   # strict_tools: like jcode, a running session only takes a config identical to the last one
   defp handle(%{"req" => "configure_tools", "session_id" => sid, "tools" => tools} = f, s, st) do
     prev = get_in(st, [:tools, sid])
+    fail = Map.get(st, :fail_tools, 0)
     if Map.get(st, :strict_tools) and prev != nil and prev != tools and get_in(st.sessions, [sid, :status]) == "running" do
       reply(s, f, %{ev: "error", code: "internal", message: "Session is busy"})
       st
     else
+    if fail > 0 do
+      reply(s, f, %{ev: "error", code: "internal", message: "configure failed"})
+      Map.put(st, :fail_tools, fail - 1)
+    else
       reply(s, f, %{ev: "ok"})
       Map.update(st, :tools, %{sid => tools}, &Map.put(&1, sid, tools))
+    end
     end
   end
   defp handle(%{"req" => "configure_tools"} = f, s, st) do
