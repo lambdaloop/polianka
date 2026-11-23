@@ -34,7 +34,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C18 | polianka_setting_applied (queued model/thinking switch, refusal notify) | missing | visible | host-tools | done 4b7d70f |
 | C2 | Spawn mode/role defaults + "only build may spawn build" | partial | visible | host-tools | done 95f41e7 + glue edge access |
 | C20 | subagents.hostRestarted (mark bg tasks gone) | done 91d027a | visible | host-tools | verified: subagent_reconcile live=[] on relaunch (test/session/status_emit_test.exs C20, projection/subagent_reconcile_test) |
-| C21 | subagent.message | missing | visible | host-tools | done 3bd9a12 (Jobs reads swarm member sessions/<sid>.json + .journal.jsonl; from_parent = member's user text, to_parent = its swarm tool messages; gap: no bg-task or nested-agent messages) |
+| C21 | subagent.message | missing | visible | host-tools | done 3bd9a12 (Jobs reads swarm member sessions/<sid>.json + .journal.jsonl; from_parent = member's user text, to_parent = its swarm tool messages; bg tasks get none, as TS subagents.ts:402 emits only for kind agent; nested agents dropped: jcode lets only the root session spawn swarm members, so none exist) |
 | C23 | Dialogs: ui_cancelled → ui.dialog_closed; stale dialogs closed on host exit | missing | visible | host-tools | done 67d76dd |
 | C26 | Lili stop recorded (stopped_by), never auto-resumed | partial | visible | host-tools | done e2334e3 d22d2ed |
 | C27 | Cost reconcile via get_session_stats + context usage | partial | visible | host-tools | done 4b7d70f |
