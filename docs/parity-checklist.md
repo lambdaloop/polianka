@@ -35,7 +35,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C2 | Spawn mode/role defaults + "only build may spawn build" | partial | visible | host-tools | done 95f41e7 + glue edge access |
 | C20 | subagents.hostRestarted (mark bg tasks gone) | done 91d027a | visible | host-tools | verified: subagent_reconcile live=[] on relaunch (test/session/status_emit_test.exs C20, projection/subagent_reconcile_test) |
 | C21 | subagent.message | missing | visible | host-tools | left: no subagent tracker in the elixir host (TS runtime/subagents.ts); separate feature |
-| C23 | Dialogs: ui_cancelled → ui.dialog_closed; stale dialogs closed on host exit | missing | visible | host-tools | open: outside lane files (glue/other lane) |
+| C23 | Dialogs: ui_cancelled → ui.dialog_closed; stale dialogs closed on host exit | missing | visible | host-tools | done 67d76dd |
 | C26 | Lili stop recorded (stopped_by), never auto-resumed | partial | visible | host-tools | done e2334e3 d22d2ed |
 | C27 | Cost reconcile via get_session_stats + context usage | partial | visible | host-tools | done 4b7d70f |
 | C28 | Reviewer sessions: results.onChildSettled | missing | visible | host-tools | done 32cc80f |
@@ -97,7 +97,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R2 | input.received marking for human input (presence credit, lili_note to named children) | done (lane-proot + 996d336 named-child note) | visible | host-root | done 996d336 |
 | R20 | set_mode + mode.changed + polianka.mode | done 91d027a | visible | host-root | verified: set_mode sends [polianka.mode] note (runtime_rows_test) |
 | R21 | Presence (presence/presence_ping cmds, presence.changed, Presence class) | done | visible | host-root | done ad58a6a: presence op in the edge runtime |
-| R22 | Assumptions (assumption.made, polianka.assumption/override) | missing | visible | host-root | left: late conversion + override are root/tool_handler work, outside pifin files (projection assumption_made exists) |
+| R22 | Assumptions (assumption.made, polianka.assumption/override) | missing | visible | host-root | done 2b5c422 (late conversion; tool path + override already existed) |
 | R27 | answer_ask human-only for access/action asks (D51/D71) | done | visible | host-root | done 1b24296 |
 | R28 | UI dialogs (ui.dialog_opened/closed, ui_response, askResolvedNotice) | dropped | visible | host-root | dropped by spec (still-open.md) |
 | R3 | input.delivered event | done (lane-proot) | visible | host-root | done (existing test/edge/runtime_test.exs:356) |
@@ -119,7 +119,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | X8 | Cost tracking + persistence | partial | visible | host-tools | done 4b7d70f (pricing parity unverified) |
 | C12 | registerProcess (treevee process nodes) | missing | minor | host-tools | open: outside lane files (glue/other lane) |
 | C17 | agent_start → first_turn_at, run state, autoResume.started | missing | minor | host-tools | left: needs a turn-start signal in runtime plus kickoff-on-restart use; not started |
-| C22 | extension_ui notify/setStatus → ui stream, ui_status | missing | minor | host-tools | open: outside lane files (glue/other lane) |
+| C22 | extension_ui notify/setStatus → ui stream, ui_status | missing | minor | host-tools | done 67d76dd |
 | C29 | studioRt.end turn record / changed-files chip | missing | minor | host-tools | left: studio turn record/changed-files chip not started |
 | C31 | restartPending deferred host restart | missing | minor | host-tools | open: outside lane files (glue/other lane) |
 | C35 | noteCommit → reports commits block | missing | minor | host-tools | left: needs git-commit detection on tool end plus the report commits block (report store in tools.ex); not started |
@@ -183,7 +183,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B50 | Proposal card stuck after failed Start; card cancel did not resolve; revising lock never expired | partial | visible | host-session | done bd67a9c (lock read needs /tmp/starts-glue.diff) |
 | B63 | Restart stopgaps: dirty scans ran on finished sessions, hosts restarted repeatedly per deploy, bg tasks weren' | not applicable / partial | minor | host-session | left: dirty scans/restart logic in root server/deploy, outside pifin files |
 | B68 | Relaunched root died when its manager session was busy at start, and a deploy approved during the relaunch kil | not applicable / partial | minor | host-session | left: root relaunch/deploy logic in root server, outside pifin files |
-| B77 | TUI ask/access dialogs stayed open after resolution elsewhere and late answer applied twice; plain-string opti | not applicable / partial | minor | host-tools | open: outside lane files (glue/other lane) |
+| B77 | TUI ask/access dialogs stayed open after resolution elsewhere and late answer applied twice; plain-string opti | not applicable / partial | minor | host-tools | done 67d76dd |
 | B83 | Host signal deaths were reported as anonymous exits, and hosts weren't detached (setsid), so a killed root too | partial | minor | host-session | done 212ebe7 (signal deaths named via host_exit; setsid not applicable: hub-owned hosts exit on stdin EOF by design, no orphans) |
 | B84 | Under a jcode root, children stayed pi, a resumed jcode child opened in the wrong home after a harness switch, | partial | minor | host-session | left: child harness choice/home on resume is in tool_handler spawn, outside pifin files |
 | B85 | Recovery asked Lili about in-doubt effects; finished sessions got Retry/Stop cards after crash | partial | minor | host-session | done 16b819b |
