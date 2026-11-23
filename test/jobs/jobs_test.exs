@@ -33,6 +33,17 @@ defmodule Polianka.JobsTest do
     assert done.rows["a"]["status"] == "done"
   end
 
+  test "dead unseen members are not rows; detached bg checks pid, attached checks owner_pid" do
+    s = %{"session_id" => "z", "swarm_status" => "running"}
+    assert Core.on_sessions(Core.new(), "o", [s], MapSet.new([]), 0).rows == %{}
+    alive = fn p -> p == 7 end
+    f = fn m -> Map.merge(%{"task_id" => "t1", "status" => "running"}, m) end
+    st = Core.on_bg_files(Core.new(), "o", [f.(%{"pid" => 1, "owner_pid" => 7})], alive, 0)
+    assert st.rows["t1"]["status"] == "running"
+    st = Core.on_bg_files(Core.new(), "o", [f.(%{"pid" => 1, "owner_pid" => 7, "detached" => true})], alive, 0)
+    assert st.rows["t1"]["status"] == "failed"
+  end
+
   test "put keeps started_at and does not revive terminal rows" do
     st = Core.put(Core.new(), %{"id" => "a", "status" => "running"}, 1)
     st = Core.put(st, %{"id" => "a", "status" => "done"}, 5)

@@ -67,7 +67,7 @@ defmodule PoliankaWeb.PairController do
     <p class="small"><a href="/">← hub</a></p>
     <h2>Pair a pi host</h2>
     <p class="small muted">A pi on a workstation ran <code>/polianka login</code> and shows a code. Approve it here
-    (or run <code>polianka-hub host approve &lt;code&gt;</code>) and that pi receives a host token.</p>
+    and that pi receives a host token.</p>
     #{Enum.join(notes)}
     #{cards}
     <form method="get" action="/pair" class="row"><input type="text" name="code" placeholder="ABCD-2345"

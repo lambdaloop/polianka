@@ -54,6 +54,7 @@ defmodule Polianka.EdgeLink.Native do
   defp entries("tool_done", %{"call_id" => c} = p, _id, ts) when is_binary(c) and c != "" do
     call = %{"name" => p["name"], "call_id" => c} |> Map.merge(tool_args(p["name"], p["input"]))
     out = text(p["output"])
+    out = if byte_size(out) > 8000, do: cap(out, 8000), else: out
     res = maybe(%{"name" => p["name"], "call_id" => c, "output" => out}, "error", p["error"]) |> maybe("diff", edit_diff(p))
     [
       entry("tc:" <> c, "tool_call", "assistant", ts, %{"tool" => call}),

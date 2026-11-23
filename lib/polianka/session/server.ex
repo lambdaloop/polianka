@@ -737,11 +737,15 @@ defmodule Polianka.Session.Server do
     end
   end
 
+  # jcode-map.ts:1052 JCODE_READ_ONLY ++ JCODE_DECIDED: gmail, calendar, computer use (anything unlisted) stay off
+  @jcode_enabled ~w(read agentgrep todo bg compress decompress context_status memory conversation_search session_search initiative jcode_docs
+                    write edit ipython apply_patch websearch webfetch mcp mcp_call mcp_search selfdev debug_socket swarm schedule schedule_ambient
+                    end_ambient_cycle request_permission send_message codemode batch integration_tools)
   @doc false
   def tools(policy, role \\ nil, sandboxed \\ false) do
     # a sandboxed daemon is confined by the kernel (bwrap + Landlock): no per-call gate
     t = %{"gate" => not sandboxed, "system_prompt_append" => prompt_append(policy), "custom" => custom_specs(role)}
-    if policy[:enabled], do: Map.put(t, "enabled", policy[:enabled]), else: t
+    Map.put(t, "enabled", policy[:enabled] || @jcode_enabled)
   end
 
   defp prompt_append(policy) do
@@ -1263,7 +1267,12 @@ defmodule Polianka.Session.Server do
   end
   defp turn_notes(d, %{"ev" => "connection_phase", "phase" => "retrying" <> _} = ev) do
     r = Map.get(d, :retried) || %{"count" => 0}
-    Map.put(d, :retried, Map.merge(r, %{"count" => r["count"] + 1, "label" => ev["phase"]}))
+    d = Map.put(d, :retried, Map.merge(r, %{"count" => r["count"] + 1, "label" => ev["phase"]}))
+    # jcode-map.ts:461: a provider fallback is a model change divider
+    case ev["phase"] do
+      "retrying on " <> to -> fanout(d, %{"ev" => "model_change", "text" => "Serving #{to}", "id" => "#{d.jsid}:serving:#{d.turns}:#{r["count"]}"})
+      _ -> d
+    end
   end
   defp turn_notes(d, %{"ev" => "tool_done", "call_id" => c} = ev), do: quiet_note(d, Map.put(ev, "input", ev["input"] || (d.tool_in[c] && d.tool_in[c].input)) |> Map.put_new("name", d.tool_in[c] && d.tool_in[c].name))
   # J62 (TS jcode-root.ts:383): jcode pushed its discovered catalog: the picker re-reads it (bounded, 5 s)
