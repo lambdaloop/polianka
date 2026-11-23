@@ -49,4 +49,17 @@ defmodule PoliankaWeb.SessionLive.NotesNoticeTest do
     {ns, human} = Notes.harness_split(@agent <> "\n\n" <> @swarm <> "\n\n" <> @bg)
     assert length(ns) == 3 and human == ""
   end
+
+  test "the manager wake batch (needs + for information, mq_batch tag) is a system note, never Lili's bubble" do
+    items = [%{"needs" => true, "kind" => "report", "item" => %{"name" => "w1"}, "line" => "w1 blocked: needs a grant"},
+             %{"needs" => false, "line" => "w2 landed abc123"}]
+    for t <- [Polianka.Root.MgrQueue.digest_text(items) <> "\n[mq_batch mq_35ba453b19e6]",
+              Polianka.Root.MgrQueue.digest_text([%{"needs" => false, "line" => "x done"}]) <> "\n[mq_batch mq_1]",
+              Polianka.Root.MgrQueue.digest_text([%{"needs" => true, "line" => "a"}, %{"needs" => true, "line" => "b"}])] do
+      assert {[_ | _], ""} = Notes.harness_split(t), t
+      assert Polianka.Notice.notice?(t), t
+    end
+    # Lili's text queued after a wake batch is still hers
+    assert {[_ | _], "please deploy"} = Notes.harness_split(Polianka.Root.MgrQueue.digest_text(items) <> "\n\nplease deploy")
+  end
 end

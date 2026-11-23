@@ -500,7 +500,7 @@ defmodule PoliankaWeb.SessionLive.Components do
     case Registry.lookup(Polianka.Registry, {:session, id}) do
       [{pid, _} | _] ->
         try do
-          case :gen_statem.call(pid, :info, 500) do
+          case :gen_statem.call(pid, :info, 100) do
             %{status: st} when st in [:working, :waiting_ask, :foreign_turn] -> "working"
             %{status: st} when is_atom(st) and st != nil -> to_string(st)
             _ -> nil

@@ -19,7 +19,7 @@ defmodule Polianka.Notice do
   # [re: …] prefix, then [polianka], [polianka sub words] or [polianka.dotted_type], optionally doubled
   @tag ~r/^(?:\[re:[^\]\n]{0,200}\]\s*)?\[polianka(?:[ .]([a-z_. -]{1,40}))?\](?:\s*\[polianka(?:[ .][a-z_. -]{1,40})?\])?\s*/
 
-  @start ~r/^(?:[✔↺] \S+ (?:complete|reopened)\b|\[(?:re:[^\]\n]*\]\s*\[)?polianka[^\]\n]*\]|\[from [^\]\n]+\]|Agent \S+ finished their work|🐝 \*\*Swarm await|\*\*Background task\*\*|\[Background Task|(?:DM|Broadcast|Message) from \S+|<system-reminder>|\[lane updated by coordinator\]|Resume your task\.|You have \d+ incomplete todos?\.|trace: )/u
+  @start ~r/^(?:[✔↺] \S+ (?:complete|reopened)\b|\[(?:re:[^\]\n]*\]\s*\[)?polianka[^\]\n]*\]|\[from [^\]\n]+\]|Agent \S+ finished their work|🐝 \*\*Swarm await|\*\*Background task\*\*|\[Background Task|(?:DM|Broadcast|Message) from \S+|<system-reminder>|\[lane updated by coordinator\]|Resume your task\.|Also, for information \(no action unless|You have \d+ incomplete todos?\.|trace: )/u
 
   @doc "Drop a leading `[ISO timestamp] ` prefix (jcode todo nudges and queued rows carry one)."
   def strip_ts(text), do: Regex.replace(@ts, String.trim(to_string(text || "")), "")
