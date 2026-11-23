@@ -163,4 +163,26 @@ defmodule Polianka.Core.ToolHandler.StartCardTest do
       assert Starts.routine_roots(["/data/proj/lab/", "/a/b", "/x/../y/z", "/h/me/u"], "/h/me/u") == ["/data/proj/lab"]
     end
   end
+
+  test "M3: an unnamed re-proposal of the same task revises the open Start card", %{h: h} do
+    r1 = spawn_call(h, 20, %{"task" => "edit src", "access" => %{"write" => ["src/**"]}})
+    assert r1["details"]["access_pending"] == true
+    p = await(h, &(length(Projection.rows(&1, "proposals")) == 1))
+    [row] = Projection.rows(p, "proposals")
+    r2 = spawn_call(h, 21, %{"task" => "Edit  src ", "access" => %{"write" => ["src/**", "test/**"]}})
+    assert r2["ok"], inspect(r2)
+    p = await(h, &(match?([%{"body" => %{"access" => %{"write" => [_, _]}}}], Projection.rows(&1, "proposals"))))
+    assert [%{"id" => id}] = Projection.rows(p, "proposals")
+    assert id == row["id"]
+  end
+
+  test "pre-spawn coverage: a task naming paths outside the planned access warns once", %{h: h} do
+    r = spawn_call(h, 22, %{"task" => "fix /elsewhere/repo/a.py then commit", "name" => "c", "access" => %{"write" => ["src/**"]}})
+    assert r["ok"], inspect(r)
+    assert r["text"] =~ "Not covered by the planned access"
+    assert "writes /elsewhere/repo/a.py" in r["details"]["not_covered"]
+    assert "commits" in r["details"]["not_covered"]
+    p = await(h, &(prop(&1, "c") != nil))
+    assert prop(p, "c")["body"]["not_covered"] != nil
+  end
 end

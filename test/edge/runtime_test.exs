@@ -43,6 +43,16 @@ defmodule Polianka.Edge.RuntimeTest do
     end
   end
 
+  defmodule BoundarySession do
+    @moduledoc false
+    # a live session mid-tool: the access restart waits for its tool-call boundary (Option E)
+    def send_message(id, text), do: send(:persistent_term.get({FakeSession, :test}), {:fake, {:send_message, id, text}}) && :ok
+    def request(id, body), do: CallSession.request(id, body)
+    def call(id, body, t), do: CallSession.call(id, body, t)
+    def info(_), do: %{status: :working}
+    def at_tool_boundary(id, mfa), do: (send(:persistent_term.get({FakeSession, :test}), {:boundary, id, mfa}); :pending)
+  end
+
   setup do
     for {name, spec} <- [{Polianka.Tasks, {Task.Supervisor, name: Polianka.Tasks}}], Process.whereis(name) == nil,
         do: start_supervised!(spec)
@@ -709,7 +719,7 @@ defmodule Polianka.Edge.RuntimeTest do
       assert inspect(ev) =~ "/x"
       assert_receive {:stop, "ar1"}, 1000
       assert_receive {:start, _}, 1000
-      assert_receive {:fake, {:send_message, "ar1", "[polianka access] Lili allowed request a_1" <> _}}, 1000
+      assert_receive {:fake, {:send_message, "ar1", "[polianka] access granted: " <> _}}, 1000
       send(rt, {:root_handler, :access, %{ask | "id" => "a_2"}, %{"option" => "deny", "text" => "not now"}})
       assert_receive {:fake, {:send_message, "ar1", "[polianka access] Lili denied your access request a_2" <> _ = text2}}, 1000
       assert text2 =~ "not now"
@@ -754,7 +764,24 @@ defmodule Polianka.Edge.RuntimeTest do
     # other starts (the manager's) may arrive first
     o3 = Enum.find_value(1..5, fn _ -> receive do {:start, x} -> if x[:id] == "k1", do: x after 2000 -> :none end end)
     assert o3[:id] == "k1"
-    assert_receive {:fake, {:send_message, "k1", "[polianka access] Lili allowed request a_9" <> _}}, 2000
+    assert_receive {:fake, {:send_message, "k1", "[polianka] access granted: " <> _}}, 2000
+  end
+
+  test "Option E: an allowed request restarts at the session's next tool-call boundary, not mid-tool or at turn end", c do
+    :persistent_term.put({CallSession, :reply}, fn _ -> {:ok, %{}} end)
+    {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.BoundarySession)
+    Runtime.handle(rt, spawn_cmd("bd1"))
+    assert_receive {:start, _}
+    ask = %{"id" => "a_b", "session" => "bd1", "access" => %{"op" => "request", "session" => "bd1", "session_name" => "w", "proposed" => %{"network" => "on"}, "lines" => ["+ network: on"]}}
+    send(rt, {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
+    assert_receive {:boundary, "bd1", {m, f, a}}, 1000
+    refute_receive {:stop, "bd1"}, 150
+    apply(m, f, a)
+    assert_receive {:stop, "bd1"}, 1000
+    assert_receive {:start, _}, 1000
+    assert_receive {:fake, {:send_message, "bd1", "[polianka] access granted: " <> text}}, 1000
+    assert text =~ "(applies now)"
+    refute :sys.get_state(rt).sessions["bd1"]["access_boundary"]
   end
 
   test "a spawned child keeps its planned access and mode (they shape its sandbox)", c do

@@ -280,6 +280,21 @@ defmodule Polianka.Session.ServerTest do
     assert status(id) == :idle
   end
 
+  test "Option E: at_tool_boundary is :now when idle, else fires once the in-flight tool returns", %{id: id, opts: opts} do
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+    me = self()
+    assert Server.at_tool_boundary(id, {Kernel, :send, [me, :fired0]}) == :now
+    refute_received :fired0
+    pid = server_pid(id)
+    :sys.replace_state(pid, fn {_, d} -> {:working, d} end)
+    send(pid, {:jcode, nil, %{"ev" => "tool_start", "call_id" => "b1", "name" => "bash"}})
+    assert Server.at_tool_boundary(id, {Kernel, :send, [me, :fired]}) == :pending
+    refute_receive :fired, 100
+    send(pid, {:jcode, nil, %{"ev" => "tool_done", "call_id" => "b1", "output" => "ok"}})
+    assert_receive :fired, 2_000
+  end
+
   test "per-role heap caps" do
     assert Server.max_heap_words(:manager) > Server.max_heap_words(nil)
     assert Server.max_heap_words("worker") < Server.max_heap_words(nil)
