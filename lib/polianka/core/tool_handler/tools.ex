@@ -1558,7 +1558,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
           opt == "reject" -> chk("gate", "declining is always within bounds", cls, sid)
           s == nil -> refuse("the asking session is gone")
           cls in ~w(upload publish) -> gate_hosts(gate, task, cls, sid)
-          true -> gate_delete(gate, s, task, cls, sid, ctx)
+          true -> gate_delete(gate, s, task, cls, sid, ctx, sessions != [])
         end
       true -> refuse("#{if cls == "", do: "this kind of", else: cls} card is not delegable")
     end
@@ -1581,13 +1581,26 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-  defp gate_delete(gate, s, task, cls, sid, ctx) do
+  # TS R6: a session-scoped delegation also accepts targets inside the session's approved
+  # access write/data_write globs, and dynamic targets only when the session is sandboxed
+  defp scoped_ok?(t, s, root) do
+    acc = if is_map(s["access"]), do: s["access"], else: %{}
+    globs = Enum.map(List.wrap(acc["write"]) ++ List.wrap(acc["data_write"]), &to_string/1)
+    rel = t |> String.replace_prefix(root <> "/", "") |> String.replace_prefix("./", "")
+    cond do
+      t == "(unknown)" or String.contains?(t, ["$", "`"]) -> s["sandbox"] == "on" or s["sandbox_state"] == "on" or (is_map(s["sandbox"]) and s["sandbox"]["state"] == "on")
+      true -> Enum.any?(globs, fn gl -> gl = String.replace_prefix(gl, "./", ""); Polianka.Tools.Files.glob_match(rel, gl) or Polianka.Tools.Files.glob_match(t, gl) end)
+    end
+  end
+
+  defp gate_delete(gate, s, task, cls, sid, ctx, scoped) do
     targets = Enum.map(gate["targets"] || [], &to_string/1)
     root = String.trim_trailing(g(Db.get(ctx.proj, "topics", ctx.topic), "folder") || ctx.cwd || "", "/")
     wts = Db.where(ctx.proj, "worktrees", &(&1["topic"] == ctx.topic and &1["node"] == sid)) |> Enum.map(& &1["path"]) |> Enum.reject(&is_nil/1)
     own = Enum.reject([s["scratch_dir"] && "#{root}/#{s["scratch_dir"]}"], &is_nil/1) ++ wts ++ ["/tmp"]
     under = fn p, d -> p == d or String.starts_with?(p, String.trim_trailing(d, "/") <> "/") end
     bad = Enum.filter(targets, fn t ->
+      if scoped and scoped_ok?(t, s, root), do: false, else:
       not String.starts_with?(t, "/") or String.contains?(t, "..") or not (Enum.any?(own, &under.(t, &1)) or String.contains?(task, String.downcase(t)))
     end)
     cond do

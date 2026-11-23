@@ -1642,7 +1642,7 @@ defmodule Polianka.Session.Server do
       "cmd_excerpt" => String.slice(cmd, 0, 200), "reason" => why}
   end
 
-  defp gate_reply(d, cid, t0, decision, kind, gi \\ %{}) do
+  defp gate_reply(d, cid, t0, decision, kind, gi) do
     decision = case decision do
       :allow -> :allow
       {:block, w} when is_binary(w) -> {:block, w}
