@@ -170,6 +170,35 @@ defmodule PoliankaWeb.SessionLiveTest do
     refute html =~ "live words"
   end
 
+  test "live draft is replaced as soon as the committed message lands (no double message), native node: path", %{conn: conn} do
+    :persistent_term.put({StubRead, :extra}, [%{entry_id: "4b", ord: 4, kind: "user", text: "q"}])
+    {:ok, lv, _} = live(conn, "/n/n1")
+    send(lv.pid, {:live, "n1", :chunk, "draft words"})
+    assert render(lv) =~ "draft words"
+    # a user entry landing mid-stream (steer) keeps the draft
+    :persistent_term.put({StubRead, :extra}, [%{entry_id: "4b", ord: 4, kind: "user", text: "q"}, %{entry_id: "5", ord: 5, kind: "user", text: "steer"}])
+    send(lv.pid, {:events, [%{node: "n1"}]})
+    assert render(lv) =~ "draft words"
+    # the final entry arrives before the stream's done: the draft goes at once
+    :persistent_term.put({StubRead, :extra}, [%{entry_id: "5", ord: 5, kind: "user", text: "steer"}, %{entry_id: "6", ord: 6, kind: "assistant_text", text: "committed reply"}])
+    send(lv.pid, {:events, [%{node: "n1"}]})
+    html = render(lv)
+    assert html =~ "committed reply"
+    refute html =~ "draft words"
+    # done after the entry: no lingering copy either
+    send(lv.pid, {:live, "n1", :done})
+    refute render(lv) =~ "draft words"
+    # next message streams fresh and goes once its entry lands after done
+    send(lv.pid, {:live, "n1", :chunk, "second"})
+    assert render(lv) =~ "second"
+    send(lv.pid, {:live, "n1", :done})
+    :persistent_term.put({StubRead, :extra}, [%{entry_id: "6", ord: 6, kind: "assistant_text", text: "committed reply"}, %{entry_id: "7", ord: 7, kind: "assistant_text", text: "second final"}])
+    send(lv.pid, {:events, [%{node: "n1"}]})
+    html = render(lv)
+    assert html =~ "second final"
+    refute html =~ ~r/>\s*second\s*</
+  end
+
   test "87: unconfirmed send gets Resend (same idem); restored items already in the transcript are dropped", %{conn: conn} do
     Application.put_env(:polianka, :pend_confirm_ms, 100)
     on_exit(fn -> Application.delete_env(:polianka, :pend_confirm_ms) end)
