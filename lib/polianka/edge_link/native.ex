@@ -38,7 +38,10 @@ defmodule Polianka.EdgeLink.Native do
   def entries(_), do: []
 
   defp entries("user", p, id, ts) when is_binary(id) do
-    e = entry("u:" <> id, "user", "user", ts, %{"text" => text(p["text"])})
+    # provenance: only an actor of human/lili makes this Lili's bubble; "src" marks a native row so a
+    # missing actor means "not proven human" rather than "legacy, guess from the text"
+    e = entry("u:" <> id, "user", "user", ts, %{"text" => text(p["text"]), "src" => "native"})
+        |> maybe("actor", p["actor"]) |> maybe("via", p["via"])
     [if(p["cmd_id"], do: Map.put(e, "cmd_id", p["cmd_id"]), else: e)]
   end
 

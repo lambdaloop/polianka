@@ -2476,6 +2476,8 @@ a:hover>.rp-ic,button:hover>.rp-ic,a.rx-open:hover::before,.rptr a:hover .ptr-k:
 
 /* jcode harness notifications (user-role) rendered as quiet notes */
 .entry.hnotes{display:block;margin:0}
+.entry.user .bubble .who{font-weight:600;opacity:.75;margin-bottom:2px;text-align:right}.entry.user .bubble .who time{font-weight:400}
+.entry.hnotes>.entry.mnr{border-left:2px solid var(--border);padding-left:var(--s2)}
 .entry.hnotes>.entry.mnr .mnr-d pre{white-space:pre-wrap;max-height:26em;overflow:auto;font-size:var(--fs-sm)}
 
 /* session header chip popovers (view filter, cost, access): toggled by JS ops in SessionLive.shead */
