@@ -366,12 +366,9 @@ defmodule Polianka.Session.Server do
 
   # ------------------------------------------------------------ calls
 
-  def handle_event({:call, from}, {:send_message, _}, :errored, _d),
-    do: {:keep_state_and_data, [{:reply, from, {:error, :errored}}]}
-
   # J6 (TS JcodeQueue.claim): a hub command id is taken once; a re-sent command (its host died
   # before answering) is acknowledged and not sent again. The ids survive restarts (state file).
-  def handle_event({:call, from}, {:send_message, %{"cmd_id" => c} = msg}, st, d) when is_binary(c) and st != :errored and not is_map_key(msg, "claimed") do
+  def handle_event({:call, from}, {:send_message, %{"cmd_id" => c} = msg}, st, d) when is_binary(c) and not is_map_key(msg, "claimed") do
     seen = Map.get(d, :seen_cmds, [])
     if c in seen do
       Logger.info("session #{d.id}: duplicate send #{c}: already taken")
@@ -380,6 +377,14 @@ defmodule Polianka.Session.Server do
       d = Map.put(d, :seen_cmds, Enum.take(seen ++ [c], -500))
       handle_event({:call, from}, {:send_message, Map.put(msg, "claimed", true)}, st, d)
     end
+  end
+
+  # errored (daemon down, attach failed): the message waits in the persisted queue and goes out when
+  # the errored_retry or a resume reconnects; refusing it lost accepted messages
+  def handle_event({:call, from}, {:send_message, text}, :errored, d) do
+    d = %{d | follow_ups: :queue.in(text, d.follow_ups)}
+    write_state(d, :errored)
+    {:keep_state, queue_update(d), [{:reply, from, :ok}]}
   end
 
   def handle_event({:call, from}, {:send_message, text}, st, d) when st in [:connecting, :working, :waiting_ask] do
@@ -398,7 +403,8 @@ defmodule Polianka.Session.Server do
     else
       d = %{d | follow_ups: :queue.in(text, d.follow_ups)}
       write_state(d, :idle)
-      {:keep_state, d |> queue_update() |> mark_queued(:idle), [{:reply, from, :ok}]}
+      # nothing else wakes the queue if the foreign turn ends without a turn_done: re-check when it goes stale
+      {:keep_state, d |> queue_update() |> mark_queued(:idle), [{:reply, from, :ok}, foreign_check(d)]}
     end
   end
 
@@ -469,18 +475,38 @@ defmodule Polianka.Session.Server do
 
   def handle_event({:timeout, :errored_retry}, :retry, _st, _d), do: :keep_state_and_data
 
+  def handle_event({:timeout, :foreign_stale}, :check, :idle, d) do
+    cond do
+      Map.get(d, :foreign_turn) != true or :queue.is_empty(d.follow_ups) -> :keep_state_and_data
+      foreign_stale?(d) ->
+        Logger.info("session #{d.id}: foreign turn quiet for #{foreign_stale_ms()} ms, sending the queue")
+        kick_follow_up(Map.put(d, :foreign_turn, false))
+      true -> {:keep_state_and_data, [foreign_check(d)]}
+    end
+  end
+  def handle_event({:timeout, :foreign_stale}, :check, _st, _d), do: :keep_state_and_data
+
   def handle_event({:call, from}, :resume, _st, _d), do: {:keep_state_and_data, [{:reply, from, :ok}]}
 
+  # a steer carrying a hub command id is taken once, like a send (a retried delivery is not doubled)
+  def handle_event({:call, from}, {:steer, %{"cmd_id" => c} = msg}, st, d) when is_binary(c) and not is_map_key(msg, "claimed") do
+    seen = Map.get(d, :seen_cmds, [])
+    if c in seen do
+      Logger.info("session #{d.id}: duplicate steer #{c}: already taken")
+      {:keep_state_and_data, [{:reply, from, :ok}]}
+    else
+      handle_event({:call, from}, {:steer, Map.put(msg, "claimed", true)}, st, Map.put(d, :seen_cmds, Enum.take(seen ++ [c], -500)))
+    end
+  end
+
   def handle_event({:call, from}, {:steer, msg}, st, d) when st in [:working, :waiting_ask] do
-    # R8: persisted before the ack and before it goes to the daemon
-    d = inflight_add(d, [msg])
-    write_state(d, st)
-    # J2: the transcript row comes with jcode's injection ack (soft_interrupt_injected), not now
-    cid = "steer-#{System.unique_integer([:positive])}"
-    Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: msg_text(msg), urgent: false, client_id: cid} |> with_images(msg))
-    d = Map.put(d, :steers, Map.get(d, :steers, []) ++ [{cid, msg}])
+    d = steer_out(d, st, msg)
     {:keep_state, queue_update(d), [{:reply, from, :ok}]}
   end
+
+  # connecting (reconnect after a relaunch): queued, marked, so a turn found running gets it as a steer
+  def handle_event({:call, from}, {:steer, msg}, :connecting, d),
+    do: handle_event({:call, from}, {:send_message, mark_steer(msg)}, :connecting, d)
 
   def handle_event({:call, from}, {:steer, msg}, st, d), do: handle_event({:call, from}, {:send_message, msg}, st, d)
 
@@ -953,7 +979,34 @@ defmodule Polianka.Session.Server do
     d = d |> Map.put(:interrupted, nil) |> Map.put(:clean_exit, false) |> Map.delete(:save_req) |> mark_saved()
     d = adopt_check(d, saved)
     write_state(d, state)
-    if state == :idle, do: kick_follow_up(d), else: {:next_state, state, d}
+    if state == :idle, do: kick_follow_up(d), else: {:next_state, state, flush_steers(d)}
+  end
+
+  # R8: persisted before the ack and before it goes to the daemon.
+  # J2: the transcript row comes with jcode's injection ack (soft_interrupt_injected), not now
+  defp steer_out(d, st, msg) do
+    msg = unmark_steer(msg)
+    d = inflight_add(d, [msg])
+    write_state(d, st)
+    cid = "steer-#{System.unique_integer([:positive])}"
+    Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: msg_text(msg), urgent: false, client_id: cid} |> with_images(msg))
+    Map.put(d, :steers, Map.get(d, :steers, []) ++ [{cid, msg}])
+  end
+
+  defp mark_steer(msg) when is_binary(msg), do: %{"text" => msg, "steer" => true}
+  defp mark_steer(msg) when is_map(msg), do: Map.put(msg, "steer", true)
+  defp unmark_steer(%{"steer" => true} = m), do: (m = Map.delete(m, "steer"); if(map_size(m) == 1 and is_binary(m["text"]), do: m["text"], else: m))
+  defp unmark_steer(m), do: m
+
+  # reconnected onto a running turn: steers queued while connecting go into it now
+  defp flush_steers(d) do
+    {steers, rest} = Enum.split_with(:queue.to_list(d.follow_ups), &match?(%{"steer" => true}, &1))
+    if steers == [] do
+      d
+    else
+      d = %{d | follow_ups: :queue.from_list(rest)}
+      Enum.reduce(steers, d, &steer_out(&2, :working, &1)) |> queue_update()
+    end
   end
 
   # J47 (TS saveSessionWhenFree): mark the jcode session saved, labelled with our id, once per jsid
@@ -2232,6 +2285,10 @@ defmodule Polianka.Session.Server do
   defp now, do: System.monotonic_time(:millisecond)
 
   defp foreign_stale_ms, do: Application.get_env(:polianka, :session_foreign_stale_ms, 120_000)
+  defp foreign_check(d) do
+    left = foreign_stale_ms() - (now() - (Map.get(d, :foreign_last) || now()))
+    {{:timeout, :foreign_stale}, max(left, 0) + 50, :check}
+  end
   defp foreign_stale?(d), do: now() - (Map.get(d, :foreign_last) || now()) >= foreign_stale_ms()
 
   @doc false

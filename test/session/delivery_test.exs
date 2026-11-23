@@ -1,0 +1,90 @@
+Code.require_file("support/fake_harness.exs", __DIR__)
+
+defmodule Polianka.Session.DeliveryTest do
+  @moduledoc "Messages reach the session in every state: errored, connecting, foreign turn, re-sent steers."
+  use ExUnit.Case, async: false
+  alias Polianka.Session.{Server, Supervisor}
+  alias Polianka.Jcode.Daemon
+  alias Polianka.Test.FakeHarness
+
+  defp boot(opts \\ []) do
+    id = "dl-#{System.unique_integer([:positive])}"
+    base = Path.join(System.tmp_dir!(), "pe-dl-#{id}")
+    home = Path.join(base, "home")
+    run = Path.join(base, "run")
+    File.mkdir_p!(home)
+    File.mkdir_p!(run)
+    {:ok, h} = FakeHarness.start(Daemon.paths(run).api, opts)
+    on_exit(fn ->
+      Supervisor.stop(id)
+      if Process.alive?(h), do: FakeHarness.stop(h)
+      File.rm_rf(base)
+    end)
+    {:ok, _} = Supervisor.start(id: id, home: home, run: run, cwd: base, policy: %{})
+    wait(fn -> status(id) == :idle end)
+    {id, h}
+  end
+
+  defp wait(f, ms \\ 5_000) do
+    deadline = System.monotonic_time(:millisecond) + ms
+    Stream.repeatedly(fn -> f.() end)
+    |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)
+    f.() || flunk("timed out")
+  end
+
+  defp status(id), do: (try do Server.info(id).status catch _, _ -> nil end)
+  defp sdata(id), do: :sys.get_state(Server.via(id)) |> elem(1)
+  defp reqs(h, r), do: for(%{"req" => ^r} = f <- FakeHarness.frames(h), do: f)
+  defp sends(h), do: reqs(h, "send_message")
+
+  test "a foreign turn that ends without turn_done or session_status: the queued message goes out by itself" do
+    Application.put_env(:polianka, :session_foreign_stale_ms, 150)
+    on_exit(fn -> Application.delete_env(:polianka, :session_foreign_stale_ms) end)
+    {id, h} = boot()
+    jsid = Server.info(id).jsid
+    :ok = FakeHarness.push(h, %{ev: "text_delta", session_id: jsid, text: "woken"})
+    wait(fn -> Map.get(sdata(id), :foreign_turn) == true end)
+    :ok = Server.send_message(id, "hub message")
+    Process.sleep(40)
+    assert sends(h) == []
+    # no further frame, no further send: only the stale timer can wake the queue
+    wait(fn -> length(sends(h)) == 1 end, 2_000)
+    assert [%{"content" => "hub message"}] = sends(h)
+  end
+
+  test "a steer re-sent with the same command id (retried delivery) goes in once" do
+    {id, h} = boot()
+    :ok = Server.send_message(id, "hold on")
+    wait(fn -> status(id) == :working end)
+    :ok = Server.steer(id, "go left", cmd_id: "c-1")
+    :ok = Server.steer(id, "go left", cmd_id: "c-1")
+    wait(fn -> reqs(h, "soft_interrupt") != [] end)
+    Process.sleep(50)
+    assert [%{"content" => "go left"}] = reqs(h, "soft_interrupt")
+  end
+
+  test "a send to an errored session is kept and goes out when it reconnects" do
+    {id, h} = boot()
+    :sys.replace_state(Server.via(id), fn {_, d} -> {:errored, d} end)
+    assert :ok = Server.send_message(id, "while down", cmd_id: "c-2")
+    assert :queue.len(sdata(id).follow_ups) == 1
+    assert sends(h) == []
+    :ok = Server.resume(id)
+    wait(fn -> length(sends(h)) == 1 end)
+    assert [%{"content" => "while down"}] = sends(h)
+  end
+
+  test "a steer queued while reconnecting goes into the running turn found on reconnect" do
+    {id, h} = boot()
+    :ok = Server.send_message(id, "hold on")
+    wait(fn -> status(id) == :working end)
+    :sys.replace_state(Server.via(id), fn {_, d} -> {:connecting, d} end)
+    :ok = Server.steer(id, "mid relaunch")
+    assert reqs(h, "soft_interrupt") == []
+    :ok = FakeHarness.drop_clients(h)
+    wait(fn -> reqs(h, "soft_interrupt") != [] end)
+    assert [%{"content" => "mid relaunch"}] = reqs(h, "soft_interrupt")
+    assert :queue.is_empty(sdata(id).follow_ups)
+    assert length(sends(h)) == 1
+  end
+end
