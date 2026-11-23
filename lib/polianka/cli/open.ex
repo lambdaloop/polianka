@@ -38,6 +38,20 @@ defmodule Polianka.CLI.Open do
 
   def create(name, kw), do: Polianka.Topic.create(name, kw)
 
+  @doc "The topic's human name (its `topics` row), nil when unknown: what pjcode and the TUI show, never the id."
+  def topic_name(tid) when is_binary(tid) do
+    case Polianka.Topic.rows(tid, "topics", 2_000) do
+      {:ok, l} when is_list(l) -> Enum.find_value(l, &(&1["id"] == tid && is_binary(&1["name"]) && &1["name"] != "" && &1["name"]))
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  catch
+    :exit, _ -> nil
+  end
+
+  def topic_name(_), do: nil
+
   # ------------------------------------------------------------ open
 
   @doc """
@@ -113,7 +127,7 @@ defmodule Polianka.CLI.Open do
 
     elixir =
       for m <- mgrs do
-        %{slug: m["slug"] || slug_of(m["topic"]) || m["name"], topic: m["topic"], status: m["status"] || "",
+        %{slug: display(api, m), topic: m["topic"], status: m["status"] || "",
           updated: to_string(m["updated_at"] || m["started_at"] || ""), host: "elixir"}
       end
 
@@ -150,7 +164,7 @@ defmodule Polianka.CLI.Open do
   defp find(api, slug, cwd, opts) do
     mgrs = for s <- api.sessions(), s["role"] in ["manager", "root"], s["status"] not in ["complete", "killed", "dead", "released"], do: s
     here = Enum.filter(mgrs, &(&1["cwd"] == cwd))
-    here = if slug, do: Enum.filter(here, &(slug in [&1["slug"], &1["name"], &1["topic"]] or slug_of(&1["topic"]) == slug)), else: here
+    here = if slug, do: Enum.filter(here, &(slug in [&1["slug"], &1["name"], &1["topic"]] or slug_of(&1["topic"]) == slug or display(api, &1) == slug)), else: here
     adopt = if slug, do: adopt_record(ts_home(cwd, slug, opts[:state_dir]))
 
     cond do
@@ -163,7 +177,7 @@ defmodule Polianka.CLI.Open do
         {:ok, hd(here), nil}
 
       here != [] ->
-        {:error, "several topics in #{cwd}: #{Enum.map_join(here, ", ", &(&1["slug"] || &1["topic"]))} (name one)"}
+        {:error, "several topics in #{cwd}: #{Enum.map_join(here, ", ", &display(api, &1))} (name one)"}
 
       # a topic the TS host still owns (never moved, or rolled back): move it, never create a second one
       slug != nil and File.exists?(Path.join(ts_home(cwd, slug, opts[:state_dir]), "topic.json")) ->
@@ -184,6 +198,16 @@ defmodule Polianka.CLI.Open do
     end
   end
 
+  # what a topic is called on screen: its slug, else its human name, else a native id's slug part; never a bare
+  # `t_…` id (an adopted TS topic has no slug and an id with no slug in it)
+  defp display(api, mgr) do
+    named = if function_exported?(api, :topic_name, 1), do: api.topic_name(mgr["topic"])
+    [mgr["slug"], named && slugify(named), slug_of(mgr["topic"])]
+    |> Enum.find(&(is_binary(&1) and &1 != "" and not String.match?(&1, ~r/^t_[0-9A-Z]{20,}$/))) || mgr["name"] || mgr["topic"]
+  end
+
+  defp slugify(n), do: n |> String.replace(~r/[^A-Za-z0-9]+/, "-") |> String.trim("-") |> String.downcase() |> String.slice(0, 40)
+
   # native ids are `<slug>-<6 hex>` (Topic.Create)
   defp slug_of(t) when is_binary(t), do: String.replace(t, ~r/-[0-9a-f]{6}$/, "")
   defp slug_of(_), do: nil
@@ -200,7 +224,7 @@ defmodule Polianka.CLI.Open do
       jsid = i[:jsid] || mgr["jsid"] || (adopt && adopt["jsid"])
 
       if Enum.all?([home, run, jsid], &is_binary/1),
-        do: {:ok, %{slug: slug || mgr["slug"] || slug_of(mgr["topic"]), topic: mgr["topic"], manager: sid, home: home, run: run, jsid: jsid, created: created}},
+        do: {:ok, %{slug: slug || display(api, mgr), topic: mgr["topic"], manager: sid, home: home, run: run, jsid: jsid, created: created}},
         else: {:error, "manager #{sid} has no jcode session yet (home #{inspect(home)}, run #{inspect(run)}); try again shortly"}
     end
   end
