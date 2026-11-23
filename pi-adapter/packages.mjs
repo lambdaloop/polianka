@@ -151,3 +151,36 @@ export function makeFireThrottle(send, minMs = 1000) {
     last.set(key, { ...cur, timer });
   };
 }
+
+// B84 (TS host/readonly-data.ts): sandboxed hosts mount the XDG data dir read-only; billion-context opens its
+// session index there at load and exits the host when it cannot. Before packages load, point it at a writable dir.
+export function dirWritable(dir) {
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const probe = path.join(dir, `.polianka-probe-${process.pid}`);
+    fs.writeFileSync(probe, "");
+    fs.unlinkSync(probe);
+    return true;
+  } catch { return false; }
+}
+
+export function billionContextDefaultDir(env = process.env) {
+  return path.join(env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share"), "billion-context", "sessions");
+}
+
+/** Sets env.BILI_SESSIONS_DIR to a writable dir when the default is read-only; returns it, or null when nothing was needed. */
+export function redirectReadonlyPackageData({ sessionDir, env = process.env, log = () => {}, writable = dirWritable } = {}) {
+  if (env.BILI_SESSIONS_DIR) return null;
+  const def = billionContextDefaultDir(env);
+  if (writable(def)) return null;
+  const candidates = [sessionDir ? path.join(sessionDir, "billion-context", "sessions") : "",
+    path.join(os.tmpdir(), `polianka-billion-context-${process.pid}`, "sessions")].filter(Boolean);
+  for (const dir of candidates) {
+    if (!writable(dir)) continue;
+    env.BILI_SESSIONS_DIR = dir;
+    log(`billion-context data dir ${def} is read-only: its session index goes to ${dir} instead`);
+    return dir;
+  }
+  log(`billion-context data dir ${def} is read-only and no writable fallback was found`);
+  return null;
+}

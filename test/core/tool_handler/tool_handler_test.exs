@@ -165,10 +165,20 @@ defmodule Polianka.Core.ToolHandlerTest do
     assert m.(2, %{"task" => "t", "model" => "opus:high"})["ok"]
     spawned = Reader.read(store, @topic, 0, 100) |> elem(1) |> Enum.find(&(&1["type"] == "session.spawned"))
     assert %{"model" => "anthropic/claude-opus-4-5", "thinking" => "high"} = spawned["payload"]["session"]
-    fork = call(h, 3, "hub_spawn", %{"task" => "t", "context" => "fork"})
+    fork = call(h, 3, "hub_spawn", %{"task" => "t", "context" => "fork", "harness" => "jcode"})
     refute fork["ok"]
     assert (fork["error"] || fork["text"]) =~ "jcode forks are not supported"
     # no catalog: passes through
     assert call(h, 4, "hub_spawn", %{"task" => "t", "model" => "whatever"})["ok"]
+  end
+
+  # B84 (children.ts): a child without an explicit harness runs the caller's
+  test "hub_spawn: the child defaults to the caller's harness" do
+    proj = fn kind -> %{tables: %{"sessions" => %{@root => %{"id" => @root, "kind" => kind}}}} end
+    h = fn a, kind -> Polianka.Core.ToolHandler.Tools.spawn_harness(a, %{proj: proj.(kind), session: @root})["harness"] end
+    assert h.(%{}, "pi") == "pi"
+    assert h.(%{}, "jcode") == "jcode"
+    assert h.(%{}, nil) == "jcode"
+    assert h.(%{"harness" => "jcode"}, "pi") == "jcode"
   end
 end

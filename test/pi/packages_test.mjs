@@ -93,3 +93,13 @@ test("fire throttle: repeats dropped, bursts coalesce to the last value, other m
   await new Promise((r) => setTimeout(r, 120));
   assert.deepEqual(sent.slice(4), [["setStatus", "9"]]);
 });
+
+test("B84: a read-only billion-context data dir is redirected to the session dir", () => {
+  const env = { XDG_DATA_HOME: "/ro" };
+  const sd = path.join(tmp, "sess");
+  const ro = (d) => !d.startsWith("/ro");
+  assert.equal(P.redirectReadonlyPackageData({ sessionDir: sd, env, writable: ro }), path.join(sd, "billion-context", "sessions"));
+  assert.equal(env.BILI_SESSIONS_DIR, path.join(sd, "billion-context", "sessions"));
+  assert.equal(P.redirectReadonlyPackageData({ sessionDir: sd, env, writable: ro }), null);
+  assert.equal(P.redirectReadonlyPackageData({ env: { XDG_DATA_HOME: tmp }, writable: () => true }), null);
+});

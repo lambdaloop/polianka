@@ -321,6 +321,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   # hub_spawn (children.ts spawn): session.spawned; launching the process is the edge's job
   def build("hub_spawn", a, ctx) do
+    a = spawn_harness(a, ctx)
     limit = live_limit(ctx)
     parent_mode = if root?(ctx), do: nil, else: g(Db.get(ctx.proj, "sessions", ctx.session), "mode")
     plan = Polianka.Core.ToolHandler.SpawnPlan.resolve(a, parent_mode, ctx[:actor])
@@ -1759,6 +1760,19 @@ defmodule Polianka.Core.ToolHandler.Tools do
     rev = ev(ctx, 0, "session.proposal_revised", %{"proposal" => prop["id"], "parent" => prop["node"], "name" => prop["name"], "version" => prop["version"],
                                                    "sha" => prop["current_sha"], "body" => prop["body"], "ask" => ask})
     ok([rev, card], "#{prop["name"]} could not start (#{e}); a Retry / Stop card is with Lili.", %{"proposal" => prop["id"], "ask" => ask, "failed" => e})
+  end
+
+  # B84 (children.ts): a child without an explicit harness runs the caller's (a jcode root's children are jcode, a pi root's pi)
+  @doc false
+  def spawn_harness(a, ctx) do
+    if blank?(a["harness"]) do
+      case g(Db.get(ctx.proj, "sessions", ctx.session), "kind") do
+        k when k in ["jcode", "pi"] -> Map.put(a, "harness", k)
+        _ -> Map.put(a, "harness", "jcode")
+      end
+    else
+      a
+    end
   end
 
   defp launch(ctx, a, plan, name, prop) do
