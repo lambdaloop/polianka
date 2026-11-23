@@ -3,7 +3,9 @@ defmodule PoliankaWeb.TableController do
   Tabular attachments (CSV/TSV/JSON/JSONL), like the TS hub's `/table/{sha}` (full-screen table page) and
   `/api/table/{sha}` (one server-paged, sorted, filtered page as JSON). The TS hub converts to parquet with
   duckdb; here the blob is parsed in memory per request (capped at 32 MB; blobs are immutable).
-  Parquet blobs are not readable without duckdb: they 404 like a table the TS hub could not convert.
+  Parquet blobs cannot be read here: there is no pure-Elixir/Erlang parquet reader (Explorer and duckdb are
+  native NIF/ports this release does not ship), so they answer 415 with a page that says so and links the
+  download, instead of a bare 404.
   """
   use Phoenix.Controller, formats: [:html, :json]
   alias Polianka.{Blobs, EventStore}
@@ -12,6 +14,7 @@ defmodule PoliankaWeb.TableController do
   @hex ~r/\A[0-9a-f]{64}\z/
   @max_bytes 32_000_000
   @page 100
+  @parquet_msg "Parquet tables cannot be shown on this hub (no parquet reader is available); download the file to open it locally."
 
   # ---------------------------------------------------------------- JSON page
   def api(conn, %{"sha" => sha} = p) do
@@ -29,6 +32,7 @@ defmodule PoliankaWeb.TableController do
       end
     else
       :bad -> conn |> put_status(400) |> json(%{error: "invalid_args"})
+      :parquet -> conn |> put_status(415) |> json(%{error: "parquet_unsupported", message: @parquet_msg, download: "/blob/" <> sha})
       _ -> conn |> put_status(404) |> json(%{error: "table unavailable"})
     end
   end
@@ -46,6 +50,11 @@ defmodule PoliankaWeb.TableController do
       |> put_view(html: __MODULE__.HTML)
       |> render(:show, page_title: v.title, t: v, sha: sha, pg: pg, offset: offset, sort: sort, desc: p["dir"] == "desc", q: p["q"])
     else
+      :parquet ->
+        conn
+        |> put_resp_content_type("text/html")
+        |> send_resp(415, ~s(<!doctype html><meta charset="utf-8"><title>Parquet table</title><body style="font:15px system-ui;margin:2rem"><p>#{@parquet_msg}</p><p><a href="/blob/#{sha}" download>Download the parquet file</a></p></body>))
+
       _ -> send_resp(conn, 404, "table unavailable")
     end
   end
@@ -95,11 +104,13 @@ defmodule PoliankaWeb.TableController do
     store = Application.get_env(:polianka, :blob_store, EventStore)
     {mime, name} = meta(store, sha)
 
-    with kind when kind != nil <- kind(mime, name),
+    with true <- not parquet?(mime, name) || :parquet,
+         kind when kind != nil <- kind(mime, name),
          {:ok, bytes} when byte_size(bytes) <= @max_bytes <- Blobs.get(sha, store: store),
          {:ok, cols, rows} <- parse(kind, bytes) do
       {:ok, %{columns: cols, rows: rows, name: name}}
     else
+      :parquet -> :parquet
       _ -> :error
     end
   catch
@@ -117,6 +128,11 @@ defmodule PoliankaWeb.TableController do
   rescue
     _ -> {nil, nil}
   end
+
+  @doc false
+  def parquet?(mime, name),
+    do: mime in ["application/vnd.apache.parquet", "application/x-parquet", "application/parquet"] or
+          String.ends_with?(String.downcase(name || ""), ".parquet")
 
   @doc false
   def kind(mime, name) do

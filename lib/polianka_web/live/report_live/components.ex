@@ -105,6 +105,19 @@ defmodule PoliankaWeb.ReportLive.Components do
     assigns = assign(assigns, name: name, sha: sha, text: text_doc?(a, name), size: size(a["bytes"]),
       icon: cond do a["kind"] == "markdown" -> "📄"; a["kind"] == "diff" -> "±"; text_doc?(a, name) -> "🗒"; true -> "📎" end)
 
+    if vega?(a) and sha do
+      ~H"""
+      <div class="f-vega" id={"vega-#{@sha}"} phx-update="ignore" data-vega={"/blob/#{@sha}"} title={@a["caption"] || @name}></div>
+      """
+    else
+      doc_link(assigns)
+    end
+  end
+
+  @doc "Vega-Lite spec attachments render as charts (the hub's `data-vega` island)."
+  def vega?(a), do: String.contains?(String.downcase(to_string(a["mime"])), "vegalite")
+
+  defp doc_link(assigns) do
     ~H"""
     <a :if={@sha && @text} class="f-doc" href={"/blob/#{@sha}/d/text?name=#{URI.encode_www_form(@name)}"} target="_blank" rel="noopener" title={@a["caption"] || @name}>{@icon} {@a["caption"] || @name}<span :if={@size} class="f-dsz"> · {@size}</span></a><a :if={@sha && !@text} class="f-doc" href={"/blob/#{@sha}"} download={@name} title={@a["caption"] || @name}>{@icon} {@a["caption"] || @name}<span :if={@size} class="f-dsz"> · {@size}</span></a><span :if={!@sha} class="f-doc miss" title="not uploaded">{@icon} {@a["caption"] || @name}</span>
     """
