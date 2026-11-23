@@ -14,6 +14,7 @@ defmodule Polianka.EdgeLinkToolReqTest do
     def handle_call(:seen, _, st), do: {:reply, Enum.reverse(st), st}
     def handle_call({:handle, %{"req_id" => id}, _topic}, _, st),
       do: {:reply, %{"t" => "tool_res", "req_id" => id, "ok" => true, "data" => %{"n" => length(st) + 1}}, [id | st]}
+    def handle_call({:handle, frame, topic, _sent_ms}, from, st), do: handle_call({:handle, frame, topic}, from, st)
   end
 
   setup ctx do

@@ -36,6 +36,7 @@ defmodule Polianka.Core.ToolHandler do
   @ckpt_version 1
   @ckpt_every 5_000
   @ckpt_ms 60_000
+  @slow_ms 250
   # small replay pages so other store callers interleave with the rebuild
   @page 250
   # checkpoint chunk size (uncompressed term bytes); ~0.5 MB compressed, one short read each
@@ -62,7 +63,7 @@ defmodule Polianka.Core.ToolHandler do
   def handle(frame, opts \\ []) do
     # `edge:` is the link identity the frame arrived on; it beats whatever the frame claims
     frame = if is_map(frame) and is_binary(opts[:edge]), do: Map.put(frame, "edge", opts[:edge]), else: frame
-    GenServer.call(Keyword.get(opts, :server, __MODULE__), {:handle, frame, opts[:topic]}, opts[:timeout] || 15_000)
+    GenServer.call(Keyword.get(opts, :server, __MODULE__), {:handle, frame, opts[:topic], now_ms()}, opts[:timeout] || 15_000)
   end
 
   @doc "The current projection state (for tests and read paths)."
@@ -87,7 +88,9 @@ defmodule Polianka.Core.ToolHandler do
       ckpt_get: Keyword.get(opts, :checkpoint_get, &Polianka.EventStore.checkpoint_get/2),
       ckpt_deadline: Keyword.get(opts, :checkpoint_deadline_ms, @ckpt_deadline),
       ckpt_backoff: Keyword.get(opts, :checkpoint_backoff_ms, @ckpt_backoff),
-      last_replay: nil
+      last_replay: nil,
+      # pid of the in-flight background checkpoint write, if any
+      ckpt_pid: nil
     }
 
     Process.flag(:trap_exit, true)
@@ -246,7 +249,10 @@ defmodule Polianka.Core.ToolHandler do
 
   defp write_checkpoint(st, term) do
     {:tool_handler_ckpt, v, pver, proj, applied} = term
-    bin = :erlang.term_to_binary({proj, applied})
+    write_checkpoint_bin(st.store, st.rowid, v, pver, :erlang.term_to_binary({proj, applied}))
+  end
+
+  defp write_checkpoint_bin(store, rowid, v, pver, bin) do
     chunks = for <<c::binary-size(@chunk) <- bin>>, do: c
     rest = binary_part(bin, length(chunks) * @chunk, byte_size(bin) - length(chunks) * @chunk)
     chunks = if rest == "", do: chunks, else: chunks ++ [rest]
@@ -257,12 +263,12 @@ defmodule Polianka.Core.ToolHandler do
            chunks
            |> Enum.with_index()
            |> Enum.reduce_while(:ok, fn {c, i}, :ok ->
-             case Polianka.EventStore.checkpoint_put(st.store, chunk_key(i), st.rowid, c, 30_000) do
+             case Polianka.EventStore.checkpoint_put(store, chunk_key(i), rowid, c, 30_000) do
                {:error, _} = e -> {:halt, e}
                _ -> {:cont, :ok}
              end
            end) do
-      Polianka.EventStore.checkpoint_put(st.store, @ckpt_key, st.rowid,
+      Polianka.EventStore.checkpoint_put(store, @ckpt_key, rowid,
         {:tool_handler_ckpt_chunked, v, pver, length(chunks), :crypto.hash(:sha256, bin)}, 30_000)
     end
   end
@@ -299,19 +305,62 @@ defmodule Polianka.Core.ToolHandler do
 
   # Catch up to the store's current end (live events reach us via PubSub without a rowid, so the
   # covered rowid is only known after reading the tail; ids dedupe), then persist.
-  defp checkpoint(%{ckpt: false} = st), do: st
+  defp checkpoint(st), do: checkpoint(st, :sync)
 
-  defp checkpoint(st) do
+  defp ok_or_error({:error, _} = e), do: e
+  defp ok_or_error(_), do: :ok
+
+  # a synchronous write (shutdown, tests) supersedes a background one: two writers on the same
+  # keys could interleave chunks of different rowids
+  defp stop_writer(%{ckpt_pid: pid} = st) when is_pid(pid) do
+    ref = Process.monitor(pid)
+    Process.exit(pid, :kill)
+
+    receive do
+      {:DOWN, ^ref, :process, ^pid, _} -> :ok
+    after
+      5_000 -> :ok
+    end
+
+    %{st | ckpt_pid: nil}
+  end
+
+  defp stop_writer(st), do: st
+
+  defp checkpoint(%{ckpt: false} = st, _), do: st
+  # a write is still running (slow store): the next tick retries, `since_ckpt` keeps counting
+  defp checkpoint(%{ckpt_pid: pid} = st, :async) when is_pid(pid), do: st
+
+  defp checkpoint(st, mode) do
+    st = if mode == :sync, do: stop_writer(st), else: st
+
     case safe(fn -> catch_up(st) end) do
       {:ok, st, _} ->
         term = {:tool_handler_ckpt, @ckpt_version, proj_version(), st.proj, st.applied}
 
-        case safe(fn -> write_checkpoint(st, term) end) do
-          {:error, e} -> Logger.warning("tool handler: checkpoint failed: #{inspect(e)}")
-          _ -> :ok
-        end
+        case mode do
+          :sync ->
+            case safe(fn -> write_checkpoint(st, term) end) do
+              {:error, e} -> Logger.warning("tool handler: checkpoint failed: #{inspect(e)}")
+              _ -> :ok
+            end
 
-        %{st | since_ckpt: 0}
+            %{st | since_ckpt: 0}
+
+          :async ->
+            # This process is every core tool's lane: it only snapshots (one encode of the
+            # projection, tens of ms) and hands the multi-MB binary to a writer, which hashes,
+            # chunks and commits it (hundreds of ms on NFS) without holding up a single tool call.
+            t0 = now_ms()
+            {:tool_handler_ckpt, v, pver, proj, applied} = term
+            bin = :erlang.term_to_binary({proj, applied})
+            store = st.store
+            rowid = st.rowid
+            {pid, _ref} = spawn_monitor(fn -> exit({:ckpt_done, ok_or_error(write_checkpoint_bin(store, rowid, v, pver, bin))}) end)
+            ms = now_ms() - t0
+            if ms >= 100, do: Logger.warning("tool handler: checkpoint snapshot took #{ms} ms (#{div(byte_size(bin), 1_000_000)} MB)")
+            %{st | since_ckpt: 0, ckpt_pid: pid}
+        end
 
       e ->
         Logger.warning("tool handler: checkpoint catch-up failed: #{inspect(e)}")
@@ -365,7 +414,18 @@ defmodule Polianka.Core.ToolHandler do
 
   def handle_info(:checkpoint_tick, st) do
     Process.send_after(self(), :checkpoint_tick, @ckpt_ms)
-    {:noreply, if(st.since_ckpt > 0, do: checkpoint(st), else: st)}
+    {:noreply, if(st.since_ckpt > 0, do: checkpoint(st, :async), else: st)}
+  end
+
+  def handle_info({:DOWN, _ref, :process, pid, reason}, %{ckpt_pid: pid} = st) do
+    case reason do
+      {:ckpt_done, :ok} -> :ok
+      {:ckpt_done, {:error, e}} -> Logger.warning("tool handler: checkpoint failed: #{inspect(e, limit: 5)}")
+      other -> Logger.warning("tool handler: checkpoint writer died: #{inspect(other, limit: 5)}")
+    end
+
+    # a write that failed leaves the old checkpoint in place: count the events as unwritten again
+    {:noreply, %{st | ckpt_pid: nil, since_ckpt: if(match?({:ckpt_done, :ok}, reason), do: st.since_ckpt, else: max(st.since_ckpt, 1))}}
   end
 
   def handle_info({:EXIT, _pid, reason}, st) when reason not in [:normal], do: {:stop, reason, st}
@@ -386,7 +446,9 @@ defmodule Polianka.Core.ToolHandler do
   def handle_call(:last_replay, _from, st), do: {:reply, st.last_replay, st}
   def handle_call(:checkpoint_now, _from, st), do: {:reply, :ok, checkpoint(st)}
 
-  def handle_call({:handle, frame, topic}, _from, st) do
+  def handle_call({:handle, frame, topic}, from, st), do: handle_call({:handle, frame, topic, now_ms()}, from, st)
+
+  def handle_call({:handle, frame, topic, sent_ms}, _from, st) do
     req_id = is_map(frame) && frame["req_id"]
 
     case is_binary(req_id) && Map.fetch(st.replies, req_id) do
@@ -394,9 +456,23 @@ defmodule Polianka.Core.ToolHandler do
         {:reply, reply, st}
 
       _ ->
+        t0 = now_ms()
         {reply, st} = run(frame, topic || st.topic, st)
+        t1 = now_ms()
+        slow_call(frame, max(t0 - sent_ms, 0), t1 - t0)
         {:reply, reply, if(is_binary(req_id), do: remember(st, req_id, reply), else: st)}
     end
+  end
+
+  defp now_ms, do: System.monotonic_time(:millisecond)
+
+  # Every core tool runs inside this one process, so a slow call (or a long wait in its mailbox)
+  # delays every other agent's tool call: say so, with the split between waiting and working.
+  defp slow_call(frame, queue_ms, run_ms) do
+    :telemetry.execute([:polianka, :tool_handler, :call], %{queue_ms: queue_ms, run_ms: run_ms}, %{tool: frame["tool"]})
+
+    if queue_ms + run_ms >= @slow_ms,
+      do: Logger.warning("tool handler: slow #{frame["tool"]}: queued #{queue_ms} ms, ran #{run_ms} ms")
   end
 
   defp run(frame, topic, st) do
@@ -405,14 +481,30 @@ defmodule Polianka.Core.ToolHandler do
     with :ok <- check(frame),
          ctx = Tools.ctx(frame, topic, st.proj),
          :ok <- if(is_binary(ctx.topic), do: :ok, else: {:error, "#{frame["tool"]}: unknown topic"}),
-         {:ok, events, result} <- Tools.build(frame["tool"], frame["args"] || %{}, ctx),
-         {:ok, st} <- append(st, ctx.topic, events) do
+         {:ok, events, result} <- build_deferred(frame, ctx, st),
+         {:ok, st} <- append(st, ctx.topic, events, Process.get(:pk_cmd_rows, [])) do
+      push_cmds()
       {Polianka.Tools.to_res_frame(req_id, {:ok, result}), st}
     else
       {:error, msg} -> {Polianka.Tools.to_res_frame(req_id, {:error, to_string(msg)}), st}
     end
   rescue
     e -> {Polianka.Tools.to_res_frame(frame["req_id"], {:error, "#{frame["tool"]}: #{Exception.message(e)}"}), st}
+  after
+    Process.delete(:pk_cmd_rows)
+    Process.delete(:pk_cmd_store)
+  end
+
+  defp build_deferred(frame, ctx, st) do
+    Process.put(:pk_cmd_rows, [])
+    # kill switch: `config :polianka, single_commit_cmds: false` restores the separate command commit
+    if Application.get_env(:polianka, :single_commit_cmds, true), do: Process.put(:pk_cmd_store, st.store)
+    Tools.build(frame["tool"], frame["args"] || %{}, ctx)
+  end
+
+  defp push_cmds do
+    for {"edge_cmd", _, _, c} <- Enum.reverse(Process.get(:pk_cmd_rows, [])),
+        do: Polianka.EdgeLink.Core.push_command(c, Tools.edge_core())
   end
 
   defp check(%{"t" => "tool_req", "req_id" => r, "tool" => t, "session_id" => s})
@@ -421,10 +513,20 @@ defmodule Polianka.Core.ToolHandler do
 
   defp check(_), do: {:error, "bad tool_req frame"}
 
-  defp append(st, _topic, []), do: {:ok, st}
+  defp append(st, topic, events), do: append(st, topic, events, [])
 
-  defp append(st, topic, events) do
-    case Polianka.EventStore.append(st.store, topic, events) do
+  defp append(st, _topic, [], []), do: {:ok, st}
+
+  defp append(st, _topic, [], rows) do
+    case Polianka.EventStore.entity_put_many(st.store, rows) do
+      :ok -> {:ok, st}
+      {:error, e} -> {:error, "event store: #{inspect(e)}"}
+      other -> {:error, "event store: #{inspect(other)}"}
+    end
+  end
+
+  defp append(st, topic, events, rows) do
+    case Polianka.EventStore.append_with_entities(st.store, topic, events, rows) do
       {:ok, seqs} -> {:ok, project(st, topic, Enum.zip(events, seqs))}
       seqs when is_list(seqs) -> {:ok, project(st, topic, Enum.zip(events, seqs))}
       {:error, e} -> {:error, "event store: #{inspect(e)}"}
@@ -443,7 +545,7 @@ defmodule Polianka.Core.ToolHandler do
     |> maybe_checkpoint()
   end
 
-  defp maybe_checkpoint(%{since_ckpt: n, ckpt_every: e} = st) when n >= e, do: checkpoint(st)
+  defp maybe_checkpoint(%{since_ckpt: n, ckpt_every: e} = st) when n >= e, do: checkpoint(st, :async)
   defp maybe_checkpoint(st), do: st
 
   defp remember(st, req_id, reply) do

@@ -44,6 +44,16 @@ defmodule Polianka.EdgeLink.Core do
 
   @doc "Queue a command for `edge`; delivered exactly once, not applied after `ttl_ms`."
   def command(edge, idem, cmd, ttl_ms, core \\ __MODULE__), do: call(core, {:command, edge, idem, cmd, ttl_ms})
+  @doc """
+  Split `command/5` for callers that store the command themselves in their own group commit
+  (hub_send: one commit for the tool's events and the command). `prepare_command` writes
+  nothing: `{:dup, status}` for a known id, else `{:new, row, store}` where `row` is the
+  `{kind, id, topic, map}` entity to store. After that commit succeeds, `push_command/2` sends
+  it to a connected edge (an edge that reconnects later gets it from the store, deduped by id).
+  An edge never sees a command before the core has stored it.
+  """
+  def prepare_command(edge, idem, cmd, ttl_ms, core \\ __MODULE__), do: call(core, {:prepare_command, edge, idem, cmd, ttl_ms})
+  def push_command(c, core \\ __MODULE__), do: GenServer.cast(core, {:push_command, c})
   def command_status(idem, core \\ __MODULE__), do: call(core, {:command_status, idem})
   def put_policy(policy, core \\ __MODULE__), do: call(core, {:policy, policy})
   def transfer(sid, edge, core \\ __MODULE__), do: call(core, {:transfer, sid, edge})
@@ -179,6 +189,16 @@ defmodule Polianka.EdgeLink.Core do
     end
   end
 
+  def handle_call({:prepare_command, edge, idem, cmd, ttl}, _f, st) do
+    case EventStore.entity_get(st.store, "edge_cmd", idem) do
+      %{} = c -> {:reply, {:dup, c["status"]}, st}
+      nil ->
+        c = %{"edge" => edge, "id" => idem, "cmd" => cmd, "expires_at" => now() + ttl, "status" => "pending"}
+        {:reply, {:new, {"edge_cmd", idem, "edge:" <> edge, c}, st.store}, st}
+      err -> {:reply, {:error, {:store, err}}, st}
+    end
+  end
+
   def handle_call({:command_status, idem}, _f, st), do: {:reply, EventStore.entity_get(st.store, "edge_cmd", idem), st}
 
   def handle_call({:cmd_ack, edge, %{"id" => idem} = f}, _f, st) do
@@ -257,6 +277,11 @@ defmodule Polianka.EdgeLink.Core do
         {:noreply, st}
       _ -> {:noreply, st}
     end
+  end
+
+  def handle_cast({:push_command, %{"edge" => edge} = c}, st) do
+    with {pid, _} <- st.conns[edge], do: send(pid, {:edge_push, cmd_frame(c)})
+    {:noreply, st}
   end
 
   def handle_cast(_, st), do: {:noreply, st}

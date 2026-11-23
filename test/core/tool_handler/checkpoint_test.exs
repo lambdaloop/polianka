@@ -22,6 +22,16 @@ defmodule Polianka.Core.ToolHandler.CheckpointTest do
     end
   end
 
+  # the events as the live PubSub carries them (with their seq), read back from the store
+  defp live(store, from, to) do
+    for i <- from..to do
+      topic = "t_ck#{rem(i, 3)}"
+      sql = "SELECT #{Enum.join(Polianka.EventStore.Sql.event_cols(), ", ")} FROM events WHERE id = ?1"
+      {:ok, [row]} = Polianka.EventStore.Reader.q(store, sql, ["e_ck#{i}"], 5_000)
+      {topic, Polianka.EventStore.Reader.decode(row)}
+    end
+  end
+
   defp start(store, opts \\ []) do
     {:ok, h} = ToolHandler.start_link(Keyword.merge([name: nil, store: store, page: 7], opts))
     # the replay runs in handle_continue: any call returns after it
@@ -58,6 +68,29 @@ defmodule Polianka.Core.ToolHandler.CheckpointTest do
     stop(h)
     {h, r} = start(store)
     assert %{from: :checkpoint, events: 0} = r
+    stop(h)
+  end
+
+  test "a periodic checkpoint is written in the background and a stop right after still restores clean", %{store: store} do
+    seed(store, 1, 10)
+    {h, _} = start(store, checkpoint_every: 3)
+    seed(store, 11, 20)
+
+    # every 3rd applied event snapshots without the handler waiting for the store
+    for {topic, ev} <- live(store, 11, 20), do: send(h, {:appended, topic, [ev]})
+
+    # the handler answers while a writer may still be running
+    assert %{} = ToolHandler.projection(h)
+    stop(h)
+
+    {h, r} = start(store)
+    assert %{from: :checkpoint, events: 0} = r
+    restored = ToolHandler.projection(h)
+    stop(h)
+
+    {h, r} = start(store, checkpoint: false)
+    assert %{from: :full, events: 20} = r
+    assert ToolHandler.projection(h) == restored
     stop(h)
   end
 
