@@ -293,19 +293,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-  defp spawn_new(ctx, a, plan, name, human_start) do
-            # G21/G22/G23 (accessrt.ts startsWithoutCard): widening starts wait for Lili's Start card
-            case if(human_start, do: {:ok, "human"}, else: starts_without_card(ctx, a, plan)) do
-              {:ok, _via} -> launch(ctx, a, plan, name, nil)
-              {:card, reasons} -> propose(ctx, a, plan, name, nil, reasons)
-            end
-  end
-
-  @ended ~w(complete completed stopped killed archived dead)
-  defp live_named(_ctx, n) when not is_binary(n) or n == "", do: nil
-  defp live_named(ctx, n),
-    do: Db.first(ctx.proj, "sessions", &(&1["name"] == n and &1["topic"] in [ctx.topic, nil] and &1["status"] not in @ended and not truthy?(&1["is_root"])))
-
   # hub_access_request (accessrt.ts request): a Lili-only access card (ask.created irreversible_class
   # "access", access op "request") plus session.access_proposed; applying an allowed request (grant on
   # the edge, restart with the new profile at the turn boundary) is the edge runtime's job
@@ -469,7 +456,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
         end
     end
   end
-
 
   # hub_session (root.ts:4434): manager only; an agent acts only when Lili's latest words ask (D53)
   def build("hub_session", a, ctx) do
@@ -820,7 +806,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
     ok([], ss |> Enum.map(line) |> Enum.join("\n") |> default("No sessions."), %{"sessions" => ss})
   end
 
-
   def build(tool, _a, _ctx), do: {:error, "unknown tool #{tool}"}
 
   @live_job ~w(running idle queued spawned starting working waiting)
@@ -950,7 +935,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
     ]
     |> Enum.filter(&is_binary/1)
   end
-
 
   # Inside ToolHandler.run the command is stored in the same group commit as the tool's events
   # and pushed after it (one fsync instead of two serial ones). Elsewhere: EdgeCore.command.
@@ -1691,7 +1675,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-
   # option C: a request inside the topic's approved project roots (writes/commit only, no data areas,
   # network or jobs) is allowed at once, card-less: the ask is created and answered in one go by
   # "auto (project root)" so the edge applies it exactly as Lili's Allow; anything else stays her card
@@ -2094,5 +2077,19 @@ defmodule Polianka.Core.ToolHandler.Tools do
       {:error, e} -> {:error, "hub_send: #{e}"}
     end
   end
+
+
+  defp spawn_new(ctx, a, plan, name, human_start) do
+            # G21/G22/G23 (accessrt.ts startsWithoutCard): widening starts wait for Lili's Start card
+            case if(human_start, do: {:ok, "human"}, else: starts_without_card(ctx, a, plan)) do
+              {:ok, _via} -> launch(ctx, a, plan, name, nil)
+              {:card, reasons} -> propose(ctx, a, plan, name, nil, reasons)
+            end
+  end
+
+  @ended ~w(complete completed stopped killed archived dead)
+  defp live_named(_ctx, n) when not is_binary(n) or n == "", do: nil
+  defp live_named(ctx, n),
+    do: Db.first(ctx.proj, "sessions", &(&1["name"] == n and &1["topic"] in [ctx.topic, nil] and &1["status"] not in @ended and not truthy?(&1["is_root"])))
 
 end
