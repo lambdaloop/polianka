@@ -17,7 +17,7 @@ defmodule Polianka.Core.ToolHandler.LifecycleTest do
     on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
     at = "2024-11-20T00:00:00Z"
     hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
-              "payload" => %{"topic" => %{"id" => @topic, "name" => "send", "root_session" => @root, "host" => "h", "settings" => %{}}}}
+              "payload" => %{"topic" => %{"id" => @topic, "name" => "send", "root_session" => @root, "host" => "h", "folder" => "/w", "settings" => %{}}}}
     {:ok, h} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: Polianka.Projection.apply(Polianka.Projection.new(), hello))
     me = self()
     pid = spawn(fn -> fwd(me) end)
@@ -160,5 +160,27 @@ defmodule Polianka.Core.ToolHandler.LifecycleTest do
     refute r["ok"]
     assert text(r) =~ "no delegation is active"
     refute call(h, 3, "hub_approve", %{"ask" => "nope", "option" => "reject"}, @root)["ok"]
+  end
+
+  test "B30: scoped delegation accepts deletes inside the session's access globs; dynamic only when sandboxed", %{h: h} do
+    kid = child(h)
+    proj = ToolHandler.projection(h)
+    assert Polianka.Projection.Db.get(proj, "sessions", kid)
+    inject(h, "session.access_changed", %{"node" => kid, "access" => %{"write" => ["./out/**"]}}, kid)
+    assert text(call(h, 2, "hub_delegate", %{"sessions" => ["kid"], "classes" => ["data_delete"], "quote" => "manager handles kid", "hours" => 2}, @root, @human)) =~ "Delegation D"
+    mk = fn id, targets ->
+      inject(h, "ask.created", %{"id" => id, "node" => kid, "session" => kid, "irreversible_class" => "data_delete",
+        "gate" => %{"fingerprint" => "f" <> id, "classes" => ["data_delete"], "targets" => targets},
+        "options" => [%{"id" => "approve"}, %{"id" => "reject"}], "takeaway" => "rm?"}, kid)
+    end
+    mk.("ask_a", ["/w/out/x.txt"])
+    r = call(h, 3, "hub_approve", %{"ask" => "ask_a", "option" => "approve"}, @root)
+    assert r["ok"], inspect(r)
+    mk.("ask_b", ["/w/src/x.txt"])
+    refute call(h, 4, "hub_approve", %{"ask" => "ask_b", "option" => "approve"}, @root)["ok"]
+    mk.("ask_c", ["(unknown)"])
+    refute call(h, 5, "hub_approve", %{"ask" => "ask_c", "option" => "approve"}, @root)["ok"]
+    inject(h, "sandbox.changed", %{"node" => kid, "state" => "on"}, kid)
+    assert call(h, 6, "hub_approve", %{"ask" => "ask_c", "option" => "approve"}, @root)["ok"]
   end
 end
