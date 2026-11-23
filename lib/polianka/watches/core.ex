@@ -144,60 +144,6 @@ defmodule Polianka.Watches.Core do
     {~r/\bsed\s+-i\b|\bperl\s+-i\b/, "in-place edit"}
   ]
 
-  # ------------------------------------------------------------------ typed kinds
-  # A kind fills check/done_when/fail_when/progress from a few fields, so the common
-  # watches (an LSF job, a timer) need no hand-written shell or regex. Explicit fields win.
-
-  @lsf_awk ~S"""
-  awk '$1 ~ /^[0-9]+(\[[0-9]+\])?$/ {n++; if ($2=="DONE") d++; else if ($2=="EXIT") e++; else a++; next} /is not found/ {n++; l++; next} {o=$0} END {if (n==0) {print "jobs unknown: " o; exit 255} printf "jobs %d/%d finished: active=%d done=%d exit=%d lost=%d\n", d+e+l, n, a, d, e, l}'
-  """
-
-  defp expand_kind(%{"kind" => "job"} = s, bad) do
-    ids = s["jobs"] |> List.wrap() |> Enum.map(&to_string/1)
-    unless ids != [] and Enum.all?(ids, &Regex.match?(~r/^\d+(\[[\d,-]+\])?$/, &1)), do: bad.("jobs: one or more LSF job ids (digits) are required for kind job")
-    host = s["host"]
-    if host != nil and not (is_binary(host) and Regex.match?(~r/^[A-Za-z0-9.-]+$/, host)), do: bad.("host: a plain host name")
-    q = "bjobs -a -noheader -o 'jobid stat' #{Enum.join(ids, " ")} 2>&1"
-    q = if host, do: ~s(ssh -o BatchMode=yes -o ConnectTimeout=20 #{host} "#{q}" 2>&1), else: q
-
-    Map.merge(
-      %{
-        "check" => "#{q} | #{String.trim(@lsf_awk)}",
-        "done_when" => %{"regex" => "active=0 done=[1-9]\\d* exit=0 lost=0"},
-        "fail_when" => %{"regex" => "exit=[1-9]|lost=[1-9]"},
-        "progress" => %{"regex" => "jobs (?<cur>\\d+)/(?<total>\\d+) finished", "source" => "check"},
-        "every" => "2m"
-      },
-      s
-    )
-  end
-
-  defp expand_kind(%{"kind" => "timer"} = s, bad) do
-    now = System.system_time(:second)
-
-    at =
-      cond do
-        is_binary(s["at"]) -> with(ms when is_integer(ms) <- parse_iso(s["at"]), do: div(ms, 1000))
-        s["in"] != nil -> now + round(parse_duration(s["in"], 0))
-        true -> nil
-      end
-
-    unless is_integer(at), do: bad.("timer: give at (ISO time) or in (duration like 30m)")
-
-    Map.merge(
-      %{
-        "check" => ~s[test "$(date +%s)" -ge #{at} && echo "timer due" || echo "timer waiting until #{iso(at * 1000)}"],
-        "done_when" => %{"regex" => "^timer due$"},
-        "every" => "1m",
-        "max_runtime" => max(at - now, 0) + 3600
-      },
-      s
-    )
-  end
-
-  defp expand_kind(%{"kind" => k} = _s, bad) when k not in [nil, "", "check"], do: bad.("kind: job, timer or check (default)")
-  defp expand_kind(s, _bad), do: s
-
   @doc "Read-only classification of a check command (sideEffectReason); nil = read-only."
   def side_effect_reason(cmd) do
     c = String.replace(to_string(cmd), ~r/\s+/, " ")
@@ -235,7 +181,6 @@ defmodule Polianka.Watches.Core do
     min_every = Keyword.get(opts, :min_every, 15)
     s = stringify(spec)
     bad = fn m -> raise ArgumentError, m end
-    s = expand_kind(s, bad)
     unless is_binary(s["name"]) and Regex.match?(~r/^[a-z0-9][a-z0-9-]{0,39}$/, s["name"]), do: bad.("name: slug [a-z0-9-]{1,40}")
     unless is_binary(s["check"]) and s["check"] != "", do: bad.("check: a read-only shell command is required")
     unless is_map(s["done_when"]), do: bad.("done_when: required ({regex?, exit_code?, json?})")

@@ -31,26 +31,6 @@ defmodule Polianka.WatchesTest do
       assert %{"name" => "a"} = Core.normalize(%{name: "a", check: "x", done_when: %{regex: "^ok$"}, wake: "w"})
     end
 
-    test "kind job and kind timer fill the check and rules" do
-      s = Core.normalize(%{name: "j", kind: "job", jobs: ["155417294", 155417295], host: "login1.int.janelia.org", wake: "w"})
-      assert s["check"] =~ ~s(ssh -o BatchMode=yes -o ConnectTimeout=20 login1.int.janelia.org "bjobs -a -noheader -o 'jobid stat' 155417294 155417295 2>&1")
-      assert Core.side_effect_reason(s["check"]) == nil
-      assert Core.cond_matches(s["done_when"], r("jobs 2/2 finished: active=0 done=2 exit=0 lost=0"))
-      refute Core.cond_matches(s["done_when"], r("jobs 1/2 finished: active=1 done=1 exit=0 lost=0"))
-      assert Core.cond_matches(s["fail_when"], r("jobs 2/2 finished: active=0 done=1 exit=1 lost=0"))
-      assert s["every"] == 120
-      assert_raise ArgumentError, ~r/jobs:/, fn -> Core.normalize(%{name: "j", kind: "job", jobs: ["1; rm -rf ~"], wake: "w"}) end
-      assert_raise ArgumentError, ~r/host:/, fn -> Core.normalize(%{name: "j", kind: "job", jobs: [1], host: "a b", wake: "w"}) end
-
-      t = Core.normalize(%{name: "t", kind: "timer", in: "30m", wake: "w"})
-      assert t["check"] =~ ~r/^test "\$\(date \+%s\)" -ge \d+ && echo "timer due"/
-      assert Core.cond_matches(t["done_when"], r("timer due"))
-      refute Core.cond_matches(t["done_when"], r("timer waiting until 2026"))
-      assert t["max_runtime"] >= 1800 + 3600 - 5
-      assert_raise ArgumentError, ~r/timer:/, fn -> Core.normalize(%{name: "t", kind: "timer", wake: "w"}) end
-      assert_raise ArgumentError, ~r/kind:/, fn -> Core.normalize(%{name: "t", kind: "nope", wake: "w"}) end
-    end
-
     test "side effects" do
       assert Core.side_effect_reason("squeue -u me") == nil
       assert Core.side_effect_reason("cat x > /tmp/y") == nil

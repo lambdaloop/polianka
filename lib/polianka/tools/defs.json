@@ -1424,7 +1424,7 @@
   {
    "name": "hub_watch",
    "label": "Watch",
-   "description": "Watch long-running external work instead of polling: runs the read-only `check` every `every`, detects done/fail (regex, exit code, json), progress (regex → % + ETA), stalls and idleness, and wakes you with a short digest + your `wake` note. Register it in the turn you start the work, then end the turn. Typed kinds need no shell: kind job (LSF job ids) or kind timer (at/in). Returns the first check result; a broken check or a rule that fires at once is flagged.",
+   "description": "Watch long-running external work instead of polling: runs the read-only `check` every `every`, detects done/fail (regex, exit code, json), progress (regex → % + ETA), stalls and idleness, and wakes you with a short digest + your `wake` note. Register it in the turn you start the work, then end the turn. Returns the first check result.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -1433,29 +1433,6 @@
      },
      "title": {
       "type": "string"
-     },
-     "kind": {
-      "type": "string",
-      "description": "check (default): your own check command. job: LSF jobs, give jobs (+ host to ssh to, e.g. login1.int.janelia.org); fills check/done/fail/progress. timer: give at (ISO) or in (e.g. 30m); wakes when due."
-     },
-     "jobs": {
-      "type": "array",
-      "items": {
-       "type": "string"
-      },
-      "description": "kind job: LSF job ids"
-     },
-     "host": {
-      "type": "string",
-      "description": "kind job: host to run bjobs on over ssh"
-     },
-     "at": {
-      "type": "string",
-      "description": "kind timer: ISO time to wake at"
-     },
-     "in": {
-      "type": "string",
-      "description": "kind timer: duration from now"
      },
      "check": {
       "type": "string"
@@ -1650,6 +1627,7 @@
     },
     "required": [
      "name",
+     "check",
      "wake"
     ]
    }
