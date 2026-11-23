@@ -2109,11 +2109,43 @@ defmodule Polianka.Core.ToolHandler.Tools do
               "access" => b["access"], "done_when" => b["done_when"], "effort" => b["effort"], "context" => b["context"],
               "harness" => b["harness"], "host" => b["host"], "waiting_on" => b["waiting_on"], "model" => b["model"], "thinking" => b["thinking"], "start" => true}
           |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
-        case build("hub_spawn", a, ctx) do
-          {:error, e} -> start_failed(ctx, prop, e)
-          r -> r
+        # the card answer comes from the web, not an edge: with no host the spawned events would be
+        # appended and nothing launched (silently). Resolve one, or fail onto a Retry card.
+        case start_host(a, ctx) do
+          {:error, e} ->
+            Logger.warning("start card #{ask["id"]} (proposal #{prop["id"]}): #{e}")
+            start_failed(ctx, prop, e)
+          host ->
+            a = if is_binary(host), do: Map.put(a, "host", host), else: a
+            case build("hub_spawn", a, ctx) do
+              {:error, e} ->
+                Logger.warning("start card #{ask["id"]} (proposal #{prop["id"]}): #{e}")
+                start_failed(ctx, prop, e)
+              r -> r
+            end
         end
       true -> :ignore
+    end
+  end
+
+  # host for a start-card launch: the proposal's, the parent's edge, else the only edge that is up;
+  # nil when no edge link runs at all (tests, TS hub)
+  @doc false
+  def start_host(a, ctx) do
+    cond do
+      is_binary(a["host"]) and a["host"] != "" -> a["host"]
+      Process.whereis(edge_core_name()) == nil -> nil
+      is_binary(h = EdgeCore.owner(ctx.session, edge_core())) -> h
+      true ->
+        case EdgeCore.edges(edge_core()) do
+          %{} = m ->
+            case for({h, %{up: true}} <- m, do: h) do
+              [h] -> h
+              [] -> {:error, "no edge host is up to launch on"}
+              hs -> {:error, "parent #{ctx.session} has no edge and several are up (#{Enum.join(hs, ", ")}); set host"}
+            end
+          _ -> {:error, "edge link unavailable"}
+        end
     end
   end
 
