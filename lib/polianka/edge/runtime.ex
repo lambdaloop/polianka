@@ -1672,6 +1672,30 @@ defmodule Polianka.Edge.Runtime do
         end
       end)
     end
+    ghost_sweep(st)
+  end
+
+  # A foreign process (e.g. a TUI-spawned "replacement" server) listening on a live session's main
+  # socket steals its clients. Each tick (at most every :ghost_every_ms, default 60 s) one task scans
+  # /proc/net/unix per distinct run dir and kills ghosts only when one is found.
+  defp ghost_sweep(st) do
+    now = System.monotonic_time(:millisecond)
+    last = Process.get(:ghost_swept)
+    every = st.o[:ghost_every_ms] || 60_000
+    if st.o[:ghost_sweep] != false and (last == nil or now - last >= every) do
+      Process.put(:ghost_swept, now)
+      runs = for(s <- Map.values(st.sessions), s["status"] in @live, do: s["run"] || default_run(st)) |> Enum.uniq()
+      if runs != [] do
+        run(st, fn ->
+          for r <- runs, is_binary(r) do
+            try do
+              if Polianka.Jcode.Daemon.ghost?(r), do: Polianka.Jcode.Daemon.kill_ghosts(r)
+            catch _, _ -> :ok
+            end
+          end
+        end)
+      end
+    end
     st
   end
 

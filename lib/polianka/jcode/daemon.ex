@@ -297,10 +297,81 @@ defmodule Polianka.Jcode.Daemon do
     end
   end
 
+  @doc """
+  Pids listening on the unix socket path `sock` (from `<proc>/net/unix`, then
+  `<proc>/*/fd` links `socket:[inode]`). `opts[:proc]` overrides the /proc root.
+  """
+  def listeners(sock, opts \\ []) do
+    proc = opts[:proc] || "/proc"
+    case listen_inodes(sock, proc) do
+      [] -> []
+      inodes -> socket_pids(MapSet.new(inodes), proc)
+    end
+  end
+
+  @doc false
+  def listen_inodes(sock, proc \\ "/proc") do
+    case File.read(Path.join(proc, "net/unix")) do
+      {:ok, txt} ->
+        for line <- tl(String.split(txt, "\n")), [_num, _ref, _proto, flags, _type, "01", inode, path] <-
+              [String.split(line, " ", trim: true, parts: 8) |> Enum.map(&String.trim/1)],
+            path == sock, listening_flags?(flags), do: inode
+      _ -> []
+    end
+  end
+
+  defp listening_flags?(flags) do
+    case Integer.parse(flags, 16) do
+      {f, ""} -> Bitwise.band(f, 0x10000) != 0
+      _ -> false
+    end
+  end
+
+  defp socket_pids(inodes, proc) do
+    links = MapSet.new(inodes, &"socket:[#{&1}]")
+    for pid <- (case File.ls(proc) do {:ok, l} -> l; _ -> [] end), String.match?(pid, ~r/^\d+$/),
+        {:ok, fds} <- [File.ls(Path.join([proc, pid, "fd"]))],
+        Enum.any?(fds, fn fd -> case File.read_link(Path.join([proc, pid, "fd", fd])) do
+          {:ok, l} -> MapSet.member?(links, l)
+          _ -> false
+        end end), do: pid
+  end
+
+  @doc "True when a pid outside procs(run) listens on the main socket (cheap: fds only scanned if a listener exists)."
+  def ghost?(run, opts \\ []) do
+    case listeners(paths(run).main, opts) do
+      [] -> false
+      ls -> ls -- procs(run) != []
+    end
+  end
+
+  @doc """
+  Kills processes listening on `run`'s main socket that are not ours (no
+  JCODE_RUNTIME_DIR=run), e.g. a server a TUI spawned while our daemon was down.
+  SIGTERM, then SIGKILL after `opts[:term_ms]` (2 s). If a ghost held the path and
+  the main socket now refuses while our processes live, ours lost the path: they
+  are killed so the normal reconnect relaunches. Returns the killed pids.
+  """
+  def kill_ghosts(run, opts \\ []) do
+    main = paths(run).main
+    ours = procs(run)
+    case listeners(main, opts) -- ours do
+      [] -> []
+      ghosts ->
+        want = "JCODE_RUNTIME_DIR=" <> run
+        killed = term_kill(stamp(ghosts), &(want not in &1), opts[:term_ms] || 2000)
+        lost = ours != [] and main_state(main) == :down
+        Logger.warning("daemon #{run}: killed ghost listeners #{inspect(killed)} on #{main}" <> if(lost, do: "; our server lost the path, killing it", else: ""))
+        if lost, do: kill_procs(run, "KILL")
+        killed
+    end
+  end
+
   def launch(opts) do
     run = opts[:run]
     p = paths(run)
     File.mkdir_p!(run)
+    kill_ghosts(run, opts)
     # Only the bridge may be gone while its server still serves the main
     # socket: then stop just the old bridge processes and let the new bridge
     # attach to the live server. Otherwise a leftover server would hold the
@@ -338,6 +409,7 @@ defmodule Polianka.Jcode.Daemon do
          {:ok, st} <- start_time(pid) do
       Polianka.EventStore.Fsync.write_atomic(p.pid, "#{pid} #{st}\n")
     end
+    with {:ok, _} <- res, do: kill_ghosts(run)
     res
   end
 
