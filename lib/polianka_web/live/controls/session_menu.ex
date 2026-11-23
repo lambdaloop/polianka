@@ -37,7 +37,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
   def update(assigns, socket), do: {:ok, assign(socket, assigns)}
 
   @impl true
-  def handle_event("op", %{"op" => op}, socket) when op in ~w(abort resume kill reopen archive unarchive) do
+  def handle_event("op", %{"op" => op}, socket) when op in ~w(abort resume kill reopen archive unarchive delete) do
     a = socket.assigns
     nid = get(a.node, :id)
     mod = actions_mod(a)
@@ -112,7 +112,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
   # literal atoms: String.to_existing_atom/1 crashed the LiveView on a fresh node, before the
   # Actions module (which defines these function names) was loaded
   @ops %{"abort" => :abort, "resume" => :resume, "kill" => :kill, "reopen" => :reopen, "archive" => :archive,
-         "unarchive" => :unarchive, "pause" => :pause, "clear_queue" => :clear_queue, "send_now" => :send_now}
+         "unarchive" => :unarchive, "delete" => :delete_session, "pause" => :pause, "clear_queue" => :clear_queue, "send_now" => :send_now}
   defp op_atom(op), do: Map.fetch!(@ops, op)
 
   defp done(socket, fun, id, res) do
@@ -144,6 +144,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
         can_reopen: not root and not proc and status == "complete",
         can_complete: not root and not proc and status != "complete",
         archived: get(n, :archived_at) not in [nil, ""],
+        can_delete: not root and get(n, :archived_at) not in [nil, ""] and status in ~w(complete stopped),
         can_pause: not proc and status in ~w(working idle asking),
         can_send_now: not proc and status == "working",
         can_relaunch: root and is_binary(get(n, :topic)),
@@ -184,6 +185,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
             <button :if={@can_reopen} phx-click="op" phx-value-op="reopen" phx-target={@myself}>↺ Reopen<span class="hint">resume it from the same session file</span></button>
             <button :if={@can_archive and not @archived} phx-click="op" phx-value-op="archive" phx-target={@myself}>🗄 Archive<span class="hint">hide it from the topic; the chat is kept</span></button>
             <button :if={@archived} phx-click="op" phx-value-op="unarchive" phx-target={@myself}>🗄 Unarchive<span class="hint">show it in the topic again</span></button>
+            <button :if={@can_delete} id={"#{@id}-delete"} class="danger" phx-click="op" phx-value-op="delete" phx-target={@myself} data-confirm={"Delete #{@name} for good? Its hub data (chat, posts, asks) is removed; files on the workstation stay."}>🗑 Delete…<span class="hint">remove its hub data for good; workstation files stay</span></button>
             <button :if={@can_topic} class="danger" phx-click="op" phx-value-op="archive_topic" phx-target={@myself} data-confirm={"Archive the topic #{get(@node, :topic_name) || @name}? Its running sessions are paused first."}>🗄 Archive topic…<span class="hint">pause its sessions and hide the topic; chats are kept</span></button>
             <button :if={@can_topic} phx-click="op" phx-value-op="archive_completed" phx-target={@myself}>🗄 Archive all completed<span class="hint">hide every completed session; chats are kept</span></button>
             <button :if={@can_kill} class="danger" phx-click="op" phx-value-op="kill" phx-target={@myself} data-confirm={"Kill #{@name}? Its process stops now."}>✕ Kill<span class="hint">stop its process now, without completing it</span></button>

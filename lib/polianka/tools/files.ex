@@ -1418,6 +1418,22 @@ defmodule Polianka.Tools.Files do
     end
   end
 
+  @doc """
+  recovery_apply{kind: "fix", ref} (TS fix.ts applyApproved): re-run the commit of an approved fix whose
+  commit was interrupted (record approved or still submitted). `{:ok, commit}` or `{:error, detail}`.
+  """
+  def apply_approved(ctx, id) do
+    id = to_string(id || "")
+    r = Regex.match?(~r/^F\d+$/, id) && fix_get(ctx, id)
+
+    if is_map(r) and r["state"] in ["approved", "submitted"] do
+      res = on_fix_answered(ctx, %{"id" => r["ask"] || "recovery", "gate" => %{"fix" => id}}, %{"option" => "approve", "actor" => "human", "via" => "recovery"})
+      if res["outcome"] == "committed", do: {:ok, res["commit"]}, else: {:error, res["deliver"] || "not applicable"}
+    else
+      {:error, "fix #{id} is not awaiting a commit"}
+    end
+  end
+
   defp fix_commit(ctx, r, id, why, text) do
     patch = case File.read(abs(ctx, r["diff_path"])) do
       {:ok, p} -> p

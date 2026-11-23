@@ -227,7 +227,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 59 | Topic settings | Delegation settings | missing | hub-pages | done cbcbd1a (needs glue /tmp/hubui-glue.diff: Actions.set_delegation) |
 | 60 | Topic settings | Per-topic session models | missing | hub-pages | done 382bacb + glue |
 | 64 | Session view | Archived chip (session / topic) | partial | hub-session | done 7b4d247 |
-| 68 | Session view | Delete session | missing | hub-session | left: no core delete op (needs session.deleted + tombstone in core) |
+| 68 | Session view | Delete session | missing | hub-session | done cc540bb |
 | 69 | Session view | Archive all completed | missing | hub-session | done 7b4d247 |
 | 72 | Session view | Context usage indicator | missing | hub-session | done ca393fe (pre-existing) |
 | 74 | Transcript | Live streaming partial | partial | hub-session | done 6d2c335 |
@@ -239,7 +239,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 98 | Cards | Grant ask cards (allow once/standing) | done 2bd7c1d | hub-session | partial 7b4d247: revoke on grant line; allow once/standing ask card needs grant-ask event shape |
 | 99 | Cards | Assumption keep/override | missing | hub-session | done 7b4d247 |
 | 100 | Cards | Intent resolve | missing | hub-session | done 7b4d247 |
-| 101 | Cards | Recovery latest/apply | missing | hub-session | left: no recovery briefing/apply in core |
+| 101 | Cards | Recovery latest/apply | missing | hub-session | done cc540bb |
 | 102 | Cards | Guard reset | missing | hub-session | dropped: guard replaced by kernel sandbox |
 | 103 | Cards | Command resend | missing | hub-session | done e163507 |
 | 112 | Settings | Data saver auto/on/off | missing | hub-pages | done 51fec92 |

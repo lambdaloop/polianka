@@ -417,6 +417,14 @@ defmodule Polianka.Topic.Server do
             st = if audit, do: start_audit(st, cmd, audit), else: st
             {:reply, {:ok, cmd}, st}
         else
+          # handled entirely by the hub (no edge round trip): recorded as done
+          {:done, st, cmd, data} ->
+            case persist_cmd(st, cmd) do
+              :ok ->
+                st = finish(put_cmd(st, cmd), cmd, "ok", nil, nil, data)
+                {:reply, {:ok, st.commands[cmd["id"]]}, st}
+              {:error, e} -> {:reply, {:error, {:store_unavailable, e}}, st}
+            end
           {:refused, why, st} -> {:reply, {:error, why}, st}
           {:error, e} -> {:reply, {:error, {:store_unavailable, e}}, st}
         end
@@ -1123,7 +1131,51 @@ defmodule Polianka.Topic.Server do
     end
   end
 
+  # row 101 (TS root.ts recovery_apply): the recovery checklist "Apply now" re-runs the commit of an
+  # approved fix whose commit was interrupted; the hub owns the fix module on a native topic
+  defp native_answer(st, %{"op" => "recovery_apply", "args" => a} = cmd) when is_map(a) do
+    folder = topic_folder(st)
+
+    cond do
+      a["kind"] != "fix" -> {:refused, {:not_supported, "recovery_apply kind #{inspect(a["kind"])}"}, st}
+      not is_binary(folder) -> {:refused, {:refused, "the topic has no folder"}, st}
+      true ->
+        {r, evs} = run_files(st, folder, a["node"] || cmd["node"], fn ctx -> Polianka.Tools.Files.apply_approved(ctx, a["ref"]) end)
+
+        st =
+          case evs != [] && do_append(st, evs) do
+            {:ok, _, st} -> st
+            {:error, e, st} -> Logger.warning("topic #{st.topic}: recovery_apply events not recorded: #{inspect(e)}"); st
+            _ -> st
+          end
+
+        case r do
+          {:ok, sha} -> {:done, st, cmd, %{"commit" => sha}}
+          {:error, d} -> {:refused, {:refused, d}, st}
+        end
+    end
+  end
+
   defp native_answer(st, cmd), do: {:ok, st, cmd}
+
+  defp run_files(st, folder, session, fun) do
+    key = {__MODULE__, :gate_events}
+    Process.put(key, [])
+    ctx = %{session_id: session, topic: st.topic, cwd: folder, repo: folder, present: fn -> true end,
+            emit: fn type, node, payload, take -> Process.put(key, [{type, node, payload, take} | Process.get(key, [])]) end}
+
+    r =
+      try do
+        fun.(ctx)
+      rescue
+        e -> {:error, "recovery action failed: #{Exception.message(e)}"}
+      end
+
+    evs = for {type, node, payload, take} <- Enum.reverse(Process.delete(key) || []),
+              do: build(st, %{type: type, node: node, payload: payload, takeaway: take}, "hub")
+
+    {r, evs}
+  end
 
   defp dec_list(l) when is_list(l), do: l
   defp dec_list(s) when is_binary(s) and s != "", do: (case JSON.decode(s) do {:ok, l} when is_list(l) -> l; _ -> [] end)
