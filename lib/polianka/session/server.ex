@@ -980,6 +980,16 @@ defmodule Polianka.Session.Server do
     d = requeue_inputs(d, [], :no_history)
     if st == :idle, do: kick_follow_up(d), else: (write_state(d, st); {:keep_state, d})
   end
+  # the reply was too big to read (Conn dropped it): treat a dropped recovery
+  # history as an error and forget a dropped foreign-prompt history request
+  defp frame(%{"ev" => "frame_dropped", "reply_to" => r} = ev, st, d) when r != nil do
+    cond do
+      r == Map.get(d, :recover_req) -> frame(%{ev | "ev" => "error"}, st, d)
+      r == Map.get(d, :hist_req) -> {:keep_state, Map.put(d, :hist_req, nil)}
+      true -> {:keep_state, d}
+    end
+  end
+  defp frame(%{"ev" => "frame_dropped"}, _st, d), do: {:keep_state, d}
   defp frame(%{"ev" => "history", "reply_to" => r} = ev, _st, d) when r != nil do
     if r == Map.get(d, :hist_req), do: {:keep_state, foreign_users(Map.put(d, :hist_req, nil), ev["messages"] || [])}, else: {:keep_state, d}
   end

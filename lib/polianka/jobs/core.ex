@@ -177,7 +177,7 @@ defmodule Polianka.Jobs.Core do
 
   @doc "Ids to tail: running bg rows, plus rows that ended since their last tail (one last read)."
   def tail_ids(st) do
-    for {id, r} <- st.rows, r["kind"] == "bg", r["status"] == "running" or not r["tailed_final"], Regex.match?(@id_re, id), do: id
+    for {id, r} <- st.rows, r["kind"] == "bg", r["status"] == "running" or r["tailed_final"] != true, Regex.match?(@id_re, id), do: id
   end
 
   def set_tail(st, id, line) do

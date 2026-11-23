@@ -473,7 +473,7 @@ defmodule Polianka.Adopt do
     pidf = Path.join(t.home, "root-relaunch.pid")
     log = Path.join(t.home, "root-relaunch.log")
     File.rm(pidf)
-    env = Enum.map_join(root["env"], " ", fn {k, v} -> shq("#{k}=#{v}") end)
+    env = Enum.map_join(relaunch_env(root["env"]), " ", fn {k, v} -> shq("#{k}=#{v}") end)
     inner = "echo $$ > #{shq(pidf)}; exec #{Enum.map_join(headless(root["argv"]), " ", &shq/1)}"
     sh = "cd #{shq(root["cwd"])} && exec env -i #{env} setsid -f sh -c #{shq(inner)} >> #{shq(log)} 2>&1 < /dev/null"
     with {:ok, {_, 0}} <- cmd("sh", ["-c", sh]),
@@ -535,6 +535,10 @@ defmodule Polianka.Adopt do
 
   defp accepted(%{"accepted" => true}), do: :ok
   defp accepted(r), do: {:error, r["error"] || r}
+  # the TS launcher waits while a switch is under way; a root the switch relaunches
+  # (rollback) IS that switch and must not wait on it
+  @doc false
+  def relaunch_env(env), do: Map.put(env || %{}, "POLIANKA_ADOPT_RELAUNCH", "1")
   # a relaunched root has no terminal: an interactive (TUI) root's argv would quit at once
   @doc false
   def headless(argv), do: if("--headless" in argv, do: argv, else: argv ++ ["--headless"])

@@ -33,7 +33,8 @@ defmodule Polianka.Adopt.BusyReasonsTest do
   test "an ipykernel process is a kernel, other children are not" do
     port = Port.open({:spawn_executable, "/bin/bash"}, [args: ["-c", "exec -a ipykernel_launcher sleep 30"]])
     {:os_pid, pid} = Port.info(port, :os_pid)
-    assert TsTopic.kernel?(pid)
+    # the port reports the pid before bash has exec'd into the renamed process
+    assert Enum.any?(1..100, fn _ -> TsTopic.kernel?(pid) or (Process.sleep(20); false) end)
     refute TsTopic.kernel?(String.to_integer(System.pid()))
     Port.close(port)
     System.cmd("kill", [to_string(pid)])
@@ -42,5 +43,11 @@ defmodule Polianka.Adopt.BusyReasonsTest do
   test "a relaunched root always runs headless" do
     assert Polianka.Adopt.headless(["node", "polianka-jcode", "jcode"]) == ["node", "polianka-jcode", "jcode", "--headless"]
     assert Polianka.Adopt.headless(["node", "polianka-jcode", "jcode", "--headless"]) == ["node", "polianka-jcode", "jcode", "--headless"]
+  end
+
+  test "a rollback relaunch marks its root so the TS launcher never waits on its own switch" do
+    env = Polianka.Adopt.relaunch_env(%{"HOME" => "/h"})
+    assert env["POLIANKA_ADOPT_RELAUNCH"] == "1" and env["HOME"] == "/h"
+    assert Polianka.Adopt.relaunch_env(nil)["POLIANKA_ADOPT_RELAUNCH"] == "1"
   end
 end

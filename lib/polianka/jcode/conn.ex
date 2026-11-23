@@ -268,14 +268,19 @@ defmodule Polianka.Jcode.Conn do
 
   @impl true
   def handle_info({:tcp, s, data}, %{sock: s} = st) do
-    st = drain(%{st | buf: st.buf <> data})
-    if byte_size(st.buf) > @max_line do
-      Logger.error("jcode conn: line over #{@max_line} bytes, closing")
-      {:stop, :line_too_long, st}
-    else
-      :inet.setopts(s, active: :once)
-      {:noreply, st}
-    end
+    st = st |> skip_or_append(data) |> drain()
+    st =
+      if byte_size(st.buf) > @max_line do
+        # one oversized frame (a history full of images): drop that frame, keep the
+        # connection; closing made the session reconnect, ask again and crash-loop
+        head = binary_part(st.buf, 0, min(byte_size(st.buf), 200))
+        Logger.error("jcode conn: frame over #{@max_line} bytes dropped (#{inspect(head)})")
+        Map.merge(st, %{buf: "", skip: %{head: head, bytes: byte_size(st.buf)}})
+      else
+        st
+      end
+    :inet.setopts(s, active: :once)
+    {:noreply, st}
   end
 
   # Abnormal on purpose: Session.Supervisor (one_for_all) restarts the pair and
@@ -288,6 +293,30 @@ defmodule Polianka.Jcode.Conn do
   @impl true
   # v1 had no vsn field; state is otherwise unchanged
   def code_change(_old, st, _extra), do: {:ok, Map.put(st, :vsn, 2)}
+
+  defp skip_or_append(st, data) do
+    case Map.get(st, :skip) do
+      nil ->
+        %{st | buf: st.buf <> data}
+
+      sk ->
+        case :binary.split(data, "\n") do
+          [_] -> Map.put(st, :skip, %{sk | bytes: sk.bytes + byte_size(data)})
+          [tail, rest] ->
+            send(st.owner, {:jcode, self(), dropped_event(sk.head, sk.bytes + byte_size(tail))})
+            Map.merge(st, %{buf: rest, skip: nil})
+        end
+    end
+  end
+
+  @doc false
+  # what the dropped frame was, from its first bytes, so a waiter can give up
+  def dropped_event(head, bytes) do
+    pick = fn re -> case Regex.run(re, head) do [_, v] -> v; _ -> nil end end
+    rt = pick.(~r/"reply_to":(\d+)/)
+    %{"ev" => "frame_dropped", "bytes" => bytes, "orig_ev" => pick.(~r/"ev":"([a-z_]+)"/),
+      "reply_to" => rt && String.to_integer(rt)}
+  end
 
   defp drain(st) do
     case take_line(st.buf) do
