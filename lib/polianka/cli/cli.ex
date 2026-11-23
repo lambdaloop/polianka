@@ -21,15 +21,25 @@ defmodule Polianka.CLI do
 
   @doc "Entry from `bin/polianka`; prints the reply."
   def rpc(b64) do
-    argv = b64 |> Base.decode64!() |> JSON.decode!()
-    IO.write(format(run(argv)))
+    {argv, cwd} =
+      case b64 |> Base.decode64!() |> JSON.decode!() do
+        %{"argv" => a} = m -> {a, m["cwd"]}
+        a when is_list(a) -> {a, nil}
+      end
+
+    IO.write(format(run(argv, nil, cwd)))
   end
 
   def format({:exec, argv}), do: Enum.join(["exec" | argv], "\n") <> "\n"
   def format({:print, text}), do: "print\n" <> text <> "\n"
   def format({:error, msg}), do: "error\n" <> msg <> "\n"
+  def format({:error, msg, code}), do: "error #{code}\n" <> msg <> "\n"
 
-  def run(argv, api \\ nil) do
+  def run(argv, api \\ nil, cwd \\ nil)
+
+  def run(["hub" | rest], _api, cwd), do: Polianka.CLI.Hub.run(rest, cwd)
+
+  def run(argv, api, _cwd) do
     api = api || Application.get_env(:polianka, :cli_sessions, Polianka.Sessions)
     case argv do
       ["topic", "new" | rest] -> new_topic(api, rest)
