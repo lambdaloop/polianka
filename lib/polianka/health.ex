@@ -24,7 +24,8 @@ defmodule Polianka.Health do
       sessions: DynamicSupervisor.count_children(Polianka.Sessions).active,
       topics: count(Polianka.Topics),
       otp: to_string(:erlang.system_info(:otp_release)),
-      warnings: Polianka.Health.Signals.all_warnings()
+      downtime: Polianka.Health.Alive.downtime(),
+      warnings: Polianka.Health.Alive.warnings() ++ Polianka.Health.Signals.all_warnings()
     }
   end
 
@@ -106,5 +107,64 @@ defmodule Polianka.Health.Signals do
         @tab
       _ -> @tab
     end
+  end
+end
+
+defmodule Polianka.Health.Alive do
+  @moduledoc """
+  Downtime banner (TS hub last-alive): `<data_dir>/last_alive` holds the unix time, rewritten
+  every 30 s. At boot the previous value gives the downtime, kept for `downtime/0` (health)
+  and shown as a warning for the first hour after boot when the gap exceeded 2 min.
+  """
+  use GenServer
+  @every 30_000
+  @key {__MODULE__, :downtime}
+
+  def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+
+  def path(dir \\ nil), do: Path.join(dir || Application.get_env(:polianka, :data_dir, Path.expand("var/data")), "last_alive")
+
+  @doc "`%{since, until, seconds}` of the gap before this boot, or nil."
+  def downtime, do: :persistent_term.get(@key, nil)
+
+  def warnings(now \\ System.os_time(:second)) do
+    case downtime() do
+      %{"seconds" => s, "until" => u} when s > 120 and now - u < 3600 ->
+        [%{topic: nil, warning: "Polianka was down for #{fmt(s)} before this start (last alive #{DateTime.from_unix!(u - s) |> DateTime.to_iso8601()})."}]
+      _ -> []
+    end
+  end
+
+  defp fmt(s) when s < 3600, do: "#{div(s, 60)} min"
+  defp fmt(s), do: "#{div(s, 3600)} h #{div(rem(s, 3600), 60)} min"
+
+  @impl true
+  def init(opts) do
+    p = path(opts[:dir])
+    now = System.os_time(:second)
+    d =
+      with {:ok, b} <- File.read(p), {t, _} <- Integer.parse(String.trim(b)), t <= now do
+        %{"since" => t, "until" => now, "seconds" => now - t}
+      else
+        _ -> nil
+      end
+    :persistent_term.put(@key, d)
+    st = %{path: p, every: opts[:every] || @every}
+    beat(st)
+    {:ok, st}
+  end
+
+  @impl true
+  def handle_info(:beat, st), do: (beat(st); {:noreply, st})
+
+  @impl true
+  def terminate(_, st), do: write(st.path)
+
+  defp beat(st), do: (write(st.path); Process.send_after(self(), :beat, st.every))
+
+  defp write(p) do
+    File.mkdir_p(Path.dirname(p))
+    tmp = p <> ".tmp"
+    with :ok <- File.write(tmp, Integer.to_string(System.os_time(:second))), do: File.rename(tmp, p)
   end
 end
