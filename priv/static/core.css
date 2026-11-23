@@ -2867,3 +2867,19 @@ dialog.cdlg.rp-diffdlg{width:min(980px,96vw);max-width:96vw;max-height:90vh}
 .ov-stale .ov-sl{margin:2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ov-stale .ov-sl a{color:inherit}
 .p-used{margin-top:6px}
+
+/* narrow screens (spec 2.7): claims stack, commit meta is one dim line, popups full-screen, chrome rows never wrap */
+@media (max-width:760px){
+  .rp-cls .cl,.rp-cls .cl.key{grid-template-columns:1fr;gap:10px}
+  .rp-cls .cl .cf img,.rp-cls .cl .cf video{width:100%;max-width:100%}
+  .rp-dev .cmt{flex-direction:column;gap:3px}
+  .rp-dev .cm-msg{flex:none;width:100%}
+  .rp-dev .cm-r{display:block;width:100%;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+  .rp-dev .cm-r>.cm-l{display:inline}
+  .rp-dev .cm-r>.cm-l+.cm-l::before{content:" · "}
+  dialog.cdlg,dialog.cdlg.rp-diffdlg{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;border-radius:0}
+  .plk-pop .p-wrap{padding:0}
+  .plk-pop .p-box{max-height:100dvh;height:100dvh;border-radius:0;width:100%}
+  .rp-meta,.rp-k,.rp-cls .cl .ct,.rp-dev summary,.rp-foot summary,.rp-cls>h2,.rp-cls .rp-clh,.fb-who,.ov-sl,.dw-n,.ht-stat{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .rp-meta{display:block}
+}
