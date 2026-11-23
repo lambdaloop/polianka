@@ -105,7 +105,7 @@ defmodule Polianka.Blobs.Derive do
   def riff_fix(data), do: data
 
   defp chunks(bin, off) do
-    with <<_::binary-size(off), _id::binary-size(4), n::little-32, _::binary>> <- bin,
+    with <<_::binary-size(^off), _id::binary-size(4), n::little-32, _::binary>> <- bin,
          next = off + 8 + n + rem(n, 2),
          true <- next <= byte_size(bin) do
       chunks(bin, next)
