@@ -1462,6 +1462,8 @@ defmodule Polianka.Session.Server do
     if kind == "user", do: root_wake(d, &Polianka.Root.Server.turn_started(&1, d.id))
     # C17: the edge registry records first_turn_at (kickoff-on-restart only for sessions that never ran a turn)
     if kind == "user", do: Polianka.Edge.Runtime.turn_started(d.id)
+    # C29: the edge registry closes an open studio turn (record + changed-files chip)
+    if kind in @turn_ends, do: Polianka.Edge.Runtime.turn_ended(d.id)
     if kind in @turn_ends and not Map.has_key?(ev, "turn") do
       {s, t} = Turn.finish(t, ev)
       # failed-turn auto-resume + manager wake (Root.Server.turn_ended/3): the plan rides on the

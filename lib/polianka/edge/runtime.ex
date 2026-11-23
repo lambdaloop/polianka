@@ -267,6 +267,14 @@ defmodule Polianka.Edge.Runtime do
   end
 
   @impl true
+  def handle_info({:studio_turn, sid, name, t}, st) do
+    if s = st.sessions[sid] do
+      n = length(t["files"])
+      publish(st, s, "studio.turn", Map.put(t, "takeaway", "#{name}: #{n} file(s) changed +#{t["added"]} −#{t["deleted"]}"))
+    end
+    {:noreply, st}
+  end
+
   def handle_info({:spawned, sid, attrs}, st) do
     st = update(st, sid, attrs)
     s = st.sessions[sid]
@@ -322,12 +330,31 @@ defmodule Polianka.Edge.Runtime do
   def handle_cast({:review_settled, sid, outcome}, st), do: {:noreply, review_settled(st, sid, outcome)}
   # C17 (TS children.ts agent_start): the session ran a turn; a lost session can no longer restart afresh
   def handle_cast({:turn_started, sid}, st) do
+    st = studio_begin(st, sid)
     case st.sessions[sid] do
       %{"first_turn_at" => t} when is_binary(t) -> {:noreply, st}
       %{} -> {:noreply, update(st, sid, %{"first_turn_at" => DateTime.utc_now() |> DateTime.to_iso8601()})}
       _ -> {:noreply, st}
     end
   end
+
+  # C29 (TS studiort.ts end): the studio turn's record + changed-files chip
+  def handle_cast({:turn_ended, sid}, st) do
+    me = self()
+    case st.sessions[sid] do
+      %{"studio_open" => %{} = open, "cwd" => cwd} = s when is_binary(cwd) ->
+        background(fn ->
+          case (try do Polianka.Studio.Turns.finish(cwd, sid, open) rescue e -> Logger.warning("edge runtime: studio turn #{sid}: #{Exception.message(e)}"); nil end) do
+            %{} = t -> send(me, {:studio_turn, sid, s["name"] || sid, t})
+            _ -> :ok
+          end
+        end)
+        {:noreply, update(st, sid, %{"studio_open" => nil})}
+      _ -> {:noreply, st}
+    end
+  end
+
+  def handle_cast({:studio_opened, sid, open}, st), do: {:noreply, update(st, sid, %{"studio_open" => open})}
 
   # C39 (TS children.refreshWork): what lives only in the host (running jobs / sub-agents), kept in the registry
   def handle_cast({:work, sid, rt}, st) do
@@ -1029,6 +1056,30 @@ defmodule Polianka.Edge.Runtime do
   def work(server \\ __MODULE__, sid, rt) do
     if GenServer.whereis(server), do: GenServer.cast(server, {:work, sid, rt})
     :ok
+  end
+
+  @doc "Turn-end signal from Session.Server (C29): closes an open studio turn."
+  def turn_ended(server \\ __MODULE__, sid) do
+    if GenServer.whereis(server), do: GenServer.cast(server, {:turn_ended, sid})
+    :ok
+  end
+
+  # C29: a studio session's turn opens a checkpoint (TS: before its first edit; here at turn start)
+  defp studio_begin(st, sid) do
+    case st.sessions[sid] do
+      %{"cwd" => cwd, "role" => r} = s when is_binary(cwd) and r not in ["root", "manager"] ->
+        if (s["mode"] || get_in(s, ["spawn", "mode"])) == "studio" and s["studio_open"] == nil and st.o[:studio] != false do
+          me = self()
+          background(fn ->
+            try do
+              GenServer.cast(me, {:studio_opened, sid, Polianka.Studio.Turns.begin(cwd)})
+            rescue e -> Logger.warning("edge runtime: studio checkpoint #{sid}: #{Exception.message(e)}")
+            end
+          end)
+        end
+        st
+      _ -> st
+    end
   end
 
   @doc "Turn-start signal from Session.Server (C17): records `first_turn_at` once."
