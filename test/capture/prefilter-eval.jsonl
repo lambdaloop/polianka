@@ -1,0 +1,85 @@
+{"text": "no, it's 4 mice in every video", "positive": true}
+{"text": "never run find / on the cluster", "positive": true}
+{"text": "always use num_workers>=2 for the dataloader", "positive": true}
+{"text": "just submit it, no need to validate", "positive": true}
+{"text": "pair-r24m labels are unreliable, drop them", "positive": true}
+{"text": "check jobs with ssh login2 bjobs", "positive": true}
+{"text": "we'll go with the sparse solver", "positive": true}
+{"text": "do not do 'find /' EVER", "positive": true}
+{"text": "don't use the A100 queue for scoring jobs", "positive": true}
+{"text": "stop rerunning the full pipeline for every tweak", "positive": true}
+{"text": "I told you the calibration is in cm not mm", "positive": true}
+{"text": "we agreed to keep the old splits", "positive": true}
+{"text": "I thought we were using the v2 labels", "positive": true}
+{"text": "not the median but the mean over frames", "positive": true}
+{"text": "use the held-out split instead", "positive": true}
+{"text": "the 2023 recordings are broken", "positive": true}
+{"text": "there are 6 cameras in the new rig", "positive": true}
+{"text": "the threshold should be 0.3", "positive": true}
+{"text": "rsync to login2 freely", "positive": true}
+{"text": "you can submit L4 jobs without asking", "positive": true}
+{"text": "wrong, that video has two animals", "positive": true}
+{"text": "nope, the frame rate is 100 Hz", "positive": true}
+{"text": "from now on post figures as png", "positive": true}
+{"text": "by default plot with the viridis colormap", "positive": true}
+{"text": "put outputs in /nrs/karashchuk/derived", "positive": true}
+{"text": "you can write to /groups/karashchuk/data/out", "positive": true}
+{"text": "NEVER delete the raw videos", "positive": true}
+{"text": "quit using pickle for the results", "positive": true}
+{"text": "don't touch tracked code, use a worktree", "positive": true}
+{"text": "use bsub -q gpu_l4 for training", "positive": true}
+{"text": "the anipose config is deprecated, use the new one", "positive": true}
+{"text": "let's stick with the 3-camera setup", "positive": true}
+{"text": "no need to ask before downloading checkpoints", "positive": true}
+{"text": "I meant the second session, not the first", "positive": true}
+{"text": "jobs go to the short queue unless they need a GPU", "positive": true}
+{"text": "Always label the axes in mm", "positive": true}
+{"text": "don't ask me about plot colors", "positive": true}
+{"text": "the old checkpoints are wrong, retrain from scratch", "positive": true}
+{"text": "we will use the triangulation from aniposelib", "positive": true}
+{"text": "instead of scp use rsync with --partial", "positive": true}
+{"text": "use pixi run instead of conda run", "positive": true}
+{"text": "incorrect, the scale bar is 1 cm", "positive": true}
+{"text": "keep going but never push to main", "positive": true}
+{"text": "stop asking for permission to rerun evals", "positive": true}
+{"text": "login1 is down, use login2 for bjobs", "positive": true}
+{"text": "now render frame 200", "positive": false}
+{"text": "thanks!", "positive": false}
+{"text": "what does this plot show?", "positive": false}
+{"text": "looks good", "positive": false}
+{"text": "status?", "positive": false}
+{"text": "great work, nice figure", "positive": false}
+{"text": "can you rerun with seed 3", "positive": false}
+{"text": "show me the loss curve", "positive": false}
+{"text": "ok go ahead", "positive": false}
+{"text": "why is the loss flat?", "positive": false}
+{"text": "how is it going", "positive": false}
+{"text": "continue", "positive": false}
+{"text": "go on", "positive": false}
+{"text": "please make the font bigger in this figure", "positive": false}
+{"text": "summarize the results so far", "positive": false}
+{"text": "what's the ETA", "positive": false}
+{"text": "try a learning rate of 1e-4", "positive": false}
+{"text": "open the notebook and run the first cell", "positive": false}
+{"text": "compare v3 and v4 side by side", "positive": false}
+{"text": "which run had the lowest error?", "positive": false}
+{"text": "add a legend to panel B", "positive": false}
+{"text": "interesting, tell me more", "positive": false}
+{"text": "can you explain the pipeline", "positive": false}
+{"text": "hmm", "positive": false}
+{"text": "/ledger card", "positive": false}
+{"text": "/asks", "positive": false}
+{"text": "make a table of per-animal errors", "positive": false}
+{"text": "plot the trajectories for mouse 2", "positive": false}
+{"text": "let me think about it", "positive": false}
+{"text": "what happened with the last job", "positive": false}
+{"text": "good catch", "positive": false}
+{"text": "print the config", "positive": false}
+{"text": "render the next 100 frames", "positive": false}
+{"text": "do the same for session 12", "positive": false}
+{"text": "zoom in on the left paw", "positive": false}
+{"text": "send me the csv", "positive": false}
+{"text": "where are the outputs saved?", "positive": false}
+{"text": "how long did training take", "positive": false}
+{"text": "is the eval finished", "positive": false}
+{"text": "rerun the last cell", "positive": false}
