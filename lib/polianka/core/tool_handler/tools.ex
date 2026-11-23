@@ -374,12 +374,15 @@ defmodule Polianka.Core.ToolHandler.Tools do
         anc = ancestor?(ctx, ctx.session, to["id"])
         # "[polianka]" marks it as a notice, not Lili's prompt: jcode's TUI shows one dim ◈ row and the hub folds it
         msg = "[polianka] message from #{from}#{if anc, do: "", else: " (reply with hub_send to \"#{from}\")"}:\n#{text}"
-        as = if a["as"] == "steer", do: "steer", else: "follow_up"
+        # agent messages interleave with the target's steps (Lili 11-23): a steer goes in at its next
+        # tool boundary, starts a turn when idle, and falls back to a follow-up if the turn ends first
+        as = if a["as"] == "follow_up", do: "follow_up", else: "steer"
         case deliver(ctx, to["id"], as, msg) do
           {:ok, how} ->
             ok([ev(ctx, 0, "input.received", %{"node" => to["id"], "from" => ctx.session, "actor" => "agent", "text" => text, "as" => as})],
                case busy_note(to) do
                  nil -> "Delivered to #{to["name"] || to["id"]}#{if how == :queued, do: " (queued; it gets it when its host reconnects)", else: ""}. Don't wait or poll; continue or end your turn."
+                 why when as == "steer" -> "Delivered to #{to["name"] || to["id"]} (#{why}): it sees your message at its next step. Don't wait or poll; continue or end your turn."
                  why -> "queued: #{to["name"] || to["id"]} is busy (#{why}); it gets your message when that ends. Don't wait or poll; continue or end your turn."
                end,
                %{"to" => to["id"], "delivered" => to_string(how)} |> then(&if(w = busy_note(to), do: Map.put(&1, "queued", w), else: &1)))
@@ -406,7 +409,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
         # sub-manager parent gets done/blocked as a follow_up, fyi stays a card on the hub
         routed =
           cond do
-            reason == "message" -> deliver(ctx, parent, "follow_up", msg)
+            reason == "message" -> deliver(ctx, parent, "steer", msg)
             root_report(ctx, parent, me, reason, body, a["next"]) -> {:ok, :queued}
             reason == "fyi" -> {:ok, :recorded}
             true -> deliver(ctx, parent, "follow_up", msg)
@@ -2453,7 +2456,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     me = Db.get(ctx.proj, "sessions", ctx.session)
     from = (me && (me["name"] || me["id"])) || ctx.session
     msg = "[polianka] message from #{from}:\n#{text}"
-    as = if a["as"] == "steer", do: "steer", else: "follow_up"
+    as = if a["as"] == "follow_up", do: "follow_up", else: "steer"
 
     routed =
       with {:ok, _} <- resume_cmd(ctx, to["id"], "resume:#{ctx.key}:#{to["id"]}",
