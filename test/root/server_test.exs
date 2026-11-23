@@ -37,6 +37,16 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
+  test "J63: a notice is a passive manager line: no wake, rides the next digest", %{dir: dir} do
+    s = start(dir, deliver: deliver_to(self()))
+    :ok = Server.notice(s, "deploy check failed")
+    refute_receive {:delivered, _, _, _}, 300
+    :ok = Server.enqueue(s, item("a"))
+    assert_receive {:delivered, "mgr", text, "follow_up"}, 2_000
+    assert text =~ "[polianka] deploy check failed"
+    GenServer.stop(s)
+  end
+
   test "an item is delivered to the manager as one digest and confirmed", %{dir: dir} do
     s = start(dir, deliver: deliver_to(self()))
     :ok = Server.enqueue(s, item("a"))

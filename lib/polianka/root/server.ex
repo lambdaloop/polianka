@@ -47,7 +47,7 @@ defmodule Polianka.Root.Server do
     @moduledoc false
     # vsn 2: struct (vsn 1 was a plain map); acc/sub/sub_ref/seq for consume-confirmation
     defstruct vsn: 2, o: [], topic: nil, root_sid: nil, file: nil, q: nil, wakes: [], obl: %{}, ledger: [],
-              view: %{}, held: [], watch: nil, tasks: %{}, flush_t: nil, sub: nil, sub_ref: nil, seq: 0, resume: %{}, resume_t: nil, export_t: nil
+              view: %{}, held: [], watch: nil, tasks: %{}, flush_t: nil, sub: nil, sub_ref: nil, seq: 0, resume: %{}, resume_t: nil, export_t: nil, notices: []
   end
 
   # ------------------------------------------------------------ API
@@ -99,6 +99,8 @@ defmodule Polianka.Root.Server do
   def action_outcome(s, a), do: GenServer.call(s, {:action, a}, @call_ms)
   @doc "A plain line for the manager (TS managerLine), coalesced under `key`; `needs` wakes it."
   def line(s, key, text, needs), do: GenServer.call(s, {:line, key, text, needs}, @call_ms)
+  @doc "J63 (TS ui.notify -> polianka.notice): logged, and a passive `[polianka] text` line for the manager (no wake)."
+  def notice(s, text), do: GenServer.call(s, {:notice, text}, @call_ms)
   @doc "The running Root.Server of `topic` on this node, or nil (for callers without the runtime's roots map)."
   def whereis(topic) do
     case :persistent_term.get({__MODULE__, topic}, nil) do
@@ -242,6 +244,8 @@ defmodule Polianka.Root.Server do
            "line" => to_string(text), "item" => %{}}
     {:reply, :ok, st |> queue(it, nil, false) |> save()}
   end
+
+  def handle_call({:notice, text}, _f, st), do: {:reply, :ok, notice_line(st, text)}
 
   def handle_call({:drop, key}, _f, st) do
     {ch, q} = MgrQueue.drop(st.q, key)
@@ -446,7 +450,9 @@ defmodule Polianka.Root.Server do
       sent ->
         st = save(%{st | q: q})
         receive do
-          {:batch_out, b} -> {true, deliver_async(st, {:batch, b["id"]}, st.root_sid, MgrQueue.digest_text(b["items"]) <> "\n[mq_batch #{b["id"]}]", "follow_up")}
+          {:batch_out, b} ->
+            {st, text} = with_notices(st, MgrQueue.digest_text(b["items"]) <> "\n[mq_batch #{b["id"]}]")
+            {true, deliver_async(st, {:batch, b["id"]}, st.root_sid, text, "follow_up")}
         after
           0 -> {true, st}
         end
@@ -455,6 +461,16 @@ defmodule Polianka.Root.Server do
       true -> {false, arm(%{st | q: q})}
     end
   end
+
+  defp notice_line(st, text) do
+    Logger.warning("root #{st.topic}: #{text}")
+    # like pi's triggerTurn:false: held in memory, rides the next message the manager gets
+    line = "[polianka] " <> to_string(text)
+    %{st | notices: Enum.uniq((st.notices || []) ++ [line]) |> Enum.take(-20)}
+  end
+
+  defp with_notices(%{notices: n} = st, text) when is_list(n) and n != [], do: {%{st | notices: []}, Enum.join(n, "\n") <> "\n" <> text}
+  defp with_notices(st, text), do: {st, text}
 
   defp deliver_async(st, what, sid, text, how) do
     f = st.o[:deliver] || {__MODULE__, :no_deliver, []}
@@ -476,12 +492,10 @@ defmodule Polianka.Root.Server do
         retry(unsend(st, id))
 
       {{:resume, sid}, r} ->
-        if r != :ok and not match?({:ok, _}, r), do: Logger.warning("root #{st.topic}: auto-resume of #{sid} not delivered: #{inspect(r, limit: 5)}")
-        st
+        if r != :ok and not match?({:ok, _}, r), do: notice_line(st, "auto-resume of #{sid} not delivered: #{inspect(r, limit: 5)}"), else: st
 
       {{:answer, ask}, r} ->
-        if r != :ok and not match?({:ok, _}, r), do: Logger.warning("root #{st.topic}: answer #{ask} not delivered: #{inspect(r, limit: 5)}")
-        st
+        if r != :ok and not match?({:ok, _}, r), do: notice_line(st, "answer #{ask} not delivered: #{inspect(r, limit: 5)}"), else: st
     end
   end
 
