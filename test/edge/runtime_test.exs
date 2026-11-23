@@ -849,6 +849,32 @@ defmodule Polianka.Edge.RuntimeTest do
       refute_receive {:stop, "m1"}, 150
     end
 
+    test "a deploy's restart_root replaces the manager's daemon when it runs an old jcode binary", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      me = self()
+      {_, rt} = start(c, stale_bin?: fn run, _bin -> send(me, {:stale?, run}); true end, reap: &send(me, {:reap, &1}))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      GenServer.cast(rt, {:host_relaunch_root, "m1", "action deploy"})
+      assert_receive {:stop, "m1"}, 1000
+      assert_receive {:reap, run}, 1000
+      assert_receive {:start, o}, 1000
+      assert o[:run] == run
+    end
+
+    test "a relaunch keeps a manager's daemon that already runs the configured binary", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      me = self()
+      {_, rt} = start(c, stale_bin?: fn _, _ -> false end, reap: &send(me, {:reap, &1}))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      GenServer.cast(rt, {:host_relaunch_root, "m1", "action deploy"})
+      assert_receive {:start, _}, 1000
+      refute_receive {:reap, _}, 100
+    end
+
     test "a root gone past stale_after emits one topic.stale no_root row (R11)", c do
       :persistent_term.put({FakeSession, :status}, :errored)
       on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)

@@ -1317,7 +1317,10 @@ defmodule Polianka.Edge.Runtime do
 
   # the sender learns its message waits: "queued: <session> is busy (<why>)"
   defp busy_reply(reply, st, sid) do
-    case safe_info(mod(st), sid) do
+    m = mod(st)
+    # only a hint for the sender: never wait long on a busy session server inside the runtime call
+    info = if function_exported?(m, :info, 2), do: (try do m.info(sid, 250) catch _, _ -> nil end), else: safe_info(m, sid)
+    case info do
       %{busy: why} when is_binary(why) ->
         name = get_in(st.sessions, [sid, "name"]) || sid
         Map.merge(reply, %{"queued" => true, "detail" => "queued: #{name} is busy (#{why})"})
@@ -1466,8 +1469,13 @@ defmodule Polianka.Edge.Runtime do
   defp note_human(st, sid, r, c) do
     m = mod(st)
     if is_map(st.sessions[sid]) and is_map(r) and r["type"] in ["prompt", "follow_up", "steer", nil] and is_binary(r["message"]) and
-         c["actor"] in [nil, "human", "lili"] and function_exported?(m, :note_human, 2) do
-      try do m.note_human(sid, r["message"]) catch _, _ -> :error end
+         c["actor"] in [nil, "human", "lili"] do
+      # a cast when possible: a busy session server must not stall the runtime (and every send behind it)
+      cond do
+        function_exported?(m, :note_human_async, 2) -> m.note_human_async(sid, r["message"])
+        function_exported?(m, :note_human, 2) -> try do m.note_human(sid, r["message"]) catch _, _ -> :error end
+        true -> :ok
+      end
     end
   end
 
@@ -1618,6 +1626,8 @@ defmodule Polianka.Edge.Runtime do
         if own_daemon?(st, s, opts) do
           Polianka.Jcode.Daemon.note_lost(opts[:run], "its access changed")
           (st.o[:reap] || (&Polianka.Jcode.Daemon.reap/1)).(opts[:run])
+        else
+          if s["role"] in ["manager", "root"], do: replace_stale_daemon(st, s, opts)
         end
         st = update(st, sid, %{"access_pending_restart" => false, "access_now" => nil, "access_boundary" => nil})
         s = st.sessions[sid]
@@ -2268,12 +2278,38 @@ defmodule Polianka.Edge.Runtime do
         {"after_turn", restart_when_idle(update(st, sid, %{"access_pending_restart" => true}), sid)}
       else
         if s["status"] in @live, do: stop_fun(st.o).(sid)
+        replace_stale_daemon(st, s, session_opts(st, s))
         {_, st} = do_resume(sid, Map.put(s, "status", "stopped"), st)
         {"now", st}
       end
     st = if st.roots[s["topic"]] in [nil, :errored], do: ensure_root(%{st | roots: Map.delete(st.roots, s["topic"])}, st.sessions[sid]), else: st
     publish(st, st.sessions[sid] || s, "topic.relaunched", reject_nil(%{"topic" => s["topic"], "node" => sid, "by" => by, "why" => why, "applies" => applies}))
     {applies, st}
+  end
+
+  # A manager relaunch resumes on its daemon (shared run): after a deploy repointed the jcode
+  # binary that daemon still runs the old one, and every TUI attached to it with it. Replace a
+  # daemon launched from another binary, unless another live session on the run is busy (its
+  # idle swap picks it up later). Injectable: :stale_bin? (run, bin) and :reap (run).
+  defp replace_stale_daemon(st, s, opts) do
+    run = opts[:run]
+    bin = Polianka.Jcode.Daemon.configured_bin(opts[:jcode_bin])
+    stale? = st.o[:stale_bin?] || (&Polianka.Jcode.Daemon.stale_bin?/2)
+    others_busy = Enum.any?(Map.values(st.sessions), fn o ->
+      o["id"] != s["id"] and o["role"] in ["manager", "root"] and o["status"] in @live and
+        is_binary(run) and Path.expand(o["run"] || default_run(st)) == Path.expand(run) and busy?(st, o["id"])
+    end)
+    cond do
+      not is_binary(run) or not stale?.(run, bin) -> :fresh
+      others_busy -> Logger.info("edge runtime: #{s["id"]} daemon at #{run} is stale but shared with a busy session; kept"); :kept
+      true ->
+        Logger.info("edge runtime: #{s["id"]} daemon at #{run} runs an old jcode binary; replacing it (#{bin})")
+        Polianka.Jcode.Daemon.note_lost(run, "jcode was updated")
+        (st.o[:reap] || (&Polianka.Jcode.Daemon.reap/1)).(run)
+        :replaced
+    end
+  rescue
+    e -> Logger.warning("edge runtime: #{s["id"]} stale daemon check failed: #{inspect(e)}"); :error
   end
 
   defp hold_actions(topic, on?) do
