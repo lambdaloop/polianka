@@ -73,6 +73,20 @@ defmodule PoliankaWeb.ActionsTest do
     assert is_binary(m1) and is_binary(m2)
   end
 
+  test "#7: a typed answer naming no option is refused when free text is off; review edit/reject need a note", c do
+    aid = "ft#{System.unique_integer([:positive])}"
+    rid = "rv#{System.unique_integer([:positive])}"
+    {:ok, _} = PoliankaWeb.Read.table(c.topic, "asks", [])
+    {:ok, _} = Topic.append(c.topic, [
+      Fixtures.ev(c.child, "ask.created", %{"id" => aid, "node" => c.child, "takeaway" => "Pick", "status" => "open", "allow_free_text" => false,
+                                             "options" => [%{"id" => "a", "label" => "Alpha"}, %{"id" => "b", "label" => "Beta"}]}),
+      Fixtures.ev(c.child, "ask.created", %{"id" => rid, "node" => c.child, "kind" => "review", "takeaway" => "Review", "status" => "open",
+                                             "options" => ["accept", "edit", "reject"]})])
+    assert {:error, {:bad_arg, "option must be one of a, b"}} = Actions.answer_ask(aid, "Gamma", topic: c.topic)
+    assert {:error, {:bad_arg, "edit/reject need a note"}} = Actions.answer_ask(rid, "reject", topic: c.topic)
+    check(c, Actions.answer_ask(aid, "Beta", topic: c.topic), "answer_ask", %{"ask" => aid, "option" => "b"})
+  end
+
   test "op mapping", c do
     t = [topic: c.topic]
     check(c, Actions.send(c.child, "hi"), "rpc", %{"rpc" => %{"type" => "prompt", "message" => "hi", "streamingBehavior" => "steer"}})

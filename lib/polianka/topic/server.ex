@@ -1046,6 +1046,9 @@ defmodule Polianka.Topic.Server do
     _, _ -> false
   end
 
+  # TS asks.ts:199-221 answer validation (question sets, free text, review notes)
+  defp checked(ask, args), do: Polianka.Asks.AnswerCheck.check(ask, Map.drop(args, ["ask", "access", "model", "thinking", "sha", "ask_record"]))
+
   # A TS root records ask.answered itself (asks.ts answer). On a native topic the hub owns the
   # card, so it checks the answer and records it before the edge delivers the text to the session.
   defp native_answer(%{native: nil} = st, cmd), do: {:ok, st, cmd}
@@ -1061,7 +1064,9 @@ defmodule Polianka.Topic.Server do
       ask == nil -> {:ok, st, cmd}
       ask["status"] != "open" -> {:refused, {:already_answered, ask["status"]}, st}
       option != nil and ids != [] and to_string(option) not in ids -> {:refused, {:invalid_option, ids}, st}
+      match?({:error, _}, checked(ask, args)) -> {:refused, {:invalid_answer, elem(checked(ask, args), 1)}, st}
       true ->
+        args = Map.merge(args, elem(checked(ask, args), 1))
         ans =
           %{"option" => option && to_string(option), "text" => args["text"], "actor" => cmd["actor"] || "human", "via" => cmd["via"] || "web", "at" => now_iso()}
           |> then(fn m -> if args["answers"], do: Map.put(m, "answers", args["answers"]), else: m end)

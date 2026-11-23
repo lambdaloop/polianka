@@ -316,7 +316,7 @@ defmodule Polianka.EdgeLink.Native do
   # else the outcome; never after a send-now interruption
   defp settle_report(sid, id, at, outcome, t, p) do
     contacted = Enum.any?(t["tools_used"] || [], &(&1 in ["contact_parent", "session_report"]))
-    why = if outcome == "done", do: (if t["quiet"] == true, do: "nothing (housekeeping)", else: Polianka.Root.Settle.waiting_why(%{"text" => t["last_text"]}))
+    why = if outcome == "done", do: (if t["quiet"] == true, do: "nothing (housekeeping)", else: Polianka.Root.Settle.waiting_why(settle_input(t)))
     reason = cond do
       not is_map(p["turn"]) -> nil
       # an auto-resume is scheduled: the session is not settled yet
@@ -334,6 +334,13 @@ defmodule Polianka.EdgeLink.Native do
     else
       []
     end
+  end
+
+  # D65 signals carried on turn.settle (Session.Server.settle_signals/2) + the final text
+  defp settle_input(t) do
+    sg = if is_map(t["settle"]), do: t["settle"], else: %{}
+    %{"finalReport" => sg["final_report"] == true, "watches" => sg["watches"], "asks" => sg["asks"], "kids" => sg["kids"],
+      "replies" => sg["replies"], "text" => t["last_text"]}
   end
 
   defp outcome("turn_stopped", _), do: "aborted"

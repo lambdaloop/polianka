@@ -29,6 +29,32 @@ defmodule Polianka.EdgeLink.NativeSettleTest do
     assert of(evs(%{"ev" => "turn_done", "turn" => %{"outcome" => "done", "role" => "root"}}), "session.reported") == []
   end
 
+  test "D65: settle signals choose the interim or final report card" do
+    t = &evs(%{"ev" => "turn_done", "turn" => Map.merge(%{"outcome" => "done", "last_text" => "I'll check back when it finishes"}, &1)})
+    [r] = of(t.(%{"settle" => %{"final_report" => true, "watches" => 1}}), "session.reported")
+    assert %{"reason" => "done"} = r["payload"]
+    [r] = of(t.(%{"last_text" => "built it", "settle" => %{"final_report" => false, "watches" => 2}}), "session.reported")
+    assert %{"reason" => "waiting", "waiting_for" => "2 watches"} = r["payload"]
+    [r] = of(t.(%{"settle" => %{"final_report" => false, "watches" => 1}}), "session.reported")
+    assert %{"reason" => "waiting", "waiting_for" => "a watch"} = r["payload"]
+    [r] = of(t.(%{}), "session.reported")
+    assert %{"reason" => "waiting", "waiting_for" => "a run"} = r["payload"]
+  end
+
+  test "D65: Session.Server.settle_signals sees a report.json written this run" do
+    dir = Path.join(System.tmp_dir!(), "pe-settle-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(Path.join([dir, ".pi"]))
+    File.write!(Path.join([dir, ".pi", "hub.json"]), "{}")
+    on_exit(fn -> File.rm_rf!(dir) end)
+    d = %{id: "s_9", name: "w9", cwd: dir, topic: "t-none-#{System.unique_integer([:positive])}"}
+    now = System.system_time(:millisecond)
+    assert %{"final_report" => false, "watches" => 0} = Server.settle_signals(d, now)
+    File.mkdir_p!(Path.join([dir, "dev", "sessions", "w9"]))
+    File.write!(Path.join([dir, "dev", "sessions", "w9", "report.json"]), "{}")
+    assert %{"final_report" => true} = Server.settle_signals(d, now)
+    assert %{"final_report" => false} = Server.settle_signals(d, now + 60_000)
+  end
+
   test "C40: a final launch failure emits turn.error and an errored report" do
     es = evs(%{"ev" => "launch_failed", "reason" => "enoent", "name" => "w"})
     assert [%{"type" => "turn.error"}, %{"type" => "session.reported", "payload" => %{"reason" => "errored", "name" => "w"}}] = es

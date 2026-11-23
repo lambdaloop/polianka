@@ -1726,6 +1726,7 @@ defmodule Polianka.Session.Server do
     # C29: the edge registry closes an open studio turn (record + changed-files chip)
     if kind in @turn_ends, do: Polianka.Edge.Runtime.turn_ended(d.id)
     if kind in @turn_ends and not Map.has_key?(ev, "turn") do
+      started_wall = t.started_ms && System.system_time(:millisecond) - (System.monotonic_time(:millisecond) - t.started_ms)
       {s, t} = Turn.finish(t, ev)
       # failed-turn auto-resume + manager wake (Root.Server.turn_ended/3): the plan rides on the
       # turn summary so EdgeLink.Native emits turn.ended.auto_resume / a notify-gated turn.error
@@ -1741,6 +1742,7 @@ defmodule Polianka.Session.Server do
           |> put_some("quiet", Map.get(d, :quiet))
           |> put_some("name", Map.get(d, :name))
           |> put_some("role", d.role && to_string(d.role))
+          |> put_some("settle", settle_signals(d, started_wall))
       d = Map.drop(d, [:stop_by, :send_now_at, :retried, :quiet])
       s = case root_wake(d, &Polianka.Root.Server.turn_ended(&1, d.id, te)) do
         plan when is_map(plan) -> Map.put(s, "auto_resume", plan)
@@ -1754,6 +1756,31 @@ defmodule Polianka.Session.Server do
     end
   end
   defp turn_track(d, ev), do: {d, ev}
+
+  # D65 (TS children.ts waitingWhy): this run's settle signals; a report.json written this run makes
+  # the settle final, armed watches owned by the session make it an interim `waiting`
+  @doc false
+  def settle_signals(d, started_wall) do
+    name = Map.get(d, :name) || d.id
+    final? =
+      with cwd when is_binary(cwd) <- d.cwd,
+           folder when is_binary(folder) <- topic_folder(cwd) || cwd,
+           {:ok, %File.Stat{mtime: mt}} <- File.stat(Path.join([folder, "dev", "sessions", to_string(name), "report.json"]), time: :posix) do
+        mt * 1000 >= (started_wall || 0) - 1000
+      else
+        _ -> false
+      end
+    watches =
+      try do
+        case Polianka.Edge.Runtime.Hosts.watches(d.topic || d.id) do
+          nil -> 0
+          hub -> hub |> Polianka.Watches.list() |> Enum.count(&(&1["owner"] == d.id and &1["state"] in [nil, "armed"]))
+        end
+      catch
+        _, _ -> 0
+      end
+    %{"final_report" => final?, "watches" => watches}
+  end
 
   # R15 (TS runtime/compact.ts maybeCompact): a settled session over compact_at_tokens (default
   # 150k; 0 = leave it to the backend) is compacted once; a compaction that could not get under the
