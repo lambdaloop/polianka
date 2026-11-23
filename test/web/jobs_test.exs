@@ -162,7 +162,7 @@ defmodule PoliankaWeb.JobsTest do
     assigns = %{j: j, now: @now}
     html = rendered_to_string(~H"<PoliankaWeb.Components.Jobs.pop jobs={@j} now={@now} />")
     assert html =~ "2 running"
-    assert html =~ ~r/<details class="jp-fold jp-idle">\s*<summary>1 idle worker/
+    assert html =~ ~r/<details class="jp-fold jp-idle"[^>]*>\s*<summary>1 idle worker/
   end
 
   test "calm list: running rows, finished folded, links to the sheet" do
