@@ -113,6 +113,18 @@ defmodule Polianka.GuardGoldenTest do
     assert Guard.decide(pol(@research), "read", %{"path" => "/etc/x"}, @repo, fs()) == :allow
   end
 
+  test "J38: apply_patch is decided per file it touches" do
+    env = "*** Begin Patch\n*** Update File: src/x.py\n@@\n-a\n+b\n*** Add File: notebooks/n.py\n+x\n*** End Patch"
+    assert Guard.patch_targets(env) == ["src/x.py", "notebooks/n.py"]
+    assert Guard.patch_targets("--- a/old.py\n+++ b/new.py\n@@") == ["new.py", "old.py"]
+    assert Guard.patch_targets("--- /dev/null\n+++ b/n.py\n") == ["n.py"]
+    ap = fn text, access -> Guard.decide(pol(access), "apply_patch", %{"patch_text" => text}, @repo, fs()) end
+    assert allowed?(ap.(env, @b))
+    assert {:block, r} = ap.(env <> "\n*** Delete File: src/y.py", @b)
+    assert r =~ "src/y.py"
+    assert {:block, "[polianka] Not run: no file paths" <> _} = ap.("hello", @b)
+  end
+
   test "tracked-file check fails closed on timeout" do
     assert {:block, _} = Guard.decide_tracked(pol(@all), "/repo/src/x.py", :timeout)
     assert Guard.decide_tracked(pol(@all), "/repo/src/x.py", true) == :allow
