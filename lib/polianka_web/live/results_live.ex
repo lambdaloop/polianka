@@ -86,8 +86,6 @@ defmodule PoliankaWeb.ResultsLive do
         <a href={"/r/#{g(r, :id)}"}><span class="name">{g(r, :claim)}</span></a>
         <span class="detail">{g(r, :node_name)} · {ago(g(r, :created_at))}</span>
         <button :if={g(r, :status) != "rejected" and @rejecting != g(r, :id)} class="btn" phx-click="reject_open" phx-value-rid={g(r, :id)}>Reject</button>
-        <button :if={g(r, :status) not in ["accepted", "rejected", "superseded"]} class="btn" phx-click="accept" phx-value-rid={g(r, :id)} id={"accept-#{g(r, :id)}"}>Accept</button>
-        <button class="btn" phx-click="request_review" phx-value-rid={g(r, :id)} id={"rreview-#{g(r, :id)}"}>Request review</button>
         <button :if={g(r, :status) in ["accepted", "rejected"]} class="btn" phx-click="unreview" phx-value-rid={g(r, :id)} id={"unreview-#{g(r, :id)}"}>Undo review</button>
         <form :if={@rejecting == g(r, :id)} phx-submit="reject" class="row" id={"reject-#{g(r, :id)}"}>
           <input type="hidden" name="rid" value={g(r, :id)} />
