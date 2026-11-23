@@ -129,7 +129,7 @@ defmodule Polianka.EdgeLink.Client do
       stall: nil, count: EdgeStore.count(db), pending: %{}, dropped: 0, banner: nil, down_since: now(),
       attempt: 0, last_rx: 0, checks: %{}, policy: EdgeStore.kv_get(db, "policy") || %{}, connects: 0,
       core_behind: nil, pruned_at: 0, vsn: @vsn, proto: nil, refused: nil, tool_waits: %{}, tool_sent: 0,
-      unstored: [], store_err: nil
+      unstored: [], store_err: nil, drain_q: false, waiters: []
     }
     send(self(), :connect)
     Process.send_after(self(), :heartbeat, st.o.ping_ms)
@@ -140,7 +140,7 @@ defmodule Polianka.EdgeLink.Client do
   def code_change(_old, st, _extra) when is_map(st),
     do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:core_behind, nil) |> Map.put_new(:pruned_at, 0) |> Map.put_new(:proto, nil) |> Map.put_new(:refused, nil)
               |> Map.put_new(:tool_waits, %{}) |> Map.put_new(:tool_sent, 0)
-              |> Map.put_new(:unstored, []) |> Map.put_new(:store_err, nil)}
+              |> Map.put_new(:unstored, []) |> Map.put_new(:store_err, nil) |> Map.put_new(:drain_q, false) |> Map.put_new(:waiters, [])}
 
   @impl true
   def handle_cast({:pub, sid, topic, %{"type" => "text_delta"} = ev}, st) do
@@ -172,12 +172,15 @@ defmodule Polianka.EdgeLink.Client do
 
   def handle_call(:policy, _f, st), do: {:reply, st.policy, st}
 
-  def handle_call({:pub, sid, topic, ev}, _f, st) do
-    st = st |> flush_delta(sid) |> insert(sid, topic, ev, false)
-    reply = if st.unstored == [], do: {:ok, ev["id"]}, else: {:error, {:store, st.store_err}}
-    {:reply, reply, pump(st)}
+  # Group commit: the caller is answered once its event is on disk (durable publish), but
+  # concurrent publishers share one transaction. The event waits in `unstored`; the
+  # :drain_unstored message is behind every call already in the mailbox, so it commits them
+  # all with one fsync, answers each caller, and pumps once. Order is the mailbox order.
+  def handle_call({:pub, sid, topic, ev}, from, st) do
+    st = st |> flush_delta(sid) |> enqueue(sid, topic, ev, false)
+    {:noreply, %{st | waiters: [{from, ev["id"]} | st.waiters]}}
   end
-  def handle_call(:flush, _f, st), do: {:reply, :ok, st |> flush_all() |> pump()}
+  def handle_call(:flush, _f, st), do: {:reply, :ok, st |> flush_all() |> drain_unstored() |> pump()}
 
   def handle_call({:check, _c, _a, _t}, _f, %{up: false} = st), do: {:reply, {:error, :offline}, st}
 
@@ -209,6 +212,13 @@ defmodule Polianka.EdgeLink.Client do
   end
 
   @impl true
+  def handle_info(:drain_unstored, st) do
+    st = %{st | drain_q: false} |> drain_unstored()
+    reply = if st.unstored == [], do: fn id -> {:ok, id} end, else: fn _ -> {:error, {:store, st.store_err}} end
+    for {from, id} <- Enum.reverse(st.waiters), do: GenServer.reply(from, reply.(id))
+    {:noreply, pump(%{st | waiters: []})}
+  end
+
   def handle_info({:flush_delta, sid}, st), do: {:noreply, st |> flush_delta(sid) |> pump()}
 
   def handle_info(:connect, %{sock: nil} = st) do
@@ -266,7 +276,7 @@ defmodule Polianka.EdgeLink.Client do
 
   @impl true
   def terminate(_r, st) do
-    flush_all(st)
+    st |> flush_all() |> drain_unstored()
     if st.sock, do: WS.close(st.sock)
     EdgeStore.close(st.db)
   end
@@ -295,16 +305,21 @@ defmodule Polianka.EdgeLink.Client do
     drain_unstored(%{st | unstored: st.unstored ++ [{sid, topic, ev, delta?}]})
   end
 
+  defp enqueue(st, sid, topic, ev, delta?) do
+    if !st.drain_q, do: send(self(), :drain_unstored)
+    %{st | unstored: st.unstored ++ [{sid, topic, ev, delta?}], drain_q: true}
+  end
+
   defp drain_unstored(%{unstored: []} = st), do: st
-  defp drain_unstored(%{unstored: [{sid, topic, ev, delta?} | rest]} = st) do
-    case EdgeStore.put(st.db, sid, topic, ev["id"], ev, delta?) do
-      seq when is_integer(seq) ->
-        st = %{st | count: st.count + 1, unstored: rest}
-        st = if rest == [] and st.store_err != nil, do: (Logger.info("edge.db writable again"); %{st | store_err: nil}), else: st
+  defp drain_unstored(%{unstored: rows} = st) do
+    case EdgeStore.put_many(st.db, rows) do
+      seqs when is_list(seqs) ->
+        st = %{st | count: st.count + length(seqs), unstored: []}
+        st = if st.store_err != nil, do: (Logger.info("edge.db writable again"); %{st | store_err: nil}), else: st
         if st.count > st.o.cap and st.banner == nil, do: Logger.error("edge outbox above #{st.o.cap} rows: core unreachable?")
-        drain_unstored(%{st | banner: if(st.count > st.o.cap, do: :outbox_full)})
+        %{st | banner: if(st.count > st.o.cap, do: :outbox_full)}
       {:error, e} ->
-        if st.store_err == nil, do: Logger.error("edge.db write failed (#{length(st.unstored)} events held in memory, retrying): #{inspect(e)}")
+        if st.store_err == nil, do: Logger.error("edge.db write failed (#{length(rows)} events held in memory, retrying): #{inspect(e)}")
         %{st | store_err: e}
     end
   end

@@ -55,6 +55,20 @@ defmodule Polianka.EdgeStore do
     end
   end
 
+  @doc "Append `[{sid, topic, ev, delta?}]` in one transaction (one fsync); the seqs in order, or `{:error, reason}` with nothing written."
+  def put_many(_db, []), do: []
+  def put_many(db, [{sid, topic, ev, delta?}]), do: with(seq when is_integer(seq) <- put(db, sid, topic, ev["id"], ev, delta?), do: [seq])
+  def put_many(db, rows) do
+    txn(db, fn -> safe(fn ->
+      for {sid, topic, ev, delta?} <- rows do
+        case put(db, sid, topic, ev["id"], ev, delta?) do
+          seq when is_integer(seq) -> seq
+          {:error, e} -> throw({:sqlite, e})
+        end
+      end
+    end) end)
+  end
+
   # Run `fun` in a transaction; any {:error, _} or raise rolls back and is returned.
   defp txn(db, fun) do
     with :ok <- Sqlite3.execute(db, "BEGIN") do

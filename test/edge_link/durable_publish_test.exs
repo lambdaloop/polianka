@@ -85,4 +85,26 @@ defmodule Polianka.EdgeLinkDurablePublishTest do
     assert EdgeStore.count(db) == 0
     EdgeStore.close(db)
   end
+
+  test "put_many is one all-or-nothing transaction", %{dir: dir} do
+    db = EdgeStore.open(Path.join(dir, "edge.db"))
+    rows = for n <- 1..5, do: {"s", "t", %{"id" => "i#{n}"}, false}
+    assert [1, 2, 3, 4, 5] = EdgeStore.put_many(db, rows)
+    :ok = Sqlite3.execute(db, "PRAGMA query_only=ON")
+    assert {:error, _} = EdgeStore.put_many(db, rows)
+    :ok = Sqlite3.execute(db, "PRAGMA query_only=OFF")
+    assert EdgeStore.count(db) == 5
+    EdgeStore.close(db)
+  end
+
+  test "concurrent durable publishes share commits, every caller is answered once its event is on disk", %{dir: dir} do
+    pid = client(dir)
+    tasks = for n <- 1..50, do: Task.async(fn -> Client.publish(pid, "s#{rem(n, 5)}", "t", %{"type" => "x", "id" => "e#{n}"}) end)
+    assert Enum.all?(Task.await_many(tasks, 10_000), &match?({:ok, _}, &1))
+    kill_and_wait(pid)
+    db = EdgeStore.open(Path.join(dir, "edge.db"))
+    assert EdgeStore.count(db) == 50
+    assert length(Enum.uniq(Enum.map(EdgeStore.page(db, 0, 100), & &1["ev"]["id"]))) == 50
+    EdgeStore.close(db)
+  end
 end
