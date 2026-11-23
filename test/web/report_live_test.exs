@@ -304,6 +304,13 @@ defmodule PoliankaWeb.ReportLiveSeenTest do
     refute render(view) =~ "since your last visit"
   end
 
+  test "header: computed state word and as-of time in ET" do
+    {:ok, _lv, html} = open()
+    assert html =~ "Waiting on you"
+    assert html =~ "as of <time datetime=\"2026-11-21T10:20:00Z\">Nov 21 05:20 ET</time>"
+    if p = System.get_env("DUMP_HTML"), do: File.write!(p, html)
+  end
+
   test "rev_model: rows, changed, gone, prev/next" do
     {:ok, raw} = Read.report("s1")
     h = Model.rev_model(raw.revisions, 3)
