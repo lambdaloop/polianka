@@ -48,6 +48,30 @@ defmodule Polianka.Root.AuditScan do
       Polianka.Tools.Files.glob_match(p, g)
   end
 
+  @doc """
+  `[%{"id", "name", "write" => [repo-relative glob]}]` from `[%{"id", "name", "roots" => [abs path or glob]}]`
+  (several entries per id are merged). Roots outside `repo` are dropped; a root at or above it is "**".
+  """
+  def writers(entries, repo) do
+    rr = Path.expand(repo) <> "/"
+    entries
+    |> Enum.group_by(& &1["id"])
+    |> Enum.map(fn {id, es} ->
+      w = for e <- es, p <- List.wrap(e["roots"]), is_binary(p), g = rel_glob(Path.expand(p), rr), uniq: true, do: g
+      %{"id" => id, "name" => hd(es)["name"] || id, "write" => w}
+    end)
+  end
+
+  defp rel_glob(p, rr) do
+    cond do
+      p <> "/" == rr -> "**"
+      String.starts_with?(p, rr) -> String.replace_prefix(p, rr, "")
+      String.starts_with?(rr, p <> "/") -> "**"
+      String.ends_with?(p, "/**") and String.starts_with?(rr, String.trim_trailing(p, "**")) -> "**"
+      true -> nil
+    end
+  end
+
   @doc "Sessions whose turn just ended (the suspects), as `[%{\"id\", \"name\"}]`."
   def suspects(sessions, sids), do: Enum.filter(sessions || [], &(&1["id"] in List.wrap(sids)))
 
