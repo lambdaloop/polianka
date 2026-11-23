@@ -289,13 +289,17 @@ defmodule PoliankaWeb.SessionLive.Components do
     access? = to_string(g(a, :irreversible_class)) == "access"
     edit? = access? and Enum.any?(opts, &(opt_id(&1) == "edit"))
     opts = if access?, do: Enum.reject(opts, &(opt_id(&1) == "edit")), else: opts
+    # TS _ask_card.html permissions revamp: standing grants (grant_*) go on one compact "Always allow" row
+    # under the main (allow once) buttons; access cards keep theirs inline
+    {gopts, opts} = if access?, do: {[], opts}, else: Enum.split_with(opts, &String.starts_with?(to_string(opt_id(&1)), "grant_"))
     status = to_string(g(a, :status) || "open")
     kind = PoliankaWeb.Read.Timeline.kind(a)
     node = g(a, :node) || g(a, :session)
     tid = assigns.tid || g(a, :topic)
 
     assigns =
-      assign(assigns, id: to_string(g(a, :id)), take: g(a, :takeaway), q: q, opts: opts, status: status, kind: kind,
+      assign(assigns, id: to_string(g(a, :id)), take: g(a, :takeaway), q: q, opts: opts, gopts: gopts,
+        allows: g(g(a, :gate) || %{}, :allows), grant_ref: g(a, :grant_ref), status: status, kind: kind,
         kicker: PoliankaWeb.Read.Timeline.kicker(kind, status == "open"), node: node && to_string(node), atid: tid && to_string(tid), edit: edit?,
         # Start / access-request card: click opens the full popup (PoliankaWeb.StartCardController)
         pop: pop_url(a, access?, node, tid))
@@ -316,6 +320,13 @@ defmodule PoliankaWeb.SessionLive.Components do
             phx-value-answer={opt_id(o)} phx-value-node={@node} phx-value-topic={@atid} title={g(o, :consequence)}>{opt_label(o)}</button>
           <.live_component :if={@edit} module={PoliankaWeb.Controls.AccessEditor} id={"#{@dom}-acc-#{@id}"} ask={@a} />
         </div>
+        <div :if={@status == "open" and @gopts != []} class="ask-always" data-ask-always>
+          <span class="aa-k">Always allow</span>
+          <span class="aa-btns"><button :for={o <- @gopts} type="button" class="btn sm ghost" phx-click="answer" phx-value-ask={@id}
+            phx-value-answer={opt_id(o)} phx-value-node={@node} phx-value-topic={@atid} title={g(o, :consequence)}>{opt_label(o)}</button></span>
+          <span :if={@allows} class="aa-allows small muted" title="what this allows">{@allows}</span>
+        </div>
+        <div :if={@status == "open" and @grant_ref} class="small muted">grant {@grant_ref} did not cover this.</div>
         <form :if={@status == "open"} phx-submit="answer" class="ask-free row">
           <input type="hidden" name="ask" value={@id} />
           <input :if={@node} type="hidden" name="node" value={@node} />
