@@ -37,7 +37,8 @@ defmodule PoliankaWeb.ReportLiveTest do
   test "model: blocks, pinned key result, feed, chips" do
     m = Model.build(raw(), "s1")
     assert m.title == "T" and m.result == "It works" and m.rev == 3
-    assert [%{id: "r1", kind: "result"}] = m.pinned
+    assert m.pinned == []
+    assert [%{id: "r1", kind: "result", cl: %{title: "key claim", state: "current", v: 1}}] = m.cl
     assert [%{id: "p1", imgs: [_]}] = m.feed
     assert m.now.n_done == 1 and m.now.doing == "testing"
     assert [%{mark: "inferred", confidence: "high"}] = m.claims
@@ -138,7 +139,7 @@ defmodule PoliankaWeb.ReportLivePopTest do
     refute dialog(lv) =~ "data-open"
     assert has_element?(lv, ~s(.f-card[phx-click="pop"][phx-value-id="p1"]))
     assert has_element?(lv, ~s(.f-line[phx-click="pop"][phx-value-id="p3"]))
-    assert has_element?(lv, ~s(.f-pin[phx-click="pop"][phx-value-id="r1"]))
+    assert has_element?(lv, ~s(#rp-s-claims .cl.key[phx-click="pop"][phx-value-id="r1"]))
     assert has_element?(lv, ~s(.f-tile[phx-click="pop"]))
   end
 
@@ -163,7 +164,7 @@ defmodule PoliankaWeb.ReportLivePopTest do
     render_hook(lv, "popkey", %{"key" => "k"})
     assert dialog(lv) =~ ~s(data-open="r1")
     render_hook(lv, "popkey", %{"key" => "j"})
-    assert dialog(lv) =~ ~s(data-open="p1")
+    assert dialog(lv) =~ ~s(data-open="r2")
     render_hook(lv, "popkey", %{"key" => "ArrowLeft"})
     assert dialog(lv) =~ ~s(data-open="r1")
     render_hook(lv, "popkey", %{"key" => "Escape"})
@@ -207,17 +208,18 @@ defmodule PoliankaWeb.ReportLivePopTest do
   end
 
   test "result card: inline table, metrics, confidence, openable docs", %{lv: lv} do
-    card = lv |> element(~s(.f-it[data-id="r2"])) |> render()
-    assert card =~ "timings" and card =~ ~s(class="f-tab")
-    assert card =~ "tests passed" and card =~ "27" and card =~ "↑"
-    assert card =~ "confidence medium"
-    # a .md file is a collapsed fold that loads its text when opened
-    assert card =~ ~s(<details class="mdx") and card =~ ~s(data-src="/frag/md/#{String.duplicate("ee", 32)}")
-    assert card =~ ~s(download="run.bin")
+    # results are claims rows now (spec 2.1); the detail lives in the popup
+    row = lv |> element(~s(#rp-s-claims .cl[data-id="r2"])) |> render()
+    assert row =~ "plain claim"
+    refute has_element?(lv, ~s(.f-it[data-id="r2"]))
 
     render_click(lv, "pop", %{"id" => "r2"})
     d = dialog(lv)
     assert d =~ "tests passed" and d =~ "confidence medium" and d =~ "notes.md" and d =~ "timings"
+    assert d =~ "p-tabw" and d =~ "27" and d =~ "↑"
+    # a .md file is a collapsed fold that loads its text when opened
+    assert d =~ ~s(<details class="mdx") and d =~ ~s(data-src="/frag/md/#{String.duplicate("ee", 32)}")
+    assert d =~ ~s(download="run.bin")
   end
 end
 
@@ -348,11 +350,10 @@ defmodule PoliankaWeb.ReportLiveSeenTest do
     assert_receive {:send, "s1", "[re: report s1 v3] why?", _}
   end
 
-  test "claims with a linked result get Accept / Reject" do
+  test "claims have no Accept / Reject buttons (R5: results are accepted by default)" do
     {:ok, lv, _} = open()
     lv |> element(".rp-more") |> render_click()
-    lv |> element(~s(button[phx-click="review"][phx-value-st="rejected"])) |> render_click()
-    assert_receive {:review, "rx", "rejected", [topic: "t1"]}
+    refute has_element?(lv, ~s(button[phx-click="review"]))
   end
 
   test "chat report card: alert tier is a primary card with thumbnail; done shows Mark complete" do

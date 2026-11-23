@@ -146,8 +146,12 @@ defmodule Polianka.Core.ToolHandler.Tools do
       a["supersedes"] && not Db.exists?(ctx.proj, "results", a["supersedes"]) ->
         {:error, "hub_result: unknown result #{a["supersedes"]} in supersedes"}
 
+      err = claim_arg_error(a, ctx) ->
+        {:error, "hub_result: " <> err}
+
       true ->
         rid = oid(ctx, "r")
+        a = claim_chain(a, ctx)
 
         case inline(a, ctx, rid, "hub_result") do
           {:ok, inl, preview} -> build_result(a, ctx, String.trim(claim), rid, inl, preview)
@@ -2501,7 +2505,11 @@ defmodule Polianka.Core.ToolHandler.Tools do
                            "link_to" => %{"result" => rid}, "attachments" => a["attachments"]}, oid(ctx, "p"))
         post = Map.update!(post, "attachments", &(inl ++ &1))
 
-        claim_fields = Map.take(a, ~w(label confidence evidence)) |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
+        claim_fields =
+          Map.take(a, ~w(label confidence evidence claim_id version_kind reason title summary method limitations ruled_out state))
+          |> Enum.reject(fn {_, v} -> v in [nil, "", []] end)
+          |> Map.new()
+          |> Map.put_new("claim_id", rid)
 
         result =
           Map.merge(claim_fields, %{
@@ -2533,6 +2541,70 @@ defmodule Polianka.Core.ToolHandler.Tools do
           "Result #{rid}#{if key, do: " (key)"}: #{claim}#{preview}",
           %{"result" => rid, "post" => post["id"], "key" => key}
         )
+  end
+
+  @version_kinds ~w(revised superseded narrowed retracted contested)
+
+  # Claim versions (spec 1.3): claim_id names a claim (its first result id);
+  # version_kind and reason go together; ruled_out needs a reason.
+  defp claim_arg_error(a, ctx) do
+    cid = a["claim_id"]
+    kind = a["version_kind"]
+
+    cond do
+      not blank?(cid) and claim_head(ctx.proj, to_string(cid)) == nil -> "unknown claim #{cid} in claim_id"
+      not blank?(cid) and blank?(kind) -> "version_kind is required with claim_id (#{Enum.join(@version_kinds, " | ")})"
+      not blank?(kind) and kind not in @version_kinds -> "version_kind must be one of #{Enum.join(@version_kinds, " | ")}"
+      not blank?(kind) and blank?(cid) and blank?(a["supersedes"]) -> "version_kind needs claim_id"
+      not blank?(kind) and blank?(a["reason"]) -> "reason is required with version_kind"
+      a["state"] not in [nil, "", "current", "ruled_out"] -> "state must be current or ruled_out"
+      a["state"] == "ruled_out" and blank?(a["reason"]) -> "reason is required with state ruled_out"
+      true -> nil
+    end
+  end
+
+  # A new version supersedes the claim's newest result, so the old card leaves the feed as before.
+  defp claim_chain(a, ctx) do
+    cond do
+      not blank?(a["claim_id"]) ->
+        head = claim_head(ctx.proj, to_string(a["claim_id"]))
+        Map.merge(a, %{"claim_id" => claim_of(ctx.proj, head), "supersedes" => a["supersedes"] || head["id"]})
+
+      not blank?(a["supersedes"]) ->
+        a
+        |> Map.put("claim_id", claim_of(ctx.proj, Db.get(ctx.proj, "results", a["supersedes"])))
+        |> Map.put_new("version_kind", "revised")
+
+      true ->
+        a
+    end
+  end
+
+  @doc false
+  def claim_of(proj, r, depth \\ 0)
+  def claim_of(_proj, nil, _), do: nil
+  def claim_of(_proj, %{"claim_id" => cid}, _) when is_binary(cid) and cid != "", do: cid
+
+  def claim_of(proj, r, depth) do
+    case r["supersedes"] && depth < 50 && Db.get(proj, "results", r["supersedes"]) do
+      prev when is_map(prev) -> claim_of(proj, prev, depth + 1)
+      _ -> r["id"]
+    end
+  end
+
+  # The newest result of a claim: the one nothing supersedes.
+  defp claim_head(proj, cid) do
+    case Db.get(proj, "results", cid) do
+      nil -> Db.first(proj, "results", &(&1["claim_id"] == cid and &1["superseded_by"] in [nil, ""]))
+      r -> follow(proj, r, 0)
+    end
+  end
+
+  defp follow(proj, r, d) do
+    case d < 50 && r["superseded_by"] not in [nil, ""] && Db.get(proj, "results", r["superseded_by"]) do
+      nxt when is_map(nxt) -> follow(proj, nxt, d + 1)
+      _ -> r
+    end
   end
 
   defp figure_ids(doc, rev), do: for(b <- doc["blocks"], b["kind"] == "figure", b["rev"] == rev, b["blob"], do: to_string(b["blob"]))

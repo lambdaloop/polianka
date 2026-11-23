@@ -748,6 +748,8 @@ defmodule Polianka.Projection.Core do
           "reviews" => por(res["reviews"], []),
           "review_requests" => por(res["review_requests"], []),
           "thread" => res["thread"],
+          "claim_id" => res["claim_id"],
+          "detail" => Map.take(res, ~w(label version_kind reason title summary method limitations ruled_out state)),
           "created_at" => por(res["created_at"], ev["ts"]),
           "updated_at" => ev["received_at"]
         })

@@ -227,4 +227,28 @@ defmodule Polianka.Core.ToolHandlerTest do
     assert %{"target" => ^lid, "op" => "revert", "note" => "withdrawn: settled in the spec", "by" => %{"kind" => "agent"}} = st
     assert (err.(call(h, 5, "hub_ask_cancel", %{"id" => lid, "reason" => "again"}))) =~ "already reverted"
   end
+
+  # spec 1.3: a claim keeps one id; new results are versions with a kind and a reason
+  test "hub_result claim_id adds a version to the claim's newest result", %{tmp_dir: dir} do
+    {store, h} = start(dir)
+    err = fn r -> refute(r["ok"]); r["error"] || r["text"] || "" end
+    results = fn -> Reader.read(store, @topic, 0, 200) |> elem(1) |> Enum.filter(&(&1["type"] == "result.created")) |> Enum.map(& &1["payload"]["result"]) end
+    assert %{"ok" => true} = call(h, 1, "hub_result", %{"claim" => "acc 0.9", "summary" => "s", "limitations" => ["n=3"]})
+    [r1] = results.()
+    cid = r1["id"]
+    assert r1["claim_id"] == cid and r1["limitations"] == ["n=3"]
+    assert err.(call(h, 2, "hub_result", %{"claim" => "x", "claim_id" => "r_nope", "version_kind" => "revised", "reason" => "y"})) =~ "unknown claim"
+    assert err.(call(h, 3, "hub_result", %{"claim" => "x", "claim_id" => cid})) =~ "version_kind is required"
+    assert err.(call(h, 4, "hub_result", %{"claim" => "x", "claim_id" => cid, "version_kind" => "revised"})) =~ "reason is required"
+    assert err.(call(h, 5, "hub_result", %{"claim" => "x", "claim_id" => cid, "version_kind" => "oops", "reason" => "y"})) =~ "must be one of"
+    assert err.(call(h, 6, "hub_result", %{"claim" => "x", "state" => "ruled_out"})) =~ "reason is required"
+    assert %{"ok" => true} = call(h, 7, "hub_result", %{"claim" => "acc 0.93", "claim_id" => cid, "version_kind" => "revised", "reason" => "more seeds"})
+    assert %{"ok" => true} = call(h, 8, "hub_result", %{"claim" => "acc 0.8 on b", "claim_id" => cid, "version_kind" => "narrowed", "reason" => "only b"})
+    [_, r2, r3] = results.()
+    assert %{"claim_id" => ^cid, "supersedes" => ^cid, "version_kind" => "revised", "reason" => "more seeds"} = r2
+    assert r3["claim_id"] == cid and r3["supersedes"] == r2["id"]
+    # legacy supersedes keeps the chain's claim id
+    assert %{"ok" => true} = call(h, 9, "hub_result", %{"claim" => "acc 0.81", "supersedes" => r3["id"]})
+    assert %{"claim_id" => ^cid, "version_kind" => "revised"} = List.last(results.())
+  end
 end

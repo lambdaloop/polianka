@@ -353,15 +353,67 @@ defmodule PoliankaWeb.ReportLive.Components do
     ~H"""
     <div class="p-card" data-pop-card data-title={@it.takeaway} data-id={@it.id}>
     <div class="p-k"><span :if={lvl(@it) != ""} class={"lv #{lc(@it)}"}>{lvl(@it)}</span><span :if={@it.status} class="chip">{@it.status}</span><span :if={@it[:confidence]} class="chip">confidence {@it.confidence}</span><span :if={@it[:rep] && @it.rep.dur} class="chip">⏱ {@it.rep.dur}</span><span :if={@it[:rep] && @it.rep.cost} class="chip">{@it.rep.cost}</span><a :if={@it[:node] && @it.kind != "result"} class="chip" href={"/n/#{@it.node}/report"}>{(@it[:rep] && @it.rep.name) || "report"} ›</a><time datetime={@it.at}>{md_hm(@it.at)}</time></div>
-    <div class="p-take">{@it.takeaway}</div>
+    <div class="p-take">{if @it[:cl], do: @it.cl.title, else: @it.takeaway}</div>
+    <.claim_pop :if={@it[:cl]} c={@it.cl} />
     <div :if={@it.imgs != []} class={["p-figs", length(@it.imgs) == 1 && "one"]}><figure :for={a <- @it.imgs}><.img a={a} it={@it} cls="p-img" /><figcaption :if={a["caption"]}>{a["caption"]}</figcaption></figure></div>
-    <div :for={a <- @it.vids} class="p-vid"><video controls preload="metadata" src={"/blob/#{a["blob"]}"}></video><div :if={a["caption"]} class="small muted">{a["caption"]}</div></div>
+    <div :for={a <- @it.vids} class="p-vid"><video controls preload="metadata" playsinline src={"/blob/#{a["blob"]}"}></video><div :if={a["caption"]} class="small muted">{a["caption"]}</div></div>
     <div :if={@it.kind == "report"} class="p-txt p-rep"><PoliankaWeb.ReportCard.body v={@it.rep} /></div>
     <div :if={@it.kind != "report" and @it.text not in [nil, ""]} class="p-txt md">{Md.html(@it.text)}</div>
     <div :for={{tb, i} <- Enum.with_index(@it.tables)} class="p-tabw"><PoliankaWeb.Ptable.ptable t={tb} id={"pt-#{@it.id}-#{i}"} limit={if @rows, do: 0, else: 12} /></div>
     <.mets it={@it} /><div :if={@it.docs != []} class="f-docs"><.doc :for={a <- @it.docs} a={a} key={"pop-#{@it.id}"} /></div>
-    <details :if={@it.older_items != []} class="rp-old" open><summary>supersedes {@it.supersedes} earlier</summary><ul><li :for={o <- @it.older_items}>{o.claim} <span class="muted">· {o.status}</span></li></ul></details>
+    <details :if={@it.older_items != [] and !@it[:cl]} class="rp-old" open><summary>supersedes {@it.supersedes} earlier</summary><ul><li :for={o <- @it.older_items}>{o.claim} <span class="muted">· {o.status}</span></li></ul></details>
     <p :if={@it.kind == "result"} class="small"><a href={"/r/#{@it.id}"}>result page →</a></p>
+    </div>
+    """
+  end
+
+  attr :cl, :list, required: true
+
+  @doc "Claims list (spec 2.1): figure left, time and title right; a key claim with a figure goes full width; ruled out struck through."
+  def claims(assigns) do
+    n_out = Enum.count(assigns.cl, &(&1.cl.state == "ruled_out"))
+    assigns = assign(assigns, n_out: n_out, n_cur: length(assigns.cl) - n_out)
+
+    ~H"""
+    <section class="rp-b rp-cls" id="rp-s-claims" aria-label="Claims">
+    <div class="rp-k">Claims <span class="muted">· {@n_cur} current{if @n_out > 0, do: " · #{@n_out} ruled out"} · newest first</span></div>
+    <div class="cls"><.crow :for={it <- @cl} it={it} /></div>
+    </section>
+    """
+  end
+
+  attr :it, :map, required: true
+
+  defp crow(assigns) do
+    c = assigns.it.cl
+    out = c.state == "ruled_out"
+    vid = !out && assigns.it.imgs == [] && List.first(assigns.it.vids)
+    media = !out && (vid || assigns.it.thumb)
+    assigns = assign(assigns, c: c, out: out, vid: vid, media: media, big: !out && assigns.it.key && media && true)
+
+    ~H"""
+    <div class={["cl", @it.key && !@out && "key", @big && "big", @out && "out", !@media && "nomedia", @it.new && "new"]} data-id={@it.id} phx-click="pop" phx-value-id={@it.id} title="Open the claim">
+    <div :if={@media} class="cf"><%= if @vid do %><div class="vw" data-no-pop><video preload="metadata" playsinline poster={@it.thumb && @it.thumb.video && @it.thumb.src} src={"/blob/#{@vid["blob"]}"}></video><span class="play" aria-hidden="true">▶</span></div><div :if={@vid["caption"]} class="vcap">{@vid["caption"]}</div><% else %><a class="lb" data-lightbox href={@it.thumb.view || @it.thumb.full} data-full={@it.thumb.full} data-caption={@it.thumb.caption || @c.title} target="_blank" data-no-pop><img onerror={miss_js()} loading="lazy" decoding="async" src={@it.thumb.src} alt={@it.thumb.caption || ""} /><span :if={@it.thumb.video} class="pv">▶</span></a><% end %></div>
+    <div class="cb"><div class="ct"><time datetime={@it.at}>{hm(@it.at)}</time><span :if={@c.v > 1}> · v{@c.v}</span><span :if={@it.status == "rejected"}> · rejected</span></div>
+    <div class="tt"><%= if @out do %><s>{@c.title}</s><% else %>{@c.title}<% end %></div>
+    <div :if={@out && @c.reason} class="rw">{@c.reason}</div></div>
+    </div>
+    """
+  end
+
+  attr :c, :map, required: true
+
+  @doc "The claim part of the popup: meta line, summary, limitations, method, ruled out, revisions."
+  def claim_pop(assigns) do
+    ~H"""
+    <div class="p-cl">
+    <p class="p-clmeta small muted">{Enum.join(Enum.reject([@c.label, @c.state == "ruled_out" && "ruled out", "v#{@c.v}"], &(&1 in [nil, false, ""])), " · ")}</p>
+    <p :if={@c.state == "ruled_out" && @c.reason} class="p-clout">Ruled out: {@c.reason}</p>
+    <div :if={@c.summary not in [nil, ""]} class="p-cls"><div class="rp-k">Summary</div><div class="md">{Md.html(@c.summary)}</div></div>
+    <div :if={@c.limitations != []} class="p-cls"><div class="rp-k">Limitations</div><ul class="rp-list"><li :for={x <- @c.limitations}>{x}</li></ul></div>
+    <div :if={@c.method not in [nil, ""]} class="p-cls"><div class="rp-k">Method</div><div class="md">{Md.html(@c.method)}</div></div>
+    <div :if={@c.ruled_out != []} class="p-cls"><div class="rp-k">Ruled out</div><ul class="rp-list"><li :for={x <- @c.ruled_out}>{x}</li></ul></div>
+    <div :if={@c.v > 1} class="p-cls"><div class="rp-k">Revisions</div><ul class="rp-list p-revs"><li :for={x <- Enum.reverse(@c.versions)}><b>v{x.v}</b> <time datetime={x.at}>{hm(x.at)}</time>{if x.kind, do: " · #{x.kind}"}{if x.reason, do: ": #{x.reason}"} <span class="muted">· {x.claim}</span></li></ul></div>
     </div>
     """
   end
@@ -375,7 +427,6 @@ defmodule PoliankaWeb.ReportLive.Components do
     <p class="rp-ctext">{@c.text}<span :if={@c.result} class={"rp-rstate rs-#{@c.result.status}"}> · {@c.result.word}</span> <em :if={@c.mark} class={"rp-lab lab-#{@c.mark}"}>{@c.mark}</em>
     <button :if={@c.evidence != [] || @c.confidence || @c.result} type="button" class="rp-ev" phx-click="ev" phx-value-id={@c.id} aria-expanded={to_string(@open)}>evidence ▸</button></p>
     <div :if={@c.evidence != [] || @c.confidence || @c.result} class="rp-evc small"><span :if={!@c.mark} class="chip">{@c.label}</span><span :if={@c.confidence} class={"chip rp-conf conf-#{@c.confidence}"}>confidence {@c.confidence}</span><%= for e <- @c.evidence do %><%= cond do %><% e["type"] == "result" -> %><a class="chip" href={"/r/#{e["ref"]}"}>result {e["ref"]}</a><% e["type"] == "commit" -> %><span class="chip mono">commit {String.slice(to_string(e["ref"]), 0, 9)}</span><% e["type"] == "paper" and String.starts_with?(to_string(e["ref"]), "http") -> %><a class="chip" href={e["ref"]} target="_blank" rel="noopener noreferrer nofollow">paper</a><% true -> %><span class="chip" title={e["ref"]}>{e["type"]} · {trunc(to_string(e["ref"]), 48)}</span><% end %><% end %><span :if={@c.result && @c.result.status != "unknown"} class="rp-racts"><a class="small" href={"/r/#{@c.result.id}"}>card</a></span></div>
-    <p :if={@c.result && @c.result.status != "superseded"} class="rp-racts small"><button :if={@c.result.status != "accepted"} type="button" class="btn sm" phx-click="review" phx-value-rid={@c.result.id} phx-value-st="accepted">Accept</button><button :if={@c.result.status != "rejected"} type="button" class="btn sm ghost" phx-click="review" phx-value-rid={@c.result.id} phx-value-st="rejected">Reject</button></p>
     </div>
     """
   end

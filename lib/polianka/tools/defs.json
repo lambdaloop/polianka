@@ -381,13 +381,53 @@
   {
    "name": "hub_result",
    "label": "Result card",
-   "description": "Post a result card: one claim backed by evidence you produced (finding, comparison, measurement, negative result). claim: one line with the number and condition. Evidence: attachments and/or `tables` (metric columns better: higher|lower). Provenance is captured automatically. key=true only if it drives a decision. Results are accepted by default (a key result becomes a ledger fact); Lili can reject one, then you backtrack. supersedes: the result it corrects; series: slug for results of one kind.",
+   "description": "Post a result card: one claim backed by evidence you produced (finding, comparison, measurement, negative result). claim: one line with the number and condition. Evidence: attachments and/or `tables` (metric columns better: higher|lower). Provenance is captured automatically. key=true only if it drives a decision. Results are accepted by default (a key result becomes a ledger fact); Lili can reject one, then you backtrack. A result is a claim with versions: to change a claim, post again with claim_id (the first result id of the claim) plus version_kind and reason; nothing is edited in place. Ruled-out hypotheses: state ruled_out with a reason. series: slug for results of one kind.",
    "parameters": {
     "type": "object",
     "properties": {
      "claim": {
       "type": "string",
       "description": "one-line claim"
+     },
+     "claim_id": {
+      "type": "string",
+      "description": "the claim this result is a new version of (its first result id)"
+     },
+     "version_kind": {
+      "type": "string",
+      "description": "with claim_id: revised (new numbers) | superseded (replaced by another claim) | narrowed (smaller scope) | retracted (wrong) | contested (another session disagrees)"
+     },
+     "reason": {
+      "type": "string",
+      "description": "one line: why this version (required with version_kind or state ruled_out)"
+     },
+     "title": {
+      "type": "string",
+      "description": "1-2 sentences; defaults to claim"
+     },
+     "summary": {
+      "type": "string",
+      "description": "2-4 sentences"
+     },
+     "method": {
+      "type": "string"
+     },
+     "limitations": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "ruled_out": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "alternatives this result rules out"
+     },
+     "state": {
+      "type": "string",
+      "description": "current (default) | ruled_out (a hypothesis tested and rejected)"
      },
      "attachments": {
       "type": "array",
@@ -419,7 +459,8 @@
       "type": "string"
      },
      "supersedes": {
-      "type": "string"
+      "type": "string",
+      "description": "legacy: the result it corrects (prefer claim_id)"
      },
      "series": {
       "type": "string"
