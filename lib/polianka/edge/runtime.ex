@@ -163,7 +163,8 @@ defmodule Polianka.Edge.Runtime do
     Enum.each(ready, &attached(st, &1))
     boot_tmp_sweep(st)
     # a spawn that never got its cwd: run it again (idempotent on the session id)
-    st = Enum.reduce(half, st, fn s, st -> launch(st, s, false) end)
+    # (one that never ran a turn still gets its task card as its first prompt)
+    st = Enum.reduce(half, st, fn s, st -> launch(st, s, kickoff?(s)) end)
     {:noreply, st}
   end
 
@@ -313,6 +314,7 @@ defmodule Polianka.Edge.Runtime do
     st = update(st, sid, attrs)
     s = st.sessions[sid]
     if s && attrs["status"] == "live", do: (publish(st, s, "session.status", %{"status" => "running"}); attached(st, s))
+    st = if s && attrs["status"] == "live", do: flush_pending_rpc(st, s), else: st
     if s && attrs["status"] == "failed", do: publish(st, s, "session.status", %{"status" => "errored", "status_detail" => attrs["error"]})
     {:noreply, st}
   end
@@ -569,6 +571,18 @@ defmodule Polianka.Edge.Runtime do
           do: Map.put(r, "stopped_by", reject_nil(%{"by" => "lili", "via" => c["via"], "at" => System.os_time(:millisecond), "cmd" => cid})), else: r
     note_human(st, sid(c), r, c)
     {rn, st1} = with_notes(st, sid(c), r)
+    case st1.sessions[sid(c)] do
+      # still starting (worktree, process, task card): hold the message until it is live, so the
+      # task card stays the first prompt and nothing is sent to a process that is not there yet
+      %{"status" => "starting"} = s0 when is_map(rn) and not (is_map_key(rn, "type") and :erlang.map_get("type", rn) == "abort") ->
+        q = (s0["pending_rpc"] || []) ++ [%{"r" => rn, "cid" => cid, "actor" => c["actor"]}]
+        st2 = update(st1, sid(c), %{"pending_rpc" => q})
+        {ok(%{"session" => sid(c), "accepted" => true, "queued" => true}), human_control(input_events(st2, sid(c), r, c, cid), sid(c), r, c)}
+      _ -> rpc_live(c, r, rn, cid, st, st1)
+    end
+  end
+
+  defp rpc_live(c, r, rn, cid, st, st1) do
     case with_live(c, st1, fn s -> run(st1, fn -> rpc(st1, s, rn, cid, c["actor"]) end) end) do
       {%{"accepted" => true} = reply, st1} -> {reply, human_control(input_events(st1, sid(c), r, c, cid), sid(c), r, c)}
       {_, _} = res when st1 != st -> put_elem(res, 1, st)
@@ -1600,6 +1614,15 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  defp flush_pending_rpc(st, %{"pending_rpc" => [_ | _] = q} = s) do
+    st = update(st, s["id"], %{"pending_rpc" => nil})
+    s = st.sessions[s["id"]]
+    run(st, fn -> Enum.each(q, &rpc(st, s, &1["r"], &1["cid"], &1["actor"])) end)
+    st
+  end
+
+  defp flush_pending_rpc(st, _), do: st
+
   defp blank_nil(v) when is_binary(v), do: (case String.trim(v) do "" -> nil; t -> t end)
   defp blank_nil(_), do: nil
 
@@ -1619,11 +1642,13 @@ defmodule Polianka.Edge.Runtime do
           with {:ok, cwd} <- workdir(topic_repo(o, st, s), st.root, s),
                opts = opts0 |> Keyword.put(:cwd, cwd) |> with_policy(st, s, cwd),
                {:ok, _} <- started(start_fun(o).(opts)) do
-            send(me, {:spawned, sid, %{"cwd" => cwd, "status" => "live"}})
             # J46: a spawn's model/thinking (an adopted session: the ones the TS host ran it with)
             restore_model(m, sid, s)
+            # the task card is the first prompt: sent before the session goes live, so a message
+            # that arrived while it was starting (queued, flushed on :spawned) lands after it
             if first? and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""],
               do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
+            send(me, {:spawned, sid, %{"cwd" => cwd, "status" => "live"}})
             :ok
           end
         rescue

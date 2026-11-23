@@ -135,6 +135,22 @@ defmodule Polianka.Edge.RuntimeTest do
     assert s["status"] == "working" and s["status_detail"] == "starting" and s["stopped_at"] == nil
   end
 
+  test "start card: a message sent while the child is starting waits behind its task card (first prompt)", c do
+    me = self()
+    {_, rt} = start(c, start: fn o -> send(me, {:start, o, self()}); receive do: (:go -> {:ok, self()}) end)
+    Runtime.handle(rt, spawn_cmd("sc1", %{"spawn" => %{"task" => "build the thing", "done_when" => "tests pass", "access" => %{"net" => true}}}))
+    assert_receive {:start, _, starter}
+    assert %{"accepted" => true, "queued" => true} =
+             Runtime.handle(rt, %{"op" => "rpc", "session" => "sc1", "actor" => "agent", "rpc" => %{"type" => "follow_up", "message" => "hub_send hello"}})
+    refute_received {:fake, {:send_message, "sc1", _}}
+    send(starter, :go)
+    assert_receive {:fake, {:send_message, "sc1", "[polianka task] w" <> card}}, 2_000
+    assert card =~ "build the thing" and card =~ "## Done when\ntests pass" and card =~ "## Access"
+    assert_receive {:fake, {:send_message, "sc1", msg}}, 2_000
+    assert msg =~ "hub_send hello"
+    assert Runtime.sessions(rt)["sc1"]["pending_rpc"] == nil
+  end
+
   test "J46: spawn applies its model and thinking level before the task card", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("mt1", %{"model" => "openai/gpt-5", "thinking" => "high"}))
