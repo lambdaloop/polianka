@@ -140,6 +140,28 @@ defmodule Polianka.Tools.WorktreeTest do
     assert e2 =~ "not read-only"
     assert Worktree.git_not_ro(["branch", "-D", "x"])
     refute Worktree.git_not_ro(["-C", "x", "branch", "--list"])
+    for bad <- [["-c", "core.fsmonitor=touch /x", "status"], ["-c", "core.pager=sh", "log"], ["--git-dir=/x", "log"],
+                ["log", "--output=/x"], ["diff", "--ext-diff"], ["show", "--textconv", "HEAD:a"], ["cat-file", "--filters", "HEAD:a"],
+                ["grep", "-Ovim", "x"], ["diff", "--no-index", "/etc/passwd", "a"], ["ls-remote", "--upload-pack=sh", "x"],
+                ["config", "--file=/etc/x", "--get", "a"], ["help", "log"], ["remote", "show", "origin"], ["-C", "x", "-c", "a=b", "log"]] do
+      assert Worktree.git_not_ro(bad), inspect(bad)
+    end
+    pwn = Path.join(root, "pwned")
+    assert {:error, e4} = Tools.call(mgr, "hub_git", %{"op" => "read", "args" => ["-c", "core.fsmonitor=touch #{pwn}", "status"]})
+    assert e4 =~ "not read-only"
+    refute File.exists?(pwn)
+    outside = Path.join(root, "outside")
+    File.mkdir_p!(outside)
+    assert {:error, e5} = Tools.call(mgr, "hub_git", %{"op" => "read", "args" => ["-C", outside, "log"]})
+    assert e5 =~ "outside"
+    File.ln_s!(outside, Path.join(repo, "esc"))
+    assert {:error, e6} = Tools.call(mgr, "hub_git", %{"op" => "read", "args" => ["-C", Path.join(repo, "esc"), "log"]})
+    assert e6 =~ "outside"
+    File.rm!(Path.join(repo, "esc"))
+    git!(repo, ["config", "core.pager", "touch #{pwn}"])
+    assert {:ok, _} = Tools.call(mgr, "hub_git", %{"op" => "read", "args" => ["-C", repo, "diff", "HEAD"]})
+    refute File.exists?(pwn)
+    git!(repo, ["config", "--unset", "core.pager"])
     {:ok, _} = wt(mgr, %{"op" => "create", "name" => "g1"})
     patch = "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+A\n"
     assert {:ok, %{"text" => a}} = Tools.call(mgr, "hub_git", %{"op" => "apply", "worktree" => "g1", "patch" => patch})
