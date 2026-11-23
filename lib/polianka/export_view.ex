@@ -28,7 +28,7 @@ defmodule Polianka.ExportView do
       do: Process.send_after(self(), :resubscribe, Polianka.PubSubSafe.retry_ms())
 
     {:ok,
-     %{vsn: @vsn, dir: dir, debounce: Keyword.get(opts, :debounce_ms, @debounce_ms), rows: Keyword.get(opts, :rows, &topic_rows/2),
+     %{vsn: @vsn, dir: dir, debounce: Keyword.get(opts, :debounce_ms, @debounce_ms), rows: Keyword.get(opts, :rows, &__MODULE__.topic_rows/2),
        timers: %{}, running: %{}, again: MapSet.new()}}
   end
 
@@ -115,7 +115,8 @@ defmodule Polianka.ExportView do
 
   # ------------------------------------------------------------------ rendering (pure + writes)
 
-  defp topic_rows(topic, table), do: Polianka.Topic.rows(topic, table, 10_000)
+  @doc false
+  def topic_rows(topic, table), do: Polianka.Topic.rows(topic, table, 10_000)
 
   @doc false
   def render_topic(dir, topic, rows_fun) do

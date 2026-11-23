@@ -1,0 +1,142 @@
+defmodule Polianka.HotLoad.StateShapeTest do
+  @moduledoc """
+  R6: a long-lived process must not keep a local (anonymous) fun in its state. A local fun
+  points at the module version that created it; after two hot loads that code is purged and
+  calling the fun raises `:badfun`. External captures (`&Mod.fun/arity`) and `{m, f, a}`
+  resolve by name at call time and survive.
+
+  For every GenServer / gen_statem in lib/ this either builds the init state from typical
+  opts (calling `init/1` in a throwaway process) and asserts no local fun is reachable in it,
+  or lists the module as an exception with the reason (see docs/hot-load-audit.md).
+  """
+  use ExUnit.Case, async: false
+
+  @lib Path.expand("../../lib", __DIR__)
+
+  # module => why init/1 is not run here (it opens sockets, named tables, sqlite files or
+  # needs a live supervision tree); each was audited by reading init/1 and its callers
+  @exceptions %{
+    Polianka.Edge.Runtime => "opens runtime.db, starts the edge tree; state :o holds only atoms/MFA (audited)",
+    Polianka.Session.Server => "gen_statem with ports/budget registry; Data holds no funs (audited)",
+    Polianka.Store => "sqlite spike store, no funs in state",
+    Polianka.Rollback => "sqlite file; state is conn/flags only",
+    Polianka.Worktrees.Repo => "runs git; queued serial jobs are closures (documented exception, short-lived)",
+    Polianka.Worktrees.Dirty => "named ETS table; state %{running: %{}}",
+    Polianka.Jcode.Conn => "registers with Session.Budget; state is sock/buf/ints",
+    Polianka.Edge.Runtime.JobsFeed => "starts Polianka.Jobs; passes &HostDeps.emit/4 (external)",
+    Polianka.Search => "opens search.db and subscribes; state holds no funs",
+    Polianka.Core.LinkListener => "listens on TCP and creates a named ETS table",
+    Polianka.Core.ToolHandler => "replays the event store; only fun is &EventStore.checkpoint_get/2 (external)",
+    PoliankaWeb.Presence => "web tree; default ping is a local capture: see var/hlsafe-glue.diff",
+    PoliankaWeb.SessionLive.LiveText => "named ETS table; state holds no funs",
+    Polianka.GitLock => "registered singleton name; state maps only",
+    Polianka.Edge.Link => "connects TCP and starts an interval timer; state holds no funs",
+    Polianka.EdgeLink.Client => "opens edge sqlite and connects; :command_handler is &Runtime.handle/1 (external)",
+    Polianka.EdgeLink.Core => "opens the blob mirror on the event store",
+    Polianka.Egress.Listener => "listens on a unix socket; default on_event is external (asserted below)",
+    Polianka.EventStore => "owns core.db; state holds no funs",
+    Polianka.EventStore.ReadPool => "spawns sqlite reader processes",
+    Worker => "Polianka.EventStore.ReadPool.Worker (nested defmodule Worker): sqlite reader, no funs",
+    Polianka.Local.Listener => "listens on a unix socket; acceptor is a spawned process, not state",
+    Polianka.Pi.Adapter => "spawns an OS process; state is port/os/log",
+    Polianka.BuildSlots.TestCache => "opens a named dets table",
+    Polianka.SlowLog => "attaches telemetry with &handle_event/4 (external); persistent_term ctx has no funs",
+    Polianka.Topic.Server => "needs the topic registry/store; state audited: only data and refs",
+  }
+
+  defp local_funs(term, path \\ [])
+  defp local_funs(f, path) when is_function(f) do
+    if Function.info(f, :type) == {:type, :external}, do: [], else: [{Enum.reverse(path), f}]
+  end
+  defp local_funs(%{} = m, path), do: Enum.flat_map(Map.to_list(m), fn {k, v} -> local_funs(k, path) ++ local_funs(v, [k | path]) end)
+  defp local_funs(l, path) when is_list(l), do: l |> Enum.with_index() |> Enum.flat_map(fn {v, i} -> local_funs(v, [i | path]) end)
+  defp local_funs(t, path) when is_tuple(t), do: local_funs(Tuple.to_list(t), path)
+  defp local_funs(_, _), do: []
+
+  # run init/1 in a throwaway process (it may trap exits, send itself messages, start timers)
+  defp init_state(mod, arg) do
+    task = Task.async(fn ->
+      r = mod.init(arg)
+      st = case r do
+        {:ok, st} -> st
+        {:ok, st, _} -> st
+        other -> flunk("#{inspect(mod)}.init returned #{inspect(other)}")
+      end
+      st
+    end)
+    Task.await(task, 10_000)
+  end
+
+  defp tmp(name) do
+    d = Path.join(System.tmp_dir!(), "hl_state_#{name}_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(d)
+    on_exit(fn -> File.rm_rf(d) end)
+    d
+  end
+
+  defp assert_no_local_funs(mod, st) do
+    assert local_funs(st) == [], "#{inspect(mod)} keeps local funs in state: #{inspect(local_funs(st))}"
+  end
+
+  test "typical init states hold no local funs" do
+    cases = [
+      {Polianka.Admission, []},
+      {Polianka.Broker, [data_dir: tmp("broker")]},
+      {Polianka.Broker, Polianka.Broker.Glue.broker_opts(data_dir: tmp("broker2"))},
+      {Polianka.Session.Budget, [id: "s1"]},
+      {Polianka.ExportView, [dir: tmp("export"), subscribe: false]},
+      {Polianka.Keeper, {Supervisor.child_spec({Agent, fn -> :ok end}, []) |> Map.put(:start, {Agent, :start_link, [Map, :new, []]}), []}},
+      {Polianka.BuildSlots.Pool, [root: tmp("slots"), k: 2]},
+      {Polianka.EventStore.Watch, []},
+      {Polianka.EventStore.BlobMirror, [src: tmp("bsrc"), dst: tmp("bdst")]},
+      {Polianka.Root.DevRepo, {tmp("devrepo"), []}},
+      {Polianka.Jobs, [node: "n1", jcode_home: tmp("jhome"), tmpdir: tmp("jtmp")]},
+      {Polianka.Local.Conn, []},
+      {Polianka.Actions.Server, [repo: tmp("actions")]},
+      {Polianka.Pi.Conn, [id: "pi1", home: tmp("pihome")]},
+      {Polianka.Root.Server, [dir: tmp("root"), topic: "hl-state-#{System.unique_integer([:positive])}"]},
+      {Polianka.Watches.Watch, [w: %{}, hub: self(), cfg: %{now: &Polianka.Watches.now_ms/0}, first_check: true]},
+      {Polianka.Watches.Hub, [cfg: %{tick_ms: 60_000, now: &Polianka.Watches.now_ms/0}, dsup: self()]}
+    ]
+
+    for {mod, arg} <- cases, do: assert_no_local_funs(mod, init_state(mod, arg))
+  end
+
+  test "default callbacks are external captures" do
+    for f <- [&Polianka.Egress.Listener.ignore_event/1, &Polianka.Jobs.noop_emit/4, &Polianka.Jobs.now_ms/0,
+              &Polianka.Broker.ok2/2, &Polianka.Broker.none1/1, &Polianka.Session.Budget.now/0,
+              &Polianka.ExportView.topic_rows/2],
+        do: assert(Function.info(f, :type) == {:type, :external})
+  end
+
+  test "struct state code_change fills fields added since the old code" do
+    old = %{__struct__: Polianka.Keeper, spec: nil, pid: nil, mref: nil, started_at: nil}
+    assert {:ok, %Polianka.Keeper{fails: 0, base: 500}} = Polianka.Keeper.code_change(1, old, [])
+    old = Map.delete(struct(Polianka.Local.Conn), :hello)
+    assert {:ok, %Polianka.Local.Conn{hello: nil}} = Polianka.Local.Conn.code_change(1, old, [])
+    old = Map.delete(struct(Polianka.Pi.Conn), :gen)
+    assert {:ok, %Polianka.Pi.Conn{} = st} = Polianka.Pi.Conn.code_change(1, old, [])
+    assert Map.has_key?(st, :gen)
+    old = Map.delete(struct(Polianka.Root.Server.State), :export_t)
+    assert {:ok, %Polianka.Root.Server.State{export_t: nil}} = Polianka.Root.Server.code_change(2, old, [])
+  end
+
+  test "every long-lived process in lib/ is checked or a documented exception" do
+    checked = MapSet.new([Polianka.Admission, Polianka.Broker, Polianka.Session.Budget, Polianka.ExportView,
+      Polianka.Keeper, Polianka.BuildSlots.Pool, Polianka.EventStore.Watch, Polianka.EventStore.BlobMirror,
+      Polianka.Root.DevRepo, Polianka.Jobs, Polianka.Local.Conn, Polianka.Actions.Server, Polianka.Pi.Conn,
+      Polianka.Root.Server, Polianka.Watches.Watch, Polianka.Watches.Hub])
+
+    found =
+      for f <- Path.wildcard(Path.join(@lib, "**/*.ex")),
+          src = File.read!(f),
+          [_, mod] <- Regex.scan(~r/defmodule\s+([\w.]+)\s+do(?:(?!defmodule).)*?(?:use GenServer|@behaviour :gen_statem)/s, src),
+          do: Module.concat([mod])
+
+    missing = Enum.reject(found, &(&1 in checked or Map.has_key?(@exceptions, &1)))
+    assert found != []
+    stale = Map.keys(@exceptions) -- found
+    assert stale == [], "exceptions for modules that are not processes: #{inspect(stale)}"
+    assert missing == [], "unaudited processes: #{inspect(missing)} (add a case or an exception + docs/hot-load-audit.md row)"
+  end
+end

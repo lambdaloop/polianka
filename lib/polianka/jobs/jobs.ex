@@ -17,14 +17,20 @@ defmodule Polianka.Jobs do
   def progress(s, f), do: GenServer.cast(s, {:progress, f})
   def resync(s), do: GenServer.call(s, :resync)
 
+  # defaults are external captures: they live in state across hot loads
+  @doc false
+  def noop_emit(_, _, _, _), do: :ok
+  @doc false
+  def now_ms, do: System.system_time(:millisecond)
+
   @impl true
   def init(o) do
     st = %{
       node: Keyword.fetch!(o, :node),
       home: o[:jcode_home] || Path.join(System.user_home!(), ".jcode"),
       tmp: o[:tmpdir] || System.tmp_dir!(),
-      emit: o[:emit] || fn _, _, _, _ -> :ok end,
-      now: o[:now] || fn -> System.system_time(:millisecond) end,
+      emit: o[:emit] || (&__MODULE__.noop_emit/4),
+      now: o[:now] || (&__MODULE__.now_ms/0),
       resync_ms: o[:resync_ms] || 10_000,
       tail_ms: o[:tail_ms] || 5_000,
       env: o[:env] || System.get_env(),

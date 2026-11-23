@@ -306,6 +306,12 @@ defmodule Polianka.Broker do
 
   # ------------------------------------------------------------------ server
 
+  # default callbacks as external captures: a closure kept in state breaks after two hot loads
+  @doc false
+  def ok2(_, _), do: :ok
+  @doc false
+  def none1(_), do: []
+
   @impl true
   def init(opts) do
     dir = Path.join(Keyword.fetch!(opts, :data_dir), "broker")
@@ -313,13 +319,13 @@ defmodule Polianka.Broker do
 
     st = %{
       dir: dir,
-      deliver: Keyword.get(opts, :deliver, fn _, _ -> :ok end),
-      grants: Keyword.get(opts, :grants, fn _ -> [] end),
+      deliver: Keyword.get(opts, :deliver, &__MODULE__.ok2/2),
+      grants: Keyword.get(opts, :grants, &__MODULE__.none1/1),
       roots: Keyword.get(opts, :writable_roots, []),
       timeout_ms: Keyword.get(opts, :timeout_ms, @timeout_ms),
       exec: Keyword.get(opts, :exec, &Runner.default_exec/2),
-      create_grant: Keyword.get(opts, :create_grant, fn _, _ -> :ok end),
-      emit: Keyword.get(opts, :emit, fn _, _ -> :ok end),
+      create_grant: Keyword.get(opts, :create_grant, &__MODULE__.ok2/2),
+      emit: Keyword.get(opts, :emit, &__MODULE__.ok2/2),
       home: Keyword.get_lazy(opts, :home, &System.user_home!/0),
       recs: %{},
       tasks: %{}

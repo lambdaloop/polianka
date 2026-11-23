@@ -49,7 +49,7 @@ defmodule Polianka.Session.Budget do
   end
 
   @impl true
-  def init(opts), do: {:ok, %{vsn: 2, id: opts[:id], fails: [], gen: 0, roles: MapSet.new(), counted: -1, mons: %{}, now: opts[:now] || &now/0}}
+  def init(opts), do: {:ok, %{vsn: 2, id: opts[:id], fails: [], gen: 0, roles: MapSet.new(), counted: -1, mons: %{}, now: opts[:now] || (&__MODULE__.now/0)}}
 
   @impl true
   # a role seen twice means the pair was restarted: a new generation
@@ -105,5 +105,6 @@ defmodule Polianka.Session.Budget do
     end
   end
 
-  defp now, do: System.monotonic_time(:millisecond)
+  @doc false
+  def now, do: System.monotonic_time(:millisecond)
 end
