@@ -110,7 +110,7 @@ defmodule Polianka.Tools.Worktree do
         dir = if args["repo"], do: Path.expand(to_string(args["repo"]), cwd), else: cwd
         w = create(ctx, %{name: s(args["name"]), base: args["base"], purpose: args["purpose"], owner: sid, cwd: dir})
         path = w["path"]
-        {"Worktree #{w["name"]} created at #{path} (repo #{w["repo"]}) on branch #{w["branch"]} (base #{short(w["base_commit"])}). It is writable now (no restart): cd #{path} and edit/test there; node_modules and hub/.pixi are linked. Commit with hub_worktree{op:\"commit\", name:\"#{w["name"]}\", message}, and when tests pass hub_worktree{op:\"land\", name:\"#{w["name"]}\", tests:\"<what you ran>\"}.",
+        {"Worktree #{w["name"]} created at #{path} (repo #{w["repo"]}) on branch #{w["branch"]} (base #{short(w["base_commit"])}). It is writable now (no restart): cd #{path} and edit/test there; node_modules, deps and hub/.pixi are linked.#{if w["seeding"], do: " _build is being seeded from a prebuilt build in the background (a few seconds): wait until #{path}/_build/.polianka-seeding is gone before mix compile/test.", else: ""} Commit with hub_worktree{op:\"commit\", name:\"#{w["name"]}\", message}, and when tests pass hub_worktree{op:\"land\", name:\"#{w["name"]}\", tests:\"<what you ran>\"}.",
          w}
 
       "commit" ->
@@ -325,8 +325,9 @@ defmodule Polianka.Tools.Worktree do
       "diff_lines" => 0, "diff_files" => 0}
     save(ctx, load(ctx) ++ [w])
     link_deps(repo, path)
+    seeding = seed_build(repo, path)
     emit(ctx, w["owner"], payload(w, "created"), "worktree #{name} created (#{purpose})")
-    Map.put(w, "from_spare", from_spare)
+    w |> Map.put("from_spare", from_spare) |> Map.put("seeding", seeding)
   end
 
   # the spare pool first (a `worktree move` + `git branch`, no checkout); git directly when
@@ -358,6 +359,68 @@ defmodule Polianka.Tools.Worktree do
           {:error, e} -> fail("git_failed", "git worktree add failed: #{detail(e)}")
         end
     end
+  end
+
+  @doc """
+  Where a mix project's prebuilt `_build` comes from: the checkout's `_build` when it has an
+  env dir, else the newest `var/build/*` lane build, else `_build_lead`. nil when none.
+  """
+  def build_source(repo) do
+    has_env = fn d -> File.dir?(d) and Enum.any?(~w(dev test), &File.dir?(Path.join([d, &1, "lib"]))) end
+    main = Path.join(repo, "_build")
+    lanes =
+      ls_dir(Path.join(repo, "var/build"))
+      |> Enum.map(&Path.join([repo, "var/build", &1]))
+      |> Enum.filter(has_env)
+      |> Enum.sort_by(&mtime/1, :desc)
+    Enum.find([main] ++ lanes ++ [Path.join(repo, "_build_lead")], has_env)
+  end
+
+  defp ls_dir(d), do: (case File.ls(d) do {:ok, l} -> l; _ -> [] end)
+  defp mtime(d), do: (case File.stat(d, time: :posix) do {:ok, s} -> s.mtime; _ -> 0 end)
+
+  @doc """
+  Seed a mix worktree's `_build` from `build_source/1` in a background task (a private copy,
+  `cp -a --reflink=auto`, 16 libs at a time: ~7 s on NFS for this hub). While it runs
+  `<wt>/_build/.polianka-seeding` exists; when done `.polianka-seeded` holds the source and ms.
+  `deps` stays a link (copying it costs 80+ s; mix compiles deps into `_build`, not `deps`).
+  Returns true when seeding started.
+  """
+  def seed_build(repo, path) do
+    src = File.exists?(Path.join(repo, "mix.exs")) and not File.exists?(Path.join(path, "_build")) and build_source(repo)
+    if src do
+      dst = Path.join(path, "_build")
+      File.mkdir_p!(dst)
+      File.write!(Path.join(dst, ".polianka-seeding"), src)
+      Task.start(fn -> do_seed(src, dst) end)
+      true
+    else
+      false
+    end
+  end
+
+  @doc false
+  def do_seed(src, dst) do
+    t0 = System.monotonic_time(:millisecond)
+    jobs =
+      for env <- ls_dir(src), env in ~w(dev test), File.dir?(Path.join([src, env, "lib"])),
+          lib <- ls_dir(Path.join([src, env, "lib"])), do: {env, lib}
+    for env <- Enum.uniq(Enum.map(jobs, &elem(&1, 0))), do: File.mkdir_p(Path.join([dst, env, "lib"]))
+    jobs
+    |> Task.async_stream(fn {env, lib} ->
+      System.cmd("cp", ["-a", "--reflink=auto", Path.join([src, env, "lib", lib]), Path.join([dst, env, "lib"])], stderr_to_stdout: true)
+    end, max_concurrency: 16, timeout: :infinity)
+    |> Stream.run()
+    ms = System.monotonic_time(:millisecond) - t0
+    File.write(Path.join(dst, ".polianka-seeded"), "#{src} #{ms} ms\n")
+    File.rm(Path.join(dst, ".polianka-seeding"))
+    Logger.info("worktree: seeded #{dst} from #{src} in #{ms} ms")
+    ms
+  rescue
+    e ->
+      File.rm(Path.join(dst, ".polianka-seeding"))
+      Logger.warning("worktree: seeding #{dst} failed: #{Exception.message(e)}")
+      0
   end
 
   # a fresh worktree has no dependencies: link them from the checkout and exclude the links

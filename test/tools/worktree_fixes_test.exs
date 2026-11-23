@@ -1,0 +1,106 @@
+defmodule Polianka.Tools.WorktreeFixesTest do
+  use ExUnit.Case, async: false
+
+  alias Polianka.Tools
+  alias Polianka.Tools.{Ctx, Worktree}
+  alias Polianka.Jcode.Daemon
+
+  setup do
+    base = Path.join(System.tmp_dir!(), "wtf_#{System.unique_integer([:positive])}") |> Path.expand()
+    repo = Path.join(base, "repo")
+    init!(repo)
+    prev = Application.get_env(:polianka, :data_dir)
+    Application.put_env(:polianka, :data_dir, Path.join(base, "data"))
+    start_supervised!(Polianka.Worktrees)
+    on_exit(fn ->
+      if prev, do: Application.put_env(:polianka, :data_dir, prev), else: Application.delete_env(:polianka, :data_dir)
+      File.rm_rf!(base)
+    end)
+    ctx = Ctx.build("s1", "t_fix", repo, "build", wt_root: base, emit: fn _, _, _, _ -> :ok end)
+    {:ok, ctx: ctx, repo: repo, base: base}
+  end
+
+  defp init!(r) do
+    File.mkdir_p!(r)
+    for a <- [~w(init -q -b main), ~w(config user.email t@t), ~w(config user.name t)], do: {_, 0} = System.cmd("git", a, cd: r)
+    File.write!(Path.join(r, "a.txt"), "a\n")
+    File.mkdir_p!(Path.join(r, ".tracked"))
+    File.write!(Path.join(r, ".tracked/keep"), "k\n")
+    {_, 0} = System.cmd("git", ~w(add -A), cd: r)
+    {_, 0} = System.cmd("git", ~w(commit -q -m init), cd: r)
+  end
+
+  defp tracked(wt), do: elem(System.cmd("git", ~w(ls-files), cd: wt), 0) |> String.split("\n", trim: true)
+
+  test "commit leaves untracked tool dirs and dot-dirs out, keeps tracked dot-dirs", %{ctx: ctx} do
+    {:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "c1"})
+    wt = Path.join([ctx.cwd, "dev", "worktrees", "c1"])
+    for {f, c} <- [{"b.txt", "b"}, {".mixhome/x", "x"}, {"_build/y", "y"}, {"var/build/z", "z"}, {".tracked/new", "n"}, {"src/node_modules/q", "q"}] do
+      File.mkdir_p!(Path.dirname(Path.join(wt, f)))
+      File.write!(Path.join(wt, f), c)
+    end
+    assert {:ok, %{"text" => t}} = Tools.call(ctx, "hub_worktree", %{"op" => "commit", "name" => "c1", "message" => "m"})
+    assert t =~ "Committed"
+    assert t =~ "Left out untracked tool dirs"
+    files = tracked(wt)
+    assert "b.txt" in files and ".tracked/new" in files
+    refute Enum.any?(files, &String.starts_with?(&1, [".mixhome", "_build", "var/build", "src/node_modules"]))
+  end
+
+  test "git_write_dirs is narrow and the sandbox grants it with the worktree dir", %{repo: repo, base: base} do
+    dirs = Worktree.git_write_dirs(repo, "t_fix")
+    g = Path.join(repo, ".git")
+    assert Path.join(g, "worktrees") in dirs and Path.join(g, "objects") in dirs
+    assert Enum.any?(dirs, &String.ends_with?(&1, "refs/heads/polianka/wt/t_fix"))
+    refute g in dirs
+    refute Path.join(g, "refs") in dirs
+    wtd = Path.join([repo, "dev", "worktrees"])
+    File.mkdir_p!(wtd)
+    inp = Polianka.Sandbox.Session.input(id: "s9", access: %{}, cwd: repo, run: Path.join(base, "run"), landlock: nil,
+      worktree_dirs: [wtd], worktree_topic: "t_fix")
+    for d <- [wtd | dirs], do: assert(d in inp.access["write"])
+  end
+
+  test "a mix worktree gets _build seeded in the background", %{ctx: ctx, repo: repo} do
+    File.write!(Path.join(repo, "mix.exs"), "")
+    for lib <- ~w(jason polianka), do: File.mkdir_p!(Path.join([repo, "_build/test/lib", lib, "ebin"]))
+    File.write!(Path.join(repo, "_build/test/lib/jason/ebin/x.beam"), "b")
+    File.mkdir_p!(Path.join(repo, "_build/prod/lib/big"))
+    assert Worktree.build_source(repo) == Path.join(repo, "_build")
+    {:ok, %{"text" => t}} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "m1"})
+    assert t =~ ".polianka-seeding"
+    b = Path.join([repo, "dev", "worktrees", "m1", "_build"])
+    Enum.find_value(1..100, fn _ -> File.exists?(Path.join(b, ".polianka-seeded")) or (Process.sleep(50) && nil) end)
+    refute File.exists?(Path.join(b, ".polianka-seeding"))
+    assert File.read!(Path.join(b, "test/lib/jason/ebin/x.beam")) == "b"
+    refute File.exists?(Path.join(b, "prod"))
+    # a private copy, not a link back to the checkout
+    refute match?({:ok, _}, File.read_link(Path.join(b, "test/lib/jason")))
+  end
+
+  test "no _build source: no seeding", %{repo: repo, base: base} do
+    File.write!(Path.join(repo, "mix.exs"), "")
+    assert Worktree.build_source(repo) == nil
+    refute Worktree.seed_build(repo, Path.join(base, "wt"))
+  end
+
+  test "per-session tool homes live in run/tmp and are seeded from the node's", %{base: base} do
+    run = Path.join(base, "run")
+    env = Map.new(Daemon.tool_home_env(run))
+    assert env["MIX_HOME"] == Path.join(run, "tmp/mix")
+    assert env["HEX_HOME"] == Path.join(run, "tmp/hex")
+    mix = Path.join(base, "nodemix")
+    hex = Path.join(base, "nodehex")
+    File.mkdir_p!(Path.join(mix, "archives"))
+    File.write!(Path.join(mix, "archives/hex.ez"), "h")
+    File.mkdir_p!(Path.join(hex, "packages/hexpm"))
+    File.write!(Path.join(hex, "packages/hexpm/jason-1.0.tar"), "t")
+    File.write!(Path.join(hex, "cache.ets"), "c")
+    Daemon.seed_tool_homes(run, %{"MIX_HOME" => mix, "HEX_HOME" => hex})
+    assert File.read!(Path.join(env["MIX_HOME"], "archives/hex.ez")) == "h"
+    assert File.read!(Path.join(env["HEX_HOME"], "cache.ets")) == "c"
+    tar = Path.join(env["HEX_HOME"], "packages/hexpm/jason-1.0.tar")
+    assert {:ok, _} = File.read_link(tar)
+    assert File.read!(tar) == "t"
+  end
+end
