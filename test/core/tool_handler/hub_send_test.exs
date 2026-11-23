@@ -74,4 +74,13 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
     refute call(h, 6, "hub_send", %{"to" => @root, "text" => "x"}, @root)["ok"]
     refute call(h, 7, "hub_send", %{"to" => "nobody", "text" => "x"}, @root)["ok"]
   end
+  test "hub_send to manager reaches the topic root; to parent the caller's parent", %{h: h} do
+    kid = child(h)
+    assert call(h, 20, "hub_send", %{"to" => "manager", "text" => "hi boss"}, kid)["ok"]
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"message" => m}}}}
+    assert m =~ "hi boss"
+    assert call(h, 21, "hub_send", %{"to" => "parent", "text" => "hi parent"}, kid)["ok"]
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"message" => m2}}}}
+    assert m2 =~ "hi parent"
+  end
 end

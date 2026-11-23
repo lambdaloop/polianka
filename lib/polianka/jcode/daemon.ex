@@ -312,7 +312,7 @@ defmodule Polianka.Jcode.Daemon do
     id = bin_id(bin)
     env = launch_env(opts, run, p)
     envs = Enum.map_join(env, " ", fn {k, v} -> "#{k}=#{shq(v)}" end)
-    unset = Enum.map_join(inherited_jcode_vars(env) ++ ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN), "", &" -u #{&1}")
+    unset = Enum.map_join(Enum.uniq(inherited_jcode_vars(env) ++ node_vars(env) ++ ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN)), "", &" -u #{&1}")
     cmd = launch_cmd(opts, bin, p, envs, unset)
     case System.cmd("sh", ["-c", cmd], stderr_to_stdout: true) do
       {_, 0} -> launched(run, p, id)
@@ -420,6 +420,16 @@ defmodule Polianka.Jcode.Daemon do
     set = MapSet.new(env, &elem(&1, 0))
     for {k, _} <- sys, String.starts_with?(k, "JCODE_"), not String.starts_with?(k, "JCODE_OPENAI_COMPAT_"),
         not MapSet.member?(set, k),
+        Regex.match?(~r/^[A-Z0-9_]+$/, k), do: k
+  end
+
+  @doc """
+  The node's own POLIANKA_* and RELEASE_* variables (data dir, ports, release
+  paths) that a session daemon must not inherit, unless launch_env sets them.
+  """
+  def node_vars(env, sys \\ System.get_env()) do
+    set = MapSet.new(env, &elem(&1, 0))
+    for {k, _} <- sys, String.starts_with?(k, ["POLIANKA_", "RELEASE_"]), not MapSet.member?(set, k),
         Regex.match?(~r/^[A-Z0-9_]+$/, k), do: k
   end
 

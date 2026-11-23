@@ -920,6 +920,20 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   defp open_ask?(ctx, id), do: g(Db.get(ctx.proj, "asks", id), "status") == "open"
 
+  # "manager" is the topic's root session and "parent" the caller's parent, as in TS
+  defp find_session(ctx, "manager") do
+    root = g(Db.get(ctx.proj, "topics", ctx.topic), "root_session")
+    (root && Db.get(ctx.proj, "sessions", root)) ||
+      Db.first(ctx.proj, "sessions", &(&1["topic"] == ctx.topic and &1["name"] == "manager"))
+  end
+
+  defp find_session(ctx, "parent") do
+    case g(Db.get(ctx.proj, "sessions", ctx.session), "parent") do
+      nil -> Db.first(ctx.proj, "sessions", &(&1["topic"] == ctx.topic and &1["name"] == "parent"))
+      p -> Db.get(ctx.proj, "sessions", p)
+    end
+  end
+
   defp find_session(ctx, to) when is_binary(to) do
     Db.get(ctx.proj, "sessions", to) ||
       Db.first(ctx.proj, "sessions", &(&1["topic"] == ctx.topic and &1["name"] == to))

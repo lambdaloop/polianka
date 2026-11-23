@@ -95,6 +95,12 @@ defmodule Polianka.Jcode.DaemonTest do
     assert Polianka.Jcode.Daemon.inherited_jcode_vars(env, sys) == ["JCODE_DEBUG_CONTROL"]
   end
 
+  test "the daemon drops the node's POLIANKA_ and RELEASE_ variables" do
+    env = [{"POLIANKA_SANDBOX", "code_rw"}]
+    sys = %{"POLIANKA_DATA" => "/d", "POLIANKA_PORT" => "8442", "RELEASE_ROOT" => "/r", "POLIANKA_SANDBOX" => "x", "PATH" => "/bin"}
+    assert Enum.sort(Polianka.Jcode.Daemon.node_vars(env, sys)) == ["POLIANKA_DATA", "POLIANKA_PORT", "RELEASE_ROOT"]
+  end
+
   test "the daemon env matches the TS host settings" do
     env = Polianka.Jcode.Daemon.launch_env([home: "/h", edge: "e"], "/r", %{api: "/a", main: "/m"})
     for kv <- [{"JCODE_DISABLE_TELEMETRY", "1"}, {"JCODE_INSTALL_DIR", ""},
