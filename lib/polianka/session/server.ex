@@ -327,6 +327,13 @@ defmodule Polianka.Session.Server do
     {:keep_state, queue_update(d), [{:reply, from, :ok}]}
   end
 
+  # a turn jcode started itself (TUI prompt, swarm/background wake) is running: queue, never collide
+  def handle_event({:call, from}, {:send_message, text}, :idle, d) when is_map_key(d, :foreign_turn) and :erlang.map_get(:foreign_turn, d) == true do
+    d = %{d | follow_ups: :queue.in(text, d.follow_ups)}
+    write_state(d, :idle)
+    {:keep_state, queue_update(d), [{:reply, from, :ok}]}
+  end
+
   # J10: follow-ups held after a Stop go first, this message joins them (TS send: flush, then send)
   def handle_event({:call, from}, {:send_message, msg}, :idle, d) when d.follow_ups != {[], []} do
     d = Map.delete(%{d | follow_ups: :queue.in(msg, d.follow_ups)}, :held)

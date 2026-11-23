@@ -57,4 +57,18 @@ defmodule Polianka.Session.BusyReattachTest do
     wait(fn -> List.last(configs(h)) == new end)
     wait(fn -> Server.read_tools(home, id) == new end)
   end
+
+  defp sends(h), do: for(%{"req" => "send_message"} = f <- FakeHarness.frames(h), do: f)
+
+  test "a send while jcode runs a turn it started itself waits for that turn" do
+    {id, h} = boot([])
+    jsid = Server.info(id).jsid
+    :ok = FakeHarness.push(h, %{ev: "text_delta", session_id: jsid, text: "woken by a background task"})
+    wait(fn -> Map.get(:sys.get_state(Polianka.Session.Server.via(id)) |> elem(1), :foreign_turn) == true end)
+    :ok = Server.send_message(id, "hub message")
+    Process.sleep(100)
+    assert sends(h) == []
+    :ok = FakeHarness.push(h, %{ev: "turn_done", session_id: jsid})
+    wait(fn -> length(sends(h)) == 1 end)
+  end
 end
