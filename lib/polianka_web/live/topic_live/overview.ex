@@ -29,7 +29,11 @@ defmodule PoliankaWeb.TopicLive.Overview do
                last: s["last_update_at"] || s["updated_at"]}}
       end)
 
-    %{stats: stats, claims: claims, decisions: decisions(raw[:ledger] || [], names)}
+    stale =
+      for l <- PoliankaWeb.ReportLive.Links.uses(raw[:results] || [], raw[:posts] || []), PoliankaWeb.ReportLive.Links.stale?(l),
+          do: %{at: l.at, node: l.from, text: "#{names[l.from] || "a session"} #{PoliankaWeb.ReportLive.Links.stale_line(l)}"}
+
+    %{stats: stats, claims: claims, decisions: decisions(raw[:ledger] || [], names), stale: stale}
   end
 
   @doc "Stat line of a session row: \"2 claims · 3 commits · 4/5\" (empty parts dropped)."

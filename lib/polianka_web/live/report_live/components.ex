@@ -506,6 +506,7 @@ defmodule PoliankaWeb.ReportLive.Components do
     <div :if={@c.method not in [nil, ""]} class="p-cls"><div class="rp-k">Method</div><div class="md">{Md.html(@c.method)}</div></div>
     <div :if={@c.ruled_out != []} class="p-cls"><div class="rp-k">Ruled out</div><ul class="rp-list"><li :for={x <- @c.ruled_out}>{x}</li></ul></div>
     <div :if={@c.v > 1} class="p-cls"><div class="rp-k">Revisions</div><ul class="rp-list p-revs"><li :for={x <- Enum.reverse(@c.versions)}><b>v{x.v}</b> <time datetime={x.at}>{hm(x.at)}</time>{if x.kind, do: " · #{x.kind}"}{if x.reason, do: ": #{x.reason}"} <span class="muted">· {x.claim}</span></li></ul></div>
+    <div :if={(@c[:used_by] || []) != []} class="p-cls p-used muted small" id="p-used">Used by: {Enum.join(@c[:used_by], " · ")}</div>
     </div>
     """
   end

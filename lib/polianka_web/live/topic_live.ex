@@ -313,6 +313,9 @@ defmodule PoliankaWeb.TopicLive do
           <button :if={@cursor} class="btn" phx-click="more" id="feed-more">Older</button>
         </section>
       </div>
+      <div :if={@ov && (@ov[:stale] || []) != []} class="ov-stale" id="ov-stale">
+        <p :for={l <- @ov.stale} class="small muted ov-sl"><a href={"/n/#{l.node}/report"}>{l.text}</a></p>
+      </div>
       <PoliankaWeb.ReportLive.Components.claims :if={@ov && @ov.claims != []} cl={@ov.claims} small={true} />
       <.decisions :if={@ov && @ov.decisions != []} ds={@ov.decisions} />
     </div>
