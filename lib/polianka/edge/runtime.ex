@@ -224,6 +224,29 @@ defmodule Polianka.Edge.Runtime do
     {:reply, reply, st}
   end
 
+  # J29 (TS jcode-host deliver): a root-injected custom message, deduped by msg_id; triggerTurn false
+  # goes in without a reply (jcode send_message no_reply), else it joins the turn or starts one.
+  # The hub gets a custom transcript entry (c_<msg_id>) and an input.delivered ack.
+  def handle_call({:custom_deliver, sid, f}, _f, st) do
+    s = st.sessions[sid]
+    id = to_string(f["msg_id"] || "m_#{System.unique_integer([:positive])}")
+    seen = (s && s["custom_seen"]) || []
+    cond do
+      s == nil -> {:reply, {:error, :unknown_session}, st}
+      id in seen -> {:reply, {:ok, %{"msg_id" => id, "dup" => true}}, st}
+      not live?(st, sid) -> {:reply, {:error, :not_live}, st}
+      true ->
+        m = mod(st)
+        ct = to_string(f["customType"] || f["custom_type"] || "polianka")
+        text = "[#{ct}] #{f["content"]}"
+        run(st, fn -> custom_send(m, sid, text, f["triggerTurn"] != false) end)
+        at = DateTime.utc_now() |> DateTime.to_iso8601()
+        publish(st, s, "custom", %{"id" => id, "custom_type" => ct, "text" => to_string(f["content"]), "ts" => at})
+        publish(st, s, "input.delivered", %{"msg_id" => id, "at" => at, "how" => if(f["triggerTurn"] == false, do: "no_reply", else: "steer")})
+        {:reply, {:ok, %{"msg_id" => id, "at" => at}}, update(st, sid, %{"custom_seen" => Enum.take(seen ++ [id], -200)})}
+    end
+  end
+
   def handle_call({:host_cwd, o}, _f, st), do: {:reply, get_in(st.sessions, [o, "cwd"]), st}
   def handle_call({:hosts, topic}, _f, st), do: {:reply, st.hosts[topic], st}
 
@@ -382,6 +405,15 @@ defmodule Polianka.Edge.Runtime do
       {:reply, :pending_resume, st}
     end
   end
+
+  @doc false
+  def custom_send(m, sid, text, false), do: m.request(sid, %{req: "send_message", content: text, no_reply: true})
+  def custom_send(m, sid, text, true) do
+    if idle?(m, sid), do: m.send_message(sid, text), else: m.request(sid, %{req: "soft_interrupt", content: text, urgent: false})
+  end
+
+  @doc "J29: deliver a root custom message (`msg_id`, `customType`, `content`, `triggerTurn`) to a session."
+  def deliver_custom(server \\ __MODULE__, sid, f), do: GenServer.call(server, {:custom_deliver, sid, f}, @call_ms)
 
   defp host_note(st, m, sid, text, wake?) do
     if live?(st, sid) do
@@ -1804,6 +1836,7 @@ defmodule Polianka.Edge.Runtime do
 
   @doc false
   def root_deliver(m, sid, text, "steer"), do: m.request(sid, %{req: "soft_interrupt", content: text, urgent: false})
+  def root_deliver(m, sid, text, "no_reply"), do: custom_send(m, sid, text, false)
   def root_deliver(m, sid, text, _how), do: m.send_message(sid, text)
 
   defp topic_root(st, topic), do: Enum.find(Map.values(st.sessions), &(&1["topic"] == topic and &1["role"] in ["manager", "root"]))
