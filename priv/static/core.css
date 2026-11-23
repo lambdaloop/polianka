@@ -2828,3 +2828,17 @@ dialog.cdlg.rp-diffdlg{width:min(980px,96vw);max-width:96vw;max-height:90vh}
 .rp-fb .fb-why{color:var(--muted)}
 .rp-fb .fb-who{flex:0 0 auto;font-size:12px;color:var(--muted)}
 .rp-fb .fb-who.fb-as{color:#b26a00}
+
+/* Topic Overview (spec 2.3): small claim rows, session stats, decisions */
+.rp-cls.sm{margin-top:18px}
+.rp-cls.sm .cl{grid-template-columns:170px 1fr;gap:14px;padding:10px 4px}
+.rp-cls.sm .cl.nomedia{grid-template-columns:1fr}
+.rp-cls.sm .cl .cf img,.rp-cls.sm .cl .cf video{width:170px;max-height:120px}
+.rp-cls.sm .cl .tt{font-size:15px}
+.rp-cls .cl.narrow{opacity:.6}
+.ht-row .ht-stat{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+.ov-dec{margin-top:18px}
+.ov-dec .fb-row{display:flex;gap:12px;justify-content:space-between;align-items:baseline;padding:7px 4px;border-bottom:1px solid var(--line,#e5e5e5)}
+.ov-dec .fb-t{min-width:0}
+.ov-dec .fb-x{white-space:nowrap;flex:0 0 auto}
+.ov-dec .ov-as .fb-t{color:var(--muted,#888)}
