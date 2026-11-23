@@ -61,6 +61,9 @@ defmodule Polianka.Tools.Worktree do
     {:ok, %{"text" => text, "details" => details}}
   rescue
     e in Fail -> {:error, "#{e.code}: #{e.message}"}
+    e -> {:error, "internal: #{Exception.message(e)}"}
+  catch
+    k, e -> {:error, "internal: #{k} #{inspect(e, limit: 8)}"}
   end
 
   defp fail(code, msg), do: raise(Fail, code: code, message: msg)
@@ -226,11 +229,24 @@ defmodule Polianka.Tools.Worktree do
     do: (name != "" && get(ctx, name)) || fail("not_found", "no worktree named #{if name == "", do: "(none)", else: name}: create one first (hub_spawn a build session, which gets its own) or use hub_worktree{op:\"list\"} via a session; hub_git never writes main")
 
   defp update(ctx, name, patch) do
-    list = load(ctx)
-    i = Enum.find_index(list, &(&1["name"] == name)) || fail("not_found", "no worktree named #{name}")
-    e = Map.merge(Enum.at(list, i), patch)
-    save(ctx, List.replace_at(list, i, e))
-    e
+    mutate(ctx, fn list ->
+      i = Enum.find_index(list, &(&1["name"] == name)) || fail("not_found", "no worktree named #{name}")
+      e = Map.merge(Enum.at(list, i), patch)
+      {List.replace_at(list, i, e), e}
+    end)
+  end
+
+  @doc """
+  Serialized read-modify-write of the registry: `fun.(list) -> {new_list, result}`, under a
+  node-wide lock per registry file so concurrent sessions never lose each other's entries.
+  """
+  def mutate(ctx, fun) do
+    f = reg_file(ctx)
+    :global.trans({{__MODULE__, f}, self()}, fn ->
+      {list, r} = fun.(load(ctx))
+      save(ctx, list)
+      r
+    end, [node()], :infinity)
   end
 
   defp repo_of(ctx, w), do: w["repo"] || main_checkout(root(ctx)) || root(ctx)
@@ -310,24 +326,64 @@ defmodule Polianka.Tools.Worktree do
     if get(ctx, name), do: fail("exists", "worktree #{name} already exists (hub_worktree{op:\"list\"})")
     repo = resolve_repo(ctx, a[:cwd])
     path = Path.join(wt_dir(repo), name)
-    if File.exists?(path), do: fail("exists", "#{path} already exists on disk")
+    branch = branch_of(ctx, name)
+    # idempotent: a tree left on disk by an earlier create that died before registering
+    # (same path, on this topic's branch for the name) is re-registered, not refused
+    adopt = File.exists?(path) and tree_branch(path) == branch
+    if File.exists?(path) and not adopt, do: fail("exists", "#{path} already exists on disk")
     b = a[:base] || "HEAD"
     base =
       case Git.run(repo, ["rev-parse", "--verify", b <> "^{commit}"], timeout: 10_000) do
         {:ok, o} -> String.trim(o)
         {:error, e} -> fail("bad_base", "base #{b} is not a commit: #{detail(e)}")
       end
-    branch = branch_of(ctx, name)
+    base = if adopt, do: merge_base(repo, path, base), else: base
     File.mkdir_p!(wt_dir(repo))
-    from_spare = add_tree(ctx, repo, path, branch, base)
+    from_spare =
+      if adopt do
+        false
+      else
+        try do
+          add_tree(ctx, repo, path, branch, base)
+        rescue
+          e in Fail -> reraise e, __STACKTRACE__
+          e -> fail("git_failed", "creating the worktree failed: #{Exception.message(e)}")
+        catch
+          k, e -> fail("git_failed", "creating the worktree failed: #{k} #{inspect(e, limit: 8)}")
+        end
+      end
     w = %{"name" => name, "path" => path, "branch" => branch, "base_commit" => base, "owner" => a[:owner], "purpose" => purpose,
       "created_at" => DateTime.utc_now() |> DateTime.to_iso8601(), "repo" => repo, "last_commit" => nil, "suggestion" => nil,
       "diff_lines" => 0, "diff_files" => 0}
-    save(ctx, load(ctx) ++ [w])
+    mutate(ctx, fn list ->
+      if Enum.any?(list, &(&1["name"] == name)), do: fail("exists", "worktree #{name} already exists (hub_worktree{op:\"list\"})")
+      {list ++ [w], :ok}
+    end)
     link_deps(repo, path)
     seeding = seed_build(repo, path)
     emit(ctx, w["owner"], payload(w, "created"), "worktree #{name} created (#{purpose})")
     w |> Map.put("from_spare", from_spare) |> Map.put("seeding", seeding)
+  end
+
+  defp tree_branch(path) do
+    case Git.run(path, ["rev-parse", "--abbrev-ref", "HEAD"], timeout: 10_000) do
+      {:ok, o} -> String.trim(o)
+      _ -> nil
+    end
+  end
+
+  defp merge_base(repo, path, base) do
+    case Git.run(repo, ["merge-base", base, tree_head(path) || base], timeout: 10_000) do
+      {:ok, o} -> String.trim(o)
+      _ -> base
+    end
+  end
+
+  defp tree_head(path) do
+    case Git.run(path, ["rev-parse", "HEAD"], timeout: 10_000) do
+      {:ok, o} -> String.trim(o)
+      _ -> nil
+    end
   end
 
   # the spare pool first (a `worktree move` + `git branch`, no checkout); git directly when
@@ -976,7 +1032,7 @@ defmodule Polianka.Tools.Worktree do
       end
       safe(fn -> Polianka.Worktrees.Dirty.forget(w["path"]) end)
       deleted = branch_safe_to_delete?(repo, w) and match?({:ok, 0, _}, Git.code(repo, ["branch", "-D", w["branch"]]))
-      save(ctx, Enum.reject(load(ctx), &(&1["name"] == name)))
+      mutate(ctx, fn list -> {Enum.reject(list, &(&1["name"] == name)), :ok} end)
       emit(ctx, node || w["owner"], payload(w, "removed", %{"dirty" => dirty != [], "branch_deleted" => deleted}),
         "worktree #{name} removed#{if dirty != [], do: " (uncommitted work discarded)", else: ""}")
       %{removed: true, branch_deleted: deleted, dirty: dirty != []}
