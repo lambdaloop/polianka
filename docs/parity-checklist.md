@@ -146,7 +146,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J45 | Capability check session_tool_gate | partial | minor | host-session | done c3c8902 (+glue config) |
 | J46 | Initial model/thinking/name on spawn | partial | minor | host-session | done 6f9d18c |
 | J47 | saveSessionWhenFree (mark saved, retry on busy) | missing | minor | host-session | done 799b61f |
-| J55 | Startup phase timings | partial | minor | host-session | left: not reviewed this lane |
+| J55 | Startup phase timings | done 55ecd93 | minor | host-session | left: not reviewed this lane | Root.Server timings: root_started/state_loaded/manager_ready |
 | J56 | Root: topic slug, hub.json create, topic.json identity | partial | minor | host-session | left: not reviewed this lane |
 | J6 | cmd_id claim (idempotent sends) | partial | minor | host-session | done 44746e9 |
 | J62 | Root: catalog reload on runtime_info push | missing | minor | host-session | left: not reviewed this lane (no runtime_info/catalog push in elixir found) |
