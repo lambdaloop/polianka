@@ -58,13 +58,10 @@ defmodule PoliankaWeb.AuditUITest do
     {:ok, conn: build_conn()}
   end
 
-  test "results: accept, request review, undo review", %{conn: conn} do
+  test "results: no accept/review buttons (accepted by default), undo review", %{conn: conn} do
     {:ok, view, _} = live_isolated(conn, PoliankaWeb.ResultsLive, session: %{"tid" => "t1", "tab" => "all"})
-    view |> element("#accept-r1") |> render_click()
-    assert_received {:accept, "r1", "t1"}
-    refute has_element?(view, "#accept-r2")
-    view |> element("#rreview-r1") |> render_click()
-    assert_received {:rreview, "r1"}
+    refute has_element?(view, "#accept-r1")
+    refute has_element?(view, "#rreview-r1")
     assert view |> element("#unreview-r2") |> render_click() =~ "Review cleared."
     assert_received {:review, "r2", "unreview"}
   end
