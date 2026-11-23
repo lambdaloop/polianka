@@ -95,6 +95,24 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
     refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
   end
 
+  test "report.json outputs: result heads with supersede chains, posts, asks (reports.ts outputsOf)", %{h: h, folder: folder} do
+    kid = spawn_kid(h, 1, %{"name" => "kid"})
+    r1 = call(h, 2, "hub_result", %{"claim" => "first take"}, kid)
+    assert r1["ok"], inspect(r1)
+    id1 = Db.first(proj(h), "results", &(&1["node"] == kid))["id"]
+    assert call(h, 3, "hub_result", %{"claim" => "better take", "supersedes" => id1}, kid)["ok"]
+    assert call(h, 4, "hub_post", %{"takeaway" => "a side note"}, kid)["ok"]
+    a = call(h, 5, "hub_ask", %{"takeaway" => "which way?", "options" => [%{"label" => "a"}, %{"label" => "b"}]}, kid)
+    assert a["ok"], inspect(a)
+    assert call(h, 6, "report_update", %{"result" => "done"}, kid)["ok"]
+    assert call(h, 7, "contact_parent", %{"reason" => "done", "message" => "x"}, kid)["ok"]
+    out = JSON.decode!(File.read!(Path.join([folder, "dev/sessions/kid", "report.json"])))["outputs"]
+    assert [%{"claim" => "better take", "older" => [^id1]}] = out["results"]
+    assert [%{"takeaway" => "a side note", "level" => "fyi", "attachments" => 0}] = out["posts"]
+    assert [%{"takeaway" => "which way?", "status" => "open"}] = out["asks"]
+    assert out["actions"] == [] and out["commits"] == []
+  end
+
   test "a hand-written report.json wins and is not overwritten", %{h: h, folder: folder, store: store} do
     kid = spawn_kid(h, 1, %{"name" => "kid", "role" => "builder"})
     path = Path.join([folder, "dev/sessions/kid", "report.json"])

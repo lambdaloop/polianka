@@ -311,6 +311,8 @@ defmodule Polianka.Edge.Runtime do
   end
 
   def handle_info({:spawned, sid, attrs}, st) do
+    # paused/stopped while it was starting: that wins over the late "live"
+    attrs = if attrs["status"] == "live" and get_in(st.sessions, [sid, "status"]) in ["paused", "stopped", "complete", "archived"], do: Map.delete(attrs, "status"), else: attrs
     st = update(st, sid, attrs)
     s = st.sessions[sid]
     if s && attrs["status"] == "live", do: (publish(st, s, "session.status", %{"status" => "running"}); attached(st, s))
@@ -1222,7 +1224,7 @@ defmodule Polianka.Edge.Runtime do
   # finished before a restart (paused, settled) is the Retry: it starts the session and is its first message
   defp send_live(st, r, c, cid) do
     note_human(st, sid(c), r, c)
-    {rn, st1} = with_notes(st, sid(c), r)
+    {rn, st1} = with_notes(st, sid(c), with_prompt_refresh(st, sid(c), r))
     case with_live(c, st1, fn s -> run(st1, fn -> rpc(st1, s, rn, cid, c["actor"]) end) end) do
       {%{"accepted" => true} = reply, st1} -> {reply, human_control(input_events(st1, sid(c), r, c, cid), sid(c), r, c)}
       {_, _} = res when st1 != st -> put_elem(res, 1, st)
@@ -2087,11 +2089,45 @@ defmodule Polianka.Edge.Runtime do
   # ------------------------------------------------------------ topic root (Polianka.Root.Server)
 
   # the TS compose layering when the topic has a root, else the plain role prompt
-  defp system_prompt(st, s) do
+  defp prompt_view(st, s) do
     with root when is_pid(root) <- st.roots[s["topic"]],
-         view when is_map(view) <- (try do Polianka.Root.Server.root_view(root, root_children(st, s["topic"])) catch :exit, _ -> nil end),
-         # TS autonomyFor(sid): the session's effective level (topic and session), not the ASSUME default
-         view = Map.update(view, "autonomy", %{s["id"] => effective_autonomy(st, s)}, &Map.put(&1 || %{}, s["id"], effective_autonomy(st, s))),
+         view when is_map(view) <- (try do Polianka.Root.Server.root_view(root, root_children(st, s["topic"])) catch :exit, _ -> nil end) do
+      # TS autonomyFor(sid): the session's effective level (topic and session), not the ASSUME default
+      Map.update(view, "autonomy", %{s["id"] => effective_autonomy(st, s)}, &Map.put(&1 || %{}, s["id"], effective_autonomy(st, s)))
+    end
+  end
+
+  defp manager?(s), do: is_map(s) and s["role"] in ["manager", "root"]
+
+  # TS index.ts before_agent_start recomposes the manager's prompt each turn. system_prompt_append
+  # is fixed at launch here, so a turn whose ledger card / obligations / presence moved since the
+  # last delivery carries them as a refresh notice ahead of the message.
+  defp dyn_sections(st, s) do
+    with view when is_map(view) <- prompt_view(st, s) do
+      try do Polianka.Root.PromptsRt.dynamic_for(view, s["id"]) rescue _ -> nil end
+    else
+      _ -> nil
+    end
+  end
+
+  @doc false
+  def with_prompt_refresh(st, sid, %{"message" => msg} = r) when is_binary(msg) do
+    s = st.sessions[sid]
+    with true <- manager?(s) and r["type"] in ["prompt", "follow_up", nil],
+         dyn when is_binary(dyn) <- dyn_sections(st, s),
+         false <- Process.get({:prompt_dyn, sid}) == dyn do
+      Process.put({:prompt_dyn, sid}, dyn)
+      Map.put(r, "message", "[polianka prompt_refresh] Your ledger card and presence changed since your system prompt; these replace it:\n" <> dyn <> "\n\n" <> msg)
+    else
+      _ -> r
+    end
+  end
+
+  def with_prompt_refresh(_st, _sid, r), do: r
+
+  defp system_prompt(st, s) do
+    with view when is_map(view) <- prompt_view(st, s),
+         _ = (if manager?(s), do: (try do Process.put({:prompt_dyn, s["id"]}, Polianka.Root.PromptsRt.dynamic_for(view, s["id"])) rescue _ -> :ok end)),
          read = fn _ -> if is_binary(s["cwd"]), do: (case File.read(task_md_path(s, s["cwd"])) do {:ok, t} -> t; _ -> nil end) end,
          {:ok, text, _} <- (try do Prompts.compose(view, s["id"], Keyword.put(List.wrap(st.o), :read_task, read)) rescue e -> {:error, e} end) do
       text

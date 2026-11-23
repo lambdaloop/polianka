@@ -103,6 +103,11 @@ defmodule Polianka.Root.PromptsRt do
     if c && c["mode"] == "studio" && not present, do: text <> " Studio: finish and post the current version, then stop.", else: text
   end
 
+  @doc "The per-turn sections (TS recomposes the manager's prompt every turn): ledger card with obligations, and presence."
+  def dynamic_for(st, sid),
+    do: "<polianka_ledger_card>\n" <> with_obligations(st, sid, with_actions(st, sid, card_for(st, sid).text)) <>
+          "\n</polianka_ledger_card>\n\n<polianka_presence>\n" <> presence_section(st, sid) <> "\n</polianka_presence>"
+
   @doc "Compose one session's sections. Raises PromptError. opts: :read_task (fn abs_path -> text | nil), :over (%{mode, role})."
   def compose_for(st, lib, sid, opts \\ []) do
     over = opts[:over] || %{}

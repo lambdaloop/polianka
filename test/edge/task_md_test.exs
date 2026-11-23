@@ -40,6 +40,20 @@ defmodule Polianka.Edge.TaskMdTest do
     assert PromptsRt.presence_section(Map.put(st, "presence_ping_at", 1), "s_1") =~ "Lili is AWAY"
   end
 
+  test "the manager's per-turn sections: card with obligations and presence, tagged" do
+    alias Polianka.Root.PromptsRt
+    st = %{"now" => 1_000_000, "root_sid" => "r", "children" => [], "topic" => %{"name" => "t"}, "ledger_lines" => [],
+           "obligation_lines" => ["kid waits on Lili: ask A1"], "presence_ping_at" => 990_000}
+    d = PromptsRt.dynamic_for(st, "r")
+    assert d =~ ~r/^<polianka_ledger_card>\n/
+    assert d =~ "kid waits on Lili: ask A1"
+    assert d =~ "<polianka_presence>\nLili is PRESENT"
+    refute PromptsRt.dynamic_for(Map.delete(st, "presence_ping_at"), "r") == d
+    # a non-manager message passes through untouched
+    r = %{"type" => "prompt", "message" => "hi"}
+    assert Runtime.with_prompt_refresh(%{sessions: %{"s_1" => %{"id" => "s_1", "role" => "thread"}}, roots: %{}}, "s_1", r) == r
+  end
+
   @tag :tmp_dir
   test "task.md gets the task-relevant ledger slice (TS ledger.slice)", %{tmp_dir: d} do
     alias Polianka.Root.PromptsRt
