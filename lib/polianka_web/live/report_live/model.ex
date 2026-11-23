@@ -155,23 +155,15 @@ defmodule PoliankaWeb.ReportLive.Model do
   end
 
   @doc """
-  Apply what this viewer has already seen (`%{rev: int | nil, at: iso | nil}`, TS `reports.page_model`):
-  never seen → every block is new and nothing in the feed is new; else a block is new when its rev is
-  above the seen rev, a feed item when it is newer than the last visit.
+  No "new since your last visit" marking (Lili removed it everywhere, 97e8e9e): nothing is flagged new
+  or changed, whatever the viewer has seen.
   """
-  def mark(m, seen) do
-    srev = seen[:rev]
-    sat = seen[:at]
-    changed = if is_integer(srev), do: m.blocks |> Enum.filter(&(int(&1["rev"]) > srev)) |> MapSet.new(& &1["id"]), else: m.changed
-    newf = fn it -> is_binary(sat) and sat != "" and to_string(it.at) > sat end
-    feed = Enum.map(m.feed, &Map.put(&1, :new, newf.(&1)))
-    pinned = Enum.map(m.pinned, &Map.put(&1, :new, newf.(&1)))
-    decisions = Enum.map(m.decisions, &Map.put(&1, :chg, MapSet.member?(changed, &1.id)))
-    claims = Enum.map(m.claims, &Map.put(&1, :chg, MapSet.member?(changed, &1.id)))
-    key = Enum.map(m.key, &Map.put(&1, :chg, MapSet.member?(changed, &1.id)))
+  def mark(m, _seen) do
+    off = &Map.put(&1, :new, false)
+    nochg = &Map.put(&1, :chg, false)
 
-    %{m | changed: changed, seen_rev: srev, n_changed: MapSet.size(changed), feed: feed, pinned: pinned, decisions: decisions,
-      claims: claims, key: key, n_new: Enum.count(feed ++ pinned, & &1.new)}
+    %{m | changed: MapSet.new(), seen_rev: nil, n_changed: 0, feed: Enum.map(m.feed, off), pinned: Enum.map(m.pinned, off),
+      decisions: Enum.map(m.decisions, nochg), claims: Enum.map(m.claims, nochg), key: Enum.map(m.key, nochg), n_new: 0}
   end
 
   @doc "Is block (map with \"id\") new to this viewer?"

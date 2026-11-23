@@ -292,21 +292,15 @@ defmodule PoliankaWeb.ReportLiveSeenTest do
 
   defp open(user \\ "lili"), do: live_isolated(build_conn(), PoliankaWeb.ReportLive, session: %{"nid" => "s1", "user" => user})
 
-  test "model: never seen → every block new, nothing new in the feed" do
+  test "nothing is flagged new since a last visit (removed in 97e8e9e)" do
     {:ok, raw} = Read.report("s1")
-    m = Model.build(raw, "s1", %{rev: nil, at: nil})
-    assert m.n_changed == 4 and m.n_new == 0
-  end
-
-  test "model: seen rev 1 → only blocks above rev 1 are new; feed items after the visit are new" do
-    {:ok, raw} = Read.report("s1")
-    m = Model.build(raw, "s1", %{rev: 1, at: "2026-11-21T09:00:00Z"})
-    assert MapSet.equal?(m.changed, MapSet.new(["c2", "d1"]))
-    assert Enum.map(m.claims, &{&1.id, &1.chg}) == [{"c1", false}, {"c2", true}]
-    assert [%{chg: true}] = m.decisions
-    assert m.n_new == 1 and Enum.find(m.feed, &(&1.id == "p2")).new
-    m3 = Model.build(raw, "s1", %{rev: 3, at: "2026-11-21T11:00:00Z"})
-    assert m3.n_changed == 0 and m3.n_new == 0
+    m = Model.build(raw, "s1", %{rev: 1, at: "2026-11-21T09:30:00Z"})
+    assert m.n_new == 0
+    {:ok, view, html} = open()
+    refute html =~ "since your last visit"
+    refute html =~ "nothing new"
+    send(view.pid, :seen)
+    refute render(view) =~ "since your last visit"
   end
 
   test "rev_model: rows, changed, gone, prev/next" do
@@ -316,31 +310,6 @@ defmodule PoliankaWeb.ReportLiveSeenTest do
     assert Enum.map(h.rows, &{&1.id, &1.chg}) == [{"x1", false}, {"c2", true}, {"d1", true}]
     assert [%{id: "gone1", kind: "Finding", gist: "dropped"}] = h.gone
     assert Model.rev_model(raw.revisions, 9) == nil
-  end
-
-  test "seen beacon: first visit highlights all, marks seen; second visit highlights none" do
-    {:ok, lv, html} = open()
-    assert html =~ "4 sections new to you"
-    assert html =~ "nothing new"
-    Process.sleep(80)
-    _ = render(lv)
-    assert %{rev: 3, at: at} = Seen.get("s1", "lili")
-    assert is_binary(at)
-    {:ok, _lv2, html2} = open()
-    refute html2 =~ "new to you"
-    assert html2 =~ "nothing new since your last visit"
-    refute html2 =~ "rp-chg"
-    # per viewer
-    {:ok, _, html3} = open("other")
-    assert html3 =~ "4 sections new to you"
-  end
-
-  test "seen from an earlier visit: new count and New filter" do
-    Seen.mark("s1", "lili", 1, "2026-11-21T09:00:00Z")
-    {:ok, lv, html} = open()
-    assert html =~ "2 sections new to you" and html =~ "New 1" and html =~ "1 new since your last visit"
-    assert has_element?(lv, ~s(.f-it.new[data-id="p2"]))
-    refute has_element?(lv, ~s(.f-it.new[data-id="p1"]))
   end
 
   test "Needs you: open asks rendered and answerable; decisions point to them", %{} do

@@ -45,11 +45,8 @@ defmodule PoliankaWeb.ReportLive do
   def handle_info({:events, _}, socket),
     do: {:noreply, socket |> Pages.assign_read(:report, :report, [socket.assigns.nid], socket.assigns.report) |> derive()}
 
-  def handle_info(:seen, socket) do
-    m = socket.assigns.m
-    if m && !m.fallback, do: Seen.mark(socket.assigns.nid, socket.assigns.by, m.rev)
-    {:noreply, socket}
-  end
+  # no seen beacon: "new since your last visit" was removed (97e8e9e)
+  def handle_info(:seen, socket), do: {:noreply, socket}
 
   def handle_info(_, socket), do: {:noreply, socket}
 
@@ -222,7 +219,7 @@ defmodule PoliankaWeb.ReportLive do
 
     ~H"""
     <div id="rp-body" data-rp-rev={@m.rev}>
-    <p class="rp-meta">{if @m.mode, do: "#{@m.mode} · "}{if @m.fallback, do: "no living report", else: "v#{@m.rev}"} · <time datetime={@m.updated_at}>{hm(@m.updated_at)}</time> · <span class={"rp-st st-#{@st}"}>{st_label(@st)}</span> · ${:erlang.float_to_binary((@m.cost || 0) / 1, decimals: 2)} spent{if @m.confidence, do: " · confidence #{@m.confidence}"}<%= if @m.n_changed > 0 do %> · <span class="rp-new">{plural(@m.n_changed, "section")} new to you</span><% end %><%= if @m.n_revs > 1 do %> · <button type="button" class="rp-link" phx-click="hist" aria-expanded={to_string(@hist != nil)}>history</button><% end %><%= if @m.n_changed == 0 and !@m.fallback do %> · <span class="rp-seen muted">nothing new since your last visit</span><% end %></p>
+    <p class="rp-meta">{if @m.mode, do: "#{@m.mode} · "}{if @m.fallback, do: "no living report", else: "v#{@m.rev}"} · <time datetime={@m.updated_at}>{hm(@m.updated_at)}</time> · <span class={"rp-st st-#{@st}"}>{st_label(@st)}</span> · ${:erlang.float_to_binary((@m.cost || 0) / 1, decimals: 2)} spent{if @m.confidence, do: " · confidence #{@m.confidence}"}<%= if @m.n_revs > 1 do %> · <button type="button" class="rp-link" phx-click="hist" aria-expanded={to_string(@hist != nil)}>history</button><% end %></p>
     <.history :if={@hist} h={Model.rev_model(@m.revisions, @hist)} />
     <section :if={@needs != []} class="rp-b rp-needs" id="rp-needs" aria-label="Needs you"><div class="rp-k">Needs you · {length(@needs)}</div><div :for={a <- @needs} id={"ask-#{a["id"]}"}><PoliankaWeb.SessionLive.Components.ask_card a={a} tid={@tid} dom="rask" /></div><p :if={@needs_error} class="small err">{@needs_error}</p></section>
     <h1 class="rp-title">{@m.title}</h1>
@@ -234,7 +231,7 @@ defmodule PoliankaWeb.ReportLive do
     <div class="rp-two"><%= for {f, i} <- Enum.with_index(@strip, 1) do %><figure class={["rp-fig", i > 2 && "rp-extra", !f.blob && "rp-chipfig"]}><%= cond do %><% f.blob -> %><a class="lb" data-lightbox href={"/blob/#{f.blob}/d/view1600"} data-full={"/blob/#{f.blob}"} data-caption={f.caption} target="_blank"><img onerror={miss_js()} loading={if i <= 2, do: "eager", else: "lazy"} decoding="async" src={"/blob/#{f.blob}/d/thumb480"} alt={f.caption} /></a><% f.file -> %><div class="rp-nofig small"><a href={"/blob/#{f.file}"} download>📎 {(f.attachment || f.caption || "file") |> String.split("/") |> List.last()}</a></div><% true -> %><div class="rp-nofig small muted">not uploaded · {(f.attachment || "no file") |> String.split("/") |> List.last()}</div><% end %><figcaption>{f.caption}<span :if={f.made_by} class="rp-madeby"> · {f.made_by}</span></figcaption></figure><% end %></div>
     <button :if={length(@strip) > 2} type="button" class="rp-link small" phx-click="figsall" aria-expanded={to_string(@figs_all)}>{if @figs_all, do: "fewer figures", else: "all #{length(@strip)} figures"}</button></section>
     <%= if @m.feed != [] or @m.pinned != [] do %>
-    <div class="f-bar"><span class="f-seg" role="group" aria-label="View"><button :for={v <- ~w(cards sheet)} type="button" phx-click="view" phx-value-v={v} class={@view == v && "on"}>{String.capitalize(v)}</button></span><span :if={@m.n_new == 0} class="f-new none">nothing new</span><button :if={@m.n_new > 0} type="button" class="f-new" phx-click="filter" phx-value-f="new">{@m.n_new} new since your last visit</button><span class="f-fl" role="group" aria-label="Filter"><button :for={{f, l} <- [{"all", "All"}, {"new", "New #{@m.n_new}"}, {"ms", "Milestones"}, {"res", "Results"}, {"fig", "With figures"}]} type="button" phx-click="filter" phx-value-f={f} class={@filter == f && "on"}>{l}</button></span><span class="f-cap" role="group" aria-label="Cards before the sheet">cards <button :for={c <- ~w(4 8 16 all)} type="button" phx-click="cap" phx-value-c={c} class={@cap == c && "on"}>{c}</button></span></div>
+    <div class="f-bar"><span class="f-seg" role="group" aria-label="View"><button :for={v <- ~w(cards sheet)} type="button" phx-click="view" phx-value-v={v} class={@view == v && "on"}>{String.capitalize(v)}</button></span><span class="f-fl" role="group" aria-label="Filter"><button :for={{f, l} <- [{"all", "All"}, {"ms", "Milestones"}, {"res", "Results"}, {"fig", "With figures"}]} type="button" phx-click="filter" phx-value-f={f} class={@filter == f && "on"}>{l}</button></span><span class="f-cap" role="group" aria-label="Cards before the sheet">cards <button :for={c <- ~w(4 8 16 all)} type="button" phx-click="cap" phx-value-c={c} class={@cap == c && "on"}>{c}</button></span></div>
     <section class="rp-feed f-feed" id="rp-s-posts" data-view={@view} data-cap={@cap} data-filter={@filter} aria-label="Posts and results">
     <div class="f-tl"><.card :for={{it, on, _t, fday} <- @rows} it={it} on={on} fday={fday} exp={MapSet.member?(@exp, it.id)} /></div>
     <div class="f-tail" hidden={@tail == 0}><div class={["f-day on", @view == "sheet" && "sheetonly"]}>Earlier · <span>{@tail}</span> · as a sheet <button type="button" class="rp-link" phx-click="allcards">show all as cards</button></div><div class="f-sheet"><.tile :for={{it, _c, t, _} <- @rows} it={it} on={t} /></div></div>
