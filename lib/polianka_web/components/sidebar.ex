@@ -482,6 +482,15 @@ defmodule PoliankaWeb.Sidebar do
     case blank(Pages.g(s, :thinking)) do nil -> m; t -> "#{m} · #{t}" end
   end
 
+  @doc "An allowed access change waits for the session's sandbox relaunch (projection: sandbox.access_pending)."
+  def access_pending?(s) do
+    case Pages.g(s, :sandbox) do
+      %{} = m -> m["access_pending"] == true or m[:access_pending] == true
+      b when is_binary(b) and b != "" -> match?({:ok, %{"access_pending" => true}}, JSON.decode(b))
+      _ -> false
+    end
+  end
+
   defp at(s), do: Pages.g(s, :last_activity_at) || Pages.g(s, :updated_at) || Pages.g(s, :created_at)
 
   defp now(s, st, jobs) do
@@ -489,6 +498,7 @@ defmodule PoliankaWeb.Sidebar do
     raw = str(Pages.g(s, :status))
 
     cond do
+      access_pending?(s) -> {"access pending", "wait"}
       st == "needs_you" -> {"waiting on you", "wait"}
       st == "errored" -> {Enum.join(Enum.reject(["failed", d], &is_nil/1), " · "), "fail"}
       raw == "working" -> {d || "working", "live"}

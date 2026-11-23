@@ -93,11 +93,21 @@ defmodule Polianka.Sandbox do
 
   defp inside?(p, root), do: Polianka.Guard.Paths.inside?(p, root)
 
+  @doc "The nearest dir at or above `p` holding a `.git` (dir or worktree file), below `home`; nil when none."
+  def enclosing_repo(p, home, fs) do
+    cond do
+      p in ["/", ".", home] -> nil
+      fs.realpath.(Path.join(p, ".git")) != nil -> fs.realpath.(p) || p
+      true -> if Path.dirname(p) == p, do: nil, else: enclosing_repo(Path.dirname(p), home, fs)
+    end
+  end
+
   @doc "The effective access: every writable path with its kind and why (D56)."
   def effective_access(inp, fs \\ real_fs()) do
     inp = Map.new(inp)
     acc = access(inp)
     repo = realpath_loose(inp.repo, fs)
+    home = realpath_loose(inp.home, fs)
     cwd = realpath_loose(inp.cwd, fs)
     writes =
       for(w <- acc["write"], do: %{path: realpath_loose(bind_of(w, repo, fs), fs), kind: :write, entry: w, by: :agent, why: "write #{w}"}) ++
@@ -111,9 +121,15 @@ defmodule Polianka.Sandbox do
       if acc["commit"],
         do: Enum.uniq(for(r <- (inp[:commit_repos] || []) ++ List.wrap(commit_repo), do: realpath_loose(r, fs))),
         else: []
+    # commit: true covers the repo of every write grant too (lib/** of another repo commits there),
+    # and a linked worktree's gitdir plus its common dir (git_dirs_of/2)
+    commit_repos =
+      if acc["commit"],
+        do: Enum.uniq(commit_repos ++ for(w <- writes, w.kind == :write, r = enclosing_repo(w.path, home, fs), r != nil, do: r)),
+        else: []
     writes = writes ++
-      for(r <- commit_repos, gd <- git_dirs_of(r, fs),
-          do: %{path: gd, kind: :commit, entry: rel(r, repo), by: :agent, why: "commit: git dir of #{rel(r, repo)} (hooks/ and config read-only)"}) ++
+      for(r <- commit_repos, gd <- git_dirs_of(r, fs), uniq: true,
+          do: %{path: gd, kind: :commit, entry: rel(r, repo), repo: r, by: :agent, why: "commit: git dir of #{rel(r, repo)} (hooks/ and config read-only)"}) ++
       for(w <- inp[:extra_rw] || [], do: %{path: realpath_loose(w, fs), kind: :user_extra, entry: w, by: :agent, why: "sandbox.extra_rw"})
     tmp = realpath_loose(inp.private_tmp, fs)
     host_rw = for f <- inp[:host_rw] || [], do: realpath_loose(f, fs)
@@ -169,7 +185,7 @@ defmodule Polianka.Sandbox do
     host_paths = for a <- eff.always, a.kind == :host, do: a.path
     mkdir = for {p, _} <- rw, fs.realpath.(p) == nil, p not in host_paths, do: p
     commit_dirs = for w <- eff.writes, w.kind == :commit, do: w.path
-    commit_repos = if acc["commit"], do: Enum.uniq(for(w <- eff.writes, w.kind == :commit, do: Path.join(repo, w.entry) |> Path.expand())), else: []
+    commit_repos = if acc["commit"], do: Enum.uniq(for(w <- eff.writes, w.kind == :commit, do: w.repo)), else: []
 
     overlays =
       for(n <- @dev_root_state, do: {Path.join(dev, n), "root-owned state in dev/"}) ++
@@ -200,6 +216,11 @@ defmodule Polianka.Sandbox do
         end
       end)
     ro = Enum.uniq_by(ro, &elem(&1, 0))
+    # granted access is the only rule: an overlay never covers a grant. A grant that is the
+    # overlay itself drops it; a grant inside an overlay is bound again on top of it
+    grants = for w <- eff.writes, w.kind in [:write, :data_write, :user_extra, :commit], uniq: true, do: w.path
+    ro = Enum.reject(ro, fn {r, _} -> r in grants end)
+    regrant = for g <- grants, Enum.any?(ro, fn {r, _} -> inside?(g, r) and r != g end), do: g
 
     tmp = eff.tmp.host
     over_tmp = eff.tmp.inside == "/tmp"
@@ -217,7 +238,8 @@ defmodule Polianka.Sandbox do
       [if(over_tmp, do: %{op: "bind", src: tmp, dst: "/tmp", why: "private /tmp"}, else: %{op: "bind", src: tmp, dst: tmp, why: "private tmp (TMPDIR)"})] ++
       for({p, why} <- rw, inside?(p, "/tmp"), do: %{op: "bind", src: p, dst: p, why: why}) ++
       for({p, why} <- ro, do: %{op: "ro-bind", src: p, dst: p, why: why}) ++
-      for(o <- rebind, do: %{op: "bind", src: o, dst: o, why: "own scratch/worktree/home (over a read-only overlay)"})
+      for(o <- rebind, do: %{op: "bind", src: o, dst: o, why: "own scratch/worktree/home (over a read-only overlay)"}) ++
+      for(g <- regrant, do: %{op: "bind", src: g, dst: g, why: "granted (over a read-only overlay)"})
     {binds, skipped} =
       cond do
         Enum.any?(rw, fn {p, _} -> inside?(p, config) or inside?(config, p) end) ->

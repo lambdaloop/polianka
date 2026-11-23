@@ -688,7 +688,9 @@ defmodule Polianka.Session.Server do
   defp connect_args(d) do
     %{id: d.id, home: d.home, run: d.run, cwd: d.cwd, jcode_bin: Daemon.configured_bin(d.jcode_bin), jsid: d.jsid,
       client: d.client, policy: d.policy, role: d.role, deadline: now() + d.connect_ms - 500,
-      owner_token: owner_token(d.home), sandbox: d.sandbox}
+      owner_token: owner_token(d.home), sandbox: d.sandbox,
+      # a child owns its run dir: a live daemon with a stale sandbox spec is relaunched (Daemon.stale_sandbox/1)
+      respec: to_string(d.role) not in ["manager", "root"]}
   end
 
   @doc """
