@@ -21,6 +21,8 @@ defmodule Polianka.Tools.Ctx do
   alias Polianka.EdgeLink.Client
   alias Polianka.Core.ToolHandler
 
+  # who started the turn and Lili's latest words: core's human-input gates (hub_session, hub_delegate) read them
+  @gate_keys [:actor, :last_human, :last_settled_at]
   @wt_keys [:wt_root, :root_sid, :lineage, :descendant?, :emit, :owner_pid, :on_landed]
 
   def build(session_id, topic, cwd, role, opts \\ []) do
@@ -39,7 +41,7 @@ defmodule Polianka.Tools.Ctx do
     |> put(:wake, opts[:wake])
     |> put(:budget_ms, opts[:budget_ms])
     |> put(:edge, opts[:edge])
-    |> then(fn m -> Enum.reduce(@wt_keys, m, &put(&2, &1, opts[&1])) end)
+    |> then(fn m -> Enum.reduce(@wt_keys ++ @gate_keys, m, &put(&2, &1, opts[&1])) end)
     |> with_hosts()
     |> with_worktree()
   end
