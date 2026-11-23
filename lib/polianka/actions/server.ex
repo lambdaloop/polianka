@@ -80,6 +80,9 @@ defmodule Polianka.Actions.Server do
   @doc "B68: `true` while the topic's manager relaunch is pending; `false` releases what was held."
   def hold(s, on?), do: GenServer.cast(s, {:hold, on? == true})
 
+  @doc "D71: nil when the tool call leaves the `actions` block of .pi/hub.json alone, else `{:block, reason}` (an edit opens a diff card)."
+  def hub_json_gate(s, sid, tool, input, cwd), do: GenServer.call(s, {:hub_json_gate, sid, tool, input, cwd}, call_timeout())
+
   @doc "Prompt lines for a session mode (the actions this mode may request)."
   def prompt_lines(s, mode), do: GenServer.call(s, {:prompt_lines, mode}, call_timeout())
 
@@ -241,6 +244,16 @@ defmodule Polianka.Actions.Server do
       _ ->
         {:reply, {:error, :not_open}, st}
     end
+  end
+
+  def handle_call({:hub_json_gate, sid, tool, input, cwd}, _from, st) do
+    case Polianka.Actions.HubJson.classify(st.repo, tool, input, cwd) do
+      nil -> {:reply, nil, st}
+      {:shell} -> {:reply, {:block, Polianka.Actions.HubJson.shell_reason()}, st}
+      {:propose, cur, proposed, ob, nb} -> propose_edit(st, sid, cur, proposed, ob, nb)
+    end
+  rescue
+    e -> {:reply, {:block, "[polianka action] Not applied: the hub.json check failed (#{Exception.message(e)})."}, st}
   end
 
   def handle_call(:snapshot, _from, st),
@@ -581,6 +594,49 @@ defmodule Polianka.Actions.Server do
     emit(st, "ask.created", sid, ask, ask["takeaway"])
     st = %{st | cards: Map.put(st.cards, id, ask)} |> save()
     ok(st, "Action #{summary} is waiting for Lili's approval (#{id}; only she can approve). End your turn now; you'll get one message with the outcome.", %{ask: id}, true)
+  end
+
+  defp propose_edit(st, sid, cur, proposed, ob, nb) do
+    alias Polianka.Actions.HubJson
+    if byte_size(proposed) > HubJson.max_edit_bytes() do
+      {:reply, {:block, "[polianka action] Not applied: the proposed hub.json is too large for an approval card."}, st}
+    else
+      w = who(st, sid) || %{name: sid, mode: nil, manager: false}
+      {summary, text} = HubJson.diff(ob, nb)
+      parsed = Decl.parse_actions(nb)
+      warn = Enum.map(parsed.invalid, fn {k, m} -> "⚠ #{k} is invalid and won't run: #{m}" end) ++ if(parsed.error, do: ["⚠ #{parsed.error}"], else: [])
+      file = HubJson.file(st.repo)
+      req = %{"kind" => "edit", "session" => sid, "session_name" => w.name, "file" => file, "current_sha" => HubJson.sha16(cur),
+              "proposed_sha" => HubJson.sha16(proposed), "proposed" => proposed,
+              "summary" => "edit actions: #{if summary == [], do: "(formatting)", else: Enum.join(summary, " ")}"}
+      body = (["**#{w.name}** wants to change the `actions` block of `.pi/hub.json` (commands that run outside the sandbox).", "", "```diff", trunc(text, 2800), "```"] ++
+                if(warn != [], do: ["" | warn], else: [])) |> Enum.join("\n")
+      id = new_id("a")
+      ask = %{"id" => id, "node" => sid, "session" => sid, "status" => "open", "created_at" => iso(st), "kind" => "question",
+              "takeaway" => trunc("Apply #{req["summary"]}?", 120), "body" => trunc(body, 3800), "options" => HubJson.edit_options(),
+              "blocking" => true, "meanwhile" => "nothing else: waiting for this", "allow_free_text" => false,
+              "irreversible_class" => "action", "auto_assume" => false, "action_req" => req}
+      emit(st, "ask.created", sid, ask, ask["takeaway"])
+      st = %{st | cards: Map.put(st.cards, id, ask)} |> save()
+      {:reply, {:block, "[polianka action] Not applied: the `actions` block of .pi/hub.json needs Lili's approval. A diff card (#{id}) is with her; end your turn, the result arrives as a message."}, st}
+    end
+  end
+
+  defp on_answer(st, %{"action_req" => %{"kind" => "edit"} = req} = ask, ans) do
+    sid = req["session"] || ask["session"]
+    if to_string(ans["option"]) != "approve" do
+      note(st, sid, "[polianka action] Lili rejected your change to the actions block of .pi/hub.json; nothing was written. Don't retry it.")
+    else
+      case Polianka.Actions.HubJson.apply(st.repo, req) do
+        :ok ->
+          call(st, :log, ["actions block of #{req["file"]} written (ask #{ask["id"]})"])
+          note(st, sid, "[polianka action] Lili approved your change to .pi/hub.json; the root wrote it (#{req["summary"]}). It applies to new requests at once and to prompts when sessions restart.")
+        {:error, :other_file} -> note(st, sid, "[polianka action] The edit card was for another file; nothing written.")
+        {:error, :changed} -> note(st, sid, "[polianka action] Approved, but .pi/hub.json changed since the card was made, so nothing was written. Make the edit again against the current file.")
+        {:error, e} -> note(st, sid, "[polianka action] Approved, but writing .pi/hub.json failed: #{inspect(e)}")
+      end
+    end
+    st
   end
 
   defp on_answer(st, ask, ans) do

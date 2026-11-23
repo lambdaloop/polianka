@@ -939,7 +939,8 @@ defmodule Polianka.Session.Server do
     t0 = System.monotonic_time(:microsecond)
     {policy, cwd} = {d.policy, d.cwd}
     studio? = inp["tool"] in @studio_edit_tools and Process.whereis(Polianka.Edge.Runtime) != nil
-    case safe_decide(fn -> Guard.decide(policy, inp["tool"], inp["input"] || %{}, inp["cwd"] || cwd) end, true) do
+    hub_json = hub_json_gate(d, inp)
+    case hub_json || safe_decide(fn -> Guard.decide(policy, inp["tool"], inp["input"] || %{}, inp["cwd"] || cwd) end, true) do
       {:block, _} = dec -> {:keep_state, gate_reply(d, cid, t0, dec, :plain, gate_info(inp))}
       dec when dec == :allow and not studio? -> {:keep_state, gate_reply(d, cid, t0, dec, :plain, gate_info(inp))}
       dec ->
@@ -1857,6 +1858,21 @@ defmodule Polianka.Session.Server do
   end
 
   defp gate_info(_), do: %{}
+
+  # D71 (TS guardrt -> actionsrt.hubJsonGate): a write of .pi/hub.json's `actions` block goes to Lili as a diff card
+  @doc false
+  def hub_json_gate(d, inp) do
+    with true <- is_map(inp) and inp["tool"] in ~w(write edit bash ipython),
+         true <- String.contains?(inspect(inp["input"], limit: :infinity, printable_limit: :infinity), "hub.json"),
+         topic when is_binary(topic) <- Map.get(d, :topic),
+         pid when is_pid(pid) <- GenServer.whereis(Polianka.Edge.Runtime.Hosts.actions_name(topic)) do
+      Polianka.Actions.Server.hub_json_gate(pid, d.id, inp["tool"], inp["input"], inp["cwd"] || d.cwd)
+    else
+      _ -> nil
+    end
+  catch
+    :exit, _ -> nil
+  end
 
   # C29 (TS children.ts tool_execution_start -> studiort.begin): a studio session's first
   # bash/write/edit of a turn checkpoints the working tree before the tool runs
