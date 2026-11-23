@@ -1128,6 +1128,7 @@ defmodule Polianka.Session.Server do
   end
   # J20 (TS jcode-map "compacted"): a compaction row in the transcript, counted for get_session_stats
   defp turn_notes(d, %{"ev" => "compacted"} = ev) do
+    d = if Map.get(d, :compact_state), do: Map.put(d, :compact_state, Polianka.Root.Compact.done(d.compact_state, ev["tokens_after"] || ev["estimated_tokens_after"])), else: d
     n = Map.get(d, :compactions, 0) + 1
     msg = if is_binary(ev["message"]) and ev["message"] != "", do: ev["message"], else: "compacted"
     d |> Map.put(:compactions, n) |> fanout(%{"ev" => "compaction", "text" => msg, "id" => "#{d.jsid}:compaction:#{d.turns}:#{n}"})
@@ -1481,12 +1482,34 @@ defmodule Polianka.Session.Server do
         _ -> s
       end
       d = Map.put(d, :last_settled_at, System.system_time(:millisecond))
+      d = if kind == "turn_done", do: maybe_compact(d, t), else: d
       {Map.put(d, :turn, t), Map.put(ev, "turn", s)}
     else
       {Map.put(d, :turn, t), ev}
     end
   end
   defp turn_track(d, ev), do: {d, ev}
+
+  # R15 (TS runtime/compact.ts maybeCompact): a settled session over compact_at_tokens (default
+  # 150k; 0 = leave it to the backend) is compacted once; a compaction that could not get under the
+  # limit is not retried until the context grew by limit/4 again
+  @compact_instr "Polianka session: keep the task, decisions and why, open loops (asks, watches, running jobs/sessions with ids), result/ledger ids and file paths. Facts in the ledger can be dropped (they are re-sent)."
+  @doc false
+  def maybe_compact(d, t) do
+    tokens = case t && Turn.context(t) do
+      %{"tokens" => n} -> n
+      _ -> nil
+    end
+    limit = Polianka.Root.Compact.limit(%{"compact_at_tokens" => Map.get(d, :compact_at, Polianka.Root.Compact.limit(nil))})
+    case Polianka.Root.Compact.decide(tokens, limit, Map.get(d, :compact_state)) do
+      {:compact, cs} ->
+        Logger.info("session #{d.id}: context #{tokens} >= #{limit} tokens: compacting")
+        if Map.get(d, :conn) && Map.get(d, :jsid),
+          do: Conn.cast(d.conn, %{req: "compact", session_id: d.jsid, instructions: @compact_instr})
+        Map.put(d, :compact_state, cs)
+      {:skip, cs} -> Map.put(d, :compact_state, cs)
+    end
+  end
 
   # J22/B89: pi's getContextUsage shape (get_session_stats contextUsage), nil before any usage
   defp context_usage(%Turn{} = t) do
