@@ -102,3 +102,13 @@ test("B34: context files and skills above the project root are dropped", () => {
   assert.deepEqual(k.skills.map((s) => s.filePath), ["/w/proj/.pi/skills/y/SKILL.md"]);
   assert.deepEqual(P.boundOverrides(undefined, "/a"), {});
 });
+
+test("B84: a read-only billion-context data dir is redirected to the session dir", () => {
+  const env = { XDG_DATA_HOME: "/ro" };
+  const sd = path.join(tmp, "sess");
+  const ro = (d) => !d.startsWith("/ro");
+  assert.equal(P.redirectReadonlyPackageData({ sessionDir: sd, env, writable: ro }), path.join(sd, "billion-context", "sessions"));
+  assert.equal(env.BILI_SESSIONS_DIR, path.join(sd, "billion-context", "sessions"));
+  assert.equal(P.redirectReadonlyPackageData({ sessionDir: sd, env, writable: ro }), null);
+  assert.equal(P.redirectReadonlyPackageData({ env: { XDG_DATA_HOME: tmp }, writable: () => true }), null);
+});

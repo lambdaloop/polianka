@@ -50,7 +50,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C43 | complete_session now / after_turn (completing, finalizeComplete) | partial | visible | host-tools | done ac24db2 |
 | C44 | Pause (session.paused) | missing | visible | host-tools | done e2334e3 |
 | C46 | Reopen completed session (session.reopened) | partial | visible | host-tools | done 7d3684d (+glue runtime resume reason) |
-| C51 | Handoff (session.handoff, ho.onSettled, preparing/switching) | partial | visible | host-tools | left: handoff lives in tool_handler/root server, outside pifin files |
+| C51 | Handoff (session.handoff, ho.onSettled, preparing/switching) | done 8ca4bfc | visible | host-tools | left: handoff lives in tool_handler/root server, outside pifin files |
 | C52 | Session proposals (proposal.created / proposal_*) | partial | visible | host-tools | done a3a3020 |
 | C53 | sandbox.changed | missing | visible | host-tools | done e2334e3 |
 | C8 | session.spawned with sandbox field | partial | visible | host-tools | done 95f41e7 + glue edge access |
@@ -82,7 +82,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J16 | Thinking/reasoning deltas → transcript thinking | missing | visible | host-session | done 08d82c6 |
 | J20 | Compaction entry + compaction_end | missing | visible | host-session | done 5ac532a |
 | J22 | Context usage (tokens/window) in state | missing | visible | host-session | done 08d82c6 |
-| J29 | deliver: root custom message (c_<msg_id> dedupe, triggerTurn false=no-reply, delivered ack) | partial | visible | host-session | left: not reviewed this lane (pi root custom-message delivery) |
+| J29 | deliver: root custom message (c_<msg_id> dedupe, triggerTurn false=no-reply, delivered ack) | done 7152ea9 | visible | host-session | left: not reviewed this lane (pi root custom-message delivery) |
 | J3 | Follow-up queue (wait for turn end, first starts next turn, rest steer) | partial | visible | host-session | done 44746e9 |
 | J36 | Held/on-hold: refuse custom tools + gate while held | missing | visible | host-session | done 375007b (+glue runtime) |
 | J57 | Root: pi topic import/export sync (seed, delta, export after settle 15s) | partial | visible | host-session | done b7b0e14 (root pi_sync opts on adopt) |
@@ -147,9 +147,9 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J46 | Initial model/thinking/name on spawn | partial | minor | host-session | done 6f9d18c |
 | J47 | saveSessionWhenFree (mark saved, retry on busy) | missing | minor | host-session | done 799b61f |
 | J55 | Startup phase timings | done 55ecd93 | minor | host-session | left: not reviewed this lane | Root.Server timings: root_started/state_loaded/manager_ready |
-| J56 | Root: topic slug, hub.json create, topic.json identity | partial | minor | host-session | left: not reviewed this lane |
+| J56 | Root: topic slug, hub.json create, topic.json identity | done 23f0ab1 | minor | host-session | left: not reviewed this lane |
 | J6 | cmd_id claim (idempotent sends) | partial | minor | host-session | done 44746e9 |
-| J62 | Root: catalog reload on runtime_info push | missing | minor | host-session | left: not reviewed this lane (no runtime_info/catalog push in elixir found) |
+| J62 | Root: catalog reload on runtime_info push | done ea0e3b7 | minor | host-session | left: not reviewed this lane (no runtime_info/catalog push in elixir found) |
 | R25 | hub_ask validation (MAX_OPEN 6, MAX_QUESTIONS 8, AGENT_IRREVERSIBLE) | partial | minor | host-root | done ccdf821 |
 | R29 | claim/release cmds + claim.changed | dropped | minor | host-root | dropped by spec |
 | R40 | kill / complete / reopen / resume session | partial | minor | host-root | done ccdf821 |
@@ -185,7 +185,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B68 | Relaunched root died when its manager session was busy at start, and a deploy approved during the relaunch kil | done 47171bc | minor | host-session | left: root relaunch/deploy logic in root server, outside pifin files |
 | B77 | TUI ask/access dialogs stayed open after resolution elsewhere and late answer applied twice; plain-string opti | not applicable / partial | minor | host-tools | done 67d76dd |
 | B83 | Host signal deaths were reported as anonymous exits, and hosts weren't detached (setsid), so a killed root too | partial | minor | host-session | done 212ebe7 (signal deaths named via host_exit; setsid not applicable: hub-owned hosts exit on stdin EOF by design, no orphans) |
-| B84 | Under a jcode root, children stayed pi, a resumed jcode child opened in the wrong home after a harness switch, | partial | minor | host-session | left: child harness choice/home on resume is in tool_handler spawn, outside pifin files |
+| B84 | Under a jcode root, children stayed pi, a resumed jcode child opened in the wrong home after a harness switch, | done f6b71a4 | minor | host-session | left: child harness choice/home on resume is in tool_handler spawn, outside pifin files |
 | B85 | Recovery asked Lili about in-doubt effects; finished sessions got Retry/Stop cards after crash | partial | minor | host-session | done 16b819b |
 | B86 | Rename lost on stale snapshot/hello; renamed topic lost dev/topics folder | partial | minor | host-session | done 46c8e80 (stale hello keeps rename and folder; on-disk dev/topics move is outside lane) |
 | B87 | Tool result lost its call row when page window split the pair | partial | minor | host-root | done 6bf633b |

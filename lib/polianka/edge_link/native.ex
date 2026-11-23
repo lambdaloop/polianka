@@ -88,6 +88,10 @@ defmodule Polianka.EdgeLink.Native do
   defp entries("compaction", p, id, ts) when is_binary(id),
     do: [entry("cp:" <> id, "compaction", nil, ts, %{"text" => text(p["text"] || "compacted")})]
 
+  # J29: a root-injected custom message (entry c_<msg_id>, as TS jcode-map custom)
+  defp entries("custom", %{"id" => mid} = p, _id, ts) when is_binary(mid),
+    do: [entry("c_" <> mid, "custom", nil, ts, %{"text" => text(p["text"]), "custom_type" => p["custom_type"]})]
+
   defp entries(_, _, _, _), do: []
 
   # B88 (TS transcript.ts toolCallInfo/capArgs): write/edit args keep 256 kB, other tools 16 kB per

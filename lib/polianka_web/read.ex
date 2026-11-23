@@ -753,10 +753,22 @@ defmodule PoliankaWeb.Read do
 
   # ---- model catalog (per topic, :persistent_term; written at most once a minute per topic)
 
+  @doc "J62: the session's runtime pushed a new catalog; the next picker read refetches (marked at most every 5 s)."
+  def models_stale(nid) do
+    key = {__MODULE__, :models_stale, nid}
+    now = System.monotonic_time(:millisecond)
+    case :persistent_term.get(key, nil) do
+      at when is_integer(at) and now - at < 5_000 -> :ok
+      _ -> :persistent_term.put(key, now)
+    end
+  end
+
   defp catalog(tid, nid, refresh, t) do
     key = {__MODULE__, :models, tid, nid}
     now = System.monotonic_time(:millisecond)
     cached = :persistent_term.get(key, nil)
+    stale = :persistent_term.get({__MODULE__, :models_stale, nid}, nil)
+    refresh = refresh or (is_integer(stale) and match?({at, _} when at < stale, cached))
 
     case cached do
       {at, models} when not refresh and now - at < @models_ttl_ms ->

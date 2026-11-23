@@ -224,6 +224,29 @@ defmodule Polianka.Edge.Runtime do
     {:reply, reply, st}
   end
 
+  # J29 (TS jcode-host deliver): a root-injected custom message, deduped by msg_id; triggerTurn false
+  # goes in without a reply (jcode send_message no_reply), else it joins the turn or starts one.
+  # The hub gets a custom transcript entry (c_<msg_id>) and an input.delivered ack.
+  def handle_call({:custom_deliver, sid, f}, _f, st) do
+    s = st.sessions[sid]
+    id = to_string(f["msg_id"] || "m_#{System.unique_integer([:positive])}")
+    seen = (s && s["custom_seen"]) || []
+    cond do
+      s == nil -> {:reply, {:error, :unknown_session}, st}
+      id in seen -> {:reply, {:ok, %{"msg_id" => id, "dup" => true}}, st}
+      not live?(st, sid) -> {:reply, {:error, :not_live}, st}
+      true ->
+        m = mod(st)
+        ct = to_string(f["customType"] || f["custom_type"] || "polianka")
+        text = "[#{ct}] #{f["content"]}"
+        run(st, fn -> custom_send(m, sid, text, f["triggerTurn"] != false) end)
+        at = DateTime.utc_now() |> DateTime.to_iso8601()
+        publish(st, s, "custom", %{"id" => id, "custom_type" => ct, "text" => to_string(f["content"]), "ts" => at})
+        publish(st, s, "input.delivered", %{"msg_id" => id, "at" => at, "how" => if(f["triggerTurn"] == false, do: "no_reply", else: "steer")})
+        {:reply, {:ok, %{"msg_id" => id, "at" => at}}, update(st, sid, %{"custom_seen" => Enum.take(seen ++ [id], -200)})}
+    end
+  end
+
   def handle_call({:host_cwd, o}, _f, st), do: {:reply, get_in(st.sessions, [o, "cwd"]), st}
   def handle_call({:hosts, topic}, _f, st), do: {:reply, st.hosts[topic], st}
 
@@ -351,6 +374,11 @@ defmodule Polianka.Edge.Runtime do
 
   # C29 (TS studiort.ts end): the studio turn's record + changed-files chip
   def handle_cast({:turn_ended, sid}, st) do
+    st = handoff_step(st, sid, &Polianka.Edge.Handoff.settled/1)
+    studio_turn_ended(sid, st)
+  end
+
+  defp studio_turn_ended(sid, st) do
     me = self()
     case st.sessions[sid] do
       %{"studio_open" => %{} = open, "cwd" => cwd} = s when is_binary(cwd) ->
@@ -394,6 +422,15 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  @doc false
+  def custom_send(m, sid, text, false), do: m.request(sid, %{req: "send_message", content: text, no_reply: true})
+  def custom_send(m, sid, text, true) do
+    if idle?(m, sid), do: m.send_message(sid, text), else: m.request(sid, %{req: "soft_interrupt", content: text, urgent: false})
+  end
+
+  @doc "J29: deliver a root custom message (`msg_id`, `customType`, `content`, `triggerTurn`) to a session."
+  def deliver_custom(server \\ __MODULE__, sid, f), do: GenServer.call(server, {:custom_deliver, sid, f}, @call_ms)
+
   defp host_note(st, m, sid, text, wake?) do
     if live?(st, sid) do
       run(st, fn ->
@@ -417,6 +454,33 @@ defmodule Polianka.Edge.Runtime do
     do: {:ok, st |> Map.put_new(:runtimes, %{}) |> Map.put_new(:locks, %{}) |> Map.put_new(:hosts, %{}) |> Map.put_new(:host_fails, %{}) |> Map.put_new(:autonomy, %{})}
 
   # ------------------------------------------------------------ ops
+
+  # C51 (TS handoff.ts): Lili's handoff choice (web op handoff) and the session's hub_handoff note
+  defp apply_cmd("handoff", c, st) do
+    a = Map.merge(c["args"] || %{}, Map.take(c, ~w(node when)))
+    node = a["node"] || sid(c)
+    cond do
+      not is_map(st.sessions[node]) -> {err("handoff: unknown session #{inspect(node)}"), st}
+      a["when"] not in ~w(now after_task never) -> {err("handoff: when must be now, after_task or never"), st}
+      true ->
+        st = handoff_step(st, node, &Polianka.Edge.Handoff.decide(&1, a["when"]))
+        {ok(%{"session" => node, "handoff" => Polianka.Edge.Handoff.get(st.sessions[node])["state"]}), st}
+    end
+  end
+
+  defp apply_cmd("handoff_note", c, st) do
+    a = Map.merge(c["args"] || %{}, Map.take(c, ~w(node note)))
+    node = a["node"] || sid(c)
+    note = a["note"]
+    cond do
+      not is_map(st.sessions[node]) -> {err("handoff_note: unknown session #{inspect(node)}"), st}
+      not is_binary(note) or not Polianka.Edge.Handoff.valid_note?(note) ->
+        {err("handoff_note: note is missing #{Enum.join(Polianka.Edge.Handoff.missing(note), ", ")}"), st}
+      true ->
+        st = handoff_step(st, node, &Polianka.Edge.Handoff.note(&1, note))
+        {ok(%{"session" => node, "handoff" => Polianka.Edge.Handoff.get(st.sessions[node])["state"]}), st}
+    end
+  end
 
   defp apply_cmd("set_runtime", c, st) do
     topic = c["topic"] || get_in(c, ["args", "topic"])
@@ -1867,6 +1931,7 @@ defmodule Polianka.Edge.Runtime do
 
   @doc false
   def root_deliver(m, sid, text, "steer"), do: m.request(sid, %{req: "soft_interrupt", content: text, urgent: false})
+  def root_deliver(m, sid, text, "no_reply"), do: custom_send(m, sid, text, false)
   def root_deliver(m, sid, text, _how), do: m.send_message(sid, text)
 
   defp topic_root(st, topic), do: Enum.find(Map.values(st.sessions), &(&1["topic"] == topic and &1["role"] in ["manager", "root"]))
@@ -2375,6 +2440,39 @@ defmodule Polianka.Edge.Runtime do
     f.()
   catch
     :exit, _ -> :error
+  end
+
+  defp handoff_step(st, sid, f) do
+    case st.sessions[sid] do
+      %{} = s ->
+        h0 = Polianka.Edge.Handoff.get(s)
+        {h, acts} = f.(h0)
+        if h == h0 and acts == [], do: st, else: Enum.reduce(acts, update(st, sid, %{"handoff" => h}), &handoff_act(&2, sid, &1))
+      _ -> st
+    end
+  end
+
+  defp handoff_act(st, sid, {:resolved, outcome}) do
+    publish(st, st.sessions[sid], "session.handoff", %{"outcome" => outcome})
+    st
+  end
+  defp handoff_act(st, sid, {:prep, text}) do
+    m = mod(st)
+    if live?(st, sid), do: run(st, fn -> custom_send(m, sid, text, true) end)
+    st
+  end
+  defp handoff_act(st, sid, {:switch, note, quality}) do
+    s = st.sessions[sid]
+    h = Polianka.Edge.Handoff.get(s)
+    k = (h["k"] || 0) + 1
+    m = mod(st)
+    if live?(st, sid) do
+      kick = Polianka.Edge.Handoff.kickoff(s["name"] || sid, sid, k, note)
+      run(st, fn -> m.request(sid, %{req: "clear"}); m.send_message(sid, kick) end)
+    end
+    publish(st, s, "session.handoff", %{"outcome" => "done", "k" => k, "note" => note, "quality" => quality,
+      "trigger" => h["trigger"], "approved" => h["approved"]})
+    update(st, sid, %{"handoff" => Polianka.Edge.Handoff.finished(h)})
   end
 
   defp run(_st, f) do

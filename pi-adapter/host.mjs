@@ -12,7 +12,7 @@ import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { EdgeClient } from "./edge-client.mjs";
-import { makeFireThrottle, parseTrust } from "./packages.mjs";
+import { makeFireThrottle, parseTrust, redirectReadonlyPackageData } from "./packages.mjs";
 
 function parseArgs(argv) {
   const a = {};
@@ -184,6 +184,7 @@ const uiContext = {
 };
 
 async function openSession(w) {
+  redirectReadonlyPackageData({ sessionDir: args.sessionDir ?? process.env.PI_CODING_AGENT_SESSION_DIR, log });
   session = await backend.open({
     cwd: process.cwd(), session: args.session ?? w.session_file ?? undefined, sessionId: args.sessionId,
     sessionDir: args.sessionDir ?? process.env.PI_CODING_AGENT_SESSION_DIR, piPkg: args.piPkg,
