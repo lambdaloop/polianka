@@ -875,7 +875,7 @@
   {
    "name": "hub_ask_cancel",
    "label": "Cancel ask",
-   "description": "Cancel one of your open asks (it no longer matters).",
+   "description": "Cancel one of your open asks (it no longer matters), or withdraw an assumption (id L…) that became obsolete, with a one-line reason.",
    "parameters": {
     "type": "object",
     "properties": {

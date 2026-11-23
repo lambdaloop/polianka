@@ -213,4 +213,18 @@ defmodule Polianka.Core.ToolHandlerTest do
     assert (res["error"] || res["text"]) =~ "hub_send"
   end
 
+  # Lili 2026-11-23: a session (or its ancestor) withdraws an obsolete assumption with a reason
+  test "hub_ask_cancel withdraws an obsolete assumption, refusing strangers and blank reasons", %{tmp_dir: dir} do
+    {store, h} = start(dir)
+    err = fn r -> refute(r["ok"]); r["error"] || r["text"] || "" end
+    assert %{"ok" => true} = call(h, 1, "ledger_append", %{"type" => "assumption", "text" => "use dataset a"})
+    lid = Reader.read(store, @topic, 0, 100) |> elem(1) |> Enum.find_value(&(&1["type"] == "ledger.appended" && &1["payload"]["entry"]["id"]))
+    assert (err.(call(h, 2, "hub_ask_cancel", %{"id" => lid, "reason" => "moot"}, "s_stranger"))) =~ "not your assumption"
+    assert (err.(call(h, 3, "hub_ask_cancel", %{"id" => lid, "reason" => " "}))) =~ "one-line reason"
+    res = call(h, 4, "hub_ask_cancel", %{"id" => lid, "reason" => "settled in the spec"})
+    assert res["ok"] and res["text"] =~ "withdrawn: settled in the spec"
+    st = Reader.read(store, @topic, 0, 100) |> elem(1) |> Enum.find_value(&(&1["payload"]["kind"] == "status" && &1["payload"]["status"]))
+    assert %{"target" => ^lid, "op" => "revert", "note" => "withdrawn: settled in the spec", "by" => %{"kind" => "agent"}} = st
+    assert (err.(call(h, 5, "hub_ask_cancel", %{"id" => lid, "reason" => "again"}))) =~ "already reverted"
+  end
 end
