@@ -43,6 +43,7 @@ defmodule Polianka.Edge.RuntimeTest do
       :ok
     end
     def request(id, body), do: call(id, body, 0)
+    def note_relaunch(id, why), do: (send(:persistent_term.get({FakeSession, :test}), {:fake, {:note_relaunch, id, why}}); :ok)
     def info(_), do: %{status: :idle}
     def call(id, body, _t) do
       send(:persistent_term.get({FakeSession, :test}), {:call, id, body})
@@ -783,6 +784,8 @@ defmodule Polianka.Edge.RuntimeTest do
       acc = %{"net" => true}
       assert %{"applies" => "next_turn"} = Runtime.handle(rt, %{"op" => "set_access", "args" => %{"node" => "ac1", "access" => acc}})
       assert_receive {:pub, "ac1", "t1", %{"type" => "session.access_changed"}}
+      # the session learns the relaunch is intended before it is stopped: its cut turn resumes, never "failed"
+      assert_receive {:fake, {:note_relaunch, "ac1", "the access granted to you"}}, 1000
       assert_receive {:stop, "ac1"}, 1000
       assert_receive {:start, o}, 1000
       assert o[:id] == "ac1"

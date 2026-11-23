@@ -181,6 +181,16 @@ defmodule Polianka.Session.Server do
     :exit, _ -> :error
   end
 
+  @doc """
+  The edge runtime is about to stop this session and relaunch its daemon on purpose (an access grant,
+  a sandbox respec): the cut turn is resumed after the relaunch, never reported as a failed turn.
+  """
+  def note_relaunch(id, why) when is_binary(why) do
+    :gen_statem.call(via(id), {:note_relaunch, why}, 2_000)
+  catch
+    :exit, _ -> :error
+  end
+
   @doc "Steer: while a turn runs the text goes into it at the next tool boundary (jcode soft_interrupt) and shows in the transcript; idle, it starts a turn."
   def steer(id, text), do: :gen_statem.call(via(id), {:steer, text}, 15_000)
   @doc "Steer with `images:` ([[mime, base64]] or [%{\"mime\", \"data\"}])."
@@ -541,6 +551,12 @@ defmodule Polianka.Session.Server do
     if st in [:working, :waiting_ask] and tools_in_flight(d) > 0,
       do: {:keep_state, Map.put(d, :boundary, mfa), [{:reply, from, :pending}]},
       else: {:keep_state_and_data, [{:reply, from, :now}]}
+  end
+
+  def handle_event({:call, from}, {:note_relaunch, why}, st, d) do
+    d = Map.put(d, :relaunch, why)
+    write_state(d, st)
+    {:keep_state, d, [{:reply, from, :ok}]}
   end
 
   def handle_event({:call, from}, {:note_human, text}, _st, d) do
@@ -907,8 +923,12 @@ defmodule Polianka.Session.Server do
       Metrics.event(d.id, :tools_rebind_failed, %{why: why})
     end
     Metrics.event(d.id, :connected, %{daemon: how, reattach: info.reattach, resumed: saved["jsid"] != nil})
-    # daemon died with a turn in flight: that turn is lost, say so once
-    d = if saved["working"] && how == :launched,
+    # daemon died with a turn in flight: that turn is lost, say so once. An intended relaunch (an
+    # access grant) is not a failure: the resume note below continues the turn.
+    relaunch = if is_binary(saved["relaunch"]), do: saved["relaunch"]
+    if relaunch, do: Logger.info("session #{d.id}: relaunched on purpose (#{relaunch}); resuming#{if saved["working"], do: " the cut turn", else: ""}")
+    d = Map.delete(d, :relaunch)
+    d = if lost_turn?(saved, how),
           do: fanout(d, %{"ev" => "turn_failed", "reason" => "daemon restarted", "id" => "#{info.jsid}:turn_failed:#{d.turns}"}),
           else: d
     d = if how == :launched and saved["jsid"] != nil, do: queue_resume(d, saved), else: d
@@ -956,11 +976,23 @@ defmodule Polianka.Session.Server do
     case resume_note(saved["working"] == true, lost, saved["interrupted"], if(dirty_new or saved["working"] == true or lost != [], do: dirty, else: [])) do
       nil -> d
       text ->
+        text = relaunch_text(text, saved["relaunch"])
         Metrics.event(d.id, :resume_queued, %{lost: length(lost), dirty: length(dirty)})
         d = if dirty != [], do: Map.put(d, :dirty_resumed, d.turns), else: d
         %{d | follow_ups: :queue.in_r(%{"text" => text, "actor" => "system", "resume" => true}, d.follow_ups)}
     end
   end
+
+  @doc "A relaunched daemon cost a turn the session must report as failed (an intended relaunch never does)."
+  def lost_turn?(saved, how), do: saved["working"] == true and how == :launched and not is_binary(saved["relaunch"])
+
+  @doc false
+  def relaunch_text(text, why) when is_binary(why) do
+    String.replace(text, "Your jcode daemon was restarted mid-turn; that turn was cut off.",
+      "Your sandbox was relaunched to apply #{why}; your turn was cut off there and the new access is in effect now.")
+  end
+
+  def relaunch_text(text, _), do: text
 
   @doc false
   def reconcile_event(d, saved, how) do
@@ -2151,7 +2183,8 @@ defmodule Polianka.Session.Server do
       cost: cost_state(Map.get(d, :turn)),
       inflight: Map.get(d, :inflight, []), errored_attempts: Map.get(d, :errored_attempts, 0),
       interrupted: Map.get(d, :interrupted), clean: Map.get(d, :clean_exit, false),
-      seen_cmds: Map.get(d, :seen_cmds, []), adopt_checked: Map.get(d, :adopt_checked)
+      seen_cmds: Map.get(d, :seen_cmds, []), adopt_checked: Map.get(d, :adopt_checked),
+      relaunch: Map.get(d, :relaunch)
     })
     f = state_file(d)
     tmp = "#{f}.#{System.unique_integer([:positive])}.tmp"

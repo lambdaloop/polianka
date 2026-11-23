@@ -1602,6 +1602,8 @@ defmodule Polianka.Edge.Runtime do
       %{"access_pending_restart" => true, "status" => s0} = s when s0 in @live ->
         opts = session_opts(st, s)
         Logger.info("edge runtime: #{sid} relaunching for its access (own daemon: #{own_daemon?(st, s, opts)}, run #{opts[:run]})")
+        m0 = mod(st)
+        if function_exported?(m0, :note_relaunch, 2), do: m0.note_relaunch(sid, "the access granted to you")
         stop_fun(st.o).(sid)
         # the sandbox is fixed when the daemon starts: a session with its own daemon gets a new one
         if own_daemon?(st, s, opts), do: (st.o[:reap] || (&Polianka.Jcode.Daemon.reap/1)).(opts[:run])

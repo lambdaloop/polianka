@@ -45,4 +45,15 @@ defmodule Polianka.Session.ResumeTest do
     assert Map.get(d, :turn_actor) == "human"
     assert_received {:session_event, "s1", %{"ev" => "user", "actor" => "human", "via" => "tui"}}
   end
+
+  test "an access-grant relaunch is never a failed turn: it resumes the cut turn with a grant note", %{dir: dir} do
+    saved = %{"jsid" => "j1", "working" => true, "relaunch" => "the access granted to you"}
+    refute Server.lost_turn?(saved, :launched)
+    assert Server.lost_turn?(Map.delete(saved, "relaunch"), :launched)
+    refute Server.lost_turn?(Map.delete(saved, "relaunch"), :reattached)
+    assert [%{"text" => t, "resume" => true}] = queued(Server.queue_resume(d(dir), saved))
+    assert t =~ "Your sandbox was relaunched to apply the access granted to you"
+    assert t =~ "Continue where you left off"
+    refute t =~ "daemon was restarted"
+  end
 end
