@@ -29,3 +29,6 @@ html.rail-off .qrail .rail-decided,.qrail .rail-needs[data-n="0"] .rail-decided{
 .sx form.row{gap:6px;margin-top:6px}.sx form.row input[type=text]{flex:1;min-width:0}
 .ask-done .ask-wd,.cline .grant-rv{margin-left:8px;padding:0 8px;font-size:var(--fs-sm)}
 .chip.arch{color:var(--muted);border-style:dashed}
+
+/* long unbreakable ids/paths in ask text must wrap: one token wider than a phone widens the mobile layout viewport (page zooms out) */
+.card.ask .take,.card.ask .ask-q,.ccard .fold-ask>summary .mnr-s,.ccard .mnr-s{overflow-wrap:anywhere;min-width:0}
