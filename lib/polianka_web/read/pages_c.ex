@@ -235,6 +235,8 @@ defmodule PoliankaWeb.Read.PagesC do
     t = e["type"]
     take = e["takeaway"]
 
+    acc = if lid = settled_assumption(e), do: drop_assumption(acc, lid), else: acc
+
     cond do
       not include?(e) -> acc
       (take in [nil, ""]) and t not in @no_take -> %{acc | missing: acc.missing + 1}
@@ -281,6 +283,9 @@ defmodule PoliankaWeb.Read.PagesC do
       "ledger.appended" ->
         push(acc, %{l | "group" => "ledger"})
 
+      "assumption.made" ->
+        push(acc, Map.put(l, "lid", p["ledger_id"]))
+
       "post.created" ->
         if p["level"] in ["plan", "scope_change"] do
           push(acc, %{l | "group" => "pinned"})
@@ -294,6 +299,21 @@ defmodule PoliankaWeb.Read.PagesC do
         push(acc, l)
     end
   end
+
+  # an assumption Lili kept (✓, status confirm), overrode (an entry superseding it) or that was reverted leaves the feed
+  defp settled_assumption(%{"type" => "ledger.appended", "payload" => %{} = p}) do
+    s = if is_map(p["status"]), do: p["status"], else: p
+
+    cond do
+      s["op"] in ~w(confirm revert) and is_binary(s["target"]) -> s["target"]
+      p["kind"] == "entry" and is_binary((p["entry"] || %{})["supersedes"]) -> p["entry"]["supersedes"]
+      true -> nil
+    end
+  end
+
+  defp settled_assumption(_), do: nil
+
+  defp drop_assumption(acc, lid), do: %{acc | lines: Enum.reject(acc.lines, &(&1["kind"] == "assumption.made" and &1["lid"] == lid))}
 
   defp push(acc, l), do: %{acc | lines: [l | acc.lines]}
 

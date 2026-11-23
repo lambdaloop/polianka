@@ -56,6 +56,10 @@ defmodule PoliankaWeb.InboxLive do
     |> Enum.sort_by(&{-Map.get(@rank, &1["floor_priority"] || &1["priority"], 0), -(&1["score"] || 0), &1["created_at"] || ""})
   end
 
+  @doc "An assumption made for a decided-while-away (or timed-out) ask: ✓ keeps it as Lili's answer."
+  def assumption?(it), do: it["source_type"] == "ledger" and it["subkind"] == "ledger:assumption" and is_binary(it["source_id"])
+
+  def kind(%{"subkind" => "ledger:assumption"}), do: "Assumed"
   def kind(it), do: Map.get(@kind, it["source_type"], String.replace(to_string(it["source_type"]), "_", " "))
 
   @impl true
@@ -70,6 +74,17 @@ defmodule PoliankaWeb.InboxLive do
     msg =
       case Pages.action(fun, args) do
         {:ok, _} -> ok
+        {:error, {_, why}} when is_binary(why) -> "Failed: " <> why
+        {:error, why} -> "Failed: " <> Pages.format_err(why)
+      end
+
+    {:noreply, socket |> assign(:flash_msg, msg) |> load()}
+  end
+
+  def handle_event("keep", %{"lid" => lid, "tid" => tid}, socket) do
+    msg =
+      case Pages.action(:keep_assumption, [lid, [topic: tid]]) do
+        {:ok, _} -> "Kept."
         {:error, {_, why}} when is_binary(why) -> "Failed: " <> why
         {:error, why} -> "Failed: " <> Pages.format_err(why)
       end
@@ -108,6 +123,8 @@ defmodule PoliankaWeb.InboxLive do
           <div class="take">{it["takeaway"]}</div>
           <div class="btn-row">
             <a :if={it["source_type"] in ["ask", "dialog"] and it["node"]} class="btn primary" href={"/n/#{it["node"]}"}>Answer</a>
+            <button :if={assumption?(it)} class="btn primary" phx-click="keep" phx-value-iid={it["id"]} phx-value-lid={it["source_id"]}
+              phx-value-tid={it["topic"]} id={"keep-#{it["id"]}"} title="That's fine: keep it as my answer">✓ Fine</button>
             <a :if={it["source_type"] == "result" and it["source_id"]} class="btn primary" href={"/t/#{it["topic"]}/results"}>Review</a>
             <button :if={it["source_type"] == "turn_error" and it["node"]} class="btn primary" phx-click="continue"
               phx-value-iid={it["id"]} phx-value-tid={it["topic"]} id={"continue-#{it["id"]}"}>Continue</button>

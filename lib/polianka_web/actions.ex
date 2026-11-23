@@ -792,7 +792,7 @@ defmodule PoliankaWeb.Actions do
   @spec keep_assumption(String.t(), keyword) :: cmd_result
   def keep_assumption(lid, opts \\ []) do
     with {:ok, t} <- ledger_target(lid, opts),
-         do: ledger_cmd(t["topic"], "append", %{"kind" => "status", "target" => lid, "op" => "confirm"}, opts)
+         do: ledger_cmd(t["topic"], "append", Map.merge(%{"kind" => "status", "target" => lid, "op" => "confirm"}, by_human()), opts)
   end
 
   @doc "Override an assumption (TS /override): an agreement superseding it, from `option:` (its id) or `text:`. Needs `topic:`."
