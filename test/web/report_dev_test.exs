@@ -73,4 +73,14 @@ defmodule PoliankaWeb.ReportDevTest do
     assert html =~ "rp-amber" and html =~ "mix test test/web"
     refute render_component(&Components.dev/1, commits: cs, checks: [k1]) =~ "rp-amber"
   end
+
+  test "files touched aggregates numstat across commits, folded" do
+    cs = Git.parse_log(@log <> "\x1eccccccc3333333333333333333333333333333\x1f2026-11-23T21:00:00Z\x1fMore\n5\t5\tlib/a.ex\n")
+    [a | _] = ft = Git.files_touched(cs)
+    assert a == %{"path" => "lib/a.ex", "ins" => 15, "del" => 7, "n" => 2}
+    assert length(ft) == 3
+    html = render_component(&Components.dev/1, commits: cs)
+    assert html =~ ~s(id="rp-files") and html =~ "Files touched · 3" and html =~ "+15 −7 · 2 commits"
+    refute html =~ ~s(id="rp-files" open)
+  end
 end

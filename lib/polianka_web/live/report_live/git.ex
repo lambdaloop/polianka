@@ -25,7 +25,7 @@ defmodule PoliankaWeb.ReportLive.Git do
   def commits(worktrees) do
     for w <- worktrees || [], is_map(w), repo = repo_of(w), base = w["base_commit"], head = w["last_commit_sha"],
         is_binary(base) and is_binary(head) and base != "" and head != "",
-        c <- cached({repo, base, head}, fn -> log(repo, base, head) end) do
+        c <- cached({:v2, repo, base, head}, fn -> log(repo, base, head) end) do
       c
     end
     |> Enum.uniq_by(& &1["sha"])
@@ -41,8 +41,20 @@ defmodule PoliankaWeb.ReportLive.Git do
         end
 
       %{"sha" => sha, "at" => at, "msg" => msg, "ins" => stats |> Enum.map(&elem(&1, 0)) |> Enum.sum(),
-        "del" => stats |> Enum.map(&elem(&1, 1)) |> Enum.sum(), "files" => length(stats), "paths" => Enum.map(stats, &elem(&1, 2))}
+        "del" => stats |> Enum.map(&elem(&1, 1)) |> Enum.sum(), "files" => length(stats), "paths" => Enum.map(stats, &elem(&1, 2)),
+        "stat" => Enum.map(stats, fn {a, d, f} -> [f, a, d] end)}
     end
+  end
+
+  @doc "Files touched across commits (aggregated numstat), most changed lines first: `[%{path, ins, del, n}]`."
+  def files_touched(commits) do
+    commits
+    |> Enum.flat_map(&(if is_map(&1), do: &1["stat"] || [], else: []))
+    |> Enum.reduce(%{}, fn [f, a, d], acc ->
+      Map.update(acc, f, %{"path" => f, "ins" => a, "del" => d, "n" => 1}, &%{&1 | "ins" => &1["ins"] + a, "del" => &1["del"] + d, "n" => &1["n"] + 1})
+    end)
+    |> Map.values()
+    |> Enum.sort_by(&{-(&1["ins"] + &1["del"]), &1["path"]})
   end
 
   @doc "One commit for the diff popup: {:ok, %{sha, text, cut}} or :error."

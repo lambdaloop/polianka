@@ -378,7 +378,8 @@ defmodule PoliankaWeb.ReportLive.Components do
     cs = Enum.filter(assigns.commits, &is_map/1)
     ck = Enum.filter(assigns.checks, &is_map/1)
     assigns = assign(assigns, cs: cs, ck: ck, last: cs |> Enum.map(& &1["at"]) |> Enum.reject(&(&1 in [nil, ""])) |> Enum.max(fn -> nil end),
-      n_checked: Enum.count(cs, &((&1["checks"] || []) != [])), n_failed: Enum.count(ck, & &1["failed"]))
+      n_checked: Enum.count(cs, &((&1["checks"] || []) != [])), n_failed: Enum.count(ck, & &1["failed"]),
+      ft: PoliankaWeb.ReportLive.Git.files_touched(cs))
 
     ~H"""
     <section class="rp-b rp-dev" id="rp-s-dev" aria-label="Development">
@@ -401,6 +402,11 @@ defmodule PoliankaWeb.ReportLive.Components do
     <span class="ck-cmd" title={k["cmd"]}>{k["cmd"]}</span>
     <span class="ck-r"><span class="cm-l">{k["outcome"]}</span><span :if={Model.et(k["at"])} class="cm-l">{Model.et(k["at"])}</span></span>
     </div>
+    </div>
+    </details>
+    <details :if={@ft != []} class="rp-devf" id="rp-files"><summary class="rp-k">Files touched · {length(@ft)} <span class="rp-chev" aria-hidden="true">›</span></summary>
+    <div class="fts">
+    <div :for={f <- @ft} class="ft"><span class="ft-p" title={f["path"]}>{f["path"]}</span><span class="cm-l">+{f["ins"]} −{f["del"]}{if f["n"] > 1, do: " · #{f["n"]} commits"}</span></div>
     </div>
     </details>
     </section>
