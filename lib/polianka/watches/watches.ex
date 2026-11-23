@@ -18,6 +18,8 @@ defmodule Polianka.Watches do
     hard_stop: &__MODULE__.noop2/2,
     now: &__MODULE__.now_ms/0,
     run: &Runner.run/4,
+    run_sandboxed: &Runner.run/5,
+    scope_of: &__MODULE__.open_scope/1,
     sandboxed: false,
     min_every: 15,
     batch_ms: 2000,
@@ -32,6 +34,8 @@ defmodule Polianka.Watches do
   def home(_), do: System.user_home!()
   def nil1(_), do: nil
   def nil0, do: nil
+  @doc "Default scope: no sandbox, logs readable anywhere (library use without a host)."
+  def open_scope(_), do: %{sandbox: nil, roots: :any}
   def now_ms, do: System.system_time(:millisecond)
 
   @doc "opts: `name:` (hub name, required), `cfg:` map overriding defaults."

@@ -256,10 +256,24 @@ defmodule PoliankaWeb.JobsTest do
                "n1",
                %{"jid" => "watch:w", "kind" => "watch", "log_path" => p},
                3,
-               []
+               scope_of: fn _ -> %{sandbox: nil, roots: [Path.dirname(p)]} end
              )
 
     assert ls == ["line 98", "line 99", "line 100"]
+  end
+
+  test "job_tail refuses a log_path outside the session's roots" do
+    d = Path.join(System.tmp_dir!(), "jobs_tail_out_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(Path.join(d, "root"))
+    p = Path.join(d, "secret.log")
+    File.write!(p, "secret\n")
+    on_exit(fn -> File.rm_rf(d) end)
+    job = %{"jid" => "watch:w", "kind" => "watch", "log_path" => p}
+
+    for scope <- [fn _ -> nil end, fn _ -> %{sandbox: nil, roots: [Path.join(d, "root")]} end] do
+      r = PoliankaWeb.Actions.job_tail("n1", job, 3, scope_of: scope)
+      refute match?({:ok, %{source: "file"}}, r)
+    end
   end
 
   test "swarm workers show their swarm name and lane" do

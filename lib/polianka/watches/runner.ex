@@ -7,7 +7,46 @@ defmodule Polianka.Watches.Runner do
 
   @cap 64 * 1024
 
+  @doc """
+  bwrap argv running `cmd` inside the owning session's sandbox (`Polianka.Sandbox.build/2` on its
+  `Polianka.Sandbox.Session.input/1`): the same binds and masks as its daemon, network unshared unless
+  the session has network access, `--die-with-parent` so the GNU-timeout group kill takes the whole
+  pid namespace down, bwrap's no-new-privs, started in `cwd`. `{:ok, argv}` or `{:error, why}`.
+  """
+  def sandbox_argv(inp, cmd, cwd, fs \\ Polianka.Sandbox.real_fs()) do
+    inp = Map.new(inp)
+    acc = Map.new(inp[:access] || %{}, fn {k, v} -> {to_string(k), v} end)
+    net_args = if acc["network"] in [false, "off"], do: ["--unshare-net"]
+
+    inp =
+      inp
+      |> Map.drop([:prelude, :net_env])
+      |> Map.merge(%{net_args: net_args, new_session: true, argv: ["bash", "-lc", cmd]})
+
+    spec = Polianka.Sandbox.build(inp, fs)
+    for d <- spec.mkdir, do: File.mkdir_p(d)
+    [bw | rest] = spec.argv
+    {pre, post} = Enum.split_while(rest, &(&1 != "--"))
+    dir = if is_binary(cwd) and cwd != "", do: Polianka.Sandbox.realpath_loose(cwd, fs), else: spec.inputs.cwd
+    pre = chdir(pre, dir)
+    {:ok, [bw, "--die-with-parent" | pre] ++ post}
+  rescue
+    e -> {:error, Exception.message(e)}
+  end
+
+  defp chdir(["--chdir", _ | rest], dir), do: ["--chdir", dir | rest]
+  defp chdir([a | rest], dir), do: [a | chdir(rest, dir)]
+  defp chdir([], dir), do: ["--chdir", dir]
+
   def check_argv(cmd, cwd, opts) do
+    if argv = opts[:argv] do
+      argv
+    else
+      check_argv1(cmd, cwd, opts)
+    end
+  end
+
+  defp check_argv1(cmd, cwd, opts) do
     if not Keyword.get(opts, :sandbox, false) do
       ["bash", "-lc", cmd]
     else

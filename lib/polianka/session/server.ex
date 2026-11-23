@@ -474,7 +474,7 @@ defmodule Polianka.Session.Server do
   end
 
   def handle_event({:call, from}, :info, st, d) do
-    i = Map.take(d, [:id, :jsid, :events, :turns, :run, :home, :published, :dropped, :swaps, :adopted])
+    i = Map.take(d, [:id, :jsid, :events, :turns, :run, :home, :cwd, :sandbox, :published, :dropped, :swaps, :adopted])
         |> Map.merge(%{status: st, guard: Guard.version(), reattach: d.info[:reattach] || false,
                        follow_ups: :queue.len(d.follow_ups), errored: d.why && inspect(d.why),
                        next_attempt_at: Map.get(d, :next_attempt_at), errored_attempts: Map.get(d, :errored_attempts, 0),

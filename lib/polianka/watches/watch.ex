@@ -31,10 +31,17 @@ defmodule Polianka.Watches.Watch do
     :exit, _ -> default
   end
 
+  # a timed-out :acquire may still be granted later: give that slot back (casts after the call stay ordered)
+  defp acquire1(st) do
+    GenServer.call(st.hub, :acquire, @hub_timeout)
+  catch
+    :exit, _ -> (GenServer.cast(st.hub, {:release, self()}); false)
+  end
+
   # take a slot of the topic's parallel-check budget, waiting for one (up to ~1 min) when called synchronously
   defp acquire(st, tries \\ 0) do
     cond do
-      hub_call(st, :acquire, false) -> true
+      acquire1(st) -> true
       tries >= 300 -> false
       true -> (Process.sleep(200); acquire(st, tries + 1))
     end
@@ -45,7 +52,7 @@ defmodule Polianka.Watches.Watch do
       try do
         do_check(st)
       after
-        GenServer.cast(st.hub, :release)
+        GenServer.cast(st.hub, {:release, self()})
       end
     else
       st
@@ -98,12 +105,12 @@ defmodule Polianka.Watches.Watch do
 
   @impl true
   def handle_info(:check, st) do
-    if hub_call(st, :acquire, false) do
+    if acquire1(st) do
       st =
         try do
           do_check(st)
         after
-          GenServer.cast(st.hub, :release)
+          GenServer.cast(st.hub, {:release, self()})
         end
 
       if st.w["state"] == "armed", do: (schedule(st); {:noreply, st}), else: {:stop, :normal, st}
@@ -130,11 +137,51 @@ defmodule Polianka.Watches.Watch do
 
   defp env(w), do: [{"POLIANKA_WATCH_ID", w["id"]}, {"POLIANKA_WATCH_NAME", w["name"]}]
 
+  # the owning session's scope for this check: %{sandbox, roots} | nil (unknown)
+  defp scope(st) do
+    f = Map.get(st.cfg, :scope_of, &Polianka.Watches.open_scope/1)
+    f.(st.w["owner"])
+  catch
+    _, _ -> nil
+  end
+
+  defp refused(why), do: %{exit: nil, stdout: "", stderr: "check not run: #{why}\n", ms: 0, error: true}
+
+  # bug review HIGH: a check of a sandboxed session runs inside that session's sandbox; fail closed when the
+  # hub sandboxes sessions and the owner's sandbox can't be resolved or built
+  defp run_cmd(st, cmd, timeout_ms) do
+    cwd = st.w["spec"]["cwd"]
+
+    case st.scope do
+      %{sandbox: inp} when is_map(inp) ->
+        case Polianka.Watches.Runner.sandbox_argv(inp, cmd, cwd) do
+          {:ok, argv} ->
+            run5 = Map.get(st.cfg, :run_sandboxed, &Polianka.Watches.Runner.run/5)
+            run5.(cmd, cwd, timeout_ms, env(st.w), argv: argv)
+
+          {:error, why} ->
+            refused("the owner's sandbox could not be built (#{why})")
+        end
+
+      %{} ->
+        st.cfg.run.(cmd, cwd, timeout_ms, env(st.w))
+
+      nil ->
+        if st.cfg.sandboxed,
+          do: refused("the owner's sandbox is unknown (session not found)"),
+          else: st.cfg.run.(cmd, cwd, timeout_ms, env(st.w))
+    end
+  end
+
   defp do_check(st) do
+    sc = scope(st)
+    st = Map.put(st, :scope, sc)
+    roots = if sc, do: sc[:roots], else: if(st.cfg.sandboxed, do: nil, else: :any)
+    st = %{st | w: Core.vet_log(st.w, roots, st.w["spec"]["cwd"])}
     w = st.w
     t0 = now(st)
     s = w["spec"]
-    r = st.cfg.run.(s["check"], s["cwd"], round(s["timeout"] * 1000), env(w))
+    r = run_cmd(st, s["check"], round(s["timeout"] * 1000))
     t = now(st)
     c = w["checks"]
 
@@ -204,13 +251,13 @@ defmodule Polianka.Watches.Watch do
       size =
         cond do
           is_binary(sw["size_cmd"]) ->
-            r = st.cfg.run.(sw["size_cmd"], st.w["spec"]["cwd"], 30_000, env(st.w))
+            r = run_cmd(st, sw["size_cmd"], 30_000)
             case Integer.parse(String.trim(r.stdout)) do
               {n, _} -> n
               _ -> nil
             end
 
-          p = st.w["log"]["path"] ->
+          p = Core.log_file(st.w) ->
             case File.stat(p) do
               {:ok, %{size: n}} -> n
               _ -> nil
@@ -249,7 +296,7 @@ defmodule Polianka.Watches.Watch do
 
     if is_map(iw) and t >= (st.w["idle_next_at"] || 0) do
       st = put_in(st.w["idle_next_at"], t + round(iw["every"] * 1000))
-      r = st.cfg.run.(iw["cmd"], st.w["spec"]["cwd"], 30_000, env(st.w))
+      r = run_cmd(st, iw["cmd"], 30_000)
 
       v =
         case Float.parse(String.trim(r.stdout)) do
