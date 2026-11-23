@@ -25,9 +25,9 @@ defmodule PoliankaWeb.SessionStreamTest do
     delta(n, "Hel")
     delta(n, "lo")
     assert_receive {:live, ^n, :reset}, 500
-    assert_receive {:live, ^n, :chunk, "Hello"}, 500
+    assert_receive {:live, ^n, :chunk, 0, "Hello"}, 500
     delta(n, " world")
-    assert_receive {:live, ^n, :chunk, " world"}, 500
+    assert_receive {:live, ^n, :chunk, 5, " world"}, 500
     refute_received {:live, "other_" <> _, _, _}
     # H3 / 130: a reconnecting page replays the whole text so far
     assert LiveText.get(n) == {"Hello world", :on}
@@ -44,8 +44,8 @@ defmodule PoliankaWeb.SessionStreamTest do
     f = fn node, d -> {:ext_stream, "tt_" <> n, %{"node" => node, "ev" => %{"type" => "message_update", "delta" => %{"type" => "text_delta", "delta" => d}}}} end
     Phoenix.PubSub.broadcast(Polianka.PubSub, "stream:tt_" <> n, f.("x", "NOPE"))
     Phoenix.PubSub.broadcast(Polianka.PubSub, "stream:tt_" <> n, f.(n, "mine"))
-    assert_receive {:live, ^n, :chunk, "mine"}, 500
-    refute_received {:live, ^n, :chunk, "NOPE"}
+    assert_receive {:live, ^n, :chunk, 0, "mine"}, 500
+    refute_received {:live, ^n, :chunk, _, "NOPE"}
   end
 
   test "subscriptions are dropped after the page leaves (grace)" do
