@@ -17,6 +17,8 @@ defmodule Polianka.Test.FakeHarness do
   def stop(h), do: GenServer.stop(h)
   @doc "Emit a raw jcode event to the session owner."
   def push(h, ev), do: GenServer.call(h, {:push, ev})
+  @doc "Start a turn jcode runs on its own without telling the client (until `release/1`)."
+  def busy(h, sid), do: GenServer.call(h, {:busy, sid})
   @doc "Catalog replies: `%{models:, routes:, refreshed: %{models, routes}, after_auth: routes, refuse_efforts: [..], refuse_models: %{spec => msg}, silent: [req]}`."
   def set_tools(h, cfg), do: GenServer.call(h, {:set_tools, cfg})
   def set_catalog(h, cat), do: GenServer.call(h, {:catalog, cat})
@@ -47,6 +49,7 @@ defmodule Polianka.Test.FakeHarness do
   def handle_call({:catalog, cat}, _f, st), do: {:reply, :ok, Map.put(st, :catalog, cat)}
   def handle_call(:frames, _f, st), do: {:reply, Enum.reverse(st.frames), st}
   def handle_call({:push, ev}, _f, st), do: {:reply, :ok, emit(st, ev)}
+  def handle_call({:busy, sid}, _f, st), do: {:reply, :ok, %{put_in(st.sessions[sid].status, "running") | held: {sid, "m0"}}}
   def handle_call(:drop, _f, st) do
     Enum.each(st.clients, &:gen_tcp.close/1)
     {:reply, :ok, %{st | clients: [], current: nil}}
@@ -127,6 +130,23 @@ defmodule Polianka.Test.FakeHarness do
   end
 
   defp handle(%{"req" => "send_message", "session_id" => sid, "content" => text} = f, s, st) do
+    if get_in(st.sessions, [sid, :status]) == "running" do
+      # jcode's client_processing.rs refuses a message while a turn runs
+      reply(s, f, %{ev: "error", message: "Already processing a message"})
+      st
+    else
+      accept_message(sid, text, f, s, st)
+    end
+  end
+
+  defp handle(%{"req" => r} = f, s, st) when r in ~w(list_models get_runtime_info runtime_command notify_auth_changed set_model set_reasoning_effort) do
+    cat = Map.get(st, :catalog, %{})
+    if r in Map.get(cat, :silent, []), do: st, else: catalog_reply(r, f, s, st, cat)
+  end
+
+  defp handle(_f, _s, st), do: st
+
+  defp accept_message(sid, text, f, s, st) do
     sess = st.sessions[sid]
     turn = sess.turn + 1
     mid = "m#{turn}"
@@ -141,13 +161,6 @@ defmodule Polianka.Test.FakeHarness do
       put_in(st.sessions[sid].status, "idle")
     end
   end
-
-  defp handle(%{"req" => r} = f, s, st) when r in ~w(list_models get_runtime_info runtime_command notify_auth_changed set_model set_reasoning_effort) do
-    cat = Map.get(st, :catalog, %{})
-    if r in Map.get(cat, :silent, []), do: st, else: catalog_reply(r, f, s, st, cat)
-  end
-
-  defp handle(_f, _s, st), do: st
 
   defp catalog_reply("list_models", f, s, st, cat), do: (reply(s, f, %{ev: "models", models: Map.get(cat, :models, [])}); st)
   defp catalog_reply("get_runtime_info", f, s, st, cat),
