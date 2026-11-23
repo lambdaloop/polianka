@@ -18,6 +18,8 @@ defmodule Polianka.Root.PromptCompose do
   # ------------------------------------------------------------------ library
   def empty_library, do: %{shipped: %{}, folder: %{}, warnings: []}
 
+  require Logger
+
   @doc "Library from in-memory texts (ids without .md)."
   def library_from(shipped, folder \\ %{}) do
     lib = %{empty_library() | shipped: Map.new(shipped, fn {id, t} -> {id, PromptFile.parse!(t, id, "shipped")} end)}
@@ -34,14 +36,32 @@ defmodule Polianka.Root.PromptCompose do
   @doc "Load shipped prompts from `shipped_dir` (raises on a bad file) and folder overrides from `<repo>/dev/prompts`."
   def load_library(opts) do
     dir = Keyword.fetch!(opts, :shipped_dir)
-    shipped = Map.new(walk(dir), fn id -> {id, PromptFile.parse!(File.read!(Path.join(dir, id <> ".md")), id, "shipped")} end)
+    # an unreadable file (permissions, deleted since the walk) is skipped with a warning, not a crash
+    shipped =
+      for id <- walk(dir), {:ok, t} <- [read_md(dir, id)], into: %{}, do: {id, PromptFile.parse!(t, id, "shipped")}
+
     lib = %{empty_library() | shipped: shipped}
 
     case Keyword.get(opts, :repo) do
       nil -> lib
       repo ->
         pdir = Path.join([repo, "dev", "prompts"])
-        Enum.reduce(walk(pdir), lib, fn id, l -> add_folder(l, id, File.read!(Path.join(pdir, id <> ".md"))) end)
+        Enum.reduce(walk(pdir), lib, fn id, l ->
+          case read_md(pdir, id) do
+            {:ok, t} -> add_folder(l, id, t)
+            {:error, why} -> %{l | warnings: l.warnings ++ ["dev/prompts/#{id}.md skipped: unreadable (#{why})"]}
+          end
+        end)
+    end
+  end
+
+  defp read_md(dir, id) do
+    f = Path.join(dir, id <> ".md")
+    case File.read(f) do
+      {:ok, t} -> {:ok, t}
+      {:error, why} ->
+        Logger.warning("prompt library: #{f} unreadable (#{:file.format_error(why)}); skipped")
+        {:error, :file.format_error(why)}
     end
   end
 
@@ -54,20 +74,32 @@ defmodule Polianka.Root.PromptCompose do
   def cached_library(opts) do
     key = {__MODULE__, :lib, opts[:shipped_dir], opts[:repo]}
     t = System.monotonic_time(:millisecond)
+    every = Keyword.get(opts, :sig_ms, @sig_ms)
 
+    # the check time lives in an atomics cell: persistent_term is only rewritten when the library
+    # changed (each replacing put costs a global GC pass)
     case :persistent_term.get(key, nil) do
       # the signature (one stat per file) is checked at most every @sig_ms, not on each call
-      {_sig, lib, at} when t - at < @sig_ms -> lib
-      cached ->
-        sig = signature(opts)
-        case cached do
-          {^sig, lib, _} -> :persistent_term.put(key, {sig, lib, t}); lib
-          _ ->
-            lib = load_library(opts)
-            :persistent_term.put(key, {sig, lib, t})
-            lib
+      {sig0, lib, at} when is_reference(at) ->
+        if t - :atomics.get(at, 1) < every do
+          lib
+        else
+          sig = signature(opts)
+          if sig == sig0, do: (:atomics.put(at, 1, t); lib), else: load_cached(key, opts, t)
         end
+
+      _ ->
+        load_cached(key, opts, t)
     end
+  end
+
+  defp load_cached(key, opts, t) do
+    sig = signature(opts)
+    lib = load_library(opts)
+    at = :atomics.new(1, signed: true)
+    :atomics.put(at, 1, t)
+    :persistent_term.put(key, {sig, lib, at})
+    lib
   end
 
   def reload_library(opts) do
