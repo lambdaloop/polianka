@@ -109,4 +109,15 @@ defmodule PoliankaWeb.ReadTest do
     end
   end
 
+
+  test "J62: a runtime_info push marks the session's catalog stale, at most every 5 s" do
+    nid = "j62-#{System.unique_integer([:positive])}"
+    key = {PoliankaWeb.Read, :models_stale, nid}
+    PoliankaWeb.Read.models_stale(nid)
+    at = :persistent_term.get(key)
+    assert is_integer(at)
+    PoliankaWeb.Read.models_stale(nid)
+    assert :persistent_term.get(key) == at
+    :persistent_term.erase(key)
+  end
 end

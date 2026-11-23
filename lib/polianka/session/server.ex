@@ -1121,6 +1121,11 @@ defmodule Polianka.Session.Server do
     Map.put(d, :retried, Map.merge(r, %{"count" => r["count"] + 1, "label" => ev["phase"]}))
   end
   defp turn_notes(d, %{"ev" => "tool_done", "call_id" => c} = ev), do: quiet_note(d, Map.put(ev, "input", ev["input"] || (d.tool_in[c] && d.tool_in[c].input)) |> Map.put_new("name", d.tool_in[c] && d.tool_in[c].name))
+  # J62 (TS jcode-root.ts:383): jcode pushed its discovered catalog: the picker re-reads it (bounded, 5 s)
+  defp turn_notes(d, %{"ev" => "runtime_info"}) do
+    PoliankaWeb.Read.models_stale(d.id)
+    d
+  end
   defp turn_notes(d, %{"ev" => "model_info"} = ev) do
     now = {ev["model"], ev["reasoning_effort"]}
     case Map.get(d, :model_seen) do
