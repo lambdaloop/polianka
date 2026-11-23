@@ -181,4 +181,27 @@ defmodule Polianka.Core.ToolHandlerTest do
     assert h.(%{}, nil) == "jcode"
     assert h.(%{"harness" => "jcode"}, "pi") == "jcode"
   end
+
+  # accholes 8: a session that is neither the ask's own, an ancestor, nor Lili cannot cancel it
+  test "hub_ask_cancel refuses an unrelated session", %{tmp_dir: dir} do
+    {_store, h} = start(dir)
+    assert %{"ok" => true} = call(h, 1, "hub_ask", %{"takeaway" => "which?", "options" => ["a", "b"]})
+    ask = "a_" <> String.downcase(req(1))
+    res = call(h, 2, "hub_ask_cancel", %{"id" => ask}, "s_stranger")
+    refute res["ok"]
+    assert (res["error"] || res["text"]) =~ "not your ask"
+    assert %{"ok" => true} = call(h, 3, "hub_ask_cancel", %{"id" => ask})
+  end
+
+  # accholes 3: spawn names build paths, so path-like names are refused
+  test "hub_spawn refuses path-like names", %{tmp_dir: dir} do
+    {_store, h} = start(dir)
+    for {bad, n} <- Enum.with_index(["../../etc", "a/b", ".x", String.duplicate("n", 65)], 10) do
+      res = call(h, n, "hub_spawn", %{"task" => "t", "name" => bad})
+      refute res["ok"], inspect(bad)
+      assert (res["error"] || res["text"]) =~ "bad name"
+    end
+    assert call(h, 20, "hub_spawn", %{"task" => "t", "name" => "worker-1"})["ok"]
+  end
+
 end

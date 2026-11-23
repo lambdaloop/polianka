@@ -51,6 +51,15 @@ defmodule Polianka.Core.ToolHandler.Starts do
   defp rank(n), do: Map.get(@net_rank, n, 2)
 
   def glob_covered?(p, roots) do
+    # F41: an entry with ".." is covered only after lexical normalization; one that climbs
+    # out of the root is never covered (and routine/5 then refuses it)
+    case (if Polianka.PathSafe.dotdot?(p), do: Polianka.Core.ToolHandler.SpawnPlan.norm_path(p), else: {:ok, p}) do
+      {:ok, n} -> covered?(n, roots)
+      :error -> false
+    end
+  end
+
+  defp covered?(p, roots) do
     stat = fn g ->
       case Regex.run(@glob, g, return: :index) do
         nil -> g

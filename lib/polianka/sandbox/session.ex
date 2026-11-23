@@ -74,7 +74,7 @@ defmodule Polianka.Sandbox.Session do
   """
   def own_dirs(o, cwd) do
     name = o[:name]
-    if is_binary(name) and name != "" and not String.contains?(name, ["/", ".."]) do
+    if Polianka.PathSafe.valid_name?(name) do
       [o[:topic_root], cwd]
       |> Enum.reject(&(&1 in [nil, ""]))
       |> Enum.map(&Path.join([&1, "dev", "sessions", name]))

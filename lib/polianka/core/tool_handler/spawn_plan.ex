@@ -76,6 +76,8 @@ defmodule Polianka.Core.ToolHandler.SpawnPlan do
     {write, errs} = list.("write", t["write"], errs)
     {hosts, errs} = list.("job_hosts", t["job_hosts"] || [], errs)
     {dw, errs} = list.("data_write", t["data_write"], errs)
+    {write, errs} = norm_paths("write", write, errs)
+    {dw, errs} = norm_paths("data_write", dw, errs)
 
     net = if r["network"] == nil, do: t["network"], else: r["network"] |> to_string() |> String.trim() |> String.downcase() |> String.replace(~r/^(hub|hub_only)$/, "hub-only")
     errs = if net in @nets, do: errs, else: errs ++ ["network: off | hub-only | on (got #{r["network"]})"]
@@ -93,6 +95,34 @@ defmodule Polianka.Core.ToolHandler.SpawnPlan do
     a = if notes != %{}, do: Map.put(a, "write_notes", notes), else: a
 
     if errs == [], do: {:ok, a}, else: {:error, "access: " <> Enum.join(errs, "; ")}
+  end
+
+  # F41: ".." is resolved lexically (relative entries against the topic root); entries that
+  # climb out of the root, or contain NUL, are refused instead of passing a prefix test
+  @vroot "/__topic_root__"
+  @doc false
+  def norm_path(p) do
+    rel = not String.starts_with?(p, "/")
+    case Polianka.PathSafe.normalize(p, @vroot) do
+      :error -> :error
+      {:ok, n} when rel and n == @vroot -> {:ok, "."}
+      {:ok, n} when rel -> {:ok, String.replace_prefix(n, @vroot <> "/", "")}
+      {:ok, n} -> {:ok, n <> if(String.ends_with?(p, "/") and n != "/", do: "/", else: "")}
+    end
+  end
+
+  defp norm_paths(k, ps, errs) do
+    Enum.reduce(ps, {[], errs}, fn p, {acc, errs} ->
+      cond do
+        not Polianka.PathSafe.dotdot?(p) and not String.contains?(p, <<0>>) -> {acc ++ [p], errs}
+        true ->
+          case norm_path(p) do
+            {:ok, n} -> {acc ++ [n], errs}
+            :error -> {acc, errs ++ ["#{k} #{inspect(p)}: leaves the topic root (no ..)"]}
+          end
+      end
+    end)
+    |> then(fn {acc, errs} -> {Enum.uniq(acc), errs} end)
   end
 
   defp list(r, k, d, errs) do

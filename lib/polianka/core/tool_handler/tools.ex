@@ -217,9 +217,23 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   def build("hub_ask_cancel", a, ctx) do
-    if open_ask?(ctx, a["id"]),
-      do: ok([ev(ctx, 0, "ask.cancelled", %{"ask" => a["id"], "reason" => a["reason"] || "cancelled by its author"})], "Ask #{a["id"]} cancelled.", %{"ok" => true}),
-      else: {:error, "hub_ask_cancel: no open ask #{a["id"]}"}
+    cond do
+      not open_ask?(ctx, a["id"]) -> {:error, "hub_ask_cancel: no open ask #{a["id"]}"}
+      not may_cancel_ask?(ctx, Db.get(ctx.proj, "asks", a["id"])) -> {:error, "hub_ask_cancel: not your ask #{a["id"]} (only its session, an ancestor, or Lili)"}
+      true -> ok([ev(ctx, 0, "ask.cancelled", %{"ask" => a["id"], "reason" => a["reason"] || "cancelled by its author"})], "Ask #{a["id"]} cancelled.", %{"ok" => true})
+    end
+  end
+
+  # F47: the ask's own session, one of its ancestors in the same topic, or Lili
+  defp may_cancel_ask?(ctx, ask) do
+    owner = g(ask, "session") || g(ask, "node")
+    cond do
+      ctx[:actor] == "human" -> true
+      g(ask, "topic") not in [nil, ctx.topic] -> false
+      owner == nil -> root?(ctx)
+      owner == ctx.session -> true
+      true -> descendant?(ctx, owner)
+    end
   end
 
   # R22 (root.ts assumeEligible/makeAssumption): Lili away + a recommendation -> proceed on an assumption
@@ -332,6 +346,10 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
       blank?(a["task"]) and blank?(a["name"]) ->
       {:error, "hub_spawn: task is required"}
+
+      # F42: the name becomes a path component (dev/sessions/<name>)
+      a["name"] != nil and not Polianka.PathSafe.valid_name?(a["name"]) ->
+        {:error, "hub_spawn: bad name #{inspect(a["name"])}: 1-64 chars, no /, \\, .., NUL or leading dot"}
 
       limit != nil and live_count(ctx) >= limit ->
         {:error, "hub_spawn: this topic allows #{limit} live sessions (topic setting max_live_sessions)"}
@@ -1206,7 +1224,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     name = me["name"] || sid
     parent = me["parent"] || g(Db.get(ctx.proj, "topics", ctx.topic), "root_session")
     role = me["role"] || "thread"
-    scratch = me["scratch_dir"] || "dev/sessions/#{name}"
+    scratch = me["scratch_dir"] || if(Polianka.PathSafe.valid_name?(name), do: "dev/sessions/#{name}")
     rj_path = report_file(ctx, scratch)
     hand = if reason == "done", do: read_hand_report(rj_path)
     rj =
@@ -1255,7 +1273,15 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   defp report_file(ctx, scratch) do
     folder = g(Db.get(ctx.proj, "topics", ctx.topic), "folder")
-    if is_binary(folder) and folder != "" and File.dir?(folder), do: Path.join([folder, scratch, "report.json"])
+    with true <- is_binary(folder) and folder != "" and File.dir?(folder),
+         true <- is_binary(scratch) and not String.starts_with?(scratch, "/"),
+         {:ok, dir} <- Polianka.PathSafe.normalize(scratch, folder),
+         {:ok, base} <- Polianka.PathSafe.normalize(folder),
+         true <- dir != base do
+      Path.join(dir, "report.json")
+    else
+      _ -> nil
+    end
   end
 
   # a hand-written report.json (no derived_from) wins on done (TS: fresh this run; core has no run start)
@@ -1595,15 +1621,25 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
+  # absolute paths named in the (lowercased) task text; a delete target must lie inside one
+  @doc false
+  def task_paths(task) do
+    Regex.scan(~r/(?<![\w.~])\/[^\s"'`,;()<>\[\]{}]+/, to_string(task))
+    |> Enum.map(fn [p] -> String.trim_trailing(p, ".") |> String.trim_trailing("/") end)
+    |> Enum.filter(&(&1 != "" and not Polianka.PathSafe.dotdot?(&1)))
+  end
+
   defp gate_delete(gate, s, task, cls, sid, ctx, scoped) do
     targets = Enum.map(gate["targets"] || [], &to_string/1)
     root = String.trim_trailing(g(Db.get(ctx.proj, "topics", ctx.topic), "folder") || ctx.cwd || "", "/")
     wts = Db.where(ctx.proj, "worktrees", &(&1["topic"] == ctx.topic and &1["node"] == sid)) |> Enum.map(& &1["path"]) |> Enum.reject(&is_nil/1)
     own = Enum.reject([s["scratch_dir"] && "#{root}/#{s["scratch_dir"]}"], &is_nil/1) ++ wts ++ ["/tmp"]
-    under = fn p, d -> p == d or String.starts_with?(p, String.trim_trailing(d, "/") <> "/") end
+    under = fn p, d -> d != "/tmp" and Polianka.PathSafe.under?(p, d) or (d == "/tmp" and String.starts_with?(p, "/tmp/")) end
+    named = task_paths(task)
     bad = Enum.filter(targets, fn t ->
       if scoped and scoped_ok?(t, s, root), do: false, else:
-      not String.starts_with?(t, "/") or String.contains?(t, "..") or not (Enum.any?(own, &under.(t, &1)) or String.contains?(task, String.downcase(t)))
+      not String.starts_with?(t, "/") or Polianka.PathSafe.dotdot?(t) or t == "/" or
+        not (Enum.any?(own, &under.(t, &1)) or Enum.any?(named, &Polianka.PathSafe.under?(String.downcase(t), &1)))
     end)
     cond do
       targets == [] -> refuse("the card names no paths")
