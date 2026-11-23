@@ -541,6 +541,7 @@ defmodule Polianka.Topic.Server do
               {[ext_event(st, env) | acc], %{st | ext_offline: true}}
 
             true ->
+              Polianka.Health.Signals.note_event(st.topic, env["ts"], env["type"])
               {[ext_event(st, env) | acc], st}
           end
         end)
@@ -1083,6 +1084,7 @@ defmodule Polianka.Topic.Server do
   defp supersede(%{conn: {old, ref}} = st, pid) when old != pid do
     Process.demonitor(ref, [:flush])
     send(old, {:ext_close, 4001, "superseded"})
+    Polianka.Health.Signals.note_supersede(st.topic)
     requeue(%{st | conn: nil})
   end
 
