@@ -124,9 +124,11 @@ defmodule Polianka.Jcode.Conn do
       {:ok, %{"ev" => "attached", "session" => %{"session_id" => jsid} = sess}, w} ->
         tools = tool_config(opts[:tools] || %{}, reattach, opts[:owner_token])
         case sync(w, %{req: "configure_tools", session_id: jsid, tools: tools}) do
-          {:ok, %{"ev" => "ok"}, w} -> {:ok, info(w, ok, caps, reattach, jsid, sess, nil)}
-          # older daemon, reattached mid-turn: reconfigure after turn_done (finding 2)
-          {:ok, %{"ev" => "error", "message" => "Session is busy"}, w} -> {:ok, info(w, ok, caps, reattach, jsid, sess, tools)}
+          {:ok, %{"ev" => "ok"}, w} -> {:ok, info(w, ok, caps, reattach, jsid, sess, nil) |> Map.put(:sent_tools, tools)}
+          # Busy turn with a changed tool config (e.g. a new release): jcode only rebinds
+          # a token owner whose config is identical, so take the overlay back with the
+          # config sent last time and apply the new one after turn_done.
+          {:ok, %{"ev" => "error", "message" => "Session is busy"}, w} -> busy_reattach(w, ok, caps, reattach, jsid, sess, tools, opts)
           {:ok, %{"ev" => "error"} = ev, _} -> {:error, {:configure_tools, ev["message"]}}
           {:ok, ev, _} -> {:error, {:configure_tools, ev}}
           err -> err
@@ -137,6 +139,27 @@ defmodule Polianka.Jcode.Conn do
       err -> err
     end
   end
+
+  defp busy_reattach(w, ok, caps, reattach, jsid, sess, tools, opts) do
+    prev = prev_tools(opts[:prev_tools], reattach, opts[:owner_token])
+    if prev != nil and prev != tools do
+      case sync(w, %{req: "configure_tools", session_id: jsid, tools: prev}) do
+        {:ok, %{"ev" => "ok"}, w} ->
+          {:ok, info(w, ok, caps, reattach, jsid, sess, tools) |> Map.put(:sent_tools, prev) |> Map.put(:rebound_prev, true)}
+        {:ok, _, w} -> {:ok, info(w, ok, caps, reattach, jsid, sess, tools)}
+        err -> err
+      end
+    else
+      # older daemon, reattached mid-turn: reconfigure after turn_done (finding 2)
+      {:ok, info(w, ok, caps, reattach, jsid, sess, tools)}
+    end
+  end
+
+  # The config sent last time, with the current token (identical JSON is what jcode compares).
+  defp prev_tools(%{} = prev, true, token) when is_binary(token) do
+    if prev["owner_token"] == token, do: prev, else: nil
+  end
+  defp prev_tools(_, _, _), do: nil
 
   defp create(opts) do
     m = %{req: "create_session"}

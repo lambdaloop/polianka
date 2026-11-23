@@ -1,0 +1,60 @@
+Code.require_file("support/fake_harness.exs", __DIR__)
+
+defmodule Polianka.Session.BusyReattachTest do
+  @moduledoc "A reattach mid-turn after a release changed the tool config takes the tools back with the previous config, then applies the new one after the turn."
+  use ExUnit.Case, async: false
+  alias Polianka.Session.{Server, Supervisor}
+  alias Polianka.Jcode.Daemon
+  alias Polianka.Test.FakeHarness
+
+  defp boot(opts) do
+    id = "br-#{System.unique_integer([:positive])}"
+    base = Path.join(System.tmp_dir!(), "pe-br-#{id}")
+    home = Path.join(base, "home")
+    run = Path.join(base, "run")
+    File.mkdir_p!(home)
+    File.mkdir_p!(run)
+    {:ok, h} = FakeHarness.start(Daemon.paths(run).api, opts)
+    on_exit(fn ->
+      Supervisor.stop(id)
+      if Process.alive?(h), do: FakeHarness.stop(h)
+      File.rm_rf(base)
+    end)
+    {:ok, _} = Supervisor.start(id: id, home: home, run: run, cwd: base, policy: %{})
+    wait(fn -> status(id) == :idle end)
+    {id, h}
+  end
+
+  defp wait(f, ms \\ 5_000) do
+    deadline = System.monotonic_time(:millisecond) + ms
+    Stream.repeatedly(fn -> f.() end)
+    |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)
+    f.() || flunk("timed out")
+  end
+
+  defp status(id), do: (try do Server.info(id).status catch _, _ -> nil end)
+
+  defp configs(h), do: for(%{"req" => "configure_tools", "tools" => t} <- FakeHarness.frames(h), do: t)
+
+  test "busy reattach with a changed config rebinds with the previous config, new one after the turn" do
+    {id, h} = boot(strict_tools: true)
+    home = Server.info(id).home
+    new = List.last(configs(h))
+    assert Server.read_tools(home, id) == new
+    # pretend the running daemon got an older release's config
+    old = Map.put(new, "system_prompt_append", "older release")
+    :ok = FakeHarness.set_tools(h, old)
+    Server.write_tools(home, id, old)
+    :ok = Server.send_message(id, "hold on")
+    wait(fn -> Server.info(id).status == :working end)
+    n = length(configs(h))
+    :ok = FakeHarness.drop_clients(h)
+    wait(fn -> length(configs(h)) >= n + 2 end)
+    # new config refused (busy), previous config accepted: tools stay owned
+    assert [^new, ^old] = configs(h) |> Enum.drop(n) |> Enum.take(2)
+    wait(fn -> Server.info(id).status == :working end)
+    :ok = FakeHarness.release(h)
+    wait(fn -> List.last(configs(h)) == new end)
+    wait(fn -> Server.read_tools(home, id) == new end)
+  end
+end

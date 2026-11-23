@@ -630,7 +630,8 @@ defmodule Polianka.Session.Server do
     case if(sandbox_refused?(a[:role], a[:sandbox]), do: :sandbox_required, else: Daemon.ensure(Map.to_list(a))) do
       {:ok, how} ->
         opts = [socket: Daemon.paths(a.run).api, deadline: a.deadline, jsid: a.jsid, cwd: a.cwd,
-                tools: tools(a.policy, a[:role], a[:sandbox] != nil), owner_token: a.owner_token, client: a.client]
+                tools: tools(a.policy, a[:role], a[:sandbox] != nil), owner_token: a.owner_token, client: a.client,
+                prev_tools: read_tools(a.home, a.id)]
         with {:ok, sock, info} <- Conn.handshake(opts),
              :ok <- tool_gate_ok(sock, info, a[:sandbox] != nil) do
           pid = GenServer.whereis(conn)
@@ -746,6 +747,8 @@ defmodule Polianka.Session.Server do
   defp connected(d, info, how) do
     saved = read_state(d) || %{}
     d = %{d | jsid: info.jsid, info: info, pending_tools: info.tools_pending, daemon_fails: 0} |> Map.put(:errored_attempts, 0)
+    if Map.get(info, :sent_tools), do: write_tools(d.home, d.id, info.sent_tools)
+    if Map.get(info, :rebound_prev), do: Logger.info("session #{d.id}: busy reattach took tools back with the previous config; new config after the turn")
     Metrics.event(d.id, :connected, %{daemon: how, reattach: info.reattach, resumed: saved["jsid"] != nil})
     # daemon died with a turn in flight: that turn is lost, say so once
     d = if saved["working"] && how == :launched,
@@ -913,6 +916,7 @@ defmodule Polianka.Session.Server do
       nil -> d
       tools ->
         Conn.request(d.conn, %{req: "configure_tools", session_id: d.jsid, tools: tools})
+        write_tools(d.home, d.id, tools)
         Metrics.event(d.id, :tools_reconfigured, %{})
         %{d | pending_tools: nil}
     end
@@ -1784,4 +1788,23 @@ defmodule Polianka.Session.Server do
     end
   end
   def model_spec(_, m), do: m
+
+  @doc false
+  def tools_file(home, id), do: Path.join(home, "polianka-tools.#{id}.json")
+
+  @doc "The tool config last accepted by the daemon (jcode rebinds a token owner only with identical config)."
+  def read_tools(home, id) when is_binary(home) and is_binary(id) do
+    with {:ok, b} <- File.read(tools_file(home, id)), {:ok, %{} = m} <- JSON.decode(b), do: m, else: (_ -> nil)
+  end
+  def read_tools(_, _), do: nil
+
+  @doc false
+  def write_tools(home, id, tools) when is_binary(home) and is_binary(id) and is_map(tools) do
+    f = tools_file(home, id)
+    tmp = f <> ".tmp"
+    with :ok <- File.write(tmp, JSON.encode!(tools)), :ok <- File.chmod(tmp, 0o600), do: File.rename(tmp, f)
+  rescue
+    _ -> :error
+  end
+  def write_tools(_, _, _), do: :ok
 end
