@@ -12,7 +12,6 @@ usage: python scripts/dup_stream_check.py URL NID [--cookie NAME=VALUE] [--send 
 exit 1 when any sample shows more than one visible copy of a message."""
 import argparse, json, os, sys, time
 
-sys.path.insert(0, os.environ.get("POLIANKA_REPO", "/groups/karashchuk/home/karashchukl/projects/pi/polianka") + "/scripts")
 from shots import chromium_path  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 

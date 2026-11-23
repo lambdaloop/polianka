@@ -2,7 +2,6 @@
 switch, a live socket reconnect and a page reload.
 usage: scripts/web_checks.sh URL [NODE_ID]"""
 import sys, os
-sys.path.insert(0, os.environ.get("POLIANKA_REPO", "/groups/karashchuk/home/karashchukl/projects/pi/polianka") + "/scripts")
 from shots import chromium_path
 from playwright.sync_api import sync_playwright
 

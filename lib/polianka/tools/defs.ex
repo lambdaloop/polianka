@@ -1,7 +1,7 @@
 defmodule Polianka.Tools.Defs do
   @moduledoc """
-  Tool definitions loaded at compile time from `defs.json` (generated from the TS tool
-  table by `gen_defs.mjs`), minus the tools pruned in spec §4.2, ordered by §4.1 use.
+  Tool definitions loaded at compile time from `defs.json` (the source of truth, edited
+  in place; `gen_defs.mjs` is only an optional importer from a TS tool table), minus the tools pruned in spec §4.2, ordered by §4.1 use.
   """
   @path Path.join(__DIR__, "defs.json")
   @external_resource @path

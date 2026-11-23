@@ -1,0 +1,1565 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "entities.json",
+  "title": "PoliankaEntities",
+  "definitions": {
+    "Actor": {
+      "type": "string",
+      "enum": [
+        "human",
+        "agent",
+        "hub",
+        "auto"
+      ]
+    },
+    "Via": {
+      "type": "string",
+      "enum": [
+        "tui",
+        "web",
+        "cli",
+        "pty",
+        "socket",
+        "delegation"
+      ]
+    },
+    "SessionStatus": {
+      "type": "string",
+      "enum": [
+        "working",
+        "waiting_watch",
+        "waiting_ask",
+        "idle",
+        "errored",
+        "paused",
+        "stopped",
+        "claimed",
+        "complete"
+      ],
+      "description": "'complete' (D53): Lili marked the session complete (✔, like Zulip's resolved topic): its host is stopped, it stays readable and is reopened by a message (reopen_session)."
+    },
+    "Mode": {
+      "type": "string",
+      "description": "D38/D43: exactly four session modes (no submodes); topics have no mode (D42). Old mode labels are read as their mode: exploration/experiment/forensics/review/treevee → research; ops → ops; build/fix/meta/release/building → build; figures/viewers/curation/design/qa/writing/figure_polishing → studio.",
+      "enum": [
+        "research",
+        "ops",
+        "build",
+        "studio"
+      ]
+    },
+    "Autonomy": {
+      "type": "string",
+      "enum": [
+        "hold",
+        "ask",
+        "assume"
+      ]
+    },
+    "Why": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string",
+          "enum": [
+            "rule",
+            "model",
+            "agent",
+            "human"
+          ]
+        },
+        "rule": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "ref": {
+                "type": "string"
+              },
+              "excerpt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "summary",
+        "by"
+      ],
+      "additionalProperties": true
+    },
+    "Attachment": {
+      "type": "object",
+      "properties": {
+        "blob": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "local_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "image",
+            "video",
+            "table",
+            "plot",
+            "diff",
+            "html",
+            "markdown",
+            "file",
+            "link"
+          ]
+        },
+        "mime": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bytes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "caption": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "preview_blob": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "table": {
+              "$ref": "#/definitions/InlineTable"
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": true
+    },
+    "PostLinks": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ledger": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "thread": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "Post": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "takeaway": {
+          "type": "string"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "fyi",
+            "milestone",
+            "plan",
+            "scope_change"
+          ]
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Attachment"
+          }
+        },
+        "links": {
+          "$ref": "#/definitions/PostLinks"
+        },
+        "studio": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "node",
+        "takeaway",
+        "level",
+        "attachments"
+      ],
+      "additionalProperties": true
+    },
+    "Metric": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "number"
+        },
+        "better": {
+          "type": "string",
+          "enum": [
+            "higher",
+            "lower"
+          ]
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "additionalProperties": true
+    },
+    "Review": {
+      "type": "object",
+      "properties": {
+        "by": {
+          "type": "string"
+        },
+        "verdict": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status_after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "by",
+        "at"
+      ],
+      "additionalProperties": true
+    },
+    "Provenance": {
+      "type": "object",
+      "properties": {
+        "cmd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "dev_commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "inputs_sha256": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "auto": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "ResultStatus": {
+      "type": "string",
+      "enum": [
+        "unreviewed",
+        "noted",
+        "accepted",
+        "rejected",
+        "superseded"
+      ]
+    },
+    "Result": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "post": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "claim": {
+          "type": "string"
+        },
+        "key": {
+          "type": "boolean"
+        },
+        "status": {
+          "$ref": "#/definitions/ResultStatus"
+        },
+        "series": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/Metric"
+          }
+        },
+        "provenance": {
+          "$ref": "#/definitions/Provenance"
+        },
+        "supersedes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "superseded_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "review": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Review"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reviews": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Review"
+          }
+        },
+        "thread": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "post",
+        "node",
+        "claim",
+        "key",
+        "status"
+      ],
+      "additionalProperties": true
+    },
+    "AskOption": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "consequence": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "additionalProperties": true
+    },
+    "AskAnswer": {
+      "type": "object",
+      "properties": {
+        "option": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "actor": {
+          "type": "string",
+          "enum": [
+            "human",
+            "auto",
+            "manager"
+          ]
+        },
+        "via": {
+          "$ref": "#/definitions/Via"
+        },
+        "at": {
+          "type": "string"
+        },
+        "access": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Access"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the edited access spec (option edit on an access card)"
+        },
+        "answers": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "$ref": "#/definitions/AskSubAnswer"
+          },
+          "description": "question set: sub-answers keyed by question id"
+        },
+        "delegated_by": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "the delegation (topic setting id) under which the manager answered for Lili"
+        }
+      },
+      "required": [
+        "actor",
+        "at"
+      ],
+      "additionalProperties": true
+    },
+    "AskStatus": {
+      "type": "string",
+      "enum": [
+        "open",
+        "answered",
+        "cancelled",
+        "superseded"
+      ]
+    },
+    "Ask": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "question",
+            "review"
+          ]
+        },
+        "takeaway": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Attachment"
+          }
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AskOption"
+          }
+        },
+        "recommended": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "allow_free_text": {
+          "type": "boolean"
+        },
+        "blocking": {
+          "type": "boolean"
+        },
+        "irreversible_class": {
+          "enum": [
+            "data_delete",
+            "publish",
+            "upload",
+            "build_spec",
+            "fix_diff",
+            "treevee_launch",
+            "access",
+            "action",
+            "sandbox_unavailable",
+            null
+          ]
+        },
+        "warning": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "auto_assume": {
+          "type": "boolean"
+        },
+        "supersedes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gate": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "presence_at_creation": {
+          "type": "string",
+          "enum": [
+            "present",
+            "away"
+          ]
+        },
+        "grant": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "audit": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "meanwhile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/definitions/AskStatus"
+        },
+        "cancel_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "delivered_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "answer": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AskAnswer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "access": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "access cards (irreversible_class access): {op: start|request, session, session_name, mode, model, task, proposed: Access, current: Access|null, add, why, lines[], paths_hint[]}"
+        },
+        "action_req": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "action cards (irreversible_class action, D71): {kind: run|edit, name, args, summary, session, session_name, mode, why, decl_hash} (edit: file, proposed, current_sha, proposed_sha)"
+        },
+        "questions": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/AskQuestion"
+          },
+          "description": "question set: several questions answered at once (options/recommended on the ask itself are then empty)"
+        },
+        "unblocks": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "quiet hub P4 (G9): what an answer unblocks"
+        },
+        "reversible": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "G9: false = irreversible (shown on the rail card)"
+        },
+        "files": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "G9: files the decision touches (inferred from the session's diff when not given)"
+        },
+        "files_inferred": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "risk": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "G9: one-line risk"
+        },
+        "allow_partial": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "P5 (G7): a question set may be answered partially (skipped questions listed)"
+        }
+      },
+      "required": [
+        "id",
+        "node",
+        "session",
+        "kind",
+        "takeaway",
+        "body",
+        "options",
+        "status"
+      ],
+      "additionalProperties": true
+    },
+    "SandboxInfo": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "on",
+            "unavailable",
+            "off"
+          ]
+        },
+        "profile": {
+          "enum": [
+            "code_ro",
+            "code_rw",
+            null
+          ]
+        },
+        "rw": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ro_overlays": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "argv_sha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": true
+    },
+    "Access": {
+      "type": "object",
+      "description": "D51 per-session access spec: the single source of truth for the guard and the bwrap profile",
+      "properties": {
+        "read": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "repo-relative globs or absolute paths; default [\"**\"] (whole checkout + confirmed data roots)"
+        },
+        "write": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "root-folder-relative globs or absolute paths the session may write (its own scratch dir <cwd>/dev/sessions/<name> and /tmp are always writable)"
+        },
+        "write_notes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "D56: why a write path is there when polianka added it (\"worktree try-1, created by hidra-3d\", \"spec draft\")"
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "D54: the folder the session runs in, relative to the root folder (\".\" = the root); default the narrowest folder covering its write paths. Its scratch dir is <cwd>/dev/sessions/<name>"
+        },
+        "commit": {
+          "type": "boolean",
+          "description": "may git commit files inside write (one-line messages, never push)"
+        },
+        "network": {
+          "type": "string",
+          "enum": [
+            "off",
+            "hub-only",
+            "on"
+          ]
+        },
+        "jobs": {
+          "type": "boolean",
+          "description": "may submit cluster/background jobs"
+        },
+        "job_hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "ssh hosts used for jobs (reachable with network off/hub-only)"
+        },
+        "data_write": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "absolute paths/globs under data roots"
+        },
+        "confirm_deletes": {
+          "type": "boolean",
+          "description": "D61: ask Lili (D12 data_delete gate) before this session deletes/overwrites files inside its writable paths; default false, true for ops-mode sessions (missing = derived from the mode)"
+        },
+        "notes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "write",
+        "commit",
+        "network",
+        "jobs",
+        "data_write"
+      ],
+      "additionalProperties": true
+    },
+    "Session": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "enum": ["pi", "jcode"],
+          "description": "Agent harness; omitted on older sessions and non-agent nodes."
+        },
+        "id": {
+          "type": "string"
+        },
+        "topic": {
+          "type": "string"
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "depth": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "pi",
+            "process"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thinking": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Mode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "access": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Access"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "effective_access": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "D56: every writable path of the session (writes set by Lili/the manager; always: its scratch, private /tmp, host-only session file/auth) and the read-only masks, with rendered lines; the bwrap profile binds exactly these",
+          "additionalProperties": true
+        },
+        "sandbox": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SandboxInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gate": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/definitions/SessionStatus"
+        },
+        "status_detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "completed_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "D53: when the session was marked complete (null when not complete / reopened)"
+        },
+        "completed_by": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "D53: who completed it: human | agent (the manager on Lili's word)"
+        },
+        "outcome": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "D53: optional one-line outcome given on complete (prefilled from the last report's takeaway)"
+        },
+        "archived_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "D53: hub-owned; set when the session is archived (hidden from the tree, relays, needs-you, /subs)"
+        },
+        "next_step": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pending_inputs_count": {
+          "type": "integer"
+        },
+        "plan_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "autonomy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Autonomy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "autonomy_effective": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Autonomy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "claimed_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "claim": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "context_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "compactions": {
+          "type": "integer"
+        },
+        "cost_usd": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "cost_base_usd": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "session_file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scratch_dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "process": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "prompt": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updated_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "topic",
+        "name",
+        "depth",
+        "kind",
+        "status"
+      ],
+      "additionalProperties": true
+    },
+    "Topic": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host": {
+          "type": "string"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "root_session": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "generation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "created_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updated_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "host",
+        "folder",
+        "root_session"
+      ],
+      "additionalProperties": true
+    },
+    "TranscriptImage": {
+      "type": "object",
+      "properties": {
+        "blob": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mime": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mime"
+      ],
+      "additionalProperties": true
+    },
+    "TranscriptTool": {
+      "type": "object",
+      "properties": {
+        "call_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "args_summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "args": {
+          "description": "the call's arguments (long strings / arrays cut); the web renders the call card from them",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "is_error": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "duration_ms": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "call_id",
+        "name"
+      ],
+      "additionalProperties": true
+    },
+    "TranscriptUsage": {
+      "type": "object",
+      "properties": {
+        "cost_usd": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "total_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "TranscriptEntrySummary": {
+      "type": "object",
+      "properties": {
+        "entry_id": {
+          "type": "string"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "user",
+            "assistant_text",
+            "thinking",
+            "tool_call",
+            "tool_result",
+            "compaction",
+            "model_change",
+            "custom",
+            "system"
+          ]
+        },
+        "role": {
+          "enum": [
+            "user",
+            "assistant",
+            "toolResult",
+            null
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/TranscriptImage"
+          }
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TranscriptTool"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TranscriptUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "custom_type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "entry_id",
+        "ts",
+        "kind",
+        "text"
+      ],
+      "additionalProperties": true
+    },
+    "TableColumn": {
+      "type": "object",
+      "description": "Column of an inline table (ux T1). format: d3-style subset .3f|.1%|.2e|,d|.3g; better: the best value of the column is highlighted.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "better": {
+          "type": "string",
+          "enum": [
+            "higher",
+            "lower"
+          ]
+        },
+        "align": {
+          "type": "string",
+          "enum": [
+            "left",
+            "right",
+            "center"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": true
+    },
+    "InlineTable": {
+      "type": "object",
+      "description": "Attachment.meta.table of a kind:table attachment made from hub_post/hub_result{table}. rows ride along only when small (≤ 200 rows); otherwise the CSV blob pages server-side.",
+      "properties": {
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/TableColumn"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        },
+        "total_rows": {
+          "type": "integer"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "highlight": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "columns",
+        "total_rows"
+      ],
+      "additionalProperties": true
+    },
+    "AskQuestion": {
+      "type": "object",
+      "description": "one question of a question set (hub_ask questions[])",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AskOption"
+          }
+        },
+        "recommended": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "allow_free_text": {
+          "type": "boolean"
+        },
+        "multi": {
+          "type": "boolean",
+          "description": "several options may be chosen"
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "quiet hub P5 (G7): why it is asked, one line (shown in grill mode)"
+        },
+        "skip": {
+          "type": "boolean",
+          "description": "P5: may be skipped (default true when the ask allows partial answers)"
+        }
+      },
+      "required": [
+        "id",
+        "question",
+        "options"
+      ],
+      "additionalProperties": true
+    },
+    "AskSubAnswer": {
+      "type": "object",
+      "description": "the answer to one question of a set",
+      "properties": {
+        "option": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "options": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "chosen option ids of a multi question"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "skipped": {
+          "type": "boolean",
+          "description": "P5: skipped in grill mode"
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

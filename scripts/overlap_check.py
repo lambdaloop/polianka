@@ -2,7 +2,6 @@
 Elixir term (%{...}) is shown. Saves a screenshot per page.
 usage: [PE_COOKIE=NAME=VALUE] scripts/overlap_check.sh URL OUT_DIR PATH [PATH ...]   (exit 1 on any failure)"""
 import sys, os
-sys.path.insert(0, os.environ.get("POLIANKA_REPO", "/groups/karashchuk/home/karashchukl/projects/pi/polianka") + "/scripts")
 from shots import chromium_path
 from playwright.sync_api import sync_playwright
 

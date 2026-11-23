@@ -16,7 +16,6 @@ import json
 import sys
 from urllib.parse import urlparse
 
-sys.path.insert(0, "/groups/karashchuk/home/karashchukl/projects/pi/polianka/scripts")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 try:
