@@ -129,7 +129,7 @@ defmodule Polianka.EdgeLink.Client do
       stall: nil, count: EdgeStore.count(db), pending: %{}, dropped: 0, banner: nil, down_since: now(),
       attempt: 0, last_rx: 0, checks: %{}, policy: EdgeStore.kv_get(db, "policy") || %{}, connects: 0,
       core_behind: nil, pruned_at: 0, vsn: @vsn, proto: nil, refused: nil, tool_waits: %{}, tool_sent: 0,
-      unstored: [], store_err: nil, drain_q: false, waiters: []
+      unstored: [], store_err: nil, drain_q: false, waiters: [], cmd_q: :queue.new(), cmd_run: nil
     }
     send(self(), :connect)
     Process.send_after(self(), :heartbeat, st.o.ping_ms)
@@ -220,6 +220,16 @@ defmodule Polianka.EdgeLink.Client do
   end
 
   def handle_info({:flush_delta, sid}, st), do: {:noreply, st |> flush_delta(sid) |> pump()}
+
+  def handle_info({:cmd_done, id, r}, %{cmd_run: {id, _pid, ref}} = st) do
+    Process.demonitor(ref, [:flush])
+    {:noreply, %{st | cmd_run: nil} |> then(&cmd_finish(&1, id, r)) |> run_cmd() |> pump()}
+  end
+
+  def handle_info({:DOWN, ref, :process, _, why}, %{cmd_run: {id, _pid, ref}} = st) do
+    r = %{"status" => "failed", "result" => "handler exited: #{inspect(why)}"}
+    {:noreply, %{st | cmd_run: nil} |> then(&cmd_finish(&1, id, r)) |> run_cmd() |> pump()}
+  end
 
   def handle_info(:connect, %{sock: nil} = st) do
     case WS.connect(st.o.url, st.o.connect_timeout) do
@@ -404,32 +414,22 @@ defmodule Polianka.EdgeLink.Client do
 
   defp msg(%{"t" => "cmd", "id" => id} = f, st) when is_binary(id) do
     key = "cmd:" <> id
-    rec =
-      case EdgeStore.kv_get(st.db, key) do
-        # applied before a crash or not at all: never re-apply, report unknown (review S6)
-        %{"status" => "started"} -> %{"status" => "unknown", "dup" => true}
-        %{} = r -> Map.put(r, "dup", true)
-        nil ->
-          r =
-            cond do
-              is_integer(f["expires_at"]) and System.os_time(:millisecond) > f["expires_at"] -> %{"status" => "expired"}
-              true ->
-                # the 'started' record is durable before the handler runs: exactly once, not at least once
-                case EdgeStore.kv_put(st.db, key, %{"status" => "started", "at" => System.os_time(:millisecond)}) do
-                  :ok ->
-                    try do
-                      %{"status" => "applied", "result" => json_safe(handler(st).(f["cmd"]))}
-                    rescue
-                      e -> %{"status" => "failed", "result" => Exception.message(e)}
-                    end
-                  # not durable: do not apply (exactly once needs the record first)
-                  {:error, e} -> %{"status" => "failed", "result" => "edge store write failed: #{inspect(e)}"}
-                end
-            end
-          EdgeStore.kv_put(st.db, key, Map.put(r, "at", System.os_time(:millisecond)))
-          r
-      end
-    tx(st, Map.merge(%{"t" => "cmd_ack", "id" => id}, Map.take(rec, ["status", "result", "dup"])))
+    case EdgeStore.kv_get(st.db, key) do
+      # applied before a crash or not at all: never re-apply, report unknown (review S6)
+      %{"status" => "started"} -> cmd_ack(st, id, %{"status" => "unknown", "dup" => true})
+      %{} = r -> cmd_ack(st, id, Map.put(r, "dup", true))
+      nil ->
+        if is_integer(f["expires_at"]) and System.os_time(:millisecond) > f["expires_at"] do
+          cmd_finish(st, id, %{"status" => "expired"})
+        else
+          # the 'started' record is durable before the handler runs: exactly once, not at least once
+          case EdgeStore.kv_put(st.db, key, %{"status" => "started", "at" => System.os_time(:millisecond)}) do
+            :ok -> enqueue_cmd(st, id, f["cmd"])
+            # not durable: do not apply (exactly once needs the record first)
+            {:error, e} -> cmd_finish(st, id, %{"status" => "failed", "result" => "edge store write failed: #{inspect(e)}"})
+          end
+        end
+    end
   end
 
   defp msg(%{"t" => "blob_get", "ref" => ref, "sha256" => sha}, st) do
@@ -442,6 +442,41 @@ defmodule Polianka.EdgeLink.Client do
   defp msg(_, st), do: st
 
   defp blob_dir(st), do: st.o[:blob_dir] || Path.join(Path.dirname(st.o.db), "edge-blobs")
+
+  # Commands run one at a time, in arrival order, in a worker process: the handler (the runtime) may
+  # call back into this client (publish) and must never wait on the loop that is waiting on it.
+  defp enqueue_cmd(st, id, cmd), do: run_cmd(%{st | cmd_q: :queue.in({id, cmd}, st.cmd_q)})
+
+  defp run_cmd(%{cmd_run: nil} = st) do
+    case :queue.out(st.cmd_q) do
+      {:empty, _} -> st
+      {{:value, {id, cmd}}, q} ->
+        parent = self()
+        h = handler(st)
+        {pid, ref} =
+          spawn_monitor(fn ->
+            r =
+              try do
+                %{"status" => "applied", "result" => json_safe(h.(cmd))}
+              rescue
+                e -> %{"status" => "failed", "result" => Exception.message(e)}
+              catch
+                k, v -> %{"status" => "failed", "result" => "#{k}: #{inspect(v)}"}
+              end
+            send(parent, {:cmd_done, id, r})
+          end)
+        %{st | cmd_q: q, cmd_run: {id, pid, ref}}
+    end
+  end
+
+  defp run_cmd(st), do: st
+
+  defp cmd_finish(st, id, r) do
+    EdgeStore.kv_put(st.db, "cmd:" <> id, Map.put(r, "at", System.os_time(:millisecond)))
+    cmd_ack(st, id, r)
+  end
+
+  defp cmd_ack(st, id, rec), do: tx(st, Map.merge(%{"t" => "cmd_ack", "id" => id}, Map.take(rec, ["status", "result", "dup"])))
 
   defp handler(st), do: st.o[:command_handler] || fn c -> Logger.info("edge command (no handler): #{inspect(c)}"); nil end
 
