@@ -376,8 +376,9 @@ defmodule Polianka.Edge.Runtime do
   # C17 (TS children.ts agent_start): the session ran a turn; a lost session can no longer restart afresh
   def handle_cast({:turn_started, sid}, st) do
     case st.sessions[sid] do
-      %{"first_turn_at" => t} when is_binary(t) -> {:noreply, st}
-      %{} -> {:noreply, update(st, sid, %{"first_turn_at" => DateTime.utc_now() |> DateTime.to_iso8601()})}
+      %{"first_turn_at" => t, "in_turn" => true} when is_binary(t) -> {:noreply, st}
+      %{"first_turn_at" => t} when is_binary(t) -> {:noreply, update(st, sid, %{"in_turn" => true})}
+      %{} -> {:noreply, update(st, sid, %{"first_turn_at" => DateTime.utc_now() |> DateTime.to_iso8601(), "in_turn" => true})}
       _ -> {:noreply, st}
     end
   end
@@ -385,6 +386,7 @@ defmodule Polianka.Edge.Runtime do
   # C29 (TS studiort.ts end): the studio turn's record + changed-files chip
   def handle_cast({:turn_ended, sid}, st) do
     st = handoff_step(st, sid, &Polianka.Edge.Handoff.settled/1)
+    st = if st.sessions[sid], do: st |> update(sid, %{"in_turn" => false}) |> drain_notes(sid), else: st
     studio_turn_ended(sid, st)
   end
 
@@ -413,9 +415,14 @@ defmodule Polianka.Edge.Runtime do
       s = st.sessions[owner]
       # R6: a watch wake that starts a manager turn counts against the root's wake budget (logged, not blocked)
       root = if s["role"] in ["manager", "root"], do: st.roots[s["topic"]]
+      # queued notes ride along with the wake (TS: handed over at the earliest moment)
+      {msg, st} = case s["notes"] do
+        [_ | _] = notes -> {notes_prefix(notes) <> "\n\n" <> Polianka.Notice.compact(text), update(st, owner, %{"notes" => []})}
+        _ -> {Polianka.Notice.compact(text), st}
+      end
       run(st, fn ->
         if is_pid(root), do: catch_exit(fn -> Polianka.Root.Server.record_wake(root, "watch", text) end)
-        m.send_message(owner, Polianka.Notice.compact(text))
+        m.send_message(owner, msg)
       end)
       {:reply, :delivered, st}
     else
@@ -2794,10 +2801,34 @@ defmodule Polianka.Edge.Runtime do
 
   # R9 (TS root.ts sessionDeltaToRoot / onLedgerChange): hidden next-turn notes. They are kept on
   # the session ("notes") and prepended to its next prompt; no turn is triggered by them.
+  # TS inbox.ts: at most 40 entries of 8000 chars (the oldest go first), handed over as a passive
+  # message (no turn) at the earliest idle moment: idle now, or when the running turn settles.
+  @note_max 40
+  @note_chars 8000
   defp add_note(st, sid, kind, text) do
     case st.sessions[sid] do
       nil -> st
-      s -> update(st, sid, %{"notes" => (s["notes"] || []) ++ [%{"kind" => kind, "text" => text}]})
+      s ->
+        text = if String.length(text) > @note_chars, do: String.slice(text, 0, @note_chars - 1) <> "…", else: text
+        notes = Enum.take((s["notes"] || []) ++ [%{"kind" => kind, "text" => text}], -@note_max)
+        st = update(st, sid, %{"notes" => notes})
+        if s["in_turn"] == true, do: st, else: drain_notes(st, sid)
+    end
+  end
+
+  # hand the queued notes over passively when the session is live; kept otherwise
+  defp drain_notes(st, sid) do
+    case st.sessions[sid] do
+      %{"notes" => [_ | _] = notes} ->
+        if live?(st, sid) do
+          m = mod(st)
+          text = notes_prefix(notes)
+          run(st, fn -> custom_send(m, sid, text, false) end)
+          update(st, sid, %{"notes" => []})
+        else
+          st
+        end
+      _ -> st
     end
   end
 
