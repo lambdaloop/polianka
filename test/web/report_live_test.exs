@@ -211,7 +211,8 @@ defmodule PoliankaWeb.ReportLivePopTest do
     assert card =~ "timings" and card =~ ~s(class="f-tab")
     assert card =~ "tests passed" and card =~ "27" and card =~ "↑"
     assert card =~ "confidence medium"
-    assert card =~ ~s(href="/blob/#{String.duplicate("ee", 32)}/d/text?name=notes.md") and card =~ "4 KB"
+    # a .md file is a collapsed fold that loads its text when opened
+    assert card =~ ~s(<details class="mdx") and card =~ ~s(data-src="/frag/md/#{String.duplicate("ee", 32)}")
     assert card =~ ~s(download="run.bin")
 
     render_click(lv, "pop", %{"id" => "r2"})

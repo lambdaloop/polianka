@@ -46,6 +46,30 @@ defmodule PoliankaWeb.FullViewTest do
     assert get("/md/zz").status == 404
   end
 
+  test "/frag/md/:sha renders the markdown alone for a card's .md fold" do
+    Application.put_env(:polianka, :blob_store, Fixtures.store())
+    on_exit(fn -> Application.delete_env(:polianka, :blob_store) end)
+    {:ok, sha} = Blobs.put("# Notes\n\nhello **world**\n", store: Fixtures.store(), mime: "text/markdown")
+    r = get("/frag/md/" <> sha)
+    assert r.status == 200 and r.resp_body =~ "<strong>world</strong>"
+    refute r.resp_body =~ "<html"
+    assert get("/frag/md/zz").status == 404
+  end
+
+  test "a markdown attachment renders as a collapsed fold titled by its heading" do
+    sha = String.duplicate("b", 64)
+    a = %{"blob" => "sha256:" <> sha, "kind" => "markdown", "name" => "notes.md",
+          "meta" => %{"title" => "Why the scorer drifts", "words" => 420, "preview" => "First the loss…"}}
+    html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: a, key: "r1")
+    assert html =~ ~s(<details class="mdx")
+    refute html =~ ~s(<details class="mdx" open)
+    assert html =~ "Why the scorer drifts" and html =~ "420 words" and html =~ ~s(data-src="/frag/md/#{sha}")
+    assert html =~ ~s(id="mdx-r1-bbbbbbbbbbbb") and html =~ ~s(href="/md/#{sha}")
+    # a .md file posted without kind markdown folds too; other text files stay links
+    assert Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: %{"blob" => sha, "name" => "plan.md"}) =~ "mdx-title\">plan<"
+    refute Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: %{"blob" => sha, "name" => "run.log"}) =~ "mdx"
+  end
+
   test "row 98: action ask splits allow-once buttons from an Always allow row of standing grants" do
     a = %{"id" => "a1", "status" => "open", "irreversible_class" => "action", "takeaway" => "deploy?", "node" => "s1",
           "gate" => %{"allows" => "action deploy"}, "grant_ref" => "g9",

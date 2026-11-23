@@ -7,6 +7,7 @@ defmodule PoliankaWeb.FullViewController do
       `?full=1` when the workstation cut the args (`args_cut`): the hub first asks it for that entry uncut
       (`transcript_pull{entry, full}`, stored by the topic) and renders that; when the pull fails the card says why.
     * `GET /md/:sha` — a markdown blob as a readable page with a table of contents (TS routes.py md_page).
+    * `GET /frag/md/:sha` — the same markdown rendered as a bare fragment, for a card's folded .md block.
   """
   use Phoenix.Controller, formats: [:html]
   import Bitwise, only: [<<<: 2]
@@ -80,6 +81,21 @@ defmodule PoliankaWeb.FullViewController do
          {:ok, bytes} when byte_size(bytes) <= @max_md <- Blobs.get(sha, store: store),
          true <- String.valid?(bytes) do
       conn |> put_resp_content_type("text/html") |> send_resp(200, md_page(sha, bytes))
+    else
+      _ -> send_resp(conn, 404, "not uploaded yet")
+    end
+  catch
+    :exit, _ -> send_resp(conn, 404, "not uploaded yet")
+  end
+
+  @doc "`GET /frag/md/:sha`: the rendered markdown alone, for a folded .md block on a card (loaded when opened)."
+  def md_frag(conn, %{"sha" => sha}) do
+    store = Application.get_env(:polianka, :blob_store, EventStore)
+
+    with true <- Regex.match?(@hex, sha),
+         {:ok, bytes} when byte_size(bytes) <= @max_md <- Blobs.get(sha, store: store),
+         true <- String.valid?(bytes) do
+      conn |> put_resp_content_type("text/html") |> send_resp(200, Md.render(bytes))
     else
       _ -> send_resp(conn, 404, "not uploaded yet")
     end
