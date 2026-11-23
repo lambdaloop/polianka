@@ -169,10 +169,20 @@ defmodule Polianka.Topic.Server do
           st |> Map.put(:ts_host, nil) |> Map.merge(%{host: h, native: nil})
         end
       # tombstone (hub archive.py): the topic was deleted permanently; roots are refused with 4006
-      %{"type" => "topic.deleted"} -> %{st | deleted: true}
+      %{"type" => "topic.deleted"} -> close_deleted(%{st | deleted: true})
       _ -> st
     end
   end
+
+  # hub archive.py:188-198 delete_topic: the connected root is closed now with 4006 topic_deleted
+  # (and dropped at once, so frames already queued on it cannot re-create rows)
+  defp close_deleted(%{conn: {pid, ref}} = st) when is_pid(pid) do
+    Process.demonitor(ref, [:flush])
+    send(pid, {:ext_close, 4006, "topic_deleted"})
+    %{st | conn: nil}
+  end
+
+  defp close_deleted(st), do: st
 
   @doc "50: the newest `ext_live` a root reported (TS stale.note_live): kept in the store meta for the topic head's stale chip."
   def ext_live_key, do: "ext_live"

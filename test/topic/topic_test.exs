@@ -399,6 +399,18 @@ defmodule Polianka.TopicTest do
     assert {{:close, 4005, "too_large"}, _} = WsClient.recv(c)
   end
 
+  test "deleting a topic closes its connected root with 4006 (archive.py:195)", %{topic: t, port: port} do
+    {_, c} = connect(port, t)
+    {:ok, _} = Topic.append(t, [%{"type" => "topic.deleted", "payload" => %{"name" => "x"}}])
+    close = Enum.reduce_while(1..50, c, fn _, c ->
+      case WsClient.recv(c) do
+        {{:close, _, _} = f, _} -> {:halt, f}
+        {_, c} -> {:cont, c}
+      end
+    end)
+    assert close == {:close, 4006, "topic_deleted"}
+  end
+
   test "a deleted topic (tombstone event) is refused with 4006", %{topic: t, port: port} do
     {:ok, _} = Topic.ensure_started(t)
     {:ok, _} = Topic.append(t, [%{"type" => "topic.deleted", "payload" => %{"name" => "x"}}])
