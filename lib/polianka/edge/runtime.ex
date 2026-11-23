@@ -1319,8 +1319,7 @@ defmodule Polianka.Edge.Runtime do
   defp busy_reply(reply, st, sid) do
     m = mod(st)
     # only a hint for the sender: never wait long on a busy session server inside the runtime call
-    info = if function_exported?(m, :info, 2), do: (try do m.info(sid, 250) catch _, _ -> nil end), else: safe_info(m, sid)
-    case info do
+    case quick_info(m, sid) do
       %{busy: why} when is_binary(why) ->
         name = get_in(st.sessions, [sid, "name"]) || sid
         Map.merge(reply, %{"queued" => true, "detail" => "queued: #{name} is busy (#{why})"})
@@ -2957,7 +2956,7 @@ defmodule Polianka.Edge.Runtime do
     end
     results = for req <- rpc_requests(r) do
       if match?({k, msg} when k in [:send, :steer] and is_binary(msg), req) and actor in [nil, "human", "lili"] and cid != nil,
-        do: log_human_send(id, elem(req, 0), r, safe_info(m, id))
+        do: log_human_send(id, elem(req, 0), r, quick_info(m, id))
       case req do
         {:send, msg} when is_binary(msg) -> send.(msg)
         {:steer, msg} when is_binary(msg) ->
@@ -3029,6 +3028,10 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp safe_info(m, id), do: (try do m.info(id) catch _, _ -> nil end)
+  # a hint only (log line, "queued" detail): never wait long on a busy session server
+  defp quick_info(m, id) do
+    if function_exported?(m, :info, 2), do: (try do m.info(id, 250) catch _, _ -> nil end), else: safe_info(m, id)
+  end
 
   defp broker_card?(st, id) when is_binary(id) do
     String.starts_with?(id, "br") and

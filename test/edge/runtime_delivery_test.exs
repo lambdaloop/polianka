@@ -37,4 +37,32 @@ defmodule Polianka.Edge.RuntimeDeliveryTest do
     assert_receive {:fake, {:send_message, "d1", "hello there"}}, 5000
     refute_receive {:fake, {:send_message, "d1", "hello there"}}, 500
   end
+
+  defmodule StuckSession do
+    @moduledoc false
+    # a session server that answers sends but stalls on info/note_human calls (busy gen_statem)
+    def send_message(id, text, _opts \\ []), do: (send(:persistent_term.get({__MODULE__, :test}), {:fake, {:send_message, id, text}}); :ok)
+    def steer(id, text, opts \\ []), do: send_message(id, text, opts)
+    def note_human(_id, _text), do: (Process.sleep(2_000); :ok)
+    def note_human_async(_id, _text), do: :ok
+    def info(_), do: (Process.sleep(5_000); %{status: :working})
+    def info(_, t), do: (Process.sleep(t); exit({:timeout, {:gen_statem, :call, []}}))
+    def request(_, _), do: :ok
+  end
+
+  test "a human send is acked fast even when the session server stalls on calls", %{tmp_dir: dir} do
+    unless Process.whereis(Polianka.Tasks), do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
+    :persistent_term.put({StuckSession, :test}, self())
+    rt = :"rt_s_#{System.unique_integer([:positive])}"
+    me = self()
+    {:ok, _} = Runtime.start_link(name: rt, root: Path.join(dir, "rt"), edge: "edges", link: nil,
+                                  start: fn o -> send(me, {:start, o}); {:ok, self()} end, stop: fn _ -> :ok end, session: StuckSession)
+    Runtime.handle(rt, %{"op" => "spawn", "session" => "s1", "topic" => "t1", "role" => "worker", "name" => "w", "spawn" => %{"task" => "do", "done_when" => "d"}})
+    assert_receive {:fake, {:send_message, "s1", _}}, 5000
+    t0 = System.monotonic_time(:millisecond)
+    r = Runtime.handle(rt, %{"op" => "rpc", "session" => "s1", "actor" => "human", "via" => "web", "id" => "x2", "rpc" => %{"type" => "prompt", "message" => "hello", "streamingBehavior" => "steer"}})
+    assert %{"accepted" => true} = r
+    assert System.monotonic_time(:millisecond) - t0 < 1_000
+    assert_receive {:fake, {:send_message, "s1", "hello"}}, 2000
+  end
 end
