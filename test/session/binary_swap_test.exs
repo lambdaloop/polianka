@@ -144,6 +144,27 @@ defmodule Polianka.Session.BinarySwapTest do
     assert launches(c.base) == ["v1", "v2"]
   end
 
+  test "not while headless swarm workers run in this daemon (reaping would kill them)", c do
+    {:ok, _} = Supervisor.start(c.opts)
+    wait(fn -> info(c.id).status == :idle end)
+    jsid = info(c.id).jsid
+    dir = Path.join([c.opts[:home], "state", "swarm"])
+    File.mkdir_p!(dir)
+    snap = fn st ->
+      File.write!(Path.join(dir, "session_#{jsid}.json"), JSON.encode!(%{"updated_at_unix_ms" => 1, "members" => [
+        %{"session_id" => jsid, "status" => "ready"}, %{"session_id" => "session_w1", "status" => st, "is_headless" => true}]}))
+    end
+    snap.("running")
+    repoint(c.link, c.v2)
+    Server.check_binary(c.id)
+    Process.sleep(400)
+    assert info(c.id).swaps == 0 and launches(c.base) == ["v1"]
+    snap.("completed")
+    Server.check_binary(c.id)
+    wait(fn -> info(c.id).swaps == 1 and info(c.id).status == :idle end)
+    assert launches(c.base) == ["v1", "v2"]
+  end
+
   test "not while a background task runs: the swap waits for it to finish", c do
     {:ok, _} = Supervisor.start(c.opts)
     wait(fn -> info(c.id).status == :idle end)

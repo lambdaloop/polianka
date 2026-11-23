@@ -771,7 +771,8 @@ defmodule Polianka.Session.Server do
   # launches the new binary and reattaches by jsid with the same tools.
   defp maybe_swap(d, actions) do
     bin = Daemon.configured_bin(d.jcode_bin)
-    quiet = MapSet.size(d.bg) == 0 and :queue.is_empty(d.follow_ups) and :queue.is_empty(d.accept_q) and d.ask == nil
+    quiet = MapSet.size(d.bg) == 0 and :queue.is_empty(d.follow_ups) and :queue.is_empty(d.accept_q) and d.ask == nil and
+              not live_swarm?(d)
     if quiet and d.jsid != nil and Daemon.stale_bin?(d.run, bin) do
       Logger.info("session #{d.id}: jcode binary changed (#{bin}), replacing idle daemon")
       Metrics.event(d.id, :binary_swap, %{bin: bin, from: Daemon.launched_bin_id(d.run), to: Daemon.bin_id(bin)})
@@ -782,6 +783,18 @@ defmodule Polianka.Session.Server do
     else
       {:keep_state_and_data, actions}
     end
+  end
+
+  # A coordinator waiting on its headless swarm workers looks idle, but the
+  # workers run inside this daemon: reaping it kills them (and their Jobs rows).
+  @doc false
+  def live_swarm?(d) do
+    Polianka.Jobs.Sources.swarm_members(d.home, %{})
+    |> Enum.any?(fn m ->
+      is_map(m) and m["session_id"] != d.jsid and Polianka.Jobs.Core.swarm_status(m["status"]) in ["running", "idle"]
+    end)
+  rescue
+    _ -> false
   end
 
   # J45 (TS: "jcode build lacks session_tool_gate"): an unsandboxed session relies on the
