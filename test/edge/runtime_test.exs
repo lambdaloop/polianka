@@ -203,6 +203,20 @@ defmodule Polianka.Edge.RuntimeTest do
     refute_receive {:fake, {:send_message, "k1", _}}, 200
   end
 
+  test "C39: JobsFeed rows become the session's work snapshot; unchanged or killed sessions keep theirs", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("w1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    Process.sleep(20)
+    rows = [%{"kind" => "agent", "name" => "fixer", "status" => "running"}, %{"kind" => "task", "name" => "build", "status" => "running"},
+            %{"kind" => "task", "name" => "old", "status" => "done"}]
+    Polianka.Edge.Runtime.JobsFeed.work_update(rt, "w1", rows)
+    assert %{"agents" => ["fixer"], "jobs" => ["build"], "tool" => nil} = Runtime.sessions(rt)["w1"]["work"]
+    Runtime.handle(rt, %{"op" => "kill", "node" => "w1"})
+    Polianka.Edge.Runtime.JobsFeed.work_update(rt, "w1", [])
+    assert %{"agents" => ["fixer"]} = Runtime.sessions(rt)["w1"]["work"]
+  end
+
   test "kill, complete and resume", c do
     {_, rt} = start(c)
     for s <- ~w(s1 s2), do: Runtime.handle(rt, spawn_cmd(s, %{"spawn" => nil}))

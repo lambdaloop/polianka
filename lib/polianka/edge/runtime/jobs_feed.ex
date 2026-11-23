@@ -32,7 +32,8 @@ defmodule Polianka.Edge.Runtime.JobsFeed do
 
     {:ok, jobs} =
       Polianka.Jobs.start_link(
-        Keyword.merge([node: sid, emit: &HostDeps.emit/4], Keyword.take(o, [:jcode_home, :tmpdir, :resync_ms, :tail_ms, :env]))
+        Keyword.merge([node: sid, emit: &HostDeps.emit/4, on_rows: &work_update(o[:runtime] || Polianka.Edge.Runtime, sid, &1)],
+          Keyword.take(o, [:jcode_home, :tmpdir, :resync_ms, :tail_ms, :env]))
       )
 
     {:ok, %{sid: sid, jobs: jobs}}
@@ -46,6 +47,12 @@ defmodule Polianka.Edge.Runtime.JobsFeed do
 
   def handle_info({:session_event, _id, %{"ev" => ev}}, st) when ev in ["exit", "closed"], do: {:stop, :normal, st}
   def handle_info(_, st), do: {:noreply, st}
+
+  @doc "C39: running agent / job names of the host rows, sent to the runtime as the session's work snapshot."
+  def work_update(runtime, sid, rows) do
+    names = fn k -> for(r <- rows, r["kind"] == k, r["status"] == "running", r["deleted"] != true, do: to_string(r["name"])) |> Enum.take(12) end
+    Polianka.Edge.Runtime.work(runtime, sid, %{"agents" => names.("agent"), "jobs" => names.("task")})
+  end
 
   @impl true
   def handle_call(:rows, _f, st), do: {:reply, Polianka.Jobs.rows(st.jobs), st}

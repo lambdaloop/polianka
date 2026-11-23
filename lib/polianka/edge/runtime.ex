@@ -290,6 +290,15 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # C39 (TS children.refreshWork): what lives only in the host (running jobs / sub-agents), kept in the registry
+  def handle_cast({:work, sid, rt}, st) do
+    with %{} = s <- st.sessions[sid], %{} = w <- Polianka.Tools.SessionStatus.work(s, rt) do
+      {:noreply, update(st, sid, %{"work" => w})}
+    else
+      _ -> {:noreply, st}
+    end
+  end
+
   def handle_cast(_m, st), do: {:noreply, st}
 
   defp host_wake(st, owner, text) do
@@ -975,6 +984,12 @@ defmodule Polianka.Edge.Runtime do
       s ->
         {ok(%{"session" => sid}), launch(update(st, sid, %{"status" => "starting"}), s, kickoff?(s))}
     end
+  end
+
+  @doc "Outstanding-work snapshot for `sid` (C39): `rt` has `agents`, `jobs` (running names), optional `active`/`tools`."
+  def work(server \\ __MODULE__, sid, rt) do
+    if GenServer.whereis(server), do: GenServer.cast(server, {:work, sid, rt})
+    :ok
   end
 
   @doc "Turn-start signal from Session.Server (C17): records `first_turn_at` once."
