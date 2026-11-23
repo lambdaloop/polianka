@@ -1,7 +1,28 @@
 #!/usr/bin/env bash
 # polianka: thin client of the local edge node (see Polianka.CLI). Quitting jcode ends nothing.
 set -euo pipefail
-REL="${POLIANKA_RELEASE:-$HOME/.polianka/release/bin/polianka}"
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+# The live release: deploy.sh and hot-reload.sh keep var/releases/current pointing at it (wherever releases are built).
+REL="${POLIANKA_RELEASE:-$ROOT/var/releases/current/bin/polianka}"
+if [[ ! -x "$REL" && -x "$HOME/.polianka/release/bin/polianka" ]]; then REL="$HOME/.polianka/release/bin/polianka"; fi
+[[ -x "$REL" ]] || { echo "polianka: no release at $REL (run scripts/deploy.sh)" >&2; exit 1; }
+
+# The node's cookie lives in the unit's data dir (drop-ins override the unit file). Read it here, so the
+# release's env.sh never makes a fresh cookie in a default dir the node does not use.
+unit_env() {
+  local k=$1 v out="" f
+  for f in "$ROOT/rel/polianka-elixir.service" "$HOME"/.config/systemd/user/polianka-elixir.service.d/*.conf; do
+    [[ -f "$f" ]] || continue
+    v=$(sed -n "s/^Environment=\"\{0,1\}$k=\([^\"]*\)\"\{0,1\}\$/\1/p" "$f" | tail -1)
+    [[ -n "$v" ]] && out=$v
+  done
+  echo "$out"
+}
+if [[ -z "${RELEASE_COOKIE:-}" ]]; then
+  data="${POLIANKA_DATA:-$(unit_env POLIANKA_DATA)}"
+  [[ -s "$data/cookie" ]] || { echo "polianka: no node cookie in ${data:-<unset>} (is the polianka-elixir unit set up?)" >&2; exit 1; }
+  export RELEASE_COOKIE="$(cat "$data/cookie")"
+fi
 
 ask() {
   local b64
