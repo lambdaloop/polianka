@@ -117,7 +117,8 @@ defmodule Polianka.Tools.Worktree do
         name = s(args["name"])
         mine(ctx, name)
         r = commit(ctx, name, args["message"], sid)
-        {if(r.sha, do: "Committed #{short(r.sha)} on #{name} (#{r.diff_files} files, #{r.diff_lines} lines vs base).", else: "Nothing to commit in #{name}."), smap(r)}
+        skip = if r.skipped == [], do: "", else: " Left out untracked tool dirs: #{Enum.join(r.skipped, ", ")}."
+        {if(r.sha, do: "Committed #{short(r.sha)} on #{name} (#{r.diff_files} files, #{r.diff_lines} lines vs base).", else: "Nothing to commit in #{name}.") <> skip, smap(r)}
 
       "diff" ->
         r = diff(ctx, s(args["name"]), args["base"])
@@ -391,12 +392,13 @@ defmodule Polianka.Tools.Worktree do
   def commit(ctx, name, message, node) do
     w = must(ctx, name)
     msg = case String.trim(to_string(message || "")) do "" -> "Save work in progress"; m -> m end
-    gitok!(w["path"], ["add", "-A"], "git_failed")
+    skipped = untracked_tool_dirs(w["path"])
+    gitok!(w["path"], ["add", "-A", "--", "." | Enum.map(skipped, &":(exclude,literal,top)#{&1}")], "git_failed")
 
     case Git.code(w["path"], ["diff", "--cached", "--quiet"]) do
       {:ok, 0, _} ->
         st = stats(w, nil)
-        %{sha: nil, diff_lines: st.lines, diff_files: st.files, nothing: true}
+        %{sha: nil, diff_lines: st.lines, diff_files: st.files, nothing: true, skipped: skipped}
 
       _ ->
         case Git.run(w["path"], ["commit", "-q", "--no-verify", "-m", msg], timeout: 120_000) do
@@ -408,7 +410,57 @@ defmodule Polianka.Tools.Worktree do
         ent = update(ctx, name, %{"last_commit" => sha, "diff_lines" => s.ins + s.del, "diff_files" => s.files})
         safe(fn -> Polianka.Worktrees.Dirty.refresh(w["path"]) end)
         emit(ctx, node || w["owner"], payload(ent, "committed", %{"sha" => sha}), "worktree #{name} committed #{String.slice(sha, 0, 8)}")
-        %{sha: sha, diff_lines: ent["diff_lines"], diff_files: ent["diff_files"]}
+        %{sha: sha, diff_lines: ent["diff_lines"], diff_files: ent["diff_files"], skipped: skipped}
+    end
+  end
+
+  # untracked tool state never goes into a commit: an untracked dir named in @commit_skip
+  # (by basename, or by repo-relative path for entries with a slash) or any untracked dot-dir,
+  # at any depth below an untracked dir too. Tracked files in such dirs are committed as usual.
+  @commit_skip ~w(.mixhome .mix .hex .cache .pixi .elixir_ls .venv .npm node_modules _build _build_lead deps
+                  __pycache__ var/build var/mix var/hex var/wt)
+  @doc false
+  def commit_skip, do: @commit_skip
+
+  @doc "Untracked dirs (and dep symlinks) of a worktree that commit leaves out (repo-relative, no trailing slash)."
+  def untracked_tool_dirs(path) do
+    case Git.run(path, ["ls-files", "-z", "--others", "--exclude-standard", "--directory"], timeout: 120_000) do
+      {:ok, o} ->
+        for e <- String.split(o, <<0>>, trim: true), p = String.trim_trailing(e, "/"), x <- skip_walk(path, p, String.ends_with?(e, "/"), 0), do: x
+      _ -> []
+    end
+  end
+
+  defp skip_walk(root, rel, dir?, depth) do
+    base = Path.basename(rel)
+    cond do
+      base in @commit_skip or rel in @commit_skip -> [rel]
+      dir? and String.starts_with?(base, ".") -> [rel]
+      dir? and depth < 6 ->
+        case File.ls(Path.join(root, rel)) do
+          {:ok, l} ->
+            for c <- Enum.sort(l), r = Path.join(rel, c), a = Path.join(root, r),
+                match?({:ok, %{type: :directory}}, File.lstat(a)), x <- skip_walk(root, r, true, depth + 1), do: x
+          _ -> []
+        end
+      true -> []
+    end
+  end
+
+  @doc """
+  The git paths a session must write to commit, reset or amend in the linked worktrees of
+  `repo` (`<repo>/dev/worktrees/*`): `.git/worktrees` (each worktree's HEAD, index,
+  ORIG_HEAD, logs), `.git/objects` (new objects), and the worktree branches' ref and reflog
+  dirs (`refs/heads/polianka/wt/<topic>`, `logs/refs/heads/polianka/wt/<topic>`; all topics
+  when `topic` is nil). Hooks, config, packed-refs and other refs stay read-only.
+  """
+  def git_write_dirs(repo, topic) do
+    g = Path.join(repo, ".git")
+    if File.dir?(g) do
+      wt = Path.join(["polianka", "wt" | if(is_binary(topic) and topic != "", do: [topic], else: [])])
+      [Path.join(g, "worktrees"), Path.join(g, "objects"), Path.join([g, "refs", "heads", wt]), Path.join([g, "logs", "refs", "heads", wt])]
+    else
+      []
     end
   end
 

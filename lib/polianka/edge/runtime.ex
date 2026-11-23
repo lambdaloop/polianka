@@ -2129,7 +2129,7 @@ defmodule Polianka.Edge.Runtime do
       Polianka.Sandbox.Session.input(id: s["id"], access: access, repo: troot || s["cwd"], cwd: s["cwd"], home: base[:home],
         run: base[:run], role: s["role"], name: s["name"], topic_root: troot,
         git_repos: Enum.reject([o[:repo]], &is_nil/1),
-        worktree_dirs: worktree_dirs(access, troot, s["topic"]))
+        worktree_dirs: worktree_dirs(access, troot, s["topic"]), worktree_topic: s["topic"])
     end
   end
 
