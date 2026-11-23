@@ -265,7 +265,7 @@ defmodule Polianka.Watches.Core do
       "log" => %{"path" => get_in(s, ["progress", "log_path"]) || get_in(s, ["stalled_when", "log_path"]), "size" => nil, "grew_at" => iso(now)},
       "last_digest" => nil,
       "last_event" => nil,
-      "pending_wakes" => [],
+      "held_wakes" => [],
       "owner_history" => [],
       "sandboxed" => Keyword.get(opts, :sandboxed, false),
       "edits" => [],
@@ -310,7 +310,7 @@ defmodule Polianka.Watches.Core do
       "log" => %{"path" => get_in(spec, ["progress", "log_path"]) || get_in(spec, ["stalled_when", "log_path"]), "size" => nil, "grew_at" => iso(now)},
       "last_digest" => row["last_digest"],
       "last_event" => if(row["last_kind"], do: %{"kind" => row["last_kind"], "at" => row["updated_at"]}),
-      "pending_wakes" => [],
+      "held_wakes" => held_rows(row),
       "owner_history" => decode(row["owner_history"]) || [],
       "sandboxed" => row["sandboxed"] in [1, true],
       "edits" => [],
@@ -319,6 +319,14 @@ defmodule Polianka.Watches.Core do
       "end_reason" => row["end_reason"],
       "idle_next_at" => if(is_map(spec["idle_when"]), do: now + round((spec["idle_when"]["every"] || every) * 1000))
     }
+  end
+
+  @doc "Held wakes of a projection row: the `held` list (JSON text from SQLite or a term), else a list `held_wakes`."
+  def held_rows(row) do
+    case decode(row["held"]) || row["held_wakes"] do
+      l when is_list(l) -> Enum.filter(l, &is_map/1)
+      _ -> []
+    end
   end
 
   defp decode(nil), do: nil
