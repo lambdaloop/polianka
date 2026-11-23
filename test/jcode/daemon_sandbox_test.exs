@@ -60,6 +60,12 @@ defmodule Polianka.Jcode.DaemonSandboxTest do
     assert List.last(rec["argv"]) == p.api
     assert Path.join(dir, "repo/w") in rec["rw"]
     refute Path.join(dir, "repo") in rec["rw"]
+    # the access record (Polianka.Access) is stored with it, and is what the broker reads
+    a = rec["access"]
+    assert Polianka.Access.record?(a) and a["source"] == "sandbox" and a["session"] == "s1"
+    assert Polianka.Access.covers?(a, Path.join(dir, "repo/w/f"), :write)
+    refute Polianka.Access.covers?(a, "/usr/lib/f", :write)
+    assert Polianka.Access.read(run) == a
     # private tmp from the mkdir list exists
     assert File.dir?(Path.join(run, "tmp"))
   end

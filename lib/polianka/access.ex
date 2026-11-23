@@ -1,0 +1,329 @@
+defmodule Polianka.Access do
+  @moduledoc """
+  THE access of a session: what its sandbox really lets it do (access review option A).
+
+  One module computes it, everyone reads it:
+
+    * the edge builds the record from the sandbox spec when the daemon (re)launches
+      (`from_spec/2`, called by `Polianka.Jcode.Daemon.sandbox_spec/4`), stores it in
+      `<run>/sandbox.json` under `"access"` and announces it as `sandbox.changed`
+      `effective_access` (core projects it into `sessions.effective_access`);
+    * edge readers (broker roots, private /tmp) use `of/2`;
+    * core readers (spawn, UI) use `of_row/1` on the projected session row;
+    * a planned child's access is `for_spawn/3`, compared to its parent with `within?/2`.
+
+  Without a sandbox record (sandbox off, a session not launched yet) the declared access is
+  resolved lexically (`from_declared/4`, `source: "declared"`).
+
+  Record (string keys, JSON-safe):
+
+    * `"rw"`: absolute folders the session may write and delete in (its access writes, commit
+      git dirs, scratch/worktrees; not its private tmp, not the daemon's own run dir / home);
+    * `"nodelete"`: data_write folders (create and append, never delete);
+    * `"tmp"`: `%{"host", "inside"}` the private tmp, or nil; `"host"`: daemon-owned dirs;
+    * `"ro"`: read-only overlays inside rw, `"masked"`: hidden paths;
+    * declared fields: `"write"`, `"data_write"`, `"commit"`, `"network"`, `"jobs"`,
+      `"job_hosts"`, `"confirm_deletes"` (so access lines and old readers keep working);
+    * `"profile"`, `"landlock"`, `"argv_sha"`, `"root"`, `"cwd"`, `"session"`;
+    * `"source"`: `sandbox` | `declared` | `spawn_plan` | `none`; `"lines"` for the UI.
+  """
+
+  @schema "polianka.access/1"
+  @net_rank %{"off" => 0, "hub-only" => 1, "on" => 2}
+  @blank %{"read" => ["**"], "write" => [], "commit" => false, "network" => "off", "jobs" => false,
+           "job_hosts" => [], "data_write" => [], "confirm_deletes" => false, "notes" => nil}
+  @glob ~r/[*?\[{]/
+
+  def schema, do: @schema
+
+  @doc "The empty declared access (editor default: nothing beyond reading)."
+  def blank, do: @blank
+
+  @doc "Mode/role template of a declared access (TS templateFor)."
+  def template(mode, role) do
+    base = %{@blank | "network" => "on"}
+
+    case if(role == "reviewer", do: :reviewer, else: mode) do
+      :reviewer -> %{base | "network" => "hub-only"}
+      "ops" -> %{base | "jobs" => true, "confirm_deletes" => true}
+      "build" -> %{base | "commit" => true}
+      "studio" -> %{base | "commit" => true, "network" => "hub-only"}
+      _ -> base
+    end
+  end
+
+  # ------------------------------------------------------------------ compute
+
+  @doc "The record of a built sandbox spec (`Polianka.Sandbox.build/2`) for input `inp`."
+  def from_spec(spec, inp \\ %{}) do
+    eff = spec.effective
+    acc = spec.inputs.access
+    all = eff.writes ++ eff.always
+    host = for a <- eff.always, a.kind == :host, do: a.path
+    data = for w <- eff.writes, w.kind == :data_write, do: w.path
+    rw = for x <- all, x.kind not in [:host, :tmp, :data_write], uniq: true, do: x.path
+
+    rec(acc, %{
+      "source" => "sandbox", "session" => spec[:session] || inp[:session], "profile" => spec.profile,
+      "rw" => rw, "nodelete" => Enum.uniq(data) -- rw, "tmp" => %{"host" => eff.tmp.host, "inside" => eff.tmp.inside},
+      "host" => host, "ro" => spec.ro_overlays, "masked" => spec.masked, "landlock" => spec.landlock,
+      "argv_sha" => spec.argv_sha, "root" => eff.root, "cwd" => eff.cwd
+    })
+  end
+
+  @doc """
+  The record of a declared access without a sandbox: entries resolved lexically against `root`
+  (relative entries, `**`, a glob's static folder), cwd entries against `cwd`.
+  """
+  def from_declared(acc, root, cwd \\ nil, source \\ "declared") do
+    acc = strkeys(acc)
+    root = root && Path.expand(root)
+    cwd = (cwd && Path.expand(cwd, root || "/")) || root
+    write = case acc["write"] do
+      false -> []
+      w when w in [nil, true] -> List.wrap(cwd)
+      w -> List.wrap(w)
+    end
+    rw = for w <- write, is_binary(w), p = resolve(w, root), uniq: true, do: p
+    data = for w <- List.wrap(acc["data_write"]), is_binary(w), p = resolve(w, root), uniq: true, do: p
+
+    rec(Map.put(acc, "write", write), %{
+      "source" => source, "profile" => nil, "rw" => rw, "nodelete" => data -- rw, "tmp" => nil, "host" => [],
+      "ro" => [], "masked" => [], "landlock" => false, "root" => root, "cwd" => cwd
+    })
+  end
+
+  @doc "No access at all (an unknown session: every request is refused)."
+  def none, do: rec(%{"write" => []}, %{"source" => "none", "rw" => [], "nodelete" => [], "tmp" => nil, "host" => [], "ro" => [], "masked" => []})
+
+  @doc """
+  What a planned child gets (`SpawnPlan` access): its declared access resolved against the topic
+  `root` (the child's own dirs and private tmp come on top at launch).
+  """
+  def for_spawn(plan_access, root, cwd \\ nil) do
+    acc = strkeys(plan_access)
+    from_declared(acc, root, cwd || (acc["cwd"] && Path.join(root || "/", acc["cwd"])), "spawn_plan")
+  end
+
+  defp rec(acc, extra) do
+    acc = strkeys(acc)
+    decl = %{
+      "write" => List.wrap(acc["write"]) |> Enum.filter(&is_binary/1), "data_write" => List.wrap(acc["data_write"]),
+      "commit" => acc["commit"] == true, "network" => net(acc["network"]), "jobs" => acc["jobs"] == true,
+      "job_hosts" => List.wrap(acc["job_hosts"]), "confirm_deletes" => acc["confirm_deletes"] == true
+    }
+    r = Map.merge(decl, extra) |> Map.put("access_schema", @schema)
+    Map.put(r, "lines", %{"writes" => r["rw"] ++ Enum.map(r["nodelete"], &(&1 <> " (no delete)")),
+                          "always" => List.wrap(get_in(r, ["tmp", "host"])) ++ r["host"]})
+    |> json_safe()
+  end
+
+  defp net(n) when n in [true, nil], do: "on"
+  defp net(n) when n in [false, "off"], do: "off"
+  defp net(n) when is_binary(n), do: (if Map.has_key?(@net_rank, n), do: n, else: "on")
+  defp net(_), do: "on"
+
+  defp resolve(entry, root) do
+    abs = cond do
+      String.starts_with?(entry, "/") -> entry
+      entry in ["**", ".", ""] -> root
+      root == nil -> nil
+      true -> Path.join(root, entry)
+    end
+    abs && static_prefix(Path.expand(abs))
+  end
+
+  defp static_prefix(p) do
+    case Regex.run(@glob, p, return: :index) do
+      nil -> p
+      [{i, _}] ->
+        case p |> binary_part(0, i) |> Path.dirname() do
+          "." -> "/"
+          d -> d
+        end
+    end
+  end
+
+  # ------------------------------------------------------------------ read
+
+  @doc "Is this a record (or a JSON string of one)?"
+  def record?(%{"access_schema" => @schema}), do: true
+  def record?(_), do: false
+
+  @doc "The record in `<run>/sandbox.json`, or nil (legacy files without `access`: from rw/tmp)."
+  def read(run) when is_binary(run) do
+    with {:ok, bin} <- File.read(Path.join(run, "sandbox.json")), {:ok, %{} = m} <- JSON.decode(bin) do
+      case m["access"] do
+        %{} = a -> if record?(a), do: a
+        _ -> legacy(m, run)
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  def read(_), do: nil
+
+  defp legacy(%{"rw" => rw} = m, run) when is_list(rw) do
+    tmp = case m["tmp"] do %{"host" => h} = t when is_binary(h) -> t; _ -> nil end
+    rec(%{}, %{"source" => "sandbox", "profile" => m["profile"], "rw" => Enum.filter(rw, &is_binary/1) -- [run],
+               "nodelete" => [], "tmp" => tmp, "host" => [run], "ro" => m["ro_overlays"] || [], "masked" => m["masked"] || [],
+               "landlock" => m["landlock"] == true, "argv_sha" => m["argv_sha"]})
+  end
+
+  defp legacy(_, _), do: nil
+
+  @doc """
+  Edge: the access of session `sid`. Its daemon's sandbox record when there is one, else its
+  registry access (declared), else `none/0`. Opts: `:info` (`Session.Server.info/1`),
+  `:registry` (`Broker.Glue.session_info/1`).
+  """
+  def of(sid, opts \\ []) do
+    info = opts[:info] || (&Polianka.Session.Server.info/1)
+    reg = opts[:registry] || (&Polianka.Broker.Glue.session_info/1)
+    i = safe(info, sid)
+    run = i && (i[:run] || i["run"])
+    home = i && (i[:home] || i["home"])
+
+    case read(run) do
+      %{} = r ->
+        skip = Enum.reject([run, home], &is_nil/1)
+        Map.update!(r, "rw", &(&1 -- skip))
+      nil ->
+        case safe(reg, sid) do
+          %{} = s -> s["access"] |> Kernel.||(%{}) |> from_declared(s["repo"] || s["cwd"], s["cwd"]) |> Map.put("session", sid)
+          _ -> none()
+        end
+    end
+  end
+
+  defp safe(f, sid) do
+    case f.(sid) do
+      %{} = m -> m
+      _ -> nil
+    end
+  catch
+    _, _ -> nil
+  end
+
+  @doc """
+  Core: the access of a projected session row. Its published record (`effective_access`) when
+  there is one, else its declared `access` resolved against `root` (default the row's cwd).
+  """
+  def of_row(row, root \\ nil)
+  def of_row(nil, _), do: nil
+
+  def of_row(row, root) do
+    case dec(row["effective_access"]) do
+      %{} = e -> if record?(e), do: e, else: declared_row(row, root)
+      _ -> declared_row(row, root)
+    end
+  end
+
+  defp declared_row(row, root) do
+    acc = dec(row["access"]) || %{}
+    from_declared(acc, root || row["cwd"], row["cwd"]) |> Map.put("session", row["id"])
+  end
+
+  defp dec(v) when is_binary(v), do: (case JSON.decode(v) do {:ok, x} -> x; _ -> nil end)
+  defp dec(v), do: v
+
+  # ------------------------------------------------------------------ query
+
+  @doc "Every folder the session may write in (rw, data, private tmp): the broker's roots."
+  def writable(nil), do: []
+  def writable(r), do: Enum.uniq(r["rw"] ++ r["nodelete"] ++ List.wrap(get_in(r, ["tmp", "host"])))
+
+  @doc "The host folder at the session's /tmp, or nil."
+  def tmp_host(%{"tmp" => %{"host" => h, "inside" => "/tmp"}}) when is_binary(h), do: h
+  def tmp_host(_), do: nil
+
+  @doc "A path as the session sees it, onto the host: /tmp/... is its private tmp."
+  def host_path(r, p) when is_binary(p) do
+    case tmp_host(r) do
+      nil -> p
+      t -> cond do
+        p == "/tmp" -> t
+        String.starts_with?(p, "/tmp/") and not String.starts_with?(p, t) -> Path.join(t, String.replace_prefix(p, "/tmp/", ""))
+        true -> p
+      end
+    end
+  end
+
+  @doc "May the session `:read`, `:write` or `:delete` `path` (absolute, as the session sees it)?"
+  def covers?(nil, _, _), do: false
+
+  def covers?(r, path, op) when is_binary(path) do
+    raw = Path.expand(path)
+    # a host folder bound inside (even one under the host's /tmp) is seen at its own path
+    p = if under?(raw, r["rw"] ++ r["nodelete"]), do: raw, else: host_path(r, raw)
+    tmp = List.wrap(get_in(r, ["tmp", "host"]))
+
+    case op do
+      :read -> not under?(p, r["masked"] || [])
+      :write -> under?(p, r["rw"] ++ r["nodelete"] ++ tmp) and not under?(p, r["ro"] || [])
+      :delete -> under?(p, r["rw"] ++ tmp) and not under?(p, r["ro"] || [])
+    end
+  end
+
+  defp under?(p, roots), do: Enum.any?(roots, &(is_binary(&1) and Polianka.Guard.Paths.inside?(p, &1)))
+
+  @doc "Does `child` add nothing over `parent` (paths, network, jobs, commit)?"
+  def within?(child, parent), do: widening(child, parent) == []
+
+  @doc "What `child` adds over `parent`, as card lines (empty: within)."
+  def widening(child, parent) do
+    w = Enum.reject(child["rw"], &covers?(parent, &1, :delete))
+    d = Enum.reject(child["nodelete"], &covers?(parent, &1, :write))
+    hosts = Enum.reject(child["job_hosts"] || [], &(&1 in (parent["job_hosts"] || [])))
+
+    if(w != [], do: ["writes: #{Enum.join(w, ", ")}"], else: []) ++
+      if(d != [], do: ["data: #{Enum.join(d, ", ")}"], else: []) ++
+      if(child["commit"] and not parent["commit"], do: ["commits"], else: []) ++
+      if(@net_rank[child["network"]] > @net_rank[parent["network"]], do: ["network: #{child["network"]}"], else: []) ++
+      if(child["jobs"] and not parent["jobs"], do: ["jobs: on"], else: []) ++
+      if(hosts != [], do: ["job hosts: #{Enum.join(hosts, ", ")}"], else: [])
+  end
+
+  @doc "One line for prompts and cards."
+  def line(r) do
+    w = r["rw"] ++ Enum.map(r["nodelete"], &(&1 <> " (no delete)"))
+    Enum.join(
+      [if(w != [], do: "writes #{Enum.join(w, ", ")}", else: "read-only")] ++
+        if(t = tmp_host(r), do: ["/tmp private (#{t})"], else: []) ++
+        if(r["commit"], do: ["commits"], else: []) ++
+        ["network #{r["network"]}", if(r["jobs"], do: "jobs on", else: "jobs off"),
+         if(r["confirm_deletes"], do: "deletes ask Lili", else: "deletes no ask")],
+      " · "
+    )
+  end
+
+  # ------------------------------------------------------------------ publish
+
+  @doc """
+  Announce a session's record to core as `sandbox.changed` (`effective_access`), through
+  `config :polianka, :access_announce` (an MFA called with `[type, sid, payload, takeaway]`
+  appended; default `Polianka.Edge.Runtime.HostDeps.emit/4`; `false` disables). Never raises.
+  """
+  def announce(sid, r) when is_binary(sid) and is_map(r) do
+    case Application.get_env(:polianka, :access_announce, {Polianka.Edge.Runtime.HostDeps, :emit, []}) do
+      {m, f, a} ->
+        payload = %{"node" => sid, "state" => "on", "profile" => r["profile"], "argv_sha" => r["argv_sha"],
+                    "reason" => "launched", "effective_access" => r}
+        apply(m, f, a ++ ["sandbox.changed", sid, payload, nil])
+      _ -> :ok
+    end
+  catch
+    _, _ -> :ok
+  end
+
+  def announce(_, _), do: :ok
+
+  # ------------------------------------------------------------------ helpers
+
+  defp strkeys(nil), do: %{}
+  defp strkeys(m) when is_map(m), do: Map.new(m, fn {k, v} -> {to_string(k), v} end)
+  defp strkeys(_), do: %{}
+
+  defp json_safe(m), do: m |> JSON.encode!() |> JSON.decode!()
+end

@@ -21,7 +21,7 @@ defmodule Polianka.Core.ToolHandler.Starts do
   def without_card(acc, mode, role, parent_access, o \\ %{}) do
     cond do
       o[:autostart] == true -> {:ok, "test_autostart"}
-      is_map(parent_access) and within?(acc, parent_access) -> {:ok, "within_parent"}
+      is_map(parent_access) and parent_within?(acc, parent_access, o) -> {:ok, "within_parent"}
       o[:auto_approve] == false -> {:card, ["auto-approve is off for this topic"]}
       true ->
         case routine(acc, mode, role, o[:root] || "/", o) do
@@ -47,6 +47,27 @@ defmodule Polianka.Core.ToolHandler.Starts do
   end
 
   def within?(child, parent), do: not widening(parent, child)["any"]
+
+  @doc """
+  The parent's access for `without_card/5`: its published record (`Polianka.Access.of_row/2`)
+  when its daemon announced one, else its declared `access` (old rows, sandbox off).
+  """
+  def parent_access(nil), do: nil
+
+  def parent_access(row) do
+    case Polianka.Access.of_row(row) do
+      %{"source" => "declared"} -> row["access"]
+      r -> r
+    end
+  end
+
+  # a parent with a published access record (`Polianka.Access`): what the child will get
+  # (`Access.for_spawn/3` over the topic root) against what the parent's sandbox really has
+  defp parent_within?(acc, parent, o) do
+    if Polianka.Access.record?(parent),
+      do: Polianka.Access.within?(Polianka.Access.for_spawn(acc, o[:root] || parent["root"] || "/"), parent),
+      else: within?(acc, parent)
+  end
 
   defp rank(n), do: Map.get(@net_rank, n, 2)
 
