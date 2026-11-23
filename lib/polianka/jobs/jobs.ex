@@ -38,6 +38,8 @@ defmodule Polianka.Jobs do
       resync_ms: o[:resync_ms] || 10_000,
       tail_ms: o[:tail_ms] || 5_000,
       env: o[:env] || System.get_env(),
+      resolve: o[:resolve],
+      jsid: o[:jsid],
       jobs: Core.new(),
       prints: %{},
       live: nil,
@@ -52,7 +54,7 @@ defmodule Polianka.Jobs do
   end
 
   @impl true
-  def code_change(_old, st, _extra), do: {:ok, Map.merge(%{prints: %{}, live: nil, reconciled_at: 0, env: %{}, msg_seen: %{}, msg_sent: MapSet.new()}, st)}
+  def code_change(_old, st, _extra), do: {:ok, Map.merge(%{prints: %{}, live: nil, reconciled_at: 0, env: %{}, msg_seen: %{}, msg_sent: MapSet.new(), resolve: nil, jsid: nil}, st)}
 
   @impl true
   def handle_call(:rows, _f, st), do: {:reply, Core.rows(st.jobs), st}
@@ -77,24 +79,47 @@ defmodule Polianka.Jobs do
   def handle_info(_, st), do: {:noreply, st}
 
   defp do_resync(st) do
+    st = resolve(st)
     t = st.now.()
     loaded = Sources.loaded_sessions(st.home)
+    me = Enum.reject([st.node, st.jsid], &is_nil/1)
 
     members =
       Sources.swarm_members(st.home, st.env)
-      |> Enum.filter(&(&1["report_back_to_session_id"] == st.node and &1["session_id"] != st.node))
-      |> Enum.map(&%{"session_id" => &1["session_id"], "parent_session_id" => st.node, "swarm_status" => &1["status"], "agent_label" => &1["task_label"]})
+      |> Enum.filter(&(&1["report_back_to_session_id"] in me and &1["session_id"] not in me))
+      |> Enum.map(&%{"session_id" => &1["session_id"], "parent_session_id" => st.node, "swarm_status" => &1["status"],
+                     "agent_label" => &1["task_label"] || &1["friendly_name"]})
 
     jobs = Core.on_sessions(st.jobs, st.node, members, loaded, t)
 
     jobs =
-      case Sources.bg_status_files(st.tmp, st.node) do
+      case Sources.bg_status_files(st.tmp, me) do
         {:ok, files} -> Core.on_bg_files(jobs, st.node, files, &Sources.pid_alive?/1, t, loaded != nil)
         :error -> jobs
       end
 
     st |> Map.put(:jobs, jobs) |> publish() |> emit_messages()
   end
+
+  # the session's current jcode home / private tmp / jcode session id (a relaunch can move them)
+  defp resolve(%{resolve: {m, f, a}} = st) do
+    case (try do apply(m, f, a) rescue _ -> nil catch _, _ -> nil end) do
+      %{} = p ->
+        st
+        |> put_if(:home, p[:home])
+        |> put_if(:tmp, p[:tmp])
+        |> put_if(:jsid, p[:jsid])
+        |> put_if(:env, p[:env])
+
+      _ ->
+        st
+    end
+  end
+
+  defp resolve(st), do: st
+
+  defp put_if(st, _k, nil), do: st
+  defp put_if(st, k, v), do: Map.put(st, k, v)
 
   # C21: parent <-> swarm member traffic read from the member's jcode session files, once per entry id
   defp emit_messages(st) do

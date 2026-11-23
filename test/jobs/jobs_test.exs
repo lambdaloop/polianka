@@ -96,7 +96,9 @@ defmodule Polianka.JobsTest do
 
     assert {:ok, [%{"task_id" => "t1"}]} = Sources.bg_status_files(d, "n")
     assert Sources.tail_line(d, "t1") == "epoch 3"
-    assert MapSet.member?(Sources.loaded_sessions(Path.join(d, "home")), "c1")
+    assert MapSet.member?(Sources.loaded_sessions(Path.join(d, "home"), &Sources.pid_alive?/1), "c1")
+    # the default check wants a process of this jcode home; the test BEAM is not one, so: unknown
+    assert Sources.loaded_sessions(Path.join(d, "home")) == nil
 
     me = self()
     pid = start_supervised!({Jobs, node: "n", jcode_home: Path.join(d, "home"), tmpdir: d, env: %{}, tail_ms: 10, emit: fn t, n, r, _ -> send(me, {t, n, r}) end})
@@ -154,4 +156,37 @@ defmodule Polianka.JobsTest do
     assert_receive {"subagent.updated", "n", %{"id" => "swarm:c1", "status" => "done"}}
     assert_receive {"subagent.reconcile", "n", %{"live" => []}}
   end
+
+  @doc false
+  def paths(home, tmp), do: %{home: home, tmp: tmp, jsid: "session_eagle_1", env: %{"JCODE_STATE_DIR" => Path.join(home, "state")}}
+
+  @tag :tmp_dir
+  test "an Elixir-hosted session's swarm members and bg tasks: jcode ids, its own home and private tmp", %{tmp_dir: d} do
+    # the hub node id differs from the jcode session id the members report back to; the daemon is
+    # sandboxed, so active_pids holds pids of another pid namespace
+    home = Path.join(d, "sess/home")
+    tmp = Path.join(d, "run/tmp")
+    File.mkdir_p!(Path.join([home, "state", "swarm"]))
+    File.write!(Path.join([home, "state", "swarm", "session_session_eagle_1.json"]), JSON.encode!(%{updated_at_unix_ms: 5, members: [
+      %{session_id: "session_eagle_1", status: "running"},
+      %{session_id: "session_kangaroo_2", report_back_to_session_id: "session_eagle_1", friendly_name: "kangaroo", status: "running"},
+      %{session_id: "session_poodle_3", report_back_to_session_id: "session_eagle_1", friendly_name: "poodle", status: "ready"}]}))
+    File.mkdir_p!(Path.join(home, "active_pids"))
+    File.write!(Path.join([home, "active_pids", "session_kangaroo_2"]), "143")
+    File.mkdir_p!(Path.join(tmp, "jcode-bg-tasks"))
+    File.write!(Path.join([tmp, "jcode-bg-tasks", "b1.status.json"]), JSON.encode!(%{task_id: "b1", status: "running", pid: String.to_integer(System.pid()), session_id: "session_eagle_1", display_name: "mix test"}))
+    me = self()
+    # started with nothing but the hub node id, like JobsFeed; paths come from the resolver
+    pid = start_supervised!({Jobs, node: "s_01HUB", env: %{}, tail_ms: 60_000, resync_ms: 3_600_000, resolve: {__MODULE__, :paths, [home, tmp]},
+                                   emit: fn t, n, r, _ -> send(me, {t, n, r}) end})
+    rows = Jobs.resync(pid)
+    by = Map.new(rows, &{&1["id"], &1})
+    assert by["session_kangaroo_2"]["status"] == "running"
+    assert by["session_kangaroo_2"]["name"] == "kangaroo"
+    assert by["session_poodle_3"]["status"] == "idle"
+    assert by["b1"]["status"] == "running"
+    refute Map.has_key?(by, "session_eagle_1")
+    assert_receive {"subagent.updated", "s_01HUB", %{"id" => "swarm:session_kangaroo_2", "kind" => "agent", "status" => "running"}}
+  end
+
 end

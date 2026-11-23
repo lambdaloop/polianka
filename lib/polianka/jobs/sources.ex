@@ -1,26 +1,33 @@
 defmodule Polianka.Jobs.Sources do
   @moduledoc "File readers for jcode state (jcode-map.ts readLoadedSessions / readBgStatusFiles / swarm snapshots / tails)."
 
-  @doc "Loaded session ids from `<jcode_home>/active_pids/<sid>` (file holds a pid); nil if the dir is unreadable."
-  def loaded_sessions(jcode_home, alive? \\ &pid_alive?/1) do
+  @doc """
+  Loaded session ids from `<jcode_home>/active_pids/<sid>` (file holds a pid); nil if unknown. A
+  sandboxed daemon records pids of its own pid namespace, which mean nothing on the host: when files
+  exist but none names a live process of this jcode home, the answer is unknown (nil), never "none
+  loaded" (that retired every swarm member of a sandboxed session as "no longer loaded").
+  """
+  def loaded_sessions(jcode_home, alive? \\ nil) do
+    alive? = alive? || (&home_pid_alive?(jcode_home, &1))
     dir = Path.join(jcode_home, "active_pids")
 
     case File.ls(dir) do
       {:ok, names} ->
-        names
-        |> Enum.filter(fn sid ->
-          case File.read(Path.join(dir, sid)) do
-            {:ok, s} ->
-              case Integer.parse(String.trim(s)) do
-                {pid, _} -> alive?.(pid)
-                _ -> false
-              end
+        live =
+          Enum.filter(names, fn sid ->
+            case File.read(Path.join(dir, sid)) do
+              {:ok, s} ->
+                case Integer.parse(String.trim(s)) do
+                  {pid, _} -> alive?.(pid)
+                  _ -> false
+                end
 
-            _ ->
-              false
-          end
-        end)
-        |> MapSet.new()
+              _ ->
+                false
+            end
+          end)
+
+        if names != [] and live == [], do: nil, else: MapSet.new(live)
 
       {:error, :enoent} ->
         MapSet.new()
@@ -30,7 +37,7 @@ defmodule Polianka.Jobs.Sources do
     end
   end
 
-  @doc "Decoded `<tmpdir>/jcode-bg-tasks/*.status.json` for `session_id` (all when nil). `{:ok, list} | :error`."
+  @doc "Decoded `<tmpdir>/jcode-bg-tasks/*.status.json` for `session_id` (one id or a list; all when nil). `{:ok, list} | :error`."
   def bg_status_files(tmpdir, session_id) do
     dir = Path.join(tmpdir, "jcode-bg-tasks")
 
@@ -41,7 +48,7 @@ defmodule Polianka.Jobs.Sources do
               String.ends_with?(n, ".status.json"),
               {:ok, s} <- [File.read(Path.join(dir, n))],
               {:ok, %{} = m} <- [JSON.decode(s)],
-              session_id == nil or m["session_id"] == session_id,
+              session_id == nil or m["session_id"] in List.wrap(session_id),
               do: m
 
         {:ok, files}
@@ -86,4 +93,15 @@ defmodule Polianka.Jobs.Sources do
 
   def pid_alive?(pid) when is_integer(pid) and pid > 0, do: File.exists?("/proc/#{pid}")
   def pid_alive?(_), do: false
+
+  @doc "A live host process whose environment has JCODE_HOME=<home> (or no readable env: trust the pid)."
+  def home_pid_alive?(home, pid) when is_integer(pid) and pid > 0 do
+    case File.read("/proc/#{pid}/environ") do
+      {:ok, env} -> String.contains?(env, "JCODE_HOME=" <> home <> <<0>>) or String.ends_with?(env, "JCODE_HOME=" <> home)
+      {:error, :enoent} -> false
+      _ -> pid_alive?(pid)
+    end
+  end
+
+  def home_pid_alive?(_, _), do: false
 end

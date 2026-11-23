@@ -33,7 +33,7 @@ defmodule Polianka.Edge.Runtime.JobsFeed do
     {:ok, jobs} =
       Polianka.Jobs.start_link(
         Keyword.merge([node: sid, emit: &HostDeps.emit/4, on_rows: &work_update(o[:runtime] || Polianka.Edge.Runtime, sid, &1)],
-          Keyword.take(o, [:jcode_home, :tmpdir, :resync_ms, :tail_ms, :env]))
+          Keyword.take(o, [:jcode_home, :tmpdir, :resync_ms, :tail_ms, :env]) ++ resolve_opt(o, m, sid))
       )
 
     {:ok, %{sid: sid, jobs: jobs}}
@@ -47,6 +47,28 @@ defmodule Polianka.Edge.Runtime.JobsFeed do
 
   def handle_info({:session_event, _id, %{"ev" => ev}}, st) when ev in ["exit", "closed"], do: {:stop, :normal, st}
   def handle_info(_, st), do: {:noreply, st}
+
+  # a session's jcode home, private /tmp and jcode session id come from its Session.Server (they
+  # change when the daemon is relaunched), so the tracker resolves them at every resync
+  defp resolve_opt(o, m, sid) do
+    if o[:jcode_home] || is_nil(m), do: [], else: [resolve: {__MODULE__, :paths, [m, sid]}]
+  end
+
+  @doc false
+  def paths(m, sid) do
+    info = try do m.info(sid) catch :exit, _ -> nil end
+
+    case info do
+      %{} = i ->
+        home = i[:home] || i["home"]
+        run = i[:run] || i["run"]
+        tmp = Polianka.Broker.Glue.private_tmp(sid, fn _ -> i end) || (run && Path.join(run, "tmp"))
+        %{home: home, tmp: tmp, jsid: i[:jsid] || i["jsid"], env: if(home, do: %{"JCODE_STATE_DIR" => Path.join(home, "state")}, else: nil)}
+
+      _ ->
+        nil
+    end
+  end
 
   @doc "C39: running agent / job names of the host rows, sent to the runtime as the session's work snapshot."
   def work_update(runtime, sid, rows) do
