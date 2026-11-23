@@ -331,6 +331,7 @@ defmodule Polianka.EventStore do
       segment_ms: Keyword.get(opts, :segment_ms, 60_000),
       disk_ms: Keyword.get(opts, :disk_ms, 60_000),
       backup_hour: Keyword.get(opts, :backup_hour, 3),
+      backup_hours: Keyword.get(opts, :backup_hours),
       starting: Keyword.get(opts, :starting, :wait),
       boot: Base.encode16(:crypto.strong_rand_bytes(6), case: :lower),
       host: host(),
@@ -395,7 +396,7 @@ defmodule Polianka.EventStore do
     Process.send_after(self(), :heartbeat, st.heartbeat_ms)
     if is_integer(st.segment_ms), do: Process.send_after(self(), :segment, st.segment_ms)
     if is_integer(st.disk_ms), do: send(self(), :disk)
-    if is_integer(st.backup_hour), do: Process.send_after(self(), :backup_tick, 60_000)
+    if backup_hours(st) != [], do: Process.send_after(self(), :backup_tick, 60_000)
 
     # Replay calls that arrived while opening, in arrival order.
     Enum.reduce(Enum.reverse(st.pending), {:noreply, %{st | pending: []}}, fn {msg, from}, {:noreply, st} ->
@@ -913,8 +914,11 @@ defmodule Polianka.EventStore do
     Process.send_after(self(), :backup_tick, 60_000)
     today = Date.utc_today()
 
-    if st.backup == nil and st.backup_day != today and DateTime.utc_now().hour == st.backup_hour,
-      do: {:noreply, Backup.start(%{st | backup_day: today}, nil)},
+    hour = DateTime.utc_now().hour
+    slot = {today, hour}
+
+    if st.backup == nil and st.backup_day != slot and hour in backup_hours(st),
+      do: {:noreply, Backup.start(%{st | backup_day: slot}, nil)},
       else: {:noreply, st}
   end
 
@@ -1093,4 +1097,13 @@ defmodule Polianka.EventStore do
     end
   end
 
+
+  @doc false
+  # UTC hours a backup runs in: `backup_hours` (list) wins, else the single `backup_hour`.
+  def backup_hours(st) do
+    case Map.get(st, :backup_hours) do
+      [_ | _] = hs -> hs
+      _ -> if is_integer(st.backup_hour), do: [st.backup_hour], else: []
+    end
+  end
 end

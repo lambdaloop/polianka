@@ -20,6 +20,22 @@ else
   if config_env() != :test, do: config(:polianka, backup_dir: Path.expand("var/backups"))
 end
 
+# Online core.db snapshots at these UTC hours (default every 6 h), and new blob files
+# mirrored to <backup dir>/blobs, so a core.db on local disk always has an off-machine copy.
+if config_env() != :test do
+  hours =
+    System.get_env("POLIANKA_BACKUP_HOURS", "3,9,15,21")
+    |> String.split(",", trim: true)
+    |> Enum.map(&String.to_integer(String.trim(&1)))
+
+  config :polianka, backup_hours: hours
+
+  if System.get_env("POLIANKA_BLOB_MIRROR") != "0" do
+    bdir = System.get_env("POLIANKA_BACKUP_DIR") || Path.expand("var/backups")
+    config :polianka, blob_mirror_dir: Path.join(bdir, "blobs")
+  end
+end
+
 if "core" in roles do
   port = String.to_integer(System.get_env("POLIANKA_PORT", "8452"))
 

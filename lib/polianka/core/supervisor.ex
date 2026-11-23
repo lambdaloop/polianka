@@ -16,7 +16,14 @@ defmodule Polianka.Core.Supervisor do
     backups = Application.get_env(:polianka, :backup_dir, Path.join(data, "backups"))
 
     children = [
-      {Polianka.EventStore, path: Path.join(data, "core.db"), backups_dir: backups},
+      {Polianka.EventStore,
+       path: Path.join(data, "core.db"),
+       backups_dir: backups,
+       # per-minute segment exports go with the backups (another filesystem than core.db, §6.3)
+       segments_dir: Application.get_env(:polianka, :segments_dir, Path.join(backups, "segments")),
+       backup_hours: Application.get_env(:polianka, :backup_hours, [3])},
+      # copies new content-addressed blob files to the backup filesystem
+      blob_mirror(data, backups),
       # probes the writer every 5 s; /health turns not-ok when it stops answering
       Polianka.EventStore.Watch,
       # PubSub plus its store followers, own budget: a PubSub crash costs the core one
@@ -35,6 +42,12 @@ defmodule Polianka.Core.Supervisor do
     ]
 
     Supervisor.init(Enum.reject(children, &is_nil/1), strategy: :one_for_one, max_restarts: 5, max_seconds: 60)
+  end
+
+  # off unless :blob_mirror_dir is set (runtime.exs: <backup dir>/blobs outside tests)
+  defp blob_mirror(data, _backups) do
+    if dir = Application.get_env(:polianka, :blob_mirror_dir),
+      do: {Polianka.EventStore.BlobMirror, src: Path.join(data, "blobs"), dst: dir}
   end
 
   # markdown view of ledger/results/reports per topic (§4 rule 7); off unless export_dir is set
