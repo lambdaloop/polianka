@@ -918,12 +918,13 @@ defmodule Polianka.Topic.Server do
     core = Polianka.EdgeLink.Core
 
     case core.command(edge, "topic:" <> id, frame, timeout) do
-      {:ok, _} -> poll_native(core, "topic:" <> id, System.monotonic_time(:millisecond) + timeout)
+      {:ok, _} -> poll_native(core, "topic:" <> id, System.monotonic_time(:millisecond) + timeout, 5)
       other -> {:error, other}
     end
   end
 
-  defp poll_native(core, idem, deadline) do
+  # backoff 5, 10, 20 ... 100 ms: a command the edge applies in a few ms is reported in a few ms
+  defp poll_native(core, idem, deadline, wait) do
     case core.command_status(idem) do
       %{"status" => "applied", "result" => r} ->
         {:ok, r}
@@ -935,8 +936,8 @@ defmodule Polianka.Topic.Server do
         if System.monotonic_time(:millisecond) > deadline do
           {:error, "timeout"}
         else
-          Process.sleep(100)
-          poll_native(core, idem, deadline)
+          Process.sleep(wait)
+          poll_native(core, idem, deadline, min(wait * 2, 100))
         end
     end
   end

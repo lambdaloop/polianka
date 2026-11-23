@@ -44,13 +44,26 @@ defmodule Polianka.Edge.HumanSendTest do
     assert_receive {:fake, {:send_message, "h1", _}}, 2000
     wait_up(core, 40)
 
-    t0 = System.monotonic_time(:millisecond)
-    {:ok, _} = Core.command("edgeh", "c-human-1", %{"op" => "rpc", "session" => "h1", "actor" => "human", "via" => "web", "id" => "c-human-1", "rpc" => %{"type" => "prompt", "message" => "hello"}}, 60_000, core)
-    r = await(core, "c-human-1", 20_000)
-    dt = System.monotonic_time(:millisecond) - t0
-    IO.puts("human prompt cmd ack after #{dt} ms: #{inspect(r)}")
-    assert dt < 1_500
-    assert %{"status" => "applied", "result" => %{"accepted" => true}} = r
+    one = fn id, actor ->
+      t0 = System.monotonic_time(:microsecond)
+      {:ok, _} = Core.command("edgeh", id, %{"op" => "rpc", "session" => "h1", "actor" => actor, "via" => "web", "id" => id, "rpc" => %{"type" => "prompt", "message" => "hello"}}, 60_000, core)
+      r = await(core, id, 20_000)
+      {(System.monotonic_time(:microsecond) - t0) / 1000, r}
+    end
+
+    for actor <- ["human", "agent"] do
+      ms =
+        for i <- 1..20 do
+          {dt, r} = one.("c-#{actor}-#{i}", actor)
+          assert %{"status" => "applied", "result" => %{"accepted" => true}} = r
+          dt
+        end
+        |> Enum.sort()
+
+      IO.puts("#{actor} cmd core->edge applied ack: p50 #{Enum.at(ms, 10) |> Float.round(1)} ms p95 #{Enum.at(ms, 18) |> Float.round(1)} ms max #{List.last(ms) |> Float.round(1)} ms")
+      # was 5058 ms for every human prompt while the link loop and the runtime waited on each other
+      assert Enum.at(ms, 18) < 500
+    end
   end
 
   defp wait_up(_, 0), do: flunk("edge never connected")
