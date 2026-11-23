@@ -155,7 +155,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R40 | kill / complete / reopen / resume session | partial | minor | host-root | done ccdf821 |
 | R45 | watch_ctl / intent_resolve cmds; polianka.watch_nudge | done | minor | host-root | watch_ctl in Root.EdgeCmds; intent_resolve records intent.completed (native_topic_test) |
 | R47 | polianka.untriaged / polianka.trace | dropped | minor | host-root | dropped by spec |
-| R49 | transcript_pull / subagent_pull / fetch_local | partial | minor | host-root | done 3bd9a12 (subagent_pull pages a swarm member transcript or a bg task log tail via JobsFeed; hub /n/:nid/sub/:sid shows row + messages; gap: the hub page does not issue subagent_pull itself) |
+| R49 | transcript_pull / subagent_pull / fetch_local | partial | minor | host-root | done 8ef4a6e (hub /n/:nid/sub/:sid issues subagent_pull on connect via PoliankaWeb.HostPull, shows the page, Pull more/again pages on with since; test: test/web/subagent_live_test.exs) |
 | R50 | skill_* cmds | dropped | minor | host-root | dropped by spec |
 | R53 | Sandbox capability | partial | minor | host-root | done e6aa368 |
 | X10 | dev autocommit (dev.committed) | done df8d357 | minor | host-tools | Topic.Server.dev_trigger/1 |
@@ -212,11 +212,11 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 25 | Pages | Sandbox page | missing | hub-pages | done 949a8e3 (routes via /tmp/pagesa-glue.diff) |
 | 27 | Pages | Archive list (archived topics/sessions, unarchive) | partial | hub-pages | done 382bacb (topics) |
 | 28 | Pages | Subagents page | partial | hub-pages | done 6a8d335: /t/:tid/subagents SubagentsLive (test/web/pages_c_test.exs) |
-| 29 | Pages | Tool output full view | done 2bd7c1d | hub-pages | GET /frag/toolcall/:nid/*eid uncapped (?full=1 re-pull not ported: no transcript_pull in core) |
+| 29 | Pages | Tool output full view | done 2bd7c1d | hub-pages | done 8ef4a6e (?full=1 on an args_cut card issues transcript_pull{entry,full}, renders the stored/pulled uncut entry or says why; card links ?full=1; test: test/web/full_view_toolcall_test.exs) |
 | 30 | Pages | Diff view /diff | partial | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
 | 31 | Pages | Markdown blob view /md/{sha} | done 2bd7c1d | hub-pages | page with toc; ?vs diff via /diff/:sha |
 | 33 | Pages | Offline page | missing | hub-pages | done 80d1a40 (main) |
-| 34 | Pages | Admin ops /admin/* | partial | hub-pages | done 6a8d335: /admin AdminLive: hosts add/revoke, pairings, users, backup, sign-out-all; global_hold/setup_code/set_password/rebuild not ported (drop list / TS-owned users) |
+| 34 | Pages | Admin ops /admin/* | partial | hub-pages | dropped global_hold on the §4.2 drop list; setup_code/set_password: users live in the TS hub.db, Polianka.Auth is read-only; rebuild: projections replay from the event log on topic start (6a8d335 covers the rest) |
 | 37 | Pages | Mode sheet, ideas, cycles, prompts | missing | hub-pages | done 6a8d335 (prompts: /prompts, /prompts/:hash PromptsLive); dropped: mode sheet, ideas, cycles (codegen/drop.exs §4.2) |
 | 49 | Topic head | Online/offline pill, host, model, cost | partial | hub-pages | done ed2d15b |
 | 50 | Topic head | Stale release chip + Relaunch now | partial | hub-pages | done 5f2c1f2 |
@@ -267,7 +267,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | H3 | Stream frames could be lost silently; no replay of the live turn on resync, no stalled-stream flag | partial | hub-session | done 6d2c335 |
 | H19 | Underscores in words/paths (__init__.py, __dunders__) rendered as emphasis | partial | hub-session | done bdacb63 |
 | H25 | Chevrons did not follow real fold state | partial | hub-session | done 7b4d247 |
-| H27 | Re-rendered tool card lost Show all / Raw state | partial | hub-session | done 7b4d247 (Fold hook + ignore open; no Show all/Raw in Elixir) |
+| H27 | Re-rendered tool card lost Show all / Raw state | partial | hub-session | done 8ef4a6e (tool output Show all (N lines) + Raw toggle on markdown args, per-card choice in sessionStorage re-applied by Hooks.Fold updated(); test: test/web/full_view_toolcall_test.exs) |
 | H29 | Live copy dropped before committed entry arrived (vanish/reappear) | still-present | hub-session | done 6d2c335 |
 | H41 | Deleting newest topic broke rowid monotonicity, kept ingesting its frames | partial | hub-session | done bdacb63 + glue ext_socket 4006 |
 | H42 | Malformed numbers gave 500 instead of 400 | partial | hub-session | done bdacb63 + glue components cap |
