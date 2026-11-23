@@ -2503,15 +2503,11 @@ defmodule Polianka.Edge.Runtime do
            not Polianka.Sandbox.Session.none_allowed?(s["role"]),
          do: throw(:no_sandbox)
 
-      name = s["name"]
-      own = if is_binary(name) and name != "" and not String.contains?(name, ["/", ".."]),
-              do: for(r <- Enum.uniq(Enum.reject([cwd, Polianka.Session.Server.topic_folder(cwd)], &is_nil/1)), do: Path.join([r, "dev", "sessions", name])),
-              else: []
-      tmp = if is_map(sbx), do: [sbx[:private_tmp]], else: []
-      # the session's access record (sandbox.json, the one access spec) first; the computed
-      # defaults cover a session launched before records existed
+      # one source: Polianka.Access (the session's record, sandbox.json, plus its own folders;
+      # without a record the defaults cover a session launched before records existed)
       rec = (try do Polianka.Access.read(run) rescue _ -> nil end)
-      roots = Enum.uniq(Enum.reject(Polianka.Access.writable(rec) ++ [cwd | own] ++ [run, run && Path.join(run, "tmp")] ++ tmp, &is_nil/1))
+      roots = Polianka.Access.host_roots(rec, %{cwd: cwd, name: s["name"], run: run,
+        topic_root: Polianka.Session.Server.topic_folder(cwd), private_tmp: is_map(sbx) && sbx[:private_tmp] || nil})
       %{sandbox: sbx, roots: roots}
     else
       _ -> nil

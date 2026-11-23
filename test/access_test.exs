@@ -115,4 +115,27 @@ defmodule Polianka.AccessTest do
     assert PoliankaWeb.Actions.Access.default() == Access.blank()
     assert Polianka.Root.Access.effective_prompt_line(Access.from_spec(spec()), "fb") =~ "writes /r/src"
   end
+
+  describe "host_roots/2 (edge host_scope's one source)" do
+    test "record writables, cwd, own dirs, run dirs, private tmp; nil dropped, uniq" do
+      rec = Access.from_spec(spec())
+      r = Access.host_roots(rec, %{cwd: "/r", name: "w1", topic_root: "/t", run: "/run/s1", private_tmp: "/ptmp"})
+      for w <- Access.writable(rec), do: assert(w in r)
+      for p <- ["/r", "/r/dev/sessions/w1", "/t/dev/sessions/w1", "/run/s1", "/run/s1/tmp", "/ptmp"], do: assert(p in r)
+      assert r == Enum.uniq(r)
+    end
+
+    test "without a record: the computed defaults; a bad name adds no own dirs" do
+      assert Access.host_roots(nil, %{cwd: "/r", name: "../x", run: nil}) == ["/r"]
+      assert Access.host_roots(nil, %{cwd: "/r", name: "w", topic_root: "/r"}) == ["/r", "/r/dev/sessions/w"]
+    end
+
+    test "own_dirs is pure and matches Sandbox.Session.own_dirs", %{tmp_dir: d} do
+      dirs = Access.own_dirs("w", [d, nil, d])
+      assert dirs == [Path.join([d, "dev", "sessions", "w"])]
+      refute File.exists?(hd(dirs))
+      assert Polianka.Sandbox.Session.own_dirs([name: "w", topic_root: d], d) == dirs
+      assert File.dir?(hd(dirs))
+    end
+  end
 end

@@ -73,16 +73,8 @@ defmodule Polianka.Sandbox.Session do
   under the topic folder (`:topic_root`) and under its cwd. Created when missing so the bind works.
   """
   def own_dirs(o, cwd) do
-    name = o[:name]
-    if Polianka.PathSafe.valid_name?(name) do
-      [o[:topic_root], cwd]
-      |> Enum.reject(&(&1 in [nil, ""]))
-      |> Enum.map(&Path.join([&1, "dev", "sessions", name]))
-      |> Enum.uniq()
-      |> Enum.filter(fn d -> File.mkdir_p(d) == :ok end)
-    else
-      []
-    end
+    Polianka.Access.own_dirs(o[:name], [o[:topic_root], cwd])
+    |> Enum.filter(fn d -> File.mkdir_p(d) == :ok end)
   end
 
   # access write: false → none, a list → it, absent → the session's cwd
