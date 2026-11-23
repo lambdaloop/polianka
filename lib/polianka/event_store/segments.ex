@@ -23,19 +23,21 @@ defmodule Polianka.EventStore.Segments do
   def start(st) do
     sql = "SELECT #{Enum.join(Sql.event_cols(), ", ")} FROM events WHERE rowid > ?1 ORDER BY rowid LIMIT ?2"
 
-    case Sql.all(st.db, sql, [st.seg.last, @max_rows]) do
-      {:ok, []} ->
-        Polianka.BackupStatus.segment(st.name, nil)
-        reply_waiters(st, {:ok, st.seg.last})
+    # The select (up to 20k rows with payloads) runs in the task on the read pool, so
+    # the writer never holds its connection for it. Rows above `last` are committed and
+    # immutable, so a pool snapshot is as good as the writer's view.
+    {name, last, dir} = {st.name, st.seg.last, st.segments_dir}
 
-      {:ok, rows} ->
-        dir = st.segments_dir
-        task = Task.async(fn -> write(dir, rows) end)
-        put_in(st.seg.task, task)
+    task =
+      Task.async(fn ->
+        case EventStore.pool_read(name, sql, [last, @max_rows], 30_000) do
+          {:ok, []} -> :empty
+          {:ok, rows} -> write(dir, rows)
+          {:error, e} -> {:error, e}
+        end
+      end)
 
-      {:error, e} ->
-        reply_waiters(st, {:error, e})
-    end
+    put_in(st.seg.task, task)
   end
 
   @doc false
@@ -52,6 +54,11 @@ defmodule Polianka.EventStore.Segments do
       e ->
         reply_waiters(%{st | seg: %{st.seg | task: nil}}, e)
     end
+  end
+
+  def done(st, :empty) do
+    Polianka.BackupStatus.segment(st.name, nil)
+    reply_waiters(%{st | seg: %{st.seg | task: nil}}, {:ok, st.seg.last})
   end
 
   def done(st, other) do
