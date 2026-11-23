@@ -126,6 +126,16 @@ defmodule Polianka.WatchesTest do
     assert w["checks"]["backoff_s"] >= 1
   end
 
+  test "an erroring check still expires at max_runtime (TS 24c06ab)" do
+    err = %{exit: 127, stdout: "", stderr: "nope", ms: 1, error: true}
+    {:ok, clock} = Agent.start_link(fn -> System.system_time(:millisecond) end)
+    hub = start(%{run: script([r("RUNNING"), err]), now: fn -> Agent.get(clock, & &1) end})
+    {:ok, _, _} = Watches.register(hub, Map.put(@spec_, :max_runtime, "1h"), %{owner: "s1", node: "s1"})
+    Agent.update(clock, &(&1 + 2 * 3_600_000))
+    Watches.check_now(hub, "job")
+    assert_receive {:emit, "watch.event", "s1", %{"kind" => "expired"}, _}, 2000
+  end
+
   test "web watch_ctl clears a hard-stopped guard" do
     me = self()
     hub = start(%{run: script([r("FAILED")]), hard_stop: fn g, _ -> send(me, {:hard, g}) end})

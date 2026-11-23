@@ -447,6 +447,13 @@ defmodule Polianka.Topic.Server do
     {:reply, {:ok, %{"prev" => prev, "seen" => st.seq}}, st}
   end
 
+  # search asks another server: answer off-process so a slow index never stalls the topic
+  def handle_call({:query, "search", args}, from, st) when is_map(args) do
+    topic = st.topic
+    Task.start(fn -> GenServer.reply(from, search_query(args, topic)) end)
+    {:noreply, st}
+  end
+
   def handle_call({:query, op, args}, _from, st) do
     {:reply, query(op, args, st), st}
   end
@@ -534,6 +541,7 @@ defmodule Polianka.Topic.Server do
               {[ext_event(st, env) | acc], %{st | ext_offline: true}}
 
             true ->
+              Polianka.Health.Signals.note_event(st.topic, env["ts"], env["type"])
               {[ext_event(st, env) | acc], st}
           end
         end)
@@ -800,8 +808,62 @@ defmodule Polianka.Topic.Server do
     _ -> {:error, "invalid_args"}
   end
 
-  # D123: the hub tracks which ext release is live; a single-core install has no stale topics to list
-  def query("stale_topics", args, _st), do: {:ok, %{"live" => args["live"], "topics" => []}}
+  # D123 (TS query.py stale_topics): the deploy post notes the live release, then lists this core's topics still on another one
+  def query("stale_topics", args, st) do
+    live = if is_binary(args["live"]) and args["live"] != "", do: args["live"], else: stored_live(st)
+    if live, do: note_ext_live(st, live)
+
+    topics =
+      st.proj_mod.rows(st.proj, "topics")
+      |> Enum.filter(&(&1["online"] in [1, true] and live != nil and &1["ext_release"] != live))
+      |> Enum.map(&%{"id" => &1["id"], "name" => &1["name"], "ext_release" => &1["ext_release"], "root_mode" => &1["root_mode"]})
+
+    {:ok, %{"live" => live, "topics" => topics}}
+  end
+
+  # TS query.py digest: what changed since `since` (rowid; nil = last 24 h)
+  def query("digest", args, st) do
+    since = int_arg(args["since"])
+    names = Map.new(st.proj_mod.rows(st.proj, "sessions"), &{&1["id"], &1["title"] || &1["name"]})
+
+    case PoliankaWeb.Read.PagesC.events(st.topic, since, 2_000) do
+      {:ok, evs} -> {:ok, PoliankaWeb.Read.PagesC.build(evs, names, since)}
+      {:error, e} -> {:error, "digest: #{inspect(e)}"}
+    end
+  rescue
+    _ -> {:error, "invalid_args"}
+  end
+
+  # TS query.py metrics: 14 daily counts of this topic (`cost` adds the topic's spend)
+  def query("metrics", args, st) do
+    tabs = Map.new(~w(sessions results asks ledger_entries), &{&1, st.proj_mod.rows(st.proj, &1)})
+    data = %{"scope" => "topic:#{st.topic}", "days" => PoliankaWeb.Read.PagesB.series(tabs, 14, Date.utc_today())}
+
+    data =
+      if "cost" in List.wrap(args["names"]) do
+        t = Enum.find(st.proj_mod.rows(st.proj, "topics"), &(&1["id"] == st.topic)) || %{}
+        Map.put(data, "cost", %{"topic" => st.topic, "cost_usd" => t["cost_usd"] || 0})
+      else
+        data
+      end
+
+    {:ok, data}
+  rescue
+    _ -> {:error, "invalid_args"}
+  end
+
+  # TS query.py ledger: raw entries after rowid cursor `since`, oldest first
+  def query("ledger", args, st) do
+    since = int_arg(args["since"]) || 0
+
+    lines =
+      st.proj_mod.rows(st.proj, "ledger_entries")
+      |> Enum.filter(&((&1["event_rowid"] || 0) > since))
+      |> Enum.sort_by(&(&1["event_rowid"] || 0))
+
+    cursor = case List.last(lines) do nil -> since; l -> l["event_rowid"] end
+    {:ok, %{"entries" => lines, "cursor" => Integer.to_string(cursor)}}
+  end
 
   # hub rows 90/103: the command queue as a read (newest first); `node`, `status` (list) and `limit` filter
   def query("commands", args, st) when is_map(args) do
@@ -821,6 +883,36 @@ defmodule Polianka.Topic.Server do
   def query("seen", %{"node" => n}, st) when is_binary(n), do: {:ok, %{"ok" => true, "rowid" => st.seq}}
   def query("seen", _, _), do: {:error, "invalid_args"}
   def query(_, _, _), do: {:error, "not_supported"}
+
+  # TS query.py search: ranked hits (topic scope by default) from the search index
+  @doc false
+  def search_query(args, topic, server \\ Polianka.Search) do
+    scope = args["scope"] || "topic"
+    lim = case args["limit"] do n when is_integer(n) and n > 0 -> min(n, 50); _ -> 10 end
+    opts = [limit: lim, server: server] ++ if(scope in ["topic", "project"], do: [topic: topic], else: [])
+
+    case Polianka.Search.search(to_string(args["query"] || ""), opts) do
+      {:ok, res} ->
+        hits = Enum.map(res[:hits] || res["hits"] || [], &Map.new(~w(kind doc_id node topic ts title snippet)a, fn k -> {Atom.to_string(k), &1[k] || &1[Atom.to_string(k)]} end))
+        {:ok, %{"hits" => hits, "total" => res[:total] || res["total"] || length(hits)}}
+
+      {:error, e} -> {:error, "search: #{inspect(e)}"}
+      other -> {:error, "search: #{inspect(other)}"}
+    end
+  catch
+    :exit, _ -> {:error, "search: unavailable"}
+  end
+
+  defp int_arg(n) when is_integer(n) and n >= 0, do: n
+  defp int_arg(s) when is_binary(s), do: (case Integer.parse(s) do {n, ""} when n >= 0 -> n; _ -> nil end)
+  defp int_arg(_), do: nil
+
+  defp stored_live(st) do
+    case safe(fn -> st.store.meta_get(st.store_name, "ext_live") end) do
+      {:ok, v} when is_binary(v) -> v
+      _ -> nil
+    end
+  end
 
   defp limit(args, d) do
     case args["limit"] do
@@ -992,6 +1084,7 @@ defmodule Polianka.Topic.Server do
   defp supersede(%{conn: {old, ref}} = st, pid) when old != pid do
     Process.demonitor(ref, [:flush])
     send(old, {:ext_close, 4001, "superseded"})
+    Polianka.Health.Signals.note_supersede(st.topic)
     requeue(%{st | conn: nil})
   end
 

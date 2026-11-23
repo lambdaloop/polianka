@@ -13,6 +13,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   (`Polianka.Tools` `:worktree`/`:spawn` callbacks, L2a/L2c) and return an error here.
   """
   alias Polianka.Projection.Db
+  alias Polianka.Core.ToolHandler.{Inline, Report}
   require Logger
 
   @edge_only ~w(hub_worktree hub_git hub_spec hub_fix hub_studio hub_treevee hub_cycle
@@ -118,16 +119,17 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   # hub_post (root.ts toolHubPost): post.created; attachments are passed through as given
   def build("hub_post", a, ctx) do
-    if blank?(a["takeaway"]) do
-      {:error, "hub_post: takeaway is required"}
-    else
-      post = post(ctx, a, oid(ctx, "p"))
+    pid = oid(ctx, "p")
+
+    with :ok <- if(blank?(a["takeaway"]), do: {:error, "hub_post: takeaway is required"}, else: :ok),
+         {:ok, inl, preview} <- inline(a, ctx, pid, "hub_post") do
+      post = post(ctx, a, pid) |> Map.update!("attachments", &(inl ++ &1))
       atts = post["attachments"]
       n = length(atts)
 
       ok(
         [ev(ctx, 0, "post.created", post, post["takeaway"]), status_note(ctx, 1, post["takeaway"])],
-        "Posted #{post["id"]}: #{post["takeaway"]}#{if n > 0, do: " (#{n} attachment#{if n > 1, do: "s"})"}.",
+        "Posted #{post["id"]}: #{post["takeaway"]}#{if n > 0, do: " (#{n} attachment#{if n > 1, do: "s"})"}.#{preview}",
         %{"post" => post["id"], "attachments" => Enum.map(atts, &Map.take(&1, ["blob", "local_path", "kind"]))}
       )
     end
@@ -145,44 +147,12 @@ defmodule Polianka.Core.ToolHandler.Tools do
         {:error, "hub_result: unknown result #{a["supersedes"]} in supersedes"}
 
       true ->
-        claim = String.trim(claim)
         rid = oid(ctx, "r")
-        key = a["key"] == true or (a["supersedes"] != nil and g(Db.get(ctx.proj, "results", a["supersedes"]), "key") == 1)
-        post = post(ctx, %{"takeaway" => claim, "text" => a["text"], "level" => if(key, do: "milestone", else: "fyi"),
-                           "link_to" => %{"result" => rid}, "attachments" => a["attachments"]}, oid(ctx, "p"))
 
-        claim_fields = Map.take(a, ~w(label confidence evidence)) |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
-
-        result =
-          Map.merge(claim_fields, %{
-            "id" => rid, "post" => post["id"], "node" => ctx.session, "created_at" => ctx.ts, "updated_at" => ctx.ts,
-            "claim" => claim, "key" => key, "status" => "accepted", "thread" => a["thread"], "series" => a["series"],
-            "metrics" => a["metrics"] || %{}, "supersedes" => a["supersedes"], "superseded_by" => nil,
-            "provenance" => %{}, "review" => nil, "reviews" => []
-          })
-
-        prev_entry =
-          a["supersedes"] &&
-            Db.first(ctx.proj, "ledger_entries", fn e ->
-              e["type"] == "result" and g(e["fields"], "result") == a["supersedes"] and e["status"] == "active"
-            end)
-
-        entry =
-          ledger_entry(ctx, oid(ctx, "L"), %{
-            "type" => "result", "text" => trunc(claim, 300), "links" => [%{"kind" => "result", "ref" => rid}],
-            "thread" => a["thread"], "fields" => %{"result" => rid, "claim" => claim, "key" => key, "review_status" => "accepted"}
-          })
-          |> then(fn e -> if prev_entry, do: Map.merge(e, %{"supersedes" => prev_entry["id"], "supersede_reason" => "superseded by #{rid}"}), else: e end)
-
-        ok(
-          [
-            ev(ctx, 0, "ledger.appended", %{"kind" => "entry", "entry" => entry}, "result #{entry["id"]}: #{entry["text"]}"),
-            ev(ctx, 1, "result.created", %{"result" => result, "post" => post}, claim),
-            status_note(ctx, 2, claim)
-          ],
-          "Result #{rid}#{if key, do: " (key)"}: #{claim}",
-          %{"result" => rid, "post" => post["id"], "key" => key}
-        )
+        case inline(a, ctx, rid, "hub_result") do
+          {:ok, inl, preview} -> build_result(a, ctx, String.trim(claim), rid, inl, preview)
+          err -> err
+        end
     end
   end
 
@@ -758,20 +728,26 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-  # report_update (reports.ts): a new report revision
+  # report_update (reports.ts update): validated ops → a new report revision with its diff line and outline
   def build("report_update", a, ctx) do
     cur = Db.get(ctx.proj, "reports", ctx.session)
-    doc = (cur && cur["report"]) || %{"blocks" => []}
-    rev = ((cur && cur["rev"]) || 0) + 1
+    mine = fn t -> Db.where(ctx.proj, t, &(&1["node"] == ctx.session)) |> MapSet.new(& &1["id"]) end
+    own = %{posts: mine.("posts"), results: mine.("results")}
 
-    doc =
-      Enum.reduce(~w(title subtitle result next), doc, fn k, d -> if Map.has_key?(a, k), do: Map.put(d, k, a[k]), else: d end)
-      |> then(fn d -> if a["body"], do: put_block(d, %{"id" => "body", "kind" => "text", "text" => a["body"]}, rev), else: d end)
-      |> apply_ops(a["ops"] || [], rev)
-      |> Map.merge(%{"rev" => rev, "updated_at" => ctx.ts})
+    case Report.update(cur && cur["report"], ctx.session, a, own, ctx.ts) do
+      {:error, msg} -> {:error, msg}
+      {:ok, %{changed?: false} = r} ->
+        ok([], Enum.join(["report v#{r.rev} · no change" | r.notes] ++ [Report.outline(r.doc)], "\n"), %{"rev" => r.rev, "diff_line" => "no change", "changed_blocks" => [], "dropped" => r.notes})
 
-    p = %{"session" => ctx.session, "rev" => rev, "ops" => a["ops"] || [], "note" => a["note"], "report" => doc, "pin" => a["pin"]}
-    ok([ev(ctx, 0, "report.updated", p, a["note"] || "report rev #{rev}")], "Report updated to rev #{rev}.", %{"rev" => rev})
+      {:ok, r} ->
+        note = if is_binary(a["note"]) and a["note"] != "", do: String.slice(a["note"], 0, 600)
+        p = %{"session" => ctx.session, "rev" => r.rev, "minor" => false, "ops" => r.ops, "diff_line" => r.diff_line,
+              "changed_blocks" => r.changed_blocks, "figure_ids" => figure_ids(r.doc, r.rev), "note" => note, "report" => r.doc}
+        d = %{"rev" => r.rev, "diff_line" => r.diff_line, "changed_blocks" => r.changed_blocks}
+        d = if r.notes != [], do: Map.put(d, "dropped", r.notes), else: d
+        text = Enum.join(["report v#{r.rev} · #{r.diff_line}" | r.notes] ++ [Report.outline(r.doc)], "\n")
+        ok([ev(ctx, 0, "report.updated", p, String.slice("report v#{r.rev} · #{r.diff_line}", 0, 200))], text, d)
+    end
   end
 
   def build("hub_result_update", a, ctx) do
@@ -936,7 +912,81 @@ defmodule Polianka.Core.ToolHandler.Tools do
       qs != nil and is_binary(irr) && "questions: an irreversible_class ask is a single question"
     ]
     |> Enum.filter(&is_binary/1)
+    |> Kernel.++(ask_shape_errors(a))
   end
+
+  # TS asks.ts validateAsk/normalizeQuestions: every failed rule at once, so the agent fixes it in one go
+  defp ask_shape_errors(a) do
+    kind = if a["kind"] == "review", do: "review", else: "question"
+    tk = if is_binary(a["takeaway"]), do: String.trim(a["takeaway"]), else: ""
+    irr = a["irreversible_class"]
+    qs = a["questions"]
+    allow = Map.get(a, "allow_free_text", true) not in [false, nil]
+    opts = ask_options(a["options"])
+    opts = if kind == "review" and opts == [], do: [%{"id" => "approve"}, %{"id" => "edit"}, %{"id" => "reject"}], else: opts
+    max_opts = if is_binary(irr), do: 8, else: 5
+    blocking = Map.get(a, "blocking", is_binary(irr))
+    mw = if is_binary(a["meanwhile"]), do: String.trim(a["meanwhile"]), else: ""
+    rec = a["recommended"]
+    top =
+      if qs != nil do
+        [kind == "review" && "questions: not for review asks",
+         is_list(a["options"]) and a["options"] != [] && "options: put the options inside questions[], not beside them"]
+      else
+        [opts == [] and not allow && "options: give 2-5 options, each with its consequence (or allow_free_text)",
+         length(opts) > max_opts && "options: give 2-#{max_opts} options, each with its consequence",
+         not uniq?(opts) && "options: option ids must be unique",
+         kind == "question" and rec != nil and not Enum.any?(opts, &(&1["id"] == to_string(rec))) &&
+           "recommended: pick one option id; you'll proceed with it if Lili is away"]
+      end
+    [(tk == "" or String.length(tk) > 120 or String.contains?(tk, "\n")) &&
+       "takeaway: state the decision in one line of at most 120 chars, e.g. \"Drop pair-r24m labels from training?\"",
+     is_binary(a["body"]) and String.length(a["body"]) > 4000 && "body: at most 4000 chars",
+     is_list(a["evidence"]) and length(a["evidence"]) > 6 && "evidence: at most 6 attachments",
+     blocking not in [false, nil] and mw == "" && "meanwhile: say what you'll do while waiting (or \"nothing else: blocked on this\")",
+     String.length(mw) > 300 && "meanwhile: at most 300 chars"]
+    |> Kernel.++(top)
+    |> Kernel.++(if is_list(qs), do: question_errors(qs), else: [])
+    |> Enum.filter(&is_binary/1)
+  end
+
+  defp question_errors(qs) do
+    errs =
+      qs
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {q, i} ->
+        q = if is_map(q), do: q, else: %{}
+        at = "questions[#{i}]"
+        text = if is_binary(q["question"]), do: String.trim(q["question"]), else: ""
+        opts = ask_options(q["options"])
+        allow = Map.get(q, "allow_free_text", true) not in [false, nil]
+        recs = case q["recommended"] do nil -> []; l when is_list(l) -> Enum.map(l, &to_string/1); r -> [to_string(r)] end
+        why = if q["why"] != nil, do: String.trim(to_string(q["why"])), else: ""
+        [(text == "" or String.length(text) > 300) && "#{at}.question: the question in at most 300 chars",
+         opts == [] and not allow && "#{at}.options: give 2-5 options (or allow_free_text)",
+         length(opts) > 5 && "#{at}.options: give 2-5 options, each with its consequence",
+         not uniq?(opts) && "#{at}.options: option ids must be unique",
+         Enum.any?(recs, fn r -> not Enum.any?(opts, &(&1["id"] == r)) end) && "#{at}.recommended: pick option id(s) of this question",
+         length(recs) > 1 and !q["multi"] && "#{at}.recommended: several only for multi questions",
+         String.length(why) > 300 && "#{at}.why: at most 300 chars"]
+      end)
+    ids = qs |> Enum.with_index(1) |> Enum.map(fn {q, i} -> String.trim(to_string((is_map(q) && q["id"]) || i)) end)
+    errs ++ [length(Enum.uniq(ids)) != length(ids) && "questions: question ids must be unique"]
+  end
+
+  defp ask_options(raw) when is_list(raw) do
+    raw
+    |> Enum.with_index(1)
+    |> Enum.map(fn
+      {o, i} when is_binary(o) -> %{"id" => if(String.length(o) <= 24 and not String.match?(o, ~r/\s/), do: o, else: to_string(i))}
+      {o, i} when is_map(o) -> %{"id" => to_string(o["id"] || i)}
+      {_, i} -> %{"id" => to_string(i)}
+    end)
+  end
+  defp ask_options(_), do: []
+
+  defp uniq?(opts), do: length(Enum.uniq_by(opts, & &1["id"])) == length(opts)
+
 
   # Inside ToolHandler.run the command is stored in the same group commit as the tool's events
   # and pushed after it (one fsync instead of two serial ones). Elsewhere: EdgeCore.command.
@@ -1029,20 +1079,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
     blocks = doc["blocks"] || []
     blocks = if Enum.any?(blocks, &(&1["id"] == b["id"])), do: Enum.map(blocks, &if(&1["id"] == b["id"], do: Map.merge(&1, b), else: &1)), else: blocks ++ [b]
     Map.put(doc, "blocks", blocks)
-  end
-
-  defp apply_ops(doc, ops, rev) do
-    Enum.reduce(List.wrap(ops), doc, fn
-      %{"op" => op, "id" => id} = o, d when op in ["remove", "delete"] ->
-        _ = o
-        Map.update(d, "blocks", [], fn bs -> Enum.reject(bs, &(&1["id"] == id)) end)
-
-      %{"id" => _} = o, d ->
-        put_block(d, Map.drop(o, ["op"]), rev)
-
-      _, d ->
-        d
-    end)
   end
 
   # No session limit by default (Lili, 22:38Z): only a topic that sets an
@@ -2094,4 +2130,57 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp live_named(ctx, n),
     do: Db.first(ctx.proj, "sessions", &(&1["name"] == n and &1["topic"] in [ctx.topic, nil] and &1["status"] not in @ended and not truthy?(&1["is_root"])))
 
+  # inline tables / markdown (root.ts:2373-2412) → attachments placed before the given ones
+  defp inline(a, ctx, stem, tool) do
+    tables = Inline.tables(a)
+    snips = Inline.markdown(a)
+    atts = Inline.table_attachments(tables, stem) ++ Inline.markdown_attachments(snips, stem, ctx.topic)
+    tp = if tables == [], do: "", else: "\n\n" <> Enum.map_join(tables, "\n\n", &Inline.table_md/1)
+    mp = Inline.markdown_preview(atts)
+    {:ok, atts, tp <> if(mp == "", do: "", else: "\n\n" <> mp)}
+  rescue
+    e in ArgumentError -> {:error, "#{tool}: #{Exception.message(e)}"}
+  end
+
+  defp build_result(a, ctx, claim, rid, inl, preview) do
+        key = a["key"] == true or (a["supersedes"] != nil and g(Db.get(ctx.proj, "results", a["supersedes"]), "key") == 1)
+        post = post(ctx, %{"takeaway" => claim, "text" => a["text"], "level" => if(key, do: "milestone", else: "fyi"),
+                           "link_to" => %{"result" => rid}, "attachments" => a["attachments"]}, oid(ctx, "p"))
+        post = Map.update!(post, "attachments", &(inl ++ &1))
+
+        claim_fields = Map.take(a, ~w(label confidence evidence)) |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
+
+        result =
+          Map.merge(claim_fields, %{
+            "id" => rid, "post" => post["id"], "node" => ctx.session, "created_at" => ctx.ts, "updated_at" => ctx.ts,
+            "claim" => claim, "key" => key, "status" => "accepted", "thread" => a["thread"], "series" => a["series"],
+            "metrics" => a["metrics"] || %{}, "supersedes" => a["supersedes"], "superseded_by" => nil,
+            "provenance" => %{}, "review" => nil, "reviews" => []
+          })
+
+        prev_entry =
+          a["supersedes"] &&
+            Db.first(ctx.proj, "ledger_entries", fn e ->
+              e["type"] == "result" and g(e["fields"], "result") == a["supersedes"] and e["status"] == "active"
+            end)
+
+        entry =
+          ledger_entry(ctx, oid(ctx, "L"), %{
+            "type" => "result", "text" => trunc(claim, 300), "links" => [%{"kind" => "result", "ref" => rid}],
+            "thread" => a["thread"], "fields" => %{"result" => rid, "claim" => claim, "key" => key, "review_status" => "accepted"}
+          })
+          |> then(fn e -> if prev_entry, do: Map.merge(e, %{"supersedes" => prev_entry["id"], "supersede_reason" => "superseded by #{rid}"}), else: e end)
+
+        ok(
+          [
+            ev(ctx, 0, "ledger.appended", %{"kind" => "entry", "entry" => entry}, "result #{entry["id"]}: #{entry["text"]}"),
+            ev(ctx, 1, "result.created", %{"result" => result, "post" => post}, claim),
+            status_note(ctx, 2, claim)
+          ],
+          "Result #{rid}#{if key, do: " (key)"}: #{claim}#{preview}",
+          %{"result" => rid, "post" => post["id"], "key" => key}
+        )
+  end
+
+  defp figure_ids(doc, rev), do: for(b <- doc["blocks"], b["kind"] == "figure", b["rev"] == rev, b["blob"], do: to_string(b["blob"]))
 end

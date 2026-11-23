@@ -214,12 +214,16 @@ defmodule Polianka.Watches.Watch do
     w = w |> put_in(["alerts", "error"], e) |> put_in(["checks", "backoff_s"], backoff) |> next_at(t, backoff)
     st = %{st | w: w}
 
-    if e["consecutive"] >= 3 and e["alerted_at"] == nil do
-      st = put_in(st.w["alerts"]["error"]["alerted_at"], Core.iso(t))
-      event(st, "error", r, "check failed to run #{e["consecutive"]} times: #{Core.truncate(String.trim(r.stderr), 120)}", t)
-    else
-      st
-    end
+    st =
+      if e["consecutive"] >= 3 and e["alerted_at"] == nil do
+        st = put_in(st.w["alerts"]["error"]["alerted_at"], Core.iso(t))
+        event(st, "error", r, "check failed to run #{e["consecutive"]} times: #{Core.truncate(String.trim(r.stderr), 120)}", t)
+      else
+        st
+      end
+
+    # A check that keeps erroring must still expire at max_runtime (TS 24c06ab).
+    check_limits(st, t)
   end
 
   defp on_ok(st, r, t) do

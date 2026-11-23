@@ -10,6 +10,7 @@ defmodule PoliankaWeb.UploadController do
     case Uploads.offer(sha, n, p["mime"], p["name"]) do
       {:ok, off} -> json(conn, 200, %{upload_id: sha, offset: off})
       {:error, :too_large} -> json(conn, 413, %{error: "too_large"})
+      {:error, :disk_low} -> json(conn, 507, %{error: "disk_low"})
       {:error, _} -> json(conn, 400, %{error: "invalid_args"})
     end
   end
