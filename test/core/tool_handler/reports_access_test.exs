@@ -184,4 +184,19 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
       200 -> Enum.reverse(acc)
     end
   end
+
+  test "a session's git commit joins its report's commits block, minor and deduped (C35)", %{h: h} do
+    kid = spawn_kid(h, 1, %{"name" => "kid", "mode" => "build"})
+    assert call(h, 3, "report_update", %{"commit" => %{"sha" => "abcdef1234567", "msg" => "fix parser"}}, kid)["ok"]
+    rep = Db.get(proj(h), "reports", kid)
+    assert rep["rev"] == 1
+    blk = Enum.find(rep["report"]["blocks"], &(&1["kind"] == "commits"))
+    assert blk["items"] == [%{"sha" => "abcdef1", "msg" => "fix parser"}]
+    r = call(h, 4, "report_update", %{"commit" => %{"sha" => "abcdef1999999", "msg" => "again"}}, kid)
+    assert r["details"]["noted"] == false
+    assert Polianka.Session.Server.commit_call?(%{"name" => "bash", "input" => %{"command" => "git add -A && git commit -m x"}})
+    refute Polianka.Session.Server.commit_call?(%{"name" => "bash", "input" => %{"command" => "git log"}})
+    refute Polianka.Session.Server.commit_call?(%{"name" => "bash", "input" => %{"command" => "git commit"}, "error" => "boom"})
+  end
+
 end

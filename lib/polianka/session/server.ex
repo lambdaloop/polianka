@@ -970,6 +970,7 @@ defmodule Polianka.Session.Server do
     {t, tin} = Map.pop(d.tool_in, cid)
     ev = ev |> Map.put_new("id", "#{d.jsid}:tool_done:#{cid}") |> put_tool(t)
     ev = if is_binary(ev["output"]), do: Map.update!(ev, "output", &Polianka.ContextRef.strip/1), else: ev
+    if commit_call?(ev), do: note_commit(d)
     {:keep_state, fanout(%{d | tool_in: tin}, ev)}
   end
 
@@ -1355,6 +1356,32 @@ defmodule Polianka.Session.Server do
         # the prompt came before the turn's first event, not when the history reply arrived
         ev = case Map.get(d, :foreign_turn_at) do at when is_binary(at) -> Map.put(ev, "ts", at); _ -> ev end
         {fanout(d, ev), own}
+  end
+
+  @doc false
+  # C35 (children.ts 1848): a successful bash/ipython call that ran `git commit`
+  def commit_call?(%{"name" => n} = ev) when n in ["bash", "ipython"] do
+    i = ev["input"]
+    cmd = if is_map(i), do: i["command"] || i["code"], else: i
+    ev["error"] in [nil, "", false] and ev["is_error"] != true and is_binary(cmd) and
+      Regex.match?(~r/\bgit\b[^;&|\n]*\bcommit\b/, cmd)
+  end
+  def commit_call?(_), do: false
+
+  # HEAD of the session's checkout -> its report's commits block (reports.ts noteCommit)
+  defp note_commit(d) do
+    ctx = (d.tool_ctx || default_ctx(d)) |> Map.put(:call_id, "commit:#{System.unique_integer([:positive])}")
+    cwd = d.cwd
+    Task.Supervisor.start_child(Polianka.Tasks, fn ->
+      with true <- is_binary(cwd),
+           {out, 0} <- System.cmd("git", ["-C", cwd, "log", "-1", "--format=%H%x09%s"], stderr_to_stdout: true),
+           [sha | rest] <- String.split(String.trim(out), "\t"),
+           true <- Regex.match?(~r/^[0-9a-f]{7,40}$/, sha) do
+        Polianka.Tools.call(ctx, "report_update", %{"commit" => %{"sha" => sha, "msg" => Enum.join(rest, "\t")}})
+      end
+    end)
+  rescue
+    _ -> :ok
   end
 
   # Collect a tool call's name and input (tool_start / tool_input_delta / tool_call) for tool_done.
