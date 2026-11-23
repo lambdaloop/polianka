@@ -478,7 +478,7 @@ defmodule PoliankaWeb.SessionLive.Components do
   attr :s, :map, required: true
 
   def composer_mode(assigns) do
-    assigns = assign(assigns, status: to_string(g(assigns.s, :status)))
+    assigns = assign(assigns, status: live_status(g(assigns.s, :id)) || to_string(g(assigns.s, :status)))
 
     ~H"""
     <div class="row cmode" id={"cmode-#{g(@s, :id)}"}>
@@ -494,6 +494,25 @@ defmodule PoliankaWeb.SessionLive.Components do
     </div>
     """
   end
+  # the row status can lag (swarm waits): a Session.Server on this edge says what the turn is doing now
+  @doc false
+  def live_status(id) when is_binary(id) do
+    case Registry.lookup(Polianka.Registry, {:session, id}) do
+      [{pid, _} | _] ->
+        try do
+          case :gen_statem.call(pid, :info, 500) do
+            %{status: st} when st in [:working, :waiting_ask, :foreign_turn] -> "working"
+            %{status: st} when is_atom(st) and st != nil -> to_string(st)
+            _ -> nil
+          end
+        catch
+          _, _ -> nil
+        end
+      _ -> nil
+    end
+  end
+  def live_status(_), do: nil
+
   attr :s, :map, required: true
   attr :root, :boolean, default: false
   attr :topic, :any, default: nil, doc: "topic row (its archived_at), when the page has it"
