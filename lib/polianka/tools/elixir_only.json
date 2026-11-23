@@ -91,6 +91,36 @@
    "roles": {
     "manager": "hub_approve"
    }
+  },
+  {
+   "def": {
+    "name": "hub_view_cookie",
+    "label": "Read-only hub view cookie",
+    "description": "Get a signed, read-only login cookie (at most 1 h) for the live hub web UI, to look at pages from your sandbox (playwright, curl) without asking Lili. GET only: any write (POST/PUT/DELETE, LiveView buttons) answers \"read-only view\". Returns the cookie value, its name (_polianka_elixir), expiry and the base URL (http://127.0.0.1:8442); run `export PE_COOKIE=<cookie>` and scripts/live_ui_check.sh, click_check.py, overlap_check.py and broken_images.py pick it up. Never paste the cookie into posts, reports or files. Issuing is audited.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "minutes": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 60,
+       "description": "lifetime in minutes (default and max 60)"
+      }
+     },
+     "required": []
+    }
+   },
+   "after": "hub_results",
+   "roles": {
+    "manager": "hub_results",
+    "thread": "hub_results",
+    "operator": "hub_results",
+    "builder": "hub_results",
+    "worker": "hub_results",
+    "studio": "hub_results",
+    "reviewer": "hub_results",
+    "treevee_init": "hub_results"
+   }
   }
  ]
 }

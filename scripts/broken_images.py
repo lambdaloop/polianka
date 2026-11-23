@@ -5,6 +5,7 @@ An image is broken when it finished loading with naturalWidth 0, or the page swa
 "figure unavailable" placeholder (span.f-miss). Lazy images are forced to load by scrolling.
 Prints one line per page and exits 1 when any page has a broken image.
 """
+import os
 import json
 import sys
 from urllib.parse import urlparse
@@ -28,10 +29,10 @@ JS = """async () => {
 
 
 def main(argv):
-    cookie = None
+    cookie = (lambda c: c if (not c or "=" in c) else "_polianka_elixir=" + c)(os.environ.get("PE_COOKIE"))
     if "--cookie" in argv:
         k = argv.index("--cookie")
-        cookie = argv[k + 1]
+        cookie = (lambda c: c if (not c or "=" in c) else "_polianka_elixir=" + c)(argv[k + 1])
         argv = argv[:k] + argv[k + 2:]
     base, paths = argv[0].rstrip("/"), argv[1:]
     bad = 0

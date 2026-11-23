@@ -8,7 +8,7 @@ defmodule PoliankaWeb.Components.Data do
   @timeout 2_000
 
   def read_mod, do: Application.get_env(:polianka, :web_read, PoliankaWeb.Read)
-  def actions_mod, do: Application.get_env(:polianka, :web_actions, PoliankaWeb.Actions)
+  def actions_mod, do: PoliankaWeb.ViewOnly.actions_mod(Application.get_env(:polianka, :web_actions, PoliankaWeb.Actions))
 
   def read(fun, args), do: bounded(read_mod(), fun, args)
   def act(fun, args), do: bounded(actions_mod(), fun, args)

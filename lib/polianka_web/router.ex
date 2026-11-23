@@ -12,6 +12,7 @@ defmodule PoliankaWeb.Router do
   pipeline :browser do
     plug :accepts, ["html"]
     plug :fetch_session
+    plug PoliankaWeb.ViewOnly
     plug :fetch_live_flash
     plug :put_root_layout, html: {PoliankaWeb.Layouts, :root}
     plug :protect_from_forgery

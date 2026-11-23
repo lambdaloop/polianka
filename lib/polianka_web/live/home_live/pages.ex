@@ -9,7 +9,7 @@ defmodule PoliankaWeb.HomeLive.Pages do
   @timeout 2_000
 
   def read_mod, do: Application.get_env(:polianka, :web_read, PoliankaWeb.Read)
-  def actions_mod, do: Application.get_env(:polianka, :web_actions, PoliankaWeb.Actions)
+  def actions_mod, do: PoliankaWeb.ViewOnly.actions_mod(Application.get_env(:polianka, :web_actions, PoliankaWeb.Actions))
 
   @doc "Call Read.fun(args) with a 2 s cap. Returns {:ok, v} | {:error, reason}."
   def read(fun, args \\ []), do: call(read_mod(), fun, args)

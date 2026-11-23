@@ -11,6 +11,7 @@ By default only harmless menu items are clicked (Clear queue, Close, "Mark compl
 the dialog). --actions also clicks Pause (still reversible). Prints PASS/FAIL/SKIP per check and exits 1
 when anything failed.
 """
+import os
 import json
 import sys
 from urllib.parse import urlparse
@@ -175,7 +176,7 @@ def menu_item(c, pg, opener, opener_name, item_text, expect_after, *, button="le
 
 
 def main(argv):
-    opts = {"cookie": None, "session": None, "topic": None, "actions": False}
+    opts = {"cookie": os.environ.get("PE_COOKIE") or None, "session": None, "topic": None, "actions": False}
     args = []
     i = 0
     while i < len(argv):
@@ -203,6 +204,7 @@ def main(argv):
         b = p.chromium.launch(**kw)
         ctx = b.new_context(viewport={"width": 1440, "height": 900})
         ctx.add_init_script(INIT)
+        opts["cookie"] = (lambda c: c if (not c or "=" in c) else "_polianka_elixir=" + c)(opts["cookie"])
         if opts["cookie"]:
             name, val = opts["cookie"].split("=", 1)
             ctx.add_cookies([{"name": name, "value": val, "domain": urlparse(base).hostname, "path": "/"}])

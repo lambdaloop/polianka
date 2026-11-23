@@ -35,6 +35,7 @@
   "hub_suggest",
   "hub_result_update",
   "hub_results",
+  "hub_view_cookie",
   "propose_skill",
   "hub_rule",
   "report_update",
@@ -58,6 +59,7 @@
    "ledger_query",
    "ledger_supersede",
    "hub_results",
+   "hub_view_cookie",
    "hub_rule",
    "report_update",
    "hub_result_update",
@@ -92,6 +94,7 @@
    "ledger_query",
    "ledger_supersede",
    "hub_results",
+   "hub_view_cookie",
    "hub_handoff",
    "hub_rule",
    "report_update",
@@ -120,6 +123,7 @@
    "ledger_query",
    "ledger_supersede",
    "hub_results",
+   "hub_view_cookie",
    "hub_handoff",
    "hub_rule",
    "report_update",
@@ -149,6 +153,7 @@
    "ledger_query",
    "ledger_supersede",
    "hub_results",
+   "hub_view_cookie",
    "hub_handoff",
    "hub_rule",
    "report_update",
@@ -178,6 +183,7 @@
    "ledger_query",
    "ledger_supersede",
    "hub_results",
+   "hub_view_cookie",
    "hub_rule",
    "report_update",
    "intent_begin",
@@ -199,6 +205,7 @@
    "ledger_query",
    "ledger_supersede",
    "hub_results",
+   "hub_view_cookie",
    "hub_handoff",
    "hub_rule",
    "report_update",
@@ -218,6 +225,7 @@
    "hub_send",
    "ledger_query",
    "hub_results",
+   "hub_view_cookie",
    "hub_rule",
    "report_update"
   ],
@@ -236,6 +244,7 @@
    "ledger_query",
    "ledger_supersede",
    "hub_results",
+   "hub_view_cookie",
    "hub_handoff",
    "hub_rule",
    "report_update",
@@ -2292,6 +2301,23 @@
      },
      "limit": {
       "type": "number"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "hub_view_cookie",
+   "label": "Read-only hub view cookie",
+   "description": "Get a signed, read-only login cookie (at most 1 h) for the live hub web UI, to look at pages from your sandbox (playwright, curl) without asking Lili. GET only: any write (POST/PUT/DELETE, LiveView buttons) answers \"read-only view\". Returns the cookie value, its name (_polianka_elixir), expiry and the base URL (http://127.0.0.1:8442); run `export PE_COOKIE=<cookie>` and scripts/live_ui_check.sh, click_check.py, overlap_check.py and broken_images.py pick it up. Never paste the cookie into posts, reports or files. Issuing is audited.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "minutes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 60,
+      "description": "lifetime in minutes (default and max 60)"
      }
     },
     "required": []

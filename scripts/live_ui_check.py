@@ -22,6 +22,7 @@ except Exception:
 args = sys.argv[1:]
 url, out = args[0].rstrip("/"), args[1]
 cookie = args[args.index("--cookie") + 1] if "--cookie" in args else os.environ.get("PE_COOKIE")
+cookie = (lambda c: c if (not c or "=" in c) else "_polianka_elixir=" + c)(cookie)  # bare value from hub_view_cookie is fine
 nid = args[args.index("--session") + 1] if "--session" in args else "s_01M7XDFDD3FF5A5NW29M42GZD0"
 os.makedirs(out, exist_ok=True)
 res = {"url": url, "session": nid, "checks": {}}
