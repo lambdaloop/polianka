@@ -32,8 +32,8 @@ defmodule PoliankaWeb.Controls.Helpers do
     end
   end
 
-  def model_short(nil), do: "model ?"
-  def model_short(""), do: "model ?"
+  def model_short(nil), do: "default model"
+  def model_short(""), do: "default model"
   def model_short(m), do: m |> to_string() |> String.split("/", parts: 2) |> List.last()
 
   def err_text(:timeout), do: "Timed out; try again."

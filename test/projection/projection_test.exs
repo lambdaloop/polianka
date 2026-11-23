@@ -39,4 +39,19 @@ defmodule Polianka.ProjectionTest do
     assert t["name"] == "new"
     assert t["folder"] == "/x/dev/topics/old"
   end
+
+  test "a session row gets its planned model at spawn and follows the served model" do
+    st =
+      Projection.new()
+      |> Projection.apply(ev("topic.hello", %{"topic" => %{"id" => "t_1", "name" => "t"}, "gen" => 1}))
+      |> Projection.apply(ev("session.spawned", %{"session" => %{"id" => "s_1", "topic" => "t_1", "name" => "w"}}))
+      |> Projection.apply(ev("session.status", %{"model" => "openai/gpt-5.5", "thinking" => "medium"}))
+    [r] = Projection.rows(st, "sessions")
+    assert r["model"] == "openai/gpt-5.5" and r["thinking"] == "medium"
+    assert PoliankaWeb.Sidebar.model_tag(r) == "gpt-5.5 · medium" or PoliankaWeb.Sidebar.model_tag(r) =~ "gpt-5.5"
+    st = Projection.apply(st, ev("session.status", %{"model" => "anthropic/claude-opus-5"}))
+    [r] = Projection.rows(st, "sessions")
+    assert r["model"] == "anthropic/claude-opus-5" and r["thinking"] == "medium"
+    refute PoliankaWeb.Sidebar.model_tag(%{r | "model" => ""}) =~ "?"
+  end
 end

@@ -1305,7 +1305,15 @@ defmodule Polianka.Session.Server do
   defp turn_notes(d, %{"ev" => "model_info"} = ev) do
     now = {ev["model"], ev["reasoning_effort"]}
     case Map.get(d, :model_seen) do
-      nil -> Map.put(d, :model_seen, now)
+      # the first served model reaches the session row (no transcript divider): a spawn without a model
+      # showed nothing (or only the planned default) until a switch
+      nil ->
+        d = Map.put(d, :model_seen, now)
+        {m, e} = now
+        if is_binary(m) or is_binary(e),
+          do: fanout(d, %{"ev" => "model_change", "silent" => true, "model" => is_binary(m) && model_spec(ev["provider"], m) || nil,
+                          "level" => e, "id" => "#{d.jsid}:model:#{System.unique_integer([:positive])}"}),
+          else: d
       ^now -> d
       {m0, e0} ->
         {m, e} = now

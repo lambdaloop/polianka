@@ -106,7 +106,7 @@ defmodule PoliankaWeb.Components.StartCard do
     |> Enum.join(" · ")
   end
 
-  def model_short(m) when m in [nil, ""], do: "model ?"
+  def model_short(m) when m in [nil, ""], do: "default model"
   def model_short(m), do: m |> to_string() |> String.split("/", parts: 2) |> List.last()
 
   @doc """

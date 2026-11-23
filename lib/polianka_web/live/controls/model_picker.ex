@@ -156,6 +156,9 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     if p, do: "#{p}/#{id}", else: to_string(id)
   end
 
+  defp blank_or(v, d) when v in [nil, ""], do: d
+  defp blank_or(v, _), do: v
+
   defp same_model?(a, b), do: a == b or (is_binary(a) and is_binary(b) and model_short(a) == model_short(b))
 
   # the session row may carry "claude-opus-4" while the list says "anthropic/claude-opus-4"
@@ -225,7 +228,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     <%!-- keep the browser-owned `open` across patches (list load, select change), else the picker snaps shut --%>
     <details class="modelsel" id={@id} phx-hook="MpOpen" phx-click="open" phx-target={@myself} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
       <summary class="chip model" title="change model or thinking level">
-        <span id={"msum-#{@nid}"}><span class="mfull">{model_short(@model)} · {@thinking || "?"} ▾</span><span class="mshort" aria-hidden="true">⚙</span><span class="mmid">{model_short(@model)} ▾</span></span>
+        <span id={"msum-#{@nid}"}><span class="mfull">{model_short(@model)} · {blank_or(@thinking, "default thinking")} ▾</span><span class="mshort" aria-hidden="true">⚙</span><span class="mmid">{model_short(@model)} ▾</span></span>
       </summary>
       <div class="models muted small" phx-click={nil}>
         <div :if={@error} class="warn">{@error}</div>

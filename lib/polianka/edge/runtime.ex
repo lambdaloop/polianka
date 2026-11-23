@@ -197,7 +197,10 @@ defmodule Polianka.Edge.Runtime do
     reply =
       case st.sessions[sid] do
         nil -> {:error, err("unknown session #{inspect(sid)}")}
-        %{"status" => s} when s not in @live -> {:error, err("session #{sid} is #{s}")}
+        # a model / thinking choice for a session not running is recorded for its next start
+        %{"status" => s} when s not in @live ->
+          if match?(%{"type" => t} when t in ["set_model", "set_thinking_level"], sync_rpc(cmd)),
+            do: :record, else: {:error, err("session #{sid} is #{s}")}
         _ -> {:ok, sid, mod(st)}
       end
     {:reply, reply, st}
@@ -564,6 +567,10 @@ defmodule Polianka.Edge.Runtime do
             "status" => "starting", "at" => now()}
           |> reject_nil()
         st = st |> put(s) |> ensure_root(s)
+        # the row shows the model the session will run from the moment it exists: the spawn's, else the default
+        # jcode resolves (parent's model, the home's config.toml default); the served model_info replaces it
+        if planned = s["model"] || planned_model(st, s),
+          do: publish(st, s, "session.status", reject_nil(%{"model" => planned, "thinking" => s["thinking"]}))
         {ok(%{"session" => sid}), launch(st, s, true)}
     end
   end
@@ -574,12 +581,16 @@ defmodule Polianka.Edge.Runtime do
     # C24/C26: a human abort carries who stopped the turn into the session's turn.ended
     r = if r["type"] == "abort" and r["send_now"] != true and c["actor"] in [nil, "human", "lili"],
           do: Map.put(r, "stopped_by", reject_nil(%{"by" => "lili", "via" => c["via"], "at" => System.os_time(:millisecond), "cmd" => cid})), else: r
-    if message_starts?(st, sid(c), r, c), do: start_for_message(st, sid(c), r, c, cid), else: send_live(st, r, c, cid)
+    cond do
+      is_map(r) and r["type"] in ["set_model", "set_thinking_level"] -> record_choice(st, c, r, &send_live(&1, r, c, cid))
+      message_starts?(st, sid(c), r, c) -> start_for_message(st, sid(c), r, c, cid)
+      true -> send_live(st, r, c, cid)
+    end
   end
 
   defp apply_cmd(op, c, st) when op in ["set_model", "set_thinking_level"] do
-    r = Map.merge(c["args"] || %{}, Map.take(c, ~w(provider modelId model level)))
-    with_live(c, st, fn s -> run(st, fn -> rpc(st, s, Map.put(r, "type", op)) end) end)
+    r = Map.merge(c["args"] || %{}, Map.take(c, ~w(provider modelId model level))) |> Map.put("type", op)
+    record_choice(st, c, r, fn st -> with_live(c, st, fn s -> run(st, fn -> rpc(st, s, r) end) end) end)
   end
 
   defp apply_cmd("answer_ask", c, st) do
@@ -1821,6 +1832,35 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  @doc false
+  # the model a spawn without one will run: its parent's, else the `[provider] default_model` of the jcode home
+  def planned_model(st, s) do
+    par = s["parent"] && st.sessions[s["parent"]]
+    mgr = adopted_manager(st, s["topic"])
+    home = s["home"] || (mgr && mgr["home"]) || edge_home(st)
+    blank_nil((par && par["model"])) || config_default_model(home)
+  rescue
+    _ -> nil
+  end
+
+  @doc false
+  def config_default_model(home) when is_binary(home) do
+    with {:ok, bin} <- File.read(Path.join(home, "config.toml")) do
+      sec = bin |> String.split(~r/^\s*\[/m) |> Enum.find("", &String.starts_with?(&1, "provider]"))
+      m = Regex.run(~r/^\s*default_model\s*=\s*"([^"]+)"/m, sec, capture: :all_but_first)
+      pr = Regex.run(~r/^\s*default_provider\s*=\s*"([^"]+)"/m, sec, capture: :all_but_first)
+      case {m, pr} do
+        {[m], [p]} -> if String.contains?(m, "/"), do: m, else: "#{p}/#{m}"
+        {[m], _} -> m
+        _ -> nil
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  def config_default_model(_), do: nil
+
   defp child_home_path(base, s), do: Path.join([base, "sessions", "polianka", s["id"], "jcode", "home"])
 
   defp with_runs(st), do: for(s <- Map.values(st.sessions), do: Map.put(s, "run", run_of(st, s)))
@@ -2383,6 +2423,7 @@ defmodule Polianka.Edge.Runtime do
   defp sync(server, cmd, r) do
     case GenServer.call(server, {:live_session, cmd}, @call_ms) do
       {:error, e} -> e
+      :record -> GenServer.call(server, {:cmd, cmd}, @call_ms)
       {:ok, sid, m} ->
         if function_exported?(m, :call, 3) do
           req = fn body -> m.call(sid, body, sync_timeout(body)) end
@@ -2641,6 +2682,29 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # ------------------------------------------------------------ helpers
+
+  # A model / thinking choice is recorded on the session (its next start runs it) and shown on its row at once:
+  # a session that is not running (stopped, idle after a restart, not started yet) answers "applies next_start"
+  # instead of refusing; a live one also gets the switch now.
+  defp record_choice(st, c, r, live) do
+    sid = sid(c)
+    choice =
+      reject_nil(%{"model" => r["type"] == "set_model" && model_choice(r) || nil,
+                   "thinking" => (case r["level"] || r["thinking"] do l when is_binary(l) and l != "" -> l; _ -> nil end)})
+    case st.sessions[sid] do
+      %{"status" => stt} = s when stt not in @live and choice != %{} ->
+        st = update(st, sid, choice)
+        publish(st, s, "session.status", choice)
+        {ok(reject_nil(%{"session" => sid, "applies" => "next_start", "model" => choice["model"], "level" => choice["thinking"]})), st}
+      %{} when choice != %{} -> live.(update(st, sid, choice))
+      _ -> live.(st)
+    end
+  end
+
+  defp model_choice(%{"modelId" => id} = r) when is_binary(id) and id != "",
+    do: if(is_binary(r["provider"]) and r["provider"] != "", do: "#{r["provider"]}/#{id}", else: id)
+  defp model_choice(%{"model" => m}) when is_binary(m) and m != "", do: m
+  defp model_choice(_), do: nil
 
   defp with_live(c, st, f) do
     sid = sid(c)

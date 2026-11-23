@@ -46,6 +46,18 @@ defmodule PoliankaWeb.ControlsTest do
   @node %{id: "n_1", name: "worker-a", model: "claude-opus-4", thinking: "medium", status: "idle"}
 
   describe "ModelPicker" do
+    test "a session with no model yet (before its first turn) renders a switchable chip, never a ?" do
+      node = %{@node | model: "", thinking: nil}
+      h = render_component(ModelPicker, id: "mp0", node: node, read: Fake, actions: Fake)
+      refute h =~ "model?" or h =~ "model ?" or h =~ "· ?"
+      assert h =~ "default thinking"
+      s = sock(ModelPicker, %{id: "mp0", node: node, read: Fake, actions: Fake})
+      {:noreply, s} = ModelPicker.handle_event("open", %{}, s)
+      assert_received {:models, "n_1"}
+      {:noreply, _} = ModelPicker.handle_event("apply", %{"model" => "openai/gpt-5", "thinking" => "low"}, s)
+      assert_received {:set_model, "n_1", "openai/gpt-5", "low"}
+    end
+
     test "chip renders, list loads on open, apply calls set_model" do
       h = render_component(ModelPicker, id: "mp", node: @node, read: Fake, actions: Fake)
       assert h =~ "claude-opus-4 · medium ▾"

@@ -28,7 +28,7 @@ defmodule PoliankaWeb.StartCardTest do
 
   test "model_short" do
     assert SC.model_short("anthropic/claude-opus-4") == "claude-opus-4"
-    assert SC.model_short(nil) == "model ?"
+    assert SC.model_short(nil) == "default model"
   end
 
   test "start ask v4 with proposal: title, version chip, diff, meta, access, note, actions" do

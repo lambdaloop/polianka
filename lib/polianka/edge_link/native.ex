@@ -83,6 +83,7 @@ defmodule Polianka.EdgeLink.Native do
   end
 
   # J13/J14: the transcript divider of a model / thinking switch
+  defp entries("model_change", %{"silent" => true}, _id, _ts), do: []
   defp entries("model_change", p, id, ts) when is_binary(id),
     do: [entry("mc:" <> id, "model_change", "system", ts, %{"text" => text(p["text"])})]
 
