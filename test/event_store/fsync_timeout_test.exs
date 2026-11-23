@@ -22,6 +22,15 @@ defmodule Polianka.EventStore.FsyncTimeoutTest do
     assert File.read!(Path.join(dir, "f")) == "x"
   end
 
+  test "the default directory sync is in-process (no sync subprocess) and reports a missing directory", %{dir: dir} do
+    assert Application.get_env(:polianka, :fsync_sync_bin) == nil
+    assert :ok = Fsync.sync_dir(dir)
+    assert :ok = Fsync.sync_dirs([dir, Path.dirname(dir)])
+    missing = Path.join(dir, "nope")
+    log = capture_log(fn -> assert {:error, {:sync_dir, [^missing], :enoent}} = Fsync.sync_dir(missing) end)
+    assert log =~ "directory sync failed"
+  end
+
   test "a hung sync times out and is reported, not waited on forever (audit R2)", %{dir: dir} do
     hang = Path.join(dir, "hang")
     File.write!(hang, "#!/bin/sh\nexec sleep 60\n")
