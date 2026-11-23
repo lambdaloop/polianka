@@ -106,6 +106,7 @@ defmodule PoliankaWeb.Router do
       live "/n/:nid/report", ReportLive
       live "/n/:nid/sub/:sid", SubagentLive
       live "/search", SearchLive
+      live "/inbox", InboxLive
       # hub pages lane
       live "/settings", SettingsLive
       live "/archive", ArchiveLive

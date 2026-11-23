@@ -40,6 +40,32 @@ defmodule PoliankaWeb.WatchesLive do
     {:noreply, assign(socket, :flash_msg, msg)}
   end
 
+  def handle_event("remove", %{"wid" => wid}, socket) do
+    msg =
+      case Pages.action(:remove_watch, [wid, [topic: socket.assigns.tid, idem: Pages.idem()]]) do
+        {:ok, _} -> "Stopped watching."
+        {:error, why} -> "Remove failed: " <> Pages.format_err(why)
+      end
+
+    {:noreply, socket |> assign(:flash_msg, msg) |> load()}
+  end
+
+  def handle_event("edit", %{"wid" => wid} = p, socket) do
+    patch = for k <- ~w(every timeout max_runtime), (v = String.trim(p[k] || "")) != "", into: %{}, do: {k, v}
+
+    msg =
+      if patch == %{} do
+        "Nothing to change."
+      else
+        case Pages.action(:edit_watch, [wid, patch, [topic: socket.assigns.tid, idem: Pages.idem()]]) do
+          {:ok, _} -> "Saved."
+          {:error, why} -> "Edit failed: " <> Pages.format_err(why)
+        end
+      end
+
+    {:noreply, socket |> assign(:flash_msg, msg) |> load()}
+  end
+
   @impl true
   def handle_info({:events, _}, socket), do: {:noreply, load(socket)}
   def handle_info(_, socket), do: {:noreply, socket}
@@ -66,6 +92,16 @@ defmodule PoliankaWeb.WatchesLive do
           <div class="small muted">last check {ago(g(w, :last_check_at))}<span :if={g(w, :next_check_at)}> · next {PoliankaWeb.Read.Jobs.fmt_when(g(w, :next_check_at), PoliankaWeb.Read.Jobs.now_s())}</span></div>
           <details :if={g(w, :last_digest)}><summary class="small">{String.slice(hd(String.split(g(w, :last_digest), "\n")), 0, 120)}</summary><pre>{g(w, :last_digest)}</pre></details>
           <button class="btn" phx-click="check" phx-value-wid={g(w, :id)} id={"check-#{g(w, :id)}"}>Check now</button>
+          <button class="btn" phx-click="remove" phx-value-wid={g(w, :id)} id={"remove-#{g(w, :id)}"} data-confirm="Stop watching this job?">Stop watching</button>
+          <details><summary class="small">Edit</summary>
+            <form phx-submit="edit" id={"wedit-#{g(w, :id)}"} class="row">
+              <input type="hidden" name="wid" value={g(w, :id)} />
+              <input type="text" name="every" placeholder={"every (#{g(w, :every) || "e.g. 10m"})"} />
+              <input type="text" name="timeout" placeholder="timeout" />
+              <input type="text" name="max_runtime" placeholder="max runtime" />
+              <button class="btn primary">Save</button>
+            </form>
+          </details>
         </div>
         <p :if={@watches == []} class="muted">No jobs are being watched.</p>
       </div>
