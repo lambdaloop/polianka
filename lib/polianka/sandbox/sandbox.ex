@@ -29,6 +29,7 @@ defmodule Polianka.Sandbox do
   # hub secrets that a node-launched daemon would otherwise inherit (R1)
   @unset_env ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN)
   @hub_ports [4369 | Enum.to_list(4370..4379)]
+  @build_caches ~w(_build deps target var/build node_modules/.cache)
   @flags ~w(--unshare-user --unshare-pid --unshare-ipc --unshare-uts --share-net)
 
   @doc "Real filesystem probe."
@@ -36,6 +37,7 @@ defmodule Polianka.Sandbox do
     %{
       realpath: fn p -> if File.exists?(p), do: Polianka.Guard.Paths.os_realpath(p), else: nil end,
       dir?: &File.dir?/1,
+      symlink?: fn p -> match?({:ok, %{type: :symlink}}, File.lstat(p)) end,
       read: fn p -> case File.read(p) do {:ok, b} -> b; _ -> nil end end
     }
   end
@@ -125,15 +127,60 @@ defmodule Polianka.Sandbox do
       (if inp[:worktrees_dir], do: [%{path: realpath_loose(inp.worktrees_dir, fs), kind: :worktrees, by: :agent, why: "dev/worktrees (own worktrees writable without a restart)"}], else: []) ++
       [%{path: tmp, kind: :tmp, by: :agent, why: "its private /tmp, mounted at /tmp"}] ++
       for(f <- host_rw, do: %{path: f, kind: :host, by: :host, why: "jcode home / runtime dir (written by the daemon)"})
+    always = always ++ build_caches(inp, [repo, cwd] ++ for(w <- writes, w.kind == :write, do: w.path), fs)
+    deny = blocklist_deny(inp, fs)
     for x <- writes ++ always do
       if x.path == "/" or x.path == home or inside?(x.path, config),
         do: raise(Error, "refusing writable bind #{x.path} (#{x.why})")
+      if x.by == :agent and x.kind not in [:tmp, :scratch, :worktrees] and Enum.any?(deny, &(inside?(x.path, &1) or inside?(&1, x.path))),
+        do: raise(Error, "refusing writable bind #{x.path} (#{x.why}): live state (Polianka.Sandbox.Blocklist)")
     end
     uniq = Enum.uniq(for x <- writes ++ Enum.reject(always, &(&1.kind == :tmp)), do: x.path)
     writable = uniq |> Enum.reject(fn c -> Enum.any?(uniq, &(&1 != c and inside?(c, &1))) end) |> Enum.sort_by(&String.length/1)
     %{schema: "polianka.effective_access/1", root: repo, cwd: cwd, writes: writes, always: always, readonly: [],
       writable: writable, tmp: %{host: tmp, inside: "/tmp"},
       network: acc["network"] || "on", jobs: acc["jobs"] == true, commit: acc["commit"] == true}
+  end
+
+  @doc """
+  Build caches writable in every session (access review option B): the
+  existing `_build`, `deps`, `target`, `var/build` and `node_modules/.cache`
+  dirs directly under the session's repo, its cwd and every repo it may write
+  (a write entry holding a `.git`). Decision: a session runs code (tests,
+  builds) in its repo and cwd whatever its `write` access, so their caches are
+  writable even with `write: false`; a read-only session can thus change its
+  own build output (a low-risk covert channel, noted in the review). `.pixi`
+  is NOT included: its envs are shared with the hub; package caches already
+  go to the private tmp (`PIXI_CACHE_DIR`, ...). Missing caches are not
+  created (no litter), caches inside a blocklisted path are dropped.
+  `:build_caches` (inputs) or `config :polianka, :sandbox_build_caches`
+  replaces the names; `[]` disables.
+  """
+  def build_caches(inp, roots, fs) do
+    names = Map.get_lazy(inp, :build_caches, fn -> Application.get_env(:polianka, :sandbox_build_caches, @build_caches) end)
+    deny = blocklist_deny(inp, fs)
+    {own, others} = Enum.split(roots, 2)
+    roots = Enum.uniq(own ++ for(r <- others, fs.realpath.(Path.join(r, ".git")) != nil, do: r))
+    for r <- roots, n <- names, c = fs.realpath.(Path.join(r, n)), c != nil, fs.dir?.(c), inside?(c, r),
+        not Enum.any?(deny, &(inside?(c, &1) or inside?(&1, c))), uniq: true,
+        do: %{path: c, kind: :cache, by: :agent, why: "build cache #{n} (the session runs code here)"}
+  end
+
+  @doc "Blocklisted (`:deny`) paths, realpath-resolved; `:blocklist_deny` in the inputs overrides."
+  def blocklist_deny(inp, fs) do
+    ps = Map.get_lazy(inp, :blocklist_deny, fn -> Polianka.Sandbox.Blocklist.deny(user_home: inp[:user_home] || inp[:home]) end)
+    for p <- ps, r = fs.realpath.(Path.expand(p)), uniq: true, do: r
+  end
+
+  @doc """
+  Read-only blocklist paths as overlays (`:blocklist_ro` overrides): a
+  symlink (shared-server) overlays its parent so it cannot be repointed.
+  """
+  def blocklist_ro(inp, fs) do
+    ps = Map.get_lazy(inp, :blocklist_ro, fn -> Polianka.Sandbox.Blocklist.read_only(user_home: inp[:user_home] || inp[:home]) end)
+    sym = Map.get(fs, :symlink?, fn _ -> false end)
+    for p <- ps, p = Path.expand(p), fs.realpath.(p) != nil or sym.(p), uniq: true,
+        do: {if(sym.(p), do: Path.dirname(p), else: p), "live state (Polianka.Sandbox.Blocklist): read-only"}
   end
 
   @doc "Build the sandbox spec: binds, argv (with `--` and the command), its sha, rw paths, overlays, mkdirs."
@@ -172,6 +219,7 @@ defmodule Polianka.Sandbox do
           not (dg != nil and dg in commit_dirs),
           do: {Path.join(g, ".git"), if(acc["commit"], do: "git internals (not this session's repo)", else: "git internals (no commit access)")}
     overlays = overlays ++ for(o <- inp[:extra_ro] || [], do: {realpath_loose(o, fs), "sandbox.extra_ro"})
+    overlays = overlays ++ blocklist_ro(inp, fs)
 
     {ro, skipped} =
       Enum.reduce(overlays, {[], skipped}, fn {p, why}, {ro, s} ->
@@ -201,13 +249,14 @@ defmodule Polianka.Sandbox do
       for(o <- rebind, do: %{op: "bind", src: o, dst: o, why: "own scratch/worktree/home (over a read-only overlay)"})
     {binds, skipped} =
       if fs.realpath.(config),
-        do: {binds ++ [%{op: "tmpfs", dst: config, why: "token mask"}], skipped},
+        do: {binds ++ [%{op: "tmpfs", dst: config, perms: "0000", why: "token mask (EACCES)"}], skipped},
         else: {binds, skipped ++ [%{path: config, reason: "missing (no mask needed)"}]}
 
     flags = net_flags(@flags, inp[:net_args]) ++ if(Map.get(inp, :new_session, true) != false, do: ["--new-session"], else: [])
     argv = [inp[:bwrap] || "bwrap" | Enum.flat_map(binds, &bind_argv/1)] ++ flags ++ ["--chdir", cwd]
     t = if over_tmp, do: "/tmp", else: tmp
-    profile = if Enum.any?(rw, fn {p, _} -> inside?(p, repo) and not inside?(p, dev) and not Enum.any?(own, &inside?(p, &1)) end),
+    caches = for a <- eff.always, a.kind == :cache, do: a.path
+    profile = if Enum.any?(rw, fn {p, _} -> p not in caches and inside?(p, repo) and not inside?(p, dev) and not Enum.any?(own, &inside?(p, &1)) end),
                 do: "code_rw", else: "code_ro"
     env = Map.merge(Map.merge(inp[:net_env] || %{}, inp[:setenv] || %{}), %{
       "POLIANKA_SANDBOX" => profile, "TMPDIR" => t, "XDG_CACHE_HOME" => "#{t}/.cache", "npm_config_cache" => "#{t}/.cache/npm",
@@ -242,7 +291,11 @@ defmodule Polianka.Sandbox do
       and the daemon (inside this sandbox) needs them to reach the model;
     * `jcode*.sock` in `:runtime_dir` (default `$XDG_RUNTIME_DIR`).
 
-  Directories get an empty tmpfs, files `/dev/null`. Afterwards every
+  Plus every `Polianka.Sandbox.Blocklist.deny/1` path (`:blocklist_deny`
+  overrides). Directories get a tmpfs mounted `--perms 0000` (`0111` when a
+  bind is replayed inside, so it stays reachable by full path): listing or
+  reading fails with EACCES instead of showing an empty folder. Files get
+  `/dev/null`. Afterwards every
   earlier bind whose target lies inside a masked directory is replayed (the
   session's own home, run dir, private tmp and their read-only overlays), and
   the `:mask_keep` paths (default `~/.jcode/builds`, plus the command and the
@@ -259,14 +312,18 @@ defmodule Polianka.Sandbox do
     dirs = Enum.reject(dirs, fn d -> Enum.any?(dirs, &(&1 != d and inside?(d, &1))) end)
     files = Enum.reject(paths, fn f -> f in dirs or fs.dir?.(f) or Enum.any?(dirs, &inside?(f, &1)) end)
     under = fn p -> Enum.any?(dirs, &inside?(p, &1)) end
+    kept = (inp[:mask_keep] || [Path.join(home, ".jcode/builds")]) ++
+      [List.first(inp[:argv] || []), inp[:landlock], inp[:repo], inp[:cwd]]
+    # 0111: nothing listable or readable (EACCES, not an empty folder), but the
+    # replayed/kept binds below stay reachable by their full path; 0000 when none
+    needs_x = fn d -> Enum.any?(binds, &(&1.op in ["bind", "ro-bind"] and inside?(&1.dst, d))) or
+                       Enum.any?(kept, &(is_binary(&1) and String.starts_with?(&1, "/") and inside?(realpath_loose(&1, fs), d))) end
     masks =
-      for(d <- dirs, do: %{op: "tmpfs", dst: d, why: "hub secrets masked (R1)"}) ++
+      for(d <- dirs, do: %{op: "tmpfs", dst: d, perms: if(needs_x.(d), do: "0111", else: "0000"), why: "hub secrets masked (R1, EACCES)"}) ++
       for(f <- files, do: %{op: "ro-bind", src: "/dev/null", dst: f, why: "hub secret masked (R1)"})
     replay = for b <- binds, b.op in ["bind", "ro-bind"], under.(b.dst), do: b
-    keep = (inp[:mask_keep] || [Path.join(home, ".jcode/builds")]) ++
-      [List.first(inp[:argv] || []), inp[:landlock], inp[:repo], inp[:cwd]]
     keep =
-      for k <- keep, is_binary(k), String.starts_with?(k, "/"), r = fs.realpath.(k), under.(r),
+      for k <- kept, is_binary(k), String.starts_with?(k, "/"), r = fs.realpath.(k), under.(r),
           not Enum.any?(replay, &(inside?(r, &1.dst))), uniq: true,
           do: %{op: "ro-bind", src: r, dst: r, why: "needed inside a masked dir (read-only)"}
     {masks ++ keep ++ replay, dirs ++ files}
@@ -277,7 +334,8 @@ defmodule Polianka.Sandbox do
     rel = System.get_env("RELEASE_ROOT")
     rt = inp[:runtime_dir] || System.get_env("XDG_RUNTIME_DIR")
     socks = if rt && File.dir?(rt), do: for(f <- File.ls!(rt), String.starts_with?(f, "jcode"), String.ends_with?(f, ".sock"), do: Path.join(rt, f)), else: []
-    [data, rel && Path.join(rel, "releases/COOKIE"), Path.join(home, ".erlang.cookie")] ++ socks
+    deny = Map.get_lazy(inp, :blocklist_deny, fn -> Polianka.Sandbox.Blocklist.deny(user_home: home) end)
+    [data, rel && Path.join(rel, "releases/COOKIE"), Path.join(home, ".erlang.cookie")] ++ deny ++ socks
   end
 
   @doc """
@@ -285,7 +343,7 @@ defmodule Polianka.Sandbox do
   need the user's keys) fail until the broker runs them (docs/approvals.md).
   `:cred_masks` overrides the list; default: ~/.ssh, ~/.config/gh,
   ~/.git-credentials, ~/.netrc of `:user_home` (default $HOME). Directories
-  get an empty tmpfs, files are bound to /dev/null.
+  get a `--perms 0000` tmpfs (EACCES, not an empty folder), files are bound to /dev/null.
   """
   def cred_masks(inp, fs \\ real_fs()) do
     home = inp[:user_home] || System.user_home!()
@@ -293,7 +351,7 @@ defmodule Polianka.Sandbox do
     Enum.reduce(paths, {[], []}, fn p, {b, m} ->
       cond do
         fs.realpath.(p) == nil -> {b, m}
-        File.dir?(p) -> {b ++ [%{op: "tmpfs", dst: p, why: "credentials masked (push via broker)"}], m ++ [p]}
+        File.dir?(p) -> {b ++ [%{op: "tmpfs", dst: p, perms: "0000", why: "credentials masked (push via broker, EACCES)"}], m ++ [p]}
         true -> {b ++ [%{op: "ro-bind", src: "/dev/null", dst: p, why: "credentials masked (push via broker)"}], m ++ [p]}
       end
     end)
@@ -321,11 +379,12 @@ defmodule Polianka.Sandbox do
 
   @doc """
   TCP ports a sandbox may not connect to (R1): epmd (4369) and the hub's
-  pinned distribution range (rel/vm.args.eex, 4370-4379). `:deny_tcp` or
+  pinned distribution range (rel/vm.args.eex, 4370-4379), plus the live hub
+  HTTP ports from `Polianka.Sandbox.Blocklist.ports/0` (8442, 8452). `:deny_tcp` or
   `config :polianka, :sandbox_deny_tcp` overrides; `[]` disables.
   """
   def deny_tcp(inp) do
-    inp[:deny_tcp] || Application.get_env(:polianka, :sandbox_deny_tcp) || @hub_ports
+    inp[:deny_tcp] || Application.get_env(:polianka, :sandbox_deny_tcp) || Enum.uniq(@hub_ports ++ Polianka.Sandbox.Blocklist.ports())
   end
 
   @doc "Network flags: `--share-net` unless egress args (e.g. `--unshare-net` plus the proxy socket bind) replace it."
@@ -336,6 +395,7 @@ defmodule Polianka.Sandbox do
   defp prelude_argv(p), do: ["sh", "-c", p, "polianka-egress"]
 
   defp bind_argv(%{op: "proc", dst: d}), do: ["--proc", d]
+  defp bind_argv(%{op: "tmpfs", dst: d, perms: p}), do: ["--perms", p, "--tmpfs", d]
   defp bind_argv(%{op: "tmpfs", dst: d}), do: ["--tmpfs", d]
   defp bind_argv(%{op: op, src: s, dst: d}), do: ["--" <> op, s, d]
 

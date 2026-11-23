@@ -74,9 +74,13 @@ defmodule Polianka.Egress.Policy do
   def entry_match?({:exact, h, ps}, host, port), do: h == host and port in ps
   def entry_match?({:suffix, s, ps}, host, port), do: String.ends_with?(host, s) and port in ps
 
-  @doc "`:allow`, `{:allow_checked, :public_only}` (allow_all: caller must reject private IPs) or `:deny`."
+  @doc """
+  `:allow`, `{:allow_checked, :public_only}` (allow_all: caller must reject private IPs) or `:deny`.
+  The live hub ports (`Polianka.Sandbox.Blocklist.ports/0`) are denied even when listed.
+  """
   def decide(%__MODULE__{} = p, host, port) do
     cond do
+      port in Polianka.Sandbox.Blocklist.ports() -> :deny
       listed?(p, host, port) -> :allow
       p.mode == :allow_all and port in [443, 80] -> :public_only
       true -> :deny
