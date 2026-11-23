@@ -174,7 +174,7 @@ defmodule Polianka.Watches.Hub do
 
     st =
       Enum.reduce(rows, st, fn row, st ->
-        case Core.held_rows(row) do
+        case row["held_wakes"] do
           [_ | _] = hw ->
             w = Core.from_row(row, t)
             items = Enum.map(hw, &%{id: w["id"], kind: &1["kind"], text: &1["digest"], w: w, at: &1["at"]})

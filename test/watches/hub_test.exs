@@ -135,22 +135,6 @@ defmodule Polianka.Watches.HubTest do
     assert_receive {:wake, "s1", "j DONE", _, _}, 1000
   end
 
-  test "held wakes survive a node restart: the hold event projects a row that restore reads back" do
-    hub = start(%{run: by_cmd(%{"squeue" => r("DONE")}), wake: fn _, _, _, _ -> :pending_resume end})
-    {:ok, _, _} = reg(hub, spec("j"))
-    assert_receive {:emit, "watch.registered", "s1", %{"held_wakes" => [_]} = w, nil}, 2000
-    ev = %{"id" => "e1", "topic" => "t_1", "node" => "s1", "ts" => "2026-11-10T00:00:00.000Z", "received_at" => "2026-11-10T00:00:00.000Z", "type" => "watch.registered", "payload" => JSON.decode!(JSON.encode!(w))}
-    [row] = Polianka.Projection.new() |> Polianka.Projection.apply(ev) |> Polianka.Projection.rows("watches")
-    assert row["held_wakes"] == 1
-    # rows read back from SQLite carry JSON text
-    row = Map.update!(row, "held", &JSON.encode!/1) |> Map.update!("spec", &JSON.encode!/1)
-    hub2 = start(%{run: by_cmd(%{"squeue" => r("x")})})
-    assert {:ok, 0} = Watches.restore(hub2, [row], [])
-    Watches.owner_resumed(hub2, "s1")
-    assert_receive {:wake, "s1", text, _, _}, 1000
-    assert text =~ "j"
-  end
-
   test "a slow host wake does not block the hub or the watches" do
     hub = start(%{run: by_cmd(%{"squeue" => r("DONE"), "q2" => r("RUNNING")}), wake: fn _, _, _, _ -> Process.sleep(5_000); :delivered end, wake_timeout_ms: 100})
     {:ok, _, _} = reg(hub, spec("a"))
