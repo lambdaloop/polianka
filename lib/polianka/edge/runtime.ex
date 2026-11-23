@@ -407,6 +407,7 @@ defmodule Polianka.Edge.Runtime do
     # C24/C26: a human abort carries who stopped the turn into the session's turn.ended
     r = if r["type"] == "abort" and r["send_now"] != true and c["actor"] in [nil, "human", "lili"],
           do: Map.put(r, "stopped_by", reject_nil(%{"by" => "lili", "via" => c["via"], "at" => System.os_time(:millisecond), "cmd" => cid})), else: r
+    note_human(st, sid(c), r, c)
     {rn, st1} = with_notes(st, sid(c), r)
     case with_live(c, st1, fn s -> run(st1, fn -> rpc(st1, s, rn, cid, c["actor"]) end) end) do
       {%{"accepted" => true} = reply, st1} -> {reply, human_control(input_events(st1, sid(c), r, c, cid), sid(c), r, c)}
@@ -1024,6 +1025,15 @@ defmodule Polianka.Edge.Runtime do
       t when human? and t in ["prompt", "follow_up", "steer", nil] ->
         if s["stopped_by"], do: flush_held(update(st, sid, %{"stopped_by" => nil}), sid), else: st
       _ -> st
+    end
+  end
+
+  # Lili's prompt reaches the session's human-input gates before the send (hub_session, hub_delegate)
+  defp note_human(st, sid, r, c) do
+    m = mod(st)
+    if is_map(st.sessions[sid]) and is_map(r) and r["type"] in ["prompt", "follow_up", "steer", nil] and is_binary(r["message"]) and
+         c["actor"] in [nil, "human", "lili"] and function_exported?(m, :note_human, 2) do
+      try do m.note_human(sid, r["message"]) catch _, _ -> :error end
     end
   end
 

@@ -13,6 +13,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   (`Polianka.Tools` `:worktree`/`:spawn` callbacks, L2a/L2c) and return an error here.
   """
   alias Polianka.Projection.Db
+  require Logger
 
   @edge_only ~w(hub_worktree hub_git hub_spec hub_fix hub_studio hub_treevee hub_cycle
     hub_action hub_action_cancel hub_idea hub_thread propose_skill hub_run_approved)
@@ -507,6 +508,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       not root?(ctx) -> {:error, "hub_session: manager only"}
       rec == nil -> {:error, "hub_session: unknown_target #{a["name"] || ""}"}
       not human and not human_asked?(ctx, @session_words[op]) ->
+        Logger.info("hub_session #{op} refused for #{ctx.session}: actor=#{inspect(ctx[:actor])} last_human=#{inspect(ctx[:last_human], limit: 6, printable_limit: 120)} settled=#{inspect(ctx[:last_settled_at])}")
         {:error, "hub_session: " <> if(op == "complete",
           do: "only Lili marks sessions complete — her latest message must ask for it (complete/done/wrap up …); tell her it looks finished and let her decide",
           else: "only Lili #{%{"reopen" => "reopens", "archive" => "archives", "unarchive" => "unarchives"}[op]} sessions — her latest message must ask for it")}

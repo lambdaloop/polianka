@@ -10,6 +10,7 @@ defmodule Polianka.Edge.RuntimeTest do
     def answer(id, text), do: (note({:answer, id, text}); Process.get(:answer_reply, {:error, :no_question}))
     def request(id, body), do: note({:request, id, body})
     def resume(id), do: note({:resume, id})
+    def note_human(id, text), do: note({:note_human, id, text})
     def info(id), do: (note({:info, id}); %{status: :persistent_term.get({__MODULE__, :status}, :working)})
     defp note(m), do: (send(:persistent_term.get({__MODULE__, :test}), {:fake, m}); :ok)
   end
@@ -108,6 +109,19 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:pub, "s3", "t1", %{"type" => "session.status", "payload" => %{"status" => "errored"}}}
     assert %{"s3" => %{"status" => "failed"}} = Runtime.sessions(rt)
     assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "rpc", "session" => "s3", "rpc" => %{"type" => "prompt", "message" => "x"}})
+  end
+
+  test "Lili's prompt is noted for the human-input gates before it is sent; agent messages are not", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    Runtime.handle(rt, %{"op" => "rpc", "session" => "s1", "actor" => "human", "rpc" => %{"type" => "prompt", "message" => "okay mark it done"}})
+    assert_receive {:fake, m1}
+    assert m1 == {:note_human, "s1", "okay mark it done"}
+    assert_receive {:fake, {:send_message, "s1", _}}
+    Runtime.handle(rt, %{"op" => "rpc", "session" => "s1", "actor" => "agent", "rpc" => %{"type" => "follow_up", "message" => "[from w] done"}})
+    assert_receive {:fake, {:send_message, "s1", _}}
+    refute_received {:fake, {:note_human, _, "[from w] done"}}
   end
 
   test "rpc ops: prompt, follow_up, steer, abort, set_model, thinking", c do

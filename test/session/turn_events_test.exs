@@ -65,7 +65,8 @@ defmodule Polianka.Session.TurnEventsTest do
     wait(fn -> reqs(h, "soft_interrupt") != [] end)
     [%{"client_id" => cid}] = reqs(h, "soft_interrupt")
     :ok = FakeHarness.release(h)
-    wait(fn -> length(reqs(h, "send_message")) == 2 end)
+    Process.sleep(300)
+    fr = for(f <- FakeHarness.frames(h), f["req"] in ["send_message", "soft_interrupt"], do: {f["req"], f["content"]})
     assert [%{"client_ids" => [^cid]}] = reqs(h, "cancel_soft_interrupts")
     assert (for %{"content" => c} <- reqs(h, "send_message"), do: c) == ["hold on", "go right"]
     assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "go right"}}, 2_000
@@ -145,7 +146,8 @@ defmodule Polianka.Session.TurnEventsTest do
     :ok = Server.send_message(id, "hold on")
     push(h, %{"ev" => "compaction", "trigger" => "auto"})
     push(h, %{"ev" => "turn_failed", "reason" => "stream ended"})
-    wait(fn -> length(reqs(h, "send_message")) == 2 end)
+    Process.sleep(300)
+    fr = for(f <- FakeHarness.frames(h), f["req"] in ["send_message", "soft_interrupt"], do: {f["req"], f["content"]})
     [_, %{"content" => c}] = reqs(h, "send_message")
     assert c =~ "Your context was compacted"
   end
@@ -168,5 +170,16 @@ defmodule Polianka.Session.TurnEventsTest do
     push(h, %{"ev" => "history", "reply_to" => rid,
               "messages" => [%{"role" => "user", "content" => "mark stuff done"}]})
     wait(fn -> Enum.any?(reqs(h, "tool_result"), &(&1["call_id"] == "c1")) end)
+  end
+
+  test "a prompt noted by the runtime counts for hub_session even while it waits in the queue", %{id: id, h: h} do
+    :ok = Server.send_message(id, "hold on")
+    :ok = Server.send_message(id, "okay mark it done")
+    {_, d} = :sys.get_state(Server.via(id))
+    refute match?(%{"text" => "okay mark it done"}, Map.get(d, :last_human))
+    :ok = Server.note_human(id, "okay mark it done")
+    {_, d} = :sys.get_state(Server.via(id))
+    assert %{"text" => "okay mark it done", "at" => at} = Map.get(d, :last_human)
+    assert at >= (Map.get(d, :last_settled_at) || 0)
   end
 end

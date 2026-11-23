@@ -142,6 +142,16 @@ defmodule Polianka.Session.Server do
   @doc "Drop the queued follow-ups (TS clear_queue). Returns `{:ok, count}`."
   def clear_queue(id), do: :gen_statem.call(via(id), :clear_queue, 10_000)
 
+  @doc """
+  Lili's prompt for this session, noted by the edge runtime before it is sent: the human-input
+  gates (hub_session, hub_delegate) read it even if the send path loses the actor.
+  """
+  def note_human(id, text) when is_binary(text) do
+    :gen_statem.call(via(id), {:note_human, text}, 2_000)
+  catch
+    :exit, _ -> :error
+  end
+
   @doc "Steer: while a turn runs the text goes into it at the next tool boundary (jcode soft_interrupt) and shows in the transcript; idle, it starts a turn."
   def steer(id, text), do: :gen_statem.call(via(id), {:steer, text}, 15_000)
   @doc "Steer with `images:` ([[mime, base64]] or [%{\"mime\", \"data\"}])."
@@ -441,6 +451,11 @@ defmodule Polianka.Session.Server do
   def handle_event({:call, from}, {:jcall, _, _}, st, _d), do: {:keep_state_and_data, [{:reply, from, {:error, {:not_connected, st}}}]}
 
   def handle_event(:cast, {:set_held, h}, _st, d), do: {:keep_state, Map.put(d, :on_hold, h)}
+
+  def handle_event({:call, from}, {:note_human, text}, _st, d) do
+    h = %{"text" => Polianka.Tools.HumanInput.norm(Polianka.ContextRef.strip(text)), "at" => System.system_time(:millisecond)}
+    {:keep_state, Map.put(d, :last_human, h), [{:reply, from, :ok}]}
+  end
 
   def handle_event(:cast, {:jcall_drop, ref}, _st, d),
     do: {:keep_state, Map.put(d, :jcalls, Map.reject(Map.get(d, :jcalls, %{}), fn {_, {_, r}} -> r == ref end))}
