@@ -2736,3 +2736,22 @@ details[open] > summary .mnr-s { white-space: normal; overflow: visible; text-ov
 .btn.sx-opt.assumed{border-color:var(--accent);background:var(--accent-soft)}
 .sx-tag{border:1px solid var(--accent);border-radius:8px;padding:0 6px}
 .sx-cons{flex-basis:100%}
+
+/* session task card, top of the chat: collapsed to a few lines, tap for the full task */
+.tcard{border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);margin:0 0 var(--s3);padding:var(--s2) var(--s3);font-size:var(--fs-ui)}
+.tcard>summary{list-style:none;cursor:pointer;display:flex;flex-direction:column;gap:2px;min-width:0}
+.tcard>summary::-webkit-details-marker{display:none}
+.tcard .tc-h{display:flex;gap:var(--s2);align-items:baseline;min-width:0;white-space:nowrap}
+.tcard .tc-k{color:var(--muted);font-size:var(--fs-sm);text-transform:uppercase;letter-spacing:.04em;flex:none}
+.tcard .tc-ti{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.tcard .tc-meta{color:var(--muted);font-size:var(--fs-sm);margin-left:auto;flex:none}
+.tcard .tc-goal{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tcard .tc-dw{list-style:none;margin:0;padding:0;color:var(--fg-2)}
+.tcard .tc-dw:not(.full) li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tcard .tc-more{color:var(--muted)}
+.tcard .tc-acc{color:var(--muted);font-size:var(--fs-sm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tcard .tc-acc.full{white-space:normal}
+.tcard .tc-tap{color:var(--muted);font-size:var(--fs-sm)}
+.tcard[open] .tc-tap,.tcard[open]>summary .tc-dw,.tcard[open]>summary .tc-acc,.tcard[open]>summary .tc-goal{display:none}
+.tcard .tc-body{margin-top:var(--s2);border-top:1px solid var(--line);padding-top:var(--s2)}
+.tcard .tc-sub{color:var(--muted);font-size:var(--fs-sm);margin-top:var(--s2)}
