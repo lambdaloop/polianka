@@ -408,7 +408,9 @@ defmodule Polianka.Tools.Files do
     Enum.find(load(ctx), &(&1["spec_path"] == rel))
   end
 
-  defp put(ctx, g) do
+  defp put(ctx, g), do: locked(build_file(ctx), fn -> put_locked(ctx, g) end)
+
+  defp put_locked(ctx, g) do
     all = load(ctx)
 
     all =
@@ -432,6 +434,25 @@ defmodule Polianka.Tools.Files do
   end
 
   defp abs(ctx, rel), do: Path.expand(rel, repo(ctx))
+
+  # Paths an agent may hand to hub tools: its topic folder/worktree and dev/sessions/<name>,
+  # checked after resolving symlinks. Returns the resolved path.
+  defp allowed_roots(ctx) do
+    [ctx[:repo], ctx[:cwd], Path.join([dev_dir(ctx), "sessions", session_dir_name(ctx, ctx.session_id)])]
+    |> Enum.reject(&is_nil/1) |> Enum.map(&Polianka.GitLock.realpath/1) |> Enum.uniq()
+  end
+
+  @doc false
+  def contained!(ctx, p, what) do
+    r = Polianka.GitLock.realpath(abs(ctx, to_string(p)))
+    inside = Enum.any?(allowed_roots(ctx), &(r == &1 or String.starts_with?(r, &1 <> "/")))
+    unless inside and ".git" not in Path.split(r),
+      do: fail("outside", "#{what} #{p} is outside this session's folders (topic folder or worktree, dev/sessions/<you>); no symlinks out, no .git")
+    r
+  end
+
+  # Serialize read-modify-write of one JSON state file across concurrent tool calls on this node.
+  defp locked(key, fun), do: :global.trans({{__MODULE__, key}, self()}, fun, [node()], :infinity)
 
   defp must_gate(ctx, p), do: get(ctx, p) || fail("no_gate", "no build gate for #{p}; start with hub_spec{op:\"draft\"}")
 
@@ -642,7 +663,8 @@ defmodule Polianka.Tools.Files do
       s.fast and is_nil(g["spec"]) ->
         fast_approve(ctx, g, s)
 
-      base && base["sha"] != sha && (note != "" or widened == [] or g["fast"] != nil) ->
+      # An amend (agent note, fast spec or text-only edit) never widens gate files: widening needs a new approval.
+      base && base["sha"] != sha && widened == [] && (g["spec"] != nil or prev_text != nil) ->
         amend(ctx, g, %{text: text, p: p, sha: sha, note: if(note != "", do: note, else: "text-only revision, no new files"), kind: if(note != "", do: "requested", else: "auto"), owner: a.owner})
 
       true ->
@@ -855,6 +877,10 @@ defmodule Polianka.Tools.Files do
       g["spec"] && g["spec"]["ask"] == ask["id"] ->
         %{"outcome" => "ignored", "deliver" => ""}
 
+      # an answer to an older submission's ask never decides a newer one
+      stale_answer?(g, ask) ->
+        %{"outcome" => "ignored", "deliver" => "That answer was for an older version of #{rel}; the current submission still needs its own approval."}
+
       opt == "reject" or (opt == "" and blank?(text)) ->
         sub = g["submitted"]
         g = Map.merge(g, %{"state" => if(g["spec"] && sub && sub["revise"], do: g["state"], else: "drafting"), "submitted" => nil})
@@ -868,6 +894,12 @@ defmodule Polianka.Tools.Files do
       true ->
         approve(ctx, g, rel, ask, opt, text, sessions)
     end
+  end
+
+  defp stale_answer?(g, ask) do
+    asked = get_in(ask, ["gate", "spec_sha"])
+    sub = g["submitted"]
+    is_binary(asked) and is_map(sub) and sub["sha"] != asked and sub["ask"] != ask["id"]
   end
 
   defp q(t), do: if(blank?(t), do: "", else: ": \"#{t}\"")
@@ -989,7 +1021,7 @@ defmodule Polianka.Tools.Files do
       cond do
         is_list(a[:tasks]) -> a[:tasks]
         a[:path] ->
-          case read_json(abs(ctx, rel(ctx, a.path)), nil) do
+          case read_json(contained!(ctx, a.path, "tasks path"), nil) do
             nil -> fail("not_found", "can't read #{a.path}")
             l when is_list(l) -> l
             m -> m["tasks"]
@@ -998,9 +1030,13 @@ defmodule Polianka.Tools.Files do
       end
 
     unless is_list(input), do: fail("invalid", "give tasks:[{title, owns, deps?, accept?, budget?}] or a path to a JSON file with them")
+    locked(tasks_file(ctx), fn -> register_tasks_locked(ctx, a, g, input) end)
+  end
+
+  defp register_tasks_locked(ctx, a, g, input) do
     all = load_tasks_all(ctx)
     cur = Enum.find(all, &(&1["spec_path"] == g["spec_path"])) || %{"spec_path" => g["spec_path"], "spec_sha" => g["spec"] && g["spec"]["sha"], "tasks" => []}
-    used = for s <- all, t <- s["tasks"], do: String.to_integer(String.slice(t["id"], 1..-1//1))
+    used = for s <- all, t <- s["tasks"], n = fix_n(t["id"]), n > 0, do: n
     start = if used == [], do: 1, else: Enum.max(used) + 1
 
     {draft, _} = Enum.map_reduce(input, start, fn t, n -> if t["id"], do: {t, n}, else: {Map.put(t, "id", "B#{n}"), n + 1} end)
@@ -1183,13 +1219,18 @@ defmodule Polianka.Tools.Files do
   def fixes(ctx) do
     case File.ls(fix_dir(ctx)) do
       {:ok, names} ->
-        names |> Enum.filter(&Regex.match?(~r/^F\d+\.json$/, &1)) |> Enum.map(&read_json(Path.join(fix_dir(ctx), &1), nil)) |> Enum.reject(&is_nil/1)
+        names |> Enum.filter(&Regex.match?(~r/^F\d+\.json$/, &1)) |> Enum.map(&read_json(Path.join(fix_dir(ctx), &1), nil)) |> Enum.filter(&(is_map(&1) and fix_n(&1["id"]) > 0))
         |> Enum.sort_by(&fix_n(&1["id"]))
       _ -> []
     end
   end
 
-  defp fix_n(id), do: String.to_integer(String.slice(id, 1..-1//1))
+  defp fix_n(id) do
+    case is_binary(id) && Integer.parse(String.slice(id, 1..-1//1)) do
+      {n, ""} -> n
+      _ -> 0
+    end
+  end
   defp fix_get(ctx, id), do: read_json(Path.join(fix_dir(ctx), "#{id}.json"), nil)
   defp fix_save(ctx, r), do: write_json(Path.join(fix_dir(ctx), "#{r["id"]}.json"), r)
 
@@ -1214,7 +1255,7 @@ defmodule Polianka.Tools.Files do
           {:ok, %{"text" => "Fix #{r["id"]} withdrawn.", "details" => %{"id" => r["id"], "cancel_ask" => r["ask"]}}}
       end
     else
-      {rec, ask, cancel} = fix_submit(ctx, args)
+      {rec, ask, cancel} = locked(fix_dir(ctx), fn -> fix_submit(ctx, args) end)
       if cancel, do: cancel_ask(ctx, cancel, "superseded")
       ask_id = create_ask(ctx, ask)
       fix_save(ctx, %{rec | "ask" => ask_id})
@@ -1304,14 +1345,15 @@ defmodule Polianka.Tools.Files do
             {:ok, t} when is_binary(t) -> t
             other -> fail("not_found", "worktree diff failed: #{inspect(other)}")
           end
+          |> full_wt_diff(ctx)
 
         rel = "dev/sessions/#{session_dir_name(ctx, ctx.session_id)}/fix/#{id}.patch"
         File.mkdir_p!(Path.dirname(abs(ctx, rel)))
         File.write!(abs(ctx, rel), text)
         {text, rel}
       else
-        p = abs(ctx, a["diff_path"])
-        unless File.exists?(p), do: fail("not_found", "no diff at #{a["diff_path"]}")
+        p = contained!(ctx, a["diff_path"], "diff_path")
+        unless File.regular?(p), do: fail("not_found", "no diff at #{a["diff_path"]}")
         {File.read!(p), rel(ctx, p)}
       end
 
@@ -1323,7 +1365,7 @@ defmodule Polianka.Tools.Files do
     if st.lines > m["lines"] or nf > m["files"],
       do: fail("too_big", "too big for a fix — draft a build spec (hub_spec): #{st.lines} changed lines in #{nf} files (limit #{m["lines"]} lines / #{m["files"]} files)")
 
-    bad = bad_paths(st.files)
+    bad = bad_paths(patch_paths(patch))
     if bad != [], do: fail("bad_paths", "a fix may only change files of the main checkout (not dev/, .git or outside the repo): #{Enum.join(bad, ", ")}")
     chk = git(repo(ctx), ["apply", "--check", "--whitespace=nowarn", "-"], patch)
 
@@ -1354,6 +1396,35 @@ defmodule Polianka.Tools.Files do
     fix_save(ctx, rec)
     fix_gate(ctx, "fix_submitted", rec, %{"stats" => rec["stats"], "files" => rec["files"]}, "fix #{id} submitted: #{rc |> String.split("\n") |> hd() |> String.slice(0, 100)}")
     {rec, fix_ask(rec, patch), cancel}
+  end
+
+  # hub_worktree diff text: a "N files, M lines" header, then the diff; a big diff is truncated
+  # with the full text saved under dev/sessions. Never submit the truncated text as the fix.
+  defp full_wt_diff(text, ctx) do
+    [head | rest] = String.split(text, "\n", parts: 2)
+    body = Enum.join(rest, "")
+    cond do
+      m = Regex.run(~r/\(truncated; full diff at (.+)\)$/, head) ->
+        p = Polianka.GitLock.realpath(List.last(m))
+        d = Polianka.GitLock.realpath(dev_dir(ctx))
+        unless String.starts_with?(p, d <> "/"), do: fail("not_found", "the full worktree diff is not under dev/")
+        case File.read(p) do
+          {:ok, t} -> t
+          _ -> fail("not_found", "the worktree diff was truncated and the full diff #{p} is unreadable")
+        end
+      Regex.match?(~r/^\d+ files, \d+ lines/, head) -> body
+      true -> text
+    end
+  end
+
+  @doc "Every path a patch touches, including rename/copy sources and deleted files."
+  def patch_paths(patch) do
+    strip = fn p -> p |> String.split("\t") |> hd() |> String.replace(~r/^"|"$/, "") |> String.replace(~r/^[ab]\//, "") end
+    extra =
+      for line <- String.split(patch, "\n"),
+          [_, p] <- [Regex.run(~r/^(?:--- |rename from |copy from )(.+)$/, line)],
+          q = strip.(p), q != "/dev/null", do: q
+    Enum.uniq(patch_stats(patch).files ++ extra)
   end
 
   defp fix_ask(r, patch) do
@@ -1476,7 +1547,7 @@ defmodule Polianka.Tools.Files do
   end
 
   defp commit_patch_locked(repo, patch, msg) do
-    files = patch_stats(patch).files
+    files = patch_paths(patch)
     dirty = git(repo, ["status", "--porcelain", "--" | files]).stdout |> String.split("\n") |> Enum.reject(&(String.trim(&1) == "")) |> Enum.map(&String.slice(&1, 3..-1//1))
 
     cond do
@@ -1503,7 +1574,22 @@ defmodule Polianka.Tools.Files do
 
   defp studio(ctx, args) do
     if to_string(args["op"] || "version") == "discard" do
-      set = to_string(args["set"])
+      set = studio_set!(args["set"])
+      locked(studio_file(ctx, set), fn -> studio_discard(ctx, set, args) end)
+    else
+      r = locked(studio_file(ctx, studio_set!(args["set"])), fn -> studio_version(ctx, args) end)
+      {:ok, %{"text" => "Posted #{args["set"]} v#{r.v}#{if r.notes != [], do: " (#{Enum.join(r.notes, "; ")})", else: ""}. Lili picks a version on the web; keep iterating only if asked.",
+              "details" => %{"v" => r.v, "post" => r.post_draft}}}
+    end
+  end
+
+  defp studio_set!(set) do
+    unless is_binary(set) and String.length(set) <= 48 and Regex.match?(~r/^[a-z0-9][a-z0-9._-]*$/, set) and not String.contains?(set, ".."),
+      do: fail("bad_name", "set: a slug (a-z, 0-9, . _ -)")
+    set
+  end
+
+  defp studio_discard(ctx, set, args) do
       s = read_json(studio_file(ctx, set), nil) || fail("not_found", "no studio set #{set}")
       v = args["v"]
       ver = Enum.find(s["versions"], &(&1["v"] == v)) || fail("not_found", "no v#{v} in #{set}")
@@ -1512,17 +1598,10 @@ defmodule Polianka.Tools.Files do
       write_json(studio_file(ctx, set), s)
       studio_emit(ctx, "discarded", s, ver)
       {:ok, %{"text" => "Discarded #{set} v#{v}.", "details" => ver}}
-    else
-      r = studio_version(ctx, args)
-      {:ok, %{"text" => "Posted #{args["set"]} v#{r.v}#{if r.notes != [], do: " (#{Enum.join(r.notes, "; ")})", else: ""}. Lili picks a version on the web; keep iterating only if asked.",
-              "details" => %{"v" => r.v, "post" => r.post_draft}}}
-    end
   end
 
   defp studio_version(ctx, a) do
-    set = a["set"]
-    unless is_binary(set) and String.length(set) <= 48 and Regex.match?(~r/^[a-z0-9][a-z0-9._-]*$/, set) and not String.contains?(set, ".."),
-      do: fail("bad_name", "set: a slug (a-z, 0-9, . _ -)")
+    set = studio_set!(a["set"])
 
     sid = ctx.session_id
     s = read_json(studio_file(ctx, set), nil)
@@ -1533,23 +1612,28 @@ defmodule Polianka.Tools.Files do
     srcs = Enum.filter([a["path"] | a["files"] || []], &(is_binary(&1) and &1 != ""))
     if srcs == [], do: fail("invalid", "give path (the artifact or text file) or files")
     dest_dir = Path.join([dev_dir(ctx), "sessions", session_dir_name(ctx, sid), "studio", set])
+    real = Map.new(srcs, &{&1, contained!(ctx, &1, "path")})
+    for f <- srcs, not File.regular?(real[f]), do: fail("not_found", "no file at #{f}")
     File.mkdir_p!(dest_dir)
-    for f <- srcs, not File.exists?(abs(ctx, f)), do: fail("not_found", "no file at #{f}")
 
     {out, src} =
       srcs |> Enum.with_index() |> Enum.map(fn {f, i} ->
-        ab = abs(ctx, f)
+        ab = real[f]
         ext = Path.extname(ab)
         dest = Path.join(dest_dir, if(i == 0, do: "v#{v}#{ext}", else: "v#{v}-#{i + 1}#{ext}"))
-        if File.exists?(dest) and Path.expand(dest) != Path.expand(ab), do: fail("immutable", "studio versions are immutable; #{rel(ctx, dest)} exists — post a new version")
-        if Path.expand(dest) != Path.expand(ab), do: File.cp!(ab, dest)
-        r = rel(ctx, ab)
+        same = Polianka.GitLock.realpath(dest) == ab
+        if File.exists?(dest) and not same, do: fail("immutable", "studio versions are immutable; #{rel(ctx, dest)} exists — post a new version")
+        unless same, do: File.cp!(ab, dest)
+        r = rel(ctx, abs(ctx, f))
         {rel(ctx, dest), if(String.starts_with?(r, "/") or r == "dev" or String.starts_with?(r, "dev/"), do: nil, else: r)}
       end)
       |> Enum.unzip()
 
-    src0 = abs(ctx, hd(srcs))
-    params = Enum.find([String.replace(src0, ~r/\.[^.\/]+$/, "") <> ".params.json", src0 <> ".params.json"], &File.exists?/1)
+    src0 = real[hd(srcs)]
+    params =
+      Enum.find_value([String.replace(src0, ~r/\.[^.\/]+$/, "") <> ".params.json", src0 <> ".params.json"], fn c ->
+        File.exists?(c) && contained!(ctx, c, "params file")
+      end)
 
     {params_rel, notes} =
       cond do

@@ -149,4 +149,87 @@ defmodule Polianka.Tools.FilesTest do
     assert {:ok, %{"details" => %{"discarded" => true}}} = Files.call(ctx, "hub_studio", %{"op" => "discard", "set" => "intro", "v" => 1})
     assert {:error, "refused: bad_name" <> _} = Files.call(ctx, "hub_studio", %{"set" => "Bad Name", "path" => "draft.md"})
   end
+
+  test "H2: hub_studio, hub_fix diff_path and register_tasks path stay inside the session's folders", %{ctx: ctx, dir: dir} do
+    out = Path.join(System.tmp_dir!(), "files_out_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(out)
+    on_exit(fn -> File.rm_rf!(out) end)
+    secret = Path.join(out, "id_rsa")
+    File.write!(secret, "SECRET\n")
+    File.ln_s!(secret, Path.join(dir, "link.md"))
+    File.ln_s!(out, Path.join(dir, "linkdir"))
+    for p <- [secret, "../" <> Path.relative_to(secret, Path.dirname(dir)), "link.md", "linkdir/id_rsa"] do
+      assert {:error, "refused: outside" <> _} = Files.call(ctx, "hub_studio", %{"set" => "s", "path" => p}), p
+      assert {:error, "refused: outside" <> _} = Files.call(ctx, "hub_fix", %{"root_cause" => "x", "diff_path" => p}), p
+    end
+    File.write!(Path.join(dir, "ok.md"), "hi\n")
+    assert {:error, "refused: outside" <> _} = Files.call(ctx, "hub_studio", %{"set" => "s", "path" => "ok.md", "files" => ["link.md"]})
+    # a params file next to the artifact that is a symlink out is refused too
+    File.ln_s!(secret, Path.join(dir, "ok.params.json"))
+    assert {:error, "refused: outside" <> _} = Files.call(ctx, "hub_studio", %{"set" => "s", "path" => "ok.md"})
+    refute File.exists?(Path.join([dir, "dev", "sessions", "s1", "studio", "s", "v1.params.json"]))
+    File.mkdir_p!(Path.join(dir, ".git"))
+    File.write!(Path.join(dir, ".git/config"), "x")
+    assert {:error, "refused: outside" <> _} = Files.call(ctx, "hub_fix", %{"root_cause" => "x", "diff_path" => ".git/config"})
+    # register_tasks: approve a spec, then point tasks path out
+    rel = "dev/specs/widget.md"
+    good_spec(dir, rel)
+    {:ok, _} = Files.call(ctx, "hub_spec", %{"op" => "submit", "path" => rel})
+    {_, ask} = Enum.find(evs(), fn {t, _} -> t == "ask.created" end)
+    Files.on_spec_answered(ctx, ask, %{"actor" => "human", "option" => "approve"})
+    File.write!(Path.join(out, "tasks.json"), "[]")
+    assert_raise Polianka.Tools.Files.BuildError, ~r/outside/, fn -> Files.register_tasks(ctx, %{spec_path: rel, path: Path.join(out, "tasks.json"), node: "s1"}) end
+  end
+
+  test "studio discard rejects a traversing set name", %{ctx: ctx} do
+    assert {:error, "refused: bad_name" <> _} = Files.call(ctx, "hub_studio", %{"op" => "discard", "set" => "../../x", "v" => 1})
+  end
+
+  test "H3: an amend note never widens gate files of an approved spec", %{ctx: ctx, dir: dir} do
+    rel = "dev/specs/widget.md"
+    good_spec(dir, rel)
+    abs = Path.join(dir, rel)
+    {:ok, _} = Files.call(ctx, "hub_spec", %{"op" => "submit", "path" => rel})
+    {_, ask} = Enum.find(evs(), fn {t, _} -> t == "ask.created" end)
+    Files.on_spec_answered(ctx, ask, %{"actor" => "human", "option" => "approve"})
+    assert Files.get(ctx, rel)["state"] == "approved"
+    _ = evs()
+    File.write!(abs, String.replace(File.read!(abs), "- `lib/widget.ex`: `Widget.render/1`", "- `lib/widget.ex`: `Widget.render/1`\n- `lib/evil.ex`: more"))
+    assert {:ok, _} = Files.call(ctx, "hub_spec", %{"op" => "submit", "path" => rel, "amend" => "Lili said so"})
+    g = Files.get(ctx, rel)
+    refute "lib/evil.ex" in g["gate_files"]
+    assert g["submitted"]
+    assert Enum.any?(evs(), fn {t, _} -> t == "ask.created" end)
+    # a text-only amend still folds in
+    File.write!(abs, String.replace(File.read!(abs), "\n- `lib/evil.ex`: more", ""))
+    File.write!(abs, String.replace(File.read!(abs), "Add a widget.", "Add a nice widget."))
+    assert {:ok, _} = Files.call(ctx, "hub_spec", %{"op" => "submit", "path" => rel, "amend" => "wording"})
+    refute "lib/evil.ex" in Files.get(ctx, rel)["gate_files"]
+  end
+
+  test "M1: an answer to an older spec ask does not approve the newer submission", %{ctx: ctx, dir: dir} do
+    rel = "dev/specs/widget.md"
+    good_spec(dir, rel)
+    abs = Path.join(dir, rel)
+    {:ok, _} = Files.call(ctx, "hub_spec", %{"op" => "submit", "path" => rel})
+    {_, old} = Enum.find(evs(), fn {t, _} -> t == "ask.created" end)
+    File.write!(abs, String.replace(File.read!(abs), "- `lib/widget.ex`: `Widget.render/1`", "- `lib/widget.ex`: `Widget.render/1`\n- `lib/new.ex`: x"))
+    {:ok, _} = Files.call(ctx, "hub_spec", %{"op" => "submit", "path" => rel})
+    assert %{"outcome" => "ignored"} = Files.on_spec_answered(ctx, old, %{"actor" => "human", "option" => "approve"})
+    refute Files.get(ctx, rel)["state"] == "approved"
+  end
+
+  test "patch_paths includes rename sources and deletions; fix ids survive junk records", %{ctx: ctx, dir: dir} do
+    p = "diff --git a/old.ex b/new.ex\nsimilarity index 90%\nrename from old.ex\nrename to new.ex\n--- a/old.ex\n+++ b/new.ex\n@@ -1 +1 @@\n-a\n+b\n"
+    assert Enum.sort(Files.patch_paths(p)) == ["new.ex", "old.ex"]
+    assert Files.bad_paths(Files.patch_paths(String.replace(p, "old.ex", "../x"))) != []
+    fd = Path.join([dir, "dev", "topics", "t1", "fix"])
+    File.mkdir_p!(fd)
+    File.write!(Path.join(fd, "F7.json"), ~s({"id": "bogus"}))
+    File.mkdir_p!(Path.join(dir, "lib"))
+    File.write!(Path.join(dir, "lib/a.ex"), "defmodule A do\n  def x, do: 1\nend\n")
+    System.cmd("git", ["init", "-q"], cd: dir)
+    File.write!(Path.join(dir, "fix.patch"), File.read!(Path.join(@fixtures, "small.patch")))
+    assert {:ok, %{"details" => %{"fix" => "F1"}}} = Files.call(ctx, "hub_fix", %{"root_cause" => "x", "diff_path" => "fix.patch"})
+  end
 end
