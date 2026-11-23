@@ -125,6 +125,16 @@ defmodule Polianka.Core.ToolHandler.StartCardTest do
     assert :ignore == Tools.answer_start_card(p, @topic, card, "edit", "2024-11-20T00:01:00Z")
   end
 
+  test "TS root.ts:1159: a Start card cancelled with hub_ask_cancel resolves its proposal", %{h: h} do
+    assert spawn_call(h, 20, %{"task" => "v1", "name" => "k", "access" => %{"write" => ["src/**"]}})["ok"]
+    p = await(h, &(prop(&1, "k") != nil and ask(&1, prop(&1, "k")["ask"]) != nil))
+    id = prop(p, "k")["ask"]
+    frame = %{"t" => "tool_req", "req_id" => req(21), "tool" => "hub_ask_cancel", "args" => %{"id" => id}, "session_id" => @root, "cwd" => "/w", "edge" => "ws1"}
+    assert %{"ok" => true} = ToolHandler.handle(frame, server: h)
+    p = await(h, &(prop(&1, "k")["state"] == "resolved"))
+    assert prop(p, "k")["outcome"] == "cancelled"
+  end
+
   test "C41: a failed start keeps the proposal open with a Retry/Stop card", %{h: h} do
     assert spawn_call(h, 10, %{"task" => "v1", "name" => "f", "access" => %{"write" => ["src/**"]}})["ok"]
     p = await(h, &(prop(&1, "f") != nil and ask(&1, prop(&1, "f")["ask"]) != nil))

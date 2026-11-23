@@ -1974,6 +1974,34 @@ defmodule Polianka.Core.ToolHandler.Tools do
        %{"proposal" => pid, "name" => name, "version" => ver, "ask" => ask, "access_pending" => true, "launch" => false})
   end
 
+  @doc """
+  TS root.ts:1159 (P2 review): a Start card cancelled on any path (hub_ask_cancel, the proposer
+  killed or completed, ...) resolves its open proposal; appended to a tool's events unless they already
+  resolve it. A superseded card does not (its revision keeps the proposal open).
+  """
+  def close_cancelled_proposals({:ok, events, res}, ctx) when is_list(events) do
+    resolved = MapSet.new(for e <- events, e["type"] == "session.proposal_resolved", do: g(e["payload"], "proposal"))
+    cancelled = for e <- events, e["type"] == "ask.cancelled", (r = g(e["payload"], "reason")) != "superseded",
+                    not String.starts_with?(to_string(r), "superseded"), do: g(e["payload"], "ask")
+
+    extra =
+      for ask <- Enum.uniq(cancelled), is_binary(ask),
+          prop = Db.first(ctx.proj, "proposals", &(&1["ask"] == ask and &1["state"] == "open")),
+          prop != nil, not MapSet.member?(resolved, prop["id"]) do
+        prop
+      end
+      |> Enum.with_index(100)
+      |> Enum.map(fn {prop, n} ->
+        ev(ctx, n, "session.proposal_resolved", %{"proposal" => prop["id"], "parent" => prop["node"], "name" => prop["name"], "outcome" => "cancelled",
+                                                  "by" => "system", "via" => "start card cancelled", "ask" => prop["ask"], "version" => prop["version"]},
+           "cancelled #{prop["name"]}")
+      end)
+
+    {:ok, events ++ extra, res}
+  end
+
+  def close_cancelled_proposals(other, _ctx), do: other
+
   defp cancel_proposal(ctx, prop, via) do
     evs = [ev(ctx, 0, "session.proposal_resolved", %{"proposal" => prop["id"], "parent" => prop["node"], "name" => prop["name"], "outcome" => "cancelled", "via" => via, "ask" => prop["ask"]}, "cancelled #{prop["name"]}")] ++
       if(prop["ask"] && open_ask?(ctx, prop["ask"]), do: [ev(ctx, 1, "ask.cancelled", %{"ask" => prop["ask"], "reason" => "proposal_cancelled"})], else: [])
