@@ -176,29 +176,9 @@ defmodule PoliankaWeb.SessionLive.Notes do
     end
   end
 
-  # notices whose body may run over several paragraphs
-  @body_notice ~r/^(?:\[polianka\] (?:message|report) from |\[from |(?:DM|Broadcast|Message) from )/u
-
   @doc false
-  # Paragraphs; a paragraph that doesn't start a notice belongs to the notice before it when that
-  # notice is a message/report (bodies may contain blank lines) or when another notice follows it
-  # (it sits inside a run of notices, so it can't be Lili's prompt, which comes last).
-  def batch_segments(text) do
-    paras = text |> String.split(~r/\n\s*\n/u) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
-    starts = Enum.map(paras, &Notice.start?/1)
-    later = starts |> Enum.reverse() |> Enum.scan(false, &(&1 or &2)) |> Enum.reverse() |> tl() |> Kernel.++([false])
-
-    paras
-    |> Enum.zip(Enum.zip(starts, later))
-    |> Enum.reduce([], fn {p, {start, notice_after}}, acc ->
-      cond do
-        acc == [] or start -> acc ++ [p]
-        Notice.start?(List.last(acc)) and (notice_after or Regex.match?(@body_notice, Notice.strip_ts(List.last(acc)))) ->
-          List.update_at(acc, -1, &(&1 <> "\n\n" <> p))
-        true -> acc ++ [p]
-      end
-    end)
-  end
+  # segmentation is the shared classifier's (the server uses the same one)
+  def batch_segments(text), do: Notice.segments(text)
 
   defp take_reminders(text, acc) do
     t = String.trim_leading(text)
@@ -311,6 +291,10 @@ defmodule PoliankaWeb.SessionLive.Notes do
 
       m = Regex.run(~r/^\[Attached image associated with the preceding tool result: ([^\]]+)\]$/, t) ->
         minor("action", "▣", "image", tail(Enum.at(m, 1)), t)
+
+      # anything else the shared classifier calls a notice is folded, never a user bubble
+      Notice.start?(tt) ->
+        minor("note", "◈", "notice", preview(tt, 1, 160), t)
 
       true ->
         nil

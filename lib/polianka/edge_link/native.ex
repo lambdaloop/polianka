@@ -27,6 +27,7 @@ defmodule Polianka.EdgeLink.Native do
   live text delta on `"node:" <> sid` as `{:stream, sid, %{"ev" => "text_delta", "text" => t}}`.
   """
   alias Polianka.Topic.Transcript
+  alias Polianka.EdgeLink.Native.Turn
 
   @doc "Transcript entry bodies for one link event (pure)."
   def entries(%{"type" => type} = ev) do
@@ -64,7 +65,7 @@ defmodule Polianka.EdgeLink.Native do
   # a failed turn is visible in the transcript (TS: the turn.error card); one row per turn end
   defp entries("turn_failed", p, id, ts) when is_binary(id) do
     t = if is_map(p["turn"]), do: p["turn"], else: %{}
-    err = text(t["error"] || p["reason"] || p["error"] || "turn failed")
+    err = if Turn.generic?(t["error"]), do: Turn.reason_text(p, "turn_failed"), else: text(t["error"])
     info = classify_error(err)
     plan = if is_map(t["auto_resume"]), do: t["auto_resume"], else: %{}
     tail = if plan["in_s"], do: " · auto-retry in #{Polianka.Wake.AutoResume.in_text(plan["in_s"])}", else: ""
@@ -200,9 +201,10 @@ defmodule Polianka.EdgeLink.Native do
       when type in ~w(turn_done turn_stopped turn_failed) and is_binary(sid) do
     id = ev["id"] || p["id"]
     t = if is_map(p["turn"]), do: p["turn"], else: %{}
-    error = t["error"] || (type == "turn_failed" && text(p["reason"] || p["error"] || "turn failed")) || nil
+    error = if Turn.generic?(t["error"]), do: nil, else: t["error"]
+    error = error || (type == "turn_failed" && Turn.reason_text(p, "turn_failed")) || nil
     outcome = t["outcome"] || outcome(type, error)
-    error = if outcome == "errored", do: error || "error", else: error
+    error = if outcome == "errored", do: error || "turn errored with no reason recorded (#{type})", else: error
     at = ts(ev, p)
 
     payload =
@@ -327,7 +329,9 @@ defmodule Polianka.EdgeLink.Native do
       true -> nil
     end
     if reason do
-      tk = if outcome == "errored", do: t["error"] || p["reason"] || "error", else: t["last_text"] || ""
+      tk = if outcome == "errored",
+             do: (if Turn.generic?(t["error"]), do: nil, else: t["error"]) || Turn.reason_text(p, "turn end"),
+             else: t["last_text"] || ""
       pl = %{"session" => sid, "reason" => reason, "takeaway" => truncate(to_string(tk), 400), "ask_ids" => [], "at" => at}
            |> maybe("waiting_for", why) |> maybe("name", t["name"]) |> maybe("stopped_by", t["stopped_by"])
       [%{"node" => sid, "ts" => at, "type" => "session.reported", "id" => pid("session.reported", id), "payload" => pl}]
@@ -506,7 +510,7 @@ defmodule Polianka.EdgeLink.Native.Turn do
       # a refused request ("Already processing a message") is not the running turn's error
       # nor is the daemon refusing a late tool_result (a callback that outlived jcode's 120 s
       # timeout, e.g. across a hot-load): the agent already got the timeout as the tool's error
-      "error" -> if t.active and not request_error?(ev), do: %{t | error: to_string(ev["message"] || "error")}, else: t
+      "error" -> if t.active and not request_error?(ev), do: %{t | error: reason_text(ev, "error frame")}, else: t
       "text_done" -> if is_binary(ev["text"]) and ev["text"] != "", do: %{t | last_text: ev["text"]}, else: t
       _ -> t
     end
@@ -581,9 +585,52 @@ defmodule Polianka.EdgeLink.Native.Turn do
   def request_error?(%{"message" => m}) when is_binary(m), do: Enum.any?(@request_errors, &String.starts_with?(m, &1))
   def request_error?(_), do: false
 
+  @generic ["", "error", "err", "failed", "turn failed", "unknown", "unknown error", "null", "nil"]
+
+  @doc "True for a failure text that says nothing (\"error\", \"failed\", blank)."
+  def generic?(nil), do: true
+  def generic?(s), do: String.downcase(String.trim(to_string(s))) in @generic
+
+  @doc """
+  The real reason carried by a jcode frame (`error` / `turn_failed`): its message, reason or error
+  text plus its code (`"rate limited (code 429)"`), never a bare "error". `what` names the frame
+  for the fallback when the frame carries nothing but a generic word.
+  """
+  def reason_text(ev, what \\ "frame") do
+    msg = Enum.find([ev["message"], ev["reason"], ev["error"], ev["detail"]], &(is_binary(&1) and not generic?(&1)))
+    msg = msg || Enum.find_value([ev["error"], ev["reason"]], fn
+      %{} = m -> m["message"] || m["reason"]
+      _ -> nil
+    end)
+    code = ev["code"] && to_string(ev["code"])
+    code = if code && not generic?(code), do: code
+    cond do
+      msg && code -> "#{msg} (code #{code})"
+      msg -> to_string(msg)
+      code -> "jcode #{what} #{code}"
+      true -> "jcode #{what} without a message#{raw_hint(ev)}"
+    end
+  end
+
+  defp raw_hint(ev) do
+    r = Enum.find([ev["message"], ev["reason"], ev["error"]], &(&1 != nil))
+    if r, do: " (#{inspect(r, limit: 5)})", else: ""
+  end
+
+  # a turn_failed frame: its own reason, else the error frame seen during the turn, else a fallback
+  # that still says what happened
+  defp failed_text(ev, seen) do
+    own = reason_text(ev, "turn_failed")
+    cond do
+      not String.starts_with?(own, "jcode turn_failed without") -> own
+      seen && not generic?(seen) -> seen
+      true -> own
+    end
+  end
+
   @doc "`{summary, t}` for a turn end frame (`turn_done`, `turn_stopped`, `turn_failed`)."
   def finish(%__MODULE__{} = t, %{"ev" => kind} = ev, now \\ System.monotonic_time(:millisecond)) do
-    error = if kind == "turn_failed", do: to_string(ev["reason"] || ev["error"] || t.error || "turn failed"), else: t.error
+    error = if kind == "turn_failed", do: failed_text(ev, t.error), else: t.error
     outcome =
       case kind do
         "turn_stopped" -> "aborted"

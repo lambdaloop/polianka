@@ -1503,8 +1503,10 @@ defmodule Polianka.Session.Server do
   # notices ("[polianka] ...", "[from x] ..."), jcode background-task / swarm notices, and rows
   # that are only system-reminder blocks.
   def harness_row?(t) do
-    n = Polianka.Tools.HumanInput.norm(t)
-    n == "" or Polianka.Notice.start?(n)
+    # paragraphs matter to the shared classifier (a jcode batch), so classify the reminder-stripped
+    # text, not the whitespace-collapsed norm form
+    raw = t |> to_string() |> Polianka.ContextRef.strip() |> String.replace(~r/<system-reminder>.*?<\/system-reminder>/s, "\n\n")
+    Polianka.Tools.HumanInput.norm(t) == "" or Polianka.Notice.notice?(raw)
   end
 
   @doc false
