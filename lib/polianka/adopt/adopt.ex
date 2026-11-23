@@ -38,6 +38,9 @@ defmodule Polianka.Adopt do
   alias Polianka.Edge.Runtime
 
   @timeout 60_000
+  # the adopt itself gets a fresh window once the root is stopped: waiting for idle
+  # must not eat it (the 00:44Z jcode switch spent most of its 60 s waiting for idle)
+  @switch_timeout 120_000
   @term_ms 20_000
   @cmd_ms 5_000
   @adopt_file "elixir-adopt.json"
@@ -88,7 +91,7 @@ defmodule Polianka.Adopt do
         # our lock is in place before the signal: the root's release() then
         # leaves it (pid/gen mismatch), so no shadow sees a free lock
         case stop_root(root, opts) do
-          :ok -> after_stop(t, rt, rec, picks, mgr, opts, dl)
+          :ok -> after_stop(t, rt, rec, picks, mgr, opts, switch_deadline(opts, dl))
           {:error, why} -> undo.({:stop_root_failed, why})
         end
       else
@@ -430,7 +433,11 @@ defmodule Polianka.Adopt do
       failed != [] -> {:error, {:adopt_failed, failed}}
       errored != [] -> {:error, {:attach_failed, errored}}
       Enum.all?(ids, &(ss[&1]["status"] == "live")) and attached?(ids) -> {:ok, res}
-      past?(dl) -> {:error, :adopt_timeout}
+      past?(dl) ->
+        pending = for id <- ids, ss[id]["status"] != "live" or not attached?([id]),
+                      do: {id, ss[id]["status"], safe(fn -> Polianka.Session.Server.info(id).status end)}
+        Logger.warning("adopt: sessions not live in time: #{inspect(pending)}")
+        {:error, {:adopt_timeout, pending}}
       true -> Process.sleep(200); wait_live(rt, ids, dl, res)
     end
   end
@@ -467,7 +474,7 @@ defmodule Polianka.Adopt do
     log = Path.join(t.home, "root-relaunch.log")
     File.rm(pidf)
     env = Enum.map_join(root["env"], " ", fn {k, v} -> shq("#{k}=#{v}") end)
-    inner = "echo $$ > #{shq(pidf)}; exec #{Enum.map_join(root["argv"], " ", &shq/1)}"
+    inner = "echo $$ > #{shq(pidf)}; exec #{Enum.map_join(headless(root["argv"]), " ", &shq/1)}"
     sh = "cd #{shq(root["cwd"])} && exec env -i #{env} setsid -f sh -c #{shq(inner)} >> #{shq(log)} 2>&1 < /dev/null"
     with {:ok, {_, 0}} <- cmd("sh", ["-c", sh]),
          {:ok, pid} <- read_pid(pidf, deadline(timeout_ms: @cmd_ms)) do
@@ -528,6 +535,13 @@ defmodule Polianka.Adopt do
 
   defp accepted(%{"accepted" => true}), do: :ok
   defp accepted(r), do: {:error, r["error"] || r}
+  # a relaunched root has no terminal: an interactive (TUI) root's argv would quit at once
+  @doc false
+  def headless(argv), do: if("--headless" in argv, do: argv, else: argv ++ ["--headless"])
+
+  defp switch_deadline(opts, dl),
+    do: max(dl, System.monotonic_time(:millisecond) + (opts[:switch_timeout_ms] || @switch_timeout))
+
   defp deadline(opts), do: System.monotonic_time(:millisecond) + (opts[:timeout_ms] || @timeout)
   defp past?(d), do: System.monotonic_time(:millisecond) > d
   defp safe(f), do: (try do f.() catch _, _ -> nil end)

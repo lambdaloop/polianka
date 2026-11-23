@@ -38,4 +38,9 @@ defmodule Polianka.Adopt.BusyReasonsTest do
     Port.close(port)
     System.cmd("kill", [to_string(pid)])
   end
+
+  test "a relaunched root always runs headless" do
+    assert Polianka.Adopt.headless(["node", "polianka-jcode", "jcode"]) == ["node", "polianka-jcode", "jcode", "--headless"]
+    assert Polianka.Adopt.headless(["node", "polianka-jcode", "jcode", "--headless"]) == ["node", "polianka-jcode", "jcode", "--headless"]
+  end
 end
