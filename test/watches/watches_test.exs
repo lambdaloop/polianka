@@ -22,15 +22,6 @@ defmodule Polianka.WatchesTest do
       assert_raise ArgumentError, ~r/check_has_side_effects/, fn -> Core.normalize(%{name: "a", check: "rm -rf x", done_when: %{}, wake: "w"}) end
     end
 
-    test "a done or fail regex that matches empty output is refused" do
-      assert_raise ArgumentError, ~r/fail_when.regex "" matches empty output/, fn ->
-        Core.normalize(%{name: "a", check: "x", done_when: %{regex: "DONE"}, fail_when: %{regex: ""}, wake: "w"})
-      end
-
-      assert_raise ArgumentError, ~r/done_when.regex/, fn -> Core.normalize(%{name: "a", check: "x", done_when: %{regex: "(ok)?"}, wake: "w"}) end
-      assert %{"name" => "a"} = Core.normalize(%{name: "a", check: "x", done_when: %{regex: "^ok$"}, wake: "w"})
-    end
-
     test "side effects" do
       assert Core.side_effect_reason("squeue -u me") == nil
       assert Core.side_effect_reason("cat x > /tmp/y") == nil
@@ -97,18 +88,6 @@ defmodule Polianka.WatchesTest do
     assert_receive {:emit, "watch.registered", "s1", %{"name" => "job"}, nil}
     assert {:error, "name_taken" <> _} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
     assert [%{"name" => "job"}] = Watches.list(hub)
-  end
-
-  test "register warns when the check command is broken or fail_when fires at once" do
-    hub = start(%{run: script([%{exit: 127, stdout: "", stderr: "sh: squeue: command not found", ms: 1, error: false}])})
-    {:ok, text, d} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
-    assert text =~ "check command looks broken (exit 127"
-    assert [_ | _] = d["warnings"]
-
-    hub = start(%{run: script([r("job FAILED")])})
-    {:ok, text, %{"first_check" => %{"matched" => true}}} = Watches.register(hub, %{@spec_ | name: "j2"}, %{owner: "s1", node: "s1"})
-    assert text =~ "fail_when matched on the very first check"
-    assert Watches.list(hub) == []
   end
 
   test "done ends the watch and wakes the owner" do

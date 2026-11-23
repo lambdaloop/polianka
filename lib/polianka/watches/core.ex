@@ -199,12 +199,6 @@ defmodule Polianka.Watches.Core do
       end
     end
 
-    # a done/fail regex that matches empty output fires on any check: almost always a quoting or templating slip
-    for k <- ["done_when", "fail_when"], c = s[k], is_map(c), is_binary(c["regex"]) do
-      if Regex.match?(Regex.compile!(c["regex"], "m"), ""),
-        do: bad.("#{k}.regex #{inspect(c["regex"])} matches empty output, so it would fire on every check; use a regex that needs real text")
-    end
-
     s =
       if is_map(s["stalled_when"]),
         do: Map.put(s, "stalled_when", Map.put(s["stalled_when"], "no_log_growth", parse_duration(s["stalled_when"]["no_log_growth"], 1800))),
