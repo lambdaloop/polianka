@@ -91,7 +91,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J8 | Clear queue (cancel_soft_interrupts_by_id + drop follow-ups) | missing | visible | host-session | done 7bb9d67 |
 | J9 | queue_update events (pending steering/followUp lists to hub) | missing | visible | host-session | done 08d82c6 |
 | R11 | Stale release watch + topic.relaunched | partial | visible | host-root | done cff70ca |
-| R15 | Compress/compact nudge (maybeCompact 150k) | done 967f8b9 | visible | host-root | Session.Server.maybe_compact at turn_done (test/session/compact_nudge_test.exs) |
+| R15 | Compress/compact nudge (maybeCompact 150k) | done 967f8b9 | visible | host-root | dropped: jcode manages its own context (Lili 2026-11-23); Session.Server.maybe_compact is a no-op (test/session/compact_nudge_test.exs) |
 | R16 | rpc compact / clear_queue / get_state / get_session_stats / get_available_models / get_messages | partial | visible | host-root | done (existing test/edge/runtime_test.exs:445) |
 | R17 | control.applied pause / hold / pause_all | done 91d027a | visible | host-root | verified: edge/runtime pause/pause_all/hold emit control.applied (test/verify/runtime_rows_test.exs) |
 | R2 | input.received marking for human input (presence credit, lili_note to named children) | done (lane-proot + 996d336 named-child note) | visible | host-root | done 996d336 |

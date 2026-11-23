@@ -1912,7 +1912,6 @@ defmodule Polianka.Session.Server do
         _ -> s
       end
       d = d |> Map.put(:last_settled_at, System.system_time(:millisecond)) |> Map.put(:turn_actor, nil)
-      d = if kind == "turn_done", do: maybe_compact(d, t), else: d
       {Map.put(d, :turn, t), Map.put(ev, "turn", s)}
     else
       {Map.put(d, :turn, t), ev}
@@ -1945,30 +1944,11 @@ defmodule Polianka.Session.Server do
     %{"final_report" => final?, "watches" => watches}
   end
 
-  # R15 (TS runtime/compact.ts maybeCompact): a settled session over compact_at_tokens (default
-  # 150k; 0 = leave it to the backend) is compacted once; a compaction that could not get under the
-  # limit is not retried until the context grew by limit/4 again
-  @compact_instr "Polianka session: keep the task, decisions and why, open loops (asks, watches, running jobs/sessions with ids), result/ledger ids and file paths. Facts in the ledger can be dropped (they are re-sent)."
+  # R15 dropped (Lili, 2026-11-23): jcode sessions manage their own context (billion-context compress
+  # nudges and auto-fold); the hub never asks a jcode session to compact. Kept as a no-op so state
+  # and callers from before a hot load stay valid.
   @doc false
-  def maybe_compact(d, t) do
-    tokens = case t && Turn.context(t) do
-      %{"tokens" => n} -> n
-      _ -> nil
-    end
-    limit = Polianka.Root.Compact.limit(%{"compact_at_tokens" => Map.get(d, :compact_at, Polianka.Root.Compact.limit(nil))})
-    case Polianka.Root.Compact.decide(tokens, limit, Map.get(d, :compact_state)) do
-      {:compact, cs} ->
-        Logger.info("session #{d.id}: context #{tokens} >= #{limit} tokens: compacting")
-        if Map.get(d, :conn) && Map.get(d, :jsid) do
-          Conn.cast(d.conn, %{req: "compact", session_id: d.jsid, instructions: @compact_instr})
-          d |> Map.put(:compact_state, cs) |> Map.put(:compacting, System.monotonic_time(:millisecond)) |> Map.delete(:compact_turn)
-        else
-          # nothing was sent: not busy (a later settled turn tries again)
-          d
-        end
-      {:skip, cs} -> Map.put(d, :compact_state, cs)
-    end
-  end
+  def maybe_compact(d, _t), do: d
 
   # J22/B89: pi's getContextUsage shape (get_session_stats contextUsage), nil before any usage
   defp context_usage(%Turn{} = t) do
