@@ -285,7 +285,6 @@ defmodule Polianka.Watches.Core do
           s
       end
 
-    unless s["on_owner_end"] in [nil, "remove", "keep"], do: bad.("on_owner_end: remove (default) or keep")
     s = Map.put_new(s, "wake_on", ["done", "failed", "stalled", "idle", "error", "near_limit", "expired"])
     s = if s["guard"] in [nil, ""], do: Map.put(s, "guard", "default"), else: s
 
