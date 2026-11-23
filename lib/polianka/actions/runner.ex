@@ -135,12 +135,69 @@ defmodule Polianka.Actions.Runner do
 
   @doc "XDG_RUNTIME_DIR / DBUS for `systemctl --user` when there is no login session."
   def runner_env(base \\ System.get_env(), uid \\ uid(), exists \\ &File.exists?/1) do
-    env = base
+    env = Map.put(base, "PATH", merge_path(base["PATH"], login_path()))
     env = if !env["XDG_RUNTIME_DIR"] and exists.("/run/user/#{uid}"), do: Map.put(env, "XDG_RUNTIME_DIR", "/run/user/#{uid}"), else: env
 
     if !env["DBUS_SESSION_BUS_ADDRESS"] and env["XDG_RUNTIME_DIR"] && exists.("#{env["XDG_RUNTIME_DIR"]}/bus"),
       do: Map.put(env, "DBUS_SESSION_BUS_ADDRESS", "unix:path=#{env["XDG_RUNTIME_DIR"]}/bus"),
       else: env
+  end
+
+  @doc """
+  PATH entries of the user's login shell (node/npm via nvm, cargo, ~/.local/bin...), added after the
+  service's own PATH: actions ran with the user's PATH under the TS hub, and systemd units don't get it.
+  Cached; falls back to the newest ~/.nvm node bin and the usual user dirs.
+  """
+  def login_path do
+    case :persistent_term.get({__MODULE__, :login_path}, nil) do
+      nil ->
+        p = merge_path(shell_path() || "", fallback_path())
+        :persistent_term.put({__MODULE__, :login_path}, p)
+        p
+
+      p ->
+        p
+    end
+  end
+
+  @doc false
+  def merge_path(base, extra) do
+    parts = String.split(base || "", ":", trim: true)
+    add = String.split(extra || "", ":", trim: true) |> Enum.reject(&(&1 in parts))
+    Enum.join(Enum.uniq(parts ++ add), ":")
+  end
+
+  defp shell_path do
+    sh = System.get_env("SHELL") || "/bin/bash"
+    sh = if File.exists?(sh), do: sh, else: "/bin/bash"
+
+    task = Task.async(fn -> System.cmd(sh, ["-lc", "printf '%s' \"$PATH\""], stderr_to_stdout: false) end)
+
+    case Task.yield(task, 5_000) || Task.shutdown(task, :brutal_kill) do
+      {:ok, {out, 0}} -> if String.contains?(out, "/"), do: String.trim(out) |> String.split("\n") |> List.last(), else: nil
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  catch
+    _, _ -> nil
+  end
+
+  @doc false
+  def fallback_path(home \\ System.user_home!()) do
+    nvm =
+      Path.wildcard(Path.join(home, ".nvm/versions/node/*/bin"))
+      |> Enum.sort_by(&version_key/1, :desc)
+      |> Enum.take(1)
+
+    (nvm ++ Enum.map(~w(.local/bin .cargo/bin bin), &Path.join(home, &1)))
+    |> Enum.filter(&File.dir?/1)
+    |> Enum.join(":")
+  end
+
+  defp version_key(p) do
+    p |> Path.dirname() |> Path.basename() |> String.trim_leading("v") |> String.split(".")
+    |> Enum.map(fn x -> case Integer.parse(x) do {n, _} -> n; _ -> 0 end end)
   end
 
   defp uid do
