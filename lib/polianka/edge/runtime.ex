@@ -599,6 +599,8 @@ defmodule Polianka.Edge.Runtime do
             "parent" => c["parent"], "spawn" => c["spawn"], "model" => c["model"], "thinking" => c["thinking"],
             # the planned access (core SpawnPlan) shapes the child's sandbox; without it the child got code_rw only
             "access" => c["access"], "mode" => c["mode"],
+            # a folder topic's manager (Topic.Create via `polianka topic open`): its folder and slug
+            "cwd" => if(c["role"] in ["manager", "root"], do: c["cwd"]), "slug" => if(c["role"] in ["manager", "root"], do: c["slug"]),
             "status" => "starting", "at" => now()}
           |> reject_nil()
         st = st |> put(s) |> ensure_root(s)

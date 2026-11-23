@@ -49,6 +49,8 @@ defmodule Polianka.Topic.Create do
       "model" => opts[:model],
       "spawn" => %{"task" => task, "context" => opts[:context]}
     }
+    # a folder topic (`polianka topic open <slug>`): the manager works in the folder, found by cwd + slug
+    cmd = cmd |> put_opt("cwd", opts[:cwd]) |> put_opt("slug", opts[:slug])
 
     with {:ok, _} <- Topic.ensure_started(id),
          {:ok, _} <- Topic.append(id, [hello, spawned]),
@@ -59,6 +61,9 @@ defmodule Polianka.Topic.Create do
       other -> {:error, other}
     end
   end
+
+  defp put_opt(m, _k, nil), do: m
+  defp put_opt(m, k, v), do: Map.put(m, k, v)
 
   defp slug(name) do
     s = name |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "-") |> String.trim("-") |> String.slice(0, 40)
