@@ -4,11 +4,12 @@ defmodule PoliankaWeb.FullViewController do
 
     * `GET /frag/toolcall/:nid/*eid` — one tool call with all of its args and output, uncapped (TS
       web/toolfull.py). `?cap=1` is accepted and ignored: the transcript already renders the capped card.
-      The TS `?full=1` re-pull of args the ext cut is not ported (no transcript_pull command in core); the
-      card says so when `args_cut` is set.
+      `?full=1` when the workstation cut the args (`args_cut`): the hub first asks it for that entry uncut
+      (`transcript_pull{entry, full}`, stored by the topic) and renders that; when the pull fails the card says why.
     * `GET /md/:sha` — a markdown blob as a readable page with a table of contents (TS routes.py md_page).
   """
   use Phoenix.Controller, formats: [:html]
+  import Bitwise, only: [<<<: 2]
   import Phoenix.HTML, only: [html_escape: 1, safe_to_string: 1]
   alias Polianka.{Blobs, EventStore}
   alias PoliankaWeb.{Read, SessionLive.Components, SessionLive.Md}
@@ -16,17 +17,38 @@ defmodule PoliankaWeb.FullViewController do
   @hex ~r/\A[0-9a-f]{64}\z/
   @max_md 8_000_000
 
-  def toolcall(conn, %{"nid" => nid, "eid" => eid}) do
+  def toolcall(conn, %{"nid" => nid, "eid" => eid} = p) do
     eid = Enum.join(List.wrap(eid), "/")
 
     case Read.tool_call(nid, eid) do
-      {:ok, e, res} -> conn |> put_resp_content_type("text/html") |> send_resp(200, tool_html(e, res))
-      _ -> send_resp(conn, 404, "no such tool call")
+      {:ok, e, res} ->
+        {e, note} = if p["full"] in ["1", "true"] and get_in(e, ["body", "tool", "args_cut"]), do: full(nid, eid, e), else: {e, nil}
+        conn |> put_resp_content_type("text/html") |> send_resp(200, tool_html(e, res, note))
+
+      _ ->
+        send_resp(conn, 404, "no such tool call")
+    end
+  end
+
+  # TS toolfull.fetch_full: pull the one entry uncut; the stored row (or the pulled entry itself) replaces the cut one
+  defp full(nid, eid, e) do
+    case PoliankaWeb.HostPull.run(nid, "transcript_pull", %{"since" => nil, "entry" => eid, "full" => true, "max_bytes" => 4 <<< 20}) do
+      {:ok, data} ->
+        pulled = Enum.find(List.wrap(data["entries"]), &(is_map(&1) and to_string(&1["id"] || &1["entry_id"]) == eid))
+        stored = case Read.tool_call(nid, eid) do {:ok, e2, _} -> e2; _ -> e end
+        cond do
+          !get_in(stored, ["body", "tool", "args_cut"]) -> {stored, nil}
+          is_map(pulled) and is_map(pulled["tool"]) and !pulled["tool"]["args_cut"] -> {Map.put(e, "body", pulled), nil}
+          true -> {stored, "the workstation has no uncut copy"}
+        end
+
+      {:error, why} ->
+        {e, why}
     end
   end
 
   @doc false
-  def tool_html(e, res) do
+  def tool_html(e, res, note \\ nil) do
     tool = get_in(e, ["body", "tool"]) || %{}
     args = tool["args"]
     rt = (res && get_in(res, ["body", "text"])) || ""
@@ -39,7 +61,7 @@ defmodule PoliankaWeb.FullViewController do
         true -> to_string(tool["args_summary"] || get_in(e, ["body", "text"]) || "")
       end
 
-    cut = if tool["args_cut"], do: ~s(<div class="tcnote small muted">Only part of it is on the hub: the workstation cut long args.</div>), else: ""
+    cut = if tool["args_cut"], do: ~s(<div class="tcnote small muted">Only part of it is on the hub: #{esc(note || "the workstation cut long args")}. <a href="?full=1" data-tc-full>Load it whole</a></div>), else: ""
 
     out =
       cond do

@@ -29,7 +29,8 @@ defmodule PoliankaWeb.SubagentLiveTest do
 
   setup do
     Application.put_env(:polianka, :subagent_src, Src)
-    on_exit(fn -> Application.delete_env(:polianka, :subagent_src) end)
+    Application.put_env(:polianka, :host_pull_cmd, fn _, _, _, _ -> {:error, "the workstation is offline"} end)
+    on_exit(fn -> Application.delete_env(:polianka, :subagent_src); Application.delete_env(:polianka, :host_pull_cmd) end)
   end
 
   test "shows the sub-agent row and its messages in order" do
@@ -44,5 +45,40 @@ defmodule PoliankaWeb.SubagentLiveTest do
   test "unknown node renders empty" do
     {:ok, _v, html} = live_isolated(build_conn(), PoliankaWeb.SubagentLive, session: %{"params" => %{"nid" => "zz", "sid" => "x"}})
     assert html =~ "No messages yet."
+  end
+
+  test "R49: the page issues subagent_pull and shows the pulled transcript, Pull more pages on" do
+    me = self()
+    Application.put_env(:polianka, :host_pull_cmd, fn nid, op, args, _ ->
+      send(me, {:cmd, nid, op, args})
+      case args["since"] do
+        nil -> {:ok, %{"entries" => [%{"id" => "a1", "role" => "assistant", "ts" => "3", "text" => "reading lexer.ex"}], "more" => true}}
+        "a1" -> {:ok, %{"entries" => [%{"id" => "a2", "role" => "assistant", "ts" => "4", "text" => "tests pass"}], "more" => false}}
+      end
+    end)
+    {:ok, v, _} = live_isolated(build_conn(), PoliankaWeb.SubagentLive, session: %{"params" => %{"nid" => "n1", "sid" => "swarm:s1"}})
+    assert_receive {:cmd, "n1", "subagent_pull", %{"subagent" => "swarm:s1", "since" => nil}}
+    html = render_async(v)
+    assert html =~ "reading lexer.ex"
+    assert html =~ "Pull more"
+    html = v |> element("#sub-pull button") |> render_click()
+    assert_receive {:cmd, "n1", "subagent_pull", %{"since" => "a1"}}
+    html = if html =~ "tests pass", do: html, else: render_async(v)
+    assert html =~ "tests pass"
+    assert html =~ "Pull again"
+  end
+
+  test "R49: a failed pull says why and keeps the hub's messages" do
+    {:ok, v, _} = live_isolated(build_conn(), PoliankaWeb.SubagentLive, session: %{"params" => %{"nid" => "n1", "sid" => "swarm:s1"}})
+    html = render_async(v)
+    assert html =~ "Could not pull: the workstation is offline"
+    assert html =~ "fix the parser"
+  end
+
+  test "R49: no row, no pull" do
+    me = self()
+    Application.put_env(:polianka, :host_pull_cmd, fn _, op, _, _ -> send(me, {:cmd, op}); {:error, "x"} end)
+    {:ok, _v, _} = live_isolated(build_conn(), PoliankaWeb.SubagentLive, session: %{"params" => %{"nid" => "zz", "sid" => "x"}})
+    refute_receive {:cmd, _}, 100
   end
 end

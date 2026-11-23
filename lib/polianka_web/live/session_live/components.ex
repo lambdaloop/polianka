@@ -60,7 +60,7 @@ defmodule PoliankaWeb.SessionLive.Components do
         <details class={"entry tool #{if g(@tool, :is_error), do: "err", else: "ok"}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} data-fold phx-hook="Fold" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
           <summary><span class="ticon" aria-hidden="true">{if g(@tool, :is_error), do: "✕", else: "✓"}</span><span class="tname">{g(@tool, :name) || "tool"}</span><span class="targs"></span></summary>
           <.imgs list={g(@body, :images)} />
-          <pre :if={@text != ""} class="tres">{cap(@text)}</pre>
+          <.tres :if={@text != ""} out={@text} />
         </details>
       <% @kind == "model_change" -> %>
         <div class="entry divider mnr" id={@id} data-ts={@ts}>model → {@text}</div>
@@ -112,6 +112,22 @@ defmodule PoliankaWeb.SessionLive.Components do
 
   defp img_shas(_), do: []
 
+  @tres_lines 24
+
+  @doc """
+  A tool output: the first #{@tres_lines} lines show, "Show all (N lines)" lifts the cap (TS livemd tresfoot); the
+  choice (and the Raw choice of a markdown arg) survives a re-render (H27, `Hooks.Fold` + the toggles in modal.js).
+  """
+  attr :out, :string, required: true
+
+  def tres(assigns) do
+    assigns = assign(assigns, n: assigns.out |> String.split("\n") |> length())
+
+    ~H"""
+    <pre class="tres">{cap(@out)}</pre><div :if={@n > 24} class="tcfoot tresfoot"><button type="button" class="tcbtn" data-tres-all data-lines={@n}>Show all ({@n} lines)</button></div>
+    """
+  end
+
   defp cap(t) when byte_size(t) > 400_000, do: String.slice(t, 0, 200_000) <> "\n… (#{String.length(t) - 200_000} more chars)"
   defp cap(t), do: t
 
@@ -152,7 +168,7 @@ defmodule PoliankaWeb.SessionLive.Components do
           end}</span><span class="tname">{@name}</span><span class="targs">{@key}</span><span class="tlive"></span><span class="sr-only">{if @res, do: "done", else: "call"}</span></summary>
       <div :if={@argv} class="targv">
         <%= case @argv do %>
-          <% {:md, t} -> %><div class="tmsg md">{Md.html(t)}</div>
+          <% {:md, t} -> %><div class="tmsg md" data-tc-md>{Md.html(t)}</div><pre class="tcall" data-tc-src hidden>{t}</pre><div class="tcfoot"><button type="button" class="tcbtn" data-tc-raw aria-pressed="false">Raw</button></div>
           <% {:code, t} -> %><pre class="tcall">{t}</pre>
           <% {:compress, kv, sums} -> %>
             <div :if={kv != []} class="tdet tkv"><span :for={{k, v} <- kv} class="tkvi"><span class="tdk">{k}</span>{v} </span></div>
@@ -161,7 +177,7 @@ defmodule PoliankaWeb.SessionLive.Components do
         <% end %>
       </div>
       <.imgs list={@rimgs} />
-      <pre :if={@out && @out != ""} class="tres">{cap(@out)}</pre>
+      <.tres :if={@out && @out != ""} out={@out} />
     </details>
     """
   end

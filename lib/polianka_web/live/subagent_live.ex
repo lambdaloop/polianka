@@ -2,9 +2,11 @@ defmodule PoliankaWeb.SubagentLive do
   @moduledoc """
   /n/:nid/sub/:sid : one sub-agent of a node (C21 / R49): its `subagents` row and the parent <-> agent messages
   the edge's job tracker read from the member's jcode session (`subagent_messages`). The full transcript stays on the
-  workstation (`subagent_pull`); this page shows what the hub has.
+  workstation: once connected the page asks for it (`subagent_pull`, TS subagents.pull) and shows the pulled
+  transcript (or a task's log tail) below what the hub has; "Pull again" asks for the next page. Nothing is stored.
   """
   use Phoenix.LiveView
+  import Bitwise, only: [<<<: 2]
   import PoliankaWeb.HomeLive.Pages, only: [g: 2]
   alias PoliankaWeb.Read
 
@@ -19,8 +21,31 @@ defmodule PoliankaWeb.SubagentLive do
     s = assign(socket, nid: p["nid"], sid: p["sid"], page_title: "Sub-agent")
     tid = case src().topic_of(p["nid"]) do {:ok, t} -> t; _ -> nil end
     if tid && connected?(s), do: PoliankaWeb.HomeLive.Pages.subscribe("topic:" <> tid)
-    {:ok, s |> assign(tid: tid) |> load()}
+    s = s |> assign(tid: tid, pulled: [], log: nil, more: false, pull: nil) |> load()
+    {:ok, if(connected?(s) and s.assigns.row, do: pull(s), else: s)}
   end
+
+  @max_page 2 <<< 20
+
+  defp pull(s) do
+    {nid, sid} = {s.assigns.nid, s.assigns.sid}
+    since = case List.last(s.assigns.pulled) do %{"id" => id} -> id; _ -> nil end
+    s |> assign(pull: :busy) |> start_async(:pull, fn -> PoliankaWeb.HostPull.run(nid, "subagent_pull", %{"subagent" => sid, "since" => since, "max_bytes" => @max_page}) end)
+  end
+
+  @impl true
+  def handle_async(:pull, {:ok, {:ok, %{} = d}}, s) do
+    ents = for e <- List.wrap(d["entries"]), is_map(e), do: e
+    seen = MapSet.new(s.assigns.pulled, & &1["id"])
+    {:noreply, assign(s, pull: :ok, pulled: s.assigns.pulled ++ Enum.reject(ents, &(&1["id"] && MapSet.member?(seen, &1["id"]))),
+      log: d["log"] || s.assigns.log, more: d["more"] == true)}
+  end
+
+  def handle_async(:pull, {:ok, {:error, why}}, s), do: {:noreply, assign(s, pull: {:error, to_string(why)})}
+  def handle_async(:pull, {:exit, why}, s), do: {:noreply, assign(s, pull: {:error, inspect(why)})}
+
+  @impl true
+  def handle_event("pull", _, s), do: {:noreply, if(s.assigns.pull == :busy or !s.assigns.row, do: s, else: pull(s))}
 
   @doc false
   def rows(tid, nid, sid) do
@@ -55,6 +80,16 @@ defmodule PoliankaWeb.SubagentLive do
         <div class="sub small">{g(m, :from_name)} → {g(m, :to_name)} · {g(m, :ts)}</div>
         <pre class="wrap">{g(m, :text)}</pre>
       </div>
+      <section :if={@row} id="sub-pull">
+        <h2>From the workstation <button type="button" class="tcbtn" phx-click="pull" disabled={@pull == :busy}>{if @more, do: "Pull more", else: "Pull again"}</button></h2>
+        <p :if={@pull == :busy} class="sub" id="sub-pull-busy">Asking the workstation…</p>
+        <p :if={match?({:error, _}, @pull)} class="sub" id="sub-pull-err">Could not pull: {elem(@pull, 1)}; showing what the hub has.</p>
+        <pre :if={@log} class="wrap" id="sub-log">{@log}</pre>
+        <div :for={e <- @pulled} class={"msg #{e["role"]}"} id={"sp-#{e["id"]}"}>
+          <div class="sub small">{e["role"]} · {e["ts"]}</div>
+          <pre class="wrap">{e["text"]}</pre>
+        </div>
+      </section>
     </div>
     </PoliankaWeb.Layouts.app>
     """
