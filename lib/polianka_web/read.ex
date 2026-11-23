@@ -388,6 +388,25 @@ defmodule PoliankaWeb.Read do
     end
   end
 
+  @doc "Topic Overview raw data (spec 2.3): sessions (with last update), results, posts, attachments, worktrees, reports, now blocks, decisions."
+  def overview(tid, opts \\ []) do
+    t = timeout(opts)
+
+    with {:ok, %{sessions: ss}} <- topic(tid, opts) do
+      {:ok,
+       %{
+         sessions: ss,
+         results: rep_rows(tid, "results", t),
+         posts: rep_rows(tid, "posts", t),
+         attachments: rep_rows(tid, "attachments", t),
+         worktrees: rep_rows(tid, "worktrees", t),
+         reports: rep_rows(tid, "reports", t),
+         blocks: rep_rows(tid, "report_blocks", t) |> Enum.filter(&(&1["kind"] == "now")),
+         ledger: rep_rows(tid, "ledger_entries", t) |> Enum.filter(&(&1["type"] in ~w(agreement assumption)))
+       }}
+    end
+  end
+
   defp rep_rows(tid, table, t) do
     case rows(tid, table, t) do
       {:ok, l} when is_list(l) -> l

@@ -439,6 +439,7 @@ defmodule PoliankaWeb.ReportLive.Model do
   Cards for a chat, as feed items with `node` set. The topic manager chat (default): sessions'
   milestone posts and key results (head of each supersede chain); fyi/plan posts stay out.
   `only: nid` (a session's own page): every post and result of that session.
+  `all: true`: every result head of the topic (the Overview claims table).
   """
   def chat_items(posts_all, results_all, atts, opts \\ []) do
     only = opts[:only] && to_string(opts[:only])
@@ -458,7 +459,7 @@ defmodule PoliankaWeb.ReportLive.Model do
           "created_at" => p["created_at"], "attachments" => a}
       end
 
-    rs = for r <- heads(allres), r["status"] not in ["superseded", "rejected"], only != nil or r["key"] in [true, 1], do: r
+    rs = for r <- heads(allres), r["status"] not in ["superseded", "rejected"], only != nil or opts[:all] == true or r["key"] in [true, 1], do: r
     for it <- feed_items(ps, rs), do: Map.put(it, :node, node[it.id])
   end
 

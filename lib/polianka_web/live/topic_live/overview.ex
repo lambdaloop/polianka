@@ -1,0 +1,72 @@
+defmodule PoliankaWeb.TopicLive.Overview do
+  @moduledoc """
+  Topic Overview tables (spec 2.3): per-session stats ("N claims · M commits", done-when "d/n", last activity),
+  the claims of the whole topic newest first, and the topic's decisions (agreements and assumptions).
+  Pure: `build/1` takes `Read.overview/2` output.
+  """
+  alias PoliankaWeb.ReportLive.{Git, Model}
+
+  def build(raw) do
+    sessions = Enum.filter(raw[:sessions] || [], &is_map/1)
+    names = Map.new(sessions, &{&1["id"], &1["name"] || &1["title"] || &1["id"]})
+
+    claims =
+      Model.chat_items(raw[:posts] || [], raw[:results] || [], raw[:attachments] || [], all: true)
+      |> Enum.filter(&(&1.kind == "result"))
+      |> Enum.map(&Map.put(&1, :node_name, names[&1.node]))
+
+    wts = Enum.group_by(Enum.filter(raw[:worktrees] || [], &is_map/1), & &1["node"])
+    dws = done_whens(raw[:reports] || [], raw[:blocks] || [])
+    ncl = claims |> Enum.filter(&(&1.cl.state == "current")) |> Enum.frequencies_by(& &1.node)
+
+    stats =
+      Map.new(sessions, fn s ->
+        id = s["id"]
+        dw = Map.get(dws, id, [])
+        live = Enum.reject(dw, &(&1["state"] == "dropped"))
+        {id, %{claims: Map.get(ncl, id, 0), commits: length(Git.commits(Map.get(wts, id, []))),
+               dw: if(live == [], do: nil, else: "#{Enum.count(live, &(&1["state"] == "done"))}/#{length(live)}"),
+               last: s["last_update_at"] || s["updated_at"]}}
+      end)
+
+    %{stats: stats, claims: claims, decisions: decisions(raw[:ledger] || [], names)}
+  end
+
+  @doc "Stat line of a session row: \"2 claims · 3 commits · 4/5\" (empty parts dropped)."
+  def line(nil), do: ""
+
+  def line(st) do
+    [st.claims > 0 && "#{st.claims} claim#{if st.claims != 1, do: "s"}", st.commits > 0 && "#{st.commits} commit#{if st.commits != 1, do: "s"}", st.dw && "done #{st.dw}"]
+    |> Enum.filter(& &1)
+    |> Enum.join(" · ")
+  end
+
+  defp done_whens(reports, blocks) do
+    from_blocks =
+      for b <- blocks, is_map(b), b["kind"] == "now", into: %{} do
+        body = if is_map(b["body"]), do: b["body"], else: %{}
+        {b["session"], Model.done_when(body, nil)}
+      end
+
+    from_docs =
+      for r <- reports, is_map(r), doc = r["report"], is_map(doc), nb = Enum.find(List.wrap(doc["blocks"]), &(is_map(&1) and &1["kind"] == "now")), into: %{} do
+        {r["session"], Model.done_when(nb, nil)}
+      end
+
+    Map.merge(from_blocks, from_docs)
+  end
+
+  defp decisions(ledger, names) do
+    for e <- ledger, is_map(e), e["type"] in ~w(agreement assumption), e["status"] in ~w(active confirmed) do
+      who =
+        cond do
+          e["type"] == "agreement" or e["by_kind"] == "human" -> "you"
+          true -> "assumed by " <> to_string(names[e["by_node"]] || "a session")
+        end
+
+      %{id: e["id"], at: e["ts"], text: Model.one(e["text"]) || "", who: who, assumed: e["type"] == "assumption" and e["by_kind"] != "human",
+        node: e["by_node"]}
+    end
+    |> Enum.sort_by(&(&1.at || ""), :desc)
+  end
+end

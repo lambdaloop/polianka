@@ -3,6 +3,7 @@ defmodule PoliankaWeb.TopicLive do
   use Phoenix.LiveView
   import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
   alias PoliankaWeb.HomeLive.Pages
+  alias PoliankaWeb.TopicLive.Overview
 
   @page 50
 
@@ -29,12 +30,35 @@ defmodule PoliankaWeb.TopicLive do
       |> stream_configure(:feed, dom_id: &"fi-#{g(&1, :id)}")
       |> stream(:feed, [])
       |> load_feed(nil)
+      |> assign(ov: nil)
+      |> load_ov()
 
     {:ok, assign(socket, page_title: title(socket.assigns.topic, tid), online: online?(tid, g(socket.assigns.topic, :topic)),
                          stale: stale_of(socket.assigns.topic), flash_msg: nil)}
   end
 
   defp title(t, tid), do: Pages.topic_title(t, tid)
+
+  # Overview tables (spec 2.3) load off the mount path: git log per worktree can take a moment on a cold cache.
+  defp load_ov(socket) do
+    tid = socket.assigns.tid
+    mod = Pages.read_mod()
+
+    if connected?(socket) and Code.ensure_loaded?(mod) and function_exported?(mod, :overview, 2) do
+      start_async(socket, :ov, fn ->
+        case mod.overview(tid, []) do
+          {:ok, raw} -> Overview.build(raw)
+          _ -> nil
+        end
+      end)
+    else
+      socket
+    end
+  end
+
+  @impl true
+  def handle_async(:ov, {:ok, ov}, socket) when is_map(ov), do: {:noreply, assign(socket, :ov, ov)}
+  def handle_async(:ov, _, socket), do: {:noreply, socket}
 
   defp load_feed(socket, before) do
     case Pages.read(:feed, [socket.assigns.tid, [before: before, limit: @page]]) do
@@ -51,6 +75,14 @@ defmodule PoliankaWeb.TopicLive do
   end
 
   @impl true
+  # A claim row opens its session's report.
+  def handle_event("pop", %{"id" => id}, socket) do
+    case Enum.find((socket.assigns.ov || %{})[:claims] || [], &(&1.id == id)) do
+      %{node: n} when is_binary(n) -> {:noreply, push_navigate(socket, to: "/n/#{n}/report")}
+      _ -> {:noreply, socket}
+    end
+  end
+
   def handle_event("more", _, socket), do: {:noreply, load_feed(socket, socket.assigns.cursor)}
 
   def handle_event("relaunch", _, socket) do
@@ -68,6 +100,7 @@ defmodule PoliankaWeb.TopicLive do
   def handle_info({:events, events}, socket) do
     feedy? = Enum.any?(events, &(String.starts_with?(to_string(g(&1, :type)), ["post.", "result."])))
     socket = if feedy?, do: socket |> stream(:feed, [], reset: true) |> load_feed(nil), else: socket
+    socket = if Enum.any?(events, &(String.starts_with?(to_string(g(&1, :type)), ["result.", "ledger.", "report.", "worktree"]))), do: load_ov(socket), else: socket
 
     socket = Pages.assign_read(socket, :topic, :topic, [socket.assigns.tid], socket.assigns.topic)
     {:noreply, assign(socket, online: online?(socket.assigns.tid, g(socket.assigns.topic, :topic)), stale: stale_of(socket.assigns.topic))}
@@ -94,6 +127,7 @@ defmodule PoliankaWeb.TopicLive do
 
   attr :nodes, :list, required: true
   attr :manager, :any, default: nil
+  attr :stats, :map, default: %{}
 
   def tree_nodes(assigns) do
     ~H"""
@@ -103,11 +137,26 @@ defmodule PoliankaWeb.TopicLive do
           <span class={"dot #{g(s, :status)}"} title={g(s, :status)}></span>
           <span class="ht-name">{g(s, :title) || g(s, :name) || g(s, :id)}</span>
         </a>
-        <span class="ht-mode chip" :if={g(s, :mode)}>{g(s, :mode)}</span>
+        <span :if={st = @stats[g(s, :id)]} class="ht-stat small muted">{Overview.line(st)}<span :if={st.last}>{if Overview.line(st) != "", do: " · "}{ago(st.last)}</span></span>
         <a class="small" href={"/n/#{g(s, :id)}/report"}>report</a>
       </div>
-      <div class="ht-kids" role="group" :if={kids != []}><.tree_nodes nodes={kids} manager={@manager} /></div>
+      <div class="ht-kids" role="group" :if={kids != []}><.tree_nodes nodes={kids} manager={@manager} stats={@stats} /></div>
     </div>
+    """
+  end
+
+  attr :ds, :list, required: true
+
+  @doc "Decisions table (spec 2.3): agreements and assumptions, newest first, who decided; assumptions link to the chat that holds Override."
+  def decisions(assigns) do
+    ~H"""
+    <section class="rp-b ov-dec" id="ov-decisions" aria-label="Decisions">
+      <div class="rp-k">Decisions <span class="muted">· {length(@ds)} · newest first</span></div>
+      <div :for={d <- @ds} class={["fb-row", d.assumed && "ov-as"]} data-id={d.id}>
+        <span class="fb-t">{d.text}</span>
+        <span class="fb-x small muted">{d.who} · {ago(d.at)}<a :if={d.assumed && d.node} class="ov-ovr" href={"/n/#{d.node}"}> · Override ›</a></span>
+      </div>
+    </section>
     """
   end
 
@@ -248,7 +297,7 @@ defmodule PoliankaWeb.TopicLive do
       <div class="topic-grid">
         <section class="side-tree" role="tree" aria-label="Sessions" id="sessions">
           <h3>Sessions</h3>
-          <.tree_nodes nodes={tree(g(@topic, :sessions) || [])} manager={g(@topic, :manager)} />
+          <.tree_nodes nodes={tree(g(@topic, :sessions) || [])} manager={g(@topic, :manager)} stats={(@ov && @ov.stats) || %{}} />
         </section>
         <section class="feed" aria-label="Feed">
           <h3>Feed</h3>
@@ -264,6 +313,8 @@ defmodule PoliankaWeb.TopicLive do
           <button :if={@cursor} class="btn" phx-click="more" id="feed-more">Older</button>
         </section>
       </div>
+      <PoliankaWeb.ReportLive.Components.claims :if={@ov && @ov.claims != []} cl={@ov.claims} small={true} />
+      <.decisions :if={@ov && @ov.decisions != []} ds={@ov.decisions} />
     </div>
     </PoliankaWeb.Layouts.app>
     """
