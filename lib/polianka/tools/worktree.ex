@@ -28,8 +28,18 @@ defmodule Polianka.Tools.Worktree do
   @dep_links ["node_modules", "ext/node_modules", "e2e/node_modules", "hub/.pixi", "deps", ".pixi"]
   @parallel ["-c", "checkout.workers=32", "-c", "checkout.thresholdForParallelism=64"]
   @git_ro ~w(log diff show status rev-parse ls-files ls-tree blame grep describe shortlog reflog cat-file
-             rev-list merge-base name-rev show-ref for-each-ref whatchanged count-objects check-ignore var help version --version)
+             rev-list merge-base name-rev show-ref for-each-ref whatchanged count-objects check-ignore version)
   @max_out 24_000
+  # Config forced on every read: no fsmonitor/pager/hook/external-diff commands from repo config.
+  @git_safe_cfg ["-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "core.hooksPath=/dev/null",
+                 "-c", "core.sshCommand=false", "-c", "protocol.allow=never"]
+  @git_safe_env [{"GIT_OPTIONAL_LOCKS", "0"}, {"GIT_PAGER", "cat"}, {"PAGER", "cat"}, {"GIT_CONFIG_NOSYSTEM", "1"},
+                 {"GIT_CONFIG_GLOBAL", "/dev/null"}, {"GIT_EXTERNAL_DIFF", nil}, {"GIT_TERMINAL_PROMPT", "0"},
+                 {"GIT_ASKPASS", "false"}, {"SSH_ASKPASS", "false"}, {"GIT_SSH_COMMAND", "false"}, {"GIT_EDITOR", "false"},
+                 {"GIT_DIR", nil}, {"GIT_WORK_TREE", nil}, {"GIT_CONFIG_PARAMETERS", nil}, {"GIT_CONFIG_COUNT", nil}]
+  # Options that run commands, write files, read outside the repo or contact remotes, on any subcommand.
+  @git_bad_opt ~r/^(--output|--ext-diff|--textconv|--filters|--upload-pack|--receive-pack|--exec|--open-files-in-pager|-O.*|--no-index|--paginate|--config-env|--git-dir|--work-tree|--namespace|--super-prefix|--exec-path|--remote|--contents|--ignore-revs-file)(=.*)?$/
+
   @long 600_000
 
   defmodule Fail do
@@ -853,10 +863,21 @@ defmodule Polianka.Tools.Worktree do
     if args == [], do: fail("bad_args", "op read needs args, e.g. {op:\"read\", args:[\"log\",\"--oneline\",\"-5\"]}")
     if Enum.any?(args, &String.contains?(&1, ["\n", <<0>>])), do: fail("bad_args", "no newlines in git arguments")
     if why = git_not_ro(args), do: fail("not_read_only", "git #{hd(args)} is not read-only here (#{why}). To change things: hub_git apply/commit on a worktree, then land.")
-    dir = main_checkout(ctx[:cwd] || root(ctx)) || root(ctx)
+    base = main_checkout(ctx[:cwd] || root(ctx)) || root(ctx)
+    {dir, args} =
+      case args do
+        ["-C", d | rest] -> {git_dir_allowed!(ctx, base, d), rest}
+        _ -> {base, args}
+      end
+    args =
+      case args do
+        [sub | rest] when sub in ~w(diff show log whatchanged) -> [sub, "--no-ext-diff", "--no-textconv" | rest]
+        _ -> args
+      end
+    args = @git_safe_cfg ++ args
     {out, _} =
       try do
-        case Git.code(dir, args, timeout: 30_000, env: [{"GIT_OPTIONAL_LOCKS", "0"}, {"GIT_PAGER", "cat"}], lock: false) do
+        case Git.code(dir, args, timeout: 30_000, env: @git_safe_env, lock: false) do
           {:ok, c, o} -> {o, c}
           {:error, e} -> {"git: #{inspect(e)}", 1}
         end
@@ -871,27 +892,34 @@ defmodule Polianka.Tools.Worktree do
     end
   end
 
-  @doc "Why `git args` is not read-only (TS guards/readonly.ts:70-83), or nil."
+  # `-C dir` must resolve (symlinks included) to the topic checkout or one of its worktrees.
+  defp git_dir_allowed!(ctx, base, d) do
+    r = Polianka.GitLock.realpath(Path.expand(d, base))
+    roots = [base | Enum.map(load(ctx), & &1["path"])] |> Enum.reject(&is_nil/1) |> Enum.map(&Polianka.GitLock.realpath/1)
+    if Enum.any?(roots, &(r == &1 or String.starts_with?(r, &1 <> "/"))) and File.dir?(r),
+      do: r,
+      else: fail("not_read_only", "git -C #{d} is outside this topic's checkout and worktrees")
+  end
+
+  @doc "Why `git args` is not read-only, or nil. Only a leading `-C <dir>` global option is allowed."
   def git_not_ro(args) do
-    {_, rest0} = skip_opts(args)
+    rest0 = case args do ["-C", _ | r] -> r; r -> r end
     {sub, rest} = case rest0 do [] -> {"status", []}; [s | r] -> {s, r} end
     br = ~r/^(-a|-r|-v|-vv|--all|--remotes|--list|-l|--show-current|--contains|--merged|--no-merged|--points-at|--sort=.*|--format=.*)$/
     cond do
-      sub in @git_ro ->
-        if sub == "diff" and Enum.any?(rest, &(&1 == "--output" or String.starts_with?(&1, "--output="))), do: "git diff --output writes a file"
+      String.starts_with?(sub, "-") -> "global git option #{sub} is not allowed (only a leading -C <worktree>)"
+      bad = Enum.find(rest, &Regex.match?(@git_bad_opt, &1)) -> "option #{bad} can run commands, write files or leave the repo"
+      sub in @git_ro -> nil
       sub == "branch" and Enum.all?(rest, fn x -> Regex.match?(br, x) or (not String.starts_with?(x, "-") and ("--list" in rest or Enum.any?(rest, &Regex.match?(~r/^--(contains|merged|no-merged|points-at)$/, &1)))) end) -> nil
       sub == "tag" and Enum.all?(rest, fn x -> Regex.match?(~r/^(-l|--list|-n\d*|--contains|--sort=.*)$/, x) or "-l" in rest or "--list" in rest end) -> nil
-      sub == "remote" and Enum.all?(rest, fn x -> x in ["-v", "show", "get-url"] or (not String.starts_with?(x, "-") and List.first(rest) in ["show", "get-url"]) end) -> nil
+      sub == "remote" and Enum.all?(rest, fn x -> x in ["-v", "get-url"] or (not String.starts_with?(x, "-") and List.first(rest) == "get-url") end) -> nil
       sub == "stash" and List.first(rest) in ["list", "show"] -> nil
       sub == "worktree" and List.first(rest) == "list" -> nil
-      sub == "config" and Enum.any?(rest, &(&1 in ["--get", "--get-all", "--list", "-l", "--get-regexp"])) -> nil
-      true -> "git #{sub} changes the repository"
+      sub == "config" and Enum.any?(rest, &(&1 in ["--get", "--get-all", "--list", "-l", "--get-regexp"])) and
+          not Enum.any?(rest, &(&1 in ["--file", "-f", "--blob", "--global", "--system", "--add", "--unset", "--unset-all", "--replace-all", "--edit", "-e", "--rename-section", "--remove-section"] or String.starts_with?(&1, "--file="))) -> nil
+      true -> "git #{sub} changes the repository or is not allowlisted"
     end
   end
-
-  defp skip_opts([o, _ | rest]) when o in ["-C", "-c", "--git-dir", "--work-tree"], do: skip_opts(rest)
-  defp skip_opts(["-" <> _ | rest]), do: skip_opts(rest)
-  defp skip_opts(rest), do: {nil, rest}
 
   defp git_apply(ctx, name, patch) do
     w = git_must(ctx, name)
