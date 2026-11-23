@@ -326,15 +326,12 @@ defmodule PoliankaWeb.ReportLiveSeenTest do
     assert Model.rev_model(raw.revisions, 9) == nil
   end
 
-  test "Needs you: open asks rendered and answerable; decisions point to them", %{} do
-    {:ok, lv, html} = open()
-    assert html =~ "Needs you" and has_element?(lv, "#rp-needs #ask-a1")
-    lv |> element(".rp-more") |> render_click()
-    assert has_element?(lv, ~s(.rp-dec a[href="#ask-a1"]))
-    render_click(lv, "answer", %{"ask" => "a1", "answer" => "pg"})
-    assert_receive {:answer, "a1", "pg", opts}
-    assert opts[:node] == "s1" and opts[:topic] == "t1"
+  test "R1: no pending ask on the report page; decisions point to Needs you", %{} do
+    {:ok, lv, _html} = open()
     refute has_element?(lv, "#rp-needs")
+    refute has_element?(lv, "#ask-a1")
+    lv |> element(".rp-more") |> render_click()
+    assert has_element?(lv, ~s(.rp-dec a[href="/inbox"]))
   end
 
   test "history button opens the revision scrubber and steps", %{} do

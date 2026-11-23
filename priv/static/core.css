@@ -2842,3 +2842,22 @@ dialog.cdlg.rp-diffdlg{width:min(980px,96vw);max-width:96vw;max-height:90vh}
 .ov-dec .fb-t{min-width:0}
 .ov-dec .fb-x{white-space:nowrap;flex:0 0 auto}
 .ov-dec .ov-as .fb-t{color:var(--muted,#888)}
+
+/* Needs you (spec 2.5) */
+#inbox .card.nd-irr{box-shadow:inset 3px 0 0 #c0392b}
+#inbox .nd-why summary{cursor:pointer;color:var(--muted);font-size:13px;list-style:none}
+#inbox .nd-why summary::-webkit-details-marker{display:none}
+#inbox .nd-why .small{margin:4px 0 6px;white-space:pre-wrap}
+#inbox .nd-appr{margin:10px 0}
+#inbox .nd-appr .meta .btn{margin-left:auto}
+#inbox .nd-row{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line);min-width:0}
+#inbox .nd-tag{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 5px;flex:none}
+#inbox .nd-t{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#inbox .nd-who{color:var(--muted);font-size:12px;flex:none;max-width:9em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#inbox .nd-hit{margin-right:6px}
+#inbox .nd-dim{margin-top:18px;color:var(--muted);font-size:13.5px}
+#inbox .nd-h{font-size:12px;text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px}
+#inbox .nd-line{display:flex;align-items:center;gap:8px;padding:4px 0;min-width:0}
+#inbox .nd-ans{flex:none;max-width:12em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#inbox .nd-undo{flex:none;font-size:12.5px}
+#inbox .btn.sm{padding:1px 7px;font-size:12px}

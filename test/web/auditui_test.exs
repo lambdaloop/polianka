@@ -12,7 +12,21 @@ defmodule PoliankaWeb.AuditUITest do
     def table("t1", "inbox_items"),
       do: {:ok, [%{"id" => "i1", "state" => "open", "source_type" => "turn_error", "node" => "n2", "takeaway" => "rate limit", "priority" => "now"},
                  %{"id" => "i2", "state" => "open", "source_type" => "ask", "node" => "n2", "takeaway" => "which gpu?", "priority" => "soon"},
-                 %{"id" => "i3", "state" => "closed", "source_type" => "result", "takeaway" => "gone"}]}
+                 %{"id" => "i3", "state" => "closed", "source_type" => "result", "takeaway" => "gone"},
+                 %{"id" => "i4", "state" => "open", "source_type" => "ask", "source_id" => "a4", "node" => "n2", "takeaway" => "run deploy?"},
+                 %{"id" => "i5", "state" => "open", "source_type" => "ask", "source_id" => "a5", "node" => "n2", "takeaway" => "which loss?"},
+                 %{"id" => "i6", "state" => "open", "source_type" => "post", "takeaway" => "fyi only"}]}
+
+    def table("t1", "asks"),
+      do: {:ok, [%{"id" => "a4", "status" => "open", "kind" => "question", "gate" => %{"actions" => ["run"]},
+                   "options" => [%{"id" => "approve", "label" => "Approve"}, %{"id" => "deny", "label" => "Deny"}]},
+                 %{"id" => "a5", "status" => "open", "kind" => "question", "body" => "mse is faster", "recommended" => "mse",
+                   "options" => [%{"id" => "mse", "label" => "MSE"}, %{"id" => "l1", "label" => "L1"}]},
+                 %{"id" => "a6", "status" => "answered", "kind" => "question", "takeaway" => "batch size?", "node" => "n2",
+                   "closed_at" => DateTime.utc_now() |> DateTime.to_iso8601(), "answer" => %{"option" => "b64"},
+                   "options" => [%{"id" => "b64", "label" => "64"}]}]}
+
+    def table("t1", "sessions"), do: {:ok, [%{"id" => "n2", "name" => "trainer"}]}
 
     def results(_),
       do: {:ok, [%{id: "r1", status: "proposed", claim: "speedup 2x"}, %{id: "r2", status: "accepted", claim: "ok one"}]}
@@ -37,6 +51,7 @@ defmodule PoliankaWeb.AuditUITest do
     def continue_inbox(iid, o), do: (tell({:continue, iid, o[:topic]}); {:ok, "c"})
     def dismiss_inbox(iid, _), do: (tell({:dismiss, iid}); {:ok, "c"})
     def snooze_inbox(iid, o), do: (tell({:snooze, iid, o[:hours]}); {:ok, "c"})
+    def answer_ask(aid, ans, o), do: (tell({:answer, aid, ans["option"], o[:topic]}); {:ok, "c"})
   end
 
   setup_all do
@@ -96,7 +111,8 @@ defmodule PoliankaWeb.AuditUITest do
     {:ok, view, html} = live_isolated(conn, PoliankaWeb.InboxLive, session: %{})
     assert html =~ "rate limit" and html =~ "which gpu?"
     refute html =~ "gone"
-    assert :binary.match(html, "rate limit") < :binary.match(html, "which gpu?")
+    # Decide cards come before Problems (spec 2.5)
+    assert :binary.match(html, "which gpu?") < :binary.match(html, "rate limit")
     refute has_element?(view, "#dismiss-i2")
     refute has_element?(view, "#continue-i2")
     view |> element("#continue-i1") |> render_click()
@@ -105,6 +121,21 @@ defmodule PoliankaWeb.AuditUITest do
     assert_received {:snooze, "i2", 1.0}
     assert view |> element("#dismiss-i1") |> render_click() =~ "Dismissed."
     assert_received {:dismiss, "i1"}
+  end
+
+  test "needs you: card types, approve group with allow all, answered lines, non-blocking hidden", %{conn: conn} do
+    {:ok, view, html} = live_isolated(conn, PoliankaWeb.InboxLive, session: %{})
+    refute html =~ "fyi only"
+    if p = System.get_env("DUMP_HTML"), do: File.write!(p, html)
+    assert has_element?(view, "#nd-quiet")
+    assert has_element?(view, "#nd-approve #ii-i4")
+    assert has_element?(view, "#ans-i5-mse.primary", "recommended")
+    assert has_element?(view, "#ii-i5 .nd-why", "mse is faster")
+    assert has_element?(view, "#nd-answered #done-a6", "→ 64")
+    view |> element("#ans-i5-l1") |> render_click()
+    assert_received {:answer, "a5", "l1", "t1"}
+    view |> element("#allow-all") |> render_click()
+    assert_received {:answer, "a4", "approve", _}
   end
 
   test "human inbox store hides dismissed and future-snoozed items" do
