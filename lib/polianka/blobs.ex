@@ -84,6 +84,62 @@ defmodule Polianka.Blobs do
 
   def path(dir, <<a::binary-size(2), rest::binary>>), do: Path.join([dir, a, rest])
 
+  @doc "The blobs directory of `store` (or `opts[:dir]`)."
+  def blobs_dir(opts \\ []), do: dir(opts[:store] || EventStore, opts)
+
+  @doc """
+  A plain (decompressed) copy of the blob on disk, for `send_file` with Range requests:
+  `{:ok, path, size}`. The copy lives in `<blobs_dir>/../blob_plain/` (a regenerable cache,
+  pruned by `Polianka.Blobs.Gc`); it is written once by streaming the zstd file through a
+  decompression context in chunks (never the whole blob in memory) to a temp file renamed into place.
+  """
+  def plain(sha, opts \\ []) do
+    with {:ok, dir} <- blobs_dir(opts),
+         src = path(dir, sha),
+         true <- File.regular?(src) || {:error, :enoent} do
+      dst = path(plain_dir(dir), sha)
+
+      case File.stat(dst) do
+        {:ok, %{size: n, type: :regular}} -> {:ok, dst, n}
+        _ -> decompress_to(src, dst)
+      end
+    end
+  end
+
+  @doc false
+  def plain_dir(blobs_dir), do: Path.join(Path.dirname(blobs_dir), "blob_plain")
+
+  @chunk 1_048_576
+  defp decompress_to(src, dst) do
+    File.mkdir_p!(Path.dirname(dst))
+    tmp = dst <> ".tmp#{System.unique_integer([:positive])}"
+    {:ok, ctx} = :zstd.context(:decompress)
+
+    try do
+      File.open!(src, [:read, :binary, :raw], fn inp ->
+        File.open!(tmp, [:write, :binary, :raw], fn out -> pump(inp, out, ctx) end)
+      end)
+
+      File.rename!(tmp, dst)
+      {:ok, dst, File.stat!(dst).size}
+    rescue
+      e -> File.rm(tmp); {:error, e}
+    after
+      :zstd.close(ctx)
+    end
+  end
+
+  defp pump(inp, out, ctx) do
+    case :file.read(inp, @chunk) do
+      :eof -> drain(out, ctx, :zstd.stream(ctx, <<>>))
+      {:ok, data} -> drain(out, ctx, :zstd.stream(ctx, data)); pump(inp, out, ctx)
+    end
+  end
+
+  # `{:continue, rest, out}`: the output buffer filled before the input was consumed
+  defp drain(out, ctx, {:continue, rest, o}), do: (:ok = :file.write(out, o); drain(out, ctx, :zstd.stream(ctx, rest)))
+  defp drain(out, _ctx, {_, o}), do: :ok = :file.write(out, o)
+
   defp dir(store, opts) do
     case opts[:dir] do
       nil ->
