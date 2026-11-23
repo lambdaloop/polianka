@@ -108,7 +108,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R42 | edit_doc / doc_get + doc.edited + polianka.edit_note | done | visible | host-root | Root.EdgeCmds edit_doc/doc_get (edge_cmds_test); routed via runtime glue |
 | R43 | dev autocommit + dev.committed | done | visible | host-root | Root.DevRepo (debounced commit of dev/ on turn.ended, native topics with dev/), Topic.Server records dev.committed; dev_repo_test |
 | R44 | revert_commit / review_result / request_review / result_update cmds | done | visible | host-root | revert_commit in Root.EdgeCmds; request_review -> reviewer spawn + result.updated in Topic.Server (native_topic_test) |
-| R46 | polianka.build_gate / worktree land notice | missing | visible | host-root | done 7dbb5d3, 5b90ca7 (spec re-edit: Files.on_spec_edited + on_agent_file_write; edit_doc re-binds; agent write/edit tool hook not yet wired on the edge) |
+| R46 | polianka.build_gate / worktree land notice | missing | visible | host-root | done 7dbb5d3, 5b90ca7 (spec re-edit: Files.on_spec_edited + on_agent_file_write; edit_doc re-binds; agent write/edit tool hook not yet wired on the edge); done adb0007 (Session.Server tool_done runs on_agent_file_write for write/edit/multiedit/apply_patch; test: test/polianka/session/spec_write_hook_test.exs) |
 | R48 | guard.decision emission | dropped | visible | host-root | dropped: guard replaced by kernel sandbox (Lili 05:37) |
 | R6 | Wake budget (6 per 14h) + polianka.wake delivery | done fa8ac7c | visible | host-root | done fa8ac7c (watch wakes count in root budget) |
 | R8 | Ledger card in prompt | done (lane-proot + bf4b9b0 ledger lines fed) | visible | host-root | done bf4b9b0 |
@@ -120,7 +120,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C12 | registerProcess (treevee process nodes) | done 288bbb4 | minor | host-tools | Runtime.register_process/process_status (process nodes, reuse by name+parent); no treevee caller in elixir yet |
 | C17 | agent_start → first_turn_at, run state, autoResume.started | done df8d357 | minor | host-tools | first_turn_at via Runtime.turn_started; resume resends the task card when no turn ran |
 | C22 | extension_ui notify/setStatus → ui stream, ui_status | missing | minor | host-tools | done 67d76dd |
-| C29 | studioRt.end turn record / changed-files chip | done b7c461e | minor | host-tools | Polianka.Studio.Turns (snapshot/refs/patch); checkpoint at turn start (TS: first edit), studio.turn chip at turn end; undo not ported |
+| C29 | studioRt.end turn record / changed-files chip | done b7c461e | minor | host-tools | Polianka.Studio.Turns (snapshot/refs/patch); done adb0007 (checkpoint at the first edit via the tool gate, studio_undo ported; test: test/edge/runtime_test.exs "C29: studio checkpoint at the first edit") |
 | C31 | restartPending deferred host restart | done 04d577c | minor | host-tools | done 04d577c (test: test/edge/restart_pending_test.exs, test/root/server_test.exs) | restart_pending routes asks; :hold rides after_restart |
 | C35 | noteCommit → reports commits block | done 350d92b | minor | host-tools | done 350d92b (test: test/core/tool_handler/reports_access_test.exs) | commit on tool end -> report commits block |
 | C39 | refreshWork (s.work outstanding snapshot) | done 391435d | minor | host-tools | Jobs rows -> Runtime.work/3 -> registry "work" (SessionStatus.work) |
