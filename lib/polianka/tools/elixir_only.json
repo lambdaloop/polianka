@@ -1,5 +1,5 @@
 {
- "_comment": "Elixir-only tools (not in the TS tool table). gen_defs.mjs merges these into its output: each def is inserted after `after` in names/defs and after roles[role] in that role's list.",
+ "_comment": "Elixir-only tools (not in the TS tool table). Used only by the optional gen_defs.mjs importer, which merges these into its output; defs.json already carries them: each def is inserted after `after` in names/defs and after roles[role] in that role's list.",
  "tools": [
   {
    "def": {

@@ -2,5 +2,5 @@
 # Page load timing (TTFB, first paint, transcript visible, scroll jump) against a running autologin hub.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo="${POLIANKA_REPO:-/groups/karashchuk/home/karashchukl/projects/pi/polianka}"
-exec pixi run --quiet --manifest-path "$repo/hub/pyproject.toml" python "$here/page_timing.py" "$@"
+pixi="$(command -v pixi || echo "$HOME/.pixi/bin/pixi")"
+exec "$pixi" run --quiet --manifest-path "$here/../pixi.toml" -e web python "$here/page_timing.py" "$@"

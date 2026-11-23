@@ -147,7 +147,7 @@ if "edge" in roles and config_env() != :test do
 
   if bin = System.get_env("POLIANKA_JCODE_BIN"), do: config(:polianka, jcode_bin: bin)
 
-  # role prompts and modes: the TS prompt library (ext/prompts layout) of the polianka checkout
-  prompts = System.get_env("POLIANKA_PROMPTS_DIR", Path.expand("../polianka/ext/prompts"))
+  # role prompts and modes: the prompt library vendored in priv/prompts (ext/prompts layout)
+  prompts = System.get_env("POLIANKA_PROMPTS_DIR") || Application.app_dir(:polianka, "priv/prompts")
   if File.dir?(prompts), do: config(:polianka, prompts_dir: prompts)
 end

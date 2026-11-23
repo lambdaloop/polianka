@@ -12,9 +12,9 @@ defmodule Polianka.CodegenRoundtripTest do
   @db Path.expand("../var/import/hub.db", __DIR__)
   @per_type 300
 
-  test "codegen is up to date with polianka/protocol/schemas" do
+  test "codegen is up to date with priv/protocol/schemas" do
     {drop, _} = Code.eval_file(Path.expand("../codegen/drop.exs", __DIR__))
-    src = System.get_env("POLIANKA_SCHEMAS") || Path.expand("../../polianka/protocol/schemas", __DIR__)
+    src = System.get_env("POLIANKA_SCHEMAS") || Path.expand("../priv/protocol/schemas", __DIR__)
     {bundle, gen} = Mix.Tasks.Polianka.Gen.build(src, drop)
     assert File.read!(Path.expand("../priv/protocol/bundle.json", __DIR__)) == bundle
     assert File.read!(Path.expand("../lib/polianka/protocol/generated.ex", __DIR__)) == gen

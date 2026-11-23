@@ -13,7 +13,6 @@ Per path, N cold runs (fresh browser context: no cache, no cookies beyond autolo
   jump       max distance from bottom seen after the first entry painted (0 = no visible jump)
 """
 import sys, os, json, statistics, argparse
-sys.path.insert(0, os.environ.get("POLIANKA_REPO", "/groups/karashchuk/home/karashchukl/projects/pi/polianka") + "/scripts")
 from shots import chromium_path
 from playwright.sync_api import sync_playwright
 
