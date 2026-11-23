@@ -89,6 +89,19 @@ defmodule PoliankaWeb.TopicSettingsLive do
   def handle_event("unsup", %{"when" => w}, s) when w in ~w(24h 7d topic),
     do: {:noreply, say(s, Pages.action(:allow_all_actions, [s.assigns.tid, w, [idem: Pages.idem()]]), "The manager runs actions without a tap (#{unsup_label(w)}).")}
 
+  def handle_event("roots", %{"remove" => p}, s) do
+    list = Polianka.ProjectRoots.remove(settings(s.assigns.row)["project_roots"], p)
+    {:noreply, say(s, Pages.action(:set_project_roots, [s.assigns.tid, list, [idem: Pages.idem()]]), "Project root removed: #{p}.")}
+  end
+
+  def handle_event("roots", %{"path" => p}, s) do
+    at = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+    case Polianka.ProjectRoots.add(settings(s.assigns.row)["project_roots"], p, at) do
+      {:ok, list} -> {:noreply, say(s, Pages.action(:set_project_roots, [s.assigns.tid, list, [idem: Pages.idem()]]), "Project root approved: #{String.trim(p)}.")}
+      {:error, m} -> {:noreply, assign(s, :flash_msg, m)}
+    end
+  end
+
   def handle_event("presence", %{"state" => st}, s),
     do: {:noreply, say(s, Pages.action(:set_presence, [s.assigns.tid, st, [idem: Pages.idem()]]), "Presence: #{st}.")}
 
@@ -125,7 +138,9 @@ defmodule PoliankaWeb.TopicSettingsLive do
   def render(assigns) do
     set = settings(assigns.row)
     assigns = assign(assigns, set: set, switches: @switches, dg: delegation_current(set),
-                      unsup: unsupervised(assigns[:grants]))
+                      unsup: unsupervised(assigns[:grants]),
+                      roots: Polianka.ProjectRoots.paths(set),
+                      root_hints: Polianka.ProjectRoots.suggestion(Pages.g(assigns.row || %{}, :name)) -- Polianka.ProjectRoots.paths(set))
 
     ~H"""
     <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || @tid}>
@@ -168,6 +183,19 @@ defmodule PoliankaWeb.TopicSettingsLive do
         <button class="btn sm" phx-click="unsup" phx-value-when="7d" id="unsup-7d">7 days</button>
         <button class="btn sm" phx-click="unsup" phx-value-when="topic" id="unsup-topic">Until revoked</button>
         <p class="small muted">The manager runs deploys and the other declared actions at once, no card. Each run is still health-checked and rolls back on failure, is logged with Undo, and shows in the feed. Only you can turn this on.</p>
+      </section>
+
+      <section class="card roots-sec" id="roots"><h2>Project roots</h2>
+        <p class="small">Inside these folders the manager (or the hub, at once) approves routine write and commit requests. Push, publish, uploads, data deletes, network, live services and actions without a grant stay yours.</p>
+        <ul id="roots-list">
+          <li :for={p <- @roots} class="small root-row">{p}
+            <button type="button" class="btn sm ghost" phx-click="roots" phx-value-remove={p} id={"root-rm-" <> Integer.to_string(:erlang.phash2(p))}>Remove</button></li>
+        </ul>
+        <button :for={p <- @root_hints} type="button" class="btn sm" phx-click="roots" phx-value-path={p} id={"root-add-" <> Integer.to_string(:erlang.phash2(p))}>Approve {p}</button>
+        <form phx-submit="roots" id="roots-form">
+          <input type="text" name="path" placeholder="/absolute/path/to/project" />
+          <button class="btn sm" id="roots-add">Approve root</button>
+        </form>
       </section>
 
       <section class="card" id="presence"><h2>Presence</h2>

@@ -14,7 +14,10 @@ defmodule PoliankaWeb.PagesHubTest do
     defdelegate about, to: PoliankaWeb.Read
     def topic_settings_row("t1"), do: {:ok, %{"id" => "t1", "name" => "alpha", "title" => "Alpha", "presence" => "away",
                                                "archived" => 0, "settings" => ~s({"auto_relaunch":true})}}
+    def topic_settings_row("t2"), do: {:ok, %{"id" => "t2", "name" => "jcode", "presence" => "away", "archived" => 0,
+                                               "settings" => %{"project_roots" => [%{"path" => "/groups/karashchuk/home/karashchukl/projects/pi/jcode", "by" => "human", "at" => "x"}]}}}
     def archived_topics, do: {:ok, [%{id: "t3", name: "old", title: "Old topic", archived: true}]}
+    def table("t2", "grants"), do: {:ok, []}
     def table("t1", "grants"), do: {:ok, Application.get_env(:polianka, :pages_test_grants, [])}
     def result("r1"), do: {:ok, %{"id" => "r1", "title" => "Speedup 2x", "topic" => "t1", "session" => "n2", "summary" => "it is faster"}}
     def result(_), do: {:error, :not_found}
@@ -31,6 +34,7 @@ defmodule PoliankaWeb.PagesHubTest do
     def unarchive_topic(tid, _), do: (tell({:unarchive, tid}); {:ok, %{}})
     def set_delegation(tid, d, _), do: (tell({:delegation, tid, d}); {:ok, "c3"})
     def allow_all_actions(tid, w, _), do: (tell({:allow_all, tid, w}); {:ok, "c4"})
+    def set_project_roots(tid, l, _), do: (tell({:roots, tid, l}); {:ok, "c6"})
     def revoke_policy(pid, opts), do: (tell({:revoke, pid, opts}); {:ok, "c5"})
   end
 
@@ -125,6 +129,30 @@ defmodule PoliankaWeb.PagesHubTest do
     assert SessionModels.default_for("t2", "research") == {"haiku", nil}
     v |> element("#archive-btn") |> render_click()
     assert_received {:archive, "t1"}
+  end
+
+  test "option C: approve and remove project roots; the jcode topic shows its seed suggestion", %{conn: conn} do
+    {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t1"})
+    assert html =~ "Project roots"
+    v |> element("#roots-form") |> render_submit(%{"path" => "/groups/x/projects/pi/foo"})
+    assert_received {:roots, "t1", [%{"path" => "/groups/x/projects/pi/foo", "by" => "human", "at" => _}]}
+    assert v |> element("#roots-form") |> render_submit(%{"path" => "/tmp"}) =~ "too wide"
+    refute_received {:roots, _, _}
+
+    {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t2"})
+    j = "/groups/karashchuk/home/karashchukl/projects/pi/jcode"
+    assert html =~ j and html =~ "Approve /groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir"
+    refute html =~ "Approve " <> j <> "<"
+    v |> element("#root-rm-#{:erlang.phash2(j)}") |> render_click()
+    assert_received {:roots, "t2", []}
+    p = "/groups/karashchuk/home/karashchukl/projects/pi/polianka"
+    v |> element("#root-add-#{:erlang.phash2(p)}") |> render_click()
+    assert_received {:roots, "t2", [%{"path" => ^j}, %{"path" => ^p}]}
+  end
+
+  test "Actions.set_project_roots validates every path" do
+    assert {:error, {:bad_arg, _}} = PoliankaWeb.Actions.set_project_roots("t1", [%{"path" => "/tmp"}])
+    assert {:error, {:bad_arg, _}} = PoliankaWeb.Actions.set_project_roots("t1", ["x"])
   end
 
   test "59: topic settings delegation: start with opt-ins, show current, stop", %{conn: conn} do
