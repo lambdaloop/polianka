@@ -90,11 +90,14 @@ defmodule Polianka.Root.RuntimeRootTest do
   end
 
   test "J57: adopt with pi_name/pi_cwd hands pi_sync to the root", c do
-    Runtime.handle(c.rt, %{"op" => "adopt", "session" => "m9", "topic" => "tp", "role" => "manager", "home" => "/tmp/h9",
-                           "cwd" => "/tmp", "pi_name" => "pt", "pi_cwd" => "/tmp/pi"})
+    tmp = System.tmp_dir!()
+    home = Path.join(tmp, "h9-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(home)
+    Runtime.handle(c.rt, %{"op" => "adopt", "session" => "m9", "topic" => "tp", "role" => "manager", "home" => home,
+                           "cwd" => tmp, "pi_name" => "pt", "pi_cwd" => Path.join(tmp, "pi")})
     root = Runtime.root(c.rt, "tp")
     assert is_pid(root)
-    assert (:sys.get_state(root)).o[:pi_sync] == %{home: "/tmp/h9", cwd: "/tmp/pi", name: "pt"}
+    assert (:sys.get_state(root)).o[:pi_sync] == %{home: home, cwd: Path.join(tmp, "pi"), name: "pt"}
   end
 
   defp wait_root(rt, old, n \\ 100) do
