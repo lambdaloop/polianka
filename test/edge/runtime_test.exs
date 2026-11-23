@@ -11,7 +11,7 @@ defmodule Polianka.Edge.RuntimeTest do
     def request(id, body), do: note({:request, id, body})
     def resume(id), do: note({:resume, id})
     def note_human(id, text), do: note({:note_human, id, text})
-    def info(id), do: (note({:info, id}); %{status: :persistent_term.get({__MODULE__, :status}, :working)})
+    def info(id), do: (note({:info, id}); %{status: :persistent_term.get({__MODULE__, :status}, :working), background: :persistent_term.get({__MODULE__, :bg}, [])})
     defp note(m), do: (send(:persistent_term.get({__MODULE__, :test}), {:fake, m}); :ok)
   end
 
@@ -634,6 +634,27 @@ defmodule Polianka.Edge.RuntimeTest do
       assert %{"accepted" => true, "applies" => "now"} = Runtime.handle(rt, %{"op" => "relaunch_root", "topic" => "t1"})
       assert_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched", "payload" => %{"by" => "button"}}}, 1000
       assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "relaunch_root", "topic" => "nope"})
+    end
+
+    test "B63/B68: a deploy's restart_root relaunches a manager running bg tasks once, after they end", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      :persistent_term.put({FakeSession, :bg}, ["bg1"])
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}); :persistent_term.erase({FakeSession, :bg}) end)
+      {_, rt} = start(c, restart_poll_ms: 10)
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      # the action's restart_root dep (HostDeps.restart_root) casts this; the manager's bg task keeps it busy
+      GenServer.cast(rt, {:host_relaunch_root, "m1", "action deploy"})
+      assert_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched", "payload" => %{"by" => "action", "why" => "action deploy", "applies" => "after_turn"}}}, 1000
+      GenServer.cast(rt, {:host_relaunch_root, "m1", "action deploy"})
+      refute_receive {:stop, "m1"}, 150
+      refute_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched"}}, 10
+      # the bg task ends: the manager restarts once (stop + start with its saved state)
+      :persistent_term.put({FakeSession, :bg}, [])
+      assert_receive {:stop, "m1"}, 1000
+      assert_receive {:start, o}, 1000
+      assert o[:id] == "m1"
+      refute_receive {:stop, "m1"}, 150
     end
 
     test "a root gone past stale_after emits one topic.stale no_root row (R11)", c do

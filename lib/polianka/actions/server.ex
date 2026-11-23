@@ -13,8 +13,11 @@ defmodule Polianka.Actions.Server do
   "state unknown, check the log": it never runs an action twice. Requests may carry an
   idempotency `key` (the tool call id); a repeated key gets the first reply back.
 
-  `restart_hosts` / `restart_root` are no-ops here (a log note): Elixir session hosts and the
-  root outlive the node.
+  `restart_root` (B63/B68, TS actionsrt.ts): after a good run the `restart_root` dep relaunches
+  the topic's manager once (its session daemons hot-swap to a new binary on their own when
+  idle, so `restart_hosts` stays a log note). While the manager relaunch is pending
+  (`hold/2`), an auto/granted request or an approved card is queued behind the restart and
+  starts when it is released, never killed by it; held entries survive a node restart.
 
   Everything outside the runtime is a dep (all optional, see `@default_deps`):
   `emit.(type, node, payload, takeaway)`, `note.(sid, text, wake?)`, `manager_line.(sid, text)`,
@@ -50,6 +53,9 @@ defmodule Polianka.Actions.Server do
   ]
   @any_action "*"
   @ref_args ~w(ref sha)
+  # QueuedRec.behind of a run held for the root's restart (TS HOLD_ID)
+  @hold_id "root-restart"
+  @hold %{"id" => @hold_id, "summary" => "the root restart", "session_name" => "polianka"}
 
   # ------------------------------------------------------------------ API
 
@@ -70,6 +76,9 @@ defmodule Polianka.Actions.Server do
 
   @doc "Runs, queue and open cards (for UIs and tests)."
   def snapshot(s), do: GenServer.call(s, :snapshot, 2_500)
+
+  @doc "B68: `true` while the topic's manager relaunch is pending; `false` releases what was held."
+  def hold(s, on?), do: GenServer.cast(s, {:hold, on? == true})
 
   @doc "Prompt lines for a session mode (the actions this mode may request)."
   def prompt_lines(s, mode), do: GenServer.call(s, {:prompt_lines, mode}, 2_500)
@@ -95,7 +104,9 @@ defmodule Polianka.Actions.Server do
       grant_uses: %{},
       keys: [],
       live: %{},
-      tasks: %{}
+      tasks: %{},
+      held: false,
+      hold_release_ms: Keyword.get(opts, :hold_release_ms, 3_000)
     }
 
     # the runner process is linked: a crashed runtime never leaves a run going that it can no longer report
@@ -105,7 +116,7 @@ defmodule Polianka.Actions.Server do
 
   @impl true
   def code_change(_old, st, _extra) do
-    base = %{runs: [], queued: [], cards: %{}, grant_uses: %{}, keys: [], live: %{}, tasks: %{}, root_sid: nil, topic: nil}
+    base = %{runs: [], queued: [], cards: %{}, grant_uses: %{}, keys: [], live: %{}, tasks: %{}, root_sid: nil, topic: nil, held: false, hold_release_ms: 3_000}
     st = Map.merge(base, st)
     {:ok, %{st | deps: Polianka.Actions.Defaults.refresh(st[:deps], __MODULE__)}}
   end
@@ -140,13 +151,15 @@ defmodule Polianka.Actions.Server do
     st =
       Enum.reduce(open, st, fn r, st -> abort_run(st, r, "#{r["summary"]} ✗ aborted (the root restarted mid-run; state unknown)") end)
 
-    dropped = st.queued
+    # B68: held for a root restart: they survive it and start after it; the rest is dropped
+    {keep, dropped} = Enum.split_with(st.queued, &(&1["behind"] == @hold_id))
 
     for q <- dropped, r <- q["requesters"] || [] do
       note(st, r["sid"], "[polianka action] #{q["summary"]} was approved and queued, but the root restarted before it could start (the run ahead of it is in an unknown state). It did NOT run; check the state, then request it again.")
     end
 
-    st = %{st | queued: []}
+    st = %{st | queued: keep}
+    if keep != [], do: Process.send_after(self(), :release_held, st.hold_release_ms)
     if open != [] or dropped != [], do: save(st), else: st
   end
 
@@ -349,6 +362,11 @@ defmodule Polianka.Actions.Server do
             {q, st} = enqueue(st, sid, w, decl, values, summary, how, nil, live, nil)
             ok(st, "#{summary} is queued: #{live["summary"]} is running; it starts when that ends and you'll get a message at its start and its end. Continue other work or end your turn.", %{queued: q["id"]})
           end
+
+        st.held and (decl.approve == "auto" or granted) ->
+          {how, st} = if decl.approve == "auto", do: {"auto", st}, else: {"grant #{granted}", use_grant(st, granted, sid, summary)}
+          {q, st} = enqueue(st, sid, w, decl, values, summary, how, nil, @hold, nil)
+          ok(st, "#{summary} is queued: the root is restarting; it starts right after and you'll get a message at its start and its end. End your turn.", %{queued: q["id"]})
 
         decl.approve == "auto" ->
           {run, st} = start(st, sid, decl, values, "auto", nil, nil)
@@ -598,6 +616,10 @@ defmodule Polianka.Actions.Server do
         {_, st} = enqueue(st, sid, w, decl, values, req["summary"], how, ask["id"], live, req["decl_hash"])
         st
 
+      st.held ->
+        {_, st} = enqueue(st, sid, w, decl, values, req["summary"], how, ask["id"], @hold, req["decl_hash"])
+        st
+
       true ->
         {run, st} = start(st, sid, decl, values, how, ask["id"], nil)
 
@@ -630,13 +652,14 @@ defmodule Polianka.Actions.Server do
           "requesters" => [%{"sid" => sid, "name" => w.name, "ask" => ask}]}
 
     st = %{st | queued: st.queued ++ [q]} |> save()
-    note(st, sid, "[polianka action] #{if ask, do: "Lili approved", else: "Accepted"} #{summary}, but #{behind["summary"]} is still running (for #{behind["session_name"]}). It is queued and starts when that ends; the approval stays valid. You'll get a message at its start and its end.", false)
-    manager_line(st, sid, "[polianka action] #{summary} for #{w.name} is queued behind #{behind["summary"]}.")
+    held? = behind["id"] == @hold_id
+    note(st, sid, "[polianka action] #{if ask, do: "Lili approved", else: "Accepted"} #{summary}, but #{if held?, do: "the root is restarting right now. It is queued and starts right after the restart", else: "#{behind["summary"]} is still running (for #{behind["session_name"]}). It is queued and starts when that ends"}; the approval stays valid. You'll get a message at its start and its end.", false)
+    unless held?, do: manager_line(st, sid, "[polianka action] #{summary} for #{w.name} is queued behind #{behind["summary"]}.")
     {q, st}
   end
 
   defp drain(st, name) do
-    case if(live_run(st, name), do: nil, else: Enum.find(st.queued, &(&1["name"] == name))) do
+    case if(live_run(st, name), do: nil, else: Enum.find(st.queued, &(&1["name"] == name and not (st.held and &1["behind"] == @hold_id)))) do
       nil ->
         st
 
@@ -738,18 +761,33 @@ defmodule Polianka.Actions.Server do
     {:noreply, st}
   end
 
+  def handle_info(:release_held, st), do: {:noreply, release_held(st)}
   def handle_info(_, st), do: {:noreply, st}
+
+  @impl true
+  def handle_cast({:hold, true}, st), do: {:noreply, %{st | held: true}}
+  def handle_cast({:hold, false}, st), do: {:noreply, release_held(%{st | held: false})}
+
+  defp release_held(%{held: true} = st), do: st
+  defp release_held(st) do
+    st.queued |> Enum.filter(&(&1["behind"] == @hold_id)) |> Enum.map(& &1["name"]) |> Enum.uniq()
+    |> Enum.reduce(st, &drain(&2, &1))
+  end
 
   defp finish(st, id, decl, res) do
     run = run_by_id(st, id)
     line = Runner.outcome_line(run["summary"], res, decl.health != nil)
     append_log(run["log"], "# #{line}")
 
-    if res.ok and decl.restart_hosts != "none",
-      do: append_log(run["log"], "# restart_hosts=#{decl.restart_hosts}: no-op (Elixir session hosts outlive the node; nothing to restart)")
-
-    if res.ok and decl.restart_root,
-      do: append_log(run["log"], "# restart_root: no-op (the Elixir root outlives the node; nothing to restart)")
+    # B63: one restart per deploy: the manager relaunches once (below, last); session daemons
+    # hot-swap to a changed binary on their own when idle (no bg task), never a second restart
+    cond do
+      res.ok and decl.restart_root and decl.restart_hosts != "none" ->
+        append_log(run["log"], "# session hosts restart once, with the root relaunch (each daemon swaps when idle)")
+      res.ok and decl.restart_hosts != "none" ->
+        append_log(run["log"], "# restart_hosts=#{decl.restart_hosts}: session daemons swap to the new binary when idle")
+      true -> :ok
+    end
 
     emit(st, "intent.completed", run["session"], intent_end(run["intent"], if(res.ok, do: "ok", else: "failed")), line)
 
@@ -781,7 +819,10 @@ defmodule Polianka.Actions.Server do
     unless Enum.any?(reqs, &(&1["sid"] == st.root_sid)),
       do: manager_line(st, run["session"], "[polianka action] #{line} (requested by #{Enum.map_join(reqs, ", ", & &1["name"])}#{if post, do: "; post #{post}"}).")
 
-    drain(st, decl.name)
+    st = drain(st, decl.name)
+    # last, so the messages that report this deploy are already queued ahead of the relaunch
+    if res.ok and decl.restart_root, do: call(st, :restart_root, [run["session"], "action #{decl.name}"])
+    st
   end
 
   # ------------------------------------------------------------------ helpers

@@ -327,6 +327,17 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # B63/B68: an action with restart_root ended well; the topic's manager relaunches once
+  # (a relaunch already pending for it absorbs this one)
+  def handle_cast({:host_relaunch_root, sid, why}, st) do
+    topic = (st.sessions[sid] || %{})["topic"]
+    case is_binary(topic) && manager_of(st, topic) do
+      %{"access_pending_restart" => true} -> {:noreply, st}
+      %{} = s -> {:noreply, elem(relaunch_manager(st, s, "action", why), 1)}
+      _ -> {:noreply, st}
+    end
+  end
+
   def handle_cast({:review_settled, sid, outcome}, st), do: {:noreply, review_settled(st, sid, outcome)}
   # C17 (TS children.ts agent_start): the session ran a turn; a lost session can no longer restart afresh
   def handle_cast({:turn_started, sid}, st) do
@@ -1265,7 +1276,8 @@ defmodule Polianka.Edge.Runtime do
 
   defp wait_idle(m, sid, every, deadline) do
     case safe_info(m, sid) do
-      %{status: s} when s in [:working, :waiting_ask, :connecting] ->
+      # B63: background tasks run inside the daemon: a session running some is busy
+      %{status: s} = i when s in [:working, :waiting_ask, :connecting] or (is_map_key(i, :background) and i.background != []) ->
         if System.monotonic_time(:millisecond) < deadline, do: (Process.sleep(every); wait_idle(m, sid, every, deadline))
       _ -> :ok
     end
@@ -1284,11 +1296,16 @@ defmodule Polianka.Edge.Runtime do
         texts = s["after_restart"] || []
         st = update(st, sid, %{"after_restart" => []})
         m = mod(st)
-        run(st, fn -> start.(with_prompt(opts, st, s)); Enum.each(texts, &m.send_message(sid, &1)) end)
+        mgr? = s["role"] in ["manager", "root"]
+        run(st, fn ->
+          start.(with_prompt(opts, st, s)); Enum.each(texts, &m.send_message(sid, &1))
+          if mgr?, do: hold_actions(s["topic"], false)
+        end)
         publish(st, s, "sandbox.changed", reject_nil(%{"node" => sid, "access" => s["access"], "reason" => "access_changed",
           "profile" => opts[:sandbox] && inspect(opts[:sandbox], limit: 20)}))
         st
-      _ -> st
+      # the relaunch did not happen (session gone meanwhile): release what was held for it
+      s -> if(is_map(s) and s["role"] in ["manager", "root"], do: hold_actions(s["topic"], false)); st
     end
   end
 
@@ -1692,9 +1709,12 @@ defmodule Polianka.Edge.Runtime do
   # working manager is restarted at its turn boundary (the after_restart path)
   defp relaunch_manager(st, s, by, why \\ nil) do
     sid = s["id"]
-    working = s["status"] in @live and busy?(st, sid)
+    # B63: background tasks die with the daemon: a manager running some counts as working
+    working = s["status"] in @live and (busy?(st, sid) or match?(%{background: [_ | _]}, safe_info(mod(st), sid)))
     {applies, st} =
       if working do
+        # B68: a deploy approved while the relaunch is pending waits for it instead of dying with it
+        hold_actions(s["topic"], true)
         {"after_turn", restart_when_idle(update(st, sid, %{"access_pending_restart" => true}), sid)}
       else
         if s["status"] in @live, do: stop_fun(st.o).(sid)
@@ -1704,6 +1724,13 @@ defmodule Polianka.Edge.Runtime do
     st = if st.roots[s["topic"]] in [nil, :errored], do: ensure_root(%{st | roots: Map.delete(st.roots, s["topic"])}, st.sessions[sid]), else: st
     publish(st, st.sessions[sid] || s, "topic.relaunched", reject_nil(%{"topic" => s["topic"], "node" => sid, "by" => by, "why" => why, "applies" => applies}))
     {applies, st}
+  end
+
+  defp hold_actions(topic, on?) do
+    if is_binary(topic) and Polianka.Edge.Runtime.Hosts.actions(topic),
+      do: Polianka.Actions.Server.hold(Polianka.Edge.Runtime.Hosts.actions_name(topic), on?)
+  rescue
+    _ -> :ok
   end
 
   @root_budget 5

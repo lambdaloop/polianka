@@ -22,6 +22,7 @@ defmodule Polianka.Edge.Runtime.HostDeps do
       manager_line: &__MODULE__.manager_line/2,
       post: &__MODULE__.post/2,
       who: &__MODULE__.who/1,
+      restart_root: &__MODULE__.restart_root/2,
       # the topic's standing action grants (edge projection of grant.changed), incl. the settings all-actions grant
       grants: &Defaults.grants/1
     })
@@ -106,6 +107,12 @@ defmodule Polianka.Edge.Runtime.HostDeps do
   end
 
   def who(sid), do: call(sid, {:host_who, sid}, nil)
+
+  @doc "B63/B68: an action with `restart_root` ended well: relaunch the requester's topic manager once."
+  def restart_root(sid, why) do
+    if pid = rt(sid), do: GenServer.cast(pid, {:host_relaunch_root, sid, why})
+    :ok
+  end
 
   @doc "A watch wake for `owner`: `:delivered` when live, else `:pending_resume` (held until `owner_resumed`)."
   def wake(owner, text, _details, _mode), do: call(owner, {:host_wake, owner, text}, :pending_resume)
