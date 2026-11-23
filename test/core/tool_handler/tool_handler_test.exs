@@ -204,4 +204,13 @@ defmodule Polianka.Core.ToolHandlerTest do
     assert call(h, 20, "hub_spawn", %{"task" => "t", "name" => "worker-1"})["ok"]
   end
 
+  test "hub_spawn on the name of a live session refuses and points at hub_send", %{tmp_dir: dir} do
+    {_store, h} = start(dir)
+    assert call(h, 30, "hub_spawn", %{"task" => "first task", "name" => "dup"})["ok"]
+    res = call(h, 31, "hub_spawn", %{"task" => "a revised task", "name" => "dup"})
+    refute res["ok"]
+    assert (res["error"] || res["text"]) =~ "name_taken"
+    assert (res["error"] || res["text"]) =~ "hub_send"
+  end
+
 end

@@ -283,14 +283,28 @@ defmodule Polianka.Core.ToolHandler.Tools do
             end
 
           nil ->
+            # a name already taken by a live session (e.g. its Start card was answered a moment ago):
+            # send it the new task instead of starting a second session with the same name
+            case live_named(ctx, a["name"]) do
+              %{} = s -> {:error, "hub_spawn: name_taken: #{s["name"]} (#{s["id"]}) is already running; send it the new task with hub_send instead of spawning it again"}
+              nil -> spawn_new(ctx, a, plan, name, human_start)
+            end
+        end)
+    end
+  end
+
+  defp spawn_new(ctx, a, plan, name, human_start) do
             # G21/G22/G23 (accessrt.ts startsWithoutCard): widening starts wait for Lili's Start card
             case if(human_start, do: {:ok, "human"}, else: starts_without_card(ctx, a, plan)) do
               {:ok, _via} -> launch(ctx, a, plan, name, nil)
               {:card, reasons} -> propose(ctx, a, plan, name, nil, reasons)
             end
-        end)
-    end
   end
+
+  @ended ~w(complete completed stopped killed archived dead)
+  defp live_named(_ctx, n) when not is_binary(n) or n == "", do: nil
+  defp live_named(ctx, n),
+    do: Db.first(ctx.proj, "sessions", &(&1["name"] == n and &1["topic"] in [ctx.topic, nil] and &1["status"] not in @ended and not truthy?(&1["is_root"])))
 
   # hub_access_request (accessrt.ts request): a Lili-only access card (ask.created irreversible_class
   # "access", access op "request") plus session.access_proposed; applying an allowed request (grant on
