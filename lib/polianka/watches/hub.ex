@@ -18,7 +18,7 @@ defmodule Polianka.Watches.Hub do
   require Logger
   alias Polianka.Watches.{Core, Watch}
 
-  @vsn 1
+  @vsn 2
 
   @default_cooldown_min 15
   @max_cooldown_ms 2 * 3_600_000

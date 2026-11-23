@@ -7,7 +7,7 @@ defmodule Polianka.Watches.Watch do
   use GenServer, restart: :temporary
   alias Polianka.Watches.{Core, Step}
 
-  @vsn 1
+  @vsn 2
   @hub_timeout 15_000
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
