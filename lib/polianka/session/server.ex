@@ -967,20 +967,17 @@ defmodule Polianka.Session.Server do
   end
 
   # A relaunched daemon lost the turn in flight and every background task it ran: queue one
-  # resume follow-up (port of TS children.ts polianka.resume) naming the lost tasks and any
-  # uncommitted changes in the worktree. A dirty worktree alone resumes once per turn count.
+  # resume follow-up (port of TS children.ts polianka.resume) naming the lost tasks. Uncommitted
+  # files never trigger or appear in it (Lili: sessions often don't run in a git repo at all).
   @doc false
   def queue_resume(d, saved) do
     lost = lost_bg(saved)
-    dirty = dirty_files(d.git, d.cwd)
-    dirty_new = dirty != [] and saved["dirty_resumed"] != d.turns
     d = %{d | bg: MapSet.new()} |> Map.put(:bg_names, %{})
-    case resume_note(saved["working"] == true, lost, saved["interrupted"], if(dirty_new or saved["working"] == true or lost != [], do: dirty, else: [])) do
+    case resume_note(saved["working"] == true, lost, saved["interrupted"]) do
       nil -> d
       text ->
         text = relaunch_text(text, saved["relaunch"])
-        Metrics.event(d.id, :resume_queued, %{lost: length(lost), dirty: length(dirty)})
-        d = if dirty != [], do: Map.put(d, :dirty_resumed, d.turns), else: d
+        Metrics.event(d.id, :resume_queued, %{lost: length(lost)})
         %{d | follow_ups: :queue.in_r(%{"text" => text, "actor" => "system", "resume" => true}, d.follow_ups)}
     end
   end
@@ -1011,13 +1008,12 @@ defmodule Polianka.Session.Server do
   end
 
   @doc false
-  def resume_note(working?, lost, interrupted \\ nil, dirty) do
+  def resume_note(working?, lost, interrupted \\ nil, _dirty \\ []) do
     tool = case interrupted do %{"tool" => t} when is_binary(t) and t != "" -> t; _ -> nil end
     parts =
       [if(working?, do: "Your jcode daemon was restarted mid-turn; that turn was cut off. Continue where you left off."),
        if(working? and tool, do: "It stopped during a `#{tool}` call whose result was lost; check its effect before running it again."),
-       if(lost != [], do: "Background tasks that ran inside your daemon did not survive: #{Enum.join(lost, ", ")}. Check their logs and re-run what you still need; do not redo a side effect blindly."),
-       if(dirty != [], do: "Your worktree has uncommitted changes (#{Enum.join(Enum.take(dirty, 5), ", ")}#{if length(dirty) > 5, do: ", ..."}): finish the work and commit it, or say why it stays uncommitted.")]
+       if(lost != [], do: "Background tasks that ran inside your daemon did not survive: #{Enum.join(lost, ", ")}. Check their logs and re-run what you still need; do not redo a side effect blindly.")]
       |> Enum.reject(&is_nil/1)
     cond do
       parts == [] -> nil

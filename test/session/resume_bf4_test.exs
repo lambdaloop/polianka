@@ -28,13 +28,12 @@ defmodule Polianka.Session.ResumeTest do
     assert queued(Server.queue_resume(d(dir), %{"jsid" => "j1"})) == []
   end
 
-  test "a dirty worktree adds the note and resumes once per turn count", %{dir: dir} do
+  test "uncommitted files never resume a session or appear in the resume note", %{dir: dir} do
     File.write!(Path.join(dir, "wip.txt"), "x")
-    d1 = Server.queue_resume(d(dir), %{"jsid" => "j1"})
-    assert [%{"text" => t}] = queued(d1)
-    assert t =~ "uncommitted changes (wip.txt)"
-    assert Map.get(d1, :dirty_resumed) == 4
-    assert queued(Server.queue_resume(d(dir), %{"jsid" => "j1", "dirty_resumed" => 4})) == []
+    assert queued(Server.queue_resume(d(dir), %{"jsid" => "j1"})) == []
+    assert [%{"text" => t}] = queued(Server.queue_resume(d(dir), %{"jsid" => "j1", "working" => true}))
+    refute t =~ "uncommitted"
+    refute t =~ "wip.txt"
   end
 
   test "a TUI prompt is credited as human input for the gates" do
