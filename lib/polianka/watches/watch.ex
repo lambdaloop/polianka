@@ -5,7 +5,7 @@ defmodule Polianka.Watches.Watch do
   `Polianka.Watches.Hub` for guard accounting, the parallel budget and wake batching.
   """
   use GenServer, restart: :temporary
-  alias Polianka.Watches.Core
+  alias Polianka.Watches.{Core, Step}
 
   @vsn 1
   @hub_timeout 15_000
@@ -14,15 +14,14 @@ defmodule Polianka.Watches.Watch do
 
   @impl true
   def init(opts) do
-    st = %{w: opts[:w], hub: opts[:hub], cfg: opts[:cfg], first: Keyword.get(opts, :first_check, false), last: nil}
-    unless st.first, do: schedule(st)
-    {:ok, st}
+    st = %{w: opts[:w], hub: opts[:hub], cfg: opts[:cfg], first: Keyword.get(opts, :first_check, false), last: nil, probe: nil, waiters: [], tref: nil}
+    {:ok, if(st.first, do: st, else: schedule(st))}
   end
 
   defp now(st), do: st.cfg.now.()
 
   @impl true
-  def code_change(_old, st, _extra), do: {:ok, Map.merge(%{first: false, last: nil}, st)}
+  def code_change(_old, st, _extra), do: {:ok, Map.merge(%{first: false, last: nil, probe: nil, waiters: [], tref: nil}, st)}
 
   # the Hub is addressed by name (it may restart); a slow or restarting Hub must not kill the watch
   defp hub_call(st, msg, default) do
@@ -38,30 +37,49 @@ defmodule Polianka.Watches.Watch do
     :exit, _ -> (GenServer.cast(st.hub, {:release, self()}); false)
   end
 
-  # take a slot of the topic's parallel-check budget, waiting for one (up to ~1 min) when called synchronously
-  defp acquire(st, tries \\ 0) do
-    cond do
-      acquire1(st) -> true
-      tries >= 300 -> false
-      true -> (Process.sleep(200); acquire(st, tries + 1))
-    end
+  defp schedule(st) do
+    if st.tref, do: Process.cancel_timer(st.tref)
+    d = max(0, (st.w["checks"]["next_at"] || now(st)) - now(st))
+    # heartbeat: the Hub keeps the latest state to restart this watch if it crashes or stops checking
+    GenServer.cast(st.hub, {:beat, self(), st.w})
+    %{st | tref: Process.send_after(self(), :check, d)}
   end
 
-  defp checked(st) do
-    if acquire(st) do
-      try do
-        do_check(st)
-      after
-        GenServer.cast(st.hub, {:release, self()})
-      end
+  # the probe (the shell check and its observations) runs in a task, so the watch answers :get, :edit and
+  # :unregister while a slow check runs (hub_watches no longer drops busy watches)
+  defp try_probe(%{probe: p} = st, _retry) when p != nil, do: st
+
+  defp try_probe(st, retry) do
+    if acquire1(st) do
+      %{st | probe: Task.async(fn -> probe(st) end)}
     else
+      Process.send_after(self(), retry, if(retry == :check, do: 1000, else: 200))
       st
     end
   end
 
-  defp schedule(st) do
-    d = max(0, (st.w["checks"]["next_at"] || now(st)) - now(st))
-    Process.send_after(self(), :check, d)
+  defp probe(st) do
+    sc = scope(st)
+    st = Map.put(st, :scope, sc)
+    roots = if sc, do: sc[:roots], else: if(st.cfg.sandboxed, do: nil, else: :any)
+    w = Core.vet_log(st.w, roots, st.w["spec"]["cwd"])
+    st = %{st | w: w}
+    s = w["spec"]
+    r = run_cmd(st, s["check"], round(s["timeout"] * 1000))
+    t = now(st)
+    obs = Enum.reduce(Step.wants(w, r, t), %{result: r}, fn x, o -> Map.put(o, x, observe(st, x)) end)
+    {Map.take(w, ["log", "alerts"]), obs}
+  end
+
+  # the probe's result: apply the pure transition here, answer check_now callers, then reschedule or stop
+  defp probed(st, {wlog, obs}) do
+    GenServer.cast(st.hub, {:release, self()})
+    t = now(st)
+    {w, fx} = Step.run(Map.merge(st.w, wlog), obs, t)
+    st = apply_effects(%{st | w: w, last: obs.result, probe: nil}, fx, t)
+    for f <- st.waiters, do: GenServer.reply(f, {:ok, st.w, st.last})
+    st = %{st | waiters: [], first: false}
+    if st.w["state"] == "armed", do: {:noreply, schedule(st)}, else: {:stop, :normal, st}
   end
 
   @impl true
@@ -70,9 +88,7 @@ defmodule Polianka.Watches.Watch do
   def handle_call(:last_result, _f, st), do: {:reply, st.last, st}
 
   def handle_call({:unregister, reason, by}, _f, st) do
-    w = finish(st.w, "removed", reason, now(st))
-    st.cfg.emit.("watch.removed", w["owner"], %{"watch" => w["id"], "reason" => reason, "by" => by}, "watch #{w["name"]} removed")
-    GenServer.cast(st.hub, {:untrack, w["id"]})
+    w = remove(st, reason, by)
     {:stop, :normal, {:ok, w}, %{st | w: w}}
   end
 
@@ -96,29 +112,26 @@ defmodule Polianka.Watches.Watch do
     end
   end
 
-  def handle_call(:check_now, _f, st) do
-    st = checked(st)
-    if st.first and st.w["state"] == "armed", do: schedule(st)
-    st = %{st | first: false}
-    if st.w["state"] == "armed", do: {:reply, {:ok, st.w, st.last}, st}, else: {:stop, :normal, {:ok, st.w, st.last}, st}
+  def handle_call(:check_now, f, st), do: {:noreply, try_probe(%{st | waiters: st.waiters ++ [f]}, :check_now)}
+
+  defp remove(st, reason, by) do
+    w = finish(st.w, "removed", reason, now(st))
+    st.cfg.emit.("watch.removed", w["owner"], %{"watch" => w["id"], "reason" => reason, "by" => by}, "watch #{w["name"]} removed")
+    GenServer.cast(st.hub, {:untrack, w["id"]})
+    w
   end
 
   @impl true
-  def handle_info(:check, st) do
-    if acquire1(st) do
-      st =
-        try do
-          do_check(st)
-        after
-          GenServer.cast(st.hub, {:release, self()})
-        end
-
-      if st.w["state"] == "armed", do: (schedule(st); {:noreply, st}), else: {:stop, :normal, st}
-    else
-      Process.send_after(self(), :check, 1000)
-      {:noreply, st}
-    end
+  def handle_cast({:owner_ended, why}, st) do
+    if st.w["spec"]["on_owner_end"] == "keep" or st.w["state"] != "armed",
+      do: {:noreply, st},
+      else: {:stop, :normal, %{st | w: remove(st, "owner session #{why}", "system")}}
   end
+
+  @impl true
+  def handle_info(:check, st), do: {:noreply, try_probe(%{st | tref: nil}, :check)}
+  def handle_info(:check_now, st), do: {:noreply, if(st.waiters != [], do: try_probe(st, :check_now), else: st)}
+  def handle_info({ref, res}, %{probe: %Task{ref: ref}} = st), do: (Process.demonitor(ref, [:flush]); probed(st, res))
 
   def handle_info({:held_wakes, list}, st) do
     w = Map.put(st.w, "held_wakes", list)
@@ -132,6 +145,10 @@ defmodule Polianka.Watches.Watch do
   end
 
   def handle_info(_, st), do: {:noreply, st}
+
+  @impl true
+  def terminate(_why, %{probe: %Task{} = t}), do: Task.shutdown(t, :brutal_kill)
+  def terminate(_why, _st), do: :ok
 
   # ------------------------------------------------------------------ the check
 
@@ -173,182 +190,49 @@ defmodule Polianka.Watches.Watch do
     end
   end
 
-  defp do_check(st) do
-    sc = scope(st)
-    st = Map.put(st, :scope, sc)
-    roots = if sc, do: sc[:roots], else: if(st.cfg.sandboxed, do: nil, else: :any)
-    st = %{st | w: Core.vet_log(st.w, roots, st.w["spec"]["cwd"])}
-    w = st.w
-    t0 = now(st)
-    s = w["spec"]
-    r = run_cmd(st, s["check"], round(s["timeout"] * 1000))
-    t = now(st)
-    c = w["checks"]
-
-    c =
-      Map.merge(c, %{
-        "count" => c["count"] + 1,
-        "last_at" => Core.iso(t),
-        "last_exit" => r.exit,
-        "last_ms" => r.ms,
-        "last_excerpt" => Core.truncate(Core.clean(String.trim("#{r.stdout}#{r.stderr}")) |> String.split("\n") |> List.last() |> to_string(), 160)
-      })
-
-    w = %{w | "checks" => c, "updated_at" => Core.iso(t)}
-    st = %{st | w: w, last: r}
-    _ = t0
-
-    cond do
-      r.error -> on_error(st, r, t)
-      true -> on_ok(st, r, t)
-    end
-  end
-
-  defp next_at(w, t, s), do: put_in(w, ["checks", "next_at"], t + round(s * 1000))
-
-  defp on_error(st, r, t) do
-    w = st.w
-    e = w["alerts"]["error"]
-    backoff = min(900, max(w["spec"]["every"], (w["checks"]["backoff_s"] || 0) * 2))
-    e = %{e | "consecutive" => e["consecutive"] + 1, "since" => e["since"] || Core.iso(t)}
-    w = w |> put_in(["alerts", "error"], e) |> put_in(["checks", "backoff_s"], backoff) |> next_at(t, backoff)
-    st = %{st | w: w}
-
-    st =
-      if e["consecutive"] >= 3 and e["alerted_at"] == nil do
-        st = put_in(st.w["alerts"]["error"]["alerted_at"], Core.iso(t))
-        event(st, "error", r, "check failed to run #{e["consecutive"]} times: #{Core.truncate(String.trim(r.stderr), 120)}", t)
-      else
-        st
-      end
-
-    # A check that keeps erroring must still expire at max_runtime (TS 24c06ab).
-    check_limits(st, t)
-  end
-
-  defp on_ok(st, r, t) do
-    w = st.w
-    st =
-      if w["alerts"]["error"]["alerted_at"] do
-        st.cfg.emit.("watch.event", w["owner"], %{"watch" => w["id"], "kind" => "recovered", "digest" => nil, "pct" => nil, "eta" => nil}, "watch #{w["name"]}: check recovered")
-        st
-      else
-        st
-      end
-
-    w = st.w |> put_in(["alerts", "error"], Core.fresh_alerts()["error"]) |> put_in(["checks", "backoff_s"], 0) |> next_at(t, st.w["spec"]["every"])
-    {w, prog} = Core.update_progress(w, r, t)
-    if prog, do: (({p, tk} = prog); st.cfg.emit.("watch.event", w["owner"], p, tk))
-    st = %{st | w: w}
-
-    cond do
-      why = Core.cond_matches(w["spec"]["fail_when"], r) -> end_watch(st, "failed", r, why, t)
-      why = Core.cond_matches(w["spec"]["done_when"], r) -> end_watch(st, "done", r, why, t)
-      true -> st |> check_stall(t) |> check_idle(t) |> check_limits(t)
-    end
-  end
-
-  defp check_stall(st, t) do
+  # the extra observations a check may need (Step.wants): the log size for stalled_when, the idle metric
+  defp observe(st, :size) do
     sw = st.w["spec"]["stalled_when"]
 
-    if is_map(sw) do
-      size =
-        cond do
-          is_binary(sw["size_cmd"]) ->
-            r = run_cmd(st, sw["size_cmd"], 30_000)
-            case Integer.parse(String.trim(r.stdout)) do
-              {n, _} -> n
-              _ -> nil
-            end
+    cond do
+      is_binary(sw["size_cmd"]) ->
+        r = run_cmd(st, sw["size_cmd"], 30_000)
 
-          p = Core.log_file(st.w) ->
-            case File.stat(p) do
-              {:ok, %{size: n}} -> n
-              _ -> nil
-            end
-
-          true ->
-            nil
-        end
-
-      log = st.w["log"]
-      w = st.w
-
-      w =
-        if size != nil and size != log["size"],
-          do: w |> put_in(["log"], %{log | "size" => size, "grew_at" => Core.iso(t)}) |> put_in(["alerts", "stalled"], %{"active" => false, "since" => nil, "alerted_at" => nil}),
-          else: w
-
-      st = %{st | w: w}
-      grew = Core.parse_iso(w["log"]["grew_at"]) || t
-      a = w["alerts"]["stalled"]
-      realert = (sw["realert_after"] || 7200) * 1000
-
-      if t - grew >= sw["no_log_growth"] * 1000 and (a["alerted_at"] == nil or t - Core.parse_iso(a["alerted_at"]) >= realert) do
-        st = put_in(st.w["alerts"]["stalled"], %{"active" => true, "since" => a["since"] || Core.iso(grew), "alerted_at" => Core.iso(t)})
-        event(st, "stalled", st.last, "no log growth for #{Core.fmt_dur((t - grew) / 1000)}", t)
-      else
-        st
-      end
-    else
-      st
-    end
-  end
-
-  defp check_idle(st, t) do
-    iw = st.w["spec"]["idle_when"]
-
-    if is_map(iw) and t >= (st.w["idle_next_at"] || 0) do
-      st = put_in(st.w["idle_next_at"], t + round(iw["every"] * 1000))
-      r = run_cmd(st, iw["cmd"], 30_000)
-
-      v =
-        case Float.parse(String.trim(r.stdout)) do
-          {f, _} -> f
+        case Integer.parse(String.trim(r.stdout)) do
+          {n, _} -> n
           _ -> nil
         end
 
-      a = st.w["alerts"]["idle"]
+      p = Core.log_file(st.w) ->
+        case File.stat(p) do
+          {:ok, %{size: n}} -> n
+          _ -> nil
+        end
 
-      cond do
-        v == nil ->
-          st
-
-        if(iw["below"], do: v < iw["threshold"], else: v > iw["threshold"]) ->
-          since = Core.parse_iso(a["below_since"]) || t
-          st = put_in(st.w["alerts"]["idle"]["below_since"], Core.iso(since))
-
-          if t - since >= iw["for"] * 1000 and a["alerted_at"] == nil do
-            st = put_in(st.w["alerts"]["idle"], %{"active" => true, "since" => Core.iso(since), "alerted_at" => Core.iso(t), "below_since" => Core.iso(since)})
-            event(st, "idle", r, "metric #{v} #{if iw["below"], do: "<", else: ">"} #{iw["threshold"]} for #{Core.fmt_dur((t - since) / 1000)}", t)
-          else
-            st
-          end
-
-        true ->
-          put_in(st.w["alerts"]["idle"], Core.fresh_alerts()["idle"])
-      end
-    else
-      st
+      true ->
+        nil
     end
   end
 
-  defp check_limits(st, t) do
-    w = st.w
-    created = Core.parse_iso(w["created_at"]) || t
-    limit = created + round(w["spec"]["max_runtime"] * 1000)
+  defp observe(st, :idle), do: run_cmd(st, st.w["spec"]["idle_when"]["cmd"], 30_000)
 
-    cond do
-      t >= limit ->
-        end_watch(st, "expired", nil, "max_runtime #{Core.fmt_dur(w["spec"]["max_runtime"])} reached", t)
-
-      t >= limit - 30 * 60_000 and w["alerts"]["near_limit"]["alerted_at"] == nil ->
-        st = put_in(st.w["alerts"]["near_limit"]["alerted_at"], Core.iso(t))
-        event(st, "near_limit", nil, "max_runtime ends in #{Core.fmt_dur((limit - t) / 1000)}", t)
-
-      true ->
+  defp apply_effects(st, fx, t) do
+    Enum.reduce(fx, st, fn
+      {:recovered}, st ->
+        w = st.w
+        st.cfg.emit.("watch.event", w["owner"], %{"watch" => w["id"], "kind" => "recovered", "digest" => nil, "pct" => nil, "eta" => nil}, "watch #{w["name"]}: check recovered")
         st
-    end
+
+      {:progress, p, tk}, st ->
+        st.cfg.emit.("watch.event", st.w["owner"], p, tk)
+        st
+
+      {:event, kind, r, trigger}, st ->
+        event(st, kind, r, trigger, t)
+
+      {:end, state, r, trigger}, st ->
+        end_watch(st, state, r, trigger, t)
+    end)
   end
 
   defp end_watch(st, state, r, trigger, t) do
@@ -367,8 +251,13 @@ defmodule Polianka.Watches.Watch do
     d = Core.digest(w, kind, r, trigger, t, owner_name)
     w = Map.merge(w, %{"last_digest" => d, "last_event" => %{"kind" => kind, "at" => Core.iso(t)}})
     pg = w["progress"]
-    st.cfg.emit.("watch.event", w["owner"], %{"watch" => w["id"], "kind" => kind, "digest" => d, "pct" => pg["pct"], "eta" => pg["eta"]}, "watch #{w["name"]}: #{kind} — #{trigger}")
-    if kind in (w["spec"]["wake_on"] || []), do: GenServer.cast(st.hub, {:queue_wake, w, kind, d, self()})
+    # the wake rides on the same event as the transition (outbox row in the projection), so a restart between
+    # the two cannot lose it; the hub marks it delivered or held
+    wid = if kind in (w["spec"]["wake_on"] || []), do: "#{w["id"]}:#{kind}:#{t}"
+    p = %{"watch" => w["id"], "kind" => kind, "digest" => d, "pct" => pg["pct"], "eta" => pg["eta"]}
+    p = if wid, do: Map.put(p, "wake", wid), else: p
+    st.cfg.emit.("watch.event", w["owner"], p, "watch #{w["name"]}: #{kind} — #{trigger}")
+    if wid, do: GenServer.cast(st.hub, {:queue_wake, w, kind, d, self(), wid})
     %{st | w: w}
   end
 end

@@ -29,6 +29,13 @@ defmodule Polianka.Watches.HubTest do
   defp spec(name, extra \\ %{}), do: Map.merge(%{name: name, check: "squeue", done_when: %{regex: "DONE"}, fail_when: %{regex: "FAILED"}, wake: "look", every: 60}, extra)
   defp reg(hub, s, owner \\ "s1"), do: Watches.register(hub, s, %{owner: owner, node: owner})
 
+  test "a check command that cannot run (exit 127) does not count toward the guard" do
+    hub = start(%{run: by_cmd(%{"bad" => r("FAILED: command not found", 127)})})
+    for i <- 1..3, do: {:ok, _, _} = reg(hub, spec("f#{i}", %{check: "bad"}))
+    assert %{"default" => %{"state" => state}} = Watches.guards(hub)
+    refute state == "tripped"
+  end
+
   test "hub crash keeps armed watches and tripped guards" do
     hub = start(%{run: by_cmd(%{"squeue" => r("RUNNING"), "bad" => r("FAILED")})})
     for i <- 1..3, do: {:ok, _, _} = reg(hub, spec("f#{i}", %{check: "bad"}))
@@ -118,12 +125,13 @@ defmodule Polianka.Watches.HubTest do
     hub = start(%{run: by_cmd(%{"squeue" => r("DONE")}), wake: wake})
     {:ok, _, _} = reg(hub, spec("j"))
     assert_receive {:wake_try, "s1"}, 1000
-    assert_receive {:emit, "watch.registered", "s1", %{"state" => "done", "held_wakes" => [%{"kind" => "done"}]}, nil}, 1000
+    assert_receive {:emit, "watch.event", "s1", %{"kind" => "done", "wake" => wid}, _}, 1000
+    assert_receive {:emit, "watch.event", "s1", %{"kind" => "wake", "state" => "held", "wakes" => [^wid]}, _}, 1000
     Agent.update(mode, fn _ -> :delivered end)
     Watches.owner_resumed(hub, "s1")
     assert_receive {:wake, "s1", text, %{"kinds" => ["done"]}, _}, 5_000
     assert text =~ "DONE"
-    assert_receive {:emit, "watch.registered", "s1", %{"held_wakes" => []}, nil}
+    assert_receive {:emit, "watch.event", "s1", %{"kind" => "wake", "state" => "delivered", "wakes" => [^wid]}, _}, 1000
   end
 
   test "held wakes come back from the projection on restore" do
@@ -135,23 +143,108 @@ defmodule Polianka.Watches.HubTest do
     assert_receive {:wake, "s1", "j DONE", _, _}, 1000
   end
 
+  test "a row from before v3 (integer held_wakes, no held, no checkpoint) restores and rearms" do
+    hub = start(%{run: by_cmd(%{"squeue" => r("RUNNING")})})
+    s = Polianka.Watches.Core.normalize(spec("old"), min_every: 1)
+    row = %{"id" => "w_old", "name" => "old", "owner" => "s1", "spec" => JSON.encode!(s), "state" => "armed", "created_at" => "2026-01-01T00:00:00Z", "held_wakes" => 2}
+    assert {:ok, 1} = Watches.restore(hub, [row], [])
+    assert [%{"id" => "w_old", "state" => "armed", "held_wakes" => []}] = Watches.list(hub)
+  end
+
+  defp ev(i, type, p), do: %{"id" => "e#{i}", "topic" => "t_1", "node" => "s1", "ts" => "2026-11-10T00:00:0#{i}.000Z", "received_at" => "2026-11-10T00:00:0#{i}.000Z", "type" => type, "payload" => JSON.decode!(JSON.encode!(p))}
+
+  test "wakes survive a node restart through the outbox: the transition event opens the row, restore redelivers it" do
+    hub = start(%{run: by_cmd(%{"squeue" => r("DONE")}), wake: fn _, _, _, _ -> :pending_resume end})
+    {:ok, _, _} = reg(hub, spec("j"))
+    assert_receive {:emit, "watch.registered", "s1", w, nil}, 2000
+    assert_receive {:emit, "watch.event", "s1", %{"kind" => "done", "wake" => wid} = done, _}, 2000
+    assert_receive {:emit, "watch.event", "s1", %{"kind" => "wake", "state" => "held"} = held, _}, 2000
+    proj = Polianka.Projection.new() |> Polianka.Projection.apply(ev(1, "watch.registered", w)) |> Polianka.Projection.apply(ev(2, "watch.event", done))
+    assert [%{"id" => ^wid, "state" => "queued", "owner" => "s1", "kind" => "done"}] = Polianka.Projection.rows(proj, "watch_wakes")
+    proj = Polianka.Projection.apply(proj, ev(3, "watch.event", held))
+    assert [%{"state" => "held"} = wk] = Polianka.Projection.rows(proj, "watch_wakes")
+    # the wake bookkeeping event is not a watch transition
+    assert [%{"state" => "done", "last_kind" => "done"} = row] = Polianka.Projection.rows(proj, "watches")
+    # rows read back from SQLite carry JSON text
+    row = Map.update!(row, "spec", &JSON.encode!/1)
+    me = self()
+    hub2 = start(%{run: by_cmd(%{"squeue" => r("x")}), wake: fn o, text, d, _ -> send(me, {:wake2, o, text, d}); :delivered end})
+    assert {:ok, 0} = Watches.restore(hub2, [row], [], [wk])
+    Watches.restore(hub2, [row], [], [wk])
+    assert_receive {:wake2, "s1", text, %{"kinds" => ["done"]}}, 1000
+    assert text =~ "j — DONE"
+    assert_receive {:emit, "watch.event", "s1", %{"kind" => "wake", "state" => "delivered", "wakes" => [^wid]}, _}, 1000
+    refute_receive {:wake2, _, _, _}, 200
+    proj = Polianka.Projection.apply(proj, ev(4, "watch.event", %{"watch" => "x", "kind" => "wake", "wakes" => [wid], "state" => "delivered"}))
+    assert [%{"state" => "delivered"}] = Polianka.Projection.rows(proj, "watch_wakes")
+  end
+
+  test "a slow check does not hide the watch: get, list and edit answer while it runs" do
+    me = self()
+    run = fn
+      "slow", _, _, _ -> send(me, {:slow_started, self()}); receive(do: (:go -> r("RUNNING")))
+      cmd, _, _, _ -> by_cmd(%{"squeue" => r("RUNNING")}).(cmd, nil, nil, nil)
+    end
+
+    hub = start(%{run: run})
+    {:ok, _, _} = reg(hub, spec("s"))
+    {:ok, _} = Watches.edit(hub, "s", %{every: 120})
+    pid = GenServer.call(hub, {:lookup, "s"})
+    :sys.replace_state(pid, fn st -> put_in(st.w["spec"]["check"], "slow") end)
+    check = Task.async(fn -> Watches.check_now(hub, "s") end)
+    assert_receive {:slow_started, probe}, 1000
+    {t, ws} = :timer.tc(fn -> Watches.list(hub) end)
+    assert t < 500_000
+    assert [%{"name" => "s"}] = ws
+    assert {:ok, %{"spec" => %{"every" => 60}}} = Watches.edit(hub, "s", %{every: 60})
+    send(probe, :go)
+    assert {:ok, %{"state" => "armed"}} = Task.await(check)
+  end
+
   test "a slow host wake does not block the hub or the watches" do
     hub = start(%{run: by_cmd(%{"squeue" => r("DONE"), "q2" => r("RUNNING")}), wake: fn _, _, _, _ -> Process.sleep(5_000); :delivered end, wake_timeout_ms: 100})
     {:ok, _, _} = reg(hub, spec("a"))
     Process.sleep(60)
     {t, {:ok, _, _}} = :timer.tc(fn -> reg(hub, spec("b", %{check: "q2"})) end)
     assert t < 1_000_000
-    assert_receive {:emit, "watch.registered", "s1", %{"name" => "a", "held_wakes" => [_]}, nil}, 1000
+    assert_receive {:emit, "watch.event", "s1", %{"kind" => "wake", "state" => "held"}, _}, 1000
   end
 
-  test "a crashed watch is reported" do
+  test "a crashed watch restarts from its last heartbeat, and is removed after repeated crashes" do
     hub = start(%{run: by_cmd(%{"squeue" => r("RUNNING")})})
     {:ok, _, _} = reg(hub, spec("c"))
-    pid = GenServer.call(hub, {:lookup, "c"})
-    Process.exit(pid, :boom)
-    assert_receive {:emit, "watch.removed", "s1", %{"reason" => "watch process crashed" <> _}, _}
+
+    for _ <- 1..3 do
+      pid = GenServer.call(hub, {:lookup, "c"})
+      Process.exit(pid, :boom)
+      assert_receive {:emit, "watch.event", "s1", %{"kind" => "restarted", "digest" => "restarted after watch process crashed" <> _}, _}, 1000
+      new = GenServer.call(hub, {:lookup, "c"})
+      assert is_pid(new) and new != pid
+      assert %{"name" => "c", "state" => "armed"} = Watches.get(hub, "c")
+    end
+
+    refute_received {:emit, "watch.removed", _, _, _}
+    Process.exit(GenServer.call(hub, {:lookup, "c"}), :boom)
+    assert_receive {:emit, "watch.removed", "s1", %{"reason" => "watch process crashed" <> _}, _}, 1000
     assert_receive {:wake, "s1", text, %{"kinds" => ["error"]}, :steer}, 1000
     assert text =~ "stopped unexpectedly"
+  end
+
+  test "a watch that stops checking is killed and restarted by the overdue sweep" do
+    {now, adv} = clock()
+    hub = start(%{now: now, run: by_cmd(%{"squeue" => r("RUNNING")})})
+    {:ok, _, _} = reg(hub, spec("stuck"))
+    pid = GenServer.call(hub, {:lookup, "stuck"})
+    # a hung check: the watch process is busy and its timer never fires
+    :sys.suspend(pid)
+    send(Process.whereis(hub), :sweep)
+    Process.sleep(20)
+    assert GenServer.call(hub, {:lookup, "stuck"}) == pid
+    adv.(60_000 + 120_000 + 120_000 + 1_000)
+    send(Process.whereis(hub), :sweep)
+    assert_receive {:emit, "watch.event", "s1", %{"kind" => "restarted", "digest" => "restarted after it stopped checking" <> _}, _}, 1000
+    new = GenServer.call(hub, {:lookup, "stuck"})
+    assert is_pid(new) and new != pid and not Process.alive?(pid)
   end
 
   test "runner: timeout kills the whole process tree" do
@@ -187,7 +280,7 @@ defmodule Polianka.Watches.HubTest do
     {:ok, _, _} = reg(hub, spec("j"))
     # generous: the first check and the retries are timer-driven and slow down under a full-suite load
     for _ <- 1..3, do: assert_receive(:wake_try, 10_000)
-    assert_receive {:emit, "watch.registered", "s1", %{"state" => "done", "held_wakes" => [%{"kind" => "done"}]}, nil}, 5_000
+    assert_receive {:emit, "watch.event", "s1", %{"kind" => "wake", "state" => "held"}, _}, 5_000
     refute_received {:wake, _, _, _, _}
     Agent.update(mode, fn _ -> :ok end)
     Watches.owner_resumed(hub, "s1")
@@ -218,6 +311,32 @@ defmodule Polianka.Watches.HubTest do
     refute_received {:wake, _}
     refute_received {:wake_started, _}
     assert :sys.get_state(hub).wakes == %{}
+  end
+
+  test "a checkpoint keeps the live counters across a node restart and the downtime does not count against max_runtime" do
+    {now, adv} = clock()
+    hub = start(%{run: by_cmd(%{"squeue" => r("RUNNING")}), now: now})
+    {:ok, _, _} = reg(hub, spec("c", %{max_runtime: "2h"}))
+    assert_receive {:emit, "watch.registered", "s1", w, nil}, 1000
+    adv.(300_000)
+    {:ok, _} = Watches.check_now(hub, "c")
+    # the heartbeat carrying the new state reaches the hub just after check_now answers
+    Process.sleep(50)
+    send(Process.whereis(hub), :checkpoint)
+    assert_receive {:emit, "watch.event", "s1", %{"kind" => "checkpoint", "state" => %{"checks" => %{"count" => 2}}} = ck, _}, 1000
+    # nothing new checked: no second checkpoint
+    send(Process.whereis(hub), :checkpoint)
+    refute_receive {:emit, "watch.event", _, %{"kind" => "checkpoint"}, _}, 200
+    proj = Polianka.Projection.new() |> Polianka.Projection.apply(ev(1, "watch.registered", w)) |> Polianka.Projection.apply(ev(2, "watch.event", ck))
+    assert [%{"state" => "armed", "checkpoint" => c, "last_check_at" => last, "next_check_at" => nxt} = row] = Polianka.Projection.rows(proj, "watches")
+    assert c != nil and last != nil and nxt != nil
+    # the node was down 3 h: without the checkpoint the 2 h max_runtime would expire the watch at once
+    t = now.() + 3 * 3_600_000
+    row = Map.update!(row, "spec", &JSON.encode!/1)
+    w2 = Polianka.Watches.Core.from_row(row, t)
+    assert w2["checks"]["count"] == 2 and w2["paused_s"] == 10_800
+    assert {_, []} = Polianka.Watches.Step.limits(w2, [], nil, t)
+    assert {_, [{:end, "expired", _, _}]} = Polianka.Watches.Step.limits(Map.put(w2, "paused_s", 0), [], nil, t)
   end
 
   test "restore twice does not duplicate held wakes" do

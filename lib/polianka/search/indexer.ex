@@ -117,7 +117,7 @@ defmodule Polianka.Search.Indexer do
     end
   end
 
-  defp do_event("watch.event", %{"kind" => "progress"}, _ev), do: []
+  defp do_event("watch.event", %{"kind" => k}, _ev) when k in ["progress", "wake"], do: []
 
   defp do_event("watch.event", p, ev),
     do: [put("watch:#{ev["id"]}", "watch", ev, nil, "system", ev["takeaway"] || p["watch"], p["digest"])]

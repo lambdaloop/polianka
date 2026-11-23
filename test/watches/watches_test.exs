@@ -22,6 +22,63 @@ defmodule Polianka.WatchesTest do
       assert_raise ArgumentError, ~r/check_has_side_effects/, fn -> Core.normalize(%{name: "a", check: "rm -rf x", done_when: %{}, wake: "w"}) end
     end
 
+    test "a done or fail regex that matches empty output is refused" do
+      assert_raise ArgumentError, ~r/fail_when.regex "" matches empty output/, fn ->
+        Core.normalize(%{name: "a", check: "x", done_when: %{regex: "DONE"}, fail_when: %{regex: ""}, wake: "w"})
+      end
+
+      assert_raise ArgumentError, ~r/done_when.regex/, fn -> Core.normalize(%{name: "a", check: "x", done_when: %{regex: "(ok)?"}, wake: "w"}) end
+      assert %{"name" => "a"} = Core.normalize(%{name: "a", check: "x", done_when: %{regex: "^ok$"}, wake: "w"})
+    end
+
+    test "kind job and kind timer fill the check and rules" do
+      s = Core.normalize(%{name: "j", kind: "job", jobs: ["155417294", 155417295], host: "login1.int.janelia.org", wake: "w"})
+      assert s["check"] =~ ~s(ssh -o BatchMode=yes -o ConnectTimeout=20 login1.int.janelia.org "bjobs -a -noheader -o 'jobid stat' 155417294 155417295 2>&1")
+      assert Core.side_effect_reason(s["check"]) == nil
+      assert Core.cond_matches(s["done_when"], r("jobs 2/2 finished: active=0 done=2 exit=0 lost=0"))
+      refute Core.cond_matches(s["done_when"], r("jobs 1/2 finished: active=1 done=1 exit=0 lost=0"))
+      assert Core.cond_matches(s["fail_when"], r("jobs 2/2 finished: active=0 done=1 exit=1 lost=0"))
+      assert s["every"] == 120
+      assert_raise ArgumentError, ~r/jobs:/, fn -> Core.normalize(%{name: "j", kind: "job", jobs: ["1; rm -rf ~"], wake: "w"}) end
+      assert_raise ArgumentError, ~r/host:/, fn -> Core.normalize(%{name: "j", kind: "job", jobs: [1], host: "a b", wake: "w"}) end
+
+      t = Core.normalize(%{name: "t", kind: "timer", in: "30m", wake: "w"})
+      assert t["check"] =~ ~r/^test "\$\(date \+%s\)" -ge \d+ && echo "timer due"/
+      assert Core.cond_matches(t["done_when"], r("timer due"))
+      refute Core.cond_matches(t["done_when"], r("timer waiting until 2026"))
+      assert t["max_runtime"] >= 1800 + 3600 - 5
+      assert_raise ArgumentError, ~r/timer:/, fn -> Core.normalize(%{name: "t", kind: "timer", wake: "w"}) end
+      assert_raise ArgumentError, ~r/kind:/, fn -> Core.normalize(%{name: "t", kind: "nope", wake: "w"}) end
+    end
+
+    test "kind file: present, contains and exit-code files, run through bash" do
+      d = Path.join(System.tmp_dir!(), "wfile_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(d)
+      on_exit(fn -> File.rm_rf(d) end)
+      f = Path.join(d, "run.exit")
+      sh = fn s -> {out, _} = System.cmd("bash", ["-c", s["check"]]); %{exit: 0, stdout: out, stderr: "", ms: 1, error: false} end
+      state = fn s ->
+        o = sh.(s)
+        cond do
+          s["fail_when"] && Core.cond_matches(s["fail_when"], o) -> :failed
+          Core.cond_matches(s["done_when"], o) -> :done
+          true -> :waiting
+        end
+      end
+
+      plain = Core.normalize(%{name: "f", kind: "file", path: f, wake: "w"})
+      ex = Core.normalize(%{name: "f", kind: "file", path: f, exit_code: true, wake: "w"})
+      has = Core.normalize(%{name: "f", kind: "file", path: f, contains: "^all \\d+ epochs done", wake: "w"})
+      assert Enum.map([plain, ex, has], state) == [:waiting, :waiting, :waiting]
+      File.write!(f, "0\n")
+      assert Enum.map([plain, ex, has], state) == [:done, :done, :waiting]
+      File.write!(f, "137\n")
+      assert state.(ex) == :failed
+      File.write!(f, "log\nall 12 epochs done\n")
+      assert state.(has) == :done
+      assert_raise ArgumentError, ~r/path:/, fn -> Core.normalize(%{name: "f", kind: "file", path: "a'b", wake: "w"}) end
+    end
+
     test "side effects" do
       assert Core.side_effect_reason("squeue -u me") == nil
       assert Core.side_effect_reason("cat x > /tmp/y") == nil
@@ -90,6 +147,18 @@ defmodule Polianka.WatchesTest do
     assert [%{"name" => "job"}] = Watches.list(hub)
   end
 
+  test "register warns when the check command is broken or fail_when fires at once" do
+    hub = start(%{run: script([%{exit: 127, stdout: "", stderr: "sh: squeue: command not found", ms: 1, error: false}])})
+    {:ok, text, d} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
+    assert text =~ "check command looks broken (exit 127"
+    assert [_ | _] = d["warnings"]
+
+    hub = start(%{run: script([r("job FAILED")])})
+    {:ok, text, %{"first_check" => %{"matched" => true}}} = Watches.register(hub, %{@spec_ | name: "j2"}, %{owner: "s1", node: "s1"})
+    assert text =~ "fail_when matched on the very first check"
+    assert Watches.list(hub) == []
+  end
+
   test "done ends the watch and wakes the owner" do
     hub = start(%{run: script([r("RUNNING"), r("all DONE")])})
     {:ok, _, _} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
@@ -149,6 +218,18 @@ defmodule Polianka.WatchesTest do
     assert {:ok, "ok"} = Watches.ctl(hub, %{"op" => "reset_guard", "guard" => "default"}, nil)
     assert %{"default" => %{"state" => "ok", "kind" => "advisory", "reset" => %{"by" => "human", "via" => "web"}}} = Watches.guards(hub)
     assert {:error, _} = Watches.ctl(hub, %{"op" => "nope"}, nil)
+  end
+
+  test "a watch ends with its owner session unless on_owner_end is keep" do
+    hub = start(%{run: script([r("RUNNING")])})
+    {:ok, _, _} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
+    {:ok, _, _} = Watches.register(hub, Map.merge(@spec_, %{name: "kept", on_owner_end: "keep"}), %{owner: "s1", node: "s1"})
+    {:ok, _, _} = Watches.register(hub, %{@spec_ | name: "other"}, %{owner: "s2", node: "s2"})
+    Watches.owner_ended(hub, "s1", "completed")
+    assert_receive {:emit, "watch.removed", "s1", %{"reason" => "owner session completed", "by" => "system"}, "watch job removed"}, 1000
+    Process.sleep(50)
+    assert Watches.list(hub) |> Enum.map(& &1["name"]) |> Enum.sort() == ["kept", "other"]
+    assert_raise ArgumentError, ~r/on_owner_end/, fn -> Core.normalize(Map.merge(@spec_, %{every: 60, on_owner_end: "x"})) end
   end
 
   test "edit and unregister" do
