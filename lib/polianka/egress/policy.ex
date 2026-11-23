@@ -17,11 +17,19 @@ defmodule Polianka.Egress.Policy do
     pypi.org files.pythonhosted.org registry.npmjs.org
     conda.anaconda.org repo.anaconda.com prefix.dev *.prefix.dev
     crates.io static.crates.io index.crates.io
+    hex.pm repo.hex.pm builds.hex.pm
     github.com codeload.github.com objects.githubusercontent.com
     raw.githubusercontent.com release-assets.githubusercontent.com
     gitlab.com huggingface.co *.hf.co cdn-lfs.huggingface.co
   )
 
+  # package registries a build session reaches without asking (fetch only, no upload channel)
+  @registries ~w(
+    crates.io static.crates.io index.crates.io registry.npmjs.org repo.hex.pm hex.pm builds.hex.pm
+    pypi.org files.pythonhosted.org github.com codeload.github.com objects.githubusercontent.com
+  )
+
+  def registry_hosts, do: @registries
   def model_hosts, do: @defaults
   def read_only_hosts, do: @read_only
   def default_hosts, do: Enum.uniq(@defaults ++ @read_only)

@@ -12,6 +12,7 @@ defmodule Polianka.Core.ToolHandler.Starts do
 
   @net_rank %{"off" => 0, "hub-only" => 1, "on" => 2}
   @dev_ok [~r{^dev/specs/}, ~r{^dev/worktrees/}, ~r{^dev/sessions/[^/]+/}]
+  @git_top ~r{^\.git(/|$)}
   @protected [~r{^\.git(/|$)}, ~r{(^|/)\.git(/|$)}, ~r{^\.pi(/|$)}, ~r{^\.agents(/|$)}, ~r{(^|/)node_modules(/|$)}]
   @work_product ~r{(^|/)(scratch)(/|$)|(^|/)dev/(reports|sessions)(/|$)}
   @shared_tmp ~r{^/(var/)?tmp(/|$)}
@@ -23,12 +24,29 @@ defmodule Polianka.Core.ToolHandler.Starts do
       o[:autostart] == true -> {:ok, "test_autostart"}
       is_map(parent_access) and parent_within?(acc, parent_access, o) -> {:ok, "within_parent"}
       o[:auto_approve] == false -> {:card, ["auto-approve is off for this topic"]}
+      rooted_start?(acc, mode, role, o) -> {:ok, "project_root"}
       true ->
         case routine(acc, mode, role, o[:root] || "/", o) do
           {true, _} -> {:ok, "auto_approve_start"}
           {false, rs} -> {:card, rs}
         end
     end
+  end
+
+  @doc """
+  A start whose writes all lie inside the topic's approved project roots (or its worktree dirs;
+  a root's `.git` only with commit) and that adds no data areas, jobs, or network beyond its mode
+  template (unless the task asks for network) starts without a card. `o[:project_roots]`: the roots.
+  """
+  def rooted_start?(acc, mode, role, o) do
+    roots = o[:project_roots] || []
+    tpl = Access.template_for(mode || "research", role)
+    writes = acc["write"] || []
+    base = o[:root]
+    (roots != [] or writes != []) and is_list(writes) and
+      match?({:ok, _}, Polianka.ProjectRoots.routine_access(Map.delete(acc, "network"), roots, base, commit: acc["commit"] == true)) and
+      (rank(acc["network"]) <= rank(tpl["network"]) or o[:task_wants_network] == true) and
+      not (acc["jobs"] == true and tpl["jobs"] != true)
   end
 
   @doc "What `next` adds over `prev` (TS widening); `any` false = within."
@@ -123,7 +141,7 @@ defmodule Polianka.Core.ToolHandler.Starts do
     end
   end
 
-  defp write_problem(g, root, extra) do
+  defp write_problem(g, root, extra, commit \\ false) do
     r = String.trim_trailing(root, "/")
     cond do
       g in ["", "**", "*", "/", "."] -> "write \"#{g}\" is the whole checkout"
@@ -133,13 +151,15 @@ defmodule Polianka.Core.ToolHandler.Starts do
         if Regex.match?(~r{(^|/)\.git(/|$)}, g), do: "write #{g}: protected (git internals)"
       String.starts_with?(g, "/") and g != r and not String.starts_with?(g, r <> "/") -> "write #{g} is outside the topic root"
       String.starts_with?(g, "/") and g == r -> "write #{g} is the whole checkout"
-      true -> rel_problem(g, if(String.starts_with?(g, "/"), do: String.replace_prefix(g, r <> "/", ""), else: g))
+      true -> rel_problem(g, if(String.starts_with?(g, "/"), do: String.replace_prefix(g, r <> "/", ""), else: g), commit)
     end
   end
 
-  defp rel_problem(g, rel) do
+  defp rel_problem(g, rel, commit) do
     pre = rel |> glob_prefix() |> String.trim_trailing("/")
     cond do
+      # with commit, the checkout's own .git is part of committing (rule: commits need no ask)
+      commit and Regex.match?(@git_top, rel) -> nil
       String.starts_with?(g, "~") or String.starts_with?(g, "$") -> "write #{g}: no ~ or variables"
       pre == "" and Regex.match?(@glob, rel) -> "write #{g}: a glob with no directory prefix covers the whole checkout"
       Enum.any?(@protected, &Regex.match?(&1, rel)) -> "write #{g}: protected (git internals, runtime state, config, dependencies)"
@@ -188,7 +208,7 @@ defmodule Polianka.Core.ToolHandler.Starts do
               do: List.wrap(write_problem(g, root, extra)),
               else: ["research is read-only by template; it asks for writes (#{g})"]
           end)
-        true -> Enum.flat_map(writes, &List.wrap(write_problem(&1, root, extra)))
+        true -> Enum.flat_map(writes, &List.wrap(write_problem(&1, root, extra, acc["commit"] == true)))
       end
 
     may_write = mode != "research" and role != "reviewer"
