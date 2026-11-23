@@ -1149,6 +1149,7 @@ defmodule Polianka.Session.Server do
   defp frame(%{"ev" => "tool_done", "call_id" => cid} = ev, _st, d) do
     # the durable event carries the call's name and input so core can render the tool call
     {t, tin} = Map.pop(d.tool_in, cid)
+    tin = drop_sdk(tin, t)
     ev = ev |> Map.put_new("id", "#{d.jsid}:tool_done:#{cid}") |> put_tool(t)
     ev = if is_binary(ev["output"]), do: Map.update!(ev, "output", &Polianka.ContextRef.strip/1), else: ev
     if commit_call?(ev), do: note_commit(d)
@@ -1734,7 +1735,7 @@ defmodule Polianka.Session.Server do
   end
 
   # tool calls started and not yet returned (the gate's own call is not one)
-  defp tools_in_flight(d), do: Enum.count(d.tool_in, fn {_, t} -> t.name != "jcode_tool_gate" end)
+  defp tools_in_flight(d), do: Enum.count(d.tool_in, fn {_, t} -> t.name != "jcode_tool_gate" and not Map.get(t, :sdk, false) end)
 
   # Collect a tool call's name and input (tool_start / tool_input_delta / tool_call) for tool_done.
   @tool_in_cap 65_536
@@ -1744,9 +1745,15 @@ defmodule Polianka.Session.Server do
     t = Map.get(d.tool_in, c, %{name: nil, input: []})
     if IO.iodata_length(t.input) > @tool_in_cap, do: d, else: %{d | tool_in: Map.put(d.tool_in, c, %{t | input: [t.input, x]})}
   end
+  # an SDK callback (custom tool or gate) has jcode's own call id, not the model's tool id that
+  # tool_start/tool_done carry: it never gets a tool_done, so it is marked sdk and not counted in flight
   defp note_tool(d, %{"ev" => "tool_call", "call_id" => c, "name" => n} = ev) when is_binary(c),
-    do: %{d | tool_in: Map.put(d.tool_in, c, %{name: n, input: ev["input"]})}
+    do: %{d | tool_in: Map.put(d.tool_in, c, %{name: n, input: ev["input"], sdk: true})}
   defp note_tool(d, _), do: d
+
+  defp drop_sdk(tin, %{name: n}) when is_binary(n),
+    do: Map.reject(tin, fn {_, t} -> Map.get(t, :sdk, false) and t.name == n end)
+  defp drop_sdk(tin, _), do: tin
 
   defp put_tool(ev, nil), do: ev
   defp put_tool(ev, %{name: n, input: i}) do

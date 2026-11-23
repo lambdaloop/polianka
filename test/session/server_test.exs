@@ -330,6 +330,22 @@ defmodule Polianka.Session.ServerTest do
     assert_receive :fired, 2_000
   end
 
+  test "an SDK callback mid-turn does not hold the tool boundary until the turn ends", %{id: id, opts: opts} do
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+    me = self()
+    pid = server_pid(id)
+    :sys.replace_state(pid, fn {_, d} -> {:working, d} end)
+    send(pid, {:jcode, nil, %{"ev" => "tool_start", "call_id" => "toolu_1", "name" => "hub_access_request"}})
+    send(pid, {:jcode, nil, %{"ev" => "tool_call", "call_id" => "sdk-1", "name" => "hub_access_request", "input" => %{}}})
+    assert Server.at_tool_boundary(id, {Kernel, :send, [me, :fired]}) == :pending
+    refute_receive :fired, 100
+    send(pid, {:jcode, nil, %{"ev" => "tool_done", "call_id" => "toolu_1", "output" => "ok"}})
+    assert_receive :fired, 2_000
+    {_, d} = :sys.get_state(pid)
+    assert d.tool_in == %{}
+  end
+
   test "per-role heap caps" do
     assert Server.max_heap_words(:manager) > Server.max_heap_words(nil)
     assert Server.max_heap_words("worker") < Server.max_heap_words(nil)
