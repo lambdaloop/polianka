@@ -280,6 +280,18 @@ defmodule Polianka.Session.ServerTest do
     assert status(id) == :idle
   end
 
+  test "a Polianka tool that hangs is answered with an error before jcode's callback timeout", %{id: id, h: h, opts: opts} do
+    Application.put_env(:polianka, :tool_deadline_ms, 200)
+    on_exit(fn -> Application.delete_env(:polianka, :tool_deadline_ms) end)
+    ctx = %{session_id: id, topic: "t1", cwd: "/w", outbox: fn _ -> Process.sleep(30_000); :ok end}
+    {:ok, _} = Supervisor.start(opts ++ [tool_ctx: ctx, role: "worker"])
+    wait(fn -> status(id) == :idle end)
+    send(server_pid(id), {:jcode, nil, %{"ev" => "tool_call", "call_id" => "slow1", "name" => "hub_post", "input" => %{"takeaway" => "x"}}})
+    r = wait(fn -> Enum.find(FakeHarness.frames(h), &match?(%{"req" => "tool_result", "call_id" => "slow1"}, &1)) end)
+    assert r["error"] =~ "took longer than"
+    assert status(id) == :idle
+  end
+
   test "Option E: at_tool_boundary is :now when idle, else fires once the in-flight tool returns", %{id: id, opts: opts} do
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)

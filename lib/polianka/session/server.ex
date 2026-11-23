@@ -593,6 +593,19 @@ defmodule Polianka.Session.Server do
     {:keep_state, %{d | tool_tasks: tt}}
   end
 
+  # a Polianka tool still running near jcode's callback timeout: answer with an error now
+  def handle_event(:info, {:tool_deadline, ref, pid, name}, _st, %{tool_tasks: %{} = tt} = d) when is_map_key(tt, ref) do
+    Process.demonitor(ref, [:flush])
+    Process.exit(pid, :kill)
+    {cid, tt} = Map.pop(tt, ref)
+    require Logger
+    Logger.warning("session #{d.id}: tool #{name} still running after #{tool_deadline_ms()} ms; answered with a timeout")
+    custom_reply(d, cid, {:error, "#{name} took longer than #{div(tool_deadline_ms(), 1000)} s and was stopped; it may already have taken effect, check before retrying"})
+    {:keep_state, %{d | tool_tasks: tt}}
+  end
+
+  def handle_event(:info, {:tool_deadline, _, _, _}, _st, _d), do: :keep_state_and_data
+
   def handle_event(:info, {:DOWN, ref, :process, _, why}, _st, %{tool_tasks: %{} = tt} = d) when is_map_key(tt, ref) do
     {cid, tt} = Map.pop(tt, ref)
     custom_reply(d, cid, {:error, "tool crashed: #{inspect(why, limit: 10)}"})
@@ -748,8 +761,13 @@ defmodule Polianka.Session.Server do
   defp run_custom(d, cid, name, input) do
     ctx = (d.tool_ctx || default_ctx(d)) |> Map.put_new(:call_id, call_key(d, cid)) |> Polianka.Tools.Ctx.with_hosts()
     t = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> Polianka.Tools.call(ctx, name, input || %{}) end)
+    # backstop under jcode's 120 s callback timeout: the agent always gets an answer from us
+    Process.send_after(self(), {:tool_deadline, t.ref, t.pid, name}, tool_deadline_ms())
     %{d | tool_tasks: Map.put(d.tool_tasks || %{}, t.ref, cid)}
   end
+
+  @doc false
+  def tool_deadline_ms, do: Application.get_env(:polianka, :tool_deadline_ms, 100_000)
 
   @tool_budget_ms 9_000
   defp default_ctx(d) do
