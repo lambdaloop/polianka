@@ -29,7 +29,7 @@ defmodule Polianka.Core.Supervisor do
       # PubSub plus its store followers, own budget: a PubSub crash costs the core one
       # restart, not one per subscriber. The tool handler takes agent tool calls forwarded
       # by edges (hub_post, hub_result, ...) as one serialized writer.
-      {Polianka.Core.Bus, [Polianka.Core.ToolHandler, export_view(), rollback(), search()]},
+      {Polianka.Core.Bus, [Polianka.Core.ToolHandler, export_view(), rollback(), search(), capture()]},
       # single writer for edge events and commands (spec §9); /ws/edge conns call into it
       Polianka.EdgeLink.Core,
       {DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one, max_restarts: 100, max_seconds: 10},
@@ -61,6 +61,8 @@ defmodule Polianka.Core.Supervisor do
   end
 
   # search.db: FTS5 over events and transcripts, rebuildable, backfills once (§6.2)
+  defp capture, do: if(Application.get_env(:polianka, :capture, true), do: Polianka.Capture)
+
   defp search, do: if(Application.get_env(:polianka, :search, true), do: Polianka.Search)
 
   defp warmer, do: if(Application.get_env(:polianka, :warm_topics, true), do: Polianka.Topic.Warmer)

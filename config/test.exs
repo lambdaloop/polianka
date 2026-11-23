@@ -13,7 +13,8 @@ config :polianka, :session_backoff_base_ms, 1
 config :polianka, :runtime_dir, Path.join(System.tmp_dir!(), "pe-test-run-#{System.os_time(:millisecond)}")
 
 config :polianka, warm_topics: false,
-  search: false
+  search: false,
+  capture: false
 
 # sessions are unsandboxed in tests unless a test opts in (sandbox: true / a map)
 config :polianka, sandbox: false, egress: false
