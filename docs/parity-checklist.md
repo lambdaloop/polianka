@@ -50,7 +50,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C43 | complete_session now / after_turn (completing, finalizeComplete) | partial | visible | host-tools | done ac24db2 |
 | C44 | Pause (session.paused) | missing | visible | host-tools | done e2334e3 |
 | C46 | Reopen completed session (session.reopened) | partial | visible | host-tools | done 7d3684d (+glue runtime resume reason) |
-| C51 | Handoff (session.handoff, ho.onSettled, preparing/switching) | partial | visible | host-tools | left: handoff lives in tool_handler/root server, outside pifin files |
+| C51 | Handoff (session.handoff, ho.onSettled, preparing/switching) | done 8ca4bfc | visible | host-tools | left: handoff lives in tool_handler/root server, outside pifin files |
 | C52 | Session proposals (proposal.created / proposal_*) | partial | visible | host-tools | done a3a3020 |
 | C53 | sandbox.changed | missing | visible | host-tools | done e2334e3 |
 | C8 | session.spawned with sandbox field | partial | visible | host-tools | done 95f41e7 + glue edge access |
@@ -82,7 +82,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J16 | Thinking/reasoning deltas → transcript thinking | missing | visible | host-session | done 08d82c6 |
 | J20 | Compaction entry + compaction_end | missing | visible | host-session | done 5ac532a |
 | J22 | Context usage (tokens/window) in state | missing | visible | host-session | done 08d82c6 |
-| J29 | deliver: root custom message (c_<msg_id> dedupe, triggerTurn false=no-reply, delivered ack) | partial | visible | host-session | left: not reviewed this lane (pi root custom-message delivery) |
+| J29 | deliver: root custom message (c_<msg_id> dedupe, triggerTurn false=no-reply, delivered ack) | done 7152ea9 | visible | host-session | left: not reviewed this lane (pi root custom-message delivery) |
 | J3 | Follow-up queue (wait for turn end, first starts next turn, rest steer) | partial | visible | host-session | done 44746e9 |
 | J36 | Held/on-hold: refuse custom tools + gate while held | missing | visible | host-session | done 375007b (+glue runtime) |
 | J57 | Root: pi topic import/export sync (seed, delta, export after settle 15s) | partial | visible | host-session | done b7b0e14 (root pi_sync opts on adopt) |
