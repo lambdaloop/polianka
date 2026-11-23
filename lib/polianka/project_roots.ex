@@ -97,24 +97,53 @@ defmodule Polianka.ProjectRoots do
   @doc """
   Is an access delta (`hub_access_request` add: write, data_write, commit, jobs, job_hosts,
   network) routine inside `roots`? `{:ok, why}` or `{:error, why}`. `base` resolves relative globs.
+
+  A root's git internals (`<root>/.git/**`) count as inside only with `commit: true` (the delta's
+  or `opts[:commit]`, the session's current access). Worktree dirs (`<root>/dev/worktrees/**`,
+  `<base>/dev/worktrees/**`, `<base>/var/worktrees/**`) count as inside the topic's roots.
+  Network widening stays Lili's: package registries are reachable without it (the egress
+  proxy's defaults, `Polianka.Egress.Policy.registry_hosts/0`).
   """
-  def routine_add(add, roots, base) do
+  def routine_add(add, roots, base, opts \\ []) do
     writes = List.wrap(add["write"])
+    commit = add["commit"] == true or opts[:commit] == true
+    wt_only = writes != [] and Enum.all?(writes, &worktree_dir?(glob_dir(&1, base), roots, base))
     cond do
-      roots == [] -> {:error, "no approved project root"}
+      roots == [] and not wt_only -> {:error, "no approved project root"}
       List.wrap(add["data_write"]) != [] -> {:error, "data areas stay Lili's"}
       add["network"] not in [nil, "off"] -> {:error, "network widening stays Lili's"}
       add["jobs"] == true or List.wrap(add["job_hosts"]) != [] -> {:error, "jobs stay Lili's"}
-      (bad = Enum.reject(writes, &inside?(glob_dir(&1, base), roots))) != [] -> {:error, "#{hd(bad)} is outside the approved project roots"}
+      (bad = Enum.reject(writes, &rooted?(glob_dir(&1, base), roots, base, commit))) != [] ->
+        {:error, "#{hd(bad)} is outside the approved project roots#{if git?(glob_dir(hd(bad), base)), do: " (git internals need commit)", else: ""}"}
+      roots == [] -> {:ok, "inside the topic's worktree dirs"}
       true -> {:ok, "inside approved project roots #{Enum.join(roots, ", ")}"}
     end
   end
 
   @doc "A whole access profile (a start card's proposed access) is routine inside `roots`."
-  def routine_access(acc, roots, base) do
+  def routine_access(acc, roots, base, opts \\ []) do
     acc = if is_map(acc), do: acc, else: %{}
-    routine_add(Map.take(acc, ~w(write data_write jobs job_hosts network)), roots, base)
+    routine_add(Map.take(acc, ~w(write data_write jobs job_hosts network commit)), roots, base, opts)
   end
+
+  @doc "`dir` is inside a root (git internals only with `commit`) or a topic worktree dir."
+  def rooted?(dir, roots, base, commit \\ true)
+  def rooted?(dir, roots, base, commit) when is_binary(dir) do
+    worktree_dir?(dir, roots, base) or (inside?(dir, roots) and (commit or not git?(dir)))
+  end
+  def rooted?(_, _, _, _), do: false
+
+  @doc "Worktree dirs: `<root>/dev/worktrees/**` of each root and `<base>/{dev,var}/worktrees/**` of the topic folder."
+  def worktree_dir?(dir, roots, base) when is_binary(dir) do
+    b = if is_binary(base) and String.starts_with?(base, "/"), do: [Path.expand(base)], else: []
+    wts = Enum.map(roots ++ b, &Path.join(&1, "dev/worktrees")) ++ Enum.map(b, &Path.join(&1, "var/worktrees"))
+    not PathSafe.dotdot?(dir) and String.starts_with?(dir, "/") and not blocked?(Path.expand(dir)) and
+      Enum.any?(wts, &PathSafe.under?(Path.expand(dir), &1))
+  end
+  def worktree_dir?(_, _, _), do: false
+
+  defp git?(dir) when is_binary(dir), do: Regex.match?(~r{(^|/)\.git(/|$)}, dir)
+  defp git?(_), do: false
 
   # ------------------------------------------------------------------ live state (option D adapter)
 

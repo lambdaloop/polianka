@@ -1682,7 +1682,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   # "auto (project root)" so the edge applies it exactly as Lili's Allow; anything else stays her card
   defp auto_access(ctx, me, name, cur, add, open, why) do
     {roots, base} = topic_roots(ctx)
-    with {:ok, bounds} <- Polianka.ProjectRoots.routine_add(add, roots, base),
+    with {:ok, bounds} <- Polianka.ProjectRoots.routine_add(add, roots, base, commit: g(cur, "commit") == true),
          {:ok, evs, %{"details" => %{"ask" => id} = det}} <- access_card(ctx, me, name, cur, add, open, why, "continue: allowed by the project root") do
       by = Polianka.ProjectRoots.auto_by()
       cmd = %{"op" => "answer_ask", "session" => ctx.session, "topic" => ctx.topic, "ask" => id, "option" => "allow", "args" => %{"actor" => by, "via" => "project_root"}}
@@ -1733,12 +1733,13 @@ defmodule Polianka.Core.ToolHandler.Tools do
     {roots, base} = topic_roots(ctx)
     acc = ask["access"] || %{}
     cond do
-      roots == [] or ask["status"] != "open" or ask["irreversible_class"] != "access" -> {:error, nil}
+      ask["status"] != "open" or ask["irreversible_class"] != "access" -> {:error, nil}
       true ->
         kind = if acc["op"] == "request", do: "request", else: "start"
-        res = if kind == "request", do: Polianka.ProjectRoots.routine_add(acc["add"] || %{}, roots, base),
+        res = if kind == "request", do: Polianka.ProjectRoots.routine_add(acc["add"] || %{}, roots, base, commit: g(acc["current"], "commit") == true),
                 else: Polianka.ProjectRoots.routine_access(acc["proposed"], roots, base)
         cond do
+          roots == [] and not match?({:ok, _}, res) -> {:error, nil}
           opt not in @approve[kind] -> {:error, "on a #{kind} card the manager may answer #{Enum.join(@approve[kind], " or ")} (edits and other options are Lili's)"}
           opt in ~w(cancel deny) -> chk(kind, "declining is always within bounds", "access", acc["session"])
           match?({:ok, _}, res) -> chk(kind, elem(res, 1), "access", acc["session"])
@@ -1850,6 +1851,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     Polianka.Core.ToolHandler.Starts.without_card(plan.access || %{}, plan.mode, plan.role, parent_acc, %{
       auto_approve: set["auto_approve_starts"] != false,
       root: root,
+      project_roots: Polianka.ProjectRoots.paths(set),
       extra_roots: Polianka.Core.ToolHandler.Starts.routine_roots(set["routine_roots"], System.get_env("HOME")),
       task_wants_network: Regex.match?(~r/\b(internet|download|web|network|fetch|pip install|npm install|http)/i, task)
     })

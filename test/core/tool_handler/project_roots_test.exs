@@ -102,4 +102,31 @@ defmodule Polianka.Core.ToolHandler.ProjectRootsTest do
     assert text(r) =~ "no delegation is active"
     assert Db.get(ToolHandler.projection(h), "asks", "ask_u")
   end
+
+  test "a build spawn writing inside the root launches at once (no Start card)", %{h: h} do
+    r = call(h, 1, "hub_spawn", %{"task" => "fix the crate", "name" => "wake", "mode" => "build",
+                                    "access" => %{"write" => ["crates/**", "tests/**"], "commit" => true}}, @root)
+    assert r["ok"], inspect(r)
+    assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
+    refute Enum.any?(Map.values(ToolHandler.projection(h).tables["asks"] || %{}), &(&1["status"] == "open"))
+  end
+
+  test "with commit, the root's .git is inside: a request for it is allowed at once", %{h: h, folder: folder} do
+    kid = spawn_kid(h, 1)
+    r = call(h, 2, "hub_access_request", %{"add" => %{"write" => [folder <> "/.git/**"], "commit" => true}, "why" => "commit"}, kid)
+    assert text(r) =~ "Allowed at once", inspect(r)
+  end
+
+  test "a card the manager approves is no longer open for Lili", %{h: h, folder: folder, store: store} do
+    kid = spawn_kid(h, 1)
+    inject(h, "ask.created", %{"id" => "ask_m", "node" => kid, "session" => kid, "irreversible_class" => "access", "status" => "open",
+                               "access" => %{"op" => "start", "session" => kid, "proposed" => %{"write" => [folder <> "/**"], "network" => "off"}},
+                               "options" => [%{"id" => "start"}, %{"id" => "cancel"}], "takeaway" => "start?"}, kid)
+    r = call(h, 2, "hub_approve", %{"ask" => "ask_m", "option" => "start"}, @root)
+    assert r["ok"], inspect(r)
+    d = Enum.filter(events(store), &(&1["type"] == "approval.delegated"))
+    assert [_] = d
+    send(h, {:appended, @topic, d})
+    assert Db.get(ToolHandler.projection(h), "asks", "ask_m")["status"] == "answered"
+  end
 end

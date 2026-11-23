@@ -1046,6 +1046,19 @@ defmodule Polianka.Topic.Server do
     _, _ -> false
   end
 
+  defp native_record(st, ask, aid, option, args, cmd) do
+    ans =
+      %{"option" => option && to_string(option), "text" => args["text"], "actor" => cmd["actor"] || "human", "via" => cmd["via"] || "web", "at" => now_iso()}
+      |> then(fn m -> if args["answers"], do: Map.put(m, "answers", args["answers"]), else: m end)
+
+    ev = build(st, %{type: "ask.answered", node: ask["node"] || cmd["node"], payload: %{"ask" => aid, "answer" => ans}}, "hub")
+
+    case do_append(st, [ev]) do
+      {:ok, _, st} -> gate_answer(st, ask, ans, put_in(cmd, ["args", "ask_record"], ask_record(ask)))
+      {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
+    end
+  end
+
   # A TS root records ask.answered itself (asks.ts answer). On a native topic the hub owns the
   # card, so it checks the answer and records it before the edge delivers the text to the session.
   defp native_answer(%{native: nil} = st, cmd), do: {:ok, st, cmd}
@@ -1059,19 +1072,12 @@ defmodule Polianka.Topic.Server do
 
     cond do
       ask == nil -> {:ok, st, cmd}
+      # approval.delegated closed the card for Lili; the delegated answer itself is still delivered
+      ask["status"] == "answered" and is_map(ask["answer"]) and ask["answer"]["pending"] == true and
+          to_string(option) == to_string(ask["answer"]["option"]) -> native_record(st, ask, aid, option, args, cmd)
       ask["status"] != "open" -> {:refused, {:already_answered, ask["status"]}, st}
       option != nil and ids != [] and to_string(option) not in ids -> {:refused, {:invalid_option, ids}, st}
-      true ->
-        ans =
-          %{"option" => option && to_string(option), "text" => args["text"], "actor" => cmd["actor"] || "human", "via" => cmd["via"] || "web", "at" => now_iso()}
-          |> then(fn m -> if args["answers"], do: Map.put(m, "answers", args["answers"]), else: m end)
-
-        ev = build(st, %{type: "ask.answered", node: ask["node"] || cmd["node"], payload: %{"ask" => aid, "answer" => ans}}, "hub")
-
-        case do_append(st, [ev]) do
-          {:ok, _, st} -> gate_answer(st, ask, ans, put_in(cmd, ["args", "ask_record"], ask_record(ask)))
-          {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
-        end
+      true -> native_record(st, ask, aid, option, args, cmd)
     end
   end
 
