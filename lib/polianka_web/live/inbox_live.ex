@@ -335,16 +335,17 @@ defmodule PoliankaWeb.InboxLive do
         </div>
       </div>
 
-      <p :if={@decide == [] and @approve == [] and @problems == []} class="empty muted">Nothing needs you.</p>
+      <p :if={@decide == [] and @approve == [] and @problems == [] and @assumed == []} class="empty muted">Nothing needs you.</p>
 
-      <section :if={@assumed != []} id="nd-assumed" class="nd-dim">
-        <div class="nd-h">Decided for you today</div>
+      <%!-- R13: an ask with no answer in 10 min went ahead with its recommendation; it stays open here until she keeps or changes it --%>
+      <section :if={@assumed != []} id="nd-assumed" class="nd-went">
+        <div class="nd-h">Went ahead without an answer</div>
         <div :for={it <- @assumed} class="nd-line" id={"ii-#{it["id"]}"}>
           <span class="nd-t" title={it["takeaway"]}>{it["takeaway"]}</span>
           <span class="nd-who">{it["node_name"]}</span>
           <button class="btn sm" phx-click="keep" phx-value-iid={it["id"]} phx-value-lid={it["source_id"]}
             phx-value-tid={it["topic"]} id={"keep-#{it["id"]}"} title="That's fine: keep it as my answer">✓ Fine</button>
-          <a :if={it["node"]} class="nd-undo" href={"/n/#{it["node"]}"}>Undo ›</a>
+          <a :if={it["node"]} class="nd-undo" href={"/n/#{it["node"]}"}>change ›</a>
         </div>
       </section>
 

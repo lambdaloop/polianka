@@ -11,7 +11,7 @@ defmodule Polianka.Root.PromptsRt do
 
   Times print in UTC (the TS prints the host's local HH:MM).
   """
-  alias Polianka.Root.{Access, Ledger, PromptCompose, PromptKinds, Text}
+  alias Polianka.Root.{Access, Ledger, PromptCompose, PromptKinds}
 
   def child(st, sid), do: Enum.find(st["children"] || [], &(&1["id"] == sid))
   def node_name(st, sid), do: (child(st, sid) || %{})["name"] || sid
@@ -74,34 +74,10 @@ defmodule Polianka.Root.PromptsRt do
     :io_lib.format("~2..0B:~2..0B", [h, m]) |> IO.iodata_to_binary()
   end
 
-  def presence_section(st, sid) do
-    p = st["presence"] || %{}
-    forced = p["forced"]
-    now = st["now"]
-
-    f =
-      if is_map(forced) and (forced["until"] in [nil, ""] or (Text.parse_iso_ms(forced["until"]) || 0) > now),
-        do: forced, else: nil
-
-    until =
-      if f && f["until"] not in [nil, ""],
-        do: f["until"] |> Text.parse_iso_ms() |> local_hhmm(st["utc_offset_min"]),
-        else: "further notice"
-
-    ping = st["presence_ping_at"]
-    present = !!p["present"] or (is_integer(ping) and is_integer(now) and now - ping < 300_000)
-    text =
-      cond do
-        f && f["state"] == "away" -> ~s|Lili is AWAY until #{until} by her choice ("don't ask me").|
-        f && f["state"] == "present" -> "Lili asked to be consulted until #{until}: ask about meaningful decisions instead of assuming."
-        present -> "Lili is PRESENT: answers come quickly; keep turns short."
-        true -> "Lili is AWAY: expect answers in hours."
-      end
-
-    text = text <> " Autonomy #{String.upcase(to_string((st["autonomy"] || %{})[sid] || "assume"))}."
-    c = if sid != st["root_sid"], do: child(st, sid)
-    if c && c["mode"] == "studio" && not present, do: text <> " Studio: finish and post the current version, then stop.", else: text
-  end
+  # R13: no present/away modes and no autonomy levels; the section only states the ask timeout
+  def presence_section(_st, _sid),
+    do: "Every ask waits up to 10 min for Lili's answer. After that, a reversible ask goes ahead with your recommendation " <>
+          "(you get a message; she can still change it, and then you redo what depended on it). Irreversible actions keep waiting."
 
   @doc "The per-turn sections (TS recomposes the manager's prompt every turn): ledger card with obligations, and presence."
   def dynamic_for(st, sid),

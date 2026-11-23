@@ -293,7 +293,7 @@ defmodule Polianka.Root.OblTest do
       do: %{"id" => id, "session" => "mgr", "status" => "open", "takeaway" => "q #{id}", "recommended" => "a",
             "options" => [%{"id" => "a", "label" => "A"}], "created_at" => DateTime.to_iso8601(DateTime.from_unix!(created_ms, :millisecond))}
 
-    test "an ask created while away converts on a later sweep once 10 min old, exactly once", %{dir: dir} do
+    test "R13: an ask converts on a later sweep once 10 min old, exactly once, present or not", %{dir: dir} do
       t0 = 1_800_000_000_000
       clock = :atomics.new(1, [])
       :atomics.put(clock, 1, t0)
@@ -317,12 +317,11 @@ defmodule Polianka.Root.OblTest do
       Process.sleep(100)
       refute_received {:emitted, "ask.answered", _, _}
 
-      # present again: the sweep leaves new asks alone
+      # R13: presence plays no part: present, an old ask still goes ahead
       Server.put_view(s, %{"presence" => %{"present" => true}})
       Agent.update(agent, fn _ -> [ask("q2", t0)] end)
       send(s, :sweep)
-      Process.sleep(100)
-      refute_received {:emitted, "ask.answered", _, _}
+      assert_receive {:emitted, "ask.answered", "mgr", %{"ask" => "q2"}}, 2_000
       GenServer.stop(s)
     end
   end

@@ -102,7 +102,7 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
     id1 = Db.first(proj(h), "results", &(&1["node"] == kid))["id"]
     assert call(h, 3, "hub_result", %{"claim" => "better take", "supersedes" => id1}, kid)["ok"]
     assert call(h, 4, "hub_post", %{"takeaway" => "a side note"}, kid)["ok"]
-    a = call(h, 5, "hub_ask", %{"takeaway" => "which way?", "options" => [%{"label" => "a"}, %{"label" => "b"}]}, kid)
+    a = call(h, 5, "hub_ask", %{"takeaway" => "which way?", "options" => [%{"id" => "a", "label" => "a"}, %{"id" => "b", "label" => "b"}], "recommended" => "a"}, kid)
     assert a["ok"], inspect(a)
     assert call(h, 6, "report_update", %{"result" => "done"}, kid)["ok"]
     assert call(h, 7, "contact_parent", %{"reason" => "done", "message" => "x"}, kid)["ok"]

@@ -1,12 +1,12 @@
 ---
 id: modes/studio
-version: 6
+version: 7
 applies_to: {mode: studio}
 ---
 # Mode: studio
 You are working live with Lili. Keep turns short: make one version, post it with `hub_studio{op:"version"}`, then stop and wait for her reaction.
 - Edit the files your access allows; Lili can undo each turn. Commit only when asked: `git commit -m "<one line>" -- <your files>` (no trailers, never push). Files another session is editing are blocked: leave them.
-- Never start long autonomous work, and never assume: if she's away, finish the version you're on, post it and end your turn.
+- Never start long autonomous work: finish the version you're on, post it and end your turn.
 - Show alternatives as separate versions so she can compare them side by side; say in one line what changed.
 - Studio covers figures, viewers, curation, design dialogue, Q&A and writing. Use the sections below that fit the work.
 
