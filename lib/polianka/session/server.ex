@@ -50,7 +50,7 @@ defmodule Polianka.Session.Server do
   @continue_text "[polianka] Your context was compacted while you were working and your turn stopped with nothing to resume it. Continue your task from where you left off; verify the current state before repeating any side effect."
   @hold_gate "On hold, waiting for Lili. End your turn."
   @hold_tool "On hold. Wait for the manager to resume this session."
-  @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change launch_failed compaction status subagent_reconcile)
+  @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change launch_failed compaction status subagent_reconcile guard_decision)
 
   defmodule Data do
     @moduledoc false
@@ -539,9 +539,10 @@ defmodule Polianka.Session.Server do
 
   def handle_event({:timeout, :continue}, _seq, _st, _d), do: :keep_state_and_data
 
-  def handle_event(:info, {:gate_done, cid, t0, decision}, _st, d) do
-    gate_reply(d, cid, t0, decision, :tracked)
-    :keep_state_and_data
+  def handle_event(:info, {:gate_done, cid, t0, decision}, st, d), do: handle_event(:info, {:gate_done, cid, t0, decision, %{}}, st, d)
+
+  def handle_event(:info, {:gate_done, cid, t0, decision, gi}, _st, d) do
+    {:keep_state, gate_reply(d, cid, t0, decision, :tracked, gi)}
   end
 
   # a Polianka tool finished (Task.Supervisor.async_nolink): answer jcode
@@ -856,9 +857,9 @@ defmodule Polianka.Session.Server do
   # ------------------------------------------------------------ frames
 
   # J36 (TS jcode-host held): on hold, the gate and custom tools refuse so the turn ends
-  defp frame(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => cid}, _st, %{on_hold: true} = d) do
-    gate_reply(d, cid, System.monotonic_time(:microsecond), {:block, @hold_gate}, :plain)
-    {:keep_state, d}
+  defp frame(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => cid} = ev, _st, %{on_hold: true} = d) do
+    gi = Map.put(gate_info(ev["input"]), "check", "hold")
+    {:keep_state, gate_reply(d, cid, System.monotonic_time(:microsecond), {:block, @hold_gate}, :plain, gi)}
   end
 
   defp frame(%{"ev" => "tool_call", "call_id" => cid, "name" => name}, _st, %{on_hold: true} = d) when name not in @ask_tools do
@@ -875,11 +876,11 @@ defmodule Polianka.Session.Server do
         git = d.git
         Task.Supervisor.start_child(Polianka.Tasks, fn ->
           dec = safe_decide(fn -> Guard.decide_tracked(policy, path, git_tracked(git, path)) end)
-          send(me, {:gate_done, cid, t0, dec})
+          send(me, {:gate_done, cid, t0, dec, gate_info(inp)})
         end)
-      dec -> gate_reply(d, cid, t0, dec, :plain)
+        {:keep_state, d}
+      dec -> {:keep_state, gate_reply(d, cid, t0, dec, :plain, gate_info(inp))}
     end
-    {:keep_state, d}
   end
 
   defp frame(%{"ev" => "tool_call", "name" => name, "call_id" => cid} = ev, _st, d) when name in @ask_tools do
@@ -1622,7 +1623,26 @@ defmodule Polianka.Session.Server do
     {:keep_state, d}
   end
 
-  defp gate_reply(d, cid, t0, decision, kind) do
+  # X7: the gated call (tool, call id, command or path) a guard.decision names
+  defp gate_info(inp) when is_map(inp) do
+    i = if is_map(inp["input"]), do: inp["input"], else: %{}
+    cmd = Enum.find_value(~w(command code path file_path), "", fn k -> if is_binary(i[k]), do: i[k] end)
+    %{"tool" => inp["tool"], "tool_call_id" => inp["tool_call_id"] || inp["call_id"], "cmd" => cmd}
+  end
+
+  defp gate_info(_), do: %{}
+
+  @doc false
+  # X7 (TS guardrt emitDecision / root holdOrReadOnly): a blocked gate call as a guard_decision link event
+  def guard_decision_event(sid, gi, why) do
+    cmd = gi["cmd"] || ""
+    check = gi["check"] || "policy"
+    %{"ev" => "guard_decision", "sid" => sid, "id" => "#{sid}:guard:#{System.unique_integer([:positive])}",
+      "tool" => gi["tool"], "tool_call_id" => gi["tool_call_id"], "check" => check, "decision" => "blocked",
+      "cmd_excerpt" => String.slice(cmd, 0, 200), "reason" => why}
+  end
+
+  defp gate_reply(d, cid, t0, decision, kind, gi \\ %{}) do
     decision = case decision do
       :allow -> :allow
       {:block, w} when is_binary(w) -> {:block, w}
@@ -1637,6 +1657,7 @@ defmodule Polianka.Session.Server do
     Metrics.gate(d.id, kind, us)
     {dec, why} = case decision do :allow -> {"allow", nil}; {:block, r} -> {"block", r} end
     Metrics.event(d.id, :gate_decision, %{decision: dec, reason: why, kind: kind, us: us})
+    if dec == "block", do: fanout(d, guard_decision_event(d.id, gi, why)), else: d
   end
 
   # git ls-files under coreutils timeout (<3 s): the OS kills a hung git.

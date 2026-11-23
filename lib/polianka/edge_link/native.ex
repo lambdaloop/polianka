@@ -293,6 +293,18 @@ defmodule Polianka.EdgeLink.Native do
        "payload" => %{"node" => sid, "live" => List.wrap(p["live"]), "at" => p["at"] || ts(ev, p), "reason" => p["reason"]}}]
   end
 
+  # X7 (TS guardrt emitDecision, root holdOrReadOnly): a blocked tool-gate call
+  def protocol_events(%{"type" => "guard_decision", "payload" => %{"sid" => sid} = p} = ev) when is_binary(sid) do
+    tool = if is_binary(p["tool"]), do: p["tool"], else: ""
+    reason = text(p["reason"] || "blocked")
+    check = p["check"] || "policy"
+    [%{"node" => sid, "ts" => ts(ev, p), "type" => "guard.decision", "id" => pid("guard.decision", ev["id"] || p["id"]),
+       "takeaway" => truncate("blocked #{tool}: #{reason}", 200),
+       "payload" => %{"node" => sid, "tool" => tool, "tool_call_id" => p["tool_call_id"], "check" => check, "class" => nil,
+                     "targets" => [], "decision" => p["decision"] || "blocked", "ask" => nil, "cmd_excerpt" => p["cmd_excerpt"] || "",
+                     "why" => %{"summary" => truncate(reason, 300), "by" => "rule", "rule" => check}}}]
+  end
+
   def protocol_events(_), do: []
 
   # C33 (TS children.onSettled): a turn that did not reach its parent itself (contact_parent) reports
