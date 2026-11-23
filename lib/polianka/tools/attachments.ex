@@ -1,0 +1,120 @@
+defmodule Polianka.Tools.Attachments do
+  @moduledoc """
+  Local-path attachments for hub_post / hub_result (TS content.ts prepareAttachments).
+
+  Each attachment (a path string or a map with `path`/`url`) is resolved against the
+  session cwd, must be a regular file, must not sit inside the polianka config dir (it
+  holds the hub token), and files up to 50 MiB are uploaded to the edge blob store
+  (`ctx[:put_blob]` or `Polianka.EdgeLink.Client.put_blob/2`). URL-only entries become links.
+  """
+  @max_blob 50 * 1024 * 1024
+
+  @kinds %{
+    ".png" => {"image", "image/png"}, ".jpg" => {"image", "image/jpeg"}, ".jpeg" => {"image", "image/jpeg"},
+    ".gif" => {"image", "image/gif"}, ".webp" => {"image", "image/webp"}, ".svg" => {"image", "image/svg+xml"},
+    ".mp4" => {"video", "video/mp4"}, ".webm" => {"video", "video/webm"}, ".mov" => {"video", "video/quicktime"},
+    ".csv" => {"table", "text/csv"}, ".tsv" => {"table", "text/tab-separated-values"},
+    ".parquet" => {"table", "application/vnd.apache.parquet"},
+    ".diff" => {"diff", "text/x-diff"}, ".patch" => {"diff", "text/x-diff"},
+    ".html" => {"html", "text/html"}, ".htm" => {"html", "text/html"}, ".md" => {"markdown", "text/markdown"}
+  }
+
+  @spec prepare(map, map) :: {:ok, map} | {:error, String.t()}
+  def prepare(ctx, %{"attachments" => list} = args) when is_list(list) and list != [] do
+    Enum.reduce_while(list, {:ok, []}, fn a, {:ok, acc} ->
+      case one(ctx, a) do
+        {:ok, x} -> {:cont, {:ok, [x | acc]}}
+        e -> {:halt, e}
+      end
+    end)
+    |> case do
+      {:ok, out} -> {:ok, Map.put(args, "attachments", Enum.reverse(out))}
+      e -> e
+    end
+  end
+
+  def prepare(_ctx, args), do: {:ok, args}
+
+  defp one(ctx, p) when is_binary(p), do: one(ctx, %{"path" => p})
+
+  defp one(_ctx, %{"url" => u} = a) when is_binary(u) and not is_map_key(a, "path"),
+    do: {:ok, a |> Map.put_new("kind", "link") |> Map.put("meta", Map.merge(a["meta"] || %{}, %{"url" => u}))}
+
+  defp one(ctx, %{"path" => p} = a) when is_binary(p) do
+    abs = Path.expand(String.trim_leading(p, "@"), ctx[:cwd] || File.cwd!())
+    real = realpath(abs)
+
+    cond do
+      not File.regular?(real) -> {:error, "attachment_missing:#{p}"}
+      in_config_dir?(ctx, real) -> {:error, "attachment_refused:#{p} (the polianka config dir holds the hub token)"}
+      true -> file(ctx, a, p, real)
+    end
+  end
+
+  # already-prepared (blob/local_path) or unknown shapes pass through
+  defp one(_ctx, a), do: {:ok, a}
+
+  defp file(ctx, a, p, real) do
+    {kind, mime} = kind(real)
+    %{size: size} = File.stat!(real)
+
+    base =
+      a
+      |> Map.delete("path")
+      |> Map.merge(%{"local_path" => real, "kind" => a["kind"] || kind, "mime" => a["mime"] || mime, "bytes" => size})
+      |> Map.put_new("name", Path.basename(real))
+
+    if size <= @max_blob do
+      case upload(ctx, File.read!(real)) do
+        {:ok, %{"sha256" => h}} -> {:ok, Map.put(base, "blob", "sha256:" <> h)}
+        :skip -> {:ok, base}
+        {:error, e} -> {:error, "attachment_upload_failed:#{p}: #{inspect(e)}"}
+        other -> {:error, "attachment_upload_failed:#{p}: #{inspect(other)}"}
+      end
+    else
+      {:ok, base}
+    end
+  end
+
+  defp upload(ctx, bytes) do
+    client = ctx[:client] || Polianka.EdgeLink.Client
+
+    cond do
+      is_function(ctx[:put_blob], 1) -> ctx.put_blob.(bytes)
+      is_atom(client) and Process.whereis(client) != nil -> Polianka.EdgeLink.Client.put_blob(client, bytes)
+      is_pid(client) and Process.alive?(client) -> Polianka.EdgeLink.Client.put_blob(client, bytes)
+      true -> :skip
+    end
+  end
+
+  defp kind(path) do
+    if String.ends_with?(String.downcase(path), ".vl.json"),
+      do: {"plot", "application/vnd.vegalite+json"},
+      else: Map.get(@kinds, String.downcase(Path.extname(path)), {"file", "application/octet-stream"})
+  end
+
+  defp in_config_dir?(ctx, real) do
+    dir = ctx[:config_dir] || Application.get_env(:polianka, :sandbox_config_dir) || Path.join(System.user_home!(), ".config/polianka")
+    c = realpath(Path.expand(dir))
+    real == c or String.starts_with?(real, c <> "/")
+  end
+
+  # resolve symlinks component-wise (no :file.read_link_all on all OTPs)
+  defp realpath(path, n \\ 0) do
+    Path.split(path)
+    |> Enum.reduce({"/", n}, fn
+      "/", acc -> acc
+      seg, {cur, n} -> {follow(Path.join(cur, seg), n), n}
+    end)
+    |> elem(0)
+  end
+
+  defp follow(p, n) when n < 40 do
+    case :file.read_link(p) do
+      {:ok, t} -> realpath(Path.expand(to_string(t), Path.dirname(p)), n + 1)
+      _ -> p
+    end
+  end
+
+  defp follow(p, _), do: p
+end
