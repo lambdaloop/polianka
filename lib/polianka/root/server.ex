@@ -960,7 +960,8 @@ defmodule Polianka.Root.Server do
       %{"type" => "ledger.appended", "payload" => %{"kind" => "entry", "entry" => %{"supersedes" => lid} = e}}, st when is_binary(lid) ->
         case Enum.find(old, &(&1["id"] == lid and &1["type"] == "assumption")) do
           nil -> st
-          a -> deliver_async(st, {:answer, "override #{lid}"}, override_owner(a, st.root_sid), override_text(a, e), "follow_up")
+          # a steer: the change reaches the session at its next step, not after its turn (Lili 11-23)
+          a -> deliver_async(st, {:answer, "override #{lid}"}, override_owner(a, st.root_sid), override_text(a, e), "steer")
         end
 
       _, st ->
