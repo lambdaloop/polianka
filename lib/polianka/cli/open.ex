@@ -54,6 +54,7 @@ defmodule Polianka.CLI.Open do
         case find(api, slug, cwd, opts) do
           {:ok, mgr, adopt} -> live(api, mgr, adopt, slug, false, opts)
           {:error, _} = e -> e
+          {:ts, home} -> move_from_ts(api, slug, cwd, home, opts)
           :none when slug == nil -> {:error, "no topic in #{cwd}; run `polianka topic open <slug>` here to create one"}
           :none -> create_open(api, slug, cwd, opts)
         end
@@ -118,6 +119,10 @@ defmodule Polianka.CLI.Open do
       here != [] ->
         {:error, "several topics in #{cwd}: #{Enum.map_join(here, ", ", &(&1["slug"] || &1["topic"]))} (name one)"}
 
+      # a topic the TS host still owns (never moved, or rolled back): move it, never create a second one
+      slug != nil and File.exists?(Path.join(ts_home(cwd, slug, opts[:state_dir]), "topic.json")) ->
+        {:ts, ts_home(cwd, slug, opts[:state_dir])}
+
       true ->
         :none
     end
@@ -177,6 +182,28 @@ defmodule Polianka.CLI.Open do
   end
 
   defp deadline(opts), do: System.monotonic_time(:millisecond) + Keyword.get(opts, :wait_ms, 60_000)
+
+  # ------------------------------------------------------------ move a TS-hosted topic
+
+  @doc false
+  def adopt(cwd, slug), do: Polianka.Adopt.to_elixir(cwd, slug, timeout_ms: 60_000)
+
+  defp move_from_ts(api, slug, cwd, home, opts) do
+    if Code.ensure_loaded?(api) and function_exported?(api, :adopt, 2) do
+      case api.adopt(cwd, slug) do
+        {:ok, _} ->
+          case find(api, slug, cwd, opts) do
+            {:ok, mgr, adopt} -> live(api, mgr, adopt, slug, false, opts)
+            _ -> {:error, "moved topic #{slug} to the Elixir hub but found no manager for it in #{home}"}
+          end
+
+        other ->
+          {:error, "topic #{slug} is still on the TS host and moving it failed: #{inspect(other, limit: 8)}"}
+      end
+    else
+      {:error, "topic #{slug} is still on the TS host (#{home}); move it with scripts/adopt.sh first"}
+    end
+  end
 
   # ------------------------------------------------------------ create
 
