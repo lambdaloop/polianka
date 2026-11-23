@@ -87,4 +87,59 @@ defmodule Polianka.Session.DeliveryTest do
     assert :queue.is_empty(sdata(id).follow_ups)
     assert length(sends(h)) == 1
   end
+
+  describe "Lili's marker" do
+    defp lili?(c), do: Regex.match?(~r/^\[Lili · \d{4}-\d\d-\d\d \d\d:\d\dZ\]\n/, c)
+
+    test "idle send, queued send and steer while busy all carry it; agent and system text never" do
+      {id0, h0} = boot()
+      :ok = Server.send_message(id0, "hello", cmd_id: "c-0", actor: "human")
+      wait(fn -> length(sends(h0)) == 1 end)
+      [first] = sends(h0)
+      assert lili?(first["content"]) and String.ends_with?(first["content"], "\nhello")
+      {id, h} = boot()
+      :ok = Server.send_message(id, "hold on")
+      wait(fn -> status(id) == :working end)
+      assert [%{"content" => "hold on"}] = sends(h)
+      :ok = Server.steer(id, "go left", cmd_id: "c-b", actor: "human")
+      :ok = Server.send_message(id, "[polianka] message from x:\nhi", actor: "agent")
+      wait(fn -> reqs(h, "soft_interrupt") != [] end)
+      [st] = reqs(h, "soft_interrupt")
+      assert lili?(st["content"]) and String.ends_with?(st["content"], "\ngo left")
+      [q] = :queue.to_list(sdata(id).follow_ups)
+      assert q["text"] == "[polianka] message from x:\nhi"
+      :ok = Server.send_message(id, "queued from lili", cmd_id: "c-c", actor: "human")
+      [_, q2] = :queue.to_list(sdata(id).follow_ups)
+      assert q2["actor"] == "human" and is_binary(q2["at"])
+    end
+
+    test "a queued send re-sent after an error or reconnect keeps it" do
+      {id, h} = boot()
+      :sys.replace_state(Server.via(id), fn {_, d} -> {:errored, d} end)
+      :ok = Server.send_message(id, "while down", cmd_id: "c-d", actor: "human")
+      :ok = Server.resume(id)
+      wait(fn -> length(sends(h)) == 1 end)
+      [s] = sends(h)
+      assert lili?(s["content"]) and String.ends_with?(s["content"], "\nwhile down")
+    end
+
+    test "a steer held while reconnecting keeps it" do
+      {id, h} = boot()
+      :ok = Server.send_message(id, "hold on")
+      wait(fn -> status(id) == :working end)
+      assert [%{"content" => "hold on"}] = sends(h)
+      :sys.replace_state(Server.via(id), fn {_, d} -> {:connecting, d} end)
+      :ok = Server.steer(id, "mid relaunch", actor: "human")
+      :ok = FakeHarness.drop_clients(h)
+      wait(fn -> reqs(h, "soft_interrupt") != [] end)
+      [s] = reqs(h, "soft_interrupt")
+      assert lili?(s["content"])
+    end
+
+    test "the header is idempotent and uses the message time" do
+      assert Server.lili_header("2026-11-23T21:49:07Z") == "[Lili · 2026-11-23 21:49Z]"
+      once = Server.lili_mark("x", "2026-11-23T21:49:07Z")
+      assert Server.lili_mark(once) == once
+    end
+  end
 end

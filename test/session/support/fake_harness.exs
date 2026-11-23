@@ -162,7 +162,7 @@ defmodule Polianka.Test.FakeHarness do
     reply(s, f, %{ev: "message_accepted", session_id: sid, message_id: mid})
     st = put_in(st.sessions[sid], %{sess | status: "running", turn: turn})
     st = emit(st, %{ev: "text_delta", session_id: sid, text: "hello"})
-    if String.starts_with?(text, "hold") do
+    if String.starts_with?(String.replace(text, ~r/^\[Lili · [^\]]*\]\n/, ""), "hold") do
       %{st | held: {sid, mid}}
     else
       st = emit(st, %{ev: "text_done", session_id: sid, message_id: mid})
