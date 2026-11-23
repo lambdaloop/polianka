@@ -23,7 +23,7 @@ defmodule PoliankaWeb.Components.StartCard do
         {:error, :not_access}
       else
         tid = ask["topic"] || opts[:topic]
-        pid = get_in(ac, ["proposal", "id"])
+        pid = (prop_ref(ac) || %{})["id"]
 
         prop =
           with true <- is_binary(pid) and is_binary(tid),
@@ -61,7 +61,7 @@ defmodule PoliankaWeb.Components.StartCard do
     a = decode_row(ask)
     ac = a["access"] || %{}
     op = ac["op"] || "start"
-    pp = prop_info(ac["proposal"], opts[:proposal], opts[:author_name])
+    pp = prop_info(prop_ref(ac), opts[:proposal], opts[:author_name])
     fl = pp && pp.full
     mode = (fl && fl["mode"]) || ac["mode"]
     opts_l = jdec(a["options"]) || []
@@ -108,6 +108,16 @@ defmodule PoliankaWeb.Components.StartCard do
 
   def model_short(m) when m in [nil, ""], do: "model ?"
   def model_short(m), do: m |> to_string() |> String.split("/", parts: 2) |> List.last()
+
+  @doc """
+  The card's proposal reference as a map. TS roots write `access.proposal` as
+  `%{"id", "version", "sha"}`; the Elixir core writes the bare proposal id (the version is
+  then the proposal row's newest).
+  """
+  def prop_ref(%{"proposal" => %{} = ref}), do: ref
+  def prop_ref(%{"proposal" => id} = ac) when is_binary(id) and id != "",
+    do: %{"id" => id, "version" => ac["proposal_version"], "sha" => ac["proposal_sha"]}
+  def prop_ref(_), do: nil
 
   @doc "The proposal block (`card_info`): version chip, diff vs the previous version, full body of the shown version."
   def prop_info(ref, row, author_name \\ nil)

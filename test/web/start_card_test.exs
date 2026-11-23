@@ -86,4 +86,19 @@ defmodule PoliankaWeb.StartCardTest do
   test "line_diff marks added and removed lines" do
     assert SC.line_diff("a\nb\nc", "a\nc\nd") == [{" ", "a"}, {"-", "b"}, {" ", "c"}, {"+", "d"}]
   end
+
+  test "Elixir core start asks carry the bare proposal id (revised v2 card renders, no crash)" do
+    a = open_ask("a_01M7KKGMDHZ5BZYA1K421DJGZA")
+    ac = a["access"] |> then(&(if is_binary(&1), do: JSON.decode!(&1), else: &1))
+    pid = ac["proposal"]["id"]
+    bare = Map.put(a, "access", Map.put(Map.drop(ac, ["proposal"]), "proposal", pid))
+    assert SC.prop_ref(bare["access"]) == %{"id" => pid, "version" => nil, "sha" => nil}
+    v = SC.view(bare, proposal: prop(pid))
+    assert v.prop.id == pid
+    assert v.prop.version == 2
+    h = render(v)
+    assert h =~ "data-sc-answer=\"start\""
+    assert SC.prop_ref(%{"proposal" => nil}) == nil
+    assert SC.view(Map.put(bare, "access", Map.put(bare["access"], "proposal", "p_missing")), proposal: nil).id == bare["id"]
+  end
 end
