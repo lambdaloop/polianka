@@ -39,7 +39,7 @@ defmodule Polianka.Sandbox.BlocklistTest do
     ro = Blocklist.read_only(user_home: "/h")
     for p <- ~w(/h/.config/systemd/user /h/.jcode/builds/shared-server), do: assert(p in ro)
     for p <- ~w(/h/.jcode/auth.json /h/.jcode/openai-auth.json /h/.claude/.credentials.json), do: refute(p in ro)
-    assert Blocklist.ports() == [8442, 8452]
+    assert Blocklist.ports() == [], "sessions may read the live hub website"
   end
 
   test "check: inside or containing an entry is blocked, read-only kind reported", %{l: l} do
@@ -70,11 +70,20 @@ defmodule Polianka.Sandbox.BlocklistTest do
     assert {:error, _} = Blocklist.check_request(["cp", "x", "--out=#{l.data}/y"], l.repo, [], o)
     assert {:error, _} = Blocklist.check_request(["rm", "-rf", "../live-data"], l.repo, [], o)
     assert {:error, _} = Blocklist.check_request(["rm"], l.repo, [l.data], o)
-    assert {:error, m} = Blocklist.check_request(["curl", "http://localhost:8442/api"], l.repo, [], o)
-    assert m =~ "port"
-    assert {:error, _} = Blocklist.check_request(["mix", "phx.server", "--port=8452"], l.repo, [], o)
-    assert {:error, _} = Blocklist.check_request(["nc", "localhost", "8442"], l.repo, [], o)
-    assert :ok = Blocklist.check_request(["curl", "https://example.com/18442x"], l.repo, [], o)
+    # the live hub website is readable by default
+    assert :ok = Blocklist.check_request(["curl", "http://localhost:8442/api"], l.repo, [], o)
+    assert :ok = Blocklist.check_request(["nc", "localhost", "8452"], l.repo, [], o)
+    # a configured port block still works
+    cfg = Application.get_env(:polianka, :blocklist, [])
+    Application.put_env(:polianka, :blocklist, Keyword.put(cfg, :ports, [8442]))
+    try do
+      assert {:error, m} = Blocklist.check_request(["curl", "http://localhost:8442/api"], l.repo, [], o)
+      assert m =~ "port"
+      assert {:error, _} = Blocklist.check_request(["nc", "localhost", "8442"], l.repo, [], o)
+      assert :ok = Blocklist.check_request(["curl", "https://example.com/18442x"], l.repo, [], o)
+    after
+      Application.put_env(:polianka, :blocklist, cfg)
+    end
   end
 
   test "sandbox: deny dirs masked EACCES (perms 0000, 0111 when a bind lives inside)", %{l: l, mk: mk} do
@@ -105,10 +114,12 @@ defmodule Polianka.Sandbox.BlocklistTest do
     refute Path.join(l.home, ".jcode/auth.json") in mk.(%{}).ro_overlays, "no overlay needed when nothing writable covers it"
   end
 
-  test "landlock denies the live ports next to the dist ports", %{mk: mk} do
+  test "landlock denies the dist ports; the live hub website stays reachable", %{mk: mk} do
     a = mk.(%{landlock: "/bin/polianka-exec"}).argv
     ports = for [f, p] <- Enum.chunk_every(a, 2, 1), f == "--deny-tcp-connect", do: p
-    assert "8442" in ports and "8452" in ports and "4369" in ports
+    assert "4369" in ports
+    refute "8442" in ports
+    refute "8452" in ports
   end
 
   test "build caches: existing caches in repo/cwd rw even with write false, profile stays code_ro", %{l: l, mk: mk} do
@@ -138,17 +149,23 @@ defmodule Polianka.Sandbox.BlocklistTest do
     refute Path.join(l.repo, "_build") in s.rw
   end
 
-  test "egress never allows a live port, even when listed" do
+  test "egress allows the live hub ports when listed; a configured port block wins" do
     p = Polianka.Egress.Policy.new(%{allow: ["localhost:8442", "example.com:8452", "example.com:8080"]})
-    assert Polianka.Egress.Policy.decide(p, "localhost", 8442) == :deny
-    assert Polianka.Egress.Policy.decide(p, "example.com", 8452) == :deny
+    assert Polianka.Egress.Policy.decide(p, "localhost", 8442) == :allow
     assert Polianka.Egress.Policy.decide(p, "example.com", 8080) == :allow
+    cfg = Application.get_env(:polianka, :blocklist, [])
+    Application.put_env(:polianka, :blocklist, Keyword.put(cfg, :ports, [8452]))
+    try do
+      assert Polianka.Egress.Policy.decide(p, "example.com", 8452) == :deny
+    after
+      Application.put_env(:polianka, :blocklist, cfg)
+    end
   end
 
   test "broker validate refuses live state", %{l: l} do
     assert {:error, m} = Polianka.Broker.validate(%{argv: ["sqlite3", Path.join(l.data, "core.db")], cwd: l.repo, class: "jobs"}, [l.repo])
     assert m =~ "live state"
-    assert {:error, _} = Polianka.Broker.validate(%{argv: ["curl", "localhost:8452"], cwd: l.repo, class: "jobs"}, [l.repo])
+    assert {:ok, _} = Polianka.Broker.validate(%{argv: ["curl", "localhost:8452"], cwd: l.repo, class: "jobs"}, [l.repo])
     assert {:ok, _} = Polianka.Broker.validate(%{argv: ["make"], cwd: l.repo, class: "jobs"}, [l.repo])
   end
 end

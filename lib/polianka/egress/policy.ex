@@ -76,7 +76,7 @@ defmodule Polianka.Egress.Policy do
 
   @doc """
   `:allow`, `{:allow_checked, :public_only}` (allow_all: caller must reject private IPs) or `:deny`.
-  The live hub ports (`Polianka.Sandbox.Blocklist.ports/0`) are denied even when listed.
+  Ports in `Polianka.Sandbox.Blocklist.ports/0` (none by default) are denied even when listed.
   """
   def decide(%__MODULE__{} = p, host, port) do
     cond do

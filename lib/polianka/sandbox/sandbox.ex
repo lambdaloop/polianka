@@ -379,8 +379,9 @@ defmodule Polianka.Sandbox do
 
   @doc """
   TCP ports a sandbox may not connect to (R1): epmd (4369) and the hub's
-  pinned distribution range (rel/vm.args.eex, 4370-4379), plus the live hub
-  HTTP ports from `Polianka.Sandbox.Blocklist.ports/0` (8442, 8452). `:deny_tcp` or
+  pinned distribution range (rel/vm.args.eex, 4370-4379), plus any ports in
+  `Polianka.Sandbox.Blocklist.ports/0` (none by default: the live hub website
+  is readable). `:deny_tcp` or
   `config :polianka, :sandbox_deny_tcp` overrides; `[]` disables.
   """
   def deny_tcp(inp) do

@@ -17,8 +17,10 @@ defmodule Polianka.Sandbox.Blocklist do
       systemd user units (`~/.config/systemd/user`) and the
       `~/.jcode/builds/shared-server` symlink.
 
-  Ports: the live hub ports 8442 and 8452 (the epmd/dist ports are denied by
-  `Polianka.Sandbox.deny_tcp/1` already).
+  Ports: none by default. Sessions may read the live hub website (8442, the
+  tailnet URL, 8452) for UI checks (Lili, 05:29). The epmd/dist ports stay
+  denied by `Polianka.Sandbox.deny_tcp/1`, so the node itself is unreachable.
+  `ports: [...]` in the config turns a port block back on.
 
   Config `config :polianka, :blocklist, deny: [...], read_only: [...],
   ports: [...]` replaces a default list (tests point it at temp dirs);
@@ -27,7 +29,7 @@ defmodule Polianka.Sandbox.Blocklist do
   """
 
   @live_data "/nvme1/karashchukl/polianka-data"
-  @ports [8442, 8452]
+  @ports []
 
   @doc "Paths that are masked and refused (`:deny`)."
   def deny(o \\ []) do
@@ -50,7 +52,7 @@ defmodule Polianka.Sandbox.Blocklist do
     norm(base ++ Keyword.get(cfg, :extra_read_only, []), o)
   end
 
-  @doc "Live TCP ports (the hub's HTTP ports)."
+  @doc "Blocked TCP ports (none by default; config `ports:`)."
   def ports, do: Keyword.get(cfg(), :ports, @ports)
 
   @doc "Every entry: `%{path, kind, why}`."
