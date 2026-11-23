@@ -117,7 +117,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | X5 | contact_parent reason "done" → session.reported + report.json | partial | visible | host-tools | done 899fc9b |
 | X7 | 26 protocol events never emitted by Elixir | partial | visible | host-tools | done 107d098 + events3 (guard.decision; presence.changed + command.expired via var/events3-glue.diff, test/events/presence_changed_test.exs; subagent.message already: test/jobs/transcript_test.exs:44; dropped §4.2: drift.* (G44 drift_flag), proposal.resolved + audit.auto (ledger supersede/treevee/handoff state machine not ported), blob.available (no TS emitter)) |
 | X8 | Cost tracking + persistence | partial | visible | host-tools | done 4b7d70f (pricing parity unverified) |
-| C12 | registerProcess (treevee process nodes) | done 288bbb4 | minor | host-tools | Runtime.register_process/process_status (process nodes, reuse by name+parent); no treevee caller in elixir yet |
+| C12 | registerProcess (treevee process nodes) | done 288bbb4 | minor | host-tools | dropped (treevee process nodes, spec §4.2 drop list; register_process left unused) |
 | C17 | agent_start → first_turn_at, run state, autoResume.started | done df8d357 | minor | host-tools | first_turn_at via Runtime.turn_started; resume resends the task card when no turn ran |
 | C22 | extension_ui notify/setStatus → ui stream, ui_status | missing | minor | host-tools | done 67d76dd |
 | C29 | studioRt.end turn record / changed-files chip | done b7c461e | minor | host-tools | Polianka.Studio.Turns (snapshot/refs/patch); checkpoint at turn start (TS: first edit), studio.turn chip at turn end; undo not ported |
