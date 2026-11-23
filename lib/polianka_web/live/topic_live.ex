@@ -145,6 +145,44 @@ defmodule PoliankaWeb.TopicLive do
     """
   end
 
+  attr :nodes, :list, required: true
+  attr :manager, :any, default: nil
+  attr :stats, :map, default: %{}
+
+  @doc "Sessions table of the topic overview (spec 2.3): last activity, name, claims/commits/done-when, one line, state word; children indented."
+  def sess_rows(assigns) do
+    ~H"""
+    <%= for {s, level, kids} <- @nodes do %>
+    <a class={["ov-row", g(s, :id) == @manager && "ov-mgr"]} href={"/n/#{g(s, :id)}"} data-key={g(s, :id)} style={"--lvl:#{level - 1}"}>
+      <span class="ov-t">{ago((@stats[g(s, :id)] || %{})[:last] || g(s, :last_update_at))}</span>
+      <span class="ov-n"><span class={"dot #{g(s, :status)}"} aria-hidden="true"></span>{g(s, :title) || g(s, :name) || g(s, :id)}<span :if={st = @stats[g(s, :id)]} class="ov-st">{Overview.line(st)}</span></span>
+      <span class="ov-l">{g(s, :last_update)}</span>
+      <span class={"ov-w ow-#{state_word(g(s, :status)) |> String.downcase() |> String.replace(" ", "-")}"}>{state_word(g(s, :status))}</span>
+    </a>
+    <.sess_rows :if={kids != []} nodes={kids} manager={@manager} stats={@stats} />
+    <% end %>
+    """
+  end
+
+  @doc "One plain state word per session status."
+  def state_word(st) do
+    case to_string(st) do
+      s when s in ["working", "running", "streaming", "busy", "connecting", "spawning"] -> "Running"
+      s when s in ["waiting", "asking", "blocked", "awaiting"] -> "Waiting on you"
+      s when s in ["paused", "held", "stopped"] -> "Paused"
+      s when s in ["done", "completed", "finished", "archived"] -> "Done"
+      s when s in ["failed", "error", "crashed"] -> "Failed"
+      _ -> "Idle"
+    end
+  end
+
+  @doc "Header counts: \"2 running · 1 waiting on you · 3 done\"."
+  def counts_line(sessions) do
+    order = ["Running", "Waiting on you", "Paused", "Idle", "Failed", "Done"]
+    f = Enum.frequencies_by(sessions, &state_word(g(&1, :status)))
+    order |> Enum.filter(&f[&1]) |> Enum.map_join(" · ", &"#{f[&1]} #{String.downcase(&1)}")
+  end
+
   attr :ds, :list, required: true
 
   @doc "Decisions table (spec 2.3): agreements and assumptions, newest first, who decided; assumptions link to the chat that holds Override."
@@ -272,16 +310,45 @@ defmodule PoliankaWeb.TopicLive do
     ~H"""
     <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || assigns[:tid]}>
     <div class="topic-page" id="topic">
-      <div class="page-head">
+      <div class="page-head ov-head">
         <div>
-          <h1>{title(@topic, @tid)}</h1>
-          <div class="sub">
+          <div class="rp-crumb">Topic</div>
+          <h1 class="rp-title">{title(@topic, @tid)}</h1>
+          <div class="rp-state" id="ov-counts">{counts_line(g(@topic, :sessions) || [])}</div>
+          <div class="sub small">
             <a :if={g(@topic, :manager)} href={"/n/#{g(@topic, :manager)}"}>manager chat</a>
             <.head_pills t={g(@topic, :topic) || %{}} online={assigns[:online] == true} manager={manager_row(@topic)} stale={assigns[:stale]} />
           </div>
         </div>
       </div>
-      <nav class="subnav" aria-label="Topic pages">
+      <nav class="rp-tabs" aria-label="Topic views">
+        <a href={"/t/#{@tid}"} id="ov-tab-chat">Chat</a>
+        <a href={"/t/#{@tid}/overview"} class="on" id="ov-tab-ov">Overview <span class="n">{length(g(@topic, :sessions) || [])} sessions</span></a>
+      </nav>
+      <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
+      <p :if={assigns[:flash_msg]} class="small" id="flash-msg">{@flash_msg}</p>
+      <section class="rp-b ov-sess" id="sessions" aria-label="Sessions">
+        <div class="rp-k">Sessions <span class="muted">· {length(g(@topic, :sessions) || [])}</span></div>
+        <div class="ov-tb" role="tree"><.sess_rows nodes={tree(g(@topic, :sessions) || [])} manager={g(@topic, :manager)} stats={(@ov && @ov.stats) || %{}} /></div>
+      </section>
+      <PoliankaWeb.ReportLive.Components.claims :if={@ov && @ov.claims != []} cl={@ov.claims} small={true} />
+      <.decisions :if={@ov && @ov.decisions != []} ds={@ov.decisions} />
+      <div :if={@ov && (@ov[:stale] || []) != []} class="ov-stale" id="ov-stale">
+        <p :for={l <- @ov.stale} class="small muted ov-sl"><a href={"/n/#{l.node}/report"}>{l.text}</a></p>
+      </div>
+      <details class="ov-feed" id="ov-feed"><summary class="rp-k">Feed · older view <span class="rp-chev" aria-hidden="true">›</span></summary>
+        <div id="feed" phx-update="stream">
+          <div :for={{dom_id, it} <- @streams.feed} id={dom_id} class={"card feed-item fi-#{kind(it)}"}>
+            <span class="chip">{kind(it)}</span>
+            <strong :if={g(it, :takeaway) && kind(it) != "result"}>{g(it, :takeaway)}</strong>
+            <a :if={kind(it) == "result"} href={"/r/#{result_id(it)}"}>{text(it)}</a>
+            <span :if={kind(it) != "result"}>{g(it, :text)}</span>
+            <span class="detail small muted">{g(it, :node_name) || g(it, :node)} · {ago(g(it, :at) || g(it, :created_at))}</span>
+          </div>
+        </div>
+        <button :if={@cursor} class="btn" phx-click="more" id="feed-more">Older</button>
+      </details>
+      <nav class="subnav ov-pages" aria-label="Topic pages">
         <a href={"/t/#{@tid}/results"}>Results</a>
         <a href={"/t/#{@tid}/ledger"}>Notes</a>
         <a href={"/t/#{@tid}/watches"}>Jobs</a>
@@ -292,32 +359,6 @@ defmodule PoliankaWeb.TopicLive do
         <a :if={(g(@topic, :spec_url) || g(g(@topic, :topic), :spec_url))} href={(g(@topic, :spec_url) || g(g(@topic, :topic), :spec_url))} id="spec-link">Spec</a>
         <a :if={!(g(@topic, :spec_url) || g(g(@topic, :topic), :spec_url))} href={"/t/#{@tid}/spec"} id="spec-link">Spec</a>
       </nav>
-      <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
-      <p :if={assigns[:flash_msg]} class="small" id="flash-msg">{@flash_msg}</p>
-      <div class="topic-grid">
-        <section class="side-tree" role="tree" aria-label="Sessions" id="sessions">
-          <h3>Sessions</h3>
-          <.tree_nodes nodes={tree(g(@topic, :sessions) || [])} manager={g(@topic, :manager)} stats={(@ov && @ov.stats) || %{}} />
-        </section>
-        <section class="feed" aria-label="Feed">
-          <h3>Feed</h3>
-          <div id="feed" phx-update="stream">
-            <div :for={{dom_id, it} <- @streams.feed} id={dom_id} class={"card feed-item fi-#{kind(it)}"}>
-              <span class="chip">{kind(it)}</span>
-              <strong :if={g(it, :takeaway) && kind(it) != "result"}>{g(it, :takeaway)}</strong>
-              <a :if={kind(it) == "result"} href={"/r/#{result_id(it)}"}>{text(it)}</a>
-              <span :if={kind(it) != "result"}>{g(it, :text)}</span>
-              <span class="detail small muted">{g(it, :node_name) || g(it, :node)} · {ago(g(it, :at) || g(it, :created_at))}</span>
-            </div>
-          </div>
-          <button :if={@cursor} class="btn" phx-click="more" id="feed-more">Older</button>
-        </section>
-      </div>
-      <div :if={@ov && (@ov[:stale] || []) != []} class="ov-stale" id="ov-stale">
-        <p :for={l <- @ov.stale} class="small muted ov-sl"><a href={"/n/#{l.node}/report"}>{l.text}</a></p>
-      </div>
-      <PoliankaWeb.ReportLive.Components.claims :if={@ov && @ov.claims != []} cl={@ov.claims} small={true} />
-      <.decisions :if={@ov && @ov.decisions != []} ds={@ov.decisions} />
     </div>
     </PoliankaWeb.Layouts.app>
     """

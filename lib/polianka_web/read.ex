@@ -493,11 +493,11 @@ defmodule PoliankaWeb.Read do
   """
   def spawn_task(nid, t \\ 2_000) when is_binary(nid) do
     sql =
-      "SELECT payload FROM events WHERE type = 'session.spawned' AND " <>
+      "SELECT payload, ts FROM events WHERE type = 'session.spawned' AND " <>
         "json_extract(payload, '$.session.id') = ?1 ORDER BY rowid LIMIT 1"
 
     case q(sql, [nid], t) do
-      {:ok, [[p] | _]} ->
+      {:ok, [[p | ts] | _]} ->
         p = if is_binary(p), do: (case JSON.decode(p) do {:ok, m} when is_map(m) -> m; _ -> %{} end), else: p || %{}
         sp = if is_map(p["spawn"]), do: p["spawn"], else: %{}
         s = if is_map(p["session"]), do: p["session"], else: %{}
@@ -506,7 +506,7 @@ defmodule PoliankaWeb.Read do
         if task in [nil, ""],
           do: nil,
           else: %{"task" => to_string(task), "done_when" => List.wrap(sp["done_when"]), "access" => sp["access"],
-                  "mode" => s["mode"], "role" => s["role"], "model" => s["model"], "title" => s["title"]}
+                  "mode" => s["mode"], "role" => s["role"], "model" => s["model"], "title" => s["title"], "at" => List.first(ts)}
 
       _ ->
         nil

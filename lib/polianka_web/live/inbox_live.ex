@@ -254,6 +254,12 @@ defmodule PoliankaWeb.InboxLive do
     _ -> nil
   end
 
+  @doc "Needs-you count line: how many items block on Lili."
+  def nd_count(d, a, p) do
+    n = length(List.wrap(d)) + length(List.wrap(a)) + length(List.wrap(p))
+    if n == 1, do: "1 item blocks on you", else: "#{n} items block on you"
+  end
+
   defp opts(%{} = a), do: Enum.filter(List.wrap(a["options"]), &is_map/1)
   defp opts(_), do: []
 
@@ -275,8 +281,8 @@ defmodule PoliankaWeb.InboxLive do
     ~H"""
     <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || @only}>
     <div id="inbox" class="narrow">
-      <div class="page-head"><div><h1>All questions</h1>
-        <div class="sub">Answer questions and review what your sessions need. Answers go straight back to the waiting session.</div></div></div>
+      <div class="page-head ov-head"><div><div class="rp-crumb">{if @only, do: "This topic", else: "All topics"}</div><h1 class="rp-title">Needs you</h1>
+        <div class="sub" id="nd-count">{nd_count(@decide, @approve, @problems)} · approvals the manager can make are not listed</div></div></div>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
       <p :if={@flash_msg} class="small" id="flash-msg">{@flash_msg}</p>
 
