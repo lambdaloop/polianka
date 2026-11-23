@@ -229,6 +229,130 @@ defmodule PoliankaWeb.Actions do
   defp archivable(%{"status" => st}, true) when st in @archivable, do: :ok
   defp archivable(_, true), do: {:error, :live_session}
 
+  @doc """
+  Permanently delete an archived session's hub data and its archived descendants (row 68, TS archive.py
+  delete_session): never the manager, never a live session, only after it was archived. Appends one
+  `session.deleted`; workstation files (session file, dev/sessions/<name>) are never touched.
+  Returns `{:ok, %{"node" => nid, "deleted" => true, "sessions" => ids, "topic" => tid}}`.
+  """
+  @spec delete_session(String.t(), keyword) :: {:ok, map} | {:error, term}
+  def delete_session(nid, opts \\ []) do
+    t = Read.timeout(opts)
+
+    with {:ok, tid} <- Read.topic_of(nid, t),
+         {:ok, rows} <- Read.table(tid, "sessions", opts),
+         %{} = s <- Enum.find(rows, &(&1["id"] == nid)) || {:error, :not_found},
+         :ok <- deletable(s) do
+      ids = [nid | archived_descendants(rows, nid)]
+
+      ev = %{
+        "type" => "session.deleted",
+        "node" => nid,
+        "takeaway" => "session #{s["name"] || nid} deleted",
+        "payload" => %{"node" => nid, "topic" => tid, "sessions" => ids, "name" => s["name"], "actor" => "human", "via" => "web"}
+      }
+
+      case safe(fn -> Topic.append(tid, [ev], t) end) do
+        {:ok, _} ->
+          {:ok, %{"node" => nid, "deleted" => true, "sessions" => ids, "topic" => tid}}
+        {:error, e} -> {:error, e}
+        other -> {:error, other}
+      end
+    end
+  end
+
+  defp deletable(%{"is_root" => r}) when r in [true, 1], do: {:error, :manager_cannot_delete}
+  defp deletable(%{"archived_at" => a}) when a in [nil, ""], do: {:error, :not_archived}
+  defp deletable(%{"status" => st}) when st in @archivable, do: :ok
+  defp deletable(_), do: {:error, :live_session}
+
+  defp archived_descendants(rows, nid) do
+    kids = Enum.group_by(rows, & &1["parent"])
+
+    Stream.unfold([nid], fn
+      [] -> nil
+      [h | t] ->
+        ks = for k <- Map.get(kids, h, []), k["archived_at"] not in [nil, ""], k["is_root"] not in [true, 1], do: k["id"]
+        {ks, ks ++ t}
+    end)
+    |> Enum.flat_map(& &1)
+    |> Enum.uniq()
+  end
+
+  @doc """
+  Latest recovery briefing of topic `tid` (row 101, TS watches latest_briefing): the payload of the newest
+  `recovery.briefing` plus `event_id`, `ts`, `takeaway`; session items get `name` and `status_now`.
+  `{:ok, nil}` when the topic never recovered.
+  """
+  @spec recovery_latest(String.t(), keyword) :: {:ok, map | nil} | {:error, term}
+  def recovery_latest(tid, opts \\ []) do
+    with {:ok, ev} <- latest_event(tid, "recovery.briefing") do
+      case ev do
+        nil -> {:ok, nil}
+        ev ->
+          sessions = case Read.table(tid, "sessions", opts) do {:ok, l} -> Map.new(l, &{&1["id"], &1}); _ -> %{} end
+          p = if is_map(ev["payload"]), do: ev["payload"], else: %{}
+
+          items =
+            for it <- List.wrap(p["items"]), is_map(it) do
+              if it["kind"] == "session" do
+                s = sessions[it["id"]]
+                Map.merge(it, %{"name" => (s && s["name"]) || it["id"], "status_now" => s && s["status"]})
+              else
+                it
+              end
+            end
+
+          {:ok, p |> Map.merge(%{"event_id" => ev["id"], "ts" => ev["ts"], "takeaway" => ev["takeaway"]}) |> then(&if(p["items"], do: Map.put(&1, "items", items), else: &1))}
+      end
+    end
+  end
+
+  defp latest_event(tid, type) do
+    case Application.get_env(:polianka, :recovery_latest_event) do
+      f when is_function(f, 2) -> f.(tid, type)
+      _ ->
+        alias Polianka.EventStore.{Reader, Sql}
+        cols = Enum.join(Sql.event_cols(), ", ")
+        sql = "SELECT #{cols} FROM events WHERE topic = ?1 AND type = ?2 ORDER BY rowid DESC LIMIT 1"
+
+        try do
+          case Reader.q(Polianka.Topic.store_name(), sql, [tid, type], 5_000) do
+            {:ok, [r | _]} -> {:ok, Reader.decode(r)}
+            {:ok, []} -> {:ok, nil}
+            e -> e
+          end
+        catch
+          _, e -> {:error, inspect(e)}
+        end
+    end
+  end
+
+  @doc """
+  One recovery checklist row (TS recovery_row): `"resume"`, `"resume_idle"` or `"kill"` session `nid`.
+  Nothing acts without a tap.
+  """
+  @spec recovery_row(String.t(), String.t(), keyword) :: cmd_result
+  def recovery_row(nid, action, opts \\ [])
+  def recovery_row(nid, "resume", opts), do: node_cmd(nid, "resume", %{"node" => nid, "reason" => "recovery"}, opts)
+  def recovery_row(nid, "resume_idle", opts), do: node_cmd(nid, "resume", %{"node" => nid, "reason" => "recovery", "idle" => true}, opts)
+  def recovery_row(nid, "kill", opts), do: node_cmd(nid, "kill", %{"node" => nid}, opts)
+  def recovery_row(_, _, _), do: {:error, {:bad_arg, "action: resume|resume_idle|kill"}}
+
+  @doc """
+  Recovery checklist "Apply now" (TS recovery_apply): re-run the commit of an approved fix whose commit
+  was interrupted. Only `kind` `"fix"`; goes to `node:` opt or the topic's manager.
+  """
+  @spec recovery_apply(String.t(), String.t(), String.t(), keyword) :: cmd_result
+  def recovery_apply(tid, kind, ref, opts \\ [])
+
+  def recovery_apply(tid, "fix", ref, opts) when is_binary(tid) and is_binary(ref) and ref != "" do
+    with {:ok, node} <- (if is_binary(opts[:node]), do: {:ok, opts[:node]}, else: root_of(tid, opts)),
+         do: cmd(tid, node, "recovery_apply", %{"node" => node, "kind" => "fix", "ref" => ref}, opts)
+  end
+
+  def recovery_apply(_, _, _, _), do: {:error, {:bad_arg, "kind must be fix, with a ref"}}
+
   @doc "Reject a result. Needs `topic:` opt."
   @spec reject_result(String.t(), String.t() | nil, keyword) :: cmd_result
   def reject_result(rid, reason, opts \\ []),

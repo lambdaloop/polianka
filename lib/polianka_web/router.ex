@@ -40,6 +40,10 @@ defmodule PoliankaWeb.Router do
     get "/api/inbox", ApiController, :inbox
     get "/api/nodes/:nid", ApiController, :node
     get "/api/nodes/:nid/transcript", ApiController, :transcript
+    get "/api/topics/:tid/recovery/latest", ApiController, :recovery_latest
+    post "/api/topics/:tid/recovery/apply", ApiController, :recovery_apply
+    post "/api/nodes/:nid/recovery", ApiController, :recovery_row
+    delete "/api/nodes/:nid", ApiController, :delete_session
     get "/api/hosts", ApiController, :hosts
     post "/api/hosts", ApiController, :add_host
     delete "/api/hosts/:alias", ApiController, :delete_host
@@ -94,6 +98,7 @@ defmodule PoliankaWeb.Router do
       live "/t/:tid/results", ResultsLive
       live "/t/:tid/ledger", LedgerLive
       live "/t/:tid/watches", WatchesLive
+    live "/t/:tid/recovery", RecoveryLive
       live "/t/:tid/studio", StudioLive
       live "/t/:tid/media", MediaLive
       live "/n/:nid", SessionLive, :show

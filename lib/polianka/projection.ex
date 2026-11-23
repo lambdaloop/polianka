@@ -28,6 +28,7 @@ defmodule Polianka.Projection do
     "session.reopened" => [{Core, :reopened}],
     "session.archived" => [{Core, :session_archived}],
     "session.unarchived" => [{Core, :session_archived}],
+    "session.deleted" => [{__MODULE__, :session_deleted}],
     "session.reported" => [{Core, :reported}, {Signals, :after_session_reported}],
     "turn.ended" => [{Core, :turn_ended}, {Proposals, :after_turn_ended}, {Signals, :after_turn_ended}],
     "turn.started" => [{Signals, :note_turn_started}],
@@ -80,6 +81,48 @@ defmodule Polianka.Projection do
 
   def reducer_types, do: Map.keys(@reducers)
 
+  # row 68 (TS archive.py delete_session): tables kept when a session is deleted (topic knowledge)
+  @keep_on_delete ~w(sessions topics ledger_entries ledger_status_log grants topic_ingest watch_guards)
+
+  @doc """
+  `session.deleted` (payload `node`, `sessions` = it + its archived descendants): drops every row that
+  belongs to those sessions and tombstones the ids so a later snapshot or spawn can't re-create them.
+  """
+  def session_deleted(st, ev) do
+    p = ev["payload"] || %{}
+    nodes = (List.wrap(p["sessions"]) ++ List.wrap(p["node"] || ev["node"])) |> Enum.filter(&is_binary/1) |> MapSet.new()
+
+    if MapSet.size(nodes) == 0 do
+      st
+    else
+      in? = &MapSet.member?(nodes, &1)
+      watch_ids = st |> Db.where("watches", &in?.(&1["owner"])) |> MapSet.new(& &1["id"])
+
+      st =
+        Enum.reduce(Schema.tables() -- @keep_on_delete, st, fn t, st ->
+          cols = Schema.cols(t)
+          Db.delete_where(st, t, fn r ->
+            ("node" in cols and in?.(r["node"])) or ("session" in cols and in?.(r["session"])) or
+              (t == "watches" and in?.(r["owner"])) or (t == "watch_events" and MapSet.member?(watch_ids, r["watch"]))
+          end)
+        end)
+
+      st
+      |> Db.delete_where("sessions", &in?.(&1["id"]))
+      |> Db.update_aux(:deleted_sessions, %{}, &Map.merge(&1, Map.new(nodes, fn n -> {n, true} end)))
+    end
+  end
+
+  @recreates ~w(node.snapshot session.spawned session.status session.reopened)
+  defp keep_deleted(st, type) when type in @recreates do
+    case Db.aux(st, :deleted_sessions) do
+      nil -> st
+      dead -> Db.delete_where(st, "sessions", &Map.has_key?(dead, &1["id"]))
+    end
+  end
+
+  defp keep_deleted(st, _), do: st
+
   def new, do: %{tables: %{}, aux: %{}, errors: []}
 
   def dropped?(type) do
@@ -131,7 +174,7 @@ defmodule Polianka.Projection do
           nil -> st
           fns ->
             st1 = Polianka.Projection.Inbox.note_event(st, ev, rowid)
-            Enum.reduce(fns, st1, fn {m, f}, acc -> Kernel.apply(m, f, [acc, ev]) end)
+            st1 |> then(&Enum.reduce(fns, &1, fn {m, f}, acc -> Kernel.apply(m, f, [acc, ev]) end)) |> keep_deleted(type)
         end
     end
   end

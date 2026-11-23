@@ -724,6 +724,13 @@ defmodule PoliankaWeb.SessionLive do
   def handle_info({:stream, _nid, %{}}, socket), do: {:noreply, socket}
   def handle_info({:ext_stream, _, _}, socket), do: {:noreply, socket}
 
+  # row 68: the session is gone; back to its topic
+  def handle_info({:control_done, :delete_session, _nid}, socket) do
+    n = socket.assigns[:node] || %{}
+    tid = (is_map(n) && (n["topic"] || n[:topic])) || nil
+    {:noreply, push_navigate(socket, to: if(is_binary(tid), do: "/t/#{tid}", else: "/"))}
+  end
+
   def handle_info({:control_done, _op, _nid}, socket), do: {:noreply, socket |> assign(menu_open: false) |> refresh_node()}
   def handle_info({:late, nid, d}, %{assigns: %{nid: nid, node: node}} = socket) when not is_nil(node),
     do: {:noreply, assign(socket, Map.delete(head_info(node, nid, d), :topic_online))}

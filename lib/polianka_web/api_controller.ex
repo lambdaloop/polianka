@@ -78,8 +78,21 @@ defmodule PoliankaWeb.ApiController do
 
   defp do_add_host(conn, _), do: conn |> put_status(400) |> json(%{error: "alias required"})
 
+  def recovery_latest(conn, %{"tid" => tid}), do: reply(conn, Pages.action(:recovery_latest, [tid, []]))
+
+  def recovery_apply(conn, %{"tid" => tid} = p),
+    do: reply(conn, Pages.action(:recovery_apply, [tid, to_string(p["kind"]), to_string(p["ref"]), [idem: Pages.idem()]]))
+
+  def recovery_row(conn, %{"nid" => nid} = p),
+    do: reply(conn, Pages.action(:recovery_row, [nid, to_string(p["action"]), [idem: Pages.idem()]]))
+
+  def delete_session(conn, %{"nid" => nid}), do: reply(conn, Pages.action(:delete_session, [nid, []]))
+
   defp reply(conn, {:ok, v}), do: json(conn, v)
   defp reply(conn, {:error, :not_found}), do: conn |> put_status(404) |> json(%{error: "not_found"})
+  defp reply(conn, {:error, {:bad_arg, d}}), do: conn |> put_status(400) |> json(%{error: d})
+  defp reply(conn, {:error, why}) when why in [:manager_cannot_delete, :not_archived, :live_session],
+    do: conn |> put_status(409) |> json(%{error: to_string(why)})
   defp reply(conn, {:error, why}), do: conn |> put_status(503) |> json(%{error: Pages.format_err(why)})
 
   defp opt(kw), do: Enum.reject(kw, fn {_, v} -> v in [nil, ""] end)
