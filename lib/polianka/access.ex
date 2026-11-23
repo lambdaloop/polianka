@@ -234,6 +234,30 @@ defmodule Polianka.Access do
   def writable(nil), do: []
   def writable(r), do: Enum.uniq(r["rw"] ++ r["nodelete"] ++ List.wrap(get_in(r, ["tmp", "host"])))
 
+  @doc """
+  The session's own folders, writable whatever its access (TS parity): `dev/sessions/<name>`
+  under each of `bases` (topic folder, cwd). Pure: nothing is created.
+  """
+  def own_dirs(name, bases) do
+    if Polianka.PathSafe.valid_name?(name),
+      do: bases |> Enum.reject(&(&1 in [nil, ""])) |> Enum.map(&Path.join([&1, "dev", "sessions", name])) |> Enum.uniq(),
+      else: []
+  end
+
+  @doc """
+  Every host folder a session's watch checks and log reads may touch (edge `host_scope`): its
+  record's `writable/1`, its cwd, its `own_dirs/2`, its run dir and run/tmp, its private tmp.
+  `ctx`: `:cwd`, `:name`, `:topic_root`, `:run`, `:private_tmp` (each may be nil).
+  """
+  def host_roots(rec, ctx) do
+    cwd = ctx[:cwd]
+    run = ctx[:run]
+    own = own_dirs(ctx[:name], [cwd, ctx[:topic_root]])
+    (writable(rec) ++ [cwd | own] ++ [run, run && Path.join(run, "tmp"), ctx[:private_tmp]])
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+  end
+
   @doc "The host folder at the session's /tmp, or nil."
   def tmp_host(%{"tmp" => %{"host" => h, "inside" => "/tmp"}}) when is_binary(h), do: h
   def tmp_host(_), do: nil
