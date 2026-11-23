@@ -117,7 +117,10 @@ defmodule Polianka.Root.Server do
   def init(opts) do
     Keyword.fetch!(opts, :dir)
     Keyword.fetch!(opts, :topic)
-    # file IO in handle_continue: start_link returns at once (the caller is the shared edge runtime)
+    # file IO in handle_continue: start_link returns at once (the caller is the shared edge runtime).
+    # Trap exits so a node stop (the runtime's :shutdown reaches us over the link) runs terminate/2
+    # and saves a clean marker; otherwise every restart briefs "after an unclean exit".
+    Process.flag(:trap_exit, true)
     :persistent_term.put({__MODULE__, opts[:topic]}, self())
     {:ok, phase(%State{o: opts, topic: opts[:topic]}, "root_started"), {:continue, :load}}
   end
@@ -434,10 +437,15 @@ defmodule Polianka.Root.Server do
     {:noreply, if(is_map(st.o[:audit]), do: audit_now(st, sid, st.o[:audit], now(st)), else: st)}
   end
 
+  # trapping must not change who can kill us: a linked process exiting :normal is ignored (as without
+  # trap_exit), any other exit reason stops us, now through terminate/2
+  def handle_info({:EXIT, _pid, :normal}, st), do: {:noreply, st}
+  def handle_info({:EXIT, _pid, reason}, st), do: {:stop, reason, st}
+
   def handle_info(_m, st), do: {:noreply, st}
 
   @impl true
-  def terminate(_r, %State{file: f} = st) when is_binary(f), do: save(st, true)
+  def terminate(r, %State{file: f} = st) when is_binary(f), do: save(st, clean_reason?(r))
   def terminate(_r, _st), do: :ok
 
   @impl true
@@ -1026,4 +1034,7 @@ defmodule Polianka.Root.Server do
   defp cb_call({m, f, a}, args), do: apply(m, f, a ++ args)
   defp cb_call(fun, args) when is_function(fun), do: apply(fun, args)
 
+
+  @doc false
+  def clean_reason?(r), do: r in [:normal, :shutdown] or match?({:shutdown, _}, r)
 end

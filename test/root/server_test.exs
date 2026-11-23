@@ -403,4 +403,21 @@ defmodule Polianka.Root.ServerTest do
       true -> Process.sleep(40); eventually(f, n - 1)
     end
   end
+
+  test "a shutdown through the runtime link saves a clean marker; a crash does not", %{dir: dir} do
+    parent = spawn(fn -> receive do :never -> :ok end end)
+    s = start(dir, [])
+    _ = Server.state(s)
+    ref = Process.monitor(s)
+    send(s, {:EXIT, parent, :shutdown})
+    assert_receive {:DOWN, ^ref, :process, _, :shutdown}, 2_000
+    assert saved(dir)["clean"] == true
+    s2 = start(dir, [])
+    _ = Server.state(s2)
+    ref2 = Process.monitor(s2)
+    send(s2, {:EXIT, parent, :boom})
+    assert_receive {:DOWN, ^ref2, :process, _, :boom}, 2_000
+    assert saved(dir)["clean"] == false
+    assert Server.clean_reason?({:shutdown, :x})
+  end
 end

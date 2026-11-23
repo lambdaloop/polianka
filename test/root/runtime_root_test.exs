@@ -20,7 +20,7 @@ defmodule Polianka.Root.RuntimeRootTest do
     for {name, spec} <- [{Polianka.Tasks, {Task.Supervisor, name: Polianka.Tasks}}], Process.whereis(name) == nil,
         do: start_supervised!(spec)
     root = Path.join(System.tmp_dir!(), "pe-rootrt-#{System.unique_integer([:positive])}")
-    on_exit(fn -> File.rm_rf!(root) end)
+    on_exit(fn -> rm_retry(root) end)
     me = self()
     :persistent_term.put({FakeSession, :test}, me)
     name = :"rt#{System.unique_integer([:positive])}"
@@ -35,7 +35,7 @@ defmodule Polianka.Root.RuntimeRootTest do
   # a second runtime on its own root dir, with `sessions` already in the registry (an edge restart)
   defp boot_with(sessions, extra) do
     root = Path.join(System.tmp_dir!(), "pe-rootrt-b#{System.unique_integer([:positive])}")
-    on_exit(fn -> File.rm_rf!(root) end)
+    on_exit(fn -> rm_retry(root) end)
     File.mkdir_p!(root)
     db = Polianka.EdgeStore.open(Path.join(root, "runtime.db"))
     Polianka.EdgeStore.kv_put(db, "sessions", sessions)
@@ -106,6 +106,15 @@ defmodule Polianka.Root.RuntimeRootTest do
       is_pid(p) and p not in old -> p
       n == 0 -> flunk("root not restarted")
       true -> Process.sleep(10); wait_root(rt, old, n - 1)
+    end
+  end
+
+  # the root saves its clean marker while it stops, which can race the cleanup
+  defp rm_retry(dir, n \\ 20) do
+    case File.rm_rf(dir) do
+      {:ok, _} -> :ok
+      _ when n > 0 -> Process.sleep(25); rm_retry(dir, n - 1)
+      _ -> File.rm_rf!(dir)
     end
   end
 end
