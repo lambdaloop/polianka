@@ -34,7 +34,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C18 | polianka_setting_applied (queued model/thinking switch, refusal notify) | missing | visible | host-tools | done 4b7d70f |
 | C2 | Spawn mode/role defaults + "only build may spawn build" | partial | visible | host-tools | done 95f41e7 + glue edge access |
 | C20 | subagents.hostRestarted (mark bg tasks gone) | done 91d027a | visible | host-tools | verified: subagent_reconcile live=[] on relaunch (test/session/status_emit_test.exs C20, projection/subagent_reconcile_test) |
-| C21 | subagent.message | missing | visible | host-tools | left: TS tracks pi-ipython-subagents files; jcode has no equivalent (swarm members/bg tasks are tracked by Jobs as host rows). Needs a jcode swarm-message source to emit subagent.message |
+| C21 | subagent.message | missing | visible | host-tools | done 3bd9a12 (Jobs reads swarm member sessions/<sid>.json + .journal.jsonl; from_parent = member's user text, to_parent = its swarm tool messages; gap: no bg-task or nested-agent messages) |
 | C23 | Dialogs: ui_cancelled → ui.dialog_closed; stale dialogs closed on host exit | missing | visible | host-tools | done 67d76dd |
 | C26 | Lili stop recorded (stopped_by), never auto-resumed | partial | visible | host-tools | done e2334e3 d22d2ed |
 | C27 | Cost reconcile via get_session_stats + context usage | partial | visible | host-tools | done 4b7d70f |
@@ -155,7 +155,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R40 | kill / complete / reopen / resume session | partial | minor | host-root | done ccdf821 |
 | R45 | watch_ctl / intent_resolve cmds; polianka.watch_nudge | done | minor | host-root | watch_ctl in Root.EdgeCmds; intent_resolve records intent.completed (native_topic_test) |
 | R47 | polianka.untriaged / polianka.trace | dropped | minor | host-root | dropped by spec |
-| R49 | transcript_pull / subagent_pull / fetch_local | partial | minor | host-root | transcript_pull done; subagent_pull returns not_supported until C21 has a subagent source |
+| R49 | transcript_pull / subagent_pull / fetch_local | partial | minor | host-root | done 3bd9a12 (subagent_pull pages a swarm member transcript or a bg task log tail via JobsFeed; hub /n/:nid/sub/:sid shows row + messages; gap: the hub page does not issue subagent_pull itself) |
 | R50 | skill_* cmds | dropped | minor | host-root | dropped by spec |
 | R53 | Sandbox capability | partial | minor | host-root | done e6aa368 |
 | X10 | dev autocommit (dev.committed) | done df8d357 | minor | host-tools | Topic.Server.dev_trigger/1 |
