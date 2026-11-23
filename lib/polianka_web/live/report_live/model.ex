@@ -19,7 +19,9 @@ defmodule PoliankaWeb.ReportLive.Model do
   end
 
   @doc "Page model of `raw` (Read.report/2 value) or nil when there is nothing to show."
-  def build(raw, nid) when is_map(raw) do
+  def build(raw, nid, seen \\ %{})
+
+  def build(raw, nid, seen) when is_map(raw) do
     rep = get(raw, :report)
     s = get(raw, :node) || %{}
     atts = get(raw, :attachments) || []
@@ -64,15 +66,16 @@ defmodule PoliankaWeb.ReportLive.Model do
           nil
       end
 
-    if head, do: model(head, raw, s, nid, results, posts, asks, actions, commits, reported, derived_figs0, allres), else: nil
+    if head, do: model(head, raw, s, nid, results, posts, asks, actions, commits, reported, derived_figs0, allres) |> mark(seen || %{}), else: nil
   end
 
-  def build(_, _), do: nil
+  def build(_, _, _), do: nil
 
   defp model(h, raw, s, nid, results, posts, asks, actions, commits0, reported, out_figs, allres) do
     doc = h.doc
     blocks = Enum.filter(doc["blocks"] || [], &is_map/1)
     chg = fn _ -> true end
+    changed = MapSet.new(blocks, &(&1["id"]))
     by = fn ks -> Enum.filter(blocks, &(&1["kind"] in ks)) end
     light = (doc["variant"] || h.variant) == "light"
     figs = by.(["figure"]) |> Enum.sort_by(&int(&1["rev"]), :desc)
@@ -97,7 +100,7 @@ defmodule PoliankaWeb.ReportLive.Model do
     decisions =
       for b <- by.(["decision"]) do
         a = asks_by[b["ask"]]
-        %{id: b["id"], ask: b["ask"], title: one(b["title"]) || (a && a["takeaway"]) || "a decision", status: (a && a["status"]) || "unknown", chg: true}
+        %{id: b["id"], ask: b["ask"], title: one(b["title"]) || (a && a["takeaway"]) || "a decision", status: (a && a["status"]) || "unknown", rev: int(b["rev"])}
       end
 
     notes = by.(["text", "list", "link"])
@@ -119,7 +122,7 @@ defmodule PoliankaWeb.ReportLive.Model do
 
     chips = %{
       "commits" => {"commits", length(commits)}, "deploys" => {"deploys", length(deploys)}, "asks" => {"asks", length(asks)},
-      "actions" => {"actions", length(actions)}, "reports" => {"reports to manager", 0},
+      "actions" => {"actions", length(actions)}, "reports" => {"reports to manager", Enum.count(fitems, &(&1.kind == "report"))},
       "assumptions" => {"assumptions", assumptions |> Enum.map(&length(items(&1))) |> Enum.sum()},
       "notdone" => {"not done", length(notdone)}, "now" => {"done when", if(dw != [], do: "#{n_dw_done}/#{length(dw)}", else: 0)},
       "findings" => {"findings", length(claims)}, "numbers" => {"numbers", length(tables)}, "notes" => {"notes", length(notes)},
@@ -147,8 +150,86 @@ defmodule PoliankaWeb.ReportLive.Model do
       now: now_b && %{doing: one(now_b["doing"]), next: one(now_b["next"]), done_when: dw, n_done: n_dw_done},
       claims: claims, key: key, tables: tables, assumptions: Enum.flat_map(assumptions, &items/1), notdone: notdone,
       commits: commits, decisions: decisions, notes: notes, more: more, asks: asks, actions: actions, deploys: deploys,
-      reported: reported
+      reported: reported, blocks: blocks, changed: changed, seen_rev: nil, n_new: 0
     }
+  end
+
+  @doc """
+  Apply what this viewer has already seen (`%{rev: int | nil, at: iso | nil}`, TS `reports.page_model`):
+  never seen → every block is new and nothing in the feed is new; else a block is new when its rev is
+  above the seen rev, a feed item when it is newer than the last visit.
+  """
+  def mark(m, seen) do
+    srev = seen[:rev]
+    sat = seen[:at]
+    changed = if is_integer(srev), do: m.blocks |> Enum.filter(&(int(&1["rev"]) > srev)) |> MapSet.new(& &1["id"]), else: m.changed
+    newf = fn it -> is_binary(sat) and sat != "" and to_string(it.at) > sat end
+    feed = Enum.map(m.feed, &Map.put(&1, :new, newf.(&1)))
+    pinned = Enum.map(m.pinned, &Map.put(&1, :new, newf.(&1)))
+    decisions = Enum.map(m.decisions, &Map.put(&1, :chg, MapSet.member?(changed, &1.id)))
+    claims = Enum.map(m.claims, &Map.put(&1, :chg, MapSet.member?(changed, &1.id)))
+    key = Enum.map(m.key, &Map.put(&1, :chg, MapSet.member?(changed, &1.id)))
+
+    %{m | changed: changed, seen_rev: srev, n_changed: MapSet.size(changed), feed: feed, pinned: pinned, decisions: decisions,
+      claims: claims, key: key, n_new: Enum.count(feed ++ pinned, & &1.new)}
+  end
+
+  @doc "Is block (map with \"id\") new to this viewer?"
+  def chg?(m, b) when is_map(b), do: MapSet.member?(m.changed, b["id"] || b[:id])
+  def chg?(_, _), do: false
+
+  @doc "Ids of blocks of `kinds` changed for this viewer."
+  def any_chg?(m, kinds), do: Enum.any?(m.blocks, &(&1["kind"] in kinds and MapSet.member?(m.changed, &1["id"])))
+
+  @kind_label %{"now" => "Now", "text" => "Note", "list" => "List", "figure" => "Figure", "table" => "Numbers", "claim" => "Finding",
+    "commits" => "Commits", "assumptions" => "Assumptions", "notdone" => "Not done", "decision" => "Decision", "link" => "Link"}
+
+  @doc """
+  One revision of the report for the history panel (TS `reports.rev_model`): its blocks as rows
+  `%{id, kind, gist, chg}` (chg = changed in that rev), the blocks it removed (`gone`), and prev/next.
+  `revs` are `report_revisions` rows (any order); nil when `rev` is unknown.
+  """
+  def rev_model(revs, rev) do
+    revs = revs |> Enum.filter(&is_map/1) |> Enum.sort_by(&int(&1["rev"]))
+    nums = Enum.map(revs, &int(&1["rev"]))
+    i = Enum.find_index(nums, &(&1 == rev))
+
+    if i do
+      r = Enum.at(revs, i)
+      prev = if i > 0, do: Enum.at(revs, i - 1)
+      cur = rev_blocks(r)
+      ids = MapSet.new(cur, & &1["id"])
+      changed = MapSet.new(List.wrap(r["changed"]) |> Enum.map(&to_string/1))
+      row = fn b -> %{id: b["id"], kind: @kind_label[b["kind"]] || to_string(b["kind"]), gist: gist(b), chg: MapSet.member?(changed, to_string(b["id"]))} end
+
+      %{rev: rev, at: r["at"], note: r["note"], diff_line: r["diff_line"], rows: Enum.map(cur, row),
+        gone: if(prev, do: prev |> rev_blocks() |> Enum.reject(&MapSet.member?(ids, &1["id"])) |> Enum.map(row), else: []),
+        prev: if(i > 0, do: Enum.at(nums, i - 1)), next: Enum.at(nums, i + 1), latest: List.last(nums)}
+    end
+  end
+
+  defp rev_blocks(r) do
+    doc = r["report"]
+    doc = if is_binary(doc), do: (case JSON.decode(doc) do {:ok, d} -> d; _ -> %{} end), else: doc
+    if is_map(doc), do: Enum.filter(doc["blocks"] || [], &is_map/1), else: []
+  end
+
+  defp gist(b) do
+    t = one(b["title"])
+    case b["kind"] do
+      "now" -> "#{one(b["doing"]) || "—"}#{if b["next"], do: " → next: #{one(b["next"])}"}" <>
+        (case b["done_when"] do l when is_list(l) and l != [] -> " · done #{Enum.count(l, &match?([_, d | _] when d in [true, 1], &1))}/#{length(l)}"; _ -> "" end)
+      "claim" -> one(b["text"]) || ""
+      "figure" -> one(b["caption"]) || "figure"
+      "table" -> "#{t || "table"} (#{length(List.wrap(b["rows"]))} rows)"
+      "decision" -> t || "decision"
+      "link" -> t || to_string(b["href"])
+      "text" -> t || String.slice(to_string(b["md"] || b["text"]), 0, 160)
+      k ->
+        l = List.wrap(b["items"])
+        first = case List.first(l) do %{} = x -> x["text"] || x["label"] || ""; x -> to_string(x || "") end
+        t || "#{k}: #{length(l)} items#{if first != "", do: " — #{first}"}"
+    end
   end
 
   # ---- pieces

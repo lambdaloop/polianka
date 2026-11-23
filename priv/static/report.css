@@ -1,0 +1,14 @@
+
+/* reportui: Needs you, history scrubber, claim review, chat report ⋯ menu */
+.rp-needs{border-left:3px solid var(--amber);padding-left:10px;margin:10px 0}
+.rp-hist{border:1px solid var(--line,#ddd);border-radius:8px;padding:8px 10px;margin:8px 0}
+.rp-hist .rp-k{display:flex;gap:8px;align-items:center;flex-wrap:nowrap;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rp-hist button[disabled]{opacity:.35;cursor:default}
+.rp-hrows li{position:relative;padding-left:8px}.rp-hrows li.gone{color:var(--muted)}
+.rp-racts .btn{margin-right:6px}
+.rp-claim .rp-lab{color:var(--muted)}
+.rp-seen{font-size:var(--fs-ui)}
+.rx-menu{margin-left:auto;position:relative}.rx-menu>summary{list-style:none;cursor:pointer;padding:0 6px}
+.rx-menu>summary::-webkit-details-marker{display:none}
+.rx-menu-b{position:absolute;right:0;z-index:5;background:var(--bg,#fff);border:1px solid var(--line,#ddd);border-radius:6px;padding:4px;display:flex;flex-direction:column;min-width:12em}
+.rx-menu-b a,.rx-menu-b button{padding:4px 8px;text-align:left;background:none;border:0;white-space:nowrap}
