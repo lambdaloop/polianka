@@ -245,8 +245,53 @@ defmodule Polianka.WatchesTest do
   test "restore rearms armed rows from the projection" do
     hub = start(%{run: script([r("x")])})
     spec = Core.normalize(@spec_, min_every: 1)
-    row = %{"id" => "w_old", "name" => "job", "owner" => "s1", "spec" => JSON.encode!(spec), "state" => "armed", "created_at" => Core.iso(0)}
+    row = %{"id" => "w_old", "name" => "job", "owner" => "s1", "spec" => JSON.encode!(spec), "state" => "armed", "created_at" => Core.iso(System.system_time(:millisecond))}
     assert {:ok, 1} = Watches.restore(hub, [row, %{row | "id" => "w_done", "state" => "done"}], [])
     assert %{"id" => "w_old"} = Watches.get(hub, "job")
+  end
+
+  defp legacy_row(id, name, spec, extra \\ %{}) do
+    now = Core.iso(System.system_time(:millisecond))
+    Map.merge(%{"id" => id, "name" => name, "owner" => "s1", "spec" => JSON.encode!(spec), "state" => "armed", "created_at" => now}, extra)
+  end
+
+  test "restore converts a pre-v3 (TS-era) row into a running v3 watch with the same id, owner and name" do
+    hub = start(%{run: script([r("RUNNING")])})
+    ts = %{"check" => "squeue", "every" => 120, "timeout" => 600, "done_when" => %{"regex" => "DONE"}, "wake" => "look"}
+    assert {:ok, 1} = Watches.restore(hub, [legacy_row("w_ts", "r4merge-eval", ts)], [])
+    assert %{started: 1, converted: 1, closed: 0, failed: 0} = Watches.carryover(hub)
+    assert_receive {:emit, "watch.registered", "s1", %{"id" => "w_ts", "spec" => %{"v" => 3}}, _}
+    assert [%{"id" => "w_ts", "owner" => "s1", "name" => "r4merge-eval", "spec" => %{"v" => 3, "check" => "squeue"}}] = Watches.list(hub)
+    assert Watches.list_text(hub) =~ "r4merge-eval"
+  end
+
+  test "restore closes unconvertible or expired rows visibly instead of leaving them armed" do
+    hub = start(%{run: script([r("x")])})
+    good = Core.normalize(@spec_, min_every: 1)
+    rows = [
+      legacy_row("w_bad", "nocheck", %{"every" => 60}),
+      legacy_row("w_old", "ancient", good, %{"created_at" => Core.iso(0)}),
+      legacy_row("w_orphan", "orphan", good, %{"owner" => nil}),
+      legacy_row("w_ok", "job", good),
+      legacy_row("w_dup", "job", good, %{"created_at" => Core.iso(System.system_time(:millisecond) + 1)})
+    ]
+
+    assert {:ok, 1} = Watches.restore(hub, rows, [])
+    c = Watches.carryover(hub)
+    assert %{started: 1, converted: 0, closed: 4, failed: 0} = c
+    assert Enum.sort(c.ids.closed) == ~w(w_bad w_dup w_old w_orphan)
+
+    for id <- ~w(w_bad w_dup w_old w_orphan) do
+      assert_receive {:emit, "watch.removed", _, %{"watch" => ^id, "reason" => "closed at hub restart: " <> _, "by" => "system"}, _}
+    end
+
+    assert_receive {:wake, "s1", text, _, _}, 1000
+    assert text =~ "closed at hub restart"
+
+    # the hub's listing (hub_watches) equals what the projection keeps armed (Jobs): every armed input row is
+    # either listed or removed
+    removed = MapSet.new(c.ids.closed)
+    still_armed = rows |> Enum.map(& &1["id"]) |> Enum.reject(&MapSet.member?(removed, &1))
+    assert Enum.map(Watches.list(hub), & &1["id"]) == still_armed
   end
 end
