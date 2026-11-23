@@ -82,6 +82,60 @@ defmodule Polianka.Blobs do
     end
   end
 
+  @doc """
+  Streaming put (ext blob uploads, ws.py blobs.write_chunk): `open_stream/2` starts a temp file
+  in the blobs dir, `write_stream/2` hashes and zstd-compresses each chunk straight to it, and
+  `close_stream/3` checks the sha256 and renames the file into place (index row written), so a
+  large upload is never held in memory. `abort_stream/1` drops the temp file.
+  """
+  def open_stream(sha, opts \\ []) do
+    with {:ok, dir} <- dir(opts[:store] || EventStore, opts),
+         tmp = Path.join([dir, ".incoming", "#{sha}.#{System.unique_integer([:positive])}"]),
+         :ok <- File.mkdir_p(Path.dirname(tmp)),
+         {:ok, fd} <- :file.open(tmp, [:write, :raw, :binary]),
+         {:ok, z} <- :zstd.context(:compress) do
+      {:ok, %{sha: sha, dir: dir, tmp: tmp, fd: fd, z: z, h: :crypto.hash_init(:sha256), bytes: 0, stored: 0, head: <<>>}}
+    end
+  end
+
+  def write_stream(w, data) do
+    {_, out} = :zstd.stream(w.z, data)
+    out = IO.iodata_to_binary(out)
+
+    with :ok <- :file.write(w.fd, out) do
+      head = if byte_size(w.head) < 512, do: binary_part(w.head <> data, 0, min(512, byte_size(w.head) + byte_size(data))), else: w.head
+      {:ok, %{w | h: :crypto.hash_update(w.h, data), bytes: w.bytes + byte_size(data), stored: w.stored + byte_size(out), head: head}}
+    end
+  end
+
+  def close_stream(w, mime, opts \\ []) do
+    {_, out} = :zstd.finish(w.z, <<>>)
+    out = IO.iodata_to_binary(out)
+    sha = :crypto.hash_final(w.h) |> Base.encode16(case: :lower)
+
+    with :ok <- :file.write(w.fd, out),
+         :ok <- :file.sync(w.fd),
+         :ok <- :file.close(w.fd),
+         true <- sha == w.sha || {:error, :sha_mismatch},
+         path = path(w.dir, sha),
+         :ok <- File.mkdir_p(Path.dirname(path)),
+         :ok <- File.rename(w.tmp, path),
+         _ <- Fsync.sync_dir(Path.dirname(path)),
+         mime = (if is_function(mime, 1), do: mime.(w.head), else: mime),
+         :ok <- EventStore.blob_index(opts[:store] || EventStore, %{sha256: sha, bytes: w.bytes, stored_bytes: w.stored + byte_size(out),
+                                                                     mime: mime, origin: opts[:origin] || "elixir", created_at: opts[:created_at]}) do
+      {:ok, sha}
+    else
+      e -> abort_stream(w); e
+    end
+  end
+
+  def abort_stream(w) do
+    :file.close(w.fd)
+    File.rm(w.tmp)
+    :ok
+  end
+
   def path(dir, <<a::binary-size(2), rest::binary>>), do: Path.join([dir, a, rest])
 
   defp dir(store, opts) do

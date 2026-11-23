@@ -37,6 +37,7 @@ defmodule PoliankaWeb.ExtSocket.Conn do
   alias Polianka.Topic.HostAuth
 
   @chunk_max 1_048_576
+  @max_open_blobs 4
   @text_max 4 * 1_048_576
   @batch_max 256
   @call_timeout 15_000
@@ -190,9 +191,33 @@ defmodule PoliankaWeb.ExtSocket.Conn do
       blob_have?(sha) ->
         push(%{"t" => "blob_have", "sha256" => sha, "offset" => bytes}, st)
 
+      # ws.py _on_offer / blobs.offer: an offer above the upload cap is refused (offset -1)
+      bytes > PoliankaWeb.Uploads.max_bytes() ->
+        push(%{"t" => "blob_want", "sha256" => sha, "offset" => -1, "reason" => "too_large"}, st)
+
+      not Map.has_key?(st.blobs, sha) and map_size(st.blobs) >= @max_open_blobs ->
+        push(%{"t" => "blob_want", "sha256" => sha, "offset" => -1, "reason" => "busy"}, st)
+
       true ->
-        b = Map.get(st.blobs, sha, %{bytes: bytes, mime: f["mime"], acc: [], offset: 0})
-        push(%{"t" => "blob_want", "sha256" => sha, "offset" => b.offset}, %{st | blobs: Map.put(st.blobs, sha, b)})
+        case Map.fetch(st.blobs, sha) do
+          {:ok, b} ->
+            push(%{"t" => "blob_want", "sha256" => sha, "offset" => b.offset}, st)
+
+          :error ->
+            case open_blob(sha, bytes, f["mime"]) do
+              {:ok, b} when bytes == 0 ->
+                st = %{st | blobs: Map.put(st.blobs, sha, b)}
+                {:push, want, st} = push(%{"t" => "blob_want", "sha256" => sha, "offset" => 0}, st)
+                {:push, more, st} = finish_blob(sha, b, st)
+                {:push, [want | List.wrap(more)], st}
+
+              {:ok, b} ->
+                push(%{"t" => "blob_want", "sha256" => sha, "offset" => 0}, %{st | blobs: Map.put(st.blobs, sha, b)})
+
+              _ ->
+                push(%{"t" => "blob_want", "sha256" => sha, "offset" => -1, "reason" => "unavailable"}, st)
+            end
+        end
     end
   end
 
@@ -255,6 +280,7 @@ defmodule PoliankaWeb.ExtSocket.Conn do
 
   @impl WebSock
   def terminate(reason, st) do
+    for {_, b} <- st.blobs || %{}, do: Polianka.Blobs.abort_stream(b.w)
     if st.topic && st.server do
       r =
         case reason do
@@ -297,27 +323,25 @@ defmodule PoliankaWeb.ExtSocket.Conn do
     _ -> false
   end
 
+  # chunks are hashed and compressed straight to a temp file in the blobs dir (Polianka.Blobs
+  # streaming put): an upload is never held in memory
   defp blob_chunk(<<offset::64, shab::binary-32, data::binary>>, st) do
     sha = Base.encode16(shab, case: :lower)
 
     case Map.fetch(st.blobs, sha) do
-      {:ok, %{offset: ^offset} = b} ->
-        b = %{b | acc: [b.acc | data], offset: offset + byte_size(data)}
+      {:ok, %{offset: ^offset} = b} when offset + byte_size(data) <= b.bytes ->
+        case Polianka.Blobs.write_stream(b.w, data) do
+          {:ok, w} ->
+            b = %{b | w: w, offset: offset + byte_size(data)}
+            if b.offset < b.bytes, do: {:ok, %{st | blobs: Map.put(st.blobs, sha, b)}}, else: finish_blob(sha, b, st)
 
-        cond do
-          b.offset < b.bytes ->
-            {:ok, %{st | blobs: Map.put(st.blobs, sha, b)}}
-
-          true ->
-            bin = IO.iodata_to_binary(b.acc)
-            st = %{st | blobs: Map.delete(st.blobs, sha)}
-
-            if Base.encode16(:crypto.hash(:sha256, bin), case: :lower) == sha and b.offset == b.bytes and store_blob(bin, b.mime) do
-              push(%{"t" => "blob_have", "sha256" => sha, "offset" => b.bytes}, st)
-            else
-              push(%{"t" => "blob_want", "sha256" => sha, "offset" => 0}, %{st | blobs: Map.put(st.blobs, sha, %{b | acc: [], offset: 0})})
-            end
+          _ ->
+            restart_blob(sha, b, st)
         end
+
+      {:ok, %{offset: ^offset} = b} ->
+        # more bytes than offered: start over
+        restart_blob(sha, b, st)
 
       {:ok, b} ->
         # out-of-order chunk: ask again from where we are
@@ -330,14 +354,38 @@ defmodule PoliankaWeb.ExtSocket.Conn do
 
   defp blob_chunk(_, st), do: close(4000, "bad_frame", st)
 
-  # the offer's mime goes into the blobs row: the web serves and thumbnails by it
-  defp store_blob(bin, mime) do
-    mime = if is_binary(mime) and mime != "", do: mime, else: PoliankaWeb.BlobController.sniff(bin)
-    match?({:ok, _}, Topic.blobs().put(bin, store: Topic.store_name(), origin: "ext", mime: mime))
+  defp open_blob(sha, bytes, mime) do
+    with {:ok, w} <- Polianka.Blobs.open_stream(sha, store: Topic.store_name()), do: {:ok, %{bytes: bytes, mime: mime, w: w, offset: 0}}
+  rescue
+    e -> {:error, e}
+  end
+
+  defp finish_blob(sha, b, st) do
+    st = %{st | blobs: Map.delete(st.blobs, sha)}
+    mime = if is_binary(b.mime) and b.mime != "", do: b.mime, else: &PoliankaWeb.BlobController.sniff/1
+
+    case safe_close(b, mime) do
+      {:ok, ^sha} -> push(%{"t" => "blob_have", "sha256" => sha, "offset" => b.bytes}, st)
+      _ -> restart_blob(sha, b, st)
+    end
+  end
+
+  defp safe_close(b, mime) do
+    Polianka.Blobs.close_stream(b.w, mime, store: Topic.store_name(), origin: "ext")
   rescue
     e ->
       Logger.error("blob put failed: #{inspect(e)}")
-      false
+      {:error, e}
+  end
+
+  defp restart_blob(sha, b, st) do
+    Polianka.Blobs.abort_stream(b.w)
+    st = %{st | blobs: Map.delete(st.blobs, sha)}
+
+    case open_blob(sha, b.bytes, b.mime) do
+      {:ok, nb} -> push(%{"t" => "blob_want", "sha256" => sha, "offset" => 0}, %{st | blobs: Map.put(st.blobs, sha, nb)})
+      _ -> push(%{"t" => "blob_want", "sha256" => sha, "offset" => -1, "reason" => "unavailable"}, st)
+    end
   end
 
   defp push(f, st), do: {:push, {:text, JSON.encode!(f)}, st}

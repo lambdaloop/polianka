@@ -391,6 +391,10 @@ defmodule Polianka.TopicTest do
     WsClient.send_json(c, %{"t" => "blob_offer", "sha256" => sha, "bytes" => 3000})
     assert {%{"offset" => 3000}, c} = WsClient.recv_t(c, "blob_have")
 
+    big = PoliankaWeb.Uploads.max_bytes() + 1
+    WsClient.send_json(c, %{"t" => "blob_offer", "sha256" => String.duplicate("a", 64), "bytes" => big})
+    assert {%{"offset" => -1, "reason" => "too_large"}, c} = WsClient.recv_t(c, "blob_want")
+
     WsClient.send_binary(c, <<0::64>> <> shab <> :binary.copy(<<0>>, 1_048_576 + 1))
     assert {{:close, 4005, "too_large"}, _} = WsClient.recv(c)
   end
