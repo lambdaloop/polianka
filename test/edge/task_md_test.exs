@@ -31,13 +31,14 @@ defmodule Polianka.Edge.TaskMdTest do
     assert [%{"scratch_dir" => "dev/sessions/kid", "access" => %{"write" => false}}] = Runtime.root_children(st, "t")
   end
 
-  test "presence comes from a recent web ping, autonomy from the session's level" do
+  test "R13: the presence section is one fixed ask-timeout line; presence and autonomy change nothing" do
     alias Polianka.Root.PromptsRt
     st = %{"now" => 1_000_000, "root_sid" => "r", "children" => [], "autonomy" => %{"s_1" => "ask"}}
-    assert PromptsRt.presence_section(st, "s_1") =~ "Lili is AWAY"
-    assert PromptsRt.presence_section(st, "s_1") =~ "Autonomy ASK."
-    assert PromptsRt.presence_section(Map.put(st, "presence_ping_at", 990_000), "s_1") =~ "Lili is PRESENT"
-    assert PromptsRt.presence_section(Map.put(st, "presence_ping_at", 1), "s_1") =~ "Lili is AWAY"
+    t = PromptsRt.presence_section(st, "s_1")
+    assert t =~ "10 min"
+    refute t =~ "AWAY"
+    refute t =~ "Autonomy"
+    assert PromptsRt.presence_section(Map.put(st, "presence_ping_at", 990_000), "s_1") == t
   end
 
   test "the manager's per-turn sections: card with obligations and presence, tagged" do
@@ -47,8 +48,8 @@ defmodule Polianka.Edge.TaskMdTest do
     d = PromptsRt.dynamic_for(st, "r")
     assert d =~ ~r/^<polianka_ledger_card>\n/
     assert d =~ "kid waits on Lili: ask A1"
-    assert d =~ "<polianka_presence>\nLili is PRESENT"
-    refute PromptsRt.dynamic_for(Map.delete(st, "presence_ping_at"), "r") == d
+    assert d =~ "<polianka_presence>\nEvery ask waits up to 10 min"
+    assert PromptsRt.dynamic_for(Map.delete(st, "presence_ping_at"), "r") == d
     # a non-manager message passes through untouched
     r = %{"type" => "prompt", "message" => "hi"}
     assert Runtime.with_prompt_refresh(%{sessions: %{"s_1" => %{"id" => "s_1", "role" => "thread"}}, roots: %{}}, "s_1", r) == r

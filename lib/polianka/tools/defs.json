@@ -706,7 +706,7 @@
   {
    "name": "hub_ask",
    "label": "Ask Lili",
-   "description": "Ask Lili a decision; returns at once, her answer arrives later as a message. takeaway: the decision (≤ 120 chars); body: context + evidence; options: 2–5 {id, label, consequence}; recommended; meanwhile (required if blocking). Several decisions at once: `questions` [{id, question, why, options, recommended?, allow_free_text?, multi?}] (1–8; one card, Lili answers them one at a time; one answer message keyed by question id, marking \"= recommended\" or \"changed from recommended\"; allow_partial lets her skip some; not with irreversible_class). A blocking ask ends your turn: stop, don't poll. irreversible_class (data_delete|publish|upload): pre-approve a gated action. Optional card rows: unblocks, reversible, files, risk.",
+   "description": "Ask Lili a decision; returns at once, her answer arrives later as a message. takeaway: the decision (≤ 120 chars); body: context + evidence; options: 2–5 {id, label, consequence}; recommended (required: after 10 min without an answer a reversible ask goes ahead with it); meanwhile (required if blocking). Several decisions at once: `questions` [{id, question, why, options, recommended, allow_free_text?, multi?}] (1–8; one card, Lili answers them one at a time; one answer message keyed by question id, marking \"= recommended\" or \"changed from recommended\"; allow_partial lets her skip some; not with irreversible_class). A blocking ask ends your turn: stop, don't poll. irreversible_class (data_delete|publish|upload): pre-approve a gated action. Optional card rows: unblocks, reversible, files, risk.",
    "parameters": {
     "type": "object",
     "properties": {

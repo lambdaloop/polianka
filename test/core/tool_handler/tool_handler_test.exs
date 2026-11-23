@@ -46,7 +46,7 @@ defmodule Polianka.Core.ToolHandlerTest do
       {"hub_result", %{"claim" => "accuracy 0.9", "key" => true, "metrics" => %{"acc" => 0.9}}, @root, true, "Result r_#{k.(3)} (key): accuracy 0.9", ~w(ledger.appended result.created session.status)},
       {"hub_result", %{"claim" => "accuracy 0.95", "supersedes" => "r_#{k.(3)}"}, @root, true, "Result r_#{k.(4)} (key): accuracy 0.95", ~w(ledger.appended result.created session.status)},
       {"hub_result", %{"claim" => "x", "supersedes" => "r_nope"}, @root, false, "hub_result: unknown result r_nope in supersedes", []},
-      {"hub_ask", %{"takeaway" => "which dataset?", "options" => ["a", "b"]}, @root, true, "Ask a_#{k.(6)} is open (blocking)", ~w(ask.created)},
+      {"hub_ask", %{"takeaway" => "which dataset?", "options" => ["a", "b"], "recommended" => "a"}, @root, true, "Ask a_#{k.(6)} is open (blocking)", ~w(ask.created)},
       {"hub_ask_cancel", %{"id" => "a_#{k.(6)}"}, @root, true, "Ask a_#{k.(6)} cancelled.", ~w(ask.cancelled)},
       {"ledger_append", %{"type" => "decision", "text" => "use dataset b", "tags" => ["data"]}, @root, true, "Ledger decision L_#{k.(8)} recorded.", ~w(ledger.appended)},
       {"ledger_append", %{"type" => "bogus", "text" => "x"}, @root, false, "ledger_append: type must be one of", []},
@@ -143,7 +143,7 @@ defmodule Polianka.Core.ToolHandlerTest do
     {store, h1} = start(dir)
     {:ok, h2} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: seeded())
 
-    assert %{"ok" => true} = call(h2, 1, "hub_ask", %{"takeaway" => "which?", "options" => ["a", "b"]})
+    assert %{"ok" => true} = call(h2, 1, "hub_ask", %{"takeaway" => "which?", "options" => ["a", "b"], "recommended" => "a"})
     ask = "a_" <> String.downcase(req(1))
     assert %{"ok" => false} = call(h1, 2, "hub_ask_cancel", %{"id" => ask})
 
@@ -185,7 +185,7 @@ defmodule Polianka.Core.ToolHandlerTest do
   # accholes 8: a session that is neither the ask's own, an ancestor, nor Lili cannot cancel it
   test "hub_ask_cancel refuses an unrelated session", %{tmp_dir: dir} do
     {_store, h} = start(dir)
-    assert %{"ok" => true} = call(h, 1, "hub_ask", %{"takeaway" => "which?", "options" => ["a", "b"]})
+    assert %{"ok" => true} = call(h, 1, "hub_ask", %{"takeaway" => "which?", "options" => ["a", "b"], "recommended" => "a"})
     ask = "a_" <> String.downcase(req(1))
     res = call(h, 2, "hub_ask_cancel", %{"id" => ask}, "s_stranger")
     refute res["ok"]

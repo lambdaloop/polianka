@@ -21,7 +21,9 @@ defmodule Polianka.Root.ComposeGoldenTest do
         c = PromptsRt.compose_for(st, lib, sid)
         card = PromptsRt.card_for(st, sid)
         refute Map.has_key?(e, "error"), "#{tag}: expected error #{e["error"]}"
-        assert j(Map.new(c.sections)) == e["sections"], tag
+        # R13 replaced the TS presence/autonomy section with one fixed ask-timeout line
+        assert Map.delete(j(Map.new(c.sections)), "polianka_presence") == Map.delete(e["sections"], "polianka_presence"), tag
+        if Map.has_key?(e["sections"], "polianka_presence"), do: assert(c.sections |> Map.new() |> Map.get("polianka_presence") =~ "10 min"), else: :ok
         assert Map.delete(j(c.record), "composed_at") == e["record"], tag
         assert j(c.warnings) == e["warnings"], tag
         assert {card.hash, card.ids, card.omitted} == {e["card_hash"], e["card_ids"], e["card_omitted"]}, tag

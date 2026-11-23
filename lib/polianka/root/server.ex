@@ -824,22 +824,10 @@ defmodule Polianka.Root.Server do
   end
 
   defp ready?(st), do: (f = st.o[:ready]) == nil or safe(f) == true
-  # R22 (TS root.ts lateConversion): Lili going away turns eligible open asks into assumptions on
-  # their recommendation; forced away converts at once, a timeout away only asks older than 10 min.
-  # The :sweep re-runs it while she stays away, so asks that were younger at the transition (or
-  # created while away) convert once they are 10 min old.
-  defp late_conversion(st, old, %{"present" => false} = new) do
-    if (old || %{})["present"] != false, do: run_late(st, new), else: st
-  end
-
+  # R13: presence no longer changes anything; every sweep converts asks open for 10 min
   defp late_conversion(st, _old, _new), do: st
 
-  defp late_sweep(st) do
-    case st.view["presence"] do
-      %{"present" => false} = p -> run_late(st, p)
-      _ -> st
-    end
-  end
+  defp late_sweep(st), do: run_late(st, %{})
 
   defp run_late(st, presence) do
     case st.o[:proposals] do

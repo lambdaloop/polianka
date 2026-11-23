@@ -194,7 +194,8 @@ defmodule Polianka.Core.ToolHandler.Tools do
       {:error, "hub_ask: takeaway is required"}
     else
       case ask_errors(a, ctx) do
-        [] -> if assume?(a, ctx), do: build_assumption(a, ctx), else: build_ask(a, ctx)
+        # R13: no presence modes; every ask opens a card (Root.LateConversion goes ahead after 10 min)
+        [] -> build_ask(a, ctx)
         errs -> {:error, "hub_ask: " <> Enum.join(errs, "; ")}
       end
     end
@@ -890,60 +891,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   defp swarm_name(_), do: nil
 
-  # R22 (root.ts assumeEligible/makeAssumption): Lili away + a recommendation -> proceed on an assumption
-  defp assume?(a, ctx) do
-    t = Db.get(ctx.proj, "topics", ctx.topic)
-    g(t, "presence") == "away" and (a["kind"] || "question") == "question" and a["irreversible_class"] in [nil, ""] and
-      a["auto_assume"] != false and
-      ((is_list(a["questions"]) and a["questions"] != [] and Enum.all?(a["questions"], &rec_ids(&1) != [])) or
-         (a["questions"] in [nil, []] and not blank?(a["recommended"])))
-  end
-
-  defp rec_ids(q) do
-    case q["recommended"] do
-      l when is_list(l) -> Enum.map(l, &to_string/1)
-      nil -> []
-      "" -> []
-      r -> [to_string(r)]
-    end
-  end
-
-  defp opt_label(opts, id), do: Enum.find_value(opts || [], id, &(to_string(&1["id"]) == id && (&1["label"] || id)))
-
-  defp assumption_events(ctx, i, takeaway, opts, ids, meanwhile, ask) do
-    lid = oid(ctx, "L#{i}")
-    labels = Enum.map_join(ids, ", ", &opt_label(opts, &1))
-    # the question itself is kept so tapping "assumed: …" can pop it up for Lili to answer
-    body = if is_map(ask["body"]), do: ask["body"]["text"] || ask["body"]["md"], else: ask["body"]
-    e = ledger_entry(ctx, lid, %{"type" => "assumption", "text" => trunc("#{labels} — #{takeaway}", 300),
-      "fields" => %{"chosen" => Enum.join(ids, ","), "options" => opts, "meanwhile" => meanwhile, "question" => takeaway,
-                    "body" => body, "allow_free_text" => ask["allow_free_text"]}})
-    {lid, labels,
-     [ev(ctx, 2 * i, "ledger.appended", %{"kind" => "entry", "entry" => e}, "assumption #{lid}: #{e["text"]}"),
-      ev(ctx, 2 * i + 1, "assumption.made", %{"session" => ctx.session, "ledger_id" => lid, "chosen" => ids,
-        "why" => %{"by" => "agent", "summary" => "recommended: #{labels}"}}, "assumed: #{trunc(takeaway, 100)}")]}
-  end
-
-  defp build_assumption(a, ctx) do
-    case a["questions"] do
-      qs when is_list(qs) and qs != [] ->
-        made = qs |> Enum.with_index() |> Enum.map(fn {q, i} ->
-          ids = rec_ids(q)
-          {lid, labels, evs} = assumption_events(ctx, i, q["question"] || a["takeaway"], q["options"], ids, a["meanwhile"],
-            %{"body" => q["why"] || a["body"], "allow_free_text" => q["allow_free_text"] || a["allow_free_text"]})
-          {"#{q["id"]}: #{Enum.join(ids, "+")} (\"#{labels}\")", lid, evs}
-        end)
-        ok(Enum.flat_map(made, &elem(&1, 2)),
-           "Lili is away. Proceed with your recommendations — #{Enum.map_join(made, "; ", &elem(&1, 0))} — recorded as assumptions #{Enum.map_join(made, ", ", &elem(&1, 1))}; they're in her inbox as FYI. If she overrides you'll get a message. Continue now.",
-           %{"assumptions" => Enum.map(made, &elem(&1, 1))})
-      _ ->
-        id = to_string(a["recommended"])
-        {lid, label, evs} = assumption_events(ctx, 0, a["takeaway"], a["options"], [id], a["meanwhile"], a)
-        ok(evs, "Lili is away. Proceed with option #{id} (\"#{label}\") — recorded as assumption #{lid}; it's in her inbox as FYI. If she overrides you'll get a message. Continue now.",
-           %{"assumption" => lid})
-    end
-  end
-
   defp build_ask(a, ctx) do
     id = oid(ctx, "a")
 
@@ -1016,7 +963,10 @@ defmodule Polianka.Core.ToolHandler.Tools do
          length(opts) > max_opts && "options: give 2-#{max_opts} options, each with its consequence",
          not uniq?(opts) && "options: option ids must be unique",
          kind == "question" and rec != nil and not Enum.any?(opts, &(&1["id"] == to_string(rec))) &&
-           "recommended: pick one option id; you'll proceed with it if Lili is away"]
+           "recommended: pick one option id; you'll proceed with it if Lili is away",
+         # R13: every ask carries a recommendation (it goes ahead with it after 10 min unless irreversible)
+         kind == "question" and opts != [] and rec in [nil, ""] &&
+           "recommended: required; pick the option you'd take (after 10 min without an answer you go ahead with it, unless irreversible)"]
       end
     [(tk == "" or String.length(tk) > 120 or String.contains?(tk, "\n")) &&
        "takeaway: state the decision in one line of at most 120 chars, e.g. \"Drop pair-r24m labels from training?\"",
@@ -1046,6 +996,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
          length(opts) > 5 && "#{at}.options: give 2-5 options, each with its consequence",
          not uniq?(opts) && "#{at}.options: option ids must be unique",
          Enum.any?(recs, fn r -> not Enum.any?(opts, &(&1["id"] == r)) end) && "#{at}.recommended: pick option id(s) of this question",
+         opts != [] and recs == [] && "#{at}.recommended: required; pick the option you'd take",
          length(recs) > 1 and !q["multi"] && "#{at}.recommended: several only for multi questions",
          String.length(why) > 300 && "#{at}.why: at most 300 chars"]
       end)

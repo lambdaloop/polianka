@@ -1,5 +1,4 @@
 defmodule Polianka.Core.ToolHandler.AssumptionTest do
-  # R22: hub_ask while Lili is away with a recommendation becomes an assumption (root.ts makeAssumption)
   use ExUnit.Case, async: true
   alias Polianka.Core.ToolHandler.Tools
   alias Polianka.Projection.Db
@@ -18,26 +17,20 @@ defmodule Polianka.Core.ToolHandler.AssumptionTest do
 
   @opts [%{"id" => "a", "label" => "sqlite"}, %{"id" => "b", "label" => "pg"}]
 
-  test "away + recommended -> ledger assumption and assumption.made, no ask" do
-    assert {:ok, evs, %{"text" => text}} = ask(proj("away"), %{"options" => @opts, "recommended" => "b"})
-    types = Enum.map(evs, & &1["type"])
-    assert types == ["ledger.appended", "assumption.made"]
-    assert hd(evs)["payload"]["entry"]["type"] == "assumption"
-    assert text =~ "Lili is away. Proceed with option b (\"pg\")"
-  end
-
-  test "question sets assume per question" do
-    qs = [%{"id" => "q1", "question" => "x?", "options" => @opts, "recommended" => "a"},
-          %{"id" => "q2", "question" => "y?", "options" => @opts, "recommended" => ["a", "b"], "multi" => true}]
-    assert {:ok, evs, %{"text" => text}} = ask(proj("away"), %{"questions" => qs})
-    assert Enum.count(evs, &(&1["type"] == "assumption.made")) == 2
-    assert text =~ "q2: a+b"
-  end
-
-  test "present, no recommendation, or irreversible still opens an ask" do
-    for {p, a} <- [{"present", %{"options" => @opts, "recommended" => "b"}}, {"away", %{"options" => @opts}},
-                   {"away", %{"options" => @opts, "recommended" => "b", "auto_assume" => false}}] do
-      assert {:ok, [%{"type" => "ask.created"}], _} = ask(proj(p), a)
+  # R13: no present/away modes; every ask opens a card and must carry a recommendation
+  test "R13: away or present, a recommended ask opens a card (no instant assumption)" do
+    for p <- ["away", "present"] do
+      assert {:ok, [%{"type" => "ask.created"}], _} = ask(proj(p), %{"options" => @opts, "recommended" => "b"})
     end
+    qs = [%{"id" => "q1", "question" => "x?", "options" => @opts, "recommended" => "a"}]
+    assert {:ok, [%{"type" => "ask.created"}], _} = ask(proj("away"), %{"questions" => qs})
+  end
+
+  test "R13: an ask or question without a recommendation is refused" do
+    assert {:error, e} = ask(proj("present"), %{"options" => @opts})
+    assert e =~ "recommended: required"
+    qs = [%{"id" => "q1", "question" => "x?", "options" => @opts}]
+    assert {:error, e2} = ask(proj("present"), %{"questions" => qs})
+    assert e2 =~ "questions[0].recommended: required"
   end
 end
