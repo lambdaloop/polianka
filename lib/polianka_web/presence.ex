@@ -30,7 +30,7 @@ defmodule PoliankaWeb.Presence do
     st = %{views: %{}, last_ping: %{},
            after_s: opts[:web_view_after_s] || Application.get_env(:polianka, :web_view_after_s, 60),
            every_s: opts[:ping_every_s] || Application.get_env(:polianka, :ping_every_s, 60),
-           ping: opts[:ping] || (&ping/1), auto: Keyword.get(opts, :auto_tick, true)}
+           ping: opts[:ping] || (&__MODULE__.ping/1), auto: Keyword.get(opts, :auto_tick, true)}
     if st.auto, do: Process.send_after(self(), :tick, @tick_ms)
     {:ok, st}
   end
@@ -80,7 +80,9 @@ defmodule PoliankaWeb.Presence do
   end
 
   # presence_ping is non-queueable: an offline topic answers {:error, :offline_node} and is skipped (TS: "never queued")
-  defp ping(node) do
+  # public so the default is an external capture: a local fun in state breaks after two hot loads
+  @doc false
+  def ping(node) do
     with {:ok, tid} <- Read.topic_of(node),
          {:ok, _} <- Read.ensure_topic(tid),
          {:ok, _} <- Polianka.Topic.command(tid, %{"op" => "presence_ping", "args" => %{"node" => node, "cause" => "web_view"},

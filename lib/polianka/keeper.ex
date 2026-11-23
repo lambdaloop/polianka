@@ -75,7 +75,8 @@ defmodule Polianka.Keeper do
   def terminate(_reason, _st), do: :ok
 
   @impl true
-  def code_change(_old, st, _extra), do: {:ok, st}
+  # rebuild the struct so fields added since the old code get their defaults
+  def code_change(_old, st, _extra) when is_map(st), do: {:ok, struct(__MODULE__, Map.drop(st, [:__struct__]))}
 
   defp start(st) do
     {m, f, a} = st.spec.start

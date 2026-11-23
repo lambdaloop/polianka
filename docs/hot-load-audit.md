@@ -1,0 +1,73 @@
+# Hot-load audit (R6)
+
+A hot load must never break a running process. Two failure modes were audited for every
+long-lived process (GenServer / gen_statem) in `lib/`:
+
+- **(a) local funs in state.** `fn ... end` and `&local/arity` create a *local* fun bound to
+  the module version that built it. After two loads of that module the old code is purged and
+  calling the fun raises `:badfun` (or the process is killed by the purge). Fix: external
+  captures `&Mod.fun/arity` or `{m, f, a}`, which resolve by name at call time.
+- **(b) struct state shape.** A struct value keeps its old keys after a load. New code that
+  reads a field added since then crashes (`KeyError` / `BadStructError`). Fix: `code_change/3`
+  that rebuilds the struct (`struct(Mod, Map.from_struct(old))` fills new fields with their
+  defaults), or `Map.get` with a default. `Polianka.HotLoad.Decide` already refuses a load that
+  changes struct keys held by a process without `code_change/3`, so `code_change/3` must
+  actually fill the new fields.
+
+Checked by `test/hot_load/state_shape_test.exs`: it runs `init/1` with typical opts for every
+process whose init is cheap and asserts no local fun is reachable in the state, tests the
+struct `code_change/3` clauses, and fails when a new process module appears in `lib/` that is
+neither checked nor listed as an exception.
+
+## Verdicts
+
+| Process | Funs in state | Struct / code_change | Verdict |
+|---|---|---|---|
+| `Polianka.Actions.Server` | deps from `Actions.Defaults.deps/0` (external) | map | OK (tested) |
+| `Polianka.Admission` | none | map | OK (tested) |
+| `Polianka.Broker` | defaults for deliver/grants/create_grant/emit were `fn`; prod `Glue.broker_opts` external | map | **fixed**: defaults `&Broker.ok2/2`, `&Broker.none1/1` (tested both) |
+| `Polianka.BuildSlots.Pool` | none | map, `@vsn`, code_change | OK (tested) |
+| `Polianka.BuildSlots.TestCache` | none | map | OK (named dets, not run) |
+| `Polianka.Core.LinkListener` | none (acceptor is a spawned process) | map | OK (not run: TCP + named ETS) |
+| `Polianka.Core.ToolHandler` | `&EventStore.checkpoint_get/2` (external) | map | OK (not run: replays store) |
+| `Polianka.Edge.Link` | none | map | OK (not run: TCP) |
+| `Polianka.Edge.Runtime` | `:o` holds config; root/broker callbacks are MFA; `handler/0` is `&handle/1` external | map, code_change | OK. Note `handler(server)` for a non-default server returns a closure (tests only) |
+| `Polianka.Edge.Runtime.JobsFeed` | passes `&HostDeps.emit/4` (external) to Jobs | map | OK |
+| `Polianka.EdgeLink.Client` | `:command_handler` from `Runtime.handler()` = external capture; default handler fn is built per call, never stored | map, `@vsn`, code_change | OK |
+| `Polianka.EdgeLink.Core` | none | map, `@vsn` | OK (not run: needs store) |
+| `Polianka.Egress.Listener` | default `on_event` was `fn _ -> :ok end` (kept in cfg for the listener lifetime) | map | **fixed**: `&Listener.ignore_event/1` |
+| `Polianka.EventStore` | none | map, `@vsn` | OK (owns core.db, not run) |
+| `Polianka.EventStore.BlobMirror` | none | map, `@vsn` | OK (tested) |
+| `Polianka.EventStore.ReadPool` / `.Worker` | none | map | OK (not run: sqlite readers) |
+| `Polianka.EventStore.Watch` | none | map | OK (tested) |
+| `Polianka.ExportView` | default `:rows` was `&topic_rows/2` (local capture of a defp) | map, `@vsn` | **fixed**: `&ExportView.topic_rows/2` (tested) |
+| `Polianka.GitLock` | none | map | OK |
+| `Polianka.Jcode.Conn` | none | map, vsn 2 | OK |
+| `Polianka.Jobs` | defaults for `:emit` / `:now` were `fn` | map | **fixed**: `&Jobs.noop_emit/4`, `&Jobs.now_ms/0` (tested) |
+| `Polianka.Keeper` | spec start is MFA | struct, code_change was identity | **fixed**: code_change rebuilds the struct (tested) |
+| `Polianka.Local.Conn` | none | struct, code_change kept old keys | **fixed**: rebuilds struct (tested) |
+| `Polianka.Local.Listener` | none | map | OK |
+| `Polianka.Pi.Adapter` | none | map | OK |
+| `Polianka.Pi.Conn` | `tool_fun`/`decide_fun` MFA by default (plain funs only from tests) | struct, code_change kept old keys | **fixed**: rebuilds struct (tested) |
+| `Polianka.Rollback` | none | struct, code_change rebuilds | OK |
+| `Polianka.Root.DevRepo` | none | map | OK (tested) |
+| `Polianka.Root.Server` | `:o` from `Edge.Runtime.ensure_root` is all MFA; `cb/2` accepts funs too | struct `State` vsn 2; v2 clause kept old keys | **fixed**: v2 clause rebuilds struct (tested) |
+| `Polianka.Search` | none | map | OK (not run: search.db) |
+| `Polianka.Session.Budget` | default `:now` was `&now/0` (local capture) | map, vsn 2 | **fixed**: `&Budget.now/0` (tested) |
+| `Polianka.Session.Server` (gen_statem) | none in `Data` | struct, `@vsn 6`, code_change with `map_size` guard | OK (not owned; audited only) |
+| `Polianka.SlowLog` | telemetry handler `&__MODULE__.handle_event/4` (external) | map | OK |
+| `Polianka.Store` | none | map | OK |
+| `Polianka.Topic.Server` | none in state | map, code_change | OK (not run: topic registry) |
+| `Polianka.Watches.Hub` / `.Watch` | cfg callbacks are external (`Polianka.Watches` defaults) | map | OK (tested) |
+| `Polianka.Worktrees.Dirty` | none | map | OK |
+| `Polianka.Worktrees.Repo` | queued serial jobs are closures in `:serial` | map | **exception**: entries live for one git op (seconds); a badfun needs two loads of `Repo` while a job is queued. Convert to MFA if `Repo` is hot-loaded often |
+| `PoliankaWeb.Presence` | default `:ping` is `&ping/1` (local capture of a defp) | map | **glue**: `var/hlsafe-glue.diff` makes it `&__MODULE__.ping/1` |
+| `PoliankaWeb.SessionLive.LiveText` | none | map | OK |
+
+## Rules for new code
+
+- Never store `fn` or `&local/n` in process state, opts kept in state, ETS or persistent_term.
+  Use `&Mod.fun/n` (the function must be public) or `{m, f, a}`.
+- Funs captured inside a short-lived Task or a single call are fine.
+- When adding a struct field to process state, make `code_change/3` rebuild the struct and bump
+  `@vsn`, and add the module to `test/hot_load/state_shape_test.exs`.

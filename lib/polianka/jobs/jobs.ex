@@ -20,15 +20,21 @@ defmodule Polianka.Jobs do
   @doc "R49 subagent_pull: a page of host row `id`'s transcript (`swarm:<sid>`) or log tail (`bg:<id>`)."
   def pull(s, id, opts \\ []), do: GenServer.call(s, {:pull, id, opts})
 
+  # defaults are external captures: they live in state across hot loads
+  @doc false
+  def noop_emit(_, _, _, _), do: :ok
+  @doc false
+  def now_ms, do: System.system_time(:millisecond)
+
   @impl true
   def init(o) do
     st = %{
       node: Keyword.fetch!(o, :node),
       home: o[:jcode_home] || Path.join(System.user_home!(), ".jcode"),
       tmp: o[:tmpdir] || System.tmp_dir!(),
-      emit: o[:emit] || fn _, _, _, _ -> :ok end,
+      emit: o[:emit] || (&__MODULE__.noop_emit/4),
       on_rows: o[:on_rows],
-      now: o[:now] || fn -> System.system_time(:millisecond) end,
+      now: o[:now] || (&__MODULE__.now_ms/0),
       resync_ms: o[:resync_ms] || 10_000,
       tail_ms: o[:tail_ms] || 5_000,
       env: o[:env] || System.get_env(),

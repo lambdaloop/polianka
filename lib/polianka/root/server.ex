@@ -437,7 +437,7 @@ defmodule Polianka.Root.Server do
   def terminate(_r, _st), do: :ok
 
   @impl true
-  def code_change(_old, %State{vsn: 2} = st, _extra), do: {:ok, st}
+  def code_change(_old, %State{vsn: 2} = st, _extra), do: {:ok, struct(State, Map.from_struct(st))}
   # v1: a plain map (v0 had no :held)
   def code_change(_old, %{} = st, _extra) when not is_struct(st, State) do
     m = st |> Map.drop([:__struct__]) |> Map.put_new(:held, []) |> Map.put(:vsn, 2)

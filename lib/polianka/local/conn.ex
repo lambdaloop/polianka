@@ -52,7 +52,8 @@ defmodule Polianka.Local.Conn do
   end
 
   @impl true
-  def code_change(_old, %__MODULE__{} = st, _extra), do: {:ok, %{st | vsn: @vsn}}
+  # struct/2 fills fields added since the old code with their defaults
+  def code_change(_old, %__MODULE__{} = st, _extra), do: {:ok, struct(__MODULE__, Map.put(Map.from_struct(st), :vsn, @vsn))}
   def code_change(_old, %{} = m, _extra), do: {:ok, struct(__MODULE__, Map.put(m, :vsn, @vsn))}
 
   @impl true

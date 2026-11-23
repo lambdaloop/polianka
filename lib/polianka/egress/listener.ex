@@ -51,6 +51,9 @@ defmodule Polianka.Egress.Listener do
   @doc "Current connection count."
   def count(pid), do: GenServer.call(pid, :count)
 
+  @doc false
+  def ignore_event(_), do: :ok
+
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
@@ -66,7 +69,7 @@ defmodule Polianka.Egress.Listener do
         cfg = %{
           policy: opts.policy,
           session: Map.get(opts, :session),
-          on_event: Map.get(opts, :on_event, fn _ -> :ok end),
+          on_event: Map.get(opts, :on_event, &__MODULE__.ignore_event/1),
           idle_timeout: Map.get(opts, :idle_timeout, 300_000),
           connect_timeout: Map.get(opts, :connect_timeout, 10_000),
           listener: self()
