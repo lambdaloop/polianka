@@ -1114,7 +1114,10 @@ defmodule Polianka.Edge.Runtime do
     me = self()
     m = mod(st)
     every = st.o[:restart_poll_ms] || 500
-    deadline = System.monotonic_time(:millisecond) + (st.o[:restart_wait_ms] || 6 * 3_600_000)
+    # an answered access request applies at once (the session asked and is blocked on it; a turn
+    # cut by the restart is resumed with the grant note); other changes wait for the turn to end
+    wait = if st.sessions[sid]["access_now"] == true, do: 0, else: st.o[:restart_wait_ms] || 6 * 3_600_000
+    deadline = System.monotonic_time(:millisecond) + wait
     run(st, fn -> wait_idle(m, sid, every, deadline); send(me, {:access_restart, sid}) end)
     st
   end
@@ -1129,11 +1132,13 @@ defmodule Polianka.Edge.Runtime do
 
   defp access_restart(st, sid) do
     case st.sessions[sid] do
-      %{"access_pending_restart" => true, "status" => s0, "cwd" => _} when s0 in @live ->
-        stop_fun(st.o).(sid)
-        st = update(st, sid, %{"access_pending_restart" => false})
-        s = st.sessions[sid]
+      %{"access_pending_restart" => true, "status" => s0} = s when s0 in @live ->
         opts = session_opts(st, s)
+        stop_fun(st.o).(sid)
+        # the sandbox is fixed when the daemon starts: a session with its own daemon gets a new one
+        if own_daemon?(st, s, opts), do: (st.o[:reap] || (&Polianka.Jcode.Daemon.reap/1)).(opts[:run])
+        st = update(st, sid, %{"access_pending_restart" => false, "access_now" => nil})
+        s = st.sessions[sid]
         start = start_fun(st.o)
         texts = s["after_restart"] || []
         st = update(st, sid, %{"after_restart" => []})
@@ -1144,6 +1149,12 @@ defmodule Polianka.Edge.Runtime do
         st
       _ -> st
     end
+  end
+
+  # a child of an adopted topic runs its own daemon (child_home/2); native sessions share default_run
+  defp own_daemon?(st, s, opts) do
+    s["home"] == nil and s["role"] not in ["manager", "root"] and opts[:run] != default_run(st) and
+      match?(%{}, adopted_manager(st, s["topic"])) and opts[:run] != adopted_manager(st, s["topic"])["run"]
   end
 
   # Root.Server routes answers it does not deliver itself (actions/access/recovery/sandbox asks) here
@@ -1183,7 +1194,7 @@ defmodule Polianka.Edge.Runtime do
     m = mod(st)
     case Polianka.Core.ToolHandler.Tools.access_answer(ask, ans) do
       {:allow, next, stext, mtext} when is_map(next) ->
-        st = update(st, sid, %{"after_restart" => (st.sessions[sid]["after_restart"] || []) ++ [stext]})
+        st = update(st, sid, %{"after_restart" => (st.sessions[sid]["after_restart"] || []) ++ [stext], "access_now" => true})
         {_, st} = apply_cmd("set_access", Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => next}}), st)
         st = if st.sessions[sid]["access_pending_restart"] == true, do: st, else: deliver_after_restart(st, sid)
         run(st, fn -> Polianka.Edge.Runtime.HostDeps.manager_line(sid, mtext) end)
@@ -1287,19 +1298,73 @@ defmodule Polianka.Edge.Runtime do
 
   defp session_opts(st, s) do
     o = st.o
-    # a child of an adopted (TS-started) topic shares its manager's jcode home and
-    # daemon: that home has the provider login; the edge home has none
+    # a child of an adopted (TS-started) topic gets its own jcode home under the
+    # manager's (like TS: <root home>/sessions/polianka/<sid>/jcode/home) seeded with the
+    # manager's provider login, and its own daemon, so its own sandbox and access apply.
+    # (Sharing the manager's daemon gave every worker the manager's read-only sandbox.)
     mgr = if s["home"] == nil and s["role"] not in ["manager", "root"], do: adopted_manager(st, s["topic"])
-    home = s["home"] || (mgr && mgr["home"]) || o[:home] || Path.join(st.root, "home")
+    {home, run} =
+      cond do
+        s["home"] -> {s["home"], s["run"] || default_run(st)}
+        mgr -> child_home(mgr, s)
+        true -> {o[:home] || Path.join(st.root, "home"), s["run"] || default_run(st)}
+      end
     File.mkdir_p!(home)
+    s = if mgr && s["cwd"] == nil && is_binary(mgr["cwd"]), do: Map.put(s, "cwd", mgr["cwd"]), else: s
     base = [
       id: s["id"], topic: s["topic"], role: s["role"], home: home,
-      run: s["run"] || (mgr && mgr["run"]) || default_run(st), jcode_bin: o[:jcode_bin],
+      run: run, jcode_bin: o[:jcode_bin],
       cwd: s["cwd"], adopted: if(s["adopted"], do: true)
     ]
     base = if s["cwd"], do: with_policy(base, st, s, s["cwd"], false), else: base
     base = if s["cwd"], do: Keyword.put(base, :sandbox, sandbox(o, s, base)), else: base
     Keyword.merge(base, o[:session_opts] || []) |> Enum.reject(fn {_, v} -> v == nil end)
+  end
+
+  @doc """
+  Home and run dir of a child of an adopted topic: `<manager home>/sessions/polianka/<sid>/jcode/home`
+  seeded from the manager's home (login symlinks, config.toml), and a short run dir in tmp.
+  A child that already ran inside the manager's home (state file there) is moved: its state file
+  and jcode session files are copied over, so it keeps its jcode session.
+  """
+  def child_home(mgr, s) do
+    home = Path.join([mgr["home"], "sessions", "polianka", s["id"], "jcode", "home"])
+    File.mkdir_p!(home)
+    seed_home(mgr["home"], home)
+    move_shared_state(mgr["home"], home, s["id"])
+    {home, short_run(home)}
+  end
+
+  @doc false
+  def short_run(home),
+    do: Path.join([System.tmp_dir!(), "pe-edge", :crypto.hash(:sha256, home) |> Base.encode16(case: :lower) |> binary_part(0, 12)])
+
+  @doc false
+  def seed_home(from, to) do
+    for n <- ["auth.json", "openai-auth.json", "config.toml"] do
+      src = Path.join(from, n)
+      dst = Path.join(to, n)
+      cond do
+        File.exists?(dst) or match?({:ok, _}, File.read_link(dst)) -> :ok
+        match?({:ok, _}, File.read_link(src)) -> {:ok, target} = File.read_link(src); File.ln_s(Path.expand(target, from), dst)
+        n == "config.toml" and File.regular?(src) -> File.cp(src, dst)
+        File.regular?(src) -> File.ln_s(src, dst)
+        true -> :ok
+      end
+    end
+    :ok
+  end
+
+  defp move_shared_state(from, to, id) do
+    old = Path.join(from, "polianka-session.#{id}.json")
+    new = Path.join(to, "polianka-session.#{id}.json")
+    with false <- File.exists?(new), {:ok, bin} <- File.read(old), {:ok, %{"jsid" => jsid}} when is_binary(jsid) <- JSON.decode(bin) do
+      File.mkdir_p!(Path.join(to, "sessions"))
+      for f <- Path.wildcard(Path.join([from, "sessions", jsid <> "*"])), do: File.cp(f, Path.join([to, "sessions", Path.basename(f)]))
+      File.write!(new, bin)
+      File.rename(old, old <> ".moved")
+    end
+    :ok
   end
 
   # the daemon's sandbox (config :polianka, :sandbox): its access, the worktree as repo;

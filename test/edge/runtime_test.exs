@@ -612,6 +612,45 @@ defmodule Polianka.Edge.RuntimeTest do
     end
   end
 
+  test "a child of an adopted topic gets its own home (login seeded) and daemon; an access grant restarts it at once with a new daemon", c do
+    me = self()
+    base = Path.join(System.tmp_dir!(), "pe-ch-#{System.unique_integer([:positive])}")
+    mh = Path.join(base, "mh")
+    cwd = Path.join(base, "proj")
+    File.mkdir_p!(mh); File.mkdir_p!(cwd)
+    File.write!(Path.join(base, "auth-target.json"), "{}")
+    File.ln_s!(Path.join(base, "auth-target.json"), Path.join(mh, "auth.json"))
+    File.write!(Path.join(mh, "config.toml"), "x = 1\n")
+    # an older child that ran inside the manager's home keeps its jcode session
+    File.mkdir_p!(Path.join(mh, "sessions"))
+    File.write!(Path.join(mh, "polianka-session.old1.json"), ~s({"id":"old1","jsid":"session_old"}))
+    File.write!(Path.join([mh, "sessions", "session_old.json"]), "{}")
+    {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession, reap: fn run -> send(me, {:reap, run}) end)
+    Runtime.handle(rt, %{"op" => "adopt", "session" => "m1", "topic" => "t1", "role" => "manager", "home" => mh,
+                         "run" => Path.join(base, "mrun"), "cwd" => cwd, "name" => "manager"})
+    Runtime.handle(rt, spawn_cmd("k1"))
+    assert_receive {:start, o}, 2000
+    o = if o[:id] == "k1", do: o, else: (assert_receive({:start, o2}, 2000); o2)
+    assert o[:id] == "k1"
+    assert o[:home] == Path.join([mh, "sessions", "polianka", "k1", "jcode", "home"])
+    assert File.read!(Path.join(o[:home], "auth.json")) == "{}"
+    assert File.read!(Path.join(o[:home], "config.toml")) == "x = 1\n"
+    assert o[:run] != Path.join(base, "mrun") and byte_size(Path.join(o[:run], "jcode-api.sock")) < 108
+    {home2, _} = Runtime.child_home(%{"home" => mh}, %{"id" => "old1"})
+    assert File.exists?(Path.join(home2, "polianka-session.old1.json"))
+    assert File.exists?(Path.join([home2, "sessions", "session_old.json"]))
+    # an allowed access request applies now: stop, new daemon, start, then the session is told
+    prop = %{"write" => [Path.join(base, "out")]}
+    ask = %{"id" => "a_9", "session" => "k1", "access" => %{"op" => "request", "session" => "k1", "session_name" => "w", "proposed" => prop, "lines" => ["+ write"]}}
+    send(rt, {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
+    assert_receive {:stop, "k1"}, 2000
+    run = o[:run]
+    assert_receive {:reap, ^run}, 2000
+    assert_receive {:start, o3}, 2000
+    assert o3[:id] == "k1"
+    assert_receive {:fake, {:send_message, "k1", "[polianka access] Lili allowed request a_9" <> _}}, 2000
+  end
+
   test "R2: Lili naming a live child in a manager message selects that child for a note" do
     st = %{sessions: %{
       "m" => %{"id" => "m", "topic" => "t", "role" => "manager", "status" => "live", "name" => "manager"},
