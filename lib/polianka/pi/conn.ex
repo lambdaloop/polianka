@@ -361,7 +361,10 @@ defmodule Polianka.Pi.Conn do
   end
 
   def handle_info({:DOWN, _ref, :process, pid, why}, %{launcher: pid} = st) do
-    Logger.info("pi #{st.id}: adapter exited #{inspect(why)}")
+    how = Polianka.Pi.Adapter.describe_exit(why)
+    Logger.info("pi #{st.id}: host #{how}")
+    status = with {:shutdown, {:adapter_exit, n}} <- why, do: n, else: (_ -> nil)
+    fanout(st, %{"type" => "host_exit", "status" => status, "reason" => how})
     {:noreply, schedule_relaunch(%{st | launcher: nil})}
   end
 

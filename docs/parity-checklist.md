@@ -50,7 +50,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C43 | complete_session now / after_turn (completing, finalizeComplete) | partial | visible | host-tools | done ac24db2 |
 | C44 | Pause (session.paused) | missing | visible | host-tools | done e2334e3 |
 | C46 | Reopen completed session (session.reopened) | partial | visible | host-tools | done 7d3684d (+glue runtime resume reason) |
-| C51 | Handoff (session.handoff, ho.onSettled, preparing/switching) | partial | visible | host-tools | open: outside lane files (glue/other lane) |
+| C51 | Handoff (session.handoff, ho.onSettled, preparing/switching) | partial | visible | host-tools | left: handoff lives in tool_handler/root server, outside pifin files |
 | C52 | Session proposals (proposal.created / proposal_*) | partial | visible | host-tools | done a3a3020 |
 | C53 | sandbox.changed | missing | visible | host-tools | done e2334e3 |
 | C8 | session.spawned with sandbox field | partial | visible | host-tools | done 95f41e7 + glue edge access |
@@ -97,7 +97,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R2 | input.received marking for human input (presence credit, lili_note to named children) | done (lane-proot + 996d336 named-child note) | visible | host-root | done 996d336 |
 | R20 | set_mode + mode.changed + polianka.mode | done 91d027a | visible | host-root | verified: set_mode sends [polianka.mode] note (runtime_rows_test) |
 | R21 | Presence (presence/presence_ping cmds, presence.changed, Presence class) | done | visible | host-root | done ad58a6a: presence op in the edge runtime |
-| R22 | Assumptions (assumption.made, polianka.assumption/override) | missing | visible | host-root | partial ccdf821 (agent hub_ask path; late conversion + override open) |
+| R22 | Assumptions (assumption.made, polianka.assumption/override) | missing | visible | host-root | left: late conversion + override are root/tool_handler work, outside pifin files (projection assumption_made exists) |
 | R27 | answer_ask human-only for access/action asks (D51/D71) | done | visible | host-root | done 1b24296 |
 | R28 | UI dialogs (ui.dialog_opened/closed, ui_response, askResolvedNotice) | dropped | visible | host-root | dropped by spec (still-open.md) |
 | R3 | input.delivered event | done (lane-proot) | visible | host-root | done (existing test/edge/runtime_test.exs:356) |
@@ -177,17 +177,17 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B32 | Transcript rows misordered / duplicated live frames | partial | visible | host-root | done ea15e07 |
 | B33 | Non-blocking asks (handoff, recovery, retry, blocking:false) were invisible in Needs-you/counts/inbox | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | B34 | Prompt/git/context files leaked above project root; cwd lost on access edit; dev/ always writable | partial | visible | host-tools | open: outside lane files (glue/other lane) |
-| B38 | Manager conversation, model and cost were lost on a pi to jcode root switch (and back) | still present | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B38 | Manager conversation, model and cost were lost on a pi to jcode root switch (and back) | still present | visible | host-session | done 46c8e80 (Pi.Switch prepare/finish wired in adopt.ex + root/server.ex; model+cost carried, switch_test/sync_test) |
 | B44 | The hub showed the requested model and effort, not jcode's real ones. Switches were invisible or silently drop | partial | visible | host-session | done (main, native.ex model_change) |
-| B48 | Messages sent while pi compacted were dropped; refused prompt reported success | still present | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B48 | Messages sent while pi compacted were dropped; refused prompt reported success | still present | visible | host-session | done 212ebe7 (held during compaction: controls_test; refused prompt now an error) |
 | B50 | Proposal card stuck after failed Start; card cancel did not resolve; revising lock never expired | partial | visible | host-session | done bd67a9c (lock read needs /tmp/starts-glue.diff) |
-| B63 | Restart stopgaps: dirty scans ran on finished sessions, hosts restarted repeatedly per deploy, bg tasks weren' | not applicable / partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
-| B68 | Relaunched root died when its manager session was busy at start, and a deploy approved during the relaunch kil | not applicable / partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B63 | Restart stopgaps: dirty scans ran on finished sessions, hosts restarted repeatedly per deploy, bg tasks weren' | not applicable / partial | minor | host-session | left: dirty scans/restart logic in root server/deploy, outside pifin files |
+| B68 | Relaunched root died when its manager session was busy at start, and a deploy approved during the relaunch kil | not applicable / partial | minor | host-session | left: root relaunch/deploy logic in root server, outside pifin files |
 | B77 | TUI ask/access dialogs stayed open after resolution elsewhere and late answer applied twice; plain-string opti | not applicable / partial | minor | host-tools | open: outside lane files (glue/other lane) |
-| B83 | Host signal deaths were reported as anonymous exits, and hosts weren't detached (setsid), so a killed root too | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
-| B84 | Under a jcode root, children stayed pi, a resumed jcode child opened in the wrong home after a harness switch, | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B83 | Host signal deaths were reported as anonymous exits, and hosts weren't detached (setsid), so a killed root too | partial | minor | host-session | done 212ebe7 (signal deaths named via host_exit; setsid not applicable: hub-owned hosts exit on stdin EOF by design, no orphans) |
+| B84 | Under a jcode root, children stayed pi, a resumed jcode child opened in the wrong home after a harness switch, | partial | minor | host-session | left: child harness choice/home on resume is in tool_handler spawn, outside pifin files |
 | B85 | Recovery asked Lili about in-doubt effects; finished sessions got Retry/Stop cards after crash | partial | minor | host-session | done 16b819b |
-| B86 | Rename lost on stale snapshot/hello; renamed topic lost dev/topics folder | partial | minor | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B86 | Rename lost on stale snapshot/hello; renamed topic lost dev/topics folder | partial | minor | host-session | done 46c8e80 (stale hello keeps rename and folder; on-disk dev/topics move is outside lane) |
 | B87 | Tool result lost its call row when page window split the pair | partial | minor | host-root | done 6bf633b |
 | B88 | write/edit args and tool-call args truncated too hard; edit diff lost | partial | minor | host-tools | done e9448ca (+glue server.ex @tool_in_cap) |
 | B89 | Context usage was not shown | still present | minor | host-session | done 08d82c6 |

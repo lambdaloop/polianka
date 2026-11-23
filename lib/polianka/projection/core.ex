@@ -161,15 +161,16 @@ defmodule Polianka.Projection.Core do
     at = ev["received_at"]
     t = por(p["topic"], %{})
     tid = por(t["id"], ev["topic"])
-    {name, title} = held_name(st, tid, por(t["name"], tid), por(t["title"], t["name"], ""))
     old = Db.get(st, "topics", tid)
+    {name, title} = held_name(st, tid, por(t["name"], tid), por(t["title"], t["name"], ""))
 
     new = %{
       "id" => tid,
       "name" => name,
       "title" => title,
       "host" => por(p["host"], t["host"], ""),
-      "folder" => por(t["folder"], ""),
+      # B86: a hello without a folder (stale snapshot) keeps the known one
+      "folder" => por(t["folder"], old && old["folder"], ""),
       "root_session" => t["root_session"],
       "online" => 1,
       "generation" => por(p["gen"], t["generation"]),

@@ -23,4 +23,20 @@ defmodule Polianka.ProjectionTest do
     st2 = Projection.apply(st, ev("session.status", "not a map"))
     assert st2.tables == st.tables or st2.errors != []
   end
+
+  test "B86: a rename survives a stale hello, and the folder is kept" do
+    hello = fn name, folder ->
+      ev("topic.hello", %{"topic" => %{"id" => "t_1", "name" => name, "folder" => folder}, "gen" => 1})
+    end
+
+    st =
+      Projection.new()
+      |> Projection.apply(hello.("old", "/x/dev/topics/old"))
+      |> Projection.apply(ev("topic.renamed", %{"topic" => "t_1", "to" => "new"}))
+      |> Projection.apply(hello.("old", nil))
+
+    [t] = Projection.rows(st, "topics")
+    assert t["name"] == "new"
+    assert t["folder"] == "/x/dev/topics/old"
+  end
 end
