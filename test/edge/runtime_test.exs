@@ -513,12 +513,19 @@ defmodule Polianka.Edge.RuntimeTest do
     test "R6: a watch wake to the manager is recorded in the root wake budget", c do
       {_, rt} = start(c, hosts: false)
       Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
-      assert_receive {:start, _}
+      assert_receive {:start, _}, 2000
       root = GenServer.call(rt, {:root, "t1"})
       assert is_pid(root)
       assert :delivered = GenServer.call(rt, {:host_wake, "m1", "watch fired"})
-      assert_receive {:fake, {:send_message, "m1", "watch fired"}}, 1000
-      assert [%{"source" => "watch", "detail" => "watch fired"}] = :sys.get_state(root).wakes
+      assert_receive {:fake, {:send_message, "m1", "watch fired"}}, 2000
+      # the wake is recorded by a cast to the root: poll instead of reading its state once
+      wakes = Enum.reduce_while(1..80, [], fn _, _ ->
+        case :sys.get_state(root).wakes do
+          [_ | _] = w -> {:halt, w}
+          w -> Process.sleep(25); {:cont, w}
+        end
+      end)
+      assert [%{"source" => "watch", "detail" => "watch fired"}] = wakes
     end
 
     test "C50: adopt publishes a node.snapshot with the jcode harness", c do

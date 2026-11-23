@@ -224,18 +224,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-  # F47: the ask's own session, one of its ancestors in the same topic, or Lili
-  defp may_cancel_ask?(ctx, ask) do
-    owner = g(ask, "session") || g(ask, "node")
-    cond do
-      ctx[:actor] == "human" -> true
-      g(ask, "topic") not in [nil, ctx.topic] -> false
-      owner == nil -> root?(ctx)
-      owner == ctx.session -> true
-      true -> descendant?(ctx, owner)
-    end
-  end
-
   # hub_spawn (children.ts spawn): session.spawned; launching the process is the edge's job
   def build("hub_spawn", a, ctx) do
     a = spawn_harness(a, ctx)
@@ -1864,5 +1852,17 @@ defmodule Polianka.Core.ToolHandler.Tools do
              %{"session" => sid, "name" => name, "launch" => true} |> then(&if(host, do: Map.put(&1, "host", host), else: &1)))
         {:error, e} -> {:error, "hub_spawn: could not route to host #{host}: #{inspect(e)}"}
       end
+  end
+
+  # F47: the ask's own session, one of its ancestors in the same topic, or Lili
+  defp may_cancel_ask?(ctx, ask) do
+    owner = g(ask, "session") || g(ask, "node")
+    cond do
+      ctx[:actor] == "human" -> true
+      g(ask, "topic") not in [nil, ctx.topic] -> false
+      owner == nil -> root?(ctx)
+      owner == ctx.session -> true
+      true -> descendant?(ctx, owner)
+    end
   end
 end

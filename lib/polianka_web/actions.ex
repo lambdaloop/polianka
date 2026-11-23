@@ -612,8 +612,6 @@ defmodule PoliankaWeb.Actions do
     case PoliankaWeb.ExtHttp.Ops.archive_topic(tid, true, "human", "web") do
       {:ok, m} -> {:ok, m}
       {:error, _code, %{} = m} -> {:error, m["detail"] || m["error"] || "archive failed"}
-      {:error, :not_found} -> {:error, "unknown topic"}
-      {:error, e} -> {:error, "archive failed: #{inspect(e)}"}
     end
   end
 
@@ -1136,8 +1134,6 @@ defmodule PoliankaWeb.Actions do
     case PoliankaWeb.ExtHttp.Ops.unarchive_topic(tid, "human", "web") do
       {:ok, m} -> {:ok, m}
       {:error, _code, %{} = m} -> {:error, m["detail"] || m["error"] || "unarchive failed"}
-      {:error, :not_found} -> {:error, "unknown topic"}
-      {:error, e} -> {:error, "unarchive failed: #{inspect(e)}"}
     end
   end
 end

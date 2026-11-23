@@ -91,7 +91,6 @@ defmodule Polianka.Edge.Runtime do
   def handler(__MODULE__), do: &__MODULE__.handle/1
   def handler(server), do: fn cmd -> handle(server, cmd) end
 
-  @doc "Apply one command. Returns quickly: `%{\"accepted\" => true, ...}` or `%{\"accepted\" => false, \"error\" => ...}`."
   @doc "G24: the files tools' `:auto_add` hook (sid, rel, note -> text | nil)."
   def auto_add(server \\ __MODULE__, sid, entry, note) do
     case handle(server, %{"op" => "auto_add", "session" => sid, "args" => %{"entry" => entry, "note" => note}}) do
@@ -102,6 +101,7 @@ defmodule Polianka.Edge.Runtime do
     _, _ -> nil
   end
 
+  @doc "Apply one command. Returns quickly: `%{\"accepted\" => true, ...}` or `%{\"accepted\" => false, \"error\" => ...}`."
   def handle(server \\ __MODULE__, cmd) do
     case sync_rpc(cmd) do
       nil -> GenServer.call(server, {:cmd, cmd}, @call_ms)
@@ -380,21 +380,6 @@ defmodule Polianka.Edge.Runtime do
   def handle_cast({:turn_ended, sid}, st) do
     st = handoff_step(st, sid, &Polianka.Edge.Handoff.settled/1)
     studio_turn_ended(sid, st)
-  end
-
-  defp studio_turn_ended(sid, st) do
-    me = self()
-    case st.sessions[sid] do
-      %{"studio_open" => %{} = open, "cwd" => cwd} = s when is_binary(cwd) ->
-        background(fn ->
-          case (try do Polianka.Studio.Turns.finish(cwd, sid, open) rescue e -> Logger.warning("edge runtime: studio turn #{sid}: #{Exception.message(e)}"); nil end) do
-            %{} = t -> send(me, {:studio_turn, sid, s["name"] || sid, t})
-            _ -> :ok
-          end
-        end)
-        {:noreply, update(st, sid, %{"studio_open" => nil})}
-      _ -> {:noreply, st}
-    end
   end
 
   def handle_cast({:studio_opened, sid, open}, st), do: {:noreply, update(st, sid, %{"studio_open" => open})}
@@ -2685,4 +2670,18 @@ defmodule Polianka.Edge.Runtime do
     _, _ -> :ok
   end
 
+  defp studio_turn_ended(sid, st) do
+    me = self()
+    case st.sessions[sid] do
+      %{"studio_open" => %{} = open, "cwd" => cwd} = s when is_binary(cwd) ->
+        background(fn ->
+          case (try do Polianka.Studio.Turns.finish(cwd, sid, open) rescue e -> Logger.warning("edge runtime: studio turn #{sid}: #{Exception.message(e)}"); nil end) do
+            %{} = t -> send(me, {:studio_turn, sid, s["name"] || sid, t})
+            _ -> :ok
+          end
+        end)
+        {:noreply, update(st, sid, %{"studio_open" => nil})}
+      _ -> {:noreply, st}
+    end
+  end
 end
