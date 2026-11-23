@@ -1,6 +1,6 @@
 defmodule Polianka.CLI.Open do
   @moduledoc """
-  `polianka topic open [slug]` (and `bin/polianka-jcode <slug>`): the TS-free replacement of
+  `polianka topic open [slug]` (and `bin/pjcode <slug>`, alias `bin/polianka-jcode`): the TS-free replacement of
   `polianka-jcode` (TS ext/host/jcode-root.ts `elixirHosted`). Runs on the edge node via
   `bin/polianka` → `Polianka.CLI.rpc`, so no dist cookie ever reaches a session.
 

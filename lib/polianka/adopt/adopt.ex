@@ -84,7 +84,7 @@ defmodule Polianka.Adopt do
       rec = %{"phase" => "stopping", "topic" => topic, "gen" => gen, "lock" => lock, "root" => root,
               "sessions" => Enum.map(picks, &%{"id" => &1.id, "jsid" => &1.jsid, "home" => &1.home}) ++
                 Enum.map(pis, &%{"id" => &1.id, "from" => "pi", "home" => Polianka.Pi.Child.home(t.home, &1.id)}), "at" => System.os_time(:millisecond)}
-      # "run": the manager daemon's run dir, so `polianka-jcode <slug>` (and /topic) attach a TUI to it
+      # "run": the manager daemon's run dir, so `pjcode <slug>` (and /topic) attach a TUI to it
       rec = if mgr, do: Map.put(rec, "manager", %{"id" => mgr.id, "jsid" => mgr.jsid, "home" => mgr.home, "run" => run_dir(opts, mgr.home)}), else: rec
       undo = fn why -> undo_prestop(t, rt, topic, lock, gen); {:error, why} end
       with :ok <- save(t, rec),
@@ -380,7 +380,7 @@ defmodule Polianka.Adopt do
       TsTopic.live_pid(p) == nil -> {:ok, nil}
       true ->
         argv = TsTopic.cmdline(p)
-        match = opts[:root_match] || fn a -> Enum.any?(a, &(Path.basename(&1) in ["polianka-jcode", "polianka-jcode.mjs"])) and t.slug in a end
+        match = opts[:root_match] || fn a -> Enum.any?(a, &(Path.basename(&1) in ["pjcode", "polianka-jcode", "polianka-jcode.mjs"])) and t.slug in a end
         with true <- match.(argv) || {:error, {:not_a_root, p, argv}},
              {:ok, st} <- TsTopic.start_time(p) |> ok_or(:no_start_time),
              {:ok, cwd} <- File.read_link("/proc/#{p}/cwd"),
