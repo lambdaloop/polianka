@@ -69,8 +69,11 @@ defmodule PoliankaWeb.Actions do
         Map.has_key?(args, "access") and args["access"] == nil -> {:error, {:bad_arg, "access must be an Access object"}}
         access? and args["option"] == "edit" and args["access"] == nil -> {:error, {:bad_arg, "option edit needs the edited access"}}
         true ->
-          broker_answer(ask, aid, args, opts)
-          cmd(ask["topic"] || opts[:topic], ask["node"], "answer_ask", Map.put(args, "ask", aid), opts)
+          # the broker's verdict wins: if it refused (expired, unknown, no edge), the card stays open
+          case broker_answer(ask, aid, args, opts) do
+            {:error, e} -> {:error, {:broker, e}}
+            _ -> cmd(ask["topic"] || opts[:topic], ask["node"], "answer_ask", Map.put(args, "ask", aid), opts)
+          end
       end
     end
   end
@@ -589,6 +592,8 @@ defmodule PoliankaWeb.Actions do
     case PoliankaWeb.ExtHttp.Ops.archive_topic(tid, true, "human", "web") do
       {:ok, m} -> {:ok, m}
       {:error, _code, %{} = m} -> {:error, m["detail"] || m["error"] || "archive failed"}
+      {:error, :not_found} -> {:error, "unknown topic"}
+      {:error, e} -> {:error, "archive failed: #{inspect(e)}"}
     end
   end
 
@@ -1106,6 +1111,8 @@ defmodule PoliankaWeb.Actions do
     case PoliankaWeb.ExtHttp.Ops.unarchive_topic(tid, "human", "web") do
       {:ok, m} -> {:ok, m}
       {:error, _code, %{} = m} -> {:error, m["detail"] || m["error"] || "unarchive failed"}
+      {:error, :not_found} -> {:error, "unknown topic"}
+      {:error, e} -> {:error, "unarchive failed: #{inspect(e)}"}
     end
   end
 end

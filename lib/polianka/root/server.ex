@@ -47,7 +47,7 @@ defmodule Polianka.Root.Server do
     @moduledoc false
     # vsn 2: struct (vsn 1 was a plain map); acc/sub/sub_ref/seq for consume-confirmation
     defstruct vsn: 2, o: [], topic: nil, root_sid: nil, file: nil, q: nil, wakes: [], obl: %{}, ledger: [],
-              view: %{}, held: [], watch: nil, tasks: %{}, flush_t: nil, sub: nil, sub_ref: nil, seq: 0, resume: %{}, resume_t: nil, export_t: nil, notices: [], timings: %{}
+              view: %{}, held: [], watch: nil, tasks: %{}, flush_t: nil, sub: nil, sub_ref: nil, seq: 0, resume: %{}, resume_t: nil, export_t: nil, notices: [], timings: %{}, late_done: nil
   end
 
   # ------------------------------------------------------------ API
@@ -307,9 +307,12 @@ defmodule Polianka.Root.Server do
     {:reply, route, st}
   end
 
-  def handle_call(:state, _f, st), do: {:reply, st |> Map.from_struct() |> Map.drop([:o, :tasks, :flush_t, :sub_ref, :resume_t, :export_t]), st}
+  def handle_call(:state, _f, st), do: {:reply, st |> Map.from_struct() |> Map.drop([:o, :tasks, :flush_t, :sub_ref, :resume_t, :export_t, :late_done]), st}
 
   @impl true
+  def handle_info({:late_done, ids}, st),
+    do: {:noreply, Map.put(st, :late_done, Enum.into(ids, (Map.get(st, :late_done) || MapSet.new())))}
+
   def handle_info({:late_deliver, sid, text}, st), do: {:noreply, deliver_async(st, {:late, sid}, sid, text, "follow_up")}
 
   def handle_info(:flush, st) do
@@ -329,6 +332,7 @@ defmodule Polianka.Root.Server do
     st = overdue(st)
     st = proposal_sweep(st)
     st = stale_tick(st)
+    st = late_sweep(st)
     {_, st} = do_flush(st, false)
     {:noreply, st}
   end
@@ -516,6 +520,14 @@ defmodule Polianka.Root.Server do
 
       {{:answer, ask}, r} ->
         if r != :ok and not match?({:ok, _}, r), do: notice_line(st, "answer #{ask} not delivered: #{inspect(r, limit: 5)}"), else: st
+
+      # R22 late-conversion notice (was unmatched: every one crashed the root server)
+      {{:late, sid}, r} ->
+        if r != :ok and not match?({:ok, _}, r), do: notice_line(st, "away-assumption notice to #{sid} not delivered: #{inspect(r, limit: 5)}"), else: st
+
+      {other, r} ->
+        Logger.warning("root #{st.topic}: task #{inspect(other)} finished: #{inspect(r, limit: 5)}")
+        st
     end
   end
 
@@ -814,26 +826,45 @@ defmodule Polianka.Root.Server do
 
   defp ready?(st), do: (f = st.o[:ready]) == nil or safe(f) == true
   # R22 (TS root.ts lateConversion): Lili going away turns eligible open asks into assumptions on
-  # their recommendation; forced away converts at once, a timeout away only asks older than 10 min
+  # their recommendation; forced away converts at once, a timeout away only asks older than 10 min.
+  # The :sweep re-runs it while she stays away, so asks that were younger at the transition (or
+  # created while away) convert once they are 10 min old.
   defp late_conversion(st, old, %{"present" => false} = new) do
-    with true <- (old || %{})["present"] != false, %{read: r, emit: e} <- st.o[:proposals] do
-      forced = match?(%{"state" => "away"}, new["forced"])
-      n = now(st)
-      me = self()
+    if (old || %{})["present"] != false, do: run_late(st, new), else: st
+  end
 
-      run_task(fn ->
-        plan = Polianka.Root.LateConversion.plan(List.wrap(cb(r, ["asks"])), forced: forced, now: n)
-        for {t, node, pl} <- plan.events, do: cb(e, [t, node, pl])
-        for {sid, text} <- plan.delivers, do: send(me, {:late_deliver, sid, text})
-      end)
+  defp late_conversion(st, _old, _new), do: st
 
-      st
-    else
+  defp late_sweep(st) do
+    case st.view["presence"] do
+      %{"present" => false} = p -> run_late(st, p)
       _ -> st
     end
   end
 
-  defp late_conversion(st, _old, _new), do: st
+  defp run_late(st, presence) do
+    case st.o[:proposals] do
+      %{read: r, emit: e} ->
+        forced = match?(%{"state" => "away"}, presence["forced"])
+        n = now(st)
+        me = self()
+        # ids handed to a conversion task: a sweep before its events are readable must not convert twice
+        done = (Map.get(st, :late_done) || MapSet.new())
+
+        run_task(fn ->
+          asks = Enum.reject(List.wrap(cb(r, ["asks"])), &(is_map(&1) and MapSet.member?(done, &1["id"])))
+          plan = Polianka.Root.LateConversion.plan(asks, forced: forced, now: n)
+          for {t, node, pl} <- plan.events, do: cb(e, [t, node, pl])
+          send(me, {:late_done, for({"ask.answered", _, pl} <- plan.events, do: pl["ask"])})
+          for {sid, text} <- plan.delivers, do: send(me, {:late_deliver, sid, text})
+        end)
+
+        st
+
+      _ -> st
+    end
+  end
+
 
   defp now(st), do: (st.o[:now] || fn -> System.os_time(:millisecond) end).()
   defp export_fun(o) do

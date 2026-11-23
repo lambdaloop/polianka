@@ -49,6 +49,30 @@ defmodule PoliankaWeb.ActionsTest do
     check(c, r, "answer_ask", %{"ask" => aid, "option" => "once"})
   end
 
+  defmodule RefusingBroker do
+    use GenServer
+    def init(t), do: {:ok, t}
+    def handle_call(msg, _, t), do: (send(t, {:broker_call, msg}); {:reply, {:error, :expired}, t})
+  end
+
+  test "a broker refusal is returned and the card is not answered", c do
+    aid = "br#{System.unique_integer([:positive])}"
+    {:ok, _} = PoliankaWeb.Read.table(c.topic, "asks", [])
+    {:ok, _} = Topic.append(c.topic, [Fixtures.ev(c.child, "ask.created", %{"id" => aid, "node" => c.child, "takeaway" => "Run sbatch",
+            "irreversible_class" => "jobs", "status" => "open", "options" => ["once", "deny"]})])
+    {:ok, b} = GenServer.start_link(RefusingBroker, self())
+    assert Actions.answer_ask(aid, "once", topic: c.topic, broker: b) == {:error, {:broker, :expired}}
+    assert_receive {:broker_call, {:approve, ^aid, "lili", "once"}}
+    {:ok, rows} = PoliankaWeb.Read.table(c.topic, "asks", [])
+    assert Enum.find(rows, &(&1["id"] == aid))["status"] == "open"
+  end
+
+  test "archive/unarchive an unknown topic is an error, not a crash" do
+    assert {:error, m1} = Actions.archive_topic("t-nope-#{System.unique_integer([:positive])}")
+    assert {:error, m2} = Actions.unarchive_topic("t-nope-#{System.unique_integer([:positive])}")
+    assert is_binary(m1) and is_binary(m2)
+  end
+
   test "op mapping", c do
     t = [topic: c.topic]
     check(c, Actions.send(c.child, "hi"), "rpc", %{"rpc" => %{"type" => "prompt", "message" => "hi", "streamingBehavior" => "steer"}})

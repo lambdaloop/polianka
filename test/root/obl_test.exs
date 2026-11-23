@@ -284,4 +284,46 @@ defmodule Polianka.Root.OblTest do
 
     defp git_status(repo), do: elem(System.cmd("git", ["-C", repo, "status", "--porcelain"], stderr_to_stdout: true), 0)
   end
+  describe "late conversion while away" do
+    def away_asks(agent, "asks"), do: Agent.get(agent, & &1)
+    def away_asks(_agent, _table), do: []
+    def emit_to(pid, type, node, payload), do: send(pid, {:emitted, type, node, payload})
+
+    defp ask(id, created_ms),
+      do: %{"id" => id, "session" => "mgr", "status" => "open", "takeaway" => "q #{id}", "recommended" => "a",
+            "options" => [%{"id" => "a", "label" => "A"}], "created_at" => DateTime.to_iso8601(DateTime.from_unix!(created_ms, :millisecond))}
+
+    test "an ask created while away converts on a later sweep once 10 min old, exactly once", %{dir: dir} do
+      t0 = 1_800_000_000_000
+      clock = :atomics.new(1, [])
+      :atomics.put(clock, 1, t0)
+      {:ok, agent} = Agent.start_link(fn -> [] end)
+      s = start(dir, now: fn -> :atomics.get(clock, 1) end,
+                     proposals: %{read: {__MODULE__, :away_asks, [agent]}, emit: {__MODULE__, :emit_to, [self()]}})
+      Server.put_view(s, %{"presence" => %{"present" => true}})
+      Server.put_view(s, %{"presence" => %{"present" => false}})
+      # created after the away transition
+      Agent.update(agent, fn _ -> [ask("q1", t0 + 1_000)] end)
+      send(s, :sweep)
+      Process.sleep(100)
+      refute_received {:emitted, "ask.answered", _, _}
+
+      :atomics.put(clock, 1, t0 + 1_000 + 600_000)
+      send(s, :sweep)
+      assert_receive {:emitted, "ask.answered", "mgr", %{"ask" => "q1"}}, 2_000
+      assert Process.alive?(s)
+      # the read still shows it open (events not applied here): no second conversion
+      send(s, :sweep)
+      Process.sleep(100)
+      refute_received {:emitted, "ask.answered", _, _}
+
+      # present again: the sweep leaves new asks alone
+      Server.put_view(s, %{"presence" => %{"present" => true}})
+      Agent.update(agent, fn _ -> [ask("q2", t0)] end)
+      send(s, :sweep)
+      Process.sleep(100)
+      refute_received {:emitted, "ask.answered", _, _}
+      GenServer.stop(s)
+    end
+  end
 end

@@ -302,10 +302,15 @@ defmodule PoliankaWeb.Read.PagesC do
 
   defp answered(a, _, _), do: a
 
+  defp answer_text(ans) when not is_map(ans), do: String.slice(to_string_safe(ans), 0, 60)
+
   defp answer_text(ans) do
-    n = map_size(ans["answers"] || %{})
-    if n > 0, do: "#{n} answers", else: ans["option"] || String.slice(to_string(ans["text"] || ""), 0, 60)
+    n = if is_map(ans["answers"]), do: map_size(ans["answers"]), else: 0
+    if n > 0, do: "#{n} answers", else: to_string_safe(ans["option"] || String.slice(to_string_safe(ans["text"] || ""), 0, 60))
   end
+
+  defp to_string_safe(v) when is_binary(v) or is_atom(v) or is_number(v), do: to_string(v)
+  defp to_string_safe(v), do: inspect(v)
 
   defp blank(s) when s in [nil, ""], do: nil
   defp blank(s), do: s
