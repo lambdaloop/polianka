@@ -35,4 +35,18 @@ defmodule PoliankaWeb.DecisionsTest do
     html = render_component(&Decisions.chip/1, open: [ask("a1", "2026-01-01T00:00:00Z", %{"node" => "s_me"})], nid: "s_me", names: %{"s_me" => "me"})
     refute html =~ ~s(class="dec-from")
   end
+
+  test "B33: non-blocking asks fold under Open questions with a quiet badge" do
+    html = render_component(&Decisions.chip/1, open: [ask("a1", "2026-01-01T00:00:00Z"), ask("q1", "2026-01-02T00:00:00Z", %{"blocking" => 0})])
+    assert html =~ ~s(data-n="1")
+    assert html =~ ~s(data-nq="1")
+    assert html =~ "Open questions"
+    assert html =~ "not urgent"
+    {i, _} = :binary.match(html, "dec-quiet")
+    {j, _} = :binary.match(html, "dec-q1")
+    assert i < j
+    only = render_component(&Decisions.chip/1, open: [ask("q1", "2026-01-02T00:00:00Z", %{"blocking" => false})])
+    refute only =~ "dec-dot"
+    assert only =~ "+1"
+  end
 end

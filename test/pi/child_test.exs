@@ -40,6 +40,15 @@ defmodule Polianka.Pi.ChildTest do
       assert Enum.filter(Child.env(%{}, [{"PI_CACHE_RETENTION", "long"}]), &match?({"PI_CACHE_RETENTION", _}, &1)) ==
                [{"PI_CACHE_RETENTION", "long"}]
     end
+
+    test "B34: root bounds git and the loader" do
+      env = Child.env(%{root: "/w/proj"})
+      assert {"GIT_CEILING_DIRECTORIES", "/w"} in env
+      assert {"POLIANKA_PROJECT_ROOT", "/w/proj"} in env
+      refute Enum.any?(Child.env(%{}), &match?({"GIT_CEILING_DIRECTORIES", _}, &1))
+      assert Polianka.Edge.Runtime.keep_cwd(%{"read" => ["a"]}, %{"cwd" => "/w/p"}) == %{"read" => ["a"], "cwd" => "/w/p"}
+      assert Polianka.Edge.Runtime.keep_cwd(%{"cwd" => "/x"}, %{"cwd" => "/w/p"}) == %{"cwd" => "/x"}
+    end
   end
 
   test "pi-adapter/packages.mjs (node --test)" do

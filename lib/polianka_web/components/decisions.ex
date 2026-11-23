@@ -24,12 +24,13 @@ defmodule PoliankaWeb.Components.Decisions do
       |> Enum.uniq_by(&to_string(g(&1, :id)))
       |> Enum.sort_by(&to_string(g(&1, :created) || g(&1, :created_at) || g(&1, :ts) || ""))
 
-    assigns = assign(assigns, items: open, n: length(open))
+    {quiet, urgent} = Enum.split_with(open, &fyi?/1)
+    assigns = assign(assigns, items: urgent, quiet: quiet, n: length(urgent), nq: length(quiet))
 
     ~H"""
-    <details :if={@n > 0} class="dec" id="decisions" data-n={@n} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
-      <summary class="dec-chip" title={"#{@n} open decision#{if @n != 1, do: "s"}, oldest first"}>
-        <span class="dec-dot"></span><span class="dec-lbl">Decisions</span><b class="dec-n">{@n}</b>
+    <details :if={@n + @nq > 0} class="dec" id="decisions" data-n={@n} data-nq={@nq} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
+      <summary class="dec-chip" title={"#{@n} open decision#{if @n != 1, do: "s"}, #{@nq} open question#{if @nq != 1, do: "s"} (not urgent), oldest first"}>
+        <span :if={@n > 0} class="dec-dot"></span><span class="dec-lbl">Decisions</span><b :if={@n > 0} class="dec-n">{@n}</b><span :if={@nq > 0} class="dec-nq muted tiny" title="open questions, not urgent">+{@nq}</span>
       </summary>
       <div class="dec-pop" role="dialog" aria-label="Open decisions">
         <div class="dec-head tiny muted">{@n} open · oldest first</div>
@@ -43,10 +44,27 @@ defmodule PoliankaWeb.Components.Decisions do
             <PoliankaWeb.SessionLive.Components.ask_card a={a} tid={@tid} dom="dask" />
           </li>
         </ol>
+        <details :if={@nq > 0} class="dec-quiet muted" id="dec-quiet">
+          <summary class="tiny">Open questions · {@nq}</summary>
+          <div class="tiny muted dec-hint">not urgent — the session keeps going meanwhile</div>
+          <ol class="dec-list">
+            <li :for={a <- @quiet} class="dec-item dec-fyi" id={"dec-#{g(a, :id)}"}>
+              <div class="dec-meta tiny muted">
+                <span :if={from(a, @names, @nid)} class="dec-from">{from(a, @names, @nid)}</span>
+                <span class="dec-age">{age(a)}</span>
+                <a class="dec-jump" href={"#cask-#{g(a, :id)}"} title="Jump to the card in the chat">Jump ↓</a>
+              </div>
+              <PoliankaWeb.SessionLive.Components.ask_card a={a} tid={@tid} dom="dask" />
+            </li>
+          </ol>
+        </details>
       </div>
     </details>
     """
   end
+
+  @doc "B33: a non-blocking ask (blocking false / priority fyi) is an open question, not urgent."
+  def fyi?(a), do: g(a, :blocking) in [false, 0, "0", "false"] or to_string(g(a, :priority)) == "fyi"
 
   @doc false
   def from(a, names, nid) do

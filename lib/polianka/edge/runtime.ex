@@ -1029,6 +1029,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp set_access(st, sid, s, acc, widened?, c) do
+    acc = keep_cwd(acc, s["access"])
     live = s["status"] in @live
     st = update(st, sid, %{"access" => acc, "access_pending_restart" => live})
     p = reject_nil(%{"node" => sid, "from" => s["access"], "access" => acc, "widened" => widened?, "actor" => c["actor"], "via" => c["via"], "applies" => if(live, do: "next_turn", else: "next_start")})
@@ -1036,6 +1037,14 @@ defmodule Polianka.Edge.Runtime do
     st = if live, do: restart_when_idle(st, sid), else: st
     {ok(%{"session" => sid, "access" => acc, "widened" => widened?, "applies" => p["applies"]}), st}
   end
+
+  # B34 (TS ff35c45): an access edit without a cwd keeps the session's previous cwd
+  @doc false
+  def keep_cwd(%{} = acc, %{"cwd" => cwd}) when is_binary(cwd) and cwd != "" do
+    if acc["cwd"] in [nil, ""], do: Map.put(acc, "cwd", cwd), else: acc
+  end
+
+  def keep_cwd(acc, _), do: acc
 
   defp do_resume(sid, s0, st) do
     case s0 do

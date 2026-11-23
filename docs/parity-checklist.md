@@ -175,8 +175,8 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B30 | Delegation not bounded to named sessions/paths | partial | visible | host-session | done e41a84c |
 | B31 | Stale/rootless topics looked healthy, no Relaunch | partial | visible | host-root | done 10c6a43 |
 | B32 | Transcript rows misordered / duplicated live frames | partial | visible | host-root | done ea15e07 |
-| B33 | Non-blocking asks (handoff, recovery, retry, blocking:false) were invisible in Needs-you/counts/inbox | partial | visible | host-tools | open: outside lane files (glue/other lane) |
-| B34 | Prompt/git/context files leaked above project root; cwd lost on access edit; dev/ always writable | partial | visible | host-tools | open: outside lane files (glue/other lane) |
+| B33 | Non-blocking asks (handoff, recovery, retry, blocking:false) were invisible in Needs-you/counts/inbox | done 11f0411 | visible | host-tools | Decisions chip folds them under Open questions + quiet badge; inbox already fyi |
+| B34 | Prompt/git/context files leaked above project root; cwd lost on access edit; dev/ always writable | done 11f0411 | visible | host-tools | pi child GIT_CEILING+loader bound; access cwd kept; dev/ overlay + jcode ceiling pre-existing |
 | B38 | Manager conversation, model and cost were lost on a pi to jcode root switch (and back) | still present | visible | host-session | done 46c8e80 (Pi.Switch prepare/finish wired in adopt.ex + root/server.ex; model+cost carried, switch_test/sync_test) |
 | B44 | The hub showed the requested model and effort, not jcode's real ones. Switches were invisible or silently drop | partial | visible | host-session | done (main, native.ex model_change) |
 | B48 | Messages sent while pi compacted were dropped; refused prompt reported success | still present | visible | host-session | done 212ebe7 (held during compaction: controls_test; refused prompt now an error) |

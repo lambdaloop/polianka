@@ -93,3 +93,12 @@ test("fire throttle: repeats dropped, bursts coalesce to the last value, other m
   await new Promise((r) => setTimeout(r, 120));
   assert.deepEqual(sent.slice(4), [["setStatus", "9"]]);
 });
+
+test("B34: context files and skills above the project root are dropped", () => {
+  const o = P.boundOverrides("/w/proj", "/home/u/.pi/agent");
+  const a = o.agentsFilesOverride({ agentsFiles: [{ path: "/w/AGENTS.md" }, { path: "/w/proj/AGENTS.md" }, { path: "/home/u/.pi/agent/AGENTS.md" }] });
+  assert.deepEqual(a.agentsFiles.map((f) => f.path), ["/w/proj/AGENTS.md", "/home/u/.pi/agent/AGENTS.md"]);
+  const k = o.skillsOverride({ skills: [{ filePath: "/w/.pi/skills/x/SKILL.md" }, { filePath: "/w/proj/.pi/skills/y/SKILL.md" }], diagnostics: [] });
+  assert.deepEqual(k.skills.map((s) => s.filePath), ["/w/proj/.pi/skills/y/SKILL.md"]);
+  assert.deepEqual(P.boundOverrides(undefined, "/a"), {});
+});

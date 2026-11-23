@@ -117,8 +117,24 @@ export function createChildLoader(pi, o) {
       const gone = new Set(d.dropped.map((x) => x.ext.path));
       return { ...r, extensions: d.keep, errors: (r.errors ?? []).filter((e) => !gone.has(e.path)) };
     },
+    ...boundOverrides(o.root ?? process.env.POLIANKA_PROJECT_ROOT, o.agentDir),
   });
   return { loader, settings, dropped };
+}
+
+/** B34 (TS fa2e340): drop context files / skills found above the project root (root, agentDir and ~/.agents kept). */
+export function insideRoot(p, root, agentDir) {
+  if (!root || !p) return true;
+  const keep = [root, agentDir, process.env.HOME && `${process.env.HOME}/.agents`].filter(Boolean).map((d) => d.replace(/\/+$/, ""));
+  return keep.some((d) => p === d || p.startsWith(d + "/"));
+}
+
+export function boundOverrides(root, agentDir) {
+  if (!root) return {};
+  return {
+    agentsFilesOverride: (r) => ({ ...r, agentsFiles: (r.agentsFiles ?? []).filter((f) => insideRoot(f.path, root, agentDir)) }),
+    skillsOverride: (r) => ({ ...r, skills: (r.skills ?? []).filter((k) => insideRoot(k.filePath, root, agentDir)) }),
+  };
 }
 
 /** One log line: loaded extensions, dropped duplicates, load errors. */
