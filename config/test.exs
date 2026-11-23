@@ -17,7 +17,7 @@ config :polianka, warm_topics: false,
   capture: false
 
 # sub-calls never reach the real jcode login in tests (test/subcall/jcode_test.exs uses a fake jcode)
-config :polianka, :subcall, jcode: false
+config :polianka, :subcall, jcode: false, thinking_lines: false
 
 # sessions are unsandboxed in tests unless a test opts in (sandbox: true / a map)
 config :polianka, sandbox: false, egress: false

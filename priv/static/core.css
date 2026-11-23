@@ -433,6 +433,8 @@ dialog.lightbox .lb-bar a,dialog.lightbox .lb-bar button{background:rgba(255,255
 .entry.tool[open]>summary,.entry.thinking[open]>summary{border-bottom-left-radius:0;border-bottom-right-radius:0}
 .entry.tool>pre,.entry.thinking>pre{margin:0;border-top:0;border-top-left-radius:0;border-top-right-radius:0;max-height:22em}
 .entry.thinking>summary{font-style:italic;background:transparent;border-style:dashed}
+.entry.thinking .tsum{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.tx .entry.thinking>pre.tfull{font:italic 15px/1.55 Georgia,"Iowan Old Style",serif;white-space:pre-wrap;color:var(--muted);max-height:28em}
 .entry.divider{display:flex;align-items:center;gap:var(--s3);color:var(--muted);font-size:var(--fs-sm);margin:var(--s4) 0}
 .entry.divider::before,.entry.divider::after{content:"";flex:1;border-top:1px dashed var(--line-2)}
 /* the streaming message looks like the final one (same hub-rendered markdown / tool cards), plus a cursor */
