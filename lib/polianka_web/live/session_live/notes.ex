@@ -234,6 +234,13 @@ defmodule PoliankaWeb.SessionLive.Notes do
         minor("bg", if(err, do: "✕", else: "⚙"), "background task", summ, t)
         |> Map.merge(%{exp: true, err: err})
 
+      # broker outcomes of hub_run_approved: "hub_run_approved <id>: exit 0 (323 ms)\n<output>"
+      m = Regex.run(~r/^hub_run_approved (\S+): ([^\n]*)/u, tt) ->
+        [_, id, head] = m
+        err = Regex.match?(~r/exit [1-9]|refused|denied|failed|timed out/u, head)
+        minor("bg", if(err, do: "✕", else: "⚙"), "approved run", "#{id} · #{short(head, 140)}", t)
+        |> Map.merge(%{exp: true, err: err})
+
       m = Regex.run(~r/^You have (\d+) incomplete todos?\. Continue working, or update the todo tool\./, tt) ->
         items = Regex.scan(~r/^- "(.*)"\s*$/m, tt) |> Enum.map(&Enum.at(&1, 1))
         summ = "#{Enum.at(m, 1)} incomplete" <> if(items != [], do: " · " <> Enum.join(items, ", "), else: "")

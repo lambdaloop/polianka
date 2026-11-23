@@ -62,4 +62,11 @@ defmodule PoliankaWeb.SessionLive.NotesNoticeTest do
     # Lili's text queued after a wake batch is still hers
     assert {[_ | _], "please deploy"} = Notes.harness_split(Polianka.Root.MgrQueue.digest_text(items) <> "\n\nplease deploy")
   end
+
+  test "hub_run_approved outcomes are approved-run notes, never a user bubble" do
+    v = Notes.harness_view("hub_run_approved brp171th2f6gj8e: exit 0 (323 ms)\nlaunched")
+    assert %{label: "approved run", err: false} = Map.take(v, [:label, :err])
+    assert %{err: true} = Notes.harness_view("hub_run_approved br1: exit 2 (10 ms)\nboom") |> Map.take([:err])
+    assert {[_], ""} = Notes.harness_split("hub_run_approved br2: exit 0 (5 ms)\nok")
+  end
 end
