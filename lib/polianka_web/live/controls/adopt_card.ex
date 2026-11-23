@@ -25,6 +25,8 @@ defmodule PoliankaWeb.Controls.AdoptCard do
   def mount(socket), do: {:ok, assign(socket, sent: false, error: nil, notify: nil, topic: nil)}
 
   @impl true
+  def update(%{ack_clear: c}, socket), do: {:ok, PoliankaWeb.Ack.clear(socket, c)}
+
   def update(assigns, socket), do: {:ok, assign(socket, assigns)}
 
   @impl true
@@ -49,7 +51,7 @@ defmodule PoliankaWeb.Controls.AdoptCard do
     case res do
       {:ok, _} ->
         if is_pid(a[:notify]), do: send(a.notify, {:control_done, String.to_existing_atom(op), sid})
-        {:noreply, assign(socket, sent: op, error: nil)}
+        {:noreply, socket |> assign(sent: op, error: nil) |> PoliankaWeb.Ack.later(:sent, false)}
 
       {:error, r} ->
         {:noreply, assign(socket, error: err_text(r))}

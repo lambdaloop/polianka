@@ -29,6 +29,8 @@ defmodule PoliankaWeb.Controls.ModelPicker do
   end
 
   @impl true
+  def update(%{ack_clear: c}, socket), do: {:ok, PoliankaWeb.Ack.clear(socket, c)}
+
   def update(assigns, socket) do
     socket = assign(socket, assigns)
     node = socket.assigns.node
@@ -41,7 +43,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     socket =
       if socket.assigns.state == :pending and same_model?(get(node, :model), socket.assigns.sel_model) and
            (is_nil(socket.assigns.sel_thinking) or get(node, :thinking) == socket.assigns.sel_thinking),
-        do: assign(socket, state: :applied, state_msg: nil),
+        do: socket |> assign(state: :applied, state_msg: nil) |> PoliankaWeb.Ack.later(:state, :idle),
         else: socket
 
     {:ok, socket}
@@ -105,6 +107,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
           is_binary(l) and is_binary(a.sel_thinking) and l != a.sel_thinking ->
             assign(socket, state: :failed, state_msg: "#{model_short(m || a.sel_model)} runs thinking #{l}, not #{a.sel_thinking}")
 
+          # confirmed: the session row's update (update/2) turns :pending into :applied
           true ->
             socket
         end

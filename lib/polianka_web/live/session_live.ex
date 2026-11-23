@@ -55,7 +55,7 @@ defmodule PoliankaWeb.SessionLive do
 
   defp blank(nid) do
     [nid: nid, node: nil, error: nil, cursor: nil, more: false, empty: true, top: nil, tx_error: nil,
-     pending: [], partial: nil, live: nil, live_ms: 0, live_top: nil, live_stalled: false, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, cache_us: %{}, older_n: 0, cmds: [], seen_prev: nil, seen_now: nil, menu_open: false, send_error: nil, page_title: "polianka"]
+     pending: [], partial: nil, live: nil, live_ms: 0, live_top: nil, atop: nil, live_stalled: false, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, cache_us: %{}, older_n: 0, cmds: [], seen_prev: nil, seen_now: nil, menu_open: false, send_error: nil, page_title: "polianka"]
   end
 
   # Hot reload can add assigns that a running LV never got from mount (robustness 5): fill any
@@ -376,9 +376,12 @@ defmodule PoliankaWeb.SessionLive do
     socket = assign(socket, cache_us: cache_track(socket.assigns.cache_us, entries))
     top = entries |> Enum.map(&g(&1, :ord)) |> Enum.reject(&is_nil/1) |> Enum.max(fn -> socket.assigns.top end)
     top = if socket.assigns.top && top && socket.assigns.top > top, do: socket.assigns.top, else: top
+    # newest committed assistant message: once it lies past where the live draft began, the draft is a duplicate
+    atop = for(e <- entries, to_string(g(e, :kind)) == "assistant_text", o = g(e, :ord), is_number(o), do: o) |> Enum.max(fn -> nil end)
+    atop = Enum.max([atop, socket.assigns[:atop]] |> Enum.reject(&is_nil/1), fn -> nil end)
 
     socket
-    |> assign(empty: socket.assigns.empty and entries == [], top: top)
+    |> assign(empty: socket.assigns.empty and entries == [], top: top, atop: atop)
     |> then(fn s -> if first?, do: assign(s, cursor: g(page, :cursor), more: g(page, :cursor) != nil), else: s end)
     |> clear_pending(entries)
     |> then(fn s -> if first?, do: assign(s, card_lo: card_lo(entries, g(page, :cursor))), else: s end)
@@ -764,6 +767,8 @@ defmodule PoliankaWeb.SessionLive do
 
   def live_add(socket, t) do
     socket = if socket.assigns[:live] == :done, do: live_clear(socket), else: ensure_live(socket)
+    # where this draft began: a committed assistant entry past it replaces the draft (no double message)
+    socket = if socket.assigns[:live] != :on, do: assign(socket, live_top: socket.assigns[:top]), else: socket
     seq = System.unique_integer([:positive, :monotonic])
     if socket.assigns[:live] != :on and connected?(socket), do: Process.send_after(self(), {:live_tick, socket.assigns.nid}, 5_000)
 
@@ -782,8 +787,7 @@ defmodule PoliankaWeb.SessionLive do
 
   defp live_done(socket) do
     if socket.assigns[:live] == :on do
-      top = socket.assigns[:top]
-      socket = socket |> assign(live: :done, live_top: top, live_stalled: false) |> load_latest()
+      socket = socket |> assign(live: :done, live_stalled: false) |> load_latest()
       live_settle(socket, 1)
     else
       load_latest(socket)
@@ -797,11 +801,12 @@ defmodule PoliankaWeb.SessionLive do
   # the committed entry is in (the newest ord moved past where it was when the message ended): drop the copy
   defp live_settle(socket, n) do
     top0 = socket.assigns[:live_top]
-    top = socket.assigns[:top]
+    atop = socket.assigns[:atop]
 
     cond do
-      socket.assigns[:live] != :done -> socket
-      top != nil and (top0 == nil or top > top0) -> live_clear(socket)
+      socket.assigns[:live] not in [:on, :done] -> socket
+      atop != nil and (top0 == nil or atop > top0) -> live_clear(socket)
+      socket.assigns[:live] == :on -> socket
       n > @wait_max -> live_clear(socket)
       true ->
         if connected?(socket), do: Process.send_after(self(), {:live_wait, socket.assigns.nid, n}, @wait_ms)

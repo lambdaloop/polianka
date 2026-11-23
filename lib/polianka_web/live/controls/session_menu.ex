@@ -32,6 +32,8 @@ defmodule PoliankaWeb.Controls.SessionMenu do
     do: {:ok, assign(socket, show: true, completing: false, error: nil, last: nil, renaming: false, note: nil, live_kids: [], outcome: "", notify: nil, on_close: nil)}
 
   @impl true
+  def update(%{ack_clear: c}, socket), do: {:ok, PoliankaWeb.Ack.clear(socket, c)}
+
   def update(assigns, socket), do: {:ok, assign(socket, assigns)}
 
   @impl true
@@ -91,7 +93,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
     mod = if function_exported?(mod, :archive_completed, 2), do: mod, else: PoliankaWeb.Actions.Extra
 
     case safe(fn -> mod.archive_completed(tid, []) end) do
-      {:ok, r} -> {:noreply, assign(socket, error: nil, note: PoliankaWeb.Actions.Extra.archived_text(r))}
+      {:ok, r} -> {:noreply, socket |> assign(error: nil, note: PoliankaWeb.Actions.Extra.archived_text(r)) |> PoliankaWeb.Ack.later(:note)}
       {:error, r} -> {:noreply, assign(socket, error: err_text(r), note: nil)}
     end
   end
@@ -160,6 +162,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
           <h2 id={"#{@id}-h"}><span :if={@status == "complete"} class="done-ck" aria-label="complete">✔</span> {@name}</h2>
           <p :if={@status == "complete" and get(@node, :outcome)} class="small muted">{get(@node, :outcome)}</p>
           <div class="smenu-list">
+            <button id={"#{@id}-complete"} :if={@can_complete} phx-click="complete" phx-target={@myself}>✔ Mark complete…<span class="hint">done with it: stops it, keeps the chat</span></button>
             <a href={"/n/#{@nid}"}>Open chat<span class="hint">{@label}<span :if={@mode}> · {@mode}</span></span></a>
             <a :if={get(@node, :has_report) || @root} href={"/n/#{@nid}/report"}><span class="rp-ic" aria-hidden="true">📑</span> Open report<span class="hint">what it produced: results, posts, asks, commits</span></a>
             <a :if={@can_topic} id="smenu-topic-settings" href={"/t/#{get(@node, :topic)}/settings"}>⚙ Topic settings<span class="hint">let the manager run deploys and actions without a tap, delegation</span></a>
@@ -179,7 +182,6 @@ defmodule PoliankaWeb.Controls.SessionMenu do
             <form :if={@renaming} phx-submit="rename_save" phx-target={@myself} class="rename-f"><input name="name" value={get(@node, :topic_name) || ""} aria-label="New topic name" autofocus/><button class="btn">Rename</button></form>
             <button :if={@can_resume} phx-click="op" phx-value-op="resume" phx-target={@myself}>▶ Resume<span class="hint">start it again from its session file</span></button>
             <button :if={@can_reopen} phx-click="op" phx-value-op="reopen" phx-target={@myself}>↺ Reopen<span class="hint">resume it from the same session file</span></button>
-            <button :if={@can_complete} phx-click="complete" phx-target={@myself}>✔ Mark complete…<span class="hint">done with it: stops it, keeps the chat</span></button>
             <button :if={@can_archive and not @archived} phx-click="op" phx-value-op="archive" phx-target={@myself}>🗄 Archive<span class="hint">hide it from the topic; the chat is kept</span></button>
             <button :if={@archived} phx-click="op" phx-value-op="unarchive" phx-target={@myself}>🗄 Unarchive<span class="hint">show it in the topic again</span></button>
             <button :if={@can_topic} class="danger" phx-click="op" phx-value-op="archive_topic" phx-target={@myself} data-confirm={"Archive the topic #{get(@node, :topic_name) || @name}? Its running sessions are paused first."}>🗄 Archive topic…<span class="hint">pause its sessions and hide the topic; chats are kept</span></button>

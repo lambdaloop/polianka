@@ -19,6 +19,8 @@ defmodule PoliankaWeb.Controls.AccessEditor do
   def mount(socket), do: {:ok, assign(socket, error: nil, confirm: nil, done: false, notify: nil, ask: nil, node: nil, open: false)}
 
   @impl true
+  def update(%{ack_clear: c}, socket), do: {:ok, PoliankaWeb.Ack.clear(socket, c)}
+
   def update(assigns, socket) do
     socket = assign(socket, assigns)
     a = socket.assigns
@@ -46,7 +48,7 @@ defmodule PoliankaWeb.Controls.AccessEditor do
     case res do
       {:ok, _} ->
         if is_pid(a.notify), do: send(a.notify, {:control_done, fun, id})
-        {:noreply, assign(socket, done: true, open: false, error: nil, confirm: nil, acc: acc)}
+        {:noreply, socket |> assign(done: true, open: false, error: nil, confirm: nil, acc: acc) |> PoliankaWeb.Ack.later(:done, false)}
 
       {:error, {:confirm_needed, msg, _}} ->
         {:noreply, assign(socket, confirm: msg, acc: acc, error: nil)}

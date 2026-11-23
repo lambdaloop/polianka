@@ -212,6 +212,12 @@ defmodule PoliankaWeb.ControlsTest do
       assert a =~ "Unarchive"
     end
 
+    test "Mark complete is the first item of the menu" do
+      h = render_component(SessionMenu, id: "sm", node: %{@node | status: "idle"})
+      [_, list] = String.split(h, ~s(class="smenu-list">), parts: 2)
+      assert list =~ ~r/^\s*<button id="sm-complete"/
+    end
+
     test "ops call Actions and close; complete opens the dialog" do
       for {st, op} <- [{"working", "abort"}, {"stopped", "resume"}, {"idle", "kill"}, {"complete", "reopen"}, {"complete", "archive"}] do
         s = sock(SessionMenu, %{id: "sm", node: %{@node | status: st}, actions: Fake, notify: self()})
