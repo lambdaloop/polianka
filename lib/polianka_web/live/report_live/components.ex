@@ -365,7 +365,7 @@ defmodule PoliankaWeb.ReportLive.Components do
     ~H"""
     <div id="rp-chatbox">
     <div class="rp-chat-h small"><b>chat with {@name}</b></div>
-    <div class="rp-msgs"><div :for={x <- @chat} class={["rp-msg", x.you && "you"]}><div class="rp-who tiny">{if x.you, do: "you", else: "session"}{if x.ts, do: " · #{hm(x.ts)}"}</div><div class="rp-mt">{trunc(x.text, 600)}</div></div><p :if={@chat == []} class="muted small">No messages yet.</p></div>
+    <div class="rp-msgs"><div :for={x <- @chat} class={["rp-msg", x.you && "you", x[:note] && "note"]}><div :if={x[:note]} class="rp-note tiny muted">◈ {trunc(x.text, 160)}</div><div :if={!x[:note]} class="rp-who tiny">{if x.you, do: "you", else: "session"}{if x.ts, do: " · #{hm(x.ts)}"}</div><div :if={!x[:note]} class="rp-mt">{trunc(x.text, 600)}</div></div><p :if={@chat == []} class="muted small">No messages yet.</p></div>
     <form class="rp-chatf" phx-submit="send"><label class="sr-only" for="rp-msg">Reply about report v{@rev}</label><textarea id="rp-msg" name="text" rows="1" placeholder={"Reply about v#{@rev}…"}></textarea><button class="btn sm primary">Send</button></form>
     </div>
     """

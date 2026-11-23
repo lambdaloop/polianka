@@ -1423,6 +1423,7 @@ dialog.qsheet::backdrop{background:rgba(0,0,0,.45)}
 .rp-msgs{display:flex;flex-direction:column;gap:10px;margin:0 0 12px}
 .rp-msg{font-size:var(--fs-ui);line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
 .rp-msg.you{align-self:flex-end;max-width:88%;background:var(--accent-soft);border-radius:14px;padding:6px 12px}
+.rp-msg.note .rp-note{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rp-who{color:var(--muted);text-transform:uppercase;letter-spacing:var(--ls-caps);margin-bottom:2px}
 .rp-chatf{display:flex;gap:8px;align-items:flex-end;border-top:1px solid var(--line);padding-top:10px}
 .rp-chatf textarea{flex:1;min-height:2.2em;resize:none;background:transparent;border:0;color:var(--fg);font:inherit;font-size:var(--fs-ui)}
