@@ -13,7 +13,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   (`Polianka.Tools` `:worktree`/`:spawn` callbacks, L2a/L2c) and return an error here.
   """
   alias Polianka.Projection.Db
-  alias Polianka.Core.ToolHandler.Inline
+  alias Polianka.Core.ToolHandler.{Inline, Report}
   require Logger
 
   @edge_only ~w(hub_worktree hub_git hub_spec hub_fix hub_studio hub_treevee hub_cycle
@@ -693,20 +693,26 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-  # report_update (reports.ts): a new report revision
+  # report_update (reports.ts update): validated ops → a new report revision with its diff line and outline
   def build("report_update", a, ctx) do
     cur = Db.get(ctx.proj, "reports", ctx.session)
-    doc = (cur && cur["report"]) || %{"blocks" => []}
-    rev = ((cur && cur["rev"]) || 0) + 1
+    mine = fn t -> Db.where(ctx.proj, t, &(&1["node"] == ctx.session)) |> MapSet.new(& &1["id"]) end
+    own = %{posts: mine.("posts"), results: mine.("results")}
 
-    doc =
-      Enum.reduce(~w(title subtitle result next), doc, fn k, d -> if Map.has_key?(a, k), do: Map.put(d, k, a[k]), else: d end)
-      |> then(fn d -> if a["body"], do: put_block(d, %{"id" => "body", "kind" => "text", "text" => a["body"]}, rev), else: d end)
-      |> apply_ops(a["ops"] || [], rev)
-      |> Map.merge(%{"rev" => rev, "updated_at" => ctx.ts})
+    case Report.update(cur && cur["report"], ctx.session, a, own, ctx.ts) do
+      {:error, msg} -> {:error, msg}
+      {:ok, %{changed?: false} = r} ->
+        ok([], Enum.join(["report v#{r.rev} · no change" | r.notes] ++ [Report.outline(r.doc)], "\n"), %{"rev" => r.rev, "diff_line" => "no change", "changed_blocks" => [], "dropped" => r.notes})
 
-    p = %{"session" => ctx.session, "rev" => rev, "ops" => a["ops"] || [], "note" => a["note"], "report" => doc, "pin" => a["pin"]}
-    ok([ev(ctx, 0, "report.updated", p, a["note"] || "report rev #{rev}")], "Report updated to rev #{rev}.", %{"rev" => rev})
+      {:ok, r} ->
+        note = if is_binary(a["note"]) and a["note"] != "", do: String.slice(a["note"], 0, 600)
+        p = %{"session" => ctx.session, "rev" => r.rev, "minor" => false, "ops" => r.ops, "diff_line" => r.diff_line,
+              "changed_blocks" => r.changed_blocks, "figure_ids" => figure_ids(r.doc, r.rev), "note" => note, "report" => r.doc}
+        d = %{"rev" => r.rev, "diff_line" => r.diff_line, "changed_blocks" => r.changed_blocks}
+        d = if r.notes != [], do: Map.put(d, "dropped", r.notes), else: d
+        text = Enum.join(["report v#{r.rev} · #{r.diff_line}" | r.notes] ++ [Report.outline(r.doc)], "\n")
+        ok([ev(ctx, 0, "report.updated", p, String.slice("report v#{r.rev} · #{r.diff_line}", 0, 200))], text, d)
+    end
   end
 
   def build("hub_result_update", a, ctx) do
@@ -964,20 +970,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
     blocks = doc["blocks"] || []
     blocks = if Enum.any?(blocks, &(&1["id"] == b["id"])), do: Enum.map(blocks, &if(&1["id"] == b["id"], do: Map.merge(&1, b), else: &1)), else: blocks ++ [b]
     Map.put(doc, "blocks", blocks)
-  end
-
-  defp apply_ops(doc, ops, rev) do
-    Enum.reduce(List.wrap(ops), doc, fn
-      %{"op" => op, "id" => id} = o, d when op in ["remove", "delete"] ->
-        _ = o
-        Map.update(d, "blocks", [], fn bs -> Enum.reject(bs, &(&1["id"] == id)) end)
-
-      %{"id" => _} = o, d ->
-        put_block(d, Map.drop(o, ["op"]), rev)
-
-      _, d ->
-        d
-    end)
   end
 
   # No session limit by default (Lili, 22:38Z): only a topic that sets an
@@ -2064,4 +2056,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
           %{"result" => rid, "post" => post["id"], "key" => key}
         )
   end
+
+  defp figure_ids(doc, rev), do: for(b <- doc["blocks"], b["kind"] == "figure", b["rev"] == rev, b["blob"], do: to_string(b["blob"]))
 end
