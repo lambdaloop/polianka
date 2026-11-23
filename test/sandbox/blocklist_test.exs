@@ -32,13 +32,13 @@ defmodule Polianka.Sandbox.BlocklistTest do
     {:ok, l: l, mk: mk}
   end
 
-  test "default list names the live data dir, auth files, systemd units, shared-server and ports" do
+  test "default list names the live data dir, systemd units, shared-server and ports; login files stay writable for token refresh" do
     Application.delete_env(:polianka, :blocklist)
     assert "/nvme1/karashchukl/polianka-data" in Blocklist.deny()
     assert Path.expand(Application.get_env(:polianka, :data_dir)) in Blocklist.deny()
     ro = Blocklist.read_only(user_home: "/h")
-    for p <- ~w(/h/.jcode/auth.json /h/.jcode/openai-auth.json /h/.claude/.credentials.json /h/.config/systemd/user /h/.jcode/builds/shared-server),
-      do: assert(p in ro)
+    for p <- ~w(/h/.config/systemd/user /h/.jcode/builds/shared-server), do: assert(p in ro)
+    for p <- ~w(/h/.jcode/auth.json /h/.jcode/openai-auth.json /h/.claude/.credentials.json), do: refute(p in ro)
     assert Blocklist.ports() == [8442, 8452]
   end
 

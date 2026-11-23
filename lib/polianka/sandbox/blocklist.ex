@@ -43,8 +43,9 @@ defmodule Polianka.Sandbox.Blocklist do
   def read_only(o \\ []) do
     cfg = cfg()
     base = Keyword.get_lazy(cfg, :read_only, fn ->
-      ~w(~/.jcode/auth.json ~/.jcode/openai-auth.json ~/.claude/.credentials.json
-         ~/.config/systemd/user ~/.jcode/builds/shared-server)
+      # Login files (~/.jcode/auth.json, ~/.claude/.credentials.json) stay
+      # writable: jcode refreshes OAuth tokens in place (temp + rename).
+      ~w(~/.config/systemd/user ~/.jcode/builds/shared-server)
     end)
     norm(base ++ Keyword.get(cfg, :extra_read_only, []), o)
   end
