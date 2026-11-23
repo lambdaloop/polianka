@@ -7,6 +7,7 @@ The last user message drives the turn (directives, one per message):
   bg SECS         one background bash `sleep SECS; echo bg-done`, then text
   text N [MS]     stream N words, MS ms apart (default 20)
   sleep SECS      wait SECS, then text
+  steps K N [MS]  K steps of N streamed words then a bash call (`echo i`) in the same message, then N words
   cmds            one bash call per command of $FAKE_LLM_CMDS (JSON list), then text
 anything else     reply "ok"
 Every request is appended as one JSON line to $FAKE_LLM_LOG (if set).
@@ -45,7 +46,7 @@ def plan(messages):
             t = text_of(m).strip()
             line = re.sub(r"^\s*\[[^\]]*\]\s*", "", t.splitlines()[0] if t else "")
             w = line.strip().split()
-            if len(t) < 200 and w and w[0] in ("loop", "bg", "text", "sleep", "cmds"):
+            if len(t) < 200 and w and w[0] in ("loop", "bg", "text", "sleep", "cmds", "steps"):
                 directive = line.strip()
             break
     done = sum(1 for m in messages[last_user + 1 :] if m.get("role") == "tool")
@@ -71,6 +72,11 @@ def plan(messages):
     if w[0] == "text":
         n = int(w[1]); ms = int(w[2]) if len(w) > 2 else 20
         return ("text", [f"w{i}" for i in range(n)], ms)
+    if w[0] == "steps":
+        k, n = int(w[1]), int(w[2]); ms = int(w[3]) if len(w) > 3 else 20
+        if done < k:
+            return ("tool", "bash", {"command": f"echo {done}"}, [f"s{done}w{i}" for i in range(n)], ms)
+        return ("text", [f"s{k}w{i}" for i in range(n)], ms)
     if w[0] == "sleep":
         time.sleep(float(w[1]))
         return ("text", ["slept"], 0)
@@ -129,6 +135,11 @@ class H(BaseHTTPRequestHandler):
 
         try:
             if p[0] == "tool":
+                if len(p) > 3:  # text streamed before the call, in the same message
+                    ev({"role": "assistant", "content": ""})
+                    for i, word in enumerate(p[3]):
+                        ev({"content": (" " if i else "") + word})
+                        time.sleep(p[4] / 1000)
                 ev({"role": "assistant", "tool_calls": [{"index": 0, "id": f"call_{cid}", "type": "function", "function": {"name": p[1], "arguments": ""}}]})
                 ev({"tool_calls": [{"index": 0, "function": {"arguments": json.dumps(p[2])}}]})
                 ev({}, "tool_calls", {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15})
