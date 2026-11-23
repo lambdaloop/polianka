@@ -132,7 +132,9 @@ defmodule Polianka.Sandbox do
     for x <- writes ++ always do
       if x.path == "/" or x.path == home or inside?(x.path, config),
         do: raise(Error, "refusing writable bind #{x.path} (#{x.why})")
-      if x.by == :agent and x.kind not in [:tmp, :scratch, :worktrees] and Enum.any?(deny, &(inside?(x.path, &1) or inside?(&1, x.path))),
+      # a write path INSIDE live state is refused; live state inside a write path is fine:
+      # secret_masks/3 mounts every deny path over the writable bind (EACCES), so it stays unwritable
+      if x.by == :agent and x.kind not in [:tmp, :scratch, :worktrees] and Enum.any?(deny, &inside?(x.path, &1)),
         do: raise(Error, "refusing writable bind #{x.path} (#{x.why}): live state (Polianka.Sandbox.Blocklist)")
     end
     uniq = Enum.uniq(for x <- writes ++ Enum.reject(always, &(&1.kind == :tmp)), do: x.path)

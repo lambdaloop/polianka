@@ -106,7 +106,8 @@ defmodule Polianka.Sandbox.BlocklistTest do
 
   test "sandbox: agent write into live state refused; read-only entries overlay writable parents", %{l: l, mk: mk} do
     assert_raise Sandbox.Error, ~r/live state/, fn -> mk.(%{access: %{write: [Path.join(l.data, "x")], data_write: [], commit: false}}) end
-    assert_raise Sandbox.Error, ~r/live state/, fn -> mk.(%{extra_rw: [l.base]}) end
+    s0 = mk.(%{extra_rw: [l.base]})
+    assert l.data in s0.masked, "a parent of live state is writable, the live state itself masked"
     s = mk.(%{extra_rw: [Path.join(l.home, ".jcode"), Path.join(l.home, ".config")]})
     assert Path.join(l.home, ".jcode/auth.json") in s.ro_overlays
     assert Path.join(l.home, ".config/systemd/user") in s.ro_overlays
@@ -120,6 +121,21 @@ defmodule Polianka.Sandbox.BlocklistTest do
     assert "4369" in ports
     refute "8442" in ports
     refute "8452" in ports
+  end
+
+  test "write=[repo/**] with live state inside: repo writable, live state masked (not refused)", %{l: l, mk: mk} do
+    live = Path.join(l.repo, "var/data")
+    File.mkdir_p!(live)
+    File.write!(Path.join(live, "core.db"), "")
+    s = mk.(%{access: %{write: ["**"], data_write: [], commit: false}, blocklist_deny: [live]})
+    assert l.repo in s.rw
+    assert live in s.masked
+    i = Enum.find_index(s.binds, &(&1.op == "bind" and &1.dst == l.repo))
+    j = Enum.find_index(s.binds, &(&1.op == "tmpfs" and &1.dst == live))
+    assert i && j && j > i, "mask mounted over the writable repo bind"
+    refute Enum.any?(Enum.drop(s.binds, j + 1), &(&1.op == "bind" and String.starts_with?(&1.dst, live))), "never writable again"
+    assert_raise Sandbox.Error, ~r/live state/, fn ->
+      mk.(%{access: %{write: [Path.join(live, "x")], data_write: [], commit: false}, blocklist_deny: [live]}) end
   end
 
   test "build caches: existing caches in repo/cwd rw even with write false, profile stays code_ro", %{l: l, mk: mk} do
