@@ -29,6 +29,37 @@ defmodule Polianka.Adopt.TsTopic do
     Path.join([state, "jcode", h])
   end
 
+  @doc "J56 (jcode-root.ts:29): a topic slug, `[a-z0-9][a-z0-9-]{0,39}`."
+  def valid_slug?(s), do: is_binary(s) and Regex.match?(~r/\A[a-z0-9][a-z0-9-]{0,39}\z/, s)
+
+  @doc """
+  J56 (jcode-root.ts:34-42): a topic folder without `.pi/hub.json` inherits the paired hub
+  (`$POLIANKA_HUB_URL`, else `hub_url` of `<config>/config.json`). Returns `:exists`, `{:created, path}`
+  or `{:error, :no_hub}`.
+  """
+  def ensure_hub_json(folder, env \\ System.get_env()) do
+    p = Path.join([folder, ".pi", "hub.json"])
+    if File.exists?(p) do
+      :exists
+    else
+      cdir = case env["POLIANKA_CONFIG_DIR"] do
+        d when is_binary(d) and d != "" -> Path.expand(d)
+        _ -> Path.join(System.user_home!(), ".config/polianka")
+      end
+      user = case read_json(Path.join(cdir, "config.json")) do {:ok, %{} = m} -> m; _ -> %{} end
+      case env["POLIANKA_HUB_URL"] || user["hub_url"] do
+        url when is_binary(url) and url != "" ->
+          File.mkdir_p!(Path.dirname(p))
+          j = %{"hub_url" => url} |> then(&if(is_binary(user["host_alias"]), do: Map.put(&1, "host_alias", user["host_alias"]), else: &1))
+          tmp = p <> ".tmp-#{System.unique_integer([:positive])}"
+          File.write!(tmp, JSON.encode!(j))
+          File.rename!(tmp, p)
+          {:created, p}
+        _ -> {:error, :no_hub}
+      end
+    end
+  end
+
   @doc "`topic.json` of a root home."
   def topic_json(home), do: read_json(Path.join(home, "topic.json"))
 

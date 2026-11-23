@@ -226,6 +226,15 @@ defmodule Polianka.Adopt do
   # switch gets pi's new turns. A live pi root refuses the switch.
   defp pi_switch_in(folder, slug, opts) do
     folder = TsTopic.realpath(folder)
+    # J56: a slug the TS root accepts; a folder without .pi/hub.json inherits the paired hub
+    if TsTopic.valid_slug?(slug), do: pi_switch_in2(folder, slug, opts), else: {:error, {:bad_slug, slug}}
+  end
+
+  defp pi_switch_in2(folder, slug, opts) do
+    case TsTopic.ensure_hub_json(folder, opts[:env] || System.get_env()) do
+      {:created, p} -> Logger.info("adopt: created #{p}")
+      _ -> :ok
+    end
     home = opts[:root_home] || TsTopic.root_home(folder, slug, opts[:state_dir] || TsTopic.state_dir())
     case Switch.prepare_jcode_root(home, folder, slug, Keyword.take(opts, [:find])) do
       {:ok, _} -> :ok
