@@ -587,9 +587,9 @@ defmodule PoliankaWeb.SessionLive do
         else: Data.act(:send, [socket.assigns.nid, text, [mode: mode, idem: idem]])
 
     case sent do
-      {:ok, _} ->
+      {:ok, cid} ->
         if connected?(socket), do: Process.send_after(self(), {:pend_check, socket.assigns.nid, idem}, pend_ms())
-        {:ok, put_pending(socket, %{idem: idem, text: text, mode: mode, state: :sending, at: System.system_time(:millisecond)})}
+        {:ok, put_pending(socket, %{idem: idem, cid: (is_binary(cid) && cid) || nil, text: text, mode: mode, state: :sending, at: System.system_time(:millisecond)})}
       {:error, r} -> {:error, r, socket}
     end
   end
@@ -670,7 +670,7 @@ defmodule PoliankaWeb.SessionLive do
       String.trim(text) == "" and not PoliankaWeb.Uploads.any?(p) ->
         {:noreply, assign(socket, send_error: "Nothing to send: type a message or attach a file.")}
 
-      Enum.any?(socket.assigns[:pending] || [], &(&1.idem == idem and pend_state(&1) == :sending)) ->
+      Enum.any?(socket.assigns[:pending] || [], &(&1.idem == idem and pend_state(&1) in [:sending, :delivered])) ->
         {:noreply, push_event(socket, "sent", %{nid: socket.assigns.nid, idem: idem})}
 
       true ->
@@ -989,11 +989,29 @@ defmodule PoliankaWeb.SessionLive do
     mine = Enum.filter(List.wrap(evs), fn e -> n = g(e, :node) || g(e, :nid); n == nil or to_string(n) == nid end)
 
     socket = if Enum.any?(List.wrap(evs), &job_event?/1), do: schedule_jobs(socket), else: socket
+    socket = mark_delivered(socket, mine)
 
     cond do
       mine != [] -> socket |> refresh_node() |> load_latest() |> load_asks() |> live_settle(0)
       truthy(g(socket.assigns.node, :is_root)) and Enum.any?(List.wrap(evs), &PoliankaWeb.Read.Timeline.card_event?/1) -> load_asks(socket)
       true -> socket
+    end
+  end
+
+  # Lili's rule: "delivered" shows as soon as the session runtime has the message (input.delivered,
+  # published when the command is applied: accepted, steered or queued), never waiting for the
+  # turn to start or the model's first token. The bubble keeps its node; only the mark changes.
+  defp mark_delivered(socket, evs) do
+    cids =
+      for e <- evs, to_string(g(e, :type)) == "input.delivered", p = g(e, :payload) || %{},
+          c = g(p, :cmd) || g(p, :cmd_id), is_binary(c), do: c
+
+    if cids == [] do
+      socket
+    else
+      (socket.assigns[:pending] || [])
+      |> Enum.filter(&(&1[:cid] in cids and pend_state(&1) in [:sending, :unconfirmed]))
+      |> Enum.reduce(socket, &put_pending(&2, %{idem: &1.idem, state: :delivered}))
     end
   end
 
