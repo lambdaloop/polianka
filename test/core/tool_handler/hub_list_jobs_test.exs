@@ -30,6 +30,15 @@ defmodule Polianka.Core.ToolHandler.HubListJobsTest do
     refute r =~ "owl"
   end
 
+  test "a finished session's leftover running rows are not live jobs" do
+    p = [ev("j4", "subagent.updated", %{"node" => "s_kid", "id" => "bg:old", "kind" => "task", "name" => "sleep 99", "status" => "running"}),
+         ev("c1", "session.completed", %{"node" => "s_kid"}, "s_kid")]
+        |> Enum.reduce(proj(), &Projection.apply(&2, &1))
+    status = Polianka.Projection.Db.get(p, "sessions", "s_kid")["status"]
+    assert status in ["complete", "completed"]
+    refute Map.has_key?(Tools.live_jobs(%{proj: p, topic: @topic, session: "s_root"}), "s_kid")
+  end
+
   defp unwrap({:ok, _evs, text, _d}), do: {:ok, text}
   defp unwrap(%{"text" => t}), do: {:ok, t}
   defp unwrap(other), do: {:ok, inspect(other)}

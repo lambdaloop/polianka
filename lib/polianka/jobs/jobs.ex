@@ -116,7 +116,28 @@ defmodule Polianka.Jobs do
     end
   end
 
+  # a tracker started before `resolve` existed (hot-loaded code keeps the old state map) learns
+  # it from its session's feed, so it stops reading ~/.jcode and the shared /tmp
+  defp resolve(st) when not is_map_key(st, :resolve) do
+    if Polianka.Edge.Runtime.JobsFeed.whereis(st.node),
+      do: resolve(Map.put(st, :resolve, {Polianka.Edge.Runtime.JobsFeed, :paths, [Polianka.Session.Server, st.node]})),
+      else: Map.put(st, :resolve, nil)
+  end
+
   defp resolve(st), do: st
+
+  defp call_on_rows({m, f, a}, rows), do: safe(fn -> apply(m, f, a ++ [rows]) end)
+  defp call_on_rows(f, rows) when is_function(f, 1), do: safe(fn -> f.(rows) end)
+  defp call_on_rows(_, _), do: :ok
+
+  # a closure from purged code raises :badfun: the rows still went out, only the work snapshot is skipped
+  defp safe(f) do
+    f.()
+  rescue
+    _ -> :ok
+  catch
+    _, _ -> :ok
+  end
 
   defp put_if(st, _k, nil), do: st
   defp put_if(st, k, v), do: Map.put(st, k, v)
@@ -171,7 +192,7 @@ defmodule Polianka.Jobs do
     t = st.now.()
     for r <- changed, do: st.emit.("subagent.updated", st.node, Map.put(r, "at", t), nil)
     # C39: the owner's outstanding-work snapshot follows the rows (TS children.refreshWork)
-    if is_function(Map.get(st, :on_rows), 1) and changed != [], do: st.on_rows.(rows)
+    if changed != [], do: call_on_rows(Map.get(st, :on_rows), rows)
     live = rows |> Enum.filter(&(&1["status"] in ["running", "idle"])) |> Enum.map(& &1["id"]) |> Enum.sort()
 
     st =

@@ -781,6 +781,8 @@ defmodule Polianka.Core.ToolHandler.Tools do
   def live_jobs(ctx) do
     Db.where(ctx.proj, "subagents", &(&1["topic"] in [nil, ctx.topic] and &1["deleted"] in [0, nil, false] and to_string(&1["status"]) in @live_job))
     |> Enum.group_by(&(&1["node"] || &1["session"]))
+    # a finished session's leftover rows (its host stopped before retiring them) are not live work
+    |> Enum.reject(fn {node, _} -> to_string(g(Db.get(ctx.proj, "sessions", node), "status")) in ~w(complete completed stopped killed archived) end)
     |> Map.new(fn {node, rs} ->
       {node, rs |> Enum.sort_by(&to_string(&1["id"])) |> Enum.map(&job_row/1)}
     end)

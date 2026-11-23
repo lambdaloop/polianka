@@ -189,4 +189,21 @@ defmodule Polianka.JobsTest do
     assert_receive {"subagent.updated", "s_01HUB", %{"id" => "swarm:session_kangaroo_2", "kind" => "agent", "status" => "running"}}
   end
 
+  @doc false
+  def got_rows(pid, rows), do: send(pid, {:on_rows, length(rows)})
+
+  test "on_rows can be an MFA, and a tracker from before resolve existed learns it from its feed" do
+    home = Path.join(System.tmp_dir!(), "jobs-legacy-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(Path.join(home, "jcode-bg-tasks"))
+    File.write!(Path.join([home, "jcode-bg-tasks", "b9.status.json"]), JSON.encode!(%{task_id: "b9", status: "running", pid: String.to_integer(System.pid()), session_id: "s_LEG", display_name: "x"}))
+    pid = start_supervised!({Jobs, node: "s_LEG", env: %{}, jcode_home: home, tmpdir: home, tail_ms: 60_000, resync_ms: 3_600_000,
+                                   on_rows: {__MODULE__, :got_rows, [self()]}})
+    Jobs.resync(pid)
+    assert_receive {:on_rows, n} when n >= 1
+    # old state shape: no :resolve key; a feed is registered for the node
+    :sys.replace_state(pid, &Map.delete(&1, :resolve))
+    {:ok, _} = Registry.register(Polianka.Registry, {:jobs_feed, "s_LEG"}, nil)
+    Jobs.resync(pid)
+    assert {Polianka.Edge.Runtime.JobsFeed, :paths, [Polianka.Session.Server, "s_LEG"]} = :sys.get_state(pid).resolve
+  end
 end

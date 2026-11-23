@@ -32,7 +32,7 @@ defmodule Polianka.Edge.Runtime.JobsFeed do
 
     {:ok, jobs} =
       Polianka.Jobs.start_link(
-        Keyword.merge([node: sid, emit: &HostDeps.emit/4, on_rows: &work_update(o[:runtime] || Polianka.Edge.Runtime, sid, &1)],
+        Keyword.merge([node: sid, emit: &HostDeps.emit/4, on_rows: {__MODULE__, :work_update, [o[:runtime] || Polianka.Edge.Runtime, sid]}],
           Keyword.take(o, [:jcode_home, :tmpdir, :resync_ms, :tail_ms, :env]) ++ resolve_opt(o, m, sid))
       )
 
