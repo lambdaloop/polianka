@@ -665,6 +665,34 @@ defmodule PoliankaWeb.Read do
     ArgumentError -> false
   end
 
+  @doc """
+  One tool call of `nid` by entry id, with its result (matched by call id, newest) or nil: the full view of a
+  tool card (TS web/toolfull.py `/frag/toolcall/<node>/<entry_id>`). `{:error, :not_found}` unless it is a tool_call.
+  """
+  def tool_call(nid, eid, opts \\ []) do
+    t = timeout(opts)
+
+    with {:ok, [[d]]} <- q("SELECT data FROM entities WHERE kind = 'transcript_entry' AND id = ?1", ["#{nid}/#{eid}"], t),
+         %{"kind" => "tool_call"} = e <- d |> JSON.decode!() |> clean_entry() do
+      cid = get_in(e, ["body", "tool", "call_id"])
+
+      res =
+        with true <- is_binary(cid),
+             {:ok, [[r] | _]} <-
+               q("SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 AND json_extract(data, '$.kind') = 'tool_result' " <>
+                   "AND json_extract(data, '$.body.tool.call_id') = ?2 ORDER BY json_extract(data, '$.ord') DESC LIMIT 1", [nid, cid], t) do
+          r |> JSON.decode!() |> clean_entry()
+        else
+          _ -> nil
+        end
+
+      {:ok, e, res}
+    else
+      {:error, _} = err -> err
+      _ -> {:error, :not_found}
+    end
+  end
+
   defp q(sql, params, t) do
     case Reader.q(Topic.store_name(), sql, params, t) do
       {:ok, rows} -> {:ok, rows}
