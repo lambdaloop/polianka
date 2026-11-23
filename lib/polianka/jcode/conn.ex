@@ -146,18 +146,24 @@ defmodule Polianka.Jcode.Conn do
       case sync(w, %{req: "configure_tools", session_id: jsid, tools: prev}) do
         {:ok, %{"ev" => "ok"}, w} ->
           {:ok, info(w, ok, caps, reattach, jsid, sess, tools) |> Map.put(:sent_tools, prev) |> Map.put(:rebound_prev, true)}
-        {:ok, _, w} -> {:ok, info(w, ok, caps, reattach, jsid, sess, tools)}
+        # not bound: the server logs it and applies the new config after turn_done
+        {:ok, ev, w} ->
+          Logger.warning("jcode conn: busy reattach rebind of #{jsid} refused: #{inspect(ev["message"] || ev)}")
+          {:ok, info(w, ok, caps, reattach, jsid, sess, tools) |> Map.put(:rebind_failed, "previous config refused: #{ev["message"] || ev["ev"]}")}
         err -> err
       end
     else
-      # older daemon, reattached mid-turn: reconfigure after turn_done (finding 2)
-      {:ok, info(w, ok, caps, reattach, jsid, sess, tools)}
+      # older daemon or no config on file, reattached mid-turn: reconfigure after turn_done (finding 2)
+      why = if prev == nil, do: "no previous tool config on file", else: "previous config is the new one"
+      i = info(w, ok, caps, reattach, jsid, sess, tools)
+      {:ok, if(reattach, do: Map.put(i, :rebind_failed, why), else: i)}
     end
   end
 
-  # The config sent last time, with the current token (identical JSON is what jcode compares).
+  # The config sent last time (identical JSON is what jcode compares). Sent as is even when its
+  # owner token is not the current one (a new home made a new token): the daemon still holds it.
   defp prev_tools(%{} = prev, true, token) when is_binary(token) do
-    if prev["owner_token"] == token, do: prev, else: nil
+    if is_binary(prev["owner_token"]), do: prev, else: nil
   end
   defp prev_tools(_, _, _), do: nil
 
@@ -296,7 +302,7 @@ defmodule Polianka.Jcode.Conn do
       if byte_size(st.buf) > @max_line do
         # one oversized frame (a history full of images): drop that frame, keep the
         # connection; closing made the session reconnect, ask again and crash-loop
-        head = binary_part(st.buf, 0, min(byte_size(st.buf), 200))
+        head = binary_part(st.buf, 0, min(byte_size(st.buf), 512))
         Logger.error("jcode conn: frame over #{@max_line} bytes dropped (#{inspect(head)})")
         Map.merge(st, %{buf: "", skip: %{head: head, bytes: byte_size(st.buf)}})
       else
@@ -338,7 +344,7 @@ defmodule Polianka.Jcode.Conn do
     pick = fn re -> case Regex.run(re, head) do [_, v] -> v; _ -> nil end end
     rt = pick.(~r/"reply_to":(\d+)/)
     %{"ev" => "frame_dropped", "bytes" => bytes, "orig_ev" => pick.(~r/"ev":"([a-z_]+)"/),
-      "reply_to" => rt && String.to_integer(rt)}
+      "reply_to" => rt && String.to_integer(rt), "call_id" => pick.(~r/"call_id":"([^"\\]+)"/)}
   end
 
   defp drain(st) do

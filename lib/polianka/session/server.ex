@@ -63,6 +63,8 @@ defmodule Polianka.Session.Server do
               sandbox: nil, tool_in: %{}
   end
 
+  # a too-big jcode history is not read again for this long
+  @hist_big_ms 600_000
   # the tools whose gate reads Lili's latest words (last_human): run after a history read
   @adopt_resume "[polianka] Your session moved to the Elixir hub. Your last turn ended without a reply (it failed or was cut off); continue where you left off."
   @human_gated ~w(hub_session hub_delegate)
@@ -539,6 +541,16 @@ defmodule Polianka.Session.Server do
 
   def handle_event({:timeout, :continue}, _seq, _st, _d), do: :keep_state_and_data
 
+  # no history reply in time: gated tool calls run without it
+  def handle_event(:info, {:hist_timeout, id}, _st, d) do
+    if Map.get(d, :hist_req) == id do
+      Logger.warning("session #{d.id}: no get_history reply in #{hist_timeout_ms()} ms; gated tools run without it")
+      {:keep_state, d |> Map.put(:hist_req, nil) |> run_gated()}
+    else
+      :keep_state_and_data
+    end
+  end
+
   def handle_event(:info, {:gate_done, cid, t0, decision}, _st, d) do
     gate_reply(d, cid, t0, decision, :tracked)
     :keep_state_and_data
@@ -756,6 +768,10 @@ defmodule Polianka.Session.Server do
     d = %{d | jsid: info.jsid, info: info, pending_tools: info.tools_pending, daemon_fails: 0} |> Map.put(:errored_attempts, 0)
     if Map.get(info, :sent_tools), do: write_tools(d.home, d.id, info.sent_tools)
     if Map.get(info, :rebound_prev), do: Logger.info("session #{d.id}: busy reattach took tools back with the previous config; new config after the turn")
+    if why = Map.get(info, :rebind_failed) do
+      Logger.error("session #{d.id}: busy reattach could not take the tools back (#{why}); hub tools fail until the turn ends, then the config is applied again")
+      Metrics.event(d.id, :tools_rebind_failed, %{why: why})
+    end
     Metrics.event(d.id, :connected, %{daemon: how, reattach: info.reattach, resumed: saved["jsid"] != nil})
     # daemon died with a turn in flight: that turn is lost, say so once
     d = if saved["working"] && how == :launched,
@@ -922,10 +938,13 @@ defmodule Polianka.Session.Server do
     d = case d.pending_tools do
       nil -> d
       tools ->
-        Conn.request(d.conn, %{req: "configure_tools", session_id: d.jsid, tools: tools})
-        write_tools(d.home, d.id, tools)
-        Metrics.event(d.id, :tools_reconfigured, %{})
-        %{d | pending_tools: nil}
+        # persisted only once jcode accepted it (the reply, below): a refused config is retried
+        case safe_request(d.conn, %{req: "configure_tools", session_id: d.jsid, tools: tools}) do
+          {:ok, rid} -> %{d | pending_tools: nil} |> Map.put(:tools_req_id, rid) |> Map.put(:tools_req_cfg, tools)
+          err ->
+            Logger.warning("session #{d.id}: configure_tools after the turn not sent (#{inspect(err)}); retried after the next turn")
+            d
+        end
     end
     after_turn(d)
   end
@@ -985,6 +1004,33 @@ defmodule Polianka.Session.Server do
     {:keep_state, fanout(%{d | tool_in: tin}, ev)}
   end
 
+  # configure_tools sent at turn_done: persist only an accepted config, else retry after the next turn
+  defp frame(%{"reply_to" => r} = ev, _st, d) when r != nil and r == :erlang.map_get(:tools_req_id, d) do
+    {tools, d} = d |> Map.delete(:tools_req_id) |> Map.pop(:tools_req_cfg)
+    if ev["ev"] == "ok" do
+      write_tools(d.home, d.id, tools)
+      Metrics.event(d.id, :tools_reconfigured, %{})
+      {:keep_state, d}
+    else
+      Logger.warning("session #{d.id}: configure_tools refused (#{inspect(ev["message"] || ev["ev"])}); retried after the next turn")
+      Metrics.event(d.id, :tools_reconfigure_failed, %{})
+      {:keep_state, %{d | pending_tools: d.pending_tools || tools}}
+    end
+  end
+
+  # the history read for human-gated calls failed or was too big: run them without it. A too-big
+  # history is not read again for gated calls for a while (it was re-downloaded on every call).
+  defp frame(%{"ev" => e, "reply_to" => r} = ev, _st, d) when e in ["error", "frame_dropped"] and r != nil and r == :erlang.map_get(:hist_req, d) do
+    d = if e == "frame_dropped" do
+      Logger.warning("session #{d.id}: jcode history over the frame cap (#{ev["bytes"]} bytes); gated tools run without it for #{div(@hist_big_ms, 60_000)} min")
+      Map.put(d, :hist_too_big, System.monotonic_time(:millisecond))
+    else
+      Logger.warning("session #{d.id}: get_history failed (#{inspect(ev["message"])}); gated tools run without it")
+      d
+    end
+    {:keep_state, d |> Map.put(:hist_req, nil) |> run_gated()}
+  end
+
   # J47: set_session_saved reply; jcode refuses while a turn runs, retried when it ends
   defp frame(%{"reply_to" => r} = ev, _st, d) when r != nil and r == :erlang.map_get(:save_req, d) do
     d = Map.delete(d, :save_req)
@@ -1034,6 +1080,13 @@ defmodule Polianka.Session.Server do
       r == Map.get(d, :hist_req) -> {:keep_state, d |> Map.put(:hist_req, nil) |> run_gated()}
       true -> {:keep_state, d}
     end
+  end
+  # a tool_call too big to read: jcode waits for its result, so answer it with an error
+  defp frame(%{"ev" => "frame_dropped", "orig_ev" => "tool_call", "call_id" => cid} = ev, _st, d) when is_binary(cid) do
+    Logger.warning("session #{d.id}: tool_call #{cid} over the frame cap (#{ev["bytes"]} bytes) answered with an error")
+    Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: "",
+      error: "tool input too large (#{ev["bytes"]} bytes, the cap is 16 MiB): split it into smaller calls"})
+    {:keep_state, d}
   end
   defp frame(%{"ev" => "frame_dropped"}, _st, d), do: {:keep_state, d}
   defp frame(%{"ev" => "history", "reply_to" => r} = ev, _st, d) when r != nil do
@@ -1310,14 +1363,36 @@ defmodule Polianka.Session.Server do
   defp before_now, do: DateTime.utc_now() |> DateTime.add(-1, :millisecond) |> DateTime.to_iso8601()
 
   defp request_history(%{conn: c, jsid: j} = d) when c != nil and is_binary(j) do
-    case Conn.request(c, %{req: "get_history", session_id: j}) do
-      {:ok, id} -> Map.put(d, :hist_req, id)
-      _ -> d
+    if hist_too_big?(d) do
+      d
+    else
+      case Conn.request(c, %{req: "get_history", session_id: j}) do
+        {:ok, id} ->
+          Process.send_after(self(), {:hist_timeout, id}, hist_timeout_ms())
+          Map.put(d, :hist_req, id)
+        _ -> d
+      end
     end
   catch
     :exit, _ -> d
   end
   defp request_history(d), do: d
+
+  # the history was over the frame cap recently: do not download it again yet
+  defp hist_too_big?(d) do
+    case Map.get(d, :hist_too_big) do
+      t when is_integer(t) -> System.monotonic_time(:millisecond) - t < @hist_big_ms
+      _ -> false
+    end
+  end
+
+  defp hist_timeout_ms, do: Application.get_env(:polianka, :session_history_timeout_ms, 30_000)
+
+  defp safe_request(conn, req) do
+    Conn.request(conn, req)
+  catch
+    :exit, why -> {:error, why}
+  end
 
   # gated tool calls waiting on the history read run now, in order
   defp run_gated(d) do

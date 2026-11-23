@@ -71,4 +71,53 @@ defmodule Polianka.Session.BusyReattachTest do
     :ok = FakeHarness.push(h, %{ev: "turn_done", session_id: jsid})
     wait(fn -> length(sends(h)) == 1 end)
   end
+
+  test "a config refused at turn end is not persisted and is retried after the next turn" do
+    {id, h} = boot(strict_tools: true)
+    home = Server.info(id).home
+    new = List.last(configs(h))
+    old = Map.put(new, "system_prompt_append", "older release")
+    :ok = FakeHarness.set_tools(h, old)
+    Server.write_tools(home, id, old)
+    :ok = Server.send_message(id, "hold on")
+    wait(fn -> Server.info(id).status == :working end)
+    :ok = FakeHarness.drop_clients(h)
+    n = length(configs(h))
+    wait(fn -> length(configs(h)) >= n + 2 end)
+    wait(fn -> Server.info(id).status == :working end)
+    :ok = FakeHarness.fail_tools(h, 1)
+    m = length(configs(h))
+    :ok = FakeHarness.release(h)
+    wait(fn -> length(configs(h)) > m end)
+    wait(fn -> status(id) == :idle end)
+    Process.sleep(200)
+    assert Server.read_tools(home, id) == old
+    :ok = Server.send_message(id, "hold again")
+    wait(fn -> Server.info(id).status == :working end)
+    :ok = FakeHarness.release(h)
+    wait(fn -> Server.read_tools(home, id) == new end)
+  end
+
+  test "a busy reattach whose rebind fails is reported, not treated as bound" do
+    {id, h} = boot(strict_tools: true)
+    home = Server.info(id).home
+    new = List.last(configs(h))
+    old = Map.put(new, "system_prompt_append", "older release")
+    :ok = FakeHarness.set_tools(h, old)
+    Server.write_tools(home, id, old)
+    :ok = Server.send_message(id, "hold on")
+    wait(fn -> Server.info(id).status == :working end)
+    # the new config is refused as busy, then the previous one fails too
+    :ok = FakeHarness.fail_tools(h, 1)
+    log = ExUnit.CaptureLog.capture_log(fn ->
+      :ok = FakeHarness.drop_clients(h)
+      wait(fn -> status(id) == :working and length(configs(h)) >= 3 end)
+      Process.sleep(300)
+    end)
+    assert log =~ "could not take the tools back"
+    # the config goes out again after the turn
+    n = length(configs(h))
+    :ok = FakeHarness.release(h)
+    wait(fn -> length(configs(h)) > n end)
+  end
 end
