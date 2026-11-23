@@ -235,4 +235,73 @@ defmodule Polianka.Root.Ledger do
       ms -> ms
     end
   end
+
+  # ------------------------------------------------------------------ dedupe, high-water mark, refold (ledger.ts)
+
+  defp norm_text(s), do: s |> to_string() |> String.downcase() |> String.replace(~r/[^a-z0-9 ]+/, " ") |> String.replace(~r/\s+/, " ") |> String.trim()
+
+  defp trigrams(s) do
+    t = " #{norm_text(s)} "
+    n = String.length(t)
+    if n < 3, do: MapSet.new(), else: MapSet.new(0..(n - 3), &String.slice(t, &1, 3))
+  end
+
+  @doc "Trigram Jaccard similarity of two texts (ledger.ts trigramJaccard)."
+  def trigram_jaccard(a, b) do
+    {x, y} = {trigrams(a), trigrams(b)}
+    if MapSet.size(x) == 0 or MapSet.size(y) == 0, do: 0.0,
+      else: (i = MapSet.size(MapSet.intersection(x, y)); i / (MapSet.size(x) + MapSet.size(y) - i))
+  end
+
+  @doc """
+  ledger.ts append: the closest active entry of the same type. `{:duplicate, id}` (>= 0.8: the
+  append is not written), `{:near, id, score}` (>= 0.6: a warning) or nil.
+  """
+  def duplicate_of(active, type, text) do
+    best = active |> Enum.filter(&(&1["type"] == type and &1["status"] in [nil, "active"])) |> Enum.map(&{&1["id"], trigram_jaccard(&1["text"] || "", text)}) |> Enum.max_by(&elem(&1, 1), fn -> nil end)
+    case best do
+      {id, sc} when sc >= 0.8 -> {:duplicate, id}
+      {id, sc} when sc >= 0.6 -> {:near, id, sc}
+      _ -> nil
+    end
+  end
+
+  defp line_key(%{"kind" => "entry", "id" => id}), do: {:e, id}
+  defp line_key(%{"kind" => "status"} = l), do: {:s, l["target"], l["op"], l["ts"]}
+  defp line_key(l), do: {:x, l}
+
+  @doc "Append `new` to `lines`, skipping lines already present (same entry id / same status target+op+ts)."
+  def merge_lines(lines, new) do
+    seen = MapSet.new(lines, &line_key/1)
+    {add, _} = Enum.reduce(new, {[], seen}, fn l, {acc, seen} ->
+      k = line_key(l)
+      if MapSet.member?(seen, k), do: {acc, seen}, else: {[l | acc], MapSet.put(seen, k)}
+    end)
+    lines ++ Enum.reverse(add)
+  end
+
+  @doc "Highest minted topic entry number (ledger.ts hwm): `%{\"topic_n\" => n}`."
+  def hwm(lines) do
+    n = Enum.reduce(lines, 0, fn
+      %{"kind" => "entry", "id" => "L-" <> _ = id}, m -> max(m, case Integer.parse(id |> String.split("-") |> List.last()) do {i, _} -> i; _ -> 0 end)
+      _, m -> m
+    end)
+    %{"topic_n" => n}
+  end
+
+  @doc """
+  Keep at most `cap` lines without losing entries' current state: past the cap the lines are
+  refolded into one entry line per entry (its folded status), oldest settled entries dropped first.
+  """
+  def refold_lines(lines, cap \\ 500) do
+    if length(lines) <= cap do
+      lines
+    else
+      f = fold_lines(lines)
+      folded = Enum.map(entries(f), fn e -> e |> Map.drop(["history", "level", "superseded_by"]) |> Map.put("kind", "entry") end)
+      {live, settled} = Enum.split_with(folded, &(&1["status"] in ["active", "proposed"] or &1["pinned"]))
+      keep = MapSet.new(Enum.take(live ++ Enum.reverse(settled), cap), & &1["id"])
+      Enum.filter(folded, &MapSet.member?(keep, &1["id"]))
+    end
+  end
 end

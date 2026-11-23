@@ -99,12 +99,14 @@ defmodule Polianka.Jobs.Core do
         id = s["session_id"]
         status = swarm_status(s["swarm_status"])
 
-        {status, reason} =
-          if live?(status) and loaded != nil and not MapSet.member?(loaded, id),
-            do: {"cancelled", "no longer loaded by jcode"},
-            else: {status, nil}
+        dead = live?(status) and loaded != nil and not MapSet.member?(loaded, id)
+        {status, reason} = if dead, do: {"cancelled", "no longer loaded by jcode"}, else: {status, nil}
+        revive = loaded != nil and MapSet.member?(loaded, id)
 
-        put(st, %{"id" => id, "kind" => "swarm", "owner" => owner, "parent" => s["parent_session_id"], "name" => s["agent_label"] || s["title"], "model" => s["model"], "status" => status, "reason" => reason}, now)
+        # jcode-map.ts onSessions: a dead member never seen before is old history, not a job row
+        if dead and st.rows[id] == nil,
+          do: st,
+          else: put(st, %{"id" => id, "kind" => "swarm", "owner" => owner, "parent" => s["parent_session_id"], "name" => s["agent_label"] || s["title"], "model" => s["model"], "status" => status, "reason" => reason}, now, revive: revive)
       end)
 
     listed = MapSet.new(sessions, & &1["session_id"])
@@ -136,7 +138,8 @@ defmodule Polianka.Jobs.Core do
                 "completed" -> {if(f["exit_code"] in [nil, 0], do: "done", else: "failed"), f["error"]}
                 "failed" -> {"failed", f["error"]}
                 "superseded" -> {"cancelled", "superseded"}
-                _ -> if(f["pid"] != nil and not pid_alive?.(f["pid"]) and not (f["detached"] == true and f["owner_pid"] != nil and pid_alive?.(f["owner_pid"])), do: {"failed", "lost: its process is gone"}, else: {"running", nil})
+                _ -> (lp = if(f["detached"] == true, do: f["pid"], else: f["owner_pid"] || f["pid"])  # jcode-map.ts:685
+                       if(lp != nil and not pid_alive?.(lp), do: {"failed", "lost: its process is gone"}, else: {"running", nil}))
               end
 
             row = %{

@@ -506,18 +506,36 @@ defmodule Polianka.Tools.Worktree do
     end
   end
 
+  defp host_name, do: (case :inet.gethostname() do {:ok, h} -> to_string(h); _ -> "" end)
+
+  @doc false
+  # worktree.ts landOwnerDead: the owner is a pid on this host that no longer exists. Unreadable or
+  # foreign-host owners are not dead.
+  def land_owner_dead?(lock) do
+    with {:ok, s} <- File.read(Path.join(lock, "owner")),
+         [pid | rest] <- String.split(String.trim(s)),
+         true <- pid =~ ~r/^\d+$/,
+         true <- Enum.at(rest, 1) in [nil, host_name()] do
+      match?({_, n} when n != 0, System.cmd("kill", ["-0", pid], stderr_to_stdout: true))
+    else
+      _ -> false
+    end
+  rescue
+    _ -> false
+  end
+
   defp with_land_lock(ctx, fun) do
     lock = Path.join(dev(ctx), ".land.lock")
     File.mkdir_p!(dev(ctx))
     take = fn ->
       case File.mkdir(lock) do
-        :ok -> File.write(Path.join(lock, "owner"), "#{System.pid()} #{System.os_time(:millisecond)}\n"); true
+        :ok -> File.write(Path.join(lock, "owner"), "#{System.pid()} #{System.os_time(:millisecond)} #{host_name()}\n"); true
         _ -> false
       end
     end
     unless take.() do
       age = case File.stat(lock, time: :posix) do {:ok, st} -> System.os_time(:second) - st.mtime; _ -> 0 end
-      if age > 600 do
+      if age > 600 or land_owner_dead?(lock) do
         File.rm_rf(lock)
         unless take.(), do: fail("busy", "another land or merge is running; retry in a minute")
       else

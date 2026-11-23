@@ -44,6 +44,9 @@ defmodule Polianka.Jobs.TranscriptTest do
   test "tracker emits subagent.message once and serves subagent_pull for its own members only" do
     h = home()
     write_member(h, "session_a_1")
+    # the member is loaded by the live daemon (an unloaded, never-seen member is old history, not a job)
+    File.mkdir_p!(Path.join(h, "active_pids"))
+    File.write!(Path.join([h, "active_pids", "session_a_1"]), System.pid())
     File.write!(Path.join([h, "state", "swarm", "s.json"]), JSON.encode!(%{"updated_at_unix_ms" => 1, "members" => [
       %{"session_id" => "session_a_1", "report_back_to_session_id" => "owner", "status" => "running", "task_label" => "parser"}
     ]}))

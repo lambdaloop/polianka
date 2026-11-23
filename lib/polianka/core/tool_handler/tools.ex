@@ -598,9 +598,16 @@ defmodule Polianka.Core.ToolHandler.Tools do
       a["type"] not in @ledger_types -> {:error, "ledger_append: type must be one of #{Enum.join(@ledger_types, ", ")}"}
       blank?(a["text"]) -> {:error, "ledger_append: text is required"}
       true ->
-        e = ledger_entry(ctx, oid(ctx, "L"), Map.take(a, ~w(type text body level tags links thread pinned scope source_msg fields)))
-        ok([ev(ctx, 0, "ledger.appended", %{"kind" => "entry", "entry" => e}, "#{e["type"]} #{e["id"]}: #{e["text"]}")],
-           "Ledger #{e["type"]} #{e["id"]} recorded.", %{"id" => e["id"]})
+        active = Db.where(ctx.proj, "ledger_entries", &(&1["status"] == "active"))
+
+        case Polianka.Root.Ledger.duplicate_of(active, a["type"], a["text"]) do
+          {:duplicate, id} -> ok([], "Ledger: duplicate of #{id}; not recorded.", %{"id" => id, "duplicate" => true})
+          near ->
+            e = ledger_entry(ctx, oid(ctx, "L"), Map.take(a, ~w(type text body level tags links thread pinned scope source_msg fields)))
+            warn = with {:near, id, _} <- near, do: " (similar to #{id}; consider ledger_supersede)", else: (_ -> "")
+            ok([ev(ctx, 0, "ledger.appended", %{"kind" => "entry", "entry" => e}, "#{e["type"]} #{e["id"]}: #{e["text"]}")],
+               "Ledger #{e["type"]} #{e["id"]} recorded.#{warn}", %{"id" => e["id"]})
+        end
     end
   end
 
