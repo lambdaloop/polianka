@@ -2798,6 +2798,9 @@ details[open] > summary .mnr-s { white-space: normal; overflow: visible; text-ov
 .rp-dev .cks{display:flex;flex-direction:column}
 .rp-dev .ck{display:flex;gap:16px;align-items:baseline;border-bottom:1px solid var(--line);padding:8px 4px}
 .rp-dev .ck-cmd{flex:0 0 58%;min-width:0;font-family:ui-monospace,monospace;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rp-dev .ft{display:flex;gap:16px;align-items:baseline;border-bottom:1px solid var(--line);padding:6px 4px;font-size:12.5px}
+.rp-dev .ft-p{flex:1 1 auto;min-width:0;font-family:ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left}
+.rp-dev .ft .cm-l{flex:0 0 auto;color:var(--muted)}
 .rp-dev .ck-r{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;align-items:flex-end;color:var(--muted);font-size:12px}
 dialog.cdlg.rp-diffdlg{width:min(980px,96vw);max-width:96vw;max-height:90vh}
 .rp-diffdlg .rp-diffbar{display:flex;gap:6px;align-items:center;margin-bottom:8px}
