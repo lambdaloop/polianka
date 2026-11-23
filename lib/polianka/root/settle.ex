@@ -55,7 +55,6 @@ defmodule Polianka.Root.Outstanding do
     children = l(f, "children")
     waiting = l(f, "waiting")
     lost = l(f, "lostJobs")
-    dirty = l(f, "dirty")
     intents = l(f, "intents")
     q = f["queued"] || 0
 
@@ -71,7 +70,6 @@ defmodule Polianka.Root.Outstanding do
         if(children != [], do: "child #{first3(children)}"),
         if(waiting != [], do: "waiting on #{first3(waiting)}"),
         if(lost != [], do: "#{plural(length(lost), "background task")} lost with the host (#{lost |> Enum.take(3) |> Enum.join(", ")})"),
-        if(dirty != [], do: "uncommitted changes in #{first3(dirty)}"),
         if(intents != [], do: plural(length(intents), "in-flight side effect")),
         if(f["tool"] not in [nil, ""], do: "#{f["tool"]} in flight"),
         if(q > 0, do: plural(q, "queued delivery", "queued deliveries"))
@@ -100,6 +98,6 @@ defmodule Polianka.Root.Outstanding do
   defp watch_name(_), do: nil
 
   def in_process_work(f) do
-    l(f, "jobs") != [] or l(f, "agents") != [] or f["tool"] not in [nil, ""] or l(f, "lostJobs") != [] or l(f, "dirty") != []
+    l(f, "jobs") != [] or l(f, "agents") != [] or f["tool"] not in [nil, ""] or l(f, "lostJobs") != []
   end
 end
