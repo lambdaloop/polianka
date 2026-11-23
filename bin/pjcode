@@ -1,17 +1,56 @@
 #!/usr/bin/env bash
-# pjcode <slug> [--headless]: TS-free drop-in for the TS polianka-jcode.mjs launcher
-# (bin/polianka-jcode is an alias)
-# (jcode's /topic runs it in the topic folder). Opens the folder's topic on the Elixir hub,
-# creating it natively when new, and execs the jcode TUI on its manager.
+# pjcode [<slug>] [--headless]: opens this folder's topic on the Elixir hub and execs the jcode TUI on
+# its manager, creating the topic natively when it is new (jcode's /topic runs it in the topic folder).
+# With no slug it shows a picker like jcode's bare /topic: the topics of this folder, or type a new name.
+# bin/polianka-jcode is an alias.
 set -euo pipefail
+me="$(basename "$0")"
+usage() { echo "Usage: $me [<topic-slug>] [--headless]" >&2; exit 2; }
 slug=""
 for a in "$@"; do
   case "$a" in
     --headless) ;;
-    -*) echo "Usage: $(basename "$0") <topic-slug> [--headless]" >&2; exit 2 ;;
-    *) [[ -z "$slug" ]] || { echo "Usage: $(basename "$0") <topic-slug> [--headless]" >&2; exit 2; }; slug="$a" ;;
+    -*) usage ;;
+    *) [[ -z "$slug" ]] || usage; slug="$a" ;;
   esac
 done
-[[ -n "$slug" ]] || { echo "Usage: $(basename "$0") <topic-slug> [--headless]" >&2; exit 2; }
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
-exec "$here/polianka" topic open "$slug"
+POLIANKA="${PJCODE_POLIANKA:-$here/polianka}"
+
+# jcode's topic_slug: words of [A-Za-z0-9] joined by "-", lowercased, at most 40 chars
+slugify() { printf '%s' "$1" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//; s/-*$//' | tr 'A-Z' 'a-z'; }
+
+pick() {
+  local tin="${PJCODE_TTY_IN:-/dev/tty}" tout="${PJCODE_TTY_OUT:-/dev/tty}" rows=() i n choice def s h st up
+  [[ -r $tin && -w $tout ]] || { echo "$me: no topic named and no terminal to pick one; run: $me <topic-slug>" >&2; exit 2; }
+  mapfile -t rows < <("$POLIANKA" topic list | grep -v "^$" || true)
+  def="$(slugify "$(basename "$PWD")")"
+  {
+    echo "Topics in $PWD:"
+    n=${#rows[@]}
+    for ((i = 0; i < n; i++)); do
+      IFS=$'\t' read -r s h st up <<<"${rows[i]}"
+      printf '  %d) %-32s %-7s %-12s %s\n' $((i + 1)) "$s" "$h" "$st" "${up:0:16}"
+    done
+    ((n > 0)) || echo "  (none yet)"
+    if ((n > 0)); then
+      printf 'Pick 1-%d, or type a new topic name [1]: ' "$n"
+    else
+      printf 'New topic name [%s]: ' "$def"
+    fi
+  } >"$tout"
+  IFS= read -r choice <"$tin" || exit 1
+  choice="${choice#"${choice%%[![:space:]]*}"}"; choice="${choice%"${choice##*[![:space:]]}"}"
+  if [[ -z $choice ]]; then
+    if ((${#rows[@]} > 0)); then choice=1; else choice="$def"; fi
+  fi
+  if [[ $choice =~ ^[0-9]+$ ]] && ((choice >= 1 && choice <= ${#rows[@]})); then
+    slug="${rows[choice - 1]%%$'\t'*}"
+  else
+    slug="$(slugify "$choice")"
+    [[ -n $slug && ${#slug} -le 40 ]] || { echo "$me: bad topic name: $choice" >&2; exit 2; }
+  fi
+}
+
+[[ -n "$slug" ]] || pick
+exec "$POLIANKA" topic open "$slug"
