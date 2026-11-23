@@ -1646,6 +1646,10 @@
      },
      "intent": {
       "type": "string"
+     },
+     "on_owner_end": {
+      "type": "string",
+      "description": "remove (default): the watch ends when your session completes or is killed. keep: it outlives you."
      }
     },
     "required": [

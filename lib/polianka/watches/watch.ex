@@ -72,10 +72,22 @@ defmodule Polianka.Watches.Watch do
   def handle_call(:last_result, _f, st), do: {:reply, st.last, st}
 
   def handle_call({:unregister, reason, by}, _f, st) do
+    w = remove(st, reason, by)
+    {:stop, :normal, {:ok, w}, %{st | w: w}}
+  end
+
+  defp remove(st, reason, by) do
     w = finish(st.w, "removed", reason, now(st))
     st.cfg.emit.("watch.removed", w["owner"], %{"watch" => w["id"], "reason" => reason, "by" => by}, "watch #{w["name"]} removed")
     GenServer.cast(st.hub, {:untrack, w["id"]})
-    {:stop, :normal, {:ok, w}, %{st | w: w}}
+    w
+  end
+
+  @impl true
+  def handle_cast({:owner_ended, why}, st) do
+    if st.w["spec"]["on_owner_end"] == "keep" or st.w["state"] != "armed",
+      do: {:noreply, st},
+      else: {:stop, :normal, %{st | w: remove(st, "owner session #{why}", "system")}}
   end
 
   def handle_call({:edit, changes, by}, _f, st) do
