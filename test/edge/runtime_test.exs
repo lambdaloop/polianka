@@ -61,6 +61,20 @@ defmodule Polianka.Edge.RuntimeTest do
     do: Map.merge(%{"op" => "spawn", "session" => sid, "topic" => "t1", "role" => "worker", "name" => "w",
                     "spawn" => %{"task" => "do it", "done_when" => "done"}}, extra)
 
+  test "C12: register_process adds a process node, reuses it by name+parent, process_status updates it", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("par"))
+    id = Runtime.register_process(rt, %{"name" => "dev", "mode" => "run", "parent" => "par", "process" => %{"cmd" => "npm run dev"}})
+    assert_receive {:pub, ^id, "t1", %{"type" => "session.spawned", "payload" => %{"via" => "treevee", "session" => %{"kind" => "process"}}}}
+    assert :ok = Runtime.process_status(rt, id, "stopped", String.duplicate("x", 200), %{"exit" => 0})
+    s = Runtime.sessions(rt)[id]
+    assert s["status"] == "stopped" and String.length(s["status_detail"]) == 120 and s["stopped_at"]
+    assert s["process"] == %{"cmd" => "npm run dev", "exit" => 0}
+    assert ^id = Runtime.register_process(rt, %{"name" => "dev", "parent" => "par", "process" => %{"cmd" => "x"}})
+    s = Runtime.sessions(rt)[id]
+    assert s["status"] == "working" and s["status_detail"] == "starting" and s["stopped_at"] == nil
+  end
+
   test "J46: spawn applies its model and thinking level before the task card", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("mt1", %{"model" => "openai/gpt-5", "thinking" => "high"}))

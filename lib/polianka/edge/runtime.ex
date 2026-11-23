@@ -227,6 +227,45 @@ defmodule Polianka.Edge.Runtime do
   def handle_call({:host_cwd, o}, _f, st), do: {:reply, get_in(st.sessions, [o, "cwd"]), st}
   def handle_call({:hosts, topic}, _f, st), do: {:reply, st.hosts[topic], st}
 
+  # C12 (TS children.ts registerProcess): a process node under `parent`; a stopped one with the
+  # same name+parent is reused (working, "starting") instead of a new node
+  def handle_call({:register_process, spec}, _f, st) do
+    parent = spec["parent"]
+    prev = Enum.find(Map.values(st.sessions), &(&1["kind"] == "process" and &1["name"] == spec["name"] and &1["parent"] == parent))
+    case prev do
+      %{} = s ->
+        s = Map.merge(s, %{"status" => "working", "status_detail" => "starting", "process" => spec["process"]}) |> Map.delete("stopped_at")
+        st = put(st, s)
+        publish(st, s, "session.status", %{"status" => "working", "status_detail" => "starting", "process" => spec["process"]})
+        {:reply, s["id"], st}
+      nil ->
+        topic = get_in(st.sessions, [parent, "topic"]) || spec["topic"]
+        id = "p_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+        s = %{"id" => id, "kind" => "process", "role" => "process", "name" => spec["name"], "mode" => spec["mode"],
+              "parent" => parent, "topic" => topic, "status" => "working", "status_detail" => "starting",
+              "process" => spec["process"]}
+        st = put(st, s)
+        publish(st, s, "session.spawned", %{"session" => s, "task_card_ref" => nil, "task_excerpt" => nil, "actor" => "human", "via" => "treevee"})
+        publish(st, s, "session.status", %{"status" => "working", "status_detail" => "starting"})
+        {:reply, id, st}
+    end
+  end
+
+  # C12 (TS children.ts processStatus)
+  def handle_call({:process_status, sid, status, detail, proc}, _f, st) do
+    case st.sessions[sid] do
+      %{"kind" => "process"} = s ->
+        detail = detail && String.slice(to_string(detail), 0, 120)
+        attrs = %{"status" => status, "status_detail" => detail}
+        attrs = if status == "stopped", do: Map.put(attrs, "stopped_at", DateTime.utc_now() |> DateTime.to_iso8601()), else: attrs
+        attrs = if is_map(proc), do: Map.put(attrs, "process", Map.merge(s["process"] || %{}, proc)), else: attrs
+        st = update(st, sid, attrs)
+        publish(st, s, "session.status", attrs)
+        {:reply, :ok, st}
+      _ -> {:reply, {:error, :unknown}, st}
+    end
+  end
+
   @impl true
   def handle_info({:spawned, sid, attrs}, st) do
     st = update(st, sid, attrs)
@@ -2281,6 +2320,13 @@ defmodule Polianka.Edge.Runtime do
 
   @doc "The runtime flag (`ts` | `adopting` | `elixir`) of `topic`."
   def runtime(server \\ __MODULE__, topic), do: GenServer.call(server, {:runtime, topic}, @call_ms)
+
+  @doc "C12: register a process node (`name`, `mode`, `parent`, `process`); returns its id."
+  def register_process(server \\ __MODULE__, spec), do: GenServer.call(server, {:register_process, spec}, @call_ms)
+
+  @doc "C12: update a process node's status."
+  def process_status(server \\ __MODULE__, sid, status, detail, proc),
+    do: GenServer.call(server, {:process_status, sid, status, detail, proc}, @call_ms)
 
   defp publish(st, s, type, payload) do
     ev = %{"type" => type, "node" => s["id"], "payload" => payload}
