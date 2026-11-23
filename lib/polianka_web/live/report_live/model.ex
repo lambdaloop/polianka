@@ -96,6 +96,8 @@ defmodule PoliankaWeb.ReportLive.Model do
     have = Enum.map_join(bcommits, " ", fn i -> if is_map(i), do: "#{i["sha"]} #{i["msg"]}", else: to_string(i) end)
     commits = bcommits ++ Enum.reject(commits0, fn c -> String.contains?(have, String.slice(c["sha"] || "", 0, 7)) or (c["msg"] && String.contains?(have, c["msg"])) end)
     commits = for c <- commits, do: if(is_map(c), do: Map.put(c, "led", led_to(c, results)), else: %{"msg" => to_string(c), "led" => []})
+    checks = Enum.filter(get(raw, :checks) || [], &is_map/1)
+    commits = attach_checks(commits, checks)
     asks_by = Map.new(get(raw, :asks) || [], &{&1["id"], &1})
 
     decisions =
@@ -157,7 +159,7 @@ defmodule PoliankaWeb.ReportLive.Model do
       n_feed_reports: Enum.count(fitems, &(&1.kind == "report")),
       now: now_b && %{doing: one(now_b["doing"]), next: one(now_b["next"]), done_when: dw, n_done: n_dw_done},
       claims: claims, key: key, tables: tables, assumptions: Enum.flat_map(assumptions, &items/1), notdone: notdone,
-      commits: commits, decisions: decisions, notes: notes, more: more, asks: asks, actions: actions, deploys: deploys,
+      commits: commits, checks: checks, decisions: decisions, notes: notes, more: more, asks: asks, actions: actions, deploys: deploys,
       reported: reported, blocks: blocks, changed: changed, seen_rev: nil, n_new: 0
     }
   end
@@ -551,6 +553,28 @@ defmodule PoliankaWeb.ReportLive.Model do
     git = PoliankaWeb.ReportLive.Git.commits(get(raw, :worktrees))
     have = MapSet.new(git, &String.slice(&1["sha"], 0, 7))
     git ++ Enum.reject(hub_commits(raw), &MapSet.member?(have, String.slice(&1["sha"] || "", 0, 7)))
+  end
+
+  @doc """
+  Each commit gets the test runs since the commit before it (`"checks"`, newest first): the runs that
+  checked the change before it was committed (spec 8.7). Commits without a time get none.
+  """
+  def attach_checks(commits, checks) do
+    ts = fn x -> case DateTime.from_iso8601(to_string(x)) do {:ok, d, _} -> DateTime.to_unix(d, :millisecond); _ -> nil end end
+    cks = for c <- checks, t = ts.(c["at"]), do: {t, c}
+
+    {out, _} =
+      commits
+      |> Enum.with_index()
+      |> Enum.sort_by(fn {c, i} -> {ts.(c["at"]) || 0, -i} end)
+      |> Enum.map_reduce(nil, fn {c, i}, prev ->
+        case ts.(c["at"]) do
+          nil -> {{i, Map.put(c, "checks", [])}, prev}
+          t -> {{i, Map.put(c, "checks", for({ct, ck} <- cks, ct <= t and (prev == nil or ct > prev), do: ck))}, t}
+        end
+      end)
+
+    out |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1))
   end
 
   @doc "Claims (result heads) whose provenance, detail or text names the commit's sha (7+ chars)."

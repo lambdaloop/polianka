@@ -51,4 +51,26 @@ defmodule PoliankaWeb.ReportDevTest do
     d = render_component(&Components.diff_dlg/1, diff: %{sha: "aaaaaaa111", msg: "m", text: "+add\n-del\n@@ x", cut: 0})
     assert d =~ ~s(class="da") and d =~ ~s(class="dd") and d =~ ~s(class="dn")
   end
+
+  test "attach_checks gives each commit the runs since the commit before it" do
+    cs = [%{"sha" => "b", "at" => "2026-11-23T20:00:00Z"}, %{"sha" => "a", "at" => "2026-11-23T19:00:00Z"}, %{"sha" => "x"}]
+    ks = [%{"at" => "2026-11-23T19:30:00Z", "cmd" => "mix test", "outcome" => "3 passed", "failed" => false},
+          %{"at" => "2026-11-23T18:30:00Z", "cmd" => "mix test", "outcome" => "1 failed", "failed" => true},
+          %{"at" => "2026-11-23T21:00:00Z", "cmd" => "late", "outcome" => "2 passed", "failed" => false}]
+    [b, a, x] = Model.attach_checks(cs, ks)
+    assert Enum.map(b["checks"], & &1["outcome"]) == ["3 passed"]
+    assert Enum.map(a["checks"], & &1["outcome"]) == ["1 failed"]
+    assert x["checks"] == []
+  end
+
+  test "dev shows per-commit checks and a folded Checks list, amber when one failed" do
+    k1 = %{"at" => "2026-11-23T19:30:00Z", "cmd" => "mix test test/web", "outcome" => "3 passed", "failed" => false}
+    k2 = %{"at" => "2026-11-23T18:30:00Z", "cmd" => "mix test", "outcome" => "1 failed", "failed" => true}
+    cs = [%{"sha" => "bbbbbbb2", "msg" => "B", "at" => "2026-11-23T20:00:00Z", "checks" => [k1]}, %{"sha" => "aaaaaaa1", "msg" => "A", "checks" => []}]
+    html = render_component(&Components.dev/1, commits: cs, checks: [k1, k2])
+    assert html =~ "checks 1 passed"
+    assert html =~ ~s(id="rp-checks") and html =~ "1/2 commits checked" and html =~ "1 failed"
+    assert html =~ "rp-amber" and html =~ "mix test test/web"
+    refute render_component(&Components.dev/1, commits: cs, checks: [k1]) =~ "rp-amber"
+  end
 end
