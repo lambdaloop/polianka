@@ -239,6 +239,9 @@ defmodule Polianka.EdgeLink.Native do
   Protocol events for one link event (pure): `turn.ended` (+ `turn.error`, + cost `session.status`)
   for a turn end of session `payload.sid`; `[]` for anything else. Ids derive from the link event id.
   """
+  # a compaction's own end (Session.Server marks it) is not a turn
+  def protocol_events(%{"payload" => %{"compaction" => true}}), do: []
+
   def protocol_events(%{"type" => type, "payload" => %{"sid" => sid} = p} = ev)
       when type in ~w(turn_done turn_stopped turn_failed) and is_binary(sid) do
     id = ev["id"] || p["id"]

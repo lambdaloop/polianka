@@ -1529,6 +1529,7 @@ defmodule Polianka.Session.Server do
   defp foreign_activity(d, %{"session_id" => sid}, :idle) when is_binary(sid) and sid != "" and sid != d.jsid and d.jsid != nil, do: d
   defp foreign_activity(d, %{"ev" => e} = ev, :idle) when e in @turn_activity do
     cond do
+      compacting?(d) -> d
       e == "session_status" and ev["status"] != "running" -> d
       Map.get(d, :foreign_turn) == true -> Map.put(d, :foreign_last, now())
       true ->
@@ -1853,7 +1854,20 @@ defmodule Polianka.Session.Server do
   # working; a turn end carries its summary as "turn" (EdgeLink.Native emits turn.ended from it)
   alias Polianka.EdgeLink.Native.Turn
   @turn_ends ~w(turn_done turn_failed turn_stopped)
+  # R15: frames of a compaction we asked for (Conn.cast "compact" at turn_done) are not a turn: a
+  # failed compaction (e.g. the backend's summary request over the model's limit) is logged and
+  # noted, never reported as "turn failed"; the next prompt ends the window
+  defp turn_track(d, %{"ev" => kind} = ev) when kind != "user" and is_map_key(d, :compacting) do
+    t = Map.get(d, :turn)
+    if not compacting?(d) or (t && t.active and not Map.get(d, :compact_turn, false)) do
+      turn_track(Map.delete(d, :compacting), ev)
+    else
+      compaction_frame(Map.put(d, :compact_turn, true), kind, ev)
+    end
+  end
+
   defp turn_track(d, %{"ev" => kind} = ev) do
+    d = if kind == "user", do: Map.drop(d, [:compacting, :compact_turn]), else: d
     t = Map.get(d, :turn) || Turn.new()
     t = if kind == "model_info" and is_binary(ev["model"]), do: Turn.set_model(t, ev["model"], ev["provider"]), else: t
     t = Turn.observe(t, ev)
@@ -1940,7 +1954,7 @@ defmodule Polianka.Session.Server do
         Logger.info("session #{d.id}: context #{tokens} >= #{limit} tokens: compacting")
         if Map.get(d, :conn) && Map.get(d, :jsid) do
           Conn.cast(d.conn, %{req: "compact", session_id: d.jsid, instructions: @compact_instr})
-          Map.put(d, :compact_state, cs)
+          d |> Map.put(:compact_state, cs) |> Map.put(:compacting, System.monotonic_time(:millisecond)) |> Map.delete(:compact_turn)
         else
           # nothing was sent: not busy (a later settled turn tries again)
           d
@@ -2344,6 +2358,31 @@ defmodule Polianka.Session.Server do
         write_state(d, :idle)
         {:next_state, :idle, d}
       {:empty, _} -> {:keep_state, fanout(d, ev)}
+    end
+  end
+
+  @compact_window_ms 180_000
+  @doc false
+  # a compaction we asked for is still running (its frames are not a turn); 3 min at most
+  def compacting?(d) do
+    case Map.get(d, :compacting) do
+      at when is_integer(at) -> System.monotonic_time(:millisecond) - at < @compact_window_ms
+      _ -> false
+    end
+  end
+
+  @doc false
+  # one frame inside a compaction window: errors and turn ends close it without a turn summary
+  def compaction_frame(d, kind, ev) do
+    cond do
+      kind == "error" or kind == "turn_failed" ->
+        why = Turn.reason_text(ev, "compaction #{kind}")
+        Logger.warning("session #{d.id}: compaction failed: #{why}")
+        {Map.drop(d, [:compacting, :compact_turn]) |> Map.put(:compact_failed, why), Map.put(ev, "compaction", true)}
+      kind in ~w(turn_done turn_stopped compacted compact_result) ->
+        {Map.drop(d, [:compacting, :compact_turn]), Map.put(ev, "compaction", true)}
+      true ->
+        {d, ev}
     end
   end
 end

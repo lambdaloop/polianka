@@ -21,4 +21,19 @@ defmodule Polianka.Session.CompactNudgeTest do
     refute Map.get(d, :compact_state)
     refute_received {:"$gen_cast", _}
   end
+
+  test "a compaction we asked for that fails is logged, never a failed turn" do
+    d = Server.maybe_compact(d(%{compact_at: 1000}), turn(2000))
+    assert Server.compacting?(d)
+    {d2, ev} = Server.compaction_frame(d, "error", %{"ev" => "error"})
+    assert ev["compaction"] == true
+    refute Server.compacting?(d2)
+    assert d2.compact_failed =~ "compaction"
+    # its end frame is not a turn for the hub either
+    assert Polianka.EdgeLink.Native.protocol_events(%{"type" => "turn_failed", "payload" => %{"sid" => "s1", "compaction" => true}}) == []
+    {d3, ev3} = Server.compaction_frame(d, "turn_done", %{"ev" => "turn_done"})
+    assert ev3["compaction"] and not Server.compacting?(d3)
+    {d4, _} = Server.compaction_frame(d, "text_delta", %{"ev" => "text_delta"})
+    assert Server.compacting?(d4)
+  end
 end

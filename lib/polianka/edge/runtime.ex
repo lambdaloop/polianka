@@ -2265,9 +2265,11 @@ defmodule Polianka.Edge.Runtime do
     s = st.sessions[sid]
     with true <- manager?(s) and r["type"] in ["prompt", "follow_up", nil],
          dyn when is_binary(dyn) <- dyn_sections(st, s),
-         false <- Process.get({:prompt_dyn, sid}) == dyn do
-      Process.put({:prompt_dyn, sid}, dyn)
-      Map.put(r, "message", "[polianka prompt_refresh] Your ledger card and presence changed since your system prompt; these replace it:\n" <> dyn <> "\n\n" <> msg)
+         false <- Process.get({:prompt_dyn, sid}) == dyn_sig(dyn) do
+      Process.put({:prompt_dyn, sid}, dyn_sig(dyn))
+      # one paragraph (Notice.compact), so the chat folds the whole refresh and Lili's text stays hers
+      note = Polianka.Notice.compact("[polianka prompt_refresh] Your ledger card and presence changed since your system prompt; these replace it:\n" <> dyn)
+      Map.put(r, "message", note <> "\n\n" <> msg)
     else
       _ -> r
     end
@@ -2275,9 +2277,14 @@ defmodule Polianka.Edge.Runtime do
 
   def with_prompt_refresh(_st, _sid, r), do: r
 
+  @doc false
+  # what counts as a change of the dynamic sections: waits' ages ("· 6m") tick every minute and
+  # must not re-send the refresh in front of every message
+  def dyn_sig(dyn), do: Regex.replace(~r/ · \d+[smhd](?:\d+m)?(?= \()/u, dyn, "")
+
   defp system_prompt(st, s) do
     with view when is_map(view) <- prompt_view(st, s),
-         _ = (if manager?(s), do: (try do Process.put({:prompt_dyn, s["id"]}, Polianka.Root.PromptsRt.dynamic_for(view, s["id"])) rescue _ -> :ok end)),
+         _ = (if manager?(s), do: (try do Process.put({:prompt_dyn, s["id"]}, dyn_sig(Polianka.Root.PromptsRt.dynamic_for(view, s["id"]))) rescue _ -> :ok end)),
          read = fn _ -> if is_binary(s["cwd"]), do: (case File.read(task_md_path(s, s["cwd"])) do {:ok, t} -> t; _ -> nil end) end,
          {:ok, text, _} <- (try do Prompts.compose(view, s["id"], Keyword.put(List.wrap(st.o), :read_task, read)) rescue e -> {:error, e} end) do
       text
