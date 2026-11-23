@@ -353,32 +353,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-  # Lili asked (the manager says so with lili_asked: true): relaunch a stopped session from its session
-  # file (edge resume, like hub_session reopen) and queue the message behind the relaunch.
-  defp resume_and_send(ctx, to, text, a) do
-    me = Db.get(ctx.proj, "sessions", ctx.session)
-    from = (me && (me["name"] || me["id"])) || ctx.session
-    msg = "[polianka] message from #{from}:\n#{text}"
-    as = if a["as"] == "steer", do: "steer", else: "follow_up"
-
-    routed =
-      with {:ok, _} <- edge_cmd(ctx, to["id"], "resume:#{ctx.key}:#{to["id"]}",
-                               %{"op" => "resume", "session" => to["id"], "topic" => ctx.topic, "reason" => "resumed (Lili asked)", "actor" => "human", "via" => "manager"}) do
-        deliver(ctx, to["id"], as, msg)
-      end
-
-    case routed do
-      {:ok, how} ->
-        p = %{"actor" => "human", "via" => "manager", "prev_completed_at" => to["completed_at"], "prev_outcome" => to["outcome"], "with_message" => true, "relaunched" => true}
-        ok([on(ev(ctx, 0, "session.reopened", p, "↺ #{to["name"]} resumed"), to["id"]),
-            ev(ctx, 1, "input.received", %{"node" => to["id"], "from" => ctx.session, "actor" => "agent", "text" => text, "as" => as})],
-           "Resumed #{to["name"] || to["id"]} (it was #{to["status"]}) and delivered your message#{if how == :queued, do: " (queued until its host reconnects)", else: ""}. Don't wait or poll; continue or end your turn.",
-           %{"to" => to["id"], "resumed" => true, "delivered" => to_string(how)})
-
-      {:error, e} -> {:error, "hub_send: #{e}"}
-    end
-  end
-
   def build("contact_parent", a, ctx) do
     me = Db.get(ctx.proj, "sessions", ctx.session)
     reason = if a["reason"] in ~w(blocked fyi done message), do: a["reason"], else: "fyi"
@@ -1894,4 +1868,31 @@ defmodule Polianka.Core.ToolHandler.Tools do
       true -> descendant?(ctx, owner)
     end
   end
+
+  # Lili asked (the manager says so with lili_asked: true): relaunch a stopped session from its session
+  # file (edge resume, like hub_session reopen) and queue the message behind the relaunch.
+  defp resume_and_send(ctx, to, text, a) do
+    me = Db.get(ctx.proj, "sessions", ctx.session)
+    from = (me && (me["name"] || me["id"])) || ctx.session
+    msg = "[polianka] message from #{from}:\n#{text}"
+    as = if a["as"] == "steer", do: "steer", else: "follow_up"
+
+    routed =
+      with {:ok, _} <- edge_cmd(ctx, to["id"], "resume:#{ctx.key}:#{to["id"]}",
+                               %{"op" => "resume", "session" => to["id"], "topic" => ctx.topic, "reason" => "resumed (Lili asked)", "actor" => "human", "via" => "manager"}) do
+        deliver(ctx, to["id"], as, msg)
+      end
+
+    case routed do
+      {:ok, how} ->
+        p = %{"actor" => "human", "via" => "manager", "prev_completed_at" => to["completed_at"], "prev_outcome" => to["outcome"], "with_message" => true, "relaunched" => true}
+        ok([on(ev(ctx, 0, "session.reopened", p, "↺ #{to["name"]} resumed"), to["id"]),
+            ev(ctx, 1, "input.received", %{"node" => to["id"], "from" => ctx.session, "actor" => "agent", "text" => text, "as" => as})],
+           "Resumed #{to["name"] || to["id"]} (it was #{to["status"]}) and delivered your message#{if how == :queued, do: " (queued until its host reconnects)", else: ""}. Don't wait or poll; continue or end your turn.",
+           %{"to" => to["id"], "resumed" => true, "delivered" => to_string(how)})
+
+      {:error, e} -> {:error, "hub_send: #{e}"}
+    end
+  end
+
 end
