@@ -175,7 +175,25 @@ defmodule PoliankaWeb.Actions do
   @spec resume(String.t(), keyword) :: cmd_result
   def resume(nid, opts \\ []) do
     args = %{"node" => nid, "reason" => opts[:reason] || "manual"}
-    node_cmd(nid, "resume", if(opts[:idle], do: Map.put(args, "idle", true), else: args), opts)
+    args = if(opts[:idle], do: Map.put(args, "idle", true), else: args)
+    with {:ok, tid} <- Read.topic_of(nid, Read.timeout(opts)),
+         {:ok, id} <- cmd(tid, nid, "resume", args, opts),
+         do: await_resume(tid, id, Keyword.get(opts, :resume_wait_ms, 45_000))
+  end
+
+  @doc false
+  # an explicit resume answers with its first start: a failed start is "resume failed: <reason>"
+  def await_resume(tid, id, t) do
+    case safe(fn -> Topic.await_command(tid, id, t) end) do
+      {:ok, %{"status" => s} = c} when s in ["failed", "error", "rejected"] -> {:error, resume_error(c["error"])}
+      {:ok, %{"data" => %{"accepted" => false} = d}} -> {:error, resume_error(d["error"])}
+      _ -> {:ok, id}
+    end
+  end
+
+  defp resume_error(e) do
+    e = if is_binary(e), do: e, else: inspect(e)
+    if String.starts_with?(e, "resume failed"), do: e, else: "resume failed: " <> e
   end
 
   @spec kill(String.t(), keyword) :: cmd_result

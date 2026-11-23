@@ -104,7 +104,11 @@ defmodule Polianka.Edge.Runtime do
   @doc "Apply one command. Returns quickly: `%{\"accepted\" => true, ...}` or `%{\"accepted\" => false, \"error\" => ...}`."
   def handle(server \\ __MODULE__, cmd) do
     case sync_rpc(cmd) do
-      nil -> GenServer.call(server, {:cmd, cmd}, @call_ms)
+      nil ->
+        r = GenServer.call(server, {:cmd, cmd}, @call_ms)
+        if cmd["op"] == "resume" and cmd["wait"] != false and match?(%{"accepted" => true}, r),
+          do: await_start(server, sid(cmd), r, Map.get(cmd, "wait_ms", 30_000)),
+          else: r
       r -> sync(server, cmd, r)
     end
   catch
@@ -184,6 +188,8 @@ defmodule Polianka.Edge.Runtime do
   end
 
   def handle_call({:cmd, _}, _f, st), do: {:reply, err("bad command"), st}
+
+  def handle_call({:start_view, sid}, _f, st), do: {:reply, {mod(st), get_in(st.sessions, [sid, "status"])}, st}
 
   def handle_call({:studio_checkpoint, sid}, _f, st) do
     case studio_cwd(st, sid) do
@@ -1200,6 +1206,31 @@ defmodule Polianka.Edge.Runtime do
 
   def keep_cwd(acc, _), do: acc
 
+  @doc false
+  # an explicit resume answers with its first start: the caller (Lili, the manager, the web UI) sees
+  # "resume failed: <reason>" instead of an accepted resume whose start fails in the background
+  def await_start(server, sid, reply, wait_ms) do
+    deadline = System.monotonic_time(:millisecond) + wait_ms
+    poll_start(server, sid, reply, deadline)
+  end
+
+  defp poll_start(server, sid, reply, deadline) do
+    left = deadline - System.monotonic_time(:millisecond)
+    {m, status} = GenServer.call(server, {:start_view, sid}, @call_ms)
+    cond do
+      not (Code.ensure_loaded?(m) and function_exported?(m, :resume_wait, 2)) -> reply
+      status == "failed" -> err("resume failed: the session could not be started")
+      left <= 0 -> Map.put(reply, "starting", true)
+      true ->
+        case m.resume_wait(sid, left) do
+          :ok -> reply
+          {:ok, :starting} -> Map.put(reply, "starting", true)
+          {:error, "session not running"} -> Process.sleep(min(200, max(left, 1))); poll_start(server, sid, reply, deadline)
+          {:error, why} -> err("resume failed: #{why}")
+        end
+    end
+  end
+
   defp do_resume(sid, s0, st, extra \\ []) do
     case s0 do
       nil -> {err("resume: unknown session #{inspect(sid)}"), st}
@@ -1248,9 +1279,19 @@ defmodule Polianka.Edge.Runtime do
     note_human(st, sid(c), r, c)
     {rn, st1} = with_notes(st, sid(c), with_prompt_refresh(st, sid(c), r))
     case with_live(c, st1, fn s -> run(st1, fn -> rpc(st1, s, rn, cid, c["actor"]) end) end) do
-      {%{"accepted" => true} = reply, st1} -> {reply, human_control(input_events(st1, sid(c), r, c, cid), sid(c), r, c)}
+      {%{"accepted" => true} = reply, st1} -> {busy_reply(reply, st1, sid(c)), human_control(input_events(st1, sid(c), r, c, cid), sid(c), r, c)}
       {_, _} = res when st1 != st -> put_elem(res, 1, st)
       res -> res
+    end
+  end
+
+  # the sender learns its message waits: "queued: <session> is busy (<why>)"
+  defp busy_reply(reply, st, sid) do
+    case safe_info(mod(st), sid) do
+      %{busy: why} when is_binary(why) ->
+        name = get_in(st.sessions, [sid, "name"]) || sid
+        Map.merge(reply, %{"queued" => true, "detail" => "queued: #{name} is busy (#{why})"})
+      _ -> reply
     end
   end
 

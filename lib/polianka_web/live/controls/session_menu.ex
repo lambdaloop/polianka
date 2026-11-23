@@ -139,7 +139,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
         nid: get(n, :id), name: get(n, :name) || get(n, :id), status: status, mode: get(n, :mode),
         label: String.capitalize(Map.get(@labels, ds, ds)),
         can_stop: status == "working" and get(n, :topic_online) != false,
-        can_resume: not root and not proc and status in ~w(stopped dead crashed offline),
+        can_resume: not root and not proc and status in ~w(stopped dead crashed offline errored failed),
         can_kill: not root and not proc and status not in ~w(complete stopped dead),
         can_reopen: not root and not proc and status == "complete",
         can_complete: not root and not proc and status != "complete",

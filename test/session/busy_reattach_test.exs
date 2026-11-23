@@ -141,4 +141,44 @@ defmodule Polianka.Session.BusyReattachTest do
     t = Polianka.EdgeLink.Native.Turn.observe(t, %{"ev" => "error", "message" => "Already processing a message"}, 1)
     assert t.error == nil
   end
+  defp sdata(id), do: :sys.get_state(Polianka.Session.Server.via(id)) |> elem(1)
+
+  # Bug 2 (06:58Z): a hub message to an idle session whose jcode was in a background swarm wait
+  test "jcode reporting idle ends a foreign turn that sent no turn_done: the queued message goes out" do
+    {id, h} = boot([])
+    jsid = Server.info(id).jsid
+    :ok = FakeHarness.push(h, %{ev: "tool_start", session_id: jsid, call_id: "sw1", name: "swarm"})
+    wait(fn -> Map.get(sdata(id), :foreign_turn) == true end)
+    :ok = Server.send_message(id, "hub message")
+    Process.sleep(50)
+    assert sends(h) == []
+    # the sender and the row learn why it waits
+    assert Server.info(id).busy =~ "a turn jcode started itself"
+    assert {_, "queued: busy (" <> _} = Map.get(sdata(id), :last_status)
+    :ok = FakeHarness.push(h, %{ev: "session_status", session_id: jsid, status: "idle"})
+    wait(fn -> length(sends(h)) == 1 end)
+  end
+
+  test "a foreign turn that went quiet holds no message: the send starts a turn" do
+    Application.put_env(:polianka, :session_foreign_stale_ms, 50)
+    on_exit(fn -> Application.delete_env(:polianka, :session_foreign_stale_ms) end)
+    {id, h} = boot([])
+    jsid = Server.info(id).jsid
+    :ok = FakeHarness.push(h, %{ev: "text_delta", session_id: jsid, text: "woken"})
+    wait(fn -> Map.get(sdata(id), :foreign_turn) == true end)
+    Process.sleep(80)
+    :ok = Server.send_message(id, "hub message")
+    wait(fn -> length(sends(h)) == 1 end)
+  end
+
+  test "another session's frames on the shared daemon are no foreign turn" do
+    {id, h} = boot([])
+    :ok = FakeHarness.push(h, %{ev: "text_delta", session_id: "session_swarm_worker_1", text: "worker output"})
+    Process.sleep(80)
+    refute Map.get(sdata(id), :foreign_turn) == true
+    assert Server.info(id).busy == nil
+    :ok = Server.send_message(id, "hub message")
+    wait(fn -> length(sends(h)) == 1 end)
+  end
+
 end

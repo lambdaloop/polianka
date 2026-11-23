@@ -14,7 +14,8 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
     core = :"edge_core_#{System.unique_integer([:positive])}"
     {:ok, _} = Core.start_link(name: core, store: store)
     Application.put_env(:polianka, :edge_core, core)
-    on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
+    Application.put_env(:polianka, :resume_ack_ms, 300)
+    on_exit(fn -> Application.delete_env(:polianka, :edge_core); Application.delete_env(:polianka, :resume_ack_ms) end)
     at = "2024-11-20T00:00:00Z"
     hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
               "payload" => %{"topic" => %{"id" => @topic, "name" => "send", "root_session" => @root, "host" => "h", "settings" => %{}}}}
@@ -22,13 +23,26 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
     me = self()
     pid = spawn(fn -> fwd(me) end)
     {:ok, _} = Core.register("ws1", pid, core)
-    %{h: h, store: store}
+    %{h: h, store: store, core: core, edge: pid}
   end
 
   defp fwd(me) do
     receive do
       {:edge_push, f} -> send(me, {:pushed, f}); fwd(me)
+      {:answer_resume, core, result} -> answer(me, core, result)
       _ -> fwd(me)
+    end
+  end
+
+  # an edge whose resume start fails: acks the resume command with the host's error
+  defp answer(me, core, result) do
+    receive do
+      {:edge_push, %{"cmd" => %{"op" => "resume"}} = f} ->
+        send(me, {:pushed, f})
+        :ok = Core.cmd_ack("ws1", %{"id" => f["id"], "status" => "applied", "result" => result}, core)
+        answer(me, core, result)
+      {:edge_push, f} -> send(me, {:pushed, f}); answer(me, core, result)
+      _ -> answer(me, core, result)
     end
   end
 
@@ -110,6 +124,16 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
     assert_receive {:pushed, %{"cmd" => %{"op" => "resume", "session" => ^kid}}}
     assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => ^kid, "rpc" => %{"message" => m}}}}
     assert m =~ "carry on"
+  end
+
+  test "an explicit resume whose start fails returns the host's error, not a delivered message", %{h: h, core: core, edge: edge} do
+    kid = child(h)
+    assert call(h, 2, "hub_kill", %{"id" => "kid", "reason" => "done for now"}, @root)["ok"]
+    flush_pushed()
+    send(edge, {:answer_resume, core, %{"accepted" => false, "error" => "resume failed: refusing writable bind /w"}})
+    r = call(h, 3, "hub_send", %{"to" => "kid", "text" => "carry on", "lili_asked" => true}, @root)
+    refute r["ok"], inspect(r)
+    assert r["text"] =~ "resume failed: refusing writable bind /w"
   end
 
   defp flush_pushed do

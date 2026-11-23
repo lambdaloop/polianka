@@ -63,8 +63,12 @@ defmodule Polianka.Core.ToolHandler do
   def handle(frame, opts \\ []) do
     # `edge:` is the link identity the frame arrived on; it beats whatever the frame claims
     frame = if is_map(frame) and is_binary(opts[:edge]), do: Map.put(frame, "edge", opts[:edge]), else: frame
-    GenServer.call(Keyword.get(opts, :server, __MODULE__), {:handle, frame, opts[:topic], now_ms()}, opts[:timeout] || 15_000)
+    GenServer.call(Keyword.get(opts, :server, __MODULE__), {:handle, frame, opts[:topic], now_ms()}, opts[:timeout] || call_timeout(frame))
   end
+
+  # an explicit resume waits for the host's first start (Tools.resume_ack_ms) after the handler replies
+  defp call_timeout(%{"tool" => t}) when t in ["hub_send", "hub_session"], do: Tools.resume_ack_ms() + 15_000
+  defp call_timeout(_), do: 15_000
 
   @doc "The current projection state (for tests and read paths)."
   def projection(server \\ __MODULE__), do: GenServer.call(server, :projection)
@@ -448,7 +452,7 @@ defmodule Polianka.Core.ToolHandler do
 
   def handle_call({:handle, frame, topic}, from, st), do: handle_call({:handle, frame, topic, now_ms()}, from, st)
 
-  def handle_call({:handle, frame, topic, sent_ms}, _from, st) do
+  def handle_call({:handle, frame, topic, sent_ms}, from, st) do
     req_id = is_map(frame) && frame["req_id"]
 
     case is_binary(req_id) && Map.fetch(st.replies, req_id) do
@@ -460,11 +464,37 @@ defmodule Polianka.Core.ToolHandler do
         {reply, st} = run(frame, topic || st.topic, st)
         t1 = now_ms()
         slow_call(frame, max(t0 - sent_ms, 0), t1 - t0)
-        {:reply, reply, if(is_binary(req_id), do: remember(st, req_id, reply), else: st)}
+
+        case {Process.delete(:pk_await), reply["ok"]} do
+          {[_ | _] = idems, true} ->
+            # explicit resumes: wait for the host's answer off this process, then reply
+            spawn(fn -> GenServer.reply(from, await_resumes(reply, idems)) end)
+            {:noreply, st}
+
+          _ ->
+            {:reply, reply, if(is_binary(req_id), do: remember(st, req_id, reply), else: st)}
+        end
     end
   end
 
   defp now_ms, do: System.monotonic_time(:millisecond)
+
+  @doc false
+  # A start failure replaces the tool's success with "resume failed: <reason>"; no answer by the
+  # deadline keeps the success, marked as still starting.
+  def await_resumes(reply, idems) do
+    deadline = now_ms() + Tools.resume_ack_ms()
+
+    Enum.reduce_while(Enum.reverse(idems), reply, fn idem, acc ->
+      case Tools.await_ack(Tools.edge_core(), idem, deadline) do
+        :ok -> {:cont, acc}
+        :pending -> {:halt, Map.update(acc, "text", nil, &"#{&1}\n(the host has not confirmed the start yet)")}
+        {:error, e} ->
+          e = if String.starts_with?(e, "resume failed"), do: e, else: "resume failed: " <> e
+          {:halt, Polianka.Tools.to_res_frame(reply["req_id"], {:error, e})}
+      end
+    end)
+  end
 
   # Every core tool runs inside this one process, so a slow call (or a long wait in its mailbox)
   # delays every other agent's tool call: say so, with the split between waiting and working.
