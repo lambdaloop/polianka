@@ -353,7 +353,32 @@ defmodule Polianka.Edge.Runtime do
   def handle_info({:finalize_complete, sid}, st), do: {:noreply, finalize_pending(st, sid)}
   def handle_info({:root_handler, kind, ask, ans}, st), do: {:noreply, apply_root_handler(st, kind, ask, ans)}
   def handle_info(:beat, st), do: {:noreply, beat_locks(st, true)}
-  def handle_info(:root_watch, st), do: (arm_root_watch(st.o); {:noreply, st |> root_watch() |> rehome_shared()})
+  def handle_info(:root_watch, st), do: (arm_root_watch(st.o); {:noreply, st |> root_watch() |> rehome_shared() |> respec_live()})
+
+  # a live child whose sandbox spec no longer matches its access (a grant, or sandbox code changed by a
+  # hot load) is relaunched at its next tool call (respec_live/1)
+  def handle_info({:respec_stale, sid, why}, st) do
+    case st.sessions[sid] do
+      %{"status" => s0} = s when s0 in @live ->
+        done = Process.get(:respec_done, %{})
+        cond do
+          s["access_pending_restart"] == true -> {:noreply, st}
+          # the same mismatch right after a relaunch for it: the compare is wrong, not the sandbox;
+          # never loop relaunching a working session
+          Map.get(done, sid) == why ->
+            Logger.warning("edge runtime: #{sid} sandbox still differs after a relaunch (#{why}); not relaunching again")
+            Process.put(:respec_seen, Map.put(Process.get(:respec_seen, %{}), sid, System.monotonic_time(:millisecond) + 86_400_000))
+            {:noreply, st}
+          true ->
+            Process.put(:respec_done, Map.put(done, sid, why))
+            Logger.info("edge runtime: #{sid} sandbox is stale (#{why}); relaunching its daemon at the next tool call")
+            Process.put(:respec_seen, Map.put(Process.get(:respec_seen, %{}), sid, System.monotonic_time(:millisecond)))
+            st = update(st, sid, %{"access_pending_restart" => true, "access_now" => true, "access_boundary" => true})
+            {:noreply, restart_when_idle(st, sid)}
+        end
+      _ -> {:noreply, st}
+    end
+  end
   def handle_info(_m, st), do: {:noreply, st}
 
   # ---- host library callbacks (Polianka.Edge.Runtime.HostDeps): never block on a hub here
@@ -1620,6 +1645,34 @@ defmodule Polianka.Edge.Runtime do
         _ -> st
       end
     end)
+  end
+
+  # Each root_watch tick compares every live child's running sandbox (<run>/sandbox.json) with the spec
+  # its current access builds (Daemon.stale_sandbox/1) in a task; a mismatch relaunches the daemon at
+  # the session's next tool call. Covers grants that never triggered a restart and sandbox changes that
+  # arrive by hot load. One relaunch per session per 10 minutes at most.
+  defp respec_live(st) do
+    me = self()
+    stale = st.o[:stale_fun] || (&Polianka.Jcode.Daemon.stale_sandbox/1)
+    now = System.monotonic_time(:millisecond)
+    seen = Process.get(:respec_seen, %{})
+    every = st.o[:respec_every_ms] || 600_000
+    cands =
+      for s <- Map.values(st.sessions), s["status"] in @live, s["role"] not in ["manager", "root"],
+          s["access_pending_restart"] != true, (t = Map.get(seen, s["id"])) == nil or now - t > every do
+        opts = try do session_opts(st, s) rescue _ -> nil end
+        if opts && own_daemon?(st, s, opts), do: {s["id"], Keyword.put(opts, :respec, true)}
+      end
+      |> Enum.reject(&is_nil/1)
+    if cands != [] do
+      run(st, fn ->
+        for {sid, opts} <- cands do
+          why = try do stale.(opts) catch _, _ -> nil end
+          if why, do: send(me, {:respec_stale, sid, why})
+        end
+      end)
+    end
+    st
   end
 
   @doc false

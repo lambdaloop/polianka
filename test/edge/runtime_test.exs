@@ -1016,6 +1016,29 @@ defmodule Polianka.Edge.RuntimeTest do
     refute_received {:reap, ^dflt}
   end
 
+  test "a live child whose running sandbox no longer matches its access is relaunched on the root watch tick", c do
+    me = self()
+    stale = fn opts -> send(me, {:stale_check, opts[:id], opts[:respec]}); if opts[:id] == "rs1", do: "read-only overlays" end
+    {_, rt} = start(c, restart_poll_ms: 10, root_watch_ms: 0, session: Polianka.Edge.RuntimeTest.CallSession,
+                    stale_fun: stale, reap: fn run -> send(me, {:reap, run}) end)
+    Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+    assert_receive {:start, _}, 2000
+    Runtime.handle(rt, spawn_cmd("rs1"))
+    Runtime.handle(rt, spawn_cmd("rs2"))
+    for _ <- 1..2, do: assert_receive({:start, _}, 2000)
+    send(rt, :root_watch)
+    assert_receive {:stale_check, "rs1", true}, 2000
+    refute_received {:stale_check, "m1", _}
+    assert_receive {:stop, "rs1"}, 2000
+    assert_receive {:reap, _}, 2000
+    assert_receive {:start, o}, 2000
+    assert o[:id] == "rs1"
+    refute_received {:stop, "rs2"}
+    # throttled: a second tick right after does not relaunch it again
+    send(rt, :root_watch)
+    refute_receive {:stop, "rs1"}, 300
+  end
+
   test "a native child still in the edge default daemon is moved to its own daemon on the root watch tick", c do
     {_, rt} = start(c, restart_poll_ms: 10, root_watch_ms: 0, session: SharedSession)
     dflt = Runtime.default_run(:sys.get_state(rt))
