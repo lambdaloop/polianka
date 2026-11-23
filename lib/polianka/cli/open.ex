@@ -1,0 +1,195 @@
+defmodule Polianka.CLI.Open do
+  @moduledoc """
+  `polianka topic open [slug]` (and `bin/polianka-jcode <slug>`): the TS-free replacement of
+  `polianka-jcode` (TS ext/host/jcode-root.ts `elixirHosted`). Runs on the edge node via
+  `bin/polianka` → `Polianka.CLI.rpc`, so no dist cookie ever reaches a session.
+
+  1. Find the topic of the caller's folder: a manager in `Edge.Runtime.sessions/0` whose `cwd`
+     is the folder (and whose slug/name/topic matches `slug` when given), else the TS root
+     home's `elixir-adopt.json` (`<state>/jcode/<sha256(cwd \\0 slug)[0,16]>`, phase `adopted`).
+  2. Ensure the manager is live (runtime `resume`, waits for the start) and read its
+     home/run/jsid from `Session.Server.info/1` (the spec / adopt record as fallback).
+  3. Reply `exec` with the TUI argv exactly as elixirHosted spawns it:
+     `env JCODE_HOME=<home> POLIANKA_JCODE_MANAGER_TOPIC=<slug> JCODE_EXTERNAL_SERVER=1
+      <jcode> --no-update --socket <run>/jcode.sock --resume <jsid>`.
+
+  No topic here and a slug given: a native topic is created (`Polianka.Topic.create/2`, its
+  manager spawned on this edge with `cwd` = the folder and `slug`), then opened.
+
+  The backend is a module (`opts[:api]`, default this module) with `sessions() :: [map]`,
+  `handle(cmd) :: map`, `info(sid) :: map | nil`, `create(name, kw) :: {:ok, %{topic, manager}}`.
+  """
+
+  alias Polianka.Edge.Runtime
+
+  @live ~w(starting working idle waiting blocked running waiting_ask)
+  @slug ~r/^[a-z0-9][a-z0-9-]{0,39}$/
+
+  # ------------------------------------------------------------ default backend
+
+  def sessions, do: Runtime.sessions() |> Map.values()
+  def handle(cmd), do: Runtime.handle(cmd)
+
+  def info(sid) do
+    Polianka.Session.Server.info(sid)
+  catch
+    :exit, _ -> nil
+  end
+
+  def create(name, kw), do: Polianka.Topic.create(name, kw)
+
+  # ------------------------------------------------------------ open
+
+  @doc """
+  Returns `{:ok, %{slug, topic, manager, home, run, jsid, created}}` or `{:error, msg}`.
+  Options: `:api`, `:state_dir`, `:host` (edge for a new topic), `:wait_ms` (jsid wait, 60 s).
+  """
+  def resolve(slug, cwd, opts \\ []) do
+    api = opts[:api] || __MODULE__
+
+    cond do
+      not is_binary(cwd) or cwd == "" -> {:error, "no working directory"}
+      slug != nil and not Regex.match?(@slug, slug) -> {:error, "bad topic slug #{inspect(slug)} (want [a-z0-9][a-z0-9-]{0,39})"}
+      true ->
+        case find(api, slug, cwd, opts) do
+          {:ok, mgr, adopt} -> live(api, mgr, adopt, slug, false, opts)
+          {:error, _} = e -> e
+          :none when slug == nil -> {:error, "no topic in #{cwd}; run `polianka topic open <slug>` here to create one"}
+          :none -> create_open(api, slug, cwd, opts)
+        end
+    end
+  end
+
+  @doc "The `exec` argv attaching the jcode TUI (elixirHosted)."
+  def argv(%{home: home, run: run, jsid: jsid} = r, env \\ %{}) do
+    bin = channel_bin(env["POLIANKA_JCODE_BIN"] || env["PE_JCODE_BIN"] || "jcode")
+
+    ["env", "JCODE_HOME=" <> home, "POLIANKA_JCODE_MANAGER_TOPIC=" <> (r[:slug] || r[:topic]), "JCODE_EXTERNAL_SERVER=1",
+     bin, "--no-update", "--socket", Path.join(run, "jcode.sock"), "--resume", jsid]
+  end
+
+  @doc "CLI verb: `{:exec, argv}` or `{:error, msg}`."
+  def run(slug, cwd, env \\ %{}, opts \\ []) do
+    case resolve(slug, cwd, opts) do
+      {:ok, r} -> {:exec, argv(r, env)}
+
+      {:error, msg} ->
+        {:error, "polianka: " <> msg}
+    end
+  rescue
+    e -> {:error, "polianka: " <> Exception.message(e)}
+  catch
+    :exit, r -> {:error, "polianka: edge busy or down (#{inspect(r, limit: 5)})"}
+  end
+
+  @doc "jcode-root's jcodeChannelBin: a versioned `…/builds/versions/<v>/jcode` maps to `…/builds/current/jcode` when present."
+  def channel_bin(bin, exists \\ &File.exists?/1) do
+    case Regex.run(~r{^(.*/builds)/versions/[^/]+/(jcode(?:\.exe)?)$}, bin) do
+      [_, b, j] -> if exists.(Path.join([b, "current", j])), do: Path.join([b, "current", j]), else: bin
+      _ -> bin
+    end
+  end
+
+  @doc "The TS root home of a folder + slug (jcode-root.ts: sha256(cwd \\0 slug)[0,16] under `<state>/jcode`)."
+  def ts_home(cwd, slug, state_dir \\ nil) do
+    key = :crypto.hash(:sha256, [cwd, 0, slug]) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+    Path.join([state_dir || default_state_dir(), "jcode", key])
+  end
+
+  defp default_state_dir, do: System.get_env("POLIANKA_STATE_DIR") || Path.expand("~/.local/state/polianka")
+
+  # ------------------------------------------------------------ find
+
+  defp find(api, slug, cwd, opts) do
+    mgrs = for s <- api.sessions(), s["role"] in ["manager", "root"], s["status"] not in ["complete", "killed", "dead", "released"], do: s
+    here = Enum.filter(mgrs, &(&1["cwd"] == cwd))
+    here = if slug, do: Enum.filter(here, &(slug in [&1["slug"], &1["name"], &1["topic"]] or slug_of(&1["topic"]) == slug)), else: here
+    adopt = if slug, do: adopt_record(ts_home(cwd, slug, opts[:state_dir]))
+
+    cond do
+      adopt != nil ->
+        m = adopt["manager"]
+        mgr = Enum.find(mgrs, &(&1["id"] == m["id"])) || Enum.find(mgrs, &(&1["topic"] == adopt["topic"]))
+        {:ok, mgr || %{"id" => m["id"], "topic" => adopt["topic"], "status" => "unknown"}, Map.put(m, "slug", slug)}
+
+      match?([_], here) ->
+        {:ok, hd(here), nil}
+
+      here != [] ->
+        {:error, "several topics in #{cwd}: #{Enum.map_join(here, ", ", &(&1["slug"] || &1["topic"]))} (name one)"}
+
+      true ->
+        :none
+    end
+  end
+
+  defp adopt_record(home) do
+    with {:ok, bin} <- File.read(Path.join(home, "elixir-adopt.json")),
+         {:ok, %{"phase" => "adopted", "topic" => t, "manager" => %{"id" => id, "jsid" => j, "run" => r}} = rec}
+         when is_binary(t) and is_binary(id) and is_binary(j) and is_binary(r) <- JSON.decode(bin) do
+      put_in(rec, ["manager", "home"], rec["manager"]["home"] || home)
+    else
+      _ -> nil
+    end
+  end
+
+  # native ids are `<slug>-<6 hex>` (Topic.Create)
+  defp slug_of(t) when is_binary(t), do: String.replace(t, ~r/-[0-9a-f]{6}$/, "")
+  defp slug_of(_), do: nil
+
+  # ------------------------------------------------------------ live
+
+  defp live(api, mgr, adopt, slug, created, opts) do
+    sid = mgr["id"]
+
+    with :ok <- ensure_live(api, mgr),
+         {:ok, i} <- await_jsid(api, sid, deadline(opts)) do
+      home = i[:home] || mgr["home"] || (adopt && adopt["home"])
+      run = i[:run] || mgr["run"] || (adopt && adopt["run"])
+      jsid = i[:jsid] || mgr["jsid"] || (adopt && adopt["jsid"])
+
+      if Enum.all?([home, run, jsid], &is_binary/1),
+        do: {:ok, %{slug: slug || mgr["slug"] || slug_of(mgr["topic"]), topic: mgr["topic"], manager: sid, home: home, run: run, jsid: jsid, created: created}},
+        else: {:error, "manager #{sid} has no jcode session yet (home #{inspect(home)}, run #{inspect(run)}); try again shortly"}
+    end
+  end
+
+  defp ensure_live(_api, %{"status" => s}) when s in @live, do: :ok
+
+  defp ensure_live(api, mgr) do
+    c = %{"op" => "resume", "session" => mgr["id"], "topic" => mgr["topic"], "args" => %{"node" => mgr["id"], "reason" => "manual"},
+          "actor" => "lili", "via" => "cli", "wait_ms" => 60_000}
+
+    case api.handle(c) do
+      %{"accepted" => false} = r -> {:error, "could not start manager #{mgr["id"]}: #{r["error"]}"}
+      _ -> :ok
+    end
+  end
+
+  defp await_jsid(api, sid, dl) do
+    i = api.info(sid) || %{}
+
+    cond do
+      is_binary(i[:jsid]) -> {:ok, i}
+      System.monotonic_time(:millisecond) > dl -> {:ok, i}
+      true -> Process.sleep(250); await_jsid(api, sid, dl)
+    end
+  end
+
+  defp deadline(opts), do: System.monotonic_time(:millisecond) + Keyword.get(opts, :wait_ms, 60_000)
+
+  # ------------------------------------------------------------ create
+
+  defp create_open(api, slug, cwd, opts) do
+    host = opts[:host] || Polianka.CLI.default_edge()
+
+    case api.create(slug, host: host, cwd: cwd, slug: slug) do
+      {:ok, %{topic: t, manager: m}} ->
+        mgr = Enum.find(api.sessions(), &(&1["id"] == m)) || %{"id" => m, "topic" => t, "status" => "starting"}
+        live(api, Map.put(mgr, "slug", slug), nil, slug, true, opts)
+
+      {:error, e} ->
+        {:error, "creating topic #{slug}: #{if is_binary(e), do: e, else: inspect(e)}"}
+    end
+  end
+end
