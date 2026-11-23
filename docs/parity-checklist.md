@@ -115,7 +115,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R9 | polianka.ledger_refresh / ledger_delta / session_delta | missing | visible | host-root | done e252568 (session_delta/ledger_delta notes prepended to the next prompt) |
 | X12 | TUI-typed prompt → hub transcript | done 91d027a | visible | host-tools | verified: Server.foreign_users wired on get_history (test/session/foreign_prompt_test.exs) |
 | X5 | contact_parent reason "done" → session.reported + report.json | partial | visible | host-tools | done 899fc9b |
-| X7 | 26 protocol events never emitted by Elixir | partial | visible | host-tools | open: outside lane files (glue/other lane) |
+| X7 | 26 protocol events never emitted by Elixir | partial | visible | host-tools | done 107d098 (guard.decision; still unemitted: drift.*, presence.changed, proposal.resolved, audit.auto, subagent.message, blob.available, command.expired) |
 | X8 | Cost tracking + persistence | partial | visible | host-tools | done 4b7d70f (pricing parity unverified) |
 | C12 | registerProcess (treevee process nodes) | done 288bbb4 | minor | host-tools | Runtime.register_process/process_status (process nodes, reuse by name+parent); no treevee caller in elixir yet |
 | C17 | agent_start → first_turn_at, run state, autoResume.started | done df8d357 | minor | host-tools | first_turn_at via Runtime.turn_started; resume resends the task card when no turn ran |
@@ -172,7 +172,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | B27 | Lili's Stop was undone: manager/recovery resumed the stopped session; queued messages gave no reason | partial | visible | host-session | done 44746e9 |
 | B28 | Watch guard hard-stopped on infra failures and never cleared; no reset | partial | visible | host-session | done b7b0e14 |
 | B29 | Topic left rootless when lock holder died; stale roots not relaunched | partial | visible | host-session | done d1d0e94 |
-| B30 | Delegation not bounded to named sessions/paths | partial | visible | host-session | left: other owner (projection/tool_handler/pi/root/sweep) |
+| B30 | Delegation not bounded to named sessions/paths | partial | visible | host-session | done e41a84c |
 | B31 | Stale/rootless topics looked healthy, no Relaunch | partial | visible | host-root | done 10c6a43 |
 | B32 | Transcript rows misordered / duplicated live frames | partial | visible | host-root | done ea15e07 |
 | B33 | Non-blocking asks (handoff, recovery, retry, blocking:false) were invisible in Needs-you/counts/inbox | partial | visible | host-tools | open: outside lane files (glue/other lane) |
