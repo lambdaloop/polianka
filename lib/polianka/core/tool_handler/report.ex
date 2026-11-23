@@ -232,14 +232,9 @@ defmodule Polianka.Core.ToolHandler.Report do
     {fields, errs} =
       case {kind, Map.fetch(fields, "done_when")} do
         {"now", {:ok, l}} when is_list(l) ->
-          {Map.put(fields, "done_when", Enum.map(l, fn
-             [t, d | _] -> [to_string(t), d not in [nil, false]]
-             [t] -> [to_string(t), false]
-             s when is_binary(s) -> [s, false]
-             m when is_map(m) -> [to_string(m["text"] || ""), m["done"] not in [nil, false]]
-             x -> [to_string(x), false]
-           end)), errs}
-        {"now", {:ok, _}} -> {fields, e.(errs, "done_when must be a list of [text, done]")}
+          items = Enum.map(l, &goal_item/1)
+          {Map.put(fields, "done_when", items), Enum.reduce(items, errs, fn i, acc -> add_if(acc, goal_error(i), goal_error(i)) end)}
+        {"now", {:ok, _}} -> {fields, e.(errs, "done_when must be a list of items {text, need, state, note, evidence}")}
         _ -> {fields, errs}
       end
 
@@ -265,7 +260,50 @@ defmodule Polianka.Core.ToolHandler.Report do
 
   defp complete(_, errs, _), do: errs
 
+  @needs ~w(answer land run deploy)
+  @goal_states ~w(open done dropped)
+
+  @doc """
+  A done-when item (spec 1.2) as `%{"text", "state" => open|done|dropped, "need", "note", "evidence"}`. Legacy
+  `[text, done]` pairs and bare strings read as items without a need.
+  """
+  def goal_item([t, d | _]), do: %{"text" => to_string(t), "state" => if(d in [nil, false, 0], do: "open", else: "done")}
+  def goal_item([t]), do: %{"text" => to_string(t), "state" => "open"}
+
+  def goal_item(m) when is_map(m) do
+    st = cond do
+      m["state"] in @goal_states -> m["state"]
+      m["done"] not in [nil, false, 0] -> "done"
+      true -> "open"
+    end
+
+    m
+    |> Map.take(~w(id need note evidence))
+    |> Map.reject(fn {_, v} -> v in [nil, ""] end)
+    |> Map.merge(%{"text" => to_string(m["text"] || ""), "state" => st})
+  end
+
+  def goal_item(x), do: %{"text" => to_string(x), "state" => "open"}
+
+  # closing needs evidence of the item's need; dropping needs a reason (spec 1.2)
+  defp goal_error(%{"text" => t} = i) do
+    ev = to_string(i["evidence"] || "") |> String.trim()
+    q = "done_when \"#{trunc(t, 40)}\": "
+
+    cond do
+      i["need"] != nil and i["need"] not in @needs -> q <> "need must be one of #{Enum.join(@needs, "|")}"
+      i["state"] == "dropped" and to_string(i["note"] || "") == "" -> q <> "dropping needs a reason in note"
+      i["state"] != "done" -> nil
+      ev == "" -> q <> "closing needs evidence: answer → a claim id (r_…), land → a commit sha, run → a job or watch id, deploy → the deploy event"
+      i["need"] == "answer" and not Regex.match?(~r/^r_[0-9A-Za-z]+$/, ev) -> q <> "need answer closes with a claim id (r_…)"
+      i["need"] == "land" and not Regex.match?(~r/^[0-9a-f]{7,40}$/, ev) -> q <> "need land closes with a commit sha"
+      true -> nil
+    end
+  end
+
+  defp add_if(errs, nil, _), do: errs
   defp add_if(errs, true, m), do: errs ++ [m]
+  defp add_if(errs, m, m) when is_binary(m), do: errs ++ [m]
   defp add_if(errs, _, _), do: errs
   defp blank?(v), do: v == nil or String.trim(to_string(v)) == ""
 
@@ -337,7 +375,7 @@ defmodule Polianka.Core.ToolHandler.Report do
         dw = if is_list(b["done_when"]), do: b["done_when"], else: []
         d = one.(b["doing"])
         "#{if d == "", do: "—", else: d}#{if b["next"], do: " → next: #{one.(b["next"])}"}" <>
-          if(dw != [], do: " · done #{Enum.count(dw, &match?([_, true | _], &1))}/#{length(dw)}", else: "")
+          if(dw != [], do: " · done #{Enum.count(dw, &(goal_item(&1)["state"] == "done"))}/#{length(dw)}", else: "")
 
       "claim" -> "[#{b["label"]}#{if b["confidence"], do: ", #{b["confidence"]}"}] #{one.(b["text"])}#{if b["result"], do: " (#{b["result"]})"}"
       "figure" -> one.(b["caption"])

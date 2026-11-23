@@ -369,6 +369,8 @@ defmodule PoliankaWeb.ReportLive.Components do
 
   attr :commits, :list, required: true
   attr :checks, :list, default: []
+  attr :done_when, :list, default: []
+  attr :access_now, :string, default: nil
 
   @doc """
   Development section (spec 2.1, R11): the session's commits newest first, folded by default.
@@ -379,11 +381,12 @@ defmodule PoliankaWeb.ReportLive.Components do
     ck = Enum.filter(assigns.checks, &is_map/1)
     assigns = assign(assigns, cs: cs, ck: ck, last: cs |> Enum.map(& &1["at"]) |> Enum.reject(&(&1 in [nil, ""])) |> Enum.max(fn -> nil end),
       n_checked: Enum.count(cs, &((&1["checks"] || []) != [])), n_failed: Enum.count(ck, & &1["failed"]),
-      ft: PoliankaWeb.ReportLive.Git.files_touched(cs))
+      ft: PoliankaWeb.ReportLive.Git.files_touched(cs), dw_done: Enum.count(assigns.done_when, &(&1["state"] == "done")),
+      dw_n: Enum.count(assigns.done_when, &(&1["state"] != "dropped")))
 
     ~H"""
     <section class="rp-b rp-dev" id="rp-s-dev" aria-label="Development">
-    <details class="rp-devf" id="rp-commits"><summary class="rp-k">Commits · {length(@cs)}<span :if={@last && Model.et(@last)}> · last {Model.et(@last)}</span> <span class="rp-chev" aria-hidden="true">›</span></summary>
+    <details :if={@cs != []} class="rp-devf" id="rp-commits"><summary class="rp-k">Commits · {length(@cs)}<span :if={@last && Model.et(@last)}> · last {Model.et(@last)}</span> <span class="rp-chev" aria-hidden="true">›</span></summary>
     <div class="cmts">
     <button :for={c <- @cs} type="button" class="cmt" phx-click="diff" phx-value-sha={c["sha"]} title={c["msg"]}>
     <span class="cm-msg">{c["msg"] || "(no message)"}</span>
@@ -396,6 +399,15 @@ defmodule PoliankaWeb.ReportLive.Components do
     </button>
     </div>
     </details>
+    <div :if={@done_when != []} class="rp-dw" id="rp-donewhen">
+    <div class="rp-k">Done when · {@dw_done} of {@dw_n}</div>
+    <div :for={i <- @done_when} class={["dw", "dw-" <> i["state"]]}>
+    <span class="dw-m" aria-hidden="true">{case i["state"] do "done" -> "✓"; "dropped" -> "×"; _ -> "○" end}</span>
+    <span class="dw-t">{i["text"]}<span :if={i["need"]} class="dw-need">{i["need"]}</span></span>
+    <span :if={i["note"] || i["evidence"]} class="cm-l dw-n" title={Enum.join(Enum.reject([i["note"], i["evidence"]], &is_nil/1), " · ")}>{i["note"] || i["evidence"]}</span>
+    </div>
+    <p :if={@access_now} class="cm-l rp-access">Access now: {@access_now}</p>
+    </div>
     <details :if={@ck != []} class={["rp-devf", @n_failed > 0 && "rp-amber"]} id="rp-checks"><summary class="rp-k">Checks · <span :if={@cs != []}>{@n_checked}/{length(@cs)} commits checked</span><span :if={@cs == []}>{length(@ck)} runs</span><span :if={@n_failed > 0}> · {@n_failed} failed</span> <span class="rp-chev" aria-hidden="true">›</span></summary>
     <div class="cks">
     <div :for={k <- @ck} class={["ck", k["failed"] && "ck-fail"]}>

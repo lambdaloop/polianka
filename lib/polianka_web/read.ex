@@ -380,6 +380,7 @@ defmodule PoliankaWeb.Read do
          revisions: mine.("report_revisions", "session") |> Enum.sort_by(&(&1["rev"] || 0), :desc),
          reported: reported(nid, t),
          checks: checks(nid, t),
+         task: spawn_task(nid, t),
          chat: rep_chat(nid, t)
        }}
     end

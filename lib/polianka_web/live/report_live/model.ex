@@ -115,19 +115,15 @@ defmodule PoliankaWeb.ReportLive.Model do
     pins = pinned_ids(fitems, doc)
     shown_res = if key_shown, do: MapSet.new(Enum.flat_map(key_res, &[&1["id"] | Enum.map(&1["older"], fn x -> x["id"] end)])), else: MapSet.new()
     key = claims |> Enum.reject(&(&1.result && MapSet.member?(shown_res, &1.result.id))) |> Enum.take(@key_findings)
-    dw = Enum.map((now_b || %{})["done_when"] || [], fn
-      [t, d | _] -> {to_string(t), d in [true, 1]}
-      [t] -> {to_string(t), false}
-      d -> {to_string(d), false}
-    end)
-    n_dw_done = Enum.count(dw, &elem(&1, 1))
+    dw = done_when(now_b, get(raw, :task))
+    n_dw_done = Enum.count(dw, &(&1["state"] == "done"))
     deploys = deploys(actions)
 
     chips = %{
       "commits" => {"commits", Enum.count(commits, &(not is_map(&1)))}, "deploys" => {"deploys", length(deploys)}, "asks" => {"asks", length(asks)},
       "actions" => {"actions", length(actions)}, "reports" => {"reports to manager", Enum.count(fitems, &(&1.kind == "report"))},
       "assumptions" => {"assumptions", assumptions |> Enum.map(&length(items(&1))) |> Enum.sum()},
-      "notdone" => {"not done", length(notdone)}, "now" => {"done when", if(dw != [], do: "#{n_dw_done}/#{length(dw)}", else: 0)},
+      "notdone" => {"not done", length(notdone)}, "now" => {"done when", 0},
       "findings" => {"findings", length(claims)}, "numbers" => {"numbers", length(tables)}, "notes" => {"notes", length(notes)},
       "open" => {"decisions", length(decisions)}
     }
@@ -159,7 +155,7 @@ defmodule PoliankaWeb.ReportLive.Model do
       n_feed_reports: Enum.count(fitems, &(&1.kind == "report")),
       now: now_b && %{doing: one(now_b["doing"]), next: one(now_b["next"]), done_when: dw, n_done: n_dw_done},
       claims: claims, key: key, tables: tables, assumptions: Enum.flat_map(assumptions, &items/1), notdone: notdone,
-      commits: commits, checks: checks, decisions: decisions, notes: notes, more: more, asks: asks, actions: actions, deploys: deploys,
+      commits: commits, checks: checks, done_when: dw, access_now: access_now(dw, get(raw, :worktrees) || []), decisions: decisions, notes: notes, more: more, asks: asks, actions: actions, deploys: deploys,
       reported: reported, blocks: blocks, changed: changed, seen_rev: nil, n_new: 0
     }
   end
@@ -291,7 +287,7 @@ defmodule PoliankaWeb.ReportLive.Model do
     t = one(b["title"])
     case b["kind"] do
       "now" -> "#{one(b["doing"]) || "—"}#{if b["next"], do: " → next: #{one(b["next"])}"}" <>
-        (case b["done_when"] do l when is_list(l) and l != [] -> " · done #{Enum.count(l, &match?([_, d | _] when d in [true, 1], &1))}/#{length(l)}"; _ -> "" end)
+        (case b["done_when"] do l when is_list(l) and l != [] -> " · done #{Enum.count(l, &(Polianka.Core.ToolHandler.Report.goal_item(&1)["state"] == "done"))}/#{length(l)}"; _ -> "" end)
       "claim" -> one(b["text"]) || ""
       "figure" -> one(b["caption"]) || "figure"
       "table" -> "#{t || "table"} (#{length(List.wrap(b["rows"]))} rows)"
@@ -648,4 +644,30 @@ defmodule PoliankaWeb.ReportLive.Model do
   def one(v), do: v |> to_string() |> String.split() |> Enum.join(" ") |> then(&if(&1 == "", do: nil, else: &1))
   defp get(m, k) when is_map(m), do: Map.get(m, k, Map.get(m, Atom.to_string(k)))
   defp get(_, _), do: nil
+
+  @doc """
+  Done-when items (spec 1.2): the report's now block, else the spawn card's list as open items.
+  `[%{"text", "state", "need", "note", "evidence"}]`.
+  """
+  def done_when(now_b, task) do
+    l = (is_map(now_b) && now_b["done_when"]) || []
+    l = if l == [] and is_map(task), do: List.wrap(task["done_when"]), else: l
+    l |> List.wrap() |> Enum.map(&Polianka.Core.ToolHandler.Report.goal_item/1) |> Enum.reject(&(&1["text"] == ""))
+  end
+
+  @doc """
+  "Access now" (spec 1.2): what the open done-when items still need. `nil` when no open item names a need.
+  """
+  def access_now(dw, worktrees) do
+    needs = dw |> Enum.filter(&(&1["state"] == "open")) |> Enum.map(& &1["need"]) |> MapSet.new()
+    repos = worktrees |> Enum.filter(&is_map/1) |> Enum.map(&PoliankaWeb.ReportLive.Git.repo_of/1) |> Enum.reject(&is_nil/1) |> Enum.map(&Path.basename/1) |> Enum.uniq()
+
+    parts =
+      ["read"] ++
+        if(MapSet.member?(needs, "run"), do: ["jobs"], else: []) ++
+        if(MapSet.member?(needs, "land"), do: [if(repos == [], do: "commits", else: "commits to " <> Enum.join(repos, ", "))], else: []) ++
+        if(MapSet.member?(needs, "deploy"), do: ["deploy"], else: [])
+
+    if MapSet.size(MapSet.delete(needs, nil)) == 0, do: nil, else: Enum.join(parts, " · ")
+  end
 end
