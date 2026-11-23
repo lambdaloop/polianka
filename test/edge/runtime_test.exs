@@ -981,4 +981,16 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:pub, "ho1", _, %{"type" => "session.handoff", "payload" => %{"outcome" => "rejected"}}}
     end
   end
+
+  test "action logs go under dev/topics/<topic>, never the checkout root" do
+    repo = Path.join(System.tmp_dir!(), "pe-devdir-#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf(repo) end)
+    File.mkdir_p!(repo)
+    assert Polianka.Edge.Runtime.host_dev_dir(repo, %{}) == Path.join([repo, ".pi", "dev"])
+    File.mkdir_p!(Path.join([repo, "dev", "topics", "jcode"]))
+    assert Polianka.Edge.Runtime.host_dev_dir(repo, %{}) == Path.join([repo, "dev", "topics", "jcode"])
+    File.mkdir_p!(Path.join([repo, "dev", "topics", "other"]))
+    assert Polianka.Edge.Runtime.host_dev_dir(repo, %{"pi_name" => "other"}) == Path.join([repo, "dev", "topics", "other"])
+    assert Polianka.Edge.Runtime.host_dev_dir(repo, %{}) == Path.join([repo, ".pi", "dev"])
+  end
 end

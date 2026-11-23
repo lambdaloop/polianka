@@ -2096,7 +2096,8 @@ defmodule Polianka.Edge.Runtime do
     if is_pid(st.hosts[topic]) and Process.alive?(st.hosts[topic]) or st.o[:hosts] == false do
       st
     else
-      opts = [topic: topic, root: st.root, repo: host_repo(st, s), root_sid: s["id"]] ++ (st.o[:host_opts] || [])
+      repo = host_repo(st, s)
+      opts = [topic: topic, root: st.root, repo: repo, dev_dir: host_dev_dir(repo, s), root_sid: s["id"]] ++ (st.o[:host_opts] || [])
       case Hosts.start_link(opts) do
         {:ok, pid} ->
           rows = st.o[:watch_rows]
@@ -2113,6 +2114,24 @@ defmodule Polianka.Edge.Runtime do
   def host_repo(st, s) do
     cwd = s["cwd"]
     if s["adopted"] == true and is_binary(cwd) and File.dir?(cwd), do: cwd, else: st.o[:repo]
+  end
+
+  # action logs go where TS puts them, <folder>/dev/topics/<topic dir>/actions, never into the
+  # checkout's root (an untracked actions/ there trips the tracked-code audit): the adopted slug's
+  # dir, else the only topic dir, else .pi/dev (runtime state, ignored)
+  @doc false
+  def host_dev_dir(nil, _s), do: nil
+
+  def host_dev_dir(repo, s) do
+    topics = Path.join([repo, "dev", "topics"])
+    dirs = case File.ls(topics), do: ({:ok, l} -> Enum.filter(l, &File.dir?(Path.join(topics, &1))); _ -> [])
+    slug = s["pi_name"] || s["slug"]
+
+    cond do
+      is_binary(slug) and slug in dirs -> Path.join(topics, slug)
+      length(dirs) == 1 -> Path.join(topics, hd(dirs))
+      true -> Path.join([repo, ".pi", "dev"])
+    end
   end
 
   # the per-topic budget (5 restarts / 60 s) is spent: retry a few times, slowly, then stay down
