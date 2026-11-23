@@ -205,7 +205,8 @@ defmodule Polianka.Root.Server do
 
   def handle_call({:report, r}, _f, st) do
     r = Map.new(r, fn {k, v} -> {to_string(k), v} end)
-    {:reply, :ok, st |> queue(Items.report(r, now(st)), "report:#{r["session"]}", true) |> note_report(r) |> save()}
+    # a quiet (done/fyi) report stays a card in the manager's next wake batch (fyi: true); needs wakes it
+    {:reply, :ok, st |> queue(Items.report(r, now(st), fyi: r["fyi"] == true), "report:#{r["session"]}", true) |> note_report(r) |> save()}
   end
 
   # a stuck proposal the sweep task found: queued for the manager once per key

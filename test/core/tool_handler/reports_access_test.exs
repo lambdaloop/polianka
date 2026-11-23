@@ -226,6 +226,28 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
     assert {now["doing"], now["next"], rep["rev"]} == {"plotting", "write up", 4}
   end
 
+  test "contact_parent to the topic manager goes through Root.Server.report (wake policy), fyi included, no raw follow_up", %{h: h, store: store} do
+    me = self()
+    fake = spawn(fn ->
+      loop = fn loop ->
+        receive do
+          {:"$gen_call", from, {:report, r}} -> send(me, {:root_report, r}); GenServer.reply(from, :ok); loop.(loop)
+        end
+      end
+      loop.(loop)
+    end)
+    :persistent_term.put({Polianka.Root.Server, @topic}, fake)
+    on_exit(fn -> :persistent_term.erase({Polianka.Root.Server, @topic}) end)
+    kid = spawn_kid(h, 1, %{"name" => "kid"})
+    _ = drain([])
+    assert call(h, 2, "contact_parent", %{"reason" => "fyi", "message" => "halfway"}, kid)["ok"]
+    assert_receive {:root_report, %{"reason" => "fyi", "fyi" => true, "takeaway" => "halfway", "name" => "kid"}}
+    assert call(h, 3, "contact_parent", %{"reason" => "blocked", "message" => "need creds", "next" => "manager"}, kid)["ok"]
+    assert_receive {:root_report, %{"reason" => "blocked", "fyi" => false, "next" => "manager"}}
+    refute Enum.any?(drain([]), &(&1["session"] == @root and is_map(&1["rpc"]) and &1["rpc"]["message"] =~ "report from kid"))
+    assert Enum.count(events(store), &(&1["type"] == "session.reported")) >= 2
+  end
+
   defp drain(acc) do
     receive do
       {:pushed, %{"cmd" => %{"op" => "rpc"} = c}} -> drain([c | acc])

@@ -423,8 +423,16 @@ defmodule Polianka.Core.ToolHandler.Tools do
           if reason == "message",
             do: "[polianka] message from #{name} (reply with hub_send to \"#{name}\"):\n#{body}",
             else: "[polianka] report from #{name} (#{reason}):\n#{body}"
-        # reports for Lili (fyi) stay cards; messages, blocked and done reach the parent agent
-        routed = if reason == "fyi", do: {:ok, :recorded}, else: deliver(ctx, parent, "follow_up", msg)
+        # the topic manager gets reports through its wake queue (Root.Server.report: blocked or
+        # next: manager wakes it, done/fyi wait as polianka.report cards for its next wake); a
+        # sub-manager parent gets done/blocked as a follow_up, fyi stays a card on the hub
+        routed =
+          cond do
+            reason == "message" -> deliver(ctx, parent, "follow_up", msg)
+            root_report(ctx, parent, me, reason, body, a["next"]) -> {:ok, :queued}
+            reason == "fyi" -> {:ok, :recorded}
+            true -> deliver(ctx, parent, "follow_up", msg)
+          end
         case routed do
           {:ok, _} when reason == "message" ->
             p = %{"node" => parent, "from" => ctx.session, "actor" => "agent", "text" => body, "reason" => reason, "turn_kind" => a["turn_kind"]}
@@ -1058,6 +1066,24 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   rescue
     _ -> nil
+  end
+
+  # a report to the topic's root session goes to its Root.Server wake queue; false: no root server here
+  defp root_report(ctx, parent, me, reason, body, next) do
+    root = g(Db.get(ctx.proj, "topics", ctx.topic), "root_session")
+
+    with true <- parent == root,
+         pid when is_pid(pid) <- Polianka.Root.Server.whereis(ctx.topic) do
+      r = %{"session" => ctx.session, "name" => g(me, "name") || ctx.session, "reason" => reason, "takeaway" => trunc(body, 600),
+            "next" => if(next == "manager", do: "manager", else: next), "fyi" => reason in ["done", "fyi"]}
+      try do
+        Polianka.Root.Server.report(pid, r) == :ok
+      catch
+        :exit, _ -> false
+      end
+    else
+      _ -> false
+    end
   end
 
   # No session limit by default (Lili, 22:38Z): only a topic that sets an
