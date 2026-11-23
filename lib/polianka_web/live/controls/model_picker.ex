@@ -232,7 +232,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
         <div :if={!@loaded and !@error} class="skeleton w60"></div>
         <%!-- inside the composer <form> a nested <form> is dropped by the browser: there the fields join an
              outer `<form id={@form}>` (see form_shell/1) through the `form` attribute --%>
-        <.mp_wrap :if={@loaded} form={@form} myself={@myself}>
+        <.mp_wrap :if={@loaded} form={@form} myself={@myself} id={"mpf-#{@id}"}>
           <div class="mp-now small muted" id={"mnow-#{@nid}"}>
             Now: <b>{model_short(@model)}<span :if={@thinking}> · {@thinking}</span></b>
             <button type="button" class="btn sm" phx-click="refresh" phx-target={@myself} phx-disable-with="…" title="Ask jcode to re-discover every provider's models">↻ refresh list</button>
@@ -261,12 +261,13 @@ defmodule PoliankaWeb.Controls.ModelPicker do
   end
 
   attr :form, :string, default: nil
+  attr :id, :string, required: true
   attr :myself, :any, required: true
   slot :inner_block, required: true
 
   defp mp_wrap(%{form: nil} = assigns) do
     ~H"""
-    <form class="mp" data-mp phx-change="change" phx-submit="apply" phx-target={@myself}>{render_slot(@inner_block)}</form>
+    <form id={@id} class="mp" data-mp phx-change="change" phx-submit="apply" phx-target={@myself}>{render_slot(@inner_block)}</form>
     """
   end
 
