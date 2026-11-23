@@ -60,4 +60,12 @@ defmodule Polianka.Adopt.BusyReasonsTest do
     File.rm!(f)
     assert Polianka.Adopt.aside(%{home: dir}) == nil
   end
+
+  test "an answer left undelivered for days does not hold the switch; a recent one does" do
+    row = %{"status" => "idle"}
+    old = %{"id" => "a1", "session" => "s1", "status" => "answered", "answered_at" => "2026-11-18T16:24:59Z"}
+    fresh = %{old | "answered_at" => DateTime.utc_now() |> DateTime.to_iso8601()}
+    assert Polianka.Adopt.TsTopic.reasons(row, nil, [old], [], "s1") == []
+    assert :ask in Polianka.Adopt.TsTopic.reasons(row, nil, [fresh], [], "s1")
+  end
 end

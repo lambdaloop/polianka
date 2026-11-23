@@ -111,7 +111,7 @@ defmodule Polianka.Adopt do
            :ok <- Lock.take(lock, gen, t.lock) |> ok_or(:lock_lost),
            :ok <- accepted(Runtime.handle(rt, %{"op" => "hold_lock", "topic" => topic, "path" => lock, "gen" => gen})),
            {:ok, t2} <- list(t.folder, t.slug, opts),
-           :ok <- (case TsTopic.busy(t2, watch_ids(t2, ids)) do m when m == %{} -> :ok; m -> {:error, {:busy_after_stop, m}} end),
+           :ok <- (case busy_unless_forced(t2, watch_ids(t2, ids), opts) do m when m == %{} -> :ok; m -> {:error, {:busy_after_stop, m}} end),
            :ok <- save(t, %{rec | "phase" => "adopting"}),
            :ok <- adopt_all(t2, rt, topic, ids, mgr, opts),
            {:ok, res} <- wait_live(rt, Enum.map(all, & &1.id), dl, Enum.map(all, &%{id: &1.id, jsid: &1.jsid, home: &1.home, role: &1.role || "worker"})),
@@ -305,12 +305,24 @@ defmodule Polianka.Adopt do
 
   defp wait_idle(folder, slug, opts, ids, dl) do
     with {:ok, t} <- list(folder, slug, opts) do
-      busy = TsTopic.busy(t, ids)
+      busy = busy_unless_forced(t, ids, opts)
       cond do
         busy == %{} -> {:ok, t}
         past?(dl) -> {:error, {:busy, busy}}
         true -> Process.sleep(250); wait_idle(folder, slug, opts, ids, dl)
       end
+    end
+  end
+
+  # force: true (Lili: "restart them anyway") switches between turns as far as it can see,
+  # but does not wait on leftovers (old answers, kernels, stale cards): they are logged.
+  defp busy_unless_forced(t, ids, opts) do
+    busy = TsTopic.busy(t, ids)
+    if opts[:force] && busy != %{} do
+      Logger.warning("adopt #{t.slug}: forced past #{inspect(busy, limit: 20)}")
+      %{}
+    else
+      busy
     end
   end
 

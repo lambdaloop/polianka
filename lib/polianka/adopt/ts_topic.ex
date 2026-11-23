@@ -215,7 +215,7 @@ defmodule Polianka.Adopt.TsTopic do
       get_in(r, ["interrupted", "mid_turn"]) && :mid_turn,
       r["pending_inputs"] not in [nil, []] && :pending_inputs,
       r["completing"] && :completing,
-      Enum.any?(mine, &((&1["status"] == "open" and &1["blocking"] and not action_card?(&1)) or (&1["status"] == "answered" and !&1["delivered_at"]))) && :ask,
+      Enum.any?(mine, &((&1["status"] == "open" and &1["blocking"] and not action_card?(&1)) or (&1["status"] == "answered" and !&1["delivered_at"] and fresh_answer?(&1)))) && :ask,
       kids != [] && {:daemon_children, kids}
     ]
     |> Enum.filter(& &1)
@@ -223,6 +223,21 @@ defmodule Polianka.Adopt.TsTopic do
 
   @doc false
   def reasons(row, sess, asks, watches, id), do: busy_reasons(row, sess, asks, watches, id)
+
+  # An answer that never got its "delivered" mark days ago (a broker run, an old TS restart)
+  # is history, not work waiting for this turn: only recent ones hold a switch.
+  @doc false
+  def fresh_answer?(a, now \\ DateTime.utc_now()) do
+    ans = if is_map(a["answer"]), do: a["answer"]["at"]
+    case a["answered_at"] || ans do
+      at when is_binary(at) ->
+        case DateTime.from_iso8601(at) do
+          {:ok, t, _} -> DateTime.diff(now, t) < 7_200
+          _ -> true
+        end
+      _ -> true
+    end
+  end
 
   defp action_card?(a), do: a["irreversible_class"] == "action" or is_map(a["action_req"])
 
@@ -246,7 +261,7 @@ defmodule Polianka.Adopt.TsTopic do
     end
   end
 
-  defp fold_ask(a, "answer", r), do: Map.merge(a, %{"status" => "answered", "answer" => r["answer"]})
+  defp fold_ask(a, "answer", r), do: Map.merge(a, %{"status" => "answered", "answer" => r["answer"], "answered_at" => r["at"]})
   defp fold_ask(a, "convert", r), do: Map.merge(a, %{"status" => "superseded", "delivered_at" => r["at"] || a["created_at"]})
   defp fold_ask(a, "delivered", r), do: Map.put(a, "delivered_at", r["at"])
   defp fold_ask(a, "withdraw", _), do: Map.merge(a, %{"status" => "open", "answer" => nil, "delivered_at" => nil})
