@@ -60,21 +60,25 @@ defmodule Polianka.Actions.Server do
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
 
   @doc "hub_action{name,args,why,supersedes}. Replies `{:ok, %{text, details, terminate}}` | `{:error, code, msg}`."
-  def request(s, sid, params, key \\ nil), do: GenServer.call(s, {:request, sid, params, key}, 2_500)
+  def request(s, sid, params, key \\ nil), do: GenServer.call(s, {:request, sid, params, key}, call_timeout())
 
   @doc "hub_action_cancel{id, reason}."
-  def cancel(s, sid, params), do: GenServer.call(s, {:cancel, sid, params}, 2_500)
+  def cancel(s, sid, params), do: GenServer.call(s, {:cancel, sid, params}, call_timeout())
 
   @doc "Lili's answer to an action card (`ans`: `%{\"option\", \"text\"}`)."
-  def answer(s, ask_id, ans), do: GenServer.call(s, {:answer, ask_id, ans}, 2_500)
+  def answer(s, ask_id, ans), do: GenServer.call(s, {:answer, ask_id, ans}, call_timeout())
 
   @doc "Runs, queue and open cards (for UIs and tests)."
-  def snapshot(s), do: GenServer.call(s, :snapshot, 2_500)
+  def snapshot(s), do: GenServer.call(s, :snapshot, call_timeout())
 
   @doc "Prompt lines for a session mode (the actions this mode may request)."
-  def prompt_lines(s, mode), do: GenServer.call(s, {:prompt_lines, mode}, 2_500)
+  def prompt_lines(s, mode), do: GenServer.call(s, {:prompt_lines, mode}, call_timeout())
 
   # ------------------------------------------------------------------ init / recover
+
+
+  # tests raise this under full-suite load (config :polianka, :actions_call_timeout)
+  defp call_timeout, do: Application.get_env(:polianka, :actions_call_timeout, 2_500)
 
   @impl true
   def init(opts) do
