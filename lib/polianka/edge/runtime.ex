@@ -1611,7 +1611,10 @@ defmodule Polianka.Edge.Runtime do
         if function_exported?(m0, :note_relaunch, 2), do: m0.note_relaunch(sid, "the access granted to you")
         stop_fun(st.o).(sid)
         # the sandbox is fixed when the daemon starts: a session with its own daemon gets a new one
-        if own_daemon?(st, s, opts), do: (st.o[:reap] || (&Polianka.Jcode.Daemon.reap/1)).(opts[:run])
+        if own_daemon?(st, s, opts) do
+          Polianka.Jcode.Daemon.note_lost(opts[:run], "its access changed")
+          (st.o[:reap] || (&Polianka.Jcode.Daemon.reap/1)).(opts[:run])
+        end
         st = update(st, sid, %{"access_pending_restart" => false, "access_now" => nil, "access_boundary" => nil})
         s = st.sessions[sid]
         start = start_fun(st.o)

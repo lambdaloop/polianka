@@ -799,7 +799,8 @@ defmodule Polianka.Session.Server do
   defp maybe_swap(d, actions) do
     bin = Daemon.configured_bin(d.jcode_bin)
     quiet = MapSet.size(d.bg) == 0 and :queue.is_empty(d.follow_ups) and :queue.is_empty(d.accept_q) and d.ask == nil and
-              not live_swarm?(d)
+              not live_swarm?(d) and Daemon.child_procs(d.run) == []
+    # a kernel, background job or server the session started still runs in this daemon: keep it
     if quiet and d.jsid != nil and Daemon.stale_bin?(d.run, bin) do
       Logger.info("session #{d.id}: jcode binary changed (#{bin}), replacing idle daemon")
       Metrics.event(d.id, :binary_swap, %{bin: bin, from: Daemon.launched_bin_id(d.run), to: Daemon.bin_id(bin)})
@@ -934,6 +935,7 @@ defmodule Polianka.Session.Server do
           do: fanout(d, %{"ev" => "turn_failed", "reason" => "daemon restarted", "id" => "#{info.jsid}:turn_failed:#{d.turns}"}),
           else: d
     d = if how == :launched and saved["jsid"] != nil, do: queue_resume(d, saved), else: d
+    d = if how in [:launched, :respec], do: lost_notice(d, Daemon.take_lost_note(d.run)), else: d
     # C20 (TS subagents.hostRestarted): a relaunched daemon runs no bg task or swarm member any more
     d = case reconcile_event(d, saved, how) do
       nil -> d
@@ -2416,6 +2418,22 @@ defmodule Polianka.Session.Server do
         {Map.drop(d, [:compacting, :compact_turn]), Map.put(ev, "compaction", true)}
       true ->
         {d, ev}
+    end
+  end
+
+  # One line, folded into a queued resume note when there is one, else queued on its own.
+  @doc false
+  def lost_notice(d, note) do
+    case Daemon.lost_text(note) do
+      nil -> d
+      line ->
+        Logger.info("session #{d.id}: #{line}")
+        case :queue.out(d.follow_ups) do
+          {{:value, %{"resume" => true} = f}, rest} ->
+            %{d | follow_ups: :queue.in_r(Map.update!(f, "text", &(line <> "\n" <> &1)), rest)}
+          _ ->
+            %{d | follow_ups: :queue.in(%{"text" => line, "actor" => "system"}, d.follow_ups)}
+        end
     end
   end
 end
