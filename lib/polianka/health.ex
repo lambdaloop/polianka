@@ -13,6 +13,7 @@ defmodule Polianka.Health do
       store: %{wedged: watch.wedged, misses: watch.misses, latency_ms: watch.latency_ms,
         last_ok_at: watch.last_ok_at, writer: watch.writer},
       warming: warm,
+      backup: Polianka.BackupStatus.report(),
       spawns_allowed: Polianka.EventStore.spawns_allowed?(),
       app: "polianka-elixir",
       version: to_string(Application.spec(:polianka, :vsn)),

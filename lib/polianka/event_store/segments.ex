@@ -25,6 +25,7 @@ defmodule Polianka.EventStore.Segments do
 
     case Sql.all(st.db, sql, [st.seg.last, @max_rows]) do
       {:ok, []} ->
+        Polianka.BackupStatus.segment(st.name, nil)
         reply_waiters(st, {:ok, st.seg.last})
 
       {:ok, rows} ->
@@ -38,11 +39,12 @@ defmodule Polianka.EventStore.Segments do
   end
 
   @doc false
-  def done(st, {:ok, last, _file}) do
+  def done(st, {:ok, last, file}) do
     meta = st.stmts.meta
 
     case Sql.run(st.db, meta, ["segment_last_rowid", Integer.to_string(last)]) do
       :ok ->
+        Polianka.BackupStatus.segment(st.name, file)
         st = %{st | seg: st.seg |> Map.merge(%{last: last, task: nil, retries: 0})}
         # More rows than one segment holds: continue at once.
         start(st)
