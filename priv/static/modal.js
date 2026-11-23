@@ -103,7 +103,8 @@
 // Answered cards fold at once: a click on an answer (ask buttons, the free-text form, the Start popup) folds every
 // copy of that card on the page to one line showing the answer, before the server replies. Kept per browser
 // session (sessionStorage "asksent:<id>") and re-applied when LiveView re-renders the card, until the server
-// shows the decided outcome line instead.
+// shows the decided outcome line instead, or for ASK_TTL ms at most (a click whose answer never landed must not
+// leave a "✓ grant sent" on a card that is still open).
 (function () {
   var NEG = /^(no|reject|rejected|deny|denied|cancel|stop|decline|skip|never)\b/i;
   function verdict(id, label) {
@@ -111,6 +112,7 @@
     if (label.length > 60) label = label.slice(0, 59) + "…";
     return (NEG.test(id || label) ? "✕ " : "✓ ") + (label || "Answered");
   }
+  var ASK_TTL = 15000;
   function key(id) { return "asksent:" + id; }
   function apply(id, v) {
     var cards = document.querySelectorAll('[data-pc="ask:' + id + '"]');
@@ -132,10 +134,20 @@
       }
     }
   }
+  function unapply(id) {
+    var cards = document.querySelectorAll('[data-pc="ask:' + id + '"].ask-sent');
+    for (var i = 0; i < cards.length; i++) {
+      var c = cards[i], tag = c.querySelector(".ask-verdict");
+      c.classList.remove("ask-sent"); delete c.dataset.sent;
+      if (tag) tag.remove();
+      var f = c.closest("details.fold"); if (f) f.classList.remove("fold-sent");
+    }
+  }
+  setInterval(reapply, 5000);
   function sent(id, label, optId) {
     if (!id) return;
     var v = verdict(optId, label);
-    try { sessionStorage.setItem(key(id), v); } catch (e) {}
+    try { sessionStorage.setItem(key(id), JSON.stringify({v: v, t: Date.now()})); } catch (e) {}
     apply(id, v);
   }
   window.PoliankaAnswered = sent;
@@ -143,7 +155,10 @@
     try {
       for (var i = 0; i < sessionStorage.length; i++) {
         var k = sessionStorage.key(i);
-        if (k && k.indexOf("asksent:") === 0) apply(k.slice(8), sessionStorage.getItem(k));
+        if (!k || k.indexOf("asksent:") !== 0) continue;
+        var r = null; try { r = JSON.parse(sessionStorage.getItem(k)); } catch (e) {}
+        if (!r || !r.t || Date.now() - r.t > ASK_TTL) { sessionStorage.removeItem(k); i--; unapply(k.slice(8)); continue; }
+        apply(k.slice(8), r.v);
       }
     } catch (e) {}
   }

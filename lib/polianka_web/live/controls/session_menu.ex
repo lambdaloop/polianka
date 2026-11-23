@@ -32,6 +32,8 @@ defmodule PoliankaWeb.Controls.SessionMenu do
     do: {:ok, assign(socket, show: true, completing: false, error: nil, last: nil, renaming: false, note: nil, live_kids: [], outcome: "", notify: nil, on_close: nil)}
 
   @impl true
+  def update(%{ack_clear: c}, socket), do: {:ok, PoliankaWeb.Ack.clear(socket, c)}
+
   def update(assigns, socket), do: {:ok, assign(socket, assigns)}
 
   @impl true
@@ -91,7 +93,7 @@ defmodule PoliankaWeb.Controls.SessionMenu do
     mod = if function_exported?(mod, :archive_completed, 2), do: mod, else: PoliankaWeb.Actions.Extra
 
     case safe(fn -> mod.archive_completed(tid, []) end) do
-      {:ok, r} -> {:noreply, assign(socket, error: nil, note: PoliankaWeb.Actions.Extra.archived_text(r))}
+      {:ok, r} -> {:noreply, socket |> assign(error: nil, note: PoliankaWeb.Actions.Extra.archived_text(r)) |> PoliankaWeb.Ack.later(:note)}
       {:error, r} -> {:noreply, assign(socket, error: err_text(r), note: nil)}
     end
   end
