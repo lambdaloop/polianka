@@ -1,0 +1,65 @@
+{
+ "_comment": "Elixir-only tools (not in the TS tool table). gen_defs.mjs merges these into its output: each def is inserted after `after` in names/defs and after roles[role] in that role's list.",
+ "tools": [
+  {
+   "def": {
+    "name": "hub_run_approved",
+    "label": "Run approved command",
+    "description": "Your sandbox blocks git push, deletes in data paths and job submission (sbatch etc.). For those, call this with the EXACT argv you would run (a list, no shell; use [\"sh\",\"-c\",\"...\"] only if you truly need a pipeline). Lili sees the command, cwd and paths on a card; nothing runs before she allows it (or a standing grant covers it). It then runs ONCE outside your sandbox with network and your host credentials, but only cwd and `paths` are writable, so list every file or dir it must write or delete. 10 min timeout, last 256 KB of output. Returns at once; the outcome arrives later as ONE message. Never retry by other means after a refusal.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "argv": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "minItems": 1,
+       "description": "exact command and args, e.g. [\"git\",\"push\",\"origin\",\"main\"]"
+      },
+      "cwd": {
+       "type": "string",
+       "description": "absolute working dir, inside your writable roots"
+      },
+      "class": {
+       "type": "string",
+       "enum": [
+        "publish",
+        "data_delete",
+        "jobs",
+        "upload"
+       ],
+       "description": "publish: git push / package releases; upload: copying data to a remote host (scp/rsync/curl -T/s3/hf upload); data_delete: rm in data paths; jobs: job submission"
+      },
+      "paths": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "absolute paths the command may write or delete (for data_delete every rm target must be inside them)"
+      },
+      "reason": {
+       "type": "string",
+       "description": "one line for Lili's card"
+      }
+     },
+     "required": [
+      "argv",
+      "cwd",
+      "class"
+     ]
+    }
+   },
+   "after": "hub_action_cancel",
+   "roles": {
+    "manager": "hub_action",
+    "thread": "hub_action",
+    "operator": "hub_action",
+    "builder": "hub_action",
+    "worker": "hub_action",
+    "studio": "hub_action",
+    "treevee_init": "hub_action"
+   }
+  }
+ ]
+}
