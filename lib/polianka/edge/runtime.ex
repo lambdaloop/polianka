@@ -1171,10 +1171,10 @@ defmodule Polianka.Edge.Runtime do
     Enum.reduce(Map.values(st.sessions), st, fn s, st ->
       with true <- s["status"] in @live and s["home"] == nil and s["role"] not in ["manager", "root"],
            true <- s["access_pending_restart"] != true,
-           %{} = mgr <- adopted_manager(st, s["topic"]),
+           shared = shared_runs(st, s),
            %{run: run} when is_binary(run) <- safe_info(m, s["id"]),
-           true <- shared_run?(run, mgr) do
-        Logger.warning("edge runtime: #{s["id"]} runs in the manager's daemon (#{run}); moving it to its own home and sandbox")
+           true <- Enum.any?(shared, &(Path.expand(run) == Path.expand(&1))) do
+        Logger.warning("edge runtime: #{s["id"]} runs in a shared daemon (#{run}); moving it to its own home and sandbox")
         st = update(st, s["id"], %{"access_pending_restart" => true, "access_now" => true})
         restart_when_idle(st, s["id"])
       else
@@ -1186,11 +1186,20 @@ defmodule Polianka.Edge.Runtime do
   @doc false
   def shared_run?(run, mgr), do: is_binary(mgr["run"]) and Path.expand(run) == Path.expand(mgr["run"])
 
-  # a child of an adopted topic runs its own daemon (child_home/2); native sessions share default_run
-  defp own_daemon?(st, s, opts) do
-    s["home"] == nil and s["role"] not in ["manager", "root"] and opts[:run] != default_run(st) and
-      match?(%{}, adopted_manager(st, s["topic"])) and opts[:run] != adopted_manager(st, s["topic"])["run"]
+  # run dirs a child must not share: the edge default daemon, and its adopted manager's
+  defp shared_runs(st, s) do
+    case adopted_manager(st, s["topic"]) do
+      %{"run" => r} -> [default_run(st), r]
+      _ -> [default_run(st)]
+    end
   end
+
+  # a child (adopted or native topic) runs its own daemon (child_home/2); managers share default_run
+  defp own_daemon?(st, s, opts) do
+    child?(s) and is_binary(opts[:run]) and opts[:run] not in shared_runs(st, s)
+  end
+
+  defp child?(s), do: s["home"] == nil and s["role"] not in ["manager", "root"]
 
   # Root.Server routes answers it does not deliver itself (actions/access/recovery/sandbox asks) here
   defp root_handler(rt), do: {__MODULE__, :root_handler_send, [rt]}
@@ -1342,6 +1351,7 @@ defmodule Polianka.Edge.Runtime do
       cond do
         s["home"] -> {s["home"], s["run"] || default_run(st)}
         mgr -> child_home(mgr, s)
+        child?(s) -> child_home(%{"home" => edge_home(st)}, s)
         true -> {o[:home] || Path.join(st.root, "home"), s["run"] || default_run(st)}
       end
     File.mkdir_p!(home)
@@ -1364,7 +1374,7 @@ defmodule Polianka.Edge.Runtime do
   and jcode session files are copied over, so it keeps its jcode session.
   """
   def child_home(mgr, s) do
-    home = Path.join([mgr["home"], "sessions", "polianka", s["id"], "jcode", "home"])
+    home = child_home_path(mgr["home"], s)
     File.mkdir_p!(home)
     seed_home(mgr["home"], home)
     move_shared_state(mgr["home"], home, s["id"])
@@ -1412,6 +1422,22 @@ defmodule Polianka.Edge.Runtime do
       _ -> o
     end
   end
+
+  defp edge_home(st), do: st.o[:home] || Path.join(st.root, "home")
+
+  # a session's daemon run dir without side effects (for tmp cleanup grouping)
+  defp run_of(st, s) do
+    cond do
+      s["run"] -> s["run"]
+      not child?(s) -> default_run(st)
+      mgr = adopted_manager(st, s["topic"]) -> short_run(child_home_path(mgr["home"], s))
+      true -> short_run(child_home_path(edge_home(st), s))
+    end
+  end
+
+  defp child_home_path(base, s), do: Path.join([base, "sessions", "polianka", s["id"], "jcode", "home"])
+
+  defp with_runs(st), do: for(s <- Map.values(st.sessions), do: Map.put(s, "run", run_of(st, s)))
 
   defp adopted_manager(st, topic) do
     Enum.find_value(st.sessions, fn {_, m} ->
@@ -2216,9 +2242,9 @@ defmodule Polianka.Edge.Runtime do
   # A finished session's private sandbox tmp (<run>/tmp) goes once no live session uses its
   # run dir: reap the daemon first (its process must have exited), then delete, in a task.
   defp clean_tmp_after(st, s, why) do
-    run = s["run"] || default_run(st)
+    run = run_of(st, s)
     if st.o[:tmp_cleanup] != false and
-         TmpCleanup.run_idle?(Map.values(st.sessions), run, default_run(st)) do
+         TmpCleanup.run_idle?(with_runs(st), run, default_run(st)) do
       reap = st.o[:reap] || (&Polianka.Jcode.Daemon.reap/1)
       background(fn -> reap.(run); TmpCleanup.clean_all([run], why) end)
     end
@@ -2227,7 +2253,7 @@ defmodule Polianka.Edge.Runtime do
   # boot: runs whose sessions all finished before the restart
   defp boot_tmp_sweep(st) do
     if st.o[:tmp_cleanup] != false do
-      runs = TmpCleanup.idle_runs(Map.values(st.sessions), default_run(st))
+      runs = TmpCleanup.idle_runs(with_runs(st), default_run(st))
       if runs != [], do: background(fn -> TmpCleanup.clean_all(runs, "boot sweep") end)
     end
   end
