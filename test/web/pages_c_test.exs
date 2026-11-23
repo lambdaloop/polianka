@@ -148,4 +148,16 @@ defmodule PoliankaWeb.PagesCTest do
     paths = Enum.map(PoliankaWeb.Router.__routes__(), & &1.path)
     for p <- ~w(/t/:tid/subagents /t/:tid/digest /admin /prompts /prompts/:hash), do: assert(p in paths)
   end
+
+  test "digest survives non-map stored answers" do
+    evs = [
+      ev(1, "ask.created", "which GPU?", %{"id" => "a1"}),
+      ev(2, "ask.answered", nil, %{"ask" => "a1", "answer" => "A100"}),
+      ev(3, "ask.answered", nil, %{"ask" => "zz", "answer" => ["x"]}),
+      ev(4, "ask.answered", nil, %{"ask" => "zz2", "answer" => %{"answers" => ["a"], "option" => %{"id" => 1}}})
+    ]
+
+    d = PagesC.build(evs, %{}, nil)
+    assert inspect(d) =~ "A100"
+  end
 end
