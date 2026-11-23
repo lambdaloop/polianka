@@ -1136,7 +1136,7 @@
   {
    "name": "hub_send",
    "label": "Message session",
-   "description": "Message any session in this topic by name (\"manager\" = the topic manager); it acts on it and can reply the same way. as: follow_up (default) | steer. model/thinking (your descendants only) switch its model first (text optional then). A session Lili stopped is not woken by this (the message is kept as context) unless lili_asked is true.",
+   "description": "Message any session in this topic by name (\"manager\" = the topic manager) to ask, answer, hand off or share a finding it needs; it acts on it and can reply the same way. Status goes in your report (hub_status, report_update), never also in a message. as: steer (default, interleaved with its steps) | follow_up (after its turn). model/thinking (your descendants only) switch its model first (text optional then). A session Lili stopped is not woken by this (the message is kept as context) unless lili_asked is true.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -1148,7 +1148,7 @@
      },
      "as": {
       "type": "string",
-      "description": "follow_up | steer"
+      "description": "steer (default: it sees the message at its next step, or starts a turn when idle) | follow_up (only after its current turn ends)"
      },
      "model": {
       "type": "string",
@@ -1237,7 +1237,7 @@
   {
    "name": "contact_parent",
    "label": "Contact parent",
-   "description": "Reach your parent. reason: message (a question/request for the parent agent to act on; it replies via hub_send) | blocked (a report for Lili: say exactly what would unblock you) | fyi (report) | done (your report has its result line; report.json is derived from it; then stop). turn_kind: housekeeping for a turn with no news (the topic view hides it). Don't wait or poll afterwards.",
+   "description": "Reach your parent. reason: message (a question/request for the parent agent to act on; it replies via hub_send) | blocked (a report for Lili: say exactly what would unblock you) | fyi (report) | done (your report has its result line; report.json is derived from it; then stop). turn_kind: housekeeping for a turn with no news (the topic view hides it). Don't retell it in a hub_send; don't wait or poll afterwards.",
    "parameters": {
     "type": "object",
     "properties": {
