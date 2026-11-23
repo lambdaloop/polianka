@@ -376,6 +376,16 @@ defmodule PoliankaWeb.SessionLive do
     assign(socket, shown: ids)
   end
 
+  defp think_sums(entries) do
+    for e <- entries, to_string(g(e, :kind)) == "thinking" do
+      text = to_string(g(g(e, :body) || %{}, :text) || g(e, :text) || "")
+      if PoliankaWeb.SessionLive.ThinkSum.line(text) == nil,
+        do: PoliankaWeb.SessionLive.ThinkSum.ensure(text, PoliankaWeb.SessionLive.ThinkSum.dom_key(text))
+    end
+
+    :ok
+  end
+
   defp reorder_reset(socket) do
     socket
     |> stream(:entries, [], reset: true)
@@ -387,6 +397,7 @@ defmodule PoliankaWeb.SessionLive do
     entries = PoliankaWeb.Read.Timeline.merge(entries, socket.assigns.cards, complete: first? and g(page, :cursor) == nil, open_last: first?)
     {paired, socket} = pair(entries, socket, page)
     socket = Enum.reduce(paired, socket, &stream_insert(&2, :entries, &1, limit: -@max_dom))
+    think_sums(entries)
     socket = assign(socket, cache_us: cache_track(socket.assigns.cache_us, entries))
     top = entries |> Enum.map(&g(&1, :ord)) |> Enum.reject(&is_nil/1) |> Enum.max(fn -> socket.assigns.top end)
     top = if socket.assigns.top && top && socket.assigns.top > top, do: socket.assigns.top, else: top
@@ -589,6 +600,7 @@ defmodule PoliankaWeb.SessionLive do
         entries = PoliankaWeb.Read.Timeline.merge(entries, socket.assigns.cards, complete: g(page, :cursor) == nil, newest: false)
         {paired, socket} = pair(entries, shown(socket, entries), page)
         socket = paired |> Enum.reverse() |> Enum.reduce(socket, &stream_insert(&2, :entries, &1, at: 0))
+        think_sums(entries)
         socket = assign(socket, cache_us: cache_track(socket.assigns.cache_us, entries))
         lo = card_lo(entries, g(page, :cursor))
         lo = if is_number(socket.assigns.card_lo) and is_number(lo), do: min(lo, socket.assigns.card_lo), else: lo
@@ -768,6 +780,9 @@ defmodule PoliankaWeb.SessionLive do
       do: {:noreply, socket |> load_latest() |> then(fn s -> if Enum.any?(s.assigns.pending, &(&1.idem == idem)), do: put_pending(s, %{idem: idem, state: :unconfirmed}), else: s end)},
       else: {:noreply, socket}
   end
+
+  # a thinking block's one-line summary landed (ThinkSum): the page swaps it into the row's summary
+  def handle_info({:think_sum, key, line}, socket), do: {:noreply, push_event(socket, "think_sum", %{key: key, line: line})}
 
   def handle_info({:live_tick, nid}, socket), do: {:noreply, if(nid == socket.assigns.nid, do: live_tick(socket), else: socket)}
   # legacy shape without a node id: only this page's own Session.Server sends it

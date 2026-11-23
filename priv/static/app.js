@@ -342,3 +342,10 @@
 // Folded .md blocks on cards (details.mdx[data-src]): load the rendered text the first time one opens.
 document.addEventListener('toggle',function(e){var d=e.target;if(!d.matches||!d.matches('details.mdx[data-src]')||!d.open||d.dataset.loaded)return;d.dataset.loaded='1';var b=d.querySelector('.mdx-body');fetch(d.dataset.src).then(function(r){if(!r.ok)throw r.status;return r.text()}).then(function(h){if(b)b.innerHTML=h}).catch(function(){d.dataset.loaded='';if(b)b.innerHTML='<span class="small muted">not uploaded yet</span>'})},true);
 document.addEventListener('click',function(e){var c=e.target.closest&&e.target.closest('[data-mdclose]');if(!c)return;var d=c.closest('details');if(d){d.open=false;d.scrollIntoView({block:'nearest'})}});
+
+// thinking rows: the Haiku one-line summary arrives after the row rendered (ThinkSum)
+window.addEventListener("phx:think_sum", (e) => {
+  const {key, line} = e.detail || {};
+  if (!key || !line) return;
+  document.querySelectorAll(`.tsum[data-tsum="${key}"]`).forEach((el) => { el.textContent = line; });
+});

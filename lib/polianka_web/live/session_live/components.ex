@@ -48,9 +48,9 @@ defmodule PoliankaWeb.SessionLive.Components do
       <% @kind == "assistant_text" -> %>
         <div class="entry assistant" id={@id} data-ts={@ts}>{Md.html(@text)}<.imgs list={g(@body, :images)} /></div>
       <% @kind == "thinking" -> %>
-        <details class={"entry thinking#{if !@q, do: " plain"}"} id={@id} data-ts={@ts} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])} open={!@q}>
-          <summary>💭 Thought for a moment <span class="tiny">({String.length(@text)} chars)</span></summary>
-          <pre>{@text}</pre>
+        <details class="entry thinking" id={@id} data-ts={@ts} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
+          <summary>💭 <span class="tsum" data-tsum={PoliankaWeb.SessionLive.ThinkSum.dom_key(@text)}>{PoliankaWeb.SessionLive.ThinkSum.shown(@text)}</span></summary>
+          <pre class="tfull">{@text}</pre>
         </details>
       <% @kind == "tool_call" -> %>
         <.tool_row :if={!g(@e, :_job)} id={@id} ts={@ts} tool={@tool} text={@text} res={@res} pop={tool_pop(@nid, @e, @tool)} />
