@@ -1218,7 +1218,7 @@ defmodule Polianka.Session.Server do
           else: d
     if st == :idle, do: kick_follow_up(d), else: (write_state(d, st); {:keep_state, d})
   end
-  defp frame(%{"ev" => "frame_dropped", "reply_to" => r} = ev, st, d) when r != nil do
+  defp frame(%{"ev" => "frame_dropped", "reply_to" => r}, _st, d) when r != nil do
     cond do
       r == Map.get(d, :hist_req) -> {:keep_state, d |> Map.put(:hist_req, nil) |> run_gated()}
       true -> {:keep_state, d}
@@ -1472,13 +1472,19 @@ defmodule Polianka.Session.Server do
     case Map.get(d, :inflight, []) do
       [] -> d
       _ ->
-        case (try do Conn.request(d.conn, %{req: "get_history", session_id: d.jsid}) catch :exit, e -> {:error, e} end) do
+        # only a recent tail of the stored record: a full get_history can pass the 16 MB frame cap
+        req = %{req: "peek_session", session_id: d.jsid, limit: recover_limit(length(Map.get(d, :inflight, [])))}
+        case (try do Conn.request(d.conn, req) catch :exit, e -> {:error, e} end) do
           {:ok, id} -> Map.put(d, :recover_req, id)
           # no history to check: deliver again (at least once beats losing her message)
           _ -> requeue_inputs(d, [], :no_history)
         end
     end
   end
+
+  @doc false
+  # messages to read back when recovering n unconfirmed inputs: their replies and notices sit between them
+  def recover_limit(n) when is_integer(n), do: min(max(40, n * 8), 400)
 
   @doc false
   # inflight inputs not found among the history's recent user messages (each history message matches once)
@@ -1555,7 +1561,7 @@ defmodule Polianka.Session.Server do
     checked = saved["adopt_checked"] == true or Map.get(d, :adopt_checked) == true
     d = Map.put(d, :adopt_checked, checked)
     if d.adopted and not checked and d.conn != nil and is_binary(d.jsid) do
-      case Conn.request(d.conn, %{req: "get_history", session_id: d.jsid}) do
+      case Conn.request(d.conn, %{req: "peek_session", session_id: d.jsid, limit: 20}) do
         {:ok, id} -> Map.put(d, :adopt_req, id)
         _ -> d
       end
