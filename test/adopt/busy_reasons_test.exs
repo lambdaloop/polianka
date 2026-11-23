@@ -50,4 +50,14 @@ defmodule Polianka.Adopt.BusyReasonsTest do
     assert env["POLIANKA_ADOPT_RELAUNCH"] == "1" and env["HOME"] == "/h"
     assert Polianka.Adopt.relaunch_env(nil)["POLIANKA_ADOPT_RELAUNCH"] == "1"
   end
+  @tag :tmp_dir
+  test "a live interactive root's step-aside marker is read, a dead one ignored", %{tmp_dir: dir} do
+    f = Path.join(dir, "root-aside.json")
+    File.write!(f, JSON.encode!(%{"pid" => String.to_integer(System.pid()), "mode" => "root"}))
+    assert %{"mode" => "root"} = Polianka.Adopt.aside(%{home: dir})
+    File.write!(f, JSON.encode!(%{"pid" => 999_999_999, "mode" => "aside"}))
+    assert Polianka.Adopt.aside(%{home: dir}) == nil
+    File.rm!(f)
+    assert Polianka.Adopt.aside(%{home: dir}) == nil
+  end
 end

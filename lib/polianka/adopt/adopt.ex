@@ -90,7 +90,7 @@ defmodule Polianka.Adopt do
            :ok <- Lock.take(lock, gen, t.lock) |> ok_or(:lock) do
         # our lock is in place before the signal: the root's release() then
         # leaves it (pid/gen mismatch), so no shadow sees a free lock
-        case stop_root(root, opts) do
+        case stop_root(root, opts, t) do
           :ok -> after_stop(t, rt, rec, picks, mgr, opts, switch_deadline(opts, dl))
           {:error, why} -> undo.({:stop_root_failed, why})
         end
@@ -210,6 +210,8 @@ defmodule Polianka.Adopt do
          :ok <- TsTopic.update_rows(t.folder, t.entry, rows),
          :ok <- accepted(Runtime.handle(rt, %{"op" => "drop_lock", "topic" => topic})),
          :ok <- Lock.release(rec["lock"], rec["gen"]),
+         # out of the transient phases before any root starts: a waiting terminal (root-aside.json) starts on "released"
+         :ok <- save(t, Map.put(rec, "phase", "released")),
          {:ok, pid} <- relaunch_unless_held(t, rec, opts, dl) do
       File.rm(adopt_file(t))
       {:ok, pid}
@@ -361,7 +363,45 @@ defmodule Polianka.Adopt do
 
   # SIGTERM the exact process (pid + start time re-checked right before), wait
   # `term_ms`, then SIGKILL the same process; every kill's exit status checked
-  defp stop_root(nil, _), do: :ok
+  defp stop_root(nil, _, _), do: :ok
+  defp stop_root(root, opts, t) do
+    # an interactive root that can step aside (polianka-jcode writes root-aside.json): SIGUSR2 tears it
+    # down and re-execs it in place, so Lili's terminal stays and attaches to our daemon afterwards
+    rpid = root["pid"]
+
+    case aside(t) do
+      %{"pid" => ^rpid, "mode" => "root"} ->
+        pid = rpid
+        with :ok <- signal(root, "USR2") do
+          case wait_aside(t, root, deadline(timeout_ms: max(opts[:term_ms] || @term_ms, 15_000))) do
+            :ok -> :ok
+            :timeout ->
+              Logger.warning("adopt #{t.slug}: root #{pid} did not step aside, stopping it")
+              stop_root(root, opts)
+          end
+        end
+      _ -> stop_root(root, opts)
+    end
+  end
+
+  @doc false
+  # the step-aside marker of an interactive root, when its process is alive
+  def aside(t) do
+    case TsTopic.read_json(Path.join(t.home, "root-aside.json")) do
+      {:ok, %{"pid" => pid} = m} when is_integer(pid) -> if TsTopic.live_pid(pid), do: m
+      _ -> nil
+    end
+  end
+
+  defp wait_aside(t, root, dl) do
+    cond do
+      not same?(root) -> :ok
+      match?(%{"mode" => m} when m in ["aside", "attached"], aside(t)) -> :ok
+      past?(dl) -> :timeout
+      true -> Process.sleep(100); wait_aside(t, root, dl)
+    end
+  end
+
   defp stop_root(root, opts) do
     with :ok <- signal(root, "TERM") do
       case wait_exit(root, deadline(timeout_ms: opts[:term_ms] || @term_ms)) do
@@ -454,9 +494,11 @@ defmodule Polianka.Adopt do
 
   defp launch_root(t, rec, opts, dl) do
     r =
-      case {opts[:ts_launch], rec["root"]} do
-        {f, _} when is_function(f, 2) -> f.(t.folder, t.slug)
-        {_, nil} -> :no_root
+      case {opts[:ts_launch], rec["root"], aside(t)} do
+        {f, _, _} when is_function(f, 2) -> f.(t.folder, t.slug)
+        # a terminal that stepped aside (or watches the hub's daemon) resumes the root itself, same pid
+        {_, _, %{"pid" => pid, "mode" => m}} when m in ["aside", "attached"] -> {:ok, pid}
+        {_, nil, _} -> :no_root
         _ -> relaunch_recorded(t, rec["root"])
       end
     case r do

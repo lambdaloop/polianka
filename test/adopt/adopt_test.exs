@@ -227,11 +227,12 @@ defmodule Polianka.AdoptTest do
   end
 
   test "adopt of a live session with another home is refused; code_change adds the new state", _c do
-    a = %{"op" => "adopt", "session" => "x1", "topic" => "tz", "home" => "/tmp/h1", "cwd" => "/tmp", "jsid" => "j1"}
+    base = Path.join(System.tmp_dir!(), "pe-adopt-h-#{System.unique_integer([:positive])}")
+    a = %{"op" => "adopt", "session" => "x1", "topic" => "tz", "home" => Path.join(base, "h1"), "cwd" => System.tmp_dir!(), "jsid" => "j1"}
     assert %{"accepted" => true} = Runtime.handle(:adopt_rt, a)
     Process.sleep(100)
     assert %{"accepted" => true, "dup" => true} = Runtime.handle(:adopt_rt, a)
-    assert %{"accepted" => false} = Runtime.handle(:adopt_rt, %{a | "home" => "/tmp/h2"})
+    assert %{"accepted" => false} = Runtime.handle(:adopt_rt, %{a | "home" => Path.join(base, "h2")})
     assert {:ok, st} = Runtime.code_change(2, %{o: [], sessions: %{}}, nil)
     assert st.runtimes == %{} and st.locks == %{}
   end
