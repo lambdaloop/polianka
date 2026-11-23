@@ -762,11 +762,46 @@ defmodule Polianka.Core.ToolHandler.Tools do
   def build("hub_list", a, ctx) do
     ss = Db.where(ctx.proj, "sessions", &(&1["topic"] == ctx.topic))
     ss = if a["scope"] in ["children", nil], do: Enum.filter(ss, &(&1["parent"] == ctx.session)), else: ss
-    ss = ss |> Enum.sort_by(& &1["id"]) |> Enum.map(&Map.take(&1, ~w(id name status status_detail parent)))
-    ok([], ss |> Enum.map(&"#{&1["name"]} (#{&1["id"]}) #{&1["status"]}") |> Enum.join("\n") |> default("No sessions."), %{"sessions" => ss})
+    jobs = live_jobs(ctx)
+    ss = ss |> Enum.sort_by(& &1["id"]) |> Enum.map(&(Map.take(&1, ~w(id name status status_detail parent)) |> Map.put("jobs", Map.get(jobs, &1["id"], []))))
+    line = fn x ->
+      js = Enum.map_join(x["jobs"], ", ", &"#{&1["name"]} (#{&1["status"]})")
+      "#{x["name"]} (#{x["id"]}) #{x["status"]}" <> if(js == "", do: "", else: " · jobs: " <> js)
+    end
+    ok([], ss |> Enum.map(line) |> Enum.join("\n") |> default("No sessions."), %{"sessions" => ss})
   end
 
+
   def build(tool, _a, _ctx), do: {:error, "unknown tool #{tool}"}
+
+  @live_job ~w(running idle queued spawned starting working waiting)
+  # session id -> live job rows (swarm workers, bg tasks, sub-agents) from the projection's subagents table,
+  # the same rows the hub's jobs view shows
+  @doc false
+  def live_jobs(ctx) do
+    Db.where(ctx.proj, "subagents", &(&1["topic"] in [nil, ctx.topic] and &1["deleted"] in [0, nil, false] and to_string(&1["status"]) in @live_job))
+    |> Enum.group_by(&(&1["node"] || &1["session"]))
+    |> Map.new(fn {node, rs} ->
+      {node, rs |> Enum.sort_by(&to_string(&1["id"])) |> Enum.map(&job_row/1)}
+    end)
+  end
+
+  defp job_row(r) do
+    id = to_string(r["id"])
+    name = r["name"] || r["label"] || swarm_name(id) || id
+    task = r["task_label"] || r["task"]
+    %{"id" => id, "kind" => r["kind"], "status" => to_string(r["status"]),
+      "name" => if(is_binary(task) and task != "" and task != name, do: "#{name} · #{String.slice(task, 0, 60)}", else: name)}
+  end
+
+  defp swarm_name("swarm:session_" <> rest) do
+    case Regex.run(~r/^([a-z][a-z0-9-]*)_\d+_[0-9a-f]+$/, rest) do
+      [_, n] -> n
+      _ -> nil
+    end
+  end
+
+  defp swarm_name(_), do: nil
 
   # R22 (root.ts assumeEligible/makeAssumption): Lili away + a recommendation -> proceed on an assumption
   defp assume?(a, ctx) do
