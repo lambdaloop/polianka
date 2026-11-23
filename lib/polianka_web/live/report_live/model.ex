@@ -458,12 +458,25 @@ defmodule PoliankaWeb.ReportLive.Model do
     end
   end
 
-  @doc "Last chat messages: [%{you, text, ts}]."
+  @doc """
+  Last chat messages: [%{you, note, text, ts}]. User rows go through the session page's
+  `Notes.user_split`, so harness notices (background tasks, presence refreshes, [polianka] lines)
+  become muted `note` lines and only Lili's own text stays a "you" bubble.
+  """
   def chat(raw) do
     for e <- get(raw, :chat) || [], body = if(is_map(e["body"]), do: e["body"], else: %{}),
-        text = to_string(body["text"] || e["text"] || ""), String.trim(text) != "" do
-      %{you: e["kind"] == "user", text: text, ts: e["ts"] || body["ts"]}
+        text = to_string(body["text"] || e["text"] || ""), String.trim(text) != "",
+        m <- chat_rows(e["kind"] == "user", text, body, e["entry_id"] || e["id"], e["ts"] || body["ts"]) do
+      m
     end
+  end
+
+  defp chat_rows(false, text, _body, _id, ts), do: [%{you: false, note: false, text: text, ts: ts}]
+
+  defp chat_rows(true, text, body, id, ts) do
+    {notes, rest} = PoliankaWeb.SessionLive.Notes.user_split(text, body, id)
+    ns = for n <- notes, s = one(n[:summary] || n[:label]), do: %{you: false, note: true, text: s, ts: ts}
+    if String.trim(rest) == "", do: ns, else: ns ++ [%{you: true, note: false, text: rest, ts: ts}]
   end
 
   @doc "Nav position: this report among the topic's sessions that have one, sidebar order."

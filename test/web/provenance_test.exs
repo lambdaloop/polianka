@@ -59,4 +59,16 @@ defmodule PoliankaWeb.SessionLive.ProvenanceTest do
       end
     end
   end
+
+  test "report chat: notices become muted note lines, only Lili's text is a you bubble" do
+    raw = %{chat: [
+      %{"kind" => "user", "id" => "x1", "body" => %{"text" => @bg1, "actor" => "human"}},
+      %{"kind" => "user", "id" => "x2", "body" => %{"text" => "<system-reminder>\n<polianka_presence>Lili is PRESENT</polianka_presence>\n</system-reminder>please redo the figure", "actor" => "human"}},
+      %{"kind" => "assistant", "body" => %{"text" => "on it"}}]}
+    rows = PoliankaWeb.ReportLive.Model.chat(raw)
+    assert Enum.count(rows, & &1.you) == 1
+    assert [%{you: true, text: "please redo the figure"}] = Enum.filter(rows, & &1.you)
+    assert Enum.count(rows, & &1.note) >= 2
+    refute Enum.any?(rows, &(&1.you and &1.text =~ "Background task"))
+  end
 end
