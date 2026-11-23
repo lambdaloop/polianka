@@ -90,7 +90,7 @@ defmodule Polianka.Adopt.TsTopic do
     {home, jsid} = if is_binary(sf), do: {Path.dirname(Path.dirname(sf)), Path.basename(sf, ".json")}, else: {nil, nil}
     %{id: row["id"], name: row["name"], role: row["role"], parent: row["parent"], mode: row["mode"],
       status: row["status"], status_reason: row["status_reason"], harness: row["harness"] || row["kind"],
-      model: row["model"], thinking: row["thinking"], access: row["access"], cwd: row["cwd"],
+      model: row["model"], thinking: row["thinking"], access: row["access"], cwd: row["cwd"], cost: row["cost_usd"],
       home: home, jsid: jsid, session_file: sf, daemon_pid: home && jsid && daemon_pid(home, jsid)}
   end
 

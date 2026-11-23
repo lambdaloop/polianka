@@ -71,17 +71,19 @@ defmodule Polianka.Adopt do
          :ok <- pi_switch_in(folder, slug, opts),
          {:ok, t} <- list(folder, slug, opts),
          picks = pick(t, opts),
-         :ok <- if(picks == [] and manager(t, opts) == nil, do: {:error, :no_adoptable_sessions}, else: :ok),
-         ids = Enum.map(picks, & &1.id),
+         :ok <- if(picks == [] and pi_pick(t, opts) == [] and manager(t, opts) == nil, do: {:error, :no_adoptable_sessions}, else: :ok),
+         ids = Enum.map(picks ++ pi_pick(t, opts), & &1.id),
          {:ok, t} <- wait_idle(folder, slug, opts, watch_ids(t, ids), dl),
          picks = pick(t, opts),
+         pis = pi_pick(t, opts),
          mgr = manager(t, opts),
          {:ok, root} <- verify_root(t, opts) do
       topic = opts[:topic] || t.entry["topic_id"]
       gen = Lock.new_gen()
       lock = TsTopic.lock_path(t.folder, t.entry["topic_id"])
       rec = %{"phase" => "stopping", "topic" => topic, "gen" => gen, "lock" => lock, "root" => root,
-              "sessions" => Enum.map(picks, &%{"id" => &1.id, "jsid" => &1.jsid, "home" => &1.home}), "at" => System.os_time(:millisecond)}
+              "sessions" => Enum.map(picks, &%{"id" => &1.id, "jsid" => &1.jsid, "home" => &1.home}) ++
+                Enum.map(pis, &%{"id" => &1.id, "from" => "pi", "home" => Polianka.Pi.Child.home(t.home, &1.id)}), "at" => System.os_time(:millisecond)}
       # "run": the manager daemon's run dir, so `polianka-jcode <slug>` (and /topic) attach a TUI to it
       rec = if mgr, do: Map.put(rec, "manager", %{"id" => mgr.id, "jsid" => mgr.jsid, "home" => mgr.home, "run" => run_dir(opts, mgr.home)}), else: rec
       undo = fn why -> undo_prestop(t, rt, topic, lock, gen); {:error, why} end
@@ -91,7 +93,7 @@ defmodule Polianka.Adopt do
         # our lock is in place before the signal: the root's release() then
         # leaves it (pid/gen mismatch), so no shadow sees a free lock
         case stop_root(root, opts, t) do
-          :ok -> after_stop(t, rt, rec, picks, mgr, opts, switch_deadline(opts, dl))
+          :ok -> after_stop(t, rt, rec, picks, pis, mgr, opts, switch_deadline(opts, dl))
           {:error, why} -> undo.({:stop_root_failed, why})
         end
       else
@@ -100,12 +102,11 @@ defmodule Polianka.Adopt do
     end
   end
 
-  defp after_stop(t, rt, rec, picks, mgr, opts, dl) do
+  defp after_stop(t, rt, rec, picks, pis, mgr, opts, dl) do
     %{"topic" => topic, "gen" => gen, "lock" => lock} = rec
-    ids = Enum.map(picks, & &1.id)
-    all = picks ++ List.wrap(mgr)
+    ids = Enum.map(picks ++ pis, & &1.id)
     res =
-      with :ok <- wait_gone(Enum.map(all, & &1.daemon_pid), dl) |> ok_or(:daemons),
+      with :ok <- wait_gone(Enum.map(picks ++ List.wrap(mgr), & &1.daemon_pid), dl) |> ok_or(:daemons),
            # the dying root's heartbeat may have rewritten the lock with its own
            # info: take it back from exactly that holder, anyone else won a race
            :ok <- Lock.take(lock, gen, t.lock) |> ok_or(:lock_lost),
@@ -113,6 +114,10 @@ defmodule Polianka.Adopt do
            {:ok, t2} <- list(t.folder, t.slug, opts),
            :ok <- (case TsTopic.busy(t2, watch_ids(t2, ids)) do m when m == %{} -> :ok; m -> {:error, {:busy_after_stop, m}} end),
            :ok <- save(t, %{rec | "phase" => "adopting"}),
+           # pi children become jcode children now (the root, the registry's other writer, is down): seeded, not started
+           :ok <- convert_pi(t2, Enum.filter(pis, &(&1.id in Enum.map(t2.sessions, fn s -> s.id end)))),
+           {:ok, t2} <- list(t.folder, t.slug, opts),
+           all = pick(t2, Keyword.put(opts, :only, ids)) ++ List.wrap(mgr),
            :ok <- adopt_all(t2, rt, topic, ids, mgr, opts),
            {:ok, res} <- wait_live(rt, Enum.map(all, & &1.id), dl, Enum.map(all, &%{id: &1.id, jsid: &1.jsid, home: &1.home, role: &1.role || "worker"})),
            _ = if(mgr, do: Switch.take_pending_model(mgr.home)),
@@ -263,6 +268,19 @@ defmodule Polianka.Adopt do
         s.id != t.root_session and
         (opts[:only] == nil or s.id in opts[:only])
     end)
+  end
+
+  # pi children (harness pi, not complete/stopped): converted to jcode children at switch time (Polianka.Pi.Child)
+  defp pi_pick(t, opts) do
+    Enum.filter(t.sessions, fn s ->
+      s.harness == "pi" and is_binary(s.cwd) and s.status not in ~w(complete stopped) and s.id != t.root_session and
+        (opts[:only] == nil or s.id in opts[:only])
+    end)
+  end
+
+  defp convert_pi(_t, []), do: :ok
+  defp convert_pi(t, pis) do
+    TsTopic.update_rows(t.folder, t.entry, Map.new(pis, &{&1.id, Polianka.Pi.Child.convert(t.home, &1)}))
   end
 
   # The root's own jcode session as the topic's manager (jcode-root.ts): home = the
