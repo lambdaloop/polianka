@@ -62,6 +62,8 @@ defmodule Polianka.Watches.Watch do
   defp schedule(st) do
     d = max(0, (st.w["checks"]["next_at"] || now(st)) - now(st))
     Process.send_after(self(), :check, d)
+    # heartbeat: the Hub keeps the latest state to restart this watch if it crashes or stops checking
+    GenServer.cast(st.hub, {:beat, self(), st.w})
   end
 
   @impl true
