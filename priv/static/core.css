@@ -2861,3 +2861,9 @@ dialog.cdlg.rp-diffdlg{width:min(980px,96vw);max-width:96vw;max-height:90vh}
 #inbox .nd-ans{flex:none;max-width:12em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #inbox .nd-undo{flex:none;font-size:12.5px}
 #inbox .btn.sm{padding:1px 7px;font-size:12px}
+
+/* stale claim uses (spec 1.6) */
+.ov-stale{margin:10px 0 0}
+.ov-stale .ov-sl{margin:2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ov-stale .ov-sl a{color:inherit}
+.p-used{margin-top:6px}

@@ -99,6 +99,9 @@ defmodule PoliankaWeb.ReportLive.Model do
     checks = Enum.filter(get(raw, :checks) || [], &is_map/1)
     commits = attach_checks(commits, checks)
     asks_by = Map.new(get(raw, :asks) || [], &{&1["id"], &1})
+    raw = if is_map(raw), do: Map.put(raw, :links, links(raw)), else: raw
+    names = Map.new(Enum.filter(get(raw, :sessions) || [], &is_map/1), &{&1["id"], &1["name"] || &1["id"]})
+    used_by = (get(raw, :links) || []) |> Enum.group_by(& &1.head)
 
     decisions =
       for b <- by.(["decision"]) do
@@ -149,7 +152,7 @@ defmodule PoliankaWeb.ReportLive.Model do
       as_of: as_of, result_at: res_at, stale: !!(res_line && res_at && newest && newest > res_at), cost: s["cost_usd"], confidence: conf,
       mode: s["mode"], n_changed: Enum.count(blocks, chg), n_revs: length(revs), revisions: revs,
       figures: fblocks ++ derived_figs, extra_figures: extra_figs,
-      cl: Enum.filter(fitems, &(&1.kind == "result")),
+      cl: for(it <- fitems, it.kind == "result", do: put_in(it.cl[:used_by], for(l <- used_by[it.id] || [], do: "#{names[l.from] || "a session"} uses v#{l.claim_v}"))),
       feed: Enum.reject(fitems, &(&1.id in pins or &1.kind == "result")), pinned: Enum.filter(fitems, &(&1.id in pins and &1.kind != "result")),
       n_feed_posts: Enum.count(fitems, &(&1.kind == "post")), n_feed_results: Enum.count(fitems, &(&1.kind == "result")),
       n_feed_reports: Enum.count(fitems, &(&1.kind == "report")),
@@ -679,6 +682,13 @@ defmodule PoliankaWeb.ReportLive.Model do
        end) ++
         for(s <- sessions, nid != nil and s["parent"] == nid, do: %{rel: "started", name: name.(s), id: s["id"]})
 
+    lk = links(raw)
+    sname = fn id -> (s = Enum.find(sessions, &(&1["id"] == id))) && name.(s) || "a session" end
+    connected =
+      connected ++
+        for(l <- lk, nid != nil and l.from == nid, do: %{rel: "uses", name: "#{l.title} v#{l.claim_v} · #{sname.(l.to)}", id: l.to}) ++
+        for(l <- lk, nid != nil and l.to == nid, do: %{rel: "used by", name: "#{sname.(l.from)} (v#{l.claim_v} of #{l.title})", id: l.from})
+
     watches = Enum.filter(get(raw, :watches) || [], &is_map/1)
     intents = Enum.filter(get(raw, :intents) || [], &is_map/1)
 
@@ -692,7 +702,9 @@ defmodule PoliankaWeb.ReportLive.Model do
         if(node["status_reason"] == "errored" or node["status"] == "errored" or node["last_turn_outcome"] == "errored",
           do: [%{at: node["last_turn_at"] || node["updated_at"], text: "turn errored",
                  res: if(node["status"] in ~w(working idle done complete), do: "recovered", else: nil)}],
-          else: [])
+          else: []) ++
+        for(l <- lk, nid != nil and l.from == nid, PoliankaWeb.ReportLive.Links.stale?(l),
+          do: %{at: l.at, text: PoliankaWeb.ReportLive.Links.stale_line(l), res: "from #{sname.(l.to)}"})
 
     jobs = watches |> Enum.map(fn w -> s = if is_map(w["spec"]), do: w["spec"], else: %{}; length(List.wrap(s["jobs"])) end) |> Enum.sum()
     subs = Enum.count(intents, &(&1["action"] == "compute_submit"))
@@ -701,6 +713,9 @@ defmodule PoliankaWeb.ReportLive.Model do
     %{choices: Enum.sort_by(choices, &(&1.at || ""), :desc), connected: connected,
       problems: Enum.sort_by(problems, &(&1.at || ""), :desc), compute: compute}
   end
+
+  @doc "This topic's `uses` links (spec 1.6), from the topic-wide results and posts in raw."
+  def links(raw), do: get(raw, :links) || PoliankaWeb.ReportLive.Links.uses(get(raw, :topic_results) || [], get(raw, :topic_posts) || [])
 
   defp get(m, k) when is_map(m), do: Map.get(m, k, Map.get(m, Atom.to_string(k)))
   defp get(_, _), do: nil
