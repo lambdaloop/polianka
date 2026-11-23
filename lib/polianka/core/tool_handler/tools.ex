@@ -505,7 +505,11 @@ defmodule Polianka.Core.ToolHandler.Tools do
     q = String.downcase(quote)
     folder = g(Db.get(ctx.proj, "topics", ctx.topic), "folder") || ctx.cwd || "/"
     raw = (if is_list(a["extra_paths"]), do: a["extra_paths"], else: []) |> Enum.map(&String.trim(to_string(&1))) |> Enum.reject(&(&1 == ""))
-    extra = Enum.map(raw, &(Path.expand(&1, folder) |> String.trim_trailing("/")))
+    _ = folder
+    # delegation.ts:61-64: absolute folders only, >= 3 levels deep, never home or a mount root
+    extra = Enum.map(raw, &String.trim_trailing(&1, "/"))
+    valid_extra = Polianka.Core.ToolHandler.Starts.routine_roots(raw, System.get_env("HOME"), List.wrap(ctx[:mounts]))
+    bad_extra = Enum.reject(extra, &(&1 in valid_extra))
     unquoted =
       Enum.zip(extra, raw) |> Enum.reject(fn {abs, r} ->
         r = String.trim_trailing(r, "/")
@@ -516,6 +520,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
     cond do
       not root?(ctx) -> {:error, "hub_delegate: hub_delegate is the manager's tool"}
       ctx[:actor] != "human" and not human_asked?(ctx, ~r/\S/) -> {:error, "hub_delegate: delegation is only created in a turn Lili started (she must say it to you). Next: ask her to tap \"Let the manager decide these\" on a card or in the topic settings."}
+      length(names) > 20 -> {:error, "hub_delegate: delegation.sessions: up to 20 session names"}
+      not (is_nil(a["extra_paths"]) or is_list(a["extra_paths"])) or length(raw) > 10 -> {:error, "hub_delegate: delegation.extra_paths: up to 10 absolute folders"}
+      bad_extra != [] -> {:error, "hub_delegate: delegation.extra_paths: #{hd(bad_extra)} must be an absolute folder at least 3 levels deep (no .., globs, ~, home or a mount root)"}
       names == [] -> {:error, "hub_delegate: sessions: the names of the sessions she named (a topic-wide delegation is set by her in Settings)"}
       (unknown = Enum.reject(names, &find_session(ctx, &1))) != [] -> {:error, "hub_delegate: unknown session(s): #{Enum.join(unknown, ", ")}"}
       unquoted != [] -> {:error, "hub_delegate: extra_paths: her quote must mention #{Enum.join(unquoted, ", ")} (a path she did not name is never added). Ask her which folders she means, then pass her words in quote."}
