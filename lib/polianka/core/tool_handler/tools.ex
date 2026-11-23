@@ -819,7 +819,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
     if host == nil do
       {:ok, :recorded}
     else
-      cmd = %{"op" => "rpc", "session" => sid, "topic" => ctx.topic, "rpc" => %{"type" => as, "message" => msg}}
+      # actor "agent": a session's message is never Lili's input (no input.received, no naming relay)
+      cmd = %{"op" => "rpc", "session" => sid, "topic" => ctx.topic, "actor" => "agent", "from" => ctx[:session_id],
+              "rpc" => %{"type" => as, "message" => msg}}
       # durable on core and delivered once; a message waits up to a day for an offline host
       case EdgeCore.command(host, "msg:" <> ctx.key, cmd, 86_400_000, edge_core()) do
         {:ok, _} -> {:ok, if(edge_up(host) == :ok, do: :delivered, else: :queued)}

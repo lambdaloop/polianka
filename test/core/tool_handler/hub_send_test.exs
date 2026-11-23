@@ -48,7 +48,7 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
     kid = child(h)
     r = call(h, 2, "hub_send", %{"to" => "kid", "text" => "please rebase"}, @root)
     assert r["ok"], inspect(r)
-    assert_receive {:pushed, %{"t" => "cmd", "cmd" => %{"op" => "rpc", "session" => ^kid, "rpc" => %{"type" => "follow_up", "message" => m}}}}
+    assert_receive {:pushed, %{"t" => "cmd", "cmd" => %{"op" => "rpc", "session" => ^kid, "actor" => "agent", "rpc" => %{"type" => "follow_up", "message" => m}}}}
     assert m =~ "please rebase"
     assert m =~ "[from "
     # a resent tool call (same req id) is not delivered twice
