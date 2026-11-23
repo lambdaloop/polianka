@@ -28,7 +28,7 @@ defmodule Polianka.Root.ServerTest do
     ap = fn e -> send(s, {:appended, "t", [%{"type" => "ledger.appended", "payload" => %{"kind" => "entry", "entry" => e}}]}) end
     ap.(a)
     ap.(%{"id" => "L2", "type" => "agreement", "text" => "use sqlite", "supersedes" => "L1"})
-    assert_receive {:delivered, "kid1", text, "follow_up"}, 2_000
+    assert_receive {:delivered, "kid1", text, "steer"}, 2_000
     assert text =~ "[polianka override] Lili overrode your assumption L1"
     assert text =~ "Decision now (L2): use sqlite."
     assert text =~ ~s(You noted meanwhile: "wiring the schema")
