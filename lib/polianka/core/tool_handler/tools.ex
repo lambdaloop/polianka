@@ -806,7 +806,39 @@ defmodule Polianka.Core.ToolHandler.Tools do
     ok([], ss |> Enum.map(line) |> Enum.join("\n") |> default("No sessions."), %{"sessions" => ss})
   end
 
+  # hub_view_cookie: a ≤1 h read-only `_polianka_elixir` cookie for this session's own look at the
+  # live hub (playwright scripts read PE_COOKIE); PoliankaWeb.ViewOnly refuses every write with it.
+  # The audit event never carries the cookie itself.
+  def build("hub_view_cookie", a, ctx) do
+    now = System.os_time(:second)
+    mins = a["minutes"]
+    mins = if is_integer(mins) and mins > 0, do: min(mins, 60), else: 60
+
+    case safe_mint(ctx.session, now + mins * 60, now) do
+      {:ok, c} ->
+        Logger.info("view_cookie.issued viewer=#{ctx.session} topic=#{ctx.topic} exp=#{c["expires_at"]}")
+        p = %{"viewer" => ctx.session, "topic" => ctx.topic, "exp" => c["exp"], "expires_at" => c["expires_at"], "read_only" => true}
+
+        ok([ev(ctx, 0, "view_cookie.issued", p, "read-only hub view until #{c["expires_at"]}")],
+           "Read-only hub view cookie (until #{c["expires_at"]}, GET only; writes answer \"read-only view\").\n" <>
+             "export PE_COOKIE='#{c["cookie"]}' PE_BASE='#{c["base_url"]}'\n" <>
+             "cookie name #{c["name"]}; scripts/live_ui_check.sh, click_check.py, overlap_check.py, broken_images.py read PE_COOKIE.",
+           c)
+
+      {:error, e} ->
+        {:error, "hub_view_cookie: #{e}"}
+    end
+  end
+
   def build(tool, _a, _ctx), do: {:error, "unknown tool #{tool}"}
+
+  defp safe_mint(viewer, exp, now) when is_binary(viewer) do
+    {:ok, PoliankaWeb.ViewOnly.mint(viewer, exp, now)}
+  rescue
+    e -> {:error, Exception.message(e)}
+  end
+
+  defp safe_mint(_, _, _), do: {:error, "no session id"}
 
   @live_job ~w(running idle queued spawned starting working waiting)
   # session id -> live job rows (swarm workers, bg tasks, sub-agents) from the projection's subagents table,

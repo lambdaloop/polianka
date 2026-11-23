@@ -4,7 +4,15 @@ defmodule PoliankaWeb.RequireLogin do
 
   def init(o), do: o
 
-  def call(conn, _) do
+  # view cookies (hub_view_cookie): PoliankaWeb.ViewOnly drops expired ones and refuses writes first
+  def call(conn, o) do
+    case PoliankaWeb.ViewOnly.call(conn, []) do
+      %{halted: true} = c -> c
+      c -> check(c, o)
+    end
+  end
+
+  defp check(conn, _) do
     cond do
       get_session(conn, :user) && PoliankaWeb.Account.valid?(get_session(conn, :live_socket_id)) ->
         conn
