@@ -194,20 +194,12 @@ defmodule Polianka.Watches.Hub do
 
     st = restore_outbox(st, rows, wake_rows, t)
 
-    {n, st} =
-      rows
-      |> Enum.filter(&((&1["state"] || "armed") == "armed" and not Map.has_key?(st.armed, &1["id"])))
-      |> Enum.reduce({0, st}, fn row, {n, st} ->
-        w = Core.from_row(row, t)
-
-        case start_watch(st, w, []) do
-          {:ok, pid} -> {n + 1, track(st, w, pid)}
-          _ -> {n, st}
-        end
-      end)
-
-    {:reply, {:ok, n}, st}
+    {counts, st} = carryover(st, rows, t)
+    st = Map.put(st, :carryover, counts)
+    {:reply, {:ok, counts.started}, st}
   end
+
+  def do_call(:carryover, _from, st), do: {:reply, Map.get(st, :carryover), st}
 
   def do_call({:lookup, id_or_name}, _from, st) do
     hit =
@@ -537,6 +529,49 @@ defmodule Polianka.Watches.Hub do
 
   defp start_watch(st, w, extra) do
     DynamicSupervisor.start_child(st.dsup, {Watch, [w: w, hub: st.name, cfg: st.cfg] ++ extra})
+  end
+
+  # Every armed projection row becomes a running v3 watch or is closed visibly: a pre-v3 (TS-era) row is
+  # re-registered in v3 shape (same id, owner, name; its spec normalized), a row that cannot run (bad spec,
+  # past max_runtime, duplicate name, start failure) gets watch.removed plus a CLOSED wake to its owner.
+  # Nothing is left armed in the projection without a process, so Jobs and hub_watches agree.
+  defp carryover(st, rows, t) do
+    zero = %{started: 0, converted: 0, closed: 0, failed: 0, ids: %{converted: [], closed: [], failed: []}}
+
+    rows
+    |> Enum.filter(&((&1["state"] || "armed") == "armed" and not Map.has_key?(st.armed, &1["id"])))
+    |> Enum.sort_by(&{&1["created_at"] || "", &1["id"]})
+    |> Enum.reduce({zero, st}, fn row, {c, st} ->
+      taken = MapSet.new(st.armed, fn {_, a} -> a.name end)
+
+      case Core.carryover(row, t, min_every: st.cfg.min_every, taken: taken) do
+        {:ok, w, converted?} ->
+          if converted?, do: emit(st, "watch.registered", w["owner"], w, "watch #{w["name"]} carried over to v3")
+
+          case start_watch(st, w, []) do
+            {:ok, pid} ->
+              c = %{c | started: c.started + 1}
+              c = if converted?, do: bump(c, :converted, w["id"]), else: c
+              {c, track(st, w, pid)}
+
+            e ->
+              Logger.warning("watch carryover: #{w["id"]} did not start: #{inspect(e, limit: 5)}")
+              {bump(c, :failed, w["id"]), close(st, w, "could not be restarted after the hub restart (#{inspect(e, limit: 3)})")}
+          end
+
+        {:close, w, why} ->
+          {bump(c, :closed, w["id"]), close(st, w, why)}
+      end
+    end)
+  end
+
+  defp bump(c, k, id), do: c |> Map.update!(k, &(&1 + 1)) |> update_in([:ids, k], &[id | &1])
+
+  defp close(st, w, why) do
+    reason = "closed at hub restart: " <> why
+    emit(st, "watch.removed", w["owner"], %{"watch" => w["id"], "reason" => reason, "by" => "system"}, "watch #{w["name"]} closed")
+    {:noreply, st} = do_cast({:queue_wake, w, "closed", reason <> ". Re-register it with hub_watch if you still need it.", nil}, st)
+    st
   end
 
   defp emit(st, type, node, payload, takeaway) do
