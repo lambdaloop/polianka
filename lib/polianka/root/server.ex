@@ -284,7 +284,11 @@ defmodule Polianka.Root.Server do
       case route do
         {:manager, t, how} -> deliver_async(st, {:answer, ask["id"]}, st.root_sid, t, how)
         {:child, sid, t} -> deliver_async(st, {:answer, ask["id"]}, sid, t, "follow_up")
-        {:hold, sid, t} -> save(%{st | held: st.held ++ [%{"session" => sid, "ask" => ask["id"], "text" => t}]})
+        # C31: the edge queues it on the session's after-restart inputs (no handler: kept here)
+        {:hold, sid, t} ->
+          if f = st.o[:handler],
+            do: (run_task(fn -> cb(f, [{:handler, :hold, Map.put(ask, "session", sid), %{"text" => t}}]) end); st),
+            else: save(%{st | held: st.held ++ [%{"session" => sid, "ask" => ask["id"], "text" => t}]})
         {:unknown, sid} -> Logger.info("root #{st.topic}: answer for unknown session #{sid} kept"); st
         {:handler, _, _, _} = h -> (if f = st.o[:handler], do: run_task(fn -> cb(f, [h]) end)); st
       end

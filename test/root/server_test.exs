@@ -309,7 +309,9 @@ defmodule Polianka.Root.ServerTest do
     assert {:hold, "c2", "t\nX"} =
              Server.deliver_answer(s, %{"id" => "a3", "session" => "c2", "gate" => %{"module" => "m"}}, "t", %{},
                %{children: %{"c2" => %{"restart_pending" => true}}, extra: fn :module_gate, _, _ -> "X" end})
-    assert [%{"ask" => "a3"}] = Server.state(s).held
+    # C31: with a handler, the held answer goes to the edge (the session's after-restart inputs)
+    assert_receive {:handled, :hold}, 1_000
+    assert Server.state(s).held == []
     assert {:handler, :actions, _, _} = Server.deliver_answer(s, %{"id" => "a4", "irreversible_class" => "action"}, "t", %{})
     assert_receive {:handled, :actions}, 1_000
     assert {:unknown, "zz"} = Server.deliver_answer(s, %{"id" => "a5", "session" => "zz"}, "t", %{})

@@ -1192,6 +1192,17 @@ defmodule Polianka.Edge.Runtime do
       match?(%{}, adopted_manager(st, s["topic"])) and opts[:run] != adopted_manager(st, s["topic"])["run"]
   end
 
+  @doc false
+  def hold_for_restart(st, sid, text) do
+    s = st.sessions[sid]
+    cond do
+      not is_binary(text) or text == "" -> st
+      s["access_pending_restart"] == true -> update(st, sid, %{"after_restart" => (s["after_restart"] || []) ++ [text]})
+      live?(st, sid) -> m = mod(st); run(st, fn -> m.send_message(sid, text) end); st
+      true -> st
+    end
+  end
+
   # Root.Server routes answers it does not deliver itself (actions/access/recovery/sandbox asks) here
   defp root_handler(rt), do: {__MODULE__, :root_handler_send, [rt]}
 
@@ -1205,6 +1216,8 @@ defmodule Polianka.Edge.Runtime do
     c = %{"actor" => "human", "via" => ans["via"] || "web", "session" => sid}
     cond do
       st.sessions[sid] == nil -> Logger.info("edge runtime: #{kind} answer for unknown session #{inspect(sid)}"); st
+      # C31: an answer for a session whose host restart waits on its turn rides the restart
+      kind == :hold -> hold_for_restart(st, sid, ans["text"])
       kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "request" ->
         access_request_answered(st, sid, ask, ans, c)
       # G31/C41: start cards are core's (Tools.start_card_followups); never set_access the parent
@@ -2114,7 +2127,7 @@ defmodule Polianka.Edge.Runtime do
       m = mod(st)
       root = st.roots[s["topic"]]
       ask = Map.merge(%{"id" => a["ask"], "session" => s["id"]}, a["ask_record"] || %{})
-      kids = st.sessions |> Map.values() |> Enum.filter(&(&1["topic"] == s["topic"])) |> Map.new(&{&1["id"], %{}})
+      kids = routing_children(st.sessions, s["topic"])
       # an action card is owned by the topic's Actions.Server (its outcome is the one message);
       # any other ask (not open there) takes the normal answer path
       actions = Hosts.actions(s["topic"])
@@ -2134,6 +2147,13 @@ defmodule Polianka.Edge.Runtime do
   catch
     :exit, _ -> :error
   end
+
+  @doc """
+  C31 (TS restartPending): the topic's sessions for `AskRouting`, each with `restart_pending`
+  while an access change waits for its turn to end (the answer is held until the restart).
+  """
+  def routing_children(sessions, topic),
+    do: sessions |> Map.values() |> Enum.filter(&(&1["topic"] == topic)) |> Map.new(&{&1["id"], %{"restart_pending" => &1["access_pending_restart"] == true}})
 
   defp deliver_answer(m, s, root, ask, text, a, kids) do
     begin = fn ->
