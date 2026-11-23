@@ -5,6 +5,7 @@ defmodule PoliankaWeb.SessionLive.Components do
   alias PoliankaWeb.SessionLive.{Md, Notes}
 
   @doc "DOM id of a transcript entry (stable: stream inserts with the same id update in place)."
+  def entry_dom_id(%{_dom: d}) when is_binary(d), do: d
   def entry_dom_id(e), do: "e-" <> String.replace(to_string(g(e, :entry_id) || g(e, :id)), ~r/[^A-Za-z0-9_-]/, "_")
 
   attr :e, :map, required: true
@@ -36,6 +37,12 @@ defmodule PoliankaWeb.SessionLive.Components do
 
     ~H"""
     <%= cond do %>
+      <% @kind == "pend" -> %>
+        <div class={["entry user pend", "pend-#{g(@e, :state)}"]} id={@id} data-idem={g(@e, :idem)}><div class="bubble"><div class="who tiny">Lili<time class="muted pend-state"> · {case g(@e, :state) do
+              :failed -> "not sent"
+              :unconfirmed -> "not confirmed"
+              _ -> if g(@e, :mode) == :follow_up, do: "queued", else: "sending…"
+            end}</time></div>{Md.html(@text)}<span :if={g(@e, :state) not in [:sending, nil]} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
       <% @kind == "card" -> %>
         <.chat_card id={@id} c={@e} />
       <% @kind == "user" and elem(@hs, 0) == [] -> %>
