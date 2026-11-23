@@ -271,4 +271,37 @@ defmodule PoliankaWeb.SessionLiveTest do
       assert get(conn, path).status == 200, path
     end
   end
+
+  defp bubbles(lv, s), do: render(lv) |> String.split(s) |> length() |> Kernel.-(1)
+
+  test "dblstream: one assistant copy at every step of a streamed reply, and after a reconnect", %{conn: conn} do
+    :persistent_term.put({StubRead, :extra}, [%{entry_id: "4b", ord: 4, kind: "user", text: "q"}])
+    {:ok, lv, _} = live(conn, "/n/n1")
+    d = fn t -> Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "text_delta", "text" => t}}) end
+    d.("Zeta ")
+    Process.sleep(150)
+    assert bubbles(lv, "Zeta") == 1
+    # deltas still buffered in LiveText when a page (re)connects must not show twice
+    d.("Omega ")
+    {:ok, lv2, _} = live(conn, "/n/n1")
+    Process.sleep(150)
+    for v <- [lv, lv2] do
+      assert bubbles(v, "Zeta") == 1
+      assert bubbles(v, "Omega") == 1
+    end
+    d.("Kappa")
+    Process.sleep(150)
+    for v <- [lv, lv2], do: assert(bubbles(v, "Kappa") == 1)
+    Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "text_done"}})
+    Process.sleep(150)
+    for v <- [lv, lv2], do: assert(bubbles(v, "Zeta") == 1)
+    :persistent_term.put({StubRead, :extra}, [%{entry_id: "4b", ord: 4, kind: "user", text: "q"}, %{entry_id: "6", ord: 6, kind: "assistant_text", text: "Zeta Omega Kappa"}])
+    for v <- [lv, lv2], do: send(v.pid, {:events, [%{node: "n1"}]})
+    Process.sleep(100)
+    for v <- [lv, lv2], do: assert(bubbles(v, "Zeta") == 1)
+    Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "turn_done"}})
+    Process.sleep(150)
+    {:ok, lv3, _} = live(conn, "/n/n1")
+    for v <- [lv, lv2, lv3], do: assert(bubbles(v, "Zeta") == 1)
+  end
 end

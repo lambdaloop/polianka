@@ -709,6 +709,8 @@ defmodule PoliankaWeb.SessionLive do
   # live text arrives coalesced on "live:<nid>" (LiveText); the raw sources ({:stream, nid, ev} on "node:",
   # {:ext_stream, ...} on "stream:<tid>", which a page from before a hot load may still get) are LiveText's.
   def handle_info({:live, nid, :chunk, t}, socket) when is_binary(t), do: {:noreply, if(nid == socket.assigns.nid, do: live_add(socket, t), else: socket)}
+  def handle_info({:live, nid, :chunk, o, t}, socket) when is_binary(t) and is_integer(o),
+    do: {:noreply, if(nid == socket.assigns.nid, do: live_chunk(socket, o, t), else: socket)}
   def handle_info({:live, nid, :reset}, socket), do: {:noreply, if(nid == socket.assigns.nid, do: live_clear(socket), else: socket)}
   def handle_info({:live, nid, :done}, socket), do: {:noreply, if(nid == socket.assigns.nid, do: live_done(socket), else: socket)}
   def handle_info({:live_wait, nid, n}, socket), do: {:noreply, if(nid == socket.assigns.nid, do: live_wait(socket, n), else: socket)}
@@ -781,7 +783,20 @@ defmodule PoliankaWeb.SessionLive do
 
     socket
     |> stream_insert(:live, %{id: "lc#{seq}", t: t})
-    |> assign(live: :on, live_ms: System.monotonic_time(:millisecond), live_stalled: false, partial: nil)
+    |> assign(live: :on, live_ms: System.monotonic_time(:millisecond), live_stalled: false, partial: nil,
+      live_len: (socket.assigns[:live_len] || 0) + byte_size(t))
+  end
+
+  # a chunk at byte offset `o` of the current message: drop the part a replay already showed (no doubled text)
+  defp live_chunk(socket, o, t) do
+    have = if socket.assigns[:live] == :on, do: socket.assigns[:live_len] || 0, else: 0
+    skip = have - o
+
+    cond do
+      skip <= 0 -> live_add(socket, t)
+      skip >= byte_size(t) -> socket
+      true -> live_add(socket, binary_part(t, skip, byte_size(t) - skip))
+    end
   end
 
   @doc false
@@ -789,7 +804,7 @@ defmodule PoliankaWeb.SessionLive do
     socket
     |> ensure_live()
     |> stream(:live, [], reset: true)
-    |> assign(live: nil, live_stalled: false, live_top: nil, partial: nil)
+    |> assign(live: nil, live_stalled: false, live_top: nil, partial: nil, live_len: 0)
   end
 
   defp live_done(socket) do

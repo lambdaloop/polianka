@@ -7,7 +7,7 @@ defmodule PoliankaWeb.SessionLive.LiveText do
   relayed from a TS root), keeps the text so far in an ETS row (`get/1`: a reconnecting or newly opened
   page replays it), and every #{60} ms broadcasts only what was appended, on `"live:<nid>"`:
 
-    * `{:live, nid, :chunk, text}`: appended text (coalesced deltas)
+    * `{:live, nid, :chunk, offset, text}`: appended text (coalesced deltas) starting at byte `offset`
     * `{:live, nid, :reset}`: a new assistant message starts, drop the shown text
     * `{:live, nid, :done}`: the message ended; the page keeps it until the committed entry arrives (H29)
 
@@ -130,7 +130,8 @@ defmodule PoliankaWeb.SessionLive.LiveText do
     # text after a finished message is a new one: the pages drop the old copy first
     st = if state == :new, do: (pub(n, :reset); st), else: st
     :ets.insert(@table, {n, text <> d, :on, now()})
-    st = %{st | buf: Map.update(st.buf, n, [d], &[d | &1])}
+    # each chunk carries the byte offset it starts at: a page that replayed `get/1` skips what it already has
+    st = %{st | buf: Map.update(st.buf, n, {byte_size(text), [d]}, fn {o, l} -> {o, [d | l]} end)}
     if st.timer, do: st, else: %{st | timer: Process.send_after(self(), :flush, @flush_ms)}
   end
 
@@ -157,11 +158,13 @@ defmodule PoliankaWeb.SessionLive.LiveText do
   defp flush_one(st, n) do
     case Map.pop(st.buf, n) do
       {nil, _} -> st
-      {b, rest} -> pub(n, {:chunk, IO.iodata_to_binary(Enum.reverse(b))}); %{st | buf: rest}
+      {{o, b}, rest} -> pub(n, {:chunk, o, IO.iodata_to_binary(Enum.reverse(b))}); %{st | buf: rest}
+      {b, rest} when is_list(b) -> pub(n, {:chunk, IO.iodata_to_binary(Enum.reverse(b))}); %{st | buf: rest}
     end
   end
 
   defp pub(n, {:chunk, t}), do: Phoenix.PubSub.broadcast(Polianka.PubSub, topic(n), {:live, n, :chunk, t})
+  defp pub(n, {:chunk, o, t}), do: Phoenix.PubSub.broadcast(Polianka.PubSub, topic(n), {:live, n, :chunk, o, t})
   defp pub(n, op), do: Phoenix.PubSub.broadcast(Polianka.PubSub, topic(n), {:live, n, op})
 
   # ------------------------------------------------------------------ subscriptions
