@@ -61,10 +61,18 @@ if "core" in roles do
           s
       end
 
-  config :polianka, PoliankaWeb.Endpoint,
-    server: true,
-    http: [ip: {0, 0, 0, 0}, port: port],
-    secret_key_base: secret
+  # Listen address and TLS (row 9): POLIANKA_BIND (default 0.0.0.0) and
+  # POLIANKA_TLS_CERT + POLIANKA_TLS_KEY for direct https.
+  {:ok, ip} = :inet.parse_address(String.to_charlist(System.get_env("POLIANKA_BIND", "0.0.0.0")))
+  cert = System.get_env("POLIANKA_TLS_CERT")
+  key = System.get_env("POLIANKA_TLS_KEY")
+
+  listen =
+    if cert && key,
+      do: [https: [ip: ip, port: port, certfile: cert, keyfile: key], http: false],
+      else: [http: [ip: ip, port: port]]
+
+  config :polianka, PoliankaWeb.Endpoint, [server: true, secret_key_base: secret] ++ listen
 end
 
 # Edge link (spec §9): an edge connects to core's /ws/edge with the host pairing token.

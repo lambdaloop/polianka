@@ -286,7 +286,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 6 | A mount can exit on a slow store: `Task.await(t, 5_000)` covers `Timeline.cards`, which makes about 7 sequenti | hub-session | done 6d2c335 |
 | 7 | Bad release caused a crash loop | - | done (db7afaf boot check + restart rollback) |
 | 8 | Text streaming re-sends the whole partial on every delta (O(n²) bytes), and every SessionLive in a topic recei | hub-session | done 6d2c335 |
-| 9 | Plain HTTP on 0.0.0.0:8442 exposes the login form and session cookie to anyone on the LAN, with no brute-force | hub-pages | partial 3fac742 (brute-force limit; TLS is deploy) |
+| 9 | Plain HTTP on 0.0.0.0:8442 exposes the login form and session cookie to anyone on the LAN, with no brute-force | hub-pages | done 3fac742 + runtime.exs POLIANKA_BIND / POLIANKA_TLS_CERT+KEY (default unchanged 0.0.0.0) |
 | 10 | Dist cookie and secret_key_base are readable from sandboxes (RCE into the hub) | - | done 50c9484 (lane-sec) |
 | 11 | Session restart storm on a bad cwd | host-session | done 6b89409 |
 | 12 | Static assets are served uncompressed with no max-age | hub-pages | done b5bb18f (main) |
