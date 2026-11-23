@@ -209,6 +209,11 @@
     if (stampQ) return;
     for (var i = 0; i < ms.length; i++) if (ms[i].addedNodes.length) { stampQ = true; requestAnimationFrame(function () { stampQ = false; stamp(); }); return; }
   }).observe(document.documentElement, { childList: true, subtree: true });
+  // the session page's job list: jobs.js asks this hook to open it; the LiveView renders #jobs-dlg and keeps it fresh
+  Hooks.JobsHost = {
+    mounted: function () { window.plkJobsHost = this; },
+    destroyed: function () { if (window.plkJobsHost === this) window.plkJobsHost = null; }
+  };
   window.PoliankaHooks = Hooks;
   function boot() {
     if (!window.LiveView || !window.Phoenix) return;
