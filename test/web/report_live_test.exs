@@ -44,7 +44,9 @@ defmodule PoliankaWeb.ReportLiveTest do
     assert [%{mark: "inferred", confidence: "high"}] = m.claims
     assert [%{blob: @sha}] = m.extra_figures
     # commits moved out of the "more" chips into the Development section (step 7)
-    assert Enum.map(m.more, & &1.id) == ~w(assumptions notdone now findings numbers notes)
+    # Done when lives in Development only (spec R10)
+    assert Enum.map(m.more, & &1.id) == ~w(assumptions notdone findings numbers notes)
+    assert Enum.map(m.done_when, & &1["state"]) == ~w(done open)
     assert [%{"sha" => "abcdef1234", "msg" => "fix", "led" => []}] = m.commits
     assert m.n_revs == 2
   end

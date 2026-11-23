@@ -2807,3 +2807,14 @@ dialog.cdlg.rp-diffdlg{width:min(980px,96vw);max-width:96vw;max-height:90vh}
 .rp-diffdlg .rp-diffbar .p-x{margin-left:auto}
 .rp-diffpre{font-size:12px;line-height:1.45;overflow:auto;max-height:76vh;white-space:pre;margin:0}
 .rp-diffpre .da{color:#3fb950}.rp-diffpre .dd{color:#f85149}.rp-diffpre .dn{color:var(--muted)}.rp-diffpre .dh{font-weight:600}
+
+/* Done when (spec 1.2): Development section, below Commits */
+.rp-dw{margin:10px 0 6px}
+.rp-dw .dw{display:flex;gap:8px;align-items:baseline;padding:4px 0;font-family:var(--serif,Georgia,serif);font-size:15px}
+.rp-dw .dw-m{width:1.1em;flex:none;color:var(--muted)}
+.rp-dw .dw-done .dw-m{color:var(--accent,#2a7)}
+.rp-dw .dw-t{flex:1 1 auto;min-width:0}
+.rp-dw .dw-dropped .dw-t{text-decoration:line-through;color:var(--muted)}
+.rp-dw .dw-need{margin-left:8px;font-variant:small-caps;font-size:12px;letter-spacing:.04em;color:var(--muted);font-family:system-ui,sans-serif}
+.rp-dw .dw-n{flex:0 1 40%;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rp-dw .rp-access{margin:6px 0 0}
