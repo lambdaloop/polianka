@@ -1,0 +1,86 @@
+{
+  "asks": {
+    "version": 3,
+    "sha256": "fc23b72eaf7087f4ec6cb12240fb2332c63f781428c9fae7685ecf139a3fb925"
+  },
+  "base": {
+    "version": 14,
+    "sha256": "f907371f72760aef56b374ea91bf719b0a8ac2794548866f3b32ddebe6538e06"
+  },
+  "build/builder": {
+    "version": 11,
+    "sha256": "c1df21a4a12e5afaa78dc3a83884873a3db093d6c96b5f6c693df5b49d9cda4c"
+  },
+  "build/worker": {
+    "version": 6,
+    "sha256": "eeb3a19179bff79f35c6c62b2e97895eb3b0a7bd651e22b90a18470c34754e2a"
+  },
+  "capture": {
+    "version": 5,
+    "sha256": "4cc29a921dc34136f45467268c37579f0c353a0dc32d2dc0d98d65a0c922d779"
+  },
+  "cycles": {
+    "version": 1,
+    "sha256": "796aeae19f77ae4669b24c59ee9a557241186a2b9dbff235cc9045da3f4b8b4b"
+  },
+  "manager": {
+    "version": 25,
+    "sha256": "9c20b52e73437ab1c1bafc983985c7223f2aa66b7df7d0b9135d49a9136439ea"
+  },
+  "modes/build": {
+    "version": 9,
+    "sha256": "74225ed79a4e672c4e027fe4830e25405ed9c5317edf0e9cd994ef10850d6051"
+  },
+  "modes/ops": {
+    "version": 6,
+    "sha256": "60a71407fc52fc62d40b580bb2217b9fc16ca6732dcc779903a8b898383f110f"
+  },
+  "modes/research": {
+    "version": 11,
+    "sha256": "2733f9faf4d35ad70bc62a8c4cb1ea6434b432ca8670149c2eea446882aebacb"
+  },
+  "modes/studio": {
+    "version": 6,
+    "sha256": "cb425acf558ced3b23d3793507af37c258bc3f65c5324f01e874c1ee8351cf93"
+  },
+  "ops/operator": {
+    "version": 2,
+    "sha256": "06ee73e625171f6f89c5046b7c0cc302378c1e94d8d8e4e635509c3e34dd5ffc"
+  },
+  "overview/base": {
+    "version": 5,
+    "sha256": "8b40de4f8fb483a00fb1eb96989291688e6ff39fbe7e628c00f8e60f55265c32"
+  },
+  "overview/skills": {
+    "version": 1,
+    "sha256": "7419bf32b7d451859ca06f8cfbb9fb6b19638a5e322a6372575c4fdc46606e2e"
+  },
+  "overview/sweep": {
+    "version": 3,
+    "sha256": "b9e8ccf13b81e5ae16eb3a832092985dc71f179669e11757805202b7df26e423"
+  },
+  "overview/triage": {
+    "version": 1,
+    "sha256": "8476d38b6f7b8c1f8bf9c9114189e36930e748d0af2570d419d870cd4b4f91fc"
+  },
+  "research/thread": {
+    "version": 5,
+    "sha256": "65a503e1afb37110d337ca877e69170fe6773d25805a86abe675d6c5ffbae699"
+  },
+  "reviewer": {
+    "version": 3,
+    "sha256": "49aeb564d2fd92505093ebe87fbd78e2705389e594c8c35e5e4706ef1978a826"
+  },
+  "session": {
+    "version": 18,
+    "sha256": "65e0dcdd3221cdaacaccb0ab9e7f2403d3942282727c55043762e14e8977a8db"
+  },
+  "studio/studio": {
+    "version": 4,
+    "sha256": "d2e8ee4cc79ef9a44576e658c57259f86ca26419fe2a179fb789fd490ada20bd"
+  },
+  "treevee/init": {
+    "version": 5,
+    "sha256": "4c9b3816bb86008133160099e2d205d4e798396745d3c4d3c1373b5519fb205f"
+  }
+}

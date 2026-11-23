@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Text-overlap and raw-term check for hub pages (see overlap_check.py). Uses the polianka checkout's pixi env for playwright.
+# Text-overlap and raw-term check for hub pages (see overlap_check.py). Uses this repo's pixi `web` env for playwright.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo="${POLIANKA_REPO:-/groups/karashchuk/home/karashchukl/projects/pi/polianka}"
-exec pixi run --quiet --manifest-path "$repo/hub/pyproject.toml" python "$here/overlap_check.py" "$@"
+pixi="$(command -v pixi || echo "$HOME/.pixi/bin/pixi")"
+exec "$pixi" run --quiet --manifest-path "$here/../pixi.toml" -e web python "$here/overlap_check.py" "$@"

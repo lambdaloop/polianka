@@ -14,7 +14,6 @@ import os
 import sys
 import time
 
-sys.path.insert(0, os.environ.get("POLIANKA_REPO", "/groups/karashchuk/home/karashchukl/projects/pi/polianka") + "/scripts")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 try:

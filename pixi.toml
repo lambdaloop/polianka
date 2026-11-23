@@ -8,3 +8,17 @@ erlang = "*"
 elixir = "*"
 sqlite = "*"
 git = "*"
+
+# Playwright for the browser check scripts (scripts/*_check.sh, broken_images, web_checks, ...).
+# Setup: pixi install -e web && pixi run -e web playwright-install
+[feature.web.dependencies]
+python = "3.12.*"
+
+[feature.web.pypi-dependencies]
+playwright = "*"
+
+[feature.web.tasks]
+playwright-install = "playwright install chromium-headless-shell"
+
+[environments]
+web = { features = ["web"], solve-group = "web" }

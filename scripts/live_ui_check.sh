@@ -26,5 +26,5 @@ else
   [ -n "$CK" ] || { echo "no PE_COOKIE (call hub_view_cookie) and could not mint one via rpc" >&2; exit 2; }
   PE_COOKIE="_polianka_elixir=$CK"; BASE="http://127.0.0.1:$PORT"
 fi
-PY=${PY:-/groups/karashchuk/home/karashchukl/projects/pi/polianka/hub/.pixi/envs/default/bin/python}
+PY=${PY:-$ROOT/.pixi/envs/web/bin/python}  # this repo's pixi web env: pixi install -e web
 PE_COOKIE="$PE_COOKIE" exec "$PY" scripts/live_ui_check.py "$BASE" "$OUT" "$@"

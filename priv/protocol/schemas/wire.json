@@ -1,0 +1,1535 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "wire.json",
+  "title": "PoliankaWire",
+  "definitions": {
+    "HelloFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "hello",
+          "type": "string"
+        },
+        "proto": {
+          "type": "integer"
+        },
+        "token": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "hostname": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "topic": {
+          "$ref": "entities.json#/definitions/Topic"
+        },
+        "gen": {
+          "type": "string"
+        },
+        "last_acked_seq": {
+          "type": "integer"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "ids of live nodes (informational)"
+        }
+      },
+      "required": [
+        "t",
+        "proto",
+        "token",
+        "host",
+        "topic",
+        "gen",
+        "last_acked_seq"
+      ],
+      "additionalProperties": true
+    },
+    "WelcomeFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "welcome",
+          "type": "string"
+        },
+        "hub_seq_high": {
+          "type": "integer"
+        },
+        "server_time": {
+          "type": "string"
+        },
+        "watched": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pending_commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CmdFrame"
+          }
+        }
+      },
+      "required": [
+        "t",
+        "hub_seq_high",
+        "server_time",
+        "watched",
+        "pending_commands"
+      ],
+      "additionalProperties": true
+    },
+    "TopicStateFrame": {
+      "type": "object",
+      "description": "hub → root: the topic's archive state and the hub's per-mode model defaults, sent after welcome (only when archived or there are defaults: none means neither) and whenever either changes (an archived topic keeps working; the TUI shows 'archived').",
+      "properties": {
+        "t": {
+          "const": "topic_state",
+          "type": "string"
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "session_models": {
+          "type": "object",
+          "description": "D46: per-mode defaults for new sessions (overriding the global hub settings): {research|ops|build|studio: {model?: string (fuzzy name or provider/id), thinking?: string}}; the topic's own Topic.settings.session_models wins",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "model": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "thinking": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "archived_sessions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "D53: ids of this topic's archived sessions (hidden from /subs, /enter unless --all)"
+        },
+        "rename": {
+          "type": "object",
+          "description": "hub → root: the topic's current name and title after a rename (web ⋯ → Rename, /topic rename); present only for a topic that was renamed on the hub, sent on rename and after welcome so an offline root catches up. The root keeps `dir` (its folder key) and adopts the name.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "t",
+        "archived"
+      ],
+      "additionalProperties": true
+    },
+    "EventFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "event",
+          "type": "string"
+        },
+        "event": {
+          "$ref": "events.json#/definitions/Envelope"
+        }
+      },
+      "required": [
+        "t",
+        "event"
+      ],
+      "additionalProperties": true
+    },
+    "AckFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "ack",
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "t",
+        "seq"
+      ],
+      "additionalProperties": true
+    },
+    "SnapshotFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "snapshot",
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "session": {
+          "$ref": "entities.json#/definitions/Session"
+        },
+        "transcript_tail": {
+          "type": "array",
+          "items": {
+            "$ref": "entities.json#/definitions/TranscriptEntrySummary"
+          }
+        }
+      },
+      "required": [
+        "t",
+        "node",
+        "session",
+        "transcript_tail"
+      ],
+      "additionalProperties": true
+    },
+    "StreamFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "stream",
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "ts": {
+          "type": "string"
+        },
+        "ev": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "t",
+        "node",
+        "ts",
+        "ev"
+      ],
+      "additionalProperties": true
+    },
+    "WatchFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "watch",
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "node"
+      ],
+      "additionalProperties": true
+    },
+    "UnwatchFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "unwatch",
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "node"
+      ],
+      "additionalProperties": true
+    },
+    "Op": {
+      "type": "string",
+      "enum": [
+        "rpc",
+        "ui_response",
+        "answer_ask",
+        "presence",
+        "spawn",
+        "kill",
+        "pause",
+        "resume",
+        "claim",
+        "release",
+        "ledger",
+        "review_result",
+        "result_update",
+        "request_review",
+        "watch_ctl",
+        "intent_resolve",
+        "handoff",
+        "set_mode",
+        "explore_ctl",
+        "skill_adopt",
+        "skill_write",
+        "skill_resolve",
+        "proposal_resolve",
+        "fetch_local",
+        "transcript_pull",
+        "storage_scan",
+        "storage_delete_local",
+        "set_autonomy",
+        "pause_all",
+        "treevee_new",
+        "edit_doc",
+        "presence_ping",
+        "grant",
+        "studio_pick",
+        "studio_undo",
+        "topic_settings",
+        "relaunch_root",
+        "revert_commit",
+        "recovery_apply",
+        "sandbox_ctl",
+        "doc_get",
+        "delegate",
+        "set_access",
+        "complete_session",
+        "reopen_session",
+        "archive_session",
+        "unarchive_session",
+        "subagent_pull"
+      ]
+    },
+    "CmdFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "cmd",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "gen": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "op": {
+          "$ref": "#/definitions/Op"
+        },
+        "args": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "actor": {
+          "$ref": "entities.json#/definitions/Actor"
+        },
+        "via": {
+          "$ref": "entities.json#/definitions/Via"
+        },
+        "created_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "t",
+        "id",
+        "gen",
+        "op",
+        "args",
+        "actor",
+        "via"
+      ],
+      "additionalProperties": true
+    },
+    "CmdError": {
+      "type": "string",
+      "enum": [
+        "stale_generation",
+        "no_such_node",
+        "claimed",
+        "already_answered",
+        "stale_dialog",
+        "offline_node",
+        "refused",
+        "human_only",
+        "not_supported",
+        "invalid_args",
+        "timeout",
+        "duplicate"
+      ]
+    },
+    "CmdResultFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "cmd_result",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CmdError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {}
+      },
+      "required": [
+        "t",
+        "id",
+        "ok"
+      ],
+      "additionalProperties": true
+    },
+    "QueryFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "query",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string"
+        },
+        "args": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "t",
+        "id",
+        "op",
+        "args"
+      ],
+      "additionalProperties": true
+    },
+    "QueryResultFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "query_result",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "data": {},
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "t",
+        "id",
+        "ok"
+      ],
+      "additionalProperties": true
+    },
+    "BlobOfferFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "blob_offer",
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "mime": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "t",
+        "sha256",
+        "bytes"
+      ],
+      "additionalProperties": true
+    },
+    "BlobWantFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "blob_want",
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "t",
+        "sha256",
+        "offset"
+      ],
+      "additionalProperties": true
+    },
+    "BlobHaveFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "blob_have",
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "t",
+        "sha256",
+        "offset"
+      ],
+      "additionalProperties": true
+    },
+    "PingFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "ping",
+          "type": "string"
+        },
+        "ts": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "t"
+      ],
+      "additionalProperties": true
+    },
+    "PongFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "pong",
+          "type": "string"
+        },
+        "ts": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "t"
+      ],
+      "additionalProperties": true
+    },
+    "ByeFrame": {
+      "type": "object",
+      "properties": {
+        "t": {
+          "const": "bye",
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "reason"
+      ],
+      "additionalProperties": true
+    },
+    "RpcCommand": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "prompt",
+            "steer",
+            "follow_up",
+            "abort",
+            "clear_queue",
+            "set_model",
+            "set_thinking_level",
+            "compact",
+            "get_messages",
+            "get_available_models",
+            "get_state",
+            "get_session_stats"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "modelId": {
+          "type": "string"
+        },
+        "level": {
+          "type": "string"
+        },
+        "customInstructions": {
+          "type": "string"
+        },
+        "streamingBehavior": {
+          "type": "string",
+          "enum": [
+            "steer",
+            "followUp"
+          ]
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": true
+    },
+    "RpcArgs": {
+      "type": "object",
+      "properties": {
+        "rpc": {
+          "$ref": "#/definitions/RpcCommand"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "sha256": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "bytes": {
+                "type": "integer"
+              },
+              "mime": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "sha256",
+              "name"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "rpc"
+      ],
+      "additionalProperties": true
+    },
+    "UiResponseArgs": {
+      "type": "object",
+      "properties": {
+        "dialog_id": {
+          "type": "string"
+        },
+        "response": {
+          "type": "object",
+          "properties": {
+            "value": {},
+            "confirmed": {
+              "type": "boolean"
+            },
+            "cancelled": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "dialog_id",
+        "response"
+      ],
+      "additionalProperties": true
+    },
+    "AnswerAskArgs": {
+      "type": "object",
+      "properties": {
+        "ask": {
+          "type": "string"
+        },
+        "option": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "withdraw": {
+          "type": "boolean"
+        },
+        "access": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "edited Access (option edit on an access card)"
+        },
+        "answers": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "object"
+          },
+          "description": "question set: {question id: {option?, options?, text?}}"
+        },
+        "sha": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "quiet hub P2: the proposal version's sha shown on a start card; a stale one is refused"
+        }
+      },
+      "required": [
+        "ask"
+      ],
+      "additionalProperties": true
+    },
+    "PresenceArgs": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "away",
+            "present",
+            "auto"
+          ]
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": true
+    },
+    "NodeArgs": {
+      "type": "object",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Mode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "node"
+      ],
+      "additionalProperties": true
+    },
+    "ResumeArgs": {
+      "type": "object",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "recovery",
+            "manual"
+          ]
+        },
+        "idle": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "node"
+      ],
+      "additionalProperties": true
+    },
+    "FetchLocalArgs": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "stat_only": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": true
+    },
+    "TranscriptPullArgs": {
+      "type": "object",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_bytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "node"
+      ],
+      "additionalProperties": true
+    },
+    "TranscriptPullData": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "entities.json#/definitions/TranscriptEntrySummary"
+          }
+        },
+        "more": {
+          "type": "boolean"
+        },
+        "leaf_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "entries",
+        "more"
+      ],
+      "additionalProperties": true
+    },
+    "SetAutonomyArgs": {
+      "type": "object",
+      "properties": {
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "level": {
+          "enum": [
+            "hold",
+            "ask",
+            "assume",
+            null
+          ]
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "global"
+          ]
+        }
+      },
+      "required": [
+        "level"
+      ],
+      "additionalProperties": true
+    },
+    "SpawnArgs": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "enum": ["pi", "jcode"]
+        },
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thinking": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "context": {
+          "type": "string",
+          "enum": [
+            "fresh",
+            "fork"
+          ]
+        },
+        "mode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "autonomy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "access": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "proposed Access (D51); default the mode's template"
+        }
+      },
+      "required": [
+        "name",
+        "task"
+      ],
+      "additionalProperties": true
+    },
+    "SetAccessArgs": {
+      "type": "object",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "access": {
+          "type": "object"
+        },
+        "confirm_widen": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "node",
+        "access"
+      ],
+      "additionalProperties": true
+    },
+    "DelegateArgs": {
+      "type": "object",
+      "description": "D41: 'Ask manager' from the web Delegate box. The root delivers it to the manager as a polianka.delegate message; the manager writes the task card and calls hub_spawn.",
+      "properties": {
+        "task": {
+          "type": "string"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Mode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thinking": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "additionalProperties": true
+    },
+    "SandboxCtlArgs": {
+      "type": "object",
+      "description": "core §17.7: on/off/reprobe per node; hold/unsandboxed only for the topic (node null) — the bwrap-unavailable ask's actions",
+      "properties": {
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "op": {
+          "enum": [
+            "on",
+            "off",
+            "reprobe",
+            "hold",
+            "unsandboxed"
+          ]
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "additionalProperties": true
+    },
+    "RecoveryApplyArgs": {
+      "type": "object",
+      "description": "re-apply an approved fix whose commit was interrupted",
+      "properties": {
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "fix"
+          ]
+        },
+        "ref": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "ref"
+      ],
+      "additionalProperties": true
+    },
+    "ExtToHubFrame": {
+      "oneOf": [
+        {
+          "$ref": "#/definitions/HelloFrame"
+        },
+        {
+          "$ref": "#/definitions/EventFrame"
+        },
+        {
+          "$ref": "#/definitions/SnapshotFrame"
+        },
+        {
+          "$ref": "#/definitions/StreamFrame"
+        },
+        {
+          "$ref": "#/definitions/CmdResultFrame"
+        },
+        {
+          "$ref": "#/definitions/QueryFrame"
+        },
+        {
+          "$ref": "#/definitions/BlobOfferFrame"
+        },
+        {
+          "$ref": "#/definitions/PingFrame"
+        },
+        {
+          "$ref": "#/definitions/PongFrame"
+        },
+        {
+          "$ref": "#/definitions/ByeFrame"
+        }
+      ]
+    },
+    "HubToExtFrame": {
+      "oneOf": [
+        {
+          "$ref": "#/definitions/WelcomeFrame"
+        },
+        {
+          "$ref": "#/definitions/TopicStateFrame"
+        },
+        {
+          "$ref": "#/definitions/AckFrame"
+        },
+        {
+          "$ref": "#/definitions/WatchFrame"
+        },
+        {
+          "$ref": "#/definitions/UnwatchFrame"
+        },
+        {
+          "$ref": "#/definitions/CmdFrame"
+        },
+        {
+          "$ref": "#/definitions/QueryResultFrame"
+        },
+        {
+          "$ref": "#/definitions/BlobWantFrame"
+        },
+        {
+          "$ref": "#/definitions/BlobHaveFrame"
+        },
+        {
+          "$ref": "#/definitions/PingFrame"
+        },
+        {
+          "$ref": "#/definitions/PongFrame"
+        }
+      ]
+    },
+    "CompleteSessionArgs": {
+      "type": "object",
+      "description": "D53 complete_session: mark a session complete (✔). when: what to do if it is mid-turn (after_turn = finish the current turn, default; now = abort). children: also complete its live descendants (complete, default) or leave them (keep).",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "when": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "now",
+            "after_turn",
+            null
+          ]
+        },
+        "children": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "complete",
+            "keep",
+            null
+          ]
+        }
+      },
+      "required": [
+        "node"
+      ],
+      "additionalProperties": true
+    },
+    "ReopenSessionArgs": {
+      "type": "object",
+      "description": "D53 reopen_session: reopen a completed session (resumes from the same session file); text = a message to deliver as its next turn (Reopen and send).",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "node"
+      ],
+      "additionalProperties": true
+    },
+    "ArchiveSessionArgs": {
+      "type": "object",
+      "description": "D53 archive_session / unarchive_session: hub-handled (hub-origin session.archived/unarchived); archive only for completed or stopped sessions.",
+      "properties": {
+        "node": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "node"
+      ],
+      "additionalProperties": true
+    }
+  },
+  "x-op-meta": {
+    "rpc": {
+      "q": true,
+      "d": false,
+      "h": false,
+      "note": "Q only for rpc.type in prompt|follow_up"
+    },
+    "ui_response": {
+      "q": false,
+      "d": false,
+      "h": false
+    },
+    "answer_ask": {
+      "q": true,
+      "d": true,
+      "h": true
+    },
+    "presence": {
+      "q": true,
+      "d": false,
+      "h": true
+    },
+    "spawn": {
+      "q": false,
+      "d": false,
+      "h": false
+    },
+    "kill": {
+      "q": false,
+      "d": false,
+      "h": false
+    },
+    "pause": {
+      "q": false,
+      "d": false,
+      "h": false
+    },
+    "resume": {
+      "q": true,
+      "d": false,
+      "h": false
+    },
+    "claim": {
+      "q": false,
+      "d": false,
+      "h": true
+    },
+    "release": {
+      "q": false,
+      "d": false,
+      "h": false
+    },
+    "ledger": {
+      "q": true,
+      "d": true,
+      "h": false
+    },
+    "review_result": {
+      "q": true,
+      "d": true,
+      "h": true
+    },
+    "result_update": {
+      "q": true,
+      "d": true,
+      "h": true
+    },
+    "request_review": {
+      "q": false,
+      "d": false,
+      "h": false
+    },
+    "watch_ctl": {
+      "q": false,
+      "d": false,
+      "h": false,
+      "note": "reset_guard/edit are H"
+    },
+    "intent_resolve": {
+      "q": true,
+      "d": false,
+      "h": true
+    },
+    "handoff": {
+      "q": false,
+      "d": false,
+      "h": true
+    },
+    "set_mode": {
+      "q": true,
+      "d": false,
+      "h": true
+    },
+    "explore_ctl": {
+      "q": false,
+      "d": false,
+      "h": true
+    },
+    "skill_adopt": {
+      "q": true,
+      "d": true,
+      "h": true
+    },
+    "skill_write": {
+      "q": true,
+      "d": true,
+      "h": true
+    },
+    "skill_resolve": {
+      "q": true,
+      "d": true,
+      "h": true
+    },
+    "proposal_resolve": {
+      "q": true,
+      "d": true,
+      "h": true
+    },
+    "fetch_local": {
+      "q": true,
+      "d": false,
+      "h": false
+    },
+    "transcript_pull": {
+      "q": false,
+      "d": false,
+      "h": false
+    },
+    "storage_scan": {
+      "q": false,
+      "d": false,
+      "h": false
+    },
+    "storage_delete_local": {
+      "q": false,
+      "d": false,
+      "h": true
+    },
+    "set_autonomy": {
+      "q": true,
+      "d": false,
+      "h": true
+    },
+    "pause_all": {
+      "q": false,
+      "d": false,
+      "h": true
+    },
+    "treevee_new": {
+      "q": false,
+      "d": false,
+      "h": true
+    },
+    "edit_doc": {
+      "q": true,
+      "d": true,
+      "h": true
+    },
+    "presence_ping": {
+      "q": false,
+      "d": false,
+      "h": true
+    },
+    "grant": {
+      "q": true,
+      "d": true,
+      "h": true
+    },
+    "studio_pick": {
+      "q": false,
+      "d": false,
+      "h": true
+    },
+    "studio_undo": {
+      "q": false,
+      "d": false,
+      "h": true,
+      "note": "D48: restore the files of a studio session's last turn"
+    },
+    "topic_settings": {
+      "q": true,
+      "d": false,
+      "h": true
+    },
+    "revert_commit": {
+      "q": false,
+      "d": false,
+      "h": true
+    },
+    "recovery_apply": {
+      "q": false,
+      "d": false,
+      "h": true
+    },
+    "sandbox_ctl": {
+      "q": false,
+      "d": false,
+      "h": true
+    },
+    "doc_get": {
+      "q": false,
+      "d": false,
+      "h": true
+    },
+    "delegate": {
+      "q": true,
+      "d": false,
+      "h": true,
+      "note": "D41: a delegation request to the topic manager (Lili's task text); queued like a message when the root is offline"
+    },
+    "set_access": {
+      "q": true,
+      "d": false,
+      "h": true
+    },
+    "complete_session": {
+      "q": true,
+      "d": false,
+      "h": true,
+      "note": "D53: mark complete (✔); the manager completes through its own tool only when Lili asked in her latest message"
+    },
+    "reopen_session": {
+      "q": true,
+      "d": false,
+      "h": false,
+      "note": "D53: reopen a completed session (resume from the same file), optionally with a message"
+    },
+    "archive_session": {
+      "q": false,
+      "d": false,
+      "h": true,
+      "note": "D53: hub-handled; never sent to the ext"
+    },
+    "unarchive_session": {
+      "q": false,
+      "d": false,
+      "h": true,
+      "note": "D53: hub-handled; never sent to the ext"
+    },
+    "subagent_pull": {
+      "q": false,
+      "d": false,
+      "h": false
+    },
+    "relaunch_root": {
+      "q": false,
+      "d": false,
+      "h": true,
+      "note": "stale-root-detect: Relaunch now (the root reloads itself onto polianka-ext-live when its turn ends)"
+    }
+  },
+  "x-proto": 2
+}

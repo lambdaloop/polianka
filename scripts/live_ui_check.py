@@ -13,7 +13,6 @@ Writes OUT_DIR/result.json and screenshots; exit 1 if any check fails.
 import json, os, sys, time
 from playwright.sync_api import sync_playwright
 
-sys.path.insert(0, "/groups/karashchuk/home/karashchukl/projects/pi/polianka/scripts/shots")
 try:
     from shots import chromium_path
 except Exception:
