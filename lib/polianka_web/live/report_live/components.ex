@@ -19,7 +19,7 @@ defmodule PoliankaWeb.ReportLive.Components do
     end
   end
 
-  def miss_js, do: "var h=this.closest('a.lb')||this,s=document.createElement('span');s.className='f-miss'+(h.classList.contains('pinimg')?' pinimg':'');s.setAttribute('role','img');s.textContent='figure unavailable';h.replaceWith(s)"
+  def miss_js, do: "var h=this.closest('a.lb')||this,s=document.createElement('span');s.className='f-miss'+(h.classList.contains('pinimg')?' pinimg':'');s.setAttribute('role','img');s.setAttribute('data-src',this.getAttribute('src')||'');s.textContent='figure unavailable';h.replaceWith(s)"
 
   def plural(n, w), do: "#{n} #{w}#{if n != 1, do: "s"}"
 

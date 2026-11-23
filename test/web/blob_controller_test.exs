@@ -101,6 +101,35 @@ defmodule PoliankaWeb.BlobControllerTest do
       assert get("/blob/" <> sha).status == 200
     end
 
+    test "a post attachment (`blob: sha256:…`) records its edge, so the figure is fetched", %{core: core, store: s} do
+      png = <<137, 80, 78, 71, 13, 10, 26, 10, "attached">>
+      sha = :crypto.hash(:sha256, png) |> Base.encode16(case: :lower)
+      edge(core, "ws3", %{sha => png})
+      edge(core, "ws4", %{})
+      ev = %{"id" => "p_ws3_1", "type" => "post", "ts" => "2024-11-20T00:00:00Z",
+             "payload" => %{"attachments" => [%{"blob" => "sha256:" <> sha, "bytes" => byte_size(png), "kind" => "image", "mime" => "image/png"}]}}
+      {:ok, 1, []} = Polianka.EdgeLink.Core.events("ws3", [%{"seq" => 1, "sid" => "s_ws3", "topic" => "tp_b", "ev" => ev}], core)
+      assert Polianka.EdgeLink.Core.blob_source(sha, core) == "ws3"
+      c = get("/blob/#{sha}/d/thumb480")
+      assert c.status in [200, 302]
+      assert get("/blob/" <> sha).resp_body == png
+      assert Blobs.exists?(sha, store: s)
+    end
+
+    test "an existing figure with no recorded source is found on a connected edge", %{core: core, store: s} do
+      png = <<137, 80, 78, 71, 13, 10, 26, 10, "old card">>
+      sha = :crypto.hash(:sha256, png) |> Base.encode16(case: :lower)
+      edge(core, "ws5", %{})
+      edge(core, "ws6", %{sha => png})
+      assert Polianka.EdgeLink.Core.blob_source(sha, core) == nil
+      c = get("/blob/#{sha}/d/view1600")
+      assert c.status in [200, 302]
+      c = get("/blob/" <> sha)
+      assert c.status == 200 and c.resp_body == png
+      assert Blobs.exists?(sha, store: s)
+      assert get("/blob/" <> String.duplicate("1", 64)).status == 404
+    end
+
     test "edge offline: fast 404", %{core: core} do
       pid = edge(core, "ws2", %{})
       sha = report(core, "ws2", 1, "never uploaded")

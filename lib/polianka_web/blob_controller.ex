@@ -6,7 +6,8 @@ defmodule PoliankaWeb.BlobController do
   `/blob/:sha/d/:kind` (thumb480, view1600 for images, poster for videos) is generated lazily by
   `Polianka.Blobs.Derive` and cached; when it cannot be made an image falls back to the original,
   like the TS hub does when a derivative is missing.
-  A blob core does not have but an edge reported is fetched lazily from that edge (≤5 s).
+  A blob core does not have but an edge reported is fetched lazily from that edge (≤5 s); with no
+  recorded source (attachments stored before their refs were noted) each connected edge is asked.
   """
   use Phoenix.Controller, formats: []
   alias Polianka.{Blobs, EventStore}
@@ -155,8 +156,8 @@ defmodule PoliankaWeb.BlobController do
     with {:error, _} = miss <- Blobs.get(sha, store: store()) do
       core = Application.get_env(:polianka, :edge_core, Polianka.EdgeLink.Core)
       with pid when pid != nil <- GenServer.whereis(core),
-           edge when is_binary(edge) <- Polianka.EdgeLink.Core.blob_source(sha, core),
-           {:ok, _} <- Polianka.EdgeLink.Core.fetch_blob(edge, sha, core: core, timeout: @fetch_ms) do
+           [_ | _] = edges <- Polianka.EdgeLink.Core.blob_sources(sha, core),
+           true <- Enum.any?(edges, &match?({:ok, _}, Polianka.EdgeLink.Core.fetch_blob(&1, sha, core: core, timeout: @fetch_ms))) do
         Blobs.get(sha, store: store())
       else
         _ -> miss

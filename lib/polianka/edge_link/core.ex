@@ -178,6 +178,13 @@ defmodule Polianka.EdgeLink.Core do
   @doc "The edge whose events referenced blob `sha` (`%{\"sha256\", \"size\"}`), or nil."
   def blob_source(sha, core \\ __MODULE__), do: call(core, {:blob_source, sha})
 
+  @doc """
+  Edges to ask for blob `sha`: the recorded source, else every connected edge. Events stored
+  before attachment refs were recorded (`"blob" => "sha256:…"`) have no source, so a reader
+  still finds bytes that stayed on the edge that uploaded them.
+  """
+  def blob_sources(sha, core \\ __MODULE__), do: call(core, {:blob_sources, sha})
+
   @doc false
   def blob_reply(edge, f, core \\ __MODULE__), do: GenServer.cast(core, {:blob_reply, edge, f})
 
@@ -297,6 +304,11 @@ defmodule Polianka.EdgeLink.Core do
     _ -> {:reply, nil, st}
   catch
     :exit, _ -> {:reply, nil, st}
+  end
+
+  def handle_call({:blob_sources, sha}, f, st) do
+    {:reply, e, st} = handle_call({:blob_source, sha}, f, st)
+    {:reply, if(e, do: [e], else: st.conns |> Map.keys() |> Enum.sort()), st}
   end
 
   def handle_call({:fetch_blob, edge, sha, t}, from, st) do
@@ -421,6 +433,9 @@ defmodule Polianka.EdgeLink.Core do
 
   defp blob_refs(%{"sha256" => sha, "size" => n} = m, acc) when is_binary(sha) and is_integer(n),
     do: blob_refs(Map.drop(m, ["sha256"]), [sha | acc])
+  # attachments (report figures, post files) reference their upload as `"blob" => "sha256:<hex>"`
+  defp blob_refs(%{"blob" => "sha256:" <> sha} = m, acc) when byte_size(sha) == 64,
+    do: blob_refs(Map.delete(m, "blob"), [sha | acc])
   defp blob_refs(m, acc) when is_map(m), do: Enum.reduce(Map.values(m), acc, &blob_refs/2)
   defp blob_refs(l, acc) when is_list(l), do: Enum.reduce(l, acc, &blob_refs/2)
   defp blob_refs(_, acc), do: acc
