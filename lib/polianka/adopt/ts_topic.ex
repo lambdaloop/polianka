@@ -168,19 +168,35 @@ defmodule Polianka.Adopt.TsTopic do
   end
 
   defp busy_reasons(nil, _, _, _, _), do: [:no_row]
-  defp busy_reasons(r, s, asks, watches, id) do
+  defp busy_reasons(r, s, asks, _watches, id) do
+    # Watches move with the session (the edge restores them from the hub), idle ipython kernels
+    # are restarted on demand, and an open action card is answered on the hub after the switch:
+    # none of these is in-flight work, so none blocks a between-turns switch.
+    mine = Enum.filter(asks, &(&1["session"] == id))
+    open_blocking = Enum.filter(mine, &(&1["status"] == "open" and &1["blocking"]))
+    stale_cards_only? = open_blocking != [] and Enum.all?(open_blocking, &action_card?/1)
+    status_ok? = r["status"] in ~w(idle paused) or (r["status"] == "waiting_ask" and stale_cards_only?)
+    kids = if s && s.daemon_pid, do: Enum.reject(proc_children(s.daemon_pid), &kernel?/1), else: []
+
     [
-      r["status"] not in ~w(idle paused) && {:status, r["status"]},
+      not status_ok? && {:status, r["status"]},
       r["status_reason"] == "access_pending" && :access_pending,
       get_in(r, ["interrupted", "mid_turn"]) && :mid_turn,
       r["pending_inputs"] not in [nil, []] && :pending_inputs,
       r["completing"] && :completing,
-      Enum.any?(asks, &(&1["session"] == id and ((&1["status"] == "open" and &1["blocking"]) or (&1["status"] == "answered" and !&1["delivered_at"])))) && :ask,
-      Enum.any?(watches, &(&1["owner"] == id and &1["state"] == "armed")) && :watch,
-      s && s.daemon_pid && proc_children(s.daemon_pid) != [] && {:daemon_children, proc_children(s.daemon_pid)}
+      Enum.any?(mine, &((&1["status"] == "open" and &1["blocking"] and not action_card?(&1)) or (&1["status"] == "answered" and !&1["delivered_at"]))) && :ask,
+      kids != [] && {:daemon_children, kids}
     ]
     |> Enum.filter(& &1)
   end
+
+  @doc false
+  def reasons(row, sess, asks, watches, id), do: busy_reasons(row, sess, asks, watches, id)
+
+  defp action_card?(a), do: a["irreversible_class"] == "action" or is_map(a["action_req"])
+
+  @doc "An idle persistent kernel (ipython tool) under a session daemon, not a task."
+  def kernel?(pid), do: Enum.any?(cmdline(pid), &String.contains?(&1, "ipykernel"))
 
   @doc "Fold `asks.jsonl` like `AskStore.load` (asks.ts)."
   def asks(folder, entry) do

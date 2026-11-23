@@ -1,0 +1,41 @@
+defmodule Polianka.Adopt.BusyReasonsTest do
+  use ExUnit.Case, async: true
+  alias Polianka.Adopt.TsTopic
+
+  @id "s1"
+  defp r(f), do: TsTopic.reasons(Map.merge(%{"id" => @id, "status" => "idle"}, f), nil, [], [], @id)
+
+  test "an armed watch does not block the switch" do
+    assert TsTopic.reasons(%{"status" => "idle"}, nil, [], [%{"owner" => @id, "state" => "armed"}], @id) == []
+  end
+
+  test "a manager waiting only on an open action card does not block" do
+    card = %{"session" => @id, "status" => "open", "blocking" => true, "irreversible_class" => "action"}
+    assert TsTopic.reasons(%{"status" => "waiting_ask"}, nil, [card], [], @id) == []
+  end
+
+  test "an open blocking question still blocks" do
+    q = %{"session" => @id, "status" => "open", "blocking" => true}
+    assert TsTopic.reasons(%{"status" => "waiting_ask"}, nil, [q], [], @id) == [{:status, "waiting_ask"}, :ask]
+  end
+
+  test "an answered but undelivered card still blocks" do
+    a = %{"session" => @id, "status" => "answered", "irreversible_class" => "action"}
+    assert TsTopic.reasons(%{"status" => "idle"}, nil, [a], [], @id) == [:ask]
+  end
+
+  test "working, mid-turn and pending input still block" do
+    assert r(%{"status" => "working"}) == [{:status, "working"}]
+    assert r(%{"interrupted" => %{"mid_turn" => true}}) == [:mid_turn]
+    assert r(%{"pending_inputs" => ["x"]}) == [:pending_inputs]
+  end
+
+  test "an ipykernel process is a kernel, other children are not" do
+    port = Port.open({:spawn_executable, "/bin/bash"}, [args: ["-c", "exec -a ipykernel_launcher sleep 30"]])
+    {:os_pid, pid} = Port.info(port, :os_pid)
+    assert TsTopic.kernel?(pid)
+    refute TsTopic.kernel?(String.to_integer(System.pid()))
+    Port.close(port)
+    System.cmd("kill", [to_string(pid)])
+  end
+end
