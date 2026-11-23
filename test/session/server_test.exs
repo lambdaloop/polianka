@@ -179,7 +179,8 @@ defmodule Polianka.Session.ServerTest do
     wait(fn -> status(id) == :errored end)
     assert length(Polianka.Session.Budget.failures(id)) == 5
     assert Process.alive?(sup)
-    assert Server.send_message(id, "x") == {:error, :errored}
+    # an errored session keeps the message queued (delivered on resume) instead of dropping it
+    assert Server.send_message(id, "x") == :ok
     assert :ok = Server.resume(id)
     wait(fn -> status(id) == :idle end)
   end

@@ -863,7 +863,7 @@ defmodule Polianka.Edge.Runtime do
         publish(st, mgr, "input.received", reject_nil(%{"node" => mgr["id"], "kind" => "delegate", "actor" => c["actor"], "via" => c["via"],
           "text_excerpt" => String.slice(task, 0, 2048), "chars" => String.length(task), "cmd_id" => cid, "mode" => mode}))
         {r, st} = with_notes(st, mgr["id"], %{"type" => "prompt", "message" => text})
-        run(st, fn -> rpc(st, mgr, r, cid, c["actor"] || "human") end)
+        deliver(st, mgr["id"], fn -> rpc(st, mgr, r, cid, c["actor"] || "human") end)
         {ok(%{"session" => mgr["id"], "mode" => mode}), st}
     end
   end
@@ -1186,7 +1186,7 @@ defmodule Polianka.Edge.Runtime do
                 msg = "[polianka.studio_undo] Lili undid your turn #{r["n"]}: #{Enum.join(r["restored"], ", ")} #{if nf == 1, do: "is", else: "are"} back to the text before it." <>
                   if(r["commits_kept"], do: " Your commit from that turn stays in history; the checkout now has the earlier text as uncommitted edits.", else: "") <> " Re-read before editing again."
                 m = mod(st)
-                if live?(st, sid), do: run(st, fn -> m.send_message(sid, msg) end)
+                if live?(st, sid), do: deliver(st, sid, fn -> m.send_message(sid, msg) end)
                 {ok(Map.take(r, ["n", "commits_kept", "notes"]) |> Map.put("files", r["restored"])), st}
             end
         end
@@ -1303,12 +1303,12 @@ defmodule Polianka.Edge.Runtime do
     {ok(%{"session" => sid(c), "accepted" => true, "queued" => true}), human_control(input_events(st2, sid(c), r, c, cid), sid(c), r, c)}
   end
 
-  # TS children.ts:2694-2703: Lili's message to a hostless session whose host died (errored) or that
-  # finished before a restart (paused, settled) is the Retry: it starts the session and is its first message
+  # TS children.ts:2694-2703: Lili's message to a hostless session whose host died (errored), that she
+  # stopped (paused) or that finished before a restart (paused, settled) is the Retry: it starts the session and is its first message
   defp send_live(st, r, c, cid) do
     note_human(st, sid(c), r, c)
     {rn, st1} = with_notes(st, sid(c), with_prompt_refresh(st, sid(c), r))
-    case with_live(c, st1, fn s -> run(st1, fn -> rpc(st1, s, rn, cid, c["actor"]) end) end) do
+    case with_live(c, st1, fn s -> deliver(st1, sid(c), fn -> rpc(st1, s, rn, cid, c["actor"]) end) end) do
       {%{"accepted" => true} = reply, st1} -> {busy_reply(reply, st1, sid(c)), human_control(input_events(st1, sid(c), r, c, cid), sid(c), r, c)}
       {_, _} = res when st1 != st -> put_elem(res, 1, st)
       res -> res
@@ -1329,12 +1329,16 @@ defmodule Polianka.Edge.Runtime do
     s = st.sessions[sid]
     is_map(s) and is_map(r) and r["type"] in ["prompt", "follow_up", "steer", nil] and is_binary(r["message"]) and
       runtime_of(st, s["topic"]) in [nil, "elixir"] and
-      ((s["status"] == "failed" and human_actor?(c)) or (s["status"] == "paused" and s["status_reason"] == "settled"))
+      ((s["status"] in ["failed", "paused"] and human_actor?(c)) or (s["status"] == "paused" and s["status_reason"] == "settled"))
   end
 
   defp start_for_message(st, sid, r, c, cid) do
     s = st.sessions[sid]
-    detail = if s["status"] == "failed", do: "its host had stopped: starting it now", else: "session finished before a restart: starting it now"
+    detail = cond do
+      s["status"] == "failed" -> "its host had stopped: starting it now"
+      s["status_reason"] == "settled" -> "session finished before a restart: starting it now"
+      true -> "session was stopped: resuming it with this message"
+    end
     note_human(st, sid, r, c)
     {_, st} = do_resume(sid, s, st, [r["message"]])
     st = input_events(st, sid, r, c, cid)
@@ -1552,7 +1556,7 @@ defmodule Polianka.Edge.Runtime do
           st
         else
           m = mod(st)
-          run(st, fn -> Enum.each(held, &m.send_message(sid, &1["text"])) end)
+          Enum.each(held, fn h -> deliver(st, sid, fn -> m.send_message(sid, h["text"]) end) end)
           update(st, sid, %{"held" => []})
         end
       _ -> st
@@ -1640,7 +1644,7 @@ defmodule Polianka.Edge.Runtime do
         texts = s["after_restart"] || []
         st = update(st, sid, %{"access_pending_restart" => false, "after_restart" => []})
         m = mod(st)
-        if texts != [], do: run(st, fn -> Enum.each(texts, fn t -> try do m.send_message(sid, t) catch _, _ -> :ok end end) end)
+        Enum.each(texts, fn t -> deliver(st, sid, fn -> m.send_message(sid, t) end) end)
         st
       _ -> st
     end
@@ -1735,7 +1739,7 @@ defmodule Polianka.Edge.Runtime do
     cond do
       not is_binary(text) or text == "" -> st
       s["access_pending_restart"] == true -> update(st, sid, %{"after_restart" => (s["after_restart"] || []) ++ [text]})
-      live?(st, sid) -> m = mod(st); run(st, fn -> m.send_message(sid, text) end); st
+      live?(st, sid) -> m = mod(st); deliver(st, sid, fn -> m.send_message(sid, text) end); st
       true -> st
     end
   end
@@ -1778,7 +1782,7 @@ defmodule Polianka.Edge.Runtime do
       live?(st, sid) ->
         m = mod(st)
         text = Prompts.answer_text(Map.merge(ans, %{"ask" => ask["id"]}))
-        run(st, fn -> m.send_message(sid, text) end)
+        deliver(st, sid, fn -> m.send_message(sid, text) end)
         st
       true -> st
     end
@@ -1826,7 +1830,7 @@ defmodule Polianka.Edge.Runtime do
       {:allow, _, _, _} ->
         Logger.warning("edge runtime: access allow for #{sid} without a proposed access"); st
       {:deny, stext, mtext} ->
-        if live?(st, sid), do: run(st, fn -> m.send_message(sid, stext) end)
+        if live?(st, sid), do: deliver(st, sid, fn -> m.send_message(sid, stext) end)
         run(st, fn -> Polianka.Edge.Runtime.HostDeps.manager_line(sid, mtext) end)
         st
     end
@@ -1836,7 +1840,7 @@ defmodule Polianka.Edge.Runtime do
     case st.sessions[sid] && st.sessions[sid]["after_restart"] do
       [_ | _] = texts ->
         m = mod(st)
-        run(st, fn -> Enum.each(texts, &m.send_message(sid, &1)) end)
+        Enum.each(texts, fn t -> deliver(st, sid, fn -> m.send_message(sid, t) end) end)
         update(st, sid, %{"after_restart" => []})
       _ -> st
     end
@@ -1845,7 +1849,7 @@ defmodule Polianka.Edge.Runtime do
   defp flush_pending_rpc(st, %{"pending_rpc" => [_ | _] = q} = s) do
     st = update(st, s["id"], %{"pending_rpc" => nil})
     s = st.sessions[s["id"]]
-    run(st, fn -> Enum.each(q, &rpc(st, s, &1["r"], &1["cid"], &1["actor"])) end)
+    Enum.each(q, fn p -> deliver(st, s["id"], fn -> rpc(st, s, p["r"], p["cid"], p["actor"]) end) end)
     st
   end
 
@@ -2915,7 +2919,7 @@ defmodule Polianka.Edge.Runtime do
         true -> m.send_message(id, msg)
       end
     end
-    for req <- rpc_requests(r) do
+    results = for req <- rpc_requests(r) do
       if match?({k, msg} when k in [:send, :steer] and is_binary(msg), req) and actor in [nil, "human", "lili"] and cid != nil,
         do: log_human_send(id, elem(req, 0), r, safe_info(m, id))
       case req do
@@ -2933,6 +2937,8 @@ defmodule Polianka.Edge.Runtime do
         other -> Logger.warning("edge runtime: rpc #{id} skipped #{inspect(other)}")
       end
     end
+    # the first failure decides (Outbox retries :noproc/:errored/:timeout until the session is back)
+    Enum.find(results, :ok, &match?({:error, _}, &1))
   end
 
   # one info line per human send: what happened to it and why
@@ -3131,6 +3137,13 @@ defmodule Polianka.Edge.Runtime do
     publish(st, s, "session.handoff", %{"outcome" => "done", "k" => k, "note" => note, "quality" => quality,
       "trigger" => h["trigger"], "approved" => h["approved"]})
     update(st, sid, %{"handoff" => Polianka.Edge.Handoff.finished(h)})
+  end
+
+  # a message for a session: ordered per session and retried while its server is briefly gone
+  # (relaunch, hot reload); fire-and-forget run/2 lost these on :noproc
+  defp deliver(st, sid, f) do
+    if st.o[:deliver] == :inline, do: run(st, f), else: Polianka.Edge.Outbox.deliver(sid, f)
+    :ok
   end
 
   defp run(_st, f) do
