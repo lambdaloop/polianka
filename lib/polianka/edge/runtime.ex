@@ -281,6 +281,15 @@ defmodule Polianka.Edge.Runtime do
   end
 
   def handle_cast({:review_settled, sid, outcome}, st), do: {:noreply, review_settled(st, sid, outcome)}
+  # C17 (TS children.ts agent_start): the session ran a turn; a lost session can no longer restart afresh
+  def handle_cast({:turn_started, sid}, st) do
+    case st.sessions[sid] do
+      %{"first_turn_at" => t} when is_binary(t) -> {:noreply, st}
+      %{} -> {:noreply, update(st, sid, %{"first_turn_at" => DateTime.utc_now() |> DateTime.to_iso8601()})}
+      _ -> {:noreply, st}
+    end
+  end
+
   def handle_cast(_m, st), do: {:noreply, st}
 
   defp host_wake(st, owner, text) do
@@ -948,20 +957,35 @@ defmodule Polianka.Edge.Runtime do
         m = mod(st)
         start = start_fun(st.o)
         opts = session_opts(st, s)
+        kick = kickoff?(s)
         run(st, fn ->
-          case start.(with_prompt(opts, st, s)) do
-            {:error, {:already_started, _}} -> m.resume(sid)
-            r -> r
-          end
+          r =
+            case start.(with_prompt(opts, st, s)) do
+              {:error, {:already_started, _}} -> m.resume(sid)
+              r -> r
+            end
+          # C17: never ran a turn (TS kickoffFromCard): its task card is the first message again
+          if kick, do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
+          r
         end)
         st = update(st, sid, %{"status" => "live"})
         publish(st, s, "session.resumed", %{"reason" => "resumed"})
         attached(st, st.sessions[sid])
         {ok(%{"session" => sid}), st}
       s ->
-        {ok(%{"session" => sid}), launch(update(st, sid, %{"status" => "starting"}), s, false)}
+        {ok(%{"session" => sid}), launch(update(st, sid, %{"status" => "starting"}), s, kickoff?(s))}
     end
   end
+
+  @doc "Turn-start signal from Session.Server (C17): records `first_turn_at` once."
+  def turn_started(server \\ __MODULE__, sid) do
+    if GenServer.whereis(server), do: GenServer.cast(server, {:turn_started, sid})
+    :ok
+  end
+
+  @doc false
+  # a session that never ran a turn gets its task card again on restart (TS children.ts retryStart / resume)
+  def kickoff?(s), do: s["first_turn_at"] in [nil, ""] and (s["cost_usd"] || 0) == 0 and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""]
 
   defp busy?(st, sid), do: match?(%{status: s} when s in [:working, :waiting_ask, :connecting], safe_info(mod(st), sid))
 

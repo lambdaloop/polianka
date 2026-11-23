@@ -184,6 +184,25 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:stop, "s3"}
   end
 
+  test "C17: first_turn_at recorded once; resume resends the task card only when no turn ran", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("k1"))
+    Runtime.handle(rt, spawn_cmd("k2"))
+    assert_receive {:fake, {:send_message, "k1", _}}
+    assert_receive {:fake, {:send_message, "k2", _}}
+    Process.sleep(20)
+    Runtime.turn_started(rt, "k1")
+    t1 = Runtime.sessions(rt)["k1"]["first_turn_at"]
+    assert is_binary(t1)
+    Runtime.turn_started(rt, "k1")
+    assert Runtime.sessions(rt)["k1"]["first_turn_at"] == t1
+    for s <- ~w(k1 k2), do: Runtime.handle(rt, %{"op" => "kill", "node" => s})
+    for s <- ~w(k1 k2), do: Runtime.handle(rt, %{"op" => "resume", "node" => s})
+    assert_receive {:fake, {:send_message, "k2", card}}, 1000
+    assert card =~ "do it"
+    refute_receive {:fake, {:send_message, "k1", _}}, 200
+  end
+
   test "kill, complete and resume", c do
     {_, rt} = start(c)
     for s <- ~w(s1 s2), do: Runtime.handle(rt, spawn_cmd(s, %{"spawn" => nil}))
