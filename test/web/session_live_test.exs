@@ -252,6 +252,20 @@ defmodule PoliankaWeb.SessionLiveTest do
     for id <- ids, do: assert(html =~ ~s(phx-value-answer="#{id}"), id)
   end
 
+  test "row 98: grant_* options go on the Always allow row, allow-once stays in the main buttons" do
+    a = %{"id" => "a3", "takeaway" => "Upload?", "irreversible_class" => "action", "status" => "open",
+          "gate" => %{"allows" => "upload to a.example"}, "grant_ref" => "g7",
+          "options" => Enum.map(~w(approve grant_session grant_24h reject), &%{"id" => &1, "label" => &1})}
+    html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.ask_card/1, a: a)
+    [main, always] = String.split(html, "data-ask-always", parts: 2)
+    assert main =~ ~s(phx-value-answer="approve") and main =~ ~s(phx-value-answer="reject")
+    refute main =~ "grant_session"
+    assert always =~ "Always allow" and always =~ ~s(phx-value-answer="grant_24h") and always =~ "upload to a.example"
+    assert html =~ "grant g7 did not cover this."
+    closed = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.ask_card/1, a: Map.put(a, "status", "answered"))
+    refute closed =~ "data-ask-always"
+  end
+
   test "static assets are served", %{conn: conn} do
     for path <- ~w(/static/core.css /static/app.js /assets/phoenix/phoenix.min.js /assets/lv/phoenix_live_view.min.js) do
       assert get(conn, path).status == 200, path

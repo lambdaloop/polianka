@@ -236,7 +236,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 87 | Composer | Optimistic pending bubbles + Retry/Resend kept | partial | hub-session | done 6d2c335 |
 | 90 | Composer | Command chips | missing | hub-session | done e163507 |
 | 94 | Cards | Ask withdraw | missing | hub-session | done 7b4d247 |
-| 98 | Cards | Grant ask cards (allow once/standing) | done 2bd7c1d | hub-session | partial 7b4d247: revoke on grant line; allow once/standing ask card needs grant-ask event shape |
+| 98 | Cards | Grant ask cards (allow once/standing) | done 2bd7c1d | hub-session | revoke on grant line (7b4d247); Always allow row for grant_* options + allows/grant_ref (2bd7c1d); test 0e5d3e8 |
 | 99 | Cards | Assumption keep/override | missing | hub-session | done 7b4d247 |
 | 100 | Cards | Intent resolve | missing | hub-session | done 7b4d247 |
 | 101 | Cards | Recovery latest/apply | missing | hub-session | done cc540bb |
