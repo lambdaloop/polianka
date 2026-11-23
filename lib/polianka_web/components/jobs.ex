@@ -76,7 +76,8 @@ defmodule PoliankaWeb.Components.Jobs do
       )
 
     ~H"""
-    <dialog class="cdlg jobspop jp-a" id="jobs-dlg" aria-labelledby="jobs-dlg-h">
+    <dialog class="cdlg jobspop jp-a" id="jobs-dlg" aria-labelledby="jobs-dlg-h" data-live={@on_close && "1"}
+      phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
       <h2 id="jobs-dlg-h"><span class="jp-count">{length(@calm.running)} running</span>
         <span class="jp-of">· <a href={"/n/#{@nid}"}>{@name}</a> · updated now</span></h2>
       <ul :if={@calm.running != []} class="jp-list">
