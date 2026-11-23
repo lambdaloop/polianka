@@ -87,6 +87,7 @@ defmodule Polianka.Session.Server do
     msg = %{"text" => text}
     msg = if c = opts[:cmd_id], do: Map.put(msg, "cmd_id", to_string(c)), else: msg
     msg = if a = opts[:actor], do: Map.put(msg, "actor", to_string(a)), else: msg
+    msg = if v = opts[:via], do: Map.put(msg, "via", to_string(v)), else: msg
     msg = put_images(msg, opts[:images])
     msg = if is_binary(opts[:reminder]) and opts[:reminder] != "", do: Map.put(msg, "reminder", opts[:reminder]), else: msg
     msg = if map_size(msg) == 1, do: text, else: msg
@@ -198,6 +199,7 @@ defmodule Polianka.Session.Server do
     msg = %{"text" => text}
     msg = if c = opts[:cmd_id], do: Map.put(msg, "cmd_id", to_string(c)), else: msg
     msg = if a = opts[:actor], do: Map.put(msg, "actor", to_string(a)), else: msg
+    msg = if v = opts[:via], do: Map.put(msg, "via", to_string(v)), else: msg
     msg = put_images(msg, opts[:images])
     msg = if is_binary(opts[:reminder]) and opts[:reminder] != "", do: Map.put(msg, "reminder", opts[:reminder]), else: msg
     msg = if map_size(msg) == 1, do: text, else: msg
@@ -1567,6 +1569,7 @@ defmodule Polianka.Session.Server do
     d = d |> Map.put(:turn_actor, turn_actor) |> bump_seq()
     d = if actor == "human", do: Map.put(d, :last_human, %{"text" => text, "at" => System.system_time(:millisecond)}), else: d
     ev = if actor, do: Map.put(ev, "actor", actor), else: ev
+    ev = if is_map(msg) and is_binary(msg["via"]), do: Map.put(ev, "via", msg["via"]), else: ev
     fanout(d, if(is_map(msg) and msg["cmd_id"], do: Map.put(ev, "cmd_id", msg["cmd_id"]), else: ev))
   end
 

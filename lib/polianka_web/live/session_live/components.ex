@@ -31,7 +31,7 @@ defmodule PoliankaWeb.SessionLive.Components do
         ts: g(body, :ts) || g(e, :ts),
         res: g(e, :_res),
         nv: if(kind in ["custom", "system", "compaction"] and ct != "polianka.report", do: Notes.view(kind, ct, text)),
-        hs: if(kind == "user", do: Notes.harness_split(text))
+        hs: if(kind == "user", do: Notes.user_split(text, body, g(e, :entry_id) || g(e, :id)))
       )
 
     ~H"""
@@ -39,11 +39,11 @@ defmodule PoliankaWeb.SessionLive.Components do
       <% @kind == "card" -> %>
         <.chat_card id={@id} c={@e} />
       <% @kind == "user" and elem(@hs, 0) == [] -> %>
-        <div class="entry user" id={@id} data-ts={@ts}><div class="bubble">{Md.html(@text)}<.imgs list={g(@body, :images)} /></div></div>
+        <div class="entry user" id={@id} data-ts={@ts}><div class="bubble"><div class="who tiny">{who(@body)}<time :if={@ts} class="muted"> · {short_ts(@ts)}</time></div>{Md.html(@text)}<.imgs list={g(@body, :images)} /></div></div>
       <% @kind == "user" -> %>
         <div class="entry hnotes" id={@id} data-ts={@ts}>
           <.note_entry :for={{nv, i} <- Enum.with_index(elem(@hs, 0))} id={"#{@id}-h#{i}"} ts={@ts} nv={nv} me={@me} />
-          <div :if={elem(@hs, 1) != ""} class="entry user"><div class="bubble">{Md.html(elem(@hs, 1))}</div></div>
+          <div :if={elem(@hs, 1) != ""} class="entry user"><div class="bubble"><div class="who tiny">{who(@body)}<time :if={@ts} class="muted"> · {short_ts(@ts)}</time></div>{Md.html(elem(@hs, 1))}</div></div>
         </div>
       <% @kind == "assistant_text" -> %>
         <div class="entry assistant" id={@id} data-ts={@ts}>{Md.html(@text)}<.imgs list={g(@body, :images)} /></div>
@@ -90,6 +90,16 @@ defmodule PoliankaWeb.SessionLive.Components do
 
       a <> " ago"
     else
+      _ -> ""
+    end
+  end
+
+  @doc false
+  def who(body), do: if(g(body, :via) == "tui", do: "Lili · TUI", else: "Lili")
+
+  def short_ts(ts) do
+    case DateTime.from_iso8601(to_string(ts)) do
+      {:ok, dt, _} -> Calendar.strftime(dt, "%H:%M")
       _ -> ""
     end
   end

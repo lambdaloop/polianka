@@ -132,6 +132,50 @@ defmodule PoliankaWeb.SessionLive.Notes do
 
   # ---- jcode harness notifications delivered as user-role messages ----
 
+  @human_actors ~w(human lili)
+
+  @doc """
+  Provenance of a transcript user row (its body): `:human` when the actor is positively human,
+  `:system` when it is known not to be (an agent/system actor, a native row without an actor, or a
+  jcode history row without an actor), `:legacy` for old/imported rows with no provenance at all.
+  """
+  def provenance(body, id \\ nil) do
+    actor = body_get(body, "actor")
+    cond do
+      actor in @human_actors -> :human
+      is_binary(actor) and actor != "" -> :system
+      body_get(body, "src") == "native" -> :system
+      String.contains?(to_string(id || body_get(body, "entry_id") || body_get(body, "id")), ":hist:") -> :system
+      true -> :legacy
+    end
+  end
+
+  defp body_get(m, k) when is_map(m), do: Map.get(m, k) || Map.get(m, String.to_atom(k))
+  defp body_get(_, _), do: nil
+
+  @doc """
+  `{[note view], bubble_text}` for a user row: only a row proven human (or a legacy row the text
+  classifier lets through) keeps a bubble; anything else becomes notes, never a bubble.
+  """
+  def user_split(text, body, id \\ nil) do
+    {notes, rest} = harness_split(text)
+    case provenance(body, id) do
+      :human -> {notes, rest}
+      :system -> if rest == "", do: {notes, ""}, else: {notes ++ [generic(rest)], ""}
+      :legacy -> if rest != "" and tagged?(rest), do: {notes ++ [generic(rest)], ""}, else: {notes, rest}
+    end
+  end
+
+  # a leading "[tag] " (any injected notice: "[foo] bar") is never typed by Lili
+  defp tagged?(t), do: Regex.match?(~r/^\[[A-Za-z][\w .:\/-]{0,40}\]\s/u, String.trim(t))
+
+  @doc "Generic system note: first line as the summary, the full text expandable."
+  def generic(text) do
+    t = String.trim(text)
+    first = t |> String.split("\n") |> Enum.find("", &(String.trim(&1) != "")) |> String.trim()
+    minor("sys", "◈", "system", preview(first, 1, 160), t) |> Map.put(:exp, t != first)
+  end
+
   @doc """
   Split a user-role message into harness notes and the human remainder:
   `{[minor note view], rest}`. Leading `<system-reminder>` blocks become notes; if the remaining
