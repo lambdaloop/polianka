@@ -2545,7 +2545,7 @@ defmodule Polianka.Edge.Runtime do
     begin = fn ->
         handler? = ask["irreversible_class"] in ["access", "action"]
         # the session may be gone (restart): an exit falls back to the root route / a message
-        case if(handler? and is_pid(root), do: :route, else: catch_exit(fn -> m.answer(s["id"], text) end)) do
+        case if(handler? and is_pid(root), do: :route, else: catch_exit(fn -> answer_ref(m, s["id"], text, ask) end)) do
           :ok -> :ok
           # TS deliverAnswer: routed by the topic root (manager: follow-up/steer, child, held, handlers)
           _ when is_pid(root) -> Polianka.Root.Server.deliver_answer(root, ask, text, a, %{children: kids, manager_idle: idle?(m, s["id"])})
@@ -2557,6 +2557,13 @@ defmodule Polianka.Edge.Runtime do
         end
     end
     begin.()
+  end
+
+  # bugs.md #6: the answer names its card (and the tool call the card came from), so it resolves only
+  # that pending question; a host module without answer/3 (test fakes) keeps the old call
+  defp answer_ref(m, sid, text, ask) do
+    Code.ensure_loaded(m)
+    if function_exported?(m, :answer, 3), do: m.answer(sid, text, ask["call_id"] || ask["id"]), else: m.answer(sid, text)
   end
 
   # ------------------------------------------------------------ helpers

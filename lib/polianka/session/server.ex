@@ -94,6 +94,16 @@ defmodule Polianka.Session.Server do
   def answer(id, text), do: timed(:answer, fn -> :gen_statem.call(via(id), {:answer, text}, 5_000) end)
 
   @doc """
+  Answer the pending ask tool call only if `ref` names it: the jcode call id, its `call_key/2`, or
+  the id of the card emitted for it. Any other ref (an unrelated card) gets `{:error, :other_question}`
+  and the pending question stays open.
+  """
+  def answer(id, text, ref), do: timed(:answer, fn -> :gen_statem.call(via(id), {:answer, text, ref}, 5_000) end)
+
+  @doc false
+  def ask_card_id(key), do: "aq-" <> (:crypto.hash(:sha256, key) |> Base.encode32(case: :lower, padding: false) |> binary_part(0, 16))
+
+  @doc """
   Check now whether the configured jcode binary changed (§8). The daemon is
   replaced only when the session is idle with no background task, queued
   follow-up or pending reply; otherwise the next idle check does it.
@@ -372,6 +382,17 @@ defmodule Polianka.Session.Server do
     Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: text})
     {:next_state, :working, %{d | ask: nil}, [{:reply, from, :ok}]}
   end
+
+  def handle_event({:call, from}, {:answer, text, ref}, :waiting_ask, %{ask: cid} = d) do
+    key = call_key(d, cid)
+    if ref != nil and to_string(ref) in [cid, key, ask_card_id(key)] do
+      handle_event({:call, from}, {:answer, text}, :waiting_ask, d)
+    else
+      {:keep_state_and_data, [{:reply, from, {:error, :other_question}}]}
+    end
+  end
+
+  def handle_event({:call, from}, {:answer, _, _}, _st, _d), do: {:keep_state_and_data, [{:reply, from, {:error, :no_question}}]}
 
   def handle_event({:call, from}, {:answer, _}, _st, _d), do: {:keep_state_and_data, [{:reply, from, {:error, :no_question}}]}
 
@@ -958,7 +979,9 @@ defmodule Polianka.Session.Server do
   end
 
   defp frame(%{"ev" => "tool_call", "name" => name, "call_id" => cid} = ev, _st, d) when name in @ask_tools do
-    {:next_state, :waiting_ask, fanout(%{d | ask: cid}, ev)}
+    d = fanout(%{d | ask: cid}, ev)
+    emit_ask_card(d, cid, ev)
+    {:next_state, :waiting_ask, d}
   end
 
   defp frame(%{"ev" => "tool_call", "call_id" => cid, "name" => name} = ev, _st, d) do
@@ -1650,6 +1673,38 @@ defmodule Polianka.Session.Server do
   end
 
   # ------------------------------------------------------------ fanout / outbox
+
+  # bugs.md #6: a card for the blocking ask tool call, linked by `call_id` (its call_key), so an
+  # answer to this card resolves exactly this call and an answer to any other card never does
+  @doc false
+  def ask_card(d, cid, ev) do
+    inp = if is_map(ev["input"]), do: ev["input"], else: %{}
+    key = call_key(d, cid)
+    q = inp["question"] || inp["title"] || inp["takeaway"] || "a question"
+    opts = for o <- List.wrap(inp["options"]), o = opt(o), o != nil, do: o
+    %{"id" => ask_card_id(key), "node" => d.id, "session" => d.id, "status" => "open", "kind" => "question",
+      "takeaway" => trunc_line(to_string(q), 200), "body" => inp["body"] || inp["context"], "options" => opts,
+      "allow_free_text" => true, "blocking" => true, "call_id" => key, "tool" => ev["name"]}
+    |> Map.reject(fn {_, v} -> v in [nil, []] end)
+  end
+
+  defp opt(o) when is_binary(o), do: %{"id" => o, "label" => o}
+  defp opt(%{} = o) do
+    l = o["label"] || o["id"] || o["value"]
+    if is_binary(l), do: %{"id" => to_string(o["id"] || l), "label" => l}
+  end
+  defp opt(_), do: nil
+
+  defp emit_ask_card(d, cid, ev) do
+    if Process.whereis(Polianka.Edge.Runtime) do
+      card = ask_card(d, cid, ev)
+      Polianka.Edge.Runtime.HostDeps.emit("ask.created", d.id, card, card["takeaway"])
+    end
+  rescue
+    e -> Logger.warning("session #{d.id}: ask card not emitted: #{Exception.message(e)}")
+  catch
+    _, _ -> :ok
+  end
 
   defp fanout(d, ev) do
     {d, ev} = turn_track(d, ev)

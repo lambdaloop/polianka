@@ -864,6 +864,8 @@ defmodule Polianka.Core.ToolHandler.Tools do
                      blocking meanwhile allow_free_text supersedes unblocks reversible files risk))
       |> Map.merge(%{"id" => id, "node" => ctx.session, "session" => ctx.session, "status" => "open", "created_at" => ctx.ts})
       |> Map.put_new("kind", "question")
+      # the hub_ask tool call this card came from (bugs.md #6): never a pending jcode ask
+      |> then(fn x -> if is_binary(ctx[:call_id]), do: Map.put(x, "call_id", ctx[:call_id]), else: x end)
       |> Map.put_new("blocking", true)
 
     events = [ev(ctx, 0, "ask.created", ask, a["takeaway"])]
