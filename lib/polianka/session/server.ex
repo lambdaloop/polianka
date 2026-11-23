@@ -137,7 +137,7 @@ defmodule Polianka.Session.Server do
     :exit, {:timeout, _} -> {:ok, :starting}
     :exit, {why, _} -> {:error, "session stopped while starting: #{short_reason(why)}"}
   end
-  def info(id), do: :gen_statem.call(via(id), :info, 5_000)
+  def info(id, timeout \\ 5_000), do: :gen_statem.call(via(id), :info, timeout)
   @doc "Send a raw jcode request for this session (`%{req: \"cancel\"}`, `set_model`, `soft_interrupt`, ...)."
   def request(id, body), do: :gen_statem.call(via(id), {:request, body}, 5_000)
 
@@ -181,6 +181,9 @@ defmodule Polianka.Session.Server do
   catch
     :exit, _ -> :error
   end
+
+  @doc "note_human without waiting: the edge runtime must never block on a busy session server."
+  def note_human_async(id, text) when is_binary(text), do: :gen_statem.cast(via(id), {:note_human, text})
 
   @doc """
   The edge runtime is about to stop this session and relaunch its daemon on purpose (an access grant,
@@ -585,6 +588,11 @@ defmodule Polianka.Session.Server do
     d = Map.put(d, :relaunch, why)
     write_state(d, st)
     {:keep_state, d, [{:reply, from, :ok}]}
+  end
+
+  def handle_event(:cast, {:note_human, text}, _st, d) do
+    h = %{"text" => Polianka.Tools.HumanInput.norm(Polianka.ContextRef.strip(text)), "at" => System.system_time(:millisecond)}
+    {:keep_state, Map.put(d, :last_human, h)}
   end
 
   def handle_event({:call, from}, {:note_human, text}, _st, d) do
