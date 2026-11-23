@@ -812,7 +812,8 @@ defmodule PoliankaWeb.SessionLive do
       socket = socket |> assign(live: :done, live_stalled: false) |> load_latest()
       live_settle(socket, 1)
     else
-      load_latest(socket)
+      # a second :done (text_done then turn/message_end) loads the committed entry: drop the draft with it
+      socket |> load_latest() |> live_settle(@wait_max)
     end
   end
 
