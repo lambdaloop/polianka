@@ -290,9 +290,18 @@ defmodule PoliankaWeb.SessionLive.Md do
       end)
       |> then(fn {out, codes} -> {out |> Enum.reverse() |> Enum.join(), codes} end)
 
+    # links next: stash each anchor so emphasis can wrap it but never reach inside its href
+    {text, anchors} =
+      text
+      |> esc()
+      |> links()
+      |> then(&Regex.split(~r/<a\s[^>]*>.*?<\/a>/s, &1, include_captures: true))
+      |> Enum.reduce({[], []}, fn part, {out, as} ->
+        if String.starts_with?(part, "<a "), do: {["\u0002#{length(as)}\u0002" | out], as ++ [part]}, else: {[part | out], as}
+      end)
+      |> then(fn {out, as} -> {out |> Enum.reverse() |> Enum.join(), as} end)
+
     text
-    |> esc()
-    |> links()
     |> no_intraword_underscores()
     |> then(&Regex.replace(~r/\*\*(?=\S)(.+?)(?<=\S)\*\*/s, &1, "<strong>\\1</strong>"))
     |> then(&Regex.replace(~r/(?<![\w])__(?=\S)(.+?)(?<=\S)__(?![\w])/s, &1, "<strong>\\1</strong>"))
@@ -302,6 +311,7 @@ defmodule PoliankaWeb.SessionLive.Md do
     |> then(fn t ->
       Regex.replace(~r/\x{0}(\d+)\x{0}/u, t, fn _, i -> "<code>" <> esc(Enum.at(codes, String.to_integer(i))) <> "</code>" end)
     end)
+    |> then(&Regex.replace(~r/\x{2}(\d+)\x{2}/u, &1, fn _, i -> Enum.at(anchors, String.to_integer(i)) end))
     |> String.replace("\u0001", "_")
   end
 
@@ -339,7 +349,7 @@ defmodule PoliankaWeb.SessionLive.Md do
       end)
 
     # bare urls (not already inside an href / anchor)
-    Regex.replace(~r/(?<!["=>\/])\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/, t, fn url ->
+    Regex.replace(~r/(?<!["=>\/])\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]'"*_~]/, t, fn url ->
       ~s(<a href="#{url}" target="_blank" rel="noopener noreferrer">#{url}</a>)
     end)
   end
