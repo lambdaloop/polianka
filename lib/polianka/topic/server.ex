@@ -866,6 +866,10 @@ defmodule Polianka.Topic.Server do
   defp pending_cmd(st, c, gen, acc) do
     if !c["durable"] && is_binary(c["expires_at"]) &&
          DateTime.compare(DateTime.from_iso8601(c["expires_at"]) |> elem(1), DateTime.utc_now()) == :lt do
+      # X7: hub.py expire_commands emits command.expired for a lapsed non-durable queued command
+      ev = build(st, %{"type" => "command.expired", "node" => c["node"], "payload" => %{"cmd" => c["id"], "op" => c["op"], "node" => c["node"]},
+                       "takeaway" => "queued #{c["op"]} expired"}, "hub")
+      {_, _, st} = do_append(st, [ev])
       {acc, finish(st, c, "failed", "expired", nil, nil)}
     else
       c = mark_sent(c, gen)

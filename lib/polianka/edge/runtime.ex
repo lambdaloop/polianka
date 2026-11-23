@@ -807,6 +807,13 @@ defmodule Polianka.Edge.Runtime do
       try do Polianka.Root.Server.put_view(root, %{"presence" => %{"forced" => forced, "present" => a["state"] == "present"}}) catch :exit, _ -> :ok end
     end
 
+    # X7: root.ts onPresenceFlip emits presence.changed (hub presence reducer, topic head pill)
+    state = if forced, do: a["state"], else: "present"
+    node = Enum.find(Map.values(st.sessions), &(&1["topic"] == tid and &1["role"] in ["manager", "root"])) || %{"id" => nil, "topic" => tid}
+    cause = if forced, do: "forced", else: "auto"
+    publish(st, node, "presence.changed", %{"node" => nil, "state" => state, "cause" => cause, "via" => c["via"] || "web", "forced" => forced,
+      "why" => %{"by" => "rule", "rule" => "presence:#{cause}", "summary" => "#{state} (#{cause})", "evidence" => []}})
+
     {ok(%{"state" => a["state"] || "auto", "until" => a["until"]}), st}
   end
 

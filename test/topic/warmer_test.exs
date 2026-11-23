@@ -31,7 +31,7 @@ defmodule Polianka.Topic.WarmerTest do
     me = self()
     ready = flag()
     idle = flag()
-    start = fn tid -> send(me, {:started, tid}) && {:ok, self()} end
+    start = fn tid -> send(me, {:started, tid}); {:ok, self()} end
 
     runner =
       Task.async(fn ->
@@ -52,7 +52,7 @@ defmodule Polianka.Topic.WarmerTest do
 
   test "a busy store delays each start at most yield_max_ms" do
     me = self()
-    start = fn tid -> send(me, {:started, tid}) && {:ok, self()} end
+    start = fn tid -> send(me, {:started, tid}); {:ok, self()} end
     t0 = System.monotonic_time(:millisecond)
     Warmer.run(Keyword.merge(@quick, [topics: ["t_y"], start: start, busy?: &yes/0, yield_max_ms: 200]))
     assert_received {:started, "t_y"}
@@ -61,7 +61,7 @@ defmodule Polianka.Topic.WarmerTest do
 
   test "skips topics demand already started" do
     me = self()
-    start = fn tid -> send(me, {:started, tid}) && {:ok, self()} end
+    start = fn tid -> send(me, {:started, tid}); {:ok, self()} end
     Warmer.run(Keyword.merge(@quick, [topics: ["t_r1", "t_r2"], start: start, running?: &(&1 == "t_r1")]))
     assert_received {:started, "t_r2"}
     refute_received {:started, "t_r1"}

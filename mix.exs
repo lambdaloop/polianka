@@ -10,7 +10,7 @@ defmodule Polianka.MixProject do
       elixirc_paths: elixirc_paths(Mix.env()),
       deps: deps(),
       # standalone scripts under test/ (run by hand), not test files
-      test_ignore_filters: [&String.ends_with?(&1, "/boot_trace.exs")],
+      test_ignore_filters: [&String.ends_with?(&1, "/boot_trace.exs"), &String.contains?(&1, "/support/"), &String.ends_with?(&1, "/boot/cold_start.exs")],
       releases: [
         polianka: [include_executables_for: [:unix], strip_beams: false]
       ]

@@ -267,6 +267,22 @@ defmodule Polianka.TopicTest do
     assert id == qc["id"]
   end
 
+  test "X7: a queued non-durable command that lapsed is dropped at reconnect with command.expired", %{topic: t, port: port} do
+    {_, c} = connect(port, t)
+    WsClient.close(c)
+    eventually(fn -> match?({:ok, %{connected: false}}, Topic.info(t)) end)
+    q = Polianka.Protocol.Generated.ops() |> Enum.find(fn {_, m} -> m.q == true and m.d != true end) |> elem(0)
+    {:ok, qc} = Topic.command(t, %{"op" => q, "args" => %{}})
+    assert qc["status"] == "queued" and is_binary(qc["expires_at"])
+    past = DateTime.utc_now() |> DateTime.add(-60) |> DateTime.to_iso8601()
+    :sys.replace_state(Topic.whereis(t), fn st -> put_in(st.commands[qc["id"]]["expires_at"], past) end)
+
+    {w, _c} = connect(port, t, %{"gen" => "g2"})
+    assert w["pending_commands"] == []
+    assert %{"payload" => %{"cmd" => id, "op" => ^q}} = Enum.find(events(t), &(&1["type"] == "command.expired"))
+    assert id == qc["id"]
+  end
+
   test "command acceptance and result survive topic process restart", %{topic: t, port: port} do
     {_, c} = connect(port, t)
     attrs = %{op: "rpc", args: %{"rpc" => %{"type" => "prompt", "message" => "hi"}}, idem_key: "restart"}
