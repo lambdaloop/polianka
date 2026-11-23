@@ -109,7 +109,8 @@ defmodule PoliankaWeb.ReportLive.Model do
         %{id: b["id"], ask: b["ask"], title: one(b["title"]) || (a && a["takeaway"]) || "a decision", status: (a && a["status"]) || "unknown", rev: int(b["rev"])}
       end
 
-    notes = by.(["text", "list", "link"])
+    {devn, notes} = Enum.split_with(by.(["text", "list", "link"]), &(dev_note(&1) != nil))
+    devl = fn k -> devn |> Enum.filter(&(dev_note(&1) == k)) |> Enum.flat_map(&note_lines/1) end
     res_line = one(doc["result"])
     res_c = Enum.find(claims, &(res_line && &1.text == res_line && &1.confidence))
     conf = (res_c || Enum.find(claims, & &1.confidence) || %{}) |> Map.get(:confidence)
@@ -126,7 +127,7 @@ defmodule PoliankaWeb.ReportLive.Model do
       "commits" => {"commits", Enum.count(commits, &(not is_map(&1)))}, "deploys" => {"deploys", length(deploys)}, "asks" => {"asks", length(asks)},
       "actions" => {"actions", length(actions)}, "reports" => {"reports to manager", Enum.count(fitems, &(&1.kind == "report"))},
       "assumptions" => {"assumptions", assumptions |> Enum.map(&length(items(&1))) |> Enum.sum()},
-      "notdone" => {"not done", length(notdone)}, "now" => {"done when", 0},
+      "notdone" => {"not done", if(Enum.any?(fitems, &(&1.kind == "result")), do: 0, else: length(notdone))}, "now" => {"done when", 0},
       "findings" => {"findings", length(claims)}, "numbers" => {"numbers", length(tables)}, "notes" => {"notes", length(notes)},
       "open" => {"decisions", length(decisions)}
     }
@@ -159,7 +160,8 @@ defmodule PoliankaWeb.ReportLive.Model do
       now: now_b && %{doing: one(now_b["doing"]), next: one(now_b["next"]), done_when: dw, n_done: n_dw_done},
       claims: claims, key: key, tables: tables, assumptions: Enum.flat_map(assumptions, &items/1), notdone: notdone,
       commits: commits, checks: checks, done_when: dw, access_now: access_now(dw, get(raw, :worktrees) || []), decisions: decisions, notes: notes, more: more, asks: asks, actions: actions, deploys: deploys,
-      reported: reported, blocks: blocks, changed: changed, seen_rev: nil, n_new: 0, footer: footer(raw)
+      reported: reported, blocks: blocks, changed: changed, seen_rev: nil, n_new: 0, footer: footer(raw),
+      task: task_line(get(raw, :task)), risks: devl.(:risks), follow: devl.(:follow), change: devl.(:change) |> List.first(), why: devl.(:why) |> List.first()
     }
   end
 
@@ -745,4 +747,37 @@ defmodule PoliankaWeb.ReportLive.Model do
 
     if MapSet.size(MapSet.delete(needs, nil)) == 0, do: nil, else: Enum.join(parts, " · ")
   end
+  # agent-written Development lists (spec 1.4): a text or list note titled Risks, Follow-ups, Change or Why
+  @doc false
+  def dev_note(b) when is_map(b) do
+    t = String.downcase(String.trim(to_string(b["title"] || "")))
+
+    cond do
+      String.starts_with?(t, "risk") -> :risks
+      String.starts_with?(t, "follow") -> :follow
+      String.starts_with?(t, "change") -> :change
+      t == "why" -> :why
+      true -> nil
+    end
+  end
+
+  def dev_note(_), do: nil
+
+  defp note_lines(%{"kind" => "list"} = b), do: for(x <- List.wrap(b["items"]), s = note_text(x), s != "", do: s)
+  defp note_lines(b), do: [note_text(b["md"] || b["text"])] |> Enum.reject(&(&1 == ""))
+  defp note_text(x) when is_binary(x), do: String.trim(x)
+  defp note_text(%{"text" => t}), do: note_text(t)
+  defp note_text(%{"label" => t}), do: note_text(t)
+  defp note_text(_), do: ""
+
+  # "Asked <time>: <first line of the task>" for the header (spec 2.1)
+  @doc false
+  def task_line(%{"task" => t} = task) when is_binary(t) do
+    case PoliankaWeb.SessionLive.Components.goal_line(t) do
+      nil -> nil
+      l -> %{text: l, at: task["at"]}
+    end
+  end
+
+  def task_line(_), do: nil
 end

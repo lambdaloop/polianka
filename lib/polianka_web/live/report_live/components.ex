@@ -371,6 +371,10 @@ defmodule PoliankaWeb.ReportLive.Components do
   attr :checks, :list, default: []
   attr :done_when, :list, default: []
   attr :access_now, :string, default: nil
+  attr :change, :string, default: nil
+  attr :why, :string, default: nil
+  attr :risks, :list, default: []
+  attr :follow, :list, default: []
 
   @doc """
   Development section (spec 2.1, R11): the session's commits newest first, folded by default.
@@ -386,16 +390,17 @@ defmodule PoliankaWeb.ReportLive.Components do
 
     ~H"""
     <section class="rp-b rp-dev" id="rp-s-dev" aria-label="Development">
-    <details :if={@cs != []} class="rp-devf" id="rp-commits"><summary class="rp-k">Commits · {length(@cs)}<span :if={@last && Model.et(@last)}> · last {Model.et(@last)}</span> <span class="rp-chev" aria-hidden="true">›</span></summary>
+    <div :if={@change} class="rp-change" id="rp-change"><div class="rp-k">Change</div><div class="rp-lead">{@change}<div :if={@why} class="rp-why">Why: {@why}</div></div></div>
+    <p :if={@cs != []} class="cm-l rp-headc">Last commit <code>{String.slice(to_string(hd(@cs)["sha"]), 0, 7)}</code>{if Model.et(hd(@cs)["at"]), do: " · #{Model.et(hd(@cs)["at"])} ET"} · {length(@cs)} {if length(@cs) == 1, do: "commit", else: "commits"}</p>
+    <details :if={@cs != []} class="rp-devf" id="rp-commits" open={length(@cs) <= 6}><summary class="rp-k">Commits · {length(@cs)}<span :if={@last && Model.et(@last)}> · last {Model.et(@last)}</span><span class="rp-kn"> · newest first · click for diff</span> <span class="rp-chev" aria-hidden="true">›</span></summary>
     <div class="cmts">
     <button :for={c <- @cs} type="button" class="cmt" phx-click="diff" phx-value-sha={c["sha"]} title={c["msg"]}>
-    <span class="cm-msg">{c["msg"] || "(no message)"}</span>
-    <span class="cm-r">
-    <span class="cm-l" title={"#{c["sha"]} · #{c["at"]}"}><code>{String.slice(to_string(c["sha"]), 0, 7)}</code>{if Model.et(c["at"]), do: " · #{Model.et(c["at"])}"}</span>
-    <span :if={c["files"]} class="cm-l" title={Enum.join(c["paths"] || [], "\n")}>+{c["ins"]} −{c["del"]} · {c["files"]} {if c["files"] == 1, do: "file", else: "files"}</span>
-    <span :if={(c["checks"] || []) != []} class={["cm-l", Enum.any?(c["checks"], & &1["failed"]) && "cm-fail"]} title={Enum.map_join(c["checks"], "\n", &"#{&1["cmd"]}: #{&1["outcome"]}")}>checks {check_sum(c["checks"])}</span>
-    <span :if={(c["led"] || []) != []} class="cm-l" title={Enum.join(c["led"], "\n")}>led to {Enum.join(c["led"], " · ")}</span>
-    </span>
+    <span class="cm-l cm-t" title={"#{c["sha"]} · #{c["at"]}"}>{Model.et(c["at"])}</span>
+    <code class="cm-sha">{String.slice(to_string(c["sha"]), 0, 7)}</code>
+    <span class="cm-msg">{c["msg"] || "(no message)"}<span :if={(c["led"] || []) != []} class="cm-l cm-led" title={Enum.join(c["led"], "\n")}>led to {Enum.join(c["led"], " · ")}</span></span>
+    <span class="cm-l cm-f" title={Enum.join(c["paths"] || [], "\n")}>{c["files"] && first_path(c)}</span>
+    <span class="cm-l cm-pm">{if c["files"], do: "+#{c["ins"]} −#{c["del"]}"}</span>
+    <span class={["cm-l cm-ck", Enum.any?(c["checks"] || [], & &1["failed"]) && "cm-fail"]} title={Enum.map_join(c["checks"] || [], "\n", &"#{&1["cmd"]}: #{&1["outcome"]}")}>{if (c["checks"] || []) != [], do: "checks #{check_sum(c["checks"])}"}</span>
     </button>
     </div>
     </details>
@@ -416,13 +421,23 @@ defmodule PoliankaWeb.ReportLive.Components do
     </div>
     </div>
     </details>
+    <div :if={@risks != []} class="rp-dl" id="rp-risks"><div class="rp-k">Risks</div><div :for={x <- @risks} class="dl-row"><span class="dl-g rp-amber" aria-hidden="true">!</span>{x}</div></div>
     <details :if={@ft != []} class="rp-devf" id="rp-files"><summary class="rp-k">Files touched · {length(@ft)} <span class="rp-chev" aria-hidden="true">›</span></summary>
     <div class="fts">
     <div :for={f <- @ft} class="ft"><span class="ft-p" title={f["path"]}>{f["path"]}</span><span class="cm-l">+{f["ins"]} −{f["del"]}{if f["n"] > 1, do: " · #{f["n"]} commits"}</span></div>
     </div>
     </details>
+    <div :if={@follow != []} class="rp-dl" id="rp-follow"><div class="rp-k">Follow-ups</div><div :for={x <- @follow} class="dl-row"><span class="dl-g" aria-hidden="true">→</span>{x}</div></div>
     </section>
     """
+  end
+
+  defp first_path(c) do
+    case c["paths"] || [] do
+      [p] -> Path.basename(to_string(p))
+      [p | rest] -> "#{Path.basename(to_string(p))} +#{length(rest)}"
+      [] -> "#{c["files"]} files"
+    end
   end
 
   defp check_sum(cks) do
@@ -486,7 +501,7 @@ defmodule PoliankaWeb.ReportLive.Components do
     ~H"""
     <div class={["cl", @it.key && !@out && "key", @big && "big", @out && "out", @narrow && "narrow", !@media && "nomedia", @it.new && "new"]} data-id={@it.id} phx-click="pop" phx-value-id={@it.id} title="Open the claim">
     <div :if={@media} class="cf"><%= if @vid do %><div class="vw" data-no-pop><video preload="metadata" playsinline poster={@it.thumb && @it.thumb.video && @it.thumb.src} src={"/blob/#{@vid["blob"]}"}></video><span class="play" aria-hidden="true">▶</span></div><div :if={@vid["caption"]} class="vcap">{@vid["caption"]}</div><% else %><a class="lb" data-lightbox href={@it.thumb.view || @it.thumb.full} data-full={@it.thumb.full} data-caption={@it.thumb.caption || @c.title} target="_blank" data-no-pop><img onerror={miss_js()} loading="lazy" decoding="async" src={@it.thumb.src} alt={@it.thumb.caption || ""} /><span :if={@it.thumb.video} class="pv">▶</span></a><% end %></div>
-    <div class="cb"><div class="ct"><time datetime={@it.at}>{hm(@it.at)}</time><span :if={@c.v > 1}> · v{@c.v}</span><span :if={@it[:node_name]} class="cl-who"> · {@it[:node_name]}</span><span :if={@it.status == "rejected"}> · rejected</span></div>
+    <div class="cb"><div class="ct"><time datetime={@it.at}>{Model.et(@it.at) || hm(@it.at)}</time><span :if={@c.v > 1}> · v{@c.v}</span><span :if={@it[:node_name]} class="cl-who"> · {@it[:node_name]}</span><span :if={@it.status == "rejected"}> · rejected</span></div>
     <div class="tt"><%= if @out do %><s>{@c.title}</s><% else %>{@c.title}<% end %></div>
     <div :if={@out && @c.reason} class="rw">{@c.reason}</div></div>
     </div>
@@ -543,20 +558,23 @@ defmodule PoliankaWeb.ReportLive.Components do
   def st_label(s), do: Model.status_label(s)
 
   attr :f, :map, required: true
+  attr :part, :string, default: "all"
 
   @doc "Footer blocks (spec 1.5): Choices made, Connected, Problems, Compute. Each shows only when it has rows."
   def footblocks(assigns) do
     f = assigns.f
-    assigns = assign(assigns, ch: f.choices, co: f.connected, pr: f.problems, cp: f.compute,
-                      any: f.choices != [] or f.connected != [] or f.problems != [] or f.compute.watches > 0 or f.compute.jobs > 0)
+    part = assigns[:part] || "all"
+    ch = if part in ["all", "choices"], do: f.choices, else: []
+    {co, pr, cp} = if part in ["all", "rest"], do: {f.connected, f.problems, f.compute}, else: {[], [], %{watches: 0, jobs: 0, running: 0}}
+    assigns = assign(assigns, ch: ch, co: co, pr: pr, cp: cp, any: ch != [] or co != [] or pr != [] or cp.watches > 0 or cp.jobs > 0)
 
     ~H"""
-    <section :if={@any} class="rp-foot" id="rp-s-foot" aria-label="Choices, connections, problems, compute">
+    <section :if={@any} class="rp-foot" id={"rp-s-foot" <> if(@part == "all", do: "", else: "-" <> @part)} aria-label="Choices, connections, problems, compute">
       <div :if={@ch != []} class="rp-fb" id="rp-choices">
         <div class="rp-k">Choices made · {length(@ch)}</div>
         <div :for={c <- @ch} class="fb-row">
           <span class="fb-t">{if c.at, do: PoliankaWeb.ReportLive.Model.et(c.at)}</span>
-          <span class="fb-x">{c.text}<span :if={c.why} class="fb-why"> · {c.why}</span></span>
+          <span class="fb-x">{c.text}<a :if={c.who == "assumed"} class="fb-ov" href="/inbox">Override</a><span :if={c.why} class="fb-why"> · {c.why}</span></span>
           <span class={["fb-who", c.who == "assumed" && "fb-as"]}>{c.who}</span>
         </div>
       </div>

@@ -45,7 +45,7 @@ defmodule PoliankaWeb.ReportLiveTest do
     assert [%{blob: @sha}] = m.extra_figures
     # commits moved out of the "more" chips into the Development section (step 7)
     # Done when lives in Development only (spec R10)
-    assert Enum.map(m.more, & &1.id) == ~w(assumptions notdone findings numbers notes)
+    assert Enum.map(m.more, & &1.id) == ~w(assumptions findings numbers notes)
     assert Enum.map(m.done_when, & &1["state"]) == ~w(done open)
     assert [%{"sha" => "abcdef1234", "msg" => "fix", "led" => []}] = m.commits
     assert m.n_revs == 2
@@ -143,8 +143,10 @@ defmodule PoliankaWeb.ReportLivePopTest do
     refute dialog(lv) =~ "data-open"
     assert has_element?(lv, ~s(.f-card[phx-click="pop"][phx-value-id="p1"]))
     assert has_element?(lv, ~s(.f-line[phx-click="pop"][phx-value-id="p3"]))
-    assert has_element?(lv, ~s(#rp-s-claims .cl.key[phx-click="pop"][phx-value-id="r1"]))
     assert has_element?(lv, ~s(.f-tile[phx-click="pop"]))
+    refute has_element?(lv, "#rp-s-claims")
+    lv |> element("#rp-tab-research") |> render_click()
+    assert has_element?(lv, ~s(#rp-s-claims .cl.key[phx-click="pop"][phx-value-id="r1"]))
   end
 
   test "clicking a card opens the full card; next/prev page through; close closes", %{lv: lv} do
@@ -213,6 +215,7 @@ defmodule PoliankaWeb.ReportLivePopTest do
 
   test "result card: inline table, metrics, confidence, openable docs", %{lv: lv} do
     # results are claims rows now (spec 2.1); the detail lives in the popup
+    lv |> element("#rp-tab-research") |> render_click()
     row = lv |> element(~s(#rp-s-claims .cl[data-id="r2"])) |> render()
     assert row =~ "plain claim"
     refute has_element?(lv, ~s(.f-it[data-id="r2"]))
