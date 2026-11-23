@@ -8,6 +8,7 @@ defmodule Polianka.Edge.RuntimeTest do
     @moduledoc false
     def send_message(id, text), do: note({:send_message, id, text})
     def answer(id, text), do: (note({:answer, id, text}); Process.get(:answer_reply, {:error, :no_question}))
+    def answer(id, text, ref), do: (note({:answer, id, text, ref}); {:error, :no_question})
     def request(id, body), do: note({:request, id, body})
     def resume(id), do: note({:resume, id})
     def note_human(id, text), do: note({:note_human, id, text})
@@ -224,10 +225,19 @@ defmodule Polianka.Edge.RuntimeTest do
     Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
     assert_receive {:start, _}
     Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "args" => %{"ask" => "a1", "text" => "yes"}})
-    assert_receive {:fake, {:answer, "s1", text}}
+    assert_receive {:fake, {:answer, "s1", text, "a1"}}
     assert text =~ "[polianka answer] a1" and text =~ ~s(Lili answered: "yes")
     assert_receive {:fake, {:send_message, "s1", ^text}}
     assert Prompts.answer_text(%{"ask" => "a2", "option" => "B"}) =~ "Lili chose B"
+  end
+
+  test "bugs.md #6: answer_ask names the card's linked tool call", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1",
+                         "args" => %{"ask" => "aq-x", "text" => "yes", "ask_record" => %{"call_id" => "j/e/sdk-3"}}})
+    assert_receive {:fake, {:answer, "s1", _, "j/e/sdk-3"}}
   end
 
   test "complete after_turn waits for the turn end and completes descendants (C43)", c do
