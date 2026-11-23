@@ -854,6 +854,86 @@ defmodule PoliankaWeb.Actions do
     end
   end
 
+  @ledger_types ~w(fact agreement decision policy)
+
+  @doc "Add a ledger entry as Lili (TS POST /api/topics/{tid}/ledger): `text` 1-300 chars, opts `type:` (fact), `body:`."
+  @spec add_ledger(String.t(), String.t(), keyword) :: cmd_result
+  def add_ledger(tid, text, opts \\ []) do
+    text = (text || "") |> String.split() |> Enum.join(" ")
+    type = blank(opts[:type]) || "fact"
+
+    cond do
+      text == "" or String.length(text) > 300 -> {:error, {:bad_arg, "text must be 1–300 chars (move detail to body)"}}
+      type not in @ledger_types -> {:error, {:bad_arg, "type must be " <> Enum.join(@ledger_types, "|")}}
+      true ->
+        f = if type == "policy", do: %{"effect" => "prefer", "match" => %{}}, else: %{}
+
+        e = %{"kind" => "entry", "type" => type, "topic" => tid, "text" => text, "body" => blank(opts[:body]), "tags" => [],
+              "status" => "active", "fields" => f} |> Map.merge(by_human())
+
+        ledger_cmd(tid, "append", e, opts)
+    end
+  end
+
+  @doc "Remove a watch (TS watches page Remove): `watch_ctl {watch, op: remove}` to its owner, else the root. Needs `topic:`."
+  @spec remove_watch(String.t(), keyword) :: cmd_result
+  def remove_watch(wid, opts \\ []),
+    do: watch_ctl(wid, %{"op" => "remove", "reason" => blank(opts[:reason]) || "removed by Lili"}, opts)
+
+  @doc "Edit a watch's schedule (TS watches page Edit): `watch_ctl {watch, op: edit, patch}`; patch keys every | timeout | max_runtime."
+  @spec edit_watch(String.t(), map, keyword) :: cmd_result
+  def edit_watch(wid, patch, opts \\ []) when is_map(patch) do
+    p = for {k, v} <- patch, k in ~w(every timeout max_runtime), v = blank(v), into: %{}, do: {k, v}
+    if p == %{}, do: {:error, {:bad_arg, "nothing to change"}}, else: watch_ctl(wid, %{"op" => "edit", "patch" => p}, opts)
+  end
+
+  defp watch_ctl(wid, args, opts) do
+    with {:ok, tid} <- need_topic(opts), {:ok, ws} <- Read.table(tid, "watches", opts), {:ok, root} <- root_of(tid, opts) do
+      owner = Enum.find_value(ws, &(&1["id"] == wid && &1["owner"])) || root
+      cmd(tid, owner, "watch_ctl", Map.put(args, "watch", wid), opts)
+    end
+  end
+
+  @continue_text "Resume your task. Your last turn stopped on ~s."
+
+  @doc "Continue after a turn error (TS /api/inbox/{iid}/continue): a follow_up to the item's session. Needs `topic:`."
+  @spec continue_inbox(String.t(), keyword) :: cmd_result
+  def continue_inbox(iid, opts \\ []) do
+    with {:ok, tid} <- need_topic(opts), {:ok, it} <- find_row(tid, "inbox_items", iid, opts) do
+      cond do
+        it["source_type"] != "turn_error" or not is_binary(it["node"]) -> {:error, {:bad_arg, "not a stopped turn"}}
+        it["state"] != "open" -> {:error, {:refused, "the session already carried on; nothing was sent"}}
+        true ->
+          label = blank(it["takeaway"]) || "an error"
+          text = :io_lib.format(@continue_text, [label]) |> IO.iodata_to_binary()
+          cmd(tid, it["node"], "rpc", %{"rpc" => %{"type" => "follow_up", "message" => text}},
+            Keyword.put(opts, :idem, "continue:#{iid}:#{it["node"]}"))
+      end
+    end
+  end
+
+  @doc "Dismiss an inbox item for Lili (TS /api/inbox/{iid}/dismiss). Open asks can only be snoozed. Needs `topic:`."
+  @spec dismiss_inbox(String.t(), keyword) :: {:ok, String.t()} | {:error, term}
+  def dismiss_inbox(iid, opts \\ []) do
+    with {:ok, tid} <- need_topic(opts), {:ok, it} <- find_row(tid, "inbox_items", iid, opts) do
+      if it["source_type"] == "ask" and it["state"] == "open",
+        do: {:error, {:refused, "open asks can be snoozed but not dismissed"}},
+        else: (PoliankaWeb.InboxLive.Human.dismiss(iid); {:ok, iid})
+    end
+  end
+
+  @doc "Snooze an inbox item (TS /api/inbox/{iid}/snooze): opts `hours:` (1). Needs `topic:`."
+  @spec snooze_inbox(String.t(), keyword) :: {:ok, String.t()} | {:error, term}
+  def snooze_inbox(iid, opts \\ []) do
+    h = opts[:hours] || 1
+
+    with {:ok, tid} <- need_topic(opts), {:ok, _} <- find_row(tid, "inbox_items", iid, opts) do
+      if is_number(h) and h > 0,
+        do: (PoliankaWeb.InboxLive.Human.snooze(iid, System.os_time(:second) + round(h * 3600)); {:ok, iid}),
+        else: {:error, {:bad_arg, "hours must be a positive number"}}
+    end
+  end
+
   @doc """
   Change a session's access (TS /api/nodes/{nid}/access, D51): `set_access {node, access, confirm_widen}`. The manager's
   access is fixed (`{:refused, _}`); a widening without `confirm_widen: true` is `{:confirm_needed, msg, widens}`.
