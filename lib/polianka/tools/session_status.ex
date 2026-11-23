@@ -67,7 +67,7 @@ defmodule Polianka.Tools.SessionStatus do
 
   @doc "Outstanding-work snapshot (C39): nil when unchanged or not tracked."
   def work(s, rt) do
-    if s["status"] in ["paused", "complete", "stopped", "killed"] or s["kind"] == "process" do
+    if s["status"] in ["paused", "complete", "completed", "stopped", "killed"] or s["kind"] == "process" do
       nil
     else
       w = %{"agents" => Enum.take(rt["agents"] || [], 12), "jobs" => Enum.take(rt["jobs"] || [], 12),

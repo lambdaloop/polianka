@@ -61,6 +61,20 @@ defmodule Polianka.Edge.RuntimeTest do
     do: Map.merge(%{"op" => "spawn", "session" => sid, "topic" => "t1", "role" => "worker", "name" => "w",
                     "spawn" => %{"task" => "do it", "done_when" => "done"}}, extra)
 
+  test "C12: register_process adds a process node, reuses it by name+parent, process_status updates it", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("par"))
+    id = Runtime.register_process(rt, %{"name" => "dev", "mode" => "run", "parent" => "par", "process" => %{"cmd" => "npm run dev"}})
+    assert_receive {:pub, ^id, "t1", %{"type" => "session.spawned", "payload" => %{"via" => "treevee", "session" => %{"kind" => "process"}}}}
+    assert :ok = Runtime.process_status(rt, id, "stopped", String.duplicate("x", 200), %{"exit" => 0})
+    s = Runtime.sessions(rt)[id]
+    assert s["status"] == "stopped" and String.length(s["status_detail"]) == 120 and s["stopped_at"]
+    assert s["process"] == %{"cmd" => "npm run dev", "exit" => 0}
+    assert ^id = Runtime.register_process(rt, %{"name" => "dev", "parent" => "par", "process" => %{"cmd" => "x"}})
+    s = Runtime.sessions(rt)[id]
+    assert s["status"] == "working" and s["status_detail"] == "starting" and s["stopped_at"] == nil
+  end
+
   test "J46: spawn applies its model and thinking level before the task card", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("mt1", %{"model" => "openai/gpt-5", "thinking" => "high"}))
@@ -182,6 +196,39 @@ defmodule Polianka.Edge.RuntimeTest do
     Process.sleep(20)
     assert %{"status" => "completed"} = Runtime.handle(rt, %{"op" => "complete_session", "node" => "s3", "args" => %{"when" => "after_turn"}})
     assert_receive {:stop, "s3"}
+  end
+
+  test "C17: first_turn_at recorded once; resume resends the task card only when no turn ran", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("k1"))
+    Runtime.handle(rt, spawn_cmd("k2"))
+    assert_receive {:fake, {:send_message, "k1", _}}
+    assert_receive {:fake, {:send_message, "k2", _}}
+    Process.sleep(20)
+    Runtime.turn_started(rt, "k1")
+    t1 = Runtime.sessions(rt)["k1"]["first_turn_at"]
+    assert is_binary(t1)
+    Runtime.turn_started(rt, "k1")
+    assert Runtime.sessions(rt)["k1"]["first_turn_at"] == t1
+    for s <- ~w(k1 k2), do: Runtime.handle(rt, %{"op" => "kill", "node" => s})
+    for s <- ~w(k1 k2), do: Runtime.handle(rt, %{"op" => "resume", "node" => s})
+    assert_receive {:fake, {:send_message, "k2", card}}, 1000
+    assert card =~ "do it"
+    refute_receive {:fake, {:send_message, "k1", _}}, 200
+  end
+
+  test "C39: JobsFeed rows become the session's work snapshot; unchanged or killed sessions keep theirs", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("w1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    Process.sleep(20)
+    rows = [%{"kind" => "agent", "name" => "fixer", "status" => "running"}, %{"kind" => "task", "name" => "build", "status" => "running"},
+            %{"kind" => "task", "name" => "old", "status" => "done"}]
+    Polianka.Edge.Runtime.JobsFeed.work_update(rt, "w1", rows)
+    assert %{"agents" => ["fixer"], "jobs" => ["build"], "tool" => nil} = Runtime.sessions(rt)["w1"]["work"]
+    Runtime.handle(rt, %{"op" => "kill", "node" => "w1"})
+    Polianka.Edge.Runtime.JobsFeed.work_update(rt, "w1", [])
+    assert %{"agents" => ["fixer"]} = Runtime.sessions(rt)["w1"]["work"]
   end
 
   test "kill, complete and resume", c do

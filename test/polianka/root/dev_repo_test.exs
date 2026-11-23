@@ -30,4 +30,10 @@ defmodule Polianka.Root.DevRepoTest do
     assert DevRepo.flush(pid) == nil
     GenServer.stop(pid)
   end
+
+  test "X10: turn ends and ledger writes trigger dev/ auto-commit" do
+    assert Polianka.Topic.Server.dev_trigger([%{"type" => "turn.ended", "node" => "n1"}]) == {"auto", "n1"}
+    assert Polianka.Topic.Server.dev_trigger([%{"type" => "ledger.appended", "node" => "n1"}]) == {"ledger", nil}
+    assert Polianka.Topic.Server.dev_trigger([%{"type" => "post.created"}]) == nil
+  end
 end

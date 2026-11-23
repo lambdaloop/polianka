@@ -34,7 +34,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | C18 | polianka_setting_applied (queued model/thinking switch, refusal notify) | missing | visible | host-tools | done 4b7d70f |
 | C2 | Spawn mode/role defaults + "only build may spawn build" | partial | visible | host-tools | done 95f41e7 + glue edge access |
 | C20 | subagents.hostRestarted (mark bg tasks gone) | done 91d027a | visible | host-tools | verified: subagent_reconcile live=[] on relaunch (test/session/status_emit_test.exs C20, projection/subagent_reconcile_test) |
-| C21 | subagent.message | missing | visible | host-tools | left: no subagent tracker in the elixir host (TS runtime/subagents.ts); separate feature |
+| C21 | subagent.message | missing | visible | host-tools | left: TS tracks pi-ipython-subagents files; jcode has no equivalent (swarm members/bg tasks are tracked by Jobs as host rows). Needs a jcode swarm-message source to emit subagent.message |
 | C23 | Dialogs: ui_cancelled → ui.dialog_closed; stale dialogs closed on host exit | missing | visible | host-tools | open: outside lane files (glue/other lane) |
 | C26 | Lili stop recorded (stopped_by), never auto-resumed | partial | visible | host-tools | done e2334e3 d22d2ed |
 | C27 | Cost reconcile via get_session_stats + context usage | partial | visible | host-tools | done 4b7d70f |
@@ -117,13 +117,13 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | X5 | contact_parent reason "done" → session.reported + report.json | partial | visible | host-tools | done 899fc9b |
 | X7 | 26 protocol events never emitted by Elixir | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | X8 | Cost tracking + persistence | partial | visible | host-tools | done 4b7d70f (pricing parity unverified) |
-| C12 | registerProcess (treevee process nodes) | missing | minor | host-tools | open: outside lane files (glue/other lane) |
-| C17 | agent_start → first_turn_at, run state, autoResume.started | missing | minor | host-tools | left: needs a turn-start signal in runtime plus kickoff-on-restart use; not started |
+| C12 | registerProcess (treevee process nodes) | done 288bbb4 | minor | host-tools | Runtime.register_process/process_status (process nodes, reuse by name+parent); no treevee caller in elixir yet |
+| C17 | agent_start → first_turn_at, run state, autoResume.started | done df8d357 | minor | host-tools | first_turn_at via Runtime.turn_started; resume resends the task card when no turn ran |
 | C22 | extension_ui notify/setStatus → ui stream, ui_status | missing | minor | host-tools | open: outside lane files (glue/other lane) |
-| C29 | studioRt.end turn record / changed-files chip | missing | minor | host-tools | left: studio turn record/changed-files chip not started |
+| C29 | studioRt.end turn record / changed-files chip | done b7c461e | minor | host-tools | Polianka.Studio.Turns (snapshot/refs/patch); checkpoint at turn start (TS: first edit), studio.turn chip at turn end; undo not ported |
 | C31 | restartPending deferred host restart | missing | minor | host-tools | open: outside lane files (glue/other lane) |
 | C35 | noteCommit → reports commits block | missing | minor | host-tools | left: needs git-commit detection on tool end plus the report commits block (report store in tools.ex); not started |
-| C39 | refreshWork (s.work outstanding snapshot) | missing | minor | host-tools | left: Tools.SessionStatus.work/2 exists, no emitter wired (needs subagent rows, C21) |
+| C39 | refreshWork (s.work outstanding snapshot) | done 391435d | minor | host-tools | Jobs rows -> Runtime.work/3 -> registry "work" (SessionStatus.work) |
 | C5 | Fork context (refused for jcode) | missing | minor | host-tools | done e9448ca |
 | C50 | node.snapshot emission | partial | minor | host-tools | done cc41751 |
 | G23 | Access within parent → auto start | missing | minor | host-access | done a3a3020 |
@@ -155,10 +155,10 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R40 | kill / complete / reopen / resume session | partial | minor | host-root | done ccdf821 |
 | R45 | watch_ctl / intent_resolve cmds; polianka.watch_nudge | done | minor | host-root | watch_ctl in Root.EdgeCmds; intent_resolve records intent.completed (native_topic_test) |
 | R47 | polianka.untriaged / polianka.trace | dropped | minor | host-root | dropped by spec |
-| R49 | transcript_pull / subagent_pull / fetch_local | partial | minor | host-root | transcript_pull done; subagent_pull returns not_supported (no subagent tracker) |
+| R49 | transcript_pull / subagent_pull / fetch_local | partial | minor | host-root | transcript_pull done; subagent_pull returns not_supported until C21 has a subagent source |
 | R50 | skill_* cmds | dropped | minor | host-root | dropped by spec |
 | R53 | Sandbox capability | partial | minor | host-root | done e6aa368 |
-| X10 | dev autocommit (dev.committed) | missing | minor | host-tools | left: needs a DevRepo port (TS ledger/devrepo.ts, 449 lines); separate feature |
+| X10 | dev autocommit (dev.committed) | done df8d357 | minor | host-tools | Topic.Server.dev_trigger/1 |
 
 ## Host bug fixes (bugfix-parity.md)
 

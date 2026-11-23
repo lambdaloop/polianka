@@ -4,7 +4,7 @@ defmodule Polianka.Jobs do
   snapshots, tail outputs every 5 s, and publish changed rows through `emit.("subagent.updated", node, row, nil)`.
 
   opts: `node` (session id), `jcode_home`, `tmpdir`, `emit` (4-arity), `now` (0-arity ms), `resync_ms`, `tail_ms`,
-  `name`.
+  `name`, `on_rows` (1-arity, gets the host rows after a change).
   """
   use GenServer
   alias Polianka.Jobs.{Core, Sources}
@@ -24,6 +24,7 @@ defmodule Polianka.Jobs do
       home: o[:jcode_home] || Path.join(System.user_home!(), ".jcode"),
       tmp: o[:tmpdir] || System.tmp_dir!(),
       emit: o[:emit] || fn _, _, _, _ -> :ok end,
+      on_rows: o[:on_rows],
       now: o[:now] || fn -> System.system_time(:millisecond) end,
       resync_ms: o[:resync_ms] || 10_000,
       tail_ms: o[:tail_ms] || 5_000,
@@ -88,6 +89,8 @@ defmodule Polianka.Jobs do
     {changed, prints} = Core.diff(rows, st.prints, st.now.())
     t = st.now.()
     for r <- changed, do: st.emit.("subagent.updated", st.node, Map.put(r, "at", t), nil)
+    # C39: the owner's outstanding-work snapshot follows the rows (TS children.refreshWork)
+    if is_function(Map.get(st, :on_rows), 1) and changed != [], do: st.on_rows.(rows)
     live = rows |> Enum.filter(&(&1["status"] in ["running", "idle"])) |> Enum.map(& &1["id"]) |> Enum.sort()
 
     st =

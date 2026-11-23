@@ -267,6 +267,16 @@ defmodule Polianka.Topic.Server do
     _ -> :ok
   end
 
+  @doc false
+  # which fresh event (if any) triggers a dev/ auto-commit: `{reason, node}` or nil
+  def dev_trigger(fresh) do
+    cond do
+      e = Enum.find(fresh, &(&1["type"] == "turn.ended")) -> {"auto", e["node"]}
+      Enum.any?(fresh, &(&1["type"] == "ledger.appended")) -> {"ledger", nil}
+      true -> nil
+    end
+  end
+
   # at most one "topics" broadcast per second per topic (leading edge, plus one trailing broadcast)
   @topics_changed_ms 1000
   defp topics_changed do
@@ -1236,14 +1246,15 @@ defmodule Polianka.Topic.Server do
     :ok
   end
 
-  # R43: a turn end marks dev/ dirty; the repo's debouncer commits later and reports back
+  # R43/X10: a turn end or a human ledger write marks dev/ dirty; the repo's debouncer commits later and reports back
+  # (TS root.ts devTouch: "turn end" -> reason auto, ledger writes -> reason ledger, node null)
   defp dev_touch(st, fresh) do
     with true <- Map.get(st, :native) != nil and Application.get_env(:polianka, :dev_autocommit, true),
-         %{} = e <- Enum.find(fresh, &(&1["type"] == "turn.ended")),
+         {reason, node} <- dev_trigger(fresh),
          f when is_binary(f) <- topic_folder(st),
          true <- File.dir?(Path.join(f, "dev")) do
       me = self()
-      Polianka.Root.DevRepo.touch(f, "auto", e["node"], fn r -> send(me, {:dev_committed, r}) end)
+      Polianka.Root.DevRepo.touch(f, reason, node, fn r -> send(me, {:dev_committed, r}) end)
     end
     :ok
   rescue

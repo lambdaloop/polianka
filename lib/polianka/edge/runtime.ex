@@ -227,7 +227,54 @@ defmodule Polianka.Edge.Runtime do
   def handle_call({:host_cwd, o}, _f, st), do: {:reply, get_in(st.sessions, [o, "cwd"]), st}
   def handle_call({:hosts, topic}, _f, st), do: {:reply, st.hosts[topic], st}
 
+  # C12 (TS children.ts registerProcess): a process node under `parent`; a stopped one with the
+  # same name+parent is reused (working, "starting") instead of a new node
+  def handle_call({:register_process, spec}, _f, st) do
+    parent = spec["parent"]
+    prev = Enum.find(Map.values(st.sessions), &(&1["kind"] == "process" and &1["name"] == spec["name"] and &1["parent"] == parent))
+    case prev do
+      %{} = s ->
+        s = Map.merge(s, %{"status" => "working", "status_detail" => "starting", "process" => spec["process"]}) |> Map.delete("stopped_at")
+        st = put(st, s)
+        publish(st, s, "session.status", %{"status" => "working", "status_detail" => "starting", "process" => spec["process"]})
+        {:reply, s["id"], st}
+      nil ->
+        topic = get_in(st.sessions, [parent, "topic"]) || spec["topic"]
+        id = "p_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+        s = %{"id" => id, "kind" => "process", "role" => "process", "name" => spec["name"], "mode" => spec["mode"],
+              "parent" => parent, "topic" => topic, "status" => "working", "status_detail" => "starting",
+              "process" => spec["process"]}
+        st = put(st, s)
+        publish(st, s, "session.spawned", %{"session" => s, "task_card_ref" => nil, "task_excerpt" => nil, "actor" => "human", "via" => "treevee"})
+        publish(st, s, "session.status", %{"status" => "working", "status_detail" => "starting"})
+        {:reply, id, st}
+    end
+  end
+
+  # C12 (TS children.ts processStatus)
+  def handle_call({:process_status, sid, status, detail, proc}, _f, st) do
+    case st.sessions[sid] do
+      %{"kind" => "process"} = s ->
+        detail = detail && String.slice(to_string(detail), 0, 120)
+        attrs = %{"status" => status, "status_detail" => detail}
+        attrs = if status == "stopped", do: Map.put(attrs, "stopped_at", DateTime.utc_now() |> DateTime.to_iso8601()), else: attrs
+        attrs = if is_map(proc), do: Map.put(attrs, "process", Map.merge(s["process"] || %{}, proc)), else: attrs
+        st = update(st, sid, attrs)
+        publish(st, s, "session.status", attrs)
+        {:reply, :ok, st}
+      _ -> {:reply, {:error, :unknown}, st}
+    end
+  end
+
   @impl true
+  def handle_info({:studio_turn, sid, name, t}, st) do
+    if s = st.sessions[sid] do
+      n = length(t["files"])
+      publish(st, s, "studio.turn", Map.put(t, "takeaway", "#{name}: #{n} file(s) changed +#{t["added"]} −#{t["deleted"]}"))
+    end
+    {:noreply, st}
+  end
+
   def handle_info({:spawned, sid, attrs}, st) do
     st = update(st, sid, attrs)
     s = st.sessions[sid]
@@ -281,6 +328,43 @@ defmodule Polianka.Edge.Runtime do
   end
 
   def handle_cast({:review_settled, sid, outcome}, st), do: {:noreply, review_settled(st, sid, outcome)}
+  # C17 (TS children.ts agent_start): the session ran a turn; a lost session can no longer restart afresh
+  def handle_cast({:turn_started, sid}, st) do
+    st = studio_begin(st, sid)
+    case st.sessions[sid] do
+      %{"first_turn_at" => t} when is_binary(t) -> {:noreply, st}
+      %{} -> {:noreply, update(st, sid, %{"first_turn_at" => DateTime.utc_now() |> DateTime.to_iso8601()})}
+      _ -> {:noreply, st}
+    end
+  end
+
+  # C29 (TS studiort.ts end): the studio turn's record + changed-files chip
+  def handle_cast({:turn_ended, sid}, st) do
+    me = self()
+    case st.sessions[sid] do
+      %{"studio_open" => %{} = open, "cwd" => cwd} = s when is_binary(cwd) ->
+        background(fn ->
+          case (try do Polianka.Studio.Turns.finish(cwd, sid, open) rescue e -> Logger.warning("edge runtime: studio turn #{sid}: #{Exception.message(e)}"); nil end) do
+            %{} = t -> send(me, {:studio_turn, sid, s["name"] || sid, t})
+            _ -> :ok
+          end
+        end)
+        {:noreply, update(st, sid, %{"studio_open" => nil})}
+      _ -> {:noreply, st}
+    end
+  end
+
+  def handle_cast({:studio_opened, sid, open}, st), do: {:noreply, update(st, sid, %{"studio_open" => open})}
+
+  # C39 (TS children.refreshWork): what lives only in the host (running jobs / sub-agents), kept in the registry
+  def handle_cast({:work, sid, rt}, st) do
+    with %{} = s <- st.sessions[sid], %{} = w <- Polianka.Tools.SessionStatus.work(s, rt) do
+      {:noreply, update(st, sid, %{"work" => w})}
+    else
+      _ -> {:noreply, st}
+    end
+  end
+
   def handle_cast(_m, st), do: {:noreply, st}
 
   defp host_wake(st, owner, text) do
@@ -948,20 +1032,65 @@ defmodule Polianka.Edge.Runtime do
         m = mod(st)
         start = start_fun(st.o)
         opts = session_opts(st, s)
+        kick = kickoff?(s)
         run(st, fn ->
-          case start.(with_prompt(opts, st, s)) do
-            {:error, {:already_started, _}} -> m.resume(sid)
-            r -> r
-          end
+          r =
+            case start.(with_prompt(opts, st, s)) do
+              {:error, {:already_started, _}} -> m.resume(sid)
+              r -> r
+            end
+          # C17: never ran a turn (TS kickoffFromCard): its task card is the first message again
+          if kick, do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
+          r
         end)
         st = update(st, sid, %{"status" => "live"})
         publish(st, s, "session.resumed", %{"reason" => "resumed"})
         attached(st, st.sessions[sid])
         {ok(%{"session" => sid}), st}
       s ->
-        {ok(%{"session" => sid}), launch(update(st, sid, %{"status" => "starting"}), s, false)}
+        {ok(%{"session" => sid}), launch(update(st, sid, %{"status" => "starting"}), s, kickoff?(s))}
     end
   end
+
+  @doc "Outstanding-work snapshot for `sid` (C39): `rt` has `agents`, `jobs` (running names), optional `active`/`tools`."
+  def work(server \\ __MODULE__, sid, rt) do
+    if GenServer.whereis(server), do: GenServer.cast(server, {:work, sid, rt})
+    :ok
+  end
+
+  @doc "Turn-end signal from Session.Server (C29): closes an open studio turn."
+  def turn_ended(server \\ __MODULE__, sid) do
+    if GenServer.whereis(server), do: GenServer.cast(server, {:turn_ended, sid})
+    :ok
+  end
+
+  # C29: a studio session's turn opens a checkpoint (TS: before its first edit; here at turn start)
+  defp studio_begin(st, sid) do
+    case st.sessions[sid] do
+      %{"cwd" => cwd, "role" => r} = s when is_binary(cwd) and r not in ["root", "manager"] ->
+        if (s["mode"] || get_in(s, ["spawn", "mode"])) == "studio" and s["studio_open"] == nil and st.o[:studio] != false do
+          me = self()
+          background(fn ->
+            try do
+              GenServer.cast(me, {:studio_opened, sid, Polianka.Studio.Turns.begin(cwd)})
+            rescue e -> Logger.warning("edge runtime: studio checkpoint #{sid}: #{Exception.message(e)}")
+            end
+          end)
+        end
+        st
+      _ -> st
+    end
+  end
+
+  @doc "Turn-start signal from Session.Server (C17): records `first_turn_at` once."
+  def turn_started(server \\ __MODULE__, sid) do
+    if GenServer.whereis(server), do: GenServer.cast(server, {:turn_started, sid})
+    :ok
+  end
+
+  @doc false
+  # a session that never ran a turn gets its task card again on restart (TS children.ts retryStart / resume)
+  def kickoff?(s), do: s["first_turn_at"] in [nil, ""] and (s["cost_usd"] || 0) == 0 and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""]
 
   defp busy?(st, sid), do: match?(%{status: s} when s in [:working, :waiting_ask, :connecting], safe_info(mod(st), sid))
 
@@ -2242,6 +2371,13 @@ defmodule Polianka.Edge.Runtime do
 
   @doc "The runtime flag (`ts` | `adopting` | `elixir`) of `topic`."
   def runtime(server \\ __MODULE__, topic), do: GenServer.call(server, {:runtime, topic}, @call_ms)
+
+  @doc "C12: register a process node (`name`, `mode`, `parent`, `process`); returns its id."
+  def register_process(server \\ __MODULE__, spec), do: GenServer.call(server, {:register_process, spec}, @call_ms)
+
+  @doc "C12: update a process node's status."
+  def process_status(server \\ __MODULE__, sid, status, detail, proc),
+    do: GenServer.call(server, {:process_status, sid, status, detail, proc}, @call_ms)
 
   defp publish(st, s, type, payload) do
     ev = %{"type" => type, "node" => s["id"], "payload" => payload}
