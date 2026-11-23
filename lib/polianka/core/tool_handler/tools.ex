@@ -1364,7 +1364,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     role = me["role"] || "thread"
     scratch = me["scratch_dir"] || if(Polianka.PathSafe.valid_name?(name), do: "dev/sessions/#{name}")
     rj_path = report_file(ctx, scratch)
-    hand = if reason == "done", do: read_hand_report(rj_path)
+    hand = if reason == "done", do: read_hand_report(rj_path) |> fresh_hand(rj_path, Db.where(ctx.proj, "report_snapshots", &(&1["session"] == sid)) |> Enum.max_by(&to_string(&1["at"]), fn -> nil end))
     rj =
       cond do
         reason != "done" -> nil
@@ -1426,6 +1426,20 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp read_hand_report(nil), do: nil
   defp read_hand_report(path) do
     with {:ok, b} <- File.read(path), {:ok, %{} = rj} <- JSON.decode(b), false <- Map.has_key?(rj, "derived_from"), do: rj, else: (_ -> nil)
+  end
+
+  # a hand report.json already taken by an earlier done (snapshot at or after its mtime) is stale:
+  # the living report wins again
+  defp fresh_hand(nil, _, _), do: nil
+  defp fresh_hand(hand, _, nil), do: hand
+  defp fresh_hand(hand, path, snap) do
+    with {:ok, %{mtime: mt}} <- File.stat(path, time: :posix),
+         {:ok, at, _} <- DateTime.from_iso8601(to_string(snap["at"])),
+         true <- DateTime.to_unix(at) >= mt do
+      nil
+    else
+      _ -> hand
+    end
   end
 
   defp write_report(path, rj) do

@@ -129,6 +129,20 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
     assert Polianka.EdgeLink.Native.enrich_reports([w], @topic, fn -> proj(h) end) == [w]
   end
 
+  test "a hand report.json taken by an earlier done is stale the next time", %{h: h, folder: folder} do
+    kid = spawn_kid(h, 1, %{"name" => "kid"})
+    path = Path.join([folder, "dev/sessions/kid", "report.json"])
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, JSON.encode!(%{"takeaway" => "old hand"}))
+    File.touch!(path, System.os_time(:second) - 3600)
+    {:ok, [_, s1]} = Tools.session_report(proj(h), @topic, kid, "done", "first", "2024-11-20T01:00:00Z", "t1")
+    assert s1["payload"]["report_json"]["takeaway"] == "old hand"
+    # once a snapshot exists past the file's mtime, the hand file is not reused
+    p2 = Db.replace(proj(h), "report_snapshots", Map.merge(%{"rev" => 1}, %{"session" => kid, "at" => DateTime.utc_now() |> DateTime.to_iso8601(), "report_json" => %{}}))
+    {:ok, [_, s2]} = Tools.session_report(p2, @topic, kid, "done", "second", "2024-11-20T02:00:00Z", "t2")
+    refute s2["payload"]["report_json"]["takeaway"] == "old hand"
+  end
+
   test "after a compaction the session gets its report outline back", %{h: h} do
     kid = spawn_kid(h, 1, %{"name" => "kid"})
     assert Tools.ledger_refresh_text(proj(h), kid) =~ "no result line yet"
