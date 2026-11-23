@@ -14,6 +14,24 @@ defmodule PoliankaWeb.NotesHarnessTest do
     render_component(&Components.entry/1, e: %{kind: "user", entry_id: "x1", body: %{text: text}}, id: "e-x1")
   end
 
+  test "every polianka system line is a notice, never a user bubble" do
+    assert %{k: "action", label: "action", summary: "hot reload polianka-elixir ✓ healthy (41s)" <> _} =
+             Notes.harness_view("[polianka action] hot reload polianka-elixir ✓ healthy (41s). Log: dev/x.log.")
+    assert %{k: "answer"} = Notes.harness_view("[polianka answer] a_1\nLili chose allow\n(answered via web)")
+    assert %{k: "watch"} = Notes.harness_view("[polianka watch] rehearsal-watch — DONE")
+    assert %{k: "note", label: "polianka"} =
+             Notes.harness_view("[polianka] relay-check needs the manager (blocked, failed ...). Act on it:\n- x")
+    assert %{k: "report", label: "relay-check · report (done)", text: "RELAY-OK"} =
+             Notes.harness_view("[polianka] report from relay-check (done):\nRELAY-OK")
+    assert %{k: "msg", from: "jcode"} =
+             Notes.harness_view("[polianka] message from jcode (reply with hub_send to \"jcode\"):\nhi")
+    assert %{k: "action"} = Notes.harness_view("[2026-11-23T03:00:00Z] [polianka action] deploy ✗ failed")
+    for t <- ["[polianka action] x", "[polianka] report from a (done):\ny"] do
+      assert {[_], ""} = Notes.harness_split(t)
+      refute render(t) =~ ~s(class="entry user")
+    end
+  end
+
   test "classifies harness notifications" do
     assert %{k: "agent", summary: "rhino finished" <> _} = Notes.harness_view(@agent)
     assert %{k: "agent", label: "swarm await finished"} = Notes.harness_view(@await)

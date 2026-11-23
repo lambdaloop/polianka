@@ -212,17 +212,37 @@ defmodule PoliankaWeb.SessionLive.Notes do
         minor("agent", "✉", label, "#{who} · " <> preview(body, 1, 160), t) |> Map.merge(%{exp: true})
 
       # agent-to-agent deliveries (hub_send / contact_parent) reach the session as user rows: fold them
-      m = Regex.run(~r/^\[polianka\] message from ([^\s(:]{1,80})[^\n:]*:\s*/, t) ->
+      m = Regex.run(~r/^\[polianka\] message from ([^\s(:]{1,80})[^\n:]*:\s*/, tt) ->
         [whole, from] = m
-        msg(from, String.replace_prefix(t, whole, ""))
+        msg(from, String.replace_prefix(tt, whole, ""))
+
+      # contact_parent reports: "[polianka] report from X (done):\n..."
+      m = Regex.run(~r/^\[polianka\] report from ([^\s(:]{1,80})\s*(?:\(([^)\n]{1,40})\))?:?\s*/, tt) ->
+        [whole, from | why] = m
+        body = String.replace_prefix(tt, whole, "")
+        r = case why do
+          [w] when w != "" -> "report (#{w})"
+          _ -> "report"
+        end
+        msg(from, body) |> Map.merge(%{k: "report", icon: "⚑", label: "#{from} · #{r}"})
 
       m = Regex.run(~r/^\[from ([^\]\n]{1,80})\]\s*/, t) ->
         [whole, from] = m
         msg(from |> String.split([" (", ";"]) |> hd() |> String.trim(), String.replace_prefix(t, whole, ""))
 
-      String.starts_with?(t, "[polianka]") ->
-        body = t |> String.replace_prefix("[polianka]", "") |> String.trim_leading()
-        minor("note", "◈", "polianka", preview(body, 1, 160), t)
+      # every system line the hub injects: [polianka], [polianka action], [polianka answer], [polianka watch] ...
+      m = Regex.run(~r/^\[polianka(?: ([a-z_-]{1,20}))?\]\s*/, tt) ->
+        [whole | sub] = m
+        body = String.replace_prefix(tt, whole, "")
+        {k, icon, label} =
+          case sub do
+            ["action"] -> {"action", "⚙", "action"}
+            ["answer"] -> {"answer", "✓", "answer"}
+            ["watch"] -> {"watch", "⧗", "watch"}
+            [s] when s != "" -> {"note", "◈", s}
+            _ -> {"note", "◈", "polianka"}
+          end
+        minor(k, icon, label, preview(body, 1, 160), t)
 
       String.starts_with?(t, "[lane updated by coordinator]") ->
         minor("todo", "☐", "lane updated", preview(String.replace_prefix(t, "[lane updated by coordinator]", ""), 1, 140), t)
