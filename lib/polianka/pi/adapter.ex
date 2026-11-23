@@ -93,4 +93,21 @@ defmodule Polianka.Pi.Adapter do
     {:stop, {:shutdown, {:adapter_exit, s}}, st}
   end
   def handle_info(_, st), do: {:noreply, st}
+
+  @signals %{1 => "SIGHUP", 2 => "SIGINT", 3 => "SIGQUIT", 4 => "SIGILL", 6 => "SIGABRT", 7 => "SIGBUS",
+             8 => "SIGFPE", 9 => "SIGKILL", 11 => "SIGSEGV", 13 => "SIGPIPE", 15 => "SIGTERM"}
+
+  @doc """
+  Names how a host died (B83): a port reports a signal death as 128 + signo,
+  which read as an anonymous exit code. `{:adapter_exit, s}` or a bare status.
+  """
+  def describe_exit({:shutdown, {:adapter_exit, s}}), do: describe_exit(s)
+  def describe_exit({:adapter_exit, s}), do: describe_exit(s)
+  def describe_exit(0), do: "exited normally"
+  def describe_exit(s) when is_integer(s) and s > 128 and s < 160 do
+    n = s - 128
+    "killed by #{Map.get(@signals, n, "signal")} (signal #{n})"
+  end
+  def describe_exit(s) when is_integer(s), do: "exited with code #{s}"
+  def describe_exit(other), do: "ended: #{inspect(other)}"
 end

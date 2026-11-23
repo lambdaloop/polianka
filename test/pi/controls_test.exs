@@ -81,6 +81,12 @@ defmodule Polianka.Pi.ControlsTest do
     assert_receive {:pi_event, ^id, %{"type" => "turn_end", "message" => %{"content" => "echo: [polianka.wake] wake up"}}}, 5_000
   end
 
+  test "B48: a prompt pi refuses up front is reported as an error, not handled", c do
+    id = start(c, [{"FAKE_PI_REFUSE", "No model selected"}])
+    assert {:error, err} = Conn.send_message(id, "hello")
+    assert inspect(err) =~ "No model selected"
+  end
+
   test "set_model, thinking, models, stats", c do
     id = start(c)
     assert {:ok, %{"models" => ms, "current" => %{"id" => "echo"}}} = Conn.models(id)

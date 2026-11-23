@@ -55,9 +55,17 @@ defmodule Polianka.Pi.HostTest do
 
     %{launcher: l} = :sys.get_state(Conn.whereis(id))
     Pi.Adapter.kill(l)
+    # B83: a signal death is named, not an anonymous exit code
+    assert_receive {:pi_event, ^id, %{"type" => "host_exit", "status" => 137, "reason" => "killed by SIGKILL (signal 9)"}}, 5_000
     assert_receive {:pi_event, ^id, %{"type" => "host_ready", "session_file" => ^file}}, 10_000
 
     assert {:ok, %{"duplicate" => true}} = Conn.command(id, cmd)
     assert {:ok, %{"total" => 2}} = Conn.command(id, %{"type" => "get_entries"})
+  end
+
+  test "B83: describe_exit names signals and codes" do
+    assert Pi.Adapter.describe_exit({:shutdown, {:adapter_exit, 143}}) == "killed by SIGTERM (signal 15)"
+    assert Pi.Adapter.describe_exit(1) == "exited with code 1"
+    assert Pi.Adapter.describe_exit(0) == "exited normally"
   end
 end

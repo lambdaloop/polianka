@@ -36,6 +36,7 @@ class FakeSession {
   }
   async prompt(text) {
     if (this.isCompacting) throw new Error("Cannot submit a prompt while compaction is in progress");
+    if (process.env.FAKE_PI_REFUSE) throw new Error(process.env.FAKE_PI_REFUSE); // refused up front (no model, ...)
     if (this.isStreaming) return this.followUp(text);
     this.isStreaming = true;
     this.aborted = false;
