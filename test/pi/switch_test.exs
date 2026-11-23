@@ -43,7 +43,7 @@ defmodule Polianka.Pi.SwitchTest do
     f
   end
 
-  test "G60: pi-started topic is adopted, pending_model taken, then G59 export and delta", %{sess: sess, cwd: cwd, home: home} do
+  test "G60: pi-started topic is adopted, pending_model taken, then the delta path on the next start", %{sess: sess, cwd: cwd, home: home} do
     f = pi_file(sess, cwd)
     assert {:ok, %{seeded: 5}} = Switch.prepare_jcode_root(home, cwd, "demo")
     ident = Import.read_json(Switch.identity(home))
@@ -54,12 +54,10 @@ defmodule Polianka.Pi.SwitchTest do
     assert Import.read_json(Path.join(home, "polianka-cost.json"))["total"] == 0.5
     # second start: delta import path, nothing new
     assert {:ok, %{seeded: nil, imported: 0}} = Switch.prepare_jcode_root(home, cwd, "demo")
-    assert is_integer(Switch.finish_jcode_root(home, cwd, "demo"))
   end
 
   test "no pi topic: nothing happens", %{cwd: cwd, home: home} do
     assert {:ok, %{seeded: nil, imported: 0}} = Switch.prepare_jcode_root(home, cwd, "nope")
     refute File.exists?(Switch.identity(home))
-    assert Switch.finish_jcode_root(home, cwd, "nope") == 0
   end
 end

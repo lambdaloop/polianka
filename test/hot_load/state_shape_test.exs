@@ -38,11 +38,10 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.EventStore => "owns core.db; state holds no funs",
     Polianka.EventStore.ReadPool => "spawns sqlite reader processes",
     Worker => "Polianka.EventStore.ReadPool.Worker (nested defmodule Worker): sqlite reader, no funs",
-    Polianka.Local.Listener => "listens on a unix socket; acceptor is a spawned process, not state",
-    Polianka.Pi.Adapter => "spawns an OS process; state is port/os/log",
     Polianka.BuildSlots.TestCache => "opens a named dets table",
     Polianka.SlowLog => "attaches telemetry with &handle_event/4 (external); persistent_term ctx has no funs",
     Polianka.Topic.Server => "needs the topic registry/store; state audited: only data and refs",
+    Polianka.Capture => "subscribes to the event store; prod passes no :deps (test fakes only), state holds data and task refs",
   }
 
   defp local_funs(term, path \\ [])
@@ -92,9 +91,7 @@ defmodule Polianka.HotLoad.StateShapeTest do
       {Polianka.EventStore.BlobMirror, [src: tmp("bsrc"), dst: tmp("bdst")]},
       {Polianka.Root.DevRepo, {tmp("devrepo"), []}},
       {Polianka.Jobs, [node: "n1", jcode_home: tmp("jhome"), tmpdir: tmp("jtmp")]},
-      {Polianka.Local.Conn, []},
       {Polianka.Actions.Server, [repo: tmp("actions")]},
-      {Polianka.Pi.Conn, [id: "pi1", home: tmp("pihome")]},
       {Polianka.Root.Server, [dir: tmp("root"), topic: "hl-state-#{System.unique_integer([:positive])}"]},
       {Polianka.Watches.Watch, [w: %{}, hub: self(), cfg: %{now: &Polianka.Watches.now_ms/0}, first_check: true]},
       {Polianka.Watches.Hub, [cfg: %{tick_ms: 60_000, now: &Polianka.Watches.now_ms/0}, dsup: self()]}
@@ -113,11 +110,6 @@ defmodule Polianka.HotLoad.StateShapeTest do
   test "struct state code_change fills fields added since the old code" do
     old = %{__struct__: Polianka.Keeper, spec: nil, pid: nil, mref: nil, started_at: nil}
     assert {:ok, %Polianka.Keeper{fails: 0, base: 500}} = Polianka.Keeper.code_change(1, old, [])
-    old = Map.delete(struct(Polianka.Local.Conn), :hello)
-    assert {:ok, %Polianka.Local.Conn{hello: nil}} = Polianka.Local.Conn.code_change(1, old, [])
-    old = Map.delete(struct(Polianka.Pi.Conn), :gen)
-    assert {:ok, %Polianka.Pi.Conn{} = st} = Polianka.Pi.Conn.code_change(1, old, [])
-    assert Map.has_key?(st, :gen)
     old = Map.delete(struct(Polianka.Root.Server.State), :export_t)
     assert {:ok, %Polianka.Root.Server.State{export_t: nil}} = Polianka.Root.Server.code_change(2, old, [])
   end
@@ -125,7 +117,7 @@ defmodule Polianka.HotLoad.StateShapeTest do
   test "every long-lived process in lib/ is checked or a documented exception" do
     checked = MapSet.new([Polianka.Admission, Polianka.Broker, Polianka.Session.Budget, Polianka.ExportView,
       Polianka.Keeper, Polianka.BuildSlots.Pool, Polianka.EventStore.Watch, Polianka.EventStore.BlobMirror,
-      Polianka.Root.DevRepo, Polianka.Jobs, Polianka.Local.Conn, Polianka.Actions.Server, Polianka.Pi.Conn,
+      Polianka.Root.DevRepo, Polianka.Jobs, Polianka.Actions.Server,
       Polianka.Root.Server, Polianka.Watches.Watch, Polianka.Watches.Hub])
 
     found =

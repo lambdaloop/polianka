@@ -561,7 +561,7 @@ defmodule Polianka.Edge.Runtime do
         s =
           %{"id" => sid, "topic" => c["topic"] || sid, "role" => c["role"] || "worker", "name" => c["name"] || sid,
             "parent" => c["parent"], "model" => c["model"], "thinking" => c["thinking"], "home" => c["home"],
-            "run" => c["run"], "cwd" => c["cwd"], "access" => c["access"], "jsid" => c["jsid"], "pi_name" => c["pi_name"], "pi_cwd" => c["pi_cwd"], "adopted" => true,
+            "run" => c["run"], "cwd" => c["cwd"], "access" => c["access"], "jsid" => c["jsid"], "slug" => c["slug"], "adopted" => true,
             "status" => "starting", "at" => now()}
           |> reject_nil()
         st = st |> put(s) |> ensure_root(s)
@@ -2382,10 +2382,7 @@ defmodule Polianka.Edge.Runtime do
                       send: {__MODULE__, :root_nudge, [m]}},
              # G45/C28: reviewer sessions settle through the runtime
              after_turn: {__MODULE__, :root_after_turn, [self()]}]
-      # J57: an adopted jcode manager of a topic pi may resume exports to pi after it settles
-      pi = if is_binary(s["pi_name"]) and is_binary(s["home"]),
-             do: [pi_sync: %{home: s["home"], cwd: s["pi_cwd"] || s["cwd"], name: s["pi_name"]}], else: []
-      opts = pi ++ [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver, handler: root_handler(self()), emit: {__MODULE__, :root_emit, []}, extra: {__MODULE__, :root_extra, [topic, repo]}] ++ watch ++ obl ++ (st.o[:root_opts] || [])
+      opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver, handler: root_handler(self()), emit: {__MODULE__, :root_emit, []}, extra: {__MODULE__, :root_extra, [topic, repo]}] ++ watch ++ obl ++ (st.o[:root_opts] || [])
       case Polianka.Root.Server.start_link(opts) do
         {:ok, pid} -> ensure_hosts(%{st | roots: Map.put(st.roots, topic, pid)}, s)
         e -> Logger.warning("edge runtime: root #{topic} not started: #{inspect(e, limit: 5)}"); st
@@ -2515,7 +2512,8 @@ defmodule Polianka.Edge.Runtime do
   def host_dev_dir(repo, s) do
     topics = Path.join([repo, "dev", "topics"])
     dirs = case File.ls(topics), do: ({:ok, l} -> Enum.filter(l, &File.dir?(Path.join(topics, &1))); _ -> [])
-    slug = s["pi_name"] || s["slug"]
+    # "pi_name": the slug field adopted managers had before it was renamed
+    slug = s["slug"] || s["pi_name"]
 
     cond do
       is_binary(slug) and slug in dirs -> Path.join(topics, slug)

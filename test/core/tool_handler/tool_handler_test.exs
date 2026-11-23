@@ -172,14 +172,14 @@ defmodule Polianka.Core.ToolHandlerTest do
     assert call(h, 4, "hub_spawn", %{"task" => "t", "model" => "whatever"})["ok"]
   end
 
-  # B84 (children.ts): a child without an explicit harness runs the caller's
-  test "hub_spawn: the child defaults to the caller's harness" do
+  # sessions run on jcode only: a pi caller or an explicit pi harness still spawns jcode
+  test "hub_spawn: every child runs on jcode" do
     proj = fn kind -> %{tables: %{"sessions" => %{@root => %{"id" => @root, "kind" => kind}}}} end
     h = fn a, kind -> Polianka.Core.ToolHandler.Tools.spawn_harness(a, %{proj: proj.(kind), session: @root})["harness"] end
-    assert h.(%{}, "pi") == "pi"
+    assert h.(%{}, "pi") == "jcode"
     assert h.(%{}, "jcode") == "jcode"
     assert h.(%{}, nil) == "jcode"
-    assert h.(%{"harness" => "jcode"}, "pi") == "jcode"
+    assert h.(%{"harness" => "pi"}, "jcode") == "jcode"
   end
 
   # accholes 8: a session that is neither the ask's own, an ancestor, nor Lili cannot cancel it

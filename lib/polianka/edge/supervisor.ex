@@ -54,8 +54,7 @@ defmodule Polianka.Edge.Supervisor do
         [
           {DynamicSupervisor,
            name: Polianka.Sessions, strategy: :one_for_one, max_restarts: 100, max_seconds: 10}
-        ] ++
-        local(opts)
+        ]
 
     Supervisor.init(children, strategy: :one_for_one, max_restarts: 5, max_seconds: 60)
   end
@@ -64,19 +63,5 @@ defmodule Polianka.Edge.Supervisor do
   defp broker do
     cfg = Application.get_env(:polianka, :broker, [])
     if cfg == false, do: [], else: [{Polianka.Broker, Polianka.Broker.Glue.broker_opts(cfg)}]
-  end
-
-  # local.json Unix socket for pi adapters (§5.2), after Sessions so a hello can route at once
-  defp local(opts) do
-    if Keyword.get(opts, :edge, false) do
-      # under a Keeper: a listener crash loop backs off on its own and never escalates here
-      [
-        {Polianka.Keeper,
-         {{Polianka.Local,
-           path: Polianka.Local.default_path(), router: {Polianka.Pi, :route_hello, []}}, []}}
-      ]
-    else
-      []
-    end
   end
 end

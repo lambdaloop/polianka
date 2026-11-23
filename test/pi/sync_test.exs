@@ -67,54 +67,33 @@ defmodule Polianka.Pi.SyncTest do
     assert [%{"role" => "user", "content" => [%{"type" => "text", "text" => "[tool result bash]\nout"}]}] = msgs
   end
 
-  test "G59: jcode → pi export creates a pi file pi's picker finds, then pi → jcode delta imports", %{cwd: cwd, home: home} do
-    sid = "session_j_1"
+  test "G59: a pi topic converted to jcode picks up what pi added since, once", %{sess: sess, cwd: cwd, home: home} do
+    pf = pi_file(sess, cwd)
     identity = Path.join(home, "topic.json")
-    File.mkdir_p!(Path.join(home, "sessions"))
-
-    File.write!(Path.join([home, "sessions", sid <> ".json"]), JSON.encode!(%{
-      "id" => sid, "model" => "claude-opus[1m]", "provider_key" => "claude", "reasoning_effort" => "high",
-      "messages" => [%{"id" => "m1", "role" => "user", "content" => [%{"type" => "text", "text" => "go [context-ref: m00012]"}]}]}))
-
-    File.write!(Path.join([home, "sessions", sid <> ".journal.jsonl"]),
-      JSON.encode!(%{"append_messages" => [%{"id" => "m2", "role" => "assistant", "content" => [%{"type" => "text", "text" => "done"}, %{"type" => "tool_use", "id" => "t9", "name" => "bash", "input" => %{}}]}]}) <> "\n{bad")
-
-    File.write!(Path.join(home, "polianka-cost.json"), JSON.encode!(%{"total" => 1.25}))
-    entry = %{"topic_id" => "t2", "name" => "jt", "root_session_id" => "rootJ"}
-    opts = %{cwd: cwd, name: "jt", entry: entry, home: home, sid: sid, identity: identity}
-
-    assert Sync.export_jcode_to_pi(opts) == 3
-    sync = Import.read_json(identity)["sync"]
-    assert sync["jcode_msgs"] == 2 and sync["cost"] == 1.25
-    pf = sync["pi_file"]
-    assert %{file: ^pf, entry: %{"root_session_id" => "rootJ"}} = Import.find_topic(cwd, "jt")
-    assert Sync.pi_model_pref(pf) == %{"provider" => "anthropic", "id" => "claude-opus", "thinking" => "high"}
-    assert_in_delta Sync.pi_total_cost(pf), 1.25, 1.0e-9
-    es = Import.read_entries(pf)
-    assert Enum.any?(es, &(&1["message"]["content"] == [%{"type" => "text", "text" => "go"}]))
-    assert Enum.any?(es, &(&1["message"]["role"] == "toolResult" and &1["message"]["isError"]))
+    assert {:ok, %{seeded: 5}} = Polianka.Pi.Switch.prepare_jcode_root(home, cwd, "demo")
+    sid = Import.read_json(identity)["sid"]
 
     # nothing new: no-op
-    assert Sync.export_jcode_to_pi(opts) == 0
+    assert Sync.import_pi_delta(%{home: home, sid: sid, identity: identity}) == 0
 
     # pi continues: a model switch, a message with cost
     leaf = Sync.pi_leaf(pf)
     File.write!(pf, Enum.map_join([
       %{"type" => "model_change", "id" => "p1", "parentId" => leaf, "provider" => "openai", "modelId" => "gpt-9"},
-      %{"type" => "message", "id" => "p2", "parentId" => "p1", "message" => %{"role" => "user", "content" => "from pi"}},
+      %{"type" => "message", "id" => "p2", "parentId" => "p1", "message" => %{"role" => "user", "content" => "from pi [context-ref: m00012]"}},
       %{"type" => "message", "id" => "p3", "parentId" => "p2", "message" => %{"role" => "assistant", "content" => [%{"type" => "text", "text" => "ok"}], "usage" => %{"cost" => %{"total" => 0.75}}}}
     ], "", &(JSON.encode!(&1) <> "\n")), [:append])
 
     assert Sync.import_pi_delta(%{home: home, sid: sid, identity: identity}) == 2
     s = Sync.read_jcode_session(home, sid)
-    assert length(s.messages) == 4 and s.meta["model"] == "claude-opus[1m]"
-    refute File.exists?(Path.join([home, "sessions", sid <> ".journal.jsonl"]))
+    assert length(s.messages) == 7
+    assert Enum.any?(s.messages, &(&1["content"] == [%{"type" => "text", "text" => "from pi [context-ref: m00012]"}]))
     ident = Import.read_json(identity)
     assert ident["pending_model"] == %{"provider" => "openai", "id" => "gpt-9"}
-    assert ident["sync"]["pi_leaf"] == "p3" and ident["sync"]["jcode_msgs"] == 4
+    assert ident["sync"]["pi_leaf"] == "p3" and ident["sync"]["jcode_msgs"] == 7
     cost = Import.read_json(Path.join(home, "polianka-cost.json"))
-    assert_in_delta cost["total"], 2.0, 1.0e-9
-    assert_in_delta cost["byModel"]["pi/earlier"], 0.75, 1.0e-9
+    assert_in_delta cost["total"], 1.25, 1.0e-9
+    assert_in_delta cost["byModel"]["pi/earlier"], 1.25, 1.0e-9
 
     # idempotent
     assert Sync.import_pi_delta(%{home: home, sid: sid, identity: identity}) == 0
@@ -125,9 +104,13 @@ defmodule Polianka.Pi.SyncTest do
     assert Import.read_json(identity)["sync"]["pi_leaf"] == "q1"
   end
 
-  test "G59: pi_model_of_jcode and strip_refs" do
-    assert Sync.pi_model_of_jcode(%{"model" => "gpt-5", "provider_key" => "x"}) == %{"provider" => "openai", "id" => "gpt-5"}
-    assert Sync.pi_model_of_jcode(%{"model" => "kimi", "provider_key" => "openrouter"}) == nil
+  test "jcode → pi export is gone" do
+    refute function_exported?(Sync, :export_jcode_to_pi, 1)
+    refute function_exported?(Polianka.Pi.Switch, :finish_jcode_root, 3)
+    refute Code.ensure_loaded?(Polianka.Pi.Conn)
+  end
+
+  test "G59: strip_refs" do
     assert Sync.strip_refs("a [context-ref: m1] b\n[context-ref: m00002]") == "a b"
   end
 end

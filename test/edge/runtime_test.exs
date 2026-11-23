@@ -1194,7 +1194,7 @@ defmodule Polianka.Edge.RuntimeTest do
     File.mkdir_p!(Path.join([repo, "dev", "topics", "jcode"]))
     assert Polianka.Edge.Runtime.host_dev_dir(repo, %{}) == Path.join([repo, "dev", "topics", "jcode"])
     File.mkdir_p!(Path.join([repo, "dev", "topics", "other"]))
-    assert Polianka.Edge.Runtime.host_dev_dir(repo, %{"pi_name" => "other"}) == Path.join([repo, "dev", "topics", "other"])
+    assert Polianka.Edge.Runtime.host_dev_dir(repo, %{"slug" => "other"}) == Path.join([repo, "dev", "topics", "other"])
     assert Polianka.Edge.Runtime.host_dev_dir(repo, %{}) == Path.join([repo, ".pi", "dev"])
   end
 

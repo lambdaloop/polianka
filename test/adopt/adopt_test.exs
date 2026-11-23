@@ -156,6 +156,41 @@ defmodule Polianka.AdoptTest do
     refute File.exists?(phase_file(c))
   end
 
+  test "a pi-rooted topic with an idle pi child still opens on jcode: the root is seeded from pi, the child is left alone", c do
+    sess = Path.join(c.dir, "pisessions")
+    old = System.get_env("PI_CODING_AGENT_SESSION_DIR")
+    System.put_env("PI_CODING_AGENT_SESSION_DIR", sess)
+    on_exit(fn -> if old, do: System.put_env("PI_CODING_AGENT_SESSION_DIR", old), else: System.delete_env("PI_CODING_AGENT_SESSION_DIR") end)
+    File.mkdir_p!(sess)
+    pf = Path.join(sess, "a.jsonl")
+    File.write!(pf, Enum.map_join([
+      %{"type" => "session", "id" => "s", "cwd" => c.folder},
+      %{"type" => "custom", "id" => "e1", "parentId" => nil, "customType" => "polianka.topic", "data" => %{"topic_id" => "tp1", "name" => "t-slug"}},
+      %{"type" => "custom", "id" => "e2", "parentId" => "e1", "customType" => "polianka.root_session_id", "data" => %{"session_id" => "root"}},
+      %{"type" => "message", "id" => "e3", "parentId" => "e2", "message" => %{"role" => "user", "content" => "hi pi", "timestamp" => 1_700_000_000_000}},
+      %{"type" => "message", "id" => "e4", "parentId" => "e3", "message" => %{"role" => "assistant", "content" => [%{"type" => "text", "text" => "hello"}]}}
+    ], "", &(JSON.encode!(&1) <> "\n")))
+    # the root was pi: no jcode identity yet
+    File.rm!(Path.join(c.home, "topic.json"))
+    {:ok, reg} = TsTopic.read_json(c.reg)
+    pi_child = %{"id" => "pc", "name" => "pi-child", "role" => "worker", "status" => "idle", "harness" => "pi", "cwd" => c.wt}
+    File.write!(c.reg, JSON.encode!(Map.put(reg, "sessions", reg["sessions"] ++ [pi_child])))
+    # pi's root has quit (a live pi root keeps the topic: {:open_in_pi, lock})
+
+    assert {:ok, adopted} = Adopt.to_elixir(c.folder, c.slug, opts(c, edge: "edge-x", publish: fn _, _, _ -> :ok end))
+    {:ok, ident} = TsTopic.read_json(Path.join(c.home, "topic.json"))
+    assert "session_pi_" <> _ = ident["sid"]
+    assert ident["entry"]["topic_id"] == "tp1" and ident["imported_from"]["harness"] == "pi"
+    assert %{id: "root", role: "manager", jsid: jsid} = Enum.find(adopted, &(&1.id == "root"))
+    assert jsid == ident["sid"]
+    assert File.exists?(Path.join([c.home, "sessions", jsid <> ".json"]))
+    # the pi child is not adopted, not started, its row unchanged (it resumes on jcode through the TS host)
+    refute Enum.any?(adopted, &(&1.id == "pc"))
+    refute Map.has_key?(Runtime.sessions(:adopt_rt), "pc")
+    {:ok, reg2} = TsTopic.read_json(c.reg)
+    assert Enum.find(reg2["sessions"], &(&1["id"] == "pc")) == pi_child
+  end
+
   test "busy: working, open blocking ask, unsent input or a busy root session keep the root running", c do
     pid = root_proc(c)
     o = opts(c, timeout_ms: 600)

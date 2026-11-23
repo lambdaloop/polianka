@@ -1,6 +1,6 @@
 defmodule Polianka.Pi.Switch do
   @moduledoc """
-  G59/G60: the harness switch of a topic root between pi and jcode (TS `ext/host/jcode-root.ts` 63-89, 171-189), on a
+  G59/G60: moving a topic root from pi to jcode (one way) (TS `ext/host/jcode-root.ts` 63-89, 171-189), on a
   root's jcode home (`<home>/topic.json` = the identity file, `Polianka.Pi.Sync`).
 
     * `prepare_jcode_root/3`, before the jcode root (manager) starts on `home`:
@@ -9,8 +9,6 @@ defmodule Polianka.Pi.Switch do
         root session id), the new `sid`, `imported_from`, `sync` and pi's model as `pending_model` (G60). Refused while
         a live pi root holds the topic's root.lock.
       - `topic.json` with a `sid`: `Sync.import_pi_delta/1` copies what pi added since the last switch (G59).
-    * `finish_jcode_root/3`, after the jcode root stopped (daemon gone, session record final):
-      `Sync.export_jcode_to_pi/1` so a pi root resumes the topic with jcode's turns, model and cost.
     * `take_pending_model/1`: drop `pending_model` once the manager took it up.
 
   Failures of the copy itself are logged and never block the root (TS: "pi sync (import) failed").
@@ -68,23 +66,6 @@ defmodule Polianka.Pi.Switch do
           Sync.import_pi_delta(%{home: home, sid: sid, identity: identity})
         rescue
           e -> Logger.warning("pi sync (import) failed: #{Exception.message(e)}"); 0
-        end
-
-      _ ->
-        0
-    end
-  end
-
-  @doc "jcode → pi after the root stopped. Returns the number of pi messages written (0 when nothing to do or on failure)."
-  def finish_jcode_root(home, cwd, name) do
-    identity = identity(home)
-
-    case Import.read_json(identity) do
-      %{"sid" => sid, "entry" => %{} = entry} when is_binary(sid) ->
-        try do
-          Sync.export_jcode_to_pi(%{cwd: cwd, name: name, entry: entry, home: home, sid: sid, identity: identity})
-        rescue
-          e -> Logger.warning("pi sync (export) failed: #{Exception.message(e)}"); 0
         end
 
       _ ->

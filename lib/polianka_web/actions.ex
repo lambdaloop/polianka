@@ -697,7 +697,7 @@ defmodule PoliankaWeb.Actions do
   @doc """
   Delegate a task (TS /api/topics/{tid}/delegate, routes.py:338). `how:` "manager" (default: `delegate` to the
   manager, queued while offline) | "direct" (`spawn` a fresh session, `context: fresh`). opts: `mode:` (default
-  research), `name:`, `model:`, `thinking:`, `harness:` "pi" | "jcode" (direct only).
+  research), `name:`, `model:`, `thinking:`, `harness:` "jcode" (direct only; pi sessions are no longer started).
   """
   @spec delegate(String.t(), String.t(), keyword) :: cmd_result
   def delegate(tid, task, opts \\ []) do
@@ -714,7 +714,7 @@ defmodule PoliankaWeb.Actions do
           task == "" -> "Write the task first."
           how not in ~w(manager direct) -> "unknown action #{inspect(how)}"
           mode not in @modes -> "unknown mode #{inspect(mode)}"
-          harness not in ["", "pi", "jcode"] or (harness != "" and how != "direct") -> "Choose pi or jcode when starting a session directly."
+          harness not in ["", "jcode"] or (harness != "" and how != "direct") -> "Sessions run on jcode."
           not is_binary(tr["root_session"]) -> "This topic's manager hasn't connected yet."
           name && not Regex.match?(~r/\A[a-z0-9][a-z0-9-]{0,39}\z/, name) -> "Name: lowercase letters, digits and dashes (max 40)."
           true -> nil

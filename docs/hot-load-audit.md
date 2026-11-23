@@ -45,10 +45,6 @@ neither checked nor listed as an exception.
 | `Polianka.Jcode.Conn` | none | map, vsn 2 | OK |
 | `Polianka.Jobs` | defaults for `:emit` / `:now` were `fn` | map | **fixed**: `&Jobs.noop_emit/4`, `&Jobs.now_ms/0` (tested) |
 | `Polianka.Keeper` | spec start is MFA | struct, code_change was identity | **fixed**: code_change rebuilds the struct (tested) |
-| `Polianka.Local.Conn` | none | struct, code_change kept old keys | **fixed**: rebuilds struct (tested) |
-| `Polianka.Local.Listener` | none | map | OK |
-| `Polianka.Pi.Adapter` | none | map | OK |
-| `Polianka.Pi.Conn` | `tool_fun`/`decide_fun` MFA by default (plain funs only from tests) | struct, code_change kept old keys | **fixed**: rebuilds struct (tested) |
 | `Polianka.Rollback` | none | struct, code_change rebuilds | OK |
 | `Polianka.Root.DevRepo` | none | map | OK (tested) |
 | `Polianka.Root.Server` | `:o` from `Edge.Runtime.ensure_root` is all MFA; `cb/2` accepts funs too | struct `State` vsn 2; v2 clause kept old keys | **fixed**: v2 clause rebuilds struct (tested) |

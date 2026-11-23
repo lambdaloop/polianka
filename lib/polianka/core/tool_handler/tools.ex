@@ -2338,18 +2338,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
     ok([rev, card], "#{prop["name"]} could not start (#{e}); a Retry / Stop card is with Lili.", %{"proposal" => prop["id"], "ask" => ask, "failed" => e})
   end
 
-  # B84 (children.ts): a child without an explicit harness runs the caller's (a jcode root's children are jcode, a pi root's pi)
+  # every new session runs on jcode (pi sessions are no longer started; a pi root's children are jcode too)
   @doc false
-  def spawn_harness(a, ctx) do
-    if blank?(a["harness"]) do
-      case g(Db.get(ctx.proj, "sessions", ctx.session), "kind") do
-        k when k in ["jcode", "pi"] -> Map.put(a, "harness", k)
-        _ -> Map.put(a, "harness", "jcode")
-      end
-    else
-      a
-    end
-  end
+  def spawn_harness(a, _ctx), do: Map.put(a, "harness", "jcode")
 
   defp launch(ctx, a, plan, name, prop) do
       sid = oid(ctx, "s")

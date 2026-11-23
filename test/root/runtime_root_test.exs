@@ -89,15 +89,16 @@ defmodule Polianka.Root.RuntimeRootTest do
     assert Runtime.root(rt, "t1") == :errored
   end
 
-  test "J57: adopt with pi_name/pi_cwd hands pi_sync to the root", c do
+  test "an adopted manager carries its slug and nothing exports it back to pi", c do
     tmp = System.tmp_dir!()
     home = Path.join(tmp, "h9-#{System.unique_integer([:positive])}")
     File.mkdir_p!(home)
     Runtime.handle(c.rt, %{"op" => "adopt", "session" => "m9", "topic" => "tp", "role" => "manager", "home" => home,
-                           "cwd" => tmp, "pi_name" => "pt", "pi_cwd" => Path.join(tmp, "pi")})
+                           "cwd" => tmp, "slug" => "pt"})
     root = Runtime.root(c.rt, "tp")
     assert is_pid(root)
-    assert (:sys.get_state(root)).o[:pi_sync] == %{home: home, cwd: Path.join(tmp, "pi"), name: "pt"}
+    assert (:sys.get_state(root)).o[:pi_sync] == nil
+    assert Runtime.sessions(c.rt)["m9"]["slug"] == "pt"
   end
 
   defp wait_root(rt, old, n \\ 100) do

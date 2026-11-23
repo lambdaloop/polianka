@@ -70,13 +70,13 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
-  test "J57: a settled manager turn exports to pi after export_ms, debounced across turns", %{dir: dir} do
+  test "a settled manager turn exports nothing to pi (jcode → pi was removed); a stray export timer is harmless", %{dir: dir} do
     me = self()
-    s = start(dir, deliver: deliver_to(me), pi_export: fn -> send(me, :exported) end, export_ms: 100)
+    s = start(dir, deliver: deliver_to(me), pi_export: fn -> send(me, :exported) end, export_ms: 50)
     send(s, {:session_event, "mgr", %{"ev" => "turn_done"}})
-    send(s, {:session_event, "mgr", %{"ev" => "turn_done"}})
-    assert_receive :exported, 2_000
+    send(s, :pi_export)
     refute_receive :exported, 300
+    assert Process.alive?(s)
     GenServer.stop(s)
   end
 

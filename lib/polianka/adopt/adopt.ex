@@ -135,8 +135,8 @@ defmodule Polianka.Adopt do
       cmd = %{"op" => "adopt", "session" => s.id, "topic" => topic, "role" => s.role || "worker", "name" => s.name,
               "parent" => s.parent, "home" => s.home, "run" => run_dir(opts, s.home), "cwd" => s.cwd, "jsid" => s.jsid,
               "access" => s.access, "model" => s.model, "thinking" => s.thinking}
-      # J57: the manager exports to the pi topic of this folder/slug after it settles (edge runtime pi_sync)
-      cmd = if mgr && s.id == mgr.id, do: Map.merge(cmd, %{"pi_name" => t.slug, "pi_cwd" => t.folder}), else: cmd
+      # the manager carries the topic slug (its action logs go to dev/topics/<slug>)
+      cmd = if mgr && s.id == mgr.id, do: Map.put(cmd, "slug", t.slug), else: cmd
       case accepted(Runtime.handle(rt, reject_nil(cmd))) do
         :ok -> {:cont, :ok}
         {:error, e} -> {:halt, {:error, {:adopt_refused, s.id, e}}}
@@ -205,7 +205,6 @@ defmodule Polianka.Adopt do
              do: {id, %{"status" => "paused", "status_reason" => "settled", "outer_pid" => nil}}
     with [] <- bad,
          :ok <- wait_daemons_gone(runs, opts, dl),
-         _ = pi_switch_out(t, rec),
          :ok <- setrt(rt, topic, "ts", true),
          :ok <- TsTopic.update_rows(t.folder, t.entry, rows),
          :ok <- accepted(Runtime.handle(rt, %{"op" => "drop_lock", "topic" => topic})),
@@ -241,11 +240,6 @@ defmodule Polianka.Adopt do
       e -> e
     end
   end
-
-  # the manager's jcode conversation, model and cost into the topic's pi session file once its daemon is gone,
-  # so pi (or a TS root) can resume the topic with it
-  defp pi_switch_out(t, %{"manager" => %{"home" => home}}) when is_binary(home), do: Switch.finish_jcode_root(home, t.folder, t.slug)
-  defp pi_switch_out(_t, _rec), do: 0
 
   defp relaunch_unless_held(t, rec, opts, dl) do
     case Lock.read(rec["lock"]) do

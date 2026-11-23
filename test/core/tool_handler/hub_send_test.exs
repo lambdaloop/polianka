@@ -127,7 +127,7 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
   end
 
   test "an explicit resume whose start fails returns the host's error, not a delivered message", %{h: h, core: core, edge: edge} do
-    kid = child(h)
+    _kid = child(h)
     assert call(h, 2, "hub_kill", %{"id" => "kid", "reason" => "done for now"}, @root)["ok"]
     flush_pushed()
     send(edge, {:answer_resume, core, %{"accepted" => false, "error" => "resume failed: refusing writable bind /w"}})
