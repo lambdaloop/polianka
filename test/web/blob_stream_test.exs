@@ -52,14 +52,28 @@ defmodule PoliankaWeb.BlobStreamTest do
     c = get("/blob/#{sha}/d/thumb480")
     assert c.status == 200
     assert ["image/webp" <> _] = Plug.Conn.get_resp_header(c, "content-type")
-    assert <<"RIFF", _::32, "WEBP", _::binary>> = c.resp_body
+    assert <<"RIFF", n::little-32, "WEBP", _::binary>> = c.resp_body
+    # a browser rejects a RIFF size that does not match (ffmpeg on a pipe leaves it 0)
+    assert n == byte_size(c.resp_body) - 8
 
     {:ok, bdir} = Blobs.blobs_dir(store: s)
     cached = Path.join([Derive.derived_dir(bdir), binary_part(sha, 0, 2), sha <> ".thumb480"])
     assert File.regular?(cached)
+    # an old cached derivative with ffmpeg's pipe header (size 0, size bytes appended) is healed
+    good = File.read!(cached)
+    <<"RIFF", _::32, rest::binary>> = good
+    File.write!(cached, <<"RIFF", 0::32, rest::binary, byte_size(good) - 8::little-32>>)
+    assert get("/blob/#{sha}/d/thumb480").resp_body == good
+    assert File.read!(cached) == good
     File.write!(cached, "cached-marker")
     assert get("/blob/#{sha}/d/thumb480").resp_body == "cached-marker"
     assert get("/blob/#{sha}/d/bogus").status == 404
+  end
+
+  test "riff_fix: pipe-written WebP gets its RIFF size, trailing bytes dropped; other data untouched" do
+    vp8 = <<"VP8 ", 5::little-32, "abcde", 0>>
+    assert Derive.riff_fix(<<"RIFF", 0::32, "WEBP", vp8::binary, 18::little-32>>) == <<"RIFF", 18::little-32, "WEBP", vp8::binary>>
+    assert Derive.riff_fix("not webp") == "not webp"
   end
 
   test "GC is dry-run first, keeps referenced/pinned/young, trashes and restores", %{store: s, dir: dir} do

@@ -36,7 +36,7 @@ defmodule Polianka.Blobs.Derive do
       out = Path.join([derived_dir(dir), binary_part(sha, 0, 2), sha <> "." <> kind])
 
       cond do
-        File.regular?(out) -> {:ok, out, out_mime(kind)}
+        File.regular?(out) -> {heal(out, kind), out, out_mime(kind)}
         failed_recently?(out) -> :error
         true -> :global.trans({{__MODULE__, sha, kind}, self()}, fn -> make(sha, kind, out, opts) end)
       end
@@ -66,7 +66,7 @@ defmodule Polianka.Blobs.Derive do
            {:ok, data} when byte_size(data) > 0 <- convert(src, @kinds[kind], opts) do
         File.mkdir_p!(Path.dirname(out))
         tmp = out <> ".tmp#{System.unique_integer([:positive])}"
-        File.write!(tmp, data)
+        File.write!(tmp, if(out_mime(kind) == "image/webp", do: riff_fix(data), else: data))
         File.rename!(tmp, out)
         File.rm(out <> ".fail")
         {:ok, out, out_mime(kind)}
@@ -76,6 +76,41 @@ defmodule Polianka.Blobs.Derive do
           File.write(out <> ".fail", inspect(e))
           :error
       end
+    end
+  end
+
+  # Derivatives cached before riff_fix/1 existed: repair a bad RIFF header in place (once).
+  defp heal(out, kind) do
+    with "image/webp" <- out_mime(kind),
+         {:ok, {:ok, <<"RIFF", n::little-32, "WEBP">>}} <- File.open(out, [:read, :binary, :raw], &:file.read(&1, 12)),
+         {:ok, %{size: size}} when n != size - 8 <- File.stat(out),
+         {:ok, data} <- File.read(out) do
+      tmp = out <> ".tmp#{System.unique_integer([:positive])}"
+      with :ok <- File.write(tmp, riff_fix(data)), do: File.rename(tmp, out)
+    end
+
+    :ok
+  end
+
+  @doc """
+  A valid RIFF/WebP container from ffmpeg's output. Writing to a pipe, ffmpeg cannot seek back to
+  fill in the RIFF size, so it leaves it 0 and appends the 4 size bytes at the end; browsers then
+  refuse the image ("figure unavailable"). Keeps the whole chunks after `WEBP` and sets the size.
+  """
+  def riff_fix(<<"RIFF", _::little-32, "WEBP", rest::binary>>) do
+    body = chunks(rest, 0)
+    <<"RIFF", byte_size(body) + 4::little-32, "WEBP", body::binary>>
+  end
+
+  def riff_fix(data), do: data
+
+  defp chunks(bin, off) do
+    with <<_::binary-size(off), _id::binary-size(4), n::little-32, _::binary>> <- bin,
+         next = off + 8 + n + rem(n, 2),
+         true <- next <= byte_size(bin) do
+      chunks(bin, next)
+    else
+      _ -> binary_part(bin, 0, off)
     end
   end
 
