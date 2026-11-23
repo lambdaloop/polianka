@@ -277,7 +277,11 @@ defmodule Polianka.Root.Server do
   end
 
   def handle_call({:ledger, lines}, _f, st), do: {:reply, :ok, save(%{st | ledger: st.ledger ++ lines})}
-  def handle_call({:view, m}, _f, st), do: {:reply, :ok, save(%{st | view: Map.merge(st.view, m)})}
+  def handle_call({:view, m}, _f, st) do
+    old = st.view["presence"]
+    st = save(%{st | view: Map.merge(st.view, m)})
+    {:reply, :ok, late_conversion(st, old, st.view["presence"])}
+  end
   def handle_call({:root_view, children}, _f, st), do: {:reply, view(st, children), st}
 
   def handle_call({:answer, ask, text, ans, ctx}, _f, st) do
@@ -306,6 +310,8 @@ defmodule Polianka.Root.Server do
   def handle_call(:state, _f, st), do: {:reply, st |> Map.from_struct() |> Map.drop([:o, :tasks, :flush_t, :sub_ref, :resume_t, :export_t]), st}
 
   @impl true
+  def handle_info({:late_deliver, sid, text}, st), do: {:noreply, deliver_async(st, {:late, sid}, sid, text, "follow_up")}
+
   def handle_info(:flush, st) do
     {_, st} = do_flush(%{st | flush_t: nil}, false)
     {:noreply, st}
@@ -807,6 +813,28 @@ defmodule Polianka.Root.Server do
   end
 
   defp ready?(st), do: (f = st.o[:ready]) == nil or safe(f) == true
+  # R22 (TS root.ts lateConversion): Lili going away turns eligible open asks into assumptions on
+  # their recommendation; forced away converts at once, a timeout away only asks older than 10 min
+  defp late_conversion(st, old, %{"present" => false} = new) do
+    with true <- (old || %{})["present"] != false, %{read: r, emit: e} <- st.o[:proposals] do
+      forced = match?(%{"state" => "away"}, new["forced"])
+      n = now(st)
+      me = self()
+
+      run_task(fn ->
+        plan = Polianka.Root.LateConversion.plan(List.wrap(cb(r, ["asks"])), forced: forced, now: n)
+        for {t, node, pl} <- plan.events, do: cb(e, [t, node, pl])
+        for {sid, text} <- plan.delivers, do: send(me, {:late_deliver, sid, text})
+      end)
+
+      st
+    else
+      _ -> st
+    end
+  end
+
+  defp late_conversion(st, _old, _new), do: st
+
   defp now(st), do: (st.o[:now] || fn -> System.os_time(:millisecond) end).()
   defp export_fun(o) do
     case {o[:pi_export], o[:pi_sync]} do

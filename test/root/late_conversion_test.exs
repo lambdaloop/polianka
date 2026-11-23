@@ -1,0 +1,29 @@
+defmodule Polianka.Root.LateConversionTest do
+  use ExUnit.Case, async: true
+  alias Polianka.Root.LateConversion, as: L
+
+  @now 1_800_000_000_000
+  defp iso(ms), do: DateTime.from_unix!(ms, :millisecond) |> DateTime.to_iso8601()
+  defp ask(o), do: Map.merge(%{"id" => "A1", "session" => "s1", "kind" => "question", "status" => "open", "takeaway" => "pick db",
+    "options" => [%{"id" => "a", "label" => "sqlite"}, %{"id" => "b"}], "recommended" => "a", "created_at" => iso(@now - 700_000)}, o)
+
+  test "timeout away converts old reversible asks with a recommendation" do
+    p = L.plan([ask(%{}), ask(%{"id" => "A2", "created_at" => iso(@now - 1000)}), ask(%{"id" => "A3", "irreversible_class" => "deploy"}),
+      ask(%{"id" => "A4", "recommended" => nil}), ask(%{"id" => "A5", "auto_assume" => false})], now: @now)
+    assert [{"ledger.appended", "s1", %{"entry" => %{"type" => "assumption"}}}, {"assumption.made", "s1", %{"why" => %{"rule" => "presence:timeout"}}},
+            {"ask.answered", "s1", %{"ask" => "A1", "answer" => %{"option" => "a"}}}] = p.events
+    assert [{"s1", text}] = p.delivers
+    assert text =~ "option a (sqlite)"
+  end
+
+  test "forced away ignores age; multi-question asks answer each" do
+    q = ask(%{"created_at" => iso(@now), "questions" => [%{"id" => "q1", "question" => "x?", "recommended" => ["a"], "options" => []},
+      %{"id" => "q2", "question" => "y?", "multi" => true, "recommended" => ["b", "c"], "options" => []}]})
+    p = L.plan([q], now: @now, forced: true)
+    assert length(p.events) == 5
+    {"ask.answered", _, %{"answer" => %{"answers" => ans}}} = List.last(p.events)
+    assert ans["q2"]["options"] == ["b", "c"]
+    assert match?({_, _, %{"why" => %{"rule" => "presence:forced_away"}}}, Enum.at(p.events, 1))
+    assert L.plan([q], now: @now).events == []
+  end
+end

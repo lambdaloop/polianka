@@ -145,8 +145,10 @@ function dialog(opts, dflt, req, parse) {
   const id = randomUUID();
   return new Promise((resolve) => {
     const done = (v) => { clearTimeout(t); opts?.signal?.removeEventListener?.("abort", onAbort); uiPending.delete(id); resolve(v); };
-    const onAbort = () => done(dflt);
-    const t = setTimeout(() => done(dflt), opts?.timeout ?? UI_TIMEOUT_MS);
+    // the edge retires a dialog the host gave up on (C23)
+    const giveUp = () => { edge.send({ t: "ui_cancelled", id }); done(dflt); };
+    const onAbort = giveUp;
+    const t = setTimeout(giveUp, opts?.timeout ?? UI_TIMEOUT_MS);
     opts?.signal?.addEventListener?.("abort", onAbort, { once: true });
     uiPending.set(id, (r) => done(parse(r ?? {})));
     edge.send({ t: "ui_request", id, ...req, timeout: opts?.timeout ?? UI_TIMEOUT_MS });

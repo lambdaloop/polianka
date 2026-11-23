@@ -42,8 +42,42 @@ defmodule Polianka.Pi.HostTest do
     {id, _} = start(c, tools: [])
     {:ok, _} = Conn.send_message(id, "ui:confirm Deploy?")
     assert_receive {:pi_event, ^id, %{"type" => "ui_request", "method" => "confirm", "title" => "Deploy?", "id" => ui}}, 5_000
-    Conn.answer_ui(id, ui, %{"confirmed" => true})
+    assert :ok = Conn.answer_ui(id, ui, %{"confirmed" => true})
+    assert_receive {:pi_event, ^id, %{"type" => "ui_closed", "dialog_id" => ^ui, "outcome" => "answered", "via" => "hub"}}
     assert_receive {:pi_event, ^id, %{"type" => "turn_end", "message" => %{"content" => "confirmed: true"}}}, 5_000
+    # B77: a late answer from another surface is refused, not applied twice
+    assert {:error, :stale_dialog} = Conn.answer_ui(id, ui, %{"confirmed" => false}, "tui")
+  end
+
+  test "B77: plain-string select options are normalized", c do
+    {id, _} = start(c, tools: [])
+    {:ok, _} = Conn.send_message(id, "ui:select a|b Pick")
+    assert_receive {:pi_event, ^id, %{"type" => "ui_request", "method" => "select", "id" => ui, "options" => opts}}, 5_000
+    assert opts == [%{"label" => "a", "value" => "a"}, %{"label" => "b", "value" => "b"}]
+    assert :ok = Conn.answer_ui(id, ui, %{"value" => "b"})
+    assert_receive {:pi_event, ^id, %{"type" => "turn_end", "message" => %{"content" => "selected: b"}}}, 5_000
+  end
+
+  test "C23: a host-timed-out dialog closes cancelled; open dialogs go stale on host exit", c do
+    {id, _} = start(c, tools: [])
+    {:ok, _} = Conn.send_message(id, "ui:confirm@100 Soon")
+    assert_receive {:pi_event, ^id, %{"type" => "ui_request", "id" => ui}}, 5_000
+    assert_receive {:pi_event, ^id, %{"type" => "ui_closed", "dialog_id" => ^ui, "outcome" => "cancelled", "via" => "host"}}, 5_000
+    assert_receive {:pi_event, ^id, %{"type" => "agent_settled"}}, 5_000
+
+    {:ok, _} = Conn.send_message(id, "ui:confirm Later")
+    assert_receive {:pi_event, ^id, %{"type" => "ui_request", "id" => ui2}}, 5_000
+    %{launcher: l} = :sys.get_state(Conn.whereis(id))
+    Pi.Adapter.kill(l)
+    assert_receive {:pi_event, ^id, %{"type" => "ui_closed", "dialog_id" => ^ui2, "outcome" => "stale"}}, 5_000
+    assert %{dialogs: []} = Conn.info(id)
+  end
+
+  test "C22: setStatus is kept per key on the session", c do
+    {id, _} = start(c, tools: [])
+    {:ok, _} = Conn.send_message(id, "ui:status 1")
+    assert_receive {:pi_event, ^id, %{"type" => "ui_request", "method" => "setStatus", "statusKey" => "fake"}}, 5_000
+    assert %{ui_status: %{"fake" => "s1"}} = Conn.info(id)
   end
 
   test "msg_id dedupe survives a host restart", c do
