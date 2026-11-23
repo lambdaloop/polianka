@@ -173,6 +173,7 @@ defmodule Polianka.Jcode.Daemon do
             # the sandbox is fixed at launch: a live daemon whose spec differs from the session's
             # current access would keep the old binds (a granted path stays read-only)
             Logger.info("daemon ensure #{run}: sandbox spec differs (#{why}); relaunching")
+            note_lost(run, "its sandbox changed (#{why})")
             (opts[:reap_fun] || &reap/1).(run)
             with {:ok, _} <- (opts[:launch_fun] || &launch/1).(opts), do: {:ok, :respec}
         end
@@ -457,7 +458,7 @@ defmodule Polianka.Jcode.Daemon do
             is_binary(owner) and is_binary(inp[:session]) and owner != inp[:session] -> nil
             Enum.sort(rec["rw"] || []) != Enum.sort(want.rw) -> "rw #{inspect((want.rw -- (rec["rw"] || [])) ++ ((rec["rw"] || []) -- want.rw))}"
             Enum.sort(rec["ro_overlays"] || []) != Enum.sort(want.ro_overlays) -> "read-only overlays"
-            Enum.sort(rec["masked"] || []) != Enum.sort(want.masked) -> "masks"
+            (miss = missing_masks(rec["masked"], want.masked)) != [] -> "masks #{inspect(miss)}"
             (rec["landlock"] == true) != want.landlock -> "landlock"
             true -> nil
           end
@@ -711,6 +712,62 @@ defmodule Polianka.Jcode.Daemon do
     for f <- [p.api, p.main, p.pid, p.bin], do: File.rm(f)
     killed
   end
+
+  @doc """
+  Masks the wanted sandbox has that the running one lacks. A release path is compared without
+  its version (`releases/<ver>/` → `releases/*/`, every deploy changes it) and per-user runtime
+  sockets (`/run/user/<uid>/…`, they come and go) are ignored; an extra mask in the running
+  sandbox is safe, so only missing ones make it stale.
+  """
+  def missing_masks(rec, want) do
+    have = MapSet.new(norm_masks(rec || []))
+    norm_masks(want || []) |> Enum.reject(&MapSet.member?(have, &1)) |> Enum.uniq()
+  end
+
+  defp norm_masks(l) do
+    for m <- l, is_binary(m), not String.starts_with?(m, "/run/user/"),
+        do: String.replace(m, ~r{/releases/[^/]+/}, "/releases/*/")
+  end
+
+  @infra ~w(api-bridge serve bwrap polianka-exec socat polianka-egress)
+  @doc "Processes of this run other than the daemon itself and its sandbox plumbing: kernels, background jobs, servers."
+  def child_procs(run) do
+    bridge = case File.read(paths(run).pid) do
+      {:ok, b} -> b |> String.split() |> List.first()
+      _ -> nil
+    end
+    for pid <- procs(run), pid != bridge, {:ok, cmd} <- [File.read("/proc/#{pid}/cmdline")],
+        args = String.split(cmd, <<0>>, trim: true), args != [],
+        not Enum.any?(args, &(Path.basename(&1) in @infra)), do: {pid, Enum.join(Enum.take(args, 3), " ") |> String.slice(0, 80)}
+  rescue
+    _ -> []
+  end
+
+  @doc "Before an unavoidable relaunch: remember what the session will lose, for a one-line notice after it reconnects."
+  def note_lost(run, why) do
+    case child_procs(run) do
+      [] -> :ok
+      kids ->
+        body = JSON.encode!(%{"why" => why, "procs" => Enum.map(kids, &elem(&1, 1)), "at" => System.system_time(:millisecond)})
+        File.write(Path.join(run, "relaunch-note.json"), body)
+    end
+  rescue
+    _ -> :ok
+  end
+
+  @doc "The relaunch note left by `note_lost/2`, removed once read; nil when none."
+  def take_lost_note(run) do
+    f = Path.join(run, "relaunch-note.json")
+    with {:ok, b} <- File.read(f), _ <- File.rm(f), {:ok, %{} = m} <- JSON.decode(b), do: m, else: (_ -> nil)
+  end
+
+  @doc "The one-line notice for a session whose kernels and background processes died in a relaunch."
+  def lost_text(%{"why" => why, "procs" => procs}) do
+    "[polianka] Your sandbox was relaunched because #{why}; your ipython kernel and background processes " <>
+      "from before are gone (#{Enum.join(Enum.take(procs, 4), "; ")}#{if length(procs) > 4, do: "; …"}). Restart what you still need."
+  end
+
+  def lost_text(_), do: nil
 
   defp shq(s), do: "'" <> String.replace(to_string(s), "'", "'\\''") <> "'"
 end
