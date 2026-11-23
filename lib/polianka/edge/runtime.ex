@@ -1566,12 +1566,14 @@ defmodule Polianka.Edge.Runtime do
     # cut by the restart is resumed with the grant note); other changes wait for the turn to end
     wait = if st.sessions[sid]["access_now"] == true, do: 0, else: st.o[:restart_wait_ms] || 6 * 3_600_000
     deadline = System.monotonic_time(:millisecond) + wait
+    Logger.info("edge runtime: #{sid} access restart pending (now=#{inspect(st.sessions[sid]["access_now"])}, boundary=#{inspect(st.sessions[sid]["access_boundary"])}, api=#{boundary_api?(m)})")
     if st.sessions[sid]["access_boundary"] == true and boundary_api?(m) do
       # Option E: an allowed request applies at the next tool call: the session fires
       # boundary_reached/2 once the running tool calls return (a cap bounds a long tool)
       cap = st.o[:boundary_wait_ms] || 30 * 60_000
       run(st, fn ->
-        r = try do m.at_tool_boundary(sid, {__MODULE__, :boundary_reached, [me, sid]}) catch _, _ -> :now end
+        r = try do m.at_tool_boundary(sid, {__MODULE__, :boundary_reached, [me, sid]}) catch k, e -> Logger.warning("edge runtime: #{sid} at_tool_boundary #{inspect(k)} #{inspect(e)}"); :now end
+        Logger.info("edge runtime: #{sid} tool boundary: #{inspect(r)}")
         if r == :pending, do: Process.send_after(me, {:access_restart, sid}, cap), else: send(me, {:access_restart, sid})
       end)
     else
@@ -1599,6 +1601,7 @@ defmodule Polianka.Edge.Runtime do
     case st.sessions[sid] do
       %{"access_pending_restart" => true, "status" => s0} = s when s0 in @live ->
         opts = session_opts(st, s)
+        Logger.info("edge runtime: #{sid} relaunching for its access (own daemon: #{own_daemon?(st, s, opts)}, run #{opts[:run]})")
         stop_fun(st.o).(sid)
         # the sandbox is fixed when the daemon starts: a session with its own daemon gets a new one
         if own_daemon?(st, s, opts), do: (st.o[:reap] || (&Polianka.Jcode.Daemon.reap/1)).(opts[:run])
@@ -1621,6 +1624,7 @@ defmodule Polianka.Edge.Runtime do
         st
       # the relaunch did not happen (session gone meanwhile): release what was held for it
       s when is_map(s) ->
+        Logger.info("edge runtime: #{sid} access restart skipped (pending #{inspect(s["access_pending_restart"])}, status #{inspect(s["status"])})")
         if s["role"] in ["manager", "root"], do: hold_actions(s["topic"], false)
         # never drop a grant notice: deliver what was held (the session queues it until it is up)
         texts = s["after_restart"] || []
@@ -1746,6 +1750,7 @@ defmodule Polianka.Edge.Runtime do
     opt = to_string(ans["option"] || "") |> String.downcase()
     yes? = opt in ~w(approve approved allow yes grant ok resume retry restart)
     c = %{"actor" => "human", "via" => ans["via"] || "web", "session" => sid}
+    if kind == :access, do: Logger.info("edge runtime: access answer #{ask["id"]} for #{sid}: #{opt} (op #{inspect(get_in(ask, ["access", "op"]))})")
     cond do
       st.sessions[sid] == nil -> Logger.info("edge runtime: #{kind} answer for unknown session #{inspect(sid)}"); st
       # C31: an answer for a session whose host restart waits on its turn rides the restart
