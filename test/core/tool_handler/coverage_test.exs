@@ -16,7 +16,16 @@ defmodule Polianka.Core.ToolHandler.CoverageTest do
   end
 
   test "~ expands to home" do
-    assert Coverage.uncovered("look at ~/other/repo", %{}, @root, "/h") == ["writes /h/other/repo"]
+    assert Coverage.uncovered("update ~/other/repo/a.txt", %{}, @root, "/h") == ["writes /h/other/repo/a.txt"]
+  end
+
+  test "paths a task only reads or forbids are not writes; negated network/commit are not asked" do
+    task = """
+    Re-check the checklist in /p/elixir/docs/parity-checklist.md against main and read the reports in /p/jcode/dev/sessions/a and /p/jcode/dev/sessions/b.
+    Never open /nvme1/data/core.db, not even read-only. Do not commit; no network needed.
+    Write your findings to your session folder.
+    """
+    assert Coverage.uncovered(task, %{"write" => [], "network" => "off"}, @root, "/h") == []
   end
 
   test "network and commits without access" do
