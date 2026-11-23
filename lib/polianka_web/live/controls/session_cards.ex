@@ -3,8 +3,9 @@ defmodule PoliankaWeb.Controls.SessionCards do
   The session page's "decide" cards and card buttons (parity rows 94, 98, 99, 100). One per page, dom id `sx`:
   transcript cards elsewhere on the page send their buttons here with `phx-target="#sx"`.
 
-    * assumptions made while Lili was away (ledger type `assumption`, active): Keep / Override (an option or
-      Other… with text) → `Actions.keep_assumption` / `override_assumption` (TS _inbox_item.html)
+    * assumptions made while Lili was away (ledger type `assumption`, active): one muted line in the chat
+      ("assumed: …") with Undo to another option or Other… with text → `Actions.override_assumption`.
+      Never a card (Lili: no "decided while you were away" cards).
     * intents in doubt (outcome unknown / aborted, no verdict): Happened / Didn't happen / Unknown →
       `Actions.resolve_intent` (TS watches.html)
     * events from cards: `withdraw` (an answered-on-the-web ask, TS _ask_card.html "Withdraw my answer") →
@@ -104,18 +105,16 @@ defmodule PoliankaWeb.Controls.SessionCards do
     ~H"""
     <div id="sx" class="sx">
       <div :if={@msg} class="sx-msg small muted" role="status">{@msg}</div>
-      <div :for={a <- @ass} class="card pcx sx-as" id={"sx-as-#{g(a, :id)}"}>
-        <div class="meta pc-head"><span class="level">Decided while you were away</span></div>
-        <div class="take">{g(a, :text)}</div>
-        <div class="opts row">
-          <button type="button" class="btn primary" phx-click="keep" phx-value-id={g(a, :id)} phx-target={@myself}>Keep</button>
-          <button :for={o <- options(a)} type="button" class="btn" phx-click="override" phx-value-id={g(a, :id)} phx-value-option={g(o, :id)} phx-target={@myself}>{g(o, :label) || g(o, :id)}</button>
-          <button :if={@other != to_string(g(a, :id))} type="button" class="btn ghost" phx-click="other" phx-value-id={g(a, :id)} phx-target={@myself}>{if options(a) == [], do: "Override…", else: "Other…"}</button>
-        </div>
+      <div :for={a <- @ass} class="entry xcard status mnr sx-as" id={"sx-as-#{g(a, :id)}"}>
+        <span class="muted">assumed: {g(a, :text)}</span>
+        <span :if={@other != to_string(g(a, :id))} class="sx-as-acts">
+          <button :for={o <- undo_options(a)} type="button" class="btn ghost tiny" phx-click="override" phx-value-id={g(a, :id)} phx-value-option={g(o, :id)} phx-target={@myself} title="Undo: use this instead">↶ {g(o, :label) || g(o, :id)}</button>
+          <button type="button" class="btn ghost tiny" phx-click="other" phx-value-id={g(a, :id)} phx-target={@myself}>{if undo_options(a) == [], do: "Undo…", else: "Other…"}</button>
+        </span>
         <form :if={@other == to_string(g(a, :id))} class="row" phx-submit="override" phx-target={@myself}>
           <input type="hidden" name="lid" value={g(a, :id)} />
           <input type="text" name="text" placeholder="What should it be instead?" autocomplete="off" maxlength="300" />
-          <button class="btn primary">Override</button>
+          <button class="btn sm primary">Override</button>
         </form>
       </div>
       <div :for={i <- @ints} class="card pcx sx-in" id={"sx-in-#{g(i, :id)}"}>
@@ -128,6 +127,17 @@ defmodule PoliankaWeb.Controls.SessionCards do
       </div>
     </div>
     """
+  end
+
+  # the options Lili can switch to: everything but what was assumed
+  defp undo_options(a) do
+    chosen = a |> fields() |> g(:chosen) |> to_string() |> String.split(",", trim: true)
+    Enum.reject(options(a), &(to_string(g(&1, :id)) in chosen))
+  end
+
+  defp fields(a) do
+    f = g(a, :fields)
+    if is_binary(f), do: (case JSON.decode(f) do {:ok, %{} = m} -> m; _ -> %{} end), else: f || %{}
   end
 
   defp options(a) do

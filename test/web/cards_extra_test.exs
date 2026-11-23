@@ -47,7 +47,8 @@ defmodule PoliankaWeb.CardsExtraTest do
 
   test "row 99/100: shows this session's active assumptions and intents in doubt only" do
     h = html(sock(%{nid: "n1", tid: "t1", root: false}))
-    assert h =~ "Used 4 GPUs" and h =~ ">Keep<" and h =~ "8 GPUs" and h =~ "Other…"
+    assert h =~ "assumed: " and h =~ "Used 4 GPUs" and h =~ "8 GPUs" and h =~ "Other…"
+    refute h =~ "Decided while you were away" or h =~ ">Keep<"
     refute h =~ "not mine" or h =~ "a fact"
     assert h =~ "sx-in-I1" and h =~ "Didn&#39;t happen"
     refute h =~ "sx-in-I2" or h =~ "sx-in-I3"
