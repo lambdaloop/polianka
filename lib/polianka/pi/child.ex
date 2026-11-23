@@ -67,7 +67,15 @@ defmodule Polianka.Pi.Child do
       end
 
     own = MapSet.new(launch_env, fn {k, _} -> to_string(k) end)
-    base = Enum.map(@env_drop, &{&1, false}) ++ retention
+    base = Enum.map(@env_drop, &{&1, false}) ++ retention ++ bound(Map.get(launch, :root) || Map.get(launch, :cd))
     Enum.reject(base, fn {k, _} -> k in own end) ++ launch_env
   end
+
+  # B34 (TS fa2e340): git stops at the project root and the loader skips context above it.
+  defp bound(root) when is_binary(root) and root != "" do
+    r = Path.expand(root)
+    [{"GIT_CEILING_DIRECTORIES", Path.dirname(r)}, {"POLIANKA_PROJECT_ROOT", r}]
+  end
+
+  defp bound(_), do: []
 end
