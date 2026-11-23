@@ -116,6 +116,19 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
     assert e["payload"]["reason"] == "errored" and e["payload"]["report_path"] == nil
   end
 
+  test "a settle report without contact_parent is enriched to the full report", %{h: h, folder: folder} do
+    kid = spawn_kid(h, 1, %{"name" => "kid"})
+    bare = %{"node" => kid, "ts" => "2024-11-20T01:00:00Z", "type" => "session.reported", "id" => "session.reported:t9",
+             "payload" => %{"session" => kid, "reason" => "done", "takeaway" => "swept", "stopped_by" => "x"}}
+    evs = Polianka.EdgeLink.Native.enrich_reports([bare], @topic, fn -> proj(h) end)
+    assert Enum.map(evs, & &1["type"]) == ["session.reported", "report.snapshot"]
+    assert hd(evs)["payload"]["stopped_by"] == "x"
+    assert File.exists?(Path.join([folder, "dev/sessions/kid", "report.json"]))
+    assert Polianka.EdgeLink.Native.enrich_reports([bare], @topic, fn -> nil end) == [bare]
+    w = put_in(bare, ["payload", "reason"], "waiting")
+    assert Polianka.EdgeLink.Native.enrich_reports([w], @topic, fn -> proj(h) end) == [w]
+  end
+
   describe "hub_access_request (still-open #1)" do
     test "opens a Lili-only access card and session.access_proposed", %{h: h, store: store} do
       kid = spawn_kid(h, 1, %{"name" => "kid"})
