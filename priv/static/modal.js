@@ -95,9 +95,42 @@
       try { var v = sessionStorage.getItem(k); if (v !== null) el.open = v === "1"; } catch (e) {}
       this._t = function () { try { sessionStorage.setItem(k, el.open ? "1" : "0"); } catch (e) {} };
       el.addEventListener("toggle", this._t);
+      tcApply(el);
     },
+    updated: function () { tcApply(this.el); },
     destroyed: function () { if (this._t) this.el.removeEventListener("toggle", this._t); }
   };
+
+  // H27: a tool card's Show all (output) and Raw (markdown arg) choices, per card for this browser session, kept
+  // when LiveView re-renders the card (TS transcript.js keepOpen)
+  function tcKey(card, w) { return "tc" + w + ":" + location.pathname + ":" + card.id; }
+  function tcGet(card, w) { try { return sessionStorage.getItem(tcKey(card, w)) === "1"; } catch (e) { return false; } }
+  function tcSet(card, w, on) { try { if (on) sessionStorage.setItem(tcKey(card, w), "1"); else sessionStorage.removeItem(tcKey(card, w)); } catch (e) {} }
+  function setAll(card, on) {
+    var b = card.querySelector("[data-tres-all]"), pre = card.querySelector("pre.tres");
+    if (!b || !pre) return;
+    pre.classList.toggle("all", on);
+    b.textContent = on ? "Collapse" : "Show all (" + b.dataset.lines + " lines)";
+  }
+  function setRaw(card, on) {
+    var b = card.querySelector("[data-tc-raw]"), md = card.querySelector("[data-tc-md]"), src = card.querySelector("[data-tc-src]");
+    if (!b || !md || !src) return;
+    md.hidden = on; src.hidden = !on;
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    b.textContent = on ? "Rendered" : "Raw";
+  }
+  function tcApply(card) { if (card.id) { setAll(card, tcGet(card, "all")); setRaw(card, tcGet(card, "raw")); } }
+  window.__tcApply = tcApply;
+  document.addEventListener("click", function (ev) {
+    var b = ev.target.closest && ev.target.closest("[data-tres-all],[data-tc-raw]");
+    if (!b) return;
+    var card = b.closest(".entry.tool");
+    if (!card || !card.id) return;
+    ev.preventDefault();
+    var w = b.hasAttribute("data-tres-all") ? "all" : "raw", on = !tcGet(card, w);
+    tcSet(card, w, on);
+    if (w === "all") setAll(card, on); else setRaw(card, on);
+  });
 })();
 
 // Answered cards fold at once: a click on an answer (ask buttons, the free-text form, the Start popup) folds every
