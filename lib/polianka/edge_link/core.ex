@@ -52,14 +52,88 @@ defmodule Polianka.EdgeLink.Core do
   it to a connected edge (an edge that reconnects later gets it from the store, deduped by id).
   An edge never sees a command before the core has stored it.
   """
-  def prepare_command(edge, idem, cmd, ttl_ms, core \\ __MODULE__), do: call(core, {:prepare_command, edge, idem, cmd, ttl_ms})
+  def prepare_command(edge, idem, cmd, ttl_ms, core \\ __MODULE__) do
+    # read straight from the store (a pool read) when the core publishes its mirror: a busy writer
+    # (a big edge batch committing) must not hold up every core tool that wants to message a host
+    case mirror(core) do
+      %{store: store} ->
+        case EventStore.entity_get(store, "edge_cmd", idem) do
+          %{} = c -> {:dup, c["status"]}
+          nil -> {:new, {"edge_cmd", idem, "edge:" <> edge, new_cmd(edge, idem, cmd, ttl_ms)}, store}
+          err -> {:error, {:store, err}}
+        end
+
+      _ ->
+        call(core, {:prepare_command, edge, idem, cmd, ttl_ms})
+    end
+  end
+
   def push_command(c, core \\ __MODULE__), do: GenServer.cast(core, {:push_command, c})
   def command_status(idem, core \\ __MODULE__), do: call(core, {:command_status, idem})
   def put_policy(policy, core \\ __MODULE__), do: call(core, {:policy, policy})
   def transfer(sid, edge, core \\ __MODULE__), do: call(core, {:transfer, sid, edge})
-  def owner(sid, core \\ __MODULE__), do: call(core, {:owner, sid})
+  def owner(sid, core \\ __MODULE__) do
+    case mirror(core) do
+      %{store: store} ->
+        try do
+          owner_in(store, sid)
+        rescue
+          _ -> call(core, {:owner, sid})
+        catch
+          :exit, _ -> call(core, {:owner, sid})
+        end
+
+      _ ->
+        call(core, {:owner, sid})
+    end
+  end
   @doc "`%{edge => %{up: bool, since: ms}}` for the partition banner (\"ws1 offline since ...\")."
-  def edges(core \\ __MODULE__), do: call(core, :edges)
+  def edges(core \\ __MODULE__) do
+    case mirror(core) do
+      %{status: status} -> status
+      _ -> call(core, :edges)
+    end
+  end
+
+  # The core's read-only mirror (store + edge status), an ETS table named after the core, so
+  # readers never queue behind the writer. nil when there is none (core given as a pid, not up).
+  defp mirror(core) when is_atom(core) do
+    case :ets.lookup(mirror_table(core), :m) do
+      [{:m, m}] -> m
+      _ -> nil
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
+  defp mirror(_), do: nil
+  defp mirror_table(core), do: Module.concat(core, Mirror)
+
+  defp open_mirror(st) do
+    with {:registered_name, name} when is_atom(name) <- Process.info(self(), :registered_name),
+         t = mirror_table(name),
+         true <- :ets.whereis(t) == :undefined do
+      :ets.new(t, [:named_table, :protected, :set, read_concurrency: true])
+    end
+
+    publish(st)
+  end
+
+  defp publish(st) do
+    case Process.info(self(), :registered_name) do
+      {:registered_name, name} when is_atom(name) ->
+        :ets.insert(mirror_table(name), {:m, %{store: st.store, status: st.status}})
+
+      _ ->
+        :ok
+    end
+
+    st
+  rescue
+    ArgumentError -> st
+  end
+
+  defp new_cmd(edge, idem, cmd, ttl), do: %{"edge" => edge, "id" => idem, "cmd" => cmd, "expires_at" => now() + ttl, "status" => "pending"}
 
   @doc """
   Make the blob `sha` available in core: `{:ok, sha}` at once if core has it, otherwise fetch it
@@ -124,8 +198,9 @@ defmodule Polianka.EdgeLink.Core do
     bopts = Keyword.merge([store: store], Keyword.get(opts, :blob_opts, []))
     # policy nil = not loaded yet: never default it to %{} on a store error (review B2), and do
     # not block init on a store that is still :starting (lock_wait up to 120 s).
-    {:ok, %{vsn: @vsn, store: store, seqs: %{}, conns: %{}, status: %{}, policy: nil, retry_ms: @retry_ms,
-          blobs: %{}, blob_opts: bopts}, {:continue, :load}}
+    st = %{vsn: @vsn, store: store, seqs: %{}, conns: %{}, status: %{}, policy: nil, retry_ms: @retry_ms,
+          blobs: %{}, blob_opts: bopts}
+    {:ok, open_mirror(st), {:continue, :load}}
   end
 
   @impl true
@@ -134,7 +209,7 @@ defmodule Polianka.EdgeLink.Core do
   @impl true
   def code_change(_old, st, _extra) when is_map(st),
     do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:retry_ms, @retry_ms) |> Map.put_new(:blobs, %{})
-              |> Map.put_new(:blob_opts, store: st.store)}
+              |> Map.put_new(:blob_opts, store: st.store) |> open_mirror()}
 
   @impl true
   def handle_call({:register, edge, pid}, _f, st) do
@@ -148,7 +223,7 @@ defmodule Polianka.EdgeLink.Core do
         _ -> :ok
       end
       ref = Process.monitor(pid)
-      st = %{st | conns: Map.put(st.conns, edge, {pid, ref}), status: Map.put(st.status, edge, %{up: true, since: now()})}
+      st = publish(%{st | conns: Map.put(st.conns, edge, {pid, ref}), status: Map.put(st.status, edge, %{up: true, since: now()})})
       {:reply, {:ok, %{ack: last, policy: st.policy, cmds: pending_cmds(st, edge)}}, st}
     else
       {:error, e} ->
@@ -290,7 +365,7 @@ defmodule Polianka.EdgeLink.Core do
   def handle_info({:DOWN, ref, :process, _, _}, st) do
     case Enum.find(st.conns, fn {_, {_, r}} -> r == ref end) do
       {edge, _} ->
-        {:noreply, %{st | conns: Map.delete(st.conns, edge), status: Map.put(st.status, edge, %{up: false, since: now()})}}
+        {:noreply, publish(%{st | conns: Map.delete(st.conns, edge), status: Map.put(st.status, edge, %{up: false, since: now()})})}
       nil -> {:noreply, st}
     end
   end
@@ -435,8 +510,10 @@ defmodule Polianka.EdgeLink.Core do
     end
   end
 
-  defp owner_of(st, sid) do
-    case EventStore.entity_get(st.store, "session_owner", sid) do
+  defp owner_of(st, sid), do: owner_in(st.store, sid)
+
+  defp owner_in(store, sid) do
+    case EventStore.entity_get(store, "session_owner", sid) do
       %{"edge" => e} -> e
       nil -> nil
       err -> raise MatchError, term: err
