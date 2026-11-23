@@ -2704,3 +2704,6 @@ details[open] > summary .mnr-s { white-space: normal; overflow: visible; text-ov
   :is(.qchat,.sessmain) .composer .modelsel>summary{min-width:72px;max-width:42vw;padding:0 12px;border:1px solid var(--line, rgba(255,255,255,.14))}
   :is(.qchat,.sessmain) .composer .box .bar .attach .icon{width:24px;height:24px}
 }
+
+/* the sidebar row names the session's model (one line, truncated, never wraps) */
+.sb-row .lbl .sb-model{flex:0 1 auto;min-width:0;margin-left:6px;color:var(--muted);font-size:.85em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%}

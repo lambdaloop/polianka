@@ -143,6 +143,42 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:fake, {:send_message, "mt1", _card}}
   end
 
+  test "a spawn without a model shows the default jcode will run (config.toml), with the planned thinking", c do
+    home = Path.join(c.root, "home")
+    File.mkdir_p!(home)
+    File.write!(Path.join(home, "config.toml"), "[display]\nx = 1\n[provider]\ndefault_provider = \"openai\"\ndefault_model = \"gpt-5.5\"\n")
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("dm1", %{"spawn" => nil, "thinking" => "medium"}))
+    assert_receive {:pub, "dm1", "t1", %{"type" => "session.status", "payload" => %{"model" => "openai/gpt-5.5", "thinking" => "medium"}}}
+    # only the planned model is shown: jcode keeps its own default (no set_model sent for it)
+    refute_receive {:fake, {:request, "dm1", %{req: "set_model"}}}, 100
+  end
+
+  test "a child spawned without a model plans its parent's model", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("pm1", %{"spawn" => nil, "model" => "anthropic/claude-opus-5"}))
+    Runtime.handle(rt, spawn_cmd("km1", %{"spawn" => nil, "parent" => "pm1"}))
+    assert_receive {:pub, "km1", "t1", %{"type" => "session.status", "payload" => %{"model" => "anthropic/claude-opus-5"}}}
+  end
+
+  test "a model switch for a session that is not running is recorded for its next start and shown at once", c do
+    {_, rt} = start(c, start: fn _ -> {:error, :boom} end)
+    Runtime.handle(rt, spawn_cmd("nm1", %{"spawn" => nil}))
+    assert_receive {:pub, "nm1", "t1", %{"type" => "session.status", "payload" => %{"status" => "errored"}}}
+    r = Runtime.handle(rt, %{"op" => "rpc", "session" => "nm1", "rpc" => %{"type" => "set_model", "provider" => "openai", "modelId" => "gpt-5", "level" => "high"}})
+    assert %{"accepted" => true} = r
+    assert get_in(r, ["result", "applies"]) == "next_start" or r["applies"] == "next_start" or inspect(r) =~ "next_start"
+    assert_receive {:pub, "nm1", "t1", %{"type" => "session.status", "payload" => %{"model" => "openai/gpt-5", "thinking" => "high"}}}
+    assert %{"nm1" => %{"model" => "openai/gpt-5", "thinking" => "high"}} = Runtime.sessions(rt)
+  end
+
+  test "config_default_model reads [provider] only", c do
+    File.mkdir_p!(c.root)
+    File.write!(Path.join(c.root, "config.toml"), "[other]\ndefault_model = \"nope\"\n[provider]\ndefault_model = \"deepseek/deepseek-v4\"\n")
+    assert Runtime.config_default_model(c.root) == "deepseek/deepseek-v4"
+    assert Runtime.config_default_model(Path.join(c.root, "missing")) == nil
+  end
+
   test "spawn starts the session with role prompt, cwd and topic, then sends the task card", c do
     {_, rt} = start(c)
     assert %{"accepted" => true, "session" => "s1"} = Runtime.handle(rt, spawn_cmd("s1"))

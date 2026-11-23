@@ -120,6 +120,8 @@ defmodule Polianka.Session.TurnEventsTest do
 
   test "J13/J14: model and thinking switches emit model_change", %{id: id, h: h} do
     push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-sonnet-4-6", "reasoning_effort" => "low"})
+    # the first served model reaches the session row silently (no transcript divider)
+    assert_receive {:session_event, ^id, %{"ev" => "model_change", "silent" => true, "model" => "anthropic/claude-sonnet-4-6", "level" => "low"}}, 2_000
     push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-sonnet-4-6", "reasoning_effort" => "low"})
     refute_receive {:session_event, ^id, %{"ev" => "model_change"}}, 300
     push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-opus-4-7", "reasoning_effort" => "low"})

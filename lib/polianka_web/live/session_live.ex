@@ -1052,8 +1052,9 @@ defmodule PoliankaWeb.SessionLive do
   end
 
   defp model_label(s) do
-    m = to_string(g(s, :model) || "default") |> String.split("/") |> List.last()
-    "#{m} · #{g(s, :thinking) || "off"}"
+    m = case g(s, :model) do m when m in [nil, ""] -> "default model"; m -> m |> to_string() |> String.split("/") |> List.last() end
+    t = case g(s, :thinking) do t when t in [nil, ""] -> "default thinking"; t -> t end
+    "#{m} · #{t}"
   end
 
   attr :s, :map, required: true
