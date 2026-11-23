@@ -2561,16 +2561,72 @@ defmodule Polianka.Edge.Runtime do
     %{st | host_fails: Map.put(st.host_fails, topic, n)}
   end
 
-  defp restore_watches(topic, rows) do
+  defp restore_watches(topic, rows, try_n \\ 1) do
     hub = Hosts.watches(topic)
-    {ws, gs, wk} =
+    read =
       case rows do
-        f when is_function(f, 1) -> {f.("watches"), f.("watch_guards"), f.("watch_wakes")}
-        {w, g} -> {w, g, []}
-        _ -> {topic_rows(topic, "watches"), topic_rows(topic, "watch_guards"), topic_rows(topic, "watch_wakes")}
+        f when is_function(f, 1) ->
+          with {:ok, w} <- fn_rows(f, "watches"), {:ok, g} <- fn_rows(f, "watch_guards"),
+               {:ok, k} <- fn_rows(f, "watch_wakes"), do: {:ok, {w, g, k}}
+        {w, g} -> {:ok, {w, g, []}}
+        _ ->
+          with {:ok, w} <- topic_rows_strict(topic, "watches"),
+               {:ok, g} <- topic_rows_strict(topic, "watch_guards"),
+               {:ok, k} <- topic_rows_strict(topic, "watch_wakes"),
+               do: {:ok, {w, g, k}}
       end
-    wk = Enum.filter(wk || [], &(&1["state"] in ["queued", "held"]))
-    if hub && (ws != [] or gs != [] or wk != []), do: Polianka.Watches.restore(hub, ws || [], gs || [], wk)
+    case read do
+      {:ok, {ws, gs, wk}} ->
+        wk = Enum.filter(wk || [], &(&1["state"] in ["queued", "held"]))
+        armed = Enum.count(ws || [], &(&1["state"] in ["armed", nil]))
+        if hub && (ws != [] or gs != [] or wk != []) do
+          r = try do
+            Polianka.Watches.restore(hub, ws || [], gs || [], wk)
+          catch
+            k, e -> {:error, {k, e}}
+          end
+          c = try do
+            Polianka.Watches.carryover(hub)
+          catch
+            _, _ -> nil
+          end
+          counts = if is_map(c), do: Map.take(c, [:started, :converted, :closed, :failed]), else: r
+          Logger.info("edge runtime: watches carried over for #{topic}: #{length(ws || [])} rows (#{armed} live), #{length(gs || [])} guards, #{length(wk)} wakes -> #{inspect(counts)}")
+          r
+        end
+      e ->
+        # the topic is still replaying at boot: never give up silently, a watch that is not
+        # restored never checks again
+        if try_n < 40 do
+          Logger.info("edge runtime: watches for #{topic} not read yet (#{inspect(e, limit: 3)}), retry #{try_n}")
+          base = Application.get_env(:polianka, :watch_restore_retry_ms, 2_000)
+          Process.sleep(min(try_n * base, 15_000))
+          restore_watches(topic, rows, try_n + 1)
+        else
+          Logger.warning("edge runtime: watches for #{topic} never restored: #{inspect(e, limit: 3)}")
+          e
+        end
+    end
+  end
+
+  defp fn_rows(f, kind) do
+    case f.(kind) do
+      l when is_list(l) -> {:ok, l}
+      {:ok, l} when is_list(l) -> {:ok, l}
+      nil -> {:ok, []}
+      e -> {:error, e}
+    end
+  end
+
+  @doc false
+  def topic_rows_strict(topic, kind) do
+    case Polianka.Topic.rows(topic, kind) do
+      {:ok, rows} when is_list(rows) -> {:ok, Enum.filter(rows, &is_map/1)}
+      rows when is_list(rows) -> {:ok, Enum.filter(rows, &is_map/1)}
+      e -> {:error, e}
+    end
+  catch
+    k, e -> {:error, {k, e}}
   end
 
   # the audit runs only on a checkout that is its own git repo: a folder inside a bigger repo (the home
