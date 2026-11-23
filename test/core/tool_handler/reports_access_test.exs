@@ -129,6 +129,17 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
     assert Polianka.EdgeLink.Native.enrich_reports([w], @topic, fn -> proj(h) end) == [w]
   end
 
+  test "after a compaction the session gets its report outline back", %{h: h} do
+    kid = spawn_kid(h, 1, %{"name" => "kid"})
+    assert Tools.ledger_refresh_text(proj(h), kid) =~ "no result line yet"
+    assert call(h, 2, "report_update", %{"result" => "sweep done"}, kid)["ok"]
+    t = Tools.ledger_refresh_text(proj(h), kid)
+    assert t =~ "[polianka ledger_refresh] Context was compacted."
+    assert t =~ "Your report (outline; update it with report_update):"
+    assert t =~ "sweep done"
+    assert Tools.ledger_refresh_text(proj(h), "s_nope") == nil
+  end
+
   describe "hub_access_request (still-open #1)" do
     test "opens a Lili-only access card and session.access_proposed", %{h: h, store: store} do
       kid = spawn_kid(h, 1, %{"name" => "kid"})

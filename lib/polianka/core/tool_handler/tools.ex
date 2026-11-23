@@ -1334,6 +1334,29 @@ defmodule Polianka.Core.ToolHandler.Tools do
     if me == nil, do: {:error, "unknown session #{sid}"}, else: {:ok, report_events(ctx, me, reason, takeaway, 0)}
   end
 
+  @doc """
+  TS ledgerRefreshText (root.ts:4058) after a compaction: the text reminding session `sid` of its
+  ledger card and its own report outline; nil for an unknown session.
+  """
+  def ledger_refresh_text(proj, sid) do
+    if Db.get(proj, "sessions", sid) do
+      doc = g(Db.get(proj, "reports", sid), "report")
+      outline = if is_map(doc), do: Polianka.Core.ReportDoc.outline(doc), else: "(no report yet: start one with report_update)"
+      "[polianka ledger_refresh] Context was compacted. Your ledger card is in the polianka_ledger_card section; your task card in <polianka_task>.\n\n" <>
+        "Your report (outline; update it with report_update):\n" <> outline
+    end
+  end
+
+  @doc "Deliver `ledger_refresh_text/2` to `sid` (best effort; `key` makes it once per compaction)."
+  def ledger_refresh(proj, topic, sid, key) do
+    case ledger_refresh_text(proj, sid) do
+      nil -> {:error, :unknown_session}
+      text ->
+        ctx = %{proj: proj, topic: topic, session_id: nil, key: "lr" <> String.replace("#{sid}#{key}", ~r/[^A-Za-z0-9]/, "")}
+        deliver(ctx, sid, "follow_up", text)
+    end
+  end
+
   defp report_events(ctx, me, reason, takeaway, n0) do
     sid = me["id"]
     name = me["name"] || sid

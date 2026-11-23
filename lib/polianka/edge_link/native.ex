@@ -178,6 +178,8 @@ defmodule Polianka.EdgeLink.Native do
             broadcast("stream:" <> topic, {:ext_stream, topic, %{"node" => sid, "ev" => %{"type" => "message_end"}}})
         end
 
+        for %{"type" => "compaction"} = ev <- list, do: refresh_after_compaction(topic, sid, ev, &handler_projection/0)
+
         case Enum.flat_map(list, &protocol_events/1) do
           [] -> :ok
           pes -> {:ok, _} = store.append(store_name, topic, enrich_reports(pes, topic, &handler_projection/0))
@@ -207,6 +209,15 @@ defmodule Polianka.EdgeLink.Native do
     end)
   rescue
     _ -> pes
+  end
+
+  @doc "TS children.ts compaction_end: deliver the ledger refresh with the report outline."
+  def refresh_after_compaction(topic, sid, ev, proj_fun) do
+    with proj when proj != nil <- proj_fun.() do
+      Polianka.Core.ToolHandler.Tools.ledger_refresh(proj, topic, sid, ev["id"] || get_in(ev, ["payload", "id"]) || "c")
+    end
+  rescue
+    _ -> :ok
   end
 
   defp handler_projection do
