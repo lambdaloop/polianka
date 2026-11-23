@@ -160,14 +160,41 @@ defmodule Polianka.Watches.HubTest do
     assert_receive {:emit, "watch.registered", "s1", %{"name" => "a", "held_wakes" => [_]}, nil}, 1000
   end
 
-  test "a crashed watch is reported" do
+  test "a crashed watch restarts from its last heartbeat, and is removed after repeated crashes" do
     hub = start(%{run: by_cmd(%{"squeue" => r("RUNNING")})})
     {:ok, _, _} = reg(hub, spec("c"))
-    pid = GenServer.call(hub, {:lookup, "c"})
-    Process.exit(pid, :boom)
-    assert_receive {:emit, "watch.removed", "s1", %{"reason" => "watch process crashed" <> _}, _}
+
+    for _ <- 1..3 do
+      pid = GenServer.call(hub, {:lookup, "c"})
+      Process.exit(pid, :boom)
+      assert_receive {:emit, "watch.event", "s1", %{"kind" => "restarted", "digest" => "restarted after watch process crashed" <> _}, _}, 1000
+      new = GenServer.call(hub, {:lookup, "c"})
+      assert is_pid(new) and new != pid
+      assert %{"name" => "c", "state" => "armed"} = Watches.get(hub, "c")
+    end
+
+    refute_received {:emit, "watch.removed", _, _, _}
+    Process.exit(GenServer.call(hub, {:lookup, "c"}), :boom)
+    assert_receive {:emit, "watch.removed", "s1", %{"reason" => "watch process crashed" <> _}, _}, 1000
     assert_receive {:wake, "s1", text, %{"kinds" => ["error"]}, :steer}, 1000
     assert text =~ "stopped unexpectedly"
+  end
+
+  test "a watch that stops checking is killed and restarted by the overdue sweep" do
+    {now, adv} = clock()
+    hub = start(%{now: now, run: by_cmd(%{"squeue" => r("RUNNING")})})
+    {:ok, _, _} = reg(hub, spec("stuck"))
+    pid = GenServer.call(hub, {:lookup, "stuck"})
+    # a hung check: the watch process is busy and its timer never fires
+    :sys.suspend(pid)
+    send(Process.whereis(hub), :sweep)
+    Process.sleep(20)
+    assert GenServer.call(hub, {:lookup, "stuck"}) == pid
+    adv.(60_000 + 120_000 + 120_000 + 1_000)
+    send(Process.whereis(hub), :sweep)
+    assert_receive {:emit, "watch.event", "s1", %{"kind" => "restarted", "digest" => "restarted after it stopped checking" <> _}, _}, 1000
+    new = GenServer.call(hub, {:lookup, "stuck"})
+    assert is_pid(new) and new != pid and not Process.alive?(pid)
   end
 
   test "runner: timeout kills the whole process tree" do

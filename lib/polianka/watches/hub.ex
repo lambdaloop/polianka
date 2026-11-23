@@ -32,6 +32,10 @@ defmodule Polianka.Watches.Hub do
   @wake_tries 3
   @max_batch 50
   @max_batch_age 5
+  # a watch whose check is this late past its due time (plus its own every + timeout) is stuck: kill and restart it
+  @overdue_slack_ms 120_000
+  # crashed or stuck watches restart from their last heartbeat at most this often per hour, then are removed
+  @max_restarts 3
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: opts[:name])
 
@@ -46,7 +50,7 @@ defmodule Polianka.Watches.Hub do
     armed =
       for {id, a} <- Map.get(saved, :armed, %{}), Process.alive?(a.pid), into: %{} do
         Process.monitor(a.pid)
-        {id, a}
+        {id, Map.merge(%{w: nil, due: nil}, a)}
       end
 
     st =
@@ -93,7 +97,8 @@ defmodule Polianka.Watches.Hub do
        hub_was_live: false,
        last_tick: 0,
        lag_until: 0,
-       lag_why: ""
+       lag_why: "",
+       restarts: %{}
      }
   end
 
@@ -351,6 +356,13 @@ defmodule Polianka.Watches.Hub do
     {:noreply, buffer(st, w["owner"], [%{id: w["id"], kind: kind, text: text, w: w, at: Core.iso(now(st))}])}
   end
 
+  def do_cast({:beat, pid, w}, st) do
+    case st.armed[w["id"]] do
+      %{pid: ^pid} = a -> {:noreply, put_in(st.armed[w["id"]], %{a | w: w, due: due(w), owner: w["owner"] || a.owner})}
+      _ -> {:noreply, st}
+    end
+  end
+
   def do_cast({:untrack, id}, st), do: {:noreply, %{st | armed: Map.delete(st.armed, id)}}
 
   def do_cast({:release, pid}, st), do: {:noreply, free_slot(st, pid)}
@@ -378,8 +390,10 @@ defmodule Polianka.Watches.Hub do
         else: st
 
     Process.send_after(self(), :tick, st.cfg.tick_ms)
-    {:noreply, expire_guards(%{st | last_tick: t})}
+    {:noreply, %{st | last_tick: t} |> expire_guards() |> sweep_overdue(t)}
   end
+
+  def do_info(:sweep, st), do: {:noreply, sweep_overdue(st, now(st))}
 
   def do_info({:flush, owner}, st) do
     {buf, rest} = Map.pop(st.wake_buf, owner)
@@ -430,10 +444,12 @@ defmodule Polianka.Watches.Hub do
     st =
       case {gone, reason} do
         {[{id, a}], r} when r not in [:normal, :shutdown] and not (is_tuple(r) and elem(r, 0) == :shutdown) ->
-          why = "watch process crashed: #{Core.truncate(inspect(r), 200)}"
-          emit(st, "watch.removed", a.owner, %{"watch" => id, "reason" => why, "by" => "system"}, "watch #{a.name} removed")
-          w = %{"id" => id, "name" => a.name, "owner" => a.owner, "spec" => %{}, "held_wakes" => []}
-          buffer(st, a.owner, [%{id: id, kind: "error", w: w, text: "Watch #{a.name} (#{id}) stopped unexpectedly (#{why}). Re-register it with hub_watch if it is still needed."}])
+          why = if Map.get(a, :killing), do: "it stopped checking (no heartbeat)", else: "watch process crashed: #{Core.truncate(inspect(r), 200)}"
+
+          case restart(st, id, a, why) do
+            {:ok, st} -> st
+            {:error, st} -> removed(st, id, a, why)
+          end
 
         _ ->
           st
@@ -443,6 +459,12 @@ defmodule Polianka.Watches.Hub do
   end
 
   def do_info(_, st), do: {:noreply, st}
+
+  defp removed(st, id, a, why) do
+    emit(st, "watch.removed", a.owner, %{"watch" => id, "reason" => why, "by" => "system"}, "watch #{a.name} removed")
+    w = %{"id" => id, "name" => a.name, "owner" => a.owner, "spec" => %{}, "held_wakes" => []}
+    buffer(st, a.owner, [%{id: id, kind: "error", w: w, text: "Watch #{a.name} (#{id}) stopped unexpectedly (#{why}). Re-register it with hub_watch if it is still needed."}])
+  end
 
   # ------------------------------------------------------------------ helpers
 
@@ -547,7 +569,51 @@ defmodule Polianka.Watches.Hub do
 
   defp track(st, w, pid) do
     Process.monitor(pid)
-    put_in(st.armed[w["id"]], %{name: w["name"], owner: w["owner"], pid: pid})
+    put_in(st.armed[w["id"]], %{name: w["name"], owner: w["owner"], pid: pid, w: w, due: nil})
+  end
+
+  # when the next heartbeat is overdue: the next check time plus the check's own interval and timeout, plus slack
+  # for a full parallel budget
+  defp due(w) do
+    s = w["spec"] || %{}
+    if is_integer(w["checks"]["next_at"]),
+      do: w["checks"]["next_at"] + round(((s["every"] || 60) + (s["timeout"] || 120)) * 1000) + @overdue_slack_ms
+  end
+
+  # a live watch that stopped checking (a hung check, a lost timer) is killed; the DOWN handler restarts it
+  defp sweep_overdue(st, t) do
+    Enum.reduce(st.armed, st, fn {id, a}, st ->
+      if is_integer(a[:due]) and t > a.due and not Map.get(a, :killing, false) do
+        Logger.warning("watch #{a.name} (#{id}) missed its check by #{round((t - a.due) / 1000)} s: restarting it")
+        Process.exit(a.pid, :kill)
+        put_in(st.armed[id][:killing], true)
+      else
+        st
+      end
+    end)
+  end
+
+  # restart a crashed or stuck watch from its last heartbeat state, at most @max_restarts times per hour
+  defp restart(st, id, a, why) do
+    t = now(st)
+    recent = Enum.filter(Map.get(st.restarts, id, []), &(t - &1 < 3_600_000))
+    w = a[:w]
+
+    if is_map(w) and w["state"] == "armed" and length(recent) < @max_restarts do
+      w = put_in(w, ["checks", "next_at"], t + :rand.uniform(5000) - 1)
+
+      case start_watch(st, w, []) do
+        {:ok, pid} ->
+          Logger.warning("watch #{a.name} (#{id}) restarted after #{why}")
+          emit(st, "watch.event", a.owner, %{"watch" => id, "kind" => "restarted", "digest" => Core.truncate("restarted after #{why}", 200)}, nil)
+          {:ok, track(%{st | restarts: Map.put(st.restarts, id, recent ++ [t])}, w, pid)}
+
+        _ ->
+          {:error, st}
+      end
+    else
+      {:error, st}
+    end
   end
 
   defp decode(nil), do: nil
