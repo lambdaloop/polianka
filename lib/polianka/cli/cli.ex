@@ -61,7 +61,7 @@ defmodule Polianka.CLI do
       ["topic" | name] when not legacy? and length(name) <= 1 -> run(["topic", "open" | name], api, cwd, env)
       ["topic"] -> manager(api, nil)
       ["topic", name] -> manager(api, name)
-      ["attach", sid] -> with {:ok, path} <- safe(fn -> api.socket_for(sid) end), do: {:exec, jcode(path)}
+      ["attach", sid] -> with {:ok, path} <- safe(fn -> api.socket_for(sid) end), do: {:exec, with_name(sid, jcode(path))}
       ["socket", sid] -> with {:ok, path} <- safe(fn -> api.socket_for(sid) end), do: {:print, path}
       ["topics"] -> with {:ok, l} <- safe(fn -> {:ok, api.list_topics()} end), do: {:print, table(l)}
       _ -> {:error, usage()}
@@ -116,6 +116,14 @@ defmodule Polianka.CLI do
 
   defp fmt(e) when is_binary(e), do: e
   defp fmt(e), do: inspect(e)
+
+  # a child session's TUI shows its topic's name in the footer too
+  defp with_name(sid, argv) do
+    case Polianka.CLI.Open.name_env(sid) do
+      [] -> argv
+      env -> ["env" | env] ++ argv
+    end
+  end
 
   def jcode(path), do: [System.get_env("PE_JCODE_BIN") || "jcode", "--socket", path]
 

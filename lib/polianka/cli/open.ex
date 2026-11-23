@@ -79,7 +79,8 @@ defmodule Polianka.CLI.Open do
   def argv(%{home: home, run: run, jsid: jsid} = r, env \\ %{}) do
     bin = channel_bin(env["POLIANKA_JCODE_BIN"] || env["PE_JCODE_BIN"] || "jcode")
 
-    ["env", "JCODE_HOME=" <> home, "POLIANKA_JCODE_MANAGER_TOPIC=" <> (r[:slug] || r[:topic]), "JCODE_EXTERNAL_SERVER=1",
+    ["env", "JCODE_HOME=" <> home, "POLIANKA_JCODE_MANAGER_TOPIC=" <> (r[:slug] || r[:topic]),
+     "POLIANKA_TOPIC_NAME=" <> (r[:name] || r[:slug] || r[:topic]), "JCODE_EXTERNAL_SERVER=1",
      bin, "--no-update", "--socket", Path.join(run, "jcode.sock"), "--resume", jsid]
   end
 
@@ -206,6 +207,24 @@ defmodule Polianka.CLI.Open do
     |> Enum.find(&(is_binary(&1) and &1 != "" and not String.match?(&1, ~r/^t_[0-9A-Z]{20,}$/))) || mgr["name"] || mgr["topic"]
   end
 
+  # the TUI footer's label: the topic's own name as written ("jcode"), else its display slug
+  defp human(api, mgr, slug \\ nil) do
+    named = if function_exported?(api, :topic_name, 1), do: api.topic_name(mgr["topic"])
+    if is_binary(named) and named != "", do: named, else: slug || display(api, mgr)
+  end
+
+  @doc "Env for a TUI attached to any session of a topic (children too): `POLIANKA_TOPIC_NAME=<name>`, or [] if unknown."
+  def name_env(sid, api \\ __MODULE__) do
+    case Enum.find(api.sessions(), &(&1["id"] == sid)) do
+      %{"topic" => t} = s when is_binary(t) -> ["POLIANKA_TOPIC_NAME=" <> human(api, s)]
+      _ -> []
+    end
+  rescue
+    _ -> []
+  catch
+    :exit, _ -> []
+  end
+
   defp slugify(n), do: n |> String.replace(~r/[^A-Za-z0-9]+/, "-") |> String.trim("-") |> String.downcase() |> String.slice(0, 40)
 
   # native ids are `<slug>-<6 hex>` (Topic.Create)
@@ -224,7 +243,7 @@ defmodule Polianka.CLI.Open do
       jsid = i[:jsid] || mgr["jsid"] || (adopt && adopt["jsid"])
 
       if Enum.all?([home, run, jsid], &is_binary/1),
-        do: {:ok, %{slug: slug || display(api, mgr), topic: mgr["topic"], manager: sid, home: home, run: run, jsid: jsid, created: created}},
+        do: {:ok, %{slug: slug || display(api, mgr), name: human(api, mgr, slug), topic: mgr["topic"], manager: sid, home: home, run: run, jsid: jsid, created: created}},
         else: {:error, "manager #{sid} has no jcode session yet (home #{inspect(home)}, run #{inspect(run)}); try again shortly"}
     end
   end
