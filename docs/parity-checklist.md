@@ -117,13 +117,13 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | X5 | contact_parent reason "done" → session.reported + report.json | partial | visible | host-tools | done 899fc9b |
 | X7 | 26 protocol events never emitted by Elixir | partial | visible | host-tools | open: outside lane files (glue/other lane) |
 | X8 | Cost tracking + persistence | partial | visible | host-tools | done 4b7d70f (pricing parity unverified) |
-| C12 | registerProcess (treevee process nodes) | done | minor | host-tools | Runtime.register_process/process_status (process nodes, reuse by name+parent); no treevee caller in elixir yet |
-| C17 | agent_start → first_turn_at, run state, autoResume.started | done | minor | host-tools | first_turn_at via Runtime.turn_started; resume resends the task card when no turn ran |
+| C12 | registerProcess (treevee process nodes) | done 288bbb4 | minor | host-tools | Runtime.register_process/process_status (process nodes, reuse by name+parent); no treevee caller in elixir yet |
+| C17 | agent_start → first_turn_at, run state, autoResume.started | done df8d357 | minor | host-tools | first_turn_at via Runtime.turn_started; resume resends the task card when no turn ran |
 | C22 | extension_ui notify/setStatus → ui stream, ui_status | missing | minor | host-tools | open: outside lane files (glue/other lane) |
-| C29 | studioRt.end turn record / changed-files chip | done | minor | host-tools | Polianka.Studio.Turns (snapshot/refs/patch); checkpoint at turn start (TS: first edit), studio.turn chip at turn end; undo not ported |
+| C29 | studioRt.end turn record / changed-files chip | done b7c461e | minor | host-tools | Polianka.Studio.Turns (snapshot/refs/patch); checkpoint at turn start (TS: first edit), studio.turn chip at turn end; undo not ported |
 | C31 | restartPending deferred host restart | missing | minor | host-tools | open: outside lane files (glue/other lane) |
 | C35 | noteCommit → reports commits block | missing | minor | host-tools | left: needs git-commit detection on tool end plus the report commits block (report store in tools.ex); not started |
-| C39 | refreshWork (s.work outstanding snapshot) | done | minor | host-tools | Jobs rows -> Runtime.work/3 -> registry "work" (SessionStatus.work) |
+| C39 | refreshWork (s.work outstanding snapshot) | done 391435d | minor | host-tools | Jobs rows -> Runtime.work/3 -> registry "work" (SessionStatus.work) |
 | C5 | Fork context (refused for jcode) | missing | minor | host-tools | done e9448ca |
 | C50 | node.snapshot emission | partial | minor | host-tools | done cc41751 |
 | G23 | Access within parent → auto start | missing | minor | host-access | done a3a3020 |
@@ -158,7 +158,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | R49 | transcript_pull / subagent_pull / fetch_local | partial | minor | host-root | transcript_pull done; subagent_pull returns not_supported until C21 has a subagent source |
 | R50 | skill_* cmds | dropped | minor | host-root | dropped by spec |
 | R53 | Sandbox capability | partial | minor | host-root | done e6aa368 |
-| X10 | dev autocommit (dev.committed) | done | minor | host-tools | Topic.Server.dev_trigger/1 |
+| X10 | dev autocommit (dev.committed) | done df8d357 | minor | host-tools | Topic.Server.dev_trigger/1 |
 
 ## Host bug fixes (bugfix-parity.md)
 
