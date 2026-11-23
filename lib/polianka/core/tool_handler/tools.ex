@@ -13,6 +13,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   (`Polianka.Tools` `:worktree`/`:spawn` callbacks, L2a/L2c) and return an error here.
   """
   alias Polianka.Projection.Db
+  alias Polianka.Core.ToolHandler.Inline
   require Logger
 
   @edge_only ~w(hub_worktree hub_git hub_spec hub_fix hub_studio hub_treevee hub_cycle
@@ -118,16 +119,17 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   # hub_post (root.ts toolHubPost): post.created; attachments are passed through as given
   def build("hub_post", a, ctx) do
-    if blank?(a["takeaway"]) do
-      {:error, "hub_post: takeaway is required"}
-    else
-      post = post(ctx, a, oid(ctx, "p"))
+    pid = oid(ctx, "p")
+
+    with :ok <- if(blank?(a["takeaway"]), do: {:error, "hub_post: takeaway is required"}, else: :ok),
+         {:ok, inl, preview} <- inline(a, ctx, pid, "hub_post") do
+      post = post(ctx, a, pid) |> Map.update!("attachments", &(inl ++ &1))
       atts = post["attachments"]
       n = length(atts)
 
       ok(
         [ev(ctx, 0, "post.created", post, post["takeaway"]), status_note(ctx, 1, post["takeaway"])],
-        "Posted #{post["id"]}: #{post["takeaway"]}#{if n > 0, do: " (#{n} attachment#{if n > 1, do: "s"})"}.",
+        "Posted #{post["id"]}: #{post["takeaway"]}#{if n > 0, do: " (#{n} attachment#{if n > 1, do: "s"})"}.#{preview}",
         %{"post" => post["id"], "attachments" => Enum.map(atts, &Map.take(&1, ["blob", "local_path", "kind"]))}
       )
     end
@@ -145,11 +147,20 @@ defmodule Polianka.Core.ToolHandler.Tools do
         {:error, "hub_result: unknown result #{a["supersedes"]} in supersedes"}
 
       true ->
-        claim = String.trim(claim)
         rid = oid(ctx, "r")
+
+        case inline(a, ctx, rid, "hub_result") do
+          {:ok, inl, preview} -> build_result(a, ctx, String.trim(claim), rid, inl, preview)
+          err -> err
+        end
+    end
+  end
+
+  defp build_result(a, ctx, claim, rid, inl, preview) do
         key = a["key"] == true or (a["supersedes"] != nil and g(Db.get(ctx.proj, "results", a["supersedes"]), "key") == 1)
         post = post(ctx, %{"takeaway" => claim, "text" => a["text"], "level" => if(key, do: "milestone", else: "fyi"),
                            "link_to" => %{"result" => rid}, "attachments" => a["attachments"]}, oid(ctx, "p"))
+        post = Map.update!(post, "attachments", &(inl ++ &1))
 
         claim_fields = Map.take(a, ~w(label confidence evidence)) |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
 
@@ -180,10 +191,21 @@ defmodule Polianka.Core.ToolHandler.Tools do
             ev(ctx, 1, "result.created", %{"result" => result, "post" => post}, claim),
             status_note(ctx, 2, claim)
           ],
-          "Result #{rid}#{if key, do: " (key)"}: #{claim}",
+          "Result #{rid}#{if key, do: " (key)"}: #{claim}#{preview}",
           %{"result" => rid, "post" => post["id"], "key" => key}
         )
-    end
+  end
+
+  # inline tables / markdown (root.ts:2373-2412) → attachments placed before the given ones
+  defp inline(a, ctx, stem, tool) do
+    tables = Inline.tables(a)
+    snips = Inline.markdown(a)
+    atts = Inline.table_attachments(tables, stem) ++ Inline.markdown_attachments(snips, stem, ctx.topic)
+    tp = if tables == [], do: "", else: "\n\n" <> Enum.map_join(tables, "\n\n", &Inline.table_md/1)
+    mp = Inline.markdown_preview(atts)
+    {:ok, atts, tp <> if(mp == "", do: "", else: "\n\n" <> mp)}
+  rescue
+    e in ArgumentError -> {:error, "#{tool}: #{Exception.message(e)}"}
   end
 
   # hub_status: session.status with the agent's own board fields
