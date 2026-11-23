@@ -71,7 +71,15 @@ defmodule PoliankaWeb.Actions.Access do
   def arg(%{} = v), do: normalize(v)
   def arg(_), do: nil
 
+  # R9: ".." is resolved before the prefix test; a path that climbs out of the root is never covered
   defp covered?(path, roots) do
+    case if(Polianka.PathSafe.dotdot?(path), do: Polianka.Core.ToolHandler.SpawnPlan.norm_path(path), else: {:ok, path}) do
+      {:ok, p} -> covered1?(p, roots)
+      :error -> false
+    end
+  end
+
+  defp covered1?(path, roots) do
     p = String.trim_trailing(path, "/")
 
     Enum.any?(roots, fn r ->

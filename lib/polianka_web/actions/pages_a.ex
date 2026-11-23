@@ -33,6 +33,8 @@ defmodule PoliankaWeb.Actions.PagesA do
             true ->
               args = if is_map(undo["args"]), do: undo["args"], else: %{}
               node = if is_binary(args["node"]), do: args["node"], else: Pages.g(r, :node)
+              # R13: the undo runs with the audited row's actor, never upgraded to human
+              opts = Keyword.put(opts, :actor, PoliankaWeb.Actions.replay_actor(Pages.g(r, :actor)))
               if is_binary(node), do: cmd(tid, node, undo["op"], args, opts), else: root_cmd(tid, undo["op"], args, opts)
           end
       end
@@ -62,7 +64,7 @@ defmodule PoliankaWeb.Actions.PagesA do
   end
 
   defp cmd(tid, node, op, args, opts) do
-    c = %{"op" => op, "args" => args, "node" => node, "actor" => "human", "via" => "web", "idem_key" => opts[:idem]}
+    c = %{"op" => op, "args" => args, "node" => node, "actor" => opts[:actor] || "human", "via" => "web", "idem_key" => opts[:idem]}
     sender = Application.get_env(:polianka, :pages_a_command, &default_send/2)
     sender.(tid, c)
   end
