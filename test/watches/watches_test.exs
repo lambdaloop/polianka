@@ -192,18 +192,6 @@ defmodule Polianka.WatchesTest do
     assert {:error, _} = Watches.ctl(hub, %{"op" => "nope"}, nil)
   end
 
-  test "a watch ends with its owner session unless on_owner_end is keep" do
-    hub = start(%{run: script([r("RUNNING")])})
-    {:ok, _, _} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
-    {:ok, _, _} = Watches.register(hub, Map.merge(@spec_, %{name: "kept", on_owner_end: "keep"}), %{owner: "s1", node: "s1"})
-    {:ok, _, _} = Watches.register(hub, %{@spec_ | name: "other"}, %{owner: "s2", node: "s2"})
-    Watches.owner_ended(hub, "s1", "completed")
-    assert_receive {:emit, "watch.removed", "s1", %{"reason" => "owner session completed", "by" => "system"}, "watch job removed"}, 1000
-    Process.sleep(50)
-    assert Watches.list(hub) |> Enum.map(& &1["name"]) |> Enum.sort() == ["kept", "other"]
-    assert_raise ArgumentError, ~r/on_owner_end/, fn -> Core.normalize(Map.merge(@spec_, %{every: 60, on_owner_end: "x"})) end
-  end
-
   test "edit and unregister" do
     hub = start(%{run: script([r("x")])})
     {:ok, _, _} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})

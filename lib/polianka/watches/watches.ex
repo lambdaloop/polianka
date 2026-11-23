@@ -152,9 +152,6 @@ defmodule Polianka.Watches do
   @doc "The owner session is live again: deliver the wakes held while it was away."
   def owner_resumed(hub, owner), do: GenServer.cast(hub, {:owner_resumed, owner})
 
-  @doc "The owner session completed or was killed: its watches are removed, except those with on_owner_end: keep."
-  def owner_ended(hub, owner, why), do: GenServer.cast(hub, {:owner_ended, owner, why})
-
   @doc """
   The web `watch_ctl` op (TS actions.ts watch_ctl): `%{"guard" => g, "op" => "reset_guard"}` clears a tripped
   (advisory or hard-stopped) guard as Lili; `%{"watch" => id, "op" => "check_now"}` runs a check now.
