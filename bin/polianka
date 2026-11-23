@@ -36,7 +36,7 @@ act() {
     exec) exec "${out[@]:1}" ;;
     print) printf '%s\n' "${out[@]:1}" ;;
     "error "[0-9]*) printf '%s\n' "${out[@]:1}" >&2; exit "${out[0]#error }" ;;
-    *) printf '%s\n' "${out[@]:1}" >&2; exit 1 ;;
+    *) printf '%s\n' "${out[@]}" >&2; exit 1 ;;
   esac
 }
 
