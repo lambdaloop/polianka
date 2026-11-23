@@ -111,14 +111,17 @@ defmodule PoliankaWeb.SessionLiveTest do
     lv |> form("#composer-n1", %{"text" => "do it"}) |> render_submit(%{"as" => "send", "idem" => "k-1"})
     assert_receive {:act, :send, "n1", "do it", [mode: :send, idem: "k-1"]}
     assert_push_event(lv, "sent", %{nid: "n1", idem: "k-1"})
-    assert has_element?(lv, "#pend-k-1")
+    assert has_element?(lv, "#e-pend-k-1")
     # the same idem again (retry) is not a second command
     lv |> form("#composer-n1", %{"text" => "do it"}) |> render_submit(%{"as" => "send", "idem" => "k-1"})
     refute_receive {:act, :send, _, _, _}, 50
     :persistent_term.put({StubRead, :extra}, [%{entry_id: "5", kind: "user", text: "do it"}])
     send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
-    refute has_element?(lv, "#pend-k-1")
-    assert render(lv) =~ "do it"
+    # seamless: the delivered row takes over the pending bubble's DOM node (no second bubble, no blink)
+    refute has_element?(lv, "#e-pend-k-1.pend")
+    assert has_element?(lv, "#e-pend-k-1.entry.user", "do it")
+    refute has_element?(lv, "#e-5")
+    refute render(lv) =~ "sending…"
   end
 
   test "a failed send tells the browser so the optimistic echo can be rolled back", %{conn: conn} do
@@ -126,7 +129,7 @@ defmodule PoliankaWeb.SessionLiveTest do
     lv |> form("#composer-n1", %{"text" => "boom"}) |> render_submit(%{"as" => "send", "idem" => "k-f"})
     assert_receive {:act, :send, "n1", "boom", _}
     assert_push_event(lv, "send_failed", %{nid: "n1", idem: "k-f"})
-    refute has_element?(lv, "#pend-k-f")
+    refute has_element?(lv, "#e-pend-k-f")
     assert render(lv) =~ "Not sent"
   end
 
@@ -258,19 +261,19 @@ defmodule PoliankaWeb.SessionLiveTest do
     {:ok, lv, _} = live(conn, "/n/n1")
     lv |> form("#composer-n1", %{"text" => "lost msg"}) |> render_submit(%{"idem" => "k1"})
     assert_receive {:act, :send, "n1", "lost msg", [mode: :send, idem: "k1"]}
-    assert has_element?(lv, "#pend-k1.pend-sending")
+    assert has_element?(lv, "#e-pend-k1.pend-sending")
     Process.sleep(250)
-    assert has_element?(lv, "#pend-k1.pend-unconfirmed")
-    lv |> element("#pend-k1 button", "Resend") |> render_click()
+    assert has_element?(lv, "#e-pend-k1.pend-unconfirmed")
+    lv |> element("#e-pend-k1 button", "Resend") |> render_click()
     assert_receive {:act, :send, "n1", "lost msg", [mode: :send, idem: "k1"]}
-    assert has_element?(lv, "#pend-k1.pend-sending")
+    assert has_element?(lv, "#e-pend-k1.pend-sending")
     Process.sleep(250)
-    lv |> element("#pend-k1 button", "Discard") |> render_click()
-    refute has_element?(lv, "#pend-k1")
+    lv |> element("#e-pend-k1 button", "Discard") |> render_click()
+    refute has_element?(lv, "#e-pend-k1")
     assert_push_event(lv, "pend_done", %{nid: "n1", idems: ["k1"]})
     render_hook(lv, "restore_pending", %{"items" => [%{"idem" => "r1", "text" => "hello there"}, %{"idem" => "r2", "text" => "never arrived"}]})
-    refute has_element?(lv, "#pend-r1")
-    assert has_element?(lv, "#pend-r2.pend-unconfirmed")
+    refute has_element?(lv, "#e-pend-r1")
+    assert has_element?(lv, "#e-pend-r2.pend-unconfirmed")
     assert_push_event(lv, "pend_done", %{idems: ["r1"]})
   end
 

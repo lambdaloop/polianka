@@ -83,17 +83,18 @@
     // this one is in flight must not reuse it), and add a ghost bubble that the server's own pending
     // bubble (same id) patches over
     optimistic: function (idem, text) {
-      var self = this, nid = this.el.dataset.draft.slice(6), box = document.getElementById("pending-" + nid);
+      var self = this, nid = this.el.dataset.draft.slice(6), box = document.getElementById("transcript-" + nid), gid = "e-pend-" + String(idem).replace(/[^A-Za-z0-9_-]/g, "_");
       this.ta.value = ""; this.grow();
       try { localStorage.removeItem(this.el.dataset.draft); } catch (e) {}
       this.idem.value = rid(); sessionStorage.setItem("idem:" + this.el.dataset.draft, this.idem.value);
       var ghost = null;
-      if (box && !document.getElementById("pend-" + idem)) {
+      if (box && !document.getElementById(gid)) {
         ghost = document.createElement("div");
-        ghost.className = "entry user pend pend-sending"; ghost.id = "pend-" + idem; ghost.dataset.idem = idem; ghost.dataset.ghost = "1";
+        ghost.className = "entry user pend pend-sending"; ghost.id = gid; ghost.dataset.idem = idem; ghost.dataset.ghost = "1";
         var b = document.createElement("div"); b.className = "bubble";
+        var w = document.createElement("div"); w.className = "who tiny"; w.textContent = "Lili";
+        var st = document.createElement("time"); st.className = "muted pend-state"; st.textContent = " · sending…"; w.appendChild(st); b.appendChild(w);
         var pp = document.createElement("p"); pp.style.whiteSpace = "pre-wrap"; pp.textContent = text; b.appendChild(pp);
-        var st = document.createElement("span"); st.className = "tiny muted pend-state"; st.textContent = "sending…"; b.appendChild(st);
         ghost.appendChild(b); box.appendChild(ghost);
         var s = scroller(box); s.scrollTop = s.scrollHeight;
       }

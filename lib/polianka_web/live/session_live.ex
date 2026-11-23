@@ -389,6 +389,8 @@ defmodule PoliankaWeb.SessionLive do
   defp reorder_reset(socket) do
     socket
     |> stream(:entries, [], reset: true)
+    |> assign(pend_alias: %{})
+    |> then(fn s -> Enum.reduce(s.assigns[:pending] || [], s, &put_pending(&2, &1)) end)
     |> assign(cursor: nil, empty: true, top: nil, shown: MapSet.new(), calls: %{}, older_n: 0, more: false)
   end
 
@@ -396,6 +398,7 @@ defmodule PoliankaWeb.SessionLive do
     socket = shown(socket, entries)
     entries = PoliankaWeb.Read.Timeline.merge(entries, socket.assigns.cards, complete: first? and g(page, :cursor) == nil, open_last: first?)
     {paired, socket} = pair(entries, socket, page)
+    {paired, socket} = adopt_pending(paired, socket)
     socket = Enum.reduce(paired, socket, &stream_insert(&2, :entries, &1, limit: -@max_dom))
     think_sums(entries)
     socket = assign(socket, cache_us: cache_track(socket.assigns.cache_us, entries))
@@ -531,9 +534,49 @@ defmodule PoliankaWeb.SessionLive do
         Enum.any?(users, fn {idem, text, ms} -> idem == p.idem or pend_landed?(p, text, ms) end)
       end)
 
-    socket = assign(socket, pending: pending)
+    adopted = Map.values(socket.assigns[:pend_alias] || %{})
+    socket =
+      gone
+      |> Enum.reject(&(pend_dom(&1.idem) in adopted))
+      |> Enum.reduce(assign(socket, pending: pending), &stream_delete_by_dom_id(&2, :entries, pend_dom(&1.idem)))
     if gone != [], do: push_event(socket, "pend_done", %{nid: socket.assigns.nid, idems: Enum.map(gone, & &1.idem)}), else: socket
   end
+
+  # Seamless pending -> delivered: the pending bubble is a stream row ("e-pend-<idem>"); the user row
+  # that confirms it takes over that DOM id, so LiveView patches the same node in place (only the
+  # status mark changes: "sending…" -> the time) instead of removing one bubble and adding another.
+  # The alias (real row dom id -> pending dom id) keeps later re-inserts of that row on the same node.
+  defp adopt_pending(entries, socket) do
+    pend = socket.assigns[:pending] || []
+    alias0 = socket.assigns[:pend_alias] || %{}
+
+    {out, {alias1, _used, extra}} =
+      Enum.map_reduce(entries, {alias0, MapSet.new(), []}, fn e, {al, used, extra} ->
+        nat = entry_dom_id(e)
+        cond do
+          to_string(g(e, :kind)) != "user" -> {e, {al, used, extra}}
+          d = al[nat] -> {Map.put(e, :_dom, d), {al, used, extra}}
+          true ->
+            text = String.trim(to_string(g(e, :text) || g(g(e, :body) || %{}, :text)))
+            ms = entry_ms(e)
+            hits = Enum.filter(pend, &(not MapSet.member?(used, &1.idem) and (g(e, :idem) == &1.idem or pend_landed?(&1, text, ms))))
+            case hits do
+              [] -> {e, {al, used, extra}}
+              [h | rest] ->
+                # jcode joins messages queued while busy into one row: the first bubble becomes it, the rest go
+                used = Enum.reduce(hits, used, &MapSet.put(&2, &1.idem))
+                {Map.put(e, :_dom, pend_dom(h.idem)), {Map.put(al, nat, pend_dom(h.idem)), used, extra ++ Enum.map(rest, &pend_dom(&1.idem))}}
+            end
+        end
+      end)
+
+    socket = Enum.reduce(extra, assign(socket, pend_alias: alias1), &stream_delete_by_dom_id(&2, :entries, &1))
+    {out, socket}
+  end
+
+  defp pend_dom(idem), do: "e-pend-" <> String.replace(to_string(idem), ~r/[^A-Za-z0-9_-]/, "_")
+
+  defp pend_row(p), do: %{entry_id: "pend-" <> to_string(p.idem), _dom: pend_dom(p.idem), kind: "pend", text: p[:text] || "", idem: p.idem, state: pend_state(p), mode: p[:mode]}
 
   # 87: a send runs through here; pending bubbles carry a state (:sending, :failed, :unconfirmed) and the
   # failed/unconfirmed ones get Resend (same idem key, so a send that did land is not duplicated)
@@ -582,7 +625,11 @@ defmodule PoliankaWeb.SessionLive do
         do: Enum.map(pend, &if(&1.idem == item.idem, do: Map.merge(&1, item), else: &1)),
         else: pend ++ [item]
 
-    assign(socket, pending: pend)
+    socket = assign(socket, pending: pend)
+    case Enum.find(pend, &(&1.idem == item.idem)) do
+      %{text: t} = p when is_binary(t) and t != "" -> stream_insert(socket, :entries, pend_row(p), limit: -@max_dom)
+      _ -> socket
+    end
   end
 
   defp pend_ms, do: Application.get_env(:polianka, :pend_confirm_ms, 30_000)
@@ -669,7 +716,7 @@ defmodule PoliankaWeb.SessionLive do
 
   def handle_event("discard_pending", %{"idem" => idem}, socket) do
     pend = Enum.reject(socket.assigns[:pending] || [], &(&1.idem == idem))
-    {:noreply, socket |> assign(pending: pend) |> push_event("pend_done", %{nid: socket.assigns.nid, idems: [idem]})}
+    {:noreply, socket |> assign(pending: pend) |> stream_delete_by_dom_id(:entries, pend_dom(idem)) |> push_event("pend_done", %{nid: socket.assigns.nid, idems: [idem]})}
   end
 
   # 87 / 130: after a reload or reconnect the browser hands back what it sent but never saw in the
@@ -680,7 +727,8 @@ defmodule PoliankaWeb.SessionLive do
           not Enum.any?(socket.assigns[:pending] || [], &(&1.idem == i)),
           do: %{idem: i, text: t, mode: if(it["mode"] == "follow_up", do: :follow_up, else: :send), state: :unconfirmed}
 
-    socket = Enum.reduce(items, socket, &put_pending(&2, &1))
+    # drop those already in the transcript first, then show the rest (no insert + delete in one diff)
+    socket = assign(socket, pending: (socket.assigns[:pending] || []) ++ items)
 
     socket =
       case items != [] && Data.read(:transcript, [socket.assigns.nid, [before: nil, limit: @page]]) do
@@ -688,6 +736,8 @@ defmodule PoliankaWeb.SessionLive do
         _ -> socket
       end
 
+    left = MapSet.new(socket.assigns.pending, & &1.idem)
+    socket = Enum.reduce(Enum.filter(items, &MapSet.member?(left, &1.idem)), socket, &put_pending(&2, &1))
     {:noreply, socket}
   end
 
@@ -1033,20 +1083,7 @@ defmodule PoliankaWeb.SessionLive do
             <div class="entry assistant streaming" style="white-space:pre-wrap"><span id={"livec-#{@nid}"} phx-update="stream"><span :for={{id, c} <- (assigns[:streams][:live] || [])} id={id}>{c.t}</span></span></div>
             <p :if={assigns[:live_stalled]} class="tiny muted stall" role="status">⚠ No new text for a while: the stream may have stalled (it resumes or reloads on its own).</p>
           </div>
-          <div id={"pending-#{@nid}"} class="pending" role="status" aria-live="polite">
-            <div :for={p <- @pending} class={["entry user pend", "pend-#{pend_state(p)}"]} id={"pend-#{p.idem}"} data-idem={p.idem}>
-              <div class="bubble">{para(p.text)}<span class="tiny muted pend-state">{case pend_state(p) do
-                    :failed -> "not sent"
-                    :unconfirmed -> "not confirmed"
-                    _ -> if Map.get(p, :mode) == :follow_up, do: "queued", else: "sending…"
-                  end}</span>
-                <span :if={pend_state(p) != :sending} class="pend-acts">
-                  <button type="button" class="btn small" phx-click="resend" phx-value-idem={p.idem}>Resend</button>
-                  <button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={p.idem}>Discard</button>
-                </span>
-              </div>
-            </div>
-          </div>
+          <div id={"pending-#{@nid}"} class="pending" role="status" aria-live="polite"></div>
           <ul :if={(assigns[:cmds] || []) != []} id={"cmdq-#{@nid}"} class="cmdq tiny muted" aria-label="Command queue">
             <li :for={c <- @cmds} id={"cmd-#{c["id"]}"} class={"cmd-#{c["status"]}"}>
               <span class="chip">{c["op"]}</span> <span>{c["status"]}</span>
