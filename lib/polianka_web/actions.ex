@@ -932,7 +932,7 @@ defmodule PoliankaWeb.Actions do
         {:error, :tracked_code_not_grantable}
 
       cls when cls in ~w(data_delete publish upload) ->
-        sc = if is_map(b["scope"]), do: b["scope"], else: %{}
+        sc = if is_map(b["scope"]), do: Map.take(b["scope"], ~w(paths hosts remotes actions cmd_regex any)), else: %{}
         sc = Enum.reduce(~w(paths hosts remotes), sc, fn k, a -> if b[k] not in [nil, "", []], do: Map.put(a, k, Grants.split(b[k])), else: a end)
         sc = if b["cmd_regex"] not in [nil, ""], do: Map.put(sc, "cmd_regex", b["cmd_regex"]), else: sc
 
@@ -967,9 +967,14 @@ defmodule PoliankaWeb.Actions do
   def resend_command(cid, opts \\ []) do
     with {:ok, tid} <- need_topic(opts),
          {:ok, %{} = c} <- safe(fn -> Topic.get_command(tid, cid, Read.timeout(opts)) end) |> found() do
-      cmd(tid, c["node"], c["op"], c["args"] || %{}, Keyword.delete(opts, :idem))
+      # R4: a resend keeps the stored command's actor (an agent command is never laundered into a human one)
+      cmd(tid, c["node"], c["op"], c["args"] || %{}, opts |> Keyword.delete(:idem) |> Keyword.put(:actor, replay_actor(c["actor"])))
     end
   end
+
+  @doc false
+  def replay_actor(a) when is_binary(a) and a != "", do: a
+  def replay_actor(_), do: "agent"
 
   defp found({:ok, %{} = c}), do: {:ok, c}
   defp found({:ok, _}), do: {:error, :not_found}
@@ -1082,7 +1087,7 @@ defmodule PoliankaWeb.Actions do
     t = Read.timeout(opts)
 
     with {:ok, _} <- Read.ensure_topic(tid, t) do
-      c = %{"op" => op, "args" => args, "node" => node, "actor" => "human", "via" => "web", "idem_key" => opts[:idem]}
+      c = %{"op" => op, "args" => args, "node" => node, "actor" => opts[:actor] || "human", "via" => "web", "idem_key" => opts[:idem]}
 
       case safe(fn -> Topic.command(tid, c, t) end) do
         {:ok, %{"id" => id}} -> {:ok, id}

@@ -13,13 +13,15 @@ import { EdgeClient } from "./edge-client.mjs";
 
 export default function polianka(pi) {
   const sid = process.env.POLIANKA_SESSION_ID;
+  const piToken = process.env.POLIANKA_PI_TOKEN ?? null;
+  delete process.env.POLIANKA_PI_TOKEN;
   if (!sid) return;
   const sock = process.env.POLIANKA_SOCK ?? path.join(process.env.XDG_RUNTIME_DIR ?? "/tmp", "polianka", "edge.sock");
   let sessionFile = null;
   const edge = new EdgeClient({
     sock,
     log: (m) => process.env.POLIANKA_DEBUG && process.stderr.write(`[polianka] ${m}\n`),
-    hello: () => ({ t: "hello_child", session_id: sid, pid: process.pid, cwd: process.cwd(), session_file: sessionFile }),
+    hello: () => ({ t: "hello_child", session_id: sid, ...(piToken ? { token: piToken } : {}), pid: process.pid, cwd: process.cwd(), session_file: sessionFile }),
     onRefused: () => edge.close(),
     onFrame: (f) => {
       if (f.t === "deliver") {

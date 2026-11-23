@@ -85,11 +85,16 @@ defmodule Polianka.Broker do
       not (is_binary(cwd) and abs?(cwd)) ->
         {:error, "cwd must be an absolute path"}
 
-      not Enum.any?(roots, &inside?(cwd, &1)) ->
+      # B3: confinement on resolved paths (a symlink in cwd must not redirect the rw bind)
+      not Enum.any?(real_roots(roots), &inside?(real(cwd), &1)) ->
         {:error, "cwd #{cwd} is outside the session's writable roots"}
 
       not (is_list(paths) and Enum.all?(paths, &(is_binary(&1) and abs?(&1)))) ->
         {:error, "paths must be absolute"}
+
+      # B2: paths are bound writable, so outside data_delete they must sit in the writable roots
+      class != "data_delete" and outside_paths(paths, roots) != [] ->
+        {:error, "paths outside the session's writable roots: #{Enum.join(outside_paths(paths, roots), ", ")}"}
 
       class == "upload" and upload_dest(argv) == nil ->
         {:error, "upload needs a remote destination in argv (host:path, user@host:path or an http(s)/s3/gs/hf url)"}
@@ -109,14 +114,21 @@ defmodule Polianka.Broker do
         {:ok,
          %{
            "argv" => argv,
-           "cwd" => Path.expand(cwd),
+           "cwd" => real(cwd),
            "class" => class,
-           "paths" => Enum.map(paths, &Path.expand/1),
+           "paths" => Enum.map(paths, &real_parent/1),
            "reason" => to_string(g(req, :reason) || ""),
            "topic" => g(req, :topic)
          }}
     end
   end
+
+  defp real(p), do: (case Polianka.PathSafe.realpath_loose(Path.expand(p)) do {:ok, r} -> r; :error -> "/nonexistent/\0" end)
+  defp outside_paths(paths, roots), do: Enum.reject(paths, fn p -> Enum.any?(real_roots(roots), &inside?(real(p), &1)) end)
+
+  defp real_roots(roots), do: Enum.map(roots, &real/1)
+  # data_delete removes the link itself, not its target: resolve the parent, keep the last component
+  defp real_parent(p), do: (p = Path.expand(p); if(p == "/", do: "/", else: Path.join(real(Path.dirname(p)), Path.basename(p))))
 
   defp symlink?(p), do: match?({:ok, %{type: :symlink}}, File.lstat(p))
 
@@ -189,15 +201,41 @@ defmodule Polianka.Broker do
     line = shell_join(r["argv"])
     key = grant_key(r)
 
+    # B1: a grant is bound to the program as well as the destination (TS): publish covers only
+    # `git push` (to the granted remote), data_delete only `rm` of paths inside the granted root,
+    # upload only a known transfer tool, jobs only a matching command line; anything else asks
     Enum.any?(grants, fn gr ->
       to_string(g(gr, :class)) == r["class"] and
         case {r["class"], g(gr, :pattern)} do
-          {c, p} when p in [nil, ""] -> c == "publish"
-          {"data_delete", p} -> Enum.all?(r["paths"], &inside?(&1, to_string(p)))
-          {_, p} -> glob_match?(to_string(p), key) or glob_match?(to_string(p), line)
+          {"publish", p} when p in [nil, ""] -> git_push?(r["argv"])
+          {_, p} when p in [nil, ""] -> false
+          {"publish", p} -> git_push?(r["argv"]) and is_binary(key) and glob_match?(to_string(p), key)
+          {"data_delete", p} ->
+            root = to_string(p)
+            rm?(r["argv"]) and r["paths"] != [] and Enum.all?(r["paths"], &inside?(&1, root)) and
+              outside_targets(r["argv"], r["cwd"], [root]) == []
+          {"upload", p} -> upload_tool?(r["argv"]) and is_binary(key) and glob_match?(to_string(p), key)
+          {_, p} -> glob_match?(to_string(p), line)
         end
     end)
   end
+
+  @upload_tools ~w(scp rsync sftp curl rclone aws gsutil gcloud hf huggingface-cli)
+  defp upload_tool?([c | _]), do: Path.basename(c) in @upload_tools
+  defp upload_tool?(_), do: false
+
+  defp rm?([c | _]), do: Path.basename(c) == "rm"
+  defp rm?(_), do: false
+
+  # `git [-C dir | -c k=v | --flag]... push ...`
+  defp git_push?([c | rest]) do
+    Path.basename(c) == "git" and git_sub(rest) == "push"
+  end
+  defp git_push?(_), do: false
+  defp git_sub([f, _ | rest]) when f in ["-C", "-c", "--git-dir", "--work-tree"], do: git_sub(rest)
+  defp git_sub(["-" <> _ | rest]), do: git_sub(rest)
+  defp git_sub([s | _]), do: s
+  defp git_sub([]), do: nil
 
   @doc "The pattern a topic24 grant stores for this request (and is matched against)."
   def grant_key(%{"class" => "publish"} = r), do: remote_url(r["argv"], r["cwd"])

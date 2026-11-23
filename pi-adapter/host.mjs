@@ -29,6 +29,8 @@ function parseArgs(argv) {
 }
 
 const args = parseArgs(process.argv.slice(2));
+const piToken = process.env.POLIANKA_PI_TOKEN ?? null;
+delete process.env.POLIANKA_PI_TOKEN;
 const log = (m) => process.stderr.write(`[pi-host ${process.pid}] ${m}\n`);
 if (!args.sessionId || !args.sock) { log("need --session-id and --sock"); process.exit(64); }
 
@@ -98,7 +100,7 @@ function hold(as, cmd) {
 const edge = new EdgeClient({
   sock: args.sock,
   log,
-  hello: () => ({ t: "hello_child", session_id: args.sessionId, pid: process.pid, cwd: process.cwd(), session_file: session?.sessionFile ?? args.session ?? null }),
+  hello: () => ({ t: "hello_child", session_id: args.sessionId, ...(piToken ? { token: piToken } : {}), pid: process.pid, cwd: process.cwd(), session_file: session?.sessionFile ?? args.session ?? null }),
   // only an unknown session is final; router_error/overloaded/etc. are transient and the client reconnects with backoff
   onRefused: (why) => {
     if (why === "unknown_session") { log(`refused by edge (${why}), exiting`); shutdown(2); }

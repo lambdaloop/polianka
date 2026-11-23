@@ -21,14 +21,36 @@ defmodule PoliankaWeb.Actions.Grants do
   def scope_problem(%{} = scope) do
     cond do
       not Enum.any?(~w(paths hosts remotes cmd_regex actions), &(scope[&1] not in [nil, "", []])) -> @too_broad
+      scope["any"] not in [nil, false] -> @too_broad
       Enum.any?(List.wrap(scope["paths"]), &broad_path?/1) -> @too_broad
+      Enum.any?(List.wrap(scope["hosts"]) ++ List.wrap(scope["remotes"]), &wild_dest?/1) -> @too_broad
+      broad_regex?(scope["cmd_regex"]) -> @too_broad
       true -> nil
     end
   end
 
   def scope_problem(_), do: @too_broad
 
+  # R12: a host/remote must name one destination; `*`, `*.com` and other bare wildcards are refused
+  defp wild_dest?(d) do
+    d = d |> to_string() |> String.trim() |> String.downcase()
+    rest = String.replace_prefix(d, "*.", "")
+    d in ["", "*", "any", "all"] or String.contains?(rest, ["*", "?", "["]) or
+      (rest != d and length(String.split(rest, ".", trim: true)) < 2)
+  end
+
+  defp broad_regex?(nil), do: false
+  defp broad_regex?(""), do: false
+  defp broad_regex?(r) do
+    case Regex.compile(to_string(r)) do
+      {:ok, re} -> Regex.match?(re, "") or Regex.match?(re, "x") or Regex.match?(re, "rm -rf /")
+      _ -> true
+    end
+  end
+
   defp broad_path?(p) do
+    p = to_string(p)
+    p = if String.starts_with?(p, "/"), do: (case Polianka.PathSafe.normalize(p) do {:ok, n} -> n; :error -> "/" end), else: p
     pre = p |> to_string() |> String.split(~r/[*?\[{]/, parts: 2) |> hd() |> String.trim_trailing("/")
     pre in ["", "~", "$HOME"] or pre in @broad or length(String.split(pre, "/", trim: true)) < 2
   end

@@ -33,8 +33,10 @@ defmodule Polianka.Broker.UploadClassTest do
 
   test "a topic24 upload grant is keyed by host and covers that host only", ctx do
     b = start(ctx, grants: fn "s" -> [%{class: "upload", pattern: "h.example"}] end)
-    assert {:run, _} = Broker.request(b, "s", %{argv: ["true", "h.example:/x"], cwd: ctx.tmp_dir, class: "upload"})
-    assert {:ask, _} = Broker.request(b, "s", %{argv: ["true", "other.example:/x"], cwd: ctx.tmp_dir, class: "upload"})
+    assert {:run, _} = Broker.request(b, "s", %{argv: ["scp", "-o", "ConnectTimeout=1", "f", "h.example:/x"], cwd: ctx.tmp_dir, class: "upload"})
+    assert {:ask, _} = Broker.request(b, "s", %{argv: ["scp", "f", "other.example:/x"], cwd: ctx.tmp_dir, class: "upload"})
+    # B1: the grant covers a transfer tool to that host, not any argv that mentions it
+    assert {:ask, _} = Broker.request(b, "s", %{argv: ["true", "h.example:/x"], cwd: ctx.tmp_dir, class: "upload"})
     assert Broker.grant_key(%{"class" => "upload", "argv" => ["scp", "f", "u@h.example:/x"]}) == "h.example"
   end
 

@@ -1322,7 +1322,7 @@ defmodule Polianka.Tools.Files do
 
   defp session_dir_name(ctx, sid) do
     n = (ctx[:session_name] && ctx.session_name.(sid)) || sid
-    String.replace(to_string(n), ~r/[^A-Za-z0-9._-]/, "_")
+    String.replace(to_string(n), ~r/[^A-Za-z0-9._-]/, "_") |> String.replace(~r/^\./, "_") |> String.slice(0, 64)
   end
 
   defp sha_tagged(s), do: "sha256:" <> (:crypto.hash(:sha256, s) |> Base.encode16(case: :lower))
