@@ -384,6 +384,14 @@ defmodule Polianka.EventStore do
     put_term(st, :banner, nil)
     put_term(st, :disk, :ok)
     put_term(st, :pool, nil)
+
+    Polianka.BackupStatus.configure(st.name, %{
+      dir: opts[:backup_dir] || Application.get_env(:polianka, :backup_dir) || Path.dirname(st.backups_dir),
+      backups_dir: st.backups_dir,
+      segments_dir: st.segments_dir,
+      backup_hours: backup_hours(st)
+    })
+
     {:ok, st, {:continue, :open}}
   end
 

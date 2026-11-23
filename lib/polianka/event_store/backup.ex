@@ -177,6 +177,7 @@ defmodule Polianka.EventStore.Backup do
       prune(Path.dirname(b.final))
       info = %{file: b.final, bytes: bytes, ms: ms, steps: b.steps + 1, events: b.events, verified: true}
       Sql.run(st.db, st.stmts.meta, ["last_backup", JSON.encode!(info)])
+      Polianka.BackupStatus.snapshot(st.name, b.final, bytes)
       Logger.info("event store backup #{b.final}: #{bytes} bytes, #{b.events} events in #{ms} ms (verified)")
       if b.from, do: GenServer.reply(b.from, {:ok, info})
       %{st | backup: nil, backup_retry: 0}

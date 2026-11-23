@@ -49,12 +49,14 @@ defmodule Polianka.EventStore.BlobMirror do
   def handle_info({ref, {:mirrored, done, copied, failed}}, %{task: %Task{ref: ref}} = st) do
     Process.demonitor(ref, [:flush])
     if copied > 0 or failed > 0, do: Logger.info("blob mirror: copied #{copied}, failed #{failed} -> #{st.dst}")
+    Polianka.BackupStatus.blob_mirror(st.dst, copied, failed)
     Enum.each(st.waiters, &GenServer.reply(&1, {:ok, copied, failed}))
     {:noreply, %{st | done: done, task: nil, waiters: []}}
   end
 
   def handle_info({:DOWN, ref, :process, _, why}, %{task: %Task{ref: ref}} = st) do
     Logger.warning("blob mirror pass failed: #{inspect(why)}")
+    Polianka.BackupStatus.blob_mirror(st.dst, 0, 0, inspect(why))
     Enum.each(st.waiters, &GenServer.reply(&1, {:error, why}))
     {:noreply, %{st | task: nil, waiters: []}}
   end
