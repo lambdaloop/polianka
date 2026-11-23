@@ -30,8 +30,10 @@ ask() {
   "$REL" rpc "Polianka.CLI.rpc(\"$b64\")"
 }
 
+# act reads the reply from a variable, never from a pipe: exec'd jcode must keep the terminal's own stdin
+# (a `ask | act` pipeline gave it the pipe, and jcode refused to start: "requires an interactive terminal").
 act() {
-  mapfile -t out
+  mapfile -t out <<<"$1"
   case "${out[0]:-error}" in
     exec) exec "${out[@]:1}" ;;
     print) printf '%s\n' "${out[@]:1}" ;;
@@ -52,4 +54,5 @@ if [[ "${1:-}" == attach && "${3:-}" == --host && -n "${4:-}" ]]; then
   exit $?
 fi
 
-ask "$@" | act
+reply="$(ask "$@")" || true
+act "$reply"
