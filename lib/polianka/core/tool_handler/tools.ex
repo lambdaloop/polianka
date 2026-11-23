@@ -197,10 +197,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   def build("hub_ask_cancel", a, ctx) do
-    cond do
-      not open_ask?(ctx, a["id"]) -> {:error, "hub_ask_cancel: no open ask #{a["id"]}"}
-      not may_cancel_ask?(ctx, Db.get(ctx.proj, "asks", a["id"])) -> {:error, "hub_ask_cancel: not your ask #{a["id"]} (only its session, an ancestor, or Lili)"}
-      true -> ok([ev(ctx, 0, "ask.cancelled", %{"ask" => a["id"], "reason" => a["reason"] || "cancelled by its author"})], "Ask #{a["id"]} cancelled.", %{"ok" => true})
+    case Db.get(ctx.proj, "ledger_entries", to_string(a["id"])) do
+      %{"type" => "assumption"} = l -> withdraw_assumption(l, a, ctx)
+      _ -> cancel_ask(a, ctx)
     end
   end
 
@@ -2384,6 +2383,34 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   # F47: the ask's own session, one of its ancestors in the same topic, or Lili
+  defp cancel_ask(a, ctx) do
+    cond do
+      not open_ask?(ctx, a["id"]) -> {:error, "hub_ask_cancel: no open ask #{a["id"]}"}
+      not may_cancel_ask?(ctx, Db.get(ctx.proj, "asks", a["id"])) -> {:error, "hub_ask_cancel: not your ask #{a["id"]} (only its session, an ancestor, or Lili)"}
+      true -> ok([ev(ctx, 0, "ask.cancelled", %{"ask" => a["id"], "reason" => a["reason"] || "cancelled by its author"})], "Ask #{a["id"]} cancelled.", %{"ok" => true})
+    end
+  end
+
+  # an obsolete assumption (resolved in text, overtaken by a new design): its session or an ancestor
+  # withdraws it; the ledger entry is reverted by the agent (not a human confirm), so it leaves the
+  # chat, Needs you and the feed, and the note keeps "withdrawn: <reason>" as the trace
+  defp withdraw_assumption(l, a, ctx) do
+    reason = a["reason"] |> to_string() |> String.trim()
+    owner = l["by_node"]
+
+    cond do
+      l["topic"] not in [nil, ctx.topic] -> {:error, "hub_ask_cancel: #{l["id"]} is not in this topic"}
+      l["status"] != "active" -> {:error, "hub_ask_cancel: assumption #{l["id"]} is already #{l["status"]}"}
+      reason == "" -> {:error, "hub_ask_cancel: give a one-line reason why assumption #{l["id"]} is obsolete"}
+      not (ctx[:actor] == "human" or owner == ctx.session or (owner == nil and root?(ctx)) or descendant?(ctx, owner)) ->
+        {:error, "hub_ask_cancel: not your assumption #{l["id"]} (only its session, an ancestor, or Lili)"}
+      true ->
+        s = %{"target" => l["id"], "op" => "revert", "by" => by(ctx), "note" => "withdrawn: #{trunc(reason, 200)}", "ts" => ctx.ts}
+        ok([ev(ctx, 0, "ledger.appended", %{"kind" => "status", "status" => s}, "assumption withdrawn: #{trunc(reason, 120)}")],
+           "Assumption #{l["id"]} withdrawn: #{trunc(reason, 120)}", %{"ok" => true, "withdrawn" => l["id"]})
+    end
+  end
+
   defp may_cancel_ask?(ctx, ask) do
     owner = g(ask, "session") || g(ask, "node")
     cond do
