@@ -44,4 +44,19 @@ defmodule PoliankaWeb.SessionLive.ProvenanceTest do
   test "generic note uses first line and expands" do
     assert %{summary: "line one", exp: true} = Notes.generic("line one\nline two")
   end
+
+  @bg1 "[2026-11-23T20:31:38.781Z] **Background task** `880096o47q` · `hub_worktree` · ✓ completed · 6.0s · exit 0\n\n```text\n{\"x\":1}\n```\n\n_Full output:_ `bg action=\"output\" task_id=\"880096o47q\"`"
+  @bg2 "**Background task** `953364azon` · `run` (`ipython`) · ✓ completed · 9.3s · exit 0\n\n```text\nResult: 21 passed\n```"
+  @ph "[polianka] h_01M851S0GS9BV3YJTE3GWRW1NK finished: {\"details\":{}}"
+
+  for {name, txt} <- [timestamped_bg: @bg1, batch: @bg1 <> "\n\n" <> @bg2 <> "\n\n" <> @ph] do
+    test "background notices never become a YOU bubble (#{name}), even marked human" do
+      for body <- [%{"actor" => "human"}, %{}] do
+        {notes, rest} = Notes.user_split(unquote(txt), body, "x")
+        assert rest == ""
+        assert notes != []
+        assert Enum.all?(notes, &(&1.kind == :minor))
+      end
+    end
+  end
 end

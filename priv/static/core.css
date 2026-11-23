@@ -2709,3 +2709,10 @@ details[open] > summary .mnr-s { white-space: normal; overflow: visible; text-ov
 
 /* the sidebar row names the session's model (one line, truncated, never wraps) */
 .sb-row .lbl .sb-model{flex:0 1 auto;min-width:0;margin-left:6px;color:var(--muted);font-size:.85em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%}
+
+/* step folds (spec 2.2): one line per run of tool calls, thinking and notices between messages */
+.entry.sf-hide{display:none!important}
+.entry.sf-line{cursor:pointer;color:var(--muted);font-size:var(--fs-sm);padding:2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.entry.sf-line:hover{color:var(--fg)}
+.entry.sf-line.sf-has-fail{color:color-mix(in srgb,var(--amber-fg) 80%,var(--muted))}
+.entry.tool.err>summary .ticon{color:var(--amber)}

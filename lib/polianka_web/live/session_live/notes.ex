@@ -468,6 +468,10 @@ defmodule PoliankaWeb.SessionLive.Notes do
       if is_map(args) do
         a = args
         cond do
+          # jcode tools carry an `intent` argument: the row reads as what the step is for (spec 2.2)
+          is_binary(a["intent"]) and String.trim(a["intent"]) != "" ->
+            first_line(a["intent"])
+
           name == "bash" or (is_binary(a["command"]) and name != "hub_watch") ->
             if is_binary(a["command"]), do: "$ " <> first_line(a["command"])
 
