@@ -34,6 +34,7 @@ defmodule PoliankaWeb.SessionLiveTest do
             "access" => %{"cwd" => "repo", "write" => ["repo/**"], "commit" => true, "network" => "off"}, "mode" => "build", "title" => "Parser port"}
 
     def spawn_task(_), do: nil
+    def commands(_), do: {:ok, :persistent_term.get({__MODULE__, :cmds}, [])}
   end
 
   defmodule StubActions do
@@ -125,6 +126,46 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert has_element?(lv, "#e-pend-k-1.entry.user", "do it")
     refute has_element?(lv, "#e-5")
     refute render(lv) =~ "sending…"
+  end
+
+  test "bubble states: queued while busy, read once the turn takes it, the same states after a reload", %{conn: conn} do
+    on_exit(fn -> :persistent_term.erase({StubRead, :cmds}); :persistent_term.erase({StubRead, :extra}) end)
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> form("#composer-n1", %{"text" => "wait for me"}) |> render_submit(%{"as" => "send", "idem" => "k-q"})
+    send(lv.pid, {:events, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "queued"}}]})
+    assert has_element?(lv, "#e-pend-k-q.pend-queued", "queued")
+    :persistent_term.put({StubRead, :extra}, [%{entry_id: "6", kind: "user", text: "wait for me"}])
+    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    assert has_element?(lv, "#e-pend-k-q.entry.user", "read")
+    # reload: the browser hands back its unseen sends; their hub commands say where each one is
+    :persistent_term.put({StubRead, :cmds}, [
+      %{"id" => "c7", "idem_key" => "r-q", "delivered" => %{"how" => "queued"}},
+      %{"id" => "c8", "idem_key" => "r-d", "delivered" => %{"how" => "prompt"}},
+      %{"id" => "c9", "idem_key" => "r-f", "status" => "failed"}])
+    {:ok, lv2, _} = live(conn, "/n/n1")
+    render_hook(lv2, "restore_pending", %{"items" => for(i <- ~w(r-q r-d r-f r-x), do: %{"idem" => i, "text" => "m " <> i})})
+    assert has_element?(lv2, "#e-pend-r-q.pend-queued")
+    assert has_element?(lv2, "#e-pend-r-d.pend-delivered")
+    assert has_element?(lv2, "#e-pend-r-f.pend-failed", "Resend")
+    assert has_element?(lv2, "#e-pend-r-x.pend-unconfirmed")
+  end
+
+  test "across a hot-reload: queued (restarting), then read once the marked row lands, ack lost or not", %{conn: conn} do
+    on_exit(fn -> :persistent_term.erase({StubRead, :cmds}); :persistent_term.erase({StubRead, :extra}) end)
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> form("#composer-n1", %{"text" => "during reload"}) |> render_submit(%{"as" => "send", "idem" => "k-h"})
+    send(lv.pid, {:events, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "restarting"}}]})
+    assert has_element?(lv, "#e-pend-k-h.pend-restarting", "session restarting")
+    # the LiveView process dies with the reload; the new page restores the bubble from the browser
+    :persistent_term.put({StubRead, :cmds}, [%{"id" => "c1", "idem_key" => "k-h", "delivered" => %{"how" => "restarting"}}])
+    {:ok, lv2, _} = live(conn, "/n/n1")
+    render_hook(lv2, "restore_pending", %{"items" => [%{"idem" => "k-h", "text" => "during reload"}]})
+    assert has_element?(lv2, "#e-pend-k-h.pend-restarting")
+    # the session comes back and its turn takes the message (row carries Lili's header); no ack event needed
+    :persistent_term.put({StubRead, :extra}, [%{entry_id: "7", kind: "user", text: "[Lili · 2026-11-23 21:59Z] during reload"}])
+    send(lv2.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    refute has_element?(lv2, "#e-pend-k-h.pend")
+    assert has_element?(lv2, "#e-pend-k-h.entry.user", "read")
   end
 
   test "a failed send tells the browser so the optimistic echo can be rolled back", %{conn: conn} do

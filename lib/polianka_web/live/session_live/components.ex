@@ -41,13 +41,15 @@ defmodule PoliankaWeb.SessionLive.Components do
         <div class={["entry user pend", "pend-#{g(@e, :state)}"]} id={@id} data-idem={g(@e, :idem)}><div class="bubble"><div class="who tiny">Lili<time class="muted pend-state"> · {case g(@e, :state) do
               :failed -> "not sent"
               :unconfirmed -> "not confirmed"
-              :delivered -> if g(@e, :mode) == :follow_up, do: "queued · delivered", else: "delivered"
-              _ -> if g(@e, :mode) == :follow_up, do: "queued", else: "sending…"
+              :delivered -> "delivered"
+              :queued -> "queued · waits for the turn to end"
+              :restarting -> "queued · session restarting"
+              _ -> "sending…"
             end}</time></div>{Md.html(@text)}<span :if={g(@e, :state) in [:failed, :unconfirmed]} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
       <% @kind == "card" -> %>
         <.chat_card id={@id} c={@e} />
       <% @kind == "user" and elem(@hs, 0) == [] -> %>
-        <div class="entry user" id={@id} data-ts={@ts}><div class="bubble"><div class="who tiny">{who(@body)}<time :if={@ts} class="muted"> · {short_ts(@ts)}</time></div>{Md.html(@text)}<.imgs list={g(@body, :images)} /></div></div>
+        <div class="entry user" id={@id} data-ts={@ts}><div class="bubble"><div class="who tiny">{who(@body)}<time :if={@ts} class="muted"> · {short_ts(@ts)}</time><span class="muted pend-state" title="the session's turn took this message"> · read</span></div>{Md.html(@text)}<.imgs list={g(@body, :images)} /></div></div>
       <% @kind == "user" -> %>
         <div class="entry hnotes" id={@id} data-ts={@ts}>
           <.note_entry :for={{nv, i} <- Enum.with_index(elem(@hs, 0))} id={"#{@id}-h#{i}"} ts={@ts} nv={nv} me={@me} />

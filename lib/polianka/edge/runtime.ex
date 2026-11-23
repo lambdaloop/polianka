@@ -1300,7 +1300,7 @@ defmodule Polianka.Edge.Runtime do
     s0 = st1.sessions[sid(c)]
     q = (s0["pending_rpc"] || []) ++ [%{"r" => rn, "cid" => cid, "actor" => c["actor"]}]
     st2 = update(st1, sid(c), %{"pending_rpc" => q})
-    {ok(%{"session" => sid(c), "accepted" => true, "queued" => true}), human_control(input_events(st2, sid(c), r, c, cid), sid(c), r, c)}
+    {ok(%{"session" => sid(c), "accepted" => true, "queued" => true}), human_control(input_events(st2, sid(c), r, c, cid, "restarting"), sid(c), r, c)}
   end
 
   # TS children.ts:2694-2703: Lili's message to a hostless session whose host died (errored), that she
@@ -1309,11 +1309,16 @@ defmodule Polianka.Edge.Runtime do
     note_human(st, sid(c), r, c)
     {rn, st1} = with_notes(st, sid(c), with_prompt_refresh(st, sid(c), r))
     case with_live(c, st1, fn s -> deliver(st1, sid(c), fn -> rpc(st1, s, rn, cid, c["actor"]) end) end) do
-      {%{"accepted" => true} = reply, st1} -> {busy_reply(reply, st1, sid(c)), human_control(input_events(st1, sid(c), r, c, cid), sid(c), r, c)}
+      {%{"accepted" => true} = reply, st1} ->
+        reply = busy_reply(reply, st1, sid(c))
+        how = if reply["queued"] && rpc_kind(r) != :steer, do: "queued"
+        {reply, human_control(input_events(st1, sid(c), r, c, cid, how), sid(c), r, c)}
       {_, _} = res when st1 != st -> put_elem(res, 1, st)
       res -> res
     end
   end
+
+  defp rpc_kind(r), do: if(r["type"] == "steer" or r["streamingBehavior"] == "steer", do: :steer, else: :send)
 
   # the sender learns its message waits: "queued: <session> is busy (<why>)"
   defp busy_reply(reply, st, sid) do
@@ -1480,12 +1485,12 @@ defmodule Polianka.Edge.Runtime do
 
   # R2/R3: Lili's prompt is recorded (input.received closes her open reports) and its hand-off
   # to the daemon confirmed (input.delivered)
-  defp input_events(st, sid, r, c, cid) do
+  defp input_events(st, sid, r, c, cid, how \\ nil) do
     s = st.sessions[sid]
     if s && r["type"] in ["prompt", "follow_up", "steer", nil] && is_binary(r["message"]) && c["actor"] in [nil, "human", "lili"] do
       base = reject_nil(%{"node" => sid, "cmd" => cid, "via" => c["via"]})
       publish(st, s, "input.received", Map.merge(base, %{"actor" => "human", "kind" => r["type"] || "prompt", "text" => r["message"]}))
-      publish(st, s, "input.delivered", Map.merge(base, %{"how" => if(held?(st, sid), do: "held", else: r["type"] || "prompt")}))
+      publish(st, s, "input.delivered", Map.merge(base, %{"how" => how || if(held?(st, sid), do: "held", else: r["type"] || "prompt")}))
       if s["role"] in ["manager", "root"], do: note_named(st, s, r["message"])
     end
     st
