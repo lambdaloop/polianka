@@ -2704,22 +2704,19 @@ defmodule Polianka.Edge.Runtime do
   @doc false
   # the topic's live sessions with what they may write, as repo-relative globs (Root.AuditScan)
   def root_access(topic, repo) do
-    rr = Path.expand(repo) <> "/"
-    for {sid, s} <- sessions(), s["topic"] == topic do
-      w = for p <- Polianka.Broker.Glue.writable_roots(sid), is_binary(p), do: rel_glob(Path.expand(p), rr)
-      %{"id" => sid, "name" => s["name"] || sid, "write" => Enum.reject(w, &is_nil/1)}
-    end
+    live =
+      for {sid, s} <- sessions(), s["topic"] == topic do
+        %{"id" => sid, "name" => s["name"] || sid, "roots" => Polianka.Broker.Glue.writable_roots(sid)}
+      end
+    # sessions that already ended (done, stopped) drop out of the live registry before the
+    # async scan runs: their granted access still counts, from the topic's projected rows
+    rows =
+      for r <- topic_rows(topic, "sessions"), is_binary(r["id"]) do
+        %{"id" => r["id"], "name" => r["name"] || r["id"], "roots" => Polianka.Access.writable(Polianka.Access.of_row(r))}
+      end
+    Polianka.Root.AuditScan.writers(live ++ rows, repo)
   catch
     _, _ -> []
-  end
-
-  defp rel_glob(p, rr) do
-    cond do
-      p <> "/" == rr -> "**"
-      String.starts_with?(p, rr) -> String.replace_prefix(p, rr, "")
-      String.starts_with?(rr, p <> "/") -> "**"
-      true -> nil
-    end
   end
 
   defp topic_rows(topic, kind) do
