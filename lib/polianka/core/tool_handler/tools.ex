@@ -876,7 +876,80 @@ defmodule Polianka.Core.ToolHandler.Tools do
       qs != nil and is_binary(irr) && "questions: an irreversible_class ask is a single question"
     ]
     |> Enum.filter(&is_binary/1)
+    |> Kernel.++(ask_shape_errors(a))
   end
+
+  # TS asks.ts validateAsk/normalizeQuestions: every failed rule at once, so the agent fixes it in one go
+  defp ask_shape_errors(a) do
+    kind = if a["kind"] == "review", do: "review", else: "question"
+    tk = if is_binary(a["takeaway"]), do: String.trim(a["takeaway"]), else: ""
+    irr = a["irreversible_class"]
+    qs = a["questions"]
+    allow = Map.get(a, "allow_free_text", true) not in [false, nil]
+    opts = ask_options(a["options"])
+    opts = if kind == "review" and opts == [], do: [%{"id" => "approve"}, %{"id" => "edit"}, %{"id" => "reject"}], else: opts
+    max_opts = if is_binary(irr), do: 8, else: 5
+    blocking = Map.get(a, "blocking", is_binary(irr))
+    mw = if is_binary(a["meanwhile"]), do: String.trim(a["meanwhile"]), else: ""
+    rec = a["recommended"]
+    top =
+      if qs != nil do
+        [kind == "review" && "questions: not for review asks",
+         is_list(a["options"]) and a["options"] != [] && "options: put the options inside questions[], not beside them"]
+      else
+        [opts == [] and not allow && "options: give 2-5 options, each with its consequence (or allow_free_text)",
+         length(opts) > max_opts && "options: give 2-#{max_opts} options, each with its consequence",
+         not uniq?(opts) && "options: option ids must be unique",
+         kind == "question" and rec != nil and not Enum.any?(opts, &(&1["id"] == to_string(rec))) &&
+           "recommended: pick one option id; you'll proceed with it if Lili is away"]
+      end
+    [(tk == "" or String.length(tk) > 120 or String.contains?(tk, "\n")) &&
+       "takeaway: state the decision in one line of at most 120 chars, e.g. \"Drop pair-r24m labels from training?\"",
+     is_binary(a["body"]) and String.length(a["body"]) > 4000 && "body: at most 4000 chars",
+     is_list(a["evidence"]) and length(a["evidence"]) > 6 && "evidence: at most 6 attachments",
+     blocking not in [false, nil] and mw == "" && "meanwhile: say what you'll do while waiting (or \"nothing else: blocked on this\")",
+     String.length(mw) > 300 && "meanwhile: at most 300 chars"]
+    |> Kernel.++(top)
+    |> Kernel.++(if is_list(qs), do: question_errors(qs), else: [])
+    |> Enum.filter(&is_binary/1)
+  end
+
+  defp question_errors(qs) do
+    errs =
+      qs
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {q, i} ->
+        q = if is_map(q), do: q, else: %{}
+        at = "questions[#{i}]"
+        text = if is_binary(q["question"]), do: String.trim(q["question"]), else: ""
+        opts = ask_options(q["options"])
+        allow = Map.get(q, "allow_free_text", true) not in [false, nil]
+        recs = case q["recommended"] do nil -> []; l when is_list(l) -> Enum.map(l, &to_string/1); r -> [to_string(r)] end
+        why = if q["why"] != nil, do: String.trim(to_string(q["why"])), else: ""
+        [(text == "" or String.length(text) > 300) && "#{at}.question: the question in at most 300 chars",
+         opts == [] and not allow && "#{at}.options: give 2-5 options (or allow_free_text)",
+         length(opts) > 5 && "#{at}.options: give 2-5 options, each with its consequence",
+         not uniq?(opts) && "#{at}.options: option ids must be unique",
+         Enum.any?(recs, fn r -> not Enum.any?(opts, &(&1["id"] == r)) end) && "#{at}.recommended: pick option id(s) of this question",
+         length(recs) > 1 and !q["multi"] && "#{at}.recommended: several only for multi questions",
+         String.length(why) > 300 && "#{at}.why: at most 300 chars"]
+      end)
+    ids = qs |> Enum.with_index(1) |> Enum.map(fn {q, i} -> String.trim(to_string((is_map(q) && q["id"]) || i)) end)
+    errs ++ [length(Enum.uniq(ids)) != length(ids) && "questions: question ids must be unique"]
+  end
+
+  defp ask_options(raw) when is_list(raw) do
+    raw
+    |> Enum.with_index(1)
+    |> Enum.map(fn
+      {o, i} when is_binary(o) -> %{"id" => if(String.length(o) <= 24 and not String.match?(o, ~r/\s/), do: o, else: to_string(i))}
+      {o, i} when is_map(o) -> %{"id" => to_string(o["id"] || i)}
+      {_, i} -> %{"id" => to_string(i)}
+    end)
+  end
+  defp ask_options(_), do: []
+
+  defp uniq?(opts), do: length(Enum.uniq_by(opts, & &1["id"])) == length(opts)
 
 
   # Inside ToolHandler.run the command is stored in the same group commit as the tool's events
