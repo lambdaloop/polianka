@@ -1421,6 +1421,9 @@ defmodule Polianka.Edge.Runtime do
     st = if op == "kill", do: st,
            else: session_delta(st, s, "✔ #{s["name"] || sid} complete" <> if(is_binary(comp["outcome"]) and comp["outcome"] != "", do: ": " <> String.slice(comp["outcome"], 0, 300), else: ""))
     clean_tmp_after(st, s, op)
+    # the session's watches end with it (unless registered with on_owner_end: keep)
+    topic = s["topic"]
+    run(st, fn -> if hub = Hosts.watches(topic), do: Polianka.Watches.owner_ended(hub, sid, status) end)
     {status, st}
   end
 

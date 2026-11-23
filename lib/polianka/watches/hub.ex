@@ -370,6 +370,11 @@ defmodule Polianka.Watches.Hub do
   def do_cast(:release, st), do: {:noreply, st}
 
   # the owner session resumed: deliver the wakes held for it
+  def do_cast({:owner_ended, owner, why}, st) do
+    for {_id, %{owner: ^owner, pid: pid}} <- st.armed, do: GenServer.cast(pid, {:owner_ended, why})
+    {:noreply, st}
+  end
+
   def do_cast({:owner_resumed, owner}, st) do
     {held, pending} = Map.pop(st.pending, owner, [])
     st = %{st | pending: pending}
