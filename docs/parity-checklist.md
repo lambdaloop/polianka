@@ -129,7 +129,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | G23 | Access within parent → auto start | missing | minor | host-access | done a3a3020 |
 | G24 | autoAdd write entry (polianka auto_add) | partial | minor | host-access | done c686b55 (+glue) |
 | G29 | onKill of access_pending card / withdraw | missing | minor | host-access | done 572e718 |
-| G36 | restartHold / releaseHeld (hold restarts mid-turn) | different | minor | host-access | covered by idle-only daemon swap session/server.ex:84-90,557-574 |
+| G36 | restartHold / releaseHeld (hold restarts mid-turn) | different | minor | host-access | done (covered by the idle-only daemon swap) session/server.ex:84-90,557-574 |
 | G39 | Auto intent classification (IntentLog) | missing | minor | host-access | dropped: guard intent classification (kernel sandbox) |
 | G44 | Key inflation drift.flagged | missing | minor | host-access | dropped: drift_flag in spec §4.2 drop list |
 | G51 | pi host: abort 5s quick return (unwinding) | missing | minor | host-pi | done d8bbdc8 |
