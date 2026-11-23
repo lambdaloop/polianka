@@ -9,6 +9,7 @@ defmodule Polianka.CLI.OpenTest do
     def sessions, do: get(:sessions, [])
     def handle(c), do: (put(:handled, [c | get(:handled, [])]); %{"accepted" => true})
     def info(sid), do: get({:info, sid})
+    def topic_name(t), do: get({:tname, t})
 
     # stands in for Polianka.Adopt.to_elixir: writes the adopt record the TS root home gets
     def adopt(cwd, slug) do
@@ -135,5 +136,18 @@ defmodule Polianka.CLI.OpenTest do
     assert Open.channel_bin("/h/.jcode/builds/versions/1.2/jcode", fn _ -> true end) == "/h/.jcode/builds/current/jcode"
     assert Open.channel_bin("/h/.jcode/builds/versions/1.2/jcode", fn _ -> false end) == "/h/.jcode/builds/versions/1.2/jcode"
     assert Open.channel_bin("jcode") == "jcode"
+  end
+
+  test "an id-only topic (adopted, no slug) shows its human name, never the t_ id", %{tmp: tmp, opts: opts} do
+    tid = "t_01M7XDFDD2KVA2AVE6Y65G7JGF"
+    Api.put(:sessions, [%{"id" => "s9", "topic" => tid, "role" => "manager", "status" => "idle", "cwd" => tmp, "name" => "manager"}])
+    Api.put({:info, "s9"}, %{id: "s9", home: "/h9", run: "/r9", jsid: "j9"})
+    Api.put({:tname, tid}, "jcode")
+    assert [%{slug: "jcode", topic: ^tid}] = Open.list(tmp, opts)
+    assert {:exec, argv} = Open.run(nil, tmp, %{}, opts)
+    assert "POLIANKA_JCODE_MANAGER_TOPIC=jcode" in argv
+    assert {:exec, _} = Open.run("jcode", tmp, %{}, opts)
+    Api.put({:tname, tid}, nil)
+    refute Enum.any?(Open.list(tmp, opts), &String.starts_with?(&1.slug, "t_"))
   end
 end
