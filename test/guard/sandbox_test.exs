@@ -137,4 +137,25 @@ defmodule Polianka.SandboxTest do
     {_, ["--" | cmd]} = Enum.split_while(s.argv, &(&1 != "--"))
     assert cmd == ["jcode", "api-bridge"]
   end
+
+  test "every session gets its private tmp at /tmp; writable paths under /tmp are bound on top of it", %{l: l, mk: mk} do
+    s = mk.(%{})
+    a = s.argv
+    binds = for {"--bind", n} <- Enum.zip(a, Enum.drop(a, 1) |> Enum.with_index()), do: n
+    ti = Enum.find_index(a, &(&1 == "/tmp")) - 2
+    assert Enum.slice(a, ti, 3) == ["--bind", Path.join(l.base, "ptmp"), "/tmp"]
+    for {p, idx} <- binds, String.starts_with?(p, "/tmp/"), Enum.at(a, idx + 2) == p,
+        do: assert(idx > ti, "#{p} bound after /tmp")
+    assert Enum.at(a, Enum.find_index(a, &(&1 == "TMPDIR")) + 1) == "/tmp"
+    assert s.effective.tmp == %{host: Path.join(l.base, "ptmp"), inside: "/tmp"}
+  end
+
+  test "the broker maps /tmp request paths onto the session's private tmp" do
+    t = "/tmp/pe-adopt/r1/tmp"
+    assert Polianka.Broker.Glue.map_tmp("/tmp/x/y", t) == "/tmp/pe-adopt/r1/tmp/x/y"
+    assert Polianka.Broker.Glue.map_tmp("/tmp", t) == t
+    assert Polianka.Broker.Glue.map_tmp(t <> "/z", t) == t <> "/z"
+    assert Polianka.Broker.Glue.map_tmp("/data/x", t) == "/data/x"
+    assert Polianka.Broker.Glue.map_tmp("/tmp/x", nil) == "/tmp/x"
+  end
 end

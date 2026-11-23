@@ -1,5 +1,14 @@
 import Config
 
+# Tests never inherit a live hub's environment (systemd drop-ins, a session running inside
+# the hub's sandbox): every POLIANKA_*/RELEASE_* variable is dropped before config reads it,
+# so a test run can't reach the live data dir, port or cookie (ledger L-7JGF-0087).
+if config_env() == :test do
+  for {k, _} <- System.get_env(), String.starts_with?(k, ["POLIANKA_", "RELEASE_"]),
+      k not in ["POLIANKA_SCHEMAS", "POLIANKA_PARITY_DB"],
+      do: System.delete_env(k)
+end
+
 # Roles: "core", "edge", or "core,edge" (one machine). Empty = library only (tests, spike scripts).
 roles =
   System.get_env("POLIANKA_ROLE", if(config_env() == :prod, do: "core,edge", else: ""))

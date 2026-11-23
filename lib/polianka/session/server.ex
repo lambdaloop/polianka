@@ -1366,7 +1366,9 @@ defmodule Polianka.Session.Server do
     ev = %{"ev" => "user", "id" => "#{d.jsid}:user:#{h}", "session_id" => d.jsid, "text" => text}
     d = Map.put(d, :own_sent, Polianka.Tools.HumanInput.note_send(Map.get(d, :own_sent, []), text))
     actor = if is_map(msg), do: msg["actor"]
-    d = d |> Map.put(:turn_actor, actor || "agent") |> bump_seq()
+    # A turn Lili started stays hers: notices and steers injected later don't take it over.
+    turn_actor = if actor == "human" or Map.get(d, :turn_actor) == "human", do: "human", else: actor || "agent"
+    d = d |> Map.put(:turn_actor, turn_actor) |> bump_seq()
     d = if actor == "human", do: Map.put(d, :last_human, %{"text" => text, "at" => System.system_time(:millisecond)}), else: d
     ev = if actor, do: Map.put(ev, "actor", actor), else: ev
     fanout(d, if(is_map(msg) and msg["cmd_id"], do: Map.put(ev, "cmd_id", msg["cmd_id"]), else: ev))
@@ -1648,7 +1650,7 @@ defmodule Polianka.Session.Server do
         plan when is_map(plan) -> Map.put(s, "auto_resume", plan)
         _ -> s
       end
-      d = Map.put(d, :last_settled_at, System.system_time(:millisecond))
+      d = d |> Map.put(:last_settled_at, System.system_time(:millisecond)) |> Map.put(:turn_actor, nil)
       d = if kind == "turn_done", do: maybe_compact(d, t), else: d
       {Map.put(d, :turn, t), Map.put(ev, "turn", s)}
     else

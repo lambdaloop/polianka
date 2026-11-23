@@ -14,3 +14,10 @@ exclude =
 ExUnit.start(exclude: exclude, assert_receive_timeout: 2_000)
 
 Application.put_env(:polianka, :actions_call_timeout, 15_000)
+
+# Never run against live data: the data dir must be a fresh temp dir and the endpoint off.
+dd = Application.get_env(:polianka, :data_dir, "")
+unless String.starts_with?(dd, System.tmp_dir!()) and
+         Application.get_env(:polianka, PoliankaWeb.Endpoint, [])[:server] != true do
+  raise "refusing to run tests: data_dir #{inspect(dd)} / endpoint server must be temp and off"
+end

@@ -117,11 +117,13 @@ defmodule Polianka.Sandbox do
       for(w <- inp[:extra_rw] || [], do: %{path: realpath_loose(w, fs), kind: :user_extra, entry: w, by: :agent, why: "sandbox.extra_rw"})
     tmp = realpath_loose(inp.private_tmp, fs)
     host_rw = for f <- inp[:host_rw] || [], do: realpath_loose(f, fs)
-    over_tmp = not Enum.any?([repo, cwd | host_rw], &inside?(&1, "/tmp"))
+    # Every session gets its private tmp at /tmp (Lili: "every session should have /tmp");
+    # writable paths that live under the host /tmp are bound again on top of it.
+    _ = {repo, cwd}
     always =
       (if inp[:scratch_dir], do: [%{path: realpath_loose(inp.scratch_dir, fs), kind: :scratch, by: :agent, why: "its scratch folder"}], else: []) ++
       (if inp[:worktrees_dir], do: [%{path: realpath_loose(inp.worktrees_dir, fs), kind: :worktrees, by: :agent, why: "dev/worktrees (own worktrees writable without a restart)"}], else: []) ++
-      [%{path: tmp, kind: :tmp, by: :agent, why: "its private /tmp#{if over_tmp, do: ", mounted at /tmp", else: ""}"}] ++
+      [%{path: tmp, kind: :tmp, by: :agent, why: "its private /tmp, mounted at /tmp"}] ++
       for(f <- host_rw, do: %{path: f, kind: :host, by: :host, why: "jcode home / runtime dir (written by the daemon)"})
     for x <- writes ++ always do
       if x.path == "/" or x.path == home or inside?(x.path, config),
@@ -130,7 +132,7 @@ defmodule Polianka.Sandbox do
     uniq = Enum.uniq(for x <- writes ++ Enum.reject(always, &(&1.kind == :tmp)), do: x.path)
     writable = uniq |> Enum.reject(fn c -> Enum.any?(uniq, &(&1 != c and inside?(c, &1))) end) |> Enum.sort_by(&String.length/1)
     %{schema: "polianka.effective_access/1", root: repo, cwd: cwd, writes: writes, always: always, readonly: [],
-      writable: writable, tmp: %{host: tmp, inside: if(over_tmp, do: "/tmp", else: tmp)},
+      writable: writable, tmp: %{host: tmp, inside: "/tmp"},
       network: acc["network"] || "on", jobs: acc["jobs"] == true, commit: acc["commit"] == true}
   end
 
@@ -192,8 +194,9 @@ defmodule Polianka.Sandbox do
       [%{op: "ro-bind", src: "/", dst: "/", why: "whole FS read-only"},
        %{op: "dev-bind", src: "/dev", dst: "/dev", why: "GPUs, ttys, /dev/shm"},
        %{op: "proc", dst: "/proc"}] ++
-      for({p, why} <- rw, do: %{op: "bind", src: p, dst: p, why: why}) ++
+      for({p, why} <- rw, not inside?(p, "/tmp"), do: %{op: "bind", src: p, dst: p, why: why}) ++
       [if(over_tmp, do: %{op: "bind", src: tmp, dst: "/tmp", why: "private /tmp"}, else: %{op: "bind", src: tmp, dst: tmp, why: "private tmp (TMPDIR)"})] ++
+      for({p, why} <- rw, inside?(p, "/tmp"), do: %{op: "bind", src: p, dst: p, why: why}) ++
       for({p, why} <- ro, do: %{op: "ro-bind", src: p, dst: p, why: why}) ++
       for(o <- rebind, do: %{op: "bind", src: o, dst: o, why: "own scratch/worktree/home (over a read-only overlay)"})
     {binds, skipped} =
@@ -218,7 +221,7 @@ defmodule Polianka.Sandbox do
     masked = Enum.uniq(hidden ++ masked)
     argv = argv ++ Enum.flat_map(@unset_env, &["--unsetenv", &1]) ++
       Enum.flat_map(Enum.sort(env), fn {k, v} -> ["--setenv", k, v] end) ++
-      ["--" | landlock_argv(inp, eff, tmp) ++ prelude_argv(inp[:prelude]) ++ (inp[:argv] || [])]
+      ["--" | landlock_argv(inp, eff, t) ++ prelude_argv(inp[:prelude]) ++ (inp[:argv] || [])]
     sha = "sha256:" <> (:crypto.hash(:sha256, JSON.encode!(argv)) |> Base.encode16(case: :lower))
     %{schema: "polianka.sandbox/1", session: inp[:session], profile: profile, state: "on", binds: binds, flags: flags,
       argv: argv, argv_sha: sha, rw: for({p, _} <- rw, do: p), ro_overlays: for({p, _} <- ro, do: p), mkdir: mkdir,

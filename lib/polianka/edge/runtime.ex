@@ -1368,7 +1368,15 @@ defmodule Polianka.Edge.Runtime do
           "profile" => opts[:sandbox] && inspect(opts[:sandbox], limit: 20)}))
         st
       # the relaunch did not happen (session gone meanwhile): release what was held for it
-      s -> if(is_map(s) and s["role"] in ["manager", "root"], do: hold_actions(s["topic"], false)); st
+      s when is_map(s) ->
+        if s["role"] in ["manager", "root"], do: hold_actions(s["topic"], false)
+        # never drop a grant notice: deliver what was held (the session queues it until it is up)
+        texts = s["after_restart"] || []
+        st = update(st, sid, %{"access_pending_restart" => false, "after_restart" => []})
+        m = mod(st)
+        if texts != [], do: run(st, fn -> Enum.each(texts, fn t -> try do m.send_message(sid, t) catch _, _ -> :ok end end) end)
+        st
+      _ -> st
     end
   end
 

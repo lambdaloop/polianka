@@ -85,7 +85,8 @@ defmodule Polianka.Broker.Glue do
             repo: s["repo"], egress: false, landlock: nil, user_home: s["user_home"] || System.user_home!()
           })
 
-        (List.wrap(input.access["write"]) ++ List.wrap(input.access["data_write"]) ++ sandbox_rw(sid))
+        (List.wrap(input.access["write"]) ++ List.wrap(input.access["data_write"]) ++ sandbox_rw(sid) ++
+           List.wrap(private_tmp(sid)))
         |> Enum.filter(&is_binary/1)
         |> Enum.uniq()
 
@@ -111,6 +112,32 @@ defmodule Polianka.Broker.Glue do
       _ -> []
     end
   end
+
+  @doc """
+  The host dir mounted at the session's /tmp (from `<run>/sandbox.json`), or nil. Every session
+  can write its /tmp, so it is a writable root, and request paths under /tmp mean this dir.
+  """
+  def private_tmp(sid, info \\ &Polianka.Session.Server.info/1) do
+    with %{} = i <- (try do info.(sid) catch :exit, _ -> nil end),
+         run when is_binary(run) <- i[:run] || i["run"],
+         {:ok, bin} <- File.read(Path.join(run, "sandbox.json")),
+         {:ok, %{"tmp" => %{"host" => src, "inside" => "/tmp"}}} when is_binary(src) <- JSON.decode(bin) do
+      src
+    else
+      _ -> nil
+    end
+  end
+
+  @doc "A path under /tmp, as the session sees it, mapped onto its private tmp dir on the host."
+  def map_tmp(p, tmp) when is_binary(p) and is_binary(tmp) do
+    cond do
+      p == "/tmp" -> tmp
+      String.starts_with?(p, "/tmp/") and not String.starts_with?(p, tmp) -> Path.join(tmp, String.replace_prefix(p, "/tmp/", ""))
+      true -> p
+    end
+  end
+
+  def map_tmp(p, _), do: p
 
   @doc "The edge runtime's registry entry for a session (nil when unknown or no runtime)."
   def session_info(sid) do
@@ -217,11 +244,13 @@ defmodule Polianka.Broker.Glue do
     server = ctx[:broker] || Broker
     sid = ctx[:session_id] || ctx[:session]
 
+    tmp = private_tmp(sid)
+
     req = %{
       "argv" => args["argv"],
-      "cwd" => args["cwd"],
+      "cwd" => map_tmp(args["cwd"], tmp),
       "class" => args["class"],
-      "paths" => args["paths"] || [],
+      "paths" => Enum.map(args["paths"] || [], &map_tmp(&1, tmp)),
       "reason" => args["reason"] || "",
       "topic" => ctx[:topic]
     }

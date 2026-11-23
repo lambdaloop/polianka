@@ -359,7 +359,8 @@ defmodule Polianka.Jcode.Daemon do
     spec = if fs, do: Polianka.Sandbox.build(inp, fs), else: Polianka.Sandbox.build(inp)
     for d <- spec.mkdir, do: File.mkdir_p!(d)
     rec = %{schema: "polianka.daemon_sandbox/1", argv_sha: spec.argv_sha, profile: spec.profile, masked: spec.masked,
-            landlock: spec.landlock, rw: spec.rw, ro_overlays: spec.ro_overlays, argv: spec.argv}
+            landlock: spec.landlock, rw: spec.rw, ro_overlays: spec.ro_overlays, argv: spec.argv,
+            tmp: spec.effective.tmp}
     Polianka.EventStore.Fsync.write_atomic(Path.join(run, "sandbox.json"), JSON.encode!(rec) <> "\n")
     spec
   end

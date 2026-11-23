@@ -466,7 +466,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     hours = min(168, max(1, num(a["hours"], 24)))
     cond do
       not root?(ctx) -> {:error, "hub_delegate: hub_delegate is the manager's tool"}
-      ctx[:actor] != "human" -> {:error, "hub_delegate: delegation is only created in a turn Lili started (she must say it to you). Next: ask her to tap \"Let the manager decide these\" on a card or in the topic settings."}
+      ctx[:actor] != "human" and not human_asked?(ctx, ~r/\S/) -> {:error, "hub_delegate: delegation is only created in a turn Lili started (she must say it to you). Next: ask her to tap \"Let the manager decide these\" on a card or in the topic settings."}
       names == [] -> {:error, "hub_delegate: sessions: the names of the sessions she named (a topic-wide delegation is set by her in Settings)"}
       (unknown = Enum.reject(names, &find_session(ctx, &1))) != [] -> {:error, "hub_delegate: unknown session(s): #{Enum.join(unknown, ", ")}"}
       unquoted != [] -> {:error, "hub_delegate: extra_paths: her quote must mention #{Enum.join(unquoted, ", ")} (a path she did not name is never added). Ask her which folders she means, then pass her words in quote."}
