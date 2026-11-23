@@ -390,6 +390,8 @@ defmodule Polianka.Jcode.Daemon do
     end
     bin = opts[:jcode_bin] || System.find_executable("jcode")
     id = bin_id(bin)
+    ms = seed_tool_homes(run)
+    if ms > 500, do: Logger.info("daemon #{run}: seeding tool homes took #{ms} ms")
     env = launch_env(opts, run, p)
     envs = Enum.map_join(env, " ", fn {k, v} -> "#{k}=#{shq(v)}" end)
     unset = Enum.map_join(Enum.uniq(inherited_jcode_vars(env) ++ node_vars(env) ++ ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN)), "", &" -u #{&1}")
@@ -513,8 +515,60 @@ defmodule Polianka.Jcode.Daemon do
       {"JCODE_SWARM_MODEL", "inherit"},
       # ownership marker for the boot sweep: never touch another edge's daemons
       {"POLIANKA_EDGE", opts[:edge] || edge_id()}
-    ] ++ if(opts[:cwd], do: [{"GIT_CEILING_DIRECTORIES", git_ceiling(opts[:cwd])}], else: [])
+    ] ++ tool_home_env(run) ++ if(opts[:cwd], do: [{"GIT_CEILING_DIRECTORIES", git_ceiling(opts[:cwd])}], else: [])
   end
+
+  @doc """
+  Per-session tool *state* homes, in the session's private tmp (`<run>/tmp`, the sandbox's
+  /tmp, also bound at its own path): MIX_HOME, HEX_HOME, REBAR_CACHE_DIR, npm_config_cache.
+  Never inside a worktree (nothing to commit by accident) and never the shared ones (a
+  sandboxed session cannot write them). Package caches that are shared on purpose (cargo,
+  pip, pixi) are not here. `seed_tool_homes/2` fills them before launch.
+  """
+  def tool_home_env(run) do
+    t = Path.join(run, "tmp")
+    [{"MIX_HOME", Path.join(t, "mix")}, {"HEX_HOME", Path.join(t, "hex")},
+     {"REBAR_CACHE_DIR", Path.join(t, "rebar3")}, {"npm_config_cache", Path.join(t, ".cache/npm")}]
+  end
+
+  @doc """
+  Seed the session's tool homes once (missing only): MIX_HOME is a copy of the node's
+  (`$MIX_HOME` or ~/.mix: the hex archive and rebar, ~2 MB, `cp -a --reflink=auto`);
+  HEX_HOME gets the registry cache copied and every cached package tarball symlinked from
+  the node's (`$HEX_HOME` or ~/.hex), so deps resolve without downloads while new ones land
+  in the session's own dir. Returns the ms it took.
+  """
+  def seed_tool_homes(run, sys \\ System.get_env()) do
+    t0 = System.monotonic_time(:millisecond)
+    env = Map.new(tool_home_env(run))
+    home = System.user_home() || "/"
+    mix_src = sys["MIX_HOME"] || Path.join(home, ".mix")
+    hex_src = sys["HEX_HOME"] || Path.join(home, ".hex")
+    mix = env["MIX_HOME"]
+    hex = env["HEX_HOME"]
+    for d <- Map.values(env), do: File.mkdir_p(Path.dirname(d))
+    if File.dir?(mix_src) and not File.exists?(mix) and Path.expand(mix_src) != mix,
+      do: System.cmd("cp", ["-a", "--reflink=auto", mix_src, mix], stderr_to_stdout: true)
+    File.mkdir_p(mix)
+    if File.dir?(hex_src) and not File.exists?(Path.join(hex, ".seeded")) and Path.expand(hex_src) != hex do
+      File.mkdir_p(hex)
+      for f <- ["cache.ets"], File.regular?(Path.join(hex_src, f)), do: File.cp(Path.join(hex_src, f), Path.join(hex, f))
+      for repo <- ls(Path.join(hex_src, "packages")), src = Path.join([hex_src, "packages", repo]), File.dir?(src) do
+        dst = Path.join([hex, "packages", repo])
+        File.mkdir_p(dst)
+        for f <- ls(src), not File.exists?(Path.join(dst, f)), do: File.ln_s(Path.join(src, f), Path.join(dst, f))
+      end
+      File.write(Path.join(hex, ".seeded"), hex_src)
+    end
+    File.mkdir_p(hex)
+    System.monotonic_time(:millisecond) - t0
+  rescue
+    e ->
+      Logger.warning("seed_tool_homes #{run}: #{Exception.message(e)}")
+      0
+  end
+
+  defp ls(d), do: (case File.ls(d) do {:ok, l} -> Enum.sort(l); _ -> [] end)
 
   @doc "GIT_CEILING_DIRECTORIES for a root folder: its parent (logical and real), so git never finds a repo above it."
   def git_ceiling(root) do
