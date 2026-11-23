@@ -114,6 +114,9 @@ defmodule Polianka.Watches do
   @doc "Re-arm watches, guards and undelivered wakes (`watch_wakes` outbox rows) from the projection after a restart."
   def restore(hub, rows, guard_rows \\ [], wake_rows \\ []), do: GenServer.call(hub, {:restore, rows, guard_rows, wake_rows})
 
+  @doc "Counts (and ids) of the last restore's carryover: started / converted / closed / failed."
+  def carryover(hub), do: GenServer.call(hub, :carryover)
+
   def get(hub, id_or_name), do: with(pid when is_pid(pid) <- GenServer.call(hub, {:lookup, id_or_name}), do: GenServer.call(pid, :get))
 
   def list(hub), do: hub |> GenServer.call(:armed) |> Enum.flat_map(fn {_, pid} -> try do [GenServer.call(pid, :get)] catch :exit, _ -> [] end end)

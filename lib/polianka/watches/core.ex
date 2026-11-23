@@ -316,6 +316,7 @@ defmodule Polianka.Watches.Core do
     unless s["on_owner_end"] in [nil, "remove", "keep"], do: bad.("on_owner_end: remove (default) or keep")
     s = Map.put_new(s, "wake_on", ["done", "failed", "stalled", "idle", "error", "near_limit", "expired"])
     s = if s["guard"] in [nil, ""], do: Map.put(s, "guard", "default"), else: s
+    s = Map.put(s, "v", 3)
 
     for {k, v} <- [
           {"check", s["check"]},
@@ -414,6 +415,48 @@ defmodule Polianka.Watches.Core do
       c when is_map(c) -> c
       _ -> nil
     end, now)
+  end
+
+  @doc """
+  Carry an armed projection row over to a v3 watch at hub restart. `{:ok, w, converted?}`: run `w`
+  (`converted?` true when the row was pre-v3, i.e. its spec has no `"v" => 3`; the caller re-registers it).
+  `{:close, w, why}`: the row cannot run and must be closed visibly. opts: `min_every`, `taken` (names armed).
+  """
+  def carryover(row, now, opts \\ []) do
+    w = from_row(row, now)
+    spec = w["spec"] || %{}
+    taken = Keyword.get(opts, :taken, MapSet.new())
+    started = parse_iso(w["created_at"]) || now
+    v3? = spec["v"] == 3
+
+    norm =
+      try do
+        {:ok, normalize(Map.merge(%{"name" => w["name"], "owner" => w["owner"]}, spec), min_every: Keyword.get(opts, :min_every, 15))}
+      rescue
+        e in ArgumentError -> {:error, e.message}
+      end
+
+    cond do
+      not is_binary(w["owner"]) or w["owner"] == "" ->
+        {:close, w, "no owner"}
+
+      MapSet.member?(taken, w["name"]) ->
+        {:close, w, "another armed watch is already named #{w["name"]}"}
+
+      match?({:error, _}, norm) ->
+        {:close, w, "its spec does not convert to a v3 watch (#{elem(norm, 1)})"}
+
+      now - started > elem(norm, 1)["max_runtime"] * 1000 ->
+        {:close, w, "it ran past its max_runtime (#{fmt_dur(elem(norm, 1)["max_runtime"])}) before the hub restarted"}
+
+      v3? ->
+        {:ok, w, false}
+
+      true ->
+        s = elem(norm, 1)
+        w = w |> Map.put("spec", s) |> put_in(["checks", "interval_s"], s["every"]) |> Map.put("updated_at", iso(now))
+        {:ok, w, true}
+    end
   end
 
   @doc "The live state a checkpoint keeps, stamped with its time `at` (ms)."
