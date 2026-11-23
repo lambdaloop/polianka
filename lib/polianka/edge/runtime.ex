@@ -820,8 +820,15 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  # the web view credits presence on the core; the edge has no presence model: acknowledged
-  defp apply_cmd("presence_ping", _c, st), do: {ok(%{"state" => "present"}), st}
+  # TS presence model (promptsrt.ts:89-104): a web ping marks Lili present for the topic's prompts
+  # (prompts_rt presence_section reads presence_ping_at, fresh for 5 min)
+  defp apply_cmd("presence_ping", c, st) do
+    tid = c["topic"] || (c["args"] || %{})["topic"]
+    with root when is_pid(root) <- st.roots[tid] do
+      try do Polianka.Root.Server.put_view(root, %{"presence_ping_at" => System.os_time(:millisecond)}) catch :exit, _ -> :ok end
+    end
+    {ok(%{"state" => "present"}), st}
+  end
 
   # TS /api/topics/{tid}/presence: forced present/away (until optional), auto clears; fed to the root prompt view
   defp apply_cmd("presence", c, st) do
@@ -2012,6 +2019,8 @@ defmodule Polianka.Edge.Runtime do
   defp system_prompt(st, s) do
     with root when is_pid(root) <- st.roots[s["topic"]],
          view when is_map(view) <- (try do Polianka.Root.Server.root_view(root, root_children(st, s["topic"])) catch :exit, _ -> nil end),
+         # TS autonomyFor(sid): the session's effective level (topic and session), not the ASSUME default
+         view = Map.update(view, "autonomy", %{s["id"] => effective_autonomy(st, s)}, &Map.put(&1 || %{}, s["id"], effective_autonomy(st, s))),
          read = fn _ -> if is_binary(s["cwd"]), do: (case File.read(task_md_path(s, s["cwd"])) do {:ok, t} -> t; _ -> nil end) end,
          {:ok, text, _} <- (try do Prompts.compose(view, s["id"], Keyword.put(List.wrap(st.o), :read_task, read)) rescue e -> {:error, e} end) do
       text

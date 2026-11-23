@@ -85,7 +85,8 @@ defmodule Polianka.Root.PromptsRt do
         do: f["until"] |> Text.parse_iso_ms() |> local_hhmm(st["utc_offset_min"]),
         else: "further notice"
 
-    present = !!p["present"]
+    ping = st["presence_ping_at"]
+    present = !!p["present"] or (is_integer(ping) and is_integer(now) and now - ping < 300_000)
     text =
       cond do
         f && f["state"] == "away" -> ~s|Lili is AWAY until #{until} by her choice ("don't ask me").|

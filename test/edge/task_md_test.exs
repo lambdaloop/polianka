@@ -30,4 +30,13 @@ defmodule Polianka.Edge.TaskMdTest do
     st = %{sessions: %{"s_1" => %{"id" => "s_1", "topic" => "t", "name" => "kid", "role" => "thread", "access" => %{"write" => false}}}}
     assert [%{"scratch_dir" => "dev/sessions/kid", "access" => %{"write" => false}}] = Runtime.root_children(st, "t")
   end
+
+  test "presence comes from a recent web ping, autonomy from the session's level" do
+    alias Polianka.Root.PromptsRt
+    st = %{"now" => 1_000_000, "root_sid" => "r", "children" => [], "autonomy" => %{"s_1" => "ask"}}
+    assert PromptsRt.presence_section(st, "s_1") =~ "Lili is AWAY"
+    assert PromptsRt.presence_section(st, "s_1") =~ "Autonomy ASK."
+    assert PromptsRt.presence_section(Map.put(st, "presence_ping_at", 990_000), "s_1") =~ "Lili is PRESENT"
+    assert PromptsRt.presence_section(Map.put(st, "presence_ping_at", 1), "s_1") =~ "Lili is AWAY"
+  end
 end
