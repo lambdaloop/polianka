@@ -1196,26 +1196,18 @@ defmodule Polianka.Session.Server do
     end
   end
 
-  # error reply to our send_message: release the caller
-  defp frame(%{"ev" => "error", "reply_to" => _} = ev, :working, d) do
-    if Polianka.EdgeLink.Native.Turn.request_error?(ev) and ev["message"] != "Already processing a message" do
-      require Logger
-      Logger.warning("session #{d.id}: daemon refused a tool result: #{ev["message"]}")
-      {:keep_state, d}
-    else
-      working_error(ev, d)
-    end
-  end
-
   defp frame(%{"ev" => "history", "reply_to" => r} = ev, st, d) when r != nil and r == :erlang.map_get(:recover_req, d) do
     d = requeue_inputs(d, ev["messages"] || [], :history)
     if st == :idle, do: kick_follow_up(d), else: (write_state(d, st); {:keep_state, d})
   end
   # get_history failed: deliver again
-  defp frame(%{"ev" => "error", "reply_to" => r}, st, d) when r != nil and r == :erlang.map_get(:recover_req, d) do
-    d = requeue_inputs(d, [], :no_history)
+  # (also a recovery history too big to read: the Conn dropped it). Never the running turn's error:
+  # this clause sits before the working-error one, a resume turn may already be running.
+  defp frame(%{"ev" => e, "reply_to" => r}, st, d) when e in ["error", "frame_dropped"] and r != nil and r == :erlang.map_get(:recover_req, d) do
+    d = requeue_inputs(Map.put(d, :recover_req, nil), [], :no_history)
     if st == :idle, do: kick_follow_up(d), else: (write_state(d, st); {:keep_state, d})
   end
+
   # the reply was too big to read (Conn dropped it): treat a dropped recovery
   # history as an error and forget a dropped foreign-prompt history request
   # an adopted session's first history: resume a last turn that failed under the TS host
@@ -1228,7 +1220,6 @@ defmodule Polianka.Session.Server do
   end
   defp frame(%{"ev" => "frame_dropped", "reply_to" => r} = ev, st, d) when r != nil do
     cond do
-      r == Map.get(d, :recover_req) -> frame(%{ev | "ev" => "error"}, st, d)
       r == Map.get(d, :hist_req) -> {:keep_state, d |> Map.put(:hist_req, nil) |> run_gated()}
       true -> {:keep_state, d}
     end
@@ -1241,6 +1232,16 @@ defmodule Polianka.Session.Server do
     {:keep_state, d}
   end
   defp frame(%{"ev" => "frame_dropped"}, _st, d), do: {:keep_state, d}
+  # error reply to our send_message: release the caller
+  defp frame(%{"ev" => "error", "reply_to" => _} = ev, :working, d) do
+    if Polianka.EdgeLink.Native.Turn.request_error?(ev) and ev["message"] != "Already processing a message" do
+      require Logger
+      Logger.warning("session #{d.id}: daemon refused a tool result: #{ev["message"]}")
+      {:keep_state, d}
+    else
+      working_error(ev, d)
+    end
+  end
   defp frame(%{"ev" => "history", "reply_to" => r} = ev, _st, d) when r != nil do
     if r == Map.get(d, :hist_req), do: {:keep_state, foreign_users(Map.put(d, :hist_req, nil), ev["messages"] || []) |> run_gated()}, else: {:keep_state, d}
   end

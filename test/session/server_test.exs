@@ -346,6 +346,22 @@ defmodule Polianka.Session.ServerTest do
     assert d.tool_in == %{}
   end
 
+  test "a recovery history too big to read is not the running resume turn's error", %{id: id, opts: opts} do
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+    :ok = Server.subscribe(id)
+    pid = server_pid(id)
+    :sys.replace_state(pid, fn {_, d} -> {:working, Map.put(d, :recover_req, 9)} end)
+    send(pid, {:jcode, nil, %{"ev" => "user", "text" => "resume"}})
+    send(pid, {:jcode, nil, %{"ev" => "frame_dropped", "reply_to" => 9, "orig_ev" => "history", "bytes" => 17_000_000}})
+    send(pid, {:jcode, nil, %{"ev" => "turn_done"}})
+    assert_receive {:session_event, ^id, %{"ev" => "turn_done", "turn" => turn}}, 2_000
+    assert turn["outcome"] == "done" and turn["error"] == nil
+    refute_received {:session_event, ^id, %{"ev" => "error"}}
+    {_, d} = :sys.get_state(pid)
+    assert Map.get(d, :recover_req) == nil
+  end
+
   test "per-role heap caps" do
     assert Server.max_heap_words(:manager) > Server.max_heap_words(nil)
     assert Server.max_heap_words("worker") < Server.max_heap_words(nil)
