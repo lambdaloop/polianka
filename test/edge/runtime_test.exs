@@ -27,14 +27,20 @@ defmodule Polianka.Edge.RuntimeTest do
   defmodule SharedSession do
     @moduledoc false
     # a child still running inside the manager's daemon (started before children got their own home)
-    def send_message(id, text), do: send(:persistent_term.get({FakeSession, :test}), {:fake, {:send_message, id, text}}) && :ok
+    def send_message(id, text) do
+      send(:persistent_term.get({FakeSession, :test}), {:fake, {:send_message, id, text}})
+      :ok
+    end
     def info(id), do: %{status: :idle, run: :persistent_term.get({__MODULE__, :runs}, %{})[id]}
   end
 
   defmodule CallSession do
     @moduledoc false
     # a session that answers requests (Session.Server.call/3): replies from a scripted fun
-    def send_message(id, text), do: send(:persistent_term.get({FakeSession, :test}), {:fake, {:send_message, id, text}}) && :ok
+    def send_message(id, text) do
+      send(:persistent_term.get({FakeSession, :test}), {:fake, {:send_message, id, text}})
+      :ok
+    end
     def request(id, body), do: call(id, body, 0)
     def info(_), do: %{status: :idle}
     def call(id, body, _t) do
@@ -46,7 +52,10 @@ defmodule Polianka.Edge.RuntimeTest do
   defmodule BoundarySession do
     @moduledoc false
     # a live session mid-tool: the access restart waits for its tool-call boundary (Option E)
-    def send_message(id, text), do: send(:persistent_term.get({FakeSession, :test}), {:fake, {:send_message, id, text}}) && :ok
+    def send_message(id, text) do
+      send(:persistent_term.get({FakeSession, :test}), {:fake, {:send_message, id, text}})
+      :ok
+    end
     def request(id, body), do: CallSession.request(id, body)
     def call(id, body, t), do: CallSession.call(id, body, t)
     def info(_), do: %{status: :working}

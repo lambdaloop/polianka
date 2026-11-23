@@ -1771,7 +1771,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     topic = Db.get(ctx.proj, "topics", ctx.topic)
     set = g(topic, "settings") || %{}
     root = g(topic, "folder") || ctx.cwd || "/"
-    parent_acc = if root?(ctx), do: nil, else: g(Db.get(ctx.proj, "sessions", ctx.session), "access")
+    parent_acc = if root?(ctx), do: nil, else: Polianka.Core.ToolHandler.Starts.parent_access(Db.get(ctx.proj, "sessions", ctx.session))
     task = to_string(a["task"] || "")
     Polianka.Core.ToolHandler.Starts.without_card(plan.access || %{}, plan.mode, plan.role, parent_acc, %{
       auto_approve: set["auto_approve_starts"] != false,

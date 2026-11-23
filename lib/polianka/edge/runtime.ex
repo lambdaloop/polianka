@@ -890,12 +890,17 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # R38: web topic_settings (llm_ranking, auto_approve_starts, auto_relaunch); `from` makes it undoable
-  @topic_keys ~w(llm_ranking auto_approve_starts auto_relaunch)
+  # project_roots (option C): Lili's approved roots, validated here again and mirrored to the edge
+  # projection Polianka.ProjectRoots.for_topic/1 reads (hub_worktree in a sibling repo)
+  @topic_keys ~w(llm_ranking auto_approve_starts auto_relaunch project_roots)
   defp apply_cmd("topic_settings", c, st) do
     topic = c["topic"] || get_in(c, ["args", "topic"]) || (st.sessions[sid(c)] || %{})["topic"]
     patch = Map.take(get_in(c, ["args", "patch"]) || c["patch"] || %{}, @topic_keys)
+    roots = patch["project_roots"]
     cond do
       not is_binary(topic) -> {err("topic_settings: topic required"), st}
+      Map.has_key?(patch, "project_roots") and not (is_list(roots) and Enum.all?(roots, &(is_map(&1) and match?({:ok, _}, Polianka.ProjectRoots.validate(&1["path"]))))) ->
+        {err("topic_settings: project_roots must be a list of {path, by, at} with valid absolute paths"), st}
       patch == %{} -> {err("topic_settings: patch needs one of #{Enum.join(@topic_keys, ", ")}"), st}
       true ->
         all = Map.get(st, :topic_settings, %{})
@@ -903,6 +908,7 @@ defmodule Polianka.Edge.Runtime do
         from = Map.new(Map.keys(patch), &{&1, cur[&1]})
         all = Map.put(all, topic, Map.merge(cur, patch))
         :ok = EdgeStore.kv_put(st.db, "topic_settings", all)
+        if is_list(roots), do: Polianka.ProjectRoots.record(topic, roots)
         st = Map.put(st, :topic_settings, all)
         publish(st, %{"id" => topic, "topic" => topic}, "topic.settings_changed",
           reject_nil(%{"patch" => patch, "from" => from, "actor" => c["actor"] || "human", "via" => c["via"]}))
