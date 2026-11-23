@@ -127,7 +127,7 @@ defmodule PoliankaWeb.Components.SpecCard do
       <ul :if={@v.done_when != []} class="pa-check"><li :for={d <- @v.done_when}><span class="pa-box" aria-hidden="true">☐</span><span>{d}</span></li></ul>
       <div :if={@v.out_of_scope != []} class="pa-h">Out of scope</div>
       <ul :if={@v.out_of_scope != []} class="spec-l muted"><li :for={x <- @v.out_of_scope}>{x}</li></ul>
-      <details :if={@v.files != []} class="spec-files">
+      <details :if={@v.files != []} class="spec-files" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
         <summary>Files it may change ({length(@v.files)})<span :if={@v.budget}> · budget {@v.budget["lines"]} lines / {@v.budget["files"]} files</span></summary>
         <ul class="mono small"><li :for={f <- @v.files}>{f}</li></ul>
       </details>

@@ -616,7 +616,7 @@ defmodule PoliankaWeb.Sidebar do
       <div class="sb-none">Nothing needs you right now.</div>
     </div>
     <div class="side-foot">
-      <details class="menu up" id="more-menu">
+      <details class="menu up" id="more-menu" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
         <summary class="btn ghost"><.icon name="more" /><span>More</span></summary>
         <div class="menu-pop">
           <div :if={@cur_topic} class="menu-sec">This topic</div>

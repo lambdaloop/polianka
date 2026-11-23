@@ -97,6 +97,38 @@ def visible(sel):
     return lambda pg: pg.locator(sel).first.is_visible() or f"{sel} not visible"
 
 
+# a harmless server round-trip on the home page that re-renders the LiveView (show completed on, then off)
+HOME_PATCH = """() => { const m = document.querySelector('[data-phx-main]'); if (!m || !window.liveSocket) return;
+  for (const on of [true, false]) liveSocket.execJS(m, JSON.stringify([["push", {event: "home_done", value: {on}}]])); }"""
+
+
+def held(expect, item=None, ms=1500, nudge=None):
+    """`expect` holds right after the click AND still after `ms` (meanwhile LiveView patches land and a
+    phx:page-loading-stop is fired, which runs modal.js releaseStuck): catches menus and dialogs that open and then
+    close by themselves. With `item`, the first visible match must also be the topmost element at its centre
+    (really clickable, not covered or inert)."""
+    def f(pg):
+        ok = expect(pg)
+        if ok is not True:
+            return ok
+        pg.evaluate("window.dispatchEvent(new Event('phx:page-loading-stop'))")
+        if nudge:  # JS forcing a real LiveView patch while the menu is open
+            pg.evaluate(nudge)
+        pg.wait_for_timeout(ms)
+        ok = expect(pg)
+        if ok is not True:
+            return f"closed by itself within {ms} ms ({ok})"
+        if item:
+            hit = pg.evaluate("""s => { const e = [...document.querySelectorAll(s)].find(x => x.offsetParent !== null || x.getClientRects().length);
+                if (!e) return 'no item ' + s; const r = e.getBoundingClientRect();
+                const t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+                return (t && (t === e || e.contains(t) || t.contains(e))) ? true : 'item covered by ' + (t ? t.tagName + '.' + t.className : 'nothing'); }""", item)
+            if hit is not True:
+                return hit
+        return True
+    return f
+
+
 def gone(sel):
     return lambda pg: pg.locator(sel).count() == 0 or not pg.locator(sel).first.is_visible() or f"{sel} still visible"
 
@@ -131,7 +163,7 @@ def get_attr(pg, sel, attr):
 
 def menu_item(c, pg, opener, opener_name, item_text, expect_after, *, button="left"):
     """Open a ⋯ menu, check it is shown, click `item_text` in it."""
-    c.click(f"{opener_name}: opens", opener, visible("dialog.smenu[open]"), button=button)
+    c.click(f"{opener_name}: opens", opener, held(visible("dialog.smenu[open]"), "dialog.smenu[open] .smenu-list button, dialog.smenu[open] [data-dlg-close]"), button=button)
     if not pg.locator("dialog.smenu[open]").first.is_visible():
         return rec("SKIP", f"{opener_name}: {item_text}", "menu did not open")
     item = pg.locator("dialog.smenu[open] .smenu-list").get_by_text(item_text, exact=False)
@@ -195,8 +227,11 @@ def main(argv):
         if "/login" in pg.url:
             rec("FAIL", "login", "redirected to /login (pass --cookie or use an autologin node)")
             return 1
-        c.click("sidebar More menu", "#more-menu > summary", lambda pg: pg.evaluate("document.getElementById('more-menu').open") or "details not open")
+        c.click("sidebar More menu", "#more-menu > summary", held(lambda pg: pg.evaluate("document.getElementById('more-menu').open") or "details not open", "#more-menu .menu-pop a", nudge=HOME_PATCH))
         c.click("sidebar More menu closes on outside click", "main", lambda pg: not pg.evaluate("document.getElementById('more-menu').open") or "still open", force=True)
+        if pg.locator("#decisions > summary").count():
+            c.click("decisions popover stays open", "#decisions > summary", held(lambda pg: pg.evaluate("document.getElementById('decisions').open") or "details not open", "#decisions[open] a, #decisions[open] button"))
+            c.click("decisions closes on outside click", "main", lambda pg: not pg.evaluate("document.getElementById('decisions').open") or "still open", force=True)
         th = get_attr(pg, "html", "data-theme")
         c.click("theme toggle", "#theme-btn", attr_changed("html", "data-theme", th))
         c.click("theme toggle back", "#theme-btn", lambda pg: get_attr(pg, "html", "data-theme") == th or "not restored")
@@ -222,15 +257,15 @@ def main(argv):
         if pg.locator("[data-done-all]").count():
             d0 = get_attr(pg, "[data-done-all]", "aria-pressed")
             c.click("home show completed", "[data-done-all]", attr_changed("[data-done-all]", "aria-pressed", d0))
-        c.click("sidebar jobs marker", "#side [data-jobs-pop]", visible("dialog#jobs-dlg[open], dialog[open]"), force=True)
+        c.click("sidebar jobs marker", "#side [data-jobs-pop]", held(visible("dialog#jobs-dlg[open], dialog[open]")), force=True)
         pg.keyboard.press("Escape")
         # sidebar session row ⋯ (hover-revealed), then right-click on a row
         menu_item(c, pg, "#side .sb-sess > .sb-row > .sb-more", "sidebar ⋯", "Clear queue", closed_or_error())
         close_sheet(pg)
-        c.click("sidebar ⋯ (2nd row): opens", "#side .sb-sess > .sb-row > .sb-more", visible("dialog.smenu[open]"), nth=1)
-        c.click("sidebar ⋯: Mark complete… opens dialog", "dialog.smenu[open] .smenu-list >> text=Mark complete", visible("dialog.cdlg[open]:not(.smenu)"), need_push=True)
+        c.click("sidebar ⋯ (2nd row): opens", "#side .sb-sess > .sb-row > .sb-more", held(visible("dialog.smenu[open]"), "dialog.smenu[open] .smenu-list button, dialog.smenu[open] [data-dlg-close]"), nth=1)
+        c.click("sidebar ⋯: Mark complete… opens dialog", "dialog.smenu[open] .smenu-list >> text=Mark complete", held(visible("dialog.cdlg[open]:not(.smenu)"), "dialog.cdlg[open]:not(.smenu) button"), need_push=True)
         c.click("complete dialog: Cancel/Close", "dialog.cdlg[open] [data-dlg-close], dialog.cdlg[open] button:has-text('Cancel')", gone("dialog.cdlg[open]"))
-        c.click("sidebar row right-click opens menu", "#side .sb-sess > .sb-row > .lbl", visible("dialog.smenu[open]"), button="right")
+        c.click("sidebar row right-click opens menu", "#side .sb-sess > .sb-row > .lbl", held(visible("dialog.smenu[open]"), "dialog.smenu[open] .smenu-list button, dialog.smenu[open] [data-dlg-close]"), button="right")
         c.click("sidebar ⋯: Close", "dialog.smenu[open] [data-dlg-close]", gone("dialog.smenu[open]"))
 
         # ---------------------------------------------------------------- session page
@@ -241,20 +276,20 @@ def main(argv):
             goto(f"/n/{nid}")
             menu_item(c, pg, "button[aria-label='Session menu']", "session ⋯", "Clear queue", closed_or_error())
             close_sheet(pg)
-            c.click("session ⋯: reopens", "button[aria-label='Session menu']", visible("dialog.smenu[open]"))
+            c.click("session ⋯: reopens", "button[aria-label='Session menu']", held(visible("dialog.smenu[open]"), "dialog.smenu[open] .smenu-list button, dialog.smenu[open] [data-dlg-close]"))
             if opts["actions"] and pg.locator("dialog.smenu[open] .smenu-list >> text=Pause").count():
                 c.click("session ⋯: Pause", "dialog.smenu[open] .smenu-list >> text=Pause", gone("dialog.smenu[open]"), need_push=True)
-                c.click("session ⋯: reopens", "button[aria-label='Session menu']", visible("dialog.smenu[open]"))
-            c.click("session ⋯: Mark complete… opens dialog", "dialog.smenu[open] .smenu-list >> text=Mark complete", visible("dialog.cdlg[open]:not(.smenu)"), need_push=True)
+                c.click("session ⋯: reopens", "button[aria-label='Session menu']", held(visible("dialog.smenu[open]"), "dialog.smenu[open] .smenu-list button, dialog.smenu[open] [data-dlg-close]"))
+            c.click("session ⋯: Mark complete… opens dialog", "dialog.smenu[open] .smenu-list >> text=Mark complete", held(visible("dialog.cdlg[open]:not(.smenu)"), "dialog.cdlg[open]:not(.smenu) button"), need_push=True)
             c.click("complete dialog: Cancel/Close", "dialog.cdlg[open] [data-dlg-close], dialog.cdlg[open] button:has-text('Cancel')", gone("dialog.cdlg[open]"))
-            c.click("session ⋯: opens again after Close", "button[aria-label='Session menu']", visible("dialog.smenu[open]"))
+            c.click("session ⋯: opens again after Close", "button[aria-label='Session menu']", held(visible("dialog.smenu[open]"), "dialog.smenu[open] .smenu-list button, dialog.smenu[open] [data-dlg-close]"))
             pg.keyboard.press("Escape")
             pg.wait_for_timeout(400)
-            c.click("session ⋯: Esc closed it (reopen works)", "button[aria-label='Session menu']", visible("dialog.smenu[open]"))
+            c.click("session ⋯: Esc closed it (reopen works)", "button[aria-label='Session menu']", held(visible("dialog.smenu[open]"), "dialog.smenu[open] .smenu-list button, dialog.smenu[open] [data-dlg-close]"))
             c.click("session ⋯: Close", "dialog.smenu[open] [data-dlg-close]", gone("dialog.smenu[open]"))
             # model / thinking picker
             c.click("model picker opens + lists", ".composer .modelsel > summary",
-                    lambda pg: (pg.evaluate("document.querySelector('.composer .modelsel').open") and pg.wait_for_selector(".composer .modelsel form[data-mp], .composer .modelsel .warn", timeout=4000) is not None) or "not open / no list", wait=1500)
+                    held(lambda pg: (pg.evaluate("document.querySelector('.composer .modelsel').open") and pg.wait_for_selector(".composer .modelsel form[data-mp], .composer .modelsel .warn", timeout=4000) is not None) or "not open / no list"), wait=1500)
             if pg.locator(".composer .modelsel form[data-mp]").count():
                 c.click("model picker stays open on select", ".composer .modelsel select[data-mp-think]",
                         lambda pg: pg.evaluate("document.querySelector('.composer .modelsel').open") or "closed itself")
@@ -277,7 +312,7 @@ def main(argv):
                 rec("SKIP", "view filter chip", "not on this page")
             c.click("cost chip", ".shead button.cost", visible(".chpop.cpop:not([hidden])"))
             pg.keyboard.press("Escape")
-            c.click("session jobs chip", ".shead [data-jobs-pop]", visible("dialog[open]"))
+            c.click("session jobs chip", ".shead [data-jobs-pop]", held(visible("dialog[open]")))
             pg.keyboard.press("Escape")
             if pg.locator(".tx details.entry > summary").count():
                 # the first *visible* one: mark it so the check reads the same element it clicked
@@ -309,12 +344,12 @@ def main(argv):
         tid = opts["topic"] or pg.evaluate("""(() => { const a = document.querySelector('#side .sb-topic .sb-row.topic > .lbl'); return a && a.getAttribute('href').split('/')[2]; })()""")
         if tid:
             goto(f"/t/{tid}")
-            c.click("topic ⋯: opens", "button[aria-label='Session menu']", visible("dialog.smenu[open]"))
+            c.click("topic ⋯: opens", "button[aria-label='Session menu']", held(visible("dialog.smenu[open]"), "dialog.smenu[open] .smenu-list button, dialog.smenu[open] [data-dlg-close]"))
             if pg.locator("dialog.smenu[open] .smenu-list >> text=Rename topic").count():
                 c.click("topic ⋯: Rename topic… shows field", "dialog.smenu[open] .smenu-list >> text=Rename topic", visible("dialog.smenu[open] form.rename-f input"), need_push=True)
             c.click("topic ⋯: Close", "dialog.smenu[open] [data-dlg-close]", gone("dialog.smenu[open]"))
             c.click("topic rail toggle", "[data-rail-toggle]", None)
-            c.click("sidebar More (topic section)", "#more-menu > summary", visible("#more-menu .menu-pop a[href$='/results']"))
+            c.click("sidebar More (topic section)", "#more-menu > summary", held(visible("#more-menu .menu-pop a[href$='/results']"), "#more-menu .menu-pop a"))
         else:
             rec("SKIP", "topic page", "no topic in the sidebar")
 
