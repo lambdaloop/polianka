@@ -102,8 +102,10 @@ defmodule Polianka.BrokerTest do
         grants: fn "s" -> [%{class: "publish"}, %{class: "jobs", pattern: "sbatch *"}] end
       )
 
-    assert {:run, id} = Broker.request(b, "s", %{argv: ["true"], cwd: w, class: "publish"})
-    assert_receive {:delivered, "s", %{id: ^id, exit: 0}}, 5000
+    assert {:run, id} = Broker.request(b, "s", %{argv: ["git", "push", "--dry-run"], cwd: w, class: "publish"})
+    assert_receive {:delivered, "s", %{id: ^id}}, 5000
+    # B1: a publish grant covers git push only, not an arbitrary argv
+    assert {:ask, _} = Broker.request(b, "s", %{argv: ["true"], cwd: w, class: "publish"})
     # no-pattern grant covers only publish
     assert {:ask, _} = Broker.request(b, "s", %{argv: ["true"], cwd: w, class: "jobs"})
     assert {:run, _} = Broker.request(b, "s", %{argv: ["sbatch", "x"], cwd: w, class: "jobs"})
@@ -273,8 +275,9 @@ defmodule Polianka.BrokerTest do
                     %{class: "publish", pattern: "git@example.org:x/y.git", ttl_ms: 86_400_000}}
 
     assert_receive {:delivered, "s", %{id: ^id}}, 5000
-    assert {:run, _} = Broker.request(b, "s", %{argv: ["true"], cwd: repo, class: "publish"})
-    assert {:ask, _} = Broker.request(b, "s", %{argv: ["true"], cwd: other, class: "publish"})
+    assert {:run, _} = Broker.request(b, "s", %{argv: ["git", "push", "--dry-run"], cwd: repo, class: "publish"})
+    assert {:ask, _} = Broker.request(b, "s", %{argv: ["true"], cwd: repo, class: "publish"})
+    assert {:ask, _} = Broker.request(b, "s", %{argv: ["git", "push", "--dry-run"], cwd: other, class: "publish"})
 
     d = Path.join(ctx.tmp_dir, "dd")
     File.mkdir_p!(Path.join(d, "a"))
