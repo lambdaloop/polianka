@@ -274,8 +274,10 @@ defmodule Polianka.Projection.Core2 do
 
     st =
       if sess do
-        sb = por(sess["sandbox"], %{})
+        sb = sb_map(sess["sandbox"])
         sb = Map.merge(sb, Map.take(p, ["state", "profile", "reason", "argv_sha"]))
+        # a relaunch for an access change applied it: the row stops showing "access pending"
+        sb = if p["reason"] == "access_changed" or is_map_key(p, "access_pending"), do: Map.put(sb, "access_pending", p["access_pending"] == true), else: sb
 
         sb =
           if truthy?(p["rw_added"]),
@@ -293,7 +295,7 @@ defmodule Polianka.Projection.Core2 do
       "node" => node,
       "kind" => "sandbox",
       "actor" => "auto",
-      "takeaway" => ev["takeaway"],
+      "takeaway" => por(ev["takeaway"], p["notice"]),
       "why" => jd_if(p["why"]),
       "undo" => if(p["state"] == "off", do: %{"op" => "sandbox_ctl", "args" => %{"node" => node, "op" => "on"}}, else: nil)
     })
@@ -359,6 +361,10 @@ defmodule Polianka.Projection.Core2 do
     st
   end
 
+  defp sb_map(%{} = m), do: m
+  defp sb_map(b) when is_binary(b) and b != "", do: (case JSON.decode(b) do {:ok, %{} = m} -> m; _ -> %{} end)
+  defp sb_map(_), do: %{}
+
   def access_changed(st, ev) do
     p = ev["payload"]
     node = por(p["node"], ev["node"])
@@ -367,6 +373,14 @@ defmodule Polianka.Projection.Core2 do
       if truthy?(node) and is_map(p["access"]),
         do: Db.update(st, "sessions", node, %{"access" => p["access"], "updated_at" => ev["received_at"]}),
         else: st
+
+    # a live session's new access waits for its sandbox relaunch (sandbox.changed clears it)
+    st =
+      with true <- truthy?(node) and p["applies"] == "next_turn", %{} = sess <- Db.get(st, "sessions", node) do
+        Db.update(st, "sessions", node, %{"sandbox" => Map.put(sb_map(sess["sandbox"]), "access_pending", true)})
+      else
+        _ -> st
+      end
 
     st =
       if truthy?(node) and is_map(p["effective_access"]),

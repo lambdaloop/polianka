@@ -1091,6 +1091,7 @@ defmodule PoliankaWeb.SessionLive do
         mode: g(s, :mode),
         online: online,
         access: g(s, :access),
+        access_pending: PoliankaWeb.Sidebar.access_pending?(s),
         title: if(assigns.root, do: assigns.tname || g(s, :name), else: g(s, :name) || assigns.nid)
       )
 
@@ -1103,6 +1104,7 @@ defmodule PoliankaWeb.SessionLive do
           <span class={"pill p-#{@status}"}><span class={"dot s-#{@status}"}></span>{@slabel}</span>
           <a :if={!@root && @mode} class={"chip k-#{@mode}"} href={"/n/#{@nid}/mode"}><span>{@mode}</span></a>
           <span :if={@harness && @harness != "pi"} class="chip">{@harness}</span>
+          <span :if={@access_pending} class="chip warn" id={"accpend-#{@nid}"} title="allowed access applies when the sandbox relaunches, at the next tool call">access pending</span>
           <span :if={!@online} class="chip warn" title="the workstation is not connected; you are looking at the last copy">offline</span>
           <.archived_chips s={@s} root={@root} topic={assigns[:topic_row]} />
         </div>

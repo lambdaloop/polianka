@@ -1147,12 +1147,26 @@ defmodule Polianka.Edge.Runtime do
   defp set_access(st, sid, s, acc, widened?, c) do
     acc = keep_cwd(acc, s["access"])
     live = s["status"] in @live
-    st = update(st, sid, %{"access" => acc, "access_pending_restart" => live})
+    added = Enum.uniq(((st.sessions[sid] || %{})["access_added"] || []) ++ access_added(s["access"], acc))
+    st = update(st, sid, %{"access" => acc, "access_pending_restart" => live, "access_added" => if(live, do: added, else: [])})
     p = reject_nil(%{"node" => sid, "from" => s["access"], "access" => acc, "widened" => widened?, "actor" => c["actor"], "via" => c["via"], "applies" => if(live, do: "next_turn", else: "next_start")})
     publish(st, s, "session.access_changed", p)
     st = if live, do: restart_when_idle(st, sid), else: st
     {ok(%{"session" => sid, "access" => acc, "widened" => widened?, "applies" => p["applies"]}), st}
   end
+
+  @doc false
+  # what an access change adds, for the "access applied: …" notice: new write/data_write entries, commit, network
+  def access_added(from, to) do
+    w = fn a, k -> case (a || %{})[k] do l when is_list(l) -> l; x when is_binary(x) -> [x]; _ -> [] end end
+    (for(k <- ["write", "data_write"], e <- w.(to, k) -- w.(from, k), do: if(k == "write", do: e, else: "#{e} (data)"))) ++
+      (if (to || %{})["commit"] == true and (from || %{})["commit"] != true, do: ["commit"], else: []) ++
+      (if (to || %{})["network"] in [true, "on"] and (from || %{})["network"] in [false, "off"], do: ["network"], else: [])
+  end
+
+  @doc false
+  def applied_notice([]), do: "access applied"
+  def applied_notice(added), do: "access applied: " <> Enum.join(added, ", ")
 
   # B34 (TS ff35c45): an access edit without a cwd keeps the session's previous cwd
   @doc false
@@ -1490,7 +1504,10 @@ defmodule Polianka.Edge.Runtime do
           start.(with_prompt(opts, st, s)); Enum.each(texts, &m.send_message(sid, &1))
           if mgr?, do: hold_actions(s["topic"], false)
         end)
+        added = s["access_added"] || []
+        st = update(st, sid, %{"access_added" => []})
         publish(st, s, "sandbox.changed", reject_nil(%{"node" => sid, "access" => s["access"], "reason" => "access_changed",
+          "access_pending" => false, "notice" => applied_notice(added),
           "profile" => opts[:sandbox] && inspect(opts[:sandbox], limit: 20)}))
         st
       # the relaunch did not happen (session gone meanwhile): release what was held for it
@@ -1549,8 +1566,10 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # a child (adopted or native topic) runs its own daemon (child_home/2); managers share default_run
+  # (a session with an explicit home and its own run dir owns it too: its grants need a new sandbox)
   defp own_daemon?(st, s, opts) do
-    child?(s) and is_binary(opts[:run]) and opts[:run] not in shared_runs(st, s)
+    s["role"] not in ["manager", "root"] and is_binary(opts[:run]) and
+      Path.expand(opts[:run]) not in Enum.map(shared_runs(st, s), &Path.expand/1)
   end
 
   defp child?(s), do: s["home"] == nil and s["role"] not in ["manager", "root"]

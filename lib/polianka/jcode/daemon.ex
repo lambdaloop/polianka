@@ -166,7 +166,16 @@ defmodule Polianka.Jcode.Daemon do
   defp probe_until(opts, deadline, act0, n) do
     run = opts[:run]
     case (opts[:probe_fun] || &probe/2).(run, opts[:probe_ms] || 1000) do
-      :up -> {:ok, :reused}
+      :up ->
+        case stale_sandbox(opts) do
+          nil -> {:ok, :reused}
+          why ->
+            # the sandbox is fixed at launch: a live daemon whose spec differs from the session's
+            # current access would keep the old binds (a granted path stays read-only)
+            Logger.info("daemon ensure #{run}: sandbox spec differs (#{why}); relaunching")
+            (opts[:reap_fun] || &reap/1).(run)
+            with {:ok, _} <- (opts[:launch_fun] || &launch/1).(opts), do: {:ok, :respec}
+        end
       :down -> launch(opts)
       :unknown ->
         cond do
@@ -350,6 +359,44 @@ defmodule Polianka.Jcode.Daemon do
         _ -> Enum.map_join(jcode, " ", &shq/1)
       end
     "cd #{shq(opts[:cwd] || run)} && env#{unset} #{envs} setsid -f sh -c #{shq("echo $$ > #{shq(p.pid)}; exec " <> inner)} >> #{shq(p.log)} 2>&1 < /dev/null"
+  end
+
+  @doc """
+  Why the live daemon of `opts[:run]` must not be reused for `opts[:sandbox]`, or nil.
+  Compared: the writable binds, read-only overlays, masks and landlock recorded in
+  `<run>/sandbox.json` against the spec the session's current access builds now (the
+  argv is not compared: a new jcode binary alone is not a sandbox change). Only with
+  `opts[:respec]` (the session owns the run dir) and only a daemon recorded for this
+  session (or with no record): a shared daemon is never replaced on a child's behalf.
+  """
+  def stale_sandbox(opts) do
+    sb = opts[:sandbox]
+    with true <- opts[:respec] == true,
+         true <- is_map(sb) or (is_list(sb) and sb != []) do
+      inp = sb |> Map.new() |> Map.put(:argv, [])
+      want = if opts[:sandbox_fs], do: Polianka.Sandbox.build(inp, opts[:sandbox_fs]), else: Polianka.Sandbox.build(inp)
+      case recorded_sandbox(opts[:run]) do
+        nil -> "no sandbox.json"
+        rec ->
+          owner = get_in(rec, ["access", "session"])
+          cond do
+            is_binary(owner) and is_binary(inp[:session]) and owner != inp[:session] -> nil
+            Enum.sort(rec["rw"] || []) != Enum.sort(want.rw) -> "rw #{inspect((want.rw -- (rec["rw"] || [])) ++ ((rec["rw"] || []) -- want.rw))}"
+            Enum.sort(rec["ro_overlays"] || []) != Enum.sort(want.ro_overlays) -> "read-only overlays"
+            Enum.sort(rec["masked"] || []) != Enum.sort(want.masked) -> "masks"
+            (rec["landlock"] == true) != want.landlock -> "landlock"
+            true -> nil
+          end
+      end
+    else
+      _ -> nil
+    end
+  rescue
+    e -> Logger.warning("daemon ensure #{opts[:run]}: sandbox compare failed: #{Exception.message(e)}"); nil
+  end
+
+  defp recorded_sandbox(run) do
+    with {:ok, bin} <- File.read(Path.join(run, "sandbox.json")), {:ok, %{} = m} <- JSON.decode(bin), do: m, else: (_ -> nil)
   end
 
   @doc "Build the sandbox spec for jcode, create its mkdirs and record it in `<run>/sandbox.json`."

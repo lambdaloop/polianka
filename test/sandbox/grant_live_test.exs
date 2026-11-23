@@ -1,0 +1,108 @@
+defmodule Polianka.GrantLiveTest do
+  @moduledoc "An allowed grant reaches the running sandbox (grantlive): spec rules, daemon respec, pending/applied UI."
+  use ExUnit.Case, async: false
+  alias Polianka.Jcode.Daemon
+  alias Polianka.Sandbox
+  alias Polianka.Sandbox.Session, as: SbSession
+
+  setup do
+    dir = Path.join(System.tmp_dir!(), "pe-gl-#{System.unique_integer([:positive])}")
+    for d <- ~w(run home uhome topic/.git repo/.git/hooks repo/lib repo/test), do: File.mkdir_p!(Path.join(dir, d))
+    File.write!(Path.join(dir, "repo/.git/config"), "")
+    on_exit(fn -> File.rm_rf(dir) end)
+    {:ok, dir: dir, run: Path.join(dir, "run"), repo: Path.join(dir, "repo")}
+  end
+
+  defp inp(dir, access, extra \\ []) do
+    SbSession.input([id: "s1", access: access, repo: Path.join(dir, "topic"), cwd: Path.join(dir, "topic"),
+      home: Path.join(dir, "home"), run: Path.join(dir, "run"), user_home: Path.join(dir, "uhome"), landlock: nil,
+      git_repos: [Path.join(dir, "repo")]] ++ extra)
+  end
+
+  defp real(p), do: Path.expand(p) |> then(&(case :file.read_link_all(&1) do _ -> &1 end))
+
+  test "(c) commit: true makes the .git of the repo holding the write grants writable (hooks/config stay read-only)", %{dir: dir, repo: repo} do
+    spec = Sandbox.build(Map.put(inp(dir, %{"write" => ["#{repo}/lib/**", "#{repo}/test/**"], "commit" => true}), :argv, []))
+    git = real(Path.join(repo, ".git"))
+    assert git in spec.rw
+    refute git in spec.ro_overlays
+    assert Path.join(git, "hooks") in spec.ro_overlays
+    assert Path.join(git, "config") in spec.ro_overlays
+    # without commit the other repo's .git stays read-only
+    spec2 = Sandbox.build(Map.put(inp(dir, %{"write" => ["#{repo}/lib/**"]}), :argv, []))
+    refute git in spec2.rw
+  end
+
+  test "(c) commit: true covers a linked worktree: its gitdir and the common .git", %{dir: dir, repo: repo} do
+    wt = Path.join(repo, "var/wt/x")
+    gd = Path.join(repo, ".git/worktrees/x")
+    File.mkdir_p!(Path.join(wt, "lib")); File.mkdir_p!(gd)
+    File.write!(Path.join(wt, ".git"), "gitdir: #{gd}\n")
+    File.write!(Path.join(gd, "commondir"), "../..\n")
+    spec = Sandbox.build(Map.put(inp(dir, %{"write" => ["#{wt}/lib/**"], "commit" => true}), :argv, []))
+    assert gd in spec.rw or Path.join(repo, ".git") in spec.rw
+    assert Path.join(repo, ".git") in spec.rw
+  end
+
+  test "a granted .git/** is writable: no read-only overlay covers a grant (the index.lock bug)", %{dir: dir, repo: repo} do
+    spec = Sandbox.build(Map.put(inp(dir, %{"write" => ["#{repo}/lib/**", "#{repo}/.git/**"]}), :argv, []))
+    git = Path.join(repo, ".git")
+    assert git in spec.rw
+    refute git in spec.ro_overlays
+    # its binds: no ro-bind of .git after the rw bind
+    refute Enum.any?(spec.binds, &(&1.op == "ro-bind" and &1.dst == git))
+  end
+
+  test "a grant inside a read-only overlay is bound again on top of it", %{dir: dir} do
+    dev = Path.join(dir, "topic/dev")
+    File.mkdir_p!(Path.join(dev, "out"))
+    spec = Sandbox.build(Map.put(inp(dir, %{"write" => ["**", Path.join(dev, "out")]}), :argv, []))
+    assert dev in spec.ro_overlays
+    i_ro = Enum.find_index(spec.binds, &(&1.op == "ro-bind" and &1.dst == dev))
+    i_rw = Enum.find_index(spec.binds, &(&1.op == "bind" and &1.dst == Path.join(dev, "out") and &1.why =~ "granted"))
+    assert i_ro && i_rw && i_rw > i_ro
+  end
+
+  describe "(a) a live daemon whose sandbox spec differs is never reused" do
+    setup %{dir: dir, run: run} do
+      old = inp(dir, %{"write" => ["#{dir}/repo/lib/**"]})
+      Daemon.sandbox_spec(old, ["/bin/jc"], run)
+      :ok
+    end
+
+    test "stale_sandbox: names the missing grant; same access or no respec or another owner: nil", %{dir: dir, run: run, repo: repo} do
+      new = inp(dir, %{"write" => ["#{repo}/lib/**", "#{repo}/.git/**"]})
+      assert Daemon.stale_sandbox(run: run, sandbox: new, respec: true) =~ ".git"
+      assert Daemon.stale_sandbox(run: run, sandbox: inp(dir, %{"write" => ["#{repo}/lib/**"]}), respec: true) == nil
+      assert Daemon.stale_sandbox(run: run, sandbox: new) == nil
+      assert Daemon.stale_sandbox(run: run, sandbox: Map.put(new, :session, "other"), respec: true) == nil
+    end
+
+    test "ensure (resume/restart) with a stale spec reaps and relaunches; a matching spec is reused", %{dir: dir, run: run, repo: repo} do
+      me = self()
+      base = [run: run, respec: true, probe_fun: fn _, _ -> :up end, lock_retries: 1,
+              reap_fun: fn r -> send(me, {:reap, r}) end,
+              launch_fun: fn o -> send(me, {:launch, o[:sandbox]}); {:ok, :launched} end]
+      new = inp(dir, %{"write" => ["#{repo}/lib/**", "#{repo}/.git/**"]})
+      assert Daemon.ensure(base ++ [sandbox: new]) == {:ok, :respec}
+      assert_received {:reap, ^run}
+      assert_received {:launch, ^new}
+      assert Daemon.ensure(base ++ [sandbox: inp(dir, %{"write" => ["#{repo}/lib/**"]})]) == {:ok, :reused}
+      refute_received {:reap, _}
+      # a missing sandbox.json (pre-sandbox daemon) is relaunched too
+      File.rm!(Path.join(run, "sandbox.json"))
+      assert Daemon.ensure(base ++ [sandbox: new]) == {:ok, :respec}
+    end
+  end
+
+  describe "(b) access pending until applied" do
+    test "notice text and the projection flag" do
+      assert Polianka.Edge.Runtime.access_added(%{"write" => ["lib/**"]}, %{"write" => ["lib/**", ".git/**"], "commit" => true}) == [".git/**", "commit"]
+      assert Polianka.Edge.Runtime.applied_notice([".git/**"]) == "access applied: .git/**"
+      assert PoliankaWeb.Sidebar.access_pending?(%{"sandbox" => %{"access_pending" => true}})
+      assert PoliankaWeb.Sidebar.access_pending?(%{"sandbox" => ~s({"access_pending":true})})
+      refute PoliankaWeb.Sidebar.access_pending?(%{"sandbox" => %{"access_pending" => false}})
+      refute PoliankaWeb.Sidebar.access_pending?(%{})
+    end
+  end
+end
