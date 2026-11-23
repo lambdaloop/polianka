@@ -47,6 +47,16 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
+  test "J55: startup phase timings are recorded once", %{dir: dir} do
+    s = start(dir, [])
+    :ok = Server.turn_started(s, "mgr")
+    :ok = Server.turn_started(s, "mgr")
+    tm = Server.state(s).timings
+    assert Enum.sort(Map.keys(tm)) == ~w(manager_ready root_started state_loaded)
+    assert tm["root_started"] <= tm["state_loaded"] and tm["state_loaded"] <= tm["manager_ready"]
+    GenServer.stop(s)
+  end
+
   test "an item is delivered to the manager as one digest and confirmed", %{dir: dir} do
     s = start(dir, deliver: deliver_to(self()))
     :ok = Server.enqueue(s, item("a"))

@@ -47,7 +47,7 @@ defmodule Polianka.Root.Server do
     @moduledoc false
     # vsn 2: struct (vsn 1 was a plain map); acc/sub/sub_ref/seq for consume-confirmation
     defstruct vsn: 2, o: [], topic: nil, root_sid: nil, file: nil, q: nil, wakes: [], obl: %{}, ledger: [],
-              view: %{}, held: [], watch: nil, tasks: %{}, flush_t: nil, sub: nil, sub_ref: nil, seq: 0, resume: %{}, resume_t: nil, export_t: nil, notices: []
+              view: %{}, held: [], watch: nil, tasks: %{}, flush_t: nil, sub: nil, sub_ref: nil, seq: 0, resume: %{}, resume_t: nil, export_t: nil, notices: [], timings: %{}
   end
 
   # ------------------------------------------------------------ API
@@ -119,11 +119,11 @@ defmodule Polianka.Root.Server do
     Keyword.fetch!(opts, :topic)
     # file IO in handle_continue: start_link returns at once (the caller is the shared edge runtime)
     :persistent_term.put({__MODULE__, opts[:topic]}, self())
-    {:ok, %State{o: opts, topic: opts[:topic]}, {:continue, :load}}
+    {:ok, phase(%State{o: opts, topic: opts[:topic]}, "root_started"), {:continue, :load}}
   end
 
   @impl true
-  def handle_continue(:load, %State{o: opts}) do
+  def handle_continue(:load, %State{o: opts} = st0) do
     dir = Keyword.fetch!(opts, :dir)
     File.mkdir_p!(dir)
     saved = load(Path.join(dir, "root.json"))
@@ -153,11 +153,13 @@ defmodule Polianka.Root.Server do
       watch: Stale.new_watch(rel[:mine], attempts: saved["stale_attempts"] || %{}),
       tasks: %{},
       flush_t: nil,
-      resume: saved["resume"] || %{}
+      resume: saved["resume"] || %{},
+      timings: Map.get(st0, :timings) || %{}
     }
 
     if q.pending != [], do: Logger.info("root #{st.topic}: #{length(q.pending)} manager message(s) pending after start")
     st = if saved != %{}, do: recovery(st, saved["clean"] == true), else: st
+    st = phase(st, "state_loaded")
     save(st)
     send(self(), :flush)
     {:noreply, st |> subscribe() |> schedule_sweep() |> arm_resume()}
@@ -194,6 +196,7 @@ defmodule Polianka.Root.Server do
     st = %{st | resume: AutoResume.started(st.resume, sid)}
     st = Map.put(st, :runs, Map.put(Map.get(st, :runs) || %{}, sid, {now(st), false}))
     st = if sid == st.root_sid, do: release(%{st | obl: Obligations.ack_manager(st.obl, now(st))}), else: st
+    st = if sid == st.root_sid and not Map.has_key?(st.timings, "manager_ready"), do: phase(st, "manager_ready"), else: st
     {:reply, :ok, st |> save() |> arm_resume() |> arm()}
   end
 
@@ -459,6 +462,17 @@ defmodule Polianka.Root.Server do
 
       st.q.pending != [] and not ready -> {false, retry(%{st | q: q})}
       true -> {false, arm(%{st | q: q})}
+    end
+  end
+
+  # J55 (TS phaseAt): startup phase timings, ms since the node started; first occurrence kept, logged as `timing <phase> <ms>`
+  defp phase(st, name) do
+    if Map.has_key?(st.timings || %{}, name) do
+      st
+    else
+      {ms, _} = :erlang.statistics(:wall_clock)
+      Logger.info("root #{st.topic}: timing #{name} #{ms}")
+      %{st | timings: Map.put(st.timings || %{}, name, ms)}
     end
   end
 
