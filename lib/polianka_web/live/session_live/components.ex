@@ -168,6 +168,7 @@ defmodule PoliankaWeb.SessionLive.Components do
         key: Notes.tool_key(name, args, g(assigns.tool, :args_summary) || assigns.text),
         argv: tool_argv(name, args),
         out: res && to_string(g(g(res, :body) || %{}, :text) || ""),
+        outc: res && Notes.tool_outcome(name, g(g(res, :body) || %{}, :text), err),
         rimgs: res && g(g(res, :body) || %{}, :images)
       )
 
@@ -177,7 +178,7 @@ defmodule PoliankaWeb.SessionLive.Components do
             "err" -> "✕"
             "ok" -> "✓"
             _ -> "›"
-          end}</span><span :if={!@pop} class="tname">{@name}</span><span :if={!@pop} class="targs">{@key}</span><span :if={@pop} class="tpop" data-pop={@pop} title="Open the card"><span class="tname">{@name}</span><span class="targs">{@key}</span><span class="tpop-ic" aria-hidden="true">↗</span></span><span class="tlive"></span><span class="sr-only">{if @res, do: "done", else: "call"}</span></summary>
+          end}</span><span :if={!@pop} class="tname">{@name}</span><span :if={!@pop} class="targs">{@key}</span><span :if={@pop} class="tpop" data-pop={@pop} title="Open the card"><span class="tname">{@name}</span><span class="targs">{@key}</span><span class="tpop-ic" aria-hidden="true">↗</span></span><span :if={@outc} class={"tout#{if String.starts_with?(@outc, "✕"), do: " terr"}"} title={@outc}>→ {@outc}</span><span class="tlive"></span><span class="sr-only">{if @res, do: "done", else: "call"}</span></summary>
       <div :if={@argv} class="targv">
         <%= case @argv do %>
           <% {:md, t} -> %><div class="tmsg md" data-tc-md>{Md.html(t)}</div><pre class="tcall" data-tc-src hidden>{t}</pre><div class="tcfoot"><button type="button" class="tcbtn" data-tc-raw aria-pressed="false">Raw</button></div>

@@ -424,6 +424,8 @@ dialog.lightbox .lb-bar a,dialog.lightbox .lb-bar button{background:rgba(255,255
 .entry.tool>summary:hover,.entry.thinking>summary:hover{border-color:var(--line-2)}
 .entry.tool .tname{font-family:var(--mono);font-weight:var(--fw-strong);color:var(--fg-2)}
 .entry.tool .targs{font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.entry.tool .tout{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto;max-width:45%;min-width:0;margin-left:var(--s2)}
+.entry.tool .tout.terr{color:var(--amber-fg)}
 .entry.tool .tdur{margin-left:auto;font-size:var(--fs-sm);flex:none}
 .entry.tool .ticon{width:16px;text-align:center;flex:none;font-weight:var(--fw-strong)}
 .entry.tool.ok .ticon{color:var(--green)}.entry.tool.call .ticon,.entry.tool.int .ticon{color:var(--muted)}.entry.tool.int .tdur.int,.entry.tool.int .tname{color:var(--muted)}

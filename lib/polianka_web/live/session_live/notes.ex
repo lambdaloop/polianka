@@ -548,4 +548,112 @@ defmodule PoliankaWeb.SessionLive.Notes do
     s = to_string(s)
     if String.length(s) <= n, do: s, else: String.slice(s, 0, n - 1) <> "…"
   end
+
+  @doc """
+  One short outcome for a finished tool row, from fixed parsers only (no model, spec 2.6):
+  test runs ("9 passed", "2 failed: a, b"), bsub ("job 1 on q"), git commit ("4fceced, 3 files +210/−4"),
+  hub tools (their own one-line text). A failure gives its last error line verbatim, prefixed "✕ ".
+  Clipped at 80 cells with "…". Unknown output gives nil.
+  """
+  def tool_outcome(name, out, err?) do
+    t = to_string(out || "")
+    o =
+      cond do
+        t == "" -> nil
+        r = tests_outcome(t) -> r
+        r = traceback_line(t) -> r
+        err? -> err_line(t)
+        r = bsub_outcome(t) -> r
+        r = git_outcome(t) -> r
+        String.starts_with?(to_string(name), "hub_") or name in ["contact_parent", "report_update", "ledger_append"] -> hub_outcome(t)
+        true -> nil
+      end
+    o && clip80(o)
+  end
+
+  defp clip80(s) do
+    s = s |> String.split() |> Enum.join(" ")
+    if String.length(s) <= 80, do: s, else: (String.slice(s, 0, 79) |> String.replace(~r/\s+\S*$/u, "")) <> "…"
+  end
+
+  defp lines(t), do: t |> String.split("\n") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "" or &1 =~ ~r/^`{3}/))
+
+  defp err_line(t) do
+    ls = lines(t)
+    l = Enum.find(Enum.reverse(ls), &Regex.match?(~r/(Error|Exception|error:|failed|FAILED|fatal:)/, &1)) || List.last(ls)
+    l && "✕ " <> l
+  end
+
+  defp traceback_line(t) do
+    if String.contains?(t, "Traceback (most recent call last)") do
+      l = t |> lines() |> Enum.reverse() |> Enum.find(&Regex.match?(~r/^[\w.]+(Error|Exception|Interrupt|Exit)\b/, &1))
+      l && "✕ " <> l
+    end
+  end
+
+  defp tests_outcome(t) do
+    failed = Regex.scan(~r/^(?:FAILED|ERROR)\s+\S+?::(\S+)/m, t) |> Enum.map(&List.last/1) |> Enum.uniq()
+    cond do
+      # pytest summary: "==== 2 failed, 9 passed in 1.2s ===="
+      m = Regex.run(~r/=+ (.*?\b(?:passed|failed|error)s?\b.*?) in [\d.]+s/, t) ->
+        nf = cnt(m, ~r/(\d+) failed/) + cnt(m, ~r/(\d+) errors?/)
+        np = cnt(m, ~r/(\d+) passed/)
+        fail_or_pass(nf, np, failed)
+      # cargo: "test result: FAILED. 7 passed; 2 failed;"
+      ms = Regex.scan(~r/test result: \w+\. (\d+) passed; (\d+) failed/, t) |> nonempty() ->
+        np = ms |> Enum.map(&String.to_integer(Enum.at(&1, 1))) |> Enum.sum()
+        nf = ms |> Enum.map(&String.to_integer(Enum.at(&1, 2))) |> Enum.sum()
+        cf = Regex.scan(~r/^test (\S+) \.\.\. FAILED/m, t) |> Enum.map(&List.last/1)
+        fail_or_pass(nf, np, cf)
+      # ExUnit: "31 tests, 2 failures" or the hub's "Result: 30/31 passed"
+      m = Regex.run(~r/(\d+) tests?, (\d+) failures?/, t) ->
+        [_, n, f] = m
+        fail_or_pass(String.to_integer(f), String.to_integer(n) - String.to_integer(f), exunit_failed(t))
+      m = Regex.run(~r/Result: (\d+)\/(\d+) passed/, t) ->
+        [_, p, n] = m
+        fail_or_pass(String.to_integer(n) - String.to_integer(p), String.to_integer(p), exunit_failed(t))
+      m = Regex.run(~r/Result: (\d+) passed/, t) -> "#{Enum.at(m, 1)} passed"
+      true -> nil
+    end
+  end
+
+  defp nonempty([]), do: nil
+  defp nonempty(l), do: l
+  defp cnt(m, re), do: (case Regex.run(re, hd(m)) do [_, n] -> String.to_integer(n); _ -> 0 end)
+  defp exunit_failed(t), do: Regex.scan(~r/^\s*\d+\) test (.+?) \(/m, t) |> Enum.map(&List.last/1)
+
+  defp fail_or_pass(0, np, _), do: "#{np} passed"
+  defp fail_or_pass(nf, _np, []), do: "#{nf} failed"
+  defp fail_or_pass(nf, _np, names), do: "#{nf} failed: " <> Enum.join(names, ", ")
+
+  defp bsub_outcome(t) do
+    case Regex.run(~r/Job <(\d+)> is submitted to (?:default )?queue <([^>]+)>/, t) do
+      [_, id, q] -> "job #{id} on #{q}"
+      _ -> nil
+    end
+  end
+
+  defp git_outcome(t) do
+    with [_, sha] <- Regex.run(~r/^\[[^\]\s]+(?: \(root-commit\))? ([0-9a-f]{7,})\]/m, t) do
+      st = Regex.run(~r/(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?/, t)
+      case st do
+        [_, f | rest] ->
+          [i, d] = (rest ++ ["0", "0"]) |> Enum.take(2) |> Enum.map(&if(&1 == "", do: "0", else: &1))
+          "#{sha}, #{f} file#{if f == "1", do: "", else: "s"} +#{i}/−#{d}"
+        _ -> sha
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp hub_outcome(t) do
+    s =
+      case JSON.decode(String.trim(t)) do
+        {:ok, %{"text" => x}} when is_binary(x) -> x
+        {:ok, _} -> nil
+        _ -> t
+      end
+    s && s |> lines() |> List.first()
+  end
 end
