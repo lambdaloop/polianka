@@ -89,6 +89,29 @@ defmodule Polianka.Session.ServerTest do
     :ok = FakeHarness.release(h)
   end
 
+  test "a web send to a busy session steers it (soft_interrupt), idle it is a plain send", %{id: id, h: h, opts: opts} do
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+    # idle: the steer path falls back to a plain send
+    [{:steer, "hold on"}] = Polianka.Edge.Runtime.rpc_requests(%{"type" => "prompt", "message" => "hold on", "streamingBehavior" => "steer"})
+    assert :ok = Server.steer(id, "hold on", cmd_id: "c-1", actor: "human")
+    wait(fn -> status(id) == :working end)
+    assert [_] = for(%{"req" => "send_message"} = f <- FakeHarness.frames(h), do: f)
+    # the composer reads the live server state, not the (lagging) row status
+    assert PoliankaWeb.SessionLive.Components.live_status(id) == "working"
+    require Phoenix.LiveViewTest
+    html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.composer_mode/1, s: %{"id" => id, "status" => "idle"})
+    assert html =~ ~s(value="steer")
+    # busy: it goes into the turn, nothing is queued as a follow-up
+    assert :ok = Server.steer(id, "go left", cmd_id: "c-2", actor: "human")
+    wait(fn -> Enum.any?(FakeHarness.frames(h), &(&1["req"] == "soft_interrupt")) end)
+    assert [%{"content" => "go left", "urgent" => false}] = for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)
+    assert Server.info(id).follow_ups == 0
+    # follow_up stays queued
+    assert [{:send, "later"}] = Polianka.Edge.Runtime.rpc_requests(%{"type" => "follow_up", "message" => "later"})
+    :ok = FakeHarness.release(h)
+  end
+
   test "a turn end carries its summary for turn.ended", %{id: id, h: h, opts: opts} do
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)

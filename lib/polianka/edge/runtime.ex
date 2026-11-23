@@ -2752,6 +2752,8 @@ defmodule Polianka.Edge.Runtime do
   def rpc_requests(r) do
     level = case r["level"] || r["thinking"] do "minimal" -> "low"; l when is_binary(l) -> Catalog.effort(l); l -> l end
     case r["type"] do
+      # a web send (prompt + streamingBehavior steer) steers a running turn; idle, Session.Server makes it a send
+      "prompt" when :erlang.map_get("streamingBehavior", r) == "steer" -> [{:steer, r["message"]}]
       t when t in ["prompt", "follow_up", nil] -> [{:send, r["message"]}]
       "steer" -> [{:steer, r["message"]}]
       "compact" -> [{:request, %{req: "compact"}}]
@@ -2777,11 +2779,13 @@ defmodule Polianka.Edge.Runtime do
         do: m.send_message(id, msg, cmd_id: cid, actor: actor, images: imgs), else: m.send_message(id, msg)
     end
     for req <- rpc_requests(r) do
+      if match?({k, msg} when k in [:send, :steer] and is_binary(msg), req) and actor in [nil, "human", "lili"] and cid != nil,
+        do: log_human_send(id, elem(req, 0), r, safe_info(m, id))
       case req do
         {:send, msg} when is_binary(msg) -> send.(msg)
         {:steer, msg} when is_binary(msg) ->
           cond do
-            imgs && function_exported?(m, :steer, 3) -> m.steer(id, msg, images: imgs)
+            (is_binary(cid) or is_binary(actor) or imgs != nil) and function_exported?(m, :steer, 3) -> m.steer(id, msg, cmd_id: cid, actor: actor, images: imgs)
             function_exported?(m, :steer, 2) -> m.steer(id, msg)
             match?(%{status: :idle}, safe_info(m, id)) -> send.(msg)
             true -> m.request(id, %{req: "soft_interrupt", content: msg, urgent: false})
@@ -2792,6 +2796,20 @@ defmodule Polianka.Edge.Runtime do
         other -> Logger.warning("edge runtime: rpc #{id} skipped #{inspect(other)}")
       end
     end
+  end
+
+  # one info line per human send: what happened to it and why
+  defp log_human_send(id, kind, r, info) do
+    st = if is_map(info), do: info[:status]
+    busy = st in [:working, :waiting_ask, :foreign_turn]
+    {what, why} =
+      case kind do
+        :steer when busy -> {"steered", "session #{st}"}
+        :steer -> {"sent", "session #{st || "unknown"}, steer falls back to send"}
+        :send when busy -> {"queued", "#{r["type"] || "prompt"} while #{st}"}
+        :send -> {"sent", "session #{st || "unknown"}"}
+      end
+    Logger.info("human send #{id}: #{what} (#{why})")
   end
 
   # the session starts on its spawn's model and thinking level (an adopted one: what the TS host ran)

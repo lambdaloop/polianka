@@ -183,7 +183,14 @@ defmodule Polianka.Session.Server do
   @doc "Steer: while a turn runs the text goes into it at the next tool boundary (jcode soft_interrupt) and shows in the transcript; idle, it starts a turn."
   def steer(id, text), do: :gen_statem.call(via(id), {:steer, text}, 15_000)
   @doc "Steer with `images:` ([[mime, base64]] or [%{\"mime\", \"data\"}])."
-  def steer(id, text, opts), do: :gen_statem.call(via(id), {:steer, put_images(text, opts[:images])}, 15_000)
+  def steer(id, text, opts) do
+    msg = %{"text" => text}
+    msg = if c = opts[:cmd_id], do: Map.put(msg, "cmd_id", to_string(c)), else: msg
+    msg = if a = opts[:actor], do: Map.put(msg, "actor", to_string(a)), else: msg
+    msg = put_images(msg, opts[:images])
+    msg = if map_size(msg) == 1, do: text, else: msg
+    :gen_statem.call(via(id), {:steer, msg}, 15_000)
+  end
   def subscribe(id), do: :gen_statem.call(via(id), {:subscribe, self()}, 5_000)
 
   @doc "J36: mark the session on hold (autonomy hold): its gate and custom tools refuse until released."
