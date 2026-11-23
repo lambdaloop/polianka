@@ -183,6 +183,49 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
   end
 
   # every rpc pushed until 200 ms of quiet
+  test "report_update ports reports.ts: add without id, body block, move/after, pin in doc, errors change nothing, hub_status → Now", %{h: h, folder: folder, store: store} do
+    kid = spawn_kid(h, 1, %{"name" => "kid", "task" => "# T\n- fix it"})
+    r = call(h, 2, "report_update", %{"ops" => [%{"op" => "add", "kind" => "list", "title" => "todo", "items" => ["a"]}], "body" => "**notes**"}, kid)
+    assert r["ok"], inspect(r)
+    assert r["text"] =~ "report v2 · +1 list · +1 text"
+    assert r["text"] =~ "- list-1 [list] todo: 1 item(s)"
+    assert r["text"] =~ "- text-1 [text] **notes**"
+    doc = Db.get(proj(h), "reports", kid)["report"]
+    assert Enum.map(doc["blocks"], & &1["id"]) == ~w(now list-1 text-1)
+
+    r = call(h, 3, "report_update", %{"ops" => [%{"op" => "move", "id" => "text-1", "after" => nil}], "pin" => ["p_abc"]}, kid)
+    assert r["ok"], inspect(r)
+    assert r["text"] =~ "reordered · pinned 1"
+    doc = Db.get(proj(h), "reports", kid)["report"]
+    assert Enum.map(doc["blocks"], & &1["id"]) == ~w(now text-1 list-1)
+    assert doc["pin"] == ["p_abc"]
+
+    # an op without id or kind refuses, never "updated"; nothing changes
+    r = call(h, 4, "report_update", %{"ops" => [%{"op" => "add", "md" => "x"}]}, kid)
+    refute r["ok"]
+    assert r["text"] =~ "report_update refused, nothing changed"
+    assert r["text"] =~ "add needs a kind"
+    r = call(h, 5, "report_update", %{"ops" => [%{"op" => "add", "kind" => "claim", "text" => "x"}]}, kid)
+    refute r["ok"]
+    assert r["text"] =~ "a claim needs a label"
+    refute call(h, 6, "report_update", %{}, kid)["ok"]
+    assert Db.get(proj(h), "reports", kid)["rev"] == 3
+
+    # figure attachment is uploaded to a blob
+    Application.put_env(:polianka, :blob_store, store)
+    on_exit(fn -> Application.delete_env(:polianka, :blob_store) end)
+    File.write!(Path.join(folder, "fig.png"), "PNGDATA")
+    r = call(h, 7, "report_update", %{"ops" => [%{"op" => "add", "kind" => "figure", "attachment" => Path.join(folder, "fig.png"), "caption" => "c", "made_by" => "plot.py"}]}, kid)
+    assert r["ok"], inspect(r)
+    fig = Enum.find(Db.get(proj(h), "reports", kid)["report"]["blocks"], &(&1["kind"] == "figure"))
+    assert fig["blob"] == :crypto.hash(:sha256, "PNGDATA") |> Base.encode16(case: :lower)
+
+    assert call(h, 8, "hub_status", %{"status_detail" => "plotting", "next_step" => "write up"}, kid)["ok"]
+    rep = Db.get(proj(h), "reports", kid)
+    now = Enum.find(rep["report"]["blocks"], &(&1["id"] == "now"))
+    assert {now["doing"], now["next"], rep["rev"]} == {"plotting", "write up", 4}
+  end
+
   defp drain(acc) do
     receive do
       {:pushed, %{"cmd" => %{"op" => "rpc"} = c}} -> drain([c | acc])

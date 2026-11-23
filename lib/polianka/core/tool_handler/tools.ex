@@ -195,6 +195,16 @@ defmodule Polianka.Core.ToolHandler.Tools do
       |> then(fn p -> if Map.has_key?(a, "waiting_on"), do: Map.put(p, "waiting_on", List.wrap(a["waiting_on"])), else: p end)
 
     events = [ev(ctx, 0, "session.status", p)]
+    cur = Db.get(ctx.proj, "reports", ctx.session)
+
+    events =
+      case Polianka.Core.ReportDoc.set_now(cur && cur["report"], p["status_detail"], p["next_step"]) do
+        nil -> events
+        doc ->
+          doc = Map.put(doc, "updated_at", ctx.ts)
+          events ++ [ev(ctx, 2, "report.updated", %{"session" => ctx.session, "rev" => doc["rev"] || cur["rev"], "minor" => true,
+                    "ops" => [%{"op" => "set", "id" => "now", "kind" => "now"}], "diff_line" => "now changed", "changed_blocks" => ["now"], "figure_ids" => [], "report" => doc}, "now changed")]
+      end
 
     events =
       if blank?(a["surprise"]),
@@ -758,20 +768,26 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-  # report_update (reports.ts): a new report revision
+  # report_update (reports.ts update): validated ops, body → text block, pin in the doc,
+  # one-line errors with nothing changed; reply = "report vN · diff" + outline
   def build("report_update", a, ctx) do
     cur = Db.get(ctx.proj, "reports", ctx.session)
-    doc = (cur && cur["report"]) || %{"blocks" => []}
-    rev = ((cur && cur["rev"]) || 0) + 1
+    doc = (cur && cur["report"]) ||
+      %{"session" => ctx.session, "rev" => 0, "variant" => "full", "title" => a["title"] || ctx.session, "subtitle" => nil, "result" => nil,
+        "blocks" => [%{"id" => "now", "kind" => "now", "rev" => 0, "doing" => "", "next" => nil, "done_when" => []}], "folded" => []}
+    rev = ((cur && cur["rev"]) || doc["rev"] || 0) + 1
 
-    doc =
-      Enum.reduce(~w(title subtitle result next), doc, fn k, d -> if Map.has_key?(a, k), do: Map.put(d, k, a[k]), else: d end)
-      |> then(fn d -> if a["body"], do: put_block(d, %{"id" => "body", "kind" => "text", "text" => a["body"]}, rev), else: d end)
-      |> apply_ops(a["ops"] || [], rev)
-      |> Map.merge(%{"rev" => rev, "updated_at" => ctx.ts})
+    case Polianka.Core.ReportDoc.update(doc, a, rev: rev, ts: ctx.ts, upload: &upload_attachment(ctx, &1)) do
+      {:error, msg} ->
+        {:error, msg}
 
-    p = %{"session" => ctx.session, "rev" => rev, "ops" => a["ops"] || [], "note" => a["note"], "report" => doc, "pin" => a["pin"]}
-    ok([ev(ctx, 0, "report.updated", p, a["note"] || "report rev #{rev}")], "Report updated to rev #{rev}.", %{"rev" => rev})
+      {:ok, doc, info} ->
+        line = info["diff_line"]
+        p = %{"session" => ctx.session, "rev" => rev, "minor" => false, "ops" => info["ops"], "diff_line" => line,
+              "changed_blocks" => info["changed_blocks"], "figure_ids" => info["figure_ids"], "note" => a["note"] && trunc(to_string(a["note"]), 600), "report" => doc}
+        ok([ev(ctx, 0, "report.updated", p, trunc("report v#{rev} · #{line}", 200))],
+           "report v#{rev} · #{line}\n" <> Polianka.Core.ReportDoc.outline(doc), %{"rev" => rev, "diff_line" => line, "changed_blocks" => info["changed_blocks"]})
+    end
   end
 
   def build("hub_result_update", a, ctx) do
@@ -1031,18 +1047,17 @@ defmodule Polianka.Core.ToolHandler.Tools do
     Map.put(doc, "blocks", blocks)
   end
 
-  defp apply_ops(doc, ops, rev) do
-    Enum.reduce(List.wrap(ops), doc, fn
-      %{"op" => op, "id" => id} = o, d when op in ["remove", "delete"] ->
-        _ = o
-        Map.update(d, "blocks", [], fn bs -> Enum.reject(bs, &(&1["id"] == id)) end)
-
-      %{"id" => _} = o, d ->
-        put_block(d, Map.drop(o, ["op"]), rev)
-
-      _, d ->
-        d
-    end)
+  # a figure attachment path (relative to the session cwd) → blob hex; nil keeps the path
+  defp upload_attachment(ctx, path) do
+    full = if Path.type(path) == :absolute, do: path, else: Path.expand(path, ctx.cwd || File.cwd!())
+    with {:ok, bytes} <- File.read(full),
+         {:ok, sha} <- Polianka.Blobs.put(bytes, store: Application.get_env(:polianka, :blob_store, Polianka.EventStore), mime: MIME.from_path(full), origin: "report") do
+      sha
+    else
+      _ -> nil
+    end
+  rescue
+    _ -> nil
   end
 
   # No session limit by default (Lili, 22:38Z): only a topic that sets an
