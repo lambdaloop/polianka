@@ -110,7 +110,9 @@ defmodule Polianka.Actions.Server do
       live: %{},
       tasks: %{},
       held: false,
-      hold_release_ms: Keyword.get(opts, :hold_release_ms, 3_000)
+      hold_release_ms: Keyword.get(opts, :hold_release_ms, 3_000),
+      handoff_poll_ms: Keyword.get(opts, :handoff_poll_ms, 2_000),
+      handoff_wait_ms: Keyword.get(opts, :handoff_wait_ms, 600_000)
     }
 
     # the runner process is linked: a crashed runtime never leaves a run going that it can no longer report
@@ -120,7 +122,7 @@ defmodule Polianka.Actions.Server do
 
   @impl true
   def code_change(_old, st, _extra) do
-    base = %{runs: [], queued: [], cards: %{}, grant_uses: %{}, keys: [], live: %{}, tasks: %{}, root_sid: nil, topic: nil, held: false, hold_release_ms: 3_000}
+    base = %{runs: [], queued: [], cards: %{}, grant_uses: %{}, keys: [], live: %{}, tasks: %{}, root_sid: nil, topic: nil, held: false, hold_release_ms: 3_000, handoff_poll_ms: 2_000, handoff_wait_ms: 600_000}
     st = Map.merge(base, st)
     {:ok, %{st | deps: Polianka.Actions.Defaults.refresh(st[:deps], __MODULE__)}}
   end
@@ -151,6 +153,17 @@ defmodule Polianka.Actions.Server do
   # a run that was in flight when the previous node died is closed as aborted and reported: never re-run
   defp recover(st) do
     open = Enum.filter(st.runs, &(&1["state"] == "running"))
+
+    # A run that handed its outcome over before the root stopped (a hot reload falling back to a restart writes
+    # {"state":"restarting"} to POLIANKA_ACTION_RESULT, and a detached finisher writes the verdict) is followed
+    # to its end instead of being reported as aborted.
+    {handoff, open} = Enum.split_with(open, &(read_result(&1) != nil))
+
+    st =
+      Enum.reduce(handoff, st, fn r, st ->
+        Process.send_after(self(), {:poll_result, r["id"], System.monotonic_time(:millisecond) + st.handoff_wait_ms}, st.handoff_poll_ms)
+        %{st | live: Map.put(st.live, r["name"], r["id"])}
+      end)
 
     st =
       Enum.reduce(open, st, fn r, st -> abort_run(st, r, "#{r["summary"]} ✗ aborted (the root restarted mid-run; state unknown)") end)
@@ -719,7 +732,7 @@ defmodule Polianka.Actions.Server do
     d = st.deps
     cwd = Path.expand(decl.cwd, st.repo)
 
-    pid = spawn_link(Polianka.Actions.Job, :run, [me, id, decl, values, %{log: log, header: header, cwd: cwd, env: d.env.(), exec: d.exec, sleep: d.sleep, now: d.now_ms}])
+    pid = spawn_link(Polianka.Actions.Job, :run, [me, id, decl, values, %{log: log, header: header, cwd: cwd, env: d.env.() ++ [{"POLIANKA_ACTION_RESULT", result_path(log)}], exec: d.exec, sleep: d.sleep, now: d.now_ms}])
 
     mref = Process.monitor(pid)
 
@@ -766,6 +779,32 @@ defmodule Polianka.Actions.Server do
   end
 
   def handle_info(:release_held, st), do: {:noreply, release_held(st)}
+
+  def handle_info({:poll_result, id, deadline}, st) do
+    r = run_by_id(st, id)
+
+    cond do
+      r == nil or r["state"] != "running" ->
+        {:noreply, st}
+
+      true ->
+        case read_result(r) do
+          {:done, res} ->
+            decl = read(st).actions[r["name"]] || %{name: r["name"], health: nil, restart_root: false, restart_hosts: "none"}
+            append_out(r)
+            {:noreply, finish(st, id, decl, res)}
+
+          _ ->
+            if System.monotonic_time(:millisecond) < deadline do
+              Process.send_after(self(), {:poll_result, id, deadline}, st.handoff_poll_ms)
+              {:noreply, st}
+            else
+              st = abort_run(st, r, "#{r["summary"]} ✗ aborted (the restart it started never reported back; state unknown)")
+              {:noreply, drain(%{st | live: Map.delete(st.live, r["name"])} |> save(), r["name"])}
+            end
+        end
+    end
+  end
   def handle_info(_, st), do: {:noreply, st}
 
   @impl true
@@ -927,4 +966,39 @@ defmodule Polianka.Actions.Server do
   defp trunc(s, n), do: if(String.length(s) > n, do: String.slice(s, 0, n - 1) <> "…", else: s)
 
   defp default_deps, do: Polianka.Actions.Defaults.deps()
+
+  # ------------------------------------------------------------------ handed-over outcomes (restart path)
+
+  @doc false
+  def result_path(log), do: String.replace_suffix(log, ".log", ".result.json")
+
+  # nil: no handover; :pending: the outcome comes later; {:done, res}: the finisher's verdict as a runner result
+  @doc false
+  def read_result(%{"log" => log}) when is_binary(log) do
+    with {:ok, bin} <- File.read(result_path(log)),
+         {:ok, %{} = m} <- (try do {:ok, JSON.decode!(bin)} rescue _ -> :error end) do
+      case m do
+        %{"state" => "done"} ->
+          ok = m["ok"] == true
+          ms = if is_integer(m["ms"]), do: m["ms"], else: 0
+          step = %{step: "restart", ok: ok, ms: ms, note: m["line"] || "finished after the node restart"}
+          {:done, %{ok: ok, outcome: if(ok, do: "ok", else: "failed"), failed_at: if(ok, do: nil, else: "run"), steps: [step], previous_ref: nil, ms: ms}}
+
+        %{"state" => _} -> :pending
+        _ -> nil
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  def read_result(_), do: nil
+
+  defp append_out(%{"log" => log}) do
+    case File.read(result_path(log) <> ".out") do
+      {:ok, out} -> append_log(log, String.trim_trailing(out))
+      _ -> :ok
+    end
+  end
+
 end

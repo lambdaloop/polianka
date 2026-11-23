@@ -32,7 +32,7 @@ defmodule Polianka.ActionsRunnerTest do
         extra
       )
 
-    {:ok, pid} = Server.start_link(repo: dir, rt_dir: Path.join(dir, "rt"), dev_dir: Path.join(dir, "dev"), root_sid: "root", deps: deps)
+    {:ok, pid} = Server.start_link(repo: dir, rt_dir: Path.join(dir, "rt"), dev_dir: Path.join(dir, "dev"), root_sid: "root", deps: deps, handoff_poll_ms: 100)
     pid
   end
 
@@ -239,6 +239,34 @@ defmodule Polianka.ActionsRunnerTest do
     wait_note("s1", ~r/✓ done/)
     assert {:ok, %{details: %{"run" => ^id}}} = Server.request(s, "s1", %{"name" => "echo"}, "call-1")
     assert length(Server.snapshot(s).runs) == 1
+  end
+
+  test "a run that handed its outcome over (hot reload falling back to a restart) reports the finisher's verdict after the root restart", %{tmp_dir: dir} do
+    hub(dir, %{"reload" => %{"run" => "sleep 30", "approve" => "auto"}})
+    me = self()
+
+    s = start(dir, %{exec: fn _argv, o ->
+      {_, res} = List.keyfind(o.env, "POLIANKA_ACTION_RESULT", 0)
+      File.write!(res, ~s({"state":"restarting","at":"x"}))
+      send(me, {:executing, res}); Process.sleep(:infinity)
+    end})
+
+    {:ok, %{details: %{"run" => id}}} = Server.request(s, "s1", %{"name" => "reload"})
+    assert_receive {:executing, res}, 5_000
+    assert res == Path.join([dir, "dev/actions", id <> ".result.json"])
+    Process.unlink(s)
+    Process.exit(s, :kill)
+
+    s2 = start(dir)
+    Process.sleep(300)
+    assert [%{"state" => "running"}] = Server.snapshot(s2).runs
+    File.write!(res <> ".out", "healthy: http://127.0.0.1:8442/health")
+    File.write!(res, ~s({"state":"done","ok":true,"ms":4200,"line":"restarted on the new release, healthy"}))
+    t = wait_note("s1", ~r/reload/)
+    assert t =~ "✓ done"
+    refute t =~ "aborted"
+    assert [%{"state" => "done", "outcome" => "ok"}] = Server.snapshot(s2).runs
+    assert File.read!(Path.join([dir, "dev/actions", id <> ".log"])) =~ "healthy: http://127.0.0.1:8442/health"
   end
 
   test "restart mid-run: aborted with state unknown, never re-run", %{tmp_dir: dir} do

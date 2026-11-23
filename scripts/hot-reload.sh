@@ -37,7 +37,21 @@ log() { echo "[hot-reload $(date -u +%H:%M:%SZ)] $*" | tee -a "$HR_LOG"; }
 restart() {
   log "restart needed: $*"
   if [ $no_restart = 1 ] || [ $check = 1 ] || [ -n "$dry_events" ]; then exit 3; fi
-  exec "$ROOT/scripts/restart.sh"
+  # The restart stops the node that runs this script as an action (its output pipe goes away with it), so the
+  # restart and its verdict run detached in restart-finish.sh: it writes the final healthy/failed line to this
+  # log and, for an action, the result file the actions server reads after the node is back (POLIANKA_ACTION_RESULT).
+  local res=${POLIANKA_ACTION_RESULT:-$ROOT/var/restart-result.$$.json}
+  printf '{"state":"restarting","at":"%s"}\n' "$(date -u +%FT%TZ)" > "$res.tmp" && mv -f "$res.tmp" "$res"
+  setsid -f bash "$ROOT/scripts/restart-finish.sh" "$HR_LOG" "$res" < /dev/null > /dev/null 2>&1
+  local i
+  for i in $(seq 1 300); do
+    if grep -q '"state":"done"' "$res" 2>/dev/null; then
+      if grep -q '"ok":true' "$res"; then echo "restarted: healthy"; exit 0; fi
+      echo "restart failed: see $HR_LOG" >&2; exit 1
+    fi
+    sleep 1
+  done
+  echo "restart: no verdict after 300 s (see $HR_LOG)" >&2; exit 1
 }
 
 # Post-load watch: every WATCH_STEP s ask the node for its verdict (with our /health probe), restart on the first bad one.
