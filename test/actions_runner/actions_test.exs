@@ -111,7 +111,7 @@ defmodule Polianka.ActionsRunnerTest do
     assert_receive {:post, %{"level" => "milestone", "attachments" => [%{"caption" => "log " <> ^id}]}, "s1"}
     log = File.read!(Path.join([dir, "dev/actions", id <> ".log"]))
     assert log =~ "# echo hi · requested by worker-1 (build) · approved: auto"
-    assert log =~ "restart_hosts=all: no-op"
+    assert log =~ "restart_hosts=all: session daemons swap to the new binary when idle"
     assert [%{"state" => "done", "outcome" => "ok"}] = Server.snapshot(s).runs
   end
 

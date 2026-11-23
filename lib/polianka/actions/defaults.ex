@@ -11,6 +11,7 @@ defmodule Polianka.Actions.Defaults do
   def note(_sid, _text, _wake), do: :ok
   def manager_line(_sid, _text), do: :ok
   def post(_attrs, _sid), do: nil
+  def restart_root(_sid, _why), do: :ok
   def who(_sid), do: nil
   @doc "Open grants from the edge projection of `grant.changed` events (`Polianka.Broker.Grants`)."
   def grants, do: Polianka.Broker.Grants.list()
@@ -39,6 +40,7 @@ defmodule Polianka.Actions.Defaults do
       note: &__MODULE__.note/3,
       manager_line: &__MODULE__.manager_line/2,
       post: &__MODULE__.post/2,
+      restart_root: &__MODULE__.restart_root/2,
       who: &__MODULE__.who/1,
       grants: &__MODULE__.grants/0,
       create_grant: &__MODULE__.create_grant/1,
