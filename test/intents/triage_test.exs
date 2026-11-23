@@ -56,4 +56,15 @@ defmodule Polianka.Intents.TriageTest do
     refute Triage.retry_card?(%{"status" => "idle", "status_reason" => "root_crash", "start_failed" => true})
     assert Triage.retry_card?(%{"status" => "paused", "status_reason" => "root_crash", "was" => "working", "start_failed" => true})
   end
+
+  describe "session_action with outstanding facts" do
+    test "in-process work resumes, a watch keeps it idle, Lili-stopped is left idle" do
+      base = %{"status" => "paused", "status_reason" => "root_exit"}
+      assert Polianka.Intents.Triage.session_action(Map.put(base, "facts", %{"jobs" => ["j1"]})) == :continue
+      assert Polianka.Intents.Triage.session_action(Map.put(base, "facts", %{"watches" => ["ci"]})) == :idle
+      assert Polianka.Intents.Triage.session_action(Map.put(base, "facts", %{"watches" => [%{"name" => "g", "hard" => true}]})) == :leave_idle
+      assert Polianka.Intents.Triage.session_action(Map.put(base, "facts", %{"jobs" => ["j"], "stoppedByLili" => true})) == :leave_idle
+      assert Polianka.Intents.Triage.session_action(Map.put(base, "facts", %{})) == :leave_idle
+    end
+  end
 end

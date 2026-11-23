@@ -111,13 +111,19 @@ defmodule Polianka.Intents.Triage do
   def session_action(s) do
     status = s["status"]
     reason = s["status_reason"]
-    outstanding? = s["outstanding"] == true or (s["pending_inputs"] || []) != []
+    # TS root.ts recovery: outstanding work (Root.Outstanding over the session's facts) decides
+    facts = s["facts"]
+    v = if is_map(facts), do: Polianka.Root.Outstanding.outstanding_work(facts), else: %{resume: false, excluded: nil}
+    in_process? = is_map(facts) and Polianka.Root.Outstanding.in_process_work(facts)
+    outstanding? = s["outstanding"] == true or (s["pending_inputs"] || []) != [] or v.resume
 
     cond do
       status in ~w(complete completed done stopped removed) -> :none
       s["completing"] == true -> :none
       status == "paused" and reason not in ["root_exit", "root_crash"] -> :none
+      v.excluded == "lili_stopped" and (s["pending_inputs"] || []) == [] -> :leave_idle
       s["mid_turn"] == true or s["was"] in ["working", "running"] -> :continue
+      v.resume and in_process? -> :continue
       outstanding? -> :idle
       true -> :leave_idle
     end
