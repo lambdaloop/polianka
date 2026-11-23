@@ -747,6 +747,7 @@ defmodule Polianka.Session.Server do
                           "inflight" => length(Map.get(d, :inflight, [])), "id" => "#{info.jsid}:recovery:#{d.turns}"}),
           else: d
     d = d |> Map.put(:interrupted, nil) |> Map.put(:clean_exit, false) |> Map.delete(:save_req) |> mark_saved()
+    d = adopt_check(d, saved)
     write_state(d, state)
     if state == :idle, do: kick_follow_up(d), else: {:next_state, state, d}
   end
@@ -982,6 +983,14 @@ defmodule Polianka.Session.Server do
   end
   # the reply was too big to read (Conn dropped it): treat a dropped recovery
   # history as an error and forget a dropped foreign-prompt history request
+  # an adopted session's first history: resume a last turn that failed under the TS host
+  defp frame(%{"ev" => ev_name, "reply_to" => r} = ev, st, d) when r != nil and ev_name in ["history", "error", "frame_dropped"] and r == :erlang.map_get(:adopt_req, d) do
+    d = d |> Map.put(:adopt_req, nil) |> Map.put(:adopt_checked, true)
+    d = if ev_name == "history" and unanswered?(ev["messages"] || []),
+          do: %{d | follow_ups: :queue.in(%{"text" => @adopt_resume, "actor" => "system", "resume" => true}, d.follow_ups)},
+          else: d
+    if st == :idle, do: kick_follow_up(d), else: (write_state(d, st); {:keep_state, d})
+  end
   defp frame(%{"ev" => "frame_dropped", "reply_to" => r} = ev, st, d) when r != nil do
     cond do
       r == Map.get(d, :recover_req) -> frame(%{ev | "ev" => "error"}, st, d)
@@ -1230,6 +1239,34 @@ defmodule Polianka.Session.Server do
       do: d, else: d |> Map.put(:foreign_turn, true) |> request_history()
   end
   defp foreign_activity(d, _ev, _st), do: d
+
+  @adopt_resume "[polianka] Your session moved to the Elixir hub. Your last turn ended without a reply (it failed or was cut off); continue where you left off."
+
+  # once per adopted session: read its history and resume a turn the TS host left unanswered
+  @doc false
+  def adopt_check(d, saved) do
+    checked = saved["adopt_checked"] == true or Map.get(d, :adopt_checked) == true
+    d = Map.put(d, :adopt_checked, checked)
+    if d.adopted and not checked and d.conn != nil and is_binary(d.jsid) do
+      case Conn.request(d.conn, %{req: "get_history", session_id: d.jsid}) do
+        {:ok, id} -> Map.put(d, :adopt_req, id)
+        _ -> d
+      end
+    else
+      d
+    end
+  catch
+    :exit, _ -> d
+  end
+
+  @doc false
+  # the last user/assistant message is the user's: the turn never got its reply
+  def unanswered?(msgs) do
+    case msgs |> Enum.filter(&(is_map(&1) and &1["role"] in ["user", "assistant"])) |> List.last() do
+      %{"role" => "user"} -> true
+      _ -> false
+    end
+  end
 
   defp request_history(%{conn: c, jsid: j} = d) when c != nil and is_binary(j) do
     case Conn.request(c, %{req: "get_history", session_id: j}) do
@@ -1546,7 +1583,7 @@ defmodule Polianka.Session.Server do
       cost: cost_state(Map.get(d, :turn)),
       inflight: Map.get(d, :inflight, []), errored_attempts: Map.get(d, :errored_attempts, 0),
       interrupted: Map.get(d, :interrupted), clean: Map.get(d, :clean_exit, false),
-      seen_cmds: Map.get(d, :seen_cmds, [])
+      seen_cmds: Map.get(d, :seen_cmds, []), adopt_checked: Map.get(d, :adopt_checked)
     })
     f = state_file(d)
     tmp = "#{f}.#{System.unique_integer([:positive])}.tmp"
