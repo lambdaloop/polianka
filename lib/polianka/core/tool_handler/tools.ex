@@ -266,10 +266,15 @@ defmodule Polianka.Core.ToolHandler.Tools do
         a = a |> Map.put("model", model) |> Map.put("thinking", a["thinking"] || thinking)
         name = a["name"] || "child-#{String.slice(ctx.key, -6, 6)}"
         human_start = ctx[:actor] == "human" and truthy?(a["start"])
+        # Option E (#7): what the task mentions beyond the planned access, warned once at spawn
+        cov = Polianka.Core.ToolHandler.Coverage.uncovered(a["task"], plan.access, spawn_root(ctx))
+        a = if cov != [], do: Map.put(a, "not_covered", cov), else: a
 
-        case open_proposal(ctx, a["name"]) do
+        with_coverage(cov, case open_proposal(ctx, a["name"]) || same_task_proposal(ctx, a) do
           # G31/C52 (proposals.ts): a respawn on an open proposal's name starts, cancels or revises it
+          # (Option E / review M3: an unnamed re-proposal of the same task revises it too)
           %{} = prop ->
+            name = prop["name"] || name
             cond do
               truthy?(a["cancel"]) and ctx[:actor] == "human" -> cancel_proposal(ctx, prop, "cancelled")
               truthy?(a["start"]) and ctx[:actor] != "human" -> {:error, "hub_spawn: not_started: only Lili starts a session (the start card for #{name} is with her)"}
@@ -283,7 +288,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
               {:ok, _via} -> launch(ctx, a, plan, name, nil)
               {:card, reasons} -> propose(ctx, a, plan, name, nil, reasons)
             end
-        end
+        end)
     end
   end
 
@@ -292,7 +297,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   # the edge, restart with the new profile at the turn boundary) is the edge runtime's job
   @net_rank %{"off" => 0, "hub-only" => 1, "on" => 2}
   @request_options [
-    %{"id" => "allow", "label" => "Allow", "description" => "added; the session restarts with it at the end of its turn"},
+    %{"id" => "allow", "label" => "Allow", "description" => "added; applies at the session's next tool call"},
     %{"id" => "deny", "label" => "Deny", "description" => "the session is told no and continues without it"},
     %{"id" => "edit", "label" => "Edit", "description" => "allow your edited access instead"}
   ]
@@ -315,8 +320,10 @@ defmodule Polianka.Core.ToolHandler.Tools do
         lines = add_lines(cur, add)
         cond do
           lines == [] -> ok([], "Already within your access (#{Polianka.Root.Access.access_line(cur)}); nothing to request.", %{"noop" => true})
-          open && open["access"]["proposed"] == merge_access(cur, add) ->
-            ok([], "Access request #{open["id"]} is already with Lili; wait for her answer.", %{"ask" => open["id"], "duplicate" => true})
+          # Option E: an identical (or narrower) ask attaches to the open card; a wider one replaces it below
+          open && add_lines(open["access"]["proposed"] || %{}, add) == [] ->
+            ok([], "Access request #{open["id"]} (#{Enum.join(open["access"]["lines_add"] || open["access"]["lines"] || [], ", ")}) already covers this and is with Lili; wait for her answer.",
+               %{"ask" => open["id"], "duplicate" => true})
           true -> access_card(ctx, me, name, cur, add, open, why, a["meanwhile"])
         end
     end
@@ -1179,7 +1186,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
         word = if o == "edit", do: "allowed (edited)", else: "allowed"
         line = Polianka.Root.Access.access_line(next || %{})
         {:allow, next,
-         "[polianka access] Lili #{word} request #{id}. Your access now: #{line}. Your session restarted with it; re-run what was blocked.",
+         "[polianka] access granted: #{line} (applies now). Lili #{word} request #{id}; your sandbox was restarted with it at this tool call. Re-run what was blocked and continue.",
          "[polianka access] Lili allowed #{name}'s access request #{id}: #{line}."}
       _ ->
         quote_ = if is_binary(text) and String.trim(text) != "", do: ": \"#{String.trim(text)}\"", else: ""
@@ -1722,10 +1729,31 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp open_proposal(ctx, n),
     do: Db.first(ctx.proj, "proposals", &(&1["kind"] == "session" and &1["state"] == "open" and &1["name"] == n and &1["topic"] in [ctx.topic, nil]))
 
+  defp with_coverage([], r), do: r
+  defp with_coverage(cov, {:ok, evs, %{"text" => t, "details" => d} = res}),
+    do: {:ok, evs, %{res | "text" => t <> " Warning: " <> Polianka.Core.ToolHandler.Coverage.warning(cov), "details" => Map.put(d || %{}, "not_covered", cov)}}
+  defp with_coverage(_, r), do: r
+
+  defp spawn_root(ctx), do: g(Db.get(ctx.proj, "topics", ctx.topic), "folder") || ctx.cwd
+
+  # an unnamed hub_spawn whose task matches an open proposal of the same parent: the same session
+  # re-proposed (e.g. after an access edit), so it revises that card instead of adding one
+  defp same_task_proposal(ctx, a) do
+    task = norm_task(a["task"])
+    if blank?(a["name"]) and task != "" do
+      Db.first(ctx.proj, "proposals", &(&1["kind"] == "session" and &1["state"] == "open" and &1["node"] == ctx.session and
+        &1["topic"] in [ctx.topic, nil] and norm_task(g(&1["body"], "task_md")) == task))
+    end
+  end
+
+  defp norm_task(t) when is_binary(t), do: t |> String.downcase() |> String.split() |> Enum.join(" ")
+  defp norm_task(_), do: ""
+
   defp proposal_body(a, plan, name) do
     %{"task_md" => a["task"], "model" => a["model"], "thinking" => a["thinking"], "mode" => plan.mode, "role" => plan.role,
       "access" => plan.access, "done_when" => a["done_when"], "title" => a["title"] || name, "effort" => a["effort"],
       "context" => a["context"], "harness" => a["harness"], "host" => a["host"], "waiting_on" => a["waiting_on"]}
+    |> then(&if(a["not_covered"], do: Map.put(&1, "not_covered", a["not_covered"]), else: &1))
   end
 
   @start_options [%{"id" => "start", "label" => "Start"}, %{"id" => "edit", "label" => "Edit"}, %{"id" => "cancel", "label" => "Cancel"}]
@@ -1742,7 +1770,8 @@ defmodule Polianka.Core.ToolHandler.Tools do
     ask = %{"id" => id, "node" => ctx.session, "session" => ctx.session, "status" => "open", "created_at" => ctx.ts, "kind" => "question",
             "takeaway" => if(failed, do: "#{name} failed to start", else: "start #{name}?"),
             "body" => head <> "\n\n" <> trunc(to_string(body["task_md"] || ""), 600) <> "\n\nAccess: #{Polianka.Root.Access.access_line(acc)}" <>
-              if(reasons not in [nil, []], do: "\n\nNeeds you because: " <> Enum.join(List.wrap(reasons), "; "), else: ""),
+              if(reasons not in [nil, []], do: "\n\nNeeds you because: " <> Enum.join(List.wrap(reasons), "; "), else: "") <>
+              if(body["not_covered"] not in [nil, []], do: "\n\n⚠ " <> Polianka.Core.ToolHandler.Coverage.warning(body["not_covered"]), else: ""),
             "options" => opts, "blocking" => false, "allow_free_text" => not is_binary(failed), "irreversible_class" => "access",
             "auto_assume" => false, "access" => access}
     {id, ev(ctx, n, "ask.created", ask, ask["takeaway"])}

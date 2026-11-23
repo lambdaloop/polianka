@@ -132,12 +132,18 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
       assert "session.access_proposed" in Enum.map(events(store), & &1["type"])
       # the same request again: already with Lili
       r2 = call(h, 3, "hub_access_request", %{"access" => %{"write" => ["src/**"], "commit" => true}, "why" => "again"}, kid)
-      assert r2["text"] =~ "is already with Lili"
+      assert r2["text"] =~ "already covers this and is with Lili"
       # a wider one merges into a new card and cancels the old
       r3 = call(h, 4, "hub_access_request", %{"network" => "on", "jobs" => true, "why" => "and jobs"}, kid)
       assert r3["ok"]
       assert Db.get(proj(h), "asks", ask["id"])["status"] == "cancelled"
       assert Db.get(proj(h), "asks", "a_" <> String.downcase(req(4)))["access"]["lines_add"] == ["+ writes src/**", "+ commits", "+ jobs"]
+      # a narrower one attaches to the open card: no new card
+      n = length(Db.all(proj(h), "asks"))
+      r5 = call(h, 5, "hub_access_request", %{"write" => ["src/**"], "why" => "subset"}, kid)
+      assert r5["text"] =~ "already covers this"
+      assert inspect(r5) =~ "a_" <> String.downcase(req(4))
+      assert length(Db.all(proj(h), "asks")) == n
     end
 
     test "refusals: manager, missing why, nothing new", %{h: h} do
@@ -162,7 +168,8 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
       assert Enum.any?(msgs, &(&1["session"] == @root and &1["rpc"]["message"] =~ "Lili denied kid's access request"))
       assert {:allow, next, stext} = Tools.access_answered(proj(h), @topic, ask, %{"option" => "allow"}, "2024-11-20T02:00:00Z")
       assert next["write"] == ["src/**"]
-      assert stext =~ "Lili allowed request #{ask["id"]}. Your access now: writes: src/**"
+      assert stext =~ "[polianka] access granted: writes: src/**"
+      assert stext =~ "(applies now). Lili allowed request #{ask["id"]}"
       assert {:allow, %{"write" => ["x"]}, _} = Tools.access_answered(proj(h), @topic, ask, %{"option" => "edit", "access" => %{"write" => ["x"]}}, "t")
     end
   end

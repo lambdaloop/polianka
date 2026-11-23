@@ -164,6 +164,15 @@ defmodule Polianka.Session.Server do
   @doc "J36: mark the session on hold (autonomy hold): its gate and custom tools refuse until released."
   def set_held(id, held?) when is_boolean(held?), do: :gen_statem.cast(via(id), {:set_held, held?})
 
+  @doc """
+  Option E: apply `mfa` ({m, f, args}, applied as is) at the next tool-call boundary: at once
+  (`:now`, the caller acts) when no tool call is in flight, else after the in-flight calls return
+  or when the next gated call arrives (that gate is held: the restart re-issues it). `:pending`
+  means the session applies it. The MFA lives in the session state (no closures).
+  """
+  def at_tool_boundary(id, {m, f, a} = mfa) when is_atom(m) and is_atom(f) and is_list(a),
+    do: :gen_statem.call(via(id), {:at_tool_boundary, mfa}, 5_000)
+
   @doc "Owner token for this session: 32 random chars, persisted in the session home."
   def owner_token(home) do
     f = Path.join(home, "polianka-owner-token")
@@ -462,6 +471,12 @@ defmodule Polianka.Session.Server do
 
   def handle_event(:cast, {:set_held, h}, _st, d), do: {:keep_state, Map.put(d, :on_hold, h)}
 
+  def handle_event({:call, from}, {:at_tool_boundary, mfa}, st, d) do
+    if st in [:working, :waiting_ask] and tools_in_flight(d) > 0,
+      do: {:keep_state, Map.put(d, :boundary, mfa), [{:reply, from, :pending}]},
+      else: {:keep_state_and_data, [{:reply, from, :now}]}
+  end
+
   def handle_event({:call, from}, {:note_human, text}, _st, d) do
     h = %{"text" => Polianka.Tools.HumanInput.norm(Polianka.ContextRef.strip(text)), "at" => System.system_time(:millisecond)}
     {:keep_state, Map.put(d, :last_human, h), [{:reply, from, :ok}]}
@@ -517,10 +532,11 @@ defmodule Polianka.Session.Server do
     d = note_tool(%{d | events: d.events + 1}, ev) |> foreign_activity(ev, st) |> demote_steers(ev) |> turn_notes(ev) |> track_turn_end(ev, st)
     d = if Map.get(d, :stalled), do: d |> Map.put(:stalled, false) |> fanout(%{"ev" => "stream_resumed"}), else: d
     case frame(ev, st, d) do
-      {:keep_state, d2} -> {:keep_state, d2, continue_timer(d2, ev) ++ stall_timer(st)}
-      {:next_state, s2, d2} -> {:next_state, s2, d2, continue_timer(d2, ev) ++ stall_timer(s2)}
+      {:keep_state, d2} -> d2 = boundary_check(d2, ev); {:keep_state, d2, continue_timer(d2, ev) ++ stall_timer(st)}
+      {:next_state, s2, d2} -> d2 = boundary_check(d2, ev); {:next_state, s2, d2, continue_timer(d2, ev) ++ stall_timer(s2)}
     end
   end
+
 
   # B24: no frame from jcode for :session_stall_ms during a turn: the stream is flagged stalled
   # (live stream_stalled event, info stalled: true) until the next frame
@@ -894,6 +910,11 @@ defmodule Polianka.Session.Server do
     Conn.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: "", error: @hold_tool})
     {:keep_state, d}
   end
+
+  # Option E: a restart for new access is due at this boundary: hold the gate (no reply); the
+  # restart ends this daemon and the resumed turn re-issues the call under the new sandbox
+  defp frame(%{"ev" => "tool_call", "name" => "jcode_tool_gate"}, _st, d) when is_map_key(d, :boundary) and :erlang.map_get(:boundary, d) != nil,
+    do: {:keep_state, d}
 
   defp frame(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => cid, "input" => inp}, _st, d) do
     t0 = System.monotonic_time(:microsecond)
@@ -1521,6 +1542,29 @@ defmodule Polianka.Session.Server do
   rescue
     _ -> :ok
   end
+
+  # Option E: a pending tool-boundary action fires once the in-flight tool calls have returned
+  # (or the turn ended); a gate call while it is pending fires it too (the gate is held, see frame/3)
+  @boundary_ends ~w(turn_done turn_failed turn_stopped)
+  defp boundary_check(d, %{"ev" => e} = ev) do
+    gate? = e == "tool_call" and ev["name"] == "jcode_tool_gate"
+    if Map.get(d, :boundary) != nil and (gate? or e in @boundary_ends or (e == "tool_done" and tools_in_flight(d) == 0)),
+      do: fire_boundary(d), else: d
+  end
+  defp boundary_check(d, _), do: d
+
+  defp fire_boundary(d) do
+    {{m, f, a}, d} = Map.pop(d, :boundary)
+    try do
+      apply(m, f, a)
+    catch
+      k, e -> Logger.warning("session #{d.id}: tool-boundary action failed: #{inspect({k, e}, limit: 10)}")
+    end
+    d
+  end
+
+  # tool calls started and not yet returned (the gate's own call is not one)
+  defp tools_in_flight(d), do: Enum.count(d.tool_in, fn {_, t} -> t.name != "jcode_tool_gate" end)
 
   # Collect a tool call's name and input (tool_start / tool_input_delta / tool_call) for tool_done.
   @tool_in_cap 65_536

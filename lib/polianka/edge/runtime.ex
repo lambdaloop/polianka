@@ -1333,9 +1333,25 @@ defmodule Polianka.Edge.Runtime do
     # cut by the restart is resumed with the grant note); other changes wait for the turn to end
     wait = if st.sessions[sid]["access_now"] == true, do: 0, else: st.o[:restart_wait_ms] || 6 * 3_600_000
     deadline = System.monotonic_time(:millisecond) + wait
-    run(st, fn -> wait_idle(m, sid, every, deadline); send(me, {:access_restart, sid}) end)
+    if st.sessions[sid]["access_boundary"] == true and boundary_api?(m) do
+      # Option E: an allowed request applies at the next tool call: the session fires
+      # boundary_reached/2 once the running tool calls return (a cap bounds a long tool)
+      cap = st.o[:boundary_wait_ms] || 30 * 60_000
+      run(st, fn ->
+        r = try do m.at_tool_boundary(sid, {__MODULE__, :boundary_reached, [me, sid]}) catch _, _ -> :now end
+        if r == :pending, do: Process.send_after(me, {:access_restart, sid}, cap), else: send(me, {:access_restart, sid})
+      end)
+    else
+      run(st, fn -> wait_idle(m, sid, every, deadline); send(me, {:access_restart, sid}) end)
+    end
     st
   end
+
+  defp boundary_api?(m), do: Code.ensure_loaded?(m) and function_exported?(m, :at_tool_boundary, 2)
+
+  @doc false
+  # the session reached a tool-call boundary with an access restart pending (an MFA it holds)
+  def boundary_reached(rt, sid), do: send(rt, {:access_restart, sid})
 
   defp wait_idle(m, sid, every, deadline) do
     case safe_info(m, sid) do
@@ -1353,7 +1369,7 @@ defmodule Polianka.Edge.Runtime do
         stop_fun(st.o).(sid)
         # the sandbox is fixed when the daemon starts: a session with its own daemon gets a new one
         if own_daemon?(st, s, opts), do: (st.o[:reap] || (&Polianka.Jcode.Daemon.reap/1)).(opts[:run])
-        st = update(st, sid, %{"access_pending_restart" => false, "access_now" => nil})
+        st = update(st, sid, %{"access_pending_restart" => false, "access_now" => nil, "access_boundary" => nil})
         s = st.sessions[sid]
         start = start_fun(st.o)
         texts = s["after_restart"] || []
@@ -1468,7 +1484,7 @@ defmodule Polianka.Edge.Runtime do
     m = mod(st)
     case Polianka.Core.ToolHandler.Tools.access_answer(ask, ans) do
       {:allow, next, stext, mtext} when is_map(next) ->
-        st = update(st, sid, %{"after_restart" => (st.sessions[sid]["after_restart"] || []) ++ [stext], "access_now" => true})
+        st = update(st, sid, %{"after_restart" => (st.sessions[sid]["after_restart"] || []) ++ [stext], "access_now" => true, "access_boundary" => true})
         {_, st} = apply_cmd("set_access", Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => next}}), st)
         st = if st.sessions[sid]["access_pending_restart"] == true, do: st, else: deliver_after_restart(st, sid)
         run(st, fn -> Polianka.Edge.Runtime.HostDeps.manager_line(sid, mtext) end)
