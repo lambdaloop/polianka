@@ -67,4 +67,16 @@ defmodule PoliankaWeb.NotesHarnessTest do
     end
     assert render(@bg_fail) =~ "mnr-err"
   end
+  test "a batch of queued hub notices is all notes; Lili's paragraph stays a bubble" do
+    batch = "✔ parity-recheck complete\n\n✔ msg-latency complete: done\n\n" <>
+      ~s<[polianka] message from polianka-elixir (reply with hub_send to "polianka-elixir"):\nComplete gate fixed.\n\nSecond paragraph.>
+    {notes, rest} = Notes.harness_split(batch)
+    assert rest == ""
+    assert [%{k: "session"}, %{k: "session"}, %{label: label}] = notes
+    assert label =~ "polianka-elixir"
+    html = render(batch)
+    refute html =~ ~s(class="entry user")
+    assert {[%{k: "session"}], "please look at this"} = Notes.harness_split("✔ x complete\n\nplease look at this")
+    assert render("✔ x complete") =~ "entry mnr"
+  end
 end

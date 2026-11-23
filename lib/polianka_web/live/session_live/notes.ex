@@ -142,9 +142,52 @@ defmodule PoliankaWeb.SessionLive.Notes do
     rest = String.trim(rest)
 
     case harness_view(rest) do
-      nil -> {rems, rest}
+      nil -> split_batch(rems, rest)
       hv -> {rems ++ [hv], ""}
     end
+  end
+
+  # jcode joins messages queued while the session was busy with blank lines, so one user row can
+  # carry several hub notices ("✔ x complete", "[polianka] message from …") and maybe Lili's text.
+  # Each notice becomes a note; only the human paragraphs stay a user bubble.
+  defp split_batch(rems, rest) do
+    segs = batch_segments(rest)
+
+    if length(segs) < 2 do
+      {rems, rest}
+    else
+      {notes, human} =
+        Enum.reduce(segs, {[], []}, fn seg, {ns, hs} ->
+          case harness_view(seg) do
+            nil -> {ns, hs ++ [seg]}
+            hv -> {ns ++ [hv], hs}
+          end
+        end)
+
+      {rems ++ notes, Enum.join(human, "\n\n")}
+    end
+  end
+
+  @notice_start ~r/^(?:[✔↺] \S+ (?:complete|reopened)\b|\[polianka[^\]]*\]|\[from [^\]\n]+\]|Agent \S+ finished their work|🐝 \*\*Swarm await|\*\*Background task\*\*|(?:DM|Broadcast|Message) from \S+|<system-reminder>)/u
+
+  # notices whose body may run over several paragraphs
+  @body_notice ~r/^(?:\[polianka\] (?:message|report) from |\[from |(?:DM|Broadcast|Message) from )/u
+
+  @doc false
+  # Paragraphs; a paragraph that doesn't start a notice belongs to the one before it (a notice body
+  # may contain blank lines).
+  def batch_segments(text) do
+    text
+    |> String.split(~r/\n\s*\n/u)
+    |> Enum.reduce([], fn para, acc ->
+      p = String.trim(para)
+
+      cond do
+        p == "" -> acc
+        acc == [] or Regex.match?(@notice_start, p) or not Regex.match?(@body_notice, List.last(acc)) -> acc ++ [p]
+        true -> List.update_at(acc, -1, &(&1 <> "\n\n" <> p))
+      end
+    end)
   end
 
   defp take_reminders(text, acc) do
@@ -243,6 +286,11 @@ defmodule PoliankaWeb.SessionLive.Notes do
             _ -> {"note", "◈", "polianka"}
           end
         minor(k, icon, label, preview(body, 1, 160), t)
+
+      # hub session deltas: "✔ name complete[: outcome]", "↺ name reopened"
+      m = not String.contains?(t, "\n\n") && Regex.run(~r/^([✔↺]) (\S+) (complete|reopened)\b:?\s*(.*)/su, t) ->
+        [_, icon, who, what, rest] = m
+        minor("session", icon, "session", "#{who} #{what}" <> if(rest != "", do: " · " <> preview(rest, 1, 140), else: ""), t)
 
       String.starts_with?(t, "[lane updated by coordinator]") ->
         minor("todo", "☐", "lane updated", preview(String.replace_prefix(t, "[lane updated by coordinator]", ""), 1, 140), t)
