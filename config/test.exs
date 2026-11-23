@@ -17,3 +17,6 @@ config :polianka, warm_topics: false,
 
 # sessions are unsandboxed in tests unless a test opts in (sandbox: true / a map)
 config :polianka, sandbox: false, egress: false
+
+# blob GC may trash/delete only in tests; live stays dry-run until Lili approves
+config :polianka, blob_gc_apply: true

@@ -219,3 +219,145 @@ defmodule PoliankaWeb.ReportLivePopTest do
     assert d =~ "tests passed" and d =~ "confidence medium" and d =~ "notes.md" and d =~ "timings"
   end
 end
+
+
+defmodule PoliankaWeb.ReportLiveSeenTest do
+  use ExUnit.Case, async: false
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+  import Phoenix.Component, only: [sigil_H: 2]
+  alias PoliankaWeb.ReportLive.{Model, Seen, Components}
+
+  @endpoint PoliankaWeb.Endpoint
+
+  defmodule Read do
+    def report(_nid) do
+      blk = fn id, kind, body, rev -> %{"session" => "s1", "block_id" => id, "kind" => kind, "body" => body, "rev" => rev, "pos" => 0} end
+
+      {:ok,
+       %{
+         report: %{"session" => "s1", "rev" => 3, "variant" => "full", "title" => "T", "updated_at" => "2026-11-21T10:20:00Z"},
+         blocks: [
+           blk.("c1", "claim", %{"text" => "old finding"}, 1),
+           blk.("c2", "claim", %{"text" => "new finding", "result" => "rx", "confidence" => "high"}, 3),
+           blk.("d1", "decision", %{"title" => "pick a db", "ask" => "a1"}, 3),
+           blk.("x1", "text", %{"md" => "old note"}, 1)
+         ],
+         node: %{"id" => "s1", "name" => "sess", "status" => "idle"},
+         topic: "t1",
+         posts: [
+           %{"id" => "p1", "node" => "s1", "takeaway" => "old post", "level" => "fyi", "created_at" => "2026-11-21T08:00:00Z"},
+           %{"id" => "p2", "node" => "s1", "takeaway" => "fresh post", "level" => "fyi", "created_at" => "2026-11-21T10:00:00Z"}
+         ],
+         results: [],
+         asks: [%{"id" => "a1", "node" => "s1", "takeaway" => "Which db?", "status" => "open", "question" => "Which db?",
+                  "options" => [%{"id" => "pg", "label" => "Postgres"}], "created_at" => "2026-11-21T10:00:00Z"}],
+         revisions: [
+           %{"rev" => 2, "diff_line" => "+x1", "at" => "2026-11-21T09:00:00Z", "changed" => ["x1"],
+             "report" => %{"blocks" => [%{"id" => "x1", "kind" => "text", "md" => "old note"}, %{"id" => "gone1", "kind" => "claim", "text" => "dropped"}]}},
+           %{"rev" => 3, "diff_line" => "+c2 +d1 -gone1", "note" => "found it", "at" => "2026-11-21T10:20:00Z", "changed" => ["c2", "d1"],
+             "report" => %{"blocks" => [%{"id" => "x1", "kind" => "text", "md" => "old note"}, %{"id" => "c2", "kind" => "claim", "text" => "new finding"},
+                                        %{"id" => "d1", "kind" => "decision", "title" => "pick a db"}]}}
+         ]
+       }}
+    end
+  end
+
+  defmodule Acts do
+    def send(nid, text, opts), do: (Kernel.send(:report_test, {:send, nid, text, opts}); {:ok, %{}})
+    def answer_ask(aid, ans, opts), do: (Kernel.send(:report_test, {:answer, aid, ans, opts}); {:ok, %{}})
+    def review_result(rid, st, opts), do: (Kernel.send(:report_test, {:review, rid, st, opts}); {:ok, %{}})
+  end
+
+  setup_all do
+    unless Process.whereis(PoliankaWeb.Endpoint) do
+      Application.put_env(:polianka, PoliankaWeb.Endpoint,
+        Keyword.merge(Application.get_env(:polianka, PoliankaWeb.Endpoint, []), secret_key_base: String.duplicate("k", 64), server: false))
+
+      {:ok, pid} = PoliankaWeb.Endpoint.start_link()
+      Process.unlink(pid)
+      on_exit(fn -> if Process.alive?(pid), do: Supervisor.stop(pid) end)
+    end
+
+    :ok
+  end
+
+  setup do
+    Process.register(self(), :report_test)
+    for {k, v} <- [web_read: Read, web_actions: Acts, report_seen: Seen.Mem, report_seen_ms: 20], do: Application.put_env(:polianka, k, v)
+    Seen.Mem.reset()
+    on_exit(fn -> for k <- [:web_read, :web_actions, :report_seen, :report_seen_ms], do: Application.delete_env(:polianka, k) end)
+    :ok
+  end
+
+  defp open(user \\ "lili"), do: live_isolated(build_conn(), PoliankaWeb.ReportLive, session: %{"nid" => "s1", "user" => user})
+
+  test "nothing is flagged new since a last visit (removed in 97e8e9e)" do
+    {:ok, raw} = Read.report("s1")
+    m = Model.build(raw, "s1", %{rev: 1, at: "2026-11-21T09:30:00Z"})
+    assert m.n_new == 0
+    {:ok, view, html} = open()
+    refute html =~ "since your last visit"
+    refute html =~ "nothing new"
+    send(view.pid, :seen)
+    refute render(view) =~ "since your last visit"
+  end
+
+  test "rev_model: rows, changed, gone, prev/next" do
+    {:ok, raw} = Read.report("s1")
+    h = Model.rev_model(raw.revisions, 3)
+    assert h.prev == 2 and h.next == nil and h.latest == 3 and h.note == "found it"
+    assert Enum.map(h.rows, &{&1.id, &1.chg}) == [{"x1", false}, {"c2", true}, {"d1", true}]
+    assert [%{id: "gone1", kind: "Finding", gist: "dropped"}] = h.gone
+    assert Model.rev_model(raw.revisions, 9) == nil
+  end
+
+  test "Needs you: open asks rendered and answerable; decisions point to them", %{} do
+    {:ok, lv, html} = open()
+    assert html =~ "Needs you" and has_element?(lv, "#rp-needs #ask-a1")
+    lv |> element(".rp-more") |> render_click()
+    assert has_element?(lv, ~s(.rp-dec a[href="#ask-a1"]))
+    render_click(lv, "answer", %{"ask" => "a1", "answer" => "pg"})
+    assert_receive {:answer, "a1", "pg", opts}
+    assert opts[:node] == "s1" and opts[:topic] == "t1"
+    refute has_element?(lv, "#rp-needs")
+  end
+
+  test "history button opens the revision scrubber and steps", %{} do
+    {:ok, lv, _} = open()
+    lv |> element(~s(.rp-meta button.rp-link[phx-click="hist"])) |> render_click()
+    h = lv |> element("#rp-hist") |> render()
+    assert h =~ "v3" and h =~ "found it" and h =~ "dropped" and h =~ "<s>"
+    lv |> element(~s(#rp-hist button[phx-value-rev="2"])) |> render_click()
+    assert lv |> element("#rp-hist") |> render() =~ "+x1"
+    lv |> element(~s(#rp-hist button[aria-label="Close history"])) |> render_click()
+    refute has_element?(lv, "#rp-hist")
+  end
+
+  test "chat replies are anchored to the report revision" do
+    {:ok, lv, _} = open()
+    lv |> form(".rp-chatf", %{"text" => "why?"}) |> render_submit()
+    assert_receive {:send, "s1", "[re: report s1 v3] why?", _}
+  end
+
+  test "claims with a linked result get Accept / Reject" do
+    {:ok, lv, _} = open()
+    lv |> element(".rp-more") |> render_click()
+    lv |> element(~s(button[phx-click="review"][phx-value-st="rejected"])) |> render_click()
+    assert_receive {:review, "rx", "rejected", [topic: "t1"]}
+  end
+
+  test "chat report card: alert tier is a primary card with thumbnail; done shows Mark complete" do
+    blocked = PoliankaWeb.ReportCard.item(%{"session" => "s9", "name" => "w", "reason" => "blocked", "takeaway" => "Stuck on auth", "at" => "2026-11-21T10:00:00Z"})
+    blocked = put_in(blocked.rep[:thumb], %{"blob" => "abc", "derivs" => %{"thumb480" => "abc/d/thumb480"}})
+    assigns = %{it: blocked}
+    html = rendered_to_string(~H'<Components.chat_item it={@it} from="w" />')
+    assert html =~ "r-alert" and html =~ "⚠" and html =~ "Stuck on auth" and html =~ "/blob/abc/d/thumb480" and html =~ "rx-menu" and html =~ "Open full report"
+    done = PoliankaWeb.ReportCard.item(%{"session" => "s9", "name" => "w", "reason" => "done", "takeaway" => "Shipped", "at" => "2026-11-21T10:00:00Z"})
+    assigns = %{it: done}
+    html = rendered_to_string(~H"<Components.chat_item it={@it} />")
+    assert html =~ ~s(phx-click="complete") and html =~ ~s(phx-value-node="s9") and not (html =~ "r-alert")
+    assigns = %{it: put_in(done.rep[:status], "complete")}
+    refute rendered_to_string(~H"<Components.chat_item it={@it} />") =~ ~s(phx-click="complete")
+  end
+end

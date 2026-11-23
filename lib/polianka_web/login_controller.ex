@@ -5,16 +5,20 @@ defmodule PoliankaWeb.LoginController do
   def new(conn, _), do: form(conn, nil)
 
   def create(conn, %{"username" => u, "password" => p}) do
-    ip = conn.remote_ip |> :inet.ntoa() |> to_string()
+    ip = PoliankaWeb.ClientIp.get(conn)
+    key = {ip, String.downcase(String.trim(to_string(u)))}
+    wait = PoliankaWeb.Account.retry_after(key)
 
-    res = if PoliankaWeb.Account.limited?(ip), do: :limited, else: PoliankaWeb.Account.verify(u, p)
+    res = if wait > 0, do: {:limited, wait}, else: PoliankaWeb.Account.verify(u, p)
 
     case res do
-      :limited ->
-        conn |> put_status(429) |> form("Too many failed sign-ins from this address. Wait 5 minutes.")
+      {:limited, wait} ->
+        secs = div(wait + 999, 1000)
+        conn |> put_resp_header("retry-after", Integer.to_string(secs)) |> put_status(429)
+        |> form("Too many failed sign-ins for this user from this address. Try again in #{secs} s.")
 
       {:ok, user} ->
-        PoliankaWeb.Account.succeeded(ip)
+        PoliankaWeb.Account.succeeded(key)
         # live_socket_id lets logout disconnect this login's open LiveView sockets
         sock_id = "login:" <> Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
 
@@ -27,7 +31,7 @@ defmodule PoliankaWeb.LoginController do
         |> redirect(to: "/")
 
       :error ->
-        PoliankaWeb.Account.failed(ip)
+        PoliankaWeb.Account.failed(key)
         Process.sleep(1000)
         conn |> put_status(401) |> form("Wrong username or password.")
     end

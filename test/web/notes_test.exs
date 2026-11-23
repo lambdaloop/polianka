@@ -29,4 +29,24 @@ defmodule PoliankaWeb.SessionLive.NotesNoticeTest do
   test "plain Lili text stays a bubble" do
     assert {[], "hello\n\nworld"} = Notes.harness_split("hello\n\nworld")
   end
+  @agent "Agent w1 finished their work and is ready for more.\n\nLane plan:\n- [completed] fix x\n\nFinal response:\nDone, sha abc123."
+  @swarm "🐝 **Swarm await finished**\n\nAwait satisfied: all 2 members ready.\n\n- w1: ready\n- w2: ready"
+  @bg "**Background task** `0912ab` · cargo test · ✓ completed · exit 0\n\nlast lines:\nok"
+  @msg "[polianka] message from w2 (reply with hub_send to: w2): build is green\n\nsecond para"
+
+  test "swarm/background/agent notices fold, never a user bubble" do
+    for t <- [@agent, @swarm, @bg, @msg] do
+      assert {[n], ""} = Notes.harness_split(t), t
+      assert n.kind == :minor
+    end
+    assert {[%{label: "agent", summary: "w1 finished · Done, sha abc123."}], ""} = Notes.harness_split(@agent)
+    assert {[%{label: "swarm await finished"}], ""} = Notes.harness_split(@swarm)
+    assert {[%{label: "background task"}], ""} = Notes.harness_split(@bg)
+    assert {[%{k: "msg", from: "w2"}], ""} = Notes.harness_split(@msg)
+  end
+
+  test "batched jcode notices fold together" do
+    {ns, human} = Notes.harness_split(@agent <> "\n\n" <> @swarm <> "\n\n" <> @bg)
+    assert length(ns) == 3 and human == ""
+  end
 end

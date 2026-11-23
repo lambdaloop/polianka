@@ -40,6 +40,7 @@ defmodule Polianka.Projection do
     "ask.created" => [{Core2, :ask_created}],
     "ask.answered" => [{Core2, :ask_answered}, {Proposals, :ask_answered}],
     "ask.cancelled" => [{Core2, :ask_cancelled}],
+    "approval.delegated" => [{Core2, :ask_delegated}],
     "ui.dialog_opened" => [{Core2, :dialog_opened}],
     "ui.dialog_closed" => [{Core2, :dialog_closed}],
     "guard.decision" => [{Core2, :guard_decision}],
@@ -168,7 +169,8 @@ defmodule Polianka.Projection do
     st = note_ingest(st, ev)
 
     cond do
-      dropped?(type) -> st
+      # a reducer wins over the generated drop list (approval.delegated closes the open card)
+      dropped?(type) and not is_map_key(@reducers, type) -> st
       true ->
         case Map.get(@reducers, type) do
           nil -> st

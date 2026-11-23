@@ -219,7 +219,14 @@ defmodule PoliankaWeb.SessionLiveTest do
     # Native stores it, then turn_done/message_end gives a second :done (no node event in between)
     :persistent_term.put({StubRead, :extra}, [%{entry_id: "4b", ord: 4, kind: "user", text: "q"}, %{entry_id: "5", ord: 5, kind: "assistant_text", text: "streamed reply"}])
     send(lv.pid, {:live, "n1", :done})
-    html = render(lv)
+    # the second :done reloads the transcript asynchronously: wait for it
+    html =
+      Enum.reduce_while(1..100, nil, fn _, _ ->
+        h = render(lv)
+        if h =~ ~r/id="live-n1"[^>]*hidden/ and length(Regex.scan(~r/streamed reply/, h)) == 1,
+          do: {:halt, h},
+          else: (Process.sleep(20); {:cont, h})
+      end)
     assert length(Regex.scan(~r/streamed reply/, html)) == 1
     assert html =~ ~r/id="live-n1"[^>]*hidden/
   end

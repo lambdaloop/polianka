@@ -195,6 +195,22 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
       assert r["text"] =~ "Already within your access"
     end
 
+    test "TS 03b5f97: asking for commits it already has tells the manager once and stops the session on repeat", %{h: h} do
+      kid = spawn_kid(h, 1, %{"name" => "kid", "mode" => "build"})
+      drain([])
+      r = call(h, 2, "hub_access_request", %{"commit" => true, "why" => "git commit: Read-only file system"}, kid)
+      assert r["text"] =~ "Commits are already allowed"
+      assert r["text"] =~ "sandbox blocked it"
+      msgs = drain_all([])
+      assert Enum.count(msgs, &(&1["session"] == @root and is_map(&1["rpc"]) and &1["rpc"]["message"] =~ "kid asked for commits")) == 1
+      refute Enum.any?(msgs, &(&1["op"] == "pause"))
+      r2 = call(h, 3, "hub_access_request", %{"commit" => true, "why" => "again"}, kid)
+      assert inspect(r2) =~ "repeated"
+      msgs = drain_all([])
+      refute Enum.any?(msgs, &(is_map(&1["rpc"]) and &1["rpc"]["message"] =~ "kid asked for commits"))
+      assert Enum.any?(msgs, &(&1["op"] == "pause" and &1["session"] == kid))
+    end
+
     test "answers: deny is delivered to the session, allow is returned for the edge to apply", %{h: h} do
       kid = spawn_kid(h, 1, %{"name" => "kid"})
       assert call(h, 2, "hub_access_request", %{"write" => ["src/**"], "why" => "edits"}, kid)["ok"]
@@ -220,7 +236,6 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
     assert r["ok"] and r["text"] =~ "is with Lili"
   end
 
-  # every rpc pushed until 200 ms of quiet
   test "report_update ports reports.ts: add without id, body block, move/after, pin in doc, errors change nothing, hub_status → Now", %{h: h, folder: folder, store: store} do
     kid = spawn_kid(h, 1, %{"name" => "kid", "task" => "# T\n- fix it"})
     r = call(h, 2, "report_update", %{"ops" => [%{"op" => "add", "kind" => "list", "title" => "todo", "items" => ["a"]}], "body" => "**notes**"}, kid)
@@ -284,6 +299,15 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
     assert_receive {:root_report, %{"reason" => "blocked", "fyi" => false, "next" => "manager"}}
     refute Enum.any?(drain([]), &(&1["session"] == @root and is_map(&1["rpc"]) and &1["rpc"]["message"] =~ "report from kid"))
     assert Enum.count(events(store), &(&1["type"] == "session.reported")) >= 2
+  end
+
+  # every rpc pushed until 200 ms of quiet
+  defp drain_all(acc) do
+    receive do
+      {:pushed, %{"cmd" => c}} -> drain_all([c | acc])
+    after
+      200 -> Enum.reverse(acc)
+    end
   end
 
   defp drain(acc) do

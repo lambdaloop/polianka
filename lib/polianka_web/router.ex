@@ -12,6 +12,7 @@ defmodule PoliankaWeb.Router do
   pipeline :browser do
     plug :accepts, ["html"]
     plug :fetch_session
+    plug PoliankaWeb.ViewOnly
     plug :fetch_live_flash
     plug :put_root_layout, html: {PoliankaWeb.Layouts, :root}
     plug :protect_from_forgery
@@ -22,10 +23,12 @@ defmodule PoliankaWeb.Router do
     plug PoliankaWeb.RequireLogin
   end
 
-  # hub pages lane: session-authed JSON API, report export, prometheus (no CSRF token: mutations need a JSON body)
+  # hub pages lane: session-authed JSON API, report export, prometheus. Mutations need a same-origin
+  # Origin/Referer (TS hub auth/web.py:9-11); a JSON body alone does not stop a cross-site form/fetch.
   pipeline :api_session do
     plug :fetch_session
     plug PoliankaWeb.RequireLogin
+    plug PoliankaWeb.SameOrigin
   end
 
   scope "/", PoliankaWeb do

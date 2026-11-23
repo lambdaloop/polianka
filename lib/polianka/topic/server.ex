@@ -169,10 +169,20 @@ defmodule Polianka.Topic.Server do
           st |> Map.put(:ts_host, nil) |> Map.merge(%{host: h, native: nil})
         end
       # tombstone (hub archive.py): the topic was deleted permanently; roots are refused with 4006
-      %{"type" => "topic.deleted"} -> %{st | deleted: true}
+      %{"type" => "topic.deleted"} -> close_deleted(%{st | deleted: true})
       _ -> st
     end
   end
+
+  # hub archive.py:188-198 delete_topic: the connected root is closed now with 4006 topic_deleted
+  # (and dropped at once, so frames already queued on it cannot re-create rows)
+  defp close_deleted(%{conn: {pid, ref}} = st) when is_pid(pid) do
+    Process.demonitor(ref, [:flush])
+    send(pid, {:ext_close, 4006, "topic_deleted"})
+    %{st | conn: nil}
+  end
+
+  defp close_deleted(st), do: st
 
   @doc "50: the newest `ext_live` a root reported (TS stale.note_live): kept in the store meta for the topic head's stale chip."
   def ext_live_key, do: "ext_live"
@@ -241,6 +251,7 @@ defmodule Polianka.Topic.Server do
         # idempotent re-append returns already-assigned seqs; only fold new ones
         fresh = Enum.filter(stored, &(&1["seq"] > st.seq))
         st = Enum.reduce(fresh, st, &fold/2)
+        st = mark_delivered(st, fresh)
         st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
         broadcast(st, fresh)
         wake_delegated(st, fresh)
@@ -250,6 +261,54 @@ defmodule Polianka.Topic.Server do
       other ->
         {:error, other, st}
     end
+  end
+
+  # hub reduce input.delivered / control.applied: the command's delivery is recorded on it
+  defp mark_delivered(st, evs) do
+    Enum.reduce(evs, st, fn
+      %{"type" => "input.delivered", "payload" => p}, st -> put_delivered(st, p["cmd_id"] || p["cmd"], p)
+      %{"type" => "control.applied", "payload" => p}, st -> put_delivered(st, p["cmd"], Map.put(p, "applied", true))
+      _, st -> st
+    end)
+  end
+
+  defp put_delivered(st, cid, p) when is_binary(cid) do
+    case st.commands[cid] do
+      %{} = c -> put_cmd(st, Map.put(c, "delivered", p))
+      _ -> st
+    end
+  end
+
+  defp put_delivered(st, _, _), do: st
+
+  # hub.py watched_nodes: the topic's nodes a web page is viewing now
+  defp watched_nodes(st) do
+    nodes = MapSet.new(st.proj_mod.rows(st.proj, "sessions"), & &1["id"])
+    mod = Application.get_env(:polianka, :presence, PoliankaWeb.Presence)
+
+    if Code.ensure_loaded?(mod) and GenServer.whereis(mod) do
+      for({node, _view} <- Map.keys(mod.views()), node in nodes, uniq: true, do: node) |> Enum.sort()
+    else
+      []
+    end
+  catch
+    _, _ -> []
+  end
+
+  @doc false
+  # archive.py topic_state (TopicStateFrame): sent only when the topic is archived or has archived sessions
+  def topic_state(st) do
+    top = Enum.find(st.proj_mod.rows(st.proj, "topics"), &(&1["id"] == st.topic)) || %{}
+    archived = top["archived"] in [true, 1]
+    arch_sess =
+      st.proj_mod.rows(st.proj, "sessions")
+      |> Enum.filter(&(&1["archived_at"] not in [nil, ""]))
+      |> Enum.sort_by(&{&1["archived_at"], &1["id"]})
+      |> Enum.map(& &1["id"])
+
+    if archived or arch_sess != [], do: %{"t" => "topic_state", "archived" => archived, "archived_sessions" => arch_sess}
+  catch
+    _, _ -> nil
   end
 
   defp broadcast(_st, []), do: :ok
@@ -447,6 +506,13 @@ defmodule Polianka.Topic.Server do
     {:reply, {:ok, %{"prev" => prev, "seen" => st.seq}}, st}
   end
 
+  # search asks another server: answer off-process so a slow index never stalls the topic
+  def handle_call({:query, "search", args}, from, st) when is_map(args) do
+    topic = st.topic
+    Task.start(fn -> GenServer.reply(from, search_query(args, topic)) end)
+    {:noreply, st}
+  end
+
   def handle_call({:query, op, args}, _from, st) do
     {:reply, query(op, args, st), st}
   end
@@ -509,11 +575,12 @@ defmodule Polianka.Topic.Server do
           "t" => "welcome",
           "hub_seq_high" => Ingest.contiguous_high(st.ingest),
           "server_time" => now_iso(),
-          "watched" => [],
+          "watched" => watched_nodes(st),
           "pending_commands" => Enum.reverse(pending)
         }
 
-        {:reply, {:ok, [welcome]}, st}
+        # ws.py:155-160: the archive/rename state follows welcome (the root resets on welcome)
+        {:reply, {:ok, [welcome | List.wrap(topic_state(st))]}, st}
     end
   end
 
@@ -534,6 +601,7 @@ defmodule Polianka.Topic.Server do
               {[ext_event(st, env) | acc], %{st | ext_offline: true}}
 
             true ->
+              Polianka.Health.Signals.note_event(st.topic, env["ts"], env["type"])
               {[ext_event(st, env) | acc], st}
           end
         end)
@@ -800,8 +868,62 @@ defmodule Polianka.Topic.Server do
     _ -> {:error, "invalid_args"}
   end
 
-  # D123: the hub tracks which ext release is live; a single-core install has no stale topics to list
-  def query("stale_topics", args, _st), do: {:ok, %{"live" => args["live"], "topics" => []}}
+  # D123 (TS query.py stale_topics): the deploy post notes the live release, then lists this core's topics still on another one
+  def query("stale_topics", args, st) do
+    live = if is_binary(args["live"]) and args["live"] != "", do: args["live"], else: stored_live(st)
+    if live, do: note_ext_live(st, live)
+
+    topics =
+      st.proj_mod.rows(st.proj, "topics")
+      |> Enum.filter(&(&1["online"] in [1, true] and live != nil and &1["ext_release"] != live))
+      |> Enum.map(&%{"id" => &1["id"], "name" => &1["name"], "ext_release" => &1["ext_release"], "root_mode" => &1["root_mode"]})
+
+    {:ok, %{"live" => live, "topics" => topics}}
+  end
+
+  # TS query.py digest: what changed since `since` (rowid; nil = last 24 h)
+  def query("digest", args, st) do
+    since = int_arg(args["since"])
+    names = Map.new(st.proj_mod.rows(st.proj, "sessions"), &{&1["id"], &1["title"] || &1["name"]})
+
+    case PoliankaWeb.Read.PagesC.events(st.topic, since, 2_000) do
+      {:ok, evs} -> {:ok, PoliankaWeb.Read.PagesC.build(evs, names, since)}
+      {:error, e} -> {:error, "digest: #{inspect(e)}"}
+    end
+  rescue
+    _ -> {:error, "invalid_args"}
+  end
+
+  # TS query.py metrics: 14 daily counts of this topic (`cost` adds the topic's spend)
+  def query("metrics", args, st) do
+    tabs = Map.new(~w(sessions results asks ledger_entries), &{&1, st.proj_mod.rows(st.proj, &1)})
+    data = %{"scope" => "topic:#{st.topic}", "days" => PoliankaWeb.Read.PagesB.series(tabs, 14, Date.utc_today())}
+
+    data =
+      if "cost" in List.wrap(args["names"]) do
+        t = Enum.find(st.proj_mod.rows(st.proj, "topics"), &(&1["id"] == st.topic)) || %{}
+        Map.put(data, "cost", %{"topic" => st.topic, "cost_usd" => t["cost_usd"] || 0})
+      else
+        data
+      end
+
+    {:ok, data}
+  rescue
+    _ -> {:error, "invalid_args"}
+  end
+
+  # TS query.py ledger: raw entries after rowid cursor `since`, oldest first
+  def query("ledger", args, st) do
+    since = int_arg(args["since"]) || 0
+
+    lines =
+      st.proj_mod.rows(st.proj, "ledger_entries")
+      |> Enum.filter(&((&1["event_rowid"] || 0) > since))
+      |> Enum.sort_by(&(&1["event_rowid"] || 0))
+
+    cursor = case List.last(lines) do nil -> since; l -> l["event_rowid"] end
+    {:ok, %{"entries" => lines, "cursor" => Integer.to_string(cursor)}}
+  end
 
   # hub rows 90/103: the command queue as a read (newest first); `node`, `status` (list) and `limit` filter
   def query("commands", args, st) when is_map(args) do
@@ -821,6 +943,36 @@ defmodule Polianka.Topic.Server do
   def query("seen", %{"node" => n}, st) when is_binary(n), do: {:ok, %{"ok" => true, "rowid" => st.seq}}
   def query("seen", _, _), do: {:error, "invalid_args"}
   def query(_, _, _), do: {:error, "not_supported"}
+
+  # TS query.py search: ranked hits (topic scope by default) from the search index
+  @doc false
+  def search_query(args, topic, server \\ Polianka.Search) do
+    scope = args["scope"] || "topic"
+    lim = case args["limit"] do n when is_integer(n) and n > 0 -> min(n, 50); _ -> 10 end
+    opts = [limit: lim, server: server] ++ if(scope in ["topic", "project"], do: [topic: topic], else: [])
+
+    case Polianka.Search.search(to_string(args["query"] || ""), opts) do
+      {:ok, res} ->
+        hits = Enum.map(res[:hits] || res["hits"] || [], &Map.new(~w(kind doc_id node topic ts title snippet)a, fn k -> {Atom.to_string(k), &1[k] || &1[Atom.to_string(k)]} end))
+        {:ok, %{"hits" => hits, "total" => res[:total] || res["total"] || length(hits)}}
+
+      {:error, e} -> {:error, "search: #{inspect(e)}"}
+      other -> {:error, "search: #{inspect(other)}"}
+    end
+  catch
+    :exit, _ -> {:error, "search: unavailable"}
+  end
+
+  defp int_arg(n) when is_integer(n) and n >= 0, do: n
+  defp int_arg(s) when is_binary(s), do: (case Integer.parse(s) do {n, ""} when n >= 0 -> n; _ -> nil end)
+  defp int_arg(_), do: nil
+
+  defp stored_live(st) do
+    case safe(fn -> st.store.meta_get(st.store_name, "ext_live") end) do
+      {:ok, v} when is_binary(v) -> v
+      _ -> nil
+    end
+  end
 
   defp limit(args, d) do
     case args["limit"] do
@@ -992,6 +1144,7 @@ defmodule Polianka.Topic.Server do
   defp supersede(%{conn: {old, ref}} = st, pid) when old != pid do
     Process.demonitor(ref, [:flush])
     send(old, {:ext_close, 4001, "superseded"})
+    Polianka.Health.Signals.note_supersede(st.topic)
     requeue(%{st | conn: nil})
   end
 
@@ -1046,6 +1199,22 @@ defmodule Polianka.Topic.Server do
     _, _ -> false
   end
 
+  # TS asks.ts:199-221 answer validation (question sets, free text, review notes)
+  defp checked(ask, args), do: Polianka.Asks.AnswerCheck.check(ask, Map.drop(args, ["ask", "access", "model", "thinking", "sha", "ask_record"]))
+
+  defp native_record(st, ask, aid, option, args, cmd) do
+    ans =
+      %{"option" => option && to_string(option), "text" => args["text"], "actor" => cmd["actor"] || "human", "via" => cmd["via"] || "web", "at" => now_iso()}
+      |> then(fn m -> if args["answers"], do: Map.put(m, "answers", args["answers"]), else: m end)
+
+    ev = build(st, %{type: "ask.answered", node: ask["node"] || cmd["node"], payload: %{"ask" => aid, "answer" => ans}}, "hub")
+
+    case do_append(st, [ev]) do
+      {:ok, _, st} -> gate_answer(st, ask, ans, put_in(cmd, ["args", "ask_record"], ask_record(ask)))
+      {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
+    end
+  end
+
   # A TS root records ask.answered itself (asks.ts answer). On a native topic the hub owns the
   # card, so it checks the answer and records it before the edge delivers the text to the session.
   defp native_answer(%{native: nil} = st, cmd), do: {:ok, st, cmd}
@@ -1059,19 +1228,13 @@ defmodule Polianka.Topic.Server do
 
     cond do
       ask == nil -> {:ok, st, cmd}
+      # approval.delegated closed the card for Lili; the delegated answer itself is still delivered
+      ask["status"] == "answered" and is_map(ask["answer"]) and ask["answer"]["pending"] == true and
+          to_string(option) == to_string(ask["answer"]["option"]) -> native_record(st, ask, aid, option, args, cmd)
       ask["status"] != "open" -> {:refused, {:already_answered, ask["status"]}, st}
       option != nil and ids != [] and to_string(option) not in ids -> {:refused, {:invalid_option, ids}, st}
-      true ->
-        ans =
-          %{"option" => option && to_string(option), "text" => args["text"], "actor" => cmd["actor"] || "human", "via" => cmd["via"] || "web", "at" => now_iso()}
-          |> then(fn m -> if args["answers"], do: Map.put(m, "answers", args["answers"]), else: m end)
-
-        ev = build(st, %{type: "ask.answered", node: ask["node"] || cmd["node"], payload: %{"ask" => aid, "answer" => ans}}, "hub")
-
-        case do_append(st, [ev]) do
-          {:ok, _, st} -> gate_answer(st, ask, ans, put_in(cmd, ["args", "ask_record"], ask_record(ask)))
-          {:error, e, st} -> {:refused, {:store_unavailable, e}, st}
-        end
+      match?({:error, _}, checked(ask, args)) -> {:refused, {:invalid_answer, elem(checked(ask, args), 1)}, st}
+      true -> native_record(st, ask, aid, option, Map.merge(args, elem(checked(ask, args), 1)), cmd)
     end
   end
 

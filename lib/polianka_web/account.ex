@@ -79,16 +79,31 @@ defmodule PoliankaWeb.Account do
   @rl {__MODULE__, :fails}
   def reset_limits, do: :persistent_term.put(@rl, %{})
 
-  def limited?(ip) do
+  # Keyed per {client ip, username} (any term works): behind `tailscale serve` many people share one
+  # proxy address, so a per-ip hard lockout would lock the owner out too. After @max_fails failures
+  # within the window each further try waits an exponential backoff (5 s, 10 s, ... capped at 5 min)
+  # counted from the latest failure, instead of a fixed lockout.
+  @backoff_base_ms 5_000
+
+  @doc "ms until `key` may try again (0 = now)."
+  def retry_after(key) do
     t = System.monotonic_time(:millisecond)
-    length(Enum.filter(Map.get(:persistent_term.get(@rl, %{}), ip, []), &(t - &1 <= @fail_window_ms))) >= @max_fails
+    recent = Enum.filter(Map.get(:persistent_term.get(@rl, %{}), key, []), &(t - &1 <= @fail_window_ms))
+    n = length(recent)
+    if n < @max_fails, do: 0, else: max(0, hd(recent) + backoff_ms(n) - t)
   end
 
-  def failed(ip) do
+  @doc "Backoff after `n` recent failures."
+  def backoff_ms(n) when n < @max_fails, do: 0
+  def backoff_ms(n), do: min(@fail_window_ms, @backoff_base_ms * Integer.pow(2, min(n - @max_fails, 16)))
+
+  def limited?(key), do: retry_after(key) > 0
+
+  def failed(key) do
     t = System.monotonic_time(:millisecond)
     m = :persistent_term.get(@rl, %{})
-    recent = Enum.filter(Map.get(m, ip, []), &(t - &1 <= @fail_window_ms))
-    m = m |> Map.filter(fn {_, l} -> Enum.any?(l, &(t - &1 <= @fail_window_ms)) end) |> Map.put(ip, [t | recent])
+    recent = Enum.filter(Map.get(m, key, []), &(t - &1 <= @fail_window_ms))
+    m = m |> Map.filter(fn {_, l} -> Enum.any?(l, &(t - &1 <= @fail_window_ms)) end) |> Map.put(key, [t | recent])
     :persistent_term.put(@rl, m)
   end
 
@@ -98,5 +113,5 @@ defmodule PoliankaWeb.Account do
     :persistent_term.get(@rl, %{}) |> Map.values() |> List.flatten() |> Enum.count(&(t - &1 <= @fail_window_ms))
   end
 
-  def succeeded(ip), do: :persistent_term.put(@rl, Map.delete(:persistent_term.get(@rl, %{}), ip))
+  def succeeded(key), do: :persistent_term.put(@rl, Map.delete(:persistent_term.get(@rl, %{}), key))
 end

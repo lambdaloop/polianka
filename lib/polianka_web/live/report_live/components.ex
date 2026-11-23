@@ -105,6 +105,19 @@ defmodule PoliankaWeb.ReportLive.Components do
     assigns = assign(assigns, name: name, sha: sha, text: text_doc?(a, name), size: size(a["bytes"]),
       icon: cond do a["kind"] == "markdown" -> "📄"; a["kind"] == "diff" -> "±"; text_doc?(a, name) -> "🗒"; true -> "📎" end)
 
+    if vega?(a) and sha do
+      ~H"""
+      <div class="f-vega" id={"vega-#{@sha}"} phx-update="ignore" data-vega={"/blob/#{@sha}"} title={@a["caption"] || @name}></div>
+      """
+    else
+      doc_link(assigns)
+    end
+  end
+
+  @doc "Vega-Lite spec attachments render as charts (the hub's `data-vega` island)."
+  def vega?(a), do: String.contains?(String.downcase(to_string(a["mime"])), "vegalite")
+
+  defp doc_link(assigns) do
     ~H"""
     <a :if={@sha && @text} class="f-doc" href={"/blob/#{@sha}/d/text?name=#{URI.encode_www_form(@name)}"} target="_blank" rel="noopener" title={@a["caption"] || @name}>{@icon} {@a["caption"] || @name}<span :if={@size} class="f-dsz"> · {@size}</span></a><a :if={@sha && !@text} class="f-doc" href={"/blob/#{@sha}"} download={@name} title={@a["caption"] || @name}>{@icon} {@a["caption"] || @name}<span :if={@size} class="f-dsz"> · {@size}</span></a><span :if={!@sha} class="f-doc miss" title="not uploaded">{@icon} {@a["caption"] || @name}</span>
     """
@@ -190,10 +203,38 @@ defmodule PoliankaWeb.ReportLive.Components do
     ~H"""
     <div class="f-xw" id={"xw-#{@it.id}"}>
     <div class={"f-line f-rep rr-#{@it.rep.reason}"} phx-click={Phoenix.LiveView.JS.toggle_class("x-open", to: "#xw-#{@it.id}")} tabindex="0" role="button" title="Show the full report"><span class="lv rep">{@it.rep.label}</span><a :if={@who && @it.node} class="ci-who" href={"/n/#{@it.node}/report"}>{@who}</a><span class="f-rt">{@it.takeaway}</span><span :if={@it.rep.dur} class="f-rc">{@it.rep.dur}</span><span :if={@it.rep.cost} class="f-rc">{@it.rep.cost}</span><time datetime={@it.at}>{hm(@it.at)}</time></div>
-    <div class="f-rx"><PoliankaWeb.ReportCard.body v={@it.rep} /><button type="button" class="f-open" phx-click="pop" phx-value-id={@it.id} phx-value-s={@it.node} phx-value-at={@it.at}>Open the full card ›</button></div>
+    <div class="f-rx"><PoliankaWeb.ReportCard.body v={@it.rep} /><button type="button" class="f-open" phx-click="pop" phx-value-id={@it.id} phx-value-s={@it.node} phx-value-at={@it.at}>Open the full card ›</button><a :if={@it.node} class="f-open" href={"/n/#{@it.node}/report"}>Open full report →</a><button :if={@it.rep.reason == "done" and @it.rep.session != nil and @it.rep[:status] != "complete"} type="button" class="btn sm rx-done" phx-click="complete" phx-value-node={@it.rep.session}>✔ Mark complete…</button></div>
     </div>
     """
   end
+
+  attr :it, :map, required: true
+  attr :who, :string, default: nil
+
+  @doc """
+  A report that needs the human (blocked / errored: the action-required tier, TS `_report_xcard.html`) as a
+  primary card: session chip, ⚠/✖ badge, label, duration, cost, time, the result line, 2 lines of the rest,
+  the first figure as a thumbnail; foot: "Open full report →", "✔ Mark complete…" (done, not yet complete)
+  and a ⋯ menu. Mark complete sends `phx-click="complete"` with `phx-value-node` to the hosting LiveView.
+  """
+  def repalert(assigns) do
+    v = assigns.it.rep
+    thumb = v[:thumb]
+    blob = if is_map(thumb), do: get_in(thumb, ["derivs", "thumb480"]) || thumb["blob"]
+    assigns = assign(assigns, v: v, blob: blob, cap: (is_map(thumb) && thumb["caption"]) || "figure",
+      can_done: v.reason == "done" and v.session != nil and v[:status] != "complete")
+
+    ~H"""
+    <div class={"xcard rx rr-#{@v.reason} r-alert"} id={"xa-#{@it.id}"}>
+    <div class="rx-head"><a :if={@it.node} class="chip rx-sess" href={"/n/#{@it.node}"}>{@who || @v.name || @it.node}</a><span class={"rc-badge rb-#{@v.reason}"} role="img" title={@v.label} aria-label={@v.label}>{badge(@v.reason)}</span><span class="rx-lab">{@v.label}</span><span class="rx-meta"><span :if={@v.dur}>{@v.dur}</span><span :if={@v.cost}>{@v.cost}</span><time datetime={@it.at}>{hm(@it.at)}</time></span>
+    <details class="rx-menu"><summary aria-label="More actions" title="More actions">⋯</summary><div class="rx-menu-b"><button type="button" phx-click="pop" phx-value-id={@it.id} phx-value-s={@it.node} phx-value-at={@it.at}>Open the full card</button><a :if={@it.node} href={"/n/#{@it.node}"}>Open the session</a><a :if={@it.node} href={"/n/#{@it.node}/report"}>Open full report</a></div></details></div>
+    <div class={["rx-main", @blob && "rx-th"]} phx-click="pop" phx-value-id={@it.id} phx-value-s={@it.node} phx-value-at={@it.at}><div class="rx-text"><div class="rx-result">{@it.takeaway}</div><div :if={@v.rest != ""} class="rx-take">{@v.rest}</div></div><span :if={@blob} class="rx-img"><img loading="lazy" decoding="async" src={"/blob/#{@blob}"} alt={@cap} /></span></div>
+    <div class="rx-foot"><a :if={@it.node} class="rx-open" href={"/n/#{@it.node}/report"}>Open full report →</a><button :if={@can_done} type="button" class="btn sm rx-done" phx-click="complete" phx-value-node={@v.session}>✔ Mark complete…</button></div>
+    </div>
+    """
+  end
+
+  defp badge(r), do: %{"done" => "✔", "blocked" => "⚠", "errored" => "✖", "killed" => "■", "aborted" => "■"}[r] || "•"
 
   attr :it, :map, required: true
   attr :from, :string, default: nil
@@ -211,6 +252,7 @@ defmodule PoliankaWeb.ReportLive.Components do
     ~H"""
     <article class={["citem", lc(@it), @full && "full", @it.key && "key"]} data-id={@it.id}>
     <%= cond do %>
+    <% @it.kind == "report" and @it.rep.reason in ["blocked", "errored"] -> %><.repalert it={@it} who={@from} />
     <% @it.kind == "report" -> %><.repline it={@it} who={@from} />
     <% @full -> %>
     <div class={["f-card", @it.kind == "result" && "res", @it.key && "key", @it.level == "milestone" && "ms"]} phx-click="pop" phx-value-id={@it.id} title="Open the full card">
@@ -304,10 +346,11 @@ defmodule PoliankaWeb.ReportLive.Components do
 
   def claim(assigns) do
     ~H"""
-    <div class={["rp-claim rp-chg", @open && "ev-open"]} data-rp-claim={@c.id}>
-    <p class="rp-ctext">{@c.text}<span :if={@c.result} class={"rp-rstate rs-#{@c.result.status}"}> · {@c.result.word}</span><span :if={@c.mark} class={"chip rp-lab lab-#{@c.mark}"}>{@c.mark}</span><span :if={@c.confidence} class={"chip rp-conf conf-#{@c.confidence}"}>confidence {@c.confidence}</span>
+    <div class={["rp-claim", @c[:chg] && "rp-chg", @open && "ev-open"]} data-rp-claim={@c.id}>
+    <p class="rp-ctext">{@c.text}<span :if={@c.result} class={"rp-rstate rs-#{@c.result.status}"}> · {@c.result.word}</span> <em :if={@c.mark} class={"rp-lab lab-#{@c.mark}"}>{@c.mark}</em>
     <button :if={@c.evidence != [] || @c.confidence || @c.result} type="button" class="rp-ev" phx-click="ev" phx-value-id={@c.id} aria-expanded={to_string(@open)}>evidence ▸</button></p>
-    <div :if={@c.evidence != [] || @c.confidence || @c.result} class="rp-evc small"><span :if={!@c.mark} class="chip">{@c.label}</span><%= for e <- @c.evidence do %><%= cond do %><% e["type"] == "result" -> %><a class="chip" href={"/r/#{e["ref"]}"}>result {e["ref"]}</a><% e["type"] == "commit" -> %><span class="chip mono">commit {String.slice(to_string(e["ref"]), 0, 9)}</span><% e["type"] == "paper" and String.starts_with?(to_string(e["ref"]), "http") -> %><a class="chip" href={e["ref"]} target="_blank" rel="noopener noreferrer nofollow">paper</a><% true -> %><span class="chip" title={e["ref"]}>{e["type"]} · {trunc(to_string(e["ref"]), 48)}</span><% end %><% end %><span :if={@c.result && @c.result.status != "unknown"} class="rp-racts"><a class="small" href={"/r/#{@c.result.id}"}>card</a></span></div>
+    <div :if={@c.evidence != [] || @c.confidence || @c.result} class="rp-evc small"><span :if={!@c.mark} class="chip">{@c.label}</span><span :if={@c.confidence} class={"chip rp-conf conf-#{@c.confidence}"}>confidence {@c.confidence}</span><%= for e <- @c.evidence do %><%= cond do %><% e["type"] == "result" -> %><a class="chip" href={"/r/#{e["ref"]}"}>result {e["ref"]}</a><% e["type"] == "commit" -> %><span class="chip mono">commit {String.slice(to_string(e["ref"]), 0, 9)}</span><% e["type"] == "paper" and String.starts_with?(to_string(e["ref"]), "http") -> %><a class="chip" href={e["ref"]} target="_blank" rel="noopener noreferrer nofollow">paper</a><% true -> %><span class="chip" title={e["ref"]}>{e["type"]} · {trunc(to_string(e["ref"]), 48)}</span><% end %><% end %><span :if={@c.result && @c.result.status != "unknown"} class="rp-racts"><a class="small" href={"/r/#{@c.result.id}"}>card</a></span></div>
+    <p :if={@c.result && @c.result.status != "superseded"} class="rp-racts small"><button :if={@c.result.status != "accepted"} type="button" class="btn sm" phx-click="review" phx-value-rid={@c.result.id} phx-value-st="accepted">Accept</button><button :if={@c.result.status != "rejected"} type="button" class="btn sm ghost" phx-click="review" phx-value-rid={@c.result.id} phx-value-st="rejected">Reject</button></p>
     </div>
     """
   end

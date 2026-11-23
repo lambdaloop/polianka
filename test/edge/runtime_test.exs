@@ -316,6 +316,24 @@ defmodule Polianka.Edge.RuntimeTest do
     assert %{"agents" => ["fixer"]} = Runtime.sessions(rt)["w1"]["work"]
   end
 
+  test "TS children.ts:2694: Lili's message starts an errored session; an agent's does not", c do
+    me = self()
+    {_, rt} = start(c, start: fn o -> send(me, {:start, o}); if :persistent_term.get({__MODULE__, :fail}, true), do: {:error, :boom}, else: {:ok, self()} end)
+    :persistent_term.put({__MODULE__, :fail}, true)
+    Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    Process.sleep(30)
+    assert %{"status" => "failed"} = Runtime.sessions(rt)["s1"]
+    assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "send", "session" => "s1", "actor" => "agent", "type" => "prompt", "message" => "x"})
+    refute_receive {:start, _}, 50
+    :persistent_term.put({__MODULE__, :fail}, false)
+    assert %{"accepted" => true, "pending" => true} = Runtime.handle(rt, %{"op" => "send", "session" => "s1", "actor" => "human", "type" => "prompt", "message" => "try again"})
+    assert_receive {:start, o}
+    assert o[:id] == "s1"
+    assert_receive {:fake, {:send_message, "s1", "try again"}}
+    assert_receive {:pub, "s1", "t1", %{"type" => "input.received"}}
+  end
+
   test "kill, complete and resume", c do
     {_, rt} = start(c)
     for s <- ~w(s1 s2), do: Runtime.handle(rt, spawn_cmd(s, %{"spawn" => nil}))
@@ -347,6 +365,8 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:start, _}
     assert_receive {:start, _}
     Process.sleep(20)
+    # a busy manager: notes wait for the turn to settle (or its next prompt)
+    Runtime.turn_started(rt, "m1")
     assert %{"status" => "completed"} = Runtime.handle(rt, %{"op" => "complete_session", "node" => "s1", "args" => %{"outcome" => "fixed"}})
     assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "ledger", "node" => "s1", "topic" => "t1", "args" => %{"op" => "append", "entry" => %{"id" => "L1", "type" => "decision", "text" => "use v2"}}})
     assert %{"reopened" => true} = Runtime.handle(rt, %{"op" => "reopen_session", "node" => "s1"})
@@ -362,6 +382,47 @@ defmodule Polianka.Edge.RuntimeTest do
     assert Runtime.sessions(rt)["m1"]["notes"] == []
     Runtime.handle(rt, %{"op" => "rpc", "node" => "m1", "rpc" => %{"type" => "prompt", "message" => "again"}})
     assert_receive {:fake, {:send_message, "m1", "again"}}, 1000
+  end
+
+  test "queued notes: idle delivery is passive, a busy manager gets them when the turn settles, capped at 40", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("m1", %{"role" => "manager", "name" => "mgr", "spawn" => nil}))
+    Runtime.handle(rt, spawn_cmd("s1", %{"name" => "w1", "spawn" => nil}))
+    assert_receive {:start, _}
+    assert_receive {:start, _}
+    Process.sleep(20)
+    # idle now: handed over at once as a passive message (no turn)
+    Runtime.handle(rt, %{"op" => "ledger", "node" => "s1", "topic" => "t1", "args" => %{"op" => "append", "entry" => %{"id" => "L1", "type" => "decision", "text" => "use v2"}}})
+    assert_receive {:fake, {:request, "m1", %{req: "send_message", no_reply: true, content: t1}}}, 1000
+    assert t1 =~ "use v2"
+    refute_received {:fake, {:send_message, "m1", _}}
+    assert Runtime.sessions(rt)["m1"]["notes"] == []
+    # busy: queued, capped, then delivered at turn end
+    Runtime.turn_started(rt, "m1")
+    for i <- 1..45, do: Runtime.handle(rt, %{"op" => "ledger", "node" => "s1", "topic" => "t1", "args" => %{"op" => "append", "entry" => %{"id" => "L#{i + 1}", "type" => "decision", "text" => "n#{i}"}}})
+    notes = Runtime.sessions(rt)["m1"]["notes"]
+    assert length(notes) == 40 and List.last(notes)["text"] =~ "n45" and hd(notes)["text"] =~ "n6"
+    refute_received {:fake, {:request, "m1", _}}
+    Runtime.turn_ended(rt, "m1")
+    assert_receive {:fake, {:request, "m1", %{req: "send_message", content: t2}}}, 1000
+    assert t2 =~ "n45" and not (t2 =~ "] n5\n")
+    assert Runtime.sessions(rt)["m1"]["notes"] == []
+  end
+
+  test "queued notes ride along with a watch wake of a busy manager", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("m1", %{"role" => "manager", "name" => "mgr", "spawn" => nil}))
+    Runtime.handle(rt, spawn_cmd("s1", %{"name" => "w1", "spawn" => nil}))
+    assert_receive {:start, _}
+    assert_receive {:start, _}
+    Process.sleep(20)
+    Runtime.turn_started(rt, "m1")
+    Runtime.handle(rt, %{"op" => "ledger", "node" => "s1", "topic" => "t1", "args" => %{"op" => "append", "entry" => %{"id" => "L1", "type" => "decision", "text" => "use v2"}}})
+    assert [_] = Runtime.sessions(rt)["m1"]["notes"]
+    assert :delivered = GenServer.call(rt, {:host_wake, "m1", "watch fired"})
+    assert_receive {:fake, {:send_message, "m1", text}}, 2000
+    assert text =~ "use v2" and String.ends_with?(text, "\n\nwatch fired")
+    assert Runtime.sessions(rt)["m1"]["notes"] == []
   end
 
   test "reopen_session restarts a completed session and delivers the text (R40)", c do
@@ -943,6 +1004,24 @@ defmodule Polianka.Edge.RuntimeTest do
     assert Runtime.named_children(st, "t", "m", "parser-v2 please") == ["b"]
   end
 
+  test "audit b2#6: grant_needs_lili: agents never pick grant_* or answer a grant proposal", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "agent",
+          "args" => %{"ask" => "g1", "option" => "grant_always", "ask_record" => %{"irreversible_class" => "upload"}}})
+    assert inspect(r) =~ "grant_needs_lili"
+    r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "args" => %{"actor" => "manager", "ask" => "g2", "option" => "approve",
+          "ask_record" => %{"gate" => %{"proposal" => %{"kind" => "grant"}}}}})
+    assert inspect(r) =~ "grant_needs_lili"
+    refute_receive {:fake, {:answer, "s1", _}}, 100
+    assert Runtime.grant_answer?(%{"option" => "grant_session"})
+    refute Runtime.grant_answer?(%{"option" => "approve", "ask_record" => %{"gate" => %{"fingerprint" => "f"}}})
+    refute Runtime.grant_answer?(%{"ask_record" => %{"gate" => %{"proposal" => %{}}}})
+    r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "human", "args" => %{"ask" => "g3", "option" => "grant_always"}})
+    refute inspect(r) =~ "grant_needs_lili"
+  end
+
   test "R27: agents cannot answer access or action cards", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
@@ -954,6 +1033,27 @@ defmodule Polianka.Edge.RuntimeTest do
     r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "manager", "args" => %{"ask" => "a8", "irreversible_class" => "action"}})
     assert inspect(r) =~ "action_needs_lili"
     assert Runtime.human_actor?(%{"actor" => "human"}) and not Runtime.human_actor?(%{"actor" => "agent"})
+  end
+
+  test "#8 (TS asks.ts:393): the manager answers an access card under Lili's delegation; never a grant", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "manager",
+          "args" => %{"ask" => "a7", "option" => "approve", "actor" => "manager", "via" => "delegation", "ask_record" => %{"irreversible_class" => "access"}}})
+    refute inspect(r) =~ "needs_lili"
+    r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "manager",
+          "args" => %{"ask" => "a6", "option" => "grant_topic", "actor" => "manager", "via" => "delegation", "ask_record" => %{"irreversible_class" => "access"}}})
+    assert inspect(r) =~ "grant_needs_lili"
+  end
+
+  test "an action card answered with an unknown option is refused, not reported as success", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "human",
+          "args" => %{"ask" => "a5", "option" => "maybe", "ask_record" => %{"irreversible_class" => "action"}}})
+    assert inspect(r) =~ "option must be one of"
   end
 
   test "a command without an actor is not treated as Lili" do

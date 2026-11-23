@@ -654,6 +654,14 @@ defmodule PoliankaWeb.SessionLive do
     end
   end
 
+  # "✔ Mark complete…" on a done report card in the chat (ReportLive.Components.repline / repalert)
+  def handle_event("complete", %{"node" => node}, socket) when is_binary(node) and node != "" do
+    case Data.act(:complete, [node, []]) do
+      {:error, r} -> {:noreply, assign(socket, send_error: "Not marked complete (#{fmt(r)}).")}
+      _ -> {:noreply, socket}
+    end
+  end
+
   def handle_event("answer", %{"ask" => aid, "answer" => ans} = p, socket) do
     ans = String.trim(ans)
 

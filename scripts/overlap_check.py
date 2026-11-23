@@ -72,7 +72,7 @@ with sync_playwright() as p:
     for size, (w, h) in {"desk": (1440, 900), "phone": (390, 844)}.items():
         ctx = b.new_context(viewport={"width": w, "height": h})
         if os.environ.get("PE_COOKIE"):  # NAME=VALUE login cookie for a password-protected hub
-            n, v = os.environ["PE_COOKIE"].split("=", 1)
+            n, v = (lambda c: c if (not c or "=" in c) else "_polianka_elixir=" + c)(os.environ["PE_COOKIE"]).split("=", 1)
             ctx.add_cookies([{"name": n, "value": v, "url": url}])
         page = ctx.new_page()
         for path in paths:

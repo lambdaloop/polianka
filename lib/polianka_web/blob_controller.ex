@@ -1,29 +1,84 @@
 defmodule PoliankaWeb.BlobController do
   @moduledoc """
   `/blob/:sha` serves a content-addressed blob (login required), like the TS hub.
-  `/blob/:sha/d/:kind` (thumb480, view1600) has no derivative table yet: images fall
-  back to the original, like the TS hub does when a derivative is missing.
+  The bytes are streamed from a plain on-disk copy with `send_file` (never loaded whole), honouring a
+  single `Range: bytes=` request (206/416) so video seeks and resumed downloads work.
+  `/blob/:sha/d/:kind` (thumb480, view1600 for images, poster for videos) is generated lazily by
+  `Polianka.Blobs.Derive` and cached; when it cannot be made an image falls back to the original,
+  like the TS hub does when a derivative is missing.
   A blob core does not have but an edge reported is fetched lazily from that edge (≤5 s).
   """
   use Phoenix.Controller, formats: []
   alias Polianka.{Blobs, EventStore}
+  alias Polianka.Blobs.Derive
 
   @hex ~r/\A[0-9a-f]{64}\z/
 
   def show(conn, %{"sha" => sha}) do
     with true <- Regex.match?(@hex, sha),
-         {:ok, bytes} <- get_or_fetch(sha) do
-      mime = mime(sha) || sniff(bytes)
+         :ok <- ensure_local(sha),
+         {:ok, path, size} <- Blobs.plain(sha, store: store()) do
+      mime = mime(sha) || sniff(head(path))
 
       conn
       |> Plug.Conn.put_resp_header("cache-control", "private, max-age=31536000, immutable")
       |> Plug.Conn.put_resp_header("x-content-type-options", "nosniff")
+      |> Plug.Conn.put_resp_header("accept-ranges", "bytes")
       |> disposition(mime, sha)
       |> Plug.Conn.put_resp_content_type(mime, nil)
-      |> Plug.Conn.send_resp(200, bytes)
+      |> send_range(path, size)
     else
       _ -> Plug.Conn.send_resp(conn, 404, "not found")
     end
+  end
+
+  @doc false
+  def send_range(conn, path, size) do
+    case range(Plug.Conn.get_req_header(conn, "range"), size) do
+      :full ->
+        Plug.Conn.send_file(conn, 200, path)
+
+      {:ok, from, to} ->
+        conn
+        |> Plug.Conn.put_resp_header("content-range", "bytes #{from}-#{to}/#{size}")
+        |> Plug.Conn.send_file(206, path, from, to - from + 1)
+
+      :unsatisfiable ->
+        conn |> Plug.Conn.put_resp_header("content-range", "bytes */#{size}") |> Plug.Conn.send_resp(416, "")
+    end
+  end
+
+  # One `bytes=` range (RFC 9110 14.1.2); multi-range and malformed headers get the full body.
+  @doc false
+  def range([h], size) do
+    case Regex.run(~r/\Abytes=\s*(\d*)-(\d*)\s*\z/, h) do
+      [_, "", ""] -> :full
+      [_, "", n] -> suffix(String.to_integer(n), size)
+      [_, a, b] -> span(String.to_integer(a), if(b == "", do: size - 1, else: min(String.to_integer(b), size - 1)), size)
+      nil -> :full
+    end
+  end
+
+  def range(_, _), do: :full
+
+  defp suffix(0, _), do: :unsatisfiable
+  defp suffix(_, 0), do: :unsatisfiable
+  defp suffix(n, size), do: {:ok, max(size - n, 0), size - 1}
+  defp span(a, _, size) when a >= size, do: :unsatisfiable
+  defp span(a, b, _) when a <= b, do: {:ok, a, b}
+  defp span(a, b, _) when a > b and b >= 0, do: :full
+  defp span(_, _, _), do: :unsatisfiable
+
+  defp head(path) do
+    case File.open(path, [:read, :binary, :raw], &:file.read(&1, 512)) do
+      {:ok, {:ok, b}} -> b
+      _ -> ""
+    end
+  end
+
+  # the blob file is here, or fetched from the reporting edge (lazy blobs)
+  defp ensure_local(sha) do
+    if Blobs.exists?(sha, store: store()), do: :ok, else: (with {:ok, _} <- get_or_fetch(sha), do: :ok)
   end
 
   # `text`: a markdown or text attachment as a readable page (markdown rendered, other text in
@@ -59,10 +114,27 @@ defmodule PoliankaWeb.BlobController do
     end
   end
 
-  def derivative(conn, %{"sha" => sha}) do
-    if Regex.match?(@hex, sha) and String.starts_with?(mime(sha) || sniffed(sha), "image/"),
-      do: conn |> Plug.Conn.put_resp_header("location", "/blob/" <> sha) |> Plug.Conn.send_resp(302, ""),
-      else: Plug.Conn.send_resp(conn, 404, "not found")
+  def derivative(conn, %{"sha" => sha, "kind" => kind}) do
+    with true <- Regex.match?(@hex, sha) and kind in Derive.kinds(),
+         :ok <- ensure_local(sha) do
+      mime = mime(sha) || sniffed(sha)
+
+      case Derive.get(sha, kind, mime, store: store()) do
+        {:ok, path, dmime} ->
+          conn
+          |> Plug.Conn.put_resp_header("cache-control", "private, max-age=31536000, immutable")
+          |> Plug.Conn.put_resp_header("x-content-type-options", "nosniff")
+          |> Plug.Conn.put_resp_content_type(dmime, nil)
+          |> Plug.Conn.send_file(200, path)
+
+        :error ->
+          if String.starts_with?(mime, "image/"),
+            do: conn |> Plug.Conn.put_resp_header("location", "/blob/" <> sha) |> Plug.Conn.send_resp(302, ""),
+            else: Plug.Conn.send_resp(conn, 404, "not found")
+      end
+    else
+      _ -> Plug.Conn.send_resp(conn, 404, "not found")
+    end
   end
 
   defp esc(s), do: s |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
@@ -109,8 +181,8 @@ defmodule PoliankaWeb.BlobController do
   end
 
   defp sniffed(sha) do
-    case get_or_fetch(sha) do
-      {:ok, bytes} -> sniff(bytes)
+    case Blobs.plain(sha, store: store()) do
+      {:ok, path, _} -> sniff(head(path))
       _ -> "application/octet-stream"
     end
   end

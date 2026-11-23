@@ -26,7 +26,7 @@ defmodule Polianka.ToolsTest do
                ~w(hub_status hub_send hub_watch hub_post contact_parent hub_worktree hub_spawn report_update hub_spec hub_result)
 
       for p <- Defs.pruned(), do: refute(p in Defs.names())
-      assert length(Defs.names()) == 42 - length(Defs.pruned())
+      assert length(Defs.names()) == 43 - length(Defs.pruned())
 
       for s <- Tools.specs() do
         assert s["parameters"]["type"] == "object"
@@ -59,6 +59,29 @@ defmodule Polianka.ToolsTest do
       assert String.length(id) == 26
       assert frame["tool"] == "hub_post" and frame["session_id"] == "s_1" and frame["cwd"] == "/w"
       assert :ok = Polianka.Protocol.validate("ToolReqFrame", frame)
+    end
+
+    @tag :tmp_dir
+    test "local-path attachments: resolved, stat'd, uploaded as blobs; config dir and missing refused", %{tmp_dir: d} do
+      File.write!(Path.join(d, "plot.png"), "PNG")
+      cfg = Path.join(d, "cfg")
+      File.mkdir_p!(cfg)
+      File.write!(Path.join(cfg, "token"), "secret")
+      File.ln_s!(Path.join(cfg, "token"), Path.join(d, "sneaky.txt"))
+      me = self()
+      put = fn b -> send(me, {:blob, b}); {:ok, %{"sha256" => "abc", "size" => byte_size(b)}} end
+      c = ctx(%{cwd: d, config_dir: cfg, put_blob: put})
+
+      assert {:ok, _} = Tools.call(c, "hub_post", %{"takeaway" => "x", "level" => "fyi", "attachments" => [%{"path" => "@plot.png", "caption" => "c"}, %{"url" => "https://e.x"}]})
+      assert_received {:blob, "PNG"}
+      assert_received {:outbox, f}
+      assert [%{"blob" => "sha256:abc", "kind" => "image", "mime" => "image/png", "bytes" => 3, "name" => "plot.png", "local_path" => lp}, %{"kind" => "link"}] = f["args"]["attachments"]
+      assert lp == Path.join(d, "plot.png")
+
+      assert {:error, "attachment_refused:" <> _} = Tools.call(c, "hub_post", %{"takeaway" => "x", "level" => "fyi", "attachments" => [%{"path" => "sneaky.txt"}]})
+      assert {:error, "attachment_refused:" <> _} = Tools.call(c, "hub_post", %{"takeaway" => "x", "level" => "fyi", "attachments" => [%{"path" => Path.join(cfg, "token")}]})
+      assert {:error, "attachment_missing:nope.png"} = Tools.call(c, "hub_post", %{"takeaway" => "x", "level" => "fyi", "attachments" => [%{"path" => "nope.png"}]})
+      refute_received {:outbox, _}
     end
 
     test "invalid args are refused before the outbox" do

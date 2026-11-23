@@ -21,7 +21,8 @@ defmodule PoliankaWeb.LiveAuth do
             {:cont, s}
           end)
 
-        {:cont, socket}
+        # hub_view_cookie: expired → login; otherwise every write event is refused
+        if PoliankaWeb.ViewOnly.view?(session), do: PoliankaWeb.ViewOnly.mount(session, socket), else: {:cont, socket}
     end
   end
 end

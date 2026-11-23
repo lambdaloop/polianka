@@ -280,7 +280,7 @@ defmodule Polianka.Root.Server do
     {:reply, :ok, save(%{st | obl: obl})}
   end
 
-  def handle_call({:ledger, lines}, _f, st), do: {:reply, :ok, save(%{st | ledger: st.ledger ++ lines})}
+  def handle_call({:ledger, lines}, _f, st), do: {:reply, :ok, save(%{st | ledger: Polianka.Root.Ledger.merge_lines(st.ledger, lines) |> Polianka.Root.Ledger.refold_lines()})}
   def handle_call({:view, m}, _f, st) do
     old = st.view["presence"]
     st = save(%{st | view: Map.merge(st.view, m)})
@@ -978,7 +978,7 @@ defmodule Polianka.Root.Server do
           _ -> []
         end
       end)
-    if new == [], do: lines, else: Enum.take(lines ++ new, -500)
+    if new == [], do: lines, else: lines |> Polianka.Root.Ledger.merge_lines(new) |> Polianka.Root.Ledger.refold_lines(500)
   end
 
   # R22 (root.ts notifyOverride): Lili superseded an assumption -> tell the session that made it

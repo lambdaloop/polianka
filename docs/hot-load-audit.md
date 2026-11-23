@@ -56,6 +56,7 @@ neither checked nor listed as an exception.
 | `Polianka.Session.Budget` | default `:now` was `&now/0` (local capture) | map, vsn 2 | **fixed**: `&Budget.now/0` (tested) |
 | `Polianka.Session.Server` (gen_statem) | none in `Data` | struct, `@vsn 6`, code_change with `map_size` guard | OK (not owned; audited only) |
 | `Polianka.SlowLog` | telemetry handler `&__MODULE__.handle_event/4` (external) | map | OK |
+| `Polianka.Health.Alive` | none | map (path, interval) | OK |
 | `Polianka.Store` | none | map | OK |
 | `Polianka.Topic.Server` | none in state | map, code_change | OK (not run: topic registry) |
 | `Polianka.Watches.Hub` / `.Watch` | cfg callbacks are external (`Polianka.Watches` defaults) | map | OK (tested) |

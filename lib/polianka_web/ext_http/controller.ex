@@ -17,7 +17,7 @@ defmodule PoliankaWeb.ExtHttp.Controller do
   def pair_start(conn, p) do
     r = HostStore.start(to_string(p["host_alias"] || ""), str(p["hostname"]), client_ip(conn), header(conn, "user-agent"))
     urls = approve_urls(conn, r["code"])
-    json(conn, Map.merge(r, %{"approve_url" => hd(urls), "approve_urls" => urls, "cli" => "polianka-hub host approve #{r["code"]}"}))
+    json(conn, Map.merge(r, %{"approve_url" => hd(urls), "approve_urls" => urls, "cli" => "open #{hd(urls)}"}))
   rescue
     e in PairError -> pair_err(conn, e)
   end
@@ -44,12 +44,7 @@ defmodule PoliankaWeb.ExtHttp.Controller do
   defp port(%{scheme: :https, port: 443}), do: ""
   defp port(conn), do: ":#{conn.port}"
 
-  defp client_ip(conn) do
-    case header(conn, "x-forwarded-for") do
-      x when is_binary(x) and x != "" -> x |> String.split(",") |> hd() |> String.trim()
-      _ -> conn.remote_ip |> :inet.ntoa() |> to_string()
-    end
-  end
+  defp client_ip(conn), do: PoliankaWeb.ClientIp.get(conn)
 
   # ---------------------------------------------------------------- host token routes
 

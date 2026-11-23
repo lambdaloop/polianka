@@ -32,6 +32,9 @@ defmodule Polianka.Actions.Server do
   @vsn 2
   @keep_runs 100
   @answer_options ~w(approve grant_session grant_24h grant_topic grant_all_24h grant_all_7d grant_all_topic approve_grant reject)
+
+  @doc "Options an action card accepts."
+  def answer_options, do: @answer_options
   @keep_keys 200
   @grant_days 30
   @day_ms 24 * 3600_000
@@ -227,8 +230,10 @@ defmodule Polianka.Actions.Server do
   end
 
   def handle_call({:answer, id, ans}, _from, st) do
+    ans = Map.merge(%{"by" => nil, "via" => nil}, ans)
     case st.cards[id] do
-      %{"status" => "open"} when not is_map_key(ans, "by") or :erlang.map_get("by", ans) != "human" ->
+      # TS asks.ts:393: Lili, or the manager under her delegation (bounds checked by hub_approve)
+      %{"status" => "open"} when not (:erlang.map_get("by", ans) == "human" or (:erlang.map_get("by", ans) == "manager" and :erlang.map_get("via", ans) == "delegation")) ->
         {:reply, {:error, :not_human}, st}
 
       %{"status" => "open"} when not is_map_key(ans, "option") or :erlang.map_get("option", ans) not in @answer_options ->

@@ -758,11 +758,15 @@ defmodule Polianka.Session.Server do
     end
   end
 
+  # jcode-map.ts:1052 JCODE_READ_ONLY ++ JCODE_DECIDED: gmail, calendar, computer use (anything unlisted) stay off
+  @jcode_enabled ~w(read agentgrep todo bg compress decompress context_status memory conversation_search session_search initiative jcode_docs
+                    write edit ipython apply_patch websearch webfetch mcp mcp_call mcp_search selfdev debug_socket swarm schedule schedule_ambient
+                    end_ambient_cycle request_permission send_message codemode batch integration_tools)
   @doc false
   def tools(policy, role \\ nil, sandboxed \\ false) do
     # a sandboxed daemon is confined by the kernel (bwrap + Landlock): no per-call gate
     t = %{"gate" => not sandboxed, "system_prompt_append" => prompt_append(policy), "custom" => custom_specs(role)}
-    if policy[:enabled], do: Map.put(t, "enabled", policy[:enabled]), else: t
+    Map.put(t, "enabled", policy[:enabled] || @jcode_enabled)
   end
 
   defp prompt_append(policy) do
@@ -1285,7 +1289,12 @@ defmodule Polianka.Session.Server do
   end
   defp turn_notes(d, %{"ev" => "connection_phase", "phase" => "retrying" <> _} = ev) do
     r = Map.get(d, :retried) || %{"count" => 0}
-    Map.put(d, :retried, Map.merge(r, %{"count" => r["count"] + 1, "label" => ev["phase"]}))
+    d = Map.put(d, :retried, Map.merge(r, %{"count" => r["count"] + 1, "label" => ev["phase"]}))
+    # jcode-map.ts:461: a provider fallback is a model change divider
+    case ev["phase"] do
+      "retrying on " <> to -> fanout(d, %{"ev" => "model_change", "text" => "Serving #{to}", "id" => "#{d.jsid}:serving:#{d.turns}:#{r["count"]}"})
+      _ -> d
+    end
   end
   defp turn_notes(d, %{"ev" => "tool_done", "call_id" => c} = ev), do: quiet_note(d, Map.put(ev, "input", ev["input"] || (d.tool_in[c] && d.tool_in[c].input)) |> Map.put_new("name", d.tool_in[c] && d.tool_in[c].name))
   # J62 (TS jcode-root.ts:383): jcode pushed its discovered catalog: the picker re-reads it (bounded, 5 s)
@@ -1526,8 +1535,10 @@ defmodule Polianka.Session.Server do
   # notices ("[polianka] ...", "[from x] ..."), jcode background-task / swarm notices, and rows
   # that are only system-reminder blocks.
   def harness_row?(t) do
-    n = Polianka.Tools.HumanInput.norm(t)
-    n == "" or Polianka.Notice.start?(n)
+    # paragraphs matter to the shared classifier (a jcode batch), so classify the reminder-stripped
+    # text, not the whitespace-collapsed norm form
+    raw = t |> to_string() |> Polianka.ContextRef.strip() |> String.replace(~r/<system-reminder>.*?<\/system-reminder>/s, "\n\n")
+    Polianka.Tools.HumanInput.norm(t) == "" or Polianka.Notice.notice?(raw)
   end
 
   @doc false
@@ -1781,6 +1792,7 @@ defmodule Polianka.Session.Server do
     # C29: the edge registry closes an open studio turn (record + changed-files chip)
     if kind in @turn_ends, do: Polianka.Edge.Runtime.turn_ended(d.id)
     if kind in @turn_ends and not Map.has_key?(ev, "turn") do
+      started_wall = t.started_ms && System.system_time(:millisecond) - (System.monotonic_time(:millisecond) - t.started_ms)
       {s, t} = Turn.finish(t, ev)
       # failed-turn auto-resume + manager wake (Root.Server.turn_ended/3): the plan rides on the
       # turn summary so EdgeLink.Native emits turn.ended.auto_resume / a notify-gated turn.error
@@ -1796,6 +1808,7 @@ defmodule Polianka.Session.Server do
           |> put_some("quiet", Map.get(d, :quiet))
           |> put_some("name", Map.get(d, :name))
           |> put_some("role", d.role && to_string(d.role))
+          |> put_some("settle", settle_signals(d, started_wall))
       d = Map.drop(d, [:stop_by, :send_now_at, :retried, :quiet])
       s = case root_wake(d, &Polianka.Root.Server.turn_ended(&1, d.id, te)) do
         plan when is_map(plan) -> Map.put(s, "auto_resume", plan)
@@ -1809,6 +1822,31 @@ defmodule Polianka.Session.Server do
     end
   end
   defp turn_track(d, ev), do: {d, ev}
+
+  # D65 (TS children.ts waitingWhy): this run's settle signals; a report.json written this run makes
+  # the settle final, armed watches owned by the session make it an interim `waiting`
+  @doc false
+  def settle_signals(d, started_wall) do
+    name = Map.get(d, :name) || d.id
+    final? =
+      with cwd when is_binary(cwd) <- d.cwd,
+           folder when is_binary(folder) <- topic_folder(cwd) || cwd,
+           {:ok, %File.Stat{mtime: mt}} <- File.stat(Path.join([folder, "dev", "sessions", to_string(name), "report.json"]), time: :posix) do
+        mt * 1000 >= (started_wall || 0) - 1000
+      else
+        _ -> false
+      end
+    watches =
+      try do
+        case Polianka.Edge.Runtime.Hosts.watches(d.topic || d.id) do
+          nil -> 0
+          hub -> hub |> Polianka.Watches.list() |> Enum.count(&(&1["owner"] == d.id and &1["state"] in [nil, "armed"]))
+        end
+      catch
+        _, _ -> 0
+      end
+    %{"final_report" => final?, "watches" => watches}
+  end
 
   # R15 (TS runtime/compact.ts maybeCompact): a settled session over compact_at_tokens (default
   # 150k; 0 = leave it to the backend) is compacted once; a compaction that could not get under the

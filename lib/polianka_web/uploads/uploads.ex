@@ -41,6 +41,7 @@ defmodule PoliankaWeb.Uploads do
     cond do
       not hex?(sha) or not is_integer(n) or n <= 0 -> {:error, :invalid_args}
       n > max_bytes() -> {:error, :too_large}
+      disk_low?(n) -> {:error, :disk_low}
       true ->
         d = dir()
         File.mkdir_p!(d)
@@ -57,6 +58,27 @@ defmodule PoliankaWeb.Uploads do
           {:ok, size}
         end
     end
+  end
+
+  # TS hub health.py:16-49: blobs are refused when the disk would drop below 2 GiB free.
+  # `:upload_free` (a fun `dir -> {:ok, %{avail: bytes}}`) replaces df in tests; a failed check never refuses.
+  @min_free 2 * 1024 * 1024 * 1024
+  def min_free, do: @min_free
+
+  defp disk_low?(n) do
+    free = Application.get_env(:polianka, :upload_free, &Polianka.EventStore.Disk.free/1)
+    d = existing(dir())
+    case free.(d) do
+      {:ok, %{avail: avail}} -> avail - n < @min_free
+      _ -> false
+    end
+  catch
+    _, _ -> false
+  end
+
+  defp existing(d) do
+    p = Path.dirname(d)
+    if File.dir?(d) or p == d, do: d, else: existing(p)
   end
 
   @doc "Append a chunk at `off`. `{:want, offset}` | `{:have, offset}` | `{:error, reason}` (`{:conflict, offset}` on a wrong offset)."

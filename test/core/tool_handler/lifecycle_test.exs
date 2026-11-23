@@ -153,6 +153,20 @@ defmodule Polianka.Core.ToolHandler.LifecycleTest do
     assert_receive {:pushed, %{"cmd" => %{"op" => "answer_ask", "ask" => "ask_g", "option" => "reject"}}}
   end
 
+  test "hub_delegate refuses home, shallow, relative and too many extra_paths (delegation.ts:61-64)", %{h: h} do
+    _kid = child(h)
+    home = System.get_env("HOME")
+    d = fn n, paths, quote -> text(call(h, n, "hub_delegate", %{"sessions" => ["kid"], "extra_paths" => paths, "quote" => quote}, @root, @human)) end
+    for {p, n} <- Enum.with_index(["/", "/data", "/a/b", home, "rel/x/y", "/a/b/../c", "/a/b/*"], 2) do
+      assert d.(n, [p], "use #{p}") =~ "must be an absolute folder at least 3 levels deep", p
+    end
+    many = for i <- 1..11, do: "/a/b/c#{i}"
+    assert d.(20, many, Enum.join(many, " ")) =~ "up to 10 absolute folders"
+    names = for i <- 1..21, do: "k#{i}"
+    assert text(call(h, 21, "hub_delegate", %{"sessions" => names, "quote" => "x"}, @root, @human)) =~ "up to 20 session names"
+    assert d.(22, ["/a/b/proj/"], "also /a/b/proj") =~ "Delegation D"
+  end
+
   test "hub_approve without a delegation stays Lili's", %{h: h} do
     kid = child(h)
     inject(h, "ask.created", %{"id" => "ask_x", "node" => kid, "session" => kid, "irreversible_class" => "upload", "gate" => %{"fingerprint" => "f"}}, kid)

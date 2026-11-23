@@ -112,6 +112,25 @@ defmodule Polianka.Projection.Core2 do
     end
   end
 
+  @doc """
+  The manager (hub_approve) or the project-root rule answered an ask: it leaves Lili's open
+  cards at once, before the edge's `ask.answered` arrives (that one overwrites the answer).
+  The answer carries `"pending" => true` so the hub still accepts the delegated delivery.
+  """
+  def ask_delegated(st, ev) do
+    p = ev["payload"] || %{}
+    aid = p["ask"]
+
+    if is_binary(aid) and g(Db.get(st, "asks", aid), "status") == "open" do
+      ans = %{"option" => p["option"], "actor" => p["actor"] || "manager", "via" => "delegation", "pending" => true}
+      st
+      |> Db.update("asks", aid, %{"status" => "answered", "answer" => ans, "closed_at" => ev["received_at"]})
+      |> Inbox.resolve_item("ask", aid, "done", "source", "answered", ev["received_at"])
+    else
+      st
+    end
+  end
+
   def ask_cancelled(st, ev) do
     p = ev["payload"]
     aid = p["ask"]

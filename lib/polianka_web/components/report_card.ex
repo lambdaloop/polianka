@@ -37,6 +37,9 @@ defmodule PoliankaWeb.ReportCard do
       not_done: texts(get(rep, "not_done")),
       next: texts(get(rep, "next")),
       results: Enum.filter(List.wrap(get(r, "result_ids")), &is_binary/1),
+      # alert-tier chat card (ReportLive.Components.repalert): first image figure as thumbnail, session status
+      thumb: Enum.find(List.wrap(get(r, "media")), &(is_map(&1) and (&1["fig"] == "image" or &1["kind"] == "image"))),
+      status: get(r, "status"),
       long: false
     }
     |> then(&Map.put(&1, :long, long?(&1)))

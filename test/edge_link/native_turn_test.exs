@@ -117,4 +117,33 @@ defmodule Polianka.EdgeLink.NativeTurnTest do
     assert s["outcome"] == "done"
     refute Map.has_key?(s, "error")
   end
+
+  describe "turn failure reason is never a bare \"error\"" do
+    test "error frame message + code reach the turn summary" do
+      t = Turn.new() |> Turn.observe(%{"ev" => "user"})
+      t = Turn.observe(t, %{"ev" => "error", "message" => "provider overloaded", "code" => "529"})
+      {s, _} = Turn.finish(t, %{"ev" => "turn_failed", "reason" => "error"})
+      assert s["error"] == "provider overloaded (code 529)"
+    end
+
+    test "bare error frame keeps its code or says it had no message" do
+      assert Turn.reason_text(%{"ev" => "error", "message" => "error", "code" => "daemon_restarting"}, "error frame") ==
+               "jcode error frame daemon_restarting"
+      assert Turn.reason_text(%{"ev" => "error", "message" => "error"}, "error frame") =~ "without a message"
+      refute Turn.reason_text(%{}, "turn_failed") == "error"
+    end
+
+    test "turn_failed reason \"error\" with no summary: turn.error says more than error" do
+      evs = Native.protocol_events(link(%{"ev" => "turn_failed", "id" => "j:tf:9", "sid" => "s_1", "reason" => "error"}))
+      [%{"payload" => %{"error" => e1}}, %{"type" => "turn.error", "takeaway" => tk}] = Enum.take(evs, 2)
+      refute e1 == "error"
+      refute tk == "turn failed: error"
+    end
+
+    test "summary error \"error\" falls back to the frame reason (daemon restarted)" do
+      evs = Native.protocol_events(link(%{"ev" => "turn_failed", "id" => "j:tf:10", "sid" => "s_1", "reason" => "daemon restarted",
+                                          "turn" => %{"outcome" => "errored", "error" => "error"}}))
+      assert %{"type" => "turn.error", "takeaway" => "turn failed: daemon restarted"} = Enum.find(evs, &(&1["type"] == "turn.error"))
+    end
+  end
 end

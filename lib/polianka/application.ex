@@ -36,7 +36,7 @@ defmodule Polianka.Application do
         type: :supervisor,
         start: {Supervisor, :start_link, [role_children, [strategy: :one_for_one, name: Polianka.Roles, max_restarts: 5, max_seconds: 60]]}
       }
-    ] ++ if(roles != [], do: [Polianka.Telemetry, Polianka.SlowLog], else: []) ++
+    ] ++ if(roles != [], do: [Polianka.Telemetry, Polianka.SlowLog, Polianka.Health.Alive], else: []) ++
       if("core" in roles, do: [PoliankaWeb.Presence], else: [])
 
     # Telemetry and presence come last: under rest_for_one a poller crash must never restart the roles.

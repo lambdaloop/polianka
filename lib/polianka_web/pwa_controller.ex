@@ -9,7 +9,7 @@ defmodule PoliankaWeb.PwaController do
 
   @shell_css ~w(core.css lv.css shell.css cards.css jobs.css start_card.css ptable.css status.css decisions.css pop.css)
   @shell_js ~w(nav.js app.js jobs.js start_card.js attach.js presence.js mermaid.js lightbox.js pop.js modal.js
-    assets_reload.js keys.js pwa.js)
+    assets_reload.js keys.js pwa.js vega.js)
 
   @doc "The app shell: versioned static urls the worker pre-caches."
   def shell do

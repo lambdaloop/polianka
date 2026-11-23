@@ -28,7 +28,7 @@ defmodule Polianka.Core.ToolHandler.AssumptionTest do
 
   test "question sets assume per question" do
     qs = [%{"id" => "q1", "question" => "x?", "options" => @opts, "recommended" => "a"},
-          %{"id" => "q2", "question" => "y?", "options" => @opts, "recommended" => ["a", "b"]}]
+          %{"id" => "q2", "question" => "y?", "options" => @opts, "recommended" => ["a", "b"], "multi" => true}]
     assert {:ok, evs, %{"text" => text}} = ask(proj("away"), %{"questions" => qs})
     assert Enum.count(evs, &(&1["type"] == "assumption.made")) == 2
     assert text =~ "q2: a+b"

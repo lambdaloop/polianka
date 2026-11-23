@@ -54,7 +54,7 @@ defmodule Polianka.Tools do
   @default_budget 10_000
 
   # built on core (Polianka.Core.ToolHandler.Tools), answered synchronously
-  @lifecycle ~w(hub_kill hub_session hub_handoff hub_delegate hub_approve hub_suggest)
+  @lifecycle ~w(hub_kill hub_session hub_handoff hub_delegate hub_approve hub_suggest hub_view_cookie)
   # core refuses these (edge-only) and this edge has no route for them unless a clause above
   # matched: queueing would answer "queued" and do nothing, so write/2 refuses instead
   # (hub_spec/hub_fix/hub_studio are routed by their own lane)
@@ -70,11 +70,20 @@ defmodule Polianka.Tools do
 
     with {:ok, def} <- fetch(name),
          :ok <- check_ctx(ctx),
-         :ok <- Schema.validate(def["parameters"], args) |> label(name) do
+         :ok <- Schema.validate(def["parameters"], args) |> label(name),
+         {:ok, args} <- attachments(ctx, name, args) do
       req = frame(ctx, name, args)
       budgeted(ctx, req["req_id"], fn -> route(ctx, name, args, req) end)
     end
   end
+
+  # ctx raw_attachments: true forwards them unchanged (replaying recorded TS calls)
+  defp attachments(%{raw_attachments: true}, _name, args), do: {:ok, args}
+
+  defp attachments(ctx, name, args) when name in ["hub_post", "hub_result"],
+    do: Polianka.Tools.Attachments.prepare(ctx, args)
+
+  defp attachments(_ctx, _name, args), do: {:ok, args}
 
   @doc "Turn a `call/3` result into a protocol `ToolResFrame`."
   def to_res_frame(req_id, {:ok, %{} = r}) do
