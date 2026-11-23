@@ -2403,7 +2403,10 @@ defmodule Polianka.Edge.Runtime do
               do: for(r <- Enum.uniq(Enum.reject([cwd, Polianka.Session.Server.topic_folder(cwd)], &is_nil/1)), do: Path.join([r, "dev", "sessions", name])),
               else: []
       tmp = if is_map(sbx), do: [sbx[:private_tmp]], else: []
-      roots = Enum.uniq(Enum.reject([cwd | own] ++ [run, run && Path.join(run, "tmp")] ++ tmp, &is_nil/1))
+      # the session's access record (sandbox.json, the one access spec) first; the computed
+      # defaults cover a session launched before records existed
+      rec = (try do Polianka.Access.read(run) rescue _ -> nil end)
+      roots = Enum.uniq(Enum.reject(Polianka.Access.writable(rec) ++ [cwd | own] ++ [run, run && Path.join(run, "tmp")] ++ tmp, &is_nil/1))
       %{sandbox: sbx, roots: roots}
     else
       _ -> nil
