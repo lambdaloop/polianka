@@ -600,6 +600,8 @@ defmodule PoliankaWeb.SessionLive do
   # (and hub notices) into one user row. Without this the bubble stayed beside the real row (doubled)
   # and turned "unconfirmed" after 30 s (looked like a failed send).
   def pend_landed?(p, text, ms) do
+    # rows carry Lili's "[Lili · <date> <time>Z]" header (Session.Server.lili_mark): compare without it
+    text = String.trim(String.replace(to_string(text), ~r/\A\[Lili · [^\]]*\]\s*/u, ""))
     pt = String.trim(to_string(p[:text] || ""))
     cond do
       pt == "" -> false
@@ -629,6 +631,21 @@ defmodule PoliankaWeb.SessionLive do
     case Enum.find(pend, &(&1.idem == item.idem)) do
       %{text: t} = p when is_binary(t) and t != "" -> stream_insert(socket, :entries, pend_row(p), limit: -@max_dom)
       _ -> socket
+    end
+  end
+
+  @doc false
+  # the bubble's state from its hub command (matched by cid or idem key): what a reload or a late
+  # check shows. nil = no command found (the send never reached the hub)
+  def cmd_state(socket, it) do
+    c = Enum.find(socket.assigns[:cmds] || [], &((it[:cid] && &1["id"] == it[:cid]) || &1["idem_key"] == it.idem))
+    case c do
+      nil -> nil
+      %{"status" => s} when s in ["failed", "expired", "rejected"] -> :failed
+      %{"delivered" => %{"how" => "restarting"}} -> :restarting
+      %{"delivered" => %{"how" => "queued"}} -> :queued
+      %{"delivered" => %{}} -> :delivered
+      _ -> :sending
     end
   end
 
@@ -670,7 +687,7 @@ defmodule PoliankaWeb.SessionLive do
       String.trim(text) == "" and not PoliankaWeb.Uploads.any?(p) ->
         {:noreply, assign(socket, send_error: "Nothing to send: type a message or attach a file.")}
 
-      Enum.any?(socket.assigns[:pending] || [], &(&1.idem == idem and pend_state(&1) in [:sending, :delivered])) ->
+      Enum.any?(socket.assigns[:pending] || [], &(&1.idem == idem and pend_state(&1) in [:sending, :delivered, :queued, :restarting])) ->
         {:noreply, push_event(socket, "sent", %{nid: socket.assigns.nid, idem: idem})}
 
       true ->
@@ -737,7 +754,16 @@ defmodule PoliankaWeb.SessionLive do
       end
 
     left = MapSet.new(socket.assigns.pending, & &1.idem)
-    socket = Enum.reduce(Enum.filter(items, &MapSet.member?(left, &1.idem)), socket, &put_pending(&2, &1))
+    socket = if items != [], do: load_cmds(socket), else: socket
+    socket =
+      items
+      |> Enum.filter(&MapSet.member?(left, &1.idem))
+      |> Enum.reduce(socket, fn it, s ->
+        c = Enum.find(s.assigns[:cmds] || [], &(&1["idem_key"] == it.idem))
+        it = Map.merge(it, %{cid: c && c["id"], state: cmd_state(s, it) || :unconfirmed})
+        if connected?(s) and it.state != :unconfirmed, do: Process.send_after(self(), {:pend_check, s.assigns.nid, it.idem}, 5_000)
+        put_pending(s, it)
+      end)
     {:noreply, socket}
   end
 
@@ -826,9 +852,19 @@ defmodule PoliankaWeb.SessionLive do
   def handle_info({:live, nid, :done}, socket), do: {:noreply, if(nid == socket.assigns.nid, do: live_done(socket), else: socket)}
   def handle_info({:live_wait, nid, n}, socket), do: {:noreply, if(nid == socket.assigns.nid, do: live_wait(socket, n), else: socket)}
   def handle_info({:pend_check, nid, idem}, socket) do
-    if nid == socket.assigns.nid and Enum.any?(socket.assigns[:pending] || [], &(&1.idem == idem and pend_state(&1) == :sending)),
-      do: {:noreply, socket |> load_latest() |> then(fn s -> if Enum.any?(s.assigns.pending, &(&1.idem == idem)), do: put_pending(s, %{idem: idem, state: :unconfirmed}), else: s end)},
-      else: {:noreply, socket}
+    if nid == socket.assigns.nid and Enum.any?(socket.assigns[:pending] || [], &(&1.idem == idem and pend_state(&1) in [:sending, :queued, :delivered, :restarting])) do
+      socket = socket |> load_latest() |> load_cmds()
+      case Enum.find(socket.assigns.pending, &(&1.idem == idem)) do
+        nil -> {:noreply, socket}
+        it ->
+        st = cmd_state(socket, it) || :unconfirmed
+        # still on its way (target restarting, queued behind a turn): keep checking so the bubble converges
+        if st in [:sending, :queued, :delivered, :restarting], do: Process.send_after(self(), {:pend_check, nid, idem}, 10_000)
+        {:noreply, put_pending(socket, %{idem: idem, state: st})}
+      end
+    else
+      {:noreply, socket}
+    end
   end
 
   # a thinking block's one-line summary landed (ThinkSum): the page swaps it into the row's summary
@@ -1002,16 +1038,16 @@ defmodule PoliankaWeb.SessionLive do
   # published when the command is applied: accepted, steered or queued), never waiting for the
   # turn to start or the model's first token. The bubble keeps its node; only the mark changes.
   defp mark_delivered(socket, evs) do
-    cids =
+    hows =
       for e <- evs, to_string(g(e, :type)) == "input.delivered", p = g(e, :payload) || %{},
-          c = g(p, :cmd) || g(p, :cmd_id), is_binary(c), do: c
+          c = g(p, :cmd) || g(p, :cmd_id), is_binary(c), into: %{}, do: {c, g(p, :how)}
 
-    if cids == [] do
+    if hows == %{} do
       socket
     else
       (socket.assigns[:pending] || [])
-      |> Enum.filter(&(&1[:cid] in cids and pend_state(&1) in [:sending, :unconfirmed]))
-      |> Enum.reduce(socket, &put_pending(&2, %{idem: &1.idem, state: :delivered}))
+      |> Enum.filter(&(Map.has_key?(hows, &1[:cid]) and pend_state(&1) in [:sending, :unconfirmed, :restarting]))
+      |> Enum.reduce(socket, &put_pending(&2, %{idem: &1.idem, state: case hows[&1.cid] do "queued" -> :queued; "restarting" -> :restarting; _ -> :delivered end}))
     end
   end
 
