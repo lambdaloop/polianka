@@ -56,6 +56,24 @@ defmodule Polianka.EventStore.Sql do
         "WHERE type IN ('post.created','result.created','session.stopped') " <>
         "AND takeaway IS NOT NULL AND node IS NOT NULL"
     )
+
+    # Hot read paths (docs: dev/sessions/db-concurrency): transcript pages sorted by ord,
+    # tool results by call id, and per-topic tails by rowid. Without them these were
+    # 50-400 ms scans with temp b-tree sorts; with them < 1 ms.
+    exec!(
+      db,
+      "CREATE INDEX IF NOT EXISTS #{name}.entities_tx_ord ON entities(topic, json_extract(data, '$.ord')) " <>
+        "WHERE kind = 'transcript_entry'"
+    )
+
+    exec!(
+      db,
+      "CREATE INDEX IF NOT EXISTS #{name}.entities_tx_cid ON entities(topic, json_extract(data, '$.body.tool.call_id')) " <>
+        "WHERE kind = 'transcript_entry'"
+    )
+
+    exec!(db, "CREATE INDEX IF NOT EXISTS #{name}.events_topic_rowid ON events(topic, rowid)")
+    exec!(db, "PRAGMA #{name}.optimize")
   end
 
   def exec!(db, sql) do

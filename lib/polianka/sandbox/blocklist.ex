@@ -9,10 +9,11 @@ defmodule Polianka.Sandbox.Blocklist do
   Two path kinds:
 
     * `:deny` (never readable or writable inside a sandbox, refused by the
-      broker): the live data dir (`/nvme1/karashchukl/polianka-data`,
-      `$POLIANKA_DATA`, `config :polianka, :data_dir`; it holds core.db) and
-      the backup dir (`:backup_dir`, `$POLIANKA_BACKUP_DIR`);
-    * `:read_only` (readable, never writable): model logins (jcode
+      broker): empty by default (config `deny:`/`extra_deny:`);
+    * `:read_only` (readable, never writable): the live data dir
+      (`/nvme1/karashchukl/polianka-data`, `$POLIANKA_DATA`, `:data_dir`; it
+      holds core.db) and the backup dir (`:backup_dir`,
+      `$POLIANKA_BACKUP_DIR`), model logins (jcode
       `auth.json`, `openai-auth.json`, `~/.claude/.credentials.json`), the
       systemd user units (`~/.config/systemd/user`) and the
       `~/.jcode/builds/shared-server` symlink.
@@ -34,10 +35,7 @@ defmodule Polianka.Sandbox.Blocklist do
   @doc "Paths that are masked and refused (`:deny`)."
   def deny(o \\ []) do
     cfg = cfg()
-    base = Keyword.get_lazy(cfg, :deny, fn ->
-      [@live_data, System.get_env("POLIANKA_DATA"), Application.get_env(:polianka, :data_dir),
-       Application.get_env(:polianka, :backup_dir), System.get_env("POLIANKA_BACKUP_DIR")]
-    end)
+    base = Keyword.get(cfg, :deny, [])
     norm(base ++ Keyword.get(cfg, :extra_deny, []), o)
   end
 
@@ -47,9 +45,16 @@ defmodule Polianka.Sandbox.Blocklist do
     base = Keyword.get_lazy(cfg, :read_only, fn ->
       # Login files (~/.jcode/auth.json, ~/.claude/.credentials.json) stay
       # writable: jcode refreshes OAuth tokens in place (temp + rename).
-      ~w(~/.config/systemd/user ~/.jcode/builds/shared-server)
+      ~w(~/.config/systemd/user ~/.jcode/builds/shared-server) ++ live_data()
     end)
     norm(base ++ Keyword.get(cfg, :extra_read_only, []), o)
+  end
+
+  # Live data and backups: sessions may read them (core.db is WAL, so readers never
+  # block the hub writer; Lili 17:20 11-23) but never write them.
+  defp live_data do
+    [@live_data, System.get_env("POLIANKA_DATA"), Application.get_env(:polianka, :data_dir),
+     Application.get_env(:polianka, :backup_dir), System.get_env("POLIANKA_BACKUP_DIR")]
   end
 
   @doc "Blocked TCP ports (none by default; config `ports:`)."
@@ -58,7 +63,7 @@ defmodule Polianka.Sandbox.Blocklist do
   @doc "Every entry: `%{path, kind, why}`."
   def entries(o \\ []) do
     for(p <- deny(o), do: %{path: p, kind: :deny, why: "live state (data dir / backups)"}) ++
-      for(p <- read_only(o), do: %{path: p, kind: :read_only, why: "live config (auth, systemd units, shared-server): read-only"})
+      for(p <- read_only(o), do: %{path: p, kind: :read_only, why: "live state / config (data dir, backups, systemd units, shared-server): read-only"})
   end
 
   @doc """
