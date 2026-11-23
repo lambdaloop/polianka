@@ -591,6 +591,10 @@ defmodule PoliankaWeb.SessionLive.Notes do
     end
   end
 
+  @doc "The pass/fail summary of a test run's output (pytest, cargo, ExUnit), or nil."
+  def test_outcome(t) when is_binary(t), do: tests_outcome(t)
+  def test_outcome(_), do: nil
+
   defp tests_outcome(t) do
     failed = Regex.scan(~r/^(?:FAILED|ERROR)\s+\S+?::(\S+)/m, t) |> Enum.map(&List.last/1) |> Enum.uniq()
     cond do

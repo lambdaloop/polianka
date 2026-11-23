@@ -379,6 +379,7 @@ defmodule PoliankaWeb.Read do
          build_gates: mine.("build_gates", "node"),
          revisions: mine.("report_revisions", "session") |> Enum.sort_by(&(&1["rev"] || 0), :desc),
          reported: reported(nid, t),
+         checks: checks(nid, t),
          chat: rep_chat(nid, t)
        }}
     end
@@ -390,6 +391,63 @@ defmodule PoliankaWeb.Read do
       _ -> []
     end
   end
+
+  @doc """
+  Test runs of a session (spec 8.7), newest first: tool results whose text a fixed parser reads as a test
+  summary (pytest, cargo, ExUnit), with the command or intent of their call. `[%{"at", "cmd", "outcome", "failed"}]`.
+  """
+  def checks(nid, t \\ 2_000) do
+    sql =
+      "SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 AND json_extract(data, '$.kind') = 'tool_result' " <>
+        "AND (json_extract(data, '$.body.text') LIKE '%passed%' OR json_extract(data, '$.body.text') LIKE '%failed%' " <>
+        "OR json_extract(data, '$.body.text') LIKE '%failures%') ORDER BY json_extract(data, '$.ord') DESC LIMIT 300"
+
+    with {:ok, rows} <- q(sql, [nid], t) do
+      res =
+        for [d] <- rows, e = JSON.decode!(d), o = PoliankaWeb.SessionLive.Notes.test_outcome(get_in(e, ["body", "text"])) do
+          {e, o}
+        end
+
+      cids = for {e, _} <- res, c = get_in(e, ["body", "tool", "call_id"]), is_binary(c), uniq: true, do: c
+      calls = check_calls(nid, cids, t)
+
+      for {e, o} <- res do
+        cid = get_in(e, ["body", "tool", "call_id"])
+        %{"at" => e["ts"], "cmd" => check_cmd(calls[cid], get_in(e, ["body", "tool", "name"])), "outcome" => o, "failed" => o =~ "failed"}
+      end
+    else
+      _ -> []
+    end
+  end
+
+  defp check_calls(_nid, [], _t), do: %{}
+
+  defp check_calls(nid, cids, t) do
+    cids
+    |> Enum.chunk_every(200)
+    |> Enum.flat_map(fn part ->
+      ph = Enum.map_join(1..length(part), ",", &"?#{&1 + 1}")
+      sql = "SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 AND json_extract(data, '$.kind') = 'tool_call' " <>
+              "AND json_extract(data, '$.body.tool.call_id') IN (#{ph})"
+
+      case q(sql, [nid | part], t) do
+        {:ok, rows} -> for [d] <- rows, e = JSON.decode!(d), do: {get_in(e, ["body", "tool", "call_id"]), get_in(e, ["body", "tool", "args"])}
+        _ -> []
+      end
+    end)
+    |> Map.new()
+  end
+
+  @doc "A short label for a test run: the test command line, else the call's intent, else the tool name."
+  def check_cmd(args, name) when is_map(args) do
+    src = Enum.find_value(["command", "code", "cmd"], &(is_binary(args[&1]) && args[&1])) || ""
+    line = src |> String.split("\n") |> Enum.find(&(&1 =~ ~r/\b(mix test|pytest|cargo test|pixi run \S*test)/))
+    l = (line && Regex.run(~r/(mix test|pytest|cargo test|pixi run \S*test)[^'"|;&\n]*/, line)) || nil
+    s = (l && String.trim(hd(l))) || args["intent"] || to_string(name || "tool")
+    if String.length(s) > 70, do: String.slice(s, 0, 69) <> "…", else: s
+  end
+
+  def check_cmd(_, name), do: to_string(name || "tool")
 
   @doc "A session's turn reports (session.reported payloads, `at` filled from the event), newest first."
   def reported(nid, t \\ 2_000) do

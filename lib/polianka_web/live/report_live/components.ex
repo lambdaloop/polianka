@@ -368,6 +368,7 @@ defmodule PoliankaWeb.ReportLive.Components do
   end
 
   attr :commits, :list, required: true
+  attr :checks, :list, default: []
 
   @doc """
   Development section (spec 2.1, R11): the session's commits newest first, folded by default.
@@ -375,7 +376,9 @@ defmodule PoliankaWeb.ReportLive.Components do
   """
   def dev(assigns) do
     cs = Enum.filter(assigns.commits, &is_map/1)
-    assigns = assign(assigns, cs: cs, last: cs |> Enum.map(& &1["at"]) |> Enum.reject(&(&1 in [nil, ""])) |> Enum.max(fn -> nil end))
+    ck = Enum.filter(assigns.checks, &is_map/1)
+    assigns = assign(assigns, cs: cs, ck: ck, last: cs |> Enum.map(& &1["at"]) |> Enum.reject(&(&1 in [nil, ""])) |> Enum.max(fn -> nil end),
+      n_checked: Enum.count(cs, &((&1["checks"] || []) != [])), n_failed: Enum.count(ck, & &1["failed"]))
 
     ~H"""
     <section class="rp-b rp-dev" id="rp-s-dev" aria-label="Development">
@@ -386,13 +389,27 @@ defmodule PoliankaWeb.ReportLive.Components do
     <span class="cm-r">
     <span class="cm-l" title={"#{c["sha"]} · #{c["at"]}"}><code>{String.slice(to_string(c["sha"]), 0, 7)}</code>{if Model.et(c["at"]), do: " · #{Model.et(c["at"])}"}</span>
     <span :if={c["files"]} class="cm-l" title={Enum.join(c["paths"] || [], "\n")}>+{c["ins"]} −{c["del"]} · {c["files"]} {if c["files"] == 1, do: "file", else: "files"}</span>
+    <span :if={(c["checks"] || []) != []} class={["cm-l", Enum.any?(c["checks"], & &1["failed"]) && "cm-fail"]} title={Enum.map_join(c["checks"], "\n", &"#{&1["cmd"]}: #{&1["outcome"]}")}>checks {check_sum(c["checks"])}</span>
     <span :if={(c["led"] || []) != []} class="cm-l" title={Enum.join(c["led"], "\n")}>led to {Enum.join(c["led"], " · ")}</span>
     </span>
     </button>
     </div>
     </details>
+    <details :if={@ck != []} class={["rp-devf", @n_failed > 0 && "rp-amber"]} id="rp-checks"><summary class="rp-k">Checks · <span :if={@cs != []}>{@n_checked}/{length(@cs)} commits checked</span><span :if={@cs == []}>{length(@ck)} runs</span><span :if={@n_failed > 0}> · {@n_failed} failed</span> <span class="rp-chev" aria-hidden="true">›</span></summary>
+    <div class="cks">
+    <div :for={k <- @ck} class={["ck", k["failed"] && "ck-fail"]}>
+    <span class="ck-cmd" title={k["cmd"]}>{k["cmd"]}</span>
+    <span class="ck-r"><span class="cm-l">{k["outcome"]}</span><span :if={Model.et(k["at"])} class="cm-l">{Model.et(k["at"])}</span></span>
+    </div>
+    </div>
+    </details>
     </section>
     """
+  end
+
+  defp check_sum(cks) do
+    f = Enum.count(cks, & &1["failed"])
+    if f > 0, do: "#{f}/#{length(cks)} failed", else: "#{length(cks)} passed"
   end
 
   attr :diff, :map, default: nil
