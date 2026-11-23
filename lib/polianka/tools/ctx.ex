@@ -41,6 +41,7 @@ defmodule Polianka.Tools.Ctx do
     |> put(:wake, opts[:wake])
     |> put(:budget_ms, opts[:budget_ms])
     |> put(:edge, opts[:edge])
+    |> put(:client, opts[:client])
     |> then(fn m -> Enum.reduce(@wt_keys ++ @gate_keys, m, &put(&2, &1, opts[&1])) end)
     |> with_hosts()
     |> with_worktree()

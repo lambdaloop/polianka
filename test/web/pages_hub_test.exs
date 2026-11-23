@@ -108,6 +108,23 @@ defmodule PoliankaWeb.PagesHubTest do
     assert Account.valid?("s1")
   end
 
+  test "audit b2#5: limiter keyed per {ip, user} with backoff; XFF only from a loopback proxy", %{conn: _} do
+    Account.reset_limits()
+    for _ <- 1..4, do: Account.failed({"127.0.0.1", "eve"})
+    refute Account.limited?({"127.0.0.1", "eve"})
+    Account.failed({"127.0.0.1", "eve"})
+    assert Account.limited?({"127.0.0.1", "eve"})
+    w = Account.retry_after({"127.0.0.1", "eve"})
+    assert w > 0 and w <= 5_000
+    # the owner behind the same proxy address is not locked out
+    refute Account.limited?({"127.0.0.1", "lili"})
+    assert Account.backoff_ms(6) == 10_000 and Account.backoff_ms(40) == 300_000
+    c = Phoenix.ConnTest.build_conn() |> Plug.Conn.put_req_header("x-forwarded-for", "6.6.6.6, 100.64.1.2")
+    assert PoliankaWeb.ClientIp.get(%{c | remote_ip: {127, 0, 0, 1}}) == "100.64.1.2"
+    assert PoliankaWeb.ClientIp.get(%{c | remote_ip: {10, 0, 0, 5}}) == "10.0.0.5"
+    Account.reset_limits()
+  end
+
   test "login brute force: 5 failures from one IP give 429", %{conn: _} do
     for _ <- 1..5, do: Account.failed("9.9.9.9")
     assert Account.limited?("9.9.9.9")

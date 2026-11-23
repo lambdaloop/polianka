@@ -40,7 +40,7 @@ defmodule PoliankaWeb.HubcoreRowsUiTest do
       Application.delete_env(:polianka, :test_pid)
     end)
 
-    {:ok, conn: build_conn() |> Plug.Test.init_test_session(user: "lili", live_socket_id: "hc-s1")}
+    {:ok, conn: build_conn() |> Plug.Test.init_test_session(user: "lili", live_socket_id: "hc-s1") |> Plug.Conn.put_req_header("origin", "http://www.example.com")}
   end
 
   defp jconn(conn), do: Plug.Conn.put_req_header(conn, "content-type", "application/json")

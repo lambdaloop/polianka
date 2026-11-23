@@ -927,6 +927,24 @@ defmodule Polianka.Edge.RuntimeTest do
     assert Runtime.named_children(st, "t", "m", "parser-v2 please") == ["b"]
   end
 
+  test "audit b2#6: grant_needs_lili: agents never pick grant_* or answer a grant proposal", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "agent",
+          "args" => %{"ask" => "g1", "option" => "grant_always", "ask_record" => %{"irreversible_class" => "upload"}}})
+    assert inspect(r) =~ "grant_needs_lili"
+    r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "args" => %{"actor" => "manager", "ask" => "g2", "option" => "approve",
+          "ask_record" => %{"gate" => %{"proposal" => %{"kind" => "grant"}}}}})
+    assert inspect(r) =~ "grant_needs_lili"
+    refute_receive {:fake, {:answer, "s1", _}}, 100
+    assert Runtime.grant_answer?(%{"option" => "grant_session"})
+    refute Runtime.grant_answer?(%{"option" => "approve", "ask_record" => %{"gate" => %{"fingerprint" => "f"}}})
+    refute Runtime.grant_answer?(%{"ask_record" => %{"gate" => %{"proposal" => %{}}}})
+    r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "human", "args" => %{"ask" => "g3", "option" => "grant_always"}})
+    refute inspect(r) =~ "grant_needs_lili"
+  end
+
   test "R27: agents cannot answer access or action cards", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))

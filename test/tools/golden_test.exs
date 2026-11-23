@@ -15,6 +15,8 @@ defmodule Polianka.Tools.GoldenTest do
     ctx = %{
       session_id: "s_g",
       topic: "t",
+      # recorded local paths are not on this machine: no attachment upload
+      raw_attachments: true,
       outbox: fn f ->
         send(me, {:outbox, f})
         :ok

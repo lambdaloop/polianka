@@ -44,12 +44,7 @@ defmodule PoliankaWeb.ExtHttp.Controller do
   defp port(%{scheme: :https, port: 443}), do: ""
   defp port(conn), do: ":#{conn.port}"
 
-  defp client_ip(conn) do
-    case header(conn, "x-forwarded-for") do
-      x when is_binary(x) and x != "" -> x |> String.split(",") |> hd() |> String.trim()
-      _ -> conn.remote_ip |> :inet.ntoa() |> to_string()
-    end
-  end
+  defp client_ip(conn), do: PoliankaWeb.ClientIp.get(conn)
 
   # ---------------------------------------------------------------- host token routes
 

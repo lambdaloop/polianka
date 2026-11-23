@@ -25,7 +25,8 @@ defmodule PoliankaWeb.Endpoint do
   # /ws/edge: one link per machine's edge (spec §9), decisions in Polianka.EdgeLink.Core
   plug PoliankaWeb.EdgeSocket
   plug Plug.Parsers, parsers: [:urlencoded, :json], pass: ["*/*"], json_decoder: JSON
-  plug Plug.Session, @session_options
+  # Secure flag per request (https or trusted X-Forwarded-Proto), max_age from config
+  plug PoliankaWeb.SessionPlug, @session_options
 
   plug PoliankaWeb.Router
 end

@@ -66,7 +66,7 @@ defmodule PoliankaWeb.PagesApiTest do
       File.rm_rf!(dir)
     end)
 
-    {:ok, conn: build_conn() |> Plug.Test.init_test_session(user: "lili", live_socket_id: "api-s1")}
+    {:ok, conn: build_conn() |> Plug.Test.init_test_session(user: "lili", live_socket_id: "api-s1") |> Plug.Conn.put_req_header("origin", "http://www.example.com")}
   end
 
   test "row 137: /api tree, topic, feed, asks, inbox, node, transcript as JSON", %{conn: conn} do
@@ -100,6 +100,43 @@ defmodule PoliankaWeb.PagesApiTest do
     assert conn |> delete("/api/hosts/gpu9") |> json_response(415)
     assert conn |> Plug.Conn.put_req_header("x-requested-with", "fetch") |> delete("/api/hosts/gpu9") |> json_response(200)
     assert HostStore.check(tok) == :error
+  end
+
+  test "audit b2#4: /api mutations need a same-origin Origin or Referer", %{conn: conn} do
+    bare = build_conn() |> Plug.Test.init_test_session(user: "lili", live_socket_id: "api-s3") |> Plug.Conn.put_req_header("content-type", "application/json")
+    assert bare |> post("/api/hosts", JSON.encode!(%{alias: "x1"})) |> json_response(403)
+    evil = Plug.Conn.put_req_header(bare, "origin", "https://evil.example")
+    assert evil |> post("/api/hosts", JSON.encode!(%{alias: "x1"})) |> json_response(403)
+    assert evil |> Plug.Conn.put_req_header("x-requested-with", "fetch") |> delete("/api/nodes/n2") |> json_response(403)
+    # sec-fetch-site cross-site is refused even with a matching origin
+    cs = conn |> Plug.Conn.put_req_header("content-type", "application/json") |> Plug.Conn.put_req_header("sec-fetch-site", "cross-site")
+    assert cs |> post("/api/hosts", JSON.encode!(%{alias: "x1"})) |> json_response(403)
+    ref = bare |> Plug.Conn.put_req_header("referer", "http://www.example.com/t/t1")
+    assert ref |> post("/api/hosts", JSON.encode!(%{alias: "x2"})) |> json_response(201)
+    # reads stay open
+    assert build_conn() |> Plug.Test.init_test_session(user: "lili", live_socket_id: "api-s3") |> get("/api/hosts") |> json_response(200)
+    # forwarded host from a loopback proxy (tailscale serve) counts as ours, not from others
+    fwd = bare |> Plug.Conn.put_req_header("x-forwarded-host", "hub.ts.net") |> Plug.Conn.put_req_header("x-forwarded-proto", "https")
+      |> Plug.Conn.put_req_header("origin", "https://hub.ts.net")
+    assert fwd |> post("/api/hosts", JSON.encode!(%{alias: "x3"})) |> json_response(201)
+    assert %{fwd | remote_ip: {100, 64, 0, 9}} |> post("/api/hosts", JSON.encode!(%{alias: "x4"})) |> json_response(403)
+  end
+
+  test "audit addendum: session cookie is Secure over https (trusted proxy) and carries max_age" do
+    ck = fn c -> c |> Plug.Conn.get_resp_header("set-cookie") |> Enum.find("", &String.starts_with?(&1, "_polianka_elixir=")) end
+    plain = build_conn() |> get("/login") |> ck.()
+    assert plain =~ "max-age=2592000" and not (String.downcase(plain) =~ "; secure")
+    https = build_conn() |> Plug.Conn.put_req_header("x-forwarded-proto", "https") |> get("/login") |> ck.()
+    assert String.downcase(https) =~ "; secure"
+    # an untrusted peer can't claim https
+    other = %{build_conn() | remote_ip: {100, 64, 0, 9}} |> Plug.Conn.put_req_header("x-forwarded-proto", "https") |> get("/login") |> ck.()
+    refute String.downcase(other) =~ "; secure"
+    Application.put_env(:polianka, :session_max_age, 3600)
+    try do
+      assert build_conn() |> get("/login") |> ck.() =~ "max-age=3600"
+    after
+      Application.delete_env(:polianka, :session_max_age)
+    end
   end
 
   test "row 139: /metrics is prometheus text; API and metrics answer 401 without login" do

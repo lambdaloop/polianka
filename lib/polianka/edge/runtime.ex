@@ -587,6 +587,9 @@ defmodule Polianka.Edge.Runtime do
     cond do
       # D51/D71 (R27): only Lili answers access cards and approves actions
       cls in ["access", "action"] and not human_actor?(c) -> {err("refused: #{cls}_needs_lili"), st}
+      # TS asks.ts:410 (#1/#3): standing grants come only from Lili's own tap: a grant_* option, or
+      # any answer to an agent's grant proposal card
+      grant_answer?(a) and not human_actor?(c) -> {err("refused: grant_needs_lili: only Lili creates standing grants"), st}
       # a broker card's outcome reaches the session as the broker's one result message
       broker_card?(st, a["ask"]) -> {ok(%{"ask" => a["ask"], "broker" => true}), st}
       true -> answer_ask(c, a, st)
@@ -1325,6 +1328,13 @@ defmodule Polianka.Edge.Runtime do
 
   @doc false
   def human_actor?(c), do: c["actor"] in ["human", "lili"]
+
+  @doc "An answer that would create a standing grant (TS asks.ts:410)."
+  def grant_answer?(a) do
+    option = a["option"]
+    gate = get_in(a, ["ask_record", "gate"]) || a["gate"]
+    String.starts_with?(to_string(option || ""), "grant_") or (is_map(gate) and gate["proposal"] not in [nil, false] and option != nil)
+  end
 
   @doc false
   def named_children(st, topic, mgr_id, text) do
