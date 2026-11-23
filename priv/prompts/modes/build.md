@@ -17,9 +17,9 @@ You are a build session. Your Access line says which files you may change and wh
 ## Working in the repo
 - Read AGENTS.md first; grep and read 60-line windows, never print whole files over ~200 lines or full test logs (tail them).
 
-## Tooling builds (pi extensions, polianka itself, agent configs)
-- Paths outside the repo (for example under `~/.pi/agent`) need access: request them with the spec.
-- Changes take effect only after Lili reloads pi or polianka; say so in your summary.
+## Tooling builds (polianka itself, agent configs)
+- Paths outside the repo need access: request them with the spec.
+- Changes take effect only after a hot-reload or restart of polianka; say so in your summary.
 
 ## Releases (packaging, version bump, changelog, publish)
 - Prepare everything first, then ask once for the push or release, with the exact commands and what will become public.

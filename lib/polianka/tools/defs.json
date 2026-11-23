@@ -258,7 +258,7 @@
   {
    "name": "hub_post",
    "label": "Hub post",
-   "description": "Post to Lili's feed (read later, often on a phone). takeaway: one line that stands alone. A figure or table beats prose: attach files; several numbers go in `tables`; a long report in `markdown` or a .md file, text short. level: fyi (default; your own chat) | milestone (also the topic chat: findings, finished steps, blockers, final summary) | plan (before big work) | scope_change. to_topic:true: any post to the topic chat. Never post the same thing twice.",
+   "description": "Post a plan, scope change or short note to Lili's feed (read later). Findings go in hub_result, not here. takeaway: one line that stands alone. A figure or table beats prose: attach files; several numbers go in `tables`; a long report in `markdown` or a .md file, text short. level: fyi (default; your own chat) | milestone (also the topic chat: finished steps, blockers, final summary) | plan (before big work) | scope_change. to_topic:true: any post to the topic chat. Never post the same thing twice.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -381,7 +381,7 @@
   {
    "name": "hub_result",
    "label": "Result card",
-   "description": "Post a result card: one claim backed by evidence you produced (finding, comparison, measurement, negative result). claim: one line with the number and condition. Evidence: attachments and/or `tables` (metric columns better: higher|lower). Provenance is captured automatically. key=true only if it drives a decision. Results are accepted by default (a key result becomes a ledger fact); Lili can reject one, then you backtrack. A result is a claim with versions: to change a claim, post again with claim_id (the first result id of the claim) plus version_kind and reason; nothing is edited in place. Ruled-out hypotheses: state ruled_out with a reason. series: slug for results of one kind.",
+   "description": "A claim: one finding backed by evidence you produced (finding, comparison, measurement, negative result). title: 1–2 plain sentences with the number and condition, no ids; claim: its one-line form. Evidence: attachments and/or `tables` (metric columns better: higher|lower). Provenance is captured automatically. key=true only if it drives a decision. Results are accepted by default (a key result becomes a ledger fact); Lili can reject one, then you backtrack. A result is a claim with versions: to change a claim, post again with claim_id (the first result id of the claim) plus version_kind and reason; nothing is edited in place. Ruled-out hypotheses: state ruled_out with a reason. series: slug for results of one kind.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -403,7 +403,7 @@
      },
      "title": {
       "type": "string",
-      "description": "1-2 sentences; defaults to claim"
+      "description": "1–2 plain sentences with the number and condition, no ids; defaults to claim"
      },
      "summary": {
       "type": "string",
