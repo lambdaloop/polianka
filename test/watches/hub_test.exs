@@ -146,7 +146,7 @@ defmodule Polianka.Watches.HubTest do
   test "a row from before v3 (integer held_wakes, no held, no checkpoint) restores and rearms" do
     hub = start(%{run: by_cmd(%{"squeue" => r("RUNNING")})})
     s = Polianka.Watches.Core.normalize(spec("old"), min_every: 1)
-    row = %{"id" => "w_old", "name" => "old", "owner" => "s1", "spec" => JSON.encode!(s), "state" => "armed", "created_at" => "2026-01-01T00:00:00Z", "held_wakes" => 2}
+    row = %{"id" => "w_old", "name" => "old", "owner" => "s1", "spec" => JSON.encode!(s), "state" => "armed", "created_at" => DateTime.to_iso8601(DateTime.utc_now()), "held_wakes" => 2}
     assert {:ok, 1} = Watches.restore(hub, [row], [])
     assert [%{"id" => "w_old", "state" => "armed", "held_wakes" => []}] = Watches.list(hub)
   end
