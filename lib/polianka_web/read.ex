@@ -381,6 +381,8 @@ defmodule PoliankaWeb.Read do
          reported: reported(nid, t),
          checks: checks(nid, t),
          task: spawn_task(nid, t),
+         ledger: rep_rows(tid, "ledger_entries", t) |> Enum.filter(&(&1["by_node"] == nid and &1["type"] in ~w(agreement assumption))),
+         watches: rep_rows(tid, "watches", t) |> Enum.filter(&(&1["owner"] == nid)),
          chat: rep_chat(nid, t)
        }}
     end

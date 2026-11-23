@@ -256,6 +256,7 @@ defmodule PoliankaWeb.ReportLive do
     <div class="f-empty" hidden={@any > 0 or @m.feed == []}>No items match this filter.</div>
     </section>
     <% end %>
+    <.footblocks :if={Map.get(@m, :footer)} f={@m.footer} />
     <%= if @m.more != [] do %>
     <div class="rp-morerow f-proc small"><button type="button" class="rp-link rp-more" phx-click="more" aria-expanded={to_string(@depth >= 2)}>{if @depth >= 2, do: "▾", else: "▸"} more</button><button :for={x <- @m.more} type="button" class={["f-chip", x.amber && "rp-amber", @drawer == x.id && "on"]} phx-click="drawer" phx-value-id={x.id} aria-expanded={to_string(@drawer == x.id)}>{x.label}{if x.n, do: " #{x.n}"}</button><button :if={@m.n_revs > 1} type="button" class={["f-chip", @hist && "on"]} phx-click="hist" aria-expanded={to_string(@hist != nil)}>history {@m.n_revs}</button></div>
     <div class={["rp-morebody", @drawer && "dr-mode"]} id="rp-morebody">
