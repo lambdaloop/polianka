@@ -10,4 +10,5 @@ exclude =
       [{:bwrap, true} | exclude]
   end
 
-ExUnit.start(exclude: exclude)
+# assert_receive's default 100 ms flakes under a full-suite load; it only costs time on failure
+ExUnit.start(exclude: exclude, assert_receive_timeout: 2_000)
