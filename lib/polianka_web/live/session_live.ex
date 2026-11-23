@@ -501,12 +501,12 @@ defmodule PoliankaWeb.SessionLive do
   end
 
   defp clear_pending(socket, entries) do
-    users = for e <- entries, to_string(g(e, :kind)) == "user", do: {g(e, :idem), String.trim(to_string(g(e, :text) || g(g(e, :body), :text)))}
+    users = for e <- entries, to_string(g(e, :kind)) == "user", do: {g(e, :idem), String.trim(to_string(g(e, :text) || g(g(e, :body), :text))), entry_ms(e)}
     pend = socket.assigns[:pending] || []
 
     {gone, pending} =
       Enum.split_with(pend, fn p ->
-        Enum.any?(users, fn {idem, text} -> idem == p.idem or text == String.trim(p.text) end)
+        Enum.any?(users, fn {idem, text, ms} -> idem == p.idem or pend_landed?(p, text, ms) end)
       end)
 
     socket = assign(socket, pending: pending)
@@ -524,8 +524,31 @@ defmodule PoliankaWeb.SessionLive do
     case sent do
       {:ok, _} ->
         if connected?(socket), do: Process.send_after(self(), {:pend_check, socket.assigns.nid, idem}, pend_ms())
-        {:ok, put_pending(socket, %{idem: idem, text: text, mode: mode, state: :sending})}
+        {:ok, put_pending(socket, %{idem: idem, text: text, mode: mode, state: :sending, at: System.system_time(:millisecond)})}
       {:error, r} -> {:error, r, socket}
+    end
+  end
+
+  @doc false
+  # a sent message landed when a user row has its text: the same text, or (sent from this page, a row
+  # written after the send) a row that contains it, because jcode joins messages queued while it was busy
+  # (and hub notices) into one user row. Without this the bubble stayed beside the real row (doubled)
+  # and turned "unconfirmed" after 30 s (looked like a failed send).
+  def pend_landed?(p, text, ms) do
+    pt = String.trim(to_string(p[:text] || ""))
+    cond do
+      pt == "" -> false
+      text == pt -> true
+      is_integer(p[:at]) and is_integer(ms) and ms >= p[:at] - 10_000 -> String.contains?(text, pt)
+      true -> false
+    end
+  end
+
+  defp entry_ms(e) do
+    case g(e, :ts) || g(e, :at) do
+      t when is_binary(t) -> case DateTime.from_iso8601(t) do {:ok, d, _} -> DateTime.to_unix(d, :millisecond); _ -> nil end
+      t when is_integer(t) -> t
+      _ -> nil
     end
   end
 
