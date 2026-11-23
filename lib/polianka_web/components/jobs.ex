@@ -83,13 +83,13 @@ defmodule PoliankaWeb.Components.Jobs do
         <li :for={x <- @calm.running}><.job_row job={x} nid={@nid} now={@now} /></li>
       </ul>
       <p :if={@calm.running == []} class="jp-none">Nothing running.</p>
-      <details :if={@calm.idle != []} class="jp-fold jp-idle">
+      <details :if={@calm.idle != []} class="jp-fold jp-idle" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
         <summary>{length(@calm.idle)} idle {if length(@calm.idle) == 1, do: "worker", else: "workers"} · waiting for a message</summary>
         <ul class="jp-list">
           <li :for={x <- @calm.idle}><.job_row job={x} nid={@nid} now={@now} /></li>
         </ul>
       </details>
-      <details :if={@calm.finished != []} class="jp-fold">
+      <details :if={@calm.finished != []} class="jp-fold" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
         <summary>{@fold}</summary>
         <ul class="jp-list">
           <li :for={x <- @calm.finished}><.job_row job={x} nid={@nid} now={@now} /></li>

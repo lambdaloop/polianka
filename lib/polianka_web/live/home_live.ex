@@ -164,7 +164,7 @@ defmodule PoliankaWeb.HomeLive do
         <section class="ht-sec" id="topics" aria-label="Topics and sessions">
           <div class="ht-h">Topics<button :if={@n_done > 0} type="button" class="ht-donebtn" data-done-all aria-pressed="false">show completed ({@n_done})</button></div>
           <div :if={@tree == [] and @starting} class="ht-empty" id="topics-starting">Starting up: loading topics{if @starting != true, do: " (#{@starting})"}…</div>
-          <div :if={@tree == [] and not @starting} class="ht-empty">No topics yet. Start <code>pi</code> in a folder with polianka enabled and it shows up here.</div>
+          <div :if={@tree == [] and !@starting} class="ht-empty">No topics yet. Start <code>pi</code> in a folder with polianka enabled and it shows up here.</div>
           <div id="home-tree" class="ht-tree" role="tree" aria-label="Topics and sessions" phx-hook="HomeTree">
             <.hnode :for={t <- @tree} n={t} show_done={@show_done} />
           </div>

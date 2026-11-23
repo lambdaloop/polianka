@@ -549,7 +549,7 @@ defmodule PoliankaWeb.Components.StartCard do
         <ul :if={@v.adds != []} class="acc-lines acc-adds"><li :for={l <- @v.adds}><span class="acc-plus">+</span> {l}</li></ul>
         <div :if={@v.now_line} class="acc-now small muted"><span class="acc-k">now</span> {@v.now_line}</div>
         <div :if={@v.access && @v.access.risks != []} class="pa-risks" data-pa-risks><span class="pa-warn">⚠</span> {Enum.map_join(@v.access.risks, " · ", & &1.text)}</div>
-        <details :if={@v.access} class="pa-after" open><summary>Access if allowed</summary><.block p={@v.access} risks={false} /></details>
+        <details :if={@v.access} class="pa-after" open phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}><summary>Access if allowed</summary><.block p={@v.access} risks={false} /></details>
       <% else %>
         <section class="pc-what" data-pc-what>
           <div :if={@v.title} class="pc-title">{@v.title}</div>
@@ -562,7 +562,7 @@ defmodule PoliankaWeb.Components.StartCard do
           <div class="pc-meta small muted" data-pc-meta>{@v.meta}</div>
         </section>
         <section :if={@v.prop && @v.prop.prev_version && (@v.prop.rows != [] || @v.prop.fields != [] || @v.prop.done_diff.add != [] || @v.prop.done_diff.rm != [] || @v.prop.access_diff != [])} class="pc-diff">
-          <details class="pdiff" data-pdiff open>
+          <details class="pdiff" data-pdiff open phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
             <summary>What changed from v{@v.prop.prev_version}<span :if={@v.prop.stats.plus > 0 || @v.prop.stats.minus > 0}> · task <span class="dp-n">+{@v.prop.stats.plus}</span> <span class="dm-n">−{@v.prop.stats.minus}</span> lines</span></summary>
             <ul class="pdf-fields">
               <li :for={f <- @v.prop.fields}><span class="pa-k">{f.k}</span> <s class="muted">{f.old || "—"}</s> → <b>{f.new || "—"}</b></li>
@@ -574,7 +574,7 @@ defmodule PoliankaWeb.Components.StartCard do
         </section>
         <section class="pc-access" data-pc-access><div class="pa-h">Access</div><.block p={@v.access} /></section>
       <% end %>
-      <details :if={eff_lines(@v.eff)} class="pa-eff"><summary>Sandbox detail</summary><.eff ea={@v.eff} /></details>
+      <details :if={eff_lines(@v.eff)} class="pa-eff" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}><summary>Sandbox detail</summary><.eff ea={@v.eff} /></details>
       <div class="small muted sc-cwd">cwd: <span class="mono">{@v.cwd}</span></div>
       <div :if={@v.prop} class="small muted prop-note">Not a session yet: it joins the sidebar's sessions only on Start<span :if={@v.prop.n_versions > 1}> · {@v.prop.n_versions} versions</span>.</div>
       <div :if={@v.prop && @v.prop.revising} class="prop-busy" data-revising>{@v.prop.author_name} is revising…</div>
@@ -626,7 +626,7 @@ defmodule PoliankaWeb.Components.StartCard do
       <div class="pa-row"><span class="pa-k">Can</span><span class="pa-v pa-can"><span :for={c <- @p.can} class={"pa-i#{if !c.on, do: " off"}#{if c.risk, do: " risk"}"}><span :if={c.risk} class="pa-warn" aria-label="unusual">⚠ </span>{c.text}</span></span></div>
       <div :if={@p.notes} class="pa-row"><span class="pa-k">Notes</span><span class="pa-v pa-notes">{@p.notes}</span></div>
       <div :if={@risks && @p.risks != []} class="pa-risks" data-pa-risks><span class="pa-warn">⚠</span> <span :for={{r, i} <- Enum.with_index(@p.risks)}>{if i > 0, do: " · "}{r.text}<span :if={r[:paths]} class="mono muted"> ({Enum.join(r.paths, ", ")})</span></span></div>
-      <details :if={@mapped} class="pa-raw"><summary>exact paths</summary><ul>
+      <details :if={@mapped} class="pa-raw" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}><summary>exact paths</summary><ul>
         <%= for g <- @p.change ++ @p.data, pth <- g.paths do %><li><code>{pth}</code><span :if={g.label != pth} class="muted"> {g.label}</span></li><% end %>
       </ul></details>
     </div>

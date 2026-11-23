@@ -919,7 +919,7 @@ defmodule PoliankaWeb.SessionLive do
             <button class="btn sm danger" phx-click="topic_op" phx-value-op="stop_all" data-confirm="Stop every working session?">■ Stop all</button>
             <button class="btn sm ghost" phx-click="topic_op" phx-value-op="hold">✋ Hold</button>
             <a class="btn sm ghost" id="topic-settings-link" href={"/t/#{@tid}/settings"}>⚙ Settings</a>
-            <details class="unsup-menu" id="unsup-menu">
+            <details class="unsup-menu" id="unsup-menu" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
               <summary class="btn sm ghost">🔑 Manager may run actions without asking ▾</summary>
               <div class="row">
                 <button class="btn sm" id="unsup-hdr-24h" phx-click="unsup_grant" phx-value-when="24h">24 h</button>
