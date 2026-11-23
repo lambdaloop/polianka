@@ -11,11 +11,18 @@ defmodule Polianka.Root.EdgePromptsComposeTest do
 
     assert {:ok, text, c} = Prompts.compose(st, st["root_sid"], opts)
     assert text =~ "## Ledger card"
+    # each section under its tag, as the prompt text refers to <polianka_task> etc.
+    assert text =~ ~r/<polianka_ledger_card>\n.*## Ledger card.*<\/polianka_ledger_card>/s
+    assert String.starts_with?(text, "<polianka_base>\n")
     assert c.record.role == "manager"
 
     for ch <- st["children"] do
       assert {:ok, t, _} = Prompts.compose(st, ch["id"], opts)
       assert is_binary(t) and t != ""
+      if ch["scratch_dir"] do
+        assert {:ok, t2, _} = Prompts.compose(st, ch["id"], Keyword.put(opts, :read_task, fn _ -> "# Task card — x" end))
+        assert t2 =~ "<polianka_task>\n# Task card — x\n</polianka_task>"
+      end
     end
   end
 

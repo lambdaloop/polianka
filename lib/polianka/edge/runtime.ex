@@ -1640,7 +1640,8 @@ defmodule Polianka.Edge.Runtime do
       r =
         try do
           with {:ok, cwd} <- workdir(topic_repo(o, st, s), st.root, s),
-               opts = opts0 |> Keyword.put(:cwd, cwd) |> with_policy(st, s, cwd),
+               :ok <- write_task_md(s, cwd),
+               opts = opts0 |> Keyword.put(:cwd, cwd) |> with_policy(st, Map.put(s, "cwd", cwd), cwd),
                {:ok, _} <- started(start_fun(o).(opts)) do
             # J46: a spawn's model/thinking (an adopted session: the ones the TS host ran it with)
             restore_model(m, sid, s)
@@ -1665,6 +1666,24 @@ defmodule Polianka.Edge.Runtime do
 
     st
   end
+
+  # TS children.ts: the task card lives in <cwd>/dev/sessions/<name>/task.md (<polianka_task>);
+  # written once (a relaunch keeps a card Lili may have edited)
+  @doc false
+  def write_task_md(s, cwd) do
+    with true <- is_map(s["spawn"]) and s["role"] not in ["manager", "root"] and is_binary(s["name"]),
+         path = task_md_path(s, cwd),
+         false <- File.exists?(path) do
+      branch = if String.contains?(cwd, "/worktrees/"), do: "pe/" <> s["id"]
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, Prompts.task_md(s["name"], s["spawn"], role: s["role"], cwd: cwd, branch: branch))
+    end
+    :ok
+  rescue
+    e -> Logger.warning("edge runtime: task.md for #{s["id"]}: #{Exception.message(e)}"); :ok
+  end
+
+  defp task_md_path(s, cwd), do: Path.join([cwd, "dev/sessions", s["name"] || s["id"], "task.md"])
 
   defp started({:ok, pid}), do: {:ok, pid}
   defp started({:error, {:already_started, pid}}), do: {:ok, pid}
@@ -1993,7 +2012,8 @@ defmodule Polianka.Edge.Runtime do
   defp system_prompt(st, s) do
     with root when is_pid(root) <- st.roots[s["topic"]],
          view when is_map(view) <- (try do Polianka.Root.Server.root_view(root, root_children(st, s["topic"])) catch :exit, _ -> nil end),
-         {:ok, text, _} <- (try do Prompts.compose(view, s["id"], st.o) rescue e -> {:error, e} end) do
+         read = fn _ -> if is_binary(s["cwd"]), do: (case File.read(task_md_path(s, s["cwd"])) do {:ok, t} -> t; _ -> nil end) end,
+         {:ok, text, _} <- (try do Prompts.compose(view, s["id"], Keyword.put(List.wrap(st.o), :read_task, read)) rescue e -> {:error, e} end) do
       text
     else
       {:error, e} ->
@@ -2009,7 +2029,8 @@ defmodule Polianka.Edge.Runtime do
       sp = c["spawn"] || %{}
       reject_nil(%{"id" => c["id"], "name" => c["name"], "mode" => sp["mode"] || c["mode"],
         "role" => if(c["role"] in [nil, "worker"], do: nil, else: c["role"]), "parent" => c["parent"],
-        "depth" => c["depth"], "model" => c["model"], "thinking" => c["thinking"], "status" => c["status"], "cwd" => c["cwd"]})
+        "depth" => c["depth"], "model" => c["model"], "thinking" => c["thinking"], "status" => c["status"], "cwd" => c["cwd"],
+        "scratch_dir" => if(is_binary(c["name"]), do: "dev/sessions/" <> c["name"]), "access" => c["access"]})
     end
     |> Enum.sort_by(& &1["id"])
   end

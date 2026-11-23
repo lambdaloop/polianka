@@ -57,7 +57,7 @@ defmodule Polianka.Edge.Runtime.Prompts do
     repo = if st["folder"] != false, do: opts[:repo] || st["repo"]
     lib = opts[:library] || PromptCompose.cached_library(shipped_dir: dir, repo: repo)
     c = PromptsRt.compose_for(st, lib, sid, Keyword.take(opts, [:read_task, :over]))
-    {:ok, c.sections |> Enum.map(&elem(&1, 1)) |> Enum.reject(&(&1 in [nil, ""])) |> Enum.join("\n\n"), c}
+    {:ok, c.sections |> Enum.reject(&(elem(&1, 1) in [nil, ""])) |> Enum.map(fn {k, v} -> "<#{k}>\n#{v}\n</#{k}>" end) |> Enum.join("\n\n"), c}
   rescue
     e in Polianka.Root.PromptError -> {:error, e}
   end
@@ -91,6 +91,42 @@ defmodule Polianka.Edge.Runtime.Prompts do
   end
 
   def task_card(name, _), do: "[polianka task] #{name}"
+
+  @doc """
+  The session's task.md (TS children.ts task card): Task, Context, Done when, Access, the
+  reviewer's do_not_trust, "When finished", the session's real worktree, a ledger slice.
+  opts: :scratch (rel dir), :cwd, :branch, :role, :ledger (text).
+  """
+  def task_md(name, spawn, opts \\ []) do
+    spawn = if is_map(spawn), do: spawn, else: %{}
+    scratch = opts[:scratch] || "dev/sessions/#{name}"
+    str = fn v -> if is_binary(v), do: v, else: JSON.encode!(v) end
+    done = case spawn["done_when"] do
+      l when is_list(l) and l != [] -> ["## Done when" | Enum.map(l, &"- #{str.(&1)}")] |> Enum.join("\n")
+      v when v in [nil, "", []] -> nil
+      v -> "## Done when\n" <> str.(v)
+    end
+    dnt = if opts[:role] == "reviewer",
+      do: "## do_not_trust\n" <> ((spawn["do_not_trust"] && str.(spawn["do_not_trust"])) ||
+            "The reviewed work's own report, captions and claims: check the artifacts yourself.")
+    wt = if is_binary(opts[:branch]) and is_binary(opts[:cwd]),
+      do: "## Your worktree\nYou already run in your own git worktree `#{opts[:cwd]}` on branch `#{opts[:branch]}`: edit, test and commit there (do not create another worktree).",
+      else: nil
+    ledger = if opts[:ledger] not in [nil, ""], do: "## Relevant ledger entries\n" <> opts[:ledger]
+    [
+      "# Task card — #{name}",
+      spawn["task"] not in [nil, ""] && "## Task\n" <> str.(spawn["task"]),
+      spawn["context"] not in [nil, ""] && "## Context\n" <> str.(spawn["context"]),
+      done,
+      spawn["access"] not in [nil, ""] && "## Access\n" <> str.(spawn["access"]),
+      dnt,
+      "## When finished\nMake sure your report has its result line (report_update), then call contact_parent with reason \"done\" and stop. report.json is derived from your report; write #{scratch}/report.json yourself only if your role asks for fields the report lacks.",
+      wt, ledger
+    ]
+    |> Enum.filter(&is_binary/1)
+    |> Enum.join("\n\n")
+    |> Kernel.<>("\n")
+  end
 
   @doc """
   The answer message (TS asks.ts deliverAnswer): `[polianka answer] <ask> ...`.
