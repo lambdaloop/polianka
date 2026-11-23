@@ -22,7 +22,7 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
     me = self()
     pid = spawn(fn -> fwd(me) end)
     {:ok, _} = Core.register("ws1", pid, core)
-    %{h: h}
+    %{h: h, store: store}
   end
 
   defp fwd(me) do
@@ -42,6 +42,14 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
     assert call(h, 1, "hub_spawn", %{"task" => "x", "name" => "kid"}, @root)["ok"]
     assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
     "s_" <> String.downcase(req(1))
+  end
+
+  test "hub_send stores its command in the tool's commit before the edge sees it", %{h: h, store: store} do
+    kid = child(h)
+    assert call(h, 3, "hub_send", %{"to" => "kid", "text" => "hi"}, @root)["ok"]
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => ^kid}}}
+    rows = Polianka.EventStore.Reader.entities(store, "edge_cmd", "edge:ws1")
+    assert Enum.any?(rows, fn {_, c} -> c["cmd"]["op"] == "rpc" and c["cmd"]["session"] == kid end)
   end
 
   test "hub_send reaches the target session's edge as a follow-up rpc", %{h: h} do

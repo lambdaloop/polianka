@@ -104,6 +104,28 @@ defmodule Polianka.EventStore do
     end
   end
 
+  @doc """
+  `append/4` plus entity rows (`{kind, id, topic, map}`) in the same savepoint of one group
+  commit: the events and the rows are stored together or not at all.
+  """
+  def append_with_entities(store, topic, events, rows, timeout \\ @default_timeout)
+  def append_with_entities(store, topic, events, [], timeout), do: append(store, topic, events, timeout)
+
+  def append_with_entities(store, topic, events, rows, timeout) when is_binary(topic) and is_list(events) do
+    with {:ok, evs} <- encode_events(events, false),
+         {:ok, rows} <- encode_rows(rows) do
+      res = call(store, {:append_ent, topic, evs, rows}, timeout)
+      with {:ok, seqs} <- res, do: announce(store, topic, events, evs, seqs)
+      res
+    end
+  end
+
+  defp encode_rows(rows) do
+    {:ok, for({k, id, t, m} <- rows, do: {k, id, t, if(m, do: JSON.encode!(m))})}
+  rescue
+    _ in [Protocol.UndefinedError, ArgumentError] -> {:error, :bad_entity}
+  end
+
   @events_channel "store:events"
   @doc """
   PubSub channel for every committed `append/4` of the default store: `{:appended, topic, events}`
@@ -571,6 +593,7 @@ defmodule Polianka.EventStore do
   def handle_call({:append, _, evs} = req, from, st), do: enqueue(req, from, length(evs), st)
   def handle_call({:raw, evs, _, _} = req, from, st), do: enqueue(req, from, length(evs), st)
   def handle_call({:entities, rows} = req, from, st), do: enqueue(req, from, length(rows), st)
+  def handle_call({:append_ent, _, evs, rows} = req, from, st), do: enqueue(req, from, length(evs) + length(rows), st)
   def handle_call({:checkpoint, _, _, _} = req, from, st), do: enqueue(req, from, 1, st)
   def handle_call({:blob, _} = req, from, st), do: enqueue(req, from, 1, st)
 
@@ -773,6 +796,12 @@ defmodule Polianka.EventStore do
          :ok <- each_ok(meta, fn {k, v} -> Sql.run(st.db, st.stmts.meta, [k, to_string(v)]) end) do
       {:ok, {:ok, Enum.reverse(acc)}, seqs, ids}
     end
+  end
+
+  defp apply_req(st, {:append_ent, topic, events, rows}, seqs, ids) do
+    with {:ok, reply, seqs, ids} <- apply_req(st, {:append, topic, events}, seqs, ids),
+         {:ok, :ok, seqs, ids} <- apply_req(st, {:entities, rows}, seqs, ids),
+         do: {:ok, reply, seqs, ids}
   end
 
   defp apply_req(st, {:entities, rows}, seqs, ids) do

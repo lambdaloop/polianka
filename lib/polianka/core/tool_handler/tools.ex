@@ -817,6 +817,21 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   def build(tool, _a, _ctx), do: {:error, "unknown tool #{tool}"}
 
+  # Inside ToolHandler.run the command is stored in the same group commit as the tool's events
+  # and pushed after it (one fsync instead of two serial ones). Elsewhere: EdgeCore.command.
+  defp command(host, idem, cmd) do
+    with store when store != nil <- Process.get(:pk_cmd_store),
+         {:new, row, ^store} <- EdgeCore.prepare_command(host, idem, cmd, 86_400_000, edge_core()) do
+      Process.put(:pk_cmd_rows, [row | Process.get(:pk_cmd_rows, [])])
+      {:ok, :pending}
+    else
+      nil -> EdgeCore.command(host, idem, cmd, 86_400_000, edge_core())
+      {:dup, status} -> {:ok, status}
+      {:new, _row, _other} -> EdgeCore.command(host, idem, cmd, 86_400_000, edge_core())
+      other -> other
+    end
+  end
+
   defp deliver(ctx, sid, as, msg) do
     host = msg_host(ctx, sid)
     if host == nil do
@@ -826,7 +841,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       cmd = %{"op" => "rpc", "session" => sid, "topic" => ctx.topic, "actor" => "agent", "from" => ctx[:session_id],
               "rpc" => %{"type" => as, "message" => msg}}
       # durable on core and delivered once; a message waits up to a day for an offline host
-      case EdgeCore.command(host, "msg:" <> ctx.key, cmd, 86_400_000, edge_core()) do
+      case command(host, "msg:" <> ctx.key, cmd) do
         {:ok, _} -> {:ok, if(edge_up(host) == :ok, do: :delivered, else: :queued)}
         {:error, e} -> {:error, "could not deliver via host #{host}: #{inspect(e)}"}
         other -> {:error, "could not deliver via host #{host}: #{inspect(other)}"}
@@ -991,7 +1006,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-  defp edge_core, do: Application.get_env(:polianka, :edge_core, EdgeCore)
+  def edge_core, do: Application.get_env(:polianka, :edge_core, EdgeCore)
   defp edge_core_name do
     case edge_core() do
       a when is_atom(a) -> a
