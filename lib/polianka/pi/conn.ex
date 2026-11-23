@@ -90,7 +90,9 @@ defmodule Polianka.Pi.Conn do
             launches: [],
             n: 0,
             backoff_ms: @backoff_ms,
-            relaunch_timer: nil
+            relaunch_timer: nil,
+            dialogs: %{},
+            ui_status: %{}
 
   def child_spec(opts),
     do: %{
@@ -153,7 +155,13 @@ defmodule Polianka.Pi.Conn do
   def models(id), do: command(id, %{"type" => "get_available_models"})
   def get_state(id), do: command(id, %{"type" => "get_state"})
 
-  def answer_ui(id, ui_id, answer), do: GenServer.cast(via(id), {:ui_answer, ui_id, answer})
+  @doc """
+  Answer an open extension dialog once (B77): `{:error, :stale_dialog}` when it was already
+  answered, cancelled or retired, so a late answer from a second surface is not applied twice.
+  `via` names the answering surface (recorded on `ui.dialog_closed`).
+  """
+  def answer_ui(id, ui_id, answer, via \\ "hub"),
+    do: GenServer.call(via(id), {:ui_answer, ui_id, answer, via}, 5_000)
   def info(id), do: GenServer.call(via(id), :info, 5_000)
   def subscribe(id), do: GenServer.call(via(id), {:subscribe, self()}, 5_000)
   def stop(id), do: GenServer.stop(via(id), :normal)
@@ -282,8 +290,22 @@ defmodule Polianka.Pi.Conn do
        pending: map_size(st.pending),
        events: st.events,
        turns: st.turns,
-       launches: length(st.launches)
+       launches: length(st.launches),
+       dialogs: Map.keys(st.dialogs),
+       ui_status: st.ui_status
      }, st}
+  end
+
+  def handle_call({:ui_answer, ui_id, answer, via}, _from, st) do
+    case Map.pop(st.dialogs, ui_id) do
+      {nil, _} ->
+        {:reply, {:error, :stale_dialog}, st}
+
+      {_d, rest} ->
+        st = out(%{st | dialogs: rest}, Map.merge(%{"t" => "ui_answer", "id" => ui_id}, answer))
+        outcome = if answer["cancelled"], do: "cancelled", else: "answered"
+        {:reply, :ok, close_dialog(st, ui_id, outcome, via)}
+    end
   end
 
   def handle_call({:subscribe, pid}, _from, st) do
@@ -304,8 +326,6 @@ defmodule Polianka.Pi.Conn do
     {:noreply, out(st, f)}
   end
 
-  def handle_cast({:ui_answer, ui_id, answer}, st),
-    do: {:noreply, out(st, Map.merge(%{"t" => "ui_answer", "id" => ui_id}, answer))}
 
   # ---------------------------------------------------------------- frames from the adapter
 
@@ -365,7 +385,8 @@ defmodule Polianka.Pi.Conn do
     Logger.info("pi #{st.id}: host #{how}")
     status = with {:shutdown, {:adapter_exit, n}} <- why, do: n, else: (_ -> nil)
     fanout(st, %{"type" => "host_exit", "status" => status, "reason" => how})
-    {:noreply, schedule_relaunch(%{st | launcher: nil})}
+    # C23: the dead host's dialogs can never be answered
+    {:noreply, schedule_relaunch(%{retire_dialogs(st) | launcher: nil})}
   end
 
   def handle_info({:DOWN, ref, :process, _, _}, st) when is_map_key(st.subs, ref),
@@ -479,11 +500,32 @@ defmodule Polianka.Pi.Conn do
   defp frame("ui_request", f, st) do
     ev = f |> Map.delete("t") |> Map.put("type", "ui_request")
 
-    if f["method"] in ~w(select confirm input editor),
-      do: publish(st, %{"type" => "pi.ui_request", "payload" => Map.delete(ev, "type")})
+    case f["method"] do
+      m when m in ~w(select confirm input editor) ->
+        ev = Map.update(ev, "options", nil, &norm_options/1) |> Map.reject(fn {_, v} -> v == nil end)
+        fanout(st, ev)
+        open_dialog(st, ev)
 
-    fanout(st, ev)
-    st
+      # C22: notify goes out on the ui stream; setStatus is kept per key (cleared by nil text)
+      "setStatus" ->
+        fanout(st, ev)
+        key = f["statusKey"] || "default"
+        ui = if f["statusText"] in [nil, ""], do: Map.delete(st.ui_status, key), else: Map.put(st.ui_status, key, f["statusText"])
+        publish(st, %{"type" => "pi.ui_status", "payload" => %{"ui_status" => ui}})
+        %{st | ui_status: ui}
+
+      _ ->
+        fanout(st, ev)
+        st
+    end
+  end
+
+  # C23: the host gave up on a dialog (timeout or abort)
+  defp frame("ui_cancelled", %{"id" => ui_id}, st) do
+    case Map.pop(st.dialogs, ui_id) do
+      {nil, _} -> st
+      {_, rest} -> close_dialog(%{st | dialogs: rest}, ui_id, "cancelled", "host")
+    end
   end
 
   defp frame(t, _f, st),
@@ -498,12 +540,8 @@ defmodule Polianka.Pi.Conn do
       case type do
         "host_ready" ->
           # a (re)started host has no pending dialogs: retire any the hub still shows
-          publish(st, %{
-            "type" => "pi.ui_cancel",
-            "payload" => %{"reason" => "host_ready", "all" => true}
-          })
-
           fanout(st, %{"type" => "ui_cancel", "all" => true})
+          st = retire_dialogs(st)
           %{st | session_file: ev["session_file"] || st.session_file} |> tap(&save_state/1)
 
         "agent_start" ->
@@ -590,6 +628,41 @@ defmodule Polianka.Pi.Conn do
     Process.demonitor(st.adapter_mon, [:flush])
     Local.Conn.close(st.adapter, why)
     fail_pending(%{st | adapter: nil, adapter_mon: nil}, :adapter_replaced)
+  end
+
+  # B77: plain-string options and {label,value} maps both render as {label, value}
+  defp norm_options(opts) when is_list(opts),
+    do:
+      Enum.map(opts, fn
+        o when is_binary(o) -> %{"label" => o, "value" => o}
+        %{} = o -> Map.put_new(o, "label", to_string(o["value"] || "")) |> Map.put_new("value", o["label"])
+        o -> %{"label" => to_string(o), "value" => o}
+      end)
+
+  defp norm_options(o), do: o
+
+  defp open_dialog(st, ev) do
+    id = ev["id"]
+
+    payload =
+      ev
+      |> Map.drop(["type", "id", "timeout"])
+      |> Map.merge(%{"dialog_id" => id, "remote_answerable" => true})
+      |> then(&if(ev["timeout"], do: Map.put(&1, "timeout_ms", ev["timeout"]), else: &1))
+
+    publish(st, %{"type" => "ui.dialog_opened", "payload" => payload})
+    %{st | dialogs: Map.put(st.dialogs, id, payload)}
+  end
+
+  defp close_dialog(st, ui_id, outcome, via) do
+    p = %{"dialog_id" => ui_id, "outcome" => outcome, "via" => via}
+    publish(st, %{"type" => "ui.dialog_closed", "payload" => p})
+    fanout(st, Map.put(p, "type", "ui_closed"))
+    st
+  end
+
+  defp retire_dialogs(st) do
+    Enum.reduce(Map.keys(st.dialogs), %{st | dialogs: %{}}, &close_dialog(&2, &1, "stale", "host"))
   end
 
   defp fanout(st, ev) do

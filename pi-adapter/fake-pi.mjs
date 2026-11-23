@@ -85,8 +85,11 @@ class FakeSession {
     // "ui:status N" sets one status key N times in a burst (as packages do on every message)
     m = /^ui:status\s+(\d+)$/.exec(text);
     if (m && this.ui) { for (let i = 1; i <= Number(m[1]); i++) this.ui.setStatus("fake", `s${i}`); return `status x${m[1]}`; }
-    m = /^ui:confirm\s*(.*)$/s.exec(text);
-    if (m && this.ui) return `confirmed: ${await this.ui.confirm(m[1], "fake", { timeout: 5000 })}`;
+    // "ui:confirm@MS TITLE" uses a MS dialog timeout; "ui:select A|B TITLE" offers plain-string options
+    m = /^ui:confirm(?:@(\d+))?\s*(.*)$/s.exec(text);
+    if (m && this.ui) return `confirmed: ${await this.ui.confirm(m[2], "fake", { timeout: Number(m[1] ?? 5000) })}`;
+    m = /^ui:select\s+(\S+)\s*(.*)$/s.exec(text);
+    if (m && this.ui) return `selected: ${await this.ui.select(m[2], m[1].split("|"), { timeout: 5000 })}`;
     return `echo: ${text}`;
   }
   // a steer goes ahead of follow-ups (after earlier steers); both run when the current turn ends
