@@ -23,7 +23,10 @@ slugify() { printf '%s' "$1" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//; s/-*$//' |
 pick() {
   local tin="${PJCODE_TTY_IN:-/dev/tty}" tout="${PJCODE_TTY_OUT:-/dev/tty}" rows=() i n choice def s h st up
   [[ -r $tin && -w $tout ]] || { echo "$me: no topic named and no terminal to pick one; run: $me <topic-slug>" >&2; exit 2; }
-  mapfile -t rows < <("$POLIANKA" topic list | grep -v "^$" || true)
+  # a failed list must stop here: showing "(none yet)" would invite creating a second copy of a topic that exists
+  local listing
+  listing="$("$POLIANKA" topic list)" || exit 1
+  mapfile -t rows < <(printf '%s\n' "$listing" | grep -v "^$" || true)
   def="$(slugify "$(basename "$PWD")")"
   {
     echo "Topics in $PWD:"
@@ -44,7 +47,8 @@ pick() {
   if [[ -z $choice ]]; then
     if ((${#rows[@]} > 0)); then choice=1; else choice="$def"; fi
   fi
-  if [[ $choice =~ ^[0-9]+$ ]] && ((choice >= 1 && choice <= ${#rows[@]})); then
+  if [[ $choice =~ ^[0-9]+$ ]]; then
+    ((choice >= 1 && choice <= ${#rows[@]})) || { echo "$me: no topic number $choice (1-${#rows[@]})" >&2; exit 2; }
     slug="${rows[choice - 1]%%$'\t'*}"
   else
     slug="$(slugify "$choice")"
