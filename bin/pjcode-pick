@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""pjcode's interactive topic picker: up/down move, typing filters fuzzily, Enter opens the highlighted topic,
+Enter with no match creates a new topic named after the typed text. Digits alone pick that row of the full list.
+
+usage: pjcode-pick <default-slug>   (tab-separated topic rows on stdin: slug, host, status, updated; newest first)
+Draws on PJCODE_TTY_OUT (default /dev/tty), reads keys from PJCODE_TTY_IN (default /dev/tty); prints the chosen
+slug on stdout. Exit 0 chosen, 1 cancelled, 2 bad name or bad number, 3 no terminal for raw keys (caller falls back)."""
+import os, re, shutil, sys, termios, tty
+
+ESC = "\x1b"
+
+
+def slugify(s):
+    return re.sub(r"[^A-Za-z0-9]+", "-", s).strip("-").lower()
+
+
+def fuzzy(q, s):
+    """Sort key when q matches s (substring beats subsequence, tighter and earlier beats looser), else None."""
+    q, s = q.lower(), s.lower()
+    if not q:
+        return (0, 0, 0)
+    i = s.find(q)
+    if i >= 0:
+        return (0, 0 if i == 0 else 1, i)
+    pos, j = [], 0
+    for ch in q:
+        j = s.find(ch, j)
+        if j < 0:
+            return None
+        pos.append(j)
+        j += 1
+    return (1, pos[-1] - pos[0], pos[0])
+
+
+def read_key(fd):
+    b = os.read(fd, 1)
+    if not b:
+        return "eof"
+    c = b.decode("utf-8", "ignore")
+    if c == ESC:
+        # arrows arrive as ESC [ A / ESC O A; a lone ESC (nothing follows) cancels
+        import select
+        if not select.select([fd], [], [], 0.05)[0]:
+            return "esc"
+        nxt = os.read(fd, 1).decode("utf-8", "ignore")
+        if nxt in "[O":
+            seq = ""
+            while True:
+                ch = os.read(fd, 1).decode("utf-8", "ignore")
+                seq += ch
+                if ch.isalpha() or ch == "~" or len(seq) > 6:
+                    break
+            return {"A": "up", "B": "down", "H": "home", "F": "end"}.get(seq[-1], "ignore")
+        return "ignore"
+    if c in "\r\n":
+        return "enter"
+    if c in "\x7f\x08":
+        return "backspace"
+    if c == "\x03":
+        return "esc"
+    if c == "\x10":
+        return "up"
+    if c == "\x0e":
+        return "down"
+    if c == "\x15":
+        return "clear"
+    if c.isprintable():
+        return "char:" + c
+    return "ignore"
+
+
+def main():
+    default = sys.argv[1] if len(sys.argv) > 1 else ""
+    rows = [r.split("\t") for r in sys.stdin.read().splitlines() if r.strip()]
+    tin = os.environ.get("PJCODE_TTY_IN", "/dev/tty")
+    tout = os.environ.get("PJCODE_TTY_OUT", "/dev/tty")
+    try:
+        fd = os.open(tin, os.O_RDONLY)
+        out = open(tout, "w", buffering=1)
+    except OSError:
+        return 3
+    if not os.isatty(fd):
+        return 3
+    old = termios.tcgetattr(fd)
+    tty.setcbreak(fd)
+    cols, lines = shutil.get_terminal_size((100, 24), )
+    try:
+        cols, lines = os.get_terminal_size(out.fileno())
+    except OSError:
+        pass
+    window = max(3, min(10, lines - 4))
+    q, sel, top, drawn = "", 0, 0, 0
+
+    def matches():
+        m = [(fuzzy(q, r[0]), n, r) for n, r in enumerate(rows)]
+        m = [x for x in m if x[0] is not None]
+        m.sort(key=lambda x: (x[0], x[1]))
+        return [(n, r) for _, n, r in m]
+
+    def number_pick():
+        return int(q) if q.isdigit() and 1 <= int(q) <= len(rows) else None
+
+    def draw(final=None):
+        nonlocal drawn, top, sel
+        shown = matches()
+        sel = min(sel, max(len(shown) - 1, 0))
+        top = min(max(top, sel - window + 1), sel) if shown else 0
+        out_lines = [f"Topics in {os.getcwd()}  (up/down, type to filter, Enter opens, Enter on new text creates)"]
+        if shown:
+            for n in range(top, min(len(shown), top + window)):
+                idx, r = shown[n]
+                s, h, st, up = (r + ["", "", "", ""])[:4]
+                row = f"{idx + 1:>3}) {s:<32} {h:<7} {st:<12} {up[:16]}"
+                row = row[: cols - 3]
+                out_lines.append(("\x1b[7m> " + row + "\x1b[0m") if n == sel else "  " + row)
+            if len(shown) > window:
+                out_lines.append(f"  ({len(shown)} matches)")
+        elif q:
+            out_lines.append(f"  no match: Enter creates new topic \x1b[1m{slugify(q) or '?'}\x1b[0m")
+        else:
+            out_lines.append(f"  (none yet) Enter creates \x1b[1m{default}\x1b[0m")
+        out_lines.append("> " + q)
+        buf = ""
+        if drawn:
+            buf += "\r" + (f"{ESC}[{drawn}A" if drawn else "") + f"{ESC}[J"
+        buf += "\n".join(out_lines)
+        drawn = len(out_lines) - 1
+        out.write(buf)
+        out.flush()
+
+    def clear():
+        out.write("\r" + (f"{ESC}[{drawn}A" if drawn else "") + f"{ESC}[J")
+        out.flush()
+
+    try:
+        while True:
+            draw()
+            k = read_key(fd)
+            shown = matches()
+            if k in ("esc", "eof"):
+                clear()
+                return 1
+            if k == "up":
+                sel = max(sel - 1, 0)
+            elif k == "down":
+                sel = min(sel + 1, max(len(shown) - 1, 0))
+            elif k == "home":
+                sel = 0
+            elif k == "end":
+                sel = max(len(shown) - 1, 0)
+            elif k == "backspace":
+                q, sel = q[:-1], 0
+            elif k == "clear":
+                q, sel = "", 0
+            elif k.startswith("char:"):
+                q, sel = q + k[5:], 0
+            elif k == "enter":
+                n = number_pick()
+                if q.isdigit() and n is None:
+                    clear()
+                    print(f"pjcode: no topic number {q} (1-{len(rows)})", file=sys.stderr)
+                    return 2
+                if n is not None:
+                    slug = rows[n - 1][0]
+                elif shown:
+                    slug = shown[sel][1][0]
+                else:
+                    slug = slugify(q) if q.strip() else default
+                    if not slug or len(slug) > 40:
+                        clear()
+                        print(f"pjcode: bad topic name: {q}", file=sys.stderr)
+                        return 2
+                clear()
+                out.write(f"Opening {slug}\n")
+                print(slug)
+                return 0
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+
+sys.exit(main())

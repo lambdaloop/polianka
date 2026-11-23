@@ -28,6 +28,17 @@ pick() {
   listing="$("$POLIANKA" topic list)" || exit 1
   mapfile -t rows < <(printf '%s\n' "$listing" | grep -v "^$" || true)
   def="$(slugify "$(basename "$PWD")")"
+  # With a real terminal: arrow keys + fuzzy filter (bin/pjcode-pick). Otherwise (no python3, input that is
+  # not a tty) the numbered prompt below.
+  if command -v python3 >/dev/null 2>&1 && [[ -x "$here/pjcode-pick" ]]; then
+    local rc=0
+    slug="$(PJCODE_TTY_IN="$tin" PJCODE_TTY_OUT="$tout" python3 "$here/pjcode-pick" "$def" <<<"$listing")" || rc=$?
+    case $rc in
+      0) return 0 ;;
+      3) ;;
+      *) exit "$rc" ;;
+    esac
+  fi
   {
     echo "Topics in $PWD:"
     n=${#rows[@]}
