@@ -112,6 +112,19 @@
     var t = e.target; if (!t || !t.closest) return;
     var a = t.closest("a[data-lightbox]");
     if (a) { e.preventDefault(); e.stopPropagation(); lbOpen(a); return; }
+    // claim video: a click plays it (and pauses every other video); a second click pauses
+    var vw = t.closest(".vw");
+    if (vw && !t.closest("video[controls]")) {
+      var v = vw.querySelector("video");
+      if (v) {
+        e.stopPropagation();
+        if (v.paused) {
+          document.querySelectorAll("video").forEach(function (o) { if (o !== v && !o.paused) o.pause(); });
+          v.controls = true; v.play(); vw.classList.add("playing");
+        } else { v.pause(); }
+        return;
+      }
+    }
     var host = t.closest('[phx-click="pop"]');
     if (!host) return;
     var n = t.closest(NOPOP);

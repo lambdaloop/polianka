@@ -150,7 +150,8 @@ defmodule PoliankaWeb.ReportLive.Model do
       as_of: as_of, result_at: res_at, stale: !!(res_line && res_at && newest && newest > res_at), cost: s["cost_usd"], confidence: conf,
       mode: s["mode"], n_changed: Enum.count(blocks, chg), n_revs: length(revs), revisions: revs,
       figures: fblocks ++ derived_figs, extra_figures: extra_figs,
-      feed: Enum.reject(fitems, &(&1.id in pins)), pinned: Enum.filter(fitems, &(&1.id in pins)),
+      cl: Enum.filter(fitems, &(&1.kind == "result")),
+      feed: Enum.reject(fitems, &(&1.id in pins or &1.kind == "result")), pinned: Enum.filter(fitems, &(&1.id in pins and &1.kind != "result")),
       n_feed_posts: Enum.count(fitems, &(&1.kind == "post")), n_feed_results: Enum.count(fitems, &(&1.kind == "result")),
       n_feed_reports: Enum.count(fitems, &(&1.kind == "report")),
       now: now_b && %{doing: one(now_b["doing"]), next: one(now_b["next"]), done_when: dw, n_done: n_dw_done},
@@ -323,6 +324,30 @@ defmodule PoliankaWeb.ReportLive.Model do
     Map.merge(r, %{"word" => word, "post_text" => String.trim((p && p["text"]) || ""), "attachments" => a, "figs" => Enum.filter(a, &fig_kind/1)})
   end
 
+  @doc """
+  The claim view of a result head (spec 1.3): title, detail fields and the version
+  list oldest first. Legacy supersede chains read as kind revised, reason "migrated".
+  """
+  def claim_of(r) do
+    d = if is_map(r["detail"]), do: r["detail"], else: %{}
+    chain = Enum.reverse([r | r["older"] || []])
+
+    versions =
+      for {x, v} <- Enum.with_index(chain, 1) do
+        xd = if is_map(x["detail"]), do: x["detail"], else: %{}
+        kind = if v > 1, do: xd["version_kind"] || "revised"
+        reason = if v > 1, do: xd["reason"] || "migrated"
+        %{v: v, at: x["created_at"], kind: kind, reason: reason, claim: one(x["claim"])}
+      end
+
+    list = fn k -> d[k] |> List.wrap() |> Enum.filter(&(is_binary(&1) and String.trim(&1) != "")) end
+    out? = d["state"] == "ruled_out"
+
+    %{title: one(d["title"]) || one(r["claim"]), summary: d["summary"], method: d["method"], limitations: list.("limitations"),
+      ruled_out: list.("ruled_out"), label: d["label"], state: if(out?, do: "ruled_out", else: "current"),
+      reason: if(out?, do: d["reason"]), v: length(chain), versions: versions}
+  end
+
   defp heads(results) do
     by_id = Map.new(results, &{&1["id"], &1})
     chain = fn r -> Stream.unfold({r["supersedes"], MapSet.new()}, fn {cur, seen} ->
@@ -453,7 +478,8 @@ defmodule PoliankaWeb.ReportLive.Model do
         %{id: r["id"], kind: "result", level: if(key, do: "key", else: "result"), key: key, at: r["created_at"] || "",
           takeaway: one(r["claim"]), text: r["post_text"], figures: f, tables: t, files: o, docs: d, status: r["word"],
           metrics: metrics(r["metrics"]), confidence: @conf[r["confidence"]],
-          supersedes: length(r["older"]), older_items: Enum.map(r["older"], &%{id: &1["id"], claim: one(&1["claim"]), status: &1["word"]})}
+          supersedes: length(r["older"]), older_items: Enum.map(r["older"], &%{id: &1["id"], claim: one(&1["claim"]), status: &1["word"]}),
+          cl: claim_of(r)}
       end
 
     (ps ++ rs)
