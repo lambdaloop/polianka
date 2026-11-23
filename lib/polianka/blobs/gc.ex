@@ -21,6 +21,12 @@ defmodule Polianka.Blobs.Gc do
   alias Polianka.EventStore.Reader
 
   @hex ~r/[0-9a-f]{64}/
+
+  @doc """
+  Deleting or trashing needs both `apply: true` and `config :polianka, blob_gc_apply: true`, which is off
+  by default: on the live store GC only reports what it would do until Lili approves after a dry-run report.
+  """
+  def apply?(opts), do: opts[:apply] == true and Application.get_env(:polianka, :blob_gc_apply, false) == true
   @page 2_000
 
   # ------------------------------------------------------------------ plan / run
@@ -52,10 +58,10 @@ defmodule Polianka.Blobs.Gc do
       Map.put(f, :kept, r)
     end
 
-    moved = if opts[:apply], do: Enum.flat_map(cands, &trash(dir, &1, now, opts)), else: []
+    moved = if apply?(opts), do: Enum.flat_map(cands, &trash(dir, &1, now, opts)), else: []
 
     %{
-      dry_run: !opts[:apply],
+      dry_run: !apply?(opts),
       files: length(files),
       bytes: Enum.sum(Enum.map(files, & &1.bytes)),
       candidates: cands,
@@ -161,8 +167,8 @@ defmodule Polianka.Blobs.Gc do
     cutoff = System.os_time(:second) - Keyword.get(opts, :trash_days, 14) * 86_400
     td = trash_dir(opts)
     old = Enum.filter(trash_list(opts), &(&1.trashed_at <= cutoff))
-    if opts[:apply], do: Enum.each(old, fn e -> File.rm(Path.join(td, e.sha)); File.rm(Path.join(td, e.sha <> ".json")) end)
-    %{dry_run: !opts[:apply], purged: Enum.map(old, & &1.sha), bytes: Enum.sum(Enum.map(old, &(&1.bytes || 0)))}
+    if apply?(opts), do: Enum.each(old, fn e -> File.rm(Path.join(td, e.sha)); File.rm(Path.join(td, e.sha <> ".json")) end)
+    %{dry_run: !apply?(opts), purged: Enum.map(old, & &1.sha), bytes: Enum.sum(Enum.map(old, &(&1.bytes || 0)))}
   end
 
   @doc "Plain/derivative cache files untouched for `cache_days` (14); deleted only with `apply: true`."
@@ -177,8 +183,8 @@ defmodule Polianka.Blobs.Gc do
           max(at, mt) <= cutoff,
           do: {p, n}
 
-    if opts[:apply], do: Enum.each(old, fn {p, _} -> File.rm(p) end)
-    %{dry_run: !opts[:apply], files: length(old), bytes: Enum.sum(Enum.map(old, &elem(&1, 1)))}
+    if apply?(opts), do: Enum.each(old, fn {p, _} -> File.rm(p) end)
+    %{dry_run: !apply?(opts), files: length(old), bytes: Enum.sum(Enum.map(old, &elem(&1, 1)))}
   end
 
   # ------------------------------------------------------------------ pins
