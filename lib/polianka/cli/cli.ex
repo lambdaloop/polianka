@@ -41,7 +41,7 @@ defmodule Polianka.CLI do
 
   def run(["hub" | rest], _api, cwd, _env), do: Polianka.CLI.Hub.run(rest, cwd)
 
-  # TS-free polianka-jcode: open (or create) the topic of the caller's folder
+  # TS-free pjcode: open (or create) the topic of the caller's folder
   def run(["topic", "open" | rest], _api, cwd, env) do
     case Enum.reject(rest, &(&1 == "--headless")) do
       [] -> Polianka.CLI.Open.run(nil, cwd, env, Application.get_env(:polianka, :cli_open, []))

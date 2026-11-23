@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # adopt.sh <topic-folder> <slug> : move a TS-hosted topic to the running Elixir hub (Polianka.Adopt.to_elixir).
-# polianka-jcode runs this right after a new topic's manager is ready (new topics default to Elixir): the hub
+# pjcode runs this right after a new topic's manager is ready (new topics default to Elixir): the hub
 # steps the interactive root aside (SIGUSR2) and the same terminal attaches its TUI to the hub's daemon.
 # Prints the result; exit 0 only when the topic is adopted.
 set -euo pipefail

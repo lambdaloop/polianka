@@ -1,16 +1,3 @@
 #!/usr/bin/env bash
-# polianka-jcode <slug> [--headless]: TS-free drop-in for the TS polianka-jcode.mjs launcher
-# (jcode's /topic runs it in the topic folder). Opens the folder's topic on the Elixir hub,
-# creating it natively when new, and execs the jcode TUI on its manager.
-set -euo pipefail
-slug=""
-for a in "$@"; do
-  case "$a" in
-    --headless) ;;
-    -*) echo "Usage: polianka-jcode <topic-slug> [--headless]" >&2; exit 2 ;;
-    *) [[ -z "$slug" ]] || { echo "Usage: polianka-jcode <topic-slug> [--headless]" >&2; exit 2; }; slug="$a" ;;
-  esac
-done
-[[ -n "$slug" ]] || { echo "Usage: polianka-jcode <topic-slug> [--headless]" >&2; exit 2; }
-here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
-exec "$here/polianka" topic open "$slug"
+# old name of pjcode, kept for callers that still use it
+exec "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/pjcode" "$@"
