@@ -136,12 +136,18 @@ defmodule PoliankaWeb.ReportLive.Model do
     more = for k <- order, {l, n} = chips[k], n not in [0, nil], do: %{id: k, label: l, n: n, amber: k == "notdone"}
     revs = get(raw, :revisions) || []
     disp = PoliankaWeb.Sidebar.disp(s)
+    n_open = Enum.count(asks, &(&1.status in [nil, "open"]))
+    res_at = result_at(revs, res_line) || h.updated_at
+    newest = Enum.max([nil | Enum.map(allres, & &1["created_at"]) ++ Enum.map(commits, & &1["at"])] |> Enum.reject(&(&1 in [nil, ""])), fn -> nil end)
+    as_of = Enum.max([h.updated_at, s["last_activity_at"], s["last_turn_at"], newest | Enum.map(reported, & &1.at)] |> Enum.reject(&(&1 in [nil, ""])), fn -> nil end)
 
     %{
       sid: nid, rev: h.rev, light: light, fallback: h.fallback,
       title: doc["title"] || s["name"] || nid,
       subtitle: doc["subtitle"] || (if s["title"] && s["title"] != s["name"], do: s["title"]),
-      result: res_line, updated_at: h.updated_at || "", status: disp, cost: s["cost_usd"], confidence: conf,
+      result: res_line, updated_at: h.updated_at || "", status: disp,
+      state: state_word(disp, n_open, reported |> List.first() |> then(&(&1 && &1.reason))),
+      as_of: as_of, result_at: res_at, stale: !!(res_line && res_at && newest && newest > res_at), cost: s["cost_usd"], confidence: conf,
       mode: s["mode"], n_changed: Enum.count(blocks, chg), n_revs: length(revs), revisions: revs,
       figures: fblocks ++ derived_figs, extra_figures: extra_figs,
       feed: Enum.reject(fitems, &(&1.id in pins)), pinned: Enum.filter(fitems, &(&1.id in pins)),
@@ -152,6 +158,77 @@ defmodule PoliankaWeb.ReportLive.Model do
       commits: commits, decisions: decisions, notes: notes, more: more, asks: asks, actions: actions, deploys: deploys,
       reported: reported, blocks: blocks, changed: changed, seen_rev: nil, n_new: 0
     }
+  end
+
+  @doc """
+  The header's state word (spec 1.1): computed from the session status, its open asks and the last
+  report reason, never agent-written. Running, Waiting on you, Blocked, Idle, Done, Errored (Stopped
+  for a session stopped without a done report).
+  """
+  def state_word(disp, n_open, reason) do
+    cond do
+      disp == "needs_you" or n_open > 0 -> "Waiting on you"
+      disp == "errored" or (disp in ~w(stopped complete idle paused) and reason == "errored") -> "Errored"
+      disp in ~w(working waiting_watch claimed) -> "Running"
+      reason == "blocked" -> "Blocked"
+      disp == "complete" or (disp == "stopped" and reason == "done") -> "Done"
+      disp == "stopped" -> "Stopped"
+      true -> "Idle"
+    end
+  end
+
+  @doc "When the current one line was first set: the oldest revision of the trailing run carrying `line`."
+  def result_at(_revs, nil), do: nil
+
+  def result_at(revs, line) do
+    revs
+    |> Enum.filter(&is_map/1)
+    |> Enum.sort_by(&int(&1["rev"]), :desc)
+    |> Enum.take_while(&(rev_result(&1) == line))
+    |> List.last()
+    |> then(&(&1 && &1["at"]))
+  end
+
+  defp rev_result(r) do
+    doc = r["report"]
+    doc = if is_binary(doc), do: (case JSON.decode(doc) do {:ok, d} -> d; _ -> %{} end), else: doc
+    if is_map(doc), do: one(doc["result"]), else: nil
+  end
+
+  @doc """
+  US Eastern wall time of an ISO timestamp as "Nov 10 17:18" (R7: times in ET, the zone named once
+  per page). No tz database: the US rule (second Sunday of March 2:00 to first Sunday of November 2:00).
+  """
+  def et(nil), do: nil
+  def et(""), do: nil
+
+  def et(iso) do
+    case DateTime.from_iso8601(to_string(iso)) do
+      {:ok, dt, _} -> fmt_et(dt)
+      _ ->
+        case NaiveDateTime.from_iso8601(to_string(iso)) do
+          {:ok, n} -> fmt_et(DateTime.from_naive!(n, "Etc/UTC"))
+          _ -> nil
+        end
+    end
+  end
+
+  defp fmt_et(dt) do
+    y = dt.year
+    start = DateTime.new!(nth_sunday(y, 3, 2), ~T[07:00:00], "Etc/UTC")
+    stop = DateTime.new!(nth_sunday(y, 11, 1), ~T[06:00:00], "Etc/UTC")
+    off = if DateTime.compare(dt, start) != :lt and DateTime.compare(dt, stop) == :lt, do: -4, else: -5
+    l = DateTime.add(dt, off * 3600, :second)
+    mon = ~w(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec) |> Enum.at(l.month - 1)
+    "#{mon} #{l.day} #{pad(l.hour)}:#{pad(l.minute)}"
+  end
+
+  defp pad(n), do: n |> Integer.to_string() |> String.pad_leading(2, "0")
+
+  defp nth_sunday(y, m, n) do
+    d1 = Date.new!(y, m, 1)
+    first = Date.add(d1, rem(7 - Date.day_of_week(d1), 7))
+    Date.add(first, 7 * (n - 1))
   end
 
   @doc """
@@ -444,8 +521,8 @@ defmodule PoliankaWeb.ReportLive.Model do
   end
 
   defp derived_commits(raw) do
-    ws = for w <- get(raw, :worktrees) || [], w["last_commit_sha"], do: %{"sha" => w["last_commit_sha"], "msg" => "worktree #{w["name"]}"}
-    gs = for g <- get(raw, :build_gates) || [], g["commit"], do: %{"sha" => g["commit"], "msg" => g["ref"]}
+    ws = for w <- get(raw, :worktrees) || [], w["last_commit_sha"], do: %{"sha" => w["last_commit_sha"], "msg" => "worktree #{w["name"]}", "at" => w["updated_at"]}
+    gs = for g <- get(raw, :build_gates) || [], g["commit"], do: %{"sha" => g["commit"], "msg" => g["ref"], "at" => g["updated_at"]}
     Enum.uniq_by(ws ++ gs, &(String.slice(&1["sha"] || "", 0, 7)))
   end
 
