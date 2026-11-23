@@ -85,12 +85,30 @@ defmodule Polianka.Broker.Glue do
             repo: s["repo"], egress: false, landlock: nil, user_home: s["user_home"] || System.user_home!()
           })
 
-        (List.wrap(input.access["write"]) ++ List.wrap(input.access["data_write"]))
+        (List.wrap(input.access["write"]) ++ List.wrap(input.access["data_write"]) ++ sandbox_rw(sid))
         |> Enum.filter(&is_binary/1)
         |> Enum.uniq()
 
       _ ->
         []
+    end
+  end
+
+  @doc """
+  The rw binds of the sandbox the session's daemon actually runs in (`<run>/sandbox.json`, written
+  at launch). The registry entry can lack the access of an adopted session (its sandbox was built
+  from the TS access), so what the session can already write counts too; the daemon's own run dir
+  and jcode home are left out.
+  """
+  def sandbox_rw(sid, info \\ &Polianka.Session.Server.info/1) do
+    with %{} = i <- (try do info.(sid) catch :exit, _ -> nil end),
+         run when is_binary(run) <- i[:run] || i["run"],
+         {:ok, bin} <- File.read(Path.join(run, "sandbox.json")),
+         {:ok, %{"rw" => rw}} when is_list(rw) <- JSON.decode(bin) do
+      skip = Enum.reject([run, i[:home] || i["home"]], &is_nil/1)
+      Enum.filter(rw, &(is_binary(&1) and &1 not in skip))
+    else
+      _ -> []
     end
   end
 

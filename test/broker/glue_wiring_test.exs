@@ -107,4 +107,13 @@ defmodule Polianka.Broker.GlueWiringTest do
     g2 = Grants.reduce(g, %{"op" => "expired", "grant" => p["grant"]})
     refute g2[p["grant"]]["state"] == "open"
   end
+
+  test "sandbox_rw: the rw binds the daemon really runs with count, minus its run dir and jcode home", ctx do
+    run = Path.join(ctx.tmp_dir, "run")
+    File.mkdir_p!(run)
+    File.write!(Path.join(run, "sandbox.json"), JSON.encode!(%{"rw" => [run, "/repo/a", "/h/home", "/data/x"]}))
+    info = fn "s1" -> %{run: run, home: "/h/home"}; _ -> exit(:noproc) end
+    assert Glue.sandbox_rw("s1", info) == ["/repo/a", "/data/x"]
+    assert Glue.sandbox_rw("nope", info) == []
+  end
 end
