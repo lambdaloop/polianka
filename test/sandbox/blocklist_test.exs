@@ -86,33 +86,10 @@ defmodule Polianka.Sandbox.BlocklistTest do
     end
   end
 
-  test "sandbox: deny dirs masked EACCES (perms 0000, 0111 when a bind lives inside)", %{l: l, mk: mk} do
-    s = mk.(%{})
-    a = s.argv
-    i = Enum.find_index(a, &(&1 == l.data))
-    assert Enum.slice(a, i - 3, 4) == ["--perms", "0000", "--tmpfs", l.data]
-    assert l.data in s.masked
-    cfg = Path.join(l.home, ".config/polianka")
-    j = Enum.find_index(a, &(&1 == cfg))
-    assert Enum.slice(a, j - 3, 3) == ["--perms", "0000", "--tmpfs"], "token mask fails loudly too"
-    # the session's own run dir lives in the data dir: mask stays traversable, not listable
-    run = Path.join(l.data, "edge/run/s_1")
-    File.mkdir_p!(run)
-    s2 = mk.(%{host_rw: [run]})
-    a2 = s2.argv
-    assert ["--perms", "0111", "--tmpfs", l.data] in Enum.chunk_every(a2, 4, 1), "0111 over a dir with a replayed bind"
-    assert Enum.any?(s2.binds, &(&1.op == "bind" and &1.dst == run))
-  end
-
-  test "sandbox: agent write into live state refused; read-only entries overlay writable parents", %{l: l, mk: mk} do
-    assert_raise Sandbox.Error, ~r/live state/, fn -> mk.(%{access: %{write: [Path.join(l.data, "x")], data_write: [], commit: false}}) end
-    s0 = mk.(%{extra_rw: [l.base]})
-    assert l.data in s0.masked, "a parent of live state is writable, the live state itself masked"
-    s = mk.(%{extra_rw: [Path.join(l.home, ".jcode"), Path.join(l.home, ".config")]})
-    assert Path.join(l.home, ".jcode/auth.json") in s.ro_overlays
-    assert Path.join(l.home, ".config/systemd/user") in s.ro_overlays
-    assert Path.join(l.home, ".jcode/builds") in s.ro_overlays, "symlink overlays its parent (cannot be repointed)"
-    refute Path.join(l.home, ".jcode/auth.json") in mk.(%{}).ro_overlays, "no overlay needed when nothing writable covers it"
+  test "sandbox: live data dir is not masked; granted write reaches it", %{l: l, mk: mk} do
+    refute l.data in mk.(%{}).masked
+    s = mk.(%{access: %{write: [Path.join(l.data, "x")], data_write: [], commit: false}})
+    assert Enum.any?(s.rw, &String.starts_with?(Path.join(l.data, "x"), &1))
   end
 
   test "landlock denies the dist ports; the live hub website stays reachable", %{mk: mk} do
@@ -123,19 +100,12 @@ defmodule Polianka.Sandbox.BlocklistTest do
     refute "8452" in ports
   end
 
-  test "write=[repo/**] with live state inside: repo writable, live state masked (not refused)", %{l: l, mk: mk} do
+  test "write=[repo/**] with live state inside: everything writable", %{l: l, mk: mk} do
     live = Path.join(l.repo, "var/data")
     File.mkdir_p!(live)
-    File.write!(Path.join(live, "core.db"), "")
     s = mk.(%{access: %{write: ["**"], data_write: [], commit: false}, blocklist_deny: [live]})
     assert l.repo in s.rw
-    assert live in s.masked
-    i = Enum.find_index(s.binds, &(&1.op == "bind" and &1.dst == l.repo))
-    j = Enum.find_index(s.binds, &(&1.op == "tmpfs" and &1.dst == live))
-    assert i && j && j > i, "mask mounted over the writable repo bind"
-    refute Enum.any?(Enum.drop(s.binds, j + 1), &(&1.op == "bind" and String.starts_with?(&1.dst, live))), "never writable again"
-    assert_raise Sandbox.Error, ~r/live state/, fn ->
-      mk.(%{access: %{write: [Path.join(live, "x")], data_write: [], commit: false}, blocklist_deny: [live]}) end
+    refute live in s.masked
   end
 
   test "build caches: existing caches in repo/cwd rw even with write false, profile stays code_ro", %{l: l, mk: mk} do
@@ -159,12 +129,6 @@ defmodule Polianka.Sandbox.BlocklistTest do
     refute Path.join(plain, "target") in caches
   end
 
-  test "caches inside a blocklisted path are dropped", %{l: l, mk: mk} do
-    File.mkdir_p!(Path.join(l.repo, "_build"))
-    s = mk.(%{blocklist_deny: [Path.join(l.repo, "_build")]})
-    refute Path.join(l.repo, "_build") in s.rw
-  end
-
   test "egress allows the live hub ports when listed; a configured port block wins" do
     p = Polianka.Egress.Policy.new(%{allow: ["localhost:8442", "example.com:8452", "example.com:8080"]})
     assert Polianka.Egress.Policy.decide(p, "localhost", 8442) == :allow
@@ -178,9 +142,8 @@ defmodule Polianka.Sandbox.BlocklistTest do
     end
   end
 
-  test "broker validate refuses live state", %{l: l} do
-    assert {:error, m} = Polianka.Broker.validate(%{argv: ["sqlite3", Path.join(l.data, "core.db")], cwd: l.repo, class: "jobs"}, [l.repo])
-    assert m =~ "live state"
+  test "broker validate allows granted live state commands", %{l: l} do
+    assert {:ok, _} = Polianka.Broker.validate(%{argv: ["sqlite3", Path.join(l.data, "core.db")], cwd: l.repo, class: "jobs"}, [l.repo])
     assert {:ok, _} = Polianka.Broker.validate(%{argv: ["curl", "localhost:8452"], cwd: l.repo, class: "jobs"}, [l.repo])
     assert {:ok, _} = Polianka.Broker.validate(%{argv: ["make"], cwd: l.repo, class: "jobs"}, [l.repo])
   end

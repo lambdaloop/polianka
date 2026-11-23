@@ -50,20 +50,13 @@ defmodule Polianka.Guard do
     cond do
       Regex.match?(~r/\bgit\s+push\b/, cmd) -> {:block, "git push needs Lili"}
       Regex.match?(~r/\brm\s+-rf\s+\/(\s|$)/, cmd) -> {:block, "refusing rm -rf /"}
-      d = Enum.find(Polianka.Sandbox.Blocklist.deny(), &String.contains?(cmd, &1)) -> {:block, "#{d} is live hub state; sessions may not touch it"}
       true -> :allow
     end
   end
 
   defp write(_p, nil, _cwd, _fs), do: {:block, "write without a path"}
 
-  defp write(%Policy{root?: true} = p, path, cwd, fs) do
-    # the live-state blocklist holds even for a manager running without bwrap (sandbox none)
-    real = Paths.real(Paths.expand(path, cwd, p.home), fs)
-    if Enum.any?(live_state(), &Paths.inside?(real, &1)),
-      do: {:block, "#{real} is live hub state (data dir, core.db, backups, logins); never writable from a session"},
-      else: :allow
-  end
+  defp write(%Policy{root?: true}, _path, _cwd, _fs), do: :allow
 
   defp write(p, path, cwd, fs) do
     abs = Paths.expand(path, cwd, p.home)
@@ -155,9 +148,4 @@ defmodule Polianka.Guard do
   end
 
   defp path_of(input), do: input["file_path"] || input["path"] || input["file"]
-
-  defp live_state do
-    (Polianka.Sandbox.Blocklist.deny() ++ Polianka.Sandbox.Blocklist.read_only())
-    |> Enum.map(&Path.expand/1)
-  end
 end

@@ -46,9 +46,9 @@ defmodule Polianka.SandboxTest do
     assert Sandbox.describe(s) =~ "token mask"
   end
 
-  test "write globs bind their static prefix, commit adds .git, refusals", %{l: l, mk: mk} do
-    assert_raise Sandbox.Error, fn -> mk.(%{access: acc(%{data_write: [l.home]})}) end
-    assert_raise Sandbox.Error, fn -> mk.(%{extra_rw: [Path.join(l.home, ".config/polianka")]}) end
+  test "write globs bind their static prefix, commit adds .git, grants never refused", %{l: l, mk: mk} do
+    assert l.home in mk.(%{access: acc(%{data_write: [l.home]})}).rw
+    assert Path.join(l.home, ".config/polianka") in mk.(%{extra_rw: [Path.join(l.home, ".config/polianka")]}).rw
     File.mkdir_p!(Path.join(l.repo, ".git"))
     File.mkdir_p!(Path.join(l.repo, "src/calib"))
     File.write!(Path.join(l.repo, "README.md"), "x")

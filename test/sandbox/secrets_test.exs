@@ -50,13 +50,13 @@ defmodule Polianka.Sandbox.SecretsTest do
   end
 
   for {name, access} <- [code_ro: %{write: [], data_write: []}, code_rw: %{write: ["src"], data_write: []}] do
-    test "#{name}: every hub secret is masked, own home/run stay bound", %{b: b} do
+    test "#{name}: live state visible, own home/run stay bound", %{b: b} do
       File.mkdir_p!(Path.join(b.repo, "src"))
       s = Sandbox.build(inp(b, %{access: unquote(Macro.escape(access))}))
       assert s.profile == unquote(to_string(name))
 
-      for f <- ~w(cookie secret_key_base edge_token core.db), do: assert(hidden?(s, Path.join(b.data, f)), f)
-      assert hidden?(s, b.other), "another session's run dir"
+      # live state is not masked: access grants are the only rule (Lili 2026-11-23)
+      for f <- ~w(cookie secret_key_base edge_token core.db), do: refute(hidden?(s, Path.join(b.data, f)), f)
       # model logins stay readable: the daemon in this sandbox needs them (its home links auth.json there)
       refute hidden?(s, Path.join(b.uh, ".jcode/auth.json"))
       refute hidden?(s, Path.join(b.uh, ".claude/.credentials.json"))
@@ -65,7 +65,7 @@ defmodule Polianka.Sandbox.SecretsTest do
       assert hidden?(s, Path.join(b.uh, ".erlang.cookie"))
       assert hidden?(s, Path.join(b.rt, "jcode.sock"))
       refute hidden?(s, Path.join(b.rt, "other.sock"))
-      assert b.data in s.masked
+      refute b.data in s.masked
       refute Enum.any?([Path.join(b.uh, ".jcode"), Path.join(b.uh, ".claude")], &(&1 in s.masked))
 
       # what the daemon itself needs comes back after the mask
@@ -76,10 +76,8 @@ defmodule Polianka.Sandbox.SecretsTest do
       a = s.argv
       for v <- ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN), do: assert(Enum.chunk_every(a, 2, 1) |> Enum.member?(["--unsetenv", v]))
       assert "--unshare-pid" in a, "hub /proc/<pid>/environ (RELEASE_COOKIE) invisible"
-      # the replayed own-run bind comes after the data mask in the argv
-      ti = Enum.find_index(Enum.chunk_every(a, 2, 1), &(&1 == ["--tmpfs", b.data]))
-      bi = Enum.chunk_every(a, 3, 1) |> Enum.with_index() |> Enum.filter(&(elem(&1, 0) == ["--bind", b.run, b.run])) |> List.last() |> elem(1)
-      assert ti && bi && bi > ti
+      refute Enum.member?(Enum.chunk_every(a, 2, 1), ["--tmpfs", b.data])
+      assert Enum.member?(Enum.chunk_every(a, 3, 1), ["--bind", b.run, b.run])
     end
   end
 

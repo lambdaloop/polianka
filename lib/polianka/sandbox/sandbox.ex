@@ -128,15 +128,6 @@ defmodule Polianka.Sandbox do
       [%{path: tmp, kind: :tmp, by: :agent, why: "its private /tmp, mounted at /tmp"}] ++
       for(f <- host_rw, do: %{path: f, kind: :host, by: :host, why: "jcode home / runtime dir (written by the daemon)"})
     always = always ++ build_caches(inp, [repo, cwd] ++ for(w <- writes, w.kind == :write, do: w.path), fs)
-    deny = blocklist_deny(inp, fs)
-    for x <- writes ++ always do
-      if x.path == "/" or x.path == home or inside?(x.path, config),
-        do: raise(Error, "refusing writable bind #{x.path} (#{x.why})")
-      # a write path INSIDE live state is refused; live state inside a write path is fine:
-      # secret_masks/3 mounts every deny path over the writable bind (EACCES), so it stays unwritable
-      if x.by == :agent and x.kind not in [:tmp, :scratch, :worktrees] and Enum.any?(deny, &inside?(x.path, &1)),
-        do: raise(Error, "refusing writable bind #{x.path} (#{x.why}): live state (Polianka.Sandbox.Blocklist)")
-    end
     uniq = Enum.uniq(for x <- writes ++ Enum.reject(always, &(&1.kind == :tmp)), do: x.path)
     writable = uniq |> Enum.reject(fn c -> Enum.any?(uniq, &(&1 != c and inside?(c, &1))) end) |> Enum.sort_by(&String.length/1)
     %{schema: "polianka.effective_access/1", root: repo, cwd: cwd, writes: writes, always: always, readonly: [],
@@ -160,29 +151,10 @@ defmodule Polianka.Sandbox do
   """
   def build_caches(inp, roots, fs) do
     names = Map.get_lazy(inp, :build_caches, fn -> Application.get_env(:polianka, :sandbox_build_caches, @build_caches) end)
-    deny = blocklist_deny(inp, fs)
     {own, others} = Enum.split(roots, 2)
     roots = Enum.uniq(own ++ for(r <- others, fs.realpath.(Path.join(r, ".git")) != nil, do: r))
-    for r <- roots, n <- names, c = fs.realpath.(Path.join(r, n)), c != nil, fs.dir?.(c), inside?(c, r),
-        not Enum.any?(deny, &(inside?(c, &1) or inside?(&1, c))), uniq: true,
+    for r <- roots, n <- names, c = fs.realpath.(Path.join(r, n)), c != nil, fs.dir?.(c), inside?(c, r), uniq: true,
         do: %{path: c, kind: :cache, by: :agent, why: "build cache #{n} (the session runs code here)"}
-  end
-
-  @doc "Blocklisted (`:deny`) paths, realpath-resolved; `:blocklist_deny` in the inputs overrides."
-  def blocklist_deny(inp, fs) do
-    ps = Map.get_lazy(inp, :blocklist_deny, fn -> Polianka.Sandbox.Blocklist.deny(user_home: inp[:user_home] || inp[:home]) end)
-    for p <- ps, r = fs.realpath.(Path.expand(p)), uniq: true, do: r
-  end
-
-  @doc """
-  Read-only blocklist paths as overlays (`:blocklist_ro` overrides): a
-  symlink (shared-server) overlays its parent so it cannot be repointed.
-  """
-  def blocklist_ro(inp, fs) do
-    ps = Map.get_lazy(inp, :blocklist_ro, fn -> Polianka.Sandbox.Blocklist.read_only(user_home: inp[:user_home] || inp[:home]) end)
-    sym = Map.get(fs, :symlink?, fn _ -> false end)
-    for p <- ps, p = Path.expand(p), fs.realpath.(p) != nil or sym.(p), uniq: true,
-        do: {if(sym.(p), do: Path.dirname(p), else: p), "live state (Polianka.Sandbox.Blocklist): read-only"}
   end
 
   @doc "Build the sandbox spec: binds, argv (with `--` and the command), its sha, rw paths, overlays, mkdirs."
@@ -221,7 +193,6 @@ defmodule Polianka.Sandbox do
           not (dg != nil and dg in commit_dirs),
           do: {Path.join(g, ".git"), if(acc["commit"], do: "git internals (not this session's repo)", else: "git internals (no commit access)")}
     overlays = overlays ++ for(o <- inp[:extra_ro] || [], do: {realpath_loose(o, fs), "sandbox.extra_ro"})
-    overlays = overlays ++ blocklist_ro(inp, fs)
 
     {ro, skipped} =
       Enum.reduce(overlays, {[], skipped}, fn {p, why}, {ro, s} ->
@@ -250,9 +221,12 @@ defmodule Polianka.Sandbox do
       for({p, why} <- ro, do: %{op: "ro-bind", src: p, dst: p, why: why}) ++
       for(o <- rebind, do: %{op: "bind", src: o, dst: o, why: "own scratch/worktree/home (over a read-only overlay)"})
     {binds, skipped} =
-      if fs.realpath.(config),
-        do: {binds ++ [%{op: "tmpfs", dst: config, perms: "0000", why: "token mask (EACCES)"}], skipped},
-        else: {binds, skipped ++ [%{path: config, reason: "missing (no mask needed)"}]}
+      cond do
+        Enum.any?(rw, fn {p, _} -> inside?(p, config) or inside?(config, p) end) ->
+          {binds, skipped ++ [%{path: config, reason: "granted writable (no mask)"}]}
+        fs.realpath.(config) -> {binds ++ [%{op: "tmpfs", dst: config, perms: "0000", why: "token mask (EACCES)"}], skipped}
+        true -> {binds, skipped ++ [%{path: config, reason: "missing (no mask needed)"}]}
+      end
 
     flags = net_flags(@flags, inp[:net_args]) ++ if(Map.get(inp, :new_session, true) != false, do: ["--new-session"], else: [])
     argv = [inp[:bwrap] || "bwrap" | Enum.flat_map(binds, &bind_argv/1)] ++ flags ++ ["--chdir", cwd]
@@ -284,17 +258,15 @@ defmodule Polianka.Sandbox do
   Hub secrets hidden inside every profile (audit R1). Default set
   (`:secret_masks` replaces it, `:extra_masks` adds to it):
 
-    * `:data_dir` (default the `:polianka, :data_dir` env, i.e. `$POLIANKA_DATA`):
-      cookie, secret_key_base, edge_token, core.db, edge.db and every
-      session's run dir and the shared jcode home under `edge/`;
+    * the live data dir is NOT masked (Lili 2026-11-23: granted access is the only rule
+      for live state; what a session may not write is read-only like any other path);
     * `$RELEASE_ROOT/releases/COOKIE` and `~/.erlang.cookie`;
     * model-provider logins (`~/.jcode`, `~/.claude`, `~/.codex`, opencode) are
       NOT masked: the session's jcode home links its `auth.json` to `~/.jcode`
       and the daemon (inside this sandbox) needs them to reach the model;
     * `jcode*.sock` in `:runtime_dir` (default `$XDG_RUNTIME_DIR`).
 
-  Plus every `Polianka.Sandbox.Blocklist.deny/1` path (`:blocklist_deny`
-  overrides). Directories get a tmpfs mounted `--perms 0000` (`0111` when a
+  Directories get a tmpfs mounted `--perms 0000` (`0111` when a
   bind is replayed inside, so it stays reachable by full path): listing or
   reading fails with EACCES instead of showing an empty folder. Files get
   `/dev/null`. Afterwards every
@@ -332,12 +304,10 @@ defmodule Polianka.Sandbox do
   end
 
   defp default_secret_paths(inp, home) do
-    data = inp[:data_dir] || Application.get_env(:polianka, :data_dir)
     rel = System.get_env("RELEASE_ROOT")
     rt = inp[:runtime_dir] || System.get_env("XDG_RUNTIME_DIR")
     socks = if rt && File.dir?(rt), do: for(f <- File.ls!(rt), String.starts_with?(f, "jcode"), String.ends_with?(f, ".sock"), do: Path.join(rt, f)), else: []
-    deny = Map.get_lazy(inp, :blocklist_deny, fn -> Polianka.Sandbox.Blocklist.deny(user_home: home) end)
-    [data, rel && Path.join(rel, "releases/COOKIE"), Path.join(home, ".erlang.cookie")] ++ deny ++ socks
+    [rel && Path.join(rel, "releases/COOKIE"), Path.join(home, ".erlang.cookie")] ++ socks
   end
 
   @doc """

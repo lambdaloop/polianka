@@ -110,10 +110,6 @@ defmodule Polianka.Broker do
         {:error,
          "rm targets outside paths: #{Enum.join(outside_targets(argv, cwd, paths), ", ")}"}
 
-      # option D: nothing the broker runs may touch live state (data dir, auth files, live ports)
-      match?({:error, _}, Polianka.Sandbox.Blocklist.check_request(argv, cwd, paths)) ->
-        Polianka.Sandbox.Blocklist.check_request(argv, cwd, paths)
-
       true ->
         {:ok,
          %{
