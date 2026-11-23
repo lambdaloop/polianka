@@ -53,8 +53,9 @@ defmodule PoliankaWeb.Actions do
         case answer do
           %{} = m -> m |> Map.take(["option", "text", "answers", "access", "model", "thinking", "sha"]) |> Map.reject(fn {_, v} -> v in [nil, ""] end)
           s when is_binary(s) ->
-            case option_id(ask["options"] || [], s) do
-              nil -> %{"text" => s}
+            # TS: a typed answer that names no option is free text only when the card allows it
+            case option_id(opts_of(ask), s) do
+              nil -> if opts_of(ask) != [] and ask["allow_free_text"] in [false, 0], do: %{"option" => s}, else: %{"text" => s}
               id -> %{"option" => id}
             end
         end
@@ -68,6 +69,10 @@ defmodule PoliankaWeb.Actions do
         Map.drop(args, ["sha"]) == %{} -> {:error, {:bad_arg, "option or text required"}}
         Map.has_key?(args, "access") and args["access"] == nil -> {:error, {:bad_arg, "access must be an Access object"}}
         access? and args["option"] == "edit" and args["access"] == nil -> {:error, {:bad_arg, "option edit needs the edited access"}}
+        match?({:error, _}, Polianka.Asks.AnswerCheck.check(ask, Map.drop(args, ["access", "model", "thinking", "sha"]))) ->
+          {:error, e} = Polianka.Asks.AnswerCheck.check(ask, Map.drop(args, ["access", "model", "thinking", "sha"]))
+          {:error, {:bad_arg, e}}
+
         true ->
           # the broker's verdict wins: if it refused (expired, unknown, no edge), the card stays open
           case broker_answer(ask, aid, args, opts) do
@@ -112,6 +117,14 @@ defmodule PoliankaWeb.Actions do
 
   # Options are plain strings or %{"id", "label"} maps (access, action and start cards):
   # a button may send either the id or the label; the root expects the id.
+  defp opts_of(ask) do
+    case ask["options"] do
+      b when is_binary(b) -> (case JSON.decode(b) do {:ok, l} when is_list(l) -> l; _ -> [] end)
+      l when is_list(l) -> l
+      _ -> []
+    end
+  end
+
   defp option_id(opts, s) do
     Enum.find_value(opts, fn
       o when is_binary(o) -> if o == s, do: o

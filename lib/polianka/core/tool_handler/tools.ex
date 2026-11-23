@@ -290,7 +290,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
                  g(&1["access"], "op") == "request" and (&1["session"] == ctx.session or g(&1["access"], "session") == ctx.session)))
         lines = add_lines(cur, add)
         cond do
-          lines == [] -> ok([], "Already within your access (#{Polianka.Root.Access.access_line(cur)}); nothing to request.", %{"noop" => true})
+          lines == [] -> granted_request(ctx, name, cur, add, why)
           # Option E: an identical (or narrower) ask attaches to the open card; a wider one replaces it below
           open && add_lines(open["access"]["proposed"] || %{}, add) == [] ->
             ok([], "Access request #{open["id"]} (#{Enum.join(open["access"]["lines_add"] || open["access"]["lines"] || [], ", ")}) already covers this and is with Lili; wait for her answer.",
@@ -1217,6 +1217,53 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   # the args as an access delta (TS accepts the fields flat or under `access`)
+  # TS 03b5f97 (accessrt.ts:283-299): asking for commits/writes the session already has usually
+  # means the sandbox refused them (a read-only .git): tell the manager once, tell the agent to stop
+  # asking, and stop the session on a repeat. Kept in memory per (session, add), as TS.
+  @noop_table :polianka_access_noops
+  defp granted_request(ctx, name, cur, add, why) do
+    line = Polianka.Root.Access.access_line(cur)
+    what =
+      cond do
+        truthy?(add["commit"]) -> "commits"
+        Enum.any?(~w(write data_write), &match?([_ | _], add[&1])) -> "these writes"
+        true -> nil
+      end
+
+    if what == nil do
+      ok([], "Already within your access (#{line}); nothing to request.", %{"noop" => true})
+    else
+      key = {ctx.proj, ctx.session, :erlang.phash2(add)}
+      again = noop_seen?(key)
+      root = g(Db.get(ctx.proj, "topics", ctx.topic), "root_session")
+
+      if again do
+        _ = edge_cmd(ctx, ctx.session, "noopstop:" <> ctx.key, %{"op" => "pause", "session" => ctx.session, "topic" => ctx.topic,
+                                                                "reason" => "repeated a request for access it already has (sandbox bug)"})
+      else
+        Logger.warning("access request for granted #{what} by #{name}: #{why} (likely a sandbox bug)")
+        if is_binary(root) and root != ctx.session,
+          do: deliver(%{ctx | key: ctx.key <> "noop"}, root, "follow_up",
+                      "[polianka] #{name} asked for #{what}, which its access already allows (#{line}): the sandbox blocked it, a polianka bug (why: \"#{trunc(why, 200)}\"). Tell Lili.")
+      end
+
+      ok([], "[polianka access] #{String.capitalize(what)} are already allowed (#{line}). If it failed with \"Read-only file system\", the sandbox blocked it: that is a polianka bug, reported. Don't request it again or work around it; continue with other work or report what is blocked.",
+         %{"noop" => true, "sandbox_bug" => true, "repeated" => again, "terminate" => again})
+    end
+  end
+
+  defp noop_seen?(key) do
+    if :ets.whereis(@noop_table) == :undefined do
+      try do
+        :ets.new(@noop_table, [:named_table, :public, :set])
+      rescue
+        ArgumentError -> :ok
+      end
+    end
+
+    not :ets.insert_new(@noop_table, {key, true})
+  end
+
   defp access_add(a) do
     src = Enum.reduce(["access", "add"], a, fn k, acc -> if is_map(a[k]), do: Map.merge(acc, a[k]), else: acc end)
     net = case src["network"] do
@@ -1975,6 +2022,34 @@ defmodule Polianka.Core.ToolHandler.Tools do
          if(reasons not in [nil, []], do: " Needs her because: #{Enum.join(reasons, "; ")}.", else: ""),
        %{"proposal" => pid, "name" => name, "version" => ver, "ask" => ask, "access_pending" => true, "launch" => false})
   end
+
+  @doc """
+  TS root.ts:1159 (P2 review): a Start card cancelled on any path (hub_ask_cancel, the proposer
+  killed or completed, ...) resolves its open proposal; appended to a tool's events unless they already
+  resolve it. A superseded card does not (its revision keeps the proposal open).
+  """
+  def close_cancelled_proposals({:ok, events, res}, ctx) when is_list(events) do
+    resolved = MapSet.new(for e <- events, e["type"] == "session.proposal_resolved", do: g(e["payload"], "proposal"))
+    cancelled = for e <- events, e["type"] == "ask.cancelled", (r = g(e["payload"], "reason")) != "superseded",
+                    not String.starts_with?(to_string(r), "superseded"), do: g(e["payload"], "ask")
+
+    extra =
+      for ask <- Enum.uniq(cancelled), is_binary(ask),
+          prop = Db.first(ctx.proj, "proposals", &(&1["ask"] == ask and &1["state"] == "open")),
+          prop != nil, not MapSet.member?(resolved, prop["id"]) do
+        prop
+      end
+      |> Enum.with_index(100)
+      |> Enum.map(fn {prop, n} ->
+        ev(ctx, n, "session.proposal_resolved", %{"proposal" => prop["id"], "parent" => prop["node"], "name" => prop["name"], "outcome" => "cancelled",
+                                                  "by" => "system", "via" => "start card cancelled", "ask" => prop["ask"], "version" => prop["version"]},
+           "cancelled #{prop["name"]}")
+      end)
+
+    {:ok, events ++ extra, res}
+  end
+
+  def close_cancelled_proposals(other, _ctx), do: other
 
   defp cancel_proposal(ctx, prop, via) do
     evs = [ev(ctx, 0, "session.proposal_resolved", %{"proposal" => prop["id"], "parent" => prop["node"], "name" => prop["name"], "outcome" => "cancelled", "via" => via, "ask" => prop["ask"]}, "cancelled #{prop["name"]}")] ++

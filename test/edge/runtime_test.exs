@@ -300,6 +300,24 @@ defmodule Polianka.Edge.RuntimeTest do
     assert %{"agents" => ["fixer"]} = Runtime.sessions(rt)["w1"]["work"]
   end
 
+  test "TS children.ts:2694: Lili's message starts an errored session; an agent's does not", c do
+    me = self()
+    {_, rt} = start(c, start: fn o -> send(me, {:start, o}); if :persistent_term.get({__MODULE__, :fail}, true), do: {:error, :boom}, else: {:ok, self()} end)
+    :persistent_term.put({__MODULE__, :fail}, true)
+    Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    Process.sleep(30)
+    assert %{"status" => "failed"} = Runtime.sessions(rt)["s1"]
+    assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "send", "session" => "s1", "actor" => "agent", "type" => "prompt", "message" => "x"})
+    refute_receive {:start, _}, 50
+    :persistent_term.put({__MODULE__, :fail}, false)
+    assert %{"accepted" => true, "pending" => true} = Runtime.handle(rt, %{"op" => "send", "session" => "s1", "actor" => "human", "type" => "prompt", "message" => "try again"})
+    assert_receive {:start, o}
+    assert o[:id] == "s1"
+    assert_receive {:fake, {:send_message, "s1", "try again"}}
+    assert_receive {:pub, "s1", "t1", %{"type" => "input.received"}}
+  end
+
   test "kill, complete and resume", c do
     {_, rt} = start(c)
     for s <- ~w(s1 s2), do: Runtime.handle(rt, spawn_cmd(s, %{"spawn" => nil}))
@@ -956,6 +974,27 @@ defmodule Polianka.Edge.RuntimeTest do
     r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "manager", "args" => %{"ask" => "a8", "irreversible_class" => "action"}})
     assert inspect(r) =~ "action_needs_lili"
     assert Runtime.human_actor?(%{"actor" => "human"}) and not Runtime.human_actor?(%{"actor" => "agent"})
+  end
+
+  test "#8 (TS asks.ts:393): the manager answers an access card under Lili's delegation; never a grant", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "manager",
+          "args" => %{"ask" => "a7", "option" => "approve", "actor" => "manager", "via" => "delegation", "ask_record" => %{"irreversible_class" => "access"}}})
+    refute inspect(r) =~ "needs_lili"
+    r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "manager",
+          "args" => %{"ask" => "a6", "option" => "grant_topic", "actor" => "manager", "via" => "delegation", "ask_record" => %{"irreversible_class" => "access"}}})
+    assert inspect(r) =~ "grant_needs_lili"
+  end
+
+  test "an action card answered with an unknown option is refused, not reported as success", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    r = Runtime.handle(rt, %{"op" => "answer_ask", "node" => "s1", "actor" => "human",
+          "args" => %{"ask" => "a5", "option" => "maybe", "ask_record" => %{"irreversible_class" => "action"}}})
+    assert inspect(r) =~ "option must be one of"
   end
 
   test "a command without an actor is not treated as Lili" do

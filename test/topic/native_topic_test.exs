@@ -90,6 +90,19 @@ defmodule Polianka.Topic.NativeTest do
     assert {:error, {:already_answered, "answered"}} = Topic.command(t, %{"op" => "answer_ask", "node" => m, "args" => %{"ask" => "a_rt1", "option" => "no"}})
   end
 
+  test "TS asks.ts:199: answers are validated (free text off, review notes, question sets)" do
+    %{topic: t, manager: m} = create("check #{System.unique_integer([:positive])}")
+    mk = fn id, extra -> %{"type" => "ask.created", "node" => m, "payload" => Map.merge(%{"id" => id, "node" => m, "session" => m, "kind" => "question", "status" => "open", "takeaway" => "?"}, extra)} end
+    {:ok, _} = Topic.append(t, [mk.("a_f", %{"options" => ["yes", "no"], "allow_free_text" => false}),
+                                mk.("a_r", %{"kind" => "review", "options" => ["accept", "edit", "reject"]}),
+                                mk.("a_q", %{"questions" => [%{"id" => "q1", "options" => ["x", "y"]}]})])
+    cmd = fn args -> Topic.command(t, %{"op" => "answer_ask", "node" => m, "args" => args, "actor" => "human"}) end
+    assert {:error, {:invalid_answer, "option required" <> _}} = cmd.(%{"ask" => "a_f", "text" => "dunno"})
+    assert {:error, {:invalid_answer, "edit/reject need a note"}} = cmd.(%{"ask" => "a_r", "option" => "reject"})
+    assert {:error, {:invalid_answer, "answers.q1: option must be" <> _}} = cmd.(%{"ask" => "a_q", "answers" => %{"q1" => "z"}})
+    assert {:error, {:invalid_answer, "answers: unknown question" <> _}} = cmd.(%{"ask" => "a_q", "answers" => %{"q9" => "x"}})
+  end
+
   test "R45 intent_resolve records intent.completed (by human) before reaching the edge" do
     %{topic: t, manager: m} = create("intent #{System.unique_integer([:positive])}")
     {:ok, _} = Topic.append(t, [%{"type" => "intent.recorded", "node" => m, "payload" => %{"id" => "i_r1", "node" => m, "action" => "run"}}])

@@ -101,6 +101,39 @@ defmodule Polianka.TopicTest do
     assert s.gap_since == nil
   end
 
+  defmodule FakePresence do
+    def views, do: Agent.get(__MODULE__, & &1)
+  end
+
+  defmodule FakeProj do
+    def rows(rows, table), do: Map.get(rows, table, [])
+  end
+
+  test "audit #16: input.delivered/control.applied set commands.delivered; welcome lists watched nodes", %{port: port, topic: t} do
+    {:ok, _} = Agent.start_link(fn -> %{{"s_root", "chat"} => %{}, {"s_other_topic", "chat"} => %{}} end, name: FakePresence)
+    Application.put_env(:polianka, :presence, FakePresence)
+    on_exit(fn -> Application.delete_env(:polianka, :presence) end)
+    {_, c} = connect(port, t)
+    WsClient.send_json(c, ev(t, 1, "session.created", %{"session" => %{"id" => "s_root", "topic" => t}}))
+    {%{"seq" => 1}, c} = WsClient.recv_t(c, "ack")
+    {:ok, cmd} = Topic.command(t, %{op: "kill", node: "s_root", args: %{"node" => "s_root"}})
+    {%{"id" => cid}, c} = WsClient.recv_t(c, "cmd")
+    WsClient.send_json(c, ev(t, 2, "input.delivered", %{"cmd_id" => cid, "node" => "s_root", "how" => "prompt"}))
+    {%{"seq" => 2}, _c} = WsClient.recv_t(c, "ack")
+    assert {:ok, %{"delivered" => %{"cmd_id" => ^cid, "how" => "prompt"}}} = Topic.get_command(t, cmd["id"])
+    {w, _} = connect(port, t, %{"gen" => "g2"})
+    assert "s_root" in w["watched"] and "s_other_topic" not in w["watched"]
+  end
+
+  test "audit #16: topic_state (archive.py) follows welcome only for an archived topic or archived sessions" do
+    st = fn rows -> %{proj_mod: FakeProj, proj: rows, topic: "t1"} end
+    assert Polianka.Topic.Server.topic_state(st.(%{"topics" => [%{"id" => "t1", "archived" => 0}]})) == nil
+    assert %{"t" => "topic_state", "archived" => true, "archived_sessions" => []} =
+             Polianka.Topic.Server.topic_state(st.(%{"topics" => [%{"id" => "t1", "archived" => 1}]}))
+    assert %{"archived" => false, "archived_sessions" => ["a", "b"]} =
+             Polianka.Topic.Server.topic_state(st.(%{"topics" => [], "sessions" => [%{"id" => "b", "archived_at" => "2"}, %{"id" => "a", "archived_at" => "1"}, %{"id" => "c"}]}))
+  end
+
   # ------------------------------------------------------------------ Server
 
   test "hub appends fold into the projection and survive a restart", %{topic: t} do
@@ -358,8 +391,24 @@ defmodule Polianka.TopicTest do
     WsClient.send_json(c, %{"t" => "blob_offer", "sha256" => sha, "bytes" => 3000})
     assert {%{"offset" => 3000}, c} = WsClient.recv_t(c, "blob_have")
 
+    big = PoliankaWeb.Uploads.max_bytes() + 1
+    WsClient.send_json(c, %{"t" => "blob_offer", "sha256" => String.duplicate("a", 64), "bytes" => big})
+    assert {%{"offset" => -1, "reason" => "too_large"}, c} = WsClient.recv_t(c, "blob_want")
+
     WsClient.send_binary(c, <<0::64>> <> shab <> :binary.copy(<<0>>, 1_048_576 + 1))
     assert {{:close, 4005, "too_large"}, _} = WsClient.recv(c)
+  end
+
+  test "deleting a topic closes its connected root with 4006 (archive.py:195)", %{topic: t, port: port} do
+    {_, c} = connect(port, t)
+    {:ok, _} = Topic.append(t, [%{"type" => "topic.deleted", "payload" => %{"name" => "x"}}])
+    close = Enum.reduce_while(1..50, c, fn _, c ->
+      case WsClient.recv(c) do
+        {{:close, _, _} = f, _} -> {:halt, f}
+        {_, c} -> {:cont, c}
+      end
+    end)
+    assert close == {:close, 4006, "topic_deleted"}
   end
 
   test "a deleted topic (tombstone event) is refused with 4006", %{topic: t, port: port} do

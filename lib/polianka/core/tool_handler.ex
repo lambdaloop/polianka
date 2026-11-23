@@ -499,7 +499,7 @@ defmodule Polianka.Core.ToolHandler do
     Process.put(:pk_cmd_rows, [])
     # kill switch: `config :polianka, single_commit_cmds: false` restores the separate command commit
     if Application.get_env(:polianka, :single_commit_cmds, true), do: Process.put(:pk_cmd_store, st.store)
-    Tools.build(frame["tool"], frame["args"] || %{}, ctx)
+    Tools.build(frame["tool"], frame["args"] || %{}, ctx) |> Tools.close_cancelled_proposals(ctx)
   end
 
   defp push_cmds do

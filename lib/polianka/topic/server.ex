@@ -169,10 +169,20 @@ defmodule Polianka.Topic.Server do
           st |> Map.put(:ts_host, nil) |> Map.merge(%{host: h, native: nil})
         end
       # tombstone (hub archive.py): the topic was deleted permanently; roots are refused with 4006
-      %{"type" => "topic.deleted"} -> %{st | deleted: true}
+      %{"type" => "topic.deleted"} -> close_deleted(%{st | deleted: true})
       _ -> st
     end
   end
+
+  # hub archive.py:188-198 delete_topic: the connected root is closed now with 4006 topic_deleted
+  # (and dropped at once, so frames already queued on it cannot re-create rows)
+  defp close_deleted(%{conn: {pid, ref}} = st) when is_pid(pid) do
+    Process.demonitor(ref, [:flush])
+    send(pid, {:ext_close, 4006, "topic_deleted"})
+    %{st | conn: nil}
+  end
+
+  defp close_deleted(st), do: st
 
   @doc "50: the newest `ext_live` a root reported (TS stale.note_live): kept in the store meta for the topic head's stale chip."
   def ext_live_key, do: "ext_live"
@@ -241,6 +251,7 @@ defmodule Polianka.Topic.Server do
         # idempotent re-append returns already-assigned seqs; only fold new ones
         fresh = Enum.filter(stored, &(&1["seq"] > st.seq))
         st = Enum.reduce(fresh, st, &fold/2)
+        st = mark_delivered(st, fresh)
         st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
         broadcast(st, fresh)
         wake_delegated(st, fresh)
@@ -250,6 +261,54 @@ defmodule Polianka.Topic.Server do
       other ->
         {:error, other, st}
     end
+  end
+
+  # hub reduce input.delivered / control.applied: the command's delivery is recorded on it
+  defp mark_delivered(st, evs) do
+    Enum.reduce(evs, st, fn
+      %{"type" => "input.delivered", "payload" => p}, st -> put_delivered(st, p["cmd_id"] || p["cmd"], p)
+      %{"type" => "control.applied", "payload" => p}, st -> put_delivered(st, p["cmd"], Map.put(p, "applied", true))
+      _, st -> st
+    end)
+  end
+
+  defp put_delivered(st, cid, p) when is_binary(cid) do
+    case st.commands[cid] do
+      %{} = c -> put_cmd(st, Map.put(c, "delivered", p))
+      _ -> st
+    end
+  end
+
+  defp put_delivered(st, _, _), do: st
+
+  # hub.py watched_nodes: the topic's nodes a web page is viewing now
+  defp watched_nodes(st) do
+    nodes = MapSet.new(st.proj_mod.rows(st.proj, "sessions"), & &1["id"])
+    mod = Application.get_env(:polianka, :presence, PoliankaWeb.Presence)
+
+    if Code.ensure_loaded?(mod) and GenServer.whereis(mod) do
+      for({node, _view} <- Map.keys(mod.views()), node in nodes, uniq: true, do: node) |> Enum.sort()
+    else
+      []
+    end
+  catch
+    _, _ -> []
+  end
+
+  @doc false
+  # archive.py topic_state (TopicStateFrame): sent only when the topic is archived or has archived sessions
+  def topic_state(st) do
+    top = Enum.find(st.proj_mod.rows(st.proj, "topics"), &(&1["id"] == st.topic)) || %{}
+    archived = top["archived"] in [true, 1]
+    arch_sess =
+      st.proj_mod.rows(st.proj, "sessions")
+      |> Enum.filter(&(&1["archived_at"] not in [nil, ""]))
+      |> Enum.sort_by(&{&1["archived_at"], &1["id"]})
+      |> Enum.map(& &1["id"])
+
+    if archived or arch_sess != [], do: %{"t" => "topic_state", "archived" => archived, "archived_sessions" => arch_sess}
+  catch
+    _, _ -> nil
   end
 
   defp broadcast(_st, []), do: :ok
@@ -516,11 +575,12 @@ defmodule Polianka.Topic.Server do
           "t" => "welcome",
           "hub_seq_high" => Ingest.contiguous_high(st.ingest),
           "server_time" => now_iso(),
-          "watched" => [],
+          "watched" => watched_nodes(st),
           "pending_commands" => Enum.reverse(pending)
         }
 
-        {:reply, {:ok, [welcome]}, st}
+        # ws.py:155-160: the archive/rename state follows welcome (the root resets on welcome)
+        {:reply, {:ok, [welcome | List.wrap(topic_state(st))]}, st}
     end
   end
 
@@ -1139,6 +1199,9 @@ defmodule Polianka.Topic.Server do
     _, _ -> false
   end
 
+  # TS asks.ts:199-221 answer validation (question sets, free text, review notes)
+  defp checked(ask, args), do: Polianka.Asks.AnswerCheck.check(ask, Map.drop(args, ["ask", "access", "model", "thinking", "sha", "ask_record"]))
+
   # A TS root records ask.answered itself (asks.ts answer). On a native topic the hub owns the
   # card, so it checks the answer and records it before the edge delivers the text to the session.
   defp native_answer(%{native: nil} = st, cmd), do: {:ok, st, cmd}
@@ -1154,7 +1217,9 @@ defmodule Polianka.Topic.Server do
       ask == nil -> {:ok, st, cmd}
       ask["status"] != "open" -> {:refused, {:already_answered, ask["status"]}, st}
       option != nil and ids != [] and to_string(option) not in ids -> {:refused, {:invalid_option, ids}, st}
+      match?({:error, _}, checked(ask, args)) -> {:refused, {:invalid_answer, elem(checked(ask, args), 1)}, st}
       true ->
+        args = Map.merge(args, elem(checked(ask, args), 1))
         ans =
           %{"option" => option && to_string(option), "text" => args["text"], "actor" => cmd["actor"] || "human", "via" => cmd["via"] || "web", "at" => now_iso()}
           |> then(fn m -> if args["answers"], do: Map.put(m, "answers", args["answers"]), else: m end)

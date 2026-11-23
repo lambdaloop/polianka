@@ -249,7 +249,7 @@ defmodule Polianka.Edge.Runtime do
         run(st, fn -> custom_send(m, sid, text, f["triggerTurn"] != false) end)
         at = DateTime.utc_now() |> DateTime.to_iso8601()
         publish(st, s, "custom", %{"id" => id, "custom_type" => ct, "text" => to_string(f["content"]), "ts" => at})
-        publish(st, s, "input.delivered", %{"msg_id" => id, "at" => at, "how" => if(f["triggerTurn"] == false, do: "no_reply", else: "steer")})
+        publish(st, s, "input.delivered", reject_nil(%{"msg_id" => id, "cmd_id" => f["cmd_id"], "at" => at}) |> Map.put("how", if(f["triggerTurn"] == false, do: "no_reply", else: "steer")))
         {:reply, {:ok, %{"msg_id" => id, "at" => at}}, update(st, sid, %{"custom_seen" => Enum.take(seen ++ [id], -200)})}
     end
   end
@@ -567,13 +567,7 @@ defmodule Polianka.Edge.Runtime do
     # C24/C26: a human abort carries who stopped the turn into the session's turn.ended
     r = if r["type"] == "abort" and r["send_now"] != true and c["actor"] in [nil, "human", "lili"],
           do: Map.put(r, "stopped_by", reject_nil(%{"by" => "lili", "via" => c["via"], "at" => System.os_time(:millisecond), "cmd" => cid})), else: r
-    note_human(st, sid(c), r, c)
-    {rn, st1} = with_notes(st, sid(c), r)
-    case with_live(c, st1, fn s -> run(st1, fn -> rpc(st1, s, rn, cid, c["actor"]) end) end) do
-      {%{"accepted" => true} = reply, st1} -> {reply, human_control(input_events(st1, sid(c), r, c, cid), sid(c), r, c)}
-      {_, _} = res when st1 != st -> put_elem(res, 1, st)
-      res -> res
-    end
+    if message_starts?(st, sid(c), r, c), do: start_for_message(st, sid(c), r, c, cid), else: send_live(st, r, c, cid)
   end
 
   defp apply_cmd(op, c, st) when op in ["set_model", "set_thinking_level"] do
@@ -586,10 +580,15 @@ defmodule Polianka.Edge.Runtime do
     cls = get_in(a, ["ask_record", "irreversible_class"]) || a["irreversible_class"]
     cond do
       # D51/D71 (R27): only Lili answers access cards and approves actions
-      cls in ["access", "action"] and not human_actor?(c) -> {err("refused: #{cls}_needs_lili"), st}
       # TS asks.ts:410 (#1/#3): standing grants come only from Lili's own tap: a grant_* option, or
       # any answer to an agent's grant proposal card
       grant_answer?(a) and not human_actor?(c) -> {err("refused: grant_needs_lili: only Lili creates standing grants"), st}
+      # TS asks.ts:393 (#4): the manager answers for Lili only under a delegation (hub_approve checked
+      # its bounds on core before sending; the command carries actor manager, via delegation)
+      cls in ["access", "action"] and not human_actor?(c) and not delegated?(a) -> {err("refused: #{cls}_needs_lili"), st}
+      # an action card answered with an option the Actions.Server does not know never reports success
+      cls == "action" and (a["option"] || a["answer"]) != nil and to_string(a["option"] || a["answer"]) not in Polianka.Actions.Server.answer_options() ->
+        {err("invalid_args: option must be one of #{Enum.join(Polianka.Actions.Server.answer_options(), ", ")}"), st}
       # a broker card's outcome reaches the session as the broker's one result message
       broker_card?(st, a["ask"]) -> {ok(%{"ask" => a["ask"], "broker" => true}), st}
       true -> answer_ask(c, a, st)
@@ -1156,7 +1155,7 @@ defmodule Polianka.Edge.Runtime do
 
   def keep_cwd(acc, _), do: acc
 
-  defp do_resume(sid, s0, st) do
+  defp do_resume(sid, s0, st, extra \\ []) do
     case s0 do
       nil -> {err("resume: unknown session #{inspect(sid)}"), st}
       %{"cwd" => _} = s ->
@@ -1172,6 +1171,7 @@ defmodule Polianka.Edge.Runtime do
             end
           # C17: never ran a turn (TS kickoffFromCard): its task card is the first message again
           if kick, do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
+          Enum.each(extra, &m.send_message(sid, &1))
           r
         end)
         st = update(st, sid, %{"status" => "live"})
@@ -1179,8 +1179,36 @@ defmodule Polianka.Edge.Runtime do
         attached(st, st.sessions[sid])
         {ok(%{"session" => sid}), st}
       s ->
-        {ok(%{"session" => sid}), launch(update(st, sid, %{"status" => "starting"}), s, kickoff?(s))}
+        {ok(%{"session" => sid}), launch(update(st, sid, %{"status" => "starting"}), s, kickoff?(s), extra)}
     end
+  end
+
+  # TS children.ts:2694-2703: Lili's message to a hostless session whose host died (errored) or that
+  # finished before a restart (paused, settled) is the Retry: it starts the session and is its first message
+  defp send_live(st, r, c, cid) do
+    note_human(st, sid(c), r, c)
+    {rn, st1} = with_notes(st, sid(c), r)
+    case with_live(c, st1, fn s -> run(st1, fn -> rpc(st1, s, rn, cid, c["actor"]) end) end) do
+      {%{"accepted" => true} = reply, st1} -> {reply, human_control(input_events(st1, sid(c), r, c, cid), sid(c), r, c)}
+      {_, _} = res when st1 != st -> put_elem(res, 1, st)
+      res -> res
+    end
+  end
+
+  defp message_starts?(st, sid, r, c) do
+    s = st.sessions[sid]
+    is_map(s) and is_map(r) and r["type"] in ["prompt", "follow_up", "steer", nil] and is_binary(r["message"]) and
+      runtime_of(st, s["topic"]) in [nil, "elixir"] and
+      ((s["status"] == "failed" and human_actor?(c)) or (s["status"] == "paused" and s["status_reason"] == "settled"))
+  end
+
+  defp start_for_message(st, sid, r, c, cid) do
+    s = st.sessions[sid]
+    detail = if s["status"] == "failed", do: "its host had stopped: starting it now", else: "session finished before a restart: starting it now"
+    note_human(st, sid, r, c)
+    {_, st} = do_resume(sid, s, st, [r["message"]])
+    st = input_events(st, sid, r, c, cid)
+    {ok(%{"session" => sid, "queued" => true, "pending" => true, "detail" => detail}), st}
   end
 
   @doc "Outstanding-work snapshot for `sid` (C39): `rt` has `agents`, `jobs` (running names), optional `active`/`tools`."
@@ -1335,6 +1363,8 @@ defmodule Polianka.Edge.Runtime do
     gate = get_in(a, ["ask_record", "gate"]) || a["gate"]
     String.starts_with?(to_string(option || ""), "grant_") or (is_map(gate) and gate["proposal"] not in [nil, false] and option != nil)
   end
+
+  defp delegated?(a), do: a["actor"] == "manager" and a["via"] == "delegation"
 
   @doc false
   def named_children(st, topic, mgr_id, text) do
@@ -1616,7 +1646,7 @@ defmodule Polianka.Edge.Runtime do
   # ------------------------------------------------------------ spawn
 
   # worktree + start + task card, off the GenServer; result back as {:spawned, sid, attrs}
-  defp launch(st, s, first?) do
+  defp launch(st, s, first?, extra \\ []) do
     me = self()
     o = st.o
     sid = s["id"]
@@ -1634,6 +1664,7 @@ defmodule Polianka.Edge.Runtime do
             restore_model(m, sid, s)
             if first? and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""],
               do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
+            Enum.each(extra, &m.send_message(sid, &1))
             :ok
           end
         rescue
@@ -2552,7 +2583,8 @@ defmodule Polianka.Edge.Runtime do
       # any other ask (not open there) takes the normal answer path
       actions = Hosts.actions(s["topic"])
       # a missing actor is never a human approval (a delegated answer carries args.actor "manager")
-      by = c["actor"] || a["actor"] || a["by"] || "unknown"
+      by = if(delegated?(a) and not human_actor?(c), do: "manager", else: c["actor"] || a["actor"] || a["by"] || "unknown")
+      by = if by == "lili", do: "human", else: by
       run(st, fn ->
         case is_pid(actions) && action_answer(actions, a, by) do
           :ok -> :ok
@@ -2564,7 +2596,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp action_answer(pid, a, by) do
-    Polianka.Actions.Server.answer(pid, a["ask"], %{"by" => by, "option" => a["option"] || a["answer"], "text" => a["text"]})
+    Polianka.Actions.Server.answer(pid, a["ask"], %{"by" => by, "via" => a["via"], "option" => a["option"] || a["answer"], "text" => a["text"]})
   catch
     :exit, _ -> :error
   end
