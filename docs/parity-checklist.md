@@ -141,7 +141,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | J17 | text_replace handling | missing | minor | host-session | done 5ac532a |
 | J23 | Session stats (get_session_stats) | missing | minor | host-session | done (main, edge/runtime rpc) |
 | J24 | get_state rpc (model, thinking, streaming, queue count, daemon socket) | partial | minor | host-session | done 5ac532a |
-| J38 | patch/apply_patch targets in gate plan | partial | minor | host-session | left: not reviewed this lane |
+| J38 | patch/apply_patch targets in gate plan | done f07042b | minor | host-session | left: not reviewed this lane | Guard.patch_targets: per-file write checks, no-path block |
 | J43 | Daemon env (telemetry off, websearch, JCODE_SWARM_MODEL=inherit, inherit logins) | partial | minor | host-session | done de088fe |
 | J45 | Capability check session_tool_gate | partial | minor | host-session | done c3c8902 (+glue config) |
 | J46 | Initial model/thinking/name on spawn | partial | minor | host-session | done 6f9d18c |
