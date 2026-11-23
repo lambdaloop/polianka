@@ -245,7 +245,7 @@ defmodule Polianka.Edge.Runtime do
       true ->
         m = mod(st)
         ct = to_string(f["customType"] || f["custom_type"] || "polianka")
-        text = "[#{ct}] #{f["content"]}"
+        text = Polianka.Notice.compact("[#{ct}] #{f["content"]}")
         run(st, fn -> custom_send(m, sid, text, f["triggerTurn"] != false) end)
         at = DateTime.utc_now() |> DateTime.to_iso8601()
         publish(st, s, "custom", %{"id" => id, "custom_type" => ct, "text" => to_string(f["content"]), "ts" => at})
@@ -415,7 +415,7 @@ defmodule Polianka.Edge.Runtime do
       root = if s["role"] in ["manager", "root"], do: st.roots[s["topic"]]
       run(st, fn ->
         if is_pid(root), do: catch_exit(fn -> Polianka.Root.Server.record_wake(root, "watch", text) end)
-        m.send_message(owner, text)
+        m.send_message(owner, Polianka.Notice.compact(text))
       end)
       {:reply, :delivered, st}
     else
@@ -436,8 +436,8 @@ defmodule Polianka.Edge.Runtime do
     if live?(st, sid) do
       run(st, fn ->
         cond do
-          wake? -> m.send_message(sid, text)
-          not idle?(m, sid) -> m.request(sid, %{req: "soft_interrupt", content: text, urgent: false})
+          wake? -> m.send_message(sid, Polianka.Notice.compact(text))
+          not idle?(m, sid) -> m.request(sid, %{req: "soft_interrupt", content: Polianka.Notice.compact(text), urgent: false})
           true -> :ok
         end
       end)
@@ -2782,7 +2782,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   @doc false
-  def notes_prefix(notes), do: notes |> Enum.map(& &1["text"]) |> Enum.join("\n\n")
+  def notes_prefix(notes), do: notes |> Enum.map(& &1["text"]) |> Polianka.Notice.join()
 
   defp with_notes(st, sid, %{"message" => msg} = r) when is_binary(msg) and :erlang.map_get("type", r) in ["prompt", "follow_up"] do
     case st.sessions[sid] do

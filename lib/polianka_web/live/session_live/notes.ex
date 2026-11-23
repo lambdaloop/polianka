@@ -4,6 +4,8 @@ defmodule PoliankaWeb.SessionLive.Notes do
   (tool_view): how non-assistant transcript entries and tool calls read in the chat.
   """
 
+  alias Polianka.Notice
+
   @label %{"msg" => "Message", "resume" => "Resumed", "wake" => "Watch", "watch_nudge" => "Watch",
     "recovery" => "Recovery", "ledger_delta" => "Ledger update", "ledger_refresh" => "Ledger",
     "access" => "Access", "intent_note" => "Intent", "ask_answer" => "Answer", "untriaged" => "Ideas",
@@ -141,9 +143,15 @@ defmodule PoliankaWeb.SessionLive.Notes do
     {rems, rest} = take_reminders(to_string(text || ""), [])
     rest = String.trim(rest)
 
-    case harness_view(rest) do
-      nil -> split_batch(rems, rest)
-      hv -> {rems ++ [hv], ""}
+    # a jcode batch (several paragraphs, at least two segments) is split first so one notice at the
+    # top can't swallow the notices and Lili text after it
+    case batch_segments(rest) do
+      [_, _ | _] -> split_batch(rems, rest)
+      _ ->
+        case harness_view(rest) do
+          nil -> {rems, rest}
+          hv -> {rems ++ [hv], ""}
+        end
     end
   end
 
@@ -168,24 +176,26 @@ defmodule PoliankaWeb.SessionLive.Notes do
     end
   end
 
-  @notice_start ~r/^(?:[✔↺] \S+ (?:complete|reopened)\b|\[polianka[^\]]*\]|\[from [^\]\n]+\]|Agent \S+ finished their work|🐝 \*\*Swarm await|\*\*Background task\*\*|(?:DM|Broadcast|Message) from \S+|<system-reminder>)/u
-
   # notices whose body may run over several paragraphs
   @body_notice ~r/^(?:\[polianka\] (?:message|report) from |\[from |(?:DM|Broadcast|Message) from )/u
 
   @doc false
-  # Paragraphs; a paragraph that doesn't start a notice belongs to the one before it (a notice body
-  # may contain blank lines).
+  # Paragraphs; a paragraph that doesn't start a notice belongs to the notice before it when that
+  # notice is a message/report (bodies may contain blank lines) or when another notice follows it
+  # (it sits inside a run of notices, so it can't be Lili's prompt, which comes last).
   def batch_segments(text) do
-    text
-    |> String.split(~r/\n\s*\n/u)
-    |> Enum.reduce([], fn para, acc ->
-      p = String.trim(para)
+    paras = text |> String.split(~r/\n\s*\n/u) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+    starts = Enum.map(paras, &Notice.start?/1)
+    later = starts |> Enum.reverse() |> Enum.scan(false, &(&1 or &2)) |> Enum.reverse() |> tl() |> Kernel.++([false])
 
+    paras
+    |> Enum.zip(Enum.zip(starts, later))
+    |> Enum.reduce([], fn {p, {start, notice_after}}, acc ->
       cond do
-        p == "" -> acc
-        acc == [] or Regex.match?(@notice_start, p) or not Regex.match?(@body_notice, List.last(acc)) -> acc ++ [p]
-        true -> List.update_at(acc, -1, &(&1 <> "\n\n" <> p))
+        acc == [] or start -> acc ++ [p]
+        Notice.start?(List.last(acc)) and (notice_after or Regex.match?(@body_notice, Notice.strip_ts(List.last(acc)))) ->
+          List.update_at(acc, -1, &(&1 <> "\n\n" <> p))
+        true -> acc ++ [p]
       end
     end)
   end
@@ -269,26 +279,27 @@ defmodule PoliankaWeb.SessionLive.Notes do
         end
         msg(from, body) |> Map.merge(%{k: "report", icon: "⚑", label: "#{from} · #{r}"})
 
-      m = Regex.run(~r/^\[from ([^\]\n]{1,80})\]\s*/, t) ->
+      m = Regex.run(~r/^\[from ([^\]\n]{1,80})\]\s*/, tt) ->
         [whole, from] = m
-        msg(from |> String.split([" (", ";"]) |> hd() |> String.trim(), String.replace_prefix(t, whole, ""))
+        msg(from |> String.split([" (", ";"]) |> hd() |> String.trim(), String.replace_prefix(tt, whole, ""))
 
       # every system line the hub injects: [polianka], [polianka action], [polianka answer], [polianka watch] ...
-      m = Regex.run(~r/^\[polianka(?: ([a-z_-]{1,20}))?\]\s*/, tt) ->
-        [whole | sub] = m
-        body = String.replace_prefix(tt, whole, "")
+      # every system line the hub injects: [polianka], [polianka action], [polianka watch guard],
+      # [polianka.mode], [re: …] [polianka] ... (one classifier, Polianka.Notice)
+      tg = Notice.tag(tt) ->
+        {sub, body} = tg
         {k, icon, label} =
           case sub do
-            ["action"] -> {"action", "⚙", "action"}
-            ["answer"] -> {"answer", "✓", "answer"}
-            ["watch"] -> {"watch", "⧗", "watch"}
-            [s] when s != "" -> {"note", "◈", s}
-            _ -> {"note", "◈", "polianka"}
+            "action" -> {"action", "⚙", "action"}
+            "answer" -> {"answer", "✓", "answer"}
+            "watch" <> _ -> {"watch", "⧗", String.replace(sub, "_", " ")}
+            "polianka" -> {"note", "◈", "polianka"}
+            s -> {"note", "◈", String.replace(s, "_", " ")}
           end
         minor(k, icon, label, preview(body, 1, 160), t)
 
       # hub session deltas: "✔ name complete[: outcome]", "↺ name reopened"
-      m = not String.contains?(t, "\n\n") && Regex.run(~r/^([✔↺]) (\S+) (complete|reopened)\b:?\s*(.*)/su, t) ->
+      m = not String.contains?(tt, "\n\n") && Regex.run(~r/^([✔↺]) (\S+) (complete|reopened)\b:?\s*(.*)/su, tt) ->
         [_, icon, who, what, rest] = m
         minor("session", icon, "session", "#{who} #{what}" <> if(rest != "", do: " · " <> preview(rest, 1, 140), else: ""), t)
 
