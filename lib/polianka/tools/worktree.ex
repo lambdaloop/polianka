@@ -110,14 +110,15 @@ defmodule Polianka.Tools.Worktree do
         dir = if args["repo"], do: Path.expand(to_string(args["repo"]), cwd), else: cwd
         w = create(ctx, %{name: s(args["name"]), base: args["base"], purpose: args["purpose"], owner: sid, cwd: dir})
         path = w["path"]
-        {"Worktree #{w["name"]} created at #{path} (repo #{w["repo"]}) on branch #{w["branch"]} (base #{short(w["base_commit"])}). It is writable now (no restart): cd #{path} and edit/test there; node_modules and hub/.pixi are linked. Commit with hub_worktree{op:\"commit\", name:\"#{w["name"]}\", message}, and when tests pass hub_worktree{op:\"land\", name:\"#{w["name"]}\", tests:\"<what you ran>\"}.",
+        {"Worktree #{w["name"]} created at #{path} (repo #{w["repo"]}) on branch #{w["branch"]} (base #{short(w["base_commit"])}). It is writable now (no restart): cd #{path} and edit/test there; node_modules, deps and hub/.pixi are linked.#{if w["seeding"], do: " _build is being seeded from a prebuilt build in the background (a few seconds): wait until #{path}/_build/.polianka-seeding is gone before mix compile/test.", else: ""} Commit with hub_worktree{op:\"commit\", name:\"#{w["name"]}\", message}, and when tests pass hub_worktree{op:\"land\", name:\"#{w["name"]}\", tests:\"<what you ran>\"}.",
          w}
 
       "commit" ->
         name = s(args["name"])
         mine(ctx, name)
         r = commit(ctx, name, args["message"], sid)
-        {if(r.sha, do: "Committed #{short(r.sha)} on #{name} (#{r.diff_files} files, #{r.diff_lines} lines vs base).", else: "Nothing to commit in #{name}."), smap(r)}
+        skip = if r.skipped == [], do: "", else: " Left out untracked tool dirs: #{Enum.join(r.skipped, ", ")}."
+        {if(r.sha, do: "Committed #{short(r.sha)} on #{name} (#{r.diff_files} files, #{r.diff_lines} lines vs base).", else: "Nothing to commit in #{name}.") <> skip, smap(r)}
 
       "diff" ->
         r = diff(ctx, s(args["name"]), args["base"])
@@ -324,8 +325,9 @@ defmodule Polianka.Tools.Worktree do
       "diff_lines" => 0, "diff_files" => 0}
     save(ctx, load(ctx) ++ [w])
     link_deps(repo, path)
+    seeding = seed_build(repo, path)
     emit(ctx, w["owner"], payload(w, "created"), "worktree #{name} created (#{purpose})")
-    Map.put(w, "from_spare", from_spare)
+    w |> Map.put("from_spare", from_spare) |> Map.put("seeding", seeding)
   end
 
   # the spare pool first (a `worktree move` + `git branch`, no checkout); git directly when
@@ -357,6 +359,68 @@ defmodule Polianka.Tools.Worktree do
           {:error, e} -> fail("git_failed", "git worktree add failed: #{detail(e)}")
         end
     end
+  end
+
+  @doc """
+  Where a mix project's prebuilt `_build` comes from: the checkout's `_build` when it has an
+  env dir, else the newest `var/build/*` lane build, else `_build_lead`. nil when none.
+  """
+  def build_source(repo) do
+    has_env = fn d -> File.dir?(d) and Enum.any?(~w(dev test), &File.dir?(Path.join([d, &1, "lib"]))) end
+    main = Path.join(repo, "_build")
+    lanes =
+      ls_dir(Path.join(repo, "var/build"))
+      |> Enum.map(&Path.join([repo, "var/build", &1]))
+      |> Enum.filter(has_env)
+      |> Enum.sort_by(&mtime/1, :desc)
+    Enum.find([main] ++ lanes ++ [Path.join(repo, "_build_lead")], has_env)
+  end
+
+  defp ls_dir(d), do: (case File.ls(d) do {:ok, l} -> l; _ -> [] end)
+  defp mtime(d), do: (case File.stat(d, time: :posix) do {:ok, s} -> s.mtime; _ -> 0 end)
+
+  @doc """
+  Seed a mix worktree's `_build` from `build_source/1` in a background task (a private copy,
+  `cp -a --reflink=auto`, 16 libs at a time: ~7 s on NFS for this hub). While it runs
+  `<wt>/_build/.polianka-seeding` exists; when done `.polianka-seeded` holds the source and ms.
+  `deps` stays a link (copying it costs 80+ s; mix compiles deps into `_build`, not `deps`).
+  Returns true when seeding started.
+  """
+  def seed_build(repo, path) do
+    src = File.exists?(Path.join(repo, "mix.exs")) and not File.exists?(Path.join(path, "_build")) and build_source(repo)
+    if src do
+      dst = Path.join(path, "_build")
+      File.mkdir_p!(dst)
+      File.write!(Path.join(dst, ".polianka-seeding"), src)
+      Task.start(fn -> do_seed(src, dst) end)
+      true
+    else
+      false
+    end
+  end
+
+  @doc false
+  def do_seed(src, dst) do
+    t0 = System.monotonic_time(:millisecond)
+    jobs =
+      for env <- ls_dir(src), env in ~w(dev test), File.dir?(Path.join([src, env, "lib"])),
+          lib <- ls_dir(Path.join([src, env, "lib"])), do: {env, lib}
+    for env <- Enum.uniq(Enum.map(jobs, &elem(&1, 0))), do: File.mkdir_p(Path.join([dst, env, "lib"]))
+    jobs
+    |> Task.async_stream(fn {env, lib} ->
+      System.cmd("cp", ["-a", "--reflink=auto", Path.join([src, env, "lib", lib]), Path.join([dst, env, "lib"])], stderr_to_stdout: true)
+    end, max_concurrency: 16, timeout: :infinity)
+    |> Stream.run()
+    ms = System.monotonic_time(:millisecond) - t0
+    File.write(Path.join(dst, ".polianka-seeded"), "#{src} #{ms} ms\n")
+    File.rm(Path.join(dst, ".polianka-seeding"))
+    Logger.info("worktree: seeded #{dst} from #{src} in #{ms} ms")
+    ms
+  rescue
+    e ->
+      File.rm(Path.join(dst, ".polianka-seeding"))
+      Logger.warning("worktree: seeding #{dst} failed: #{Exception.message(e)}")
+      0
   end
 
   # a fresh worktree has no dependencies: link them from the checkout and exclude the links
@@ -391,12 +455,13 @@ defmodule Polianka.Tools.Worktree do
   def commit(ctx, name, message, node) do
     w = must(ctx, name)
     msg = case String.trim(to_string(message || "")) do "" -> "Save work in progress"; m -> m end
-    gitok!(w["path"], ["add", "-A"], "git_failed")
+    skipped = untracked_tool_dirs(w["path"])
+    gitok!(w["path"], ["add", "-A", "--", "." | Enum.map(skipped, &":(exclude,literal,top)#{&1}")], "git_failed")
 
     case Git.code(w["path"], ["diff", "--cached", "--quiet"]) do
       {:ok, 0, _} ->
         st = stats(w, nil)
-        %{sha: nil, diff_lines: st.lines, diff_files: st.files, nothing: true}
+        %{sha: nil, diff_lines: st.lines, diff_files: st.files, nothing: true, skipped: skipped}
 
       _ ->
         case Git.run(w["path"], ["commit", "-q", "--no-verify", "-m", msg], timeout: 120_000) do
@@ -408,7 +473,57 @@ defmodule Polianka.Tools.Worktree do
         ent = update(ctx, name, %{"last_commit" => sha, "diff_lines" => s.ins + s.del, "diff_files" => s.files})
         safe(fn -> Polianka.Worktrees.Dirty.refresh(w["path"]) end)
         emit(ctx, node || w["owner"], payload(ent, "committed", %{"sha" => sha}), "worktree #{name} committed #{String.slice(sha, 0, 8)}")
-        %{sha: sha, diff_lines: ent["diff_lines"], diff_files: ent["diff_files"]}
+        %{sha: sha, diff_lines: ent["diff_lines"], diff_files: ent["diff_files"], skipped: skipped}
+    end
+  end
+
+  # untracked tool state never goes into a commit: an untracked dir named in @commit_skip
+  # (by basename, or by repo-relative path for entries with a slash) or any untracked dot-dir,
+  # at any depth below an untracked dir too. Tracked files in such dirs are committed as usual.
+  @commit_skip ~w(.mixhome .mix .hex .cache .pixi .elixir_ls .venv .npm node_modules _build _build_lead deps
+                  __pycache__ var/build var/mix var/hex var/wt)
+  @doc false
+  def commit_skip, do: @commit_skip
+
+  @doc "Untracked dirs (and dep symlinks) of a worktree that commit leaves out (repo-relative, no trailing slash)."
+  def untracked_tool_dirs(path) do
+    case Git.run(path, ["ls-files", "-z", "--others", "--exclude-standard", "--directory"], timeout: 120_000) do
+      {:ok, o} ->
+        for e <- String.split(o, <<0>>, trim: true), p = String.trim_trailing(e, "/"), x <- skip_walk(path, p, String.ends_with?(e, "/"), 0), do: x
+      _ -> []
+    end
+  end
+
+  defp skip_walk(root, rel, dir?, depth) do
+    base = Path.basename(rel)
+    cond do
+      base in @commit_skip or rel in @commit_skip -> [rel]
+      dir? and String.starts_with?(base, ".") -> [rel]
+      dir? and depth < 6 ->
+        case File.ls(Path.join(root, rel)) do
+          {:ok, l} ->
+            for c <- Enum.sort(l), r = Path.join(rel, c), a = Path.join(root, r),
+                match?({:ok, %{type: :directory}}, File.lstat(a)), x <- skip_walk(root, r, true, depth + 1), do: x
+          _ -> []
+        end
+      true -> []
+    end
+  end
+
+  @doc """
+  The git paths a session must write to commit, reset or amend in the linked worktrees of
+  `repo` (`<repo>/dev/worktrees/*`): `.git/worktrees` (each worktree's HEAD, index,
+  ORIG_HEAD, logs), `.git/objects` (new objects), and the worktree branches' ref and reflog
+  dirs (`refs/heads/polianka/wt/<topic>`, `logs/refs/heads/polianka/wt/<topic>`; all topics
+  when `topic` is nil). Hooks, config, packed-refs and other refs stay read-only.
+  """
+  def git_write_dirs(repo, topic) do
+    g = Path.join(repo, ".git")
+    if File.dir?(g) do
+      wt = Path.join(["polianka", "wt" | if(is_binary(topic) and topic != "", do: [topic], else: [])])
+      [Path.join(g, "worktrees"), Path.join(g, "objects"), Path.join([g, "refs", "heads", wt]), Path.join([g, "logs", "refs", "heads", wt])]
+    else
+      []
     end
   end
 

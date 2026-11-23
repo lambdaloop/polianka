@@ -32,7 +32,7 @@ defmodule Polianka.Sandbox.Session do
   @doc """
   Input map. Opts: `:id`, `:access` (map, string or atom keys), `:repo`
   (default cwd), `:cwd`, `:home` (jcode home), `:run`, `:git_repos`,
-  `:user_home`, `:config_dir`, `:landlock`, `:egress`, `:role`, `:worktree_dirs`.
+  `:user_home`, `:config_dir`, `:landlock`, `:egress`, `:role`, `:worktree_dirs`, `:worktree_topic`.
   Raises `Polianka.Sandbox.Error` when the access asks for sandbox `none`
   and `none_allowed?/1` is false for `:role`.
   """
@@ -77,9 +77,16 @@ defmodule Polianka.Sandbox.Session do
     |> Enum.filter(fn d -> File.mkdir_p(d) == :ok end)
   end
 
-  @doc "Worktree dirs (`:worktree_dirs`, `<repo>/dev/worktrees`), created when missing so the bind works."
+  @doc """
+  Worktree dirs (`:worktree_dirs`, `<repo>/dev/worktrees`) plus the git metadata a session
+  writes to commit, reset or amend there (`Polianka.Tools.Worktree.git_write_dirs/2` of each
+  repo, scoped to `:worktree_topic`'s branches), created when missing so the bind works.
+  """
   def worktree_dirs(o) do
-    o |> Map.get(:worktree_dirs, []) |> List.wrap() |> Enum.filter(fn d -> is_binary(d) and File.mkdir_p(d) == :ok end)
+    dirs = o |> Map.get(:worktree_dirs, []) |> List.wrap() |> Enum.filter(&is_binary/1)
+    git = for d <- dirs, Path.basename(d) == "worktrees", Path.basename(Path.dirname(d)) == "dev",
+              g <- Polianka.Tools.Worktree.git_write_dirs(Path.dirname(Path.dirname(d)), o[:worktree_topic]), do: g
+    Enum.uniq(dirs ++ git) |> Enum.filter(fn d -> File.mkdir_p(d) == :ok end)
   end
 
   # access write: false → none, a list → it, absent → the session's cwd
