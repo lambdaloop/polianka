@@ -396,13 +396,24 @@ defmodule Polianka.TopicTest do
     {r, c} = q.(c, "q1", "inbox", %{"scope" => "topic", "state" => "open"})
     assert %{"id" => "q1", "ok" => true, "data" => %{"items" => []}} = r
     {r, c} = q.(c, "q2", "stale_topics", %{"live" => "1.2.3"})
-    assert %{"ok" => true, "data" => %{"live" => "1.2.3", "topics" => []}} = r
+    # the connected topic hasn't reported release 1.2.3, so it is listed as stale
+    assert %{"ok" => true, "data" => %{"live" => "1.2.3", "topics" => [%{"id" => ^t}]}} = r
     {r, c} = q.(c, "q3", "seen", %{"node" => "s_root"})
     assert %{"ok" => true, "data" => %{"ok" => true}} = r
     {r, c} = q.(c, "q4", "inbox", %{"scope" => "bogus"})
     assert %{"ok" => false, "error" => "invalid_args"} = r
-    {r, _} = q.(c, "q5", "audit", %{})
+    {r, c} = q.(c, "q5", "audit", %{})
     assert %{"ok" => false, "error" => "not_supported"} = r
+    # audit rows: digest / metrics / ledger / search answer instead of not_supported
+    {r, c} = q.(c, "q6", "metrics", %{"names" => ["cost"]})
+    assert %{"ok" => true, "data" => %{"scope" => "topic:" <> _, "days" => %{"days" => days}, "cost" => _}} = r
+    assert length(days) == 14
+    {r, c} = q.(c, "q7", "ledger", %{"since" => "0"})
+    assert %{"ok" => true, "data" => %{"entries" => _, "cursor" => _}} = r
+    {r, c} = q.(c, "q8", "digest", %{})
+    refute r["error"] == "not_supported"
+    {r, _} = q.(c, "q9", "search", %{"query" => "x"})
+    refute r["error"] == "not_supported"
   end
 
   defmodule DownStore do

@@ -156,58 +156,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-  defp build_result(a, ctx, claim, rid, inl, preview) do
-        key = a["key"] == true or (a["supersedes"] != nil and g(Db.get(ctx.proj, "results", a["supersedes"]), "key") == 1)
-        post = post(ctx, %{"takeaway" => claim, "text" => a["text"], "level" => if(key, do: "milestone", else: "fyi"),
-                           "link_to" => %{"result" => rid}, "attachments" => a["attachments"]}, oid(ctx, "p"))
-        post = Map.update!(post, "attachments", &(inl ++ &1))
-
-        claim_fields = Map.take(a, ~w(label confidence evidence)) |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
-
-        result =
-          Map.merge(claim_fields, %{
-            "id" => rid, "post" => post["id"], "node" => ctx.session, "created_at" => ctx.ts, "updated_at" => ctx.ts,
-            "claim" => claim, "key" => key, "status" => "accepted", "thread" => a["thread"], "series" => a["series"],
-            "metrics" => a["metrics"] || %{}, "supersedes" => a["supersedes"], "superseded_by" => nil,
-            "provenance" => %{}, "review" => nil, "reviews" => []
-          })
-
-        prev_entry =
-          a["supersedes"] &&
-            Db.first(ctx.proj, "ledger_entries", fn e ->
-              e["type"] == "result" and g(e["fields"], "result") == a["supersedes"] and e["status"] == "active"
-            end)
-
-        entry =
-          ledger_entry(ctx, oid(ctx, "L"), %{
-            "type" => "result", "text" => trunc(claim, 300), "links" => [%{"kind" => "result", "ref" => rid}],
-            "thread" => a["thread"], "fields" => %{"result" => rid, "claim" => claim, "key" => key, "review_status" => "accepted"}
-          })
-          |> then(fn e -> if prev_entry, do: Map.merge(e, %{"supersedes" => prev_entry["id"], "supersede_reason" => "superseded by #{rid}"}), else: e end)
-
-        ok(
-          [
-            ev(ctx, 0, "ledger.appended", %{"kind" => "entry", "entry" => entry}, "result #{entry["id"]}: #{entry["text"]}"),
-            ev(ctx, 1, "result.created", %{"result" => result, "post" => post}, claim),
-            status_note(ctx, 2, claim)
-          ],
-          "Result #{rid}#{if key, do: " (key)"}: #{claim}#{preview}",
-          %{"result" => rid, "post" => post["id"], "key" => key}
-        )
-  end
-
-  # inline tables / markdown (root.ts:2373-2412) → attachments placed before the given ones
-  defp inline(a, ctx, stem, tool) do
-    tables = Inline.tables(a)
-    snips = Inline.markdown(a)
-    atts = Inline.table_attachments(tables, stem) ++ Inline.markdown_attachments(snips, stem, ctx.topic)
-    tp = if tables == [], do: "", else: "\n\n" <> Enum.map_join(tables, "\n\n", &Inline.table_md/1)
-    mp = Inline.markdown_preview(atts)
-    {:ok, atts, tp <> if(mp == "", do: "", else: "\n\n" <> mp)}
-  rescue
-    e in ArgumentError -> {:error, "#{tool}: #{Exception.message(e)}"}
-  end
-
   # hub_status: session.status with the agent's own board fields
   def build("hub_status", a, ctx) do
     p =
@@ -2065,4 +2013,55 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
+  # inline tables / markdown (root.ts:2373-2412) → attachments placed before the given ones
+  defp inline(a, ctx, stem, tool) do
+    tables = Inline.tables(a)
+    snips = Inline.markdown(a)
+    atts = Inline.table_attachments(tables, stem) ++ Inline.markdown_attachments(snips, stem, ctx.topic)
+    tp = if tables == [], do: "", else: "\n\n" <> Enum.map_join(tables, "\n\n", &Inline.table_md/1)
+    mp = Inline.markdown_preview(atts)
+    {:ok, atts, tp <> if(mp == "", do: "", else: "\n\n" <> mp)}
+  rescue
+    e in ArgumentError -> {:error, "#{tool}: #{Exception.message(e)}"}
+  end
+
+  defp build_result(a, ctx, claim, rid, inl, preview) do
+        key = a["key"] == true or (a["supersedes"] != nil and g(Db.get(ctx.proj, "results", a["supersedes"]), "key") == 1)
+        post = post(ctx, %{"takeaway" => claim, "text" => a["text"], "level" => if(key, do: "milestone", else: "fyi"),
+                           "link_to" => %{"result" => rid}, "attachments" => a["attachments"]}, oid(ctx, "p"))
+        post = Map.update!(post, "attachments", &(inl ++ &1))
+
+        claim_fields = Map.take(a, ~w(label confidence evidence)) |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
+
+        result =
+          Map.merge(claim_fields, %{
+            "id" => rid, "post" => post["id"], "node" => ctx.session, "created_at" => ctx.ts, "updated_at" => ctx.ts,
+            "claim" => claim, "key" => key, "status" => "accepted", "thread" => a["thread"], "series" => a["series"],
+            "metrics" => a["metrics"] || %{}, "supersedes" => a["supersedes"], "superseded_by" => nil,
+            "provenance" => %{}, "review" => nil, "reviews" => []
+          })
+
+        prev_entry =
+          a["supersedes"] &&
+            Db.first(ctx.proj, "ledger_entries", fn e ->
+              e["type"] == "result" and g(e["fields"], "result") == a["supersedes"] and e["status"] == "active"
+            end)
+
+        entry =
+          ledger_entry(ctx, oid(ctx, "L"), %{
+            "type" => "result", "text" => trunc(claim, 300), "links" => [%{"kind" => "result", "ref" => rid}],
+            "thread" => a["thread"], "fields" => %{"result" => rid, "claim" => claim, "key" => key, "review_status" => "accepted"}
+          })
+          |> then(fn e -> if prev_entry, do: Map.merge(e, %{"supersedes" => prev_entry["id"], "supersede_reason" => "superseded by #{rid}"}), else: e end)
+
+        ok(
+          [
+            ev(ctx, 0, "ledger.appended", %{"kind" => "entry", "entry" => entry}, "result #{entry["id"]}: #{entry["text"]}"),
+            ev(ctx, 1, "result.created", %{"result" => result, "post" => post}, claim),
+            status_note(ctx, 2, claim)
+          ],
+          "Result #{rid}#{if key, do: " (key)"}: #{claim}#{preview}",
+          %{"result" => rid, "post" => post["id"], "key" => key}
+        )
+  end
 end
