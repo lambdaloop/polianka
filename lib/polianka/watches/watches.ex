@@ -79,7 +79,7 @@ defmodule Polianka.Watches do
         r = r || %{exit: nil, ms: 0, stdout: "", stderr: ""}
         excerpt = Core.truncate(w["checks"]["last_excerpt"] || "", 160)
         matched = w["state"] != "armed"
-        warnings = if advisory, do: [advisory], else: []
+        warnings = if(advisory, do: [advisory], else: []) ++ first_check_warnings(w, r)
 
         lines =
           [~s(Watch #{w["id"]} "#{w["name"]}" armed: every #{Core.fmt_dur(w["spec"]["every"])}, first check exit #{r.exit || "null"} → "#{excerpt}".)] ++
@@ -90,7 +90,29 @@ defmodule Polianka.Watches do
     end
   end
 
-  def restore(hub, rows, guard_rows \\ []), do: GenServer.call(hub, {:restore, rows, guard_rows})
+  # the first check is a dry run: say plainly when the command itself is broken or a rule fired on it
+  defp first_check_warnings(w, r) do
+    out = "#{r.stdout}\n#{r.stderr}"
+
+    broken =
+      cond do
+        r.exit in [126, 127] or out =~ ~r/command not found|No such file or directory|Permission denied/ ->
+          ["The check command looks broken (exit #{r.exit || "null"}: #{Core.truncate(String.trim(r.stderr || ""), 160)}); a path or command your session sees may be missing from the sandbox the check runs in. Fix it with hub_watch edit or remove and re-register."]
+
+        true ->
+          []
+      end
+
+    fired =
+      if w["state"] == "failed",
+        do: ["fail_when matched on the very first check (#{w["end_reason"]}). If the job has not really failed, the fail_when rule is wrong: re-register with a narrower one."],
+        else: []
+
+    broken ++ fired
+  end
+
+  @doc "Re-arm watches, guards and undelivered wakes (`watch_wakes` outbox rows) from the projection after a restart."
+  def restore(hub, rows, guard_rows \\ [], wake_rows \\ []), do: GenServer.call(hub, {:restore, rows, guard_rows, wake_rows})
 
   def get(hub, id_or_name), do: with(pid when is_pid(pid) <- GenServer.call(hub, {:lookup, id_or_name}), do: GenServer.call(pid, :get))
 
@@ -130,6 +152,9 @@ defmodule Polianka.Watches do
   def on_diagnosis(hub, node, type, manager?), do: GenServer.call(hub, {:on_diagnosis, node, type, manager?})
   @doc "The owner session is live again: deliver the wakes held while it was away."
   def owner_resumed(hub, owner), do: GenServer.cast(hub, {:owner_resumed, owner})
+
+  @doc "The owner session completed or was killed: its watches are removed, except those with on_owner_end: keep."
+  def owner_ended(hub, owner, why), do: GenServer.cast(hub, {:owner_ended, owner, why})
 
   @doc """
   The web `watch_ctl` op (TS actions.ts watch_ctl): `%{"guard" => g, "op" => "reset_guard"}` clears a tripped

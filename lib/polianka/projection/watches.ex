@@ -31,6 +31,14 @@ defmodule Polianka.Projection.Watches do
   defp watch_event_ids(st, wid),
     do: st |> Db.where("watch_events", &(&1["watch"] == wid)) |> MapSet.new(& &1["event_id"])
 
+  # wakes the hub could not deliver (owner down): the count for the pages, the list for restore after a restart
+  defp held_list(w) do
+    case por(w["held_wakes"], w["pending_wakes"]) do
+      l when is_list(l) -> Enum.filter(l, &is_map/1)
+      _ -> []
+    end
+  end
+
   def watch_registered(st, ev) do
     w = ev["payload"]
     wid = w["id"]
@@ -68,7 +76,8 @@ defmodule Polianka.Projection.Watches do
           "sandboxed" => if(w["sandboxed"] == nil, do: nil, else: bool_int(w["sandboxed"])),
           "intent" => w["intent"],
           "end_reason" => w["end_reason"],
-          "held_wakes" => length(por(w["pending_wakes"], []))
+          "held_wakes" => length(held_list(w)),
+          "held" => jd_if(held_list(w))
         })
 
       ids = watch_event_ids(st, wid)
@@ -85,6 +94,21 @@ defmodule Polianka.Projection.Watches do
     end
   end
 
+  defp open_wake(st, %{"payload" => %{"wake" => id} = p} = ev) when is_binary(id) do
+    Db.insert_ignore!(st, "watch_wakes", %{
+      "id" => id,
+      "topic" => ev["topic"],
+      "watch" => p["watch"],
+      "owner" => ev["node"],
+      "kind" => p["kind"],
+      "digest" => p["digest"],
+      "state" => "queued",
+      "at" => ev["ts"]
+    })
+  end
+
+  defp open_wake(st, _ev), do: st
+
   defp resolve_watch_items(st, wid, at, reason) do
     ids = watch_event_ids(st, wid)
 
@@ -94,7 +118,31 @@ defmodule Polianka.Projection.Watches do
     |> Enum.reduce(st, fn it, st -> Inbox.resolve_item(st, "watch", it["source_id"], "auto_resolved", "source", reason, at) end)
   end
 
+  # the wake outbox: a transition event that wakes its owner opens a row; "wake" events mark rows delivered or held
+  def watch_event(st, %{"payload" => %{"kind" => "wake"} = p} = ev) do
+    Enum.reduce(List.wrap(p["wakes"]), st, fn id, st ->
+      if is_binary(id) and Db.get(st, "watch_wakes", id),
+        do: Db.update(st, "watch_wakes", id, %{"state" => p["state"], "done_at" => if(p["state"] == "delivered", do: ev["ts"])}),
+        else: st
+    end)
+  end
+
+  # periodic checkpoint of an armed watch's live state (check times, progress samples, log size, alerts): restore
+  # resumes from it instead of starting the counters over, and the pages show real last/next check times
+  def watch_event(st, %{"payload" => %{"kind" => "checkpoint", "watch" => wid} = p}) do
+    case Db.get(st, "watches", wid) do
+      %{"state" => "armed"} ->
+        c = por(p["state"], %{})
+        checks = por(c["checks"], %{})
+        Db.update(st, "watches", wid, %{"checkpoint" => jd_if(c), "last_check_at" => g(checks, "last_at"), "next_check_at" => g(checks, "next_at")})
+
+      _ ->
+        st
+    end
+  end
+
   def watch_event(st, ev) do
+    st = open_wake(st, ev)
     p = ev["payload"]
     wid = p["watch"]
     kind = p["kind"]

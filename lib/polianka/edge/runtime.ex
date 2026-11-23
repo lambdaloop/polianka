@@ -1423,6 +1423,9 @@ defmodule Polianka.Edge.Runtime do
     st = if op == "kill", do: st,
            else: session_delta(st, s, "✔ #{s["name"] || sid} complete" <> if(is_binary(comp["outcome"]) and comp["outcome"] != "", do: ": " <> String.slice(comp["outcome"], 0, 300), else: ""))
     clean_tmp_after(st, s, op)
+    # the session's watches end with it (unless registered with on_owner_end: keep)
+    topic = s["topic"]
+    run(st, fn -> if hub = Hosts.watches(topic), do: Polianka.Watches.owner_ended(hub, sid, status) end)
     {status, st}
   end
 
@@ -2557,13 +2560,14 @@ defmodule Polianka.Edge.Runtime do
 
   defp restore_watches(topic, rows) do
     hub = Hosts.watches(topic)
-    {ws, gs} =
+    {ws, gs, wk} =
       case rows do
-        f when is_function(f, 1) -> {f.("watches"), f.("watch_guards")}
-        {w, g} -> {w, g}
-        _ -> {topic_rows(topic, "watches"), topic_rows(topic, "watch_guards")}
+        f when is_function(f, 1) -> {f.("watches"), f.("watch_guards"), f.("watch_wakes")}
+        {w, g} -> {w, g, []}
+        _ -> {topic_rows(topic, "watches"), topic_rows(topic, "watch_guards"), topic_rows(topic, "watch_wakes")}
       end
-    if hub && (ws != [] or gs != []), do: Polianka.Watches.restore(hub, ws || [], gs || [])
+    wk = Enum.filter(wk || [], &(&1["state"] in ["queued", "held"]))
+    if hub && (ws != [] or gs != [] or wk != []), do: Polianka.Watches.restore(hub, ws || [], gs || [], wk)
   end
 
   # the audit runs only on a checkout that is its own git repo: a folder inside a bigger repo (the home

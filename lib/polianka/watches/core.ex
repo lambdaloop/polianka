@@ -144,6 +144,88 @@ defmodule Polianka.Watches.Core do
     {~r/\bsed\s+-i\b|\bperl\s+-i\b/, "in-place edit"}
   ]
 
+  # ------------------------------------------------------------------ typed kinds
+  # A kind fills check/done_when/fail_when/progress from a few fields, so the common
+  # watches (an LSF job, a timer) need no hand-written shell or regex. Explicit fields win.
+
+  @lsf_awk ~S"""
+  awk '$1 ~ /^[0-9]+(\[[0-9]+\])?$/ {n++; if ($2=="DONE") d++; else if ($2=="EXIT") e++; else a++; next} /is not found/ {n++; l++; next} {o=$0} END {if (n==0) {print "jobs unknown: " o; exit 255} printf "jobs %d/%d finished: active=%d done=%d exit=%d lost=%d\n", d+e+l, n, a, d, e, l}'
+  """
+
+  defp expand_kind(%{"kind" => "job"} = s, bad) do
+    ids = s["jobs"] |> List.wrap() |> Enum.map(&to_string/1)
+    unless ids != [] and Enum.all?(ids, &Regex.match?(~r/^\d+(\[[\d,-]+\])?$/, &1)), do: bad.("jobs: one or more LSF job ids (digits) are required for kind job")
+    host = s["host"]
+    if host != nil and not (is_binary(host) and Regex.match?(~r/^[A-Za-z0-9.-]+$/, host)), do: bad.("host: a plain host name")
+    q = "bjobs -a -noheader -o 'jobid stat' #{Enum.join(ids, " ")} 2>&1"
+    q = if host, do: ~s(ssh -o BatchMode=yes -o ConnectTimeout=20 #{host} "#{q}" 2>&1), else: q
+
+    Map.merge(
+      %{
+        "check" => "#{q} | #{String.trim(@lsf_awk)}",
+        "done_when" => %{"regex" => "active=0 done=[1-9]\\d* exit=0 lost=0"},
+        "fail_when" => %{"regex" => "exit=[1-9]|lost=[1-9]"},
+        "progress" => %{"regex" => "jobs (?<cur>\\d+)/(?<total>\\d+) finished", "source" => "check"},
+        "every" => "2m"
+      },
+      s
+    )
+  end
+
+  defp expand_kind(%{"kind" => "timer"} = s, bad) do
+    now = System.system_time(:second)
+
+    at =
+      cond do
+        is_binary(s["at"]) -> with(ms when is_integer(ms) <- parse_iso(s["at"]), do: div(ms, 1000))
+        s["in"] != nil -> now + round(parse_duration(s["in"], 0))
+        true -> nil
+      end
+
+    unless is_integer(at), do: bad.("timer: give at (ISO time) or in (duration like 30m)")
+
+    Map.merge(
+      %{
+        "check" => ~s[test "$(date +%s)" -ge #{at} && echo "timer due" || echo "timer waiting until #{iso(at * 1000)}"],
+        "done_when" => %{"regex" => "^timer due$"},
+        "every" => "1m",
+        "max_runtime" => max(at - now, 0) + 3600
+      },
+      s
+    )
+  end
+
+  # a file the work writes when it ends: present -> done; with exit_code the file holds the exit status
+  # (`cmd; echo $? > run.exit`), so 0 -> done and anything else -> failed; with contains, done needs that regex
+  # in the file's last 64 KB
+  defp expand_kind(%{"kind" => "file"} = s, bad) do
+    path = s["path"]
+    unless is_binary(path) and path != "" and not String.contains?(path, ["'", "\n"]), do: bad.("path: the file to wait for (no quotes)")
+    q = "'#{path}'"
+
+    {check, done, fail} =
+      cond do
+        s["exit_code"] in [true, "true"] ->
+          {~s{if [ -e #{q} ]; then echo "exit code $(tr -dc 0-9 < #{q} | head -c 5)"; else echo "file missing: #{path}"; fi},
+           "^exit code 0$", "^exit code ([1-9]\\d*|)$"}
+
+        is_binary(s["contains"]) ->
+          {~s{if [ -e #{q} ]; then echo "file present"; tail -c 65536 #{q}; else echo "file missing: #{path}"; fi}, s["contains"], nil}
+
+        true ->
+          {~s{if [ -e #{q} ]; then echo "file present: $(stat -c %s #{q}) bytes"; else echo "file missing: #{path}"; fi}, "^file present", nil}
+      end
+
+    Map.merge(
+      %{"check" => check, "done_when" => %{"regex" => done}, "every" => "1m"}
+      |> then(&if(fail, do: Map.put(&1, "fail_when", %{"regex" => fail}), else: &1)),
+      Map.drop(s, ["contains"])
+    )
+  end
+
+  defp expand_kind(%{"kind" => k} = _s, bad) when k not in [nil, "", "check"], do: bad.("kind: job, timer, file or check (default)")
+  defp expand_kind(s, _bad), do: s
+
   @doc "Read-only classification of a check command (sideEffectReason); nil = read-only."
   def side_effect_reason(cmd) do
     c = String.replace(to_string(cmd), ~r/\s+/, " ")
@@ -181,6 +263,7 @@ defmodule Polianka.Watches.Core do
     min_every = Keyword.get(opts, :min_every, 15)
     s = stringify(spec)
     bad = fn m -> raise ArgumentError, m end
+    s = expand_kind(s, bad)
     unless is_binary(s["name"]) and Regex.match?(~r/^[a-z0-9][a-z0-9-]{0,39}$/, s["name"]), do: bad.("name: slug [a-z0-9-]{1,40}")
     unless is_binary(s["check"]) and s["check"] != "", do: bad.("check: a read-only shell command is required")
     unless is_map(s["done_when"]), do: bad.("done_when: required ({regex?, exit_code?, json?})")
@@ -197,6 +280,12 @@ defmodule Polianka.Watches.Core do
         {:ok, _} -> :ok
         {:error, {why, _}} -> bad.("bad regex #{c["regex"]}: #{why}")
       end
+    end
+
+    # a done/fail regex that matches empty output fires on any check: almost always a quoting or templating slip
+    for k <- ["done_when", "fail_when"], c = s[k], is_map(c), is_binary(c["regex"]) do
+      if Regex.match?(Regex.compile!(c["regex"], "m"), ""),
+        do: bad.("#{k}.regex #{inspect(c["regex"])} matches empty output, so it would fire on every check; use a regex that needs real text")
     end
 
     s =
@@ -224,6 +313,7 @@ defmodule Polianka.Watches.Core do
           s
       end
 
+    unless s["on_owner_end"] in [nil, "remove", "keep"], do: bad.("on_owner_end: remove (default) or keep")
     s = Map.put_new(s, "wake_on", ["done", "failed", "stalled", "idle", "error", "near_limit", "expired"])
     s = if s["guard"] in [nil, ""], do: Map.put(s, "guard", "default"), else: s
 
@@ -265,7 +355,7 @@ defmodule Polianka.Watches.Core do
       "log" => %{"path" => get_in(s, ["progress", "log_path"]) || get_in(s, ["stalled_when", "log_path"]), "size" => nil, "grew_at" => iso(now)},
       "last_digest" => nil,
       "last_event" => nil,
-      "pending_wakes" => [],
+      "held_wakes" => [],
       "owner_history" => [],
       "sandboxed" => Keyword.get(opts, :sandboxed, false),
       "edits" => [],
@@ -310,15 +400,55 @@ defmodule Polianka.Watches.Core do
       "log" => %{"path" => get_in(spec, ["progress", "log_path"]) || get_in(spec, ["stalled_when", "log_path"]), "size" => nil, "grew_at" => iso(now)},
       "last_digest" => row["last_digest"],
       "last_event" => if(row["last_kind"], do: %{"kind" => row["last_kind"], "at" => row["updated_at"]}),
-      "pending_wakes" => [],
+      "held_wakes" => held_rows(row),
       "owner_history" => decode(row["owner_history"]) || [],
       "sandboxed" => row["sandboxed"] in [1, true],
       "edits" => [],
       "intent" => row["intent"],
       "ended_at" => row["ended_at"],
       "end_reason" => row["end_reason"],
-      "idle_next_at" => if(is_map(spec["idle_when"]), do: now + round((spec["idle_when"]["every"] || every) * 1000))
+      "idle_next_at" => if(is_map(spec["idle_when"]), do: now + round((spec["idle_when"]["every"] || every) * 1000)),
+      "paused_s" => 0
     }
+    |> resume(case decode(row["checkpoint"]) do
+      c when is_map(c) -> c
+      _ -> nil
+    end, now)
+  end
+
+  @doc "The live state a checkpoint keeps, stamped with its time `at` (ms)."
+  def checkpoint(w, now) do
+    w |> Map.take(["checks", "progress", "log", "alerts", "idle_next_at", "paused_s"]) |> Map.put("at", now)
+  end
+
+  # resume a checkpoint: the time the node was down counts as paused (max_runtime, stall and idle clocks exclude it)
+  defp resume(w, nil, _now), do: w
+
+  defp resume(w, c, now) do
+    down = max(now - (c["at"] || now), 0)
+    shift = fn x -> if is_integer(x), do: x + down, else: x end
+    checks = Map.merge(w["checks"], Map.take(c["checks"] || %{}, ["count", "last_at", "last_exit", "last_ms", "backoff_s", "last_excerpt"]))
+    log = Map.merge(w["log"], Map.take(c["log"] || %{}, ["size"]))
+    log = case parse_iso((c["log"] || %{})["grew_at"]) do
+      g when is_integer(g) -> Map.put(log, "grew_at", iso(g + down))
+      _ -> log
+    end
+
+    w
+    |> Map.put("checks", checks)
+    |> Map.put("progress", Map.merge(w["progress"], c["progress"] || %{}))
+    |> Map.put("log", log)
+    |> Map.put("alerts", Map.merge(w["alerts"], c["alerts"] || %{}))
+    |> Map.put("idle_next_at", shift.(c["idle_next_at"]) || w["idle_next_at"])
+    |> Map.put("paused_s", (c["paused_s"] || 0) + div(down, 1000))
+  end
+
+  @doc "Held wakes of a projection row: the `held` list (JSON text from SQLite or a term), else a list `held_wakes`."
+  def held_rows(row) do
+    case decode(row["held"]) || row["held_wakes"] do
+      l when is_list(l) -> Enum.filter(l, &is_map/1)
+      _ -> []
+    end
   end
 
   defp decode(nil), do: nil
