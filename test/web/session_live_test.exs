@@ -112,6 +112,9 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert_receive {:act, :send, "n1", "do it", [mode: :send, idem: "k-1"]}
     assert_push_event(lv, "sent", %{nid: "n1", idem: "k-1"})
     assert has_element?(lv, "#e-pend-k-1")
+    # delivered as soon as the runtime has it (input.delivered), before any turn or token
+    send(lv.pid, {:events, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "prompt"}}]})
+    assert has_element?(lv, "#e-pend-k-1.pend-delivered", "delivered")
     # the same idem again (retry) is not a second command
     lv |> form("#composer-n1", %{"text" => "do it"}) |> render_submit(%{"as" => "send", "idem" => "k-1"})
     refute_receive {:act, :send, _, _, _}, 50

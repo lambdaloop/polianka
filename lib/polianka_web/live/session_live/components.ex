@@ -41,8 +41,9 @@ defmodule PoliankaWeb.SessionLive.Components do
         <div class={["entry user pend", "pend-#{g(@e, :state)}"]} id={@id} data-idem={g(@e, :idem)}><div class="bubble"><div class="who tiny">Lili<time class="muted pend-state"> · {case g(@e, :state) do
               :failed -> "not sent"
               :unconfirmed -> "not confirmed"
+              :delivered -> if g(@e, :mode) == :follow_up, do: "queued · delivered", else: "delivered"
               _ -> if g(@e, :mode) == :follow_up, do: "queued", else: "sending…"
-            end}</time></div>{Md.html(@text)}<span :if={g(@e, :state) not in [:sending, nil]} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
+            end}</time></div>{Md.html(@text)}<span :if={g(@e, :state) in [:failed, :unconfirmed]} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
       <% @kind == "card" -> %>
         <.chat_card id={@id} c={@e} />
       <% @kind == "user" and elem(@hs, 0) == [] -> %>
