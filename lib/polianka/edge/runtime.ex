@@ -163,7 +163,8 @@ defmodule Polianka.Edge.Runtime do
     Enum.each(ready, &attached(st, &1))
     boot_tmp_sweep(st)
     # a spawn that never got its cwd: run it again (idempotent on the session id)
-    st = Enum.reduce(half, st, fn s, st -> launch(st, s, false) end)
+    # (one that never ran a turn still gets its task card as its first prompt)
+    st = Enum.reduce(half, st, fn s, st -> launch(st, s, kickoff?(s)) end)
     {:noreply, st}
   end
 
@@ -313,9 +314,12 @@ defmodule Polianka.Edge.Runtime do
   end
 
   def handle_info({:spawned, sid, attrs}, st) do
+    # paused/stopped while it was starting: that wins over the late "live"
+    attrs = if attrs["status"] == "live" and get_in(st.sessions, [sid, "status"]) in ["paused", "stopped", "complete", "archived"], do: Map.delete(attrs, "status"), else: attrs
     st = update(st, sid, attrs)
     s = st.sessions[sid]
     if s && attrs["status"] == "live", do: (publish(st, s, "session.status", %{"status" => "running"}); attached(st, s))
+    st = if s && attrs["status"] == "live", do: flush_pending_rpc(st, s), else: st
     if s && attrs["status"] == "failed", do: publish(st, s, "session.status", %{"status" => "errored", "status_detail" => attrs["error"]})
     {:noreply, st}
   end
@@ -584,9 +588,11 @@ defmodule Polianka.Edge.Runtime do
     cond do
       is_map(r) and r["type"] in ["set_model", "set_thinking_level"] -> record_choice(st, c, r, &send_live(&1, r, c, cid))
       message_starts?(st, sid(c), r, c) -> start_for_message(st, sid(c), r, c, cid)
+      starting_hold?(st.sessions[sid(c)], r) -> hold_starting(st, r, c, cid)
       true -> send_live(st, r, c, cid)
     end
   end
+
 
   defp apply_cmd(op, c, st) when op in ["set_model", "set_thinking_level"] do
     r = Map.merge(c["args"] || %{}, Map.take(c, ~w(provider modelId model level))) |> Map.put("type", op)
@@ -826,8 +832,15 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  # the web view credits presence on the core; the edge has no presence model: acknowledged
-  defp apply_cmd("presence_ping", _c, st), do: {ok(%{"state" => "present"}), st}
+  # TS presence model (promptsrt.ts:89-104): a web ping marks Lili present for the topic's prompts
+  # (prompts_rt presence_section reads presence_ping_at, fresh for 5 min)
+  defp apply_cmd("presence_ping", c, st) do
+    tid = c["topic"] || (c["args"] || %{})["topic"]
+    with root when is_pid(root) <- st.roots[tid] do
+      try do Polianka.Root.Server.put_view(root, %{"presence_ping_at" => System.os_time(:millisecond)}) catch :exit, _ -> :ok end
+    end
+    {ok(%{"state" => "present"}), st}
+  end
 
   # TS /api/topics/{tid}/presence: forced present/away (until optional), auto clears; fed to the root prompt view
   defp apply_cmd("presence", c, st) do
@@ -1215,11 +1228,25 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # still starting (worktree, process, task card): hold the message until it is live, so the
+  # task card stays the first prompt and nothing is sent to a process that is not there yet
+  defp starting_hold?(%{"status" => "starting"}, r) when is_map(r), do: r["type"] != "abort"
+  defp starting_hold?(_, _), do: false
+
+  defp hold_starting(st, r, c, cid) do
+    note_human(st, sid(c), r, c)
+    {rn, st1} = with_notes(st, sid(c), r)
+    s0 = st1.sessions[sid(c)]
+    q = (s0["pending_rpc"] || []) ++ [%{"r" => rn, "cid" => cid, "actor" => c["actor"]}]
+    st2 = update(st1, sid(c), %{"pending_rpc" => q})
+    {ok(%{"session" => sid(c), "accepted" => true, "queued" => true}), human_control(input_events(st2, sid(c), r, c, cid), sid(c), r, c)}
+  end
+
   # TS children.ts:2694-2703: Lili's message to a hostless session whose host died (errored) or that
   # finished before a restart (paused, settled) is the Retry: it starts the session and is its first message
   defp send_live(st, r, c, cid) do
     note_human(st, sid(c), r, c)
-    {rn, st1} = with_notes(st, sid(c), r)
+    {rn, st1} = with_notes(st, sid(c), with_prompt_refresh(st, sid(c), r))
     case with_live(c, st1, fn s -> run(st1, fn -> rpc(st1, s, rn, cid, c["actor"]) end) end) do
       {%{"accepted" => true} = reply, st1} -> {reply, human_control(input_events(st1, sid(c), r, c, cid), sid(c), r, c)}
       {_, _} = res when st1 != st -> put_elem(res, 1, st)
@@ -1677,6 +1704,15 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  defp flush_pending_rpc(st, %{"pending_rpc" => [_ | _] = q} = s) do
+    st = update(st, s["id"], %{"pending_rpc" => nil})
+    s = st.sessions[s["id"]]
+    run(st, fn -> Enum.each(q, &rpc(st, s, &1["r"], &1["cid"], &1["actor"])) end)
+    st
+  end
+
+  defp flush_pending_rpc(st, _), do: st
+
   defp blank_nil(v) when is_binary(v), do: (case String.trim(v) do "" -> nil; t -> t end)
   defp blank_nil(_), do: nil
 
@@ -1689,19 +1725,24 @@ defmodule Polianka.Edge.Runtime do
     sid = s["id"]
     opts0 = session_opts(st, s)
     m = mod(st)
+    root = st.roots[s["topic"]]
+    kids = root_children(st, s["topic"])
 
     Task.Supervisor.start_child(Polianka.Tasks, fn ->
       r =
         try do
           with {:ok, cwd} <- workdir(topic_repo(o, st, s), st.root, s),
-               opts = opts0 |> Keyword.put(:cwd, cwd) |> with_policy(st, s, cwd),
+               :ok <- write_task_md(s, cwd, ledger_slice(root, kids, s)),
+               opts = opts0 |> Keyword.put(:cwd, cwd) |> with_policy(st, Map.put(s, "cwd", cwd), cwd),
                {:ok, _} <- started(start_fun(o).(opts)) do
-            send(me, {:spawned, sid, %{"cwd" => cwd, "status" => "live"}})
             # J46: a spawn's model/thinking (an adopted session: the ones the TS host ran it with)
             restore_model(m, sid, s)
+            # the task card is the first prompt: sent before the session goes live, so a message
+            # that arrived while it was starting (queued, flushed on :spawned) lands after it
             if first? and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""],
               do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
             Enum.each(extra, &m.send_message(sid, &1))
+            send(me, {:spawned, sid, %{"cwd" => cwd, "status" => "live"}})
             :ok
           end
         rescue
@@ -1718,6 +1759,38 @@ defmodule Polianka.Edge.Runtime do
 
     st
   end
+
+  # TS children.ts: the task card lives in <cwd>/dev/sessions/<name>/task.md (<polianka_task>);
+  # written once (a relaunch keeps a card Lili may have edited)
+  @doc false
+  def write_task_md(s, cwd, ledger \\ nil) do
+    with true <- is_map(s["spawn"]) and s["role"] not in ["manager", "root"] and is_binary(s["name"]),
+         path = task_md_path(s, cwd),
+         false <- File.exists?(path) do
+      branch = if String.contains?(cwd, "/worktrees/"), do: "pe/" <> s["id"]
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, Prompts.task_md(s["name"], s["spawn"], role: s["role"], cwd: cwd, branch: branch, ledger: ledger))
+    end
+    :ok
+  rescue
+    e -> Logger.warning("edge runtime: task.md for #{s["id"]}: #{Exception.message(e)}"); :ok
+  end
+
+  # TS children.ts spawn: the task-relevant ledger slice goes in task.md ("" / nil: none)
+  defp ledger_slice(root, kids, s) when is_pid(root) and is_map(s) do
+    with %{} = view <- Polianka.Root.Server.root_view(root, kids),
+         t when t != "" <- Polianka.Root.PromptsRt.slice_for(view, s["id"], get_in(s, ["spawn", "task"])) do
+      t
+    else
+      _ -> nil
+    end
+  catch
+    _, _ -> nil
+  end
+
+  defp ledger_slice(_, _, _), do: nil
+
+  defp task_md_path(s, cwd), do: Path.join([cwd, "dev/sessions", s["name"] || s["id"], "task.md"])
 
   defp started({:ok, pid}), do: {:ok, pid}
   defp started({:error, {:already_started, pid}}), do: {:ok, pid}
@@ -2072,10 +2145,47 @@ defmodule Polianka.Edge.Runtime do
   # ------------------------------------------------------------ topic root (Polianka.Root.Server)
 
   # the TS compose layering when the topic has a root, else the plain role prompt
-  defp system_prompt(st, s) do
+  defp prompt_view(st, s) do
     with root when is_pid(root) <- st.roots[s["topic"]],
-         view when is_map(view) <- (try do Polianka.Root.Server.root_view(root, root_children(st, s["topic"])) catch :exit, _ -> nil end),
-         {:ok, text, _} <- (try do Prompts.compose(view, s["id"], st.o) rescue e -> {:error, e} end) do
+         view when is_map(view) <- (try do Polianka.Root.Server.root_view(root, root_children(st, s["topic"])) catch :exit, _ -> nil end) do
+      # TS autonomyFor(sid): the session's effective level (topic and session), not the ASSUME default
+      Map.update(view, "autonomy", %{s["id"] => effective_autonomy(st, s)}, &Map.put(&1 || %{}, s["id"], effective_autonomy(st, s)))
+    end
+  end
+
+  defp manager?(s), do: is_map(s) and s["role"] in ["manager", "root"]
+
+  # TS index.ts before_agent_start recomposes the manager's prompt each turn. system_prompt_append
+  # is fixed at launch here, so a turn whose ledger card / obligations / presence moved since the
+  # last delivery carries them as a refresh notice ahead of the message.
+  defp dyn_sections(st, s) do
+    with view when is_map(view) <- prompt_view(st, s) do
+      try do Polianka.Root.PromptsRt.dynamic_for(view, s["id"]) rescue _ -> nil end
+    else
+      _ -> nil
+    end
+  end
+
+  @doc false
+  def with_prompt_refresh(st, sid, %{"message" => msg} = r) when is_binary(msg) do
+    s = st.sessions[sid]
+    with true <- manager?(s) and r["type"] in ["prompt", "follow_up", nil],
+         dyn when is_binary(dyn) <- dyn_sections(st, s),
+         false <- Process.get({:prompt_dyn, sid}) == dyn do
+      Process.put({:prompt_dyn, sid}, dyn)
+      Map.put(r, "message", "[polianka prompt_refresh] Your ledger card and presence changed since your system prompt; these replace it:\n" <> dyn <> "\n\n" <> msg)
+    else
+      _ -> r
+    end
+  end
+
+  def with_prompt_refresh(_st, _sid, r), do: r
+
+  defp system_prompt(st, s) do
+    with view when is_map(view) <- prompt_view(st, s),
+         _ = (if manager?(s), do: (try do Process.put({:prompt_dyn, s["id"]}, Polianka.Root.PromptsRt.dynamic_for(view, s["id"])) rescue _ -> :ok end)),
+         read = fn _ -> if is_binary(s["cwd"]), do: (case File.read(task_md_path(s, s["cwd"])) do {:ok, t} -> t; _ -> nil end) end,
+         {:ok, text, _} <- (try do Prompts.compose(view, s["id"], Keyword.put(List.wrap(st.o), :read_task, read)) rescue e -> {:error, e} end) do
       text
     else
       {:error, e} ->
@@ -2091,7 +2201,8 @@ defmodule Polianka.Edge.Runtime do
       sp = c["spawn"] || %{}
       reject_nil(%{"id" => c["id"], "name" => c["name"], "mode" => sp["mode"] || c["mode"],
         "role" => if(c["role"] in [nil, "worker"], do: nil, else: c["role"]), "parent" => c["parent"],
-        "depth" => c["depth"], "model" => c["model"], "thinking" => c["thinking"], "status" => c["status"], "cwd" => c["cwd"]})
+        "depth" => c["depth"], "model" => c["model"], "thinking" => c["thinking"], "status" => c["status"], "cwd" => c["cwd"],
+        "scratch_dir" => if(is_binary(c["name"]), do: "dev/sessions/" <> c["name"]), "access" => c["access"]})
     end
     |> Enum.sort_by(& &1["id"])
   end

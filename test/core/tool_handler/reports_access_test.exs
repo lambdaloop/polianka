@@ -95,6 +95,24 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
     refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
   end
 
+  test "report.json outputs: result heads with supersede chains, posts, asks (reports.ts outputsOf)", %{h: h, folder: folder} do
+    kid = spawn_kid(h, 1, %{"name" => "kid"})
+    r1 = call(h, 2, "hub_result", %{"claim" => "first take"}, kid)
+    assert r1["ok"], inspect(r1)
+    id1 = Db.first(proj(h), "results", &(&1["node"] == kid))["id"]
+    assert call(h, 3, "hub_result", %{"claim" => "better take", "supersedes" => id1}, kid)["ok"]
+    assert call(h, 4, "hub_post", %{"takeaway" => "a side note"}, kid)["ok"]
+    a = call(h, 5, "hub_ask", %{"takeaway" => "which way?", "options" => [%{"label" => "a"}, %{"label" => "b"}]}, kid)
+    assert a["ok"], inspect(a)
+    assert call(h, 6, "report_update", %{"result" => "done"}, kid)["ok"]
+    assert call(h, 7, "contact_parent", %{"reason" => "done", "message" => "x"}, kid)["ok"]
+    out = JSON.decode!(File.read!(Path.join([folder, "dev/sessions/kid", "report.json"])))["outputs"]
+    assert [%{"claim" => "better take", "older" => [^id1]}] = out["results"]
+    assert [%{"takeaway" => "a side note", "level" => "fyi", "attachments" => 0}] = out["posts"]
+    assert [%{"takeaway" => "which way?", "status" => "open"}] = out["asks"]
+    assert out["actions"] == [] and out["commits"] == []
+  end
+
   test "a hand-written report.json wins and is not overwritten", %{h: h, folder: folder, store: store} do
     kid = spawn_kid(h, 1, %{"name" => "kid", "role" => "builder"})
     path = Path.join([folder, "dev/sessions/kid", "report.json"])
@@ -114,6 +132,44 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
     assert File.exists?(Path.join([folder, "dev/sessions/kid", "report.json"]))
     {:ok, [e]} = Tools.session_report(proj(h), @topic, kid, "errored", "boom", "2024-11-20T01:00:00Z", "turn2")
     assert e["payload"]["reason"] == "errored" and e["payload"]["report_path"] == nil
+  end
+
+  test "a settle report without contact_parent is enriched to the full report", %{h: h, folder: folder} do
+    kid = spawn_kid(h, 1, %{"name" => "kid"})
+    bare = %{"node" => kid, "ts" => "2024-11-20T01:00:00Z", "type" => "session.reported", "id" => "session.reported:t9",
+             "payload" => %{"session" => kid, "reason" => "done", "takeaway" => "swept", "stopped_by" => "x"}}
+    evs = Polianka.EdgeLink.Native.enrich_reports([bare], @topic, fn -> proj(h) end)
+    assert Enum.map(evs, & &1["type"]) == ["session.reported", "report.snapshot"]
+    assert hd(evs)["payload"]["stopped_by"] == "x"
+    assert File.exists?(Path.join([folder, "dev/sessions/kid", "report.json"]))
+    assert Polianka.EdgeLink.Native.enrich_reports([bare], @topic, fn -> nil end) == [bare]
+    w = put_in(bare, ["payload", "reason"], "waiting")
+    assert Polianka.EdgeLink.Native.enrich_reports([w], @topic, fn -> proj(h) end) == [w]
+  end
+
+  test "a hand report.json taken by an earlier done is stale the next time", %{h: h, folder: folder} do
+    kid = spawn_kid(h, 1, %{"name" => "kid"})
+    path = Path.join([folder, "dev/sessions/kid", "report.json"])
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, JSON.encode!(%{"takeaway" => "old hand"}))
+    File.touch!(path, System.os_time(:second) - 3600)
+    {:ok, [_, s1]} = Tools.session_report(proj(h), @topic, kid, "done", "first", "2024-11-20T01:00:00Z", "t1")
+    assert s1["payload"]["report_json"]["takeaway"] == "old hand"
+    # once a snapshot exists past the file's mtime, the hand file is not reused
+    p2 = Db.replace(proj(h), "report_snapshots", Map.merge(%{"rev" => 1}, %{"session" => kid, "at" => DateTime.utc_now() |> DateTime.to_iso8601(), "report_json" => %{}}))
+    {:ok, [_, s2]} = Tools.session_report(p2, @topic, kid, "done", "second", "2024-11-20T02:00:00Z", "t2")
+    refute s2["payload"]["report_json"]["takeaway"] == "old hand"
+  end
+
+  test "after a compaction the session gets its report outline back", %{h: h} do
+    kid = spawn_kid(h, 1, %{"name" => "kid"})
+    assert Tools.ledger_refresh_text(proj(h), kid) =~ "no result line yet"
+    assert call(h, 2, "report_update", %{"result" => "sweep done"}, kid)["ok"]
+    t = Tools.ledger_refresh_text(proj(h), kid)
+    assert t =~ "[polianka ledger_refresh] Context was compacted."
+    assert t =~ "Your report (outline; update it with report_update):"
+    assert t =~ "sweep done"
+    assert Tools.ledger_refresh_text(proj(h), "s_nope") == nil
   end
 
   describe "hub_access_request (still-open #1)" do
@@ -196,6 +252,71 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
     kid = spawn_kid(h, 1, %{"name" => "kid", "role" => "reviewer"})
     r = call(h, 2, "hub_access_request", %{"add" => %{"network" => "on"}, "why" => "needs example.org"}, kid)
     assert r["ok"] and r["text"] =~ "is with Lili"
+  end
+
+  test "report_update ports reports.ts: add without id, body block, move/after, pin in doc, errors change nothing, hub_status → Now", %{h: h, folder: folder, store: store} do
+    kid = spawn_kid(h, 1, %{"name" => "kid", "task" => "# T\n- fix it"})
+    r = call(h, 2, "report_update", %{"ops" => [%{"op" => "add", "kind" => "list", "title" => "todo", "items" => ["a"]}], "body" => "**notes**"}, kid)
+    assert r["ok"], inspect(r)
+    assert r["text"] =~ "report v2 · +1 list · +1 text"
+    assert r["text"] =~ "- list-1 [list] todo: 1 item(s)"
+    assert r["text"] =~ "- text-1 [text] **notes**"
+    doc = Db.get(proj(h), "reports", kid)["report"]
+    assert Enum.map(doc["blocks"], & &1["id"]) == ~w(now list-1 text-1)
+
+    r = call(h, 3, "report_update", %{"ops" => [%{"op" => "move", "id" => "text-1", "after" => nil}], "pin" => ["p_abc"]}, kid)
+    assert r["ok"], inspect(r)
+    assert r["text"] =~ "reordered · pinned 1"
+    doc = Db.get(proj(h), "reports", kid)["report"]
+    assert Enum.map(doc["blocks"], & &1["id"]) == ~w(now text-1 list-1)
+    assert doc["pin"] == ["p_abc"]
+
+    # an op without id or kind refuses, never "updated"; nothing changes
+    r = call(h, 4, "report_update", %{"ops" => [%{"op" => "add", "md" => "x"}]}, kid)
+    refute r["ok"]
+    assert r["text"] =~ "report_update refused, nothing changed"
+    assert r["text"] =~ "add needs a kind"
+    r = call(h, 5, "report_update", %{"ops" => [%{"op" => "add", "kind" => "claim", "text" => "x"}]}, kid)
+    refute r["ok"]
+    assert r["text"] =~ "a claim needs a label"
+    refute call(h, 6, "report_update", %{}, kid)["ok"]
+    assert Db.get(proj(h), "reports", kid)["rev"] == 3
+
+    # figure attachment is uploaded to a blob
+    Application.put_env(:polianka, :blob_store, store)
+    on_exit(fn -> Application.delete_env(:polianka, :blob_store) end)
+    File.write!(Path.join(folder, "fig.png"), "PNGDATA")
+    r = call(h, 7, "report_update", %{"ops" => [%{"op" => "add", "kind" => "figure", "attachment" => Path.join(folder, "fig.png"), "caption" => "c", "made_by" => "plot.py"}]}, kid)
+    assert r["ok"], inspect(r)
+    fig = Enum.find(Db.get(proj(h), "reports", kid)["report"]["blocks"], &(&1["kind"] == "figure"))
+    assert fig["blob"] == :crypto.hash(:sha256, "PNGDATA") |> Base.encode16(case: :lower)
+
+    assert call(h, 8, "hub_status", %{"status_detail" => "plotting", "next_step" => "write up"}, kid)["ok"]
+    rep = Db.get(proj(h), "reports", kid)
+    now = Enum.find(rep["report"]["blocks"], &(&1["id"] == "now"))
+    assert {now["doing"], now["next"], rep["rev"]} == {"plotting", "write up", 4}
+  end
+
+  test "contact_parent to the topic manager goes through Root.Server.report (wake policy), fyi included, no raw follow_up", %{h: h, store: store} do
+    me = self()
+    fake = spawn(fn ->
+      loop = fn loop ->
+        receive do
+          {:"$gen_call", from, {:report, r}} -> send(me, {:root_report, r}); GenServer.reply(from, :ok); loop.(loop)
+        end
+      end
+      loop.(loop)
+    end)
+    :persistent_term.put({Polianka.Root.Server, @topic}, fake)
+    on_exit(fn -> :persistent_term.erase({Polianka.Root.Server, @topic}) end)
+    kid = spawn_kid(h, 1, %{"name" => "kid"})
+    _ = drain([])
+    assert call(h, 2, "contact_parent", %{"reason" => "fyi", "message" => "halfway"}, kid)["ok"]
+    assert_receive {:root_report, %{"reason" => "fyi", "fyi" => true, "takeaway" => "halfway", "name" => "kid"}}
+    assert call(h, 3, "contact_parent", %{"reason" => "blocked", "message" => "need creds", "next" => "manager"}, kid)["ok"]
+    assert_receive {:root_report, %{"reason" => "blocked", "fyi" => false, "next" => "manager"}}
+    refute Enum.any?(drain([]), &(&1["session"] == @root and is_map(&1["rpc"]) and &1["rpc"]["message"] =~ "report from kid"))
+    assert Enum.count(events(store), &(&1["type"] == "session.reported")) >= 2
   end
 
   # every rpc pushed until 200 ms of quiet

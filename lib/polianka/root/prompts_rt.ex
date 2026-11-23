@@ -42,6 +42,9 @@ defmodule Polianka.Root.PromptsRt do
     Ledger.card(fold(st), node_info(st, sid), label, to_num(budget), st["now"])
   end
 
+  @doc "The task card's ledger slice for `sid` (TS children.ts spawn: ledger.slice(ni, task, [], null, 1000))."
+  def slice_for(st, sid, task), do: Ledger.slice(fold(st), node_info(st, sid), to_string(task || ""), [], nil, 1000)
+
   def with_actions(st, sid, card) do
     case (st["actions"] || %{})[sid] do
       a when a in [nil, ""] -> card
@@ -85,7 +88,8 @@ defmodule Polianka.Root.PromptsRt do
         do: f["until"] |> Text.parse_iso_ms() |> local_hhmm(st["utc_offset_min"]),
         else: "further notice"
 
-    present = !!p["present"]
+    ping = st["presence_ping_at"]
+    present = !!p["present"] or (is_integer(ping) and is_integer(now) and now - ping < 300_000)
     text =
       cond do
         f && f["state"] == "away" -> ~s|Lili is AWAY until #{until} by her choice ("don't ask me").|
@@ -98,6 +102,11 @@ defmodule Polianka.Root.PromptsRt do
     c = if sid != st["root_sid"], do: child(st, sid)
     if c && c["mode"] == "studio" && not present, do: text <> " Studio: finish and post the current version, then stop.", else: text
   end
+
+  @doc "The per-turn sections (TS recomposes the manager's prompt every turn): ledger card with obligations, and presence."
+  def dynamic_for(st, sid),
+    do: "<polianka_ledger_card>\n" <> with_obligations(st, sid, with_actions(st, sid, card_for(st, sid).text)) <>
+          "\n</polianka_ledger_card>\n\n<polianka_presence>\n" <> presence_section(st, sid) <> "\n</polianka_presence>"
 
   @doc "Compose one session's sections. Raises PromptError. opts: :read_task (fn abs_path -> text | nil), :over (%{mode, role})."
   def compose_for(st, lib, sid, opts \\ []) do

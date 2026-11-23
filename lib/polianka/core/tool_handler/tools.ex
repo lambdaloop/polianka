@@ -165,6 +165,16 @@ defmodule Polianka.Core.ToolHandler.Tools do
       |> then(fn p -> if Map.has_key?(a, "waiting_on"), do: Map.put(p, "waiting_on", List.wrap(a["waiting_on"])), else: p end)
 
     events = [ev(ctx, 0, "session.status", p)]
+    cur = Db.get(ctx.proj, "reports", ctx.session)
+
+    events =
+      case Report.set_now(cur && cur["report"], p["status_detail"], p["next_step"]) do
+        nil -> events
+        doc ->
+          doc = Map.put(doc, "updated_at", ctx.ts)
+          events ++ [ev(ctx, 2, "report.updated", %{"session" => ctx.session, "rev" => doc["rev"] || cur["rev"], "minor" => true,
+                    "ops" => [%{"op" => "set", "id" => "now", "kind" => "now"}], "diff_line" => "now changed", "changed_blocks" => ["now"], "figure_ids" => [], "report" => doc}, "now changed")]
+      end
 
     events =
       if blank?(a["surprise"]),
@@ -383,8 +393,16 @@ defmodule Polianka.Core.ToolHandler.Tools do
           if reason == "message",
             do: "[polianka] message from #{name} (reply with hub_send to \"#{name}\"):\n#{body}",
             else: "[polianka] report from #{name} (#{reason}):\n#{body}"
-        # reports for Lili (fyi) stay cards; messages, blocked and done reach the parent agent
-        routed = if reason == "fyi", do: {:ok, :recorded}, else: deliver(ctx, parent, "follow_up", msg)
+        # the topic manager gets reports through its wake queue (Root.Server.report: blocked or
+        # next: manager wakes it, done/fyi wait as polianka.report cards for its next wake); a
+        # sub-manager parent gets done/blocked as a follow_up, fyi stays a card on the hub
+        routed =
+          cond do
+            reason == "message" -> deliver(ctx, parent, "follow_up", msg)
+            root_report(ctx, parent, me, reason, body, a["next"]) -> {:ok, :queued}
+            reason == "fyi" -> {:ok, :recorded}
+            true -> deliver(ctx, parent, "follow_up", msg)
+          end
         case routed do
           {:ok, _} when reason == "message" ->
             p = %{"node" => parent, "from" => ctx.session, "actor" => "agent", "text" => body, "reason" => reason, "turn_kind" => a["turn_kind"]}
@@ -748,7 +766,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     mine = fn t -> Db.where(ctx.proj, t, &(&1["node"] == ctx.session)) |> MapSet.new(& &1["id"]) end
     own = %{posts: mine.("posts"), results: mine.("results")}
 
-    case Report.update(cur && cur["report"], ctx.session, a, own, ctx.ts) do
+    case Report.update(cur && cur["report"], ctx.session, a, own, ctx.ts, upload: &upload_attachment(ctx, &1)) do
       {:error, msg} -> {:error, msg}
       {:ok, %{changed?: false} = r} ->
         ok([], Enum.join(["report v#{r.rev} · no change" | r.notes] ++ [Report.outline(r.doc)], "\n"), %{"rev" => r.rev, "diff_line" => "no change", "changed_blocks" => [], "dropped" => r.notes})
@@ -1127,6 +1145,37 @@ defmodule Polianka.Core.ToolHandler.Tools do
     Map.put(doc, "blocks", blocks)
   end
 
+  # a figure attachment path (relative to the session cwd) → blob hex; nil keeps the path
+  defp upload_attachment(ctx, path) do
+    full = if Path.type(path) == :absolute, do: path, else: Path.expand(path, ctx.cwd || File.cwd!())
+    with {:ok, bytes} <- File.read(full),
+         {:ok, sha} <- Polianka.Blobs.put(bytes, store: Application.get_env(:polianka, :blob_store, Polianka.EventStore), mime: MIME.from_path(full), origin: "report") do
+      sha
+    else
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  # a report to the topic's root session goes to its Root.Server wake queue; false: no root server here
+  defp root_report(ctx, parent, me, reason, body, next) do
+    root = g(Db.get(ctx.proj, "topics", ctx.topic), "root_session")
+
+    with true <- parent == root,
+         pid when is_pid(pid) <- Polianka.Root.Server.whereis(ctx.topic) do
+      r = %{"session" => ctx.session, "name" => g(me, "name") || ctx.session, "reason" => reason, "takeaway" => trunc(body, 600),
+            "next" => if(next == "manager", do: "manager", else: next), "fyi" => reason in ["done", "fyi"]}
+      try do
+        Polianka.Root.Server.report(pid, r) == :ok
+      catch
+        :exit, _ -> false
+      end
+    else
+      _ -> false
+    end
+  end
+
   # No session limit by default (Lili, 22:38Z): only a topic that sets an
   # integer settings.max_live_sessions is limited.
   defp live_limit(ctx) do
@@ -1422,6 +1471,29 @@ defmodule Polianka.Core.ToolHandler.Tools do
     if me == nil, do: {:error, "unknown session #{sid}"}, else: {:ok, report_events(ctx, me, reason, takeaway, 0)}
   end
 
+  @doc """
+  TS ledgerRefreshText (root.ts:4058) after a compaction: the text reminding session `sid` of its
+  ledger card and its own report outline; nil for an unknown session.
+  """
+  def ledger_refresh_text(proj, sid) do
+    if Db.get(proj, "sessions", sid) do
+      doc = g(Db.get(proj, "reports", sid), "report")
+      outline = if is_map(doc), do: Report.outline(doc), else: "(no report yet: start one with report_update)"
+      "[polianka ledger_refresh] Context was compacted. Your ledger card is in the polianka_ledger_card section; your task card in <polianka_task>.\n\n" <>
+        "Your report (outline; update it with report_update):\n" <> outline
+    end
+  end
+
+  @doc "Deliver `ledger_refresh_text/2` to `sid` (best effort; `key` makes it once per compaction)."
+  def ledger_refresh(proj, topic, sid, key) do
+    case ledger_refresh_text(proj, sid) do
+      nil -> {:error, :unknown_session}
+      text ->
+        ctx = %{proj: proj, topic: topic, session_id: nil, key: "lr" <> String.replace("#{sid}#{key}", ~r/[^A-Za-z0-9]/, "")}
+        deliver(ctx, sid, "follow_up", text)
+    end
+  end
+
   defp report_events(ctx, me, reason, takeaway, n0) do
     sid = me["id"]
     name = me["name"] || sid
@@ -1429,7 +1501,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     role = me["role"] || "thread"
     scratch = me["scratch_dir"] || if(Polianka.PathSafe.valid_name?(name), do: "dev/sessions/#{name}")
     rj_path = report_file(ctx, scratch)
-    hand = if reason == "done", do: read_hand_report(rj_path)
+    hand = if reason == "done", do: read_hand_report(rj_path) |> fresh_hand(rj_path, Db.where(ctx.proj, "report_snapshots", &(&1["session"] == sid)) |> Enum.max_by(&to_string(&1["at"]), fn -> nil end))
     rj =
       cond do
         reason != "done" -> nil
@@ -1493,6 +1565,20 @@ defmodule Polianka.Core.ToolHandler.Tools do
     with {:ok, b} <- File.read(path), {:ok, %{} = rj} <- JSON.decode(b), false <- Map.has_key?(rj, "derived_from"), do: rj, else: (_ -> nil)
   end
 
+  # a hand report.json already taken by an earlier done (snapshot at or after its mtime) is stale:
+  # the living report wins again
+  defp fresh_hand(nil, _, _), do: nil
+  defp fresh_hand(hand, _, nil), do: hand
+  defp fresh_hand(hand, path, snap) do
+    with {:ok, %{mtime: mt}} <- File.stat(path, time: :posix),
+         {:ok, at, _} <- DateTime.from_iso8601(to_string(snap["at"])),
+         true <- DateTime.to_unix(at) >= mt do
+      nil
+    else
+      _ -> hand
+    end
+  end
+
   defp write_report(path, rj) do
     File.mkdir_p(Path.dirname(path))
     tmp = path <> ".tmp#{System.unique_integer([:positive])}"
@@ -1505,9 +1591,44 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp augment_report(ctx, sid, rj), do: if(Map.has_key?(rj, "outputs"), do: rj, else: Map.put(rj, "outputs", outputs_of(ctx, sid)))
 
   defp outputs_of(ctx, sid) do
-    rs = Db.where(ctx.proj, "results", &(&1["node"] == sid or &1["session"] == sid))
-    %{"results" => Enum.map(rs, &%{"id" => &1["id"], "claim" => &1["claim"], "key" => &1["key"] == 1 or &1["key"] == true, "status" => &1["status"], "older" => []}),
-      "posts" => [], "asks" => [], "actions" => [], "commits" => []}
+    # reports.ts outputsOf: result heads with their supersede chain collapsed under them; posts
+    # not tied to a result; asks; actions (intents); commits (the report's commits block)
+    by_ts = &Enum.sort_by(&1, fn r -> to_string(r["created_at"] || r["began_at"] || "") end)
+    rs = Db.where(ctx.proj, "results", &(&1["node"] == sid or &1["session"] == sid)) |> by_ts.()
+    by_id = Map.new(rs, &{&1["id"], &1})
+    older = fn r ->
+      Stream.unfold(r["supersedes"], fn c -> if c && Map.has_key?(by_id, c), do: {c, by_id[c]["supersedes"]} end)
+      |> Enum.reduce_while([], fn c, acc -> if c in acc or c == r["id"], do: {:halt, acc}, else: {:cont, acc ++ [c]} end)
+    end
+    under = rs |> Enum.flat_map(older) |> MapSet.new()
+    result_posts = MapSet.new(Enum.map(rs, & &1["post"]))
+    atts = fn pid -> length(Db.where(ctx.proj, "attachments", &(&1["post"] == pid))) end
+    posts =
+      Db.where(ctx.proj, "posts", &(&1["node"] == sid and is_nil(&1["result_id"]) and g(&1["links"], "result") == nil and &1["id"] not in result_posts))
+      |> by_ts.()
+      |> Enum.map(&%{"id" => &1["id"], "takeaway" => trunc(to_string(&1["takeaway"] || ""), 200), "level" => to_string(&1["level"] || "fyi"), "attachments" => atts.(&1["id"])})
+    asks =
+      Db.where(ctx.proj, "asks", &(&1["session"] == sid or &1["node"] == sid)) |> by_ts.()
+      |> Enum.map(fn a ->
+        ans = case a["answer"] do %{} = m -> m["option"] || m["text"]; x -> x end
+        %{"id" => a["id"], "takeaway" => trunc(to_string(a["takeaway"] || ""), 200), "status" => a["status"] || "open",
+          "answer" => case a["status"] do "answered" -> trunc(to_string(ans || ""), 200); "cancelled" -> to_string(a["cancel_reason"] || ""); _ -> nil end}
+      end)
+    actions =
+      Db.where(ctx.proj, "intents", &(&1["node"] == sid)) |> by_ts.()
+      |> Enum.map(&%{"id" => &1["id"], "action" => to_string(&1["action"] || "action"), "outcome" => &1["outcome"] && to_string(&1["outcome"])})
+    doc = g(Db.get(ctx.proj, "reports", sid), "report") || %{}
+    commits =
+      (doc["blocks"] || []) |> Enum.filter(&(&1["kind"] == "commits")) |> Enum.flat_map(&List.wrap(&1["items"]))
+      |> Enum.map(fn
+        %{"sha" => s} = i when is_binary(s) -> %{"sha" => s, "msg" => i["msg"] || ""}
+        s when is_binary(s) -> case String.split(s, " ", parts: 2) do [h, m] -> %{"sha" => h, "msg" => m}; [h] -> %{"sha" => h, "msg" => ""} end
+        _ -> nil
+      end)
+      |> Enum.reject(&is_nil/1) |> Enum.uniq_by(&String.slice(&1["sha"], 0, 7))
+    %{"results" => rs |> Enum.reject(&MapSet.member?(under, &1["id"]))
+        |> Enum.map(&%{"id" => &1["id"], "claim" => &1["claim"], "key" => &1["key"] == 1 or &1["key"] == true, "status" => &1["status"], "older" => older.(&1)}),
+      "posts" => posts, "asks" => asks, "actions" => actions, "commits" => commits}
   end
 
   @doc "report.json derived from the living report at done (reports.ts derive; schema polianka.report/<role>/1)."

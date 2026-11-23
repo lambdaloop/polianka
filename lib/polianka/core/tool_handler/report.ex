@@ -24,13 +24,15 @@ defmodule Polianka.Core.ToolHandler.Report do
   Apply `args` to `doc` (nil: a fresh one for `sid`). `own` = %{posts: MapSet, results: MapSet} of the caller's ids.
   Returns `{:ok, %{doc, rev, ops, diff_line, changed_blocks, notes, changed?}}` or `{:error, text}`.
   """
-  def update(doc, sid, args, own, ts) do
+  def update(doc, sid, args, own, ts, opts \\ []) do
     doc = doc || %{"session" => sid, "rev" => 0, "variant" => "full", "title" => args["title"] || sid, "subtitle" => nil,
                    "result" => nil, "blocks" => [], "folded" => [], "updated_at" => ts}
     doc = doc |> Map.put_new("blocks", []) |> Map.put_new("folded", [])
     ops = if is_list(args["ops"]), do: args["ops"], else: []
     body = args["body"]
     ops = if is_binary(body) and String.trim(body) != "", do: ops ++ [%{"op" => "add", "kind" => "text", "md" => String.trim(body)}], else: ops
+    # legacy top-level next: Now's next (only when the doc has a now block)
+    ops = if args["next"] != nil and Enum.any?(doc["blocks"], &(&1["id"] == "now")), do: [%{"op" => "set", "id" => "now", "next" => args["next"]} | ops], else: ops
 
     if ops == [] and not Enum.any?(~w(result title subtitle pin), &Map.has_key?(args, &1)) do
       {:error, "report_update needs ops (set|add|remove|move), a markdown body, a result line or pin"}
@@ -41,7 +43,7 @@ defmodule Polianka.Core.ToolHandler.Report do
         if ops == [] and not Enum.any?(~w(result title subtitle), &Map.has_key?(args, &1)) and pin == :keep do
           {:ok, %{doc: doc, rev: doc["rev"] || 0, ops: [], diff_line: "no change", changed_blocks: [], notes: notes, changed?: false}}
         else
-          apply_all(doc, ops, args, pin, notes, ts)
+          apply_all(doc, ops, args, pin, notes, ts, opts[:upload] || fn _ -> nil end)
         end
       end
     end
@@ -84,7 +86,7 @@ defmodule Polianka.Core.ToolHandler.Report do
     end
   end
 
-  defp apply_all(doc, ops, args, pin, notes, ts) do
+  defp apply_all(doc, ops, args, pin, notes, ts, upload) do
     rev = (doc["rev"] || 0) + 1
     before = doc["blocks"]
     acc = %{blocks: before, folded: doc["folded"], errs: [], applied: []}
@@ -111,6 +113,15 @@ defmodule Polianka.Core.ToolHandler.Report do
     if errs != [] do
       {:error, @refused <> Enum.join(Enum.uniq(errs), "\n")}
     else
+      # a new figure's attachment path is uploaded to a blob (TS reports.ts attachment → blob)
+      blocks = Enum.map(blocks, fn
+        %{"kind" => "figure", "rev" => ^rev} = b ->
+          case blank?(b["blob"]) and b["attachment"] && upload.(to_string(b["attachment"])) do
+            h when is_binary(h) -> Map.put(b, "blob", h)
+            _ -> b
+          end
+        b -> b
+      end)
       d = diff_line(before, blocks)
       pin_changed = pin != :keep and pin != (doc["pin"] || [])
 
@@ -348,5 +359,19 @@ defmodule Polianka.Core.ToolHandler.Report do
   defp trunc(s, n) do
     s = to_string(s)
     if String.length(s) > n, do: String.slice(s, 0, n - 1) <> "…", else: s
+  end
+
+  @doc "hub_status → Now doing/next. nil when nothing changes."
+  def set_now(nil, _, _), do: nil
+
+  def set_now(doc, doing, next) do
+    case Enum.find(List.wrap(doc["blocks"]), &(&1["kind"] == "now")) do
+      nil -> nil
+      now ->
+        nn = now
+             |> then(&if(doing not in [nil, ""], do: Map.put(&1, "doing", String.slice(to_string(doing), 0, 500)), else: &1))
+             |> then(&if(next not in [nil, ""], do: Map.put(&1, "next", String.slice(to_string(next), 0, 500)), else: &1))
+        if nn == now, do: nil, else: Map.put(doc, "blocks", Enum.map(doc["blocks"], &if(&1["id"] == now["id"], do: nn, else: &1)))
+    end
   end
 end

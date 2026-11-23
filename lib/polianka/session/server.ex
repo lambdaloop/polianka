@@ -47,7 +47,7 @@ defmodule Polianka.Session.Server do
   @max_heap_words %{manager: 100_000_000, root: 100_000_000, worker: 25_000_000, default: 50_000_000}
   @max_daemon_starts 3
   @ask_tools ~w(polianka_ask ask_user)
-  @continue_text "[polianka] Your context was compacted while you were working and your turn stopped with nothing to resume it. Continue your task from where you left off; verify the current state before repeating any side effect."
+  @continue_text "[polianka] Your context was compacted while you were working and your turn stopped with nothing to resume it. Continue your task from where you left off: re-read your report outline and the ledger refresh above; verify the current state before repeating any side effect."
   @hold_gate "On hold, waiting for Lili. End your turn."
   @hold_tool "On hold. Wait for the manager to resume this session."
   @busy_reply "Already processing a message"
