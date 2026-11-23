@@ -748,6 +748,43 @@ defmodule Polianka.Edge.RuntimeTest do
     refute Runtime.shared_run?(mrun, %{})
   end
 
+  test "a child of a native topic gets its own home (seeded from the edge home) and daemon; the manager keeps the default", c do
+    me = self()
+    eh = Path.join(c.root, "ehome")
+    File.mkdir_p!(eh)
+    File.write!(Path.join(eh, "auth.json"), "{}")
+    {_, rt} = start(c, home: eh, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession,
+                    reap: fn run -> send(me, {:reap, run}) end)
+    Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+    assert_receive {:start, om}, 2000
+    dflt = Runtime.default_run(:sys.get_state(rt))
+    assert om[:home] == eh and om[:run] == dflt
+    Runtime.handle(rt, spawn_cmd("n1"))
+    o = Enum.find_value(1..5, fn _ -> receive do {:start, x} -> if x[:id] == "n1", do: x after 2000 -> :none end end)
+    assert o[:home] == Path.join([eh, "sessions", "polianka", "n1", "jcode", "home"])
+    assert File.read!(Path.join(o[:home], "auth.json")) == "{}"
+    assert o[:run] != dflt and byte_size(Path.join(o[:run], "jcode-api.sock")) < 108
+    ask = %{"id" => "a_8", "session" => "n1", "access" => %{"op" => "request", "session" => "n1", "session_name" => "w",
+            "proposed" => %{"write" => [Path.join(c.root, "out")]}, "lines" => ["+ write"]}}
+    send(rt, {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
+    assert_receive {:stop, "n1"}, 2000
+    run = o[:run]
+    assert_receive {:reap, ^run}, 2000
+    refute_received {:reap, ^dflt}
+  end
+
+  test "a native child still in the edge default daemon is moved to its own daemon on the root watch tick", c do
+    {_, rt} = start(c, restart_poll_ms: 10, root_watch_ms: 0, session: SharedSession)
+    dflt = Runtime.default_run(:sys.get_state(rt))
+    :persistent_term.put({SharedSession, :runs}, %{"n2" => dflt})
+    Runtime.handle(rt, spawn_cmd("n2"))
+    assert_receive {:start, _}, 2000
+    send(rt, :root_watch)
+    assert_receive {:stop, "n2"}, 2000
+    assert_receive {:start, o}, 2000
+    assert o[:id] == "n2" and o[:run] != dflt
+  end
+
   test "R2: Lili naming a live child in a manager message selects that child for a note" do
     st = %{sessions: %{
       "m" => %{"id" => "m", "topic" => "t", "role" => "manager", "status" => "live", "name" => "manager"},
