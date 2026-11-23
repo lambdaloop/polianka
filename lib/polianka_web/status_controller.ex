@@ -47,9 +47,19 @@ defmodule PoliankaWeb.StatusController do
   defp mark(:doing), do: "▶"
   defp mark(:todo), do: "·"
 
-  defp inspect_v(v) when is_binary(v), do: v
-  defp inspect_v(v) when is_list(v), do: Enum.map_join(v, ", ", &to_string/1)
-  defp inspect_v(v), do: to_string(v)
+  @doc false
+  def inspect_v(v) when is_binary(v), do: v
+  def inspect_v(nil), do: ""
+  def inspect_v(v) when is_atom(v) or is_number(v), do: to_string(v)
+  def inspect_v(v) when is_map(v) and not is_struct(v) do
+    Enum.map_join(Enum.sort_by(v, &to_string(elem(&1, 0))), "; ", fn {k, x} -> "#{k}: #{nested(x)}" end)
+  end
+  def inspect_v(v) when is_list(v), do: Enum.map_join(v, ", ", &nested/1)
+  def inspect_v(v), do: inspect(v)
+
+  defp nested(v) when is_map(v) and not is_struct(v), do: "{" <> inspect_v(v) <> "}"
+  defp nested(v) when is_list(v), do: "[" <> inspect_v(v) <> "]"
+  defp nested(v), do: inspect_v(v)
 
   defp esc(s), do: s |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
 end
