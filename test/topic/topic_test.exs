@@ -101,6 +101,39 @@ defmodule Polianka.TopicTest do
     assert s.gap_since == nil
   end
 
+  defmodule FakePresence do
+    def views, do: Agent.get(__MODULE__, & &1)
+  end
+
+  defmodule FakeProj do
+    def rows(rows, table), do: Map.get(rows, table, [])
+  end
+
+  test "audit #16: input.delivered/control.applied set commands.delivered; welcome lists watched nodes", %{port: port, topic: t} do
+    {:ok, _} = Agent.start_link(fn -> %{{"s_root", "chat"} => %{}, {"s_other_topic", "chat"} => %{}} end, name: FakePresence)
+    Application.put_env(:polianka, :presence, FakePresence)
+    on_exit(fn -> Application.delete_env(:polianka, :presence) end)
+    {_, c} = connect(port, t)
+    WsClient.send_json(c, ev(t, 1, "session.created", %{"session" => %{"id" => "s_root", "topic" => t}}))
+    {%{"seq" => 1}, c} = WsClient.recv_t(c, "ack")
+    {:ok, cmd} = Topic.command(t, %{op: "kill", node: "s_root", args: %{"node" => "s_root"}})
+    {%{"id" => cid}, c} = WsClient.recv_t(c, "cmd")
+    WsClient.send_json(c, ev(t, 2, "input.delivered", %{"cmd_id" => cid, "node" => "s_root", "how" => "prompt"}))
+    {%{"seq" => 2}, _c} = WsClient.recv_t(c, "ack")
+    assert {:ok, %{"delivered" => %{"cmd_id" => ^cid, "how" => "prompt"}}} = Topic.get_command(t, cmd["id"])
+    {w, _} = connect(port, t, %{"gen" => "g2"})
+    assert "s_root" in w["watched"] and "s_other_topic" not in w["watched"]
+  end
+
+  test "audit #16: topic_state (archive.py) follows welcome only for an archived topic or archived sessions" do
+    st = fn rows -> %{proj_mod: FakeProj, proj: rows, topic: "t1"} end
+    assert Polianka.Topic.Server.topic_state(st.(%{"topics" => [%{"id" => "t1", "archived" => 0}]})) == nil
+    assert %{"t" => "topic_state", "archived" => true, "archived_sessions" => []} =
+             Polianka.Topic.Server.topic_state(st.(%{"topics" => [%{"id" => "t1", "archived" => 1}]}))
+    assert %{"archived" => false, "archived_sessions" => ["a", "b"]} =
+             Polianka.Topic.Server.topic_state(st.(%{"topics" => [], "sessions" => [%{"id" => "b", "archived_at" => "2"}, %{"id" => "a", "archived_at" => "1"}, %{"id" => "c"}]}))
+  end
+
   # ------------------------------------------------------------------ Server
 
   test "hub appends fold into the projection and survive a restart", %{topic: t} do

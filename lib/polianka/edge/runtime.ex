@@ -249,7 +249,7 @@ defmodule Polianka.Edge.Runtime do
         run(st, fn -> custom_send(m, sid, text, f["triggerTurn"] != false) end)
         at = DateTime.utc_now() |> DateTime.to_iso8601()
         publish(st, s, "custom", %{"id" => id, "custom_type" => ct, "text" => to_string(f["content"]), "ts" => at})
-        publish(st, s, "input.delivered", %{"msg_id" => id, "at" => at, "how" => if(f["triggerTurn"] == false, do: "no_reply", else: "steer")})
+        publish(st, s, "input.delivered", reject_nil(%{"msg_id" => id, "cmd_id" => f["cmd_id"], "at" => at}) |> Map.put("how", if(f["triggerTurn"] == false, do: "no_reply", else: "steer")))
         {:reply, {:ok, %{"msg_id" => id, "at" => at}}, update(st, sid, %{"custom_seen" => Enum.take(seen ++ [id], -200)})}
     end
   end

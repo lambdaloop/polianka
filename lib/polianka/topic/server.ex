@@ -241,6 +241,7 @@ defmodule Polianka.Topic.Server do
         # idempotent re-append returns already-assigned seqs; only fold new ones
         fresh = Enum.filter(stored, &(&1["seq"] > st.seq))
         st = Enum.reduce(fresh, st, &fold/2)
+        st = mark_delivered(st, fresh)
         st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
         broadcast(st, fresh)
         wake_delegated(st, fresh)
@@ -250,6 +251,54 @@ defmodule Polianka.Topic.Server do
       other ->
         {:error, other, st}
     end
+  end
+
+  # hub reduce input.delivered / control.applied: the command's delivery is recorded on it
+  defp mark_delivered(st, evs) do
+    Enum.reduce(evs, st, fn
+      %{"type" => "input.delivered", "payload" => p}, st -> put_delivered(st, p["cmd_id"] || p["cmd"], p)
+      %{"type" => "control.applied", "payload" => p}, st -> put_delivered(st, p["cmd"], Map.put(p, "applied", true))
+      _, st -> st
+    end)
+  end
+
+  defp put_delivered(st, cid, p) when is_binary(cid) do
+    case st.commands[cid] do
+      %{} = c -> put_cmd(st, Map.put(c, "delivered", p))
+      _ -> st
+    end
+  end
+
+  defp put_delivered(st, _, _), do: st
+
+  # hub.py watched_nodes: the topic's nodes a web page is viewing now
+  defp watched_nodes(st) do
+    nodes = MapSet.new(st.proj_mod.rows(st.proj, "sessions"), & &1["id"])
+    mod = Application.get_env(:polianka, :presence, PoliankaWeb.Presence)
+
+    if Code.ensure_loaded?(mod) and GenServer.whereis(mod) do
+      for({node, _view} <- Map.keys(mod.views()), node in nodes, uniq: true, do: node) |> Enum.sort()
+    else
+      []
+    end
+  catch
+    _, _ -> []
+  end
+
+  @doc false
+  # archive.py topic_state (TopicStateFrame): sent only when the topic is archived or has archived sessions
+  def topic_state(st) do
+    top = Enum.find(st.proj_mod.rows(st.proj, "topics"), &(&1["id"] == st.topic)) || %{}
+    archived = top["archived"] in [true, 1]
+    arch_sess =
+      st.proj_mod.rows(st.proj, "sessions")
+      |> Enum.filter(&(&1["archived_at"] not in [nil, ""]))
+      |> Enum.sort_by(&{&1["archived_at"], &1["id"]})
+      |> Enum.map(& &1["id"])
+
+    if archived or arch_sess != [], do: %{"t" => "topic_state", "archived" => archived, "archived_sessions" => arch_sess}
+  catch
+    _, _ -> nil
   end
 
   defp broadcast(_st, []), do: :ok
@@ -509,11 +558,12 @@ defmodule Polianka.Topic.Server do
           "t" => "welcome",
           "hub_seq_high" => Ingest.contiguous_high(st.ingest),
           "server_time" => now_iso(),
-          "watched" => [],
+          "watched" => watched_nodes(st),
           "pending_commands" => Enum.reverse(pending)
         }
 
-        {:reply, {:ok, [welcome]}, st}
+        # ws.py:155-160: the archive/rename state follows welcome (the root resets on welcome)
+        {:reply, {:ok, [welcome | List.wrap(topic_state(st))]}, st}
     end
   end
 
