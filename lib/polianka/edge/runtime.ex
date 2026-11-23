@@ -933,7 +933,7 @@ defmodule Polianka.Edge.Runtime do
         else
           {r, st} = set_access(st, sid, s, next, true, Map.merge(c, %{"actor" => "polianka", "via" => "auto_add"}))
           restart = r["applies"] == "next_turn"
-          {Map.put(r, "text", "Added #{entry} to your writes (#{note})#{if restart, do: "; it becomes writable when your session restarts at the end of this turn", else: ""}."), st}
+          {Map.put(r, "text", "Added #{entry} to your writes (#{note})#{if restart, do: "; it becomes writable when your session restarts at your next tool call", else: ""}."), st}
         end
     end
   end

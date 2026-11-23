@@ -1982,7 +1982,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
           n = length(evs)
           evs = evs ++ [on(ev(ctx, n, "approval.delegated", p, String.slice("auto (project root) allowed #{name}: #{Enum.join(det["lines"], ", ")}", 0, 120)), ctx.session)]
           evs = if how == :recorded, do: evs ++ [on(ev(ctx, n + 1, "ask.answered", %{"ask" => id, "answer" => %{"option" => "allow"}, "actor" => by, "via" => "project_root"}), ctx.session)], else: evs
-          ok(evs, "Allowed at once (#{bounds}): #{Enum.join(det["lines"], ", ")}. Your session restarts with it at the end of this turn; continue, then re-run what was blocked.",
+          ok(evs, "Allowed at once (#{bounds}): #{Enum.join(det["lines"], ", ")}. Your session restarts with it at your next tool call; continue, then re-run what was blocked.",
              Map.merge(det, %{"auto" => by}))
         {:error, _} -> nil
       end
