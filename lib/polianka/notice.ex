@@ -48,6 +48,45 @@ defmodule Polianka.Notice do
     end
   end
 
+  # notices whose body may run over several paragraphs: hub/agent messages and reports, and jcode's
+  # own swarm/background notices ("Agent X finished…\n\nLane plan:…\n\nFinal response:…",
+  # "🐝 **Swarm await finished**\n\nAwait satisfied…", "**Background task** `id` · …\n\n…")
+  @body ~r/^(?:\[polianka\] (?:message|report) from |\[from |(?:DM|Broadcast|Message) from |Agent \S+ finished their work|🐝 \*\*Swarm await|\*\*Background task\*\*|\[Background Task)/u
+
+  @doc "True when the notice's body may span the following paragraphs."
+  def body?(text), do: Regex.match?(@body, strip_ts(text))
+
+  @doc """
+  Split a user-role text (a jcode batch: paragraphs joined by blank lines) into segments. A
+  paragraph that doesn't start a notice belongs to the notice before it when that notice carries a
+  body (`body?/1`) or when another notice follows (it sits inside a run of notices, so it can't be
+  Lili's prompt, which comes last).
+  """
+  def segments(text) do
+    paras = text |> to_string() |> String.split(~r/\n\s*\n/u) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+    starts = Enum.map(paras, &start?/1)
+    later = starts |> Enum.reverse() |> Enum.scan(false, &(&1 or &2)) |> Enum.reverse() |> tl_or_empty() |> Kernel.++([false])
+
+    paras
+    |> Enum.zip(Enum.zip(starts, later))
+    |> Enum.reduce([], fn {p, {start, notice_after}}, acc ->
+      cond do
+        acc == [] or start -> acc ++ [p]
+        start?(List.last(acc)) and (notice_after or body?(List.last(acc))) -> List.update_at(acc, -1, &(&1 <> "\n\n" <> p))
+        true -> acc ++ [p]
+      end
+    end)
+  end
+
+  defp tl_or_empty([]), do: []
+  defp tl_or_empty([_ | t]), do: t
+
+  @doc "The human part of a user-role text: its non-notice segments joined, `\"\"` when it is all notices."
+  def human(text), do: text |> segments() |> Enum.reject(&start?/1) |> Enum.join("\n\n")
+
+  @doc "True when the whole text is notices (no human segment)."
+  def notice?(text), do: human(text) == ""
+
   @doc "One notice as one paragraph: blank lines inside it collapse to single newlines."
   def compact(text), do: text |> to_string() |> String.trim() |> String.replace(~r/\n[ \t]*(?:\n[ \t]*)+/u, "\n")
 

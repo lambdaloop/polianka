@@ -29,4 +29,22 @@ defmodule Polianka.NoticeTest do
     assert Polianka.Edge.Runtime.notes_prefix([%{"text" => "[polianka] a\n\nb"}, %{"text" => "[polianka.x] c"}]) ==
              "[polianka] a\nb\n\n[polianka.x] c"
   end
+  @agent "Agent w1 finished their work and is ready for more.\n\nLane plan:\n- [completed] fix x\n\nFinal response:\nDone, sha abc123."
+  @swarm "🐝 **Swarm await finished**\n\nAwait satisfied: all 2 members ready.\n\n- w1: ready\n- w2: ready"
+  @bg "**Background task** `0912ab` · cargo test · ✓ completed · exit 0\n\nlast lines:\nok"
+  @msg "[polianka] message from w2 (reply with hub_send to: w2): build is green\n\nsecond para"
+
+  test "jcode swarm/background notices and hub messages are whole notices, server and UI agree" do
+    for t <- [@agent, @swarm, @bg, @msg] do
+      assert [^t] = Notice.segments(t)
+      assert Notice.notice?(t), t
+      assert Polianka.Session.Server.harness_row?(t), t
+    end
+  end
+
+  test "a notice batch followed by Lili text keeps only her text human" do
+    t = @swarm <> "\n\n[polianka.mode] x\n\nplease review now"
+    assert Notice.human(t) == "please review now"
+    refute Polianka.Session.Server.harness_row?(t)
+  end
 end
