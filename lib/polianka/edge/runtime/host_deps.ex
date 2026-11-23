@@ -37,6 +37,7 @@ defmodule Polianka.Edge.Runtime.HostDeps do
         resolve_owner: &__MODULE__.resolve_owner/1,
         owner_name: &__MODULE__.owner_name/1,
         default_cwd: &__MODULE__.cwd_of/1,
+        scope_of: &__MODULE__.scope_of/1,
         guard_config: &__MODULE__.guard_config/1,
         sandboxed: sandboxed?()
       },
@@ -122,6 +123,19 @@ defmodule Polianka.Edge.Runtime.HostDeps do
   def owner_name(owner), do: (who(owner) || %{})[:name] || owner
 
   def cwd_of(owner), do: call(owner, {:host_cwd, owner}, nil) || System.user_home!()
+
+  @doc """
+  What watch checks and log reads of session `owner` may touch: `%{sandbox: input | nil, roots: [path]}`
+  (sandbox nil: the session itself runs unsandboxed), or nil when unknown (callers fail closed).
+  """
+  def scope_of(owner) do
+    case rt(owner) do
+      nil -> nil
+      pid -> GenServer.call(pid, {:host_scope, owner}, 10_000)
+    end
+  catch
+    :exit, _ -> nil
+  end
 
   def guard_config(g), do: get_in(Application.get_env(:polianka, :watch_guards) || %{}, [g])
 

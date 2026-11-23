@@ -333,6 +333,46 @@ defmodule Polianka.Watches.Core do
 
   # ------------------------------------------------------------------ progress
 
+  @doc "The watch's log file as vetted by the watch for this check (`vet_log/3`); nil: not readable."
+  def log_file(w), do: get_in(w, ["log", "real"])
+
+  @doc """
+  Bug review MED: the BEAM reads a watch log only inside the owning session's folders. `roots` is a
+  list of paths (`:any` = unrestricted, nil = refuse). Sets `log.real` to the realpath when the log
+  resolves inside a root, else nil (and `log.refused` says why).
+  """
+  def vet_log(w, roots, cwd) do
+    case w["log"]["path"] do
+      p when is_binary(p) and p != "" ->
+        case contained(p, roots, cwd) do
+          {:ok, real} -> w |> put_in(["log", "real"], real) |> update_in(["log"], &Map.delete(&1, "refused"))
+          {:error, why} -> w |> put_in(["log", "real"], nil) |> put_in(["log", "refused"], why)
+        end
+
+      _ ->
+        put_in(w, ["log", "real"], nil)
+    end
+  end
+
+  @doc "`{:ok, realpath}` when `path` (relative to `cwd`) resolves inside one of `roots`, else `{:error, why}`."
+  def contained(path, :any, cwd), do: {:ok, Path.expand(path, cwd || "/")}
+  def contained(_path, nil, _cwd), do: {:error, "owner session unknown"}
+
+  def contained(path, roots, cwd) when is_list(roots) do
+    real = fn p -> if File.exists?(p), do: Polianka.Guard.Paths.os_realpath(p) end
+    abs = Path.expand(path, if(is_binary(cwd), do: cwd, else: "/"))
+
+    case real.(abs) do
+      nil ->
+        {:error, "missing"}
+
+      r ->
+        if Enum.any?(roots, fn root -> (rr = is_binary(root) && real.(Path.expand(root))) && Polianka.Guard.Paths.inside?(r, rr) end),
+          do: {:ok, r},
+          else: {:error, "outside the session's folders"}
+    end
+  end
+
   def read_log_tail(nil, _), do: ""
 
   def read_log_tail(path, bytes) do
@@ -392,7 +432,7 @@ defmodule Polianka.Watches.Core do
 
   defp progress_src(w, pg, r) do
     src = pg["source"] || if(pg["log_path"] || w["log"]["path"], do: "log", else: "check")
-    if src == "log", do: read_log_tail(w["log"]["path"], 256 * 1024), else: "#{r.stdout}\n#{r.stderr}"
+    if src == "log", do: read_log_tail(log_file(w), 256 * 1024), else: "#{r.stdout}\n#{r.stderr}"
   end
 
   defp last_named(re, src) do
@@ -463,7 +503,7 @@ defmodule Polianka.Watches.Core do
 
     header = truncate("[watch #{w["name"]} · #{String.upcase(kind)} · ran #{ran}#{prog} · checks #{w["checks"]["count"]} · owner #{owner_name}]", 200)
     trig = truncate("#{trigger}#{if r, do: " (check exit #{inspect_exit(r.exit)})", else: ""}", 200)
-    log_tail = read_log_tail(w["log"]["path"], 64 * 1024)
+    log_tail = read_log_tail(log_file(w), 64 * 1024)
     counters = get_in(w, ["spec", "digest", "log_counters"]) || @counters
 
     cnt =

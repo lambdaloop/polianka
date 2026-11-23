@@ -248,6 +248,10 @@ defmodule Polianka.Edge.Runtime do
   end
 
   def handle_call({:host_cwd, o}, _f, st), do: {:reply, get_in(st.sessions, [o, "cwd"]), st}
+
+  # watch checks and log reads for session `o` (bug review HIGH/MED): its sandbox input (nil when it
+  # runs unsandboxed) and the folders it may read; nil when unknown or the sandbox can't be resolved
+  def handle_call({:host_scope, o}, _f, st), do: {:reply, host_scope(st, o), st}
   def handle_call({:hosts, topic}, _f, st), do: {:reply, st.hosts[topic], st}
 
   # C12 (TS children.ts registerProcess): a process node under `parent`; a stopped one with the
@@ -2363,6 +2367,36 @@ defmodule Polianka.Edge.Runtime do
     for {:request, body} <- reqs, body[:req] == "set_model" and body[:model] not in [nil, ""] or body[:req] != "set_model" and body[:effort] not in [nil, ""] do
       try do m.request(sid, body) catch k, e -> Logger.warning("edge runtime: adopt #{sid} #{k} #{inspect(e, limit: 5)}") end
     end
+  end
+
+  defp host_scope(st, o) do
+    with %{"cwd" => cwd} = s when is_binary(cwd) <- st.sessions[o] do
+      {run, sbx} =
+        case safe_info(mod(st), o) do
+          %{run: run} = i when is_binary(run) -> {run, Map.get(i, :sandbox)}
+          _ ->
+            opts = session_opts(st, s)
+            {opts[:run], Polianka.Session.Server.sandbox_input(opts)}
+        end
+
+      if Polianka.Sandbox.Session.enabled?() and sbx == nil and
+           not Polianka.Sandbox.Session.none_allowed?(s["role"]),
+         do: throw(:no_sandbox)
+
+      name = s["name"]
+      own = if is_binary(name) and name != "" and not String.contains?(name, ["/", ".."]),
+              do: for(r <- Enum.uniq(Enum.reject([cwd, Polianka.Session.Server.topic_folder(cwd)], &is_nil/1)), do: Path.join([r, "dev", "sessions", name])),
+              else: []
+      tmp = if is_map(sbx), do: [sbx[:private_tmp]], else: []
+      roots = Enum.uniq(Enum.reject([cwd | own] ++ [run, run && Path.join(run, "tmp")] ++ tmp, &is_nil/1))
+      %{sandbox: sbx, roots: roots}
+    else
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  catch
+    :no_sandbox -> nil
   end
 
   defp safe_info(m, id), do: (try do m.info(id) catch _, _ -> nil end)

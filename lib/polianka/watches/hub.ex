@@ -87,6 +87,7 @@ defmodule Polianka.Watches.Hub do
        persisted: nil,
        wake_buf: %{},
        inflight: 0,
+       slots: %{},
        hub_down: false,
        hub_up_at: 0,
        hub_was_live: false,
@@ -209,8 +210,19 @@ defmodule Polianka.Watches.Hub do
 
   def do_call(:armed, _from, st), do: {:reply, Enum.map(st.armed, fn {id, a} -> {id, a.pid} end), st}
 
-  def do_call(:acquire, _from, st) do
-    if st.inflight >= st.cfg.max_parallel, do: {:reply, false, st}, else: {:reply, true, %{st | inflight: st.inflight + 1}}
+  # slots are held per watch pid (monitored), so a watch that dies mid-check gives its slot back (bug review MED)
+  def do_call(:acquire, {pid, _}, st) do
+    slots = Map.get(st, :slots, %{})
+
+    cond do
+      # a grant whose reply the watch missed (call timeout): it still holds this one
+      Map.has_key?(slots, pid) -> {:reply, true, st}
+      map_size(slots) >= st.cfg.max_parallel -> {:reply, false, st}
+      true ->
+        ref = Process.monitor(pid)
+        slots = Map.put(slots, pid, ref)
+        {:reply, true, Map.merge(st, %{slots: slots, inflight: map_size(slots)})}
+    end
   end
 
   # a watch ended (done/failed/expired): guard accounting, returns the trigger text to use
@@ -341,7 +353,9 @@ defmodule Polianka.Watches.Hub do
 
   def do_cast({:untrack, id}, st), do: {:noreply, %{st | armed: Map.delete(st.armed, id)}}
 
-  def do_cast(:release, st), do: {:noreply, %{st | inflight: max(0, st.inflight - 1)}}
+  def do_cast({:release, pid}, st), do: {:noreply, free_slot(st, pid)}
+  # pre-slot callers (hot upgrade): nothing to match, keep the count consistent
+  def do_cast(:release, st), do: {:noreply, st}
 
   # the owner session resumed: deliver the wakes held for it
   def do_cast({:owner_resumed, owner}, st) do
@@ -409,6 +423,7 @@ defmodule Polianka.Watches.Hub do
   end
 
   def do_info({:DOWN, _, :process, pid, reason}, st) do
+    st = free_slot(st, pid)
     {gone, armed} = Enum.split_with(st.armed, fn {_, a} -> a.pid == pid end)
     st = %{st | armed: Map.new(armed)}
 
@@ -430,6 +445,13 @@ defmodule Polianka.Watches.Hub do
   def do_info(_, st), do: {:noreply, st}
 
   # ------------------------------------------------------------------ helpers
+
+  defp free_slot(st, pid) do
+    case Map.pop(Map.get(st, :slots, %{}), pid) do
+      {nil, _} -> st
+      {ref, slots} -> (Process.demonitor(ref, [:flush]); Map.merge(st, %{slots: slots, inflight: map_size(slots)}))
+    end
+  end
 
   defp start_watch(st, w, extra) do
     DynamicSupervisor.start_child(st.dsup, {Watch, [w: w, hub: st.name, cfg: st.cfg] ++ extra})

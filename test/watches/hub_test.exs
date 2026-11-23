@@ -228,4 +228,62 @@ defmodule Polianka.Watches.HubTest do
     Watches.owner_resumed(hub, "s1")
     assert_receive {:wake, "s1", "j DONE", _, _}, 1000
   end
+
+  defp sbx_input(network) do
+    d = Path.join(System.tmp_dir!(), "wsbx_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(Path.join(d, "wt"))
+    on_exit(fn -> File.rm_rf(d) end)
+    access = %{"network" => network}
+    {d, Polianka.Sandbox.Session.input(id: "s1", access: access, cwd: Path.join(d, "wt"), run: Path.join(d, "run"), home: Path.join(d, "home"), user_home: d, landlock: nil, role: "worker")}
+  end
+
+  test "a sandboxed owner's check runs inside its sandbox, network off" do
+    me = self()
+    {d, inp} = sbx_input(false)
+    hub = start(%{
+      run: fn cmd, _, _, _ -> send(me, {:host_run, cmd}); r("RUNNING") end,
+      run_sandboxed: fn cmd, _, _, _, o -> send(me, {:sbx_run, cmd, o[:argv]}); r("RUNNING") end,
+      scope_of: fn _ -> %{sandbox: inp, roots: [d]} end,
+      sandboxed: true
+    })
+    {:ok, _, _} = reg(hub, spec("s", %{cwd: Path.join(d, "wt")}))
+    assert_receive {:sbx_run, "squeue", argv}, 1000
+    assert "--die-with-parent" in argv and "--unshare-net" in argv
+    assert Enum.take(argv, -3) == ["bash", "-lc", "squeue"]
+    refute_received {:host_run, _}
+  end
+
+  test "a sandboxed hub refuses checks when the owner's sandbox is unknown or can't be built" do
+    me = self()
+    for scope <- [fn _ -> nil end, fn _ -> %{sandbox: %{bogus: true}, roots: []} end] do
+      hub = start(%{
+        run: fn cmd, _, _, _ -> send(me, {:host_run, cmd}); r("RUNNING") end,
+        run_sandboxed: fn cmd, _, _, _, _ -> send(me, {:sbx_run, cmd}); r("RUNNING") end,
+        scope_of: scope,
+        sandboxed: true
+      })
+      _ = reg(hub, spec("x#{System.unique_integer([:positive])}"))
+      Process.sleep(150)
+      refute_received {:host_run, _}
+      refute_received {:sbx_run, _}
+    end
+  end
+
+
+  test "watches killed mid-check release their inflight slot" do
+    me = self()
+    run = fn
+      "hang", _, _, _ -> send(me, {:hanging, self()}); Process.sleep(:infinity)
+      _, _, _, _ -> r("RUNNING")
+    end
+    hub = start(%{run: run, max_parallel: 2})
+    for i <- 1..4, do: spawn(fn -> reg(hub, spec("h#{i}", %{check: "hang"})) end)
+    for _ <- 1..2 do
+      assert_receive {:hanging, pid}, 2000
+      Process.exit(pid, :kill)
+    end
+    # the freed slots go to the two watches that were waiting
+    assert_receive {:hanging, _}, 3000
+    assert_receive {:hanging, _}, 3000
+  end
 end

@@ -419,10 +419,12 @@ defmodule PoliankaWeb.Actions do
   """
   def job_tail(nid, job, lines \\ 40, opts \\ []) do
     path = job["log_path"]
+    # bug review MED: only a log inside the owning session's folders is read from the hub FS
+    real = is_binary(path) and path != "" and readable_log(nid, path, opts)
 
     cond do
-      is_binary(path) and path != "" and File.regular?(path) ->
-        {:ok, %{lines: tail_file(path, lines), source: "file"}}
+      is_binary(real) and File.regular?(real) ->
+        {:ok, %{lines: tail_file(real, lines), source: "file"}}
 
       job["kind"] in ["bg", "worker"] ->
         host_tail(nid, job["jid"], lines, opts)
@@ -433,6 +435,24 @@ defmodule PoliankaWeb.Actions do
         if is_binary(digest) and digest != "",
           do: {:ok, %{lines: digest |> String.split("\n") |> Enum.take(-lines), source: "last check"}},
           else: {:error, :no_output}
+    end
+  end
+
+  defp readable_log(nid, path, opts) do
+    scope_of = Keyword.get(opts, :scope_of, &Polianka.Edge.Runtime.HostDeps.scope_of/1)
+
+    sc =
+      try do
+        scope_of.(nid)
+      catch
+        _, _ -> nil
+      end
+
+    with %{roots: roots} <- sc,
+         {:ok, real} <- Polianka.Watches.Core.contained(path, roots, nil) do
+      real
+    else
+      _ -> nil
     end
   end
 
