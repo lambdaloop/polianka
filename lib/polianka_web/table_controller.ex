@@ -87,8 +87,7 @@ defmodule PoliankaWeb.TableController do
   defp sort_key(v) when is_number(v), do: {0, v, ""}
   defp sort_key(v), do: {1, 0, to_string(v)}
 
-  defp title(n, _sha) when is_binary(n) and n != "", do: n
-  defp title(_, sha), do: String.slice(sha, 0, 12)
+  defp title(n, sha), do: if(is_binary(n) and n != "", do: n, else: String.slice(sha, 0, 12))
 
   # ---------------------------------------------------------------- parse
   @doc false

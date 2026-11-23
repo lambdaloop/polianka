@@ -116,11 +116,12 @@ defmodule Polianka.Jcode.DaemonSandboxTest do
   end
 
   @tag timeout: 60_000
+  @tag :bwrap
   test "a sandboxed fake daemon: pid file is bwrap, identity holds, reap kills it", %{
     dir: dir,
     run: run
   } do
-    if Polianka.Sandbox.probe(dir).ok != true, do: flunk("bwrap unusable here")
+    if Polianka.Sandbox.probe(dir).ok != true, do: flunk("bwrap unusable here (Polianka.TestSandbox probe passed)")
     bin = Path.join(dir, "home/fake-jcode")
 
     File.write!(bin, """

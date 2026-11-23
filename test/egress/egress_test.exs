@@ -242,6 +242,7 @@ defmodule Polianka.EgressTest do
 
   @curl ~w(curl -sS --max-time 5)
 
+  @tag :bwrap
   test "curl in bwrap --unshare-net: allowed host via proxy, others refused, no direct net", ctx do
     port = server(:http)
     {_pid, sock} = start_proxy(ctx, %{allow: ["127.0.0.1:#{port}"]})

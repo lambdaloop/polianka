@@ -179,6 +179,7 @@ defmodule PoliankaWeb.SessionLive.Components do
       true -> nil
     end
   end
+  defp tool_argv(_, _), do: nil
 
   # compress: the fold summary (or each range's) as markdown, start/end and the fold id as chips
   defp compress_argv(a) do
@@ -189,8 +190,6 @@ defmodule PoliankaWeb.SessionLive.Components do
         for r <- ranges, is_binary(r["summary"]), do: {"#{r["start"]} → #{r["end"]}", r["summary"]}
     if kv == [] and sums == [], do: {:json, pretty_args(a)}, else: {:compress, kv, sums}
   end
-
-  defp tool_argv(_, _), do: nil
 
   @doc "Args as indented JSON, with string newlines kept as real line breaks (readable long args)."
   def pretty_args(a), do: pj(a, "")

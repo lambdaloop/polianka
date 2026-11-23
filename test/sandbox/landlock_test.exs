@@ -9,6 +9,9 @@ defmodule Polianka.Sandbox.LandlockTest do
   @bin Path.join(@root, "priv/bin/polianka-exec")
   @bwrap System.find_executable("bwrap")
 
+  # /tmp is read-only inside some outer sandboxes; then the ext4 case cannot run here
+  @tmp_ok (fn p -> File.write(p, "") == :ok and File.rm(p) == :ok end).("/tmp/.ll-probe-#{System.unique_integer([:positive])}")
+
   @fs [tmp: "/tmp", nfs: Path.join(@root, "var/ll-test")]
 
   setup_all do
@@ -64,7 +67,8 @@ defmodule Polianka.Sandbox.LandlockTest do
   end
 
   for {fs, base} <- @fs, w <- [:plain, :bwrap] do
-    @tag fs: fs, wrap: w
+    @tag fs: fs, wrap: w, bwrap: w == :bwrap
+    if fs == :tmp and not @tmp_ok, do: @tag(skip: "/tmp is not writable here")
     test "filesystem profiles on #{fs} (#{w})", %{fs: _} do
       base = unquote(base)
       wrap = Keyword.get(wrappers(), unquote(w)) || flunk("bwrap missing")
@@ -114,10 +118,10 @@ defmodule Polianka.Sandbox.LandlockTest do
     do: "python3 -c \"import socket; socket.create_connection(('127.0.0.1', #{port}), 2); print('connected')\""
 
   for w <- [:plain, :bwrap] do
-    @tag wrap: w
+    @tag wrap: w, bwrap: w == :bwrap
     test "tcp connect rules (#{w})" do
       wrap = Keyword.get(wrappers(), unquote(w)) || flunk("bwrap missing")
-      dir = mkroot("/tmp")
+      dir = mkroot(if @tmp_ok, do: "/tmp", else: @fs[:nfs])
       on_exit(fn -> File.rm_rf(dir) end)
       {s1, denied} = listen()
       {s2, allowed} = listen()

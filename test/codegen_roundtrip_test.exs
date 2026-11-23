@@ -46,6 +46,7 @@ defmodule Polianka.CodegenRoundtripTest do
   end
 
   # default run: the 10 newest rows per type; `--include slow` checks @per_type
+  unless File.exists?(@db), do: @tag(skip: "no hub.db copy at #{@db} (decompress a backup there to run)")
   test "the newest rows of every catalogued event type validate and round-trip" do
     check_copy(10)
   end

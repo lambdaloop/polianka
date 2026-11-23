@@ -9,6 +9,8 @@ defmodule Polianka.MixProject do
       start_permanent: Mix.env() == :prod,
       elixirc_paths: elixirc_paths(Mix.env()),
       deps: deps(),
+      # standalone scripts under test/ (run by hand), not test files
+      test_ignore_filters: [&String.ends_with?(&1, "/boot_trace.exs")],
       releases: [
         polianka: [include_executables_for: [:unix], strip_beams: false]
       ]

@@ -392,7 +392,7 @@ defmodule PoliankaWeb.SessionLive do
   # call arrived in an earlier batch re-inserts that call (same dom id, updates in place).
   # B87: a pair the page window cuts in two stays one row: `ext_results` (results stored after the page) attach
   # to their calls, a result whose call lies before the page (`ext_calls`) is hidden until that page loads.
-  defp pair(entries, socket, page \\ %{}) do
+  defp pair(entries, socket, page) do
     cid = fn e -> g(g(g(e, :body) || %{}, :tool) || %{}, :call_id) end
     kind = fn e -> to_string(g(e, :kind)) end
     ext = g(page, :ext_results) || %{}

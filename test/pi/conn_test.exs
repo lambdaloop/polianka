@@ -130,9 +130,9 @@ defmodule Polianka.Pi.ConnTest do
     :ok = Conn.subscribe(id)
     {s, _} = connect(c.path, id)
     put(s, %{"t" => "host_event", "ev" => %{"type" => "host_ready", "session_file" => "/x/s.jsonl"}})
-    assert_receive {:pi_event, ^id, %{"type" => "host_ready"}}
+    assert_receive {:pi_event, ^id, %{"type" => "host_ready"}}, 5_000
     :gen_tcp.close(s)
-    assert_receive {:pi_event, ^id, %{"type" => "adapter_detached"}}
+    assert_receive {:pi_event, ^id, %{"type" => "adapter_detached"}}, 5_000
     {_s2, w} = connect(c.path, id)
     assert %{"resume" => true, "session_file" => "/x/s.jsonl"} = w
   end

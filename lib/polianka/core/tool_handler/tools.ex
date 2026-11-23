@@ -222,103 +222,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
       else: {:error, "hub_ask_cancel: no open ask #{a["id"]}"}
   end
 
-  # R22 (root.ts assumeEligible/makeAssumption): Lili away + a recommendation -> proceed on an assumption
-  defp assume?(a, ctx) do
-    t = Db.get(ctx.proj, "topics", ctx.topic)
-    g(t, "presence") == "away" and (a["kind"] || "question") == "question" and a["irreversible_class"] in [nil, ""] and
-      a["auto_assume"] != false and
-      ((is_list(a["questions"]) and a["questions"] != [] and Enum.all?(a["questions"], &rec_ids(&1) != [])) or
-         (a["questions"] in [nil, []] and not blank?(a["recommended"])))
-  end
-
-  defp rec_ids(q) do
-    case q["recommended"] do
-      l when is_list(l) -> Enum.map(l, &to_string/1)
-      nil -> []
-      "" -> []
-      r -> [to_string(r)]
-    end
-  end
-
-  defp opt_label(opts, id), do: Enum.find_value(opts || [], id, &(to_string(&1["id"]) == id && (&1["label"] || id)))
-
-  defp assumption_events(ctx, i, takeaway, opts, ids, meanwhile) do
-    lid = oid(ctx, "L#{i}")
-    labels = Enum.map_join(ids, ", ", &opt_label(opts, &1))
-    e = ledger_entry(ctx, lid, %{"type" => "assumption", "text" => trunc("#{labels} — #{takeaway}", 300),
-      "fields" => %{"chosen" => Enum.join(ids, ","), "options" => opts, "meanwhile" => meanwhile}})
-    {lid, labels,
-     [ev(ctx, 2 * i, "ledger.appended", %{"kind" => "entry", "entry" => e}, "assumption #{lid}: #{e["text"]}"),
-      ev(ctx, 2 * i + 1, "assumption.made", %{"session" => ctx.session, "ledger_id" => lid, "chosen" => ids,
-        "why" => %{"by" => "agent", "summary" => "recommended: #{labels}"}}, "assumed: #{trunc(takeaway, 100)}")]}
-  end
-
-  defp build_assumption(a, ctx) do
-    case a["questions"] do
-      qs when is_list(qs) and qs != [] ->
-        made = qs |> Enum.with_index() |> Enum.map(fn {q, i} ->
-          ids = rec_ids(q)
-          {lid, labels, evs} = assumption_events(ctx, i, q["question"] || a["takeaway"], q["options"], ids, a["meanwhile"])
-          {"#{q["id"]}: #{Enum.join(ids, "+")} (\"#{labels}\")", lid, evs}
-        end)
-        ok(Enum.flat_map(made, &elem(&1, 2)),
-           "Lili is away. Proceed with your recommendations — #{Enum.map_join(made, "; ", &elem(&1, 0))} — recorded as assumptions #{Enum.map_join(made, ", ", &elem(&1, 1))}; they're in her inbox as FYI. If she overrides you'll get a message. Continue now.",
-           %{"assumptions" => Enum.map(made, &elem(&1, 1))})
-      _ ->
-        id = to_string(a["recommended"])
-        {lid, label, evs} = assumption_events(ctx, 0, a["takeaway"], a["options"], [id], a["meanwhile"])
-        ok(evs, "Lili is away. Proceed with option #{id} (\"#{label}\") — recorded as assumption #{lid}; it's in her inbox as FYI. If she overrides you'll get a message. Continue now.",
-           %{"assumption" => lid})
-    end
-  end
-
-  defp build_ask(a, ctx) do
-    id = oid(ctx, "a")
-
-    ask =
-      a
-      |> Map.take(~w(kind takeaway body options questions allow_partial recommended evidence irreversible_class
-                     blocking meanwhile allow_free_text supersedes unblocks reversible files risk))
-      |> Map.merge(%{"id" => id, "node" => ctx.session, "session" => ctx.session, "status" => "open", "created_at" => ctx.ts})
-      |> Map.put_new("kind", "question")
-      |> Map.put_new("blocking", true)
-
-    events = [ev(ctx, 0, "ask.created", ask, a["takeaway"])]
-
-    events =
-      if a["supersedes"] && open_ask?(ctx, a["supersedes"]),
-        do: [ev(ctx, 1, "ask.cancelled", %{"ask" => a["supersedes"], "reason" => "superseded by #{id}"}) | events],
-        else: events
-
-    blocking = ask["blocking"] != false
-
-    ok(events, "Ask #{id} is open#{if blocking, do: " (blocking): end your turn; the answer arrives as a message", else: "; carry on meanwhile"}.",
-       %{"ask" => id, "blocking" => blocking})
-  end
-
-  # R25 (asks.ts validateAsk/create): open-ask cap, question cap, agent irreversible classes
-  @agent_irreversible ~w(data_delete publish upload)
-  @reserved_irreversible %{"build_spec" => "hub_spec", "fix_diff" => "hub_fix", "treevee_launch" => "hub_treevee",
-    "access" => "hub_access_request", "action" => "hub_action", "gate" => "the guard", "start" => "hub_spawn"}
-  def max_open_asks, do: 6
-  def max_questions, do: 8
-
-  def ask_errors(a, ctx) do
-    irr = a["irreversible_class"]
-    open = Db.where(ctx.proj, "asks", &(&1["session"] == ctx.session and &1["status"] == "open")) |> length()
-    qs = a["questions"]
-    [
-      open >= max_open_asks() && "too_many_open_asks: resolve or cancel some (hub_ask_cancel)",
-      is_binary(irr) and Map.has_key?(@reserved_irreversible, irr) && "irreversible_class: #{irr} asks are created by #{@reserved_irreversible[irr]}",
-      is_binary(irr) and not Map.has_key?(@reserved_irreversible, irr) and irr not in @agent_irreversible && "irreversible_class: unknown class #{irr}",
-      a["action"] != nil and irr not in @agent_irreversible && "action: only for data_delete, publish or upload",
-      qs != nil and not is_list(qs) && "questions: an array of {id, question, options[], recommended?}",
-      is_list(qs) and (length(qs) < 1 or length(qs) > max_questions()) && "questions: give 1-#{max_questions()} questions",
-      qs != nil and is_binary(irr) && "questions: an irreversible_class ask is a single question"
-    ]
-    |> Enum.filter(&is_binary/1)
-  end
-
   # hub_spawn (children.ts spawn): session.spawned; launching the process is the edge's job
   def build("hub_spawn", a, ctx) do
     limit = live_limit(ctx)
@@ -816,6 +719,104 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   def build(tool, _a, _ctx), do: {:error, "unknown tool #{tool}"}
+
+  # R22 (root.ts assumeEligible/makeAssumption): Lili away + a recommendation -> proceed on an assumption
+  defp assume?(a, ctx) do
+    t = Db.get(ctx.proj, "topics", ctx.topic)
+    g(t, "presence") == "away" and (a["kind"] || "question") == "question" and a["irreversible_class"] in [nil, ""] and
+      a["auto_assume"] != false and
+      ((is_list(a["questions"]) and a["questions"] != [] and Enum.all?(a["questions"], &rec_ids(&1) != [])) or
+         (a["questions"] in [nil, []] and not blank?(a["recommended"])))
+  end
+
+  defp rec_ids(q) do
+    case q["recommended"] do
+      l when is_list(l) -> Enum.map(l, &to_string/1)
+      nil -> []
+      "" -> []
+      r -> [to_string(r)]
+    end
+  end
+
+  defp opt_label(opts, id), do: Enum.find_value(opts || [], id, &(to_string(&1["id"]) == id && (&1["label"] || id)))
+
+  defp assumption_events(ctx, i, takeaway, opts, ids, meanwhile) do
+    lid = oid(ctx, "L#{i}")
+    labels = Enum.map_join(ids, ", ", &opt_label(opts, &1))
+    e = ledger_entry(ctx, lid, %{"type" => "assumption", "text" => trunc("#{labels} — #{takeaway}", 300),
+      "fields" => %{"chosen" => Enum.join(ids, ","), "options" => opts, "meanwhile" => meanwhile}})
+    {lid, labels,
+     [ev(ctx, 2 * i, "ledger.appended", %{"kind" => "entry", "entry" => e}, "assumption #{lid}: #{e["text"]}"),
+      ev(ctx, 2 * i + 1, "assumption.made", %{"session" => ctx.session, "ledger_id" => lid, "chosen" => ids,
+        "why" => %{"by" => "agent", "summary" => "recommended: #{labels}"}}, "assumed: #{trunc(takeaway, 100)}")]}
+  end
+
+  defp build_assumption(a, ctx) do
+    case a["questions"] do
+      qs when is_list(qs) and qs != [] ->
+        made = qs |> Enum.with_index() |> Enum.map(fn {q, i} ->
+          ids = rec_ids(q)
+          {lid, labels, evs} = assumption_events(ctx, i, q["question"] || a["takeaway"], q["options"], ids, a["meanwhile"])
+          {"#{q["id"]}: #{Enum.join(ids, "+")} (\"#{labels}\")", lid, evs}
+        end)
+        ok(Enum.flat_map(made, &elem(&1, 2)),
+           "Lili is away. Proceed with your recommendations — #{Enum.map_join(made, "; ", &elem(&1, 0))} — recorded as assumptions #{Enum.map_join(made, ", ", &elem(&1, 1))}; they're in her inbox as FYI. If she overrides you'll get a message. Continue now.",
+           %{"assumptions" => Enum.map(made, &elem(&1, 1))})
+      _ ->
+        id = to_string(a["recommended"])
+        {lid, label, evs} = assumption_events(ctx, 0, a["takeaway"], a["options"], [id], a["meanwhile"])
+        ok(evs, "Lili is away. Proceed with option #{id} (\"#{label}\") — recorded as assumption #{lid}; it's in her inbox as FYI. If she overrides you'll get a message. Continue now.",
+           %{"assumption" => lid})
+    end
+  end
+
+  defp build_ask(a, ctx) do
+    id = oid(ctx, "a")
+
+    ask =
+      a
+      |> Map.take(~w(kind takeaway body options questions allow_partial recommended evidence irreversible_class
+                     blocking meanwhile allow_free_text supersedes unblocks reversible files risk))
+      |> Map.merge(%{"id" => id, "node" => ctx.session, "session" => ctx.session, "status" => "open", "created_at" => ctx.ts})
+      |> Map.put_new("kind", "question")
+      |> Map.put_new("blocking", true)
+
+    events = [ev(ctx, 0, "ask.created", ask, a["takeaway"])]
+
+    events =
+      if a["supersedes"] && open_ask?(ctx, a["supersedes"]),
+        do: [ev(ctx, 1, "ask.cancelled", %{"ask" => a["supersedes"], "reason" => "superseded by #{id}"}) | events],
+        else: events
+
+    blocking = ask["blocking"] != false
+
+    ok(events, "Ask #{id} is open#{if blocking, do: " (blocking): end your turn; the answer arrives as a message", else: "; carry on meanwhile"}.",
+       %{"ask" => id, "blocking" => blocking})
+  end
+
+  # R25 (asks.ts validateAsk/create): open-ask cap, question cap, agent irreversible classes
+  @agent_irreversible ~w(data_delete publish upload)
+  @reserved_irreversible %{"build_spec" => "hub_spec", "fix_diff" => "hub_fix", "treevee_launch" => "hub_treevee",
+    "access" => "hub_access_request", "action" => "hub_action", "gate" => "the guard", "start" => "hub_spawn"}
+  def max_open_asks, do: 6
+  def max_questions, do: 8
+
+  def ask_errors(a, ctx) do
+    irr = a["irreversible_class"]
+    open = Db.where(ctx.proj, "asks", &(&1["session"] == ctx.session and &1["status"] == "open")) |> length()
+    qs = a["questions"]
+    [
+      open >= max_open_asks() && "too_many_open_asks: resolve or cancel some (hub_ask_cancel)",
+      is_binary(irr) and Map.has_key?(@reserved_irreversible, irr) && "irreversible_class: #{irr} asks are created by #{@reserved_irreversible[irr]}",
+      is_binary(irr) and not Map.has_key?(@reserved_irreversible, irr) and irr not in @agent_irreversible && "irreversible_class: unknown class #{irr}",
+      a["action"] != nil and irr not in @agent_irreversible && "action: only for data_delete, publish or upload",
+      qs != nil and not is_list(qs) && "questions: an array of {id, question, options[], recommended?}",
+      is_list(qs) and (length(qs) < 1 or length(qs) > max_questions()) && "questions: give 1-#{max_questions()} questions",
+      qs != nil and is_binary(irr) && "questions: an irreversible_class ask is a single question"
+    ]
+    |> Enum.filter(&is_binary/1)
+  end
+
 
   # Inside ToolHandler.run the command is stored in the same group commit as the tool's events
   # and pushed after it (one fsync instead of two serial ones). Elsewhere: EdgeCore.command.

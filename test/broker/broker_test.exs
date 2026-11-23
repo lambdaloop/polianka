@@ -94,6 +94,7 @@ defmodule Polianka.BrokerTest do
              })
   end
 
+  @tag :bwrap
   test "standing grant short-circuits and runs", ctx do
     w = work(ctx)
 
@@ -109,6 +110,7 @@ defmodule Polianka.BrokerTest do
     assert {:run, _} = Broker.request(b, "s", %{argv: ["sbatch", "x"], cwd: w, class: "jobs"})
   end
 
+  @tag :bwrap
   test "approve twice runs once; deny never runs", ctx do
     b = start(ctx)
     w = work(ctx)
@@ -138,6 +140,7 @@ defmodule Polianka.BrokerTest do
     assert File.read!(log) == "x\n"
   end
 
+  @tag :bwrap
   test "bwrap confinement: listed file deletable, sibling not", ctx do
     b = start(ctx)
     w = work(ctx)
@@ -172,6 +175,7 @@ defmodule Polianka.BrokerTest do
     refute File.exists?(gone)
   end
 
+  @tag :bwrap
   test "timeout kills the process group", ctx do
     b = start(ctx, timeout_ms: 700)
     w = work(ctx)
@@ -244,6 +248,7 @@ defmodule Polianka.BrokerTest do
            ]
   end
 
+  @tag :bwrap
   test "topic24 creates a grant per class; later matching requests run without a card", ctx do
     {:ok, ag} = Agent.start_link(fn -> [] end)
     me = self()
@@ -318,6 +323,7 @@ defmodule Polianka.BrokerTest do
     assert {:run, _} = Broker.request(b, "s", %{argv: ["true"], cwd: w, class: "jobs"})
   end
 
+  @tag :bwrap
   test "identical pending requests attach to one card and run once", ctx do
     b = start(ctx)
     w = work(ctx)
@@ -337,6 +343,7 @@ defmodule Polianka.BrokerTest do
     assert id3 != id
   end
 
+  @tag :bwrap
   test "publish run: ~/.ssh read-only, writable seeded known_hosts, private /tmp", ctx do
     home = Path.join(ctx.tmp_dir, "home")
     File.mkdir_p!(Path.join(home, ".ssh"))
@@ -369,6 +376,7 @@ defmodule Polianka.BrokerTest do
     assert File.read!(Path.join([home, ".ssh", "known_hosts"])) == "seed\n"
   end
 
+  @tag :bwrap
   test "events: requested, approved, ran, denied with the ask id", ctx do
     b = ev(ctx)
     w = work(ctx)
@@ -387,6 +395,7 @@ defmodule Polianka.BrokerTest do
     assert_receive {:ev, "broker.denied", %{id: ^id2}}
   end
 
+  @tag :bwrap
   test "data_delete: symlinks refused, siblings of a listed file cannot be removed or renamed",
        ctx do
     b = start(ctx)

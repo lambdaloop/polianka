@@ -239,40 +239,6 @@ defmodule Polianka.EdgeLink.Core do
     {:reply, reply, st}
   end
 
-  # The same batch for a connection's socket process, which must go on serving its other frames
-  # (tool_req, tool_res pushes, pings) while the store commits: the ack is pushed when done.
-  def handle_cast({:events, edge, items, reply_to}, st) do
-    {reply, st} = ingest(edge, items, st)
-
-    case reply do
-      {:ok, a, nacks} -> send(reply_to, {:edge_push, %{"t" => "ack", "seq" => a, "nacks" => nacks}})
-      _ -> :ok
-    end
-
-    {:noreply, st}
-  end
-
-  defp ingest(edge, items, st) do
-    case last_seq(st, edge) do
-      {:error, e} ->
-        {{:error, {:store, e}}, st}
-
-      {:ok, last, st} ->
-        note_blobs(st, edge, items, last)
-        {new_last, nacks} = apply_items(Enum.sort_by(items, & &1["seq"]), edge, last, st)
-        st =
-          if new_last != last do
-            :ok = EventStore.meta_put(st.store, "edge_seq:" <> edge, Integer.to_string(new_last))
-            %{st | seqs: Map.put(st.seqs, edge, new_last)}
-          else
-            st
-          end
-        {{:ok, new_last, nacks}, st}
-    end
-  rescue
-    e in MatchError -> {{:error, Exception.message(e)}, st}
-  end
-
   def handle_call({:command, edge, idem, cmd, ttl}, _f, st) do
     case EventStore.entity_get(st.store, "edge_cmd", idem) do
       %{} = c -> {:reply, {:ok, c["status"]}, st}
@@ -350,7 +316,41 @@ defmodule Polianka.EdgeLink.Core do
     end
   end
 
+  defp ingest(edge, items, st) do
+    case last_seq(st, edge) do
+      {:error, e} ->
+        {{:error, {:store, e}}, st}
+
+      {:ok, last, st} ->
+        note_blobs(st, edge, items, last)
+        {new_last, nacks} = apply_items(Enum.sort_by(items, & &1["seq"]), edge, last, st)
+        st =
+          if new_last != last do
+            :ok = EventStore.meta_put(st.store, "edge_seq:" <> edge, Integer.to_string(new_last))
+            %{st | seqs: Map.put(st.seqs, edge, new_last)}
+          else
+            st
+          end
+        {{:ok, new_last, nacks}, st}
+    end
+  rescue
+    e in MatchError -> {{:error, Exception.message(e)}, st}
+  end
+
   @impl true
+  # The same batch for a connection's socket process, which must go on serving its other frames
+  # (tool_req, tool_res pushes, pings) while the store commits: the ack is pushed when done.
+  def handle_cast({:events, edge, items, reply_to}, st) do
+    {reply, st} = ingest(edge, items, st)
+
+    case reply do
+      {:ok, a, nacks} -> send(reply_to, {:edge_push, %{"t" => "ack", "seq" => a, "nacks" => nacks}})
+      _ -> :ok
+    end
+
+    {:noreply, st}
+  end
+
   def handle_cast({:blob_reply, edge, %{"sha256" => sha, "ref" => ref} = f}, st) do
     case st.blobs[sha] do
       %{ref: ^ref, edge: ^edge} ->
