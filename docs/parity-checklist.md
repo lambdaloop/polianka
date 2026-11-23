@@ -212,9 +212,9 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 25 | Pages | Sandbox page | missing | hub-pages | done 949a8e3 (routes via /tmp/pagesa-glue.diff) |
 | 27 | Pages | Archive list (archived topics/sessions, unarchive) | partial | hub-pages | done 382bacb (topics) |
 | 28 | Pages | Subagents page | partial | hub-pages | done 6a8d335: /t/:tid/subagents SubagentsLive (test/web/pages_c_test.exs) |
-| 29 | Pages | Tool output full view | partial | hub-pages | open: no route (probe d8bbdc8) |
+| 29 | Pages | Tool output full view | done 2bd7c1d | hub-pages | GET /frag/toolcall/:nid/*eid uncapped (?full=1 re-pull not ported: no transcript_pull in core) |
 | 30 | Pages | Diff view /diff | partial | hub-pages | done 1579020 (routes in /tmp/pagesb-glue.diff) |
-| 31 | Pages | Markdown blob view /md/{sha} | missing | hub-pages | open: no route (probe d8bbdc8) |
+| 31 | Pages | Markdown blob view /md/{sha} | done 2bd7c1d | hub-pages | page with toc; ?vs diff via /diff/:sha |
 | 33 | Pages | Offline page | missing | hub-pages | done 80d1a40 (main) |
 | 34 | Pages | Admin ops /admin/* | partial | hub-pages | done 6a8d335: /admin AdminLive: hosts add/revoke, pairings, users, backup, sign-out-all; global_hold/setup_code/set_password/rebuild not ported (drop list / TS-owned users) |
 | 37 | Pages | Mode sheet, ideas, cycles, prompts | missing | hub-pages | done 6a8d335 (prompts: /prompts, /prompts/:hash PromptsLive); dropped: mode sheet, ideas, cycles (codegen/drop.exs §4.2) |
@@ -236,7 +236,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 87 | Composer | Optimistic pending bubbles + Retry/Resend kept | partial | hub-session | done 6d2c335 |
 | 90 | Composer | Command chips | missing | hub-session | done e163507 |
 | 94 | Cards | Ask withdraw | missing | hub-session | done 7b4d247 |
-| 98 | Cards | Grant ask cards (allow once/standing) | partial | hub-session | partial 7b4d247: revoke on grant line; allow once/standing ask card needs grant-ask event shape |
+| 98 | Cards | Grant ask cards (allow once/standing) | done 2bd7c1d | hub-session | partial 7b4d247: revoke on grant line; allow once/standing ask card needs grant-ask event shape |
 | 99 | Cards | Assumption keep/override | missing | hub-session | done 7b4d247 |
 | 100 | Cards | Intent resolve | missing | hub-session | done 7b4d247 |
 | 101 | Cards | Recovery latest/apply | missing | hub-session | left: no recovery briefing/apply in core |
@@ -254,7 +254,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | 125 | PWA | Service worker app-shell + page cache | missing | hub-session | done 7b4d247 (glue: router) |
 | 126 | Notifications | Tab title / favicon badge for needs-you | partial | hub-session | done 7b4d247 |
 | 130 | Realtime | Reconnect + replay without loss | partial | hub-session | done 6d2c335 (live text replay + pending restore) |
-| 132 | Realtime | Multi-tab shared SSE | partial | hub-session | n/a: one LiveView socket per tab by design; LiveText shares one upstream subscription per session (6d2c335) |
+| 132 | Realtime | Multi-tab shared SSE | dropped: obsolete under LiveView (one socket per tab by design; upstream shared) | hub-session | n/a: one LiveView socket per tab by design; LiveText shares one upstream subscription per session (6d2c335) |
 | 137 | API | /api tree/topics/nodes/feed/transcript/inbox/asks JSON | missing | hub-pages | done ed2d15b |
 | 139 | API | /metrics (prometheus) | partial | hub-pages | done ed2d15b |
 | 142 | API | Hosts add/delete HTTP | missing | hub-pages | done ed2d15b |
@@ -272,7 +272,7 @@ Order: top 5 robustness (lanes p10-*) → blockers → visible → minor.
 | H41 | Deleting newest topic broke rowid monotonicity, kept ingesting its frames | partial | hub-session | done bdacb63 + glue ext_socket 4006 |
 | H42 | Malformed numbers gave 500 instead of 400 | partial | hub-session | done bdacb63 + glue components cap |
 | H52 | Composer image thumbnail did not resolve (JPEG copy dropped) | partial | hub-session | done bdacb63 |
-| H56 | Details did not close menu; any topic id relayed a post | partial | hub-session | glue tools.ex to_topic; no Details menu item (n/a) |
+| H56 | Details did not close menu; any topic id relayed a post | done 2bd7c1d (to_topic only when true, tested; no Details menu item) | hub-session | glue tools.ex to_topic; no Details menu item (n/a) |
 
 ## Hub robustness (robustness.md)
 
