@@ -215,6 +215,14 @@ defmodule PoliankaWeb.SessionLiveTest do
     refute html =~ ~s(phx-value-answer="edit")
   end
 
+  test "action cards render a button for every option (approve, always-allow, reject)" do
+    ids = ~w(approve grant_session grant_24h grant_topic grant_all_24h grant_all_7d grant_all_topic reject)
+    a = %{"id" => "a2", "takeaway" => "Run deploy?", "irreversible_class" => "action", "status" => "open",
+          "options" => Enum.map(ids, &%{"id" => &1, "label" => &1, "consequence" => "c"})}
+    html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.ask_card/1, a: a)
+    for id <- ids, do: assert(html =~ ~s(phx-value-answer="#{id}"), id)
+  end
+
   test "static assets are served", %{conn: conn} do
     for path <- ~w(/static/core.css /static/app.js /assets/phoenix/phoenix.min.js /assets/lv/phoenix_live_view.min.js) do
       assert get(conn, path).status == 200, path
