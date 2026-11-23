@@ -504,7 +504,9 @@ defmodule Polianka.EdgeLink.Native.Turn do
         model = ev["model"] || t.model
         if model, do: add_usage(%{t | cost: Cost.observe(t.cost, ev, ev["provider"] || t.provider, model)}, t.cost), else: t
       # a refused request ("Already processing a message") is not the running turn's error
-      "error" -> if t.active and ev["message"] != "Already processing a message", do: %{t | error: to_string(ev["message"] || "error")}, else: t
+      # nor is the daemon refusing a late tool_result (a callback that outlived jcode's 120 s
+      # timeout, e.g. across a hot-load): the agent already got the timeout as the tool's error
+      "error" -> if t.active and not request_error?(ev), do: %{t | error: to_string(ev["message"] || "error")}, else: t
       "text_done" -> if is_binary(ev["text"]) and ev["text"] != "", do: %{t | last_text: ev["text"]}, else: t
       _ -> t
     end
@@ -572,6 +574,12 @@ defmodule Polianka.EdgeLink.Native.Turn do
 
   defp start(t, now),
     do: %{t | active: true, started_ms: now, tools: MapSet.new(), error: nil, cost_at_start: t.cost.total, tokens_at_start: t.cost.tokens}
+
+  @request_errors ["Already processing a message", "Unknown or expired SDK tool call",
+                   "SDK tool call belongs to another owner or session", "SDK tool call was cancelled"]
+  @doc "An error frame that refuses one of our requests (a send or a tool_result), not the turn's own failure."
+  def request_error?(%{"message" => m}) when is_binary(m), do: Enum.any?(@request_errors, &String.starts_with?(m, &1))
+  def request_error?(_), do: false
 
   @doc "`{summary, t}` for a turn end frame (`turn_done`, `turn_stopped`, `turn_failed`)."
   def finish(%__MODULE__{} = t, %{"ev" => kind} = ev, now \\ System.monotonic_time(:millisecond)) do

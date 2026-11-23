@@ -106,4 +106,15 @@ defmodule Polianka.EdgeLink.NativeTurnTest do
     [e] = Native.entries(link(%{"ev" => "text_done", "id" => "j:td:1", "sid" => "s_1", "text" => "hi", "usage" => u}))
     assert e["kind"] == "assistant_text" and e["usage"]["cache_read"] == 1900
   end
+
+  test "a daemon refusing a late tool_result does not fail the running turn" do
+    t =
+      Turn.new(model: "claude-opus-5-5")
+      |> Turn.observe(%{"ev" => "message_accepted"}, 1_000)
+      |> Turn.observe(%{"ev" => "error", "reply_to" => nil, "message" => "Unknown or expired SDK tool call"}, 1_100)
+      |> Turn.observe(%{"ev" => "error", "message" => "Already processing a message"}, 1_200)
+    {s, _} = Turn.finish(t, %{"ev" => "turn_done"}, 2_000)
+    assert s["outcome"] == "done"
+    refute Map.has_key?(s, "error")
+  end
 end

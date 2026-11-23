@@ -1079,13 +1079,12 @@ defmodule Polianka.Session.Server do
 
   # error reply to our send_message: release the caller
   defp frame(%{"ev" => "error", "reply_to" => _} = ev, :working, d) do
-    case :queue.out(d.accept_q) do
-      {{:value, from}, q} ->
-        :gen_statem.reply(from, {:error, ev["message"]})
-        d = %{d | accept_q: q}
-        write_state(d, :idle)
-        {:next_state, :idle, d}
-      {:empty, _} -> {:keep_state, fanout(d, ev)}
+    if Polianka.EdgeLink.Native.Turn.request_error?(ev) and ev["message"] != "Already processing a message" do
+      require Logger
+      Logger.warning("session #{d.id}: daemon refused a tool result: #{ev["message"]}")
+      {:keep_state, d}
+    else
+      working_error(ev, d)
     end
   end
 
@@ -2040,4 +2039,15 @@ defmodule Polianka.Session.Server do
     _ -> :error
   end
   def write_tools(_, _, _), do: :ok
+
+  defp working_error(ev, d) do
+    case :queue.out(d.accept_q) do
+      {{:value, from}, q} ->
+        :gen_statem.reply(from, {:error, ev["message"]})
+        d = %{d | accept_q: q}
+        write_state(d, :idle)
+        {:next_state, :idle, d}
+      {:empty, _} -> {:keep_state, fanout(d, ev)}
+    end
+  end
 end
