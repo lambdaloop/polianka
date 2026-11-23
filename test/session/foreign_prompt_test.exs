@@ -35,4 +35,26 @@ defmodule Polianka.Session.ForeignPromptTest do
     assert users() == []
     assert d1.own_sent == []
   end
+
+  test "the complete gate's last_human: only Lili's typed rows, never agent messages or harness notices" do
+    msgs = h([{"user", "go"}, {"assistant", "a"}])
+    d1 = Server.foreign_users(d(), msgs)
+    [_] = users()
+    row = "[2026-11-23T01:12:34.000Z] mark stuff done\n<system-reminder>ctx</system-reminder>"
+    d2 = Server.foreign_users(d1, msgs ++ h([{"user", row}]))
+    assert [%{"actor" => "human", "via" => "tui"}] = users()
+    assert %{"text" => "mark stuff done"} = d2.last_human
+    noise = [
+      ~s{[polianka] message from kid (reply with hub_send to "kid"):\nall green},
+      "[from kid] all green",
+      "[Background Task Completed]\nTask: abc (bash)",
+      "<system-reminder>only a reminder</system-reminder>",
+      "Agent kid finished their work and is ready for more."
+    ]
+    d3 = Server.foreign_users(d2, msgs ++ h([{"user", row}]) ++ Enum.map(noise, &{"user", &1}) |> h_keep())
+    assert users() == []
+    assert %{"text" => "mark stuff done"} = d3.last_human
+  end
+
+  defp h_keep(list), do: Enum.map(list, fn {r, c} -> %{"role" => r, "content" => c}; m -> m end)
 end

@@ -50,7 +50,10 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
     assert r["ok"], inspect(r)
     assert_receive {:pushed, %{"t" => "cmd", "cmd" => %{"op" => "rpc", "session" => ^kid, "actor" => "agent", "rpc" => %{"type" => "follow_up", "message" => m}}}}
     assert m =~ "please rebase"
-    assert m =~ "[from "
+    # a notice, never a user prompt: jcode's TUI renders "[polianka] ..." as one dim row
+    assert String.starts_with?(m, "[polianka] message from ")
+    assert m1 = PoliankaWeb.SessionLive.Notes.harness_view(m)
+    assert %{kind: :minor, k: "msg"} = m1
     # a resent tool call (same req id) is not delivered twice
     assert call(h, 2, "hub_send", %{"to" => "kid", "text" => "please rebase"}, @root)["ok"]
     refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
@@ -61,7 +64,7 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
     kid = "s_" <> String.downcase(req(1))
     assert call(h, 3, "contact_parent", %{"reason" => "done", "message" => "built it"}, kid)["ok"]
     assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"type" => "follow_up", "message" => m}}}}
-    assert m =~ "report from kid (done)"
+    assert String.starts_with?(m, "[polianka] report from kid (done)")
     assert m =~ "built it"
     assert call(h, 4, "contact_parent", %{"reason" => "message", "message" => "which branch?"}, kid)["ok"]
     assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"message" => m2}}}}

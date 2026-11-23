@@ -426,7 +426,8 @@ defmodule Polianka.Core.ToolHandler.Tools do
         me = Db.get(ctx.proj, "sessions", ctx.session)
         from = (me && (me["name"] || me["id"])) || ctx.session
         anc = ancestor?(ctx, ctx.session, to["id"])
-        msg = "[from #{from}#{if anc, do: "", else: "; reply with hub_send to \"#{from}\""}] #{text}"
+        # "[polianka]" marks it as a notice, not Lili's prompt: jcode's TUI shows one dim ◈ row and the hub folds it
+        msg = "[polianka] message from #{from}#{if anc, do: "", else: " (reply with hub_send to \"#{from}\")"}:\n#{text}"
         as = if a["as"] == "steer", do: "steer", else: "follow_up"
         case deliver(ctx, to["id"], as, msg) do
           {:ok, how} ->
@@ -1300,7 +1301,13 @@ defmodule Polianka.Core.ToolHandler.Tools do
     case ctx[:last_human] do
       %{"text" => t} = h when is_binary(t) ->
         settled = ctx[:last_settled_at]
-        fresh = settled == nil or h["at"] == nil or to_string(h["at"]) >= to_string(settled)
+        at = h["at"]
+        # epoch ms from Session.Server (numeric compare); ISO strings compare as text
+        fresh = cond do
+          is_integer(at) and is_integer(settled) -> at >= settled
+          is_binary(at) and is_binary(settled) -> at >= settled
+          true -> true
+        end
         fresh and Regex.match?(re, t)
       _ -> false
     end

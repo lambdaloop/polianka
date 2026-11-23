@@ -106,6 +106,13 @@ defmodule Polianka.Core.ToolHandler.LifecycleTest do
     assert_receive {:pushed, %{"cmd" => %{"op" => "resume", "session" => ^kid, "reason" => "reopened"}}}
   end
 
+  test "complete gate compares epoch-ms timestamps numerically", %{h: h} do
+    child(h)
+    r = call(h, 2, "hub_session", %{"op" => "complete", "name" => "kid"}, @root,
+             %{"last_human" => %{"text" => "mark stuff done", "at" => 10_000}, "last_settled_at" => 9_999})
+    assert r["ok"], inspect(r)
+  end
+
   test "hub_session archive is manager only and validates op", %{h: h} do
     kid = child(h)
     refute call(h, 2, "hub_session", %{"op" => "archive", "name" => "kid"}, kid, @human)["ok"]

@@ -62,6 +62,10 @@ defmodule Polianka.Session.Server do
               sandbox: nil, tool_in: %{}
   end
 
+  # the tools whose gate reads Lili's latest words (last_human): run after a history read
+  @adopt_resume "[polianka] Your session moved to the Elixir hub. Your last turn ended without a reply (it failed or was cut off); continue where you left off."
+  @human_gated ~w(hub_session hub_delegate)
+
   # ------------------------------------------------------------ API
 
   def child_spec(opts),
@@ -857,10 +861,15 @@ defmodule Polianka.Session.Server do
   end
 
   defp frame(%{"ev" => "tool_call", "call_id" => cid, "name" => name} = ev, _st, d) do
-    if Polianka.Tools.Defs.get(name) do
-      {:keep_state, run_custom(d, cid, name, ev["input"])}
-    else
-      unknown_tool(d, cid, name)
+    cond do
+      Polianka.Tools.Defs.get(name) == nil -> unknown_tool(d, cid, name)
+      # gates on Lili's latest words: read the history first, a TUI prompt typed mid-turn counts (TS ensureHuman)
+      name in @human_gated ->
+        d2 = if Map.get(d, :hist_req) == nil, do: request_history(d), else: d
+        if Map.get(d2, :hist_req) != nil,
+          do: {:keep_state, Map.update(d2, :gated, [{cid, name, ev["input"]}], &(&1 ++ [{cid, name, ev["input"]}]))},
+          else: {:keep_state, run_custom(d2, cid, name, ev["input"])}
+      true -> {:keep_state, run_custom(d, cid, name, ev["input"])}
     end
   end
 
@@ -994,13 +1003,13 @@ defmodule Polianka.Session.Server do
   defp frame(%{"ev" => "frame_dropped", "reply_to" => r} = ev, st, d) when r != nil do
     cond do
       r == Map.get(d, :recover_req) -> frame(%{ev | "ev" => "error"}, st, d)
-      r == Map.get(d, :hist_req) -> {:keep_state, Map.put(d, :hist_req, nil)}
+      r == Map.get(d, :hist_req) -> {:keep_state, d |> Map.put(:hist_req, nil) |> run_gated()}
       true -> {:keep_state, d}
     end
   end
   defp frame(%{"ev" => "frame_dropped"}, _st, d), do: {:keep_state, d}
   defp frame(%{"ev" => "history", "reply_to" => r} = ev, _st, d) when r != nil do
-    if r == Map.get(d, :hist_req), do: {:keep_state, foreign_users(Map.put(d, :hist_req, nil), ev["messages"] || [])}, else: {:keep_state, d}
+    if r == Map.get(d, :hist_req), do: {:keep_state, foreign_users(Map.put(d, :hist_req, nil), ev["messages"] || []) |> run_gated()}, else: {:keep_state, d}
   end
   defp frame(%{"reply_to" => _}, _st, d), do: {:keep_state, d}
   defp frame(ev, _st, d), do: {:keep_state, fanout(d, ev)}
@@ -1241,7 +1250,6 @@ defmodule Polianka.Session.Server do
   end
   defp foreign_activity(d, _ev, _st), do: d
 
-  @adopt_resume "[polianka] Your session moved to the Elixir hub. Your last turn ended without a reply (it failed or was cut off); continue where you left off."
 
   # once per adopted session: read its history and resume a turn the TS host left unanswered
   @doc false
@@ -1282,6 +1290,24 @@ defmodule Polianka.Session.Server do
   end
   defp request_history(d), do: d
 
+  # gated tool calls waiting on the history read run now, in order
+  defp run_gated(d) do
+    {calls, d} = Map.pop(d, :gated, [])
+    Enum.reduce(calls, d, fn {cid, name, input}, acc -> run_custom(acc, cid, name, input) end)
+  end
+
+  @doc false
+  # A history user row that is machine input, never Lili typing: agent deliveries and polianka
+  # notices ("[polianka] ...", "[from x] ..."), jcode background-task / swarm notices, and rows
+  # that are only system-reminder blocks.
+  def harness_row?(t) do
+    n = Polianka.Tools.HumanInput.norm(t)
+    n == "" or String.starts_with?(n, ["[polianka", "[from ", "[Background Task", "**Background task**",
+      "🐝 **Swarm", "[lane updated by coordinator]", "trace: "]) or
+      Regex.match?(~r/^Agent \S+ finished their work/, n) or
+      Regex.match?(~r/^(DM|Broadcast|Message) from \S+( in \S+)?:/, n)
+  end
+
   @doc false
   # User prompts in a jcode history that this server did not send. Only prompts after the last
   # seen index count; with no baseline yet, only the newest one (the prompt of this turn).
@@ -1298,16 +1324,20 @@ defmodule Polianka.Session.Server do
       case Polianka.Tools.HumanInput.classify(own, t) do
         {:own, own} -> {d, own}
         {:human, _} ->
+          if harness_row?(t), do: {d, own}, else: human_row(d, i, t, own)
+      end
+    end)
+    d |> Map.put(:own_sent, own) |> Map.put(:hist_seen, length(msgs))
+  end
+
+  defp human_row(d, i, t, own) do
         h = :crypto.hash(:sha256, t) |> Base.encode16(case: :lower) |> binary_part(0, 8)
         # typed by the human at a TUI: credit it like a hub prompt (human-input gates read last_human)
-        d = d |> Map.put(:turn_actor, "human") |> Map.put(:last_human, %{"text" => t, "at" => System.system_time(:millisecond)})
+        d = d |> Map.put(:turn_actor, "human") |> Map.put(:last_human, %{"text" => Polianka.Tools.HumanInput.norm(t), "at" => System.system_time(:millisecond)})
         ev = %{"ev" => "user", "id" => "#{d.jsid}:user:hist:#{i}:#{h}", "session_id" => d.jsid, "text" => t, "via" => "tui", "actor" => "human"}
         # the prompt came before the turn's first event, not when the history reply arrived
         ev = case Map.get(d, :foreign_turn_at) do at when is_binary(at) -> Map.put(ev, "ts", at); _ -> ev end
         {fanout(d, ev), own}
-      end
-    end)
-    d |> Map.put(:own_sent, own) |> Map.put(:hist_seen, length(msgs))
   end
 
   # Collect a tool call's name and input (tool_start / tool_input_delta / tool_call) for tool_done.
