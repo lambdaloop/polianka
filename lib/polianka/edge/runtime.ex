@@ -184,6 +184,13 @@ defmodule Polianka.Edge.Runtime do
 
   def handle_call({:cmd, _}, _f, st), do: {:reply, err("bad command"), st}
 
+  def handle_call({:studio_checkpoint, sid}, _f, st) do
+    case studio_cwd(st, sid) do
+      cwd when is_binary(cwd) -> {:reply, {:snap, cwd}, update(st, sid, %{"studio_open" => "pending"})}
+      _ -> {:reply, :none, st}
+    end
+  end
+
   # a synchronous rpc (model catalog, model / thinking switch) runs in the caller: the session to ask
   def handle_call({:live_session, cmd}, _f, st) do
     sid = sid(cmd)
@@ -368,7 +375,6 @@ defmodule Polianka.Edge.Runtime do
   def handle_cast({:review_settled, sid, outcome}, st), do: {:noreply, review_settled(st, sid, outcome)}
   # C17 (TS children.ts agent_start): the session ran a turn; a lost session can no longer restart afresh
   def handle_cast({:turn_started, sid}, st) do
-    st = studio_begin(st, sid)
     case st.sessions[sid] do
       %{"first_turn_at" => t} when is_binary(t) -> {:noreply, st}
       %{} -> {:noreply, update(st, sid, %{"first_turn_at" => DateTime.utc_now() |> DateTime.to_iso8601()})}
@@ -382,7 +388,13 @@ defmodule Polianka.Edge.Runtime do
     studio_turn_ended(sid, st)
   end
 
-  def handle_cast({:studio_opened, sid, open}, st), do: {:noreply, update(st, sid, %{"studio_open" => open})}
+  # the snapshot of a checkpoint asked for at the first edit; dropped when that turn already ended
+  def handle_cast({:studio_opened, sid, open}, st) do
+    case st.sessions[sid] do
+      %{"studio_open" => "pending"} -> {:noreply, update(st, sid, %{"studio_open" => open})}
+      _ -> {:noreply, st}
+    end
+  end
 
   # C39 (TS children.refreshWork): what lives only in the host (running jobs / sub-agents), kept in the registry
   def handle_cast({:work, sid, rt}, st) do
@@ -1084,6 +1096,35 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # C29 (TS root.ts studio_undo / studiort.ts undo): Lili undoes a studio session's last turn
+  defp apply_cmd("studio_undo", c, st) do
+    a = c["args"] || %{}
+    sid = a["node"] || sid(c)
+    case st.sessions[sid] do
+      %{"cwd" => cwd} = s when is_binary(cwd) ->
+        cond do
+          not studio?(s) -> {err("refused: not a studio session"), st}
+          s["studio_open"] != nil -> {err("refused: busy: the session is mid-turn; undo once the turn ends"), st}
+          true ->
+            case (try do Polianka.Studio.Turns.undo(cwd, sid, force: a["force"] == true) rescue e -> {:error, "git_failed", Exception.message(e)} end) do
+              {:error, code, msg} -> {err("#{if code == "not_found", do: "invalid_args", else: "refused"}: #{code}: #{msg}"), st}
+              {:ok, r} ->
+                by = c["actor"] || "human"
+                name = s["name"] || sid
+                nf = length(r["restored"])
+                publish(st, s, "studio.turn", %{"op" => "undone", "node" => sid, "n" => r["n"], "files" => r["files"], "restored" => r["restored"],
+                  "commits_kept" => r["commits_kept"], "by" => by, "via" => c["via"], "takeaway" => "#{name}: turn #{r["n"]} undone (#{nf} file(s))"})
+                msg = "[polianka.studio_undo] Lili undid your turn #{r["n"]}: #{Enum.join(r["restored"], ", ")} #{if nf == 1, do: "is", else: "are"} back to the text before it." <>
+                  if(r["commits_kept"], do: " Your commit from that turn stays in history; the checkout now has the earlier text as uncommitted edits.", else: "") <> " Re-read before editing again."
+                m = mod(st)
+                if live?(st, sid), do: run(st, fn -> m.send_message(sid, msg) end)
+                {ok(Map.take(r, ["n", "commits_kept", "notes"]) |> Map.put("files", r["restored"])), st}
+            end
+        end
+      _ -> {err("studio_undo: unknown session #{inspect(sid)}"), st}
+    end
+  end
+
   defp apply_cmd(op, _c, st), do: {err("unknown op #{inspect(op)}"), st}
 
   defp wait_up(m, sid, every, deadline) do
@@ -1151,23 +1192,32 @@ defmodule Polianka.Edge.Runtime do
     :ok
   end
 
-  # C29: a studio session's turn opens a checkpoint (TS: before its first edit; here at turn start)
-  defp studio_begin(st, sid) do
+  @doc """
+  C29 (TS studiort.ts begin, children.ts tool_execution_start): before a studio session's first
+  bash/write/edit of a turn. Returns `{:snap, cwd}` once per turn (the caller snapshots with
+  `Polianka.Studio.Turns.begin/1` and reports it via `studio_opened/3` before the tool runs), else `:none`.
+  """
+  def studio_checkpoint(server \\ __MODULE__, sid) do
+    if GenServer.whereis(server), do: GenServer.call(server, {:studio_checkpoint, sid}, 5_000), else: :none
+  catch
+    :exit, _ -> :none
+  end
+
+  @doc "The checkpoint snapshot taken for `studio_checkpoint/2`."
+  def studio_opened(server \\ __MODULE__, sid, open) do
+    if GenServer.whereis(server), do: GenServer.cast(server, {:studio_opened, sid, open})
+    :ok
+  end
+
+  defp studio_cwd(st, sid) do
     case st.sessions[sid] do
       %{"cwd" => cwd, "role" => r} = s when is_binary(cwd) and r not in ["root", "manager"] ->
-        if (s["mode"] || get_in(s, ["spawn", "mode"])) == "studio" and s["studio_open"] == nil and st.o[:studio] != false do
-          me = self()
-          background(fn ->
-            try do
-              GenServer.cast(me, {:studio_opened, sid, Polianka.Studio.Turns.begin(cwd)})
-            rescue e -> Logger.warning("edge runtime: studio checkpoint #{sid}: #{Exception.message(e)}")
-            end
-          end)
-        end
-        st
-      _ -> st
+        if studio?(s) and s["studio_open"] == nil and st.o[:studio] != false, do: cwd
+      _ -> nil
     end
   end
+
+  defp studio?(s), do: (s["mode"] || get_in(s, ["spawn", "mode"])) == "studio"
 
   @doc "Turn-start signal from Session.Server (C17): records `first_turn_at` once."
   def turn_started(server \\ __MODULE__, sid) do
@@ -2721,6 +2771,7 @@ defmodule Polianka.Edge.Runtime do
           end
         end)
         {:noreply, update(st, sid, %{"studio_open" => nil})}
+      %{"studio_open" => "pending"} -> {:noreply, update(st, sid, %{"studio_open" => nil})}
       _ -> {:noreply, st}
     end
   end

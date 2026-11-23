@@ -89,6 +89,37 @@ defmodule Polianka.Edge.RuntimeTest do
     do: Map.merge(%{"op" => "spawn", "session" => sid, "topic" => "t1", "role" => "worker", "name" => "w",
                     "spawn" => %{"task" => "do it", "done_when" => "done"}}, extra)
 
+  test "C29: studio checkpoint at the first edit (once per turn), chip at turn end, studio_undo restores the files", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("st1", %{"mode" => "studio", "spawn" => %{"task" => "do it", "done_when" => "done", "mode" => "studio"}}))
+    assert_receive {:start, o}
+    repo = o[:cwd]
+    g = fn args -> {_, 0} = System.cmd("git", args, cd: repo, stderr_to_stdout: true) end
+    g.(["init", "-q"]); g.(["config", "user.email", "t@t"]); g.(["config", "user.name", "t"])
+    File.write!(Path.join(repo, "a.txt"), "one\n")
+    g.(["add", "a.txt"]); g.(["commit", "-qm", "init"])
+    Runtime.turn_started(rt, "st1")
+    _ = Runtime.sessions(rt)
+    # turn start alone takes no checkpoint: Lili's edits before the agent's first edit are not its turn
+    assert Runtime.sessions(rt)["st1"]["studio_open"] == nil
+    assert %{"before" => _} = Polianka.Session.Server.studio_checkpoint("st1", rt)
+    assert Polianka.Session.Server.studio_checkpoint("st1", rt) == nil
+    File.write!(Path.join(repo, "a.txt"), "one\ntwo\n")
+    File.write!(Path.join(repo, "b.txt"), "new\n")
+    assert %{"accepted" => false, "error" => "refused: busy" <> _} = Runtime.handle(rt, %{"op" => "studio_undo", "session" => "st1"})
+    Runtime.turn_ended(rt, "st1")
+    assert_receive {:pub, "st1", "t1", %{"type" => "studio.turn", "payload" => %{"op" => "changed", "n" => 1}}}, 5_000
+    _ = Runtime.sessions(rt)
+    File.write!(Path.join(repo, "b.txt"), "newer\n")
+    assert %{"accepted" => false, "error" => "refused: conflict" <> _} = Runtime.handle(rt, %{"op" => "studio_undo", "session" => "st1"})
+    assert %{"accepted" => true, "n" => 1, "files" => files} = Runtime.handle(rt, %{"op" => "studio_undo", "session" => "st1", "args" => %{"force" => true}})
+    assert Enum.sort(files) == ["a.txt", "b.txt"]
+    assert File.read!(Path.join(repo, "a.txt")) == "one\n" and not File.exists?(Path.join(repo, "b.txt"))
+    assert_receive {:pub, "st1", "t1", %{"type" => "studio.turn", "payload" => %{"op" => "undone", "restored" => _}}}
+    assert_receive {:fake, {:send_message, "st1", "[polianka.studio_undo] Lili undid your turn 1" <> _}}, 2_000
+    assert %{"accepted" => false, "error" => "invalid_args: not_found" <> _} = Runtime.handle(rt, %{"op" => "studio_undo", "session" => "st1"})
+  end
+
   test "C12: register_process adds a process node, reuses it by name+parent, process_status updates it", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("par"))

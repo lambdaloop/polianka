@@ -51,6 +51,7 @@ defmodule Polianka.Session.Server do
   @hold_gate "On hold, waiting for Lili. End your turn."
   @hold_tool "On hold. Wait for the manager to resume this session."
   @busy_reply "Already processing a message"
+  @studio_edit_tools ~w(bash write edit multiedit apply_patch patch ipython)
   @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change launch_failed compaction status subagent_reconcile guard_decision)
 
   defmodule Data do
@@ -937,16 +938,22 @@ defmodule Polianka.Session.Server do
   defp frame(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => cid, "input" => inp}, _st, d) do
     t0 = System.monotonic_time(:microsecond)
     {policy, cwd} = {d.policy, d.cwd}
+    studio? = inp["tool"] in @studio_edit_tools and Process.whereis(Polianka.Edge.Runtime) != nil
     case safe_decide(fn -> Guard.decide(policy, inp["tool"], inp["input"] || %{}, inp["cwd"] || cwd) end, true) do
-      {:check_tracked, path} ->
+      {:block, _} = dec -> {:keep_state, gate_reply(d, cid, t0, dec, :plain, gate_info(inp))}
+      dec when dec == :allow and not studio? -> {:keep_state, gate_reply(d, cid, t0, dec, :plain, gate_info(inp))}
+      dec ->
         me = self()
-        git = d.git
+        {git, id} = {d.git, d.id}
         Task.Supervisor.start_child(Polianka.Tasks, fn ->
-          dec = safe_decide(fn -> Guard.decide_tracked(policy, path, git_tracked(git, path)) end)
+          dec = case dec do
+            {:check_tracked, path} -> safe_decide(fn -> Guard.decide_tracked(policy, path, git_tracked(git, path)) end)
+            x -> x
+          end
+          if dec == :allow and studio?, do: studio_checkpoint(id)
           send(me, {:gate_done, cid, t0, dec, gate_info(inp)})
         end)
         {:keep_state, d}
-      dec -> {:keep_state, gate_reply(d, cid, t0, dec, :plain, gate_info(inp))}
     end
   end
 
@@ -1053,6 +1060,7 @@ defmodule Polianka.Session.Server do
     ev = ev |> Map.put_new("id", "#{d.jsid}:tool_done:#{cid}") |> put_tool(t)
     ev = if is_binary(ev["output"]), do: Map.update!(ev, "output", &Polianka.ContextRef.strip/1), else: ev
     if commit_call?(ev), do: note_commit(d)
+    spec_write_hook(d, ev)
     {:keep_state, fanout(%{d | tool_in: tin}, ev)}
   end
 
@@ -1544,6 +1552,36 @@ defmodule Polianka.Session.Server do
   end
   def commit_call?(_), do: false
 
+  @doc """
+  R46 (TS children.ts:1849 / root.ts:4228): paths a successful write/edit/multiedit/apply_patch
+  tool_done wrote; [] for any other or failed call.
+  """
+  def written_paths(%{"name" => n, "input" => i} = ev) when n in ~w(write edit multiedit) and is_map(i) do
+    if ev["error"], do: [], else: Enum.filter([i["file_path"] || i["path"]], &is_binary/1)
+  end
+  def written_paths(%{"name" => "apply_patch", "input" => i} = ev) do
+    patch = case i do
+      m when is_map(m) -> m["patch_text"] || m["patch"] || m["input"]
+      s -> s
+    end
+    if ev["error"] || not is_binary(patch), do: [],
+      else: Regex.scan(~r/^\*\*\* (?:Add|Update) File: (.+)$|^\+\+\+ (?:b\/)?(\S+)/m, patch)
+            |> Enum.map(fn m -> Enum.find(tl(m), &(&1 != "")) end) |> Enum.reject(&(&1 in [nil, "/dev/null"])) |> Enum.uniq()
+  end
+  def written_paths(_), do: []
+
+  # an agent write of dev/specs/*.md re-checks the spec's build gate (Files.on_agent_file_write)
+  defp spec_write_hook(d, ev) do
+    case Enum.filter(written_paths(ev), &String.contains?(&1, "specs/")) do
+      [] -> :ok
+      paths ->
+        repo = topic_folder(d.cwd)
+        ctx = default_ctx(d) |> Map.merge(%{repo: repo, send: fn sid, text -> send_message(sid, text) end})
+        if repo, do: Task.start(fn -> for p <- paths, do: Polianka.Tools.Files.on_agent_file_write(ctx, p, d.cwd) end)
+        :ok
+    end
+  end
+
   # HEAD of the session's checkout -> its report's commits block (reports.ts noteCommit)
   defp note_commit(d) do
     ctx = (d.tool_ctx || default_ctx(d)) |> Map.put(:call_id, "commit:#{System.unique_integer([:positive])}")
@@ -1822,6 +1860,23 @@ defmodule Polianka.Session.Server do
   end
 
   defp gate_info(_), do: %{}
+
+  # C29 (TS children.ts tool_execution_start -> studiort.begin): a studio session's first
+  # bash/write/edit of a turn checkpoints the working tree before the tool runs
+  @doc false
+  def studio_checkpoint(id, runtime \\ Polianka.Edge.Runtime) do
+    case Polianka.Edge.Runtime.studio_checkpoint(runtime, id) do
+      {:snap, cwd} ->
+        open = try do
+          Polianka.Studio.Turns.begin(cwd)
+        rescue
+          e -> Logger.warning("session #{id}: studio checkpoint: #{Exception.message(e)}"); nil
+        end
+        Polianka.Edge.Runtime.studio_opened(runtime, id, open)
+        open
+      _ -> nil
+    end
+  end
 
   @doc false
   # X7 (TS guardrt emitDecision / root holdOrReadOnly): a blocked gate call as a guard_decision link event
