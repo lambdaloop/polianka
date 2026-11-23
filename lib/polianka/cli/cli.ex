@@ -4,6 +4,7 @@ defmodule Polianka.CLI do
   it sends argv to the running edge node (`<release> rpc "Polianka.CLI.rpc(<base64 argv>)"`),
   and acts on the reply, so the TUI process is a plain jcode client and quitting it ends nothing.
 
+      polianka topic open [slug]     the folder's topic (created natively if new): exec the jcode TUI on its manager
       polianka topic [name]          start or resume the topic's manager session, exec jcode on it
       polianka attach <session>      attach jcode to any local session
       polianka attach <session> --host H   remote: ssh socket forward, then jcode
@@ -27,7 +28,8 @@ defmodule Polianka.CLI do
         a when is_list(a) -> {a, nil}
       end
 
-    IO.write(format(run(argv, nil, cwd)))
+    env = case b64 |> Base.decode64!() |> JSON.decode!() do %{"env" => %{} = e} -> e; _ -> %{} end
+    IO.write(format(run(argv, nil, cwd, env)))
   end
 
   def format({:exec, argv}), do: Enum.join(["exec" | argv], "\n") <> "\n"
@@ -35,14 +37,25 @@ defmodule Polianka.CLI do
   def format({:error, msg}), do: "error\n" <> msg <> "\n"
   def format({:error, msg, code}), do: "error #{code}\n" <> msg <> "\n"
 
-  def run(argv, api \\ nil, cwd \\ nil)
+  def run(argv, api \\ nil, cwd \\ nil, env \\ %{})
 
-  def run(["hub" | rest], _api, cwd), do: Polianka.CLI.Hub.run(rest, cwd)
+  def run(["hub" | rest], _api, cwd, _env), do: Polianka.CLI.Hub.run(rest, cwd)
 
-  def run(argv, api, _cwd) do
+  # TS-free polianka-jcode: open (or create) the topic of the caller's folder
+  def run(["topic", "open" | rest], _api, cwd, env) do
+    case Enum.reject(rest, &(&1 == "--headless")) do
+      [] -> Polianka.CLI.Open.run(nil, cwd, env, Application.get_env(:polianka, :cli_open, []))
+      [slug] -> Polianka.CLI.Open.run(slug, cwd, env, Application.get_env(:polianka, :cli_open, []))
+      _ -> {:error, usage()}
+    end
+  end
+
+  def run(argv, api, cwd, env) do
     api = api || Application.get_env(:polianka, :cli_sessions, Polianka.Sessions)
+    legacy? = Code.ensure_loaded?(api) and function_exported?(api, :ensure_manager, 1)
     case argv do
       ["topic", "new" | rest] -> new_topic(api, rest)
+      ["topic" | name] when not legacy? and length(name) <= 1 -> run(["topic", "open" | name], api, cwd, env)
       ["topic"] -> manager(api, nil)
       ["topic", name] -> manager(api, name)
       ["attach", sid] -> with {:ok, path} <- safe(fn -> api.socket_for(sid) end), do: {:exec, jcode(path)}
@@ -106,5 +119,5 @@ defmodule Polianka.CLI do
   defp table([]), do: "(no topics)"
   defp table(l), do: Enum.map_join(l, "\n", fn t -> "#{t[:id] || t["id"]}\t#{t[:state] || t["state"]}\t#{t[:title] || t["title"]}" end)
 
-  def usage, do: "usage: polianka topic [name] | topic new <name> [--host EDGE] | attach <session> [--host H] | topics | socket <session>"
+  def usage, do: "usage: polianka topic open [slug] | topic [name] | topic new <name> [--host EDGE] | attach <session> [--host H] | topics | socket <session>"
 end
