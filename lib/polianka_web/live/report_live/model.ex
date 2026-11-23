@@ -95,6 +95,7 @@ defmodule PoliankaWeb.ReportLive.Model do
     bcommits = Enum.flat_map(by.(["commits"]), &items/1)
     have = Enum.map_join(bcommits, " ", fn i -> if is_map(i), do: "#{i["sha"]} #{i["msg"]}", else: to_string(i) end)
     commits = bcommits ++ Enum.reject(commits0, fn c -> String.contains?(have, String.slice(c["sha"] || "", 0, 7)) or (c["msg"] && String.contains?(have, c["msg"])) end)
+    commits = for c <- commits, do: if(is_map(c), do: Map.put(c, "led", led_to(c, results)), else: %{"msg" => to_string(c), "led" => []})
     asks_by = Map.new(get(raw, :asks) || [], &{&1["id"], &1})
 
     decisions =
@@ -121,7 +122,7 @@ defmodule PoliankaWeb.ReportLive.Model do
     deploys = deploys(actions)
 
     chips = %{
-      "commits" => {"commits", length(commits)}, "deploys" => {"deploys", length(deploys)}, "asks" => {"asks", length(asks)},
+      "commits" => {"commits", Enum.count(commits, &(not is_map(&1)))}, "deploys" => {"deploys", length(deploys)}, "asks" => {"asks", length(asks)},
       "actions" => {"actions", length(actions)}, "reports" => {"reports to manager", Enum.count(fitems, &(&1.kind == "report"))},
       "assumptions" => {"assumptions", assumptions |> Enum.map(&length(items(&1))) |> Enum.sum()},
       "notdone" => {"not done", length(notdone)}, "now" => {"done when", if(dw != [], do: "#{n_dw_done}/#{length(dw)}", else: 0)},
@@ -547,6 +548,19 @@ defmodule PoliankaWeb.ReportLive.Model do
   end
 
   defp derived_commits(raw) do
+    git = PoliankaWeb.ReportLive.Git.commits(get(raw, :worktrees))
+    have = MapSet.new(git, &String.slice(&1["sha"], 0, 7))
+    git ++ Enum.reject(hub_commits(raw), &MapSet.member?(have, String.slice(&1["sha"] || "", 0, 7)))
+  end
+
+  @doc "Claims (result heads) whose provenance, detail or text names the commit's sha (7+ chars)."
+  def led_to(c, results) do
+    s7 = String.slice(to_string(c["sha"]), 0, 7)
+    if String.length(s7) < 7, do: [],
+      else: for(r <- results, String.contains?(inspect(Map.take(r, ~w(provenance detail claim evidence post_text))), s7), do: one(r["claim"]))
+  end
+
+  defp hub_commits(raw) do
     ws = for w <- get(raw, :worktrees) || [], w["last_commit_sha"], do: %{"sha" => w["last_commit_sha"], "msg" => "worktree #{w["name"]}", "at" => w["updated_at"]}
     gs = for g <- get(raw, :build_gates) || [], g["commit"], do: %{"sha" => g["commit"], "msg" => g["ref"], "at" => g["updated_at"]}
     Enum.uniq_by(ws ++ gs, &(String.slice(&1["sha"] || "", 0, 7)))

@@ -17,7 +17,7 @@ defmodule PoliankaWeb.ReportLive do
       socket
       |> assign(by: by, seen: Seen.get(nid, by), hist: nil, needs_error: nil)
       |> assign(nid: nid, load_error: nil, depth: 1, view: "cards", filter: "all", cap: "8", drawer: nil,
-        ev: MapSet.new(), exp: MapSet.new(), rows: MapSet.new(), figs_all: false, pop: nil, send_error: nil)
+        ev: MapSet.new(), exp: MapSet.new(), rows: MapSet.new(), figs_all: false, pop: nil, diff: nil, send_error: nil)
       |> Pages.assign_read(:report, :report, [nid], nil)
       |> derive()
 
@@ -67,6 +67,21 @@ defmodule PoliankaWeb.ReportLive do
     do: {:noreply, if(Enum.any?(pseq(s.assigns), &(&1.id == id)), do: assign(s, pop: id), else: s)}
 
   def handle_event("popclose", _, s), do: {:noreply, assign(s, pop: nil)}
+
+  # the diff popup of a Development row: the repo comes from the model, never from the client
+  def handle_event("diff", %{"sha" => sha}, s) do
+    c = Enum.find((s.assigns.m && s.assigns.m.commits) || [], &(is_map(&1) and &1["sha"] == sha))
+
+    d =
+      case c && PoliankaWeb.ReportLive.Git.show(c["repo"], sha) do
+        {:ok, d} -> Map.put(d, :msg, c["msg"])
+        _ -> %{sha: sha, msg: c && c["msg"], error: "This commit's diff isn't readable here (no repo on this machine, or the commit is gone)."}
+      end
+
+    {:noreply, assign(s, diff: d)}
+  end
+
+  def handle_event("undiff", _, s), do: {:noreply, assign(s, diff: nil)}
   def handle_event("popnav", %{"d" => d}, s), do: {:noreply, step(s, if(d in ["-1", -1], do: -1, else: 1))}
 
   def handle_event("popkey", %{"key" => k}, s) do
@@ -186,6 +201,7 @@ defmodule PoliankaWeb.ReportLive do
     <aside class="rp-chat" id="rp-chat" aria-label={"Chat with #{@name}"}><.chatbox chat={@chat} name={@name} rev={(@m && @m.rev) || 1} /><p :if={@send_error} class="small err">{@send_error}</p></aside>
     </div></div>
     <.popup seq={pseq(assigns)} pop={@pop} rows={@rows} />
+    <.diff_dlg diff={@diff} />
     </PoliankaWeb.Layouts.app>
     """
   end
@@ -227,6 +243,7 @@ defmodule PoliankaWeb.ReportLive do
     <section :if={@m.result} class="rp-b rp-res" aria-label="Result"><p class={["rp-result", @m.stale && "rp-stale"]}>{@m.result}<span :if={@m.stale && Model.et(@m.result_at)} class="rp-asof" title="Older than the newest claim or commit"> · as of {Model.et(@m.result_at)}</span></p></section>
     <p class="rp-fsub">{plural(@m.n_feed_posts, "post")} · {plural(@m.n_feed_results, "result")}{if @m.n_feed_reports > 0, do: " · #{plural(@m.n_feed_reports, "report")}"}{if @m.fallback, do: " · hub-listed: #{plural(length(@m.asks), "ask")} · #{plural(length(@m.actions), "action")} · #{plural(length(@m.commits), "commit")} · #{plural(length(@m.reported), "report")}"}<%= if @m.now && @live do %> · <span class={Model.any_chg?(@m, ["now"]) && "rp-chg"}>now: {@m.now.doing || "—"}{if @m.now.next, do: " · next: #{@m.now.next}"}</span><% end %></p>
     <.claims :if={Map.get(@m, :cl, []) != []} cl={@m.cl} />
+    <.dev :if={@m.commits != []} commits={@m.commits} />
     <section :if={@m.pinned != []} class="rp-keyres f-pins" aria-label="Key results"><div class="f-tl"><.pinrow :for={it <- @m.pinned} it={it} /></div></section>
     <section :if={@strip != []} class={["rp-b rp-figs", Model.any_chg?(@m, ["figure"]) && "rp-chg", @figs_all && "all"]} aria-label="Figures">
     <div class="rp-two"><%= for {f, i} <- Enum.with_index(@strip, 1) do %><figure class={["rp-fig", i > 2 && "rp-extra", !f.blob && "rp-chipfig"]}><%= cond do %><% f.blob -> %><a class="lb" data-lightbox href={"/blob/#{f.blob}/d/view1600"} data-full={"/blob/#{f.blob}"} data-caption={f.caption} target="_blank"><img onerror={miss_js()} loading={if i <= 2, do: "eager", else: "lazy"} decoding="async" src={"/blob/#{f.blob}/d/thumb480"} alt={f.caption} /></a><% f.file -> %><div class="rp-nofig small"><a href={"/blob/#{f.file}"} download>📎 {(f.attachment || f.caption || "file") |> String.split("/") |> List.last()}</a></div><% true -> %><div class="rp-nofig small muted">not uploaded · {(f.attachment || "no file") |> String.split("/") |> List.last()}</div><% end %><figcaption>{f.caption}<span :if={f.made_by} class="rp-madeby"> · {f.made_by}</span></figcaption></figure><% end %></div>
@@ -249,7 +266,6 @@ defmodule PoliankaWeb.ReportLive do
     <section :if={@m.now && @m.now.done_when != []} class={sect(@drawer, "now")} id="rp-s-now"><div class="rp-k">Done when · {@m.now.n_done} of {length(@m.now.done_when)}</div><p class="rp-ticks small"><%= for {t, d} <- @m.now.done_when do %><span class={["rp-tick", d && "done"]}>{if d, do: "✓", else: "○"} {t}</span> <% end %></p></section>
     <section :if={@m.asks != []} class={sect(@drawer, "asks")} id="rp-s-asks"><div class="rp-k">Asks and answers · {length(@m.asks)}</div><details :for={a <- @m.asks} class="rp-rd rp-ad" open={@depth >= 3}><summary class="rp-rs"><span class="rp-rstar" aria-hidden="true">{case a.status do "answered" -> "✓"; "open" -> "○"; _ -> "×" end}</span> <span class="rp-rclaim">{a.takeaway}</span><span class="rp-rbits"> · {a.status}{if a.answer != "", do: " · #{trunc(a.answer, 70)}"}<span class="rp-ropen"></span></span></summary><div class="rp-rbody"><div :if={a.body} class="md rp-rtext">{Md.html(a.body)}</div><p :if={a.answer != ""}><span class="muted small">answer:</span> {a.answer}</p><div class="small muted"><time datetime={a.created_at}>{hm(a.created_at)}</time></div></div></details></section>
     <section :if={@m.actions != []} class={sect(@drawer, "actions")} id="rp-s-actions"><div class="rp-k">Actions · {length(@m.actions)}</div><ul class="rp-list"><li :for={x <- @m.actions}><b>{x.action}</b> · {x.outcome}<%= for {k, v} <- x.extracted do %> · {k} {cell(v)}<% end %> <span class="muted small">{trunc(x.summary, 120)}</span></li></ul></section>
-    <section :if={@m.commits != []} class={[sect(@drawer, "commits"), @m.light && "rp-commits"]} id="rp-s-commits"><div class="rp-k">Commits · {length(@m.commits)}</div><ul class="rp-list"><li :for={c <- @m.commits}><%= if is_map(c) do %><code class="rp-sha">{String.slice(to_string(c["sha"]), 0, 7)}</code> {c["msg"]}<% else %>{c}<% end %></li></ul></section>
     <section :if={@m.deploys != []} class={sect(@drawer, "deploys")} id="rp-s-deploys"><div class="rp-k">Deploys · {length(@m.deploys)}</div><ul class="rp-list"><li :for={d <- @m.deploys}><code class="rp-sha">{String.slice(d.ref, 0, 7)}</code> → {d.target} · {d.outcome}{if d.secs, do: " · #{d.secs} s"} <span class="muted small"><time datetime={d.at}>{hm(d.at)}</time></span></li></ul></section>
     <section :if={@m.notdone != []} class={[sect(@drawer, "notdone"), Model.any_chg?(@m, ["notdone"]) && "rp-chg"]} id="rp-s-notdone"><div class="rp-k">Not done · not checked</div><ul class="rp-list"><li :for={x <- @m.notdone}>{if is_map(x), do: x["text"] || cell(x), else: x}</li></ul></section>
     <section :if={@m.decisions != []} class={sect(@drawer, "open")} id="rp-s-open"><div class="rp-k">Decisions</div><div :for={d <- @m.decisions} class={["rp-dec", d[:chg] && "rp-chg"]}><p :if={d.status == "open"}><a href={"#ask-#{d.ask}"} class="ptr-a">→ decision · {d.title}</a> <span class="muted small">· in Needs you above</span></p><p :if={d.status != "open"} class="muted">✓ decided · {d.title}</p></div></section>

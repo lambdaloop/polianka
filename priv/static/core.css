@@ -2781,3 +2781,20 @@ details[open] > summary .mnr-s { white-space: normal; overflow: visible; text-ov
 .rp-cls .vw.playing .play{display:none}
 .rp-cls .vcap{font-size:12px;color:var(--muted,#888);margin-top:4px}
 @media (max-width:700px){.rp-cls .cl{grid-template-columns:1fr;gap:10px}.rp-cls .cl .cf img,.rp-cls .cl .cf video{width:100%}}
+
+/* Development section (spec 2.1, R11): commits folded, message left, dim stats right */
+.rp-dev .rp-devf>summary{cursor:pointer;list-style:none}
+.rp-dev .rp-devf>summary::-webkit-details-marker{display:none}
+.rp-dev .rp-chev{display:inline-block;transition:transform .15s}
+.rp-dev .rp-devf[open]>summary .rp-chev{transform:rotate(90deg)}
+.rp-dev .cmts{display:flex;flex-direction:column}
+.rp-dev .cmt{display:flex;gap:16px;align-items:flex-start;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:11px 4px;cursor:pointer;color:inherit;font:inherit}
+.rp-dev .cmt:hover{background:color-mix(in srgb,var(--line) 35%,transparent)}
+.rp-dev .cm-msg{flex:0 0 58%;font-family:Georgia,"Iowan Old Style",serif;font-size:15.5px;line-height:1.35;overflow-wrap:anywhere}
+.rp-dev .cm-r{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;align-items:flex-end;color:var(--muted);font-size:12px;line-height:1.5}
+.rp-dev .cm-l{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+dialog.cdlg.rp-diffdlg{width:min(980px,96vw);max-width:96vw;max-height:90vh}
+.rp-diffdlg .rp-diffbar{display:flex;gap:6px;align-items:center;margin-bottom:8px}
+.rp-diffdlg .rp-diffbar .p-x{margin-left:auto}
+.rp-diffpre{font-size:12px;line-height:1.45;overflow:auto;max-height:76vh;white-space:pre;margin:0}
+.rp-diffpre .da{color:#3fb950}.rp-diffpre .dd{color:#f85149}.rp-diffpre .dn{color:var(--muted)}.rp-diffpre .dh{font-weight:600}

@@ -367,6 +367,60 @@ defmodule PoliankaWeb.ReportLive.Components do
     """
   end
 
+  attr :commits, :list, required: true
+
+  @doc """
+  Development section (spec 2.1, R11): the session's commits newest first, folded by default.
+  Each row: message left; sha · time, +/− · files, and the claims it led to right, dim. A row opens the diff popup.
+  """
+  def dev(assigns) do
+    cs = Enum.filter(assigns.commits, &is_map/1)
+    assigns = assign(assigns, cs: cs, last: cs |> Enum.map(& &1["at"]) |> Enum.reject(&(&1 in [nil, ""])) |> Enum.max(fn -> nil end))
+
+    ~H"""
+    <section class="rp-b rp-dev" id="rp-s-dev" aria-label="Development">
+    <details class="rp-devf" id="rp-commits"><summary class="rp-k">Commits · {length(@cs)}<span :if={@last && Model.et(@last)}> · last {Model.et(@last)}</span> <span class="rp-chev" aria-hidden="true">›</span></summary>
+    <div class="cmts">
+    <button :for={c <- @cs} type="button" class="cmt" phx-click="diff" phx-value-sha={c["sha"]} title={c["msg"]}>
+    <span class="cm-msg">{c["msg"] || "(no message)"}</span>
+    <span class="cm-r">
+    <span class="cm-l" title={"#{c["sha"]} · #{c["at"]}"}><code>{String.slice(to_string(c["sha"]), 0, 7)}</code>{if Model.et(c["at"]), do: " · #{Model.et(c["at"])}"}</span>
+    <span :if={c["files"]} class="cm-l" title={Enum.join(c["paths"] || [], "\n")}>+{c["ins"]} −{c["del"]} · {c["files"]} {if c["files"] == 1, do: "file", else: "files"}</span>
+    <span :if={(c["led"] || []) != []} class="cm-l" title={Enum.join(c["led"], "\n")}>led to {Enum.join(c["led"], " · ")}</span>
+    </span>
+    </button>
+    </div>
+    </details>
+    </section>
+    """
+  end
+
+  attr :diff, :map, default: nil
+
+  @doc "The diff popup of one commit (`git show --stat --patch`), lines coloured by their first character."
+  def diff_dlg(%{diff: nil} = assigns), do: ~H""
+
+  def diff_dlg(assigns) do
+    ~H"""
+    <dialog class="cdlg rp-diffdlg" id="rp-diff" open data-autoshow phx-hook="AutoModal" phx-window-keydown="undiff" phx-key="Escape" aria-label={"Commit #{String.slice(@diff.sha, 0, 7)}"}>
+    <div class="cdlg-body">
+    <div class="rp-diffbar"><code>{String.slice(@diff.sha, 0, 12)}</code><span :if={@diff[:msg]}> · {@diff.msg}</span><button type="button" class="p-x" phx-click="undiff" data-dlg-close aria-label="Close" title="Close (Esc)">✕</button></div>
+    <p :if={@diff[:error]} class="small muted">{@diff.error}</p>
+    <pre :if={@diff[:text]} class="rp-diffpre"><span :for={l <- String.split(@diff.text, "\n")} class={dl_class(l)}>{l}{"\n"}</span></pre>
+    <p :if={(@diff[:cut] || 0) > 0} class="small muted">… {@diff.cut} more lines not shown</p>
+    </div>
+    </dialog>
+    """
+  end
+
+  defp dl_class("+++" <> _), do: "dh"
+  defp dl_class("---" <> _), do: "dh"
+  defp dl_class("+" <> _), do: "da"
+  defp dl_class("-" <> _), do: "dd"
+  defp dl_class("@@" <> _), do: "dn"
+  defp dl_class("diff --git" <> _), do: "dh"
+  defp dl_class(_), do: nil
+
   attr :cl, :list, required: true
 
   @doc "Claims list (spec 2.1): figure left, time and title right; a key claim with a figure goes full width; ruled out struck through."
