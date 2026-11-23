@@ -1386,6 +1386,8 @@ dialog.qsheet::backdrop{background:rgba(0,0,0,.45)}
 .rp-tick{margin-left:10px;white-space:nowrap}
 .rp-tick.done{color:var(--green-fg)}
 .rp-result{font-size:var(--fs-lg);line-height:1.5;margin:0}
+.rp-result.rp-stale{opacity:.6}
+.rp-asof{font-size:var(--fs-sm);color:var(--muted);white-space:nowrap}
 .rp-result-l{margin-top:8px;font-size:var(--fs-md)}
 .rp-claim{position:relative;padding:8px 0;border-bottom:1px solid var(--line)}
 .rp-claim:last-child{border-bottom:0}
