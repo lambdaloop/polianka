@@ -208,6 +208,22 @@ defmodule PoliankaWeb.SessionLiveTest do
     refute html =~ ~r/>\s*second\s*</
   end
 
+  test "a second :done (text_done then turn_done) that loads the committed entry drops the draft at once", %{conn: conn} do
+    :persistent_term.put({StubRead, :extra}, [%{entry_id: "4b", ord: 4, kind: "user", text: "q"}])
+    {:ok, lv, _} = live(conn, "/n/n1")
+    send(lv.pid, {:live, "n1", :chunk, 0, "streamed reply"})
+    assert render(lv) =~ "streamed reply"
+    # text_done: the entry is not stored yet, the draft stays
+    send(lv.pid, {:live, "n1", :done})
+    assert render(lv) =~ "streamed reply"
+    # Native stores it, then turn_done/message_end gives a second :done (no node event in between)
+    :persistent_term.put({StubRead, :extra}, [%{entry_id: "4b", ord: 4, kind: "user", text: "q"}, %{entry_id: "5", ord: 5, kind: "assistant_text", text: "streamed reply"}])
+    send(lv.pid, {:live, "n1", :done})
+    html = render(lv)
+    assert length(Regex.scan(~r/streamed reply/, html)) == 1
+    assert html =~ ~r/id="live-n1"[^>]*hidden/
+  end
+
   test "87: unconfirmed send gets Resend (same idem); restored items already in the transcript are dropped", %{conn: conn} do
     Application.put_env(:polianka, :pend_confirm_ms, 100)
     on_exit(fn -> Application.delete_env(:polianka, :pend_confirm_ms) end)
