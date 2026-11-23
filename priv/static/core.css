@@ -2716,3 +2716,15 @@ details[open] > summary .mnr-s { white-space: normal; overflow: visible; text-ov
 .entry.sf-line:hover{color:var(--fg)}
 .entry.sf-line.sf-has-fail{color:color-mix(in srgb,var(--amber-fg) 80%,var(--muted))}
 .entry.tool.err>summary .ticon{color:var(--amber)}
+
+/* assumed lines: tap the text to expand, ✓ keeps it */
+.sx-as{display:flex;flex-wrap:wrap;align-items:flex-start;gap:var(--s2)}
+.sx-as-d{flex:1 1 16rem;min-width:0}
+.sx-as-d>summary{cursor:pointer;list-style:none}
+.sx-as-d>summary::-webkit-details-marker{display:none}
+.sx-as-d[open]>summary{color:var(--fg-2)}
+.sx-as-body{display:grid;grid-template-columns:auto 1fr;gap:2px var(--s2);margin:4px 0 0;color:var(--muted)}
+.sx-as-body dt{font-weight:var(--fw-strong)}.sx-as-body dd{margin:0}
+.sx-from{color:var(--muted)}
+.btn.sx-ok{min-width:2.2rem;min-height:2rem;color:var(--green-fg)}
+.sx-as-acts{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:4px}

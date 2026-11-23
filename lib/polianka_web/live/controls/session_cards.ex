@@ -4,7 +4,8 @@ defmodule PoliankaWeb.Controls.SessionCards do
   transcript cards elsewhere on the page send their buttons here with `phx-target="#sx"`.
 
     * assumptions made while Lili was away (ledger type `assumption`, active): one muted line in the chat
-      ("assumed: …") with Undo to another option or Other… with text → `Actions.override_assumption`.
+      ("assumed: …") with ✓ (fine: `Actions.keep_assumption`, recorded as Lili's answer, dismisses it) and Undo to
+      another option or Other… with text → `Actions.override_assumption`.
       Never a card (Lili: no "decided while you were away" cards).
     * intents in doubt (outcome unknown / aborted, no verdict): Happened / Didn't happen / Unknown →
       `Actions.resolve_intent` (TS watches.html)
@@ -37,9 +38,18 @@ defmodule PoliankaWeb.Controls.SessionCards do
     if is_binary(tid) do
       mine = fn r -> root or to_string(g(r, :node) || g(r, :session) || "") in [to_string(nid), ""] end
 
+      sess =
+        case Data.read(:table, [tid, "sessions"]) do
+          {:ok, l} when is_list(l) -> Map.new(l, &{to_string(g(&1, :id)), &1})
+          _ -> %{}
+        end
+
       ass =
         case Data.read(:ledger, [tid, [status: "active"]]) do
-          {:ok, l} when is_list(l) -> Enum.filter(l, &(g(&1, :type) == "assumption" and mine.(&1)))
+          {:ok, l} when is_list(l) ->
+            l
+            |> Enum.filter(&(g(&1, :type) == "assumption" and assumption_here?(&1, nid, root, sess)))
+            |> Enum.map(&Map.put(&1, "from", from_name(&1, nid, sess)))
           _ -> []
         end
 
@@ -53,6 +63,30 @@ defmodule PoliankaWeb.Controls.SessionCards do
     else
       socket
     end
+  end
+
+  @doc """
+  An assumption shows only in the session that made it and in that session's manager (its parent; the topic
+  manager for top-level sessions and for entries without a session).
+  """
+  def assumption_here?(a, nid, root, sess) do
+    owner = to_string(g(a, :by_node) || g(a, :node) || "")
+    parent = to_string(g(sess[owner] || %{}, :parent) || "")
+    nid = to_string(nid)
+
+    cond do
+      owner == "" -> root
+      owner == nid -> true
+      parent == nid -> true
+      parent == "" -> root and owner != nid
+      true -> false
+    end
+  end
+
+  # the session it came from, named when shown in a manager (not in the session's own chat)
+  defp from_name(a, nid, sess) do
+    owner = to_string(g(a, :by_node) || g(a, :node) || "")
+    if owner in ["", to_string(nid)], do: nil, else: (s = sess[owner] || %{}; g(s, :name) || g(s, :title) || owner)
   end
 
   @doc "An intent Lili can settle: it ended without a known outcome and nobody gave a verdict."
@@ -106,16 +140,25 @@ defmodule PoliankaWeb.Controls.SessionCards do
     <div id="sx" class="sx">
       <div :if={@msg} class="sx-msg small muted" role="status">{@msg}</div>
       <div :for={a <- @ass} class="entry xcard status mnr sx-as" id={"sx-as-#{g(a, :id)}"}>
-        <span class="muted">assumed: {g(a, :text)}</span>
-        <span :if={@other != to_string(g(a, :id))} class="sx-as-acts">
-          <button :for={o <- undo_options(a)} type="button" class="btn ghost tiny" phx-click="override" phx-value-id={g(a, :id)} phx-value-option={g(o, :id)} phx-target={@myself} title="Undo: use this instead">↶ {g(o, :label) || g(o, :id)}</button>
-          <button type="button" class="btn ghost tiny" phx-click="other" phx-value-id={g(a, :id)} phx-target={@myself}>{if undo_options(a) == [], do: "Undo…", else: "Other…"}</button>
-        </span>
-        <form :if={@other == to_string(g(a, :id))} class="row" phx-submit="override" phx-target={@myself}>
-          <input type="hidden" name="lid" value={g(a, :id)} />
-          <input type="text" name="text" placeholder="What should it be instead?" autocomplete="off" maxlength="300" />
-          <button class="btn sm primary">Override</button>
-        </form>
+        <details class="sx-as-d" id={"sx-as-d-#{g(a, :id)}"} open={@other == to_string(g(a, :id))}>
+          <summary class="muted">assumed: {g(a, :text)}<span :if={a["from"]} class="sx-from"> · from {a["from"]}</span></summary>
+          <dl class="sx-as-body small">
+            <dt>Chose</dt><dd>{chosen_labels(a)}</dd>
+            <dt :if={g(fields(a), :meanwhile) not in [nil, ""]}>Meanwhile</dt><dd :if={g(fields(a), :meanwhile) not in [nil, ""]}>{g(fields(a), :meanwhile)}</dd>
+            <dt :if={g(a, :ts)}>When</dt><dd :if={g(a, :ts)}>{g(a, :ts)}</dd>
+          </dl>
+          <div :if={@other != to_string(g(a, :id))} class="sx-as-acts">
+            <span class="small muted">Use instead:</span>
+            <button :for={o <- undo_options(a)} type="button" class="btn ghost tiny" phx-click="override" phx-value-id={g(a, :id)} phx-value-option={g(o, :id)} phx-target={@myself} title="Use this instead">↶ {g(o, :label) || g(o, :id)}</button>
+            <button type="button" class="btn ghost tiny" phx-click="other" phx-value-id={g(a, :id)} phx-target={@myself}>{if undo_options(a) == [], do: "Undo…", else: "Other…"}</button>
+          </div>
+          <form :if={@other == to_string(g(a, :id))} class="row" phx-submit="override" phx-target={@myself}>
+            <input type="hidden" name="lid" value={g(a, :id)} />
+            <input type="text" name="text" placeholder="What should it be instead?" autocomplete="off" maxlength="300" />
+            <button class="btn sm primary">Override</button>
+          </form>
+        </details>
+        <button type="button" class="btn ghost tiny sx-ok" phx-click="keep" phx-value-id={g(a, :id)} phx-target={@myself} title="That's fine: keep it as my answer" aria-label="Fine, keep it">✓</button>
       </div>
       <div :for={i <- @ints} class="card pcx sx-in" id={"sx-in-#{g(i, :id)}"}>
         <div class="meta pc-head"><span class="level">Did it happen?</span><span class="tiny muted">{g(i, :outcome)}</span></div>
@@ -127,6 +170,12 @@ defmodule PoliankaWeb.Controls.SessionCards do
       </div>
     </div>
     """
+  end
+
+  defp chosen_labels(a) do
+    chosen = a |> fields() |> g(:chosen) |> to_string() |> String.split(",", trim: true)
+    os = options(a)
+    Enum.map_join(chosen, ", ", fn id -> Enum.find_value(os, id, &(to_string(g(&1, :id)) == id && (g(&1, :label) || id))) end)
   end
 
   # the options Lili can switch to: everything but what was assumed
