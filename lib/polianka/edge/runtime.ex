@@ -2267,15 +2267,21 @@ defmodule Polianka.Edge.Runtime do
          dyn when is_binary(dyn) <- dyn_sections(st, s),
          false <- Process.get({:prompt_dyn, sid}) == dyn_sig(dyn) do
       Process.put({:prompt_dyn, sid}, dyn_sig(dyn))
-      # one paragraph (Notice.compact), so the chat folds the whole refresh and Lili's text stays hers
-      note = Polianka.Notice.compact("[polianka prompt_refresh] Your ledger card and presence changed since your system prompt; these replace it:\n" <> dyn)
-      Map.put(r, "message", note <> "\n\n" <> msg)
+      put_refresh(r, dyn)
     else
       _ -> r
     end
   end
 
   def with_prompt_refresh(_st, _sid, r), do: r
+
+  @doc false
+  # the refresh rides as a separate jcode system reminder on the same send (one turn): the model reads
+  # it, but it is never part of Lili's message, so her bubble (and the transcript) show only her text
+  def put_refresh(r, dyn) do
+    note = Polianka.Notice.compact("[polianka prompt_refresh] Your ledger card and presence changed since your system prompt; these replace it:\n" <> dyn)
+    Map.put(r, "reminder", note)
+  end
 
   @doc false
   # what counts as a change of the dynamic sections: waits' ages ("· 6m") tick every minute and
@@ -2781,9 +2787,14 @@ defmodule Polianka.Edge.Runtime do
     # the hub command id lands on the durable user event (the transcript shows the prompt once);
     # the actor ("human" when Lili sent it) feeds the human-only tool checks (hub_delegate, hub_session)
     imgs = if is_map(r) and is_list(r["images"]) and r["images"] != [], do: r["images"]
+    rem = if is_map(r) and is_binary(r["reminder"]) and r["reminder"] != "", do: r["reminder"]
     send = fn msg ->
-      if (is_binary(cid) or is_binary(actor) or imgs != nil) and function_exported?(m, :send_message, 3),
-        do: m.send_message(id, msg, cmd_id: cid, actor: actor, images: imgs), else: m.send_message(id, msg)
+      cond do
+        (is_binary(cid) or is_binary(actor) or imgs != nil or rem != nil) and function_exported?(m, :send_message, 3) ->
+          m.send_message(id, msg, cmd_id: cid, actor: actor, images: imgs, reminder: rem)
+        rem != nil -> m.send_message(id, rem <> "\n\n" <> msg)
+        true -> m.send_message(id, msg)
+      end
     end
     for req <- rpc_requests(r) do
       if match?({k, msg} when k in [:send, :steer] and is_binary(msg), req) and actor in [nil, "human", "lili"] and cid != nil,

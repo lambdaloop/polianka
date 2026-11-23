@@ -469,7 +469,6 @@ defmodule PoliankaWeb.Sidebar do
       now_kind: kind,
       at: at(s),
       cost: Pages.g(s, :rollup_cost) || Pages.g(s, :cost_usd),
-      model: model_tag(s),
       kids: kids,
       level: level
     }
@@ -674,7 +673,6 @@ defmodule PoliankaWeb.Sidebar do
         <a class="lbl" href={@s.href} role="treeitem" tabindex="-1" {nav(@s.href)}>
           <span class="st"><%= if @s.done do %><span class="done-ck" aria-hidden="true">✔</span><% else %><.dot st={@s.status} /><% end %></span>
           <span class="name">{@s.name}</span>
-          <span :if={@s[:model]} class="sb-model" title={"model: #{@s.model}"}>{@s.model}</span>
         </a>
         <a :if={@s[:report]} class="sb-rp" href={"#{@s.href}/report"} tabindex="-1" {nav("#{@s.href}/report")} title={"#{@s.name}: open its report"}><span class="rp-ic" aria-hidden="true">📑</span></a>
         <PoliankaWeb.Components.Jobs.marker badge={PoliankaWeb.Components.Jobs.of(@s)} nid={to_string(@s.id)} name={to_string(@s.name)} tabindex="-1" />

@@ -32,4 +32,12 @@ defmodule Polianka.Root.ObligationEventsTest do
     assert f.entries["L1"]["pinned"] == true
     assert Server.ledger_from_events(lines, []) == lines
   end
+
+  test "a child waiting on the manager stops waiting once the manager messages it" do
+    o = Server.obl_from_events(%{}, "root", [ev("session.status", "w1", %{"waiting_on" => ["root"]}), ev("session.status", "w2", %{"waiting_on" => ["root"]})], 1_000)
+    assert Obligations.waiting_on(o, "w1") == ["root"]
+    o = Server.obl_from_events(o, "root", [ev("input.received", "w1", %{"from" => "root", "text" => "go ahead"})], 2_000)
+    assert Obligations.waiting_on(o, "w1") == []
+    assert Obligations.waiting_on(o, "w2") == ["root"]
+  end
 end

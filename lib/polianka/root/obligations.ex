@@ -208,6 +208,14 @@ defmodule Polianka.Root.Obligations do
   @doc "The manager answered `to` (or acted on it)."
   def answered(st, to), do: st |> Map.put("msgs", Enum.reject(st["msgs"] || [], &(&1["from"] == to))) |> clear_needs(to)
 
+  @doc "`sid` no longer waits on `target` (the manager replied to it or acted on it)."
+  def unwait(st, sid, target) do
+    case Enum.reject(waits(st)[sid] || [], &(&1["target"] == target)) do
+      [] -> Map.put(st, "waits", Map.delete(waits(st), sid))
+      ws -> Map.put(st, "waits", Map.put(waits(st), sid, ws))
+    end
+  end
+
   @doc "`sid` ended: nothing is owed to or by it."
   def forget(st, sid) do
     st = st |> Map.put("waits", Map.delete(waits(st), sid)) |> clear_needs(sid) |> Map.put("msgs", Enum.reject(st["msgs"] || [], &(&1["from"] == sid)))

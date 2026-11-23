@@ -947,7 +947,7 @@ defmodule Polianka.Root.Server do
             p["node"] == root and p["from"] != root and p["reason"] in [nil, "message", "blocked"] ->
               Obligations.note_message(obl, p["from"], to_string(p["text"] || ""), now)
             p["from"] == root and is_binary(p["node"]) and p["node"] != root ->
-              Obligations.answered(obl, p["node"])
+              obl |> Obligations.answered(p["node"]) |> Obligations.unwait(p["node"], root) |> Obligations.unwait(p["node"], "manager")
             true -> obl
           end
         {"session.status", _, true} ->

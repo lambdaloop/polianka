@@ -88,6 +88,7 @@ defmodule Polianka.Session.Server do
     msg = if c = opts[:cmd_id], do: Map.put(msg, "cmd_id", to_string(c)), else: msg
     msg = if a = opts[:actor], do: Map.put(msg, "actor", to_string(a)), else: msg
     msg = put_images(msg, opts[:images])
+    msg = if is_binary(opts[:reminder]) and opts[:reminder] != "", do: Map.put(msg, "reminder", opts[:reminder]), else: msg
     msg = if map_size(msg) == 1, do: text, else: msg
     timed(:send_message, fn -> :gen_statem.call(via(id), {:send_message, msg}, 15_000) end)
   end
@@ -188,6 +189,7 @@ defmodule Polianka.Session.Server do
     msg = if c = opts[:cmd_id], do: Map.put(msg, "cmd_id", to_string(c)), else: msg
     msg = if a = opts[:actor], do: Map.put(msg, "actor", to_string(a)), else: msg
     msg = put_images(msg, opts[:images])
+    msg = if is_binary(opts[:reminder]) and opts[:reminder] != "", do: Map.put(msg, "reminder", opts[:reminder]), else: msg
     msg = if map_size(msg) == 1, do: text, else: msg
     :gen_statem.call(via(id), {:steer, msg}, 15_000)
   end
@@ -399,7 +401,7 @@ defmodule Polianka.Session.Server do
     # R8: persisted as in flight before it leaves; recovery dedups it against the jcode history
     d1 = inflight_add(d, [msg])
     write_state(d1, :working)
-    case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)} |> with_images(msg)) do
+    case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)} |> with_images(msg) |> with_reminder(msg)) do
       {:ok, id} ->
         d = user_event(%{note_send(d1, id, msg) | accept_q: :queue.in(from, d1.accept_q)}, msg)
         {:next_state, :working, d, stall_timer(:working)}
@@ -1279,7 +1281,7 @@ defmodule Polianka.Session.Server do
         rest = :queue.to_list(q)
         d = inflight_add(%{d | follow_ups: :queue.new()}, [msg | rest])
         write_state(d, :working)
-        d = case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)} |> with_images(msg)) do
+        d = case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: msg_text(msg)} |> with_images(msg) |> with_reminder(msg)) do
           {:ok, id} -> note_send(d, id, msg)
           _ -> d
         end
@@ -1420,6 +1422,11 @@ defmodule Polianka.Session.Server do
   # J65: images ride along as jcode's [mime, base64] pairs
   defp with_images(req, %{"images" => [_ | _] = imgs}), do: Map.put(req, :images, Enum.map(imgs, &image_pair/1))
   defp with_images(req, _), do: req
+
+  # jcode send_message system_reminder: hub context for the model that is not part of the user's text
+  @doc false
+  def with_reminder(req, %{"reminder" => r}) when is_binary(r) and r != "", do: Map.put(req, :system_reminder, r)
+  def with_reminder(req, _), do: req
 
   defp image_pair([m, b]), do: [m, b]
   defp image_pair(%{"mime" => m, "data" => b}), do: [m, b]
