@@ -1,0 +1,119 @@
+defmodule PoliankaWeb.ReportLive.Git do
+  @moduledoc """
+  Development tab data (spec 2.1, 8.6): a session's commits read from git, per worktree
+  `base_commit..last_commit_sha`, with +/− and file counts from `--numstat`. Cached in ETS by
+  {repo, base, head}, so a page refresh never re-runs git for an unchanged head. `show/2`
+  renders one commit for the diff popup. Every git call is bounded by a timeout and fails soft.
+  """
+
+  @table :polianka_report_git
+  @timeout 4000
+  @max_commits 200
+  @max_diff 4000
+
+  @doc "Repo of a worktree row: the absolute path before /dev/worktrees/, or nil."
+  def repo_of(%{"path" => p}) when is_binary(p) do
+    case String.split(p, "/dev/worktrees/", parts: 2) do
+      [r, _] when r != "" -> if File.dir?(r), do: r
+      _ -> nil
+    end
+  end
+
+  def repo_of(_), do: nil
+
+  @doc "Commits of the worktree rows, newest first: [%{sha, msg, at, ins, del, files, paths, repo}]."
+  def commits(worktrees) do
+    for w <- worktrees || [], is_map(w), repo = repo_of(w), base = w["base_commit"], head = w["last_commit_sha"],
+        is_binary(base) and is_binary(head) and base != "" and head != "",
+        c <- cached({repo, base, head}, fn -> log(repo, base, head) end) do
+      c
+    end
+    |> Enum.uniq_by(& &1["sha"])
+    |> Enum.sort_by(&(&1["at"] || ""), :desc)
+  end
+
+  @doc "Parse `git log --numstat --format=%x1e%H%x1f%cI%x1f%s` output."
+  def parse_log(out) do
+    for chunk <- String.split(out, "\x1e", trim: true), [h | rest] = String.split(chunk, "\n"), [sha, at, msg] <- [String.split(h, "\x1f", parts: 3)] do
+      stats =
+        for l <- rest, [a, d, f] <- [String.split(l, "\t", parts: 3)] do
+          {int(a), int(d), f}
+        end
+
+      %{"sha" => sha, "at" => at, "msg" => msg, "ins" => stats |> Enum.map(&elem(&1, 0)) |> Enum.sum(),
+        "del" => stats |> Enum.map(&elem(&1, 1)) |> Enum.sum(), "files" => length(stats), "paths" => Enum.map(stats, &elem(&1, 2))}
+    end
+  end
+
+  @doc "One commit for the diff popup: {:ok, %{sha, text, cut}} or :error."
+  def show(repo, sha) do
+    if is_binary(repo) and is_binary(sha) and sha =~ ~r/^[0-9a-f]{7,40}$/ do
+      case git(repo, ["show", "--stat", "--patch", "--format=%H%n%an · %cI%n%n%B", sha]) do
+        {:ok, out} ->
+          lines = String.split(out, "\n")
+          {:ok, %{sha: sha, text: lines |> Enum.take(@max_diff) |> Enum.join("\n"), cut: max(length(lines) - @max_diff, 0)}}
+
+        _ ->
+          :error
+      end
+    else
+      :error
+    end
+  end
+
+  defp log(repo, base, head) do
+    case git(repo, ["log", "--numstat", "-n", "#{@max_commits}", "--format=%x1e%H%x1f%cI%x1f%s", "#{base}..#{head}"]) do
+      {:ok, out} -> {:ok, out |> parse_log() |> Enum.map(&Map.put(&1, "repo", repo))}
+      e -> e
+    end
+  end
+
+  defp git(repo, args) do
+    t = Task.async(fn -> try do System.cmd("git", ["-C", repo | args], stderr_to_stdout: false) rescue _ -> {"", 1} end end)
+
+    case Task.yield(t, @timeout) || Task.shutdown(t, :brutal_kill) do
+      {:ok, {out, 0}} -> {:ok, out}
+      _ -> :error
+    end
+  end
+
+  defp int(s), do: (case Integer.parse(s) do {i, _} -> i; _ -> 0 end)
+
+  # only successful reads are cached, so a repo that comes back is read again
+  defp cached(key, f) do
+    case table() == :ok && :ets.lookup(@table, key) do
+      [{_, v}] -> v
+      _ ->
+        case f.() do
+          {:ok, v} -> if table() == :ok, do: :ets.insert(@table, {key, v}); v
+          _ -> []
+        end
+    end
+  end
+
+  # the table belongs to a small unlinked process, so it outlives the page that made it
+  defp table do
+    if :ets.whereis(@table) == :undefined do
+      me = self()
+
+      pid =
+        spawn(fn ->
+          try do
+            :ets.new(@table, [:named_table, :public, :set, read_concurrency: true])
+            send(me, {:report_git_table, self()})
+            Process.sleep(:infinity)
+          rescue
+            ArgumentError -> send(me, {:report_git_table, self()})
+          end
+        end)
+
+      receive do
+        {:report_git_table, ^pid} -> :ok
+      after
+        1000 -> :ok
+      end
+    end
+
+    if :ets.whereis(@table) == :undefined, do: :error, else: :ok
+  end
+end
