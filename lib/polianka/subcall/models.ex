@@ -23,8 +23,23 @@ defmodule Polianka.Subcall.Models do
 
   def catalog, do: Keyword.get(cfg(), :models, @catalog)
 
-  @doc "Models whose provider has credentials."
-  def available, do: Enum.filter(catalog(), &(api_key(&1.provider) != nil))
+  @doc """
+  Models whose provider has credentials. With no Anthropic key, the Anthropic models run through
+  jcode's own Claude login (`via: :jcode`, `Polianka.Subcall.Jcode`) when one is present
+  (`config :polianka, :subcall, jcode: false` turns that off).
+  """
+  def available do
+    keyed = Enum.filter(catalog(), &(api_key(&1.provider) != nil))
+
+    via_jcode =
+      if api_key("anthropic") == nil and Keyword.get(cfg(), :jcode, true) and Polianka.Subcall.Jcode.available?() do
+        for m <- catalog(), m.provider == "anthropic", do: Map.put(m, :via, :jcode)
+      else
+        []
+      end
+
+    keyed ++ via_jcode
+  end
 
   def api_key(provider) do
     case Map.get(Keyword.get(cfg(), :api_keys, %{}), provider) do

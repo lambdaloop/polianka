@@ -7,6 +7,8 @@ defmodule Polianka.Subcall.Http do
   """
   alias Polianka.Subcall.Models
 
+  def call(%{via: :jcode} = model, context, opts), do: Polianka.Subcall.Jcode.call(model, context, opts)
+
   def call(model, context, opts) do
     with {:ok, _} <- Application.ensure_all_started(:inets),
          {:ok, _} <- Application.ensure_all_started(:ssl),
