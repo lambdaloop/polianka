@@ -127,7 +127,7 @@ defmodule PoliankaWeb.SessionLive do
         socket
         |> assign(tname: topic_name_of(d.topic))
         |> assign(head_info(node, nid, d))
-        |> assign(node: node, page_title: "#{g(node, :name) || nid} · polianka", cards: d.cards)
+        |> assign(node: node, page_title: "#{g(node, :name) || nid} · polianka", cards: d.cards, task: task_of(d))
         |> apply_page(d.page)
         |> apply_asks(d.asks)
         |> live_replay()
@@ -158,7 +158,8 @@ defmodule PoliankaWeb.SessionLive do
         page: fn -> Data.read(:transcript, [nid, [before: nil, limit: @first]]) end,
         asks: fn -> Data.read(:open_asks, [nid]) end,
         cards: fn -> memo({:cards, nid}, fn -> PoliankaWeb.Read.Timeline.cards(nid, tid, root) end) end,
-        report: if(tid && not root && not late?, do: fn -> report?(tid, nid) end, else: fn -> false end)
+        report: if(tid && not root && not late?, do: fn -> report?(tid, nid) end, else: fn -> false end),
+        task: fn -> Data.read(:spawn_task, [nid]) end
       ]
 
       {:ok, Map.put(gather(jobs, 5_000), :node, node)}
@@ -184,6 +185,7 @@ defmodule PoliankaWeb.SessionLive do
 
   defp placeholder(:cards), do: []
   defp placeholder(:report), do: false
+  defp placeholder(:task), do: nil
   defp placeholder(_), do: {:error, :timeout}
 
   # short-lived memo for the two slowest mount reads (topic row, inline cards); live events refresh them anyway
@@ -202,6 +204,15 @@ defmodule PoliankaWeb.SessionLive do
     end
   rescue
     ArgumentError -> f.()
+  end
+
+  # Data.read wraps results as {:ok, v} or passes v through; old snapshots have no :task
+  defp task_of(d) do
+    case Map.get(d, :task) do
+      {:ok, %{} = t} -> t
+      %{"task" => _} = t -> t
+      _ -> nil
+    end
   end
 
   defp report?(tid, nid) do
@@ -992,6 +1003,7 @@ defmodule PoliankaWeb.SessionLive do
               </div>
             </details>
           </div>
+          <.task_card :if={assigns[:task]} t={@task} nid={@nid} node={@node} />
           <div :if={@more} class="tx-more" style="text-align:center">
             <button class="btn sm ghost" phx-click="load_older" data-load-older>Load earlier messages</button>
           </div>

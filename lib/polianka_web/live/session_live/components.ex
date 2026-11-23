@@ -540,6 +540,91 @@ defmodule PoliankaWeb.SessionLive.Components do
     """
   end
 
+  attr :t, :map, required: true, doc: "Read.spawn_task/1 map (task, done_when, access, mode, role, model, title)"
+  attr :nid, :string, required: true
+  attr :node, :any, default: nil
+
+  @doc "The session's task, pinned at the top of its chat: a few lines collapsed, the full task text on tap."
+  def task_card(assigns) do
+    t = assigns.t
+    n = assigns.node || %{}
+    f = fn k -> t[k] || g(n, String.to_atom(k)) end
+    dw = t["done_when"] |> List.wrap() |> Enum.map(&dw_text/1) |> Enum.reject(&(&1 == ""))
+
+    meta =
+      [f.("mode") || "session", f.("role"), PoliankaWeb.Components.StartCard.model_short(f.("model"))]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.join(" · ")
+
+    assigns =
+      assign(assigns,
+        title: f.("title") || g(n, :name),
+        goal: goal_line(t["task"]),
+        meta: meta,
+        dw: dw,
+        dw_short: Enum.take(dw, 3),
+        dw_more: max(length(dw) - 3, 0),
+        acc: access_text(t["access"] || g(n, :access))
+      )
+
+    ~H"""
+    <details class="tcard" id={"tcard-#{@nid}"} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
+      <summary>
+        <div class="tc-h"><span class="tc-k">Task</span><b class="tc-ti">{@title}</b><span class="tc-meta">{@meta}</span></div>
+        <div :if={@goal} class="tc-goal">{@goal}</div>
+        <ul :if={@dw_short != []} class="tc-dw"><li :for={d <- @dw_short}>☐ {d}</li><li :if={@dw_more > 0} class="tc-more">+{@dw_more} more</li></ul>
+        <div :if={@acc} class="tc-acc">{@acc}</div>
+        <span class="tc-tap">Full task ▾</span>
+      </summary>
+      <div class="tc-body">
+        <div class="md">{Md.html(@t["task"])}</div>
+        <div :if={@dw != []} class="tc-sub">Done when</div>
+        <ul :if={@dw != []} class="tc-dw full"><li :for={d <- @dw}>☐ {d}</li></ul>
+        <div :if={@acc} class="tc-sub">Access</div>
+        <div :if={@acc} class="tc-acc full">{@acc}</div>
+      </div>
+    </details>
+    """
+  end
+
+  defp dw_text([t | _]), do: to_string(t)
+  defp dw_text(%{"text" => t}), do: to_string(t)
+  defp dw_text(t) when is_binary(t), do: t
+  defp dw_text(_), do: ""
+
+  # first prose line of the task (headings like "## Task" skipped), clipped to one row's worth
+  @doc false
+  def goal_line(nil), do: nil
+
+  def goal_line(task) do
+    task
+    |> to_string()
+    |> String.split("\n")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "#") or String.starts_with?(&1, "[") and String.contains?(&1, "polianka task")))
+    |> List.first()
+    |> case do
+      nil -> nil
+      l -> l |> String.replace(~r/^(Goal:|[-*]\s+)/, "") |> String.trim() |> clip(200)
+    end
+  end
+
+  defp clip(s, n), do: if(String.length(s) > n, do: String.slice(s, 0, n - 1) <> "…", else: s)
+
+  defp access_text(a) when is_map(a) and map_size(a) > 0 do
+    Polianka.Root.Access.access_line(a)
+  rescue
+    _ -> nil
+  end
+
+  defp access_text(a) when is_binary(a) and a != "" do
+    case JSON.decode(a) do
+      {:ok, m} when is_map(m) -> access_text(m)
+      _ -> a
+    end
+  end
+  defp access_text(_), do: nil
+
   defp present?(v), do: v not in [nil, "", false, 0]
 
 end

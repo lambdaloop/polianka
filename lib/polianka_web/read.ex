@@ -405,6 +405,32 @@ defmodule PoliankaWeb.Read do
     end
   end
 
+  @doc """
+  A spawned session's task card: the full task text and the spawn's done_when/access, from its
+  `session.spawned` event (nil when the session was not spawned with a task).
+  """
+  def spawn_task(nid, t \\ 2_000) when is_binary(nid) do
+    sql =
+      "SELECT payload FROM events WHERE type = 'session.spawned' AND " <>
+        "json_extract(payload, '$.session.id') = ?1 ORDER BY rowid LIMIT 1"
+
+    case q(sql, [nid], t) do
+      {:ok, [[p] | _]} ->
+        p = if is_binary(p), do: (case JSON.decode(p) do {:ok, m} when is_map(m) -> m; _ -> %{} end), else: p || %{}
+        sp = if is_map(p["spawn"]), do: p["spawn"], else: %{}
+        s = if is_map(p["session"]), do: p["session"], else: %{}
+        task = sp["task"] || p["task_excerpt"]
+
+        if task in [nil, ""],
+          do: nil,
+          else: %{"task" => to_string(task), "done_when" => List.wrap(sp["done_when"]), "access" => sp["access"],
+                  "mode" => s["mode"], "role" => s["role"], "model" => s["model"], "title" => s["title"]}
+
+      _ ->
+        nil
+    end
+  end
+
   defp rep_chat(nid, t) do
     sql =
       "SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 AND " <>

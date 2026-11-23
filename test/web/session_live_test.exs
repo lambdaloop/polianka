@@ -28,6 +28,12 @@ defmodule PoliankaWeb.SessionLiveTest do
     def open_asks("nr"), do: {:ok, []}
     def open_asks("n1"), do: {:ok, [%{id: "a1", takeaway: "Pick a db", status: "open", options: ["sqlite", "pg"]}]}
     def models(_), do: {:ok, %{models: [], current: "claude-opus", effort: "high"}}
+
+    def spawn_task("n1"),
+      do: %{"task" => "## Task\nGoal: port the parser to Rust.\nKeep the old API.\n\nMore detail here.", "done_when" => ["tests pass", "bench ok", "docs", "ci green"],
+            "access" => %{"cwd" => "repo", "write" => ["repo/**"], "commit" => true, "network" => "off"}, "mode" => "build", "title" => "Parser port"}
+
+    def spawn_task(_), do: nil
   end
 
   defmodule StubActions do
@@ -72,6 +78,21 @@ defmodule PoliankaWeb.SessionLiveTest do
     # older entries go above
     [a, b] = Enum.map(["very first", "hello there"], &(:binary.match(html, &1) |> elem(0)))
     assert a < b
+  end
+
+  test "the session's task sits at the top of the chat, collapsed, with the full text inside", %{conn: conn} do
+    {:ok, lv, html} = live(conn, "/n/n1")
+    assert has_element?(lv, "details.tcard#tcard-n1:not([open])")
+    sum = lv |> element("#tcard-n1 summary") |> render()
+    assert sum =~ "Parser port" and sum =~ "build" and sum =~ "port the parser to Rust."
+    assert sum =~ "tests pass" and sum =~ "+1 more" and not (sum =~ "ci green")
+    assert sum =~ "writes: repo/**" and sum =~ "commits"
+    body = lv |> element("#tcard-n1 .tc-body") |> render()
+    assert body =~ "More detail here." and body =~ "ci green"
+    # above the transcript
+    assert elem(:binary.match(html, "tcard-n1"), 0) < elem(:binary.match(html, "hello there"), 0)
+    {:ok, lv2, _} = live(conn, "/n/n2")
+    refute has_element?(lv2, ".tcard")
   end
 
   test "patching to another session swaps the transcript in place", %{conn: conn} do
