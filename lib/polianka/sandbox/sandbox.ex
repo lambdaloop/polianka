@@ -38,7 +38,10 @@ defmodule Polianka.Sandbox do
       realpath: fn p -> if File.exists?(p), do: Polianka.Guard.Paths.os_realpath(p), else: nil end,
       dir?: &File.dir?/1,
       symlink?: fn p -> match?({:ok, %{type: :symlink}}, File.lstat(p)) end,
-      read: fn p -> case File.read(p) do {:ok, b} -> b; _ -> nil end end
+      read: fn p -> case File.read(p) do {:ok, b} -> b; _ -> nil end end,
+      # a `.git` this user cannot open (e.g. a root-owned 0500 /groups/.git) is no repo:
+      # binding or Landlock-adding it makes the sandbox fail to start
+      usable?: fn p -> if File.dir?(p), do: match?({:ok, _}, File.ls(p)), else: File.exists?(p) end
     }
   end
 
@@ -75,7 +78,7 @@ defmodule Polianka.Sandbox do
   def git_dirs_of(r, fs) do
     dotgit = Path.join(r, ".git")
     cond do
-      fs.realpath.(dotgit) == nil -> []
+      not usable_git?(dotgit, fs) -> []
       fs.dir?.(dotgit) -> [fs.realpath.(dotgit)]
       true ->
         with b when is_binary(b) <- fs.read.(dotgit),
@@ -91,13 +94,16 @@ defmodule Polianka.Sandbox do
     end
   end
 
+  defp usable_git?(dotgit, fs),
+    do: fs.realpath.(dotgit) != nil and Map.get(fs, :usable?, fn _ -> true end).(dotgit)
+
   defp inside?(p, root), do: Polianka.Guard.Paths.inside?(p, root)
 
   @doc "The nearest dir at or above `p` holding a `.git` (dir or worktree file), below `home`; nil when none."
   def enclosing_repo(p, home, fs) do
     cond do
       p in ["/", ".", home] -> nil
-      fs.realpath.(Path.join(p, ".git")) != nil -> fs.realpath.(p) || p
+      usable_git?(Path.join(p, ".git"), fs) -> fs.realpath.(p) || p
       true -> if Path.dirname(p) == p, do: nil, else: enclosing_repo(Path.dirname(p), home, fs)
     end
   end
