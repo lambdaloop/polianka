@@ -35,7 +35,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     "archive" => ~r/\barchive\b/i,
     "unarchive" => ~r/\bunarchive\b/i
   }
-  @ledger_types ~w(fact decision policy agreement question idea todo risk result note assumption)
+  @ledger_types ~w(fact decision policy agreement question idea todo risk result note assumption thread dead_end glossary)
 
   # --------------------------------------------------------------------- ctx
 
