@@ -18,8 +18,9 @@ defmodule PoliankaWeb.ReportLive do
       |> assign(by: by, seen: Seen.get(nid, by), hist: nil, needs_error: nil)
       |> assign(nid: nid, load_error: nil, depth: 1, view: "cards", filter: "all", cap: "8", drawer: nil,
         ev: MapSet.new(), exp: MapSet.new(), rows: MapSet.new(), figs_all: false, tab: (if is_map(params) and params["tab"] in ~w(research dev), do: params["tab"], else: "research"), pop: nil, diff: nil, send_error: nil)
-      |> Pages.assign_read(:report, :report, [nid], nil)
-      |> derive()
+      # a cached copy (stale-while-revalidate) paints at once; the connected page swaps in a fresh read
+      |> put_report(PoliankaWeb.SessionLive.memo({:report, nid}, fn -> Pages.read(:report, [nid]) end), nil)
+      |> then(fn s -> if connected?(s), do: start_async(s, :fresh, fn -> Pages.read(:report, [nid]) end), else: s end)
 
     tid = g(socket.assigns.report, :topic)
     if connected?(socket) && tid, do: Pages.subscribe("topic:" <> tid)
@@ -41,6 +42,13 @@ defmodule PoliankaWeb.ReportLive do
       page_title: "#{(m && m.title) || name} · report · polianka")
   end
 
+  defp put_report(socket, res, default) do
+    case res do
+      {:ok, v} -> socket |> assign(:report, v) |> derive()
+      {:error, why} -> socket |> assign(report: default, load_error: Pages.format_err(why)) |> derive()
+    end
+  end
+
   @impl true
   def handle_info({:events, _}, socket),
     do: {:noreply, socket |> Pages.assign_read(:report, :report, [socket.assigns.nid], socket.assigns.report) |> derive()}
@@ -49,6 +57,10 @@ defmodule PoliankaWeb.ReportLive do
   def handle_info(:seen, socket), do: {:noreply, socket}
 
   def handle_info(_, socket), do: {:noreply, socket}
+
+  @impl true
+  def handle_async(:fresh, {:ok, res}, socket), do: {:noreply, put_report(socket, res, socket.assigns.report)}
+  def handle_async(:fresh, _, socket), do: {:noreply, socket}
 
   @impl true
   def handle_event("more", _, s), do: {:noreply, assign(s, depth: if(s.assigns.depth == 1, do: 2, else: 1), drawer: nil)}
