@@ -3028,3 +3028,10 @@ dialog.cdlg.rp-diffdlg{width:min(980px,96vw);max-width:96vw;max-height:90vh}
 [data-theme=light] .zlb .zl-bar a:hover,[data-theme=light] .zlb .zl-bar button:hover,[data-theme=light] .zlb .zl-nav:hover{background:rgba(0,0,0,.16)}
 [data-theme=light] .zlb .zl-count,[data-theme=light] .zlb .zl-cap{color:#333;text-shadow:none}
 [data-theme=light] .zlb .zl-img{outline:1px solid rgba(0,0,0,.08)}
+
+/* text attachments in card folds (/frag/text): monospace text, CSV tables, sandboxed HTML; short solo docs open inline */
+.mdx-body .txt-pre{margin:0;font:12.5px/1.5 var(--mono,ui-monospace,monospace);white-space:pre-wrap;word-break:break-word;max-height:60vh;overflow:auto}
+.mdx-body .txt-tbl{overflow:auto;max-height:60vh}.mdx-body .txt-tbl table{font-size:12.5px;border-collapse:collapse}
+.mdx-body .txt-tbl th,.mdx-body .txt-tbl td{padding:3px 10px 3px 0;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+.mdx-body .txt-html{width:100%;height:60vh;border:0;background:#fff;border-radius:4px}
+details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none}

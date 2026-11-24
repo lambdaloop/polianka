@@ -78,7 +78,7 @@ defmodule PoliankaWeb.FullViewController do
     store = Application.get_env(:polianka, :blob_store, EventStore)
 
     with true <- Regex.match?(@hex, sha),
-         {:ok, bytes} when byte_size(bytes) <= @max_md <- Blobs.get(sha, store: store),
+         {:ok, bytes} when byte_size(bytes) <= @max_md <- fetch(sha, store),
          true <- String.valid?(bytes) do
       conn |> put_resp_content_type("text/html") |> send_resp(200, md_page(sha, bytes))
     else
@@ -93,7 +93,7 @@ defmodule PoliankaWeb.FullViewController do
     store = Application.get_env(:polianka, :blob_store, EventStore)
 
     with true <- Regex.match?(@hex, sha),
-         {:ok, bytes} when byte_size(bytes) <= @max_md <- Blobs.get(sha, store: store),
+         {:ok, bytes} when byte_size(bytes) <= @max_md <- fetch(sha, store),
          true <- String.valid?(bytes) do
       conn |> put_resp_content_type("text/html") |> send_resp(200, Md.render(bytes))
     else
@@ -102,6 +102,124 @@ defmodule PoliankaWeb.FullViewController do
   catch
     :exit, _ -> send_resp(conn, 404, "not uploaded yet")
   end
+
+  # local bytes, else the lazy fetch from the reporting edge (a fold opened on a not-yet-uploaded blob)
+  defp fetch(sha, store) do
+    case Blobs.get(sha, store: store) do
+      {:ok, _} = ok -> ok
+      _ -> PoliankaWeb.BlobController.get_or_fetch(sha)
+    end
+  end
+
+  @text_cap 400_000
+  @doc """
+  `GET /frag/text/:sha?name=`: a text attachment rendered for a card's fold. Markdown renders,
+  CSV/TSV becomes a table (first 300 rows), JSON is pretty-printed, HTML shows in a sandboxed
+  frame (no scripts, no same-origin), anything else is monospace text. Binary is a 415.
+  """
+  def text_frag(conn, %{"sha" => sha}) do
+    p = Map.merge(Plug.Conn.fetch_query_params(conn).query_params, %{"sha" => sha})
+    store = Application.get_env(:polianka, :blob_store, EventStore)
+
+    with true <- Regex.match?(@hex, sha),
+         {:ok, bytes} <- fetch(sha, store) do
+      cut = byte_size(bytes) > @text_cap
+      head = if cut, do: bytes |> binary_part(0, @text_cap) |> String.chunk(:valid) |> Enum.filter(&String.valid?/1) |> Enum.join(), else: bytes
+
+      if String.valid?(head) and not String.contains?(binary_part(head, 0, min(byte_size(head), 8192)), <<0>>) do
+        html = text_html(head, to_string(p["name"]), p["mime"]) <> if(cut, do: ~s(<p class="small muted">… cut at 400 KB, download for the rest</p>), else: "")
+        conn |> put_resp_content_type("text/html") |> send_resp(200, html)
+      else
+        send_resp(conn, 415, "binary file")
+      end
+    else
+      _ -> send_resp(conn, 404, "not uploaded yet")
+    end
+  catch
+    :exit, _ -> send_resp(conn, 404, "not uploaded yet")
+  end
+
+  @doc "How a text attachment reads in a card: :md | :csv | :tsv | :json | :html | :code."
+  def text_kind(name, mime \\ nil) do
+    m = String.downcase(to_string(mime))
+    case String.downcase(Path.extname(to_string(name))) do
+      e when e in [".md", ".markdown"] -> :md
+      ".csv" -> :csv
+      ".tsv" -> :tsv
+      e when e in [".json", ".jsonl"] -> :json
+      e when e in [".html", ".htm"] -> :html
+      _ ->
+        cond do
+          m in ["text/markdown", "text/x-markdown"] -> :md
+          m == "text/csv" -> :csv
+          m == "application/json" -> :json
+          m == "text/html" -> :html
+          true -> :code
+        end
+    end
+  end
+
+  @doc false
+  def text_html(text, name, mime \\ nil) do
+    case text_kind(name, mime) do
+      :md -> Md.render(text)
+      :csv -> table_html(text, ",")
+      :tsv -> table_html(text, "\t")
+      :json -> ~s(<pre class="txt-pre">#{esc(pretty_json(text))}</pre>)
+      :html -> ~s(<iframe class="txt-html" sandbox="" referrerpolicy="no-referrer" srcdoc="#{esc(text)}"></iframe>)
+      :code -> ~s(<pre class="txt-pre">#{esc(text)}</pre>)
+    end
+  end
+
+  defp pretty_json(text) do
+    case JSON.decode(text) do
+      {:ok, v} -> pj(v, 0)
+      _ -> text
+    end
+  end
+
+  defp pj(m, _) when is_map(m) and map_size(m) == 0, do: "{}"
+  defp pj([], _), do: "[]"
+
+  defp pj(m, d) when is_map(m) do
+    pad = String.duplicate("  ", d + 1)
+    body = m |> Enum.sort() |> Enum.map_join(",\n", fn {k, v} -> pad <> JSON.encode!(to_string(k)) <> ": " <> pj(v, d + 1) end)
+    "{\n" <> body <> "\n" <> String.duplicate("  ", d) <> "}"
+  end
+
+  defp pj(l, d) when is_list(l) do
+    pad = String.duplicate("  ", d + 1)
+    "[\n" <> Enum.map_join(l, ",\n", &(pad <> pj(&1, d + 1))) <> "\n" <> String.duplicate("  ", d) <> "]"
+  end
+
+  defp pj(v, _), do: JSON.encode!(v)
+
+  @max_rows 300
+  defp table_html(text, sep) do
+    rows = text |> String.split(~r/\r?\n/) |> Enum.reject(&(&1 == "")) |> Enum.map(&split_row(&1, sep))
+    {shown, more} = Enum.split(rows, @max_rows + 1)
+
+    case shown do
+      [] -> ~s(<p class="small muted">empty table</p>)
+      [h | body] ->
+        th = Enum.map_join(h, "", &"<th>#{esc(&1)}</th>")
+        tr = Enum.map_join(body, "", fn r -> "<tr>" <> Enum.map_join(r, "", &"<td>#{esc(&1)}</td>") <> "</tr>" end)
+        ~s(<div class="txt-tbl"><table class="data"><thead><tr>#{th}</tr></thead><tbody>#{tr}</tbody></table></div>) <>
+          if(more != [], do: ~s(<p class="small muted">+#{length(more)} more rows</p>), else: "")
+    end
+  end
+
+  # one CSV/TSV line; quotes handled for the simple "a,""b"",c" case
+  defp split_row(line, "\t"), do: String.split(line, "\t")
+  defp split_row(line, sep) do
+    if String.contains?(line, "\""), do: csv_cells(String.graphemes(line), sep, "", [], false), else: String.split(line, sep)
+  end
+
+  defp csv_cells([], _sep, cur, acc, _q), do: Enum.reverse([cur | acc])
+  defp csv_cells(["\"", "\"" | t], sep, cur, acc, true), do: csv_cells(t, sep, cur <> "\"", acc, true)
+  defp csv_cells(["\"" | t], sep, cur, acc, q), do: csv_cells(t, sep, cur, acc, not q)
+  defp csv_cells([c | t], sep, cur, acc, false) when c == sep, do: csv_cells(t, sep, "", [cur | acc], false)
+  defp csv_cells([c | t], sep, cur, acc, q), do: csv_cells(t, sep, cur <> c, acc, q)
 
   @doc false
   def md_page(sha, src) do

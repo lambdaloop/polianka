@@ -152,7 +152,8 @@ defmodule PoliankaWeb.BlobController do
   # Fetch them from the reporting edge on demand (cached in the core store by the fetch); an
   # offline or unknown edge is a fast 404, a slow one gives up after @fetch_ms.
   @fetch_ms 5_000
-  defp get_or_fetch(sha) do
+  @doc "The blob's bytes from the core store, else fetched from the edge that reported it (lazy blobs)."
+  def get_or_fetch(sha) do
     with {:error, _} = miss <- Blobs.get(sha, store: store()) do
       core = Application.get_env(:polianka, :edge_core, Polianka.EdgeLink.Core)
       with pid when pid != nil <- GenServer.whereis(core),
