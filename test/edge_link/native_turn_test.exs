@@ -107,6 +107,29 @@ defmodule Polianka.EdgeLink.NativeTurnTest do
     assert e["kind"] == "assistant_text" and e["usage"]["cache_read"] == 1900
   end
 
+  test "mid-turn context usage: first reading, throttle, warning level crossing, session.status" do
+    use_at = fn t, tok, ms -> Turn.observe(t, %{"ev" => "token_usage", "input" => tok, "output" => 10, "cache_read_input" => 0, "cache_creation_input" => 0}, ms) end
+    t = Turn.new(model: "claude-opus-4-8")
+    assert Turn.context_due(t, nil, 0) == nil
+    t = use_at.(t, 100_000, 1)
+    assert {%{"tokens" => 100_000, "context_window" => 1_000_000}, last} = Turn.context_due(t, nil, 1_000)
+    # small change or too soon: nothing
+    assert Turn.context_due(use_at.(t, 100_500, 2), last, 60_000) == nil
+    assert Turn.context_due(use_at.(t, 150_000, 2), last, 5_000) == nil
+    assert {%{"tokens" => 150_000}, _} = Turn.context_due(use_at.(t, 150_000, 2), last, 16_000)
+    # crossing 80 % publishes at once
+    assert {%{"tokens" => 850_000}, {850_000, 1, 2_000}} = Turn.context_due(use_at.(t, 850_000, 2), last, 2_000)
+
+    [st] = Native.protocol_events(link(%{"ev" => "context", "id" => "j:context:1", "sid" => "s_1", "tokens" => 150_000,
+                                          "context_window" => 1_000_000, "cost" => %{"cost_usd" => 0.5, "tokens" => 150_010}}))
+    assert %{"type" => "session.status", "node" => "s_1", "id" => "session.status:j:context:1",
+             "payload" => %{"context_tokens" => 150_000, "context_window" => 1_000_000, "cost_usd" => 0.5}} = st
+    refute Map.has_key?(st["payload"], "status")
+    # no cost known yet: only the context fields
+    [st] = Native.protocol_events(link(%{"ev" => "context", "id" => "j:context:2", "sid" => "s_1", "tokens" => 5, "cost" => %{}}))
+    assert st["payload"] == %{"context_tokens" => 5}
+  end
+
   test "a daemon refusing a late tool_result does not fail the running turn" do
     t =
       Turn.new(model: "claude-opus-5-5")
