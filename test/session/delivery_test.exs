@@ -153,6 +153,28 @@ defmodule Polianka.Session.DeliveryTest do
     end
   end
 
+  test "H7: a connect that times out backs off into errored (process alive), and a message reconnects it" do
+    id = "dl-#{System.unique_integer([:positive])}"
+    base = Path.join(System.tmp_dir!(), "pe-dl-#{id}")
+    home = Path.join(base, "home")
+    run = Path.join(base, "run")
+    File.mkdir_p!(home)
+    File.mkdir_p!(run)
+    on_exit(fn -> Supervisor.stop(id); :global.del_lock({{Daemon, run}, :holder}, [node()]); File.rm_rf(base) end)
+    true = :global.set_lock({{Daemon, run}, :holder}, [node()], 0)
+    {:ok, _} = Supervisor.start(id: id, home: home, run: run, cwd: base, policy: %{}, connect_ms: 300)
+    wait(fn -> status(id) == :errored end, 3_000)
+    pid = GenServer.whereis(Server.via(id))
+    assert is_pid(pid) and :sys.get_state(Server.via(id)) |> elem(1) |> Map.get(:why) == :connect_timeout
+    # the daemon becomes reachable: a message (not the timer) reconnects it
+    :global.del_lock({{Daemon, run}, :holder}, [node()])
+    {:ok, h} = FakeHarness.start(Daemon.paths(run).api, [])
+    on_exit(fn -> if Process.alive?(h), do: FakeHarness.stop(h) end)
+    :ok = Server.send_message(id, "after timeout", cmd_id: "h7-a", actor: "human")
+    wait(fn -> length(sends(h)) == 1 end, 8_000)
+    assert GenServer.whereis(Server.via(id)) == pid
+  end
+
   describe "D1 replays: acked messages are never sent twice" do
     test "an acked steer leaves inflight, so a relaunch recovery does not replay it" do
       {id, h} = boot()
