@@ -44,14 +44,36 @@ defmodule PoliankaWeb.ReportLive do
 
   defp put_report(socket, res, default) do
     case res do
-      {:ok, v} -> socket |> assign(:report, v) |> derive()
+      {:ok, v} -> socket |> assign(:report, slim(v)) |> derive()
       {:error, why} -> socket |> assign(report: default, load_error: Pages.format_err(why)) |> derive()
     end
   end
 
+  # the topic-wide results/posts only feed the cross-session links: keep the links, drop the rows
+  defp slim(raw) when is_map(raw) do
+    if Map.has_key?(raw, :topic_results) or Map.has_key?(raw, :topic_posts),
+      do: raw |> Map.put(:links, Model.links(raw)) |> Map.drop([:topic_results, :topic_posts]),
+      else: raw
+  end
+
+  defp slim(raw), do: raw
+
   @impl true
-  def handle_info({:events, _}, socket),
-    do: {:noreply, socket |> Pages.assign_read(:report, :report, [socket.assigns.nid], socket.assigns.report) |> derive()}
+  # topic events are coalesced into one refresh, read off-process (start_async supersedes an in-flight
+  # read; on error the last good report stays), so clicks never wait behind a read
+  def handle_info({:events, _}, socket) do
+    if socket.assigns[:refresh_pending] do
+      {:noreply, socket}
+    else
+      Process.send_after(self(), :refresh, Application.get_env(:polianka, :report_refresh_ms, 500))
+      {:noreply, assign(socket, :refresh_pending, true)}
+    end
+  end
+
+  def handle_info(:refresh, socket) do
+    nid = socket.assigns.nid
+    {:noreply, socket |> assign(:refresh_pending, false) |> start_async(:fresh, fn -> Pages.read(:report, [nid]) end)}
+  end
 
   # no seen beacon: "new since your last visit" was removed (97e8e9e)
   def handle_info(:seen, socket), do: {:noreply, socket}
@@ -59,6 +81,7 @@ defmodule PoliankaWeb.ReportLive do
   def handle_info(_, socket), do: {:noreply, socket}
 
   @impl true
+  def handle_async(:fresh, {:ok, {:error, _}}, socket) when is_map(socket.assigns.report), do: {:noreply, socket}
   def handle_async(:fresh, {:ok, res}, socket), do: {:noreply, put_report(socket, res, socket.assigns.report)}
   def handle_async(:fresh, _, socket), do: {:noreply, socket}
 
@@ -210,7 +233,7 @@ defmodule PoliankaWeb.ReportLive do
     <div class="rp-grid solo">
     <article class="rp-doc" aria-label="Report">
     <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
-    <.body report_raw={@report} tab={@tab} tname={@tname} m={@m} hist={@hist} tid={@tid} needs_error={@needs_error} s={@s} name={@name} nid={@nid} view={@view} filter={@filter} cap={@cap} depth={@depth} drawer={@drawer} ev={@ev} exp={@exp} rowsopen={@rows} figs_all={@figs_all} />
+    <.body tab={@tab} tname={@tname} m={@m} hist={@hist} tid={@tid} needs_error={@needs_error} s={@s} name={@name} nid={@nid} view={@view} filter={@filter} cap={@cap} depth={@depth} drawer={@drawer} ev={@ev} exp={@exp} rowsopen={@rows} figs_all={@figs_all} />
     </article>
     </div></div>
     <.popup seq={pseq(assigns)} pop={@pop} rows={@rows} />
@@ -280,7 +303,7 @@ defmodule PoliankaWeb.ReportLive do
     <%= if @m.feed != [] or @m.pinned != [] do %>
     <div class="f-bar"><span class="f-seg" role="group" aria-label="View"><button :for={v <- ~w(cards sheet)} type="button" phx-click="view" phx-value-v={v} class={@view == v && "on"}>{String.capitalize(v)}</button></span><span class="f-fl" role="group" aria-label="Filter"><button :for={{f, l} <- [{"all", "All"}, {"ms", "Milestones"}, {"fig", "With figures"}]} type="button" phx-click="filter" phx-value-f={f} class={@filter == f && "on"}>{l}</button></span><span class="f-cap" role="group" aria-label="Cards before the sheet">cards <button :for={c <- ~w(4 8 16 all)} type="button" phx-click="cap" phx-value-c={c} class={@cap == c && "on"}>{c}</button></span></div>
     <section class="rp-feed f-feed" id="rp-s-posts" data-view={@view} data-cap={@cap} data-filter={@filter} aria-label="Posts and results">
-    <div class="f-tl"><.card :for={{it, on, _t, fday} <- @rows} it={it} on={on} fday={fday} exp={MapSet.member?(@exp, it.id)} /></div>
+    <div class="f-tl"><.card :for={{it, on, _t, fday} <- @rows} :key={it.id} it={it} on={on} fday={fday} exp={MapSet.member?(@exp, it.id)} /></div>
     <div class="f-tail" hidden={@tail == 0}><div class={["f-day on", @view == "sheet" && "sheetonly"]}>Earlier · <span>{@tail}</span> · as a sheet <button type="button" class="rp-link" phx-click="allcards">show all as cards</button></div><div class="f-sheet"><.tile :for={{it, _c, t, _} <- @rows} it={it} on={t} /></div></div>
     <div class="f-empty" hidden={@any > 0 or @m.feed == []}>No items match this filter.</div>
     </section>
@@ -289,7 +312,7 @@ defmodule PoliankaWeb.ReportLive do
     <div class="rp-morerow f-proc small"><button type="button" class="rp-link rp-more" phx-click="more" aria-expanded={to_string(@depth >= 2)}>{if @depth >= 2, do: "▾", else: "▸"} more</button><button :for={x <- @m.more} type="button" class={["f-chip", x.amber && "rp-amber", @drawer == x.id && "on"]} phx-click="drawer" phx-value-id={x.id} aria-expanded={to_string(@drawer == x.id)}>{x.label}{if x.n, do: " #{x.n}"}</button><button :if={@m.n_revs > 1} type="button" class={["f-chip", @hist && "on"]} phx-click="hist" aria-expanded={to_string(@hist != nil)}>history {@m.n_revs}</button></div>
     <div class={["rp-morebody", @drawer && "dr-mode"]} id="rp-morebody">
     <%= if @depth >= 2 or @drawer do %>
-    <section :if={@m.claims != []} class={sect(@drawer, "findings")} id="rp-s-findings"><div class="rp-k">Findings</div><.claim :for={c <- @m.claims} c={c} open={MapSet.member?(@ev, c.id) or @depth >= 3} /></section>
+    <section :if={@m.claims != []} class={sect(@drawer, "findings")} id="rp-s-findings"><div class="rp-k">Findings</div><.claim :for={c <- @m.claims} :key={c.id} c={c} open={MapSet.member?(@ev, c.id) or @depth >= 3} /></section>
     <section :if={@m.tables != []} class={sect(@drawer, "numbers")} id="rp-s-numbers"><div class="rp-k">Numbers</div><div :for={{tb, ti} <- Enum.with_index(@m.tables)} class={["rp-tbl", Model.chg?(@m, tb) && "rp-chg"]}><PoliankaWeb.Ptable.ptable t={PoliankaWeb.Ptable.view(tb)} id={"rp-t#{ti}"} limit={8} /></div></section>
     <section :if={@m.assumptions != []} class={[sect(@drawer, "assumptions"), Model.any_chg?(@m, ["assumptions"]) && "rp-chg"]} id="rp-s-assumptions"><div class="rp-k">Assumptions</div><ul class="rp-list"><li :for={x <- @m.assumptions}>{cell(x)}</li></ul></section>
     <section :if={@m.notes != []} class={sect(@drawer, "notes")} id="rp-s-notes"><div class="rp-k">Notes</div><div :for={n <- @m.notes} class={["rp-note", Model.chg?(@m, n) && "rp-chg"]}><div :if={n["title"] && n["kind"] != "link"} class="small muted">{n["title"]}</div><%= case n["kind"] do %><% "text" -> %><div class="md">{Md.html(n["md"] || n["text"])}</div><% "link" -> %><a href={safe_url(n["href"])} target="_blank" rel="noopener noreferrer nofollow">{n["title"] || n["href"]}</a><% _ -> %><ul class="rp-list"><li :for={x <- List.wrap(n["items"])}>{cell(x)}</li></ul><% end %></div></section>

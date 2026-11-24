@@ -375,4 +375,14 @@ defmodule PoliankaWeb.ReportLiveSeenTest do
     assigns = %{it: put_in(done.rep[:status], "complete")}
     refute rendered_to_string(~H"<Components.chat_item it={@it} />") =~ ~s(phx-click="complete")
   end
+
+  test "a burst of topic events schedules one refresh and never reads synchronously" do
+    s0 = %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, nid: "s1", report: %{topic: "t1"}}}
+    {:noreply, s1} = PoliankaWeb.ReportLive.handle_info({:events, [1]}, s0)
+    {:noreply, s2} = PoliankaWeb.ReportLive.handle_info({:events, [2]}, s1)
+    {:noreply, s3} = PoliankaWeb.ReportLive.handle_info({:events, [3]}, s2)
+    assert s3.assigns.refresh_pending and s3.assigns.report == s0.assigns.report
+    assert_receive :refresh, 2000
+    refute_receive :refresh, 700
+  end
 end

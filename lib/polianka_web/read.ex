@@ -358,6 +358,7 @@ defmodule PoliankaWeb.Read do
       ids = MapSet.new(posts, & &1["id"])
       results = mine.("results", "node")
       rids = MapSet.new(results, & &1["post"])
+      sessions = rep_rows(tid, "sessions", t)
 
       {:ok,
        %{
@@ -367,8 +368,8 @@ defmodule PoliankaWeb.Read do
          blocks: blocks |> Enum.filter(&(&1["session"] == nid)) |> Enum.sort_by(&(&1["pos"] || 0)),
          topic: tid,
          topic_name: rep_rows(tid, "topics", t) |> Enum.find_value(&(&1["id"] == tid && &1["name"])),
-         node: rep_rows(tid, "sessions", t) |> Enum.find(&(&1["id"] == nid)),
-         sessions: rep_rows(tid, "sessions", t),
+         node: Enum.find(sessions, &(&1["id"] == nid)),
+         sessions: sessions,
          reports: Enum.map(reps, & &1["session"]),
          posts: posts,
          results: results,
