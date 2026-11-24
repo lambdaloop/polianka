@@ -6,15 +6,19 @@ defmodule PoliankaWeb.TopicLive.Overview do
   """
   alias PoliankaWeb.ReportLive.{Git, Model}
 
-  def build(raw) do
+  @doc "Topic sessions with their spawn thread label and task merged in."
+  def sessions(raw) do
     sp = raw[:spawns] || %{}
 
-    sessions =
-      for s <- raw[:sessions] || [], is_map(s) do
-        x = sp[s["id"]] || %{}
-        s |> Map.put_new("thread", x["thread"])
-        |> Map.update("task_excerpt", x["task"], &(if &1 in [nil, ""], do: x["task"], else: &1))
-      end
+    for s <- raw[:sessions] || [], is_map(s) do
+      x = sp[s["id"]] || %{}
+      s |> Map.put_new("thread", x["thread"])
+      |> Map.update("task_excerpt", x["task"], &(if &1 in [nil, ""], do: x["task"], else: &1))
+    end
+  end
+
+  def build(raw) do
+    sessions = sessions(raw)
     names = Map.new(sessions, &{&1["id"], PoliankaWeb.TopicLive.Threads.name(&1)})
 
     claims =
@@ -48,7 +52,7 @@ defmodule PoliankaWeb.TopicLive.Overview do
 
     last = Map.new(stats, fn {id, st} -> {id, st.last} end) |> Map.reject(fn {_, v} -> is_nil(v) end)
     threads =
-      PoliankaWeb.TopicLive.Threads.build(sessions, raw[:manager], last, answer, PoliankaWeb.TopicLive.Threads.themes(raw[:themes] || []))
+      PoliankaWeb.TopicLive.Threads.build(sessions, raw[:manager], last, answer, PoliankaWeb.TopicLive.Threads.themes(raw[:themes] || []) ++ (raw[:auto_themes] || []))
       |> Enum.map(fn th ->
         ids = MapSet.new(th.sessions, & &1["id"])
         th |> Map.put(:chips, chips(th.sessions, dws)) |> Map.put(:claims, Enum.filter(claims, &(MapSet.member?(ids, &1.node) and &1.cl.state == "current")))

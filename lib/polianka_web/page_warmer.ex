@@ -9,6 +9,7 @@ defmodule PoliankaWeb.PageWarmer do
 
   @topics 6
   @per_topic 3
+  @ov_every_ms 10 * 60_000
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -21,7 +22,20 @@ defmodule PoliankaWeb.PageWarmer do
   @impl true
   def handle_info(:warm, st) do
     Task.Supervisor.start_child(Polianka.Tasks, fn -> run() end)
+    send(self(), :overviews)
     {:noreply, st}
+  end
+
+  # every topic's Overview: auto themes, then thread descriptions, in the background (not only on a view)
+  def handle_info(:overviews, st) do
+    if st[:ov_task] == nil or not Process.alive?(st[:ov_task]) do
+      {:ok, pid} = Task.Supervisor.start_child(Polianka.Tasks, fn -> overviews() end)
+      Process.send_after(self(), :overviews, @ov_every_ms)
+      {:noreply, Map.put(st, :ov_task, pid)}
+    else
+      Process.send_after(self(), :overviews, @ov_every_ms)
+      {:noreply, st}
+    end
   end
 
   def handle_info({Polianka.Topic.Warmer, :wait, msg, every, max, t0}, st) do
@@ -43,6 +57,27 @@ defmodule PoliankaWeb.PageWarmer do
 
     require Logger
     Logger.info("page warm-up: #{length(n)} sessions in #{System.monotonic_time(:millisecond) - t0} ms")
+    :ok
+  end
+
+  @doc "Build every topic's Overview once: regroup themes (waits for the model), then start missing descriptions."
+  def overviews do
+    tids = safe(fn -> case PoliankaWeb.Read.topics() do {:ok, l} -> Enum.map(l, &(&1[:id] || &1["id"] || &1[:tid])); _ -> [] end end, [])
+
+    for tid <- tids, is_binary(tid) do
+      safe(fn -> overview(tid) end, :ok)
+    end
+
+    :ok
+  end
+
+  @doc "One topic's Overview warm-up (see `overviews/0`)."
+  def overview(tid) do
+    mgr = case safe(fn -> Data.read(:topic, [tid]) end, nil) do {:ok, %{manager: m}} -> m; _ -> nil end
+    ov = PoliankaWeb.TopicLive.compute_ov(PoliankaWeb.HomeLive.Pages.read_mod(), tid, mgr, sync: true)
+    # the regroup may have changed the threads: build once more with the new themes, then describe
+    ov = PoliankaWeb.TopicLive.compute_ov(PoliankaWeb.HomeLive.Pages.read_mod(), tid, mgr) || ov
+    if is_map(ov) and is_list(ov[:threads]), do: PoliankaWeb.TopicLive.ThreadDesc.ensure(tid, ov.threads, self(), sync: true)
     :ok
   end
 
