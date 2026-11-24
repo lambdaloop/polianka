@@ -24,7 +24,7 @@ defmodule PoliankaWeb.ClaimsTest do
       at: "2026-11-21T10:00:00Z", status: "accepted"}
   end
 
-  test "claims list: key claim with a figure goes big, ruled out is struck with its reason, video does not autoplay" do
+  test "claims list: key claim with a figure shows a carousel, ruled out is struck with its reason, video does not autoplay" do
     th = %{src: "/blob/x/d/thumb480", view: "/blob/x/d/view1600", full: "/blob/x", caption: nil, video: false}
     cl = [
       it("k", %{title: "key one", v: 2}, key: true, thumb: th, imgs: [%{}]),
@@ -35,12 +35,14 @@ defmodule PoliankaWeb.ClaimsTest do
     assigns = %{cl: cl}
     html = rendered_to_string(~H"<Components.claims cl={@cl} />")
     assert html =~ "2 current · 1 ruled out"
-    assert html =~ ~r/class="cl key big[^"]*"[^>]*data-id="k"/
+    assert html =~ ~r/class="cl key car[^"]*"[^>]*data-id="k"/
+    refute html =~ "big"
+    assert html =~ ~s(class="p-car" data-no-pop)
     assert html =~ "v2"
     assert html =~ "<s>gone</s>" and html =~ "jitter persists"
-    assert html =~ ~s(<video preload="metadata" playsinline)
+    assert html =~ ~s(<video preload="metadata" muted playsinline)
     refute html =~ "autoplay" or html =~ "loop"
-    assert html =~ ~s(src="/blob/vb")
+    assert html =~ ~s(data-video="/blob/vb")
   end
 
   test "popup figures are one carousel row of thumbnails, images then videos, each opening the lightbox" do

@@ -55,12 +55,14 @@ defmodule PoliankaWeb.ReportLiveTest do
     assert Model.build(%{report: nil, blocks: []}, "s1") == nil
   end
 
-  test "card renders hero figure and markdown" do
+  test "card renders the figure carousel and markdown" do
     [it] = Model.build(raw(), "s1").feed
     assigns = %{it: it}
     html = rendered_to_string(~H"<Components.card it={@it} />")
-    assert html =~ "f-hero" and html =~ "/d/view1600" and html =~ "Milestone" and html =~ "body"
+    assert html =~ "p-car" and refute_hero(html) and html =~ "/d/thumb480" and html =~ "Milestone" and html =~ "body"
   end
+
+  defp refute_hero(html), do: not (html =~ "f-hero")
 
   test "layout caps cards and sends the rest to the sheet" do
     items = for i <- 1..10, do: %{id: "p#{i}", at: "2026-11-21T0#{rem(i, 10)}:00:00Z", kind: "post", level: "fyi", new: false, figures: []}
@@ -180,8 +182,10 @@ defmodule PoliankaWeb.ReportLivePopTest do
     refute dialog(lv) =~ "data-open"
   end
 
-  test "+N figures opens the viewer, sheet tile opens it too", %{lv: lv} do
-    lv |> element(~s(.f-n[phx-value-id="p4"])) |> render_click()
+  test "a card with figures shows a thumbnail carousel; the card opens the viewer, the sheet tile too", %{lv: lv} do
+    assert has_element?(lv, ~s(.f-it[data-id="p4"] .p-car .pc-t))
+    refute has_element?(lv, ~s(.f-it[data-id="p4"] .f-n))
+    render_click(lv, "pop", %{"id" => "p4"})
     assert dialog(lv) =~ ~s(data-open="p4") and dialog(lv) =~ "q1"
     render_click(lv, "popclose", %{})
     lv |> element(~s(.f-tile[phx-value-id="p4"])) |> render_click()
