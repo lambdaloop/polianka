@@ -438,10 +438,11 @@ defmodule PoliankaWeb.SessionLive do
   end
 
   defp apply_entries(socket, page, entries, first?) do
+    before = socket.assigns[:shown] || MapSet.new()
     socket = shown(socket, entries)
     entries = PoliankaWeb.Read.Timeline.merge(entries, socket.assigns.cards, complete: first? and g(page, :cursor) == nil, open_last: first?)
     {paired, socket} = pair(entries, socket, page)
-    {paired, socket} = adopt_pending(paired, socket)
+    {paired, socket} = adopt_pending(paired, socket, before)
     socket = Enum.reduce(paired, socket, &stream_insert(&2, :entries, &1, limit: -@max_dom))
     think_sums(entries)
     socket = assign(socket, cache_us: cache_track(socket.assigns.cache_us, entries))
@@ -602,7 +603,11 @@ defmodule PoliankaWeb.SessionLive do
   # that confirms it takes over that DOM id, so LiveView patches the same node in place (only the
   # status mark changes: "sending…" -> the time) instead of removing one bubble and adding another.
   # The alias (real row dom id -> pending dom id) keeps later re-inserts of that row on the same node.
-  defp adopt_pending(entries, socket) do
+  # Only a row new to the page is adopted, and only by a send made from this page (it has :at): a row
+  # already shown (a refresh re-reads the last page) or a bubble restored from the browser after a reload
+  # would move an old message onto the bottom bubble, so it showed twice, out of order. Those bubbles are
+  # just cleared (clear_pending) and the row stays where it is.
+  defp adopt_pending(entries, socket, before) do
     pend = socket.assigns[:pending] || []
     alias0 = socket.assigns[:pend_alias] || %{}
 
@@ -612,10 +617,11 @@ defmodule PoliankaWeb.SessionLive do
         cond do
           to_string(g(e, :kind)) != "user" -> {e, {al, used, extra}}
           d = al[nat] -> {Map.put(e, :_dom, d), {al, used, extra}}
+          MapSet.member?(before, entry_key(e)) -> {e, {al, used, extra}}
           true ->
             text = String.trim(to_string(g(e, :text) || g(g(e, :body) || %{}, :text)))
             ms = entry_ms(e)
-            hits = Enum.filter(pend, &(not MapSet.member?(used, &1.idem) and (g(e, :idem) == &1.idem or pend_landed?(&1, text, ms))))
+            hits = Enum.filter(pend, &(is_integer(&1[:at]) and not MapSet.member?(used, &1.idem) and (g(e, :idem) == &1.idem or pend_landed?(&1, text, ms))))
             case hits do
               [] -> {e, {al, used, extra}}
               [h | rest] ->
@@ -816,9 +822,15 @@ defmodule PoliankaWeb.SessionLive do
 
     left = MapSet.new(socket.assigns.pending, & &1.idem)
     socket = if items != [], do: load_cmds(socket), else: socket
+    items = Enum.filter(items, &MapSet.member?(left, &1.idem))
+    # the hub delivered it: the session has it and its row comes with the transcript, where it belongs;
+    # a bubble at the bottom would only repeat an old message (also when the transcript read timed out)
+    {done, items} = Enum.split_with(items, &(cmd_state(socket, &1) == :delivered))
+    done_ids = MapSet.new(done, & &1.idem)
+    socket = assign(socket, pending: Enum.reject(socket.assigns.pending, &MapSet.member?(done_ids, &1.idem)))
+    socket = if done != [], do: push_event(socket, "pend_done", %{nid: socket.assigns.nid, idems: Enum.map(done, & &1.idem)}), else: socket
     socket =
       items
-      |> Enum.filter(&MapSet.member?(left, &1.idem))
       |> Enum.reduce(socket, fn it, s ->
         c = Enum.find(s.assigns[:cmds] || [], &(&1["idem_key"] == it.idem))
         it = Map.merge(it, %{cid: c && c["id"], state: cmd_state(s, it) || :unconfirmed})

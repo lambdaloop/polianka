@@ -12,6 +12,19 @@ defmodule PoliankaWeb.SessionLiveTest do
     def node(_), do: {:error, :not_found}
 
     def transcript("n1", opts) do
+      # a busy hub: the next transcript read fails, as when Data.read times out
+      if :persistent_term.get({__MODULE__, :fail_once}, false) do
+        :persistent_term.erase({__MODULE__, :fail_once})
+        {:error, :timeout}
+      else
+        transcript_n1(opts)
+      end
+    end
+
+    def transcript("nr", _opts), do: {:ok, %{entries: [], cursor: nil}}
+    def transcript("n2", _opts), do: {:ok, %{entries: [%{entry_id: "9", kind: "user", text: "second session text"}], cursor: nil}}
+
+    defp transcript_n1(opts) do
       case opts[:before] do
         nil ->
           extra = :persistent_term.get({__MODULE__, :extra}, [])
@@ -21,9 +34,6 @@ defmodule PoliankaWeb.SessionLiveTest do
                                  %{entry_id: "2", kind: "tool_call", text: "", tool: %{name: "bash", call_id: "x", args_summary: "ls"}}], cursor: nil}}
       end
     end
-
-    def transcript("nr", _opts), do: {:ok, %{entries: [], cursor: nil}}
-    def transcript("n2", _opts), do: {:ok, %{entries: [%{entry_id: "9", kind: "user", text: "second session text"}], cursor: nil}}
     def open_asks("n2"), do: {:ok, []}
     def open_asks("nr"), do: {:ok, []}
     def open_asks("n1"), do: {:ok, [%{id: "a1", takeaway: "Pick a db", status: "open", options: ["sqlite", "pg"]}]}
@@ -146,7 +156,8 @@ defmodule PoliankaWeb.SessionLiveTest do
     {:ok, lv2, _} = live(conn, "/n/n1")
     render_hook(lv2, "restore_pending", %{"items" => for(i <- ~w(r-q r-d r-f r-x), do: %{"idem" => i, "text" => "m " <> i})})
     assert has_element?(lv2, "#e-pend-r-q.pend-queued")
-    assert has_element?(lv2, "#e-pend-r-d.pend-delivered")
+    # delivered: its row comes with the transcript, a bubble at the bottom would repeat it
+    refute has_element?(lv2, "#e-pend-r-d")
     assert has_element?(lv2, "#e-pend-r-f.pend-failed", "Resend")
     assert has_element?(lv2, "#e-pend-r-x.pend-unconfirmed")
   end
@@ -165,8 +176,53 @@ defmodule PoliankaWeb.SessionLiveTest do
     # the session comes back and its turn takes the message (row carries Lili's header); no ack event needed
     :persistent_term.put({StubRead, :extra}, [%{entry_id: "7", kind: "user", text: "[Lili · 2026-11-23 21:59Z] during reload"}])
     send(lv2.pid, {:events, [%{node: "n1", kind: "entry"}]})
-    refute has_element?(lv2, "#e-pend-k-h.pend")
-    assert has_element?(lv2, "#e-pend-k-h.entry.user", "read")
+    refute has_element?(lv2, "#e-pend-k-h")
+    assert has_element?(lv2, "#e-7.entry.user", "read")
+  end
+
+  # Lili 2026-11-24 21:35Z: after a reload, old messages came back at the bottom ("· read"), out of order.
+  # The browser still held sends whose "done" it never got; restored, they adopted rows already on the page.
+  test "after a reload, old sends the browser restores never reappear at the bottom", %{conn: conn} do
+    on_exit(fn -> for k <- [:cmds, :extra, :fail_once], do: :persistent_term.erase({StubRead, k}) end)
+    ts = fn s -> DateTime.utc_now() |> DateTime.add(s) |> DateTime.to_iso8601() end
+    old = [%{entry_id: "u1", kind: "user", text: "awesome", ts: ts.(-1100)},
+           %{entry_id: "a1", kind: "assistant_text", text: "ok 1", ts: ts.(-1090)},
+           %{entry_id: "u2", kind: "user", text: "okay mark stuff done", ts: ts.(-900)},
+           %{entry_id: "a2", kind: "assistant_text", text: "ok 2", ts: ts.(-890)},
+           %{entry_id: "u3", kind: "user", text: "token usage?", ts: ts.(-20)}]
+    :persistent_term.put({StubRead, :extra}, old)
+    items = [%{"idem" => "k-1", "text" => "awesome"}, %{"idem" => "k-2", "text" => "okay mark stuff done"}]
+    once_in_order = fn lv ->
+      html = render(lv)
+      for t <- ["awesome", "okay mark stuff done", "token usage?"], do: assert(length(String.split(html, ">" <> t <> "<")) == 2, t)
+      idx = for id <- ~w(e-u1 e-a1 e-u2 e-a2 e-u3), do: :binary.match(html, ~s(id="#{id}")) |> elem(0)
+      assert idx == Enum.sort(idx)
+      refute has_element?(lv, ".pend")
+    end
+
+    # 1: the hub delivered both, and the transcript read on restore timed out
+    :persistent_term.put({StubRead, :cmds}, [%{"id" => "c1", "idem_key" => "k-1", "delivered" => %{"how" => "prompt"}},
+                                             %{"id" => "c2", "idem_key" => "k-2", "delivered" => %{"how" => "prompt"}}])
+    {:ok, lv, _} = live(conn, "/n/n1")
+    :persistent_term.put({StubRead, :fail_once}, true)
+    render_hook(lv, "restore_pending", %{"items" => items})
+    assert_push_event(lv, "pend_done", %{idems: ["k-1", "k-2"]})
+    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    once_in_order.(lv)
+
+    # 2: no command found either (unconfirmed bubbles); the next refresh re-reads the page with the old rows
+    :persistent_term.put({StubRead, :cmds}, [])
+    {:ok, lv2, _} = live(conn, "/n/n1")
+    :persistent_term.put({StubRead, :fail_once}, true)
+    render_hook(lv2, "restore_pending", %{"items" => items})
+    assert has_element?(lv2, "#e-pend-k-1.pend-unconfirmed")
+    send(lv2.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    once_in_order.(lv2)
+
+    # 3: a reconnect replays the restore on the same page: still once
+    render_hook(lv2, "restore_pending", %{"items" => items})
+    send(lv2.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    once_in_order.(lv2)
   end
 
   test "a message the edge took but could not confirm yet shows queued, not failed or sending", %{conn: conn} do
