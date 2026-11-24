@@ -35,6 +35,7 @@ defmodule PoliankaWeb.Layouts do
         <script defer src="/assets/phoenix/phoenix.min.js"></script>
         <script defer src="/assets/lv/phoenix_live_view.min.js"></script>
         <script defer src={PoliankaWeb.Assets.url("nav.js")}></script>
+        <script defer src={PoliankaWeb.Assets.url("stepfold.js")}></script>
         <script defer src={PoliankaWeb.Assets.url("app.js")}></script>
         <script defer src={PoliankaWeb.Assets.url("jobs.js")}></script>
         <script defer src={PoliankaWeb.Assets.url("start_card.js")}></script>
