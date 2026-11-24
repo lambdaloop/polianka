@@ -103,6 +103,11 @@ defmodule PoliankaWeb.TopicSettingsLive do
     end
   end
 
+  # Access panel (access design Rule 2): one revoke path over roots, grants and the delegation
+  def handle_event("revoke", %{"kind" => "root", "id" => p}, s), do: handle_event("roots", %{"remove" => p}, s)
+  def handle_event("revoke", %{"kind" => "grant", "id" => pid}, s), do: handle_event("unsup", %{"stop" => pid}, s)
+  def handle_event("revoke", %{"kind" => "delegation"}, s), do: handle_event("delegation", %{"stop" => "1"}, s)
+
   def handle_event("presence", %{"state" => st}, s),
     do: {:noreply, say(s, Pages.action(:set_presence, [s.assigns.tid, st, [idem: Pages.idem()]]), "Presence: #{st}.")}
 
@@ -112,22 +117,18 @@ defmodule PoliankaWeb.TopicSettingsLive do
   defp unsup_label(_), do: "until revoked"
 
   @doc "Open wildcard `topic_action` grants (the manager may run any action without a tap), newest first, with a readable expiry."
-  def unsupervised(rows, now \\ DateTime.utc_now()) do
+  def unsupervised(rows, _now \\ DateTime.utc_now()) do
     for r <- List.wrap(rows), is_map(r), to_string(Pages.g(r, :state)) == "open",
         to_string(Pages.g(r, :d12_class)) in ~w(topic_action project_action),
         "*" in List.wrap((Pages.g(r, :scope) || %{})["actions"]),
-        live?(Pages.g(r, :expires_at), now),
         into: [] do
       %{policy: Pages.g(r, :policy_id), until: expiry_text(Pages.g(r, :expires_at)), created_at: to_string(Pages.g(r, :created_at))}
     end
     |> Enum.sort_by(& &1.created_at, :desc)
   end
 
-  defp live?(e, _) when e in [nil, ""], do: true
-  defp live?(e, now), do: (case DateTime.from_iso8601(to_string(e)) do {:ok, t, _} -> DateTime.compare(t, now) == :gt; _ -> true end)
-
-  defp expiry_text(e) when e in [nil, ""], do: "until revoked"
-  defp expiry_text(e), do: (case DateTime.from_iso8601(to_string(e)) do {:ok, t, _} -> "until " <> Calendar.strftime(t, "%a %H:%M"); _ -> "until " <> to_string(e) end)
+  # grants never expire (access design Rule 2): an old grant that still carries expires_at stays in force
+  defp expiry_text(_), do: "until revoked"
 
   @impl true
   def handle_info({:events, _}, s), do: {:noreply, load(s)}
@@ -138,6 +139,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
     set = settings(assigns.row)
     assigns = assign(assigns, set: set, switches: @switches, dg: delegation_current(set),
                       unsup: unsupervised(assigns[:grants]),
+                      access_rows: Polianka.Access.Table.rows(set, assigns[:grants]),
                       roots: Polianka.ProjectRoots.paths(set),
                       root_hints: Polianka.ProjectRoots.suggestion(Pages.g(assigns.row || %{}, :name), Pages.g(assigns.row || %{}, :folder)) -- Polianka.ProjectRoots.paths(set))
 
@@ -153,6 +155,18 @@ defmodule PoliankaWeb.TopicSettingsLive do
         <div :for={{k, label} <- @switches} class="small">
           <button class="btn" phx-click="toggle" phx-value-key={k} id={"sw-#{k}"}>{if @set[k] == true, do: "On", else: "Off"}</button> {label}
         </div>
+      </section>
+
+      <section class="card access-sec" id="access"><h2>Access for this topic</h2>
+        <p class="small muted">Everything allowed here, for every session of the topic, until you revoke it. Sessions launch inside these bounds and never ask for them again.</p>
+        <ul id="access-list">
+          <li :for={r <- @access_rows} class="small access-row" id={"access-" <> to_string(r.kind) <> "-" <> Integer.to_string(:erlang.phash2(r.revoke || r.what))}>
+            <span class="chip">{r.class}</span> <code>{r.what}</code>
+            <span class="muted">by {r.by}<span :if={r.until}>, until {r.until}</span></span>
+            <button type="button" class="btn sm ghost" phx-click="revoke" phx-value-kind={r.kind} phx-value-id={r.revoke}>Revoke</button>
+          </li>
+          <li :if={@access_rows == []} class="small muted">Nothing granted yet. The first Start card sets the bounds.</li>
+        </ul>
       </section>
 
       <section class="card deleg-sec" id="delegation"><h2>Manager decides routine cards</h2>
