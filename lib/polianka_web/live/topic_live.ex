@@ -369,19 +369,11 @@ defmodule PoliankaWeb.TopicLive do
       <div class="ov-pills small"><.head_pills t={g(@topic, :topic) || %{}} online={assigns[:online] == true} manager={manager_row(@topic)} stale={assigns[:stale]} /></div>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
       <p :if={assigns[:flash_msg]} class="small" id="flash-msg">{@flash_msg}</p>
-      <section :if={@ov && @ov.waits != []} class="ov-waits" id="ov-waits" aria-label="Waits on you">
-        <div class="ov-sec">Waits on you <span>· {length(@ov.waits)}</span></div>
-        <a :for={w <- @ov.waits} class="ov-ask" href={"/inbox?topic=#{@tid}"} data-id={w.id}>
-          <span class="q">{w.text}<span class="lb">{Enum.join(Enum.reject([w.kind, w.name, ago(w.at), w.older > 0 && "#{w.older} older version#{if w.older != 1, do: "s"} hidden"], &(&1 in [nil, false, ""])), " · ")}</span></span>
-          <span class="bt">Open ›</span>
-        </a>
-      </section>
-      <section :if={ths = threads_of(@ov, @topic)} class="ov-threads" id="threads" aria-label="Threads">
+      <section :if={ths = threads_of(@ov, @topic)} class="ov-threads tc-a" id="threads" aria-label="Threads">
         <div class="ov-sec">Threads <span>· last change first</span></div>
-        <div :for={th <- moving(ths)} class={["ov-th", th.answer && "key"]} data-key={th.id}>
+        <div :for={th <- moving(ths)} class={["ov-th", th.answer && "key"]} data-key={th.id} style={"--h:#{:erlang.phash2(th.name, 12) * 30}"}>
           <div class="tt"><a class="nm" href={"/n/#{th[:link] || th.id}/report"}>{th.name}</a><span class="s">{ago(th.at)}</span></div>
           <a :if={th.answer} class="ans" href={"/r/#{th.answer.id}"}>{th.answer.text}</a>
-          <div :if={(th[:chips] || []) != []} class="pl"><span :for={c <- th.chips} class={["c", c.st == :on && "on", c.st == :now && "now"]}>{if c.st == :now, do: "next: ", else: ""}{c.text}</span></div>
           <div class="ss">
             <a :for={s <- Enum.take(active(th.sessions), 5)} href={"/n/#{g(s, :id)}"}><span class={"dot #{g(s, :status)}"} aria-hidden="true"></span>{Threads.name(s)} · <span class={"w-" <> (state_word(g(s, :status)) |> String.downcase() |> String.replace(" ", "-"))}>{state_word(g(s, :status))}</span> · {ago(g(s, :last_activity_at) || g(s, :created_at))}</a>
             <div :if={(n = length(active(th.sessions)) - 5) > 0} class="g">+{n} more open</div>

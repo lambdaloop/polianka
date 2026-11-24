@@ -3267,3 +3267,11 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .main .phd>.shead>.sh-main{flex:1 1 auto;min-width:72px}
 .topic-page>.ov-pills{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 var(--s4)}
 #topic.topic-page>.shead-wrap.phd{margin-bottom:var(--s3)}
+
+/* thread accent: one line per thread, title to last row; variants tc-a (hue line+title), tc-b (hue line only), tc-c (hub accent) */
+.ov-threads .ov-th{border-top:0;margin:14px 0;padding:2px 0 4px 14px;border-left:3px solid var(--tcol);--tcol:color-mix(in oklab,hsl(var(--h,270) 65% 58%) 70%,currentColor)}
+.ov-threads .ov-th .ans{border-left:0;padding-left:0}
+.ov-threads.tc-a .ov-th .tt .nm{color:var(--tcol)}
+.ov-threads.tc-b .ov-th{--tcol:color-mix(in oklab,hsl(var(--h,270) 55% 58%) 55%,transparent)}
+.ov-threads.tc-c .ov-th{--tcol:color-mix(in oklab,var(--accent,#b98cff) 60%,transparent)}
+.ov-threads .ov-th .ss,.ov-threads .ov-tcls{padding-left:0;margin-left:0}
