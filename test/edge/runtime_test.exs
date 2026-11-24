@@ -659,6 +659,37 @@ defmodule Polianka.Edge.RuntimeTest do
                Runtime.handle(rt, %{"op" => "set_model", "node" => "s1", "model" => "claude:slow"})
     end
 
+    test "a short model name (sonnet) is resolved against the live catalog, never sent to jcode raw", %{rt: rt} do
+      :persistent_term.put({CallSession, :routes}, [
+        %{"provider" => "Claude", "model" => "claude-opus-5-5", "available" => true},
+        %{"provider" => "Claude", "model" => "claude-sonnet-4-6", "available" => true},
+        %{"provider" => "Claude", "model" => "claude-sonnet-5-5", "available" => true}])
+      base = :persistent_term.get({CallSession, :reply})
+      :persistent_term.put({CallSession, :reply}, fn
+        %{req: "list_models"} -> {:ok, %{"ev" => "models", "models" => ["claude-opus-5-5", "claude-sonnet-4-6", "claude-sonnet-5-5"]}}
+        b -> base.(b)
+      end)
+      assert %{"accepted" => true, "model" => "anthropic/claude-sonnet-5-5", "level" => "high"} =
+               Runtime.handle(rt, %{"op" => "rpc", "session" => "s1", "rpc" => %{"type" => "set_model", "model" => "sonnet", "level" => "high"}})
+      assert_receive {:call, "s1", %{req: "set_model", model: "claude:claude-sonnet-5-5"}}
+      refute_received {:call, "s1", %{req: "set_model", model: "sonnet"}}
+    end
+
+    test "a spawn given the short name sonnet starts on the catalog's newest sonnet", %{rt: rt} do
+      :persistent_term.put({CallSession, :routes}, [
+        %{"provider" => "Claude", "model" => "claude-opus-5-5", "available" => true},
+        %{"provider" => "Claude", "model" => "claude-sonnet-5-5", "available" => true}])
+      base = :persistent_term.get({CallSession, :reply})
+      :persistent_term.put({CallSession, :reply}, fn
+        %{req: "list_models"} -> {:ok, %{"ev" => "models", "models" => ["claude-opus-5-5", "claude-sonnet-5-5"]}}
+        b -> base.(b)
+      end)
+      Runtime.handle(rt, spawn_cmd("sn1", %{"model" => "sonnet", "thinking" => "high"}))
+      assert_receive {:call, "sn1", %{req: "set_model", model: "claude:claude-sonnet-5-5"}}, 2_000
+      assert_receive {:call, "sn1", %{req: "set_reasoning_effort", effort: "high"}}, 2_000
+      refute_received {:call, "sn1", %{req: "set_model", model: "sonnet"}}
+    end
+
     test "a switch on a session still connecting waits for it instead of reporting not applied", %{rt: rt} do
       cnt = :counters.new(1, [])
       Application.put_env(:polianka, :restore_model_poll_ms, 10)

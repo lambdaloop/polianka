@@ -2839,14 +2839,14 @@ defmodule Polianka.Edge.Runtime do
 
   # A switch picked while the session is still connecting (a fresh start takes seconds) waits for the
   # connection instead of answering "not applied": the choice is never lost to a session that was not up yet.
-  defp call_when_connected(m, sid, body, deadline) do
+  defp call_when_connected(m, sid, body, deadline, any? \\ false) do
     case m.call(sid, body, sync_timeout(body)) do
-      {:error, {:not_connected, s}} = e when s in [:connecting, :errored] and is_map_key(body, :req) and body.req in ["set_model", "set_reasoning_effort"] ->
+      {:error, {:not_connected, s}} = e when s in [:connecting, :errored] and (any? or (is_map_key(body, :req) and body.req in ["set_model", "set_reasoning_effort"])) ->
         if System.monotonic_time(:millisecond) >= deadline do
           e
         else
           Process.sleep(Application.get_env(:polianka, :restore_model_poll_ms, 200))
-          call_when_connected(m, sid, body, deadline)
+          call_when_connected(m, sid, body, deadline, any?)
         end
       other -> other
     end
@@ -2901,7 +2901,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   def sync_rpc_result(%{"type" => "set_model"} = r, req, _ctx) do
-    {provider, id} = model_of(r)
+    {provider, id} = r |> model_of() |> resolve_short(req)
     cond do
       id in [nil, ""] -> err("set_model: no model")
       why = Catalog.unavailable_after_auth_refresh(req, provider, id, wait_ms: Application.get_env(:polianka, :auth_refresh_ms, 2_000)) -> err(why)
@@ -2940,6 +2940,17 @@ defmodule Polianka.Edge.Runtime do
     end
   end
   defp model_of(_), do: {nil, nil}
+
+  # A short name ("sonnet", "opus") reaches the edge as it was typed when the caller had no catalog
+  # (the manager's hub_send): jcode refuses it ("Model sonnet not supported by Anthropic provider"),
+  # so it is resolved here against the session's live catalog, the way hub_spawn resolves it.
+  defp resolve_short({"jcode", id} = pair, req) when is_binary(id) and id != "" do
+    case Polianka.Tools.Models.resolve(id, Catalog.live(req)) do
+      {:ok, %{"provider" => p, "id" => i}, _} -> {Catalog.provider_key(p), i}
+      _ -> pair
+    end
+  end
+  defp resolve_short(pair, _req), do: pair
 
   @doc false
   def rpc_requests(r) do
@@ -3020,11 +3031,20 @@ defmodule Polianka.Edge.Runtime do
   # silently and the session ran on jcode's config default, opus low). The model goes out as the
   # provider-qualified spec the picker path sends (`claude:<id>`).
   defp restore_model(m, sid, s) do
+    deadline = System.monotonic_time(:millisecond) + Application.get_env(:polianka, :restore_model_wait_ms, 45_000)
     {provider, id} = model_of(%{"model" => s["model"]})
+    {provider, id} =
+      if provider == "jcode" and id not in [nil, ""] do
+        # a short name: wait for the connection, then resolve it against the live catalog
+        if function_exported?(m, :call, 3),
+          do: resolve_short({provider, id}, fn body -> call_when_connected(m, sid, body, deadline, true) end),
+          else: {provider, id}
+      else
+        {provider, id}
+      end
     spec = if(id in [nil, ""], do: nil, else: Catalog.model_spec(provider, id))
     level = case s["thinking"] do "minimal" -> "low"; l when is_binary(l) and l != "" -> Catalog.effort(l); _ -> nil end
     reqs = (if(spec, do: [%{req: "set_model", model: spec}], else: []) ++ if(level, do: [%{req: "set_reasoning_effort", effort: level}], else: []))
-    deadline = System.monotonic_time(:millisecond) + Application.get_env(:polianka, :restore_model_wait_ms, 45_000)
 
     for body <- reqs do
       case request_when_connected(m, sid, body, deadline) do
