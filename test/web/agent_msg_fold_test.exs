@@ -33,9 +33,12 @@ defmodule PoliankaWeb.AgentMsgFoldTest do
     it = %{id: "r9", kind: "result", level: "result", key: true, takeaway: "Count 20/20", text: "", at: "2026-11-22T15:00:00Z",
            figures: [], tables: [], files: [], docs: [], status: "accepted", metrics: [], confidence: nil, imgs: [], vids: [], full: true, older_items: [], supersedes: 0}
     html = render_component(&Components.chat_card/1, id: "c1", c: %{_card: :item, row: it, from: "tester", ts: it.at})
+    refute html =~ ~r/<details[^>]*fold-card/
+    assert html =~ "Count 20/20" and html =~ ~s(phx-click="pop")
+    post = %{it | id: "p9", kind: "post", level: "fyi", key: false}
+    html = render_component(&Components.chat_card/1, id: "c3", c: %{_card: :item, row: post, from: "tester", ts: it.at})
     assert html =~ ~r/<details[^>]*fold-card[^>]*data-fold/
     refute html =~ ~r/<details[^>]*fold-card[^>]*\sopen/
-    assert html =~ "Count 20/20"
     ask = %{"id" => "a1", "status" => "open", "takeaway" => "Deploy?", "options" => [%{"id" => "yes", "label" => "Deploy"}]}
     html = render_component(&Components.chat_card/1, id: "c2", c: %{_card: :ask, row: ask, from: "b", ts: "2026-11-22T15:00:00Z"})
     assert html =~ ~r/<details[^>]*fold-ask[^>]*open/

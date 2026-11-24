@@ -3108,3 +3108,26 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
 
 .rp-cls .cl .cl-ans{color:var(--accent);font-weight:600}
 .rp-cls.sm .cl.ans{box-shadow:inset 2px 0 0 var(--accent)}
+
+/* claim cards in chat like the prototype's .cc (Lili 02:21): narrow bordered card, serif claim, dim meta line
+   under it, a lone figure on the right; several figures stay a thumbnail row below. The whole card is the click target. */
+.citem{max-width:620px}
+.citem[phx-click]{cursor:pointer}
+.citem .f-card{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;padding:11px 14px 12px}
+.citem .f-card.key{box-shadow:inset 2px 0 0 var(--accent)}
+.citem .f-card .f-take{order:1;font-family:var(--serif);font-size:15.5px;line-height:1.5;font-weight:400;max-width:60ch}
+.citem .f-card .ci-h{order:2;margin:3px 0 0;font:12px/1.4 var(--sans);color:var(--muted);display:flex;flex-wrap:wrap;gap:0 8px;align-items:baseline}
+.citem .f-card .ci-h .lv{font-size:11px}
+.citem .f-card>.p-car{order:3}.citem .f-card>.pc-n{order:3}
+.citem .f-card>.f-txt{order:4}.citem .f-card>.mets{order:5}.citem .f-card>.f-tab{order:6}.citem .f-card>.f-foot,.citem .f-card>.f-docs,.citem .f-card>.rp-old{order:7}
+.citem .f-card:has(.p-car .pc-t:only-child){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:14px;align-items:start}
+.citem .f-card:has(.p-car .pc-t:only-child)>.f-take{grid-column:1;grid-row:1}
+.citem .f-card:has(.p-car .pc-t:only-child)>.ci-h{grid-column:1;grid-row:2}
+.citem .f-card:has(.p-car .pc-t:only-child)>.p-car{grid-column:2;grid-row:1/span 3;margin:0;padding:0;overflow:visible}
+.citem .f-card:has(.p-car .pc-t:only-child)>.f-txt{grid-column:1;grid-row:3}
+.citem .f-card:has(.p-car .pc-t:only-child)>:not(.f-take):not(.ci-h):not(.p-car):not(.f-txt){grid-column:1/-1}
+@media (max-width:520px){.citem .f-card:has(.p-car .pc-t:only-child){grid-template-columns:minmax(0,1fr) 112px;column-gap:10px}}
+.citem .f-card .ci-h time{margin-left:0}.citem .f-card .ci-h time::before{content:"·";margin-right:8px}.citem .f-card:has(.p-car .pc-t:only-child){row-gap:0}
+@media (max-width:520px){.citem .f-card:has(.p-car .pc-t:only-child) .p-car .pc-t img,.citem .f-card:has(.p-car .pc-t:only-child) .p-car .pc-t{max-width:112px}}
+
+.citem{margin:10px 0}
