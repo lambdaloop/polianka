@@ -121,6 +121,18 @@ defmodule PoliankaWeb.UnreadTest do
     assert css =~ "opacity:.4"
   end
 
+  test "a topic row renders no circled count: no unseen or needs-you number badge" do
+    topic = %{key: "t1", id: "t1", name: "Topic", kids: [], need: 2, n: 0, n_unseen: 2, n_done: 0, href: "/t/t1", alt: nil,
+              status: "needs_you", manager: nil, unread: :report}
+    html = render_component(&Sidebar.side/1, side: [topic], cur_topic: nil)
+    assert html =~ ~s(class="name">Topic)
+    refute html =~ ~r/class="(badge|tb)\b/
+    refute html =~ ~r/class="tb ub/
+    css = File.read!("priv/static/core.css")
+    refute css =~ ~r/\.badge\s*\{/
+    refute css =~ ~r/\.tb\.ub/
+  end
+
   test "the Active box is folded by default: markup starts closed, stored 1 means open" do
     html = render_component(&Sidebar.side/1, side: [], cur_topic: nil)
     assert html =~ ~s(class="sb-av closed" id="side-active")

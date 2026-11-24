@@ -731,9 +731,7 @@ defmodule PoliankaWeb.Sidebar do
             <span class="name">{t.name}</span>
             <span :if={Map.get(t, :rel_stale)} class="stale-dot" title={elem(t.rel_stale, 1)} aria-label="Stale: root offline"></span>
           </a>
-          <span :if={Map.get(t, :n_unseen, 0) > 0} class="tb ub" title={"#{t.n_unseen} not looked at yet"}>{t.n_unseen}</span>
           <span :if={t.n > 0} class="sum"><span class="cnt">{t.n}</span></span>
-          <span :if={t.need > 0} class="badge">{t.need}</span>
           <button :if={t.manager} type="button" class="sb-more" tabindex="-1" title={"More for the #{t.name} manager…"} aria-label={"More for the #{t.name} manager"}
             phx-click={Phoenix.LiveView.JS.push("open", value: %{id: to_string(t.manager), root: true}, target: "#side-smenu")}>⋯</button>
         </div>

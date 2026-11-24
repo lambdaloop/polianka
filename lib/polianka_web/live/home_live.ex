@@ -223,8 +223,6 @@ defmodule PoliankaWeb.HomeLive do
           <span :if={@n[:now]} class={"ht-now k-#{@n[:now_kind]}"}>{@n[:now]}</span>
         </a>
         <Sidebar.mark :if={@sess} n={@n} />
-        <span :if={@n.kind == "topic" and Map.get(@n, :n_unseen, 0) > 0} class="tb ub" title={"#{@n.n_unseen} not looked at yet"}>{@n.n_unseen}</span>
-        <span :if={@n.kind == "topic" and @n.need > 0} class="badge" title={"#{@n.need} waiting for you"}>{@n.need}</span>
         <JC.marker badge={JC.of(@n)} nid={to_string(if @n.kind == "topic", do: @n[:manager] || "", else: @n[:id] || "")} name={@n.name} class="sb-jobs ht-jobs" tabindex="-1" />
         <.age at={@n.at} /><.cost v={@n.cost} />
       </div>
