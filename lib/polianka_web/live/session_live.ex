@@ -1260,17 +1260,10 @@ defmodule PoliankaWeb.SessionLive do
 
     ~H"""
     <div class="shead-wrap">
-      <div :if={!@root} class="crumb hide-phone"><a href={"/t/#{@tid}"}>{@tname}</a><span class="sep">›</span></div>
-      <nav :if={@has_report || (@root && @tid)} class="rp-tabs sess-tabs" id={"sess-tabs-#{@nid}"} aria-label="Session views">
-        <a href={"/n/#{@nid}"} class="on" id="sess-tab-chat">Chat</a>
-        <a :if={@root} href={"/t/#{@tid}/overview"} id="sess-tab-report">Overview</a>
-        <a :if={!@root} href={"/n/#{@nid}/report"} id="sess-tab-report">Research</a>
-        <a :if={!@root} href={"/n/#{@nid}/report?tab=dev"} id="sess-tab-dev">Development</a>
-      </nav>
+      <div class="rp-crumb"><a :if={!@root} href={"/t/#{@tid}"}>{@tname}</a><span :if={@root}>Topic</span></div>
       <div class="shead" id={"status-#{@nid}"}>
         <div class="sh-main">
-          <h1 class="who">{@title}</h1>
-          <span class={"pill p-#{@status}"}><span class={"dot s-#{@status}"}></span>{@slabel}</span>
+          <h1 class="who rp-title">{@title}</h1>
           <a :if={!@root && @mode} class={"chip k-#{@mode}"} href={"/n/#{@nid}/mode"}><span>{@mode}</span></a>
           <span :if={@harness && @harness != "pi"} class="chip">{@harness}</span>
           <span :if={@access_pending} class="chip warn" id={"accpend-#{@nid}"} title="allowed access applies when the sandbox relaunches, at the next tool call">access pending</span>
@@ -1314,6 +1307,13 @@ defmodule PoliankaWeb.SessionLive do
           </span>
         </div>
       </div>
+      <p class="rp-state sess-state"><b class={"st-#{@status}"}><span class={"dot s-#{@status}"}></span>{@slabel}</b>{g(@s, :status_detail)}</p>
+      <nav :if={@has_report || (@root && @tid)} class="rp-tabs sess-tabs" id={"sess-tabs-#{@nid}"} aria-label="Session views">
+        <a href={"/n/#{@nid}"} class="on" id="sess-tab-chat">Chat</a>
+        <a :if={@root} href={"/t/#{@tid}/overview"} id="sess-tab-report">Overview</a>
+        <a :if={!@root} href={"/n/#{@nid}/report"} id="sess-tab-report">Research</a>
+        <a :if={!@root} href={"/n/#{@nid}/report?tab=dev"} id="sess-tab-dev">Development</a>
+      </nav>
     </div>
     """
   end

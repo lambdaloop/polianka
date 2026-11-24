@@ -89,7 +89,7 @@ defmodule PoliankaWeb.PagesTest do
     _ = view
     assert html =~ "hello feed"
     assert html =~ ~s(href="/r/r1")
-    assert html =~ "manager"
+    assert html =~ ~s(id="ov-tab-chat")
     assert html =~ ~s(href="/n/n2")
     assert html =~ ~s(id="spec-link")
   end
