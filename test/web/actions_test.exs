@@ -87,6 +87,30 @@ defmodule PoliankaWeb.ActionsTest do
     check(c, Actions.answer_ask(aid, "Beta", topic: c.topic), "answer_ask", %{"ask" => aid, "option" => "b"})
   end
 
+  test "question-set asks: a bare answer from the card goes to its only question, a bigger set needs answers", c do
+    one = "q1#{System.unique_integer([:positive])}"
+    two = "q2#{System.unique_integer([:positive])}"
+    {:ok, _} = PoliankaWeb.Read.table(c.topic, "asks", [])
+    {:ok, _} = Topic.append(c.topic, [
+      # the live shape: one free-text question without options
+      Fixtures.ev(c.child, "ask.created", %{"id" => one, "node" => c.child, "takeaway" => "7 ideas posted", "status" => "open", "allow_partial" => true,
+                                             "questions" => [%{"id" => "q1", "question" => "Which idea should run next?", "options" => [], "recommended" => nil}]}),
+      Fixtures.ev(c.child, "ask.created", %{"id" => two, "node" => c.child, "takeaway" => "Two things", "status" => "open", "allow_partial" => true,
+                                             "questions" => [%{"id" => "a", "question" => "Which?", "options" => [%{"id" => "x", "label" => "Ex"}, %{"id" => "y", "label" => "Why"}], "recommended" => "x"},
+                                                             %{"id" => "b", "question" => "Which many?", "multi" => true, "options" => ["m", "n"], "recommended" => ["m"]}]})])
+
+    check(c, Actions.answer_ask(one, "try idea 3", topic: c.topic), "answer_ask", %{"ask" => one, "answers" => %{"q1" => %{"text" => "try idea 3"}}})
+    check(c, Actions.answer_ask(one, %{"text" => "idea 4"}, topic: c.topic, idem: "i4"), "answer_ask", %{"ask" => one, "answers" => %{"q1" => %{"text" => "idea 4"}}})
+
+    # several questions: a bare answer is still refused, with the shape in the message; `answers` goes through
+    assert {:error, {:bad_arg, "answers: {a, b: " <> _}} = Actions.answer_ask(two, "Ex", topic: c.topic)
+    ans = %{"a" => %{"option" => "y"}, "b" => %{"options" => ["m", "n"]}}
+    check(c, Actions.answer_ask(two, %{"answers" => ans}, topic: c.topic), "answer_ask",
+      %{"ask" => two, "answers" => ans})
+    # partial: a skipped question is fine
+    check(c, Actions.answer_ask(two, %{"answers" => %{"a" => %{"option" => "x"}}}, topic: c.topic, idem: "p1"), "answer_ask", %{"ask" => two})
+  end
+
   test "op mapping", c do
     t = [topic: c.topic]
     check(c, Actions.send(c.child, "hi"), "rpc", %{"rpc" => %{"type" => "prompt", "message" => "hi", "streamingBehavior" => "steer"}})

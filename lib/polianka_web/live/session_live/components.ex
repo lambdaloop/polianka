@@ -327,6 +327,9 @@ defmodule PoliankaWeb.SessionLive.Components do
   def ask_card(assigns) do
     a = assigns.a
     qs = g(a, :questions) || []
+    qs = if is_binary(qs), do: (case JSON.decode(qs) do {:ok, l} when is_list(l) -> l; _ -> [] end), else: qs
+    # a question set of several questions answers through one form (answers[qid][option|options[]|text])
+    qset = if length(qs) > 1, do: qs, else: []
     q = g(a, :question) || (qs |> List.first() |> then(&(g(&1, :question) || g(&1, :q))))
     opts = g(a, :options) || (qs |> List.first() |> then(&(g(&1, :options) || [])))
     opts = if is_binary(opts), do: (case JSON.decode(opts) do {:ok, l} when is_list(l) -> l; _ -> [] end), else: opts
@@ -343,7 +346,7 @@ defmodule PoliankaWeb.SessionLive.Components do
     tid = assigns.tid || g(a, :topic)
 
     assigns =
-      assign(assigns, id: to_string(g(a, :id)), take: g(a, :takeaway), q: q, opts: opts, gopts: gopts,
+      assign(assigns, id: to_string(g(a, :id)), take: g(a, :takeaway), q: q, qset: qset, partial: g(a, :allow_partial) in [true, 1], opts: opts, gopts: gopts,
         allows: g(g(a, :gate) || %{}, :allows), grant_ref: g(a, :grant_ref), status: status, kind: kind,
         kicker: PoliankaWeb.Read.Timeline.kicker(kind, status == "open"), node: node && to_string(node), atid: tid && to_string(tid), edit: edit?,
         # Start / access-request card: click opens the full popup (PoliankaWeb.StartCardController)
@@ -360,7 +363,22 @@ defmodule PoliankaWeb.SessionLive.Components do
       <div class="pc-body">
         <div class="take ask-take">{@take}</div>
         <p :if={@q && @q != @take} class="ask-q">{@q}</p>
-        <div :if={@status == "open"} class="opts row">
+        <form :if={@status == "open" and @qset != []} phx-submit="answer" class="ask-qset" id={"#{@dom}-qs-#{@id}"}>
+          <input type="hidden" name="ask" value={@id} />
+          <input :if={@node} type="hidden" name="node" value={@node} />
+          <input :if={@atid} type="hidden" name="topic" value={@atid} />
+          <fieldset :for={{qq, i} <- Enum.with_index(@qset)} class="ask-qs-q">
+            <legend class="ask-q">{g(qq, :question) || g(qq, :q) || g(qq, :id)}<span :if={@partial and g(qq, :skip) not in [false, 0]} class="tiny muted"> (optional)</span></legend>
+            <label :for={o <- qopts(qq)} class="ask-qs-opt" title={g(o, :consequence)}>
+              <input :if={g(qq, :multi) in [true, 1]} type="checkbox" name={"answers[#{g(qq, :id) || i}][options][]"} value={opt_id(o)} />
+              <input :if={g(qq, :multi) not in [true, 1]} type="radio" name={"answers[#{g(qq, :id) || i}][option]"} value={opt_id(o)} />
+              {opt_label(o)}
+            </label>
+            <input :if={g(qq, :allow_free_text) not in [false, 0]} type="text" name={"answers[#{g(qq, :id) || i}][text]"} placeholder={if qopts(qq) == [], do: "Your answer…", else: "Or in your own words…"} autocomplete="off" />
+          </fieldset>
+          <button class="btn primary">Answer</button>
+        </form>
+        <div :if={@status == "open" and @qset == []} class="opts row">
           <button :for={o <- @opts} type="button" class="btn" phx-click="answer" phx-value-ask={@id}
             phx-value-answer={opt_id(o)} phx-value-node={@node} phx-value-topic={@atid} title={g(o, :consequence)}>{opt_label(o)}</button>
           <.live_component :if={@edit} module={PoliankaWeb.Controls.AccessEditor} id={"#{@dom}-acc-#{@id}"} ask={@a} />
@@ -372,7 +390,7 @@ defmodule PoliankaWeb.SessionLive.Components do
           <span :if={@allows} class="aa-allows small muted" title="what this allows">{@allows}</span>
         </div>
         <div :if={@status == "open" and @grant_ref} class="small muted">grant {@grant_ref} did not cover this.</div>
-        <form :if={@status == "open"} phx-submit="answer" class="ask-free row">
+        <form :if={@status == "open" and @qset == []} phx-submit="answer" class="ask-free row">
           <input type="hidden" name="ask" value={@id} />
           <input :if={@node} type="hidden" name="node" value={@node} />
           <input :if={@atid} type="hidden" name="topic" value={@atid} />
@@ -382,6 +400,14 @@ defmodule PoliankaWeb.SessionLive.Components do
       </div>
     </div>
     """
+  end
+
+  defp qopts(q) do
+    case g(q, :options) do
+      l when is_list(l) -> l
+      b when is_binary(b) -> (case JSON.decode(b) do {:ok, l} when is_list(l) -> l; _ -> [] end)
+      _ -> []
+    end
   end
 
   # Start / access-request and build-spec cards: a click opens the full card popup (start_card.js [data-pop])

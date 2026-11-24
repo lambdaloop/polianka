@@ -130,6 +130,14 @@ defmodule PoliankaWeb.Layouts do
   (function(){var t=null,fired=false;document.addEventListener('touchstart',function(e){var r=e.target.closest&&e.target.closest('#side .sb-row.sess');if(!r)return;fired=false;t=setTimeout(function(){var b=r.querySelector('.sb-more');if(b){fired=true;b.click()}},550)},{passive:true});['touchend','touchmove','touchcancel'].forEach(function(n){document.addEventListener(n,function(e){clearTimeout(t);if(n==='touchend'&&fired){e.preventDefault();fired=false}},{passive:false})})})();
   document.addEventListener('keydown',function(e){if(e.key==='Escape'){document.body.classList.remove('drawer-open');document.querySelectorAll('details.menu[open],details.modelsel[open]').forEach(function(m){m.open=false})}});
   window.addEventListener('phx:page-loading-stop',function(){document.body.classList.remove('drawer-open');applySide()});
+  // error toasts (push_event "toast" {kind, text}): an error stays until dismissed (x), never auto-hides; others last 6 s
+  window.addEventListener('phx:toast',function(e){var d=e.detail||{},box=document.getElementById('plk-toasts');if(!box||!d.text)return;
+    var kind=d.kind==='err'?'err':'note';
+    box.querySelectorAll('.fb-toast').forEach(function(t){if(t.dataset.text===d.text)t.remove()});
+    var t=document.createElement('div');t.className='fb-toast '+kind;t.dataset.text=d.text;t.setAttribute('role',kind==='err'?'alert':'status');
+    var m=document.createElement('span');m.textContent=d.text;var x=document.createElement('button');x.type='button';x.className='fb-x';x.setAttribute('aria-label','Dismiss');x.textContent='\u00d7';
+    x.addEventListener('click',function(){t.remove()});t.appendChild(m);t.appendChild(x);box.appendChild(t);
+    if(kind!=='err')setTimeout(function(){t.remove()},6000)});
   })();
   """
   def shell_js, do: @shell_js

@@ -42,7 +42,7 @@ defmodule PoliankaWeb.SessionLiveTest do
     def abort(nid), do: (send(:persistent_term.get(:sl_test_pid), {:act, :abort, nid}); {:ok, "c2"})
     def clear_queue(nid), do: (send(:persistent_term.get(:sl_test_pid), {:act, :clear_queue, nid}); {:ok, "c5"})
     def allow_all_actions(tid, w, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :allow_all_actions, tid, w, opts}); {:ok, "c4"})
-    def answer_ask(id, ans, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :answer, id, ans, opts}); {:ok, "c3"})
+    def answer_ask(id, ans, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :answer, id, ans, opts}); if ans == "boom", do: {:error, {:bad_arg, "answers: required"}}, else: {:ok, "c3"})
   end
 
   setup_all do
@@ -382,6 +382,29 @@ defmodule PoliankaWeb.SessionLiveTest do
     send(lv.pid, {:live_tick, "n1"})
     assert render(lv) =~ "may have stalled"
     Phoenix.PubSub.broadcast(Polianka.PubSub, "node:n1", {:stream, "n1", %{"ev" => "turn_done"}})
+  end
+
+  test "a rejected answer raises a toast that stays until dismissed, and a question-set form sends answers", %{conn: conn} do
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> render_hook("answer", %{"ask" => "a1", "answer" => "boom"})
+    assert_push_event(lv, "toast", %{kind: "err", text: "Answer not sent (answers: required)."})
+    assert render(lv) =~ "Answer not sent"
+    assert PoliankaWeb.Layouts.shell_js() =~ "phx:toast"
+    refute PoliankaWeb.Layouts.shell_js() =~ ~r/kind===.err.[^;]*setTimeout/
+
+    lv |> render_hook("answer", %{"ask" => "a1", "answers" => %{"q1" => %{"text" => "idea 3"}, "q2" => %{"text" => ""}, "q3" => %{"options" => ["", "m"]}}})
+    assert_receive {:act, :answer, "a1", %{"answers" => %{"q1" => %{"text" => "idea 3"}, "q3" => %{"options" => ["m"]}} = m}, [{:idem, "ask:a1:" <> _}, {:node, "n1"} | _]}
+    refute Map.has_key?(m, "q2")
+  end
+
+  test "several-question cards render one form with a field per question" do
+    a = %{"id" => "qs1", "takeaway" => "Two things", "status" => "open", "allow_partial" => true,
+          "questions" => [%{"id" => "a", "question" => "Which?", "options" => [%{"id" => "x", "label" => "Ex"}], "recommended" => "x"},
+                          %{"id" => "b", "question" => "Which many?", "multi" => true, "options" => ["m", "n"]},
+                          %{"id" => "c", "question" => "Free?"}]}
+    html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.SessionLive.Components.ask_card/1, a: a)
+    assert html =~ ~s(name="answers[a][option]") and html =~ ~s(name="answers[b][options][]") and html =~ ~s(name="answers[c][text]")
+    refute html =~ ~s(name="answer")
   end
 
   test "access cards send option ids and hide edit" do
