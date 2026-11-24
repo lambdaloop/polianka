@@ -51,3 +51,23 @@ dialog.sc-dialog::backdrop { background: rgba(0,0,0,.35); }
 .entry.tool .tpop-ic{opacity:.55;font-size:.85em}
 .tc-card .tc-res{margin-top:.6em}
 .tc-card .tc-res pre{max-height:40vh;overflow:auto;white-space:pre-wrap}
+
+/* design B (marked changes): one "changed since" line, changed rows carry a 2px accent rule and a muted "was" note, the exact diff folded, no red/green */
+.sc-pop .pc-sum{font-size:13.5px;color:var(--fg-2);margin:0;padding:6px 0 6px 10px;border-left:2px solid var(--accent);overflow-wrap:anywhere}
+.sc-pop .pc-sum b{color:var(--fg);font-weight:600}
+.sc-pop .sc-task>.md{max-height:none;overflow:visible}
+.sc-pop .sc-task>.md::after{content:none;display:none}
+.sc-pop .sc-task>.md+.md{margin-top:8px}
+.sc-pop .pc-chg{border-left:2px solid var(--accent);padding-left:10px;margin-left:-12px}
+.sc-pop .pa-row.pc-chg{padding-left:10px}
+.sc-pop .pc-was{color:var(--muted);font-size:12.5px}
+.sc-pop .sc-task .pc-was{margin-top:2px}
+.sc-pop .pdiff{border:0;border-top:1px solid var(--line);border-radius:0;background:none;padding:8px 0 0;margin:4px 0 0}
+.sc-pop .pdiff>summary{font-weight:400;color:var(--fg-2)}
+.sc-pop .pdf{background:none;border:0;padding:0;max-height:none}
+.sc-pop .pdf .dp,.sc-pop .pdf .dm{background:none}
+.sc-pop .pdf .dp{border-left:2px solid var(--accent);padding-left:8px;color:var(--fg)}
+.sc-pop .pdf .dm{border-left:2px solid var(--line);padding-left:8px;color:var(--muted)}
+.sc-pop .pa-add,.sc-pop .dp-n{color:var(--fg)}.sc-pop .pa-rm,.sc-pop .dm-n{color:var(--muted)}
+.spec-pop .spec-delta{color:inherit}
+@media (max-width:600px){.sc-pop .pc-chg{margin-left:-8px;padding-left:7px}.sc-pop .pa-row.pc-chg{padding-left:7px}}
