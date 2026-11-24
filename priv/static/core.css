@@ -3222,3 +3222,6 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
 .shead-wrap .rp-title{margin:2px 0 4px}
 .rp-state.sess-state{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:0;max-width:none}
 .shead-wrap .rp-tabs{margin:12px 0 0}
+.rp-state.sess-state{height:2.9em;line-height:1.45}
+.rp-state.sess-state b{display:inline-block;min-width:6.5em}
+.rp-state.sess-state b .dot{display:inline-block;width:8px;height:8px;vertical-align:middle}
