@@ -241,6 +241,20 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
       assert r["text"] =~ "Already allowed, nothing to request"
     end
 
+    test "access-v2-fix: a request with parts no sandbox dimension expresses is never 'Already allowed'", %{h: h} do
+      kid = spawn_kid(h, 1, %{"name" => "kid"})
+      r = call(h, 2, "hub_access_request", %{"add" => %{"network" => "on", "ssh" => ["login1"]}, "why" => "bjobs"}, kid)
+      refute r["ok"]
+      refute inspect(r) =~ "Already allowed"
+      assert inspect(r) =~ "ssh" and inspect(r) =~ "class jobs"
+      r = call(h, 3, "hub_access_request", %{"delete" => ["out/**"], "why" => "cleanup"}, kid)
+      refute r["ok"]
+      assert inspect(r) =~ "data_delete"
+      r = call(h, 4, "hub_access_request", %{"add" => %{"data_delete" => %{"paths" => ["/x"]}}, "why" => "w"}, kid)
+      refute inspect(r) =~ "not available on this host yet"
+      assert inspect(r) =~ "hub_run_approved"
+    end
+
     test "TS 03b5f97: asking for commits it already has tells the manager once and stops the session on repeat", %{h: h} do
       kid = spawn_kid(h, 1, %{"name" => "kid", "mode" => "build"})
       drain([])
