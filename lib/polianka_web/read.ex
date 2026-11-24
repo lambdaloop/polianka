@@ -506,8 +506,7 @@ defmodule PoliankaWeb.Read do
         if task in [nil, ""],
           do: nil,
           else: %{"task" => to_string(task), "done_when" => List.wrap(sp["done_when"]), "access" => sp["access"],
-                  "mode" => s["mode"], "role" => s["role"], "model" => s["model"], "title" => s["title"], "at" => List.first(ts),
-                  "revision" => if(is_map(p["revision"]), do: p["revision"])}
+                  "mode" => s["mode"], "role" => s["role"], "model" => s["model"], "title" => s["title"], "at" => List.first(ts)}
 
       _ ->
         nil

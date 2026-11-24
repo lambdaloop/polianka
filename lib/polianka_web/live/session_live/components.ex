@@ -599,8 +599,7 @@ defmodule PoliankaWeb.SessionLive.Components do
         dw: dw,
         dw_short: Enum.take(dw, 3),
         dw_more: max(length(dw) - 3, 0),
-        acc: access_text(t["access"] || g(n, :access)),
-        rev: rev_view(t["revision"], t["task"])
+        acc: access_text(t["access"] || g(n, :access))
       )
 
     ~H"""
@@ -610,11 +609,9 @@ defmodule PoliankaWeb.SessionLive.Components do
         <div :if={@goal} class="tc-goal">{@goal}</div>
         <ul :if={@dw_short != []} class="tc-dw"><li :for={d <- @dw_short}>☐ {d}</li><li :if={@dw_more > 0} class="tc-more">+{@dw_more} more</li></ul>
         <div :if={@acc} class="tc-acc">{@acc}</div>
-        <div :if={@rev} class="tc-rev" data-tc-rev>Revised v{@rev.from} → v{@rev.to}<span :if={@rev.rows != []}> · task <span class="dp-n">+{@rev.plus}</span> <span class="dm-n">−{@rev.minus}</span></span></div>
         <span class="tc-tap">Full task ▾</span>
       </summary>
       <div class="tc-body">
-        <div :if={@rev && @rev.rows != []} class="pdf tc-diff" aria-label="task diff"><div :for={{m, l} <- @rev.rows} class={if m == "+", do: "dp", else: "dm"}><span class="pm" aria-hidden="true">{m}</span>{l}</div></div>
         <div class="md">{Md.html(@t["task"])}</div>
         <div :if={@dw != []} class="tc-sub">Done when</div>
         <ul :if={@dw != []} class="tc-dw full"><li :for={d <- @dw}>☐ {d}</li></ul>
@@ -624,13 +621,6 @@ defmodule PoliankaWeb.SessionLive.Components do
     </details>
     """
   end
-
-  defp rev_view(%{"from" => f, "to" => to} = r, task) do
-    rows = PoliankaWeb.Components.StartCard.line_diff(r["prev_task"], task) |> Enum.reject(&(elem(&1, 0) == " "))
-    %{from: f, to: to, rows: rows, plus: Enum.count(rows, &(elem(&1, 0) == "+")), minus: Enum.count(rows, &(elem(&1, 0) == "-"))}
-  end
-
-  defp rev_view(_, _), do: nil
 
   defp dw_text([t | _]), do: to_string(t)
   defp dw_text(%{"text" => t}), do: to_string(t)
