@@ -355,16 +355,16 @@ defmodule Polianka.Session.Server do
         write_state(%{d | jsid: nil})
         {:repeat_state, %{d | jsid: nil}}
       {:error, why} ->
-        {:stop, {:connect_failed, why}}
+        connect_errored(d, {:connect_failed, why})
     end
   end
 
-  def handle_event(:info, {:DOWN, ref, :process, _, why}, :connecting, %{task: %Task{ref: ref}}),
-    do: {:stop, {:connect_crashed, why}}
+  def handle_event(:info, {:DOWN, ref, :process, _, why}, :connecting, %{task: %Task{ref: ref}} = d),
+    do: connect_errored(%{d | task: nil}, {:connect_crashed, why})
 
   def handle_event(:state_timeout, :connect_deadline, :connecting, d) do
     if d.task, do: Task.Supervisor.terminate_child(Polianka.Tasks, d.task.pid)
-    {:stop, :connect_timeout}
+    connect_errored(%{d | task: nil}, :connect_timeout)
   end
 
   # ------------------------------------------------------------ calls
@@ -2420,6 +2420,17 @@ defmodule Polianka.Session.Server do
     end
   end
 
+  # H7: a failed or slow connect is a state transition into the backoff (errored, a message cuts it),
+  # not a process stop: a stop dropped the in-memory queue and burned the supervisor's restart budget
+  defp connect_errored(d, why) do
+    Logger.warning("session #{d.id}: connect failed (#{inspect(why)}), backing off")
+    {:next_state, :errored, %{d | why: why}}
+  end
+
+  defp transient_connect?(%{why: :connect_timeout}), do: true
+  defp transient_connect?(%{why: {tag, _}}) when tag in [:connect_failed, :connect_crashed], do: true
+  defp transient_connect?(_), do: false
+
   defp system_msg?(%{"actor" => "system"}), do: true
   defp system_msg?(_), do: false
 
@@ -2456,7 +2467,12 @@ defmodule Polianka.Session.Server do
   @doc "Retry plan for an errored session: `{:retry, delay_ms}` or `{:stop, cause}` for a non-transient cause."
   def retry_plan(d) do
     case permanent_cause(d) do
-      nil -> {:retry, errored_delay(Map.get(d, :errored_attempts, 0))}
+      nil ->
+        n = Map.get(d, :errored_attempts, 0)
+        # a transient connect failure retries quickly the first time (the old stop+restart did), then backs off
+        if n == 0 and transient_connect?(d),
+          do: {:retry, Application.get_env(:polianka, :session_connect_retry_ms, 2_000)},
+          else: {:retry, errored_delay(n)}
       why -> {:stop, why}
     end
   end
