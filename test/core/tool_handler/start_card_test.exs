@@ -132,6 +132,17 @@ defmodule Polianka.Core.ToolHandler.StartCardTest do
     assert Polianka.Edge.Runtime.kickoff?(%{"spawn" => sp["spawn"]})
   end
 
+  test "revision: task_edits patch the waiting task instead of resending it", %{h: h} do
+    assert spawn_call(h, 40, %{"task" => "redesign the composer bar", "name" => "te", "access" => %{"write" => ["src/**"]}, "host" => "ws1"})["ok"]
+    await(h, &(prop(&1, "te") != nil))
+    r = spawn_call(h, 41, %{"name" => "te", "task_edits" => [%{"old" => "composer", "new" => "status"}], "host" => "ws1"})
+    assert r["details"]["version"] == 2, inspect(r)
+    p = await(h, &(prop(&1, "te")["version"] == 2))
+    assert prop(p, "te")["body"]["task_md"] == "redesign the status bar"
+    bad = spawn_call(h, 42, %{"name" => "te", "task_edits" => [%{"old" => "nope", "new" => "x"}], "host" => "ws1"})
+    refute bad["ok"]
+  end
+
   test "C52: Cancel on the card resolves the proposal", %{h: h} do
     assert spawn_call(h, 9, %{"task" => "v1", "name" => "c", "access" => %{"write" => ["src/**"]}})["ok"]
     p = await(h, &(prop(&1, "c") != nil and ask(&1, prop(&1, "c")["ask"]) != nil))
