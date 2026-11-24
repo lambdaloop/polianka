@@ -255,6 +255,7 @@ defmodule PoliankaWeb.ReportLive do
     <%= if @tab == "research" do %>
     <.answer m={@m} />
     <.claims :if={Map.get(@m, :cl, []) != []} cl={@m.cl} />
+    <.notes_fold :if={Map.get(@m, :notes_l, []) != []} notes={@m.notes_l} />
     <div :if={@m.notdone != []} class="rp-dl" id="rp-notchecked"><div class="rp-k">Not checked</div><div :for={x <- @m.notdone} class="dl-row"><span class="dl-g rp-amber" aria-hidden="true">○</span>{if is_map(x), do: x["text"] || cell(x), else: x}</div></div>
     <.footblocks :if={Map.get(@m, :footer)} f={@m.footer} part="choices" />
     <details :if={@m.feed != [] or @m.pinned != [] or @strip != [] or @m.more != []} class="rp-older" id="rp-older"><summary class="rp-k">Posts and earlier report blocks · {plural(@m.n_feed_posts, "post")}{if @m.n_feed_reports > 0, do: " · #{plural(@m.n_feed_reports, "report")}"} <span class="rp-chev">›</span></summary>
