@@ -23,3 +23,21 @@ defmodule PoliankaWeb.TopicLive.ThreadDescTest do
     assert [%{desc: nil}] = ThreadDesc.attach([@th], "t_none_#{System.unique_integer([:positive])}")
   end
 end
+
+defmodule PoliankaWeb.TopicLive.ThreadDescStableTest do
+  use ExUnit.Case, async: true
+  alias PoliankaWeb.TopicLive.ThreadDesc
+
+  test "keep_shown never drops a description the view already showed" do
+    old = %{threads: [%{name: "A", desc: "shown"}, %{name: "B", desc: nil}]}
+    new = %{threads: [%{name: "A", desc: nil}, %{name: "B", desc: "fresh"}]}
+    assert %{threads: [%{desc: "shown"}, %{desc: "fresh"}]} = ThreadDesc.keep_shown(new, old)
+  end
+
+  test "cached overview round-trips for first paint" do
+    tid = "t_cache_#{System.unique_integer([:positive])}"
+    assert ThreadDesc.cached_ov(tid) == nil
+    ThreadDesc.put_ov(tid, %{threads: [%{name: "A"}]})
+    assert %{threads: [%{name: "A"}]} = ThreadDesc.cached_ov(tid)
+  end
+end

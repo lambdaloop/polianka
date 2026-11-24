@@ -242,7 +242,8 @@ defmodule PoliankaWeb.PagesRealReadTest do
     tid = ids.topic
     {:ok, _, h} = live_isolated(conn, PoliankaWeb.HomeLive)
     assert h =~ "/t/#{tid}"
-    {:ok, _, h} = live_isolated(conn, PoliankaWeb.TopicLive, session: %{"tid" => tid})
+    {:ok, v, _} = live_isolated(conn, PoliankaWeb.TopicLive, session: %{"tid" => tid})
+    h = render_async(v)
     assert h =~ "Web topic" and h =~ "/n/#{ids.child}" and h =~ "halfway" and h =~ "/r/#{ids.result}"
     {:ok, _, h} = live_isolated(conn, PoliankaWeb.ResultsLive, session: %{"tid" => tid})
     assert h =~ "It works" and h =~ "Reject"
