@@ -246,8 +246,7 @@ defmodule PoliankaWeb.ReportLive do
     <button :for={{t, l, n} <- [{"research", "Research", @n_cl > 0 && plural(@n_cl, "claim")}, {"dev", "Development", @n_cm > 0 && plural(@n_cm, "commit")}]} :if={t == "research" or @has_dev} type="button" role="tab" id={"rp-tab-#{t}"} class={@tab == t && "on"} aria-selected={to_string(@tab == t)} phx-click="tab" phx-value-t={t}>{l}<span :if={n} class="n">{n}</span></button>
     </nav>
     <p class="rp-crumb">{@tname}{if @m.mode, do: " · #{@m.mode}"}</p>
-    <h1 class="rp-title">{@m.title}</h1>
-    <p class="rp-state"><b class={"rp-st st-#{@st}"} title={st_label(@st)}>{@m.state}</b>{if @m.subtitle && !@m.fallback && String.trim(@m.subtitle) != String.trim(to_string(@m.title)), do: @m.subtitle}</p>
+    <h1 class="rp-title"><span class={"dot h-dot s-#{@st}"} title={@m.state} role="img" aria-label={@m.state}></span>{@m.title}</h1>
     <p class="rp-meta rp-asked"><span :if={@m[:task]}>Asked{if Model.et(@m.task.at), do: " #{Model.et(@m.task.at)}"}: <span class="rp-task">{@m.task.text}</span> · </span><span :if={Model.et(@m.as_of)}>as of <time datetime={@m.as_of}>{Model.et(@m.as_of)} ET</time> · </span>{if !@m.fallback, do: "v#{@m.rev}"}{if @m.confidence, do: " · confidence #{@m.confidence}"}<%= if @m.n_revs > 1 do %> · <button type="button" class="rp-link" phx-click="hist" aria-expanded={to_string(@hist != nil)}>history</button><% end %></p>
     <.history :if={@hist} h={Model.rev_model(@m.revisions, @hist)} />
     <%= if @tab == "dev" do %>
