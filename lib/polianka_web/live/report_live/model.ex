@@ -548,7 +548,7 @@ defmodule PoliankaWeb.ReportLive.Model do
     node = Map.new(posts_all ++ results_all, &{&1["id"], &1["node"]})
 
     ps =
-      for p <- posts_all, only != nil or p["level"] == "milestone", not MapSet.member?(res_posts, p["id"]) do
+      for p <- posts_all, only != nil or opts[:notes] == true or p["level"] == "milestone", not MapSet.member?(res_posts, p["id"]) do
         a = Map.get(att_by, p["id"], [])
         %{"id" => p["id"], "takeaway" => one(p["takeaway"]), "text" => String.trim(p["text"] || ""), "level" => p["level"],
           "created_at" => p["created_at"], "attachments" => a}
