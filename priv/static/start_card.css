@@ -51,3 +51,11 @@ dialog.sc-dialog::backdrop { background: rgba(0,0,0,.35); }
 .entry.tool .tpop-ic{opacity:.55;font-size:.85em}
 .tc-card .tc-res{margin-top:.6em}
 .tc-card .tc-res pre{max-height:40vh;overflow:auto;white-space:pre-wrap}
+
+/* revised cards: the diff leads, the unchanged card folds */
+.sc-pop .pc-full, .sc-pop .spec-sum { margin: 8px 0; }
+.sc-pop .pc-full > summary, .sc-pop .spec-sum > summary { cursor: pointer; color: var(--muted, #6b7280); font-size: 13px; }
+.tcard .tc-rev { font-size: 12px; color: var(--muted, #6b7280); margin-top: 2px; }
+.tcard .dp, .tcard .dp-n { color: #15803d; } .tcard .dm, .tcard .dm-n { color: #b91c1c; }
+.tcard .pdf { font-family: ui-monospace, monospace; font-size: 12px; max-height: 14em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 8px; }
+.tcard .pdf .pm { display: inline-block; width: 1.2em; opacity: .7; }
