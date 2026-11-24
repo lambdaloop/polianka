@@ -3288,18 +3288,18 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 @media (min-width:861px){.main.topicmain .tx.qchat{padding-inline:0}}
 
 /* ---- unread marks: right-hand mark (ask chip, report chip, blue dot), bold name, topic badge, Active box ---- */
-.sb-node.unread>.sb-row .lbl .name{font-weight:650;color:#fff}
+.sb-node.unread>.sb-row .lbl .name{color:#fff}
 .sb-node.unread>.sb-row.sess .lbl{opacity:1}
-.rk{margin-left:auto;flex:none;align-self:center;width:8px;height:8px;border-radius:50%;margin-right:5px}
-.rk.ud{background:var(--blue-fg);box-shadow:0 0 0 3px #8fbaef33}
-.rk.rep{background:var(--blue-fg);box-shadow:0 0 0 2px var(--side-bg),0 0 0 3.5px var(--blue-fg)}
-.rk.ask{background:var(--amber-fg);box-shadow:0 0 0 3px #e5b76f40}
+.rk{margin-left:auto;flex:none;align-self:center;width:6px;height:6px;border-radius:50%;margin-right:6px}
+.rk.rep{background:var(--blue-fg)}
+.rk.ud{width:4px;height:4px;margin-right:7px;background:var(--blue-fg);opacity:.4}
+.rk.ask{background:var(--amber-fg)}
 .sb-node.sb-sess,.ht-node.unread>.ht-row{position:relative}
-.sb-node.sb-sess.unread::before,.sb-node.sb-sess.askrow::before{content:"";position:absolute;left:0;top:5px;bottom:5px;width:3px;border-radius:0 3px 3px 0;background:var(--blue-fg);pointer-events:none}
-.sb-node.sb-sess.askrow::before{background:var(--amber-fg)}
 .sb-row .rk+.sb-jobs,.sb-row .rk+.sb-more{margin-left:0}
+#side .sb-row{cursor:pointer}
+#side .sb-row .tw,#side .sb-row .sb-more{cursor:pointer}
 .tb{font:600 10.5px system-ui;border-radius:999px;padding:0 6px;margin-left:auto;flex:none;line-height:15px}
-.tb.ub{background:var(--blue-fg);color:#10202f}
+.tb.ub{color:var(--blue-fg);box-shadow:inset 0 0 0 1px #8fbaef66}
 .sb-row.topic .tb+.sum,.sb-row.topic .tb+.badge{margin-left:4px}
 .sb-node.sb-topic.unread>.sb-row .name{color:#fff}
 .sb-row.topic .lbl{flex:0 1 auto}
@@ -3328,4 +3328,4 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .av-name{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .av-name{font-size:13px;line-height:18px}
 .av-topic{flex:none;max-width:72px;font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.av-row.c-report .av-name,.av-row.c-ended .av-name{font-weight:650;color:#fff}
+.av-row.c-report .av-name{color:#fff}

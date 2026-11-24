@@ -482,7 +482,7 @@ defmodule PoliankaWeb.Sidebar do
       n: length(all),
       n_done: Enum.count(all, & &1.done),
       need: Enum.count(all, &(&1.status == "needs_you")) + if(mrow && disp(mrow) == "needs_you", do: 1, else: 0),
-      n_unseen: cnt.(&(&1.unread != nil)),
+      n_unseen: cnt.(&(&1.unread == :report)),
       unread: mgr_n && mgr_n.unread,
       fail: Enum.count(all, &(&1.status == "errored")),
       running: Enum.filter(all, & &1.live) ++ manager_live(mrow, by_parent),
@@ -721,7 +721,7 @@ defmodule PoliankaWeb.Sidebar do
           </a>
         </div>
       </div>
-      <div :for={t <- @tree} class={["sb-node sb-topic", t.kids != [] && "has-kids", Map.get(t, :unread) && "unread"]} data-key={t.key} data-need={t.need > 0 && "1"} role="none">
+      <div :for={t <- @tree} class={["sb-node sb-topic", t.kids != [] && "has-kids", Map.get(t, :unread) == :report && "unread"]} data-key={t.key} data-need={t.need > 0 && "1"} role="none">
         <div class="sb-row topic">
           <button :if={t.kids != []} type="button" class="tw" tabindex="-1" aria-hidden="true"><.icon name="chev" /></button>
           <span :if={t.kids == []} class="tw-sp" aria-hidden="true"></span>
@@ -801,7 +801,7 @@ defmodule PoliankaWeb.Sidebar do
 
   defp sess(assigns) do
     ~H"""
-    <div class={["sb-node sb-sess", @s.kids != [] && "has-kids", @s.done && "sb-done", @s.done && Map.get(@s, :unread) == nil && "sb-done-hide", Map.get(@s, :unread) && @s.status != "needs_you" && "unread", @s.status == "needs_you" && "askrow"]}
+    <div class={["sb-node sb-sess", @s.kids != [] && "has-kids", @s.done && "sb-done", @s.done && Map.get(@s, :unread) == nil && "sb-done-hide", Map.get(@s, :unread) == :report && @s.status != "needs_you" && "unread", @s.status == "needs_you" && "askrow"]}
       data-key={@s.key} data-need={@s.status == "needs_you" && "1"} role="none">
       <div class="sb-row sess">
         <button :if={@s.kids != []} type="button" class="tw" tabindex="-1" aria-hidden="true"><.icon name="chev" /></button>

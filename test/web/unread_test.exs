@@ -103,4 +103,20 @@ defmodule PoliankaWeb.UnreadTest do
       assert html.(s) |> String.replace(~r/<[^>]*>/, "") |> String.trim() == ""
     end
   end
+
+  test "the whole sidebar row is the click target: a click on the row's empty space opens its link" do
+    js = PoliankaWeb.Layouts.shell_js()
+    assert js =~ "x.closest('#side .sb-row')"
+    assert js =~ "el.querySelector('a.lbl')"
+    # buttons and links inside the row keep their own click
+    assert js =~ "!x.closest('a,button,input,select,textarea,summary,label,[role=button]')"
+    assert File.read!("priv/static/core.css") =~ "#side .sb-row{cursor:pointer}"
+  end
+
+  test "a report mark and a turn-ended mark are two levels: the ended dot is the fainter one" do
+    css = File.read!("priv/static/core.css")
+    assert css =~ ".rk.rep{background:var(--blue-fg)}"
+    assert css =~ ".rk.ud{"
+    assert css =~ "opacity:.4"
+  end
 end
