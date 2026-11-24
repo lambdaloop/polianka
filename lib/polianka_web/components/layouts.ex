@@ -123,6 +123,7 @@ defmodule PoliankaWeb.Layouts do
     if(x.closest('[data-drawer-close]')){document.body.classList.remove('drawer-open');return}
     if(el=x.closest('.ht-tw')){e.preventDefault();var hn=el.closest('.ht-node'),st=J(KH,{o:{},d:0});st.o[hn.dataset.key]=hn.classList.contains('open')?0:1;S(KH,st);applyHome();return}
     if(x.closest('[data-done-all]')){var s2=J(KH,{o:{},d:0});s2.d=s2.d?0:1;S(KH,s2);if(window.__homeHook)window.__homeHook.pushEvent('home_done',{on:!!s2.d});applyHome();return}
+    if((el=x.closest('#side .sb-row'))&&!x.closest('a,button,input,select,textarea,summary,label,[role=button]')){var lb=el.querySelector('a.lbl');if(lb){e.preventDefault();lb.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,button:0,ctrlKey:e.ctrlKey,metaKey:e.metaKey,shiftKey:e.shiftKey,altKey:e.altKey}));return}}
     document.querySelectorAll('details.menu[open]').forEach(function(m){if(!m.contains(x))m.open=false})});
   // model picker: its `open` is client-owned (ignored by LiveView patches), so close it on any outside press
   document.addEventListener('pointerdown',function(e){document.querySelectorAll('details.modelsel[open]').forEach(function(m){if(!m.contains(e.target))m.open=false})},true);

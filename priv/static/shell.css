@@ -107,5 +107,5 @@
 
 /* unread marks on the Overview tree (right-hand mark and bold name): same look as the sidebar (core.css) */
 .ht-row .rk{margin-left:0}
-.ht-node.unread>.ht-row .ht-name{font-weight:650;color:#fff}
+.ht-node.unread>.ht-row .ht-name{color:#fff}
 .ht-row .tb{margin-left:0;align-self:center}
