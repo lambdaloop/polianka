@@ -384,6 +384,8 @@ defmodule Polianka.Edge.Runtime do
     do: {:noreply, Enum.find_value(Map.values(st.sessions), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && ensure_root(st, &1)))}
 
   def handle_info({:access_restart, sid}, st), do: {:noreply, access_restart(st, sid)}
+  def handle_info({:access_boundary_hit, sid}, st), do: {:noreply, boundary_hit(st, sid)}
+  def handle_info({:access_restart_idle, sid}, st), do: {:noreply, idle_fallback(st, sid)}
   # the relaunch of a session whose launch is still in flight waits for it (see access_restart/3)
   def handle_info({:access_restart, sid, deadline}, st), do: {:noreply, access_restart(st, sid, deadline)}
   def handle_info({:finalize_complete, sid}, st), do: {:noreply, finalize_pending(st, sid)}
@@ -409,7 +411,9 @@ defmodule Polianka.Edge.Runtime do
             Process.put(:respec_done, Map.put(done, sid, why))
             Logger.info("edge runtime: #{sid} sandbox is stale (#{why}); relaunching its daemon at the next tool call")
             Process.put(:respec_seen, Map.put(Process.get(:respec_seen, %{}), sid, System.monotonic_time(:millisecond)))
-            st = update(st, sid, %{"access_pending_restart" => true, "access_now" => true, "access_boundary" => true})
+            # nobody asked for this relaunch: it waits until the session is idle (no turn, no background
+            # task), never cutting a running turn or tool (access-v2-fix shape 2)
+            st = update(st, sid, %{"access_pending_restart" => true, "access_now" => nil, "access_boundary" => nil})
             {:noreply, restart_when_idle(st, sid)}
         end
       _ -> {:noreply, st}
@@ -1637,27 +1641,33 @@ defmodule Polianka.Edge.Runtime do
   defp flush_topic(st, topic),
     do: Enum.reduce(for(s <- Map.values(st.sessions), s["topic"] == topic, do: s["id"]), st, &flush_held(&2, &1))
 
-  # access changed on a live session: restart its daemon (new sandbox) once no turn runs
+  # access changed on a live session: restart its daemon (new sandbox) without cutting running work.
+  # A relaunch kills the daemon's kernel and background tasks, so (access-v2-fix shape 2):
+  #   * a session that asked (access_boundary, an answered request) relaunches at its next tool-call
+  #     boundary, and only once no background task runs;
+  #   * every other change (a grant it did not ask for, a stale sandbox found by the root watch, a
+  #     shared-daemon move) waits until no turn and no background task runs;
+  #   * no deadline or cap ever relaunches a session that is still busy: it keeps waiting.
+  # access_now without the boundary API (test doubles only) applies at once.
   defp restart_when_idle(st, sid) do
     me = self()
     m = mod(st)
     every = st.o[:restart_poll_ms] || 500
-    # an answered access request applies at once (the session asked and is blocked on it; a turn
-    # cut by the restart is resumed with the grant note); other changes wait for the turn to end
-    wait = if st.sessions[sid]["access_now"] == true, do: 0, else: st.o[:restart_wait_ms] || 6 * 3_600_000
-    deadline = System.monotonic_time(:millisecond) + wait
-    Logger.info("edge runtime: #{sid} access restart pending (now=#{inspect(st.sessions[sid]["access_now"])}, boundary=#{inspect(st.sessions[sid]["access_boundary"])}, api=#{boundary_api?(m)})")
-    if st.sessions[sid]["access_boundary"] == true and boundary_api?(m) do
-      # Option E: an allowed request applies at the next tool call: the session fires
-      # boundary_reached/2 once the running tool calls return (a cap bounds a long tool)
-      cap = st.o[:boundary_wait_ms] || 30 * 60_000
-      run(st, fn ->
-        r = try do m.at_tool_boundary(sid, {__MODULE__, :boundary_reached, [me, sid]}) catch k, e -> Logger.warning("edge runtime: #{sid} at_tool_boundary #{inspect(k)} #{inspect(e)}"); :now end
-        Logger.info("edge runtime: #{sid} tool boundary: #{inspect(r)}")
-        if r == :pending, do: Process.send_after(me, {:access_restart, sid}, cap), else: send(me, {:access_restart, sid})
-      end)
-    else
-      run(st, fn -> wait_idle(m, sid, every, deadline); send(me, {:access_restart, sid}) end)
+    s = st.sessions[sid]
+    Logger.info("edge runtime: #{sid} access restart pending (now=#{inspect(s["access_now"])}, boundary=#{inspect(s["access_boundary"])}, api=#{boundary_api?(m)})")
+    cond do
+      s["access_boundary"] == true and boundary_api?(m) ->
+        cap = st.o[:boundary_wait_ms] || 30 * 60_000
+        run(st, fn ->
+          r = try do m.at_tool_boundary(sid, {__MODULE__, :boundary_reached, [me, sid]}) catch k, e -> Logger.warning("edge runtime: #{sid} at_tool_boundary #{inspect(k)} #{inspect(e)}"); :now end
+          Logger.info("edge runtime: #{sid} tool boundary: #{inspect(r)}")
+          # a tool still running after the cap: fall back to waiting for idle, never cut it
+          if r == :pending, do: Process.send_after(me, {:access_restart_idle, sid}, cap), else: send(me, {:access_boundary_hit, sid})
+        end)
+      s["access_now"] == true and not boundary_api?(m) ->
+        run(st, fn -> send(me, {:access_restart, sid}) end)
+      true ->
+        run(st, fn -> wait_idle(m, sid, every, :infinity); send(me, {:access_restart, sid}) end)
     end
     st
   end
@@ -1666,13 +1676,48 @@ defmodule Polianka.Edge.Runtime do
 
   @doc false
   # the session reached a tool-call boundary with an access restart pending (an MFA it holds)
-  def boundary_reached(rt, sid), do: send(rt, {:access_restart, sid})
+  def boundary_reached(rt, sid), do: send(rt, {:access_boundary_hit, sid})
+
+  # at a tool boundary: relaunch unless background tasks run in the daemon (they would die with it)
+  defp boundary_hit(st, sid) do
+    me = self()
+    m = mod(st)
+    every = st.o[:restart_poll_ms] || 500
+    if st.sessions[sid]["access_pending_restart"] == true do
+      run(st, fn -> wait_no_background(m, sid, every); send(me, {:access_restart, sid}) end)
+    end
+    st
+  end
+
+  defp idle_fallback(st, sid) do
+    me = self()
+    m = mod(st)
+    every = st.o[:restart_poll_ms] || 500
+    if st.sessions[sid]["access_pending_restart"] == true do
+      run(st, fn -> wait_idle(m, sid, every, :infinity); send(me, {:access_restart, sid}) end)
+    end
+    st
+  end
+
+  @doc false
+  # true while the session's daemon runs a turn, waits on an ask, connects, or runs background tasks
+  def busy_info?(%{status: s} = i), do: s in [:working, :waiting_ask, :connecting] or background?(i)
+  def busy_info?(_), do: false
+  defp background?(i), do: is_map_key(i, :background) and i.background not in [nil, []]
+
+  defp wait_no_background(m, sid, every) do
+    case safe_info(m, sid) do
+      %{} = i -> if background?(i), do: (Process.sleep(every); wait_no_background(m, sid, every)), else: :ok
+      _ -> :ok
+    end
+  end
 
   defp wait_idle(m, sid, every, deadline) do
     case safe_info(m, sid) do
       # B63: background tasks run inside the daemon: a session running some is busy
-      %{status: s} = i when s in [:working, :waiting_ask, :connecting] or (is_map_key(i, :background) and i.background != []) ->
-        if System.monotonic_time(:millisecond) < deadline, do: (Process.sleep(every); wait_idle(m, sid, every, deadline))
+      %{} = i ->
+        if busy_info?(i) and (deadline == :infinity or System.monotonic_time(:millisecond) < deadline),
+          do: (Process.sleep(every); wait_idle(m, sid, every, deadline)), else: :ok
       _ -> :ok
     end
   end
@@ -1744,7 +1789,7 @@ defmodule Polianka.Edge.Runtime do
            %{run: run} when is_binary(run) <- safe_info(m, s["id"]),
            true <- Enum.any?(shared, &(Path.expand(run) == Path.expand(&1))) do
         Logger.warning("edge runtime: #{s["id"]} runs in a shared daemon (#{run}); moving it to its own home and sandbox")
-        st = update(st, s["id"], %{"access_pending_restart" => true, "access_now" => true})
+        st = update(st, s["id"], %{"access_pending_restart" => true, "access_now" => nil, "access_boundary" => nil})
         restart_when_idle(st, s["id"])
       else
         _ -> st
