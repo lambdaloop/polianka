@@ -2159,7 +2159,10 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   defp propose(ctx, a, plan, name, prev, reasons) do
+    # a revision names only what changes (often just access): the rest, the task above all, carries over
+    # from the open version, else the started session has no task card and never gets a first turn
     body = proposal_body(a, plan, name)
+    body = if prev, do: Map.merge(g(prev, "body") || %{}, body, fn _, old, new -> if new in [nil, ""], do: old, else: new end), else: body
     pid = (prev && prev["id"]) || oid(ctx, "p")
     ver = if prev, do: (prev["version"] || 1) + 1, else: 1
     sha = :crypto.hash(:sha256, :erlang.term_to_binary(body)) |> Base.encode16(case: :lower) |> binary_part(0, 12)
@@ -2304,6 +2307,8 @@ defmodule Polianka.Core.ToolHandler.Tools do
   def spawn_harness(a, _ctx), do: Map.put(a, "harness", "jcode")
 
   defp launch(ctx, a, plan, name, prop) do
+      # a proposal started by name alone (hub_spawn start:true) launches with the proposed task
+      a = if prop && blank?(a["task"]), do: Map.put(a, "task", g(prop["body"], "task_md")), else: a
       sid = oid(ctx, "s")
       parent = Db.get(ctx.proj, "sessions", ctx.session)
 
