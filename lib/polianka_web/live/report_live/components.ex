@@ -56,6 +56,20 @@ defmodule PoliankaWeb.ReportLive.Components do
 
   # ---- image link
 
+  attr :it, :map, required: true
+
+  # Popup figures (Lili 01:23): one left-to-right row of small thumbnails, images then videos; a tap opens the
+  # zoom lightbox (lightbox.js) on the whole row, with ‹ › / arrow keys / swipe and an "i / n" count.
+  def carousel(assigns) do
+    ~H"""
+    <div class="p-car" data-no-pop>
+    <a :for={a <- @it.imgs} class="pc-t" data-lightbox href={"/blob/#{a["blob"]}/d/view1600"} data-full={"/blob/#{a["blob"]}"} data-caption={a["caption"] || @it.takeaway} target="_blank" title={a["caption"]}><img onerror={miss_js()} loading="lazy" decoding="async" src={"/blob/#{a["blob"]}/d/thumb480"} alt={a["caption"] || @it.takeaway} /></a>
+    <a :for={a <- @it.vids} class="pc-t pc-v" data-lightbox data-video={"/blob/#{a["blob"]}"} href={"/blob/#{a["blob"]}"} data-caption={a["caption"] || @it.takeaway} target="_blank" title={a["caption"]}><video preload="metadata" muted playsinline src={"/blob/#{a["blob"]}#t=0.1"} tabindex="-1"></video><span class="play" aria-hidden="true">▶</span></a>
+    </div>
+    <p :if={length(@it.imgs) + length(@it.vids) > 1} class="pc-n small muted">{length(@it.imgs) + length(@it.vids)} figures · tap to zoom</p>
+    """
+  end
+
   attr :a, :map, required: true
   attr :it, :map, required: true
   attr :cls, :string, default: ""
@@ -355,8 +369,7 @@ defmodule PoliankaWeb.ReportLive.Components do
     <div class="p-k"><span :if={lvl(@it) != "" and !@it[:cl]} class={"lv #{lc(@it)}"}>{lvl(@it)}</span><span :if={@it.status && @it.status != "accepted"} class="chip">{@it.status}</span><span :if={@it[:confidence]} class="chip">confidence {@it.confidence}</span><span :if={@it[:rep] && @it.rep.dur} class="chip">⏱ {@it.rep.dur}</span><span :if={@it[:rep] && @it.rep.cost} class="chip">{@it.rep.cost}</span><a :if={@it[:node] && @it.kind != "result"} class="chip" href={"/n/#{@it.node}/report"}>{(@it[:rep] && @it.rep.name) || "report"} ›</a><time datetime={@it.at}>{md_hm(@it.at)}</time></div>
     <div class={["p-take", @it[:cl] && "p-cltitle"]}>{if @it[:cl], do: @it.cl.title, else: @it.takeaway}</div>
     <.claim_pop :if={@it[:cl]} c={@it.cl} part="top" />
-    <div :if={@it.imgs != []} class={["p-figs", length(@it.imgs) == 1 && "one"]}><figure :for={a <- @it.imgs}><.img a={a} it={@it} cls="p-img" /><figcaption :if={a["caption"]}>{a["caption"]}</figcaption></figure></div>
-    <div :for={a <- @it.vids} class="p-vid"><video controls preload="metadata" playsinline src={"/blob/#{a["blob"]}"}></video><div :if={a["caption"]} class="small muted">{a["caption"]}</div></div>
+    <.carousel :if={@it.imgs != [] or @it.vids != []} it={@it} />
     <.claim_pop :if={@it[:cl]} c={@it.cl} part="mid" />
     <div :if={@it.kind == "report"} class="p-txt p-rep"><PoliankaWeb.ReportCard.body v={@it.rep} /></div>
     <div :if={@it.kind != "report" and @it.text not in [nil, ""]} class="p-txt md">{Md.html(@it.text)}</div>

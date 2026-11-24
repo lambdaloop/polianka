@@ -51,7 +51,8 @@
     // pointers: one = pan, two = pinch
     var P = new Map(), start = null, lastTap = 0;
     Z.stage.addEventListener("pointerdown", function (e) {
-      if (e.target.closest("a, button")) return;
+      if (e.target.closest("a, button, video")) return;
+      if (P.size === 0) Z.sw = { x: e.clientX, y: e.clientY, t: Date.now() };
       try { Z.stage.setPointerCapture(e.pointerId); } catch (_) {}
       P.set(e.pointerId, { x: e.clientX, y: e.clientY });
       Z.moved = false;
@@ -76,7 +77,13 @@
       } else { Z.x += c.cx - start.cx; Z.y += c.cy - start.cy; layout(); }
       start = c;
     });
-    function up(e) { P.delete(e.pointerId); start = snap(); if (Z.moved) setTimeout(function () { Z.moved = false; }, 0); }
+    function up(e) {
+      // swipe left/right (not zoomed): next / previous
+      if (Z.sw && P.size === 1 && Z.s <= 1.01 && Z.set.length > 1) {
+        var dx = e.clientX - Z.sw.x, dy = e.clientY - Z.sw.y;
+        if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy) && Date.now() - Z.sw.t < 800) { Z.sw = null; P.delete(e.pointerId); Z.moved = true; setTimeout(function () { Z.moved = false; }, 0); show(Z.i + (dx < 0 ? 1 : -1)); return; }
+      }
+      P.delete(e.pointerId); start = snap(); if (Z.moved) setTimeout(function () { Z.moved = false; }, 0); }
     Z.stage.addEventListener("pointerup", up);
     Z.stage.addEventListener("pointercancel", up);
     function snap() {
@@ -129,6 +136,7 @@
     var svg = t.closest(".mmd-fig");
     if (svg) return { kind: "svg", src: svg.querySelector("svg"), cap: "diagram" };
     var a = t.closest("a[data-lightbox], a.md-imgl, .timgs a");
+    if (a && a.dataset.video) return { kind: "video", a: a, src: a.dataset.video, full: a.dataset.video, cap: a.dataset.caption || "" };
     if (a) {
       var img = a.querySelector("img");
       return { kind: "img", a: a, src: a.getAttribute("href"), full: a.dataset.full || (a.classList.contains("md-imgl") ? null : a.getAttribute("href")), cap: a.dataset.caption || (img && img.alt) || "" };
@@ -149,6 +157,13 @@
       el.setAttribute("preserveAspectRatio", "xMidYMid meet");
       el.classList.add("zl-el", "zl-svg");
       Z.box.replaceChildren(el); Z.el = el; base(); layout();
+    } else if (it.kind === "video") {
+      el = document.createElement("video");
+      el.className = "zl-el zl-vid"; el.controls = true; el.playsInline = true; el.preload = "metadata";
+      el.onloadedmetadata = function () { if (Z.el !== el) return; Z.nw = el.videoWidth; Z.nh = el.videoHeight; base(); layout(); };
+      Z.nw = 0; Z.nh = 0;
+      Z.box.replaceChildren(el); Z.el = el; el.src = it.src; base(); layout();
+      var pr = el.play(); if (pr && pr.catch) pr.catch(function () {});
     } else {
       el = new Image();
       el.className = "zl-el zl-img"; el.alt = it.cap; el.draggable = false;
@@ -162,7 +177,7 @@
     var d = Z.d;
     d.querySelector(".zl-cap").textContent = it.cap && it.cap !== "diagram" ? it.cap : "";
     var o = d.querySelector(".zl-orig");
-    o.hidden = it.kind !== "img"; if (it.kind === "img") o.href = it.full || it.src;
+    o.hidden = it.kind === "svg"; if (it.kind !== "svg") o.href = it.full || it.src;
     d.querySelector(".zl-count").textContent = n > 1 ? (i + 1) + " / " + n : "";
     d.querySelector(".zl-prev").hidden = d.querySelector(".zl-next").hidden = n <= 1;
     d.querySelector(".zl-prev").disabled = i <= 0; d.querySelector(".zl-next").disabled = i >= n - 1;
@@ -174,12 +189,13 @@
     var d = build();
     Z.set = [it];
     if (it.a && it.a.matches("a[data-lightbox]")) {
-      var host = it.a.closest(".p-body, .f-card, .f-it, .rp-figs");
+      var host = it.a.closest(".p-car, .p-body, .f-card, .f-it, .rp-figs");
       if (host) {
         var list = Array.prototype.slice.call(host.querySelectorAll("a[data-lightbox]"));
         if (list.indexOf(it.a) >= 0) { Z.set = list.map(function (a) { return itemOf(a); }); Z.i = list.indexOf(it.a); }
       }
     }
+    document.querySelectorAll("video").forEach(function (v) { if (!v.paused) v.pause(); });
     if (!d.open) d.showModal();
     document.documentElement.classList.add("zl-on");
     show(Z.set.length > 1 ? Z.i : 0);

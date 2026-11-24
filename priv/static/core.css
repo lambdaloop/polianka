@@ -3012,3 +3012,19 @@ dialog.cdlg.rp-diffdlg{width:min(980px,96vw);max-width:96vw;max-height:90vh}
 :root:not([data-theme=light]) .rp-grid.solo{color:#f1e9ec}
 [data-theme=light] .rp-grid.solo{--muted:#7a6a70}
 .rp-grid.solo .cl .tt{font-size:16px}
+
+/* popup figure carousel (Lili 01:23): one scrolling row of small thumbnails; tap → zoom lightbox */
+.p-car{display:flex;gap:8px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x proximity;padding:2px 2px 8px;margin:6px 0 2px;-webkit-overflow-scrolling:touch}
+.p-car .pc-t{flex:none;position:relative;display:block;height:120px;border-radius:8px;overflow:hidden;outline:1px solid var(--line);background:var(--surface-2);scroll-snap-align:start;cursor:zoom-in}
+.p-car .pc-t img,.p-car .pc-t video{height:120px;width:auto;max-width:240px;display:block;object-fit:cover;pointer-events:none}
+.p-car .pc-v video{width:180px}
+.p-car .pc-v .play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:34px;height:34px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px;pointer-events:none}
+.pc-n{margin:0 0 10px}
+@media (max-width:760px){.p-car .pc-t,.p-car .pc-t img,.p-car .pc-t video{height:96px}.p-car .pc-v video{width:144px}}
+.zlb .zl-vid{background:#000;object-fit:contain}
+/* lightbox follows the theme: dark backdrop in dark, light backdrop in light */
+[data-theme=light] dialog.zlb::backdrop{background:rgba(246,243,244,.96)}
+[data-theme=light] .zlb .zl-bar a,[data-theme=light] .zlb .zl-bar button,[data-theme=light] .zlb .zl-nav{background:rgba(0,0,0,.08);color:#222}
+[data-theme=light] .zlb .zl-bar a:hover,[data-theme=light] .zlb .zl-bar button:hover,[data-theme=light] .zlb .zl-nav:hover{background:rgba(0,0,0,.16)}
+[data-theme=light] .zlb .zl-count,[data-theme=light] .zlb .zl-cap{color:#333;text-shadow:none}
+[data-theme=light] .zlb .zl-img{outline:1px solid rgba(0,0,0,.08)}
