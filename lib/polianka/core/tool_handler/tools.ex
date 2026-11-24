@@ -1946,13 +1946,13 @@ defmodule Polianka.Core.ToolHandler.Tools do
          false <- ask["session"] == root and ask["irreversible_class"] != "access",
          {d, opt} when is_binary(opt) <- wake_option(ask, ctx) do
       acc = ask["access"] || %{}
-      who = acc["session_name"] || node_name_or_nil(ctx, ask["session"]) || ask["session"]
+      who = wake_text(acc["session_name"]) || wake_text(node_name_or_nil(ctx, ask["session"])) || wake_text(ask["session"]) || "a session"
       kind = case acc["op"] do
         "request" -> "access request"
         "start" -> "start card"
-        _ -> "#{ask["irreversible_class"]} card"
+        _ -> "#{wake_text(ask["irreversible_class"])} card"
       end
-      line = "• #{who}: #{kind} #{ask["id"]} is open #{under(d)}: #{String.slice(to_string(ask["takeaway"] || ""), 0, 140)} — answer it with hub_approve{ask: \"#{ask["id"]}\", option: \"#{opt}\"} (or decline)"
+      line = "• #{who}: #{kind} #{ask["id"]} is open #{under(d)}: #{String.slice(wake_text(ask["takeaway"]) || "", 0, 140)} — answer it with hub_approve{ask: \"#{ask["id"]}\", option: \"#{opt}\"} (or decline)"
       case deliver(ctx, root, "follow_up", line) do
         {:ok, _} -> {:ok, line}
         _ -> nil
@@ -1963,7 +1963,17 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   defp under(%{"id" => "project root"}), do: "inside the approved project roots"
-  defp under(d), do: "under delegation #{d["id"]}"
+  defp under(d) when is_map(d), do: "under delegation #{wake_text(d["id"]) || "?"}"
+  defp under(_), do: "under a delegation"
+
+  # card fields may hold maps (a structured takeaway or name): never crash String.Chars on them
+  @doc false
+  def wake_text(nil), do: nil
+  def wake_text(v) when is_binary(v), do: v
+  def wake_text(v) when is_atom(v) or is_number(v), do: to_string(v)
+  def wake_text(%{"text" => t}) when is_binary(t), do: t
+  def wake_text(%{"name" => t}) when is_binary(t), do: t
+  def wake_text(v), do: inspect(v, limit: 5)
 
   defp wake_option(ask, ctx) do
     case active_delegation(ctx) do
