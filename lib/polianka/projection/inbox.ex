@@ -25,6 +25,9 @@ defmodule Polianka.Projection.Inbox do
   def session_status(_st, nil), do: nil
   def session_status(st, sid), do: g(Db.get(st, "sessions", sid), "status")
 
+  # a card the topic's access routes to the manager (Lili allowed it; the manager answers it)
+  defp manager_routed?(ask), do: g(ask["access"], "route") == "manager" or ask["route"] == "manager"
+
   def floor_for_ask(st, ask) do
     cls = ask["irreversible_class"]
     warning = por(ask["warning"], %{})
@@ -33,6 +36,7 @@ defmodule Polianka.Projection.Inbox do
     waiting = session_status(st, asker) == "waiting_ask"
 
     cond do
+      manager_routed?(ask) -> {"fyi", false, "floor:A.manager_route", "your manager answers this"}
       cls == "sandbox_unavailable" ->
         {"now", true, "floor:A.sandbox_unavailable", "sandbox unavailable — sessions wait for your choice"}
 

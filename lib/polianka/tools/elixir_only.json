@@ -96,7 +96,7 @@
    "def": {
     "name": "hub_request_topic_access",
     "label": "Request topic-wide access",
-    "description": "Manager only. Ask Lili ONCE for access the whole topic will need, before sessions hit it: add {read [paths], write [paths], data_write [paths], commit, network (\"hub-only\"|\"on\"), jobs, job_hosts [hosts]}, why. One card; when she allows, every current and future session of this topic gets it with no further cards (cluster job submissions via hub_run_approved included; jobs work at once, other access reaches live sessions at their next idle restart). Held until she revokes it. publish, upload and data_delete are never granted this way: they stay one card per action. Call this up front when you can foresee the need. Returns at once; her answer arrives as a message.",
+    "description": "Manager only. Ask Lili ONCE for access the whole topic will need, before sessions hit it: add {read [paths], write [paths], data_write [paths], commit, network (\"hub-only\"|\"on\"), jobs, job_hosts [hosts]}, why. One card. When she allows, it becomes the manager's allowance for this topic: the manager may approve session access requests and job submissions that fit inside it (hub_approve), with no card to Lili. Sessions get nothing automatically, and anything outside it still goes to Lili. Held until she revokes it. publish, upload and data_delete are never part of it: they stay one card per action. Returns at once; her answer arrives as a message.",
     "parameters": {
      "type": "object",
      "properties": {

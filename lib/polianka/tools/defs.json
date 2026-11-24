@@ -933,7 +933,7 @@
   {
    "name": "hub_access_request",
    "label": "Request access",
-   "description": "Ask Lili for more access in ONE call: add {write, data_write, commit, network, jobs} (everything you need, as one card), why. To get a recurring upload / publish / delete allowed, propose a standing grant instead of asking in chat: add {upload:{hosts:[\"api.example.org\"]}} | {publish:{remotes:[\"origin\"]}} | {data_delete:{paths:[\"/nrs/x/y/**\"]}} → one card with a single [Allow] (this topic, 24 h). Only she decides; end your turn unless meanwhile.",
+   "description": "Ask Lili for more access in ONE call: add {write, data_write, commit, network, jobs} (everything you need, as one card), why. If the request fits inside the topic's access (hub_request_topic_access), your manager answers it and Lili sees one muted line; otherwise Lili decides. To get a recurring upload / publish / delete allowed, propose a standing grant instead of asking in chat: add {upload:{hosts:[\"api.example.org\"]}} | {publish:{remotes:[\"origin\"]}} | {data_delete:{paths:[\"/nrs/x/y/**\"]}} → one card with a single [Allow] (this topic, 24 h). Only she decides; end your turn unless meanwhile.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -2217,7 +2217,7 @@
   {
    "name": "hub_approve",
    "label": "Approve for Lili",
-   "description": "Manager only. Answer a routine card for Lili under her standing delegation (she allows it on a card or in Settings, for a few hours). ask = the ask id (or for = a session name that has exactly one open card), option = start (a session start card) | allow (an access request) | approve (an upload/publish/delete gate) | the matching decline (cancel | deny | reject). Bounds are enforced in code: access only within the mode template plus the task's paths (never write **, nothing outside the topic root, network only if the task says so), uploads/publishes only to hosts the session already used or its task names, deletes only in its scratch dir or worktree; never always-allow grants, spec approval or deploy (unless she added them), tracked code, or anything a policy protects. A refused call means the card stays Lili's: leave it. Each answer shows Lili one muted line with Undo.",
+   "description": "Manager only. Answer a routine card for Lili. ask = the ask id (or for = a session name that has exactly one open card), option = start (a session start card) | allow (an access request) | once (a job submission) | approve (an upload/publish/delete gate) | the matching decline (cancel | deny | reject). Inside Lili's topic access (hub_request_topic_access), a session's access request is answered with allow and a job with once, with no card to her and no delegation needed; anything outside it stays hers. Under her standing delegation (she allows it on a card or in Settings, for a few hours) the other routine cards go the same way. Bounds are enforced in code: access only within the mode template plus the task's paths (never write **, nothing outside the topic root, network only if the task says so), uploads/publishes only to hosts the session already used or its task names, deletes only in its scratch dir or worktree; never always-allow grants, spec approval or deploy (unless she added them), tracked code, or anything a policy protects. A refused call means the card stays Lili's: leave it. Each answer shows Lili one muted line with Undo.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -2265,7 +2265,7 @@
   {
    "name": "hub_request_topic_access",
    "label": "Request topic-wide access",
-   "description": "Manager only. Ask Lili ONCE for access the whole topic will need, before sessions hit it: add {read [paths], write [paths], data_write [paths], commit, network (\"hub-only\"|\"on\"), jobs, job_hosts [hosts]}, why. One card; when she allows, every current and future session of this topic gets it with no further cards (cluster job submissions via hub_run_approved included; jobs work at once, other access reaches live sessions at their next idle restart). Held until she revokes it. publish, upload and data_delete are never granted this way: they stay one card per action. Call this up front when you can foresee the need. Returns at once; her answer arrives as a message.",
+   "description": "Manager only. Ask Lili ONCE for access the whole topic will need, before sessions hit it: add {read [paths], write [paths], data_write [paths], commit, network (\"hub-only\"|\"on\"), jobs, job_hosts [hosts]}, why. One card. When she allows, it becomes the manager's allowance for this topic: the manager may approve session access requests and job submissions that fit inside it (hub_approve), with no card to Lili. Sessions get nothing automatically, and anything outside it still goes to Lili. Held until she revokes it. publish, upload and data_delete are never part of it: they stay one card per action. Returns at once; her answer arrives as a message.",
    "parameters": {
     "type": "object",
     "properties": {

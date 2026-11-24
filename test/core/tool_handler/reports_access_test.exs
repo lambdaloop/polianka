@@ -471,4 +471,48 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
     refute refused["ok"]
     assert inspect(refused) =~ "Lili"
   end
+
+  test "a session's access request inside Lili's topic access routes to the manager; one outside it stays Lili's", %{h: h, store: store} do
+    h2 = with_topic_grant(h, store, %{"jobs" => true})
+    kid = spawn_kid(h2, 31, %{"name" => "kid"})
+    inside = call(h2, 32, "hub_access_request", %{"add" => %{"jobs" => true}, "why" => "submit a cluster job"}, kid)
+    assert inside["ok"], inspect(inside)
+    id = inside["details"]["ask"]
+    assert Db.get(proj(h2), "asks", id)["access"]["route"] == "manager"
+    assert inside["text"] =~ "manager"
+
+    outside = call(h2, 33, "hub_access_request", %{"add" => %{"write" => ["/elsewhere/x/**"]}, "why" => "more"}, kid)
+    assert outside["ok"], inspect(outside)
+    id2 = outside["details"]["ask"]
+    refute Db.get(proj(h2), "asks", id2)["access"]["route"]
+    assert outside["text"] =~ "Lili"
+  end
+
+  test "the manager allows a routed session request with hub_approve, no delegation; an outside one is refused; no grant appears on its own", %{h: h, store: store} do
+    h2 = with_topic_grant(h, store, %{"jobs" => true})
+    kid = spawn_kid(h2, 41, %{"name" => "kid"})
+    r = call(h2, 42, "hub_access_request", %{"add" => %{"jobs" => true}, "why" => "submit a cluster job"}, kid)
+    id = r["details"]["ask"]
+    # the request waits for the manager: no grant row is added by the request itself
+    assert length(Db.where(proj(h2), "grants", fn _ -> true end)) == 1
+
+    ok = call(h2, 43, "hub_approve", %{"ask" => id, "option" => "allow"}, @root)
+    assert ok["ok"], inspect(ok)
+    assert length(Db.where(proj(h2), "grants", fn _ -> true end)) == 1
+
+    out = call(h2, 44, "hub_access_request", %{"add" => %{"write" => ["/elsewhere/x/**"]}, "why" => "more"}, kid)
+    id2 = out["details"]["ask"]
+    refused = call(h2, 45, "hub_approve", %{"ask" => id2, "option" => "allow"}, @root)
+    refute refused["ok"]
+    assert inspect(refused) =~ "Lili"
+  end
+
+  defp with_topic_grant(h, store, access) do
+    row = %{"policy_id" => "pol_tg", "topic" => @topic, "d12_class" => "access", "scope" => %{"access" => access},
+            "expires_at" => nil, "max_uses" => nil, "uses" => 0, "last_used_at" => nil, "state" => "open",
+            "created_at" => "2024-11-20T00:00:00Z", "created_by" => "human", "grant_id" => "g_tg"}
+    p = Db.replace(proj(h), "grants", row)
+    {:ok, h2} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: p)
+    h2
+  end
 end

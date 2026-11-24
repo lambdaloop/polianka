@@ -5,6 +5,7 @@ defmodule Polianka.Core.ToolHandler.DelegatedWakeTest do
   alias Polianka.EdgeLink.Core
   alias Polianka.EventStore
   alias Polianka.Projection
+  alias Polianka.Projection.Db
 
   @moduletag :tmp_dir
   @topic "tp_dwake"
@@ -68,5 +69,22 @@ defmodule Polianka.Core.ToolHandler.DelegatedWakeTest do
     assert line =~ "approve the map spec"
     assert line =~ "kid:"
     assert Tools.wake_text(%{"x" => 1}) =~ "x"
+  end
+  @grant %{"policy_id" => "pol_tg", "topic" => @topic, "d12_class" => "access", "scope" => %{"access" => %{"jobs" => true}},
+           "expires_at" => nil, "max_uses" => nil, "uses" => 0, "last_used_at" => nil, "state" => "open",
+           "created_at" => "2024-11-20T00:00:00Z", "created_by" => "human", "grant_id" => "g_tg"}
+
+  defp routed(id, add),
+    do: ask(id, "access") |> Map.put("access", %{"op" => "request", "route" => "manager", "session" => @kid, "add" => add, "current" => %{}})
+
+  test "a routed request inside Lili's topic grant wakes the manager with no delegation; one outside wakes nobody" do
+    p = Db.replace(proj(nil), "grants", @grant)
+    assert {:ok, line} = Tools.wake_for_delegated_card(p, @topic, routed("a_r1", %{"jobs" => true}), @now)
+    assert line =~ "inside Lili's topic access"
+    assert line =~ ~s(hub_approve{ask: "a_r1", option: "allow"})
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"type" => "follow_up", "message" => m}}}}
+    assert m =~ "a_r1"
+    assert nil == Tools.wake_for_delegated_card(p, @topic, routed("a_r2", %{"commit" => true}), @now)
+    refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
   end
 end

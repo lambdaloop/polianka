@@ -1237,7 +1237,7 @@ defmodule Polianka.Edge.RuntimeTest do
       refute_receive {:stop, "m1"}, 100
     end
 
-    test "a topic access card: Lili's allow records one topic grant and relaunches the topic's live sessions; a manager answer or deny records nothing", c do
+    test "a topic access card: Lili's allow records one topic grant that sessions get nothing from (no relaunch); a manager answer or deny records nothing", c do
       gp = Path.join(c.root, "grants.json")
       {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession, grants_path: gp)
       Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
@@ -1255,9 +1255,8 @@ defmodule Polianka.Edge.RuntimeTest do
       [g] = poll_until(fn -> Polianka.Broker.Grants.list(gp) end, &(length(&1) == 1))
       assert g["class"] == "access" and g["topic"] == "t1" and g["scope"]["access"] == prop
       assert g["expires_at"] == nil
-      # the child relaunches (write and network need a new sandbox) and is told after the restart
-      assert_receive {:stop, "k1"}, 1000
-      assert_receive {:start, _}, 1000
+      # sessions get nothing automatically: no relaunch, no new sandbox
+      refute_receive {:stop, "k1"}, 200
       refute_receive {:stop, "m1"}, 100
       # the topic's jobs patterns come from the grant: no card per job
       assert Polianka.TopicAccess.topic_job_patterns("t1", gp) == ["*"]

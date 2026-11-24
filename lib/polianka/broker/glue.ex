@@ -21,11 +21,12 @@ defmodule Polianka.Broker.Glue do
 
   @doc false
   def cb_grants(sid, topic),
-    do: broker_grants(Defaults.deps().grants.(), sid, topic) ++ jobs_grants(sid) ++ topic_access_grants(topic)
+    do: broker_grants(Defaults.deps().grants.(), sid, topic) ++ jobs_grants(sid)
 
   @doc """
-  The jobs route the topic's access grants (`Polianka.TopicAccess`, approved once by Lili through
-  the manager's topic access card) give every session of the topic: no card, no restart.
+  The jobs patterns of the topic's access grants (`Polianka.TopicAccess`, approved once by Lili
+  through the manager's topic access card). They are NOT a session's grant: a job they cover is
+  routed to the manager's approval (`manager_route/4`), never run without a card.
   """
   def topic_access_grants(topic, path \\ Grants.path())
 
@@ -226,13 +227,32 @@ defmodule Polianka.Broker.Glue do
                 "text" => "Same request already waiting (#{id}); it runs once. End your turn; you'll get one message with the outcome."}}
 
       {:ask, spec} ->
-        emit_card(ctx, spec)
+        emit_card(ctx, manager_route(spec, req, ctx[:topic], ctx[:grants_path] || Grants.path()))
 
         {:ok, %{"id" => spec["id"], "state" => "asked",
                 "text" => "Waiting for Lili's approval (#{spec["id"]}). End your turn; you'll get one message with the outcome."}}
     end
   catch
     :exit, _ -> {:error, "hub_run_approved: broker not running on this edge"}
+  end
+
+  @doc """
+  A job the topic's access grants cover is the manager's to approve: the card goes to the manager
+  (`route: "manager"`, once or deny) with its argv, cwd and paths. Sessions get no run without a card.
+  """
+  def manager_route(spec, req, topic, path \\ Grants.path()) do
+    cover = if req["class"] == "jobs", do: topic_access_grants(topic, path), else: []
+
+    if cover != [] and Broker.granted?(cover, req) do
+      spec
+      |> Map.merge(%{"route" => "manager", "argv" => req["argv"], "cwd" => req["cwd"], "paths" => req["paths"] || []})
+      |> Map.put("options", [
+        %{"id" => "once", "label" => "Allow once (your manager approves it inside Lili's topic access)"},
+        %{"id" => "deny", "label" => "Deny"}
+      ])
+    else
+      spec
+    end
   end
 
   @doc "Emit the broker card as `ask.created`."
