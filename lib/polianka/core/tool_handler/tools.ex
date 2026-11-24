@@ -328,7 +328,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
           true ->
             case auto_access(ctx, me, name, cur, add, open, why) do
               nil ->
-                {:ok, evs, res} = access_card(ctx, me, name, cur, add, open, why, a["meanwhile"])
+                # inside Lili's topic access the manager answers it (no card to her); a still-open card stays hers
+                route = if open == nil and topic_covers?(ctx, me, cur, full, cwd), do: "manager"
+                {:ok, evs, res} = access_card(ctx, me, name, cur, add, open, why, a["meanwhile"], route)
                 {:ok, evs, update_in(res["details"], &Map.delete(&1, "ask_record"))}
               res -> res
             end
@@ -374,7 +376,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   # hub_request_topic_access: the manager asks, at any time and in advance, for access that every
   # session of the topic will need (write paths, network, jobs, commit...). ONE Lili-only card (ask
   # access op "topic_grant"); her Allow records a topic grant (class access, kept until she revokes
-  # it) that applies to every current and future session with no further card. The irreversible
+  # it) that bounds what the manager may approve for sessions: nothing applies to a session by itself. The irreversible
   # classes (publish, upload, data_delete) are never part of it: they stay one card per action.
   @topic_grant_options [
     %{"id" => "allow", "label" => "Allow", "description" => "every session of the topic gets it, now and later, until you revoke it"},
@@ -405,7 +407,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
         ok([], "Reading needs no grant: every session can already read everything except the masked secrets (~/.ssh and the like), which no grant unmasks. Nothing to ask.", %{"noop" => true})
       add_lines(%{}, add) == [] -> {:error, "hub_request_topic_access: add: name at least one of write, data_write, commit, network, jobs, job_hosts"}
       add_lines(cur, add) == [] ->
-        ok([], "The topic already has this access (granted topic-wide); nothing to ask.", %{"noop" => true})
+        ok([], "Lili already allowed the manager this topic-wide access; nothing to ask.", %{"noop" => true})
       open && add_lines(open["access"]["proposed"] || %{}, add) == [] ->
         ok([], "Topic access request #{open["id"]} already covers this and is with Lili; wait for her answer.", %{"ask" => open["id"], "duplicate" => true})
       true ->
@@ -419,7 +421,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
         list = Enum.map_join(lines, "\n", &("- " <> &1))
         ask = %{"id" => id, "node" => ctx.session, "session" => ctx.session, "status" => "open", "created_at" => ctx.ts,
                 "kind" => "question", "takeaway" => "Allow topic-wide access: #{Enum.join(topic_access_titles(proposed), ", ")}",
-                "body" => "The manager asks for this access for every session of the topic, now and later (kept until you revoke it in Access):\n\n#{list}\n\nWhy: #{why}\n\n" <>
+                "body" => "The manager asks for this access as its allowance: it may approve session requests inside it (kept until you revoke it in Access). Sessions get nothing automatically.\n\n#{list}\n\nWhy: #{why}\n\n" <>
                           "Upload, publish and data_delete stay one card per action either way.",
                 "options" => @topic_grant_options, "blocking" => false, "meanwhile" => a["meanwhile"] || "carries on without it",
                 "allow_free_text" => false, "irreversible_class" => "access", "auto_assume" => false, "access" => access}
@@ -662,7 +664,8 @@ defmodule Polianka.Core.ToolHandler.Tools do
         end
       asker = ask["session"] || ask["node"]
       cmd = %{"op" => "answer_ask", "session" => asker, "topic" => ctx.topic, "ask" => id, "option" => option, "args" => %{"actor" => "manager", "via" => "delegation"}}
-      with {:ok, how} <- edge_cmd(ctx, asker, "ans:" <> ctx.key, cmd) do
+      with {:ok, _} <- job_answer(ctx, chk, id, option, asker),
+           {:ok, how} <- edge_cmd(ctx, asker, "ans:" <> ctx.key, cmd) do
         p = %{"ask" => id, "option" => option, "session" => sid2, "session_name" => sname, "class" => chk.class, "kind" => chk.kind, "summary" => summary,
               "delegated_by" => d["id"], "actor" => "manager", "bounds" => chk.bounds, "undo" => undo, "what" => what}
         evs = [on(ev(ctx, 0, "approval.delegated", p, String.slice("manager #{what} #{summary} #{under(d)}", 0, 120)), asker)]
@@ -1347,7 +1350,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   def request_options, do: @request_options
 
-  defp access_card(ctx, me, name, cur, add, open, why, meanwhile) do
+  defp access_card(ctx, me, name, cur, add, open, why, meanwhile, route \\ nil) do
     # a still-open request merges into the new one (TS merged_into_new_request)
     {base_add, cancel} =
       if open, do: {merge_add(open["access"]["add"] || %{}, add), [ev(ctx, 2, "ask.cancelled", %{"ask" => open["id"], "reason" => "merged_into_new_request"})]},
@@ -1359,6 +1362,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     access = %{"op" => "request", "session" => ctx.session, "session_name" => name, "mode" => me["mode"], "role" => me["role"],
                "model" => me["model"], "thinking" => me["thinking"], "task" => me["title"], "proposed" => next, "current" => cur,
                "lines" => lines, "add" => base_add, "why" => why, "lines_add" => lines, "widened" => true, "meanwhile" => meanwhile}
+    access = if route, do: Map.put(access, "route", route), else: access
     ask = %{"id" => id, "node" => ctx.session, "session" => ctx.session, "status" => "open", "created_at" => ctx.ts,
             "kind" => "question", "takeaway" => "#{name} asks for more access: #{Enum.join(lines, ", ")}",
             "body" => "**#{name}** asks for: #{Enum.join(lines, " · ")}\n\nWhy: #{why}\n\nNow: #{Polianka.Root.Access.access_line(cur)}",
@@ -1367,10 +1371,11 @@ defmodule Polianka.Core.ToolHandler.Tools do
     prop = %{"node" => ctx.session, "session" => ctx.session, "op" => "request", "ask" => id, "access" => next, "current" => cur,
              "add" => base_add, "why" => why, "by" => "agent"}
     evs = [ev(ctx, 0, "ask.created", ask, ask["takeaway"]), ev(ctx, 1, "session.access_proposed", prop, "#{name} asks for access: #{Enum.join(lines, ", ")}")] ++ cancel
+    who = if route, do: "is with your manager (it fits Lili's topic access; she sees one muted line)", else: "is with Lili (only she decides)"
     text =
       if meanwhile,
-        do: "Access request #{id} is with Lili (only she decides). Continue with: #{meanwhile}. Her answer arrives as a message.",
-        else: "Access request #{id} is with Lili (only she decides). End your turn now; her answer arrives as a message (if she allows, after a restart with the new access)."
+        do: "Access request #{id} #{who}. Continue with: #{meanwhile}. Her answer arrives as a message.",
+        else: "Access request #{id} #{who}. End your turn now; the answer arrives as a message (if allowed, after a restart with the new access)."
     ok(evs, text, %{"ask" => id, "lines" => lines, "proposed" => next, "merged" => open && open["id"], "ask_record" => ask})
   end
 
@@ -1431,6 +1436,23 @@ defmodule Polianka.Core.ToolHandler.Tools do
     |> Enum.map(&(get_in(&1, ["scope", "access"]) || %{}))
     |> Enum.reduce(%{}, &merge_add(&2, &1))
   end
+
+  # the request fits what Lili's topic grants allow (the union of its open topic access grants, judged
+  # like the session's own record) and asks for no broad write; then the manager may answer it
+  defp topic_covers?(ctx, me, cur, full, cwd) do
+    topic = topic_access_now(ctx)
+    topic != %{} and not broad_write?(full) and
+      Polianka.Access.Judge.covered?(Polianka.Access.Judge.missing(Polianka.Access.of_row(Map.put(me, "access", merge_access(cur, topic))), full, cwd, cur))
+  end
+
+  # "/", "/**", "~", "*" and the like: never granted to a session through the manager
+  defp broad_write?(add) do
+    (List.wrap(add["write"]) ++ List.wrap(add["data_write"]))
+    |> Enum.any?(&(String.trim_trailing(to_string(&1), "/") in ["", "*", "**", "/*", "/**", "~", "~/*", "~/**"]))
+  end
+
+  @doc "A card the topic's access routes to the manager (an access request or a job inside Lili's topic grant)."
+  def manager_routed?(ask), do: g(ask["access"], "route") == "manager" or ask["route"] == "manager"
 
   defp topic_access_titles(p) do
     Enum.map(p["write"] || [], &("write " <> Path.basename(String.trim_trailing(&1, "/**")))) ++
@@ -2016,7 +2038,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
         who = a["for"]
         cands =
           Db.where(ctx.proj, "asks", &(&1["topic"] == ctx.topic and &1["status"] == "open" and
-            to_string(&1["irreversible_class"]) in ~w(access upload publish data_delete build_spec action) and
+            to_string(&1["irreversible_class"]) in ~w(access jobs upload publish data_delete build_spec action) and
             (g(&1["access"], "session_name") == who or node_name(ctx, &1["session"] || &1["node"]) == who)))
         case cands do
           [one] -> {:ok, one["id"]}
@@ -2061,6 +2083,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   defp under(%{"id" => "project root"}), do: "inside the approved project roots"
+  defp under(%{"id" => "topic grant"}), do: "inside Lili's topic access"
   defp under(d) when is_map(d), do: "under delegation #{wake_text(d["id"]) || "?"}"
   defp under(_), do: "under a delegation"
 
@@ -2073,7 +2096,21 @@ defmodule Polianka.Core.ToolHandler.Tools do
   def wake_text(%{"name" => t}) when is_binary(t), do: t
   def wake_text(v), do: inspect(v, limit: 5)
 
+  # a session's routed card goes to the manager with its in-grant option (allow, or once for a job);
+  # when the grant no longer covers it, the routine wake applies (Lili's delegation, project roots)
   defp wake_option(ask, ctx) do
+    if manager_routed?(ask) do
+      opt = if to_string(ask["irreversible_class"]) == "jobs", do: "once", else: "allow"
+      case check_topic(ask, opt, ctx) do
+        {:ok, _} -> {%{"id" => "topic grant"}, opt}
+        _ -> wake_option_routine(ask, ctx)
+      end
+    else
+      wake_option_routine(ask, ctx)
+    end
+  end
+
+  defp wake_option_routine(ask, ctx) do
     case active_delegation(ctx) do
       d when is_map(d) -> {d, delegated_wake_option(ask, d, ctx)}
       _ ->
@@ -2194,6 +2231,14 @@ defmodule Polianka.Core.ToolHandler.Tools do
     do: {:error, "hub_approve: topic-wide access is Lili's to approve (she answers that card herself)"}
 
   defp approve_check(ask, opt, ctx) do
+    case check_topic(ask, opt, ctx) do
+      {:ok, chk} -> {:ok, chk, %{"id" => "topic grant"}}
+      {:error, nil} -> approve_check_routine(ask, opt, ctx)
+      {:error, why} -> {:error, why}
+    end
+  end
+
+  defp approve_check_routine(ask, opt, ctx) do
     case check_delegated(ask, opt, active_delegation(ctx), ctx) do
       {:ok, chk} -> {:ok, chk, active_delegation(ctx)}
       {:error, deleg} ->
@@ -2204,6 +2249,61 @@ defmodule Polianka.Core.ToolHandler.Tools do
         end
     end
   end
+
+  # a session's access request or job that Lili's topic access covers is the manager's to answer
+  # (the topic grant is its allowance; Lili sees one muted line). {:error, nil}: not such a card.
+  defp check_topic(ask, opt, ctx) do
+    cls = to_string(ask["irreversible_class"] || "")
+    cond do
+      not manager_routed?(ask) -> {:error, nil}
+      ask["status"] != "open" -> {:error, "that card is not open"}
+      opt in ~w(deny cancel reject) ->
+        chk(if(cls == "jobs", do: "jobs", else: "request"), "declining is always within bounds", cls, ask["session"] || ask["node"])
+      cls == "jobs" -> check_topic_job(ask, opt, ctx)
+      (ask["access"] || %{})["op"] == "request" -> check_topic_access(ask, opt, ctx)
+      true -> {:error, nil}
+    end
+  end
+
+  defp check_topic_access(ask, "allow", ctx) do
+    acc = ask["access"] || %{}
+    sid = acc["session"] || ask["session"]
+    me = Db.get(ctx.proj, "sessions", sid)
+    cwd = (me && me["cwd"]) || ctx[:cwd]
+    cond do
+      me == nil -> {:error, "that session is gone"}
+      topic_covers?(ctx, me, acc["current"] || %{}, acc["add"] || %{}, cwd) -> chk("request", "inside Lili's topic access", "access", sid)
+      true -> {:error, "not inside Lili's topic access any more: leave it on her list"}
+    end
+  end
+
+  defp check_topic_access(_ask, _opt, _ctx),
+    do: {:error, "on an access request inside Lili's topic access the manager may answer allow or deny"}
+
+  defp check_topic_job(ask, "once", ctx) do
+    r = %{"class" => "jobs", "argv" => ask["argv"] || [], "cwd" => ask["cwd"], "paths" => ask["paths"] || [], "topic" => ctx.topic}
+    if Polianka.Broker.granted?(Polianka.Broker.Glue.topic_access_grants(ctx.topic), r),
+      do: chk("jobs", "inside Lili's topic access (runs once)", "jobs", ask["session"] || ask["node"]),
+      else: {:error, "not inside Lili's topic access any more: the job goes to Lili"}
+  end
+
+  defp check_topic_job(_ask, _opt, _ctx),
+    do: {:error, "a job inside Lili's topic access runs once: the manager may answer once or deny"}
+
+  # the broker runs an approved job: the same answer Lili's own card would send, approver = manager
+  defp job_answer(ctx, %{class: "jobs"}, id, option, asker) do
+    c = %{"op" => "broker_answer", "ask" => id, "option" => option, "approver" => "manager", "session" => asker}
+    case edge_cmd(ctx, asker, "bro:" <> id, c) do
+      {:ok, :recorded} ->
+        case Polianka.Broker.Glue.answer(Polianka.Broker, id, "manager", option) do
+          {:error, e} -> {:error, "the job could not be answered: #{inspect(e)}"}
+          _ -> {:ok, :recorded}
+        end
+      other -> other
+    end
+  end
+
+  defp job_answer(_ctx, _chk, _id, _option, _asker), do: {:ok, :none}
 
   # routine = an access request/start card whose access stays inside the approved roots (writes,
   # commit; no data areas, network or jobs). Irreversible classes (upload, publish, data_delete),
