@@ -3192,6 +3192,12 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
 
 /* topic overview B follow-up: 760px column, pipeline chips, overview links */
 #topic.topic-page{max-width:760px;margin-inline:auto}
+.ov-tcls{margin:8px 0 0 14px}.ov-tcls .h{font-size:12px;color:var(--muted);margin:2px 0}
+.ov-tcl>summary,.ov-tmore>summary{list-style:none;display:flex;gap:10px;align-items:baseline;padding:3px 0;font-size:13.5px;cursor:pointer;min-width:0}
+.ov-tcl>summary::-webkit-details-marker,.ov-tmore>summary::-webkit-details-marker{display:none}
+.ov-tcl>summary::before{content:"›";color:var(--muted);transition:transform .15s}.ov-tcl[open]>summary::before{transform:rotate(90deg)}
+.ov-tcl>summary .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.ov-tcl>summary .s{margin-left:auto;color:var(--muted);font-size:12px;white-space:nowrap}
+.ov-tcl[open]>summary .t{white-space:normal}.ov-tcl>.cl{margin:4px 0 10px}.ov-tmore>summary{color:var(--muted);font-size:12.5px}
 .ov-th .pl{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}
 .ov-th .pl .c{font-size:12px;padding:1px 8px;border:1px solid var(--line,#555);border-radius:10px;color:var(--muted,#999);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .ov-th .pl .c.on{color:inherit}

@@ -219,6 +219,18 @@ defmodule PoliankaWeb.TopicLive do
     Enum.join(["#{mv} thread#{if mv != 1, do: "s"} moving", w > 0 && "#{w} wait#{if w == 1, do: "s"} on you", "#{run} session#{if run != 1, do: "s"} running"] |> Enum.filter(& &1), " · ")
   end
 
+  attr :it, :map, required: true
+
+  @doc "A thread's claim as one folded line (title, who, when); tapping it opens the full claim card."
+  def tcl(assigns) do
+    ~H"""
+    <details class="ov-tcl" data-id={@it.id}>
+      <summary><span class="t">{@it.cl.title}</span><span class="s">{@it[:node_name]} · {ago(@it.at)}</span></summary>
+      <PoliankaWeb.ReportLive.Components.crow it={@it} />
+    </details>
+    """
+  end
+
   attr :ds, :list, required: true
 
   @doc "Decisions table (spec 2.3): agreements and assumptions, newest first, who decided; assumptions link to the chat that holds Override."
@@ -367,17 +379,23 @@ defmodule PoliankaWeb.TopicLive do
       <section :if={ths = threads_of(@ov, @topic)} class="ov-threads" id="threads" aria-label="Threads">
         <div class="ov-sec">Threads <span>· last change first</span></div>
         <div :for={th <- moving(ths)} class={["ov-th", th.answer && "key"]} data-key={th.id}>
-          <div class="tt"><a class="nm" href={"/n/#{th.id}/report"}>{th.name}</a><span class="s">{ago(th.at)}</span></div>
+          <div class="tt"><a class="nm" href={"/n/#{th[:link] || th.id}/report"}>{th.name}</a><span class="s">{ago(th.at)}</span></div>
           <a :if={th.answer} class="ans" href={"/r/#{th.answer.id}"}>{th.answer.text}</a>
           <div :if={(th[:chips] || []) != []} class="pl"><span :for={c <- th.chips} class={["c", c.st == :on && "on", c.st == :now && "now"]}>{if c.st == :now, do: "next: ", else: ""}{c.text}</span></div>
           <div class="ss">
-            <a :for={s <- active(th.sessions)} href={"/n/#{g(s, :id)}"}><span class={"dot #{g(s, :status)}"} aria-hidden="true"></span>{Threads.name(s)} · <span class={"w-" <> (state_word(g(s, :status)) |> String.downcase() |> String.replace(" ", "-"))}>{state_word(g(s, :status))}</span> · {ago(g(s, :last_activity_at) || g(s, :created_at))}</a>
+            <a :for={s <- Enum.take(active(th.sessions), 5)} href={"/n/#{g(s, :id)}"}><span class={"dot #{g(s, :status)}"} aria-hidden="true"></span>{Threads.name(s)} · <span class={"w-" <> (state_word(g(s, :status)) |> String.downcase() |> String.replace(" ", "-"))}>{state_word(g(s, :status))}</span> · {ago(g(s, :last_activity_at) || g(s, :created_at))}</a>
+            <div :if={(n = length(active(th.sessions)) - 5) > 0} class="g">+{n} more open</div>
             <div :if={(d = done(th.sessions)) != []} class="g">{length(d)} earlier: {Enum.map_join(Enum.take(d, 4), ", ", &Threads.name/1)}{if length(d) > 4, do: ", …"}</div>
+          </div>
+          <div :if={(th[:claims] || []) != []} class="ov-tcls">
+            <div class="h">Claims · {length(th.claims)}</div>
+            <.tcl :for={it <- Enum.take(th.claims, 5)} it={it} />
+            <details :if={length(th.claims) > 5} class="ov-tmore"><summary>+{length(th.claims) - 5} more claims</summary><.tcl :for={it <- Enum.drop(th.claims, 5)} it={it} /></details>
           </div>
         </div>
         <details :if={(q = quiet(ths)) != []} class="ov-fold" id="ov-quiet">
           <summary>Quiet threads · {length(q)}</summary>
-          <a :for={th <- q} class="ov-qt" href={"/n/#{th.id}/report"}><span class="nm">{th.name}</span><span :if={length(th.sessions) > 1} class="c">{length(th.sessions)} sessions</span><span class="s">{ago(th.at)}</span></a>
+          <a :for={th <- q} class="ov-qt" href={"/n/#{th[:link] || th.id}/report"}><span class="nm">{th.name}</span><span :if={length(th.sessions) > 1} class="c">{length(th.sessions)} sessions</span><span class="s">{ago(th.at)}</span></a>
         </details>
       </section>
       <PoliankaWeb.ReportLive.Components.claims :if={@ov && @ov.claims != []} cl={@ov.claims} small={true} />

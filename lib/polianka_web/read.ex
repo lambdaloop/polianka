@@ -405,6 +405,7 @@ defmodule PoliankaWeb.Read do
          reports: rep_rows(tid, "reports", t),
          blocks: rep_rows(tid, "report_blocks", t) |> Enum.filter(&(&1["kind"] == "now")),
          ledger: rep_rows(tid, "ledger_entries", t) |> Enum.filter(&(&1["type"] in ~w(agreement assumption))),
+         themes: rep_rows(tid, "ledger_entries", t) |> Enum.filter(&(&1["type"] == "thread")),
          spawns: spawns(tid, t)
        }}
     end

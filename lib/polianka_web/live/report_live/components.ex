@@ -533,7 +533,7 @@ defmodule PoliankaWeb.ReportLive.Components do
   attr :it, :map, required: true
   attr :small, :boolean, default: false
 
-  defp crow(assigns) do
+  def crow(assigns) do
     c = assigns.it.cl
     out = c.state == "ruled_out"
     # Carousels everywhere (Lili 01:33): a full-size claim row shows its figures as the same thumbnail row as the
