@@ -90,9 +90,9 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
   def attach(ths, _), do: ths
 
   @doc "Start regenerations for threads whose content changed (debounced). Returns :ok at once."
-  def ensure(tid, ths, pid \\ self())
+  def ensure(tid, ths, pid \\ self(), opts \\ [])
 
-  def ensure(tid, ths, pid) when is_binary(tid) and is_list(ths) do
+  def ensure(tid, ths, pid, opts) when is_binary(tid) and is_list(ths) do
     with true <- enabled?(), sup when is_pid(sup) <- Process.whereis(Polianka.Tasks), :ok <- table() do
       m = stored(tid)
       now = System.system_time(:second)
@@ -103,7 +103,7 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
         old = m[name] || %{}
 
         if old["hash"] != h and now - (old["at"] || 0) >= @debounce_s and :ets.insert_new(@table, {{tid, name}, h}) do
-          Task.Supervisor.start_child(Polianka.Tasks, fn ->
+          job = fn ->
             try do
               case describe(th) do
                 t when is_binary(t) ->
@@ -115,7 +115,9 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
             after
               :ets.delete(@table, {tid, name})
             end
-          end)
+          end
+
+          if opts[:sync], do: job.(), else: Task.Supervisor.start_child(Polianka.Tasks, job)
         end
       end
 
@@ -125,7 +127,7 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
     end
   end
 
-  def ensure(_, _, _), do: :ok
+  def ensure(_, _, _, _), do: :ok
 
   @doc "Ask the model for a description; nil when no model or the call failed."
   def describe(th, deps \\ []) do

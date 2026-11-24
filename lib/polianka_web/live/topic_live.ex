@@ -3,7 +3,7 @@ defmodule PoliankaWeb.TopicLive do
   use Phoenix.LiveView
   import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
   alias PoliankaWeb.HomeLive.Pages
-  alias PoliankaWeb.TopicLive.{Overview, ThreadDesc, Threads}
+  alias PoliankaWeb.TopicLive.{Overview, ThreadDesc, ThreadThemes, Threads}
 
   @page 50
 
@@ -51,19 +51,29 @@ defmodule PoliankaWeb.TopicLive do
     if connected?(socket) and Code.ensure_loaded?(mod) and function_exported?(mod, :overview, 2) do
       socket = assign(socket, :ov_pending, true)
 
-      start_async(socket, :ov, fn ->
-        case mod.overview(tid, []) do
-          {:ok, raw} ->
-            inbox = case Pages.read(:table, [tid, "inbox_items"]) do {:ok, r} when is_list(r) -> r; _ -> [] end
-            ov = Overview.build(raw |> Map.put(:manager, mgr) |> Map.put(:inbox, inbox))
-            ov = if is_list(ov[:threads]), do: Map.update!(ov, :threads, &ThreadDesc.attach(&1, tid)), else: ov
-            ThreadDesc.put_ov(tid, ov)
-            ov
-          _ -> nil
-        end
-      end)
+      start_async(socket, :ov, fn -> compute_ov(mod, tid, mgr) end)
     else
       socket
+    end
+  end
+
+  @doc """
+  Build a topic's Overview (threads with auto themes and stored descriptions) and remember it for the
+  next first paint. Also starts a regroup when the topic's chains changed. nil when the read fails.
+  """
+  def compute_ov(mod \\ Pages.read_mod(), tid, mgr, opts \\ []) do
+    case mod.overview(tid, []) do
+      {:ok, raw} ->
+        sessions = Overview.sessions(raw)
+        ledger_themes = Threads.themes(raw[:themes] || [])
+        ThreadThemes.ensure(tid, sessions, mgr, ledger_themes, opts)
+        inbox = case Pages.read(:table, [tid, "inbox_items"]) do {:ok, r} when is_list(r) -> r; _ -> [] end
+        raw = raw |> Map.put(:manager, mgr) |> Map.put(:inbox, inbox) |> Map.put(:auto_themes, ThreadThemes.themes(tid))
+        ov = Overview.build(raw)
+        ov = if is_list(ov[:threads]), do: Map.update!(ov, :threads, &ThreadDesc.attach(&1, tid)), else: ov
+        ThreadDesc.put_ov(tid, ov)
+        ov
+      _ -> nil
     end
   end
 
