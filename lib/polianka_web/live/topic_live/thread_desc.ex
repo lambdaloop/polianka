@@ -34,12 +34,52 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
 
   @doc "Stored descriptions for a topic: `%{name => %{\"hash\", \"text\", \"at\"}}`."
   def stored(tid) do
-    with {:ok, b} <- File.read(path(tid)), {:ok, %{} = m} <- Jason.decode(b) do
+    case table() do
+      :ok ->
+        if :ets.insert_new(@table, {{:loaded, tid}, true}) do
+          for {k, v} <- from_file(tid), is_map(v), do: :ets.insert_new(@table, {{:desc, tid, k}, v})
+        end
+
+        :ets.match_object(@table, {{:desc, tid, :_}, :_}) |> Map.new(fn {{:desc, _, k}, v} -> {k, v} end)
+
+      _ -> from_file(tid)
+    end
+  end
+
+  defp from_file(tid) do
+    with {:ok, b} <- File.read(path(tid)), %{} = m <- safe_term(b) do
       m
     else
       _ -> %{}
     end
   end
+
+  defp safe_term(b) do
+    :erlang.binary_to_term(b, [:safe])
+  rescue
+    _ -> nil
+  end
+
+  @doc "The last overview built for a topic in this node, for a stable first paint (nil if none)."
+  def cached_ov(tid) do
+    with :ok <- table(), [{_, ov}] <- :ets.lookup(@table, {:ov, tid}), do: ov, else: (_ -> nil)
+  end
+
+  @doc "Remember the overview built for a topic."
+  def put_ov(tid, ov) when is_binary(tid) and is_map(ov) do
+    with :ok <- table(), do: :ets.insert(@table, {{:ov, tid}, ov})
+    :ok
+  end
+
+  def put_ov(_, _), do: :ok
+
+  @doc "Keep descriptions a view already showed when the new overview lacks them (never flip back to the claim)."
+  def keep_shown(%{threads: new} = ov, %{threads: old}) when is_list(new) and is_list(old) do
+    seen = Map.new(old, &{to_string(&1[:name]), &1[:desc]})
+    %{ov | threads: Enum.map(new, fn th -> if th[:desc], do: th, else: Map.put(th, :desc, seen[to_string(th[:name])]) end)}
+  end
+
+  def keep_shown(ov, _), do: ov
 
   @doc "Attach `:desc` (stored text or nil) to each thread."
   def attach(ths, tid) when is_list(ths) do
@@ -70,7 +110,7 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
                   save(tid, name, %{"hash" => h, "text" => t, "at" => System.system_time(:second)})
                   send(pid, {:thread_desc, name, t})
 
-                _ -> save(tid, name, Map.merge(old, %{"hash" => old["hash"], "at" => System.system_time(:second)}))
+                _ -> save(tid, name, Map.put(old, "at", System.system_time(:second)))
               end
             after
               :ets.delete(@table, {tid, name})
@@ -117,18 +157,24 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
     if s == "", do: nil, else: s
   end
 
+  # ETS is the source of truth; the file is rewritten whole under a per-topic lock, so parallel
+  # regenerations never drop each other's text (that lost update made rows flip back to the claim).
   defp save(tid, name, v) do
-    p = path(tid)
-    File.mkdir_p!(Path.dirname(p))
-    m = Map.put(stored(tid), name, v)
-    tmp = p <> ".tmp"
-    File.write!(tmp, Jason.encode!(m))
-    File.rename!(tmp, p)
+    _ = stored(tid)
+    :ets.insert(@table, {{:desc, tid, name}, v})
+
+    :global.trans({{__MODULE__, tid}, self()}, fn ->
+      p = path(tid)
+      File.mkdir_p!(Path.dirname(p))
+      tmp = p <> ".tmp"
+      File.write!(tmp, :erlang.term_to_binary(stored(tid)))
+      File.rename!(tmp, p)
+    end)
   rescue
     _ -> :ok
   end
 
-  defp path(tid), do: Path.join([Polianka.Adopt.TsTopic.state_dir(), "thread_desc", tid <> ".json"])
+  defp path(tid), do: Path.join([Polianka.Adopt.TsTopic.state_dir(), "thread_desc", tid <> ".etf"])
 
   defp g(m, k) when is_map(m), do: Map.get(m, k) || Map.get(m, to_string(k))
   defp g(_, _), do: nil
@@ -144,7 +190,7 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
 
       pid = spawn(fn ->
         try do
-          :ets.new(@table, [:named_table, :public, :set])
+          :ets.new(@table, [:named_table, :public, :set, read_concurrency: true])
           send(me, {:td_table, self()})
           Process.sleep(:infinity)
         rescue
