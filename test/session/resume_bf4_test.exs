@@ -22,6 +22,14 @@ defmodule Polianka.Session.ResumeTest do
     assert MapSet.size(d.bg) == 0
   end
 
+  test "D2: a second relaunch replaces the queued resume note, human messages stay", %{dir: dir} do
+    saved = %{"jsid" => "j1", "working" => true, "bg" => ["t1"]}
+    d1 = Server.queue_resume(%{d(dir) | follow_ups: :queue.from_list([%{"text" => "hi", "actor" => "human"}])}, saved)
+    d2 = Server.queue_resume(d1, Map.put(saved, "bg", ["t2"]))
+    assert [%{"resume" => true, "text" => t}, %{"text" => "hi"}] = queued(d2)
+    assert t =~ "t2" and not (t =~ "t1")
+  end
+
   test "an idle session with lost tasks is resumed; one with nothing outstanding is not", %{dir: dir} do
     assert [%{"text" => t}] = queued(Server.queue_resume(d(dir), %{"jsid" => "j1", "bg" => ["t9"]}))
     assert t =~ "was restarted." and t =~ "t9"
