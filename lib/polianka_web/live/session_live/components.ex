@@ -449,7 +449,7 @@ defmodule PoliankaWeb.SessionLive.Components do
           <PoliankaWeb.ReportLive.Components.chat_item it={PoliankaWeb.ReportCard.item(@row)} />
         <% :item -> %>
           <%= if folds?(@row) do %>
-            <.fold id={"#{@id}-f"} k={"card #{PoliankaWeb.ReportLive.Components.lc(@row)}#{if @row.key, do: " key"}"} icon={if @row.key, do: "★", else: "◆"} badge={PoliankaWeb.ReportLive.Components.lvl(@row)} title={@row.takeaway} who={@from}>
+            <.fold id={"#{@id}-f"} k={"card #{PoliankaWeb.ReportLive.Components.lc(@row)}#{if @row.key, do: " key"}"} icon={if @row.key, do: "★", else: "◆"} badge={PoliankaWeb.ReportLive.Components.lvl(@row)} title={@row.takeaway} who={@from} open={true}>
               <PoliankaWeb.ReportLive.Components.chat_item it={Map.put(@row, :full, true)} from={@from} />
             </.fold>
           <% else %>
