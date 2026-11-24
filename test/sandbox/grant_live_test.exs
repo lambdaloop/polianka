@@ -63,6 +63,19 @@ defmodule Polianka.GrantLiveTest do
     assert i_ro && i_rw && i_rw > i_ro
   end
 
+  test "a write grant nested in another grant is created when missing: polianka-exec fails on a missing --rw path", %{dir: dir} do
+    wt = Path.join(dir, "topic")
+    nested = Path.join(wt, "dev/specs")
+    refute File.exists?(nested)
+    inp = inp(dir, %{"write" => ["**", "dev/specs/**"]}, landlock: "/x/polianka-exec")
+    spec = Daemon.sandbox_spec(inp, ["/bin/jc"], Path.join(dir, "run"))
+    assert File.dir?(nested)
+    # every --rw/--nodelete argument of the Landlock prefix exists on disk
+    paths = spec.argv |> Enum.chunk_every(2, 1, :discard) |> Enum.filter(fn [f, _] -> f in ["--rw", "--nodelete"] end) |> Enum.map(&List.last/1)
+    assert nested in paths
+    for p <- paths, do: assert(File.exists?(p), "missing #{p}")
+  end
+
   describe "(a) a live daemon whose sandbox spec differs is never reused" do
     setup %{dir: dir, run: run} do
       old = inp(dir, %{"write" => ["#{dir}/repo/lib/**"]})
