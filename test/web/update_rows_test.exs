@@ -27,7 +27,7 @@ defmodule PoliankaWeb.UpdateRowsTest do
 
     items = Model.chat_items(ps, [], [], notes: true)
     cards = Timeline.build_cards("root", true, %{asks: [], grants: [], sessions: [], items: items}, fn _ -> "manager" end)
-    assert Enum.map(cards, &{&1._card, &1.row.id}) == [{:update, "b"}, {:item, "c"}, {:update, "d"}]
+    assert Enum.map(cards, &{&1._card, &1.row.id}) == [{:update, "b"}, {:note, "c"}, {:update, "d"}]
     assert hd(cards).row.upd.n == 2 and hd(cards).row.upd.text =~ "2222222"
   end
 
