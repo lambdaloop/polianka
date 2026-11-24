@@ -131,7 +131,7 @@ defmodule Polianka.ActionsRunnerTest do
     assert {:ok, %{details: %{"ask" => a}, terminate: true}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"target" => "ext"}, "why" => "ship"})
     assert_receive {:ev, "ask.created", "s1", ask, "Run deploy ext?"}
     assert ask["irreversible_class"] == "action" and ask["auto_assume"] == false
-    assert Enum.map(ask["options"], & &1["id"]) == ~w(approve grant_session grant_24h grant_topic grant_all_24h grant_all_7d grant_all_topic reject)
+    assert Enum.map(ask["options"], & &1["id"]) == ~w(approve grant_topic grant_all_topic reject)
     assert ask["gate"]["allows"] == "run deploy (target=ext)"
     assert ask["action_req"]["decl_hash"] |> is_binary()
 
@@ -171,21 +171,19 @@ defmodule Polianka.ActionsRunnerTest do
     s = start(dir, %{create_grant: fn attrs -> send(me, {:grant, attrs}); "L_new" end})
     {:ok, %{details: %{"ask" => a}}} = Server.request(s, "s1", %{"name" => "x"})
     :ok = Server.answer(s, a, %{"by" => "human", "option" => "grant_24h"})
-    assert_receive {:grant, %{"when" => "24h", "scope" => %{"actions" => ["x"]}, "expires_at" => e}} when is_binary(e)
+    assert_receive {:grant, %{"when" => "24h", "scope" => %{"actions" => ["x"]}, "expires_at" => nil}}
     assert_receive {:note, "s1", t, false}
-    assert t =~ "standing grant L_new (this topic, 24 h): run x"
+    assert t =~ "standing grant L_new (this topic, until revoked): run x"
   end
 
-  test "all-actions grant options create a wildcard grant with the chosen expiry", %{tmp_dir: dir} do
+  test "all-actions grant options create a wildcard grant with the no expiry (legacy 7 d answer included)", %{tmp_dir: dir} do
     hub(dir, %{"x" => %{"run" => "true"}})
     me = self()
     s = start(dir, %{create_grant: fn attrs -> send(me, {:grant, attrs}); "L_all" end})
     {:ok, %{details: %{"ask" => a}}} = Server.request(s, "s1", %{"name" => "x"})
     :ok = Server.answer(s, a, %{"by" => "human", "option" => "grant_all_7d"})
-    assert_receive {:grant, %{"when" => "7d", "scope" => %{"actions" => ["*"]} = sc, "expires_at" => e, "allows" => "run any action without asking"}}
+    assert_receive {:grant, %{"when" => "7d", "scope" => %{"actions" => ["*"]} = sc, "expires_at" => nil, "allows" => "run any action without asking"}}
     refute Map.has_key?(sc, "args")
-    {:ok, exp, _} = DateTime.from_iso8601(e)
-    assert DateTime.diff(exp, DateTime.utc_now()) > 6 * 86_400
     assert_receive {:note, "s1", _t, false}
 
     s2 = start(dir, %{create_grant: fn attrs -> send(me, {:grant2, attrs}); "L_all2" end})

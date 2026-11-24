@@ -30,6 +30,15 @@ defmodule Polianka.Access.AuditNotifyTest do
     refute_receive {:notify, "s2", _, _, _}
   end
 
+  test "a change nobody is suspected of raises no card, the patch is still saved (case 12)", %{repo: repo} do
+    File.write!(Path.join(repo, "a.txt"), "3\n")
+    o = %{repo: repo, swap: fn _ -> [] end, sessions: [%{"id" => "s1", "name" => "one", "write" => []}], suspect_sids: ["root"],
+          root_sid: "root", now: 1_700_000_000_000, emit: {__MODULE__, :sink, [self()]}, notify: {__MODULE__, :sink, [self()]}}
+    assert {:ok, _, nil} = AuditScan.scan(o)
+    refute_receive {:emit, "ask.created", _, _}
+    assert [_] = Path.wildcard(Path.join(repo, "dev/guards/*.patch"))
+  end
+
   test "message falls back to pending without an ask id" do
     assert AuditScan.message(["x"], nil) =~ "(ask pending)"
   end

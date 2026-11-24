@@ -96,9 +96,11 @@ There is no guard. Enforcement is in the kernel:
 
 Approvals:
 
-- Inside approved project roots (`ProjectRoots`, approved by Lili via hub_propose_roots), access requests and routine starts are auto-approved.
-- Only irreversible actions (push or publish, upload, data delete, jobs) reach Lili, through the broker, with once / topic-24 h / deny options.
-- A grant relaunches the sandbox at the session's next tool call, and the session gets a notice.
+- Sessions launch with their topic's full bounds (project roots, topic folder, granted data dirs), so nothing inside the bounds is requested and nothing restarts (docs/access.md).
+- Grants never expire: every card's default is "allow for this topic", and one Access panel in topic settings lists and revokes roots, grants and the delegation.
+- `hub_access` shows the enforced record; `hub_access_request` judges against it (covered / granted / card / use this route).
+- Only irreversible actions (push or publish, upload, data delete, deploys) and needs outside the bounds reach Lili; cluster jobs are an allowlisted broker route.
+- A grant outside the bounds relaunches the sandbox at the session's next tool call, and the session gets a notice.
 
 ## 7. Web (§10)
 

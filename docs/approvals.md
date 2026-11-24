@@ -17,8 +17,8 @@ Cards are only for the truly irreversible, and each card can be remembered:
   with "no credentials" until the broker runs it. No proxy prompts.
 - Network-off sessions get model hosts plus common read-only hosts (package
   registries, GitHub/GitLab fetch, docs sites) without a card.
-- Every card offers "once" and "for this topic, 24 h" (a standing grant, like
-  L-7JGF-0022). A standing grant covers later matching requests silently, so a
+- Every card offers "once" and "for this topic" (a standing grant, kept until
+  revoked: no 24 h expiry; see docs/access.md). A standing grant covers later matching requests silently, so a
   session that pushes ten times asks once.
 - Denials never page Lili by themselves: the agent gets a clear error and
   decides whether the action is needed; repeated identical asks within a grant

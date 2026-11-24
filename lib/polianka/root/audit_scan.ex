@@ -8,6 +8,7 @@ defmodule Polianka.Root.AuditScan do
   Pure parts: `parse_status/1`, `fresh/2`, `unauthorized/2`, `suspects/2`, `ask/5`. `scan/1` does the git
   work; it runs in a task (`Root.Server` never waits on git), serialized per repo with `:global.trans`.
   """
+  require Logger
   alias Polianka.Root.{Audit, Text}
   alias Polianka.Worktrees.Git
 
@@ -106,14 +107,25 @@ defmodule Polianka.Root.AuditScan do
         abs = Path.join(o.repo, rel)
         File.mkdir_p(Path.dirname(abs))
         File.write(abs, patch)
-        a = ask(paths, suspects(o.sessions, o.suspect_sids), rel, o.root_sid, o.now)
-        if e = o[:emit], do: call(e, ["ask.created", a["node"], a])
-        # G11 (TS guardrt.ts:752): each suspect is told to stop and redo the change in a worktree
-        if n = o[:notify] do
-          text = message(paths, a["id"])
-          for s <- suspects(o.sessions, o.suspect_sids), do: call(n, [s["id"], "polianka.audit", text, %{"ask" => a["id"], "paths" => paths}])
+
+        case suspects(o.sessions, o.suspect_sids) do
+          # access design case 12: nobody known wrote it (Lili or another tool edited the checkout).
+          # The patch is saved; a card with "Suspects: unknown" is not worth Lili's tap
+          [] ->
+            Logger.info("audit: tracked files changed with no session suspect: #{Enum.join(paths, ", ")} (patch #{rel})")
+            {:ok, cur, nil}
+
+          suspects ->
+            a = ask(paths, suspects, rel, o.root_sid, o.now)
+            if e = o[:emit], do: call(e, ["ask.created", a["node"], a])
+            # G11 (TS guardrt.ts:752): each suspect is told to stop and redo the change in a worktree
+            if n = o[:notify] do
+              text = message(paths, a["id"])
+              for s <- suspects, do: call(n, [s["id"], "polianka.audit", text, %{"ask" => a["id"], "paths" => paths}])
+            end
+
+            {:ok, cur, a}
         end
-        {:ok, cur, a}
       end
     end
   end
