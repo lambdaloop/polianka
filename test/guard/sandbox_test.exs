@@ -37,7 +37,9 @@ defmodule Polianka.SandboxTest do
     i = fn x -> Enum.find_index(a, &(&1 == x)) end
     assert hd(a) == "bwrap"
     assert Enum.slice(a, 1, 3) == ["--ro-bind", "/", "/"]
-    assert Enum.at(a, i.("--tmpfs") + 1) == Path.join(l.home, ".config/polianka")
+    assert ["--tmpfs", "/dev/shm"] == Enum.slice(a, i.("--tmpfs"), 2), "private /dev/shm after the real /dev"
+    assert Enum.slice(a, i.("--dev-bind"), 3) == ["--dev-bind", "/dev", "/dev"]
+    assert Path.join(l.home, ".config/polianka") in a
     assert "--share-net" in a and "--new-session" in a
     refute "--die-with-parent" in a
     assert Enum.at(a, i.("--") + 1) == "jcode"

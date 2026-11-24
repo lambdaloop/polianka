@@ -152,6 +152,24 @@ defmodule Polianka.Sandbox.LandlockTest do
     assert {_, 0} = System.cmd(@bin, ["--", "kill", "-0", "#{pid}"])
   end
 
+  # CUDA and python multiprocessing both need these inside a session (GPU error 304, no /dev/shm)
+  test "default rules let a process name its threads under /proc and use /dev/shm" do
+    probe = "import os; os.close(os.open('/proc/self/comm', os.O_WRONLY | os.O_TRUNC))"
+    {_, outer} = System.cmd("python3", ["-c", probe], stderr_to_stdout: true)
+
+    if outer != 0 do
+      IO.puts("skipped: an outer sandbox already denies /proc/self writes")
+    else
+      shm = "/dev/shm/pe-ll-#{System.unique_integer([:positive])}"
+      code = "import os; os.close(os.open('/proc/self/task/%d/comm' % os.getpid(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC)); open('#{shm}', 'w').write('x'); os.remove('#{shm}'); print('ok')"
+      {out, rc} = System.cmd(@bin, ["--", "python3", "-c", code], stderr_to_stdout: true)
+      assert {rc, String.trim(out)} == {0, "ok"}, out
+      # the broad write rights are scoped: /proc grants nothing outside it
+      {out, rc} = System.cmd(@bin, ["--", "sh", "-c", "echo x > /etc/pe-denied"], stderr_to_stdout: true)
+      assert rc != 0 and out =~ ~r/denied|not permitted/i
+    end
+  end
+
   @tag :bench
   test "exec overhead" do
     n = 200
