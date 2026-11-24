@@ -158,4 +158,19 @@ defmodule Polianka.SandboxTest do
     assert Polianka.Broker.Glue.map_tmp("/data/x", t) == "/data/x"
     assert Polianka.Broker.Glue.map_tmp("/tmp/x", nil) == "/tmp/x"
   end
+  test "an unreadable ancestor .git (root-owned 0500 /groups/.git) is no repo: never bound", %{l: l, mk: mk} do
+    outside = Path.join(l.base, "groups")
+    data = Path.join(outside, "lab/mouse")
+    File.mkdir_p!(data)
+    bad = Path.join(outside, ".git")
+    File.mkdir_p!(bad)
+    File.chmod!(bad, 0o000)
+    on_exit(fn -> File.chmod(bad, 0o700) end)
+    s = mk.(%{access: acc(%{data_write: [data], write: [data], commit: true})})
+    refute Enum.any?(s.rw, &String.ends_with?(&1, "groups/.git"))
+    assert data in s.rw
+    File.chmod!(bad, 0o700)
+    s = mk.(%{access: acc(%{data_write: [data], write: [data], commit: true})})
+    assert bad in s.rw
+  end
 end
