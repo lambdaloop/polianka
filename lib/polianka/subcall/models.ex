@@ -12,7 +12,7 @@ defmodule Polianka.Subcall.Models do
   """
 
   @catalog [
-    %{provider: "anthropic", id: "claude-haiku-4-5", cost: %{input: 1.0, output: 5.0, cache_read: 0.1, cache_write: 1.25}},
+    %{provider: "anthropic", id: "claude-haiku-5-5", cost: %{input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125}},
     %{provider: "openai", id: "gpt-5-mini", cost: %{input: 0.25, output: 2.0, cache_read: 0.025, cache_write: 0.0}}
   ]
 

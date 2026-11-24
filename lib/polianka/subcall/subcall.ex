@@ -12,7 +12,7 @@ defmodule Polianka.Subcall do
   directly through `Polianka.Subcall.Http` (Anthropic Messages, OpenAI-compatible chat completions)
   with API keys from the environment or config (see `Polianka.Subcall.Models`).
 
-      Subcall.run(%{model: "anthropic/claude-haiku-4-5", system: s, messages: [user_text],
+      Subcall.run(%{model: "anthropic/claude-haiku-5-5", system: s, messages: [user_text],
                     max_tokens: 800, purpose: "capture", timeout_ms: 20_000})
       #=> {:ok, %{text, usage, cost_usd, model, purpose, attempts, latency_ms, stop_reason}}
       #   | {:error, %Polianka.Subcall.Error{code: ...}}

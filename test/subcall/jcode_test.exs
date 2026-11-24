@@ -15,7 +15,7 @@ defmodule Polianka.Subcall.JcodeTest do
     echo "JCODE_HOME=$JCODE_HOME TEST=$JCODE_TEST_SESSION STATE=${JCODE_STATE_DIR:-unset}" >> #{log}
     mkdir -p "$JCODE_HOME/sessions" && touch "$JCODE_HOME/sessions/session_fake_1.json"
     echo 'starting...'
-    echo '{"session_id":"session_fake_1","provider":"Claude","model":"claude-haiku-4-5","text":"PONG","usage":{"input_tokens":5,"output_tokens":1}}'
+    echo '{"session_id":"session_fake_1","provider":"Claude","model":"claude-haiku-5-5","text":"PONG","usage":{"input_tokens":5,"output_tokens":1}}'
     """)
     File.chmod!(bin, 0o755)
     home = Path.join(dir, "home")
@@ -37,7 +37,7 @@ defmodule Polianka.Subcall.JcodeTest do
     assert {:ok, %{content: [%{text: "PONG"}], usage: %{input: 5, output: 1}}} = Http.call(m, ctx, timeout_ms: 5000)
     args = File.read!(log)
     assert args =~ "--tool-profile\nnone\n"
-    assert args =~ "-m\nclaude-haiku-4-5\n"
+    assert args =~ "-m\nclaude-haiku-5-5\n"
     assert args =~ "JCODE_HOME=#{home} TEST=1 STATE=unset"
     assert File.read_link!(Path.join(home, "auth.json")) == auth
     refute File.exists?(Path.join([home, "sessions", "session_fake_1.json"]))
