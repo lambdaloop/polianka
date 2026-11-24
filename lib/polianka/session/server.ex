@@ -1003,9 +1003,16 @@ defmodule Polianka.Session.Server do
     d = inflight_add(d, [msg])
     write_state(d, st)
     cid = "steer-#{System.unique_integer([:positive])}"
-    Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: wire_text(msg), urgent: false, client_id: cid} |> with_images(msg))
+    Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: wire_text(msg), urgent: steer_urgent?(msg), client_id: cid} |> with_images(msg))
     Map.put(d, :steers, Map.get(d, :steers, []) ++ [{cid, msg}])
   end
+
+  # H1: a human steer must not wait for the whole tool round: urgent makes jcode take it at the next
+  # tool boundary (remaining tools of the round are skipped, the turn is not cancelled). System
+  # notices (bg-task, resume) stay polite and join after the round.
+  @doc false
+  def steer_urgent?(%{"actor" => a}) when a in ["human", "lili"], do: true
+  def steer_urgent?(_), do: false
 
   defp mark_steer(msg) when is_binary(msg), do: %{"text" => msg, "steer" => true}
   defp mark_steer(msg) when is_map(msg), do: Map.put(msg, "steer", true)
@@ -1390,7 +1397,7 @@ defmodule Polianka.Session.Server do
         # transcript rows come with jcode's injection ack)
         st = for m <- rest do
           cid = "steer-#{System.unique_integer([:positive])}"
-          Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: wire_text(m), urgent: false, client_id: cid} |> with_images(m))
+          Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: wire_text(m), urgent: steer_urgent?(m), client_id: cid} |> with_images(m))
           {cid, m}
         end
         d = Map.delete(d, :held)
