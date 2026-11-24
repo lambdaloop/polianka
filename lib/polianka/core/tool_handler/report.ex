@@ -44,10 +44,25 @@ defmodule Polianka.Core.ToolHandler.Report do
           {:ok, %{doc: doc, rev: doc["rev"] || 0, ops: [], diff_line: "no change", changed_blocks: [], notes: notes, changed?: false}}
         else
           with {:ok, r} <- apply_all(doc, ops, args, pin, notes, ts, opts[:upload] || fn _ -> nil end) do
-            {:ok, put_answer(r, ans)}
+            {:ok, put_answer(r, ans) |> open_goals_note(args)}
           end
         end
       end
+    end
+  end
+
+  # A result line is the session wrapping up: nothing else ever ticks its Done when list, so say which
+  # items are still open and how to close them (the page shows "Done when · 0 of N" otherwise).
+  defp open_goals_note(%{doc: doc, notes: notes} = r, args) do
+    now = Enum.find(List.wrap(doc["blocks"]), &(&1["kind"] == "now"))
+    open = if is_map(now) and is_list(now["done_when"]), do: now["done_when"] |> Enum.map(&goal_item/1) |> Enum.filter(&(&1["state"] == "open")), else: []
+
+    if open != [] and (is_binary(args["result"]) and String.trim(args["result"]) != "" or args["next"] == "manager") do
+      names = open |> Enum.take(3) |> Enum.map_join("; ", &"\"#{trunc(&1["text"], 40)}\"")
+      msg = "#{length(open)} done_when item#{if length(open) == 1, do: " is", else: "s are"} still open (#{names}): if met, close each with report_update ops [{op: set, id: now, done_when: [{text, need, state: done, evidence}]}] (evidence: a claim id for answer, a commit sha for land, a job or watch id for run) or drop it with a note"
+      %{r | notes: List.wrap(notes) ++ [msg]}
+    else
+      r
     end
   end
 
@@ -306,8 +321,8 @@ defmodule Polianka.Core.ToolHandler.Report do
       i["need"] != nil and i["need"] not in @needs -> q <> "need must be one of #{Enum.join(@needs, "|")}"
       i["state"] == "dropped" and to_string(i["note"] || "") == "" -> q <> "dropping needs a reason in note"
       i["state"] != "done" -> nil
-      ev == "" -> q <> "closing needs evidence: answer → a claim id (r_…), land → a commit sha, run → a job or watch id, deploy → the deploy event"
-      i["need"] == "answer" and not Regex.match?(~r/^r_[0-9A-Za-z]+$/, ev) -> q <> "need answer closes with a claim id (r_…)"
+      ev == "" -> q <> "closing needs evidence: answer → a claim id (the id hub_claim returned), land → a commit sha, run → a job or watch id, deploy → the deploy event"
+      i["need"] == "answer" and not Regex.match?(~r/^(r_[0-9A-Za-z]+|[0-9A-Za-z]{26})$/, ev) -> q <> "need answer closes with a claim id (the id hub_claim returned)"
       i["need"] == "land" and not Regex.match?(~r/^[0-9a-f]{7,40}$/, ev) -> q <> "need land closes with a commit sha"
       true -> nil
     end

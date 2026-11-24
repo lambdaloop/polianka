@@ -2997,11 +2997,42 @@ defmodule Polianka.Edge.Runtime do
     Logger.info("human send #{id}: #{what} (#{why})")
   end
 
-  # the session starts on its spawn's model and thinking level (an adopted one: what the TS host ran)
+  # the session starts on its spawn's model and thinking level (an adopted one: what the TS host ran).
+  # A session is :connecting for several seconds after start (create_session), and Session.Server refuses
+  # raw requests until then, so each request waits for the connection (a refusal used to be dropped
+  # silently and the session ran on jcode's config default, opus low). The model goes out as the
+  # provider-qualified spec the picker path sends (`claude:<id>`).
   defp restore_model(m, sid, s) do
-    reqs = rpc_requests(%{"type" => "set_model", "model" => s["model"], "level" => s["thinking"]})
-    for {:request, body} <- reqs, body[:req] == "set_model" and body[:model] not in [nil, ""] or body[:req] != "set_model" and body[:effort] not in [nil, ""] do
-      try do m.request(sid, body) catch k, e -> Logger.warning("edge runtime: adopt #{sid} #{k} #{inspect(e, limit: 5)}") end
+    {provider, id} = model_of(%{"model" => s["model"]})
+    spec = if(id in [nil, ""], do: nil, else: Catalog.model_spec(provider, id))
+    level = case s["thinking"] do "minimal" -> "low"; l when is_binary(l) and l != "" -> Catalog.effort(l); _ -> nil end
+    reqs = (if(spec, do: [%{req: "set_model", model: spec}], else: []) ++ if(level, do: [%{req: "set_reasoning_effort", effort: level}], else: []))
+    deadline = System.monotonic_time(:millisecond) + Application.get_env(:polianka, :restore_model_wait_ms, 45_000)
+
+    for body <- reqs do
+      case request_when_connected(m, sid, body, deadline) do
+        :ok -> :ok
+        e -> Logger.warning("edge runtime: #{sid} start #{body.req} #{inspect(Map.drop(body, [:req]))} not applied: #{inspect(e, limit: 5)}")
+      end
+    end
+  end
+
+  defp request_when_connected(m, sid, body, deadline) do
+    r = try do m.request(sid, body) catch k, e -> {:error, {k, e}} end
+
+    case r do
+      {:error, {:not_connected, _}} = e -> retry_request(m, sid, body, deadline, e)
+      {:error, {:exit, {:noproc, _}}} = e -> retry_request(m, sid, body, deadline, e)
+      r -> r
+    end
+  end
+
+  defp retry_request(m, sid, body, deadline, e) do
+    if System.monotonic_time(:millisecond) >= deadline do
+      e
+    else
+      Process.sleep(Application.get_env(:polianka, :restore_model_poll_ms, 200))
+      request_when_connected(m, sid, body, deadline)
     end
   end
 

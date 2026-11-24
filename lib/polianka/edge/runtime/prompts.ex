@@ -120,7 +120,7 @@ defmodule Polianka.Edge.Runtime.Prompts do
       done,
       spawn["access"] not in [nil, ""] && "## Access\n" <> str.(spawn["access"]),
       dnt,
-      "## When finished\nMake sure your report has its result line (report_update), then call contact_parent with reason \"done\" and stop. report.json is derived from your report; write #{scratch}/report.json yourself only if your role asks for fields the report lacks.",
+      "## When finished\nMake sure your report has its result line (report_update), then call contact_parent with reason \"done\" and stop. report.json is derived from your report; write #{scratch}/report.json yourself only if your role asks for fields the report lacks.#{if done != nil, do: "\nBefore that, close each Done when item you met: report_update set on id now with done_when items {text, need, state: done, evidence} (a claim id, commit sha or job id), or state dropped with a note. The page ticks only items you close."}",
       wt, ledger
     ]
     |> Enum.filter(&is_binary/1)
