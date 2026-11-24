@@ -3078,7 +3078,11 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
 }
 
 /* composer, design B look (report-design-rethink/composer): rounded box, plain model chip, 8px buttons, text Stop, dashed queued chip */
-:is(.qchat,.sessmain) .composer .box{border:1px solid var(--line-2,#4d3d43);border-radius:12px;background:#1f1418;padding:10px 12px}
+:is(.qchat,.sessmain) .composer{border-top:0}
+:is(.qchat,.sessmain) .composer .box,:is(.qchat,.sessmain) .composer .box:focus-within{border:1px solid var(--line-2,#4d3d43);border-radius:12px;background:#1f1418;padding:10px 12px;box-shadow:none}
+:is(.qchat,.sessmain) .composer .box:focus-within{border-color:#6a5860}
+:is(.qchat,.sessmain) .composer .box textarea:focus{border-bottom:0}
+.composer .cstat{display:none!important}
 :is(.qchat,.sessmain) .composer .box textarea{background:transparent;border:0;padding:2px 0 8px}
 :is(.qchat,.sessmain) .composer .box .bar{gap:10px;font-size:12.5px;color:var(--muted)}
 :is(.qchat,.sessmain) .composer .box .bar .modelsel>summary{display:block;text-align:left;border:0;background:transparent;padding:0;height:auto;font-size:12.5px;color:var(--muted)}
