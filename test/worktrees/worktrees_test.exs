@@ -128,4 +128,30 @@ defmodule Polianka.WorktreesTest do
              match?({:ok, ["u.txt"], _}, Dirty.untracked(repo)) || (Process.sleep(10) && false)
            end)
   end
+
+  test "taking a spare starts its refill at once (before the move finishes)", %{root: root, repo: repo} do
+    {:ok, _} = Worktrees.ensure_repo(repo, spares: 1, cap: 2, poll_ms: 0, pool_dir: Path.join(root, "pool"))
+    wait_spares(repo, 1)
+    assert {:ok, %{from_spare: true}} = Worktrees.spawn(repo, Path.join(root, "r1"), "s/r1")
+    st = wait_spares(repo, 1)
+    assert Enum.count(st.spares) >= 1
+  end
+
+  test "main moved since the last poll: spawn still takes a spare and gets the new tip", %{root: root, repo: repo} do
+    {:ok, _} = Worktrees.ensure_repo(repo, spares: 1, cap: 3, poll_ms: 0, pool_dir: Path.join(root, "pool"))
+    wait_spares(repo, 1)
+    File.write!(Path.join(repo, "b.txt"), "b\n")
+    git!(repo, ~w(add b.txt))
+    git!(repo, ~w(commit -q -m two))
+    new = git!(repo, ~w(rev-parse HEAD))
+
+    assert {:ok, %{from_spare: true, commit: ^new, path: p}} =
+             Worktrees.spawn(repo, Path.join(root, "m1"), "s/m1", base: "main")
+    assert File.read!(Path.join(p, "b.txt")) == "b\n"
+    assert git!(p, ~w(status --porcelain)) == ""
+    assert git!(p, ~w(rev-parse HEAD)) == new
+    assert git!(p, ~w(rev-parse --abbrev-ref HEAD)) == "s/m1"
+    # the take re-read the tip: the pool moves forward to it
+    assert Enum.find_value(1..200, fn _ -> Worktrees.status(repo).tip == new || (Process.sleep(25) && false) end)
+  end
 end
