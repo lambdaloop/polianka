@@ -40,6 +40,7 @@ defmodule PoliankaWeb.SessionLiveTest do
   defmodule StubActions do
     def send(nid, text, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :send, nid, text, opts}); if text == "boom", do: {:error, :unavailable}, else: {:ok, "c1"})
     def abort(nid), do: (send(:persistent_term.get(:sl_test_pid), {:act, :abort, nid}); {:ok, "c2"})
+    def clear_queue(nid), do: (send(:persistent_term.get(:sl_test_pid), {:act, :clear_queue, nid}); {:ok, "c5"})
     def allow_all_actions(tid, w, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :allow_all_actions, tid, w, opts}); {:ok, "c4"})
     def answer_ask(id, ans, opts), do: (send(:persistent_term.get(:sl_test_pid), {:act, :answer, id, ans, opts}); {:ok, "c3"})
   end
@@ -202,6 +203,27 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert_receive {:act, :send, "n1", "later", [mode: :follow_up, idem: "k-3"]}
     lv |> element("[data-stop]") |> render_click()
     assert_receive {:act, :abort, "n1"}
+  end
+
+  test "working composer: status line states the keys, Steer + After turn, queued chip edits back", %{conn: conn} do
+    :persistent_term.put({StubRead, :status}, "working")
+    {:ok, lv, html} = live(conn, "/n/n1")
+    assert html =~ ~s(id="cstat-n1") and html =~ "steers now" and html =~ "waits for the turn" and html =~ "Esc</kbd> stops"
+    assert has_element?(lv, "[data-send]", "Steer") and has_element?(lv, "[data-later]", "After turn")
+    refute html =~ "Follow-up" or html =~ "cachehit"
+    lv |> form("#composer-n1", %{"text" => "later"}) |> render_submit(%{"as" => "follow_up", "idem" => "k-9"})
+    assert_receive {:act, :send, "n1", "later", [mode: :follow_up, idem: "k-9"]}
+    assert has_element?(lv, "#cqueue-n1", "later")
+    lv |> element("#cqueue-n1 button") |> render_click()
+    assert_receive {:act, :clear_queue, "n1"}
+    assert_push_event(lv, "edit_draft", %{nid: "n1", text: "later"})
+    refute has_element?(lv, "#cqueue-n1")
+  end
+
+  test "idle composer: no status line, one Send", %{conn: conn} do
+    {:ok, lv, html} = live(conn, "/n/n1")
+    refute html =~ ~s(id="cstat-n1")
+    assert has_element?(lv, "[data-send]", "Send") and not has_element?(lv, "[data-later]")
   end
 
   test "manager chat header: Settings link and a 'manager may run actions without asking' grant (24 h / 7 d / until revoked)", %{conn: conn} do

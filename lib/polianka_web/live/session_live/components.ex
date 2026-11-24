@@ -498,23 +498,48 @@ defmodule PoliankaWeb.SessionLive.Components do
 
   attr :s, :map, required: true
 
+  @doc "The composer's buttons: Send; while the agent works Steer (Enter), After turn (Alt+Enter) and Stop (Esc)."
   def composer_mode(assigns) do
-    assigns = assign(assigns, status: live_status(g(assigns.s, :id)) || to_string(g(assigns.s, :status)))
+    assigns = assign(assigns, working: working?(assigns.s))
 
     ~H"""
     <div class="row cmode" id={"cmode-#{g(@s, :id)}"}>
-      <%= if @status in ["working", "claimed"] do %>
-        <span class="hint hide-phone">Enter steers the current turn · Shift+Enter for a new line · Esc stops</span>
-        <button type="button" class="btn danger" data-stop phx-click="abort" title="Stop the current turn now (Esc)">■ Stop</button>
-        <button class="btn" name="as" value="follow_up" title="Queue it for after the current turn">Follow-up</button>
-        <button class="btn primary" data-send name="as" value="steer" title="Send (Enter, steers the current turn)">Send</button>
+      <%= if @working do %>
+        <button type="button" class="btn danger cstop" data-stop phx-click="abort" title="Stop the current turn now (Esc)" aria-label="Stop">■</button>
+        <button class="btn" data-later name="as" value="follow_up" title="Send it after the current turn (Alt+Enter)">After turn</button>
+        <button class="btn primary" data-send name="as" value="steer" title="Steer the current turn (Enter)">Steer</button>
       <% else %>
-        <span class="hint hide-phone">Enter to send · Shift+Enter for a new line</span>
         <button class="btn primary" data-send name="as" value="send" title="Send (Enter)">Send</button>
       <% end %>
     </div>
     """
   end
+
+  attr :s, :map, required: true
+  attr :queued, :list, default: [], doc: "follow-ups waiting for the turn to end (SessionLive.queued/1)"
+
+  @doc """
+  Above the composer box: a status line only while the agent works ("Working · 3 min · Enter steers now ·
+  Alt+Enter waits for the turn · Esc stops"; the minutes tick in `Hooks.Elapsed`) and the queued
+  After-turn messages as one chip whose Edit takes them back into the box.
+  """
+  def composer_status(assigns) do
+    q = assigns.queued
+    assigns = assign(assigns, working: working?(assigns.s), q: List.first(q), qn: length(q), id: g(assigns.s, :id))
+
+    ~H"""
+    <div :if={@working} class="cstat" id={"cstat-#{@id}"} phx-hook="Elapsed" data-key={"turn:#{@id}"} role="status">
+      <span class="cs-dot" aria-hidden="true"></span><b>Working</b><span class="cs-el" data-elapsed></span><span class="cs-keys"> · <kbd>Enter</kbd> steers now · <kbd data-alt>Alt</kbd>+<kbd>Enter</kbd> waits for the turn · <kbd>Esc</kbd> stops</span>
+    </div>
+    <div :if={@q} class="cqueue" id={"cqueue-#{@id}"}>
+      <span class="cq-k">After turn</span><span class="cq-t" title={@q.text}>{@q.text}</span><span :if={@qn > 1} class="cq-n">+{@qn - 1}</span>
+      <button type="button" class="btn ghost tiny" phx-click="edit_queued" title="Take the queued message back into the box to edit it">Edit</button>
+    </div>
+    """
+  end
+
+  defp working?(s), do: (live_status(g(s, :id)) || to_string(g(s, :status))) in ["working", "claimed"]
+
   # the row status can lag (swarm waits): a Session.Server on this edge says what the turn is doing now
   @doc false
   def live_status(id) when is_binary(id) do
