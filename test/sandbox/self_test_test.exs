@@ -57,6 +57,24 @@ defmodule Polianka.Sandbox.SelfTestTest do
     end
   end
 
+  test "access-v2-fix: a data_write (no delete) path is probed without deleting", %{dir: dir} do
+    if System.get_env("USER") == "root", do: flunk("root ignores modes")
+    nd = dir <> "/nodel"
+    File.mkdir_p!(nd)
+    sp = %{rw: [dir <> "/ok", nd], effective: %{tmp: nil, writes: [%{path: nd, kind: :data_write}]}, inputs: %{cwd: dir}}
+    checks = SelfTest.checks(sp) |> Enum.filter(&String.starts_with?(&1.name, "write "))
+    assert Enum.find(checks, &(&1.path == nd)).kind == :append
+    assert Enum.find(checks, &(&1.path == dir <> "/ok")).kind == :write
+    # first probe creates the stable file; then the dir loses its entry rights (no create, no delete)
+    # and the probe still passes, so it needs no delete right
+    {out, 0} = System.cmd("sh", ["-c", SelfTest.script(checks)])
+    assert Enum.all?(SelfTest.parse(out), & &1.ok)
+    File.chmod!(nd, 0o555)
+    on_exit(fn -> File.chmod(nd, 0o755) end)
+    {out, 0} = System.cmd("sh", ["-c", SelfTest.script(checks)])
+    assert Enum.all?(SelfTest.parse(out), & &1.ok)
+  end
+
   test "the probe script reports ok and fail per check", %{dir: dir} do
     if File.stat!(dir <> "/ro").access == :read_write and System.get_env("USER") == "root", do: flunk("root ignores modes")
     checks = SelfTest.checks(spec([dir <> "/ok", dir <> "/ro"], dir)) |> Enum.reject(&(&1.kind == :proc or &1.name == "/dev/shm"))
