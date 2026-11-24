@@ -1,0 +1,174 @@
+defmodule PoliankaWeb.TopicLive.ThreadDesc do
+  @moduledoc """
+  A 2-3 sentence description of each Overview thread, written by a cheap Haiku side call through
+  `Polianka.Subcall` (the same path as thinking-line summaries) from the thread's session names and claims.
+
+  Stored per topic in `<state_dir>/thread_desc/<topic>.json` as `%{name => %{hash, text, at}}`. The page
+  shows the stored text (even when slightly stale) and never waits: `ensure/3` starts a regeneration in
+  `Polianka.Tasks` only when the thread's content hash changed and the last write is older than the
+  debounce window, then sends `{:thread_desc, name, text}` to the page.
+  """
+  alias Polianka.Subcall
+  alias Polianka.Subcall.Untrusted
+
+  @model "claude-haiku-5-5"
+  @debounce_s 600
+  @table :polianka_thread_desc
+
+  @system """
+  You write the short description shown under a work thread's title on a project overview page.
+  The thread groups several AI agent sessions and the findings (claims) they posted.
+  Rules:
+  - 2 or 3 plain sentences, at most 60 words in total. No lists, no headings, no quotes.
+  - Say what the thread is about and where it stands now: what was found or changed, what is still open.
+  - Keep specifics: numbers, file or feature names. Never invent facts that are not in the input.
+  - Do not mention sessions, agents, claims or ids. Answer with the description only.
+  """
+
+  @doc "Content hash of a thread: its session names and claim texts."
+  def hash(th) do
+    names = (th[:sessions] || []) |> Enum.map(&to_string(g(&1, :name) || g(&1, :id))) |> Enum.sort()
+    cls = (th[:claims] || []) |> Enum.map(&to_string(g(&1, :text))) |> Enum.sort()
+    :crypto.hash(:sha256, :erlang.term_to_binary({th[:name], names, cls})) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+  end
+
+  @doc "Stored descriptions for a topic: `%{name => %{\"hash\", \"text\", \"at\"}}`."
+  def stored(tid) do
+    with {:ok, b} <- File.read(path(tid)), {:ok, %{} = m} <- Jason.decode(b) do
+      m
+    else
+      _ -> %{}
+    end
+  end
+
+  @doc "Attach `:desc` (stored text or nil) to each thread."
+  def attach(ths, tid) when is_list(ths) do
+    m = stored(tid)
+    Enum.map(ths, fn th -> Map.put(th, :desc, get_in(m, [to_string(th[:name]), "text"])) end)
+  end
+
+  def attach(ths, _), do: ths
+
+  @doc "Start regenerations for threads whose content changed (debounced). Returns :ok at once."
+  def ensure(tid, ths, pid \\ self())
+
+  def ensure(tid, ths, pid) when is_binary(tid) and is_list(ths) do
+    with true <- enabled?(), sup when is_pid(sup) <- Process.whereis(Polianka.Tasks), :ok <- table() do
+      m = stored(tid)
+      now = System.system_time(:second)
+
+      for th <- ths, (th[:sessions] || []) != [] do
+        name = to_string(th[:name])
+        h = hash(th)
+        old = m[name] || %{}
+
+        if old["hash"] != h and now - (old["at"] || 0) >= @debounce_s and :ets.insert_new(@table, {{tid, name}, h}) do
+          Task.Supervisor.start_child(Polianka.Tasks, fn ->
+            try do
+              case describe(th) do
+                t when is_binary(t) ->
+                  save(tid, name, %{"hash" => h, "text" => t, "at" => System.system_time(:second)})
+                  send(pid, {:thread_desc, name, t})
+
+                _ -> save(tid, name, Map.merge(old, %{"hash" => old["hash"], "at" => System.system_time(:second)}))
+              end
+            after
+              :ets.delete(@table, {tid, name})
+            end
+          end)
+        end
+      end
+
+      :ok
+    else
+      _ -> :ok
+    end
+  end
+
+  def ensure(_, _, _), do: :ok
+
+  @doc "Ask the model for a description; nil when no model or the call failed."
+  def describe(th, deps \\ []) do
+    case model(deps) do
+      nil ->
+        nil
+
+      m ->
+        req = %{model: m, purpose: "thread_desc", max_tokens: 160, timeout_ms: 30_000,
+                system: @system <> "\n" <> Untrusted.rule(),
+                messages: [Untrusted.wrap(input(th), source: "thread-content", max: 8000)]}
+
+        case Subcall.run(req, deps) do
+          {:ok, %{text: t}} -> clean(t)
+          _ -> nil
+        end
+    end
+  end
+
+  @doc "The model input: thread name, session names and claims."
+  def input(th) do
+    ss = (th[:sessions] || []) |> Enum.map_join("\n", &("- " <> to_string(g(&1, :name) || g(&1, :id)) <> " (" <> to_string(g(&1, :status)) <> ")"))
+    cs = (th[:claims] || []) |> Enum.take(25) |> Enum.map_join("\n", &("- " <> to_string(g(&1, :text))))
+    "Thread: #{th[:name]}\nSessions:\n#{ss}\nFindings:\n#{if cs == "", do: "(none yet)", else: cs}"
+  end
+
+  defp clean(t) do
+    s = t |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim() |> String.trim("\"")
+    if s == "", do: nil, else: s
+  end
+
+  defp save(tid, name, v) do
+    p = path(tid)
+    File.mkdir_p!(Path.dirname(p))
+    m = Map.put(stored(tid), name, v)
+    tmp = p <> ".tmp"
+    File.write!(tmp, Jason.encode!(m))
+    File.rename!(tmp, p)
+  rescue
+    _ -> :ok
+  end
+
+  defp path(tid), do: Path.join([Polianka.Adopt.TsTopic.state_dir(), "thread_desc", tid <> ".json"])
+
+  defp g(m, k) when is_map(m), do: Map.get(m, k) || Map.get(m, to_string(k))
+  defp g(_, _), do: nil
+
+  defp enabled? do
+    c = Application.get_env(:polianka, :subcall, [])
+    Keyword.get(c, :thread_descs, Keyword.get(c, :thinking_lines, true))
+  end
+
+  defp table do
+    if :ets.whereis(@table) == :undefined do
+      me = self()
+
+      pid = spawn(fn ->
+        try do
+          :ets.new(@table, [:named_table, :public, :set])
+          send(me, {:td_table, self()})
+          Process.sleep(:infinity)
+        rescue
+          ArgumentError -> send(me, {:td_table, self()})
+        end
+      end)
+
+      receive do
+        {:td_table, ^pid} -> :ok
+      after
+        1000 -> :ok
+      end
+    end
+
+    if :ets.whereis(@table) == :undefined, do: :error, else: :ok
+  end
+
+  defp model(deps) do
+    models = Keyword.get_lazy(deps, :models, &Polianka.Subcall.Models.available/0)
+
+    case Enum.find(models, &(&1.id == @model)) || Enum.find(models, &(&1.provider == "anthropic")) do
+      nil -> Subcall.pick_triage_model(models, nil)
+      %{id: @model} = m -> m
+      m -> %{m | id: @model} |> Map.put(:cost, %{input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125})
+    end
+  end
+end

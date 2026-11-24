@@ -3,7 +3,7 @@ defmodule PoliankaWeb.TopicLive do
   use Phoenix.LiveView
   import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
   alias PoliankaWeb.HomeLive.Pages
-  alias PoliankaWeb.TopicLive.{Overview, Threads}
+  alias PoliankaWeb.TopicLive.{Overview, ThreadDesc, Threads}
 
   @page 50
 
@@ -53,7 +53,8 @@ defmodule PoliankaWeb.TopicLive do
         case mod.overview(tid, []) do
           {:ok, raw} ->
             inbox = case Pages.read(:table, [tid, "inbox_items"]) do {:ok, r} when is_list(r) -> r; _ -> [] end
-            Overview.build(raw |> Map.put(:manager, mgr) |> Map.put(:inbox, inbox))
+            ov = Overview.build(raw |> Map.put(:manager, mgr) |> Map.put(:inbox, inbox))
+            if is_map(ov) and is_list(ov[:threads]), do: Map.update!(ov, :threads, &ThreadDesc.attach(&1, tid)), else: ov
           _ -> nil
         end
       end)
@@ -63,7 +64,10 @@ defmodule PoliankaWeb.TopicLive do
   end
 
   @impl true
-  def handle_async(:ov, {:ok, ov}, socket) when is_map(ov), do: {:noreply, assign(socket, :ov, ov)}
+  def handle_async(:ov, {:ok, ov}, socket) when is_map(ov) do
+    if is_list(ov[:threads]), do: ThreadDesc.ensure(socket.assigns.tid, ov.threads)
+    {:noreply, assign(socket, :ov, ov)}
+  end
   def handle_async(:ov, _, socket), do: {:noreply, socket}
 
   defp load_feed(socket, before), do: put_feed(socket, Pages.read(:feed, [socket.assigns.tid, [before: before, limit: @page]]))
@@ -112,6 +116,11 @@ defmodule PoliankaWeb.TopicLive do
 
     socket = Pages.assign_read(socket, :topic, :topic, [socket.assigns.tid], socket.assigns.topic)
     {:noreply, assign(socket, online: online?(socket.assigns.tid, g(socket.assigns.topic, :topic)), stale: stale_of(socket.assigns.topic))}
+  end
+
+  def handle_info({:thread_desc, name, text}, %{assigns: %{ov: %{threads: ths} = ov}} = socket) when is_list(ths) do
+    ths = Enum.map(ths, fn th -> if to_string(th[:name]) == name, do: Map.put(th, :desc, text), else: th end)
+    {:noreply, assign(socket, :ov, %{ov | threads: ths})}
   end
 
   def handle_info(_, socket), do: {:noreply, socket}
@@ -373,7 +382,8 @@ defmodule PoliankaWeb.TopicLive do
         <div class="ov-sec">Threads <span>· last change first</span></div>
         <div :for={th <- moving(ths)} class={["ov-th", th.answer && "key"]} data-key={th.id} style={"--h:#{:erlang.phash2(th.name, 12) * 30}"}>
           <div class="tt"><a class="nm" href={"/n/#{th[:link] || th.id}/report"}>{th.name}</a><span class="s">{ago(th.at)}</span></div>
-          <a :if={th.answer} class="ans" href={"/r/#{th.answer.id}"}>{th.answer.text}</a>
+          <p :if={th[:desc]} class="ov-tdesc">{th.desc}</p>
+          <a :if={!th[:desc] && th.answer} class="ans" href={"/r/#{th.answer.id}"}>{th.answer.text}</a>
           <div class="ss">
             <a :for={s <- Enum.take(active(th.sessions), 5)} href={"/n/#{g(s, :id)}"}><span class={"dot #{g(s, :status)}"} aria-hidden="true"></span>{Threads.name(s)} · <span class={"w-" <> (state_word(g(s, :status)) |> String.downcase() |> String.replace(" ", "-"))}>{state_word(g(s, :status))}</span> · {ago(g(s, :last_activity_at) || g(s, :created_at))}</a>
             <div :if={(n = length(active(th.sessions)) - 5) > 0} class="g">+{n} more open</div>
