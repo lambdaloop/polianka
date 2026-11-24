@@ -276,10 +276,29 @@ defmodule PoliankaWeb.Read.Timeline do
 
     item_cards =
       for it <- src[:items] || [], src = to_string(it[:node] || ""), not MapSet.member?(archived, src) do
-        card(:item, it.id, it.at, Map.put(it, :full, not root?), from.(src))
+        if it[:upd], do: card(:update, it.id, it.at, it, from.(src)), else: card(:item, it.id, it.at, Map.put(it, :full, not root?), from.(src))
       end
 
-    (ask_cards ++ grant_cards ++ done_cards ++ report_cards ++ item_cards) |> Enum.reject(&(&1.ts in [nil, ""])) |> Enum.sort_by(&tkey(&1.ts))
+    (ask_cards ++ grant_cards ++ done_cards ++ report_cards ++ item_cards)
+    |> Enum.reject(&(&1.ts in [nil, ""]))
+    |> Enum.sort_by(&tkey(&1.ts))
+    |> collapse_updates()
+  end
+
+  # consecutive updates of one kind (a run of hot-reloads) show as one line with the latest text and a count
+  defp collapse_updates(cards) do
+    cards
+    |> Enum.reduce([], fn
+      %{_card: :update} = c, [%{_card: :update} = p | rest] ->
+        if {c.row.upd.kind, c.row.upd.bad} == {p.row.upd.kind, p.row.upd.bad} do
+          [put_in(c.row[:upd], %{c.row.upd | n: p.row.upd.n + c.row.upd.n, bad: c.row.upd.bad}) | rest]
+        else
+          [c, p | rest]
+        end
+
+      c, acc -> [c | acc]
+    end)
+    |> Enum.reverse()
   end
 
   @doc """

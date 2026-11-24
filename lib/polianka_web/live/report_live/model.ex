@@ -555,7 +555,7 @@ defmodule PoliankaWeb.ReportLive.Model do
       end
 
     rs = for r <- heads(allres), r["status"] not in ["superseded", "rejected"], only != nil or opts[:all] == true or r["key"] in [true, 1], do: r
-    for it <- feed_items(ps, rs), do: Map.put(it, :node, node[it.id])
+    for it <- feed_items(ps, rs), do: it |> Map.put(:node, node[it.id]) |> then(&Map.put(&1, :upd, update_row(&1)))
   end
 
   defp feed_items(posts, results) do
@@ -612,7 +612,29 @@ defmodule PoliankaWeb.ReportLive.Model do
   def evidence?(it), do: Enum.any?([it[:figures], it[:tables], it[:files], it[:docs]], &(&1 not in [nil, [], 0]))
 
   @update_re ~r/^\W*(deployed|deploy(ing)?\b|hot[- ]?reload(ed|ing)?|restart(ed|ing)?|ready to hot-reload)/i
-  def update_post?(it), do: is_binary(it.takeaway) and Regex.match?(@update_re, it.takeaway)
+  @outline_re ~r/^(.*?)\s*([✓✗])\s*(.*?)\s*\((\d+s)\)$/u
+  # a hub action line ("deploy 3a6c597 ✓ healthy (42s)") is an update too, not a claim
+  def update_post?(it), do: is_binary(it.takeaway) and (Regex.match?(@update_re, it.takeaway) or Regex.match?(@outline_re, it.takeaway))
+
+  @doc """
+  The one-line form of an update post (hub-written deploy / hot-reload / restart): `%{text, bad, n, kind}`, or nil.
+  "deploy 3a6c597 ✓ healthy (42s)" reads "deploy 3a6c597 · healthy · 42s"; a ✗ or failure is `bad` (amber).
+  """
+  def update_row(%{kind: "post", takeaway: t} = it) when is_binary(t) do
+    if update_post?(it) do
+      kind = t |> String.downcase() |> String.replace(~r/[^a-z ]/u, "") |> String.split() |> List.first() |> to_string()
+
+      case Regex.run(@outline_re, t) do
+        [_, title, mark, state, secs] ->
+          %{text: Enum.join(Enum.reject([String.trim(title), state, secs], &(&1 == "")), " · "), bad: mark == "✗", n: 1, kind: kind}
+
+        _ ->
+          %{text: t, bad: Regex.match?(~r/✗|fail|rolled back/i, t), n: 1, kind: kind}
+      end
+    end
+  end
+
+  def update_row(_), do: nil
 
   defp note(it, kind), do: %{id: it.id, at: it.at, text: it.takeaway || one(it[:text]) || "", kind: kind, from: it.kind}
 

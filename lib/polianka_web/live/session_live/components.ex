@@ -455,6 +455,8 @@ defmodule PoliankaWeb.SessionLive.Components do
           <% else %>
             <PoliankaWeb.ReportLive.Components.chat_item it={@row} from={@from} />
           <% end %>
+        <% :update -> %>
+          <div class={["mnr cline update", @row.upd.bad && "upd-bad", !@row.upd.bad && "muted"]}><span class="mnr-ic" aria-hidden="true">⟳</span><span class="mnr-s">{@row.upd.text}<span :if={@row.upd.n > 1}> ×{@row.upd.n}</span></span></div>
         <% :done -> %>
           <div class="mnr cline xrow done muted" phx-click={Phoenix.LiveView.JS.toggle_class("x-open")}><span class="mnr-ic" aria-hidden="true">✔</span><span class="mnr-s"><a href={"/n/#{g(@row, :id)}"}>{@from}</a> completed<span :if={o = g(@row, :outcome)}> · {if is_binary(o), do: o, else: g(o, :summary) || g(o, :text) || "done"}</span></span></div>
         <% _ -> %>
