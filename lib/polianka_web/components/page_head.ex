@@ -28,13 +28,13 @@ defmodule PoliankaWeb.Components.PageHead do
 
     ~H"""
     <div class="shead-wrap phd" id={@id}>
-      <div class="rp-crumb"><span class="rp-crumb-t">{render_slot(@crumb)}</span><button :if={@chat} type="button" class="co-btn" id="co-btn" phx-update="ignore" title="Show only claims in the chat" onclick="var h=document.documentElement,on=h.classList.toggle('co');try{localStorage.setItem('plk.co',on?'1':'')}catch(e){}">Claims only</button></div>
+      <div class="rp-crumb">{render_slot(@crumb)}</div>
       <div class="shead" id={@row_id}>
         <div class="sh-main">
           <h1 class="who rp-title"><span :if={@status} class={"dot h-dot s-#{@status}"} title={@status_label || @status} role="img" aria-label={@status_label || @status}></span>{@title}</h1>
           {render_slot(@main)}
         </div>
-        <div class="sh-side">{render_slot(@side)}</div>
+        <div class="sh-side"><button :if={@chat} type="button" class="co-btn" id="co-btn" phx-update="ignore" title="Show only claims in the chat" onclick="var h=document.documentElement,on=h.classList.toggle('co');try{localStorage.setItem('plk.co',on?'1':'')}catch(e){}">Claims only</button>{render_slot(@side)}</div>
       </div>
       {render_slot(@inner_block)}
       <nav class="rp-tabs sess-tabs" id={@tabs_id} role="tablist" aria-label={@tabs_label}>
