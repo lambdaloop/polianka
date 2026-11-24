@@ -48,7 +48,7 @@ defmodule PoliankaWeb.PwaTest do
 
   test "rows 120/121/H25: keys.js covers tree nav, M/R/?, aria-expanded" do
     js = static("keys.js")
-    for s <- ["[role=treeitem]", "a.rep-btn[href]", ".composer textarea", "kb-help", "aria-expanded", "[data-load-older]"],
+    for s <- ["[role=treeitem]", "#sess-tab-report", ".composer textarea", "kb-help", "aria-expanded", "[data-load-older]"],
       do: assert(js =~ s, s)
   end
 end

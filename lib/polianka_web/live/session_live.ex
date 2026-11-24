@@ -1261,6 +1261,12 @@ defmodule PoliankaWeb.SessionLive do
     ~H"""
     <div class="shead-wrap">
       <div :if={!@root} class="crumb hide-phone"><a href={"/t/#{@tid}"}>{@tname}</a><span class="sep">›</span></div>
+      <nav :if={@has_report || (@root && @tid)} class="rp-tabs sess-tabs" id={"sess-tabs-#{@nid}"} aria-label="Session views">
+        <a href={"/n/#{@nid}"} class="on" id="sess-tab-chat">Chat</a>
+        <a :if={@root} href={"/t/#{@tid}/overview"} id="sess-tab-report">Overview</a>
+        <a :if={!@root} href={"/n/#{@nid}/report"} id="sess-tab-report">Research</a>
+        <a :if={!@root} href={"/n/#{@nid}/report?tab=dev"} id="sess-tab-dev">Development</a>
+      </nav>
       <div class="shead" id={"status-#{@nid}"}>
         <div class="sh-main">
           <h1 class="who">{@title}</h1>
@@ -1273,7 +1279,6 @@ defmodule PoliankaWeb.SessionLive do
         </div>
         <div class="sh-side">
           <PoliankaWeb.Components.Decisions.chip open={@dec} names={@names} nid={@nid} tid={@tid} />
-          <a :if={@has_report || @root} class="btn primary sm rep-btn" href={"/n/#{@nid}/report"}><span class="rp-ic" aria-hidden="true">📑</span> Report</a>
           <span :if={@access} class="chpop-anchor" phx-click-away={pop_hide("accpop-#{@nid}")}>
             <button type="button" class="chip acc" id={"accchip-#{@nid}"} title="access" aria-haspopup="true" aria-controls={"accpop-#{@nid}"}
               phx-click={pop_toggle("accpop-#{@nid}")}><PoliankaWeb.Sidebar.icon name="lock" /><span class="acc-k">Access</span></button>

@@ -23,7 +23,7 @@ defmodule PoliankaWeb.TopicLive.Threads do
 
     mentions =
       for {k, _} <- by_name, String.length(k) > 5, into: %{} do
-        re = Regex.compile!("(?<![\\w/-])" <> Regex.escape(k) <> "(?![\\w/-])", "i")
+        re = Regex.compile!("(?<![\\w-])" <> Regex.escape(k) <> "(?![\\w-])", "i")
         {k, {re, Enum.count(ss, &Regex.match?(re, task(&1)))}}
       end
 
@@ -42,9 +42,13 @@ defmodule PoliankaWeb.TopicLive.Threads do
     others = Enum.reject(earlier, &(g(&1, :id) == manager))
     explicit = g(s, :thread)
 
-    cond do
-      is_binary(explicit) and explicit != "" ->
+    named =
+      is_binary(explicit) and explicit != "" &&
         Enum.find_value(others, fn o -> if g(o, :id) == explicit or key(o) == String.downcase(explicit), do: g(o, :id) end)
+
+    cond do
+      named ->
+        named
 
       g(s, :parent) not in [nil, manager] and MapSet.member?(ids, g(s, :parent)) ->
         g(s, :parent)
