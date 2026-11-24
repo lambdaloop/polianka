@@ -29,7 +29,17 @@ defmodule Polianka.Root.MgrQueue do
 
   @doc "When the group window of the oldest pending item ends (ms), or nil."
   def next_due(%{pending: []}, _now), do: nil
-  def next_due(q, now), do: oldest(q, now) + q.group_wait_ms
+  def next_due(q, now), do: due_at(q, now)
+
+  # H13: what needs the manager does not sit out the whole grouping window (only a short one, so a burst still batches)
+  @needs_wait_ms 10_000
+  defp due_at(q, dflt) do
+    all = oldest(q, dflt) + q.group_wait_ms
+    case Enum.filter(q.pending, & &1["needs"]) do
+      [] -> all
+      needs -> min(all, (needs |> Enum.map(&(Text.parse_iso_ms(&1["at"]) || dflt)) |> Enum.min()) + min(q.group_wait_ms, @needs_wait_ms))
+    end
+  end
 
   defp oldest(q, dflt), do: q.pending |> Enum.map(&(Text.parse_iso_ms(&1["at"]) || dflt)) |> Enum.min()
 
@@ -39,7 +49,7 @@ defmodule Polianka.Root.MgrQueue do
 
     cond do
       q.pending == [] -> {false, q}
-      !opts[:force] and q.group_wait_ms > 0 and oldest(q, 0) + q.group_wait_ms > now -> {false, q}
+      !opts[:force] and q.group_wait_ms > 0 and due_at(q, 0) > now -> {false, q}
       !Keyword.get(opts, :ready, true) -> {false, q}
       true ->
         id = opts[:id] || "mq_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)

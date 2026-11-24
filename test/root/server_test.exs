@@ -86,26 +86,24 @@ defmodule Polianka.Root.ServerTest do
     def start, do: spawn(fn -> Process.sleep(:infinity) end)
   end
 
-  test "session crash between accept and consume: the batch is re-sent exactly once", %{dir: dir} do
+  test "session crash after accept: the batch is not sent again (the session keeps it), a turn confirms it", %{dir: dir} do
     me = self()
-    sess = :atomics.new(1, [])
-    pids = :ets.new(:pids, [:public, :set])
-    sub = fn "mgr" -> p = Sess.start(); :ets.insert(pids, {:p, p}); :atomics.add(sess, 1, 1); send(me, {:subscribed, p}); {:ok, p} end
+    sub = fn "mgr" -> p = Sess.start(); send(me, {:subscribed, p}); {:ok, p} end
     s = start(dir, deliver: deliver_to(me), subscribe: sub, retry_ms: 50, idle: fn -> true end)
     assert_receive {:subscribed, p1}, 2_000
     :ok = Server.enqueue(s, item("a"))
     assert_receive {:delivered, "mgr", t1, _}, 2_000
+    assert t1 =~ "a blocked"
     eventually(fn -> match?([%{"accepted" => true}], saved(dir)["inflight"]) end)
-    # the sweep does not resend an accepted batch while the session is watched
     send(s, :sweep)
     refute_receive {:delivered, _, _, _}, 200
     Process.exit(p1, :kill)
-    assert_receive {:delivered, "mgr", t2, _}, 2_000
-    assert t2 =~ "a blocked" and t1 =~ "a blocked"
+    # D3: the accepted batch is in the session's own saved queue, so it is not delivered a second time
     refute_receive {:delivered, _, _, _}, 400
     assert_receive {:subscribed, _p2}, 2_000
-    # the new session finishes the turn that took it, idle: confirmed, never sent again
     eventually(fn -> match?([%{"accepted" => true}], saved(dir)["inflight"]) end)
+    send(s, :sweep)
+    refute_receive {:delivered, _, _, _}, 200
     send(s, {:session_event, "mgr", %{"ev" => "turn_done"}})
     eventually(fn -> saved(dir)["inflight"] == [] and saved(dir)["pending"] == [] end)
     send(s, :sweep)
@@ -386,6 +384,18 @@ defmodule Polianka.Root.ServerTest do
     assert {:ok, ^st} = Server.code_change(2, st, [])
     assert Server.__info__(:attributes)[:vsn] == [2]
     GenServer.stop(s)
+  end
+
+  test "H13: a needs item is due after at most 10 s even with a 60 s group window; fyi waits the whole window" do
+    at = "2026-01-01T00:00:00Z"
+    base = Polianka.Root.Text.parse_iso_ms(at)
+    needs = MgrQueue.new(group_wait_ms: 60_000) |> MgrQueue.add(%{"key" => "a", "at" => at, "needs" => true, "line" => "l"})
+    fyi = MgrQueue.new(group_wait_ms: 60_000) |> MgrQueue.add(%{"key" => "b", "at" => at, "needs" => false, "line" => "l"})
+    assert MgrQueue.next_due(needs, base) == base + 10_000
+    assert MgrQueue.next_due(fyi, base) == base + 60_000
+    assert {false, _} = MgrQueue.flush(needs, now: base + 5_000, send: fn _ -> :ok end)
+    assert {true, _} = MgrQueue.flush(needs, now: base + 10_000, send: fn _ -> :ok end)
+    assert {false, _} = MgrQueue.flush(fyi, now: base + 30_000, send: fn _ -> :ok end)
   end
 
   test "MgrQueue.flush keeps the batch when send throws or exits" do
