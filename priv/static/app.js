@@ -305,6 +305,17 @@
     for (var i = 0; i < ms.length; i++) if (ms[i].addedNodes.length) { stampQ = true; requestAnimationFrame(function () { stampQ = false; stamp(); }); return; }
   }).observe(document.documentElement, { childList: true, subtree: true });
   // the session page's job list: jobs.js asks this hook to open it; the LiveView renders #jobs-dlg and keeps it fresh
+  // Status line: show data-t text, at most one change per 1.5 s, no reflow.
+  Hooks.StableText = {
+    mounted: function () { this.t = 0; this.apply(); },
+    updated: function () { this.apply(); },
+    apply: function () {
+      var el = this.el, self = this, now = Date.now(), wait = 1500 - (now - this.t);
+      clearTimeout(this.tm);
+      var set = function () { var v = el.getAttribute('data-t') || ''; if (el.textContent !== v) el.textContent = v; self.t = Date.now(); };
+      if (wait <= 0) set(); else this.tm = setTimeout(set, wait);
+    }
+  };
   Hooks.JobsHost = {
     mounted: function () { window.plkJobsHost = this; },
     destroyed: function () { if (window.plkJobsHost === this) window.plkJobsHost = null; }

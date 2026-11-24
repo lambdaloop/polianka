@@ -1307,7 +1307,7 @@ defmodule PoliankaWeb.SessionLive do
           </span>
         </div>
       </div>
-      <p class="rp-state sess-state"><b class={"st-#{@status}"}><span class={"dot s-#{@status}"}></span>{@slabel}</b>{g(@s, :status_detail)}</p>
+      <p class="rp-state sess-state"><b class={"st-#{@status}"}><span class={"dot s-#{@status}"}></span>{@slabel}</b><span id={"sstate-t-#{@nid}"} phx-hook="StableText" phx-update="ignore" data-t={g(@s, :status_detail)}>{g(@s, :status_detail)}</span></p>
       <nav :if={@has_report || (@root && @tid)} class="rp-tabs sess-tabs" id={"sess-tabs-#{@nid}"} aria-label="Session views">
         <a href={"/n/#{@nid}"} class="on" id="sess-tab-chat">Chat</a>
         <a :if={@root} href={"/t/#{@tid}/overview"} id="sess-tab-report">Overview</a>
