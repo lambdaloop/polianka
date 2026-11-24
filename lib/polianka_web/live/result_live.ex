@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.ResultLive do
   @moduledoc "/r/:rid : one result permalink (TS /r/{rid}); links to its topic results page."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
   alias PoliankaWeb.HomeLive.Pages
 
@@ -13,7 +14,7 @@ defmodule PoliankaWeb.ResultLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || (@r && @r["topic"])}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || (@r && @r["topic"])}>
     <div id="result">
       <p :if={assigns[:load_error]} class="banner small" id="load-error">Result {@rid} not found.</p>
       <div :if={@r} class="card" id={"r-#{@rid}"}>

@@ -6,6 +6,7 @@ defmodule PoliankaWeb.SubagentLive do
   transcript (or a task's log tail) below what the hub has; "Pull again" asks for the next page. Nothing is stored.
   """
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   import Bitwise, only: [<<<: 2]
   import PoliankaWeb.HomeLive.Pages, only: [g: 2]
   alias PoliankaWeb.Read
@@ -67,7 +68,7 @@ defmodule PoliankaWeb.SubagentLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]}>
+    <PoliankaWeb.Layouts.app side={@side}>
     <div class="topic-page" id="subagent-page">
       <div class="page-head">
         <h1>{(@row && g(@row, :name)) || @sid}</h1>

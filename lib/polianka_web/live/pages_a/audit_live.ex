@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.PagesA.AuditLive do
   @moduledoc "/t/:tid/audit: activity log of automated decisions with Undo (port of audit.html, row 20)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   import PoliankaWeb.HomeLive.Pages, only: [ago: 1]
   alias PoliankaWeb.PagesA.Common
   alias PoliankaWeb.Read.PagesA, as: R
@@ -23,7 +24,7 @@ defmodule PoliankaWeb.PagesA.AuditLive do
     assigns = assign(assigns, :rows, List.wrap(assigns[:data]))
 
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || @tid}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
     <div class="topic-page pa-page" id="audit-page">
       <div class="page-head"><h1>Activity log</h1><div class="sub"><a href={"/t/#{@tid}/overview"}>topic</a> · everything not decided by you, newest first</div></div>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>

@@ -151,7 +151,7 @@ defmodule PoliankaWeb.PagesDirectTest do
 
   defp sock, do: %Phoenix.LiveView.Socket{private: %{live_temp: %{}, lifecycle: %Phoenix.LiveView.Lifecycle{}}}
   defp mount(mod, params), do: (({:ok, s} = mod.mount(params, %{}, sock())); s)
-  defp html(mod, s), do: Phoenix.LiveViewTest.rendered_to_string(mod.render(s.assigns))
+  defp html(mod, s), do: Phoenix.LiveViewTest.rendered_to_string(mod.render(Map.merge(%{side: nil, cur_topic: nil}, s.assigns)))
 
   test "home: attention first, archived hidden" do
     s = mount(PoliankaWeb.HomeLive, %{})

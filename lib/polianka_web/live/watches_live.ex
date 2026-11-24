@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.WatchesLive do
   @moduledoc "/t/:tid/watches : jobs being watched, Check now (port of watches.html)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic, :tid]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
   alias PoliankaWeb.HomeLive.Pages
 
@@ -75,7 +76,7 @@ defmodule PoliankaWeb.WatchesLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || assigns[:tid]}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
     <div id="watches">
       <div class="page-head"><div><h1>Jobs</h1>
         <div class="sub">Cluster jobs and long-running processes your sessions are keeping an eye on.</div></div></div>

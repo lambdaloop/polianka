@@ -5,6 +5,7 @@ defmodule PoliankaWeb.InboxLive do
   Asks are answered on their session page.
   """
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.InboxLive.Human
@@ -280,7 +281,7 @@ defmodule PoliankaWeb.InboxLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || @only}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @only}>
     <div id="inbox" class="narrow">
       <div class="page-head ov-head"><div><div class="rp-crumb">{if @only, do: "This topic", else: "All topics"}</div><h1 class="rp-title">Needs you</h1>
         <div class="sub" id="nd-count">{nd_count(@decide, @approve, @problems)} · approvals the manager can make are not listed</div></div></div>

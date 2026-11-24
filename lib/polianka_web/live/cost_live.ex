@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.CostLive do
   @moduledoc "/t/:tid/cost: per-session cost and model, totals by model (hub cost page, row 16)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2]
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.TopicLive
@@ -44,7 +45,7 @@ defmodule PoliankaWeb.CostLive do
     assigns = assign(assigns, rows: rows(sessions), models: by_model(sessions), total: TopicLive.cost(g(assigns.topic, :topic) || %{}, sessions))
 
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || @tid}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
     <div class="topic-page" id="cost-page">
       <div class="page-head">
         <h1>Cost</h1>

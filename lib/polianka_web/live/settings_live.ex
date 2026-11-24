@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.SettingsLive do
   @moduledoc "/settings : account, sign-ins, workstations, default models, data saver, about (port of hub settings.html)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.{Account, HubSettings, SessionModels}
 
@@ -68,7 +69,7 @@ defmodule PoliankaWeb.SettingsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic]}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic}>
     <div id="settings">
       <div class="page-head"><div><h1>Settings</h1><div class="sub">Signed in as {@user}.</div></div></div>
       <p :if={@flash_msg} class="small" id="flash-msg">{@flash_msg}</p>

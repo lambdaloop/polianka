@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.TopicSettingsLive do
   @moduledoc "/t/:tid/settings : topic switches, per-topic models, presence, archive (port of hub topic_settings.html)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.SessionModels
 
@@ -143,7 +144,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
                       root_hints: Polianka.ProjectRoots.suggestion(Pages.g(assigns.row || %{}, :name)) -- Polianka.ProjectRoots.paths(set))
 
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || @tid}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
     <div id="topic-settings">
       <div class="page-head"><div><h1>Settings · {@row && (@row["title"] || @row["name"])}</h1>
         <div class="sub">How this topic runs.</div></div></div>

@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.PagesB.DocLive do
   @moduledoc "/n/:nid/doc/:doc : view and edit a session document (parity row 23, TS doc sheet)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   alias PoliankaWeb.Actions.PagesB
 
   # live_isolated (tests) has no router params: take them from session["params"]
@@ -37,7 +38,7 @@ defmodule PoliankaWeb.PagesB.DocLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]}>
+    <PoliankaWeb.Layouts.app side={@side}>
     <div id="doc" class="pb">
       <div class="page-head"><div><h1>{PagesB.label(@doc)}</h1><div class="sub ell"><a href={"/n/#{@nid}"}>session</a> · {@d && @d["path"]}</div></div>
         <button :if={@d && !@editing} class="btn" phx-click="edit" id="edit">Edit</button></div>

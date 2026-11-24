@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.PagesB.MetricsLive do
   @moduledoc "/metrics/view?scope=&days= : daily counts and snapshot (parity row 22, TS metrics.html)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   alias PoliankaWeb.Read.PagesB
 
   # live_isolated (tests) has no router params: take them from session["params"]
@@ -18,7 +19,7 @@ defmodule PoliankaWeb.PagesB.MetricsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]}>
+    <PoliankaWeb.Layouts.app side={@side}>
     <div id="metrics" class="pb">
       <div class="page-head"><div><h1>Metrics</h1><div class="sub">Daily activity for {@scope}, last {@days} days.</div></div></div>
       <div class="pb-chips"><a :for={s <- @scopes} href={"/metrics/view?scope=#{s}&days=#{@days}"} class={["chip", s == @scope && "ok"]}>{s}</a></div>

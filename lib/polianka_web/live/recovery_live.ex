@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.RecoveryLive do
   @moduledoc "/t/:tid/recovery : latest recovery briefing with per-row resume/kill and fix Apply now (TS recovery cards)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic, :tid]}
   alias PoliankaWeb.HomeLive.Pages
 
   @impl true
@@ -47,7 +48,7 @@ defmodule PoliankaWeb.RecoveryLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || assigns[:tid]}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
     <div id="recovery">
       <div class="page-head"><div><h1>Recovery</h1>
         <div class="sub">What the hub found after the last restart. Nothing acts without a tap.</div></div></div>

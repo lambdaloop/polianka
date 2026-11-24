@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.PagesB.EvalsLive do
   @moduledoc "/evals and /evals/:topic/:run : uploaded eval runs and their reports (parity row 24)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   alias PoliankaWeb.Read.PagesB
 
   # live_isolated (tests) has no router params: take them from session["params"]
@@ -26,7 +27,7 @@ defmodule PoliankaWeb.PagesB.EvalsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]}>
+    <PoliankaWeb.Layouts.app side={@side}>
     <div id="evals" class="pb">
       <div class="page-head"><div><h1>{if @run, do: "Eval #{@run.run_id}", else: "Evals"}</h1><div class="sub">Uploaded evaluation runs.</div></div></div>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>

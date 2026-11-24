@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.SearchLive do
   @moduledoc "/search : full-text search over posts, results, notes, questions, reports and transcripts (port of search.html)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
 
   @kinds [{"post", "Posts"}, {"result", "Results"}, {"ask", "Questions"}, {"ledger", "Notes"}, {"report", "Reports"},
           {"msg_user", "Your messages"}, {"msg_agent", "Agent messages"}, {"tool", "Tools"}]
@@ -82,7 +83,7 @@ defmodule PoliankaWeb.SearchLive do
     assigns = assign(assigns, :filters, @kinds)
 
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={@topic} mainclass="narrow">
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@topic} mainclass="narrow">
     <div id="search">
       <h1>Search</h1>
       <form id="search-form" class="searchbig" role="search" phx-submit="search" action="/search" method="get">

@@ -23,6 +23,10 @@ defmodule PoliankaWeb.Router do
     plug PoliankaWeb.RequireLogin
   end
 
+  pipeline :topic_manager do
+    plug PoliankaWeb.TopicRedirect
+  end
+
   # hub pages lane: session-authed JSON API, report export, prometheus. Mutations need a same-origin
   # Origin/Referer (TS hub auth/web.py:9-11); a JSON body alone does not stop a cross-site form/fetch.
   pipeline :api_session do
@@ -99,7 +103,11 @@ defmodule PoliankaWeb.Router do
     # LiveView pages (phase 3); on_mount re-checks the RequireLogin session key on the socket
     live_session :authed, on_mount: [PoliankaWeb.LiveAuth, PoliankaWeb.Sidebar, PoliankaWeb.Assets, PoliankaWeb.Ack] do
       live "/", HomeLive
-      live "/t/:tid", TopicLive, :manager
+      # a full page load of /t/:tid 302s to the manager's session before any LiveView mounts
+      scope "/" do
+        pipe_through :topic_manager
+        live "/t/:tid", TopicLive, :manager
+      end
       live "/t/:tid/overview", TopicLive, :overview
       live "/t/:tid/results", ResultsLive
       live "/t/:tid/ledger", LedgerLive

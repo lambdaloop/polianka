@@ -4,6 +4,7 @@ defmodule PoliankaWeb.PagesA.SandboxLive do
   (port of routes.py sandbox_ctl `/api/nodes/{nid}/sandbox` and `/api/topics/{tid}/sandbox`, row 25).
   """
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   alias PoliankaWeb.PagesA.Common
 
   @impl true
@@ -25,7 +26,7 @@ defmodule PoliankaWeb.PagesA.SandboxLive do
     assigns = assign(assigns, :rows, List.wrap(assigns[:data]))
 
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || @tid}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
     <div class="topic-page pa-page" id="sandbox-page">
       <div class="page-head"><h1>Sandbox</h1><div class="sub"><a href={"/t/#{@tid}/overview"}>topic</a> · <a href={"/t/#{@tid}/policies"}>policies</a></div>
         <div class="actions" id="sandbox-topic">

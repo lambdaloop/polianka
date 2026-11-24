@@ -14,6 +14,7 @@ defmodule PoliankaWeb.SessionLive do
   * controls (lane L3b): ModelPicker in the composer bar, SessionMenu behind ⋯
   """
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   on_mount PoliankaWeb.JobSheet
   @jobs_debounce_ms 1_000
   @jobs_tick_ms 30_000
@@ -919,6 +920,7 @@ defmodule PoliankaWeb.SessionLive do
 
   @impl true
   def handle_info({:events, evs}, socket), do: {:noreply, on_events(socket, evs)}
+  def handle_info(:ev_flush, socket), do: {:noreply, ev_flush(socket)}
   def handle_info({:topic_events, _tid, evs}, socket), do: {:noreply, on_events(socket, evs)}
 
   # live text arrives coalesced on "live:<nid>" (LiveText); the raw sources ({:stream, nid, ev} on "node:",
@@ -1106,10 +1108,52 @@ defmodule PoliankaWeb.SessionLive do
     socket = mark_delivered(socket, mine)
 
     cond do
-      mine != [] -> socket |> refresh_node() |> load_latest() |> load_asks() |> live_settle(0)
+      mine != [] -> own_refresh(socket, Enum.any?(mine, &asks_event?/1))
       truthy(g(socket.assigns.node, :is_root)) and Enum.any?(List.wrap(evs), &PoliankaWeb.Read.Timeline.card_event?/1) -> load_asks(socket)
       true -> socket
     end
+  end
+
+  # Own events come in bursts (a turn emits dozens). The first one refreshes at once; the rest of the
+  # burst is coalesced into one trailing refresh per ev_ms() (app env :session_ev_ms, 0 disables). The asks/cards read (several table copies)
+  # only runs when the burst had an event that can change them.
+  defp ev_ms, do: Application.get_env(:polianka, :session_ev_ms, 300)
+
+  defp own_refresh(socket, asks?) do
+    cond do
+      ev_ms() == 0 -> do_own_refresh(socket, asks?)
+      socket.assigns[:ev_timer] -> own_refresh_due(socket, asks?)
+      true -> own_refresh_now(socket, asks?)
+    end
+  end
+
+  defp own_refresh_due(socket, asks?), do: assign(socket, ev_due: true, ev_asks: socket.assigns[:ev_asks] == true or asks?)
+
+  defp own_refresh_now(socket, asks?) do
+    if connected?(socket), do: Process.send_after(self(), :ev_flush, ev_ms())
+    socket |> assign(ev_timer: connected?(socket), ev_due: false, ev_asks: false) |> do_own_refresh(asks?)
+  end
+
+  defp do_own_refresh(socket, asks?) do
+    socket = socket |> refresh_node() |> load_latest()
+    socket = if asks?, do: load_asks(socket), else: socket
+    live_settle(socket, 0)
+  end
+
+  defp ev_flush(socket) do
+    if socket.assigns[:ev_due] do
+      Process.send_after(self(), :ev_flush, ev_ms())
+      asks? = socket.assigns[:ev_asks] == true
+      socket |> assign(ev_due: false, ev_asks: false) |> do_own_refresh(asks?)
+    else
+      assign(socket, ev_timer: false)
+    end
+  end
+
+  # untyped events, cards and anything ask/claim/post/result shaped can change the asks and inline cards
+  defp asks_event?(e) do
+    t = to_string(g(e, :type) || g(e, :kind))
+    t == "" or PoliankaWeb.Read.Timeline.card_event?(e) or String.starts_with?(t, ["ask.", "claim.", "post.", "card.", "result."])
   end
 
   # Lili's rule: "delivered" shows as soon as the session runtime has the message (input.delivered,
@@ -1148,7 +1192,7 @@ defmodule PoliankaWeb.SessionLive do
   @impl true
   def render(%{node: nil} = assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app mainclass="sessmain" side={assigns[:side]} cur_topic={assigns[:cur_topic]}>
+    <PoliankaWeb.Layouts.app mainclass="sessmain" side={@side} cur_topic={@cur_topic}>
       <div class="empty" style="margin:var(--s4) 0">
         <div class="em-title">{if @error == :not_found, do: "No such session", else: "Couldn't load this session"}</div>
         <p class="muted">{inspect(@error)} · <a href={"/n/#{@nid}"}>try again</a></p>
@@ -1173,8 +1217,8 @@ defmodule PoliankaWeb.SessionLive do
     ~H"""
     <PoliankaWeb.Layouts.app
       mainclass={"sessmain#{if @root, do: " topicmain"}"}
-      side={assigns[:side]}
-      cur_topic={assigns[:cur_topic] || topic_id(@node)}
+      side={@side}
+      cur_topic={@cur_topic || topic_id(@node)}
     >
       <:crumbs><a href={"/t/#{@tid}"}>{@tname}</a><span class="sep">›</span>{g(@s, :name)}</:crumbs>
       <.shead s={@s} nid={@nid} tid={@tid} tname={@tname} root={@root} online={assigns[:topic_online] != false} jobs={assigns[:jobs] || 0} jb={assigns[:jb]} has_report={assigns[:has_report] || false} jobs_dlg={assigns[:jobs_dlg]} dec={@asks} names={dec_names(@cards)} />

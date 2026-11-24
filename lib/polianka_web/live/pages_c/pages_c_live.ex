@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.SubagentsLive do
   @moduledoc "/t/:tid/subagents: sub-agents, background tasks and swarms of a topic, live first (row 28)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2]
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.Read.PagesC
@@ -28,7 +29,7 @@ defmodule PoliankaWeb.SubagentsLive do
     assigns = assign(assigns, :counts, PagesC.sub_counts(assigns.rows))
 
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || @tid}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
     <div class="topic-page" id="subagents-page">
       <div class="page-head">
         <h1>Sub-agents</h1>
@@ -55,6 +56,7 @@ end
 defmodule PoliankaWeb.AdminLive do
   @moduledoc "/admin: workstations, pairings, users, store backup (row 34, TS ops.py admin_app)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2]
   alias PoliankaWeb.Actions.PagesC, as: Act
   alias PoliankaWeb.Read.PagesC
@@ -93,7 +95,7 @@ defmodule PoliankaWeb.AdminLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic]}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic}>
     <div class="topic-page" id="admin-page">
       <div class="page-head"><h1>Admin</h1><div class="sub">hub operations</div></div>
       <p :if={@flash_msg} class="banner small" id="admin-msg">{@flash_msg}</p>
@@ -132,6 +134,7 @@ end
 defmodule PoliankaWeb.PromptsLive do
   @moduledoc "/prompts: system-prompt versions in use, grouped by template hash (row 37, prompts part)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2]
   alias PoliankaWeb.Read.PagesC
 
@@ -149,7 +152,7 @@ defmodule PoliankaWeb.PromptsLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic]}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic}>
     <div class="topic-page" id="prompts-page">
       <div class="page-head"><h1>Prompt versions</h1><div class="sub">{length(@list)} versions</div></div>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
@@ -169,6 +172,7 @@ end
 defmodule PoliankaWeb.DigestLive do
   @moduledoc "/t/:tid/digest: \"while you were away\" topic head digest (row 56, TS digest.py; no LLM)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.Read.PagesC
 
@@ -203,7 +207,7 @@ defmodule PoliankaWeb.DigestLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || @tid}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
     <div class="topic-page" id="digest-page">
       <div class="page-head">
         <h1>While you were away</h1>

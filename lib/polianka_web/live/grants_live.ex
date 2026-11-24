@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.GrantsLive do
   @moduledoc "/t/:tid/grants: open and past grants with revoke (hub grants page, row 18)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
   alias PoliankaWeb.HomeLive.Pages
 
@@ -50,7 +51,7 @@ defmodule PoliankaWeb.GrantsLive do
     assigns = assign(assigns, open: open, past: past)
 
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || @tid}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
     <div class="topic-page" id="grants-page">
       <div class="page-head"><h1>Grants</h1><div class="sub"><a href={"/t/#{@tid}/overview"}>topic</a> · {length(@open)} open</div></div>
       <p :if={assigns[:load_error]} class="banner small" id="load-error">{assigns[:load_error]}</p>

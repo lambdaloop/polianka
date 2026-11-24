@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.ResultsLive do
   @moduledoc "/t/:tid/results : results by tab, Reject with a reason (port of results.html)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic, :tid]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
   alias PoliankaWeb.HomeLive.Pages
 
@@ -71,7 +72,7 @@ defmodule PoliankaWeb.ResultsLive do
     assigns = assign(assigns, :tabs, @tabs)
 
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || assigns[:tid]}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
     <div id="results">
       <div class="crumbs"><a href={"/t/#{@tid}"}>topic</a> › results</div>
       <h2>Results</h2>

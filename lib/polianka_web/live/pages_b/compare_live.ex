@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.PagesB.CompareLive do
   @moduledoc "/compare?r=a,b | ?near=rid : results side by side (parity row 21, TS compare.html)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   alias PoliankaWeb.Read.PagesB
 
   # live_isolated (tests) has no router params: take them from session["params"]
@@ -31,7 +32,7 @@ defmodule PoliankaWeb.PagesB.CompareLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]}>
+    <PoliankaWeb.Layouts.app side={@side}>
     <div id="compare" class="pb">
       <div class="page-head"><div><h1>Compare</h1><div class="sub">Results side by side; best value per metric is marked, deltas are against the first.</div></div></div>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>

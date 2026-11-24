@@ -4,6 +4,7 @@ defmodule PoliankaWeb.MediaLive do
   otherwise falls back to the attachments listed on results.
   """
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic, :tid]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2]
   alias PoliankaWeb.HomeLive.Pages
 
@@ -33,7 +34,7 @@ defmodule PoliankaWeb.MediaLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || assigns[:tid]}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
     <div id="media">
       <div class="crumbs"><a href={"/t/#{@tid}"}>topic</a> › media</div>
       <h1>Media</h1>

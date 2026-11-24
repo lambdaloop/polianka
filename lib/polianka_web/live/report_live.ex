@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.ReportLive do
   @moduledoc "/n/:nid/report : the session's living report (port of the TS hub's report.html + _report_body.html)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2]
   import PoliankaWeb.ReportLive.Components
   alias PoliankaWeb.HomeLive.Pages
@@ -226,7 +227,7 @@ defmodule PoliankaWeb.ReportLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={@tid} mainclass="reportmain">
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@tid} mainclass="reportmain">
     <:crumbs><a :if={@tid} href={"/t/#{@tid}"}>{@tname}</a><span class="sep">›</span><a href={"/n/#{@nid}"}>{@name}</a><span class="sep">›</span>report</:crumbs>
     <PoliankaWeb.SessionLive.shead s={@s} nid={@nid} tid={@tid} tname={@tname} root={@s["is_root"] in [true, "true", 1]} tabs={rp_tabs(@s, @tid, @tab, @nid)} />
     <div class="rp-wrap" id="rp" data-node={@nid} data-rev={(@m && @m.rev) || 0} data-depth={@depth}>

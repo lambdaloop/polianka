@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.PagesB.DiffLive do
   @moduledoc "/diff/:sha (unified diff blob) and /diff/:sha?vs=old (word diff of two texts): parity row 30."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   alias PoliankaWeb.Read.PagesB
 
   # live_isolated (tests) has no router params: take them from session["params"]
@@ -26,7 +27,7 @@ defmodule PoliankaWeb.PagesB.DiffLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]}>
+    <PoliankaWeb.Layouts.app side={@side}>
     <div id="diff" class="pb">
       <div class="page-head"><div><h1>Diff</h1></div></div>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
