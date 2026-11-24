@@ -193,6 +193,9 @@ defmodule PoliankaWeb.ReportLive do
     ~H"""
     <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={@tid} mainclass="reportmain">
     <:crumbs><a :if={@tid} href={"/t/#{@tid}"}>{@tname}</a><span class="sep">›</span><a href={"/n/#{@nid}"}>{@name}</a><span class="sep">›</span>report</:crumbs>
+    <PoliankaWeb.Components.PageHead.head status={@m && @m.status} status_label={@m && @m.state} title={(@m && @m.title) || @name} tabs={rp_tabs(@m, @tab, @nid)}>
+      <:crumb><a :if={@tid} href={"/t/#{@tid}"}>{@tname}</a>{if @m && @m.mode, do: " · #{@m.mode}"}</:crumb>
+    </PoliankaWeb.Components.PageHead.head>
     <div class="rp-wrap" id="rp" data-node={@nid} data-rev={(@m && @m.rev) || 0} data-depth={@depth}>
     <div class="rp-grid solo">
     <article class="rp-doc" aria-label="Report">
@@ -220,9 +223,19 @@ defmodule PoliankaWeb.ReportLive do
     """
   end
 
+  # same tabs as the Chat page (PoliankaWeb.SessionLive.sess_tabs), as in-page buttons, with counts
+  defp rp_tabs(m, tab, nid) do
+    n_cl = length((m && Map.get(m, :cl, [])) || [])
+    n_cm = if m, do: Enum.count(m.commits, &is_map/1), else: 0
+    on = if tab == "dev", do: "dev", else: "research"
+    [%{id: "sess-tab-chat", label: "Chat", href: "/n/#{nid}"},
+     %{id: "rp-tab-research", label: "Research", click: "tab", value: "research", on: on == "research", n: n_cl > 0 && plural(n_cl, "claim")},
+     %{id: "rp-tab-dev", label: "Development", click: "tab", value: "dev", on: on == "dev", n: n_cm > 0 && plural(n_cm, "commit")}]
+  end
+
   defp body(%{m: nil} = assigns) do
     ~H"""
-    <div id="rp-body"><nav class="rp-tabs sess-tabs" aria-label="Session views"><a href={"/n/#{@nid}"} id="sess-tab-chat">Chat</a><a class="on" id="rp-tab-research">Research</a></nav><h1 class="rp-title">{@name}</h1><p class="rp-meta muted">No report yet · it starts with the session’s first turn · <a href={"/n/#{@nid}"}>transcript</a></p></div>
+    <div id="rp-body"><p class="rp-meta muted">No report yet · it starts with the session’s first turn · <a href={"/n/#{@nid}"}>transcript</a></p></div>
     """
   end
 
@@ -235,18 +248,12 @@ defmodule PoliankaWeb.ReportLive do
     cms = Enum.filter(m.commits, &is_map/1)
     has_dev = cms != [] or Map.get(m, :checks, []) != [] or Map.get(m, :done_when, []) != [] or (m[:risks] || []) != [] or (m[:follow] || []) != [] or m[:change] != nil
     tabs = n_cl > 0 or has_dev
-    tab = if assigns[:tab] == "dev" and has_dev, do: "dev", else: "research"
+    tab = if assigns[:tab] == "dev", do: "dev", else: "research"
     assigns = assign(assigns, strip: strip, rows: rows, tail: tail, any: any, st: st, live: st not in ["complete", "stopped"],
       n_cl: n_cl, n_cm: length(cms), has_dev: has_dev, tabs: tabs, tab: tab)
 
     ~H"""
     <div id="rp-body" data-rp-rev={@m.rev}>
-    <nav class="rp-tabs sess-tabs" role="tablist" aria-label="Session views">
-    <a href={"/n/#{@nid}"} id="sess-tab-chat">Chat</a>
-    <button :for={{t, l, n} <- [{"research", "Research", @n_cl > 0 && plural(@n_cl, "claim")}, {"dev", "Development", @n_cm > 0 && plural(@n_cm, "commit")}]} :if={t == "research" or @has_dev} type="button" role="tab" id={"rp-tab-#{t}"} class={@tab == t && "on"} aria-selected={to_string(@tab == t)} phx-click="tab" phx-value-t={t}>{l}<span :if={n} class="n">{n}</span></button>
-    </nav>
-    <p class="rp-crumb">{@tname}{if @m.mode, do: " · #{@m.mode}"}</p>
-    <h1 class="rp-title"><span class={"dot h-dot s-#{@st}"} title={@m.state} role="img" aria-label={@m.state}></span>{@m.title}</h1>
     <p class="rp-meta rp-asked"><span :if={@m[:task]}>Asked{if Model.et(@m.task.at), do: " #{Model.et(@m.task.at)}"}: <span class="rp-task">{@m.task.text}</span> · </span><span :if={Model.et(@m.as_of)}>as of <time datetime={@m.as_of}>{Model.et(@m.as_of)} ET</time> · </span>{if !@m.fallback, do: "v#{@m.rev}"}{if @m.confidence, do: " · confidence #{@m.confidence}"}<%= if @m.n_revs > 1 do %> · <button type="button" class="rp-link" phx-click="hist" aria-expanded={to_string(@hist != nil)}>history</button><% end %></p>
     <.history :if={@hist} h={Model.rev_model(@m.revisions, @hist)} />
     <%= if @tab == "dev" do %>
