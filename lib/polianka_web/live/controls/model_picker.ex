@@ -41,7 +41,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
         else: socket
     # a node update that reports the model we asked for confirms the switch
     socket =
-      if socket.assigns.state == :pending and same_model?(get(node, :model), socket.assigns.sel_model) and
+      if socket.assigns.state in [:pending, :queued] and same_model?(get(node, :model), socket.assigns.sel_model) and
            (is_nil(socket.assigns.sel_thinking) or get(node, :thinking) == socket.assigns.sel_thinking),
         do: socket |> assign(state: :applied, state_msg: nil) |> PoliankaWeb.Ack.later(:state, :idle),
         else: socket
@@ -109,6 +109,10 @@ defmodule PoliankaWeb.Controls.ModelPicker do
 
           is_binary(l) and is_binary(a.sel_thinking) and l != a.sel_thinking ->
             assign(socket, state: :failed, state_msg: "#{model_short(m || a.sel_model)} runs thinking #{l}, not #{a.sel_thinking}")
+
+          # a busy session applies it before its next request: the chip keeps the pick until the row confirms
+          d["queued"] == true ->
+            assign(socket, state: :queued)
 
           # confirmed: the session row's update (update/2) turns :pending into :applied
           true ->
@@ -247,7 +251,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     refs = Enum.map(a.models, &ref/1)
     # optimistic chip: while a switch is pending it shows what was picked (a refusal turns it back, with the reason)
     {model, thinking} =
-      if a.state == :pending,
+      if a.state in [:pending, :queued],
         do: {a.sel_model || get(a.node, :model), a.sel_thinking || get(a.node, :thinking)},
         else: {get(a.node, :model), get(a.node, :thinking)}
     assigns = assign(assigns, form: Map.get(a, :form), thinks: @thinks, nid: get(a.node, :id), model: model,
@@ -257,7 +261,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     <%!-- keep the browser-owned `open` across patches (list load, select change), else the picker snaps shut --%>
     <details class="modelsel" id={@id} phx-hook="MpOpen" phx-click="open" phx-target={@myself} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
       <summary class="chip model" title="change model or thinking level">
-        <span id={"msum-#{@nid}"}><span class="mfull">{model_short(@model)} · {blank_or(@thinking, "default thinking")} ▾</span><span class="mshort" aria-hidden="true">⚙</span><span class="mmid">{model_short(@model)} ▾</span></span>
+        <span id={"msum-#{@nid}"}><span class="mfull">{model_short(@model)} · {blank_or(@thinking, "default thinking")} ▾<span :if={@state in [:pending, :queued]} class="mp-applying" title="applying" aria-hidden="true"> ◌</span></span><span class="mshort" aria-hidden="true">⚙</span><span class="mmid">{model_short(@model)} ▾</span></span>
       </summary>
       <div class="models muted small" phx-click={nil}>
         <div :if={@error} class="warn">{@error}</div>
@@ -282,8 +286,8 @@ defmodule PoliankaWeb.Controls.ModelPicker do
             <button type="submit" form={@form} class="btn primary" phx-disable-with="Apply">Apply</button>
           </div>
           <div id={"mstate-#{@nid}"} class={"mstate #{@state}"} aria-live="polite">
-            <span :if={@state == :pending}>switching to {model_short(@sel_model)} · {@sel_thinking}…</span>
-            <span :if={@state == :applied}>✓ now {model_short(@model)} · {@thinking}</span>
+            <span :if={@state in [:pending, :queued]} title="applying">◌</span>
+            <span :if={@state == :applied}>✓</span>
             <span :if={@state == :failed} class="warn">failed: {@state_msg}</span>
           </div>
         </.mp_wrap>
