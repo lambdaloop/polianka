@@ -234,7 +234,7 @@ defmodule PoliankaWeb.Read.Timeline do
     # the manager chat shows every session's milestones and key results at their time; a session's own
     # page shows each of its posts and results as a card at its time
     items =
-      if root?, do: PoliankaWeb.ReportLive.Model.chat_items(tab.("posts"), tab.("results"), tab.("attachments")),
+      if root?, do: PoliankaWeb.ReportLive.Model.chat_items(tab.("posts"), tab.("results"), tab.("attachments"), all: true, notes: true),
         else: PoliankaWeb.ReportLive.Model.chat_items(tab.("posts"), tab.("results"), tab.("attachments"), only: nid)
 
     build_cards(nid, root?, %{asks: if(root?, do: tab.("asks"), else: []), grants: tab.("grants"), sessions: sessions,
@@ -276,7 +276,11 @@ defmodule PoliankaWeb.Read.Timeline do
 
     item_cards =
       for it <- src[:items] || [], src = to_string(it[:node] || ""), not MapSet.member?(archived, src) do
-        if it[:upd], do: card(:update, it.id, it.at, it, from.(src)), else: card(:item, it.id, it.at, Map.put(it, :full, not root?), from.(src))
+        cond do
+          it[:upd] -> card(:update, it.id, it.at, it, from.(src))
+          note?(it) -> card(:note, it.id, it.at, it, from.(src))
+          true -> card(:item, it.id, it.at, Map.put(it, :full, not root?), from.(src))
+        end
       end
 
     (ask_cards ++ grant_cards ++ done_cards ++ report_cards ++ item_cards)
@@ -284,6 +288,9 @@ defmodule PoliankaWeb.Read.Timeline do
     |> Enum.sort_by(&tkey(&1.ts))
     |> collapse_updates()
   end
+
+  @doc "A post with no figure, table or file and no milestone level: a muted one-line note (claims-only mapping)."
+  def note?(it), do: it[:kind] == "post" and it[:level] != "milestone" and it[:key] != true and (it[:level] == "plan" or not PoliankaWeb.ReportLive.Model.evidence?(it))
 
   # consecutive updates of one kind (a run of hot-reloads) show as one line with the latest text and a count
   defp collapse_updates(cards) do

@@ -3105,3 +3105,8 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
 .cline.update .mnr-ic{color:var(--muted)}
 .cline.update.upd-bad{color:var(--amber-fg);opacity:1}
 .cline.update.upd-bad .mnr-ic{color:var(--amber)}
+
+/* notes: one muted line in the chat (claims-only chunk D) */
+.ccard-note{margin:1px 0}
+.cline.note .mnr-s{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;min-width:0}
+.cline.note .fd-who{opacity:.8;margin-right:4px}

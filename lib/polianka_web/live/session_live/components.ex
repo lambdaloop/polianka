@@ -457,6 +457,8 @@ defmodule PoliankaWeb.SessionLive.Components do
           <% end %>
         <% :update -> %>
           <div class={["mnr cline update", @row.upd.bad && "upd-bad", !@row.upd.bad && "muted"]}><span class="mnr-ic" aria-hidden="true">⟳</span><span class="mnr-s">{@row.upd.text}<span :if={@row.upd.n > 1}> ×{@row.upd.n}</span></span></div>
+        <% :note -> %>
+          <div class="mnr cline note muted" title={@row[:text]}><span class="mnr-ic" aria-hidden="true">✎</span><span class="mnr-s"><span :if={@from} class="fd-who">{@from}</span> {@row.takeaway}</span></div>
         <% :done -> %>
           <div class="mnr cline xrow done muted" phx-click={Phoenix.LiveView.JS.toggle_class("x-open")}><span class="mnr-ic" aria-hidden="true">✔</span><span class="mnr-s"><a href={"/n/#{g(@row, :id)}"}>{@from}</a> completed<span :if={o = g(@row, :outcome)}> · {if is_binary(o), do: o, else: g(o, :summary) || g(o, :text) || "done"}</span></span></div>
         <% _ -> %>
@@ -465,7 +467,8 @@ defmodule PoliankaWeb.SessionLive.Components do
     """
   end
 
-  defp folds?(it), do: it[:kind] != "report" and (it[:full] == true or it[:key] == true or it[:level] == "milestone")
+  # the session page folds every card; the manager chat shows key results and milestones (answer claims) as open cards and other claims as one folded line
+  defp folds?(it), do: it[:kind] != "report" and (it[:full] == true or not (it[:key] == true or it[:level] == "milestone"))
 
   attr :id, :string, required: true
   attr :ts, :any, default: nil
