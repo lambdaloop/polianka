@@ -189,7 +189,9 @@ defmodule Polianka.Sandbox do
     all = eff.writes ++ eff.always
     rw = for p <- eff.writable, do: {p, Enum.find_value(all, "access", &(&1.path == p && &1.why))}
     host_paths = for a <- eff.always, a.kind == :host, do: a.path
-    mkdir = for {p, _} <- rw, fs.realpath.(p) == nil, p not in host_paths, do: p
+    # every path the Landlock prefix gets as --rw/--nodelete, not only the maximal ones in `rw`:
+    # polianka-exec exits with ENOENT on a missing one (a nested dev/specs grant in a fresh worktree)
+    mkdir = for p <- Enum.uniq(Enum.map(all, & &1.path)), fs.realpath.(p) == nil, p not in host_paths, do: p
     commit_dirs = for w <- eff.writes, w.kind == :commit, do: w.path
     commit_repos = if acc["commit"], do: Enum.uniq(for(w <- eff.writes, w.kind == :commit, do: w.repo)), else: []
 
