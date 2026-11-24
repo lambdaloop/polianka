@@ -133,4 +133,10 @@ defmodule PoliankaWeb.Layouts do
   })();
   """
   def shell_js, do: @shell_js
+
+  # priv/static/stepfold.js: folds the dead-rendered transcript's step runs before first paint (app.js hooks reuse it)
+  @stepfold_path Path.expand("../../../priv/static/stepfold.js", __DIR__)
+  @external_resource @stepfold_path
+  @stepfold_js File.read!(@stepfold_path)
+  def stepfold_js, do: @stepfold_js
 end
