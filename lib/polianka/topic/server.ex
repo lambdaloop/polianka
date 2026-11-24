@@ -318,6 +318,9 @@ defmodule Polianka.Topic.Server do
       Phoenix.PubSub.broadcast(Polianka.PubSub, "topic:" <> st.topic, {:events, evs})
     end
 
+    # cached page reads of this topic are out of date now (PoliankaWeb.PageCache)
+    if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "topic_folds", {:folded, st.topic})
+
     # every fold can move the topic's home row (last_event_at, attention, rollup); subscribers debounce
     topics_changed()
 
