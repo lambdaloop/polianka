@@ -87,6 +87,17 @@ defmodule PoliankaWeb.UnreadTest do
     assert Enum.find(rows, &(&1.s.name == "ask")).topic == "T2"
   end
 
+  test "a complete session stays out of the Active box even with a report, an ended turn, an ask or jobs" do
+    side = [%{name: "T", kids: [n(%{id: "r", name: "rep", done: true, status: "complete", unread: :report}),
+                                n(%{id: "e", name: "end", done: true, status: "complete", unread: :ended}),
+                                n(%{id: "a", name: "ask", done: true, status: "needs_you"}),
+                                n(%{id: "w", name: "work", done: true, status: "complete", live: true}),
+                                n(%{id: "o", name: "open", unread: :report})]}]
+    assert Enum.map(Sidebar.active_rows(side), & &1.s.name) == ["open"]
+    assert Sidebar.active_counts(Sidebar.active_rows(side)) == {0, 1, 0}
+    assert {"done", "done"} = Sidebar.state_word(n(%{done: true, status: "complete", unread: :report}))
+  end
+
   test "active box sub-lines" do
     assert Sidebar.sub_line(%{s: n(%{}), cls: "ask"}) == "waiting on you"
     assert Sidebar.sub_line(%{s: n(%{rep_rev: 4, rep_new: 2}), cls: "report"}) == "report v4 · 2 new"

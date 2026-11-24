@@ -399,6 +399,8 @@ defmodule PoliankaWeb.Sidebar do
   """
   def state_word(n) do
     cond do
+      # a ✔ session is finished: no ask, report or ended mark, never in the Active box
+      Map.get(n, :done) == true -> {"done", "done"}
       n.status == "needs_you" -> {"ask", "ask"}
       Map.get(n, :unread) == :report -> {"report", "report"}
       Map.get(n, :unread) == :ended -> {"ended", "ended"}
@@ -417,7 +419,7 @@ defmodule PoliankaWeb.Sidebar do
   def active_rows(side) do
     rank = %{"ask" => 0, "report" => 1, "ended" => 1, "working" => 2}
 
-    for t <- side, s <- flatten(t.kids), {cls, _} = state_word(s), Map.has_key?(rank, cls) do
+    for t <- side, s <- flatten(t.kids), not Map.get(s, :done, false), {cls, _} = state_word(s), Map.has_key?(rank, cls) do
       %{s: s, topic: t.name, cls: cls}
     end
     |> Enum.sort_by(&Map.fetch!(rank, &1.cls))
@@ -559,7 +561,7 @@ defmodule PoliankaWeb.Sidebar do
       rep_rev: Pages.g(s, :_rev),
       turn_at: Pages.g(s, :last_turn_at),
       live: st not in ["complete"] and (st in @running or jobs(s) > 0 or str(Pages.g(s, :status)) in @running),
-      hot: st in @running or jobs(s) > 0 or st == "needs_you" or Enum.any?(kids, & &1.hot),
+      hot: (st != "complete" and (st in @running or jobs(s) > 0 or st == "needs_you")) or Enum.any?(kids, & &1.hot),
       now: now,
       now_kind: kind,
       at: at(s),

@@ -106,6 +106,32 @@ defmodule Polianka.Core.ToolHandler.LifecycleTest do
     assert_receive {:pushed, %{"cmd" => %{"op" => "resume", "session" => ^kid, "reason" => "reopened"}}}
   end
 
+  defp complete!(h, kid, n) do
+    r = call(h, n, "hub_session", %{"op" => "complete", "name" => "kid"}, @root,
+             %{"last_human" => %{"text" => "ok mark it done", "at" => "2024-11-20T00:00:01Z"}})
+    assert r["ok"], inspect(r)
+    assert status(h, kid) == "complete"
+  end
+
+  test "hub_send to a complete session reopens it and runs the message (Lili 11-24)", %{h: h} do
+    kid = child(h)
+    complete!(h, kid, 2)
+    r = call(h, 3, "hub_send", %{"to" => "kid", "text" => "one more thing"}, @root)
+    assert r["ok"], inspect(r)
+    assert status(h, kid) != "complete"
+    assert_receive {:pushed, %{"cmd" => %{"op" => "resume", "session" => ^kid, "reason" => "reopened"}}}
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => ^kid, "rpc" => %{"message" => m}}}}
+    assert m =~ "one more thing"
+  end
+
+  test "an empty hub_send (no message) leaves a complete session complete", %{h: h} do
+    kid = child(h)
+    complete!(h, kid, 2)
+    refute call(h, 3, "hub_send", %{"to" => "kid", "text" => ""}, @root)["ok"]
+    assert status(h, kid) == "complete"
+    refute_receive {:pushed, %{"cmd" => %{"op" => "resume", "session" => ^kid}}}, 100
+  end
+
   test "complete gate compares epoch-ms timestamps numerically", %{h: h} do
     child(h)
     r = call(h, 2, "hub_session", %{"op" => "complete", "name" => "kid"}, @root,
