@@ -9,6 +9,16 @@ defmodule Polianka.SlowLog do
   | `[:polianka, :store, :commit]` | `us` | 500 ms |
   | `[:polianka, :git]` | `ms` | 2 s |
   | `[:polianka, :turn_call]` (Session.Server calls on the turn path) | `ms` | 1 s |
+  | `[:polianka, :topic, :rows]` (Topic.Server `{:rows, _}` handle_call) | `ms` | 50 ms |
+  | `[:polianka, :page_read, :stop]` (`Pages.read` / `Data.read` spans) | `duration` | 200 ms |
+  | `[:phoenix, :live_view, :mount, :stop]` | `duration` | 200 ms |
+  | `[:phoenix, :live_view, :handle_event, :stop]` | `duration` | 200 ms |
+  | `[:phoenix, :live_component, :handle_event, :stop]` | `duration` | 200 ms |
+
+  LiveView 1.2 emits no `handle_info` telemetry; the slow `handle_info` work is
+  the page reads, which the `:page_read` span covers. LiveView metadata is cut
+  down to the view/component module and event name in the caller, so the
+  socket is never copied.
 
   Each slow call is counted (`counts/0`, lock-free `:counters`) and written
   as one JSON line to `<data_dir>/slow.log`. The file rotates at 5 MB and
@@ -22,14 +32,20 @@ defmodule Polianka.SlowLog do
   use GenServer
   require Logger
 
-  @kinds [:gate, :commit, :git, :turn_call]
+  @kinds [:gate, :commit, :git, :turn_call, :topic_rows, :page_read, :lv_mount, :lv_event, :lc_event]
   @events %{
     [:polianka, :guard, :gate] => :gate,
     [:polianka, :store, :commit] => :commit,
     [:polianka, :git] => :git,
-    [:polianka, :turn_call] => :turn_call
+    [:polianka, :turn_call] => :turn_call,
+    [:polianka, :topic, :rows] => :topic_rows,
+    [:polianka, :page_read, :stop] => :page_read,
+    [:phoenix, :live_view, :mount, :stop] => :lv_mount,
+    [:phoenix, :live_view, :handle_event, :stop] => :lv_event,
+    [:phoenix, :live_component, :handle_event, :stop] => :lc_event
   }
-  @thresholds %{gate: 50, commit: 500, git: 2_000, turn_call: 1_000}
+  @thresholds %{gate: 50, commit: 500, git: 2_000, turn_call: 1_000, topic_rows: 50, page_read: 200,
+                lv_mount: 200, lv_event: 200, lc_event: 200}
   @max_bytes 5 * 1024 * 1024
   @keep 2
 
@@ -75,14 +91,25 @@ defmodule Polianka.SlowLog do
     ms = case meas do
       %{ms: ms} when is_number(ms) -> ms
       %{us: us} when is_number(us) -> us / 1000
+      %{duration: d} when is_integer(d) -> System.convert_time_unit(d, :native, :microsecond) / 1000
       _ -> 0
     end
     if ms > th[kind] do
       :counters.add(c, index(kind), 1)
-      GenServer.cast(name, {:slow, kind, ms, meta})
+      GenServer.cast(name, {:slow, kind, ms, slim_meta(kind, meta)})
     end
     :ok
   end
+
+  # LiveView metadata carries the whole socket: keep only what names the call
+  defp slim_meta(kind, meta) when kind in [:lv_mount, :lv_event, :lc_event] and is_map(meta) do
+    view = case meta[:socket] do %{view: v} -> v; _ -> nil end
+    %{view: view, event: meta[:event], component: meta[:component]}
+    |> Map.reject(fn {_, v} -> is_nil(v) end)
+  end
+
+  defp slim_meta(_kind, meta) when is_map(meta), do: Map.delete(meta, :telemetry_span_context)
+  defp slim_meta(_kind, meta), do: meta
 
   for {k, i} <- Enum.with_index(@kinds, 1), do: defp(index(unquote(k)), do: unquote(i))
 

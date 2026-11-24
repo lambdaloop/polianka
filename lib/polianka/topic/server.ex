@@ -387,7 +387,13 @@ defmodule Polianka.Topic.Server do
   end
 
   def handle_call(:projection, _from, st), do: {:reply, {:ok, st.proj}, st}
-  def handle_call({:rows, t}, _from, st), do: {:reply, {:ok, st.proj_mod.rows(st.proj, t)}, st}
+  def handle_call({:rows, t}, _from, st) do
+    t0 = System.monotonic_time(:microsecond)
+    rows = st.proj_mod.rows(st.proj, t)
+    # > 50 ms is logged by Polianka.SlowLog
+    :telemetry.execute([:polianka, :topic, :rows], %{us: System.monotonic_time(:microsecond) - t0}, %{topic: st.topic, table: t})
+    {:reply, {:ok, rows}, st}
+  end
 
   def handle_call(:info, _from, st) do
     {:reply,

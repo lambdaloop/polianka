@@ -22,7 +22,7 @@ defmodule Polianka.SlowLogTest do
     :telemetry.execute([:polianka, :turn_call], %{ms: 900}, %{call: :send_message})
     :telemetry.execute([:polianka, :turn_call], %{ms: 1_200}, %{call: :send_message})
     SlowLog.sync(name)
-    assert SlowLog.counts(name) == %{gate: 1, commit: 1, git: 1, turn_call: 1}
+    assert Map.take(SlowLog.counts(name), [:gate, :commit, :git, :turn_call]) == %{gate: 1, commit: 1, git: 1, turn_call: 1}
     ls = lines(Path.join(dir, "slow.log"))
     assert Enum.map(ls, & &1["kind"]) == ~w(gate commit git turn_call)
     assert Enum.map(ls, & &1["ms"]) == [51.0, 600.0, 2500.0, 1200.0]
@@ -37,7 +37,57 @@ defmodule Polianka.SlowLogTest do
     catch_exit(Polianka.Session.Server.answer("no-such-session-#{name}", "x"))
     SlowLog.sync(name)
     assert SlowLog.counts(name).turn_call == 1
-    assert [%{"kind" => "turn_call", "meta" => %{"call" => "answer"}}] = lines(Path.join(dir, "slow.log"))
+    assert [%{"kind" => "turn_call", "meta" => %{"call" => "answer", "session" => "no-such-session-" <> _}}] = lines(Path.join(dir, "slow.log"))
+  end
+
+  test "LiveView, page-read and topic-rows events are logged with slim metadata", %{dir: dir, name: name} do
+    start_supervised!({SlowLog, dir: dir, name: name})
+    ms = fn n -> System.convert_time_unit(n, :millisecond, :native) end
+    sock = %Phoenix.LiveView.Socket{view: PoliankaWeb.HomeLive}
+    # call our handler directly: Phoenix's own LiveView logger cannot handle a bare socket
+    ctx = :persistent_term.get({SlowLog, name})
+    for e <- [[:phoenix, :live_view, :mount, :stop], [:phoenix, :live_view, :handle_event, :stop],
+              [:phoenix, :live_component, :handle_event, :stop]],
+        do: assert(Enum.any?(:telemetry.list_handlers(e), &(&1.id == {SlowLog, name})))
+    lv = fn ev, m, meta -> SlowLog.handle_event(ev, m, meta, ctx) end
+    lv.([:phoenix, :live_view, :mount, :stop], %{duration: ms.(150)}, %{socket: sock, params: %{}})
+    lv.([:phoenix, :live_view, :mount, :stop], %{duration: ms.(250)}, %{socket: sock, params: %{}})
+    lv.([:phoenix, :live_view, :handle_event, :stop], %{duration: ms.(300)}, %{socket: sock, event: "click", params: %{}})
+    lv.([:phoenix, :live_component, :handle_event, :stop], %{duration: ms.(300)},
+      %{socket: sock, component: PoliankaWeb.Foo, event: "save", params: %{}})
+    :telemetry.execute([:polianka, :topic, :rows], %{us: 40_000}, %{topic: "t1", table: :cards})
+    :telemetry.execute([:polianka, :topic, :rows], %{us: 60_000}, %{topic: "t1", table: :cards})
+    SlowLog.sync(name)
+    c = SlowLog.counts(name)
+    assert {c.lv_mount, c.lv_event, c.lc_event, c.topic_rows} == {1, 1, 1, 1}
+    ls = lines(Path.join(dir, "slow.log"))
+    assert Enum.map(ls, & &1["kind"]) == ~w(lv_mount lv_event lc_event topic_rows)
+    assert Enum.map(ls, & &1["threshold_ms"]) == [200, 200, 200, 50]
+    assert Enum.map(ls, & &1["meta"]) == [
+      %{"view" => "Elixir.PoliankaWeb.HomeLive"},
+      %{"view" => "Elixir.PoliankaWeb.HomeLive", "event" => "click"},
+      %{"view" => "Elixir.PoliankaWeb.HomeLive", "event" => "save", "component" => "Elixir.PoliankaWeb.Foo"},
+      %{"topic" => "t1", "table" => "cards"}
+    ]
+  end
+
+  defmodule SlowRead do
+    def slow(n), do: (Process.sleep(n); {:ok, n})
+  end
+
+  test "a slow Pages.read / Data.read span is logged with the read name", %{dir: dir, name: name} do
+    start_supervised!({SlowLog, dir: dir, name: name, thresholds: %{page_read: 20}})
+    prev = Application.get_env(:polianka, :web_read)
+    Application.put_env(:polianka, :web_read, SlowRead)
+    on_exit(fn -> if prev, do: Application.put_env(:polianka, :web_read, prev), else: Application.delete_env(:polianka, :web_read) end)
+    assert {:ok, 1} = PoliankaWeb.HomeLive.Pages.read(:slow, [1])
+    assert {:ok, 40} = PoliankaWeb.HomeLive.Pages.read(:slow, [40])
+    assert {:ok, 40} = PoliankaWeb.Components.Data.read(:slow, [40])
+    SlowLog.sync(name)
+    assert SlowLog.counts(name).page_read == 2
+    assert [%{"kind" => "page_read", "meta" => m1}, %{"meta" => m2}] = lines(Path.join(dir, "slow.log"))
+    assert m1 == %{"read" => "slow", "via" => "pages"}
+    assert m2 == %{"read" => "slow", "via" => "data"}
   end
 
   test "rotates at max_bytes and keeps 2 old files", %{dir: dir, name: name} do

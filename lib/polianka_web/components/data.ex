@@ -10,7 +10,12 @@ defmodule PoliankaWeb.Components.Data do
   def read_mod, do: Application.get_env(:polianka, :web_read, PoliankaWeb.Read)
   def actions_mod, do: PoliankaWeb.ViewOnly.actions_mod(Application.get_env(:polianka, :web_actions, PoliankaWeb.Actions))
 
-  def read(fun, args), do: bounded(read_mod(), fun, args)
+  def read(fun, args) do
+    # slow reads (> 200 ms) go to Polianka.SlowLog
+    :telemetry.span([:polianka, :page_read], %{read: fun, via: :data}, fn ->
+      {bounded(read_mod(), fun, args), %{read: fun, via: :data}}
+    end)
+  end
   def act(fun, args), do: bounded(actions_mod(), fun, args)
 
   defp bounded(mod, fun, args) do
