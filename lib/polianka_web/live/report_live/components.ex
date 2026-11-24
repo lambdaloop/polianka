@@ -352,8 +352,8 @@ defmodule PoliankaWeb.ReportLive.Components do
   def popcard(assigns) do
     ~H"""
     <div class="p-card" data-pop-card data-title={@it.takeaway} data-id={@it.id}>
-    <div class="p-k"><span :if={lvl(@it) != ""} class={"lv #{lc(@it)}"}>{lvl(@it)}</span><span :if={@it.status && @it.status != "accepted"} class="chip">{@it.status}</span><span :if={@it[:confidence]} class="chip">confidence {@it.confidence}</span><span :if={@it[:rep] && @it.rep.dur} class="chip">⏱ {@it.rep.dur}</span><span :if={@it[:rep] && @it.rep.cost} class="chip">{@it.rep.cost}</span><a :if={@it[:node] && @it.kind != "result"} class="chip" href={"/n/#{@it.node}/report"}>{(@it[:rep] && @it.rep.name) || "report"} ›</a><time datetime={@it.at}>{md_hm(@it.at)}</time></div>
-    <div class="p-take">{if @it[:cl], do: @it.cl.title, else: @it.takeaway}</div>
+    <div class="p-k"><span :if={lvl(@it) != "" and !@it[:cl]} class={"lv #{lc(@it)}"}>{lvl(@it)}</span><span :if={@it.status && @it.status != "accepted"} class="chip">{@it.status}</span><span :if={@it[:confidence]} class="chip">confidence {@it.confidence}</span><span :if={@it[:rep] && @it.rep.dur} class="chip">⏱ {@it.rep.dur}</span><span :if={@it[:rep] && @it.rep.cost} class="chip">{@it.rep.cost}</span><a :if={@it[:node] && @it.kind != "result"} class="chip" href={"/n/#{@it.node}/report"}>{(@it[:rep] && @it.rep.name) || "report"} ›</a><time datetime={@it.at}>{md_hm(@it.at)}</time></div>
+    <div class={["p-take", @it[:cl] && "p-cltitle"]}>{if @it[:cl], do: @it.cl.title, else: @it.takeaway}</div>
     <.claim_pop :if={@it[:cl]} c={@it.cl} part="top" />
     <div :if={@it.imgs != []} class={["p-figs", length(@it.imgs) == 1 && "one"]}><figure :for={a <- @it.imgs}><.img a={a} it={@it} cls="p-img" /><figcaption :if={a["caption"]}>{a["caption"]}</figcaption></figure></div>
     <div :for={a <- @it.vids} class="p-vid"><video controls preload="metadata" playsinline src={"/blob/#{a["blob"]}"}></video><div :if={a["caption"]} class="small muted">{a["caption"]}</div></div>
@@ -394,15 +394,15 @@ defmodule PoliankaWeb.ReportLive.Components do
     <section class="rp-b rp-dev" id="rp-s-dev" aria-label="Development">
     <div :if={@change} class="rp-change" id="rp-change"><div class="rp-k">Change</div><div class="rp-lead">{@change}<div :if={@why} class="rp-why">Why: {@why}</div></div></div>
     <p :if={@cs != []} class="cm-l rp-headc">Last commit <code>{String.slice(to_string(hd(@cs)["sha"]), 0, 7)}</code>{if Model.et(hd(@cs)["at"]), do: " · #{Model.et(hd(@cs)["at"])} ET"} · {length(@cs)} {if length(@cs) == 1, do: "commit", else: "commits"}</p>
-    <details :if={@cs != []} class="rp-devf" id="rp-commits" open={length(@cs) <= 6}><summary class="rp-k">Commits · {length(@cs)}<span :if={@last && Model.et(@last)}> · last {Model.et(@last)}</span><span class="rp-kn"> · newest first · click for diff</span> <span class="rp-chev" aria-hidden="true">›</span></summary>
+    <details :if={@cs != []} class="rp-devf" id="rp-commits"><summary class="rp-k">Commits · {length(@cs)}<span :if={@last && Model.et(@last)}> · last {Model.et(@last)}</span><span class="rp-kn"> · newest first · click for diff</span> <span class="rp-chev" aria-hidden="true">›</span></summary>
     <div class="cmts">
     <button :for={c <- @cs} type="button" class="cmt" phx-click="diff" phx-value-sha={c["sha"]} title={c["msg"]}>
-    <span class="cm-l cm-t" title={"#{c["sha"]} · #{c["at"]}"}>{Model.et(c["at"])}</span>
-    <code class="cm-sha">{String.slice(to_string(c["sha"]), 0, 7)}</code>
-    <span class="cm-msg">{c["msg"] || "(no message)"}<span :if={(c["led"] || []) != []} class="cm-l cm-led" title={Enum.join(c["led"], "\n")}>led to {Enum.join(c["led"], " · ")}</span></span>
-    <span class="cm-l cm-f" title={Enum.join(c["paths"] || [], "\n")}>{c["files"] && first_path(c)}</span>
-    <span class="cm-l cm-pm">{if c["files"], do: "+#{c["ins"]} −#{c["del"]}"}</span>
-    <span class={["cm-l cm-ck", Enum.any?(c["checks"] || [], & &1["failed"]) && "cm-fail"]} title={Enum.map_join(c["checks"] || [], "\n", &"#{&1["cmd"]}: #{&1["outcome"]}")}>{if (c["checks"] || []) != [], do: "checks #{check_sum(c["checks"])}"}</span>
+    <span class="cm-msg">{c["msg"] || "(no message)"}</span>
+    <span class="cm-r">
+    <span class="cm-l" title={"#{c["sha"]} · #{c["at"]}"}><code class="cm-sha">{String.slice(to_string(c["sha"]), 0, 7)}</code>{if Model.et(c["at"]), do: " · #{Model.et(c["at"])}"}</span>
+    <span :if={c["files"] || (c["checks"] || []) != []} class={["cm-l", Enum.any?(c["checks"] || [], & &1["failed"]) && "cm-fail"]} title={Enum.join(Enum.map(c["checks"] || [], &"#{&1["cmd"]}: #{&1["outcome"]}") ++ (c["paths"] || []), "\n")}>{Enum.join(Enum.reject([c["files"] && "+#{c["ins"]} −#{c["del"]}", c["files"] && plural_files(c["files"]), (c["checks"] || []) != [] && "checks #{check_sum(c["checks"])}"], &(&1 in [nil, false])), " · ")}</span>
+    <span :if={(c["led"] || []) != []} class="cm-l cm-led" title={Enum.join(c["led"], "\n")}>led to {Enum.join(c["led"], " · ")}</span>
+    </span>
     </button>
     </div>
     </details>
@@ -434,13 +434,9 @@ defmodule PoliankaWeb.ReportLive.Components do
     """
   end
 
-  defp first_path(c) do
-    case c["paths"] || [] do
-      [p] -> Path.basename(to_string(p))
-      [p | rest] -> "#{Path.basename(to_string(p))} +#{length(rest)}"
-      [] -> "#{c["files"]} files"
-    end
-  end
+  defp plural_files(1), do: "1 file"
+  defp plural_files(n), do: "#{n} files"
+
 
   defp check_sum(cks) do
     f = Enum.count(cks, & &1["failed"])

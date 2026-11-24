@@ -65,7 +65,7 @@ defmodule PoliankaWeb.ReportLive do
 
   # the full-card popup viewer (feed.js PlkPop): open on a card, page through the visible set, close
   def handle_event("pop", %{"id" => id}, s),
-    do: {:noreply, if(Enum.any?(pseq(s.assigns), &(&1.id == id)), do: assign(s, pop: id), else: s)}
+    do: {:noreply, if(Enum.any?(pseq(Map.put(s.assigns, :pop, nil)), &(&1.id == id)), do: assign(s, pop: id), else: s)}
 
   def handle_event("popclose", _, s), do: {:noreply, assign(s, pop: nil)}
 
@@ -155,7 +155,11 @@ defmodule PoliankaWeb.ReportLive do
 
   @doc false
   def pseq(%{m: nil}), do: []
-  def pseq(%{m: m, filter: f}), do: Enum.uniq_by(Map.get(m, :cl, []) ++ m.pinned ++ Enum.filter(m.feed, &pass(&1, f)), & &1.id)
+  # a claim popup steps through the claims only (spec 2.1); a post popup through the posts
+  def pseq(%{m: m, filter: f} = a) do
+    cl = Map.get(m, :cl, [])
+    if a[:pop] && Enum.any?(cl, &(&1.id == a[:pop])), do: cl, else: Enum.uniq_by(cl ++ m.pinned ++ Enum.filter(m.feed, &pass(&1, f)), & &1.id)
+  end
 
   defp step(s, k) do
     seq = pseq(s.assigns)
@@ -190,16 +194,12 @@ defmodule PoliankaWeb.ReportLive do
     <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={@tid} mainclass="reportmain">
     <:crumbs><a :if={@tid} href={"/t/#{@tid}"}>{@tname}</a><span class="sep">›</span><a href={"/n/#{@nid}"}>{@name}</a><span class="sep">›</span>report</:crumbs>
     <div class="rp-wrap" id="rp" data-node={@nid} data-rev={(@m && @m.rev) || 0} data-depth={@depth}>
-    <div class="rp-grid">
+    <div class="rp-grid solo">
     <article class="rp-doc" aria-label="Report">
-    <nav class="rp-nav small" aria-label="Report navigation"><a href={"/t/#{@tid}"}>← Topic</a><span class="rp-pos"> · {@nav.i} of {@nav.n}</span><a :if={@nav.prev} class="rp-pn" href={"/n/#{@nav.prev}/report"} title="previous report" aria-label="previous report">‹</a><span :if={!@nav.prev} class="rp-pn off" aria-hidden="true">‹</span><a :if={@nav.next} class="rp-pn" href={"/n/#{@nav.next}/report"} title="next report" aria-label="next report">›</a><span :if={!@nav.next} class="rp-pn off" aria-hidden="true">›</span><span class="grow"></span><a href={"/n/#{@nid}"}>transcript</a><span aria-hidden="true"> · </span><a href="#rp-chat">chat</a></nav>
+    <nav class="rp-nav small" aria-label="Report navigation"><a href={"/t/#{@tid}"}>← Topic</a><span class="rp-pos"> · {@nav.i} of {@nav.n}</span><a :if={@nav.prev} class="rp-pn" href={"/n/#{@nav.prev}/report"} title="previous report" aria-label="previous report">‹</a><span :if={!@nav.prev} class="rp-pn off" aria-hidden="true">‹</span><a :if={@nav.next} class="rp-pn" href={"/n/#{@nav.next}/report"} title="next report" aria-label="next report">›</a><span :if={!@nav.next} class="rp-pn off" aria-hidden="true">›</span><span class="grow"></span><a href={"/n/#{@nid}"}>chat</a></nav>
     <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
     <.body report_raw={@report} tab={@tab} tname={@tname} m={@m} hist={@hist} tid={@tid} needs_error={@needs_error} s={@s} name={@name} nid={@nid} view={@view} filter={@filter} cap={@cap} depth={@depth} drawer={@drawer} ev={@ev} exp={@exp} rowsopen={@rows} figs_all={@figs_all} />
-    <details class="rp-foot small"><summary>What agents see · what is measured</summary>
-    <p>Agents see this report as an outline: block ids and one-line gists, at most ~400 tokens, after each <code>report_update</code> and after a compaction. They never re-read the whole page.</p>
-    <p>Measured passively, never shown inside a report: how long the page was visible, whether “more” was opened, evidence opens per claim, the default page height, and ask → answer time. Weekly counts are on <a href="/metrics/view">Hub health</a>.</p></details>
     </article>
-    <aside class="rp-chat" id="rp-chat" aria-label={"Chat with #{@name}"}><.chatbox chat={@chat} name={@name} rev={(@m && @m.rev) || 1} /><p :if={@send_error} class="small err">{@send_error}</p></aside>
     </div></div>
     <.popup seq={pseq(assigns)} pop={@pop} rows={@rows} />
     <.diff_dlg diff={@diff} />
@@ -244,7 +244,7 @@ defmodule PoliankaWeb.ReportLive do
     <p class="rp-crumb">{@tname}{if @m.mode, do: " · #{@m.mode}"}</p>
     <h1 class="rp-title">{@m.title}</h1>
     <p class="rp-state"><b class={"rp-st st-#{@st}"} title={st_label(@st)}>{@m.state}</b>{if @m.subtitle && !@m.fallback && String.trim(@m.subtitle) != String.trim(to_string(@m.title)), do: @m.subtitle}</p>
-    <p class="rp-meta rp-asked"><span :if={@m[:task]}>Asked{if Model.et(@m.task.at), do: " #{Model.et(@m.task.at)}"}: <span class="rp-task">{@m.task.text}</span> · </span><span :if={Model.et(@m.as_of)}>as of <time datetime={@m.as_of}>{Model.et(@m.as_of)} ET</time> · </span>{if @m.fallback, do: "no living report", else: "v#{@m.rev}"} · ${:erlang.float_to_binary((@m.cost || 0) / 1, decimals: 2)} spent{if @m.confidence, do: " · confidence #{@m.confidence}"}<%= if @m.n_revs > 1 do %> · <button type="button" class="rp-link" phx-click="hist" aria-expanded={to_string(@hist != nil)}>history</button><% end %></p>
+    <p class="rp-meta rp-asked"><span :if={@m[:task]}>Asked{if Model.et(@m.task.at), do: " #{Model.et(@m.task.at)}"}: <span class="rp-task">{@m.task.text}</span> · </span><span :if={Model.et(@m.as_of)}>as of <time datetime={@m.as_of}>{Model.et(@m.as_of)} ET</time> · </span>{if !@m.fallback, do: "v#{@m.rev}"}{if @m.confidence, do: " · confidence #{@m.confidence}"}<%= if @m.n_revs > 1 do %> · <button type="button" class="rp-link" phx-click="hist" aria-expanded={to_string(@hist != nil)}>history</button><% end %></p>
     <.history :if={@hist} h={Model.rev_model(@m.revisions, @hist)} />
     <nav :if={@tabs} class="rp-tabs" role="tablist" aria-label="Report views">
     <button :for={{t, l, n} <- [{"research", "Research", @n_cl > 0 && plural(@n_cl, "claim")}, {"dev", "Development", @n_cm > 0 && plural(@n_cm, "commit")}]} :if={t == "research" or @has_dev} type="button" role="tab" id={"rp-tab-#{t}"} class={@tab == t && "on"} aria-selected={to_string(@tab == t)} phx-click="tab" phx-value-t={t}>{l}<span :if={n} class="n">{n}</span></button>
@@ -257,6 +257,7 @@ defmodule PoliankaWeb.ReportLive do
     <.claims :if={Map.get(@m, :cl, []) != []} cl={@m.cl} />
     <div :if={@m.notdone != []} class="rp-dl" id="rp-notchecked"><div class="rp-k">Not checked</div><div :for={x <- @m.notdone} class="dl-row"><span class="dl-g rp-amber" aria-hidden="true">○</span>{if is_map(x), do: x["text"] || cell(x), else: x}</div></div>
     <.footblocks :if={Map.get(@m, :footer)} f={@m.footer} part="choices" />
+    <details :if={@m.feed != [] or @m.pinned != [] or @strip != [] or @m.more != []} class="rp-older" id="rp-older"><summary class="rp-k">Posts and earlier report blocks · {plural(@m.n_feed_posts, "post")}{if @m.n_feed_reports > 0, do: " · #{plural(@m.n_feed_reports, "report")}"} <span class="rp-chev">›</span></summary>
     <p class="rp-fsub">{plural(@m.n_feed_posts, "post")}{if @m.n_feed_reports > 0, do: " · #{plural(@m.n_feed_reports, "report")}"}{if @m.fallback, do: " · hub-listed: #{plural(length(@m.asks), "ask")} · #{plural(length(@m.actions), "action")} · #{plural(length(@m.reported), "report")}"}<%= if @m.now && @live do %> · <span class={Model.any_chg?(@m, ["now"]) && "rp-chg"}>now: {@m.now.doing || "—"}{if @m.now.next, do: " · next: #{@m.now.next}"}</span><% end %></p>
     <section :if={@m.pinned != []} class="rp-keyres f-pins" aria-label="Key results"><div class="f-tl"><.pinrow :for={it <- @m.pinned} it={it} /></div></section>
     <section :if={@strip != []} class={["rp-b rp-figs", Model.any_chg?(@m, ["figure"]) && "rp-chg", @figs_all && "all"]} aria-label="Figures">
@@ -270,8 +271,6 @@ defmodule PoliankaWeb.ReportLive do
     <div class="f-empty" hidden={@any > 0 or @m.feed == []}>No items match this filter.</div>
     </section>
     <% end %>
-    <% end %>
-    <.footblocks :if={Map.get(@m, :footer)} f={@m.footer} part={if @tab == "research", do: "rest", else: "all"} />
     <%= if @m.more != [] do %>
     <div class="rp-morerow f-proc small"><button type="button" class="rp-link rp-more" phx-click="more" aria-expanded={to_string(@depth >= 2)}>{if @depth >= 2, do: "▾", else: "▸"} more</button><button :for={x <- @m.more} type="button" class={["f-chip", x.amber && "rp-amber", @drawer == x.id && "on"]} phx-click="drawer" phx-value-id={x.id} aria-expanded={to_string(@drawer == x.id)}>{x.label}{if x.n, do: " #{x.n}"}</button><button :if={@m.n_revs > 1} type="button" class={["f-chip", @hist && "on"]} phx-click="hist" aria-expanded={to_string(@hist != nil)}>history {@m.n_revs}</button></div>
     <div class={["rp-morebody", @drawer && "dr-mode"]} id="rp-morebody">
@@ -286,6 +285,9 @@ defmodule PoliankaWeb.ReportLive do
     <section :if={@m.decisions != []} class={sect(@drawer, "open")} id="rp-s-open"><div class="rp-k">Decisions</div><div :for={d <- @m.decisions} class={["rp-dec", d[:chg] && "rp-chg"]}><p :if={d.status == "open"}><a href="/inbox" class="ptr-a">→ decision · {d.title}</a> <span class="muted small">· in Needs you</span></p><p :if={d.status != "open"} class="muted">✓ decided · {d.title}</p></div></section>
     </div>
     <% end %>
+    </details>
+    <% end %>
+    <.footblocks :if={Map.get(@m, :footer)} f={@m.footer} part={if @tab == "research", do: "rest", else: "all"} />
     </div>
     """
   end
