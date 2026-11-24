@@ -263,7 +263,12 @@ defmodule Polianka.Core.ToolHandler.Tools do
               truthy?(a["cancel"]) and ctx[:actor] == "human" -> cancel_proposal(ctx, prop, "cancelled")
               truthy?(a["start"]) and ctx[:actor] != "human" -> {:error, "hub_spawn: not_started: only Lili starts a session (the start card for #{name} is with her)"}
               truthy?(a["start"]) -> launch(ctx, a, plan, name, prop)
-              true -> propose(ctx, a, plan, name, prop, nil)
+              true ->
+                try do
+                  propose(ctx, a, plan, name, prop, nil)
+                catch
+                  {:task_edit, old} -> {:error, "hub_spawn: task_edits old text must match the waiting task exactly once: #{inspect(String.slice(old, 0, 80))}"}
+                end
             end
 
           nil ->
@@ -2158,9 +2163,20 @@ defmodule Polianka.Core.ToolHandler.Tools do
     {id, ev(ctx, n, "ask.created", ask, ask["takeaway"])}
   end
 
+  defp apply_task_edits(task, edits) do
+    Enum.reduce(edits, task, fn e, acc ->
+      old = to_string(e["old"] || ""); new = to_string(e["new"] || "")
+      case String.split(acc, old) do
+        [x, y] when old != "" -> x <> new <> y
+        _ -> throw({:task_edit, old})
+      end
+    end)
+  end
+
   defp propose(ctx, a, plan, name, prev, reasons) do
     # a revision names only what changes (often just access): the rest, the task above all, carries over
     # from the open version, else the started session has no task card and never gets a first turn
+    a = if prev && is_list(a["task_edits"]) && blank?(a["task"]), do: Map.put(a, "task", apply_task_edits(g(g(prev, "body") || %{}, "task_md") || "", a["task_edits"])), else: a
     body = proposal_body(a, plan, name)
     body = if prev, do: Map.merge(g(prev, "body") || %{}, body, fn _, old, new -> if new in [nil, ""], do: old, else: new end), else: body
     pid = (prev && prev["id"]) || oid(ctx, "p")

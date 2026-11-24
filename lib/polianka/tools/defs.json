@@ -1057,7 +1057,7 @@
   {
    "name": "hub_spawn",
    "label": "Spawn session",
-   "description": "Start a child session for substantial independent work: readable slug name, precise task, done_when. context: fresh (default; the card carries ledger + policies) | fork (only if it needs this conversation). mode: research|ops|build|studio (default: yours; only the manager starts build sessions). access: the narrowest fit (default: the mode's template). Beyond your own access it is a proposal (v1), not a session, until Lili starts it. To revise a waiting proposal call hub_spawn again with the same name: every field (task, model, thinking, mode, access, done_when, title) is revisable. Send only the fields that change; unset fields keep their value, the card shows the diff, and Start runs the latest version. Its report arrives as a message; never poll.",
+   "description": "Start a child session for substantial independent work: readable slug name, precise task, done_when. context: fresh (default; the card carries ledger + policies) | fork (only if it needs this conversation). mode: research|ops|build|studio (default: yours; only the manager starts build sessions). access: the narrowest fit (default: the mode's template). Beyond your own access it is a proposal (v1), not a session, until Lili starts it. To revise a waiting proposal call hub_spawn again with the same name: every field (task, model, thinking, mode, access, done_when, title) is revisable. Send only the fields that change; unset fields keep their value and Start runs the latest version. To change part of the task send task_edits instead of rewriting it. Its report arrives as a message; never poll.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -1070,6 +1070,25 @@
      "task": {
       "type": "string",
       "description": "required for a new name; optional when revising a waiting proposal"
+     },
+     "task_edits": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "old": {
+         "type": "string"
+        },
+        "new": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "old",
+        "new"
+       ]
+      },
+      "description": "revising only: exact replacements applied in order to the waiting proposal's task (each old must match once); instead of resending task"
      },
      "model": {
       "type": "string",
