@@ -205,10 +205,11 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert_receive {:act, :abort, "n1"}
   end
 
-  test "working composer: status line states the keys, Steer + After turn, queued chip edits back", %{conn: conn} do
+  test "working composer: status line without key hints, Steer + After turn, queued chip edits back", %{conn: conn} do
     :persistent_term.put({StubRead, :status}, "working")
     {:ok, lv, html} = live(conn, "/n/n1")
-    assert html =~ ~s(id="cstat-n1") and html =~ "steers now" and html =~ "waits for the turn" and html =~ "Esc</kbd> stops"
+    assert html =~ ~s(id="cstat-n1") and html =~ "Working"
+    refute html =~ "steers now"
     assert has_element?(lv, "[data-send]", "Steer") and has_element?(lv, "[data-later]", "After turn")
     refute html =~ "Follow-up" or html =~ "cachehit"
     lv |> form("#composer-n1", %{"text" => "later"}) |> render_submit(%{"as" => "follow_up", "idem" => "k-9"})
