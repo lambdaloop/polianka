@@ -3167,3 +3167,6 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
   .citem .f-card.rm>.ci-bd,.rp-cls .cl>.cb{grid-column:1;grid-row:2}
   .citem .f-card.rm .p-car .pc-t:only-child,.citem .f-card.rm .p-car .pc-t:only-child img,.rp-cls .cl .cf img,.rp-cls .cl .cf video{width:100%}
 }
+
+/* Claim cards show their full text by default (no 2-line clamp) */
+.f-card .f-txt{display:block;-webkit-line-clamp:unset;overflow:visible}.f-card .f-txt p,.f-card .f-txt ul,.f-card .f-txt ol{display:block;margin:0 0 6px}.f-card .f-txt ul,.f-card .f-txt ol{padding-left:18px}.f-card .f-txt li{display:list-item}.f-card .f-txt li::after{content:none}.f-card .f-txt>:last-child{margin-bottom:0}
