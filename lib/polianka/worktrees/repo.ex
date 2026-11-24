@@ -58,6 +58,11 @@ defmodule Polianka.Worktrees.Repo do
       done_order: :queue.new(),
       notify: %{},
       pending_spawns: [],
+      # spawns answered synchronously from a spare: id => caller, so a slow lane can turn the
+      # answer into {:pending, handle} instead of letting the caller's call time out
+      sync: %{},
+      converted: %{},
+      sync_ms: Keyword.get(opts, :sync_ms, 5_000),
       seq: 0
     }
 
@@ -92,12 +97,21 @@ defmodule Polianka.Worktrees.Repo do
     base = base || st.tip
 
     cond do
+      # a retry of a spawn that already finished (its caller timed out or crashed before the
+      # answer): same dest and branch, answer with the existing lease instead of failing
+      l = File.exists?(dest) && st.leases[dest] ->
+        if l.branch == branch and l.commit == base do
+          {:reply, {:ok, %{path: dest, branch: branch, commit: base, from_spare: false}}, st}
+        else
+          {:reply, {:error, :dest_exists}, st}
+        end
+
       File.exists?(dest) ->
         {:reply, {:error, :dest_exists}, st}
 
       spare = ready_spare(st, base) ->
         st = put_in(st.spares[spare].state, :taken)
-        req = %{dest: dest, branch: branch, commit: base, owner: owner, from: from, handle: nil}
+        {req, st} = sync_req(st, %{dest: dest, branch: branch, commit: base, owner: owner, from: from, handle: nil})
         # refill right away (taken spares do not count as live), behind the take in the lane
         {:noreply, st |> enqueue(:high, take_spare_fun(st, spare, req), {:spawn_moved, spare, req}) |> maintain()}
 
@@ -107,7 +121,7 @@ defmodule Polianka.Worktrees.Repo do
       spare = base != st.tip && any_ready_spare(st) ->
         if not upcoming_spare?(st, base), do: send(self(), :poll)
         st = put_in(st.spares[spare].state, :taken)
-        req = %{dest: dest, branch: branch, commit: base, owner: owner, from: from, handle: nil, reset: true}
+        {req, st} = sync_req(st, %{dest: dest, branch: branch, commit: base, owner: owner, from: from, handle: nil, reset: true})
         {:noreply, st |> enqueue(:high, take_spare_fun(st, spare, req), {:spawn_moved, spare, req}) |> maintain()}
 
       upcoming_spare?(st, base) ->
@@ -216,6 +230,18 @@ defmodule Polianka.Worktrees.Repo do
 
       nil ->
         {:noreply, st}
+    end
+  end
+
+  def handle_info({:sync_slow, id}, st) do
+    case Map.pop(st.sync, id) do
+      {nil, _} ->
+        {:noreply, st}
+
+      {from, sync} ->
+        {handle, st} = new_handle(%{st | sync: sync}, from)
+        GenServer.reply(from, {:pending, handle})
+        {:noreply, %{st | converted: Map.put(st.converted, id, handle)}}
     end
   end
 
@@ -533,6 +559,24 @@ defmodule Polianka.Worktrees.Repo do
   defp new_handle(st, {pid, _}) do
     h = "wt-" <> Integer.to_string(System.unique_integer([:positive]))
     {h, put_in(st.notify[h], pid)}
+  end
+
+  # Register a caller waiting synchronously on a spare take. After sync_ms the lane is judged
+  # busy (git on a slow disk, other jobs ahead) and the caller gets {:pending, handle} to await.
+  defp sync_req(st, %{from: from} = req) do
+    id = System.unique_integer([:positive])
+    if st.sync_ms > 0, do: Process.send_after(self(), {:sync_slow, id}, st.sync_ms)
+    {Map.put(req, :id, id), %{st | sync: Map.put(st.sync, id, from)}}
+  end
+
+  defp reply_req(st, %{id: id}, res) when is_map_key(st.converted, id) do
+    {handle, converted} = Map.pop(st.converted, id)
+    finish(%{st | converted: converted}, handle, res)
+  end
+
+  defp reply_req(st, %{id: id, from: from}, res) when from != nil do
+    GenServer.reply(from, res)
+    %{st | sync: Map.delete(st.sync, id)}
   end
 
   defp reply_req(st, %{from: from}, res) when from != nil, do: GenServer.reply(from, res) && st

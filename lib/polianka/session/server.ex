@@ -286,7 +286,12 @@ defmodule Polianka.Session.Server do
       if wait > 0, do: Process.sleep(wait)
       connect(%{args | deadline: args.deadline + wait}, conn, me)
     end)
-    {:keep_state, %{d | task: task, backoff_ms: 0}, [{:state_timeout, d.connect_ms + wait, :connect_deadline}]}
+    Process.put(:connect_step, {:start, now()})
+    # Progress, not a flat deadline: every finished connect step (daemon ready, handshake...) re-arms the
+    # stall timer, so a connect that is slow but moving is never killed and restarted from scratch (which
+    # threw its progress away and looped forever on a busy host). The state timeout is the hard cap.
+    {:keep_state, %{d | task: task, backoff_ms: 0},
+     [{:state_timeout, d.connect_ms * 4 + wait, :connect_deadline}, {{:timeout, :connect_stall}, d.connect_ms + wait, :stall}]}
   end
 
   # audit R7: errored is not terminal. A transient cause (restart budget, daemon start failures)
@@ -366,8 +371,30 @@ defmodule Polianka.Session.Server do
 
   def handle_event(:state_timeout, :connect_deadline, :connecting, d) do
     if d.task, do: Task.Supervisor.terminate_child(Polianka.Tasks, d.task.pid)
+    Logger.warning("session #{d.id}: connect hard cap hit after step #{inspect(elem(Process.get(:connect_step, {:none, 0}), 0))}")
     connect_errored(%{d | task: nil}, :connect_timeout)
   end
+
+  # no connect step finished for connect_ms: the task is stuck
+  def handle_event({:timeout, :connect_stall}, :stall, :connecting, d) do
+    if d.task, do: Task.Supervisor.terminate_child(Polianka.Tasks, d.task.pid)
+    {step, _} = Process.get(:connect_step, {:none, 0})
+    Logger.warning("session #{d.id}: connect stalled for #{d.connect_ms} ms after step #{inspect(step)}")
+    connect_errored(%{d | task: nil}, :connect_timeout)
+  end
+
+  def handle_event({:timeout, :connect_stall}, :stall, _st, _d), do: :keep_state_and_data
+
+  # a connect step finished: log its duration, re-arm the stall timer
+  def handle_event(:info, {:connect_step, step}, :connecting, d) do
+    {prev, t0} = Process.get(:connect_step, {:start, now()})
+    ms = now() - t0
+    Process.put(:connect_step, {step, now()})
+    if ms > 2_000, do: Logger.warning("session #{d.id}: connect step #{prev} took #{ms} ms"), else: Logger.debug("session #{d.id}: connect step #{prev} took #{ms} ms")
+    {:keep_state_and_data, [{{:timeout, :connect_stall}, d.connect_ms, :stall}]}
+  end
+
+  def handle_event(:info, {:connect_step, _}, _st, _d), do: :keep_state_and_data
 
   # ------------------------------------------------------------ calls
 
@@ -809,7 +836,7 @@ defmodule Polianka.Session.Server do
 
   defp connect_args(d) do
     %{id: d.id, home: d.home, run: d.run, cwd: d.cwd, jcode_bin: Daemon.configured_bin(d.jcode_bin), jsid: d.jsid,
-      client: d.client, policy: d.policy, role: d.role, deadline: now() + d.connect_ms - 500,
+      client: d.client, policy: d.policy, role: d.role, deadline: now() + d.connect_ms - 500, connect_ms: d.connect_ms,
       owner_token: owner_token(d.home), sandbox: d.sandbox,
       # a child owns its run dir: a live daemon with a stale sandbox spec is relaunched (Daemon.stale_sandbox/1)
       respec: to_string(d.role) not in ["manager", "root"]}
@@ -836,7 +863,10 @@ defmodule Polianka.Session.Server do
   def connect(a, conn, owner) do
     case if(sandbox_refused?(a[:role], a[:sandbox]), do: :sandbox_required, else: Daemon.ensure(Map.to_list(a))) do
       {:ok, how} ->
-        opts = [socket: Daemon.paths(a.run).api, deadline: a.deadline, jsid: a.jsid, cwd: a.cwd,
+        # the daemon is up: the handshake gets its own full window, not what the launch left over
+        if is_pid(owner), do: send(owner, {:connect_step, :daemon})
+        deadline = if a[:connect_ms], do: max(a.deadline, now() + a.connect_ms - 500), else: a.deadline
+        opts = [socket: Daemon.paths(a.run).api, deadline: deadline, jsid: a.jsid, cwd: a.cwd,
                 tools: tools(a.policy, a[:role], a[:sandbox] != nil), owner_token: a.owner_token, client: a.client,
                 prev_tools: read_tools(a.home, a.id)]
         with {:ok, sock, info} <- Conn.handshake(opts),
@@ -858,10 +888,14 @@ defmodule Polianka.Session.Server do
   # launches the new binary and reattaches by jsid with the same tools.
   defp maybe_swap(d, actions) do
     bin = Daemon.configured_bin(d.jcode_bin)
-    quiet = MapSet.size(d.bg) == 0 and :queue.is_empty(d.follow_ups) and :queue.is_empty(d.accept_q) and d.ask == nil and
-              not live_swarm?(d) and Daemon.child_procs(d.run) == []
+    # cheap checks first: the /proc scan (child_procs) and the swarm file read only run for a daemon
+    # that is already known to be stale, not on every 5 s tick of every idle session
+    quiet = fn ->
+      MapSet.size(d.bg) == 0 and :queue.is_empty(d.follow_ups) and :queue.is_empty(d.accept_q) and d.ask == nil and
+        not live_swarm?(d) and Daemon.child_procs(d.run) == []
+    end
     # a kernel, background job or server the session started still runs in this daemon: keep it
-    if quiet and d.jsid != nil and Daemon.stale_bin?(d.run, bin) do
+    if d.jsid != nil and Daemon.stale_bin?(d.run, bin) and quiet.() do
       Logger.info("session #{d.id}: jcode binary changed (#{bin}), replacing idle daemon")
       Metrics.event(d.id, :binary_swap, %{bin: bin, from: Daemon.launched_bin_id(d.run), to: Daemon.bin_id(bin)})
       :ok = Conn.detach(d.conn)

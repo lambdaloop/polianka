@@ -69,6 +69,29 @@ defmodule Polianka.Jcode.DaemonTest do
     assert Daemon.bridge_running?(run)
   end
 
+  test "burst: 5 sessions launch at once and each is ready within seconds", %{run: run} do
+    runs = for i <- 1..5, do: Path.join(run, "r#{i}")
+    for r <- runs, do: File.mkdir_p!(r)
+    bin = fake_bin(run)
+    on_exit(fn -> for r <- runs, do: Daemon.kill_procs(r, "KILL") end)
+
+    # the fake bridge takes 300 ms itself: everything above that is the hub's own overhead
+    times =
+      runs
+      |> Enum.map(fn r ->
+        Task.async(fn ->
+          t0 = System.monotonic_time(:millisecond)
+          res = Daemon.ensure(run: r, home: r, jcode_bin: bin)
+          {res, System.monotonic_time(:millisecond) - t0}
+        end)
+      end)
+      |> Enum.map(&Task.await(&1, 60_000))
+
+    assert Enum.all?(times, &match?({{:ok, :launched}, _}, &1)), inspect(times)
+    ms = Enum.map(times, &elem(&1, 1))
+    assert Enum.max(ms) < 10_000, "burst of 5 launches: #{inspect(ms)} ms"
+  end
+
   test "when only the bridge died the live server is kept", %{run: run} do
     bin = fake_bin(run)
     main = Daemon.paths(run).main

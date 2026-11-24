@@ -103,4 +103,23 @@ defmodule Polianka.Tools.WorktreeFixesTest do
     assert {:ok, _} = File.read_link(tar)
     assert File.read!(tar) == "t"
   end
+
+  test "async seeding returns at once and a task fills the homes", %{base: base} do
+    run = Path.join(base, "arun")
+    env = Map.new(Daemon.tool_home_env(run))
+    mix = Path.join(base, "amix")
+    hex = Path.join(base, "ahex")
+    File.mkdir_p!(Path.join(mix, "archives"))
+    File.write!(Path.join(mix, "archives/hex.ez"), "h")
+    File.mkdir_p!(Path.join(hex, "packages/hexpm"))
+    for i <- 1..200, do: File.write!(Path.join(hex, "packages/hexpm/p#{i}.tar"), "t")
+    ms = Daemon.seed_tool_homes(run, %{"MIX_HOME" => mix, "HEX_HOME" => hex}, :async)
+    assert ms < 500
+    ready = fn -> File.exists?(Path.join(env["HEX_HOME"], ".seeded")) end
+    Enum.find(1..100, fn _ -> ready.() || (Process.sleep(100); false) end)
+    assert ready.()
+    assert File.read!(Path.join(env["MIX_HOME"], "archives/hex.ez")) == "h"
+    assert File.read!(Path.join(env["HEX_HOME"], "packages/hexpm/p200.tar")) == "t"
+    refute File.exists?(env["MIX_HOME"] <> ".seeding")
+  end
 end

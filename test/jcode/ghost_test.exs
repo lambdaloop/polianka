@@ -75,6 +75,48 @@ defmodule Polianka.Jcode.GhostTest do
     assert File.exists?("/proc/#{ours}")
   end
 
+  test "a listener named by the pid file is ours even without the run env (no environ scan needed)" do
+    run = tmp()
+    main = Daemon.paths(run).main
+    pid = listen(main, [{~c"JCODE_RUNTIME_DIR", false}])
+    refute pid in Daemon.procs(run)
+    assert Daemon.ghost?(run)
+    File.write!(Daemon.paths(run).pid, pid <> "\n")
+    refute Daemon.ghost?(run)
+    assert Daemon.kill_ghosts(run) == []
+    assert File.exists?("/proc/#{pid}") and not zombie?(pid)
+  end
+
+  test "a listener below the pid-file process (a wrapper shell) is ours" do
+    run = tmp()
+    main = Daemon.paths(run).main
+    py = System.find_executable("python3") || flunk("python3 needed")
+    sh = System.find_executable("sh")
+    code = "import socket,time,sys;import os;os.path.exists(sys.argv[1]) and os.unlink(sys.argv[1]);s=socket.socket(socket.AF_UNIX);s.bind(sys.argv[1]);s.listen(4);time.sleep(60)"
+    port = Port.open({:spawn_executable, sh}, [:binary, args: ["-c", "#{py} -c '#{code}' #{main} & wait"]])
+    {:os_pid, wrapper} = Port.info(port, :os_pid)
+    on_exit(fn ->
+      System.cmd("pkill", ["-KILL", "-P", "#{wrapper}"], stderr_to_stdout: true)
+      System.cmd("kill", ["-KILL", "#{wrapper}"], stderr_to_stdout: true)
+    end)
+    wait_until(fn -> Daemon.listen_inodes(main) != [] end)
+    File.write!(Daemon.paths(run).pid, "#{wrapper}")
+    refute Daemon.ghost?(run)
+    assert Daemon.kill_ghosts(run) == []
+  end
+
+  test "a foreign listener is still a ghost when the pid file names another live process" do
+    run = tmp()
+    main = Daemon.paths(run).main
+    ghost = listen(main, [{~c"JCODE_RUNTIME_DIR", false}])
+    other = Port.open({:spawn_executable, System.find_executable("sleep")}, [:binary, args: ["60"]])
+    {:os_pid, other_pid} = Port.info(other, :os_pid)
+    on_exit(fn -> System.cmd("kill", ["-KILL", "#{other_pid}"], stderr_to_stdout: true) end)
+    File.write!(Daemon.paths(run).pid, "#{other_pid}")
+    assert Daemon.ghost?(run)
+    assert Daemon.kill_ghosts(run, term_ms: 2000) == [ghost]
+  end
+
   defp zombie?(pid) do
     case File.read("/proc/#{pid}/stat") do
       {:ok, s} -> s |> String.split(")") |> List.last() |> String.split() |> hd() == "Z"
