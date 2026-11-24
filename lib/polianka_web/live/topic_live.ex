@@ -7,6 +7,7 @@ defmodule PoliankaWeb.TopicLive do
   alias PoliankaWeb.TopicLive.{Overview, ThreadDesc, ThreadThemes, Threads}
 
   @page 50
+  @ov_tick_ms 120_000
 
   @impl true
   def mount(params, session, socket) do
@@ -22,7 +23,10 @@ defmodule PoliankaWeb.TopicLive do
   end
 
   defp mount_overview(tid, socket) do
-    if connected?(socket), do: Pages.subscribe("topic:" <> tid)
+    if connected?(socket) do
+      Pages.subscribe("topic:" <> tid)
+      Process.send_after(self(), :ov_tick, @ov_tick_ms)
+    end
 
     socket =
       socket
@@ -140,8 +144,16 @@ defmodule PoliankaWeb.TopicLive do
     {:noreply, assign(socket, online: online?(socket.assigns.tid, g(socket.assigns.topic, :topic)), stale: stale_of(socket.assigns.topic))}
   end
 
-  def handle_info({:thread_desc, name, text}, %{assigns: %{ov: %{threads: ths} = ov}} = socket) when is_list(ths) do
-    ths = Enum.map(ths, fn th -> if to_string(th[:name]) == name, do: Map.put(th, :desc, text), else: th end)
+  # Keep titles and descriptions current while the page stays open: re-read the Overview every couple of minutes.
+  def handle_info(:ov_tick, socket) do
+    Process.send_after(self(), :ov_tick, @ov_tick_ms)
+    {:noreply, if(socket.assigns[:ov_pending], do: socket, else: load_ov(socket))}
+  end
+
+  def handle_info({:thread_desc, name, text}, socket), do: handle_info({:thread_desc, name, text, nil}, socket)
+
+  def handle_info({:thread_desc, name, text, title}, %{assigns: %{ov: %{threads: ths} = ov}} = socket) when is_list(ths) do
+    ths = Enum.map(ths, fn th -> if to_string(th[:name]) == name, do: th |> Map.put(:desc, text) |> Map.put(:title, title || th[:title]), else: th end)
     ov = %{ov | threads: ths}
     ThreadDesc.put_ov(socket.assigns.tid, ov)
     {:noreply, assign(socket, :ov, ov)}
@@ -410,7 +422,7 @@ defmodule PoliankaWeb.TopicLive do
       <section :if={ths = (@ov || !@ov_pending) && threads_of(@ov, @topic)} class="ov-threads tc-a" id="threads" aria-label="Threads">
         <div class="ov-sec">Threads <span>· last change first</span></div>
         <div :for={th <- moving(ths)} class={["ov-th", th.answer && "key"]} data-key={th.id} style={"--h:#{:erlang.phash2(th.name, 12) * 30}"}>
-          <div class="tt"><a class="nm" href={"/n/#{th[:link] || th.id}/report"}>{th.name}</a><span class="s">{ago(th.at)}</span></div>
+          <div class="tt"><a class="nm" href={"/n/#{th[:link] || th.id}/report"}>{th[:title] || th.name}</a><span class="s">{ago(th.at)}</span></div>
           <p :if={th[:desc]} class="ov-tdesc">{th.desc}</p>
           <a :if={!th[:desc] && th.answer} class="ans" href={"/r/#{th.answer.id}"}>{th.answer.text}</a>
           <div class="ss">

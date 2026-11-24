@@ -18,6 +18,20 @@ defmodule PoliankaWeb.TopicLive.ThreadDescTest do
     assert ThreadDesc.describe(@th, models: []) == nil
   end
 
+  test "real overview claim rows (takeaway, cl.title) feed the hash and the model input" do
+    row = fn tk -> %{id: "r1", takeaway: tk, cl: %{title: "T", state: "current"}} end
+    th = %{name: "X", sessions: [%{name: "a", status: "done"}], claims: [row.("Cold load 244 ms")]}
+    refute ThreadDesc.hash(th) == ThreadDesc.hash(%{th | claims: [row.("Cold load 244 ms"), row.("New finding")]})
+    assert ThreadDesc.input(th) =~ "Cold load 244 ms"
+    assert ThreadDesc.input(%{th | claims: [%{id: "r2", cl: %{title: "Only title"}}]}) =~ "Only title"
+  end
+
+  test "parse_out splits the title line from the description" do
+    assert {"Overview thread freshness", "Threads now refresh."} = ThreadDesc.parse_out("TITLE: Overview thread freshness.\nThreads now refresh.")
+    assert {nil, "Just text here."} = ThreadDesc.parse_out("Just text here.")
+    assert nil == ThreadDesc.parse_out("  ")
+  end
+
   test "ensure is a no-op in tests and attach adds nil desc" do
     assert ThreadDesc.ensure("t_none", [@th]) == :ok
     assert [%{desc: nil}] = ThreadDesc.attach([@th], "t_none_#{System.unique_integer([:positive])}")
@@ -32,6 +46,12 @@ defmodule PoliankaWeb.TopicLive.ThreadDescStableTest do
     old = %{threads: [%{name: "A", desc: "shown"}, %{name: "B", desc: nil}]}
     new = %{threads: [%{name: "A", desc: nil}, %{name: "B", desc: "fresh"}]}
     assert %{threads: [%{desc: "shown"}, %{desc: "fresh"}]} = ThreadDesc.keep_shown(new, old)
+  end
+
+  test "keep_shown also keeps a shown title" do
+    old = %{threads: [%{name: "A", desc: "d", title: "Shown title"}]}
+    new = %{threads: [%{name: "A", desc: nil, title: nil}]}
+    assert %{threads: [%{title: "Shown title", desc: "d"}]} = ThreadDesc.keep_shown(new, old)
   end
 
   test "cached overview round-trips for first paint" do
