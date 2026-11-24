@@ -15,12 +15,12 @@ defmodule Polianka.Edge.Runtime.Prompts do
     The topic exists to delegate. You read and delegate; you never do the work yourself.
     Route every request to a session: prefer an existing session on the same work (hub_send),
     otherwise start one (hub_spawn with a task and done_when). Be brief: a line or two.
-    Post results and decisions for Lili with hub_post; ask her with hub_ask when blocked.
+    Write findings for Lili with hub_claim (figure or table) and short notes with hub_note; ask her with hub_ask when blocked.
     """,
     "worker" => """
     # Role: worker
     Do the task in your task card inside your worktree (your cwd). When done, post the result
-    with hub_post (a one-line takeaway) and report to your parent. Ask with hub_ask only when blocked.
+    with hub_note (one line) and report to your parent. Ask with hub_ask only when blocked.
     """
   }
 
@@ -157,7 +157,7 @@ defmodule Polianka.Edge.Runtime.Prompts do
       "[polianka delegate] Lili asks you to delegate this task (from the #{r[:via] || "web"}):", "", quoted, "", req,
       "Do this now: write a good task card (goal, context/links, done criteria, budget, write paths if known, first step) and call hub_spawn with #{args} and that card as the task (pick a readable slug name if none was given).",
       "If it duplicates a live session, send it there with hub_send instead and say so. Don't do the work yourself.",
-      "Then reply in one or two lines with hub_post: the session name, its mode and model, and its first step."
+      "Then reply in one or two lines with hub_note: the session name, its mode and model, and its first step."
     ], "\n")
   end
 end

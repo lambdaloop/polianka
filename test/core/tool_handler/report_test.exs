@@ -51,6 +51,17 @@ defmodule Polianka.Core.ToolHandler.ReportTest do
     assert m2 =~ "at most 3"
   end
 
+  test "answer names up to 3 of your claims and is stored as the doc answer; [] clears it" do
+    own = %{posts: MapSet.new(), results: MapSet.new(["r_1", "r_2"])}
+    assert {:error, m} = Report.update(nil, "s", %{"answer" => ~w(r_1 r_2 r_3 r_4)}, own, "t")
+    assert m =~ "answer names at most 3"
+    assert {:ok, r} = Report.update(nil, "s", %{"answer" => ["r_1"]}, own, "t")
+    assert r.doc["answer"] == ["r_1"]
+    assert r.diff_line =~ "answer cites 1"
+    assert {:ok, r2} = Report.update(r.doc, "s", %{"answer" => []}, own, "t")
+    refute Map.has_key?(r2.doc, "answer")
+  end
+
   test "more than 12 blocks fold the oldest text blocks into history" do
     doc = %{"rev" => 1, "blocks" => for(i <- 1..12, do: %{"id" => "text-#{i}", "kind" => "text", "md" => "x", "rev" => 1}), "folded" => []}
     assert {:ok, r} = Report.update(doc, "s", %{"body" => "new"}, @none, "t")

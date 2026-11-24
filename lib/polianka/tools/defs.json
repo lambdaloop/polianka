@@ -77,7 +77,9 @@
    "hub_delegate",
    "hub_git",
    "intent_begin",
-   "intent_end"
+   "intent_end",
+   "hub_claim",
+   "hub_note"
   ],
   "thread": [
    "hub_post",
@@ -106,7 +108,9 @@
    "intent_begin",
    "intent_end",
    "hub_worktree",
-   "hub_suggest"
+   "hub_suggest",
+   "hub_claim",
+   "hub_note"
   ],
   "operator": [
    "hub_post",
@@ -136,7 +140,9 @@
    "intent_end",
    "hub_worktree",
    "hub_suggest",
-   "propose_skill"
+   "propose_skill",
+   "hub_claim",
+   "hub_note"
   ],
   "builder": [
    "hub_post",
@@ -166,7 +172,9 @@
    "intent_end",
    "hub_spec",
    "hub_fix",
-   "hub_worktree"
+   "hub_worktree",
+   "hub_claim",
+   "hub_note"
   ],
   "worker": [
    "hub_post",
@@ -188,7 +196,9 @@
    "report_update",
    "intent_begin",
    "intent_end",
-   "hub_worktree"
+   "hub_worktree",
+   "hub_claim",
+   "hub_note"
   ],
   "studio": [
    "hub_post",
@@ -214,7 +224,9 @@
    "intent_begin",
    "intent_end",
    "hub_studio",
-   "hub_suggest"
+   "hub_suggest",
+   "hub_claim",
+   "hub_note"
   ],
   "reviewer": [
    "hub_post",
@@ -227,7 +239,8 @@
    "hub_results",
    "hub_view_cookie",
    "hub_rule",
-   "report_update"
+   "report_update",
+   "hub_note"
   ],
   "treevee_init": [
    "hub_post",
@@ -251,14 +264,16 @@
    "hub_watch",
    "hub_unwatch",
    "hub_watches",
-   "hub_treevee"
+   "hub_treevee",
+   "hub_claim",
+   "hub_note"
   ]
  },
  "defs": [
   {
    "name": "hub_post",
    "label": "Hub post",
-   "description": "Post a plan, scope change or short note to Lili's feed (read later). Findings go in hub_result, not here. takeaway: one line that stands alone. A figure or table beats prose: attach files; several numbers go in `tables`; a long report in `markdown` or a .md file, text short. level: fyi (default; your own chat) | milestone (also the topic chat: finished steps, blockers, final summary) | plan (before big work) | scope_change. to_topic:true: any post to the topic chat. Never post the same thing twice.",
+   "description": "Legacy (use hub_note for a one-line note, hub_claim for a finding with evidence). Post a plan, scope change or short note to Lili's feed (read later). Findings go in hub_result, not here. takeaway: one line that stands alone. A figure or table beats prose: attach files; several numbers go in `tables`; a long report in `markdown` or a .md file, text short. level: fyi (default; your own chat) | milestone (also the topic chat: finished steps, blockers, final summary) | plan (before big work) | scope_change. to_topic:true: any post to the topic chat. Never post the same thing twice.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -381,7 +396,7 @@
   {
    "name": "hub_result",
    "label": "Result card",
-   "description": "A claim: one finding backed by evidence you produced (finding, comparison, measurement, negative result). title: 1–2 plain sentences with the number and condition, no ids; claim: its one-line form. Evidence: attachments and/or `tables` (metric columns better: higher|lower). Provenance is captured automatically. key=true only if it drives a decision. Results are accepted by default (a key result becomes a ledger fact); Lili can reject one, then you backtrack. A result is a claim with versions: to change a claim, post again with claim_id (the first result id of the claim) plus version_kind and reason; nothing is edited in place. Ruled-out hypotheses: state ruled_out with a reason. series: slug for results of one kind.",
+   "description": "Legacy name of hub_claim (use hub_claim). A claim: one finding backed by evidence you produced (finding, comparison, measurement, negative result). title: 1–2 plain sentences with the number and condition, no ids; claim: its one-line form. Evidence: attachments and/or `tables` (metric columns better: higher|lower). Provenance is captured automatically. key=true only if it drives a decision. Results are accepted by default (a key result becomes a ledger fact); Lili can reject one, then you backtrack. A result is a claim with versions: to change a claim, post again with claim_id (the first result id of the claim) plus version_kind and reason; nothing is edited in place. Ruled-out hypotheses: state ruled_out with a reason. series: slug for results of one kind.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -583,7 +598,7 @@
   {
    "name": "report_update",
    "label": "Update report",
-   "description": "Update your living report (Lili's main view of your work). Send only what changed, as ops on block ids: set (merge fields; on a new id give kind) | add {kind, …, after?} | remove {id} | move {id, after}. Kinds: now {doing, next, done_when:[{text, need: answer|land|run|deploy, state: open|done|dropped, note, evidence}]} (id now; closing an item needs evidence of its need: a claim id, a commit sha, a job/watch id or the deploy; dropping needs a note) · claim {text, label: observed|inferred|speculative, confidence: low|med|high, evidence:[{type, ref}]} · figure {attachment (path) | blob, caption, made_by} · table {title, columns, rows} · text {title?, md} · list · commits {items:[{sha, msg}]} · assumptions · notdone · link. result: the one-line result (never a speculative claim). pin: 1–3 of your post or result ids the reader must see first ([] clears). Your posts and results are already on the page: a figure block repeating a post's figure, or a claim restating your result, is dropped (pin it instead). body: markdown → one text block. ≤ 12 blocks. Returns the outline.",
+   "description": "Update your living report (Lili's main view of your work). Send only what changed, as ops on block ids: set (merge fields; on a new id give kind) | add {kind, …, after?} | remove {id} | move {id, after}. Kinds: now {doing, next, done_when:[{text, need: answer|land|run|deploy, state: open|done|dropped, note, evidence}]} (id now; closing an item needs evidence of its need: a claim id, a commit sha, a job/watch id or the deploy; dropping needs a note) · claim {text, label: observed|inferred|speculative, confidence: low|med|high, evidence:[{type, ref}]} · figure {attachment (path) | blob, caption, made_by} · table {title, columns, rows} · text {title?, md} · list · commits {items:[{sha, msg}]} · assumptions · notdone · link. answer: 1-3 claim ids the answer line cites (their titles are the answer; importance is only this). Claims and notes are already on the page: write them with hub_claim / hub_note, not as claim or figure blocks. body: markdown → one text block. ≤ 12 blocks. Returns the outline.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -627,7 +642,8 @@
        {
         "type": "null"
        }
-      ]
+      ],
+      "description": "legacy: a free-text result line (prefer answer)"
      },
      "title": {
       "type": "string"
@@ -655,11 +671,18 @@
       "items": {
        "type": "string"
       },
-      "description": "1–3 post or result ids shown first on your report ([] clears)"
+      "description": "legacy: use answer"
      },
      "next": {
       "type": "string",
       "description": "manager | none: manager = the manager must act on your next report (deploy, next build, relay to Lili); it wakes the manager. Omit otherwise"
+     },
+     "answer": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "1-3 claim ids (or note ids) your answer line cites; the report shows their titles as the answer. [] clears"
      }
     },
     "required": []
@@ -2450,6 +2473,185 @@
      "name",
      "description",
      "body"
+    ]
+   }
+  },
+  {
+   "name": "hub_claim",
+   "label": "Claim",
+   "description": "Write a finding as a claim: 1-2 plain sentences with the number and condition, no ids, plus its evidence in `media` (figures, videos, files) and/or `tables`, or a `markdown` body for a long write-up (do not attach a .md file). A claim with no evidence is stored as a note instead and the result says so. Negative result: ruled_out true with a reason. Change a claim by writing it again with revises (its claim id) + change (revised | narrowed | retracted | superseded | contested) + reason; nothing is edited in place. refs: ids of other sessions' claims you rely on. Importance is not set here: cite the claim in report_update answer.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "the claim: 1-2 plain sentences with the number and condition, no ids"
+     },
+     "summary": {
+      "type": "string",
+      "description": "2-4 sentences"
+     },
+     "media": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        },
+        "url": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string",
+         "description": "guessed from the file"
+        },
+        "caption": {
+         "type": "string"
+        }
+       },
+       "required": []
+      },
+      "description": "figures, videos, files that are the evidence"
+     },
+     "tables": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "title": {
+         "type": "string"
+        },
+        "columns": {
+         "type": "array",
+         "items": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "object",
+            "properties": {
+             "name": {
+              "type": "string"
+             },
+             "unit": {
+              "type": "string"
+             },
+             "format": {
+              "type": "string",
+              "description": ".3f | .1% | .2e | ,d | .3g"
+             },
+             "better": {
+              "type": "string",
+              "description": "higher|lower: highlight the best value"
+             }
+            },
+            "required": [
+             "name"
+            ]
+           }
+          ]
+         },
+         "description": "names or {name, unit?, format?, better?}; optional when rows are objects"
+        },
+        "rows": {
+         "type": "array",
+         "items": {},
+         "description": "arrays in column order, or objects keyed by column"
+        },
+        "note": {
+         "type": "string",
+         "description": "footnote (source, n, caveats)"
+        }
+       },
+       "required": [
+        "rows"
+       ]
+      },
+      "description": "≤ 8 inline tables"
+     },
+     "markdown": {
+      "type": "string",
+      "description": "long report, collapsed on the web; # heading = title"
+     },
+     "metrics": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "object",
+       "properties": {
+        "value": {
+         "type": "number"
+        },
+        "better": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "value"
+       ]
+      }
+     },
+     "label": {
+      "type": "string",
+      "description": "observed (default) | inferred | speculative"
+     },
+     "confidence": {
+      "type": "string",
+      "description": "low | med | high"
+     },
+     "method": {
+      "type": "string"
+     },
+     "limitations": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "ruled_out": {
+      "type": "boolean",
+      "description": "true: a hypothesis tested and rejected (give reason)"
+     },
+     "revises": {
+      "type": "string",
+      "description": "the claim id this is a new version of (its first claim id)"
+     },
+     "change": {
+      "type": "string",
+      "description": "with revises: revised | narrowed | retracted | superseded | contested"
+     },
+     "reason": {
+      "type": "string",
+      "description": "one line why (required with revises or ruled_out)"
+     },
+     "refs": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "claim ids of other sessions this one uses"
+     }
+    },
+    "required": [
+     "text"
+    ]
+   }
+  },
+  {
+   "name": "hub_note",
+   "label": "Note",
+   "description": "One muted line for your log and the topic chat: a plan, scope change, blocker or small observation (≤ 200 chars). No figure, no table: a finding with evidence is a hub_claim. Status goes in hub_status, not here.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "one line, ≤ 200 chars"
+     }
+    },
+    "required": [
+     "text"
     ]
    }
   }

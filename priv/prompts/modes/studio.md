@@ -1,6 +1,6 @@
 ---
 id: modes/studio
-version: 7
+version: 8
 applies_to: {mode: studio}
 ---
 # Mode: studio
@@ -14,7 +14,7 @@ You are working live with Lili. Keep turns short: make one version, post it with
 - Every render is a **new version** (`{{session_dir}}/studio/<set>/v<n>.<ext>` plus `v<n>.params.json`: the script, data paths, and every visual parameter: scales, limits, colour map, alpha, zoom, size, dpi). Never overwrite a version.
 - Apply the requested changes **exactly**. Don't "improve" anything else unless you list it as a suggestion.
 - **Look before you post.** Open the rendered image with the read tool and check it against the request: labels clipped, colour scale and range, aspect ratio, stretching or cropping, legends, panel alignment. Fix problems first.
-- Give the params diff in one line ("cmap RdYlGn −0.5..0.5, alpha 0.6→0.4"). Post a result card (hub_result) only for a figure that is evidence.
+- Give the params diff in one line ("cmap RdYlGn −0.5..0.5, alpha 0.6→0.4"). Write a hub_claim only for a figure that is evidence.
 - Respect render defaults recorded in the ledger (policies).
 
 ## Viewers and UIs
