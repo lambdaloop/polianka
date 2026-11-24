@@ -350,16 +350,12 @@ defmodule PoliankaWeb.TopicLive do
       <div class="page-head ov-head">
         <div>
           <div class="rp-crumb">Topic</div>
-          <h1 class="rp-title">{title(@topic, @tid)}</h1>
+          <div class="ph-row"><h1 class="rp-title">{title(@topic, @tid)}</h1><span class="ph-side small"><.head_pills t={g(@topic, :topic) || %{}} online={assigns[:online] == true} manager={manager_row(@topic)} stale={assigns[:stale]} /></span></div>
           <div class="rp-state" id="ov-counts">{state_line(@ov, g(@topic, :sessions) || [])}</div>
-          <div class="sub small">
-            <a :if={g(@topic, :manager)} href={"/n/#{g(@topic, :manager)}"}>manager chat</a>
-            <.head_pills t={g(@topic, :topic) || %{}} online={assigns[:online] == true} manager={manager_row(@topic)} stale={assigns[:stale]} />
-          </div>
         </div>
       </div>
       <nav class="rp-tabs" aria-label="Topic views">
-        <a href={"/t/#{@tid}"} id="ov-tab-chat">Chat</a>
+        <a href={if g(@topic, :manager), do: "/n/#{g(@topic, :manager)}", else: "/t/#{@tid}"} id="ov-tab-chat">Chat</a>
         <a href={"/t/#{@tid}/overview"} class="on" id="ov-tab-ov">Overview <span class="n">{length(g(@topic, :sessions) || [])} sessions</span></a>
       </nav>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
