@@ -42,6 +42,7 @@
   "report_update",
   "hub_approve",
   "hub_propose_roots",
+  "hub_request_topic_access",
   "hub_delegate",
   "hub_git"
  ],
@@ -76,6 +77,7 @@
    "hub_unwatch",
    "hub_approve",
    "hub_propose_roots",
+   "hub_request_topic_access",
    "hub_delegate",
    "hub_git",
    "intent_begin",
@@ -2256,6 +2258,66 @@
     },
     "required": [
      "paths",
+     "why"
+    ]
+   }
+  },
+  {
+   "name": "hub_request_topic_access",
+   "label": "Request topic-wide access",
+   "description": "Manager only. Ask Lili ONCE for access the whole topic will need, before sessions hit it: add {read [paths], write [paths], data_write [paths], commit, network (\"hub-only\"|\"on\"), jobs, job_hosts [hosts]}, why. One card; when she allows, every current and future session of this topic gets it with no further cards (cluster job submissions via hub_run_approved included; jobs work at once, other access reaches live sessions at their next idle restart). Held until she revokes it. publish, upload and data_delete are never granted this way: they stay one card per action. Call this up front when you can foresee the need. Returns at once; her answer arrives as a message.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "add": {
+      "type": "object",
+      "description": "what to add; any of read, write, data_write (arrays of paths), commit (bool), network (string), jobs (bool), job_hosts (array of hosts)",
+      "properties": {
+       "read": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "write": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "data_write": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "commit": {
+        "type": "boolean"
+       },
+       "network": {
+        "type": "string"
+       },
+       "jobs": {
+        "type": "boolean"
+       },
+       "job_hosts": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "why": {
+      "type": "string"
+     },
+     "meanwhile": {
+      "type": "string",
+      "description": "what you do while waiting"
+     }
+    },
+    "required": [
+     "add",
      "why"
     ]
    }

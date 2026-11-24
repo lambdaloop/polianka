@@ -130,6 +130,7 @@ defmodule PoliankaWeb.InboxLive do
     cond do
       match?(%{"op" => "start"}, a["access"]) -> "Start"
       match?(%{"op" => "project_roots"}, a["access"]) -> "Roots"
+      match?(%{"op" => "topic_grant"}, a["access"]) -> "Topic access"
       is_map(a["access"]) -> "Access"
       is_map(a["gate"]) -> "Run"
       a["kind"] == "review" -> "Spec"

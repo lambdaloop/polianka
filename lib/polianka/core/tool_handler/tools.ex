@@ -371,6 +371,65 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
+  # hub_request_topic_access: the manager asks, at any time and in advance, for access that every
+  # session of the topic will need (write paths, network, jobs, commit...). ONE Lili-only card (ask
+  # access op "topic_grant"); her Allow records a topic grant (class access, kept until she revokes
+  # it) that applies to every current and future session with no further card. The irreversible
+  # classes (publish, upload, data_delete) are never part of it: they stay one card per action.
+  @topic_grant_options [
+    %{"id" => "allow", "label" => "Allow", "description" => "every session of the topic gets it, now and later, until you revoke it"},
+    %{"id" => "deny", "label" => "Deny", "description" => "the topic stays as it is"}
+  ]
+  def build("hub_request_topic_access", a, ctx) do
+    why = String.trim(to_string(a["why"] || ""))
+    add = access_add(a)
+    raw = if is_map(a["add"]), do: a["add"], else: %{}
+    wants_read = Map.has_key?(raw, "read") or Map.has_key?(a, "read")
+    a2 = a |> Map.delete("read") |> Map.update("add", %{}, &if(is_map(&1), do: Map.delete(&1, "read"), else: &1))
+    topic = ctx.topic
+    cur = topic_access_now(ctx)
+    open = Db.first(ctx.proj, "asks", &(&1["status"] == "open" and g(&1["access"], "op") == "topic_grant" and &1["session"] == ctx.session))
+
+    cond do
+      not root?(ctx) ->
+        {:error, "hub_request_topic_access: the topic manager's tool (a session asks for itself with hub_access_request)"}
+      Enum.any?(~w(upload publish data_delete), &Map.has_key?(raw, &1)) ->
+        {:error, "hub_request_topic_access: upload / publish / data_delete are not topic access: they stay one card per action (a session runs them through hub_run_approved, class upload, publish or data_delete)"}
+      (unknown = unknown_access_keys(a2)) != [] ->
+        {:error, "hub_request_topic_access: #{Enum.join(unknown, ", ")} cannot be granted as topic access, nothing was requested. " <>
+                   "Expressible: write, data_write, commit, network, jobs, job_hosts. " <> unknown_routes(unknown)}
+      why == "" -> {:error, "hub_request_topic_access: why: one line on why the topic needs it"}
+      (rel = Enum.reject(add["write"] ++ add["data_write"], &String.starts_with?(&1, ["/", "~/"]))) != [] ->
+        {:error, "hub_request_topic_access: write paths must be absolute (every session has its own folder): #{Enum.join(rel, ", ")}"}
+      add_lines(%{}, add) == [] and wants_read ->
+        ok([], "Reading needs no grant: every session can already read everything except the masked secrets (~/.ssh and the like), which no grant unmasks. Nothing to ask.", %{"noop" => true})
+      add_lines(%{}, add) == [] -> {:error, "hub_request_topic_access: add: name at least one of write, data_write, commit, network, jobs, job_hosts"}
+      add_lines(cur, add) == [] ->
+        ok([], "The topic already has this access (granted topic-wide); nothing to ask.", %{"noop" => true})
+      open && add_lines(open["access"]["proposed"] || %{}, add) == [] ->
+        ok([], "Topic access request #{open["id"]} already covers this and is with Lili; wait for her answer.", %{"ask" => open["id"], "duplicate" => true})
+      true ->
+        # a wider ask replaces the open one: Lili sees one card with everything
+        prior = if open, do: open["access"]["proposed"] || %{}, else: %{}
+        proposed = merge_add(prior, add)
+        lines = add_lines(cur, proposed)
+        id = oid(ctx, "a")
+        access = %{"op" => "topic_grant", "session" => ctx.session, "topic" => topic, "proposed" => proposed, "lines" => lines, "lines_add" => lines,
+                   "current" => cur, "why" => why}
+        list = Enum.map_join(lines, "\n", &("- " <> &1))
+        ask = %{"id" => id, "node" => ctx.session, "session" => ctx.session, "status" => "open", "created_at" => ctx.ts,
+                "kind" => "question", "takeaway" => "Allow topic-wide access: #{Enum.join(topic_access_titles(proposed), ", ")}",
+                "body" => "The manager asks for this access for every session of the topic, now and later (kept until you revoke it in Access):\n\n#{list}\n\nWhy: #{why}\n\n" <>
+                          "Upload, publish and data_delete stay one card per action either way.",
+                "options" => @topic_grant_options, "blocking" => false, "meanwhile" => a["meanwhile"] || "carries on without it",
+                "allow_free_text" => false, "irreversible_class" => "access", "auto_assume" => false, "access" => access}
+        cancel = if open, do: [ev(ctx, 2, "ask.cancelled", %{"ask" => open["id"], "reason" => "merged_into_new_request"})], else: []
+        ok([ev(ctx, 0, "ask.created", ask, ask["takeaway"])] ++ cancel,
+           "Topic access card #{id} is with Lili (#{Enum.join(lines, "; ")}). One approval covers every session of the topic, jobs included. Carry on; her answer arrives as a message.",
+           %{"ask" => id, "lines" => lines})
+    end
+  end
+
   # hub_send / contact_parent: input.received addressed to another session, and the message
   # routed to the target's edge as an idempotent rpc command (key = the tool call), as TS root.ts
   def build("hub_send", a, ctx) do
@@ -1365,6 +1424,22 @@ defmodule Polianka.Core.ToolHandler.Tools do
     not :ets.insert_new(@noop_table, {key, true})
   end
 
+  # what the topic's open topic grants already add (core grants table), as one access delta
+  defp topic_access_now(ctx) do
+    ctx.proj
+    |> Db.where("grants", &(&1["topic"] == ctx.topic and &1["state"] == "open" and to_string(&1["d12_class"]) == "access"))
+    |> Enum.map(&(get_in(&1, ["scope", "access"]) || %{}))
+    |> Enum.reduce(%{}, &merge_add(&2, &1))
+  end
+
+  defp topic_access_titles(p) do
+    Enum.map(p["write"] || [], &("write " <> Path.basename(String.trim_trailing(&1, "/**")))) ++
+      Enum.map(p["data_write"] || [], &("data " <> Path.basename(String.trim_trailing(&1, "/**")))) ++
+      if(p["commit"] == true, do: ["commit"], else: []) ++
+      if(p["network"], do: ["network #{p["network"]}"], else: []) ++
+      if(p["jobs"] == true or (p["job_hosts"] || []) != [], do: ["jobs"], else: [])
+  end
+
   defp access_add(a) do
     src = Enum.reduce(["access", "add"], a, fn k, acc -> if is_map(a[k]), do: Map.merge(acc, a[k]), else: acc end)
     net = case src["network"] do
@@ -2114,6 +2189,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
   # a live delegation first; else (option C) a routine card inside the topic's approved project roots
   defp approve_check(%{"access" => %{"op" => "project_roots"}}, _opt, _ctx),
     do: {:error, "hub_approve: project roots are Lili's to approve (she answers that card herself)"}
+
+  defp approve_check(%{"access" => %{"op" => "topic_grant"}}, _opt, _ctx),
+    do: {:error, "hub_approve: topic-wide access is Lili's to approve (she answers that card herself)"}
 
   defp approve_check(ask, opt, ctx) do
     case check_delegated(ask, opt, active_delegation(ctx), ctx) do

@@ -20,7 +20,20 @@ defmodule Polianka.Broker.Glue do
   def classes, do: @classes
 
   @doc false
-  def cb_grants(sid, topic), do: broker_grants(Defaults.deps().grants.(), sid, topic) ++ jobs_grants(sid)
+  def cb_grants(sid, topic),
+    do: broker_grants(Defaults.deps().grants.(), sid, topic) ++ jobs_grants(sid) ++ topic_access_grants(topic)
+
+  @doc """
+  The jobs route the topic's access grants (`Polianka.TopicAccess`, approved once by Lili through
+  the manager's topic access card) give every session of the topic: no card, no restart.
+  """
+  def topic_access_grants(topic, path \\ Grants.path())
+
+  def topic_access_grants(topic, path) when is_binary(topic) do
+    for p <- Polianka.TopicAccess.topic_job_patterns(topic, path), do: %{class: "jobs", pattern: p}
+  end
+
+  def topic_access_grants(_, _), do: []
 
   @doc """
   The jobs route a session's own access already grants (its `job_hosts`, approved with its start

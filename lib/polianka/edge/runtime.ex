@@ -1917,6 +1917,8 @@ defmodule Polianka.Edge.Runtime do
       kind == :hold -> hold_for_restart(st, sid, ans["text"])
       kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "project_roots" ->
         roots_answered(st, sid, ask, ans, yes?)
+      kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "topic_grant" ->
+        topic_grant_answered(st, sid, ask, ans, yes?)
       kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "request" ->
         access_request_answered(st, sid, ask, ans, c)
       # G31/C41: start cards are core's (Tools.start_card_followups); never set_access the parent
@@ -1978,6 +1980,56 @@ defmodule Polianka.Edge.Runtime do
       true ->
         run(st, fn -> Polianka.Edge.Runtime.HostDeps.manager_line(sid, "Lili rejected the proposed project roots (#{Enum.join(paths, ", ")}); they stay as they were.") end)
         st
+    end
+  end
+
+  # hub_request_topic_access card: Lili's Allow records ONE topic grant (class access, no expiry, in
+  # the Access panel until she revokes it). From then on every session of the topic launches with it
+  # (Bounds.launch_access), the broker runs a covered job with no card (Glue.cb_grants), and the
+  # topic's live sessions get the write/network/commit part at their next idle restart. Deny: one
+  # line to the manager. Only Lili's own answer counts (the manager cannot approve its own card).
+  defp topic_grant_answered(st, sid, ask, ans, yes?) do
+    topic = (st.sessions[sid] || %{})["topic"]
+    proposed = get_in(ask, ["access", "proposed"]) || %{}
+    lines = List.wrap(get_in(ask, ["access", "lines"]))
+    human? = to_string(ans["actor"] || "human") in ["human", "lili"]
+    cond do
+      not is_binary(topic) -> Logger.warning("edge runtime: topic access answer without a topic (#{sid})"); st
+      yes? and human? ->
+        scope = %{"access" => proposed, "ask" => ask["id"], "topic" => topic}
+        {res, st} = apply_cmd("grant", %{"topic" => topic, "session" => sid, "actor" => "human",
+                                         "args" => %{"op" => "create", "class" => Polianka.TopicAccess.class(), "scope" => scope,
+                                                     "via" => ans["via"] || "web", "when" => "topic", "note" => Enum.join(lines, ", ")}}, st)
+        ok? = is_binary(res["grant"])
+        st = if ok?, do: topic_grant_reach(st, topic, proposed, lines), else: st
+        line =
+          if ok?,
+            do: "Lili allowed topic-wide access (#{Enum.join(lines, ", ")}). Every session of the topic has it, jobs included: no card per job. Upload, publish and data_delete still need one card per action.",
+            else: "Saving the topic access grant failed: #{inspect(res)}"
+        run(st, fn -> Polianka.Edge.Runtime.HostDeps.manager_line(sid, line) end)
+        st
+      yes? -> Logger.warning("edge runtime: topic access card #{ask["id"]} answered by #{inspect(ans["actor"])}: ignored"); st
+      true ->
+        run(st, fn -> Polianka.Edge.Runtime.HostDeps.manager_line(sid, "Lili denied the topic access request (#{Enum.join(lines, ", ")}); the topic stays as it was.") end)
+        st
+    end
+  end
+
+  # live sessions of the topic: the sandbox part (write, data_write, commit, network) of a topic grant
+  # needs a relaunch, which waits until the session is idle (never cuts a turn); jobs need none
+  defp topic_grant_reach(st, topic, proposed, lines) do
+    sandbox? = (proposed["write"] || []) != [] or (proposed["data_write"] || []) != [] or proposed["commit"] == true or proposed["network"] != nil
+    text = "Lili allowed topic-wide access (#{Enum.join(lines, ", ")}); it applies from this restart on."
+    live = for s <- Map.values(st.sessions), s["topic"] == topic, s["status"] in @live, s["role"] not in ["manager", "root"], do: s["id"]
+    if sandbox? do
+      Enum.reduce(live, st, fn id, st ->
+        pending? = st.sessions[id]["access_pending_restart"] == true
+        st = update(st, id, %{"access_pending_restart" => true, "access_now" => nil, "access_boundary" => nil,
+                              "after_restart" => (st.sessions[id]["after_restart"] || []) ++ [text]})
+        if pending?, do: st, else: restart_when_idle(st, id)
+      end)
+    else
+      st
     end
   end
 
