@@ -564,6 +564,8 @@ defmodule Polianka.Worktrees.Repo do
   # Register a caller waiting synchronously on a spare take. After sync_ms the lane is judged
   # busy (git on a slow disk, other jobs ahead) and the caller gets {:pending, handle} to await.
   defp sync_req(st, %{from: from} = req) do
+    # a process started before these fields existed (hot code load keeps its old state) gets them here
+    st = Map.merge(%{sync: %{}, converted: %{}, sync_ms: 5_000}, st)
     id = System.unique_integer([:positive])
     if st.sync_ms > 0, do: Process.send_after(self(), {:sync_slow, id}, st.sync_ms)
     {Map.put(req, :id, id), %{st | sync: Map.put(st.sync, id, from)}}

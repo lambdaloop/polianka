@@ -173,4 +173,14 @@ defmodule Polianka.WorktreesTest do
     assert {:ok, %{path: ^dest, branch: "s/again", commit: ^c}} = finish(Worktrees.spawn(repo, dest, "s/again"), repo)
     assert {:error, :dest_exists} = Worktrees.spawn(repo, dest, "s/other")
   end
+
+  test "a repo process holding state from before the sync fields existed still takes a spare", %{root: root, repo: repo} do
+    {:ok, pid} = Worktrees.ensure_repo(repo, spares: 1, cap: 2, poll_ms: 0, pool_dir: Path.join(root, "pool"))
+    wait_spares(repo, 1)
+    # what a hot code load leaves behind: the running process keeps its old state map
+    :sys.replace_state(pid, fn st -> Map.drop(st, [:sync, :converted, :sync_ms]) end)
+    dest = Path.join(root, "old_state")
+    assert {:ok, %{path: ^dest, from_spare: true}} = finish(Worktrees.spawn(repo, dest, "s/old"), repo)
+    assert Process.alive?(pid)
+  end
 end
