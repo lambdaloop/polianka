@@ -96,6 +96,8 @@ defmodule PoliankaWeb.SessionLive do
   # renders that snapshot (no second round of reads before the join reply) and resyncs right after.
   # A prefetch (sidebar hover, `warm/1`) leaves the same kind of snapshot for a live patch.
   defp load(socket, nid) do
+    socket = assign(socket, :dead, not connected?(socket))
+
     {snap, resync?} =
       if connected?(socket) do
         case take_snap(nid) do
@@ -1193,6 +1195,8 @@ defmodule PoliankaWeb.SessionLive do
           <div id={"transcript-#{@nid}"} aria-live="polite" phx-update="stream" phx-hook="TxStick">
             <.entry :for={{id, e} <- @streams.entries} id={id} e={e} q={@root} me={g(@node, :name)} nid={@nid} />
           </div>
+          <%!-- dead render only: fold the step runs right after the transcript, before the first paint --%>
+          <script :if={assigns[:dead]}><%= Phoenix.HTML.raw(PoliankaWeb.Layouts.stepfold_js()) %></script>
           <div :if={@empty and not @more} class="empty tx-empty" style="margin:var(--s4) 0">
             <div class="em-ico">💬</div><div class="em-title">No messages yet</div>
             <p>The conversation will appear here once the workstation sends it.</p>
