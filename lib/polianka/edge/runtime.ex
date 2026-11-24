@@ -1317,6 +1317,11 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp do_resume(sid, s0, st, extra \\ []) do
+    # H3: messages held by an earlier failed launch go first, once
+    {held, s0} = take_held(s0)
+    extra = held ++ extra
+    st = if held != [], do: update(st, sid, %{"pending_extra" => nil}), else: st
+
     case s0 do
       nil -> {err("resume: unknown session #{inspect(sid)}"), st}
       %{"cwd" => _} = s ->
@@ -1346,6 +1351,9 @@ defmodule Polianka.Edge.Runtime do
 
   # still starting (worktree, process, task card): hold the message until it is live, so the
   # task card stays the first prompt and nothing is sent to a process that is not there yet
+  defp take_held(%{"pending_extra" => [_ | _] = held} = s), do: {held, Map.delete(s, "pending_extra")}
+  defp take_held(s), do: {[], s}
+
   defp starting_hold?(%{"status" => "starting"}, r) when is_map(r), do: r["type"] != "abort"
   defp starting_hold?(_, _), do: false
 
@@ -2010,6 +2018,9 @@ defmodule Polianka.Edge.Runtime do
 
   # worktree + start + task card, off the GenServer; result back as {:spawned, sid, attrs}
   defp launch(st, s, first?, extra \\ []) do
+    {held, s} = take_held(s)
+    extra = held ++ extra
+    st = if held != [], do: update(st, s["id"], %{"pending_extra" => nil}), else: st
     me = self()
     o = st.o
     sid = s["id"]
@@ -2062,7 +2073,9 @@ defmodule Polianka.Edge.Runtime do
 
       with {:error, e} <- r do
         Logger.warning("edge runtime: spawn #{sid} failed: #{inspect(e)}")
-        send(me, {:spawned, sid, %{"status" => "failed", "error" => inspect(e, limit: 10)}})
+        # H3: the messages that were to follow the launch are kept on the session, and go out with its next start
+        held = if extra != [], do: %{"pending_extra" => extra}, else: %{}
+        send(me, {:spawned, sid, Map.merge(%{"status" => "failed", "error" => inspect(e, limit: 10)}, held)})
       end
     end)
 

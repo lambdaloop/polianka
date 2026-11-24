@@ -389,6 +389,30 @@ defmodule Polianka.Edge.RuntimeTest do
     refute_received {:start, _}
   end
 
+  test "H3: a human message that started a session whose launch then failed is kept and sent with its next start", c do
+    me = self()
+    n = :counters.new(1, [])
+    start_fn = fn o ->
+      :counters.add(n, 1, 1)
+      send(me, {:start, o})
+      if :counters.get(n, 1) < 3, do: {:error, :boom}, else: {:ok, self()}
+    end
+    {_, rt} = start(c, start: start_fn, launch_attempts: 1, launch_backoff_ms: 10)
+    Runtime.handle(rt, spawn_cmd("h3", %{"spawn" => nil}))
+    wait_status(rt, "h3", "failed", 300)
+    # the human message restarts it; that start fails too
+    Runtime.handle(rt, %{"op" => "rpc", "session" => "h3", "actor" => "human", "rpc" => %{"type" => "prompt", "message" => "hello again"}})
+    wait_status(rt, "h3", "failed", 300)
+    refute_received {:fake, {:send_message, "h3", "hello again"}}
+    assert Runtime.sessions(rt)["h3"]["pending_extra"] == ["hello again"]
+    # the next start (Resume) brings the message with it, once
+    assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "resume", "node" => "h3"})
+    assert_receive {:fake, {:send_message, "h3", "hello again"}}, 1000
+    wait_status(rt, "h3", "live", 300)
+    assert Runtime.sessions(rt)["h3"]["pending_extra"] in [nil, []]
+    refute_receive {:fake, {:send_message, "h3", "hello again"}}, 200
+  end
+
   test "spawn failure is recorded and published", c do
     {_, rt} = start(c, start: fn _ -> {:error, :boom} end)
     Runtime.handle(rt, spawn_cmd("s3"))
