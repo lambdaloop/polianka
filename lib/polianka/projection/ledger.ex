@@ -399,6 +399,7 @@ defmodule Polianka.Projection.Ledger do
           "event_rowid" => ev["rowid"]
         })
 
+      st = supersede_graduated(st, ev, kind, g(body, "graduated_from"), pid)
       eid = g(por(g(body, "entry"), %{}), "id")
 
       st =
@@ -446,6 +447,24 @@ defmodule Polianka.Projection.Ledger do
       end
     end
   end
+
+  # a build suggestion filed as the successor of an earlier one closes it, so the old one leaves the
+  # open list (and the stuck-proposal sweep) instead of lingering open forever
+  defp supersede_graduated(st, ev, "build_suggestion", prev, pid) when is_binary(prev) and prev != "" do
+    case Db.get(st, "proposals", prev) do
+      %{"state" => "open"} ->
+        st
+        |> Db.update("proposals", prev, fn r ->
+          Map.merge(r, %{"state" => "resolved", "outcome" => "superseded", "target" => pid,
+                         "note" => "superseded by #{pid}", "resolved_at" => ev["ts"]})
+        end)
+        |> Inbox.resolve_item("proposal", prev, "done", "source", "superseded", ev["received_at"])
+
+      _ -> st
+    end
+  end
+
+  defp supersede_graduated(st, _ev, _kind, _prev, _pid), do: st
 
   def proposal_resolved(st, ev) do
     p = ev["payload"]

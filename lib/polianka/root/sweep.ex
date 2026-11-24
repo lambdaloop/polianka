@@ -26,8 +26,12 @@ defmodule Polianka.Root.Sweep do
     asks = Map.new(asks || [], &{&1["id"], &1})
     seen = MapSet.new(seen)
 
-    for p <- proposals || [], p["state"] == "open", d <- decide(p, asks[p["ask"]], now), not seen?(d, seen), do: d
+    for p <- proposals || [], p["state"] == "open", start_card?(p), d <- decide(p, asks[p["ask"]], now), not seen?(d, seen), do: d
   end
+
+  # Only session proposals carry a Start card in Needs you. Build suggestions, skills, rules etc. are fyi
+  # rows on their own pages: nudging the manager about them points Lili at a card she cannot see.
+  defp start_card?(p), do: p["kind"] in [nil, "session"]
 
   defp seen?({:resurface, _, key, _}, seen), do: MapSet.member?(seen, key)
   defp seen?({:reopen, p, _}, seen), do: MapSet.member?(seen, "proposal:#{p["id"]}:start")
