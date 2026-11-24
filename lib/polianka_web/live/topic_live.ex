@@ -215,12 +215,16 @@ defmodule PoliankaWeb.TopicLive do
   def usd(c) when is_number(c), do: "$" <> :erlang.float_to_binary(c / 1, decimals: 2)
   def usd(_), do: "$0.00"
 
-  @doc "Online: the running topic server says a root is connected; without one, the row's online column (1/true)."
+  @doc "Online: the running topic server says a root is connected or its native edge is up; without one, the row's online column (1/true)."
   def online?(tid, row) do
     case Polianka.Topic.whereis(tid) do
       pid when is_pid(pid) ->
         try do
-          match?({:ok, %{connected: true}}, GenServer.call(pid, :info, 300))
+          case GenServer.call(pid, :info, 300) do
+            {:ok, %{online: o}} -> o == true
+            {:ok, %{connected: c}} -> c == true
+            _ -> false
+          end
         catch
           :exit, _ -> false
         end
@@ -281,7 +285,9 @@ defmodule PoliankaWeb.TopicLive do
   def no_root(t, sessions) do
     rest = Enum.reject(sessions, &(g(&1, :is_root) in [1, true]))
 
-    case t && PoliankaWeb.Sidebar.rel_stale(t, rest) do
+    live_online = t && not PoliankaWeb.Sidebar.topic_offline?(g(t, :id), t)
+
+    case t && PoliankaWeb.Sidebar.rel_stale(t, rest, DateTime.utc_now(), live_online) do
       {kind, tip} -> %{kind: kind, tip: tip}
       _ -> nil
     end

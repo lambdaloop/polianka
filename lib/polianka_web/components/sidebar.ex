@@ -400,7 +400,7 @@ defmodule PoliankaWeb.Sidebar do
       running: Enum.filter(all, & &1.live) ++ manager_live(mrow, by_parent),
       hot: Enum.any?(all, &(&1.live or &1.status == "needs_you")),
       newest: newest,
-      rel_stale: rel_stale(t, rest),
+      rel_stale: rel_stale(t, rest, DateTime.utc_now(), not topic_offline?(tid, t)),
       level: 1
     }
   end
@@ -413,10 +413,12 @@ defmodule PoliankaWeb.Sidebar do
   non-root sessions are still marked live looks stale: `{kind, tip}` or nil. Online version skew
   ("stale"/"older") is reported by the topic page head.
   """
-  def rel_stale(t, rest, now \\ DateTime.utc_now()) do
+  def rel_stale(t, rest, now \\ DateTime.utc_now(), online \\ nil) do
     live = Enum.filter(rest, &(str(Pages.g(&1, :status)) in @live_st))
+    # the live topic server (connected root or an up native edge) is the truth; the projection column can lag
+    online = if is_nil(online), do: Pages.g(t, :online) in [1, true], else: online
 
-    if Pages.g(t, :online) != true and live != [] and old?(Pages.g(t, :updated_at), now) do
+    if not online and live != [] and old?(Pages.g(t, :updated_at), now) do
       {"no_root", "Root offline with #{length(live)} live session(s): relaunch the topic to resume them"}
     end
   end

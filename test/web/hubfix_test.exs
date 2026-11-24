@@ -114,6 +114,16 @@ defmodule PoliankaWeb.HubfixTest do
       assert nil == Sidebar.rel_stale(%{t | updated_at: "2026-01-01T11:55:00Z"}, [%{id: "a", status: "running"}], @now)
     end
 
+    test "a live topic server (root connected or native edge up) overrides a stale online column" do
+      t = %{id: "t1", online: false, updated_at: "2026-01-01T11:30:00Z"}
+      live = [%{id: "a", status: "running"}]
+      assert nil == Sidebar.rel_stale(t, live, @now, true)
+      assert {"no_root", _} = Sidebar.rel_stale(%{t | online: true}, live, @now, false)
+      # no live answer: the column decides (1 and true both mean online)
+      assert nil == Sidebar.rel_stale(%{t | online: 1}, live, @now)
+      assert {"no_root", _} = Sidebar.rel_stale(%{t | online: nil}, live, @now)
+    end
+
     test "model carries the flag" do
       t = %{id: "t1", title: "T", online: false, updated_at: "2000-01-01T00:00:00Z"}
       m = Sidebar.model_topic(t, "r", [%{id: "r", status: "idle"}, %{id: "a", status: "running", created_at: "x"}])
