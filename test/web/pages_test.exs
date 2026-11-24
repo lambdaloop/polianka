@@ -156,7 +156,7 @@ defmodule PoliankaWeb.PagesDirectTest do
   test "home: attention first, archived hidden" do
     s = mount(PoliankaWeb.HomeLive, %{})
     h = html(PoliankaWeb.HomeLive, s)
-    assert h =~ "Needs you" and h =~ "/t/t1" and h =~ "/t/t2"
+    assert h =~ "side-chips" and h =~ "/t/t1" and h =~ "/t/t2"
     refute h =~ "Old"
   end
 

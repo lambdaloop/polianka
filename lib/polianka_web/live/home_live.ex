@@ -202,17 +202,18 @@ defmodule PoliankaWeb.HomeLive do
 
   # completed sessions are most of the tree and hidden until "show completed": rendered only once the browser asks
   defp shown(kids, true), do: kids
-  defp shown(kids, _), do: Enum.reject(kids, &(&1[:done] && !&1.hot))
+  defp shown(kids, _), do: Enum.reject(kids, &(&1[:done] && !&1.hot && is_nil(&1[:unread])))
 
   attr :n, :map, required: true
   attr :show_done, :boolean, default: false
 
   defp hnode(assigns) do
     n = assigns.n
-    assigns = assign(assigns, x: n.kids != [], done: n[:done] || false)
+    sess = n.kind != "topic"
+    assigns = assign(assigns, x: n.kids != [], done: n[:done] || false, sess: sess, sw: sess && Sidebar.state_word(n))
 
     ~H"""
-    <div class={["ht-node ht-#{@n.kind}", @done && "ht-done", @n.hot && "hot"]} role="none" data-key={@n.key} data-done-hide={@done && !@n.hot} data-auto={if @n.hot, do: "1", else: "0"} data-x={@x}>
+    <div class={["ht-node ht-#{@n.kind}", @done && "ht-done", @n.hot && "hot", @sess && @n[:unread] && @n.status != "needs_you" && "unread", @sess && @n.status == "needs_you" && "askrow"]} role="none" data-key={@n.key} data-done-hide={@done && !@n.hot && is_nil(@n[:unread])} data-auto={if @n.hot, do: "1", else: "0"} data-x={@x}>
       <div class="ht-row">
         <button :if={@x} type="button" class="ht-tw" tabindex="-1" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
         <span :if={!@x} class="ht-sp" aria-hidden="true"></span>
@@ -221,6 +222,8 @@ defmodule PoliankaWeb.HomeLive do
           <span class="ht-name">{@n.name}</span>
           <span :if={@n[:now]} class={"ht-now k-#{@n[:now_kind]}"}>{@n[:now]}</span>
         </a>
+        <span :if={@sw} class={"stw w-#{elem(@sw, 0)}"} title={Sidebar.stw_title(@n)}>{elem(@sw, 1)}</span>
+        <span :if={@n.kind == "topic" and Map.get(@n, :n_unseen, 0) > 0} class="tb ub" title={"#{@n.n_unseen} not looked at yet"}>{@n.n_unseen}</span>
         <span :if={@n.kind == "topic" and @n.need > 0} class="badge" title={"#{@n.need} waiting for you"}>{@n.need}</span>
         <JC.marker badge={JC.of(@n)} nid={to_string(if @n.kind == "topic", do: @n[:manager] || "", else: @n[:id] || "")} name={@n.name} class="sb-jobs ht-jobs" tabindex="-1" />
         <.age at={@n.at} /><.cost v={@n.cost} />

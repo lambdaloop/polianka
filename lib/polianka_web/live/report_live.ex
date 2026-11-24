@@ -76,8 +76,12 @@ defmodule PoliankaWeb.ReportLive do
     {:noreply, socket |> assign(:refresh_pending, false) |> start_async(:fresh, fn -> Pages.read(:report, [nid]) end)}
   end
 
-  # no seen beacon: "new since your last visit" was removed (97e8e9e)
-  def handle_info(:seen, socket), do: {:noreply, socket}
+  # opening the report clears the sidebar mark (the old hub's report_seen beacon); the report page itself
+  # shows no "new since" highlighting (removed in 97e8e9e)
+  def handle_info(:seen, socket) do
+    PoliankaWeb.Unread.mark(socket.assigns.nid)
+    {:noreply, socket}
+  end
 
   def handle_info(_, socket), do: {:noreply, socket}
 
