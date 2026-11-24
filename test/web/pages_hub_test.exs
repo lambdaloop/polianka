@@ -17,8 +17,7 @@ defmodule PoliankaWeb.PagesHubTest do
     def topic_settings_row("t2"), do: {:ok, %{"id" => "t2", "name" => "jcode", "presence" => "away", "archived" => 0,
                                                "settings" => %{"project_roots" => [%{"path" => "/groups/karashchuk/home/karashchukl/projects/pi/jcode", "by" => "human", "at" => "x"}]}}}
     def archived_topics, do: {:ok, [%{id: "t3", name: "old", title: "Old topic", archived: true}]}
-    def table("t2", "grants"), do: {:ok, []}
-    def table("t1", "grants"), do: {:ok, Application.get_env(:polianka, :pages_test_grants, [])}
+    def table(_, "grants"), do: {:ok, Application.get_env(:polianka, :pages_test_grants, [])}
     def result("r1"), do: {:ok, %{"id" => "r1", "title" => "Speedup 2x", "topic" => "t1", "session" => "n2", "summary" => "it is faster"}}
     def result(_), do: {:error, :not_found}
   end
@@ -191,10 +190,7 @@ defmodule PoliankaWeb.PagesHubTest do
   test "topic settings: manager runs actions without a tap (24 h / 7 d / until revoked), chip with Revoke", %{conn: conn} do
     {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t1"})
     assert html =~ "Manager runs actions without a tap" and html =~ "Off: every action waits for your tap"
-    v |> element("#unsup-24h") |> render_click()
-    assert_received {:allow_all, "t1", "24h"}
-    v |> element("#unsup-7d") |> render_click()
-    assert_received {:allow_all, "t1", "7d"}
+    refute html =~ "unsup-24h"
     v |> element("#unsup-topic") |> render_click()
     assert_received {:allow_all, "t1", "topic"}
 
@@ -207,14 +203,31 @@ defmodule PoliankaWeb.PagesHubTest do
       %{"policy_id" => "L_one", "d12_class" => "topic_action", "scope" => %{"actions" => ["deploy"]}, "state" => "open", "expires_at" => nil, "created_at" => "2026-11-19T10:00:00Z"},
       %{"policy_id" => "L_up", "d12_class" => "upload", "scope" => %{"actions" => ["*"]}, "state" => "open", "expires_at" => nil, "created_at" => "2026-11-18T10:00:00Z"}
     ]
-    assert [%{policy: "L_a"}] = PoliankaWeb.TopicSettingsLive.unsupervised(rows)
+    # no expiry: the old grant with a past expires_at stays in force (migration keeps approvals)
+    assert [%{policy: "L_a"}, %{policy: "L_old"}] = PoliankaWeb.TopicSettingsLive.unsupervised(rows)
 
     Application.put_env(:polianka, :pages_test_grants, rows)
     on_exit(fn -> Application.delete_env(:polianka, :pages_test_grants) end)
     {:ok, v2, html2} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t1"})
-    assert html2 =~ ~s(id="unsup-L_a") and not (html2 =~ "L_old") and not (html2 =~ "L_one") and not (html2 =~ "Off: every action")
+    assert html2 =~ ~s(id="unsup-L_a") and html2 =~ ~s(id="unsup-L_old") and not (html2 =~ "unsup-L_one") and not (html2 =~ "Off: every action")
     v2 |> element("#unsup-stop-L_a") |> render_click()
     assert_received {:revoke, "L_a", [topic: "t1"]}
+  end
+
+  test "topic settings: one Access panel lists roots and grants with Revoke, no expiry", %{conn: conn} do
+    Application.put_env(:polianka, :pages_test_grants, [
+      %{"policy_id" => "L_j", "d12_class" => "jobs", "scope" => %{"pattern" => "login2: bsub bjobs"}, "state" => "open", "created_at" => "2026-11-22T10:00:00Z", "created_by" => "human"}
+    ])
+    on_exit(fn -> Application.delete_env(:polianka, :pages_test_grants) end)
+    {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => "t2"})
+    assert html =~ "Access for this topic" and html =~ "login2: bsub bjobs" and html =~ "cluster jobs"
+    assert html =~ "projects/pi/jcode/**"
+    refute html =~ "until 20"
+    j = "/groups/karashchuk/home/karashchukl/projects/pi/jcode"
+    v |> element(~s(#access-list button[phx-value-kind="root"][phx-value-id="#{j}"])) |> render_click()
+    assert_received {:roots, "t2", []}
+    v |> element(~s(#access-list button[phx-value-kind="grant"][phx-value-id="L_j"])) |> render_click()
+    assert_received {:revoke, "L_j", [topic: "t2"]}
   end
 
   test "archive page lists archived topics and restores one", %{conn: conn} do
