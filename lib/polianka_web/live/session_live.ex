@@ -1388,8 +1388,8 @@ defmodule PoliankaWeb.SessionLive do
   def sess_tabs(root, tid, nid, _show, on, extra \\ %{}) do
     [%{id: "sess-tab-chat", label: "Chat", href: "/n/#{nid}", on: on == :chat}] ++
       if(root && tid, do: [Map.merge(%{id: "sess-tab-ov", label: "Overview", href: "/t/#{tid}/overview", on: on == :overview}, extra[:overview] || %{})], else: []) ++
-      [Map.merge(%{id: "sess-tab-report", label: "Research", href: "/n/#{nid}/report", on: on == :research}, extra[:research] || %{}),
-       Map.merge(%{id: "sess-tab-dev", label: "Development", href: "/n/#{nid}/report?tab=dev", on: on == :dev}, extra[:dev] || %{})]
+      if(root && tid, do: [], else: [Map.merge(%{id: "sess-tab-report", label: "Research", href: "/n/#{nid}/report", on: on == :research}, extra[:research] || %{}),
+       Map.merge(%{id: "sess-tab-dev", label: "Development", href: "/n/#{nid}/report?tab=dev", on: on == :dev}, extra[:dev] || %{})])
   end
 
   # header chip popovers: client-side JS ops (sticky across patches), closed by click-away / Esc
