@@ -352,15 +352,17 @@ defmodule PoliankaWeb.ReportLive.Components do
   def popcard(assigns) do
     ~H"""
     <div class="p-card" data-pop-card data-title={@it.takeaway} data-id={@it.id}>
-    <div class="p-k"><span :if={lvl(@it) != ""} class={"lv #{lc(@it)}"}>{lvl(@it)}</span><span :if={@it.status} class="chip">{@it.status}</span><span :if={@it[:confidence]} class="chip">confidence {@it.confidence}</span><span :if={@it[:rep] && @it.rep.dur} class="chip">⏱ {@it.rep.dur}</span><span :if={@it[:rep] && @it.rep.cost} class="chip">{@it.rep.cost}</span><a :if={@it[:node] && @it.kind != "result"} class="chip" href={"/n/#{@it.node}/report"}>{(@it[:rep] && @it.rep.name) || "report"} ›</a><time datetime={@it.at}>{md_hm(@it.at)}</time></div>
+    <div class="p-k"><span :if={lvl(@it) != ""} class={"lv #{lc(@it)}"}>{lvl(@it)}</span><span :if={@it.status && @it.status != "accepted"} class="chip">{@it.status}</span><span :if={@it[:confidence]} class="chip">confidence {@it.confidence}</span><span :if={@it[:rep] && @it.rep.dur} class="chip">⏱ {@it.rep.dur}</span><span :if={@it[:rep] && @it.rep.cost} class="chip">{@it.rep.cost}</span><a :if={@it[:node] && @it.kind != "result"} class="chip" href={"/n/#{@it.node}/report"}>{(@it[:rep] && @it.rep.name) || "report"} ›</a><time datetime={@it.at}>{md_hm(@it.at)}</time></div>
     <div class="p-take">{if @it[:cl], do: @it.cl.title, else: @it.takeaway}</div>
-    <.claim_pop :if={@it[:cl]} c={@it.cl} />
+    <.claim_pop :if={@it[:cl]} c={@it.cl} part="top" />
     <div :if={@it.imgs != []} class={["p-figs", length(@it.imgs) == 1 && "one"]}><figure :for={a <- @it.imgs}><.img a={a} it={@it} cls="p-img" /><figcaption :if={a["caption"]}>{a["caption"]}</figcaption></figure></div>
     <div :for={a <- @it.vids} class="p-vid"><video controls preload="metadata" playsinline src={"/blob/#{a["blob"]}"}></video><div :if={a["caption"]} class="small muted">{a["caption"]}</div></div>
+    <.claim_pop :if={@it[:cl]} c={@it.cl} part="mid" />
     <div :if={@it.kind == "report"} class="p-txt p-rep"><PoliankaWeb.ReportCard.body v={@it.rep} /></div>
     <div :if={@it.kind != "report" and @it.text not in [nil, ""]} class="p-txt md">{Md.html(@it.text)}</div>
     <div :for={{tb, i} <- Enum.with_index(@it.tables)} class="p-tabw"><PoliankaWeb.Ptable.ptable t={tb} id={"pt-#{@it.id}-#{i}"} limit={if @rows, do: 0, else: 12} /></div>
     <.mets it={@it} /><div :if={@it.docs != []} class="f-docs"><.doc :for={a <- @it.docs} a={a} key={"pop-#{@it.id}"} /></div>
+    <.claim_pop :if={@it[:cl]} c={@it.cl} part="end" />
     <details :if={@it.older_items != [] and !@it[:cl]} class="rp-old" open><summary>supersedes {@it.supersedes} earlier</summary><ul><li :for={o <- @it.older_items}>{o.claim} <span class="muted">· {o.status}</span></li></ul></details>
     <p :if={@it.kind == "result"} class="small"><a href={"/r/#{@it.id}"}>result page →</a></p>
     </div>
@@ -509,22 +511,39 @@ defmodule PoliankaWeb.ReportLive.Components do
   end
 
   attr :c, :map, required: true
+  attr :part, :string, default: "all"
 
-  @doc "The claim part of the popup: meta line, summary, limitations, method, ruled out, revisions."
+  @doc """
+  The claim part of the popup, in spec order around the media: `top` (meta, ruled-out
+  line, summary) before the figures, `mid` (limitations) before the free text, `end`
+  (method, ruled out, revisions, used by) last. `all` renders every part.
+  """
   def claim_pop(assigns) do
+    assigns = assign(assigns, p: fn x -> assigns.part in ["all", x] end)
+
     ~H"""
-    <div class="p-cl">
-    <p class="p-clmeta small muted">{Enum.join(Enum.reject([@c.label, @c.state == "ruled_out" && "ruled out", "v#{@c.v}"], &(&1 in [nil, false, ""])), " · ")}</p>
+    <div class={"p-cl p-cl-#{@part}"}>
+    <%= if @p.("top") do %>
+    <p :if={meta_line(@c) != ""} class="p-clmeta small muted">{meta_line(@c)}</p>
     <p :if={@c.state == "ruled_out" && @c.reason} class="p-clout">Ruled out: {@c.reason}</p>
     <div :if={@c.summary not in [nil, ""]} class="p-cls"><div class="rp-k">Summary</div><div class="md">{Md.html(@c.summary)}</div></div>
-    <div :if={@c.limitations != []} class="p-cls"><div class="rp-k">Limitations</div><ul class="rp-list"><li :for={x <- @c.limitations}>{x}</li></ul></div>
+    <% end %>
+    <div :if={@p.("mid") && @c.limitations != []} class="p-cls"><div class="rp-k">Limitations</div><ul class="rp-list"><li :for={x <- @c.limitations}>{x}</li></ul></div>
+    <%= if @p.("end") do %>
     <div :if={@c.method not in [nil, ""]} class="p-cls"><div class="rp-k">Method</div><div class="md">{Md.html(@c.method)}</div></div>
     <div :if={@c.ruled_out != []} class="p-cls"><div class="rp-k">Ruled out</div><ul class="rp-list"><li :for={x <- @c.ruled_out}>{x}</li></ul></div>
-    <div :if={@c.v > 1} class="p-cls"><div class="rp-k">Revisions</div><ul class="rp-list p-revs"><li :for={x <- Enum.reverse(@c.versions)}><b>v{x.v}</b> <time datetime={x.at}>{hm(x.at)}</time>{if x.kind, do: " · #{x.kind}"}{if x.reason, do: ": #{x.reason}"} <span class="muted">· {x.claim}</span></li></ul></div>
+    <div :if={@c.v > 1} class="p-cls p-revw"><div class="rp-k">Revisions</div><ul class="rp-list p-revs small"><li :for={x <- Enum.reverse(@c.versions)}><b>v{x.v}</b> <time datetime={x.at}>{hm(x.at)}</time>{if x.kind, do: " · #{x.kind}"}{if shown_reason(x.reason), do: ": #{x.reason}"} <span class="muted">· {x.claim}</span></li></ul></div>
     <div :if={(@c[:used_by] || []) != []} class="p-cls p-used muted small" id="p-used">Used by: {Enum.join(@c[:used_by], " · ")}</div>
+    <% end %>
     </div>
     """
   end
+
+  defp meta_line(c), do: Enum.join(Enum.reject([c.label, c.state == "ruled_out" && "ruled out", c.v > 1 && "v#{c.v}"], &(&1 in [nil, false, ""])), " · ")
+
+  # read-time migration reasons ("migrated", "migrated (v3 in text)") are bookkeeping, not news
+  defp shown_reason(r) when is_binary(r), do: not String.starts_with?(r, "migrated")
+  defp shown_reason(_), do: false
 
   attr :c, :map, required: true
   attr :open, :boolean, default: false

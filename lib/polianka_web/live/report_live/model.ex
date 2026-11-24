@@ -365,7 +365,8 @@ defmodule PoliankaWeb.ReportLive.Model do
   @doc """
   Read-time migration for old sessions: a result whose claim starts with `vN`
   (N >= 2) and names no earlier version is linked to the latest earlier result
-  of the same session and series (preferring one that starts with `v(N-1)`),
+  of the same session and series that starts with `v(N-1)` (no such result: it
+  starts its own claim, so a "v2" never swallows an unrelated earlier finding),
   as a `revised` version with reason "migrated (vN in text)". Nothing is written.
   """
   def infer_chains(results) do
@@ -377,9 +378,10 @@ defmodule PoliankaWeb.ReportLive.Model do
         linked? = r["supersedes"] not in [nil, ""] or r["claim_id"] not in [nil, "", r["id"]]
         same = Enum.filter(prev, &(&1["node"] == r["node"] and &1["series"] == r["series"]))
 
+        p = if n && n >= 2 && not linked?, do: Enum.find(same, &(vnum(&1["claim"]) == n - 1))
+
         r =
-          if n && n >= 2 && not linked? && same != [] do
-            p = Enum.find(same, &(vnum(&1["claim"]) == n - 1)) || hd(same)
+          if p do
             d = if is_map(r["detail"]), do: r["detail"], else: %{}
             r |> Map.put("supersedes", p["id"])
             |> Map.put("detail", Map.merge(%{"version_kind" => "revised", "reason" => "migrated (v#{n} in text)"}, d))
