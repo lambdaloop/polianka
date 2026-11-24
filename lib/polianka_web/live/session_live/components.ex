@@ -450,7 +450,7 @@ defmodule PoliankaWeb.SessionLive.Components do
         <% :item -> %>
           <%= if folds?(@row) do %>
             <.fold id={"#{@id}-f"} k={"card #{PoliankaWeb.ReportLive.Components.lc(@row)}#{if @row.key, do: " key"}"} icon={if @row.key, do: "★", else: "◆"} badge={PoliankaWeb.ReportLive.Components.lvl(@row)} title={@row.takeaway} who={@from}>
-              <PoliankaWeb.ReportLive.Components.chat_item it={@row} from={@from} />
+              <PoliankaWeb.ReportLive.Components.chat_item it={Map.put(@row, :full, true)} from={@from} />
             </.fold>
           <% else %>
             <PoliankaWeb.ReportLive.Components.chat_item it={@row} from={@from} />
@@ -467,8 +467,8 @@ defmodule PoliankaWeb.SessionLive.Components do
     """
   end
 
-  # the session page folds every card; the manager chat shows key results and milestones (answer claims) as open cards and other claims as one folded line
-  defp folds?(it), do: it[:kind] != "report" and (it[:full] == true or not (it[:key] == true or it[:level] == "milestone"))
+  # the session page folds every card; the manager chat shows key results (answer claims) as open cards and other claims as one folded line
+  defp folds?(it), do: it[:kind] != "report" and (it[:full] == true or not (it[:key] == true))
 
   attr :id, :string, required: true
   attr :ts, :any, default: nil

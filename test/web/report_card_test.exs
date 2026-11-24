@@ -79,7 +79,7 @@ defmodule PoliankaWeb.ReportCardTest do
               %{"id" => "r0", "post" => "p4", "node" => "s2", "claim" => "old", "status" => "superseded", "created_at" => "2026-11-22T14:00:00Z"}]
     @atts [%{"post" => "p1", "idx" => 0, "blob" => "sha256:" <> String.duplicate("a", 64), "kind" => "image", "mime" => "image/png", "caption" => "shot"}]
 
-    test "milestones and key results only; fyi posts and minor results stay out" do
+    test "posts with an attachment (old milestones too) and key results only; fyi posts and minor results stay out" do
       items = Model.chat_items(@posts, @results, @atts)
       assert Enum.sort(Enum.map(items, & &1.id)) == ["p1", "r1"]
       assert Enum.find(items, &(&1.id == "r1")).node == "s2"
@@ -92,14 +92,16 @@ defmodule PoliankaWeb.ReportCardTest do
       assert Enum.map(cards, &{&1._card, &1.row.id, &1.from}) == [{:item, "p1", "builder"}, {:item, "r1", "tester"}]
     end
 
-    test "key result and milestone render as the full card, other results as one line" do
+    test "key result renders as the full card, an old milestone with a figure as a plain claim card, other results as one line" do
       items = Map.new(Model.chat_items(@posts, @results, @atts) ++ Model.chat_items(@posts, @results, @atts, only: "s2"), &{&1.id, &1})
-      ms = render_component(&PoliankaWeb.ReportLive.Components.chat_item/1, it: items["p1"], from: "builder")
-      assert ms =~ "Milestone" and ms =~ "builder" and ms =~ ~s(href="/n/s1/report")
+      ms = render_component(&PoliankaWeb.ReportLive.Components.chat_item/1, it: Map.put(items["p1"], :full, true), from: "builder")
+      refute ms =~ "Milestone"
+      assert ms =~ "builder" and ms =~ ~s(href="/n/s1/report")
       assert ms =~ "data-lightbox" and ms =~ "data-mermaid"
       key = render_component(&PoliankaWeb.ReportLive.Components.chat_item/1, it: items["r1"], from: "tester")
       assert key =~ "citem" and key =~ "f-card res key" and key =~ "Key result" and key =~ ~s(phx-value-id="r1") and key =~ "f-met"
-      assert ms =~ "f-card" and ms =~ " ms"
+      assert ms =~ "f-card"
+      refute ms =~ " ms"
       minor = render_component(&PoliankaWeb.ReportLive.Components.chat_item/1, it: items["r2"], from: "tester")
       assert minor =~ "f-res" and minor =~ "Minor finding" and minor =~ ~s(phx-click="pop")
       refute minor =~ "f-card"
