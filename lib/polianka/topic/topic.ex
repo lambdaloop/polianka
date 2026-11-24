@@ -152,6 +152,10 @@ defmodule Polianka.Topic do
   @doc "Projection state of the topic."
   def projection_state(topic, timeout \\ @default_timeout), do: call(topic, :projection, timeout)
   def rows(topic, table, timeout \\ @default_timeout), do: call(topic, {:rows, table}, timeout)
+  @doc "Rows without the big columns pages do not show (effective_access, access, sandbox, prompt)."
+  def slim_rows(topic, table, timeout \\ @default_timeout), do: call(topic, {:rows, table, :slim}, timeout)
+  @doc "One row by primary key ({:ok, nil} when absent)."
+  def row(topic, table, key, timeout \\ @default_timeout), do: call(topic, {:row, table, key}, timeout)
   def info(topic, timeout \\ @default_timeout), do: call(topic, :info, timeout)
 
   @doc """

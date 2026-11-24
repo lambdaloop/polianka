@@ -22,6 +22,7 @@ defmodule Polianka.Topic.Server do
   @vsn 1
   @checkpoint_every 200
   @gap_timeout_ms 30_000
+  @slim_drop ~w(effective_access access sandbox prompt)
 
   def child_spec(opts) do
     %{id: Polianka.Topic.Server, start: {__MODULE__, :start_link, [opts]}, restart: :transient}
@@ -319,7 +320,11 @@ defmodule Polianka.Topic.Server do
     end
 
     # cached page reads of this topic are out of date now (PoliankaWeb.PageCache)
-    if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "topic_folds", {:folded, st.topic})
+    # with the batch's event types, so it can keep entries a batch of transcript-only events leaves as they were
+    if Process.whereis(Polianka.PubSub) do
+      kinds = evs |> Enum.map(&(is_map(&1) && &1["type"])) |> Enum.uniq()
+      Phoenix.PubSub.broadcast(Polianka.PubSub, "topic_folds", {:folded, st.topic, kinds})
+    end
 
     # every fold can move the topic's home row (last_event_at, attention, rollup); subscribers debounce
     topics_changed()
@@ -393,6 +398,21 @@ defmodule Polianka.Topic.Server do
     # > 50 ms is logged by Polianka.SlowLog
     :telemetry.execute([:polianka, :topic, :rows], %{us: System.monotonic_time(:microsecond) - t0}, %{topic: st.topic, table: t})
     {:reply, {:ok, rows}, st}
+  end
+
+  # page reads: rows without the big columns no page list shows (effective_access/access/sandbox/prompt are
+  # most of a sessions table), dropped here so the reply copied to the caller stays small
+  def handle_call({:rows, t, :slim}, _from, st),
+    do: {:reply, {:ok, Enum.map(st.proj_mod.rows(st.proj, t), &Map.drop(&1, @slim_drop))}, st}
+
+  # one row by primary key, without copying the table
+  def handle_call({:row, t, key}, _from, st) do
+    row =
+      if function_exported?(st.proj_mod, :row, 3),
+        do: st.proj_mod.row(st.proj, t, key),
+        else: Enum.find(st.proj_mod.rows(st.proj, t), &(&1["id"] == key))
+
+    {:reply, {:ok, row}, st}
   end
 
   def handle_call(:info, _from, st) do

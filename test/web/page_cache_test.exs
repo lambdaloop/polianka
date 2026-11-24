@@ -50,6 +50,37 @@ defmodule PoliankaWeb.PageCacheTest do
     assert PageCache.memo(k, reader(c, 2), scope: "tpc4") == 2
   end
 
+  test "a fold of transcript-only events keeps cards/topic/badge entries, a post or claim drops them" do
+    c = counter()
+    unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
+    if pid = Process.whereis(PageCache), do: GenServer.stop(pid)
+    start_supervised!(PageCache)
+    tid = "tpc7_#{System.unique_integer([:positive])}"
+    keys = [{:cards, "n1"}, {:topic, tid}, {:jb, "n1"}]
+    Enum.each(keys, &PageCache.memo(&1, reader(c, :old), scope: tid))
+    PageCache.memo({:report, "n1"}, reader(c, :old), scope: tid)
+
+    fold = fn kinds ->
+      Phoenix.PubSub.broadcast(Polianka.PubSub, "topic_folds", {:folded, tid, kinds})
+      :sys.get_state(PageCache)
+    end
+
+    fold.(["tool_done", "tool_start", "thinking", "text_delta"])
+    for k <- keys, do: assert(PageCache.memo(k, reader(c, :new), scope: tid) == :old)
+    # a report holds the last chat lines and test runs: transcript events drop it
+    assert PageCache.memo({:report, "n1"}, reader(c, :new), scope: tid) == :new
+
+    fold.(["tool_done", "post.created"])
+    for k <- keys, do: assert(PageCache.memo(k, reader(c, :new), scope: tid) == :new)
+
+    fold.(["session.status"])
+    assert PageCache.memo({:jb, "n1"}, reader(c, :newer), scope: tid) == :newer
+
+    # unknown shape: drop
+    fold.([nil])
+    assert PageCache.memo({:cards, "n1"}, reader(c, :newest), scope: tid) == :newest
+  end
+
   test "a read that was running while the topic folded is not kept" do
     c = counter()
     k = {:t, System.unique_integer()}

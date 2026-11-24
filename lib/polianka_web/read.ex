@@ -82,7 +82,7 @@ defmodule PoliankaWeb.Read do
     t = timeout(opts)
 
     with {:ok, row} <- topic_row(tid, t),
-         {:ok, sessions} <- rows(tid, "sessions", t) do
+         {:ok, sessions} <- (if opts[:slim], do: slim_rows(tid, "sessions", t), else: rows(tid, "sessions", t)) do
       upd = last_updates(tid, t)
 
       sessions =
@@ -108,11 +108,8 @@ defmodule PoliankaWeb.Read do
     t = timeout(opts)
 
     with {:ok, tid} <- topic_of(nid, t),
-         {:ok, sessions} <- rows(tid, "sessions", t) do
-      case Enum.find(sessions, &(&1["id"] == nid)) do
-        nil -> {:error, :not_found}
-        s -> {:ok, s}
-      end
+         {:ok, s} <- row(tid, "sessions", nid, t) do
+      if is_map(s), do: {:ok, s}, else: {:error, :not_found}
     end
   end
 
@@ -358,8 +355,6 @@ defmodule PoliankaWeb.Read do
       ids = MapSet.new(posts, & &1["id"])
       results = mine.("results", "node")
       rids = MapSet.new(results, & &1["post"])
-      sessions = rep_rows(tid, "sessions", t)
-
       {:ok,
        %{
          report: rep,
@@ -368,8 +363,8 @@ defmodule PoliankaWeb.Read do
          blocks: blocks |> Enum.filter(&(&1["session"] == nid)) |> Enum.sort_by(&(&1["pos"] || 0)),
          topic: tid,
          topic_name: rep_rows(tid, "topics", t) |> Enum.find_value(&(&1["id"] == tid && &1["name"])),
-         node: Enum.find(sessions, &(&1["id"] == nid)),
-         sessions: sessions,
+         node: (case row(tid, "sessions", nid, t) do {:ok, %{} = s} -> s; _ -> nil end),
+         sessions: (case slim_rows(tid, "sessions", t) do {:ok, l} when is_list(l) -> l; _ -> [] end),
          reports: Enum.map(reps, & &1["session"]),
          posts: posts,
          results: results,
@@ -590,6 +585,21 @@ defmodule PoliankaWeb.Read do
       end
     end
   end
+
+  @doc "Like `rows/3` without the big columns pages do not show (effective_access, access, sandbox, prompt)."
+  @spec slim_rows(tid, String.t(), timeout) :: result([row])
+  def slim_rows(tid, table, t \\ @timeout) do
+    with {:ok, _} <- ensure_topic(tid, t), do: no_topic(Topic.slim_rows(tid, table, t))
+  end
+
+  @doc "One projection row by primary key (`{:ok, nil}` when absent), without copying the table."
+  @spec row(tid, String.t(), term, timeout) :: result(row | nil)
+  def row(tid, table, key, t \\ @timeout) do
+    with {:ok, _} <- ensure_topic(tid, t), do: no_topic(Topic.row(tid, table, key, t))
+  end
+
+  defp no_topic({:error, :no_topic}), do: {:error, :not_found}
+  defp no_topic(r), do: r
 
   @doc """
   Make sure the topic's server runs. Unknown topics (no events in the store) are `:not_found` and never

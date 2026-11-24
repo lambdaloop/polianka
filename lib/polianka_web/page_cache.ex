@@ -154,6 +154,37 @@ defmodule PoliankaWeb.PageCache do
     ArgumentError -> []
   end
 
+  @doc """
+  Whether a batch of these event types can change a projection table. Only event types with a projection
+  reducer do; the others (tool calls, text, thinking, ...) only add transcript entries. Unknown -> true.
+  """
+  def projection_change?(kinds) when is_list(kinds) do
+    types = MapSet.new(Polianka.Topic.projection().reducer_types())
+    Enum.any?(kinds, &(not is_binary(&1) or MapSet.member?(types, &1)))
+  rescue
+    _ -> true
+  end
+
+  def projection_change?(_), do: true
+
+  @doc """
+  After a batch that left the projection as it was: drops the entries that also hold transcript reads of
+  the topic (first-paint snapshots, reports: last chat lines and test runs) and keeps the others (session
+  cards, topic header, job badge: projection tables and session.* / post / result events only).
+  """
+  def invalidate_transcript(tid) when is_binary(tid) do
+    :ets.insert(@cache, {{:memo_inv, tid}, :erlang.monotonic_time(:microsecond)})
+    keys = :ets.select(@cache, [{{{:memo, :_, :"$1"}, :_, :_, tid}, [], [:"$1"]}]) |> Enum.reject(&keep_on_transcript?/1)
+    Enum.each(keys, fn k -> :ets.select_delete(@cache, [{{{:memo, :_, k}, :_, :_, tid}, [], [true]}]) end)
+    :ets.select_delete(@cache, [{{{:sess, :_, :_}, :_, :_, tid}, [], [true]}])
+    keys
+  rescue
+    ArgumentError -> []
+  end
+
+  defp keep_on_transcript?({k, _}) when k in [:topic, :cards, :jb], do: true
+  defp keep_on_transcript?(_), do: false
+
   @doc "Drops every entry that belongs to another code version."
   def drop_old(vsn) do
     :ets.select_delete(@cache, [{{{:memo, :"$1", :_}, :_, :_, :_}, [{:"/=", :"$1", vsn}], [true]}])
@@ -182,6 +213,11 @@ defmodule PoliankaWeb.PageCache do
   @impl true
   def handle_info({:folded, tid}, st) when is_binary(tid) do
     keys = invalidate(tid)
+    {:noreply, if(keys == [], do: st, else: rewarm_later(st, tid, keys))}
+  end
+
+  def handle_info({:folded, tid, kinds}, st) when is_binary(tid) do
+    keys = if projection_change?(kinds), do: invalidate(tid), else: invalidate_transcript(tid)
     {:noreply, if(keys == [], do: st, else: rewarm_later(st, tid, keys))}
   end
 

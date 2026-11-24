@@ -57,6 +57,21 @@ defmodule Polianka.Topic.NativeTest do
     assert Enum.any?(rows, &(&1["id"] == m))
   end
 
+  test "slim session rows leave out the big columns, row/3 reads one row, folds name their event types" do
+    Phoenix.PubSub.subscribe(Polianka.PubSub, "topic_folds")
+    %{topic: t, manager: m} = create("slim #{System.unique_integer([:positive])}")
+    assert_receive {:folded, ^t, kinds} when is_list(kinds)
+    assert Enum.all?(kinds, &is_binary/1)
+    {:ok, [full | _]} = Topic.rows(t, "sessions")
+    assert Map.has_key?(full, "effective_access")
+    {:ok, slim} = Topic.slim_rows(t, "sessions")
+    assert Enum.any?(slim, &(&1["id"] == m))
+    for s <- slim, k <- ~w(effective_access access sandbox prompt), do: refute(Map.has_key?(s, k))
+    {:ok, rows} = Topic.rows(t, "sessions")
+    assert {:ok, Enum.find(rows, &(&1["id"] == m))} == Topic.row(t, "sessions", m)
+    assert {:ok, nil} == Topic.row(t, "sessions", "nope")
+  end
+
   test "native topic delivers commands over EdgeLink and records the result" do
     %{topic: t, manager: m} = create("routing #{System.unique_integer([:positive])}")
     {:ok, c} = Topic.command(t, %{"op" => "kill", "node" => m, "args" => %{"node" => m}, "actor" => "u"})

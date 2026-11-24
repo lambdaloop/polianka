@@ -155,7 +155,7 @@ defmodule PoliankaWeb.SessionLive do
 
       jobs = [
         # only the header facts: the full topic read (every session row) is megabytes on a big topic
-        topic: if(tid, do: fn -> slim_topic(memo({:topic, tid}, fn -> Data.read(:topic, [tid]) end, scope: tid)) end, else: no),
+        topic: if(tid, do: fn -> slim_topic(memo({:topic, tid}, fn -> slim_topic_read(tid) end, scope: tid)) end, else: no),
         watches: if(tid && not late?, do: fn -> own_watches(Data.read(:watches, [tid]), nid) end, else: no),
         page: fn -> Data.read(:transcript, [nid, [before: nil, limit: @first]]) end,
         # a root page reads its topic-wide asks right after paint (apply_asks), so it skips them here
@@ -194,13 +194,22 @@ defmodule PoliankaWeb.SessionLive do
 
   # the header's job badge, from the memoized topic read (Jobs.pop/1 reads the whole topic again)
   defp job_badge(nid, node, tid) do
-    with {:ok, %{} = m} <- memo({:topic, tid}, fn -> Data.read(:topic, [tid]) end, scope: tid) do
+    with {:ok, %{} = m} <- memo({:topic, tid}, fn -> slim_topic_read(tid) end, scope: tid) do
       ws = case Data.read(:watches, [tid]) do {:ok, l} when is_list(l) -> l; _ -> [] end
       alias PoliankaWeb.Read.Jobs
       Jobs.session_jobs(nid, m[:sessions] || [node], Jobs.online?(m[:topic]), ws, Jobs.subagents(tid)).badge
     else
       _ -> nil
     end
+  end
+
+  # the session rows without effective_access/sandbox/prompt (megabytes on a big topic); stub read modules
+  # in tests may only have topic/1
+  defp slim_topic_read(tid) do
+    mod = Data.read_mod()
+    if Code.ensure_loaded?(mod) and function_exported?(mod, :topic, 2),
+      do: Data.read(:topic, [tid, [slim: true]]),
+      else: Data.read(:topic, [tid])
   end
 
   defp slim_topic({:ok, t}) do
