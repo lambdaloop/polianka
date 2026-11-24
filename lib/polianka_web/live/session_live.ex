@@ -1310,18 +1310,17 @@ defmodule PoliankaWeb.SessionLive do
       )
 
     ~H"""
-    <div class="shead-wrap">
-      <div class="rp-crumb"><a :if={!@root} href={"/t/#{@tid}"}>{@tname}</a><span :if={@root}>Topic</span></div>
-      <div class="shead" id={"status-#{@nid}"}>
-        <div class="sh-main">
-          <h1 class="who rp-title"><span class={"dot h-dot s-#{@status}"} title={@slabel} role="img" aria-label={@slabel}></span>{@title}</h1>
+    <PoliankaWeb.Components.PageHead.head row_id={"status-#{@nid}"} tabs_id={"sess-tabs-#{@nid}"} status={@status} status_label={@slabel} title={@title}
+      tabs={sess_tabs(@root, @tid, @nid, @has_report || (@root && @tid), :chat)}>
+      <:crumb><a :if={!@root} href={"/t/#{@tid}"}>{@tname}</a><span :if={@root}>Topic</span></:crumb>
+      <:main>
           <a :if={!@root && @mode} class={"chip k-#{@mode}"} href={"/n/#{@nid}/mode"}><span>{@mode}</span></a>
           <span :if={@harness && @harness != "pi"} class="chip">{@harness}</span>
           <span :if={@access_pending} class="chip warn" id={"accpend-#{@nid}"} title="allowed access applies when the sandbox relaunches, at the next tool call">access pending</span>
           <span :if={!@online} class="chip warn" title="the workstation is not connected; you are looking at the last copy">offline</span>
           <.archived_chips s={@s} root={@root} topic={assigns[:topic_row]} />
-        </div>
-        <div class="sh-side">
+      </:main>
+      <:side>
           <PoliankaWeb.Components.Decisions.chip open={@dec} names={@names} nid={@nid} tid={@tid} />
           <span :if={@access} class="chpop-anchor" phx-click-away={pop_hide("accpop-#{@nid}")}>
             <button type="button" class="chip acc" id={"accchip-#{@nid}"} title="access" aria-haspopup="true" aria-controls={"accpop-#{@nid}"}
@@ -1356,17 +1355,22 @@ defmodule PoliankaWeb.SessionLive do
           <span :if={@online} class="controls">
             <button type="button" class="btn ghost" phx-click="menu" phx-value-open="1" aria-label="Session menu" title="More">⋯</button>
           </span>
-        </div>
-      </div>
-      <nav :if={@has_report || (@root && @tid)} class="rp-tabs sess-tabs" id={"sess-tabs-#{@nid}"} aria-label="Session views">
-        <a href={"/n/#{@nid}"} class="on" id="sess-tab-chat">Chat</a>
-        <a :if={@root} href={"/t/#{@tid}/overview"} id="sess-tab-report">Overview</a>
-        <a :if={!@root} href={"/n/#{@nid}/report"} id="sess-tab-report">Research</a>
-        <a :if={!@root} href={"/n/#{@nid}/report?tab=dev"} id="sess-tab-dev">Development</a>
-      </nav>
-    </div>
+      </:side>
+    </PoliankaWeb.Components.PageHead.head>
     """
   end
+
+  @doc "The tabs of a session (or, for the manager, its topic): Chat, Overview | Research, Development."
+  def sess_tabs(root, tid, nid, show, on, extra \\ %{})
+  def sess_tabs(_root, _tid, _nid, false, _on, _), do: []
+  def sess_tabs(_root, _tid, _nid, nil, _on, _), do: []
+  def sess_tabs(true, tid, nid, _, on, extra),
+    do: [%{id: "sess-tab-chat", label: "Chat", href: "/n/#{nid}", on: on == :chat},
+         Map.merge(%{id: "sess-tab-report", label: "Overview", href: "/t/#{tid}/overview", on: on == :overview}, extra[:overview] || %{})]
+  def sess_tabs(_, _tid, nid, _, on, extra),
+    do: [%{id: "sess-tab-chat", label: "Chat", href: "/n/#{nid}", on: on == :chat},
+         Map.merge(%{id: "sess-tab-report", label: "Research", href: "/n/#{nid}/report", on: on == :research}, extra[:research] || %{}),
+         Map.merge(%{id: "sess-tab-dev", label: "Development", href: "/n/#{nid}/report?tab=dev", on: on == :dev}, extra[:dev] || %{})]
 
   # header chip popovers: client-side JS ops (sticky across patches), closed by click-away / Esc
   defp pop_toggle(id), do: Phoenix.LiveView.JS.toggle_attribute({"hidden", "hidden"}, to: "#" <> id)

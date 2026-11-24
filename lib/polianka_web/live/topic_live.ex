@@ -347,16 +347,11 @@ defmodule PoliankaWeb.TopicLive do
     ~H"""
     <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || assigns[:tid]}>
     <div class="topic-page" id="topic">
-      <div class="page-head ov-head">
-        <div>
-          <div class="rp-crumb">Topic</div>
-          <div class="ph-row"><h1 class="rp-title"><span :if={mr = manager_row(@topic)} class={"dot h-dot s-#{g(mr, :status)}"} title={g(mr, :status)} role="img" aria-label={g(mr, :status)}></span>{title(@topic, @tid)}</h1><span class="ph-side small"><.head_pills t={g(@topic, :topic) || %{}} online={assigns[:online] == true} manager={manager_row(@topic)} stale={assigns[:stale]} /></span></div>
-        </div>
-      </div>
-      <nav class="rp-tabs" aria-label="Topic views">
-        <a href={if g(@topic, :manager), do: "/n/#{g(@topic, :manager)}", else: "/t/#{@tid}"} id="ov-tab-chat">Chat</a>
-        <a href={"/t/#{@tid}/overview"} class="on" id="ov-tab-ov">Overview <span class="n">{length(g(@topic, :sessions) || [])} sessions</span></a>
-      </nav>
+      <PoliankaWeb.Components.PageHead.head id="ov-head" status={(mr = manager_row(@topic)) && g(mr, :status)} title={title(@topic, @tid)} tabs_label="Topic views"
+        tabs={if(g(@topic, :manager), do: PoliankaWeb.SessionLive.sess_tabs(true, @tid, g(@topic, :manager), true, :overview, %{overview: %{n: "#{length(g(@topic, :sessions) || [])} sessions"}}), else: [%{id: "sess-tab-chat", label: "Chat", href: "/t/#{@tid}"}, %{id: "sess-tab-report", label: "Overview", href: "/t/#{@tid}/overview", on: true}])}>
+        <:crumb>Topic</:crumb>
+        <:side><.head_pills t={g(@topic, :topic) || %{}} online={assigns[:online] == true} manager={manager_row(@topic)} stale={assigns[:stale]} /></:side>
+      </PoliankaWeb.Components.PageHead.head>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
       <p :if={assigns[:flash_msg]} class="small" id="flash-msg">{@flash_msg}</p>
       <section :if={@ov && @ov.waits != []} class="ov-waits" id="ov-waits" aria-label="Waits on you">

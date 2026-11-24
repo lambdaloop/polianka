@@ -3228,3 +3228,18 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
 .rp-title .h-dot{width:9px;height:9px;margin:0 10px 0 4px;vertical-align:.2em}
 .shead-wrap .rp-tabs{margin:6px 0 0}
 .page-head .rp-tabs,.rp-title+.rp-meta{margin-top:4px}
+
+/* one header for every session/topic tab (PageHead.head): same box, rows and tab bar on Chat, Overview, Research, Development */
+.main .shead-wrap.phd{position:sticky;top:var(--top-h);z-index:12;background:var(--bg);display:block;height:auto;min-height:0;width:100%;max-width:760px;margin:0 auto;padding:10px 0 0;border-bottom:1px solid var(--line);box-sizing:border-box;overflow:visible}
+.main .phd>.rp-crumb{height:16px;line-height:16px;margin:0;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.main .phd>.shead{height:36px;display:flex;flex-wrap:nowrap;align-items:center;gap:8px;margin:2px 0 0}
+.main .phd>.shead>.sh-main{flex:1 1 0;min-width:0;overflow:hidden;display:flex;flex-wrap:nowrap;align-items:center;gap:8px}
+.main .phd>.shead h1.who.rp-title{font-family:var(--serif);font-size:26px;font-weight:400;line-height:36px;letter-spacing:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0;max-width:none}
+.main .phd>.shead>.sh-side{flex:none;display:flex;gap:6px;align-items:center;margin:0;white-space:nowrap}
+.main .phd>.rp-tabs{display:flex;gap:30px;margin:4px 0 0;border:0;height:37px;align-items:flex-end;flex-wrap:nowrap;overflow:hidden}
+.main .phd>.rp-tabs>a,.main .phd>.rp-tabs>button{padding:8px 0;font:inherit;font-size:14px;line-height:20px;white-space:nowrap;background:none;border:0;border-bottom:2px solid transparent;margin:0 0 -1px;color:var(--muted);cursor:pointer;text-decoration:none}
+.main .phd>.rp-tabs>.on{color:var(--fg);border-bottom-color:var(--accent)}
+.main:has(.shead-wrap.phd){padding-top:0}
+#topic.topic-page>.shead-wrap.phd{margin-bottom:var(--s4)}
+.rp-wrap{margin-top:var(--s4)}
+@media (max-width:860px){.main .phd>.shead h1.who.rp-title{font-size:20px}.main .phd>.rp-tabs{gap:22px}}
