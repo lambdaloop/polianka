@@ -38,6 +38,11 @@ defmodule Polianka.EdgeLink.Core do
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
   def register(edge, pid, core \\ __MODULE__), do: call(core, {:register, edge, pid})
+  @doc """
+  `register/3` with what the edge said in its hello: `"host_id"` (its machine) and `"blob_dir"`.
+  An edge on core's machine has its blobs read from that dir (`Polianka.Locality.blob_dir/1`).
+  """
+  def register(edge, pid, core, info), do: call(core, {:register, edge, pid, info})
   def events(edge, items, core \\ __MODULE__), do: call(core, {:events, edge, items})
   @doc "Like `events/3` but returns at once: the `ack` frame arrives at `reply_to` as `{:edge_push, frame}`."
   def events_async(edge, items, reply_to, core \\ __MODULE__), do: GenServer.cast(core, {:events, edge, items, reply_to})
@@ -158,7 +163,15 @@ defmodule Polianka.EdgeLink.Core do
   handler cannot run (down, timeout) the reply carries `"retry" => true` and the edge keeps
   a durable frame queued. Options: `:tool_handler` (server), `:timeout`.
   """
-  def tool_req(edge, frame, reply_to, opts \\ []) do
+  def tool_req(edge, frame, reply_to, opts \\ [])
+
+  # a read of a topic's rows from an edge whose node has no core (Polianka.Locality.topic_rows/3)
+  def tool_req(_edge, %{"tool" => "_topic_rows"} = frame, reply_to, _opts) do
+    Polianka.Bg.start("core topic rows", fn -> send(reply_to, {:edge_push, Polianka.Locality.rows_res(frame)}) end)
+    :ok
+  end
+
+  def tool_req(edge, frame, reply_to, opts) do
     run = fn ->
       res =
         try do
@@ -208,7 +221,7 @@ defmodule Polianka.EdgeLink.Core do
     # policy nil = not loaded yet: never default it to %{} on a store error (review B2), and do
     # not block init on a store that is still :starting (lock_wait up to 120 s).
     st = %{vsn: @vsn, store: store, seqs: %{}, conns: %{}, status: %{}, policy: nil, retry_ms: @retry_ms,
-          blobs: %{}, blob_opts: bopts}
+          blobs: %{}, blob_opts: bopts, edge_info: %{}}
     {:ok, open_mirror(st), {:continue, :load}}
   end
 
@@ -218,10 +231,13 @@ defmodule Polianka.EdgeLink.Core do
   @impl true
   def code_change(_old, st, _extra) when is_map(st),
     do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:retry_ms, @retry_ms) |> Map.put_new(:blobs, %{})
-              |> Map.put_new(:blob_opts, store: st.store) |> open_mirror()}
+              |> Map.put_new(:blob_opts, store: st.store)
+              |> Map.put_new(:edge_info, %{}) |> open_mirror()}
 
   @impl true
-  def handle_call({:register, edge, pid}, _f, st) do
+  def handle_call({:register, edge, pid}, f, st), do: handle_call({:register, edge, pid, %{}}, f, st)
+
+  def handle_call({:register, edge, pid, info}, _f, st) do
     st = if st.policy == nil, do: load_policy(st), else: st
     # Never welcome with a guessed ack or policy: on a store error the socket closes 1011 and
     # the edge retries with backoff (review B2).
@@ -232,6 +248,8 @@ defmodule Polianka.EdgeLink.Core do
         _ -> :ok
       end
       ref = Process.monitor(pid)
+      info = if is_map(info), do: Map.take(info, ["host_id", "blob_dir"]), else: %{}
+      st = Map.update(st, :edge_info, %{edge => info}, &Map.put(&1, edge, info))
       st = publish(%{st | conns: Map.put(st.conns, edge, {pid, ref}), status: Map.put(st.status, edge, %{up: true, since: now()})})
       {:reply, {:ok, %{ack: last, policy: st.policy, cmds: pending_cmds(st, edge)}}, st}
     else
@@ -321,8 +339,12 @@ defmodule Polianka.EdgeLink.Core do
           nil -> {:reply, {:error, {:offline, edge}}, st}
           {pid, _} ->
             ref = Polianka.EdgeLink.Ulid.generate()
-            send(pid, {:edge_push, %{"t" => "blob_get", "ref" => ref, "sha256" => sha}})
             timer = Process.send_after(self(), {:blob_timeout, sha, ref}, t)
+            # same machine: read the edge's blob file (off the writer), else the blob_get frame
+            case Polianka.Locality.blob_dir(Map.get(st, :edge_info, %{})[edge]) do
+              nil -> send(pid, {:edge_push, %{"t" => "blob_get", "ref" => ref, "sha256" => sha}})
+              dir -> blob_read_local(dir, edge, sha, ref, st.blob_opts)
+            end
             {:noreply, put_in(st.blobs[sha], %{ref: ref, edge: edge, waiters: [from], timer: timer})}
         end
     end
@@ -403,12 +425,42 @@ defmodule Polianka.EdgeLink.Core do
   end
 
   def handle_info({:blob_done, sha, ref, r}, st), do: {:noreply, blob_finish(st, sha, ref, r)}
+
+  # the local read missed (no file, unreadable, other content): ask the edge over the link
+  def handle_info({:blob_fallback, sha, ref}, st) do
+    case st.blobs[sha] do
+      %{ref: ^ref, edge: edge} ->
+        case st.conns[edge] do
+          {pid, _} ->
+            send(pid, {:edge_push, %{"t" => "blob_get", "ref" => ref, "sha256" => sha}})
+            {:noreply, st}
+          nil -> {:noreply, blob_finish(st, sha, ref, {:error, {:offline, edge}})}
+        end
+      _ -> {:noreply, st}
+    end
+  end
   def handle_info({:blob_timeout, sha, ref}, st), do: {:noreply, blob_finish(st, sha, ref, {:error, :timeout})}
 
   def handle_info(:load_policy, %{policy: nil} = st), do: {:noreply, load_policy(st)}
   def handle_info(_, st), do: {:noreply, st}
 
   # ---------------------------------------------------------------- internals
+
+  defp blob_read_local(dir, edge, sha, ref, bopts) do
+    me = self()
+
+    Polianka.Bg.start("blob #{sha} local from #{edge}", fn ->
+      msg =
+        with {:ok, bytes} <- Polianka.EdgeStore.blob_get(dir, sha),
+             true <- :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower) == sha do
+          {:blob_done, sha, ref, Polianka.Blobs.put_hashed(sha, bytes, bopts)}
+        else
+          _ -> {:blob_fallback, sha, ref}
+        end
+
+      send(me, msg)
+    end)
+  end
 
   defp blob_finish(st, sha, ref, r) do
     case st.blobs[sha] do

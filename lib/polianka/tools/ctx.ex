@@ -115,7 +115,5 @@ defmodule Polianka.Tools.Ctx do
   def res_data(%{} = r), do: {:error, r["text"] || "tool failed"}
   def res_data(other), do: {:error, inspect(other)}
 
-  defp alive?(name) when is_atom(name), do: Process.whereis(name) != nil
-  defp alive?(pid) when is_pid(pid), do: Process.alive?(pid)
-  defp alive?(_), do: false
+  defp alive?(server), do: Polianka.Locality.local?(server)
 end

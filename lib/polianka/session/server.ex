@@ -2038,7 +2038,7 @@ defmodule Polianka.Session.Server do
   defp opt(_), do: nil
 
   defp emit_ask_card(d, cid, ev) do
-    if Process.whereis(Polianka.Edge.Runtime) do
+    if Polianka.Locality.local?(Polianka.Edge.Runtime) do
       card = ask_card(d, cid, ev)
       Polianka.Edge.Runtime.HostDeps.emit("ask.created", d.id, card, card["takeaway"])
     end
@@ -2059,7 +2059,7 @@ defmodule Polianka.Session.Server do
     # live view of the node page (text deltas, tool events, ...); best effort, never blocks
     # a text delta that went to the link is relayed to the page by core (once, coalesced)
     relayed = ev["ev"] == "text_delta" and d.published > n
-    if not relayed and Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> d.id, {:stream, d.id, ev})
+    if not relayed and Polianka.Locality.core_pubsub?(), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> d.id, {:stream, d.id, ev})
     d
   end
 
@@ -2234,7 +2234,7 @@ defmodule Polianka.Session.Server do
 
   # best effort: never let the root (or its absence) break the session loop
   defp root_wake(d, f) do
-    with topic when is_binary(topic) <- Map.get(d, :topic), pid when is_pid(pid) <- Polianka.Root.Server.whereis(topic) do
+    with topic when is_binary(topic) <- Map.get(d, :topic), pid when is_pid(pid) <- Polianka.Locality.root_server(topic) do
       try do f.(pid) catch _, _ -> nil end
     else
       _ -> nil

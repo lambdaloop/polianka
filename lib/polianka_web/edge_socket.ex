@@ -74,7 +74,7 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
         Logger.warning("edge auth failure for #{inspect(edge)}")
         close(4002, "auth", st)
       true ->
-        case Core.register(edge, self(), st.core) do
+        case Core.register(edge, self(), st.core, Map.take(f, ["host_id", "blob_dir"])) do
           {:ok, %{ack: a, policy: p, cmds: cmds}} ->
             Process.send_after(self(), :idle_check, opt(st, :idle_ms, 30_000))
             {:push, [txt(%{"t" => "welcome", "ack" => a, "policy" => p, "proto" => f["proto"]}) | Enum.map(cmds, &txt/1)],

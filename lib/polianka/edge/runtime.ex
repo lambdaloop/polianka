@@ -3020,15 +3020,8 @@ defmodule Polianka.Edge.Runtime do
   end
 
   @doc false
-  def topic_rows_strict(topic, kind) do
-    case Polianka.Topic.rows(topic, kind) do
-      {:ok, rows} when is_list(rows) -> {:ok, Enum.filter(rows, &is_map/1)}
-      rows when is_list(rows) -> {:ok, Enum.filter(rows, &is_map/1)}
-      e -> {:error, e}
-    end
-  catch
-    k, e -> {:error, {k, e}}
-  end
+  # core in this node: read the topic directly, else over the edge link (Polianka.Locality)
+  def topic_rows_strict(topic, kind), do: Polianka.Locality.topic_rows(topic, kind)
 
   # the audit runs only on a checkout that is its own git repo: a folder inside a bigger repo (the home
   # dir is one here) would report the whole outer repo's changes as outside every session's access
@@ -3121,13 +3114,10 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp topic_rows(topic, kind) do
-    case Polianka.Topic.rows(topic, kind) do
-      {:ok, rows} when is_list(rows) -> Enum.filter(rows, &is_map/1)
-      rows when is_list(rows) -> Enum.filter(rows, &is_map/1)
+    case Polianka.Locality.topic_rows(topic, kind) do
+      {:ok, rows} -> rows
       _ -> []
     end
-  catch
-    _, _ -> []
   end
 
   # a session (re)attached: its jobs feed, and any watch wakes held for it
