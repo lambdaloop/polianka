@@ -117,6 +117,10 @@ defmodule PoliankaWeb.ReportLive.Model do
     key_shown = results != [] and (h.fallback or Enum.any?(results, &(&1["key"] in [true, 1])))
     fitems = (feed_items(posts, results) ++ Enum.map(reported, &PoliankaWeb.ReportCard.item(&1.raw))) |> Enum.sort_by(&{&1.at, &1.id}, :desc)
     pins = pinned_ids(fitems, doc)
+    # claims-only (Lili 01:22): evidence → claim, no evidence → note, deploy notices → update rows; the answer cites claims
+    ans_ids = answer_ids(doc, fitems)
+    {clitems, nitems, fitems} = classify(fitems, ans_ids)
+    res_line = res_line || answer_text(ans_ids, clitems)
     shown_res = if key_shown, do: MapSet.new(Enum.flat_map(key_res, &[&1["id"] | Enum.map(&1["older"], fn x -> x["id"] end)])), else: MapSet.new()
     key = claims |> Enum.reject(&(&1.result && MapSet.member?(shown_res, &1.result.id))) |> Enum.take(@key_findings)
     dw = done_when(now_b, get(raw, :task))
@@ -127,7 +131,7 @@ defmodule PoliankaWeb.ReportLive.Model do
       "commits" => {"commits", Enum.count(commits, &(not is_map(&1)))}, "deploys" => {"deploys", length(deploys)}, "asks" => {"asks", length(asks)},
       "actions" => {"actions", length(actions)}, "reports" => {"reports to manager", Enum.count(fitems, &(&1.kind == "report"))},
       "assumptions" => {"assumptions", assumptions |> Enum.map(&length(items(&1))) |> Enum.sum()},
-      "notdone" => {"not done", if(Enum.any?(fitems, &(&1.kind == "result")), do: 0, else: length(notdone))}, "now" => {"done when", 0},
+      "notdone" => {"not done", if(clitems != [], do: 0, else: length(notdone))}, "now" => {"done when", 0},
       "findings" => {"findings", length(claims)}, "numbers" => {"numbers", length(tables)}, "notes" => {"notes", length(notes)},
       "open" => {"decisions", length(decisions)}
     }
@@ -153,8 +157,9 @@ defmodule PoliankaWeb.ReportLive.Model do
       as_of: as_of, result_at: res_at, stale: !!(res_line && res_at && newest && newest > res_at), cost: s["cost_usd"], confidence: conf,
       mode: s["mode"], n_changed: Enum.count(blocks, chg), n_revs: length(revs), revisions: revs,
       figures: fblocks ++ derived_figs, extra_figures: extra_figs,
-      cl: for(it <- fitems, it.kind == "result", do: put_in(it.cl[:used_by], for(l <- used_by[it.id] || [], do: "#{names[l.from] || "a session"} uses v#{l.claim_v}"))),
-      feed: Enum.reject(fitems, &(&1.id in pins or &1.kind == "result")), pinned: Enum.filter(fitems, &(&1.id in pins and &1.kind != "result")),
+      cl: for(it <- clitems, do: put_in(it.cl[:used_by], for(l <- used_by[it.id] || [], do: "#{names[l.from] || "a session"} uses v#{l.claim_v}"))),
+      notes_l: nitems,
+      feed: Enum.reject(fitems, &(&1.id in pins)), pinned: Enum.filter(fitems, &(&1.id in pins)),
       n_feed_posts: Enum.count(fitems, &(&1.kind == "post")), n_feed_results: Enum.count(fitems, &(&1.kind == "result")),
       n_feed_reports: Enum.count(fitems, &(&1.kind == "report")),
       now: now_b && %{doing: one(now_b["doing"]), next: one(now_b["next"]), done_when: dw, n_done: n_dw_done},
@@ -329,10 +334,6 @@ defmodule PoliankaWeb.ReportLive.Model do
   end
 
   @doc """
-  The claim view of a result head (spec 1.3): title, detail fields and the version
-  list oldest first. Legacy supersede chains read as kind revised, reason "migrated".
-  """
-  @doc """
   The answer line of a session with no living report: the key claim, else the newest
   claim, else the newest report that states an outcome. Never a waiting or blocked reason.
   """
@@ -370,6 +371,10 @@ defmodule PoliankaWeb.ReportLive.Model do
     end
   end
 
+  @doc """
+  The claim view of a result head (spec 1.3): title, detail fields and the version
+  list oldest first. Legacy supersede chains read as kind revised, reason "migrated".
+  """
   def claim_of(r) do
     d = if is_map(r["detail"]), do: r["detail"], else: %{}
     chain = Enum.reverse([r | r["older"] || []])
@@ -578,6 +583,71 @@ defmodule PoliankaWeb.ReportLive.Model do
       vids = Enum.filter(it.figures, &(&1["fig"] == "video"))
       Map.merge(it, %{vids: vids, imgs: it.figures -- vids, thumb: thumb(it.figures), new: false, deployed: nil})
     end)
+  end
+
+  @doc """
+  Claims-only mapping at render time (no writes). Returns {claims, notes, rest}:
+  a result or post with a figure, video, table or attachment is a claim; one without is a note (a muted
+  line); a deploy / hot-reload / restart notice is an update note; a plan post is a note; a rejected result
+  is a retracted (ruled-out) claim. Report cards stay in `rest`. Answer claims (cited by the report's
+  `answer`, else its pins, else the key results) are the big ones; nothing else ranks claims.
+  """
+  def classify(items, ans_ids) do
+    ans = MapSet.new(ans_ids)
+
+    {cls, notes, rest} =
+      Enum.reduce(items, {[], [], []}, fn it, {c, n, r} ->
+        cond do
+          it.kind not in ["result", "post"] -> {c, n, [it | r]}
+          it.kind == "post" and update_post?(it) -> {c, [note(it, "update") | n], r}
+          it.kind == "post" and it.level == "plan" -> {c, [note(it, "note") | n], r}
+          evidence?(it) or MapSet.member?(ans, it.id) -> {[as_claim(it, MapSet.member?(ans, it.id)) | c], n, r}
+          true -> {c, [note(it, "note") | n], r}
+        end
+      end)
+
+    {Enum.reverse(cls), Enum.reverse(notes), Enum.reverse(rest)}
+  end
+
+  def evidence?(it), do: Enum.any?([it[:figures], it[:tables], it[:files], it[:docs]], &(&1 not in [nil, [], 0]))
+
+  @update_re ~r/^\W*(deployed|deploy(ing)?\b|hot[- ]?reload(ed|ing)?|restart(ed|ing)?|ready to hot-reload)/i
+  def update_post?(it), do: is_binary(it.takeaway) and Regex.match?(@update_re, it.takeaway)
+
+  defp note(it, kind), do: %{id: it.id, at: it.at, text: it.takeaway || one(it[:text]) || "", kind: kind, from: it.kind}
+
+  defp as_claim(it, answer?) do
+    cl =
+      if it.kind == "result" do
+        c = it.cl
+        if it.status in ["rejected", "retracted"], do: %{c | state: "ruled_out", reason: c.reason || "retracted"}, else: c
+      else
+        full = one(it.takeaway)
+        title = plain_title(full) || full || ""
+        body = one(it.text)
+        %{title: title, summary: (if full && full != title, do: full) || body, full: full, method: nil, limitations: [], ruled_out: [],
+          label: nil, state: "current", reason: nil, v: 1, versions: [], from_post: true}
+      end
+
+    %{it | key: answer?} |> Map.put(:cl, cl)
+  end
+
+  @doc "Claim ids the answer line cites: report `answer` ids, else pinned results/posts, else key results."
+  def answer_ids(doc, items) do
+    have = MapSet.new(items, & &1.id)
+    pick = fn l -> l |> List.wrap() |> Enum.filter(&(is_binary(&1) and MapSet.member?(have, &1))) end
+
+    cond do
+      (a = pick.(doc["answer"])) != [] -> a
+      (p = pick.(doc["pin"])) != [] -> p
+      true -> items |> Enum.filter(&(&1.kind == "result" and &1.key)) |> Enum.map(& &1.id)
+    end
+  end
+
+  @doc "When the report has no written result line: the cited claims' titles."
+  def answer_text(ids, claims) do
+    t = for id <- ids, c = Enum.find(claims, &(&1.id == id)), do: c.cl.title
+    if t != [], do: Enum.join(t, " · ")
   end
 
   defp pinned_ids(items, doc) do

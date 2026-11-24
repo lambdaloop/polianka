@@ -3040,3 +3040,10 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
 .rp-cls:not(.sm) .cl.car{grid-template-columns:minmax(0,1fr)}
 .rp-cls .cl.car .tt{font-size:16px}
 .rp-cls .cl.car .p-car{margin-top:8px}
+/* claims-only notes fold */
+.rp-notes{margin:14px 0}
+.rp-notes>summary{cursor:pointer;list-style:none}
+.rp-notes .nt-row{display:grid;grid-template-columns:96px 1fr;gap:10px;padding:5px 0;font-size:13px;color:var(--muted);border-bottom:1px solid var(--line)}
+.rp-notes .nt-update .nt-x{font-family:var(--mono,ui-monospace,monospace);font-size:12px}
+.rp-notes .nt-t{white-space:nowrap}
+@media (max-width:760px){.rp-notes .nt-row{grid-template-columns:1fr;gap:0}}

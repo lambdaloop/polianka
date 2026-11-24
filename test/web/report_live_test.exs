@@ -38,8 +38,9 @@ defmodule PoliankaWeb.ReportLiveTest do
     m = Model.build(raw(), "s1")
     assert m.title == "T" and m.result == "It works" and m.rev == 3
     assert m.pinned == []
-    assert [%{id: "r1", kind: "result", cl: %{title: "key claim", state: "current", v: 1}}] = m.cl
-    assert [%{id: "p1", imgs: [_]}] = m.feed
+    # claims-only: the cited key result and the post with a figure are claims; the feed keeps no posts
+    assert [%{id: "r1", kind: "result", key: true, cl: %{title: "key claim", state: "current", v: 1}}, %{id: "p1", imgs: [_], cl: %{from_post: true}}] = m.cl
+    assert m.feed == []
     assert m.now.n_done == 1 and m.now.doing == "testing"
     assert [%{mark: "inferred", confidence: "high"}] = m.claims
     assert [%{blob: @sha}] = m.extra_figures
@@ -56,7 +57,7 @@ defmodule PoliankaWeb.ReportLiveTest do
   end
 
   test "card renders the figure carousel and markdown" do
-    [it] = Model.build(raw(), "s1").feed
+    it = Enum.find(Model.build(raw(), "s1").cl, &(&1.id == "p1"))
     assigns = %{it: it}
     html = rendered_to_string(~H"<Components.card it={@it} />")
     assert html =~ "p-car" and refute_hero(html) and html =~ "/d/thumb480" and html =~ "Milestone" and html =~ "body"
@@ -143,9 +144,10 @@ defmodule PoliankaWeb.ReportLivePopTest do
   test "cards are clickable and the popup starts closed", %{lv: lv, html: html} do
     assert html =~ ~s(phx-hook="RpPop")
     refute dialog(lv) =~ "data-open"
-    assert has_element?(lv, ~s(.f-card[phx-click="pop"][phx-value-id="p1"]))
-    assert has_element?(lv, ~s(.f-line[phx-click="pop"][phx-value-id="p3"]))
-    assert has_element?(lv, ~s(.f-tile[phx-click="pop"]))
+    # claims-only: a post with evidence is a claim row; a post without is a muted note
+    assert has_element?(lv, ~s(#rp-s-claims .cl[phx-click="pop"][phx-value-id="p1"]))
+    assert has_element?(lv, ~s(#rp-notes #nt-p3))
+    refute has_element?(lv, ~s(.f-card))
     # no Chat tab: Research is the default and holds the claims and the posts feed
     refute has_element?(lv, "#rp-tab-chat")
     assert has_element?(lv, ~s(#rp-tab-research.on))
@@ -153,13 +155,13 @@ defmodule PoliankaWeb.ReportLivePopTest do
   end
 
   test "clicking a card opens the full card; next/prev page through; close closes", %{lv: lv} do
-    lv |> element(~s(.f-card[phx-value-id="p1"])) |> render_click()
+    lv |> element(~s(#rp-s-claims .cl[phx-value-id="p1"])) |> render_click()
     d = dialog(lv)
     assert d =~ ~s(data-open="p1") and d =~ "milestone body" and d =~ "pf0" and d =~ "pf2" and d =~ "/d/view1600"
-    # sequence: pinned r1, then feed p1, p2?, p3 (filter all)
+    # sequence: the claims only, newest first: r1, p1, p4, r2
     assert d =~ ~r{\d / \d}
     lv |> element("#rp-pop .p-next") |> render_click()
-    assert dialog(lv) =~ ~s(data-open="p3")
+    assert dialog(lv) =~ ~s(data-open="p4")
     lv |> element("#rp-pop .p-prev") |> render_click()
     assert dialog(lv) =~ ~s(data-open="p1")
     lv |> element("#rp-pop .p-x") |> render_click()
@@ -173,7 +175,7 @@ defmodule PoliankaWeb.ReportLivePopTest do
     render_hook(lv, "popkey", %{"key" => "k"})
     assert dialog(lv) =~ ~s(data-open="r1")
     render_hook(lv, "popkey", %{"key" => "j"})
-    assert dialog(lv) =~ ~s(data-open="r2")
+    assert dialog(lv) =~ ~s(data-open="p1")
     render_hook(lv, "popkey", %{"key" => "ArrowLeft"})
     assert dialog(lv) =~ ~s(data-open="r1")
     render_hook(lv, "popkey", %{"key" => "Escape"})
@@ -182,21 +184,15 @@ defmodule PoliankaWeb.ReportLivePopTest do
     refute dialog(lv) =~ "data-open"
   end
 
-  test "a card with figures shows a thumbnail carousel; the card opens the viewer, the sheet tile too", %{lv: lv} do
-    assert has_element?(lv, ~s(.f-it[data-id="p4"] .p-car .pc-t))
-    refute has_element?(lv, ~s(.f-it[data-id="p4"] .f-n))
+  test "a claim with figures shows a thumbnail carousel and opens the viewer", %{lv: lv} do
+    assert has_element?(lv, ~s(#rp-s-claims .cl[data-id="p4"] .p-car .pc-t))
     render_click(lv, "pop", %{"id" => "p4"})
     assert dialog(lv) =~ ~s(data-open="p4") and dialog(lv) =~ "q1"
-    render_click(lv, "popclose", %{})
-    lv |> element(~s(.f-tile[phx-value-id="p4"])) |> render_click()
-    assert dialog(lv) =~ ~s(data-open="p4")
   end
 
-  test "the › on a one-line post shows its text in place", %{lv: lv} do
-    assert has_element?(lv, ~s(.f-it[data-id="p3"] .f-txt[hidden]))
-    lv |> element(~s(.f-line .f-x[phx-value-id="p3"])) |> render_click()
-    refute has_element?(lv, ~s(.f-it[data-id="p3"] .f-txt[hidden]))
-    assert has_element?(lv, ~s(.f-x[phx-value-id="p3"][aria-expanded="true"]))
+  test "a post without evidence is a muted note in the folded Notes list, not a claim", %{lv: lv} do
+    assert has_element?(lv, ~s(details#rp-notes #nt-p3 .nt-x), "one liner")
+    refute has_element?(lv, ~s(#rp-s-claims .cl[data-id="p3"]))
     refute dialog(lv) =~ "data-open"
   end
 

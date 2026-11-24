@@ -501,6 +501,21 @@ defmodule PoliankaWeb.ReportLive.Components do
   defp dl_class("diff --git" <> _), do: "dh"
   defp dl_class(_), do: nil
 
+  attr :notes, :list, required: true
+
+  @doc "Notes and update rows (claims-only): muted one-liners under the claims, folded."
+  def notes_fold(assigns) do
+    ~H"""
+    <details class="rp-notes" id="rp-notes">
+      <summary class="rp-k">Notes · {length(@notes)} <span class="rp-chev">›</span></summary>
+      <div :for={n <- @notes} class={"nt-row nt-#{n.kind}"} id={"nt-#{n.id}"}>
+        <span class="nt-t">{PoliankaWeb.ReportLive.Model.et(n.at)}</span>
+        <span class="nt-x">{n.text}</span>
+      </div>
+    </details>
+    """
+  end
+
   attr :cl, :list, required: true
   attr :small, :boolean, default: false
 
