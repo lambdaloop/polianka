@@ -42,4 +42,15 @@ defmodule PoliankaWeb.ClaimsTest do
     refute html =~ "autoplay" or html =~ "loop"
     assert html =~ ~s(src="/blob/vb")
   end
+
+  test "popup figures are one carousel row of thumbnails, images then videos, each opening the lightbox" do
+    it = %{takeaway: "t", imgs: [%{"blob" => "a1", "caption" => "first"}, %{"blob" => "a2"}], vids: [%{"blob" => "v1", "caption" => "clip"}]}
+    html = render_component(&Components.carousel/1, it: it)
+    assert html =~ ~s(class="p-car" data-no-pop)
+    assert length(Regex.scan(~r/class="pc-t/, html)) == 3
+    assert html =~ ~s(/blob/a1/d/thumb480) and html =~ ~s(data-video="/blob/v1") and html =~ "3 figures"
+    refute html =~ "autoplay"
+    [_, after_img] = String.split(html, "a2/d/thumb480", parts: 2)
+    assert after_img =~ "v1"
+  end
 end
