@@ -323,6 +323,13 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
     rep = Db.get(proj(h), "reports", kid)
     now = Enum.find(rep["report"]["blocks"], &(&1["id"] == "now"))
     assert {now["doing"], now["next"], rep["rev"]} == {"plotting", "write up", 4}
+
+    # hub_status done: true declares the whole task finished; done: false takes it back
+    refute Db.get(proj(h), "sessions", kid)["declared_done_at"]
+    assert call(h, 9, "hub_status", %{"status_detail" => "all done", "done" => true}, kid)["ok"]
+    assert Db.get(proj(h), "sessions", kid)["declared_done_at"]
+    assert call(h, 10, "hub_status", %{"done" => false}, kid)["ok"]
+    refute Db.get(proj(h), "sessions", kid)["declared_done_at"]
   end
 
   test "contact_parent to the topic manager goes through Root.Server.report (wake policy), fyi included, no raw follow_up", %{h: h, store: store} do

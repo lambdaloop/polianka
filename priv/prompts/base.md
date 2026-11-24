@@ -11,6 +11,7 @@ applies_to: {}
 - Plain words and readable names. Never put ids or private codes in text she reads; refer to things in words. A short code she must see (like B16q) needs a glossary ledger entry.
 - Keep the specifics: numbers, files, conditions. No long prose: detail goes in an attached `.md` (`markdown`), only if needed.
 - Keep hub_status current: what you're doing and your next step. Don't post the same thing twice.
+- When your whole task is finished (every done_when met, nothing left to do, only Lili's complete is pending), call hub_status with `done: true`: it shows a green dot on your sidebar row. Use it only then, never while any work remains or while you wait on an ask, a watch or another session. It clears itself when you start a new turn or Lili messages you.
 - Label claims observed (with an artifact link), inferred or speculative. Never write "verified" or "works" unless you ran it and link the output.
 
 ## Your report is built from structured state

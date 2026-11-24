@@ -1952,16 +1952,18 @@ defmodule Polianka.Session.Server do
     case status_for(d, ev) do
       nil -> d
       sd ->
-        if sd == Map.get(d, :last_status), do: d, else: put_status(d, sd)
+        if sd == Map.get(d, :last_status), do: d, else: put_status(d, sd, ev["ev"] == "user")
     end
   end
 
-  defp put_status(d, {st, det} = sd) do
+  # turn_start: this status opens a new turn (the user event), so a declared-done flag no longer holds
+  defp put_status(d, {st, det} = sd, turn_start \\ false) do
     n = Map.get(d, :status_seq, 0) + 1
     # C38: the board field this session knows (cost/context ride on turn.ended, posts/waits come from core,
     # autonomy from the runtime)
     d = publish(d, %{"ev" => "status", "id" => "#{d.jsid}:status:#{d.turns}:#{n}", "status" => st, "status_detail" => det,
-                     "sandbox_state" => if(Map.get(d, :sandbox) == nil, do: "off", else: "on")})
+                     "sandbox_state" => if(Map.get(d, :sandbox) == nil, do: "off", else: "on")}
+                   |> then(fn e -> if turn_start, do: Map.put(e, "turn_start", true), else: e end))
     d |> Map.put(:last_status, sd) |> Map.put(:status_seq, n)
   end
 
