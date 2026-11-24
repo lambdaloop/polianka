@@ -63,10 +63,20 @@ defmodule Polianka.Session.DeliveryTest do
     assert [%{"content" => "go left"}] = reqs(h, "soft_interrupt")
   end
 
-  test "a send to an errored session is kept and goes out when it reconnects" do
+  test "H2: a human message to an errored session reconnects at once and goes out, without the retry timer" do
+    {id, h} = boot()
+    :sys.replace_state(Server.via(id), fn {_, d} -> {:errored, %{d | why: {:daemon_start, :daemon_exited}}} end)
+    assert :ok = Server.send_message(id, "while down", cmd_id: "c-2", actor: "human")
+    wait(fn -> length(sends(h)) == 1 end)
+    assert [%{"content" => "[Lili · " <> _ = c}] = sends(h)
+    assert String.ends_with?(c, "\nwhile down")
+    assert :queue.is_empty(sdata(id).follow_ups)
+  end
+
+  test "H2: a system notice to an errored session waits for the retry, a resume then sends it" do
     {id, h} = boot()
     :sys.replace_state(Server.via(id), fn {_, d} -> {:errored, d} end)
-    assert :ok = Server.send_message(id, "while down", cmd_id: "c-2")
+    assert :ok = Server.send_message(id, "while down", cmd_id: "c-3", actor: "system")
     assert :queue.len(sdata(id).follow_ups) == 1
     assert sends(h) == []
     :ok = Server.resume(id)

@@ -384,10 +384,21 @@ defmodule Polianka.Session.Server do
 
   # errored (daemon down, attach failed): the message waits in the persisted queue and goes out when
   # the errored_retry or a resume reconnects; refusing it lost accepted messages
+  # H2: a message from a person (or another session) is a reason to try now, not after the retry timer
+  # (30 s up to 30 min): the daemon is relaunched at once with a fresh budget. A permanent cause
+  # (missing binary, bad cwd, lost adopted session) stays parked; system notices wait for the timer.
   def handle_event({:call, from}, {:send_message, text}, :errored, d) do
     d = %{d | follow_ups: :queue.in(text, d.follow_ups)}
-    write_state(d, :errored)
-    {:keep_state, queue_update(d), [{:reply, from, :ok}]}
+    if system_msg?(text) or match?({:stop, _}, retry_plan(d)) do
+      write_state(d, :errored)
+      {:keep_state, queue_update(d), [{:reply, from, :ok}]}
+    else
+      Logger.info("session #{d.id}: message while errored (#{short_reason(d.why)}): reconnecting now")
+      Metrics.event(d.id, :errored_wake, %{})
+      d = explicit_reset(d)
+      write_state(d, :connecting)
+      {:next_state, :connecting, queue_update(d), [{:reply, from, :ok}, {{:timeout, :errored_retry}, :cancel}]}
+    end
   end
 
   def handle_event({:call, from}, {:send_message, text}, st, d) when st in [:connecting, :working, :waiting_ask] do
@@ -2372,6 +2383,9 @@ defmodule Polianka.Session.Server do
         if sd == Map.get(d, :last_status), do: d, else: put_status(d, sd)
     end
   end
+
+  defp system_msg?(%{"actor" => "system"}), do: true
+  defp system_msg?(_), do: false
 
   defp explicit_reset(d) do
     Budget.reset(d.id)
