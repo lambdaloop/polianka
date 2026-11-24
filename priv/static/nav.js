@@ -31,7 +31,8 @@
     var u;
     try { u = new URL(a.href, location.href); } catch (_) { return; }
     if (u.origin !== location.origin || !PAGE.test(u.pathname)) return;
-    if (u.pathname === location.pathname && u.search === location.search) return;
+    if (u.pathname === location.pathname && u.search === location.search) { window.plkNavTarget = null; return; }
+    window.plkNavTarget = { href: u.href, at: Date.now() };   // last clicked page: app.js goes there if the live patch is lost
     clear();
     try { remember(); } catch (_) {}
     var side = document.getElementById('side-tree');
@@ -61,9 +62,10 @@
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     var a = e.target.closest && e.target.closest('a[href]');
     if (!a || (a.target && a.target !== '_self') || a.hasAttribute('download')) return;
-    if (!a.closest('#side')) return;
+    if (!a.closest('#side')) { window.plkNavTarget = null; return; }   // a later click elsewhere supersedes the sidebar target
     start(a);
   }, true);
+  window.addEventListener('popstate', function(){ window.plkNavTarget = null; });
   window.addEventListener('pageshow', clear);
   window.addEventListener('phx:page-loading-stop', clear);
 

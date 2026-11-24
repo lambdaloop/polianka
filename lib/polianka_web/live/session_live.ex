@@ -57,7 +57,7 @@ defmodule PoliankaWeb.SessionLive do
 
   defp blank(nid) do
     [nid: nid, node: nil, error: nil, cursor: nil, more: false, empty: true, top: nil, tx_error: nil,
-     pending: [], partial: nil, live: nil, live_ms: 0, live_top: nil, atop: nil, live_stalled: false, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, cache_us: %{}, older_n: 0, cmds: [], seen_prev: nil, seen_now: nil, menu_open: false, send_error: nil, page_title: "polianka"]
+     pending: [], partial: nil, live: nil, live_ms: 0, live_top: nil, atop: nil, live_stalled: false, calls: %{}, asks: [], decided: [], cards: [], card_lo: :unloaded, cache_us: %{}, older_n: 0, cmds: [], seen_prev: nil, seen_now: nil, menu_open: false, send_error: nil, page_title: "polianka", tname: nil]
   end
 
   # Hot reload can add assigns that a running LV never got from mount (robustness 5): fill any
@@ -535,7 +535,7 @@ defmodule PoliankaWeb.SessionLive do
   defp post_cards(socket) do
     if connected?(socket) do
       {nid, tid} = {socket.assigns.nid, topic_id(socket.assigns.node)}
-      start_async(socket, :post_cards, fn -> PoliankaWeb.Read.Timeline.cards(nid, tid, false) end)
+      start_async(socket, :post_cards, fn -> {nid, PoliankaWeb.Read.Timeline.cards(nid, tid, false)} end)
     else
       socket
     end
@@ -1614,7 +1614,11 @@ defmodule PoliankaWeb.SessionLive do
   end
 
   @impl true
-  def handle_async(:post_cards, {:ok, cards}, socket) when is_list(cards), do: {:noreply, merge_cards(socket, cards)}
+  # the result carries the nid it was read for: a patch to another session between start and finish must drop it
+  def handle_async(:post_cards, {:ok, {nid, cards}}, socket) when is_list(cards) do
+    if nid == socket.assigns.nid, do: {:noreply, merge_cards(socket, cards)}, else: {:noreply, socket}
+  end
+
   def handle_async(:post_cards, _, socket), do: {:noreply, socket}
 
 end

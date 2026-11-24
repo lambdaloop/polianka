@@ -158,7 +158,11 @@
     return document.scrollingElement || document.documentElement;
   }
   // Step folds live in stepfold.js (inlined in the layout so the dead render is folded before first paint).
-  var stepFold = window.plkStepFold, sfOpen = window.plkSfOpen;
+  // Looked up at call time and never throwing: stepfold.js normally loads first (layout), but a hook that
+  // throws while a navigated-to page mounts leaves the whole LiveView join pending (page frozen on stale
+  // content while URL and sidebar move on), which is how the "stuck on previous session" bug showed up.
+  function stepFold(el) { if (window.plkStepFold) window.plkStepFold(el); }
+  var sfOpen = window.plkSfOpen || (window.plkSfOpen = {});
   // The composer status line's "· 3 min": counts from when this browser first saw the turn working
   // (sessionStorage per session, so a reload keeps the count); the key letter is ⌥ on a Mac.
   Hooks.Elapsed = {
@@ -269,6 +273,27 @@
     if (!window.LiveView || !window.Phoenix) return;
     var csrf = document.querySelector("meta[name='csrf-token']").getAttribute("content");
     var ls = new window.LiveView.LiveSocket("/live", window.Phoenix.Socket, { params: { _csrf_token: csrf }, hooks: Hooks });
+    // A sidebar click whose live_patch push fails (channel closed by a reconnect / hot reload / LV crash)
+    // makes LiveView fall back to reloading window.location.href, which is still the PREVIOUS page: the chat
+    // stayed on the old session until a manual refresh. Reload to the page the user last clicked instead.
+    var redirect = ls.redirect;
+    ls.redirect = function (to, flash, token) {
+      var t = window.plkNavTarget;
+      if (t && Date.now() - t.at < 30000 && to === window.location.href && t.href !== to) to = t.href;
+      return redirect.call(ls, to, flash, token);
+    };
+    // The same click can also be lost silently: the socket drops while the patch is in flight, the channel
+    // rejoins at the old URL and nothing tells the client. Once the socket is back, if the page the user last
+    // clicked (nav.js: window.plkNavTarget) is still not the current one, go there.
+    function reconcileNav(retry) {
+      var t = window.plkNavTarget;
+      if (!t) return;
+      var u; try { u = new URL(t.href); } catch (_) { window.plkNavTarget = null; return; }
+      if ((u.pathname === location.pathname && u.search === location.search) || Date.now() - t.at > 30000) { window.plkNavTarget = null; return; }
+      if (retry) return setTimeout(function () { reconcileNav(false); }, 700);
+      ls.redirect(t.href);
+    }
+    try { ls.getSocket().onOpen(function () { setTimeout(function () { reconcileNav(true); }, 600); }); } catch (_) {}
     ls.connect();
     window.liveSocket = ls;
     document.addEventListener("click", function (e) {
