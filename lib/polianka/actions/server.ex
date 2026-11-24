@@ -36,22 +36,16 @@ defmodule Polianka.Actions.Server do
   @doc "Options an action card accepts."
   def answer_options, do: @answer_options
   @keep_keys 200
-  @grant_days 30
-  @day_ms 24 * 3600_000
 
   @action_options [
     %{"id" => "approve", "label" => "Approve", "consequence" => "runs now, outside the sandbox"},
     %{"id" => "reject", "label" => "Reject", "consequence" => "does not run; the requester is told"}
   ]
   @grant_options [
-    %{"id" => "grant_session", "label" => "This session", "consequence" => "always allow this for this session"},
-    %{"id" => "grant_24h", "label" => "This topic · 24 h", "consequence" => "always allow this for the whole topic, for 24 hours"},
-    %{"id" => "grant_topic", "label" => "This topic · always", "consequence" => "always allow this for the whole topic until you revoke it"}
+    %{"id" => "grant_topic", "label" => "Allow for this topic", "consequence" => "always allow this for the whole topic until you revoke it"}
   ]
   # all-actions grants (scope.actions ["*"]): Lili lets the manager run every action of the topic without a tap
   @all_grant_options [
-    %{"id" => "grant_all_24h", "label" => "All actions · 24 h", "consequence" => "let the manager run every action of this topic without asking, for 24 hours"},
-    %{"id" => "grant_all_7d", "label" => "All actions · 7 d", "consequence" => "let the manager run every action of this topic without asking, for 7 days"},
     %{"id" => "grant_all_topic", "label" => "All actions · until revoked", "consequence" => "let the manager run every action of this topic without asking until you revoke it"}
   ]
   @any_action "*"
@@ -521,12 +515,10 @@ defmodule Polianka.Actions.Server do
   defp grant_opt(_), do: nil
 
   defp when_text("session"), do: "this session"
-  defp when_text("24h"), do: "this topic, 24 h"
-  defp when_text("7d"), do: "this topic, 7 d"
-  defp when_text(_), do: "this topic, always"
+  defp when_text(_), do: "this topic, until revoked"
 
-  defp when_expiry("24h", st), do: iso_ms(now(st) + @day_ms)
-  defp when_expiry("7d", st), do: iso_ms(now(st) + 7 * @day_ms)
+  # grants have no expiry: they last until Lili revokes them (the old 24 h / 7 d answers are still
+  # accepted from cards that are already open, and now also mean "this topic")
   defp when_expiry(_, _), do: nil
 
   defp create_grant(st, decl, values, mode, ask_id, wh, sid, all? \\ false) do
@@ -535,8 +527,8 @@ defmodule Polianka.Actions.Server do
         scope = %{"actions" => [decl.name]} |> then(&if(mode, do: Map.put(&1, "modes", [mode]), else: &1))
         scope = if values == %{}, do: scope, else: Map.put(scope, "args", Map.new(values, fn {k, x} -> {k, [x]} end))
 
-        %{"cls" => Decl.grant_class(), "scope" => scope, "when" => nil, "expires_at" => iso_ms(now(st) + @grant_days * @day_ms),
-          "note" => trunc("action grant: #{decl.name} #{JSON.encode!(values)} (#{mode || "any"}, #{@grant_days} days)", 300), "ask" => ask_id, "via" => "card"}
+        %{"cls" => Decl.grant_class(), "scope" => scope, "when" => nil,
+          "note" => trunc("action grant: #{decl.name} #{JSON.encode!(values)} (#{mode || "any"}, until revoked)", 300), "ask" => ask_id, "via" => "card"}
       else
         scope = if all?, do: %{"actions" => [@any_action]}, else: grant_scope_of(decl, values)
 

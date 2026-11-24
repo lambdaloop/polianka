@@ -50,7 +50,7 @@ defmodule Polianka.Broker.GlueTest do
 
     assert_receive {:card, "ask.created", "s1", card, _take}, 2000
     assert card["id"] == id and card["irreversible_class"] == "jobs" and card["topic"] == "t1"
-    assert Enum.map(card["options"], & &1["id"]) == ["once", "topic24", "deny"]
+    assert Enum.map(card["options"], & &1["id"]) == ["topic", "once", "deny"]
     refute_received {:exec, _}
 
     assert {:ok, :running} = Glue.answer(b, id, "lili", "once")
@@ -119,6 +119,7 @@ defmodule Polianka.Broker.GlueTest do
       Glue.grant_attrs("s2", %{class: "jobs", pattern: "*"}, now)
     ]
     assert Glue.broker_grants(gs, "s1", now) == [%{class: "jobs", pattern: "*"}]
-    assert Glue.broker_grants(gs, "s1", now + 10) == []
+    # grants never expire: a ttl on an old grant is ignored
+    assert Glue.broker_grants(gs, "s1", now + 10) == [%{class: "jobs", pattern: "*"}]
   end
 end

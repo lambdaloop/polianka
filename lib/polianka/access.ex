@@ -109,13 +109,30 @@ defmodule Polianka.Access do
     acc = strkeys(acc)
     decl = %{
       "write" => List.wrap(acc["write"]) |> Enum.filter(&is_binary/1), "data_write" => List.wrap(acc["data_write"]),
-      "commit" => acc["commit"] == true, "network" => net(acc["network"]), "jobs" => acc["jobs"] == true,
+      "commit" => acc["commit"] == true, "network" => net(acc["network"]), "jobs" => acc["jobs"] == true or List.wrap(acc["job_hosts"]) != [],
       "job_hosts" => List.wrap(acc["job_hosts"]), "confirm_deletes" => acc["confirm_deletes"] == true
     }
     r = Map.merge(decl, extra) |> Map.put("access_schema", @schema)
     Map.put(r, "lines", %{"writes" => r["rw"] ++ Enum.map(r["nodelete"], &(&1 <> " (no delete)")),
                           "always" => List.wrap(get_in(r, ["tmp", "host"])) ++ r["host"]})
     |> json_safe()
+  end
+
+  @job_programs ~w(bsub bjobs bkill bpeek bhosts bqueues bacct bmod)
+
+  @doc """
+  The job-route patterns a record's `job_hosts` stand for: `"host: prog prog"` (a host alone gets
+  the LSF commands `bsub bjobs bkill bpeek ...`; `"*"` allows any host and program). A jobs route
+  runs at once through `hub_run_approved`, no card: the host list is the grant.
+  """
+  def job_patterns(r) do
+    for h <- List.wrap(r["job_hosts"]), is_binary(h), h = String.trim(h), h != "" do
+      cond do
+        h == "*" -> "*"
+        String.contains?(h, ":") -> h
+        true -> h <> ": " <> Enum.join(@job_programs, " ")
+      end
+    end
   end
 
   defp net(n) when n in [true, nil], do: "on"

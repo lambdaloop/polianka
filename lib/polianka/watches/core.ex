@@ -162,7 +162,6 @@ defmodule Polianka.Watches.Core do
 
     Map.merge(
       %{
-        "check" => "#{q} | #{String.trim(@lsf_awk)}",
         "done_when" => %{"regex" => "active=0 done=[1-9]\\d* exit=0 lost=0"},
         "fail_when" => %{"regex" => "exit=[1-9]|lost=[1-9]"},
         "progress" => %{"regex" => "jobs (?<cur>\\d+)/(?<total>\\d+) finished", "source" => "check"},
@@ -170,6 +169,9 @@ defmodule Polianka.Watches.Core do
       },
       s
     )
+    # the check is the hub's own fixed command (validated ids + host), run hub-side outside the
+    # session's sandbox (Watch.run_cmd): never taken from the caller
+    |> Map.put("check", "#{q} | #{String.trim(@lsf_awk)}")
   end
 
   defp expand_kind(%{"kind" => "timer"} = s, bad) do

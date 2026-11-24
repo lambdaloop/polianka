@@ -239,13 +239,13 @@ defmodule Polianka.BrokerTest do
     dir
   end
 
-  test "card offers once / topic24 / deny", ctx do
+  test "card offers topic (no expiry) / once / deny", ctx do
     b = start(ctx)
     {:ask, spec} = Broker.request(b, "s", %{argv: ["true"], cwd: work(ctx), class: "jobs"})
 
     assert Enum.map(spec["options"], &{&1["id"], &1["label"]}) == [
+             {"topic", "Allow for this topic (until you revoke it)"},
              {"once", "Allow once"},
-             {"topic24", "Allow for this topic, 24 h"},
              {"deny", "Deny"}
            ]
   end

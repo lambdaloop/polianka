@@ -169,7 +169,15 @@ defmodule Polianka.Watches.Watch do
   defp run_cmd(st, cmd, timeout_ms) do
     cwd = st.w["spec"]["cwd"]
 
-    case st.scope do
+    # a job watch (kind job) is the hub's own fixed `bjobs` check: it runs hub-side under the check
+    # profile (read-only root), not in the session's sandbox where the LSF commands are blocked;
+    # only that exact command (a size_cmd or any other check still runs in the session's sandbox)
+    case if(st.w["spec"]["kind"] == "job" and cmd == st.w["spec"]["check"], do: :hub, else: st.scope) do
+      :hub ->
+        if st.cfg.sandboxed,
+          do: Map.get(st.cfg, :run_sandboxed, &Polianka.Watches.Runner.run/5).(cmd, cwd, timeout_ms, env(st.w), sandbox: true),
+          else: st.cfg.run.(cmd, cwd, timeout_ms, env(st.w))
+
       %{sandbox: inp} when is_map(inp) ->
         case Polianka.Watches.Runner.sandbox_argv(inp, cmd, cwd) do
           {:ok, argv} ->

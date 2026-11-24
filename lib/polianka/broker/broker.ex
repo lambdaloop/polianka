@@ -186,8 +186,8 @@ defmodule Polianka.Broker do
       "takeaway" => trunc("Run `#{shell_join(r["argv"])}`?", 120),
       "body" => body,
       "options" => [
+        %{"id" => "topic", "label" => "Allow for this topic (until you revoke it)"},
         %{"id" => "once", "label" => "Allow once"},
-        %{"id" => "topic24", "label" => "Allow for this topic, 24 h"},
         %{"id" => "deny", "label" => "Deny"}
       ],
       "blocking" => true,
@@ -209,6 +209,7 @@ defmodule Polianka.Broker do
         case {r["class"], g(gr, :pattern)} do
           {"publish", p} when p in [nil, ""] -> git_push?(r["argv"])
           {_, p} when p in [nil, ""] -> false
+          {"jobs", p} -> jobs_match?(to_string(p), r["argv"], line)
           {"publish", p} -> git_push?(r["argv"]) and is_binary(key) and glob_match?(to_string(p), key)
           {"data_delete", p} ->
             root = to_string(p)
@@ -218,6 +219,44 @@ defmodule Polianka.Broker do
           {_, p} -> glob_match?(to_string(p), line)
         end
     end)
+  end
+
+  @doc """
+  Where a jobs request runs and what it runs: `{host, program}`. `ssh [opts] host cmd ...` (the
+  remote command may be one quoted string) is `{host, basename(cmd)}`; anything else is local.
+  """
+  def jobs_target([c | rest]) do
+    if Path.basename(c) == "ssh", do: ssh_target(rest), else: {"local", Path.basename(c)}
+  end
+
+  def jobs_target(_), do: {"local", ""}
+
+  @ssh_arg_flags ~w(-o -i -p -l -J -F -E -L -R -D -b -c -m -S -w -B)
+  defp ssh_target([f, _ | rest]) when f in @ssh_arg_flags, do: ssh_target(rest)
+  defp ssh_target(["-" <> _ | rest]), do: ssh_target(rest)
+  defp ssh_target([host | cmd]) do
+    host = host |> String.split("@") |> List.last()
+    prog = case cmd do
+      [first | _] -> first |> String.split(~r/\s+/, trim: true) |> List.first() |> to_string() |> Path.basename()
+      [] -> ""
+    end
+    {host, prog}
+  end
+  defp ssh_target([]), do: {"", ""}
+
+  # a jobs grant is "host: prog prog ..." (host or program `*` = any); "*" alone is everything.
+  # Old topic24 patterns were a glob over the command line: still honoured
+  defp jobs_match?("*", _argv, _line), do: true
+
+  defp jobs_match?(p, argv, line) do
+    case Regex.run(~r/\A([^\s:]+):\s+(.+)\z/, String.trim(p)) do
+      [_, host, progs] ->
+        {h, prog} = jobs_target(argv)
+        (host == "*" or host == h) and prog != "" and (progs == "*" or prog in String.split(progs, ~r/\s+/, trim: true))
+
+      _ ->
+        glob_match?(p, line)
+    end
   end
 
   @upload_tools ~w(scp rsync sftp curl rclone aws gsutil gcloud hf huggingface-cli)
@@ -240,7 +279,15 @@ defmodule Polianka.Broker do
   @doc "The pattern a topic24 grant stores for this request (and is matched against)."
   def grant_key(%{"class" => "publish"} = r), do: remote_url(r["argv"], r["cwd"])
   def grant_key(%{"class" => "data_delete", "paths" => ps}), do: common_parent(ps)
-  def grant_key(%{"class" => "jobs"}), do: "*"
+  def grant_key(%{"class" => "jobs"} = r) do
+    {host, prog} = jobs_target(r["argv"])
+    cond do
+      host == "" or prog == "" -> "*"
+      # a topic grant for one LSF command covers the host's LSF commands (bsub bjobs bkill bpeek ...)
+      prog in ~w(bsub bjobs bkill bpeek bhosts bqueues bacct bmod) -> hd(Polianka.Access.job_patterns(%{"job_hosts" => [host]}))
+      true -> "#{host}: #{prog}"
+    end
+  end
   def grant_key(%{"class" => "upload"} = r), do: upload_dest(r["argv"]) || "*"
 
   @doc """
@@ -433,9 +480,8 @@ defmodule Polianka.Broker do
         option = to_string(option)
 
         grant =
-          if option == "topic24" do
-            gr = %{class: rec["class"], pattern: grant_key(rec), ttl_ms: 24 * 3600 * 1000,
-                   topic: rec["topic"], ask: id, approver: approver}
+          if option in ["topic", "topic24"] do
+            gr = %{class: rec["class"], pattern: grant_key(rec), topic: rec["topic"], ask: id, approver: approver}
             st.create_grant.(rec["session"], gr)
             gr
           end

@@ -261,7 +261,9 @@ defmodule Polianka.Watches.HubTest do
     assert hd(argv) == "/usr/bin/bwrap"
     assert "--die-with-parent" in argv and "--unshare-pid" in argv
     assert Enum.take(argv, -4) == ["--", "bash", "-lc", "ls"]
-    assert ["--tmpfs", "/tmp"] == Enum.slice(argv, Enum.find_index(argv, &(&1 == "--tmpfs")), 2)
+    assert "/tmp" in argv and "--tmpfs" in argv
+    assert ["--tmpfs", "/dev/shm"] in Enum.chunk_every(argv, 2, 1)
+    assert ["--tmpfs", "/tmp"] in Enum.chunk_every(argv, 2, 1)
     assert Runner.check_argv("ls", "/", []) == ["bash", "-lc", "ls"]
   end
 

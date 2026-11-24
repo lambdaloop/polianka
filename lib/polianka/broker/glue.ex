@@ -16,12 +16,24 @@ defmodule Polianka.Broker.Glue do
   alias Polianka.Broker.Grants
 
   @classes ~w(publish data_delete jobs upload)
-  @day_ms 24 * 3600 * 1000
 
   def classes, do: @classes
 
   @doc false
-  def cb_grants(sid, topic), do: broker_grants(Defaults.deps().grants.(), sid, topic)
+  def cb_grants(sid, topic), do: broker_grants(Defaults.deps().grants.(), sid, topic) ++ jobs_grants(sid)
+
+  @doc """
+  The jobs route a session's own access already grants (its `job_hosts`, approved with its start
+  card or the topic bounds): `[%{class: "jobs", pattern: "host: prog prog"}]`, no ttl, no card.
+  """
+  def jobs_grants(sid, sinfo \\ &Polianka.Session.Server.info/1, info \\ &session_info/1) do
+    rec = Polianka.Access.of(sid, info: sinfo, registry: info)
+    for p <- Polianka.Access.job_patterns(rec || %{}), do: %{class: "jobs", pattern: p}
+  rescue
+    _ -> []
+  catch
+    :exit, _ -> []
+  end
   @doc false
   def cb_create_grant(sid, gr), do: Defaults.deps().create_grant.(grant_attrs(sid, gr))
   @doc false
@@ -53,13 +65,12 @@ defmodule Polianka.Broker.Glue do
 
   def broker_grants(grants, sid, now_ms, _) when is_integer(now_ms), do: broker_grants(grants, sid, nil, now_ms)
 
-  def broker_grants(grants, sid, topic, now_ms) do
+  def broker_grants(grants, sid, topic, _now_ms) do
     for g <- grants || [],
         cls = to_string(g["class"] || g["cls"]),
         cls in @classes,
         g["state"] in [nil, "open"],
         covers?(g, sid, topic),
-        not expired?(g["expires_at"], now_ms),
         do: %{class: cls, pattern: g["pattern"] || get_in(g, ["scope", "pattern"])}
   end
 
@@ -153,36 +164,21 @@ defmodule Polianka.Broker.Glue do
   defp stringify(m), do: Map.new(m, fn {k, v} -> {to_string(k), v} end)
 
   @doc "Attrs for `create_grant` from a broker topic24 grant."
-  def grant_attrs(sid, %{class: c, pattern: p} = gr, now_ms \\ System.system_time(:millisecond)) do
-    ttl = gr[:ttl_ms] || @day_ms
-
+  def grant_attrs(sid, %{class: c, pattern: p} = gr, _now_ms \\ nil) do
     %{
       "cls" => c,
       "class" => c,
       "pattern" => p,
       "scope" => %{"class" => c, "pattern" => p},
-      "when" => "24h",
+      "when" => "topic",
       "session" => sid,
       "topic" => gr[:topic],
       "ask" => gr[:ask],
       "by" => gr[:approver],
-      "expires_at" => (now_ms + ttl) |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601(),
       "via" => "card",
-      "note" => "broker grant: #{c} #{p} (24 h)"
+      "note" => "broker grant: #{c} #{p} (this topic, until revoked)"
     }
   end
-
-  defp expired?(nil, _), do: false
-  defp expired?(ms, now) when is_integer(ms), do: ms <= now
-
-  defp expired?(iso, now) when is_binary(iso) do
-    case DateTime.from_iso8601(iso) do
-      {:ok, dt, _} -> DateTime.to_unix(dt, :millisecond) <= now
-      _ -> false
-    end
-  end
-
-  defp expired?(_, _), do: false
 
   @doc """
   Edge route for `hub_run_approved`. ctx: `:session_id`, `:topic`, optional `:broker` (server,
@@ -242,7 +238,7 @@ defmodule Polianka.Broker.Glue do
   @doc "Lili's answer: once | topic24 → `Broker.approve`, deny → `Broker.deny`."
   def answer(server \\ Broker, id, approver, option) do
     case to_string(option) do
-      o when o in ["once", "topic24"] -> Broker.approve(server, id, approver, o)
+      o when o in ["once", "topic", "topic24"] -> Broker.approve(server, id, approver, o)
       "deny" -> Broker.deny(server, id)
       o -> {:error, {:bad_option, o}}
     end
