@@ -377,10 +377,16 @@ defmodule Polianka.Edge.RuntimeTest do
     Runtime.handle(rt, spawn_cmd("rt1"))
     wait_status(rt, "rt1", "live", 300)
     assert :counters.get(n, 1) == 3
-    # out of attempts: failed, recorded
-    {_, rt2} = start(c, name: :rt_fail, start: fn _ -> {:error, :boom} end, launch_attempts: 2, launch_backoff_ms: 10)
-    Runtime.handle(rt2, spawn_cmd("rt2"))
-    wait_status(rt2, "rt2", "failed", 300)
+  end
+
+  test "a start that keeps failing is declared failed after its attempts", c do
+    me = self()
+    {_, rt} = start(c, start: fn o -> send(me, {:start, o}); {:error, :boom} end, launch_attempts: 2, launch_backoff_ms: 10)
+    Runtime.handle(rt, spawn_cmd("rt2"))
+    wait_status(rt, "rt2", "failed", 300)
+    assert_received {:start, _}
+    assert_received {:start, _}
+    refute_received {:start, _}
   end
 
   test "spawn failure is recorded and published", c do
