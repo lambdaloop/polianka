@@ -3274,3 +3274,5 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .ov-threads.tc-b .ov-th{--tcol:color-mix(in oklab,hsl(var(--h,270) 55% 58%) 55%,transparent)}
 .ov-threads.tc-c .ov-th{--tcol:color-mix(in oklab,var(--accent,#b98cff) 60%,transparent)}
 .ov-threads .ov-th .ss,.ov-threads .ov-tcls{padding-left:0;margin-left:0}
+
+.ov-th .ov-tdesc{margin:4px 0 6px;font-size:.92em;line-height:1.45;opacity:.85}
