@@ -105,11 +105,7 @@
   .ht-tw,.ht-sp{width:28px;height:28px}
 }
 
-/* unread marks on the Overview tree (state word, left rail, bold name): same look as the sidebar (core.css) */
-.ht-row .stw{margin-left:0;align-self:center}
-.ht-node.unread>.ht-row::before,.ht-node.askrow>.ht-row::before{content:"";position:absolute;left:0;top:5px;bottom:5px;width:3px;border-radius:0 3px 3px 0;background:var(--blue-fg)}
-.ht-node.askrow>.ht-row::before{background:var(--amber-fg)}
-.ht-node.unread>.ht-row{background:linear-gradient(90deg,#8fbaef14,transparent 70%)}
-.ht-node.askrow>.ht-row{background:linear-gradient(90deg,#e5b76f14,transparent 70%)}
+/* unread marks on the Overview tree (right-hand mark and bold name): same look as the sidebar (core.css) */
+.ht-row .rk{margin-left:0}
 .ht-node.unread>.ht-row .ht-name{font-weight:650;color:#fff}
 .ht-row .tb{margin-left:0;align-self:center}

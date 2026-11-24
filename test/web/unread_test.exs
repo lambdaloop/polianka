@@ -69,14 +69,38 @@ defmodule PoliankaWeb.UnreadTest do
     assert {"idle", "idle"} = Sidebar.state_word(Map.delete(n(%{}), :unread))
   end
 
-  test "filter tokens: own state plus the sub-sessions'" do
-    assert Sidebar.filter_tokens(n(%{})) == nil
-    assert Sidebar.filter_tokens(n(%{unread: :ended})) == "unseen active"
-    assert Sidebar.filter_tokens(n(%{status: "needs_you"})) == "ask active"
-    assert Sidebar.filter_tokens(n(%{status: "working", live: true})) == "work active"
+  test "active box rows: ask first, then unseen, then working; idle and done stay out" do
+    side = [
+      %{name: "T1", kids: [n(%{id: "a", name: "idle"}), n(%{id: "b", name: "work", status: "working", live: true}),
+                           n(%{id: "c", name: "ended", unread: :ended, turn_at: nil}),
+                           n(%{id: "d", name: "done", done: true})]},
+      %{name: "T2", kids: [n(%{id: "e", name: "ask", status: "needs_you"}),
+                           n(%{id: "f", name: "rep", unread: :report, rep_rev: 4, rep_new: 2})]}
+    ]
 
-    parent = n(%{kids: [n(%{unread: :report}), n(%{status: "working", live: true})]})
-    toks = String.split(Sidebar.filter_tokens(parent))
-    assert "unseen" in toks and "work" in toks and "active" in toks
+    rows = Sidebar.active_rows(side)
+    assert Enum.map(rows, & &1.s.name) == ["ask", "ended", "rep", "work"] or
+             Enum.map(rows, & &1.s.name) == ["ask", "rep", "ended", "work"]
+
+    assert Sidebar.active_counts(rows) == {1, 2, 1}
+    assert Enum.find(rows, &(&1.s.name == "ask")).topic == "T2"
+  end
+
+  test "active box sub-lines" do
+    assert Sidebar.sub_line(%{s: n(%{}), cls: "ask"}) == "waiting on you"
+    assert Sidebar.sub_line(%{s: n(%{rep_rev: 4, rep_new: 2}), cls: "report"}) == "report v4 · 2 new"
+    assert Sidebar.sub_line(%{s: n(%{rep_new: 0}), cls: "report"}) == "report · 1 new"
+    assert Sidebar.sub_line(%{s: n(%{now: "ipython · 1m"}), cls: "working"}) == "ipython · 1m"
+  end
+
+  test "row mark: shapes only (amber dot, ringed blue dot, blue dot), no text" do
+    html = fn s -> Phoenix.LiveViewTest.rendered_to_string(Sidebar.mark(%{n: s, __changed__: nil})) end
+    assert html.(n(%{status: "needs_you"})) =~ ~s(rk ask)
+    assert html.(n(%{unread: :report, rep_rev: 4, rep_new: 2})) =~ ~s(rk rep)
+    assert html.(n(%{unread: :ended})) =~ ~s(rk ud)
+    refute html.(n(%{})) =~ "rk"
+    for s <- [n(%{status: "needs_you"}), n(%{unread: :report, rep_new: 2}), n(%{unread: :ended})] do
+      assert html.(s) |> String.replace(~r/<[^>]*>/, "") |> String.trim() == ""
+    end
   end
 end

@@ -303,6 +303,7 @@ defmodule PoliankaWeb.Sidebar do
              "_jb" => jb,
              "_offline" => offline,
              "_report" => stamps != nil,
+             "_rev" => Enum.find_value(stamps || [], fn {:revn, n} -> n; _ -> nil end),
              "_unread" => PoliankaWeb.Unread.state(id, Pages.g(s, :last_turn_at), str(Pages.g(s, :status)) in @running, stamps || [])
            })
          end)}
@@ -359,7 +360,13 @@ defmodule PoliankaWeb.Sidebar do
         v = Pages.g(r, key) || Pages.g(r, :session),
         reduce: %{} do
       acc ->
-        stamp = if kind, do: [{kind, str(Pages.g(r, at))}], else: []
+        stamp =
+          cond do
+            tb == "reports" -> [{:rev, str(Pages.g(r, at))}, {:revn, Pages.g(r, :rev)}]
+            kind -> [{kind, str(Pages.g(r, at))}]
+            true -> []
+          end
+
         Map.update(acc, to_string(v), stamp, &(stamp ++ &1))
     end
   end
@@ -403,20 +410,40 @@ defmodule PoliankaWeb.Sidebar do
     end
   end
 
-  @doc "Filter tokens of a row (`data-f`): ask, work, unseen, active (any of them), its own and its sub-sessions'."
-  def filter_tokens(n) do
-    own = [n.status == "needs_you" && "ask", n.live and n.status != "needs_you" && "work", Map.get(n, :unread) != nil && "unseen"]
-    toks = own |> Enum.filter(& &1) |> Enum.concat(Enum.flat_map(Map.get(n, :kids, []), &String.split(filter_tokens(&1) || ""))) |> Enum.uniq() |> Enum.reject(&(&1 == "active"))
-    if toks == [], do: nil, else: Enum.join(toks ++ ["active"], " ")
+  @doc """
+  The sessions the Active box lists, across every topic: `%{s, topic, cls}` with `cls` one of
+  ask > report/ended (unseen) > working, in that order (stable inside a class).
+  """
+  def active_rows(side) do
+    rank = %{"ask" => 0, "report" => 1, "ended" => 1, "working" => 2}
+
+    for t <- side, s <- flatten(t.kids), {cls, _} = state_word(s), Map.has_key?(rank, cls) do
+      %{s: s, topic: t.name, cls: cls}
+    end
+    |> Enum.sort_by(&Map.fetch!(rank, &1.cls))
   end
 
-  # a topic: its manager row plus every session under it
-  defp topic_tokens(t) do
-    own = [t.need > 0 && "ask", Map.get(t, :n_work, 0) > 0 && "work", (Map.get(t, :n_unseen, 0) > 0 or Map.get(t, :unread) != nil) && "unseen", Map.get(t, :n_active, 0) > 0 && "active"]
+  @doc "Counts for the Active box header: `{ask, unseen, working}` (each session counted once)."
+  def active_counts(rows) do
+    f = Enum.frequencies_by(rows, & &1.cls)
+    {Map.get(f, "ask", 0), Map.get(f, "report", 0) + Map.get(f, "ended", 0), Map.get(f, "working", 0)}
+  end
 
-    case Enum.filter(own, & &1) do
-      [] -> nil
-      l -> Enum.join(l, " ")
+  @doc "The grey second line of an Active box row."
+  def sub_line(%{s: s, cls: cls}) do
+    case cls do
+      "ask" -> "waiting on you"
+      "report" -> "report#{if s[:rep_rev], do: " v#{s.rep_rev}"} · #{max(s[:rep_new] || 0, 1)} new"
+      "ended" -> "turn ended #{ago_phrase(s[:turn_at])}"
+      _ -> s[:now] || "working"
+    end
+  end
+
+  defp ago_phrase(ts) do
+    case Pages.ago(ts) do
+      "" -> "recently"
+      "now" -> "just now"
+      a -> a <> " ago"
     end
   end
 
@@ -456,8 +483,6 @@ defmodule PoliankaWeb.Sidebar do
       n_done: Enum.count(all, & &1.done),
       need: Enum.count(all, &(&1.status == "needs_you")) + if(mrow && disp(mrow) == "needs_you", do: 1, else: 0),
       n_unseen: cnt.(&(&1.unread != nil)),
-      n_work: cnt.(&(&1.live and &1.status != "needs_you")),
-      n_active: cnt.(&(&1.unread != nil or &1.status == "needs_you" or &1.live)),
       unread: mgr_n && mgr_n.unread,
       fail: Enum.count(all, &(&1.status == "errored")),
       running: Enum.filter(all, & &1.live) ++ manager_live(mrow, by_parent),
@@ -530,6 +555,8 @@ defmodule PoliankaWeb.Sidebar do
       report: Pages.g(s, :_report) == true and Pages.g(s, :is_root) not in [true, 1],
       unread: unread_kind(s),
       rep_new: (Pages.g(s, :_unread) || %{})[:n] || 0,
+      rep_rev: Pages.g(s, :_rev),
+      turn_at: Pages.g(s, :last_turn_at),
       live: st not in ["complete"] and (st in @running or jobs(s) > 0 or str(Pages.g(s, :status)) in @running),
       hot: st in @running or jobs(s) > 0 or st == "needs_you" or Enum.any?(kids, & &1.hot),
       now: now,
@@ -660,9 +687,8 @@ defmodule PoliankaWeb.Sidebar do
       |> assign(:tree, side)
       |> assign(:n_need, Enum.sum(Enum.map(side, & &1.need)))
       |> assign(:n_fail, Enum.count(all, &(&1.status == "errored")))
-      |> assign(:n_active, Enum.sum(Enum.map(side, &Map.get(&1, :n_active, 0))))
-      |> assign(:n_work, Enum.sum(Enum.map(side, &Map.get(&1, :n_work, 0))))
-      |> assign(:n_unseen, Enum.sum(Enum.map(side, &Map.get(&1, :n_unseen, 0))))
+      |> assign(:act, active_rows(side))
+      |> assign(:cnt, active_counts(active_rows(side)))
 
     ~H"""
     <div class="side-head">
@@ -676,14 +702,26 @@ defmodule PoliankaWeb.Sidebar do
       <.icon name="search" />
       <input id="topq" name="q" type="search" placeholder="Search" autocomplete="off" aria-label="Search" />
     </form>
-    <div class="side-tools fchips" id="side-chips" role="group" aria-label="Show sessions">
-      <button type="button" class="fc" data-chip="active" aria-pressed="false" title="Everything working, waiting on you or not looked at yet">Active<b>{@n_active}</b></button>
-      <button type="button" class="fc k-ask" data-chip="ask" aria-pressed="false" title="Waiting on you">Ask<b class="cn">{@n_need}</b></button>
-      <button type="button" class="fc" data-chip="work" aria-pressed="false" title="Working now">Working<b>{@n_work}</b></button>
-      <button type="button" class="fc k-new" data-chip="unseen" aria-pressed="false" title="A turn ended or the report changed since you last opened it">Unseen<b>{@n_unseen}</b></button>
-    </div>
     <div id="side-tree" class="sb-tree" role="tree" aria-label="Topics and sessions" phx-hook="SideTree">
-      <div :for={t <- @tree} class={["sb-node sb-topic", t.kids != [] && "has-kids", Map.get(t, :unread) && "unread"]} data-key={t.key} data-need={t.need > 0 && "1"} data-f={topic_tokens(t)} role="none">
+      <div class="sb-av" id="side-active">
+        <button type="button" class="av-h" id="side-active-btn" aria-expanded="true" aria-controls="side-active-list" title="Everything working, waiting on you or not looked at yet">
+          <.icon name="chev" class="av-chev" /><span class="av-t">Active</span>
+          <span class="av-sum">
+            <span :if={elem(@cnt, 0) > 0} class="k-ask" title="waiting on you"><i class="kd"></i><b class="cn">{elem(@cnt, 0)}</b></span>
+            <span :if={elem(@cnt, 1) > 0} class="k-new" title="not looked at yet"><i class="kd"></i><b>{elem(@cnt, 1)}</b></span>
+            <span :if={elem(@cnt, 2) > 0} class="k-run" title="working"><i class="kd"></i><b>{elem(@cnt, 2)}</b></span>
+          </span>
+        </button>
+        <div class="av-list" id="side-active-list" role="list">
+          <a :for={r <- @act} class={["av-row", "c-#{r.cls}"]} role="listitem" href={r.s.href} data-key={"a:" <> r.s.key} {nav(r.s.href)}>
+            <span class="st"><.dot st={r.s.status} /></span>
+            <span class="av-name" title={sub_line(r)}>{r.s.name}</span>
+            <span class="av-topic">{r.topic}</span>
+            <.mark n={r.s} />
+          </a>
+        </div>
+      </div>
+      <div :for={t <- @tree} class={["sb-node sb-topic", t.kids != [] && "has-kids", Map.get(t, :unread) && "unread"]} data-key={t.key} data-need={t.need > 0 && "1"} role="none">
         <div class="sb-row topic">
           <button :if={t.kids != []} type="button" class="tw" tabindex="-1" aria-hidden="true"><.icon name="chev" /></button>
           <span :if={t.kids == []} class="tw-sp" aria-hidden="true"></span>
@@ -706,7 +744,6 @@ defmodule PoliankaWeb.Sidebar do
           </div>
         </div>
       </div>
-      <div class="sb-none">Nothing here right now.</div>
     </div>
     <div class="side-foot">
       <details class="menu up" id="more-menu" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
@@ -738,6 +775,19 @@ defmodule PoliankaWeb.Sidebar do
   defp visible(%{done_open: true, kids: kids}), do: kids
   defp visible(%{kids: kids}), do: Enum.reject(kids, &(&1.done and Map.get(&1, :unread) == nil))
 
+  attr :n, :map, required: true
+
+  @doc "The right-hand mark of a session row, shapes only: amber dot (waiting on you), ringed blue dot (report changed), blue dot (turn ended, not opened yet)."
+  def mark(assigns) do
+    assigns = assign(assigns, :c, elem(state_word(assigns.n), 0))
+
+    ~H"""
+    <span :if={@c == "ask"} class="rk ask" role="img" aria-label="Waiting on you" title="Waiting on you"></span>
+    <span :if={@c == "report"} class="rk rep" role="img" aria-label="Report changed" title={stw_title(@n)}></span>
+    <span :if={@c == "ended"} class="rk ud" role="img" aria-label="Turn ended, not opened yet" title={stw_title(@n)}></span>
+    """
+  end
+
   @doc false
   def stw_title(s) do
     case Map.get(s, :unread) do
@@ -750,11 +800,9 @@ defmodule PoliankaWeb.Sidebar do
   attr :s, :map, required: true
 
   defp sess(assigns) do
-    assigns = assign(assigns, :sw, state_word(assigns.s))
-
     ~H"""
     <div class={["sb-node sb-sess", @s.kids != [] && "has-kids", @s.done && "sb-done", @s.done && Map.get(@s, :unread) == nil && "sb-done-hide", Map.get(@s, :unread) && @s.status != "needs_you" && "unread", @s.status == "needs_you" && "askrow"]}
-      data-key={@s.key} data-need={@s.status == "needs_you" && "1"} data-f={filter_tokens(@s)} role="none">
+      data-key={@s.key} data-need={@s.status == "needs_you" && "1"} role="none">
       <div class="sb-row sess">
         <button :if={@s.kids != []} type="button" class="tw" tabindex="-1" aria-hidden="true"><.icon name="chev" /></button>
         <span :if={@s.kids == []} class="tw-sp" aria-hidden="true"></span>
@@ -762,7 +810,7 @@ defmodule PoliankaWeb.Sidebar do
           <span class="st"><%= if @s.done do %><span class="done-ck" aria-hidden="true">✔</span><% else %><.dot st={@s.status} /><% end %></span>
           <span class="name">{@s.name}</span>
         </a>
-        <span class={"stw w-#{elem(@sw, 0)}"} title={stw_title(@s)}>{elem(@sw, 1)}</span>
+        <.mark n={@s} />
         <PoliankaWeb.Components.Jobs.marker badge={PoliankaWeb.Components.Jobs.of(@s)} nid={to_string(@s.id)} name={to_string(@s.name)} tabindex="-1" />
         <button type="button" class="sb-more" tabindex="-1" title={"More for #{@s.name}…"} aria-label={"More for #{@s.name}"}
           phx-click={Phoenix.LiveView.JS.push("open", value: %{id: to_string(@s.id)}, target: "#side-smenu")}>⋯</button>
