@@ -3095,3 +3095,9 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
   :is(.qchat,.sessmain) .composer .box .bar .btn.primary{min-width:0}
 }
 .composer .cstat .cs-el{margin-left:4px}
+/* update rows: hub-written deploy / reload lines in the chat (claims-only chunk C) */
+.ccard-update{margin:2px 0}
+.cline.update{font-size:12.5px;opacity:.85}
+.cline.update .mnr-ic{color:var(--muted)}
+.cline.update.upd-bad{color:var(--amber-fg);opacity:1}
+.cline.update.upd-bad .mnr-ic{color:var(--amber)}
