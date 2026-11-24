@@ -62,8 +62,8 @@ defmodule PoliankaWeb.ReportLive do
   @impl true
   # topic events are coalesced into one refresh, read off-process (start_async supersedes an in-flight
   # read; on error the last good report stays), so clicks never wait behind a read
-  def handle_info({:events, _}, socket) do
-    if socket.assigns[:refresh_pending] do
+  def handle_info({:events, evs}, socket) do
+    if socket.assigns[:refresh_pending] || not Enum.any?(List.wrap(evs), &report_event?/1) do
       {:noreply, socket}
     else
       Process.send_after(self(), :refresh, Application.get_env(:polianka, :report_refresh_ms, 500))
@@ -365,4 +365,13 @@ defmodule PoliankaWeb.ReportLive do
   defp cell(v), do: JSON.encode!(v)
   defp safe_url(u) when is_binary(u), do: if(String.match?(u, ~r{^(https?:|/|#)}i), do: u, else: "#")
   defp safe_url(_), do: "#"
+
+  # presence/autonomy/mode/watch/job events cannot change the report
+  @doc false
+  def report_event?(e) when is_map(e) do
+    t = to_string(e[:type] || e["type"] || e[:kind] || e["kind"])
+    t == "" or not String.starts_with?(t, ["presence.", "autonomy.", "mode.", "watch.", "job."])
+  end
+
+  def report_event?(_), do: true
 end

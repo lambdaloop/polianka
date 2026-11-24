@@ -1108,7 +1108,7 @@ defmodule PoliankaWeb.SessionLive do
     socket = mark_delivered(socket, mine)
 
     cond do
-      mine != [] -> own_refresh(socket, Enum.any?(mine, &asks_event?/1))
+      mine != [] -> own_refresh(socket, refresh_flags(mine))
       truthy(g(socket.assigns.node, :is_root)) and Enum.any?(List.wrap(evs), &PoliankaWeb.Read.Timeline.card_event?/1) -> load_asks(socket)
       true -> socket
     end
@@ -1119,36 +1119,59 @@ defmodule PoliankaWeb.SessionLive do
   # only runs when the burst had an event that can change them.
   defp ev_ms, do: Application.get_env(:polianka, :session_ev_ms, 300)
 
-  defp own_refresh(socket, asks?) do
+  defp own_refresh(socket, fl) do
     cond do
-      ev_ms() == 0 -> do_own_refresh(socket, asks?)
-      socket.assigns[:ev_timer] -> own_refresh_due(socket, asks?)
-      true -> own_refresh_now(socket, asks?)
+      ev_ms() == 0 -> do_own_refresh(socket, fl)
+      socket.assigns[:ev_timer] -> own_refresh_due(socket, fl)
+      true -> own_refresh_now(socket, fl)
     end
   end
 
-  defp own_refresh_due(socket, asks?), do: assign(socket, ev_due: true, ev_asks: socket.assigns[:ev_asks] == true or asks?)
+  defp own_refresh_due(socket, fl), do: assign(socket, ev_due: true, ev_fl: merge_flags(socket.assigns[:ev_fl], fl))
 
-  defp own_refresh_now(socket, asks?) do
+  defp own_refresh_now(socket, fl) do
     if connected?(socket), do: Process.send_after(self(), :ev_flush, ev_ms())
-    socket |> assign(ev_timer: connected?(socket), ev_due: false, ev_asks: false) |> do_own_refresh(asks?)
+    socket |> assign(ev_timer: connected?(socket), ev_due: false, ev_fl: nil) |> do_own_refresh(fl)
   end
 
-  defp do_own_refresh(socket, asks?) do
-    socket = socket |> refresh_node() |> load_latest()
-    socket = if asks?, do: load_asks(socket), else: socket
+  defp do_own_refresh(socket, fl) do
+    socket = if fl.node, do: refresh_node(socket), else: socket
+    socket = if fl.tx, do: load_latest(socket), else: socket
+    socket = if fl.asks, do: load_asks(socket), else: socket
     live_settle(socket, 0)
   end
 
   defp ev_flush(socket) do
     if socket.assigns[:ev_due] do
       Process.send_after(self(), :ev_flush, ev_ms())
-      asks? = socket.assigns[:ev_asks] == true
-      socket |> assign(ev_due: false, ev_asks: false) |> do_own_refresh(asks?)
+      fl = socket.assigns[:ev_fl] || refresh_flags([%{}])
+      socket |> assign(ev_due: false, ev_fl: nil) |> do_own_refresh(fl)
     else
       assign(socket, ev_timer: false)
     end
   end
+
+  defp merge_flags(nil, fl), do: fl
+  defp merge_flags(a, b), do: %{node: a.node or b.node, tx: a.tx or b.tx, asks: a.asks or b.asks}
+
+  # What a burst of own events can change. Event type table:
+  #   presence.* autonomy.* mode.* watch.* job.*   -> nothing on this page's node/transcript/asks
+  #                                                   (jobs badge has its own debounced path)
+  #   session.* control.* input.* node.* studio.*  -> node row (status, model, access...)
+  #   everything except the meta group above       -> transcript tail (entries, tool calls, text)
+  #   untyped, ask.* claim.* post.* card.* result.* and Timeline.card_event? -> asks and cards
+  @doc false
+  def refresh_flags(evs) do
+    ts = Enum.map(evs, &etype/1)
+    meta = fn t -> t != "" and String.starts_with?(t, ["presence.", "autonomy.", "mode.", "watch.", "job."]) end
+    %{
+      asks: Enum.any?(evs, &asks_event?/1),
+      tx: Enum.any?(ts, &(not meta.(&1))),
+      node: Enum.any?(ts, &(&1 == "" or String.starts_with?(&1, ["session.", "control.", "input.", "node.", "studio.", "subagent."])))
+    }
+  end
+
+  defp etype(e), do: to_string(g(e, :type) || g(e, :kind))
 
   # untyped events, cards and anything ask/claim/post/result shaped can change the asks and inline cards
   defp asks_event?(e) do
@@ -1527,6 +1550,21 @@ defmodule PoliankaWeb.SessionLive do
   end
 
   defp refresh_jobs(socket) do
+    if socket.assigns[:jobs_dlg] == nil and socket.assigns[:node] != nil, do: refresh_badge(socket), else: refresh_jobs_full(socket)
+  end
+
+  # no dialog open: only the badge, from the slim memoized topic read (Jobs.pop reads the whole topic)
+  defp refresh_badge(socket) do
+    node = socket.assigns.node
+    tid = topic_id(node)
+
+    case tid && job_badge(socket.assigns.nid, node, tid) do
+      %{} = jb -> assign(socket, jb: jb, jobs: jb[:n] || socket.assigns[:jobs] || 0)
+      _ -> socket
+    end
+  end
+
+  defp refresh_jobs_full(socket) do
     case socket.assigns[:nid] && PoliankaWeb.Read.Jobs.pop(socket.assigns.nid) do
       {:ok, j} ->
         jb = j.badge

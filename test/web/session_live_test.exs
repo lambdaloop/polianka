@@ -454,4 +454,20 @@ defmodule PoliankaWeb.SessionLiveTest do
     {:ok, lv3, _} = live(conn, "/n/n1")
     for v <- [lv, lv2, lv3], do: assert(bubbles(v, "Zeta") == 1)
   end
+
+  describe "refresh_flags/1" do
+    test "meta events touch nothing, deltas only the transcript, cards reload asks" do
+      f = &PoliankaWeb.SessionLive.refresh_flags/1
+      assert f.([%{"type" => "presence.changed"}]) == %{asks: false, tx: false, node: false}
+      assert f.([%{"type" => "tool.done"}]) == %{asks: false, tx: true, node: false}
+      assert f.([%{"type" => "session.status"}]) == %{asks: false, tx: true, node: true}
+      assert %{asks: true} = f.([%{"type" => "ask.created"}])
+      assert %{asks: true, node: true, tx: true} = f.([%{}])
+    end
+  end
+
+  test "report_event?/1 skips meta events" do
+    refute PoliankaWeb.ReportLive.report_event?(%{"type" => "presence.changed"})
+    assert PoliankaWeb.ReportLive.report_event?(%{"type" => "result.created"})
+  end
 end
