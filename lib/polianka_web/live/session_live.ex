@@ -153,18 +153,63 @@ defmodule PoliankaWeb.SessionLive do
       no = fn -> {:error, :no_topic} end
 
       jobs = [
-        topic: if(tid, do: fn -> memo({:topic, tid}, fn -> Data.read(:topic, [tid]) end) end, else: no),
-        watches: if(tid && not late?, do: fn -> Data.read(:watches, [tid]) end, else: no),
+        # only the header facts: the full topic read (every session row) is megabytes on a big topic
+        topic: if(tid, do: fn -> slim_topic(memo({:topic, tid}, fn -> Data.read(:topic, [tid]) end)) end, else: no),
+        watches: if(tid && not late?, do: fn -> own_watches(Data.read(:watches, [tid]), nid) end, else: no),
         page: fn -> Data.read(:transcript, [nid, [before: nil, limit: @first]]) end,
         asks: fn -> Data.read(:open_asks, [nid]) end,
         cards: fn -> memo({:cards, nid}, fn -> PoliankaWeb.Read.Timeline.cards(nid, tid, root) end) end,
         report: if(tid && not root && not late?, do: fn -> report?(tid, nid) end, else: fn -> false end),
-        task: fn -> Data.read(:spawn_task, [nid]) end
+        task: fn -> Data.read(:spawn_task, [nid]) end,
+        jb: if(tid, do: fn -> memo({:jb, nid}, fn -> job_badge(nid, node, tid) end) end, else: fn -> nil end)
       ]
 
-      {:ok, Map.put(gather(jobs, 5_000), :node, node)}
+      d = gather(jobs, 5_000)
+      {:ok, d |> Map.put(:node, node) |> Map.update!(:cards, &window_cards(&1, d.page))}
     end
   end
+
+  # The page holds only the cards of the loaded transcript window (plus open asks); older ones come with
+  # "load older" from the full list (`all_cards/1`). A manager chat has megabytes of cards for its topic.
+  @doc false
+  def window_cards(cards, page) do
+    case page do
+      {:ok, p} when is_list(cards) ->
+        lo = card_lo(g(p, :entries) || [], g(p, :cursor))
+        Enum.filter(cards, &card_in_window?(&1, lo))
+
+      _ ->
+        cards
+    end
+  end
+
+  defp all_cards(socket) do
+    nid = socket.assigns.nid
+    tid = topic_id(socket.assigns.node)
+    root = truthy(g(socket.assigns.node, :is_root))
+    memo({:cards, nid}, fn -> PoliankaWeb.Read.Timeline.cards(nid, tid, root) end)
+  end
+
+  # the header's job badge, from the memoized topic read (Jobs.pop/1 reads the whole topic again)
+  defp job_badge(nid, node, tid) do
+    with {:ok, %{} = m} <- memo({:topic, tid}, fn -> Data.read(:topic, [tid]) end) do
+      ws = case Data.read(:watches, [tid]) do {:ok, l} when is_list(l) -> l; _ -> [] end
+      alias PoliankaWeb.Read.Jobs
+      Jobs.session_jobs(nid, m[:sessions] || [node], Jobs.online?(m[:topic]), ws, Jobs.subagents(tid)).badge
+    else
+      _ -> nil
+    end
+  end
+
+  defp slim_topic({:ok, t}) do
+    row = g(t, :topic) || %{}
+    {:ok, %{topic: %{name: g(row, :name), title: g(row, :title), online: g(row, :online)}}}
+  end
+
+  defp slim_topic(e), do: e
+
+  defp own_watches({:ok, ws}, nid) when is_list(ws), do: {:ok, Enum.filter(ws, &(to_string(g(&1, :owner)) == nid))}
+  defp own_watches(e, _), do: e
 
   # robustness 6: one overall deadline for every read; a slow or failing read gets a placeholder (the page
   # degrades: no cards, a transcript error banner) instead of exiting the mount, which made the client
@@ -186,6 +231,7 @@ defmodule PoliankaWeb.SessionLive do
   defp placeholder(:cards), do: []
   defp placeholder(:report), do: false
   defp placeholder(:task), do: nil
+  defp placeholder(:jb), do: nil
   defp placeholder(_), do: {:error, :timeout}
 
   # short-lived memo for the two slowest mount reads (topic row, inline cards); live events refresh them anyway
@@ -298,9 +344,13 @@ defmodule PoliankaWeb.SessionLive do
       end
 
     jb =
-      case PoliankaWeb.Read.Jobs.pop(nid) do
-        {:ok, j} -> j.badge
-        _ -> nil
+      if Map.has_key?(d, :jb) do
+        d.jb
+      else
+        case PoliankaWeb.Read.Jobs.pop(nid) do
+          {:ok, j} -> j.badge
+          _ -> nil
+        end
       end
 
     jobs = (jb && jb.n) || Enum.count(ws, &(to_string(g(&1, :state)) == "armed"))
@@ -511,7 +561,8 @@ defmodule PoliankaWeb.SessionLive do
       |> Enum.filter(&card_in_window?(&1, lo))
       |> Enum.reduce(socket, &stream_insert(&2, :entries, &1))
 
-    assign(socket, cards: cards)
+    # only the window is kept on the socket (see window_cards/2)
+    assign(socket, cards: Enum.filter(cards, &card_in_window?(&1, lo)))
   end
 
   defp card_in_window?(_c, :unloaded), do: false
@@ -663,7 +714,7 @@ defmodule PoliankaWeb.SessionLive do
     case Data.read(:transcript, [socket.assigns.nid, [before: socket.assigns.cursor, limit: @page]]) do
       {:ok, page} ->
         entries = g(page, :entries) || []
-        entries = PoliankaWeb.Read.Timeline.merge(entries, socket.assigns.cards, complete: g(page, :cursor) == nil, newest: false)
+        entries = PoliankaWeb.Read.Timeline.merge(entries, all_cards(socket), complete: g(page, :cursor) == nil, newest: false)
         {paired, socket} = pair(entries, shown(socket, entries), page)
         socket = paired |> Enum.reverse() |> Enum.reduce(socket, &stream_insert(&2, :entries, &1, at: 0))
         think_sums(entries)
