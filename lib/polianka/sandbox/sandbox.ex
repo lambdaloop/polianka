@@ -58,11 +58,13 @@ defmodule Polianka.Sandbox do
 
   @doc "Bind target of one write entry: a glob's static prefix; an existing path itself, a missing one its parent."
   def bind_of(entry, repo, fs, cwd \\ nil) do
-    # a relative entry is relative to the session's working dir (its worktree), `**` is the repo
+    # a relative entry is relative to the session's checkout: its working dir when that is a
+    # checkout root (a worktree of the repo), else the topic repo root. A cwd that is a plain
+    # subdirectory (a session folder) must not re-root "lib/**" under it (access-v2-fix shape 7)
     abs = cond do
       String.starts_with?(entry, "/") -> entry
       entry == "**" -> repo
-      true -> Path.join(cwd || repo, entry)
+      true -> Path.join(rel_base(cwd, repo, fs), entry)
     end
     case Regex.run(~r/[*?\[{]/, abs, return: :index) do
       [{i, _}] ->
@@ -73,6 +75,12 @@ defmodule Polianka.Sandbox do
         end
       nil -> if fs.realpath.(abs), do: abs, else: Path.dirname(abs)
     end
+  end
+
+  @doc false
+  def rel_base(nil, repo, _fs), do: repo
+  def rel_base(cwd, repo, fs) do
+    if cwd == repo or fs.realpath.(Path.join(cwd, ".git")) != nil, do: cwd, else: repo
   end
 
   @doc "Git dirs of a repo: `<r>/.git`, or for a linked worktree its gitdir plus the common dir."
