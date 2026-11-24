@@ -362,7 +362,7 @@ defmodule Polianka.EdgeLink.Native do
   # C37/C38: the session's run status (Session.Server emit_status via Tools.SessionStatus)
   def protocol_events(%{"type" => "status", "payload" => %{"sid" => sid, "status" => s} = p} = ev) when is_binary(sid) and is_binary(s) do
     [%{"node" => sid, "ts" => ts(ev, p), "type" => "session.status", "id" => pid("session.status", ev["id"] || p["id"]),
-       "payload" => %{"status" => s, "status_detail" => p["status_detail"]}}]
+       "payload" => %{"status" => s, "status_detail" => p["status_detail"]} |> maybe("turn_start", p["turn_start"])}]
   end
 
   # C20: a relaunched daemon's bg tasks / swarm members are gone (subagent.reconcile live=[])

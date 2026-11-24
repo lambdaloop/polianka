@@ -3294,6 +3294,7 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .rk.rep{background:var(--blue-fg)}
 .rk.ud{width:4px;height:4px;margin-right:7px;background:var(--blue-fg);opacity:.4}
 .rk.ask{background:var(--amber-fg)}
+.rk.dn{background:var(--green-fg)}
 .sb-node.sb-sess,.ht-node.unread>.ht-row{position:relative}
 .sb-row .rk+.sb-jobs,.sb-row .rk+.sb-more{margin-left:0}
 #side .sb-row{cursor:pointer}

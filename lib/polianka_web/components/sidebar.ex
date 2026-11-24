@@ -554,6 +554,7 @@ defmodule PoliankaWeb.Sidebar do
       jb: Pages.g(s, :_jb),
       report: Pages.g(s, :_report) == true and Pages.g(s, :is_root) not in [true, 1],
       unread: unread_kind(s),
+      declared_done: st != "complete" and Pages.g(s, :declared_done_at) not in [nil, ""],
       rep_new: (Pages.g(s, :_unread) || %{})[:n] || 0,
       rep_rev: Pages.g(s, :_rev),
       turn_at: Pages.g(s, :last_turn_at),
@@ -777,13 +778,17 @@ defmodule PoliankaWeb.Sidebar do
 
   attr :n, :map, required: true
 
-  @doc "The right-hand mark of a session row, shapes only: amber dot (waiting on you), ringed blue dot (report changed), blue dot (turn ended, not opened yet)."
+  @doc "The right-hand mark of a session row, shapes only: amber dot (waiting on you), ringed blue dot (report changed), green dot (the session declared its whole task done, only your complete is left), blue dot (turn ended, not opened yet)."
   def mark(assigns) do
-    assigns = assign(assigns, :c, elem(state_word(assigns.n), 0))
+    c = elem(state_word(assigns.n), 0)
+    # the green dot outranks the faint "ended" dot but never an ask or a changed report
+    c = if c not in ["ask", "report"] and Map.get(assigns.n, :declared_done) == true, do: "declared", else: c
+    assigns = assign(assigns, :c, c)
 
     ~H"""
     <span :if={@c == "ask"} class="rk ask" role="img" aria-label="Waiting on you" title="Waiting on you"></span>
     <span :if={@c == "report"} class="rk rep" role="img" aria-label="Report changed" title={stw_title(@n)}></span>
+    <span :if={@c == "declared"} class="rk dn" role="img" aria-label="Done, waiting for you to complete" title="Declared done: nothing left, waiting for you to complete it"></span>
     <span :if={@c == "ended"} class="rk ud" role="img" aria-label="Turn ended, not opened yet" title={stw_title(@n)}></span>
     """
   end

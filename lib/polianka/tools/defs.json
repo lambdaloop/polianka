@@ -730,6 +730,10 @@
      "quiet": {
       "type": "boolean",
       "description": "true: this turn is housekeeping (no news for Lili); the topic view hides it"
+     },
+     "done": {
+      "type": "boolean",
+      "description": "true: your whole task is finished (every done_when met, nothing left to do, only Lili's complete is pending): shows a green dot on your sidebar row. Cleared when you start a new turn or Lili messages you; false clears it. Not Lili's complete."
      }
     },
     "required": []
