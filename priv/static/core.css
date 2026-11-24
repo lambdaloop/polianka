@@ -3243,3 +3243,15 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
 #topic.topic-page>.shead-wrap.phd{margin-bottom:var(--s4)}
 .rp-wrap{margin-top:var(--s4)}
 @media (max-width:860px){.main .phd>.shead h1.who.rp-title{font-size:20px}.main .phd>.rp-tabs{gap:22px}}
+
+/* header box is the same on every tab regardless of the page's own main padding (--mpx = that padding) */
+.main{--mpx:var(--s6)}
+.main.topicmain{--mpx:0px}
+.main.reportmain{--mpx:var(--s5)}
+@media (max-width:860px){.main,.main.sessmain{--mpx:var(--s3)}.main.topicmain{--mpx:0px}}
+@media (max-width:760px){.main.reportmain{--mpx:var(--s3)}}
+.main .shead-wrap.phd{--phw:min(760px,calc(100% + 2 * var(--mpx) - 24px));width:var(--phw);max-width:none;margin:0 0 0 calc((100% - var(--phw)) / 2);padding:10px 0 0}
+.main .phd>.shead>.sh-side{flex:0 1 auto;min-width:0;overflow:hidden}
+.main .phd>.shead>.sh-main{flex:1 1 auto;min-width:72px}
+.topic-page>.ov-pills{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 var(--s4)}
+#topic.topic-page>.shead-wrap.phd{margin-bottom:var(--s3)}

@@ -232,7 +232,7 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert html =~ ~s(href="/t/t1/settings") and html =~ "Manager may run actions without asking"
     assert html =~ ~s(id="menu-topic-settings")
     # the manager's Report is the topic report: it opens the topic Overview
-    assert html =~ ~s(href="/t/t1/overview" id="sess-tab-report")
+    assert html =~ ~s(href="/t/t1/overview" id="sess-tab-ov")
     lv |> element("#unsup-hdr-7d") |> render_click()
     assert_receive {:act, :allow_all_actions, "t1", "7d", [idem: "unsup-" <> _]}
     lv |> element("#unsup-hdr-topic") |> render_click()

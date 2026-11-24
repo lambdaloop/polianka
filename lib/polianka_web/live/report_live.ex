@@ -205,13 +205,11 @@ defmodule PoliankaWeb.ReportLive do
     ~H"""
     <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={@tid} mainclass="reportmain">
     <:crumbs><a :if={@tid} href={"/t/#{@tid}"}>{@tname}</a><span class="sep">›</span><a href={"/n/#{@nid}"}>{@name}</a><span class="sep">›</span>report</:crumbs>
-    <PoliankaWeb.Components.PageHead.head status={@m && @m.status} status_label={@m && @m.state} title={(@m && @m.title) || @name} tabs={rp_tabs(@m, @tab, @nid)}>
-      <:crumb><a :if={@tid} href={"/t/#{@tid}"}>{@tname}</a>{if @m && @m.mode, do: " · #{@m.mode}"}</:crumb>
-    </PoliankaWeb.Components.PageHead.head>
+    <PoliankaWeb.SessionLive.shead s={@s} nid={@nid} tid={@tid} tname={@tname} root={@s["is_root"] in [true, "true", 1]} tabs={rp_tabs(@s, @tid, @tab, @nid)} />
     <div class="rp-wrap" id="rp" data-node={@nid} data-rev={(@m && @m.rev) || 0} data-depth={@depth}>
     <div class="rp-grid solo">
     <article class="rp-doc" aria-label="Report">
-    <nav class="rp-nav small" aria-label="Report navigation"><a href={"/t/#{@tid}"}>← Topic</a><span class="rp-pos"> · {@nav.i} of {@nav.n}</span><a :if={@nav.prev} class="rp-pn" href={"/n/#{@nav.prev}/report"} title="previous report" aria-label="previous report">‹</a><span :if={!@nav.prev} class="rp-pn off" aria-hidden="true">‹</span><a :if={@nav.next} class="rp-pn" href={"/n/#{@nav.next}/report"} title="next report" aria-label="next report">›</a><span :if={!@nav.next} class="rp-pn off" aria-hidden="true">›</span></nav>
+    <nav class="rp-nav small" aria-label="Report navigation"><span class="rp-pos">{@nav.i} of {@nav.n}</span><a :if={@nav.prev} class="rp-pn" href={"/n/#{@nav.prev}/report"} title="previous report" aria-label="previous report">‹</a><span :if={!@nav.prev} class="rp-pn off" aria-hidden="true">‹</span><a :if={@nav.next} class="rp-pn" href={"/n/#{@nav.next}/report"} title="next report" aria-label="next report">›</a><span :if={!@nav.next} class="rp-pn off" aria-hidden="true">›</span></nav>
     <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
     <.body report_raw={@report} tab={@tab} tname={@tname} m={@m} hist={@hist} tid={@tid} needs_error={@needs_error} s={@s} name={@name} nid={@nid} view={@view} filter={@filter} cap={@cap} depth={@depth} drawer={@drawer} ev={@ev} exp={@exp} rowsopen={@rows} figs_all={@figs_all} />
     </article>
@@ -236,13 +234,10 @@ defmodule PoliankaWeb.ReportLive do
   end
 
   # same tabs as the Chat page (PoliankaWeb.SessionLive.sess_tabs), as in-page buttons, with counts
-  defp rp_tabs(m, tab, nid) do
-    n_cl = length((m && Map.get(m, :cl, [])) || [])
-    n_cm = if m, do: Enum.count(m.commits, &is_map/1), else: 0
-    on = if tab == "dev", do: "dev", else: "research"
-    [%{id: "sess-tab-chat", label: "Chat", href: "/n/#{nid}"},
-     %{id: "rp-tab-research", label: "Research", click: "tab", value: "research", on: on == "research", n: n_cl > 0 && plural(n_cl, "claim")},
-     %{id: "rp-tab-dev", label: "Development", click: "tab", value: "dev", on: on == "dev", n: n_cm > 0 && plural(n_cm, "commit")}]
+  defp rp_tabs(s, tid, tab, nid) do
+    on = if tab == "dev", do: :dev, else: :research
+    PoliankaWeb.SessionLive.sess_tabs(s["is_root"] in [true, "true", 1], tid, nid, true, on,
+      %{research: %{id: "rp-tab-research", href: nil, click: "tab", value: "research"}, dev: %{id: "rp-tab-dev", href: nil, click: "tab", value: "dev"}})
   end
 
   defp body(%{m: nil} = assigns) do
