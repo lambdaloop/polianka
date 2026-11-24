@@ -63,8 +63,8 @@ defmodule PoliankaWeb.ReportLive.Components do
   def carousel(assigns) do
     ~H"""
     <div class="p-car" data-no-pop>
-    <a :for={a <- @it.imgs} class="pc-t" data-lightbox href={"/blob/#{a["blob"]}/d/view1600"} data-full={"/blob/#{a["blob"]}"} data-caption={a["caption"] || @it.takeaway} target="_blank" title={a["caption"]}><img onerror={miss_js()} loading="lazy" decoding="async" src={"/blob/#{a["blob"]}/d/thumb480"} alt={a["caption"] || @it.takeaway} /></a>
-    <a :for={a <- @it.vids} class="pc-t pc-v" data-lightbox data-video={"/blob/#{a["blob"]}"} href={"/blob/#{a["blob"]}"} data-caption={a["caption"] || @it.takeaway} target="_blank" title={a["caption"]}><video preload="metadata" muted playsinline src={"/blob/#{a["blob"]}#t=0.1"} tabindex="-1"></video><span class="play" aria-hidden="true">▶</span></a>
+    <a :for={a <- @it.imgs} class="pc-t" data-lightbox href={"/blob/#{a["blob"]}/d/view1600"} data-full={"/blob/#{a["blob"]}"} data-caption={a["caption"] || @it[:takeaway]} target="_blank" title={a["caption"]}><img onerror={miss_js()} loading="lazy" decoding="async" src={"/blob/#{a["blob"]}/d/thumb480"} alt={a["caption"] || @it[:takeaway]} /></a>
+    <a :for={a <- @it.vids} class="pc-t pc-v" data-lightbox data-video={"/blob/#{a["blob"]}"} href={"/blob/#{a["blob"]}"} data-caption={a["caption"] || @it[:takeaway]} target="_blank" title={a["caption"]}><video preload="metadata" muted playsinline src={"/blob/#{a["blob"]}#t=0.1"} tabindex="-1"></video><span class="play" aria-hidden="true">▶</span></a>
     </div>
     <p :if={length(@it.imgs) + length(@it.vids) > 1} class="pc-n small muted">{length(@it.imgs) + length(@it.vids)} figures · tap to zoom</p>
     """
@@ -240,9 +240,9 @@ defmodule PoliankaWeb.ReportLive.Components do
     <div class={["f-card", @it.kind == "result" && "res", @it.key && "key", @it.level == "milestone" && "ms"]} phx-click="pop" phx-value-id={@it.id} title="Open the full card">
     <%= cond do %>
     <% @hero -> %>
-    <.kline it={@it} l={@l} /><div class="f-take">{@it.takeaway}</div><figure class="f-fig f-hero"><.img a={hd(@it.imgs)} it={@it} cls="f-himg" eager /></figure><div :if={length(@it.imgs) > 1} class="f-more-figs"><.img :for={a <- Enum.slice(@it.imgs, 1, 5)} a={a} it={@it} cls="f-mini" /></div><.extras list={Enum.drop(@it.imgs, 6) ++ @it.vids} it={@it} /><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.mets it={@it} /><.foot it={@it} />
+    <.kline it={@it} l={@l} /><div class="f-take">{@it.takeaway}</div><.carousel it={@it} /><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.mets it={@it} /><.foot it={@it} />
     <% @it.figures != [] -> %>
-    <div class="f-mo"><div><.kline it={@it} l={@l} /><div class="f-take">{@it.takeaway}</div><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.mets it={@it} /><.foot it={@it} /></div><figure class="f-fig"><.img :if={@it.imgs != []} a={hd(@it.imgs)} it={@it} /><a :if={@it.imgs == []} class="att" href={"/blob/#{hd(@it.vids)["blob"]}"} target="_blank">▶ video</a><button :if={length(@it.figures) > 1} type="button" class="f-n" phx-click="pop" phx-value-id={@it.id} title={"#{length(@it.figures) - 1} more — open in the viewer"}>+{length(@it.figures) - 1}</button></figure></div><.extras list={if @it.imgs != [], do: tl(@it.imgs) ++ @it.vids, else: Enum.drop(@it.vids, 1)} it={@it} /><.ftab it={@it} />
+    <.kline it={@it} l={@l} /><div class="f-take">{@it.takeaway}</div><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.carousel it={@it} /><.mets it={@it} /><.foot it={@it} /><.ftab it={@it} />
     <% true -> %>
     <.kline it={@it} l={@l} /><div class="f-take">{@it.takeaway}</div><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.mets it={@it} /><.ftab it={@it} /><.foot it={@it} />
     <% end %>
@@ -341,7 +341,7 @@ defmodule PoliankaWeb.ReportLive.Components do
 
   defp ci_body(assigns) do
     ~H"""
-    <figure :if={@it.imgs != []} class="f-fig ci-fig"><.img a={hd(@it.imgs)} it={@it} cls="f-himg" /></figure><div :if={length(@it.imgs) > 1} class="f-more-figs"><.img :for={a <- Enum.slice(@it.imgs, 1, 5)} a={a} it={@it} cls="f-mini" /></div><.extras list={Enum.drop(@it.imgs, 6) ++ @it.vids} it={@it} /><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.mets it={@it} /><.ftab it={@it} /><.foot it={@it} />
+    <.carousel it={@it} /><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.mets it={@it} /><.ftab it={@it} /><.foot it={@it} />
     """
   end
 
@@ -523,17 +523,20 @@ defmodule PoliankaWeb.ReportLive.Components do
   defp crow(assigns) do
     c = assigns.it.cl
     out = c.state == "ruled_out"
-    vid = !out && assigns.it.imgs == [] && List.first(assigns.it.vids)
-    media = !out && (vid || assigns.it.thumb)
+    # Carousels everywhere (Lili 01:33): a full-size claim row shows its figures as the same thumbnail row as the
+    # popup, never a larger first image; the compact overview rows keep one small thumb.
+    car = !out && !assigns.small && (assigns.it.imgs != [] or assigns.it.vids != [])
+    vid = !car && !out && assigns.it.imgs == [] && List.first(assigns.it.vids)
+    media = !car && !out && (vid || assigns.it.thumb)
     narrow = match?(%{kind: "narrowed"}, List.last(c.versions))
-    assigns = assign(assigns, c: c, out: out, vid: vid, media: media, narrow: narrow, big: !out && assigns.it.key && media && !assigns[:small] && true)
+    assigns = assign(assigns, c: c, out: out, vid: vid, media: media, narrow: narrow, car: car)
 
     ~H"""
-    <div class={["cl", @it.key && !@out && "key", @big && "big", @out && "out", @narrow && "narrow", !@media && "nomedia", @it.new && "new"]} data-id={@it.id} phx-click="pop" phx-value-id={@it.id} title="Open the claim">
+    <div class={["cl", @it.key && !@out && "key", @car && "car", @out && "out", @narrow && "narrow", !@media && "nomedia", @it.new && "new"]} data-id={@it.id} phx-click="pop" phx-value-id={@it.id} title="Open the claim">
     <div :if={@media} class="cf"><%= if @vid do %><div class="vw" data-no-pop><video preload="metadata" playsinline poster={@it.thumb && @it.thumb.video && @it.thumb.src} src={"/blob/#{@vid["blob"]}"}></video><span class="play" aria-hidden="true">▶</span></div><div :if={@vid["caption"]} class="vcap">{@vid["caption"]}</div><% else %><a class="lb" data-lightbox href={@it.thumb.view || @it.thumb.full} data-full={@it.thumb.full} data-caption={@it.thumb.caption || @c.title} target="_blank" data-no-pop><img onerror={miss_js()} loading="lazy" decoding="async" src={@it.thumb.src} alt={@it.thumb.caption || ""} /><span :if={@it.thumb.video} class="pv">▶</span></a><% end %></div>
     <div class="cb"><div class="ct"><time datetime={@it.at}>{Model.et(@it.at) || hm(@it.at)}</time><span :if={@c.v > 1}> · v{@c.v}</span><span :if={@it[:node_name]} class="cl-who"> · {@it[:node_name]}</span><span :if={@it.status == "rejected"}> · rejected</span></div>
     <div class="tt"><%= if @out do %><s>{@c.title}</s><% else %>{@c.title}<% end %></div>
-    <div :if={@out && @c.reason} class="rw">{@c.reason}</div></div>
+    <div :if={@out && @c.reason} class="rw">{@c.reason}</div><.carousel :if={@car} it={@it} /></div>
     </div>
     """
   end

@@ -3035,3 +3035,8 @@ dialog.cdlg.rp-diffdlg{width:min(980px,96vw);max-width:96vw;max-height:90vh}
 .mdx-body .txt-tbl th,.mdx-body .txt-tbl td{padding:3px 10px 3px 0;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
 .mdx-body .txt-html{width:100%;height:60vh;border:0;background:#fff;border-radius:4px}
 details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none}
+
+/* claim rows: figures are a thumbnail carousel under the title, never a big first image (Lili 01:33) */
+.rp-cls:not(.sm) .cl.car{grid-template-columns:minmax(0,1fr)}
+.rp-cls .cl.car .tt{font-size:16px}
+.rp-cls .cl.car .p-car{margin-top:8px}
