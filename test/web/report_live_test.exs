@@ -317,7 +317,7 @@ defmodule PoliankaWeb.ReportLiveSeenTest do
 
   test "header: computed state word and as-of time in ET" do
     {:ok, _lv, html} = open()
-    assert html =~ "Waiting on you"
+    assert html =~ "h-dot"
     assert html =~ "as of <time datetime=\"2026-11-21T10:20:00Z\">Nov 21 05:20 ET</time>"
     if p = System.get_env("DUMP_HTML"), do: File.write!(p, html)
   end

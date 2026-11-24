@@ -352,11 +352,9 @@ defmodule PoliankaWeb.TopicLive do
     ~H"""
     <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || assigns[:tid]}>
     <div class="topic-page" id="topic">
-      <PoliankaWeb.Components.PageHead.head id="ov-head" status={(mr = manager_row(@topic)) && g(mr, :status)} title={title(@topic, @tid)} tabs_label="Topic views"
-        tabs={if(g(@topic, :manager), do: PoliankaWeb.SessionLive.sess_tabs(true, @tid, g(@topic, :manager), true, :overview, %{overview: %{n: "#{length(g(@topic, :sessions) || [])} sessions"}}), else: [%{id: "sess-tab-chat", label: "Chat", href: "/t/#{@tid}"}, %{id: "sess-tab-report", label: "Overview", href: "/t/#{@tid}/overview", on: true}])}>
-        <:crumb>Topic</:crumb>
-        <:side><.head_pills t={g(@topic, :topic) || %{}} online={assigns[:online] == true} manager={manager_row(@topic)} stale={assigns[:stale]} /></:side>
-      </PoliankaWeb.Components.PageHead.head>
+      <PoliankaWeb.SessionLive.shead :if={g(@topic, :manager)} s={Map.merge(%{"is_root" => true, "name" => title(@topic, @tid)}, Map.new(manager_row(@topic) || %{}, fn {k, v} -> {to_string(k), v} end))} nid={g(@topic, :manager)} tid={@tid} tname={title(@topic, @tid)} root={true} online={assigns[:online] == true}
+        tabs={PoliankaWeb.SessionLive.sess_tabs(true, @tid, g(@topic, :manager), true, :overview)} />
+      <div class="ov-pills small"><.head_pills t={g(@topic, :topic) || %{}} online={assigns[:online] == true} manager={manager_row(@topic)} stale={assigns[:stale]} /></div>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
       <p :if={assigns[:flash_msg]} class="small" id="flash-msg">{@flash_msg}</p>
       <section :if={@ov && @ov.waits != []} class="ov-waits" id="ov-waits" aria-label="Waits on you">

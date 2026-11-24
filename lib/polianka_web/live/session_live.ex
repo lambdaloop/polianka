@@ -1195,13 +1195,12 @@ defmodule PoliankaWeb.SessionLive do
       cur_topic={assigns[:cur_topic] || topic_id(@node)}
     >
       <:crumbs><a href={"/t/#{@tid}"}>{@tname}</a><span class="sep">›</span>{g(@s, :name)}</:crumbs>
-      <.shead :if={!@root} s={@s} nid={@nid} tid={@tid} tname={@tname} root={false} online={assigns[:topic_online] != false} jobs={assigns[:jobs] || 0} jb={assigns[:jb]} has_report={assigns[:has_report] || false} jobs_dlg={assigns[:jobs_dlg]} dec={@asks} names={dec_names(@cards)} />
+      <.shead s={@s} nid={@nid} tid={@tid} tname={@tname} root={@root} online={assigns[:topic_online] != false} jobs={assigns[:jobs] || 0} jb={assigns[:jb]} has_report={assigns[:has_report] || false} jobs_dlg={assigns[:jobs_dlg]} dec={@asks} names={dec_names(@cards)} />
       <%!-- L3b slot: session menu (resume / kill / reopen / complete) --%>
       <.live_component :if={@sm && @menu_open} module={@sm} id="smenu" node={Map.merge(%{"topic" => @tid, "topic_name" => @tname}, Map.new(@s, fn {k, v} -> {to_string(k), v} end))} show={true}
         actions={@actions} notify={self()} on_close={Phoenix.LiveView.JS.push("menu")} />
       <div class={"session-grid#{if @root, do: " qgrid"}"} id={"sg-#{@nid}"} data-pane="chat">
         <div class={"tx#{if @root, do: " qchat"}"} data-transcript-node={@nid} data-root={@root && "1"}>
-          <.shead :if={@root} s={@s} nid={@nid} tid={@tid} tname={@tname} root={true} online={assigns[:topic_online] != false} jobs={assigns[:jobs] || 0} jb={assigns[:jb]} has_report={assigns[:has_report] || false} jobs_dlg={assigns[:jobs_dlg]} dec={@asks} names={dec_names(@cards)} />
           <div :if={@root} class="hdr-ops row">
             <button class="btn sm ghost" phx-click="topic_op" phx-value-op="pause_all">⏸ Pause all</button>
             <button class="btn sm ghost" phx-click="topic_op" phx-value-op="resume_all">▶ Resume all</button>
@@ -1306,8 +1305,9 @@ defmodule PoliankaWeb.SessionLive do
   attr :jobs_dlg, :any, default: nil, doc: "the open job list (%{jobs, now}) or nil"
   attr :dec, :list, default: [], doc: "open asks for the top-bar Decisions control"
   attr :names, :map, default: %{}
+  attr :tabs, :any, default: nil
 
-  defp shead(assigns) do
+  def shead(assigns) do
     s = assigns.s
     status = to_string(g(s, :status) || "idle")
     online = Map.get(assigns, :online, true)
@@ -1335,7 +1335,7 @@ defmodule PoliankaWeb.SessionLive do
 
     ~H"""
     <PoliankaWeb.Components.PageHead.head row_id={"status-#{@nid}"} tabs_id={"sess-tabs-#{@nid}"} status={@status} status_label={@slabel} title={@title}
-      tabs={sess_tabs(@root, @tid, @nid, @has_report || (@root && @tid), :chat)}>
+      tabs={@tabs || sess_tabs(@root, @tid, @nid, true, :chat)}>
       <:crumb><a :if={!@root} href={"/t/#{@tid}"}>{@tname}</a><span :if={@root}>Topic</span></:crumb>
       <:main>
           <a :if={!@root && @mode} class={"chip k-#{@mode}"} href={"/n/#{@nid}/mode"}><span>{@mode}</span></a>
@@ -1385,16 +1385,12 @@ defmodule PoliankaWeb.SessionLive do
   end
 
   @doc "The tabs of a session (or, for the manager, its topic): Chat, Overview | Research, Development."
-  def sess_tabs(root, tid, nid, show, on, extra \\ %{})
-  def sess_tabs(_root, _tid, _nid, false, _on, _), do: []
-  def sess_tabs(_root, _tid, _nid, nil, _on, _), do: []
-  def sess_tabs(true, tid, nid, _, on, extra),
-    do: [%{id: "sess-tab-chat", label: "Chat", href: "/n/#{nid}", on: on == :chat},
-         Map.merge(%{id: "sess-tab-report", label: "Overview", href: "/t/#{tid}/overview", on: on == :overview}, extra[:overview] || %{})]
-  def sess_tabs(_, _tid, nid, _, on, extra),
-    do: [%{id: "sess-tab-chat", label: "Chat", href: "/n/#{nid}", on: on == :chat},
-         Map.merge(%{id: "sess-tab-report", label: "Research", href: "/n/#{nid}/report", on: on == :research}, extra[:research] || %{}),
-         Map.merge(%{id: "sess-tab-dev", label: "Development", href: "/n/#{nid}/report?tab=dev", on: on == :dev}, extra[:dev] || %{})]
+  def sess_tabs(root, tid, nid, _show, on, extra \\ %{}) do
+    [%{id: "sess-tab-chat", label: "Chat", href: "/n/#{nid}", on: on == :chat}] ++
+      if(root && tid, do: [Map.merge(%{id: "sess-tab-ov", label: "Overview", href: "/t/#{tid}/overview", on: on == :overview}, extra[:overview] || %{})], else: []) ++
+      [Map.merge(%{id: "sess-tab-report", label: "Research", href: "/n/#{nid}/report", on: on == :research}, extra[:research] || %{}),
+       Map.merge(%{id: "sess-tab-dev", label: "Development", href: "/n/#{nid}/report?tab=dev", on: on == :dev}, extra[:dev] || %{})]
+  end
 
   # header chip popovers: client-side JS ops (sticky across patches), closed by click-away / Esc
   defp pop_toggle(id), do: Phoenix.LiveView.JS.toggle_attribute({"hidden", "hidden"}, to: "#" <> id)
