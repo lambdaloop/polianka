@@ -380,7 +380,13 @@ defmodule Polianka.Core.ToolHandler.Tools do
         resume_and_send(ctx, to, text, a)
       to["status"] in ["stopped", "killed"] ->
         {:error, "hub_send: target_stopped: #{to["name"] || to["id"]} was stopped. If Lili asked to resume it, the manager sends with lili_asked: true."}
-      to["status"] == "complete" -> {:error, "hub_send: target_complete: #{to["name"]} is marked complete. Reopen it only if Lili asked, else start a new session."}
+      # Lili 11-24: a message to a ✔ session reopens it (session.reopened) and runs the message;
+      # wake-only notices go through deliver/notify, never here, so they leave it complete
+      to["status"] == "complete" and text != "" and not switch_requested?(a) ->
+        me = Db.get(ctx.proj, "sessions", ctx.session)
+        from = (me && (me["name"] || me["id"])) || ctx.session
+        session_op("reopen", to, %{"text" => "[polianka] message from #{from} (reply with hub_send to \"#{from}\"):\n#{text}"}, ctx, {"agent", "socket"})
+      to["status"] == "complete" -> {:error, "hub_send: target_complete: #{to["name"]} is marked complete; send it text to reopen it."}
       switch_requested?(a) and not descendant?(ctx, to["id"]) ->
         {:error, "hub_send: model/thinking can only be switched on your own descendants"}
       text == "" and not switch_requested?(a) -> {:error, "hub_send: text required"}

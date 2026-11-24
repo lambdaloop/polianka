@@ -152,6 +152,11 @@ defmodule PoliankaWeb.ActionsTest do
     assert a == b
   end
 
+  test "sending to a complete session reopens it with the message", c do
+    {:ok, _} = Polianka.EventStore.append(PoliankaWeb.Fixtures.store(), c.topic, [PoliankaWeb.Fixtures.ev(c.child, "session.completed", %{"outcome" => "done"})], 5_000)
+    check(c, Actions.send(c.child, "one more"), "reopen_session", %{"node" => c.child, "text" => "one more"})
+  end
+
   test "bad args", c do
     assert {:error, {:bad_arg, _}} = Actions.send(c.child, "  ")
     assert {:error, {:bad_arg, _}} = Actions.set_model(c.child, nil, nil)

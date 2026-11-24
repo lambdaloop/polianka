@@ -4,8 +4,7 @@ defmodule PoliankaWeb.Actions do
   (same ops/args as the Python hub's web handlers) and returns `{:ok, command_id} | {:error, reason}`.
   Commands are recorded with `actor: "human"`, `via: "web"`. `idem:` dedups retried clicks.
 
-  Errors: `:not_found`, `:offline_node` (non-queueable op while the node is offline), `:target_complete`
-  (send to a completed session), `:timeout`, `{:bad_arg, msg}`.
+  Errors: `:not_found`, `:offline_node` (non-queueable op while the node is offline), `:timeout`, `{:bad_arg, msg}`.
   """
   alias Polianka.Topic
   alias PoliankaWeb.Read
@@ -13,7 +12,7 @@ defmodule PoliankaWeb.Actions do
 
   @type cmd_result :: {:ok, String.t()} | {:error, term}
 
-  @doc "Send text. `mode:` :send (prompt, steers when streaming) | :steer | :follow_up. `reopen: true` reopens a completed session with the text."
+  @doc "Send text. `mode:` :send (prompt, steers when streaming) | :steer | :follow_up. A completed session is reopened with the text."
   @spec send(String.t(), String.t(), keyword) :: cmd_result
   def send(nid, text, opts \\ []) when is_binary(text) do
     with {:ok, s} <- Read.node(nid, opts) do
@@ -21,11 +20,9 @@ defmodule PoliankaWeb.Actions do
         String.trim(text) == "" ->
           {:error, {:bad_arg, "empty message"}}
 
-        s["status"] == "complete" and opts[:reopen] ->
-          cmd(s["topic"], nid, "reopen_session", %{"node" => nid, "text" => text}, opts)
-
+        # Lili 11-24: talking to a ✔ session reopens it (session.reopened) and runs the message
         s["status"] == "complete" ->
-          {:error, :target_complete}
+          cmd(s["topic"], nid, "reopen_session", %{"node" => nid, "text" => text}, opts)
 
         true ->
           type =

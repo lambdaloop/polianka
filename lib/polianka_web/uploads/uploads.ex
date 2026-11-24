@@ -224,6 +224,9 @@ defmodule PoliankaWeb.Uploads do
 
       cond do
         String.trim(text) == "" and imgs == [] and files == [] -> {:error, :empty_message}
+        # a ✔ session reopens with the text (attachments need it running: send them after)
+        s["status"] == "complete" and String.trim(text) != "" ->
+          PoliankaWeb.Actions.reopen(nid, Keyword.put(opts, :text, text))
         s["status"] == "complete" -> {:error, :target_complete}
         true -> cmd(s["topic"], nid, args, opts)
       end
