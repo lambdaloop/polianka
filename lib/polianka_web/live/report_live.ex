@@ -19,7 +19,7 @@ defmodule PoliankaWeb.ReportLive do
       |> assign(nid: nid, load_error: nil, depth: 1, view: "cards", filter: "all", cap: "8", drawer: nil,
         ev: MapSet.new(), exp: MapSet.new(), rows: MapSet.new(), figs_all: false, tab: (if is_map(params) and params["tab"] in ~w(research dev), do: params["tab"], else: "research"), pop: nil, diff: nil, send_error: nil)
       # a cached copy (stale-while-revalidate) paints at once; the connected page swaps in a fresh read
-      |> put_report(PoliankaWeb.SessionLive.memo({:report, nid}, fn -> Pages.read(:report, [nid]) end), nil)
+      |> put_report(PoliankaWeb.SessionLive.memo({:report, nid}, fn -> Pages.read(:report, [nid]) end, scope: &PoliankaWeb.PageWarmer.report_topic/1), nil)
       |> then(fn s -> if connected?(s), do: start_async(s, :fresh, fn -> Pages.read(:report, [nid]) end), else: s end)
 
     tid = g(socket.assigns.report, :topic)

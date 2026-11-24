@@ -29,7 +29,6 @@ defmodule PoliankaWeb.SessionLive do
   @max_dom 1000
   # the dead render's reads are kept this long for the connected mount of the same page
   @snap_ms 10_000
-  @cache :polianka_web_page_cache
 
   @impl true
   def mount(%{"nid" => nid}, _session, socket) do
@@ -154,15 +153,15 @@ defmodule PoliankaWeb.SessionLive do
 
       jobs = [
         # only the header facts: the full topic read (every session row) is megabytes on a big topic
-        topic: if(tid, do: fn -> slim_topic(memo({:topic, tid}, fn -> Data.read(:topic, [tid]) end)) end, else: no),
+        topic: if(tid, do: fn -> slim_topic(memo({:topic, tid}, fn -> Data.read(:topic, [tid]) end, scope: tid)) end, else: no),
         watches: if(tid && not late?, do: fn -> own_watches(Data.read(:watches, [tid]), nid) end, else: no),
         page: fn -> Data.read(:transcript, [nid, [before: nil, limit: @first]]) end,
         # a root page reads its topic-wide asks right after paint (apply_asks), so it skips them here
         asks: if(root, do: fn -> {:ok, []} end, else: fn -> Data.read(:open_asks, [nid]) end),
-        cards: fn -> memo({:cards, nid}, fn -> PoliankaWeb.Read.Timeline.cards(nid, tid, root) end) end,
+        cards: fn -> memo({:cards, nid}, fn -> PoliankaWeb.Read.Timeline.cards(nid, tid, root) end, scope: tid) end,
         report: if(tid && not root && not late?, do: fn -> report?(tid, nid) end, else: fn -> false end),
         task: fn -> Data.read(:spawn_task, [nid]) end,
-        jb: if(tid, do: fn -> memo({:jb, nid}, fn -> job_badge(nid, node, tid) end) end, else: fn -> nil end)
+        jb: if(tid, do: fn -> memo({:jb, nid}, fn -> job_badge(nid, node, tid) end, scope: tid, ttl: 5_000, refresh: 1_000) end, else: fn -> nil end)
       ]
 
       d = gather(jobs, 5_000)
@@ -188,12 +187,12 @@ defmodule PoliankaWeb.SessionLive do
     nid = socket.assigns.nid
     tid = topic_id(socket.assigns.node)
     root = truthy(g(socket.assigns.node, :is_root))
-    memo({:cards, nid}, fn -> PoliankaWeb.Read.Timeline.cards(nid, tid, root) end)
+    memo({:cards, nid}, fn -> PoliankaWeb.Read.Timeline.cards(nid, tid, root) end, scope: tid)
   end
 
   # the header's job badge, from the memoized topic read (Jobs.pop/1 reads the whole topic again)
   defp job_badge(nid, node, tid) do
-    with {:ok, %{} = m} <- memo({:topic, tid}, fn -> Data.read(:topic, [tid]) end) do
+    with {:ok, %{} = m} <- memo({:topic, tid}, fn -> Data.read(:topic, [tid]) end, scope: tid) do
       ws = case Data.read(:watches, [tid]) do {:ok, l} when is_list(l) -> l; _ -> [] end
       alias PoliankaWeb.Read.Jobs
       Jobs.session_jobs(nid, m[:sessions] || [node], Jobs.online?(m[:topic]), ws, Jobs.subagents(tid)).badge
@@ -235,33 +234,11 @@ defmodule PoliankaWeb.SessionLive do
   defp placeholder(:jb), do: nil
   defp placeholder(_), do: {:error, :timeout}
 
-  # short-lived memo for the two slowest mount reads (topic row, inline cards); live events refresh them anyway
+  # memo for the slow mount reads (topic row, inline cards, report): keyed by code version, dropped on every
+  # fold of its topic, see PoliankaWeb.PageCache
   @doc false
-  def memo(key, f) do
-    now = System.monotonic_time(:millisecond)
-
-    case snap_on?() && :ets.lookup(@cache, {:memo, key}) do
-      # stale-while-revalidate: a cached value (up to 30 min old) paints at once and is refreshed in the
-      # background; the connected page re-reads the live value right after paint (root_asks / post_cards)
-      [{_, at, v}] when now - at < 1_800_000 ->
-        if now - at > 1_000 and :ets.insert_new(@cache, {{:memo_busy, key}, now}) do
-          Task.start(fn ->
-            try do
-              :ets.insert(@cache, {{:memo, key}, System.monotonic_time(:millisecond), f.()})
-            after
-              :ets.delete(@cache, {:memo_busy, key})
-            end
-          end)
-        end
-        v
-
-      _ ->
-        v = f.()
-        if snap_on?(), do: :ets.insert(@cache, {{:memo, key}, now, v})
-        v
-    end
-  rescue
-    ArgumentError -> f.()
+  def memo(key, f, opts \\ []) do
+    if snap_on?(), do: PoliankaWeb.PageCache.memo(key, f, opts), else: f.()
   end
 
   # Data.read wraps results as {:ok, v} or passes v through; old snapshots have no :task
@@ -288,8 +265,8 @@ defmodule PoliankaWeb.SessionLive do
 
   defp snap_on?, do: Data.read_mod() == PoliankaWeb.Read
 
-  defp put_snap(nid, {:ok, _} = snap) do
-    if snap_on?(), do: :ets.insert(@cache, {{:sess, nid}, System.monotonic_time(:millisecond), snap})
+  defp put_snap(nid, {:ok, %{node: node}} = snap) do
+    if snap_on?(), do: PoliankaWeb.PageCache.put_snap(nid, topic_id(node), snap)
   rescue
     ArgumentError -> :ok
   end
@@ -297,15 +274,7 @@ defmodule PoliankaWeb.SessionLive do
   defp put_snap(_, _), do: :ok
 
   defp take_snap(nid) do
-    with true <- snap_on?(),
-         [{_, at, snap}] <- :ets.lookup(@cache, {:sess, nid}),
-         true <- System.monotonic_time(:millisecond) - at < @snap_ms do
-      snap
-    else
-      _ -> nil
-    end
-  rescue
-    ArgumentError -> nil
+    if snap_on?(), do: PoliankaWeb.PageCache.take_snap(nid, @snap_ms)
   end
 
   defp tid_of(node), do: topic_id(node)

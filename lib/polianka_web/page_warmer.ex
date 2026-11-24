@@ -37,14 +37,32 @@ defmodule PoliankaWeb.PageWarmer do
 
     n =
       for tid <- Enum.take(safe(fn -> Polianka.Topic.Warmer.recent_topics() end, []), @topics), nid <- pick(tid) do
-        safe(fn -> PoliankaWeb.SessionLive.warm(nid) end, :ok)
-        safe(fn -> PoliankaWeb.SessionLive.memo({:report, nid}, fn -> PoliankaWeb.HomeLive.Pages.read(:report, [nid]) end) end, :ok)
+        warm(:session, nid)
+        warm(:report, nid)
       end
 
     require Logger
     Logger.info("page warm-up: #{length(n)} sessions in #{System.monotonic_time(:millisecond) - t0} ms")
     :ok
   end
+
+  @doc "Fills one page's caches: `:session` (chat cards, header) or `:report`."
+  def warm(:session, nid), do: safe(fn -> PoliankaWeb.SessionLive.warm(nid) end, :ok)
+
+  def warm(:report, nid) do
+    safe(
+      fn ->
+        PoliankaWeb.SessionLive.memo({:report, nid}, fn -> PoliankaWeb.HomeLive.Pages.read(:report, [nid]) end,
+          scope: &report_topic/1
+        )
+      end,
+      :ok
+    )
+  end
+
+  @doc "The topic id of a report read result (the cache scope)."
+  def report_topic({:ok, %{} = r}), do: r |> Map.get(:topic, Map.get(r, "topic")) |> then(&if(is_binary(&1), do: &1))
+  def report_topic(_), do: nil
 
   # the topic's manager first, then its most recently active sessions
   defp pick(tid) do
