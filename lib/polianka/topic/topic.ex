@@ -151,11 +151,11 @@ defmodule Polianka.Topic do
 
   @doc "Projection state of the topic."
   def projection_state(topic, timeout \\ @default_timeout), do: call(topic, :projection, timeout)
-  def rows(topic, table, timeout \\ @default_timeout), do: call(topic, {:rows, table}, timeout)
+  def rows(topic, table, timeout \\ @default_timeout), do: cached(topic, {table, :full}, {:rows, table}, timeout)
   @doc "Rows without the big columns pages do not show (effective_access, access, sandbox, prompt)."
-  def slim_rows(topic, table, timeout \\ @default_timeout), do: call(topic, {:rows, table, :slim}, timeout)
+  def slim_rows(topic, table, timeout \\ @default_timeout), do: cached(topic, {table, :slim}, {:rows, table, :slim}, timeout)
   @doc "One row by primary key ({:ok, nil} when absent)."
-  def row(topic, table, key, timeout \\ @default_timeout), do: call(topic, {:row, table, key}, timeout)
+  def row(topic, table, key, timeout \\ @default_timeout), do: cached(topic, {table, {:row, key}}, {:row, table, key}, timeout)
   def info(topic, timeout \\ @default_timeout), do: call(topic, :info, timeout)
 
   @doc """
@@ -171,6 +171,16 @@ defmodule Polianka.Topic do
   end
 
   def get_command(topic, id, timeout \\ @default_timeout), do: call(topic, {:get_command, id}, timeout)
+
+  # read straight from the topic's ETS read cache (Server.cache_init); GenServer.call when missing/cold
+  defp cached(topic, key, msg, timeout) do
+    with [{_, tab}] <- Registry.lookup(Polianka.Registry, {:topic_ets, topic}),
+         [{_, v}] <- (try do :ets.lookup(tab, key) rescue ArgumentError -> [] end) do
+      {:ok, v}
+    else
+      _ -> call(topic, msg, timeout)
+    end
+  end
 
   @doc false
   def call(topic, msg, timeout) do

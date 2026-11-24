@@ -38,6 +38,7 @@ defmodule Polianka.Topic.Server do
   @impl true
   def init(opts) do
     topic = Keyword.fetch!(opts, :topic)
+    cache_init(topic)
 
     case Topic.note_start(topic) do
       :errored ->
@@ -87,7 +88,47 @@ defmodule Polianka.Topic.Server do
   end
 
   @impl true
-  def code_change(_old, st, _extra) when is_map(st), do: {:ok, st |> Map.put_new(:ts_host, nil) |> Map.put(:vsn, @vsn)}
+  def code_change(_old, st, _extra) when is_map(st) do
+    if is_binary(st[:topic]), do: cache_init(st.topic)
+    {:ok, st |> Map.put_new(:ts_host, nil) |> Map.put(:vsn, @vsn)}
+  end
+
+  # ---- read cache: public ETS table owned by this server (dies with it, so a restart rebuilds it lazily).
+  # Registered under {:topic_ets, topic} in Polianka.Registry; Polianka.Topic.rows/slim_rows/row read it
+  # directly and fall back to a GenServer.call when it is missing or has no entry. Entries are filled by this
+  # process on first read after a fold and the whole table is cleared on every fold, so it is never stale.
+  @doc false
+  def cache_init(topic) do
+    case Process.get(:rows_cache) do
+      nil ->
+        tab = :ets.new(:topic_rows_cache, [:set, :public, read_concurrency: true])
+        Process.put(:rows_cache, tab)
+        Registry.register(Polianka.Registry, {:topic_ets, topic}, tab)
+        tab
+
+      tab ->
+        tab
+    end
+  end
+
+  defp cache_clear, do: with(tab when tab != nil <- Process.get(:rows_cache), do: (try do :ets.delete_all_objects(tab) rescue ArgumentError -> :ok end))
+
+  defp cached(key, fun) do
+    case Process.get(:rows_cache) do
+      nil ->
+        fun.()
+
+      tab ->
+        v = fun.()
+        try do
+          :ets.insert(tab, {key, v})
+        rescue
+          ArgumentError -> :ok
+        end
+
+        v
+    end
+  end
 
   # drops the big columns but keeps the one flag the sidebar reads out of sandbox (access_pending)
   defp slim_row(r) do
@@ -169,6 +210,7 @@ defmodule Polianka.Topic.Server do
   end
 
   defp fold(ev, st) do
+    cache_clear()
     st = %{st | proj: st.proj_mod.apply(st.proj, ev), seq: max(st.seq, ev["seq"] || st.seq)}
 
     case ev do
@@ -407,7 +449,7 @@ defmodule Polianka.Topic.Server do
   def handle_call(:projection, _from, st), do: {:reply, {:ok, st.proj}, st}
   def handle_call({:rows, t}, _from, st) do
     t0 = System.monotonic_time(:microsecond)
-    rows = st.proj_mod.rows(st.proj, t)
+    rows = cached({t, :full}, fn -> st.proj_mod.rows(st.proj, t) end)
     # > 50 ms is logged by Polianka.SlowLog
     :telemetry.execute([:polianka, :topic, :rows], %{us: System.monotonic_time(:microsecond) - t0}, %{topic: st.topic, table: t})
     {:reply, {:ok, rows}, st}
@@ -416,14 +458,16 @@ defmodule Polianka.Topic.Server do
   # page reads: rows without the big columns no page list shows (effective_access/access/sandbox/prompt are
   # most of a sessions table), dropped here so the reply copied to the caller stays small
   def handle_call({:rows, t, :slim}, _from, st),
-    do: {:reply, {:ok, Enum.map(st.proj_mod.rows(st.proj, t), &slim_row/1)}, st}
+    do: {:reply, {:ok, cached({t, :slim}, fn -> Enum.map(st.proj_mod.rows(st.proj, t), &slim_row/1) end)}, st}
 
   # one row by primary key, without copying the table
   def handle_call({:row, t, key}, _from, st) do
     row =
-      if function_exported?(st.proj_mod, :row, 3),
-        do: st.proj_mod.row(st.proj, t, key),
-        else: Enum.find(st.proj_mod.rows(st.proj, t), &(&1["id"] == key))
+      cached({t, {:row, key}}, fn ->
+        if function_exported?(st.proj_mod, :row, 3),
+          do: st.proj_mod.row(st.proj, t, key),
+          else: Enum.find(st.proj_mod.rows(st.proj, t), &(&1["id"] == key))
+      end)
 
     {:reply, {:ok, row}, st}
   end
