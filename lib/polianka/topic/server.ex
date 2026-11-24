@@ -1073,6 +1073,12 @@ defmodule Polianka.Topic.Server do
           case sender.(edge, c["id"], frame) do
             {:ok, r} when is_map(r) -> %{"ok" => r["accepted"] != false, "error" => r["error"], "data" => r}
             {:ok, r} -> %{"ok" => true, "data" => r}
+            # the edge has the command (durably) but has not answered yet: a message is queued there and
+            # applied in order, never "not sent"; only the hub's wait for the answer ran out
+            {:error, "timeout"} ->
+              if Polianka.Edge.Runtime.message_cmd?(frame),
+                do: %{"ok" => true, "data" => %{"accepted" => true, "queued" => true, "detail" => "queued: the edge has not confirmed yet, it applies the message in order"}},
+                else: %{"ok" => false, "error" => "timeout"}
             {:error, e} -> %{"ok" => false, "error" => to_string_err(e)}
           end
         catch

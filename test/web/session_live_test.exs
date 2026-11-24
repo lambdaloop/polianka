@@ -169,6 +169,15 @@ defmodule PoliankaWeb.SessionLiveTest do
     assert has_element?(lv2, "#e-pend-k-h.entry.user", "read")
   end
 
+  test "a message the edge took but could not confirm yet shows queued, not failed or sending", %{conn: conn} do
+    on_exit(fn -> :persistent_term.erase({StubRead, :cmds}) end)
+    :persistent_term.put({StubRead, :cmds}, [%{"id" => "c9", "idem_key" => "k-q", "status" => "ok", "data" => %{"accepted" => true, "queued" => true}}])
+    {:ok, lv, _} = live(conn, "/n/n1")
+    render_hook(lv, "restore_pending", %{"items" => [%{"idem" => "k-q", "text" => "busy send"}]})
+    assert has_element?(lv, "#e-pend-k-q.pend-queued")
+    refute has_element?(lv, "#e-pend-k-q.pend-failed")
+  end
+
   test "sending the same text again: one bubble, the earlier identical row is not taken for it", %{conn: conn} do
     on_exit(fn -> :persistent_term.erase({StubRead, :extra}) end)
     old = DateTime.utc_now() |> DateTime.add(-3600) |> DateTime.to_iso8601()

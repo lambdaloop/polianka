@@ -77,7 +77,7 @@ defmodule Polianka.Root.Server do
   @doc "Merge prompt-view fields (topic, presence, autonomy, actions, tv, models_line, root_model ...)."
   def put_view(s, map), do: GenServer.call(s, {:view, map}, @call_ms)
   @doc "The root state view `Polianka.Root.PromptsRt` / `Prompts.compose/3` take; `children` from the caller's registry."
-  def root_view(s, children \\ []), do: GenServer.call(s, {:root_view, children}, @call_ms)
+  def root_view(s, children \\ [], timeout \\ @call_ms), do: GenServer.call(s, {:root_view, children}, timeout)
   @doc "Route Lili's answer (`AskRouting.route/4`) and carry it out. ctx: children, manager_idle."
   def deliver_answer(s, ask, text, ans, ctx \\ %{}), do: GenServer.call(s, {:answer, ask, text, ans, ctx}, @call_ms)
   @doc """

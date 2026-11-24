@@ -343,6 +343,24 @@ defmodule Polianka.EdgeLinkTest do
     stop(c)
   end
 
+  test "a slow command for one session does not hold back a message to another", ctx do
+    me = self()
+    h = fn cmd ->
+      if cmd["node"] == "slow1", do: (send(me, {:started, cmd["node"]}); receive do :go -> :ok after 5_000 -> :ok end)
+      send(me, {:applied, cmd})
+      "ok"
+    end
+    c = client(ctx, ctx.port, command_handler: h)
+    until(fn -> Client.status(c).up end)
+    {:ok, _} = Core.command("edge1", "a1", %{"op" => "rpc", "node" => "slow1"}, 60_000, ctx.core)
+    assert_receive {:started, "slow1"}, 2_000
+    {:ok, _} = Core.command("edge1", "a2", %{"op" => "rpc", "node" => "fast2", "n" => 2}, 60_000, ctx.core)
+    # the fast one is applied while the slow one is still running
+    assert_receive {:applied, %{"node" => "fast2"}}, 2_000
+    refute_received {:applied, %{"node" => "slow1"}}
+    stop(c)
+  end
+
   test "core refuses events for a session owned by another edge", ctx do
     s1 = raw(ctx.port); hello(s1); %{"t" => "welcome"} = recv_j(s1)
     send_j(s1, %{"t" => "evs", "items" => [%{"seq" => 1, "sid" => "s1", "topic" => "t1", "ev" => ev(1)}]})
