@@ -198,6 +198,14 @@ defmodule Polianka.Projection do
     st |> Db.table(table) |> Enum.sort_by(fn {k, _} -> k end) |> Enum.map(fn {_, r} -> Map.delete(r, "_rowid") end)
   end
 
+  @doc "One row of a table by primary key (rollups + topic_ingest applied), or nil."
+  def row(st, table, key) do
+    case st |> finalize() |> Db.get(table, key) do
+      nil -> nil
+      r -> Map.delete(r, "_rowid")
+    end
+  end
+
   def tables, do: Schema.tables()
 
   @doc "Recompute topic_ingest and the session/topic rollups (the hub's end-of-rebuild pass)."
