@@ -1411,20 +1411,13 @@ defmodule PoliankaWeb.SessionLive do
             <PoliankaWeb.Components.Jobs.pop jobs={@jobs_dlg.jobs} now={@jobs_dlg.now} on_close="jobs_close" />
           </div>
           <button :if={!@jb and @jobs > 0} type="button" class="chip jobs" data-jobs-pop={@nid} title={"#{@jobs} job(s) running"}>⧗ <span class="jn">{@jobs}</span></button>
-          <span :if={!@root} class="chpop-anchor" phx-click-away={pop_hide("viewpop-#{@nid}")}>
-            <button type="button" class="chip view" aria-haspopup="true" aria-controls={"viewpop-#{@nid}"} phx-click={pop_toggle("viewpop-#{@nid}")}><span data-view-l>Everything</span> ▾</button>
-            <div class="chpop vpop" id={"viewpop-#{@nid}"} hidden phx-window-keydown={pop_hide("viewpop-#{@nid}")} phx-key="Escape">
-              <button :for={{k, l} <- [{"all", "Everything"}, {"msgs", "Messages"}, {"notools", "No tools"}, {"nothink", "No thinking"}, {"errors", "Errors"}]}
-                type="button" data-txf-k={k} phx-click={pop_hide("viewpop-#{@nid}")}>{l}</button>
-            </div>
-          </span>
-          <span :if={@cost} class="chpop-anchor" phx-click-away={pop_hide("costpop-#{@nid}")}>
+          <span class="chpop-anchor" phx-click-away={pop_hide("costpop-#{@nid}")}>
             <button type="button" class="cost" aria-haspopup="true" aria-controls={"costpop-#{@nid}"} phx-click={pop_toggle("costpop-#{@nid}")}
-              title={"Cost so far#{if @sigma, do: " (incl. sub-sessions)"}"}>{PoliankaWeb.Sidebar.money(@cost)}{if @sigma, do: " Σ"}</button>
+              title={"Cost so far#{if @sigma, do: " (incl. sub-sessions)"}"}>{PoliankaWeb.Sidebar.money(@cost, "$0")}{if @sigma, do: " Σ"}</button>
             <div class="chpop cpop" id={"costpop-#{@nid}"} hidden phx-window-keydown={pop_hide("costpop-#{@nid}")} phx-key="Escape">
               <div class="chpop-h">Cost so far</div>
-              <div class="kv"><span>This session</span><b>{PoliankaWeb.Sidebar.money(@own_cost || 0.0)}</b></div>
-              <div :if={@roll} class="kv"><span>With sub-sessions</span><b>{PoliankaWeb.Sidebar.money(@roll)}</b></div>
+              <div class="kv"><span>This session</span><b>{PoliankaWeb.Sidebar.money(@own_cost, "$0")}</b></div>
+              <div :if={@roll} class="kv"><span>With sub-sessions</span><b>{PoliankaWeb.Sidebar.money(@roll, "$0")}</b></div>
             </div>
           </span>
           <span :if={@online} class="controls">

@@ -94,13 +94,17 @@ defmodule PoliankaWeb.MenusTest do
     assert has_element?(lv, "dialog.smenu[open]")
   end
 
-  test "header chips: access, view filter and cost each own a popover", %{conn: conn} do
+  test "header chips: access and cost each own a popover", %{conn: conn} do
     {:ok, lv, html} = live(conn, "/n/n1")
-    for {chip, pop} <- [{".chip.acc", "#accpop-n1"}, {".chip.view", "#viewpop-n1"}, {"button.cost", "#costpop-n1"}] do
+    for {chip, pop} <- [{".chip.acc", "#accpop-n1"}, {"button.cost", "#costpop-n1"}] do
       assert has_element?(lv, ".shead #{chip}[aria-controls]")
       assert has_element?(lv, "#{pop}.chpop[hidden]")
     end
-    for k <- ~w(all msgs notools nothink errors), do: assert(has_element?(lv, "#viewpop-n1 [data-txf-k='#{k}']"))
+    refute has_element?(lv, ".shead .chip.view")
+    # a session with no cost yet still shows a clickable "$0", never an empty button
+    assert PoliankaWeb.Sidebar.money(nil, "$0") == "$0"
+    assert PoliankaWeb.Sidebar.money(0, "$0") == "$0"
+    assert PoliankaWeb.Sidebar.money(2.5, "$0") == PoliankaWeb.Sidebar.money(2.5)
     assert html =~ "With sub-sessions"
     # the access popover hosts the editor
     lv |> element("#accpop-n1 .acc-ed button", "Change access") |> render_click()

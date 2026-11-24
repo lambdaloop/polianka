@@ -533,6 +533,14 @@ defmodule PoliankaWeb.Sidebar do
 
   def money(_), do: ""
 
+  @doc "Like money/1 but `zero` instead of '' for a missing or zero amount (the header cost button always shows something)."
+  def money(v, zero) do
+    case money(v) do
+      "" -> zero
+      s -> s
+    end
+  end
+
   # ------------------------------------------------------------------ components
 
   attr :name, :string, required: true

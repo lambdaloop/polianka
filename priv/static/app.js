@@ -281,20 +281,6 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 })();
 
-// transcript view filter (session header "Everything ▾" popover): state on <html> so LiveView patches keep it
-(function(){
-  var NAMES={all:'Everything',msgs:'Messages',notools:'No tools',nothink:'No thinking',errors:'Errors'};
-  function apply(k){
-    if(!NAMES[k])k='all';
-    if(k==='all')delete document.documentElement.dataset.txf;else document.documentElement.dataset.txf=k;
-    document.querySelectorAll('[data-view-l]').forEach(function(e){e.textContent=NAMES[k]});
-    document.querySelectorAll('[data-txf-k]').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.txfK===k?'true':'false')});
-  }
-  document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-txf-k]');if(b)apply(b.dataset.txfK)});
-  // reset on navigation to another page (labels re-render as "Everything")
-  window.addEventListener('phx:page-loading-stop',function(){apply(document.documentElement.dataset.txf||'all')});
-})();
-
 // 112 data saver (port of the hub's datasaver.js): mode auto/on/off from Settings (server-stored, mirrored into
 // localStorage plk.ds via [data-ds-mode]); on = html.data-saver + cookie plk_ds=1; tapping a .ds-ph loads that one image.
 (function(){
