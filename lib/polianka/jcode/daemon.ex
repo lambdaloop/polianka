@@ -398,12 +398,26 @@ defmodule Polianka.Jcode.Daemon do
     unset = Enum.map_join(Enum.uniq(inherited_jcode_vars(env) ++ node_vars(env) ++ ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN)), "", &" -u #{&1}")
     cmd = launch_cmd(opts, bin, p, envs, unset)
     case System.cmd("sh", ["-c", cmd], stderr_to_stdout: true) do
-      {_, 0} -> launched(run, p, id)
+      {_, 0} -> launched(run, p, id) |> self_test(opts)
       {out, code} ->
         Logger.error("daemon launch #{run} failed (#{code}): #{String.slice(out, 0, 500)}")
         {:error, {:launch_failed, code}}
     end
   end
+
+  # Rule 6: probe the sandbox the daemon just started in (async, off the launch path); a failure
+  # is a hub bug and goes to the manager, never to the session as an access request
+  defp self_test({:ok, _} = res, opts) do
+    sb = opts[:sandbox]
+
+    if (is_map(sb) or (is_list(sb) and sb != [])) and (if is_nil(opts[:selftest]), do: Application.get_env(:polianka, :sandbox_selftest, true), else: opts[:selftest]) do
+      Task.start(fn -> Polianka.Sandbox.SelfTest.run_and_report(Map.new(sb), opts[:sandbox_fs]) end)
+    end
+
+    res
+  end
+
+  defp self_test(res, _opts), do: res
 
   defp launched(run, p, id) do
     if id, do: Polianka.EventStore.Fsync.write_atomic(p.bin, id <> "\n")
