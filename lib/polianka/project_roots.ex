@@ -32,6 +32,12 @@ defmodule Polianka.ProjectRoots do
 
   def suggestion(_), do: []
 
+  @doc "Suggested roots: the topic's own folder (always, when valid) plus the name's known repos."
+  def suggestion(name, folder) do
+    own = with f when is_binary(f) <- folder, {:ok, p} <- validate(f), do: [p], else: (_ -> [])
+    Enum.uniq(own ++ suggestion(name))
+  end
+
   # ------------------------------------------------------------------ settings
 
   @doc "Approved root paths from topic settings (Lili's entries only, valid paths only)."
