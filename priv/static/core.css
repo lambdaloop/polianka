@@ -3306,3 +3306,5 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 
 /* topic manager chat keeps its wide column; header follows it */
 @media (min-width:861px){.main.topicmain .shead-wrap.phd,.main.topicmain .tx,.main.topicmain .composer{--phw:min(1100px,calc(100% + 2 * var(--mpx) - 24px))}}
+/* desktop topic chat: .tx is already sized and centered to the header column (--phw), so the 720px reading-column padding on .qchat must not shrink it further */
+@media (min-width:861px){.main.topicmain .tx.qchat{padding-inline:0}}
