@@ -2826,7 +2826,7 @@ defmodule Polianka.Edge.Runtime do
       :record -> GenServer.call(server, {:cmd, cmd}, @call_ms)
       {:ok, sid, m} ->
         if function_exported?(m, :call, 3) do
-          req = fn body -> m.call(sid, body, sync_timeout(body)) end
+          req = fn body -> call_when_connected(m, sid, body, System.monotonic_time(:millisecond) + connect_wait_ms()) end
           ctx = %{sid: sid, info: fn -> safe_info(m, sid) end,
             clear: fn -> if function_exported?(m, :clear_queue, 1), do: m.clear_queue(sid), else: {:error, :unsupported} end}
           Map.put(sync_rpc_result(r, req, ctx), "session", sid)
@@ -2836,6 +2836,23 @@ defmodule Polianka.Edge.Runtime do
         end
     end
   end
+
+  # A switch picked while the session is still connecting (a fresh start takes seconds) waits for the
+  # connection instead of answering "not applied": the choice is never lost to a session that was not up yet.
+  defp call_when_connected(m, sid, body, deadline) do
+    case m.call(sid, body, sync_timeout(body)) do
+      {:error, {:not_connected, s}} = e when s in [:connecting, :errored] and is_map_key(body, :req) and body.req in ["set_model", "set_reasoning_effort"] ->
+        if System.monotonic_time(:millisecond) >= deadline do
+          e
+        else
+          Process.sleep(Application.get_env(:polianka, :restore_model_poll_ms, 200))
+          call_when_connected(m, sid, body, deadline)
+        end
+      other -> other
+    end
+  end
+
+  defp connect_wait_ms, do: Application.get_env(:polianka, :switch_connect_wait_ms, 15_000)
 
   # a switch sent during a turn is answered when jcode applies it: past this it is reported queued
   defp sync_timeout(%{req: r}) when r in ["set_model", "set_reasoning_effort"], do: Application.get_env(:polianka, :switch_reply_ms, 3_000)

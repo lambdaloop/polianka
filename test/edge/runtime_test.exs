@@ -658,6 +658,23 @@ defmodule Polianka.Edge.RuntimeTest do
       assert %{"accepted" => true, "queued" => true, "applies" => "next_request"} =
                Runtime.handle(rt, %{"op" => "set_model", "node" => "s1", "model" => "claude:slow"})
     end
+
+    test "a switch on a session still connecting waits for it instead of reporting not applied", %{rt: rt} do
+      cnt = :counters.new(1, [])
+      Application.put_env(:polianka, :restore_model_poll_ms, 10)
+      on_exit(fn -> Application.delete_env(:polianka, :restore_model_poll_ms) end)
+      base = :persistent_term.get({CallSession, :reply})
+      :persistent_term.put({CallSession, :reply}, fn
+        %{req: "set_model", model: "claude:claude-sonnet-5-5"} = b ->
+          :counters.add(cnt, 1, 1)
+          if :counters.get(cnt, 1) <= 3, do: {:error, {:not_connected, :connecting}}, else: base.(b)
+        b -> base.(b)
+      end)
+      assert %{"accepted" => true, "model" => "anthropic/claude-sonnet-5-5"} =
+               Runtime.handle(rt, %{"op" => "set_model", "node" => "s1", "provider" => "anthropic", "modelId" => "claude-sonnet-5-5", "level" => "high"})
+      assert :counters.get(cnt, 1) == 4
+      assert_receive {:call, "s1", %{req: "set_reasoning_effort", effort: "high"}}
+    end
   end
 
   describe "ops" do

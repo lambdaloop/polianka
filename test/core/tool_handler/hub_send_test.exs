@@ -139,6 +139,56 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
     assert r["text"] =~ "resume failed: refusing writable bind /w"
   end
 
+  @models [%{"provider" => "anthropic", "id" => "claude-opus-5-5"}, %{"provider" => "anthropic", "id" => "claude-sonnet-5-5"},
+           %{"provider" => "openai", "id" => "gpt-5"}]
+
+  defp call_m(h, n, args, from) do
+    ToolHandler.handle(%{"t" => "tool_req", "req_id" => req(n), "tool" => "hub_send", "args" => args, "session_id" => from, "cwd" => "/w", "edge" => "ws1", "models" => @models}, server: h)
+  end
+
+  test "hub_send model + thinking alone switches a descendant, the short name resolved to the catalog entry", %{h: h} do
+    kid = child(h)
+    r = call_m(h, 30, %{"to" => "kid", "model" => "sonnet", "thinking" => "high"}, @root)
+    assert r["ok"], inspect(r)
+    assert r["text"] =~ "claude-sonnet-5-5" and r["text"] =~ "thinking high"
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => ^kid, "actor" => "agent",
+                    "rpc" => %{"type" => "set_model", "provider" => "anthropic", "modelId" => "claude-sonnet-5-5", "level" => "high"}}}}
+    # nothing else was sent: no text, no message
+    refute_receive {:pushed, %{"cmd" => %{"rpc" => %{"message" => _}}}}, 100
+    # thinking alone
+    assert call_m(h, 31, %{"to" => "kid", "thinking" => "low"}, @root)["ok"]
+    assert_receive {:pushed, %{"cmd" => %{"session" => ^kid, "rpc" => %{"type" => "set_thinking_level", "level" => "low"}}}}
+  end
+
+  test "hub_send model with a text switches first, then delivers the message", %{h: h} do
+    kid = child(h)
+    assert call_m(h, 32, %{"to" => "kid", "model" => "gpt-5:xhigh", "text" => "go on"}, @root)["ok"]
+    assert_receive {:pushed, %{"cmd" => %{"session" => ^kid, "rpc" => %{"type" => "set_model", "modelId" => "gpt-5", "provider" => "openai", "level" => "xhigh"}}}}
+    assert_receive {:pushed, %{"cmd" => %{"session" => ^kid, "rpc" => %{"type" => "steer", "message" => m}}}}
+    assert m =~ "go on"
+  end
+
+  test "hub_send model without a catalog passes the name to the host", %{h: h} do
+    kid = child(h)
+    assert call(h, 33, "hub_send", %{"to" => "kid", "model" => "anthropic/claude-sonnet-5-5:high"}, @root)["ok"]
+    assert_receive {:pushed, %{"cmd" => %{"session" => ^kid, "rpc" => %{"type" => "set_model", "model" => "anthropic/claude-sonnet-5-5", "level" => "high"}}}}
+  end
+
+  test "hub_send model is for descendants only; an unknown model or level is refused and nothing is sent", %{h: h} do
+    kid = child(h)
+    flush_pushed()
+    r = call_m(h, 34, %{"to" => "manager", "model" => "sonnet"}, kid)
+    refute r["ok"]
+    assert inspect(r) =~ "descendants"
+    r = call_m(h, 35, %{"to" => "kid", "model" => "nonesuch-model"}, @root)
+    refute r["ok"]
+    assert inspect(r) =~ "model_unavailable"
+    r = call_m(h, 36, %{"to" => "kid", "model" => "sonnet", "thinking" => "turbo"}, @root)
+    refute r["ok"]
+    assert inspect(r) =~ "thinking level"
+    refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
+  end
+
   defp flush_pushed do
     receive do
       {:pushed, _} -> flush_pushed()
