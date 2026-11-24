@@ -1057,7 +1057,7 @@
   {
    "name": "hub_spawn",
    "label": "Spawn session",
-   "description": "Start a child session for substantial independent work: readable slug name, precise task, done_when. context: fresh (default; the card carries ledger + policies) | fork (only if it needs this conversation). mode: research|ops|build|studio (default: yours; only the manager starts build sessions). access: the narrowest fit (default: the mode's template). Beyond your own access it is a proposal (v1), not a session, until Lili starts it. To revise a waiting proposal call hub_spawn again with the same name: every field (task, model, thinking, mode, access, done_when, title) is revisable, unset fields keep their value, and Start runs the latest version. Its report arrives as a message; never poll.",
+   "description": "Start a child session for substantial independent work: readable slug name, precise task, done_when. context: fresh (default; the card carries ledger + policies) | fork (only if it needs this conversation). mode: research|ops|build|studio (default: yours; only the manager starts build sessions). access: the narrowest fit (default: the mode's template). Beyond your own access it is a proposal (v1), not a session, until Lili starts it. To revise a waiting proposal call hub_spawn again with the same name: every field (task, model, thinking, mode, access, done_when, title) is revisable. Send only the fields that change; unset fields keep their value, the card shows the diff, and Start runs the latest version. Its report arrives as a message; never poll.",
    "parameters": {
     "type": "object",
     "properties": {
