@@ -650,11 +650,13 @@ defmodule Polianka.Edge.Runtime do
             "cwd" => if(c["role"] in ["manager", "root"], do: c["cwd"]), "slug" => if(c["role"] in ["manager", "root"], do: c["slug"]),
             "status" => "starting", "at" => now()}
           |> reject_nil()
+        # a spawn without a model or thinking runs the planned ones (parent's, else Lili's ~/.jcode/config.toml,
+        # else the home's), and they are SENT at start: before, the row showed the plan while jcode ran its
+        # seeded home default (opus, effort low)
+        s = s |> put_new_blank("model", planned_model(st, s)) |> put_new_blank("thinking", planned_thinking(st, s))
         st = st |> put(s) |> ensure_root(s) |> save_first_bounds(s, c["bounds"])
-        # the row shows the model the session will run from the moment it exists: the spawn's, else the default
-        # jcode resolves (parent's model, the home's config.toml default); the served model_info replaces it
-        if planned = s["model"] || planned_model(st, s),
-          do: publish(st, s, "session.status", reject_nil(%{"model" => planned, "thinking" => s["thinking"]}))
+        if s["model"],
+          do: publish(st, s, "session.status", reject_nil(%{"model" => s["model"], "thinking" => s["thinking"]}))
         {ok(%{"session" => sid}), launch(st, s, true)}
     end
   end
@@ -2172,16 +2174,47 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # Lili's agreed default for a session started without a model (ledger: Sonnet 5.5 high)
+  @default_model "claude/claude-sonnet-5-5"
+  @default_thinking "high"
+
   @doc false
   # the model a spawn without one will run: its parent's, else the `[provider] default_model` of the jcode home
   def planned_model(st, s) do
     par = s["parent"] && st.sessions[s["parent"]]
     mgr = adopted_manager(st, s["topic"])
     home = s["home"] || (mgr && mgr["home"]) || edge_home(st)
-    blank_nil((par && par["model"])) || config_default_model(home)
+    blank_nil((par && par["model"])) || config_default_model(user_jcode_home()) || config_default_model(home) || @default_model
   rescue
     _ -> nil
   end
+
+  @doc false
+  # the thinking a spawn without one runs: its parent's, else `anthropic_reasoning_effort` of Lili's config, else the home's
+  def planned_thinking(st, s) do
+    par = s["parent"] && st.sessions[s["parent"]]
+    mgr = adopted_manager(st, s["topic"])
+    home = s["home"] || (mgr && mgr["home"]) || edge_home(st)
+    blank_nil((par && par["thinking"])) || config_default_effort(user_jcode_home()) || config_default_effort(home) || @default_thinking
+  rescue
+    _ -> nil
+  end
+
+  @doc false
+  def config_default_effort(home) when is_binary(home) do
+    with {:ok, bin} <- File.read(Path.join(home, "config.toml")),
+         [e] <- Regex.run(~r/^\s*anthropic_reasoning_effort\s*=\s*"([^"]+)"/m, bin, capture: :all_but_first) do
+      e
+    else
+      _ -> nil
+    end
+  end
+
+  def config_default_effort(_), do: nil
+
+  defp user_jcode_home, do: Application.get_env(:polianka, :user_jcode_home) || Path.join(System.user_home() || "/nonexistent", ".jcode")
+
+  defp put_new_blank(s, k, v), do: if(blank_nil(s[k]) || is_nil(v), do: s, else: Map.put(s, k, v))
 
   @doc false
   def config_default_model(home) when is_binary(home) do
@@ -3144,6 +3177,7 @@ defmodule Polianka.Edge.Runtime do
     for body <- reqs do
       case request_when_connected(m, sid, body, deadline) do
         :ok -> :ok
+        {:ok, _} -> :ok
         e -> Logger.warning("edge runtime: #{sid} start #{body.req} #{inspect(Map.drop(body, [:req]))} not applied: #{inspect(e, limit: 5)}")
       end
     end
