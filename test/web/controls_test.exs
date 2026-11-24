@@ -125,6 +125,39 @@ defmodule PoliankaWeb.ControlsTest do
       assert ok.assigns.state == :pending
     end
 
+    defmodule CachedFake do
+      def models_cached(_), do: {:ok, %{models: [%{provider: "openai", id: "gpt-5", name: "GPT-5"}], error: nil}}
+      def models(_), do: (Process.sleep(1_500); {:ok, %{models: [%{provider: "openai", id: "gpt-5", name: "GPT-5"},
+                                                                 %{provider: "anthropic", id: "claude-opus-4", name: "Opus 4"}]}})
+      def set_model(_, _, _), do: {:ok, "c1"}
+    end
+
+    test "open never waits for the live catalog: the cached list shows at once, the live one replaces it" do
+      s = sock(ModelPicker, %{id: "mp", node: @node, read: CachedFake, actions: CachedFake})
+      s = %{s | transport_pid: self()}
+      {us, {:noreply, s}} = :timer.tc(fn -> ModelPicker.handle_event("open", %{}, s) end)
+      assert us < 500_000, "open blocked #{div(us, 1000)} ms"
+      assert s.assigns.loaded and s.assigns.loading
+      assert html(ModelPicker, s) =~ "GPT-5"
+      # the live answer arrives: the list is replaced, a pick already made is kept
+      s = %{s | assigns: Map.put(s.assigns, :sel_model, "openai/gpt-5")}
+      {:noreply, s} = ModelPicker.handle_async(:load, {:ok, CachedFake.models("n_1")}, s)
+      assert length(s.assigns.models) == 2 and s.assigns.sel_model == "openai/gpt-5" and not s.assigns.loading
+      # a failed refetch keeps the shown list
+      {:noreply, f} = ModelPicker.handle_async(:load, {:ok, {:error, "timeout"}}, s)
+      assert f.assigns.loaded and length(f.assigns.models) == 2 and f.assigns.error == "timeout"
+    end
+
+    test "the chip shows the picked model and thinking at once while the switch is pending" do
+      s = sock(ModelPicker, %{id: "mp", node: @node, read: Fake, actions: Fake})
+      {:noreply, s} = ModelPicker.handle_event("open", %{}, s)
+      {:noreply, s} = ModelPicker.handle_event("apply", %{"model" => "openai/gpt-5", "thinking" => "high"}, s)
+      assert html(ModelPicker, s) =~ "gpt-5 · high ▾"
+      # a refusal turns the chip back to what the session runs
+      f = ModelPicker.switched(s, {:error, "unknown model gpt-5"})
+      assert html(ModelPicker, f) =~ "claude-opus-4 · medium ▾"
+    end
+
     test "groups the list by provider with readable names, cost tiers and the current model marked" do
       s = sock(ModelPicker, %{id: "mp", node: @node, read: Fake, actions: Fake})
       {:noreply, s} = ModelPicker.handle_event("open", %{}, s)

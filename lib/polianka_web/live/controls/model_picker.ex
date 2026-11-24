@@ -24,7 +24,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
 
   @impl true
   def mount(socket) do
-    {:ok, assign(socket, loaded: false, models: [], error: nil, state: :idle, state_msg: nil,
+    {:ok, assign(socket, loaded: false, models: [], error: nil, state: :idle, state_msg: nil, loading: false,
       cur: nil, dflt: nil, dflt_thinking: nil, sel_model: nil, sel_thinking: nil)}
   end
 
@@ -51,8 +51,9 @@ defmodule PoliankaWeb.Controls.ModelPicker do
 
   @impl true
   def handle_event("open", _p, %{assigns: %{loaded: true}} = socket), do: {:noreply, socket}
-  def handle_event("open", _p, socket), do: {:noreply, load(socket, false)}
-  def handle_event("refresh", _p, socket), do: {:noreply, load(socket, true)}
+  def handle_event("open", _p, %{assigns: %{loading: true}} = socket), do: {:noreply, socket}
+  def handle_event("open", _p, socket), do: {:noreply, load_async(socket, false)}
+  def handle_event("refresh", _p, socket), do: {:noreply, load_async(socket, true)}
 
   def handle_event("change", params, socket) do
     {:noreply,
@@ -89,6 +90,8 @@ defmodule PoliankaWeb.Controls.ModelPicker do
   end
 
   @impl true
+  def handle_async(:load, {:ok, res}, socket), do: {:noreply, socket |> assign(loading: false) |> loaded(res, true)}
+  def handle_async(:load, {:exit, r}, socket), do: {:noreply, socket |> assign(loading: false) |> loaded({:error, r}, true)}
   def handle_async(:switch, {:ok, res}, socket), do: {:noreply, switched(socket, res)}
   def handle_async(:switch, {:exit, r}, socket), do: {:noreply, switched(socket, {:error, r})}
 
@@ -122,15 +125,33 @@ defmodule PoliankaWeb.Controls.ModelPicker do
 
   def switched(socket, _), do: socket
 
-  defp load(socket, refresh) do
+  # The list never blocks the page: a cached catalog (any age) shows at once, the live one replaces it when it
+  # arrives. Before, `open` waited for the session's get_available_models answer (up to 6 s, 16 s on refresh).
+  defp load_async(socket, refresh) do
     a = socket.assigns
     nid = get(a.node, :id)
     mod = read_mod(a)
+    cached = if not refresh and function_exported?(mod, :models_cached, 1), do: safe(fn -> mod.models_cached(nid) end)
+    socket = case cached do
+      {:ok, v} when v != nil -> loaded(socket, {:ok, v}, false)
+      _ -> socket
+    end
 
-    res =
+    fetch = fn ->
       safe(if(refresh, do: 16_000, else: 6_000), fn ->
         if refresh and function_exported?(mod, :models, 2), do: mod.models(nid, refresh: true), else: mod.models(nid)
       end)
+    end
+
+    # a connected LiveView fetches in the background; a disconnected socket (a static render, tests) waits
+    if socket.transport_pid,
+      do: start_async(assign(socket, loading: true), :load, fetch),
+      else: loaded(socket, fetch.(), true)
+  end
+
+  # `keep_sel`: a fresh list arriving after a cached one keeps what Lili already picked
+  defp loaded(socket, res, keep_sel) do
+    a = socket.assigns
 
     case res do
       {:ok, v} ->
@@ -138,14 +159,17 @@ defmodule PoliankaWeb.Controls.ModelPicker do
         refs = Enum.map(models, &ref/1)
         cur = match_ref(get(a.node, :model) || get(info, :current), refs) || get(a.node, :model) || get(info, :current)
 
-        assign(socket,
+        socket = assign(socket,
           loaded: true, error: get(info, :error), models: models, cur: cur,
-          dflt: get(info, :default), dflt_thinking: get(info, :default_thinking),
-          sel_model: cur, sel_thinking: get(a.node, :thinking) || get(info, :thinking) || get(info, :effort)
-        )
+          dflt: get(info, :default), dflt_thinking: get(info, :default_thinking))
 
+        if keep_sel and a.loaded,
+          do: socket,
+          else: assign(socket, sel_model: cur, sel_thinking: get(a.node, :thinking) || get(info, :thinking) || get(info, :effort))
+
+      # a failed refresh behind a shown (cached) list keeps the list and says why
       {:error, r} ->
-        assign(socket, loaded: false, error: err_text(r))
+        if a.loaded, do: assign(socket, error: err_text(r)), else: assign(socket, loaded: false, error: err_text(r))
     end
   end
 
@@ -221,8 +245,13 @@ defmodule PoliankaWeb.Controls.ModelPicker do
   def render(assigns) do
     a = assigns
     refs = Enum.map(a.models, &ref/1)
-    assigns = assign(assigns, form: Map.get(a, :form), thinks: @thinks, nid: get(a.node, :id), model: get(a.node, :model),
-      thinking: get(a.node, :thinking), cur_listed: a.cur in refs)
+    # optimistic chip: while a switch is pending it shows what was picked (a refusal turns it back, with the reason)
+    {model, thinking} =
+      if a.state == :pending,
+        do: {a.sel_model || get(a.node, :model), a.sel_thinking || get(a.node, :thinking)},
+        else: {get(a.node, :model), get(a.node, :thinking)}
+    assigns = assign(assigns, form: Map.get(a, :form), thinks: @thinks, nid: get(a.node, :id), model: model,
+      thinking: thinking, cur_listed: a.cur in refs)
 
     ~H"""
     <%!-- keep the browser-owned `open` across patches (list load, select change), else the picker snaps shut --%>

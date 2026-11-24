@@ -926,6 +926,17 @@ defmodule PoliankaWeb.Read do
     end
   end
 
+  @doc """
+  The picker's instant list: the last catalog fetched for `nid` (any age), else the last one fetched for any
+  session, with the row's model and thinking. No rpc and no topic call: `{:ok, nil}` when nothing is cached.
+  """
+  def models_cached(nid) do
+    case :persistent_term.get({__MODULE__, :models_nid, nid}, nil) || :persistent_term.get({__MODULE__, :models_last}, nil) do
+      {_, models} when is_list(models) and models != [] -> {:ok, %{models: models, error: nil}}
+      _ -> {:ok, nil}
+    end
+  end
+
   defp catalog(tid, nid, refresh, t) do
     key = {__MODULE__, :models, tid, nid}
     now = System.monotonic_time(:millisecond)
@@ -943,6 +954,10 @@ defmodule PoliankaWeb.Read do
         case PoliankaWeb.Actions.list_models(tid, refresh, t, nid) do
           {:ok, models} ->
             :persistent_term.put(key, {now, models})
+            # the picker's instant list (models_cached/1); rewritten only when the catalog changed
+            for k <- [{__MODULE__, :models_nid, nid}, {__MODULE__, :models_last}],
+                not match?({_, ^models}, :persistent_term.get(k, nil)),
+                do: :persistent_term.put(k, {now, models})
             {models, nil}
 
           {:error, :offline_node} ->

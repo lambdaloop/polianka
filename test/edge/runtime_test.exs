@@ -71,6 +71,8 @@ defmodule Polianka.Edge.RuntimeTest do
     on_exit(fn -> File.rm_rf!(root) end)
     me = self()
     :persistent_term.put({FakeSession, :test}, me)
+    # never read Lili's real ~/.jcode/config.toml from tests
+    Application.put_env(:polianka, :user_jcode_home, "/nonexistent/pe-test-jcode-home")
     opts = [
       name: :"rt#{System.unique_integer([:positive])}", root: root, edge: "e1",
       start: fn o -> send(me, {:start, o}); {:ok, self()} end,
@@ -209,8 +211,22 @@ defmodule Polianka.Edge.RuntimeTest do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("dm1", %{"spawn" => nil, "thinking" => "medium"}))
     assert_receive {:pub, "dm1", "t1", %{"type" => "session.status", "payload" => %{"model" => "openai/gpt-5.5", "thinking" => "medium"}}}
-    # only the planned model is shown: jcode keeps its own default (no set_model sent for it)
-    refute_receive {:fake, {:request, "dm1", %{req: "set_model"}}}, 100
+    # the planned model and thinking are sent at start: jcode's seeded home default (opus, low) never runs
+    assert_receive {:fake, {:request, "dm1", %{req: "set_model", model: "openai:gpt-5.5"}}}, 2_000
+    assert_receive {:fake, {:request, "dm1", %{req: "set_reasoning_effort", effort: "medium"}}}, 2_000
+  end
+
+  test "a spawn without thinking runs the home's anthropic_reasoning_effort and a child its parent's", c do
+    home = Path.join(c.root, "home")
+    File.mkdir_p!(home)
+    File.write!(Path.join(home, "config.toml"), "[provider]\ndefault_provider = \"claude\"\ndefault_model = \"claude-sonnet-5-5\"\nanthropic_reasoning_effort = \"high\"\n")
+    assert Runtime.config_default_effort(home) == "high"
+    assert Runtime.config_default_effort(Path.join(c.root, "missing")) == nil
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("de1", %{"spawn" => nil, "model" => "anthropic/claude-opus-5", "thinking" => "xhigh"}))
+    Runtime.handle(rt, spawn_cmd("de2", %{"spawn" => nil, "parent" => "de1"}))
+    assert_receive {:pub, "de2", "t1", %{"type" => "session.status", "payload" => %{"model" => "anthropic/claude-opus-5", "thinking" => "xhigh"}}}
+    assert_receive {:fake, {:request, "de2", %{req: "set_reasoning_effort", effort: "xhigh"}}}, 2_000
   end
 
   test "a child spawned without a model plans its parent's model", c do
@@ -337,8 +353,7 @@ defmodule Polianka.Edge.RuntimeTest do
     Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
     assert_receive {:start, _}
     Runtime.handle(rt, %{"op" => "rpc", "session" => "s1", "actor" => "human", "rpc" => %{"type" => "prompt", "message" => "okay mark it done"}})
-    assert_receive {:fake, m1}
-    assert m1 == {:note_human, "s1", "okay mark it done"}
+    assert_receive {:fake, {:note_human, "s1", "okay mark it done"}}
     assert_receive {:fake, {:send_message, "s1", _}}
     Runtime.handle(rt, %{"op" => "rpc", "session" => "s1", "actor" => "agent", "rpc" => %{"type" => "follow_up", "message" => "[from w] done"}})
     assert_receive {:fake, {:send_message, "s1", _}}
@@ -533,7 +548,7 @@ defmodule Polianka.Edge.RuntimeTest do
     for i <- 1..45, do: Runtime.handle(rt, %{"op" => "ledger", "node" => "s1", "topic" => "t1", "args" => %{"op" => "append", "entry" => %{"id" => "L#{i + 1}", "type" => "decision", "text" => "n#{i}"}}})
     notes = Runtime.sessions(rt)["m1"]["notes"]
     assert length(notes) == 40 and List.last(notes)["text"] =~ "n45" and hd(notes)["text"] =~ "n6"
-    refute_received {:fake, {:request, "m1", _}}
+    refute_received {:fake, {:request, "m1", %{req: "send_message"}}}
     Runtime.turn_ended(rt, "m1")
     assert_receive {:fake, {:request, "m1", %{req: "send_message", content: t2}}}, 1000
     assert t2 =~ "n45" and not (t2 =~ "] n5\n")
@@ -712,7 +727,7 @@ defmodule Polianka.Edge.RuntimeTest do
                Runtime.handle(rt, %{"op" => "set_model", "node" => "s1", "provider" => "openai", "modelId" => "gpt-5.5"})
       assert err =~ "gpt-5.5 is not available on openai: no OpenAI login" and err =~ "jcode login --provider openai"
       assert_receive {:call, "s1", %{req: "notify_auth_changed", provider: "openai", session_id: nil}}
-      refute_received {:call, "s1", %{req: "set_model"}}
+      refute_received {:call, "s1", %{req: "set_model", model: "openai" <> _}}
 
       assert %{"accepted" => true, "model" => "anthropic/claude-opus-4-7", "level" => "high"} =
                Runtime.handle(rt, %{"op" => "set_model", "node" => "s1", "provider" => "anthropic", "modelId" => "claude-opus-4-7", "level" => "high"})
@@ -1325,7 +1340,7 @@ defmodule Polianka.Edge.RuntimeTest do
                Polianka.EdgeLink.Native.entries(%{"type" => "custom", "id" => "x", "payload" => p})
       assert_receive {:pub, "cu1", _, %{"type" => "input.delivered", "payload" => %{"msg_id" => "m1", "how" => "no_reply"}}}
       assert {:ok, %{"dup" => true}} = Runtime.deliver_custom(rt, "cu1", %{"msg_id" => "m1", "content" => "fyi"})
-      refute_receive {:fake, {:request, "cu1", _}}, 100
+      refute_receive {:fake, {:request, "cu1", %{req: "send_message"}}}, 100
       assert {:ok, _} = Runtime.deliver_custom(rt, "cu1", %{"msg_id" => "m2", "customType" => "r", "content" => "go"})
       assert_receive {:fake, {:request, "cu1", %{req: "soft_interrupt", content: "[r] go"}}}
     end
