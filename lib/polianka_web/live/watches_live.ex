@@ -19,7 +19,7 @@ defmodule PoliankaWeb.WatchesLive do
 
   # session id -> name, for the owner line (a failed read leaves the ids)
   defp names(tid) do
-    case Pages.read(:topic, [tid]) do
+    case Pages.read(:topic, [tid, [slim: true]]) do
       {:ok, %{sessions: ss}} -> Map.new(ss, &{&1["id"], &1["name"]})
       _ -> %{}
     end

@@ -11,7 +11,7 @@ defmodule PoliankaWeb.StudioLive do
     {:ok,
      socket
      |> assign(tid: tid, load_error: nil, page_title: "Studio")
-     |> Pages.assign_read(:topic, :topic, [tid], %{})}
+     |> Pages.assign_read(:topic, :topic, [tid, [slim: true]], %{})}
   end
 
   def studio(topic), do: Enum.filter(g(topic, :sessions) || [], &(g(&1, :mode) == "studio"))

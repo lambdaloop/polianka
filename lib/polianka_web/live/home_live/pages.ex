@@ -21,7 +21,14 @@ defmodule PoliankaWeb.HomeLive.Pages do
 
   def action(fun, args), do: call(actions_mod(), fun, args)
 
-  defp call(mod, fun, args) do
+  # a read module without the opts arity (test stubs) gets the plain call
+  defp call(mod, fun, [_, opts] = args) when is_list(opts) do
+    if Code.ensure_loaded?(mod) and not function_exported?(mod, fun, 2), do: call(mod, fun, Enum.take(args, 1)), else: call_(mod, fun, args)
+  end
+
+  defp call(mod, fun, args), do: call_(mod, fun, args)
+
+  defp call_(mod, fun, args) do
     task =
       Task.async(fn ->
         try do

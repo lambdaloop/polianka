@@ -73,7 +73,7 @@ defmodule PoliankaWeb.PageWarmer do
 
   @doc "One topic's Overview warm-up (see `overviews/0`)."
   def overview(tid) do
-    mgr = case safe(fn -> Data.read(:topic, [tid]) end, nil) do {:ok, %{manager: m}} -> m; _ -> nil end
+    mgr = case safe(fn -> Data.read(:topic, [tid, [slim: true]]) end, nil) do {:ok, %{manager: m}} -> m; _ -> nil end
     ov = PoliankaWeb.TopicLive.compute_ov(PoliankaWeb.HomeLive.Pages.read_mod(), tid, mgr, sync: true)
     # the regroup may have changed the threads: build once more with the new themes, then describe
     ov = PoliankaWeb.TopicLive.compute_ov(PoliankaWeb.HomeLive.Pages.read_mod(), tid, mgr) || ov
@@ -101,7 +101,7 @@ defmodule PoliankaWeb.PageWarmer do
 
   # the topic's manager first, then its most recently active sessions
   defp pick(tid) do
-    case safe(fn -> Data.read(:topic, [tid]) end, nil) do
+    case safe(fn -> Data.read(:topic, [tid, [slim: true]]) end, nil) do
       {:ok, %{sessions: ss, manager: m}} ->
         recent =
           ss
