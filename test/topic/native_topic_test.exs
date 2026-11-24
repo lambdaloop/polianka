@@ -72,6 +72,38 @@ defmodule Polianka.Topic.NativeTest do
     assert {:ok, nil} == Topic.row(t, "sessions", "nope")
   end
 
+  test "ETS read cache: fold-then-read equals the call, cleared on fold, fallback when missing, rebuilt on restart" do
+    %{topic: t, manager: m} = create("ets #{System.unique_integer([:positive])}")
+    [{_, tab}] = Registry.lookup(Polianka.Registry, {:topic_ets, t})
+    assert :ets.info(tab, :read_concurrency)
+    # cold read goes through the server and fills the cache; the next read is served from ETS
+    {:ok, rows} = Topic.rows(t, "sessions")
+    assert [{_, ^rows}] = :ets.lookup(tab, {"sessions", :full})
+    assert {:ok, rows} == Topic.rows(t, "sessions")
+    {:ok, slim} = Topic.slim_rows(t, "sessions")
+    assert [{_, ^slim}] = :ets.lookup(tab, {"sessions", :slim})
+    assert {:ok, Enum.find(rows, &(&1["id"] == m))} == Topic.row(t, "sessions", m)
+    assert [{_, _}] = :ets.lookup(tab, {"sessions", {:row, m}})
+    # a fold clears the cache and the next read sees the new state
+    {:ok, _} = Topic.append(t, [%{"type" => "session.completed", "node" => m, "payload" => %{"outcome" => "done"}}])
+    assert :ets.lookup(tab, {"sessions", :full}) == []
+    {:ok, rows2} = Topic.rows(t, "sessions")
+    {:ok, direct} = GenServer.call(Topic.whereis(t), {:rows, "sessions"})
+    assert rows2 == direct
+    # fallback: table gone (owner restarting) still answers through the GenServer
+    :ets.delete_all_objects(tab)
+    assert {:ok, ^rows2} = Topic.rows(t, "sessions")
+    :ets.delete(tab)
+    assert {:ok, ^rows2} = Topic.rows(t, "sessions")
+    # restart rebuilds a fresh table
+    old = Topic.whereis(t)
+    :ok = GenServer.stop(old, :simulated_crash)
+    for _ <- 1..50, Topic.whereis(t) in [nil, old], do: Process.sleep(20)
+    assert {:ok, ^rows2} = Topic.rows(t, "sessions")
+    assert [{_, tab2}] = Registry.lookup(Polianka.Registry, {:topic_ets, t})
+    assert tab2 != tab
+  end
+
   test "native topic delivers commands over EdgeLink and records the result" do
     %{topic: t, manager: m} = create("routing #{System.unique_integer([:positive])}")
     {:ok, c} = Topic.command(t, %{"op" => "kill", "node" => m, "args" => %{"node" => m}, "actor" => "u"})
