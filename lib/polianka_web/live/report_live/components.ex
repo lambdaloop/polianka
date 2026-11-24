@@ -312,8 +312,8 @@ defmodule PoliankaWeb.ReportLive.Components do
     <% @it.kind == "report" and @it.rep.reason in ["blocked", "errored"] -> %><.repalert it={@it} who={@from} />
     <% @it.kind == "report" -> %><.repline it={@it} who={@from} />
     <% @full -> %>
-    <div class={["f-card", @it.kind == "result" && "res", @it.key && "key"]}>
-    <.ci_head it={@it} l={@l} node={@node} from={@from} /><div class="f-take">{@it.takeaway}</div><.ci_body it={@it} />
+    <div class={["f-card", @it.kind == "result" && "res", @it.key && "key", "rm"]}>
+    <div class="ci-tm"><time datetime={@it.at}>{daylabel(@it.at) <> " "}<br />{hm(@it.at)}</time></div><div class="ci-bd"><div class="f-take">{@it.takeaway}</div><.ci_head it={@it} l={@l} node={@node} from={@from} /><.ci_body it={@it} /></div>
     </div>
     <% true -> %>
     <div class="f-xw" id={"xw-#{@it.id}"}>
@@ -546,9 +546,10 @@ defmodule PoliankaWeb.ReportLive.Components do
 
     ~H"""
     <div class={["cl", @it.key && !@out && "key", @car && "car", @out && "out", @narrow && "narrow", !@media && "nomedia", @it.new && "new", @it[:ans] && "ans"]} data-id={@it.id} phx-click="pop" phx-value-id={@it.id} title="Open the claim">
+    <div class="ctm"><time datetime={@it.at}>{daylabel(@it.at) <> " "}<br />{hm(@it.at)}</time></div>
+    <div class="cb"><div class="tt"><%= if @out do %><s>{@c.title}</s><% else %>{@c.title}<% end %></div>
     <div :if={@media} class="cf"><%= if @vid do %><div class="vw" data-no-pop><video preload="metadata" playsinline poster={@it.thumb && @it.thumb.video && @it.thumb.src} src={"/blob/#{@vid["blob"]}"}></video><span class="play" aria-hidden="true">▶</span></div><div :if={@vid["caption"]} class="vcap">{@vid["caption"]}</div><% else %><a class="lb" data-lightbox href={@it.thumb.view || @it.thumb.full} data-full={@it.thumb.full} data-caption={@it.thumb.caption || @c.title} target="_blank" data-no-pop><img onerror={miss_js()} loading="lazy" decoding="async" src={@it.thumb.src} alt={@it.thumb.caption || ""} /><span :if={@it.thumb.video} class="pv">▶</span></a><% end %></div>
-    <div class="cb"><div class="ct"><time datetime={@it.at}>{Model.et(@it.at) || hm(@it.at)}</time><span :if={@c.v > 1}> · v{@c.v}</span><span :if={@it[:node_name]} class="cl-who"> · {@it[:node_name]}</span><span :if={@it[:ans]} class="cl-ans"> · answer</span><span :if={@it.status == "rejected"}> · rejected</span></div>
-    <div class="tt"><%= if @out do %><s>{@c.title}</s><% else %>{@c.title}<% end %></div>
+    <div class="ct"><span :if={@c.v > 1}>v{@c.v}</span><span :if={@it[:node_name]} class="cl-who">{@it[:node_name]}</span><span :if={@it[:ans]} class="cl-ans">answer</span><span :if={@it.status == "rejected"}>rejected</span></div>
     <div :if={@out && @c.reason} class="rw">{@c.reason}</div><.carousel :if={@car} it={@it} /></div>
     </div>
     """

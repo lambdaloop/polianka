@@ -3131,3 +3131,39 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
 @media (max-width:520px){.citem .f-card:has(.p-car .pc-t:only-child) .p-car .pc-t img,.citem .f-card:has(.p-car .pc-t:only-child) .p-car .pc-t{max-width:112px}}
 
 .citem{margin:10px 0}
+
+/* Claim card design B "Rule and margin" (Lili 02:54Z, mockup d2-rule-margin): borderless, 2px left rule (accent when key),
+   time in a 62px left margin, 16px serif claim, figure below at 260px. Session chat, topic chat and the report page. */
+.citem{max-width:640px;margin:16px 0}
+.citem .f-card.rm,.citem .f-card.rm.key,.citem .f-card.rm:has(.p-car .pc-t:only-child){display:grid;grid-template-columns:62px minmax(0,1fr);gap:0 14px;border:0;border-radius:0;padding:0;background:none;box-shadow:none;outline:0;transform:none}
+.citem .f-card.rm:hover{box-shadow:none;transform:none}
+.citem .f-card.rm>.ci-tm,.rp-cls .cl>.ctm{font-size:11.5px;color:var(--muted);text-align:right;padding-top:3px;line-height:1.3;grid-column:1;grid-row:1}
+.citem .f-card.rm>.ci-bd{grid-column:2;grid-row:1;min-width:0;border-left:2px solid var(--line);padding-left:14px;display:flex;flex-direction:column}
+.citem .f-card.rm.key>.ci-bd,.rp-cls .cl.key>.cb{border-left-color:var(--accent)}
+.citem .f-card.rm .f-take{order:1;font-family:var(--serif);font-size:16px;line-height:1.5;font-weight:400;max-width:62ch}
+.citem .f-card.rm .ci-h{order:3;margin:4px 0 0;font:12px/1.4 var(--sans);color:var(--muted)}
+.citem .f-card.rm .ci-h time{display:none}
+.citem .f-card.rm .ci-bd>.p-car,.citem .f-card.rm .ci-bd>.pc-n{order:2;margin:10px 0 0;padding:0;overflow-x:auto}
+.citem .f-card.rm .ci-bd>.f-txt{order:4}.citem .f-card.rm .ci-bd>.mets{order:5}.citem .f-card.rm .ci-bd>.f-tab{order:6}.citem .f-card.rm .ci-bd>.f-foot,.citem .f-card.rm .ci-bd>.f-docs,.citem .f-card.rm .ci-bd>.rp-old{order:7}
+.citem .f-card.rm .p-car .pc-t:only-child,.citem .f-card.rm .p-car .pc-t:only-child img{width:260px;max-width:100%;max-height:none}
+/* report page: claims as B rows in a column as wide as the chat transcript, centered */
+#rp-body{max-width:760px;margin-left:auto;margin-right:auto}
+.rp-cls .cls,.rp-cls.sm .cls{border:0;border-radius:0;overflow:visible}
+.rp-cls .cl,.rp-cls .cl.key,.rp-cls .cl.big,.rp-cls .cl.nomedia,.rp-cls .cl.car,.rp-cls.sm .cl,.rp-cls:not(.sm) .cl,.rp-cls:not(.sm) .cl.big,.rp-cls:not(.sm) .cl.car,.rp-cls:not(.sm) .cl.key{display:grid;grid-template-columns:62px minmax(0,1fr);grid-template-areas:none;gap:0 14px;padding:0;margin:16px 0;border:0;box-shadow:none;align-items:start}
+.rp-cls .cl:hover{background:none}.rp-cls .cl:hover .tt{text-decoration:underline;text-decoration-color:var(--line-2);text-underline-offset:3px}
+.rp-cls .cl>.cb{display:flex;flex-direction:column;grid-column:2;grid-row:1;min-width:0;border-left:2px solid var(--line);padding-left:14px}
+.rp-cls .cl .cb>.tt,.rp-cls:not(.sm) .cl.big .tt,.rp-cls .cl.car .tt{grid-area:auto;font:16px/1.5 var(--serif);max-width:62ch}
+.rp-cls .cl .cb>.ct{grid-area:auto;margin:4px 0 0;font-size:12px;line-height:1.4;color:var(--muted)}.rp-cls .cl .ct:empty{display:none}
+.rp-cls .cl .ct>span+span::before{content:" · "}
+.rp-cls .cl .cb>.cf,.rp-cls:not(.sm) .cl.big .cf{grid-area:auto;justify-self:start;margin-top:10px;width:auto}
+.rp-cls .cl .cf img,.rp-cls .cl .cf video,.rp-cls.sm .cl .cf img,.rp-cls:not(.sm) .cl.big .cf img,.rp-cls:not(.sm) .cl .cf img,.rp-cls:not(.sm) .cl .cf video{width:260px;max-width:100%;max-height:none;border-radius:6px}
+.rp-cls .cl.out .tt{font-size:14px;color:var(--muted)}
+.rp-cls.sm .cl .tt{font-size:15px}
+@media (max-width:600px){
+  .citem .f-card.rm,.citem .f-card.rm.key,.citem .f-card.rm:has(.p-car .pc-t:only-child),.rp-cls .cl,.rp-cls .cl.key,.rp-cls .cl.big,.rp-cls .cl.nomedia,.rp-cls .cl.car,.rp-cls.sm .cl,.rp-cls:not(.sm) .cl,.rp-cls:not(.sm) .cl.big,.rp-cls:not(.sm) .cl.car,.rp-cls:not(.sm) .cl.key{grid-template-columns:minmax(0,1fr)}
+  .citem .f-card.rm>.ci-tm,.rp-cls .cl>.ctm{text-align:left;padding:0 0 3px 16px}
+  .citem .f-card.rm>.ci-tm br,.rp-cls .cl>.ctm br{display:none}
+  .citem .f-card.rm>.ci-tm time,.rp-cls .cl>.ctm time{word-spacing:0}
+  .citem .f-card.rm>.ci-bd,.rp-cls .cl>.cb{grid-column:1;grid-row:2}
+  .citem .f-card.rm .p-car .pc-t:only-child,.citem .f-card.rm .p-car .pc-t:only-child img,.rp-cls .cl .cf img,.rp-cls .cl .cf video{width:100%}
+}
