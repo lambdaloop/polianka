@@ -40,7 +40,7 @@ defmodule Polianka.Session.Server do
   alias Polianka.Jcode.{Conn, Daemon}
 
   @vsn 6
-  @connect_ms 30_000
+  @connect_ms 120_000
   @git_timeout_ms 2_000
   # per-role heap cap in words (8 bytes): a runaway session is killed (and
   # counted by its budget) instead of taking the node down
@@ -59,7 +59,7 @@ defmodule Polianka.Session.Server do
     defstruct vsn: 6, id: nil, home: nil, run: nil, cwd: nil, jcode_bin: nil, policy: %{}, git: "git",
               client: nil, conn: nil, jsid: nil, info: %{}, task: nil, subs: %{}, accept_q: :queue.new(),
               follow_ups: :queue.new(), pending_tools: nil, ask: nil, text: [], events: 0, turns: 0,
-              daemon_fails: 0, why: nil, connect_ms: 30_000, owner_token: nil, topic: nil,
+              daemon_fails: 0, why: nil, connect_ms: 120_000, owner_token: nil, topic: nil,
               link: Polianka.EdgeLink.Client, published: 0, dropped: 0, backoff_ms: 0,
               bg: MapSet.new(), swaps: 0, bin_check_ms: 5_000, role: nil, tool_ctx: nil, tool_tasks: %{}, adopted: false,
               sandbox: nil, tool_in: %{}
