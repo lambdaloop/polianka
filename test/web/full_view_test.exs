@@ -65,9 +65,10 @@ defmodule PoliankaWeb.FullViewTest do
     refute html =~ ~s(<details class="mdx" open)
     assert html =~ "Why the scorer drifts" and html =~ "420 words" and html =~ ~s(data-src="/frag/md/#{sha}")
     assert html =~ ~s(id="mdx-r1-bbbbbbbbbbbb") and html =~ ~s(href="/md/#{sha}")
-    # a .md file posted without kind markdown folds too; other text files stay links
+    # a .md file posted without kind markdown folds too; other text files fold through /frag/text, binaries stay links
     assert Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: %{"blob" => sha, "name" => "plan.md"}) =~ "mdx-title\">plan<"
-    refute Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: %{"blob" => sha, "name" => "run.log"}) =~ "mdx"
+    assert Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: %{"blob" => sha, "name" => "run.log"}) =~ "/frag/text/#{sha}?name=run.log"
+    refute Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: %{"blob" => sha, "name" => "m.npz"}) =~ "mdx"
   end
 
   test "row 98: action ask splits allow-once buttons from an Always allow row of standing grants" do
@@ -97,5 +98,49 @@ defmodule PoliankaWeb.FullViewTest do
     assert [a, b] = posts
     refute Map.has_key?(a, "to_topic")
     assert b["to_topic"] == true
+  end
+
+  describe "text attachments (logs, CSV, JSON, HTML) render inline in a fold" do
+    setup do
+      Application.put_env(:polianka, :blob_store, Fixtures.store())
+      on_exit(fn -> Application.delete_env(:polianka, :blob_store) end)
+      :ok
+    end
+
+    test "/frag/text/:sha renders by kind: log monospace, CSV a table, JSON pretty, HTML sandboxed" do
+      {:ok, log} = Blobs.put("step 1 <ok>\nstep 2 done\n", store: Fixtures.store(), mime: "text/plain")
+      r = get("/frag/text/#{log}?name=stdout.txt")
+      assert r.status == 200 and r.resp_body =~ ~s(<pre class="txt-pre">) and r.resp_body =~ "step 1 &lt;ok&gt;"
+      {:ok, csv} = Blobs.put("k,score\n5,\"0.4,1\"\n6,0.38\n", store: Fixtures.store(), mime: "text/csv")
+      r = get("/frag/text/#{csv}?name=scores.csv")
+      assert r.resp_body =~ "<th>score</th>" and r.resp_body =~ "<td>0.4,1</td>" and r.resp_body =~ "<td>0.38</td>"
+      {:ok, js} = Blobs.put(~s({"a":1,"b":[2]}), store: Fixtures.store(), mime: "application/json")
+      assert get("/frag/text/#{js}?name=m.json").resp_body =~ "&quot;a&quot;: 1"
+      {:ok, h} = Blobs.put("<script>alert(1)</script><p>hi</p>", store: Fixtures.store(), mime: "text/html")
+      r = get("/frag/text/#{h}?name=page.html")
+      assert r.resp_body =~ ~s(<iframe class="txt-html" sandbox="") and not (r.resp_body =~ "<script>")
+      {:ok, md} = Blobs.put("# T\n\n**b**", store: Fixtures.store(), mime: "text/markdown")
+      assert get("/frag/text/#{md}?name=n.md").resp_body =~ "<strong>b</strong>"
+      {:ok, bin} = Blobs.put(<<0, 1, 2, 255, 0>>, store: Fixtures.store(), mime: "application/octet-stream")
+      assert get("/frag/text/#{bin}?name=x.log").status == 415
+      assert get("/frag/text/zz").status == 404
+      assert get("/frag/text/#{String.duplicate("0", 64)}?name=a.log").status == 404
+    end
+
+    test "a .log attachment is a fold loading /frag/text; a short solo one opens inline as the card body" do
+      sha = String.duplicate("c", 64)
+      a = %{"blob" => "sha256:" <> sha, "name" => "stdout.txt", "caption" => "check output", "bytes" => 1200, "mime" => "text/plain"}
+      html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: a, key: "p1")
+      assert html =~ ~s(<details class="mdx") and html =~ ~s(data-src="/frag/text/#{sha}?name=stdout.txt")
+      assert html =~ "check output" and html =~ "1 KB"
+      refute html =~ ~s(class="f-doc")
+      refute html =~ " open"
+      html = Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: a, key: "p1", solo: true)
+      assert html =~ ~s(<details class="mdx inl") and html =~ " open"
+      long = Map.put(a, "bytes", 90_000)
+      refute Phoenix.LiveViewTest.render_component(&PoliankaWeb.ReportLive.Components.doc/1, a: long, key: "p1", solo: true) =~ " open"
+      assert PoliankaWeb.ReportLive.Components.solo_doc?(%{docs: [a], figures: [], tables: []})
+      refute PoliankaWeb.ReportLive.Components.solo_doc?(%{docs: [a], figures: [%{}], tables: []})
+    end
   end
 end

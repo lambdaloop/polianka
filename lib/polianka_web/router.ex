@@ -91,6 +91,7 @@ defmodule PoliankaWeb.Router do
     get "/blob/:sha/d/:kind", BlobController, :derivative
     get "/md/:sha", FullViewController, :md
     get "/frag/md/:sha", FullViewController, :md_frag
+    get "/frag/text/:sha", FullViewController, :text_frag
     get "/frag/toolcall/:nid/*eid", FullViewController, :toolcall
     get "/frag/toolcard/:nid/*eid", ToolCardController, :show
     live_dashboard "/dashboard", metrics: Polianka.Telemetry

@@ -341,7 +341,10 @@
 })();
 
 // Folded .md blocks on cards (details.mdx[data-src]): load the rendered text the first time one opens.
-document.addEventListener('toggle',function(e){var d=e.target;if(!d.matches||!d.matches('details.mdx[data-src]')||!d.open||d.dataset.loaded)return;d.dataset.loaded='1';var b=d.querySelector('.mdx-body');fetch(d.dataset.src).then(function(r){if(!r.ok)throw r.status;return r.text()}).then(function(h){if(b)b.innerHTML=h}).catch(function(){d.dataset.loaded='';if(b)b.innerHTML='<span class="small muted">not uploaded yet</span>'})},true);
+function mdxLoad(d){if(!d.open||d.dataset.loaded)return;d.dataset.loaded='1';var b=d.querySelector('.mdx-body');fetch(d.dataset.src).then(function(r){if(!r.ok)throw r.status;return r.text()}).then(function(h){if(b)b.innerHTML=h}).catch(function(s){d.dataset.loaded='';if(b)b.innerHTML='<span class="small muted">'+(s===415?'binary file: use Download':'not uploaded yet')+'</span>'})}
+document.addEventListener('toggle',function(e){var d=e.target;if(d.matches&&d.matches('details.mdx[data-src]'))mdxLoad(d)},true);
+// short text attachments render already open (inline body): load them as they appear
+(function(){function scan(){document.querySelectorAll('details.mdx[data-src][open]:not([data-loaded])').forEach(mdxLoad)}var t=null;new MutationObserver(function(){if(t)return;t=setTimeout(function(){t=null;scan()},50)}).observe(document.documentElement,{childList:true,subtree:true});document.addEventListener('DOMContentLoaded',scan);scan()})();
 document.addEventListener('click',function(e){var c=e.target.closest&&e.target.closest('[data-mdclose]');if(!c)return;var d=c.closest('details');if(d){d.open=false;d.scrollIntoView({block:'nearest'})}});
 
 // thinking rows: the Haiku one-line summary arrives after the row rendered (ThinkSum)
