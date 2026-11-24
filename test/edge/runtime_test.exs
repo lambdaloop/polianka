@@ -224,7 +224,7 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:fake, {:request, "dm1", %{req: "set_reasoning_effort", effort: "medium"}}}, 2_000
   end
 
-  test "a spawn without thinking runs the home's anthropic_reasoning_effort and a child its parent's", c do
+  test "a spawn without thinking runs the home's anthropic_reasoning_effort, a child too (not its parent's)", c do
     home = Path.join(c.root, "home")
     File.mkdir_p!(home)
     File.write!(Path.join(home, "config.toml"), "[provider]\ndefault_provider = \"claude\"\ndefault_model = \"claude-sonnet-5-5\"\nanthropic_reasoning_effort = \"high\"\n")
@@ -233,15 +233,24 @@ defmodule Polianka.Edge.RuntimeTest do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("de1", %{"spawn" => nil, "model" => "anthropic/claude-opus-5", "thinking" => "xhigh"}))
     Runtime.handle(rt, spawn_cmd("de2", %{"spawn" => nil, "parent" => "de1"}))
-    assert_receive {:pub, "de2", "t1", %{"type" => "session.status", "payload" => %{"model" => "anthropic/claude-opus-5", "thinking" => "xhigh"}}}
-    assert_receive {:fake, {:request, "de2", %{req: "set_reasoning_effort", effort: "xhigh"}}}, 2_000
+    assert_receive {:pub, "de2", "t1", %{"type" => "session.status", "payload" => %{"model" => "claude/claude-sonnet-5-5", "thinking" => "high"}}}
+    assert_receive {:fake, {:request, "de2", %{req: "set_reasoning_effort", effort: "high"}}}, 2_000
   end
 
-  test "a child spawned without a model plans its parent's model", c do
+  test "a child spawned without a model gets the default, not its parent's model", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("pm1", %{"spawn" => nil, "model" => "anthropic/claude-opus-5"}))
     Runtime.handle(rt, spawn_cmd("km1", %{"spawn" => nil, "parent" => "pm1"}))
-    assert_receive {:pub, "km1", "t1", %{"type" => "session.status", "payload" => %{"model" => "anthropic/claude-opus-5"}}}
+    assert_receive {:pub, "km1", "t1", %{"type" => "session.status", "payload" => %{"model" => model}}}
+    refute model == "anthropic/claude-opus-5"
+  end
+
+  test "with no config anywhere the default is Haiku 5.5 at xhigh", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("hx1", %{"spawn" => nil}))
+    assert_receive {:pub, "hx1", "t1", %{"type" => "session.status", "payload" => %{"model" => "claude/claude-haiku-5-5", "thinking" => "xhigh"}}}
+    assert_receive {:fake, {:request, "hx1", %{req: "set_model", model: "claude:claude-haiku-5-5"}}}, 2_000
+    assert_receive {:fake, {:request, "hx1", %{req: "set_reasoning_effort", effort: "xhigh"}}}, 2_000
   end
 
   test "a model switch for a session that is not running is recorded for its next start and shown at once", c do

@@ -2278,28 +2278,27 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  # Lili's agreed default for a session started without a model (ledger: Sonnet 5.5 high)
-  @default_model "claude/claude-sonnet-5-5"
-  @default_thinking "high"
+  # Lili's agreed default for a session started without a model (ledger 2026-11-24 21:32Z: Haiku 5.5 xhigh)
+  @default_model "claude/claude-haiku-5-5"
+  @default_thinking "xhigh"
 
   @doc false
-  # the model a spawn without one will run: its parent's, else the `[provider] default_model` of the jcode home
+  # the model a spawn without one will run: the `[provider] default_model` of Lili's jcode config, else of the home,
+  # else Haiku 5.5. A parent's model is not inherited: a manager on Opus must not make every child Opus.
   def planned_model(st, s) do
-    par = s["parent"] && st.sessions[s["parent"]]
     mgr = adopted_manager(st, s["topic"])
     home = s["home"] || (mgr && mgr["home"]) || edge_home(st)
-    blank_nil((par && par["model"])) || config_default_model(user_jcode_home()) || config_default_model(home) || @default_model
+    config_default_model(user_jcode_home()) || config_default_model(home) || @default_model
   rescue
     _ -> nil
   end
 
   @doc false
-  # the thinking a spawn without one runs: its parent's, else `anthropic_reasoning_effort` of Lili's config, else the home's
+  # the thinking a spawn without one runs: `anthropic_reasoning_effort` of Lili's config, else the home's, else xhigh (not the parent's)
   def planned_thinking(st, s) do
-    par = s["parent"] && st.sessions[s["parent"]]
     mgr = adopted_manager(st, s["topic"])
     home = s["home"] || (mgr && mgr["home"]) || edge_home(st)
-    blank_nil((par && par["thinking"])) || config_default_effort(user_jcode_home()) || config_default_effort(home) || @default_thinking
+    config_default_effort(user_jcode_home()) || config_default_effort(home) || @default_thinking
   rescue
     _ -> nil
   end
