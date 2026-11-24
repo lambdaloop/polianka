@@ -1,5 +1,5 @@
 defmodule PoliankaWeb.ClaimsChatTest do
-  # claims-only chunk D: the manager chat shows notes as muted lines, claims as one folded line, answer (key / milestone) claims as open cards
+  # claims-only chunk D: the manager chat shows notes as muted lines, claims as one folded line, answer (key) claims as open cards; a milestone is no kind (figure = claim, else note)
   use ExUnit.Case, async: true
   import Phoenix.LiveViewTest, only: [render_component: 2]
   alias PoliankaWeb.Read.Timeline
@@ -14,30 +14,32 @@ defmodule PoliankaWeb.ClaimsChatTest do
     ps = [post("note1", "fyi", "Checking the gap between runs", "2026-11-23T10:00:00Z", "more words"),
           post("fig1", "fyi", "Error halves with k=6", "2026-11-23T10:01:00Z"),
           post("plan1", "plan", "Plan: three runs", "2026-11-23T10:02:00Z"),
-          post("mile1", "milestone", "Landed the claims table", "2026-11-23T10:03:00Z")]
+          post("mile1", "milestone", "Landed the claims table", "2026-11-23T10:03:00Z"),
+          post("mile2", "milestone", "Cluster contact sheet", "2026-11-23T10:04:00Z")]
 
-    items = Model.chat_items(ps, [], [att("fig1")], if(root?, do: [all: true, notes: true], else: [only: "n1"]))
+    items = Model.chat_items(ps, [], [att("fig1"), att("mile2")], if(root?, do: [all: true, notes: true], else: [only: "n1"]))
     Timeline.build_cards("root", root?, %{asks: [], grants: [], sessions: [], items: items}, fn _ -> "hidra" end)
   end
 
   test "notes are muted lines; the figure post is a claim item" do
     cs = cards(true)
-    assert Enum.map(cs, &{&1._card, &1.row.id}) == [{:note, "note1"}, {:item, "fig1"}, {:note, "plan1"}, {:item, "mile1"}]
+    assert Enum.map(cs, &{&1._card, &1.row.id}) == [{:note, "note1"}, {:item, "fig1"}, {:note, "plan1"}, {:note, "mile1"}, {:item, "mile2"}]
   end
 
-  test "manager chat: the claim is one folded line, the milestone an open card; a note is a muted line" do
-    [note, fig, _, mile] = cards(true)
+  test "manager chat: a claim is one folded line, a milestone without evidence a muted note, with a figure a claim" do
+    [note, fig, _, mile, mile2] = cards(true)
     h = fn c -> render_component(&PoliankaWeb.SessionLive.Components.chat_card/1, id: "cc-" <> c.row.id, c: c) end
     assert h.(note) =~ "cline note"
     assert h.(note) =~ "Checking the gap"
     assert h.(fig) =~ "<details" and h.(fig) =~ "Error halves"
-    refute h.(mile) =~ "<details"
+    assert h.(mile) =~ "cline note" and h.(mile) =~ "Landed the claims table"
+    assert h.(mile2) =~ "<details" and h.(mile2) =~ "Cluster contact sheet"
   end
 
   test "session page keeps folding every claim card" do
-    [_, fig, _, mile] = cards(false)
+    [_, fig, _, _, mile2] = cards(false)
     h = fn c -> render_component(&PoliankaWeb.SessionLive.Components.chat_card/1, id: "cc-" <> c.row.id, c: c) end
-    assert h.(fig) =~ "<details" and h.(mile) =~ "<details"
+    assert h.(fig) =~ "<details" and h.(mile2) =~ "<details"
   end
 
   test "a narrowed or retracted claim adds a muted change line dated at that version" do

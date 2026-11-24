@@ -25,14 +25,13 @@ defmodule PoliankaWeb.ReportLive.Components do
 
   def lvl(%{kind: "result", key: k}), do: if(k, do: "Key result", else: "Result")
   def lvl(%{kind: "report"}), do: "Report"
-  def lvl(it), do: %{"milestone" => "Milestone", "plan" => "Plan", "scope_change" => "Scope change"}[it.level] || ""
+  def lvl(it), do: %{"plan" => "Plan", "scope_change" => "Scope change"}[it.level] || ""
   def lc(%{kind: "result"}), do: "res"
   def lc(%{kind: "report"}), do: "rep"
-  def lc(it), do: %{"milestone" => "ms", "plan" => "plan", "scope_change" => "plan"}[it.level] || ""
+  def lc(it), do: %{"plan" => "plan", "scope_change" => "plan"}[it.level] || ""
 
   def pass(_it, "all"), do: true
   def pass(it, "new"), do: it.new
-  def pass(it, "ms"), do: it.level == "milestone"
   def pass(it, "res"), do: it.kind == "result"
   def pass(it, "fig"), do: it.figures != []
   def pass(_, _), do: true
@@ -225,8 +224,8 @@ defmodule PoliankaWeb.ReportLive.Components do
 
   def card(assigns) do
     it = assigns.it
-    line = it.kind == "post" and it.figures == [] and it.tables == [] and it.level in ["fyi", "plan"]
-    hero = it.imgs != [] and (it.level == "milestone" or it.kind == "result") and it.tables == []
+    line = it.kind == "post" and it.figures == [] and it.tables == [] and it.level in ["fyi", "plan", "milestone"]
+    hero = it.imgs != [] and it.kind == "result" and it.tables == []
     assigns = assign(assigns, line: line, hero: hero, l: lvl(it))
 
     ~H"""
@@ -237,7 +236,7 @@ defmodule PoliankaWeb.ReportLive.Components do
     <div class="f-line" phx-click="pop" phx-value-id={@it.id} tabindex="0" role="button" title="Open the full card">{@it.takeaway}<button :if={@it.text not in [nil, ""]} type="button" class="f-x" phx-click="exp" phx-value-id={@it.id} aria-expanded={to_string(@exp)} title="Show the text here">›</button><time datetime={@it.at}>{hm(@it.at)}</time></div><div :if={@it.text not in [nil, ""]} class="f-txt open md" hidden={!@exp}>{Md.html(@it.text)}</div>
     <% else %>
     <PoliankaWeb.SessionLive.Components.fold id={"rf-#{@it.id}"} k={"card #{lc(@it)}#{if @it.key, do: " key"}"} icon={if @it.key, do: "★", else: "◆"} badge={@l} title={@it.takeaway} open={@exp}>
-    <div class={["f-card", @it.kind == "result" && "res", @it.key && "key", @it.level == "milestone" && "ms"]} phx-click="pop" phx-value-id={@it.id} title="Open the full card">
+    <div class={["f-card", @it.kind == "result" && "res", @it.key && "key"]} phx-click="pop" phx-value-id={@it.id} title="Open the full card">
     <%= cond do %>
     <% @hero -> %>
     <.kline it={@it} l={@l} /><div class="f-take">{@it.takeaway}</div><.carousel it={@it} /><div :if={@it.text not in [nil, ""]} class="f-txt md">{Md.html(@it.text)}</div><.mets it={@it} /><.foot it={@it} />
@@ -304,7 +303,7 @@ defmodule PoliankaWeb.ReportLive.Components do
   """
   def chat_item(assigns) do
     it = assigns.it
-    full = it[:full] == true or it.key or it.level == "milestone"
+    full = it[:full] == true or it.key
     assigns = assign(assigns, full: full, l: lvl(it), node: it[:node])
 
     ~H"""
@@ -313,7 +312,7 @@ defmodule PoliankaWeb.ReportLive.Components do
     <% @it.kind == "report" and @it.rep.reason in ["blocked", "errored"] -> %><.repalert it={@it} who={@from} />
     <% @it.kind == "report" -> %><.repline it={@it} who={@from} />
     <% @full -> %>
-    <div class={["f-card", @it.kind == "result" && "res", @it.key && "key", @it.level == "milestone" && "ms"]} phx-click="pop" phx-value-id={@it.id} title="Open the full card">
+    <div class={["f-card", @it.kind == "result" && "res", @it.key && "key"]} phx-click="pop" phx-value-id={@it.id} title="Open the full card">
     <.ci_head it={@it} l={@l} node={@node} from={@from} /><div class="f-take">{@it.takeaway}</div><.ci_body it={@it} />
     </div>
     <% true -> %>

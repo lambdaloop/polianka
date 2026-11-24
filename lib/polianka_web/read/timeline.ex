@@ -231,7 +231,7 @@ defmodule PoliankaWeb.Read.Timeline do
     reports = if root?, do: [], else: (case read.(:reported, [nid]) do {:ok, l} when is_list(l) -> l; _ -> [] end)
     posts = if reports == [] or root?, do: [], else: tab.("posts") ++ tab.("results")
 
-    # the manager chat shows every session's milestones and key results at their time; a session's own
+    # the manager chat shows every session's claims, notes and key results at their time; a session's own
     # page shows each of its posts and results as a card at its time
     items =
       if root?, do: PoliankaWeb.ReportLive.Model.chat_items(tab.("posts"), tab.("results"), tab.("attachments"), all: true, notes: true),
@@ -310,8 +310,8 @@ defmodule PoliankaWeb.Read.Timeline do
 
   def claim_change(_), do: nil
 
-  @doc "A post with no figure, table or file and no milestone level: a muted one-line note (claims-only mapping)."
-  def note?(it), do: it[:kind] == "post" and it[:level] != "milestone" and it[:key] != true and (it[:level] == "plan" or not PoliankaWeb.ReportLive.Model.evidence?(it))
+  @doc "A post with no figure, table, video or file (any level, old milestones included): a muted one-line note (claims-only mapping)."
+  def note?(it), do: it[:kind] == "post" and it[:key] != true and (it[:level] == "plan" or not PoliankaWeb.ReportLive.Model.evidence?(it))
 
   # consecutive updates of one kind (a run of hot-reloads) show as one line with the latest text and a count
   defp collapse_updates(cards) do

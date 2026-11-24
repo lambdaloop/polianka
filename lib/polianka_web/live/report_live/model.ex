@@ -516,7 +516,7 @@ defmodule PoliankaWeb.ReportLive.Model do
     rank = fn r -> if r["key"] in [true, 1] and r["status"] != "rejected", do: 0, else: 1 end
     srcs =
       Enum.map(Enum.sort_by(allres, rank), &{"res", &1["id"], &1["claim"], &1["figs"]}) ++
-        Enum.map(Enum.sort_by(posts, &if(&1["level"] in ~w(milestone plan scope_change), do: 0, else: 1)), &{"post", &1["id"], &1["takeaway"], &1["figs"]})
+        Enum.map(Enum.sort_by(posts, &if(&1["level"] in ~w(plan scope_change), do: 0, else: 1)), &{"post", &1["id"], &1["takeaway"], &1["figs"]})
 
     {figs, _} =
       Enum.reduce(srcs, {[], MapSet.new()}, fn {_k, _id, cap, fs}, acc ->
@@ -532,7 +532,7 @@ defmodule PoliankaWeb.ReportLive.Model do
 
   @doc """
   Cards for a chat, as feed items with `node` set. The topic manager chat (default): sessions'
-  milestone posts and key results (head of each supersede chain); fyi/plan posts stay out.
+  posts with an attachment (claims) and key results (head of each supersede chain); posts without evidence are notes (old milestones too) and show only with `notes: true`.
   `only: nid` (a session's own page): every post and result of that session.
   `all: true`: every result head of the topic (the Overview claims table).
   """
@@ -548,7 +548,7 @@ defmodule PoliankaWeb.ReportLive.Model do
     node = Map.new(posts_all ++ results_all, &{&1["id"], &1["node"]})
 
     ps =
-      for p <- posts_all, only != nil or opts[:notes] == true or p["level"] == "milestone", not MapSet.member?(res_posts, p["id"]) do
+      for p <- posts_all, only != nil or opts[:notes] == true or Map.get(att_by, p["id"], []) != [], not MapSet.member?(res_posts, p["id"]) do
         a = Map.get(att_by, p["id"], [])
         %{"id" => p["id"], "takeaway" => one(p["takeaway"]), "text" => String.trim(p["text"] || ""), "level" => p["level"],
           "created_at" => p["created_at"], "attachments" => a}

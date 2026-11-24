@@ -60,9 +60,10 @@ defmodule PoliankaWeb.ReportLiveTest do
     it = Enum.find(Model.build(raw(), "s1").cl, &(&1.id == "p1"))
     assigns = %{it: it}
     html = rendered_to_string(~H"<Components.card it={@it} />")
-    assert html =~ "p-car" and refute_hero(html) and html =~ "/d/thumb480" and html =~ "Milestone" and html =~ "body"
+    assert html =~ "p-car" and refute_hero(html) and html =~ "/d/thumb480" and refute_milestone(html) and html =~ "body"
   end
 
+  defp refute_milestone(html), do: not (html =~ "Milestone")
   defp refute_hero(html), do: not (html =~ "f-hero")
 
   test "layout caps cards and sends the rest to the sheet" do
