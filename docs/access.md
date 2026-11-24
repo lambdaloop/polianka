@@ -1,0 +1,44 @@
+# Access v2: bounds once per topic, one record, no expiry
+
+Design: access-redesign (revised), built by access-v2. The rule: granted access is the only rule,
+no hidden exceptions; the fewest cards, and only irreversible things reach Lili.
+
+## The six rules and where they live
+
+| Rule | What | Code |
+|---|---|---|
+| 1 Launch with the topic's bounds | Write sessions (build, ops, studio) start with every write grant of their topic: project roots, the topic folder, granted data dirs (no delete), their worktree and git metadata. Research and audit stay read-only plus scratch. Nothing inside the bounds is ever requested, so there is no card and no restart. | `Polianka.Access.Bounds` (`launch_access/6`), called from `Edge.Runtime.sandbox/4` |
+| 2 One grants table, no expiry | Roots, broker/action/jobs grants and the manager delegation are rows of one topic table, allowed until revoked. Every card's default option is "allow for this topic". One Access panel per topic (topic settings, not per session) lists and revokes. | `Polianka.Access.Table`, `Broker.Glue.broker_grants/2`, `TopicSettingsLive` `#access` |
+| 3 Bounds at topic start | The first Start card proposes the topic folder, repos, data dirs named in the task; approving it saves them as project roots. Later spawns are inside the bounds and card-less. | `Bounds.proposed/2`, `Tools.first_start_bounds/3`, `Edge.Runtime.save_first_bounds/3`, `ProjectRoots.suggestion/2` |
+| 4 One readable record | `hub_access` returns the enforced record (writable, read-only overlays, masked, network, routes). The prompt line is rendered from the same record. `hub_access_request` judges against it: covered, granted, card raised, or "use this route" with the exact call. Paths are canonical (symlink spellings) and relative entries resolve against the session cwd. | `Access.view/1`, `Access.line/1`, `Access.routes/1`, `Access.Judge`, `Access.canon/2`, `Sandbox.bind_of/4` |
+| 5 Secrets masked, jobs a route | Credentials stay masked. Cluster jobs go through the broker. A jobs grant is `host: program ...` (`login2: bsub bjobs bkill bpeek`) or `*` and runs at once with no card. `hub_watch` job checks run hub-side. The broker mounts the real /dev, so GPUs work. | `Broker.jobs_match?/3`, `Glue.jobs_grants/3`, `Watches.Core`, `Watches.Watch`, `Access.job_patterns/1` |
+| 6 Launch self-test | At launch the hub probes each writable path, /dev/shm, /proc/self, tmp and a git commit in the worktree. A failure is a hub bug reported to the manager, never to the session as "ask for access". | `Polianka.Sandbox.SelfTest`, `Jcode.Daemon.launch/1` |
+
+## Sandbox facts behind the GPU and multiprocessing fix
+
+- Landlock denied writes to `/proc/self`, so CUDA could not name its threads (error 304). `polianka-exec`
+  now has a `P_PROC` profile (read, write file, truncate, ioctl) for `/proc`.
+- `/dev/shm` is a private tmpfs per session with full rights, so `multiprocessing` semaphores work.
+- `hub_run_approved` ran with an empty /dev; it now binds the real /dev (GPUs visible).
+- `priv/bin/polianka-exec` is built by `make -C native/polianka_exec` (scripts/deploy.sh runs it).
+
+## What still reaches Lili
+
+New topic bounds (one card at the first Start), grants outside the bounds (one card, kept for the topic),
+deleting or overwriting data the session did not create, publish / push / upload / deploys, and
+outside-sandbox commands with no matching grant. An unanswered cluster-jobs card goes ahead after 10 minutes.
+
+## Migration
+
+Nothing is rewritten: old grants keep working. Expiry is ignored when reading grants (an expired
+24 h grant is in force again, so no approval Lili gave is lost), legacy "topic24" answers are accepted,
+and old project roots, delegations and access records are the rows of the table.
+
+## Cases that need no card but were in the 24 h table
+
+- 19: `var/tmp` is not writable. Use `$TMPDIR` (private /tmp per session); shared /tmp is not a write target.
+- 20: `cp -p` fails because Landlock does not grant chown/utime on files copied from outside. Use `cp` without `-p` (or `cp --preserve=mode`).
+- 24: deleting an empty directory the session created: Landlock `--nodelete` returns EACCES inside the sandbox
+  and nothing is raised as a card (the old guard card is gone).
+- 12: a periodic audit with no suspect sessions saves its guard patch and logs; it no longer raises a card.
+- 10, 15, 17 (duplicate Start cards) and 22, 23 (not access) are out of scope here.
