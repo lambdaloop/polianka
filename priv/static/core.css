@@ -3047,3 +3047,24 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
 .rp-notes .nt-update .nt-x{font-family:var(--mono,ui-monospace,monospace);font-size:12px}
 .rp-notes .nt-t{white-space:nowrap}
 @media (max-width:760px){.rp-notes .nt-row{grid-template-columns:1fr;gap:0}}
+
+/* composer status line (only while the agent works) and the queued After-turn chip, above the box */
+.composer .cstat{display:flex;align-items:center;gap:0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:var(--fs-xs);color:var(--muted);padding:0 2px 4px;line-height:18px}
+.composer .cstat b{color:var(--fg);font-weight:var(--fw-strong)}
+.composer .cstat .cs-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--green,#2a2);margin-right:6px;animation:cs-pulse 1.6s ease-in-out infinite}
+.composer .cstat .cs-keys{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.composer .cstat kbd{font:inherit;font-size:.95em;padding:0 3px;border:1px solid var(--line-2);border-radius:3px;background:var(--surface-2)}
+@keyframes cs-pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.composer .cstat .cs-dot{animation:none}}
+.composer .cqueue{display:flex;align-items:center;gap:6px;max-width:100%;margin:0 0 6px;padding:2px 4px 2px 8px;border:1px dashed var(--line-2);border-radius:99px;font-size:var(--fs-sm);color:var(--muted);width:fit-content}
+.composer .cqueue .cq-k{flex:none;font-weight:var(--fw-strong);color:var(--fg)}
+.composer .cqueue .cq-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.composer .cqueue .cq-n{flex:none}
+.composer .cqueue .btn{flex:none}
+@media (max-width:640px){
+  .composer .cstat .cs-keys{display:none}
+  :is(.qchat,.sessmain) .composer .box .bar{flex-wrap:nowrap}
+  :is(.qchat,.sessmain) .composer .box .bar .cmode{gap:6px;padding-left:0}
+  :is(.qchat,.sessmain) .composer .box .bar .btn{padding:0 10px}
+  :is(.qchat,.sessmain) .composer .box .bar .btn.primary{min-width:64px;margin-left:0}
+}

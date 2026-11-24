@@ -28,7 +28,9 @@
       var touch = window.matchMedia && matchMedia("(hover: none) and (pointer: coarse)").matches;
       this.el.addEventListener("keydown", function (ev) {
         if (ev.key === "Enter" && ev.target === self.ta && !(ev.isComposing || ev.keyCode === 229)) {
-          var mod = ev.ctrlKey || ev.metaKey;
+          var mod = ev.ctrlKey || ev.metaKey, later = ev.altKey && !ev.shiftKey && self.el.querySelector("[data-later]");
+          // while the agent works Alt/⌥+Enter queues the message for after the turn (the After turn button)
+          if (later) { ev.preventDefault(); if (self.ta.value.trim()) later.click(); return; }
           if (mod || (!ev.shiftKey && !ev.altKey && !touch)) {
             ev.preventDefault();
             self.submit();
@@ -63,6 +65,13 @@
       this.handleEvent("send_failed", function (p) {
         if (key !== "draft:" + p.nid) return;
         self.revert(p.idem);
+      });
+      // the queued chip's Edit: its text comes back into the box (before what is typed there)
+      this.handleEvent("edit_draft", function (p) {
+        if (key !== "draft:" + p.nid) return;
+        var cur = self.ta.value;
+        self.ta.value = cur ? p.text + "\n" + cur : p.text; self.grow(); self.ta.focus();
+        try { localStorage.setItem(key, self.ta.value); } catch (e) {}
       });
       this.handleEvent("pend_done", function (p) {
         if (key !== "draft:" + p.nid) return;
@@ -206,6 +215,23 @@
     kids.forEach(function (n) { if (n.classList && n.classList.contains("sf-hide") && sfKind(n) === null) n.classList.remove("sf-hide"); });
   }
   window.plkStepFold = stepFold;
+  // The composer status line's "· 3 min": counts from when this browser first saw the turn working
+  // (sessionStorage per session, so a reload keeps the count); the key letter is ⌥ on a Mac.
+  Hooks.Elapsed = {
+    mounted: function () {
+      var self = this, k = this.el.dataset.key, t0 = +sessionStorage.getItem(k) || 0;
+      if (!t0) { t0 = Date.now(); try { sessionStorage.setItem(k, t0); } catch (e) {} }
+      this.t0 = t0;
+      this.tick(); this.iv = setInterval(function () { self.tick(); }, 15000);
+    },
+    updated: function () { this.tick(); },
+    tick: function () {
+      if (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) this.el.querySelectorAll("[data-alt]").forEach(function (n) { n.textContent = "⌥"; });
+      var m = Math.floor((Date.now() - this.t0) / 60000), e = this.el.querySelector("[data-elapsed]");
+      if (e) e.textContent = m < 1 ? " · just now" : " · " + m + " min";
+    },
+    destroyed: function () { clearInterval(this.iv); try { sessionStorage.removeItem(this.el.dataset.key); } catch (e) {} }
+  };
   Hooks.TxStick = {
     mounted: function () {
       var self = this;

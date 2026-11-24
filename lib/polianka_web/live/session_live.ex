@@ -771,6 +771,25 @@ defmodule PoliankaWeb.SessionLive do
 
   def handle_event("restore_pending", _p, socket), do: {:noreply, socket}
 
+  # the queued-message chip's Edit: drop the session's queue and put its text back in the box
+  def handle_event("edit_queued", _p, socket) do
+    case queued(socket.assigns[:pending]) do
+      [] -> {:noreply, socket}
+      q ->
+        case Data.act(:clear_queue, [socket.assigns.nid]) do
+          {:ok, _} ->
+            idems = Enum.map(q, & &1.idem)
+            socket = Enum.reduce(idems, socket, &stream_delete_by_dom_id(&2, :entries, pend_dom(&1)))
+            {:noreply,
+             socket
+             |> assign(pending: Enum.reject(socket.assigns.pending, &(&1.idem in idems)))
+             |> push_event("pend_done", %{nid: socket.assigns.nid, idems: idems})
+             |> push_event("edit_draft", %{nid: socket.assigns.nid, text: Enum.map_join(q, "\n\n", & &1.text)})}
+          {:error, r} -> {:noreply, assign(socket, send_error: "Could not take the queued message back (#{fmt(r)}).")}
+        end
+    end
+  end
+
   def handle_event("abort", _p, socket) do
     case Data.act(:abort, [socket.assigns.nid]) do
       {:ok, _} -> {:noreply, socket}
@@ -1153,6 +1172,7 @@ defmodule PoliankaWeb.SessionLive do
           <div class="composer">
             <form id={"composer-#{@nid}"} phx-submit="send" phx-hook="Draft" data-draft={"draft:#{@nid}"}>
               <input type="hidden" name="idem" value="" data-idem />
+              <.composer_status s={@s} queued={queued(@pending)} />
               <div class="box">
                 <label class="sr-only" for={"msg-#{@nid}"}>Message {g(@s, :name)}</label>
                 <textarea id={"msg-#{@nid}"} name="text" rows="1" phx-update="ignore" data-submit data-grow
@@ -1162,7 +1182,6 @@ defmodule PoliankaWeb.SessionLive do
                   <.live_component :if={@mp} module={@mp} id={"mp-#{@nid}"} form={"mpf-#{@nid}"} node={@s} read={@read} actions={@actions} />
                   <span :if={!@mp} class="chip model" id={"msum-#{@nid}"}><span class="mfull">{model_label(@s)} ▾</span></span>
                   <label class="attach" title="attach files or images"><PoliankaWeb.Sidebar.icon name="clip" /><span class="hide-phone">Attach</span><input type="file" multiple hidden data-attach /></label><span class="attached" id={"attached-#{@nid}"} phx-update="ignore"></span>
-                  <.cache_hit us={@cache_us} nid={@nid} />
                   <.ctx_usage s={@s} nid={@nid} />
                   <.composer_mode s={@s} />
                 </div>
@@ -1362,22 +1381,11 @@ defmodule PoliankaWeb.SessionLive do
     end
   end
 
-  attr :us, :map, required: true
-  attr :nid, :string, required: true
-
-  defp cache_hit(assigns) do
-    case cache_stat(assigns.us) do
-      nil -> ~H""
-      c ->
-        assigns = assign(assigns, c: c, level: if(c.pct < 50, do: " low", else: ""))
-
-        ~H"""
-        <span class={"cachehit#{@level}"} id={"cache-#{@nid}"}
-          title={"Prompt cache hit. Last request: #{grp(@c.read)} of #{grp(@c.prompt)} input tokens from cache (#{@c.pct}%). Last #{@c.n} requests: #{grp(@c.all_read)} of #{grp(@c.all_prompt)} (#{@c.all_pct}%)."}>
-          <span class="hide-phone">cache </span>{@c.pct}%
-        </span>
-        """
-    end
+  @doc false
+  # follow-ups sent with After turn that the transcript doesn't show yet (cleared when their row lands)
+  def queued(pending) do
+    for p <- List.wrap(pending), p[:mode] == :follow_up, is_binary(p[:text]), p[:text] != "",
+        pend_state(p) in [:sending, :queued, :delivered], do: p
   end
 
   defp kfmt(n) when n >= 1_000_000, do: trim0(n / 1_000_000) <> "M"
