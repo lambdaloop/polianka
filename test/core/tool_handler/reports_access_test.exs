@@ -238,14 +238,14 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
       assert inspect(r) =~ "why"
       refute call(h, 5, "hub_access_request", %{"add" => %{"upload" => %{"hosts" => ["x.org"]}}, "why" => "w"}, kid)["ok"]
       r = call(h, 4, "hub_access_request", %{"network" => "on", "why" => "w"}, kid)
-      assert r["text"] =~ "Already within your access"
+      assert r["text"] =~ "Already allowed, nothing to request"
     end
 
     test "TS 03b5f97: asking for commits it already has tells the manager once and stops the session on repeat", %{h: h} do
       kid = spawn_kid(h, 1, %{"name" => "kid", "mode" => "build"})
       drain([])
       r = call(h, 2, "hub_access_request", %{"commit" => true, "why" => "git commit: Read-only file system"}, kid)
-      assert r["text"] =~ "Commits are already allowed"
+      assert r["text"] =~ "Already allowed, nothing to request: commits: allowed"
       assert r["text"] =~ "sandbox blocked it"
       msgs = drain_all([])
       assert Enum.count(msgs, &(&1["session"] == @root and is_map(&1["rpc"]) and &1["rpc"]["message"] =~ "kid asked for commits")) == 1

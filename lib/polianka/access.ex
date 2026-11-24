@@ -84,8 +84,8 @@ defmodule Polianka.Access do
       w when w in [nil, true] -> List.wrap(cwd)
       w -> List.wrap(w)
     end
-    rw = for w <- write, is_binary(w), p = resolve(w, root), uniq: true, do: p
-    data = for w <- List.wrap(acc["data_write"]), is_binary(w), p = resolve(w, root), uniq: true, do: p
+    rw = for w <- write, is_binary(w), p = resolve(w, root, cwd), uniq: true, do: p
+    data = for w <- List.wrap(acc["data_write"]), is_binary(w), p = resolve(w, root, cwd), uniq: true, do: p
 
     rec(Map.put(acc, "write", write), %{
       "source" => source, "profile" => nil, "rw" => rw, "nodelete" => data -- rw, "tmp" => nil, "host" => [],
@@ -123,14 +123,32 @@ defmodule Polianka.Access do
   defp net(n) when is_binary(n), do: (if Map.has_key?(@net_rank, n), do: n, else: "on")
   defp net(_), do: "on"
 
-  defp resolve(entry, root) do
+  # a relative entry is relative to the session's working dir (`cwd`, else `root`); `**` is the root
+  defp resolve(entry, root, cwd) do
+    base = cwd || root
     abs = cond do
       String.starts_with?(entry, "/") -> entry
-      entry in ["**", ".", ""] -> root
-      root == nil -> nil
-      true -> Path.join(root, entry)
+      entry == "**" -> root
+      entry in [".", ""] -> base
+      base == nil -> nil
+      true -> Path.join(base, entry)
     end
     abs && static_prefix(Path.expand(abs))
+  end
+
+  @doc """
+  One spelling of a path entry: absolute, relative entries against `cwd`, a glob reduced to its
+  folder, and symlinks resolved (a /home path and its /groups target are the same folder).
+  """
+  def canon(entry, cwd) when is_binary(entry) do
+    case resolve(entry, cwd, cwd) do
+      nil -> nil
+      p ->
+        case Polianka.PathSafe.realpath_loose(p) do
+          {:ok, r} -> r
+          _ -> p
+        end
+    end
   end
 
   defp static_prefix(p) do
@@ -317,9 +335,42 @@ defmodule Polianka.Access do
         if(t = tmp_host(r), do: ["/tmp private (#{t})"], else: []) ++
         if(r["commit"], do: ["commits"], else: []) ++
         ["network #{r["network"]}", if(r["jobs"], do: "jobs on", else: "jobs off"),
-         if(r["confirm_deletes"], do: "deletes ask Lili", else: "deletes no ask")],
+         if(r["confirm_deletes"], do: "deletes ask Lili", else: "deletes no ask")] ++
+        if((r["masked"] || []) != [], do: ["secrets masked (#{length(r["masked"])})"], else: []) ++
+        ["commands outside the sandbox: hub_run_approved", "full record: hub_access"],
       " · "
     )
+  end
+
+  @doc """
+  The routes for what the sandbox cannot do itself: each is a name, what it is for and the exact
+  call. A request for something a route covers is answered with the route, not with a card.
+  """
+  def routes(r) do
+    hosts = r["job_hosts"] || []
+    [
+      %{"name" => "commands outside the sandbox", "for" => "cluster jobs (bsub, bjobs, bkill), push, upload, deploys, deleting data you did not create",
+        "call" => "hub_run_approved {argv: [\"bsub\", ...], cwd: \"/abs/dir\", class: \"jobs\"} (class: jobs, publish, upload or data_delete)",
+        "allowed_hosts" => hosts},
+      %{"name" => "job watch", "for" => "checking a running cluster job", "call" => "hub_watch {kind: \"job\", jobs: [\"<id>\"], host: \"<login host>\"} (runs hub-side, no access needed)"}
+    ]
+  end
+
+  @doc """
+  The one record a session reads (`hub_access`): what it may write, what is read-only or masked,
+  its network, and the routes for everything else. Same data the prompt line and the request
+  judge use.
+  """
+  def view(r) do
+    %{
+      "cwd" => r["cwd"], "root" => r["root"], "source" => r["source"],
+      "writable" => Enum.map(r["rw"] || [], &%{"path" => &1, "delete" => true}) ++
+                    Enum.map(r["nodelete"] || [], &%{"path" => &1, "delete" => false}),
+      "tmp" => tmp_host(r), "read_only" => r["ro"] || [], "masked" => r["masked"] || [],
+      "network" => r["network"], "commit" => r["commit"] == true, "jobs" => r["jobs"] == true,
+      "job_hosts" => r["job_hosts"] || [], "confirm_deletes" => r["confirm_deletes"] == true,
+      "routes" => routes(r), "line" => line(r)
+    }
   end
 
   # ------------------------------------------------------------------ publish

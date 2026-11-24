@@ -57,11 +57,12 @@ defmodule Polianka.Sandbox do
   end
 
   @doc "Bind target of one write entry: a glob's static prefix; an existing path itself, a missing one its parent."
-  def bind_of(entry, repo, fs) do
+  def bind_of(entry, repo, fs, cwd \\ nil) do
+    # a relative entry is relative to the session's working dir (its worktree), `**` is the repo
     abs = cond do
       String.starts_with?(entry, "/") -> entry
       entry == "**" -> repo
-      true -> Path.join(repo, entry)
+      true -> Path.join(cwd || repo, entry)
     end
     case Regex.run(~r/[*?\[{]/, abs, return: :index) do
       [{i, _}] ->
@@ -116,8 +117,8 @@ defmodule Polianka.Sandbox do
     home = realpath_loose(inp.home, fs)
     cwd = realpath_loose(inp.cwd, fs)
     writes =
-      for(w <- acc["write"], do: %{path: realpath_loose(bind_of(w, repo, fs), fs), kind: :write, entry: w, by: :agent, why: "write #{w}"}) ++
-      for(w <- acc["data_write"], do: %{path: realpath_loose(bind_of(w, repo, fs), fs), kind: :data_write, entry: w, by: :agent, why: "data_write #{w}"})
+      for(w <- acc["write"], do: %{path: realpath_loose(bind_of(w, repo, fs, cwd), fs), kind: :write, entry: w, by: :agent, why: "write #{w}"}) ++
+      for(w <- acc["data_write"], do: %{path: realpath_loose(bind_of(w, repo, fs, cwd), fs), kind: :data_write, entry: w, by: :agent, why: "data_write #{w}"})
     commit_repo = case Map.fetch(inp, :commit_repo) do
       :error -> repo
       {:ok, nil} -> nil
@@ -141,7 +142,6 @@ defmodule Polianka.Sandbox do
     host_rw = for f <- inp[:host_rw] || [], do: realpath_loose(f, fs)
     # Every session gets its private tmp at /tmp (Lili: "every session should have /tmp");
     # writable paths that live under the host /tmp are bound again on top of it.
-    _ = {repo, cwd}
     always =
       (if inp[:scratch_dir], do: [%{path: realpath_loose(inp.scratch_dir, fs), kind: :scratch, by: :agent, why: "its scratch folder"}], else: []) ++
       (if inp[:worktrees_dir], do: [%{path: realpath_loose(inp.worktrees_dir, fs), kind: :worktrees, by: :agent, why: "dev/worktrees (own worktrees writable without a restart)"}], else: []) ++
