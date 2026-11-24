@@ -4,7 +4,11 @@ defmodule PoliankaWeb.TopicLive.Threads do
   in order: the session its spawn `thread` names; its parent when that is not the manager; the earlier
   session whose name is the longest prefix of its own ("claim-card-b" follows "claim-card"); else the
   earlier session its task text names most often (names that more than 15% of the sessions mention are
-  too generic to link; at least 3 always count). A thread is a predecessor chain's root and everything that follows it.
+  too generic to link; at least 3 always count). A chain is a predecessor chain's root and everything that follows it.
+
+  Chains then merge into broad themes (fewer, larger threads): a chain joins the theme a session's spawn `thread`
+  names when that is not a session, the topic ledger's `thread` entry that lists one of its sessions
+  (`fields.sessions`), or whose `fields.match` regex matches its root's name or task. Unthemed chains stay threads.
   """
   import PoliankaWeb.HomeLive.Pages, only: [g: 2]
 
@@ -87,22 +91,56 @@ defmodule PoliankaWeb.TopicLive.Threads do
   Threads of a topic, last change first: `%{id, name, sessions (newest first), at, state}`. The manager is
   left out. `last` maps session id to its last change; `answer` maps session id to its latest answer line.
   """
-  def build(sessions, manager, last \\ %{}, answer \\ %{}) do
+  def build(sessions, manager, last \\ %{}, answer \\ %{}, themes \\ []) do
     sessions = Enum.filter(sessions, &is_map/1)
     p = preds(sessions, manager)
     by_id = Map.new(sessions, &{g(&1, :id), &1})
     root = fn id -> walk(id, p, MapSet.new()) end
+    keys = MapSet.new(sessions, &key/1)
+    at = fn s -> last[g(s, :id)] || g(s, :last_activity_at) || g(s, :created_at) || "" end
 
     sessions
     |> Enum.reject(&(g(&1, :id) == manager))
     |> Enum.group_by(&root.(g(&1, :id)))
-    |> Enum.map(fn {rid, ss} ->
-      at = fn s -> last[g(s, :id)] || g(s, :last_activity_at) || g(s, :created_at) || "" end
-      ss = Enum.sort_by(ss, at, :desc)
+    |> Enum.group_by(fn {rid, ss} -> theme_of(by_id[rid], ss, themes, keys) || {:chain, rid} end)
+    |> Enum.map(fn {k, chains} ->
+      ss = chains |> Enum.flat_map(&elem(&1, 1)) |> Enum.sort_by(at, :desc)
       ans = Enum.find_value(ss, &answer[g(&1, :id)])
-      %{id: rid, name: name(by_id[rid]), sessions: ss, at: at.(hd(ss)), answer: ans, state: state(ss)}
+      {id, nm} = case k do {:chain, rid} -> {rid, name(by_id[rid])}; t -> {"theme:" <> t, t} end
+      %{id: id, name: nm, theme: not match?({:chain, _}, k), sessions: ss,
+        link: g(hd(ss), :id), at: at.(hd(ss)), answer: ans, state: state(ss)}
     end)
     |> Enum.sort_by(& &1.at, :desc)
+  end
+
+  @doc """
+  Themes from topic ledger `thread` entries: `%{name, ids, match}` (name from `fields.name` or the text;
+  ids from `fields.sessions`; `fields.match` a case-insensitive regex). Retired or superseded entries drop out.
+  """
+  def themes(ledger) do
+    for e <- ledger, is_map(e), e["type"] == "thread", e["status"] in [nil, "active", "confirmed"],
+        f = fields(e["fields"]), nm = to_string(f["name"] || e["text"] || "") |> String.trim(), nm != "" do
+      re = with m when is_binary(m) and m != "" <- f["match"], {:ok, r} <- Regex.compile(m, "i"), do: r, else: (_ -> nil)
+      %{name: nm, ids: MapSet.new(List.wrap(f["sessions"])), match: re}
+    end
+  end
+
+  defp fields(f) when is_map(f), do: f
+  defp fields(f) when is_binary(f), do: (case JSON.decode(f) do {:ok, m} when is_map(m) -> m; _ -> %{} end)
+  defp fields(_), do: %{}
+
+  defp theme_of(root, ss, themes, keys) do
+    label =
+      Enum.find_value(ss, fn s ->
+        t = g(s, :thread)
+        if is_binary(t) and String.trim(t) != "" and not MapSet.member?(keys, String.downcase(String.trim(t))) and not String.starts_with?(t, "s_"), do: String.trim(t)
+      end)
+
+    named = label && Enum.find_value(themes, &(String.downcase(&1.name) == String.downcase(label) && &1.name))
+    listed = Enum.find_value(themes, fn t -> Enum.any?(ss, &MapSet.member?(t.ids, g(&1, :id))) && t.name end)
+    txt = if root, do: name(root) <> " " <> task(root), else: ""
+    matched = Enum.find_value(themes, &(&1.match && Regex.match?(&1.match, txt) && &1.name))
+    named || listed || label || matched
   end
 
   defp walk(id, p, seen) do

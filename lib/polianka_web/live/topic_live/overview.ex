@@ -48,8 +48,11 @@ defmodule PoliankaWeb.TopicLive.Overview do
 
     last = Map.new(stats, fn {id, st} -> {id, st.last} end) |> Map.reject(fn {_, v} -> is_nil(v) end)
     threads =
-      PoliankaWeb.TopicLive.Threads.build(sessions, raw[:manager], last, answer)
-      |> Enum.map(&Map.put(&1, :chips, chips(&1.sessions, dws)))
+      PoliankaWeb.TopicLive.Threads.build(sessions, raw[:manager], last, answer, PoliankaWeb.TopicLive.Threads.themes(raw[:themes] || []))
+      |> Enum.map(fn th ->
+        ids = MapSet.new(th.sessions, & &1["id"])
+        th |> Map.put(:chips, chips(th.sessions, dws)) |> Map.put(:claims, Enum.filter(claims, &(MapSet.member?(ids, &1.node) and &1.cl.state == "current")))
+      end)
 
     %{stats: stats, claims: claims, decisions: decisions(raw[:ledger] || [], names), stale: stale, threads: threads,
       waits: waits(raw[:inbox] || [], names)}

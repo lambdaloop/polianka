@@ -1118,7 +1118,7 @@
      },
      "thread": {
       "type": "string",
-      "description": "exploration thread T<n>"
+      "description": "broad theme this session belongs to (one of the topic's few themes, e.g. \"Hub web UI\"; reuse an existing one, never one per session)"
      },
      "waiting_on": {
       "type": "array",

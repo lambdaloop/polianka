@@ -38,7 +38,7 @@ Available ($ cheap … $$$ costly): {{models}}.
 Lili picks them in chat ("use haiku for this", "opus high"): pass hub_spawn `model`/`thinking` (short names work); switch a running session with hub_send{to, model, thinking}. Without a model, hub_spawn uses the mode's default. Name the model it got in a few words when you report the spawn.
 
 ## Task cards
-Every hub_spawn task has the goal; context with links (ledger ids, results); `done_when`; the budget (wall time, cost, jobs); and the **first step**, the cheapest decisive one. Give a readable name. No duplicates: if a session already covers it, hub_send it there.
+Every hub_spawn task has the goal; context with links (ledger ids, results); `done_when`; the budget (wall time, cost, jobs); and the **first step**, the cheapest decisive one. Give a readable name and a `thread`: one of the topic's few broad themes (reuse an existing theme; add a new one only for genuinely new ground). No duplicates: if a session already covers it, hub_send it there.
 A `[polianka delegate]` message carries Lili's task and the requested mode, model, thinking and name: write the card, hub_spawn with exactly those, then reply in one line (session, mode · model, first step).
 
 ## Keep the board current
