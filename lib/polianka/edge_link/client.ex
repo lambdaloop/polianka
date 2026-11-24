@@ -223,6 +223,8 @@ defmodule Polianka.EdgeLink.Client do
   def handle_info({:flush_delta, sid}, st), do: {:noreply, st |> flush_delta(sid) |> pump()}
 
   def handle_info({:cmd_done, id, r}, st) do
+    st = norm_run(st)
+
     case Enum.find(st.cmd_run, fn {_ref, {i, _pid, _node}} -> i == id end) do
       {ref, _} ->
         Process.demonitor(ref, [:flush])
@@ -231,10 +233,11 @@ defmodule Polianka.EdgeLink.Client do
     end
   end
 
-  def handle_info({:DOWN, ref, :process, _, why}, %{cmd_run: run} = st) when is_map_key(run, ref) do
-    {id, _pid, _node} = run[ref]
+  def handle_info({:DOWN, ref, :process, _, why}, %{cmd_run: run} = st) when (is_tuple(run) and elem(run, 2) == ref) or (is_map(run) and is_map_key(run, ref)) do
+    st = norm_run(st)
+    {id, _pid, _node} = st.cmd_run[ref]
     r = %{"status" => "failed", "result" => "handler exited: #{inspect(why)}"}
-    {:noreply, %{st | cmd_run: Map.delete(run, ref)} |> then(&cmd_finish(&1, id, r)) |> run_cmd() |> pump()}
+    {:noreply, %{st | cmd_run: Map.delete(st.cmd_run, ref)} |> then(&cmd_finish(&1, id, r)) |> run_cmd() |> pump()}
   end
 
   def handle_info(:connect, %{sock: nil} = st) do
@@ -502,7 +505,13 @@ defmodule Polianka.EdgeLink.Client do
   defp cmd_key(%{} = cmd), do: cmd["node"] || cmd["session"] || get_in(cmd, ["args", "session"]) || :global
   defp cmd_key(_), do: :global
 
+  # a hot-loaded client still holds the old state shape (nil, or one {id, pid, ref}): read it as the map
+  defp norm_run(%{cmd_run: run} = st) when is_map(run), do: st
+  defp norm_run(%{cmd_run: {id, pid, ref}} = st), do: %{st | cmd_run: %{ref => {id, pid, :global}}}
+  defp norm_run(st), do: %{st | cmd_run: %{}}
+
   defp run_cmd(st) do
+    st = norm_run(st)
     running = for {_, {_, _, k}} <- st.cmd_run, do: k
     case next_cmd(:queue.to_list(st.cmd_q), running, [], MapSet.new(), false) do
       nil -> st
