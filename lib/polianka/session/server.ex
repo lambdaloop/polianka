@@ -1869,6 +1869,13 @@ defmodule Polianka.Session.Server do
   # tool_start/tool_done carry: it never gets a tool_done, so it is marked sdk and not counted in flight
   defp note_tool(d, %{"ev" => "tool_call", "call_id" => c, "name" => n} = ev) when is_binary(c),
     do: %{d | tool_in: Map.put(d.tool_in, c, %{name: n, input: ev["input"], sdk: true})}
+  # the assembled input of tool_exec stands in when no tool_input_delta streamed (tool_done must not blank it)
+  defp note_tool(d, %{"ev" => "tool_exec", "call_id" => c, "input" => %{} = i}) when is_binary(c) do
+    case Map.get(d.tool_in, c) do
+      %{input: []} = t -> %{d | tool_in: Map.put(d.tool_in, c, %{t | input: i})}
+      _ -> d
+    end
+  end
   defp note_tool(d, _), do: d
 
   defp drop_sdk(tin, %{name: n}) when is_binary(n),
@@ -2099,7 +2106,16 @@ defmodule Polianka.Session.Server do
   end
 
   # edge.db (via EdgeLink.Client) is the outbox: never wait, never keep a copy
-  defp publish(d, %{"ev" => kind} = ev) when kind in @durable or kind == "text_delta" do
+  defp publish(d, %{"ev" => kind} = ev) when kind in @durable or kind == "text_delta", do: do_publish(d, ev, kind)
+
+  # the assembled tool input (jcode tool_exec) re-emits the running tc:<call_id> row with its intent;
+  # a frame without "input" (old daemon) is not published
+  defp publish(d, %{"ev" => "tool_exec", "call_id" => c, "input" => i} = ev) when is_binary(c) and i != nil,
+    do: do_publish(d, Map.put_new(ev, "id", "#{d.jsid}:tool_exec:#{c}"), "tool_exec")
+
+  defp publish(d, _), do: d
+
+  defp do_publish(d, ev, kind) do
     pid = d.link && GenServer.whereis(d.link)
     if pid do
       {:ok, _} = Polianka.EdgeLink.Client.publish(pid, d.id, d.topic, link_event(ev))
@@ -2109,8 +2125,6 @@ defmodule Polianka.Session.Server do
       %{d | dropped: d.dropped + 1}
     end
   end
-
-  defp publish(d, _), do: d
 
   @doc false
   # EventStore shape: "type" + "payload" (text deltas carry payload.text, which the client coalesces)
