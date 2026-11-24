@@ -191,6 +191,21 @@ defmodule Polianka.Session.DeliveryTest do
     assert [%{"text" => "[polianka] bg done"}] = :queue.to_list(sdata(id).follow_ups)
   end
 
+  test "H10: the same text sent twice in one turn is two user rows, a re-emit of one command is not" do
+    {id, h} = boot()
+    :ok = Server.subscribe(id)
+    :ok = Server.send_message(id, "hold on")
+    wait(fn -> status(id) == :working end)
+    :ok = Server.steer(id, "again", cmd_id: "h10-a", actor: "human")
+    :ok = Server.steer(id, "again", cmd_id: "h10-b", actor: "human")
+    wait(fn -> length(reqs(h, "soft_interrupt")) == 2 end)
+    cids = for %{"client_id" => c} <- reqs(h, "soft_interrupt"), do: c
+    :ok = FakeHarness.push(h, %{"ev" => "soft_interrupt_injected", "client_ids" => cids, "session_id" => "fake-1"})
+    assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "again", "id" => id1, "cmd_id" => "h10-a"}}, 2_000
+    assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "again", "id" => id2, "cmd_id" => "h10-b"}}, 2_000
+    assert id1 != id2
+  end
+
   describe "D1 replays: acked messages are never sent twice" do
     test "an acked steer leaves inflight, so a relaunch recovery does not replay it" do
       {id, h} = boot()
