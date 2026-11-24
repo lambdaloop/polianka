@@ -1263,7 +1263,7 @@ defmodule PoliankaWeb.SessionLive do
       <div class="rp-crumb"><a :if={!@root} href={"/t/#{@tid}"}>{@tname}</a><span :if={@root}>Topic</span></div>
       <div class="shead" id={"status-#{@nid}"}>
         <div class="sh-main">
-          <h1 class="who rp-title">{@title}</h1>
+          <h1 class="who rp-title"><span class={"dot h-dot s-#{@status}"} title={@slabel} role="img" aria-label={@slabel}></span>{@title}</h1>
           <a :if={!@root && @mode} class={"chip k-#{@mode}"} href={"/n/#{@nid}/mode"}><span>{@mode}</span></a>
           <span :if={@harness && @harness != "pi"} class="chip">{@harness}</span>
           <span :if={@access_pending} class="chip warn" id={"accpend-#{@nid}"} title="allowed access applies when the sandbox relaunches, at the next tool call">access pending</span>
@@ -1307,7 +1307,6 @@ defmodule PoliankaWeb.SessionLive do
           </span>
         </div>
       </div>
-      <p class="rp-state sess-state"><b class={"st-#{@status}"}><span class={"dot s-#{@status}"}></span>{@slabel}</b><span id={"sstate-t-#{@nid}"} phx-hook="StableText" phx-update="ignore" data-t={g(@s, :status_detail)}>{g(@s, :status_detail)}</span></p>
       <nav :if={@has_report || (@root && @tid)} class="rp-tabs sess-tabs" id={"sess-tabs-#{@nid}"} aria-label="Session views">
         <a href={"/n/#{@nid}"} class="on" id="sess-tab-chat">Chat</a>
         <a :if={@root} href={"/t/#{@tid}/overview"} id="sess-tab-report">Overview</a>

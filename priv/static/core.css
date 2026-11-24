@@ -3225,3 +3225,6 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
 .rp-state.sess-state{height:2.9em;line-height:1.45}
 .rp-state.sess-state b{display:inline-block;min-width:6.5em}
 .rp-state.sess-state b .dot{display:inline-block;width:8px;height:8px;vertical-align:middle}
+.rp-title .h-dot{width:9px;height:9px;margin:0 10px 0 4px;vertical-align:.2em}
+.shead-wrap .rp-tabs{margin:6px 0 0}
+.page-head .rp-tabs,.rp-title+.rp-meta{margin-top:4px}

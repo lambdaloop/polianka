@@ -350,8 +350,7 @@ defmodule PoliankaWeb.TopicLive do
       <div class="page-head ov-head">
         <div>
           <div class="rp-crumb">Topic</div>
-          <div class="ph-row"><h1 class="rp-title">{title(@topic, @tid)}</h1><span class="ph-side small"><.head_pills t={g(@topic, :topic) || %{}} online={assigns[:online] == true} manager={manager_row(@topic)} stale={assigns[:stale]} /></span></div>
-          <div class="rp-state" id="ov-counts">{state_line(@ov, g(@topic, :sessions) || [])}</div>
+          <div class="ph-row"><h1 class="rp-title"><span :if={mr = manager_row(@topic)} class={"dot h-dot s-#{g(mr, :status)}"} title={g(mr, :status)} role="img" aria-label={g(mr, :status)}></span>{title(@topic, @tid)}</h1><span class="ph-side small"><.head_pills t={g(@topic, :topic) || %{}} online={assigns[:online] == true} manager={manager_row(@topic)} stale={assigns[:stale]} /></span></div>
         </div>
       </div>
       <nav class="rp-tabs" aria-label="Topic views">
