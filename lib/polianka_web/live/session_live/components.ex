@@ -519,8 +519,7 @@ defmodule PoliankaWeb.SessionLive.Components do
   attr :queued, :list, default: [], doc: "follow-ups waiting for the turn to end (SessionLive.queued/1)"
 
   @doc """
-  Above the composer box: a status line only while the agent works ("Working · 3 min · Enter steers now ·
-  Alt+Enter waits for the turn · Esc stops"; the minutes tick in `Hooks.Elapsed`) and the queued
+  Above the composer box: a status line only while the agent works ("Working · 3 min"; the minutes tick in `Hooks.Elapsed`) and the queued
   After-turn messages as one chip whose Edit takes them back into the box.
   """
   def composer_status(assigns) do
@@ -529,7 +528,7 @@ defmodule PoliankaWeb.SessionLive.Components do
 
     ~H"""
     <div :if={@working} class="cstat" id={"cstat-#{@id}"} phx-hook="Elapsed" data-key={"turn:#{@id}"} role="status">
-      <span class="cs-dot" aria-hidden="true"></span><b>Working</b><span class="cs-el" data-elapsed></span><span class="cs-keys"> · <kbd>Enter</kbd> steers now · <kbd data-alt>Alt</kbd>+<kbd>Enter</kbd> waits for the turn · <kbd>Esc</kbd> stops</span>
+      <span class="cs-dot" aria-hidden="true"></span><b>Working</b><span class="cs-el" data-elapsed></span>
     </div>
     <div :if={@q} class="cqueue" id={"cqueue-#{@id}"}>
       <span class="cq-k">After turn</span><span class="cq-t" title={@q.text}>{@q.text}</span><span :if={@qn > 1} class="cq-n">+{@qn - 1}</span>

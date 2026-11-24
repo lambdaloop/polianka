@@ -3076,3 +3076,22 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
   :is(.qchat,.sessmain) .composer .box .bar .cmode{flex:none;margin-left:auto}
   :is(.qchat,.sessmain) .composer .box .bar .attach{flex:none}
 }
+
+/* composer, design B look (report-design-rethink/composer): rounded box, plain model chip, 8px buttons, text Stop, dashed queued chip */
+:is(.qchat,.sessmain) .composer .box{border:1px solid var(--line-2,#4d3d43);border-radius:12px;background:#1f1418;padding:10px 12px}
+:is(.qchat,.sessmain) .composer .box textarea{background:transparent;border:0;padding:2px 0 8px}
+:is(.qchat,.sessmain) .composer .box .bar{gap:10px;font-size:12.5px;color:var(--muted)}
+:is(.qchat,.sessmain) .composer .box .bar .modelsel>summary{display:block;text-align:left;border:0;background:transparent;padding:0;height:auto;font-size:12.5px;color:var(--muted)}
+:is(.qchat,.sessmain) .composer .box .bar .btn{border-radius:8px;padding:5px 12px;height:auto;min-height:0;font-weight:600;font-size:13px}
+:is(.qchat,.sessmain) .composer .box .bar .btn.primary{background:#e9e1e4;color:#1b0f12;border-color:#e9e1e4}
+:is(.qchat,.sessmain) .composer .box .bar [data-later]{background:transparent;border:1px solid var(--line-2,#4d3d43);color:#c7c4c7}
+:is(.qchat,.sessmain) .composer .box .bar [data-stop]{background:transparent;border:0;color:#ef7b7b;padding:5px 4px}
+:is(.qchat,.sessmain) .composer .box .bar [data-stop]::after{content:" Stop"}
+.composer .cstat{font-size:12.5px;padding:0 4px 6px}
+.composer .cqueue{display:flex;width:auto;border:1px dashed #6a5860;border-radius:8px;padding:4px 10px;font-size:12.5px;color:#c7c4c7}
+@media (max-width:640px){
+  :is(.qchat,.sessmain) .composer .box .bar [data-later]{display:none}
+  :is(.qchat,.sessmain) .composer .box .bar .btn{padding:5px 12px}
+  :is(.qchat,.sessmain) .composer .box .bar .btn.primary{min-width:0}
+}
+.composer .cstat .cs-el{margin-left:4px}
