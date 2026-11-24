@@ -49,11 +49,11 @@ defmodule PoliankaWeb.SessionLive.Components do
       <% @kind == "card" -> %>
         <.chat_card id={@id} c={@e} />
       <% @kind == "user" and elem(@hs, 0) == [] -> %>
-        <div class="entry user" id={@id} data-ts={@ts}><div class="bubble"><div class="who tiny">{who(@body)}<time :if={@ts} class="muted"> · {short_ts(@ts)}</time><span class="muted pend-state" title="the session's turn took this message"> · read</span></div>{Md.html(@text)}<.imgs list={g(@body, :images)} /></div></div>
+        <div class="entry user" id={@id} data-ts={@ts}><div class="bubble"><div class="who tiny">{who(@body)}<time :if={@ts} class="muted" datetime={@ts}> · {short_ts(@ts)}</time><span class="muted pend-state" title="the session's turn took this message"> · read</span></div>{Md.html(@text)}<.imgs list={g(@body, :images)} /></div></div>
       <% @kind == "user" -> %>
         <div class="entry hnotes" id={@id} data-ts={@ts}>
           <.note_entry :for={{nv, i} <- Enum.with_index(elem(@hs, 0))} id={"#{@id}-h#{i}"} ts={@ts} nv={nv} me={@me} />
-          <div :if={elem(@hs, 1) != ""} class="entry user"><div class="bubble"><div class="who tiny">{who(@body)}<time :if={@ts} class="muted"> · {short_ts(@ts)}</time></div>{Md.html(elem(@hs, 1))}</div></div>
+          <div :if={elem(@hs, 1) != ""} class="entry user"><div class="bubble"><div class="who tiny">{who(@body)}<time :if={@ts} class="muted" datetime={@ts}> · {short_ts(@ts)}</time></div>{Md.html(elem(@hs, 1))}</div></div>
         </div>
       <% @kind == "assistant_text" -> %>
         <div class="entry assistant" id={@id} data-ts={@ts}>{Md.html(@text)}<.imgs list={g(@body, :images)} /></div>

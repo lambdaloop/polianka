@@ -19,7 +19,7 @@ defmodule PoliankaWeb.AnswerFormatTest do
   test "a stored answer map shows the option label and time, never the raw map" do
     {_k, _t, verdict} = Timeline.outcome(@action)
     assert verdict == "Approve"
-    assert Timeline.decided_time(@action) == "02:35"
+    assert Timeline.decided_time(@action) == "02:35Z"
     html = render_component(&PoliankaWeb.SessionLive.Components.ask_outcome/1, a: @action)
     assert html =~ "Approve"
     assert html =~ "02:35"
