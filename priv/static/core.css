@@ -3068,3 +3068,11 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
   :is(.qchat,.sessmain) .composer .box .bar .btn{padding:0 10px}
   :is(.qchat,.sessmain) .composer .box .bar .btn.primary{min-width:64px;margin-left:0}
 }
+
+/* phone: the model picker shrinks so Stop / After turn / Steer always fit at 390px */
+@media (max-width:640px){
+  :is(.qchat,.sessmain) .composer .box .bar .modelsel{flex:0 1 auto;min-width:0;overflow:hidden}
+  :is(.qchat,.sessmain) .composer .box .bar .modelsel>summary{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  :is(.qchat,.sessmain) .composer .box .bar .cmode{flex:none;margin-left:auto}
+  :is(.qchat,.sessmain) .composer .box .bar .attach{flex:none}
+}
