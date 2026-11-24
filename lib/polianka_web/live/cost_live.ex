@@ -11,13 +11,13 @@ defmodule PoliankaWeb.CostLive do
     tid = Pages.param(params, session, "tid")
     if connected?(socket), do: Pages.subscribe("topic:" <> tid)
 
-    socket = socket |> assign(tid: tid, load_error: nil) |> Pages.assign_read(:topic, :topic, [tid], %{})
+    socket = socket |> assign(tid: tid, load_error: nil) |> Pages.assign_read(:topic, :topic, [tid, [slim: true]], %{})
     {:ok, assign(socket, :page_title, "Cost · " <> Pages.topic_title(socket.assigns.topic, tid))}
   end
 
   @impl true
   def handle_info({:events, _}, socket),
-    do: {:noreply, Pages.assign_read(socket, :topic, :topic, [socket.assigns.tid], socket.assigns.topic)}
+    do: {:noreply, Pages.assign_read(socket, :topic, :topic, [socket.assigns.tid, [slim: true]], socket.assigns.topic)}
 
   def handle_info(_, socket), do: {:noreply, socket}
 

@@ -277,7 +277,7 @@ defmodule PoliankaWeb.Read.Jobs do
 
   @doc "Impure: node -> badge for topic `tid` (reads topic, watches, subagents)."
   def load(tid) do
-    with {:ok, %{} = m} <- Pages.read(:topic, [tid]) do
+    with {:ok, %{} = m} <- Pages.read(:topic, [tid, [slim: true]]) do
       ws =
         case Pages.read(:watches, [tid]) do
           {:ok, l} when is_list(l) -> l
@@ -393,7 +393,7 @@ defmodule PoliankaWeb.Read.Jobs do
   def pop(nid) do
     with {:ok, node} <- Pages.read(:node, [nid]),
          tid when is_binary(tid) <- g(node, :topic),
-         {:ok, %{} = m} <- Pages.read(:topic, [tid]) do
+         {:ok, %{} = m} <- Pages.read(:topic, [tid, [slim: true]]) do
       ws =
         case Pages.read(:watches, [tid]) do
           {:ok, l} when is_list(l) -> l

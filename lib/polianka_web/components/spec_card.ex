@@ -24,7 +24,7 @@ defmodule PoliankaWeb.Components.SpecCard do
     with {:ok, ask} <- Read.ask(aid, opts) do
       if spec?(ask) do
         tid = ask["topic"] || opts[:topic]
-        folder = with true <- is_binary(tid), {:ok, %{topic: t}} <- Read.topic(tid), do: t["folder"], else: (_ -> nil)
+        folder = with true <- is_binary(tid), {:ok, %{topic: t}} <- Read.topic(tid, slim: true), do: t["folder"], else: (_ -> nil)
         author = with {:ok, s} <- Read.node(ask["node"]), do: s["name"], else: (_ -> nil)
         {:ok, view(ask, folder: folder, author: author)}
       else

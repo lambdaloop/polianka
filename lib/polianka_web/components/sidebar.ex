@@ -277,7 +277,7 @@ defmodule PoliankaWeb.Sidebar do
   end
 
   defp sessions(tid) do
-    case Pages.read(:topic, [tid]) do
+    case Pages.read(:topic, [tid, [slim: true]]) do
       {:ok, %{sessions: ss0} = m} ->
         ss = Enum.filter(ss0, &(Pages.g(&1, :archived_at) in [nil, ""]))
         offline = topic_offline?(tid, m[:topic])

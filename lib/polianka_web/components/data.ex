@@ -29,6 +29,8 @@ defmodule PoliankaWeb.Components.Data do
   end
 
   defp safe_apply(mod, fun, args) do
+    args = if match?([_, o] when is_list(o), args) and Code.ensure_loaded?(mod) and not function_exported?(mod, fun, 2), do: Enum.take(args, 1), else: args
+
     if Code.ensure_loaded?(mod) and function_exported?(mod, fun, length(args)) do
       case apply(mod, fun, args) do
         {:ok, _} = ok -> ok

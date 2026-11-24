@@ -14,7 +14,7 @@ defmodule PoliankaWeb.Read.PagesC do
 
   @doc "Decorated sub-agent / bg-task / swarm rows of topic `tid`, live first then newest, each with `node_name`."
   def subagents(tid, now \\ nil) do
-    with {:ok, %{} = m} <- Pages.read(:topic, [tid]) do
+    with {:ok, %{} = m} <- Pages.read(:topic, [tid, [slim: true]]) do
       online = Jobs.online?(m[:topic] || m["topic"])
       names = Map.new(m[:sessions] || m["sessions"] || [], &{g(&1, :id), g(&1, :title) || g(&1, :name)})
       rows = Jobs.subagents(tid) |> Enum.reject(&(g(&1, :deleted) in [1, true]))
@@ -155,7 +155,7 @@ defmodule PoliankaWeb.Read.PagesC do
 
     with {:ok, evs} <- events(tid, since, 2_000) do
       names =
-        case Pages.read(:topic, [tid]) do
+        case Pages.read(:topic, [tid, [slim: true]]) do
           {:ok, %{} = m} -> Map.new(m[:sessions] || m["sessions"] || [], &{g(&1, :id), g(&1, :title) || g(&1, :name)})
           _ -> %{}
         end

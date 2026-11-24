@@ -100,6 +100,12 @@ defmodule PoliankaWeb.Read do
     end
   end
 
+  @doc "Just the manager (root session) id of a topic: reads the topic row only, no sessions table copy."
+  @spec manager(tid, opts) :: result(%{manager: nid | nil})
+  def manager(tid, opts \\ []) do
+    with {:ok, row} <- topic_row(tid, timeout(opts)), do: {:ok, %{manager: row["root_session"]}}
+  end
+
   # ------------------------------------------------------------------ nodes
 
   @doc "Session row of `nid` (model, thinking, status, cost_usd, mode, parent, topic, ...)."
@@ -369,7 +375,7 @@ defmodule PoliankaWeb.Read do
          posts: posts,
          results: results,
          attachments: rep_rows(tid, "attachments", t) |> Enum.filter(&(MapSet.member?(ids, &1["post"]) or MapSet.member?(rids, &1["post"]))),
-         asks: rep_rows(tid, "asks", t) |> Enum.filter(&(&1["node"] == nid or &1["session"] == nid)),
+         asks: rep_rows(tid, "asks", t) |> Enum.filter(&(&1["node"] == nid or &1["session"] == nid)) |> Enum.map(&slim_ask/1),
          intents: mine.("intents", "node"),
          worktrees: mine.("worktrees", "node"),
          build_gates: mine.("build_gates", "node"),
@@ -385,6 +391,30 @@ defmodule PoliankaWeb.Read do
        }}
     end
   end
+
+  @ask_keep ~w(id node session status takeaway answer options cancel_reason body created_at)
+  @ask_body_max 1_500
+
+  @doc false
+  # the report page only reads these ask fields; the body of an answered ask is cut (it is collapsed history)
+  def slim_ask(%{} = a) do
+    a = Map.take(a, @ask_keep)
+
+    if a["status"] == "answered" do
+      case a["body"] do
+        b when is_binary(b) and byte_size(b) > @ask_body_max -> Map.put(a, "body", String.slice(b, 0, @ask_body_max) <> "…")
+        %{} = b -> Map.new(a, fn {"body", _} -> {"body", Map.new(b, fn {k, v} -> {k, cut(v)} end)}; kv -> kv end)
+        _ -> a
+      end
+    else
+      a
+    end
+  end
+
+  def slim_ask(a), do: a
+
+  defp cut(v) when is_binary(v) and byte_size(v) > @ask_body_max, do: String.slice(v, 0, @ask_body_max) <> "…"
+  defp cut(v), do: v
 
   @doc "Topic Overview raw data (spec 2.3): sessions (with last update), results, posts, attachments, worktrees, reports, now blocks, decisions."
   def overview(tid, opts \\ []) do

@@ -12,7 +12,10 @@ defmodule PoliankaWeb.TopicRedirect do
 
   @impl true
   def call(%Plug.Conn{method: "GET", path_params: %{"tid" => tid}} = conn, _opts) when is_binary(tid) do
-    case Pages.read(:topic, [tid]) do
+    mod = Pages.read_mod()
+    fun = if Code.ensure_loaded?(mod) and function_exported?(mod, :manager, 2), do: :manager, else: :topic
+
+    case Pages.read(fun, [tid]) do
       {:ok, %{manager: mgr}} when is_binary(mgr) ->
         conn |> Phoenix.Controller.redirect(to: "/n/#{mgr}") |> Plug.Conn.halt()
 

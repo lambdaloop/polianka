@@ -89,6 +89,19 @@ defmodule Polianka.Topic.Server do
   @impl true
   def code_change(_old, st, _extra) when is_map(st), do: {:ok, st |> Map.put_new(:ts_host, nil) |> Map.put(:vsn, @vsn)}
 
+  # drops the big columns but keeps the one flag the sidebar reads out of sandbox (access_pending)
+  defp slim_row(r) do
+    pending =
+      case r["sandbox"] do
+        %{} = m -> m["access_pending"] == true
+        b when is_binary(b) and b != "" -> Regex.match?(~r/"access_pending":\s*true/, b)
+        _ -> false
+      end
+
+    r = Map.drop(r, @slim_drop)
+    if pending, do: Map.put(r, "sandbox", %{"access_pending" => true}), else: r
+  end
+
   defp restore(st) do
     {seq, term} =
       case safe(fn -> st.store.checkpoint_get(st.store_name, st.topic) end) do
@@ -403,7 +416,7 @@ defmodule Polianka.Topic.Server do
   # page reads: rows without the big columns no page list shows (effective_access/access/sandbox/prompt are
   # most of a sessions table), dropped here so the reply copied to the caller stays small
   def handle_call({:rows, t, :slim}, _from, st),
-    do: {:reply, {:ok, Enum.map(st.proj_mod.rows(st.proj, t), &Map.drop(&1, @slim_drop))}, st}
+    do: {:reply, {:ok, Enum.map(st.proj_mod.rows(st.proj, t), &slim_row/1)}, st}
 
   # one row by primary key, without copying the table
   def handle_call({:row, t, key}, _from, st) do
