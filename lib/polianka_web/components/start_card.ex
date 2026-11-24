@@ -561,17 +561,7 @@ defmodule PoliankaWeb.Components.StartCard do
         <div :if={@v.access && @v.access.risks != []} class="pa-risks" data-pa-risks><span class="pa-warn">⚠</span> {Enum.map_join(@v.access.risks, " · ", & &1.text)}</div>
         <details :if={@v.access} class="pa-after" open phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}><summary>Access if allowed</summary><.block p={@v.access} risks={false} /></details>
       <% else %>
-        <section class="pc-what" data-pc-what>
-          <div :if={@v.title} class="pc-title">{@v.title}</div>
-          <div :if={@v.task} class="sc-task" data-sc-task>
-            <div class="md">{PoliankaWeb.SessionLive.Md.html(@v.task)}</div>
-            <button type="button" class="ask-more" data-sc-more aria-expanded="false">Show more</button>
-          </div>
-          <div :if={@v.done_when != []} class="pa-h">Done when</div>
-          <ul :if={@v.done_when != []} class="pa-check"><li :for={d <- @v.done_when}><span class="pa-box" aria-hidden="true">☐</span><span>{d}</span></li></ul>
-          <div class="pc-meta small muted" data-pc-meta>{@v.meta}</div>
-        </section>
-        <section :if={@v.prop && @v.prop.prev_version && (@v.prop.rows != [] || @v.prop.fields != [] || @v.prop.done_diff.add != [] || @v.prop.done_diff.rm != [] || @v.prop.access_diff != [])} class="pc-diff">
+        <section :if={revised?(@v)} class="pc-diff" data-pc-diff>
           <details class="pdiff" data-pdiff open phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
             <summary>What changed from v{@v.prop.prev_version}<span :if={@v.prop.stats.plus > 0 || @v.prop.stats.minus > 0}> · task <span class="dp-n">+{@v.prop.stats.plus}</span> <span class="dm-n">−{@v.prop.stats.minus}</span> lines</span></summary>
             <ul class="pdf-fields">
@@ -582,7 +572,34 @@ defmodule PoliankaWeb.Components.StartCard do
             <div :if={@v.prop.rows != []} class="pdf" aria-label="task diff"><div :for={{m, l} <- @v.prop.rows} class={if m == "+", do: "dp", else: "dm"}><span class="pm" aria-hidden="true">{m}</span>{l}</div></div>
           </details>
         </section>
+        <%= if revised?(@v) do %>
+          <details class="pc-full" data-pc-full phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
+            <summary>Full card (v{@v.prop.version})</summary>
+        <section class="pc-what" data-pc-what>
+          <div :if={@v.title} class="pc-title">{@v.title}</div>
+          <div :if={@v.task} class="sc-task" data-sc-task>
+            <div class="md">{PoliankaWeb.SessionLive.Md.html(@v.task)}</div>
+            <button type="button" class="ask-more" data-sc-more aria-expanded="false">Show more</button>
+          </div>
+          <div :if={@v.done_when != []} class="pa-h">Done when</div>
+          <ul :if={@v.done_when != []} class="pa-check"><li :for={d <- @v.done_when}><span class="pa-box" aria-hidden="true">☐</span><span>{d}</span></li></ul>
+          <div class="pc-meta small muted" data-pc-meta>{@v.meta}</div>
+        </section>
         <section class="pc-access" data-pc-access><div class="pa-h">Access</div><.block p={@v.access} /></section>
+          </details>
+        <% else %>
+        <section class="pc-what" data-pc-what>
+          <div :if={@v.title} class="pc-title">{@v.title}</div>
+          <div :if={@v.task} class="sc-task" data-sc-task>
+            <div class="md">{PoliankaWeb.SessionLive.Md.html(@v.task)}</div>
+            <button type="button" class="ask-more" data-sc-more aria-expanded="false">Show more</button>
+          </div>
+          <div :if={@v.done_when != []} class="pa-h">Done when</div>
+          <ul :if={@v.done_when != []} class="pa-check"><li :for={d <- @v.done_when}><span class="pa-box" aria-hidden="true">☐</span><span>{d}</span></li></ul>
+          <div class="pc-meta small muted" data-pc-meta>{@v.meta}</div>
+        </section>
+        <section class="pc-access" data-pc-access><div class="pa-h">Access</div><.block p={@v.access} /></section>
+        <% end %>
       <% end %>
       <details :if={eff_lines(@v.eff)} class="pa-eff" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}><summary>Sandbox detail</summary><.eff ea={@v.eff} /></details>
       <div class="small muted sc-cwd">cwd: <span class="mono">{@v.cwd}</span></div>
@@ -598,6 +615,12 @@ defmodule PoliankaWeb.Components.StartCard do
     </div>
     """
   end
+
+  @doc "A revised proposal with something to show in its diff."
+  def revised?(%{prop: %{prev_version: pv} = p}) when not is_nil(pv),
+    do: p.rows != [] or p.fields != [] or p.done_diff.add != [] or p.done_diff.rm != [] or p.access_diff != []
+
+  def revised?(_), do: false
 
   defp eff_lines(%{"lines" => %{} = l}), do: l
   defp eff_lines(_), do: nil

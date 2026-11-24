@@ -57,6 +57,17 @@ defmodule PoliankaWeb.StartCardTest do
     assert h =~ "Works in"
   end
 
+  test "revised card leads with the diff and folds the unchanged card into a closed details" do
+    v = SC.view(open_ask("a_01M7ZR835Y0X3QXV97YWVHA38E"), proposal: prop("pr_01M7ZQZAGA2Y0586TGNRF0SCH2"))
+    assert SC.revised?(v)
+    h = render(v)
+    {d, _} = :binary.match(h, "data-pc-diff")
+    {w, _} = :binary.match(h, "data-pc-what")
+    assert d < w
+    assert h =~ ~r/<details class="pc-full" data-pc-full[^>]*>\s*<summary>Full card \(v4\)/
+    refute h =~ ~r/<details class="pc-full"[^>]* open/
+  end
+
   test "start ask v2 (access changed): mode research, done_when, diff vs v1" do
     v = SC.view(open_ask("a_01M7KKGMDHZ5BZYA1K421DJGZA"), proposal: prop("pr_01M7KKGECZSK7QG0X7WD9B3QZF"))
     assert v.mode == "research"

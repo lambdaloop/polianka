@@ -121,17 +121,29 @@ defmodule PoliankaWeb.Components.SpecCard do
         <div class="pa-h">Changed since you approved it</div>
         <div class="pdf"><div :for={l <- @v.delta["removed"] || []} class="dm"><span class="pm">−</span>{l}</div><div :for={l <- @v.delta["added"] || []} class="dp"><span class="pm">+</span>{l}</div></div>
       </section>
+      <%= if @v.delta do %>
+        <details class="spec-sum" data-spec-sum phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
+          <summary>Unchanged summary</summary>
       <div :if={@v.phases != []} class="pa-h">Changes</div>
       <ul :if={@v.phases != []} class="spec-l"><li :for={p <- @v.phases}>{p}</li></ul>
       <div :if={@v.done_when != []} class="pa-h">{if @v.done_kind == "tests", do: "Acceptance tests", else: "Done when"}</div>
       <ul :if={@v.done_when != []} class="pa-check"><li :for={d <- @v.done_when}><span class="pa-box" aria-hidden="true">☐</span><span>{d}</span></li></ul>
       <div :if={@v.out_of_scope != []} class="pa-h">Out of scope</div>
       <ul :if={@v.out_of_scope != []} class="spec-l muted"><li :for={x <- @v.out_of_scope}>{x}</li></ul>
+        </details>
+      <% else %>
+      <div :if={@v.phases != []} class="pa-h">Changes</div>
+      <ul :if={@v.phases != []} class="spec-l"><li :for={p <- @v.phases}>{p}</li></ul>
+      <div :if={@v.done_when != []} class="pa-h">{if @v.done_kind == "tests", do: "Acceptance tests", else: "Done when"}</div>
+      <ul :if={@v.done_when != []} class="pa-check"><li :for={d <- @v.done_when}><span class="pa-box" aria-hidden="true">☐</span><span>{d}</span></li></ul>
+      <div :if={@v.out_of_scope != []} class="pa-h">Out of scope</div>
+      <ul :if={@v.out_of_scope != []} class="spec-l muted"><li :for={x <- @v.out_of_scope}>{x}</li></ul>
+      <% end %>
       <details :if={@v.files != []} class="spec-files" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
         <summary>Files it may change ({length(@v.files)})<span :if={@v.budget}> · budget {@v.budget["lines"]} lines / {@v.budget["files"]} files</span></summary>
         <ul class="mono small"><li :for={f <- @v.files}>{f}</li></ul>
       </details>
-      <details :if={@v.text} class="spec-full" open={@v.phases == [] and @v.goal in [nil, ""]}>
+      <details :if={@v.text} class="spec-full" open={@v.phases == [] and @v.goal in [nil, ""] and is_nil(@v.delta)}>
         <summary>The whole spec</summary>
         <div class="md spec-md">{PoliankaWeb.SessionLive.Md.html(@v.text)}</div>
       </details>

@@ -127,6 +127,7 @@ defmodule Polianka.Core.ToolHandler.StartCardTest do
     {:ok, evs, _} = Tools.answer_start_card(p, @topic, ask(p, row["ask"]), "start", "2024-11-20T00:01:00Z")
     sp = Enum.find(evs, &(&1["type"] == "session.spawned"))["payload"]
     assert sp["spawn"]["task"] == "redesign the composer"
+    assert %{"from" => 1, "to" => 2, "prev_task" => "redesign the composer"} = sp["revision"]
     assert_receive {:pushed, %{"cmd" => %{"op" => "spawn", "spawn" => %{"task" => "redesign the composer"}}}}
     # the edge sends the task card as the first message exactly when the spawn carries a task
     assert Polianka.Edge.Runtime.kickoff?(%{"spawn" => sp["spawn"]})

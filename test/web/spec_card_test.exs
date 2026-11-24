@@ -41,6 +41,16 @@ defmodule PoliankaWeb.SpecCardTest do
     assert html =~ "/frag/spec/a_spec1/answer"
   end
 
+  test "a revised spec leads with the delta and folds the unchanged summary" do
+    a = put_in(@ask, ["gate", "card", "delta"], %{"added" => ["new line"], "removed" => ["old line"]})
+    html = render_component(&SpecCard.popup/1, v: SpecCard.view(a, text: "# Jobs sheet"))
+    {d, _} = :binary.match(html, "Changed since you approved it")
+    {c, _} = :binary.match(html, "Calm list")
+    assert d < c
+    assert html =~ ~r/<details class="spec-sum" data-spec-sum[^>]*>\s*<summary>Unchanged summary/
+    refute html =~ ~r/<details class="spec-full"[^>]* open/
+  end
+
   test "read_spec stays inside dev/" do
     assert SpecCard.read_spec("/tmp", "../etc/passwd") == nil
     assert SpecCard.read_spec("/tmp", "/etc/passwd") == nil
