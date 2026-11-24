@@ -63,4 +63,19 @@ defmodule Polianka.EdgeLink.NativeTest do
     refute Map.has_key?(t, "args")
     assert byte_size(t["args_summary"]) <= 2100
   end
+
+  test "tool_exec re-emits the running tc: row with intent and args; tool_done keeps the input" do
+    assert [%{"entry_id" => "tc:c7", "tool" => %{"name" => "bash", "intent" => "list", "args" => %{"command" => "ls"}}}] =
+             Native.entries(link(%{"ev" => "tool_exec", "call_id" => "c7", "name" => "bash",
+                                   "input" => %{"command" => "ls", "intent" => "list"}}))
+    [%{"entry_id" => "tc:c7", "tool" => t}] =
+      Native.entries(link(%{"ev" => "tool_exec", "call_id" => "c7", "name" => "bash", "input" => String.duplicate("x", 5000)}))
+    assert byte_size(t["args_summary"]) <= 2100
+    assert [%{"entry_id" => "tc:c7", "tool" => %{"args" => %{"command" => "ls"}}}, _] =
+             Native.entries(link(%{"ev" => "tool_done", "call_id" => "c7", "name" => "bash", "input" => %{"command" => "ls"}, "output" => "a"}))
+  end
+
+  test "tool_exec without input (old daemon) yields no entry" do
+    assert [] = Native.entries(link(%{"ev" => "tool_exec", "call_id" => "c7", "name" => "bash"}))
+  end
 end

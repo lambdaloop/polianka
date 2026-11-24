@@ -215,6 +215,23 @@ defmodule Polianka.Session.ServerTest do
     assert state(home) |> Map.keys() |> Enum.sort() == ~w(adopt_checked bg bg_names clean cost dirty_resumed errored_attempts follow_ups id inflight interrupted jsid relaunch seen_cmds turns working)
   end
 
+  test "tool_exec with input is published to the link, without input it is not; tool_done keeps the input", %{id: id, opts: opts} do
+    link = :"link_#{id}"
+    me = self()
+    Process.register(spawn_link(fn -> relay(me) end), link)
+    {:ok, _} = Supervisor.start(Keyword.merge(opts, link: link, topic: "t-#{id}"))
+    wait(fn -> status(id) == :idle end)
+    pid = server_pid(id)
+    :sys.replace_state(pid, fn {_, d} -> {:working, d} end)
+    send(pid, {:jcode, nil, %{"ev" => "tool_start", "call_id" => "x1", "name" => "bash"}})
+    send(pid, {:jcode, nil, %{"ev" => "tool_exec", "call_id" => "x1", "name" => "bash"}})
+    send(pid, {:jcode, nil, %{"ev" => "tool_exec", "call_id" => "x1", "name" => "bash", "input" => %{"command" => "ls", "intent" => "list"}}})
+    send(pid, {:jcode, nil, %{"ev" => "tool_done", "call_id" => "x1", "output" => "ok"}})
+    evs = collect(id, "t-#{id}")
+    assert [%{"payload" => %{"input" => %{"intent" => "list"}}}] = Enum.filter(evs, &(&1["type"] == "tool_exec"))
+    assert [%{"payload" => %{"input" => %{"command" => "ls"}}}] = Enum.filter(evs, &(&1["type"] == "tool_done"))
+  end
+
   defp relay(to) do
     receive do
       {:"$gen_call", from, {:pub, _, _, ev} = m} -> GenServer.reply(from, {:ok, ev["id"]}); send(to, {:"$gen_cast", m})

@@ -57,6 +57,11 @@ defmodule Polianka.EdgeLink.Native do
   defp entries("tool_start", %{"call_id" => c} = p, _id, ts) when is_binary(c) and c != "",
     do: [entry("tc:" <> c, "tool_call", "assistant", ts, %{"tool" => start_tool(p, c)})]
 
+  # tool_exec: the assembled input is known, same row id as tool_start/tool_done; no input (old
+  # daemon) -> no entry, so the running row is never downgraded
+  defp entries("tool_exec", %{"call_id" => c, "input" => i} = p, _id, ts) when is_binary(c) and c != "" and i != nil,
+    do: [entry("tc:" <> c, "tool_call", "assistant", ts, %{"tool" => start_tool(p, c)})]
+
   defp entries("tool_done", %{"call_id" => c} = p, _id, ts) when is_binary(c) and c != "" do
     call = %{"name" => p["name"], "call_id" => c} |> Map.merge(tool_args(p["name"], p["input"]))
     out = text(p["output"])
@@ -116,6 +121,9 @@ defmodule Polianka.EdgeLink.Native do
         t = maybe(t, "intent", is_binary(input["intent"]) && (if byte_size(input["intent"]) > 500, do: cap(input["intent"], 500), else: input["intent"]) || nil)
         json = JSON.encode!(input)
         if byte_size(json) <= 2048, do: Map.put(t, "args", input), else: Map.put(t, "args_summary", cap(json, 2048))
+
+      s when is_binary(s) and s != "" ->
+        Map.put(t, "args_summary", if(byte_size(s) > 2048, do: cap(s, 2048), else: s))
 
       _ ->
         t
