@@ -238,7 +238,8 @@ defmodule Polianka.Sandbox do
 
     binds =
       [%{op: "ro-bind", src: "/", dst: "/", why: "whole FS read-only"},
-       %{op: "dev-bind", src: "/dev", dst: "/dev", why: "GPUs, ttys, /dev/shm"},
+       %{op: "dev-bind", src: "/dev", dst: "/dev", why: "GPUs and ttys"},
+       %{op: "tmpfs", dst: "/dev/shm", why: "private /dev/shm (semaphores, multiprocessing)"},
        %{op: "proc", dst: "/proc"}] ++
       for({p, why} <- rw, not inside?(p, "/tmp"), do: %{op: "bind", src: p, dst: p, why: why}) ++
       [if(over_tmp, do: %{op: "bind", src: tmp, dst: "/tmp", why: "private /tmp"}, else: %{op: "bind", src: tmp, dst: tmp, why: "private tmp (TMPDIR)"})] ++

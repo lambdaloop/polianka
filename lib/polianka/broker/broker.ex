@@ -335,7 +335,7 @@ defmodule Polianka.Broker do
           match?({:ok, %{type: t}} when t != :symlink, File.lstat(p)),
           do: p
 
-    ["bwrap", "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"] ++
+    ["bwrap", "--die-with-parent", "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--tmpfs", "/dev/shm", "--proc", "/proc"] ++
       extra ++
       Enum.flat_map(binds, &["--bind", &1, &1]) ++
       Enum.flat_map(pinned, &["--ro-bind", &1, &1]) ++

@@ -66,15 +66,19 @@ struct net_port_attr {
 #define FS_ALL (FS_ALL_V1 | FS_REFER | FS_TRUNCATE | FS_IOCTL_DEV)
 #define FS_NODELETE (FS_EXECUTE | FS_READ | FS_WRITE_FILE | FS_MAKE_DIR | FS_MAKE_REG | FS_MAKE_SYM | FS_MAKE_SOCK | FS_MAKE_FIFO)
 
-enum { P_RW, P_NODELETE, P_RO, P_NOEXEC, P_DEV };
+enum { P_RW, P_NODELETE, P_RO, P_NOEXEC, P_DEV, P_PROC };
 static const uint64_t profile_rights[] = {
 	[P_RW] = FS_ALL,
 	[P_NODELETE] = FS_NODELETE,
 	[P_RO] = FS_READ | FS_EXECUTE,
 	[P_NOEXEC] = FS_READ,
 	[P_DEV] = FS_READ | FS_WRITE_FILE | FS_IOCTL_DEV,
+	/* /proc: read, plus open-for-write of existing files (O_TRUNC included). CUDA names its
+	 * threads by opening /proc/self/task/<tid>/comm O_WRONLY|O_CREAT|O_TRUNC and fails init with
+	 * error 304 when that is denied. No MAKE_* or REMOVE_*: procfs cannot create or unlink anyway. */
+	[P_PROC] = FS_READ | FS_WRITE_FILE | FS_TRUNCATE | FS_IOCTL_DEV,
 };
-static const char *profile_names[] = {"rw", "nodelete", "ro", "noexec", "dev"};
+static const char *profile_names[] = {"rw", "nodelete", "ro", "noexec", "dev", "proc"};
 
 #define MAXP 8192
 struct prule { int kind; const char *path; };
@@ -195,7 +199,7 @@ int main(int argc, char **argv) {
 	int rfd = (int)syscall(__NR_landlock_create_ruleset, &ra, rsz, 0);
 	if (rfd < 0) { perror("polianka-exec: landlock_create_ruleset"); return 126; }
 
-	/* default runtime access: / read+exec, /dev read/write/ioctl */
+	/* default runtime access: / read+exec, /dev read/write/ioctl, /proc write-file, /dev/shm rw */
 	for (int k = 0; k < nprules; k++)
 		if (prules[k].kind == P_NOEXEC) realp[k] = realpath(prules[k].path, NULL);
 	if (default_ro) {
@@ -210,6 +214,11 @@ int main(int argc, char **argv) {
 			carve_exec("/");
 		}
 		addp(P_DEV, "/dev");
+		/* /proc rule covers every pid dir (the rule is on the mount, children included) */
+		if (!access("/proc/self", F_OK)) addp(P_PROC, "/proc");
+		/* /dev/shm: POSIX semaphores and shared memory (python multiprocessing) create and
+		 * unlink files here. bwrap gives each sandbox its own tmpfs, so full rights are private. */
+		if (!access("/dev/shm", F_OK)) addp(P_RW, "/dev/shm");
 	}
 	for (int k = 0; k < nprules; k++) {
 		int fd = open(prules[k].path, O_PATH | O_CLOEXEC);
