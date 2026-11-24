@@ -122,7 +122,7 @@ defmodule PoliankaWeb.SessionLive.Components do
 
     ~H"""
     <div :if={@shas != []} class="timgs">
-      <a :for={sha <- @shas} href={"/blob/#{sha}"} target="_blank" rel="noopener" data-no-pop><img src={"/blob/#{sha}/d/view1600"} loading="lazy" alt="image" /></a>
+      <a :for={sha <- @shas} href={"/blob/#{sha}"} target="_blank" rel="noopener" data-no-pop><img src={"/blob/#{sha}/d/thumb480"} loading="lazy" decoding="async" alt="image" /></a>
     </div>
     """
   end

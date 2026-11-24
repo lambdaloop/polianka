@@ -29,7 +29,7 @@ defmodule PoliankaWeb.MdMermaidTest do
     sha = String.duplicate("ab", 32)
     e = %{kind: "tool_result", body: %{text: "done", tool: %{name: "read"}, images: [%{"blob" => sha, "mime" => "image/png"}, %{"blob" => "../etc"}]}}
     h = render_component(&Components.entry/1, e: e, id: "e-1")
-    assert h =~ ~s(src="/blob/#{sha}/d/view1600")
+    assert h =~ ~s(src="/blob/#{sha}/d/thumb480")
     assert h =~ ~s(href="/blob/#{sha}")
     refute h =~ "../etc"
     a = %{kind: "assistant_text", body: %{text: "hi"}}

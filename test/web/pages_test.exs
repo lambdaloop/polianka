@@ -123,8 +123,11 @@ defmodule PoliankaWeb.PagesTest do
   end
 
   test "report, studio, media render", %{conn: conn} do
-    {:ok, _, html} = with_params(nil, conn, PoliankaWeb.ReportLive, %{"nid" => "n2"})
-    assert html =~ "Findings" and html =~ "it works"
+    {:ok, view, html} = with_params(nil, conn, PoliankaWeb.ReportLive, %{"nid" => "n2"})
+    # the "more" sections render only once expanded (keeps the Research DOM small)
+    refute html =~ "it works"
+    assert render_click(view, "more", %{}) =~ "Findings"
+    assert render(view) =~ "it works"
     {:ok, _, html} = with_params(nil, conn, PoliankaWeb.StudioLive, %{"tid" => "t1"})
     assert html =~ ~s(href="/n/n2")
     {:ok, _, html} = with_params(nil, conn, PoliankaWeb.MediaLive, %{"tid" => "t1"})
@@ -201,7 +204,10 @@ defmodule PoliankaWeb.PagesDirectTest do
   end
 
   test "report, studio, media" do
-    assert html(PoliankaWeb.ReportLive, mount(PoliankaWeb.ReportLive, %{"nid" => "n2"})) =~ "it works"
+    s = mount(PoliankaWeb.ReportLive, %{"nid" => "n2"})
+    refute html(PoliankaWeb.ReportLive, s) =~ "it works"
+    {:noreply, s} = PoliankaWeb.ReportLive.handle_event("more", %{}, s)
+    assert html(PoliankaWeb.ReportLive, s) =~ "it works"
     assert html(PoliankaWeb.StudioLive, mount(PoliankaWeb.StudioLive, %{"tid" => "t1"})) =~ ~s(href="/n/n2")
     assert html(PoliankaWeb.MediaLive, mount(PoliankaWeb.MediaLive, %{"tid" => "t1"})) =~ "No artifacts yet"
   end

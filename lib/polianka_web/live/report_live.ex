@@ -289,6 +289,7 @@ defmodule PoliankaWeb.ReportLive do
     <%= if @m.more != [] do %>
     <div class="rp-morerow f-proc small"><button type="button" class="rp-link rp-more" phx-click="more" aria-expanded={to_string(@depth >= 2)}>{if @depth >= 2, do: "▾", else: "▸"} more</button><button :for={x <- @m.more} type="button" class={["f-chip", x.amber && "rp-amber", @drawer == x.id && "on"]} phx-click="drawer" phx-value-id={x.id} aria-expanded={to_string(@drawer == x.id)}>{x.label}{if x.n, do: " #{x.n}"}</button><button :if={@m.n_revs > 1} type="button" class={["f-chip", @hist && "on"]} phx-click="hist" aria-expanded={to_string(@hist != nil)}>history {@m.n_revs}</button></div>
     <div class={["rp-morebody", @drawer && "dr-mode"]} id="rp-morebody">
+    <%= if @depth >= 2 or @drawer do %>
     <section :if={@m.claims != []} class={sect(@drawer, "findings")} id="rp-s-findings"><div class="rp-k">Findings</div><.claim :for={c <- @m.claims} c={c} open={MapSet.member?(@ev, c.id) or @depth >= 3} /></section>
     <section :if={@m.tables != []} class={sect(@drawer, "numbers")} id="rp-s-numbers"><div class="rp-k">Numbers</div><div :for={{tb, ti} <- Enum.with_index(@m.tables)} class={["rp-tbl", Model.chg?(@m, tb) && "rp-chg"]}><PoliankaWeb.Ptable.ptable t={PoliankaWeb.Ptable.view(tb)} id={"rp-t#{ti}"} limit={8} /></div></section>
     <section :if={@m.assumptions != []} class={[sect(@drawer, "assumptions"), Model.any_chg?(@m, ["assumptions"]) && "rp-chg"]} id="rp-s-assumptions"><div class="rp-k">Assumptions</div><ul class="rp-list"><li :for={x <- @m.assumptions}>{cell(x)}</li></ul></section>
@@ -298,6 +299,7 @@ defmodule PoliankaWeb.ReportLive do
     <section :if={@m.deploys != []} class={sect(@drawer, "deploys")} id="rp-s-deploys"><div class="rp-k">Deploys · {length(@m.deploys)}</div><ul class="rp-list"><li :for={d <- @m.deploys}><code class="rp-sha">{String.slice(d.ref, 0, 7)}</code> → {d.target} · {d.outcome}{if d.secs, do: " · #{d.secs} s"} <span class="muted small"><time datetime={d.at}>{hm(d.at)}</time></span></li></ul></section>
     <section :if={@m.notdone != []} class={[sect(@drawer, "notdone"), Model.any_chg?(@m, ["notdone"]) && "rp-chg"]} id="rp-s-notdone"><div class="rp-k">Not done · not checked</div><ul class="rp-list"><li :for={x <- @m.notdone}>{if is_map(x), do: x["text"] || cell(x), else: x}</li></ul></section>
     <section :if={@m.decisions != []} class={sect(@drawer, "open")} id="rp-s-open"><div class="rp-k">Decisions</div><div :for={d <- @m.decisions} class={["rp-dec", d[:chg] && "rp-chg"]}><p :if={d.status == "open"}><a href="/inbox" class="ptr-a">→ decision · {d.title}</a> <span class="muted small">· in Needs you</span></p><p :if={d.status != "open"} class="muted">✓ decided · {d.title}</p></div></section>
+    <% end %>
     </div>
     <% end %>
     </details>
