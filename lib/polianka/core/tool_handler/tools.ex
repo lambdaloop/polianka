@@ -2306,19 +2306,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
   @doc false
   def spawn_harness(a, _ctx), do: Map.put(a, "harness", "jcode")
 
-  # a started proposal past v1: the version before the one started, for the task card's diff
-  defp prop_revision(%{} = prop) do
-    vers = prop["versions"] |> then(&if(is_binary(&1), do: JSON.decode!(&1), else: &1)) |> List.wrap()
-    ver = prop["version"] || 1
-    prev = vers |> Enum.filter(&is_map/1) |> Enum.filter(&((&1["version"] || 0) < ver)) |> Enum.max_by(& &1["version"], fn -> nil end)
-    pb = prev && (if is_binary(prev["body"]), do: JSON.decode!(prev["body"]), else: prev["body"])
-
-    if ver > 1 and is_map(pb),
-      do: %{"from" => prev["version"], "to" => ver, "prev_task" => pb["task_md"]}
-  end
-
-  defp prop_revision(_), do: nil
-
   defp launch(ctx, a, plan, name, prop) do
       # a proposal started by name alone (hub_spawn start:true) launches with the proposed task
       a = if prop && blank?(a["task"]), do: Map.put(a, "task", g(prop["body"], "task_md")), else: a
@@ -2335,10 +2322,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
         |> Map.merge(%{"access" => plan.access, "sandbox" => nil})
 
       p = %{"session" => s, "task_card_ref" => nil, "task_excerpt" => a["task"] && trunc(a["task"], 300), "actor" => ctx.session, "spawn" => Map.take(a, ~w(task context done_when access start thread waiting_on effort))}
-      p = case prop_revision(prop) do
-        nil -> p
-        r -> Map.put(p, "revision", r)
-      end
       host = spawn_host(a, ctx)
       p = if host, do: Map.put(p, "host", host), else: p
 
