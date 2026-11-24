@@ -42,7 +42,7 @@ defmodule PoliankaWeb.PwaTest do
 
   test "row 126: pwa.js badges title and favicon from the needs-you count" do
     js = static("pwa.js")
-    assert js =~ "#side-chips [data-chip=ask] .cn" and js =~ "document.title" and js =~ "toDataURL"
+    assert js =~ "#side-active .cn" and js =~ "document.title" and js =~ "toDataURL"
     assert js =~ "serviceWorker.register('/sw.js'"
   end
 

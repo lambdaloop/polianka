@@ -3287,43 +3287,45 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 /* desktop topic chat: .tx is already sized and centered to the header column (--phw), so the 720px reading-column padding on .qchat must not shrink it further */
 @media (min-width:861px){.main.topicmain .tx.qchat{padding-inline:0}}
 
-/* ---- unread marks: state word, left rail, bold name, topic badge, cross-topic chips ---- */
-.fchips{display:flex;gap:4px;flex-wrap:nowrap;overflow:hidden;margin:2px var(--s2) var(--s2) var(--s3)}
-.fc{cursor:pointer;font:inherit;font-size:11.5px;padding:0 4px;border-radius:6px;flex:1 1 auto;min-width:0;justify-content:center;border:1px solid var(--line);background:none;color:var(--muted);white-space:nowrap;display:inline-flex;gap:3px;align-items:center;height:24px;overflow:hidden}
-.fc:hover{background:var(--hover);color:var(--fg)}
-.fc b{font-weight:600;color:var(--fg-2)}
-.fc[aria-pressed=true]{background:#ffffff18;color:#fff;border-color:#ffffff55}
-.fc.k-ask b{color:var(--amber-fg)}
-.fc.k-new b{color:var(--blue-fg)}
-.sb-node.sb-sess{position:relative}
-.sb-node.unread.sb-sess>.sb-row::before,.sb-node.askrow.sb-sess>.sb-row::before{content:"";position:absolute;left:0;top:4px;bottom:4px;width:3px;border-radius:0 3px 3px 0;background:var(--blue-fg)}
-.sb-node.askrow.sb-sess>.sb-row::before{background:var(--amber-fg)}
-.sb-node.unread.sb-sess>.sb-row{background:linear-gradient(90deg,#8fbaef14,transparent 70%)}
-.sb-node.askrow.sb-sess>.sb-row{background:linear-gradient(90deg,#e5b76f14,transparent 70%)}
+/* ---- unread marks: right-hand mark (ask chip, report chip, blue dot), bold name, topic badge, Active box ---- */
 .sb-node.unread>.sb-row .lbl .name{font-weight:650;color:#fff}
-.sb-node.unread>.sb-row.sess .lbl,.sb-node.askrow>.sb-row.sess .lbl{opacity:1}
-.stw{margin-left:auto;flex:none;width:60px;text-align:right;font:600 10px system-ui;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);white-space:nowrap;overflow:hidden}
-.stw.w-ended,.stw.w-report{color:var(--blue-fg)}
-.stw.w-ask{color:var(--amber-fg)}
-.stw.w-working{color:#7fa8ff;opacity:.8}
-.stw.w-done{color:var(--green);opacity:.7}
-.stw.w-idle,.stw.w-paused{opacity:.55}
-.stw.w-failed{color:var(--red)}
-.sb-row .stw+.sb-jobs,.sb-row .stw+.sb-more{margin-left:0}
+.sb-node.unread>.sb-row.sess .lbl{opacity:1}
+.rk{margin-left:auto;flex:none;align-self:center;width:8px;height:8px;border-radius:50%;margin-right:5px}
+.rk.ud{background:var(--blue-fg);box-shadow:0 0 0 3px #8fbaef33}
+.rk.rep{background:var(--blue-fg);box-shadow:0 0 0 2px var(--side-bg),0 0 0 3.5px var(--blue-fg)}
+.rk.ask{background:var(--amber-fg);box-shadow:0 0 0 3px #e5b76f40}
+.sb-node.sb-sess,.ht-node.unread>.ht-row{position:relative}
+.sb-node.sb-sess.unread::before,.sb-node.sb-sess.askrow::before{content:"";position:absolute;left:0;top:5px;bottom:5px;width:3px;border-radius:0 3px 3px 0;background:var(--blue-fg);pointer-events:none}
+.sb-node.sb-sess.askrow::before{background:var(--amber-fg)}
+.sb-row .rk+.sb-jobs,.sb-row .rk+.sb-more{margin-left:0}
 .tb{font:600 10.5px system-ui;border-radius:999px;padding:0 6px;margin-left:auto;flex:none;line-height:15px}
 .tb.ub{background:var(--blue-fg);color:#10202f}
 .sb-row.topic .tb+.sum,.sb-row.topic .tb+.badge{margin-left:4px}
 .sb-node.sb-topic.unread>.sb-row .name{color:#fff}
 .sb-row.topic .lbl{flex:0 1 auto}
 .sb-row.topic .lbl+.tb,.sb-row.topic .lbl+.sum,.sb-row.topic .lbl+.badge{margin-left:auto}
-#side[data-sf="active"] .sb-node:not([data-f~="active"]){display:none}
-#side[data-sf="ask"] .sb-node:not([data-f~="ask"]){display:none}
-#side[data-sf="work"] .sb-node:not([data-f~="work"]){display:none}
-#side[data-sf="unseen"] .sb-node:not([data-f~="unseen"]){display:none}
-#side[data-sf] .sb-node.collapsed>.sb-kids{display:block}
-#side[data-sf] .sb-node>.sb-row .sum,#side[data-sf] .sb-donetog,#side[data-sf] .sb-sess-h{display:none}
-#side[data-sf] .sb-node.sb-sess:not([data-f]){display:none}
-#side[data-sf="active"] .sb-tree:not(:has(.sb-node[data-f~="active"])) .sb-none{display:flex}
-#side[data-sf="ask"] .sb-tree:not(:has(.sb-node[data-f~="ask"])) .sb-none{display:flex}
-#side[data-sf="work"] .sb-tree:not(:has(.sb-node[data-f~="work"])) .sb-none{display:flex}
-#side[data-sf="unseen"] .sb-tree:not(:has(.sb-node[data-f~="unseen"])) .sb-none{display:flex}
+.sb-av{margin:2px var(--s2) var(--s3) var(--s2);border:1px solid var(--line);border-radius:8px;background:#ffffff08;overflow:hidden}
+.av-h{display:flex;align-items:center;gap:6px;width:100%;height:30px;padding:0 8px;background:none;border:0;color:var(--fg);cursor:pointer;font:inherit;font-size:12.5px;text-align:left}
+.av-h:hover{background:var(--hover)}
+.av-t{font-weight:600;flex:none}
+.av-chev{width:14px;height:14px;flex:none;color:var(--muted);transition:none}
+.sb-av:not(.closed) .av-chev{transform:rotate(90deg)}
+.av-sum{margin-left:auto;display:flex;gap:10px;min-width:0;overflow:hidden;font-size:11px;color:var(--muted);white-space:nowrap}
+.av-sum>span{display:inline-flex;align-items:center;gap:4px}
+.av-sum b{font-weight:600}
+.kd{width:7px;height:7px;border-radius:50%;flex:none;background:var(--muted)}
+.k-ask .kd{background:var(--amber-fg)}
+.k-new .kd{background:var(--blue-fg)}
+.k-run .kd{background:#7fa8ff;box-shadow:0 0 0 2px #7fa8ff44}
+.av-sum .k-ask b{color:var(--amber-fg)}
+.av-sum .k-new b{color:var(--blue-fg)}
+.av-sum .k-run b{color:#7fa8ff}
+.av-list{max-height:min(46vh,380px);overflow-y:auto;border-top:1px solid var(--line)}
+.sb-av.closed .av-list,.av-list:not(:has(.av-row)){display:none}
+.av-row{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;color:var(--fg);text-decoration:none!important}
+.av-row:hover{background:var(--hover)}
+.av-row .st{flex:none;width:14px;display:inline-flex;justify-content:center}
+.av-name{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.av-name{font-size:13px;line-height:18px}
+.av-topic{flex:none;max-width:72px;font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.av-row.c-report .av-name,.av-row.c-ended .av-name{font-weight:650;color:#fff}
