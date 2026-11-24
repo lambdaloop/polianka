@@ -129,7 +129,8 @@
     if (!host) return;
     var n = t.closest(NOPOP);
     if (n && n !== host && host.contains(n)) { e.stopPropagation(); return; }   // the child's own action only
-    if (window.getSelection && String(window.getSelection()).length > 0) { e.stopPropagation(); return; }   // a text selection is not a click
+    var sel = window.getSelection && window.getSelection();
+    if (sel && String(sel).length > 0 && sel.anchorNode && host.contains(sel.anchorNode)) { e.stopPropagation(); return; }   // a text selection is not a click
   }, true);
   // Enter / Space on a focused card opens it
   document.addEventListener("keydown", function (e) {

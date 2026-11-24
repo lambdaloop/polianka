@@ -103,8 +103,20 @@ defmodule PoliankaWeb.ReportCardTest do
       assert ms =~ "f-card"
       refute ms =~ " ms"
       minor = render_component(&PoliankaWeb.ReportLive.Components.chat_item/1, it: items["r2"], from: "tester")
-      assert minor =~ "f-res" and minor =~ "Minor finding" and minor =~ ~s(phx-click="pop")
-      refute minor =~ "f-card"
+      assert minor =~ "Minor finding" and minor =~ ~s(phx-click="pop")
+      assert minor =~ "f-card"
+    end
+
+    test "the whole claim card is one click target; the inner card and the carousel add no dead zones" do
+      items = Map.new(Model.chat_items(@posts, @results, @atts, only: "s2"), &{&1.id, &1})
+      for id <- ["r1", "r2"] do
+        html = render_component(&PoliankaWeb.ReportLive.Components.chat_item/1, it: items[id], from: "tester")
+        [art] = Regex.run(~r/<article[^>]*>/, html)
+        assert art =~ ~s(phx-click="pop") and art =~ ~s(phx-value-id="#{id}") and art =~ ~s(role="button")
+        refute html =~ "f-open"
+        refute html =~ "data-no-pop"
+        refute Regex.match?(~r/class="f-card[^"]*"[^>]*phx-click/, html)
+      end
     end
 
     test "a session's own page gets every post and result of that session as a full card" do

@@ -468,7 +468,7 @@ defmodule PoliankaWeb.SessionLive.Components do
   end
 
   # the session page folds every card; the manager chat shows key results (answer claims) as open cards and other claims as one folded line
-  defp folds?(it), do: it[:kind] != "report" and (it[:full] == true or not (it[:key] == true))
+  defp folds?(it), do: it[:kind] not in ["report", "result"] and (it[:full] == true or not (it[:key] == true))
 
   attr :id, :string, required: true
   attr :ts, :any, default: nil

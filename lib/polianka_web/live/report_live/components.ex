@@ -61,7 +61,7 @@ defmodule PoliankaWeb.ReportLive.Components do
   # zoom lightbox (lightbox.js) on the whole row, with ‹ › / arrow keys / swipe and an "i / n" count.
   def carousel(assigns) do
     ~H"""
-    <div class="p-car" data-no-pop>
+    <div class="p-car">
     <a :for={a <- @it.imgs} class="pc-t" data-lightbox href={"/blob/#{a["blob"]}/d/view1600"} data-full={"/blob/#{a["blob"]}"} data-caption={a["caption"] || @it[:takeaway]} target="_blank" title={a["caption"]}><img onerror={miss_js()} loading="lazy" decoding="async" src={"/blob/#{a["blob"]}/d/thumb480"} alt={a["caption"] || @it[:takeaway]} /></a>
     <a :for={a <- @it.vids} class="pc-t pc-v" data-lightbox data-video={"/blob/#{a["blob"]}"} href={"/blob/#{a["blob"]}"} data-caption={a["caption"] || @it[:takeaway]} target="_blank" title={a["caption"]}><video preload="metadata" muted playsinline src={"/blob/#{a["blob"]}#t=0.1"} tabindex="-1"></video><span class="play" aria-hidden="true">▶</span></a>
     </div>
@@ -203,7 +203,7 @@ defmodule PoliankaWeb.ReportLive.Components do
 
     parts =
       [
-        if(it.kind == "result", do: it.status || ""),
+        if(it.kind == "result" and it.status != "accepted", do: it.status || ""),
         if(it.files > 0, do: "#{it.files} #{if it.files == 1, do: "file", else: "files"}"),
         if(length(it.figures) > 1, do: "#{length(it.figures)} figures"),
         if(length(it.tables) > 1, do: "+#{length(it.tables) - 1} more #{if length(it.tables) == 2, do: "table", else: "tables"}")
@@ -303,22 +303,21 @@ defmodule PoliankaWeb.ReportLive.Components do
   """
   def chat_item(assigns) do
     it = assigns.it
-    full = it[:full] == true or it.key
-    assigns = assign(assigns, full: full, l: lvl(it), node: it[:node])
+    full = it[:full] == true or it.key or it.kind == "result"
+    assigns = assign(assigns, full: full, l: lvl(it), node: it[:node], pop: it.kind != "report")
 
     ~H"""
-    <article class={["citem", lc(@it), @full && "full", @it.key && "key"]} data-id={@it.id}>
+    <article class={["citem", lc(@it), @full && "full", @it.key && "key"]} data-id={@it.id} phx-click={@pop && "pop"} phx-value-id={@pop && @it.id} tabindex={@pop && "0"} role={@pop && "button"} title={@pop && "Open the full card"}>
     <%= cond do %>
     <% @it.kind == "report" and @it.rep.reason in ["blocked", "errored"] -> %><.repalert it={@it} who={@from} />
     <% @it.kind == "report" -> %><.repline it={@it} who={@from} />
     <% @full -> %>
-    <div class={["f-card", @it.kind == "result" && "res", @it.key && "key"]} phx-click="pop" phx-value-id={@it.id} title="Open the full card">
+    <div class={["f-card", @it.kind == "result" && "res", @it.key && "key"]}>
     <.ci_head it={@it} l={@l} node={@node} from={@from} /><div class="f-take">{@it.takeaway}</div><.ci_body it={@it} />
     </div>
     <% true -> %>
     <div class="f-xw" id={"xw-#{@it.id}"}>
-    <div class="f-line f-res" phx-click={Phoenix.LiveView.JS.toggle_class("x-open", to: "#xw-#{@it.id}")} tabindex="0" role="button" title="Show the full text"><span class="lv res">{@l}</span><a :if={@node} class="ci-who" href={"/n/#{@node}/report"}>{@from || @node}</a><span class="f-rt">{@it.takeaway}</span><span :if={@it[:confidence]} class="f-conf">{@it.confidence}</span><time datetime={@it.at}>{hm(@it.at)}</time></div>
-    <div class="f-rx"><div :if={@it.text not in [nil, ""]} class="md">{Md.html(@it.text)}</div><button type="button" class="f-open" phx-click="pop" phx-value-id={@it.id}>Open the full card ›</button></div>
+    <div class="f-line f-res"><span class="lv res">{@l}</span><a :if={@node} class="ci-who" href={"/n/#{@node}/report"}>{@from || @node}</a><span class="f-rt">{@it.takeaway}</span><span :if={@it[:confidence]} class="f-conf">{@it.confidence}</span><time datetime={@it.at}>{hm(@it.at)}</time></div>
     </div>
     <% end %>
     </article>

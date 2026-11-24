@@ -37,7 +37,7 @@ defmodule PoliankaWeb.ClaimsTest do
     assert html =~ "2 current · 1 ruled out"
     assert html =~ ~r/class="cl key car[^"]*"[^>]*data-id="k"/
     refute html =~ "big"
-    assert html =~ ~s(class="p-car" data-no-pop)
+    assert html =~ ~s(class="p-car")
     assert html =~ "v2"
     assert html =~ "<s>gone</s>" and html =~ "jitter persists"
     assert html =~ ~s(<video preload="metadata" muted playsinline)
@@ -48,7 +48,7 @@ defmodule PoliankaWeb.ClaimsTest do
   test "popup figures are one carousel row of thumbnails, images then videos, each opening the lightbox" do
     it = %{takeaway: "t", imgs: [%{"blob" => "a1", "caption" => "first"}, %{"blob" => "a2"}], vids: [%{"blob" => "v1", "caption" => "clip"}]}
     html = render_component(&Components.carousel/1, it: it)
-    assert html =~ ~s(class="p-car" data-no-pop)
+    assert html =~ ~s(class="p-car")
     assert length(Regex.scan(~r/class="pc-t/, html)) == 3
     assert html =~ ~s(/blob/a1/d/thumb480) and html =~ ~s(data-video="/blob/v1") and html =~ "3 figures"
     refute html =~ "autoplay"
