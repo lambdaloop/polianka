@@ -144,8 +144,9 @@ defmodule PoliankaWeb.ReportLivePopTest do
     assert has_element?(lv, ~s(.f-card[phx-click="pop"][phx-value-id="p1"]))
     assert has_element?(lv, ~s(.f-line[phx-click="pop"][phx-value-id="p3"]))
     assert has_element?(lv, ~s(.f-tile[phx-click="pop"]))
-    refute has_element?(lv, "#rp-s-claims")
-    lv |> element("#rp-tab-research") |> render_click()
+    # no Chat tab: Research is the default and holds the claims and the posts feed
+    refute has_element?(lv, "#rp-tab-chat")
+    assert has_element?(lv, ~s(#rp-tab-research.on))
     assert has_element?(lv, ~s(#rp-s-claims .cl.key[phx-click="pop"][phx-value-id="r1"]))
   end
 
