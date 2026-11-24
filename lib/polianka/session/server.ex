@@ -54,7 +54,7 @@ defmodule Polianka.Session.Server do
   @hold_tool "On hold. Wait for the manager to resume this session."
   @busy_reply "Already processing a message"
   @studio_edit_tools ~w(bash write edit multiedit apply_patch patch ipython)
-  @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change launch_failed compaction status subagent_reconcile guard_decision)
+  @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change launch_failed compaction status context subagent_reconcile guard_decision)
 
   defmodule Data do
     @moduledoc false
@@ -2050,6 +2050,7 @@ defmodule Polianka.Session.Server do
 
   defp fanout(d, ev) do
     {d, ev} = turn_track(d, ev)
+    d = context_publish(d, ev)
     n = d.published
     d = publish(d, ev)
     d = emit_status(d, ev)
@@ -2061,6 +2062,23 @@ defmodule Polianka.Session.Server do
     if not relayed and Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> d.id, {:stream, d.id, ev})
     d
   end
+
+  # the composer's context usage while a turn runs (turn.ended only sets it when the turn ends): a
+  # token_usage that moves it publishes a throttled "context" link event -> session.status
+  defp context_publish(d, %{"ev" => "token_usage"}) do
+    case Map.get(d, :turn) do
+      %Polianka.EdgeLink.Native.Turn{} = t ->
+        case Polianka.EdgeLink.Native.Turn.context_due(t, Map.get(d, :ctx_last), System.monotonic_time(:millisecond)) do
+          {c, last} ->
+            ev = %{"ev" => "context", "id" => "#{d.jsid}:context:#{System.system_time(:millisecond)}",
+                   "tokens" => c["tokens"], "context_window" => c["context_window"], "cost" => Polianka.EdgeLink.Native.Cost.stats(t.cost)}
+            d |> Map.put(:ctx_last, last) |> publish(ev)
+          nil -> d
+        end
+      _ -> d
+    end
+  end
+  defp context_publish(d, _ev), do: d
 
   # C37/C38: the session row's working / waiting_ask / idle status and detail, computed by
   # Tools.SessionStatus at each turn transition and published only when it changes

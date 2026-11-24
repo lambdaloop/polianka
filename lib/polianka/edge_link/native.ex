@@ -346,6 +346,16 @@ defmodule Polianka.EdgeLink.Native do
     if p["role"] in ["root", "manager"], do: [terr], else: [terr, rep]
   end
 
+  # a working session's context usage (and running cost) between turn ends, throttled by Session.Server
+  def protocol_events(%{"type" => "context", "payload" => %{"sid" => sid, "tokens" => tok} = p} = ev) when is_binary(sid) and is_number(tok) do
+    pl = %{"context_tokens" => tok} |> maybe("context_window", p["context_window"])
+    pl = case p["cost"] do
+      %{"cost_usd" => c} = cm when is_number(c) -> Map.merge(pl, Map.take(cm, ~w(cost_usd cost_by_model tokens)))
+      _ -> pl
+    end
+    [%{"node" => sid, "ts" => ts(ev, p), "type" => "session.status", "id" => pid("session.status", ev["id"] || p["id"]), "payload" => pl}]
+  end
+
   # J9: pending inputs (steers awaiting injection + queued follow-ups)
   def protocol_events(%{"type" => "queue_update", "payload" => %{"sid" => sid} = p} = ev) when is_binary(sid) do
     n = length(List.wrap(p["steering"])) + length(List.wrap(p["follow_up"]))
@@ -626,6 +636,28 @@ defmodule Polianka.EdgeLink.Native.Turn do
     %{"tokens" => tok, "context_window" => win, "percent" => win && Float.round(tok / win * 100, 1)}
   end
   def context(_), do: nil
+
+  @doc """
+  Mid-turn context usage to publish, or nil (pure). `last` is `{tokens, level, at_ms}` of the last
+  published reading (nil: none yet). Publishes the first reading, a crossing of the 80 / 95 % warning
+  levels at once, else a change of >= 1000 tokens at most every 15 s. Returns `{context, last}`.
+  """
+  def context_due(t, last, now_ms) do
+    case context(t) do
+      nil -> nil
+      %{"tokens" => tok, "percent" => pct} = c ->
+        lvl = cond do
+          is_number(pct) and pct >= 95 -> 2
+          is_number(pct) and pct >= 80 -> 1
+          true -> 0
+        end
+        due = case last do
+          {ltok, llvl, at} -> lvl != llvl or (abs(tok - ltok) >= 1000 and now_ms - at >= 15_000)
+          _ -> true
+        end
+        if due, do: {c, {tok, lvl, now_ms}}
+    end
+  end
 
   @doc "A model's context window (TS jcodeContextWindow); nil when unknown (a wrong denominator is worse than none)."
   def context_window(id) do
