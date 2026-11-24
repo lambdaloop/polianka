@@ -53,4 +53,14 @@ defmodule Polianka.EdgeLink.NativeTest do
     e = link(%{"ev" => "tool_done", "call_id" => "ce", "name" => "edit", "input" => %{}, "output" => "ok", "details" => %{"diff" => " 1 a\n-2 b\n+2 c"}})
     assert [_, %{"tool" => %{"diff" => " 1 a\n-2 b\n+2 c"}}] = Native.entries(e)
   end
+
+  test "tool_start with input shows intent and a capped args summary" do
+    assert [%{"tool" => %{"name" => "bash", "intent" => "list files", "args" => %{"command" => "ls"}}}] =
+             Native.entries(link(%{"ev" => "tool_start", "call_id" => "c9", "name" => "bash",
+                                   "input" => %{"command" => "ls", "intent" => "list files"}}))
+    [%{"tool" => t}] = Native.entries(link(%{"ev" => "tool_start", "call_id" => "c8", "name" => "write",
+                                             "input" => %{"content" => String.duplicate("x", 5000)}}))
+    refute Map.has_key?(t, "args")
+    assert byte_size(t["args_summary"]) <= 2100
+  end
 end

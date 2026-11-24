@@ -39,8 +39,8 @@ defmodule Polianka.Worktrees.Repo do
       repo: repo,
       main: Keyword.get(opts, :main),
       pool_dir: Path.expand(Keyword.get(opts, :pool_dir, Path.join([Path.dirname(repo), ".polianka-spares", name]))),
-      target: Keyword.get(opts, :spares, 2),
-      cap: Keyword.get(opts, :cap, 4),
+      target: Keyword.get(opts, :spares, Application.get_env(:polianka, :worktree_spares, 4)),
+      cap: Keyword.get(opts, :cap, Application.get_env(:polianka, :worktree_spares_cap, 8)),
       poll_ms: Keyword.get(opts, :poll_ms, 30_000),
       checkout_timeout: Keyword.get(opts, :git_timeout, @checkout_timeout),
       workers: Keyword.get(opts, :checkout_workers, 32),
@@ -98,7 +98,17 @@ defmodule Polianka.Worktrees.Repo do
       spare = ready_spare(st, base) ->
         st = put_in(st.spares[spare].state, :taken)
         req = %{dest: dest, branch: branch, commit: base, owner: owner, from: from, handle: nil}
-        {:noreply, enqueue(st, :high, take_spare_fun(st, spare, req), {:spawn_moved, spare, req})}
+        # refill right away (taken spares do not count as live), behind the take in the lane
+        {:noreply, st |> enqueue(:high, take_spare_fun(st, spare, req), {:spawn_moved, spare, req}) |> maintain()}
+
+      # base is not the pool's tip (main moved since the last poll, or another commit): take any
+      # ready spare and move its files to base in place, which rewrites only the changed files,
+      # instead of a full checkout; re-read the tip so the remaining spares move forward
+      spare = base != st.tip && any_ready_spare(st) ->
+        if not upcoming_spare?(st, base), do: send(self(), :poll)
+        st = put_in(st.spares[spare].state, :taken)
+        req = %{dest: dest, branch: branch, commit: base, owner: owner, from: from, handle: nil, reset: true}
+        {:noreply, st |> enqueue(:high, take_spare_fun(st, spare, req), {:spawn_moved, spare, req}) |> maintain()}
 
       upcoming_spare?(st, base) ->
         {handle, st} = new_handle(st, from)
@@ -382,6 +392,8 @@ defmodule Polianka.Worktrees.Repo do
     Enum.find_value(st.spares, fn {p, s} -> if s.state == :ready and s.commit == commit, do: p end)
   end
 
+  defp any_ready_spare(st), do: Enum.find_value(st.spares, fn {p, s} -> if s.state == :ready, do: p end)
+
   defp upcoming_spare?(st, commit) do
     taken = length(Enum.filter(st.pending_spawns, &(&1.commit == commit)))
     upcoming = Enum.count(st.spares, fn {_, s} -> s.state in [:building, :refreshing] and s.commit == commit end)
@@ -399,7 +411,7 @@ defmodule Polianka.Worktrees.Repo do
           reply_req(st, req, {:error, :dest_exists})
         else
           st = put_in(st.spares[spare].state, :taken)
-          enqueue(st, :high, take_spare_fun(st, spare, req), {:spawn_moved, spare, req})
+          st |> enqueue(:high, take_spare_fun(st, spare, req), {:spawn_moved, spare, req}) |> maintain()
         end
 
       {[], _} ->
@@ -442,13 +454,15 @@ defmodule Polianka.Worktrees.Repo do
 
   defp take_spare_fun(st, spare, req) do
     repo = st.repo
+    to = st.checkout_timeout
 
     fn ->
       File.mkdir_p!(Path.dirname(req.dest))
 
       with {:ok, _} <- Git.run(repo, ["worktree", "move", spare, req.dest], timeout: @admin_timeout),
            {:ok, _} <- Git.run(repo, ["branch", req.branch, req.commit], timeout: @admin_timeout),
-           {:ok, _} <- Git.run(req.dest, ["symbolic-ref", "HEAD", "refs/heads/" <> req.branch], timeout: @admin_timeout) do
+           {:ok, _} <- Git.run(req.dest, ["symbolic-ref", "HEAD", "refs/heads/" <> req.branch], timeout: @admin_timeout),
+           {:ok, _} <- (if req[:reset], do: Git.run(req.dest, ["reset", "-q", "--hard", req.commit], timeout: to), else: {:ok, ""}) do
         :ok
       end
     end

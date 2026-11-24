@@ -52,8 +52,10 @@ defmodule Polianka.EdgeLink.Native do
     end
   end
 
+  # jcode's tool_start carries only call_id and name today; if it ever carries `input`, the running
+  # row shows its intent and a <= 2 KB args summary until tool_done fills in the full args
   defp entries("tool_start", %{"call_id" => c} = p, _id, ts) when is_binary(c) and c != "",
-    do: [entry("tc:" <> c, "tool_call", "assistant", ts, %{"tool" => %{"name" => p["name"], "call_id" => c}})]
+    do: [entry("tc:" <> c, "tool_call", "assistant", ts, %{"tool" => start_tool(p, c)})]
 
   defp entries("tool_done", %{"call_id" => c} = p, _id, ts) when is_binary(c) and c != "" do
     call = %{"name" => p["name"], "call_id" => c} |> Map.merge(tool_args(p["name"], p["input"]))
@@ -106,6 +108,20 @@ defmodule Polianka.EdgeLink.Native do
   @write_str_max 256 * 1024
   @arg_array_max 50
   @doc false
+  defp start_tool(p, c) do
+    t = %{"name" => p["name"], "call_id" => c}
+
+    case p["input"] do
+      %{} = input ->
+        t = maybe(t, "intent", is_binary(input["intent"]) && (if byte_size(input["intent"]) > 500, do: cap(input["intent"], 500), else: input["intent"]) || nil)
+        json = JSON.encode!(input)
+        if byte_size(json) <= 2048, do: Map.put(t, "args", input), else: Map.put(t, "args_summary", cap(json, 2048))
+
+      _ ->
+        t
+    end
+  end
+
   def tool_args(_name, nil), do: %{}
   def tool_args(name, args) do
     max = if name in ["write", "edit"], do: @write_str_max, else: @arg_str_max

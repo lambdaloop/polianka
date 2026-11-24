@@ -33,8 +33,8 @@ defmodule Polianka.Worktrees do
   @doc """
   Start (or find) the pool process for `repo` (path of its main checkout). Options:
   `main` (branch, default detected: main or master), `pool_dir` (same filesystem as the
-  destination dirs; default `<repo>/../.polianka-spares/<name>`), `spares` (target count, 2),
-  `cap` (max spares incl. recycled, 4), `poll_ms` (main tip poll, 30 s; 0 = off),
+  destination dirs; default `<repo>/../.polianka-spares/<name>`), `spares` (target count, 4;
+  app env `:worktree_spares`), `cap` (max spares incl. taken/recycled, 8; `:worktree_spares_cap`), `poll_ms` (main tip poll, 30 s; 0 = off),
   `git_timeout` (ms, 120 s for checkouts).
   """
   def ensure_repo(repo, opts \\ []) do
