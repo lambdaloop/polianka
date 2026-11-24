@@ -361,6 +361,27 @@ defmodule Polianka.EdgeLinkTest do
     stop(c)
   end
 
+  test "a client hot-loaded with the old command state (cmd_run nil) still runs commands", ctx do
+    me = self()
+    c = client(ctx, ctx.port, command_handler: fn cmd -> send(me, {:applied, cmd}); "ok" end)
+    until(fn -> Client.status(c).up end)
+    :sys.replace_state(c, fn st -> %{st | cmd_run: nil} end)
+    {:ok, _} = Core.command("edge1", "h1", %{"op" => "rpc", "node" => "s1"}, 60_000, ctx.core)
+    assert_receive {:applied, %{"node" => "s1"}}, 2_000
+    until(fn -> Core.command_status("h1", ctx.core)["status"] == "applied" end)
+    assert Process.whereis(c)
+    # and the old one-command tuple: when that command's process ends it is reported, the client carries on
+    pid = spawn(fn -> receive do :stop -> :ok end end)
+    ref = Process.monitor(pid)
+    :sys.replace_state(c, fn st -> %{st | cmd_run: {"gone", pid, ref}} end)
+    # the monitor belongs to the test process in this setup, so deliver its DOWN to the client by hand
+    send(c, {:DOWN, ref, :process, pid, :killed})
+    {:ok, _} = Core.command("edge1", "h2", %{"op" => "rpc", "node" => "s2"}, 60_000, ctx.core)
+    assert_receive {:applied, %{"node" => "s2"}}, 2_000
+    assert Process.whereis(c)
+    stop(c)
+  end
+
   test "core refuses events for a session owned by another edge", ctx do
     s1 = raw(ctx.port); hello(s1); %{"t" => "welcome"} = recv_j(s1)
     send_j(s1, %{"t" => "evs", "items" => [%{"seq" => 1, "sid" => "s1", "topic" => "t1", "ev" => ev(1)}]})
