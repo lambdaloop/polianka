@@ -1,5 +1,5 @@
 // PWA glue (parity rows 124-126): registers the service worker, and badges the tab title and favicon with the
-// "needs you" count (the sidebar's #side-filter .badge), so a background tab shows "(3) …" and a dotted icon.
+// "needs you" count (the sidebar's #side-chips [data-chip=ask] .cn), so a background tab shows "(3) …" and a dotted icon.
 (function(){
   if (window.__plkPwa) return; window.__plkPwa = true;
   if ('serviceWorker' in navigator && location.protocol !== 'file:')
@@ -7,7 +7,7 @@
   var base = null, icon = null, last = -1;
   function link(){ return document.querySelector('link[rel~=icon]'); }
   function count(){
-    var b = document.querySelector('#side-filter .badge'); if (!b) return 0;
+    var b = document.querySelector('#side-chips [data-chip=ask] .cn'); if (!b) return 0;
     var n = parseInt(b.textContent, 10); return isNaN(n) ? 0 : n;
   }
   function stripped(t){ return t.replace(/^\(\d+\+?\)\s+/, ''); }

@@ -90,17 +90,17 @@ defmodule PoliankaWeb.Layouts do
   # registered before app.js boots the LiveSocket, plus document-level delegation.
   @shell_js ~S"""
   (function(){
-  var KC='plk.collapsed',KF='plk.needsOnly',KH='plk.home',KD='plk.sideDone';
+  var KC='plk.collapsed',KF='plk.sideChip',KH='plk.home',KD='plk.sideDone';
   function J(k,d){try{return JSON.parse(localStorage.getItem(k))||d}catch(_){return d}}
   function S(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(_){}}
   function nodeOf(e){return e&&e.closest&&e.closest('.sb-node')}
   function cur(root){var p=location.pathname,best=null,bl=0;root.querySelectorAll('.sb-row > .lbl').forEach(function(a){[a.getAttribute('href')].concat((a.dataset.alt||'').split(' ')).forEach(function(h){if(h&&(p===h||p.indexOf(h+'/')===0)&&h.length>bl){best=a;bl=h.length}})});return best}
   function applySide(){var side=document.getElementById('side'),t=document.getElementById('side-tree');if(!side||!t)return;
-    var only=J(KF,0)===1,c=J(KC,[]),d=J(KD,[]);side.classList.toggle('only-needs',only);
-    var fb=document.getElementById('side-filter');if(fb)fb.setAttribute('aria-pressed',only?'true':'false');
+    var chip=J(KF,''),c=J(KC,[]),d=J(KD,[]);if(typeof chip!=='string')chip='';if(chip)side.dataset.sf=chip;else delete side.dataset.sf;
+    side.querySelectorAll('[data-chip]').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.chip===chip?'true':'false')});
     t.querySelectorAll('.sb-node.has-kids').forEach(function(n){n.classList.toggle('collapsed',c.indexOf(n.dataset.key)>=0)});
     t.querySelectorAll('.sb-topic').forEach(function(n){var on=d.indexOf(n.dataset.key)>=0;n.classList.toggle('show-done',on);
-      n.querySelectorAll('.sb-done').forEach(function(x){x.classList.toggle('sb-done-hide',!on)});
+      n.querySelectorAll('.sb-done:not([data-f])').forEach(function(x){x.classList.toggle('sb-done-hide',!on)});
       var b=n.querySelector('[data-done-toggle]');if(b)b.textContent=b.textContent.replace(/^(show|hide)/,on?'hide':'show')});
     t.querySelectorAll('.sel').forEach(function(r){r.classList.remove('sel')});t.querySelectorAll('.sel-path').forEach(function(r){r.classList.remove('sel-path')});
     var b=cur(t);if(b){b.setAttribute('aria-current','page');b.closest('.sb-row').classList.add('sel');var g=nodeOf(b.parentElement);while(g){g.classList.add('sel-path');g=nodeOf(g.parentElement)}}}
@@ -117,7 +117,7 @@ defmodule PoliankaWeb.Layouts do
     if(el=x.closest('#side .tw')){e.preventDefault();var n=nodeOf(el),c=J(KC,[]),i=c.indexOf(n.dataset.key);if(i>=0)c.splice(i,1);else c.push(n.dataset.key);S(KC,c);applySide();return}
     if(x.closest('#tree-collapse')){S(KC,Array.prototype.map.call(document.querySelectorAll('#side-tree .sb-node.has-kids'),function(n){return n.dataset.key}));applySide();return}
     if(x.closest('#tree-expand')){S(KC,[]);applySide();return}
-    if(x.closest('#side-filter')){S(KF,J(KF,0)===1?0:1);applySide();return}
+    if(el=x.closest('[data-chip]')){var cv=J(KF,'');S(KF,cv===el.dataset.chip?'':el.dataset.chip);applySide();return}
     if(el=x.closest('[data-done-toggle]')){var k=nodeOf(el).dataset.key,d=J(KD,[]),j=d.indexOf(k);if(j>=0)d.splice(j,1);else d.push(k);S(KD,d);if(window.__sideHook)window.__sideHook.pushEvent('side_done',{keys:d});applySide();return}
     if(x.closest('#drawer-btn')){document.body.classList.add('drawer-open');return}
     if(x.closest('[data-drawer-close]')){document.body.classList.remove('drawer-open');return}

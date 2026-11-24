@@ -1014,6 +1014,8 @@ defmodule PoliankaWeb.SessionLive do
   def handle_info({:root_asks, _}, socket), do: {:noreply, socket}
 
   def handle_info(:mark_seen, socket) do
+    PoliankaWeb.Unread.mark(socket.assigns.nid)
+
     case Data.read(:mark_seen, [socket.assigns.nid]) do
       {:ok, %{"prev" => prev, "seen" => now}} -> {:noreply, assign(socket, seen_prev: prev, seen_now: now)}
       _ -> {:noreply, socket}
@@ -1138,6 +1140,8 @@ defmodule PoliankaWeb.SessionLive do
 
     socket = if Enum.any?(List.wrap(evs), &job_event?/1), do: schedule_jobs(socket), else: socket
     socket = mark_delivered(socket, mine)
+    # a turn that ends while this page is open was seen: keep the sidebar mark off
+    if Enum.any?(mine, &(to_string(g(&1, :type) || "") == "turn.ended")), do: PoliankaWeb.Unread.mark(nid)
 
     cond do
       mine != [] -> own_refresh(socket, refresh_flags(mine))

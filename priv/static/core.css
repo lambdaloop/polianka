@@ -3286,3 +3286,44 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 @media (min-width:861px){.main.topicmain .shead-wrap.phd,.main.topicmain .tx,.main.topicmain .composer{--phw:min(1100px,calc(100% + 2 * var(--mpx) - 24px))}}
 /* desktop topic chat: .tx is already sized and centered to the header column (--phw), so the 720px reading-column padding on .qchat must not shrink it further */
 @media (min-width:861px){.main.topicmain .tx.qchat{padding-inline:0}}
+
+/* ---- unread marks: state word, left rail, bold name, topic badge, cross-topic chips ---- */
+.fchips{display:flex;gap:4px;flex-wrap:nowrap;overflow:hidden;margin:2px var(--s2) var(--s2) var(--s3)}
+.fc{cursor:pointer;font:inherit;font-size:11.5px;padding:0 4px;border-radius:6px;flex:1 1 auto;min-width:0;justify-content:center;border:1px solid var(--line);background:none;color:var(--muted);white-space:nowrap;display:inline-flex;gap:3px;align-items:center;height:24px;overflow:hidden}
+.fc:hover{background:var(--hover);color:var(--fg)}
+.fc b{font-weight:600;color:var(--fg-2)}
+.fc[aria-pressed=true]{background:#ffffff18;color:#fff;border-color:#ffffff55}
+.fc.k-ask b{color:var(--amber-fg)}
+.fc.k-new b{color:var(--blue-fg)}
+.sb-node.sb-sess{position:relative}
+.sb-node.unread.sb-sess>.sb-row::before,.sb-node.askrow.sb-sess>.sb-row::before{content:"";position:absolute;left:0;top:4px;bottom:4px;width:3px;border-radius:0 3px 3px 0;background:var(--blue-fg)}
+.sb-node.askrow.sb-sess>.sb-row::before{background:var(--amber-fg)}
+.sb-node.unread.sb-sess>.sb-row{background:linear-gradient(90deg,#8fbaef14,transparent 70%)}
+.sb-node.askrow.sb-sess>.sb-row{background:linear-gradient(90deg,#e5b76f14,transparent 70%)}
+.sb-node.unread>.sb-row .lbl .name{font-weight:650;color:#fff}
+.sb-node.unread>.sb-row.sess .lbl,.sb-node.askrow>.sb-row.sess .lbl{opacity:1}
+.stw{margin-left:auto;flex:none;width:60px;text-align:right;font:600 10px system-ui;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);white-space:nowrap;overflow:hidden}
+.stw.w-ended,.stw.w-report{color:var(--blue-fg)}
+.stw.w-ask{color:var(--amber-fg)}
+.stw.w-working{color:#7fa8ff;opacity:.8}
+.stw.w-done{color:var(--green);opacity:.7}
+.stw.w-idle,.stw.w-paused{opacity:.55}
+.stw.w-failed{color:var(--red)}
+.sb-row .stw+.sb-jobs,.sb-row .stw+.sb-more{margin-left:0}
+.tb{font:600 10.5px system-ui;border-radius:999px;padding:0 6px;margin-left:auto;flex:none;line-height:15px}
+.tb.ub{background:var(--blue-fg);color:#10202f}
+.sb-row.topic .tb+.sum,.sb-row.topic .tb+.badge{margin-left:4px}
+.sb-node.sb-topic.unread>.sb-row .name{color:#fff}
+.sb-row.topic .lbl{flex:0 1 auto}
+.sb-row.topic .lbl+.tb,.sb-row.topic .lbl+.sum,.sb-row.topic .lbl+.badge{margin-left:auto}
+#side[data-sf="active"] .sb-node:not([data-f~="active"]){display:none}
+#side[data-sf="ask"] .sb-node:not([data-f~="ask"]){display:none}
+#side[data-sf="work"] .sb-node:not([data-f~="work"]){display:none}
+#side[data-sf="unseen"] .sb-node:not([data-f~="unseen"]){display:none}
+#side[data-sf] .sb-node.collapsed>.sb-kids{display:block}
+#side[data-sf] .sb-node>.sb-row .sum,#side[data-sf] .sb-donetog,#side[data-sf] .sb-sess-h{display:none}
+#side[data-sf] .sb-node.sb-sess:not([data-f]){display:none}
+#side[data-sf="active"] .sb-tree:not(:has(.sb-node[data-f~="active"])) .sb-none{display:flex}
+#side[data-sf="ask"] .sb-tree:not(:has(.sb-node[data-f~="ask"])) .sb-none{display:flex}
+#side[data-sf="work"] .sb-tree:not(:has(.sb-node[data-f~="work"])) .sb-none{display:flex}
+#side[data-sf="unseen"] .sb-tree:not(:has(.sb-node[data-f~="unseen"])) .sb-none{display:flex}
