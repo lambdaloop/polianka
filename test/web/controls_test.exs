@@ -77,7 +77,15 @@ defmodule PoliankaWeb.ControlsTest do
       {:noreply, s} = ModelPicker.handle_event("apply", %{"model" => "openai/gpt-5", "thinking" => "low"}, s)
       assert_received {:set_model, "n_1", "openai/gpt-5", "low"}
       assert s.assigns.state == :pending
-      assert html(ModelPicker, s) =~ "switching to gpt-5 · low"
+      # optimistic chip at once: the pick with a small marker, no state words
+      h = html(ModelPicker, s)
+      assert h =~ "gpt-5 · low" and h =~ "mp-applying"
+      refute h =~ "switching to"
+      # a busy session queues it for its next request: the chip keeps the pick until the row confirms
+      q = ModelPicker.switched(s, {:ok, %{"model" => "openai/gpt-5", "level" => "low", "queued" => true, "applies" => "next_request"}})
+      assert q.assigns.state == :queued and html(ModelPicker, q) =~ "gpt-5 · low"
+      {:ok, q} = ModelPicker.update(%{node: %{@node | model: "openai/gpt-5", thinking: "low"}}, q)
+      assert q.assigns.state == :applied
       # the session row reporting the new model confirms it
       {:ok, s} = ModelPicker.update(%{node: %{@node | model: "openai/gpt-5", thinking: "low"}}, s)
       assert s.assigns.state == :applied

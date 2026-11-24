@@ -1114,7 +1114,9 @@ defmodule Polianka.Edge.Runtime do
     text = if is_binary(text) and String.trim(text) != "", do: text
     case st.sessions[sid] do
       nil -> {err("reopen_session: unknown session #{inspect(sid)}"), st}
-      %{"status" => s0} when s0 in @live ->
+      %{"status" => s0} = s when s0 in @live ->
+        # still running yet ✔ in the core: record the reopen so the core clears complete
+        publish(st, s, "session.reopened", reject_nil(%{"actor" => c["actor"] || "human", "via" => c["via"], "prev_status" => s0, "with_message" => text != nil}))
         if text, do: mod(st).send_message(sid, text)
         {ok(%{"session" => sid, "status" => s0, "dup" => true}), st}
       s ->
@@ -1971,27 +1973,46 @@ defmodule Polianka.Edge.Runtime do
     root = st.roots[s["topic"]]
     kids = root_children(st, s["topic"])
 
+    repo = topic_repo(o, st, s)
+
     Task.Supervisor.start_child(Polianka.Tasks, fn ->
-      r =
+      attempt = fn ->
         try do
-          with {:ok, cwd} <- workdir(topic_repo(o, st, s), st.root, s),
+          with {:ok, cwd} <- workdir(repo, st.root, s),
                :ok <- write_task_md(s, cwd, ledger_slice(root, kids, s)),
                opts = opts0 |> Keyword.put(:cwd, cwd) |> with_policy(st, Map.put(s, "cwd", cwd), cwd),
                {:ok, _} <- started(start_fun(o).(opts)) do
-            # J46: a spawn's model/thinking (an adopted session: the ones the TS host ran it with)
-            restore_model(m, sid, s)
-            # the task card is the first prompt: sent before the session goes live, so a message
-            # that arrived while it was starting (queued, flushed on :spawned) lands after it
-            if first? and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""],
-              do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
-            Enum.each(extra, &m.send_message(sid, &1))
-            send(me, {:spawned, sid, %{"cwd" => cwd, "status" => "live"}})
-            :ok
+            {:ok, cwd}
           end
         rescue
           e -> {:error, Exception.message(e)}
         catch
           k, e -> {:error, "#{k}: #{inspect(e, limit: 10)}"}
+        end
+      end
+
+      # several spawns at once (a restart, a burst of builds) can time out on a busy host (NFS worktree prep,
+      # daemon start); a failed launch is retried on its own checkout before it is declared failed
+      r =
+        case launch_retry(sid, attempt, o[:launch_attempts] || 4, o[:launch_backoff_ms] || 5_000) do
+          {:ok, cwd} ->
+            try do
+              # J46: a spawn's model/thinking (an adopted session: the ones the TS host ran it with)
+              restore_model(m, sid, s)
+              # the task card is the first prompt: sent before the session goes live, so a message
+              # that arrived while it was starting (queued, flushed on :spawned) lands after it
+              if first? and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""],
+                do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
+              Enum.each(extra, &m.send_message(sid, &1))
+              send(me, {:spawned, sid, %{"cwd" => cwd, "status" => "live"}})
+              :ok
+            rescue
+              e -> {:error, Exception.message(e)}
+            catch
+              k, e -> {:error, "#{k}: #{inspect(e, limit: 10)}"}
+            end
+
+          e -> e
         end
 
       with {:error, e} <- r do
@@ -2001,6 +2022,19 @@ defmodule Polianka.Edge.Runtime do
     end)
 
     st
+  end
+
+  defp launch_retry(sid, fun, attempts, backoff, n \\ 1) do
+    case fun.() do
+      {:error, e} when n < attempts ->
+        wait = backoff * n
+        Logger.warning("edge runtime: spawn #{sid} attempt #{n}/#{attempts} failed: #{inspect(e, limit: 10)}; retrying in #{wait} ms")
+        Process.sleep(wait)
+        launch_retry(sid, fun, attempts, backoff, n + 1)
+
+      r ->
+        r
+    end
   end
 
   # TS children.ts: the task card lives in <cwd>/dev/sessions/<name>/task.md (<polianka_task>);
@@ -2067,7 +2101,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp worktree(repo, dest, branch) do
-    case Polianka.Worktrees.spawn(repo, dest, branch, owner: Process.whereis(__MODULE__) || self()) do
+    case Polianka.Worktrees.spawn(repo, dest, branch, owner: Process.whereis(__MODULE__) || self(), timeout: 180_000) do
       {:ok, %{path: p}} -> {:ok, p}
       {:pending, h} ->
         case Polianka.Worktrees.await(repo, h, 300_000) do
@@ -2982,9 +3016,15 @@ defmodule Polianka.Edge.Runtime do
 
   defp connect_wait_ms, do: Application.get_env(:polianka, :switch_connect_wait_ms, 15_000)
 
-  # a switch sent during a turn is answered when jcode applies it: past this it is reported queued
-  defp sync_timeout(%{req: r}) when r in ["set_model", "set_reasoning_effort"], do: Application.get_env(:polianka, :switch_reply_ms, 3_000)
+  # a switch sent during a turn is answered when jcode applies it (its next provider request): past this
+  # it is reported queued. An idle jcode answers in a few ms; a busy one never does before its next
+  # request, so waiting long only delayed the answer (model + thinking took 6 s, past the hub's 5 s edge
+  # limit, and the picker showed a failure for a switch that did apply).
+  defp sync_timeout(%{req: r}) when r in ["set_model", "set_reasoning_effort"], do: switch_reply_ms()
   defp sync_timeout(_), do: 2_000
+
+  @doc false
+  def switch_reply_ms, do: Application.get_env(:polianka, :switch_reply_ms, 600)
 
   @doc false
   def sync_rpc_result(r, req, ctx \\ %{})
@@ -3159,7 +3199,7 @@ defmodule Polianka.Edge.Runtime do
   # silently and the session ran on jcode's config default, opus low). The model goes out as the
   # provider-qualified spec the picker path sends (`claude:<id>`).
   defp restore_model(m, sid, s) do
-    deadline = System.monotonic_time(:millisecond) + Application.get_env(:polianka, :restore_model_wait_ms, 45_000)
+    deadline = System.monotonic_time(:millisecond) + Application.get_env(:polianka, :restore_model_wait_ms, 180_000)
     {provider, id} = model_of(%{"model" => s["model"]})
     {provider, id} =
       if provider == "jcode" and id not in [nil, ""] do

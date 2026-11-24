@@ -77,6 +77,8 @@ defmodule Polianka.Edge.RuntimeTest do
       name: :"rt#{System.unique_integer([:positive])}", root: root, edge: "e1",
       start: fn o -> send(me, {:start, o}); {:ok, self()} end,
       stop: fn id -> send(me, {:stop, id}); :ok end,
+      # a failed launch is retried in production (4 attempts); tests that expect one failure ask for it
+      launch_attempts: 1,
       session: FakeSession,
       publish: fn sid, topic, ev -> send(me, {:pub, sid, topic, ev}) end
     ]
@@ -338,6 +340,47 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:start, _, starter2}, 2000
     send(starter2, :go)
     assert Runtime.sessions(rt)["sl2"]["status"] in ["live", "starting"]
+  end
+
+  test "five spawns at once on a busy host (worktree timeouts, slow start) all come up on their own", c do
+    me = self()
+    # a busy host: the per-repo worktree server answers one spawn at a time, and the first try of each
+    # session times out (the call timeout of a queued spawn); the retry finds the checkout the late
+    # first try made (its .git) and reuses it
+    tries = :ets.new(:tries, [:public])
+    gate = start_supervised!({Agent, fn -> :ok end}, id: :wt_gate)
+    wt = fn _repo, dest, _br ->
+      n = :ets.update_counter(tries, dest, 1, {dest, 0})
+      Agent.get(gate, fn _ -> Process.sleep(30) end)
+      File.mkdir_p!(dest)
+      File.write!(Path.join(dest, ".git"), "gitdir: x\n")
+      if n == 1, do: {:error, :timeout}, else: {:ok, dest}
+    end
+    start_fn = fn o -> Process.sleep(50); send(me, {:started, o[:id]}); {:ok, self()} end
+    {_, rt} = start(c, repo: "/repo", worktree: wt, start: start_fn, launch_attempts: 4, launch_backoff_ms: 10)
+    ids = for i <- 1..5, do: "bc#{i}"
+    for id <- ids, do: Runtime.handle(rt, spawn_cmd(id))
+    for id <- ids, do: wait_status(rt, id, "live", 500)
+    for id <- ids, do: assert_received({:started, ^id})
+    assert Enum.all?(ids, &(Runtime.sessions(rt)[&1]["cwd"] =~ &1))
+  end
+
+  test "a start that fails is retried by itself before the spawn is declared failed", c do
+    me = self()
+    n = :counters.new(1, [])
+    start_fn = fn o ->
+      :counters.add(n, 1, 1)
+      send(me, {:start, o})
+      if :counters.get(n, 1) < 3, do: {:error, :timeout}, else: {:ok, self()}
+    end
+    {_, rt} = start(c, start: start_fn, launch_attempts: 4, launch_backoff_ms: 10)
+    Runtime.handle(rt, spawn_cmd("rt1"))
+    wait_status(rt, "rt1", "live", 300)
+    assert :counters.get(n, 1) == 3
+    # out of attempts: failed, recorded
+    {_, rt2} = start(c, name: :rt_fail, start: fn _ -> {:error, :boom} end, launch_attempts: 2, launch_backoff_ms: 10)
+    Runtime.handle(rt2, spawn_cmd("rt2"))
+    wait_status(rt2, "rt2", "failed", 300)
   end
 
   test "spawn failure is recorded and published", c do
@@ -697,6 +740,7 @@ defmodule Polianka.Edge.RuntimeTest do
         %{req: "set_reasoning_effort", effort: "minimal"} -> {:error, "invalid_request: minimal is not supported by claude\nmore"}
         %{req: "set_reasoning_effort", effort: "xhigh"} -> {:error, "invalid_request: xhigh is not supported"}
         %{req: "set_model", model: "claude:slow"} -> {:error, :timeout}
+        %{req: "set_reasoning_effort", effort: "max"} -> {:error, :timeout}
         _ -> {:ok, %{"ev" => "ok"}}
       end)
       Application.put_env(:polianka, :auth_refresh_ms, 50)
@@ -741,6 +785,15 @@ defmodule Polianka.Edge.RuntimeTest do
       # busy session: no answer in time means it applies before the next request
       assert %{"accepted" => true, "queued" => true, "applies" => "next_request"} =
                Runtime.handle(rt, %{"op" => "set_model", "node" => "s1", "model" => "claude:slow"})
+    end
+
+    test "a busy session answers a model + thinking switch fast, queued for its next request", %{rt: rt} do
+      # jcode answers a switch only when it applies it (its next provider request): the hub must not wait
+      # seconds for that, two waits in a row went past the hub's 5 s edge limit and showed a failure
+      assert Runtime.switch_reply_ms() <= 1_000
+      assert %{"accepted" => true, "queued" => true, "applies" => "next_request", "level" => "max"} =
+               Runtime.handle(rt, %{"op" => "set_model", "node" => "s1", "model" => "claude:slow", "level" => "max"})
+      assert_receive {:call, "s1", %{req: "set_reasoning_effort", effort: "max"}}
     end
 
     test "a short model name (sonnet) is resolved against the live catalog, never sent to jcode raw", %{rt: rt} do
