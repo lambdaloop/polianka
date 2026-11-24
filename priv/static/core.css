@@ -2692,7 +2692,7 @@ details[open] > summary .mnr-s { white-space: normal; overflow: visible; text-ov
 
 /* fat-finger composer on phones: 44 px targets, Send set apart, 16 px input (no iOS zoom) */
 @media (max-width:640px){
-  :is(.qchat,.sessmain) .composer .box textarea{font-size:16px;min-height:48px;padding:12px 2px 10px;line-height:1.45}
+  :is(.qchat,.sessmain) .composer .box textarea{font-size:16px;min-height:34px;padding:6px 2px 4px;line-height:1.45}
   :is(.qchat,.sessmain) .composer .box .bar{min-height:52px;gap:6px;padding:4px 0 0;flex-wrap:wrap;row-gap:8px}
   :is(.qchat,.sessmain) .composer .modelsel>summary{max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   :is(.qchat,.sessmain) .composer .modelsel>summary{min-height:44px;min-width:44px;justify-content:center;align-items:center;padding:0 10px 0 4px;font-size:var(--fs-ui);border-radius:10px}
@@ -2703,7 +2703,7 @@ details[open] > summary .mnr-s { white-space: normal; overflow: visible; text-ov
   :is(.qchat,.sessmain) .composer .box .bar .ctxu .ctxu-t{display:none}
   :is(.qchat,.sessmain) .composer .box .bar .cmode,:is(.qchat,.sessmain) .composer .box .bar .ctxu + .cmode{min-width:0;gap:10px;padding-left:12px;margin-left:auto;flex:1 0 auto;justify-content:flex-end}
   :is(.qchat,.sessmain) .composer .box .bar .btn{min-height:44px;min-width:44px;padding:0 14px;font-size:var(--fs-ui);line-height:1;border-radius:12px}
-  :is(.qchat,.sessmain) .composer .box .bar .btn.primary{min-width:76px;min-height:48px;margin-left:6px;font-size:16px}
+  :is(.qchat,.sessmain) .composer .box .bar .btn.primary{min-width:68px;min-height:34px;margin-left:6px;font-size:14px}
 }
 
 /* phone: the model control shows its short name ("Opus 5.5 ▾"), not a lone gear */
