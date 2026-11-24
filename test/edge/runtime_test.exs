@@ -1490,7 +1490,37 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:stale_opts, "ad1", so2}, 2000
     assert so2[:run] == crun
     assert Path.join(cwd, "out") in get_in(so2, [:sandbox, :access, "write"])
-    assert_receive {:boundary, "ad1", _}, 2000
+    # nobody asked for this one: it waits for idle, it never relaunches at a tool boundary mid-turn
+    refute_receive {:boundary, "ad1", _}, 300
+    refute_received {:stop, "ad1"}
+  end
+
+  test "access-v2-fix: a stale-sandbox relaunch never kills busy sessions; 5 busy sessions keep running until idle", c do
+    me = self()
+    :persistent_term.put({FakeSession, :status}, :working)
+    :persistent_term.put({FakeSession, :bg}, [])
+    on_exit(fn -> :persistent_term.erase({FakeSession, :status}); :persistent_term.erase({FakeSession, :bg}) end)
+    stale = fn opts -> if String.starts_with?(to_string(opts[:id]), "busy"), do: "rw differs" end
+    {_, rt} = start(c, restart_poll_ms: 10, root_watch_ms: 0, stale_fun: stale, reap: fn run -> send(me, {:reap, run}) end,
+                    restart_wait_ms: 1, boundary_wait_ms: 1)
+    ids = for i <- 1..5, do: "busy#{i}"
+    for id <- ids, do: Runtime.handle(rt, spawn_cmd(id))
+    for _ <- ids, do: assert_receive({:start, _}, 2000)
+    # the 30 s root-watch re-check, several times, plus a grant nobody asked for on one of them
+    for _ <- 1..3, do: (send(rt, :root_watch); Process.sleep(30))
+    Runtime.handle(rt, %{"op" => "set_access", "args" => %{"node" => "busy1", "access" => %{"network" => "on"}}})
+    killed = Enum.count(ids, fn id -> receive do {:stop, ^id} -> true after 400 -> false end end)
+    assert killed == 0
+    assert Enum.all?(ids, &(Runtime.sessions(rt)[&1]["access_pending_restart"] == true))
+    # background tasks also count as busy: an idle turn with a running job still waits
+    :persistent_term.put({FakeSession, :bg}, [%{"id" => "job"}])
+    :persistent_term.put({FakeSession, :status}, :idle)
+    refute_receive {:stop, _}, 300
+    # once idle, each relaunches exactly once
+    :persistent_term.put({FakeSession, :bg}, [])
+    stopped = for _ <- ids, do: (assert_receive({:stop, id}, 2000); id)
+    assert Enum.sort(stopped) == ids
+    refute_receive {:stop, _}, 200
   end
 
   test "the project-root auto answer is accepted only with actor auto and via project_root", c do
