@@ -547,9 +547,9 @@ defmodule PoliankaWeb.ReportLive.Components do
     assigns = assign(assigns, c: c, out: out, vid: vid, media: media, narrow: narrow, car: car)
 
     ~H"""
-    <div class={["cl", @it.key && !@out && "key", @car && "car", @out && "out", @narrow && "narrow", !@media && "nomedia", @it.new && "new"]} data-id={@it.id} phx-click="pop" phx-value-id={@it.id} title="Open the claim">
+    <div class={["cl", @it.key && !@out && "key", @car && "car", @out && "out", @narrow && "narrow", !@media && "nomedia", @it.new && "new", @it[:ans] && "ans"]} data-id={@it.id} phx-click="pop" phx-value-id={@it.id} title="Open the claim">
     <div :if={@media} class="cf"><%= if @vid do %><div class="vw" data-no-pop><video preload="metadata" playsinline poster={@it.thumb && @it.thumb.video && @it.thumb.src} src={"/blob/#{@vid["blob"]}"}></video><span class="play" aria-hidden="true">▶</span></div><div :if={@vid["caption"]} class="vcap">{@vid["caption"]}</div><% else %><a class="lb" data-lightbox href={@it.thumb.view || @it.thumb.full} data-full={@it.thumb.full} data-caption={@it.thumb.caption || @c.title} target="_blank" data-no-pop><img onerror={miss_js()} loading="lazy" decoding="async" src={@it.thumb.src} alt={@it.thumb.caption || ""} /><span :if={@it.thumb.video} class="pv">▶</span></a><% end %></div>
-    <div class="cb"><div class="ct"><time datetime={@it.at}>{Model.et(@it.at) || hm(@it.at)}</time><span :if={@c.v > 1}> · v{@c.v}</span><span :if={@it[:node_name]} class="cl-who"> · {@it[:node_name]}</span><span :if={@it.status == "rejected"}> · rejected</span></div>
+    <div class="cb"><div class="ct"><time datetime={@it.at}>{Model.et(@it.at) || hm(@it.at)}</time><span :if={@c.v > 1}> · v{@c.v}</span><span :if={@it[:node_name]} class="cl-who"> · {@it[:node_name]}</span><span :if={@it[:ans]} class="cl-ans"> · answer</span><span :if={@it.status == "rejected"}> · rejected</span></div>
     <div class="tt"><%= if @out do %><s>{@c.title}</s><% else %>{@c.title}<% end %></div>
     <div :if={@out && @c.reason} class="rw">{@c.reason}</div><.carousel :if={@car} it={@it} /></div>
     </div>

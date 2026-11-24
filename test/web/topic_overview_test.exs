@@ -46,6 +46,21 @@ defmodule PoliankaWeb.TopicOverviewTest do
     assert html =~ "<s>lags help</s>"
   end
 
+  test "claims are answer-first inside a session, sessions by newest claim" do
+    claims =
+      Overview.build(%{@raw | reports: [%{"session" => "n2", "report" => %{"answer" => ["r3"]}}]}).claims
+
+    assert Enum.map(claims, & &1.id) == ["r3", "r2"]
+    assert [%{ans: true}, %{ans: false}] = claims
+
+    two = %{@raw | sessions: @raw.sessions, results: @raw.results ++ [%{"id" => "r9", "node" => "n1", "claim" => "newest elsewhere", "created_at" => "2026-11-23T12:00:00Z", "status" => "accepted"}]}
+    ids = Overview.build(two).claims |> Enum.map(& &1.id)
+    assert hd(ids) == "r9"
+    assert tl(ids) == ["r2", "r3"]
+    html = render_component(&PoliankaWeb.ReportLive.Components.claims/1, cl: Overview.build(%{@raw | reports: [%{"session" => "n2", "report" => %{"answer" => ["r3"]}}]}).claims, small: true)
+    assert html =~ "cl-ans"
+  end
+
   test "decisions: active agreements and assumptions, newest first, who decided, Override on assumptions" do
     ov = Overview.build(@raw)
     assert [%{id: "L2", who: "assumed by hidra-3d", assumed: true}, %{id: "L1", who: "you", assumed: false}] = ov.decisions

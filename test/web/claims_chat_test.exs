@@ -39,4 +39,23 @@ defmodule PoliankaWeb.ClaimsChatTest do
     h = fn c -> render_component(&PoliankaWeb.SessionLive.Components.chat_card/1, id: "cc-" <> c.row.id, c: c) end
     assert h.(fig) =~ "<details" and h.(mile) =~ "<details"
   end
+
+  test "a narrowed or retracted claim adds a muted change line dated at that version" do
+    rs = [
+      %{"id" => "r1", "node" => "n1", "claim" => "forecast halves error", "created_at" => "2026-11-23T09:00:00Z", "status" => "accepted"},
+      %{"id" => "r2", "node" => "n1", "claim" => "only on held-out flies", "created_at" => "2026-11-23T10:00:00Z", "status" => "accepted",
+        "supersedes" => "r1", "detail" => %{"version_kind" => "narrowed", "reason" => "train flies leak"}},
+      %{"id" => "r3", "node" => "n1", "claim" => "lags help", "created_at" => "2026-11-23T08:00:00Z", "status" => "accepted"},
+      %{"id" => "r4", "node" => "n1", "claim" => "lags help more", "created_at" => "2026-11-23T08:30:00Z", "status" => "accepted",
+        "supersedes" => "r3", "detail" => %{"version_kind" => "revised", "reason" => "more data"}}
+    ]
+
+    items = Model.chat_items([], rs, [], all: true, notes: true)
+    cs = Timeline.build_cards("root", true, %{asks: [], grants: [], sessions: [], items: items}, fn _ -> "hidra" end)
+    ch = Enum.filter(cs, &(&1._card == :note))
+    assert [%{ts: "2026-11-23T10:00:00Z", row: %{takeaway: "claim narrowed: " <> t}}] = ch
+    assert t =~ "(train flies leak)"
+    html = render_component(&PoliankaWeb.SessionLive.Components.chat_card/1, id: "cc-x", c: hd(ch))
+    assert html =~ "cline note muted"
+  end
 end

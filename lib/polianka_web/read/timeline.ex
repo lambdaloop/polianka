@@ -283,11 +283,32 @@ defmodule PoliankaWeb.Read.Timeline do
         end
       end
 
-    (ask_cards ++ grant_cards ++ done_cards ++ report_cards ++ item_cards)
+    change_cards =
+      for it <- src[:items] || [], src = to_string(it[:node] || ""), not MapSet.member?(archived, src), row = claim_change(it) do
+        card(:note, "#{it.id}-v#{row.v}", row.at, row, from.(src))
+      end
+
+    (ask_cards ++ grant_cards ++ done_cards ++ report_cards ++ item_cards ++ change_cards)
     |> Enum.reject(&(&1.ts in [nil, ""]))
     |> Enum.sort_by(&tkey(&1.ts))
     |> collapse_updates()
   end
+
+  @doc """
+  A claim whose latest version narrowed or retracted it: a muted note row
+  `claim narrowed: <title> (<reason>)` dated at that version (nil otherwise).
+  """
+  def claim_change(%{kind: "result", cl: %{versions: [_, _ | _] = vs} = cl} = it) do
+    last = List.last(vs)
+
+    if last.kind in ~w(narrowed retracted) and last.at not in [nil, ""] do
+      why = if is_binary(last.reason) and last.reason not in ["", "migrated"], do: " (#{last.reason})", else: ""
+      text = "claim #{last.kind}: #{cl.title}#{why}"
+      %{id: it.id <> "-change", node: it[:node], at: last.at, v: last.v, takeaway: text, text: text, kind: "post", level: "fyi", key: false}
+    end
+  end
+
+  def claim_change(_), do: nil
 
   @doc "A post with no figure, table or file and no milestone level: a muted one-line note (claims-only mapping)."
   def note?(it), do: it[:kind] == "post" and it[:level] != "milestone" and it[:key] != true and (it[:level] == "plan" or not PoliankaWeb.ReportLive.Model.evidence?(it))
