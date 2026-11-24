@@ -374,7 +374,11 @@ defmodule Polianka.Core.ToolHandler.Tools do
       to["status"] in ["stopped", "killed"] ->
         {:error, "hub_send: target_stopped: #{to["name"] || to["id"]} was stopped. If Lili asked to resume it, the manager sends with lili_asked: true."}
       to["status"] == "complete" -> {:error, "hub_send: target_complete: #{to["name"]} is marked complete. Reopen it only if Lili asked, else start a new session."}
-      text == "" -> {:error, "hub_send: text required"}
+      switch_requested?(a) and not descendant?(ctx, to["id"]) ->
+        {:error, "hub_send: model/thinking can only be switched on your own descendants"}
+      text == "" and not switch_requested?(a) -> {:error, "hub_send: text required"}
+      match?({:error, _}, switch_rpc(a, to, ctx)) -> {:error, "hub_send: " <> elem(switch_rpc(a, to, ctx), 1)}
+      text == "" -> hub_send_switch(ctx, to, a)
       true ->
         me = Db.get(ctx.proj, "sessions", ctx.session)
         from = (me && (me["name"] || me["id"])) || ctx.session
@@ -384,9 +388,12 @@ defmodule Polianka.Core.ToolHandler.Tools do
         # agent messages interleave with the target's steps (Lili 11-23): a steer goes in at its next
         # tool boundary, starts a turn when idle, and falls back to a follow-up if the turn ends first
         as = if a["as"] == "follow_up", do: "follow_up", else: "steer"
+        # a model / thinking switch goes first: the message then runs on the new model
+        sw = if switch_requested?(a), do: hub_send_switch_deliver(ctx, to, a), else: nil
         case deliver(ctx, to["id"], as, msg) do
           {:ok, how} ->
             ok([ev(ctx, 0, "input.received", %{"node" => to["id"], "from" => ctx.session, "actor" => "agent", "text" => text, "as" => as})],
+               (if sw, do: sw <> " ", else: "") <>
                case busy_note(to) do
                  nil -> "Delivered to #{to["name"] || to["id"]}#{if how == :queued, do: " (queued; it gets it when its host reconnects)", else: ""}. Don't wait or poll; continue or end your turn."
                  why when as == "steer" -> "Delivered to #{to["name"] || to["id"]} (#{why}): it sees your message at its next step. Don't wait or poll; continue or end your turn."
@@ -1731,6 +1738,60 @@ defmodule Polianka.Core.ToolHandler.Tools do
           do: :pending,
           else: (Process.sleep(100); await_ack(core, idem, deadline))
     end
+  end
+
+  # hub_send model / thinking (descendants only): the same rpc the web picker sends, delivered before the text.
+  # The host applies it when jcode accepts it: at once when idle, at the end of a running turn when busy.
+  defp switch_requested?(a), do: not blank?(a["model"]) or not blank?(a["thinking"])
+
+  @levels ~w(off minimal low medium high xhigh)
+
+  # :none | {:ok, rpc} | {:error, why}
+  defp switch_rpc(a, to, ctx) do
+    m = a["model"]
+    th = if blank?(a["thinking"]), do: nil, else: String.downcase(String.trim(to_string(a["thinking"])))
+    models = ctx[:models]
+    cond do
+      th != nil and th not in @levels -> {:error, "unknown thinking level #{th} (#{Enum.join(@levels, ", ")})"}
+      blank?(m) and th == nil -> :none
+      blank?(m) -> {:ok, %{"type" => "set_thinking_level", "level" => th}}
+      is_list(models) and models != [] ->
+        prefer = case g(Db.get(ctx.proj, "sessions", to["id"]), "model") do
+          p when is_binary(p) -> p |> String.split("/") |> hd()
+          _ -> nil
+        end
+        case Polianka.Tools.Models.resolve(m, models, prefer) do
+          {:ok, r, mth} ->
+            {:ok, put_if(%{"type" => "set_model", "provider" => r["provider"], "modelId" => r["id"]}, "level", th || mth)}
+          {:error, e} -> {:error, "model_unavailable: #{m} (#{e}; available: #{Polianka.Tools.Models.summary(models, 12)})"}
+        end
+      true ->
+        # no model list on this link: the host resolves it ("provider/id", "provider:id" or an id)
+        {base, mth} = case Regex.run(~r/^(.*):(#{Enum.join(@levels, "|")})$/, String.trim(to_string(m))) do
+          [_, b, l] -> {b, l}
+          _ -> {String.trim(to_string(m)), nil}
+        end
+        {:ok, put_if(%{"type" => "set_model", "model" => base}, "level", th || mth)}
+    end
+  end
+
+  defp hub_send_switch_deliver(ctx, to, a) do
+    with {:ok, rpc} <- switch_rpc(a, to, ctx),
+         host when host != nil <- msg_host(ctx, to["id"]) do
+      cmd = %{"op" => "rpc", "session" => to["id"], "topic" => ctx.topic, "actor" => "agent", "from" => ctx[:session_id], "rpc" => rpc}
+      what = [rpc["modelId"] || rpc["model"], rpc["level"] && "thinking #{rpc["level"]}"] |> Enum.reject(&is_nil/1) |> Enum.join(", ")
+      case command(host, "switch:" <> ctx.key, cmd) do
+        {:ok, _} -> "Switch to #{what} sent: jcode applies it when idle, or at the end of its running turn."
+        other -> "Switch to #{what} NOT delivered: #{inspect(other)}."
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp hub_send_switch(ctx, to, a) do
+    note = hub_send_switch_deliver(ctx, to, a) || "No host for #{to["name"] || to["id"]}: the switch is recorded only."
+    ok([], "#{note} (#{to["name"] || to["id"]}). Don't wait or poll; continue or end your turn.", %{"to" => to["id"], "switch" => true})
   end
 
   # C3 (children.ts plan): an explicit model resolves against the available models (exact provider/id,
