@@ -94,9 +94,11 @@ defmodule PoliankaWeb.MenusTest do
     assert has_element?(lv, "dialog.smenu[open]")
   end
 
-  test "header chips: access and cost each own a popover", %{conn: conn} do
+  test "header chips: cost owns a popover, access is per topic (no per-session access button)", %{conn: conn} do
     {:ok, lv, html} = live(conn, "/n/n1")
-    for {chip, pop} <- [{".chip.acc", "#accpop-n1"}, {"button.cost", "#costpop-n1"}] do
+    refute has_element?(lv, ".shead .chip.acc")
+    refute has_element?(lv, "#accpop-n1")
+    for {chip, pop} <- [{"button.cost", "#costpop-n1"}] do
       assert has_element?(lv, ".shead #{chip}[aria-controls]")
       assert has_element?(lv, "#{pop}.chpop[hidden]")
     end
@@ -106,9 +108,6 @@ defmodule PoliankaWeb.MenusTest do
     assert PoliankaWeb.Sidebar.money(0, "$0") == "$0"
     assert PoliankaWeb.Sidebar.money(2.5, "$0") == PoliankaWeb.Sidebar.money(2.5)
     assert html =~ "With sub-sessions"
-    # the access popover hosts the editor
-    lv |> element("#accpop-n1 .acc-ed button", "Change access") |> render_click()
-    assert has_element?(lv, "#accpop-n1 form.acc-form")
   end
 
   test "model picker and transcript details keep their browser-owned `open` across patches", %{conn: conn} do

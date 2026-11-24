@@ -1435,14 +1435,6 @@ defmodule PoliankaWeb.SessionLive do
       </:main>
       <:side>
           <PoliankaWeb.Components.Decisions.chip open={@dec} names={@names} nid={@nid} tid={@tid} />
-          <span :if={@access} class="chpop-anchor" phx-click-away={pop_hide("accpop-#{@nid}")}>
-            <button type="button" class="chip acc" id={"accchip-#{@nid}"} title="access" aria-haspopup="true" aria-controls={"accpop-#{@nid}"}
-              phx-click={pop_toggle("accpop-#{@nid}")}><PoliankaWeb.Sidebar.icon name="lock" /><span class="acc-k">Access</span></button>
-            <div class="chpop apop" id={"accpop-#{@nid}"} hidden phx-window-keydown={pop_hide("accpop-#{@nid}")} phx-key="Escape">
-              <div class="chpop-h">Access</div>
-              <.live_component module={PoliankaWeb.Controls.AccessEditor} id={"acc-ed-#{@nid}"} node={@s} notify={self()} />
-            </div>
-          </span>
           <PoliankaWeb.Components.Jobs.chip :if={@jb} badge={@jb} nid={@nid} />
           <span id="jobs-host" phx-hook="JobsHost" data-nid={@nid} hidden></span>
           <div :if={@jobs_dlg && @jobs_dlg[:jobs]} id="jobs-live">

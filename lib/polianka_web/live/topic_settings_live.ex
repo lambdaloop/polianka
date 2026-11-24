@@ -88,7 +88,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
     do: {:noreply, say(s, Pages.action(:revoke_policy, [pid, [topic: s.assigns.tid]]), "Unsupervised actions stopped.")}
 
   def handle_event("unsup", %{"when" => w}, s) when w in ~w(24h 7d topic),
-    do: {:noreply, say(s, Pages.action(:allow_all_actions, [s.assigns.tid, w, [idem: Pages.idem()]]), "The manager runs actions without a tap (#{unsup_label(w)}).")}
+    do: {:noreply, say(s, Pages.action(:allow_all_actions, [s.assigns.tid, "topic", [idem: Pages.idem()]]), "The manager runs actions without a tap (#{unsup_label(w)}).")}
 
   def handle_event("roots", %{"remove" => p}, s) do
     list = Polianka.ProjectRoots.remove(settings(s.assigns.row)["project_roots"], p)
@@ -109,9 +109,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
   def handle_event("archive", _, s), do: {:noreply, say(s, Pages.action(:archive_topic, [s.assigns.tid, []]), "Archived.")}
   def handle_event("unarchive", _, s), do: {:noreply, say(s, Pages.action(:unarchive_topic, [s.assigns.tid, []]), "Restored.")}
 
-  defp unsup_label("24h"), do: "24 h"
-  defp unsup_label("7d"), do: "7 days"
-  defp unsup_label("topic"), do: "until revoked"
+  defp unsup_label(_), do: "until revoked"
 
   @doc "Open wildcard `topic_action` grants (the manager may run any action without a tap), newest first, with a readable expiry."
   def unsupervised(rows, now \\ DateTime.utc_now()) do
@@ -180,9 +178,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
           </span>
           <b :if={@unsup == []}>Off: every action waits for your tap</b>
         </p>
-        <button class="btn sm" phx-click="unsup" phx-value-when="24h" id="unsup-24h">24 h</button>
-        <button class="btn sm" phx-click="unsup" phx-value-when="7d" id="unsup-7d">7 days</button>
-        <button class="btn sm" phx-click="unsup" phx-value-when="topic" id="unsup-topic">Until revoked</button>
+        <button class="btn sm" phx-click="unsup" phx-value-when="topic" id="unsup-topic">Allow for this topic</button>
         <p class="small muted">The manager runs deploys and the other declared actions at once, no card. Each run is still health-checked and rolls back on failure, is logged with Undo, and shows in the feed. Only you can turn this on.</p>
       </section>
 

@@ -457,13 +457,12 @@ defmodule Polianka.Actions.Decl do
   @doc """
   Does a standing human grant cover this request? `g` is `%{"id", "status", "source_by", "fields"}`.
   """
-  def grant_covers?(g, name, values, mode, node, now_ms \\ System.system_time(:millisecond)) do
+  def grant_covers?(g, name, values, mode, node, _now_ms \\ nil) do
     f = g["fields"] || %{}
     sc = f["scope"] || %{}
 
     f["role"] == "grant" and action_grant_class?(f["d12_class"]) and g["source_by"] == "human" and
       (g["status"] in [nil, ""] or g["status"] in ~w(active pinned confirmed)) and
-      not expired?(f["expires_at"], now_ms) and
       not (f["uses_left"] != nil and num(f["uses_left"]) <= 0) and
       is_list(sc["actions"]) and (name in sc["actions"] or "*" in sc["actions"]) and
       (sc["modes"] == nil or (mode != nil and mode in sc["modes"])) and
@@ -471,16 +470,6 @@ defmodule Polianka.Actions.Decl do
       Enum.all?(sc["args"] || %{}, fn {k, allowed} ->
         is_list(allowed) and Map.has_key?(values, k) and values[k] in Enum.map(allowed, &js_string/1)
       end)
-  end
-
-  defp expired?(nil, _), do: false
-  defp expired?("", _), do: false
-
-  defp expired?(t, now) do
-    case DateTime.from_iso8601(to_string(t)) do
-      {:ok, dt, _} -> DateTime.to_unix(dt, :millisecond) <= now
-      _ -> false
-    end
   end
 
   defp num(n) when is_number(n), do: n

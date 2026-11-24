@@ -184,9 +184,9 @@ defmodule PoliankaWeb.ActionsTest do
       check(c, Actions.reset_guard(c.topic, "net"), "watch_ctl", %{"guard" => "net", "op" => "reset_guard"})
       check(c, Actions.allow_grant(c.topic, "upload", %{"hosts" => "a.example"}, "topic"), "grant",
         %{"op" => "create", "d12_class" => "upload", "scope" => %{"hosts" => ["a.example"]}, "when" => "topic"})
-      for w <- ~w(24h 7d topic),
+      for w <- ~w(24h 7d topic),  # legacy lifetimes all mean "until revoked"
           do: check(c, Actions.allow_all_actions(c.topic, w), "grant",
-            %{"op" => "create", "d12_class" => "topic_action", "scope" => %{"actions" => ["*"]}, "when" => w, "via" => "settings"})
+            %{"op" => "create", "d12_class" => "topic_action", "scope" => %{"actions" => ["*"]}, "when" => "topic", "via" => "settings"})
       check(c, Actions.create_grant(c.topic, %{"d12_class" => "publish", "remotes" => "origin"}), "grant", %{"op" => "create", "d12_class" => "publish"})
       check(c, Actions.answer_ask(c.access_ask, %{"option" => "edit", "access" => %{"write" => ["src/"]}}, t), "answer_ask",
         %{"ask" => c.access_ask, "option" => "edit"})
