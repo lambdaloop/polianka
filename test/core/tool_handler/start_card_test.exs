@@ -116,6 +116,22 @@ defmodule Polianka.Core.ToolHandler.StartCardTest do
     assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
   end
 
+  test "start card: v1 -> v2 (access only) -> Start launches with the task as first turn", %{h: h} do
+    assert spawn_call(h, 30, %{"task" => "redesign the composer", "name" => "cr", "access" => %{"write" => ["src/**"]}, "host" => "ws1"})["ok"]
+    await(h, &(prop(&1, "cr") != nil))
+    r = spawn_call(h, 31, %{"name" => "cr", "access" => %{"write" => ["src/**", "lib/**"]}, "host" => "ws1"})
+    assert r["details"]["version"] == 2, inspect(r)
+    p = await(h, &(prop(&1, "cr")["version"] == 2 and ask(&1, prop(&1, "cr")["ask"]) != nil))
+    row = prop(p, "cr")
+    assert row["body"]["task_md"] == "redesign the composer"
+    {:ok, evs, _} = Tools.answer_start_card(p, @topic, ask(p, row["ask"]), "start", "2024-11-20T00:01:00Z")
+    sp = Enum.find(evs, &(&1["type"] == "session.spawned"))["payload"]
+    assert sp["spawn"]["task"] == "redesign the composer"
+    assert_receive {:pushed, %{"cmd" => %{"op" => "spawn", "spawn" => %{"task" => "redesign the composer"}}}}
+    # the edge sends the task card as the first message exactly when the spawn carries a task
+    assert Polianka.Edge.Runtime.kickoff?(%{"spawn" => sp["spawn"]})
+  end
+
   test "C52: Cancel on the card resolves the proposal", %{h: h} do
     assert spawn_call(h, 9, %{"task" => "v1", "name" => "c", "access" => %{"write" => ["src/**"]}})["ok"]
     p = await(h, &(prop(&1, "c") != nil and ask(&1, prop(&1, "c")["ask"]) != nil))
