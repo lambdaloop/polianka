@@ -19,7 +19,11 @@ defmodule Polianka.Sandbox.SelfTest do
 
   @doc "The checks for a built sandbox spec: `[%{name, kind, path}]`."
   def checks(spec) do
-    rw = for p <- spec.rw, is_binary(p), File.dir?(p), do: %{name: "write " <> p, kind: :write, path: p}
+    # data_write paths are create-and-append only (Landlock --nodelete): the probe must not delete
+    # there, or it fails on a sandbox that works as granted (access-v2-fix shape 4b)
+    nodel = for w <- Map.get(spec.effective || %{}, :writes, []), is_map(w), w[:kind] == :data_write, do: w[:path]
+    rw = for p <- spec.rw, is_binary(p), File.dir?(p),
+             do: %{name: "write " <> p, kind: if(p in nodel, do: :append, else: :write), path: p}
     tmp = spec.effective[:tmp]
     cwd = spec.inputs[:cwd]
 
@@ -58,6 +62,8 @@ defmodule Polianka.Sandbox.SelfTest do
       body =
         case c.kind do
           :write -> "f=#{sh(c.path)}/.polianka-probe-$$; : > \"$f\" && rm -f \"$f\""
+          # one stable probe file, appended to: needs no delete right, never piles up
+          :append -> "f=#{sh(c.path)}/.polianka-probe; : >> \"$f\""
           :proc -> "echo probe > /proc/self/comm"
           :git -> "d=$(git -C #{sh(c.path)} rev-parse --absolute-git-dir) && : > \"$d/polianka-probe\" && rm -f \"$d/polianka-probe\""
           :gpu -> "test -r #{sh(c.path)} && test -w #{sh(c.path)}"
