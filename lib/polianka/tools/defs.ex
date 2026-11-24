@@ -12,12 +12,14 @@ defmodule Polianka.Tools.Defs do
   # role table gives it to the manager, so defs and routing agree (still-open #13).
   @pruned ~w(hub_treevee hub_idea hub_thread hub_cycle propose_skill hub_rule hub_result_update)
   # §4.1 use order; the rest follow in TS table order.
-  @top ~w(hub_status hub_send hub_watch hub_post contact_parent hub_worktree hub_spawn report_update hub_spec hub_result)
+  @top ~w(hub_status hub_send hub_watch hub_note contact_parent hub_worktree hub_spawn report_update hub_spec hub_claim)
+  # old names, still callable (Polianka.Tools maps hub_claim/hub_note onto them) but not offered to agents
+  @aliases ~w(hub_post hub_result)
   # Answered from the edge cache (else core).
   @reads ~w(hub_list hub_results hub_watches ledger_query)
 
   @by_name Map.new(@raw["defs"], &{&1["name"], &1})
-  @order (@top ++ (Enum.map(@raw["defs"], & &1["name"]) -- @top)) -- @pruned
+  @order (@top ++ (Enum.map(@raw["defs"], & &1["name"]) -- @top)) -- (@pruned ++ @aliases)
   @roles @raw["roles"]
 
   def pruned, do: @pruned

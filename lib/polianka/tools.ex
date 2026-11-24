@@ -71,11 +71,65 @@ defmodule Polianka.Tools do
     with {:ok, def} <- fetch(name),
          :ok <- check_ctx(ctx),
          :ok <- Schema.validate(def["parameters"], args) |> label(name),
+         {:ok, name, args, hint} <- canonical(name, args),
          {:ok, args} <- attachments(ctx, name, args) do
       req = frame(ctx, name, args)
-      budgeted(ctx, req["req_id"], fn -> route(ctx, name, args, req) end)
+      budgeted(ctx, req["req_id"], fn -> route(ctx, name, args, req) |> add_hint(hint) end)
     end
   end
+
+  # hub_claim / hub_note are the names agents see; core builds them as hub_result / hub_post, so
+  # the stored events and every old reader stay as they are. A claim with no evidence becomes a
+  # note, and the reply says so.
+  @doc false
+  def canonical("hub_note", args) do
+    t = args["text"] |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim()
+
+    cond do
+      t == "" -> {:error, "hub_note: text is required"}
+      String.length(t) > 200 -> {:error, "hub_note: text is #{String.length(t)} chars; keep it to one line of 200 or less (a finding with evidence is a hub_claim)"}
+      true -> {:ok, "hub_post", %{"takeaway" => t, "level" => "fyi"}, nil}
+    end
+  end
+
+  def canonical("hub_claim", args) do
+    text = args["text"] |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim()
+    media = List.wrap(args["media"]) ++ List.wrap(args["attachments"])
+    tables = List.wrap(args["tables"]) ++ List.wrap(args["table"])
+    md = is_binary(args["markdown"]) and String.trim(args["markdown"]) != ""
+    metrics = is_map(args["metrics"]) and map_size(args["metrics"]) > 0
+    revises = args["revises"]
+    reason = args["reason"] |> to_string() |> String.trim()
+
+    cond do
+      text == "" ->
+        {:error, "hub_claim: text is required"}
+
+      is_binary(revises) and revises != "" and reason == "" ->
+        {:error, "hub_claim: reason is required with revises (one line: why this version)"}
+
+      media == [] and tables == [] and not md and not metrics ->
+        a = %{"takeaway" => String.slice(text, 0, 200), "level" => "fyi"}
+        a = if is_binary(args["summary"]) and args["summary"] != "", do: Map.put(a, "text", args["summary"]), else: a
+        {:ok, "hub_post", a, "No evidence (media, tables, markdown) was given, so this is stored as a note, not a claim. Add the figure or table to make it a claim."}
+
+      true ->
+        ru = args["ruled_out"] == true
+        a =
+          %{"claim" => text, "attachments" => media, "title" => text}
+          |> Map.merge(Map.take(args, ~w(summary method limitations tables markdown metrics label confidence)))
+          |> then(&if(is_binary(revises) and revises != "", do: Map.merge(&1, %{"claim_id" => revises, "version_kind" => args["change"] || "revised", "reason" => reason}), else: &1))
+          |> then(&if(ru, do: Map.merge(&1, %{"state" => "ruled_out", "reason" => if(reason == "", do: String.slice(text, 0, 160), else: reason)}), else: &1))
+          |> then(&if(is_list(args["refs"]) and args["refs"] != [], do: Map.put(&1, "evidence", Enum.map(args["refs"], fn r -> %{"type" => "result", "ref" => to_string(r)} end)), else: &1))
+
+        {:ok, "hub_result", a, nil}
+    end
+  end
+
+  def canonical(name, args), do: {:ok, name, args, nil}
+
+  defp add_hint({:ok, %{"text" => t} = r}, hint) when is_binary(hint), do: {:ok, %{r | "text" => t <> " " <> hint}}
+  defp add_hint(r, _), do: r
 
   # ctx raw_attachments: true forwards them unchanged (replaying recorded TS calls)
   defp attachments(%{raw_attachments: true}, _name, args), do: {:ok, args}

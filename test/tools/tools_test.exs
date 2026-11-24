@@ -23,7 +23,7 @@ defmodule Polianka.ToolsTest do
   describe "defs" do
     test "§4.1 order first, pruned tools absent, everything has a schema" do
       assert Enum.take(Defs.names(), 10) ==
-               ~w(hub_status hub_send hub_watch hub_post contact_parent hub_worktree hub_spawn report_update hub_spec hub_result)
+               ~w(hub_status hub_send hub_watch hub_note contact_parent hub_worktree hub_spawn report_update hub_spec hub_claim)
 
       for p <- Defs.pruned(), do: refute(p in Defs.names())
       assert length(Defs.names()) == 43 - length(Defs.pruned())
@@ -46,6 +46,44 @@ defmodule Polianka.ToolsTest do
       assert "hub_worktree" in worker
       refute "hub_spawn" in worker
       refute "hub_rule" in Defs.names_for("manager")
+    end
+  end
+
+  describe "hub_claim / hub_note" do
+    test "hub_note is one line and becomes a fyi post" do
+      assert {:ok, "hub_post", %{"takeaway" => "plan: run it", "level" => "fyi"}, nil} =
+               Tools.canonical("hub_note", %{"text" => "  plan:  run it "})
+
+      assert {:error, "hub_note: text is" <> _} = Tools.canonical("hub_note", %{"text" => String.duplicate("x", 201)})
+      assert {:error, _} = Tools.canonical("hub_note", %{})
+    end
+
+    test "a claim with no evidence is stored as a note and says so" do
+      assert {:ok, "hub_post", %{"takeaway" => "k=6 wins"}, hint} = Tools.canonical("hub_claim", %{"text" => "k=6 wins"})
+      assert hint =~ "stored as a note"
+    end
+
+    test "a claim with evidence becomes hub_result; revises and ruled_out map to the claim fields" do
+      assert {:ok, "hub_result", a, nil} =
+               Tools.canonical("hub_claim", %{"text" => "k=6 wins", "media" => [%{"path" => "a.png"}], "revises" => "r_1", "change" => "narrowed", "reason" => "only 3D", "refs" => ["r_9"]})
+
+      assert a["claim_id"] == "r_1" and a["version_kind"] == "narrowed" and a["reason"] == "only 3D"
+      assert a["title"] == "k=6 wins" and a["attachments"] == [%{"path" => "a.png"}]
+      assert a["evidence"] == [%{"type" => "result", "ref" => "r_9"}]
+
+      assert {:ok, "hub_result", b, nil} =
+               Tools.canonical("hub_claim", %{"text" => "PCA fails", "markdown" => "# why", "ruled_out" => true, "reason" => "no separation"})
+
+      assert b["state"] == "ruled_out" and b["reason"] == "no separation"
+    end
+
+    test "revises needs a reason; text is required" do
+      assert {:error, "hub_claim: reason is required" <> _} = Tools.canonical("hub_claim", %{"text" => "x", "revises" => "r_1", "media" => [1]})
+      assert {:error, "hub_claim: text is required"} = Tools.canonical("hub_claim", %{})
+    end
+
+    test "old names pass through unchanged" do
+      assert {:ok, "hub_post", %{"x" => 1}, nil} = Tools.canonical("hub_post", %{"x" => 1})
     end
   end
 

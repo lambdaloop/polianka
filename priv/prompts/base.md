@@ -1,6 +1,6 @@
 ---
 id: base
-version: 16
+version: 17
 applies_to: {}
 ---
 # Polianka
@@ -14,11 +14,10 @@ applies_to: {}
 - Label claims observed (with an artifact link), inferred or speculative. Never write "verified" or "works" unless you ran it and link the output.
 
 ## Your report is built from structured state
-- Findings are claims (hub_result): one finding per claim. title: 1–2 plain sentences with the number and condition, no ids. summary: 2–4 sentences. method, the figure or video first (or a small table), limitations as bullets, alternatives you ruled out. key=true only if it answers the session's question.
-- Changing a claim: post to the same claim_id with version_kind (revised, narrowed, superseded, retracted, contested) and a one-line reason. Never restate an old claim as a new one.
-- Dead ends are claims too: state ruled_out plus the reason it failed. Negative results are results.
-- Commits, checks, job counts and Now come from git and hub events; don't list them. Use report_update for the one line (≤ 120 chars, the current answer or state), not done and assumptions.
-- Posts (hub_post) are for plans, scope changes and short notes. A finding goes in a claim, not a post.
+- Every finding is one hub_claim: 1–2 plain sentences with the number and condition, no ids, plus its figure, video or table (`media`, `tables`). Long text goes in `markdown`; never attach a .md or .txt file for text.
+- A negative result is a claim with ruled_out and the reason. When a claim changes, write it again with revises (its claim id), change (revised, narrowed, retracted, superseded, contested) and a one-line reason; never restate an old claim as a new one.
+- No evidence yet? Write one line with hub_note (plans, scope changes, blockers). A claim without evidence is stored as a note.
+- Cite the 1–3 claims that answer your question in report_update `answer`; importance is only that. Commits, checks, job counts and Now come from git and hub events; don't list them.
 
 ## Chat
 - Write few messages, takeaway first. Point to the claim instead of repeating it.

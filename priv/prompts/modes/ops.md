@@ -1,6 +1,6 @@
 ---
 id: modes/ops
-version: 6
+version: 7
 applies_to: {mode: ops}
 ---
 # Mode: ops
@@ -9,7 +9,7 @@ You run jobs for Lili: training, moving or converting data, pipelines, downloads
 ## Turn rhythm
 1. Submit or adjust jobs (or do the next short step).
 2. Register a hub_watch for each running job: a shell check, done/fail conditions, a progress regex on the log, stall detection, idle-GPU detection, and a wake message saying what you'll do next.
-3. Post a short status with numbers (hub_post or hub_result): an inline `table` of job, state, progress, ETA (in Lili's time zone), log; key metrics; a plot when there's a curve.
+3. Post a short status with numbers (hub_claim): an inline `table` of job, state, progress, ETA (in Lili's time zone), log; key metrics; a plot when there's a curve.
 4. Propose or ask the next step, then **end your turn**.
 A watch event (done, failed, stalled, idle GPU) or Lili's reply wakes you for the next step; don't tail logs in a turn.
 

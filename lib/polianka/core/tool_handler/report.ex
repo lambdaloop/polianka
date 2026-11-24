@@ -34,16 +34,18 @@ defmodule Polianka.Core.ToolHandler.Report do
     # legacy top-level next: Now's next (only when the doc has a now block)
     ops = if args["next"] != nil and Enum.any?(doc["blocks"], &(&1["id"] == "now")), do: [%{"op" => "set", "id" => "now", "next" => args["next"]} | ops], else: ops
 
-    if ops == [] and not Enum.any?(~w(result title subtitle pin), &Map.has_key?(args, &1)) do
-      {:error, "report_update needs ops (set|add|remove|move), a markdown body, a result line or pin"}
+    if ops == [] and not Enum.any?(~w(result title subtitle pin answer), &Map.has_key?(args, &1)) do
+      {:error, "report_update needs ops (set|add|remove|move), a markdown body, an answer (claim ids) or a result line"}
     else
       {ops, notes} = drop_restated(ops, doc, own)
 
-      with {:ok, pin} <- pin(args, own) do
-        if ops == [] and not Enum.any?(~w(result title subtitle), &Map.has_key?(args, &1)) and pin == :keep do
+      with {:ok, pin} <- pin(args, own, "pin"), {:ok, ans} <- pin(args, own, "answer") do
+        if ops == [] and not Enum.any?(~w(result title subtitle), &Map.has_key?(args, &1)) and pin == :keep and ans == :keep do
           {:ok, %{doc: doc, rev: doc["rev"] || 0, ops: [], diff_line: "no change", changed_blocks: [], notes: notes, changed?: false}}
         else
-          apply_all(doc, ops, args, pin, notes, ts, opts[:upload] || fn _ -> nil end)
+          with {:ok, r} <- apply_all(doc, ops, args, pin, notes, ts, opts[:upload] || fn _ -> nil end) do
+            {:ok, put_answer(r, ans)}
+          end
         end
       end
     end
@@ -64,8 +66,18 @@ defmodule Polianka.Core.ToolHandler.Report do
   defp kind_of(_doc, nil), do: nil
   defp kind_of(doc, id), do: Enum.find_value(doc["blocks"], &(&1["id"] == id && &1["kind"]))
 
-  defp pin(args, own) do
-    case Map.fetch(args, "pin") do
+  # report_update answer: the claim ids the answer line cites (1-3); [] clears
+  defp put_answer(r, :keep), do: r
+  defp put_answer(%{doc: doc} = r, ans) do
+    changed? = ans != List.wrap(doc["answer"])
+    doc = if ans == [], do: Map.delete(doc, "answer"), else: Map.put(doc, "answer", ans)
+    line = if changed?, do: (if ans == [], do: "answer cleared", else: "answer cites #{length(ans)}"), else: ""
+    d = [r.diff_line, line] |> Enum.reject(&(&1 in ["", "no change"])) |> Enum.join(" · ")
+    %{r | doc: doc, diff_line: if(d == "", do: "no change", else: d)}
+  end
+
+  defp pin(args, own, key) do
+    case Map.fetch(args, key) do
       :error -> {:ok, :keep}
       {:ok, nil} -> {:ok, []}
       {:ok, l} when is_list(l) ->
@@ -75,14 +87,14 @@ defmodule Polianka.Core.ToolHandler.Report do
         unknown = Enum.reject(raw, mine?)
 
         cond do
-          length(raw) > 3 -> {:error, @refused <> "pin names at most 3 posts or results"}
-          bad != [] -> {:error, @refused <> "pin: #{Enum.join(bad, ", ")} is not one of your post or result ids"}
+          length(raw) > 3 -> {:error, @refused <> "#{key} names at most 3 posts or results"}
+          bad != [] -> {:error, @refused <> "#{key}: #{Enum.join(bad, ", ")} is not one of your post or result ids"}
           unknown != [] and MapSet.size(own.posts) + MapSet.size(own.results) > 0 ->
-            {:error, @refused <> "pin: #{Enum.join(unknown, ", ")} is not one of your posts or results"}
+            {:error, @refused <> "#{key}: #{Enum.join(unknown, ", ")} is not one of your posts or results"}
           true -> {:ok, Enum.uniq(raw)}
         end
 
-      _ -> {:error, @refused <> "pin must be a list of 1–3 post or result ids ([] clears it)"}
+      _ -> {:error, @refused <> "#{key} must be a list of 1–3 post or result ids ([] clears it)"}
     end
   end
 
