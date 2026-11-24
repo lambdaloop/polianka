@@ -3,7 +3,7 @@ defmodule PoliankaWeb.TopicLive do
   use Phoenix.LiveView
   import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
   alias PoliankaWeb.HomeLive.Pages
-  alias PoliankaWeb.TopicLive.Overview
+  alias PoliankaWeb.TopicLive.{Overview, Threads}
 
   @page 50
 
@@ -43,11 +43,14 @@ defmodule PoliankaWeb.TopicLive do
   defp load_ov(socket) do
     tid = socket.assigns.tid
     mod = Pages.read_mod()
+    mgr = g(socket.assigns[:topic], :manager)
 
     if connected?(socket) and Code.ensure_loaded?(mod) and function_exported?(mod, :overview, 2) do
       start_async(socket, :ov, fn ->
         case mod.overview(tid, []) do
-          {:ok, raw} -> Overview.build(raw)
+          {:ok, raw} ->
+            inbox = case Pages.read(:table, [tid, "inbox_items"]) do {:ok, r} when is_list(r) -> r; _ -> [] end
+            Overview.build(raw |> Map.put(:manager, mgr) |> Map.put(:inbox, inbox))
           _ -> nil
         end
       end)
@@ -100,7 +103,7 @@ defmodule PoliankaWeb.TopicLive do
   def handle_info({:events, events}, socket) do
     feedy? = Enum.any?(events, &(String.starts_with?(to_string(g(&1, :type)), ["post.", "result."])))
     socket = if feedy?, do: socket |> stream(:feed, [], reset: true) |> load_feed(nil), else: socket
-    socket = if Enum.any?(events, &(String.starts_with?(to_string(g(&1, :type)), ["result.", "ledger.", "report.", "worktree"]))), do: load_ov(socket), else: socket
+    socket = if Enum.any?(events, &(String.starts_with?(to_string(g(&1, :type)), ["result.", "ledger.", "report.", "worktree", "session.", "inbox", "proposal.", "ask."]))), do: load_ov(socket), else: socket
 
     socket = Pages.assign_read(socket, :topic, :topic, [socket.assigns.tid], socket.assigns.topic)
     {:noreply, assign(socket, online: online?(socket.assigns.tid, g(socket.assigns.topic, :topic)), stale: stale_of(socket.assigns.topic))}
@@ -170,7 +173,7 @@ defmodule PoliankaWeb.TopicLive do
       s when s in ["working", "running", "streaming", "busy", "connecting", "spawning"] -> "Running"
       s when s in ["waiting", "asking", "blocked", "awaiting"] -> "Waiting on you"
       s when s in ["paused", "held", "stopped"] -> "Paused"
-      s when s in ["done", "completed", "finished", "archived"] -> "Done"
+      s when s in ["done", "complete", "completed", "finished", "archived", "landed"] -> "Done"
       s when s in ["failed", "error", "crashed"] -> "Failed"
       _ -> "Idle"
     end
@@ -181,6 +184,35 @@ defmodule PoliankaWeb.TopicLive do
     order = ["Running", "Waiting on you", "Paused", "Idle", "Failed", "Done"]
     f = Enum.frequencies_by(sessions, &state_word(g(&1, :status)))
     order |> Enum.filter(&f[&1]) |> Enum.map_join(" · ", &"#{f[&1]} #{String.downcase(&1)}")
+  end
+
+  @recent_s 2 * 86_400
+
+  @doc "Threads shown open: any that runs or waits on Lili, else changed in the last two days (at most 12)."
+  def moving(threads, now \\ DateTime.utc_now()) do
+    {m, rest} = Enum.split_with(threads, &(&1.state != :quiet))
+    m ++ Enum.take(Enum.filter(rest, &recent?(&1.at, now)), max(12 - length(m), 0))
+  end
+
+  def quiet(threads, now \\ DateTime.utc_now()), do: threads -- moving(threads, now)
+
+  defp recent?(at, now), do: (case ts(at) do %DateTime{} = d -> DateTime.diff(now, d) < @recent_s; _ -> false end)
+
+  @doc "Threads of the overview, or before it loads, derived from the topic's session rows."
+  def threads_of(%{threads: t}, _), do: t
+  def threads_of(_, topic), do: Threads.build(g(topic, :sessions) || [], g(topic, :manager))
+
+  def active(ss), do: Enum.reject(ss, &(state_word(g(&1, :status)) == "Done"))
+  def done(ss), do: Enum.filter(ss, &(state_word(g(&1, :status)) == "Done"))
+
+  @doc "Head line: \"3 threads moving · 2 wait on you · 4 sessions running\" (before the overview loads, the session counts)."
+  def state_line(nil, sessions), do: counts_line(sessions)
+
+  def state_line(ov, sessions) do
+    mv = Enum.count(ov.threads, &(&1.state != :quiet))
+    run = Enum.count(sessions, &(state_word(g(&1, :status)) == "Running"))
+    w = length(ov.waits)
+    Enum.join(["#{mv} thread#{if mv != 1, do: "s"} moving", w > 0 && "#{w} wait#{if w == 1, do: "s"} on you", "#{run} session#{if run != 1, do: "s"} running"] |> Enum.filter(& &1), " · ")
   end
 
   attr :ds, :list, required: true
@@ -320,7 +352,7 @@ defmodule PoliankaWeb.TopicLive do
         <div>
           <div class="rp-crumb">Topic</div>
           <h1 class="rp-title">{title(@topic, @tid)}</h1>
-          <div class="rp-state" id="ov-counts">{counts_line(g(@topic, :sessions) || [])}</div>
+          <div class="rp-state" id="ov-counts">{state_line(@ov, g(@topic, :sessions) || [])}</div>
           <div class="sub small">
             <a :if={g(@topic, :manager)} href={"/n/#{g(@topic, :manager)}"}>manager chat</a>
             <.head_pills t={g(@topic, :topic) || %{}} online={assigns[:online] == true} manager={manager_row(@topic)} stale={assigns[:stale]} />
@@ -333,9 +365,27 @@ defmodule PoliankaWeb.TopicLive do
       </nav>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
       <p :if={assigns[:flash_msg]} class="small" id="flash-msg">{@flash_msg}</p>
-      <section class="rp-b ov-sess" id="sessions" aria-label="Sessions">
-        <div class="rp-k">Sessions <span class="muted">· {length(g(@topic, :sessions) || [])}</span></div>
-        <div class="ov-tb" role="tree"><.sess_rows nodes={tree(g(@topic, :sessions) || [])} manager={g(@topic, :manager)} stats={(@ov && @ov.stats) || %{}} /></div>
+      <section :if={@ov && @ov.waits != []} class="ov-waits" id="ov-waits" aria-label="Waits on you">
+        <div class="ov-sec">Waits on you <span>· {length(@ov.waits)}</span></div>
+        <a :for={w <- @ov.waits} class="ov-ask" href={"/inbox?topic=#{@tid}"} data-id={w.id}>
+          <span class="q">{w.text}<span class="lb">{Enum.join(Enum.reject([w.kind, w.name, ago(w.at), w.older > 0 && "#{w.older} older version#{if w.older != 1, do: "s"} hidden"], &(&1 in [nil, false, ""])), " · ")}</span></span>
+          <span class="bt">Open ›</span>
+        </a>
+      </section>
+      <section :if={ths = threads_of(@ov, @topic)} class="ov-threads" id="threads" aria-label="Threads">
+        <div class="ov-sec">Threads <span>· last change first</span></div>
+        <div :for={th <- moving(ths)} class={["ov-th", th.answer && "key"]} data-key={th.id}>
+          <div class="tt"><a class="nm" href={"/n/#{th.id}/report"}>{th.name}</a><span class="s">{ago(th.at)}</span></div>
+          <a :if={th.answer} class="ans" href={"/r/#{th.answer.id}"}>{th.answer.text}</a>
+          <div class="ss">
+            <a :for={s <- active(th.sessions)} href={"/n/#{g(s, :id)}"}><span class={"dot #{g(s, :status)}"} aria-hidden="true"></span>{Threads.name(s)} · <span class={"w-" <> (state_word(g(s, :status)) |> String.downcase() |> String.replace(" ", "-"))}>{state_word(g(s, :status))}</span> · {ago(g(s, :last_activity_at) || g(s, :created_at))}</a>
+            <div :if={(d = done(th.sessions)) != []} class="g">{length(d)} earlier: {Enum.map_join(Enum.take(d, 4), ", ", &Threads.name/1)}{if length(d) > 4, do: ", …"}</div>
+          </div>
+        </div>
+        <details :if={(q = quiet(ths)) != []} class="ov-fold" id="ov-quiet">
+          <summary>Quiet threads · {length(q)}</summary>
+          <a :for={th <- q} class="ov-qt" href={"/n/#{th.id}/report"}><span class="nm">{th.name}</span><span :if={length(th.sessions) > 1} class="c">{length(th.sessions)} sessions</span><span class="s">{ago(th.at)}</span></a>
+        </details>
       </section>
       <PoliankaWeb.ReportLive.Components.claims :if={@ov && @ov.claims != []} cl={@ov.claims} small={true} />
       <.decisions :if={@ov && @ov.decisions != []} ds={@ov.decisions} />
