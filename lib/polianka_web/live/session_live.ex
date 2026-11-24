@@ -700,6 +700,7 @@ defmodule PoliankaWeb.SessionLive do
     case c do
       nil -> nil
       %{"status" => s} when s in ["failed", "expired", "rejected"] -> :failed
+      %{"delivered" => %{"how" => "failed"}} -> :failed
       %{"delivered" => %{"how" => "restarting"}} -> :restarting
       %{"delivered" => %{"how" => "queued"}} -> :queued
       %{"delivered" => %{}} -> :delivered
@@ -1227,8 +1228,8 @@ defmodule PoliankaWeb.SessionLive do
       socket
     else
       (socket.assigns[:pending] || [])
-      |> Enum.filter(&(Map.has_key?(hows, &1[:cid]) and pend_state(&1) in [:sending, :unconfirmed, :restarting]))
-      |> Enum.reduce(socket, &put_pending(&2, %{idem: &1.idem, state: case hows[&1.cid] do "queued" -> :queued; "restarting" -> :restarting; _ -> :delivered end}))
+      |> Enum.filter(&(Map.has_key?(hows, &1[:cid]) and pend_state(&1) in [:sending, :unconfirmed, :restarting, :queued, :delivered]))
+      |> Enum.reduce(socket, &put_pending(&2, %{idem: &1.idem, state: case hows[&1.cid] do "queued" -> :queued; "restarting" -> :restarting; "failed" -> :failed; _ -> :delivered end}))
     end
   end
 

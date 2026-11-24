@@ -80,6 +80,7 @@ defmodule Polianka.Edge.Outbox do
         end
       {:crash, e} ->
         Logger.warning("outbox #{sid}: delivery crashed: #{inspect(e, limit: 10)}")
+        if f = opts[:on_fail], do: safe(fn -> f.({:crash, e}) end)
       _ ->
         if n > 0, do: Logger.info("outbox #{sid}: delivered after #{n + 1} attempts")
     end

@@ -38,6 +38,32 @@ defmodule Polianka.Edge.RuntimeDeliveryTest do
     refute_receive {:fake, {:send_message, "d1", "hello there"}}, 500
   end
 
+  defmodule DeadSession do
+    @moduledoc false
+    def send_message(id, text, _opts \\ []) do
+      if text =~ "lost", do: exit({:noproc, {:gen_statem, :call, [id]}}), else: (send(:persistent_term.get({__MODULE__, :test}), {:fake, {:send_message, id, text}}); :ok)
+    end
+    def steer(id, text, opts \\ []), do: send_message(id, text, opts)
+    def note_human(_id, _text), do: :ok
+    def info(_), do: %{status: :idle}
+    def request(_, _), do: :ok
+  end
+
+  test "H9/H5: a message the outbox gives up on turns its bubble to failed instead of staying delivered", %{tmp_dir: dir} do
+    unless Process.whereis(Polianka.Tasks), do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
+    Application.put_env(:polianka, :outbox_deadline_ms, 300)
+    on_exit(fn -> Application.delete_env(:polianka, :outbox_deadline_ms) end)
+    :persistent_term.put({DeadSession, :test}, self())
+    rt = :"rt_x_#{System.unique_integer([:positive])}"
+    me = self()
+    {:ok, _} = Runtime.start_link(name: rt, root: Path.join(dir, "rt"), edge: "edgex", link: nil, publish: fn id, topic, ev -> send(me, {:pub, id, topic, ev}) end,
+                                  start: fn o -> send(me, {:start, o}); {:ok, self()} end, stop: fn _ -> :ok end, session: DeadSession)
+    Runtime.handle(rt, %{"op" => "spawn", "session" => "x1", "topic" => "t1", "role" => "worker", "name" => "w", "spawn" => nil})
+    assert_receive {:start, _}, 5000
+    Runtime.handle(rt, %{"op" => "rpc", "session" => "x1", "actor" => "human", "via" => "web", "id" => "c9", "rpc" => %{"type" => "prompt", "message" => "lost message"}})
+    assert_receive {:pub, "x1", "t1", %{"type" => "input.delivered", "payload" => %{"how" => "failed", "cmd" => "c9"}}}, 5000
+  end
+
   defmodule StuckSession do
     @moduledoc false
     # a session server that answers sends but stalls on info/note_human calls (busy gen_statem)
