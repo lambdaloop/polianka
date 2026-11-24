@@ -3105,3 +3105,6 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
 .ccard-note{margin:1px 0}
 .cline.note .mnr-s{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;min-width:0}
 .cline.note .fd-who{opacity:.8;margin-right:4px}
+
+.rp-cls .cl .cl-ans{color:var(--accent);font-weight:600}
+.rp-cls.sm .cl.ans{box-shadow:inset 2px 0 0 var(--accent)}

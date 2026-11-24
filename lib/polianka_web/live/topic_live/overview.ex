@@ -14,6 +14,7 @@ defmodule PoliankaWeb.TopicLive.Overview do
       Model.chat_items(raw[:posts] || [], raw[:results] || [], raw[:attachments] || [], all: true)
       |> Enum.filter(&(&1.kind == "result"))
       |> Enum.map(&Map.put(&1, :node_name, names[&1.node]))
+      |> answer_first(raw[:reports] || [])
 
     wts = Enum.group_by(Enum.filter(raw[:worktrees] || [], &is_map/1), & &1["node"])
     dws = done_whens(raw[:reports] || [], raw[:blocks] || [])
@@ -34,6 +35,26 @@ defmodule PoliankaWeb.TopicLive.Overview do
           do: %{at: l.at, node: l.from, text: "#{names[l.from] || "a session"} #{PoliankaWeb.ReportLive.Links.stale_line(l)}"}
 
     %{stats: stats, claims: claims, decisions: decisions(raw[:ledger] || [], names), stale: stale}
+  end
+
+  @doc """
+  Answer-first order: sessions by their newest claim, and inside a session the claims its report
+  answer cites (`Model.answer_ids/2`) first, then the rest newest first. Cited claims get `ans: true`.
+  """
+  def answer_first(claims, reports) do
+    docs =
+      for r <- reports, is_map(r), is_map(r["report"]), into: %{}, do: {r["session"], r["report"]}
+
+    claims
+    |> Enum.group_by(& &1.node)
+    |> Enum.map(fn {node, items} ->
+      ans = MapSet.new(Model.answer_ids(Map.get(docs, node, %{}), items))
+      items = Enum.map(items, &Map.put(&1, :ans, MapSet.member?(ans, &1.id)))
+      newest = items |> Enum.map(&(&1.at || "")) |> Enum.max(fn -> "" end)
+      {newest, Enum.sort_by(items, &{!&1.ans, &1.at || ""}, fn {a1, t1}, {a2, t2} -> if a1 == a2, do: t1 >= t2, else: a1 <= a2 end)}
+    end)
+    |> Enum.sort_by(&elem(&1, 0), :desc)
+    |> Enum.flat_map(&elem(&1, 1))
   end
 
   @doc "Stat line of a session row: \"2 claims · 3 commits · 4/5\" (empty parts dropped)."
