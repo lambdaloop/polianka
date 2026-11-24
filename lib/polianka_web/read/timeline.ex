@@ -178,7 +178,7 @@ defmodule PoliankaWeb.Read.Timeline do
       end || g(a, :closed_at) || g(a, :answered_at)
 
     case at && DateTime.from_iso8601(to_string(at)) do
-      {:ok, dt, _} -> Calendar.strftime(dt, "%H:%M")
+      {:ok, dt, _} -> Calendar.strftime(dt, "%H:%MZ")
       _ -> nil
     end
   end

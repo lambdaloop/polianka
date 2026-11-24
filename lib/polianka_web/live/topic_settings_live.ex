@@ -158,7 +158,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
 
       <section class="card deleg-sec" id="delegation"><h2>Manager decides routine cards</h2>
         <p class="small dg-state" id="dg-state">
-          <b :if={@dg}>On until {@dg.until_hm}</b><span :if={@dg && @dg.extra != []}> · also {Enum.join(@dg.extra, ", ")}</span>
+          <b :if={@dg}>On until <time datetime={@dg.until}>{@dg.until_hm}</time></b><span :if={@dg && @dg.extra != []}> · also {Enum.join(@dg.extra, ", ")}</span>
           <button :if={@dg} type="button" class="btn sm ghost" phx-click="delegation" phx-value-stop="1" id="dg-stop">Stop</button>
           <b :if={!@dg}>Off</b>
         </p>

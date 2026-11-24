@@ -48,6 +48,7 @@ defmodule PoliankaWeb.Layouts do
         <script defer src={PoliankaWeb.Assets.url("keys.js")}></script>
         <script defer src={PoliankaWeb.Assets.url("pwa.js")}></script>
         <script defer src={PoliankaWeb.Assets.url("vega.js")}></script>
+        <script defer src={PoliankaWeb.Assets.url("localtime.js")}></script>
       </head>
       <body>
         <a class="sr-only" href="#main">Skip to content</a>
