@@ -90,14 +90,14 @@ defmodule PoliankaWeb.Layouts do
   # registered before app.js boots the LiveSocket, plus document-level delegation.
   @shell_js ~S"""
   (function(){
-  var KC='plk.collapsed',KF='plk.sideActive',KH='plk.home',KD='plk.sideDone';
+  var KC='plk.collapsed',KF='plk.sideActiveOpen',KH='plk.home',KD='plk.sideDone';
   function J(k,d){try{return JSON.parse(localStorage.getItem(k))||d}catch(_){return d}}
   function S(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(_){}}
   function nodeOf(e){return e&&e.closest&&e.closest('.sb-node')}
   function cur(root){var p=location.pathname,best=null,bl=0;root.querySelectorAll('.sb-row > .lbl').forEach(function(a){[a.getAttribute('href')].concat((a.dataset.alt||'').split(' ')).forEach(function(h){if(h&&(p===h||p.indexOf(h+'/')===0)&&h.length>bl){best=a;bl=h.length}})});return best}
   function applySide(){var side=document.getElementById('side'),t=document.getElementById('side-tree');if(!side||!t)return;
-    var c=J(KC,[]),d=J(KD,[]),ac=J(KF,0)===1,ab=document.getElementById('side-active');
-    if(ab){ab.classList.toggle('closed',ac);var bt=ab.querySelector('.av-h');if(bt)bt.setAttribute('aria-expanded',ac?'false':'true')}
+    var c=J(KC,[]),d=J(KD,[]),ao=J(KF,0)===1,ab=document.getElementById('side-active');
+    if(ab){ab.classList.toggle('closed',!ao);var bt=ab.querySelector('.av-h');if(bt)bt.setAttribute('aria-expanded',ao?'true':'false')}
     t.querySelectorAll('.sb-node.has-kids').forEach(function(n){n.classList.toggle('collapsed',c.indexOf(n.dataset.key)>=0)});
     t.querySelectorAll('.sb-topic').forEach(function(n){var on=d.indexOf(n.dataset.key)>=0;n.classList.toggle('show-done',on);
       n.querySelectorAll('.sb-done').forEach(function(x){x.classList.toggle('sb-done-hide',!on)});

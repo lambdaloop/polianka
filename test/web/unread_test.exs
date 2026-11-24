@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.UnreadTest do
   # the per-session "new report / turn ended, not looked at yet" mark and its sidebar words
   use ExUnit.Case, async: false
+  import Phoenix.LiveViewTest, only: [render_component: 2]
   alias PoliankaWeb.{Sidebar, Unread}
 
   @base "2026-01-01T00:00:00Z"
@@ -118,5 +119,13 @@ defmodule PoliankaWeb.UnreadTest do
     assert css =~ ".rk.rep{background:var(--blue-fg)}"
     assert css =~ ".rk.ud{"
     assert css =~ "opacity:.4"
+  end
+
+  test "the Active box is folded by default: markup starts closed, stored 1 means open" do
+    html = render_component(&Sidebar.side/1, side: [], cur_topic: nil)
+    assert html =~ ~s(class="sb-av closed" id="side-active")
+    assert html =~ ~s(id="side-active-btn" aria-expanded="false")
+    js = PoliankaWeb.Layouts.shell_js()
+    assert js =~ "KF='plk.sideActiveOpen'" and js =~ "ab.classList.toggle('closed',!ao)"
   end
 end
