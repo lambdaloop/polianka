@@ -41,6 +41,8 @@ defmodule Polianka.Session.Server do
 
   @vsn 6
   @connect_ms 120_000
+  # H16: hub command ids already taken (a retried delivery is acked, not sent again); persisted
+  @seen_cmds_max 2_000
   @git_timeout_ms 2_000
   # per-role heap cap in words (8 bytes): a runaway session is killed (and
   # counted by its budget) instead of taking the node down
@@ -377,7 +379,7 @@ defmodule Polianka.Session.Server do
       Logger.info("session #{d.id}: duplicate send #{c}: already taken")
       {:keep_state_and_data, [{:reply, from, :ok}]}
     else
-      d = Map.put(d, :seen_cmds, Enum.take(seen ++ [c], -500))
+      d = Map.put(d, :seen_cmds, Enum.take(seen ++ [c], -@seen_cmds_max))
       handle_event({:call, from}, {:send_message, Map.put(msg, "claimed", true)}, st, d)
     end
   end
@@ -415,10 +417,17 @@ defmodule Polianka.Session.Server do
       Logger.info("session #{d.id}: foreign turn quiet for #{foreign_stale_ms()} ms, sending")
       handle_event({:call, from}, {:send_message, text}, :idle, Map.put(d, :foreign_turn, false))
     else
-      d = %{d | follow_ups: :queue.in(text, d.follow_ups)}
-      write_state(d, :idle)
-      # nothing else wakes the queue if the foreign turn ends without a turn_done: re-check when it goes stale
-      {:keep_state, d |> queue_update() |> mark_queued(:idle), [{:reply, from, :ok}, foreign_check(d)]}
+      if not steer_urgent?(text) do
+        d = %{d | follow_ups: :queue.in(text, d.follow_ups)}
+        write_state(d, :idle)
+        # nothing else wakes the queue if the foreign turn ends without a turn_done: re-check when it goes stale
+        {:keep_state, d |> queue_update() |> mark_queued(:idle), [{:reply, from, :ok}, foreign_check(d)]}
+      else
+        # H11: a person's message joins the running turn as a steer (urgent: next tool boundary) instead of
+        # waiting for it to end; one jcode does not inject before the turn ends is demoted to a follow-up
+        d = steer_out(d, :idle, text)
+        {:keep_state, queue_update(d), [{:reply, from, :ok}, foreign_check(d)]}
+      end
     end
   end
 
@@ -509,7 +518,7 @@ defmodule Polianka.Session.Server do
       Logger.info("session #{d.id}: duplicate steer #{c}: already taken")
       {:keep_state_and_data, [{:reply, from, :ok}]}
     else
-      handle_event({:call, from}, {:steer, Map.put(msg, "claimed", true)}, st, Map.put(d, :seen_cmds, Enum.take(seen ++ [c], -500)))
+      handle_event({:call, from}, {:steer, Map.put(msg, "claimed", true)}, st, Map.put(d, :seen_cmds, Enum.take(seen ++ [c], -@seen_cmds_max)))
     end
   end
 
@@ -2340,7 +2349,7 @@ defmodule Polianka.Session.Server do
       cost: cost_state(Map.get(d, :turn)),
       inflight: Map.get(d, :inflight, []), errored_attempts: Map.get(d, :errored_attempts, 0),
       interrupted: Map.get(d, :interrupted), clean: Map.get(d, :clean_exit, false),
-      seen_cmds: Map.get(d, :seen_cmds, []), adopt_checked: Map.get(d, :adopt_checked),
+      seen_cmds: Enum.take(Map.get(d, :seen_cmds, []), -1_000), adopt_checked: Map.get(d, :adopt_checked),
       relaunch: Map.get(d, :relaunch)
     })
     f = state_file(d)
