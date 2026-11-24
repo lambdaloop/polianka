@@ -45,6 +45,7 @@ defmodule PoliankaWeb.InboxLive do
           per
           |> Enum.flat_map(&elem(&1, 0))
           |> visible(human)
+          |> PoliankaWeb.TopicLive.Overview.latest_versions()
           |> Enum.map(fn it ->
             ask = if it["source_type"] in ["ask", "dialog"], do: asks[it["source_id"]]
             it |> Map.put("topic_name", names[it["topic"]] || it["topic"]) |> Map.put("ask", ask)

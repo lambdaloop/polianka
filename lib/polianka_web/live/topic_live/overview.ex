@@ -8,7 +8,7 @@ defmodule PoliankaWeb.TopicLive.Overview do
 
   def build(raw) do
     sessions = Enum.filter(raw[:sessions] || [], &is_map/1)
-    names = Map.new(sessions, &{&1["id"], &1["name"] || &1["title"] || &1["id"]})
+    names = Map.new(sessions, &{&1["id"], PoliankaWeb.TopicLive.Threads.name(&1)})
 
     claims =
       Model.chat_items(raw[:posts] || [], raw[:results] || [], raw[:attachments] || [], all: true)
@@ -34,7 +34,49 @@ defmodule PoliankaWeb.TopicLive.Overview do
       for l <- PoliankaWeb.ReportLive.Links.uses(raw[:results] || [], raw[:posts] || []), PoliankaWeb.ReportLive.Links.stale?(l),
           do: %{at: l.at, node: l.from, text: "#{names[l.from] || "a session"} #{PoliankaWeb.ReportLive.Links.stale_line(l)}"}
 
-    %{stats: stats, claims: claims, decisions: decisions(raw[:ledger] || [], names), stale: stale}
+    answer =
+      claims
+      |> Enum.filter(&(&1.cl.state == "current"))
+      |> Enum.reduce(%{}, fn c, acc -> Map.put_new(acc, c.node, %{id: c.id, text: c.takeaway}) end)
+
+    last = Map.new(stats, fn {id, st} -> {id, st.last} end) |> Map.reject(fn {_, v} -> is_nil(v) end)
+    threads = PoliankaWeb.TopicLive.Threads.build(sessions, raw[:manager], last, answer)
+
+    %{stats: stats, claims: claims, decisions: decisions(raw[:ledger] || [], names), stale: stale, threads: threads,
+      waits: waits(raw[:inbox] || [], names)}
+  end
+
+  @doc """
+  Waits on you: the topic's open blocking inbox items, newest first. Versions of one proposal (same session
+  and kind) fold into the newest with a count of the older ones, so a superseded suggestion never shows
+  next to its successor.
+  """
+  def waits(items, names) do
+    items
+    |> Enum.filter(&(is_map(&1) and &1["state"] == "open" and PoliankaWeb.InboxLive.card_type(&1) in [:approve, :decide, :problem]))
+    |> Enum.group_by(fn it -> if it["source_type"] == "proposal", do: {it["node"], it["subkind"]}, else: it["id"] end)
+    |> Enum.map(fn {_, vs} ->
+      [it | older] = Enum.sort_by(vs, &(&1["created_at"] || ""), :desc)
+      %{id: it["id"], text: it["takeaway"] || "", kind: kind_word(it), node: it["node"], name: names[it["node"]],
+        at: it["created_at"], older: length(older)}
+    end)
+    |> Enum.sort_by(&(&1.at || ""), :desc)
+  end
+
+  defp kind_word(%{"source_type" => "proposal", "subkind" => s}) when is_binary(s), do: s |> String.split(":") |> List.last() |> String.replace("_", " ")
+  defp kind_word(%{"source_type" => t}) when t in ["ask", "dialog"], do: "decision"
+  defp kind_word(%{"source_type" => t}) when is_binary(t), do: String.replace(t, "_", " ")
+  defp kind_word(_), do: "item"
+
+  @doc "Older-version folding for any inbox list: drops proposals that a newer one from the same session and kind replaces."
+  def latest_versions(items) do
+    newest =
+      items
+      |> Enum.filter(&(&1["source_type"] == "proposal"))
+      |> Enum.group_by(&{&1["topic"], &1["node"], &1["subkind"]})
+      |> Map.new(fn {k, vs} -> {k, vs |> Enum.max_by(&(&1["created_at"] || "")) |> Map.get("id")} end)
+
+    Enum.filter(items, &(&1["source_type"] != "proposal" or newest[{&1["topic"], &1["node"], &1["subkind"]}] == &1["id"]))
   end
 
   @doc """
