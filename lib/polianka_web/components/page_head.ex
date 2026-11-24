@@ -23,9 +23,12 @@ defmodule PoliankaWeb.Components.PageHead do
   slot :inner_block
 
   def head(assigns) do
+    # "Claims only" toggle (Lili 04:50): only on Chat tabs. Client-side: html.co + localStorage plk.co, CSS hides the rest.
+    assigns = assign(assigns, chat: Enum.any?(assigns.tabs, &(&1[:on] && &1[:label] == "Chat")))
+
     ~H"""
     <div class="shead-wrap phd" id={@id}>
-      <div class="rp-crumb">{render_slot(@crumb)}</div>
+      <div class="rp-crumb"><span class="rp-crumb-t">{render_slot(@crumb)}</span><button :if={@chat} type="button" class="co-btn" id="co-btn" phx-update="ignore" title="Show only claims in the chat" onclick="var h=document.documentElement,on=h.classList.toggle('co');try{localStorage.setItem('plk.co',on?'1':'')}catch(e){}">Claims only</button></div>
       <div class="shead" id={@row_id}>
         <div class="sh-main">
           <h1 class="who rp-title"><span :if={@status} class={"dot h-dot s-#{@status}"} title={@status_label || @status} role="img" aria-label={@status_label || @status}></span>{@title}</h1>

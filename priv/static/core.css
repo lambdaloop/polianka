@@ -3237,7 +3237,13 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
 
 /* one header for every session/topic tab (PageHead.head): same box, rows and tab bar on Chat, Overview, Research, Development */
 .main .shead-wrap.phd{position:sticky;top:var(--top-h);z-index:12;background:var(--bg);display:block;height:auto;min-height:0;width:100%;max-width:760px;margin:0 auto;padding:10px 0 0;border-bottom:1px solid var(--line);box-sizing:border-box;overflow:visible}
-.main .phd>.rp-crumb{height:16px;line-height:16px;margin:0;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.main .phd>.rp-crumb{height:16px;line-height:16px;margin:0;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:8px}
+.main .phd>.rp-crumb>.rp-crumb-t{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* Claims-only toggle on Chat tabs: html.co hides every chat entry except claim cards */
+.co-btn{flex:none;height:16px;line-height:14px;padding:0 6px;font:inherit;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);background:none;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+html.co .co-btn{color:var(--bg);background:var(--accent,var(--fg));border-color:var(--accent,var(--fg))}
+html.co:has(.co-btn) .entry:not(:has(.citem.res)){display:none!important}
+html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .main .phd>.shead{height:36px;display:flex;flex-wrap:nowrap;align-items:center;gap:8px;margin:2px 0 0}
 .main .phd>.shead>.sh-main{flex:1 1 0;min-width:0;overflow:hidden;display:flex;flex-wrap:nowrap;align-items:center;gap:8px}
 .main .phd>.shead h1.who.rp-title{font-family:var(--serif);font-size:26px;font-weight:400;line-height:36px;letter-spacing:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0;max-width:none}
