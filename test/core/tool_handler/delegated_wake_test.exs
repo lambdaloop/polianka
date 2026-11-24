@@ -61,4 +61,12 @@ defmodule Polianka.Core.ToolHandler.DelegatedWakeTest do
     assert nil == Tools.wake_for_delegated_card(proj(Map.put(@d, "until", "2026-11-21T00:00:00Z")), @topic, ask("a_4", "build_spec"), @now)
     refute_receive {:pushed, _}, 100
   end
+
+  test "access-v2-fix: map-valued card fields (takeaway, session name) do not crash the wake" do
+    a = ask("a_5", "build_spec") |> Map.put("takeaway", %{"text" => "approve the map spec"}) |> Map.put("access", %{"session_name" => %{"name" => "kid"}})
+    assert {:ok, line} = Tools.wake_for_delegated_card(proj(@d), @topic, a, @now)
+    assert line =~ "approve the map spec"
+    assert line =~ "kid:"
+    assert Tools.wake_text(%{"x" => 1}) =~ "x"
+  end
 end
