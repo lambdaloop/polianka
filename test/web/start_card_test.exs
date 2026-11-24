@@ -46,14 +46,15 @@ defmodule PoliankaWeb.StartCardTest do
     assert h =~ "data-start-card=\"a_01M7ZR835Y0X3QXV97YWVHA38E\""
     assert h =~ "Polianka Elixir rewrite"
     assert h =~ ~r/v4<span[^>]*> · changed: /
-    assert h =~ "What changed from v3"
+    assert h =~ "Changed since v3"
     assert h =~ "Not a session yet"
     assert h =~ "data-sc-answer=\"start\""
     assert h =~ "data-sha=\"4ffdb24c2443\""
     assert h =~ "data-sc-answer=\"cancel\""
     assert h =~ "data-sc-answer=\"edit\""
     assert h =~ "data-answer=\"/frag/start/a_01M7ZR835Y0X3QXV97YWVHA38E/answer\""
-    assert h =~ "data-sc-more"
+    assert h =~ "Exact diff from v3"
+    refute h =~ "data-sc-more"
     assert h =~ "Works in"
   end
 
@@ -62,7 +63,7 @@ defmodule PoliankaWeb.StartCardTest do
     assert v.mode == "research"
     assert v.prop.version == 2
     h = render(v)
-    assert h =~ "What changed from v1"
+    assert h =~ "Changed since v1"
     assert h =~ "mouse-headfixed-review" or h =~ v.title
   end
 

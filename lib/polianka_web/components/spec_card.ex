@@ -90,6 +90,18 @@ defmodule PoliankaWeb.Components.SpecCard do
 
   def read_spec(_, _), do: nil
 
+  @doc "One line for a spec delta: the first added line (else removed) plus the line counts."
+  def delta_line(d) when is_map(d) do
+    a = d["added"] || []
+    r = d["removed"] || []
+    first = Enum.find(a ++ r, &(String.trim(to_string(&1)) not in ["", "-", "*"]))
+    first = first && first |> to_string() |> String.trim() |> String.trim_leading("- ") |> String.slice(0, 120)
+    counts = "+#{length(a)} −#{length(r)} lines"
+    if first, do: "#{first} (#{counts})", else: counts
+  end
+
+  def delta_line(_), do: ""
+
   defp strip_front(t), do: Regex.replace(~r/\A---\n.*?\n---\n/s, t, "")
 
   defp jdec(s) when is_binary(s) do
@@ -117,10 +129,7 @@ defmodule PoliankaWeb.Components.SpecCard do
       <div class="pc-title">{@v.title}</div>
       <div :if={@v.path} class="small muted spec-path"><span class="mono">{@v.path}</span><span :if={@v.sha != ""}> · sha {@v.sha}</span></div>
       <p :if={@v.goal} class="spec-goal">{@v.goal}</p>
-      <section :if={@v.delta} class="spec-delta">
-        <div class="pa-h">Changed since you approved it</div>
-        <div class="pdf"><div :for={l <- @v.delta["removed"] || []} class="dm"><span class="pm">−</span>{l}</div><div :for={l <- @v.delta["added"] || []} class="dp"><span class="pm">+</span>{l}</div></div>
-      </section>
+      <div :if={@v.delta} class="pc-sum" data-pc-sum><b>Changed since you approved it:</b> {delta_line(@v.delta)}</div>
       <div :if={@v.phases != []} class="pa-h">Changes</div>
       <ul :if={@v.phases != []} class="spec-l"><li :for={p <- @v.phases}>{p}</li></ul>
       <div :if={@v.done_when != []} class="pa-h">{if @v.done_kind == "tests", do: "Acceptance tests", else: "Done when"}</div>
@@ -130,6 +139,10 @@ defmodule PoliankaWeb.Components.SpecCard do
       <details :if={@v.files != []} class="spec-files" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
         <summary>Files it may change ({length(@v.files)})<span :if={@v.budget}> · budget {@v.budget["lines"]} lines / {@v.budget["files"]} files</span></summary>
         <ul class="mono small"><li :for={f <- @v.files}>{f}</li></ul>
+      </details>
+      <details :if={@v.delta} class="pdiff spec-delta" data-pdiff phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
+        <summary>Exact diff since approval</summary>
+        <div class="pdf"><div :for={l <- @v.delta["removed"] || []} class="dm"><span class="pm">−</span>{l}</div><div :for={l <- @v.delta["added"] || []} class="dp"><span class="pm">+</span>{l}</div></div>
       </details>
       <details :if={@v.text} class="spec-full" open={@v.phases == [] and @v.goal in [nil, ""]}>
         <summary>The whole spec</summary>

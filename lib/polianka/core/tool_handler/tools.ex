@@ -110,6 +110,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp trunc(s, n) when is_binary(s), do: if(String.length(s) > n, do: String.slice(s, 0, n - 1) <> "…", else: s)
   defp trunc(s, n), do: trunc(to_string(s || ""), n)
   defp blank?(s), do: not is_binary(s) or String.trim(s) == ""
+  defp no_arg?(v), do: v == nil or (is_binary(v) and String.trim(v) == "")
   defp by(ctx), do: %{"kind" => "agent", "node" => ctx.session, "via" => "tool"}
 
   # --------------------------------------------------------------------- build
@@ -2179,6 +2180,11 @@ defmodule Polianka.Core.ToolHandler.Tools do
     a = if prev && is_list(a["task_edits"]) && blank?(a["task"]), do: Map.put(a, "task", apply_task_edits(g(g(prev, "body") || %{}, "task_md") || "", a["task_edits"])), else: a
     body = proposal_body(a, plan, name)
     body = if prev, do: Map.merge(g(prev, "body") || %{}, body, fn _, old, new -> if new in [nil, ""], do: old, else: new end), else: body
+    # plan.access is the mode template when the revision names no access: keep the open version's
+    # access (and mode/role) instead of silently dropping its writes and commit
+    pb = (prev && g(prev, "body")) || %{}
+    body = if prev && no_arg?(a["access"]) && pb["access"], do: Map.put(body, "access", pb["access"]), else: body
+    body = if prev && no_arg?(a["mode"]) && pb["mode"], do: Map.merge(body, Map.take(pb, ["mode", "role"])), else: body
     pid = (prev && prev["id"]) || oid(ctx, "p")
     ver = if prev, do: (prev["version"] || 1) + 1, else: 1
     sha = :crypto.hash(:sha256, :erlang.term_to_binary(body)) |> Base.encode16(case: :lower) |> binary_part(0, 12)

@@ -143,6 +143,21 @@ defmodule Polianka.Core.ToolHandler.StartCardTest do
     refute bad["ok"]
   end
 
+  test "revision with only task_edits keeps the previous access (writes and commit)", %{h: h} do
+    acc = %{"write" => ["src/**", "lib/**"], "commit" => true}
+    assert spawn_call(h, 43, %{"task" => "build the card", "name" => "ka", "access" => acc, "host" => "ws1"})["ok"]
+    p1 = await(h, &(prop(&1, "ka") != nil))
+    a1 = prop(p1, "ka")["body"]["access"]
+    r = spawn_call(h, 44, %{"name" => "ka", "task_edits" => [%{"old" => "card", "new" => "card well"}], "host" => "ws1"})
+    assert r["details"]["version"] == 2, inspect(r)
+    p = await(h, &(prop(&1, "ka")["version"] == 2 and ask(&1, prop(&1, "ka")["ask"]) != nil))
+    row = prop(p, "ka")
+    assert row["body"]["access"] == a1
+    assert row["body"]["access"]["commit"] == true
+    assert row["body"]["mode"] == prop(p1, "ka")["body"]["mode"]
+    assert ask(p, row["ask"])["access"]["proposed"] == a1
+  end
+
   test "C52: Cancel on the card resolves the proposal", %{h: h} do
     assert spawn_call(h, 9, %{"task" => "v1", "name" => "c", "access" => %{"write" => ["src/**"]}})["ok"]
     p = await(h, &(prop(&1, "c") != nil and ask(&1, prop(&1, "c")["ask"]) != nil))
