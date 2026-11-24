@@ -11,7 +11,7 @@ defmodule PoliankaWeb.Layouts do
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="csrf-token" content={Plug.CSRFProtection.get_csrf_token()} />
         <title>{assigns[:page_title] || "polianka"}</title>
-        <script>(function(){try{var t=localStorage.getItem('plk.theme');if(t)document.documentElement.dataset.theme=t;}catch(e){}})();</script>
+        <script>(function(){try{var t=localStorage.getItem('plk.theme');if(t)document.documentElement.dataset.theme=t;if(localStorage.getItem('plk.co'))document.documentElement.classList.add('co');}catch(e){}})();</script>
         <link rel="icon" href={PoliankaWeb.Assets.url("favicon.svg")} type="image/svg+xml" />
         <link rel="manifest" href="/manifest.webmanifest" />
         <link rel="apple-touch-icon" href={PoliankaWeb.Assets.url("icon-192.png")} />
