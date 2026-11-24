@@ -95,6 +95,34 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
     refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
   end
 
+  test "contact_parent done derives report.json from map and string done_when items without crashing", %{h: h, folder: folder} do
+    kid = spawn_kid(h, 1, %{"name" => "kid", "done_when" => ["plain string goal"]})
+    items = [
+      %{"text" => "string goal ticked later", "need" => "land", "state" => "done", "evidence" => "abc1234"},
+      %{"text" => "map goal still open", "need" => "answer", "state" => "open"},
+      %{"text" => "map goal dropped", "need" => "run", "state" => "dropped", "note" => "not needed"}
+    ]
+    u = call(h, 2, "report_update", %{"ops" => [%{"op" => "set", "id" => "now", "done_when" => items}], "result" => "wrapped up", "next" => "manager"}, kid)
+    assert u["ok"], inspect(u)
+    r = call(h, 3, "contact_parent", %{"reason" => "done", "message" => "finished"}, kid)
+    assert r["ok"], inspect(r)
+    rj = JSON.decode!(File.read!(Path.join([folder, "dev/sessions/kid", "report.json"])))
+    assert [done, open, dropped] = rj["done_when"]
+    assert %{"text" => "string goal ticked later", "done" => true, "state" => "done", "need" => "land"} = done
+    assert %{"text" => "map goal still open", "done" => false, "state" => "open"} = open
+    assert %{"text" => "map goal dropped", "done" => false, "state" => "dropped", "note" => "not needed"} = dropped
+  end
+
+  test "derive_report reads strings, legacy pairs and maps in done_when and notdone", %{h: h} do
+    kid = spawn_kid(h, 1, %{"name" => "kid"})
+    ctx = %{proj: proj(h), topic: @topic}
+    now = %{"id" => "now", "kind" => "now", "done_when" => ["a string", ["a pair", true], %{"text" => "a map", "state" => "open"}]}
+    notdone = %{"id" => "nd", "kind" => "notdone", "items" => ["str item", %{"text" => "map item"}]}
+    rj = Tools.derive_report(%{ctx | proj: Db.update(proj(h), "reports", kid, %{"report" => %{"blocks" => [now, notdone]}})}, kid, "builder", "t")
+    assert [%{"text" => "a string", "done" => false}, %{"text" => "a pair", "done" => true}, %{"text" => "a map", "done" => false, "state" => "open"}] = rj["done_when"]
+    assert rj["not_done"] == ["str item", "map item"]
+  end
+
   test "report.json outputs: result heads with supersede chains, posts, asks (reports.ts outputsOf)", %{h: h, folder: folder} do
     kid = spawn_kid(h, 1, %{"name" => "kid"})
     r1 = call(h, 2, "hub_result", %{"claim" => "first take"}, kid)
