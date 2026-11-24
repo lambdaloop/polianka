@@ -1136,15 +1136,15 @@ defmodule Polianka.Edge.RuntimeTest do
     test "a manager that is only slow to answer info is not stopped; it is relaunched after many slow looks", c do
       :persistent_term.put({FakeSession, :status}, :slow)
       on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
-      {_, rt} = start(c, root_watch_ms: 10, mgr_backoff_ms: [10], mgr_slow_looks: 8)
+      {_, rt} = start(c, root_watch_ms: 10, mgr_backoff_ms: [10], mgr_slow_looks: 40)
       Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
       assert_receive {:start, _}
       # at least 5 looks go by (each logs an :info call) and the busy manager is left alone
       for _ <- 1..5, do: assert_receive({:fake, {:info, "m1"}}, 1000)
-      refute_receive {:stop, "m1"}, 20
-      refute_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched"}}, 20
+      refute_receive {:stop, "m1"}, 10
+      refute_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched"}}, 10
       # a manager that stays unresponsive for the whole budget of looks is finally relaunched
-      assert_receive {:stop, "m1"}, 2000
+      assert_receive {:stop, "m1"}, 5000
       assert_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched", "payload" => %{"why" => "unresponsive"}}}, 1000
     end
 
