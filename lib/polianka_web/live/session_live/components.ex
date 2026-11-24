@@ -42,7 +42,7 @@ defmodule PoliankaWeb.SessionLive.Components do
               :failed -> "not sent"
               :unconfirmed -> "not confirmed"
               :delivered -> "delivered"
-              :queued -> "queued · waits for the turn to end"
+              :queued -> if(g(@e, :mode) == :follow_up, do: "queued · waits for the turn to end", else: "queued · delivered at the next step or when the turn ends")
               :restarting -> "queued · session restarting"
               _ -> "sending…"
             end}</time></div>{Md.html(@text)}<span :if={g(@e, :state) in [:failed, :unconfirmed]} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>

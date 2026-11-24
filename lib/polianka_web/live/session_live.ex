@@ -693,6 +693,8 @@ defmodule PoliankaWeb.SessionLive do
       %{"delivered" => %{"how" => "restarting"}} -> :restarting
       %{"delivered" => %{"how" => "queued"}} -> :queued
       %{"delivered" => %{}} -> :delivered
+      # the edge took it but the session or the runtime was busy: it waits there, never lost
+      %{"data" => %{"queued" => true}} -> :queued
       _ -> :sending
     end
   end

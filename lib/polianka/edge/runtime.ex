@@ -64,6 +64,11 @@ defmodule Polianka.Edge.Runtime do
   alias Polianka.Edge.Runtime.{Hosts, JobsFeed}
 
   @call_ms 5_000
+  # a manager's prompt refresh is only a hint: never let a slow root view hold this process (and every
+  # command queued behind it) for the whole call; a refresh that timed out rides the next message
+  @view_ms 750
+
+  defp call_ms, do: Application.get_env(:polianka, :runtime_call_ms, @call_ms)
   @live ~w(starting live)
 
   # ------------------------------------------------------------ API
@@ -105,15 +110,44 @@ defmodule Polianka.Edge.Runtime do
   def handle(server \\ __MODULE__, cmd) do
     case sync_rpc(cmd) do
       nil ->
-        r = GenServer.call(server, {:cmd, cmd}, @call_ms)
+        r = GenServer.call(server, {:cmd, cmd}, call_ms())
         if cmd["op"] == "resume" and cmd["wait"] != false and match?(%{"accepted" => true}, r),
           do: await_start(server, sid(cmd), r, Map.get(cmd, "wait_ms", 30_000)),
           else: r
       r -> sync(server, cmd, r)
     end
   catch
+    # The runtime process was busy for the whole call (it is one process serving every session). The call
+    # stays in its mailbox and is applied when it gets to it, so a message is never "not sent": it is
+    # queued, and the hub shows it queued until the session confirms it.
+    :exit, {:timeout, _} -> timed_out(server, cmd)
     :exit, e -> %{"accepted" => false, "error" => "runtime unavailable: #{inspect(e, limit: 5)}"}
   end
+
+  @doc false
+  def timed_out(server, cmd) do
+    cond do
+      message_cmd?(cmd) ->
+        %{"accepted" => true, "queued" => true, "session" => sid(cmd), "detail" => "queued: the runtime is busy, delivering as soon as it is free"}
+
+      match?(%{"type" => t} when t in ["set_model", "set_thinking_level"], sync_rpc(cmd)) ->
+        # the choice is applied (and recorded for the next start) once the runtime is free
+        GenServer.cast(server, {:cmd_async, cmd})
+        %{"accepted" => true, "queued" => true, "session" => sid(cmd), "detail" => "queued: the runtime is busy, applying the switch as soon as it is free"}
+
+      true ->
+        %{"accepted" => false, "error" => "runtime busy: no answer in #{call_ms()} ms, try again"}
+    end
+  end
+
+  @doc false
+  # Lili's / an agent's text for a session (not a control rpc)
+  def message_cmd?(%{"op" => op} = c) when op in ["rpc", "send"] do
+    r = c["rpc"] || get_in(c, ["args", "rpc"]) || c["args"] || c
+    is_map(r) and r["type"] in ["prompt", "follow_up", "steer", nil] and is_binary(r["message"])
+  end
+
+  def message_cmd?(_), do: false
 
   @doc "Registry: session id -> spec map."
   def sessions(server \\ __MODULE__), do: GenServer.call(server, :sessions, @call_ms)
@@ -443,6 +477,17 @@ defmodule Polianka.Edge.Runtime do
     else
       _ -> {:noreply, st}
     end
+  end
+
+  # a command whose caller timed out waiting for this process (see timed_out/2)
+  def handle_cast({:cmd_async, cmd}, st) when is_map(cmd) do
+    {_reply, st} =
+      try do
+        apply_cmd(cmd["op"], cmd, st)
+      rescue
+        e -> {err(Exception.message(e)), st}
+      end
+    {:noreply, st}
   end
 
   def handle_cast(_m, st), do: {:noreply, st}
@@ -1311,14 +1356,15 @@ defmodule Polianka.Edge.Runtime do
     case with_live(c, st1, fn s -> deliver(st1, sid(c), fn -> rpc(st1, s, rn, cid, c["actor"]) end) end) do
       {%{"accepted" => true} = reply, st1} ->
         reply = busy_reply(reply, st1, sid(c))
-        how = if reply["queued"] && rpc_kind(r) != :steer, do: "queued"
+        # a message to a busy session is shown queued, whether it steers at the next tool step or waits for
+        # the turn to end: it is never silently "delivered" while it only sits in jcode's queue
+        how = if reply["queued"], do: "queued"
         {reply, human_control(input_events(st1, sid(c), r, c, cid, how), sid(c), r, c)}
       {_, _} = res when st1 != st -> put_elem(res, 1, st)
       res -> res
     end
   end
 
-  defp rpc_kind(r), do: if(r["type"] == "steer" or r["streamingBehavior"] == "steer", do: :steer, else: :send)
 
   # the sender learns its message waits: "queued: <session> is busy (<why>)"
   defp busy_reply(reply, st, sid) do
@@ -1489,8 +1535,15 @@ defmodule Polianka.Edge.Runtime do
     s = st.sessions[sid]
     if s && r["type"] in ["prompt", "follow_up", "steer", nil] && is_binary(r["message"]) && c["actor"] in [nil, "human", "lili"] do
       base = reject_nil(%{"node" => sid, "cmd" => cid, "via" => c["via"]})
-      publish(st, s, "input.received", Map.merge(base, %{"actor" => "human", "kind" => r["type"] || "prompt", "text" => r["message"]}))
-      publish(st, s, "input.delivered", Map.merge(base, %{"how" => how || if(held?(st, sid), do: "held", else: r["type"] || "prompt")}))
+      received = Map.merge(base, %{"actor" => "human", "kind" => r["type"] || "prompt", "text" => r["message"]})
+      delivered = Map.merge(base, %{"how" => how || if(held?(st, sid), do: "held", else: r["type"] || "prompt")})
+      pub = fn ->
+        publish(st, s, "input.received", received)
+        publish(st, s, "input.delivered", delivered)
+      end
+      # each publish waits for the link client's durable write (up to 15 s when edge.db or core is slow):
+      # off this process, which every command for every session goes through
+      if is_function(st.o[:publish], 3) or st.o[:deliver] == :inline, do: pub.(), else: background(pub)
       if s["role"] in ["manager", "root"], do: note_named(st, s, r["message"])
     end
     st
@@ -2352,7 +2405,7 @@ defmodule Polianka.Edge.Runtime do
   # the TS compose layering when the topic has a root, else the plain role prompt
   defp prompt_view(st, s) do
     with root when is_pid(root) <- st.roots[s["topic"]],
-         view when is_map(view) <- (try do Polianka.Root.Server.root_view(root, root_children(st, s["topic"])) catch :exit, _ -> nil end) do
+         view when is_map(view) <- (try do Polianka.Root.Server.root_view(root, root_children(st, s["topic"]), @view_ms) catch :exit, _ -> nil end) do
       # TS autonomyFor(sid): the session's effective level (topic and session), not the ASSUME default
       Map.update(view, "autonomy", %{s["id"] => effective_autonomy(st, s)}, &Map.put(&1 || %{}, s["id"], effective_autonomy(st, s)))
     end
@@ -2821,9 +2874,9 @@ defmodule Polianka.Edge.Runtime do
   defp sync_rpc(_), do: nil
 
   defp sync(server, cmd, r) do
-    case GenServer.call(server, {:live_session, cmd}, @call_ms) do
+    case GenServer.call(server, {:live_session, cmd}, call_ms()) do
       {:error, e} -> e
-      :record -> GenServer.call(server, {:cmd, cmd}, @call_ms)
+      :record -> GenServer.call(server, {:cmd, cmd}, call_ms())
       {:ok, sid, m} ->
         if function_exported?(m, :call, 3) do
           req = fn body -> call_when_connected(m, sid, body, System.monotonic_time(:millisecond) + connect_wait_ms()) end
@@ -2832,7 +2885,7 @@ defmodule Polianka.Edge.Runtime do
           Map.put(sync_rpc_result(r, req, ctx), "session", sid)
         else
           # a session module without request->reply: the old fire-and-forget path
-          GenServer.call(server, {:cmd, cmd}, @call_ms)
+          GenServer.call(server, {:cmd, cmd}, call_ms())
         end
     end
   end

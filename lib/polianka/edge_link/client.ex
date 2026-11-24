@@ -130,7 +130,7 @@ defmodule Polianka.EdgeLink.Client do
       stall: nil, count: EdgeStore.count(db), pending: %{}, dropped: 0, banner: nil, down_since: now(),
       attempt: 0, last_rx: 0, checks: %{}, policy: EdgeStore.kv_get(db, "policy") || %{}, connects: 0,
       core_behind: nil, pruned_at: 0, vsn: @vsn, proto: nil, refused: nil, tool_waits: %{}, tool_sent: 0,
-      unstored: [], store_err: nil, drain_q: false, waiters: [], cmd_q: :queue.new(), cmd_run: nil
+      unstored: [], store_err: nil, drain_q: false, waiters: [], cmd_q: :queue.new(), cmd_run: %{}
     }
     send(self(), :connect)
     Process.send_after(self(), :heartbeat, st.o.ping_ms)
@@ -222,14 +222,19 @@ defmodule Polianka.EdgeLink.Client do
 
   def handle_info({:flush_delta, sid}, st), do: {:noreply, st |> flush_delta(sid) |> pump()}
 
-  def handle_info({:cmd_done, id, r}, %{cmd_run: {id, _pid, ref}} = st) do
-    Process.demonitor(ref, [:flush])
-    {:noreply, %{st | cmd_run: nil} |> then(&cmd_finish(&1, id, r)) |> run_cmd() |> pump()}
+  def handle_info({:cmd_done, id, r}, st) do
+    case Enum.find(st.cmd_run, fn {_ref, {i, _pid, _node}} -> i == id end) do
+      {ref, _} ->
+        Process.demonitor(ref, [:flush])
+        {:noreply, %{st | cmd_run: Map.delete(st.cmd_run, ref)} |> then(&cmd_finish(&1, id, r)) |> run_cmd() |> pump()}
+      nil -> {:noreply, st}
+    end
   end
 
-  def handle_info({:DOWN, ref, :process, _, why}, %{cmd_run: {id, _pid, ref}} = st) do
+  def handle_info({:DOWN, ref, :process, _, why}, %{cmd_run: run} = st) when is_map_key(run, ref) do
+    {id, _pid, _node} = run[ref]
     r = %{"status" => "failed", "result" => "handler exited: #{inspect(why)}"}
-    {:noreply, %{st | cmd_run: nil} |> then(&cmd_finish(&1, id, r)) |> run_cmd() |> pump()}
+    {:noreply, %{st | cmd_run: Map.delete(run, ref)} |> then(&cmd_finish(&1, id, r)) |> run_cmd() |> pump()}
   end
 
   def handle_info(:connect, %{sock: nil} = st) do
@@ -485,14 +490,23 @@ defmodule Polianka.EdgeLink.Client do
 
   defp blob_dir(st), do: st.o[:blob_dir] || Path.join(Path.dirname(st.o.db), "edge-blobs")
 
-  # Commands run one at a time, in arrival order, in a worker process: the handler (the runtime) may
-  # call back into this client (publish) and must never wait on the loop that is waiting on it.
+  # Commands for one node run one at a time, in arrival order; commands for different nodes run side
+  # by side, so a slow command (a resume waiting for its first start, a model list, a spawn) never holds
+  # back Lili's message to another session. A command without a node runs alone (it waits for the running
+  # ones and holds back those after it). Each runs in a worker process: the handler (the runtime) may call
+  # back into this client (publish) and must never wait on the loop that is waiting on it.
+  @max_cmds 16
+
   defp enqueue_cmd(st, id, cmd), do: run_cmd(%{st | cmd_q: :queue.in({id, cmd}, st.cmd_q)})
 
-  defp run_cmd(%{cmd_run: nil} = st) do
-    case :queue.out(st.cmd_q) do
-      {:empty, _} -> st
-      {{:value, {id, cmd}}, q} ->
+  defp cmd_key(%{} = cmd), do: cmd["node"] || cmd["session"] || get_in(cmd, ["args", "session"]) || :global
+  defp cmd_key(_), do: :global
+
+  defp run_cmd(st) do
+    running = for {_, {_, _, k}} <- st.cmd_run, do: k
+    case next_cmd(:queue.to_list(st.cmd_q), running, [], MapSet.new(), false) do
+      nil -> st
+      {{id, cmd}, key, rest} ->
         parent = self()
         h = handler(st)
         {pid, ref} =
@@ -507,11 +521,27 @@ defmodule Polianka.EdgeLink.Client do
               end
             send(parent, {:cmd_done, id, r})
           end)
-        %{st | cmd_q: q, cmd_run: {id, pid, ref}}
+        run_cmd(%{st | cmd_q: :queue.from_list(rest), cmd_run: Map.put(st.cmd_run, ref, {id, pid, key})})
     end
   end
 
-  defp run_cmd(st), do: st
+  # the first queued command that may start now: its node is idle, no earlier queued command has the same
+  # node (arrival order per node), and a node-less command waits for everything before it
+  defp next_cmd([], _running, _skipped, _keys, _global), do: nil
+  defp next_cmd(_q, running, _skipped, _keys, _global) when length(running) >= @max_cmds, do: nil
+
+  defp next_cmd([{_id, cmd} = item | rest], running, skipped, keys, global) do
+    key = cmd_key(cmd)
+    blocked =
+      global or key in running or (key == :global and (running != [] or skipped != [])) or MapSet.member?(keys, key) or
+        (:global in running)
+
+    if blocked do
+      next_cmd(rest, running, [item | skipped], MapSet.put(keys, key), global or key == :global)
+    else
+      {item, key, Enum.reverse(skipped) ++ rest}
+    end
+  end
 
   defp cmd_finish(st, id, r) do
     EdgeStore.kv_put(st.db, "cmd:" <> id, Map.put(r, "at", System.os_time(:millisecond)))
