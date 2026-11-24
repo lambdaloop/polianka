@@ -55,6 +55,19 @@ defmodule Polianka.Session.ServerTest do
     assert_received {:session_event, ^id, %{"ev" => "turn_done", "id" => "fake-1:turn_done:1"}}
   end
 
+  test "stopping a connecting server stops its connect task (no orphan holding the daemon lock)", %{id: id, run: run, opts: opts} do
+    # another caller holds this run dir's Daemon.ensure lock, so the connect task is parked on it
+    true = :global.set_lock({{Daemon, run}, :holder}, [node()], 0)
+    before = Task.Supervisor.children(Polianka.Tasks)
+    {:ok, _} = Supervisor.start(opts)
+    task = wait(fn -> (Task.Supervisor.children(Polianka.Tasks) -- before) |> List.first() end)
+    ref = Process.monitor(task)
+    assert status(id) == :connecting
+    Supervisor.stop(id)
+    assert_receive {:DOWN, ^ref, :process, ^task, _}, 2_000
+    :global.del_lock({{Daemon, run}, :holder}, [node()])
+  end
+
   test "send now injects queued follow-ups into the running turn, never cancels it", %{id: id, h: h, opts: opts} do
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)

@@ -87,6 +87,23 @@ defmodule Polianka.Edge.RuntimeTest do
     {pid, opts[:name]}
   end
 
+  # a start that blocks (the launch in flight) until the test sends :go
+  defp hold(me, o) do
+    send(me, {:start, o, self()})
+    receive do
+      :go -> {:ok, self()}
+    after 5_000 -> {:ok, self()}
+    end
+  end
+
+  defp wait_status(rt, sid, want, n \\ 100) do
+    cond do
+      Runtime.sessions(rt)[sid]["status"] == want -> :ok
+      n == 0 -> flunk("#{sid} never became #{want}: #{inspect(Runtime.sessions(rt)[sid]["status"])}")
+      true -> Process.sleep(20); wait_status(rt, sid, want, n - 1)
+    end
+  end
+
   defp spawn_cmd(sid, extra \\ %{}),
     do: Map.merge(%{"op" => "spawn", "session" => sid, "topic" => "t1", "role" => "worker", "name" => "w",
                     "spawn" => %{"task" => "do it", "done_when" => "done"}}, extra)
@@ -253,6 +270,58 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:wt, "/repo", dest, "pe/s2"}
     assert_receive {:start, o}
     assert o[:cwd] == dest
+  end
+
+  test "a launch retried after the first one made its worktree reuses it (no :dest_exists)", c do
+    wt = fn _repo, _dest, _br -> {:error, :dest_exists} end
+    dest = Path.join([c.root, "worktrees", "wr1"])
+    File.mkdir_p!(dest)
+    # a bare directory is not a checkout: the worktree call decides (and refuses)
+    assert {:error, :dest_exists} = Runtime.workdir([repo: "/repo", worktree: wt], c.root, %{"id" => "wr1", "role" => "worker"})
+    File.write!(Path.join(dest, ".git"), "gitdir: /repo/.git/worktrees/wr1\n")
+    assert {:ok, ^dest} = Runtime.workdir([repo: "/repo", worktree: wt], c.root, %{"id" => "wr1", "role" => "worker"})
+  end
+
+  test "a session still launching is not 'stale' (no sandbox.json yet) and is never relaunched under its launch", c do
+    me = self()
+    stale = fn opts -> send(me, {:stale_check, opts[:id]}); "no sandbox.json" end
+    {_, rt} = start(c, restart_poll_ms: 10, root_watch_ms: 0, session: Polianka.Edge.RuntimeTest.CallSession, stale_fun: stale,
+                    start: fn o -> hold(me, o) end,
+                    reap: fn run -> send(me, {:reap, run}) end)
+    Runtime.handle(rt, spawn_cmd("sl1"))
+    assert_receive {:start, _, starter}, 2000
+    assert Runtime.sessions(rt)["sl1"]["status"] == "starting"
+    # the root watch tick during the launch: not checked, so not marked for a relaunch
+    send(rt, :root_watch)
+    refute_receive {:stale_check, "sl1"}, 200
+    refute_received {:stop, "sl1"}
+    send(starter, :go)
+    wait_status(rt, "sl1", "live")
+    # settled: now it is checked like any live child
+    send(rt, :root_watch)
+    assert_receive {:stale_check, "sl1"}, 2000
+  end
+
+  test "an access grant that lands while the child is launching waits for the launch, then relaunches it", c do
+    me = self()
+    eh = Path.join(c.root, "ehome")
+    File.mkdir_p!(eh)
+    File.write!(Path.join(eh, "auth.json"), "{}")
+    {_, rt} = start(c, home: eh, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession,
+                    start: fn o -> hold(me, o) end,
+                    reap: fn run -> send(me, {:reap, run}) end)
+    Runtime.handle(rt, spawn_cmd("sl2"))
+    assert_receive {:start, _, starter}, 2000
+    ask = %{"id" => "a_9", "session" => "sl2", "access" => %{"op" => "request", "session" => "sl2", "session_name" => "w",
+            "proposed" => %{"write" => [Path.join(c.root, "out")]}, "lines" => ["+ write"]}}
+    send(rt, {:root_handler, :access, ask, %{"option" => "allow", "via" => "web"}})
+    # the launch is still in flight: its session process must not be stopped under it
+    refute_receive {:stop, "sl2"}, 300
+    send(starter, :go)
+    assert_receive {:stop, "sl2"}, 2000
+    assert_receive {:start, _, starter2}, 2000
+    send(starter2, :go)
+    assert Runtime.sessions(rt)["sl2"]["status"] in ["live", "starting"]
   end
 
   test "spawn failure is recorded and published", c do

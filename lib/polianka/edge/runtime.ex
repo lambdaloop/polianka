@@ -384,6 +384,8 @@ defmodule Polianka.Edge.Runtime do
     do: {:noreply, Enum.find_value(Map.values(st.sessions), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && ensure_root(st, &1)))}
 
   def handle_info({:access_restart, sid}, st), do: {:noreply, access_restart(st, sid)}
+  # the relaunch of a session whose launch is still in flight waits for it (see access_restart/3)
+  def handle_info({:access_restart, sid, deadline}, st), do: {:noreply, access_restart(st, sid, deadline)}
   def handle_info({:finalize_complete, sid}, st), do: {:noreply, finalize_pending(st, sid)}
   def handle_info({:root_handler, kind, ask, ans}, st), do: {:noreply, apply_root_handler(st, kind, ask, ans)}
   def handle_info(:beat, st), do: {:noreply, beat_locks(st, true)}
@@ -393,7 +395,7 @@ defmodule Polianka.Edge.Runtime do
   # hot load) is relaunched at its next tool call (respec_live/1)
   def handle_info({:respec_stale, sid, why}, st) do
     case st.sessions[sid] do
-      %{"status" => s0} = s when s0 in @live ->
+      %{"status" => "live"} = s ->
         done = Process.get(:respec_done, %{})
         cond do
           s["access_pending_restart"] == true -> {:noreply, st}
@@ -1671,8 +1673,17 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  defp access_restart(st, sid) do
+  # A session whose launch task is still running (status "starting": worktree, session process, daemon
+  # boot, model restore) must not be stopped under it: the launch would fail with :noproc, the session
+  # would be marked errored, and the orphaned first connect would still hold the daemon lock the second
+  # start waits on. Wait for :spawned (live or failed), at most :starting_wait_ms (default 5 min).
+  defp access_restart(st, sid, deadline \\ nil) do
+    now = System.monotonic_time(:millisecond)
+    deadline = deadline || now + (st.o[:starting_wait_ms] || 300_000)
     case st.sessions[sid] do
+      %{"access_pending_restart" => true, "status" => "starting"} when now < deadline ->
+        Process.send_after(self(), {:access_restart, sid, deadline}, st.o[:restart_poll_ms] || 500)
+        st
       %{"access_pending_restart" => true, "status" => s0} = s when s0 in @live ->
         opts = session_opts(st, s)
         Logger.info("edge runtime: #{sid} relaunching for its access (own daemon: #{own_daemon?(st, s, opts)}, run #{opts[:run]})")
@@ -1748,7 +1759,8 @@ defmodule Polianka.Edge.Runtime do
     seen = Process.get(:respec_seen, %{})
     every = st.o[:respec_every_ms] || 600_000
     cands =
-      for s <- Map.values(st.sessions), s["status"] in @live, s["role"] not in ["manager", "root"],
+      # a session still being launched (worktree, daemon boot) has no sandbox.json yet: not stale, just not up
+      for s <- Map.values(st.sessions), s["status"] == "live", s["role"] not in ["manager", "root"],
           s["access_pending_restart"] != true, (t = Map.get(seen, s["id"])) == nil or now - t > every do
         opts = try do session_opts(st, s) rescue _ -> nil end
         if opts && own_daemon?(st, s, opts), do: {s["id"], Keyword.put(opts, :respec, true)}
@@ -2025,16 +2037,23 @@ defmodule Polianka.Edge.Runtime do
   defp started({:error, {:already_started, pid}}), do: {:ok, pid}
   defp started(e), do: {:error, e}
 
-  defp workdir(o, root, s) do
+  @doc false
+  def workdir(o, root, s) do
     cond do
       is_binary(s["cwd"]) -> {:ok, s["cwd"]}
       # a reviewer reads the checkout itself and writes only dev/sessions/<name> (no worktree)
       o[:repo] && s["role"] not in ["manager", "root", "reviewer"] ->
         dest = Path.join(o[:worktrees_dir] || Path.join(root, "worktrees"), s["id"])
         branch = "pe/" <> s["id"]
-        case o[:worktree] do
-          f when is_function(f, 3) -> f.(o[:repo], dest, branch)
-          nil -> worktree(o[:repo], dest, branch)
+        cond do
+          # a launch that failed after its worktree was made (the cwd was never saved) is retried on the
+          # same checkout, not refused with :dest_exists
+          File.exists?(Path.join(dest, ".git")) -> {:ok, dest}
+          true ->
+            case o[:worktree] do
+              f when is_function(f, 3) -> f.(o[:repo], dest, branch)
+              nil -> worktree(o[:repo], dest, branch)
+            end
         end
       o[:repo] -> {:ok, o[:repo]}
       o[:cwd] -> {:ok, o[:cwd]}

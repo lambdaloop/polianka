@@ -739,6 +739,12 @@ defmodule Polianka.Session.Server do
 
   @impl true
   def terminate(reason, st, d) do
+    # the connect task is async_nolink: without this a stopped server leaves it running, still
+    # holding the Daemon.ensure lock/lease the next server for this session waits on
+    case d do
+      %{task: %Task{pid: pid}} when is_pid(pid) -> (try do Task.Supervisor.terminate_child(Polianka.Tasks, pid) catch :exit, _ -> :ok end)
+      _ -> :ok
+    end
     if d.jsid do
       # C40: what was cut off, for the resume note after a restart
       d = if st in [:working, :waiting_ask] do
