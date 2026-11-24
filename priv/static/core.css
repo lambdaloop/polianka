@@ -3238,7 +3238,7 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 @media (max-width:860px){.main,.main.sessmain{--mpx:var(--s3)}.main.topicmain{--mpx:0px}}
 @media (max-width:760px){.main.reportmain{--mpx:var(--s3)}}
 .main .shead-wrap.phd{--phw:min(760px,calc(100% + 2 * var(--mpx) - 24px));width:var(--phw);max-width:none;margin:0 0 0 calc((100% - var(--phw)) / 2);padding:10px 0 0}
-.main .phd>.shead>.sh-side{flex:0 1 auto;min-width:0;overflow:hidden}
+.main .phd>.shead>.sh-side{flex:0 1 auto;min-width:0;overflow:visible}
 .main .phd>.shead>.sh-main{flex:1 1 auto;min-width:72px}
 .topic-page>.ov-pills{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 var(--s4)}
 #topic.topic-page>.shead-wrap.phd{margin-bottom:var(--s3)}
@@ -3253,7 +3253,9 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 
 .ov-th .ov-tdesc{margin:4px 0 6px;font-size:.92em;line-height:1.45;opacity:.85}
 /* sticky header masks the full row so scrolled content never shows beside it; desktop chat column = header column */
-.main .shead-wrap.phd{box-shadow:0 0 0 100vmax var(--bg);clip-path:inset(0 -100vmax)}
+/* the mask is a pseudo-element, not box-shadow plus clip-path, so the cost and access popovers can hang below the header */
+.main{overflow-x:clip}
+.main .shead-wrap.phd::before{content:"";position:absolute;z-index:-1;top:0;bottom:0;left:-100vmax;right:-100vmax;background:var(--bg);pointer-events:none}
 .rp-doc .rp-b.rp-cls,.rp-doc .rp-b.rp-dev{padding-left:0;padding-right:0}
 @media (min-width:861px){
   .main.sessmain .tx{--phw:min(760px,calc(100% + 2 * var(--mpx) - 24px));width:calc(var(--phw) + 40px);max-width:none;margin-left:calc((100% - var(--phw)) / 2 - 40px);box-sizing:border-box}
