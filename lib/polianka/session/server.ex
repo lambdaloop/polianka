@@ -287,6 +287,7 @@ defmodule Polianka.Session.Server do
       connect(%{args | deadline: args.deadline + wait}, conn, me)
     end)
     Process.put(:connect_step, {:start, now()})
+    Process.put(:connect_t0, now())
     # Progress, not a flat deadline: every finished connect step (daemon ready, handshake...) re-arms the
     # stall timer, so a connect that is slow but moving is never killed and restarted from scratch (which
     # threw its progress away and looped forever on a busy host). The state timeout is the hard cap.
@@ -1008,6 +1009,15 @@ defmodule Polianka.Session.Server do
   defp custom_output({:error, e}), do: {"", to_string(e)}
   defp custom_output(other), do: {"", "unexpected tool result #{inspect(other, limit: 10)}"}
 
+  # one line per connect: total, and how it splits into daemon (ensure/launch) and handshake (hello to subscribe)
+  defp log_connected(id, how) do
+    {step, t} = Process.get(:connect_step, {:start, now()})
+    t0 = Process.get(:connect_t0, t)
+    {daemon_ms, hs_ms} = if step == :daemon, do: {t - t0, now() - t}, else: {now() - t0, 0}
+    lvl = if now() - t0 > 2_000, do: :warning, else: :info
+    Logger.log(lvl, "session #{id}: connected in #{now() - t0} ms (daemon #{daemon_ms}, handshake #{hs_ms}, #{inspect(how)})")
+  end
+
   defp connected(d, info, how) do
     d = reply_waiters(d, :ok)
     d = if match?({"errored", _}, Map.get(d, :last_status)), do: put_status(d, {"idle", "resumed"}), else: d
@@ -1020,6 +1030,7 @@ defmodule Polianka.Session.Server do
       Metrics.event(d.id, :tools_rebind_failed, %{why: why})
     end
     Metrics.event(d.id, :connected, %{daemon: how, reattach: info.reattach, resumed: saved["jsid"] != nil})
+    log_connected(d.id, how)
     # daemon died with a turn in flight: that turn is lost, say so once. An intended relaunch (an
     # access grant) is not a failure: the resume note below continues the turn.
     relaunch = if is_binary(saved["relaunch"]), do: saved["relaunch"]
