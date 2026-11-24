@@ -1065,7 +1065,9 @@ defmodule Polianka.Session.Server do
       text ->
         text = relaunch_text(text, saved["relaunch"])
         Metrics.event(d.id, :resume_queued, %{lost: length(lost)})
-        %{d | follow_ups: :queue.in_r(%{"text" => text, "actor" => "system", "resume" => true}, d.follow_ups)}
+        # D2/F4: one relaunch note at a time: an older one still waiting is replaced, not stacked
+        rest = Enum.reject(:queue.to_list(d.follow_ups), &(is_map(&1) and &1["resume"] == true))
+        %{d | follow_ups: :queue.from_list([%{"text" => text, "actor" => "system", "resume" => true} | rest])}
     end
   end
 
@@ -1180,10 +1182,11 @@ defmodule Polianka.Session.Server do
   end
 
   # J2: jcode injected queued steers into the turn: now they are user rows
-  defp frame(%{"ev" => "soft_interrupt_injected"} = ev, _st, d) do
+  defp frame(%{"ev" => "soft_interrupt_injected"} = ev, st, d) do
     ids = List.wrap(ev["client_ids"])
     {hit, rest} = Enum.split_with(Map.get(d, :steers, []), fn {cid, _} -> cid in ids end)
-    d = Enum.reduce(hit, Map.put(d, :steers, rest), fn {_, m}, acc -> user_event(acc, m) end)
+    d = Enum.reduce(hit, Map.put(d, :steers, rest), fn {_, m}, acc -> acc |> inflight_ack(m) |> user_event(m) end)
+    if hit != [], do: write_state(d, st)
     {:keep_state, if(hit == [], do: d, else: queue_update(d))}
   end
 
@@ -1192,6 +1195,7 @@ defmodule Polianka.Session.Server do
       {{:value, from}, q} -> :gen_statem.reply(from, :ok); %{d | accept_q: q}
       {:empty, _} -> d
     end
+    d = accepted_ack(d)
     {:keep_state, fanout(d, Map.put_new(ev, "id", "#{d.jsid}:accepted:#{d.turns}:#{ev["message_id"] || ""}"))}
   end
 
@@ -1366,6 +1370,17 @@ defmodule Polianka.Session.Server do
   defp frame(ev, _st, d), do: {:keep_state, fanout(d, ev)}
 
   @busy_retry_ms 3_000
+  # D1/F2: jcode accepted the newest message we sent (sends are one at a time): it is delivered
+  defp accepted_ack(d) do
+    case Map.get(d, :sent_reqs, %{}) do
+      reqs when map_size(reqs) > 0 ->
+        rid = reqs |> Map.keys() |> Enum.max()
+        {msg, reqs} = Map.pop(reqs, rid)
+        d |> Map.put(:sent_reqs, reqs) |> inflight_ack(msg)
+      _ -> d
+    end
+  end
+
   defp note_send(d, id, msg), do: Map.put(d, :sent_reqs, Map.put(Map.get(d, :sent_reqs, %{}), id, msg) |> Map.take(Enum.take(Enum.sort([id | Map.keys(Map.get(d, :sent_reqs, %{}))], :desc), 20)))
 
   defp busy_rejected(rid, st, d) do
@@ -1578,7 +1593,24 @@ defmodule Polianka.Session.Server do
   defp stamp_human(%{"actor" => a} = m) when a in ["human", "lili"], do: Map.put_new(m, "at", DateTime.utc_now() |> DateTime.to_iso8601())
   defp stamp_human(m), do: m
 
-  defp inflight_add(d, msgs), do: Map.put(d, :inflight, Map.get(d, :inflight, []) ++ msgs)
+  # D1/F3: only what a person (or a session) wrote is worth sending again after a crash: system
+  # lines (background-task notes, resume and relaunch notes, the continue nudge) are rebuilt by the
+  # session itself when needed, and replaying them is what flooded sessions with old notices
+  defp inflight_add(d, msgs), do: Map.put(d, :inflight, Map.get(d, :inflight, []) ++ Enum.filter(msgs, &replayable?/1))
+
+  @doc false
+  def replayable?(%{"actor" => "system"}), do: false
+  def replayable?(%{"resume" => true}), do: false
+  def replayable?(_), do: true
+
+  # D1/F2: a message jcode acknowledged is delivered: it leaves the recovery list now, not at turn end
+  defp inflight_ack(d, msg) do
+    inflight = Map.get(d, :inflight, [])
+    case Enum.find_index(inflight, &(&1 == msg)) do
+      nil -> d
+      i -> Map.put(d, :inflight, List.delete_at(inflight, i))
+    end
+  end
   defp bump_seq(d), do: Map.put(d, :turn_seq, Map.get(d, :turn_seq, 0) + 1)
 
   @turn_end_evs ~w(turn_done turn_failed turn_stopped)
@@ -1652,7 +1684,11 @@ defmodule Polianka.Session.Server do
     d = %{d | follow_ups: :queue.from_list(lead ++ marked ++ rest)} |> Map.put(:inflight, []) |> Map.put(:recover_req, nil)
     if inflight != [] do
       Metrics.event(d.id, :inputs_recovered, %{resent: length(missing), delivered: length(inflight) - length(missing)})
-      fanout(d, %{"ev" => "inputs_recovered", "resent" => length(missing), "delivered" => length(inflight) - length(missing), "how" => to_string(how)})
+      # D1/F6: say what was sent again and why (log + stream event), so a double message can be traced
+      sample = Enum.map(missing, &(&1 |> msg_text() |> to_string() |> String.slice(0, 60)))
+      Logger.warning("session #{d.id}: #{length(missing)} of #{length(inflight)} unconfirmed inputs sent again (#{how}): #{inspect(sample)}")
+      fanout(d, %{"ev" => "inputs_recovered", "resent" => length(missing), "delivered" => length(inflight) - length(missing), "how" => to_string(how),
+                  "reason" => if(how == :no_history, do: "history unreadable", else: "not in jcode history"), "texts" => sample})
     else
       d
     end
@@ -2283,7 +2319,7 @@ defmodule Polianka.Session.Server do
               turns: s["turns"] || 0, bg: MapSet.new(for(t <- s["bg"] || [], is_binary(t), do: t))}
         |> Map.put(:bg_names, (case s["bg_names"] do %{} = m -> m; _ -> %{} end))
         |> Map.put(:dirty_resumed, s["dirty_resumed"])
-        |> Map.put(:inflight, for(m <- s["inflight"] || [], is_binary(m) or (is_map(m) and is_binary(m["text"])), do: m))
+        |> Map.put(:inflight, for(m <- s["inflight"] || [], is_binary(m) or (is_map(m) and is_binary(m["text"])), replayable?(m), do: m))
         |> Map.put(:errored_attempts, (case s["errored_attempts"] do n when is_integer(n) -> n; _ -> 0 end))
         |> Map.put(:interrupted, (case s["interrupted"] do %{} = i -> i; _ -> nil end))
         |> Map.put(:seen_cmds, for(c <- List.wrap(s["seen_cmds"]), is_binary(c), do: c))

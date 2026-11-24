@@ -152,4 +152,53 @@ defmodule Polianka.Session.DeliveryTest do
       assert Server.lili_mark(once) == once
     end
   end
+
+  describe "D1 replays: acked messages are never sent twice" do
+    test "an acked steer leaves inflight, so a relaunch recovery does not replay it" do
+      {id, h} = boot()
+      :ok = Server.send_message(id, "hold on")
+      wait(fn -> status(id) == :working end)
+      :ok = Server.steer(id, "go left", cmd_id: "d1-a", actor: "human")
+      wait(fn -> reqs(h, "soft_interrupt") != [] end)
+      assert Enum.any?(sdata(id).inflight, &(&1["text"] == "go left"))
+      [%{"client_id" => cid}] = reqs(h, "soft_interrupt")
+      :ok = FakeHarness.push(h, %{"ev" => "soft_interrupt_injected", "client_ids" => [cid], "session_id" => "fake-1"})
+      wait(fn -> not Enum.any?(sdata(id).inflight, &(&1["text"] == "go left")) end)
+    end
+
+    test "a message_accepted ack clears that send from inflight, not the whole turn's" do
+      {id, h} = boot()
+      :ok = Server.send_message(id, "first one", cmd_id: "d1-b", actor: "human")
+      wait(fn -> length(sends(h)) == 1 end)
+      wait(fn -> not Enum.any?(sdata(id).inflight, &(&1["text"] == "first one")) end)
+    end
+
+    test "replay after reconnect: an acked steer and an acked send are not delivered again" do
+      {id, h} = boot()
+      :ok = Server.send_message(id, "hold on", cmd_id: "d1-r1", actor: "human")
+      wait(fn -> status(id) == :working end)
+      :ok = Server.steer(id, "go left", cmd_id: "d1-r2", actor: "human")
+      wait(fn -> reqs(h, "soft_interrupt") != [] end)
+      [%{"client_id" => cid}] = reqs(h, "soft_interrupt")
+      :ok = FakeHarness.push(h, %{"ev" => "soft_interrupt_injected", "client_ids" => [cid], "session_id" => "fake-1"})
+      wait(fn -> sdata(id).inflight == [] end)
+      :ok = FakeHarness.drop_clients(h)
+      Process.sleep(600)
+      wait(fn -> status(id) in [:working, :idle] end)
+      assert length(sends(h)) == 1
+      assert length(reqs(h, "soft_interrupt")) == 1
+    end
+
+    test "system notices and resume notes are never put in inflight" do
+      {id, h} = boot()
+      :ok = Server.send_message(id, "hold work")
+      wait(fn -> status(id) == :working end)
+      :ok = Server.steer(id, "[polianka] bg task done", cmd_id: "d1-c", actor: "system")
+      wait(fn -> reqs(h, "soft_interrupt") != [] end)
+      refute Enum.any?(sdata(id).inflight, &(&1["text"] =~ "bg task done"))
+      refute Server.replayable?(%{"text" => "x", "actor" => "system"})
+      refute Server.replayable?(%{"text" => "x", "resume" => true})
+      assert Server.replayable?(%{"text" => "x", "actor" => "human"})
+    end
+  end
 end
