@@ -734,7 +734,7 @@ defmodule PoliankaWeb.SessionLive do
         {:noreply, assign(socket, cursor: g(page, :cursor), more: more, empty: false, card_lo: lo, older_n: n)}
 
       {:error, _} ->
-        {:noreply, assign(socket, send_error: "Couldn't load earlier messages, try again.")}
+        {:noreply, err(socket, "Couldn't load earlier messages, try again.")}
     end
   end
 
@@ -745,7 +745,7 @@ defmodule PoliankaWeb.SessionLive do
 
     cond do
       String.trim(text) == "" and not PoliankaWeb.Uploads.any?(p) ->
-        {:noreply, assign(socket, send_error: "Nothing to send: type a message or attach a file.")}
+        {:noreply, err(socket, "Nothing to send: type a message or attach a file.")}
 
       Enum.any?(socket.assigns[:pending] || [], &(&1.idem == idem and pend_state(&1) in [:sending, :delivered, :queued, :restarting])) ->
         {:noreply, push_event(socket, "sent", %{nid: socket.assigns.nid, idem: idem})}
@@ -756,10 +756,10 @@ defmodule PoliankaWeb.SessionLive do
             {:noreply, socket |> assign(send_error: nil) |> push_event("sent", %{nid: socket.assigns.nid, idem: idem})}
 
           {:error, :empty_message, socket} ->
-            {:noreply, socket |> assign(send_error: "Nothing to send: the attachment isn't uploaded yet, wait for the ✓ and try again.") |> push_event("send_failed", %{nid: socket.assigns.nid, idem: idem})}
+            {:noreply, socket |> err("Nothing to send: the attachment isn't uploaded yet, wait for the ✓ and try again.") |> push_event("send_failed", %{nid: socket.assigns.nid, idem: idem})}
 
           {:error, reason, socket} ->
-            {:noreply, socket |> assign(send_error: "Not sent (#{fmt(reason)}): your draft is kept, try again.") |> push_event("send_failed", %{nid: socket.assigns.nid, idem: idem})}
+            {:noreply, socket |> err("Not sent (#{fmt(reason)}): your draft is kept, try again.") |> push_event("send_failed", %{nid: socket.assigns.nid, idem: idem})}
         end
     end
   end
@@ -770,7 +770,7 @@ defmodule PoliankaWeb.SessionLive do
       %{"topic" => tid} ->
         case Data.act(:resend_command, [cid, [topic: tid]]) do
           {:ok, _} -> {:noreply, socket |> assign(send_error: nil) |> load_cmds()}
-          _ -> {:noreply, assign(socket, send_error: "Couldn't resend the command, try again.")}
+          _ -> {:noreply, err(socket, "Couldn't resend the command, try again.")}
         end
 
       _ ->
@@ -786,7 +786,7 @@ defmodule PoliankaWeb.SessionLive do
       it ->
         case do_send(socket, it.text, idem, Map.get(it, :mode, :send), %{}) do
           {:ok, socket} -> {:noreply, assign(socket, send_error: nil)}
-          {:error, r, socket} -> {:noreply, socket |> put_pending(%{idem: idem, state: :failed}) |> assign(send_error: "Not sent (#{fmt(r)}).")}
+          {:error, r, socket} -> {:noreply, socket |> put_pending(%{idem: idem, state: :failed}) |> err("Not sent (#{fmt(r)}).")}
         end
     end
   end
@@ -843,7 +843,7 @@ defmodule PoliankaWeb.SessionLive do
              |> assign(pending: Enum.reject(socket.assigns.pending, &(&1.idem in idems)))
              |> push_event("pend_done", %{nid: socket.assigns.nid, idems: idems})
              |> push_event("edit_draft", %{nid: socket.assigns.nid, text: Enum.map_join(q, "\n\n", & &1.text)})}
-          {:error, r} -> {:noreply, assign(socket, send_error: "Could not take the queued message back (#{fmt(r)}).")}
+          {:error, r} -> {:noreply, err(socket, "Could not take the queued message back (#{fmt(r)}).")}
         end
     end
   end
@@ -851,14 +851,14 @@ defmodule PoliankaWeb.SessionLive do
   def handle_event("abort", _p, socket) do
     case Data.act(:abort, [socket.assigns.nid]) do
       {:ok, _} -> {:noreply, socket}
-      {:error, r} -> {:noreply, assign(socket, send_error: "Stop failed (#{fmt(r)}).")}
+      {:error, r} -> {:noreply, err(socket, "Stop failed (#{fmt(r)}).")}
     end
   end
 
   # "✔ Mark complete…" on a done report card in the chat (ReportLive.Components.repline / repalert)
   def handle_event("complete", %{"node" => node}, socket) when is_binary(node) and node != "" do
     case Data.act(:complete, [node, []]) do
-      {:error, r} -> {:noreply, assign(socket, send_error: "Not marked complete (#{fmt(r)}).")}
+      {:error, r} -> {:noreply, err(socket, "Not marked complete (#{fmt(r)}).")}
       _ -> {:noreply, socket}
     end
   end
@@ -880,8 +880,27 @@ defmodule PoliankaWeb.SessionLive do
           {:noreply, assign(socket, asks: asks)}
 
         {:error, r} ->
-          {:noreply, assign(socket, send_error: "Answer not sent (#{fmt(r)}).")}
+          {:noreply, err(socket, "Answer not sent (#{fmt(r)}).")}
       end
+    end
+  end
+
+  # a several-question card: answers[qid][option | options[] | text]; blank questions are left out (skipped when the card allows)
+  def handle_event("answer", %{"ask" => aid, "answers" => %{} = raw} = p, socket) do
+    answers =
+      for {qid, v} <- raw, v = clean_answer(v), into: %{}, do: {qid, v}
+
+    idem = "ask:" <> aid <> ":" <> Base.url_encode64(:crypto.hash(:sha256, :erlang.term_to_binary(Enum.sort(answers))), padding: false)
+    node = present(p["node"]) || socket.assigns.nid
+    opts = [idem: idem, node: node] ++ List.wrap(if t = present(p["topic"]) || topic_id(socket.assigns.node), do: {:topic, t})
+
+    case Data.act(:answer_ask, [aid, %{"answers" => answers}, opts]) do
+      {:ok, _} ->
+        asks = Enum.map(socket.assigns.asks, &if(to_string(g(&1, :id)) == aid, do: Map.put(&1, :status, "answered"), else: &1))
+        {:noreply, assign(socket, asks: asks)}
+
+      {:error, r} ->
+        {:noreply, err(socket, "Answer not sent (#{fmt(r)}).")}
     end
   end
 
@@ -905,7 +924,7 @@ defmodule PoliankaWeb.SessionLive do
     tid = topic_id(socket.assigns.node)
 
     case Data.act(:allow_all_actions, [tid, w, [idem: "unsup-" <> Integer.to_string(System.unique_integer([:positive]))]]) do
-      {:error, r} -> {:noreply, assign(socket, send_error: "Grant not created (#{fmt(r)}).")}
+      {:error, r} -> {:noreply, err(socket, "Grant not created (#{fmt(r)}).")}
       _ -> {:noreply, assign(socket, send_error: nil) |> put_flash(:info, "Manager may run actions without asking (#{w}).")}
     end
   end
@@ -917,6 +936,19 @@ defmodule PoliankaWeb.SessionLive do
 
   def handle_event("menu", p, socket), do: {:noreply, assign(socket, menu_open: p["open"] in ["1", true])}
   def handle_event("dismiss_error", _p, socket), do: {:noreply, assign(socket, send_error: nil)}
+
+  # the composer banner sits under the input, often off-screen: errors also raise a toast that stays until dismissed
+  defp err(socket, msg), do: socket |> assign(send_error: msg) |> push_event("toast", %{kind: "err", text: msg})
+
+  defp clean_answer(%{} = v) do
+    opt = present(v["option"])
+    opts = for o <- List.wrap(v["options"]), present(o), do: o
+    text = present(v["text"])
+    m = %{"option" => opt, "options" => (if opts == [], do: nil, else: opts), "text" => text} |> Map.reject(fn {_, x} -> is_nil(x) end)
+    if m == %{}, do: nil, else: m
+  end
+
+  defp clean_answer(_), do: nil
 
   @impl true
   def handle_info({:events, evs}, socket), do: {:noreply, on_events(socket, evs)}
@@ -1207,6 +1239,8 @@ defmodule PoliankaWeb.SessionLive do
   defp present(""), do: nil
   defp present(s), do: s
   defp fmt(r) when is_binary(r), do: r
+  defp fmt({:bad_arg, m}) when is_binary(m), do: m
+  defp fmt({:broker, e}), do: "broker: " <> fmt(e)
   defp fmt(r) when is_atom(r), do: Atom.to_string(r) |> String.replace("_", " ")
   defp fmt(r), do: inspect(r)
 

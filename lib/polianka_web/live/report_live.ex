@@ -143,6 +143,19 @@ defmodule PoliankaWeb.ReportLive do
     {:noreply, assign(s, hist: hist)}
   end
 
+  # a several-question card: answers[qid][option | options[] | text]; blank questions are left out
+  def handle_event("answer", %{"ask" => aid, "answers" => %{} = raw} = p, socket) do
+    answers = for {qid, v} <- raw, v = clean_answer(v), into: %{}, do: {qid, v}
+    idem = "ask:" <> aid <> ":" <> Base.url_encode64(:crypto.hash(:sha256, :erlang.term_to_binary(Enum.sort(answers))), padding: false)
+    t = present(p["topic"]) || socket.assigns.tid
+    opts = [idem: idem, node: present(p["node"]) || socket.assigns.nid] ++ if(t, do: [topic: t], else: [])
+
+    case Pages.action(:answer_ask, [aid, %{"answers" => answers}, opts]) do
+      {:error, r} -> {:noreply, err(socket, "Answer not sent (#{fmt_err(r)}).")}
+      _ -> {:noreply, socket |> assign(needs_error: nil, report: answered(socket.assigns.report, aid)) |> derive()}
+    end
+  end
+
   def handle_event("answer", %{"ask" => aid, "answer" => ans} = p, socket) do
     ans = String.trim(ans)
 
@@ -154,7 +167,7 @@ defmodule PoliankaWeb.ReportLive do
       opts = [idem: idem, node: present(p["node"]) || socket.assigns.nid] ++ if(t, do: [topic: t], else: [])
 
       case Pages.action(:answer_ask, [aid, ans, opts]) do
-        {:error, r} -> {:noreply, assign(socket, needs_error: "Answer not sent (#{inspect(r)}).")}
+        {:error, r} -> {:noreply, err(socket, "Answer not sent (#{fmt_err(r)}).")}
         _ -> {:noreply, socket |> assign(needs_error: nil, report: answered(socket.assigns.report, aid)) |> derive()}
       end
     end
@@ -165,7 +178,7 @@ defmodule PoliankaWeb.ReportLive do
     opts = if socket.assigns.tid, do: [topic: socket.assigns.tid], else: []
 
     case Pages.action(:review_result, [rid, st, opts]) do
-      {:error, r} -> {:noreply, assign(socket, needs_error: "Review not saved (#{inspect(r)}).")}
+      {:error, r} -> {:noreply, err(socket, "Review not saved (#{inspect(r)}).")}
       _ -> {:noreply, socket |> assign(needs_error: nil, report: reviewed(socket.assigns.report, rid, st)) |> derive()}
     end
   end
@@ -374,4 +387,21 @@ defmodule PoliankaWeb.ReportLive do
   end
 
   def report_event?(_), do: true
+
+  # the banner can be off-screen: errors also raise a toast that stays until dismissed
+  defp err(socket, msg), do: socket |> assign(needs_error: msg) |> push_event("toast", %{kind: "err", text: msg})
+
+  defp clean_answer(%{} = v) do
+    opts = for o <- List.wrap(v["options"]), o not in [nil, ""], do: o
+    m = %{"option" => v["option"], "options" => (if opts == [], do: nil, else: opts), "text" => v["text"]} |> Map.reject(fn {_, x} -> x in [nil, ""] end)
+    if m == %{}, do: nil, else: m
+  end
+
+  defp clean_answer(_), do: nil
+
+  defp fmt_err({:bad_arg, m}) when is_binary(m), do: m
+  defp fmt_err({:broker, e}), do: "broker: " <> fmt_err(e)
+  defp fmt_err(r) when is_binary(r), do: r
+  defp fmt_err(r), do: inspect(r)
+
 end

@@ -60,6 +60,7 @@ defmodule PoliankaWeb.Actions do
             end
         end
 
+      args = wrap_question_set(ask, args)
       access? = to_string(ask["irreversible_class"]) == "access"
       args = if args["option"] != "edit" or not access?, do: Map.delete(args, "access"), else: args
       args = if args["access"], do: Map.put(args, "access", Access.arg(args["access"])), else: args
@@ -117,6 +118,26 @@ defmodule PoliankaWeb.Actions do
 
   # Options are plain strings or %{"id", "label"} maps (access, action and start cards):
   # a button may send either the id or the label; the root expects the id.
+  # A question-set ask (`questions`) takes `answers: %{qid => ..}`. The card's single answer box and its
+  # option buttons send a bare option/text, which AnswerCheck refuses ("answers: {q1: ..} required for a
+  # question set"). A one-question set is that answer for its only question; a bigger set needs `answers`.
+  defp wrap_question_set(ask, args) do
+    qs = ask["questions"] |> then(&if(is_binary(&1), do: (case JSON.decode(&1) do {:ok, l} -> l; _ -> [] end), else: &1)) |> List.wrap()
+
+    case qs do
+      [%{} = q] when not is_map_key(args, "answers") and (is_map_key(args, "option") or is_map_key(args, "text")) ->
+        qopts = case q["options"] do l when is_list(l) -> l; _ -> [] end
+        {opt, text} = {args["option"], args["text"]}
+        opt = if opt, do: option_id(qopts, to_string(opt)) || opt
+        a = if q["multi"] in [true, 1], do: %{"options" => List.wrap(opt), "text" => text}, else: %{"option" => opt, "text" => text}
+        a = Map.reject(a, fn {_, v} -> v in [nil, []] end)
+        args |> Map.drop(["option", "text"]) |> Map.put("answers", %{to_string(q["id"]) => a})
+
+      _ ->
+        args
+    end
+  end
+
   defp opts_of(ask) do
     case ask["options"] do
       b when is_binary(b) -> (case JSON.decode(b) do {:ok, l} when is_list(l) -> l; _ -> [] end)
