@@ -116,6 +116,16 @@ defmodule Polianka.Root.OblTest do
       assert [{:resolve, _, _}] = Sweep.plan(props, asks, @now, ["proposal:p2:start", "proposal:p3:open"])
     end
 
+    test "plan: open build suggestions and other non-session proposals never nudge the manager" do
+      old = iso(Sweep.open_stuck_ms() + 1)
+      props = [
+        %{"id" => "pr1", "kind" => "build_suggestion", "state" => "open", "node" => "s1", "created_at" => old},
+        %{"id" => "pr2", "kind" => "rule", "state" => "open", "node" => "s1", "created_at" => old},
+        %{"id" => "p9", "kind" => "session", "state" => "open", "node" => "mgr", "name" => "nine", "created_at" => old}
+      ]
+      assert [{:resurface, %{"id" => "p9"}, "proposal:p9:open", _}] = Sweep.plan(props, [], @now)
+    end
+
     test "reopen copies the used-up Start card as a fresh open card linked to the proposal" do
       p = %{"id" => "p2", "node" => "mgr", "name" => "two", "version" => 3, "current_sha" => "abc", "body" => %{"task_md" => "x"}}
       old = %{"id" => "a2", "status" => "answered", "kind" => "question", "takeaway" => "Start two?", "irreversible_class" => "access",
