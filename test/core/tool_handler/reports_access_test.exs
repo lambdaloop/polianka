@@ -422,5 +422,53 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
     refute refused["ok"]
     assert inspect(refused) =~ "Lili"
   end
-end
 
+  test "hub_request_topic_access: manager-only, one card, irreversible classes and relative paths refused", %{h: h, folder: folder} do
+    kid = spawn_kid(h, 1, %{"name" => "kid"})
+    add = %{"jobs" => true, "network" => "on"}
+    r1 = call(h, 2, "hub_request_topic_access", %{"add" => add, "why" => "x"}, kid)
+    refute r1["ok"]
+    assert inspect(r1) =~ "manager"
+    for k <- ~w(upload publish data_delete) do
+      rk = call(h, 3, "hub_request_topic_access", %{"add" => %{k => %{"hosts" => ["h"]}}, "why" => "x"}, @root)
+      refute rk["ok"], k
+      assert inspect(rk) =~ "one card per action"
+    end
+    r2 = call(h, 4, "hub_request_topic_access", %{"add" => add, "why" => ""}, @root)
+    refute r2["ok"]
+    r3 = call(h, 5, "hub_request_topic_access", %{"add" => %{"write" => ["rel/x"]}, "why" => "x"}, @root)
+    refute r3["ok"]
+    assert inspect(r3) =~ "absolute"
+    r4 = call(h, 6, "hub_request_topic_access", %{"add" => %{}, "why" => "x"}, @root)
+    refute r4["ok"]
+    r5 = call(h, 7, "hub_request_topic_access", %{"add" => %{"read" => ["/etc"]}, "why" => "x"}, @root)
+    assert r5["ok"] and r5["details"]["noop"]
+
+    w = Path.join(folder, "other/**")
+    r = call(h, 8, "hub_request_topic_access", %{"add" => Map.put(add, "write", [w]), "why" => "cluster runs"}, @root)
+    assert r["ok"], inspect(r)
+    [id] = Regex.run(~r/a_[0-9a-z]+/i, r["text"])
+    ask = Db.get(proj(h), "asks", id)
+    assert ask["irreversible_class"] == "access" and ask["access"]["op"] == "topic_grant"
+    assert ask["access"]["proposed"]["jobs"] == true and ask["access"]["proposed"]["write"] == [w]
+    assert ask["access"]["proposed"]["network"] == "on"
+    assert Enum.map(ask["options"], & &1["id"]) == ["allow", "deny"]
+    assert ask["blocking"] in [false, 0]
+
+    # same ask again: no second card
+    dup = call(h, 9, "hub_request_topic_access", %{"add" => add, "why" => "again"}, @root)
+    assert dup["ok"] and dup["details"]["duplicate"]
+    # a wider ask replaces the open card with one covering everything
+    wide = call(h, 10, "hub_request_topic_access", %{"add" => %{"commit" => true}, "why" => "commits"}, @root)
+    assert wide["ok"], inspect(wide)
+    [id2] = Regex.run(~r/a_[0-9a-z]+/i, wide["text"])
+    assert id2 != id
+    ask2 = Db.get(proj(h), "asks", id2)
+    assert ask2["access"]["proposed"]["commit"] == true and ask2["access"]["proposed"]["jobs"] == true
+    assert Db.get(proj(h), "asks", id)["status"] != "open"
+
+    refused = call(h, 11, "hub_approve", %{"ask" => id2, "option" => "allow"}, @root)
+    refute refused["ok"]
+    assert inspect(refused) =~ "Lili"
+  end
+end

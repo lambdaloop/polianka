@@ -34,6 +34,12 @@ defmodule Polianka.Access.Bounds do
   def launch_access(declared, mode, role, bounds, troot \\ nil, cwd \\ nil) do
     declared = if is_map(declared), do: declared, else: %{}
 
+    declared
+    |> launch_bounds(mode, role, bounds, troot, cwd)
+    |> topic_grants(mode, role, bounds[:access])
+  end
+
+  defp launch_bounds(declared, mode, role, bounds, troot, cwd) do
     if full_bounds?(mode, role, declared) do
       roots = List.wrap(bounds[:roots]) ++ List.wrap(troot && File.dir?(to_string(troot)) && troot)
       roots = roots |> Enum.filter(&is_binary/1) |> Enum.uniq()
@@ -48,6 +54,45 @@ defmodule Polianka.Access.Bounds do
       |> Map.put("job_hosts", Enum.uniq(List.wrap(declared["job_hosts"]) ++ List.wrap(bounds[:job_hosts])))
     else
       declared
+    end
+  end
+
+  # What Lili allowed the whole topic through the manager's topic access card (`bounds[:access]`,
+  # `Polianka.TopicAccess.merged/1`): network, job hosts and jobs for every session below the
+  # manager, writes and commit only where the session gets full bounds (never a write:false one).
+  defp topic_grants(declared, _mode, _role, g) when not is_map(g) or map_size(g) == 0, do: declared
+
+  defp topic_grants(declared, mode, role, g) do
+    if to_string(role) in ["manager", "root", "reviewer"] do
+      declared
+    else
+      declared
+      |> net(g["network"])
+      |> union("job_hosts", g["job_hosts"])
+      |> jobs(g["jobs"])
+      |> write_grants(mode, g, full_bounds?(mode, role, declared))
+    end
+  end
+
+  defp write_grants(declared, _mode, g, true) do
+    declared
+    |> union("write", g["write"])
+    |> union("data_write", g["data_write"])
+    |> then(&if(g["commit"] == true, do: Map.put(&1, "commit", true), else: &1))
+  end
+
+  defp write_grants(declared, _mode, _g, false), do: declared
+
+  defp net(declared, nil), do: declared
+  defp net(declared, n), do: Map.put(declared, "network", Polianka.TopicAccess.wider(declared["network"], n))
+
+  defp jobs(declared, true), do: Map.put(declared, "jobs", true)
+  defp jobs(declared, _), do: declared
+
+  defp union(declared, key, add) do
+    case List.wrap(add) do
+      [] -> declared
+      l -> Map.put(declared, key, Enum.uniq(List.wrap(declared[key]) ++ l))
     end
   end
 
@@ -77,6 +122,9 @@ defmodule Polianka.Access.Bounds do
         _ -> []
       end
 
-    %{roots: roots, job_hosts: List.wrap(opts[:job_hosts])}
+    %{roots: roots, job_hosts: List.wrap(opts[:job_hosts]), access: topic_access(topic)}
   end
+
+  defp topic_access(topic) when is_binary(topic), do: Polianka.TopicAccess.merged(topic)
+  defp topic_access(_), do: %{}
 end

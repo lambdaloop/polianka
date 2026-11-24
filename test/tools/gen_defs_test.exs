@@ -24,10 +24,10 @@ defmodule Polianka.Tools.GenDefsTest do
     {out, 0} = System.cmd(node, [@gen, dir])
     j = JSON.decode!(out)
     # elixir_only.json tools whose anchor is missing from this tiny table go last
-    assert j["names"] == ["hub_action", "hub_action_cancel", "hub_run_approved", "hub_git", "hub_propose_roots", "hub_view_cookie"]
-    assert j["roles"]["manager"] == ["hub_action", "hub_run_approved", "hub_git", "hub_propose_roots", "hub_view_cookie"]
+    assert j["names"] == ["hub_action", "hub_action_cancel", "hub_run_approved", "hub_git", "hub_propose_roots", "hub_request_topic_access", "hub_view_cookie"]
+    assert j["roles"]["manager"] == ["hub_action", "hub_run_approved", "hub_git", "hub_propose_roots", "hub_request_topic_access", "hub_view_cookie"]
     assert j["roles"]["reviewer"] == ["hub_git", "hub_view_cookie"]
-    assert Enum.map(j["defs"], & &1["name"]) == ["hub_action", "hub_action_cancel", "hub_run_approved", "hub_git", "hub_propose_roots", "hub_view_cookie"]
+    assert Enum.map(j["defs"], & &1["name"]) == ["hub_action", "hub_action_cancel", "hub_run_approved", "hub_git", "hub_propose_roots", "hub_request_topic_access", "hub_view_cookie"]
     assert Enum.find(j["defs"], &(&1["name"] == "hub_git"))["parameters"]["required"] == []
   end
 

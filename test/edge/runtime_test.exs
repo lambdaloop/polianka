@@ -114,6 +114,15 @@ defmodule Polianka.Edge.RuntimeTest do
     end
   end
 
+  defp poll_until(fun, ok?, n \\ 100) do
+    v = fun.()
+    cond do
+      ok?.(v) -> v
+      n == 0 -> flunk("never became ready: #{inspect(v)}")
+      true -> Process.sleep(20); poll_until(fun, ok?, n - 1)
+    end
+  end
+
   defp spawn_cmd(sid, extra \\ %{}),
     do: Map.merge(%{"op" => "spawn", "session" => sid, "topic" => "t1", "role" => "worker", "name" => "w",
                     "spawn" => %{"task" => "do it", "done_when" => "done"}}, extra)
@@ -1226,6 +1235,33 @@ defmodule Polianka.Edge.RuntimeTest do
       assert r["path"] == p1 and r["by"] == "human"
       assert p1 in Polianka.ProjectRoots.for_topic("t1")
       refute_receive {:stop, "m1"}, 100
+    end
+
+    test "a topic access card: Lili's allow records one topic grant and relaunches the topic's live sessions; a manager answer or deny records nothing", c do
+      gp = Path.join(c.root, "grants.json")
+      {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession, grants_path: gp)
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      Runtime.handle(rt, spawn_cmd("k1"))
+      assert_receive {:start, _}
+      prop = %{"jobs" => true, "network" => "on", "write" => ["/x/y/**"]}
+      ask = %{"id" => "a_tg", "session" => "m1", "irreversible_class" => "access",
+              "access" => %{"op" => "topic_grant", "session" => "m1", "topic" => "t1", "proposed" => prop, "lines" => ["+ jobs", "+ network: on"]}}
+      send(rt, {:root_handler, :access, ask, %{"option" => "allow", "actor" => "manager", "via" => "delegation"}})
+      send(rt, {:root_handler, :access, ask, %{"option" => "deny", "via" => "web"}})
+      Process.sleep(200)
+      assert Polianka.Broker.Grants.list(gp) == []
+      send(rt, {:root_handler, :access, ask, %{"option" => "allow", "actor" => "human", "via" => "web"}})
+      [g] = poll_until(fn -> Polianka.Broker.Grants.list(gp) end, &(length(&1) == 1))
+      assert g["class"] == "access" and g["topic"] == "t1" and g["scope"]["access"] == prop
+      assert g["expires_at"] == nil
+      # the child relaunches (write and network need a new sandbox) and is told after the restart
+      assert_receive {:stop, "k1"}, 1000
+      assert_receive {:start, _}, 1000
+      refute_receive {:stop, "m1"}, 100
+      # the topic's jobs patterns come from the grant: no card per job
+      assert Polianka.TopicAccess.topic_job_patterns("t1", gp) == ["*"]
+      assert Polianka.TopicAccess.topic_job_patterns("t2", gp) == []
     end
   end
 
