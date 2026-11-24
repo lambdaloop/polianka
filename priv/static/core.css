@@ -3276,3 +3276,30 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .ov-threads .ov-th .ss,.ov-threads .ov-tcls{padding-left:0;margin-left:0}
 
 .ov-th .ov-tdesc{margin:4px 0 6px;font-size:.92em;line-height:1.45;opacity:.85}
+/* sticky header masks the full row so scrolled content never shows beside it; desktop chat column = header column */
+.main .shead-wrap.phd{box-shadow:0 0 0 100vmax var(--bg);clip-path:inset(0 -100vmax)}
+.rp-doc .rp-b.rp-cls,.rp-doc .rp-b.rp-dev{padding-left:0;padding-right:0}
+@media (min-width:861px){
+  .main.sessmain .tx{--phw:min(760px,calc(100% + 2 * var(--mpx) - 24px));width:calc(var(--phw) + 40px);max-width:none;margin-left:calc((100% - var(--phw)) / 2 - 40px);box-sizing:border-box}
+}
+@media (min-width:861px){.main.sessmain .composer{--phw:min(760px,calc(100% + 2 * var(--mpx) - 24px));width:var(--phw);max-width:none;margin-left:calc((100% - var(--phw)) / 2);margin-right:0;box-sizing:border-box}}
+
+@media (max-width:700px){
+.phd>.shead{flex-wrap:nowrap}
+.phd>.shead .sh-main{flex:1 1 auto;min-width:0;overflow:hidden}
+.phd>.shead .sh-main .rp-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.phd>.shead .sh-side{flex:0 1 auto;min-width:0;max-width:50%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.phd>.shead .sh-side>*{flex:0 0 auto;white-space:nowrap}
+.phd>.shead .chip.jobs{display:inline-flex;flex-direction:row;align-items:center;gap:3px;height:auto}
+}
+
+/* claim thumbnails keep a usable width even for very tall figures */
+.p-car .pc-t img,.p-car .pc-t video{min-width:96px;object-fit:cover;object-position:top}
+/* footer rows: one compact line, label then value */
+.rp-fb .fb-row{gap:8px;padding:2px 0}
+.rp-fb .fb-t{flex:0 0 auto}
+.rp-fb .fb-x{flex:0 1 auto;padding:0;opacity:1;font-size:inherit;line-height:inherit}
+/* desktop chat: timestamps sit inside the header column */
+@media (min-width:861px){.main.sessmain .tx{width:var(--phw);margin-left:calc((100% - var(--phw)) / 2)}}
+.f-line.f-rep .f-rt{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.f-line.f-rep time{margin-left:auto;flex:none}
+.rp-fb{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px}.rp-fb .rp-k{margin:0;flex:none}.rp-fb .fb-row{flex:none}

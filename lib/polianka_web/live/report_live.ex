@@ -209,7 +209,6 @@ defmodule PoliankaWeb.ReportLive do
     <div class="rp-wrap" id="rp" data-node={@nid} data-rev={(@m && @m.rev) || 0} data-depth={@depth}>
     <div class="rp-grid solo">
     <article class="rp-doc" aria-label="Report">
-    <nav class="rp-nav small" aria-label="Report navigation"><span class="rp-pos">{@nav.i} of {@nav.n}</span><a :if={@nav.prev} class="rp-pn" href={"/n/#{@nav.prev}/report"} title="previous report" aria-label="previous report">‹</a><span :if={!@nav.prev} class="rp-pn off" aria-hidden="true">‹</span><a :if={@nav.next} class="rp-pn" href={"/n/#{@nav.next}/report"} title="next report" aria-label="next report">›</a><span :if={!@nav.next} class="rp-pn off" aria-hidden="true">›</span></nav>
     <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
     <.body report_raw={@report} tab={@tab} tname={@tname} m={@m} hist={@hist} tid={@tid} needs_error={@needs_error} s={@s} name={@name} nid={@nid} view={@view} filter={@filter} cap={@cap} depth={@depth} drawer={@drawer} ev={@ev} exp={@exp} rowsopen={@rows} figs_all={@figs_all} />
     </article>

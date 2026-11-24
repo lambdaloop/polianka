@@ -369,15 +369,31 @@ defmodule PoliankaWeb.Read.Timeline do
 
   defp open_card?(c), do: c[:_card] == :ask and status(c.row) == "open"
 
-  defp interleave([], cards, acc), do: Enum.reverse(acc, cards)
+  defp interleave([], cards, acc), do: cards |> Enum.reduce(acc, &place/2) |> Enum.reverse()
   defp interleave(es, [], acc), do: Enum.reverse(acc, es)
 
   defp interleave([e | es] = all, [c | cs] = cards, acc) do
     case ets(e) do
       nil -> interleave(es, cards, [e | acc])
-      t -> if tkey(c.ts) < tkey(t), do: interleave(all, cs, [c | acc]), else: interleave(es, cards, [e | acc])
+      t -> if tkey(c.ts) < tkey(t), do: interleave(all, cs, place(c, acc)), else: interleave(es, cards, [e | acc])
     end
   end
+
+  # a turn report whose takeaway just repeats the assistant message before it adds nothing to the chat
+  defp place(%{_card: :report, row: r} = c, acc) do
+    tk = norm(g(r, :takeaway))
+    prev = Enum.find(acc, &(g(&1, :kind) != "card"))
+    if tk != "" and prev != nil and String.contains?(norm(texts(prev)), String.slice(tk, 0, 80)), do: acc, else: [c | acc]
+  end
+
+  defp place(c, acc), do: [c | acc]
+
+  defp norm(s), do: s |> to_string() |> String.downcase() |> String.replace(~r/[^a-z0-9]+/u, " ") |> String.trim()
+
+  defp texts(v) when is_binary(v), do: v
+  defp texts(v) when is_map(v), do: v |> Map.values() |> Enum.map_join(" ", &texts/1)
+  defp texts(v) when is_list(v), do: Enum.map_join(v, " ", &texts/1)
+  defp texts(_), do: ""
 
   defp ets(e), do: g(g(e, :body) || %{}, :ts) || g(e, :ts)
 
