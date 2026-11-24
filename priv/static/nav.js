@@ -30,9 +30,10 @@
   function start(a){
     var u;
     try { u = new URL(a.href, location.href); } catch (_) { return; }
-    if (u.origin !== location.origin || !PAGE.test(u.pathname)) return;
+    if (u.origin !== location.origin) return;
     if (u.pathname === location.pathname && u.search === location.search) { window.plkNavTarget = null; return; }
-    window.plkNavTarget = { href: u.href, at: Date.now() };   // last clicked page: app.js goes there if the live patch is lost
+    window.plkNavTarget = { href: u.href, at: Date.now() };   // last clicked page (any sidebar link): app.js goes there if the live patch is lost
+    if (!PAGE.test(u.pathname)) return;   // no skeleton for pages other than sessions/topics
     clear();
     try { remember(); } catch (_) {}
     var side = document.getElementById('side-tree');
