@@ -40,4 +40,15 @@ defmodule PoliankaWeb.ReportFooterTest do
   end
 
   defp render(f), do: Components.footblocks(%{f: f, __changed__: nil}) |> Phoenix.HTML.Safe.to_iodata() |> IO.iodata_to_binary()
+
+  test "ledger fields holding maps or lists do not crash the footer (manager report 500)" do
+    raw = Map.put(@raw, :ledger, [
+      %{"id" => "L9", "type" => "agreement", "text" => %{"text" => "keep pages"}, "why" => %{"source" => "chat"}, "ts" => "2026-11-23T11:00:00Z", "status" => "active"},
+      %{"id" => "L8", "type" => "assumption", "text" => ["a", "b"], "why" => 3, "ts" => "2026-11-23T10:00:00Z", "status" => "active"}
+    ])
+    f = Model.footer(raw)
+    assert Enum.any?(f.choices, &(&1.text == "keep pages" and &1.why == nil))
+    assert Enum.any?(f.choices, &(&1.text == "a; b" and &1.why == "3"))
+    assert Model.one(%{"x" => 1}) == nil and Model.one({:t, 1}) == nil
+  end
 end
