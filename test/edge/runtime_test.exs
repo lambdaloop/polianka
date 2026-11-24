@@ -155,9 +155,34 @@ defmodule Polianka.Edge.RuntimeTest do
   test "J46: spawn applies its model and thinking level before the task card", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("mt1", %{"model" => "openai/gpt-5", "thinking" => "high"}))
-    assert_receive {:fake, {:request, "mt1", %{req: "set_model", model: "openai/gpt-5"}}}
-    assert_receive {:fake, {:request, "mt1", %{req: "set_reasoning_effort"}}}
+    assert_receive {:fake, {:request, "mt1", %{req: "set_model", model: "openai:gpt-5"}}}
+    assert_receive {:fake, {:request, "mt1", %{req: "set_reasoning_effort", effort: "high"}}}
     assert_receive {:fake, {:send_message, "mt1", _card}}
+  end
+
+  defmodule SlowConnect do
+    @moduledoc false
+    # a session still :connecting: raw requests are refused until the third try (as Session.Server does)
+    def send_message(id, text), do: FakeSession.send_message(id, text)
+    def request(id, body) do
+      n = :counters.get(:persistent_term.get({__MODULE__, :c}), 1)
+      :counters.add(:persistent_term.get({__MODULE__, :c}), 1, 1)
+      send(:persistent_term.get({FakeSession, :test}), {:try, id, n, body})
+      if n < 2, do: {:error, {:not_connected, :connecting}}, else: FakeSession.request(id, body)
+    end
+  end
+
+  test "a spawn's model and thinking wait for the session to connect instead of being dropped", c do
+    :persistent_term.put({SlowConnect, :c}, :counters.new(1, []))
+    Application.put_env(:polianka, :restore_model_poll_ms, 10)
+    on_exit(fn -> Application.delete_env(:polianka, :restore_model_poll_ms) end)
+    {_, rt} = start(c, session: SlowConnect)
+    Runtime.handle(rt, spawn_cmd("mt2", %{"model" => "anthropic/claude-sonnet-5-5", "thinking" => "high"}))
+    assert_receive {:try, "mt2", 0, %{req: "set_model"}}
+    assert_receive {:try, "mt2", 1, %{req: "set_model"}}
+    assert_receive {:fake, {:request, "mt2", %{req: "set_model", model: "claude:claude-sonnet-5-5"}}}, 2_000
+    assert_receive {:fake, {:request, "mt2", %{req: "set_reasoning_effort", effort: "high"}}}, 2_000
+    assert_receive {:fake, {:send_message, "mt2", _card}}, 2_000
   end
 
   test "a spawn without a model shows the default jcode will run (config.toml), with the planned thinking", c do
