@@ -323,13 +323,18 @@ defmodule PoliankaWeb.SessionLive.Md do
     |> then(&Regex.replace(~r/(?<=[\w\/.\\~-])_+(?=[\w\/.\\~-])/, &1, fn m -> String.replace(m, "_", "\u0001") end))
   end
 
+  # hub blobs render as the cached 480 px WebP thumbnail; the link still opens the original
+  defp thumb_src(src) do
+    if Regex.match?(~r/^\/blob\/[0-9a-f]{64}$/, src), do: src <> "/d/thumb480", else: src
+  end
+
   # images a session can show: hub blobs, hub static files, web urls. Other paths (a file on the
   # agent's machine) stay a link-like chip: the hub never serves arbitrary local files.
   defp images(t) do
     Regex.replace(~r/!\[([^\]\n]*)\]\(([^\s)]+)\)/, t, fn whole, alt, src ->
       cond do
         Regex.match?(~r/^(https?:\/\/|\/blob\/|\/static\/)/, src) ->
-          ~s(<a class="md-imgl" href="#{src}" target="_blank" rel="noopener noreferrer"><img class="md-img" src="#{src}" alt="#{alt}" loading="lazy"></a>)
+          ~s(<a class="md-imgl" href="#{src}" target="_blank" rel="noopener noreferrer"><img class="md-img" src="#{thumb_src(src)}" alt="#{alt}" loading="lazy" decoding="async"></a>)
 
         String.starts_with?(src, "/") or String.starts_with?(src, "./") ->
           ~s(<span class="md-imgpath" title="image on the agent's machine">🖼 #{if alt != "", do: alt <> " · "}#{src}</span>)

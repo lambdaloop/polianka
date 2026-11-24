@@ -500,7 +500,7 @@ defmodule PoliankaWeb.ReportLive.Model do
       nil ->
         case Enum.find(figs, &(&1["fig"] == "video" and &1["preview_blob"])) do
           nil -> nil
-          a -> %{src: "/blob/#{bare(a["preview_blob"])}", full: "/blob/#{a["blob"]}", view: nil, caption: a["caption"] || "", video: true}
+          a -> %{src: "/blob/#{bare(a["preview_blob"])}/d/thumb480", full: "/blob/#{a["blob"]}", view: nil, caption: a["caption"] || "", video: true}
         end
     end
   end

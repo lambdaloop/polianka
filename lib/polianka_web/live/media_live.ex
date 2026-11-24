@@ -27,6 +27,7 @@ defmodule PoliankaWeb.MediaLive do
   end
 
   defp href(a), do: g(a, :url) || "/blob/#{g(a, :sha) || g(a, :hash)}"
+  defp thumb(a), do: if(String.starts_with?(href(a), "/blob/"), do: href(a) <> "/d/thumb480", else: href(a))
   defp image?(a), do: String.starts_with?(to_string(g(a, :mime)), "image/")
 
   @impl true
@@ -39,7 +40,7 @@ defmodule PoliankaWeb.MediaLive do
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
       <div class="media-grid">
         <figure :for={a <- @items} class="card media-item">
-          <a href={href(a)}><img :if={image?(a)} src={href(a)} alt={g(a, :name)} loading="lazy" /><span :if={!image?(a)}>{g(a, :name)}</span></a>
+          <a href={href(a)}><img :if={image?(a)} src={thumb(a)} alt={g(a, :name)} loading="lazy" decoding="async" /><span :if={!image?(a)}>{g(a, :name)}</span></a>
           <figcaption class="small muted">{g(a, :name)}</figcaption>
         </figure>
       </div>
