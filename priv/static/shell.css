@@ -6,7 +6,7 @@
 .ht-title .t-need{color:var(--amber-fg)}.ht-title .t-low{color:var(--muted)}.ht-title .t-run{color:var(--blue-fg)}
 .ht-sec{margin:0 0 var(--s5)}
 .ht-h{display:flex;align-items:center;gap:var(--s2);font-size:var(--fs-sm,12.5px);font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 var(--s2)}
-.ht-h .count{background:var(--surface-3);color:var(--fg-2);border-radius:var(--r-pill);padding:0 .5em;font-size:var(--fs-xs,11.5px);letter-spacing:0}
+.ht-h .count{color:var(--muted);font-size:var(--fs-xs,11.5px);letter-spacing:0}
 .ht-donebtn{margin-left:auto;background:none;border:0;color:var(--muted);font-size:var(--fs-sm,12.5px);text-transform:none;letter-spacing:0;font-weight:500;padding:2px 6px;border-radius:4px;cursor:pointer}
 .ht-donebtn:hover,.ht-donebtn:focus-visible,.ht-donebtn[aria-pressed=true]{color:var(--fg);background:var(--surface-2)}
 
@@ -84,7 +84,7 @@
 .ht-fold>summary::before{content:"▸";font-size:var(--fs-xs,11.5px)}
 .ht-fold[open]>summary::before{content:"▾"}
 .ht-fold>summary:hover{color:var(--fg)}
-.ht-fold .count{background:var(--surface-3);color:var(--fg-2);border-radius:var(--r-pill);padding:0 .5em;font-size:var(--fs-xs,11.5px)}
+.ht-fold .count{color:var(--muted);font-size:var(--fs-xs,11.5px)}
 .ht-hint{font-weight:400;font-size:var(--fs-sm,12.5px);color:var(--muted);opacity:.85}
 
 @media (max-width:640px){
@@ -108,4 +108,3 @@
 /* unread marks on the Overview tree (right-hand mark and bold name): same look as the sidebar (core.css) */
 .ht-row .rk{margin-left:0}
 .ht-node.unread>.ht-row .ht-name{color:#fff}
-.ht-row .tb{margin-left:0;align-self:center}
