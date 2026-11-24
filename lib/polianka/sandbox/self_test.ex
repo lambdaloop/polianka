@@ -2,7 +2,8 @@ defmodule Polianka.Sandbox.SelfTest do
   @moduledoc """
   Launch-time sandbox self-test (access design Rule 6). A session's sandbox is probed from inside
   right after it launches: every writable path takes a file, `/dev/shm`, `/proc/self`, the private
-  temp dir and (in a git worktree) the git metadata dir are written, and the GPU device nodes are
+  temp dir and (when the session may write its own git dir: commit access) the git metadata dir are
+  written, and the GPU device nodes are
   checked when the host has them.
 
   A failure here is a hub bug, not a missing grant: it is reported to the session's manager as a
@@ -24,9 +25,30 @@ defmodule Polianka.Sandbox.SelfTest do
 
     base = [%{name: "/dev/shm", kind: :write, path: "/dev/shm"}, %{name: "/proc/self", kind: :proc, path: "/proc/self"}]
     tmpc = if is_binary(tmp), do: [%{name: "temp dir", kind: :write, path: tmp}], else: []
-    git = if is_binary(cwd) and File.exists?(Path.join(cwd, ".git")), do: [%{name: "git metadata", kind: :git, path: cwd}], else: []
+    git = if is_binary(cwd) and git_writable?(cwd, spec), do: [%{name: "git metadata", kind: :git, path: cwd}], else: []
     gpu = if File.exists?("/dev/nvidiactl"), do: [%{name: "gpu devices", kind: :gpu, path: "/dev/nvidiactl"}], else: []
     Enum.uniq_by(rw ++ base ++ tmpc ++ git ++ gpu, & &1.name)
+  end
+
+  # The git metadata probe only makes sense when the session's own git dir is writable in its
+  # sandbox (commit access, or a grant on the `.git` itself). A read-only session (research) has
+  # its `.git` read-only by design, so a failed write there is no hub bug and must not be probed.
+  # The innermost of the writable paths and read-only overlays holding the git dir decides.
+  defp git_writable?(cwd, spec) do
+    case Polianka.Sandbox.git_dirs_of(cwd, Polianka.Sandbox.real_fs()) do
+      [gd | _] ->
+        rw = Enum.filter(spec.rw, &is_binary/1)
+        ro = Enum.filter(Map.get(spec, :ro_overlays, []), &is_binary/1)
+        inside = fn paths -> for p <- paths, Polianka.Guard.Paths.inside?(gd, p), do: String.length(p) end
+        case {inside.(rw), inside.(ro)} do
+          {[], _} -> false
+          {_, []} -> true
+          {w, r} -> Enum.max(w) >= Enum.max(r)
+        end
+
+      _ ->
+        false
+    end
   end
 
   @doc "The sh script that runs `checks`; prints `ok <name>` or `fail <name>: <reason>` per check."

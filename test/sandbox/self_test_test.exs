@@ -20,6 +20,43 @@ defmodule Polianka.Sandbox.SelfTestTest do
     assert "/dev/shm" in names and "/proc/self" in names
   end
 
+  describe "git metadata probe" do
+    setup %{dir: dir} do
+      dir = Polianka.Guard.Paths.os_realpath(dir)
+      repo = Path.join(dir, "repo")
+      File.mkdir_p!(Path.join(repo, ".git"))
+      {:ok, repo: repo}
+    end
+
+    defp git_names(spec), do: spec |> SelfTest.checks() |> Enum.filter(&(&1.kind == :git)) |> Enum.map(& &1.name)
+
+    test "a read-only session (git dir not writable) is not probed", %{repo: repo} do
+      # no write grant at all, and a write grant on the repo whose .git is a read-only overlay
+      assert git_names(spec([], repo)) == []
+      assert git_names(Map.put(spec([repo], repo), :ro_overlays, [repo <> "/.git"])) == []
+      assert git_names(spec([repo <> "/lib"], repo)) == []
+    end
+
+    test "a session that may write its git dir is probed", %{repo: repo} do
+      assert git_names(spec([repo, repo <> "/.git"], repo)) == ["git metadata"]
+      assert git_names(spec([repo <> "/.git"], repo)) == ["git metadata"]
+      # a grant re-bound on top of its own read-only overlay still counts
+      assert git_names(Map.put(spec([repo, repo <> "/.git"], repo), :ro_overlays, [repo <> "/.git/hooks"])) == ["git metadata"]
+    end
+
+    test "a broken git dir still fails loudly when it is probed", %{repo: repo} do
+      if System.get_env("USER") == "root", do: flunk("root ignores modes")
+      assert [%{name: "git metadata"}] = SelfTest.checks(spec([repo <> "/.git"], repo)) |> Enum.filter(&(&1.kind == :git))
+      System.cmd("git", ["init", "-q", repo <> "/g2"])
+      {out, 0} = System.cmd("sh", ["-c", SelfTest.script([%{name: "git metadata", kind: :git, path: repo <> "/g2"}])])
+      assert [%{ok: true}] = SelfTest.parse(out)
+      File.chmod!(Path.join(repo, "g2/.git"), 0o555)
+      on_exit(fn -> File.chmod(Path.join(repo, "g2/.git"), 0o755) end)
+      {out, 0} = System.cmd("sh", ["-c", SelfTest.script([%{name: "git metadata", kind: :git, path: repo <> "/g2"}])])
+      assert [%{name: "git metadata", ok: false}] = SelfTest.parse(out)
+    end
+  end
+
   test "the probe script reports ok and fail per check", %{dir: dir} do
     if File.stat!(dir <> "/ro").access == :read_write and System.get_env("USER") == "root", do: flunk("root ignores modes")
     checks = SelfTest.checks(spec([dir <> "/ok", dir <> "/ro"], dir)) |> Enum.reject(&(&1.kind == :proc or &1.name == "/dev/shm"))
