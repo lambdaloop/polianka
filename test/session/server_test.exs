@@ -102,6 +102,17 @@ defmodule Polianka.Session.ServerTest do
     :ok = FakeHarness.release(h)
   end
 
+  test "H1: a human steer is urgent (next tool boundary), a system steer is not", %{id: id, h: h, opts: opts} do
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+    assert :ok = Server.send_message(id, "hold on")
+    assert :ok = Server.steer(id, "from lili", cmd_id: "h1-a", actor: "human")
+    assert :ok = Server.steer(id, "a notice", cmd_id: "h1-b", actor: "system")
+    wait(fn -> length(for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)) == 2 end)
+    assert [%{"urgent" => true}, %{"urgent" => false}] = for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)
+    :ok = FakeHarness.release(h)
+  end
+
   test "a web send to a busy session steers it (soft_interrupt), idle it is a plain send", %{id: id, h: h, opts: opts} do
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)
@@ -118,7 +129,7 @@ defmodule Polianka.Session.ServerTest do
     # busy: it goes into the turn, nothing is queued as a follow-up
     assert :ok = Server.steer(id, "go left", cmd_id: "c-2", actor: "human")
     wait(fn -> Enum.any?(FakeHarness.frames(h), &(&1["req"] == "soft_interrupt")) end)
-    assert [%{"content" => "[Lili · " <> _ = c, "urgent" => false}] = for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)
+    assert [%{"content" => "[Lili · " <> _ = c, "urgent" => true}] = for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)
     assert String.ends_with?(c, "\ngo left")
     assert Server.info(id).follow_ups == 0
     # follow_up stays queued
