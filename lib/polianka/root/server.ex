@@ -979,7 +979,7 @@ defmodule Polianka.Root.Server do
 
   defp follow_events(st) do
     unless Process.get(:obl_followed) do
-      if Process.whereis(Polianka.PubSub) && Polianka.PubSubSafe.subscribe(Polianka.EventStore.events_channel()) == :ok,
+      if Polianka.Locality.core_pubsub?() && Polianka.PubSubSafe.subscribe(Polianka.EventStore.events_channel()) == :ok,
         do: Process.put(:obl_followed, true)
     end
     st

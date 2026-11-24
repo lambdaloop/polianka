@@ -86,7 +86,7 @@ defmodule Polianka.Edge.Runtime.HostDeps do
   """
   def manager_line(sid, text) do
     with %{topic: t} when is_binary(t) <- who(sid),
-         pid when is_pid(pid) <- Polianka.Root.Server.whereis(t) do
+         pid when is_pid(pid) <- Polianka.Locality.root_server(t) do
       needs = Regex.match?(~r/fail|reject|not run|error|denied|timed out/i, to_string(text))
       key = "line:#{sid}:" <> (:crypto.hash(:sha, to_string(text)) |> Base.encode16(case: :lower) |> binary_part(0, 8))
       try do

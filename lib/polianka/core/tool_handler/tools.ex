@@ -1165,7 +1165,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     row = Db.get(ctx.proj, "sessions", sid)
     cond do
       is_binary(g(row, "host")) and g(row, "host") != "" -> row["host"]
-      Process.whereis(edge_core_name()) == nil -> nil
+      not Polianka.Locality.local?(edge_core_name()) -> nil
       is_binary(o = EdgeCore.owner(sid, edge_core())) -> o
       is_binary(ctx[:edge]) -> ctx[:edge]
       true -> nil
@@ -1240,7 +1240,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     root = g(Db.get(ctx.proj, "topics", ctx.topic), "root_session")
 
     with true <- parent == root,
-         pid when is_pid(pid) <- Polianka.Root.Server.whereis(ctx.topic) do
+         pid when is_pid(pid) <- Polianka.Locality.root_server(ctx.topic, cross: true) do
       r = %{"session" => ctx.session, "name" => g(me, "name") || ctx.session, "reason" => reason, "takeaway" => trunc(body, 600),
             "next" => if(next == "manager", do: "manager", else: next), "fyi" => reason in ["done", "fyi"]}
       try do
@@ -1317,7 +1317,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     cond do
       is_binary(a["host"]) and a["host"] != "" -> a["host"]
       is_binary(ctx[:edge]) -> ctx[:edge]
-      Process.whereis(edge_core_name()) == nil -> nil
+      not Polianka.Locality.local?(edge_core_name()) -> nil
       true ->
         case EdgeCore.owner(ctx.session, edge_core()) do
           e when is_binary(e) -> e
@@ -2504,7 +2504,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   def start_host(a, ctx) do
     cond do
       is_binary(a["host"]) and a["host"] != "" -> a["host"]
-      Process.whereis(edge_core_name()) == nil -> nil
+      not Polianka.Locality.local?(edge_core_name()) -> nil
       is_binary(h = EdgeCore.owner(ctx.session, edge_core())) -> h
       true ->
         case EdgeCore.edges(edge_core()) do

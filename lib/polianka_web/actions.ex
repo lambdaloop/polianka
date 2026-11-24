@@ -92,7 +92,7 @@ defmodule PoliankaWeb.Actions do
       server = opts[:broker] || Polianka.Broker
       approver = opts[:approver] || "lili"
 
-      if local_broker?(server) do
+      if Polianka.Locality.local?(server, cross: true) do
         Polianka.Broker.Glue.answer(server, aid, approver, args["option"])
       else
         core = opts[:edge_core] || Polianka.EdgeLink.Core
@@ -108,10 +108,6 @@ defmodule PoliankaWeb.Actions do
       end
     end
   end
-
-  defp local_broker?(pid) when is_pid(pid), do: Process.alive?(pid)
-  defp local_broker?(name) when is_atom(name), do: Process.whereis(name) != nil
-  defp local_broker?(_), do: false
 
   # Options are plain strings or %{"id", "label"} maps (access, action and start cards):
   # a button may send either the id or the label; the root expects the id.

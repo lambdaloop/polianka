@@ -244,7 +244,9 @@ defmodule Polianka.EdgeLink.Client do
     case WS.connect(st.o.url, st.o.connect_timeout) do
       {:ok, sock, rest} ->
         st = %{st | sock: sock, buf: "", frag: nil, last_rx: mono(), connects: st.connects + 1}
-        st = tx(st, %{"t" => "hello", "proto" => st.o[:proto] || Polianka.Protocol.proto_version(), "token" => st.o.token, "edge" => st.o.edge})
+        st = tx(st, %{"t" => "hello", "proto" => st.o[:proto] || Polianka.Protocol.proto_version(), "token" => st.o.token, "edge" => st.o.edge,
+                          # same-machine blob handoff: core reads blob files from this dir (Polianka.Locality)
+                          "host_id" => Polianka.Locality.host_id(), "blob_dir" => Path.expand(blob_dir(st))})
         {:noreply, rx(st, rest)}
       {:error, e} ->
         Logger.info("edge link connect failed: #{inspect(e)}")
