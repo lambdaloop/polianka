@@ -3303,3 +3303,6 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 @media (min-width:861px){.main.sessmain .tx{width:var(--phw);margin-left:calc((100% - var(--phw)) / 2)}}
 .f-line.f-rep .f-rt{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.f-line.f-rep time{margin-left:auto;flex:none}
 .rp-fb{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:12px}.rp-fb .rp-k{margin:0;flex:none}.rp-fb .fb-row{flex:none}
+
+/* topic manager chat keeps its wide column; header follows it */
+@media (min-width:861px){.main.topicmain .shead-wrap.phd,.main.topicmain .tx,.main.topicmain .composer{--phw:min(1100px,calc(100% + 2 * var(--mpx) - 24px))}}
