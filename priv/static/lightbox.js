@@ -202,6 +202,13 @@
     return true;
   }
   window.PlkZoom = { open: open, close: close, state: Z };
+  // Esc closes only the lightbox, wherever focus is, before any popup/card dialog under it or LiveView's
+  // phx-window-keydown sees the key (the next Esc reaches them). preventDefault stops the native cancel.
+  window.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || !Z.d || !Z.d.open) return;
+    e.preventDefault(); e.stopImmediatePropagation(); close();
+  }, true);
+  window.addEventListener("cancel", function (e) { if (Z.d && e.target === Z.d) { e.preventDefault(); close(); } }, true);
 
   window.addEventListener("click", function (e) {
     if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
