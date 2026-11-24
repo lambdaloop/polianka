@@ -2456,7 +2456,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
       # the launch goes to the host edge's link as an idempotent command (key = the session id)
       routed =
-        case host && EdgeCore.command(host, "spawn:" <> sid, %{"op" => "spawn", "session" => sid, "spawn" => p["spawn"], "name" => name, "topic" => ctx.topic, "parent" => ctx.session, "role" => plan.role, "mode" => plan.mode, "access" => plan.access, "model" => a["model"], "thinking" => a["thinking"]}, 600_000, edge_core()) do
+        case host && EdgeCore.command(host, "spawn:" <> sid, %{"op" => "spawn", "session" => sid, "spawn" => p["spawn"], "name" => name, "topic" => ctx.topic, "parent" => ctx.session, "role" => plan.role, "mode" => plan.mode, "access" => plan.access, "model" => a["model"], "thinking" => a["thinking"]} |> Map.merge(first_start_bounds(ctx, a, plan)), 600_000, edge_core()) do
           nil -> :ok
           {:ok, _} -> :ok
           e -> e
@@ -2476,6 +2476,22 @@ defmodule Polianka.Core.ToolHandler.Tools do
              %{"session" => sid, "name" => name, "launch" => true} |> then(&if(host, do: Map.put(&1, "host", host), else: &1)))
         {:error, e} -> {:error, "hub_spawn: could not route to host #{host}: #{inspect(e)}"}
       end
+  end
+
+  # Rule 3: Lili's Start card on a topic with no approved bounds yet is the bounds card: answering
+  # Start also saves the proposed bounds (topic folder + the start's write folders) as the topic's
+  # project roots, once. Later sessions of the topic then launch inside them with no card.
+  defp first_start_bounds(ctx, a, plan) do
+    topic = Db.get(ctx.proj, "topics", ctx.topic)
+    set = g(topic, "settings") || %{}
+
+    with true <- ctx[:actor] == "human" and truthy?(a["start"]),
+         [] <- Polianka.ProjectRoots.paths(set),
+         [_ | _] = paths <- Polianka.Access.Bounds.proposed(g(topic, "folder") || ctx.cwd, plan.access) do
+      %{"bounds" => paths}
+    else
+      _ -> %{}
+    end
   end
 
   # F47: the ask's own session, one of its ancestors in the same topic, or Lili

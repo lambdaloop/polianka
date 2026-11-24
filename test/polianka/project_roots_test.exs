@@ -53,6 +53,9 @@ defmodule Polianka.ProjectRootsTest do
   test "suggestion seeds the jcode topic" do
     assert length(PR.suggestion("jcode")) == 3
     assert PR.suggestion("other") == []
+    # the topic's own folder is proposed for every topic
+    assert PR.suggestion("other", "/groups/x/home/y/projects/foo") == ["/groups/x/home/y/projects/foo"]
+    assert PR.suggestion("other", "/") == []
   end
 
   @tag :tmp_dir

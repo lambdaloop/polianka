@@ -139,7 +139,7 @@ defmodule PoliankaWeb.TopicSettingsLive do
     assigns = assign(assigns, set: set, switches: @switches, dg: delegation_current(set),
                       unsup: unsupervised(assigns[:grants]),
                       roots: Polianka.ProjectRoots.paths(set),
-                      root_hints: Polianka.ProjectRoots.suggestion(Pages.g(assigns.row || %{}, :name)) -- Polianka.ProjectRoots.paths(set))
+                      root_hints: Polianka.ProjectRoots.suggestion(Pages.g(assigns.row || %{}, :name), Pages.g(assigns.row || %{}, :folder)) -- Polianka.ProjectRoots.paths(set))
 
     ~H"""
     <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>

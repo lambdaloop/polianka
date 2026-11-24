@@ -648,7 +648,7 @@ defmodule Polianka.Edge.Runtime do
             "cwd" => if(c["role"] in ["manager", "root"], do: c["cwd"]), "slug" => if(c["role"] in ["manager", "root"], do: c["slug"]),
             "status" => "starting", "at" => now()}
           |> reject_nil()
-        st = st |> put(s) |> ensure_root(s)
+        st = st |> put(s) |> ensure_root(s) |> save_first_bounds(s, c["bounds"])
         # the row shows the model the session will run from the moment it exists: the spawn's, else the default
         # jcode resolves (parent's model, the home's config.toml default); the served model_info replaces it
         if planned = s["model"] || planned_model(st, s),
@@ -1855,6 +1855,26 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # Rule 3: Lili's first Start card of a topic carries the bounds it proposed; saved once as the
+  # topic's project roots (as if she approved them in settings) while the topic has none
+  defp save_first_bounds(st, s, bounds) when is_list(bounds) and bounds != [] do
+    topic = s["topic"]
+    cur = List.wrap((Map.get(st, :topic_settings, %{})[topic] || %{})["project_roots"])
+    cur = if cur == [], do: List.wrap(Polianka.ProjectRoots.load(Polianka.ProjectRoots.path())[topic]), else: cur
+    at = DateTime.utc_now() |> DateTime.to_iso8601()
+    list = Enum.reduce(bounds, [], fn p, acc -> case Polianka.ProjectRoots.add(acc, p, at) do {:ok, l} -> l; _ -> acc end end)
+
+    if is_binary(topic) and Polianka.ProjectRoots.paths(%{"project_roots" => cur}) == [] and list != [] do
+      {_, st} = apply_cmd("topic_settings", %{"topic" => topic, "actor" => "human", "via" => "start card",
+                                              "args" => %{"patch" => %{"project_roots" => list}}}, st)
+      st
+    else
+      st
+    end
+  end
+
+  defp save_first_bounds(st, _s, _bounds), do: st
+
   # hub_propose_roots card: Lili's Approve saves the proposed roots to the topic settings (the same
   # topic_settings command the settings page sends); Reject leaves them; the manager gets one line
   defp roots_answered(st, sid, ask, ans, yes?) do
@@ -2205,6 +2225,9 @@ defmodule Polianka.Edge.Runtime do
         s["role"] in ["manager", "root"] -> %{"write" => false}
         true -> %{}
       end
+      # Rule 1: a write session launches inside the whole topic bounds, so nothing in them is requested
+      access = Polianka.Access.Bounds.launch_access(access, s["mode"] || get_in(s, ["spawn", "mode"]), s["role"],
+        Polianka.Access.Bounds.of_topic(s["topic"]), troot, s["cwd"])
       Polianka.Sandbox.Session.input(id: s["id"], access: access, repo: troot || s["cwd"], cwd: s["cwd"], home: base[:home],
         run: base[:run], role: s["role"], name: s["name"], topic_root: troot,
         git_repos: Enum.reject([o[:repo]], &is_nil/1),
