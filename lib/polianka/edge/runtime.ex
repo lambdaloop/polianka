@@ -361,6 +361,14 @@ defmodule Polianka.Edge.Runtime do
     if s && attrs["status"] == "live", do: (publish(st, s, "session.status", %{"status" => "running"}); attached(st, s))
     st = if s && attrs["status"] == "live", do: flush_pending_rpc(st, s), else: st
     if s && attrs["status"] == "failed", do: publish(st, s, "session.status", %{"status" => "errored", "status_detail" => attrs["error"]})
+    # H8: messages held while it was starting must not stay "restarting" forever: they show not sent (Resend)
+    st =
+      if s && attrs["status"] == "failed" && is_list(s["pending_rpc"]) && s["pending_rpc"] != [] do
+        Enum.each(s["pending_rpc"], fn p -> delivery_failed(st, s, %{}, p["cid"]).({:launch_failed, attrs["error"]}) end)
+        update(st, sid, %{"pending_rpc" => nil})
+      else
+        st
+      end
     {:noreply, st}
   end
 
@@ -1349,11 +1357,12 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  # still starting (worktree, process, task card): hold the message until it is live, so the
-  # task card stays the first prompt and nothing is sent to a process that is not there yet
+  # H3: messages kept by a launch that failed
   defp take_held(%{"pending_extra" => [_ | _] = held} = s), do: {held, Map.delete(s, "pending_extra")}
   defp take_held(s), do: {[], s}
 
+  # still starting (worktree, process, task card): hold the message until it is live, so the
+  # task card stays the first prompt and nothing is sent to a process that is not there yet
   defp starting_hold?(%{"status" => "starting"}, r) when is_map(r), do: r["type"] != "abort"
   defp starting_hold?(_, _), do: false
 
@@ -1371,7 +1380,7 @@ defmodule Polianka.Edge.Runtime do
   defp send_live(st, r, c, cid) do
     note_human(st, sid(c), r, c)
     {rn, st1} = with_notes(st, sid(c), with_prompt_refresh(st, sid(c), r))
-    case with_live(c, st1, fn s -> deliver(st1, sid(c), fn -> rpc(st1, s, rn, cid, c["actor"]) end) end) do
+    case with_live(c, st1, fn s -> deliver(st1, sid(c), fn -> rpc(st1, s, rn, cid, c["actor"]) end, on_fail: delivery_failed(st1, s, c, cid)) end) do
       {%{"accepted" => true} = reply, st1} ->
         reply = busy_reply(reply, st1, sid(c))
         # a message to a busy session is shown queued, whether it steers at the next tool step or waits for
@@ -2005,7 +2014,7 @@ defmodule Polianka.Edge.Runtime do
   defp flush_pending_rpc(st, %{"pending_rpc" => [_ | _] = q} = s) do
     st = update(st, s["id"], %{"pending_rpc" => nil})
     s = st.sessions[s["id"]]
-    Enum.each(q, fn p -> deliver(st, s["id"], fn -> rpc(st, s, p["r"], p["cid"], p["actor"]) end) end)
+    Enum.each(q, fn p -> deliver(st, s["id"], fn -> rpc(st, s, p["r"], p["cid"], p["actor"]) end, on_fail: delivery_failed(st, s, %{}, p["cid"])) end)
     st
   end
 
@@ -3482,9 +3491,18 @@ defmodule Polianka.Edge.Runtime do
 
   # a message for a session: ordered per session and retried while its server is briefly gone
   # (relaunch, hot reload); fire-and-forget run/2 lost these on :noproc
-  defp deliver(st, sid, f) do
-    if st.o[:deliver] == :inline, do: run(st, f), else: Polianka.Edge.Outbox.deliver(sid, f)
+  defp deliver(st, sid, f, opts \\ []) do
+    if st.o[:deliver] == :inline, do: run(st, f), else: Polianka.Edge.Outbox.deliver(sid, f, opts)
     :ok
+  end
+
+  # H9/H5: a message the hub accepted that the outbox gave up on is not left showing "delivered":
+  # input.delivered with how "failed" turns its bubble into "not sent" with Resend
+  defp delivery_failed(st, s, c, cid) do
+    fn why ->
+      Logger.warning("edge runtime: message #{inspect(cid)} to #{s["id"]} not delivered: #{inspect(why, limit: 5)}")
+      publish(st, s, "input.delivered", reject_nil(%{"node" => s["id"], "cmd" => cid, "via" => c["via"], "how" => "failed", "reason" => inspect(why, limit: 5)}))
+    end
   end
 
   defp run(_st, f) do

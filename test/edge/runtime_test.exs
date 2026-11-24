@@ -413,6 +413,18 @@ defmodule Polianka.Edge.RuntimeTest do
     refute_receive {:fake, {:send_message, "h3", "hello again"}}, 200
   end
 
+  test "H8: a message queued behind a starting session turns its bubble to failed when the launch fails", c do
+    me = self()
+    {_, rt} = start(c, start: fn o -> send(me, {:start, o, self()}); receive do: (:go -> {:error, :boom}) end, launch_attempts: 1)
+    Runtime.handle(rt, spawn_cmd("h8", %{"spawn" => nil}))
+    assert_receive {:start, _, starter}
+    assert %{"accepted" => true, "queued" => true} =
+             Runtime.handle(rt, %{"id" => "c8", "op" => "rpc", "session" => "h8", "actor" => "human", "rpc" => %{"type" => "prompt", "message" => "hi"}})
+    send(starter, :go)
+    assert_receive {:pub, "h8", "t1", %{"type" => "input.delivered", "payload" => %{"how" => "failed", "cmd" => "c8"}}}, 2_000
+    assert Runtime.sessions(rt)["h8"]["pending_rpc"] == nil
+  end
+
   test "spawn failure is recorded and published", c do
     {_, rt} = start(c, start: fn _ -> {:error, :boom} end)
     Runtime.handle(rt, spawn_cmd("s3"))

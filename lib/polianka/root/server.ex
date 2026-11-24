@@ -326,7 +326,6 @@ defmodule Polianka.Root.Server do
     t = now(st)
     # TS redeliverMs. An accepted batch sits in the session's persisted follow-up queue while we watch
     # the session: it is confirmed by the turn that took it or re-sent when the session dies, not here.
-    watched? = st.sub != nil
     {stale, _keep} = Enum.split_with(st.q.inflight, &(t - (Polianka.Root.Text.parse_iso_ms(&1["sent_at"]) || 0) > st.q.redeliver_ms and not in_task?(st, &1["id"]) and not &1["accepted"]))
     st = Enum.reduce(stale, st, &unsend(&2, &1["id"]))
     st = overdue(st)
