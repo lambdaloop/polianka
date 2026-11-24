@@ -3214,3 +3214,11 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
 .rp-tabs button{font-size:14px;border-bottom-width:1px}
 .shead-wrap:has(.sess-tabs){height:auto;flex-wrap:wrap}
 .ph-row{display:flex;align-items:baseline;gap:12px;justify-content:space-between;min-width:0}
+.ph-side{display:flex;flex-wrap:nowrap;gap:6px;overflow:hidden;min-width:0;white-space:nowrap}
+.ph-row h1{flex:0 0 auto}
+@media (max-width:600px){.ph-side .pill:not(:first-child),.ph-side>*:nth-child(n+2){display:none}}
+.shead-wrap:has(.sess-tabs),.shead-wrap:has(.sess-state){display:block;height:auto;padding:10px 16px 0}
+.shead-wrap .rp-crumb{margin:0}
+.shead-wrap .rp-title{margin:2px 0 4px}
+.rp-state.sess-state{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:0;max-width:none}
+.shead-wrap .rp-tabs{margin:12px 0 0}
