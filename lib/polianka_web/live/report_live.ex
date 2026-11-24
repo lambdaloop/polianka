@@ -17,7 +17,7 @@ defmodule PoliankaWeb.ReportLive do
       socket
       |> assign(by: by, seen: Seen.get(nid, by), hist: nil, needs_error: nil)
       |> assign(nid: nid, load_error: nil, depth: 1, view: "cards", filter: "all", cap: "8", drawer: nil,
-        ev: MapSet.new(), exp: MapSet.new(), rows: MapSet.new(), figs_all: false, tab: (if is_map(params) and params["tab"] in ~w(chat research dev), do: params["tab"], else: "chat"), pop: nil, diff: nil, send_error: nil)
+        ev: MapSet.new(), exp: MapSet.new(), rows: MapSet.new(), figs_all: false, tab: (if is_map(params) and params["tab"] in ~w(research dev), do: params["tab"], else: "research"), pop: nil, diff: nil, send_error: nil)
       |> Pages.assign_read(:report, :report, [nid], nil)
       |> derive()
 
@@ -53,7 +53,7 @@ defmodule PoliankaWeb.ReportLive do
   @impl true
   def handle_event("more", _, s), do: {:noreply, assign(s, depth: if(s.assigns.depth == 1, do: 2, else: 1), drawer: nil)}
   def handle_event("view", %{"v" => v}, s), do: {:noreply, assign(s, view: v)}
-  def handle_event("tab", %{"t" => t}, s) when t in ~w(chat research dev), do: {:noreply, assign(s, tab: t)}
+  def handle_event("tab", %{"t" => t}, s) when t in ~w(research dev), do: {:noreply, assign(s, tab: t)}
   def handle_event("filter", %{"f" => f}, s), do: {:noreply, assign(s, filter: f)}
   def handle_event("cap", %{"c" => c}, s), do: {:noreply, assign(s, cap: c, view: "cards")}
   def handle_event("allcards", _, s), do: {:noreply, assign(s, cap: "all", view: "cards")}
@@ -235,7 +235,7 @@ defmodule PoliankaWeb.ReportLive do
     cms = Enum.filter(m.commits, &is_map/1)
     has_dev = cms != [] or Map.get(m, :checks, []) != [] or Map.get(m, :done_when, []) != [] or (m[:risks] || []) != [] or (m[:follow] || []) != [] or m[:change] != nil
     tabs = n_cl > 0 or has_dev
-    tab = if (assigns[:tab] == "research" and n_cl > 0) or (assigns[:tab] == "dev" and has_dev), do: assigns.tab, else: "chat"
+    tab = if assigns[:tab] == "dev" and has_dev, do: "dev", else: "research"
     assigns = assign(assigns, strip: strip, rows: rows, tail: tail, any: any, st: st, live: st not in ["complete", "stopped"],
       n_cl: n_cl, n_cm: length(cms), has_dev: has_dev, tabs: tabs, tab: tab)
 
@@ -247,19 +247,16 @@ defmodule PoliankaWeb.ReportLive do
     <p class="rp-meta rp-asked"><span :if={@m[:task]}>Asked{if Model.et(@m.task.at), do: " #{Model.et(@m.task.at)}"}: <span class="rp-task">{@m.task.text}</span> · </span><span :if={Model.et(@m.as_of)}>as of <time datetime={@m.as_of}>{Model.et(@m.as_of)} ET</time> · </span>{if @m.fallback, do: "no living report", else: "v#{@m.rev}"} · ${:erlang.float_to_binary((@m.cost || 0) / 1, decimals: 2)} spent{if @m.confidence, do: " · confidence #{@m.confidence}"}<%= if @m.n_revs > 1 do %> · <button type="button" class="rp-link" phx-click="hist" aria-expanded={to_string(@hist != nil)}>history</button><% end %></p>
     <.history :if={@hist} h={Model.rev_model(@m.revisions, @hist)} />
     <nav :if={@tabs} class="rp-tabs" role="tablist" aria-label="Report views">
-    <button :for={{t, l, n} <- [{"chat", "Chat", nil}, {"research", "Research", @n_cl > 0 && plural(@n_cl, "claim")}, {"dev", "Development", @n_cm > 0 && plural(@n_cm, "commit")}]} :if={t == "chat" or (t == "research" and @n_cl > 0) or (t == "dev" and @has_dev)} type="button" role="tab" id={"rp-tab-#{t}"} class={@tab == t && "on"} aria-selected={to_string(@tab == t)} phx-click="tab" phx-value-t={t}>{l}<span :if={n} class="n">{n}</span></button>
+    <button :for={{t, l, n} <- [{"research", "Research", @n_cl > 0 && plural(@n_cl, "claim")}, {"dev", "Development", @n_cm > 0 && plural(@n_cm, "commit")}]} :if={t == "research" or @has_dev} type="button" role="tab" id={"rp-tab-#{t}"} class={@tab == t && "on"} aria-selected={to_string(@tab == t)} phx-click="tab" phx-value-t={t}>{l}<span :if={n} class="n">{n}</span></button>
     </nav>
+    <%= if @tab == "dev" do %>
+    <.dev commits={@m.commits} checks={Map.get(@m, :checks, [])} done_when={Map.get(@m, :done_when, [])} access_now={Map.get(@m, :access_now)} change={@m[:change] || (@m.mode == "build" && @m.result) || nil} why={@m[:why]} risks={@m[:risks] || []} follow={@m[:follow] || []} />
+    <% end %>
     <%= if @tab == "research" do %>
     <.answer m={@m} />
     <.claims :if={Map.get(@m, :cl, []) != []} cl={@m.cl} />
     <div :if={@m.notdone != []} class="rp-dl" id="rp-notchecked"><div class="rp-k">Not checked</div><div :for={x <- @m.notdone} class="dl-row"><span class="dl-g rp-amber" aria-hidden="true">○</span>{if is_map(x), do: x["text"] || cell(x), else: x}</div></div>
     <.footblocks :if={Map.get(@m, :footer)} f={@m.footer} part="choices" />
-    <% end %>
-    <%= if @tab == "dev" do %>
-    <.dev commits={@m.commits} checks={Map.get(@m, :checks, [])} done_when={Map.get(@m, :done_when, [])} access_now={Map.get(@m, :access_now)} change={@m[:change] || (@m.mode == "build" && @m.result) || nil} why={@m[:why]} risks={@m[:risks] || []} follow={@m[:follow] || []} />
-    <% end %>
-    <%= if @tab == "chat" do %>
-    <.answer :if={!@tabs or @n_cl == 0} m={@m} />
     <p class="rp-fsub">{plural(@m.n_feed_posts, "post")}{if @m.n_feed_reports > 0, do: " · #{plural(@m.n_feed_reports, "report")}"}{if @m.fallback, do: " · hub-listed: #{plural(length(@m.asks), "ask")} · #{plural(length(@m.actions), "action")} · #{plural(length(@m.reported), "report")}"}<%= if @m.now && @live do %> · <span class={Model.any_chg?(@m, ["now"]) && "rp-chg"}>now: {@m.now.doing || "—"}{if @m.now.next, do: " · next: #{@m.now.next}"}</span><% end %></p>
     <section :if={@m.pinned != []} class="rp-keyres f-pins" aria-label="Key results"><div class="f-tl"><.pinrow :for={it <- @m.pinned} it={it} /></div></section>
     <section :if={@strip != []} class={["rp-b rp-figs", Model.any_chg?(@m, ["figure"]) && "rp-chg", @figs_all && "all"]} aria-label="Figures">
@@ -274,7 +271,7 @@ defmodule PoliankaWeb.ReportLive do
     </section>
     <% end %>
     <% end %>
-    <.footblocks :if={Map.get(@m, :footer)} f={@m.footer} part={if @n_cl > 0, do: "rest", else: "all"} />
+    <.footblocks :if={Map.get(@m, :footer)} f={@m.footer} part={if @tab == "research", do: "rest", else: "all"} />
     <%= if @m.more != [] do %>
     <div class="rp-morerow f-proc small"><button type="button" class="rp-link rp-more" phx-click="more" aria-expanded={to_string(@depth >= 2)}>{if @depth >= 2, do: "▾", else: "▸"} more</button><button :for={x <- @m.more} type="button" class={["f-chip", x.amber && "rp-amber", @drawer == x.id && "on"]} phx-click="drawer" phx-value-id={x.id} aria-expanded={to_string(@drawer == x.id)}>{x.label}{if x.n, do: " #{x.n}"}</button><button :if={@m.n_revs > 1} type="button" class={["f-chip", @hist && "on"]} phx-click="hist" aria-expanded={to_string(@hist != nil)}>history {@m.n_revs}</button></div>
     <div class={["rp-morebody", @drawer && "dr-mode"]} id="rp-morebody">
