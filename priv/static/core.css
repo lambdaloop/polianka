@@ -3170,3 +3170,4 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
 
 /* Claim cards show their full text by default (no 2-line clamp) */
 .f-card .f-txt{display:block;-webkit-line-clamp:unset;overflow:visible}.f-card .f-txt p,.f-card .f-txt ul,.f-card .f-txt ol{display:block;margin:0 0 6px}.f-card .f-txt ul,.f-card .f-txt ol{padding-left:18px}.f-card .f-txt li{display:list-item}.f-card .f-txt li::after{content:none}.f-card .f-txt>:last-child{margin-bottom:0}
+.cl .cb>.cl-sum{display:block;-webkit-line-clamp:unset;overflow:visible;margin-top:4px}.cl .cb>.cl-sum p,.cl .cb>.cl-sum ul,.cl .cb>.cl-sum ol{display:block;margin:0 0 6px}.cl .cb>.cl-sum ul,.cl .cb>.cl-sum ol{padding-left:18px}.cl .cb>.cl-sum li{display:list-item}.cl .cb>.cl-sum li::after{content:none}.cl .cb>.cl-sum>:last-child{margin-bottom:0}.cl .cb>.f-tab,.cl .cb>.f-mets{margin-top:6px}
