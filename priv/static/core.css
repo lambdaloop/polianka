@@ -1591,11 +1591,6 @@ dialog.qpal::backdrop{background:rgba(0,0,0,.5)}
 .qpal-f{display:flex;gap:16px;padding:8px 16px;border-top:1px solid var(--line);font-size:var(--fs-sm);color:var(--muted)}
 
 /* 5. session transcript: filter bar + calmer rows */
-.txf{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0 4px;font-size:var(--fs-sm)}
-.txf button{background:none;border:1px solid var(--line-2);border-radius:var(--r-pill);padding:1px 11px;color:var(--fg-2);font:inherit;font-size:var(--fs-sm);cursor:pointer}
-.txf button[aria-pressed=true]{background:var(--surface-2);color:var(--fg);border-color:var(--muted)}
-.txf .txf-n{color:var(--muted);flex-basis:100%;margin-top:2px}
-.txf .txf-tm{margin-left:auto;display:inline-flex;align-items:center;gap:4px;color:var(--muted)}.txf .txf-tm .txf-l{margin-right:2px}
 .sessmain .tx[data-f=msgs] .entry:not(.user):not(.assistant):not(.xcard){display:none}
 .sessmain .tx[data-f=notools] .entry.tool{display:none}
 .sessmain .tx[data-f=nothink] .entry.thinking{display:none}
@@ -1665,7 +1660,6 @@ dialog.qpal::backdrop{background:rgba(0,0,0,.5)}
 .sessmain:not(.topicmain) .tx details.entry.thinking.plain{margin:8px 0}
 .sessmain:not(.topicmain) .tx details.entry.thinking.plain>pre::before{content:"THINKING";font:normal var(--fs-xs) var(--font);letter-spacing:var(--ls-caps);margin-right:8px;color:var(--muted)}
 
-.sessmain .shead-wrap .txf{margin:4px 0 2px}
 
 /* dialogs keep the quiet palette: no pink focus ring */
 dialog.grill,dialog.qsheet,dialog.qpal{--accent:var(--fg-2);--focus:var(--muted)}
@@ -2408,17 +2402,6 @@ dialog.jobspop{max-width:min(46rem,94vw);width:min(46rem,94vw)}
 .cp-t tr.tot td{border-top:1px solid var(--line);font-weight:var(--fw-strong);padding-top:4px}
 .cp-m{margin-top:6px;color:var(--muted);font-size:var(--fs-sm)}
 .cp-l{display:inline-block;margin-top:8px;font-size:var(--fs-sm)}
-.vpop .txf{display:flex;flex-direction:column;align-items:stretch;gap:2px;margin:0;font-size:var(--fs-ui)}
-.vpop .txf button{border:0;border-radius:6px;padding:4px 8px;text-align:left;display:flex;justify-content:space-between;align-items:center;background:none;color:var(--fg-2)}
-.vpop .txf button:hover{background:var(--hover)}
-.vpop .txf button[aria-pressed=true]{background:var(--surface-2);color:var(--fg);font-weight:var(--fw-strong)}
-.vpop .txf .txf-tm{margin:6px 0 0;border-top:1px solid var(--line);padding-top:6px;display:flex;flex-wrap:wrap;gap:2px;align-items:center}
-.vpop .txf .txf-tm .txf-l{flex-basis:100%;font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:var(--ls-caps);color:var(--muted)}
-.vpop .txf .txf-tm button{flex:1 1 auto;justify-content:center;text-align:center}
-.vpop .txf .txf-more{margin-top:6px;border-top:1px solid var(--line);padding-top:6px;display:flex;flex-wrap:wrap;gap:2px;align-items:center}
-.vpop .txf .txf-more button{flex:1 1 auto;justify-content:center;text-align:center;white-space:nowrap}
-.vpop .txf .txf-more a{font-size:var(--fs-sm)}
-.vpop .txf .txf-n{margin:4px 0 0;font-size:var(--fs-sm);color:var(--muted)}
 .vpop .kbd{opacity:.6}
 .shead-wrap .accpop:not(:empty){position:absolute;left:0;right:0;top:100%;z-index:29;background:var(--surface);border:1px solid var(--line-2);border-top:0;border-radius:0 0 10px 10px;box-shadow:var(--shadow-lg);padding:0 12px}
 /* ---- composer: the input, then one muted row of controls: model · attach · Send (quiet.css section 7 lays out the row) */
@@ -2494,15 +2477,8 @@ a:hover>.rp-ic,button:hover>.rp-ic,a.rx-open:hover::before,.rptr a:hover .ptr-k:
 .chpop[hidden]{display:none}
 .chpop.apop{min-width:min(92vw,360px);padding:8px 10px}
 .chpop-h{font-weight:600;font-size:.85em;padding:2px 4px 6px}
-.chpop.vpop button{all:unset;cursor:pointer;padding:6px 10px;border-radius:6px}
-.chpop.vpop button:hover,.chpop.vpop button[aria-pressed=true]{background:var(--line)}
 .chpop .kv{display:flex;justify-content:space-between;gap:12px;padding:3px 4px}
 @media (max-width:640px){.chpop{position:fixed;left:8px;right:8px;top:auto;bottom:8px;max-width:none}}
-/* transcript view filter (html[data-txf], set by app.js) */
-html[data-txf=msgs] .tx .entry:not(.user):not(.assistant):not(.hnotes){display:none}
-html[data-txf=notools] .tx .entry.tool,html[data-txf=notools] .tx .entry.folded{display:none}
-html[data-txf=nothink] .tx .entry.thinking{display:none}
-html[data-txf=errors] .tx .entry:not(.tool.err){display:none}
 
 /* report cards: inline first table, metrics, openable documents, label/confidence chips */
 .f-tab{margin-top:8px;max-width:100%;overflow-x:auto}.f-tab .ptable{margin:0;font-size:var(--fs-ui)}
@@ -3288,7 +3264,7 @@ html.co:has(.co-btn) .entry .citem:not(.res){display:none!important}
 .phd>.shead{flex-wrap:nowrap}
 .phd>.shead .sh-main{flex:1 1 auto;min-width:0;overflow:hidden}
 .phd>.shead .sh-main .rp-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.phd>.shead .sh-side{flex:0 1 auto;min-width:0;max-width:50%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.phd>.shead .sh-side{flex:0 1 auto;min-width:0;max-width:72%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
 .phd>.shead .sh-side>*{flex:0 0 auto;white-space:nowrap}
 .phd>.shead .chip.jobs{display:inline-flex;flex-direction:row;align-items:center;gap:3px;height:auto}
 }
