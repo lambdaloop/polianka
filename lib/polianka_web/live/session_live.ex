@@ -710,7 +710,7 @@ defmodule PoliankaWeb.SessionLive do
     end
   end
 
-  defp pend_ms, do: Application.get_env(:polianka, :pend_confirm_ms, 30_000)
+  defp pend_ms, do: Application.get_env(:polianka, :pend_confirm_ms, 8_000)
 
   defp pend_state(p), do: Map.get(p, :state, :sending)
 
@@ -972,7 +972,7 @@ defmodule PoliankaWeb.SessionLive do
         it ->
         st = cmd_state(socket, it) || :unconfirmed
         # still on its way (target restarting, queued behind a turn): keep checking so the bubble converges
-        if st in [:sending, :queued, :delivered, :restarting], do: Process.send_after(self(), {:pend_check, nid, idem}, 10_000)
+        if st in [:sending, :queued, :delivered, :restarting], do: Process.send_after(self(), {:pend_check, nid, idem}, min(pend_ms(), 5_000))
         {:noreply, put_pending(socket, %{idem: idem, state: st})}
       end
     else

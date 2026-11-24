@@ -1707,7 +1707,9 @@ defmodule Polianka.Session.Server do
   # per turn and text so a re-emit after restart dedups in core.
   defp user_event(d, msg) do
     text = Polianka.ContextRef.strip(msg_text(msg))
-    h = :crypto.hash(:sha256, [d.jsid || "", to_string(d.turns), text]) |> Base.encode16(case: :lower) |> binary_part(0, 16)
+    # H10: the command id keeps two identical texts sent in one turn as separate rows (a re-emit of the same command still dedups)
+    cid = if is_map(msg) and is_binary(msg["cmd_id"]), do: msg["cmd_id"], else: ""
+    h = :crypto.hash(:sha256, [d.jsid || "", to_string(d.turns), text, 0, cid]) |> Base.encode16(case: :lower) |> binary_part(0, 16)
     ev = %{"ev" => "user", "id" => "#{d.jsid}:user:#{h}", "session_id" => d.jsid, "text" => text}
     d = Map.put(d, :own_sent, Polianka.Tools.HumanInput.note_send(Map.get(d, :own_sent, []), text))
     actor = if is_map(msg), do: msg["actor"]
