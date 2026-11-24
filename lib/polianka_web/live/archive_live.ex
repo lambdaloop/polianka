@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.ArchiveLive do
   @moduledoc "/archive : archived topics with Restore (port of hub archive list)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
   alias PoliankaWeb.HomeLive.Pages
 
@@ -21,7 +22,7 @@ defmodule PoliankaWeb.ArchiveLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic]}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic}>
     <div id="archive">
       <div class="page-head"><div><h1>Archived topics</h1></div></div>
       <p :if={assigns[:load_error]} class="banner small" id="load-error">{assigns[:load_error]}</p>

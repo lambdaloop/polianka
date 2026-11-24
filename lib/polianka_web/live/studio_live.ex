@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.StudioLive do
   @moduledoc "/t/:tid/studio : the topic's studio-mode sessions (turns to compare), from Read.topic/1."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic, :tid]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
   alias PoliankaWeb.HomeLive.Pages
 
@@ -18,7 +19,7 @@ defmodule PoliankaWeb.StudioLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || assigns[:tid]}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
     <div id="studio">
       <div class="crumbs"><a href={"/t/#{@tid}"}>{Pages.topic_title(@topic, @tid)}</a> › studio</div>
       <h1>Studio</h1>

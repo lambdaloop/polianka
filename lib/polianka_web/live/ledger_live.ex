@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.LedgerLive do
   @moduledoc "/t/:tid/ledger : notes card, proposals with Confirm (port of ledger.html/_ledger_row.html)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic, :tid]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2]
   alias PoliankaWeb.HomeLive.Pages
 
@@ -110,7 +111,7 @@ defmodule PoliankaWeb.LedgerLive do
     assigns = assign(assigns, :groups, @groups)
 
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || assigns[:tid]}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
     <div id="ledger">
       <div class="page-head"><div><h1>Notes</h1>
         <div class="sub">The facts, agreements and rules your sessions work by. Sessions re-read this card; edit it and they follow.</div></div></div>

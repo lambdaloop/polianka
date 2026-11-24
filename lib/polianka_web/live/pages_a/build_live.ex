@@ -4,6 +4,7 @@ defmodule PoliankaWeb.PagesA.BuildLive do
   `_bs9_*` partials, row 17).
   """
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   import PoliankaWeb.HomeLive.Pages, only: [ago: 1]
   alias PoliankaWeb.PagesA.Common
   alias PoliankaWeb.Read.PagesA, as: R
@@ -28,7 +29,7 @@ defmodule PoliankaWeb.PagesA.BuildLive do
     assigns = assign(assigns, :d, assigns[:data] || @empty)
 
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || @tid}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
     <div class="topic-page pa-page" id="build-page">
       <div class="page-head"><h1>Build</h1><div class="sub"><a href={"/t/#{@tid}/overview"}>topic</a> · gates, worktrees, suggestions · root-made commits can be reverted here or from the <a href={"/t/#{@tid}/audit"}>activity log</a></div></div>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>

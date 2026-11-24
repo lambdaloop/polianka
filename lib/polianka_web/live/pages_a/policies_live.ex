@@ -5,6 +5,7 @@ defmodule PoliankaWeb.PagesA.PoliciesLive do
   Editing a session's access stays in the access editor on its session page (`/n/:nid`).
   """
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic]}
   import PoliankaWeb.HomeLive.Pages, only: [ago: 1]
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.PagesA.Common
@@ -28,7 +29,7 @@ defmodule PoliankaWeb.PagesA.PoliciesLive do
     assigns = assign(assigns, :d, assigns[:data] || %{policies: [], grants: [], sessions: []})
 
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || @tid}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
     <div class="topic-page pa-page" id="policies-page">
       <div class="page-head"><h1>Policies &amp; access</h1><div class="sub"><a href={"/t/#{@tid}/overview"}>topic</a> · <a href={"/t/#{@tid}/grants"}>grants</a> · <a href={"/t/#{@tid}/sandbox"}>sandbox</a></div></div>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>

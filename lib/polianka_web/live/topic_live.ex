@@ -1,6 +1,7 @@
 defmodule PoliankaWeb.TopicLive do
   @moduledoc "/t/:tid/overview (and /t/:tid without a manager) : topic head, sessions tree, feed of posts and results (streamed, paged)."
   use Phoenix.LiveView
+  on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic, :tid]}
   import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
   alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.TopicLive.{Overview, ThreadDesc, ThreadThemes, Threads}
@@ -25,7 +26,7 @@ defmodule PoliankaWeb.TopicLive do
 
     socket =
       socket
-      |> assign(tid: tid, load_error: nil, cursor: nil)
+      |> assign(tid: tid, load_error: nil, cursor: nil, ov_pending: false, folds: MapSet.new())
       |> stream_configure(:feed, dom_id: &"fi-#{g(&1, :id)}")
       |> stream(:feed, [])
       # the topic row and the first feed page are independent reads: run them side by side
@@ -108,6 +109,12 @@ defmodule PoliankaWeb.TopicLive do
       %{node: n} when is_binary(n) -> {:noreply, push_navigate(socket, to: "/n/#{n}/report")}
       _ -> {:noreply, socket}
     end
+  end
+
+  # A claim card ("c:<id>") or a thread's "+N more claims" fold ("m:<thread>") toggles; bodies render only while open.
+  def handle_event("fold", %{"k" => k}, socket) do
+    f = socket.assigns.folds
+    {:noreply, assign(socket, :folds, if(MapSet.member?(f, k), do: MapSet.delete(f, k), else: MapSet.put(f, k)))}
   end
 
   def handle_event("more", _, socket), do: {:noreply, load_feed(socket, socket.assigns.cursor)}
@@ -246,13 +253,17 @@ defmodule PoliankaWeb.TopicLive do
   end
 
   attr :it, :map, required: true
+  attr :open, :boolean, default: false
 
-  @doc "A thread's claim as one folded line (title, who, when); tapping it opens the full claim card."
+  @doc """
+  A thread's claim as one folded line (title, who, when); tapping it opens the full claim card.
+  The card is only rendered once opened (the "fold" event), so closed claims cost a summary line.
+  """
   def tcl(assigns) do
     ~H"""
-    <details class="ov-tcl" data-id={@it.id}>
-      <summary><span class="t">{@it.cl.title}</span><span class="s">{@it[:node_name]} · {ago(@it.at)}</span></summary>
-      <PoliankaWeb.ReportLive.Components.crow it={@it} />
+    <details class="ov-tcl" data-id={@it.id} open={@open}>
+      <summary phx-click="fold" phx-value-k={"c:" <> to_string(@it.id)}><span class="t">{@it.cl.title}</span><span class="s">{@it[:node_name]} · {ago(@it.at)}</span></summary>
+      <PoliankaWeb.ReportLive.Components.crow :if={@open} it={@it} />
     </details>
     """
   end
@@ -388,15 +399,15 @@ defmodule PoliankaWeb.TopicLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <PoliankaWeb.Layouts.app side={assigns[:side]} cur_topic={assigns[:cur_topic] || assigns[:tid]}>
+    <PoliankaWeb.Layouts.app side={@side} cur_topic={@cur_topic || @tid}>
     <div class="topic-page" id="topic">
-      <PoliankaWeb.SessionLive.shead :if={g(@topic, :manager)} s={Map.merge(%{"is_root" => true, "name" => title(@topic, @tid)}, Map.new(manager_row(@topic) || %{}, fn {k, v} -> {to_string(k), v} end))} nid={g(@topic, :manager)} tid={@tid} tname={title(@topic, @tid)} root={true} online={assigns[:online] == true}
+      <PoliankaWeb.SessionLive.shead :if={g(@topic, :manager)} s={Map.merge(%{"is_root" => true, "name" => title(@topic, @tid)}, Map.new(manager_row(@topic) || %{}, fn {k, v} -> {to_string(k), v} end))} nid={g(@topic, :manager)} tid={@tid} tname={title(@topic, @tid)} root={true} online={@online == true}
         tabs={PoliankaWeb.SessionLive.sess_tabs(true, @tid, g(@topic, :manager), true, :overview)} />
-      <div class="ov-pills small"><.head_pills t={g(@topic, :topic) || %{}} online={assigns[:online] == true} manager={manager_row(@topic)} stale={assigns[:stale]} /></div>
+      <div class="ov-pills small"><.head_pills t={g(@topic, :topic) || %{}} online={@online == true} manager={manager_row(@topic)} stale={@stale} /></div>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
-      <p :if={assigns[:flash_msg]} class="small" id="flash-msg">{@flash_msg}</p>
-      <p :if={!@ov && assigns[:ov_pending]} class="small muted" id="ov-loading">Loading threads…</p>
-      <section :if={ths = (@ov || !assigns[:ov_pending]) && threads_of(@ov, @topic)} class="ov-threads tc-a" id="threads" aria-label="Threads">
+      <p :if={@flash_msg} class="small" id="flash-msg">{@flash_msg}</p>
+      <p :if={!@ov && @ov_pending} class="small muted" id="ov-loading">Loading threads…</p>
+      <section :if={ths = (@ov || !@ov_pending) && threads_of(@ov, @topic)} class="ov-threads tc-a" id="threads" aria-label="Threads">
         <div class="ov-sec">Threads <span>· last change first</span></div>
         <div :for={th <- moving(ths)} class={["ov-th", th.answer && "key"]} data-key={th.id} style={"--h:#{:erlang.phash2(th.name, 12) * 30}"}>
           <div class="tt"><a class="nm" href={"/n/#{th[:link] || th.id}/report"}>{th.name}</a><span class="s">{ago(th.at)}</span></div>
@@ -409,8 +420,8 @@ defmodule PoliankaWeb.TopicLive do
           </div>
           <div :if={(th[:claims] || []) != []} class="ov-tcls">
             <div class="h">Claims · {length(th.claims)}</div>
-            <.tcl :for={it <- Enum.take(th.claims, 5)} it={it} />
-            <details :if={length(th.claims) > 5} class="ov-tmore"><summary>+{length(th.claims) - 5} more claims</summary><.tcl :for={it <- Enum.drop(th.claims, 5)} it={it} /></details>
+            <.tcl :for={it <- Enum.take(th.claims, 5)} it={it} open={MapSet.member?(@folds, "c:" <> to_string(it.id))} />
+            <details :if={length(th.claims) > 5} class="ov-tmore" open={MapSet.member?(@folds, "m:" <> to_string(th.id))}><summary phx-click="fold" phx-value-k={"m:" <> to_string(th.id)}>+{length(th.claims) - 5} more claims</summary><.tcl :for={it <- MapSet.member?(@folds, "m:" <> to_string(th.id)) && Enum.drop(th.claims, 5) || []} it={it} open={MapSet.member?(@folds, "c:" <> to_string(it.id))} /></details>
           </div>
         </div>
         <details :if={(q = quiet(ths)) != []} class="ov-fold" id="ov-quiet">
