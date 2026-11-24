@@ -303,7 +303,10 @@ defmodule Polianka.Core.ToolHandler.Tools do
       root?(ctx) -> {:error, "hub_access_request: the manager's access is fixed (read-only): delegate the work to a session"}
       why == "" -> {:error, "hub_access_request: why: one line on why the task needs it"}
       is_map(a["add"]) and Enum.any?(~w(upload publish data_delete), &Map.has_key?(a["add"], &1)) ->
-        {:error, "hub_access_request: standing grants (upload / publish / data_delete) are not available on this host yet; ask Lili in your report instead"}
+        {:error, "hub_access_request: upload / publish / data_delete are not sandbox access: run the exact command through hub_run_approved (class upload, publish or data_delete); Lili approves it there, or proposes a standing grant on that card"}
+      (unknown = unknown_access_keys(a)) != [] ->
+        {:error, "hub_access_request: #{Enum.join(unknown, ", ")} cannot be granted as sandbox access, nothing was requested. " <>
+                   "Expressible: write, data_write, commit, network, jobs, job_hosts. " <> unknown_routes(unknown)}
       true ->
         cur = current_access(me)
         name = me["name"] || ctx.session
@@ -1371,6 +1374,26 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
     %{"write" => strs(src["write"]), "data_write" => strs(src["data_write"]), "job_hosts" => strs(src["job_hosts"]),
       "commit" => src["commit"] == true, "jobs" => src["jobs"] == true, "network" => if(Map.has_key?(@net_rank, net), do: net)}
+  end
+
+  @access_keys ~w(write data_write commit network jobs job_hosts)
+  @wrapper_keys ~w(access add why meanwhile session node intent reason)
+  # keys a request names that no sandbox dimension expresses (delete, ssh, a path to unmask...):
+  # silently dropping them made the request look covered ("Already allowed", access-v2-fix shape 6)
+  defp unknown_access_keys(a) do
+    flat = for {k, _} <- a, k not in @wrapper_keys, do: k
+    nested = for k <- ["access", "add"], is_map(a[k]), {kk, _} <- a[k], do: kk
+    Enum.uniq(flat ++ nested) -- @access_keys
+  end
+
+  defp unknown_routes(keys) do
+    hints = [
+      {~w(delete rm data_delete), "Deleting files: hub_run_approved with class data_delete."},
+      {~w(ssh bjobs bsub cluster lsf), "Cluster jobs and ssh: hub_run_approved with class jobs (the allowlisted jobs route); ~/.ssh stays masked in the sandbox."},
+      {~w(upload publish push), "Push/upload: hub_run_approved with class publish or upload."}
+    ]
+    t = for {ks, h} <- hints, Enum.any?(keys, fn k -> Enum.any?(ks, &String.contains?(String.downcase(k), &1)) end), do: h
+    Enum.join(if(t == [], do: ["Ask Lili in a hub_ask if you need it."], else: t), " ")
   end
 
   defp strs(x), do: x |> List.wrap() |> Enum.filter(&(is_binary(&1) and String.trim(&1) != "")) |> Enum.uniq()
