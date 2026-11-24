@@ -404,8 +404,21 @@ defmodule PoliankaWeb.Read do
          worktrees: rep_rows(tid, "worktrees", t),
          reports: rep_rows(tid, "reports", t),
          blocks: rep_rows(tid, "report_blocks", t) |> Enum.filter(&(&1["kind"] == "now")),
-         ledger: rep_rows(tid, "ledger_entries", t) |> Enum.filter(&(&1["type"] in ~w(agreement assumption)))
+         ledger: rep_rows(tid, "ledger_entries", t) |> Enum.filter(&(&1["type"] in ~w(agreement assumption))),
+         spawns: spawns(tid, t)
        }}
+    end
+  end
+
+  # Session id -> %{"task", "thread"} from the topic's spawn events (session rows carry no task text).
+  defp spawns(tid, t) do
+    sql =
+      "SELECT json_extract(payload, '$.session.id'), json_extract(payload, '$.spawn.task'), " <>
+        "json_extract(payload, '$.spawn.thread') FROM events WHERE type = 'session.spawned' AND topic = ?1"
+
+    case q(sql, [tid], t) do
+      {:ok, rows} -> for [id, task, th] <- rows, is_binary(id), into: %{}, do: {id, %{"task" => task, "thread" => th}}
+      _ -> %{}
     end
   end
 

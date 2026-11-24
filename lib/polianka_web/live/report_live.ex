@@ -196,7 +196,7 @@ defmodule PoliankaWeb.ReportLive do
     <div class="rp-wrap" id="rp" data-node={@nid} data-rev={(@m && @m.rev) || 0} data-depth={@depth}>
     <div class="rp-grid solo">
     <article class="rp-doc" aria-label="Report">
-    <nav class="rp-nav small" aria-label="Report navigation"><a href={"/t/#{@tid}"}>← Topic</a><span class="rp-pos"> · {@nav.i} of {@nav.n}</span><a :if={@nav.prev} class="rp-pn" href={"/n/#{@nav.prev}/report"} title="previous report" aria-label="previous report">‹</a><span :if={!@nav.prev} class="rp-pn off" aria-hidden="true">‹</span><a :if={@nav.next} class="rp-pn" href={"/n/#{@nav.next}/report"} title="next report" aria-label="next report">›</a><span :if={!@nav.next} class="rp-pn off" aria-hidden="true">›</span><span class="grow"></span><a href={"/n/#{@nid}"}>chat</a></nav>
+    <nav class="rp-nav small" aria-label="Report navigation"><a href={"/t/#{@tid}"}>← Topic</a><span class="rp-pos"> · {@nav.i} of {@nav.n}</span><a :if={@nav.prev} class="rp-pn" href={"/n/#{@nav.prev}/report"} title="previous report" aria-label="previous report">‹</a><span :if={!@nav.prev} class="rp-pn off" aria-hidden="true">‹</span><a :if={@nav.next} class="rp-pn" href={"/n/#{@nav.next}/report"} title="next report" aria-label="next report">›</a><span :if={!@nav.next} class="rp-pn off" aria-hidden="true">›</span></nav>
     <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
     <.body report_raw={@report} tab={@tab} tname={@tname} m={@m} hist={@hist} tid={@tid} needs_error={@needs_error} s={@s} name={@name} nid={@nid} view={@view} filter={@filter} cap={@cap} depth={@depth} drawer={@drawer} ev={@ev} exp={@exp} rowsopen={@rows} figs_all={@figs_all} />
     </article>
@@ -222,7 +222,7 @@ defmodule PoliankaWeb.ReportLive do
 
   defp body(%{m: nil} = assigns) do
     ~H"""
-    <div id="rp-body"><h1 class="rp-title">{@name}</h1><p class="rp-meta muted">No report yet · it starts with the session’s first turn · <a href={"/n/#{@nid}"}>transcript</a></p></div>
+    <div id="rp-body"><nav class="rp-tabs sess-tabs" aria-label="Session views"><a href={"/n/#{@nid}"} id="sess-tab-chat">Chat</a><a class="on" id="rp-tab-research">Research</a></nav><h1 class="rp-title">{@name}</h1><p class="rp-meta muted">No report yet · it starts with the session’s first turn · <a href={"/n/#{@nid}"}>transcript</a></p></div>
     """
   end
 
@@ -241,14 +241,15 @@ defmodule PoliankaWeb.ReportLive do
 
     ~H"""
     <div id="rp-body" data-rp-rev={@m.rev}>
+    <nav class="rp-tabs sess-tabs" role="tablist" aria-label="Session views">
+    <a href={"/n/#{@nid}"} id="sess-tab-chat">Chat</a>
+    <button :for={{t, l, n} <- [{"research", "Research", @n_cl > 0 && plural(@n_cl, "claim")}, {"dev", "Development", @n_cm > 0 && plural(@n_cm, "commit")}]} :if={t == "research" or @has_dev} type="button" role="tab" id={"rp-tab-#{t}"} class={@tab == t && "on"} aria-selected={to_string(@tab == t)} phx-click="tab" phx-value-t={t}>{l}<span :if={n} class="n">{n}</span></button>
+    </nav>
     <p class="rp-crumb">{@tname}{if @m.mode, do: " · #{@m.mode}"}</p>
     <h1 class="rp-title">{@m.title}</h1>
     <p class="rp-state"><b class={"rp-st st-#{@st}"} title={st_label(@st)}>{@m.state}</b>{if @m.subtitle && !@m.fallback && String.trim(@m.subtitle) != String.trim(to_string(@m.title)), do: @m.subtitle}</p>
     <p class="rp-meta rp-asked"><span :if={@m[:task]}>Asked{if Model.et(@m.task.at), do: " #{Model.et(@m.task.at)}"}: <span class="rp-task">{@m.task.text}</span> · </span><span :if={Model.et(@m.as_of)}>as of <time datetime={@m.as_of}>{Model.et(@m.as_of)} ET</time> · </span>{if !@m.fallback, do: "v#{@m.rev}"}{if @m.confidence, do: " · confidence #{@m.confidence}"}<%= if @m.n_revs > 1 do %> · <button type="button" class="rp-link" phx-click="hist" aria-expanded={to_string(@hist != nil)}>history</button><% end %></p>
     <.history :if={@hist} h={Model.rev_model(@m.revisions, @hist)} />
-    <nav :if={@tabs} class="rp-tabs" role="tablist" aria-label="Report views">
-    <button :for={{t, l, n} <- [{"research", "Research", @n_cl > 0 && plural(@n_cl, "claim")}, {"dev", "Development", @n_cm > 0 && plural(@n_cm, "commit")}]} :if={t == "research" or @has_dev} type="button" role="tab" id={"rp-tab-#{t}"} class={@tab == t && "on"} aria-selected={to_string(@tab == t)} phx-click="tab" phx-value-t={t}>{l}<span :if={n} class="n">{n}</span></button>
-    </nav>
     <%= if @tab == "dev" do %>
     <.dev commits={@m.commits} checks={Map.get(@m, :checks, [])} done_when={Map.get(@m, :done_when, [])} access_now={Map.get(@m, :access_now)} change={@m[:change] || (@m.mode == "build" && @m.result) || nil} why={@m[:why]} risks={@m[:risks] || []} follow={@m[:follow] || []} />
     <% end %>

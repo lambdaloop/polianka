@@ -7,7 +7,14 @@ defmodule PoliankaWeb.TopicLive.Overview do
   alias PoliankaWeb.ReportLive.{Git, Model}
 
   def build(raw) do
-    sessions = Enum.filter(raw[:sessions] || [], &is_map/1)
+    sp = raw[:spawns] || %{}
+
+    sessions =
+      for s <- raw[:sessions] || [], is_map(s) do
+        x = sp[s["id"]] || %{}
+        s |> Map.put_new("thread", x["thread"])
+        |> Map.update("task_excerpt", x["task"], &(if &1 in [nil, ""], do: x["task"], else: &1))
+      end
     names = Map.new(sessions, &{&1["id"], PoliankaWeb.TopicLive.Threads.name(&1)})
 
     claims =
@@ -40,10 +47,31 @@ defmodule PoliankaWeb.TopicLive.Overview do
       |> Enum.reduce(%{}, fn c, acc -> Map.put_new(acc, c.node, %{id: c.id, text: c.takeaway}) end)
 
     last = Map.new(stats, fn {id, st} -> {id, st.last} end) |> Map.reject(fn {_, v} -> is_nil(v) end)
-    threads = PoliankaWeb.TopicLive.Threads.build(sessions, raw[:manager], last, answer)
+    threads =
+      PoliankaWeb.TopicLive.Threads.build(sessions, raw[:manager], last, answer)
+      |> Enum.map(&Map.put(&1, :chips, chips(&1.sessions, dws)))
 
     %{stats: stats, claims: claims, decisions: decisions(raw[:ledger] || [], names), stale: stale, threads: threads,
       waits: waits(raw[:inbox] || [], names)}
+  end
+
+  @doc """
+  Pipeline chips of a thread: the done-when items of its newest session that has any, `:on` when done,
+  `:now` for the first open one, `:todo` after it.
+  """
+  def chips(sessions, dws) do
+    dw = Enum.find_value(sessions, fn s -> case Enum.reject(Map.get(dws, s["id"], []), &(&1["state"] == "dropped")) do [] -> nil; l -> l end end) || []
+    {cs, _} =
+      Enum.map_reduce(dw, false, fn d, seen ->
+        t = d["text"] |> to_string() |> String.split(~r/[.;:(]/, parts: 2) |> hd() |> String.trim()
+        t = if String.length(t) > 28, do: String.slice(t, 0, 27) <> "…", else: t
+        cond do
+          d["state"] == "done" -> {%{text: t, st: :on}, seen}
+          not seen -> {%{text: t, st: :now}, true}
+          true -> {%{text: t, st: :todo}, seen}
+        end
+      end)
+    cs
   end
 
   @doc """

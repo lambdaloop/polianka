@@ -109,7 +109,7 @@
     var k = ev.key;
     if (k === '?') { help(); ev.preventDefault(); return; }
     if (k === 'm' || k === 'M') { var c = document.querySelector('.composer textarea'); if (c) { c.focus(); ev.preventDefault(); } return; }
-    if (k === 'r' || k === 'R') { var a = document.querySelector('a.rep-btn[href]'); if (a) { a.click(); ev.preventDefault(); } return; }
+    if (k === 'r' || k === 'R') { var a = document.querySelector('#sess-tab-report'); if (a) { a.click(); ev.preventDefault(); } return; }
     var l = list();
     if (l && timelineKey(ev, l)) ev.preventDefault();
   });

@@ -141,7 +141,6 @@ defmodule PoliankaWeb.TopicLive do
           <span class="ht-name">{g(s, :title) || g(s, :name) || g(s, :id)}</span>
         </a>
         <span :if={st = @stats[g(s, :id)]} class="ht-stat small muted">{Overview.line(st)}<span :if={st.last}>{if Overview.line(st) != "", do: " · "}{ago(st.last)}</span></span>
-        <a class="small" href={"/n/#{g(s, :id)}/report"}>report</a>
       </div>
       <div class="ht-kids" role="group" :if={kids != []}><.tree_nodes nodes={kids} manager={@manager} stats={@stats} /></div>
     </div>
@@ -377,6 +376,7 @@ defmodule PoliankaWeb.TopicLive do
         <div :for={th <- moving(ths)} class={["ov-th", th.answer && "key"]} data-key={th.id}>
           <div class="tt"><a class="nm" href={"/n/#{th.id}/report"}>{th.name}</a><span class="s">{ago(th.at)}</span></div>
           <a :if={th.answer} class="ans" href={"/r/#{th.answer.id}"}>{th.answer.text}</a>
+          <div :if={(th[:chips] || []) != []} class="pl"><span :for={c <- th.chips} class={["c", c.st == :on && "on", c.st == :now && "now"]}>{if c.st == :now, do: "next: ", else: ""}{c.text}</span></div>
           <div class="ss">
             <a :for={s <- active(th.sessions)} href={"/n/#{g(s, :id)}"}><span class={"dot #{g(s, :status)}"} aria-hidden="true"></span>{Threads.name(s)} · <span class={"w-" <> (state_word(g(s, :status)) |> String.downcase() |> String.replace(" ", "-"))}>{state_word(g(s, :status))}</span> · {ago(g(s, :last_activity_at) || g(s, :created_at))}</a>
             <div :if={(d = done(th.sessions)) != []} class="g">{length(d)} earlier: {Enum.map_join(Enum.take(d, 4), ", ", &Threads.name/1)}{if length(d) > 4, do: ", …"}</div>
