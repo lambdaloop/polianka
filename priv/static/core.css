@@ -3034,6 +3034,10 @@ details.mdx.inl{background:transparent}details.mdx.inl .mdx-preview{display:none
   :is(.qchat,.sessmain) .composer .box .bar .modelsel>summary{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   :is(.qchat,.sessmain) .composer .box .bar .cmode{flex:none;margin-left:auto}
   :is(.qchat,.sessmain) .composer .box .bar .attach{flex:none}
+  /* context usage keeps its bar + percent (never squeezed to 0 by Stop / Steer); the model picker gives way */
+  :is(.qchat,.sessmain) .composer .box .bar .ctxu{flex:none;gap:4px}
+  :is(.qchat,.sessmain) .composer .box .bar .ctxu .ctxu-p{display:inline}
+  :is(.qchat,.sessmain) .composer .box .bar .ctxu .ctxu-b{width:24px}
 }
 
 /* composer, design B look (report-design-rethink/composer): rounded box, plain model chip, 8px buttons, text Stop, dashed queued chip */
