@@ -1610,6 +1610,19 @@ defmodule Polianka.Core.ToolHandler.Tools do
       "posts" => posts, "asks" => asks, "actions" => actions, "commits" => commits}
   end
 
+  # A done-when item is a bare string, a legacy [text, done] pair or an item map {text, need, state, ...};
+  # the done report must render all of them (to_string/1 on a map raised Protocol.UndefinedError).
+  @doc false
+  def done_when_json(item) do
+    g = Report.goal_item(item)
+    base = %{"text" => g["text"], "done" => g["state"] == "done"}
+    if is_map(item), do: Map.merge(Map.take(g, ~w(need note evidence)), Map.put(base, "state", g["state"])), else: base
+  end
+
+  defp item_text(%{"text" => t}), do: to_string(t)
+  defp item_text(x) when is_map(x) or is_list(x), do: JSON.encode!(x)
+  defp item_text(x), do: to_string(x)
+
   @doc "report.json derived from the living report at done (reports.ts derive; schema polianka.report/<role>/1)."
   def derive_report(ctx, sid, role, fallback) do
     row = Db.get(ctx.proj, "reports", sid)
@@ -1625,16 +1638,16 @@ defmodule Polianka.Core.ToolHandler.Tools do
       "takeaway" => if(not blank?(result), do: result, else: if(fb != "", do: fb, else: "(no result line)")),
       "found" => claims |> Enum.reject(&(&1["label"] == "speculative")) |> Enum.map(&%{"claim" => &1["text"], "label" => &1["label"], "confidence" => &1["confidence"], "evidence" => &1["evidence"] || [], "result" => &1["result"]}),
       "ruled_out" => claims |> Enum.filter(&Regex.match?(~r/^(ruled out|not |no )/i, to_string(&1["text"]))) |> Enum.map(& &1["text"]),
-      "next" => (if(now && now["next"], do: [now["next"]], else: [])) ++ Enum.map(items.("notdone"), &to_string/1),
+      "next" => (if(now && now["next"], do: [now["next"]], else: [])) ++ Enum.map(items.("notdone"), &item_text/1),
       "result_ids" => Enum.uniq(Enum.filter(Enum.map(claims, & &1["result"]), & &1) ++ session_result_ids(ctx, sid)),
-      "done_when" => Enum.map(List.wrap(now && now["done_when"]), fn [t, d | _] -> %{"text" => t, "done" => d == true}; t -> %{"text" => to_string(t), "done" => false} end)
+      "done_when" => Enum.map(List.wrap(now && now["done_when"]), &done_when_json/1)
     }
     rj = if is_list(doc && doc["pin"]) and doc["pin"] != [], do: Map.put(rj, "pin", doc["pin"]), else: rj
     rj = Map.put(rj, "outputs", outputs_of(ctx, sid))
     rj =
       if role in ~w(builder worker operator) do
         commits = items.("commits") |> Enum.map(fn %{"sha" => s} -> s; s when is_binary(s) -> s; _ -> nil end) |> Enum.reject(&is_nil/1) |> Enum.uniq()
-        Map.merge(rj, %{"commits" => commits, "not_done" => Enum.map(items.("notdone"), &to_string/1)})
+        Map.merge(rj, %{"commits" => commits, "not_done" => Enum.map(items.("notdone"), &item_text/1)})
       else
         rj
       end
