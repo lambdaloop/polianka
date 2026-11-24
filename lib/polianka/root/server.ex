@@ -327,7 +327,7 @@ defmodule Polianka.Root.Server do
     # TS redeliverMs. An accepted batch sits in the session's persisted follow-up queue while we watch
     # the session: it is confirmed by the turn that took it or re-sent when the session dies, not here.
     watched? = st.sub != nil
-    {stale, _keep} = Enum.split_with(st.q.inflight, &(t - (Polianka.Root.Text.parse_iso_ms(&1["sent_at"]) || 0) > st.q.redeliver_ms and not in_task?(st, &1["id"]) and not (watched? and &1["accepted"])))
+    {stale, _keep} = Enum.split_with(st.q.inflight, &(t - (Polianka.Root.Text.parse_iso_ms(&1["sent_at"]) || 0) > st.q.redeliver_ms and not in_task?(st, &1["id"]) and not &1["accepted"]))
     st = Enum.reduce(stale, st, &unsend(&2, &1["id"]))
     st = overdue(st)
     st = proposal_sweep(st)
@@ -348,9 +348,11 @@ defmodule Polianka.Root.Server do
 
   # the manager session process died: what it accepted but had not consumed is lost with it
   def handle_info({:DOWN, ref, :process, _, reason}, %State{sub_ref: ref} = st) do
-    Logger.warning("root #{st.topic}: manager session down (#{inspect(reason, limit: 5)}); unconsumed messages go again")
+    # D3: what the session accepted is in its persisted queue (or already in jcode's history); sending it
+    # again made the manager see each batch twice. It stays in flight until a turn settles it.
+    Logger.warning("root #{st.topic}: manager session down (#{inspect(reason, limit: 5)}); accepted messages stay with its saved queue")
     Process.send_after(self(), :resubscribe, st.o[:retry_ms] || @retry_ms)
-    {:noreply, %{st | sub: nil, sub_ref: nil} |> unsend_accepted() |> retry()}
+    {:noreply, %{st | sub: nil, sub_ref: nil} |> retry()}
   end
 
   def handle_info(:auto_resume, st) do
