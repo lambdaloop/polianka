@@ -26,10 +26,13 @@ defmodule PoliankaWeb.TopicLive do
     socket =
       socket
       |> assign(tid: tid, load_error: nil, cursor: nil)
-      |> Pages.assign_read(:topic, :topic, [tid], %{})
       |> stream_configure(:feed, dom_id: &"fi-#{g(&1, :id)}")
       |> stream(:feed, [])
-      |> load_feed(nil)
+      # the topic row and the first feed page are independent reads: run them side by side
+      |> then(fn s ->
+        feed = Task.async(fn -> Pages.read(:feed, [tid, [before: nil, limit: @page]]) end)
+        s |> Pages.assign_read(:topic, :topic, [tid], %{}) |> put_feed(Task.await(feed, 15_000))
+      end)
       |> assign(ov: nil)
       |> load_ov()
 
@@ -63,8 +66,10 @@ defmodule PoliankaWeb.TopicLive do
   def handle_async(:ov, {:ok, ov}, socket) when is_map(ov), do: {:noreply, assign(socket, :ov, ov)}
   def handle_async(:ov, _, socket), do: {:noreply, socket}
 
-  defp load_feed(socket, before) do
-    case Pages.read(:feed, [socket.assigns.tid, [before: before, limit: @page]]) do
+  defp load_feed(socket, before), do: put_feed(socket, Pages.read(:feed, [socket.assigns.tid, [before: before, limit: @page]]))
+
+  defp put_feed(socket, res) do
+    case res do
       {:ok, %{} = page} ->
         items = g(page, :items) || g(page, :entries) || []
         socket |> stream(:feed, items, at: -1) |> assign(:cursor, g(page, :cursor))

@@ -157,7 +157,8 @@ defmodule PoliankaWeb.SessionLive do
         topic: if(tid, do: fn -> slim_topic(memo({:topic, tid}, fn -> Data.read(:topic, [tid]) end)) end, else: no),
         watches: if(tid && not late?, do: fn -> own_watches(Data.read(:watches, [tid]), nid) end, else: no),
         page: fn -> Data.read(:transcript, [nid, [before: nil, limit: @first]]) end,
-        asks: fn -> Data.read(:open_asks, [nid]) end,
+        # a root page reads its topic-wide asks right after paint (apply_asks), so it skips them here
+        asks: if(root, do: fn -> {:ok, []} end, else: fn -> Data.read(:open_asks, [nid]) end),
         cards: fn -> memo({:cards, nid}, fn -> PoliankaWeb.Read.Timeline.cards(nid, tid, root) end) end,
         report: if(tid && not root && not late?, do: fn -> report?(tid, nid) end, else: fn -> false end),
         task: fn -> Data.read(:spawn_task, [nid]) end,
@@ -235,12 +236,23 @@ defmodule PoliankaWeb.SessionLive do
   defp placeholder(_), do: {:error, :timeout}
 
   # short-lived memo for the two slowest mount reads (topic row, inline cards); live events refresh them anyway
-  defp memo(key, f) do
+  @doc false
+  def memo(key, f) do
     now = System.monotonic_time(:millisecond)
 
     case snap_on?() && :ets.lookup(@cache, {:memo, key}) do
-      [{_, at, v}] when now - at < 5_000 ->
-        if now - at > 1_000, do: Task.start(fn -> :ets.insert(@cache, {{:memo, key}, System.monotonic_time(:millisecond), f.()}) end)
+      # stale-while-revalidate: a cached value (up to 30 min old) paints at once and is refreshed in the
+      # background; the connected page re-reads the live value right after paint (root_asks / post_cards)
+      [{_, at, v}] when now - at < 1_800_000 ->
+        if now - at > 1_000 and :ets.insert_new(@cache, {{:memo_busy, key}, now}) do
+          Task.start(fn ->
+            try do
+              :ets.insert(@cache, {{:memo, key}, System.monotonic_time(:millisecond), f.()})
+            after
+              :ets.delete(@cache, {:memo_busy, key})
+            end
+          end)
+        end
         v
 
       _ ->
@@ -532,8 +544,18 @@ defmodule PoliankaWeb.SessionLive do
 
       truthy(g(socket.assigns.node, :is_root)) and connected?(socket) -> load_asks(socket)
       truthy(g(socket.assigns.node, :is_root)) -> socket
-      match?({:ok, l} when is_list(l), res) -> assign(socket, asks: elem(res, 1))
-      true -> socket
+      match?({:ok, l} when is_list(l), res) -> socket |> assign(asks: elem(res, 1)) |> post_cards()
+      true -> post_cards(socket)
+    end
+  end
+
+  # the mount painted memo'd (possibly stale) cards; re-read them off the LiveView process after paint
+  defp post_cards(socket) do
+    if connected?(socket) do
+      {nid, tid} = {socket.assigns.nid, topic_id(socket.assigns.node)}
+      start_async(socket, :post_cards, fn -> PoliankaWeb.Read.Timeline.cards(nid, tid, false) end)
+    else
+      socket
     end
   end
 
@@ -550,8 +572,10 @@ defmodule PoliankaWeb.SessionLive do
   # new or changed inline cards: same dom id updates in place, a new one lands at the bottom (it is the newest).
   # Cards older than the loaded transcript window stay out (they come in with "load older"), except open asks:
   # those must stay answerable, so an old open ask is shown at the bottom.
-  defp load_cards(socket, root) do
-    cards = PoliankaWeb.Read.Timeline.cards(socket.assigns.nid, topic_id(socket.assigns.node), root)
+  defp load_cards(socket, root),
+    do: merge_cards(socket, PoliankaWeb.Read.Timeline.cards(socket.assigns.nid, topic_id(socket.assigns.node), root))
+
+  defp merge_cards(socket, cards) do
     old = MapSet.new(socket.assigns.cards)
     lo = socket.assigns.card_lo
 
@@ -1490,4 +1514,9 @@ defmodule PoliankaWeb.SessionLive do
         socket
     end
   end
+
+  @impl true
+  def handle_async(:post_cards, {:ok, cards}, socket) when is_list(cards), do: {:noreply, merge_cards(socket, cards)}
+  def handle_async(:post_cards, _, socket), do: {:noreply, socket}
+
 end
