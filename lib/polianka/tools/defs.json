@@ -1105,7 +1105,7 @@
      },
      "model": {
       "type": "string",
-      "description": "e.g. haiku, sonnet, provider/id[:thinking]; default: the mode's default, else yours"
+      "description": "e.g. haiku, sonnet, provider/id[:thinking]; default: Haiku 5.5 xhigh (the jcode config default), not your own model"
      },
      "thinking": {
       "type": "string",
