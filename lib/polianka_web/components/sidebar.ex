@@ -703,8 +703,8 @@ defmodule PoliankaWeb.Sidebar do
       <input id="topq" name="q" type="search" placeholder="Search" autocomplete="off" aria-label="Search" />
     </form>
     <div id="side-tree" class="sb-tree" role="tree" aria-label="Topics and sessions" phx-hook="SideTree">
-      <div class="sb-av" id="side-active">
-        <button type="button" class="av-h" id="side-active-btn" aria-expanded="true" aria-controls="side-active-list" title="Everything working, waiting on you or not looked at yet">
+      <div class="sb-av closed" id="side-active">
+        <button type="button" class="av-h" id="side-active-btn" aria-expanded="false" aria-controls="side-active-list" title="Everything working, waiting on you or not looked at yet">
           <.icon name="chev" class="av-chev" /><span class="av-t">Active</span>
           <span class="av-sum">
             <span :if={elem(@cnt, 0) > 0} class="k-ask" title="waiting on you"><i class="kd"></i><b class="cn">{elem(@cnt, 0)}</b></span>
