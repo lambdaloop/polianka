@@ -12,7 +12,13 @@ defmodule Polianka.Edge.RuntimeTest do
     def request(id, body), do: note({:request, id, body})
     def resume(id), do: note({:resume, id})
     def note_human(id, text), do: note({:note_human, id, text})
-    def info(id), do: (note({:info, id}); %{status: :persistent_term.get({__MODULE__, :status}, :working), background: :persistent_term.get({__MODULE__, :bg}, [])})
+    def info(id) do
+      note({:info, id})
+      case :persistent_term.get({__MODULE__, :status}, :working) do
+        :slow -> exit({:timeout, {GenServer, :call, [id, :info, 5000]}})
+        st -> %{status: st, background: :persistent_term.get({__MODULE__, :bg}, [])}
+      end
+    end
     defp note(m), do: (send(:persistent_term.get({__MODULE__, :test}), {:fake, m}); :ok)
   end
 
@@ -1125,6 +1131,33 @@ defmodule Polianka.Edge.RuntimeTest do
       GenServer.cast(rt, {:host_relaunch_root, "m1", "action deploy"})
       assert_receive {:start, _}, 1000
       refute_receive {:reap, _}, 100
+    end
+
+    test "a manager that is only slow to answer info is not stopped; it is relaunched after many slow looks", c do
+      :persistent_term.put({FakeSession, :status}, :slow)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      {_, rt} = start(c, root_watch_ms: 10, mgr_backoff_ms: [10], mgr_slow_looks: 8)
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      # at least 5 looks go by (each logs an :info call) and the busy manager is left alone
+      for _ <- 1..5, do: assert_receive({:fake, {:info, "m1"}}, 1000)
+      refute_receive {:stop, "m1"}, 20
+      refute_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched"}}, 20
+      # a manager that stays unresponsive for the whole budget of looks is finally relaunched
+      assert_receive {:stop, "m1"}, 2000
+      assert_receive {:pub, "m1", "t1", %{"type" => "topic.relaunched", "payload" => %{"why" => "unresponsive"}}}, 1000
+    end
+
+    test "a manager that answers again after some slow looks is never stopped", c do
+      :persistent_term.put({FakeSession, :status}, :slow)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      {_, rt} = start(c, root_watch_ms: 10, mgr_backoff_ms: [10], mgr_slow_looks: 1000)
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      for _ <- 1..3, do: assert_receive({:fake, {:info, "m1"}}, 1000)
+      :persistent_term.put({FakeSession, :status}, :idle)
+      for _ <- 1..3, do: assert_receive({:fake, {:info, "m1"}}, 1000)
+      refute_receive {:stop, "m1"}, 50
     end
 
     test "a root gone past stale_after emits one topic.stale no_root row (R11)", c do

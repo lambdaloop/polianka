@@ -154,4 +154,23 @@ defmodule Polianka.WorktreesTest do
     # the take re-read the tip: the pool moves forward to it
     assert Enum.find_value(1..200, fn _ -> Worktrees.status(repo).tip == new || (Process.sleep(25) && false) end)
   end
+
+  test "a spare take that outlasts sync_ms answers {:pending, handle} instead of timing the caller out", %{root: root, repo: repo} do
+    {:ok, _} = Worktrees.ensure_repo(repo, spares: 1, cap: 2, poll_ms: 0, sync_ms: 1, pool_dir: Path.join(root, "pool"))
+    wait_spares(repo, 1)
+    tip = git!(repo, ~w(rev-parse HEAD))
+    assert {:pending, h} = Worktrees.spawn(repo, Path.join(root, "slow"), "s/slow")
+    assert {:ok, %{path: p, branch: "s/slow", commit: ^tip, from_spare: true}} = Worktrees.await(repo, h, 30_000)
+    assert File.read!(Path.join(p, "a.txt")) == "a\n"
+    assert Map.has_key?(Worktrees.status(repo).leases, p)
+  end
+
+  test "retrying a spawn that already finished returns the existing worktree, not a branch-exists error", %{root: root, repo: repo} do
+    {:ok, _} = Worktrees.ensure_repo(repo, spares: 1, cap: 2, poll_ms: 0, pool_dir: Path.join(root, "pool"))
+    wait_spares(repo, 1)
+    dest = Path.join(root, "again")
+    assert {:ok, %{path: ^dest, branch: "s/again", commit: c}} = finish(Worktrees.spawn(repo, dest, "s/again"), repo)
+    assert {:ok, %{path: ^dest, branch: "s/again", commit: ^c}} = finish(Worktrees.spawn(repo, dest, "s/again"), repo)
+    assert {:error, :dest_exists} = Worktrees.spawn(repo, dest, "s/other")
+  end
 end

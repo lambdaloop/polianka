@@ -400,6 +400,7 @@ defmodule Polianka.Edge.Runtime do
   def handle_info({:root_handler, kind, ask, ans}, st), do: {:noreply, apply_root_handler(st, kind, ask, ans)}
   def handle_info(:beat, st), do: {:noreply, beat_locks(st, true)}
   def handle_info(:root_watch, st), do: (arm_root_watch(st.o); {:noreply, st |> root_watch() |> rehome_shared() |> respec_live()})
+  def handle_info({:root_looks, looks}, st), do: {:noreply, apply_root_looks(st, looks)}
 
   # a live child whose sandbox spec no longer matches its access (a grant, or sandbox code changed by a
   # hot load) is relaunched at its next tool call (respec_live/1)
@@ -2033,16 +2034,18 @@ defmodule Polianka.Edge.Runtime do
     me = self()
     o = st.o
     sid = s["id"]
-    opts0 = session_opts(st, s)
     m = mod(st)
     root = st.roots[s["topic"]]
     kids = root_children(st, s["topic"])
 
-    repo = topic_repo(o, st, s)
-
+    # session_opts/2 and topic_repo/3 touch the filesystem (home seeding, .git stats, sandbox
+    # bounds on NFS): they run in the task, not in this process that every command goes through
     Task.Supervisor.start_child(Polianka.Tasks, fn ->
       attempt = fn ->
         try do
+          opts0 = session_opts(st, s)
+          repo = topic_repo(o, st, s)
+
           with {:ok, cwd} <- workdir(repo, st.root, s),
                :ok <- write_task_md(s, cwd, ledger_slice(root, kids, s)),
                opts = opts0 |> Keyword.put(:cwd, cwd) |> with_policy(st, Map.put(s, "cwd", cwd), cwd),
@@ -2445,17 +2448,91 @@ defmodule Polianka.Edge.Runtime do
 
   # one look per tick at each Elixir-hosted topic's manager: no Session process (supervisor gave up,
   # node restart without adopt) or a session parked :errored counts as dead
+  #
+  # The info calls (up to 5 s each) run in a task, in parallel, so a slow manager never stalls the
+  # runtime process (every command and message goes through it); the results come back as
+  # {:root_looks, [{id, result}]} and are applied by apply_root_looks/2.
   defp root_watch(st) do
     m = mod(st)
+    targets = for s <- Map.values(st.sessions), s["role"] in ["manager", "root"], s["status"] in @live, is_binary(s["topic"]),
+                  runtime_of(st, s["topic"]) == "elixir", do: s["id"]
+    t = System.monotonic_time(:millisecond)
+    # a probe task that died without answering must not block the watch for good: after 30 s look again
+    if targets == [] or (is_integer(st[:root_probing]) and t - st[:root_probing] < 30_000) do
+      st
+    else
+      me = self()
+      run(st, fn ->
+        looks = Task.async_stream(targets, fn id -> {id, probe_info(m, id)} end, max_concurrency: 16, timeout: :infinity, ordered: false)
+                |> Enum.flat_map(fn {:ok, l} -> [l]; _ -> [] end)
+        send(me, {:root_looks, looks})
+      end)
+      Map.put(st, :root_probing, t)
+    end
+  end
+
+  @doc false
+  def apply_root_looks(st, looks) do
     now = System.monotonic_time(:millisecond)
-    for s <- Map.values(st.sessions), s["role"] in ["manager", "root"], s["status"] in @live, is_binary(s["topic"]),
-        runtime_of(st, s["topic"]) == "elixir", reduce: st do
+    for {id, look} <- looks, s = st.sessions[id], s["status"] in @live, is_binary(s["topic"]), reduce: Map.put(st, :root_probing, nil) do
       st ->
-        case safe_info(m, s["id"]) do
-          %{status: :errored} -> st |> root_down(s, now) |> auto_relaunch(s, now, "errored")
-          nil -> st |> root_down(s, now) |> auto_relaunch(s, now, "gone")
-          _ -> st |> Map.update(:mgr_relaunch, %{}, &Map.delete(&1, s["topic"])) |> Map.update(:root_down, %{}, &Map.delete(&1, s["topic"]))
+        case look do
+          %{status: :errored} -> st |> unslow(s) |> unhealthy(s) |> root_down(s, now) |> auto_relaunch(s, now, "errored")
+          :slow -> st |> unhealthy(s) |> slow_look(s, now)
+          nil -> st |> unslow(s) |> unhealthy(s) |> root_down(s, now) |> auto_relaunch(s, now, "gone")
+          _ -> st |> unslow(s) |> healthy(s, now) |> Map.update(:root_down, %{}, &Map.delete(&1, s["topic"]))
         end
+    end
+  end
+
+  # A manager whose info call times out (5 s) is busy, not gone: with a thousand sessions on a loaded
+  # host a live manager answers late. Only no process (:noproc / any other exit) is "gone". A manager
+  # that stays unresponsive for :mgr_slow_looks looks in a row (default 10, 5 min at the 30 s tick)
+  # is treated as hung and relaunched like an errored one.
+  defp probe_info(m, id) do
+    m.info(id)
+  catch
+    :exit, {:timeout, _} -> :slow
+    _, _ -> nil
+  end
+
+  defp slow_look(st, s, now) do
+    topic = s["topic"]
+    n = Map.get(st, :root_slow, %{}) |> Map.get(topic, 0) |> Kernel.+(1)
+    st = Map.update(st, :root_slow, %{topic => n}, &Map.put(&1, topic, n))
+    limit = st.o[:mgr_slow_looks] || 10
+    cond do
+      n < limit ->
+        if n == 1, do: Logger.warning("edge runtime: manager #{s["id"]} of #{topic} did not answer its info call (busy); not relaunching")
+        st
+      true ->
+        Logger.warning("edge runtime: manager #{s["id"]} of #{topic} unresponsive for #{n} looks")
+        st |> root_down(s, now) |> auto_relaunch(s, now, "unresponsive")
+    end
+  end
+
+  defp unslow(st, s), do: Map.update(st, :root_slow, %{}, &Map.delete(&1, s["topic"]))
+
+  # The relaunch counter forgives a topic only after its manager stayed well for :mgr_healthy_ms
+  # (default 10 min), not after one good look: a manager that flaps well/bad every tick used to get an
+  # endless supply of fresh relaunch budgets.
+  defp healthy(st, s, now) do
+    topic = s["topic"]
+    case Map.get(st, :mgr_relaunch, %{}) do
+      %{^topic => a} ->
+        since = a["ok_since"] || now
+        if now - since >= (st.o[:mgr_healthy_ms] || 600_000),
+          do: Map.update!(st, :mgr_relaunch, &Map.delete(&1, topic)),
+          else: Map.update!(st, :mgr_relaunch, &Map.put(&1, topic, Map.put(a, "ok_since", since)))
+      _ -> st
+    end
+  end
+
+  defp unhealthy(st, s) do
+    topic = s["topic"]
+    case Map.get(st, :mgr_relaunch, %{}) do
+      %{^topic => %{"ok_since" => _} = a} -> Map.update!(st, :mgr_relaunch, &Map.put(&1, topic, Map.delete(a, "ok_since")))
+      _ -> st
     end
   end
 

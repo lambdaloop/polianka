@@ -328,9 +328,9 @@ defmodule Polianka.Jcode.Daemon do
     end
   end
 
-  defp socket_pids(inodes, proc) do
+  defp socket_pids(inodes, proc, pids \\ nil) do
     links = MapSet.new(inodes, &"socket:[#{&1}]")
-    for pid <- (case File.ls(proc) do {:ok, l} -> l; _ -> [] end), String.match?(pid, ~r/^\d+$/),
+    for pid <- pids || (case File.ls(proc) do {:ok, l} -> l; _ -> [] end), String.match?(pid, ~r/^\d+$/),
         {:ok, fds} <- [File.ls(Path.join([proc, pid, "fd"]))],
         Enum.any?(fds, fn fd -> case File.read_link(Path.join([proc, pid, "fd", fd])) do
           {:ok, l} -> MapSet.member?(links, l)
@@ -338,12 +338,53 @@ defmodule Polianka.Jcode.Daemon do
         end end), do: pid
   end
 
-  @doc "True when a pid outside procs(run) listens on the main socket (cheap: fds only scanned if a listener exists)."
-  def ghost?(run, opts \\ []) do
-    case listeners(paths(run).main, opts) do
-      [] -> false
-      ls -> ls -- procs(run) != []
+  @doc "True when a pid outside our daemon's processes listens on the main socket (cheap: no /proc-wide scan in the normal case)."
+  def ghost?(run, opts \\ []), do: unowned_listeners(run, opts) != []
+
+  # Listener pids on `run`'s main socket that are not ours. The normal case (the
+  # listener is the daemon we launched, or a descendant of it) costs a few reads of
+  # the pid-file process subtree; only an inode nobody in that subtree holds sends
+  # us to the /proc-wide fd scan plus environ scan (hundreds of ms to tens of
+  # seconds on a busy host, which used to sit on every spawn's connect path).
+  defp unowned_listeners(run, opts) do
+    proc = opts[:proc] || "/proc"
+    case listen_inodes(paths(run).main, proc) do
+      [] -> []
+      inodes ->
+        tree = own_tree(run, proc)
+        if tree != [] and covered?(inodes, tree, proc) do
+          []
+        else
+          socket_pids(MapSet.new(inodes), proc) -- procs(run)
+        end
     end
+  end
+
+  # pids of the pid-file process and everything below it (no scan: /proc/<pid>/task/*/children)
+  defp own_tree(run, proc) do
+    with {:ok, txt} <- File.read(paths(run).pid),
+         [pid | _] <- String.split(txt),
+         true <- File.exists?(Path.join(proc, pid)) do
+      [pid | descendants(pid, proc, 0)]
+    else
+      _ -> []
+    end
+  end
+
+  defp descendants(_pid, _proc, depth) when depth > 6, do: []
+  defp descendants(pid, proc, depth) do
+    tasks = case File.ls(Path.join([proc, pid, "task"])) do {:ok, l} -> l; _ -> [] end
+    kids = for t <- tasks, {:ok, txt} <- [File.read(Path.join([proc, pid, "task", t, "children"]))], k <- String.split(txt), do: k
+    kids = Enum.uniq(kids)
+    kids ++ Enum.flat_map(kids, &descendants(&1, proc, depth + 1))
+  end
+
+  # every listening inode is held by a process of our tree
+  defp covered?(inodes, tree, proc) do
+    held = for pid <- tree, {:ok, fds} <- [File.ls(Path.join([proc, pid, "fd"]))],
+               fd <- fds, {:ok, "socket:[" <> rest} <- [File.read_link(Path.join([proc, pid, "fd", fd]))],
+               do: String.trim_trailing(rest, "]")
+    Enum.all?(inodes, &(&1 in held))
   end
 
   @doc """
@@ -355,12 +396,12 @@ defmodule Polianka.Jcode.Daemon do
   """
   def kill_ghosts(run, opts \\ []) do
     main = paths(run).main
-    ours = procs(run)
-    case listeners(main, opts) -- ours do
+    case unowned_listeners(run, opts) do
       [] -> []
       ghosts ->
+        ours = procs(run)
         want = "JCODE_RUNTIME_DIR=" <> run
-        killed = term_kill(stamp(ghosts), &(want not in &1), opts[:term_ms] || 2000)
+        killed = term_kill(stamp(ghosts -- ours), &(want not in &1), opts[:term_ms] || 2000)
         lost = ours != [] and main_state(main) == :down
         Logger.warning("daemon #{run}: killed ghost listeners #{inspect(killed)} on #{main}" <> if(lost, do: "; our server lost the path, killing it", else: ""))
         if lost, do: kill_procs(run, "KILL")
@@ -369,10 +410,13 @@ defmodule Polianka.Jcode.Daemon do
   end
 
   def launch(opts) do
+    t0 = now()
     run = opts[:run]
     p = paths(run)
     File.mkdir_p!(run)
+    fresh = fresh_run?(p)
     kill_ghosts(run, opts)
+    t1 = now()
     # Only the bridge may be gone while its server still serves the main
     # socket: then stop just the old bridge processes and let the new bridge
     # attach to the live server. Otherwise a leftover server would hold the
@@ -380,29 +424,49 @@ defmodule Polianka.Jcode.Daemon do
     # The main socket decides: a server that accepts (or is merely slow, i.e.
     # not provably gone) is kept and only the verified pid-file bridge goes.
     # Only a refused or missing main socket means no server serves this run:
-    # then its leftover processes get SIGTERM, then SIGKILL.
+    # then its leftover processes get SIGTERM, then SIGKILL. A run dir that has
+    # never held a daemon (no pid, socket or bin file) has nothing to stop, so the
+    # /proc-wide environ scan is skipped: it cost seconds per spawn on a busy host.
     want = "JCODE_RUNTIME_DIR=" <> run
-    if main_state(p.main) != :down do
-      term_kill(pid_bridge(run), &(want in &1), opts[:term_ms] || 3000)
-      for f <- [p.api, p.pid, p.bin], do: File.rm(f)
-    else
-      term_kill(procs(run) |> stamp(), &(want in &1), opts[:term_ms] || 3000)
-      for f <- [p.api, p.main, p.pid, p.bin], do: File.rm(f)
+    cond do
+      fresh -> :ok
+      main_state(p.main) != :down ->
+        term_kill(pid_bridge(run), &(want in &1), opts[:term_ms] || 3000)
+        for f <- [p.api, p.pid, p.bin], do: File.rm(f)
+      true ->
+        term_kill(procs(run) |> stamp(), &(want in &1), opts[:term_ms] || 3000)
+        for f <- [p.api, p.main, p.pid, p.bin], do: File.rm(f)
     end
+    t2 = now()
     bin = opts[:jcode_bin] || System.find_executable("jcode")
     id = bin_id(bin)
-    ms = seed_tool_homes(run)
-    if ms > 500, do: Logger.info("daemon #{run}: seeding tool homes took #{ms} ms")
+    seed_tool_homes(run, System.get_env(), :async)
+    t3 = now()
     env = launch_env(opts, run, p)
     envs = Enum.map_join(env, " ", fn {k, v} -> "#{k}=#{shq(v)}" end)
     unset = Enum.map_join(Enum.uniq(inherited_jcode_vars(env) ++ node_vars(env) ++ ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN)), "", &" -u #{&1}")
     cmd = launch_cmd(opts, bin, p, envs, unset)
     case System.cmd("sh", ["-c", cmd], stderr_to_stdout: true) do
-      {_, 0} -> launched(run, p, id) |> self_test(opts)
+      {_, 0} ->
+        t4 = now()
+        res = launched(run, p, id)
+        t5 = now()
+        log_steps(run, t5 - t0, ghosts_pre: t1 - t0, stop_old: t2 - t1, seed_homes: t3 - t2, spawn: t4 - t3, wait_ready_and_post: t5 - t4)
+        self_test(res, opts)
       {out, code} ->
         Logger.error("daemon launch #{run} failed (#{code}): #{String.slice(out, 0, 500)}")
         {:error, {:launch_failed, code}}
     end
+  end
+
+  # nothing of an earlier daemon is left in this run dir
+  defp fresh_run?(p), do: not Enum.any?([p.pid, p.main, p.api, p.bin], &File.exists?/1)
+
+  # one line per launch with the ms of each step; a warning when slow, so a slow
+  # connect names its step in the journal
+  defp log_steps(run, total, steps) do
+    line = "daemon launch #{run}: #{total} ms (" <> Enum.map_join(steps, ", ", fn {k, v} -> "#{k} #{v}" end) <> ")"
+    if total > 2000, do: Logger.warning(line), else: Logger.info(line)
   end
 
   # Rule 6: probe the sandbox the daemon just started in (async, off the launch path); a failure
@@ -553,7 +617,26 @@ defmodule Polianka.Jcode.Daemon do
   the node's (`$HEX_HOME` or ~/.hex), so deps resolve without downloads while new ones land
   in the session's own dir. Returns the ms it took.
   """
-  def seed_tool_homes(run, sys \\ System.get_env()) do
+  def seed_tool_homes(run, sys \\ System.get_env(), mode \\ :sync)
+
+  # mode :async: the whole seeding (a ~2 MB copy and one symlink per cached hex tarball, all on
+  # NFS: 0.5-2 s, more when several sessions start at once) runs in a task while the daemon
+  # starts. Nothing needs the tool homes before a tool first runs, and the first turn is
+  # seconds away, so a spawn never waits on it. The dirs themselves are made here, at once.
+  def seed_tool_homes(run, sys, :async) do
+    t0 = System.monotonic_time(:millisecond)
+    for d <- Map.values(Map.new(tool_home_env(run))), do: File.mkdir_p(Path.dirname(d))
+
+    try do
+      {:ok, _} = Task.Supervisor.start_child(Polianka.Tasks, fn -> seed_tool_homes(run, sys, :sync) end)
+    catch
+      :exit, _ -> seed_tool_homes(run, sys, :sync)
+    end
+
+    System.monotonic_time(:millisecond) - t0
+  end
+
+  def seed_tool_homes(run, sys, _sync) do
     t0 = System.monotonic_time(:millisecond)
     env = Map.new(tool_home_env(run))
     home = System.user_home() || "/"
@@ -562,25 +645,38 @@ defmodule Polianka.Jcode.Daemon do
     mix = env["MIX_HOME"]
     hex = env["HEX_HOME"]
     for d <- Map.values(env), do: File.mkdir_p(Path.dirname(d))
-    if File.dir?(mix_src) and not File.exists?(mix) and Path.expand(mix_src) != mix,
-      do: System.cmd("cp", ["-a", "--reflink=auto", mix_src, mix], stderr_to_stdout: true)
-    File.mkdir_p(mix)
-    if File.dir?(hex_src) and not File.exists?(Path.join(hex, ".seeded")) and Path.expand(hex_src) != hex do
-      File.mkdir_p(hex)
-      for f <- ["cache.ets"], File.regular?(Path.join(hex_src, f)), do: File.cp(Path.join(hex_src, f), Path.join(hex, f))
-      for repo <- ls(Path.join(hex_src, "packages")), src = Path.join([hex_src, "packages", repo]), File.dir?(src) do
-        dst = Path.join([hex, "packages", repo])
-        File.mkdir_p(dst)
-        for f <- ls(src), not File.exists?(Path.join(dst, f)), do: File.ln_s(Path.join(src, f), Path.join(dst, f))
-      end
-      File.write(Path.join(hex, ".seeded"), hex_src)
+    # copied beside and renamed in, so a tool never sees a half-copied MIX_HOME
+    if File.dir?(mix_src) and not File.exists?(mix) and Path.expand(mix_src) != mix do
+      tmp = mix <> ".seeding"
+      File.rm_rf(tmp)
+      with {_, 0} <- System.cmd("cp", ["-a", "--reflink=auto", mix_src, tmp], stderr_to_stdout: true),
+           do: File.rename(tmp, mix)
     end
+    File.mkdir_p(mix)
     File.mkdir_p(hex)
+    if File.dir?(hex_src) and not File.exists?(Path.join(hex, ".seeded")) and Path.expand(hex_src) != hex,
+      do: seed_hex(hex_src, hex)
     System.monotonic_time(:millisecond) - t0
   rescue
     e ->
       Logger.warning("seed_tool_homes #{run}: #{Exception.message(e)}")
       0
+  end
+
+  defp seed_hex(hex_src, hex) do
+    t0 = System.monotonic_time(:millisecond)
+    for f <- ["cache.ets"], File.regular?(Path.join(hex_src, f)), do: File.cp(Path.join(hex_src, f), Path.join(hex, f))
+    for repo <- ls(Path.join(hex_src, "packages")), src = Path.join([hex_src, "packages", repo]), File.dir?(src) do
+      dst = Path.join([hex, "packages", repo])
+      File.mkdir_p(dst)
+      for f <- ls(src), not File.exists?(Path.join(dst, f)), do: File.ln_s(Path.join(src, f), Path.join(dst, f))
+    end
+    File.write(Path.join(hex, ".seeded"), hex_src)
+    ms = System.monotonic_time(:millisecond) - t0
+    if ms > 500, do: Logger.info("seed_tool_homes #{hex}: hex links took #{ms} ms")
+    :ok
+  rescue
+    e -> Logger.warning("seed_tool_homes #{hex}: #{Exception.message(e)}")
   end
 
   defp ls(d), do: (case File.ls(d) do {:ok, l} -> Enum.sort(l); _ -> [] end)
