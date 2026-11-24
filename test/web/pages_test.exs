@@ -245,7 +245,7 @@ defmodule PoliankaWeb.PagesRealReadTest do
     {:ok, _, h} = live_isolated(conn, PoliankaWeb.WatchesLive, session: %{"tid" => tid})
     assert h =~ "check-#{ids.watch}"
     {:ok, _, h} = live_isolated(conn, PoliankaWeb.ReportLive, session: %{"nid" => ids.child})
-    assert h =~ "transcript"
+    assert h =~ ~s(href="/n/#{ids.child}")
     {:ok, _, h} = live_isolated(conn, PoliankaWeb.StudioLive, session: %{"tid" => tid})
     refute h =~ "load-error"
   end

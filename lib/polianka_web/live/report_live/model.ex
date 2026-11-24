@@ -60,7 +60,7 @@ defmodule PoliankaWeb.ReportLive.Model do
           stamps = Enum.take(Enum.map(reported, & &1.at), 1) ++ Enum.flat_map([allres, posts], &(&1 |> Enum.take(1) |> Enum.map(fn x -> x["created_at"] end)))
           %{rev: 0, updated_at: Enum.max(Enum.reject(stamps, &is_nil/1), fn -> "" end),
             variant: if(s["mode"] in @light_modes, do: "light", else: "full"),
-            doc: %{"result" => reported |> List.first() |> then(&(&1 && &1.takeaway |> String.split("\n") |> hd()))}, fallback: true}
+            doc: %{"result" => fallback_answer(results, reported)}, fallback: true}
 
         true ->
           nil
@@ -332,6 +332,44 @@ defmodule PoliankaWeb.ReportLive.Model do
   The claim view of a result head (spec 1.3): title, detail fields and the version
   list oldest first. Legacy supersede chains read as kind revised, reason "migrated".
   """
+  @doc """
+  The answer line of a session with no living report: the key claim, else the newest
+  claim, else the newest report that states an outcome. Never a waiting or blocked reason.
+  """
+  def fallback_answer(results, reported) do
+    r = Enum.find(results, &(&1["key"] in [true, 1])) || List.first(results)
+    rep = Enum.find(reported, &(&1.reason in ["done", "finished", "complete", "result"]))
+
+    cond do
+      r -> plain_title(r["claim"])
+      rep -> rep.takeaway |> String.split("\n") |> hd()
+      true -> nil
+    end
+  end
+
+  @doc """
+  A claim title of one or two plain sentences: no "vN" tag and no trailing run of numbers;
+  the full text stays in the popup.
+  """
+  def plain_title(nil), do: nil
+
+  def plain_title(c) do
+    t = c |> to_string() |> String.split("\n") |> hd()
+    t = Regex.replace(~r/^\s*v\d{1,2}\b\s*[:·—–-]?\s*/iu, t, "")
+    t = Regex.replace(~r/\s*\(v\d{1,2}\)\s*$/iu, t, "")
+    first = case Regex.run(~r/^(.{20,}?[.!?;])(\s|$)/u, t) do
+      [_, s, _] -> s
+      _ -> t
+    end
+    first = first |> String.trim_trailing(";") |> String.trim()
+    if String.length(first) > 150 do
+      cut = first |> String.slice(0, 150) |> String.replace(~r/\s+\S*$/u, "")
+      cut <> "…"
+    else
+      first
+    end
+  end
+
   def claim_of(r) do
     d = if is_map(r["detail"]), do: r["detail"], else: %{}
     chain = Enum.reverse([r | r["older"] || []])
@@ -347,7 +385,10 @@ defmodule PoliankaWeb.ReportLive.Model do
     list = fn k -> d[k] |> List.wrap() |> Enum.filter(&(is_binary(&1) and String.trim(&1) != "")) end
     out? = d["state"] == "ruled_out"
 
-    %{title: one(d["title"]) || one(r["claim"]), summary: d["summary"], method: d["method"], limitations: list.("limitations"),
+    full = one(r["claim"])
+    title = one(d["title"]) || plain_title(full)
+
+    %{title: title, summary: d["summary"] || (if full && title != full, do: full), full: full, method: d["method"], limitations: list.("limitations"),
       ruled_out: list.("ruled_out"), label: d["label"], state: if(out?, do: "ruled_out", else: "current"),
       reason: if(out?, do: d["reason"]), v: length(chain), versions: versions}
   end
@@ -718,7 +759,9 @@ defmodule PoliankaWeb.ReportLive.Model do
          end
          %{at: e["ts"], text: one(e["text"]) || "", why: one(e["why"]), who: who, id: e["id"]}
        end) ++
-        (for a <- get(raw, :asks) || [], a["status"] == "answered", not MapSet.member?(qids, a["id"]) do
+        (for a <- get(raw, :asks) || [], a["status"] == "answered", not MapSet.member?(qids, a["id"]),
+             # approvals and irreversible-action cards are permissions, not choices (they read as raw paths)
+             not PoliankaWeb.InboxLive.approval?(a), not PoliankaWeb.InboxLive.irreversible?(a) do
            x = ask(a)
            %{at: a["closed_at"] || a["created_at"], text: "#{one(a["takeaway"])} → #{x.answer}", why: nil, who: "you", id: a["id"]}
          end)

@@ -39,14 +39,13 @@ defmodule PoliankaWeb.ReportDevTest do
     assert Model.led_to(%{"sha" => "aaaaaaa1111"}, rs) == ["Claims render"]
   end
 
-  test "dev renders commit rows (open up to 6, folded above) with stats and led-to; diff popup colours lines" do
+  test "dev renders commit rows (folded) with stats and led-to; diff popup colours lines" do
     cs = for c <- Git.parse_log(@log), do: Map.put(c, "led", ["Claims render"])
     html = render_component(&Components.dev/1, commits: cs)
-    assert html =~ ~s(id="rp-commits" open)
-    many = render_component(&Components.dev/1, commits: Enum.flat_map(1..4, fn _ -> cs end))
-    refute many =~ ~s(id="rp-commits" open)
+    # Commits are always folded (R11 / LMWTQ2LG25T)
+    refute html =~ ~s(id="rp-commits" open)
     assert html =~ "Commits · 2"
-    assert html =~ "+13 −2" and html =~ ~s(class="cm-l cm-f")
+    assert html =~ "+13 −2" and html =~ "2 files"
     assert html =~ "led to Claims render"
     assert html =~ ~s(phx-click="diff")
 

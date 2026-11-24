@@ -11,3 +11,4 @@ priv/bin/
 /deps
 /_build
 /dev/
+erl_crash.dump

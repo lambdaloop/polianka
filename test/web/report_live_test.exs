@@ -349,10 +349,10 @@ defmodule PoliankaWeb.ReportLiveSeenTest do
     refute has_element?(lv, "#rp-hist")
   end
 
-  test "chat replies are anchored to the report revision" do
+  test "the report has no chat column; the header links to the full chat page" do
     {:ok, lv, _} = open()
-    lv |> form(".rp-chatf", %{"text" => "why?"}) |> render_submit()
-    assert_receive {:send, "s1", "[re: report s1 v3] why?", _}
+    refute has_element?(lv, ".rp-chatf")
+    assert has_element?(lv, ~s(a[href="/n/s1"]))
   end
 
   test "claims have no Accept / Reject buttons (R5: results are accepted by default)" do
