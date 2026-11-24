@@ -12,7 +12,12 @@ defmodule PoliankaWeb.HomeLive.Pages do
   def actions_mod, do: PoliankaWeb.ViewOnly.actions_mod(Application.get_env(:polianka, :web_actions, PoliankaWeb.Actions))
 
   @doc "Call Read.fun(args) with a 2 s cap. Returns {:ok, v} | {:error, reason}."
-  def read(fun, args \\ []), do: call(read_mod(), fun, args)
+  def read(fun, args \\ []) do
+    # slow reads (> 200 ms) go to Polianka.SlowLog
+    :telemetry.span([:polianka, :page_read], %{read: fun, via: :pages}, fn ->
+      {call(read_mod(), fun, args), %{read: fun, via: :pages}}
+    end)
+  end
 
   def action(fun, args), do: call(actions_mod(), fun, args)
 

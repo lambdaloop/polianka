@@ -80,7 +80,7 @@ defmodule Polianka.Session.Server do
   def via(id), do: {:via, Registry, {Polianka.Registry, {:session, id}}}
   def conn_name(id), do: {:via, Registry, {Polianka.Registry, {:session_conn, id}}}
 
-  def send_message(id, text), do: timed(:send_message, fn -> :gen_statem.call(via(id), {:send_message, text}, 15_000) end)
+  def send_message(id, text), do: timed(id, :send_message, fn -> :gen_statem.call(via(id), {:send_message, text}, 15_000) end)
 
   @doc "Like `send_message/2`; `cmd_id:` (hub command id) is recorded on the durable `user` event."
   def send_message(id, text, opts) when is_binary(text) do
@@ -91,16 +91,16 @@ defmodule Polianka.Session.Server do
     msg = put_images(msg, opts[:images]) |> stamp_human()
     msg = if is_binary(opts[:reminder]) and opts[:reminder] != "", do: Map.put(msg, "reminder", opts[:reminder]), else: msg
     msg = if map_size(msg) == 1, do: text, else: msg
-    timed(:send_message, fn -> :gen_statem.call(via(id), {:send_message, msg}, 15_000) end)
+    timed(id, :send_message, fn -> :gen_statem.call(via(id), {:send_message, msg}, 15_000) end)
   end
-  def answer(id, text), do: timed(:answer, fn -> :gen_statem.call(via(id), {:answer, text}, 5_000) end)
+  def answer(id, text), do: timed(id, :answer, fn -> :gen_statem.call(via(id), {:answer, text}, 5_000) end)
 
   @doc """
   Answer the pending ask tool call only if `ref` names it: the jcode call id, its `call_key/2`, or
   the id of the card emitted for it. Any other ref (an unrelated card) gets `{:error, :other_question}`
   and the pending question stays open.
   """
-  def answer(id, text, ref), do: timed(:answer, fn -> :gen_statem.call(via(id), {:answer, text, ref}, 5_000) end)
+  def answer(id, text, ref), do: timed(id, :answer, fn -> :gen_statem.call(via(id), {:answer, text, ref}, 5_000) end)
 
   @doc false
   def ask_card_id(key), do: "aq-" <> (:crypto.hash(:sha256, key) |> Base.encode32(case: :lower, padding: false) |> binary_part(0, 16))
@@ -114,12 +114,12 @@ defmodule Polianka.Session.Server do
   def check_binary(id), do: :gen_statem.cast(via(id), :check_binary)
 
   # turn-path calls report their duration for Polianka.SlowLog (> 1 s is logged)
-  defp timed(call, f) do
+  defp timed(id, call, f) do
     t0 = System.monotonic_time(:millisecond)
     try do
       f.()
     after
-      :telemetry.execute([:polianka, :turn_call], %{ms: System.monotonic_time(:millisecond) - t0}, %{call: call})
+      :telemetry.execute([:polianka, :turn_call], %{ms: System.monotonic_time(:millisecond) - t0}, %{call: call, session: id})
     end
   end
   def resume(id), do: :gen_statem.call(via(id), :resume, 5_000)
