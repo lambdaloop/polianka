@@ -308,9 +308,15 @@ defmodule Polianka.Core.ToolHandler.Tools do
         name = me["name"] || ctx.session
         open = Db.first(ctx.proj, "asks", &(&1["status"] == "open" and &1["irreversible_class"] == "access" and
                  g(&1["access"], "op") == "request" and (&1["session"] == ctx.session or g(&1["access"], "session") == ctx.session)))
-        lines = add_lines(cur, add)
+        # judged against the one enforced record (what the sandbox really allows), with every path
+        # spelled canonically: only what that record lacks can reach Lili
+        cwd = me["cwd"] || ctx.cwd
+        rec = Polianka.Access.of_row(Map.put(me, "access", cur))
+        full = add
+        add = Polianka.Access.Judge.missing(rec, add, cwd, cur)
+        lines = add_lines(%{}, add)
         cond do
-          lines == [] -> granted_request(ctx, name, cur, add, why)
+          lines == [] -> granted_request(ctx, name, rec, full, cwd, why)
           # Option E: an identical (or narrower) ask attaches to the open card; a wider one replaces it below
           open && add_lines(open["access"]["proposed"] || %{}, add) == [] ->
             ok([], "Access request #{open["id"]} (#{Enum.join(open["access"]["lines_add"] || open["access"]["lines"] || [], ", ")}) already covers this and is with Lili; wait for her answer.",
@@ -863,6 +869,29 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
+  # hub_access: the one enforced access record, read-only (the same data the prompt line, the
+  # sandbox and hub_access_request's judge use)
+  def build("hub_access", _a, ctx) do
+    case Db.get(ctx.proj, "sessions", ctx.session) do
+      nil ->
+        {:error, "hub_access: unknown session #{ctx.session}"}
+
+      me ->
+        rec = Polianka.Access.of_row(Map.put(me, "access", current_access(me)))
+        v = Polianka.Access.view(rec)
+        w = Enum.map_join(v["writable"], "\n", &"  #{&1["path"]}#{if &1["delete"], do: "", else: " (no delete)"}")
+        masked = if v["masked"] == [], do: "none", else: Enum.join(Enum.take(v["masked"], 12), ", ") <> if(length(v["masked"]) > 12, do: ", … (#{length(v["masked"])})", else: "")
+        ro = if v["read_only"] == [], do: "none", else: Enum.join(v["read_only"], ", ")
+        routes = Enum.map_join(v["routes"], "\n", &"  #{&1["name"]}: #{&1["for"]}\n    #{&1["call"]}")
+
+        ok([], "Your access (source: #{v["source"]}; cwd #{v["cwd"]}):\nWritable:\n#{w}\n" <>
+             "Private /tmp: #{v["tmp"] || "no"}\nRead-only overlays: #{ro}\nMasked (secrets, unreadable): #{masked}\n" <>
+             "Network: #{v["network"]} · commits: #{v["commit"]} · jobs: #{v["jobs"]}\nRoutes:\n#{routes}\n" <>
+             "Anything listed as writable needs no request. If a write there still fails, it is a polianka bug: tell the manager, don't work around it.",
+           v)
+    end
+  end
+
   def build(tool, _a, _ctx), do: {:error, "unknown tool #{tool}"}
 
   defp safe_mint(viewer, exp, now) when is_binary(viewer) do
@@ -1281,17 +1310,19 @@ defmodule Polianka.Core.ToolHandler.Tools do
   # means the sandbox refused them (a read-only .git): tell the manager once, tell the agent to stop
   # asking, and stop the session on a repeat. Kept in memory per (session, add), as TS.
   @noop_table :polianka_access_noops
-  defp granted_request(ctx, name, cur, add, why) do
-    line = Polianka.Root.Access.access_line(cur)
+  defp granted_request(ctx, name, rec, add, cwd, why) do
+    line = Polianka.Access.line(rec)
+    lines = Polianka.Access.Judge.explain(rec, add, cwd)
     what =
       cond do
         truthy?(add["commit"]) -> "commits"
         Enum.any?(~w(write data_write), &match?([_ | _], add[&1])) -> "these writes"
         true -> nil
       end
+    covered = "Already allowed, nothing to request: " <> Enum.join(lines, "; ") <> ". Your enforced access: #{line}."
 
     if what == nil do
-      ok([], "Already within your access (#{line}); nothing to request.", %{"noop" => true})
+      ok([], covered, %{"noop" => true, "covered" => lines})
     else
       key = {ctx.proj, ctx.session, :erlang.phash2(add)}
       again = noop_seen?(key)
@@ -1304,11 +1335,11 @@ defmodule Polianka.Core.ToolHandler.Tools do
         Logger.warning("access request for granted #{what} by #{name}: #{why} (likely a sandbox bug)")
         if is_binary(root) and root != ctx.session,
           do: deliver(%{ctx | key: ctx.key <> "noop"}, root, "follow_up",
-                      "[polianka] #{name} asked for #{what}, which its access already allows (#{line}): the sandbox blocked it, a polianka bug (why: \"#{trunc(why, 200)}\"). Tell Lili.")
+                      "[polianka] #{name} asked for #{what}, which its enforced access already allows (#{line}): the sandbox blocked it, a polianka bug (why: \"#{trunc(why, 200)}\"). Tell Lili.")
       end
 
-      ok([], "[polianka access] #{String.capitalize(what)} are already allowed (#{line}). If it failed with \"Read-only file system\", the sandbox blocked it: that is a polianka bug, reported. Don't request it again or work around it; continue with other work or report what is blocked.",
-         %{"noop" => true, "sandbox_bug" => true, "repeated" => again, "terminate" => again})
+      ok([], "[polianka access] " <> covered <> " If a write still failed with \"Read-only file system\", the sandbox blocked it: that is a polianka bug, reported to the manager, not something to request. Don't request it again or work around it; continue with other work or report what is blocked.",
+         %{"noop" => true, "covered" => lines, "sandbox_bug" => true, "repeated" => again, "terminate" => again})
     end
   end
 
@@ -2007,7 +2038,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
   # "auto (project root)" so the edge applies it exactly as Lili's Allow; anything else stays her card
   defp auto_access(ctx, me, name, cur, add, open, why) do
     {roots, base} = topic_roots(ctx)
-    with {:ok, bounds} <- Polianka.ProjectRoots.routine_add(add, roots, base, commit: g(cur, "commit") == true),
+    # a still-open card merges into this one, so the merged whole must be routine, not just the new part
+    whole = if open, do: merge_add(open["access"]["add"] || %{}, add), else: add
+    with {:ok, bounds} <- Polianka.ProjectRoots.routine_add(whole, roots, base, commit: g(cur, "commit") == true),
          {:ok, evs, %{"details" => %{"ask" => id} = det}} <- access_card(ctx, me, name, cur, add, open, why, "continue: allowed by the project root") do
       by = Polianka.ProjectRoots.auto_by()
       {rec, det} = Map.pop(det, "ask_record")

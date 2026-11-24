@@ -121,6 +121,29 @@
     "reviewer": "hub_results",
     "treevee_init": "hub_results"
    }
+  },
+  {
+   "def": {
+    "name": "hub_access",
+    "label": "Show my access",
+    "description": "Read your enforced access record (the one the sandbox actually applies, the one your prompt line and hub_access_request judge by): every writable folder (with or without delete), read-only and masked paths, network, commit and jobs, and the routes for everything the sandbox cannot do itself (cluster jobs, push, upload, deploys via hub_run_approved; job watches via hub_watch). Read it before asking for access: anything it lists as writable needs no request, and a write that still fails there is a hub bug to report, not to work around.",
+    "parameters": {
+     "type": "object",
+     "properties": {},
+     "required": []
+    }
+   },
+   "after": "hub_results",
+   "roles": {
+    "manager": "hub_results",
+    "thread": "hub_results",
+    "operator": "hub_results",
+    "builder": "hub_results",
+    "worker": "hub_results",
+    "studio": "hub_results",
+    "reviewer": "hub_results",
+    "treevee_init": "hub_results"
+   }
   }
  ]
 }

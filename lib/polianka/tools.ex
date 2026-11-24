@@ -54,7 +54,7 @@ defmodule Polianka.Tools do
   @default_budget 10_000
 
   # built on core (Polianka.Core.ToolHandler.Tools), answered synchronously
-  @lifecycle ~w(hub_kill hub_session hub_handoff hub_delegate hub_approve hub_suggest hub_view_cookie)
+  @lifecycle ~w(hub_kill hub_session hub_handoff hub_delegate hub_approve hub_suggest hub_view_cookie hub_access)
   # core refuses these (edge-only) and this edge has no route for them unless a clause above
   # matched: queueing would answer "queued" and do nothing, so write/2 refuses instead
   # (hub_spec/hub_fix/hub_studio are routed by their own lane)
