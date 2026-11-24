@@ -175,6 +175,22 @@ defmodule Polianka.Session.DeliveryTest do
     assert GenServer.whereis(Server.via(id)) == pid
   end
 
+  test "H11: a human message during a foreign turn steers into it at once, a system notice waits" do
+    Application.put_env(:polianka, :session_foreign_stale_ms, 60_000)
+    on_exit(fn -> Application.delete_env(:polianka, :session_foreign_stale_ms) end)
+    {id, h} = boot()
+    jsid = Server.info(id).jsid
+    :ok = FakeHarness.push(h, %{ev: "text_delta", session_id: jsid, text: "woken"})
+    wait(fn -> Map.get(sdata(id), :foreign_turn) == true end)
+    :ok = Server.send_message(id, "[polianka] bg done", cmd_id: "h11-a", actor: "system")
+    :ok = Server.send_message(id, "from lili", cmd_id: "h11-b", actor: "human")
+    wait(fn -> reqs(h, "soft_interrupt") != [] end)
+    assert [%{"content" => c, "urgent" => true}] = reqs(h, "soft_interrupt")
+    assert String.ends_with?(c, "\nfrom lili")
+    assert sends(h) == []
+    assert [%{"text" => "[polianka] bg done"}] = :queue.to_list(sdata(id).follow_ups)
+  end
+
   describe "D1 replays: acked messages are never sent twice" do
     test "an acked steer leaves inflight, so a relaunch recovery does not replay it" do
       {id, h} = boot()
