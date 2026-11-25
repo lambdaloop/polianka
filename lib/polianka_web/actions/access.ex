@@ -4,6 +4,7 @@ defmodule PoliankaWeb.Actions.Access do
   the editor and `PoliankaWeb.Actions.set_access/3` use them to fill defaults and to see whether a new spec
   widens the old one (a widening needs `confirm_widen`).
   """
+  alias Polianka.Access.Policy
 
   @default Polianka.Access.blank()
 
@@ -31,7 +32,7 @@ defmodule PoliankaWeb.Actions.Access do
         Map.put(acc, k, if(is_binary(v), do: String.downcase(String.trim(v)) in ~w(1 true on yes), else: v not in [nil, false, 0]))
       end)
 
-    out = if Polianka.Access.Policy.level?(out["network"]), do: out, else: Map.put(out, "network", "off")
+    out = if Policy.level?(out["network"]), do: out, else: Map.put(out, "network", "off")
 
     case out["notes"] do
       nil -> out
@@ -55,7 +56,7 @@ defmodule PoliankaWeb.Actions.Access do
 
     paths ++
       if(n["commit"] and not o["commit"], do: ["commits"], else: []) ++
-      if(Polianka.Access.Policy.wider?(n["network"], o["network"]), do: ["network: #{n["network"]}"], else: []) ++
+      if(Policy.wider?(n["network"], o["network"]), do: ["network: #{n["network"]}"], else: []) ++
       if(n["jobs"] and not o["jobs"], do: ["jobs: on"], else: []) ++
       if(hosts != [], do: ["job hosts: #{Enum.join(hosts, ", ")}"], else: [])
   end

@@ -20,6 +20,7 @@ defmodule Polianka.Sandbox do
   host process writes: the jcode home and runtime dir), `:extra_rw`,
   `:extra_ro`, `:new_session` (default true), `:setenv`, `:bwrap`.
   """
+  alias Polianka.Access.GitDirs
 
   defmodule Error do
     defexception [:message]
@@ -120,13 +121,15 @@ defmodule Polianka.Sandbox do
   end
 
   defp tree_commit_paths(gd, common, fs) do
-    with prefix when is_binary(prefix) <- Polianka.Access.GitDirs.head_prefix(fs.read.(Path.join(gd, "HEAD"))) do
-      dirs = Polianka.Access.GitDirs.branch_dirs(common, prefix)
-      [gd | Enum.flat_map(dirs, fn d ->
-        with true <- fs.dir?.(d), p when is_binary(p) <- fs.realpath.(d), do: [p], else: (_ -> [])
-      end)]
-    else
-      _ -> [gd]
+    case GitDirs.head_prefix(fs.read.(Path.join(gd, "HEAD"))) do
+      prefix when is_binary(prefix) ->
+        dirs = GitDirs.branch_dirs(common, prefix)
+        [gd | Enum.flat_map(dirs, fn d ->
+          with true <- fs.dir?.(d), p when is_binary(p) <- fs.realpath.(d), do: [p], else: (_ -> [])
+        end)]
+
+      _ ->
+        [gd]
     end
   end
 

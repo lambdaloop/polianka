@@ -8,7 +8,7 @@ defmodule Polianka.Access.Judge do
   `"commit"`, `"jobs"`, `"network"`); `rec` an access record (`Access.of_row/1`).
   """
   alias Polianka.Access
-
+  alias Polianka.Access.Policy
 
   @doc "`add` with every path entry spelled canonically (absolute, symlinks resolved, globs folded to their folder)."
   def canon_add(add, cwd) do
@@ -46,8 +46,8 @@ defmodule Polianka.Access.Judge do
   defp net_missing(_, _, nil), do: nil
 
   defp net_missing(rec, cur, want) do
-    have = Enum.max([Polianka.Access.Policy.rank(rec["network"]), Polianka.Access.Policy.rank(cur["network"])])
-    if Polianka.Access.Policy.rank(want) > have, do: want
+    have = Enum.max([Policy.rank(rec["network"]), Policy.rank(cur["network"])])
+    if Policy.rank(want) > have, do: want
   end
 
   @doc "Is nothing of `add` missing?"

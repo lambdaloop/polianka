@@ -65,6 +65,9 @@ defmodule Polianka.Egress do
   (`:once` | `:topic`), `:ttl_ms` (once 10 min, topic 24 h), `:max_conns`
   (once 1, topic unlimited). Expired or used-up grants vanish.
   Standing `:topic` grants can also be given at start as `policy.grants`.
+
+  Nothing in production calls this while `:egress` is off (the default): a session's egress
+  hosts are its declared `egress` policy, passed to `start_session/1` as `policy.grants`.
   """
   def grant(session, g), do: with_listener(session, &Listener.grant(&1, g))
 

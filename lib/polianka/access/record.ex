@@ -21,14 +21,20 @@ defmodule Polianka.Access.Record do
 
   @doc "A record from a `polianka.access/1` map (string keys); nil for anything else."
   def from_map(%{"access_schema" => "polianka.access/1"} = m) do
-    %__MODULE__{
-      write: list(m["rw"]), nodelete: list(m["nodelete"]), tmp: m["tmp"], ro: list(m["ro"]), masked: list(m["masked"]),
-      network: if(Policy.level?(m["network"]), do: m["network"], else: "on"), commit: m["commit"] == true,
-      commit_dirs: list(m["commit_dirs"]), jobs: m["jobs"] == true, job_hosts: list(m["job_hosts"]),
-      egress_hosts: list(m["egress_hosts"]), data_write: list(m["data_write"]), host: list(m["host"]),
-      source: m["source"] || "none", argv_sha: m["argv_sha"], root: m["root"], cwd: m["cwd"],
-      session: m["session"], profile: m["profile"], landlock: m["landlock"] == true
-    }
+    lists = %{write: "rw", nodelete: "nodelete", ro: "ro", masked: "masked", commit_dirs: "commit_dirs",
+              job_hosts: "job_hosts", egress_hosts: "egress_hosts", data_write: "data_write", host: "host"}
+    plain = ~w(tmp argv_sha root cwd session profile)a
+
+    fields =
+      Map.new(lists, fn {k, key} -> {k, list(m[key])} end)
+      |> Map.merge(Map.new(plain, fn k -> {k, m[to_string(k)]} end))
+
+    struct!(__MODULE__, fields)
+    |> Map.merge(%{
+      network: if(Policy.level?(m["network"]), do: m["network"], else: "on"),
+      commit: m["commit"] == true, jobs: m["jobs"] == true, landlock: m["landlock"] == true,
+      source: m["source"] || "none"
+    })
   end
 
   def from_map(_), do: nil

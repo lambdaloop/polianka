@@ -12,6 +12,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   launch and kill, studio/spec/fix files, delegation, cycles) are answered by the edge
   (`Polianka.Tools` `:worktree`/`:spawn` callbacks, L2a/L2c) and return an error here.
   """
+  alias Polianka.Access.Policy
   alias Polianka.Projection.Db
   alias Polianka.Core.ToolHandler.{Inline, Lookup, Outputs, Report}
   require Logger
@@ -1538,7 +1539,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       _ -> nil
     end
     %{"write" => strs(src["write"]), "data_write" => strs(src["data_write"]), "job_hosts" => strs(src["job_hosts"]),
-      "commit" => src["commit"] == true, "jobs" => src["jobs"] == true, "network" => if(Polianka.Access.Policy.level?(net), do: net)}
+      "commit" => src["commit"] == true, "jobs" => src["jobs"] == true, "network" => if(Policy.level?(net), do: net)}
   end
 
   @access_keys ~w(write data_write commit network jobs job_hosts)
@@ -1574,7 +1575,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       "jobs" => x["jobs"] == true or y["jobs"] == true, "network" => wider(x["network"], y["network"])}
   end
 
-  defp wider(a, b), do: Polianka.Access.Policy.wider(a, b)
+  defp wider(a, b), do: Policy.wider(a, b)
 
   @doc "The access after adding `add` to `cur` (lists union, flags OR, the wider network)."
   def merge_access(cur, add) do
