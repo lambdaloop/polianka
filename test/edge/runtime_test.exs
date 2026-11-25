@@ -1331,6 +1331,19 @@ defmodule Polianka.Edge.RuntimeTest do
       assert File.read!(Path.join(f.run, "bridge.bin")) == Polianka.Jcode.Daemon.bin_id(f.old)
     end
 
+    test "relaunch_stale before any probe starts one itself and answers probed after a moment", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      f = stale_fixture(c)
+      {_, rt} = start(c, jcode_bin: f.cur, root_watch_ms: 0, build_poll_ms: 10)
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      # no :root_watch tick is sent: the first ask is what starts the probe
+      assert %{"accepted" => true, "probed" => false} = Runtime.handle(rt, %{"op" => "relaunch_stale"})
+      assert %{"sessions" => [%{"session" => "m1", "state" => "stale"}]} =
+               poll_until(fn -> Runtime.handle(rt, %{"op" => "relaunch_stale"}) end, &match?(%{"probed" => true}, &1))
+    end
+
     test "a stale session that is working is not reaped until idle, then moves to the current build", c do
       :persistent_term.put({FakeSession, :status}, :working)
       on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
