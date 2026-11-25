@@ -7,10 +7,9 @@ Type=exec
 WorkingDirectory=/groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir
 Environment=POLIANKA_ROLE=core,edge
 Environment=POLIANKA_PORT=8452
-Environment=POLIANKA_DATA=/groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir/var/data
+Environment=POLIANKA_DATA=/nvme1/karashchukl/polianka-data
 # jcode for native topic sessions (systemd's PATH lacks ~/.local/bin)
 Environment=POLIANKA_JCODE_BIN=/home/karashchukl@hhmi.org/.local/bin/jcode
-Environment=POLIANKA_USERS_DB=/groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir/var/import/hub.db
 # The release cookie is read by env.sh from $POLIANKA_DATA/cookie (0600); distribution
 # listens on loopback only (env.sh). Runs from the copy deploy.sh switched in.
 ExecStart=/groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir/var/releases/current/bin/polianka start
