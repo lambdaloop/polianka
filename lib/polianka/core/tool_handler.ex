@@ -37,6 +37,8 @@ defmodule Polianka.Core.ToolHandler do
   @ckpt_every 5_000
   @ckpt_ms 60_000
   @slow_ms 250
+  # an io task a parked tool call waits on (Tools.io/3) gets this long
+  @io_ms 30_000
   # small replay pages so other store callers interleave with the rebuild
   @page 250
   # checkpoint chunk size (uncompressed term bytes); ~0.5 MB compressed, one short read each
@@ -94,7 +96,10 @@ defmodule Polianka.Core.ToolHandler do
       ckpt_backoff: Keyword.get(opts, :checkpoint_backoff_ms, @ckpt_backoff),
       last_replay: nil,
       # pid of the in-flight background checkpoint write, if any
-      ckpt_pid: nil
+      ckpt_pid: nil,
+      # tool calls waiting on their io task (see attempt/2) and req_id => ref of those
+      parked: %{},
+      parked_reqs: %{}
     }
 
     Process.flag(:trap_exit, true)
@@ -498,6 +503,21 @@ defmodule Polianka.Core.ToolHandler do
     end
   end
 
+  def handle_info({:io_done, ref, key, result}, st), do: resume_parked(ref, key, result, st)
+
+  # the io task never answered: run the build on with the default for that step
+  def handle_info({:io_timeout, ref, key}, st) do
+    case Map.get(parked(st), ref) do
+      nil ->
+        {:noreply, st}
+
+      t ->
+        Process.exit(t.pid, :kill)
+        Logger.warning("tool handler: #{t.frame["tool"]}: io #{inspect(key, limit: 5)} timed out after #{@io_ms} ms")
+        resume_parked(ref, key, :error, st)
+    end
+  end
+
   def handle_info({:EXIT, _pid, reason}, st) when reason not in [:normal], do: {:stop, reason, st}
 
   def handle_info(:resubscribe, st) do
@@ -526,22 +546,96 @@ defmodule Polianka.Core.ToolHandler do
         {:reply, reply, st}
 
       _ ->
-        t0 = now_ms()
-        {reply, st} = run(frame, topic || st.topic, st)
-        t1 = now_ms()
-        slow_call(frame, max(t0 - sent_ms, 0), t1 - t0)
-
-        case {Process.delete(:pk_await), reply["ok"]} do
-          {[_ | _] = idems, true} ->
-            # explicit resumes: wait for the host's answer off this process, then reply
-            spawn(fn -> GenServer.reply(from, await_resumes(reply, idems)) end)
-            {:noreply, st}
-
+        # a retry of a call that waits on its file or cross-process work joins that call
+        # instead of running the build a second time
+        with true <- is_binary(req_id),
+             {:ok, ref} <- Map.fetch(parked_reqs(st), req_id),
+             %{} = t <- Map.get(parked(st), ref) do
+          {:noreply, put_parked(st, ref, %{t | froms: [from | t.froms]})}
+        else
           _ ->
-            {:reply, reply, if(is_binary(req_id), do: remember(st, req_id, reply), else: st)}
+            t = %{froms: [from], frame: frame, topic: topic, queue_ms: max(now_ms() - sent_ms, 0), run_ms: 0, io: %{}}
+            attempt(t, st)
         end
     end
   end
+
+  # Slow file and cross-process work inside a tool (an attachment upload, a hand-written
+  # report.json, the root server's wake queue) must not hold this one process: the build asks for
+  # it through Tools.io/3, which throws the first time. The call is parked, the work runs in its
+  # own process and the build runs again with the answer cached. A build only does idempotent
+  # work before its io (commands are keyed by the call, rows are reset per attempt).
+  defp attempt(t, st) do
+    t0 = now_ms()
+    Process.put(:pk_io, t.io)
+    Process.delete(:pk_await)
+
+    out =
+      try do
+        {:done, run(t.frame, t.topic || st.topic, st)}
+      catch
+        :throw, {:pk_io_needed, key, fun} -> {:park, key, fun}
+      after
+        Process.delete(:pk_io)
+      end
+
+    t = %{t | run_ms: t.run_ms + (now_ms() - t0)}
+
+    case out do
+      {:done, {reply, st}} -> finish(t, reply, st)
+      {:park, key, fun} -> park(t, key, fun, st)
+    end
+  end
+
+  defp finish(t, reply, st) do
+    slow_call(t.frame, t.queue_ms, t.run_ms)
+    req_id = is_map(t.frame) && t.frame["req_id"]
+    st = if is_binary(req_id), do: Map.put(st, :parked_reqs, Map.delete(parked_reqs(st), req_id)), else: st
+
+    case {Process.delete(:pk_await), reply["ok"]} do
+      {[_ | _] = idems, true} ->
+        # explicit resumes: wait for the host's answer off this process, then reply
+        froms = t.froms
+        spawn(fn -> r = await_resumes(reply, idems); Enum.each(froms, &GenServer.reply(&1, r)) end)
+        {:noreply, st}
+
+      _ ->
+        Enum.each(t.froms, &GenServer.reply(&1, reply))
+        {:noreply, if(is_binary(req_id), do: remember(st, req_id, reply), else: st)}
+    end
+  end
+
+  defp park(t, key, fun, st) do
+    Process.delete(:pk_await)
+    ref = make_ref()
+    me = self()
+
+    pid =
+      spawn(fn ->
+        r = try do {:ok, fun.()} rescue _ -> :error catch _, _ -> :error end
+        send(me, {:io_done, ref, key, r})
+      end)
+
+    timer = Process.send_after(self(), {:io_timeout, ref, key}, @io_ms)
+    req_id = is_map(t.frame) && t.frame["req_id"]
+    st = if is_binary(req_id), do: Map.put(st, :parked_reqs, Map.put(parked_reqs(st), req_id, ref)), else: st
+    {:noreply, put_parked(st, ref, Map.merge(t, %{pid: pid, timer: timer}))}
+  end
+
+  defp resume_parked(ref, key, result, st) do
+    case Map.pop(parked(st), ref) do
+      {nil, _} ->
+        {:noreply, st}
+
+      {t, rest} ->
+        Process.cancel_timer(t.timer)
+        attempt(%{t | io: Map.put(t.io, key, result)}, Map.put(st, :parked, rest))
+    end
+  end
+
+  defp parked(st), do: Map.get(st, :parked, %{})
+  defp parked_reqs(st), do: Map.get(st, :parked_reqs, %{})
+  defp put_parked(st, ref, t), do: Map.put(st, :parked, Map.put(parked(st), ref, t))
 
   defp now_ms, do: System.monotonic_time(:millisecond)
 
