@@ -10,9 +10,10 @@ defmodule Polianka.Latency.ProbeTest do
   @moduletag :latency
   @moduletag timeout: 300_000
 
+  alias Polianka.EdgeLink.{Client, Core}
   alias Polianka.EventStore
-  alias Polianka.EdgeLink.{Core, Client}
   alias Polianka.Latency
+  alias Polianka.Topic.HostAuth
   alias PoliankaWeb.Fixtures
 
   setup_all do
@@ -37,14 +38,19 @@ defmodule Polianka.Latency.ProbeTest do
     cfg = Application.get_env(:polianka, Polianka.Topic) |> Keyword.put(:store_name, store)
     Application.put_env(:polianka, Polianka.Topic, cfg)
     Application.put_env(:polianka, :ext_hosts, %{"tok1" => "edge1"})
-    Polianka.Topic.HostAuth.reload()
-    on_exit(fn -> Application.delete_env(:polianka, :ext_hosts); Polianka.Topic.HostAuth.reload() end)
+    HostAuth.reload()
+    on_exit(fn -> Application.delete_env(:polianka, :ext_hosts); HostAuth.reload() end)
 
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     core = :"lat_core_#{System.unique_integer([:positive])}"
     {:ok, _} = start_supervised({Core, name: core, store: store}, id: core)
-    {:ok, web} = Bandit.start_link(plug: {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 30_000]}, port: 0, ip: :loopback, startup_log: false)
+    {:ok, web} = Bandit.start_link(
+        plug: {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 30_000]},
+        port: 0, ip: :loopback, startup_log: false
+      )
     {:ok, {_, port}} = ThousandIsland.listener_info(web)
 
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     cname = :"lat_cl_#{System.unique_integer([:positive])}"
     {:ok, cl} =
       Client.start_link(name: cname, url: "ws://127.0.0.1:#{port}/ws/edge", token: "tok1", edge: "edge1",

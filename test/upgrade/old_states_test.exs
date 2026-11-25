@@ -8,7 +8,9 @@ defmodule Polianka.Upgrade.OldStatesTest do
   test "Hub: old state gains the new fields and the live Hub keeps answering" do
     {:ok, st} = Polianka.Watches.Hub.code_change(1, state("hub_v1.term"), [])
     assert st.name == :old_hub and is_map(st.restarts)
-    pid = start_supervised!({Polianka.Watches.Hub, [cfg: %{tick_ms: 60_000, now: &Polianka.Watches.now_ms/0}, dsup: self()]})
+    pid = start_supervised!(
+      {Polianka.Watches.Hub, [cfg: %{tick_ms: 60_000, now: &Polianka.Watches.now_ms/0}, dsup: self()]}
+    )
     :ok = :sys.suspend(pid)
     :ok = :sys.change_code(pid, Polianka.Watches.Hub, 1, [])
     :ok = :sys.resume(pid)

@@ -14,8 +14,8 @@ defmodule Polianka.Contract.DeliveryTest do
   @moduletag :contract
   @moduletag :tmp_dir
 
-  alias Polianka.Session.{Server, Supervisor}
   alias Polianka.Jcode.Daemon
+  alias Polianka.Session.{Server, Supervisor}
   alias Polianka.Test.FakeHarness
 
   defp boot(opts \\ []) do
@@ -40,11 +40,16 @@ defmodule Polianka.Contract.DeliveryTest do
 
   defp wait(f, ms \\ 5_000) do
     deadline = System.monotonic_time(:millisecond) + ms
-    Stream.repeatedly(fn -> f.() end) |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)
+    _ = Stream.repeatedly(fn -> f.() end) |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)
     f.() || flunk("timed out")
   end
 
-  defp status(id), do: (try do Server.info(id).status catch _, _ -> nil end)
+  defp status(id) do
+    Server.info(id).status
+  catch
+    _, _ -> nil
+  end
+
   defp reqs(h, r), do: for(%{"req" => ^r} = f <- FakeHarness.frames(h), do: f)
   # what reached the harness, in order, reduced to the delivery-relevant requests
   defp trace(h), do: for(%{"req" => r} = f <- FakeHarness.frames(h), r in ~w(send_message soft_interrupt), do: {r, strip(f["content"])})
@@ -173,6 +178,7 @@ defmodule Polianka.Contract.DeliveryHubTest do
 
   setup %{tmp_dir: dir} do
     {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     core = :"edge_core_ct_#{System.unique_integer([:positive])}"
     {:ok, _} = Core.start_link(name: core, store: store)
     Application.put_env(:polianka, :edge_core, core)
@@ -216,8 +222,10 @@ defmodule Polianka.Contract.DeliveryHubTest do
 
   test "C9 a watch wake reaches its owner once" do
     me = self()
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"ct_watch_#{System.unique_integer([:positive])}"
-    {:ok, a} = Agent.start_link(fn -> [%{exit: 0, stdout: "RUNNING", stderr: "", ms: 1, error: false}, %{exit: 0, stdout: "all DONE", stderr: "", ms: 1, error: false}] end)
+    ok = %{exit: 0, stderr: "", ms: 1, error: false}
+    {:ok, a} = Agent.start_link(fn -> [Map.put(ok, :stdout, "RUNNING"), Map.put(ok, :stdout, "all DONE")] end)
 
     run = fn _c, _cwd, _t, _env -> Agent.get_and_update(a, fn [x] -> {x, [x]}; [x | r] -> {x, r} end) end
 

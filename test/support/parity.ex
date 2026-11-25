@@ -63,7 +63,9 @@ defmodule Polianka.Parity do
       ev(10, r, "ask.answered", %{"id" => "a_par1", "node" => w1, "answer" => "A", "by" => "lili"}),
       ev(11, w1, "session.status", %{"node" => w1, "status" => "running"}),
       ev(12, w1, "result.created", %{"result" => %{"id" => "r_par1", "claim" => "It works", "status" => "proposed"},
-        "post" => %{"id" => "p_par_r1", "node" => w1, "text" => "It works", "attachments" => [%{"blob" => String.duplicate("ab", 32), "kind" => "image", "mime" => "image/png", "name" => "plot.png", "bytes" => 10}]}}),
+        "post" => %{"id" => "p_par_r1", "node" => w1, "text" => "It works", "attachments" => [
+          %{"blob" => String.duplicate("ab", 32), "kind" => "image", "mime" => "image/png", "name" => "plot.png", "bytes" => 10}
+        ]}}),
       ev(13, r, "ledger.appended", %{"entry" => %{"id" => "l_par1", "type" => "decision", "text" => "Use X", "status" => "proposed"}}),
       ev(14, r, "ledger.appended", %{"entry" => %{"id" => "l_par2", "type" => "constraint", "text" => "No Y", "status" => "proposed"}}),
       ev(15, w2, "watch.registered", %{"id" => "w_par1", "name" => "ci", "owner" => w2, "state" => "active"}),
