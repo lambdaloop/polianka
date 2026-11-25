@@ -251,14 +251,14 @@ defmodule Polianka.Jcode.CgroupMove do
         :ok ->
           acc
 
-        {:error, why} ->
-          Logger.warning("cgroup move #{run}: manifest update failed (#{inspect(why)})")
+        {:error, reason} ->
+          Logger.warning("cgroup move #{run}: manifest update failed (#{inspect(reason)})")
           acc
       end
     else
-      {:error, why} ->
+      {:error, reason} ->
         Logger.warning(
-          "cgroup move #{run}: #{inspect(why)}, #{length(new)} processes stay in the node's cgroup"
+          "cgroup move #{run}: #{inspect(reason)}, #{length(new)} processes stay in the node's cgroup"
         )
 
         %{acc | refused: acc.refused + length(new)}
