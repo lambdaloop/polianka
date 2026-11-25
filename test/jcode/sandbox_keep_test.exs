@@ -18,8 +18,8 @@ defmodule Polianka.Jcode.SandboxKeepTest do
     port = Port.open({:spawn_executable, "/bin/sh"}, [:binary, args: ["-c", "exec sleep 30"], env: [{~c"JCODE_RUNTIME_DIR", String.to_charlist(run)}]])
     {:os_pid, pid} = Port.info(port, :os_pid)
     on_exit(fn -> System.cmd("kill", ["-9", to_string(pid)]); File.rm_rf(run) end)
-    wait = fn f, n -> if Daemon.child_procs(run) != [] or n == 0, do: :ok, else: (Process.sleep(20); f.(f, n - 1)) end
-    wait.(wait, 100)
+    # the sh -> sleep exec changes the cmdline, and /proc/<pid>/environ reads empty mid-exec
+    Polianka.TestWait.until(fn -> match?([{_, "sleep 30"}], Daemon.child_procs(run)) end)
     assert [{_, "sleep 30"}] = Daemon.child_procs(run)
     # note_lost scans /proc for the run's processes; a scan that races a dying process under load
     # records nothing, so ask again until the note file exists

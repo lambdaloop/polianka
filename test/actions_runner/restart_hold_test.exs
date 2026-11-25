@@ -27,11 +27,11 @@ defmodule Polianka.ActionsRestartHoldTest do
     pid
   end
 
-  defp wait_note(sid, re, t \\ 30_000) do
+  defp wait_note(sid, re, t \\ 30_000, seen \\ []) do
     receive do
-      {:note, ^sid, text, _} -> if text =~ re, do: text, else: wait_note(sid, re, t)
+      {:note, ^sid, text, _} -> if text =~ re, do: text, else: wait_note(sid, re, t, [text | seen])
     after
-      t -> flunk("no note for #{sid} matching #{inspect(re)}")
+      t -> flunk("no note for #{sid} matching #{inspect(re)}; other notes: #{inspect(Enum.reverse(seen))}")
     end
   end
 

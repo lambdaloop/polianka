@@ -55,3 +55,5 @@ Each automatic exclusion prints a `NOTE:` line at the start of the run.
 - A test module that other test files depended on was defined inside `test/web/pages_test.exs` (`PagesTestEndpoint`); it now lives in `test/support/` so partitioned runs, which split files over BEAMs, find it.
 - `on_exit` cleanup used `File.rm_rf!`, which raises "file already exists" when a background process is still writing; cleanups now use `File.rm_rf`.
 - `Daemon.note_lost/2` scans `/proc` and records nothing when the scan races a dying process under load; `test/jcode/sandbox_keep_test.exs` asks again until the note file exists.
+- Tests that send `:root_watch` to the edge runtime (`test/edge/runtime_test.exs`, stale-sandbox and `stale_opts` tests) must first wait for the child's status to be `"live"`: only live sessions are respec candidates, so a tick during launch does nothing (`wait_status/4`).
+- `Daemon.child_procs/1` reads `/proc/<pid>/environ`, which is empty between fork and exec of a test `sleep` child; `test/jcode/sandbox_keep_test.exs` waits until the expected process shows up.
