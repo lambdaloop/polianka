@@ -2041,7 +2041,7 @@ defmodule Polianka.Edge.RuntimeTest do
     assert Polianka.Edge.Runtime.host_dev_dir(repo, %{}) == Path.join([repo, ".pi", "dev"])
   end
 
-  # live bug (s_01M7ZQZ…): an adopted child (own home + run dir from Adopt.to_elixir) whose access request
+  # live bug (s_01M7ZQZ…): an adopted child (own home + run dir from the retired TS hand-over) whose access request
   # core auto-allowed inside the project roots (Tools.auto_access) never got the access nor a relaunch
   test "an adopted child's project-root auto answer sets its access and relaunches its stale daemon at the next tool call", c do
     me = self()
