@@ -55,7 +55,7 @@ defmodule Polianka.EventStore do
   @behaviour Polianka.EventStore.Behaviour
   require Logger
   alias Exqlite.Sqlite3
-  alias Polianka.EventStore.{Sql, Reader, Segments, Backup, Disk, ReadPool}
+  alias Polianka.EventStore.{Sql, Reader, Segments, Backup, Disk, ReadPool, Insert}
 
   @cap 500
   @default_timeout 5_000
@@ -885,13 +885,13 @@ defmodule Polianka.EventStore do
             {:ok, seq, seqs, Map.put(ids, id, seq)}
 
           {:ok, nil} ->
-            case status_dedupe(ev, raw?, seqs) do
+            case Insert.status_dedupe(ev, raw?, seqs) do
               {:dup, seqs} ->
                 {last, seqs} = last_seq(st, seqs, topic)
                 {:ok, last, seqs, ids}
 
               {:keep, seqs} ->
-                insert_new(st, ev, id, topic, raw?, renumber, seqs, ids)
+                insert_new(st, ev, id, {raw?, renumber}, seqs, ids)
             end
 
           e ->
@@ -900,67 +900,15 @@ defmodule Polianka.EventStore do
     end
   end
 
-  defp insert_new(st, ev, id, topic, raw?, renumber, seqs, ids) do
+  defp insert_new(st, ev, id, mode, seqs, ids) do
+    topic = ev["topic"]
     {last, seqs} = last_seq(st, seqs, topic)
-    given = if raw?, do: ev["seq"]
 
-    seq_rowid =
-      cond do
-        not is_integer(given) -> {:ok, last + 1, if(raw? and not renumber, do: ev["rowid"])}
-        given > last -> {:ok, given, if(renumber, do: nil, else: ev["rowid"])}
-        renumber -> {:ok, last + 1, nil}
-        true -> {:error, {:seq_conflict, topic, given, last}}
-      end
-
-    with {:ok, seq, rowid} <- seq_rowid do
-      now = now_iso()
-
-      params = [
-        rowid,
-        id,
-        topic,
-        seq,
-        ev["node"],
-        ev["gen"],
-        ev["ts"] || now,
-        ev["received_at"] || now,
-        ev["type"],
-        ev["class"] || "infra",
-        ev["takeaway"],
-        ev["origin"] || "elixir",
-        ev["v"] || Polianka.Protocol.Upcast.current_version(),
-        ev["payload"],
-        if(is_integer(ev["ext_seq"]), do: ev["ext_seq"])
-      ]
-
-      with :ok <- Sql.run(st.db, st.stmts.ins, params),
+    with {:ok, seq, rowid} <- Insert.place(ev, last, mode) do
+      with :ok <- Sql.run(st.db, st.stmts.ins, Insert.params(ev, id, seq, rowid)),
            do: {:ok, seq, Map.put(seqs, topic, seq), Map.put(ids, id, seq)}
     end
   end
-
-  # :status_dedupe on: a session.status whose payload equals the node's previous status (no other event of
-  # the node in between) is not stored. The cache rides in the batch's `seqs` map (reset on a failed batch).
-  @status_cache_max 20_000
-  defp status_dedupe(%{"node" => node, "type" => type} = ev, false, seqs) when is_binary(node) do
-    key = {:status, node}
-
-    cond do
-      type != "session.status" ->
-        {:keep, if(is_map_key(seqs, key), do: Map.delete(seqs, key), else: seqs)}
-
-      not Polianka.Flags.on?(ev["topic"], :status_dedupe) ->
-        {:keep, seqs}
-
-      Map.get(seqs, key) == ev["payload"] and is_binary(ev["payload"]) ->
-        {:dup, seqs}
-
-      true ->
-        seqs = if map_size(seqs) > @status_cache_max, do: Map.reject(seqs, fn {k, _} -> match?({:status, _}, k) end), else: seqs
-        {:keep, Map.put(seqs, key, ev["payload"])}
-    end
-  end
-
-  defp status_dedupe(_ev, _raw?, seqs), do: {:keep, seqs}
 
   defp last_seq(st, seqs, topic) do
     case seqs do
