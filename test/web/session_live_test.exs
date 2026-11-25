@@ -339,7 +339,9 @@ defmodule PoliankaWeb.SessionLiveTest do
     send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
     html = render(lv)
     assert length(Regex.scan(~r/steer late/, html)) == 1
-    refute has_element?(lv, "#e-21")
+    # the row shows at its stored place (the bubble is gone), never under the old bubble
+    assert has_element?(lv, "#e-21.entry.user")
+    refute has_element?(lv, ".pend")
   end
 
   test "a steer marked delivered, then a reply, then its row landing late shows once", %{conn: conn} do
@@ -358,7 +360,29 @@ defmodule PoliankaWeb.SessionLiveTest do
     send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
     html = render(lv)
     assert length(Regex.scan(~r/steer dl/, html)) == 1
-    refute has_element?(lv, "#e-31")
+    assert has_element?(lv, ".entry.user", "steer dl")
+    refute has_element?(lv, ".pend")
+  end
+
+  test "a steer injected after the agent already replied shows below that reply, as stored", %{conn: conn} do
+    on_exit(fn -> for k <- [:cmds, :extra], do: :persistent_term.erase({StubRead, k}) end)
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> form("#composer-n1", %{"text" => "steer order"}) |> render_submit(%{"as" => "send", "idem" => "k-o"})
+    assert_receive {:act, :send, "n1", "steer order", _}
+    now = DateTime.utc_now() |> DateTime.to_iso8601()
+    # the agent keeps working before it takes the steer in: its rows come first, the steer row after them
+    reply = %{entry_id: "42", ord: 42, kind: "assistant_text", text: "work in progress", ts: now}
+    :persistent_term.put({StubRead, :extra}, [reply])
+    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    user = %{entry_id: "43", ord: 43, kind: "user", text: "steer order", ts: now}
+    :persistent_term.put({StubRead, :extra}, [reply, user])
+    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    html = render(lv)
+    assert length(Regex.scan(~r/steer order/, html)) == 1
+    {r, _} = :binary.match(html, "work in progress")
+    {u, _} = :binary.match(html, "steer order")
+    assert r < u
+    refute has_element?(lv, ".pend")
   end
 
   test "a failed send tells the browser so the optimistic echo can be rolled back", %{conn: conn} do

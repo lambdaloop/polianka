@@ -413,7 +413,7 @@ defmodule PoliankaWeb.SessionLive do
         entries = if keep, do: Enum.filter(entries, keep), else: entries
 
         if not first? and out_of_order?(entries, socket) do
-          socket |> reorder_reset() |> apply_page(res)
+          socket |> reorder_reset() |> apply_page(res) |> then(fn sk -> Enum.reduce(sk.assigns[:pending] || [], sk, &put_pending(&2, &1)) end)
         else
           apply_entries(socket, page, entries, first?)
         end
@@ -455,8 +455,7 @@ defmodule PoliankaWeb.SessionLive do
     socket
     |> stream(:entries, [], reset: true)
     |> assign(pend_alias: %{})
-    |> then(fn s -> Enum.reduce(s.assigns[:pending] || [], s, &put_pending(&2, &1)) end)
-    |> assign(cursor: nil, empty: true, top: nil, shown: MapSet.new(), calls: %{}, older_n: 0, more: false)
+    |> assign(cursor: nil, empty: true, top: nil, shown: MapSet.new(), vis_n: 0, calls: %{}, older_n: 0, more: false)
   end
 
   defp apply_entries(socket, page, entries, first?) do
@@ -633,23 +632,38 @@ defmodule PoliankaWeb.SessionLive do
     pend = socket.assigns[:pending] || []
     alias0 = socket.assigns[:pend_alias] || %{}
 
-    {out, {alias1, _used, extra}} =
-      Enum.map_reduce(entries, {alias0, MapSet.new(), []}, fn e, {al, used, extra} ->
+    # a bubble keeps its place only while it is still the newest row: rows shown after it (the agent kept
+    # working before it took the steer in) or landing in this batch ahead of the user row put the stored
+    # position below them, so the bubble is dropped and the row shows where it is stored
+    vis0 = socket.assigns[:vis_n] || 0
+    vis1 = vis0 + Enum.count(entries, &new_row?(&1, before))
+    socket = assign(socket, vis_n: vis1)
+
+    {out, {alias1, _used, extra, _tail}} =
+      Enum.map_reduce(entries, {alias0, MapSet.new(), [], false}, fn e, {al, used, extra, tail} ->
         nat = entry_dom_id(e)
+        kind = to_string(g(e, :kind))
+        tail2 = tail or new_row?(e, before)
         cond do
-          to_string(g(e, :kind)) != "user" -> {e, {al, used, extra}}
-          d = al[nat] -> {Map.put(e, :_dom, d), {al, used, extra}}
-          MapSet.member?(before, entry_key(e)) -> {e, {al, used, extra}}
+          kind != "user" -> {e, {al, used, extra, tail2}}
+          d = al[nat] -> {Map.put(e, :_dom, d), {al, used, extra, tail}}
+          MapSet.member?(before, entry_key(e)) -> {e, {al, used, extra, tail}}
           true ->
             text = String.trim(to_string(g(e, :text) || g(g(e, :body) || %{}, :text)))
             ms = entry_ms(e)
-            hits = Enum.filter(pend, &(is_integer(&1[:at]) and not MapSet.member?(used, &1.idem) and (g(e, :idem) == &1.idem or pend_landed?(&1, text, ms))))
+
+            hits =
+              Enum.filter(pend, fn p ->
+                is_integer(p[:at]) and not tail and vis0 <= (p[:vis_n] || 0) and not MapSet.member?(used, p.idem) and
+                  (g(e, :idem) == p.idem or pend_landed?(p, text, ms))
+              end)
+
             case hits do
-              [] -> {e, {al, used, extra}}
+              [] -> {e, {al, used, extra, tail}}
               [h | rest] ->
                 # jcode joins messages queued while busy into one row: the first bubble becomes it, the rest go
                 used = Enum.reduce(hits, used, &MapSet.put(&2, &1.idem))
-                {Map.put(e, :_dom, pend_dom(h.idem)), {Map.put(al, nat, pend_dom(h.idem)), used, extra ++ Enum.map(rest, &pend_dom(&1.idem))}}
+                {Map.put(e, :_dom, pend_dom(h.idem)), {Map.put(al, nat, pend_dom(h.idem)), used, extra ++ Enum.map(rest, &pend_dom(&1.idem)), tail}}
             end
         end
       end)
@@ -657,6 +671,9 @@ defmodule PoliankaWeb.SessionLive do
     socket = Enum.reduce(extra, assign(socket, pend_alias: alias1), &stream_delete_by_dom_id(&2, :entries, &1))
     {out, socket}
   end
+
+  # a row new to the page that shows below an earlier bubble (a tool result only closes its call row above)
+  defp new_row?(e, before), do: to_string(g(e, :kind)) not in ["user", "tool_result"] and not MapSet.member?(before, entry_key(e))
 
   defp pend_dom(idem), do: "e-pend-" <> String.replace(to_string(idem), ~r/[^A-Za-z0-9_-]/, "_")
 
@@ -711,7 +728,7 @@ defmodule PoliankaWeb.SessionLive do
     pend =
       if Enum.any?(pend, &(&1.idem == item.idem)),
         do: Enum.map(pend, &if(&1.idem == item.idem, do: Map.merge(&1, item), else: &1)),
-        else: pend ++ [item]
+        else: pend ++ [Map.put_new(item, :vis_n, socket.assigns[:vis_n] || 0)]
 
     socket = assign(socket, pending: pend)
     case Enum.find(pend, &(&1.idem == item.idem)) do
