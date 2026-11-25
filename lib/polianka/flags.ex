@@ -22,6 +22,8 @@ defmodule Polianka.Flags do
     # :tools_per_topic off = global ToolHandler; on = tools run inside the topic's Topic.Server
     tools_per_topic: %{default: false, owner_step: "05", remove_by: ~D[2027-01-31]},
     # :access_record on = sandbox and tool guard take their write list from the access record (parity-logged)
+    # :command_log on = commands are delivered by Commands.Dispatch with retry (off = today's single attempt)
+    command_log: %{default: false, owner_step: "06", remove_by: ~D[2027-02-28]},
     access_record: %{default: false, owner_step: "13", remove_by: ~D[2027-01-31]}
   ]
 
