@@ -113,7 +113,7 @@ defmodule Polianka.Tools.Worktree do
         dir = if args["repo"], do: Path.expand(to_string(args["repo"]), cwd), else: cwd
         w = create(ctx, %{name: s(args["name"]), base: args["base"], purpose: args["purpose"], owner: sid, cwd: dir})
         path = w["path"]
-        {"Worktree #{w["name"]} created at #{path} (repo #{w["repo"]}) on branch #{w["branch"]} (base #{short(w["base_commit"])}). It is writable now (no restart): cd #{path} and edit/test there; node_modules, deps and hub/.pixi are linked.#{if w["seeding"], do: " _build is being seeded from a prebuilt build in the background (a few seconds): wait until #{path}/_build/.polianka-seeding is gone before mix compile/test.", else: ""} Commit with hub_worktree{op:\"commit\", name:\"#{w["name"]}\", message}, and when tests pass hub_worktree{op:\"land\", name:\"#{w["name"]}\", tests:\"<what you ran>\"}.",
+        {"Worktree #{w["name"]} created at #{path} (repo #{w["repo"]}) on branch #{w["branch"]} (base #{short(w["base_commit"])}). It is writable now (no restart): cd #{path} and edit/test there; node_modules, deps and hub/.pixi are linked.#{if w["seeding"], do: " _build is being seeded from a prebuilt build in the background (a few seconds): wait until #{path}/_build/.polianka-seeding is gone before mix compile/test.", else: ""}#{based_text(w["based_on"])} Commit with hub_worktree{op:\"commit\", name:\"#{w["name"]}\", message}, and when tests pass hub_worktree{op:\"land\", name:\"#{w["name"]}\", tests:\"<what you ran>\"}.",
          w}
 
       "commit" ->
@@ -121,7 +121,7 @@ defmodule Polianka.Tools.Worktree do
         mine(ctx, name)
         r = commit(ctx, name, args["message"], sid)
         skip = if r.skipped == [], do: "", else: " Left out untracked tool dirs: #{Enum.join(r.skipped, ", ")}."
-        {if(r.sha, do: "Committed #{short(r.sha)} on #{name} (#{r.diff_files} files, #{r.diff_lines} lines vs base).", else: "Nothing to commit in #{name}.") <> skip, smap(r)}
+        {if(r.sha, do: "Committed #{short(r.sha)} on #{name} (#{r.diff_files} files, #{r.diff_lines} lines vs base).", else: "Nothing to commit in #{name}.") <> skip <> overlap_text(r.overlaps), smap(r)}
 
       "diff" ->
         r = diff(ctx, s(args["name"]), args["base"])
@@ -432,6 +432,7 @@ defmodule Polianka.Tools.Worktree do
         {:error, e} -> fail("bad_base", "base #{b} is not a commit: #{detail(e)}")
       end
     base = if adopt, do: merge_base(repo, path, base), else: base
+    based = based_on_tree(ctx, repo, b)
     File.mkdir_p!(wt_dir(repo))
     from_spare =
       if adopt do
@@ -456,6 +457,7 @@ defmodule Polianka.Tools.Worktree do
     seeding = seed_build(repo, path)
     emit(ctx, w["owner"], payload(w, "created"), "worktree #{name} created (#{purpose})")
     w |> Map.put("from_spare", from_spare) |> Map.put("seeding", seeding) |> Map.put("local_build", local)
+      |> Map.put("based_on", based)
   end
 
   # the default base is the main branch tip (rule 2), not the checkout's HEAD
@@ -675,7 +677,7 @@ defmodule Polianka.Tools.Worktree do
     case Git.code(w["path"], ["diff", "--cached", "--quiet"]) do
       {:ok, 0, _} ->
         st = stats(w, nil)
-        %{sha: nil, diff_lines: st.lines, diff_files: st.files, nothing: true, skipped: skipped}
+        %{sha: nil, diff_lines: st.lines, diff_files: st.files, nothing: true, skipped: skipped, overlaps: []}
 
       _ ->
         case Git.run(w["path"], ["commit", "-q", "--no-verify", "-m", msg], timeout: 120_000) do
@@ -687,7 +689,8 @@ defmodule Polianka.Tools.Worktree do
         ent = Map.merge(w, %{"last_commit" => sha, "diff_lines" => s.ins + s.del, "diff_files" => s.files})
         safe(fn -> Polianka.Worktrees.Dirty.refresh(w["path"]) end)
         emit(ctx, node || w["owner"], payload(ent, "committed", %{"sha" => sha}), "worktree #{name} committed #{String.slice(sha, 0, 8)}")
-        %{sha: sha, diff_lines: ent["diff_lines"], diff_files: ent["diff_files"], skipped: skipped}
+        %{sha: sha, diff_lines: ent["diff_lines"], diff_files: ent["diff_files"], skipped: skipped,
+          overlaps: overlaps(ctx, repo_of(ctx, w), w["branch"])}
     end
   end
 
@@ -931,25 +934,22 @@ defmodule Polianka.Tools.Worktree do
     dirty = dirty_files(w["path"])
     if dirty != [], do: fail("dirty", "#{name} has uncommitted work (#{Enum.join(Enum.take(dirty, 4), ", ")}#{if length(dirty) > 4, do: ", …", else: ""}). Next: hub_worktree{op:\"commit\", name:\"#{name}\", message:\"<one line>\"}, then land again.")
 
-    with_land_lock(ctx, fn ->
-      {sha, before} = land_loop(w, repo, main, check, 0)
-      s = shortstat(repo, [before, sha])
-      commits = count(repo, "#{before}..#{sha}")
-      rm = remove(ctx, name, false, node || w["owner"], "landed")
-      safe(fn -> Polianka.Worktrees.main_moved(repo) end)
-      %{sha: sha, main: main, files: s.files, lines: s.ins + s.del, commits: commits, checked: check != nil, removed: rm.removed}
-    end)
+    # the rebase and the check run outside the land lock (land_loop takes it only to move the ref)
+    {sha, before} = land_loop(ctx, w, repo, main, check, 0)
+    s = shortstat(repo, [before, sha])
+    commits = count(repo, "#{before}..#{sha}")
+    rm = remove(ctx, name, false, node || w["owner"], "landed")
+    safe(fn -> Polianka.Worktrees.main_moved(repo) end)
+    %{sha: sha, main: main, files: s.files, lines: s.ins + s.del, commits: commits, checked: check != nil, removed: rm.removed}
   end
 
-  defp land_loop(w, repo, main, check, attempt) do
-    # the main tip this rebase is based on: the update-ref below lands only if main is still here
+  # rebase and check run in the tree, outside the land lock. The lock is taken only to move the ref, and only if
+  # main is still where the rebase started; if main moved, the rebase and the check run again (three tries at most)
+  defp land_loop(ctx, w, repo, main, check, attempt) do
     seen = gitok!(repo, ["rev-parse", "refs/heads/" <> main])
     case Git.code(w["path"], ["rebase", main], timeout: @long) do
       {:ok, 0, _} -> :ok
-      _ ->
-        files = conflict_files(w["path"])
-        Git.code(w["path"], ["rebase", "--abort"])
-        fail("conflict", "rebasing #{w["branch"]} on #{main} conflicts in #{files}. Nothing changed (the rebase was aborted). Next: hub_worktree{op:\"create\", name:\"#{w["name"]}-2\"} from the new #{main}, port your change (hub_worktree{op:\"diff\", name:\"#{w["name"]}\"} shows it), commit and land the new one.")
+      _ -> rebase_conflict(w, repo, main)
     end
 
     if check do
@@ -959,13 +959,18 @@ defmodule Polianka.Tools.Worktree do
       end
     end
 
-    # a ref move: no file or index changes in any checkout; it fails cleanly if main moved meanwhile
     new = gitok!(w["path"], ["rev-parse", "HEAD"])
-    case Git.code(repo, ["update-ref", "refs/heads/" <> main, new, seen], timeout: @long) do
-      {:ok, 0, _} -> {new, seen}
-      _ ->
-        if attempt < 2, do: land_loop(w, repo, main, check, attempt + 1),
-          else: fail("ff_failed", "moving #{main} to #{w["branch"]} failed: #{main} kept moving while landing (3 tries). Nothing changed. Land again.")
+    # a ref move: no file or index changes in any checkout; it fails cleanly if main moved meanwhile
+    moved =
+      with_land_lock(ctx, fn ->
+        (gitok!(repo, ["rev-parse", "refs/heads/" <> main]) == seen) and
+          match?({:ok, 0, _}, Git.code(repo, ["update-ref", "refs/heads/" <> main, new, seen], timeout: @long))
+      end)
+
+    cond do
+      moved -> {new, seen}
+      attempt < 2 -> land_loop(ctx, w, repo, main, check, attempt + 1)
+      true -> fail("ff_failed", "moving #{main} to #{w["branch"]} failed: #{main} kept moving while landing (3 tries). Nothing changed. Land again.")
     end
   end
 
@@ -1009,11 +1014,117 @@ defmodule Polianka.Tools.Worktree do
     %{w: w, tracked: tracked, untracked: untracked}
   end
 
-  defp conflict_files(dir) do
+  defp conflict_list(dir) do
     case Git.run(dir, ["diff", "--name-only", "--diff-filter=U"]) do
-      {:ok, o} -> case String.split(o, "\n", trim: true) do [] -> "some files"; xs -> Enum.join(xs, ", ") end
-      _ -> "some files"
+      {:ok, o} -> String.split(o, "\n", trim: true)
+      _ -> []
     end
+  end
+
+  defp conflict_files(dir) do
+    case conflict_list(dir) do
+      [] -> "some files"
+      xs -> Enum.join(xs, ", ")
+    end
+  end
+
+  # a rebase of a tree on main conflicted: name the files and the newest main commit since the fork that touches them
+  # (the commit that landed first). The rebase is aborted; the tree's own work is untouched.
+  defp rebase_conflict(w, repo, main) do
+    files = conflict_list(w["path"])
+    Git.code(w["path"], ["rebase", "--abort"])
+    landed =
+      with [_ | _] <- files,
+           {:ok, base} <- Git.run(repo, ["merge-base", w["branch"], main]),
+           {:ok, o} <- Git.run(repo, ["log", "-1", "--format=%h %s", String.trim(base) <> ".." <> main, "--" | files]),
+           line when line != "" <- String.trim(o) do
+        line
+      else
+        _ -> nil
+      end
+    names = if files == [], do: "some files", else: Enum.join(files, ", ")
+    fail("conflict",
+      "rebasing #{w["branch"]} on #{main} conflicts in #{names}. " <>
+        if(landed, do: "The commit that landed first: #{landed}. ", else: "") <>
+        "Nothing changed (the rebase was aborted). Next: hub_worktree{op:\"merge\", name:\"#{w["name"]}\", from:\"#{main}\"} brings that work into your tree; resolve the conflict there, commit, then land again.")
+  end
+
+  # the unlanded trees of a repo: polianka/wt/* branches that main does not contain
+  defp unlanded_trees(repo) do
+    case Git.run(repo, ["for-each-ref", "--format=%(refname:short)", "refs/heads/polianka/wt/"], timeout: 30_000) do
+      {:ok, o} ->
+        merged = merged_branches(repo)
+        o |> String.split("\n", trim: true) |> Enum.reject(&MapSet.member?(merged, &1))
+      _ -> []
+    end
+  end
+
+  # the files a tree branch changes on top of main (committed changes only), cached per branch tip and main tip
+  defp branch_files(repo, main, branch) do
+    tip = ref_sha(repo, "refs/heads/" <> branch)
+    mt = ref_sha(repo, "refs/heads/" <> main)
+    key = {__MODULE__, :files, repo, branch}
+    cached = :persistent_term.get(key, nil)
+    cond do
+      is_nil(tip) or is_nil(mt) -> []
+      match?({^tip, ^mt, _}, cached) -> elem(cached, 2)
+      true ->
+        files =
+          case Git.run(repo, ["diff", "--name-only", "#{mt}...#{tip}"], timeout: 30_000) do
+            {:ok, o} -> String.split(o, "\n", trim: true)
+            _ -> []
+          end
+        :persistent_term.put(key, {tip, mt, files})
+        files
+    end
+  end
+
+  defp ref_sha(repo, ref) do
+    case Git.run(repo, ["rev-parse", "--verify", "-q", ref], timeout: 10_000) do
+      {:ok, o} -> case String.trim(o) do "" -> nil; sha -> sha end
+      _ -> nil
+    end
+  end
+
+  # committed files this tree shares with the other unlanded trees of its repo (rule 4: warn early)
+  defp overlaps(ctx, repo, branch) do
+    case main_branch(repo) do
+      nil -> []
+      main ->
+        own = branch_files(repo, main, branch)
+        others = if own == [], do: [], else: unlanded_trees(repo) -- [branch]
+        Enum.flat_map(others, fn other ->
+          theirs = branch_files(repo, main, other)
+          case Enum.filter(own, &(&1 in theirs)) do
+            [] -> []
+            shared -> [%{"tree" => tree_label(other, ctx[:topic]), "branch" => other, "files" => shared}]
+          end
+        end)
+    end
+  end
+
+  defp overlap_text(ovs) do
+    Enum.map_join(ovs, "", fn o -> " Also changed in unlanded tree #{o["tree"]}: #{Enum.join(o["files"], ", ")}." end)
+  end
+
+  defp tree_label(branch, topic) do
+    own = "polianka/wt/#{topic}/"
+    if String.starts_with?(branch, own),
+      do: String.replace_prefix(branch, own, ""),
+      else: String.replace_prefix(branch, "polianka/wt/", "")
+  end
+
+  # a tree based on another unlanded tree carries that tree's changes, so it lands after that tree
+  defp based_on_tree(ctx, repo, base) do
+    br = base |> to_string() |> String.replace_prefix("refs/heads/", "")
+    main = main_branch(repo)
+    if main && String.starts_with?(br, "polianka/wt/") && (br in unlanded_trees(repo)),
+      do: %{"tree" => tree_label(br, ctx[:topic]), "branch" => br, "files" => branch_files(repo, main, br)}
+  end
+
+  defp based_text(nil), do: ""
+  defp based_text(b) do
+    " Based on unlanded tree #{b["tree"]}, which changes #{Enum.join(b["files"], ", ")}: land that tree first; this one lands after it."
   end
 
   defp branch_hint(repo) do
