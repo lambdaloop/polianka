@@ -23,6 +23,9 @@ elixir scripts/attr_count.exs
 echo "== lint (to_string on ledger values, bare rescue; new findings only)"
 mix polianka.lint
 
+echo "== safety nets (advertised tools, routes, replay parity, delivery contracts, upgrade)"
+mix safety --warnings-as-errors
+
 echo "== fault injection (kill topic server, call timeout, failing disk write)"
 mix test test/fault --warnings-as-errors
 
