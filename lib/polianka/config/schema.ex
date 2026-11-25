@@ -116,6 +116,8 @@ defmodule Polianka.Config.Schema do
     key(:live_text_grace_ms, :ms, nil, :timeouts, [:global, :user], "live text grace ms"),
     key(:locality, :any, :auto, :misc, [:global, :user], "locality"),
     key(:max_upload_bytes, :int, 200 * 1024 * 1024, :limits, [:global, :user], "max upload bytes"),
+    key(:parity_ms, :ms, 10_000, :intervals, [:global, :test], "command log parity tick"),
+    key(:parity_dir, :path, "var/parity", :paths, [:global, :test], "command log parity directory"),
     key(:native_command_sender, :module, nil, :seams, [:test], "native command sender"),
     key(:outbox_deadline_ms, :ms, 600_000, :timeouts, [:global, :user], "outbox deadline ms"),
     key(:pages_a_actions, :module, PoliankaWeb.Actions.PagesA, :seams, [:test], "pages a actions"),

@@ -55,7 +55,7 @@ defmodule Polianka.Edge.Runtime do
   alias Polianka.Access.Apply, as: AccessApply
   alias Polianka.Access.Envelope, as: AccessEnvelope
   alias Polianka.Edge.Handoff
-  alias Polianka.Edge.Runtime.Prompts
+  alias Polianka.Edge.Runtime.{Confirm, Prompts}
   alias Polianka.Edge.Runtime.Slow
   alias Polianka.Edge.Runtime.State
   alias Polianka.Flags
@@ -1793,11 +1793,8 @@ defmodule Polianka.Edge.Runtime do
       publish(st, s, "input.delivered", delivered)
       s
     else
-      # an agent's hub_send carries a cmd_id: its hand-off is confirmed too (command log, G8)
-      if s && is_binary(cid) && is_binary(r["message"]) do
-        publish(st, s, "input.delivered", reject_nil(%{"node" => sid, "cmd_id" => cid, "via" => c["via"], "how" => how || "sent"}))
-        nil
-      end
+      if p = Confirm.delivered(s, r, c, cid, how), do: publish(st, s, "input.delivered", p)
+      nil
     end
   end
 
@@ -1848,23 +1845,13 @@ defmodule Polianka.Edge.Runtime do
   def human_actor?(c), do: c["actor"] in ["human", "lili"]
 
   @doc "An answer that would create a standing grant (TS asks.ts:410)."
-  def grant_answer?(a) do
-    option = a["option"]
-    gate = get_in(a, ["ask_record", "gate"]) || a["gate"]
-    String.starts_with?(to_string(option || ""), "grant_") or (is_map(gate) and gate["proposal"] not in [nil, false] and option != nil)
-  end
+  defdelegate grant_answer?(a), to: Confirm
 
   defp project_root_auto?(a), do: a["actor"] == Polianka.ProjectRoots.auto_by() and a["via"] == "project_root"
-
   defp delegated?(a), do: a["actor"] == "manager" and a["via"] == "delegation"
 
   @doc false
-  def named_children(st, topic, mgr_id, text) do
-    for s <- Map.values(st.sessions), s["topic"] == topic, s["id"] != mgr_id, s["status"] in @live,
-        is_binary(s["name"]), String.length(s["name"]) >= 4,
-        Regex.match?(~r/(^|[^\w-])#{Regex.escape(s["name"])}($|[^\w-])/iu, text),
-        do: s["id"]
-  end
+  def named_children(st, topic, mgr_id, text), do: Confirm.named_children(Map.values(st.sessions), topic, mgr_id, text, @live)
 
   defp pause_one(st, sid, reason, c, extra) do
     s = st.sessions[sid]
@@ -1916,16 +1903,11 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  # a held or after-restart message goes out with a command id and is confirmed (input.delivered),
-  # so the command log sees it (G5). A session module without send_message/3 gets the plain call.
+  # held / after-restart messages carry a command id and are confirmed (command log, G5)
   defp flush_one(st, sid, m, text) do
-    if function_exported?(m, :send_message, 3) do
-      cid = "wake:" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
-      deliver(st, sid, fn -> m.send_message(sid, text, cmd_id: cid, actor: "agent") end)
-      if s = st.sessions[sid], do: publish(st, s, "input.delivered", %{"node" => sid, "cmd_id" => cid, "how" => "sent"})
-    else
-      deliver(st, sid, fn -> m.send_message(sid, text) end)
-    end
+    cid = Confirm.send_text(m, sid, text, &deliver(st, sid, &1))
+    s = st.sessions[sid]
+    if cid && s, do: publish(st, s, "input.delivered", %{"node" => sid, "cmd_id" => cid, "how" => "sent"})
   end
 
   defp flush_topic(st, topic),

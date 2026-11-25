@@ -8,8 +8,9 @@ defmodule Polianka.Projection do
   rowid). The payload is upcast with `Polianka.Protocol.Upcast.upcast/3`. Dropped event types are ignored. A reducer
   that raises leaves the state untouched (the hub rolls the event's transaction back).
   """
+  alias Polianka.Projection.Commands
   alias Polianka.Projection.{Db, Core, Core2, Ledger, Proposals, Watches, StudioBuild, Reports, Signals, Subagents}
-  alias Polianka.Projection.{Schema, Commands}
+  alias Polianka.Projection.Schema
   alias Polianka.Protocol.{Upcast, Generated}
 
   @rank %{"needs_you" => 8, "errored" => 7, "working" => 6, "waiting_watch" => 5, "claimed" => 4, "idle" => 3,

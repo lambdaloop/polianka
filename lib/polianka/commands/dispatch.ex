@@ -9,6 +9,35 @@ defmodule Polianka.Commands.Dispatch do
 
   def enabled?(topic), do: Polianka.Flags.on?(topic, :command_log)
 
+  @doc "One native send: plain when the flag is off, retried by `run/3` when it is on."
+  def attempt(topic, c, frame, send) do
+    if enabled?(topic) do
+      one = fn _n -> edge_answer(send.(), frame) end
+      c |> run(one) |> result()
+    else
+      send.()
+    end
+  end
+
+  # a message that timed out stays "queued at the edge" (it holds the command durably): not an error
+  defp edge_answer({:error, "timeout"} = e, frame) do
+    if Polianka.Edge.Runtime.message_cmd?(frame), do: {:ok, queued_reply()}, else: e
+  end
+
+  defp edge_answer(other, _frame), do: other
+
+  defp queued_reply do
+    %{"accepted" => true, "queued" => true, "detail" => "queued: the edge has not confirmed yet, it applies the message in order"}
+  end
+
+  defp result({:ok, r, _}), do: {:ok, r}
+  defp result({:error, :dead, e, n}), do: {:error, "dead after #{n} attempts: #{text(e)}"}
+  defp result({:error, :expired, e, _}), do: {:error, "expired: #{text(e)}"}
+
+  defp text(e) when is_binary(e), do: e
+  defp text(e) when is_atom(e), do: Atom.to_string(e)
+  defp text(e), do: inspect(e)
+
   def run(cmd, sender, opts \\ []) do
     sleep = opts[:sleep] || (&Process.sleep/1)
     t0 = opts[:now] || System.monotonic_time(:millisecond)

@@ -4,6 +4,7 @@ defmodule Polianka.Commands.Parity do
   server keeps. `report/2` takes the topic's projection state and its commands map and lists the differences.
   `log/2` appends them to var/parity/commands.jsonl.
   """
+  alias Polianka.Commands.Stuck
   alias Polianka.Projection
 
   @final %{"ok" => "done", "error" => "failed", "failed" => "failed", "expired" => "expired"}
@@ -25,9 +26,30 @@ defmodule Polianka.Commands.Parity do
     if want in [nil, row["state"]], do: nil, else: %{"id" => id, "why" => "state", "hub" => want, "projection" => row["state"]}
   end
 
+  @doc "Arm one `:parity_tick` for the calling topic server (once until it fires)."
+  def arm do
+    unless Process.get(:parity_armed) do
+      Process.put(:parity_armed, true)
+      Process.send_after(self(), :parity_tick, Polianka.Config.get(:parity_ms))
+    end
+
+    :ok
+  end
+
+  @doc "The tick: compare final commands with the projection, log differences, record stuck counts, re-arm while commands are open."
+  def tick(st) do
+    Process.delete(:parity_armed)
+    open = Map.filter(st.commands, fn {_, c} -> c["status"] in ["ok", "error", "failed", "expired"] end)
+    r = report(st.proj, open)
+    if r.diffs != [], do: log(st.topic, r)
+    Stuck.note(st.topic, Stuck.summarize(st.proj))
+    if map_size(st.commands) > map_size(open), do: arm()
+    :ok
+  end
+
   @spec log(String.t(), %{diffs: list()}) :: :ok
   def log(topic, %{diffs: diffs}) do
-    path = Path.join(Application.get_env(:polianka, :parity_dir, "var/parity"), "commands.jsonl")
+    path = Path.join(Polianka.Config.get(:parity_dir), "commands.jsonl")
     File.mkdir_p!(Path.dirname(path))
     lines = for d <- diffs, do: Jason.encode!(Map.put(d, "topic", topic)) <> "\n"
     File.write!(path, lines, [:append])
