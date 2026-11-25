@@ -10,7 +10,6 @@ defmodule Polianka.EventStore.Reader do
   """
   alias Polianka.EventStore
   alias Polianka.EventStore.Sql
-  alias Polianka.Protocol.Upcast
 
   @store Polianka.EventStore
   @timeout 10_000
@@ -148,28 +147,24 @@ defmodule Polianka.EventStore.Reader do
 
   @doc "Row (in `Sql.event_cols/0` order) to the event map, payload decoded and upcast."
   def decode([rowid, id, topic, seq, node, gen, ts, rat, type, class, take, origin, v, payload, ext_seq]) do
-    cur = Upcast.current_version()
+    ev =
+      EventStore.Upcast.upcast(%{
+        "rowid" => rowid,
+        "id" => id,
+        "topic" => topic,
+        "seq" => seq,
+        "node" => node,
+        "gen" => gen,
+        "ts" => ts,
+        "received_at" => rat,
+        "type" => type,
+        "class" => class,
+        "takeaway" => take,
+        "origin" => origin,
+        "v" => v,
+        "payload" => JSON.decode!(payload)
+      })
 
-    ev = %{
-      "rowid" => rowid,
-      "id" => id,
-      "topic" => topic,
-      "seq" => seq,
-      "node" => node,
-      "gen" => gen,
-      "ts" => ts,
-      "received_at" => rat,
-      "type" => type,
-      "class" => class,
-      "takeaway" => take,
-      "origin" => origin,
-      # upcast brings v <= current to current; a newer stored version (written by a
-      # newer build) keeps its own v and is flagged, never relabelled as current.
-      "v" => if(v > cur, do: v, else: cur),
-      "payload" => Upcast.upcast(type, JSON.decode!(payload), v)
-    }
-
-    ev = if ext_seq, do: Map.put(ev, "ext_seq", ext_seq), else: ev
-    if v > cur, do: Map.put(ev, "newer_version", true), else: ev
+    if ext_seq, do: Map.put(ev, "ext_seq", ext_seq), else: ev
   end
 end
