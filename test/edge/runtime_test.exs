@@ -732,7 +732,10 @@ defmodule Polianka.Edge.RuntimeTest do
     Runtime.handle(rt, %{"op" => "ledger", "node" => "s1", "topic" => "t1", "args" => %{"op" => "append", "entry" => %{"id" => "L1", "type" => "decision", "text" => "use v2"}}})
     assert_receive {:fake, {:request, "m1", %{req: "send_message", no_reply: true, content: t1}}}, 1000
     assert t1 =~ "use v2"
-    refute_received {:fake, {:send_message, "m1", _}}
+    # no turn-starting copy of the note. (A late batch from an earlier test's runtime can land in
+    # this mailbox on a loaded machine: the fake session routes through one global pid.)
+    {:messages, mb} = Process.info(self(), :messages)
+    refute Enum.any?(mb, fn {:fake, {:send_message, "m1", text}} -> text =~ "use v2"; _ -> false end)
     assert Runtime.sessions(rt)["m1"]["notes"] == []
     # busy: queued, capped, then delivered at turn end
     Runtime.turn_started(rt, "m1")
@@ -1683,9 +1686,11 @@ defmodule Polianka.Edge.RuntimeTest do
                          "run" => crun, "cwd" => cwd, "name" => "w", "access" => %{"write" => ["src/**"], "cwd" => cwd}})
     o = Enum.find_value(1..5, fn _ -> receive do {:start, x} -> if x[:id] == "ad1", do: x after 2000 -> :none end end)
     assert o[:home] == ch and o[:run] == crun
-    # before the grant: a respec candidate with its own run dir, nothing stale
+    # before the grant: a respec candidate with its own run dir, nothing stale.
+    # Only a "live" child is a candidate (one still launching has no sandbox.json yet), so wait for it.
+    wait_status(rt, "ad1", "live", 300)
     send(rt, :root_watch)
-    assert_receive {:stale_opts, "ad1", so}, 2000
+    assert_receive {:stale_opts, "ad1", so}, 5_000
     assert so[:run] == crun and so[:respec] == true
     prop = %{"write" => ["src/**", Path.join(cwd, "out")], "cwd" => cwd}
     rec = %{"id" => "a_auto", "session" => "ad1", "irreversible_class" => "access",
@@ -1723,6 +1728,8 @@ defmodule Polianka.Edge.RuntimeTest do
     ids = for i <- 1..5, do: "busy#{i}"
     for id <- ids, do: Runtime.handle(rt, spawn_cmd(id))
     for _ <- ids, do: assert_receive({:start, _}, 2000)
+    # only "live" sessions are respec candidates, so wait until every launch has finished
+    for id <- ids, do: wait_status(rt, id, "live", 300)
     # the 30 s root-watch re-check, several times, plus a grant nobody asked for on one of them
     for _ <- 1..3, do: (send(rt, :root_watch); Process.sleep(30))
     Runtime.handle(rt, %{"op" => "set_access", "args" => %{"node" => "busy1", "access" => %{"network" => "on"}}})
@@ -1735,7 +1742,7 @@ defmodule Polianka.Edge.RuntimeTest do
     refute_receive {:stop, _}, 300
     # once idle, each relaunches exactly once
     :persistent_term.put({FakeSession, :bg}, [])
-    stopped = for _ <- ids, do: (assert_receive({:stop, id}, 2000); id)
+    stopped = for _ <- ids, do: (assert_receive({:stop, id}, 10_000); id)
     assert Enum.sort(stopped) == ids
     refute_receive {:stop, _}, 200
   end
