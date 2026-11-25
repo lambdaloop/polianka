@@ -823,13 +823,14 @@ defmodule PoliankaWeb.ReportLive.Model do
   defp items(b), do: if(is_list(b["items"]), do: b["items"], else: [])
   defp int(v) when is_integer(v), do: v
   defp int(_), do: 0
-  def one(nil), do: nil
-  def one(v) when is_binary(v) or is_number(v) or is_atom(v),
-    do: v |> to_string() |> String.split() |> Enum.join(" ") |> then(&if(&1 == "", do: nil, else: &1))
   # ledger fields and agent-written blocks sometimes hold maps or lists: take their text, never crash the page
-  def one(%{} = m), do: one(m["text"] || m["summary"] || m["title"] || m["reason"])
-  def one(l) when is_list(l), do: l |> Enum.map(&one/1) |> Enum.reject(&is_nil/1) |> Enum.join("; ") |> one()
-  def one(_), do: nil
+  def one(v) do
+    case Polianka.Boundary.Ledger.parse_text(v) do
+      {:ok, ""} -> nil
+      {:ok, s} -> s
+      {:error, _} -> nil
+    end
+  end
   @doc """
   Footer blocks of the report (spec 1.5, 2.1): `choices` (ledger agreements and assumptions this session made plus
   its answered asks, newest first), `connected` (the session that started it and the ones it started), `problems`

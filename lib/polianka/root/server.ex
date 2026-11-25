@@ -425,6 +425,7 @@ defmodule Polianka.Root.Server do
   # obligations from the topic's committed events (TS root.ts writers): messages owed an answer,
   # answers sent, waiting_on, sessions that ended
   def handle_info({:appended, topic, evs}, %State{topic: topic} = st) do
+    evs = Polianka.Boundary.Event.parse_events(evs)
     obl = obl_from_events(st.obl || Obligations.new(), st.root_sid, evs, now(st))
     old = Map.get(st, :ledger) || []
     ledger = ledger_from_events(old, evs)

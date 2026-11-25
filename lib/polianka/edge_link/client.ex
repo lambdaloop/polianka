@@ -565,8 +565,13 @@ defmodule Polianka.EdgeLink.Client do
 
   # a hot-loaded client still holds the old state shape (nil, or one {id, pid, ref}): read it as the map
   defp norm_run(%{cmd_run: run} = st) when is_map(run), do: st
-  defp norm_run(%{cmd_run: {id, pid, ref}} = st), do: %{st | cmd_run: %{ref => {id, pid, :global}}}
-  defp norm_run(st), do: %{st | cmd_run: %{}}
+
+  defp norm_run(%{cmd_run: run} = st) do
+    case Polianka.Boundary.EdgeRun.parse_cmd_run(run) do
+      {:ok, m} -> %{st | cmd_run: m}
+      {:error, _} -> %{st | cmd_run: %{}}
+    end
+  end
 
   defp run_cmd(st) do
     st = norm_run(st)
