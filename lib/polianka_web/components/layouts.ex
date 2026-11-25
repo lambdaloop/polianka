@@ -55,6 +55,7 @@ defmodule PoliankaWeb.Layouts do
         <a class="sr-only" href="#main">Skip to content</a>
         {@inner_content}
         <script><%= Phoenix.HTML.raw(shell_js()) %></script>
+        <script><%= Phoenix.HTML.raw(PoliankaWeb.DupBeacon.js()) %></script>
       </body>
     </html>
     """
