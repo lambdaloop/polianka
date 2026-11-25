@@ -72,4 +72,73 @@ defmodule Polianka.Tools.WorktreeListTest do
     assert row["state"] == "old_layout"
     assert row["owner"] == nil
   end
+
+  # trees made with plain git plus an owner line: fast, no create op
+  defp mktree(repo, topic, name, owner \\ "s1") do
+    path = Path.join([repo, "dev", "worktrees", name])
+    {_, 0} = System.cmd("git", ["worktree", "add", "-q", "-b", "polianka/wt/#{topic}/#{name}", path, "HEAD"], cd: repo, env: [])
+    Polianka.Worktrees.Git.write_owner(path, owner, topic)
+    path
+  end
+
+  defp rows(ctx), do: Map.new(Worktree.list(ctx), &{&1["name"], &1})
+
+  test "list reads the Repo cache when one runs and git directly when none does", %{ctx: ctx, repo: repo} do
+    mktree(repo, "t_list", "c1")
+    assert Polianka.Worktrees.cached_trees(repo) == nil
+    assert Map.keys(rows(ctx)) == ["c1"]
+
+    # start the Repo and fill its cache: list now answers from it
+    assert Polianka.Worktrees.status(repo)
+    :ok = Polianka.Worktrees.refresh_trees(repo)
+    assert is_list(Polianka.Worktrees.cached_trees(repo))
+    assert Map.keys(rows(ctx)) == ["c1"]
+
+    # a tree added behind the cache's back is not listed until the cache refreshes
+    mktree(repo, "t_list", "c2")
+    assert Map.keys(rows(ctx)) == ["c1"]
+    :ok = Polianka.Worktrees.refresh_trees(repo)
+    assert Enum.sort(Map.keys(rows(ctx))) == ["c1", "c2"]
+  end
+
+  test "no polianka.main and no origin/HEAD: the local main is the main, so a merged tree is landed", %{ctx: ctx, repo: repo} do
+    p = mktree(repo, "t_list", "m1")
+    mktree(repo, "t_list", "m2")
+    File.write!(Path.join(p, "x.txt"), "x")
+    {_, 0} = System.cmd("git", ~w(add -A), cd: p, env: [])
+    {_, 0} = System.cmd("git", ~w(-c user.email=t@t -c user.name=t commit -q -m x), cd: p, env: [])
+    {_, 0} = System.cmd("git", ["merge", "-q", "--ff-only", "polianka/wt/t_list/m1"], cd: repo, env: [])
+    r = rows(ctx)
+    assert r["m1"]["landed"] == true
+    assert r["m2"]["landed"] == true
+  end
+
+  test "a repo with no main branch at all lists its trees without crashing, none landed", %{ctx: ctx, repo: repo} do
+    {_, 0} = System.cmd("git", ~w(branch -m main trunk), cd: repo, env: [])
+    mktree(repo, "t_list", "k1")
+    r = rows(ctx)
+    assert r["k1"]["landed"] == false
+    assert r["k1"]["state"] == "stray"
+  end
+
+  test "legacy owner migration runs once: the owner line wins after the first load", %{ctx: ctx, repo: repo} do
+    path = Path.join([repo, "dev", "worktrees", "old"])
+    {_, 0} = System.cmd("git", ["worktree", "add", "-q", "-b", "polianka/wt/t_list/old", path, "HEAD"], cd: repo, env: [])
+    file = Path.join([Worktree.root(ctx), "dev", "topics", "t_list", "worktrees.json"])
+    File.mkdir_p!(Path.dirname(file))
+    entry = fn owner -> %{"name" => "old", "path" => path, "owner" => owner, "purpose" => "fix", "created_at" => "2026-01-01T00:00:00Z"} end
+    File.write!(file, JSON.encode!(%{"worktrees" => [entry.("s9")]}))
+    assert [%{"owner" => "s9"}] = Worktree.load(ctx)
+    File.write!(file, JSON.encode!(%{"worktrees" => [entry.("s10")]}))
+    assert [%{"owner" => "s9"}] = Worktree.load(ctx)
+  end
+
+  test "list stays fast on a fixture repo with many trees (median of 5 under jcode's 3 s auto-background)", %{ctx: ctx, repo: repo} do
+    for i <- 1..30, do: mktree(repo, "t_list", "f#{i}")
+    :ok = Polianka.Worktrees.refresh_trees(repo)
+    assert Polianka.Worktrees.status(repo)
+    :ok = Polianka.Worktrees.refresh_trees(repo)
+    ms = for _ <- 1..5, do: (t0 = System.monotonic_time(:millisecond); 30 = length(Worktree.list(ctx)); System.monotonic_time(:millisecond) - t0)
+    assert ms |> Enum.sort() |> Enum.at(2) < 1_000
+  end
 end
