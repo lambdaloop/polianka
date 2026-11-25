@@ -10,6 +10,10 @@ config :polianka, data_dir: Path.join(System.tmp_dir!(), "pe-test-data-#{System.
 # reconnect backoff in tests: 1 ms base instead of 250 ms
 config :polianka, :session_backoff_base_ms, 1
 
+# no spare pool per test repo (default 4 spares = a background build per fresh repo, ~17 s of worktree_test);
+# the tests that exercise spares pass `spares:` to Worktrees.ensure_repo themselves
+config :polianka, :worktree_spares, 0
+
 # local.json socket (pi adapters) in a private tmp dir
 config :polianka, :runtime_dir, Path.join(System.tmp_dir!(), "pe-test-run-#{System.pid()}-#{System.os_time(:millisecond)}")
 
