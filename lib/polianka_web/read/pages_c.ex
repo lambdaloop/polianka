@@ -109,7 +109,7 @@ defmodule PoliankaWeb.Read.PagesC do
   def users do
     case Application.get_env(:polianka, :pages_c_users) do
       l when is_list(l) -> l
-      _ -> (try do Polianka.Auth.users() |> Map.keys() |> Enum.sort() rescue _ -> [] end)
+      _ -> Polianka.Safe.run(:pages_users, fn -> Polianka.Auth.users() |> Map.keys() |> Enum.sort() end, [])
     end
   end
 

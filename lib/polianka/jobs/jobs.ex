@@ -103,7 +103,7 @@ defmodule Polianka.Jobs do
 
   # the session's current jcode home / private tmp / jcode session id (a relaunch can move them)
   defp resolve(%{resolve: {m, f, a}} = st) do
-    case (try do apply(m, f, a) rescue _ -> nil catch _, _ -> nil end) do
+    case Polianka.Safe.run(:jobs_resolve, fn -> apply(m, f, a) end, nil) do
       %{} = p ->
         st
         |> put_if(:home, p[:home])

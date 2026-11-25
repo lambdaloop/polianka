@@ -2035,7 +2035,7 @@ defmodule Polianka.Edge.Runtime do
       run(st, fn ->
         try do
           for s <- cands do
-            opts = try do build.(s) rescue _ -> nil end
+            opts = Polianka.Safe.run(:respec_build, fn -> build.(s) end, nil)
             if opts && own_daemon?(st, s, opts) do
               why = try do stale.(Keyword.put(opts, :respec, true)) catch _, _ -> nil end
               if why, do: send(me, {:respec_stale, s["id"], why})
@@ -2990,7 +2990,7 @@ defmodule Polianka.Edge.Runtime do
   # last delivery carries them as a refresh notice ahead of the message.
   defp dyn_sections(st, s) do
     with view when is_map(view) <- prompt_view(st, s) do
-      try do Polianka.Root.PromptsRt.dynamic_for(view, s["id"]) rescue _ -> nil end
+      Polianka.Safe.run(:dyn_sections, fn -> Polianka.Root.PromptsRt.dynamic_for(view, s["id"]) end, nil)
     else
       _ -> nil
     end
@@ -3026,7 +3026,7 @@ defmodule Polianka.Edge.Runtime do
 
   defp system_prompt(st, s) do
     with view when is_map(view) <- prompt_view_sync(st, s),
-         _ = (if manager?(s), do: (try do mput(st.mirror, {:dyn_sent, s["id"]}, dyn_sig(Polianka.Root.PromptsRt.dynamic_for(view, s["id"]))) rescue _ -> :ok end)),
+         _ = (if manager?(s), do: Polianka.Safe.run(:dyn_sent, fn -> mput(st.mirror, {:dyn_sent, s["id"]}, dyn_sig(Polianka.Root.PromptsRt.dynamic_for(view, s["id"]))) end, :ok)),
          read = fn _ -> if is_binary(s["cwd"]), do: (case File.read(task_md_path(s, s["cwd"])) do {:ok, t} -> t; _ -> nil end) end,
          {:ok, text, _} <- (try do Prompts.compose(view, s["id"], Keyword.put(List.wrap(st.o), :read_task, read)) rescue e -> {:error, e} end) do
       text
@@ -3758,7 +3758,7 @@ defmodule Polianka.Edge.Runtime do
   defp scope_roots(run, sbx, cwd, s) do
     # one source: Polianka.Access (the session's record, sandbox.json, plus its own folders; without a record the
     # defaults cover a session launched before records existed)
-    rec = (try do Polianka.Access.read(run) rescue _ -> nil end)
+    rec = Polianka.Safe.run(:access_read, fn -> Polianka.Access.read(run) end, nil)
     Polianka.Access.host_roots(rec, %{cwd: cwd, name: s["name"], run: run,
       topic_root: Polianka.Session.Server.topic_folder(cwd), private_tmp: is_map(sbx) && sbx[:private_tmp] || nil})
   end

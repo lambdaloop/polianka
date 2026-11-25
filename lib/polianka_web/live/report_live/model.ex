@@ -828,7 +828,9 @@ defmodule PoliankaWeb.ReportLive.Model do
     case Polianka.Boundary.Ledger.parse_text(v) do
       {:ok, ""} -> nil
       {:ok, s} -> s
-      {:error, _} -> nil
+      {:error, why} ->
+        Polianka.Boundary.rejected(:ledger_text, v, why)
+        nil
     end
   end
   @doc """
