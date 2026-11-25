@@ -302,7 +302,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
   # hub_access_request (accessrt.ts request): a Lili-only access card (ask.created irreversible_class
   # "access", access op "request") plus session.access_proposed; applying an allowed request (grant on
   # the edge, restart with the new profile at the turn boundary) is the edge runtime's job
-  @net_rank %{"off" => 0, "hub-only" => 1, "on" => 2}
   @request_options [
     %{"id" => "allow", "label" => "Allow", "description" => "added; applies at the session's next tool call"},
     %{"id" => "deny", "label" => "Deny", "description" => "the session is told no and continues without it"},
@@ -1539,7 +1538,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       _ -> nil
     end
     %{"write" => strs(src["write"]), "data_write" => strs(src["data_write"]), "job_hosts" => strs(src["job_hosts"]),
-      "commit" => src["commit"] == true, "jobs" => src["jobs"] == true, "network" => if(Map.has_key?(@net_rank, net), do: net)}
+      "commit" => src["commit"] == true, "jobs" => src["jobs"] == true, "network" => if(Polianka.Access.Policy.level?(net), do: net)}
   end
 
   @access_keys ~w(write data_write commit network jobs job_hosts)
@@ -1575,9 +1574,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       "jobs" => x["jobs"] == true or y["jobs"] == true, "network" => wider(x["network"], y["network"])}
   end
 
-  defp wider(nil, b), do: b
-  defp wider(a, nil), do: a
-  defp wider(a, b), do: if(Map.get(@net_rank, b, 0) > Map.get(@net_rank, a, 0), do: b, else: a)
+  defp wider(a, b), do: Polianka.Access.Policy.wider(a, b)
 
   @doc "The access after adding `add` to `cur` (lists union, flags OR, the wider network)."
   def merge_access(cur, add) do

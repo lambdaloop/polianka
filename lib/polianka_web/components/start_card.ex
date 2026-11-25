@@ -255,7 +255,6 @@ defmodule PoliankaWeb.Components.StartCard do
 
   # ---------------------------------------------------------------- plain access words (access.py)
 
-  @net_order %{"off" => 0, "hub-only" => 1, "on" => 2}
   @root_globs ["**", "*", "./**", ".", "./"]
   @mode_default %{
     "research" => %{"network" => "on", "jobs" => false, "commit" => false, "confirm_deletes" => false},
@@ -293,7 +292,7 @@ defmodule PoliankaWeb.Components.StartCard do
         Map.put(acc, k, if(is_binary(v), do: String.downcase(String.trim(v)) in ~w(1 true on yes), else: v not in [nil, false, 0]))
       end)
 
-    out = if Map.has_key?(@net_order, out["network"]), do: out, else: Map.put(out, "network", "off")
+    out = if Polianka.Access.Policy.level?(out["network"]), do: out, else: Map.put(out, "network", "off")
     notes = out["notes"] && String.trim(to_string(out["notes"]))
     Map.put(out, "notes", if(notes in [nil, ""], do: nil, else: notes))
   end
@@ -357,7 +356,7 @@ defmodule PoliankaWeb.Components.StartCard do
         t ->
           out ++
             Enum.filter(
-              [@net_order[n["network"]] > @net_order[t["network"]] &&
+              [Polianka.Access.Policy.wider?(n["network"], t["network"]) &&
                  %{k: "network", text: if(n["network"] == "on", do: "full network access", else: "loopback network access")},
                n["jobs"] and not t["jobs"] && %{k: "jobs", text: "can run background jobs"},
                n["commit"] and not t["commit"] && %{k: "commit", text: "can commit"},
@@ -534,7 +533,7 @@ defmodule PoliankaWeb.Components.StartCard do
     out ++
       Enum.filter(
         [n["commit"] and not o["commit"] && "commits",
-         @net_order[n["network"]] > @net_order[o["network"]] && "network: #{n["network"]}",
+         Polianka.Access.Policy.wider?(n["network"], o["network"]) && "network: #{n["network"]}",
          n["jobs"] and not o["jobs"] && "jobs: on",
          hosts != [] && "job hosts: #{Enum.join(hosts, ", ")}"],
         & &1

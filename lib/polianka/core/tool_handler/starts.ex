@@ -10,7 +10,6 @@ defmodule Polianka.Core.ToolHandler.Starts do
   """
   alias Polianka.Root.Access
 
-  @net_rank %{"off" => 0, "hub-only" => 1, "on" => 2}
   @dev_ok [~r{^dev/specs/}, ~r{^dev/worktrees/}, ~r{^dev/sessions/[^/]+/}]
   @git_top ~r{^\.git(/|$)}
   @protected [~r{^\.git(/|$)}, ~r{(^|/)\.git(/|$)}, ~r{^\.pi(/|$)}, ~r{^\.agents(/|$)}, ~r{(^|/)node_modules(/|$)}]
@@ -87,7 +86,7 @@ defmodule Polianka.Core.ToolHandler.Starts do
       else: within?(acc, parent)
   end
 
-  defp rank(n), do: Map.get(@net_rank, n, 2)
+  defp rank(n), do: Polianka.Access.Policy.rank(n, 2)
 
   def glob_covered?(p, roots) do
     # F41: an entry with ".." is covered only after lexical normalization; one that climbs

@@ -16,7 +16,6 @@ defmodule Polianka.TopicAccess do
   alias Polianka.Broker.Grants
 
   @class "access"
-  @net_rank %{"off" => 0, "hub-only" => 1, "on" => 2}
 
   @doc "The grant class of a topic access grant."
   def class, do: @class
@@ -63,9 +62,7 @@ defmodule Polianka.TopicAccess do
   end
 
   @doc "The wider of two network settings (nil, off, hub-only, on)."
-  def wider(nil, b), do: b
-  def wider(a, nil), do: a
-  def wider(a, b), do: if(Map.get(@net_rank, b, 0) > Map.get(@net_rank, a, 0), do: b, else: a)
+  def wider(a, b), do: Polianka.Access.Policy.wider(a, b)
 
   @doc """
   The broker `jobs` patterns a delta grants: its job hosts (`Polianka.Access.job_patterns/1`), or
