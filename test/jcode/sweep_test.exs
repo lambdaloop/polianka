@@ -15,7 +15,32 @@ defmodule Polianka.Jcode.SweepTest do
     port = Port.open({:spawn_executable, "/bin/sleep"}, [:binary, args: ["60"], env: Enum.map(env, fn {k, v} -> {~c"#{k}", ~c"#{v}"} end)])
     {:os_pid, pid} = Port.info(port, :os_pid)
     on_exit(fn -> System.cmd("kill", ["-KILL", "#{pid}"], stderr_to_stdout: true) end)
+    await_env(pid, Enum.map(env, fn {k, v} -> "#{k}=#{v}" end))
     to_string(pid)
+  end
+
+  # Port.open returns once the child is forked, not exec'd: until the exec, /proc/<pid>/environ still shows
+  # this VM's env, and the sweep would not see the fake's env. Wait for the child's own env instead.
+  defp await_env(pid, want, deadline \\ System.monotonic_time(:millisecond) + 5_000) do
+    have =
+      case File.read("/proc/#{pid}/environ") do
+        {:ok, bytes} -> String.split(bytes, <<0>>)
+        _ -> []
+      end
+
+    cond do
+      Enum.all?(want, &(&1 in have)) -> :ok
+      System.monotonic_time(:millisecond) > deadline -> flunk("sleep #{pid} never exec'd with its env")
+      true -> Process.sleep(1) && await_env(pid, want, deadline)
+    end
+  end
+
+  defp await_dead(pid, deadline \\ System.monotonic_time(:millisecond) + 5_000) do
+    cond do
+      not alive?(pid) -> :ok
+      System.monotonic_time(:millisecond) > deadline -> flunk("#{pid} still alive after the sweep")
+      true -> Process.sleep(1) && await_dead(pid, deadline)
+    end
   end
 
   defp alive?(pid) do
@@ -34,8 +59,7 @@ defmodule Polianka.Jcode.SweepTest do
     outside = fake(POLIANKA_EDGE: edge, JCODE_RUNTIME_DIR: root <> "-sibling/x")
     assert Enum.map(Daemon.edge_procs(root, edge), &elem(&1, 0)) |> Enum.sort() == Enum.sort([orphan, kept])
     assert Daemon.sweep(root, [Path.join(root, "b")], edge: edge) == [orphan]
-    Process.sleep(100)
-    refute alive?(orphan)
+    await_dead(orphan)
     for p <- [kept, other_edge, shared, outside], do: assert(alive?(p), "spared #{p}")
   end
 

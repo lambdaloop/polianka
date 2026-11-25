@@ -14,6 +14,7 @@ defmodule Polianka.Tools.GenDefsTest do
   ];
   """
 
+  @tag :node
   test "regenerating from a TS table without hub_run_approved keeps the Elixir-only tool" do
     node = System.find_executable("node") || flunk("node not on PATH")
     dir = Path.join(System.tmp_dir!(), "gendefs-#{System.unique_integer([:positive])}")
@@ -24,10 +25,10 @@ defmodule Polianka.Tools.GenDefsTest do
     {out, 0} = System.cmd(node, [@gen, dir])
     j = JSON.decode!(out)
     # elixir_only.json tools whose anchor is missing from this tiny table go last
-    assert j["names"] == ["hub_action", "hub_action_cancel", "hub_run_approved", "hub_git", "hub_propose_roots", "hub_request_topic_access", "hub_view_cookie"]
-    assert j["roles"]["manager"] == ["hub_action", "hub_run_approved", "hub_git", "hub_propose_roots", "hub_request_topic_access", "hub_view_cookie"]
-    assert j["roles"]["reviewer"] == ["hub_git", "hub_view_cookie"]
-    assert Enum.map(j["defs"], & &1["name"]) == ["hub_action", "hub_action_cancel", "hub_run_approved", "hub_git", "hub_propose_roots", "hub_request_topic_access", "hub_view_cookie"]
+    assert j["names"] == ["hub_action", "hub_action_cancel", "hub_run_approved", "hub_git", "hub_propose_roots", "hub_request_topic_access", "hub_view_cookie", "hub_access"]
+    assert j["roles"]["manager"] == ["hub_action", "hub_run_approved", "hub_git", "hub_propose_roots", "hub_request_topic_access", "hub_view_cookie", "hub_access"]
+    assert j["roles"]["reviewer"] == ["hub_git", "hub_view_cookie", "hub_access"]
+    assert Enum.map(j["defs"], & &1["name"]) == ["hub_action", "hub_action_cancel", "hub_run_approved", "hub_git", "hub_propose_roots", "hub_request_topic_access", "hub_view_cookie", "hub_access"]
     assert Enum.find(j["defs"], &(&1["name"] == "hub_git"))["parameters"]["required"] == []
   end
 

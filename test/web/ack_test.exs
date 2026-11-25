@@ -1,5 +1,5 @@
 defmodule PoliankaWeb.AckTest do
-  # Transient acks (flash_msg, :info flash, adopt "sent", access "sent", model "✓ now …", menu note) clear by themselves.
+  # Transient acks (flash_msg, :info flash, adopt "sent", access "sent", model "✓", menu note) clear by themselves.
   use ExUnit.Case, async: false
   import Phoenix.LiveViewTest
   alias PoliankaWeb.Controls.{AdoptCard, AccessEditor, ModelPicker}
@@ -46,34 +46,60 @@ defmodule PoliankaWeb.AckTest do
   end
 
   setup do
-    Application.put_env(:polianka, :ack_clear_ms, 150)
     on_exit(fn -> Application.delete_env(:polianka, :ack_clear_ms) end)
   end
 
-  test "flashes and pending/sent acks resolve or auto-dismiss" do
-    {:ok, v, _} = live_isolated(Phoenix.ConnTest.build_conn(), Host)
-
+  defp drive(v) do
     render_click(element(v, "#say"))
     render_click(element(v, "#ad button[phx-click=adopt]"))
     render_click(element(v, "#ae button[phx-click=toggle]"))
     render_submit(element(v, "#ae form"), %{"read" => "**"})
     render_click(element(v, "#mp"))
     render_submit(element(v, "#mp form[data-mp]"), %{"model" => "openai/gpt-5", "thinking" => "high"})
+  end
+
+  defp host_applies(v) do
+    send(v.pid, {:node, %{id: "n_1", name: "w", model: "openai/gpt-5", thinking: "high", status: "idle"}})
+  end
+
+  test "flashes and pending/sent/applied acks show while the window is open" do
+    # a long window: no timer can fire while the test asserts, so there is no timing race
+    Application.put_env(:polianka, :ack_clear_ms, 60_000)
+    {:ok, v, _} = live_isolated(Phoenix.ConnTest.build_conn(), Host)
+    drive(v)
+
     h = render(v)
-    assert h =~ "Kept." and h =~ "grant sent" and h =~ "adopted (sent)" and h =~ "switching to"
+    assert h =~ "Kept."
+    assert h =~ "grant sent"
+    assert h =~ "adopted (sent)"
     assert has_element?(v, "#ae", "sent")
+    assert has_element?(v, "#mstate-n_1", "◌")
 
     # the host now reports the model we asked for: pending resolves to applied
-    send(v.pid, {:node, %{id: "n_1", name: "w", model: "openai/gpt-5", thinking: "high", status: "idle"}})
-    assert render(v) =~ "✓ now"
+    host_applies(v)
+    assert has_element?(v, "#mstate-n_1", "✓")
+  end
 
-    Process.sleep(400)
-    h = render(v)
-    refute h =~ "Kept."
-    refute h =~ "grant sent"
-    refute h =~ "adopted (sent)"
-    refute h =~ "✓ now"
-    refute h =~ "switching to"
-    refute has_element?(v, "#ae", "sent")
+  test "transient acks clear on their own timers" do
+    # a short window: the end state is asserted only after a deadline, so the outcome does not depend on timing
+    Application.put_env(:polianka, :ack_clear_ms, 20)
+    {:ok, v, _} = live_isolated(Phoenix.ConnTest.build_conn(), Host)
+    drive(v)
+    host_applies(v)
+
+    assert eventually(fn ->
+             h = render(v)
+             not Enum.any?(["Kept.", "grant sent", "adopted (sent)"], &(h =~ &1)) and
+               not has_element?(v, "#ae", "sent") and
+               not has_element?(v, "#mstate-n_1", "✓")
+           end)
+  end
+
+  defp eventually(fun, deadline \\ System.monotonic_time(:millisecond) + 5_000) do
+    cond do
+      fun.() -> true
+      System.monotonic_time(:millisecond) > deadline -> false
+      true -> Process.sleep(10) && eventually(fun, deadline)
+    end
   end
 end

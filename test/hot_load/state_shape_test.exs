@@ -32,6 +32,8 @@ defmodule Polianka.HotLoad.StateShapeTest do
     PoliankaWeb.SessionLive.LiveText => "named ETS table; state holds no funs",
     Polianka.GitLock => "registered singleton name; state maps only",
     Polianka.Edge.Link => "connects TCP and starts an interval timer; state holds no funs",
+    PoliankaWeb.PageCache => "named ETS table @cache and a PubSub subscription; state is vsn and dirty maps only",
+    PoliankaWeb.PageWarmer => "warm-up work runs in Task.Supervisor children; state holds only the overview task pid",
     Polianka.EdgeLink.Client => "opens edge sqlite and connects; :command_handler is &Runtime.handle/1 (external)",
     Polianka.EdgeLink.Core => "opens the blob mirror on the event store",
     Polianka.Egress.Listener => "listens on a unix socket; default on_event is external (asserted below)",

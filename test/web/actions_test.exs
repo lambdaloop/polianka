@@ -123,7 +123,8 @@ defmodule PoliankaWeb.ActionsTest do
     check(c, Actions.set_model(c.child, "anthropic/opus", "high"), "rpc",
       %{"rpc" => %{"type" => "set_model", "provider" => "anthropic", "modelId" => "opus", "level" => "high"}})
     check(c, Actions.complete(c.child), "complete_session", %{"node" => c.child, "when" => "after_turn", "children" => "complete"})
-    check(c, Actions.resume(c.child), "resume", %{"node" => c.child, "reason" => "manual"})
+    # the fake edge never answers: don't wait the 45 s host-answer window, only check the command pushed
+    check(c, Actions.resume(c.child, resume_wait_ms: 100), "resume", %{"node" => c.child, "reason" => "manual"})
     check(c, Actions.kill(c.child), "kill", %{"node" => c.child})
     check(c, Actions.reopen(c.child), "reopen_session", %{"node" => c.child})
     check(c, Actions.reject_result(c.result, "no", t), "review_result", %{"result" => c.result, "status" => "rejected", "note" => "no"})

@@ -10,6 +10,15 @@ exclude =
       [{:bwrap, true} | exclude]
   end
 
+# node runs the TS-table generator (tools/gen_defs.mjs); a machine without it skips those tests, like bwrap
+exclude =
+  if System.find_executable("node") do
+    exclude
+  else
+    IO.puts("NOTE: node is not on PATH; excluding @tag :node tests")
+    [{:node, true} | exclude]
+  end
+
 # assert_receive's default 100 ms flakes under a full-suite load; it only costs time on failure
 ExUnit.start(exclude: exclude, assert_receive_timeout: 2_000)
 
