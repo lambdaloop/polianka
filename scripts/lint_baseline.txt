@@ -29,7 +29,7 @@ bare_rescue lib/polianka/session/server.ex 6
 bare_rescue lib/polianka/subcall/jcode.ex 1
 bare_rescue lib/polianka/tools/ctx.ex 1
 bare_rescue lib/polianka/tools/files.ex 2
-bare_rescue lib/polianka/tools/worktree.ex 4
+bare_rescue lib/polianka/tools/worktree.ex 5
 bare_rescue lib/polianka/topic/server.ex 8
 bare_rescue lib/polianka/topic_access.ex 2
 bare_rescue lib/polianka/watches/hub.ex 1

@@ -6,7 +6,7 @@ defmodule Mix.Tasks.Polianka.Lint do
     * `ledger_to_string`: `to_string/1`, `inspect`-less interpolation (`"\#{x}"`) or `String.Chars` on an
       expression that names a ledger value (`why`, `done_when`, `takeaway`, `notdone`). Ledger values arrive
       as strings, maps or lists, so they must go through `Polianka.Boundary.Ledger` first.
-    * `bare_rescue`: `rescue _ -> ...` (swallows every crash; use `Polianka.Safe.run/3`).
+    * `bare_rescue`: a rescue clause that matches only the underscore (swallows every crash; use `Polianka.Safe.run/3`).
 
   Findings are compared with `scripts/lint_baseline.txt` (`rule path count`, one per line): the task fails only on
   findings that are not in the baseline. `mix polianka.lint --update` rewrites the baseline.
@@ -92,7 +92,7 @@ defmodule Mix.Tasks.Polianka.Lint do
     end)
   end
 
-  # rescue _ -> ...
+  # a rescue block with an underscore-only clause
   defp check({:rescue, clauses}, path) when is_list(clauses), do: rescue_hit(clauses, path)
   defp check({{:__block__, _, [:rescue]}, clauses}, path) when is_list(clauses), do: rescue_hit(clauses, path)
   defp check(_, _), do: []
