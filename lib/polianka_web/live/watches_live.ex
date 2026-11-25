@@ -90,6 +90,7 @@ defmodule PoliankaWeb.WatchesLive do
             <span class="small muted">{g(w, :title)} · owner <a :if={g(w, :owner)} href={"/n/#{g(w, :owner)}"}>{owner(w, @names)}</a></span>
           </div>
           <div :if={g(w, :pct)} class="small"><progress max="100" value={g(w, :pct)}></progress> {round(g(w, :pct))}%</div>
+          <div :if={g(g(g(w, :alerts), :scope), :note)} class="small muted" id={"w-scope-#{g(w, :id)}"}>{g(g(g(w, :alerts), :scope), :note)}</div>
           <div class="small muted">last check {ago(g(w, :last_check_at))}<span :if={g(w, :next_check_at)}> · next {PoliankaWeb.Read.Jobs.fmt_when(g(w, :next_check_at), PoliankaWeb.Read.Jobs.now_s())}</span></div>
           <details :if={g(w, :last_digest)}><summary class="small">{String.slice(hd(String.split(g(w, :last_digest), "\n")), 0, 120)}</summary><pre>{g(w, :last_digest)}</pre></details>
           <button class="btn" phx-click="check" phx-value-wid={g(w, :id)} id={"check-#{g(w, :id)}"}>Check now</button>

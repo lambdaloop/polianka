@@ -127,7 +127,8 @@ defmodule Polianka.Edge.Runtime.HostDeps do
   @doc """
   What watch checks and log reads of session `owner` may touch: `{:ok, %{sandbox: input | nil, roots: [path]}}`
   (sandbox nil: the session itself runs unsandboxed), or `{:error, why}` naming why it is unknown (a sandboxed
-  check is then refused with that reason).
+  check is then refused with that reason). `{:timeout, why}` means the session's runtime did not answer in time:
+  a watch may then reuse the last good scope for up to 10 min (see Polianka.Watches.Watch).
   """
   def scope_of(nil), do: {:error, "the watch has no owner session"}
 
@@ -137,7 +138,7 @@ defmodule Polianka.Edge.Runtime.HostDeps do
       pid -> GenServer.call(pid, {:host_scope, owner}, 10_000)
     end
   catch
-    :exit, _ -> {:error, "the session's runtime did not answer within 10 s"}
+    :exit, _ -> {:timeout, "the session's runtime did not answer within 10 s"}
   end
 
   def guard_config(g), do: get_in(Application.get_env(:polianka, :watch_guards) || %{}, [g])

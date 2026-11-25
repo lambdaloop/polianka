@@ -9,6 +9,8 @@ defmodule Polianka.Watches.Watch do
 
   @vsn 2
   @hub_timeout 15_000
+  # a runtime that does not answer in time keeps the last good owner scope for this long (Lili 02:52Z)
+  @scope_reuse_ms 10 * 60 * 1000
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
 
@@ -59,24 +61,32 @@ defmodule Polianka.Watches.Watch do
   end
 
   defp probe(st) do
-    sc = scope(st)
+    {sc, scope_note, good, reuse} = resolve_scope(st)
     st = Map.put(st, :scope, sc)
     roots = if is_map(sc), do: sc[:roots], else: if(st.cfg.sandboxed, do: nil, else: :any)
     w = Core.vet_log(st.w, roots, st.w["spec"]["cwd"])
+    # the quiet note of a reused scope lives in alerts.scope (nil once the owner's scope is read again)
+    w = Map.update(w, "alerts", %{"scope" => scope_note}, &Map.put(&1, "scope", scope_note))
     st = %{st | w: w}
     s = w["spec"]
     r = run_cmd(st, s["check"], round(s["timeout"] * 1000))
     t = now(st)
     obs = Enum.reduce(Step.wants(w, r, t), %{result: r}, fn x, o -> Map.put(o, x, observe(st, x)) end)
-    {Map.take(w, ["log", "alerts"]), obs}
+    {Map.take(w, ["log", "alerts"]), obs, %{good: good, reuse: reuse}}
   end
 
   # the probe's result: apply the pure transition here, answer check_now callers, then reschedule or stop
-  defp probed(st, {wlog, obs}) do
+  defp probed(st, {wlog, obs, %{good: good, reuse: reuse}}) do
     GenServer.cast(st.hub, {:release, self()})
     t = now(st)
+    prev = get_in(st.w, ["alerts", "scope"])
     {w, fx} = Step.run(Map.merge(st.w, wlog), obs, t)
-    st = apply_effects(%{st | w: w, last: obs.result, probe: nil}, fx, t)
+    # each reuse is logged in the feed, and the quiet note is stored on the record (also when it clears)
+    if reuse || get_in(w, ["alerts", "scope"]) != prev do
+      st.cfg.emit.("watch.registered", w["owner"], w, reuse && "watch #{w["name"]}: owner scope reused (#{reuse.why}); the check ran in the scope read at #{Core.iso(reuse.since)}")
+    end
+
+    st = apply_effects(Map.put(%{st | w: w, last: obs.result, probe: nil}, :good_scope, good), fx, t)
     for f <- st.waiters, do: GenServer.reply(f, {:ok, st.w, st.last})
     st = %{st | waiters: [], first: false}
     if st.w["state"] == "armed", do: {:noreply, schedule(st)}, else: {:stop, :normal, st}
@@ -154,7 +164,8 @@ defmodule Polianka.Watches.Watch do
 
   defp env(w), do: [{"POLIANKA_WATCH_ID", w["id"]}, {"POLIANKA_WATCH_NAME", w["name"]}]
 
-  # the owning session's scope for this check: %{sandbox, roots}, or {:error, why} when it is unknown
+  # the owning session's scope for this check: %{sandbox, roots}, {:error, why} when it is unknown, or
+  # {:timeout, why} when its runtime did not answer in time (the last good scope may be reused, see resolve_scope/1)
   defp scope(st) do
     f = Map.get(st.cfg, :scope_of, &Polianka.Watches.open_scope/1)
 
@@ -162,10 +173,40 @@ defmodule Polianka.Watches.Watch do
       {:ok, %{} = sc} -> sc
       %{} = sc -> sc
       {:error, why} -> {:error, why}
+      {:timeout, why} -> {:timeout, why}
       nil -> {:error, "the owner session is unknown"}
     end
   catch
     kind, reason -> {:error, "the owner lookup #{kind}: #{Core.truncate(inspect(reason), 160)}"}
+  end
+
+  # the owner's scope for one check. A runtime that does not answer in time reuses the last good scope for up to
+  # 10 min (each reuse is logged and shown as a quiet note); after that, or with no good scope read before, the
+  # check is refused with the reason. Any other error is never reused. Returns {scope, note, good_scope, reuse}.
+  defp resolve_scope(st) do
+    t = now(st)
+    good = Map.get(st, :good_scope)
+
+    case scope(st) do
+      %{} = sc ->
+        {sc, nil, {sc, t}, nil}
+
+      {:timeout, why} when good != nil ->
+        {sc, at} = good
+
+        if t - at <= @scope_reuse_ms do
+          note = %{"note" => "scope reused: #{why}. Checks run in the scope read at #{Core.iso(at)}, for up to 10 min.", "since" => Core.iso(at)}
+          {sc, note, good, %{why: why, since: at}}
+        else
+          {{:error, "#{why}; the last good scope is over 10 min old"}, nil, good, nil}
+        end
+
+      {:timeout, why} ->
+        {{:error, "#{why}; no scope was read before to reuse"}, nil, good, nil}
+
+      {:error, _} = e ->
+        {e, nil, good, nil}
+    end
   end
 
   defp refused(why), do: %{exit: nil, stdout: "", stderr: "check not run: #{why}\n", ms: 0, error: true}
