@@ -19,7 +19,8 @@ defmodule Polianka.Tools.WorktreeListTest do
       if prev, do: Application.put_env(:polianka, :data_dir, prev), else: Application.delete_env(:polianka, :data_dir)
       File.rm_rf(base)
     end)
-    ctx = Ctx.build("s1", "t_list", repo, "build", wt_root: base, emit: fn _, _, _, _ -> :ok end)
+    # creates run git under 8-BEAM load; the default 10 s reply budget returns "still running" and the list misses the tree
+    ctx = Ctx.build("s1", "t_list", repo, "build", wt_root: base, budget_ms: 120_000, emit: fn _, _, _, _ -> :ok end)
     {:ok, ctx: ctx}
   end
 

@@ -123,10 +123,11 @@ defmodule Polianka.Edge.HostWiringTest do
     w = c.w
     feed = JobsFeed.whereis(w)
     send(feed, {:session_event, w, %{"ev" => "background_progress", "task_id" => "b1", "label" => "train", "summary" => "epoch 1", "done" => false}})
-    assert_receive {:pub, ^w, _, %{"type" => "subagent.updated", "payload" => row}}, 2_000
+    # the feed answers through the node under 8-BEAM load; 2 s was too tight
+    assert_receive {:pub, ^w, _, %{"type" => "subagent.updated", "payload" => row}}, 10_000
     refute row["status"] in ["done", "completed", "finished"]
     send(feed, {:session_event, w, %{"ev" => "background_progress", "task_id" => "b1", "label" => "train", "summary" => "ok", "done" => true}})
-    assert_receive {:pub, ^w, _, %{"type" => "subagent.updated", "payload" => done}}, 2_000
+    assert_receive {:pub, ^w, _, %{"type" => "subagent.updated", "payload" => done}}, 10_000
     assert done["status"] != row["status"]
   end
 
