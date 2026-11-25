@@ -68,7 +68,24 @@ defmodule Polianka.Broker.Grants do
   end
 
   @doc "Open grants as a list (the `Actions.Defaults.grants/0` shape)."
-  def list(path \\ path()), do: load(path) |> Map.values() |> Enum.filter(&(&1["state"] == "open"))
+  def list(path \\ path(), now \\ DateTime.utc_now()),
+    do: load(path) |> Map.values() |> Enum.filter(&(&1["state"] == "open" and not expired?(&1, now)))
+
+  @doc """
+  Has this grant run out? Only grants created with `enforce_expiry` (set by `created_payload/1`
+  when it carries an `expires_at`) expire; older grants stay in force until revoked.
+  """
+  def expired?(g, now \\ DateTime.utc_now()) do
+    enforce = g["enforce_expiry"] == true or (g["fields"] || %{})["enforce_expiry"] == true
+
+    with true <- enforce,
+         x when is_binary(x) <- g["expires_at"],
+         {:ok, at, _} <- DateTime.from_iso8601(x) do
+      DateTime.compare(at, now) != :gt
+    else
+      _ -> false
+    end
+  end
 
   @doc """
   Open action grants (`topic_action`, legacy `project_action`) for `topic` in the
@@ -103,6 +120,7 @@ defmodule Polianka.Broker.Grants do
       "via" => attrs["via"] || "card",
       "when" => attrs["when"],
       "expires_at" => attrs["expires_at"],
+      "enforce_expiry" => if(attrs["expires_at"], do: true),
       "allows" => attrs["allows"] || attrs["note"]
     }
     |> Map.reject(fn {_, v} -> v == nil end)
