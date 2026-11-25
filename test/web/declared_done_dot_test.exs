@@ -18,13 +18,23 @@ defmodule PoliankaWeb.DeclaredDoneDotTest do
     refute html(Map.delete(n(%{}), :declared_done)) =~ "rk"
   end
 
-  test "an ask or a changed report outranks the green dot, the faint ended dot yields to it" do
+  test "an ask outranks the green dot; a changed report and the faint ended dot yield to a declared-done green dot" do
     assert html(n(%{declared_done: true, status: "needs_you"})) =~ "rk ask"
     refute html(n(%{declared_done: true, status: "needs_you"})) =~ "rk dn"
-    assert html(n(%{declared_done: true, unread: :report, rep_new: 1})) =~ "rk rep"
+    h = html(n(%{declared_done: true, unread: :report, rep_new: 1}))
+    assert h =~ "rk dn"
+    refute h =~ "rk rep"
+    refute h =~ "rk ud"
     h = html(n(%{declared_done: true, unread: :ended}))
     assert h =~ "rk dn"
     refute h =~ "rk ud"
+  end
+
+  test "when the green dot clears, the blue report and faint ended dots apply again" do
+    assert html(n(%{declared_done: false, unread: :report, rep_new: 1})) =~ "rk rep"
+    refute html(n(%{declared_done: false, unread: :report, rep_new: 1})) =~ "rk dn"
+    assert html(n(%{declared_done: false, unread: :ended})) =~ "rk ud"
+    refute html(n(%{declared_done: false, unread: :ended})) =~ "rk dn"
   end
 
   test "the state words are unchanged and the css paints it green" do

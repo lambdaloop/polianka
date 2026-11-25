@@ -789,8 +789,8 @@ defmodule PoliankaWeb.Sidebar do
   @doc "The right-hand mark of a session row, shapes only: amber dot (waiting on you), ringed blue dot (report changed), green dot (the session declared its whole task done, only your complete is left), blue dot (turn ended, not opened yet)."
   def mark(assigns) do
     c = elem(state_word(assigns.n), 0)
-    # the green dot outranks the faint "ended" dot but never an ask or a changed report
-    c = if c not in ["ask", "report"] and Map.get(assigns.n, :declared_done) == true, do: "declared", else: c
+    # the green dot is the only right-side mark of a declared-done session: it outranks the blue report and faint ended dots, never an ask (waiting on you)
+    c = if c != "ask" and Map.get(assigns.n, :declared_done) == true, do: "declared", else: c
     assigns = assign(assigns, :c, c)
 
     ~H"""
