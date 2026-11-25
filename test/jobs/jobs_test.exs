@@ -118,8 +118,7 @@ defmodule Polianka.JobsTest do
     assert_receive {"subagent.updated", "n", %{"id" => "bg:t1", "kind" => "task", "name" => "train"}}
     assert_receive {"subagent.updated", "n", %{"id" => "swarm:c1", "kind" => "agent"}}
     assert_receive {"subagent.reconcile", "n", %{"live" => ["bg:t1", "swarm:c1"]}}
-    Process.sleep(100)
-    assert Enum.find(Jobs.rows(pid), &(&1["id"] == "t1"))["last_line"] == "epoch 3"
+    Polianka.TestWait.until(fn -> Enum.find(Jobs.rows(pid), &(&1["id"] == "t1"))["last_line"] == "epoch 3" end)
   end
 
   @tag :tmp_dir

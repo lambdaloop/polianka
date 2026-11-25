@@ -65,7 +65,7 @@ defmodule Polianka.Session.TurnEventsTest do
     wait(fn -> reqs(h, "soft_interrupt") != [] end)
     [%{"client_id" => cid}] = reqs(h, "soft_interrupt")
     :ok = FakeHarness.release(h)
-    Process.sleep(300)
+    Polianka.TestWait.until(fn -> reqs(h, "cancel_soft_interrupts") != [] end)
     assert [%{"client_ids" => [^cid]}] = reqs(h, "cancel_soft_interrupts")
     assert (for %{"content" => c} <- reqs(h, "send_message"), do: c) == ["hold on", "go right"]
     assert_receive {:session_event, ^id, %{"ev" => "user", "text" => "go right"}}, 2_000
@@ -150,7 +150,7 @@ defmodule Polianka.Session.TurnEventsTest do
     :ok = Server.send_message(id, "hold on")
     push(h, %{"ev" => "compaction", "trigger" => "auto"})
     push(h, %{"ev" => "turn_failed", "reason" => "stream ended"})
-    Process.sleep(300)
+    Polianka.TestWait.until(fn -> length(reqs(h, "send_message")) == 2 end)
     [_, %{"content" => c}] = reqs(h, "send_message")
     assert c =~ "Your context was compacted"
   end

@@ -251,9 +251,7 @@ defmodule Polianka.Watches.HubTest do
     marker = "100.#{System.unique_integer([:positive])}"
     res = Runner.run("sleep #{marker} & sleep #{marker}", System.tmp_dir!(), 300, %{})
     assert res.error and res.exit == nil and res.stderr =~ "timeout"
-    Process.sleep(300)
-    {out, _} = System.cmd("pgrep", ["-f", "sleep #{marker}"])
-    assert out == ""
+    Polianka.TestWait.until(fn -> System.cmd("pgrep", ["-f", "sleep #{marker}"]) |> elem(0) == "" end)
   end
 
   test "runner: bwrap argv" do

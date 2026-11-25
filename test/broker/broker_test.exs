@@ -194,8 +194,15 @@ defmodule Polianka.BrokerTest do
     assert_receive {:delivered, _, %{id: ^id, exit: nil, output_tail: out}}, 10_000
     assert out =~ "timed out"
     pid = pidf |> File.read!() |> String.trim()
-    Process.sleep(300)
-    refute File.exists?("/proc/#{pid}") and not (File.read!("/proc/#{pid}/stat") =~ ") Z ")
+    alive? = fn ->
+      case File.read("/proc/#{pid}/stat") do
+        {:ok, stat} -> not (stat =~ ") Z ")
+        _ -> false
+      end
+    end
+
+    Polianka.TestWait.until(fn -> not alive?.() end)
+    refute alive?.()
   end
 
   test "restart mid-run: reported unknown, not re-run", ctx do

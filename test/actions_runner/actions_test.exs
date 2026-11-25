@@ -304,9 +304,7 @@ defmodule Polianka.ActionsRunnerTest do
     r = Runner.run(d, %{}, deps)
     assert r.outcome == "failed" and hd(r.steps).note =~ "timed out"
     pid = File.read!(Path.join(dir, "gc.pid")) |> String.trim()
-    Process.sleep(300)
-    {_, code} = System.cmd("kill", ["-0", pid], stderr_to_stdout: true)
-    assert code != 0, "grandchild #{pid} still alive"
+    Polianka.TestWait.until(fn -> {_, code} = System.cmd("kill", ["-0", pid], stderr_to_stdout: true); code != 0 end)
   end
 
   test "only a human answer with a known option counts", %{tmp_dir: dir} do
