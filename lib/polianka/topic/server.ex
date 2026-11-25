@@ -159,8 +159,7 @@ defmodule Polianka.Topic.Server do
         e -> throw({:store_unavailable, e})
       end
 
-    st = %{st | proj: Polianka.Projection.MessageStatus.backfill(st.proj, st.commands)}
-    st = replay(st, seq)
+    st = replay(%{st | proj: Polianka.Projection.MessageStatus.backfill(st.proj, st.commands)}, seq)
     # a topic server coming up (e.g. an imported topic started on demand) adds/refreshes a home row
     topics_changed()
 

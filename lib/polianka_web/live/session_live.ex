@@ -21,7 +21,7 @@ defmodule PoliankaWeb.SessionLive do
   on_mount PoliankaWeb.CardPop
   import PoliankaWeb.SessionLive.Components
   alias PoliankaWeb.Components.Data
-  alias PoliankaWeb.SessionLive.LiveText
+  alias PoliankaWeb.SessionLive.{LiveText, MsgStatus}
   import Data, only: [g: 2]
 
   @page 100
@@ -388,7 +388,7 @@ defmodule PoliankaWeb.SessionLive do
             _ -> []
           end
 
-        load_msg_status(assign(socket, cmds: Enum.uniq_by(cs ++ mine, & &1["id"])))
+        MsgStatus.load(assign(socket, cmds: Enum.uniq_by(cs ++ mine, & &1["id"])))
 
       _ ->
         socket
@@ -744,19 +744,12 @@ defmodule PoliankaWeb.SessionLive do
   end
 
   @doc false
-  # flag :message_status on: the projected state is the only source; a message without a row yet reads sending
-  def cmd_state(%{assigns: %{msg_status: %{} = ms}}, %{cid: cid}) when is_binary(cid) and is_map_key(ms, cid),
-    do: Polianka.Bubble.status(Map.fetch!(ms, cid))
-
-  def cmd_state(%{assigns: %{msg_status: %{}}}, _it), do: :sending
-
-  @doc false
   # the bubble's state from its hub command (matched by cid or idem key): what a reload or a late
   # check shows. nil = no command found (the send never reached the hub)
   def cmd_state(socket, it) do
     c = Enum.find(socket.assigns[:cmds] || [], &((it[:cid] && &1["id"] == it[:cid]) || &1["idem_key"] == it.idem))
-    case c do
-      nil -> nil
+    case MsgStatus.pick(socket, c, it) do
+      {:proj, state} -> state
       %{"status" => s} when s in ["failed", "expired", "rejected"] -> :failed
       %{"delivered" => %{"how" => "failed"}} -> :failed
       %{"delivered" => %{"how" => "restarting"}} -> if cmd_stale?(c), do: :delivered, else: :restarting
@@ -1690,25 +1683,4 @@ defmodule PoliankaWeb.SessionLive do
   end
 
   def handle_async(:post_cards, _, socket), do: {:noreply, socket}
-
-  defp msg_status_on?(socket) do
-    case socket.assigns[:node] && topic_id(socket.assigns.node) do
-      tid when is_binary(tid) -> Polianka.Flags.on?(tid, :message_status)
-      _ -> false
-    end
-  end
-
-  # flag :message_status: the projected state of each command the page knows, keyed by command id
-  defp load_msg_status(socket) do
-    ids = Enum.map(socket.assigns[:cmds] || [], & &1["id"]) ++ Enum.map(socket.assigns[:pending] || [], & &1[:cid])
-
-    ids = ids |> Enum.filter(&is_binary/1) |> Enum.uniq()
-
-    with true <- msg_status_on?(socket),
-         {:ok, rows} <- if(ids == [], do: {:ok, []}, else: Data.read(:message_status, [socket.assigns.nid, [ids: ids]])) do
-      assign(socket, msg_status: Map.new(rows, &{&1["cmd_id"], &1}))
-    else
-      _ -> socket
-    end
-  end
 end
