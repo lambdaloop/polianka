@@ -159,6 +159,25 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
     assert dt < 500
   end
 
+  test "a resume with slow session setup does not hold the runtime", %{tmp_dir: dir} do
+    slow_prep = fn _s -> if :persistent_term.get({__MODULE__, :prep_slow}, false), do: Process.sleep(2_000), else: :ok end
+    rt = start_rt(dir, unique(), session_prep: slow_prep)
+    Runtime.handle(rt, spawn_op("h1", "t1", "worker"))
+    assert_receive {:fake, {:send_message, "h1", _}}, 2_000
+    wait_live(rt, "h1")
+    # a stopped session with a folder: resume runs the session setup (session_opts) on its way back to live
+    :sys.replace_state(rt, fn st -> %{st | sessions: Map.update!(st.sessions, "h1", &(&1 |> Map.put("cwd", dir) |> Map.put("status", "stopped")))} end)
+    :persistent_term.put({__MODULE__, :prep_slow}, true)
+    on_exit(fn -> :persistent_term.erase({__MODULE__, :prep_slow}) end)
+
+    resume = Task.async(fn -> Runtime.handle(rt, %{"op" => "resume", "session" => "h1", "wait" => false}) end)
+    Process.sleep(200)
+    {dt, _} = timed("runtime read during a resume with slow setup", fn -> Runtime.sessions(rt) end)
+    Task.await(resume, 10_000)
+
+    assert dt < 1_500
+  end
+
   defp start_rt(dir, name, extra) do
     me = self()
     {:ok, pid} =
