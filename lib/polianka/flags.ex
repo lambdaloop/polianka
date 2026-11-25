@@ -17,7 +17,8 @@ defmodule Polianka.Flags do
   # :compaction off = dry run (logs what the storage compaction would delete); on = applies it
   @flags [
     parse_strict: %{default: false, owner_step: "04", remove_by: ~D[2026-12-31]},
-    compaction: %{default: false, owner_step: "22", remove_by: ~D[2027-02-28]}
+    compaction: %{default: false, owner_step: "22", remove_by: ~D[2027-02-28]},
+    runtime_async_io: %{default: false, owner_step: "03", remove_by: ~D[2027-01-31]}
   ]
 
   @doc "The flag registry (known flags with owner step and removal date)."

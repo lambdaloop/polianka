@@ -45,7 +45,7 @@ defmodule Polianka.Edge.Runtime do
   """
   use GenServer
   require Logger
-  @vsn 5
+  @vsn 6
 
   alias Polianka.Edge.Runtime.TmpCleanup
 
@@ -55,6 +55,8 @@ defmodule Polianka.Edge.Runtime do
   alias Polianka.Jcode.Effort
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Edge.Runtime.State
+  alias Polianka.Edge.Runtime.Slow
+  alias Polianka.Flags
   import Polianka.Edge.Runtime.SyncRpc, except: [rpc_requests: 1, sync_rpc_result: 3]
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
@@ -203,30 +205,41 @@ defmodule Polianka.Edge.Runtime do
       st.sessions |> Map.values()
       |> Enum.filter(&(&1["status"] in @live))
       |> Enum.sort_by(& &1["id"])
-    {ready, half} = Enum.split_with(live, &is_binary(&1["cwd"]))
-    once_off = off_once_ids(st)
     # roots first: reattached managers and children get the composed root prompt
     st = Enum.reduce(live, st, &ensure_root(&2, &1))
-    o = st.o
-    if ready != [] do
-      boot = Keyword.merge([start: start_fun(o), edge: o[:edge]], o[:boot_opts] || [])
-      Task.Supervisor.start_child(Polianka.Tasks, fn ->
-        # prompts (root view call + prompt files) are built here, off the runtime process
-        specs = Enum.map(ready, &with_prompt(session_opts(st, &1), st, &1))
-        r = Polianka.Session.Boot.reattach(specs, boot)
-        Logger.info("edge runtime: reattached #{length(r.started)} sessions")
-        # a reattached jcode keeps the effort it had (its own default may be low): the planned effort is sent again
-        ready
-        |> Task.async_stream(&replay_effort(st, &1, MapSet.member?(once_off, &1["id"])), max_concurrency: 5, timeout: :infinity, ordered: false)
-        |> Stream.run()
-      end)
+    {:noreply, boot_children(st)}
+  end
+
+  # reattach the live sessions and relaunch the half-spawned ones, once no topic root is still starting
+  # (with the async-io flag off the roots are already up here)
+  defp boot_children(st) do
+    if Enum.any?(Map.keys(st.io), &match?({:root, _}, &1)) do
+      Process.send_after(self(), :boot_children, 25)
+      st
+    else
+      live = st.sessions |> Map.values() |> Enum.filter(&(&1["status"] in @live)) |> Enum.sort_by(& &1["id"])
+      {ready, half} = Enum.split_with(live, &is_binary(&1["cwd"]))
+      once_off = off_once_ids(st)
+      o = st.o
+      if ready != [] do
+        boot = Keyword.merge([start: start_fun(o), edge: o[:edge]], o[:boot_opts] || [])
+        Task.Supervisor.start_child(Polianka.Tasks, fn ->
+          # prompts (root view call + prompt files) are built here, off the runtime process
+          specs = Enum.map(ready, &with_prompt(session_opts(st, &1), st, &1))
+          r = Polianka.Session.Boot.reattach(specs, boot)
+          Logger.info("edge runtime: reattached #{length(r.started)} sessions")
+          # a reattached jcode keeps the effort it had (its own default may be low): the planned effort is sent again
+          ready
+          |> Task.async_stream(&replay_effort(st, &1, MapSet.member?(once_off, &1["id"])), max_concurrency: 5, timeout: :infinity, ordered: false)
+          |> Stream.run()
+        end)
+      end
+      Enum.each(ready, &attached(st, &1))
+      boot_tmp_sweep(st)
+      # a spawn that never got its cwd: run it again (idempotent on the session id)
+      # (one that never ran a turn still gets its task card as its first prompt)
+      Enum.reduce(half, st, fn s, st -> launch(st, s, kickoff?(s)) end)
     end
-    Enum.each(ready, &attached(st, &1))
-    boot_tmp_sweep(st)
-    # a spawn that never got its cwd: run it again (idempotent on the session id)
-    # (one that never ran a turn still gets its task card as its first prompt)
-    st = Enum.reduce(half, st, fn s, st -> launch(st, s, kickoff?(s)) end)
-    {:noreply, st}
   end
 
   # every callback runs inside a telemetry span (SlowLog records any over 1 s, tagged by message)
@@ -354,7 +367,10 @@ defmodule Polianka.Edge.Runtime do
   # watch checks and log reads for session `o` (bug review HIGH/MED): its sandbox input (nil when it
   # runs unsandboxed) and the folders it may read; nil when unknown or the sandbox can't be resolved
   defp do_call({:host_scope, o}, _f, st), do: {:reply, host_scope(st, o), st}
-  defp do_call({:hosts, topic}, _f, st), do: {:reply, st.hosts[topic], st}
+  # while the topic's root (and with it the hosts) is starting, the caller waits for the start instead of reading nil
+  defp do_call({:hosts, topic}, from, st) do
+    if Slow.running?(st, {:root, topic}), do: {:noreply, Slow.wait(st, {:root, topic}, from)}, else: {:reply, st.hosts[topic], st}
+  end
 
   # C12 (TS children.ts registerProcess): a process node under `parent`; a stopped one with the
   # same name+parent is reused (working, "starting") instead of a new node
@@ -422,6 +438,22 @@ defmodule Polianka.Edge.Runtime do
         st
       end
     {:noreply, st}
+  end
+
+  defp do_info(:boot_children, st), do: {:noreply, boot_children(st)}
+
+  defp do_info({:io_done, key, res}, st), do: {:noreply, io_finish(st, key, res)}
+
+  defp do_info({:io_deadline, key}, st) do
+    {e, st} = Slow.expire(st, key)
+    {:noreply, if(e, do: io_finished(st, key, e, {:error, :timeout}), else: st)}
+  end
+
+  defp do_info({:DOWN, ref, :process, _pid, reason}, st) do
+    case Slow.down(st, ref) do
+      {key, e, st} -> {:noreply, io_finished(st, key, e, {:error, {:down, reason}})}
+      nil -> {:noreply, st}
+    end
   end
 
   # a topic root died: start it again from its saved state (unconfirmed manager messages are re-sent)
@@ -3038,18 +3070,37 @@ defmodule Polianka.Edge.Runtime do
   # inline in the edge runtime, and on the shared NFS home each one can take 100-200 ms under host load.
   @config_ttl_ms 5_000
 
-  defp read_config(path) do
+  # cached in :persistent_term under {Runtime, path} as {checked_at, mtime, result}: inside the ttl the cached text is
+  # served, after it one stat decides whether the file changed (the text is read again only then)
+  @doc false
+  def read_config(path) do
     now = System.monotonic_time(:millisecond)
+    ttl = Application.get_env(:polianka, :config_ttl_ms, @config_ttl_ms)
+    key = {__MODULE__, path}
 
-    case Process.get({:config_text, path}) do
-      {at, text} when now - at < @config_ttl_ms ->
-        text
+    case :persistent_term.get(key, nil) do
+      {at, _mt, res} when now - at < ttl ->
+        res
+
+      {_at, mt, res} when mt != nil ->
+        case File.stat(path, time: :posix) do
+          {:ok, %{mtime: ^mt}} -> cache_config(key, now, mt, res)
+          other -> read_config_fresh(key, path, now, other)
+        end
 
       _ ->
-        text = File.read(path)
-        Process.put({:config_text, path}, {now, text})
-        text
+        read_config_fresh(key, path, now, File.stat(path, time: :posix))
     end
+  end
+
+  defp read_config_fresh(key, path, now, stat) do
+    mt = with {:ok, %{mtime: m}} <- stat, do: m
+    cache_config(key, now, if(is_integer(mt), do: mt), File.read(path))
+  end
+
+  defp cache_config(key, now, mt, res) do
+    :persistent_term.put(key, {now, mt, res})
+    res
   end
 
   defp user_jcode_home, do: Polianka.Config.get(:user_jcode_home) || Path.join(System.user_home() || "/nonexistent", ".jcode")
@@ -3512,17 +3563,47 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  @root_start_ms 30_000
+
   defp ensure_root(st, %{"role" => r, "topic" => topic} = s) when r in ["manager", "root"] and is_binary(topic) do
-    if is_pid(st.roots[topic]) and Process.alive?(st.roots[topic]) do
-      st
-    else
-      m = mod(st)
-      # MFA callbacks, not closures: the root outlives hot loads of this module
-      deliver = {__MODULE__, :root_deliver, [m]}
-      sid = s["id"]
-      # the root watches the manager session: a turn that ends idle confirms what it took, a crash re-sends
-      watch = [subscribe: {__MODULE__, :root_subscribe, [m]}, idle: {__MODULE__, :root_idle, [m, sid]}]
-      repo = host_repo(st, s)
+    cond do
+      is_pid(st.roots[topic]) and Process.alive?(st.roots[topic]) ->
+        st
+
+      Slow.running?(st, {:root, topic}) ->
+        st
+
+      true ->
+        job = root_job(st, s)
+        async = Flags.on?(topic, :runtime_async_io)
+
+        case Slow.run_io(st, {:root, topic}, job, @root_start_ms, async: async, ctx: s["id"]) do
+          {:started, st} -> st
+          {:busy, st} -> st
+          {:inline, res} -> root_started(st, topic, s["id"], res)
+        end
+    end
+  end
+
+  defp ensure_root(st, _), do: st
+
+  # the start of a topic's root: builds its options (audit_opt reads the repo) and starts it unlinked, off the
+  # runtime when the flag is on. The runtime links the pid when the result arrives.
+  defp root_job(st, s) do
+    topic = s["topic"]
+    m = mod(st)
+    # MFA callbacks, not closures: the root outlives hot loads of this module
+    deliver = {__MODULE__, :root_deliver, [m]}
+    sid = s["id"]
+    # the root watches the manager session: a turn that ends idle confirms what it took, a crash re-sends
+    watch = [subscribe: {__MODULE__, :root_subscribe, [m]}, idle: {__MODULE__, :root_idle, [m, sid]}]
+    repo = host_repo(st, s)
+    me = self()
+    start = st.o[:root_start] || (&Polianka.Root.Server.start/1)
+    root_dir = Path.join([st.root, "roots", topic])
+    extra = st.o[:root_opts] || []
+
+    fn ->
       # stuck-proposal sweep (Root.Sweep, from the :sweep timer) and the tracked-code audit card (Root.AuditScan, after turns)
       obl = [proposals: %{read: {__MODULE__, :root_rows, [topic]}, emit: {__MODULE__, :root_emit, []}},
              audit: audit_opt(repo, topic),
@@ -3530,16 +3611,51 @@ defmodule Polianka.Edge.Runtime do
              nudge: %{intents: {__MODULE__, :root_rows_for, [topic, "intents"]}, watches: {__MODULE__, :root_rows_for, [topic, "watches"]},
                       send: {__MODULE__, :root_nudge, [m]}},
              # G45/C28: reviewer sessions settle through the runtime
-             after_turn: {__MODULE__, :root_after_turn, [self()]}]
-      opts = [topic: topic, root_sid: sid, dir: Path.join([st.root, "roots", topic]), repo: repo, deliver: deliver, handler: root_handler(self()), emit: {__MODULE__, :root_emit, []}, extra: {__MODULE__, :root_extra, [topic, repo]}] ++ watch ++ obl ++ (st.o[:root_opts] || [])
-      case Polianka.Root.Server.start_link(opts) do
-        {:ok, pid} -> ensure_hosts(%{st | roots: Map.put(st.roots, topic, pid)}, s)
-        e -> Logger.warning("edge runtime: root #{topic} not started: #{inspect(e, limit: 5)}"); st
-      end
+             after_turn: {__MODULE__, :root_after_turn, [me]}]
+      opts = [topic: topic, root_sid: sid, dir: root_dir, repo: repo, deliver: deliver, handler: root_handler(me), emit: {__MODULE__, :root_emit, []}, extra: {__MODULE__, :root_extra, [topic, repo]}] ++ watch ++ obl ++ extra
+      start.(opts)
     end
   end
 
-  defp ensure_root(st, _), do: st
+  # the root is up (or is not): link it, then its hosts; whoever asked for the hosts meanwhile gets the answer
+  defp root_started(st, topic, sid, res) do
+    st =
+      case res do
+        {:ok, pid} when is_pid(pid) ->
+          Process.link(pid)
+          st = %{st | roots: Map.put(st.roots, topic, pid)}
+          if s = st.sessions[sid], do: ensure_hosts(st, s), else: st
+
+        e ->
+          Logger.warning("edge runtime: root #{topic} not started: #{inspect(e, limit: 5)}")
+          st
+      end
+
+    st
+  end
+
+  # a job reported (or failed, or timed out): finish it, answer whoever waited on the topic's hosts
+  defp io_finish(st, key, res) do
+    {e, st} = Slow.take(st, key)
+    io_finished(st, key, e, res)
+  end
+
+  defp io_finished(st, {:root, topic} = key, e, res) do
+    cond do
+      e == nil ->
+        # a late result after the deadline: nobody waits for it, a root that did start must not be left running
+        with {:ok, pid} when is_pid(pid) <- res, do: Process.exit(pid, :shutdown)
+        Logger.warning("edge runtime: late result for #{inspect(key)} dropped")
+        st
+
+      true ->
+        st = root_started(st, topic, e.ctx, res)
+        Enum.each(e.waiters, &GenServer.reply(&1, st.hosts[topic]))
+        st
+    end
+  end
+
+  defp io_finished(st, _key, _e, _res), do: st
 
   @doc false
   def root_deliver(m, sid, text, "steer"), do: m.request(sid, %{req: "soft_interrupt", content: text, urgent: false})
