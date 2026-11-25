@@ -25,6 +25,7 @@ defmodule Polianka.Core.ToolHandler do
   """
   use GenServer
   alias Polianka.Projection
+  alias Polianka.Boundary.{Parse, ToolCall}
   alias Polianka.Core.ToolHandler.Tools
 
   require Logger
@@ -715,12 +716,20 @@ defmodule Polianka.Core.ToolHandler do
     # kill switch: `config :polianka, single_commit_cmds: false` restores the separate command commit
     if Polianka.Config.get(:single_commit_cmds), do: Process.put(:pk_cmd_store, st.store)
     case Polianka.Boundary.ToolArgs.parse_tool_args(frame["args"]) do
-      {:ok, args} -> Tools.build(frame["tool"], args, ctx) |> Tools.close_cancelled_proposals(ctx)
+      {:ok, args} ->
+        # shadow: the args struct parser counts what it would refuse; the builders still read the map
+        case Parse.check(:tool_call, args, &ToolCall.parse(frame["tool"], &1)) do
+          {:error, _} -> if Parse.strict?(:tool_call), do: {:error, "bad #{frame["tool"]} args"}, else: build_tool(frame, args, ctx)
+          {:ok, _} -> build_tool(frame, args, ctx)
+        end
+
       {:error, msg} ->
         Polianka.Boundary.rejected(:tool_args, frame["args"], msg)
         {:error, msg}
     end
   end
+
+  defp build_tool(frame, args, ctx), do: Tools.build(frame["tool"], args, ctx) |> Tools.close_cancelled_proposals(ctx)
 
   defp push_cmds do
     for {"edge_cmd", _, _, c} <- Enum.reverse(Process.get(:pk_cmd_rows, [])),
