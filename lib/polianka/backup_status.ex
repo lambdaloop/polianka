@@ -82,28 +82,32 @@ defmodule Polianka.BackupStatus do
         nil
 
       conf ->
-        snap = get(store, :snapshot) || scan(store, :snapshot, conf.backups_dir, now)
-        seg = get(store, :segment) || scan(store, :segment, conf.segments_dir, now)
-        snap_limit = schedule_ms(conf.backup_hours) && schedule_ms(conf.backup_hours) + @grace_ms
-        snap_stale = stale?(snap && snap.at, snap_limit, conf.started_at, now)
-        seg_at = seg && (seg[:ok_at] || seg[:at])
-        seg_stale = stale?(seg_at, @seg_stale_ms, conf.started_at, now)
-
-        %{
-          dir: conf.dir,
-          snapshot: snap && %{at: iso(snap.at), file: snap.file, bytes: snap.bytes},
-          backup_hours: conf.backup_hours,
-          segments: %{dir: conf.segments_dir, last_file_at: iso(seg && seg[:at]), last_file: seg && seg[:file],
-            last_ok_at: iso(seg_at)},
-          blob_mirror: blob_report(),
-          record: cached(store, :record, now, fn -> record(conf.segments_dir) end),
-          newest_copy: snap && %{at: iso(snap.at), file: Path.basename(snap.file), bytes: snap.bytes},
-          drill: drill_report(last_drill(store), now),
-          stale: snap_stale or seg_stale,
-          stale_snapshot: snap_stale,
-          stale_segments: seg_stale
-        }
+        build_report(store, conf, now)
     end
+  end
+
+  defp build_report(store, conf, now) do
+    snap = get(store, :snapshot) || scan(store, :snapshot, conf.backups_dir, now)
+    seg = get(store, :segment) || scan(store, :segment, conf.segments_dir, now)
+    limit = schedule_ms(conf.backup_hours)
+    snap_stale = stale?(snap && snap.at, limit && limit + @grace_ms, conf.started_at, now)
+    seg_at = seg && (seg[:ok_at] || seg[:at])
+    seg_stale = stale?(seg_at, @seg_stale_ms, conf.started_at, now)
+
+    %{
+      dir: conf.dir,
+      snapshot: snap && %{at: iso(snap.at), file: snap.file, bytes: snap.bytes},
+      backup_hours: conf.backup_hours,
+      segments: %{dir: conf.segments_dir, last_file_at: iso(seg && seg[:at]), last_file: seg && seg[:file],
+        last_ok_at: iso(seg_at)},
+      blob_mirror: blob_report(),
+      record: cached(store, :record, now, fn -> record(conf.segments_dir) end),
+      newest_copy: snap && %{at: iso(snap.at), file: Path.basename(snap.file), bytes: snap.bytes},
+      drill: drill_report(last_drill(store), now),
+      stale: snap_stale or seg_stale,
+      stale_snapshot: snap_stale,
+      stale_segments: seg_stale
+    }
   end
 
   defp cached(store, what, now, fun) do

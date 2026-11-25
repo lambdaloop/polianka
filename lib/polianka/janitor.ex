@@ -27,37 +27,35 @@ defmodule Polianka.Janitor do
   def sweep(opts) do
     root = Keyword.fetch!(opts, :root)
     now = Keyword.get(opts, :now, System.os_time(:second))
-    ap = Keyword.get(opts, :apply, true)
+    keep = Keyword.get(opts, :keep_releases, 10)
     tmp_days = Keyword.get(opts, :tmp_days, 7)
     log_days = Keyword.get(opts, :log_days, 7)
-    keep = Keyword.get(opts, :keep_releases, 10)
-    wt = Keyword.get(opts, :worktrees)
 
-    old = fn dir, days -> entries(dir) |> Enum.filter(fn {_, m} -> now - m > days * @day end) |> Enum.map(&elem(&1, 0)) end
-
-    tmp =
-      for area <- subdirs(Path.join(root, "tmp")),
-          p <- old.(area, tmp_days),
-          do: p
-
-    rel =
-      entries(Path.join(root, "releases"))
-      |> Enum.reject(fn {p, _} -> Path.basename(p) == "current" or symlink?(p) end)
-      |> Enum.sort_by(&elem(&1, 1), :desc)
-      |> Enum.drop(keep)
-      |> Enum.map(&elem(&1, 0))
-
-    build =
-      if wt && File.dir?(wt) do
-        for {p, _} <- entries(Path.join(root, "build")), not File.exists?(Path.join(wt, Path.basename(p))), do: p
-      else
-        []
-      end
-
-    logs = old.(Path.join(root, "log"), log_days) ++ old.(Path.join(root, "parity"), log_days)
-    all = Enum.filter(tmp ++ rel ++ build ++ logs, &inside?(&1, root))
-    if ap, do: Enum.each(all, &remove/1)
+    tmp = for area <- subdirs(Path.join(root, "tmp")), p <- old(area, tmp_days, now), do: p
+    logs = old(Path.join(root, "log"), log_days, now) ++ old(Path.join(root, "parity"), log_days, now)
+    all = Enum.filter(tmp ++ old_releases(root, keep) ++ orphan_builds(root, opts[:worktrees]) ++ logs, &inside?(&1, root))
+    if Keyword.get(opts, :apply, true), do: Enum.each(all, &remove/1)
     %{deleted: all, kept_releases: min(keep, length(entries(Path.join(root, "releases"))))}
+  end
+
+  defp old(dir, days, now) do
+    for {p, m} <- entries(dir), now - m > days * @day, do: p
+  end
+
+  defp old_releases(root, keep) do
+    entries(Path.join(root, "releases"))
+    |> Enum.reject(fn {p, _} -> Path.basename(p) == "current" or symlink?(p) end)
+    |> Enum.sort_by(&elem(&1, 1), :desc)
+    |> Enum.drop(keep)
+    |> Enum.map(&elem(&1, 0))
+  end
+
+  defp orphan_builds(root, wt) do
+    if wt && File.dir?(wt) do
+      for {p, _} <- entries(Path.join(root, "build")), not File.exists?(Path.join(wt, Path.basename(p))), do: p
+    else
+      []
+    end
   end
 
   defp entries(dir) do

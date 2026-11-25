@@ -80,7 +80,7 @@ defmodule Polianka.Growth do
 
   @doc "`{total, free}` bytes of the filesystem holding `path` (from `df`), or nil."
   def df(path) do
-    case System.cmd("df", ["-Pk", path], stderr_to_stdout: true) do
+    case System.cmd("df", ["-Pk", path], stderr_to_stdout: true, env: [{"LC_ALL", "C"}]) do
       {out, 0} ->
         with [_, line | _] <- String.split(out, "\n", trim: true),
              [_, tot, _used, avail, _pct | mount] <- String.split(line),
@@ -100,14 +100,14 @@ defmodule Polianka.Growth do
     all = old ++ [%{"at_ms" => now, "sizes" => sizes}]
     File.write(file, JSON.encode!(all))
     rates = rates(all, now)
+    %{at_ms: now, files: rates, disks: disks(mounts(targets), rates)}
+  end
 
-    mounts =
-      targets
-      |> Enum.flat_map(fn {k, p} -> case df(p) do nil -> []; d -> [{k, d}] end end)
-      |> Enum.group_by(fn {_, d} -> d.mount end)
-      |> Enum.map(fn {_, l} -> Map.put(elem(hd(l), 1), :names, Enum.map(l, &elem(&1, 0))) end)
-
-    %{at_ms: now, files: Map.new(rates, fn {k, v} -> {k, v} end), disks: disks(mounts, rates)}
+  defp mounts(targets) do
+    targets
+    |> Enum.flat_map(fn {k, p} -> if d = df(p), do: [{k, d}], else: [] end)
+    |> Enum.group_by(fn {_, d} -> d.mount end)
+    |> Enum.map(fn {_, l} -> Map.put(elem(hd(l), 1), :names, Enum.map(l, &elem(&1, 0))) end)
   end
 
   defp read(file) do

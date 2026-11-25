@@ -2,6 +2,7 @@ defmodule Polianka.DrillTest do
   use ExUnit.Case, async: true
   alias Polianka.{Drill, Growth}
   alias Polianka.EventStore
+  alias Polianka.EventStore.{Backup, Sql}
   @moduletag :tmp_dir
 
   defp ev(i), do: %{"type" => "a.x", "payload" => %{"i" => i}}
@@ -32,11 +33,11 @@ defmodule Polianka.DrillTest do
     {:ok, %{file: file}} = EventStore.backup_now(s)
     bdir = Path.dirname(file)
     raw = Path.join(dir, "raw.db")
-    :ok = Polianka.EventStore.Backup.extract(file, raw)
+    :ok = Backup.extract(file, raw)
     {:ok, db} = Exqlite.Sqlite3.open(raw)
-    Polianka.EventStore.Sql.exec!(db, "INSERT INTO blobs(sha256, bytes, stored_bytes, origin, created_at) VALUES ('abcdef', 1, 1, 'x', 'now')")
+    Sql.exec!(db, "INSERT INTO blobs(sha256, bytes, stored_bytes, origin, created_at) VALUES ('abcdef', 1, 1, 'x', 'now')")
     Exqlite.Sqlite3.close(db)
-    Polianka.EventStore.Backup.compress(raw, Path.join(bdir, "core-209901010000.db.zst"))
+    Backup.compress(raw, Path.join(bdir, "core-209901010000.db.zst"))
     # a still newer, undecodable copy is skipped
     File.write!(Path.join(bdir, "core-209901020000.db.zst"), "garbage")
     res = Drill.run(%{backups_dir: bdir, segments_dir: segdir, mirror_dir: Path.join(dir, "mirror"), scratch: Path.join(dir, "sc")})
