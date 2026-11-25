@@ -19,7 +19,7 @@ defmodule Polianka.Broker do
   `:emit` (`fn type, map end`: broker.requested / approved / ran / denied, each with `id`),
   `:home` (default `System.user_home!()`, source of `~/.ssh` for publish runs).
 
-  Quiet asks: the card offers "Allow once" (`once`), "Allow for this topic, 24 h" (`topic24`,
+  Quiet asks: the card offers "Allow once" (`once`), "Allow for this topic" (`topic24`, until revoked,
   creates a grant via `:create_grant`) and "Deny". Grant patterns are matched against the
   request's grant key (`grant_key/1`): publish = the git remote URL (or repo path), data_delete =
   every path inside the pattern dir, jobs = glob over the shell-joined argv (`*` = any). An
