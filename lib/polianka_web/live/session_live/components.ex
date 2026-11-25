@@ -42,11 +42,13 @@ defmodule PoliankaWeb.SessionLive.Components do
               :failed -> "not sent"
               :unconfirmed -> "not confirmed"
               :delivered -> "delivered"
+              :read -> "read"
+              :expired -> "expired"
               :queued -> if(g(@e, :mode) == :follow_up, do: "queued · waits for the turn to end", else: "queued · waiting for the agent's tool call to finish")
               :restarting -> "queued · session restarting"
               :starting -> "queued · starting up"
               _ -> "sending…"
-            end}</time></div>{Md.html(@text)}<span :if={g(@e, :state) in [:failed, :unconfirmed]} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
+            end}</time></div>{Md.html(@text)}<span :if={g(@e, :state) in [:failed, :unconfirmed, :expired]} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
       <% @kind == "card" -> %>
         <.chat_card id={@id} c={@e} />
       <% @kind == "user" and elem(@hs, 0) == [] -> %>
