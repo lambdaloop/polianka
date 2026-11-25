@@ -45,3 +45,6 @@ Each automatic exclusion prints a `NOTE:` line at the start of the run.
 - Port exec race in `test/jcode/sweep_test.exs`.
 - Map key order in `test/topic_access_test.exs` (use `Enum.sort` on lists that come from a map).
 - Action runner `:epipe` when a fast command exits right after printing (`lib/polianka/actions/runner.ex`).
+- Streamed text left in the global `LiveText` ETS table by an earlier test, which replays into the next page and drops a chunk (`test/web/session_live_test.exs`, `end_live_text/1` in setup).
+- A deploy refused with "git was slow" because the landed check had a fixed 2 s budget under load (`deps.landed_ms` in `lib/polianka/actions/server.ex`; the deploy tests set 15 s, the slow-check test sets 300 ms).
+- A jobs tracker stored `nil` for its feed before the session feed existed and never re-checked it, so a pending resync timer could win the race in `test/jobs/jobs_test.exs` (`resolve/1` in `lib/polianka/jobs/jobs.ex` now keeps the key absent until the feed is up).
