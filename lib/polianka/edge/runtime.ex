@@ -3334,7 +3334,9 @@ defmodule Polianka.Edge.Runtime do
     case r["type"] do
       # a web send (prompt + streamingBehavior steer) steers a running turn; idle, Session.Server makes it a send
       "prompt" when :erlang.map_get("streamingBehavior", r) == "steer" -> [{:steer, r["message"]}]
-      t when t in ["prompt", "follow_up", nil] -> [{:send, r["message"]}]
+      t when t in ["prompt", nil] -> [{:send, r["message"]}]
+      # After turn: waits for the running turn to end (the session server holds it)
+      "follow_up" -> [{:follow_up, r["message"]}]
       "steer" -> [{:steer, r["message"]}]
       "compact" -> [{:request, %{req: "compact"}}]
       "abort" -> if(r["send_now"] == true, do: [:send_now], else: [{:request, reject_nil(%{req: "cancel", stopped_by: r["stopped_by"]})}])
@@ -3366,10 +3368,12 @@ defmodule Polianka.Edge.Runtime do
       end
     end
     results = for req <- rpc_requests(r) do
-      if match?({k, msg} when k in [:send, :steer] and is_binary(msg), req) and actor in [nil, "human", "lili"] and cid != nil,
-        do: log_human_send(id, elem(req, 0), r, quick_info(m, id))
       case req do
         {:send, msg} when is_binary(msg) -> send.(msg)
+        {:follow_up, msg} when is_binary(msg) ->
+          if function_exported?(m, :send_message, 3),
+            do: m.send_message(id, msg, cmd_id: cid, actor: actor, images: imgs, reminder: rem, after_turn: true),
+            else: send.(msg)
         {:steer, msg} when is_binary(msg) ->
           cond do
             (is_binary(cid) or is_binary(actor) or imgs != nil) and function_exported?(m, :steer, 3) -> m.steer(id, msg, cmd_id: cid, actor: actor, images: imgs)
@@ -3385,20 +3389,6 @@ defmodule Polianka.Edge.Runtime do
     end
     # the first failure decides (Outbox retries :noproc/:errored/:timeout until the session is back)
     Enum.find(results, :ok, &match?({:error, _}, &1))
-  end
-
-  # one info line per human send: what happened to it and why
-  defp log_human_send(id, kind, r, info) do
-    st = if is_map(info), do: info[:status]
-    busy = st in [:working, :waiting_ask, :foreign_turn]
-    {what, why} =
-      case kind do
-        :steer when busy -> {"steered", "session #{st}"}
-        :steer -> {"sent", "session #{st || "unknown"}, steer falls back to send"}
-        :send when busy -> {"queued", "#{r["type"] || "prompt"} while #{st}"}
-        :send -> {"sent", "session #{st || "unknown"}"}
-      end
-    Logger.info("human send #{id}: #{what} (#{why})")
   end
 
   # the session starts on its spawn's model and thinking level (an adopted one: what the TS host ran).

@@ -254,4 +254,107 @@ defmodule Polianka.Session.DeliveryTest do
       assert Server.replayable?(%{"text" => "x", "actor" => "human"})
     end
   end
+
+  defp info_logs do
+    prev = Logger.level()
+    Logger.configure(level: :info)
+    on_exit(fn -> Logger.configure(level: prev) end)
+  end
+
+  describe "queue release: a person's message is handed to jcode at once" do
+    test "during a quiet foreign turn a message goes out now, not after the stale timer" do
+      Application.put_env(:polianka, :session_foreign_stale_ms, 60_000)
+      Application.put_env(:polianka, :session_foreign_live_ms, 0)
+      on_exit(fn ->
+        Application.delete_env(:polianka, :session_foreign_stale_ms)
+        Application.delete_env(:polianka, :session_foreign_live_ms)
+      end)
+      {id, h} = boot()
+      jsid = Server.info(id).jsid
+      :ok = FakeHarness.push(h, %{ev: "text_delta", session_id: jsid, text: "woken"})
+      wait(fn -> Map.get(sdata(id), :foreign_turn) == true end)
+      t0 = System.monotonic_time(:millisecond)
+      :ok = Server.send_message(id, "hub message", cmd_id: "q-1", actor: "human")
+      wait(fn -> length(sends(h)) == 1 end, 2_000)
+      assert System.monotonic_time(:millisecond) - t0 < 1_000
+      assert reqs(h, "soft_interrupt") == []
+      assert [%{"content" => c}] = sends(h)
+      assert String.ends_with?(c, "\nhub message")
+    end
+
+    test "during a live foreign turn a message joins it as a steer, not as a new turn" do
+      Application.put_env(:polianka, :session_foreign_stale_ms, 60_000)
+      on_exit(fn -> Application.delete_env(:polianka, :session_foreign_stale_ms) end)
+      {id, h} = boot()
+      jsid = Server.info(id).jsid
+      :ok = FakeHarness.push(h, %{ev: "text_delta", session_id: jsid, text: "busy"})
+      wait(fn -> Map.get(sdata(id), :foreign_turn) == true end)
+      :ok = Server.send_message(id, "join it", cmd_id: "q-2", actor: "human")
+      wait(fn -> reqs(h, "soft_interrupt") != [] end)
+      assert [%{"content" => c}] = reqs(h, "soft_interrupt")
+      assert String.ends_with?(c, "\njoin it")
+      assert sends(h) == []
+    end
+
+    test "After turn from Lili waits for a quiet foreign turn to end, then goes out" do
+      info_logs()
+      Application.put_env(:polianka, :session_foreign_stale_ms, 150)
+      Application.put_env(:polianka, :session_foreign_live_ms, 0)
+      on_exit(fn ->
+        Application.delete_env(:polianka, :session_foreign_stale_ms)
+        Application.delete_env(:polianka, :session_foreign_live_ms)
+      end)
+      {id, h} = boot()
+      jsid = Server.info(id).jsid
+      :ok = FakeHarness.push(h, %{ev: "text_delta", session_id: jsid, text: "woken"})
+      wait(fn -> Map.get(sdata(id), :foreign_turn) == true end)
+      log = ExUnit.CaptureLog.capture_log(fn ->
+        :ok = Server.send_message(id, "after that", cmd_id: "q-3", actor: "human", after_turn: true)
+        Process.sleep(40)
+        assert sends(h) == []
+        assert reqs(h, "soft_interrupt") == []
+        wait(fn -> length(sends(h)) == 1 end, 2_000)
+      end)
+      assert [%{"content" => c}] = sends(h)
+      assert String.ends_with?(c, "\nafter that")
+      assert log =~ "delivery #{id} cmd=q-3 queued reason=foreign turn running"
+      assert log =~ "delivery #{id} cmd=q-3 released reason=queue released to jcode"
+    end
+
+    test "a message sent twice with the same command id goes out once" do
+      {id, h} = boot()
+      :ok = Server.send_message(id, "once", cmd_id: "q-4", actor: "human")
+      :ok = Server.send_message(id, "once", cmd_id: "q-4", actor: "human")
+      wait(fn -> length(sends(h)) >= 1 end)
+      Process.sleep(80)
+      assert length(sends(h)) == 1
+    end
+
+    test "each step of a person's message is logged with its command id and time" do
+      info_logs()
+      {id, h} = boot()
+      log = ExUnit.CaptureLog.capture_log(fn ->
+        :ok = Server.send_message(id, "traced", cmd_id: "q-5", actor: "human")
+        wait(fn -> length(sends(h)) == 1 end)
+      end)
+      assert log =~ "delivery #{id} cmd=q-5 received state=idle"
+      assert log =~ "delivery #{id} cmd=q-5 sent reason=idle, turn starts at="
+    end
+
+    test "a steer during a running turn logs steered, then injected when jcode acks it" do
+      info_logs()
+      {id, h} = boot()
+      :ok = Server.send_message(id, "hold on")
+      wait(fn -> status(id) == :working end)
+      log = ExUnit.CaptureLog.capture_log(fn ->
+        :ok = Server.steer(id, "go", cmd_id: "q-6", actor: "human")
+        wait(fn -> reqs(h, "soft_interrupt") != [] end)
+        [%{"client_id" => cid}] = reqs(h, "soft_interrupt")
+        :ok = FakeHarness.push(h, %{"ev" => "soft_interrupt_injected", "client_ids" => [cid], "session_id" => "fake-1"})
+        wait(fn -> not Enum.any?(sdata(id).inflight, &(&1["text"] =~ "go")) end)
+      end)
+      assert log =~ "delivery #{id} cmd=q-6 steered state=working"
+      assert log =~ "delivery #{id} cmd=q-6 injected"
+    end
+  end
 end

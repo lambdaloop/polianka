@@ -132,8 +132,9 @@ defmodule Polianka.Session.ServerTest do
     assert [%{"content" => "[Lili · " <> _ = c, "urgent" => true}] = for(%{"req" => "soft_interrupt"} = f <- FakeHarness.frames(h), do: f)
     assert String.ends_with?(c, "\ngo left")
     assert Server.info(id).follow_ups == 0
-    # follow_up stays queued
-    assert [{:send, "later"}] = Polianka.Edge.Runtime.rpc_requests(%{"type" => "follow_up", "message" => "later"})
+    # After turn is the only send that waits: the session server holds it until the turn ends
+    assert [{:follow_up, "later"}] = Polianka.Edge.Runtime.rpc_requests(%{"type" => "follow_up", "message" => "later"})
+    assert [{:send, "now"}] = Polianka.Edge.Runtime.rpc_requests(%{"type" => "prompt", "message" => "now"})
     :ok = FakeHarness.release(h)
   end
 

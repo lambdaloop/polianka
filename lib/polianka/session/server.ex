@@ -92,6 +92,7 @@ defmodule Polianka.Session.Server do
     msg = if v = opts[:via], do: Map.put(msg, "via", to_string(v)), else: msg
     msg = put_images(msg, opts[:images]) |> stamp_human()
     msg = if is_binary(opts[:reminder]) and opts[:reminder] != "", do: Map.put(msg, "reminder", opts[:reminder]), else: msg
+    msg = if opts[:after_turn], do: Map.put(msg, "after_turn", true), else: msg
     msg = if map_size(msg) == 1, do: text, else: msg
     timed(id, :send_message, fn -> :gen_statem.call(via(id), {:send_message, msg}, 15_000) end)
   end
@@ -412,6 +413,7 @@ defmodule Polianka.Session.Server do
       {:keep_state_and_data, [{:reply, from, :ok}]}
     else
       d = Map.put(d, :seen_cmds, Enum.take(seen ++ [c], -@seen_cmds_max))
+      d = dlog(d, "received", msg, "state=#{st}")
       handle_event({:call, from}, {:send_message, Map.put(msg, "claimed", true)}, st, d)
     end
   end
@@ -445,21 +447,25 @@ defmodule Polianka.Session.Server do
   # A foreign turn that went quiet (no turn_done after a background swarm wait, say) holds nothing:
   # the message goes out and starts a turn.
   def handle_event({:call, from}, {:send_message, text}, :idle, d) when is_map_key(d, :foreign_turn) and :erlang.map_get(:foreign_turn, d) == true do
-    if foreign_stale?(d) do
-      Logger.info("session #{d.id}: foreign turn quiet for #{foreign_stale_ms()} ms, sending")
-      handle_event({:call, from}, {:send_message, text}, :idle, Map.put(d, :foreign_turn, false))
-    else
-      if not steer_urgent?(text) do
-        d = %{d | follow_ups: :queue.in(text, d.follow_ups)}
+    cond do
+      foreign_stale?(d) ->
+        Logger.info("session #{d.id}: foreign turn quiet for #{foreign_stale_ms()} ms, sending")
+        handle_event({:call, from}, {:send_message, text}, :idle, Map.put(d, :foreign_turn, false))
+      # a background notice, or a message the person chose for After turn, waits for the foreign turn to end
+      not steer_urgent?(text) or after_turn?(text) ->
+        d = dlog(%{d | follow_ups: :queue.in(text, d.follow_ups)}, "queued", text, "reason=foreign turn running")
         write_state(d, :idle)
         # nothing else wakes the queue if the foreign turn ends without a turn_done: re-check when it goes stale
         {:keep_state, d |> queue_update() |> mark_queued(:idle), [{:reply, from, :ok}, foreign_check(d)]}
-      else
-        # H11: a person's message joins the running turn as a steer (urgent: next tool boundary) instead of
-        # waiting for it to end; one jcode does not inject before the turn ends is demoted to a follow-up
-        d = steer_out(d, :idle, text)
-        {:keep_state, queue_update(d), [{:reply, from, :ok}, foreign_check(d)]}
-      end
+      # jcode printed output in the last few seconds: it is running a turn we did not start, so a
+      # person's message joins it as a steer (urgent: next tool boundary), not a turn of its own
+      foreign_live?(d) ->
+        d = dlog(d, "steered", text, "reason=foreign turn running")
+        {:keep_state, d |> steer_out(:idle, text) |> queue_update(), [{:reply, from, :ok}, foreign_check(d)]}
+      # the foreign turn went quiet without turn_done: a person's message does not wait for the stale
+      # timer. It is sent now: jcode starts a turn, or refuses while busy and the hub retries it
+      true ->
+        handle_event({:call, from}, {:send_message, text}, :idle, Map.put(d, :foreign_turn, false))
     end
   end
 
@@ -477,6 +483,7 @@ defmodule Polianka.Session.Server do
     case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: wire_text(msg)} |> with_images(msg) |> with_reminder(msg)) do
       {:ok, id} ->
         d = user_event(%{note_send(d1, id, msg) | accept_q: :queue.in(from, d1.accept_q)}, msg)
+        d = dlog(d, "sent", msg, "reason=idle, turn starts")
         {:next_state, :working, d, stall_timer(:working)}
       {:error, e} ->
         write_state(d, :idle)
@@ -555,6 +562,7 @@ defmodule Polianka.Session.Server do
   end
 
   def handle_event({:call, from}, {:steer, msg}, st, d) when st in [:working, :waiting_ask] do
+    d = dlog(d, "steered", msg, "state=#{st}")
     d = steer_out(d, st, msg)
     {:keep_state, queue_update(d), [{:reply, from, :ok}]}
   end
@@ -1094,6 +1102,29 @@ defmodule Polianka.Session.Server do
   def steer_urgent?(%{"actor" => a}) when a in ["human", "lili"], do: true
   def steer_urgent?(_), do: false
 
+  # After turn: the message waits for the running turn to end (the edge sends it with this marker)
+  defp after_turn?(%{"after_turn" => true}), do: true
+  defp after_turn?(_), do: false
+
+  # jcode output seen within the live window: the foreign turn is still running now
+  defp foreign_live?(d), do: now() - (Map.get(d, :foreign_last) || 0) < foreign_live_ms()
+  defp foreign_live_ms, do: Application.get_env(:polianka, :session_foreign_live_ms, 5_000)
+
+  # Delivery trail of a person's message: one timestamped line per step (received, steered, queued,
+  # sent, released, injected) so a slow delivery can be read from the log. Plain text is not traced.
+  defp dlog(d, event, msg, detail \\ "") do
+    if traced?(msg) do
+      extra = if detail == "", do: "", else: " " <> detail
+      Logger.info("delivery #{d.id} cmd=#{cmd_of(msg)} #{event}#{extra} at=#{DateTime.utc_now() |> DateTime.to_iso8601()}")
+    end
+    d
+  end
+  defp traced?(%{"actor" => a}) when a in ["human", "lili"], do: true
+  defp traced?(%{"cmd_id" => c}) when is_binary(c), do: true
+  defp traced?(_), do: false
+  defp cmd_of(%{"cmd_id" => c}) when is_binary(c), do: c
+  defp cmd_of(_), do: "-"
+
   defp mark_steer(msg) when is_binary(msg), do: %{"text" => msg, "steer" => true}
   defp mark_steer(msg) when is_map(msg), do: Map.put(msg, "steer", true)
   defp unmark_steer(%{"steer" => true} = m), do: (m = Map.delete(m, "steer"); if(map_size(m) == 1 and is_binary(m["text"]), do: m["text"], else: m))
@@ -1254,7 +1285,7 @@ defmodule Polianka.Session.Server do
   defp frame(%{"ev" => "soft_interrupt_injected"} = ev, st, d) do
     ids = List.wrap(ev["client_ids"])
     {hit, rest} = Enum.split_with(Map.get(d, :steers, []), fn {cid, _} -> cid in ids end)
-    d = Enum.reduce(hit, Map.put(d, :steers, rest), fn {_, m}, acc -> acc |> inflight_ack(m) |> user_event(m) end)
+    d = Enum.reduce(hit, Map.put(d, :steers, rest), fn {_, m}, acc -> acc |> dlog("injected", m) |> inflight_ack(m) |> user_event(m) end)
     if hit != [], do: write_state(d, st)
     {:keep_state, if(hit == [], do: d, else: queue_update(d))}
   end
@@ -1482,7 +1513,8 @@ defmodule Polianka.Session.Server do
       {{:value, msg}, q} ->
         # persisted as in flight before sending: recovery dedups against the jcode history
         rest = :queue.to_list(q)
-        d = inflight_add(%{d | follow_ups: :queue.new()}, [msg | rest])
+        d = dlog(%{d | follow_ups: :queue.new()}, "released", msg, "reason=queue released to jcode")
+        d = inflight_add(d, [msg | rest])
         write_state(d, :working)
         d = case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: wire_text(msg)} |> with_images(msg) |> with_reminder(msg)) do
           {:ok, id} -> note_send(d, id, msg)
