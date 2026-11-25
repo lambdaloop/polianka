@@ -19,7 +19,8 @@ defmodule Polianka.Tools.WorktreeTreeTest do
     git!(repo, ~w(commit -q -m init))
     start_supervised!(Worktrees)
     on_exit(fn -> File.rm_rf(root) end)
-    ctx = Ctx.build("s1", "t1", repo, "build", wt_root: root, emit: fn _, _, _, _ -> :ok end)
+    # create runs git on NFS under 8-BEAM load; the 10 s default replies "still running" before the tree exists
+    ctx = Ctx.build("s1", "t1", repo, "build", wt_root: root, budget_ms: 120_000, emit: fn _, _, _, _ -> :ok end)
     {:ok, root: root, repo: repo, ctx: ctx}
   end
 
