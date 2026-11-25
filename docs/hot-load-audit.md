@@ -60,6 +60,7 @@ neither checked nor listed as an exception.
 | `Polianka.Janitor` | none | list of options | OK |
 | `Polianka.Drill` | none | map (o, task) | OK |
 | `Polianka.Growth` | none | map (o, task) | OK |
+| `Polianka.Compaction` | none | map (o, task) | OK (new child: `Supervisor.start_child` on hot deploy) |
 | `Polianka.Store` | none | map | OK |
 | `Polianka.Topic.Server` | none in state | map, code_change | OK (not run: topic registry) |
 | `Polianka.Watches.Hub` / `.Watch` | cfg callbacks are external (`Polianka.Watches` defaults) | map | OK (tested) |

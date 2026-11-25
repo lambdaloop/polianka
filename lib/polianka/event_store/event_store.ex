@@ -616,9 +616,7 @@ defmodule Polianka.EventStore do
   def handle_call({:raw, evs, _, _} = req, from, st), do: enqueue(req, from, length(evs), st)
   def handle_call({:entities, rows} = req, from, st), do: enqueue(req, from, length(rows), st)
   def handle_call({:append_ent, _, evs, rows} = req, from, st), do: enqueue(req, from, length(evs) + length(rows), st)
-  def handle_call({:checkpoint, _, _, _} = req, from, st), do: enqueue(req, from, request_weight(req), st)
-  def handle_call({:blob, _} = req, from, st), do: enqueue(req, from, 1, st)
-  def handle_call({:rows, _, _} = req, from, st), do: enqueue(req, from, request_weight(req), st)
+  def handle_call(req, from, st) when elem(req, 0) in [:checkpoint, :blob, :rows], do: enqueue(req, from, request_weight(req), st)
 
   def handle_call({:meta_get, k}, _from, st), do: {:reply, Sql.one(st.db, "SELECT v FROM meta WHERE k = ?1", [k]), st}
 
