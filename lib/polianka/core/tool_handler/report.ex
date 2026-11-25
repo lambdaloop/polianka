@@ -127,8 +127,13 @@ defmodule Polianka.Core.ToolHandler.Report do
 
     {result, errs} =
       if Map.has_key?(args, "result") do
-        r = if args["result"] == nil, do: nil, else: args["result"] |> to_string() |> String.replace(~r/\s+/, " ") |> String.trim() |> String.slice(0, 800)
-        r = if r == "", do: nil, else: r
+        r =
+          case Polianka.Boundary.Ledger.parse_takeaway(args["result"]) do
+            {:ok, ""} -> nil
+            {:ok, s} -> s
+            {:error, _} -> nil
+          end
+
         spec = r && Enum.find(acc.blocks, &(&1["kind"] == "claim" and &1["label"] == "speculative" and String.trim(to_string(&1["text"])) == r))
         {r, if(spec, do: errs ++ ["result: #{spec["id"]} is speculative; a speculative claim can't be the result line"], else: errs)}
       else
@@ -288,29 +293,17 @@ defmodule Polianka.Core.ToolHandler.Report do
   defp complete(_, errs, _), do: errs
 
   @needs ~w(answer land run deploy)
-  @goal_states ~w(open done dropped)
 
   @doc """
   A done-when item (spec 1.2) as `%{"text", "state" => open|done|dropped, "need", "note", "evidence"}`. Legacy
   `[text, done]` pairs and bare strings read as items without a need.
   """
-  def goal_item([t, d | _]), do: %{"text" => to_string(t), "state" => if(d in [nil, false, 0], do: "open", else: "done")}
-  def goal_item([t]), do: %{"text" => to_string(t), "state" => "open"}
-
-  def goal_item(m) when is_map(m) do
-    st = cond do
-      m["state"] in @goal_states -> m["state"]
-      m["done"] not in [nil, false, 0] -> "done"
-      true -> "open"
+  def goal_item(x) do
+    case Polianka.Boundary.Ledger.parse_done_when(x) do
+      {:ok, item} -> item
+      {:error, _} -> %{"text" => inspect(x), "state" => "open"}
     end
-
-    m
-    |> Map.take(~w(id need note evidence))
-    |> Map.reject(fn {_, v} -> v in [nil, ""] end)
-    |> Map.merge(%{"text" => to_string(m["text"] || ""), "state" => st})
   end
-
-  def goal_item(x), do: %{"text" => to_string(x), "state" => "open"}
 
   # closing needs evidence of the item's need; dropping needs a reason (spec 1.2)
   defp goal_error(%{"text" => t} = i) do

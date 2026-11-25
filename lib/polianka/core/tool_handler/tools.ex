@@ -109,6 +109,14 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp ok(events, text, details), do: {:ok, events, %{"text" => text, "details" => details}}
   defp trunc(s, n) when is_binary(s), do: if(String.length(s) > n, do: String.slice(s, 0, n - 1) <> "…", else: s)
   defp trunc(s, n), do: trunc(to_string(s || ""), n)
+
+  # the `why` of a ledger-bound request: any shape an agent sends reads as text, never raises
+  defp ledger_why(v) do
+    case Polianka.Boundary.Ledger.parse_why(v) do
+      {:ok, s} -> s
+      {:error, _} -> ""
+    end
+  end
   defp blank?(s), do: not is_binary(s) or String.trim(s) == ""
   defp no_arg?(v), do: v == nil or (is_binary(v) and String.trim(v) == "")
   defp by(ctx), do: %{"kind" => "agent", "node" => ctx.session, "via" => "tool"}
@@ -299,7 +307,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   ]
   def build("hub_access_request", a, ctx) do
     me = Db.get(ctx.proj, "sessions", ctx.session)
-    why = String.trim(to_string(a["why"] || ""))
+    why = ledger_why(a["why"])
     add = access_add(a)
 
     cond do
@@ -350,7 +358,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     %{"id" => "reject", "label" => "Reject", "description" => "project roots stay as they are"}
   ]
   def build("hub_propose_roots", a, ctx) do
-    why = String.trim(to_string(a["why"] || ""))
+    why = ledger_why(a["why"])
     raw = List.wrap(a["paths"] || a["roots"]) |> Enum.filter(&is_binary/1) |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
     checked = Enum.map(raw, &{&1, Polianka.ProjectRoots.validate(&1)})
     bad = for {p, {:error, e}} <- checked, do: "#{p}: #{e}"
@@ -387,7 +395,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     %{"id" => "deny", "label" => "Deny", "description" => "the topic stays as it is"}
   ]
   def build("hub_request_topic_access", a, ctx) do
-    why = String.trim(to_string(a["why"] || ""))
+    why = ledger_why(a["why"])
     add = access_add(a)
     raw = if is_map(a["add"]), do: a["add"], else: %{}
     wants_read = Map.has_key?(raw, "read") or Map.has_key?(a, "read")
