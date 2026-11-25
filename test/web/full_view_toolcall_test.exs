@@ -1,5 +1,5 @@
 defmodule PoliankaWeb.FullViewToolcallTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   alias PoliankaWeb.{FullViewController, SessionLive.Components}
   import Phoenix.LiveViewTest, only: [render_component: 2]
 

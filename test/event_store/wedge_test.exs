@@ -1,6 +1,6 @@
 defmodule Polianka.EventStore.WedgeTest do
   # Reconnect storms and slow or foreign readers must not wedge the single store writer.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   alias Polianka.EventStore
   alias Polianka.EventStore.{Reader, Watch}
 

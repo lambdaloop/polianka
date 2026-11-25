@@ -38,11 +38,13 @@ defmodule Polianka.Actions.Runner do
   errf=$1; shift
   dr=
   if [ -n "$errf" ]; then
-    # stderr goes through a fifo: the first 1 MB is kept, the rest is drained and dropped
+    # stderr goes through a fifo: the first 1 MB is kept, the rest is drained and dropped.
+    # stdout goes to a file, not the pipe: MuonTrap acks every piped chunk, and that ack can
+    # race the exit of a fast command (write to a closed pipe, port exits :epipe, caller dies).
     mkfifo "$errf.p" || exit 127
     { head -c 1048576 >"$errf"; cat >/dev/null; } <"$errf.p" &
     dr=$!
-    setsid "$@" 2>"$errf.p" &
+    setsid "$@" >"$errf.out" 2>"$errf.p" &
   else
     setsid "$@" &
   fi
@@ -88,15 +90,16 @@ defmodule Polianka.Actions.Runner do
         try do
           {out, res} = MuonTrap.cmd("/bin/sh", ["-c", @wrapper, "pol-action", errf, exe | args], opts)
           err = if cap, do: read_err(errf), else: ""
+          stdout = if cap, do: read_err(errf <> ".out"), else: out
 
           case res do
-            :timeout -> %{code: nil, signal: "SIGTERM", stdout: capture(out, cap), stderr: err, timed_out: true, error: nil}
-            code -> %{code: code, signal: nil, stdout: capture(out, cap), stderr: err, timed_out: false, error: nil}
+            :timeout -> %{code: nil, signal: "SIGTERM", stdout: capture(stdout, cap), stderr: err, timed_out: true, error: nil}
+            code -> %{code: code, signal: nil, stdout: capture(stdout, cap), stderr: err, timed_out: false, error: nil}
           end
         rescue
           e -> %{code: nil, signal: nil, stdout: "", timed_out: false, error: Exception.message(e)}
         after
-          if errf != "", do: (File.rm(errf); File.rm(errf <> ".p"))
+          if errf != "", do: (File.rm(errf); File.rm(errf <> ".p"); File.rm(errf <> ".out"))
         end
     end
   end

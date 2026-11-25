@@ -1,5 +1,5 @@
 defmodule PoliankaWeb.ToolCardTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   alias PoliankaWeb.Fixtures
   require Phoenix.LiveViewTest
 

@@ -1,5 +1,5 @@
 defmodule Polianka.TelemetryTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   test "every metric name has an emitting call site and the gate event reaches handlers" do
     names = for m <- Polianka.Telemetry.metrics(), do: Enum.join(m.event_name, ".")
