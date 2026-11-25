@@ -3,6 +3,7 @@ defmodule Polianka.Tools.WorktreeRegistryTest do
 
   alias Polianka.Tools
   alias Polianka.Tools.{Ctx, Worktree}
+  alias Polianka.Worktrees.Git
 
   setup do
     base = Path.join(System.tmp_dir!(), "wtr_#{System.unique_integer([:positive])}") |> Path.expand()
@@ -24,19 +25,64 @@ defmodule Polianka.Tools.WorktreeRegistryTest do
   end
 
   defp names(ctx), do: Worktree.load(ctx) |> Enum.map(& &1["name"]) |> Enum.sort()
+  defp legacy_file(ctx), do: Path.join([Worktree.root(ctx), "dev", "topics", "t_reg", "worktrees.json"])
 
-  test "concurrent registry writes lose no entry", %{ctx: ctx} do
-    1..40
-    |> Enum.map(fn i -> Task.async(fn -> Worktree.mutate(ctx, fn l -> {l ++ [%{"name" => "n#{i}"}], :ok} end) end) end)
-    |> Enum.each(&Task.await/1)
-    assert length(names(ctx)) == 40
+  test "create writes no per-topic registry file and the tree is listed from git", %{ctx: ctx} do
+    assert {:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "x1"})
+    assert names(ctx) == ["x1"]
+    refute File.exists?(legacy_file(ctx))
+  end
+
+  test "create writes the owner line with session, topic, purpose and created time", %{ctx: ctx} do
+    assert {:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "x2", "purpose" => "fix"})
+    [w] = Worktree.load(ctx)
+    info = Git.owner_info(w["path"])
+    assert info["session"] == "s1"
+    assert info["topic"] == "t_reg"
+    assert info["purpose"] == "fix"
+    assert info["created"] =~ ~r/^\d{4}-/
+    assert w["owner"] == "s1"
+    assert w["purpose"] == "fix"
+  end
+
+  test "a not-found name lists the trees here and marks a tree whose branch is merged as landed", %{ctx: ctx, repo: repo} do
+    assert {:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "keep"})
+    assert {:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "done"})
+    done = Enum.find(Worktree.load(ctx), &(&1["name"] == "done"))
+    File.write!(Path.join(done["path"], "d.txt"), "d\n")
+    {_, 0} = System.cmd("git", ~w(add -A), cd: done["path"])
+    {_, 0} = System.cmd("git", ~w(commit -q -m d), cd: done["path"])
+    # the branch is merged into main but its tree is still on disk
+    {_, 0} = System.cmd("git", ["merge", "-q", "--ff-only", done["branch"]], cd: repo)
+
+    assert {:error, e} = Worktree.run(ctx, %{"op" => "commit", "name" => "nope", "message" => "m"})
+    assert e =~ "no worktree named nope"
+    assert e =~ "keep"
+    assert e =~ "done (landed)"
+  end
+
+  test "a tree from before owner lines gets its owner once, from the old registry, and the file is kept", %{ctx: ctx, repo: repo} do
+    path = Path.join([repo, "dev", "worktrees", "old"])
+    {_, 0} = System.cmd("git", ["worktree", "add", "-q", "-b", "polianka/wt/t_reg/old", path, "HEAD"], cd: repo)
+    File.mkdir_p!(Path.dirname(legacy_file(ctx)))
+
+    body = %{"schema" => "polianka.worktrees/1",
+             "worktrees" => [%{"name" => "old", "path" => path, "owner" => "s9", "purpose" => "old job",
+                               "created_at" => "2026-01-01T00:00:00Z"}]}
+    File.write!(legacy_file(ctx), JSON.encode!(body))
+
+    assert [w] = Worktree.load(ctx)
+    assert w["owner"] == "s9"
+    assert w["purpose"] == "old job"
+    assert Git.owner_info(path)["session"] == "s9"
+    assert File.exists?(legacy_file(ctx))
   end
 
   # report-4a: the tree and branch existed but create died before registering it
-  test "create re-registers a tree left on disk unregistered, and land works for it", %{ctx: ctx, repo: repo} do
+  test "create adopts a tree left on disk on its own branch, and land works for it", %{ctx: ctx, repo: repo} do
     path = Path.join([repo, "dev", "worktrees", "report-4a"])
     {_, 0} = System.cmd("git", ["worktree", "add", "-q", "-b", "polianka/wt/t_reg/report-4a", path, "HEAD"], cd: repo)
-    assert names(ctx) == []
+    assert names(ctx) == ["report-4a"]
     assert {:ok, %{"text" => t}} = Tools.call(ctx, "hub_worktree", %{"op" => "create", "name" => "report-4a"})
     assert t =~ "created"
     assert names(ctx) == ["report-4a"]
@@ -47,17 +93,10 @@ defmodule Polianka.Tools.WorktreeRegistryTest do
     assert File.exists?(Path.join(repo, "b.txt"))
   end
 
-  test "a tree on disk on another branch is still refused", %{ctx: ctx, repo: repo} do
+  test "create refuses a tree on disk on another branch", %{ctx: ctx, repo: repo} do
     path = Path.join([repo, "dev", "worktrees", "other"])
     {_, 0} = System.cmd("git", ["worktree", "add", "-q", "-b", "elsewhere", path, "HEAD"], cd: repo)
     assert {:error, e} = Worktree.run(ctx, %{"op" => "create", "name" => "other"})
     assert e =~ "exists"
-  end
-
-  test "unexpected exceptions come back as tool errors, not crashes", %{ctx: ctx} do
-    # a directory where the registry file goes: save's File.rename! raises a non-Fail error
-    File.mkdir_p!(Path.join([Worktree.root(ctx), "dev", "topics", "t_reg", "worktrees.json", "x"]))
-    assert {:error, e} = Worktree.run(ctx, %{"op" => "create", "name" => "x1"})
-    assert e =~ "internal" or e =~ "failed"
   end
 end
