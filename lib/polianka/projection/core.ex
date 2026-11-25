@@ -28,7 +28,7 @@ defmodule Polianka.Projection.Core do
     {"format", ~w(async gated live), nil},
     {"kind", ~w(pi process), "pi"},
     {"sandbox_state", ~w(on unavailable off), nil},
-    {"status", ~w(working waiting_watch waiting_ask idle errored paused stopped claimed complete), "idle"}
+    {"status", ~w(working waiting_watch waiting_ask idle errored paused stopped claimed complete starting), "idle"}
   ]
 
   def session_fields(s) do
