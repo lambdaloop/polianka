@@ -170,7 +170,7 @@ defmodule LoadDriver do
         {edge, root} = Process.get(:lt)
         r = spawn_child(tid, edge, root, "#{tag}-#{i}", "text 2 5 #{tok}")
         t1 = now()
-        %{tok: tok, t0: t0, accept_ms: (t1 - t0) * 1000, ok: match?({:ok, _}, r), err: if(match?({:ok, _}, r), do: nil, else: inspect(r) |> String.slice(0, 160))}
+        %{tok: tok, t0: t0, accept_ms: (t1 - t0) * 1000, ok: match?({:ok, _}, r), sid: (case r do {:ok, s} -> s; _ -> nil end), err: if(match?({:ok, _}, r), do: nil, else: inspect(r) |> String.slice(0, 160))}
       end
 
     seen = wait_tokens(run, Enum.map(calls, & &1.tok), off, c["timeout_s"] || 180)
@@ -178,8 +178,8 @@ defmodule LoadDriver do
     rows =
       Enum.map(calls, fn x ->
         case Map.get(seen, x.tok) do
-          nil -> %{accept_ms: x.accept_ms, ok: x.ok, err: x.err, first_req_ms: nil}
-          t -> %{accept_ms: x.accept_ms, ok: x.ok, err: x.err, first_req_ms: (t - x.t0) * 1000}
+          nil -> %{accept_ms: x.accept_ms, ok: x.ok, err: x.err, sid: x.sid, first_req_ms: nil}
+          t -> %{accept_ms: x.accept_ms, ok: x.ok, err: x.err, sid: x.sid, first_req_ms: (t - x.t0) * 1000}
         end
       end)
 
@@ -345,6 +345,40 @@ defmodule LoadDriver do
     %{"n" => n, "gap_ms" => gap, "errors" => Enum.count(lat, fn {_, ok} -> not ok end),
       "p50" => pct.(0.5), "p95" => pct.(0.95), "p99" => pct.(0.99), "max" => List.last(ms),
       "over_1s" => Enum.count(ms, &(&1 > 1000)), "over_250ms" => Enum.count(ms, &(&1 > 250))}
+  end
+
+  # Arms n command watches (every `every` s, min 15) through the topic's watch hub. register/3 runs the
+  # first check before it returns, so register_ms is arm-to-first-check. checks_* counts the checks each watch
+  # ran after waiting 2.5 intervals (3 expected: first check plus 2 scheduled ones).
+  defp run_cmd(%{"op" => "watch"} = c, tid, _run) do
+    {_edge, root} = Process.get(:lt)
+    n = c["n"] || 5
+    every = c["every"] || 15
+    tag = c["tag"] || "w"
+    hub = Polianka.Edge.Runtime.Hosts.watches(tid)
+
+    regs =
+      for i <- 1..n do
+        name = "lt-#{tag}-#{i}"
+        spec = %{"name" => name, "title" => name, "intent" => "load test", "check" => "echo ok",
+                 "done_when" => %{"regex" => "^DONE$"}, "wake" => "load test, no action", "every" => every}
+        t0 = now()
+        r = try do Polianka.Watches.register(hub, spec, %{owner: root, node: root, tool_call: nil}) catch k, e -> {:error, {k, e}} end
+        {name, (now() - t0) * 1000, is_tuple(r) and elem(r, 0) == :ok}
+      end
+
+    Process.sleep(round(every * 2.5 * 1000))
+    mine = try do Polianka.Watches.list(hub) catch _, _ -> [] end
+    mine = Enum.filter(mine, &String.starts_with?(&1["name"] || "", "lt-#{tag}-"))
+    counts = Enum.map(mine, &get_in(&1, ["checks", "count"]))
+    ms = regs |> Enum.map(&elem(&1, 1)) |> Enum.sort()
+    pct = fn p -> Enum.at(ms, min(length(ms) - 1, round(p * (length(ms) - 1)))) end
+
+    for {name, _, _} <- regs, do: (try do Polianka.Watches.unregister(hub, name, "load test done") catch _, _ -> :ok end)
+
+    %{"n" => n, "every" => every, "registered" => Enum.count(regs, &elem(&1, 2)),
+      "register_p50" => pct.(0.5), "register_p95" => pct.(0.95), "register_max" => List.last(ms),
+      "watches_seen" => length(mine), "checks_frequencies" => Enum.frequencies(counts)}
   end
 
   defp run_cmd(c, _tid, _run), do: %{"error" => "unknown op #{inspect(c["op"])}"}
