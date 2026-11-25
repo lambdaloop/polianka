@@ -38,7 +38,16 @@ defmodule Polianka.Edge.RuntimeTest do
       send(:persistent_term.get({FakeSession, :test}), {:fake, {:send_message, id, text}})
       :ok
     end
-    def info(id), do: %{status: :idle, run: :persistent_term.get({__MODULE__, :runs}, %{})[id]}
+    def info(id), do: info(id, 250)
+    # ids listed under {__MODULE__, :slow} answer like a booting session: no reply within t, then a timeout exit
+    def info(id, t) do
+      if id in :persistent_term.get({__MODULE__, :slow}, []) do
+        Process.sleep(t)
+        exit({:timeout, {:gen_statem, :call, [id, :info]}})
+      else
+        %{status: :idle, run: :persistent_term.get({__MODULE__, :runs}, %{})[id]}
+      end
+    end
   end
 
   defmodule CallSession do
@@ -1454,6 +1463,26 @@ defmodule Polianka.Edge.RuntimeTest do
     refute_receive {:stop, "k3"}, 200
     assert Runtime.shared_run?(mrun <> "/", %{"run" => mrun})
     refute Runtime.shared_run?(mrun, %{})
+  end
+
+  test "rehome tick: probing booting children never blocks the runtime (each probe waits 250 ms)", c do
+    base = Path.join(System.tmp_dir!(), "pe-rhs-#{System.unique_integer([:positive])}")
+    mh = Path.join(base, "mh"); mrun = Path.join(base, "mrun"); cwd = Path.join(base, "proj")
+    File.mkdir_p!(mh); File.mkdir_p!(cwd)
+    slow = for i <- 1..4, do: "sl#{i}"
+    :persistent_term.put({SharedSession, :slow}, slow)
+    on_exit(fn -> :persistent_term.erase({SharedSession, :slow}) end)
+    {_, rt} = start(c, restart_poll_ms: 10, root_watch_ms: 0, session: SharedSession)
+    Runtime.handle(rt, %{"op" => "adopt", "session" => "m1", "topic" => "t1", "role" => "manager", "home" => mh,
+                         "run" => mrun, "cwd" => cwd, "name" => "manager"})
+    for id <- slow, do: Runtime.handle(rt, spawn_cmd(id))
+    for _ <- slow, do: assert_receive({:start, _}, 2000)
+    for id <- slow, do: wait_status(rt, id, "live")
+    send(rt, :root_watch)
+    # four serial 250 ms probes inline would hold the runtime for 1 s; the runtime must answer at once
+    {us, _} = :timer.tc(fn -> :sys.get_state(rt) end)
+    assert us < 500_000
+    refute_receive {:stop, _}, 600
   end
 
   test "a child of a native topic gets its own home (seeded from the edge home) and daemon; the manager keeps the default", c do
