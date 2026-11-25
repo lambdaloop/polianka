@@ -193,4 +193,36 @@ defmodule Polianka.Tools.WorktreeTest do
     assert e =~ "tests_required"
     assert File.read!(Path.join([root, "dev", "topics", "t1", "merges.jsonl"])) =~ "squash"
   end
+  test "build outputs of a tree go to node-local disk and survive its removal", %{ctx: ctx, repo: repo, root: root} do
+    System.put_env("PE_BUILD_LOCAL", Path.join(root, "nvme/elixir"))
+    on_exit(fn -> System.delete_env("PE_BUILD_LOCAL") end)
+    File.write!(Path.join(repo, "mix.exs"), "x\n")
+    File.write!(Path.join(repo, "Cargo.toml"), "x\n")
+    git!(repo, ~w(add mix.exs Cargo.toml))
+    git!(repo, ~w(commit -q -m build-files))
+    assert {:ok, %{"text" => _}} = wt(ctx, %{"op" => "create", "name" => "b1"})
+    path = Path.join([repo, "dev", "worktrees", "b1"])
+    trees = Path.join([root, "nvme", "trees", "repo", "t1", "b1"])
+    for dir <- ~w(_build target) do
+      assert File.read_link!(Path.join(path, dir)) == Path.join(trees, dir)
+      assert File.dir?(Path.join(trees, dir))
+    end
+    assert git!(path, ~w(status --porcelain)) == ""
+    File.write!(Path.join([trees, "_build", "marker"]), "m")
+    assert {:ok, %{"text" => t}} = wt(ctx, %{"op" => "remove", "name" => "b1"})
+    assert t =~ "removed"
+    refute File.exists?(path)
+    assert File.read!(Path.join([trees, "_build", "marker"])) == "m"
+  end
+
+  test "PE_BUILD_LOCAL=off keeps the tree without build links", %{ctx: ctx, repo: repo} do
+    System.put_env("PE_BUILD_LOCAL", "off")
+    on_exit(fn -> System.delete_env("PE_BUILD_LOCAL") end)
+    File.write!(Path.join(repo, "mix.exs"), "x\n")
+    git!(repo, ~w(add mix.exs))
+    git!(repo, ~w(commit -q -m mix))
+    assert {:ok, %{"text" => _}} = wt(ctx, %{"op" => "create", "name" => "b2"})
+    path = Path.join([repo, "dev", "worktrees", "b2"])
+    assert {:error, _} = File.lstat(Path.join(path, "_build"))
+  end
 end
