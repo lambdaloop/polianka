@@ -427,6 +427,7 @@ defmodule Polianka.Edge.Runtime do
     st = timed("tick rehome_shared", "timer", fn -> rehome_shared(st) end)
     st = timed("tick respec_live", "timer", fn -> respec_live(st) end)
     st = timed("tick builds_watch", "timer", fn -> builds_watch(st) end)
+    st = rearm_stale(st)
     {:noreply, mirror_base(st)}
   end
 
@@ -1138,6 +1139,12 @@ defmodule Polianka.Edge.Runtime do
             cond do
               row["state"] != "stale" -> {acc_st, [row | acc]}
               s == nil or s["status"] not in @live -> {acc_st, [Map.put(row, "action", "skipped: session not live") | acc]}
+              s["access_pending_restart"] == true and s["restart_reason"] == "stale_build" ->
+                # queued before, possibly by a runtime that has since restarted: make sure a waiter exists
+                waiting = MapSet.member?(Map.get(acc_st, :stale_waiters, MapSet.new()), sid)
+                acc_st = if waiting, do: acc_st, else: restart_when_idle(acc_st, sid)
+                {acc_st, [Map.put(row, "action", "queued") | acc]}
+
               s["access_pending_restart"] == true -> {acc_st, [Map.put(row, "action", "skipped: restart already pending") | acc]}
               true ->
                 acc_st = update(acc_st, sid, %{"access_pending_restart" => true, "restart_reason" => "stale_build", "access_now" => nil, "access_boundary" => nil})
@@ -1884,7 +1891,12 @@ defmodule Polianka.Edge.Runtime do
       # a stale-build relaunch waits until its run is quiet (run_quiet?/2), never on a tool boundary
       s["restart_reason"] == "stale_build" ->
         build_every = st.o[:build_poll_ms] || 5_000
-        run(st, fn -> wait_quiet(st, sid, build_every); send(me, {:access_restart, sid}) end)
+
+        run(st, fn ->
+          wait_quiet(st, sid, build_every)
+          Logger.info("edge runtime: #{sid} run is quiet, relaunching onto the current jcode build")
+          send(me, {:access_restart, sid})
+        end)
       s["access_boundary"] == true and boundary_api?(m) ->
         cap = st.o[:boundary_wait_ms] || 30 * 60_000
         run(st, fn ->
@@ -1898,7 +1910,7 @@ defmodule Polianka.Edge.Runtime do
       true ->
         run(st, fn -> wait_idle(m, sid, every, :infinity); send(me, {:access_restart, sid}) end)
     end
-    st
+    if s["restart_reason"] == "stale_build", do: Map.update(st, :stale_waiters, MapSet.new([sid]), &MapSet.put(&1, sid)), else: st
   end
 
   defp boundary_api?(m), do: Code.ensure_loaded?(m) and function_exported?(m, :at_tool_boundary, 2)
@@ -2669,6 +2681,28 @@ defmodule Polianka.Edge.Runtime do
       _ ->
         true
     end
+  end
+
+  # A session queued for a stale-build relaunch keeps access_pending_restart/restart_reason in its saved state, but
+  # the task that waits for its run lives only as long as the runtime process. After a restart or a reload that
+  # replaced the process, the flags remain with no waiter, so every tick queues a waiter for each such session.
+  defp rearm_stale(st) do
+    pending =
+      for {sid, s} <- st.sessions,
+          s["status"] in @live and s["access_pending_restart"] == true and s["restart_reason"] == "stale_build",
+          do: sid
+
+    waiters = MapSet.intersection(Map.get(st, :stale_waiters, MapSet.new()), MapSet.new(pending))
+    st = Map.put(st, :stale_waiters, waiters)
+
+    Enum.reduce(pending, st, fn sid, acc ->
+      if MapSet.member?(waiters, sid) do
+        acc
+      else
+        Logger.info("edge runtime: #{sid} was queued for a stale build with no waiter, queueing one")
+        restart_when_idle(acc, sid)
+      end
+    end)
   end
 
   defp wait_quiet(st, sid, every) do

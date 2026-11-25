@@ -1344,6 +1344,25 @@ defmodule Polianka.Edge.RuntimeTest do
                poll_until(fn -> Runtime.handle(rt, %{"op" => "relaunch_stale"}) end, &match?(%{"probed" => true}, &1))
     end
 
+    test "a session left queued for a stale build with no waiter is picked up on the next tick", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      me = self()
+      f = stale_fixture(c)
+      {_, rt} = start(c, jcode_bin: f.cur, root_watch_ms: 0, build_poll_ms: 10, reap: &send(me, {:reap, &1}))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      # the flags a real run leaves in the saved state, as after a restart of the runtime: no waiter task exists
+      :sys.replace_state(rt, fn st ->
+        update_in(st.sessions["m1"], &Map.merge(&1, %{"access_pending_restart" => true, "restart_reason" => "stale_build"}))
+      end)
+
+      send(rt, :root_watch)
+      assert_receive {:stop, "m1"}, 2000
+      assert_receive {:reap, _}, 1000
+      assert_receive {:start, _}, 1000
+    end
+
     test "a stale session that is working is not reaped until idle, then moves to the current build", c do
       :persistent_term.put({FakeSession, :status}, :working)
       on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
