@@ -14,7 +14,9 @@ defmodule Polianka.Flags do
   @store EventStore
 
   # [{flag, %{default: bool, owner_step: "NN", remove_by: ~D[...]}}]; later steps add entries here
-  @flags []
+  @flags [
+    parse_strict: %{default: false, owner_step: "04", remove_by: ~D[2026-12-31]}
+  ]
 
   @doc "The flag registry (known flags with owner step and removal date)."
   def registry, do: Map.new(@flags)
