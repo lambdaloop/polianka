@@ -42,16 +42,9 @@ defmodule Polianka.ExportViewTest do
     assert_receive {:rendered, "t1"}, 10_000
     assert %{timers: t2} = :sys.get_state(pid)
     assert t2 == %{}
-    assert wait_until(fn -> :sys.get_state(pid).running == %{} end)
+    # the render task is bounded by ExportView's own 20 s @render_timeout, so wait as long as that
+    Polianka.TestWait.until(fn -> :sys.get_state(pid).running == %{} end, 20_000)
     refute_received {:rendered, _}
     assert File.exists?(Path.join(dir, "jcode/README.md"))
-  end
-
-  defp wait_until(f, n \\ 200) do
-    cond do
-      f.() -> true
-      n == 0 -> false
-      true -> Process.sleep(25); wait_until(f, n - 1)
-    end
   end
 end
