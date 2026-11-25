@@ -61,7 +61,10 @@ defmodule Polianka.Tools.WorktreeFixesTest do
     for d <- [wtd | dirs], do: assert(d in inp.access["write"])
   end
 
-  test "a mix worktree gets _build seeded in the background", %{ctx: ctx, repo: repo} do
+  test "a mix worktree gets _build seeded in the background", %{ctx: ctx, repo: repo, base: base} do
+    # keep the node-local build dir inside this test's tmp base: a leftover there would skip seeding
+    System.put_env("PE_BUILD_LOCAL", Path.join(base, "nvme/elixir"))
+    on_exit(fn -> System.delete_env("PE_BUILD_LOCAL") end)
     File.write!(Path.join(repo, "mix.exs"), "")
     for lib <- ~w(jason polianka), do: File.mkdir_p!(Path.join([repo, "_build/test/lib", lib, "ebin"]))
     File.write!(Path.join(repo, "_build/test/lib/jason/ebin/x.beam"), "b")
