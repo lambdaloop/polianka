@@ -138,13 +138,13 @@ defmodule Polianka.Persist.Latest.Index do
 
   @doc false
   def put(file, pid, owner) do
-    if Process.whereis(__MODULE__), do: GenServer.call(__MODULE__, {:put, file, pid, owner})
+    if Process.whereis(__MODULE__), do: GenServer.call(__MODULE__, {:put, file, pid, owner}, 5_000)
     :ok
   end
 
   @doc false
   def get(file) do
-    if Process.whereis(__MODULE__), do: GenServer.call(__MODULE__, {:get, file}), else: nil
+    if Process.whereis(__MODULE__), do: GenServer.call(__MODULE__, {:get, file}, 5_000), else: nil
   end
 
   @impl true

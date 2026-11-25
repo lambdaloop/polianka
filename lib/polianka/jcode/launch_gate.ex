@@ -37,7 +37,7 @@ defmodule Polianka.Jcode.LaunchGate do
   end
 
   @doc false
-  def state(gate \\ __MODULE__), do: GenServer.call(gate, :state)
+  def state(gate \\ __MODULE__), do: GenServer.call(gate, :state, 5_000)
 
   @impl true
   def init(opts) do
