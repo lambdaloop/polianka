@@ -4040,7 +4040,7 @@ defmodule Polianka.Edge.Runtime do
     end
     body = %{req: "set_reasoning_effort", effort: Effort.wire(level)}
     res = request_when_connected(mod(st), s["id"], body, deadline)
-    log_effort(st, s, body.effort, "replay", effort_outcome(res))
+    log_effort(st, Map.put(s, "model", model), body.effort, "replay", effort_outcome(res))
     if match?({:error, _}, res), do: effort_note(st, s, "#{body.effort} not applied: #{inspect(res, limit: 5)}"), else: :ok
   end
 
