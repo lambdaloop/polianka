@@ -71,6 +71,8 @@ EOF
       rm -f "$f"
     done
     sleep 3
+    # daemons are setsid-detached on purpose, so reap them by their run-dir env
+    python3 "$(dirname "$0")/reap.py" "$RUN" || true
     echo "down"
     ;;
   status)
