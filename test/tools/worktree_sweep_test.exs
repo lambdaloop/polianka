@@ -137,7 +137,8 @@ defmodule Polianka.Tools.WorktreeSweepTest do
 
   defp wt(ctx, args), do: Tools.call(ctx, "hub_worktree", args)
 
-  defp ctx_for(sid, role, c), do: Ctx.build(sid, "t1", c.repo, role, wt_root: c.root, emit: c.emit)
+  # creates and commits run git on NFS under 8-BEAM load; keep the 10 s default from replying "still running"
+  defp ctx_for(sid, role, c), do: Ctx.build(sid, "t1", c.repo, role, wt_root: c.root, emit: c.emit, budget_ms: 120_000)
 
   # a session is running while its process is registered in Polianka.Registry;
   # the process is killed when the test ends so the registration is released

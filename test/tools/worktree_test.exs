@@ -188,7 +188,7 @@ defmodule Polianka.Tools.WorktreeTest do
   end
 
   test "merge strategies into a branch via hub_git", %{repo: repo, root: root} do
-    mgr = Ctx.build("m", "t1", repo, "manager", wt_root: root)
+    mgr = Ctx.build("m", "t1", repo, "manager", wt_root: root, budget_ms: 120_000)
     git!(repo, ~w(branch feat))
     git!(repo, ~w(branch side))
     git!(repo, ~w(checkout -q side))
