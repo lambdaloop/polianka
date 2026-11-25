@@ -564,6 +564,7 @@ defmodule Polianka.Topic.Server do
             end
 
             st = put_cmd(st, cmd)
+            st = shadow_created(st, cmd)
             st = if audit, do: start_audit(st, cmd, audit), else: st
             {:reply, {:ok, cmd}, st}
         else
@@ -571,7 +572,8 @@ defmodule Polianka.Topic.Server do
           {:done, st, cmd, data} ->
             case persist_cmd(st, cmd) do
               :ok ->
-                st = finish(put_cmd(st, cmd), cmd, "ok", nil, nil, data)
+                st = shadow_created(put_cmd(st, cmd), cmd)
+                st = finish(st, cmd, "ok", nil, nil, data)
                 {:reply, {:ok, st.commands[cmd["id"]]}, st}
               {:error, e} -> {:reply, {:error, {:store_unavailable, e}}, st}
             end
@@ -850,6 +852,28 @@ defmodule Polianka.Topic.Server do
     safe(fn -> st.store.entity_put(st.store_name, "hub_command", c["id"], st.topic, c) end)
   end
 
+  # command log (spec 06) shadow: every handled command and its final result is also an event, the
+  # `commands` projection is compared with hub_command by Polianka.Commands.Parity. Never fails the command.
+  defp shadow_created(st, c) do
+    p = %{"cmd_id" => c["id"], "op" => c["op"], "target" => c["node"], "actor" => c["actor"], "via" => c["via"]}
+    shadow_append(st, "command.created", c["node"], p)
+  end
+
+  defp shadow_result(st, %{"status" => status} = done) when status in ["ok", "error", "failed", "expired"] do
+    state = if status == "ok", do: "done", else: if(status == "expired", do: "expired", else: "failed")
+    p = %{"cmd_id" => done["id"], "state" => state, "reason" => done["error"], "node" => done["node"]}
+    shadow_append(st, "command.result", done["node"], p)
+  end
+
+  defp shadow_result(st, _), do: st
+
+  defp shadow_append(st, type, node, payload) do
+    case do_append(st, [build(st, %{type: type, node: node, payload: payload}, "hub")]) do
+      {:ok, _, st} -> st
+      {:error, e, st} -> Logger.warning("topic #{st.topic}: #{type} shadow not recorded: #{inspect(e, limit: 5)}"); st
+    end
+  end
+
   defp finish(st, c, status, err, detail, data) do
     done = Map.merge(c, %{"status" => status, "error" => err, "detail" => detail, "data" => data, "done_at" => now_iso()})
     finish_persist(st, done)
@@ -860,7 +884,7 @@ defmodule Polianka.Topic.Server do
       :ok ->
         {ws, waiters} = Map.pop(st.waiters, done["id"], [])
         Enum.each(ws, fn {from, _} -> GenServer.reply(from, {:ok, done}) end)
-        %{put_cmd(st, done) | waiters: waiters}
+        %{put_cmd(st, done) | waiters: waiters} |> shadow_result(done)
 
       {:error, e} ->
         Logger.error("topic #{st.topic}: retrying command result persistence: #{inspect(e)}")
