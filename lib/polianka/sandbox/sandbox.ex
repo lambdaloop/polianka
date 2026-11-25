@@ -421,7 +421,7 @@ defmodule Polianka.Sandbox do
   def probe(repo, bwrap \\ "bwrap") do
     base = ~w(--ro-bind / / --dev /dev --proc /proc --unshare-user)
     run = fn args -> System.cmd("timeout", ["5", bwrap | args], stderr_to_stdout: true) end
-    case (try do run.(["--version"]) rescue _ -> {"", 127} end) do
+    case Polianka.Safe.run(:sandbox_probe, fn -> run.(["--version"]) end, {"", 127}) do
       {v, 0} ->
         case run.(base ++ ["--unshare-pid", "true"]) do
           {_, 0} ->

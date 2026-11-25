@@ -615,7 +615,7 @@ defmodule Polianka.Core.ToolHandler do
 
     pid =
       spawn(fn ->
-        r = try do {:ok, fun.()} rescue _ -> :error catch _, _ -> :error end
+        r = Polianka.Safe.run(:tool_io, fn -> {:ok, fun.()} end, :error)
         send(me, {:io_done, ref, key, r})
       end)
 
@@ -695,7 +695,9 @@ defmodule Polianka.Core.ToolHandler do
     if Application.get_env(:polianka, :single_commit_cmds, true), do: Process.put(:pk_cmd_store, st.store)
     case Polianka.Boundary.ToolArgs.parse_tool_args(frame["args"]) do
       {:ok, args} -> Tools.build(frame["tool"], args, ctx) |> Tools.close_cancelled_proposals(ctx)
-      {:error, msg} -> {:error, msg}
+      {:error, msg} ->
+        Polianka.Boundary.rejected(:tool_args, frame["args"], msg)
+        {:error, msg}
     end
   end
 

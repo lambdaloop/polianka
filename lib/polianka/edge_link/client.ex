@@ -569,7 +569,9 @@ defmodule Polianka.EdgeLink.Client do
   defp norm_run(%{cmd_run: run} = st) do
     case Polianka.Boundary.EdgeRun.parse_cmd_run(run) do
       {:ok, m} -> %{st | cmd_run: m}
-      {:error, _} -> %{st | cmd_run: %{}}
+      {:error, why} ->
+        Polianka.Boundary.rejected(:edge_cmd_run, run, why)
+        %{st | cmd_run: %{}}
     end
   end
 

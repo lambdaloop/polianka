@@ -114,7 +114,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp ledger_why(v) do
     case Polianka.Boundary.Ledger.parse_why(v) do
       {:ok, s} -> s
-      {:error, _} -> ""
+      {:error, why} ->
+        Polianka.Boundary.rejected(:ledger_why, v, why)
+        ""
     end
   end
   defp blank?(s), do: not is_binary(s) or String.trim(s) == ""

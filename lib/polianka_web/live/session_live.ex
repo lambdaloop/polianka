@@ -228,7 +228,7 @@ defmodule PoliankaWeb.SessionLive do
   # reload and add load to a wedged store.
   @doc false
   def gather(jobs, ms) do
-    safe = fn f -> fn -> try do f.() rescue _ -> :__gather_crash__ catch :exit, _ -> :__gather_crash__ end end end
+    safe = fn f -> fn -> Polianka.Safe.run(:session_gather, f, :__gather_crash__) end end
     tasks = Enum.map(jobs, fn {k, f} -> {k, Task.async(safe.(f))} end)
     res = Task.yield_many(Enum.map(tasks, &elem(&1, 1)), ms)
 

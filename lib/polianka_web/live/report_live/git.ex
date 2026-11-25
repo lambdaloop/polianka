@@ -81,7 +81,7 @@ defmodule PoliankaWeb.ReportLive.Git do
   end
 
   defp git(repo, args) do
-    t = Task.async(fn -> try do System.cmd("git", ["-C", repo | args], stderr_to_stdout: false) rescue _ -> {"", 1} end end)
+    t = Task.async(fn -> Polianka.Safe.run(:report_git, fn -> System.cmd("git", ["-C", repo | args], stderr_to_stdout: false) end, {"", 1}) end)
 
     case Task.yield(t, @timeout) || Task.shutdown(t, :brutal_kill) do
       {:ok, {out, 0}} -> {:ok, out}

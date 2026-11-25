@@ -131,7 +131,9 @@ defmodule Polianka.Core.ToolHandler.Report do
           case Polianka.Boundary.Ledger.parse_takeaway(args["result"]) do
             {:ok, ""} -> nil
             {:ok, s} -> s
-            {:error, _} -> nil
+            {:error, why} ->
+              Polianka.Boundary.rejected(:ledger_takeaway, args["result"], why)
+              nil
           end
 
         spec = r && Enum.find(acc.blocks, &(&1["kind"] == "claim" and &1["label"] == "speculative" and String.trim(to_string(&1["text"])) == r))
@@ -301,7 +303,9 @@ defmodule Polianka.Core.ToolHandler.Report do
   def goal_item(x) do
     case Polianka.Boundary.Ledger.parse_done_when(x) do
       {:ok, item} -> item
-      {:error, _} -> %{"text" => inspect(x), "state" => "open"}
+      {:error, why} ->
+        Polianka.Boundary.rejected(:ledger_done_when, x, why)
+        %{"text" => inspect(x), "state" => "open"}
     end
   end
 

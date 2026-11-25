@@ -182,6 +182,15 @@ defmodule Polianka.Topic do
     end
   end
 
+  # a topic call that ran out of time is an error to the caller, and a logged, counted one for us
+  defp timed_out(topic, msg, timeout) do
+    what = if is_tuple(msg), do: elem(msg, 0), else: msg
+    Polianka.Counters.fallback(:topic_call_timeout, {topic, what, timeout})
+    require Logger
+    Logger.warning("topic #{inspect(topic)} call #{inspect(what)} timed out after #{timeout} ms")
+    {:error, :timeout}
+  end
+
   @doc false
   def call(topic, msg, timeout) do
     case whereis(topic) do
@@ -192,7 +201,7 @@ defmodule Polianka.Topic do
         try do
           GenServer.call(pid, msg, timeout)
         catch
-          :exit, {:timeout, _} -> {:error, :timeout}
+          :exit, {:timeout, _} -> timed_out(topic, msg, timeout)
           :exit, {:noproc, _} -> {:error, :no_topic}
           :exit, {reason, _} -> {:error, {:exit, reason}}
         end

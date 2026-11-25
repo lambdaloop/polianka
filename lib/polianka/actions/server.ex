@@ -994,7 +994,7 @@ defmodule Polianka.Actions.Server do
   @doc false
   def read_result(%{"log" => log}) when is_binary(log) do
     with {:ok, bin} <- File.read(result_path(log)),
-         {:ok, %{} = m} <- (try do {:ok, JSON.decode!(bin)} rescue _ -> :error end) do
+         {:ok, %{} = m} <- JSON.decode(bin) do
       case m do
         %{"state" => "done"} ->
           ok = m["ok"] == true
