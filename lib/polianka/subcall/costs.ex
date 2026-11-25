@@ -7,6 +7,8 @@ defmodule Polianka.Subcall.Costs do
 
   defstruct by_purpose: %{}, by_model: %{}
 
+  @type t :: %__MODULE__{by_purpose: map(), by_model: map()}
+
   def new, do: %__MODULE__{}
 
   def add(%__MODULE__{} = c, purpose, model, usage, cost_usd, ok? \\ true) do

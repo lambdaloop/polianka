@@ -22,7 +22,18 @@ defmodule Polianka.Rollback do
   @page 500
   @cols ~w(id topic seq node gen ts received_at type class takeaway origin payload)
 
+  @enforce_keys [:conn, :path, :store]
   defstruct [:conn, :path, :store, catching_up: true, last_rowid: 0, written: 0, queued: false]
+
+  @type t :: %__MODULE__{
+          conn: term(),
+          path: Path.t(),
+          store: GenServer.server(),
+          catching_up: boolean(),
+          last_rowid: non_neg_integer(),
+          written: non_neg_integer(),
+          queued: boolean()
+        }
 
   @tick_ms 10_000
 

@@ -4,6 +4,14 @@ defmodule Polianka.Egress.Policy do
 
   defstruct mode: :allowlist, entries: [], port: 18_080, allow_private: false, grants: []
 
+  @type t :: %__MODULE__{
+          mode: :allowlist | :open | atom(),
+          entries: [term()],
+          port: :inet.port_number(),
+          allow_private: boolean(),
+          grants: [term()]
+        }
+
   # Hosts found in jcode crates (provider base URLs and OAuth token endpoints).
   @defaults ~w(
     api.anthropic.com platform.claude.com claude.ai console.anthropic.com

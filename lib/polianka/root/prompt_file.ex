@@ -2,7 +2,19 @@ defmodule Polianka.Root.PromptFile do
   @moduledoc "Prompt files (port of ext/src/prompts/files.ts): front matter, normalization, hashing, template rendering. Pure."
   alias Polianka.Root.PromptError
 
+  @enforce_keys [:id, :body, :sha256]
   defstruct [:id, :version, :body, :sha256, :src, :path, applies_to: %{}, vars: []]
+
+  @type t :: %__MODULE__{
+          id: String.t(),
+          version: term(),
+          body: String.t(),
+          sha256: String.t(),
+          src: term(),
+          path: Path.t() | nil,
+          applies_to: map(),
+          vars: [String.t()]
+        }
 
   @allowed_vars MapSet.new(~w(
     topic_name topic_title session_name parent_name depth max_depth mode role

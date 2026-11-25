@@ -480,6 +480,8 @@ defmodule Polianka.EdgeLink.Native.Cost do
   """
   defstruct total: 0.0, by_model: %{}, unpriced: %{}, tokens: 0, last: nil
 
+  @type t :: %__MODULE__{total: float(), by_model: map(), unpriced: map(), tokens: non_neg_integer(), last: term()}
+
   @anthropic %{
     "claude-opus-5-5" => {4, 20, 0.2}, "claude-fable-5-2" => {8, 40, 0.2}, "claude-fable-5-1" => {10, 50, 0.25},
     "claude-fable-5" => {10, 50, 1}, "claude-opus-5" => {5, 25, 0.5}, "claude-opus-4-8" => {5, 25, 0.5},
@@ -581,6 +583,20 @@ defmodule Polianka.EdgeLink.Native.Turn do
   alias Polianka.EdgeLink.Native.Cost
   defstruct active: false, started_ms: nil, tools: MapSet.new(), error: nil, last_text: nil,
             cost: %Cost{}, cost_at_start: 0.0, tokens_at_start: 0, model: nil, provider: nil, usage: nil
+
+  @type t :: %__MODULE__{
+          active: boolean(),
+          started_ms: integer() | nil,
+          tools: MapSet.t(),
+          error: term(),
+          last_text: String.t() | nil,
+          cost: Cost.t(),
+          cost_at_start: float(),
+          tokens_at_start: non_neg_integer(),
+          model: String.t() | nil,
+          provider: String.t() | nil,
+          usage: map() | nil
+        }
 
   def new(opts \\ []), do: %__MODULE__{model: opts[:model], provider: opts[:provider]}
 

@@ -9,6 +9,13 @@ defmodule Polianka.Root.MgrQueue do
 
   defstruct group_wait_ms: 0, redeliver_ms: 5 * 60_000, pending: [], inflight: []
 
+  @type t :: %__MODULE__{
+          group_wait_ms: non_neg_integer(),
+          redeliver_ms: non_neg_integer(),
+          pending: [map()],
+          inflight: [map()]
+        }
+
   def new(opts \\ []),
     do: %__MODULE__{
       group_wait_ms: opts[:group_wait_ms] || 0,
