@@ -705,11 +705,17 @@ defmodule PoliankaWeb.SessionLive do
     text = String.trim(String.replace(to_string(text), ~r/\A\[Lili · [^\]]*\]\s*/u, ""))
     pt = String.trim(to_string(p[:text] || ""))
     # a row written before this send is an earlier message with the same text ("hello" twice), never this one
-    recent = not (is_integer(p[:at]) and is_integer(ms)) or ms >= p[:at] - 10_000
+    # a bubble restored from the browser has no :at (it was not sent from this page) but keeps the send time
+    # as :sent_at: it bounds "written before this send" the same way
+    at = if is_integer(p[:at]), do: p[:at], else: p[:sent_at]
+    recent = not (is_integer(at) and is_integer(ms)) or ms >= at - 10_000
     cond do
       pt == "" or not recent -> false
       text == pt -> true
       is_integer(p[:at]) and is_integer(ms) -> String.contains?(text, pt)
+      # a restored bubble whose message jcode joined with others into one row: only a text long enough not to
+      # match any later row by accident
+      is_integer(p[:sent_at]) and is_integer(ms) and String.length(pt) >= 8 -> String.contains?(text, pt)
       true -> false
     end
   end
@@ -746,15 +752,26 @@ defmodule PoliankaWeb.SessionLive do
       nil -> nil
       %{"status" => s} when s in ["failed", "expired", "rejected"] -> :failed
       %{"delivered" => %{"how" => "failed"}} -> :failed
-      %{"delivered" => %{"how" => "restarting"}} -> :restarting
-      %{"delivered" => %{"how" => "starting"}} -> :starting
-      %{"delivered" => %{"how" => "queued"}} -> :queued
+      %{"delivered" => %{"how" => "restarting"}} -> if cmd_stale?(c), do: :delivered, else: :restarting
+      %{"delivered" => %{"how" => "starting"}} -> if cmd_stale?(c), do: :delivered, else: :starting
+      %{"delivered" => %{"how" => "queued"}} -> if cmd_stale?(c), do: :delivered, else: :queued
       %{"delivered" => %{}} -> :delivered
       # the edge accepted it (ok) and jcode has not injected it yet: it waits in the session's queue, never lost
-      %{"status" => "ok"} -> :queued
-      %{"queued" => true} -> :queued
-      %{"data" => %{"queued" => true}} -> :queued
+      %{"status" => "ok"} -> if cmd_stale?(c), do: :delivered, else: :queued
+      %{"queued" => true} -> if cmd_stale?(c), do: :delivered, else: :queued
+      %{"data" => %{"queued" => true}} -> if cmd_stale?(c), do: :delivered, else: :queued
       _ -> :sending
+    end
+  end
+
+  # A steer waits only for the running tool call to end, so an accepted command that still reads "queued"
+  # long after it was sent was injected and answered long ago. The hub records no later "injected" mark
+  # (and lost the mark on a restart before it was persisted), so the bubble derives the state from the age.
+  @cmd_stale_ms 600_000
+  defp cmd_stale?(c) do
+    case DateTime.from_iso8601(to_string(c["sent_at"] || c["created_at"] || "")) do
+      {:ok, d, _} -> System.os_time(:millisecond) - DateTime.to_unix(d, :millisecond) > @cmd_stale_ms
+      _ -> false
     end
   end
 
@@ -851,7 +868,7 @@ defmodule PoliankaWeb.SessionLive do
     items =
       for %{"idem" => i, "text" => t} = it <- Enum.take(items, 20), is_binary(i) and is_binary(t) and t != "",
           not Enum.any?(socket.assigns[:pending] || [], &(&1.idem == i)),
-          do: %{idem: i, text: t, mode: if(it["mode"] == "follow_up", do: :follow_up, else: :send), state: :unconfirmed}
+          do: %{idem: i, text: t, mode: if(it["mode"] == "follow_up", do: :follow_up, else: :send), state: :unconfirmed, sent_at: if(is_integer(it["at"]), do: it["at"])}
 
     # drop those already in the transcript first, then show the rest (no insert + delete in one diff)
     socket = assign(socket, pending: (socket.assigns[:pending] || []) ++ items)
