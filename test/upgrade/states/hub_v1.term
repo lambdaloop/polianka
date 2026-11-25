@@ -1,0 +1,2 @@
+# state of the previous version of the process, loaded by live_pid / old_states tests
+%{cfg: %{tick_ms: 60_000}, name: :old_hub, armed: %{}, guards: %{}, pending: %{}, wakes: %{}}
