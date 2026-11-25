@@ -5,6 +5,9 @@ defmodule Polianka.Access.JudgeTest do
 
   @moduletag :tmp_dir
 
+  # the judge resolves symlinks and tmp/ is a link to local disk (test_helper.exs): use the real path
+  setup %{tmp_dir: d}, do: {:ok, tmp_dir: Polianka.TestPaths.real(d)}
+
   # a session whose enforced record writes the repo `pe` and its own worktree dir (cases 1, 2, 4, 11, 21)
   defp rec(dir, o \\ %{}) do
     Map.merge(

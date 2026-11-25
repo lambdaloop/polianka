@@ -19,6 +19,25 @@ exclude =
     [{:node, true} | exclude]
   end
 
+# `@tag :tmp_dir` puts each test's directory under <project>/tmp. When the checkout is on a network
+# mount (NFS) every fsync there costs ~13 ms and stalls for seconds under load (the broker and
+# session tests fsync on each write), which made 5 s GenServer calls time out. So `tmp` becomes a
+# symlink to local disk, one directory per checkout. A real `tmp` directory is left alone.
+tmp = Path.join(File.cwd!(), "tmp")
+local = Path.join(System.tmp_dir!(), "polianka-exunit-" <> Base.url_encode64(:crypto.hash(:md5, File.cwd!()), padding: false))
+
+case File.read_link(tmp) do
+  {:ok, ^local} ->
+    File.mkdir_p!(local)
+
+  {:error, :enoent} ->
+    File.mkdir_p!(local)
+    _ = File.ln_s(local, tmp)
+
+  _ ->
+    :ok
+end
+
 # assert_receive's default 100 ms flakes under a full-suite load; it only costs time on failure
 ExUnit.start(exclude: exclude, assert_receive_timeout: 2_000)
 
