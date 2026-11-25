@@ -30,6 +30,7 @@ neither checked nor listed as an exception.
 | `Polianka.BuildSlots.TestCache` | none | map | OK (named dets, not run) |
 | `Polianka.Core.LinkListener` | none (acceptor is a spawned process) | map | OK (not run: TCP + named ETS) |
 | `Polianka.Core.ToolHandler` | `&EventStore.checkpoint_get/2` (external) | map | OK (not run: replays store) |
+| `Polianka.Core.Indexes` | none | map of table names | OK (not run: named ETS) |
 | `Polianka.Edge.Link` | none | map | OK (not run: TCP) |
 | `Polianka.Edge.Runtime` | `:o` holds config; root/broker callbacks are MFA; `handler/0` is `&handle/1` external | map, code_change | OK. Note `handler(server)` for a non-default server returns a closure (tests only) |
 | `Polianka.Edge.Runtime.JobsFeed` | passes `&HostDeps.emit/4` (external) to Jobs | map | OK |
