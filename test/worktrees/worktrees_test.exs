@@ -25,7 +25,8 @@ defmodule Polianka.WorktreesTest do
     String.trim(out)
   end
 
-  defp wait_spares(repo, n, tries \\ 200) do
+  # a spare copies the whole tree: up to ~30 s under 8-BEAM load (the 5 s default flunked)
+  defp wait_spares(repo, n, tries \\ 1_200) do
     st = Worktrees.status(repo)
 
     cond do
@@ -118,9 +119,10 @@ defmodule Polianka.WorktreesTest do
   end
 
   test "dirty cache", %{repo: repo} do
-    assert {:ok, false} = Dirty.tracked_dirty?(repo)
+    # explicit budget: diff-index on NFS under 8-BEAM load can pass the 2.5 s default
+    assert {:ok, false} = Dirty.tracked_dirty?(repo, 30_000)
     File.write!(Path.join(repo, "a.txt"), "z\n")
-    assert {:ok, true} = Dirty.tracked_dirty?(repo)
+    assert {:ok, true} = Dirty.tracked_dirty?(repo, 30_000)
 
     File.write!(Path.join(repo, "u.txt"), "u\n")
     assert {:ok, :unknown, nil} = Dirty.untracked(repo)

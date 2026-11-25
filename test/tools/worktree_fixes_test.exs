@@ -16,7 +16,7 @@ defmodule Polianka.Tools.WorktreeFixesTest do
       if prev, do: Application.put_env(:polianka, :data_dir, prev), else: Application.delete_env(:polianka, :data_dir)
       File.rm_rf(base)
     end)
-    ctx = Ctx.build("s1", "t_fix", repo, "build", wt_root: base, emit: fn _, _, _, _ -> :ok end)
+    ctx = Ctx.build("s1", "t_fix", repo, "build", wt_root: base, budget_ms: 120_000, emit: fn _, _, _, _ -> :ok end)
     {:ok, ctx: ctx, repo: repo, base: base}
   end
 

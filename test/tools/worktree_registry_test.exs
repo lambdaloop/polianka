@@ -20,7 +20,8 @@ defmodule Polianka.Tools.WorktreeRegistryTest do
       if prev, do: Application.put_env(:polianka, :data_dir, prev), else: Application.delete_env(:polianka, :data_dir)
       File.rm_rf(base)
     end)
-    ctx = Ctx.build("s1", "t_reg", repo, "build", wt_root: base, emit: fn _, _, _, _ -> :ok end)
+    # land runs git on NFS under 8-BEAM load: the 10 s default budget replies "still running"
+    ctx = Ctx.build("s1", "t_reg", repo, "build", wt_root: base, emit: fn _, _, _, _ -> :ok end, budget_ms: 120_000)
     {:ok, ctx: ctx, repo: repo, base: base}
   end
 

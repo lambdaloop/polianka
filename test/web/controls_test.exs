@@ -144,7 +144,8 @@ defmodule PoliankaWeb.ControlsTest do
       s = sock(ModelPicker, %{id: "mp", node: @node, read: CachedFake, actions: CachedFake})
       s = %{s | transport_pid: self()}
       {us, {:noreply, s}} = :timer.tc(fn -> ModelPicker.handle_event("open", %{}, s) end)
-      assert us < 500_000, "open blocked #{div(us, 1000)} ms"
+      # the live call sleeps 1.5 s: any wait for it exceeds this budget; open itself took 650 ms under 8-BEAM load
+      assert us < 1_000_000, "open blocked #{div(us, 1000)} ms"
       assert s.assigns.loaded and s.assigns.loading
       assert html(ModelPicker, s) =~ "GPT-5"
       # the live answer arrives: the list is replaced, a pick already made is kept

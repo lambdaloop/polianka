@@ -34,7 +34,7 @@ defmodule Polianka.Worktrees.GitLockTest do
 
   defp age!(path, s), do: File.touch!(path, System.os_time(:second) - s)
 
-  defp eventually(f, ms \\ 3_000) do
+  defp eventually(f, ms) do
     cond do
       f.() -> true
       ms <= 0 -> false
@@ -160,9 +160,10 @@ defmodule Polianka.Worktrees.GitLockTest do
   test "a killed land leaves no index.lock and a clean tree", %{repo: repo, tmp: tmp, g: g, lock: lock} do
     slow_merge(tmp, g)
     {:ok, task} = Task.start(fn -> Git.run(repo, ["merge", "slow"], timeout: 30_000) end)
-    assert eventually(fn -> File.exists?(Path.join(repo, ".git/MERGE_HEAD")) and File.exists?(lock) end)
+    # the real merge under 8-BEAM load can take longer than the 3 s default
+    assert eventually(fn -> File.exists?(Path.join(repo, ".git/MERGE_HEAD")) and File.exists?(lock) end, 30_000)
     Process.exit(task, :kill)
-    assert eventually(fn -> consistent?(repo, lock) end), inspect(System.cmd(@real_git, ["-C", repo, "status", "--porcelain"]))
+    assert eventually(fn -> consistent?(repo, lock) end, 30_000), inspect(System.cmd(@real_git, ["-C", repo, "status", "--porcelain"]))
   end
 
   test "a timed-out write recovers the checkout before returning", %{repo: repo, tmp: tmp, g: g, lock: lock} do

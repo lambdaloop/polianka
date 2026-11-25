@@ -35,6 +35,21 @@ defmodule Polianka.ActionsRestartHoldTest do
     end
   end
 
+  # waits for every regex, in any order: held runs finish in either order after the restart
+  defp wait_all(_sid, [], _t), do: :ok
+
+  defp wait_all(sid, res, t) do
+    receive do
+      {:note, ^sid, text, _} ->
+        case Enum.split_with(res, &(text =~ &1)) do
+          {[_ | _], rest} -> wait_all(sid, rest, t)
+          {[], _} -> wait_all(sid, res, t)
+        end
+    after
+      t -> flunk("no note for #{sid} matching #{inspect(res)}")
+    end
+  end
+
   test "B63: a good restart_root run relaunches the root once, hosts with it; a failed one does not", %{tmp_dir: dir} do
     hub(dir, %{
       "deploy" => %{"run" => "echo {msg}", "args" => %{"msg" => %{"pattern" => "[a-z]+"}}, "approve" => "auto", "restart_root" => true, "restart_hosts" => "all"},
@@ -78,8 +93,7 @@ defmodule Polianka.ActionsRestartHoldTest do
     Process.unlink(s)
     GenServer.stop(s)
     s2 = start(dir, hold_release_ms: 20)
-    wait_note("s1", ~r/deploy one ✓/)
-    wait_note("s1", ~r/ship ✓/)
+    wait_all("s1", [~r/deploy one ✓/, ~r/ship ✓/], 30_000)
     assert %{queued: [], runs: runs} = Server.snapshot(s2)
     assert Enum.all?(runs, &(&1["state"] == "done" and &1["outcome"] == "ok"))
   end

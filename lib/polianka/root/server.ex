@@ -417,7 +417,7 @@ defmodule Polianka.Root.Server do
   # anything else starts, or when the manager settles. Re-sending at once doubled the manager's
   # turns and, on a persistent error, looped every retry_ms past the auto-resume backoff.
   def handle_info({:session_event, sid, %{"ev" => "turn_failed"}}, %State{root_sid: sid} = st),
-    do: {:noreply, st |> unsend_accepted() |> hold() |> save() |> arm()}
+    do: {:noreply, st |> unsend_accepted() |> mark_failed_in_flight() |> hold() |> save() |> arm()}
 
   def handle_info({:session_event, sid, %{"ev" => "session_errored"}}, %State{root_sid: sid} = st),
     do: {:noreply, st |> unsend_accepted() |> retry()}
@@ -536,7 +536,12 @@ defmodule Polianka.Root.Server do
 
     case {what, res} do
       {{:batch, id}, ok} when ok in [:ok, {:ok}] or (is_tuple(ok) and elem(ok, 0) == :ok) ->
-        if Keyword.get(st.o, :confirm_on_send, false), do: elem(handle_call({:confirm, id}, nil, st), 2), else: accepted(st, id)
+        cond do
+          # the turn failed while this send was still running: it is held like the accepted ones (see turn_failed)
+          failed_in_flight?(st, id) -> st |> unsend(id) |> arm()
+          Keyword.get(st.o, :confirm_on_send, false) -> elem(handle_call({:confirm, id}, nil, st), 2)
+          true -> accepted(st, id)
+        end
 
       {{:batch, id}, err} ->
         Logger.warning("root #{st.topic}: manager message send failed (#{inspect(err, limit: 5)}); kept")
@@ -562,6 +567,14 @@ defmodule Polianka.Root.Server do
     {_, q} = MgrQueue.unsend(st.q, id)
     save(%{st | q: q})
   end
+
+  # a batch still being sent when the manager's turn fails: marked, so its send result requeues it held
+  defp mark_failed_in_flight(st) do
+    inflight = Enum.map(st.q.inflight, &if(!&1["accepted"] and in_task?(st, &1["id"]), do: Map.put(&1, "failed", true), else: &1))
+    %{st | q: %{st.q | inflight: inflight}}
+  end
+
+  defp failed_in_flight?(st, id), do: Enum.any?(st.q.inflight, &(&1["id"] == id and &1["failed"] == true))
 
   # the session took batch `id` (queued or started a turn); it waits for the turn that consumes it
   defp accepted(st, id) do
@@ -868,8 +881,9 @@ defmodule Polianka.Root.Server do
         run_task(fn ->
           asks = Enum.reject(List.wrap(cb(r, ["asks"])), &(is_map(&1) and MapSet.member?(done, &1["id"])))
           plan = Polianka.Root.LateConversion.plan(asks, forced: forced, now: n)
-          for {t, node, pl} <- plan.events, do: cb(e, [t, node, pl])
+          # marked before the events are written: a sweep that runs meanwhile must not convert them again
           send(me, {:late_done, for({"ask.answered", _, pl} <- plan.events, do: pl["ask"])})
+          for {t, node, pl} <- plan.events, do: cb(e, [t, node, pl])
           for {sid, text} <- plan.delivers, do: send(me, {:late_deliver, sid, text})
         end)
 

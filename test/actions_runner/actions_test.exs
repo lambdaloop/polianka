@@ -39,11 +39,12 @@ defmodule Polianka.ActionsRunnerTest do
   end
 
   # 30 s, under the 60 s test timeout: a success returns at once, the bound only matters under load
-  defp wait_note(sid, re, t \\ 30_000) do
+  # on timeout, the wake notes seen so far go in the message: which step went quiet is the next question
+  defp wait_note(sid, re, t \\ 30_000, seen \\ []) do
     receive do
-      {:note, ^sid, text, true} -> if text =~ re, do: text, else: wait_note(sid, re, t)
+      {:note, ^sid, text, true} -> if text =~ re, do: text, else: wait_note(sid, re, t, [text | seen])
     after
-      t -> flunk("no note for #{sid} matching #{inspect(re)}")
+      t -> flunk("no note for #{sid} matching #{inspect(re)}; saw #{inspect(Enum.reverse(seen))}")
     end
   end
 
@@ -77,6 +78,23 @@ defmodule Polianka.ActionsRunnerTest do
     r = Runner.run(d, %{}, deps)
     assert r.outcome == "rolled_back" and r.failed_at == "health"
     assert Runner.outcome_line("h", r, true) =~ "✗ health failed → rolled back"
+  end
+
+  test "runner: a login shell that cannot start does not take the caller down", %{tmp_dir: dir} do
+    # login_path/0 caches its result; clear it so the login shell lookup actually runs
+    bad = Path.join(dir, "not-a-shell")
+    File.write!(bad, "x")
+    File.chmod!(bad, 0o644)
+    prev = System.get_env("SHELL")
+    System.put_env("SHELL", bad)
+    :persistent_term.erase({Runner, :login_path})
+
+    on_exit(fn ->
+      if prev, do: System.put_env("SHELL", prev), else: System.delete_env("SHELL")
+      :persistent_term.erase({Runner, :login_path})
+    end)
+
+    assert is_binary(Runner.login_path())
   end
 
   test "runner: the health check after a rollback tests the previous ref, not the failed one", %{tmp_dir: dir} do
@@ -395,6 +413,14 @@ defmodule Polianka.ActionsRunnerTest do
     assert Server.snapshot(s).runs == []
     assert {:ok, %{details: %{"run" => _}}} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"ref" => "main"}})
     wait_note("s1", ~r/deploy main ✓ done/)
+  end
+
+  test "deploy: a git call that cannot run refuses instead of shipping an unchecked ref", %{tmp_dir: dir} do
+    hub(dir, %{"deploy" => %{"run" => "echo {ref}", "args" => %{"ref" => %{"pattern" => "[a-z0-9]+"}}, "approve" => "auto"}})
+    s = start(dir, %{git: fn _, _ -> {"", :error} end})
+    assert {:error, "refused", m} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"ref" => "feat"}}, "kd")
+    assert m =~ "could not check in time"
+    assert Server.snapshot(s).runs == []
   end
 
   test "deploy: a slow landed check refuses instead of blocking the server", %{tmp_dir: dir} do
