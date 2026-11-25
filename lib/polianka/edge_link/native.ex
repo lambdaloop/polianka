@@ -365,9 +365,16 @@ defmodule Polianka.EdgeLink.Native do
 
   # J13/J14/B44: an applied model / thinking switch (TS polianka_setting_applied) updates the session row;
   # "applied" re-sets the row to the level jcode runs when a repeated model_info changes nothing in the transcript
+  # The effort jcode reports is a log (session.effort, origin jcode), never the session's stored thinking:
+  # a jcode default (e.g. low for Opus 5.5) must not overwrite what the hub sent and replays on restart.
   def protocol_events(%{"type" => type, "payload" => %{"sid" => sid} = p} = ev) when type in ~w(model_change applied) and is_binary(sid) do
-    pl = %{} |> maybe("model", p["model"]) |> maybe("thinking", p["level"])
-    if pl == %{}, do: [], else: [%{"node" => sid, "ts" => ts(ev, p), "type" => "session.status", "id" => pid("session.status", ev["id"] || p["id"]), "payload" => pl}]
+    pl = %{} |> maybe("model", p["model"])
+    status = if pl == %{}, do: [], else: [%{"node" => sid, "ts" => ts(ev, p), "type" => "session.status", "id" => pid("session.status", ev["id"] || p["id"]), "payload" => pl}]
+    effort = if is_binary(p["level"]),
+      do: [%{"node" => sid, "ts" => ts(ev, p), "type" => "session.effort", "id" => pid("session.effort", ev["id"] || p["id"]),
+             "payload" => %{"effort" => p["level"], "model" => p["model"], "origin" => "jcode", "outcome" => "reported"}}],
+      else: []
+    status ++ effort
   end
 
   # C37/C38: the session's run status (Session.Server emit_status via Tools.SessionStatus)

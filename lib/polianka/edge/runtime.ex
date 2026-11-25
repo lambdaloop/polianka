@@ -60,6 +60,7 @@ defmodule Polianka.Edge.Runtime do
 
   alias Polianka.{EdgeStore, Fs}
   alias Polianka.Jcode.Catalog
+  alias Polianka.Jcode.Effort
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Edge.Runtime.{Hosts, JobsFeed}
 
@@ -260,9 +261,23 @@ defmodule Polianka.Edge.Runtime do
         %{"status" => s} when s not in @live ->
           if match?(%{"type" => t} when t in ["set_model", "set_thinking_level"], sync_rpc(cmd)),
             do: :record, else: {:error, err("session #{sid} is #{s}")}
-        _ -> {:ok, sid, mod(st)}
+        _ -> {:ok, sid, mod(st), st.sessions[sid]}
       end
     {:reply, reply, st}
+  end
+
+  # a switch the picker sent to a live session, once jcode accepted it: the session keeps the level it runs
+  def handle_call({:stored_choice, sid, choice, origin}, _f, st) do
+    case st.sessions[sid] do
+      nil ->
+        {:reply, :ok, st}
+
+      s ->
+        st = update(st, sid, choice)
+        publish(st, s, "session.status", choice)
+        if choice["thinking"], do: log_effort(st, s, Effort.wire(choice["thinking"]), origin, "ok")
+        {:reply, :ok, st}
+    end
   end
 
   def handle_call({:host_who, sid}, _f, st) do
@@ -732,9 +747,11 @@ defmodule Polianka.Edge.Runtime do
         {err("spawn: topic #{c["topic"] || sid} runtime is #{runtime_of(st, c["topic"] || sid)}"), st}
       match?(%{"status" => s} when s in @live, st.sessions[sid]) -> {ok(%{"session" => sid, "dup" => true}), st}
       true ->
+        # an explicit effort is a pick (thinking, or the spawn's effort); without one the planned level runs
+        pick = blank_nil(c["thinking"]) || blank_nil(spawn_effort_arg(c))
         s =
           %{"id" => sid, "topic" => c["topic"] || sid, "role" => c["role"] || child_role(c), "name" => c["name"] || sid,
-            "parent" => c["parent"], "spawn" => c["spawn"], "model" => c["model"], "thinking" => c["thinking"],
+            "parent" => c["parent"], "spawn" => c["spawn"], "model" => c["model"],
             # the planned access (core SpawnPlan) shapes the child's sandbox; without it the child got code_rw only
             "access" => c["access"], "mode" => c["mode"],
             # a folder topic's manager (Topic.Create via `polianka topic open`): its folder and slug
@@ -744,11 +761,15 @@ defmodule Polianka.Edge.Runtime do
         # a spawn without a model or thinking runs the planned ones (parent's, else Lili's ~/.jcode/config.toml,
         # else the home's), and they are SENT at start: before, the row showed the plan while jcode ran its
         # seeded home default (opus, effort low)
-        s = s |> put_new_blank("model", planned_model(st, s)) |> put_new_blank("thinking", planned_thinking(st, s))
-        st = st |> put(s) |> ensure_root(s) |> save_first_bounds(s, c["bounds"])
-        if s["model"],
-          do: publish(st, s, "session.status", reject_nil(%{"model" => s["model"], "thinking" => s["thinking"]}))
-        {ok(%{"session" => sid}), launch(st, s, true)}
+        s = put_new_blank(s, "model", planned_model(st, s))
+        case spawn_effort(s, pick) do
+          {:error, e} -> {err(e), st}
+          {:ok, s} ->
+            st = st |> put(s) |> ensure_root(s) |> save_first_bounds(s, c["bounds"])
+            if s["model"],
+              do: publish(st, s, "session.status", reject_nil(%{"model" => s["model"], "thinking" => s["thinking"]}))
+            {ok(%{"session" => sid}), launch(st, s, true)}
+        end
     end
   end
 
@@ -759,7 +780,7 @@ defmodule Polianka.Edge.Runtime do
     r = if r["type"] == "abort" and r["send_now"] != true and c["actor"] in [nil, "human", "lili"],
           do: Map.put(r, "stopped_by", reject_nil(%{"by" => "lili", "via" => c["via"], "at" => System.os_time(:millisecond), "cmd" => cid})), else: r
     cond do
-      is_map(r) and r["type"] in ["set_model", "set_thinking_level"] -> record_choice(st, c, r, &send_live(&1, r, c, cid))
+      is_map(r) and r["type"] in ["set_model", "set_thinking_level"] -> record_choice(st, c, r, &send_live(&1, &2, c, cid))
       message_starts?(st, sid(c), r, c) -> start_for_message(st, sid(c), r, c, cid)
       starting_hold?(st.sessions[sid(c)], r) -> hold_starting(st, r, c, cid)
       true -> send_live(st, r, c, cid)
@@ -769,7 +790,7 @@ defmodule Polianka.Edge.Runtime do
 
   defp apply_cmd(op, c, st) when op in ["set_model", "set_thinking_level"] do
     r = Map.merge(c["args"] || %{}, Map.take(c, ~w(provider modelId model level))) |> Map.put("type", op)
-    record_choice(st, c, r, fn st -> with_live(c, st, fn s -> run(st, fn -> rpc(st, s, r) end) end) end)
+    record_choice(st, c, r, fn st, r2 -> with_live(c, st, fn s -> run(st, fn -> rpc(st, s, r2) end) end) end)
   end
 
   defp apply_cmd("answer_ask", c, st) do
@@ -1290,7 +1311,7 @@ defmodule Polianka.Edge.Runtime do
             rsid = "rv_" <> Base.encode16(:crypto.strong_rand_bytes(5), case: :lower)
             sp = plan.spawn
             {rep, st} = apply_cmd("spawn", %{"session" => rsid, "topic" => topic, "role" => "reviewer", "name" => sp["name"],
-                                             "parent" => root && root["id"], "model" => plan.model, "thinking" => "high", "spawn" => sp}, st)
+                                             "parent" => root && root["id"], "model" => plan.model, "spawn" => sp}, st)
             if rep["accepted"] do
               req_id = c["id"] || c["cmd_id"] || rsid
               st = update(st, rsid, %{"review" => %{"result" => res["id"], "req" => req_id, "attempts" => 0, "node" => res["node"]}})
@@ -2336,6 +2357,7 @@ defmodule Polianka.Edge.Runtime do
     {held, s} = take_held(s)
     extra = held ++ extra
     st = if held != [], do: update(st, s["id"], %{"pending_extra" => nil}), else: st
+    {st, s} = settle_effort(st, s)
     me = self()
     o = st.o
     sid = s["id"]
@@ -2371,7 +2393,7 @@ defmodule Polianka.Edge.Runtime do
           {:ok, cwd} ->
             try do
               # J46: a spawn's model/thinking (an adopted session: the ones the TS host ran it with)
-              restore_model(st, m, sid, s)
+              restore_model(st, m, sid, s, if(first?, do: "spawn", else: "replay"))
               # the task card is the first prompt: sent before the session goes live, so a message
               # that arrived while it was starting (queued, flushed on :spawned) lands after it
               if first? and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""],
@@ -2578,13 +2600,36 @@ defmodule Polianka.Edge.Runtime do
     {home, short_run(home)}
   end
 
-  # the effort a session runs from its planned thinking, as jcode's value (minimal is low, off is none)
+  # the wire effort of a session: its stored level for its model (Effort.resolve), as jcode names it. Never nil.
   @doc false
-  def launch_effort(s) do
-    case s["thinking"] do
-      "minimal" -> "low"
-      l when is_binary(l) and l != "" -> Catalog.effort(l)
-      _ -> nil
+  def launch_effort(s), do: s["thinking"] |> then(&Effort.resolve(&1, s["model"])) |> elem(0) |> Effort.wire()
+
+  # the stored effort is always a real level for its model: a missing, swarm, none or off-on-always-on value is
+  # replaced by the planned one (logged, stored and published), never sent as low or left unset
+  defp settle_effort(st, s) do
+    case Effort.resolve(s["thinking"], s["model"]) do
+      {_, nil} ->
+        {st, s}
+
+      {level, reason} ->
+        Logger.warning("edge runtime: #{s["id"]} thinking #{inspect(s["thinking"])} on #{s["model"]} replaced by #{level} (#{reason})")
+        st = if st.sessions[s["id"]], do: update(st, s["id"], %{"thinking" => level}), else: st
+        publish(st, s, "session.status", %{"thinking" => level})
+        {st, Map.put(s, "thinking", level)}
+    end
+  end
+
+
+  defp spawn_effort_arg(%{"spawn" => %{"effort" => e}}), do: e
+  defp spawn_effort_arg(_), do: nil
+
+  # a spawn's effort: the picked level when valid for its model, else the planned level (never low by default)
+  defp spawn_effort(s, nil), do: {:ok, Map.put(s, "thinking", Effort.planned(s["model"]))}
+  defp spawn_effort(s, pick) do
+    case Effort.resolve(pick, s["model"]) do
+      {level, nil} -> {:ok, Map.put(s, "thinking", level)}
+      {_, :off_always_on} -> {:error, "thinking not applied: off is not available on #{s["model"]}"}
+      {_, _} -> {:error, "spawn: #{inspect(pick)} is not a thinking level (#{Enum.join(Effort.levels(), ", ")})"}
     end
   end
 
@@ -2814,7 +2859,6 @@ defmodule Polianka.Edge.Runtime do
 
   # Lili's agreed default for a session started without a model (ledger 2026-11-25 07:15Z: Haiku 5.5 xhigh)
   @default_model "claude/claude-haiku-5-5"
-  @default_thinking "xhigh"
 
   @doc false
   # the model a spawn without one will run: the `[provider] default_model` of Lili's jcode config, else of the home,
@@ -2823,16 +2867,6 @@ defmodule Polianka.Edge.Runtime do
     mgr = adopted_manager(st, s["topic"])
     home = s["home"] || (mgr && mgr["home"]) || edge_home(st)
     config_default_model(user_jcode_home()) || config_default_model(home) || @default_model
-  rescue
-    _ -> nil
-  end
-
-  @doc false
-  # the thinking a spawn without one runs: `anthropic_reasoning_effort` of Lili's config, else the home's, else xhigh (not the parent's)
-  def planned_thinking(st, s) do
-    mgr = adopted_manager(st, s["topic"])
-    home = s["home"] || (mgr && mgr["home"]) || edge_home(st)
-    config_default_effort(user_jcode_home()) || config_default_effort(home) || @default_thinking
   rescue
     _ -> nil
   end
@@ -2854,18 +2888,6 @@ defmodule Polianka.Edge.Runtime do
         text
     end
   end
-
-  @doc false
-  def config_default_effort(home) when is_binary(home) do
-    with {:ok, bin} <- read_config(Path.join(home, "config.toml")),
-         [e] <- Regex.run(~r/^\s*anthropic_reasoning_effort\s*=\s*"([^"]+)"/m, bin, capture: :all_but_first) do
-      e
-    else
-      _ -> nil
-    end
-  end
-
-  def config_default_effort(_), do: nil
 
   defp user_jcode_home, do: Application.get_env(:polianka, :user_jcode_home) || Path.join(System.user_home() || "/nonexistent", ".jcode")
 
@@ -3385,7 +3407,7 @@ defmodule Polianka.Edge.Runtime do
         {:ok, b} -> (case JSON.decode(b) do {:ok, m} -> m; _ -> nil end)
         _ -> nil
       end
-      rec = %{"id" => sid, "name" => s["name"] || sid, "model" => s["model"], "thinking" => s["thinking"] || @default_thinking}
+      rec = %{"id" => sid, "name" => s["name"] || sid, "model" => s["model"], "thinking" => s["thinking"] || Effort.planned(s["model"])}
       case Polianka.Review.Reviewer.settled(info, rec, outcome, rep, Polianka.Root.Text.iso(System.os_time(:millisecond))) do
         :ignore -> st
         {info2, actions} ->
@@ -3702,10 +3724,11 @@ defmodule Polianka.Edge.Runtime do
     case GenServer.call(server, {:live_session, cmd}, call_ms()) do
       {:error, e} -> e
       :record -> call_cmd(server, cmd)
-      {:ok, sid, m} ->
+      {:ok, sid, m, s} ->
         if function_exported?(m, :call, 3) do
           req = fn body -> call_when_connected(m, sid, body, System.monotonic_time(:millisecond) + connect_wait_ms()) end
-          ctx = %{sid: sid, info: fn -> safe_info(m, sid) end,
+          ctx = %{sid: sid, info: fn -> safe_info(m, sid) end, stored: s,
+            store: fn choice, origin -> GenServer.call(server, {:stored_choice, sid, choice, origin}, call_ms()) end,
             clear: fn -> if function_exported?(m, :clear_queue, 1), do: m.clear_queue(sid), else: {:error, :unsupported} end}
           Map.put(sync_rpc_result(r, req, ctx), "session", sid)
         else
@@ -3777,41 +3800,66 @@ defmodule Polianka.Edge.Runtime do
   def sync_rpc_result(%{"type" => "get_available_models"} = r, req, _ctx),
     do: ok(%{"models" => Catalog.live(req, refresh: r["refresh"] == true, wait_ms: Application.get_env(:polianka, :catalog_refresh_ms, 4_000))})
 
-  def sync_rpc_result(%{"type" => "set_thinking_level"} = r, req, _ctx) do
+  def sync_rpc_result(%{"type" => "set_thinking_level"} = r, req, ctx) do
     case level_of(r) do
       nil -> err("set_thinking_level: no level")
-      level -> thinking_result(Catalog.apply_thinking(req, level), %{})
+      level ->
+        case pick_refusal(level, (ctx[:stored] || %{})["model"]) do
+          nil -> req_thinking(req, level, %{}, ctx, "pick")
+          why -> err(why)
+        end
     end
   end
 
-  def sync_rpc_result(%{"type" => "set_model"} = r, req, _ctx) do
+  def sync_rpc_result(%{"type" => "set_model"} = r, req, ctx) do
     case r |> model_of() |> resolve_short(req) do
       {:error, why} -> err(why)
-      {:ok, {provider, id}} -> set_model_on(provider, id, r, req)
+      {:ok, {provider, id}} -> set_model_on(provider, id, r, req, ctx)
     end
   end
 
-  defp set_model_on(provider, id, r, req) do
+  defp set_model_on(provider, id, r, req, ctx) do
+    spec = "#{provider}/#{id}"
     cond do
       id in [nil, ""] -> err("set_model: no model")
       why = Catalog.unavailable_after_auth_refresh(req, provider, id, wait_ms: Application.get_env(:polianka, :auth_refresh_ms, 2_000)) -> err(why)
+      why = pick_refusal(level_of(r), spec) -> err(why)
       true ->
-        spec = "#{provider}/#{id}"
         base = %{"model" => spec}
         case req.(%{req: "set_model", model: Catalog.model_spec(provider, id)}) do
-          {:error, :timeout} -> after_model(Map.merge(base, %{"applies" => "next_request", "queued" => true}), r, req)
+          {:error, :timeout} -> after_model(Map.merge(base, %{"applies" => "next_request", "queued" => true}), r, req, ctx)
           {:error, e} -> err("#{spec} not applied: #{Catalog.refusal(e)}") |> Map.put("refused", Catalog.refusal(e))
-          {:ok, _} -> after_model(base, r, req)
+          {:ok, _} -> after_model(base, r, req, ctx)
         end
     end
   end
 
   defp info_of(ctx), do: (case ctx[:info] && ctx[:info].() do %{} = i -> i; _ -> %{} end)
 
-  defp after_model(base, r, req) do
-    case level_of(r) do
-      nil -> ok(base)
-      level -> thinking_result(Catalog.apply_thinking(req, level), base)
+  # a model switch always sends an effort: the picked level, else the session's stored level for the new model
+  defp after_model(base, r, req, ctx) do
+    {level, origin} =
+      case level_of(r) do
+        nil -> {elem(Effort.resolve((ctx[:stored] || %{})["thinking"], base["model"]), 0), "model_switch"}
+        l -> {l, "pick"}
+      end
+    req_thinking(req, level, base, ctx, origin, base["model"])
+  end
+
+  defp req_thinking(req, level, base, ctx, origin, model \\ nil) do
+    res = thinking_result(Catalog.apply_thinking(req, level), base)
+    if res["accepted"] == true and is_function(ctx[:store], 2),
+      do: ctx[:store].(reject_nil(%{"model" => model, "thinking" => level}), origin)
+    res
+  end
+
+  # the reason a picked level is refused for a model (off is not available where thinking is always on)
+  defp pick_refusal(nil, _model), do: nil
+  defp pick_refusal(level, model) do
+    cond do
+      level not in Effort.levels() -> "thinking not applied: #{level} is not a thinking level"
+      level == "off" and Effort.always_on?(model) -> "thinking not applied: off is not available on #{model}"
+      true -> nil
     end
   end
 
@@ -3856,7 +3904,7 @@ defmodule Polianka.Edge.Runtime do
       "steer" -> [{:steer, r["message"]}]
       "compact" -> [{:request, %{req: "compact"}}]
       "abort" -> if(r["send_now"] == true, do: [:send_now], else: [{:request, reject_nil(%{req: "cancel", stopped_by: r["stopped_by"]})}])
-      "set_thinking_level" -> [{:request, %{req: "set_reasoning_effort", effort: level}}]
+      "set_thinking_level" -> if(level, do: [{:request, %{req: "set_reasoning_effort", effort: level}}], else: [{:error, "set_thinking_level: no level"}])
       "set_model" ->
         model = if(is_binary(r["modelId"]), do: Catalog.model_spec(r["provider"], r["modelId"]), else: r["model"])
         [{:request, %{req: "set_model", model: model}}] ++
@@ -3897,6 +3945,11 @@ defmodule Polianka.Edge.Runtime do
             match?(%{status: :idle}, safe_info(m, id)) -> send.(msg)
             true -> m.request(id, %{req: "soft_interrupt", content: msg, urgent: false})
           end
+        # a switch waits for the session's connection (a raw request sent while it connects was dropped)
+        {:request, %{req: rq} = body} when rq in ["set_model", "set_reasoning_effort"] ->
+          res = request_when_connected(m, id, body, System.monotonic_time(:millisecond) + connect_wait_ms())
+          if rq == "set_reasoning_effort", do: log_effort(st, s, body.effort, r["origin"] || "switch", effort_outcome(res))
+          res
         {:request, body} -> m.request(id, body)
         # Send now (TS sendNow): queued follow-ups go in urgently, the turn is never cancelled
         :send_now -> if function_exported?(m, :send_now, 1), do: m.send_now(id), else: Logger.warning("edge runtime: rpc #{id} send_now unsupported")
@@ -3912,7 +3965,7 @@ defmodule Polianka.Edge.Runtime do
   # raw requests until then, so each request waits for the connection (a refusal used to be dropped
   # silently and the session ran on jcode's config default, opus low). The model goes out as the
   # provider-qualified spec the picker path sends (`claude:<id>`).
-  defp restore_model(st, m, sid, s) do
+  defp restore_model(st, m, sid, s, origin) do
     deadline = System.monotonic_time(:millisecond) + Application.get_env(:polianka, :restore_model_wait_ms, 180_000)
     {provider, id} = model_of(%{"model" => s["model"]})
     # a stored or configured model is checked against the live catalog (a short name is resolved there)
@@ -3928,11 +3981,14 @@ defmodule Polianka.Edge.Runtime do
           []
         {:ok, {p, i}} -> if(i in [nil, ""], do: [], else: [%{req: "set_model", model: Catalog.model_spec(p, i)}])
       end
-    level = launch_effort(s)
-    reqs = model_reqs ++ if(level, do: [%{req: "set_reasoning_effort", effort: level}], else: [])
+    # the stored effort is always sent (launch_effort is never nil): a spawn, a restart replay and a relaunch alike
+    reqs = model_reqs ++ [%{req: "set_reasoning_effort", effort: launch_effort(s)}]
 
     for body <- reqs do
-      case request_when_connected(m, sid, body, deadline) do
+      res = request_when_connected(m, sid, body, deadline)
+      if body.req == "set_reasoning_effort", do: log_effort(st, s, body.effort, origin, effort_outcome(res))
+
+      case res do
         :ok -> :ok
         {:ok, _} -> :ok
         other ->
@@ -3946,6 +4002,14 @@ defmodule Polianka.Edge.Runtime do
   # the session row says why its model or effort is not the one asked for (and the log keeps it)
   defp model_note(st, s, why), do: setting_note(st, s, "model", why)
   defp effort_note(st, s, why), do: setting_note(st, s, "effort", why)
+
+  # every effort sent to jcode lands in the hub event log (session.effort): what, why (origin) and the outcome
+  defp log_effort(st, s, effort, origin, outcome) do
+    publish(st, s, "session.effort", reject_nil(%{"effort" => effort, "origin" => origin, "model" => s["model"], "outcome" => outcome}))
+  end
+
+  defp effort_outcome({:error, e}), do: "error: #{inspect(e, limit: 5)}"
+  defp effort_outcome(_), do: "ok"
 
   defp setting_note(st, s, what, why) do
     Logger.warning("edge runtime: #{s["id"]} #{what} not set: #{why}")
@@ -4114,16 +4178,38 @@ defmodule Polianka.Edge.Runtime do
   # instead of refusing; a live one also gets the switch now.
   defp record_choice(st, c, r, live) do
     sid = sid(c)
-    choice =
-      reject_nil(%{"model" => r["type"] == "set_model" && model_choice(r) || nil,
-                   "thinking" => (case r["level"] || r["thinking"] do l when is_binary(l) and l != "" -> l; _ -> nil end)})
-    case st.sessions[sid] do
-      %{"status" => stt} = s when stt not in @live and choice != %{} ->
-        st = update(st, sid, choice)
-        publish(st, s, "session.status", choice)
-        {ok(reject_nil(%{"session" => sid, "applies" => "next_start", "model" => choice["model"], "level" => choice["thinking"]})), st}
-      %{} when choice != %{} -> live.(update(st, sid, choice))
-      _ -> live.(st)
+    case choice_for(st.sessions[sid] || %{}, r) do
+      {:error, e} -> {err(e), st}
+      {:ok, r} ->
+        choice = reject_nil(%{"model" => r["type"] == "set_model" && model_choice(r) || nil, "thinking" => level_of(r)})
+        case st.sessions[sid] do
+          %{"status" => stt} = s when stt not in @live and choice != %{} ->
+            st = update(st, sid, choice)
+            publish(st, s, "session.status", choice)
+            {ok(reject_nil(%{"session" => sid, "applies" => "next_start", "model" => choice["model"], "level" => choice["thinking"]})), st}
+          %{} when choice != %{} -> live.(update(st, sid, choice), r)
+          _ -> live.(st, r)
+        end
+    end
+  end
+
+  # what a switch stores and sends: a pick is checked for its model; a model switch without a pick sends the
+  # session's stored level resolved for the new model (never low by default, never off where thinking is always on)
+  defp choice_for(s, r) do
+    model = if(r["type"] == "set_model", do: model_choice(r) || s["model"], else: s["model"])
+    pick = level_of(r)
+    cond do
+      pick != nil and pick not in Effort.levels() ->
+        {:error, "thinking not applied: #{pick} is not a thinking level (#{Enum.join(Effort.levels(), ", ")})"}
+      pick == "off" and Effort.always_on?(model) ->
+        {:error, "thinking not applied: off is not available on #{model}"}
+      pick != nil ->
+        {:ok, Map.put(r, "origin", "pick")}
+      r["type"] == "set_model" ->
+        {level, _} = Effort.resolve(s["thinking"], model)
+        {:ok, Map.merge(r, %{"level" => level, "origin" => "model_switch"})}
+      true ->
+        {:ok, r}
     end
   end
 
