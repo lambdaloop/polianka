@@ -1,9 +1,11 @@
+Code.require_file("../session/support/fake_harness.exs", __DIR__)
+
 defmodule Polianka.Upgrade.LivePidTest do
   @moduledoc """
   A hot upgrade as the running node sees it: suspend a live process, `:sys.change_code` it from the
   previous version, resume, and check that it still answers and kept its state. Run with
-  `mix test.upgrade`. Covered here: Actions.Server, Root.Server, Core.ToolHandler. Edge.Runtime,
-  Session.Server, Topic.Server and the Watches hub need a fuller tree and are listed in evidence/00.md.
+  `mix test.upgrade`. Covered here: Actions.Server, Root.Server, Core.ToolHandler, Topic.Server, Session.Server (against
+  FakeHarness), Edge.Runtime. The Watches hub is in old_states_test.exs.
   """
   use ExUnit.Case, async: false
   @moduletag :upgrade
@@ -46,5 +48,58 @@ defmodule Polianka.Upgrade.LivePidTest do
     pid = start_supervised!({Polianka.Core.ToolHandler, name: srv, store: name, checkpoint: false})
     {_b, _a} = upgrade!(pid, Polianka.Core.ToolHandler)
     assert Polianka.Core.ToolHandler.projection(srv)
+  end
+
+  test "Topic.Server survives suspend, change_code, resume and still serves its projection" do
+    Fixtures.start_core()
+    topic = "up-topic-#{System.unique_integer([:positive])}"
+    {:ok, _} = Polianka.Topic.ensure_started(topic)
+    pid = Polianka.Topic.whereis(topic)
+    on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
+    {_b, a} = upgrade!(pid, Polianka.Topic.Server)
+    assert a.topic == topic and a.vsn == 1
+    assert {:ok, _} = GenServer.call(pid, :projection)
+  end
+
+  test "Session.Server survives suspend, change_code, resume and still answers info" do
+    alias Polianka.Test.FakeHarness
+    id = "up-ss-#{System.unique_integer([:positive])}"
+    base = Path.join(System.tmp_dir!(), "pe-up-#{id}")
+    home = Path.join(base, "home")
+    run = Path.join(base, "run")
+    File.mkdir_p!(home)
+    File.mkdir_p!(run)
+    {:ok, h} = FakeHarness.start(Polianka.Jcode.Daemon.paths(run).api, [])
+    on_exit(fn ->
+      Polianka.Session.Supervisor.stop(id)
+      if Process.alive?(h), do: FakeHarness.stop(h)
+      File.rm_rf(base)
+    end)
+    {:ok, _} = Polianka.Session.Supervisor.start(id: id, home: home, run: run, cwd: base, policy: %{})
+    for _ <- 1..250, Polianka.Session.Server.info(id).status != :idle, do: Process.sleep(20)
+    pid = GenServer.whereis(Polianka.Session.Server.via(id))
+    assert is_pid(pid)
+    :ok = :sys.suspend(pid)
+    assert :ok = :sys.change_code(pid, Polianka.Session.Server, 5, [])
+    :ok = :sys.resume(pid)
+    assert Polianka.Session.Server.info(id).status == :idle
+  end
+
+  defmodule NoSession do
+    @moduledoc false
+    def info(_), do: %{status: :idle}
+  end
+
+  test "Edge.Runtime survives suspend, change_code, resume and still lists sessions" do
+    if Process.whereis(Polianka.Tasks) == nil, do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
+    root = Fixtures.tmp_dir!("up_rt")
+    Application.put_env(:polianka, :user_jcode_home, "/nonexistent/pe-test-jcode-home")
+    name = :"up_rt_#{System.unique_integer([:positive])}"
+    opts = [name: name, root: root, edge: "e1", start: fn _ -> {:ok, self()} end, stop: fn _ -> :ok end,
+            launch_attempts: 1, session: NoSession, publish: fn _, _, _ -> :ok end]
+    pid = start_supervised!({Polianka.Edge.Runtime, opts}, id: name)
+    {b, a} = upgrade!(pid, Polianka.Edge.Runtime)
+    assert a.sessions == b.sessions
+    assert is_map(Polianka.Edge.Runtime.sessions(name))
   end
 end
