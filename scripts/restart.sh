@@ -2,8 +2,10 @@
 # Restart the polianka-elixir user unit on the release var/releases/current points at,
 # reloading unit files first (cheap; picks up unit or drop-in edits), then wait for /health.
 # Usage: scripts/restart.sh [--check]   (--check only runs the health check)
+# Refuses (exit 5) when the checkout has changed tracked or untracked source files (names them); --check is not refused.
 set -euo pipefail
 unit=polianka-elixir
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 port() {
   # The cutover drop-in overrides POLIANKA_PORT; read the effective environment of the unit.
@@ -31,12 +33,15 @@ if [[ "${1:-}" == "--check" ]]; then
   exit
 fi
 
+. "$ROOT/scripts/build-env.sh"
+pe_refuse_if_dirty || exit 5
+
 # If the new release does not come up healthy, switch back to the release that was current before it
 # (deploy.sh keeps it as current.prev) and restart again, so a bad build never leaves the hub down.
-rels="$(cd "$(dirname "$0")/.." && pwd)/var/releases"
+rels="$ROOT/var/releases"
 cur=$(readlink -f "$rels/current")
 prev=$(readlink -f "$rels/current.prev" 2>/dev/null || true)
-echo "release: $cur"
+echo "release: $cur (commit $(cat "$cur/.commit" 2>/dev/null || echo unknown))"
 systemctl --user daemon-reload
 systemctl --user restart "$unit"
 if health; then exit 0; fi

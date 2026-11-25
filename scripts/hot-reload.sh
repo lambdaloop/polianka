@@ -7,7 +7,8 @@
 # (Polianka.HotLoad.Watch, decided by Polianka.HotLoad.Decide.watch_verdict/4) and /health. A BadFunctionError
 # (stale closure), KeyError/BadStruct (old state shape), undef in a loaded module, a failed health probe or a burst
 # of errors falls back to scripts/restart.sh (which rolls back to the previous release when that is unhealthy too).
-# Every decision and its reason goes to var/hot-reload.log.
+# Every decision and its reason goes to var/hot-reload.log. A checkout with changed tracked or untracked source files is
+# refused first (exit 5, the changed files are logged): a build would ship them under HEAD's name.
 # Usage: scripts/hot-reload.sh [--no-restart] [--check] [--watch-seconds N] [--dry-run-watch EVENTS_FILE]
 #   --no-restart     print why a restart is needed and exit 3 instead of restarting
 #   --check          build and compare only; load nothing
@@ -88,6 +89,9 @@ fi
 # One run at a time, and a run that waited for the lock is dropped when the run it waited for started building after it was
 # requested (that build already contains this request's change): N requests queued behind one build cost one more run, not N.
 . "$ROOT/scripts/build-env.sh"
+if dirty=$(pe_dirty_report) && [ -n "$dirty" ]; then
+  log "refused: checkout not clean, nothing built or loaded: $(echo "$dirty" | tr '\n' ' ')"; exit 5
+fi
 pe_lock || exit 1
 MARK="$(dirname "$PE_LOCK")/.hot-reload-last-ok"
 if [ $check = 0 ] && [ -s "$MARK" ] && [ "$(cat "$MARK")" -gt "$REQ_NS" ] 2>/dev/null; then
