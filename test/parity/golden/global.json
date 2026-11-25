@@ -104,6 +104,7 @@
     }
   ],
   "build_gates": [],
+  "commands": [],
   "cost_daily": [],
   "cost_samples": [],
   "drift_flags": [],
