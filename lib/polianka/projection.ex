@@ -208,6 +208,16 @@ defmodule Polianka.Projection do
 
   def tables, do: Schema.tables()
 
+  @doc """
+  Every derived table as `%{table => rows}` (rows sorted by primary key, rollups applied, `_rowid` dropped).
+  The canonical comparison form for replay parity (`mix parity.capture`, test/parity): two projections
+  of the same events are equal iff their dumps are equal.
+  """
+  def dump(st) do
+    st = finalize(st)
+    Map.new(Schema.tables(), fn t -> {t, rows(st, t)} end)
+  end
+
   @doc "Recompute topic_ingest and the session/topic rollups (the hub's end-of-rebuild pass)."
   def finalize(st) do
     st = ingest(st)
