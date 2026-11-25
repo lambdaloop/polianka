@@ -38,8 +38,9 @@ print(json.dumps(rows))'
   exit 0
 fi
 
-# pjcode close|leave [<slug>]: close this folder's topic on purpose. Its sessions stop when their turns end
-# (nothing is cut); the next pjcode <slug> resumes them on the current jcode build. Allowed inside a manager.
+# pjcode close|leave [<slug>]: close this folder's topic now, the same as quitting its TUI (bin/polianka does that by
+# itself through bin/polianka-leave): every session of the topic stops and every process of it is killed; the next
+# pjcode <slug> resumes the sessions on the current jcode build. Allowed inside a manager.
 if [[ "${1:-}" == close || "${1:-}" == leave ]]; then
   shift
   [[ $# -le 1 ]] || usage

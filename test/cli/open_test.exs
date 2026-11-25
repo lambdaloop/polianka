@@ -7,7 +7,7 @@ defmodule Polianka.CLI.OpenTest do
     def put(k, v), do: :persistent_term.put({__MODULE__, k}, v)
     def get(k, d \\ nil), do: :persistent_term.get({__MODULE__, k}, d)
     def sessions, do: get(:sessions, [])
-    def handle(c), do: (put(:handled, [c | get(:handled, [])]); %{"accepted" => true})
+    def handle(c), do: (put(:handled, [c | get(:handled, [])]); get(:reply, %{"accepted" => true}))
     def info(sid), do: get({:info, sid})
     def topic_name(t), do: get({:tname, t})
 
@@ -21,7 +21,7 @@ defmodule Polianka.CLI.OpenTest do
   end
 
   setup do
-    for k <- [:sessions, :handled, :created], do: :persistent_term.erase({Api, k})
+    for k <- [:sessions, :handled, :created, :reply], do: :persistent_term.erase({Api, k})
     tmp = Path.join(System.tmp_dir!(), "open-test-#{System.unique_integer([:positive])}")
     File.mkdir_p!(tmp)
     on_exit(fn -> File.rm_rf(tmp) end)
@@ -41,6 +41,30 @@ defmodule Polianka.CLI.OpenTest do
     assert {:exec, argv} = Open.run("proj", folder, %{}, opts)
     assert argv == ["env", "JCODE_HOME=" <> home, "POLIANKA_JCODE_MANAGER_TOPIC=proj", "POLIANKA_TOPIC_NAME=proj", "JCODE_SESSION_LABEL=proj", "JCODE_EXTERNAL_SERVER=1",
                     "jcode", "--no-update", "--socket", "/tmp/pe-run/abc/jcode.sock", "--resume", "session_live"]
+  end
+
+  test "closing a topic asks the edge to close it now and says what stopped", %{tmp: tmp, opts: opts} do
+    Api.put(:sessions, [%{"id" => "s_mgr", "topic" => "t_abc", "slug" => "proj", "role" => "manager", "status" => "idle", "cwd" => tmp}])
+    Api.put(:reply, %{"accepted" => true, "closed" => ["s_mgr", "s_kid"], "left_procs" => 0})
+    assert {:print, text} = Open.close("proj", tmp, opts)
+    assert text =~ "closed topic proj: 2 session(s) stopped"
+    assert text =~ "resume them on the current jcode build"
+    assert [%{"op" => "close_topic", "topic" => "t_abc", "now" => true, "actor" => "lili"}] = Api.get(:handled)
+
+    Api.put(:reply, %{"accepted" => true, "closed" => ["s_mgr"], "left_procs" => 2})
+    assert {:print, left} = Open.close("proj", tmp, opts)
+    assert left =~ "2 process(es) still running"
+    Api.put(:reply, %{"accepted" => true, "closed" => []})
+    assert {:print, none} = Open.close("proj", tmp, opts)
+    assert none =~ "no live session"
+    assert {:error, msg} = Open.close("nope", "/elsewhere", opts)
+    assert msg =~ "no topic"
+  end
+
+  test "quitting a topic's TUI closes the topic unless another TUI of it is attached (shell test)" do
+    {out, code} = System.cmd("bash", ["test/cli/leave_test.sh"], stderr_to_stdout: true, env: [{"TMPDIR", System.tmp_dir!()}])
+    assert code == 0, out
+    refute out =~ "FAIL"
   end
 
   test "a live manager found by folder without a slug, no resume", %{tmp: tmp, opts: opts} do

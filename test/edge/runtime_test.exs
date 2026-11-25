@@ -1647,6 +1647,57 @@ defmodule Polianka.Edge.RuntimeTest do
       assert %{"status" => "live"} = Runtime.sessions(rt)["m1"]
     end
 
+    test "closing a topic now interrupts a running turn, reaps the run, keeps queued messages, and reopening resumes", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      :persistent_term.put({FakeSession, :status, "w1"}, :working)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}); :persistent_term.erase({FakeSession, :status, "w1"}) end)
+      me = self()
+      f = stale_fixture(c)
+      {_, rt} = start(c, jcode_bin: f.cur, root_watch_ms: 0, build_poll_ms: 10, close_resume_gap_ms: 10, reap: &send(me, {:reap, &1}))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      run1 = stale_worker(rt, f, c, "w1", "t1")
+      run2 = stale_worker(rt, f, c, "w2", "t2")
+      for _ <- 1..3, do: assert_receive({:start, _})
+      :sys.replace_state(rt, fn st -> update_in(st.sessions["w1"], &Map.put(&1, "pending_extra", ["do the next thing"])) end)
+
+      assert %{"accepted" => true, "closed" => ["m1", "w1"], "shared_runs" => []} =
+               Runtime.handle(rt, %{"op" => "close_topic", "topic" => "t1", "now" => true})
+
+      # nothing waits for the turn: both stop at once and the child's run is reaped
+      assert_received {:stop, "w1"}
+      assert_received {:stop, "m1"}
+      assert_received {:reap, ^run1}
+      refute_received {:stop, "w2"}
+      refute_received {:reap, ^run2}
+      assert %{"status" => "paused", "status_reason" => "manager_close", "pending_extra" => ["do the next thing"]} = Runtime.sessions(rt)["w1"]
+      assert %{"status" => "paused", "status_reason" => "manager_close"} = Runtime.sessions(rt)["m1"]
+      assert %{"status" => "live"} = Runtime.sessions(rt)["w2"]
+
+      :persistent_term.put({FakeSession, :status, "w1"}, :idle)
+      Runtime.handle(rt, %{"op" => "resume", "session" => "m1"})
+      assert_receive {:start, _}, 1000
+      assert_receive {:start, _}, 2000
+      # the queued message is handed to the resumed session (no longer held)
+      assert %{"status" => "live", "pending_extra" => nil} = Runtime.sessions(rt)["w1"]
+    end
+
+    test "closing a topic now leaves a run that another topic's session shares and says so", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      me = self()
+      f = stale_fixture(c)
+      {_, rt} = start(c, jcode_bin: f.cur, root_watch_ms: 0, build_poll_ms: 10, reap: &send(me, {:reap, &1}))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      run1 = stale_worker(rt, f, c, "w1", "t1")
+      stale_worker(rt, f, c, "w2", "t2")
+      :sys.replace_state(rt, fn st -> update_in(st.sessions["w2"], &Map.put(&1, "run", run1)) end)
+      for _ <- 1..3, do: assert_receive({:start, _})
+      assert %{"closed" => ["m1", "w1"], "shared_runs" => [^run1]} = Runtime.handle(rt, %{"op" => "close_topic", "topic" => "t1", "now" => true})
+      assert_received {:stop, "w1"}
+      refute_received {:reap, ^run1}
+      assert %{"status" => "live"} = Runtime.sessions(rt)["w2"]
+    end
+
     test "closing a topic never cuts a running turn: the child stops after it ends", c do
       :persistent_term.put({FakeSession, :status}, :idle)
       :persistent_term.put({FakeSession, :status, "w1"}, :working)

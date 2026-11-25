@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Quitting a topic's TUI closes the topic once no other TUI of it is attached (bin/polianka-leave).
+set -u
+here="$(cd "$(dirname "$0")/../.." && pwd)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/leave-test.XXXXXX")"
+trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/bin" "$tmp/presence"
+cp "$here/bin/polianka-leave" "$tmp/bin/"
+cat >"$tmp/bin/polianka" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >>"$tmp/calls"
+EOF
+chmod +x "$tmp/bin/polianka" "$tmp/bin/polianka-leave"
+export POLIANKA_PRESENCE_TICK=0.1 POLIANKA_PRESENCE_TTL=3
+fail=0
+ok() { echo "ok: $1"; }
+bad() { echo "FAIL: $1"; fail=1; }
+
+ticks_of() { local s; s="$(cat /proc/$1/stat)"; s="${s##*) }"; set -- $s; echo "${20}"; }
+launch() { # launch <kill-signal> <presence-file>: a fake launcher, watched by polianka-leave, then ended with the signal
+  sleep 60 & local pid=$!
+  : >"$2"
+  setsid -f "$tmp/bin/polianka-leave" "$pid" "$(ticks_of $pid)" "$tmp/presence" "$2" proj "$tmp" </dev/null >/dev/null 2>&1
+  sleep 0.5
+  kill "-$1" "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+}
+calls() { cat "$tmp/calls" 2>/dev/null | wc -l; }
+waitfor() { local n=0; while [[ $n -lt 40 ]]; do eval "$1" && return 0; sleep 0.1; n=$((n + 1)); done; return 1; }
+
+# 1. the only TUI quits: the topic is closed, once
+launch TERM "$tmp/presence/h.1"
+waitfor '[[ $(calls) -ge 1 ]]' && [[ "$(head -1 "$tmp/calls")" == "topic close proj" ]] && ok "quit closes the topic" || bad "quit closes the topic"
+sleep 0.5; [[ $(calls) -eq 1 ]] && ok "closed once" || bad "closed once ($(calls) calls)"
+[[ ! -e "$tmp/presence/h.1" ]] && ok "presence file removed" || bad "presence file removed"
+
+# 2. a launcher killed with -9 (crash, dropped terminal) is the same as a quit
+rm -f "$tmp/calls"
+launch KILL "$tmp/presence/h.2"
+waitfor '[[ $(calls) -ge 1 ]]' && ok "kill -9 closes the topic" || bad "kill -9 closes the topic"
+
+# 3. a second TUI of the same topic keeps it open
+rm -f "$tmp/calls"
+: >"$tmp/presence/other.9"
+launch TERM "$tmp/presence/h.3"
+sleep 1.2
+[[ $(calls) -eq 0 ]] && ok "another attached TUI keeps the topic open" || bad "another attached TUI keeps the topic open"
+rm -f "$tmp/presence/other.9"
+
+# 4. a stale presence file (crashed host, older than the ttl) does not keep it open
+rm -f "$tmp/calls"
+: >"$tmp/presence/dead.1"; touch -d '1 minute ago' "$tmp/presence/dead.1"
+launch TERM "$tmp/presence/h.4"
+waitfor '[[ $(calls) -ge 1 ]]' && ok "a stale presence file does not keep it open" || bad "a stale presence file does not keep it open"
+
+exit $fail
