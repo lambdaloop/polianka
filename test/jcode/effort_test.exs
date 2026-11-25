@@ -43,7 +43,8 @@ defmodule Polianka.Jcode.EffortTest do
     assert Effort.resolve("off", "claude/claude-opus-5-5") == {"medium", :off_always_on}
     assert Effort.resolve("off", nil) == {"xhigh", :off_unknown_model}
     assert Effort.resolve("off", "") == {"xhigh", :off_unknown_model}
-    assert Effort.resolve("off", "claude/claude-sonnet-5-5") == {"off", nil}
+    assert Effort.resolve("off", "unknown") == {"xhigh", :off_unknown_model}
+    assert Effort.resolve("off", "claude/claude-haiku-5-5") == {"off", nil}
   end
 
   test "wire maps minimal to low and off to none, other levels as they are" do
