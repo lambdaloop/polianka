@@ -5,7 +5,7 @@ defmodule Polianka.Root.DevRepoTest do
   setup do
     repo = Path.join(System.tmp_dir!(), "devrepo-#{System.unique_integer([:positive])}")
     File.mkdir_p!(Path.join(repo, "dev"))
-    on_exit(fn -> File.rm_rf!(repo) end)
+    on_exit(fn -> File.rm_rf(repo) end)
     {:ok, repo: repo}
   end
 

@@ -45,7 +45,7 @@ defmodule Polianka.EdgeLink.NativeSettleTest do
     dir = Path.join(System.tmp_dir!(), "pe-settle-#{System.unique_integer([:positive])}")
     File.mkdir_p!(Path.join([dir, ".pi"]))
     File.write!(Path.join([dir, ".pi", "hub.json"]), "{}")
-    on_exit(fn -> File.rm_rf!(dir) end)
+    on_exit(fn -> File.rm_rf(dir) end)
     d = %{id: "s_9", name: "w9", cwd: dir, topic: "t-none-#{System.unique_integer([:positive])}"}
     now = System.system_time(:millisecond)
     assert %{"final_report" => false, "watches" => 0} = Server.settle_signals(d, now)

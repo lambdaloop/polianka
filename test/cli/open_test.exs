@@ -36,7 +36,7 @@ defmodule Polianka.CLI.OpenTest do
     for k <- [:sessions, :handled, :created, :adopted, :adopt_result], do: :persistent_term.erase({Api, k})
     tmp = Path.join(System.tmp_dir!(), "open-test-#{System.unique_integer([:positive])}")
     File.mkdir_p!(tmp)
-    on_exit(fn -> File.rm_rf!(tmp) end)
+    on_exit(fn -> File.rm_rf(tmp) end)
     %{tmp: tmp, opts: [api: Api, state_dir: Path.join(tmp, "state"), host: "edge1", wait_ms: 0]}
   end
 

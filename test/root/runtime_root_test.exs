@@ -115,7 +115,7 @@ defmodule Polianka.Root.RuntimeRootTest do
     case File.rm_rf(dir) do
       {:ok, _} -> :ok
       _ when n > 0 -> Process.sleep(25); rm_retry(dir, n - 1)
-      _ -> File.rm_rf!(dir)
+      _ -> File.rm_rf(dir)
     end
   end
 end

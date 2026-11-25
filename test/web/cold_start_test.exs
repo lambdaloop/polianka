@@ -26,7 +26,7 @@ defmodule PoliankaWeb.ColdStartTest do
     assert complete == false
     assert Enum.map(side, & &1.id) == ["t1", "t2"]
     assert Enum.all?(side, & &1.stale)
-    File.rm_rf!(dir)
+    File.rm_rf(dir)
   end
 
   test "a missing or corrupt file restores nothing" do

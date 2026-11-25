@@ -26,7 +26,7 @@ defmodule Polianka.Edge.WatchRestoreRetryTest do
   test "rows that time out while the topic replays are read again and the watch runs" do
     root = Path.join(System.tmp_dir!(), "pe-wrr-#{System.unique_integer([:positive])}")
     File.mkdir_p!(Path.join(root, "repo/.pi"))
-    on_exit(fn -> File.rm_rf!(root) end)
+    on_exit(fn -> File.rm_rf(root) end)
     me = self()
     topic = "tw#{System.unique_integer([:positive])}"
     spec = Core.normalize(%{"name" => "job", "check" => "squeue", "done_when" => %{"regex" => "DONE"}, "wake" => "look", "every" => "60s"}, min_every: 1)

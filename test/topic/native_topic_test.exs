@@ -229,7 +229,7 @@ defmodule Polianka.Topic.NativeTest do
     rel = "dev/specs/widget.md"
     File.mkdir_p!(Path.join(dir, "dev/specs"))
     File.write!(Path.join(dir, rel), File.read!(Path.expand("../tools/files/good_spec.md", __DIR__)))
-    on_exit(fn -> File.rm_rf!(dir) end)
+    on_exit(fn -> File.rm_rf(dir) end)
     hello = %{"type" => "topic.hello", "node" => m, "payload" => %{"host" => "edge-a", "native" => true, "topic" => %{"id" => t, "name" => t, "root_session" => m, "folder" => dir}}}
     {:ok, _} = Topic.append(t, [hello])
 
@@ -259,7 +259,7 @@ defmodule Polianka.Topic.NativeTest do
     %{topic: t, manager: m} = create("audit #{System.unique_integer([:positive])}")
     dir = Path.join(System.tmp_dir!(), "pe_audit_#{System.unique_integer([:positive])}_#{System.pid()}")
     File.mkdir_p!(dir)
-    on_exit(fn -> File.rm_rf!(dir) end)
+    on_exit(fn -> File.rm_rf(dir) end)
     :persistent_term.put(:slow_audit_test, self())
     Application.put_env(:polianka, :audit_module, SlowAudit)
     on_exit(fn -> Application.delete_env(:polianka, :audit_module) end)
@@ -285,7 +285,7 @@ defmodule Polianka.Topic.NativeTest do
     %{topic: t, manager: m} = create("audit crash #{System.unique_integer([:positive])}")
     dir = Path.join(System.tmp_dir!(), "pe_audit_#{System.unique_integer([:positive])}_#{System.pid()}")
     File.mkdir_p!(dir)
-    on_exit(fn -> File.rm_rf!(dir) end)
+    on_exit(fn -> File.rm_rf(dir) end)
     :persistent_term.put(:slow_audit_test, self())
     Application.put_env(:polianka, :audit_module, SlowAudit)
     on_exit(fn -> Application.delete_env(:polianka, :audit_module) end)

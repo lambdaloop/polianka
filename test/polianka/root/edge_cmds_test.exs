@@ -8,7 +8,7 @@ defmodule Polianka.Root.EdgeCmdsTest do
     me = self()
     ctx = %{repo: repo, session: %{"id" => "n1", "role" => "researcher", "scratch_dir" => "dev/scratch/n1"},
             publish: fn _s, t, p -> send(me, {:pub, t, p}) end, send: fn id, txt -> send(me, {:send, id, txt}) end}
-    on_exit(fn -> File.rm_rf!(repo) end)
+    on_exit(fn -> File.rm_rf(repo) end)
     {:ok, repo: repo, ctx: ctx}
   end
 

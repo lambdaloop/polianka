@@ -17,7 +17,7 @@ defmodule Polianka.Tools.WorktreeRegistryTest do
     start_supervised!(Polianka.Worktrees)
     on_exit(fn ->
       if prev, do: Application.put_env(:polianka, :data_dir, prev), else: Application.delete_env(:polianka, :data_dir)
-      File.rm_rf!(base)
+      File.rm_rf(base)
     end)
     ctx = Ctx.build("s1", "t_reg", repo, "build", wt_root: base, emit: fn _, _, _, _ -> :ok end)
     {:ok, ctx: ctx, repo: repo, base: base}

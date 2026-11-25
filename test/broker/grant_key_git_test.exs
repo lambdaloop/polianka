@@ -15,7 +15,7 @@ defmodule Polianka.Broker.GrantKeyGitTest do
     on_exit(fn ->
       System.delete_env("PE_GIT_BIN")
       Application.delete_env(:polianka, :broker_git_ms)
-      File.rm_rf!(dir)
+      File.rm_rf(dir)
     end)
 
     t0 = System.monotonic_time(:millisecond)
@@ -26,7 +26,7 @@ defmodule Polianka.Broker.GrantKeyGitTest do
   test "a real repo resolves the remote url" do
     dir = Path.join(System.tmp_dir!(), "pe_bgit_#{System.unique_integer([:positive])}_#{System.pid()}")
     File.mkdir_p!(dir)
-    on_exit(fn -> File.rm_rf!(dir) end)
+    on_exit(fn -> File.rm_rf(dir) end)
     {_, 0} = System.cmd("git", ["-C", dir, "init", "-q"])
     {_, 0} = System.cmd("git", ["-C", dir, "remote", "add", "origin", "https://example.invalid/r.git"])
     assert Broker.grant_key(%{"class" => "publish", "argv" => ["git", "push"], "cwd" => dir}) == "https://example.invalid/r.git"

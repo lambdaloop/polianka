@@ -15,7 +15,7 @@ defmodule Polianka.Tools.WorktreeRootsTest do
     start_supervised!(Polianka.Worktrees)
     on_exit(fn ->
       if prev, do: Application.put_env(:polianka, :data_dir, prev), else: Application.delete_env(:polianka, :data_dir)
-      File.rm_rf!(base)
+      File.rm_rf(base)
     end)
     ctx = Ctx.build("s1", "t_roots", repo, "build", wt_root: root, emit: fn _, _, _, _ -> :ok end)
     {:ok, ctx: ctx, sib: sib, base: base}

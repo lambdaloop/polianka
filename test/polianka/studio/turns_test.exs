@@ -5,7 +5,7 @@ defmodule Polianka.Studio.TurnsTest do
   setup do
     repo = Path.join(System.tmp_dir!(), "pe-studio-#{System.unique_integer([:positive])}")
     File.mkdir_p!(repo)
-    on_exit(fn -> File.rm_rf!(repo) end)
+    on_exit(fn -> File.rm_rf(repo) end)
     g = fn args -> {_, 0} = System.cmd("git", args, cd: repo, stderr_to_stdout: true) end
     g.(["init", "-q"]); g.(["config", "user.email", "t@t"]); g.(["config", "user.name", "t"])
     File.write!(Path.join(repo, "a.txt"), "one\n")

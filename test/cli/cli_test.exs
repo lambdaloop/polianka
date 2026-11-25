@@ -55,6 +55,6 @@ defmodule Polianka.CLITest do
     {err, 3} = System.cmd(bin, ["hub", "answer", "x"], env: [{"POLIANKA_RELEASE", fake}], stderr_to_stdout: true)
     assert err =~ "no such ask"
     assert CLI.format({:error, "m", 2}) == "error 2\nm\n"
-    File.rm_rf!(tmp)
+    File.rm_rf(tmp)
   end
 end

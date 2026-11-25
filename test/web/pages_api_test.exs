@@ -63,7 +63,7 @@ defmodule PoliankaWeb.PagesApiTest do
       if auto, do: Application.put_env(:polianka, :autologin, auto)
       Application.delete_env(:polianka, :web_read)
       Application.delete_env(:polianka, :web_actions)
-      File.rm_rf!(dir)
+      File.rm_rf(dir)
     end)
 
     {:ok, conn: build_conn() |> Plug.Test.init_test_session(user: "lili", live_socket_id: "api-s1") |> Plug.Conn.put_req_header("origin", "http://www.example.com")}

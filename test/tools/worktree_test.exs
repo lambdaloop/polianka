@@ -16,7 +16,7 @@ defmodule Polianka.Tools.WorktreeTest do
     git!(repo, ~w(add a.txt))
     git!(repo, ~w(commit -q -m init))
     start_supervised!(Worktrees)
-    on_exit(fn -> File.rm_rf!(root) end)
+    on_exit(fn -> File.rm_rf(root) end)
     me = self()
     ctx =
       Ctx.build("s1", "t1", repo, "build", wt_root: root,

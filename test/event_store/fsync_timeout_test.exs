@@ -11,7 +11,7 @@ defmodule Polianka.EventStore.FsyncTimeoutTest do
     on_exit(fn ->
       Application.delete_env(:polianka, :fsync_dir_ms)
       Application.delete_env(:polianka, :fsync_sync_bin)
-      File.rm_rf!(dir)
+      File.rm_rf(dir)
     end)
 
     %{dir: dir}
