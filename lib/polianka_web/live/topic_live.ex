@@ -136,6 +136,7 @@ defmodule PoliankaWeb.TopicLive do
 
   @impl true
   def handle_info({:events, events}, socket) do
+    Polianka.Latency.mark(:liveview, events)
     feedy? = Enum.any?(events, &(String.starts_with?(to_string(g(&1, :type)), ["post.", "result."])))
     socket = if feedy?, do: socket |> stream(:feed, [], reset: true) |> load_feed(nil), else: socket
     socket = if Enum.any?(events, &(String.starts_with?(to_string(g(&1, :type)), ["result.", "ledger.", "report.", "worktree", "session.", "inbox", "proposal.", "ask."]))), do: load_ov(socket), else: socket
