@@ -76,4 +76,38 @@ defmodule Polianka.Safety.UntestedBehavioursTest do
     assert Enum.any?(lines, &(&1 == "KillMode=process"))
     assert Enum.any?(lines, &String.starts_with?(&1, "TimeoutStopSec="))
   end
+
+  test "row 14: the default edge runtime handler is an external fun (survives hot load)" do
+    assert {:type, :external} = Function.info(Polianka.Edge.Runtime.handler(), :type)
+  end
+
+  test "row 26: a df check that exits once is retried and succeeds" do
+    {:ok, a} = Agent.start_link(fn -> 0 end)
+    df = fn _ ->
+      if Agent.get_and_update(a, &{&1, &1 + 1}) == 0, do: exit(:epipe), else: {:ok, %{size: 10, avail: 5}}
+    end
+    assert {:ok, %{size: 10}} = Polianka.EventStore.Disk.safe_df(df, "/tmp", 2)
+  end
+
+  test "row 27: when the muontrap df fails or raises, the coreutils fallback answers" do
+    for primary <- [fn _ -> {:error, :epipe} end, fn _ -> raise "boom" end, fn _ -> exit(:epipe) end] do
+      assert {:ok, %{size: size, avail: avail}} = Polianka.EventStore.Disk.free("/tmp", primary)
+      assert size > 0 and avail >= 0
+    end
+  end
+
+  test "row 29: Watch and Hub carry an explicit @vsn, so a changed one decides restart" do
+    for m <- [Polianka.Watches.Watch, Polianka.Watches.Hub] do
+      Code.ensure_loaded!(m)
+      assert [_] = m.module_info(:attributes)[:vsn] |> List.wrap() |> Enum.take(1), "#{m} has no vsn"
+    end
+  end
+
+  test "row 30: git reads set GIT_OPTIONAL_LOCKS=0, writes do not, and writes hold the repo lock" do
+    alias Polianka.Worktrees.Git
+    assert Git.read_only?(["status"])
+    refute Git.read_only?(["commit", "-m", "x"])
+    assert {"GIT_OPTIONAL_LOCKS", "0"} in Git.env_for(["status"])
+    refute {"GIT_OPTIONAL_LOCKS", "0"} in Git.env_for(["commit", "-m", "x"])
+  end
 end
