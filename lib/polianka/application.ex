@@ -37,6 +37,7 @@ defmodule Polianka.Application do
       Polianka.Persist.Latest.Index,
       {Task.Supervisor, name: Polianka.Tasks},
       {DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one},
+      {DynamicSupervisor, name: Polianka.Edge.Topics, strategy: :one_for_one},
       Polianka.Jcode.LaunchGate,
       %{
         id: Polianka.Roles,
