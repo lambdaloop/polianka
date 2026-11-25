@@ -1717,6 +1717,27 @@ defmodule Polianka.Edge.RuntimeTest do
     refute_received {:stop, "ad1"}
   end
 
+  test "respec tick: building a child's sandbox spec never blocks the runtime, one check at a time", c do
+    me = self()
+    build = fn s ->
+      send(me, {:respec_build, s["id"]})
+      if s["id"] == "slow1", do: Process.sleep(1_500)
+      nil
+    end
+    {_, rt} = start(c, restart_poll_ms: 10, root_watch_ms: 0, respec_opts: build, reap: fn run -> send(me, {:reap, run}) end)
+    Runtime.handle(rt, spawn_cmd("slow1"))
+    assert_receive {:start, _}, 2000
+    wait_status(rt, "slow1", "live")
+    send(rt, :root_watch)
+    assert_receive {:respec_build, "slow1"}, 2000
+    # the runtime answers at once while the slow spec build runs in its task
+    {us, _} = :timer.tc(fn -> :sys.get_state(rt) end)
+    assert us < 500_000
+    # a second tick while that check is in flight starts no second check
+    send(rt, :root_watch)
+    refute_receive {:respec_build, "slow1"}, 1_000
+  end
+
   test "access-v2-fix: a stale-sandbox relaunch never kills busy sessions; 5 busy sessions keep running until idle", c do
     me = self()
     :persistent_term.put({FakeSession, :status}, :working)
