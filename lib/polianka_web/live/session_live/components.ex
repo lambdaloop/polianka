@@ -44,6 +44,7 @@ defmodule PoliankaWeb.SessionLive.Components do
               :delivered -> "delivered"
               :queued -> if(g(@e, :mode) == :follow_up, do: "queued · waits for the turn to end", else: "queued · waiting for the agent's tool call to finish")
               :restarting -> "queued · session restarting"
+              :starting -> "queued · starting up"
               _ -> "sending…"
             end}</time></div>{Md.html(@text)}<span :if={g(@e, :state) in [:failed, :unconfirmed]} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
       <% @kind == "card" -> %>
@@ -573,6 +574,31 @@ defmodule PoliankaWeb.SessionLive.Components do
   end
 
   defp working?(s), do: (live_status(g(s, :id)) || to_string(g(s, :status))) in ["working", "claimed"]
+
+  @doc false
+  # {:starting, since} while the session comes up; {:failed, reason} once its start failed before any turn ended
+  def start_state(s) do
+    case to_string(g(s, :status) || "") do
+      "starting" -> {:starting, g(s, :last_activity_at)}
+      "errored" -> {:failed, g(s, :status_detail)}
+      _ -> nil
+    end
+  end
+
+  @doc "The one chat row while a session comes up (Starting up…, elapsed after 5 s) or after its start failed."
+  def start_row(assigns) do
+    assigns = assign(assigns, st: start_state(assigns.s))
+
+    ~H"""
+    <%= case @st do %>
+      <% {:starting, since} -> %>
+        <div class="entry start" id={"start-#{@nid}"} role="status" aria-live="polite"><span class="ticon" aria-hidden="true">›</span><span>Starting up…</span><span class="tlive" id={"start-#{@nid}-t"} phx-hook="StartElapsed" data-since={since} phx-update="ignore"></span></div>
+      <% {:failed, reason} -> %>
+        <div class="entry start err" id={"start-#{@nid}"} role="alert"><span class="ticon" aria-hidden="true">✕</span><span>Couldn't start the session</span><span :if={reason} class="tout terr" title={reason}>→ {reason}</span></div>
+      <% nil -> %>
+    <% end %>
+    """
+  end
 
   # the row status can lag (swarm waits): a Session.Server on this edge says what the turn is doing now
   @doc false

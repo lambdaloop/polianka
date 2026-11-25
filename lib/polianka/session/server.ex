@@ -288,6 +288,10 @@ defmodule Polianka.Session.Server do
     end)
     Process.put(:connect_step, {:start, now()})
     Process.put(:connect_t0, now())
+    # the chat's "Starting up" row lasts from this connect until connected/3 publishes the settled state: same process, so the order holds
+    # the starting publish overwrites an errored status: remember it so the resume says so (connected/3)
+    d = if match?({"errored", _}, Map.get(d, :last_status)), do: Map.put(d, :resumed_from_error, true), else: d
+    d = if match?({"starting", _}, Map.get(d, :last_status)), do: d, else: put_status(d, {"starting", nil})
     # Progress, not a flat deadline: every finished connect step (daemon ready, handshake...) re-arms the
     # stall timer, so a connect that is slow but moving is never killed and restarted from scratch (which
     # threw its progress away and looped forever on a busy host). The state timeout is the hard cap.
@@ -1029,9 +1033,10 @@ defmodule Polianka.Session.Server do
 
   defp connected(d, info, how) do
     d = reply_waiters(d, :ok)
-    d = if match?({"errored", _}, Map.get(d, :last_status)), do: put_status(d, {"idle", "resumed"}), else: d
+    # a connect ends the "starting up" state the edge published: the session is working or idle from here on
+    was_errored = Map.get(d, :resumed_from_error) == true or match?({"errored", _}, Map.get(d, :last_status))
     saved = read_state(d) || %{}
-    d = %{d | jsid: info.jsid, info: info, pending_tools: info.tools_pending, daemon_fails: 0} |> Map.put(:errored_attempts, 0)
+    d = %{d | jsid: info.jsid, info: info, pending_tools: info.tools_pending, daemon_fails: 0} |> Map.put(:errored_attempts, 0) |> Map.delete(:resumed_from_error)
     if Map.get(info, :sent_tools), do: write_tools(d.home, d.id, info.sent_tools)
     if Map.get(info, :rebound_prev), do: Logger.info("session #{d.id}: busy reattach took tools back with the previous config; new config after the turn")
     if why = Map.get(info, :rebind_failed) do
@@ -1057,6 +1062,7 @@ defmodule Polianka.Session.Server do
     end
     busy = info.tools_pending != nil or info.attached_status in ["running", "busy"]
     state = if busy, do: :working, else: :idle
+    d = put_status(d, if(busy, do: {"working", "turn running"}, else: {"idle", if(was_errored, do: "resumed")}))
     # R8: inputs sent but unconfirmed when we went down; a busy reattached turn will settle them itself
     d = if Map.get(d, :inflight, []) != [] and (how == :launched or not busy), do: recover_inputs(d), else: d
     # R13: one recovery note for watchers
@@ -2102,9 +2108,12 @@ defmodule Polianka.Session.Server do
   # turn_start: this status opens a new turn (the user event), so a declared-done flag no longer holds
   defp put_status(d, {st, det} = sd, turn_start \\ false) do
     n = Map.get(d, :status_seq, 0) + 1
+    # the boot token keeps ids unique across a restart of this server (status_seq restarts at 0; the hub drops a repeated id)
+    boot = Map.get(d, :status_boot) || System.os_time(:nanosecond)
+    d = Map.put(d, :status_boot, boot)
     # C38: the board field this session knows (cost/context ride on turn.ended, posts/waits come from core,
     # autonomy from the runtime)
-    d = publish(d, %{"ev" => "status", "id" => "#{d.jsid}:status:#{d.turns}:#{n}", "status" => st, "status_detail" => det,
+    d = publish(d, %{"ev" => "status", "id" => "#{d.jsid}:status:#{d.turns}:#{boot}.#{n}", "status" => st, "status_detail" => det,
                      "sandbox_state" => if(Map.get(d, :sandbox) == nil, do: "off", else: "on")}
                    |> then(fn e -> if turn_start, do: Map.put(e, "turn_start", true), else: e end))
     d |> Map.put(:last_status, sd) |> Map.put(:status_seq, n)

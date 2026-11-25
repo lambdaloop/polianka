@@ -420,6 +420,13 @@ dialog.lightbox .lb-bar a,dialog.lightbox .lb-bar button{background:rgba(255,255
 .entry.tool .ticon{width:16px;text-align:center;flex:none;font-weight:var(--fw-strong)}
 .entry.tool.ok .ticon{color:var(--green)}.entry.tool.call .ticon,.entry.tool.int .ticon{color:var(--muted)}.entry.tool.int .tdur.int,.entry.tool.int .tname{color:var(--muted)}
 .entry.tool.err>summary{border-color:color-mix(in srgb,var(--red) 40%,var(--line));background:var(--red-bg)}.entry.tool.err .ticon,.entry.tool.err .tname{color:var(--red-fg)}
+/* the one row while a session comes up (Starting up, elapsed after 5 s) or after its start failed */
+.entry.start{display:flex;gap:8px;align-items:center;padding:5px 10px;border-radius:var(--r-sm);background:var(--surface);border:1px solid var(--line);min-height:32px;overflow:hidden;font-size:var(--fs-ui);color:var(--muted);margin:2px 0;max-width:760px}
+.entry.start .ticon{width:16px;text-align:center;flex:none;font-weight:var(--fw-strong)}
+.entry.start .tlive{margin-left:auto;font-size:var(--fs-sm);flex:none;font-variant-numeric:tabular-nums}
+.entry.start .tout{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto;max-width:60%;min-width:0;margin-left:var(--s2)}
+.entry.start.err{border-color:color-mix(in srgb,var(--red) 40%,var(--line));background:var(--red-bg);color:var(--fg-2)}
+.entry.start.err .ticon,.entry.start.err .tout.terr{color:var(--red-fg)}
 .entry.tool[open]>summary,.entry.thinking[open]>summary{border-bottom-left-radius:0;border-bottom-right-radius:0}
 .entry.tool>pre,.entry.thinking>pre{margin:0;border-top:0;border-top-left-radius:0;border-top-right-radius:0;max-height:22em}
 .entry.thinking>summary{font-style:italic;background:transparent;border-style:dashed}

@@ -730,6 +730,7 @@ defmodule PoliankaWeb.SessionLive do
       %{"status" => s} when s in ["failed", "expired", "rejected"] -> :failed
       %{"delivered" => %{"how" => "failed"}} -> :failed
       %{"delivered" => %{"how" => "restarting"}} -> :restarting
+      %{"delivered" => %{"how" => "starting"}} -> :starting
       %{"delivered" => %{"how" => "queued"}} -> :queued
       %{"delivered" => %{}} -> :delivered
       # the edge accepted it (ok) and jcode has not injected it yet: it waits in the session's queue, never lost
@@ -778,7 +779,7 @@ defmodule PoliankaWeb.SessionLive do
       String.trim(text) == "" and not PoliankaWeb.Uploads.any?(p) ->
         {:noreply, err(socket, "Nothing to send: type a message or attach a file.")}
 
-      Enum.any?(socket.assigns[:pending] || [], &(&1.idem == idem and pend_state(&1) in [:sending, :delivered, :queued, :restarting])) ->
+      Enum.any?(socket.assigns[:pending] || [], &(&1.idem == idem and pend_state(&1) in [:sending, :delivered, :queued, :restarting, :starting])) ->
         {:noreply, push_event(socket, "sent", %{nid: socket.assigns.nid, idem: idem})}
 
       true ->
@@ -1001,14 +1002,14 @@ defmodule PoliankaWeb.SessionLive do
   def handle_info({:live, nid, :done}, socket), do: {:noreply, if(nid == socket.assigns.nid, do: live_done(socket), else: socket)}
   def handle_info({:live_wait, nid, n}, socket), do: {:noreply, if(nid == socket.assigns.nid, do: live_wait(socket, n), else: socket)}
   def handle_info({:pend_check, nid, idem}, socket) do
-    if nid == socket.assigns.nid and Enum.any?(socket.assigns[:pending] || [], &(&1.idem == idem and pend_state(&1) in [:sending, :queued, :delivered, :restarting])) do
+    if nid == socket.assigns.nid and Enum.any?(socket.assigns[:pending] || [], &(&1.idem == idem and pend_state(&1) in [:sending, :queued, :delivered, :restarting, :starting])) do
       socket = socket |> load_latest() |> load_cmds()
       case Enum.find(socket.assigns.pending, &(&1.idem == idem)) do
         nil -> {:noreply, socket}
         it ->
         st = cmd_state(socket, it) || :unconfirmed
         # still on its way (target restarting, queued behind a turn): keep checking so the bubble converges
-        if st in [:sending, :queued, :delivered, :restarting], do: Process.send_after(self(), {:pend_check, nid, idem}, min(pend_ms(), 5_000))
+        if st in [:sending, :queued, :delivered, :restarting, :starting], do: Process.send_after(self(), {:pend_check, nid, idem}, min(pend_ms(), 5_000))
         {:noreply, put_pending(socket, %{idem: idem, state: st})}
       end
     else
@@ -1264,8 +1265,8 @@ defmodule PoliankaWeb.SessionLive do
       socket
     else
       (socket.assigns[:pending] || [])
-      |> Enum.filter(&(Map.has_key?(hows, &1[:cid]) and pend_state(&1) in [:sending, :unconfirmed, :restarting, :queued, :delivered]))
-      |> Enum.reduce(socket, &put_pending(&2, %{idem: &1.idem, state: case hows[&1.cid] do "queued" -> :queued; "restarting" -> :restarting; "failed" -> :failed; _ -> :delivered end}))
+      |> Enum.filter(&(Map.has_key?(hows, &1[:cid]) and pend_state(&1) in [:sending, :unconfirmed, :restarting, :starting, :queued, :delivered]))
+      |> Enum.reduce(socket, &put_pending(&2, %{idem: &1.idem, state: case hows[&1.cid] do "queued" -> :queued; "restarting" -> :restarting; "starting" -> :starting; "failed" -> :failed; _ -> :delivered end}))
     end
   end
 
@@ -1348,6 +1349,7 @@ defmodule PoliankaWeb.SessionLive do
           <div id={"transcript-#{@nid}"} aria-live="polite" phx-update="stream" phx-hook="TxStick">
             <.entry :for={{id, e} <- @streams.entries} id={id} e={e} q={@root} me={g(@node, :name)} nid={@nid} />
           </div>
+          <.start_row s={@s} nid={@nid} />
           <%!-- dead render only: fold the step runs right after the transcript, before the first paint --%>
           <script :if={assigns[:dead]}><%= Phoenix.HTML.raw(PoliankaWeb.Layouts.stepfold_js()) %></script>
           <div :if={@empty and not @more} class="empty tx-empty" style="margin:var(--s4) 0">
@@ -1444,8 +1446,12 @@ defmodule PoliankaWeb.SessionLive do
 
     assigns =
       assign(assigns,
-        status: disp,
-        slabel: if(disp == "complete", do: "✔Completed", else: disp |> String.replace("_", " ") |> String.capitalize()),
+        status: if(disp == "starting", do: "working", else: disp),
+        slabel: cond do
+          disp == "complete" -> "✔Completed"
+          disp == "starting" -> "Starting up"
+          true -> disp |> String.replace("_", " ") |> String.capitalize()
+        end,
         cost: shown,
         sigma: roll && cost && roll > cost + 0.005,
         own_cost: cost,

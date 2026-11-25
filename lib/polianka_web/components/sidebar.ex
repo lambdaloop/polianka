@@ -10,7 +10,7 @@ defmodule PoliankaWeb.Sidebar do
   import Phoenix.LiveView, only: [connected?: 1, attach_hook: 4]
   alias PoliankaWeb.HomeLive.Pages
 
-  @running ~w(working waiting_watch)
+  @running ~w(working waiting_watch starting)
 
   # ------------------------------------------------------------------ lifecycle
 
@@ -375,6 +375,12 @@ defmodule PoliankaWeb.Sidebar do
   defp str(v) when is_binary(v), do: v
   defp str(v), do: to_string(v)
 
+  @doc "A row is live (shows working) while its turn runs, a job it waits on runs, or it is starting up."
+  def live?(s) do
+    st = disp(s)
+    st not in ["complete"] and (st in @running or jobs(s) > 0 or str(Pages.g(s, :status)) in @running)
+  end
+
   @doc "Display status of a session row (TS display_status)."
   def disp(s) do
     st =
@@ -560,7 +566,7 @@ defmodule PoliankaWeb.Sidebar do
       rep_new: (Pages.g(s, :_unread) || %{})[:n] || 0,
       rep_rev: Pages.g(s, :_rev),
       turn_at: Pages.g(s, :last_turn_at),
-      live: st not in ["complete"] and (st in @running or jobs(s) > 0 or str(Pages.g(s, :status)) in @running),
+      live: live?(s),
       hot: (st != "complete" and (st in @running or jobs(s) > 0 or st == "needs_you")) or Enum.any?(kids, & &1.hot),
       now: now,
       now_kind: kind,
@@ -589,7 +595,8 @@ defmodule PoliankaWeb.Sidebar do
 
   defp at(s), do: Pages.g(s, :last_activity_at) || Pages.g(s, :updated_at) || Pages.g(s, :created_at)
 
-  defp now(s, st, jobs) do
+  @doc false
+  def now(s, st, jobs) do
     d = blank(Pages.g(s, :status_detail))
     raw = str(Pages.g(s, :status))
 
@@ -597,6 +604,7 @@ defmodule PoliankaWeb.Sidebar do
       access_pending?(s) -> {"access pending", "wait"}
       st == "needs_you" -> {"waiting on you", "wait"}
       st == "errored" -> {Enum.join(Enum.reject(["failed", d], &is_nil/1), " · "), "fail"}
+      raw == "starting" -> {"working", "live"}
       raw == "working" -> {d || "working", "live"}
       raw == "waiting_watch" or jobs > 0 -> {d || "waiting on a job", "live"}
       true -> {one_line(Pages.g(s, :last_update)) || blank(Pages.g(s, :outcome)) || d, "take"}
