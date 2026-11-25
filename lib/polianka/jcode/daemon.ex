@@ -2,6 +2,12 @@ defmodule Polianka.Jcode.Daemon do
   @moduledoc """
   Starts a private jcode daemon detached from this node (setsid, own process
   group, pid file), so a node restart never kills it. Reuses a live one.
+
+  Each daemon also moves into its own cgroup leaf beside the node's unit
+  (`user@<uid>.service/polianka-jcode/jcode-<hash>`) before exec, so the node's
+  unit cgroup holds only the node: a unit stop (KillMode=process) no longer has
+  to walk every daemon, sandbox and kernel. If the move is refused the daemon
+  stays in the node's cgroup and the daemon log says so.
   """
   require Logger
   alias Polianka.Fs
@@ -447,7 +453,7 @@ defmodule Polianka.Jcode.Daemon do
     env = launch_env(opts, run, p)
     envs = Enum.map_join(env, " ", fn {k, v} -> "#{k}=#{shq(v)}" end)
     unset = Enum.map_join(Enum.uniq(inherited_jcode_vars(env) ++ node_vars(env) ++ ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN)), "", &" -u #{&1}")
-    cmd = launch_cmd(opts, bin, p, envs, unset)
+    cmd = launch_cmd(Keyword.put(opts, :cgroup, cgroup_for(run)), bin, p, envs, unset)
     # the boot (spawn until the socket answers) holds one slot of the launch gate
     booted =
       LaunchGate.run(fn ->
@@ -516,6 +522,8 @@ defmodule Polianka.Jcode.Daemon do
   the bwrap argv around jcode: its mkdir list is created first and the spec
   summary is written to `<run>/sandbox.json`. Either way the pid file holds the
   exec'd process (bwrap or jcode), whose exit means the daemon is gone.
+  With `opts[:cgroup]` (see `cgroup_target/3`) the shell first moves itself into
+  that cgroup, so the exec'd process and all it starts stay there.
   """
   def launch_cmd(opts, bin, p, envs, unset) do
     run = opts[:run]
@@ -527,7 +535,7 @@ defmodule Polianka.Jcode.Daemon do
           Enum.map_join(spec.argv, " ", &shq/1)
         _ -> Enum.map_join(jcode, " ", &shq/1)
       end
-    "cd #{shq(opts[:cwd] || run)} && env#{unset} #{envs} setsid -f sh -c #{shq("echo $$ > #{shq(p.pid)}; exec " <> inner)} >> #{shq(p.log)} 2>&1 < /dev/null"
+    "cd #{shq(opts[:cwd] || run)} && env#{unset} #{envs} setsid -f sh -c #{shq("echo $$ > #{shq(p.pid)}; " <> cgroup_move(opts[:cgroup]) <> "exec " <> inner)} >> #{shq(p.log)} 2>&1 < /dev/null"
   end
 
   @doc """
@@ -897,6 +905,66 @@ defmodule Polianka.Jcode.Daemon do
   end
 
   def lost_text(_), do: nil
+
+  @doc """
+  The leaf cgroup a daemon of `run` moves into, or nil. Derived from the node's
+  own cgroup path (`proc_cgroup`, the text of `/proc/self/cgroup`): the leaf is
+  `<root>/<user@<uid>.service>/polianka-jcode/jcode-<hash of run>`, a sibling of
+  the node's unit under the user manager. The uid comes from that path, never a
+  constant. nil when there is no user manager (cgroup v1, a system unit) or the
+  user manager directory is not there.
+  """
+  def cgroup_target(run, proc_cgroup, root \\ "/sys/fs/cgroup") do
+    with {:ok, rel} <- user_manager_cgroup(proc_cgroup),
+         true <- File.dir?(Path.join(root, rel)) do
+      leaf = "jcode-" <> (:crypto.hash(:sha256, run) |> Base.encode16(case: :lower) |> binary_part(0, 16))
+      Path.join([root, rel, "polianka-jcode", leaf])
+    else
+      _ -> nil
+    end
+  end
+
+  @doc false
+  def user_manager_cgroup(proc_cgroup) do
+    with "0::" <> path <- Enum.find(String.split(proc_cgroup, "\n"), &String.starts_with?(&1, "0::")),
+         segs = String.split(path, "/", trim: true),
+         i when is_integer(i) <- Enum.find_index(segs, &Regex.match?(~r/^user@\d+\.service$/, &1)) do
+      {:ok, Enum.join(Enum.take(segs, i + 1), "/")}
+    else
+      _ -> :error
+    end
+  end
+
+  # The leaf for this run, read from the node's own cgroup. Logs once per
+  # launch when there is none (a node outside a user manager keeps the old
+  # behaviour: the daemon stays in the node's cgroup).
+  defp cgroup_for(run) do
+    case File.read("/proc/self/cgroup") do
+      {:ok, txt} ->
+        case cgroup_target(run, txt) do
+          nil ->
+            Logger.warning("daemon #{run}: no user-manager cgroup for this node; the daemon stays in the node's cgroup")
+            nil
+
+          target ->
+            target
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  # Moves the launching shell (its pid is the daemon's) into the leaf before the
+  # exec, so jcode, bwrap and everything they start stay in it. A refused move
+  # leaves the shell where it is and writes a line to the daemon log.
+  defp cgroup_move(nil), do: ""
+
+  defp cgroup_move(target) do
+    msg = "polianka: daemon stays in the node's cgroup, cannot move into #{target}"
+    "if mkdir -p #{shq(target)} 2>/dev/null && echo $$ > #{shq(Path.join(target, "cgroup.procs"))}; " <>
+      "then :; else rmdir #{shq(target)} 2>/dev/null; echo #{shq(msg)} >&2; fi; "
+  end
 
   defp shq(s), do: "'" <> String.replace(to_string(s), "'", "'\\''") <> "'"
 end
