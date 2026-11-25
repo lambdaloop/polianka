@@ -549,14 +549,22 @@ defmodule Polianka.Tools.Worktree do
   `/nvme1/<user>/polianka-build/trees` when /nvme1/<user> exists and is writable.
   """
   def tree_build_root do
+    case build_root_path() do
+      nil -> nil
+      root -> ensure_dir(root)
+    end
+  end
+
+  @doc "The build root path of tree_build_root/0, without creating it (nil when the host has none)."
+  def build_root_path do
     case System.get_env("PE_BUILD_LOCAL") do
       "off" -> nil
-      dir when is_binary(dir) and dir != "" -> ensure_dir(Path.join(Path.dirname(Path.expand(dir)), "trees"))
+      dir when is_binary(dir) and dir != "" -> Path.join(Path.dirname(Path.expand(dir)), "trees")
       _ ->
         case System.get_env("USER") || System.get_env("LOGNAME") do
           user when is_binary(user) and user != "" ->
             base = "/nvme1/" <> user
-            if File.dir?(base), do: ensure_dir(Path.join(base, "polianka-build/trees")), else: nil
+            if File.dir?(base), do: Path.join(base, "polianka-build/trees"), else: nil
           _ -> nil
         end
     end

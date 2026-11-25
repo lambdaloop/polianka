@@ -80,15 +80,21 @@ defmodule Polianka.SandboxTest do
     assert n.argv_sha != mk.(%{}).argv_sha
   end
 
-  test "linked worktree commits through its gitdir and common dir", %{l: l, mk: mk} do
+  test "linked worktree commits through its gitdir, the shared objects and its topic's refs only", %{l: l, mk: mk} do
     gd = Path.join(l.base, "main/.git/worktrees/w")
+    common = Path.join(l.base, "main/.git")
     File.mkdir_p!(gd)
     File.write!(Path.join(gd, "commondir"), "../..")
+    File.write!(Path.join(gd, "HEAD"), "ref: refs/heads/polianka/wt/t1/w\n")
     File.write!(Path.join(l.repo, ".git"), "gitdir: #{gd}\n")
+    File.mkdir_p!(Path.join(common, "objects"))
+    File.mkdir_p!(Path.join(common, "refs/heads/polianka/wt/t1"))
     s = mk.(%{access: acc(%{write: ["src/**"], commit: true})})
-    common = Path.join(l.base, "main/.git")
-    assert common in s.rw, "common dir writable (the gitdir folds into it)"
     assert Enum.any?(s.rw, &Polianka.Guard.Paths.inside?(gd, &1))
+    assert Path.join(common, "objects") in s.rw
+    assert Path.join(common, "refs/heads/polianka/wt/t1") in s.rw
+    refute common in s.rw
+    refute Path.join(common, "refs/heads") in s.rw
     refute l.repo in s.rw
   end
 

@@ -5,19 +5,20 @@ defmodule Polianka.Edge.TaskMdTest do
 
   @tag :tmp_dir
   test "task.md carries the full card, When finished, the worktree and is read once", %{tmp_dir: d} do
-    cwd = Path.join(d, "worktrees/s_1")
-    s = %{"id" => "s_1", "name" => "kid", "role" => "builder",
+    repo = Path.join(d, "repo")
+    cwd = Path.join(repo, "dev/worktrees/s_1")
+    s = %{"id" => "s_1", "name" => "kid", "role" => "builder", "mode" => "build", "topic" => "t1",
           "spawn" => %{"task" => "fix it", "done_when" => ["tests pass"], "access" => %{"write" => ["lib/**"]}}}
-    assert :ok = Runtime.write_task_md(s, cwd)
+    assert :ok = Runtime.write_task_md(s, cwd, nil, repo)
     md = File.read!(Path.join(cwd, "dev/sessions/kid/task.md"))
     assert md =~ "# Task card — kid"
     assert md =~ "## Task\nfix it"
     assert md =~ "## Done when\n- tests pass"
     assert md =~ "## Access"
     assert md =~ "## When finished\nMake sure your report has its result line (report_update), then call contact_parent"
-    assert md =~ "branch `pe/s_1`"
+    assert md =~ "branch `polianka/wt/t1/s_1`"
     File.write!(Path.join(cwd, "dev/sessions/kid/task.md"), "edited")
-    assert :ok = Runtime.write_task_md(s, cwd)
+    assert :ok = Runtime.write_task_md(s, cwd, nil, repo)
     assert File.read!(Path.join(cwd, "dev/sessions/kid/task.md")) == "edited"
   end
 

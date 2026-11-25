@@ -2348,7 +2348,7 @@ defmodule Polianka.Edge.Runtime do
   # TS children.ts: the task card lives in <cwd>/dev/sessions/<name>/task.md (<polianka_task>);
   # written once (a relaunch keeps a card Lili may have edited)
   @doc false
-  def write_task_md(s, cwd, ledger, repo \\ nil) do
+  def write_task_md(s, cwd, ledger \\ nil, repo \\ nil) do
     with true <- is_map(s["spawn"]) and s["role"] not in ["manager", "root"] and is_binary(s["name"]),
          folder = session_folder?(s, repo),
          path = if(folder, do: Path.join(cwd, "task.md"), else: task_md_path(s, cwd)),

@@ -209,8 +209,26 @@ defmodule Polianka.Sandbox do
     names = Map.get_lazy(inp, :build_caches, fn -> Application.get_env(:polianka, :sandbox_build_caches, @build_caches) end)
     {own, others} = Enum.split(roots, 2)
     roots = Enum.uniq(own ++ for(r <- others, fs.realpath.(Path.join(r, ".git")) != nil, do: r))
-    for r <- roots, n <- names, c = fs.realpath.(Path.join(r, n)), c != nil, fs.dir?.(c), inside?(c, r), uniq: true,
+    for r <- roots, n <- names, c = fs.realpath.(Path.join(r, n)), c != nil, fs.dir?.(c),
+        inside?(c, r) or local_build?(r, n, c, fs), uniq: true,
         do: %{path: c, kind: :cache, by: :agent, why: "build cache #{n} (the session runs code here)"}
+  end
+
+  @doc """
+  True when `c` is the node-local dir that the linked tree `r` links for `n` (`_build` or `target`, see
+  Polianka.Tools.Worktree.localize_build_dirs/4): exactly `<build root>/<repo>/<topic>/<tree>/<n>`, the topic
+  read from the tree's own HEAD. Any other target outside the tree stays unwritable.
+  """
+  def local_build?(r, n, c, fs) do
+    with [gd | _] <- git_dirs_of(r, fs),
+         head when is_binary(head) <- fs.read.(Path.join(gd, "HEAD")),
+         [_, topic] <- Regex.run(~r{^ref: refs/heads/polianka/wt/([^/\s]+)/}m, head),
+         root when is_binary(root) <- Polianka.Tools.Worktree.build_root_path() do
+      repo = Path.dirname(Path.dirname(Path.dirname(r)))
+      fs.realpath.(Path.join([root, Path.basename(repo), topic, Path.basename(r), n])) == c
+    else
+      _ -> false
+    end
   end
 
   @doc "Build the sandbox spec: binds, argv (with `--` and the command), its sha, rw paths, overlays, mkdirs."
