@@ -254,12 +254,48 @@ defmodule Polianka.Edge.RuntimeTest do
     refute model == "anthropic/claude-opus-5"
   end
 
-  test "with no config anywhere the default is Haiku 5.5 at xhigh", c do
+  test "with no config anywhere the default is Haiku 5.5 at high", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("hx1", %{"spawn" => nil}))
-    assert_receive {:pub, "hx1", "t1", %{"type" => "session.status", "payload" => %{"model" => "claude/claude-haiku-5-5", "thinking" => "xhigh"}}}
+    assert_receive {:pub, "hx1", "t1", %{"type" => "session.status", "payload" => %{"model" => "claude/claude-haiku-5-5", "thinking" => "high"}}}
     assert_receive {:fake, {:request, "hx1", %{req: "set_model", model: "claude:claude-haiku-5-5"}}}, 2_000
-    assert_receive {:fake, {:request, "hx1", %{req: "set_reasoning_effort", effort: "xhigh"}}}, 2_000
+    assert_receive {:fake, {:request, "hx1", %{req: "set_reasoning_effort", effort: "high"}}}, 2_000
+  end
+
+  test "a child's copied config takes the planned effort; a symlink becomes a copy and the manager's file is untouched" do
+    base = Path.join(System.tmp_dir!(), "pe-pin-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(base)
+    mgr = Path.join(base, "mgr.toml")
+    File.write!(mgr, "[provider]\nanthropic_reasoning_effort = \"low\"\n")
+    home = Path.join(base, "home")
+    File.mkdir_p!(home)
+    cfg = Path.join(home, "config.toml")
+    File.ln_s!(mgr, cfg)
+    assert :ok = Runtime.pin_effort(home, "high")
+    assert {:ok, %{type: :regular}} = File.lstat(cfg)
+    assert File.read!(cfg) == "[provider]\nanthropic_reasoning_effort = \"high\"\n"
+    assert File.read!(mgr) == "[provider]\nanthropic_reasoning_effort = \"low\"\n"
+  end
+
+  test "a config without an effort line, or no planned effort, is left as it is" do
+    base = Path.join(System.tmp_dir!(), "pe-pin2-#{System.unique_integer([:positive])}")
+    home = Path.join(base, "home")
+    File.mkdir_p!(home)
+    cfg = Path.join(home, "config.toml")
+    File.write!(cfg, "x = 1\n")
+    assert :ok = Runtime.pin_effort(home, "high")
+    assert File.read!(cfg) == "x = 1\n"
+    File.write!(cfg, "anthropic_reasoning_effort = \"low\"\n")
+    assert :ok = Runtime.pin_effort(home, nil)
+    assert File.read!(cfg) == "anthropic_reasoning_effort = \"low\"\n"
+  end
+
+  test "the planned effort maps minimal to low, off to none and a missing thinking to no effort" do
+    assert Runtime.launch_effort(%{"thinking" => "high"}) == "high"
+    assert Runtime.launch_effort(%{"thinking" => "minimal"}) == "low"
+    assert Runtime.launch_effort(%{"thinking" => "off"}) == "none"
+    assert Runtime.launch_effort(%{"thinking" => ""}) == nil
+    assert Runtime.launch_effort(%{}) == nil
   end
 
   test "a model switch for a session that is not running is recorded for its next start and shown at once", c do
@@ -843,6 +879,12 @@ defmodule Polianka.Edge.RuntimeTest do
       assert %{"accepted" => true, "level" => "low"} = th.("minimal")
       assert_receive {:call, "s1", %{req: "set_reasoning_effort", effort: "low"}}
       assert %{"accepted" => false, "refused" => "xhigh is not supported", "error" => "thinking not applied: xhigh is not supported"} = th.("xhigh")
+    end
+
+    test "a planned effort jcode refuses is shown on the session row", %{rt: rt} do
+      Runtime.handle(rt, spawn_cmd("xr1", %{"spawn" => nil, "thinking" => "xhigh"}))
+      assert_receive {:pub, "xr1", "t1", %{"type" => "session.status", "payload" => %{"status_detail" => "effort not set: " <> why}}}, 2_000
+      assert why =~ "xhigh not applied"
     end
 
     test "set_model checks the login first, sends a qualified spec, reports the level", %{rt: rt} do

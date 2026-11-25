@@ -1603,6 +1603,7 @@ defmodule Polianka.Session.Server do
     d
   end
   defp turn_notes(d, %{"ev" => "model_info"} = ev) do
+    Logger.info("session #{d.id}: request runs model #{ev["model"]} effort #{ev["reasoning_effort"]}")
     now = {ev["model"], ev["reasoning_effort"]}
     case Map.get(d, :model_seen) do
       # the first served model reaches the session row (no transcript divider): a spawn without a model

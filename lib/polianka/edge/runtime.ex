@@ -2350,8 +2350,39 @@ defmodule Polianka.Edge.Runtime do
     home = child_home_path(mgr["home"], s)
     File.mkdir_p!(home)
     seed_home(mgr["home"], home)
+    pin_effort(home, launch_effort(s))
     move_shared_state(mgr["home"], home, s["id"])
     {home, short_run(home)}
+  end
+
+  # the effort a session runs from its planned thinking, as jcode's value (minimal is low, off is none)
+  @doc false
+  def launch_effort(s) do
+    case s["thinking"] do
+      "minimal" -> "low"
+      l when is_binary(l) and l != "" -> Catalog.effort(l)
+      _ -> nil
+    end
+  end
+
+  # a child's config.toml is a copy of the manager's, and jcode starts on its frozen `anthropic_reasoning_effort`
+  # (often low) until the planned effort arrives: the copy takes the planned one. A symlink is replaced by a copy,
+  # the manager's file is never written, and a config without an effort line is copied as it is.
+  @doc false
+  def pin_effort(_home, nil), do: :ok
+
+  def pin_effort(home, level) do
+    path = Path.join(home, "config.toml")
+
+    with {:ok, bin} <- File.read(path),
+         true <- Regex.match?(~r/^\s*anthropic_reasoning_effort\s*=/m, bin),
+         new = Regex.replace(~r/^(\s*anthropic_reasoning_effort\s*=\s*)"[^"]*"/m, bin, "\\1\"#{level}\""),
+         true <- new != bin do
+      if match?({:ok, _}, File.read_link(path)), do: File.rm!(path)
+      File.write!(path, new)
+    end
+
+    :ok
   end
 
   @doc false
@@ -2408,9 +2439,9 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  # Lili's agreed default for a session started without a model (ledger 2026-11-24 21:32Z: Haiku 5.5 xhigh)
+  # Lili's agreed default for a session started without a model (ledger 2026-11-25 04:32Z: Haiku 5.5 high)
   @default_model "claude/claude-haiku-5-5"
-  @default_thinking "xhigh"
+  @default_thinking "high"
 
   @doc false
   # the model a spawn without one will run: the `[provider] default_model` of Lili's jcode config, else of the home,
@@ -2424,7 +2455,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   @doc false
-  # the thinking a spawn without one runs: `anthropic_reasoning_effort` of Lili's config, else the home's, else xhigh (not the parent's)
+  # the thinking a spawn without one runs: `anthropic_reasoning_effort` of Lili's config, else the home's, else high (not the parent's)
   def planned_thinking(st, s) do
     mgr = adopted_manager(st, s["topic"])
     home = s["home"] || (mgr && mgr["home"]) || edge_home(st)
@@ -3506,7 +3537,7 @@ defmodule Polianka.Edge.Runtime do
           []
         {:ok, {p, i}} -> if(i in [nil, ""], do: [], else: [%{req: "set_model", model: Catalog.model_spec(p, i)}])
       end
-    level = case s["thinking"] do "minimal" -> "low"; l when is_binary(l) and l != "" -> Catalog.effort(l); _ -> nil end
+    level = launch_effort(s)
     reqs = model_reqs ++ if(level, do: [%{req: "set_reasoning_effort", effort: level}], else: [])
 
     for body <- reqs do
@@ -3516,15 +3547,18 @@ defmodule Polianka.Edge.Runtime do
         other ->
           if body.req == "set_model",
             do: model_note(st, s, "#{body.model} not applied: #{inspect(other, limit: 5)}"),
-            else: Logger.warning("edge runtime: #{sid} start #{body.req} #{inspect(Map.drop(body, [:req]))} not applied: #{inspect(other, limit: 5)}")
+            else: effort_note(st, s, "#{body.effort} not applied: #{inspect(other, limit: 5)}")
       end
     end
   end
 
-  # the session row says why its model is not the one asked for (and the log keeps it)
-  defp model_note(st, s, why) do
-    Logger.warning("edge runtime: #{s["id"]} model not set: #{why}")
-    publish(st, s, "session.status", %{"status_detail" => "model not set: #{why}"})
+  # the session row says why its model or effort is not the one asked for (and the log keeps it)
+  defp model_note(st, s, why), do: setting_note(st, s, "model", why)
+  defp effort_note(st, s, why), do: setting_note(st, s, "effort", why)
+
+  defp setting_note(st, s, what, why) do
+    Logger.warning("edge runtime: #{s["id"]} #{what} not set: #{why}")
+    publish(st, s, "session.status", %{"status_detail" => "#{what} not set: #{why}"})
   end
 
   defp request_when_connected(m, sid, body, deadline) do

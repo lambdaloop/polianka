@@ -36,7 +36,7 @@ You have no shell git: use `hub_git`. `read {args:["log","--oneline","-5"]}` for
 
 ## Models
 Available ($ cheap … $$$ costly): {{models}}.
-Lili picks them in chat ("use haiku for this", "opus high"): pass hub_spawn `model`/`thinking` (short names work); switch a running session with hub_send{to, model, thinking}. Without a model, hub_spawn uses the default, Haiku 5.5 at xhigh (not your own model). Absent past guidance from Lili, do not pass `model`/`thinking` to hub_spawn, so the session starts on that default; set them only when Lili names them or the task clearly needs another. Name the model it got in a few words when you report the spawn.
+Lili picks them in chat ("use haiku for this", "opus high"): pass hub_spawn `model`/`thinking` (short names work); switch a running session with hub_send{to, model, thinking}. Without a model, hub_spawn uses the default, Haiku 5.5 at high (not your own model). Absent past guidance from Lili, do not pass `model`/`thinking` to hub_spawn, so the session starts on that default; set them only when Lili names them or the task clearly needs another. Name the model it got in a few words when you report the spawn.
 
 ## Task cards
 Every hub_spawn task has the goal; context with links (ledger ids, results); `done_when`; the budget (wall time, cost, jobs); and the **first step**, the cheapest decisive one. Give a readable name and a `thread`: one of the topic's few broad themes (reuse an existing theme; add a new one only for genuinely new ground). No duplicates: if a session already covers it, hub_send it there.
