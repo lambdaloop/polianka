@@ -9,6 +9,7 @@ defmodule Polianka.Actions.Runner do
   `%{code: int | nil, signal: nil, stdout: binary, timed_out: bool, error: binary | nil}`.
   """
   alias Polianka.Actions.Decl
+  require Logger
 
   @max_capture 64 * 1024
 
@@ -163,6 +164,38 @@ defmodule Polianka.Actions.Runner do
       p ->
         p
     end
+  end
+
+  @doc """
+  PATH for the processes the hub launches (jcode daemons and their sessions): the hub's own PATH,
+  then the user's login-shell PATH. When the login shell can't be read, the usual user dirs stand
+  in. ~/.local/bin and ~/.cargo/bin are added when they exist and are missing. Cached, computed
+  once, and logged once (prewarmed at boot so a launch never waits on the login shell).
+  """
+  def child_path do
+    case :persistent_term.get({__MODULE__, :child_path}, nil) do
+      nil ->
+        p = child_path_for(System.get_env("PATH"), shell_path(), System.user_home!())
+        :persistent_term.put({__MODULE__, :child_path}, p)
+        Logger.info("hub child PATH: #{p}")
+        p
+
+      p ->
+        p
+    end
+  end
+
+  @doc false
+  def child_path_for(hub, login, home) do
+    base = merge_path(hub, if(login in [nil, ""], do: fallback_path(home), else: login))
+
+    user_dirs =
+      ~w(.local/bin .cargo/bin)
+      |> Enum.map(&Path.join(home, &1))
+      |> Enum.filter(&File.dir?/1)
+      |> Enum.join(":")
+
+    merge_path(base, user_dirs)
   end
 
   @doc false

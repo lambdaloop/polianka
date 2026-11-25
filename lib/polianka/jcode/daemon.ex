@@ -440,7 +440,7 @@ defmodule Polianka.Jcode.Daemon do
         for f <- [p.api, p.main, p.pid, p.bin], do: File.rm(f)
     end
     t2 = now()
-    bin = opts[:jcode_bin] || System.find_executable("jcode")
+    bin = opts[:jcode_bin] || Polianka.Actions.Runner.resolve("jcode", "/", [{"PATH", Polianka.Actions.Runner.child_path()}])
     id = bin_id(bin)
     seed_tool_homes(run, System.get_env(), :async)
     t3 = now()
@@ -592,6 +592,9 @@ defmodule Polianka.Jcode.Daemon do
   """
   def launch_env(opts, run, p) do
     [
+      # the hub's PATH plus the user's login dirs (cargo, ~/.local/bin, nvm node): a hub started
+      # with a minimal PATH must not leave uv or the user's tools missing in the daemon
+      {"PATH", opts[:path] || Polianka.Actions.Runner.child_path()},
       {"JCODE_HOME", opts[:home]},
       {"JCODE_STATE_DIR", Path.join(opts[:home], "state")},
       {"JCODE_RUNTIME_DIR", run},

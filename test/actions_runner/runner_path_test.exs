@@ -14,6 +14,32 @@ defmodule Polianka.Actions.RunnerPathTest do
     assert Runner.merge_path(nil, "/c") == "/c"
   end
 
+  test "the child PATH keeps the hub's entries first, then the login shell's dirs" do
+    home = tmp_home()
+    p = Runner.child_path_for("/rel/bin:/usr/bin", "/usr/bin:/u/.nvm/versions/node/v25/bin", home)
+    assert String.split(p, ":") == ["/rel/bin", "/usr/bin", "/u/.nvm/versions/node/v25/bin"]
+  end
+
+  test "the child PATH adds the user's ~/.local/bin and ~/.cargo/bin when the login shell lacks them" do
+    home = tmp_home()
+    for d <- [".local/bin", ".cargo/bin"], do: File.mkdir_p!(Path.join(home, d))
+    parts = Runner.child_path_for("/usr/bin:/bin", "/usr/bin", home) |> String.split(":")
+    assert Enum.take(parts, 2) == ["/usr/bin", "/bin"]
+    assert Path.join(home, ".local/bin") in parts and Path.join(home, ".cargo/bin") in parts
+    File.rm_rf(home)
+  end
+
+  test "when the login shell cannot be read, the user's dirs follow the hub's PATH" do
+    home = tmp_home()
+    for d <- [".local/bin", ".cargo/bin"], do: File.mkdir_p!(Path.join(home, d))
+    parts = Runner.child_path_for("/usr/bin", nil, home) |> String.split(":")
+    assert hd(parts) == "/usr/bin"
+    assert Path.join(home, ".local/bin") in parts and Path.join(home, ".cargo/bin") in parts
+    File.rm_rf(home)
+  end
+
+  defp tmp_home, do: Path.join(System.tmp_dir!(), "cp-#{System.unique_integer([:positive])}")
+
   test "fallback finds the newest nvm node bin" do
     home = Path.join(System.tmp_dir!(), "rp-#{System.unique_integer([:positive])}")
     for v <- ~w(v9.1.0 v25.9.0 v18.2.0), do: File.mkdir_p!(Path.join(home, ".nvm/versions/node/#{v}/bin"))
