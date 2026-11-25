@@ -3094,7 +3094,7 @@ defmodule Polianka.Edge.Runtime do
   @doc false
   def read_config(path) do
     now = System.monotonic_time(:millisecond)
-    ttl = Application.get_env(:polianka, :config_ttl_ms, @config_ttl_ms)
+    ttl = Polianka.Config.get(:config_ttl_ms) || @config_ttl_ms
     key = {__MODULE__, path}
 
     case :persistent_term.get(key, nil) do

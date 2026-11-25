@@ -149,6 +149,7 @@ defmodule Polianka.Config.Schema do
     key(:roles, :list, [], :policy, [:global, :user], "roles"),
     key(:rollback_db, :any, nil, :misc, [:test], "rollback db"),
     key(:runtime_call_ms, :ms, nil, :timeouts, [:global, :user], "runtime call ms"),
+    key(:config_ttl_ms, :ms, 5_000, :timeouts, [:global, :user], "how long a home config.toml read is cached"),
     key(:sandbox, :bool, false, :features, [:global, :user], "sandbox"),
     key(:sandbox_build_caches, :module, nil, :seams, [:test], "sandbox build caches"),
     key(:sandbox_config_dir, :path, nil, :paths, [:global, :user], "sandbox config dir"),
