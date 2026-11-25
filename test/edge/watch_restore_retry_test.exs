@@ -57,7 +57,8 @@ defmodule Polianka.Edge.WatchRestoreRetryTest do
         assert_receive :checked, 8_000
       end)
     assert Agent.get(tries, & &1) == 3
-    refute log =~ "never restored"
+    # capture_log sees every process's log, and another test's leftover runtime may log the same warning
+    refute log =~ "watches for #{topic} never restored"
     assert %{started: 1} = Watches.carryover(Hosts.watches(topic))
   end
 

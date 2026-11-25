@@ -101,6 +101,7 @@ defmodule Polianka.ToolsTest do
 
     @tag :tmp_dir
     test "local-path attachments: resolved, stat'd, uploaded as blobs; config dir and missing refused", %{tmp_dir: d} do
+      d = Polianka.TestPaths.real(d)
       File.write!(Path.join(d, "plot.png"), "PNG")
       cfg = Path.join(d, "cfg")
       File.mkdir_p!(cfg)

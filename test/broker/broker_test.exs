@@ -23,7 +23,8 @@ defmodule Polianka.BrokerTest do
   defp work(ctx) do
     w = Path.join(ctx.tmp_dir, "work")
     File.mkdir_p!(w)
-    w
+    # the broker resolves symlinks, and tmp/ may be a link to local disk (see test_helper.exs)
+    Polianka.TestPaths.real(w)
   end
 
   test "card text is exact", ctx do

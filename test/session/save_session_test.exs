@@ -25,7 +25,8 @@ defmodule Polianka.Session.SaveSessionTest do
     {id, h}
   end
 
-  defp wait(f, ms \\ 5_000) do
+  # a wait that succeeds returns at once; the bound only matters on a loaded machine
+  defp wait(f, ms \\ 30_000) do
     deadline = System.monotonic_time(:millisecond) + ms
     Stream.repeatedly(fn -> f.() end)
     |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)

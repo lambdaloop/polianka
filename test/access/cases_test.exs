@@ -10,6 +10,9 @@ defmodule Polianka.Access.CasesTest do
 
   @moduletag :tmp_dir
 
+  # the judge resolves symlinks and tmp/ is a link to local disk (test_helper.exs): use the real path
+  setup %{tmp_dir: d}, do: {:ok, tmp_dir: Polianka.TestPaths.real(d)}
+
   defp launch(d, declared \\ %{}, mode \\ "build") do
     pe = Path.join(d, "pe")
     pi = Path.join(d, "pi")
