@@ -72,10 +72,35 @@ defmodule Polianka.Tools do
          :ok <- check_ctx(ctx),
          :ok <- Schema.validate(def["parameters"], args) |> label(name),
          {:ok, name, args, hint} <- canonical(name, args),
-         {:ok, args} <- attachments(ctx, name, args) do
+         {:ok, args} <- attachments(ctx, name, args),
+         {:ok, ctx} <- with_catalog(ctx, name, args) do
       req = frame(ctx, name, args)
       budgeted(ctx, req["req_id"], fn -> route(ctx, name, args, req) |> add_hint(hint) end)
     end
+  end
+
+  # hub_spawn and hub_send check a named model against jcode's own list (the picker's) before anything
+  # starts: the rows go to core as the caller's models. A list jcode does not give is a refusal, not a
+  # pass-through: a model jcode cannot resolve used to be accepted here and refused at connect time.
+  defp with_catalog(ctx, name, args) when name in ["hub_spawn", "hub_send"] do
+    model = if is_binary(args["model"]), do: String.trim(args["model"]), else: ""
+    foreign = (args["harness"] || "jcode") != "jcode" and String.contains?(model, "/")
+    cond do
+      model == "" or foreign or not is_function(ctx[:catalog], 0) -> {:ok, ctx}
+      true ->
+        case ctx[:catalog].() do
+          {:ok, [_ | _] = rows} -> {:ok, Map.put(ctx, :models, rows)}
+          {:ok, _} -> cannot(name, model, "jcode did not list its models")
+          {:error, why} -> cannot(name, model, why)
+        end
+    end
+  end
+
+  defp with_catalog(ctx, _name, _args), do: {:ok, ctx}
+
+  defp cannot(name, model, why) do
+    stop = if name == "hub_spawn", do: "nothing was started", else: "nothing was sent"
+    {:error, ~s(#{name}: cannot check model "#{model}": #{why}; #{stop})}
   end
 
   # hub_claim / hub_note are the names agents see; core builds them as hub_result / hub_post, so

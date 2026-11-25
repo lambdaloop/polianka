@@ -69,4 +69,33 @@ defmodule Polianka.Tools.Models do
       if length(keep) > max, do: body <> " … +#{length(keep) - max} more", else: body
     end
   end
+
+  @doc "The thinking levels jcode accepts."
+  def thinking_levels, do: @thinking
+
+  @doc "The refusal for a thinking level outside `thinking_levels/0`."
+  def unknown_thinking(level), do: ~s(unknown thinking level "#{level}"; valid: #{Enum.join(@thinking, ", ")})
+
+  @doc "The refusal for a model that does not resolve: the name, the close ids, and the valid list."
+  def unknown_model(text, models) do
+    {base, _} = split_thinking(String.trim(to_string(text || "")))
+    rows = Enum.filter(models || [], &(is_map(&1) and is_binary(&1["id"])))
+    close =
+      rows
+      |> Enum.uniq_by(& &1["id"])
+      |> Enum.map(fn m -> {close_score(base, m["id"]), m["id"]} end)
+      |> Enum.filter(fn {score, _} -> score >= 0.8 end)
+      |> Enum.sort_by(fn {score, _} -> score end, :desc)
+      |> Enum.take(3)
+      |> Enum.map(fn {_, id} -> ~s("#{id}") end)
+    hint = if close == [], do: "", else: "; did you mean #{Enum.join(close, ", ")}?"
+    ~s(unknown model "#{base}"#{hint}; valid: #{summary(rows, 40)})
+  end
+
+  # similarity to a whole id or to one of its dash-separated parts ("sonet" is close to "sonnet")
+  defp close_score(q, id) do
+    id = String.downcase(id)
+    q = String.downcase(q)
+    [id | String.split(id, "-")] |> Enum.map(&String.jaro_distance(q, &1)) |> Enum.max()
+  end
 end

@@ -242,6 +242,10 @@ defmodule Polianka.Core.ToolHandler.Tools do
       a["context"] == "fork" and (a["harness"] || "jcode") == "jcode" ->
         {:error, ~s(hub_spawn: refused: Cross-harness and jcode forks are not supported; use context:"fresh")}
 
+      # thinking levels are checked before anything starts (jcode used to refuse an unknown one at connect)
+      match?({:error, _}, thinking_check(a)) ->
+        {:error, "hub_spawn: " <> elem(thinking_check(a), 1)}
+
       # C3: the model resolves against the caller's catalog before launch
       match?({:error, _}, model = spawn_model(a, ctx)) ->
         {:error, "hub_spawn: " <> elem(model, 1)}
@@ -1923,7 +1927,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     th = if blank?(a["thinking"]), do: nil, else: String.downcase(String.trim(to_string(a["thinking"])))
     models = ctx[:models]
     cond do
-      th != nil and th not in @levels -> {:error, "unknown thinking level #{th} (#{Enum.join(@levels, ", ")})"}
+      th != nil and th not in @levels -> {:error, Polianka.Tools.Models.unknown_thinking(th)}
       blank?(m) and th == nil -> :none
       blank?(m) -> {:ok, %{"type" => "set_thinking_level", "level" => th}}
       is_list(models) and models != [] ->
@@ -1934,7 +1938,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
         case Polianka.Tools.Models.resolve(m, models, prefer) do
           {:ok, r, mth} ->
             {:ok, put_if(%{"type" => "set_model", "provider" => r["provider"], "modelId" => r["id"]}, "level", th || mth)}
-          {:error, e} -> {:error, "model_unavailable: #{m} (#{e}; available: #{Polianka.Tools.Models.summary(models, 12)})"}
+          {:error, _} -> {:error, Polianka.Tools.Models.unknown_model(m, models)}
         end
       true ->
         # no model list on this link: the host resolves it ("provider/id", "provider:id" or an id)
@@ -1965,8 +1969,14 @@ defmodule Polianka.Core.ToolHandler.Tools do
     ok([], "#{note} (#{to["name"] || to["id"]}). Don't wait or poll; continue or end your turn.", %{"to" => to["id"], "switch" => true})
   end
 
+  # thinking level check for hub_spawn: nil or one of jcode's levels
+  defp thinking_check(a) do
+    th = if blank?(a["thinking"]), do: nil, else: String.downcase(String.trim(to_string(a["thinking"])))
+    if th == nil or th in Polianka.Tools.Models.thinking_levels(), do: :ok, else: {:error, Polianka.Tools.Models.unknown_thinking(th)}
+  end
+
   # C3 (children.ts plan): an explicit model resolves against the available models (exact provider/id,
-  # id, then fragment); unknown -> model_unavailable. No catalog (nil / []) or another harness's
+  # id, then fragment); unknown -> an error that names it and lists the valid ones. No catalog (nil / []) or another harness's
   # provider/id passes through: the host validates its own.
   defp spawn_model(a, ctx) do
     models = ctx[:models]
@@ -1981,7 +1991,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
         end
         case Polianka.Tools.Models.resolve(m, models, prefer) do
           {:ok, r, th} -> {:ok, "#{r["provider"]}/#{r["id"]}", th}
-          {:error, e} -> {:error, "model_unavailable: #{m} (#{e}; available: #{Polianka.Tools.Models.summary(models, 12)})"}
+          {:error, _} -> {:error, Polianka.Tools.Models.unknown_model(m, models)}
         end
     end
   end

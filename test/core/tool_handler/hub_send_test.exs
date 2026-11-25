@@ -182,10 +182,12 @@ defmodule Polianka.Core.ToolHandler.HubSendTest do
     assert inspect(r) =~ "descendants"
     r = call_m(h, 35, %{"to" => "kid", "model" => "nonesuch-model"}, @root)
     refute r["ok"]
-    assert inspect(r) =~ "model_unavailable"
+    assert inspect(r) =~ "unknown model"
+    assert inspect(r) =~ "nonesuch-model"
     r = call_m(h, 36, %{"to" => "kid", "model" => "sonnet", "thinking" => "turbo"}, @root)
     refute r["ok"]
-    assert inspect(r) =~ "thinking level"
+    assert inspect(r) =~ "unknown thinking level"
+    assert inspect(r) =~ "valid: off, minimal, low, medium, high, xhigh"
     refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
   end
 

@@ -220,6 +220,26 @@ defmodule Polianka.ToolsTest do
       assert {:error, "hub_spawn: remote down"} = Tools.call(c2, "hub_spawn", %{"name" => "kid"})
     end
 
+    test "hub_spawn and hub_send check a named model against jcode's list before anything starts" do
+      me = self()
+      list = [%{"provider" => "anthropic", "id" => "claude-sonnet-5-5"}]
+      c = ctx(%{catalog: fn -> {:ok, list} end, core: fn req, _ -> send(me, {:core, req}); {:ok, %{}} end})
+      assert {:ok, _} = Tools.call(c, "hub_spawn", %{"name" => "kid", "task" => "t", "model" => "sonnet"})
+      assert_received {:core, %{"models" => ^list}}
+
+      c2 = ctx(%{catalog: fn -> {:error, "jcode did not list its models"} end, core: fn _, _ -> send(me, :core_called); {:ok, %{}} end})
+      assert {:error, "hub_spawn: cannot check model \"sonnet\": jcode did not list its models; nothing was started"} =
+               Tools.call(c2, "hub_spawn", %{"name" => "kid", "task" => "t", "model" => "sonnet"})
+      assert {:error, "hub_send: cannot check model \"sonnet\": jcode did not list its models; nothing was sent"} =
+               Tools.call(c2, "hub_send", %{"to" => "kid", "text" => "hi", "model" => "sonnet"})
+      refute_received :core_called
+
+      # no model named: jcode is not asked, the default applies as before
+      c3 = ctx(%{catalog: fn -> send(me, :catalog_called); {:ok, list} end, core: fn _, _ -> {:ok, %{}} end})
+      assert {:ok, _} = Tools.call(c3, "hub_spawn", %{"name" => "kid", "task" => "t"})
+      refute_received :catalog_called
+    end
+
     test "blocking ask waits for core; non-blocking ask is a write" do
       c = ctx(%{core: fn %{"tool" => "hub_ask"}, _ -> {:ok, %{"ask" => "a_1"}} end})
 

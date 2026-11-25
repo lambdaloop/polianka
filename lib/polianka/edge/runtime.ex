@@ -2099,7 +2099,7 @@ defmodule Polianka.Edge.Runtime do
           {:ok, cwd} ->
             try do
               # J46: a spawn's model/thinking (an adopted session: the ones the TS host ran it with)
-              restore_model(m, sid, s)
+              restore_model(st, m, sid, s)
               # the task card is the first prompt: sent before the session goes live, so a message
               # that arrived while it was starting (queued, flushed on :spawned) lands after it
               if first? and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""],
@@ -3235,7 +3235,13 @@ defmodule Polianka.Edge.Runtime do
   end
 
   def sync_rpc_result(%{"type" => "set_model"} = r, req, _ctx) do
-    {provider, id} = r |> model_of() |> resolve_short(req)
+    case r |> model_of() |> resolve_short(req) do
+      {:error, why} -> err(why)
+      {:ok, {provider, id}} -> set_model_on(provider, id, r, req)
+    end
+  end
+
+  defp set_model_on(provider, id, r, req) do
     cond do
       id in [nil, ""] -> err("set_model: no model")
       why = Catalog.unavailable_after_auth_refresh(req, provider, id, wait_ms: Application.get_env(:polianka, :auth_refresh_ms, 2_000)) -> err(why)
@@ -3275,16 +3281,18 @@ defmodule Polianka.Edge.Runtime do
   end
   defp model_of(_), do: {nil, nil}
 
-  # A short name ("sonnet", "opus") reaches the edge as it was typed when the caller had no catalog
-  # (the manager's hub_send): jcode refuses it ("Model sonnet not supported by Anthropic provider"),
-  # so it is resolved here against the session's live catalog, the way hub_spawn resolves it.
-  defp resolve_short({"jcode", id} = pair, req) when is_binary(id) and id != "" do
-    case Polianka.Tools.Models.resolve(id, Catalog.live(req)) do
-      {:ok, %{"provider" => p, "id" => i}, _} -> {Catalog.provider_key(p), i}
-      _ -> pair
+  # A short name ("sonnet", "opus") or an id is checked against the session's live catalog before it is
+  # sent: a name jcode does not list is an error that names it and lists the valid ones (before, it went
+  # on to jcode, which refused it at connect time, or passed silently when the list was empty).
+  defp resolve_short({"jcode", id}, req) when is_binary(id) and id != "" do
+    rows = Catalog.live(req)
+    case Polianka.Tools.Models.resolve(id, rows) do
+      {:ok, %{"provider" => p, "id" => i}, _} -> {:ok, {Catalog.provider_key(p), i}}
+      {:error, _} -> {:error, Polianka.Tools.Models.unknown_model(id, rows)}
     end
   end
-  defp resolve_short(pair, _req), do: pair
+  # a provider-qualified model (anthropic/..., openai/...) is sent as it is: jcode's own checks report it
+  defp resolve_short(pair, _req), do: {:ok, pair}
 
   @doc false
   def rpc_requests(r) do
@@ -3364,29 +3372,41 @@ defmodule Polianka.Edge.Runtime do
   # raw requests until then, so each request waits for the connection (a refusal used to be dropped
   # silently and the session ran on jcode's config default, opus low). The model goes out as the
   # provider-qualified spec the picker path sends (`claude:<id>`).
-  defp restore_model(m, sid, s) do
+  defp restore_model(st, m, sid, s) do
     deadline = System.monotonic_time(:millisecond) + Application.get_env(:polianka, :restore_model_wait_ms, 180_000)
     {provider, id} = model_of(%{"model" => s["model"]})
-    {provider, id} =
-      if provider == "jcode" and id not in [nil, ""] do
-        # a short name: wait for the connection, then resolve it against the live catalog
-        if function_exported?(m, :call, 3),
-          do: resolve_short({provider, id}, fn body -> call_when_connected(m, sid, body, deadline, true) end),
-          else: {provider, id}
-      else
-        {provider, id}
+    # a stored or configured model is checked against the live catalog (a short name is resolved there)
+    checked =
+      if id in [nil, ""] or not function_exported?(m, :call, 3),
+        do: {:ok, {provider, id}},
+        else: resolve_short({provider, id}, fn body -> call_when_connected(m, sid, body, deadline, true) end)
+    model_reqs =
+      case checked do
+        # a model jcode does not list: the session says so and keeps jcode's default, no silent switch
+        {:error, why} ->
+          model_note(st, s, why)
+          []
+        {:ok, {p, i}} -> if(i in [nil, ""], do: [], else: [%{req: "set_model", model: Catalog.model_spec(p, i)}])
       end
-    spec = if(id in [nil, ""], do: nil, else: Catalog.model_spec(provider, id))
     level = case s["thinking"] do "minimal" -> "low"; l when is_binary(l) and l != "" -> Catalog.effort(l); _ -> nil end
-    reqs = (if(spec, do: [%{req: "set_model", model: spec}], else: []) ++ if(level, do: [%{req: "set_reasoning_effort", effort: level}], else: []))
+    reqs = model_reqs ++ if(level, do: [%{req: "set_reasoning_effort", effort: level}], else: [])
 
     for body <- reqs do
       case request_when_connected(m, sid, body, deadline) do
         :ok -> :ok
         {:ok, _} -> :ok
-        e -> Logger.warning("edge runtime: #{sid} start #{body.req} #{inspect(Map.drop(body, [:req]))} not applied: #{inspect(e, limit: 5)}")
+        other ->
+          if body.req == "set_model",
+            do: model_note(st, s, "#{body.model} not applied: #{inspect(other, limit: 5)}"),
+            else: Logger.warning("edge runtime: #{sid} start #{body.req} #{inspect(Map.drop(body, [:req]))} not applied: #{inspect(other, limit: 5)}")
       end
     end
+  end
+
+  # the session row says why its model is not the one asked for (and the log keeps it)
+  defp model_note(st, s, why) do
+    Logger.warning("edge runtime: #{s["id"]} model not set: #{why}")
+    publish(st, s, "session.status", %{"status_detail" => "model not set: #{why}"})
   end
 
   defp request_when_connected(m, sid, body, deadline) do

@@ -958,7 +958,7 @@ defmodule Polianka.Session.Server do
 
   # Polianka hub tools run off the gen_statem; Tools.call keeps its own reply budget (< 10 s)
   defp run_custom(d, cid, name, input) do
-    ctx = (d.tool_ctx || default_ctx(d)) |> Map.put_new(:call_id, call_key(d, cid)) |> Polianka.Tools.Ctx.with_hosts()
+    ctx = (d.tool_ctx || default_ctx(d)) |> Map.put_new(:call_id, call_key(d, cid)) |> Map.put_new(:catalog, fn -> catalog_rows(d.id) end) |> Polianka.Tools.Ctx.with_hosts()
     t = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> Polianka.Tools.call(ctx, name, input || %{}) end)
     # backstop under jcode's 120 s callback timeout: the agent always gets an answer from us
     Process.send_after(self(), {:tool_deadline, t.ref, t.pid, name}, tool_deadline_ms())
@@ -967,6 +967,15 @@ defmodule Polianka.Session.Server do
 
   @doc false
   def tool_deadline_ms, do: Application.get_env(:polianka, :tool_deadline_ms, 100_000)
+
+  # jcode's model list, asked on this session's own link: its cached catalog answers during a turn
+  @doc false
+  def catalog_rows(id) do
+    case Polianka.Jcode.Catalog.live(fn body -> call(id, body, 3_000) end) do
+      [_ | _] = rows -> {:ok, rows}
+      _ -> {:error, "jcode did not list its models"}
+    end
+  end
 
   @tool_budget_ms 9_000
   defp default_ctx(d) do
