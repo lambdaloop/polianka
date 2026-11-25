@@ -159,4 +159,19 @@ defmodule Polianka.SearchTest do
     s = start(ctx, backfill: false)
     assert {:ok, %{docs: 0}} = Search.status(s)
   end
+
+  test "a schema-1 search.db is rebuilt as the lean schema (trigram over titles and ids only)", ctx do
+    path = Path.join(ctx.dir, "search.db")
+    {:ok, db} = Exqlite.Sqlite3.open(path)
+    :ok = Exqlite.Sqlite3.execute(db, "CREATE TABLE docs (x); PRAGMA user_version = 1")
+    Exqlite.Sqlite3.close(db)
+
+    s = start(ctx, subscribe: false, backfill: false)
+    assert {:ok, %{docs: 0}} = Search.status(s)
+    assert :ok = Search.index_events(s, [ev("post.created", %{"id" => "p1", "takeaway" => "zebra crossing", "text" => "needle inside body"})])
+    # body words stay searchable through fts (porter, prefixes), a body *substring* no longer is
+    assert {:ok, %{hits: [_]}} = Search.search("needle", server: s)
+    assert {:ok, %{hits: []}} = Search.search("eedl", server: s)
+    assert {:ok, %{hits: [_]}} = Search.search("ebra", server: s)
+  end
 end

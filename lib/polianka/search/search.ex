@@ -4,7 +4,7 @@ defmodule Polianka.Search do
 
   Owns `search.db` in the data dir: a rebuildable SQLite file (delete it and it is
   rebuilt from the event store) with `docs` plus two external-content FTS5 indexes,
-  `fts` (porter unicode61, prefixes) and `tri` (trigram, for ids and substrings).
+  `fts` (porter unicode61, prefixes) and `tri` (trigram over titles and doc ids only, schema 2; v1 indexed bodies too).
 
     * Live: subscribes to `EventStore.events_channel/0` (`{:appended, topic, events}`)
       and indexes each event as it is committed (upserts by doc id, so re-announced
@@ -28,7 +28,7 @@ defmodule Polianka.Search do
   alias Polianka.EventStore.{Reader, Sql}
   alias Polianka.Search.{Indexer, Query}
 
-  @schema_version 1
+  @schema_version 2
   @timeout 5_000
   @page 500
   # transcript entries carry their text (~1.5 KiB average): smaller pages
@@ -175,21 +175,21 @@ defmodule Polianka.Search do
       node TEXT, author TEXT NOT NULL, ts TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, status TEXT);
     CREATE INDEX docs_topic ON docs(topic);
     CREATE VIRTUAL TABLE fts USING fts5(title, body, content='docs', content_rowid='rowid',
-      tokenize = "porter unicode61 remove_diacritics 2 tokenchars '_-./'", prefix = '2 3 4');
-    CREATE VIRTUAL TABLE tri USING fts5(title, body, content='docs', content_rowid='rowid', tokenize = 'trigram case_sensitive 0');
+      tokenize = "porter unicode61 remove_diacritics 2 tokenchars '_-./'", prefix = '3');
+    CREATE VIRTUAL TABLE tri USING fts5(title, doc_id, content='docs', content_rowid='rowid', tokenize = 'trigram case_sensitive 0');
     CREATE TRIGGER docs_ai AFTER INSERT ON docs BEGIN
       INSERT INTO fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
-      INSERT INTO tri(rowid, title, body) VALUES (new.rowid, new.title, new.body);
+      INSERT INTO tri(rowid, title, doc_id) VALUES (new.rowid, new.title, new.doc_id);
     END;
     CREATE TRIGGER docs_ad AFTER DELETE ON docs BEGIN
       INSERT INTO fts(fts, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body);
-      INSERT INTO tri(tri, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body);
+      INSERT INTO tri(tri, rowid, title, doc_id) VALUES ('delete', old.rowid, old.title, old.doc_id);
     END;
-    CREATE TRIGGER docs_au AFTER UPDATE OF title, body ON docs BEGIN
+    CREATE TRIGGER docs_au AFTER UPDATE OF title, body, doc_id ON docs BEGIN
       INSERT INTO fts(fts, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body);
-      INSERT INTO tri(tri, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body);
+      INSERT INTO tri(tri, rowid, title, doc_id) VALUES ('delete', old.rowid, old.title, old.doc_id);
       INSERT INTO fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
-      INSERT INTO tri(rowid, title, body) VALUES (new.rowid, new.title, new.body);
+      INSERT INTO tri(rowid, title, doc_id) VALUES (new.rowid, new.title, new.doc_id);
     END;
     CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT);
     PRAGMA user_version = #{@schema_version};
