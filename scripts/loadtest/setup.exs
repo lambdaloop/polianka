@@ -38,9 +38,15 @@ Application.put_env(:polianka, :user_jcode_home, Path.join(run, "data/edge/home"
 topic_id = System.get_env("LT_TOPIC", "lt-topic")
 
 result =
-  case Polianka.Topic.create("loadtest", host: edge, id: topic_id, title: "Load test") do
-    {:ok, info} -> info
-    other -> raise "topic create failed: #{inspect(other)}"
+  if System.get_env("LT_RESTART") == "1" do
+    # hub restart on the same data dir: the topic and its manager already exist; reuse them
+    prev = Jason.decode!(File.read!(Path.join(run, "setup.prev.json")))
+    %{topic: topic_id, manager: prev["manager"]}
+  else
+    case Polianka.Topic.create("loadtest", host: edge, id: topic_id, title: "Load test") do
+      {:ok, info} -> info
+      other -> raise "topic create failed: #{inspect(other)}"
+    end
   end
 
 opts = Plug.Session.init(store: :cookie, key: "_polianka_elixir", signing_salt: "pe-sess", same_site: "Lax", max_age: 3600)

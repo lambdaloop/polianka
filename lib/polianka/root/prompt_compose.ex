@@ -6,6 +6,7 @@ defmodule Polianka.Root.PromptCompose do
   `compose!/2` takes a map input (atom keys, see `ComposeInput` in the TS) and returns
   `%{sections: [{key, text}], record: map, warnings: [..]}`; sections are an ordered keyword-like list of string keys.
   """
+  alias Polianka.Fs
   alias Polianka.Root.{PromptError, PromptFile, PromptKinds}
 
   @section_order ~w(polianka_base polianka_asks polianka_role polianka_overview polianka_ledger_card polianka_task polianka_presence)
@@ -112,23 +113,23 @@ defmodule Polianka.Root.PromptCompose do
 
     for d <- dirs, id <- walk(d) do
       f = Path.join(d, id <> ".md")
-      case File.stat(f, time: :posix) do
-        {:ok, st} -> {f, st.size, st.mtime}
+      case :file.read_file_info(f, [:raw, {:time, :posix}]) do
+        {:ok, {:file_info, size, _, _, _, mtime, _, _, _, _, _, _, _, _}} -> {f, size, mtime}
         _ -> {f, nil, nil}
       end
     end
   end
 
   defp walk(dir, rel \\ "") do
-    case File.ls(Path.join(dir, rel)) do
+    case Fs.ls(Path.join(dir, rel)) do
       {:ok, names} ->
         names
         |> Enum.flat_map(fn n ->
           r = if rel == "", do: n, else: "#{rel}/#{n}"
           full = Path.join(dir, r)
           cond do
-            File.dir?(full) -> walk(dir, r)
-            File.regular?(full) and String.ends_with?(n, ".md") -> [String.slice(r, 0..-4//1)]
+            Fs.dir?(full) -> walk(dir, r)
+            Fs.regular?(full) and String.ends_with?(n, ".md") -> [String.slice(r, 0..-4//1)]
             true -> []
           end
         end)

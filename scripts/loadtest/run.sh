@@ -2,7 +2,8 @@
 # Load-test TEST instance: the same code as the release, run as `MIX_ENV=prod mix run --no-halt`
 # with its own data dir, port and fake LLM. Never the live hub or live core.db.
 #   run.sh up <run-dir> <port> <llm-port>   start fake LLM + instance, wait for setup.json
-#   run.sh down <run-dir>                    stop instance and fake LLM (by pid)
+#   run.sh vmdown <run-dir>                  stop only the instance VM (daemons survive, hub restart test)
+#   run.sh down <run-dir>                    stop instance and fake LLM, reap daemons (by pid and run-dir env)
 #   run.sh status <run-dir> <port>
 # Why mix run and not bin/polianka: the sandbox denies Erlang distribution ports (epmd, 4370-4379),
 # and the release's `start` needs them for its rpc tooling. The code path is identical (prod env).
@@ -45,6 +46,7 @@ requires_api_key = false
 [[providers.fake.models]]
 id = "fake"
 EOF
+    if [ "${LT_RESTART:-0}" = 1 ] && [ -s "$RUN/setup.json" ]; then mv -f "$RUN/setup.json" "$RUN/setup.prev.json"; fi
     rm -f "$RUN/setup.json" "$RUN/tmp/instance.pid"
     # run from the worktree (the code under test), toolchain from the main checkout's pixi env
     ( cd "$ROOT" && exec setsid env -i HOME="$HOME" LANG=C.UTF-8 \
@@ -54,7 +56,9 @@ EOF
         POLIANKA_ROLE=core,edge POLIANKA_DATA="$RUN/data" POLIANKA_PORT="$PORT" POLIANKA_BIND=127.0.0.1 \
         POLIANKA_EDGE=loadtest POLIANKA_JCODE_BIN="$JCODE" POLIANKA_BACKUP_DIR="$RUN/backups" \
         POLIANKA_BLOB_MIRROR=0 POLIANKA_ROLLBACK_DB="$RUN/rollback/hub-events.db" \
+        "ELIXIR_ERL_OPTIONS=${LT_ERL:-+SDio 64}" \
         LT_RUN="$RUN" POLIANKA_CACHE="$RUN/cache" POLIANKA_EXPORT="$RUN/export" \
+        ${LT_RESTART:+LT_RESTART=$LT_RESTART} ${LT_SHIM:+LD_PRELOAD=$LT_SHIM} ${LT_SHIM_PREFIX:+LT_SHIM_PREFIX=$LT_SHIM_PREFIX} ${LT_SHIM_CTL:+LT_SHIM_CTL=$LT_SHIM_CTL} \
         mix run --no-halt "$ROOT/scripts/loadtest/setup.exs" </dev/null >>"$RUN/tmp/instance.log" 2>&1 ) &
     echo $! > "$RUN/tmp/instance.pid"
     # setsid makes the child a session and group leader: pid == pgid, so `down` can signal the whole group
@@ -64,6 +68,11 @@ EOF
       sleep 1
     done
     echo "up: port $PORT llm $LLM run $RUN jcode $JCODE"; cat "$RUN/setup.json"; echo
+    ;;
+  vmdown)
+    # stop only the instance (its VM group); session daemons keep running, as after a hub restart
+    if alive "$RUN/tmp/instance.pid"; then kill -TERM -- -"$(cat "$RUN/tmp/instance.pid")" 2>/dev/null || true; fi
+    rm -f "$RUN/tmp/instance.pid"; sleep 3; echo "vmdown: instance stopped, daemons left running"
     ;;
   down)
     for f in "$RUN/tmp/instance.pid" "$RUN/tmp/llm.pid"; do
@@ -79,5 +88,5 @@ EOF
     PORT="${3:?port}"
     curl -fs -m 5 "http://127.0.0.1:$PORT/health" && echo " (instance)" || echo "down on $PORT"
     ;;
-  *) echo "usage: run.sh up|down|status ..." >&2; exit 2 ;;
+  *) echo "usage: run.sh up|vmdown|down|status ..." >&2; exit 2 ;;
 esac
