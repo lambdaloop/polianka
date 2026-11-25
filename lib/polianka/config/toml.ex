@@ -81,23 +81,20 @@ defmodule Polianka.Config.Toml do
   defp array(s) do
     with true <- String.ends_with?(s, "]") || {:error, "unterminated array"} do
       inner = s |> String.slice(1..-2//1) |> String.trim()
+      items(split_items(inner))
+    end
+  end
 
-      if inner == "" do
-        {:ok, []}
-      else
-        inner
-        |> split_items()
-        |> Enum.reduce_while({:ok, []}, fn item, {:ok, acc} ->
-          case value(String.trim(item)) do
-            {:ok, v} -> {:cont, {:ok, [v | acc]}}
-            err -> {:halt, err}
-          end
-        end)
-        |> case do
-          {:ok, l} -> {:ok, Enum.reverse(l)}
-          err -> err
-        end
+  defp items(list) do
+    Enum.reduce_while(list, {:ok, []}, fn item, {:ok, acc} ->
+      case value(String.trim(item)) do
+        {:ok, v} -> {:cont, {:ok, [v | acc]}}
+        err -> {:halt, err}
       end
+    end)
+    |> case do
+      {:ok, l} -> {:ok, Enum.reverse(l)}
+      err -> err
     end
   end
 

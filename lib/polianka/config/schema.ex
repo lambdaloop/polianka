@@ -47,7 +47,9 @@ defmodule Polianka.Config.Schema do
     %Key{name: name, type: type, default: default, min: min, group: group, scopes: scopes, doc: doc}
   end
 
-  defp declared do
+  defp declared, do: declared_0() ++ declared_1() ++ declared_2() ++ declared_3() ++ declared_4() ++ declared_5()
+
+  defp declared_0 do
     [
     key(:ack_clear_ms, :ms, 5000, :timeouts, [:global, :user], "ack clear ms"),
     key(:actions_call_timeout, :int, 2_500, :limits, [:global, :user], "actions call timeout"),
@@ -73,7 +75,12 @@ defmodule Polianka.Config.Schema do
     key(:cli_open, :list, [], :policy, [:global, :user], "cli open"),
     key(:cli_sessions, :module, Polianka.Sessions, :seams, [:test], "cli sessions"),
     key(:convert_exe, :any, nil, :misc, [:global, :user], "convert exe"),
-    key(:counters_threshold, :int, 20, :limits, [:global, :user], "counters threshold"),
+    key(:counters_threshold, :int, 20, :limits, [:global, :user], "counters threshold")
+    ]
+  end
+
+  defp declared_1 do
+    [
     key(:counters_window_s, :seconds, 600, :timeouts, [:global, :user], "counters window s"),
     key(:dev_autocommit, :bool, true, :features, [:global, :user], "dev autocommit"),
     key(:disk_writer, :any, nil, :misc, [:test], "disk writer"),
@@ -98,7 +105,12 @@ defmodule Polianka.Config.Schema do
     key(:inbox_human_path, :path, nil, :paths, [:global, :user], "inbox human path"),
     key(:jcode_bin, :any, nil, :misc, [:global, :user], "jcode bin"),
     key(:jcode_bin_check_ms, :ms, 5_000, :timeouts, [:global, :user], "jcode bin check ms"),
-    key(:launch_slots, :module, nil, :seams, [:test], "launch slots"),
+    key(:launch_slots, :module, nil, :seams, [:test], "launch slots")
+    ]
+  end
+
+  defp declared_2 do
+    [
     key(:live_data_dir, :path, "/nvme1/karashchukl/polianka-data", :paths, [:global, :user], "live data dir"),
     key(:live_stall_ms, :ms, nil, :timeouts, [:global, :user], "live stall ms"),
     key(:live_text_grace_ms, :ms, nil, :timeouts, [:global, :user], "live text grace ms"),
@@ -123,7 +135,12 @@ defmodule Polianka.Config.Schema do
     key(:recovery_latest_event, :any, nil, :misc, [:test], "recovery latest event"),
     key(:report_refresh_ms, :ms, 500, :timeouts, [:global, :user], "report refresh ms"),
     key(:report_seen, :module, nil, :seams, [:test], "report seen"),
-    key(:report_seen_ms, :ms, 3000, :timeouts, [:global, :user], "report seen ms"),
+    key(:report_seen_ms, :ms, 3000, :timeouts, [:global, :user], "report seen ms")
+    ]
+  end
+
+  defp declared_3 do
+    [
     key(:require_child_sandbox, :bool, false, :features, [:global, :user], "require child sandbox"),
     key(:require_tool_gate, :bool, false, :features, [:global, :user], "require tool gate"),
     key(:restore_model_poll_ms, :ms, 200, :timeouts, [:global, :user], "restore model poll ms"),
@@ -148,7 +165,12 @@ defmodule Polianka.Config.Schema do
     key(:session_foreign_stale_ms, :ms, 120_000, :timeouts, [:test], "session foreign stale ms"),
     key(:session_history_timeout_ms, :ms, 30_000, :timeouts, [:test], "session history timeout ms"),
     key(:session_launch_retry_ms, :ms, 1_500, :timeouts, [:test], "session launch retry ms"),
-    key(:session_max_age, :any, nil, :misc, [:test], "session max age"),
+    key(:session_max_age, :any, nil, :misc, [:test], "session max age")
+    ]
+  end
+
+  defp declared_4 do
+    [
     key(:session_stall_ms, :ms, 120_000, :timeouts, [:test], "session stall ms"),
     key(:single_commit_cmds, :bool, true, :features, [:global, :user], "single commit cmds"),
     key(:spike_metrics, :bool, false, :features, [:global, :user], "spike metrics"),
@@ -173,7 +195,12 @@ defmodule Polianka.Config.Schema do
     key(:worktree_spares_cap, :int, 8, :limits, [:global, :user], "worktree spares cap"),
     key(:data_dir, :path, fn -> Path.expand("var/data") end, :paths, [:global, :user], "root of the node's data (core.db, backups, settings)"),
     key(:backup_dir, :path, fn -> Path.join(Polianka.Config.get(:data_dir), "backups") end, :paths, [:global, :user], "backups root"),
-    key(:segments_dir, :path, fn -> Path.join(Polianka.Config.get(:backup_dir), "segments") end, :paths, [:global, :user], "backup segments"),
+    key(:segments_dir, :path, fn -> Path.join(Polianka.Config.get(:backup_dir), "segments") end, :paths, [:global, :user], "backup segments")
+    ]
+  end
+
+  defp declared_5 do
+    [
     key(:runtime_dir, :path, nil, :paths, [:global, :user], "socket dir of the local adapters"),
     key(:access_announce, :any, {Polianka.Edge.Runtime.HostDeps, :emit, []}, :seams, [:test], "mfa that announces access changes"),
     key(:selftest_notify, :any, {Polianka.Edge.Runtime.HostDeps, :manager_line, []}, :seams, [:test], "mfa that reports sandbox self-test results")

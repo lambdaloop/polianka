@@ -86,6 +86,7 @@ defmodule Polianka.HotLoad.StateShapeTest do
       {Polianka.ExportView, [dir: tmp("export"), subscribe: false]},
       {Polianka.BuildSlots.Pool, [root: tmp("slots"), k: 2]},
       {Polianka.EventStore.Watch, []},
+      {Polianka.Config.Loader, [files: [], poll_ms: 60_000]},
       {Polianka.EventStore.BlobMirror, [src: tmp("bsrc"), dst: tmp("bdst")]},
       {Polianka.Root.DevRepo, {tmp("devrepo"), []}},
       {Polianka.Jobs, [node: "n1", jcode_home: tmp("jhome"), tmpdir: tmp("jtmp")]},
@@ -115,7 +116,7 @@ defmodule Polianka.HotLoad.StateShapeTest do
     checked = MapSet.new([Polianka.Broker, Polianka.Session.Budget, Polianka.ExportView,
       Polianka.BuildSlots.Pool, Polianka.EventStore.Watch, Polianka.EventStore.BlobMirror,
       Polianka.Root.DevRepo, Polianka.Jobs, Polianka.Actions.Server,
-      Polianka.Root.Server, Polianka.Watches.Watch, Polianka.Watches.Hub])
+      Polianka.Root.Server, Polianka.Watches.Watch, Polianka.Watches.Hub, Polianka.Config.Loader])
 
     found =
       for f <- Path.wildcard(Path.join(@lib, "**/*.ex")),

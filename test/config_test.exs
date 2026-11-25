@@ -128,7 +128,7 @@ defmodule Polianka.ConfigTest do
       f = Path.join(d, "u.toml")
       File.write!(f, "ack_clear_ms = 10\n")
       on_exit(fn -> Config.reload(project: nil, user: nil) end)
-      {:ok, pid} = Polianka.Config.Loader.start_link(name: nil_name(), files: [user: f], poll_ms: 20)
+      {:ok, pid} = Polianka.Config.Loader.start_link(name: nil, files: [user: f], poll_ms: 20)
       assert Config.get(:ack_clear_ms) == 10
       File.write!(f, "ack_clear_ms = 20_000\n")
       Process.sleep(150)
@@ -136,6 +136,5 @@ defmodule Polianka.ConfigTest do
       GenServer.stop(pid)
     end
 
-    defp nil_name, do: :"loader_#{System.unique_integer([:positive])}"
   end
 end
