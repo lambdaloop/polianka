@@ -52,6 +52,8 @@ defmodule Polianka.Edge.Runtime do
   alias Polianka.{EdgeStore, Fs}
   alias Polianka.Jcode.{Catalog, Effort}
   @sync_types ["get_available_models", "set_model", "set_thinking_level", "get_state", "get_session_stats", "get_messages", "clear_queue"]
+  alias Polianka.Access.Apply, as: AccessApply
+  alias Polianka.Access.Envelope, as: AccessEnvelope
   alias Polianka.Edge.Handoff
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Edge.Runtime.Slow
@@ -1215,20 +1217,15 @@ defmodule Polianka.Edge.Runtime do
   defp apply_cmd("topic_settings", c, st) do
     topic = c["topic"] || get_in(c, ["args", "topic"]) || (st.sessions[sid(c)] || %{})["topic"]
     patch = Map.take(get_in(c, ["args", "patch"]) || c["patch"] || %{}, @topic_keys)
-    roots = patch["project_roots"]
-    cond do
-      not is_binary(topic) -> {err("topic_settings: topic required"), st}
-      Map.has_key?(patch, "project_roots") and not (is_list(roots) and Enum.all?(roots, &(is_map(&1) and match?({:ok, _}, Polianka.ProjectRoots.validate(&1["path"]))))) ->
-        {err("topic_settings: project_roots must be a list of {path, by, at} with valid absolute paths"), st}
-      patch == %{} -> {err("topic_settings: patch needs one of #{Enum.join(@topic_keys, ", ")}"), st}
-      true ->
+    case AccessEnvelope.check(topic, patch, @topic_keys) do
+      {:error, msg} -> {err("topic_settings: " <> msg), st}
+      :ok ->
         all = Map.get(st, :topic_settings, %{})
         cur = all[topic] || %{}
         from = Map.new(Map.keys(patch), &{&1, cur[&1]})
         all = Map.put(all, topic, Map.merge(cur, patch))
-        :ok = EdgeStore.kv_put(st.db, "topic_settings", all)
-        if is_list(roots), do: Polianka.ProjectRoots.record(topic, roots)
         st = Map.put(st, :topic_settings, all)
+        :ok = AccessEnvelope.cache(st.db, topic, all, patch)
         publish(st, %{"id" => topic, "topic" => topic}, "topic.settings_changed",
           reject_nil(%{"patch" => patch, "from" => from, "actor" => c["actor"] || "human", "via" => c["via"]}))
         {ok(%{"topic" => topic, "settings" => all[topic]}), st}
@@ -1439,23 +1436,16 @@ defmodule Polianka.Edge.Runtime do
 
   defp set_access(st, sid, s, acc, widened?, c) do
     acc = keep_cwd(acc, s["access"])
-    live = s["status"] in @live
-    added = Enum.uniq(((st.sessions[sid] || %{})["access_added"] || []) ++ access_added(s["access"], acc))
-    st = update(st, sid, %{"access" => acc, "access_pending_restart" => live, "access_added" => if(live, do: added, else: [])})
-    p = reject_nil(%{"node" => sid, "from" => s["access"], "access" => acc, "widened" => widened?, "actor" => c["actor"], "via" => c["via"], "applies" => if(live, do: "next_turn", else: "next_start")})
-    publish(st, s, "session.access_changed", p)
-    st = if live, do: restart_when_idle(st, sid), else: st
-    {ok(%{"session" => sid, "access" => acc, "widened" => widened?, "applies" => p["applies"]}), st}
+    ch = AccessApply.change(Map.put(s, "id", sid), acc, live: s["status"] in @live, widened: widened?,
+           actor: c["actor"], via: c["via"], added_before: (st.sessions[sid] || %{})["access_added"] || [])
+    st = update(st, sid, ch.fields)
+    publish(st, s, "session.access_changed", ch.event)
+    st = case ch.action do {:relaunch_when_idle, ^sid} -> restart_when_idle(st, sid); :next_start -> st end
+    {ok(%{"session" => sid, "access" => acc, "widened" => widened?, "applies" => ch.event["applies"]}), st}
   end
 
   @doc false
-  # what an access change adds, for the "access applied: …" notice: new write/data_write entries, commit, network
-  def access_added(from, to) do
-    w = fn a, k -> case (a || %{})[k] do l when is_list(l) -> l; x when is_binary(x) -> [x]; _ -> [] end end
-    (for(k <- ["write", "data_write"], e <- w.(to, k) -- w.(from, k), do: if(k == "write", do: e, else: "#{e} (data)"))) ++
-      (if (to || %{})["commit"] == true and (from || %{})["commit"] != true, do: ["commit"], else: []) ++
-      (if (to || %{})["network"] in [true, "on"] and (from || %{})["network"] in [false, "off"], do: ["network"], else: [])
-  end
+  def access_added(from, to), do: AccessApply.added(from, to)
 
   @doc false
   def applied_notice([]), do: "access applied"
@@ -3231,6 +3221,7 @@ defmodule Polianka.Edge.Runtime do
         s["role"] in ["manager", "root"] -> []
         true -> [cwd]
       end
+    writes = Polianka.Guard.Policy.launch_writes(s, cwd, writes)
     p = Map.merge(%{writes: writes}, o[:policy] || %{})
     opts = Keyword.put(opts, :policy, p)
     if prompt?, do: with_prompt(opts, st, s), else: opts
