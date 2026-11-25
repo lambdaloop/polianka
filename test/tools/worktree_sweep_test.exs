@@ -1,0 +1,171 @@
+defmodule Polianka.Tools.WorktreeSweepTest do
+  @moduledoc """
+  hub_worktree sweep (spec rule 5): one list per repo for the manager. Offered for one delete card: a tree merged into
+  main, clean, owned by a session that is not running, and a merged branch with no tree. Trees with unmerged or
+  uncommitted work and trees of running sessions are shown and never offered. The delete script re-checks every item
+  and skips what changed since the list.
+  """
+  use ExUnit.Case, async: false
+
+  alias Polianka.Tools
+  alias Polianka.Tools.Ctx
+  alias Polianka.Worktrees
+
+  @moduletag :tmp_dir
+
+  setup %{tmp_dir: tmp} do
+    # tmp_dir can be a symlink (test_helper moves tmp/ off NFS); git and the sweep report the real path
+    {real, 0} = System.cmd("realpath", ["-m", tmp])
+    root = Path.join(String.trim(real), "root")
+    repo = Path.join(root, "polianka-elixir")
+    File.mkdir_p!(repo)
+    git!(repo, ["init", "-q", "-b", "main"])
+    git!(repo, ["config", "user.email", "t@example.test"])
+    git!(repo, ["config", "user.name", "t"])
+    File.write!(Path.join(repo, "a.txt"), "a\n")
+    git!(repo, ["add", "a.txt"])
+    git!(repo, ["commit", "-q", "-m", "init"])
+    File.mkdir_p!(Path.join(repo, "scripts"))
+    File.cp!(Path.expand("scripts/sweep-delete.sh"), Path.join(repo, "scripts/sweep-delete.sh"))
+    start_supervised!(Worktrees)
+    {:ok, root: root, repo: repo, emit: fn _, _, _, _ -> :ok end}
+  end
+
+  test "lists merged clean trees of stopped owners and merged branches with no tree, keeps the rest", c do
+    setup_trees(c)
+    res = sweep(c)
+    text = res["text"]
+
+    assert text =~ "offer tree t1/done "
+    assert text =~ "offer tree t1/done2 "
+    assert text =~ "offer branch polianka/wt/t1/orphan"
+    assert text =~ "uncommitted tree t1/dirty "
+    assert text =~ "running tree t1/live "
+    assert text =~ "unmerged tree t1/wip "
+    refute text =~ "offer tree t1/dirty "
+    refute text =~ "offer tree t1/live "
+    refute text =~ "offer tree t1/wip "
+
+    plan = File.read!(plan_of(res))
+    assert plan =~ "polianka/wt/t1/done\t"
+    assert plan =~ "polianka/wt/t1/done2\t"
+    assert plan =~ "polianka/wt/t1/orphan\t"
+    refute plan =~ "polianka/wt/t1/wip\t"
+    refute plan =~ "polianka/wt/t1/dirty\t"
+    refute plan =~ "polianka/wt/t1/live\t"
+  end
+
+  test "only the manager lists the sweep", c do
+    res = Tools.call(ctx_for("b1", "build", c), "hub_worktree", %{"op" => "sweep"})
+    assert inspect(res) =~ "manager"
+  end
+
+  test "the delete run removes what the list offered and keeps the rest", c do
+    trees = setup_trees(c)
+    res = sweep(c)
+    {out, status} = run_script(c, plan_of(res))
+
+    assert status == 0
+    assert out =~ "deleted tree #{trees.done} and branch polianka/wt/t1/done"
+    assert out =~ "deleted tree #{trees.done2} and branch polianka/wt/t1/done2"
+    assert out =~ "deleted branch polianka/wt/t1/orphan"
+    refute File.exists?(trees.done)
+    refute File.exists?(trees.done2)
+    refute branch_exists?(c, "polianka/wt/t1/orphan")
+    assert File.dir?(trees.dirty)
+    assert File.dir?(trees.live)
+    assert File.dir?(trees.wip)
+    assert branch_exists?(c, "polianka/wt/t1/wip")
+  end
+
+  test "the delete run skips an item that changed after the list", c do
+    trees = setup_trees(c)
+    res = sweep(c)
+
+    # done gets a commit: its HEAD moved since the list
+    File.write!(Path.join(trees.done, "more.txt"), "m\n")
+    {:ok, _} = wt(ctx_for("gone1", "build", c), %{"op" => "commit", "name" => "done", "message" => "more"})
+
+    # done2 changes hands: its owner line names another session
+    admin = git!(trees.done2, ["rev-parse", "--absolute-git-dir"]) |> String.trim()
+    File.write!(Path.join(admin, "polianka-owner"), "session someone-else\ntopic t1\n")
+
+    {out, status} = run_script(c, plan_of(res))
+
+    assert status == 0
+    assert out =~ "skip #{trees.done}: HEAD moved since the list"
+    assert out =~ "skip #{trees.done2}: owner changed since the list"
+    assert out =~ "deleted branch polianka/wt/t1/orphan"
+    assert File.dir?(trees.done)
+    assert File.dir?(trees.done2)
+  end
+
+  # Five trees and a branch with no tree, built the way sessions build them. done, dirty and live are merged into
+  # main (each from the main tip at its creation); wip is not merged; orphan is a merged branch with no tree.
+  defp setup_trees(c) do
+    done = tree!(c, "gone1", "done", "x.txt")
+    merge!(c, "done")
+    dirty = tree!(c, "gone3", "dirty", "z.txt")
+    merge!(c, "dirty")
+    File.write!(Path.join(dirty, "scratch.txt"), "s\n")
+    live_sid = "live-#{System.unique_integer([:positive])}"
+    live_session!(live_sid)
+    live = tree!(c, live_sid, "live", "l.txt")
+    merge!(c, "live")
+    done2 = tree!(c, "gone4", "done2", "d2.txt")
+    merge!(c, "done2")
+    wip = tree!(c, "gone2", "wip", "y.txt")
+    git!(c.repo, ["branch", "polianka/wt/t1/orphan", "main"])
+    %{done: done, dirty: dirty, live: live, done2: done2, wip: wip}
+  end
+
+  defp tree!(c, sid, name, file) do
+    ctx = ctx_for(sid, "build", c)
+    {:ok, _} = wt(ctx, %{"op" => "create", "name" => name, "purpose" => "fix"})
+    path = Path.join([c.repo, "dev", "worktrees", name])
+    File.write!(Path.join(path, file), "#{name}\n")
+    {:ok, _} = wt(ctx, %{"op" => "commit", "name" => name, "message" => "add #{file}"})
+    path
+  end
+
+  defp merge!(c, name), do: git!(c.repo, ["merge", "--ff-only", "polianka/wt/t1/#{name}"])
+
+  defp sweep(c), do: elem(wt(ctx_for("m1", "manager", c), %{"op" => "sweep"}), 1)
+
+  # the plan file path is the one named on the "Plan:" line of the list text
+  defp plan_of(res), do: Regex.run(~r/Plan: (\S+?)\. Delete card/, res["text"]) |> List.last()
+
+  defp wt(ctx, args), do: Tools.call(ctx, "hub_worktree", args)
+
+  defp ctx_for(sid, role, c), do: Ctx.build(sid, "t1", c.repo, role, wt_root: c.root, emit: c.emit)
+
+  # a session is running while its process is registered in Polianka.Registry;
+  # the process is killed when the test ends so the registration is released
+  defp live_session!(sid) do
+    parent = self()
+
+    pid =
+      spawn(fn ->
+        {:ok, _} = Registry.register(Polianka.Registry, {:session, sid}, nil)
+        send(parent, :registered)
+        Process.sleep(:infinity)
+      end)
+
+    assert_receive :registered
+    on_exit(fn -> Process.exit(pid, :kill) end)
+    sid
+  end
+
+  defp run_script(c, plan) do
+    System.cmd("sh", [Path.join(c.repo, "scripts/sweep-delete.sh"), plan], stderr_to_stdout: true)
+  end
+
+  defp branch_exists?(c, branch) do
+    match?({_, 0}, System.cmd("git", ["-C", c.repo, "rev-parse", "--verify", "-q", "refs/heads/#{branch}"]))
+  end
+
+  defp git!(dir, args) do
+    {out, 0} = System.cmd("git", ["-C", dir | args], stderr_to_stdout: true)
+    out
+  end
+end
