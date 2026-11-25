@@ -13,7 +13,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   (`Polianka.Tools` `:worktree`/`:spawn` callbacks, L2a/L2c) and return an error here.
   """
   alias Polianka.Projection.Db
-  alias Polianka.Core.ToolHandler.{Inline, Report}
+  alias Polianka.Core.ToolHandler.{Inline, Lookup, Report}
   require Logger
 
   @edge_only ~w(hub_worktree hub_git hub_spec hub_fix hub_studio hub_treevee hub_cycle
@@ -53,6 +53,8 @@ defmodule Polianka.Core.ToolHandler.Tools do
       edge: frame["edge"],
       ts: ulid_ts(req),
       proj: proj,
+      # true when `proj` is one topic's projection (tools run in the topic server): other topics are read through Lookup
+      per_topic: false,
       # who started the turn and Lili's latest words (Polianka.Tools frame): hub_session D53, hub_delegate
       actor: frame["actor"],
       last_human: frame["last_human"],
@@ -214,7 +216,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   def build("hub_ask_cancel", a, ctx) do
-    case Db.get(ctx.proj, "ledger_entries", to_string(a["id"])) do
+    case Lookup.get(ctx, "ledger_entries", to_string(a["id"])) do
       %{"type" => "assumption"} = l -> withdraw_assumption(l, a, ctx)
       _ -> cancel_ask(a, ctx)
     end
@@ -224,7 +226,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   def build("hub_spawn", a, ctx) do
     a = spawn_harness(a, ctx)
     limit = live_limit(ctx)
-    parent_mode = if root?(ctx), do: nil, else: g(Db.get(ctx.proj, "sessions", ctx.session), "mode")
+    parent_mode = if root?(ctx), do: nil, else: g(Lookup.get(ctx, "sessions", ctx.session), "mode")
     plan = Polianka.Core.ToolHandler.SpawnPlan.resolve(a, parent_mode, ctx[:actor])
 
     cond do
@@ -308,7 +310,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     %{"id" => "edit", "label" => "Edit", "description" => "allow your edited access instead"}
   ]
   def build("hub_access_request", a, ctx) do
-    me = Db.get(ctx.proj, "sessions", ctx.session)
+    me = Lookup.get(ctx, "sessions", ctx.session)
     why = ledger_why(a["why"])
     add = access_add(a)
 
@@ -461,7 +463,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       # Lili 11-24: a message to a ✔ session reopens it (session.reopened) and runs the message;
       # wake-only notices go through deliver/notify, never here, so they leave it complete
       to["status"] == "complete" and text != "" and not switch_requested?(a) ->
-        me = Db.get(ctx.proj, "sessions", ctx.session)
+        me = Lookup.get(ctx, "sessions", ctx.session)
         from = (me && (me["name"] || me["id"])) || ctx.session
         session_op("reopen", to, %{"text" => "[polianka] message from #{from} (reply with hub_send to \"#{from}\"):\n#{text}"}, ctx, {"agent", "socket"})
       to["status"] == "complete" -> {:error, "hub_send: target_complete: #{to["name"]} is marked complete; send it text to reopen it."}
@@ -471,7 +473,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       match?({:error, _}, switch_rpc(a, to, ctx)) -> {:error, "hub_send: " <> elem(switch_rpc(a, to, ctx), 1)}
       text == "" -> hub_send_switch(ctx, to, a)
       true ->
-        me = Db.get(ctx.proj, "sessions", ctx.session)
+        me = Lookup.get(ctx, "sessions", ctx.session)
         from = (me && (me["name"] || me["id"])) || ctx.session
         anc = ancestor?(ctx, ctx.session, to["id"])
         # "[polianka]" marks it as a notice, not Lili's prompt: jcode's TUI shows one dim ◈ row and the hub folds it
@@ -497,7 +499,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   def build("contact_parent", a, ctx) do
-    me = Db.get(ctx.proj, "sessions", ctx.session)
+    me = Lookup.get(ctx, "sessions", ctx.session)
     reason = if a["reason"] in ~w(blocked fyi done message), do: a["reason"], else: "fyi"
     case g(me, "parent") do
       nil -> {:error, "contact_parent: this session has no parent"}
@@ -584,7 +586,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   def build("hub_handoff", a, ctx) do
     note = to_string(a["note"] || "")
     missing = Enum.reject(@handoff_headings, fn h -> Regex.match?(Regex.compile!("^" <> String.replace(h, " ", "\\s+") <> "\\b", "mi"), note) end)
-    me = Db.get(ctx.proj, "sessions", ctx.session)
+    me = Lookup.get(ctx, "sessions", ctx.session)
     cond do
       missing != [] -> {:error, "hub_handoff: note is missing headings: #{Enum.join(missing, ", ")}"}
       true ->
@@ -655,9 +657,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
     option = to_string(a["option"] || "")
     with :ok <- (if root?(ctx), do: :ok, else: {:error, "hub_approve: hub_approve is the manager's tool"}),
          {:ok, id} <- approve_target(a, ctx),
-         ask when is_map(ask) <- Db.get(ctx.proj, "asks", id) || {:error, "hub_approve: unknown ask #{id}"},
+         ask when is_map(ask) <- Lookup.get(ctx, "asks", id) || {:error, "hub_approve: unknown ask #{id}"},
          {:ok, chk, d} <- approve_check(ask, option, ctx) do
-      sess = (chk.session && Db.get(ctx.proj, "sessions", chk.session)) || (g(ask["access"], "session_name") && find_session(ctx, ask["access"]["session_name"]))
+      sess = (chk.session && Lookup.get(ctx, "sessions", chk.session)) || (g(ask["access"], "session_name") && find_session(ctx, ask["access"]["session_name"]))
       sid2 = g(sess, "id") || chk.session
       sname = g(sess, "name") || g(ask["access"], "session_name") || node_name(ctx, ask["session"] || ask["node"])
       what = if option in ~w(reject deny cancel), do: "declined", else: "approved"
@@ -699,7 +701,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   # hub_suggest (root.ts:4995, build/suggest.ts fileSuggestion): proposal.created + the
   # dev/suggestions/<id>.md (+ .patch) files written by the caller's edge
   def build("hub_suggest", a, ctx) do
-    me = Db.get(ctx.proj, "sessions", ctx.session)
+    me = Lookup.get(ctx, "sessions", ctx.session)
     mode = mode_or(g(me, "mode"))
     title = String.trim(to_string(a["title"] || ""))
     errs =
@@ -740,7 +742,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       a["type"] not in @ledger_types -> {:error, "ledger_append: type must be one of #{Enum.join(@ledger_types, ", ")}"}
       blank?(a["text"]) -> {:error, "ledger_append: text is required"}
       true ->
-        active = Db.where(ctx.proj, "ledger_entries", &(&1["status"] == "active"))
+        active = Lookup.active_ledger(ctx)
 
         case Polianka.Root.Ledger.duplicate_of(active, a["type"], a["text"]) do
           {:duplicate, id} -> ok([], "Ledger: duplicate of #{id}; not recorded.", %{"id" => id, "duplicate" => true})
@@ -754,7 +756,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   def build("ledger_supersede", a, ctx) do
-    old = Db.get(ctx.proj, "ledger_entries", a["id"])
+    old = Lookup.get(ctx, "ledger_entries", a["id"])
 
     cond do
       old == nil -> {:error, "ledger_supersede: unknown entry #{a["id"]}"}
@@ -808,7 +810,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   def build("hub_unwatch", a, ctx) do
-    w = Db.get(ctx.proj, "watches", a["id"])
+    w = Lookup.get(ctx, "watches", a["id"])
 
     cond do
       w == nil or w["state"] == "removed" -> {:error, "hub_unwatch: unknown watch #{a["id"]}"}
@@ -838,7 +840,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   def build("intent_end", a, ctx) do
-    rec = Db.get(ctx.proj, "intents", a["id"])
+    rec = Lookup.get(ctx, "intents", a["id"])
 
     cond do
       rec == nil -> {:error, "intent_end: unknown intent #{a["id"]}"}
@@ -900,7 +902,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   def build("hub_result_update", a, ctx) do
-    case Db.get(ctx.proj, "results", a["result"]) do
+    case Lookup.get(ctx, "results", a["result"]) do
       nil -> {:error, "hub_result_update: unknown result #{a["result"]}"}
       r ->
         patch = Map.take(a, ~w(key series thread)) |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
@@ -958,7 +960,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   # hub_access: the one enforced access record, read-only (the same data the prompt line, the
   # sandbox and hub_access_request's judge use)
   def build("hub_access", _a, ctx) do
-    case Db.get(ctx.proj, "sessions", ctx.session) do
+    case Lookup.get(ctx, "sessions", ctx.session) do
       nil ->
         {:error, "hub_access: unknown session #{ctx.session}"}
 
@@ -996,7 +998,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     Db.where(ctx.proj, "subagents", &(&1["topic"] in [nil, ctx.topic] and &1["deleted"] in [0, nil, false] and to_string(&1["status"]) in @live_job))
     |> Enum.group_by(&(&1["node"] || &1["session"]))
     # a finished session's leftover rows (its host stopped before retiring them) are not live work
-    |> Enum.reject(fn {node, _} -> to_string(g(Db.get(ctx.proj, "sessions", node), "status")) in ~w(complete completed stopped killed archived) end)
+    |> Enum.reject(fn {node, _} -> to_string(g(Lookup.get(ctx, "sessions", node), "status")) in ~w(complete completed stopped killed archived) end)
     |> Map.new(fn {node, rs} ->
       {node, rs |> Enum.sort_by(&to_string(&1["id"])) |> Enum.map(&job_row/1)}
     end)
@@ -1196,7 +1198,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   defp msg_host(ctx, sid) do
-    row = Db.get(ctx.proj, "sessions", sid)
+    row = Lookup.get(ctx, "sessions", sid)
     cond do
       is_binary(g(row, "host")) and g(row, "host") != "" -> row["host"]
       not Polianka.Locality.local?(edge_core_name()) -> nil
@@ -1210,7 +1212,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp ancestor?(_ctx, _anc, nil, _), do: false
   defp ancestor?(_ctx, _anc, _sid, n) when n > 20, do: false
   defp ancestor?(ctx, anc, sid, n) do
-    case g(Db.get(ctx.proj, "sessions", sid), "parent") do
+    case g(Lookup.get(ctx, "sessions", sid), "parent") do
       ^anc -> true
       p -> ancestor?(ctx, anc, p, n + 1)
     end
@@ -1327,24 +1329,24 @@ defmodule Polianka.Core.ToolHandler.Tools do
     |> length()
   end
 
-  defp open_ask?(ctx, id), do: g(Db.get(ctx.proj, "asks", id), "status") == "open"
+  defp open_ask?(ctx, id), do: g(Lookup.get(ctx, "asks", id), "status") == "open"
 
   # "manager" is the topic's root session and "parent" the caller's parent, as in TS
   defp find_session(ctx, "manager") do
     root = g(Db.get(ctx.proj, "topics", ctx.topic), "root_session")
-    (root && Db.get(ctx.proj, "sessions", root)) ||
+    (root && Lookup.get(ctx, "sessions", root)) ||
       Db.first(ctx.proj, "sessions", &(&1["topic"] == ctx.topic and &1["name"] == "manager"))
   end
 
   defp find_session(ctx, "parent") do
-    case g(Db.get(ctx.proj, "sessions", ctx.session), "parent") do
+    case g(Lookup.get(ctx, "sessions", ctx.session), "parent") do
       nil -> Db.first(ctx.proj, "sessions", &(&1["topic"] == ctx.topic and &1["name"] == "parent"))
-      p -> Db.get(ctx.proj, "sessions", p)
+      p -> Lookup.get(ctx, "sessions", p)
     end
   end
 
   defp find_session(ctx, to) when is_binary(to) do
-    Db.get(ctx.proj, "sessions", to) ||
+    Lookup.get(ctx, "sessions", to) ||
       Db.first(ctx.proj, "sessions", &(&1["topic"] == ctx.topic and &1["name"] == to))
   end
 
@@ -1357,8 +1359,16 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp descendant?(_ctx, _, 20), do: false
 
   defp descendant?(ctx, sid, n) do
-    parent = g(Db.get(ctx.proj, "sessions", sid), "parent")
+    parent = g(Lookup.get(ctx, "sessions", sid), "parent")
     parent == ctx.session or descendant?(ctx, parent, n + 1)
+  end
+
+  # rows of `table` that belong to session `sid`: from the topic that owns the session when tools run per topic
+  defp swhere(ctx, table, sid, fun) do
+    case Lookup.rows_of_session(ctx, table, sid) do
+      rows when is_list(rows) -> Enum.filter(rows, fun)
+      _ -> Db.where(ctx.proj, table, fun)
+    end
   end
 
   defp filter_in(rows, _k, nil), do: rows
@@ -1706,7 +1716,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     role = me["role"] || "thread"
     scratch = me["scratch_dir"] || if(Polianka.PathSafe.valid_name?(name), do: "dev/sessions/#{name}")
     rj_path = report_file(ctx, scratch)
-    snap = if reason == "done", do: Db.where(ctx.proj, "report_snapshots", &(&1["session"] == sid)) |> Enum.max_by(&to_string(&1["at"]), fn -> nil end)
+    snap = if reason == "done", do: swhere(ctx, "report_snapshots", sid, &(&1["session"] == sid)) |> Enum.max_by(&to_string(&1["at"]), fn -> nil end)
     hand = if reason == "done" and rj_path, do: io({:hand_report, rj_path}, nil, fn -> read_hand_report(rj_path) |> fresh_hand(rj_path, snap) end)
     rj =
       cond do
@@ -1715,7 +1725,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
         true -> derive_report(ctx, sid, role, takeaway)
       end
     if reason == "done" and hand == nil and rj_path, do: io({:write_report, rj_path}, nil, fn -> write_report(rj_path, rj) end)
-    asks = Db.where(ctx.proj, "asks", &(&1["status"] == "open" and (&1["session"] == sid or &1["node"] == sid))) |> Enum.map(& &1["id"])
+    asks = swhere(ctx, "asks", sid, &(&1["status"] == "open" and (&1["session"] == sid or &1["node"] == sid))) |> Enum.map(& &1["id"])
     tk = if reason == "done" and is_map(rj) and is_binary(rj["takeaway"]) and String.trim(rj["takeaway"]) != "", do: rj["takeaway"], else: takeaway
     item = %{"session" => sid, "name" => name, "reason" => reason, "takeaway" => trunc(to_string(takeaway || ""), 8192),
              "report_path" => if(rj != nil, do: "#{scratch}/report.json"),
@@ -1725,7 +1735,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     one = String.replace(to_string(takeaway || ""), ~r/\s+/, " ")
     evs = [on(ev(ctx, n0, "session.reported", item, "#{name} #{reason}: #{one}"), sid)]
     evs = if reason == "done" and rj != nil do
-      rev = g(Db.get(ctx.proj, "reports", sid), "rev") || 0
+      rev = g(Lookup.get(ctx, "reports", sid), "rev") || 0
       evs ++ [on(ev(ctx, n0 + 1, "report.snapshot", %{"session" => sid, "rev" => rev, "report_json" => augment_report(ctx, sid, rj)}), sid)]
     else
       evs
@@ -1791,7 +1801,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   defp session_result_ids(ctx, sid),
-    do: Db.where(ctx.proj, "results", &(&1["node"] == sid or &1["session"] == sid)) |> Enum.sort_by(&(&1["created_at"] || "")) |> Enum.map(& &1["id"])
+    do: swhere(ctx, "results", sid, &(&1["node"] == sid or &1["session"] == sid)) |> Enum.sort_by(&(&1["created_at"] || "")) |> Enum.map(& &1["id"])
 
   defp augment_report(ctx, sid, rj), do: if(Map.has_key?(rj, "outputs"), do: rj, else: Map.put(rj, "outputs", outputs_of(ctx, sid)))
 
@@ -1799,7 +1809,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     # reports.ts outputsOf: result heads with their supersede chain collapsed under them; posts
     # not tied to a result; asks; actions (intents); commits (the report's commits block)
     by_ts = &Enum.sort_by(&1, fn r -> to_string(r["created_at"] || r["began_at"] || "") end)
-    rs = Db.where(ctx.proj, "results", &(&1["node"] == sid or &1["session"] == sid)) |> by_ts.()
+    rs = swhere(ctx, "results", sid, &(&1["node"] == sid or &1["session"] == sid)) |> by_ts.()
     by_id = Map.new(rs, &{&1["id"], &1})
     older = fn r ->
       Stream.unfold(r["supersedes"], fn c -> if c && Map.has_key?(by_id, c), do: {c, by_id[c]["supersedes"]} end)
@@ -1809,20 +1819,20 @@ defmodule Polianka.Core.ToolHandler.Tools do
     result_posts = MapSet.new(Enum.map(rs, & &1["post"]))
     atts = fn pid -> length(Db.where(ctx.proj, "attachments", &(&1["post"] == pid))) end
     posts =
-      Db.where(ctx.proj, "posts", &(&1["node"] == sid and is_nil(&1["result_id"]) and g(&1["links"], "result") == nil and &1["id"] not in result_posts))
+      swhere(ctx, "posts", sid, &(&1["node"] == sid and is_nil(&1["result_id"]) and g(&1["links"], "result") == nil and &1["id"] not in result_posts))
       |> by_ts.()
       |> Enum.map(&%{"id" => &1["id"], "takeaway" => trunc(to_string(&1["takeaway"] || ""), 200), "level" => to_string(&1["level"] || "fyi"), "attachments" => atts.(&1["id"])})
     asks =
-      Db.where(ctx.proj, "asks", &(&1["session"] == sid or &1["node"] == sid)) |> by_ts.()
+      swhere(ctx, "asks", sid, &(&1["session"] == sid or &1["node"] == sid)) |> by_ts.()
       |> Enum.map(fn a ->
         ans = case a["answer"] do %{} = m -> m["option"] || m["text"]; x -> x end
         %{"id" => a["id"], "takeaway" => trunc(to_string(a["takeaway"] || ""), 200), "status" => a["status"] || "open",
           "answer" => case a["status"] do "answered" -> trunc(to_string(ans || ""), 200); "cancelled" -> to_string(a["cancel_reason"] || ""); _ -> nil end}
       end)
     actions =
-      Db.where(ctx.proj, "intents", &(&1["node"] == sid)) |> by_ts.()
+      swhere(ctx, "intents", sid, &(&1["node"] == sid)) |> by_ts.()
       |> Enum.map(&%{"id" => &1["id"], "action" => to_string(&1["action"] || "action"), "outcome" => &1["outcome"] && to_string(&1["outcome"])})
-    doc = g(Db.get(ctx.proj, "reports", sid), "report") || %{}
+    doc = g(Lookup.get(ctx, "reports", sid), "report") || %{}
     commits =
       (doc["blocks"] || []) |> Enum.filter(&(&1["kind"] == "commits")) |> Enum.flat_map(&List.wrap(&1["items"]))
       |> Enum.map(fn
@@ -1851,7 +1861,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   @doc "report.json derived from the living report at done (reports.ts derive; schema polianka.report/<role>/1)."
   def derive_report(ctx, sid, role, fallback) do
-    row = Db.get(ctx.proj, "reports", sid)
+    row = Lookup.get(ctx, "reports", sid)
     doc = row && (row["report"] || %{})
     bl = (doc && doc["blocks"]) || []
     items = fn k -> bl |> Enum.filter(&(&1["kind"] == k)) |> Enum.flat_map(&List.wrap(&1["items"])) end
@@ -1900,7 +1910,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   # ------------------------------------------------------------------ lifecycle helpers
 
   defp on(e, node), do: Map.put(e, "node", node)
-  defp node_name(ctx, sid), do: g(Db.get(ctx.proj, "sessions", sid), "name") || sid
+  defp node_name(ctx, sid), do: g(Lookup.get(ctx, "sessions", sid), "name") || sid
   defp truthy_claim?(s), do: s["claimed_by"] not in [nil, ""]
 
   defp descendants(ctx, sid) do
@@ -1995,7 +2005,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       blank?(m) and th == nil -> :none
       blank?(m) -> {:ok, %{"type" => "set_thinking_level", "level" => th}}
       is_list(models) and models != [] ->
-        prefer = case g(Db.get(ctx.proj, "sessions", to["id"]), "model") do
+        prefer = case g(Lookup.get(ctx, "sessions", to["id"]), "model") do
           p when is_binary(p) -> p |> String.split("/") |> hd()
           _ -> nil
         end
@@ -2049,7 +2059,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       blank?(m) or not is_list(models) or models == [] -> {:ok, m, nil}
       a["harness"] not in [nil, "jcode"] and String.contains?(to_string(m), "/") -> {:ok, m, nil}
       true ->
-        prefer = case g(Db.get(ctx.proj, "sessions", ctx.session), "model") do
+        prefer = case g(Lookup.get(ctx, "sessions", ctx.session), "model") do
           p when is_binary(p) -> p |> String.split("/") |> hd()
           _ -> nil
         end
@@ -2242,7 +2252,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
         end
       cls in ~w(upload publish data_delete) ->
         sid = ask["session"]
-        s = sid && Db.get(ctx.proj, "sessions", sid)
+        s = sid && Lookup.get(ctx, "sessions", sid)
         task = String.downcase(to_string(g(s, "prompt") || g(s, "task_excerpt") || ""))
         cond do
           cls not in classes -> refuse("#{cls} cards are not in the delegation")
@@ -2342,7 +2352,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp check_topic_access(ask, "allow", ctx) do
     acc = ask["access"] || %{}
     sid = acc["session"] || ask["session"]
-    me = Db.get(ctx.proj, "sessions", sid)
+    me = Lookup.get(ctx, "sessions", sid)
     cwd = (me && me["cwd"]) || ctx[:cwd]
     cond do
       me == nil -> {:error, "that session is gone"}
@@ -2404,7 +2414,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   defp chk(kind, bounds, cls, sid), do: {:ok, %{kind: kind, bounds: bounds, class: cls, session: sid}}
   defp node_name_or_nil(_ctx, nil), do: nil
-  defp node_name_or_nil(ctx, sid), do: g(Db.get(ctx.proj, "sessions", sid), "name")
+  defp node_name_or_nil(ctx, sid), do: g(Lookup.get(ctx, "sessions", sid), "name")
   defp truthy?(v), do: v not in [nil, false, "", 0]
 
   # used hosts (answered gate cards, grants) are not projected here: only the task's names count
@@ -2500,7 +2510,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     topic = Db.get(ctx.proj, "topics", ctx.topic)
     set = g(topic, "settings") || %{}
     root = g(topic, "folder") || ctx.cwd || "/"
-    parent_acc = if root?(ctx), do: nil, else: Polianka.Core.ToolHandler.Starts.parent_access(Db.get(ctx.proj, "sessions", ctx.session))
+    parent_acc = if root?(ctx), do: nil, else: Polianka.Core.ToolHandler.Starts.parent_access(Lookup.get(ctx, "sessions", ctx.session))
     task = to_string(a["task"] || "")
     Polianka.Core.ToolHandler.Starts.without_card(plan.access || %{}, plan.mode, plan.role, parent_acc, %{
       auto_approve: set["auto_approve_starts"] != false,
@@ -2731,7 +2741,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       # a proposal started by name alone (hub_spawn start:true) launches with the proposed task
       a = if prop && blank?(a["task"]), do: Map.put(a, "task", g(prop["body"], "task_md")), else: a
       sid = oid(ctx, "s")
-      parent = Db.get(ctx.proj, "sessions", ctx.session)
+      parent = Lookup.get(ctx, "sessions", ctx.session)
       # a host-routed launch is "starting" from the moment the hub records it: worktree prep can take ~20 s
       host = spawn_host(a, ctx)
 
@@ -2791,7 +2801,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp cancel_ask(a, ctx) do
     cond do
       not open_ask?(ctx, a["id"]) -> {:error, "hub_ask_cancel: no open ask #{a["id"]}"}
-      not may_cancel_ask?(ctx, Db.get(ctx.proj, "asks", a["id"])) -> {:error, "hub_ask_cancel: not your ask #{a["id"]} (only its session, an ancestor, or Lili)"}
+      not may_cancel_ask?(ctx, Lookup.get(ctx, "asks", a["id"])) -> {:error, "hub_ask_cancel: not your ask #{a["id"]} (only its session, an ancestor, or Lili)"}
       true -> ok([ev(ctx, 0, "ask.cancelled", %{"ask" => a["id"], "reason" => a["reason"] || "cancelled by its author"})], "Ask #{a["id"]} cancelled.", %{"ok" => true})
     end
   end
@@ -2847,7 +2857,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   defp detail_suffix(_), do: ""
 
   defp resume_and_send(ctx, to, text, a) do
-    me = Db.get(ctx.proj, "sessions", ctx.session)
+    me = Lookup.get(ctx, "sessions", ctx.session)
     from = (me && (me["name"] || me["id"])) || ctx.session
     msg = "[polianka] message from #{from}:\n#{text}"
     as = if a["as"] == "follow_up", do: "follow_up", else: "steer"
@@ -2897,7 +2907,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   defp build_result(a, ctx, claim, rid, inl, preview) do
-        key = a["key"] == true or (a["supersedes"] != nil and g(Db.get(ctx.proj, "results", a["supersedes"]), "key") == 1)
+        key = a["key"] == true or (a["supersedes"] != nil and g(Lookup.get(ctx, "results", a["supersedes"]), "key") == 1)
         post = post(ctx, %{"takeaway" => claim, "text" => a["text"], "level" => if(key, do: "milestone", else: "fyi"),
                            "link_to" => %{"result" => rid}, "attachments" => a["attachments"]}, oid(ctx, "p"))
         post = Map.update!(post, "attachments", &(inl ++ &1))
@@ -2918,7 +2928,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
         prev_entry =
           a["supersedes"] &&
-            Db.first(ctx.proj, "ledger_entries", fn e ->
+            Enum.find(Lookup.active_ledger(ctx), fn e ->
               e["type"] == "result" and g(e["fields"], "result") == a["supersedes"] and e["status"] == "active"
             end)
 
@@ -2969,7 +2979,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
       not blank?(a["supersedes"]) ->
         a
-        |> Map.put("claim_id", claim_of(ctx.proj, Db.get(ctx.proj, "results", a["supersedes"])))
+        |> Map.put("claim_id", claim_of(ctx.proj, Lookup.get(ctx, "results", a["supersedes"])))
         |> Map.put_new("version_kind", "revised")
 
       true ->
