@@ -242,17 +242,32 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:fake, {:request, "dm1", %{req: "set_reasoning_effort", effort: "medium"}}}, 2_000
   end
 
-  test "a spawn without thinking runs the home's anthropic_reasoning_effort, a child too (not its parent's)", c do
+  test "a spawn without thinking plans the table's effort for its model, never the home config's low", c do
     home = Path.join(c.root, "home")
     File.mkdir_p!(home)
-    File.write!(Path.join(home, "config.toml"), "[provider]\ndefault_provider = \"claude\"\ndefault_model = \"claude-sonnet-5-5\"\nanthropic_reasoning_effort = \"high\"\n")
-    assert Runtime.config_default_effort(home) == "high"
-    assert Runtime.config_default_effort(Path.join(c.root, "missing")) == nil
+    File.write!(Path.join(home, "config.toml"), "[provider]\ndefault_provider = \"claude\"\ndefault_model = \"claude-sonnet-5-5\"\nanthropic_reasoning_effort = \"low\"\n")
     {_, rt} = start(c)
-    Runtime.handle(rt, spawn_cmd("de1", %{"spawn" => nil, "model" => "anthropic/claude-opus-5", "thinking" => "xhigh"}))
+    Runtime.handle(rt, spawn_cmd("de1", %{"spawn" => nil}))
     Runtime.handle(rt, spawn_cmd("de2", %{"spawn" => nil, "parent" => "de1"}))
+    assert_receive {:pub, "de1", "t1", %{"type" => "session.status", "payload" => %{"model" => "claude/claude-sonnet-5-5", "thinking" => "high"}}}
+    assert_receive {:fake, {:request, "de1", %{req: "set_reasoning_effort", effort: "high"}}}, 2_000
     assert_receive {:pub, "de2", "t1", %{"type" => "session.status", "payload" => %{"model" => "claude/claude-sonnet-5-5", "thinking" => "high"}}}
     assert_receive {:fake, {:request, "de2", %{req: "set_reasoning_effort", effort: "high"}}}, 2_000
+    refute_receive {:fake, {:request, _, %{req: "set_reasoning_effort", effort: "low"}}}, 100
+  end
+
+  test "an Opus 5.5 spawn without thinking sends medium, not the low jcode runs by default", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("op1", %{"spawn" => nil, "model" => "anthropic/claude-opus-5-5"}))
+    assert_receive {:pub, "op1", "t1", %{"type" => "session.status", "payload" => %{"thinking" => "medium"}}}
+    assert_receive {:fake, {:request, "op1", %{req: "set_reasoning_effort", effort: "medium"}}}, 2_000
+  end
+
+  test "an explicit spawn effort is the effort the session plans and sends", c do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("ef1", %{"model" => "anthropic/claude-haiku-5-5", "spawn" => %{"task" => "do it", "done_when" => "done", "effort" => "medium"}}))
+    assert_receive {:pub, "ef1", "t1", %{"type" => "session.status", "payload" => %{"thinking" => "medium"}}}
+    assert_receive {:fake, {:request, "ef1", %{req: "set_reasoning_effort", effort: "medium"}}}, 2_000
   end
 
   test "a child spawned without a model gets the default, not its parent's model", c do
@@ -299,12 +314,13 @@ defmodule Polianka.Edge.RuntimeTest do
     assert File.read!(cfg) == "anthropic_reasoning_effort = \"low\"\n"
   end
 
-  test "the planned effort maps minimal to low, off to none and a missing thinking to no effort" do
+  test "the planned effort maps minimal to low, off to none, and a missing thinking to the table" do
     assert Runtime.launch_effort(%{"thinking" => "high"}) == "high"
     assert Runtime.launch_effort(%{"thinking" => "minimal"}) == "low"
     assert Runtime.launch_effort(%{"thinking" => "off"}) == "none"
-    assert Runtime.launch_effort(%{"thinking" => ""}) == nil
-    assert Runtime.launch_effort(%{}) == nil
+    assert Runtime.launch_effort(%{"thinking" => ""}) == "xhigh"
+    assert Runtime.launch_effort(%{"thinking" => "", "model" => "claude/claude-opus-5-5"}) == "medium"
+    assert Runtime.launch_effort(%{}) == "xhigh"
   end
 
   test "a model switch for a session that is not running is recorded for its next start and shown at once", c do
