@@ -71,7 +71,17 @@ defmodule PoliankaWeb.SessionLiveTest do
     :persistent_term.put(:sl_test_pid, self())
     :persistent_term.put({StubRead, :status}, "idle")
     :persistent_term.put({StubRead, :extra}, [])
+    end_live_text("n1")
     {:ok, conn: build_conn() |> Plug.Test.init_test_session(%{"user" => "lili"})}
+  end
+
+  # LiveText is one global server. A page that streamed deltas leaves its text in the table for a grace
+  # period after it exits, and the next page for the node would replay it, so its first chunk (offset 0)
+  # would look already shown and be dropped. turn_done ends that stream; :sys.get_state waits for it.
+  defp end_live_text(nid) do
+    Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> nid, {:stream, nid, %{"ev" => "turn_done"}})
+    if srv = Process.whereis(PoliankaWeb.SessionLive.LiveText), do: :sys.get_state(srv)
+    :ok
   end
 
   test "needs a login" do
