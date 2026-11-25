@@ -11,7 +11,7 @@ defmodule Polianka.MixProject do
       deps: deps(),
       # standalone scripts under test/ (run by hand), not test files
       test_ignore_filters: [&String.ends_with?(&1, "/boot_trace.exs"), &String.contains?(&1, "/support/"), &String.ends_with?(&1, "/boot/cold_start.exs")],
-      aliases: [test: &test_alias/1],
+      aliases: [test: &test_alias/1, lint: &lint_alias/1],
       releases: [
         polianka: [include_executables_for: [:unix], strip_beams: false]
       ]
@@ -23,7 +23,7 @@ defmodule Polianka.MixProject do
   end
 
   def cli do
-    [preferred_envs: [test: :test]]
+    [preferred_envs: [test: :test, lint: :test]]
   end
 
   defp elixirc_paths(:test), do: ["lib", "test/support"]
@@ -55,6 +55,20 @@ defmodule Polianka.MixProject do
     end
   end
 
+  # `mix lint`: the land check. `format --check-formatted` joins once the tree is formatted.
+  # credo diff compares with the merge base of main, so it only reports issues in changed code.
+  defp lint_alias(_args) do
+    for {task, args} <- [
+          {"credo", ["diff", "--from-git-merge-base", "main", "--strict"]},
+          {"lint.size", ["--since", "main"]},
+          {"lint.boundary", []},
+          {"lint.comments", ["--since", "main"]},
+          {"polianka.lint", []}
+        ] do
+      Mix.Task.run(task, args)
+    end
+  end
+
   defp deps do
     [
       {:exqlite, "~> 0.27"},
@@ -69,6 +83,7 @@ defmodule Polianka.MixProject do
       {:stream_data, "~> 1.1", only: :test},
       {:mox, "~> 1.2", only: :test},
       {:sobelow, "~> 0.13", only: [:dev, :test], runtime: false},
+      {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:nimble_options, "~> 1.1"},
       {:muontrap, "~> 1.5"},
       {:argon2_elixir, "~> 4.1"}
