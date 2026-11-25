@@ -10,5 +10,6 @@ mix compile --force --warnings-as-errors
 
 # Tests tagged @tag :known_failure are pre-existing failures; each tag has a
 # reason comment above it. They run in plain `mix test` but do not gate CI.
+# The suite runs in CI_PARTITIONS parallel BEAMs (default 8); one BEAM takes 10+ minutes.
 echo "== test, warnings as errors (known_failure excluded)"
-mix test --warnings-as-errors --exclude known_failure
+scripts/test_partitioned.sh "${CI_PARTITIONS:-8}" --warnings-as-errors --exclude known_failure
