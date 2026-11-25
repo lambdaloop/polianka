@@ -201,6 +201,7 @@ defmodule Polianka.Config.Schema do
 
   defp declared_5 do
     [
+    key(:latency_probe, :bool, true, :features, [:global, :user], "stamp each event's trip through the pipeline for the latency probe"),
     key(:runtime_dir, :path, nil, :paths, [:global, :user], "socket dir of the local adapters"),
     key(:access_announce, :any, {Polianka.Edge.Runtime.HostDeps, :emit, []}, :seams, [:test], "mfa that announces access changes"),
     key(:selftest_notify, :any, {Polianka.Edge.Runtime.HostDeps, :manager_line, []}, :seams, [:test], "mfa that reports sandbox self-test results")

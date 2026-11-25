@@ -26,7 +26,7 @@ defmodule Polianka.Latency do
     :ok
   end
 
-  def enabled?, do: Application.get_env(:polianka, :latency_probe, true) and :ets.whereis(@tab) != :undefined
+  def enabled?, do: Polianka.Config.get(:latency_probe) and :ets.whereis(@tab) != :undefined
 
   @doc "Stamp the start of an event's trip."
   def start(id) when is_binary(id) do
