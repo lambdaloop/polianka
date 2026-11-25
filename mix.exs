@@ -59,7 +59,8 @@ defmodule Polianka.MixProject do
   # credo diff compares with the merge base of main, so it only reports issues in changed code.
   defp lint_alias(_args) do
     for {task, args} <- [
-          {"credo", ["diff", "--from-git-merge-base", "main", "--strict"]},
+          # DuplicatedCode is global and reports old pairs as new in diff mode, so it stays out of the gate
+          {"credo", ["diff", "--from-git-merge-base", "main", "--strict", "--ignore-checks", "DuplicatedCode"]},
           {"lint.size", ["--since", "main"]},
           {"lint.boundary", []},
           {"lint.comments", ["--since", "main"]},
