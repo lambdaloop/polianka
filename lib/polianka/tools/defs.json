@@ -933,7 +933,7 @@
   {
    "name": "hub_access_request",
    "label": "Request access",
-   "description": "Ask Lili for more access in ONE call: add {write, data_write, commit, network, jobs} (everything you need, as one card), why. If the request fits inside the topic's access (hub_request_topic_access), your manager answers it and Lili sees one muted line; otherwise Lili decides. To get a recurring upload / publish / delete allowed, propose a standing grant instead of asking in chat: add {upload:{hosts:[\"api.example.org\"]}} | {publish:{remotes:[\"origin\"]}} | {data_delete:{paths:[\"/nrs/x/y/**\"]}} → one card with a single [Allow] (this topic, 24 h). Only she decides; end your turn unless meanwhile.",
+   "description": "Ask Lili for more access in ONE call: add {write, data_write, commit, network, jobs} (everything you need, as one card), why. If the request fits inside the topic's access (hub_request_topic_access), your manager answers it and Lili sees one muted line; otherwise Lili decides. To get a recurring upload / publish / delete allowed, propose a standing grant instead of asking in chat: add {upload:{hosts:[\"api.example.org\"]}} | {publish:{remotes:[\"origin\"]}} | {data_delete:{paths:[\"/nrs/x/y/**\"]}} → one card with a single [Allow] (this topic, until revoked). Only she decides; end your turn unless meanwhile.",
    "parameters": {
     "type": "object",
     "properties": {
