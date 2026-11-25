@@ -90,7 +90,7 @@ defmodule Polianka.Growth do
       _ -> nil
     end
   rescue
-    _ -> nil
+    _e -> nil
   end
 
   @doc "Measure `targets` (`%{name => path}`), append to `file`, return the report."
@@ -135,8 +135,8 @@ defmodule Polianka.Growth do
     {:noreply, %{st | task: nil}}
   end
 
-  def handle_info({:DOWN, _, _, _, why}, st) do
-    Logger.warning("growth sample failed: #{inspect(why)}")
+  def handle_info({:DOWN, _, _, _, reason}, st) do
+    Logger.warning("growth sample failed: #{inspect(reason)}")
     {:noreply, %{st | task: nil}}
   end
 
