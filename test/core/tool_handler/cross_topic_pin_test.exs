@@ -20,6 +20,10 @@ defmodule Polianka.Core.ToolHandler.CrossTopicPinTest do
     Application.put_env(:polianka, :resume_ack_ms, 300)
     on_exit(fn -> Application.delete_env(:polianka, :edge_core); Application.delete_env(:polianka, :resume_ack_ms) end)
     proj = Enum.reduce([{@ta, @ra}, {@tb, @rb}], Polianka.Projection.new(), fn {t, r}, p -> Polianka.Projection.apply(p, hello(t, r)) end)
+    # a session of topic A whose parent is the root of topic B (a moved session keeps its parent id)
+    moved = %{"id" => "moved_ev", "seq" => 0, "rowid" => 0, "type" => "session.spawned", "topic" => @ta, "ts" => "2024-11-20T00:00:01Z",
+              "received_at" => "2024-11-20T00:00:01Z", "payload" => %{"session" => %{"id" => "s_moved", "name" => "moved", "parent" => @rb, "topic" => @ta}}}
+    proj = Polianka.Projection.apply(proj, moved)
     {:ok, h} = ToolHandler.start_link(name: nil, store: store, topic: @ta, projection: proj)
     me = self()
     pid = spawn(fn -> fwd(me) end)
@@ -62,5 +66,21 @@ defmodule Polianka.Core.ToolHandler.CrossTopicPinTest do
     b = call(h, 4, @tb, "ledger_append", %{"type" => "decision", "text" => text}, @rb)
     assert b["ok"], inspect(b)
     refute (b["text"] || "") == (a["text"] || ""), "duplicate of another topic's entry should differ from a fresh append"
+  end
+
+  test "hub_kill by a topic's root stops a session of another topic", %{h: h} do
+    assert call(h, 5, @tb, "hub_spawn", %{"task" => "x", "name" => "kid2"}, @rb)["ok"]
+    assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
+    kid = "s_" <> String.downcase(req(5))
+    r = call(h, 6, @ta, "hub_kill", %{"id" => kid}, @ra)
+    assert r["ok"], inspect(r)
+    assert_receive {:pushed, %{"cmd" => %{"op" => "kill", "session" => ^kid}}}
+  end
+
+  test "contact_parent reaches a parent that lives in another topic", %{h: h} do
+    r = call(h, 8, @ta, "contact_parent", %{"message" => "hello", "reason" => "message"}, "s_moved")
+    assert r["ok"], inspect(r)
+    assert r["details"]["to"] == @rb
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @rb}}}
   end
 end
