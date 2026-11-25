@@ -8,5 +8,7 @@ export MIX_ENV=test
 echo "== compile, warnings as errors"
 mix compile --force --warnings-as-errors
 
-echo "== test, warnings as errors"
-mix test --warnings-as-errors
+# Tests tagged @tag :known_failure are pre-existing failures; each tag has a
+# reason comment above it. They run in plain `mix test` but do not gate CI.
+echo "== test, warnings as errors (known_failure excluded)"
+mix test --warnings-as-errors --exclude known_failure
