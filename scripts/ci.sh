@@ -14,8 +14,8 @@ mix polianka.state_shapes
 echo "== xref cycles (new ones only) and unused lock entries"
 scripts/xref_gate.sh
 
-echo "== sobelow (findings baselined in .sobelow-skips; any new finding fails)"
-mix sobelow --skip --exit Low
+echo "== sobelow (findings baselined in scripts/sobelow_baseline.txt; any new finding fails)"
+mix sobelow --format json --threshold low | elixir scripts/sobelow_gate.exs
 
 echo "== function components without attr (count must not grow)"
 elixir scripts/attr_count.exs
