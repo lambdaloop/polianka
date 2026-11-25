@@ -103,6 +103,18 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
     assert log =~ "slow call: rpc/abort"
   end
 
+  test "every runtime callback runs in a telemetry span tagged with its message", %{tmp_dir: dir} do
+    me = self()
+    id = "span-#{System.unique_integer([:positive])}"
+    :telemetry.attach(id, [:polianka, :edge, :runtime, :msg, :stop], fn _e, m, meta, _ -> send(me, {:span, meta.tag, m.duration}) end, nil)
+    on_exit(fn -> :telemetry.detach(id) end)
+    rt = start_rt(dir, unique(), [])
+    Runtime.handle(rt, spawn_op("h1", "t1", "worker"))
+    assert_receive {:span, "call:cmd:spawn", d} when is_integer(d), 2_000
+    Runtime.sessions(rt)
+    assert_receive {:span, "call:sessions", _}, 2_000
+  end
+
   test "an owner scope read answers within the watch budget while its session server is slow", %{tmp_dir: dir} do
     rt = start_rt(dir, unique(), [])
     Runtime.handle(rt, spawn_op("h1", "t1", "worker"))

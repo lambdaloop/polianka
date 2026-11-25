@@ -9,6 +9,7 @@ defmodule Polianka.SlowLog do
   | `[:polianka, :store, :commit]` | `us` | 500 ms |
   | `[:polianka, :git]` | `ms` | 2 s |
   | `[:polianka, :turn_call]` (Session.Server calls on the turn path) | `ms` | 1 s |
+  | `[:polianka, :edge, :runtime, :msg, :stop]` (every Edge.Runtime callback, tagged `call:cmd/spawn`) | `duration` | 1 s |
   | `[:polianka, :topic, :rows]` (Topic.Server `{:rows, _}` handle_call) | `ms` | 50 ms |
   | `[:polianka, :page_read, :stop]` (`Pages.read` / `Data.read` spans) | `duration` | 200 ms |
   | `[:phoenix, :live_view, :mount, :stop]` | `duration` | 200 ms |
@@ -32,7 +33,7 @@ defmodule Polianka.SlowLog do
   use GenServer
   require Logger
 
-  @kinds [:gate, :commit, :git, :turn_call, :topic_rows, :page_read, :lv_mount, :lv_event, :lc_event]
+  @kinds [:gate, :commit, :git, :turn_call, :topic_rows, :page_read, :lv_mount, :lv_event, :lc_event, :runtime_msg]
   @events %{
     [:polianka, :guard, :gate] => :gate,
     [:polianka, :store, :commit] => :commit,
@@ -40,12 +41,13 @@ defmodule Polianka.SlowLog do
     [:polianka, :turn_call] => :turn_call,
     [:polianka, :topic, :rows] => :topic_rows,
     [:polianka, :page_read, :stop] => :page_read,
+    [:polianka, :edge, :runtime, :msg, :stop] => :runtime_msg,
     [:phoenix, :live_view, :mount, :stop] => :lv_mount,
     [:phoenix, :live_view, :handle_event, :stop] => :lv_event,
     [:phoenix, :live_component, :handle_event, :stop] => :lc_event
   }
   @thresholds %{gate: 50, commit: 500, git: 2_000, turn_call: 1_000, topic_rows: 50, page_read: 200,
-                lv_mount: 200, lv_event: 200, lc_event: 200}
+                lv_mount: 200, lv_event: 200, lc_event: 200, runtime_msg: 1_000}
   @max_bytes 5 * 1024 * 1024
   @keep 2
 
