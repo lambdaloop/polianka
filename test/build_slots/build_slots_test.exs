@@ -21,7 +21,7 @@ defmodule Polianka.BuildSlotsTest do
       end
 
     start_supervised!({BuildSlots, cache_dir: Path.join(root, "cache"), k: 2})
-    on_exit(fn -> File.rm_rf!(root) end)
+    on_exit(fn -> File.rm_rf(root) end)
     {:ok, repo: repo, shas: shas, root: root}
   end
 

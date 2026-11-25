@@ -52,7 +52,7 @@ defmodule Polianka.AdoptTest do
         publish: fn sid, topic, ev -> send(me, {:pub, sid, topic, ev}) end})
     on_exit(fn ->
       for p <- Process.get(:procs, []), do: System.cmd("kill", ["-KILL", Integer.to_string(p)], stderr_to_stdout: true)
-      File.rm_rf!(dir)
+      File.rm_rf(dir)
     end)
     %{reg: reg, dir: dir, folder: folder, slug: slug, state: state, home: home, child_home: child_home, wt: wt, rt: rt}
   end

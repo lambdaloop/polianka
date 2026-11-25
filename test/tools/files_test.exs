@@ -8,7 +8,7 @@ defmodule Polianka.Tools.FilesTest do
   setup do
     dir = Path.join(System.tmp_dir!(), "files_test_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
-    on_exit(fn -> File.rm_rf!(dir) end)
+    on_exit(fn -> File.rm_rf(dir) end)
     me = self()
     n = :counters.new(1, [])
 
@@ -153,7 +153,7 @@ defmodule Polianka.Tools.FilesTest do
   test "H2: hub_studio, hub_fix diff_path and register_tasks path stay inside the session's folders", %{ctx: ctx, dir: dir} do
     out = Path.join(System.tmp_dir!(), "files_out_#{System.unique_integer([:positive])}")
     File.mkdir_p!(out)
-    on_exit(fn -> File.rm_rf!(out) end)
+    on_exit(fn -> File.rm_rf(out) end)
     secret = Path.join(out, "id_rsa")
     File.write!(secret, "SECRET\n")
     File.ln_s!(secret, Path.join(dir, "link.md"))

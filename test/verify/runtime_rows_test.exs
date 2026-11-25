@@ -17,7 +17,7 @@ defmodule Polianka.Verify.RuntimeRowsTest do
     for {name, spec} <- [{Polianka.Tasks, {Task.Supervisor, name: Polianka.Tasks}}], Process.whereis(name) == nil,
         do: start_supervised!(spec)
     root = Path.join(System.tmp_dir!(), "pe-runtime-#{System.unique_integer([:positive])}")
-    on_exit(fn -> File.rm_rf!(root) end)
+    on_exit(fn -> File.rm_rf(root) end)
     me = self()
     :persistent_term.put({FakeSession, :test}, me)
     opts = [

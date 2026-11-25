@@ -27,7 +27,7 @@ defmodule Polianka.Worktrees.SpawnBenchTest do
 
     on_exit(fn ->
       System.cmd("git", ["worktree", "prune"], cd: clone)
-      File.rm_rf!(run)
+      File.rm_rf(run)
       System.cmd("git", ["worktree", "prune"], cd: clone)
     end)
 

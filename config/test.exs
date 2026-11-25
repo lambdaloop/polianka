@@ -3,14 +3,15 @@ config :logger, level: :warning
 
 config :polianka, spike_metrics: true
 
+# The OS pid keeps `mix test --partitions N` (several BEAMs started in the same ms) apart.
 # Tests that start the core role never touch var/data (a live release may use it).
-config :polianka, data_dir: Path.join(System.tmp_dir!(), "pe-test-data-#{System.os_time(:millisecond)}")
+config :polianka, data_dir: Path.join(System.tmp_dir!(), "pe-test-data-#{System.pid()}-#{System.os_time(:millisecond)}")
 
 # reconnect backoff in tests: 1 ms base instead of 250 ms
 config :polianka, :session_backoff_base_ms, 1
 
 # local.json socket (pi adapters) in a private tmp dir
-config :polianka, :runtime_dir, Path.join(System.tmp_dir!(), "pe-test-run-#{System.os_time(:millisecond)}")
+config :polianka, :runtime_dir, Path.join(System.tmp_dir!(), "pe-test-run-#{System.pid()}-#{System.os_time(:millisecond)}")
 
 config :polianka, warm_topics: false,
   search: false,

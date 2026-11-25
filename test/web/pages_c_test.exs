@@ -59,7 +59,7 @@ defmodule PoliankaWeb.PagesCTest do
       for {k, _} <- envs, do: Application.delete_env(:polianka, k)
       Application.delete_env(:polianka, :pages_c_events)
       if old, do: Application.put_env(:polianka, :data_dir, old)
-      File.rm_rf!(dir)
+      File.rm_rf(dir)
     end)
 
     {:ok, conn: build_conn()}

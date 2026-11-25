@@ -16,7 +16,7 @@ defmodule Polianka.WorktreesTest do
     git!(repo, ~w(commit -q -m init))
 
     start_supervised!(Worktrees)
-    on_exit(fn -> File.rm_rf!(root) end)
+    on_exit(fn -> File.rm_rf(root) end)
     {:ok, root: root, repo: repo}
   end
 

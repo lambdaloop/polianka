@@ -18,7 +18,7 @@ defmodule Polianka.Actions.RunnerPathTest do
     home = Path.join(System.tmp_dir!(), "rp-#{System.unique_integer([:positive])}")
     for v <- ~w(v9.1.0 v25.9.0 v18.2.0), do: File.mkdir_p!(Path.join(home, ".nvm/versions/node/#{v}/bin"))
     assert Runner.fallback_path(home) |> String.split(":") |> hd() =~ "v25.9.0"
-    File.rm_rf!(home)
+    File.rm_rf(home)
   end
 
   test "npm resolves on the action PATH when node is installed for the user" do

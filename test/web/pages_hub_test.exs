@@ -63,7 +63,7 @@ defmodule PoliankaWeb.PagesHubTest do
       if old, do: Application.put_env(:polianka, :data_dir, old), else: Application.delete_env(:polianka, :data_dir)
       Application.delete_env(:polianka, :web_read)
       Application.delete_env(:polianka, :web_actions)
-      File.rm_rf!(dir)
+      File.rm_rf(dir)
     end)
 
     {:ok, conn: build_conn()}

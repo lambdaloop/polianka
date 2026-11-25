@@ -8,7 +8,7 @@ defmodule Polianka.EventStoreBenchTest do
 
   test "single-event appends vs batches of 50 vs 50 concurrent appenders" do
     dir = Path.expand("../../var/bench_l1a", __DIR__)
-    File.rm_rf!(dir)
+    File.rm_rf(dir)
     {:ok, s} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil)
     ev = fn i -> %{"type" => "bench.x", "payload" => %{"i" => i, "pad" => String.duplicate("x", 200)}} end
     n = 1_000
