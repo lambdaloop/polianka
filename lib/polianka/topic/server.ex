@@ -193,6 +193,7 @@ defmodule Polianka.Topic.Server do
 
   defp fold(ev, st) do
     cache_clear()
+    Polianka.Core.Indexes.note(st.topic, [ev])
     st = %{st | proj: st.proj_mod.apply(st.proj, ev), seq: max(st.seq, ev["seq"] || st.seq)}
 
     case ev do

@@ -768,6 +768,7 @@ defmodule Polianka.Core.ToolHandler do
         st
       else
         ev = ev |> Map.put("topic", topic) |> Map.put("seq", seq) |> Map.put_new("received_at", ev["ts"])
+        Polianka.Core.Indexes.note(topic, [ev])
         %{st | proj: Projection.apply(st.proj, ev), applied: MapSet.put(st.applied, ev["id"]), since_ckpt: st.since_ckpt + 1}
       end
     end)
