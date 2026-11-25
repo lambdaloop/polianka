@@ -291,6 +291,66 @@ defmodule PoliankaWeb.SessionLiveTest do
     refute has_element?(lv, ".pend")
   end
 
+  test "a steer whose row lands before a reply and a note row shows as one bubble", %{conn: conn} do
+    on_exit(fn -> for k <- [:cmds, :extra], do: :persistent_term.erase({StubRead, k}) end)
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> form("#composer-n1", %{"text" => "steer me"}) |> render_submit(%{"as" => "send", "idem" => "k-s"})
+    assert_receive {:act, :send, "n1", "steer me", _}
+    :persistent_term.put({StubRead, :cmds}, [%{"id" => "c1", "idem_key" => "k-s", "status" => "ok"}])
+    send(lv.pid, {:pend_check, "n1", "k-s"})
+    now = DateTime.utc_now() |> DateTime.to_iso8601()
+    user = %{entry_id: "11", kind: "user", text: "steer me", ts: now}
+    :persistent_term.put({StubRead, :extra}, [user])
+    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    assert has_element?(lv, "#e-pend-k-s.entry.user")
+    # the agent's reply and an edit note row land after the steer
+    reply = %{entry_id: "12", kind: "assistant_text", text: "ok", ts: now}
+    note = %{entry_id: "13", kind: "tool_result", text: "", ts: now, body: %{tool: %{name: "edit", call_id: "e1"}}}
+    :persistent_term.put({StubRead, :extra}, [user, reply, note])
+    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    html = render(lv)
+    assert length(Regex.scan(~r/steer me/, html)) == 1
+    refute has_element?(lv, "#e-11")
+  end
+
+  test "a steer row that lands after the reply and note shows once, at its own place", %{conn: conn} do
+    on_exit(fn -> for k <- [:cmds, :extra], do: :persistent_term.erase({StubRead, k}) end)
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> form("#composer-n1", %{"text" => "steer late"}) |> render_submit(%{"as" => "send", "idem" => "k-l"})
+    assert_receive {:act, :send, "n1", "steer late", _}
+    :persistent_term.put({StubRead, :cmds}, [%{"id" => "c2", "idem_key" => "k-l", "status" => "ok"}])
+    now = DateTime.utc_now() |> DateTime.to_iso8601()
+    reply = %{entry_id: "22", ord: 22, kind: "assistant_text", text: "reply to it", ts: now}
+    note = %{entry_id: "23", ord: 23, kind: "tool_result", text: "", ts: now, body: %{tool: %{name: "edit", call_id: "e2"}}}
+    :persistent_term.put({StubRead, :extra}, [reply, note])
+    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    user = %{entry_id: "21", ord: 21, kind: "user", text: "steer late", ts: now}
+    :persistent_term.put({StubRead, :extra}, [user, reply, note])
+    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    html = render(lv)
+    assert length(Regex.scan(~r/steer late/, html)) == 1
+    refute has_element?(lv, "#e-21")
+  end
+
+  test "a steer marked delivered, then a reply, then its row landing late shows once", %{conn: conn} do
+    on_exit(fn -> for k <- [:cmds, :extra], do: :persistent_term.erase({StubRead, k}) end)
+    {:ok, lv, _} = live(conn, "/n/n1")
+    lv |> form("#composer-n1", %{"text" => "steer dl"}) |> render_submit(%{"as" => "send", "idem" => "k-d"})
+    assert_receive {:act, :send, "n1", "steer dl", _}
+    send(lv.pid, {:events, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "steer"}}]})
+    now = DateTime.utc_now() |> DateTime.to_iso8601()
+    reply = %{entry_id: "32", ord: 32, kind: "assistant_text", text: "reply dl", ts: now}
+    note = %{entry_id: "33", ord: 33, kind: "tool_result", text: "", ts: now, body: %{tool: %{name: "edit", call_id: "e3"}}}
+    :persistent_term.put({StubRead, :extra}, [reply, note])
+    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    user = %{entry_id: "31", ord: 31, kind: "user", text: "steer dl", ts: now}
+    :persistent_term.put({StubRead, :extra}, [user, reply, note])
+    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    html = render(lv)
+    assert length(Regex.scan(~r/steer dl/, html)) == 1
+    refute has_element?(lv, "#e-31")
+  end
+
   test "a failed send tells the browser so the optimistic echo can be rolled back", %{conn: conn} do
     {:ok, lv, _} = live(conn, "/n/n1")
     lv |> form("#composer-n1", %{"text" => "boom"}) |> render_submit(%{"as" => "send", "idem" => "k-f"})
