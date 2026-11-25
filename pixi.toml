@@ -9,6 +9,9 @@ elixir = "*"
 sqlite = "*"
 git = "*"
 
+[tasks]
+ci = "bash scripts/ci.sh"
+
 # Playwright for the browser check scripts (scripts/*_check.sh, broken_images, web_checks, ...).
 # Setup: pixi install -e web && pixi run -e web playwright-install
 [feature.web.dependencies]
