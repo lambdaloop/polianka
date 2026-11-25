@@ -221,21 +221,40 @@ defmodule Polianka.Edge.Runtime do
     {:noreply, st}
   end
 
+  # every callback runs inside a telemetry span (SlowLog records any over 1 s, tagged by message)
   @impl true
-  def handle_call(:sessions, _f, st), do: {:reply, st.sessions, st}
-  def handle_call({:root, topic}, _f, st), do: {:reply, st.roots[topic], st}
+  def handle_call(msg, from, st), do: span(:call, msg, fn -> do_call(msg, from, st) end)
 
-  def handle_call({:cmd, cmd}, _f, st) when is_map(cmd) do
+  @impl true
+  def handle_cast(msg, st), do: span(:cast, msg, fn -> do_cast(msg, st) end)
+
+  @impl true
+  def handle_info(msg, st), do: span(:info, msg, fn -> do_info(msg, st) end)
+
+  defp span(kind, msg, fun) do
+    tag = msg_tag(kind, msg)
+    :telemetry.span([:polianka, :edge, :runtime, :msg], %{kind: kind, tag: tag}, fn -> {fun.(), %{kind: kind, tag: tag}} end)
+  end
+
+  defp msg_tag(kind, {op, %{} = cmd}) when op in [:cmd, :cmd_async], do: "#{kind}:#{op}:#{cmd_label(cmd)}"
+  defp msg_tag(kind, msg) when is_tuple(msg) and tuple_size(msg) > 0 and is_atom(elem(msg, 0)), do: "#{kind}:#{elem(msg, 0)}"
+  defp msg_tag(kind, msg) when is_atom(msg), do: "#{kind}:#{msg}"
+  defp msg_tag(kind, _), do: "#{kind}:other"
+
+  defp do_call(:sessions, _f, st), do: {:reply, st.sessions, st}
+  defp do_call({:root, topic}, _f, st), do: {:reply, st.roots[topic], st}
+
+  defp do_call({:cmd, cmd}, _f, st) when is_map(cmd) do
     {reply, st} = timed(cmd_label(cmd), cmd_caller(cmd), fn -> apply_guarded(cmd, st) end)
     inflight(st.mirror, cmd, :dec)
     {:reply, reply, mirror_base(st)}
   end
 
-  def handle_call({:cmd, _}, _f, st), do: {:reply, err("bad command"), st}
+  defp do_call({:cmd, _}, _f, st), do: {:reply, err("bad command"), st}
 
-  def handle_call({:start_view, sid}, _f, st), do: {:reply, {mod(st), get_in(st.sessions, [sid, "status"])}, st}
+  defp do_call({:start_view, sid}, _f, st), do: {:reply, {mod(st), get_in(st.sessions, [sid, "status"])}, st}
 
-  def handle_call({:studio_checkpoint, sid}, _f, st) do
+  defp do_call({:studio_checkpoint, sid}, _f, st) do
     case studio_cwd(st, sid) do
       cwd when is_binary(cwd) -> {:reply, {:snap, cwd}, update(st, sid, %{"studio_open" => "pending"})}
       _ -> {:reply, :none, st}
@@ -243,7 +262,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # a synchronous rpc (model catalog, model / thinking switch) runs in the caller: the session to ask
-  def handle_call({:live_session, cmd}, _f, st) do
+  defp do_call({:live_session, cmd}, _f, st) do
     sid = sid(cmd)
     reply =
       case st.sessions[sid] do
@@ -258,7 +277,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # a switch the picker sent to a live session, once jcode accepted it: the session keeps the level it runs
-  def handle_call({:stored_choice, sid, choice, origin}, _f, st) do
+  defp do_call({:stored_choice, sid, choice, origin}, _f, st) do
     case st.sessions[sid] do
       nil ->
         {:reply, :ok, st}
@@ -271,7 +290,7 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  def handle_call({:host_who, sid}, _f, st) do
+  defp do_call({:host_who, sid}, _f, st) do
     reply =
       case st.sessions[sid] do
         nil -> nil
@@ -282,14 +301,14 @@ defmodule Polianka.Edge.Runtime do
     {:reply, reply, st}
   end
 
-  def handle_call({:host_wake, owner, text}, _f, st) do
+  defp do_call({:host_wake, owner, text}, _f, st) do
     cond do
       live?(st, owner) and held?(st, owner) -> {:reply, :delivered, hold_input(st, owner, text, true)}
       true -> host_wake(st, owner, text)
     end
   end
 
-  def handle_call({:host_owner, o}, _f, st) do
+  defp do_call({:host_owner, o}, _f, st) do
     reply =
       case st.sessions[o] do
         %{"status" => s, "parent" => p} when s not in @live and is_binary(p) ->
@@ -302,7 +321,7 @@ defmodule Polianka.Edge.Runtime do
   # J29 (TS jcode-host deliver): a root-injected custom message, deduped by msg_id; triggerTurn false
   # goes in without a reply (jcode send_message no_reply), else it joins the turn or starts one.
   # The hub gets a custom transcript entry (c_<msg_id>) and an input.delivered ack.
-  def handle_call({:custom_deliver, sid, f}, _f, st) do
+  defp do_call({:custom_deliver, sid, f}, _f, st) do
     s = st.sessions[sid]
     id = to_string(f["msg_id"] || "m_#{System.unique_integer([:positive])}")
     seen = (s && s["custom_seen"]) || []
@@ -322,16 +341,16 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  def handle_call({:host_cwd, o}, _f, st), do: {:reply, get_in(st.sessions, [o, "cwd"]), st}
+  defp do_call({:host_cwd, o}, _f, st), do: {:reply, get_in(st.sessions, [o, "cwd"]), st}
 
   # watch checks and log reads for session `o` (bug review HIGH/MED): its sandbox input (nil when it
   # runs unsandboxed) and the folders it may read; nil when unknown or the sandbox can't be resolved
-  def handle_call({:host_scope, o}, _f, st), do: {:reply, host_scope(st, o), st}
-  def handle_call({:hosts, topic}, _f, st), do: {:reply, st.hosts[topic], st}
+  defp do_call({:host_scope, o}, _f, st), do: {:reply, host_scope(st, o), st}
+  defp do_call({:hosts, topic}, _f, st), do: {:reply, st.hosts[topic], st}
 
   # C12 (TS children.ts registerProcess): a process node under `parent`; a stopped one with the
   # same name+parent is reused (working, "starting") instead of a new node
-  def handle_call({:register_process, spec}, _f, st) do
+  defp do_call({:register_process, spec}, _f, st) do
     parent = spec["parent"]
     prev = Enum.find(Map.values(st.sessions), &(&1["kind"] == "process" and &1["name"] == spec["name"] and &1["parent"] == parent))
     case prev do
@@ -354,7 +373,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # C12 (TS children.ts processStatus)
-  def handle_call({:process_status, sid, status, detail, proc}, _f, st) do
+  defp do_call({:process_status, sid, status, detail, proc}, _f, st) do
     case st.sessions[sid] do
       %{"kind" => "process"} = s ->
         detail = detail && String.slice(to_string(detail), 0, 120)
@@ -368,8 +387,7 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  @impl true
-  def handle_info({:studio_turn, sid, name, t}, st) do
+  defp do_info({:studio_turn, sid, name, t}, st) do
     if s = st.sessions[sid] do
       n = length(t["files"])
       publish(st, s, "studio.turn", Map.put(t, "takeaway", "#{name}: #{n} file(s) changed +#{t["added"]} −#{t["deleted"]}"))
@@ -377,7 +395,7 @@ defmodule Polianka.Edge.Runtime do
     {:noreply, st}
   end
 
-  def handle_info({:spawned, sid, attrs}, st) do
+  defp do_info({:spawned, sid, attrs}, st) do
     # paused/stopped while it was starting: that wins over the late "live"
     attrs = if attrs["status"] == "live" and get_in(st.sessions, [sid, "status"]) in ["paused", "stopped", "complete", "archived"], do: Map.delete(attrs, "status"), else: attrs
     st = update(st, sid, attrs)
@@ -399,7 +417,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # a topic root died: start it again from its saved state (unconfirmed manager messages are re-sent)
-  def handle_info({:EXIT, pid, reason}, st) do
+  defp do_info({:EXIT, pid, reason}, st) do
     case Enum.find(st.roots, fn {_, p} -> p == pid end) do
       {topic, _} -> {:noreply, root_died(%{st | roots: Map.delete(st.roots, topic)}, topic, reason)}
 
@@ -411,22 +429,22 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  def handle_info({:restart_hosts, topic}, st),
+  defp do_info({:restart_hosts, topic}, st),
     do: {:noreply, Enum.find_value(Map.values(st.sessions), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && &1["status"] in @live && ensure_hosts(st, &1)))}
 
-  def handle_info({:restart_root, topic}, st),
+  defp do_info({:restart_root, topic}, st),
     do: {:noreply, Enum.find_value(Map.values(st.sessions), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && ensure_root(st, &1)))}
 
-  def handle_info({:access_restart, sid}, st), do: {:noreply, access_restart(st, sid)}
-  def handle_info({:access_boundary_hit, sid}, st), do: {:noreply, boundary_hit(st, sid)}
-  def handle_info({:access_restart_idle, sid}, st), do: {:noreply, idle_fallback(st, sid)}
+  defp do_info({:access_restart, sid}, st), do: {:noreply, access_restart(st, sid)}
+  defp do_info({:access_boundary_hit, sid}, st), do: {:noreply, boundary_hit(st, sid)}
+  defp do_info({:access_restart_idle, sid}, st), do: {:noreply, idle_fallback(st, sid)}
   # the relaunch of a session whose launch is still in flight waits for it (see access_restart/3)
-  def handle_info({:access_restart, sid, deadline}, st), do: {:noreply, access_restart(st, sid, deadline)}
-  def handle_info({:finalize_complete, sid}, st), do: {:noreply, finalize_pending(st, sid)}
-  def handle_info({:stop_done, sid}, st), do: {:noreply, stop_done(st, sid)}
-  def handle_info({:root_handler, kind, ask, ans}, st), do: {:noreply, apply_root_handler(st, kind, ask, ans)}
+  defp do_info({:access_restart, sid, deadline}, st), do: {:noreply, access_restart(st, sid, deadline)}
+  defp do_info({:finalize_complete, sid}, st), do: {:noreply, finalize_pending(st, sid)}
+  defp do_info({:stop_done, sid}, st), do: {:noreply, stop_done(st, sid)}
+  defp do_info({:root_handler, kind, ask, ans}, st), do: {:noreply, apply_root_handler(st, kind, ask, ans)}
 
-  def handle_info(:root_watch, st) do
+  defp do_info(:root_watch, st) do
     arm_root_watch(st.o)
     st = timed("tick root_watch", "timer", fn -> root_watch(st) end)
     st = timed("tick rehome_shared", "timer", fn -> rehome_shared(st) end)
@@ -436,7 +454,7 @@ defmodule Polianka.Edge.Runtime do
     {:noreply, mirror_base(st)}
   end
 
-  def handle_info({:resume_closed, sid}, st) do
+  defp do_info({:resume_closed, sid}, st) do
     case st.sessions[sid] do
       %{"status" => "paused", "status_reason" => "manager_close"} = s ->
         Logger.info("edge runtime: #{sid} resumes (its manager reopened)")
@@ -448,12 +466,12 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  def handle_info(:flush_sessions, st), do: {:noreply, flush_sessions(%{st | flush_ref: nil})}
-  def handle_info({:root_looks, looks}, st), do: {:noreply, apply_root_looks(st, looks)}
-  def handle_info({:rehome_looks, looks}, st), do: {:noreply, apply_rehome_looks(st, looks)}
+  defp do_info(:flush_sessions, st), do: {:noreply, flush_sessions(%{st | flush_ref: nil})}
+  defp do_info({:root_looks, looks}, st), do: {:noreply, apply_root_looks(st, looks)}
+  defp do_info({:rehome_looks, looks}, st), do: {:noreply, apply_rehome_looks(st, looks)}
 
   # the build probe of every live session (builds_watch/1): kept for relaunch_stale's dry run and health
-  def handle_info({:builds_looks, snap}, st) do
+  defp do_info({:builds_looks, snap}, st) do
     Polianka.Jcode.Builds.put(snap)
 
     {topics, st} =
@@ -463,13 +481,13 @@ defmodule Polianka.Edge.Runtime do
     {:noreply, Enum.reduce(topics, st, fn topic, acc -> queue_topic_stale(acc, topic) end)}
   end
 
-  def handle_info({:respec_done, ref}, st) do
+  defp do_info({:respec_done, ref}, st) do
     {:noreply, if(st.respec.busy == ref, do: put_in(st.respec.busy, nil), else: st)}
   end
 
   # a live child whose sandbox spec no longer matches its access (a grant, or sandbox code changed by a
   # hot load) is relaunched at its next tool call (respec_live/1)
-  def handle_info({:respec_stale, sid, why}, st) do
+  defp do_info({:respec_stale, sid, why}, st) do
     case st.sessions[sid] do
       %{"status" => "live"} = s ->
         done = st.respec.done
@@ -492,18 +510,17 @@ defmodule Polianka.Edge.Runtime do
       _ -> {:noreply, st}
     end
   end
-  def handle_info(_m, st), do: {:noreply, st}
+  defp do_info(_m, st), do: {:noreply, st}
 
   # ---- host library callbacks (Polianka.Edge.Runtime.HostDeps): never block on a hub here
-  @impl true
-  def handle_cast({:host_publish, sid, type, payload, takeaway}, st) do
+  defp do_cast({:host_publish, sid, type, payload, takeaway}, st) do
     s = st.sessions[sid] || %{"id" => sid}
     payload = if takeaway && is_map(payload), do: Map.put_new(payload, "takeaway", takeaway), else: payload
     publish(st, s, type, payload)
     {:noreply, st}
   end
 
-  def handle_cast({:host_note, sid, text, wake?}, st) do
+  defp do_cast({:host_note, sid, text, wake?}, st) do
     m = mod(st)
     if live?(st, sid) and held?(st, sid) and wake? do
       {:noreply, hold_input(st, sid, text, true)}
@@ -514,7 +531,7 @@ defmodule Polianka.Edge.Runtime do
 
   # B63/B68: an action with restart_root ended well; the topic's manager relaunches once
   # (a relaunch already pending for it absorbs this one)
-  def handle_cast({:host_relaunch_root, sid, why}, st) do
+  defp do_cast({:host_relaunch_root, sid, why}, st) do
     topic = (st.sessions[sid] || %{})["topic"]
     case is_binary(topic) && manager_of(st, topic) do
       %{"access_pending_restart" => true} -> {:noreply, st}
@@ -523,9 +540,9 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  def handle_cast({:review_settled, sid, outcome}, st), do: {:noreply, review_settled(st, sid, outcome)}
+  defp do_cast({:review_settled, sid, outcome}, st), do: {:noreply, review_settled(st, sid, outcome)}
   # C17 (TS children.ts agent_start): the session ran a turn; a lost session can no longer restart afresh
-  def handle_cast({:turn_started, sid}, st) do
+  defp do_cast({:turn_started, sid}, st) do
     case st.sessions[sid] do
       %{"first_turn_at" => t, "in_turn" => true} when is_binary(t) -> {:noreply, st}
       %{"first_turn_at" => t} when is_binary(t) -> {:noreply, update(st, sid, %{"in_turn" => true})}
@@ -535,14 +552,14 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # C29 (TS studiort.ts end): the studio turn's record + changed-files chip
-  def handle_cast({:turn_ended, sid}, st) do
+  defp do_cast({:turn_ended, sid}, st) do
     st = handoff_step(st, sid, &Polianka.Edge.Handoff.settled/1)
     st = if st.sessions[sid], do: st |> update(sid, %{"in_turn" => false}) |> drain_notes(sid), else: st
     studio_turn_ended(sid, st)
   end
 
   # the snapshot of a checkpoint asked for at the first edit; dropped when that turn already ended
-  def handle_cast({:studio_opened, sid, open}, st) do
+  defp do_cast({:studio_opened, sid, open}, st) do
     case st.sessions[sid] do
       %{"studio_open" => "pending"} -> {:noreply, update(st, sid, %{"studio_open" => open})}
       _ -> {:noreply, st}
@@ -550,7 +567,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # C39 (TS children.refreshWork): what lives only in the host (running jobs / sub-agents), kept in the registry
-  def handle_cast({:work, sid, rt}, st) do
+  defp do_cast({:work, sid, rt}, st) do
     with %{} = s <- st.sessions[sid], %{} = w <- Polianka.Tools.SessionStatus.work(s, rt) do
       {:noreply, update(st, sid, %{"work" => w})}
     else
@@ -559,14 +576,14 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # a command whose caller timed out waiting for this process (see timed_out/2)
-  def handle_cast({:cmd_async, cmd}, st) when is_map(cmd) do
+  defp do_cast({:cmd_async, cmd}, st) when is_map(cmd) do
     {_reply, st} = timed(cmd_label(cmd), cmd_caller(cmd), fn -> apply_guarded(cmd, st) end)
     inflight(st.mirror, cmd, :dec)
     {:noreply, mirror_base(st)}
   end
 
   # bookkeeping for a message the caller-side fast lane already delivered (see fast_deliver/3)
-  def handle_cast({:fast_book, sid, r, cid}, st) do
+  defp do_cast({:fast_book, sid, r, cid}, st) do
     case st.sessions[sid] do
       %{} = s -> {:noreply, input_book(st, s, r, cid)}
       _ -> {:noreply, st}
@@ -574,7 +591,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # a manager's cached view went stale: rebuild it in a task (never in this process), one at a time per topic
-  def handle_cast({:view_refresh, topic}, st) do
+  defp do_cast({:view_refresh, topic}, st) do
     root = st.roots[topic]
     if is_pid(root) and not MapSet.member?(st.view_busy, topic) do
       children = root_children(st, topic)
@@ -598,9 +615,9 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  def handle_cast({:view_done, topic}, st), do: {:noreply, %{st | view_busy: MapSet.delete(st.view_busy, topic)}}
+  defp do_cast({:view_done, topic}, st), do: {:noreply, %{st | view_busy: MapSet.delete(st.view_busy, topic)}}
 
-  def handle_cast(_m, st), do: {:noreply, st}
+  defp do_cast(_m, st), do: {:noreply, st}
 
   defp host_wake(st, owner, text) do
     if live?(st, owner) do
