@@ -111,7 +111,9 @@ defmodule Polianka.EventStoreTest do
     {:ok, _} = EventStore.append(s, "t", [ev("a.late")])
     assert {:ok, %{file: file, steps: steps}} = Task.await(task, 60_000)
     assert steps > 2
-    {:ok, db} = Exqlite.Sqlite3.open(file, mode: :readonly)
+    raw = Path.join(dir, "restored.db")
+    :ok = Polianka.EventStore.Backup.extract(file, raw)
+    {:ok, db} = Exqlite.Sqlite3.open(raw, mode: :readonly)
     {:ok, st} = Exqlite.Sqlite3.prepare(db, "SELECT count(*) FROM events")
     {:row, [n]} = Exqlite.Sqlite3.step(db, st)
     assert n in [5000, 5001]
