@@ -629,8 +629,8 @@ defmodule Polianka.Tools.Worktree do
   end
 
   @doc "Uncommitted paths (porcelain, incl. untracked) of a worktree path."
-  def dirty_files(path) do
-    case Git.run(path, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], timeout: 60_000) do
+  def dirty_files(path, timeout \\ 60_000) do
+    case Git.run(path, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], timeout: timeout) do
       {:ok, o} -> parse_porcelain(String.split(o, <<0>>), [])
       _ -> []
     end
@@ -658,15 +658,34 @@ defmodule Polianka.Tools.Worktree do
     end
   end
 
+  # hub_worktree list: one git status per present worktree, run side by side with a short cap, so
+  # one slow checkout (NFS) no longer adds its wait to every other worktree in the list.
+  @list_dirty_timeout 10_000
+  @list_concurrency 8
+
   @doc false
   def list(ctx) do
     entries = load(ctx)
     repos = entries |> Enum.map(&repo_of(ctx, &1)) |> Enum.uniq()
     present = for r <- repos, g <- git_worktrees(r), not g.prunable, into: MapSet.new(), do: real(g.path)
+    dirty = dirty_map(for w <- entries, MapSet.member?(present, real(w["path"])), do: w["path"])
     Enum.map(entries, fn w ->
       p = MapSet.member?(present, real(w["path"]))
-      Map.merge(w, %{"present" => p, "dirty" => p and dirty_files(w["path"]) != []})
+      Map.merge(w, %{"present" => p, "dirty" => p and Map.get(dirty, w["path"], false)})
     end)
+  end
+
+  @doc false
+  def dirty_map(paths) do
+    paths
+    |> Enum.uniq()
+    |> Task.async_stream(fn p -> {p, dirty_files(p, @list_dirty_timeout) != []} end,
+      max_concurrency: @list_concurrency, timeout: @list_dirty_timeout + 5_000, on_timeout: :kill_task, ordered: false)
+    |> Enum.flat_map(fn
+      {:ok, pair} -> [pair]
+      {:exit, _} -> []
+    end)
+    |> Map.new()
   end
 
   # ------------------------------------------------------------------ land / merge
