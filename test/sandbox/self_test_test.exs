@@ -102,7 +102,7 @@ defmodule Polianka.Sandbox.SelfTestTest do
     exec = Path.expand("../../priv/bin/polianka-exec", __DIR__)
     repo = Path.join(dir, "repo")
     home = Path.join(dir, "home")
-    for d <- [repo, home, Path.join(home, ".config/polianka")], do: File.mkdir_p!(d)
+    for d <- [repo, home, Path.join(home, ".config/polianka"), Path.join(dir, "ptmp")], do: File.mkdir_p!(d)
 
     inp = %{session: "s_probe", access: %{write: [repo <> "/**"], data_write: [], commit: false}, repo: repo, cwd: repo,
             private_tmp: Path.join(dir, "ptmp"), home: home, config_dir: Path.join(home, ".config/polianka"),
