@@ -1792,6 +1792,12 @@ defmodule Polianka.Edge.Runtime do
       publish(st, s, "input.received", received)
       publish(st, s, "input.delivered", delivered)
       s
+    else
+      # an agent's hub_send carries a cmd_id: its hand-off is confirmed too (command log, G8)
+      if s && is_binary(cid) && is_binary(r["message"]) do
+        publish(st, s, "input.delivered", reject_nil(%{"node" => sid, "cmd_id" => cid, "via" => c["via"], "how" => how || "sent"}))
+        nil
+      end
     end
   end
 
@@ -1903,10 +1909,22 @@ defmodule Polianka.Edge.Runtime do
           st
         else
           m = mod(st)
-          Enum.each(held, fn h -> deliver(st, sid, fn -> m.send_message(sid, h["text"]) end) end)
+          Enum.each(held, fn h -> flush_one(st, sid, m, h["text"]) end)
           update(st, sid, %{"held" => []})
         end
       _ -> st
+    end
+  end
+
+  # a held or after-restart message goes out with a command id and is confirmed (input.delivered),
+  # so the command log sees it (G5). A session module without send_message/3 gets the plain call.
+  defp flush_one(st, sid, m, text) do
+    if function_exported?(m, :send_message, 3) do
+      cid = "wake:" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+      deliver(st, sid, fn -> m.send_message(sid, text, cmd_id: cid, actor: "agent") end)
+      if s = st.sessions[sid], do: publish(st, s, "input.delivered", %{"node" => sid, "cmd_id" => cid, "how" => "sent"})
+    else
+      deliver(st, sid, fn -> m.send_message(sid, text) end)
     end
   end
 
@@ -2072,7 +2090,7 @@ defmodule Polianka.Edge.Runtime do
         texts = s["after_restart"] || []
         st = update(st, sid, %{"access_pending_restart" => false, "after_restart" => [], "restart_reason" => nil})
         m = mod(st)
-        Enum.each(texts, fn t -> deliver(st, sid, fn -> m.send_message(sid, t) end) end)
+        Enum.each(texts, &flush_one(st, sid, m, &1))
         st
       _ -> st
     end
@@ -2364,7 +2382,7 @@ defmodule Polianka.Edge.Runtime do
     case st.sessions[sid] && st.sessions[sid]["after_restart"] do
       [_ | _] = texts ->
         m = mod(st)
-        Enum.each(texts, fn t -> deliver(st, sid, fn -> m.send_message(sid, t) end) end)
+        Enum.each(texts, &flush_one(st, sid, m, &1))
         update(st, sid, %{"after_restart" => []})
       _ -> st
     end
@@ -3047,7 +3065,7 @@ defmodule Polianka.Edge.Runtime do
     st = update(st, sid, %{"access_pending_restart" => false, "after_restart" => [], "restart_reason" => nil, "access_now" => nil, "access_boundary" => nil})
     m = mod(st)
     if s["role"] in ["manager", "root"], do: hold_actions(s["topic"], false)
-    Enum.each(texts, fn t -> deliver(st, sid, fn -> m.send_message(sid, t) end) end)
+    Enum.each(texts, &flush_one(st, sid, m, &1))
     st
   end
 

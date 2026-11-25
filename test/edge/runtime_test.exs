@@ -1238,7 +1238,6 @@ defmodule Polianka.Edge.RuntimeTest do
       assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "set_autonomy", "args" => %{"node" => "h1", "level" => "x"}})
     end
 
-    @tag :known_gap
     test "G5 a held delivery is flushed with a command id", c do
       {_, rt} = start(c, session: IdSession)
       Runtime.handle(rt, spawn_cmd("h5"))
@@ -1249,7 +1248,6 @@ defmodule Polianka.Edge.RuntimeTest do
       assert is_binary(opts[:cmd_id])
     end
 
-    @tag :known_gap
     test "G8 a plain agent message command publishes input.delivered with its cmd_id", c do
       {_, rt} = start(c, session: IdSession)
       Runtime.handle(rt, spawn_cmd("h8"))
