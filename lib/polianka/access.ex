@@ -23,14 +23,14 @@ defmodule Polianka.Access do
     * `"tmp"`: `%{"host", "inside"}` the private tmp, or nil; `"host"`: daemon-owned dirs;
     * `"ro"`: read-only overlays inside rw, `"masked"`: hidden paths;
     * declared fields: `"write"`, `"data_write"`, `"commit"`, `"network"`, `"jobs"`,
-      `"job_hosts"`, `"confirm_deletes"` (so access lines and old readers keep working);
+      `"job_hosts"` (so access lines and old readers keep working);
     * `"profile"`, `"landlock"`, `"argv_sha"`, `"root"`, `"cwd"`, `"session"`;
     * `"source"`: `sandbox` | `declared` | `spawn_plan` | `none`; `"lines"` for the UI.
   """
 
   @schema "polianka.access/1"
   @blank %{"read" => ["**"], "write" => [], "commit" => false, "network" => "off", "jobs" => false,
-           "job_hosts" => [], "data_write" => [], "confirm_deletes" => false, "notes" => nil}
+           "job_hosts" => [], "data_write" => [], "notes" => nil}
   @glob ~r/[*?\[{]/
 
   def schema, do: @schema
@@ -44,7 +44,7 @@ defmodule Polianka.Access do
 
     case if(role == "reviewer", do: :reviewer, else: mode) do
       :reviewer -> %{base | "network" => "hub-only"}
-      "ops" -> %{base | "jobs" => true, "confirm_deletes" => true}
+      "ops" -> %{base | "jobs" => true}
       "build" -> %{base | "commit" => true}
       "studio" -> %{base | "commit" => true, "network" => "hub-only"}
       _ -> base
@@ -109,9 +109,9 @@ defmodule Polianka.Access do
     decl = %{
       "write" => List.wrap(acc["write"]) |> Enum.filter(&is_binary/1), "data_write" => List.wrap(acc["data_write"]),
       "commit" => acc["commit"] == true, "network" => net(acc["network"]), "jobs" => acc["jobs"] == true or List.wrap(acc["job_hosts"]) != [],
-      "job_hosts" => List.wrap(acc["job_hosts"]), "confirm_deletes" => acc["confirm_deletes"] == true
+      "job_hosts" => List.wrap(acc["job_hosts"])
     }
-    r = Map.merge(decl, extra) |> Map.put("access_schema", @schema)
+    r = Map.merge(decl, extra) |> Map.put("access_schema", @schema) |> Map.put("record_v", 2)
     Map.put(r, "lines", %{"writes" => r["rw"] ++ Enum.map(r["nodelete"], &(&1 <> " (no delete)")),
                           "always" => List.wrap(get_in(r, ["tmp", "host"])) ++ r["host"]})
     |> json_safe()
@@ -350,8 +350,7 @@ defmodule Polianka.Access do
       [if(w != [], do: "writes #{Enum.join(w, ", ")}", else: "read-only")] ++
         if(t = tmp_host(r), do: ["/tmp private (#{t})"], else: []) ++
         if(r["commit"], do: ["commits"], else: []) ++
-        ["network #{r["network"]}", if(r["jobs"], do: "jobs on", else: "jobs off"),
-         if(r["confirm_deletes"], do: "deletes ask Lili", else: "deletes no ask")] ++
+        ["network #{r["network"]}", if(r["jobs"], do: "jobs on", else: "jobs off")] ++
         if((r["masked"] || []) != [], do: ["secrets masked (#{length(r["masked"])})"], else: []) ++
         ["commands outside the sandbox: hub_run_approved", "full record: hub_access"],
       " · "
@@ -384,7 +383,7 @@ defmodule Polianka.Access do
                     Enum.map(r["nodelete"] || [], &%{"path" => &1, "delete" => false}),
       "tmp" => tmp_host(r), "read_only" => r["ro"] || [], "masked" => r["masked"] || [],
       "network" => r["network"], "commit" => r["commit"] == true, "jobs" => r["jobs"] == true,
-      "job_hosts" => r["job_hosts"] || [], "confirm_deletes" => r["confirm_deletes"] == true,
+      "job_hosts" => r["job_hosts"] || [],
       "routes" => routes(r), "line" => line(r)
     }
   end

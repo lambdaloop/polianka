@@ -16,7 +16,7 @@ defmodule Polianka.Core.ToolHandler.SpawnPlan do
   alias Polianka.Root.{Access, PromptKinds, PromptError}
 
   @nets Polianka.Access.Policy.levels()
-  @fields "an object {write, commit, network, jobs, data_write, confirm_deletes, notes}"
+  @fields "an object {write, commit, network, jobs, data_write, notes}"
 
   def resolve(a, parent_mode, actor) do
     with :ok <- allowed(a, a["mode"] || parent_mode, parent_mode, actor),
@@ -86,7 +86,6 @@ defmodule Polianka.Core.ToolHandler.SpawnPlan do
 
     a = %{"read" => read, "write" => write, "commit" => bool(r["commit"], t["commit"]), "network" => (if net in @nets, do: net, else: t["network"]),
           "jobs" => bool(r["jobs"], t["jobs"]), "job_hosts" => Enum.map(hosts, &String.downcase/1), "data_write" => dw,
-          "confirm_deletes" => bool(r["confirm_deletes"], t["confirm_deletes"] || false),
           "notes" => if(r["notes"] in [nil, ""], do: nil, else: r["notes"] |> to_string() |> String.slice(0, 500))}
     a = if cwd, do: Map.put(a, "cwd", cwd), else: a
 

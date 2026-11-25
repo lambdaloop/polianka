@@ -5,19 +5,19 @@ defmodule Polianka.Guard.Policy do
 
     * `write`       repo-relative globs the session may write (`"**"` = whole checkout)
     * `data_write`  absolute globs outside the repo (data dirs)
-    * `commit`, `network` ("on" | "hub-only" | "off"), `jobs`, `confirm_deletes`
+    * `commit`, `network` ("on" | "hub-only" | "off"), `jobs`
     * `root?`       the manager session: not access-checked (manager guard)
     * layout: `repo`, `home`, `tmp`, `mounts`, `scratch` and `protect` globs
   """
   defstruct write: [], data_write: [], commit: false, network: "on", jobs: false,
-            confirm_deletes: true, root?: false, enabled: nil,
+            root?: false, enabled: nil,
             repo: "/", home: nil, tmp: "/tmp", mounts: [], scratch: [], protect: []
 
   @type t :: %__MODULE__{}
 
   @doc """
   `access`: the topic access map (string or atom keys: write, data_write,
-  commit, network, jobs, confirm_deletes). `layout`: repo, home, tmp, mounts,
+  commit, network, jobs). `layout`: repo, home, tmp, mounts,
   scratch, protect, root.
   """
   def from_access(access, layout \\ %{}) do
@@ -29,7 +29,6 @@ defmodule Polianka.Guard.Policy do
       commit: a["commit"] == true,
       network: a["network"] || "on",
       jobs: a["jobs"] == true,
-      confirm_deletes: Map.get(a, "confirm_deletes", true) != false,
       root?: l["root"] == true,
       repo: Path.expand(l["repo"] || "/"),
       home: l["home"] && Path.expand(l["home"]),
