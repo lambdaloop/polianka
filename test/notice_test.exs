@@ -1,6 +1,14 @@
 defmodule Polianka.NoticeTest do
   use ExUnit.Case, async: true
   alias Polianka.Notice
+  alias Polianka.Session.Server
+
+  test "display is the typed notice beside the legacy text" do
+    assert %{kind: "notice", summary: "x landed", source: "polianka"} = Notice.display("[polianka] x landed\nmore")
+    assert Notice.display("Lili's plain prompt") == nil
+    assert %{kind: "notice"} = Server.with_display(%{req: "send_message", content: "[polianka] hi"}) |> Map.get(:display)
+    refute Map.has_key?(Server.with_display(%{req: "send_message", content: "hello"}), :display)
+  end
 
   test "tags: dotted, multi-word, doubled, re-prefixed, timestamped" do
     assert {"mode", "Mode changed: a → b."} = Notice.tag("[polianka.mode] Mode changed: a → b.")

@@ -55,7 +55,7 @@ defmodule Polianka.CLI.OpenTest do
     assert [%{"op" => "resume", "session" => "s_mgr"}] = Api.get(:handled)
 
     assert {:exec, argv} = Open.run("proj", folder, %{}, opts)
-    assert argv == ["env", "JCODE_HOME=" <> home, "POLIANKA_JCODE_MANAGER_TOPIC=proj", "POLIANKA_TOPIC_NAME=proj", "JCODE_EXTERNAL_SERVER=1",
+    assert argv == ["env", "JCODE_HOME=" <> home, "POLIANKA_JCODE_MANAGER_TOPIC=proj", "POLIANKA_TOPIC_NAME=proj", "JCODE_SESSION_LABEL=proj", "JCODE_EXTERNAL_SERVER=1",
                     "jcode", "--no-update", "--socket", "/tmp/pe-run/abc/jcode.sock", "--resume", "session_live"]
   end
 
@@ -147,7 +147,7 @@ defmodule Polianka.CLI.OpenTest do
     assert {:exec, argv} = Open.run(nil, tmp, %{}, opts)
     assert "POLIANKA_JCODE_MANAGER_TOPIC=jcode" in argv
     assert "POLIANKA_TOPIC_NAME=jcode" in argv
-    assert Open.name_env("s9", Api) == ["POLIANKA_TOPIC_NAME=jcode"]
+    assert Open.name_env("s9", Api) == ["POLIANKA_TOPIC_NAME=jcode", "JCODE_SESSION_LABEL=jcode"]
     assert Open.name_env("nope", Api) == []
     assert {:exec, _} = Open.run("jcode", tmp, %{}, opts)
     Api.put({:tname, tid}, nil)

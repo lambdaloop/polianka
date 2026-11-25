@@ -26,7 +26,7 @@ fi
 
 ask() {
   local b64
-  b64=$(printf '%s\n' "$@" | python3 -c 'import json,os,sys;e={k:os.environ[k] for k in ("POLIANKA_JCODE_BIN","PE_JCODE_BIN") if os.environ.get(k)};print(json.dumps({"argv":sys.stdin.read().splitlines(),"cwd":os.getcwd(),"env":e}))' | base64 -w0)
+  b64=$(printf '%s\n' "$@" | python3 -c 'import json,os,sys;e={k:os.environ[k] for k in ("JCODE_BIN","POLIANKA_JCODE_BIN","PE_JCODE_BIN") if os.environ.get(k)};print(json.dumps({"argv":sys.stdin.read().splitlines(),"cwd":os.getcwd(),"env":e}))' | base64 -w0)
   "$REL" rpc "Polianka.CLI.rpc(\"$b64\")"
 }
 

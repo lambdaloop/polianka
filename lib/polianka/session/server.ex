@@ -482,7 +482,7 @@ defmodule Polianka.Session.Server do
     # R8: persisted as in flight before it leaves; recovery dedups it against the jcode history
     d1 = inflight_add(d, [msg])
     write_state(d1, :working)
-    case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: wire_text(msg)} |> with_images(msg) |> with_reminder(msg)) do
+    case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: wire_text(msg)} |> with_images(msg) |> with_reminder(msg) |> with_display()) do
       {:ok, id} ->
         d = user_event(%{note_send(d1, id, msg) | accept_q: :queue.in(from, d1.accept_q)}, msg)
         d = dlog(d, "sent", msg, "reason=idle, turn starts")
@@ -1531,7 +1531,7 @@ defmodule Polianka.Session.Server do
         d = dlog(%{d | follow_ups: :queue.new()}, "released", msg, "reason=queue released to jcode")
         d = inflight_add(d, [msg | rest])
         write_state(d, :working)
-        d = case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: wire_text(msg)} |> with_images(msg) |> with_reminder(msg)) do
+        d = case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: wire_text(msg)} |> with_images(msg) |> with_reminder(msg) |> with_display()) do
           {:ok, id} -> note_send(d, id, msg)
           _ -> d
         end
@@ -1685,6 +1685,16 @@ defmodule Polianka.Session.Server do
   @doc false
   def with_reminder(req, %{"reminder" => r}) when is_binary(r) and r != "", do: Map.put(req, :system_reminder, r)
   def with_reminder(req, _), do: req
+
+  # typed notice for the host UI: additive next to the legacy `[polianka]` text (old jcode still sniffs the text)
+  @doc false
+  def with_display(%{content: c} = req) when is_binary(c) do
+    case Polianka.Notice.display(c) do
+      nil -> req
+      d -> Map.put(req, :display, d)
+    end
+  end
+  def with_display(req), do: req
 
   defp image_pair([m, b]), do: [m, b]
   defp image_pair(%{"mime" => m, "data" => b}), do: [m, b]

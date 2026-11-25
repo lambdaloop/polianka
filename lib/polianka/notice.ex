@@ -53,6 +53,23 @@ defmodule Polianka.Notice do
   # "🐝 **Swarm await finished**\n\nAwait satisfied…", "**Background task** `id` · …\n\n…")
   @body ~r/^(?:\[polianka\] (?:message|report) from |\[from |(?:DM|Broadcast|Message) from |Agent \S+ finished their work|🐝 \*\*Swarm await|\*\*Background task\*\*|\[Background Task)/u
 
+  @doc """
+  The typed `display` field sent beside a notice's text: `%{kind: "notice", summary: line, source: "polianka"}`,
+  or nil when the text is not a Polianka-tagged notice. The text keeps its `[polianka]` prefix (the model and
+  older jcode read it); the summary is the first line of the body, at most 120 chars.
+  """
+  def display(text) do
+    case tag(text) do
+      {_sub, body} ->
+        line = body |> String.split("\n", parts: 2) |> hd() |> String.trim()
+        line = if String.length(line) > 120, do: String.slice(line, 0, 119) <> "…", else: line
+        %{kind: "notice", summary: line, source: "polianka"}
+
+      nil ->
+        nil
+    end
+  end
+
   @doc "True when the notice's body may span the following paragraphs."
   def body?(text), do: Regex.match?(@body, strip_ts(text))
 
