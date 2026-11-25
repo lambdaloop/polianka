@@ -15,8 +15,12 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
     end
     def send_message(id, text, _opts), do: send_message(id, text)
     def note_human(_id, _text), do: :ok
-    def info(_) do
-      if :persistent_term.get({__MODULE__, :slow}, false), do: Process.sleep(1_200)
+    def info(id), do: info(id, 5_000)
+    def info(_id, timeout) do
+      if :persistent_term.get({__MODULE__, :slow}, false) do
+        Process.sleep(min(timeout, 3_000))
+        if timeout < 3_000, do: exit({:timeout, {GenServer, :call, [self(), :info, timeout]}})
+      end
       %{status: :idle}
     end
     def request(_, _), do: :ok
@@ -97,6 +101,21 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
       end)
 
     assert log =~ "slow call: rpc/abort"
+  end
+
+  test "an owner scope read answers within the watch budget while its session server is slow", %{tmp_dir: dir} do
+    rt = start_rt(dir, unique(), [])
+    Runtime.handle(rt, spawn_op("h1", "t1", "worker"))
+    assert_receive {:fake, {:send_message, "h1", _}}, 2_000
+    wait_live(rt, "h1")
+    # the scope needs the session's folder (cwd); the spawn in this test does not set one
+    :sys.replace_state(rt, fn st -> %{st | sessions: Map.update!(st.sessions, "h1", &Map.put(&1, "cwd", dir))} end)
+    :persistent_term.put({FakeSession, :slow}, true)
+
+    {dt, reply} = timed("owner scope read with a slow session server", fn -> GenServer.call(rt, {:host_scope, "h1"}, 10_000) end)
+
+    assert match?({:ok, %{roots: _}}, reply) or match?({:error, _}, reply)
+    assert dt < 1_500
   end
 
   test "sessions survive a runtime restart", %{tmp_dir: dir} do

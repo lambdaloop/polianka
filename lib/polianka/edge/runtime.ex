@@ -1901,7 +1901,7 @@ defmodule Polianka.Edge.Runtime do
       with true <- s["status"] in @live and s["home"] == nil and s["role"] not in ["manager", "root"],
            true <- s["access_pending_restart"] != true,
            shared = shared_runs(st, s),
-           %{run: run} when is_binary(run) <- safe_info(m, s["id"]),
+           %{run: run} when is_binary(run) <- quick_info(m, s["id"]),
            true <- Enum.any?(shared, &(Path.expand(run) == Path.expand(&1))) do
         Logger.warning("edge runtime: #{s["id"]} runs in a shared daemon (#{run}); moving it to its own home and sandbox")
         st = update(st, s["id"], %{"access_pending_restart" => true, "access_now" => nil, "access_boundary" => nil})
@@ -3567,7 +3567,8 @@ defmodule Polianka.Edge.Runtime do
   # the run dir and sandbox input: the live server's when it holds both; otherwise rebuilt from the session's
   # launch options (its access record), so a server that lost its sandbox input still checks sandboxed
   defp scope_sandbox(st, o, s) do
-    case safe_info(mod(st), o) do
+    # a slow session server gets 1 s, then the launch options answer: a watch check never waits on it for 5 s
+    case quick_info(mod(st), o, 1_000) do
       %{run: run, sandbox: %{} = sbx} when is_binary(run) -> {:ok, run, sbx}
       _ -> rebuilt_sandbox(st, s)
     end
@@ -3601,9 +3602,12 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp safe_info(m, id), do: (try do m.info(id) catch _, _ -> nil end)
-  # a hint only (log line, "queued" detail): never wait long on a busy session server
-  defp quick_info(m, id) do
-    if function_exported?(m, :info, 2), do: (try do m.info(id, 250) catch _, _ -> nil end), else: safe_info(m, id)
+  # a hint only (a log line, a scope read, a periodic check): never wait long on a busy session server; nil when it
+  # does not answer within ms (default 250 ms)
+  defp quick_info(m, id, ms \\ 250) do
+    if Code.ensure_loaded?(m) and function_exported?(m, :info, 2),
+      do: (try do m.info(id, ms) catch _, _ -> nil end),
+      else: safe_info(m, id)
   end
 
   defp broker_card?(st, id) when is_binary(id) do
