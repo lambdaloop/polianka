@@ -18,6 +18,8 @@ defmodule Polianka.Actions.Runner do
     @moduledoc false
     defstruct [:fun]
 
+    @type t :: %__MODULE__{fun: (term() -> term()) | nil}
+
     defimpl Collectable do
       def into(%{fun: f} = s) do
         {s,

@@ -17,6 +17,7 @@ defmodule Polianka.Persist.Latest do
   alias Polianka.EventStore.Fsync
   alias Polianka.Persist.Latest.Index
 
+  @enforce_keys [:pid, :file]
   defstruct [:pid, :file, :label]
 
   @type t :: %__MODULE__{pid: pid(), file: Path.t(), label: term()}

@@ -65,6 +65,8 @@ defmodule Polianka.Session.Server do
               link: Polianka.EdgeLink.Client, published: 0, dropped: 0, backoff_ms: 0,
               bg: MapSet.new(), swaps: 0, bin_check_ms: 5_000, role: nil, tool_ctx: nil, tool_tasks: %{}, adopted: false,
               sandbox: nil, tool_in: %{}
+
+    @type t :: %__MODULE__{vsn: pos_integer(), id: String.t() | nil, turns: non_neg_integer(), events: non_neg_integer()}
   end
 
   # a too-big jcode history is not read again for this long

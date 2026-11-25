@@ -67,7 +67,18 @@ defmodule Polianka.Root.Stale do
 
   defmodule ReleaseWatch do
     @moduledoc "Per-root watch of the live ext release. attempts: %{sha => %{\"n\", \"at\"}} (persist across relaunches)."
+    @enforce_keys [:mine]
     defstruct mine: nil, settle_ms: nil, attempts: %{}, seen_live: nil, seen_at: 0, stale_since: 0, last: %{kind: "off"}
+
+    @type t :: %__MODULE__{
+            mine: term(),
+            settle_ms: non_neg_integer() | nil,
+            attempts: map(),
+            seen_live: term(),
+            seen_at: integer(),
+            stale_since: integer(),
+            last: map()
+          }
   end
 
   def new_watch(mine, opts \\ []),

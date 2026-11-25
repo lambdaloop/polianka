@@ -11,7 +11,19 @@ defmodule Polianka.Keeper do
 
   @vsn 1
 
+  @enforce_keys [:spec]
   defstruct [:spec, :pid, :mref, :started_at, base: 500, max: 30_000, stable: 60_000, fails: 0]
+
+  @type t :: %__MODULE__{
+          spec: term(),
+          pid: pid() | nil,
+          mref: reference() | nil,
+          started_at: integer() | nil,
+          base: pos_integer(),
+          max: pos_integer(),
+          stable: pos_integer(),
+          fails: non_neg_integer()
+        }
 
   def child_spec({spec, opts}) do
     spec = Supervisor.child_spec(spec, [])

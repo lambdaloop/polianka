@@ -13,6 +13,8 @@ defmodule Polianka.Actions.Decl do
     @moduledoc false
     # a JSON object with its key order kept (declaration order matters for args and listings)
     defstruct values: []
+
+    @type t :: %__MODULE__{values: [{String.t(), term()}]}
   end
 
   @modes ~w(build research ops studio manager)
