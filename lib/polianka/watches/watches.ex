@@ -94,8 +94,11 @@ defmodule Polianka.Watches do
   defp first_check_warnings(w, r) do
     out = "#{r.stdout}\n#{r.stderr}"
 
+    hint = Core.error_hint(r.stderr)
+
     broken =
       cond do
+        hint -> [hint]
         r.exit in [126, 127] or out =~ ~r/command not found|No such file or directory|Permission denied/ ->
           ["The check command looks broken (exit #{r.exit || "null"}: #{Core.truncate(String.trim(r.stderr || ""), 160)}); a path or command your session sees may be missing from the sandbox the check runs in. Fix it with hub_watch edit or remove and re-register."]
 

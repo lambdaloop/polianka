@@ -665,6 +665,25 @@ defmodule Polianka.Watches.Core do
 
   # ------------------------------------------------------------------ digest / wake
 
+  @doc "A cause and the next step for a known check error (a refused sandbox, a failed hub ssh), or nil."
+  def error_hint(stderr) do
+    s = to_string(stderr || "")
+
+    cond do
+      s =~ "owner's sandbox is unknown" ->
+        "Hint: the hub could not find this session's sandbox, so the check was refused and did not run. The reason after 'unknown:' says why. The watch keeps retrying with backoff (up to 15 min) and runs again once the sandbox resolves. If it still refuses, the owner session has probably ended or was relaunched without its sandbox: hub_unwatch the watch and re-register it with hub_watch, or ask the manager."
+
+      s =~ "owner's sandbox could not be built" ->
+        "Hint: this session's sandbox exists but could not be built for the check, so the check was refused and did not run. Ask the manager to look at the sandbox build error, then re-register the watch."
+
+      s =~ ~r/Host key verification failed|known_hosts|Could not resolve hostname|Permission denied \(publickey/ ->
+        "Hint: the hub's ssh to the cluster login node failed (host key, DNS or key), so the job check could not read the job. This is not a job failure: do not resubmit the job. Ask the manager to fix the hub's ssh access; the check runs again on its next retry."
+
+      true ->
+        nil
+    end
+  end
+
   @counters %{"oom" => "out of memory|OOM|CUDA out of memory", "nan" => "\\bnan\\b", "traceback" => "^Traceback", "error" => "\\berror\\b", "killed" => "\\bkilled\\b"}
 
   def digest(w, kind, r, trigger, now, owner_name) do
@@ -678,6 +697,7 @@ defmodule Polianka.Watches.Core do
 
     header = truncate("[watch #{w["name"]} · #{String.upcase(kind)} · ran #{ran}#{prog} · checks #{w["checks"]["count"]} · owner #{owner_name}]", 200)
     trig = truncate("#{trigger}#{if r, do: " (check exit #{inspect_exit(r.exit)})", else: ""}", 200)
+    hint = (r && error_hint(r.stderr)) || ""
     log_tail = read_log_tail(log_file(w), 64 * 1024)
     counters = get_in(w, ["spec", "digest", "log_counters"]) || @counters
 
@@ -703,10 +723,10 @@ defmodule Polianka.Watches.Core do
       end
 
     co = if check_out != "", do: "--- check output ---\n#{check_out}", else: ""
-    out = [header, trig, cnt, co, if(log_part != "", do: "--- log tail ---\n#{log_part}", else: "")] |> Enum.reject(&(&1 == "")) |> Enum.join("\n")
+    out = [header, trig, hint, cnt, co, if(log_part != "", do: "--- log tail ---\n#{log_part}", else: "")] |> Enum.reject(&(&1 == "")) |> Enum.join("\n")
 
     if byte_size(out) > 2048 do
-      fixed = [header, trig, cnt, co] |> Enum.reject(&(&1 == "")) |> Enum.join("\n")
+      fixed = [header, trig, hint, cnt, co] |> Enum.reject(&(&1 == "")) |> Enum.join("\n")
       room = max(0, 2048 - byte_size(fixed) - 20)
       if log_part != "", do: "#{fixed}\n--- log tail ---\n#{tail_bytes(log_part, room)}", else: binary_slice(fixed, 0, 2048)
     else
