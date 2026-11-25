@@ -37,6 +37,8 @@ defmodule Polianka.MixProject do
       {:lazy_html, ">= 0.1.0", only: :test},
       {:stream_data, "~> 1.1", only: :test},
       {:mox, "~> 1.2", only: :test},
+      {:sobelow, "~> 0.13", only: [:dev, :test], runtime: false},
+      {:nimble_options, "~> 1.1"},
       {:muontrap, "~> 1.5"},
       {:argon2_elixir, "~> 4.1"}
     ]
