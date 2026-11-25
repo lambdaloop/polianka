@@ -190,11 +190,19 @@ defmodule Polianka.Commands.QueueTest do
     end
   end
 
+  defp wait_unregistered(t) do
+    if Queue.whereis(t) do
+      Process.sleep(5)
+      wait_unregistered(t)
+    end
+  end
+
   defp kill_queue(t) do
     if pid = Queue.whereis(t) do
       ref = Process.monitor(pid)
       Process.exit(pid, :kill)
       receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
+      wait_unregistered(t)
     end
   end
 

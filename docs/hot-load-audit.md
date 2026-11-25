@@ -64,6 +64,7 @@ neither checked nor listed as an exception.
 | `Polianka.Store` | none | map | OK |
 | `Polianka.Topic.Server` | none in state | map, code_change | OK (not run: topic registry) |
 | `Polianka.Watches.Hub` / `.Watch` | cfg callbacks are external (`Polianka.Watches` defaults) | map | OK (tested) |
+| `Polianka.Commands.Queue` | queued items hold the `:send` closure of one attempt | map, `@vsn 1` | **exception**: entries live seconds; the queue is `:temporary` and `Topic.Server.resume_open` resubmits open commands if it dies. Child `QueueSup` needs a node restart or `Supervisor.start_child` |
 | `Polianka.Worktrees.Dirty` | none | map | OK |
 | `Polianka.Worktrees.Repo` | queued serial jobs are closures in `:serial` | map | **exception**: entries live for one git op (seconds); a badfun needs two loads of `Repo` while a job is queued. Convert to MFA if `Repo` is hot-loaded often |
 | `PoliankaWeb.Presence` | default `:ping` is `&ping/1` (local capture of a defp) | map | **glue**: `var/hlsafe-glue.diff` makes it `&__MODULE__.ping/1` |
