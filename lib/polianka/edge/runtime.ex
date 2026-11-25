@@ -3934,12 +3934,15 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp run(_st, f) do
-    {:ok, _} = Task.Supervisor.start_child(Polianka.Tasks, fn ->
-      try do
-        f.()
-      catch
-        k, e -> Logger.warning("edge runtime: command task #{k}: #{inspect(e, limit: 10)}")
-      end
+    # the start is a synchronous call into the one Polianka.Tasks supervisor: time it on its own
+    timed("run start_child", "edge", fn ->
+      {:ok, _} = Task.Supervisor.start_child(Polianka.Tasks, fn ->
+        try do
+          f.()
+        catch
+          k, e -> Logger.warning("edge runtime: command task #{k}: #{inspect(e, limit: 10)}")
+        end
+      end)
     end)
     :ok
   end
