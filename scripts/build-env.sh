@@ -28,3 +28,22 @@ pe_src_fp() {
   (cd "$ROOT" && git ls-files -co --exclude-standard -z -- lib config rel mix.exs mix.lock native priv ':(exclude)priv/static' 2>/dev/null \
     | xargs -0 sha1sum 2>/dev/null | sha1sum | cut -c1-40)
 }
+
+# Checkout guard (deploy, hot-reload, restart). A build compiles the checkout as it is and names it by HEAD, so a changed
+# tracked file or an untracked source file would ship under a name that is not true. pe_dirty_report prints what is changed
+# (nothing when clean) and changes nothing. --no-optional-locks: status never writes the index, so it leaves no index.lock.
+pe_dirty_report() {
+  {
+    git -C "$ROOT" --no-optional-locks status --porcelain=v1 --untracked-files=no 2>/dev/null | cut -c4- | sed 's/^/  changed: /'
+    git -C "$ROOT" --no-optional-locks ls-files -o --exclude-standard -- lib config rel mix.exs mix.lock native priv 2>/dev/null | sed 's/^/  untracked: /'
+  } || true
+}
+# Prints the offending paths and returns 1 when the checkout is not clean. Nothing is discarded: the changes stay where they are.
+pe_refuse_if_dirty() {
+  local d
+  d=$(pe_dirty_report)
+  [ -z "$d" ] && return 0
+  echo "refusing: the checkout at $ROOT is not clean (HEAD $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null)). Nothing is built or restarted. Changed:" >&2
+  printf '%s\n' "$d" | head -40 >&2
+  return 1
+}

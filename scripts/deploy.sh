@@ -5,11 +5,14 @@
 # Running from a copy keeps rebuilds clear of NFS "busy" files held by the live node.
 # PE_DEPLOY_MODE=build builds and copies the release only (no switch): prewarms the local build, used by tests.
 # The build and the releases live on node-local disk (scripts/build-env.sh); var/releases/current stays here and points at the copy.
+# Refuses (exit 5, nothing built) when the checkout has changed tracked files or untracked source files: the release is named
+# by HEAD, so it must be exactly HEAD. The release dir is <short sha>-<time> and holds .commit (the full sha).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 . "$ROOT/scripts/build-env.sh"
 pe_lock
+pe_refuse_if_dirty || exit 5
 [ -n "$PE_LOCAL" ] && export MIX_BUILD_ROOT="$PE_LOCAL/_build"
 export PATH="$ROOT/.pixi/envs/default/bin:$PATH" MIX_HOME="$ROOT/var/mix" HEX_HOME="$ROOT/var/hex"
 : "${POLIANKA_ROLE:=core,edge}" "${POLIANKA_PORT:=8452}" "${POLIANKA_DATA:=$ROOT/var/data}"
@@ -21,10 +24,13 @@ export RELEASE_COOKIE="$(cat "$POLIANKA_DATA/cookie")"
 make -s -C native/polianka_exec
 src_fp=$(pe_src_fp)   # before the build: a tree that changes meanwhile then mismatches, which only costs the fast path
 MIX_ENV=prod mix release --overwrite --quiet
-rel="$PE_RELEASES/$(git rev-parse --short HEAD)$(git diff --quiet || echo -dirty)-$(date +%Y%m%d%H%M%S)"
+# A change that landed during the build would be in the release under HEAD's name: refuse before anything is copied.
+pe_refuse_if_dirty || exit 5
+rel="$PE_RELEASES/$(git rev-parse --short HEAD)-$(date +%Y%m%d%H%M%S)"
 mkdir -p "$(dirname "$rel")" "$ROOT/var/releases"
 cp -r "${MIX_BUILD_ROOT:-_build}/prod/rel/polianka" "$rel"
 echo "$src_fp" > "$rel/.src-fingerprint"
+git rev-parse HEAD > "$rel/.commit"
 # Boot check before anything points at the new release: the NIFs (crypto, exqlite) must load with the
 # release's own env.sh. A release that cannot load them never becomes current.
 bc_data=$(mktemp -d)
