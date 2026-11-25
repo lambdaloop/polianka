@@ -1,3 +1,5 @@
+> Historical. The TS roots, `/ws/ext`, adopt and the runtime flag described below are retired; see docs/ts_free.md.
+
 # Plan: Elixir takes over topic roots and session hosts
 
 Status: draft for Lili's approval. Nothing live changes before she approves it.
@@ -36,7 +38,7 @@ Status: draft for Lili's approval. Nothing live changes before she approves it.
 
 ## Rollback
 - Per topic: flip the flag back to ts and relaunch the TS root (`polianka-jcode.mjs <slug> --headless`). The homes were never moved, and the hub is the same Elixir hub, so nothing needs to be copied back. About 10 s.
-- Whole system: the existing `bin/cutover --back` still works (the rollback stream keeps writing hub.db-compatible events).
+- Whole system: the TS rollback path was retired with the TS stack (no `bin/cutover`, no rollback stream).
 
 ## Tests (e2e, isolated pid namespace, private sockets)
 - adopt: a TS-hosted session (copied TS ext, private jcode) switches to Elixir between turns; the conversation continues and the jcode session id is unchanged.

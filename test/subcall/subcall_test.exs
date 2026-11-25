@@ -2,7 +2,7 @@ defmodule Polianka.SubcallTest do
   use ExUnit.Case, async: true
 
   alias Polianka.Subcall
-  alias Polianka.Subcall.{Costs, Untrusted}
+  alias Polianka.Subcall.Untrusted
 
   @models [%{provider: "anthropic", id: "tiny", cost: %{input: 1.0, output: 5.0}}]
 
@@ -50,12 +50,6 @@ defmodule Polianka.SubcallTest do
     assert {:ok, %{"a" => 1}} = Subcall.extract_json("```json\n{\"a\":1}\n```")
     assert {:ok, %{"a" => 1}} = Subcall.extract_json("sure: {\"a\":1} done")
     assert {:error, _} = Subcall.extract_json("I can't help")
-  end
-
-  test "costs accumulate by purpose" do
-    {{:ok, _}, c} = Costs.run(Costs.new(), %{model: "anthropic/tiny", messages: ["x"], purpose: "capture"}, models: @models, transport: ok_transport("y"))
-    assert c.by_purpose["capture"].calls == 1
-    assert Costs.total(c) > 0
   end
 
   test "http request shapes" do

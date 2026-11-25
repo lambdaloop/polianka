@@ -362,7 +362,7 @@ defmodule Polianka.Session.Server do
         Logger.error("session #{d.id}: this jcode build lacks session_tool_gate, parking")
         {:next_state, :errored, %{d | why: {:no_tool_gate, d.jsid}}}
       {:error, :unknown_session} when d.adopted ->
-        # an adopted session (Polianka.Adopt) must keep its jcode session: never start a fresh one in its home
+        # an adopted session (imported from an older home) keeps its jcode session: never start a fresh one
         Logger.warning("session #{d.id}: adopted jcode session #{d.jsid} is gone, parking (no fresh session)")
         {:next_state, :errored, %{d | why: {:attach_failed, d.jsid}}}
       {:error, :unknown_session} ->
@@ -2465,8 +2465,8 @@ defmodule Polianka.Session.Server do
   # One file per session: workers of an adopted topic share the manager's home
   # (and daemon), so a per-home file would hand them the manager's jcode session.
   defp state_file(d), do: Path.join(d.home, "polianka-session.#{d.id}.json")
-  # the per-home file (older nodes; Polianka.Adopt writes it for the session it
-  # adopts): read only when it names this session, or names none and this
+  # the per-home file (older nodes; the retired TS hand-over wrote it for the session it
+  # adopted): read only when it names this session, or names none and this
   # session was adopted into that home
   defp legacy_file(d), do: Path.join(d.home, "polianka-session.json")
 

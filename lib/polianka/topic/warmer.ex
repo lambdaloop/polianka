@@ -38,7 +38,7 @@ defmodule Polianka.Topic.Warmer do
 
   @doc """
   True once boot warm-up is over, so background bulk readers of the store (search
-  backfill, transcript indexing, rollback catch-up) can start without competing with
+  backfill, transcript indexing) can start without competing with
   topic replays for the single writer. Also true when no core tree runs (library use,
   tests) or warm-up is off.
   """

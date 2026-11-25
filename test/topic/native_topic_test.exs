@@ -181,7 +181,7 @@ defmodule Polianka.Topic.NativeTest do
     assert done["status"] == "failed" and done["error"] == "unknown_session"
   end
 
-  test "an adopted (native) hello routes natively; the TS root's hello back clears it" do
+  test "an adopted (native) hello routes natively; a plain hello clears it" do
     t = "adopted-#{System.unique_integer([:positive])}"
     {:ok, pid} = Topic.ensure_started(t)
     ts = %{"type" => "topic.hello", "node" => "root", "payload" => %{"host" => "ws-host", "topic" => %{"id" => t, "root_session" => "root"}}}
@@ -190,24 +190,21 @@ defmodule Polianka.Topic.NativeTest do
     {:ok, _} = Topic.append(t, [ts])
     assert :sys.get_state(pid).native == nil
     {:ok, _} = Topic.append(t, [native])
-    assert %{native: "edge-b", host: "edge-b", ts_host: "ws-host"} = :sys.get_state(pid)
+    assert %{native: "edge-b", host: "edge-b"} = :sys.get_state(pid)
     {:ok, c} = Topic.command(t, %{"op" => "rpc", "node" => "root", "args" => %{"rpc" => %{"type" => "prompt", "message" => "hi"}}})
     assert_receive {:native, task, "edge-b", id, %{"op" => "rpc", "node" => "root"}}
     assert id == c["id"]
     send(task, {:reply, {:ok, %{"accepted" => true}}})
     {:ok, _} = Topic.await_command(t, c["id"], 2000)
-    # the relaunched TS root connects with its old host: accepted, native cleared
-    conn = spawn(fn -> Process.sleep(:infinity) end)
-    assert {:ok, _} = GenServer.call(pid, {:hello, conn, %{"host" => "ws-host", "topic" => %{"id" => t, "root_session" => "root"}}})
-    assert %{native: nil, host: "ws-host", ts_host: nil} = :sys.get_state(pid)
-    # another host is still refused
+    # a plain hello clears the native route
+    {:ok, _} = Topic.append(t, [ts])
+    assert %{native: nil, host: "ws-host"} = :sys.get_state(pid)
     {:ok, _} = Topic.append(t, [native])
-    assert {:error, 4004, _} = GenServer.call(pid, {:hello, conn, %{"host" => "intruder", "topic" => %{"id" => t}}})
     # replay after a restart folds to the same state
     :ok = GenServer.stop(pid)
     {:ok, pid2} = Topic.ensure_started(t)
     assert pid2 != pid
-    assert %{native: "edge-b", ts_host: "ws-host"} = :sys.get_state(pid2)
+    assert %{native: "edge-b"} = :sys.get_state(pid2)
   end
 
   test "info reports a native topic online while its edge's link is up (sidebar paused dots)" do
@@ -217,7 +214,7 @@ defmodule Polianka.Topic.NativeTest do
     on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
     %{topic: t} = create("online #{System.unique_integer([:positive])}")
     pid = Topic.whereis(t)
-    assert {:ok, %{online: false, connected: false}} = GenServer.call(pid, :info)
+    assert {:ok, %{online: false}} = GenServer.call(pid, :info)
     link = spawn(fn -> Process.sleep(:infinity) end)
     {:ok, _} = Polianka.EdgeLink.Core.register("edge-a", link, core)
     assert {:ok, %{online: true}} = GenServer.call(pid, :info)
