@@ -3,7 +3,8 @@ defmodule Polianka.Commands.RetryTest do
   alias Polianka.Commands.{Dispatch, Retry}
 
   test "transient errors and backoff" do
-    for e <- [:noproc, :not_running, :closed, :timeout, :disconnected, :busy, {:noproc, :x}, "edge disconnected"], do: assert Retry.transient?(e)
+    errs = [:noproc, :not_running, :closed, :timeout, :disconnected, :busy, {:noproc, :x}, "edge disconnected"]
+    for e <- errs, do: assert(Retry.transient?(e))
     refute Retry.transient?("bad args")
     assert Enum.map(1..8, &Retry.backoff_ms/1) == [100, 200, 400, 800, 1600, 3200, 5000, 5000]
   end

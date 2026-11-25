@@ -4,13 +4,15 @@ defmodule Polianka.Commands.FlagPathTest do
   alias Polianka.Topic
 
   setup_all do
-    unless Process.whereis(Polianka.Topics), do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+    unless Process.whereis(Polianka.Topics),
+      do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     dir = Path.join(System.tmp_dir!(), "pe_cmdflag_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     store = :cmd_flag_store
     start_supervised!({Polianka.EventStore, path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
-    Application.put_env(:polianka, Polianka.Topic, store: Polianka.EventStore, store_name: store, projection: Polianka.Projection, blobs: Polianka.Blobs)
+    Application.put_env(:polianka, Polianka.Topic,
+      store: Polianka.EventStore, store_name: store, projection: Polianka.Projection, blobs: Polianka.Blobs)
     :ok
   end
 

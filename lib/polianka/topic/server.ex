@@ -6,6 +6,7 @@ defmodule Polianka.Topic.Server do
   use GenServer, restart: :transient
   require Logger
 
+  alias Polianka.Commands.{Dispatch, Native, Parity, Shadow}
   alias Polianka.Topic
   alias Polianka.Topic.Ingest
   alias Polianka.Topic.Transcript
@@ -563,8 +564,7 @@ defmodule Polianka.Topic.Server do
               true -> :ok
             end
 
-            st = put_cmd(st, cmd)
-            st = shadow_created(st, cmd)
+            st = st |> put_cmd(cmd) |> shadow_created(cmd)
             st = if audit, do: start_audit(st, cmd, audit), else: st
             {:reply, {:ok, cmd}, st}
         else
@@ -572,8 +572,7 @@ defmodule Polianka.Topic.Server do
           {:done, st, cmd, data} ->
             case persist_cmd(st, cmd) do
               :ok ->
-                st = shadow_created(put_cmd(st, cmd), cmd)
-                st = finish(st, cmd, "ok", nil, nil, data)
+                st = finish(shadow_created(put_cmd(st, cmd), cmd), cmd, "ok", nil, nil, data)
                 {:reply, {:ok, st.commands[cmd["id"]]}, st}
               {:error, e} -> {:reply, {:error, {:store_unavailable, e}}, st}
             end
@@ -657,10 +656,7 @@ defmodule Polianka.Topic.Server do
 
   def handle_info({:await_timeout, id, ref}, st), do: {:noreply, await_timeout(st, id, ref)}
 
-  def handle_info(:topics_changed, st) do
-    broadcast_topics_changed(System.monotonic_time(:millisecond))
-    {:noreply, st}
-  end
+  def handle_info(:topics_changed, st), do: (broadcast_topics_changed(System.monotonic_time(:millisecond)); {:noreply, st})
 
   # another writer committed to this topic: read what we have not folded, in store order
   def handle_info({:appended, topic, evs}, %{topic: topic} = st) do
@@ -692,15 +688,7 @@ defmodule Polianka.Topic.Server do
     end
   end
 
-  def handle_info(:parity_tick, st) do
-    Process.delete(:parity_armed)
-    open = Map.filter(st.commands, fn {_, c} -> c["status"] in ["ok", "error", "failed", "expired"] end)
-    r = Polianka.Commands.Parity.report(st.proj, open)
-    if r.diffs != [], do: Polianka.Commands.Parity.log(st.topic, r)
-    Polianka.Commands.Stuck.note(st.topic, Polianka.Commands.Stuck.summarize(st.proj))
-    if map_size(st.commands) > map_size(open), do: arm_parity()
-    {:noreply, st}
-  end
+  def handle_info(:parity_tick, st), do: (Parity.tick(st); {:noreply, st})
 
   def handle_info(_, st), do: {:noreply, st}
 
@@ -791,7 +779,7 @@ defmodule Polianka.Topic.Server do
   defp send_native(st, c) do
     edge = st.native
     me = self()
-    sender = (Polianka.Config.get(:native_command_sender) || &__MODULE__.native_command/3)
+    sender = (Polianka.Config.get(:native_command_sender) || &Native.command/3)
 
     frame = %{"op" => c["op"], "node" => c["node"], "topic" => st.topic, "args" => c["args"], "actor" => c["actor"], "cmd_id" => c["id"]}
     # a native rewrite (request_review -> spawn) carries extra top-level edge fields in "wire"
@@ -800,7 +788,7 @@ defmodule Polianka.Topic.Server do
     Polianka.Bg.start("topic #{st.topic} native command #{c["id"]}", fn ->
       f =
         try do
-          case attempt(st.topic, c, frame, fn -> sender.(edge, c["id"], frame) end) do
+          case Dispatch.attempt(st.topic, c, frame, fn -> sender.(edge, c["id"], frame) end) do
             {:ok, r} when is_map(r) -> %{"ok" => r["accepted"] != false, "error" => r["error"], "data" => r}
             {:ok, r} -> %{"ok" => true, "data" => r}
             # the edge has the command (durably) but has not answered yet: a message is queued there and
@@ -821,65 +809,9 @@ defmodule Polianka.Topic.Server do
     :ok
   end
 
-  # :command_log on = transient errors are retried (Commands.Retry policy); a message that timed out stays
-  # "queued at the edge" (it holds the command durably), so only other errors are retried
-  defp attempt(topic, c, frame, send) do
-    if Polianka.Commands.Dispatch.enabled?(topic) do
-      one = fn _n ->
-        case send.() do
-          {:error, "timeout"} = e -> if Polianka.Edge.Runtime.message_cmd?(frame), do: {:ok, %{"accepted" => true, "queued" => true, "detail" => "queued: the edge has not confirmed yet, it applies the message in order"}}, else: e
-          other -> other
-        end
-      end
-
-      case Polianka.Commands.Dispatch.run(c, one) do
-        {:ok, r, _} -> {:ok, r}
-        {:error, :dead, e, n} -> {:error, "dead after #{n} attempts: #{to_string_err(e)}"}
-        {:error, :expired, e, _} -> {:error, "expired: #{to_string_err(e)}"}
-      end
-    else
-      send.()
-    end
-  end
-
   defp to_string_err(e) when is_binary(e), do: e
   defp to_string_err(e) when is_atom(e), do: Atom.to_string(e)
   defp to_string_err(e), do: inspect(e)
-
-  @doc false
-  # Default native sender: enqueue on EdgeLink.Core and poll until applied/failed/expired (30 s).
-  def native_command(edge, id, frame, timeout \\ 30_000) do
-    core = Polianka.Config.get(:edge_core) || Polianka.EdgeLink.Core
-
-    case core.command(edge, "topic:" <> id, frame, timeout) do
-      # a resume answers with its first start (the edge waits up to 30 s for it)
-      {:ok, _} -> poll_native(core, "topic:" <> id, System.monotonic_time(:millisecond) + if(frame["op"] == "resume", do: max(timeout, 45_000), else: timeout), 5)
-      other -> {:error, other}
-    end
-  end
-
-  # backoff 5, 10, 20 ... 100 ms: a command the edge applies in a few ms is reported in a few ms
-  defp poll_native(core, idem, deadline, wait) do
-    case core.command_status(idem) do
-      %{"status" => "applied", "result" => r} ->
-        {:ok, r}
-
-      %{"status" => s} = r when s in ["failed", "expired"] ->
-        {:error, (is_map(r["result"]) && r["result"]["error"]) || s}
-
-      # the edge crashed after it started the command: it never re-applies it, so waiting is pointless (G3)
-      %{"status" => "unknown"} ->
-        {:error, "unknown: the edge restarted while it applied the command"}
-
-      _ ->
-        if System.monotonic_time(:millisecond) > deadline do
-          {:error, "timeout"}
-        else
-          Process.sleep(wait)
-          poll_native(core, idem, deadline, min(wait * 2, 100))
-        end
-    end
-  end
 
   defp put_cmd(st, c), do: %{st | commands: Map.put(st.commands, c["id"], c)}
 
@@ -888,29 +820,17 @@ defmodule Polianka.Topic.Server do
   end
 
   # command log (spec 06) shadow: every handled command and its final result is also an event, the
-  # `commands` projection is compared with hub_command by Polianka.Commands.Parity. Never fails the command.
+  # `commands` projection is compared with hub_command by Parity. Never fails the command.
   defp shadow_created(st, c) do
-    arm_parity()
-    p = %{"cmd_id" => c["id"], "op" => c["op"], "target" => c["node"], "actor" => c["actor"], "via" => c["via"]}
-    shadow_append(st, "command.created", c["node"], p)
+    Parity.arm()
+    shadow_append(st, "command.created", c["node"], Shadow.created(c))
   end
 
   defp shadow_result(st, %{"status" => status} = done) when status in ["ok", "error", "failed", "expired"] do
-    state = if status == "ok", do: "done", else: if(status == "expired", do: "expired", else: "failed")
-    p = %{"cmd_id" => done["id"], "state" => state, "reason" => done["error"], "node" => done["node"]}
-    shadow_append(st, "command.result", done["node"], p)
+    shadow_append(st, "command.result", done["node"], Shadow.result(done))
   end
 
   defp shadow_result(st, _), do: st
-
-  @parity_ms 10_000
-  defp arm_parity do
-    unless Process.get(:parity_armed) do
-      Process.put(:parity_armed, true)
-      Process.send_after(self(), :parity_tick, Application.get_env(:polianka, :parity_ms, @parity_ms))
-    end
-  end
-
 
   defp shadow_append(st, type, node, payload) do
     case do_append(st, [build(st, %{type: type, node: node, payload: payload}, "hub")]) do

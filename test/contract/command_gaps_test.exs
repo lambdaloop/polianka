@@ -11,15 +11,21 @@ defmodule Polianka.Contract.CommandGapsTest do
   alias Polianka.Topic
 
   setup_all do
-    unless Process.whereis(Polianka.Topics), do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+    unless Process.whereis(Polianka.Topics),
+      do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     dir = Path.join(System.tmp_dir!(), "pe_gaps_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     store = :gaps_topic_store
     start_supervised!({Polianka.EventStore, path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
     old = Application.get_env(:polianka, Polianka.Topic)
-    Application.put_env(:polianka, Polianka.Topic, store: Polianka.EventStore, store_name: store, projection: Polianka.Projection, blobs: Polianka.Blobs)
-    on_exit(fn -> if old, do: Application.put_env(:polianka, Polianka.Topic, old), else: Application.delete_env(:polianka, Polianka.Topic) end)
+    Application.put_env(:polianka, Polianka.Topic,
+      store: Polianka.EventStore, store_name: store, projection: Polianka.Projection, blobs: Polianka.Blobs)
+    on_exit(fn ->
+      if old,
+        do: Application.put_env(:polianka, Polianka.Topic, old),
+        else: Application.delete_env(:polianka, Polianka.Topic)
+    end)
     {:ok, store: store}
   end
 

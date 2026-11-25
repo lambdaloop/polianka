@@ -46,6 +46,12 @@ Read values with `Polianka.Config.get/2`.
 | `watch_restore_retry_ms` | ms | `2000` | global, user | watch restore retry ms |
 | `web_view_after_s` | seconds | `60` | global, user | web view after s |
 
+## intervals
+
+| key | type | default | scopes | doc |
+|---|---|---|---|---|
+| `parity_ms` | ms | `10000` | global, test | command log parity tick |
+
 ## limits
 
 | key | type | default | scopes | doc |
@@ -81,6 +87,7 @@ Read values with `Polianka.Config.get/2`.
 | `export_dir` | path | `nil` | global, user | export dir |
 | `inbox_human_path` | path | `nil` | global, user | inbox human path |
 | `live_data_dir` | path | `"/nvme1/karashchukl/polianka-data"` | global, user | live data dir |
+| `parity_dir` | path | `"var/parity"` | global, test | command log parity directory |
 | `prompts_dir` | path | `nil` | global, user | prompts dir |
 | `runtime_dir` | path | `nil` | global, user | socket dir of the local adapters |
 | `sandbox_config_dir` | path | `nil` | global, user | sandbox config dir |

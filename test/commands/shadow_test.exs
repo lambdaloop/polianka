@@ -1,16 +1,19 @@
 defmodule Polianka.Commands.ShadowTest do
   use ExUnit.Case, async: false
 
+  alias Polianka.Commands.Parity
   alias Polianka.Topic
 
   setup_all do
-    unless Process.whereis(Polianka.Topics), do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+    unless Process.whereis(Polianka.Topics),
+      do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     dir = Path.join(System.tmp_dir!(), "pe_cmdshadow_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     store = :cmd_shadow_store
     start_supervised!({Polianka.EventStore, path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
-    Application.put_env(:polianka, Polianka.Topic, store: Polianka.EventStore, store_name: store, projection: Polianka.Projection, blobs: Polianka.Blobs)
+    Application.put_env(:polianka, Polianka.Topic,
+      store: Polianka.EventStore, store_name: store, projection: Polianka.Projection, blobs: Polianka.Blobs)
     :ok
   end
 
@@ -50,14 +53,14 @@ defmodule Polianka.Commands.ShadowTest do
     dir = Path.join(System.tmp_dir!(), "pe_parity_#{System.unique_integer([:positive])}")
     Application.put_env(:polianka, :parity_dir, dir)
     on_exit(fn -> Application.delete_env(:polianka, :parity_dir) end)
-    r = Polianka.Commands.Parity.report(Polianka.Projection.new(), %{"c9" => %{"status" => "ok"}})
-    Polianka.Commands.Parity.log("t1", r)
+    r = Parity.report(Polianka.Projection.new(), %{"c9" => %{"status" => "ok"}})
+    Parity.log("t1", r)
     assert File.read!(Path.join(dir, "commands.jsonl")) =~ ~s("id":"c9")
   end
 
   test "parity lists a hub command the projection does not know and a state mismatch" do
     proj = Polianka.Projection.new()
-    r = Polianka.Commands.Parity.report(proj, %{"c1" => %{"status" => "ok"}})
+    r = Parity.report(proj, %{"c1" => %{"status" => "ok"}})
     assert r.checked == 1
     assert [%{"id" => "c1", "why" => "missing in projection"}] = r.diffs
   end
