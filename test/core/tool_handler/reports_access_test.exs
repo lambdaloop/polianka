@@ -515,4 +515,52 @@ defmodule Polianka.Core.ToolHandler.ReportsAccessTest do
     {:ok, h2} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: p)
     h2
   end
+
+  describe "slow file work parks the call instead of holding the handler" do
+    # blobs go to their own store, which a test can freeze: the handler's store stays free
+    setup %{tmp_dir: dir} do
+      {:ok, blobs} = EventStore.start_link(path: Path.join(dir, "blobs.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+      Application.put_env(:polianka, :blob_store, blobs)
+      on_exit(fn -> Application.delete_env(:polianka, :blob_store) end)
+      %{blobs: blobs}
+    end
+
+    test "a figure upload stuck on the blob store does not stall other sessions' calls", %{h: h, folder: folder, blobs: blobs} do
+      kid = spawn_kid(h, 1, %{"name" => "kid"})
+      png = Path.join(folder, "slow.png")
+      File.write!(png, "PNGDATA")
+      :ok = :sys.suspend(blobs)
+      args = %{"ops" => [%{"op" => "add", "kind" => "figure", "attachment" => png, "caption" => "c", "made_by" => "x"}]}
+      slow = Task.async(fn -> call(h, 2, "report_update", args, kid) end)
+      # a retry of the same call joins it
+      Process.sleep(100)
+      dup = Task.async(fn -> call(h, 2, "report_update", args, kid) end)
+      Process.sleep(100)
+      refute Task.yield(slow, 0)
+
+      # the handler is free: another call answers at once while the upload still waits on the blob store
+      t0 = System.monotonic_time(:millisecond)
+      assert call(h, 3, "hub_status", %{"status_detail" => "other work"}, @root)["ok"]
+      assert System.monotonic_time(:millisecond) - t0 < 1_000
+      refute Task.yield(slow, 0)
+
+      :ok = :sys.resume(blobs)
+      r = Task.await(slow, 10_000)
+      assert r["ok"], inspect(r)
+      assert Task.await(dup, 10_000) == r
+      fig = Enum.find(Db.get(proj(h), "reports", kid)["report"]["blocks"], &(&1["kind"] == "figure"))
+      assert fig["blob"] == :crypto.hash(:sha256, "PNGDATA") |> Base.encode16(case: :lower)
+      # exactly one report revision for the retried call
+      assert Db.get(proj(h), "reports", kid)["rev"] == 2
+    end
+
+    test "an attachment that cannot be read still updates the report without a blob", %{h: h, folder: folder} do
+      kid = spawn_kid(h, 1, %{"name" => "kid"})
+      args = %{"ops" => [%{"op" => "add", "kind" => "figure", "attachment" => Path.join(folder, "missing.png"), "caption" => "c", "made_by" => "x"}]}
+      r = call(h, 2, "report_update", args, kid)
+      assert r["ok"], inspect(r)
+      fig = Enum.find(Db.get(proj(h), "reports", kid)["report"]["blocks"], &(&1["kind"] == "figure"))
+      assert is_nil(fig["blob"]) or fig["blob"] == ""
+    end
+  end
 end

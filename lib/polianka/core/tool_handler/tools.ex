@@ -1229,9 +1229,33 @@ defmodule Polianka.Core.ToolHandler.Tools do
     Map.put(doc, "blocks", blocks)
   end
 
+  @doc false
+  # Slow file or cross-process work inside a build. Under the tool handler the first call throws
+  # and the handler runs `fun` in its own process, then runs the build again with the answer
+  # (cached by `key`; `default` if the work crashed or timed out). Anywhere else it runs inline.
+  def io(key, default, fun) do
+    case Process.get(:pk_io) do
+      nil ->
+        fun.()
+
+      %{^key => {:ok, v}} ->
+        v
+
+      %{^key => :error} ->
+        default
+
+      _ ->
+        throw({:pk_io_needed, key, fun})
+    end
+  end
+
   # a figure attachment path (relative to the session cwd) → blob hex; nil keeps the path
   defp upload_attachment(ctx, path) do
     full = if Path.type(path) == :absolute, do: path, else: Path.expand(path, ctx.cwd || File.cwd!())
+    io({:upload, full}, nil, fn -> put_attachment(full) end)
+  end
+
+  defp put_attachment(full) do
     with {:ok, bytes} <- File.read(full),
          {:ok, sha} <- Polianka.Blobs.put(bytes, store: Application.get_env(:polianka, :blob_store, Polianka.EventStore), mime: MIME.from_path(full), origin: "report") do
       sha
@@ -1250,11 +1274,13 @@ defmodule Polianka.Core.ToolHandler.Tools do
          pid when is_pid(pid) <- Polianka.Locality.root_server(ctx.topic, cross: true) do
       r = %{"session" => ctx.session, "name" => g(me, "name") || ctx.session, "reason" => reason, "takeaway" => trunc(body, 600),
             "next" => if(next == "manager", do: "manager", else: next), "fyi" => reason in ["done", "fyi"]}
-      try do
-        Polianka.Root.Server.report(pid, r) == :ok
-      catch
-        :exit, _ -> false
-      end
+      io({:root_report, ctx.session, reason, :erlang.phash2(body)}, false, fn ->
+        try do
+          Polianka.Root.Server.report(pid, r) == :ok
+        catch
+          :exit, _ -> false
+        end
+      end)
     else
       _ -> false
     end
@@ -1642,14 +1668,15 @@ defmodule Polianka.Core.ToolHandler.Tools do
     role = me["role"] || "thread"
     scratch = me["scratch_dir"] || if(Polianka.PathSafe.valid_name?(name), do: "dev/sessions/#{name}")
     rj_path = report_file(ctx, scratch)
-    hand = if reason == "done", do: read_hand_report(rj_path) |> fresh_hand(rj_path, Db.where(ctx.proj, "report_snapshots", &(&1["session"] == sid)) |> Enum.max_by(&to_string(&1["at"]), fn -> nil end))
+    snap = if reason == "done", do: Db.where(ctx.proj, "report_snapshots", &(&1["session"] == sid)) |> Enum.max_by(&to_string(&1["at"]), fn -> nil end)
+    hand = if reason == "done" and rj_path, do: io({:hand_report, rj_path}, nil, fn -> read_hand_report(rj_path) |> fresh_hand(rj_path, snap) end)
     rj =
       cond do
         reason != "done" -> nil
         hand != nil -> hand
         true -> derive_report(ctx, sid, role, takeaway)
       end
-    if reason == "done" and hand == nil and rj_path, do: write_report(rj_path, rj)
+    if reason == "done" and hand == nil and rj_path, do: io({:write_report, rj_path}, nil, fn -> write_report(rj_path, rj) end)
     asks = Db.where(ctx.proj, "asks", &(&1["status"] == "open" and (&1["session"] == sid or &1["node"] == sid))) |> Enum.map(& &1["id"])
     tk = if reason == "done" and is_map(rj) and is_binary(rj["takeaway"]) and String.trim(rj["takeaway"]) != "", do: rj["takeaway"], else: takeaway
     item = %{"session" => sid, "name" => name, "reason" => reason, "takeaway" => trunc(to_string(takeaway || ""), 8192),
@@ -1701,7 +1728,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   # a hand-written report.json (no derived_from) wins on done (TS: fresh this run; core has no run start)
-  defp read_hand_report(nil), do: nil
   defp read_hand_report(path) do
     with {:ok, b} <- File.read(path), {:ok, %{} = rj} <- JSON.decode(b), false <- Map.has_key?(rj, "derived_from"), do: rj, else: (_ -> nil)
   end
