@@ -34,11 +34,11 @@ defmodule Polianka.Projection.Commands do
     advance(st, ev, p["cmd_id"], p["state"], p["reason"])
   end
 
-  def input_delivered(st, ev), do: advance(st, ev, ev["payload"]["cmd_id"], "delivered", nil)
+  def input_delivered(st, ev), do: advance(st, ev, ev["payload"]["cmd_id"] || ev["payload"]["cmd"], "delivered", nil)
 
   def input_received(st, ev) do
     p = ev["payload"]
-    if p["kind"] in [nil, "user"], do: advance(st, ev, p["cmd_id"], "injected", nil), else: st
+    if p["kind"] in [nil, "user"], do: advance(st, ev, p["cmd_id"] || p["cmd"], "injected", nil), else: st
   end
 
   defp advance(st, _ev, id, _state, _r) when id in [nil, ""], do: st
