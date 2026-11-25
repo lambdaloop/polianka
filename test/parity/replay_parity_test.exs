@@ -14,8 +14,8 @@ defmodule Polianka.ReplayParityTest do
   """
   use ExUnit.Case, async: false
 
-  alias Polianka.{EventStore, Parity, Projection, Topic}
   alias Polianka.Core.ToolHandler
+  alias Polianka.{EventStore, Parity, Projection, Topic}
   alias PoliankaWeb.Fixtures
 
   @moduletag timeout: 300_000
@@ -30,6 +30,7 @@ defmodule Polianka.ReplayParityTest do
 
   setup do
     dir = Fixtures.tmp_dir!("pe_parity")
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"parity_store_#{System.unique_integer([:positive])}"
 
     {:ok, _} =
@@ -135,6 +136,7 @@ defmodule Polianka.ReplayParityTest do
 
     test "Core.ToolHandler's global projection matches the golden", %{store: store} do
       append(store, Parity.events(:small))
+      # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
       name = :"parity_handler_#{System.unique_integer([:positive])}"
       {:ok, _} = start_supervised({ToolHandler, name: name, store: store, checkpoint: false}, id: name)
       # calls wait in the mailbox until the replay after init is done
@@ -155,6 +157,7 @@ defmodule Polianka.ReplayParityTest do
       stop_topic(Parity.topic_a())
       assert_same(topic_dump(Parity.topic_a()), expected_a, "topic restore from its own checkpoint")
 
+      # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
       name = :"parity_handler_big_#{System.unique_integer([:positive])}"
       {:ok, _} = start_supervised({ToolHandler, name: name, store: store, checkpoint: false}, id: name)
       assert_same(Projection.dump(ToolHandler.projection(name)), Parity.fold_pairs(pairs) |> Projection.dump(), "tool handler vs plain fold")

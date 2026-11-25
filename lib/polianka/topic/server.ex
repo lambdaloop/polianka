@@ -310,16 +310,13 @@ defmodule Polianka.Topic.Server do
   defp do_append(st, events) do
     case safe(fn -> st.store.append(st.store_name, st.topic, events, 10_000) end) do
       {:ok, seqs} when is_list(seqs) ->
-        Polianka.Latency.mark(:commit, events)
-        stored = Enum.zip_with(events, seqs, fn e, s -> Map.put(e, "seq", s) end)
+        stored = Enum.zip_with(events, seqs, fn e, s -> Map.put(e, "seq", s) end) |> tap(fn _ -> Polianka.Latency.mark(:commit, events) end)
         # idempotent re-append returns already-assigned seqs; only fold new ones
         fresh = Enum.filter(stored, &(&1["seq"] > st.seq))
-        st = Enum.reduce(fresh, st, &fold/2)
-        Polianka.Latency.mark(:fold, fresh)
+        st = Enum.reduce(fresh, st, &fold/2) |> tap(fn _ -> Polianka.Latency.mark(:fold, fresh) end)
         st = mark_delivered(st, fresh)
         st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
-        broadcast(st, fresh)
-        Polianka.Latency.mark(:pubsub, fresh)
+        broadcast(st, fresh) |> tap(fn _ -> Polianka.Latency.mark(:pubsub, fresh) end)
         wake_delegated(st, fresh)
         dev_touch(st, fresh)
         {:ok, seqs, st}
@@ -957,11 +954,9 @@ defmodule Polianka.Topic.Server do
         st
 
       fresh ->
-        st = Enum.reduce(fresh, st, &fold/2)
-        Polianka.Latency.mark(:fold, fresh)
+        st = Enum.reduce(fresh, st, &fold/2) |> tap(fn _ -> Polianka.Latency.mark(:fold, fresh) end)
         st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
-        broadcast(st, fresh)
-        Polianka.Latency.mark(:pubsub, fresh)
+        broadcast(st, fresh) |> tap(fn _ -> Polianka.Latency.mark(:pubsub, fresh) end)
         wake_delegated(st, fresh)
         dev_touch(st, fresh)
         catch_up(st)

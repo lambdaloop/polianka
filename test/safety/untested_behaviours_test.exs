@@ -3,6 +3,10 @@ defmodule Polianka.Safety.UntestedBehavioursTest do
   use ExUnit.Case, async: true
   import Phoenix.LiveViewTest, only: [render_component: 2]
 
+  alias Polianka.Actions.Defaults
+  alias Polianka.EventStore.Disk
+  alias Polianka.Tools.Defs
+  alias Polianka.Topic.Server, as: TopicServer
   alias PoliankaWeb.Read.Jobs, as: RJobs
 
   @now 1_800_000_000
@@ -31,8 +35,8 @@ defmodule Polianka.Safety.UntestedBehavioursTest do
     me = self()
 
     spawn_link(fn ->
-      a = Polianka.Topic.Server.cache_init("t_row12")
-      b = Polianka.Topic.Server.cache_init("t_row12")
+      a = TopicServer.cache_init("t_row12")
+      b = TopicServer.cache_init("t_row12")
       send(me, {:tabs, a, b, :ets.info(a, :type)})
     end)
 
@@ -41,7 +45,7 @@ defmodule Polianka.Safety.UntestedBehavioursTest do
   end
 
   test "row 13: Actions default callbacks that reach Broker.Glue are external captures" do
-    for f <- [&Polianka.Actions.Defaults.emit/4, &Polianka.Actions.Defaults.create_grant/1],
+    for f <- [&Defaults.emit/4, &Defaults.create_grant/1],
         do: assert(Function.info(f, :type) == {:type, :external})
   end
 
@@ -62,10 +66,10 @@ defmodule Polianka.Safety.UntestedBehavioursTest do
   end
 
   test "row 23: no non-manager role is offered hub_spawn" do
-    assert "hub_spawn" in Polianka.Tools.Defs.names_for("manager")
+    assert "hub_spawn" in Defs.names_for("manager")
 
     for role <- ~w(thread operator builder worker studio reviewer treevee_init) do
-      refute "hub_spawn" in Polianka.Tools.Defs.names_for(role), "#{role} sees hub_spawn"
+      refute "hub_spawn" in Defs.names_for(role), "#{role} sees hub_spawn"
     end
   end
 
@@ -86,12 +90,12 @@ defmodule Polianka.Safety.UntestedBehavioursTest do
     df = fn _ ->
       if Agent.get_and_update(a, &{&1, &1 + 1}) == 0, do: exit(:epipe), else: {:ok, %{size: 10, avail: 5}}
     end
-    assert {:ok, %{size: 10}} = Polianka.EventStore.Disk.safe_df(df, "/tmp", 2)
+    assert {:ok, %{size: 10}} = Disk.safe_df(df, "/tmp", 2)
   end
 
   test "row 27: when the muontrap df fails or raises, the coreutils fallback answers" do
     for primary <- [fn _ -> {:error, :epipe} end, fn _ -> raise "boom" end, fn _ -> exit(:epipe) end] do
-      assert {:ok, %{size: size, avail: avail}} = Polianka.EventStore.Disk.free("/tmp", primary)
+      assert {:ok, %{size: size, avail: avail}} = Disk.free("/tmp", primary)
       assert size > 0 and avail >= 0
     end
   end

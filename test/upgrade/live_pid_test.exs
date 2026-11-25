@@ -42,8 +42,10 @@ defmodule Polianka.Upgrade.LivePidTest do
   test "Core.ToolHandler survives suspend, change_code, resume and still answers" do
     Fixtures.start_core()
     dir = Fixtures.tmp_dir!("up_th")
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"up_store_#{System.unique_integer([:positive])}"
     {:ok, _} = start_supervised({Polianka.EventStore, path: Path.join(dir, "core.db"), name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off}, id: name)
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     srv = :"up_th_#{System.unique_integer([:positive])}"
     pid = start_supervised!({Polianka.Core.ToolHandler, name: srv, store: name, checkpoint: false})
     {_b, _a} = upgrade!(pid, Polianka.Core.ToolHandler)
@@ -94,6 +96,7 @@ defmodule Polianka.Upgrade.LivePidTest do
     if Process.whereis(Polianka.Tasks) == nil, do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
     root = Fixtures.tmp_dir!("up_rt")
     Application.put_env(:polianka, :user_jcode_home, "/nonexistent/pe-test-jcode-home")
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"up_rt_#{System.unique_integer([:positive])}"
     opts = [name: name, root: root, edge: "e1", start: fn _ -> {:ok, self()} end, stop: fn _ -> :ok end,
             launch_attempts: 1, session: NoSession, publish: fn _, _, _ -> :ok end]
