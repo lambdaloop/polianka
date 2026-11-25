@@ -125,16 +125,19 @@ defmodule Polianka.Edge.Runtime.HostDeps do
   def cwd_of(owner), do: call(owner, {:host_cwd, owner}, nil) || System.user_home!()
 
   @doc """
-  What watch checks and log reads of session `owner` may touch: `%{sandbox: input | nil, roots: [path]}`
-  (sandbox nil: the session itself runs unsandboxed), or nil when unknown (callers fail closed).
+  What watch checks and log reads of session `owner` may touch: `{:ok, %{sandbox: input | nil, roots: [path]}}`
+  (sandbox nil: the session itself runs unsandboxed), or `{:error, why}` naming why it is unknown (a sandboxed
+  check is then refused with that reason).
   """
+  def scope_of(nil), do: {:error, "the watch has no owner session"}
+
   def scope_of(owner) do
     case rt(owner) do
-      nil -> nil
+      nil -> {:error, "the hub holds no runtime for session #{owner} (not registered)"}
       pid -> GenServer.call(pid, {:host_scope, owner}, 10_000)
     end
   catch
-    :exit, _ -> nil
+    :exit, _ -> {:error, "the session's runtime did not answer within 10 s"}
   end
 
   def guard_config(g), do: get_in(Application.get_env(:polianka, :watch_guards) || %{}, [g])

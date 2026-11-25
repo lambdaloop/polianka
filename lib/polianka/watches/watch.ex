@@ -61,7 +61,7 @@ defmodule Polianka.Watches.Watch do
   defp probe(st) do
     sc = scope(st)
     st = Map.put(st, :scope, sc)
-    roots = if sc, do: sc[:roots], else: if(st.cfg.sandboxed, do: nil, else: :any)
+    roots = if is_map(sc), do: sc[:roots], else: if(st.cfg.sandboxed, do: nil, else: :any)
     w = Core.vet_log(st.w, roots, st.w["spec"]["cwd"])
     st = %{st | w: w}
     s = w["spec"]
@@ -154,12 +154,18 @@ defmodule Polianka.Watches.Watch do
 
   defp env(w), do: [{"POLIANKA_WATCH_ID", w["id"]}, {"POLIANKA_WATCH_NAME", w["name"]}]
 
-  # the owning session's scope for this check: %{sandbox, roots} | nil (unknown)
+  # the owning session's scope for this check: %{sandbox, roots}, or {:error, why} when it is unknown
   defp scope(st) do
     f = Map.get(st.cfg, :scope_of, &Polianka.Watches.open_scope/1)
-    f.(st.w["owner"])
+
+    case f.(st.w["owner"]) do
+      {:ok, %{} = sc} -> sc
+      %{} = sc -> sc
+      {:error, why} -> {:error, why}
+      nil -> {:error, "the owner session is unknown"}
+    end
   catch
-    _, _ -> nil
+    kind, reason -> {:error, "the owner lookup #{kind}: #{Core.truncate(inspect(reason), 160)}"}
   end
 
   defp refused(why), do: %{exit: nil, stdout: "", stderr: "check not run: #{why}\n", ms: 0, error: true}
@@ -191,9 +197,14 @@ defmodule Polianka.Watches.Watch do
       %{} ->
         st.cfg.run.(cmd, cwd, timeout_ms, env(st.w))
 
+      {:error, why} ->
+        if st.cfg.sandboxed,
+          do: refused("the owner's sandbox is unknown: #{why}"),
+          else: st.cfg.run.(cmd, cwd, timeout_ms, env(st.w))
+
       nil ->
         if st.cfg.sandboxed,
-          do: refused("the owner's sandbox is unknown (session not found)"),
+          do: refused("the owner's sandbox is unknown (no scope was resolved)"),
           else: st.cfg.run.(cmd, cwd, timeout_ms, env(st.w))
     end
   end
