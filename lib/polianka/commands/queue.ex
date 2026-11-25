@@ -26,12 +26,12 @@ defmodule Polianka.Commands.Queue do
   end
 
   @doc "Expire queued items past their deadline now."
-  def sweep(topic), do: with(pid when is_pid(pid) <- whereis(topic), do: GenServer.call(pid, :sweep))
+  def sweep(topic), do: with(pid when is_pid(pid) <- whereis(topic), do: GenServer.call(pid, :sweep, 5_000))
 
   @doc "Items waiting or running, for tests and health."
   def snapshot(topic) do
     case whereis(topic) do
-      pid when is_pid(pid) -> GenServer.call(pid, :snapshot)
+      pid when is_pid(pid) -> GenServer.call(pid, :snapshot, 5_000)
       _ -> []
     end
   end
@@ -60,6 +60,8 @@ defmodule Polianka.Commands.Queue do
   end
 
   def start_link(topic), do: GenServer.start_link(__MODULE__, topic, name: {:via, Registry, {Polianka.Registry, {:cmd_queue, topic}}})
+
+  @vsn 1
 
   @impl true
   def init(topic) do

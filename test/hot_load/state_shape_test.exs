@@ -46,6 +46,7 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.BuildSlots.TestCache => "opens a named dets table",
     Polianka.SlowLog => "attaches telemetry with &handle_event/4 (external); persistent_term ctx has no funs",
     Polianka.Topic.Server => "needs the topic registry/store; state audited: only data and refs",
+    Polianka.Commands.Queue => "per-topic command queue; items hold the send closure of one attempt (seconds), a badfun needs two loads while an attempt runs, the topic server resubmits open commands on restart",
     Polianka.Capture => "subscribes to the event store; prod passes no :deps (test fakes only), state holds data and task refs",
   }
 
