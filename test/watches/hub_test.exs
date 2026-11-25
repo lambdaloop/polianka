@@ -394,7 +394,7 @@ defmodule Polianka.Watches.HubTest do
 
   # an owner whose scope can't be resolved yet: each check is refused with the reason (never run unsandboxed),
   # and the same armed watch runs in the sandbox on the first check after the scope resolves
-  defp unknown_then_resolves(kind, d, inp) do
+  defp unknown_then_resolves(kind, extra, expect, d, inp) do
     me = self()
     counter = start_supervised!({Agent, fn -> 0 end})
     hub = start(%{
@@ -408,24 +408,26 @@ defmodule Polianka.Watches.HubTest do
       end,
       sandboxed: true
     })
-    {:ok, _, _} = reg(hub, spec("#{kind}-#{System.unique_integer([:positive])}", %{kind: kind, every: 1, cwd: Path.join(d, "wt")}))
+    # a bare spec: the default check, done and fail fields would override the kind's own check
+    {:ok, _, _} = reg(hub, Map.merge(%{name: "#{kind}-#{System.unique_integer([:positive])}", kind: kind, wake: "look", every: 1, cwd: Path.join(d, "wt")}, extra))
     # the third consecutive error alert names the reason the scope could not be resolved
     assert_receive {:emit, "watch.event", _, _, tk}, 5_000
     assert tk =~ "sandbox is unknown: the session's runtime did not answer within 10 s"
     # error backoff (1 s, 2 s, 4 s) puts the first resolved check about 7 s after arm
-    assert_receive {:sbx_run, "squeue", argv}, 15_000
+    assert_receive {:sbx_run, cmd, argv}, 15_000
+    assert cmd =~ expect
     assert "--unshare-net" in argv
     refute_received {:host_run, _}
   end
 
   test "a sandboxed timer watch names the unknown scope, then runs in the sandbox once it resolves" do
     {d, inp} = sbx_input(false)
-    unknown_then_resolves("timer", d, inp)
+    unknown_then_resolves("timer", %{in: "1h"}, "date +%s", d, inp)
   end
 
   test "a sandboxed file watch names the unknown scope, then runs in the sandbox once it resolves" do
     {d, inp} = sbx_input(false)
-    unknown_then_resolves("file", d, inp)
+    unknown_then_resolves("file", %{path: Path.join(d, "done.txt")}, "[ -e", d, inp)
   end
 
   test "watches killed mid-check release their inflight slot" do
