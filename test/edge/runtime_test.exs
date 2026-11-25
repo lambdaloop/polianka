@@ -1502,6 +1502,113 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:start, _}, 1000
     end
 
+    # a worker of topic t1 on its own run dir (as every child has) whose daemon runs the old build
+    defp stale_worker(rt, f, c, sid, topic) do
+      run = Path.join(c.root, "run-#{sid}")
+      File.mkdir_p!(run)
+      File.write!(Path.join(run, "bridge.bin"), Polianka.Jcode.Daemon.bin_id(f.old))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => sid, "topic" => topic, "role" => "worker"})
+      home = Path.join(c.root, "home-#{sid}")
+      :sys.replace_state(rt, fn st -> update_in(st.sessions[sid], &Map.merge(&1, %{"run" => run, "home" => home})) end)
+      run
+    end
+
+    test "restarting the topic manager moves its idle stale children onto the current build, other topics stay", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      me = self()
+      f = stale_fixture(c)
+      {_, rt} = start(c, jcode_bin: f.cur, root_watch_ms: 0, build_poll_ms: 10, reap: &send(me, {:reap, &1}))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      run1 = stale_worker(rt, f, c, "w1", "t1")
+      run2 = stale_worker(rt, f, c, "w2", "t2")
+      for _ <- 1..3, do: assert_receive({:start, _})
+      probe(rt)
+      assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "relaunch_root", "topic" => "t1"})
+      assert_receive {:stop, "m1"}, 1000
+      assert_receive {:stop, "w1"}, 2000
+      assert_receive {:reap, ^run1}, 1000
+      assert_receive {:start, _}, 1000
+      assert_receive {:start, _}, 1000
+      assert_receive {:pub, "w1", "t1", %{"type" => "build.changed", "payload" => %{"from" => "old", "to" => "new"}}}, 1000
+      # the worker of the other topic is left alone
+      refute_received {:stop, "w2"}
+      refute_received {:reap, ^run2}
+    end
+
+    test "a busy child of the restarted manager waits for its turn to end, then moves", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      :persistent_term.put({FakeSession, :status, "w1"}, :working)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}); :persistent_term.erase({FakeSession, :status, "w1"}) end)
+      me = self()
+      f = stale_fixture(c)
+      {_, rt} = start(c, jcode_bin: f.cur, root_watch_ms: 0, build_poll_ms: 10, reap: &send(me, {:reap, &1}))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      run1 = stale_worker(rt, f, c, "w1", "t1")
+      for _ <- 1..2, do: assert_receive({:start, _})
+      probe(rt)
+      assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "relaunch_root", "topic" => "t1"})
+      assert_receive {:stop, "m1"}, 1000
+      # the turn of w1 is never cut: nothing stops it while it works
+      refute_receive {:stop, "w1"}, 300
+      refute_received {:reap, ^run1}
+      assert %{"access_pending_restart" => true, "restart_reason" => "topic_restart"} = Runtime.sessions(rt)["w1"]
+      :persistent_term.put({FakeSession, :status, "w1"}, :idle)
+      assert_receive {:stop, "w1"}, 2000
+      assert_receive {:reap, ^run1}, 1000
+    end
+
+    test "a running swarm helper on the child's home does not hold a topic restart", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      me = self()
+      f = stale_fixture(c)
+      {_, rt} = start(c, jcode_bin: f.cur, root_watch_ms: 0, build_poll_ms: 10, reap: &send(me, {:reap, &1}))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      run1 = stale_worker(rt, f, c, "w1", "t1")
+      # a helper that still runs in the worker's daemon: the manual relaunch waits for it, a topic restart does not
+      home = Path.join(c.root, "home-w1")
+      File.mkdir_p!(Path.join(home, "state/swarm"))
+      File.write!(Path.join(home, "state/swarm/s.json"), JSON.encode!(%{"updated_at_unix_ms" => 1, "members" => [%{"session_id" => "helper", "status" => "running"}]}))
+      for _ <- 1..2, do: assert_receive({:start, _})
+      probe(rt)
+      Runtime.handle(rt, %{"op" => "relaunch_root", "topic" => "t1"})
+      assert_receive {:stop, "w1"}, 2000
+      assert_receive {:reap, ^run1}, 1000
+    end
+
+    test "reopening the manager (resume) queues the same relaunch for its topic's children", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      me = self()
+      f = stale_fixture(c)
+      {_, rt} = start(c, jcode_bin: f.cur, root_watch_ms: 0, build_poll_ms: 10, reap: &send(me, {:reap, &1}))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      run1 = stale_worker(rt, f, c, "w1", "t1")
+      for _ <- 1..2, do: assert_receive({:start, _})
+      Runtime.handle(rt, %{"op" => "pause", "session" => "m1"})
+      assert_receive {:stop, "m1"}, 1000
+      probe(rt)
+      refute_received {:stop, "w1"}
+      Runtime.handle(rt, %{"op" => "resume", "session" => "m1"})
+      assert_receive {:stop, "w1"}, 2000
+      assert_receive {:reap, ^run1}, 1000
+    end
+
+    test "a manager that comes back before the first build probe queues its children when the probe arrives", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      me = self()
+      f = stale_fixture(c)
+      {_, rt} = start(c, jcode_bin: f.cur, root_watch_ms: 0, build_poll_ms: 10, reap: &send(me, {:reap, &1}))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      run1 = stale_worker(rt, f, c, "w1", "t1")
+      for _ <- 1..2, do: assert_receive({:start, _})
+      Runtime.handle(rt, %{"op" => "relaunch_root", "topic" => "t1"})
+      assert_receive {:stop, "w1"}, 3000
+      assert_receive {:reap, ^run1}, 1000
+    end
+
     test "a manager that is only slow to answer info is not stopped; it is relaunched after many slow looks", c do
       :persistent_term.put({FakeSession, :status}, :slow)
       on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)

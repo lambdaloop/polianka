@@ -459,7 +459,12 @@ defmodule Polianka.Edge.Runtime do
   # the build probe of every live session (builds_watch/1): kept for relaunch_stale's dry run and health
   def handle_info({:builds_looks, snap}, st) do
     Polianka.Jcode.Builds.put(snap)
-    {:noreply, st |> Map.put(:builds, snap) |> Map.put(:builds_at, System.os_time(:second)) |> Map.delete(:builds_probing)}
+
+    {topics, st} =
+      st |> Map.put(:builds, snap) |> Map.put(:builds_at, System.os_time(:second)) |> Map.delete(:builds_probing) |> Map.pop(:topic_stale, MapSet.new())
+
+    # a manager restart or resume that came before the first probe queues its topic's children now
+    {:noreply, Enum.reduce(topics, st, fn topic, acc -> queue_topic_stale(acc, topic) end)}
   end
 
   def handle_info({:respec_done, ref}, st) do
@@ -1509,6 +1514,8 @@ defmodule Polianka.Edge.Runtime do
         st = update(st, sid, %{"status" => "live"})
         publish(st, s, "session.resumed", %{"reason" => "resumed"})
         attached(st, st.sessions[sid])
+        # a reopened or restarted manager brings its topic's children onto the current jcode build
+        st = if s["role"] in ["manager", "root"], do: queue_topic_stale(st, s["topic"]), else: st
         {ok(%{"session" => sid}), st}
       s ->
         {ok(%{"session" => sid}), launch(update(st, sid, %{"status" => "starting"}), s, kickoff?(s), extra)}
@@ -1908,6 +1915,10 @@ defmodule Polianka.Edge.Runtime do
   #     shared-daemon move) waits until no turn and no background task runs;
   #   * no deadline or cap ever relaunches a session that is still busy: it keeps waiting.
   # access_now without the boundary API (test doubles only) applies at once.
+  # restart reasons that move a session onto the current jcode build: a stale-build relaunch waits for a quiet
+  # run, a topic restart (its manager restarted or reopened) waits only for the turns on the run
+  @stale_reasons ["stale_build", "topic_restart"]
+
   defp restart_when_idle(st, sid) do
     me = self()
     m = mod(st)
@@ -1916,12 +1927,13 @@ defmodule Polianka.Edge.Runtime do
     Logger.info("edge runtime: #{sid} access restart pending (now=#{inspect(s["access_now"])}, boundary=#{inspect(s["access_boundary"])}, api=#{boundary_api?(m)})")
     cond do
       # a stale-build relaunch waits until its run is quiet (run_quiet?/2), never on a tool boundary
-      s["restart_reason"] == "stale_build" ->
+      s["restart_reason"] in @stale_reasons ->
         build_every = st.o[:build_poll_ms] || 5_000
+        wait = if s["restart_reason"] == "topic_restart", do: &wait_turns/3, else: &wait_quiet/3
 
         run(st, fn ->
-          wait_quiet(st, sid, build_every)
-          Logger.info("edge runtime: #{sid} run is quiet, relaunching onto the current jcode build")
+          wait.(st, sid, build_every)
+          Logger.info("edge runtime: #{sid} is idle, relaunching onto the current jcode build")
           send(me, {:access_restart, sid})
         end)
       s["access_boundary"] == true and boundary_api?(m) ->
@@ -1937,7 +1949,7 @@ defmodule Polianka.Edge.Runtime do
       true ->
         run(st, fn -> wait_idle(m, sid, every, :infinity); send(me, {:access_restart, sid}) end)
     end
-    if s["restart_reason"] == "stale_build", do: Map.update(st, :stale_waiters, MapSet.new([sid]), &MapSet.put(&1, sid)), else: st
+    if s["restart_reason"] in @stale_reasons, do: Map.update(st, :stale_waiters, MapSet.new([sid]), &MapSet.put(&1, sid)), else: st
   end
 
   defp boundary_api?(m), do: Code.ensure_loaded?(m) and function_exported?(m, :at_tool_boundary, 2)
@@ -2001,8 +2013,8 @@ defmodule Polianka.Edge.Runtime do
       %{"access_pending_restart" => true, "status" => "starting"} when now < deadline ->
         Process.send_after(self(), {:access_restart, sid, deadline}, st.o[:restart_poll_ms] || 500)
         st
-      %{"access_pending_restart" => true, "restart_reason" => "stale_build", "status" => s0} = s when s0 in @live ->
-        if run_quiet?(st, sid) do
+      %{"access_pending_restart" => true, "restart_reason" => r, "status" => s0} = s when r in @stale_reasons and s0 in @live ->
+        if relaunch_ready?(st, sid, r) do
           stale_restart(st, sid, s)
         else
           # a turn, ask, background task, child or swarm helper runs on the run: check again later
@@ -2775,7 +2787,7 @@ defmodule Polianka.Edge.Runtime do
   defp rearm_stale(st) do
     pending =
       for {sid, s} <- st.sessions,
-          s["status"] in @live and s["access_pending_restart"] == true and s["restart_reason"] == "stale_build",
+          s["status"] in @live and s["access_pending_restart"] == true and s["restart_reason"] in @stale_reasons,
           do: sid
 
     waiters = MapSet.intersection(Map.get(st, :stale_waiters, MapSet.new()), MapSet.new(pending))
@@ -2794,6 +2806,57 @@ defmodule Polianka.Edge.Runtime do
   defp wait_quiet(st, sid, every) do
     if run_quiet?(st, sid), do: :ok, else: (Process.sleep(every); wait_quiet(st, sid, every))
   end
+
+  defp relaunch_ready?(st, sid, "topic_restart"), do: turns_idle?(st, sid)
+  defp relaunch_ready?(st, sid, _), do: run_quiet?(st, sid)
+
+  # no session on the run is mid-turn, asking or connecting. Background tasks, swarm helpers and leftover child
+  # processes do not count: the relaunch stops the daemon they run in (a topic restart never waits on them).
+  defp turns_idle?(st, sid) do
+    case st.sessions[sid] do
+      %{} = s ->
+        dir = run_of(st, s)
+        peers = for {p, ps} <- st.sessions, ps["status"] in @live, run_of(st, ps) == dir, do: p
+        not Enum.any?(peers, &busy?(st, &1))
+
+      _ ->
+        true
+    end
+  end
+
+  defp wait_turns(st, sid, every) do
+    if turns_idle?(st, sid), do: :ok, else: (Process.sleep(every); wait_turns(st, sid, every))
+  end
+
+  # The topic's manager restarted or was reopened: every child of the topic still on an old jcode build is queued
+  # like relaunch_stale, with no force. It moves once its own turn, ask and connecting state have ended (a turn is
+  # never cut), and the relaunch notes the loss for the model and keeps its queued messages (stale_start/5).
+  # Before the first build probe the topic is remembered and queued when the probe arrives.
+  defp queue_topic_stale(st, topic) when is_binary(topic) do
+    case st[:builds] do
+      %{rows: rows} ->
+        Enum.reduce(rows, st, fn row, acc ->
+          sid = row["session"]
+          s = acc.sessions[sid]
+
+          cond do
+            row["state"] != "stale" -> acc
+            s == nil or s["topic"] != topic or s["status"] not in @live -> acc
+            s["role"] in ["manager", "root"] -> acc
+            s["access_pending_restart"] == true -> acc
+            true ->
+              Logger.info("edge runtime: #{sid} queued for the current jcode build (its topic's manager restarted)")
+              acc = update(acc, sid, %{"access_pending_restart" => true, "restart_reason" => "topic_restart", "access_now" => nil, "access_boundary" => nil})
+              restart_when_idle(acc, sid)
+          end
+        end)
+
+      _ ->
+        st |> Map.update(:topic_stale, MapSet.new([topic]), &MapSet.put(&1, topic)) |> builds_watch()
+    end
+  end
+
+  defp queue_topic_stale(st, _), do: st
 
   # the probe of every live session's build, in a task (one at a time, every 30 s): the snapshot keeps the
   # launched build of each session's run, its busy state and what blocks a relaunch (see Polianka.Jcode.Builds)
@@ -3207,6 +3270,7 @@ defmodule Polianka.Edge.Runtime do
         {"now", st}
       end
     st = if st.roots[s["topic"]] in [nil, :errored], do: ensure_root(%{st | roots: Map.delete(st.roots, s["topic"])}, st.sessions[sid]), else: st
+    st = queue_topic_stale(st, s["topic"])
     publish(st, st.sessions[sid] || s, "topic.relaunched", reject_nil(%{"topic" => s["topic"], "node" => sid, "by" => by, "why" => why, "applies" => applies}))
     {applies, st}
   end

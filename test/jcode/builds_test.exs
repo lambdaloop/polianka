@@ -77,10 +77,18 @@ defmodule Polianka.Jcode.BuildsTest do
     assert actions["kids"] == {"stale", "waiting: a child process runs"}
     assert actions["helper"] == {"stale", "waiting: a swarm helper runs"}
 
-    [kid] = Builds.rows([probe.("k2", "/r/h", old_id, %{kids: 1, kid_cmd: "sleep 999"})], c.cur, cur_id)
+    [kid] =
+      Builds.rows([probe.("k2", "/r/h", old_id, %{kids: 1, kid_cmd: "sleep 999"})], c.cur, cur_id)
+
     assert kid["action"] == "waiting: a child process runs (sleep 999)"
 
-    [w] = Builds.rows([probe.("w2", "/r/i", old_id, %{busy: true, busy_why: "connecting"})], c.cur, cur_id)
+    [w] =
+      Builds.rows(
+        [probe.("w2", "/r/i", old_id, %{busy: true, busy_why: "connecting"})],
+        c.cur,
+        cur_id
+      )
+
     assert w["action"] == "waiting: a turn, ask or background task runs (connecting)"
   end
 
@@ -92,7 +100,10 @@ defmodule Polianka.Jcode.BuildsTest do
       {4, "python train.py --epochs 90"}
     ]
 
-    assert Builds.blocking_procs("/r/x", fn "/r/x" -> procs end) == [{4, "python train.py --epochs 90"}]
+    assert Builds.blocking_procs("/r/x", fn "/r/x" -> procs end) == [
+             {4, "python train.py --epochs 90"}
+           ]
+
     assert Builds.blocking_procs("/r/x", fn _ -> Enum.take(procs, 3) end) == []
   end
 
@@ -129,6 +140,27 @@ defmodule Polianka.Jcode.BuildsTest do
     assert h.probed == true
     assert [%{topic: nil, warning: warning}] = Builds.warnings()
     assert warning =~ "old jcode build"
+    # nothing waits on a busy turn or helper here, so nothing is reported as held
+    assert h.blocked == []
+    refute warning =~ "Held now"
+
+    :ok =
+      Builds.put(
+        Builds.snapshot(
+          [
+            Map.merge(row.("abcdef1234567", old_id), %{kids: 1, kid_cmd: "python train.py"}),
+            row.("fedcba7654321", cur_id)
+          ],
+          c.cur,
+          cur_id
+        )
+      )
+
+    assert [%{session: "abcdef12", held_by: "a child process runs (python train.py)"}] =
+             Builds.health().blocked
+
+    assert [%{warning: held}] = Builds.warnings()
+    assert held =~ "Held now: abcdef12: a child process runs (python train.py)."
 
     :ok = Builds.put(Builds.snapshot([row.("fedcba7654321", cur_id)], c.cur, cur_id))
     assert Builds.warnings() == []
