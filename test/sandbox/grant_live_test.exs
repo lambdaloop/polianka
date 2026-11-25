@@ -1,6 +1,6 @@
 defmodule Polianka.GrantLiveTest do
   @moduledoc "An allowed grant reaches the running sandbox (grantlive): spec rules, daemon respec, pending/applied UI."
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   alias Polianka.Jcode.Daemon
   alias Polianka.Sandbox
   alias Polianka.Sandbox.Session, as: SbSession

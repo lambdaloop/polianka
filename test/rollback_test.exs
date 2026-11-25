@@ -1,5 +1,5 @@
 defmodule Polianka.RollbackTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   alias Polianka.{EventStore, Rollback}
 
   setup do

@@ -2,7 +2,7 @@ Code.require_file("support/fake_harness.exs", __DIR__)
 
 defmodule Polianka.Session.RecoverTailTest do
   @moduledoc "Recovery after a relaunch reads only a recent tail of the jcode record, never the whole history."
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   alias Polianka.Session.{Server, Supervisor}
   alias Polianka.Jcode.Daemon
   alias Polianka.Test.FakeHarness

@@ -25,7 +25,8 @@ defmodule Polianka.TopicAccessTest do
     m = TopicAccess.merged("t1", gp)
     assert m["network"] == "on" and m["commit"] == true and m["jobs"] == true
     assert m["write"] == ["/a/**"]
-    assert m["job_hosts"] == ["*", "login2: bsub"]
+    # the union is what matters; grants come back in map-key order, so compare sorted
+    assert Enum.sort(m["job_hosts"]) == ["*", "login2: bsub"]
     assert TopicAccess.merged("t2", gp)["write"] == ["/other/**"]
     Grants.record(gp, Grants.revoked_payload(g1))
     assert TopicAccess.merged("t1", gp)["write"] == []

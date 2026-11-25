@@ -2,7 +2,7 @@ Code.require_file("support/fake_harness.exs", __DIR__)
 
 defmodule Polianka.Session.SaveSessionTest do
   @moduledoc "J47: the jcode session is marked saved; busy is retried when the turn ends."
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   alias Polianka.Session.{Server, Supervisor}
   alias Polianka.Jcode.Daemon
   alias Polianka.Test.FakeHarness

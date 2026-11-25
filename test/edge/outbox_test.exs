@@ -1,6 +1,6 @@
 defmodule Polianka.Edge.OutboxTest do
   @moduledoc "Accepted messages survive a session server that is briefly gone: exactly once, in order."
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
   alias Polianka.Edge.Outbox
 
   # a stand-in session server: up/down on demand, records what it received
