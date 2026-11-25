@@ -24,6 +24,18 @@ defmodule Polianka.Admission do
   @cool_min 5_000
   @cool_max 30_000
 
+  @opts_schema [
+    name: [type: :any, doc: "registered name"],
+    max: [type: :pos_integer, default: @max, doc: "concurrent slots"],
+    queue: [type: :non_neg_integer, default: @queue, doc: "waiting-queue length"],
+    wait_ms: [type: :non_neg_integer, default: @wait_ms, doc: "longest wait for a slot"],
+    cool_min: [type: :non_neg_integer, default: @cool_min, doc: "shortest failure backoff"],
+    cool_max: [type: :non_neg_integer, default: @cool_max, doc: "longest failure backoff"]
+  ]
+
+  @doc false
+  def opts_schema, do: @opts_schema
+
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
   @doc "Run `fun` holding a slot of `server` for `key`."
@@ -71,6 +83,8 @@ defmodule Polianka.Admission do
 
   @impl true
   def init(opts) do
+    opts = Polianka.Opts.validate!(opts, @opts_schema)
+
     {:ok,
      %{
        max: Keyword.get(opts, :max, @max),

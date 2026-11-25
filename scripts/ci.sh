@@ -17,6 +17,9 @@ scripts/xref_gate.sh
 echo "== sobelow (findings baselined in .sobelow-skips; any new finding fails)"
 mix sobelow --skip --exit Low
 
+echo "== function components without attr (count must not grow)"
+elixir scripts/attr_count.exs
+
 echo "== lint (to_string on ledger values, bare rescue; new findings only)"
 mix polianka.lint
 
