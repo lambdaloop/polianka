@@ -407,11 +407,14 @@ defmodule Polianka.Watches.HubTest do
       sandboxed: true
     })
     # a bare spec: the default check, done and fail fields would override the kind's own check
-    {:ok, _, _} = reg(hub, Map.merge(%{name: "#{kind}-#{System.unique_integer([:positive])}", kind: kind, wake: "look", every: 1, cwd: Path.join(d, "wt")}, extra))
+    name = "#{kind}-#{System.unique_integer([:positive])}"
+    {:ok, _, _} = reg(hub, Map.merge(%{name: name, kind: kind, wake: "look", every: 1, cwd: Path.join(d, "wt")}, extra))
+    # run the checks now instead of waiting out the error backoff (1 s, 2 s, 4 s): three refusals, then the scope resolves
+    for _ <- 1..3, do: {:ok, _} = Watches.check_now(hub, name)
     # the third consecutive error alert names the reason the scope could not be resolved
     assert_receive {:emit, "watch.event", _, _, tk}, 5_000
     assert tk =~ "sandbox is unknown: the session's runtime did not answer within 10 s"
-    # error backoff (1 s, 2 s, 4 s) puts the first resolved check about 7 s after arm
+    {:ok, _} = Watches.check_now(hub, name)
     assert_receive {:sbx_run, cmd, argv}, 15_000
     assert cmd =~ expect
     assert "--unshare-net" in argv
