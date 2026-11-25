@@ -845,9 +845,32 @@ defmodule Polianka.Jcode.Daemon do
   @doc "Reap a finished or killed session's daemon: stop its processes, drop sockets and pid file."
   def reap(run) do
     killed = kill_procs(run, "KILL")
+    kill_cgroup(run)
     p = paths(run)
     for f <- [p.api, p.main, p.pid, p.bin], do: File.rm(f)
     killed
+  end
+
+  @doc """
+  Kills whatever is left in the run's own cgroup leaf (a process that cleared its environment, so the
+  JCODE_RUNTIME_DIR match missed it) and removes the leaf. No-op without a leaf. Returns the killed pids.
+  """
+  def kill_cgroup(run) do
+    with {:ok, txt} <- File.read("/proc/self/cgroup"), dir when is_binary(dir) <- cgroup_target(run, txt), true <- File.dir?(dir) do
+      pids = case File.read(Path.join(dir, "cgroup.procs")) do
+        {:ok, b} -> String.split(b)
+        _ -> []
+      end
+
+      # cgroup.kill (kernel 5.14+) takes the whole subtree at once; older kernels get a signal per pid
+      if File.write(Path.join(dir, "cgroup.kill"), "1") != :ok and pids != [], do: System.cmd("kill", ["-KILL" | pids], stderr_to_stdout: true)
+      File.rmdir(dir)
+      pids
+    else
+      _ -> []
+    end
+  rescue
+    _ -> []
   end
 
   @doc """
@@ -885,11 +908,56 @@ defmodule Polianka.Jcode.Daemon do
     case child_procs(run) do
       [] -> :ok
       kids ->
-        body = JSON.encode!(%{"why" => why, "procs" => Enum.map(kids, &elem(&1, 1)), "at" => System.system_time(:millisecond)})
+        details = for {pid, _} <- kids, d = proc_detail(pid), do: d
+        body = JSON.encode!(%{"why" => why, "procs" => Enum.map(kids, &elem(&1, 1)), "details" => details, "at" => System.system_time(:millisecond)})
         File.write(Path.join(run, "relaunch-note.json"), body)
     end
   rescue
     _ -> :ok
+  end
+
+  # One process the reap will end: its command, when it started, the tail of its output (when stdout is a file).
+  defp proc_detail(pid) do
+    cmd = case File.read("/proc/#{pid}/cmdline") do
+      {:ok, c} -> c |> String.split(<<0>>, trim: true) |> Enum.join(" ") |> String.slice(0, 300)
+      _ -> nil
+    end
+
+    if cmd do
+      %{"cmd" => cmd, "started" => started_at(pid), "tail" => out_tail(pid)}
+    end
+  rescue
+    _ -> nil
+  end
+
+  defp started_at(pid) do
+    with {:ok, ticks} <- start_time(pid),
+         {t, _} <- Integer.parse(ticks),
+         {:ok, stat} <- File.read("/proc/stat"),
+         [_, b] <- Regex.run(~r/^btime (\d+)/m, stat) do
+      (String.to_integer(b) + div(t, 100)) |> DateTime.from_unix!() |> DateTime.to_iso8601()
+    else
+      _ -> nil
+    end
+  end
+
+  defp out_tail(pid) do
+    with {:ok, f} <- File.read_link("/proc/#{pid}/fd/1"), true <- String.starts_with?(f, "/"), {:ok, %{type: :regular, size: size}} <- File.stat(f),
+         {:ok, io} <- File.open(f, [:read, :binary]) do
+      try do
+        {:ok, _} = :file.position(io, max(size - 400, 0))
+        case IO.binread(io, 400) do
+          b when is_binary(b) -> b |> String.replace(~r/[^\x09\x0a\x20-\x7e]/u, "") |> String.trim() |> String.slice(-300, 300)
+          _ -> nil
+        end
+      after
+        File.close(io)
+      end
+    else
+      _ -> nil
+    end
+  rescue
+    _ -> nil
   end
 
   @doc "The relaunch note left by `note_lost/2`, removed once read; nil when none."
@@ -899,6 +967,17 @@ defmodule Polianka.Jcode.Daemon do
   end
 
   @doc "The one-line notice for a session whose kernels and background processes died in a relaunch."
+  def lost_text(%{"why" => why, "details" => [_ | _] = ds}) do
+    lines =
+      for d <- Enum.take(ds, 6) do
+        "- `#{d["cmd"]}`" <> if(d["started"], do: " (started #{d["started"]})", else: "") <>
+          if(d["tail"] not in [nil, ""], do: "; last output: #{inspect(d["tail"])}", else: "")
+      end
+
+    "[polianka] Your sandbox was relaunched because #{why}. These processes were ended and are not restarted; " <>
+      "restart what you still need:\n" <> Enum.join(lines, "\n") <> if(length(ds) > 6, do: "\n- and #{length(ds) - 6} more", else: "")
+  end
+
   def lost_text(%{"why" => why, "procs" => procs}) do
     "[polianka] Your sandbox was relaunched because #{why}; your ipython kernel and background processes " <>
       "from before are gone (#{Enum.join(Enum.take(procs, 4), "; ")}#{if length(procs) > 4, do: "; …"}). Restart what you still need."

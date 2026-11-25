@@ -46,7 +46,7 @@ defmodule PoliankaWeb.ExtHttp.Ops do
       if stop == nil and live != [] do
         {:error, 409, %{"error" => "live_sessions", "detail" => "#{length(live)} session(s) still running", "live" => Enum.map(live, & &1["name"])}}
       else
-        cmds = if stop && live != [], do: pause_all(tid, actor, via), else: []
+        cmds = if stop && live != [], do: close_topic(tid, actor, via), else: []
 
         with :ok <- if(t["archived"] in [1, true], do: :ok,
                        else: append(tid, nil, "topic.archived", %{"topic" => tid, "stop_sessions" => stop == true, "actor" => actor, "via" => via},
@@ -210,8 +210,9 @@ defmodule PoliankaWeb.ExtHttp.Ops do
     end
   end
 
-  defp pause_all(tid, actor, via) do
-    c = %{"op" => "pause_all", "args" => %{"resume" => false}, "node" => nil, "actor" => actor, "via" => via}
+  # archive with stop: the sessions stop when their turns end (never cut), see Edge.Runtime close_topic
+  defp close_topic(tid, actor, via) do
+    c = %{"op" => "close_topic", "args" => %{"topic" => tid}, "node" => nil, "actor" => actor, "via" => via}
 
     case safe(fn -> Topic.command(tid, c, @t) end) do
       {:ok, %{"id" => id}} -> [id]

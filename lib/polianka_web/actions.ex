@@ -672,6 +672,10 @@ defmodule PoliankaWeb.Actions do
   def relaunch_stale(tid, opts \\ []),
     do: topic_cmd(tid, "relaunch_stale", %{"dry_run" => Keyword.get(opts, :dry_run, true)}, opts)
 
+  @doc "Close a topic on purpose: its live sessions stop when their turns end; reopening the manager resumes the children on the current jcode build."
+  @spec close_topic(String.t(), keyword) :: cmd_result
+  def close_topic(tid, opts \\ []), do: topic_cmd(tid, "close_topic", %{"topic" => tid}, opts)
+
   @topic_settings ~w(llm_ranking auto_approve_starts auto_relaunch)
 
   @doc "Topic switches (TS /llm_ranking, /auto_approve_starts, /auto_relaunch): `topic_settings {patch}`; the ext validates."

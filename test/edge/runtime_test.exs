@@ -1609,6 +1609,75 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_receive {:reap, ^run1}, 1000
     end
 
+    test "closing a topic stops its sessions once idle, reaps the child's run, and reopening resumes the children", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      me = self()
+      f = stale_fixture(c)
+      {_, rt} = start(c, jcode_bin: f.cur, root_watch_ms: 0, build_poll_ms: 10, close_resume_gap_ms: 10, reap: &send(me, {:reap, &1}))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      run1 = stale_worker(rt, f, c, "w1", "t1")
+      run2 = stale_worker(rt, f, c, "w2", "t2")
+      for _ <- 1..3, do: assert_receive({:start, _})
+      assert %{"accepted" => true, "queued" => ["m1", "w1"]} = Runtime.handle(rt, %{"op" => "close_topic", "topic" => "t1"})
+      assert_receive {:stop, "w1"}, 2000
+      assert_receive {:stop, "m1"}, 2000
+      assert_receive {:reap, ^run1}, 1000
+      assert_receive {:pub, "w1", "t1", %{"type" => "session.paused", "payload" => %{"reason" => "manager_close"}}}, 1000
+      assert %{"status" => "paused", "status_reason" => "manager_close"} = Runtime.sessions(rt)["w1"]
+      assert %{"status" => "paused", "status_reason" => "manager_close"} = Runtime.sessions(rt)["m1"]
+      # the other topic is left alone
+      refute_received {:stop, "w2"}
+      refute_received {:reap, ^run2}
+      # reopening the manager brings the child back on a fresh daemon, one after another
+      Runtime.handle(rt, %{"op" => "resume", "session" => "m1"})
+      assert_receive {:start, _}, 1000
+      assert_receive {:start, _}, 2000
+      assert %{"status" => "live"} = Runtime.sessions(rt)["w1"]
+      assert %{"status" => "live"} = Runtime.sessions(rt)["m1"]
+    end
+
+    test "closing a topic never cuts a running turn: the child stops after it ends", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      :persistent_term.put({FakeSession, :status, "w1"}, :working)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}); :persistent_term.erase({FakeSession, :status, "w1"}) end)
+      me = self()
+      f = stale_fixture(c)
+      {_, rt} = start(c, jcode_bin: f.cur, root_watch_ms: 0, build_poll_ms: 10, reap: &send(me, {:reap, &1}))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      run1 = stale_worker(rt, f, c, "w1", "t1")
+      for _ <- 1..2, do: assert_receive({:start, _})
+      Runtime.handle(rt, %{"op" => "close_topic", "topic" => "t1"})
+      assert_receive {:stop, "m1"}, 2000
+      refute_receive {:stop, "w1"}, 300
+      refute_received {:reap, ^run1}
+      assert %{"status" => "live", "restart_reason" => "manager_close", "access_pending_restart" => true} = Runtime.sessions(rt)["w1"]
+      :persistent_term.put({FakeSession, :status, "w1"}, :idle)
+      assert_receive {:stop, "w1"}, 2000
+      assert_receive {:reap, ^run1}, 1000
+      assert %{"status" => "paused", "status_reason" => "manager_close"} = Runtime.sessions(rt)["w1"]
+    end
+
+    test "a manager reopened while a child's close still waits for its turn keeps that child running", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      :persistent_term.put({FakeSession, :status, "w1"}, :working)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}); :persistent_term.erase({FakeSession, :status, "w1"}) end)
+      me = self()
+      f = stale_fixture(c)
+      {_, rt} = start(c, jcode_bin: f.cur, root_watch_ms: 0, build_poll_ms: 10, reap: &send(me, {:reap, &1}))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      run1 = stale_worker(rt, f, c, "w1", "t1")
+      for _ <- 1..2, do: assert_receive({:start, _})
+      Runtime.handle(rt, %{"op" => "close_topic", "topic" => "t1"})
+      assert_receive {:stop, "m1"}, 2000
+      Runtime.handle(rt, %{"op" => "resume", "session" => "m1"})
+      # the close is cancelled: w1 is never paused (its old build still queues it for a topic restart, turn first)
+      refute_receive {:stop, "w1"}, 300
+      refute_received {:reap, ^run1}
+      assert %{"status" => "live", "restart_reason" => r} = Runtime.sessions(rt)["w1"]
+      refute r == "manager_close"
+    end
+
     test "a manager that is only slow to answer info is not stopped; it is relaunched after many slow looks", c do
       :persistent_term.put({FakeSession, :status}, :slow)
       on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)

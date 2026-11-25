@@ -85,6 +85,38 @@ defmodule Polianka.CLI.Open do
      bin, "--no-update", "--socket", Path.join(run, "jcode.sock"), "--resume", jsid]
   end
 
+  @doc """
+  CLI verb `polianka topic close [slug]` (pjcode close): close the folder's topic on purpose. Every live session of
+  the topic, children and manager, is queued to stop once its own turn has ended (nothing is cut); the children are
+  resumed on the current jcode build when the manager is opened again. Returns `{:print, text}` or `{:error, msg}`.
+  """
+  def close(slug, cwd, opts \\ []) do
+    api = opts[:api] || __MODULE__
+
+    cond do
+      not is_binary(cwd) or cwd == "" -> {:error, "polianka: no working directory"}
+      slug != nil and not Regex.match?(@slug, slug) -> {:error, "polianka: bad topic slug #{inspect(slug)}"}
+      true ->
+        case find(api, slug, cwd, opts) do
+          {:ok, %{"topic" => topic} = mgr, _} when is_binary(topic) ->
+            c = %{"op" => "close_topic", "topic" => topic, "args" => %{"topic" => topic}, "actor" => "lili", "via" => "cli"}
+
+            case api.handle(c) do
+              %{"accepted" => false} = r -> {:error, "polianka: could not close topic: #{r["error"]}"}
+              %{"queued" => [_ | _] = q} -> {:print, "closing topic #{slug || display(api, mgr)}: #{length(q)} session(s) stop when their turn ends; open it again to resume them on the current jcode build"}
+              _ -> {:print, "topic #{slug || display(api, mgr)} has no live session"}
+            end
+
+          {:error, _} = e -> e
+          _ -> {:error, "polianka: no topic in #{cwd} to close"}
+        end
+    end
+  rescue
+    e -> {:error, "polianka: " <> Exception.message(e)}
+  catch
+    :exit, r -> {:error, "polianka: edge busy or down (#{inspect(r, limit: 5)})"}
+  end
+
   @doc "CLI verb: `{:exec, argv}` or `{:error, msg}`."
   def run(slug, cwd, env \\ %{}, opts \\ []) do
     case resolve(slug, cwd, opts) do

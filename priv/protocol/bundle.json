@@ -1974,7 +1974,7 @@
       "type": "object"
     },
     "Op": {
-      "enum": ["rpc","ui_response","answer_ask","presence","spawn","kill","pause","resume","claim","release","ledger","review_result","result_update","request_review","watch_ctl","intent_resolve","handoff","set_mode","explore_ctl","skill_adopt","skill_write","skill_resolve","proposal_resolve","fetch_local","transcript_pull","storage_scan","storage_delete_local","set_autonomy","pause_all","treevee_new","edit_doc","presence_ping","grant","studio_pick","studio_undo","topic_settings","relaunch_root","relaunch_stale","revert_commit","recovery_apply","sandbox_ctl","doc_get","delegate","set_access","complete_session","reopen_session","archive_session","unarchive_session","subagent_pull"],
+      "enum": ["rpc","ui_response","answer_ask","presence","spawn","kill","pause","resume","claim","release","ledger","review_result","result_update","request_review","watch_ctl","intent_resolve","handoff","set_mode","explore_ctl","skill_adopt","skill_write","skill_resolve","proposal_resolve","fetch_local","transcript_pull","storage_scan","storage_delete_local","set_autonomy","pause_all","treevee_new","edit_doc","presence_ping","grant","studio_pick","studio_undo","topic_settings","relaunch_root","relaunch_stale","close_topic","revert_commit","recovery_apply","sandbox_ctl","doc_get","delegate","set_access","complete_session","reopen_session","archive_session","unarchive_session","subagent_pull"],
       "type": "string"
     },
     "PiEventFrame": {
@@ -5191,6 +5191,12 @@
       "d": false,
       "h": true,
       "note": "D53: hub-handled; never sent to the ext",
+      "q": false
+    },
+    "close_topic": {
+      "d": false,
+      "h": false,
+      "note": "manager-close: stop every live session of the topic once its turn ends (never cut); reopening the manager resumes the children on the current jcode build",
       "q": false
     },
     "complete_session": {
