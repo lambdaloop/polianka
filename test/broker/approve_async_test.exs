@@ -27,7 +27,6 @@ defmodule Polianka.Broker.ApproveAsyncTest do
   end
 
   # known pre-existing failure: slow grant write takes 2.3 s under host load (passes alone)
-  @tag :known_failure
   test "a slow grant write does not hold up other sessions' broker calls", ctx do
     me = self()
 
