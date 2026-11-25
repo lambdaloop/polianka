@@ -29,7 +29,8 @@ defmodule Polianka.Edge.HostWiringTest do
     File.mkdir_p!(Path.join(repo, ".pi"))
     hub = %{"actions" => %{"deploy" => %{"run" => "echo deploying {target}", "args" => %{"target" => %{"enum" => ["ext", "hub"]}}}}}
     File.write!(Path.join([repo, ".pi", "hub.json"]), JSON.encode!(hub))
-    on_exit(fn -> File.rm_rf!(root) end)
+    # best effort: background hosts may still be writing into root when the test ends
+    on_exit(fn -> File.rm_rf(root) end)
     me = self()
     :persistent_term.put({FakeSession, :test}, me)
     {:ok, outs} = Agent.start_link(fn -> ["RUNNING", "RUNNING", "all DONE"] end)
