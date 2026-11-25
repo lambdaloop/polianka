@@ -11,7 +11,13 @@ defmodule Polianka.MixProject do
       deps: deps(),
       # standalone scripts under test/ (run by hand), not test files
       test_ignore_filters: [&String.ends_with?(&1, "/boot_trace.exs"), &String.contains?(&1, "/support/"), &String.ends_with?(&1, "/boot/cold_start.exs")],
-      aliases: [test: &test_alias/1, lint: &lint_alias/1],
+      aliases: [
+        test: &test_alias/1,
+        lint: &lint_alias/1,
+        safety: &safety_alias/1,
+        "test.upgrade": &upgrade_alias/1,
+        "parity.full": &parity_full_alias/1
+      ],
       releases: [
         polianka: [include_executables_for: [:unix], strip_beams: false]
       ]
@@ -74,6 +80,17 @@ defmodule Polianka.MixProject do
       Mix.Task.run(task, args)
     end
   end
+
+
+  # the step-00 safety nets: advertised tools, route smoke, replay parity, delivery contracts,
+  # the 30 formerly untested behaviours and the live-pid upgrade tests, in one BEAM
+  defp safety_alias(args) do
+    Mix.Task.run("test", ~w(test/tools/advertised_snapshot_test.exs test/web/route_smoke_test.exs test/parity test/contract test/safety test/upgrade --include upgrade) ++ args)
+  end
+
+  defp upgrade_alias(args), do: Mix.Task.run("test", ["test/upgrade", "--include", "upgrade"] ++ args)
+
+  defp parity_full_alias(args), do: Mix.Task.run("test", ["test/parity", "--include", "replay"] ++ args)
 
   defp deps do
     [
