@@ -16,6 +16,8 @@ defmodule Polianka.Core.Supervisor do
     backups = Application.get_env(:polianka, :backup_dir, Path.join(data, "backups"))
 
     children = [
+      # layered config files (user, project): loaded at boot, reloaded on a changed mtime
+      Polianka.Config.Loader,
       {Polianka.EventStore,
        path: Path.join(data, "core.db"),
        backups_dir: backups,

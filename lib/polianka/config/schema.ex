@@ -1,0 +1,182 @@
+defmodule Polianka.Config.Schema do
+  @moduledoc """
+  Every tunable value, declared once: name, type, default, bounds, scopes, doc and group.
+
+  `Polianka.Config.get/2` reads through this list. A key that is not here is an error, so a new tunable
+  starts by adding a line here (`mix config.docs` regenerates `docs/config.md` from it).
+
+  Types: `:ms` / `:seconds` / `:int` (non-negative integers, `min`/`max` apply), `:bool`, `:string`, `:path`,
+  `:list`, `:map`, `:module`, `:fun`, `:any`. Scopes: `:global` (code default), `:user` (the user and project
+  file may set it), `:test` (test seam, never read from files). A default may be a 0-arity function for values
+  computed from other keys.
+  """
+
+  defmodule Key do
+    @moduledoc "One declared config key."
+    @enforce_keys [:name, :type, :group, :scopes, :doc]
+    defstruct [:name, :type, :default, :min, :max, :group, :scopes, :doc, restart?: false]
+  end
+
+  @groups [:models, :timeouts, :intervals, :limits, :policy, :paths, :repos, :features, :seams, :misc]
+
+  @doc "Known groups in display order."
+  def groups, do: @groups
+
+  @doc "The `%Key{}` for `name`, or nil."
+  def get(name), do: Map.get(index(), name)
+
+  @doc "All keys, in group order then by name."
+  def keys do
+    Enum.sort_by(Map.values(index()), fn k -> {Enum.find_index(@groups, &(&1 == k.group)), k.name} end)
+  end
+
+  defp index do
+    case :persistent_term.get({__MODULE__, :index}, nil) do
+      nil ->
+        idx = Map.new(declared(), fn k -> {k.name, k} end)
+        :persistent_term.put({__MODULE__, :index}, idx)
+        idx
+
+      idx ->
+        idx
+    end
+  end
+
+  defp key(name, type, default, group, scopes, doc) do
+    min = if type in [:ms, :seconds, :int], do: 0
+    %Key{name: name, type: type, default: default, min: min, group: group, scopes: scopes, doc: doc}
+  end
+
+  defp declared do
+    [
+    key(:ack_clear_ms, :ms, 5000, :timeouts, [:global, :user], "ack clear ms"),
+    key(:actions_call_timeout, :int, 2_500, :limits, [:global, :user], "actions call timeout"),
+    key(:allow_sandbox_none, :bool, false, :features, [:global, :user], "allow sandbox none"),
+    key(:audit_module, :module, Polianka.Root.Audit, :seams, [:test], "audit module"),
+    key(:audit_mover, :module, nil, :seams, [:test], "audit mover"),
+    key(:auth_refresh_ms, :ms, 2_000, :timeouts, [:global, :user], "auth refresh ms"),
+    key(:autologin, :any, nil, :misc, [:global, :user], "autologin"),
+    key(:backup_hours, :list, [3], :policy, [:global, :user], "backup hours"),
+    key(:blob_gc_apply, :bool, false, :features, [:global, :user], "blob gc apply"),
+    key(:blob_mirror_dir, :path, nil, :paths, [:global, :user], "blob mirror dir"),
+    key(:blob_store, :module, Polianka.EventStore, :seams, [:test], "blob store"),
+    key(:blocklist, :list, [], :policy, [:global, :user], "blocklist"),
+    key(:broker, :list, [], :policy, [:global, :user], "broker"),
+    key(:broker_git_ms, :ms, 3_000, :timeouts, [:global, :user], "broker git ms"),
+    key(:broker_publish, :any, nil, :misc, [:test], "broker publish"),
+    key(:broker_wake, :any, nil, :misc, [:test], "broker wake"),
+    key(:bwrap, :any, nil, :misc, [:global, :user], "bwrap"),
+    key(:cache_dir, :path, nil, :paths, [:global, :user], "cache dir"),
+    key(:capture, :bool, true, :features, [:global, :user], "capture"),
+    key(:catalog_refresh_ms, :ms, 4_000, :timeouts, [:global, :user], "catalog refresh ms"),
+    key(:cli_hub, :module, nil, :seams, [:test], "cli hub"),
+    key(:cli_open, :list, [], :policy, [:global, :user], "cli open"),
+    key(:cli_sessions, :module, Polianka.Sessions, :seams, [:test], "cli sessions"),
+    key(:convert_exe, :any, nil, :misc, [:global, :user], "convert exe"),
+    key(:counters_threshold, :int, 20, :limits, [:global, :user], "counters threshold"),
+    key(:counters_window_s, :seconds, 600, :timeouts, [:global, :user], "counters window s"),
+    key(:dev_autocommit, :bool, true, :features, [:global, :user], "dev autocommit"),
+    key(:disk_writer, :any, nil, :misc, [:test], "disk writer"),
+    key(:doc_fetch_timeout_ms, :ms, 15_000, :timeouts, [:global, :user], "doc fetch timeout ms"),
+    key(:edge_core, :module, nil, :seams, [:test], "edge core"),
+    key(:edge_id, :any, nil, :misc, [:test], "edge id"),
+    key(:edge_link, :any, nil, :misc, [:test], "edge link"),
+    key(:edge_runtime, :any, nil, :misc, [:test], "edge runtime"),
+    key(:effort_defaults, :map, %{}, :misc, [:global, :user], "effort defaults"),
+    key(:egress, :bool, false, :features, [:global, :user], "egress"),
+    key(:export_dir, :path, nil, :paths, [:global, :user], "export dir"),
+    key(:ext_hosts, :map, %{}, :misc, [:global, :user], "ext hosts"),
+    key(:ffmpeg, :string, "ffmpeg", :misc, [:global, :user], "ffmpeg"),
+    key(:fsync_dir_ms, :ms, 20_000, :timeouts, [:global, :user], "fsync dir ms"),
+    key(:fsync_sync_bin, :any, nil, :misc, [:test], "fsync sync bin"),
+    key(:git_kill_grace_ms, :ms, 5_000, :timeouts, [:global, :user], "git kill grace ms"),
+    key(:git_stale_lock_s, :seconds, 60, :timeouts, [:global, :user], "git stale lock s"),
+    key(:home_topic_create, :fun, &Polianka.Topic.create/2, :seams, [:test], "home topic create"),
+    key(:home_topic_edge, :any, nil, :misc, [:test], "home topic edge"),
+    key(:host_id, :any, nil, :misc, [:global, :user], "host id"),
+    key(:host_pull_cmd, :any, nil, :misc, [:global, :user], "host pull cmd"),
+    key(:inbox_human_path, :path, nil, :paths, [:global, :user], "inbox human path"),
+    key(:jcode_bin, :any, nil, :misc, [:global, :user], "jcode bin"),
+    key(:jcode_bin_check_ms, :ms, 5_000, :timeouts, [:global, :user], "jcode bin check ms"),
+    key(:launch_slots, :module, nil, :seams, [:test], "launch slots"),
+    key(:live_data_dir, :path, "/nvme1/karashchukl/polianka-data", :paths, [:global, :user], "live data dir"),
+    key(:live_stall_ms, :ms, nil, :timeouts, [:global, :user], "live stall ms"),
+    key(:live_text_grace_ms, :ms, nil, :timeouts, [:global, :user], "live text grace ms"),
+    key(:locality, :any, :auto, :misc, [:global, :user], "locality"),
+    key(:max_upload_bytes, :int, 200 * 1024 * 1024, :limits, [:global, :user], "max upload bytes"),
+    key(:native_command_sender, :module, nil, :seams, [:test], "native command sender"),
+    key(:outbox_deadline_ms, :ms, 600_000, :timeouts, [:global, :user], "outbox deadline ms"),
+    key(:pages_a_actions, :module, PoliankaWeb.Actions.PagesA, :seams, [:test], "pages a actions"),
+    key(:pages_a_command, :module, nil, :seams, [:test], "pages a command"),
+    key(:pages_c_actions, :module, nil, :seams, [:test], "pages c actions"),
+    key(:pages_c_events, :any, nil, :misc, [:test], "pages c events"),
+    key(:pages_c_store_info, :any, nil, :misc, [:test], "pages c store info"),
+    key(:pages_c_users, :any, nil, :misc, [:test], "pages c users"),
+    key(:pagesb_cmd, :any, nil, :misc, [:test], "pagesb cmd"),
+    key(:pagesb_src, :module, PoliankaWeb.Read, :seams, [:test], "pagesb src"),
+    key(:pend_confirm_ms, :ms, 8_000, :timeouts, [:global, :user], "pend confirm ms"),
+    key(:ping_every_s, :seconds, 60, :timeouts, [:global, :user], "ping every s"),
+    key(:polianka_exec, :any, nil, :misc, [:global, :user], "polianka exec"),
+    key(:pre_approval_grant, :fun, &Polianka.Broker.Glue.create_grant/1, :seams, [:test], "pre approval grant"),
+    key(:presence, :module, PoliankaWeb.Presence, :seams, [:test], "presence"),
+    key(:prompts_dir, :path, nil, :paths, [:global, :user], "prompts dir"),
+    key(:recovery_latest_event, :any, nil, :misc, [:test], "recovery latest event"),
+    key(:report_refresh_ms, :ms, 500, :timeouts, [:global, :user], "report refresh ms"),
+    key(:report_seen, :module, nil, :seams, [:test], "report seen"),
+    key(:report_seen_ms, :ms, 3000, :timeouts, [:global, :user], "report seen ms"),
+    key(:require_child_sandbox, :bool, false, :features, [:global, :user], "require child sandbox"),
+    key(:require_tool_gate, :bool, false, :features, [:global, :user], "require tool gate"),
+    key(:restore_model_poll_ms, :ms, 200, :timeouts, [:global, :user], "restore model poll ms"),
+    key(:restore_model_wait_ms, :ms, 180_000, :timeouts, [:global, :user], "restore model wait ms"),
+    key(:resume_ack_ms, :ms, 40_000, :timeouts, [:global, :user], "resume ack ms"),
+    key(:roles, :list, [], :policy, [:global, :user], "roles"),
+    key(:rollback_db, :any, nil, :misc, [:test], "rollback db"),
+    key(:runtime_call_ms, :ms, nil, :timeouts, [:global, :user], "runtime call ms"),
+    key(:sandbox, :bool, false, :features, [:global, :user], "sandbox"),
+    key(:sandbox_build_caches, :module, nil, :seams, [:test], "sandbox build caches"),
+    key(:sandbox_config_dir, :path, nil, :paths, [:global, :user], "sandbox config dir"),
+    key(:sandbox_deny_tcp, :any, nil, :misc, [:global, :user], "sandbox deny tcp"),
+    key(:sandbox_selftest, :bool, true, :features, [:global, :user], "sandbox selftest"),
+    key(:search, :bool, true, :features, [:global, :user], "search"),
+    key(:session_backoff_base_ms, :ms, 250, :timeouts, [:test], "session backoff base ms"),
+    key(:session_connect_retry_ms, :ms, 2_000, :timeouts, [:test], "session connect retry ms"),
+    key(:session_continue_ms, :ms, 8_000, :timeouts, [:test], "session continue ms"),
+    key(:session_errored_retry_max_ms, :ms, 1_800_000, :timeouts, [:test], "session errored retry max ms"),
+    key(:session_errored_retry_ms, :ms, 30_000, :timeouts, [:test], "session errored retry ms"),
+    key(:session_ev_ms, :ms, 300, :timeouts, [:test], "session ev ms"),
+    key(:session_foreign_live_ms, :ms, 5_000, :timeouts, [:test], "session foreign live ms"),
+    key(:session_foreign_stale_ms, :ms, 120_000, :timeouts, [:test], "session foreign stale ms"),
+    key(:session_history_timeout_ms, :ms, 30_000, :timeouts, [:test], "session history timeout ms"),
+    key(:session_launch_retry_ms, :ms, 1_500, :timeouts, [:test], "session launch retry ms"),
+    key(:session_max_age, :any, nil, :misc, [:test], "session max age"),
+    key(:session_stall_ms, :ms, 120_000, :timeouts, [:test], "session stall ms"),
+    key(:single_commit_cmds, :bool, true, :features, [:global, :user], "single commit cmds"),
+    key(:spike_metrics, :bool, false, :features, [:global, :user], "spike metrics"),
+    key(:subagent_src, :module, nil, :seams, [:test], "subagent src"),
+    key(:subcall, :list, [], :policy, [:global, :user], "subcall"),
+    key(:switch_connect_wait_ms, :ms, 15_000, :timeouts, [:global, :user], "switch connect wait ms"),
+    key(:switch_reply_ms, :ms, 600, :timeouts, [:global, :user], "switch reply ms"),
+    key(:tool_deadline_ms, :ms, 100_000, :timeouts, [:global, :user], "tool deadline ms"),
+    key(:unread_baseline, :any, nil, :misc, [:test], "unread baseline"),
+    key(:upload_dir, :path, nil, :paths, [:global, :user], "upload dir"),
+    key(:upload_free, :fun, &Polianka.EventStore.Disk.free/1, :seams, [:test], "upload free"),
+    key(:user_jcode_home, :any, nil, :misc, [:global, :user], "user jcode home"),
+    key(:view_base_url, :string, "http://127.0.0.1:8442", :misc, [:global, :user], "view base url"),
+    key(:warm_topics, :bool, true, :features, [:global, :user], "warm topics"),
+    key(:watch_guards, :any, nil, :misc, [:global, :user], "watch guards"),
+    key(:watch_restore_retry_ms, :ms, 2_000, :timeouts, [:global, :user], "watch restore retry ms"),
+    key(:web_actions, :module, PoliankaWeb.Actions, :seams, [:test], "web actions"),
+    key(:web_read, :module, PoliankaWeb.Read, :seams, [:test], "web read"),
+    key(:web_view_after_s, :seconds, 60, :timeouts, [:global, :user], "web view after s"),
+    key(:worktree_root, :path, nil, :paths, [:global, :user], "worktree root"),
+    key(:worktree_spares, :int, 4, :limits, [:global, :user], "worktree spares"),
+    key(:worktree_spares_cap, :int, 8, :limits, [:global, :user], "worktree spares cap"),
+    key(:data_dir, :path, fn -> Path.expand("var/data") end, :paths, [:global, :user], "root of the node's data (core.db, backups, settings)"),
+    key(:backup_dir, :path, fn -> Path.join(Polianka.Config.get(:data_dir), "backups") end, :paths, [:global, :user], "backups root"),
+    key(:segments_dir, :path, fn -> Path.join(Polianka.Config.get(:backup_dir), "segments") end, :paths, [:global, :user], "backup segments"),
+    key(:runtime_dir, :path, nil, :paths, [:global, :user], "socket dir of the local adapters"),
+    key(:access_announce, :any, {Polianka.Edge.Runtime.HostDeps, :emit, []}, :seams, [:test], "mfa that announces access changes"),
+    key(:selftest_notify, :any, {Polianka.Edge.Runtime.HostDeps, :manager_line, []}, :seams, [:test], "mfa that reports sandbox self-test results")
+    ]
+  end
+end
