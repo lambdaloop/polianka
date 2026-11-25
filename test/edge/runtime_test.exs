@@ -263,12 +263,12 @@ defmodule Polianka.Edge.RuntimeTest do
     refute model == "anthropic/claude-opus-5"
   end
 
-  test "with no config anywhere the default is Haiku 5.5 at high", c do
+  test "with no config anywhere the default is Haiku 5.5 at xhigh", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("hx1", %{"spawn" => nil}))
-    assert_receive {:pub, "hx1", "t1", %{"type" => "session.status", "payload" => %{"model" => "claude/claude-haiku-5-5", "thinking" => "high"}}}
+    assert_receive {:pub, "hx1", "t1", %{"type" => "session.status", "payload" => %{"model" => "claude/claude-haiku-5-5", "thinking" => "xhigh"}}}
     assert_receive {:fake, {:request, "hx1", %{req: "set_model", model: "claude:claude-haiku-5-5"}}}, 2_000
-    assert_receive {:fake, {:request, "hx1", %{req: "set_reasoning_effort", effort: "high"}}}, 2_000
+    assert_receive {:fake, {:request, "hx1", %{req: "set_reasoning_effort", effort: "xhigh"}}}, 2_000
   end
 
   test "a child's copied config takes the planned effort; a symlink becomes a copy and the manager's file is untouched" do
