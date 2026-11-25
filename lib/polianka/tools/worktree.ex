@@ -19,7 +19,7 @@ defmodule Polianka.Tools.Worktree do
   `:emit` (`fn type, sid, payload, takeaway end`), `:owner_pid` (pool lease owner),
   `:on_landed` (`fn info -> any end`).
   """
-  alias Polianka.Worktrees.Git
+  alias Polianka.Worktrees.{Dirty, Git, State}
   require Logger
 
   @purposes ~w(experiment suggestion fix)
@@ -132,7 +132,7 @@ defmodule Polianka.Tools.Worktree do
         xs = list(ctx)
         text =
           if xs == [], do: "no worktrees",
-            else: Enum.map_join(xs, "\n", fn w -> "#{w["name"]} [#{w["purpose"]}] #{w["branch"]} owner #{w["owner"] || "-"}#{if w["dirty"], do: " · dirty", else: ""}#{if w["present"], do: "", else: " · missing"}" end)
+            else: Enum.map_join(xs, "\n", fn w -> "#{w["name"]} [#{w["purpose"]}] #{w["branch"]} owner #{w["owner"] || "-"}#{if w["state"], do: " · #{w["state"]}", else: ""}#{if w["present"], do: "", else: " · missing"}" end)
         {text, %{"worktrees" => xs}}
 
       "land" ->
@@ -827,23 +827,22 @@ defmodule Polianka.Tools.Worktree do
   # (Polianka.Worktrees.Dirty, one background scan per tree). No git status per tree in this call.
   @doc false
   def list(ctx) do
-    Enum.map(load(ctx), fn w ->
-      p = File.exists?(w["path"])
-      Map.merge(w, %{"present" => p, "dirty" => p and dirty_cached?(w["path"])})
-    end)
+    own =
+      Enum.map(load(ctx), fn w ->
+        p = File.exists?(w["path"])
+        w = Map.merge(w, %{"present" => p, "dirty" => p and dirty_cached?(w["path"])})
+        Map.put(w, "state", State.state_of(w))
+      end)
+
+    own ++ Enum.flat_map(known_repos(ctx), &State.old_layout(&1, trees_of(&1)))
   end
 
   defp dirty_cached?(path) do
-    try do
-      case Polianka.Worktrees.Dirty.untracked(path) do
-        {:ok, files, _} when is_list(files) -> files != []
-        _ -> false
-      end
-    rescue
-      _ -> false
-    catch
-      :exit, _ -> false
-    end
+    match?({:ok, [_ | _], _}, Dirty.untracked(path))
+  rescue
+    _ -> false
+  catch
+    :exit, _ -> false
   end
 
   # ------------------------------------------------------------------ land / merge
