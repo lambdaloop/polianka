@@ -50,6 +50,7 @@ Read values with `Polianka.Config.get/2`.
 
 | key | type | default | scopes | doc |
 |---|---|---|---|---|
+| `cmd_sweep_ms` | ms | `30000` | global, test | command queue expiry sweep |
 | `parity_ms` | ms | `10000` | global, test | command log parity tick |
 
 ## limits

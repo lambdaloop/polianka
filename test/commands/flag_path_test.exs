@@ -7,6 +7,9 @@ defmodule Polianka.Commands.FlagPathTest do
     unless Process.whereis(Polianka.Topics),
       do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
+    unless Process.whereis(Polianka.Commands.QueueSup) do
+      start_supervised!({DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one})
+    end
     dir = Path.join(System.tmp_dir!(), "pe_cmdflag_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     store = :cmd_flag_store

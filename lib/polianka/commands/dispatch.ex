@@ -20,15 +20,28 @@ defmodule Polianka.Commands.Dispatch do
   end
 
   # a message that timed out stays "queued at the edge" (it holds the command durably): not an error
-  defp edge_answer({:error, "timeout"} = e, frame) do
+  def edge_answer({:error, "timeout"} = e, frame) do
     if Polianka.Edge.Runtime.message_cmd?(frame), do: {:ok, queued_reply()}, else: e
   end
 
-  defp edge_answer(other, _frame), do: other
+  def edge_answer(other, _frame), do: other
 
   defp queued_reply do
     %{"accepted" => true, "queued" => true, "detail" => "queued: the edge has not confirmed yet, it applies the message in order"}
   end
+
+  @doc "The `:cmd_result` frame the topic server expects for an attempt outcome."
+  def to_result(_, {:ok, r}) when is_map(r), do: %{"ok" => r["accepted"] != false, "error" => r["error"], "data" => r}
+  def to_result(_, {:ok, r}), do: %{"ok" => true, "data" => r}
+  def to_result(frame, {:error, "timeout"} = e) do
+    case edge_answer(e, frame) do
+      {:ok, r} -> to_result(frame, {:ok, r})
+      other -> to_result(nil, other)
+    end
+  end
+
+  def to_result(_, {:error, kind, e, n}), do: to_result(nil, {:error, result({:error, kind, e, n}) |> elem(1)})
+  def to_result(_, {:error, e}), do: %{"ok" => false, "error" => text(e)}
 
   defp result({:ok, r, _}), do: {:ok, r}
   defp result({:error, :dead, e, n}), do: {:error, "dead after #{n} attempts: #{text(e)}"}

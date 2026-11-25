@@ -14,6 +14,9 @@ defmodule Polianka.Contract.CommandGapsTest do
     unless Process.whereis(Polianka.Topics),
       do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
+    unless Process.whereis(Polianka.Commands.QueueSup) do
+      start_supervised!({DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one})
+    end
     dir = Path.join(System.tmp_dir!(), "pe_gaps_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     store = :gaps_topic_store
@@ -77,11 +80,13 @@ defmodule Polianka.Contract.CommandGapsTest do
     assert got["delivered"]
   end
 
-  @tag :known_gap
   test "G4 a native command still in flight when the topic server restarts is sent again" do
     %{topic: t, manager: m} = create("g4 #{System.unique_integer([:positive])}")
+    :ok = Polianka.Flags.set(:command_log, t, true, :gaps_topic_store)
     {:ok, c} = Topic.command(t, msg_cmd(m, "once more"))
     assert_receive {:native, _task, "edge-a", _, _}
+    # the core restarts: the topic server and its command queue both go
+    GenServer.stop(Polianka.Commands.Queue.whereis(t), :simulated_crash)
     old = Topic.whereis(t)
     :ok = GenServer.stop(old, :simulated_crash)
     for _ <- 1..50, Topic.whereis(t) in [nil, old], do: Process.sleep(20)
@@ -90,7 +95,6 @@ defmodule Polianka.Contract.CommandGapsTest do
     assert id == c["id"]
   end
 
-  @tag :known_gap
   test "G6 a message command that timed out in the runtime mailbox names why it waits and until when" do
     reply = Polianka.Edge.Runtime.timed_out(self(), %{"op" => "rpc", "session" => "s1", "rpc" => %{"type" => "prompt", "message" => "hi"}})
     assert reply["waiting"]["reason"] && reply["waiting"]["until"]
