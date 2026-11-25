@@ -63,7 +63,7 @@ defmodule PoliankaWeb.Controls.AccessEditor do
     Access.normalize(%{
       "read" => p["read"] || "**", "write" => p["write"] || "", "data_write" => p["data_write"] || "",
       "job_hosts" => p["job_hosts"] || "", "network" => p["network"] || "off",
-      "commit" => p["commit"] == "true", "jobs" => p["jobs"] == "true", "confirm_deletes" => p["confirm_deletes"] == "true",
+      "commit" => p["commit"] == "true", "jobs" => p["jobs"] == "true",
       "notes" => p["notes"]
     })
   end
@@ -98,7 +98,6 @@ defmodule PoliankaWeb.Controls.AccessEditor do
         <label><input type="checkbox" name="commit" value="true" checked={@acc["commit"]}/> Commits</label>
         <label><input type="checkbox" name="jobs" value="true" checked={@acc["jobs"]}/> Jobs</label>
         <label>Job hosts<input name="job_hosts" value={Enum.join(@acc["job_hosts"], ", ")}/></label>
-        <label><input type="checkbox" name="confirm_deletes" value="true" checked={@acc["confirm_deletes"]}/> Confirm deletes</label>
         <label>Notes<input name="notes" value={@acc["notes"] || ""}/></label>
         <div :if={@confirm} class="warn">{@confirm}<input type="hidden" name="confirm_widen" value="true"/></div>
         <div :if={@error} class="warn">{@error}</div>

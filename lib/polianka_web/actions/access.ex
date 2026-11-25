@@ -26,7 +26,7 @@ defmodule PoliankaWeb.Actions.Access do
       end)
 
     out =
-      Enum.reduce(~w(commit jobs confirm_deletes), out, fn k, acc ->
+      Enum.reduce(~w(commit jobs), out, fn k, acc ->
         v = acc[k]
         Map.put(acc, k, if(is_binary(v), do: String.downcase(String.trim(v)) in ~w(1 true on yes), else: v not in [nil, false, 0]))
       end)

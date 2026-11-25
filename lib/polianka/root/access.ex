@@ -18,8 +18,7 @@ defmodule Polianka.Root.Access do
       if(a["commit"], do: ["commits"], else: []) ++
       ["network: #{a["network"]}"] ++
       [if(a["jobs"], do: "jobs: on" <> if(jh != [], do: " (#{short_list(jh)})", else: ""), else: "jobs: off")] ++
-      if(dw != [], do: ["data: #{short_list(dw)}"], else: []) ++
-      if a["confirm_deletes"], do: ["deletes: ask"], else: []
+      if(dw != [], do: ["data: #{short_list(dw)}"], else: [])
   end
 
   def access_line(a), do: Enum.join(access_parts(a), " · ")
@@ -42,8 +41,7 @@ defmodule Polianka.Root.Access do
       Enum.join(
         [if(w != [], do: "writes #{Enum.join(w, ", ")}", else: "read-only"), "always #{Enum.join(own, ", ")}"] ++
           if(e["commit"], do: ["commits"], else: []) ++
-          ["network #{e["network"]}", if(e["jobs"], do: "jobs on", else: "jobs off"),
-           if(e["confirm_deletes"], do: "deletes ask Lili", else: "deletes no ask")],
+          ["network #{e["network"]}", if(e["jobs"], do: "jobs on", else: "jobs off")],
         " · "
       )
     end

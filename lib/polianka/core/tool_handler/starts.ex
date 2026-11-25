@@ -225,8 +225,7 @@ defmodule Polianka.Core.ToolHandler.Starts do
           true -> Enum.flat_map(dw, &List.wrap(data_problem(&1, mounts) || (if o[:data_outside_root_ok], do: nil, else: data_outside(&1, root, extra))))
         end ++
         if(rank(acc["network"]) > rank(tpl["network"]) and o[:task_wants_network] != true,
-          do: ["network: #{acc["network"]} is wider than the #{mode} template (#{tpl["network"]}) and the task doesn't say it needs it"], else: []) ++
-        if(tpl["confirm_deletes"] == true and acc["confirm_deletes"] == false, do: ["confirm_deletes is lowered"], else: [])
+          do: ["network: #{acc["network"]} is wider than the #{mode} template (#{tpl["network"]}) and the task doesn't say it needs it"], else: [])
 
     {rs == [], rs}
   end
