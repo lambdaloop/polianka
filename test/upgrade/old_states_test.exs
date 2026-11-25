@@ -22,14 +22,16 @@ defmodule Polianka.Upgrade.OldStatesTest do
     assert %{first: false, waiters: []} = st
   end
 
-  test "Topic.Server: old state gains ts_host and the current vsn" do
+  test "Topic.Server: old state reaches the current vsn without the retired fields" do
     {:ok, st} = Polianka.Topic.Server.code_change(0, state("topic_server_v0.term"), [])
-    assert st.ts_host == nil and st.vsn == 1 and st.seq == 3
+    assert st.vsn == 2 and st.seq == 3
+    for k <- [:ts_host, :conn, :hello, :ext_offline], do: refute(Map.has_key?(st, k))
   end
 
   test "Edge.Runtime: old state gains the maps added since" do
     {:ok, st} = Polianka.Edge.Runtime.code_change(2, state("edge_runtime_v2.term"), [])
-    for k <- [:runtimes, :locks, :hosts, :host_fails, :autonomy], do: assert(st[k] == %{})
+    for k <- [:hosts, :host_fails, :autonomy], do: assert(st[k] == %{})
+    for k <- [:runtimes, :locks], do: refute(Map.has_key?(st, k))
   end
 
   test "Session.Server: v3, v4, v5 and v1 states all come out as a v6 Data" do

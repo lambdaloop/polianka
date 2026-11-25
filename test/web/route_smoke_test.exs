@@ -36,6 +36,7 @@ defmodule PoliankaWeb.RouteSmokeTest do
       "sha" => sha,
       "hash" => sha,
       "run" => "run1",
+      "run_id" => "run1",
       "doc" => "spec",
       "eid" => "e1",
       "code" => "ABCD-1234",
