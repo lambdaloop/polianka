@@ -54,6 +54,7 @@ defmodule Polianka.Edge.Runtime do
   alias Polianka.Jcode.Effort
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Edge.Runtime.State
+  import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime.{Hosts, JobsFeed}
 
   @call_ms 5_000
@@ -2179,7 +2180,6 @@ defmodule Polianka.Edge.Runtime do
       Path.expand(opts[:run]) not in Enum.map(shared_runs(st, s), &Path.expand/1)
   end
 
-  defp child?(s), do: s["home"] == nil and s["role"] not in ["manager", "root"]
 
   # Root.Server routes answers it does not deliver itself (actions/access/recovery/sandbox asks) here
   defp root_handler(rt), do: {__MODULE__, :root_handler_send, [rt]}
@@ -2336,8 +2336,6 @@ defmodule Polianka.Edge.Runtime do
 
   defp flush_pending_rpc(st, _), do: st
 
-  defp blank_nil(v) when is_binary(v), do: (case String.trim(v) do "" -> nil; t -> t end)
-  defp blank_nil(_), do: nil
 
   # ------------------------------------------------------------ spawn
 
@@ -3436,7 +3434,6 @@ defmodule Polianka.Edge.Runtime do
     Map.update(view, "autonomy", %{s["id"] => effective_autonomy(st, s)}, &Map.put(&1 || %{}, s["id"], effective_autonomy(st, s)))
   end
 
-  defp manager?(s), do: is_map(s) and s["role"] in ["manager", "root"]
 
   # TS index.ts before_agent_start recomposes the manager's prompt each turn. system_prompt_append
   # is fixed at launch here, so a turn whose ledger card / obligations / presence moved since the
@@ -4493,7 +4490,6 @@ defmodule Polianka.Edge.Runtime do
     :ok
   end
 
-  defp sid(c), do: c["session"] || c["node"]
 
   defp mod(st), do: st.o[:session] || Polianka.Session.Server
   defp start_fun(o), do: o[:start] || (&Polianka.Session.Supervisor.start/1)
@@ -4632,10 +4628,6 @@ defmodule Polianka.Edge.Runtime do
 
   defp with_notes(st, _sid, r), do: {r, st}
 
-  defp ok(m), do: Map.put(m, "accepted", true)
-  defp err(e), do: %{"accepted" => false, "error" => e}
-  defp reject_nil(m), do: m |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
-  defp now, do: System.os_time(:millisecond)
 
   # --- ETS mirror: what the caller-side fast lane reads. Written only by this process (put/2, mirror_base/1,
   # the view task, the {:dyn_sent, sid} dedupe); read by any caller.
