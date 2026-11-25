@@ -1144,11 +1144,28 @@ defmodule Polianka.Core.ToolHandler.Tools do
       Process.put(:pk_cmd_rows, [row | Process.get(:pk_cmd_rows, [])])
       {:ok, :pending}
     else
-      nil -> EdgeCore.command(host, idem, cmd, 86_400_000, edge_core())
+      nil -> edge_command(host, idem, cmd, 86_400_000)
       {:dup, status} -> {:ok, status}
-      {:new, _row, _other} -> EdgeCore.command(host, idem, cmd, 86_400_000, edge_core())
+      {:new, _row, _other} -> edge_command(host, idem, cmd, 86_400_000)
       other -> other
     end
+  end
+
+  # A command to a host's edge link can take as long as its timeout (a spawn: minutes). It runs in
+  # the io task, so the tool handler keeps serving other sessions meanwhile; a retry joins the wait.
+  defp edge_command(host, idem, cmd, timeout) do
+    io({:edge_cmd, host, idem}, {:error, "host #{host} did not answer the command"},
+      fn -> EdgeCore.command(host, idem, cmd, timeout, edge_core()) end, timeout + 5_000)
+  end
+
+  # The link table is a call into the edge link; io keeps the handler free while it answers.
+  defp edge_list do
+    io({:edge_list}, {:error, :link_unavailable}, fn -> EdgeCore.edges(edge_core()) end, 10_000)
+  end
+
+  # The home edge of a session: a call into the edge link, answered by the io task like edge_list.
+  defp edge_owner(sid) do
+    io({:edge_owner, sid}, nil, fn -> EdgeCore.owner(sid, edge_core()) end, 10_000)
   end
 
   defp deliver(ctx, sid, as, msg) do
@@ -1173,7 +1190,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     cond do
       is_binary(g(row, "host")) and g(row, "host") != "" -> row["host"]
       not Polianka.Locality.local?(edge_core_name()) -> nil
-      is_binary(o = EdgeCore.owner(sid, edge_core())) -> o
+      is_binary(o = edge_owner(sid)) -> o
       is_binary(ctx[:edge]) -> ctx[:edge]
       true -> nil
     end
@@ -1233,7 +1250,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   # Slow file or cross-process work inside a build. Under the tool handler the first call throws
   # and the handler runs `fun` in its own process, then runs the build again with the answer
   # (cached by `key`; `default` if the work crashed or timed out). Anywhere else it runs inline.
-  def io(key, default, fun) do
+  def io(key, default, fun, timeout_ms \\ nil) do
     case Process.get(:pk_io) do
       nil ->
         fun.()
@@ -1245,7 +1262,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
         default
 
       _ ->
-        throw({:pk_io_needed, key, fun})
+        throw({:pk_io_needed, key, fun, timeout_ms})
     end
   end
 
@@ -1352,7 +1369,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       is_binary(ctx[:edge]) -> ctx[:edge]
       not Polianka.Locality.local?(edge_core_name()) -> nil
       true ->
-        case EdgeCore.owner(ctx.session, edge_core()) do
+        case edge_owner(ctx.session) do
           e when is_binary(e) -> e
           _ -> nil
         end
@@ -1360,7 +1377,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   defp edge_up(host) do
-    case EdgeCore.edges(edge_core()) do
+    case edge_list() do
       %{^host => %{up: true}} -> :ok
       %{^host => %{up: false, since: t}} -> {:error, "host #{host} is offline since #{iso(t)}"}
       %{} -> {:error, "host #{host} is offline since never (no link from it yet)"}
@@ -1440,6 +1457,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
         if is_binary(root) and root != ctx.session,
           do: deliver(%{ctx | key: ctx.key <> "noop"}, root, "follow_up",
                       "[polianka] #{name} asked for #{what}, which its enforced access already allows (#{line}): the sandbox blocked it, a polianka bug (why: \"#{trunc(why, 200)}\"). Tell Lili.")
+        mark_noop(key)
       end
 
       ok([], "[polianka access] " <> covered <> " If a write still failed with \"Read-only file system\", the sandbox blocked it: that is a polianka bug, reported to the manager, not something to request. Don't request it again or work around it; continue with other work or report what is blocked.",
@@ -1447,7 +1465,19 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
+  # Read-only: the marker is written after the delivery (mark_noop), so a build re-run after an io
+  # park sees the same first-time decision instead of its own marker.
   defp noop_seen?(key) do
+    ensure_noop_table()
+    :ets.lookup(@noop_table, key) != []
+  end
+
+  defp mark_noop(key) do
+    ensure_noop_table()
+    :ets.insert(@noop_table, {key, true})
+  end
+
+  defp ensure_noop_table do
     if :ets.whereis(@noop_table) == :undefined do
       try do
         :ets.new(@noop_table, [:named_table, :public, :set])
@@ -1455,8 +1485,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
         ArgumentError -> :ok
       end
     end
-
-    not :ets.insert_new(@noop_table, {key, true})
   end
 
   # what the topic's open topic grants already add (core grants table), as one access delta
@@ -2641,9 +2669,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
     cond do
       is_binary(a["host"]) and a["host"] != "" -> a["host"]
       not Polianka.Locality.local?(edge_core_name()) -> nil
-      is_binary(h = EdgeCore.owner(ctx.session, edge_core())) -> h
+      is_binary(h = edge_owner(ctx.session)) -> h
       true ->
-        case EdgeCore.edges(edge_core()) do
+        case edge_list() do
           %{} = m ->
             case for({h, %{up: true}} <- m, do: h) do
               [h] -> h
@@ -2711,7 +2739,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
       # the launch goes to the host edge's link as an idempotent command (key = the session id)
       routed =
-        case host && EdgeCore.command(host, "spawn:" <> sid, %{"op" => "spawn", "session" => sid, "spawn" => p["spawn"], "name" => name, "topic" => ctx.topic, "parent" => ctx.session, "role" => plan.role, "mode" => plan.mode, "access" => plan.access, "model" => a["model"], "thinking" => a["thinking"]} |> Map.merge(first_start_bounds(ctx, a, plan)), 600_000, edge_core()) do
+        case host && edge_command(host, "spawn:" <> sid, %{"op" => "spawn", "session" => sid, "spawn" => p["spawn"], "name" => name, "topic" => ctx.topic, "parent" => ctx.session, "role" => plan.role, "mode" => plan.mode, "access" => plan.access, "model" => a["model"], "thinking" => a["thinking"]} |> Map.merge(first_start_bounds(ctx, a, plan)), 600_000) do
           nil -> :ok
           {:ok, _} -> :ok
           e -> e
