@@ -72,6 +72,7 @@ defmodule PoliankaWeb.PagesHubTest do
   test "settings: add and revoke a workstation, change password, default models, data saver", %{conn: conn} do
     {:ok, v, html} = live_isolated(conn, PoliankaWeb.SettingsLive, session: %{"user" => "lili", "live_socket_id" => "s1"})
     assert html =~ "Signed in as lili"
+    assert html =~ ~s(id="paths-in-use")
     v |> element("#add-host") |> render_submit(%{"alias" => "gpu7"})
     html = render(v)
     [_, tok] = Regex.run(~r/gpu7: (plk_[A-Za-z0-9_-]+)/, html) || flunk(html)

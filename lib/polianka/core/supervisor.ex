@@ -26,6 +26,8 @@ defmodule Polianka.Core.Supervisor do
       blob_mirror(data, backups),
       # probes the writer every 5 s; /health turns not-ok when it stops answering
       Polianka.EventStore.Watch,
+      # folds the latest flag.changed per flag and topic into persistent_term, then exits
+      Supervisor.child_spec({Task, fn -> Polianka.Flags.load() end}, id: :flags_load, restart: :temporary),
       # PubSub plus its store followers, own budget: a PubSub crash costs the core one
       # restart, not one per subscriber. The tool handler takes agent tool calls forwarded
       # by edges (hub_post, hub_result, ...) as one serialized writer.
