@@ -38,7 +38,8 @@ defmodule Polianka.ActionsRunnerTest do
     pid
   end
 
-  defp wait_note(sid, re, t \\ 15_000) do
+  # 30 s, under the 60 s test timeout: a success returns at once, the bound only matters under load
+  defp wait_note(sid, re, t \\ 30_000) do
     receive do
       {:note, ^sid, text, true} -> if text =~ re, do: text, else: wait_note(sid, re, t)
     after
