@@ -190,6 +190,8 @@ defmodule Polianka.Core.ToolHandler.Starts do
   end
 
   @doc "routineAccess: `{ok?, reasons}`. `o`: extra_roots, mounts, task_wants_network."
+  # split into per-rule checks in step 16 (module split)
+  # credo:disable-for-next-line
   def routine(acc, mode, role, root, o \\ %{}) do
     mode = mode || "research"
     tpl = Access.template_for(mode, role)

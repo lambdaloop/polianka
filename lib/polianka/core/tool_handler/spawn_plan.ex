@@ -70,6 +70,8 @@ defmodule Polianka.Core.ToolHandler.SpawnPlan do
 
   defp decode(x), do: x
 
+  # split into per-field parsers in step 16 (module split)
+  # credo:disable-for-next-line
   defp fields(r, t) do
     {errs, list} = {[], fn k, d, errs -> list(r, k, d, errs) end}
     {read, errs} = list.("read", t["read"] || ["**"], errs)
