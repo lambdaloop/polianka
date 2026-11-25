@@ -23,6 +23,8 @@ defmodule Polianka.Application do
     Polianka.Metrics.init()
     # ETS caches owned by the application master (lives as long as the app)
     PoliankaWeb.Read.init_cache()
+    # read the login shell's PATH off the launch path, once
+    Task.start(fn -> Polianka.Actions.Runner.child_path() end)
     roles = Application.get_env(:polianka, :roles, [])
 
     role_children =

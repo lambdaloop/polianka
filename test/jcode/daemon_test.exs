@@ -124,6 +124,15 @@ defmodule Polianka.Jcode.DaemonTest do
     assert Enum.sort(Polianka.Jcode.Daemon.node_vars(env, sys)) == ["POLIANKA_DATA", "POLIANKA_PORT", "RELEASE_ROOT"]
   end
 
+  test "the daemon's PATH starts with the hub's entries" do
+    env = Polianka.Jcode.Daemon.launch_env([home: "/h", edge: "e", path: "/rel/bin:/usr/bin"], "/r", %{api: "/a", main: "/m"})
+    assert {"PATH", "/rel/bin:/usr/bin"} in env
+
+    default = Polianka.Jcode.Daemon.launch_env([home: "/h", edge: "e"], "/r", %{api: "/a", main: "/m"})
+    {_, dp} = List.keyfind(default, "PATH", 0)
+    assert String.starts_with?(dp, Polianka.Actions.Runner.merge_path(System.get_env("PATH", ""), ""))
+  end
+
   test "the daemon env matches the TS host settings" do
     env = Polianka.Jcode.Daemon.launch_env([home: "/h", edge: "e"], "/r", %{api: "/a", main: "/m"})
     for kv <- [{"JCODE_DISABLE_TELEMETRY", "1"}, {"JCODE_INSTALL_DIR", ""},
