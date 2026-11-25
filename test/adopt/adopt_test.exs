@@ -127,7 +127,7 @@ defmodule Polianka.AdoptTest do
                      "payload" => %{"native" => true, "edge" => "edge-x", "host" => "edge-x", "topic" => %{"id" => "tp1", "root_session" => "root"}} = hello_payload}}
     assert hello_payload["capabilities"] == Polianka.Edge.Runtime.capabilities()
     assert {:ok, %{"jsid" => "session_abc"}} = TsTopic.read_json(Path.join(c.child_home, "polianka-session.json"))
-    assert_receive {:request, "w1", %{req: "set_model", model: "openai/gpt-x"}}, 2_000
+    assert_receive {:request, "w1", %{req: "set_model", model: "openai:gpt-x"}}, 2_000
     assert_receive {:request, "w1", %{req: "set_reasoning_effort", effort: "high"}}, 2_000
     assert_received {:pub, "tp1", "tp1", %{"type" => "topic.settings_changed", "payload" => %{"patch" => %{"runtime" => "adopting"}}}}
     assert_received {:pub, "tp1", "tp1", %{"type" => "topic.settings_changed", "payload" => %{"patch" => %{"runtime" => "elixir"}}}}
@@ -314,7 +314,7 @@ defmodule Polianka.AdoptTest do
                      pending_model: %{provider: "anthropic", id: "claude-x", thinking: "medium"}}))
     root_proc(c)
     assert {:ok, [%{id: "root", role: "manager"}]} = Adopt.to_elixir(c.folder, c.slug, opts(c, only: ["root"], publish: fn _, _, _ -> :ok end))
-    assert_receive {:request, "root", %{req: "set_model", model: "anthropic/claude-x"}}, 2_000
+    assert_receive {:request, "root", %{req: "set_model", model: "claude:claude-x"}}, 2_000
     assert_receive {:request, "root", %{req: "set_reasoning_effort", effort: "medium"}}, 2_000
     refute Runtime.sessions(:adopt_rt)["w1"]
     assert {:ok, _} = Adopt.to_ts(c.folder, c.slug, opts(c))

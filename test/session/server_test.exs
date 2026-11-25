@@ -348,10 +348,11 @@ defmodule Polianka.Session.ServerTest do
     wait(fn -> status(id) == :idle end)
     [ct] = for %{"req" => "configure_tools"} = f <- FakeHarness.frames(h), do: f
     names = for t <- ct["tools"]["custom"] || [], do: t["name"]
-    assert "hub_post" in names
+    # agents see hub_note / hub_claim; Polianka.Tools.canonical maps them to the stored hub_post
+    assert "hub_note" in names
     assert Enum.all?(ct["tools"]["custom"], &(is_map(&1["parameters"]) and is_binary(&1["description"])))
     pid = server_pid(id)
-    send(pid, {:jcode, nil, %{"ev" => "tool_call", "call_id" => "c1", "name" => "hub_post", "input" => %{"takeaway" => "hello"}}})
+    send(pid, {:jcode, nil, %{"ev" => "tool_call", "call_id" => "c1", "name" => "hub_note", "input" => %{"text" => "hello"}}})
     send(pid, {:jcode, nil, %{"ev" => "tool_call", "call_id" => "c2", "name" => "no_such_tool", "input" => %{}}})
     assert_receive {:outbox, %{"tool" => "hub_post", "args" => %{"takeaway" => "hello"}}}, 5_000
     res = fn cid -> Enum.find(FakeHarness.frames(h), &match?(%{"req" => "tool_result", "call_id" => ^cid}, &1)) end
