@@ -14,6 +14,7 @@ defmodule Polianka.Topic.Queries do
   def query("metrics", args, st), do: metrics(args, st)
   def query("ledger", args, st), do: ledger(args, st)
   def query("commands", args, st), do: commands(args, st)
+  def query("message_status", args, st), do: message_status(args, st)
   def query("seen", %{"node" => n}, st) when is_binary(n), do: {:ok, %{"ok" => true, "rowid" => st.seq}}
   def query("seen", _, _), do: {:error, "invalid_args"}
   def query(_, _, _), do: {:error, "not_supported"}
@@ -99,6 +100,17 @@ defmodule Polianka.Topic.Queries do
       |> Enum.map(&command_row/1)
 
     {:ok, %{"commands" => cmds}}
+  end
+
+  # projected bubble state per command id (step 07); `node` filters by session, `ids` by command id
+  defp message_status(args, st) do
+    ids = if args["ids"], do: MapSet.new(List.wrap(args["ids"])), else: nil
+
+    rows =
+      st.proj_mod.rows(st.proj, "message_status")
+      |> Enum.filter(&((args["node"] == nil or &1["session"] == args["node"]) and (ids == nil or MapSet.member?(ids, &1["cmd_id"]))))
+
+    {:ok, %{"message_status" => rows}}
   end
 
   defp command_row(c) do
