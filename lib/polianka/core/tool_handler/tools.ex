@@ -2668,10 +2668,12 @@ defmodule Polianka.Core.ToolHandler.Tools do
       a = if prop && blank?(a["task"]), do: Map.put(a, "task", g(prop["body"], "task_md")), else: a
       sid = oid(ctx, "s")
       parent = Db.get(ctx.proj, "sessions", ctx.session)
+      # a host-routed launch is "starting" from the moment the hub records it: worktree prep can take ~20 s
+      host = spawn_host(a, ctx)
 
       s =
         %{"id" => sid, "name" => name, "title" => a["title"], "parent" => ctx.session, "depth" => (g(parent, "depth") || 0) + 1,
-          "kind" => a["harness"] || "jcode", "status" => "idle", "model" => a["model"], "thinking" => a["thinking"],
+          "kind" => a["harness"] || "jcode", "status" => if(host, do: "starting", else: "idle"), "model" => a["model"], "thinking" => a["thinking"],
           "mode" => plan.mode, "role" => plan.role, "created_at" => ctx.ts}
         |> Enum.reject(fn {_, v} -> v == nil end)
         |> Map.new()
@@ -2679,7 +2681,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
         |> Map.merge(%{"access" => plan.access, "sandbox" => nil})
 
       p = %{"session" => s, "task_card_ref" => nil, "task_excerpt" => a["task"] && trunc(a["task"], 300), "actor" => ctx.session, "spawn" => Map.take(a, ~w(task context done_when access start thread waiting_on effort))}
-      host = spawn_host(a, ctx)
       p = if host, do: Map.put(p, "host", host), else: p
 
       # the launch goes to the host edge's link as an idempotent command (key = the session id)
