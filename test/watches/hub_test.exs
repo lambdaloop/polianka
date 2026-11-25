@@ -430,6 +430,127 @@ defmodule Polianka.Watches.HubTest do
     unknown_then_resolves("file", %{path: Path.join(d, "done.txt")}, "[ -e", d, inp)
   end
 
+  # the runtime stops answering after the owner's scope was read at arm: checks reuse that scope for up to 10 min,
+  # each reuse logged as a feed event and shown as a quiet note; past 10 min they are refused with the reason
+  defp reuse_scope(kind, extra, expect, d, inp) do
+    me = self()
+    {now, adv} = clock()
+    mode = start_supervised!({Agent, fn -> :ok end})
+
+    hub = start(%{
+      now: now,
+      run: fn cmd, _, _, _ -> send(me, {:host_run, cmd}); r("RUNNING") end,
+      run_sandboxed: fn cmd, _, _, _, o -> send(me, {:sbx_run, cmd, o[:argv]}); r("RUNNING") end,
+      scope_of: fn _ ->
+        case Agent.get(mode, & &1) do
+          :ok -> {:ok, %{sandbox: inp, roots: [d]}}
+          :timeout -> {:timeout, "the session's runtime did not answer within 10 s"}
+        end
+      end,
+      sandboxed: true
+    })
+
+    name = "#{kind}-#{System.unique_integer([:positive])}"
+    {:ok, _, _} = reg(hub, Map.merge(%{name: name, kind: kind, wake: "look", every: 60, cwd: Path.join(d, "wt")}, extra))
+    assert_receive {:sbx_run, cmd, _}, 1000
+    assert cmd =~ expect
+    pid = GenServer.call(hub, {:lookup, name})
+    check = fn -> {:ok, w, res} = GenServer.call(pid, :check_now, 660_000); {w, res} end
+
+    # the runtime stops answering: the check runs in the scope read at arm, logged with a quiet note
+    Agent.update(mode, fn _ -> :timeout end)
+    adv.(60_000)
+    {w, _} = check.()
+    assert_receive {:sbx_run, _, _}, 1000
+    assert_receive {:emit, "watch.registered", _, _, tk} when is_binary(tk), 1000
+    assert tk =~ "owner scope reused (the session's runtime did not answer within 10 s)"
+    assert w["alerts"]["scope"]["note"] =~ "scope reused"
+
+    # every further reuse is logged again
+    adv.(60_000)
+    {w, _} = check.()
+    assert_receive {:sbx_run, _, _}, 1000
+    assert_receive {:emit, "watch.registered", _, _, tk2} when is_binary(tk2), 1000
+    assert tk2 =~ "owner scope reused"
+    assert w["alerts"]["scope"]["note"] =~ "scope reused"
+
+    # more than 10 min after the scope was read: refused with the reason, and the note clears
+    adv.(600_001 - 120_000)
+    {w, res} = check.()
+    refute_received {:sbx_run, _, _}
+    assert res.error
+    assert res.stderr =~ "the owner's sandbox is unknown: the session's runtime did not answer within 10 s; the last good scope is over 10 min old"
+    assert w["alerts"]["scope"] == nil
+
+    # the owner's scope is read again: the check runs in the sandbox
+    Agent.update(mode, fn _ -> :ok end)
+    adv.(60_000)
+    {w, _} = check.()
+    assert_receive {:sbx_run, _, _}, 1000
+    assert w["alerts"]["scope"] == nil
+    refute_received {:host_run, _}
+  end
+
+  test "a timer watch reuses the last good owner scope for 10 min on a runtime timeout, then fails closed" do
+    {d, inp} = sbx_input(false)
+    reuse_scope("timer", %{in: "1h"}, "date +%s", d, inp)
+  end
+
+  test "a file watch reuses the last good owner scope for 10 min on a runtime timeout, then fails closed" do
+    {d, inp} = sbx_input(false)
+    reuse_scope("file", %{path: Path.join(d, "done.txt")}, "[ -e", d, inp)
+  end
+
+  test "a runtime timeout before any owner scope was read is refused with that reason, never run unsandboxed" do
+    me = self()
+    {d, _inp} = sbx_input(false)
+    name = "timeout-first-#{System.unique_integer([:positive])}"
+
+    hub = start(%{
+      run: fn cmd, _, _, _ -> send(me, {:host_run, cmd}); r("RUNNING") end,
+      run_sandboxed: fn cmd, _, _, _, _ -> send(me, {:sbx_run, cmd}); r("RUNNING") end,
+      scope_of: fn _ -> {:timeout, "the session's runtime did not answer within 10 s"} end,
+      sandboxed: true
+    })
+
+    {:ok, _, _} = reg(hub, Map.merge(spec(name), %{cwd: Path.join(d, "wt")}))
+    pid = GenServer.call(hub, {:lookup, name})
+    {:ok, _w, res} = GenServer.call(pid, :check_now, 660_000)
+    assert res.error
+    assert res.stderr =~ "the owner's sandbox is unknown: the session's runtime did not answer within 10 s; no scope was read before to reuse"
+    refute_received {:sbx_run, _}
+    refute_received {:host_run, _}
+  end
+
+  test "a scope error other than a timeout is refused at once and never reuses the last good scope" do
+    me = self()
+    {d, inp} = sbx_input(false)
+    mode = start_supervised!({Agent, fn -> :ok end})
+    name = "gone-#{System.unique_integer([:positive])}"
+
+    hub = start(%{
+      run: fn cmd, _, _, _ -> send(me, {:host_run, cmd}); r("RUNNING") end,
+      run_sandboxed: fn cmd, _, _, _, _ -> send(me, {:sbx_run, cmd}); r("RUNNING") end,
+      scope_of: fn _ ->
+        case Agent.get(mode, & &1) do
+          :ok -> {:ok, %{sandbox: inp, roots: [d]}}
+          :gone -> {:error, "the session was removed"}
+        end
+      end,
+      sandboxed: true
+    })
+
+    {:ok, _, _} = reg(hub, Map.merge(spec(name), %{cwd: Path.join(d, "wt")}))
+    assert_receive {:sbx_run, _}, 1000
+    pid = GenServer.call(hub, {:lookup, name})
+    Agent.update(mode, fn _ -> :gone end)
+    {:ok, w, res} = GenServer.call(pid, :check_now, 660_000)
+    assert res.error
+    assert res.stderr =~ "the owner's sandbox is unknown: the session was removed"
+    refute_received {:sbx_run, _}
+    assert w["alerts"]["scope"] == nil
+  end
+
   test "watches killed mid-check release their inflight slot" do
     me = self()
     run = fn
