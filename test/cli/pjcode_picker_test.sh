@@ -19,4 +19,9 @@ check "no topics: enter uses the folder name" "$(run "" "")" "OPEN $(basename "$
 grep -q "1) motobs" <(run 1 "$list" >/dev/null; cat "$tmp/out") && echo "ok - list shown" || { echo "FAIL - list shown"; fail=1; }
 check "a slug skips the picker" "$(cd "$tmp" && PJCODE_POLIANKA="$tmp/polianka" "$here/bin/pjcode" given)" "OPEN given"
 check "the old name still works" "$(cd "$tmp" && PJCODE_POLIANKA="$tmp/polianka" "$here/bin/polianka-jcode" given)" "OPEN given"
+# topics --json: rows equal the fake `topic list` of the folder (parity with the old jcode discovery)
+want='[{"name": "motobs", "label": "motobs", "detail": "elixir idle 2026-11-23T10:00", "cwd": "'"$(cd "$tmp" && pwd)"'"}, {"name": "old-one", "label": "old-one", "detail": "ts idle 2026-11-20T10:00", "cwd": "'"$(cd "$tmp" && pwd)"'"}]'
+check "topics --json rows" "$(cd "$tmp" && FAKE_LIST="$list" PJCODE_POLIANKA="$tmp/polianka" "$here/bin/pjcode" topics --json)" "$want"
+check "topics --json --cwd" "$(FAKE_LIST="" PJCODE_POLIANKA="$tmp/polianka" "$here/bin/pjcode" topics --json --cwd "$tmp")" "[]"
+check "nesting guard refuses" "$(cd "$tmp" && POLIANKA_JCODE_MANAGER_TOPIC=x PJCODE_POLIANKA="$tmp/polianka" "$here/bin/pjcode" given 2>&1 || true)" "pjcode: you are already in a topic manager; exit it to open another topic."
 exit $fail

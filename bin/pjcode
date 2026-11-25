@@ -3,9 +3,46 @@
 # its manager, creating the topic natively when it is new (jcode's /topic runs it in the topic folder).
 # With no slug it shows a picker like jcode's bare /topic: the topics of this folder, or type a new name.
 # bin/polianka-jcode is an alias.
+# pjcode topics --json [--cwd DIR]: the folder's topics as [{"name","label","detail","cwd"}] (jcode's /topic
+# extension picker reads it). jcode passes JCODE_BIN (its own exe); POLIANKA_JCODE_BIN stays an alias.
 set -euo pipefail
 me="$(basename "$0")"
-usage() { echo "Usage: $me [<topic-slug>] [--headless]" >&2; exit 2; }
+usage() { echo "Usage: $me [<topic-slug>] [--headless] | $me topics --json [--cwd DIR]" >&2; exit 2; }
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+POLIANKA="${PJCODE_POLIANKA:-$here/polianka}"
+if [[ -n "${JCODE_BIN:-}" ]]; then export POLIANKA_JCODE_BIN="$JCODE_BIN"; fi
+
+if [[ "${1:-}" == topics ]]; then
+  shift
+  json=0 tcwd="$PWD"
+  while (($#)); do
+    case "$1" in
+      --json) json=1 ;;
+      --cwd) shift; [[ $# -gt 0 ]] || usage; tcwd="$1" ;;
+      *) usage ;;
+    esac
+    shift
+  done
+  ((json)) || usage
+  listing="$(cd "$tcwd" && "$POLIANKA" topic list)" || exit 1
+  printf '%s\n' "$listing" | TCWD="$(cd "$tcwd" && pwd)" python3 -c '
+import json, os, sys
+rows = []
+for line in sys.stdin.read().splitlines():
+    if not line.strip():
+        continue
+    f = (line.split("\t") + ["", "", ""])[:4]
+    slug, harness, status, updated = f
+    rows.append({"name": slug, "label": slug, "detail": " ".join(x for x in (harness, status, updated[:16]) if x), "cwd": os.environ["TCWD"]})
+print(json.dumps(rows))'
+  exit 0
+fi
+
+# nesting guard: a manager already runs here; opening another topic from inside it is refused
+if [[ -n "${POLIANKA_JCODE_MANAGER_TOPIC:-}" ]]; then
+  echo "$me: you are already in a topic manager; exit it to open another topic." >&2
+  exit 2
+fi
 slug=""
 for a in "$@"; do
   case "$a" in
@@ -14,8 +51,6 @@ for a in "$@"; do
     *) [[ -z "$slug" ]] || usage; slug="$a" ;;
   esac
 done
-here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
-POLIANKA="${PJCODE_POLIANKA:-$here/polianka}"
 
 # jcode's topic_slug: words of [A-Za-z0-9] joined by "-", lowercased, at most 40 chars
 slugify() { printf '%s' "$1" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//; s/-*$//' | tr 'A-Z' 'a-z'; }

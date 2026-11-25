@@ -77,10 +77,11 @@ defmodule Polianka.CLI.Open do
 
   @doc "The `exec` argv attaching the jcode TUI (elixirHosted)."
   def argv(%{home: home, run: run, jsid: jsid} = r, env \\ %{}) do
-    bin = channel_bin(env["POLIANKA_JCODE_BIN"] || env["PE_JCODE_BIN"] || "jcode")
+    bin = channel_bin(env["JCODE_BIN"] || env["POLIANKA_JCODE_BIN"] || env["PE_JCODE_BIN"] || "jcode")
 
     ["env", "JCODE_HOME=" <> home, "POLIANKA_JCODE_MANAGER_TOPIC=" <> (r[:slug] || r[:topic]),
-     "POLIANKA_TOPIC_NAME=" <> (r[:name] || r[:slug] || r[:topic]), "JCODE_EXTERNAL_SERVER=1",
+     "POLIANKA_TOPIC_NAME=" <> (r[:name] || r[:slug] || r[:topic]), "JCODE_SESSION_LABEL=" <> (r[:name] || r[:slug] || r[:topic]),
+     "JCODE_EXTERNAL_SERVER=1",
      bin, "--no-update", "--socket", Path.join(run, "jcode.sock"), "--resume", jsid]
   end
 
@@ -216,7 +217,7 @@ defmodule Polianka.CLI.Open do
   @doc "Env for a TUI attached to any session of a topic (children too): `POLIANKA_TOPIC_NAME=<name>`, or [] if unknown."
   def name_env(sid, api \\ __MODULE__) do
     case Enum.find(api.sessions(), &(&1["id"] == sid)) do
-      %{"topic" => t} = s when is_binary(t) -> ["POLIANKA_TOPIC_NAME=" <> human(api, s)]
+      %{"topic" => t} = s when is_binary(t) -> ["POLIANKA_TOPIC_NAME=" <> human(api, s), "JCODE_SESSION_LABEL=" <> human(api, s)]
       _ -> []
     end
   rescue
