@@ -26,6 +26,7 @@ defmodule Polianka.Jcode.Conn do
   use GenServer
   @vsn 2
   require Logger
+  alias Polianka.Boundary.{JcodeFrame, Parse}
 
   # Harness API major versions this module speaks: current and previous (§5.1).
   # jcode's API_VERSION_MAJOR is 1 today and v0 never existed, so the previous
@@ -347,15 +348,19 @@ defmodule Polianka.Jcode.Conn do
       "reply_to" => rt && String.to_integer(rt), "call_id" => pick.(~r/"call_id":"([^"\\]+)"/)}
   end
 
+  # shadow mode: a frame the struct parser refuses is counted and still forwarded, unless :parse_strict is on
+  defp forward(st, ev) do
+    refused? = match?({:error, _}, Parse.check(:jcode_frame, ev, &JcodeFrame.parse/1))
+    if not (refused? and Parse.strict?(:jcode_frame)), do: send(st.owner, {:jcode, self(), ev})
+  end
+
   defp drain(st) do
     case take_line(st.buf) do
       {:line, line, rest} ->
         case JSON.decode(line) do
           {:ok, ev} when is_map(ev) ->
-            with {:error, r} <- Polianka.Boundary.JcodeFrame.parse(ev),
-                 do: Polianka.Counters.fallback(:boundary_jcode_frame, r)
+            forward(st, ev)
 
-            send(st.owner, {:jcode, self(), ev})
           _ -> Logger.warning("jcode conn: undecodable frame (#{byte_size(line)} bytes)")
         end
         drain(%{st | buf: rest, frames: st.frames + 1})
