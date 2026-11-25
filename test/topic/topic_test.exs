@@ -125,6 +125,37 @@ defmodule Polianka.TopicTest do
     assert "s_root" in w["watched"] and "s_other_topic" not in w["watched"]
   end
 
+  # the edge marks a steer "queued" when jcode is in a tool call and nothing later said it was taken in, so
+  # the web bubble read "queued · waiting for the agent's tool call to finish" for good
+  test "a user event with the command id marks a queued command injected, and a late queued mark does not undo it", %{port: port, topic: t} do
+    {_, c} = connect(port, t)
+    WsClient.send_json(c, ev(t, 1, "session.created", %{"session" => %{"id" => "s_root", "topic" => t}}))
+    {%{"seq" => 1}, c} = WsClient.recv_t(c, "ack")
+    {:ok, cmd} = Topic.command(t, %{op: "kill", node: "s_root", args: %{"node" => "s_root"}})
+    {%{"id" => cid}, c} = WsClient.recv_t(c, "cmd")
+    WsClient.send_json(c, ev(t, 2, "input.delivered", %{"cmd_id" => cid, "node" => "s_root", "how" => "queued"}))
+    {%{"seq" => 2}, c} = WsClient.recv_t(c, "ack")
+    assert {:ok, %{"delivered" => %{"how" => "queued"}}} = Topic.get_command(t, cmd["id"])
+    WsClient.send_json(c, ev(t, 3, "user", %{"cmd_id" => cid, "text" => "hi"}))
+    {%{"seq" => 3}, c} = WsClient.recv_t(c, "ack")
+    assert {:ok, %{"delivered" => %{"how" => "injected"}}} = Topic.get_command(t, cmd["id"])
+    WsClient.send_json(c, ev(t, 4, "input.delivered", %{"cmd_id" => cid, "node" => "s_root", "how" => "queued"}))
+    {%{"seq" => 4}, _c} = WsClient.recv_t(c, "ack")
+    assert {:ok, %{"delivered" => %{"how" => "injected"}}} = Topic.get_command(t, cmd["id"])
+  end
+
+  test "a command's delivery mark survives a topic restart", %{port: port, topic: t} do
+    {_, c} = connect(port, t)
+    WsClient.send_json(c, ev(t, 1, "session.created", %{"session" => %{"id" => "s_root", "topic" => t}}))
+    {%{"seq" => 1}, c} = WsClient.recv_t(c, "ack")
+    {:ok, cmd} = Topic.command(t, %{op: "kill", node: "s_root", args: %{"node" => "s_root"}})
+    {%{"id" => cid}, c} = WsClient.recv_t(c, "cmd")
+    WsClient.send_json(c, ev(t, 2, "input.delivered", %{"cmd_id" => cid, "node" => "s_root", "how" => "queued"}))
+    {%{"seq" => 2}, _c} = WsClient.recv_t(c, "ack")
+    restart_topic(t)
+    assert {:ok, %{"delivered" => %{"how" => "queued"}}} = Topic.get_command(t, cmd["id"])
+  end
+
   test "audit #16: topic_state (archive.py) follows welcome only for an archived topic or archived sessions" do
     st = fn rows -> %{proj_mod: FakeProj, proj: rows, topic: "t1"} end
     assert Polianka.Topic.Server.topic_state(st.(%{"topics" => [%{"id" => "t1", "archived" => 0}]})) == nil

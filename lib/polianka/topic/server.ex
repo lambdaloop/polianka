@@ -167,7 +167,8 @@ defmodule Polianka.Topic.Server do
 
     st =
       case stored do
-        rows when is_list(rows) -> %{st | commands: Map.merge(st.commands, Map.new(rows))}
+        # a stored row older than the delivery mark persistence has no "delivered": keep the checkpoint's
+        rows when is_list(rows) -> %{st | commands: Map.merge(st.commands, Map.new(rows), fn _id, old, new -> keep_delivered(old, new) end)}
         e -> throw({:store_unavailable, e})
       end
 
@@ -330,18 +331,45 @@ defmodule Polianka.Topic.Server do
     Enum.reduce(evs, st, fn
       %{"type" => "input.delivered", "payload" => p}, st -> put_delivered(st, p["cmd_id"] || p["cmd"], p)
       %{"type" => "control.applied", "payload" => p}, st -> put_delivered(st, p["cmd"], Map.put(p, "applied", true))
+      # jcode took the queued steer into its turn: the durable user row carries the command id
+      %{"type" => "user", "payload" => %{"cmd_id" => cid} = p}, st when is_binary(cid) -> put_injected(st, cid, p)
       _, st -> st
     end)
   end
 
+  # delivery is a durable fact about the command: it survives a topic restart (the web page reads it to
+  # show queued / delivered, and a lost mark left "queued" on the bubble for good)
+  @waiting_hows ~w(queued restarting starting held)
   defp put_delivered(st, cid, p) when is_binary(cid) do
     case st.commands[cid] do
-      %{} = c -> put_cmd(st, Map.put(c, "delivered", p))
+      %{} = c ->
+        # the user row can land before the edge's "queued" mark: injected is the later fact
+        if get_in(c, ["delivered", "how"]) == "injected" and p["how"] in @waiting_hows and not is_map_key(p, "applied") do
+          st
+        else
+          c = Map.put(c, "delivered", p)
+          persist_cmd(st, c)
+          put_cmd(st, c)
+        end
+
       _ -> st
     end
   end
 
   defp put_delivered(st, _, _), do: st
+
+  # a command still marked as waiting (queued behind a tool call, target restarting/starting) or never marked
+  # is delivered once its user row exists; a final mark (steer, failed ...) stays
+  defp put_injected(st, cid, p) do
+    case st.commands[cid] do
+      %{"delivered" => %{"how" => how}} when how not in @waiting_hows -> st
+      %{} -> put_delivered(st, cid, %{"how" => "injected", "cmd_id" => cid, "at" => p["ts"] || now_iso()})
+      _ -> st
+    end
+  end
+
+  defp keep_delivered(%{"delivered" => d}, %{} = new) when is_map(d) and not is_map_key(new, "delivered"), do: Map.put(new, "delivered", d)
+  defp keep_delivered(_old, new), do: new
 
   # hub.py watched_nodes: the topic's nodes a web page is viewing now
   defp watched_nodes(st) do
