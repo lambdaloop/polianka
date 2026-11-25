@@ -45,7 +45,7 @@ defmodule Polianka.Edge.Runtime do
   """
   use GenServer
   require Logger
-  @vsn 4
+  @vsn 5
 
   alias Polianka.Edge.Runtime.TmpCleanup
 
@@ -53,6 +53,7 @@ defmodule Polianka.Edge.Runtime do
   alias Polianka.Jcode.Catalog
   alias Polianka.Jcode.Effort
   alias Polianka.Edge.Runtime.Prompts
+  alias Polianka.Edge.Runtime.State
   alias Polianka.Edge.Runtime.{Hosts, JobsFeed}
 
   @call_ms 5_000
@@ -174,8 +175,7 @@ defmodule Polianka.Edge.Runtime do
 
     tab = :ets.new(mirror_table(self()), [:named_table, :public, :set, read_concurrency: true])
     dirty = if legacy?, do: MapSet.new(Map.keys(sessions)), else: MapSet.new()
-    st = %{o: opts, db: db, root: root, sessions: sessions, autonomy: autonomy, tasks: %{}, roots: %{}, root_fails: %{},
-           hosts: %{}, host_fails: %{}, mirror: tab, server: self(), dirty: dirty, index_dirty: legacy?, flush_ref: nil, view_busy: MapSet.new()}
+    st = State.new(%{o: opts, db: db, root: root, sessions: sessions, autonomy: autonomy, mirror: tab, server: self(), dirty: dirty, index_dirty: legacy?})
     mirror_all(st)
     Enum.each(Map.keys(sessions), &reg_sid/1)
     # a stop cut short by a restart leaves "stopping" set: finish it here so a held resume is not stuck
@@ -464,8 +464,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   def handle_info({:respec_done, ref}, st) do
-    if Process.get(:respec_busy) == ref, do: Process.delete(:respec_busy)
-    {:noreply, st}
+    {:noreply, if(st.respec.busy == ref, do: put_in(st.respec.busy, nil), else: st)}
   end
 
   # a live child whose sandbox spec no longer matches its access (a grant, or sandbox code changed by a
@@ -473,19 +472,18 @@ defmodule Polianka.Edge.Runtime do
   def handle_info({:respec_stale, sid, why}, st) do
     case st.sessions[sid] do
       %{"status" => "live"} = s ->
-        done = Process.get(:respec_done, %{})
+        done = st.respec.done
         cond do
           s["access_pending_restart"] == true -> {:noreply, st}
           # the same mismatch right after a relaunch for it: the compare is wrong, not the sandbox;
           # never loop relaunching a working session
           Map.get(done, sid) == why ->
             Logger.warning("edge runtime: #{sid} sandbox still differs after a relaunch (#{why}); not relaunching again")
-            Process.put(:respec_seen, Map.put(Process.get(:respec_seen, %{}), sid, System.monotonic_time(:millisecond) + 86_400_000))
-            {:noreply, st}
+            {:noreply, put_in(st.respec.seen[sid], System.monotonic_time(:millisecond) + 86_400_000)}
           true ->
-            Process.put(:respec_done, Map.put(done, sid, why))
             Logger.info("edge runtime: #{sid} sandbox is stale (#{why}); relaunching its daemon at the next tool call")
-            Process.put(:respec_seen, Map.put(Process.get(:respec_seen, %{}), sid, System.monotonic_time(:millisecond)))
+            st = put_in(st.respec.done[sid], why)
+            st = put_in(st.respec.seen[sid], System.monotonic_time(:millisecond))
             # nobody asked for this relaunch: it waits until the session is idle (no turn, no background
             # task), never cutting a running turn or tool (access-v2-fix shape 2)
             st = update(st, sid, %{"access_pending_restart" => true, "access_now" => nil, "access_boundary" => nil})
@@ -657,7 +655,7 @@ defmodule Polianka.Edge.Runtime do
 
   @impl true
   def code_change(_old, st, _extra),
-    do: {:ok, st |> Map.drop([:runtimes, :locks]) |> Map.put_new(:hosts, %{}) |> Map.put_new(:host_fails, %{}) |> Map.put_new(:autonomy, %{})}
+    do: {:ok, State.migrate(st)}
 
   # ------------------------------------------------------------ ops
 
@@ -2082,16 +2080,16 @@ defmodule Polianka.Edge.Runtime do
     stale = st.o[:stale_fun] || (&Polianka.Jcode.Daemon.stale_sandbox/1)
     build = st.o[:respec_opts] || (&session_opts(st, &1))
     now = System.monotonic_time(:millisecond)
-    seen = Process.get(:respec_seen, %{})
+    seen = st.respec.seen
     every = st.o[:respec_every_ms] || 600_000
     cands =
       # a session still being launched (worktree, daemon boot) has no sandbox.json yet: not stale, just not up
       for s <- Map.values(st.sessions), s["status"] == "live", s["role"] not in ["manager", "root"],
           s["access_pending_restart"] != true, (t = Map.get(seen, s["id"])) == nil or now - t > every,
           do: s
-    if cands != [] and Process.get(:respec_busy) == nil do
-      ref = make_ref()
-      Process.put(:respec_busy, ref)
+    ref = make_ref()
+    st = if cands != [] and st.respec.busy == nil, do: put_in(st.respec.busy, ref), else: st
+    if cands != [] and st.respec.busy == ref do
       run(st, fn ->
         try do
           for s <- cands do
@@ -2114,10 +2112,10 @@ defmodule Polianka.Edge.Runtime do
   # /proc/net/unix per distinct run dir and kills ghosts only when one is found.
   defp ghost_sweep(st) do
     now = System.monotonic_time(:millisecond)
-    last = Process.get(:ghost_swept)
+    last = st.ghost_swept
     every = st.o[:ghost_every_ms] || 60_000
     if st.o[:ghost_sweep] != false and (last == nil or now - last >= every) do
-      Process.put(:ghost_swept, now)
+      st = %{st | ghost_swept: now}
       runs = for(s <- Map.values(st.sessions), s["status"] in @live, do: s["run"] || default_run(st)) |> Enum.uniq()
       if runs != [] do
         run(st, fn ->
@@ -2129,8 +2127,10 @@ defmodule Polianka.Edge.Runtime do
           end
         end)
       end
+      st
+    else
+      st
     end
-    st
   end
 
   @doc false

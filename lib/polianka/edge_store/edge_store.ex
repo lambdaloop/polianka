@@ -36,6 +36,7 @@ defmodule Polianka.EdgeStore do
     {:ok, cols} = Sql.all(db, "PRAGMA table_info(outbox)")
     unless Enum.any?(cols, fn [_, n | _] -> n == "acked_at" end),
       do: Sql.exec!(db, "ALTER TABLE outbox ADD COLUMN acked_at INTEGER")
+    check_schema_version!(db)
     # Force the exclusive lock now so a second opener fails fast instead of later.
     Sql.exec!(db, "BEGIN IMMEDIATE")
     Sql.exec!(db, "COMMIT")
@@ -47,6 +48,20 @@ defmodule Polianka.EdgeStore do
         if max < a, do: Sql.exec!(db, "INSERT OR REPLACE INTO sqlite_sequence(name, seq) VALUES ('outbox', #{a})")
     end
     db
+  end
+
+  @schema_version 1
+
+  # `PRAGMA user_version` marks the file layout: 0 (never set) becomes 1; a file written by a newer
+  # layout is refused instead of being read wrongly.
+  defp check_schema_version!(db) do
+    {:ok, v} = Sql.one(db, "PRAGMA user_version")
+
+    cond do
+      v > @schema_version -> raise "edge db has schema version #{v}, this build understands up to #{@schema_version}"
+      v < @schema_version -> Sql.exec!(db, "PRAGMA user_version = #{@schema_version}")
+      true -> :ok
+    end
   end
 
   def close(db), do: Sqlite3.close(db)
