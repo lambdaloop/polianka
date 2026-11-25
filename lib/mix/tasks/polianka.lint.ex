@@ -1,0 +1,124 @@
+defmodule Mix.Tasks.Polianka.Lint do
+  @shortdoc "Project lint: to_string/interpolation on ledger values, bare `rescue _`"
+  @moduledoc """
+  Two checks over `lib/**/*.ex` that Credo does not ship (Credo is not a dependency):
+
+    * `ledger_to_string`: `to_string/1`, `inspect`-less interpolation (`"\#{x}"`) or `String.Chars` on an
+      expression that names a ledger value (`why`, `done_when`, `takeaway`, `notdone`). Ledger values arrive
+      as strings, maps or lists, so they must go through `Polianka.Boundary.Ledger` first.
+    * `bare_rescue`: `rescue _ -> ...` (swallows every crash; use `Polianka.Safe.run/3`).
+
+  Findings are compared with `scripts/lint_baseline.txt` (`rule path count`, one per line): the task fails only on
+  findings that are not in the baseline. `mix polianka.lint --update` rewrites the baseline.
+  """
+  use Mix.Task
+
+  @baseline "scripts/lint_baseline.txt"
+  @ledger_names ~w(why done_when takeaway notdone)a
+  @ledger_strings Enum.map(@ledger_names, &Atom.to_string/1)
+
+  @impl Mix.Task
+  def run(args) do
+    findings = scan("lib")
+    counts = counts(findings)
+
+    if "--update" in args do
+      File.mkdir_p!(Path.dirname(@baseline))
+      lines = counts |> Enum.sort() |> Enum.map(fn {{rule, path}, n} -> "#{rule} #{path} #{n}" end)
+      File.write!(@baseline, Enum.join(lines, "\n") <> "\n")
+      Mix.shell().info("lint baseline written: #{length(findings)} finding(s) in #{map_size(counts)} file/rule pair(s)")
+    else
+      baseline = read_baseline()
+      over = for {k, n} <- counts, n > Map.get(baseline, k, 0), do: {k, n - Map.get(baseline, k, 0)}
+
+      case over do
+        [] ->
+          Mix.shell().info("lint ok (#{length(findings)} baselined finding(s))")
+
+        _ ->
+          bad = MapSet.new(over, &elem(&1, 0))
+
+          for {rule, path, line, msg} <- findings, {rule, path} in bad,
+              do: Mix.shell().error("#{path}:#{line}: #{rule}: #{msg}")
+
+          Mix.raise("lint: #{Enum.sum(Enum.map(over, &elem(&1, 1)))} new finding(s) beyond #{@baseline}")
+      end
+    end
+  end
+
+  @doc "Findings per `{rule, path}`: the baseline stores these counts, so edits that only move lines stay green."
+  def counts(findings), do: Enum.frequencies_by(findings, fn {rule, path, _, _} -> {rule, path} end)
+
+  @doc "The baseline as `%{{rule, path} => count}`."
+  def read_baseline do
+    case File.read(@baseline) do
+      {:ok, s} ->
+        for line <- String.split(s, "\n", trim: true), [rule, path, n] <- [String.split(line, " ")], into: %{} do
+          {{String.to_atom(rule), path}, String.to_integer(n)}
+        end
+
+      _ ->
+        %{}
+    end
+  end
+
+  @doc "Scans every .ex file under `dir`; returns `[{rule, path, line, message}]`."
+  def scan(dir), do: Path.wildcard(Path.join(dir, "**/*.ex")) |> Enum.sort() |> Enum.flat_map(&scan_file/1)
+
+  @doc "Findings for one file."
+  def scan_file(path), do: path |> File.read!() |> scan_source(path)
+
+  @doc "Findings for a source string (the fixture tests use this)."
+  def scan_source(src, path \\ "nofile") do
+    case Code.string_to_quoted(src, columns: false, token_metadata: false) do
+      {:ok, ast} ->
+        {_, acc} = Macro.prewalk(ast, [], fn node, acc -> {node, check(node, path) ++ acc} end)
+        Enum.reverse(acc)
+
+      _ ->
+        []
+    end
+  end
+
+  # to_string(expr) / Kernel.to_string(expr)
+  defp check({:to_string, meta, [arg]}, path), do: ledger_hit(arg, meta, path, "to_string on")
+  defp check({{:., _, [{:__aliases__, _, [:Kernel]}, :to_string]}, meta, [arg]}, path), do: ledger_hit(arg, meta, path, "to_string on")
+
+  # "#{expr}": the parser yields <<>> with {:"::", _, [{{:., _, [Kernel, :to_string]}, _, [expr]}, {:binary, _, _}]}
+  defp check({:<<>>, _, parts}, path) when is_list(parts) do
+    Enum.flat_map(parts, fn
+      {:"::", _, [{{:., _, [Kernel, :to_string]}, meta, [arg]}, _]} -> ledger_hit(arg, meta, path, "interpolation of")
+      _ -> []
+    end)
+  end
+
+  # rescue _ -> ...
+  defp check({:rescue, clauses}, path) when is_list(clauses), do: rescue_hit(clauses, path)
+  defp check({{:__block__, _, [:rescue]}, clauses}, path) when is_list(clauses), do: rescue_hit(clauses, path)
+  defp check(_, _), do: []
+
+  defp rescue_hit(clauses, path) do
+    for {:->, meta, [[{:_, _, ctx}], _]} when is_atom(ctx) <- clauses,
+        do: {:bare_rescue, path, meta[:line] || 0, "bare `rescue _` swallows every crash, use Polianka.Safe.run/3"}
+  end
+
+  defp ledger_hit(arg, meta, path, what) do
+    case ledger_name(arg) do
+      nil -> []
+      name -> [{:ledger_to_string, path, meta[:line] || 0, "#{what} the ledger value `#{name}`, parse it with Polianka.Boundary.Ledger first"}]
+    end
+  end
+
+  # a variable, struct/map field or Access key that names a ledger value
+  defp ledger_name(arg) do
+    {_, found} =
+      Macro.prewalk(arg, nil, fn
+        {name, _, ctx} = n, nil when is_atom(name) and is_atom(ctx) and name in @ledger_names -> {n, Atom.to_string(name)}
+        {{:., _, [_, name]}, _, []} = n, nil when name in @ledger_names -> {n, Atom.to_string(name)}
+        key, nil when is_binary(key) and key in @ledger_strings -> {key, key}
+        n, acc -> {n, acc}
+      end)
+
+    found
+  end
+end

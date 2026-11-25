@@ -11,6 +11,9 @@ mix compile --force --warnings-as-errors
 echo "== state shape gate (@vsn bump when a state struct changes)"
 mix polianka.state_shapes
 
+echo "== lint (to_string on ledger values, bare rescue; new findings only)"
+mix polianka.lint
+
 echo "== fault injection (kill topic server, call timeout, failing disk write)"
 mix test test/fault --warnings-as-errors
 
