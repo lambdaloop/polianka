@@ -20,7 +20,6 @@ defmodule Polianka.ProjectRoots do
   The edge has no core projection, so the edge-side readers (`for_topic/1`, actions,
   worktrees) use a small JSON projection (`record/2`), like `Polianka.Broker.Grants`.
   """
-  alias Polianka.EventStore.Fsync
   alias Polianka.PathSafe
 
   @auto_by "auto (project root)"
@@ -184,8 +183,7 @@ defmodule Polianka.ProjectRoots do
   def record(topic, list, file \\ path()) when is_binary(topic) do
     :global.trans({__MODULE__, file}, fn ->
       m = Map.put(load(file), topic, List.wrap(list))
-      File.mkdir_p!(Path.dirname(file))
-      :ok = Fsync.write_atomic(file, JSON.encode!(m))
+      :ok = Polianka.Persist.put(:project_roots, file, m)
       m
     end)
   end

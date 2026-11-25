@@ -12,7 +12,6 @@ defmodule Polianka.Broker.Grants do
   session. Each projected grant also carries `id` and `fields` (the attrs), the shape
   `Polianka.Actions.Server` matches its own action grants against.
   """
-  alias Polianka.EventStore.Fsync
 
   @doc "Default projection file."
   def path do
@@ -39,8 +38,7 @@ defmodule Polianka.Broker.Grants do
           acc |> then(&reduce(&1, p)) |> then(&reduce(&1, %{"op" => state_op(r["state"]), "grant" => gid}))
         end)
 
-      File.mkdir_p!(Path.dirname(path))
-      :ok = Fsync.write_atomic(path, JSON.encode!(g))
+      :ok = Polianka.Persist.put(:broker_grants, path, g)
       g
     end)
   end
@@ -85,8 +83,7 @@ defmodule Polianka.Broker.Grants do
   def record(path \\ path(), payload) do
     :global.trans({__MODULE__, path}, fn ->
       g = reduce(load(path), payload)
-      File.mkdir_p!(Path.dirname(path))
-      :ok = Fsync.write_atomic(path, JSON.encode!(g))
+      :ok = Polianka.Persist.put(:broker_grants, path, g)
       g
     end)
   end
