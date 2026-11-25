@@ -19,7 +19,6 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Health.Alive => "writes <data_dir>/last_alive; state is a path and an interval",
     Polianka.Edge.Runtime => "opens runtime.db, starts the edge tree; state :o holds only atoms/MFA (audited)",
     Polianka.Session.Server => "gen_statem with ports/budget registry; Data holds no funs (audited)",
-    Polianka.Rollback => "sqlite file; state is conn/flags only",
     Polianka.Worktrees.Repo => "runs git; queued serial jobs are closures (documented exception, short-lived)",
     Polianka.Worktrees.Dirty => "named ETS table; state %{running: %{}}",
     Polianka.Jcode.Conn => "registers with Session.Budget; state is sock/buf/ints",
