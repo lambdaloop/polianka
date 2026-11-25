@@ -412,6 +412,7 @@
     }
   ],
   "ledger_status_log": [],
+  "message_status": [],
   "posts": [
     {
       "created_at": "<ts>",

@@ -38,6 +38,7 @@ defmodule Polianka.Projection.Schema do
     "watch_wakes" => %{pk: ["id"], cols: ["id", "topic", "watch", "owner", "kind", "digest", "state", "at", "done_at"], defaults: %{"state" => "queued"}},
     "watch_guards" => %{pk: ["topic", "grp"], cols: ["topic", "grp", "state", "failures", "threshold", "tripped_at", "reset_at", "why"], defaults: %{}},
     "commands" => %{pk: ["id"], cols: ["id", "topic", "op", "target", "actor", "via", "state", "reason", "created_at", "updated_at"], defaults: %{"state" => "queued"}},
+    "message_status" => %{pk: ["cmd_id"], cols: ["cmd_id", "session", "topic", "state", "rank", "since", "attempts", "reason", "delivered_at", "read_at"], defaults: %{"state" => "sending", "rank" => 0, "attempts" => 0}},
     "watches" => %{pk: ["id"], cols: ["id", "topic", "owner", "name", "title", "spec", "state", "guard", "pct", "eta", "last_check_at", "next_check_at", "last_kind", "last_digest", "alerts", "created_at", "ended_at", "updated_at", "process_node", "owner_history", "sandboxed", "intent", "end_reason", "held_wakes", "held", "checkpoint"], defaults: %{"held_wakes" => 0}},
     "worktrees" => %{pk: ["topic", "name"], cols: ["topic", "name", "node", "path", "branch", "base_commit", "purpose", "state", "last_commit_sha", "dirty", "diff_lines", "diff_files", "created_at", "updated_at"], defaults: %{}},
     "grill_drafts" => %{pk: ["ask_id"], cols: ["ask_id", "pos", "answers_json", "updated_at"], defaults: %{"pos" => 0}},
