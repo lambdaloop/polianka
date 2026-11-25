@@ -901,6 +901,31 @@
       ],
       "additionalProperties": true
     },
+    "BuildChangedPayload": {
+      "type": "object",
+      "description": "relaunch_stale: a session moved from one jcode build to the current one",
+      "properties": {
+        "node": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "run": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
     "SandboxChangedPayload": {
       "type": "object",
       "description": "core §6.2 (v2.2/v2.3): a host started or restarted with a different sandbox",
@@ -3509,6 +3534,11 @@
       "class": "infra",
       "takeaway_required": true,
       "payload": "SandboxChangedPayload"
+    },
+    "build.changed": {
+      "class": "infra",
+      "takeaway_required": true,
+      "payload": "BuildChangedPayload"
     },
     "ledger.appended": {
       "class": "behavior",

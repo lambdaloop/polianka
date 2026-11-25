@@ -667,6 +667,11 @@ defmodule PoliankaWeb.Actions do
   @spec relaunch_root(String.t(), keyword) :: cmd_result
   def relaunch_root(tid, opts \\ []), do: topic_cmd(tid, "relaunch_root", %{}, opts)
 
+  @doc "Stale build: move every live session still on an old jcode build onto the current one once its run is idle. dry_run (default true) only lists the plan."
+  @spec relaunch_stale(String.t(), keyword) :: cmd_result
+  def relaunch_stale(tid, opts \\ []),
+    do: topic_cmd(tid, "relaunch_stale", %{"dry_run" => Keyword.get(opts, :dry_run, true)}, opts)
+
   @topic_settings ~w(llm_ranking auto_approve_starts auto_relaunch)
 
   @doc "Topic switches (TS /llm_ranking, /auto_approve_starts, /auto_relaunch): `topic_settings {patch}`; the ext validates."

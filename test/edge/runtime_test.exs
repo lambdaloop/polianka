@@ -14,7 +14,7 @@ defmodule Polianka.Edge.RuntimeTest do
     def note_human(id, text), do: note({:note_human, id, text})
     def info(id) do
       note({:info, id})
-      case :persistent_term.get({__MODULE__, :status}, :working) do
+      case :persistent_term.get({__MODULE__, :status, id}, :persistent_term.get({__MODULE__, :status}, :working)) do
         :slow -> exit({:timeout, {GenServer, :call, [id, :info, 5000]}})
         st -> %{status: st, background: :persistent_term.get({__MODULE__, :bg}, [])}
       end
@@ -1291,6 +1291,107 @@ defmodule Polianka.Edge.RuntimeTest do
       GenServer.cast(rt, {:host_relaunch_root, "m1", "action deploy"})
       assert_receive {:start, _}, 1000
       refute_receive {:reap, _}, 100
+    end
+
+    # relaunch_stale: two jcode builds (old, new), a current link to the new one, and the run's bridge.bin
+    # recording the old build id, as a daemon launched from the old build leaves it
+    defp stale_fixture(c) do
+      old = Path.join([c.root, "versions", "old", "jcode"])
+      new = Path.join([c.root, "versions", "new", "jcode"])
+      cur = Path.join([c.root, "bin", "jcode"])
+      Enum.each([old, new, cur], &File.mkdir_p!(Path.dirname(&1)))
+      File.write!(old, "old build")
+      File.write!(new, "new build")
+      File.ln_s!(new, cur)
+      run = Path.join(c.root, "run")
+      File.mkdir_p!(run)
+      File.write!(Path.join(run, "bridge.bin"), Polianka.Jcode.Daemon.bin_id(old))
+      %{old: old, new: new, cur: cur, run: run}
+    end
+
+    # the build probe runs on the root tick (root_watch_ms: 0 leaves the timer off; the test sends the tick)
+    defp probe(rt) do
+      send(rt, :root_watch)
+      poll_until(fn -> Runtime.handle(rt, %{"op" => "relaunch_stale"}) end, &match?(%{"probed" => true}, &1))
+    end
+
+    test "relaunch_stale dry run lists a stale session and changes nothing", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      me = self()
+      f = stale_fixture(c)
+      {_, rt} = start(c, jcode_bin: f.cur, root_watch_ms: 0, build_poll_ms: 10, reap: &send(me, {:reap, &1}))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      probe(rt)
+      assert %{"accepted" => true, "dry_run" => true, "current" => "new", "sessions" => [row]} = Runtime.handle(rt, %{"op" => "relaunch_stale"})
+      assert %{"session" => "m1", "state" => "stale", "action" => "would_restart"} = row
+      refute_receive {:stop, _}, 100
+      refute_receive {:reap, _}, 10
+      assert File.read!(Path.join(f.run, "bridge.bin")) == Polianka.Jcode.Daemon.bin_id(f.old)
+    end
+
+    test "a stale session that is working is not reaped until idle, then moves to the current build", c do
+      :persistent_term.put({FakeSession, :status}, :working)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      me = self()
+      f = stale_fixture(c)
+      {_, rt} = start(c, jcode_bin: f.cur, root_watch_ms: 0, build_poll_ms: 10, reap: &send(me, {:reap, &1}))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      probe(rt)
+      assert %{"dry_run" => false, "sessions" => [%{"action" => "queued"}]} =
+               Runtime.handle(rt, %{"op" => "relaunch_stale", "args" => %{"dry_run" => false}})
+      refute_receive {:stop, _}, 200
+      refute_receive {:reap, _}, 10
+      :persistent_term.put({FakeSession, :status}, :idle)
+      assert_receive {:stop, "m1"}, 1000
+      assert_receive {:reap, _}, 1000
+      assert_receive {:start, _}, 1000
+      assert_receive {:pub, "m1", "t1", %{"type" => "build.changed", "payload" => %{"from" => "old", "to" => "new", "reason" => "stale_build"}}}, 1000
+    end
+
+    test "a session already on the current build is never touched by relaunch_stale", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      me = self()
+      f = stale_fixture(c)
+      File.write!(Path.join(f.run, "bridge.bin"), Polianka.Jcode.Daemon.bin_id(f.new))
+      {_, rt} = start(c, jcode_bin: f.cur, root_watch_ms: 0, build_poll_ms: 10, reap: &send(me, {:reap, &1}))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      assert_receive {:start, _}
+      probe(rt)
+      assert %{"sessions" => [%{"state" => "current", "action" => "skip_current"}]} =
+               Runtime.handle(rt, %{"op" => "relaunch_stale", "args" => %{"dry_run" => false}})
+      refute_receive {:stop, _}, 200
+      refute_receive {:reap, _}, 10
+    end
+
+    test "a shared run restarts as a whole only when none of its sessions is busy", c do
+      :persistent_term.put({FakeSession, :status}, :idle)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status}) end)
+      me = self()
+      f = stale_fixture(c)
+      {_, rt} = start(c, jcode_bin: f.cur, root_watch_ms: 0, build_poll_ms: 10, reap: &send(me, {:reap, &1}))
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager"})
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m2", "topic" => "t2", "role" => "manager"})
+      assert_receive {:start, _}
+      assert_receive {:start, _}
+      :persistent_term.put({FakeSession, :status, "m2"}, :working)
+      on_exit(fn -> :persistent_term.erase({FakeSession, :status, "m2"}) end)
+      probe(rt)
+      rows = Runtime.handle(rt, %{"op" => "relaunch_stale"})["sessions"]
+      assert %{"action" => "waiting: shared run busy"} = Enum.find(rows, &(&1["session"] == "m1"))
+      assert %{"action" => "waiting: a turn, ask or background task runs"} = Enum.find(rows, &(&1["session"] == "m2"))
+      assert %{"accepted" => true, "dry_run" => false} = Runtime.handle(rt, %{"op" => "relaunch_stale", "args" => %{"dry_run" => false}})
+      refute_receive {:stop, _}, 200
+      :persistent_term.put({FakeSession, :status, "m2"}, :idle)
+      assert_receive {:stop, "m1"}, 1000
+      assert_receive {:stop, "m2"}, 1000
+      assert_receive {:reap, _}, 1000
+      refute_receive {:reap, _}, 200
+      assert_receive {:start, _}, 1000
+      assert_receive {:start, _}, 1000
     end
 
     test "a manager that is only slow to answer info is not stopped; it is relaunched after many slow looks", c do
