@@ -210,6 +210,7 @@ defmodule Polianka.Edge.Runtime do
       |> Enum.filter(&(&1["status"] in @live and runtime_of(st, &1["topic"]) == "elixir"))
       |> Enum.sort_by(& &1["id"])
     {ready, half} = Enum.split_with(live, &is_binary(&1["cwd"]))
+    once_off = off_once_ids(st)
     # roots first: reattached managers and children get the composed root prompt
     st = Enum.reduce(live, st, &ensure_root(&2, &1))
     o = st.o
@@ -221,7 +222,9 @@ defmodule Polianka.Edge.Runtime do
         r = Polianka.Session.Boot.reattach(specs, boot)
         Logger.info("edge runtime: reattached #{length(r.started)} sessions")
         # a reattached jcode keeps the effort it had (its own default may be low): the planned effort is sent again
-        ready |> Task.async_stream(&replay_effort(st, &1), max_concurrency: 5, timeout: :infinity, ordered: false) |> Stream.run()
+        ready
+        |> Task.async_stream(&replay_effort(st, &1, MapSet.member?(once_off, &1["id"])), max_concurrency: 5, timeout: :infinity, ordered: false)
+        |> Stream.run()
       end)
     end
     Enum.each(ready, &attached(st, &1))
@@ -2628,6 +2631,20 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # once per runtime root (marker effort_migration_v2): a stored off from before the fix may belong to an always-on
+  # model (jcode runs it as low), so the off sessions of the first boot after the fix get their planned effort at replay.
+  # Offs picked after the marker are kept.
+  defp off_once_ids(st) do
+    marker = Path.join(st.root, "effort_migration_v2")
+    if File.exists?(marker) do
+      MapSet.new()
+    else
+      File.mkdir_p!(st.root)
+      File.write!(marker, "effort_migration_v2\n")
+      for({id, %{"thinking" => "off"}} <- st.sessions, into: MapSet.new(), do: id)
+    end
+  end
+
   # the stored effort is always a real level for its model: a missing, swarm, none or off-on-always-on value is
   # replaced by the planned one (logged, stored and published), never sent as low or left unset
   defp settle_effort(st, s) do
@@ -4028,11 +4045,11 @@ defmodule Polianka.Edge.Runtime do
   defp effort_note(st, s, why), do: setting_note(st, s, "effort", why)
 
   # a reattached session (its jcode daemon kept running) gets its planned effort again: origin replay, logged
-  defp replay_effort(st, s) do
+  defp replay_effort(st, s, off_once?) do
     deadline = System.monotonic_time(:millisecond) + Application.get_env(:polianka, :restore_model_wait_ms, 180_000)
     # the model jcode reports now: the boot row can still say "unknown" (its model arrives at the reattach)
     model = live_model(mod(st), s["id"]) || s["model"]
-    {level, reason} = Effort.resolve(s["thinking"], model)
+    {level, reason} = replay_level(s["thinking"], model, off_once?)
     # a replaced stored level is written back, so the row shows the level that is sent
     if reason do
       Logger.warning("edge runtime: #{s["id"]} stored thinking #{inspect(s["thinking"])} on #{inspect(model)} replaced by #{level} (#{reason})")
@@ -4043,6 +4060,10 @@ defmodule Polianka.Edge.Runtime do
     log_effort(st, Map.put(s, "model", model), body.effort, "replay", effort_outcome(res))
     if match?({:error, _}, res), do: effort_note(st, s, "#{body.effort} not applied: #{inspect(res, limit: 5)}"), else: :ok
   end
+
+  # a stored off is replaced once at the first boot after the fix (off_once_ids); Effort.resolve keeps it otherwise
+  defp replay_level("off", model, true), do: {Effort.planned(model), :off_once}
+  defp replay_level(stored, model, _off_once?), do: Effort.resolve(stored, model)
 
   # the model a live jcode session reports (nil until it has reported one)
   defp live_model(m, id) do
