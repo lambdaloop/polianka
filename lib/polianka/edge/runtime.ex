@@ -51,9 +51,11 @@ defmodule Polianka.Edge.Runtime do
 
   alias Polianka.{EdgeStore, Fs}
   alias Polianka.Jcode.Catalog
+  @sync_types ["get_available_models", "set_model", "set_thinking_level", "get_state", "get_session_stats", "get_messages", "clear_queue"]
   alias Polianka.Jcode.Effort
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Edge.Runtime.State
+  import Polianka.Edge.Runtime.SyncRpc, except: [rpc_requests: 1, sync_rpc_result: 3]
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime.{Hosts, JobsFeed}
@@ -161,6 +163,10 @@ defmodule Polianka.Edge.Runtime do
 
   @doc "Registry: session id -> spec map."
   def sessions(server \\ __MODULE__), do: GenServer.call(server, :sessions, @call_ms)
+
+  # moved helpers (kept until the state split)
+  defdelegate rpc_requests(a0), to: Polianka.Edge.Runtime.SyncRpc
+  defdelegate sync_rpc_result(a0, a1, a2), to: Polianka.Edge.Runtime.SyncRpc
 
   # ------------------------------------------------------------ server
 
@@ -3865,7 +3871,6 @@ defmodule Polianka.Edge.Runtime do
 
   # ------------------------------------------------------------ rpc
 
-  @sync_types ["get_available_models", "set_model", "set_thinking_level", "get_state", "get_session_stats", "get_messages", "clear_queue"]
 
   # the rpc a command carries when it needs jcode's answer (not fire and forget), else nil
   defp sync_rpc(%{"op" => op} = c) when op in ["rpc", "send"] do
@@ -3922,155 +3927,6 @@ defmodule Polianka.Edge.Runtime do
 
   @doc false
   def switch_reply_ms, do: Polianka.Config.get(:switch_reply_ms)
-
-  @doc false
-  def sync_rpc_result(r, req, ctx \\ %{})
-
-  # TS get_state / get_session_stats / get_messages, from the session's info and jcode history
-  def sync_rpc_result(%{"type" => "get_state"}, _req, ctx) do
-    i = info_of(ctx)
-    ok(%{"model" => i[:model], "provider" => i[:provider], "thinkingLevel" => i[:thinking] || i[:effort], "isStreaming" => i[:status] == :working,
-      "status" => i[:status] && to_string(i[:status]), "sessionId" => ctx[:sid] || i[:id], "pendingMessageCount" => (case i[:follow_ups] do n when is_integer(n) -> n; l -> length(List.wrap(l)) end),
-      "messageCount" => i[:turns] || 0})
-  end
-
-  def sync_rpc_result(%{"type" => "get_session_stats"}, _req, ctx) do
-    i = info_of(ctx)
-    ok(%{"cost" => i[:cost], "contextUsage" => i[:context] || i[:context_usage], "compactions" => i[:compactions] || 0, "turns" => i[:turns] || 0})
-  end
-
-  def sync_rpc_result(%{"type" => "get_messages"}, req, _ctx) do
-    case req.(%{req: "get_history"}) do
-      {:ok, %{"messages" => ms}} -> ok(%{"messages" => ms})
-      {:ok, ms} when is_list(ms) -> ok(%{"messages" => ms})
-      {:ok, other} -> ok(%{"messages" => List.wrap(other["history"] || other[:messages] || [])})
-      {:error, e} -> err("get_messages: #{inspect(e)}")
-    end
-  end
-
-  # clear_queue: the queued follow-ups (session server) and jcode's pending soft interrupts
-  def sync_rpc_result(%{"type" => "clear_queue"}, req, ctx) do
-    cleared = case (ctx[:clear] || fn -> {:error, :unsupported} end).() do {:ok, n} -> n; n when is_integer(n) -> n; _ -> nil end
-    req.(%{req: "cancel_soft_interrupts"})
-    if cleared == nil, do: ok(%{"cleared" => nil, "follow_ups" => "unsupported"}), else: ok(%{"cleared" => cleared})
-  end
-
-  def sync_rpc_result(%{"type" => "get_available_models"} = r, req, _ctx),
-    do: ok(%{"models" => Catalog.live(req, refresh: r["refresh"] == true, wait_ms: Polianka.Config.get(:catalog_refresh_ms))})
-
-  def sync_rpc_result(%{"type" => "set_thinking_level"} = r, req, ctx) do
-    case level_of(r) do
-      nil -> err("set_thinking_level: no level")
-      level ->
-        case pick_refusal(level, (ctx[:stored] || %{})["model"]) do
-          nil -> req_thinking(req, level, %{}, ctx, "pick")
-          why -> err(why)
-        end
-    end
-  end
-
-  def sync_rpc_result(%{"type" => "set_model"} = r, req, ctx) do
-    case r |> model_of() |> resolve_short(req) do
-      {:error, why} -> err(why)
-      {:ok, {provider, id}} -> set_model_on(provider, id, r, req, ctx)
-    end
-  end
-
-  defp set_model_on(provider, id, r, req, ctx) do
-    spec = "#{provider}/#{id}"
-    cond do
-      id in [nil, ""] -> err("set_model: no model")
-      why = Catalog.unavailable_after_auth_refresh(req, provider, id, wait_ms: Polianka.Config.get(:auth_refresh_ms)) -> err(why)
-      why = pick_refusal(level_of(r), spec) -> err(why)
-      true ->
-        base = %{"model" => spec}
-        case req.(%{req: "set_model", model: Catalog.model_spec(provider, id)}) do
-          {:error, :timeout} -> after_model(Map.merge(base, %{"applies" => "next_request", "queued" => true}), r, req, ctx)
-          {:error, e} -> err("#{spec} not applied: #{Catalog.refusal(e)}") |> Map.put("refused", Catalog.refusal(e))
-          {:ok, _} -> after_model(base, r, req, ctx)
-        end
-    end
-  end
-
-  defp info_of(ctx), do: (case ctx[:info] && ctx[:info].() do %{} = i -> i; _ -> %{} end)
-
-  # a model switch always sends an effort: the picked level, else the session's stored level for the new model
-  defp after_model(base, r, req, ctx) do
-    {level, origin} =
-      case level_of(r) do
-        nil -> {elem(Effort.resolve((ctx[:stored] || %{})["thinking"], base["model"]), 0), "model_switch"}
-        l -> {l, "pick"}
-      end
-    req_thinking(req, level, base, ctx, origin, base["model"])
-  end
-
-  defp req_thinking(req, level, base, ctx, origin, model \\ nil) do
-    res = thinking_result(Catalog.apply_thinking(req, level), base)
-    if res["accepted"] == true and is_function(ctx[:store], 2),
-      do: ctx[:store].(reject_nil(%{"model" => model, "thinking" => level}), origin)
-    res
-  end
-
-  # the reason a picked level is refused for a model (off is not available where thinking is always on)
-  defp pick_refusal(nil, _model), do: nil
-  defp pick_refusal(level, model) do
-    cond do
-      level not in Effort.levels() -> "thinking not applied: #{level} is not a thinking level"
-      level == "off" and Effort.always_on?(model) -> "thinking not applied: off is not available on #{model}"
-      true -> nil
-    end
-  end
-
-  defp thinking_result({:ok, l}, base), do: ok(Map.put(base, "level", l))
-  defp thinking_result({:queued, l}, base), do: ok(Map.merge(base, %{"level" => l, "applies" => "next_request", "queued" => true}))
-  defp thinking_result({:error, e}, base), do: base |> Map.merge(err("thinking not applied: #{e}")) |> Map.put("refused", e)
-
-  defp level_of(r), do: (case r["level"] || r["thinking"] do l when is_binary(l) and l != "" -> l; _ -> nil end)
-
-  # provider/modelId, or model as "provider/id", "provider:id" or a bare id
-  defp model_of(%{"modelId" => id} = r) when is_binary(id) and id != "", do: {Catalog.provider_key(r["provider"] || Catalog.provider_of_model(id)), id}
-  defp model_of(%{"model" => m}) when is_binary(m) and m != "" do
-    case Regex.run(~r{^([^/:]+)[/:](.+)$}, m) do
-      [_, p, id] -> {Catalog.provider_key(p), id}
-      _ -> {Catalog.provider_of_model(m), m}
-    end
-  end
-  defp model_of(_), do: {nil, nil}
-
-  # A short name ("sonnet", "opus") or an id is checked against the session's live catalog before it is
-  # sent: a name jcode does not list is an error that names it and lists the valid ones (before, it went
-  # on to jcode, which refused it at connect time, or passed silently when the list was empty).
-  defp resolve_short({"jcode", id}, req) when is_binary(id) and id != "" do
-    rows = Catalog.live(req)
-    case Polianka.Tools.Models.resolve(id, rows) do
-      {:ok, %{"provider" => p, "id" => i}, _} -> {:ok, {Catalog.provider_key(p), i}}
-      {:error, _} -> {:error, Polianka.Tools.Models.unknown_model(id, rows)}
-    end
-  end
-  # a provider-qualified model (anthropic/..., openai/...) is sent as it is: jcode's own checks report it
-  defp resolve_short(pair, _req), do: {:ok, pair}
-
-  @doc false
-  def rpc_requests(r) do
-    level = case r["level"] || r["thinking"] do "minimal" -> "low"; l when is_binary(l) -> Catalog.effort(l); l -> l end
-    case r["type"] do
-      # a web send (prompt + streamingBehavior steer) steers a running turn; idle, Session.Server makes it a send
-      "prompt" when :erlang.map_get("streamingBehavior", r) == "steer" -> [{:steer, r["message"]}]
-      t when t in ["prompt", nil] -> [{:send, r["message"]}]
-      # After turn: waits for the running turn to end (the session server holds it)
-      "follow_up" -> [{:follow_up, r["message"]}]
-      "steer" -> [{:steer, r["message"]}]
-      "compact" -> [{:request, %{req: "compact"}}]
-      "abort" -> if(r["send_now"] == true, do: [:send_now], else: [{:request, reject_nil(%{req: "cancel", stopped_by: r["stopped_by"]})}])
-      "set_thinking_level" -> if(level, do: [{:request, %{req: "set_reasoning_effort", effort: level}}], else: [{:error, "set_thinking_level: no level"}])
-      "set_model" ->
-        model = if(is_binary(r["modelId"]), do: Catalog.model_spec(r["provider"], r["modelId"]), else: r["model"])
-        [{:request, %{req: "set_model", model: model}}] ++
-          if(level, do: [{:request, %{req: "set_reasoning_effort", effort: level}}], else: [])
-      "get_available_models" -> [{:error, "get_available_models needs a session that answers requests"}]
-      t -> [{:error, "unknown rpc type #{inspect(t)}"}]
-    end
-  end
 
   defp rpc(st, s, r, cid \\ nil, actor \\ nil) do
     m = mod(st)
