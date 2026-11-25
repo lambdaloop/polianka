@@ -1,7 +1,7 @@
 defmodule PoliankaWeb.PairController do
   @moduledoc """
   `/pair` approve page (TS hub web/pair.py + templates/pair.html). A pi host ran `/polianka login`, got a code
-  from `POST /ext/pair/start` and polls `/ext/pair/poll`; a logged-in user opens `/pair/<code>` (or `/pair?code=`),
+  from `POST /api/pair/start` and polls `/api/pair/poll`; a logged-in user opens `/pair/<code>` (or `/pair?code=`),
   sees host alias, machine, client ip and requested scope, and approves or denies. Approve marks the pairing
   approved in `HostStore`; the host's next poll claims the token. Routes sit behind `:browser` + `:login_required`.
   """

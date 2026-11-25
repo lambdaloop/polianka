@@ -20,7 +20,7 @@ defmodule PoliankaWeb.PairTest do
   defp ext(path, body) do
     c = conn(:post, path, JSON.encode!(body)) |> Plug.Conn.put_req_header("content-type", "application/json")
     c = Plug.Parsers.call(c, Plug.Parsers.init(parsers: [:json], json_decoder: JSON))
-    c = PoliankaWeb.ExtHttp.Router.call(c, PoliankaWeb.ExtHttp.Router.init([]))
+    c = PoliankaWeb.Router.call(c, PoliankaWeb.Router.init([]))
     {c.status, JSON.decode!(c.resp_body)}
   end
 
@@ -33,8 +33,8 @@ defmodule PoliankaWeb.PairTest do
     PairController.call(c, PairController.init(action))
   end
 
-  defp start(alias \\ "laptop"), do: ext("/pair/start", %{"host_alias" => alias, "hostname" => "lap.local"}) |> elem(1)
-  defp poll(s), do: ext("/pair/poll", %{"pair_id" => s["pair_id"], "poll_secret" => s["poll_secret"]})
+  defp start(alias \\ "laptop"), do: ext("/api/pair/start", %{"host_alias" => alias, "hostname" => "lap.local"}) |> elem(1)
+  defp poll(s), do: ext("/api/pair/poll", %{"pair_id" => s["pair_id"], "poll_secret" => s["poll_secret"]})
 
   test "approve_url points at the /pair/<code> page" do
     s = start()

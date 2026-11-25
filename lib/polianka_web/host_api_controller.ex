@@ -1,15 +1,14 @@
-defmodule PoliankaWeb.ExtHttp.Controller do
+defmodule PoliankaWeb.HostApiController do
   @moduledoc """
-  `/ext/*` HTTP routes for TS roots and the pi TUI (TS hub web/pair.py, archive.py, complete.py,
-  rename.py, routes.py `ext_blob` / `ext_eval_upload`). Same request and response shapes as the TS hub.
+  Host-token HTTP API: pairing (`/api/pair/start|poll`), blob fetch and eval upload.
 
-  Auth: `/ext/pair/start|poll` are public (the poll secret binds a poll to its request); every other
+  Auth: `/api/pair/start|poll` are public (the poll secret binds a poll to its request); every other
   route needs `Authorization: Bearer <host token>` (`HostStore.check/1`) and answers 401
   `{"error": "auth"}` without one.
   """
   use Phoenix.Controller, formats: []
   import Plug.Conn
-  alias PoliankaWeb.ExtHttp.{HostStore, Ops}
+  alias PoliankaWeb.ExtHttp.HostStore
   alias HostStore.PairError
 
   # ---------------------------------------------------------------- pairing (public)
@@ -45,52 +44,6 @@ defmodule PoliankaWeb.ExtHttp.Controller do
   defp port(conn), do: ":#{conn.port}"
 
   defp client_ip(conn), do: PoliankaWeb.ClientIp.get(conn)
-
-  # ---------------------------------------------------------------- host token routes
-
-  def topics(conn, _p) do
-    with {:ok, alias} <- auth(conn), do: json(conn, %{"host" => alias, "topics" => Ops.topic_list()})
-  end
-
-  def projects(conn, _p) do
-    with {:ok, alias} <- auth(conn) do
-      projects =
-        for t <- Ops.topic_list() do
-          %{"id" => t["name"], "title" => t["name"], "updated_at" => t["updated_at"], "archived" => t["archived"],
-            "topics" => [Map.put(t, "project_archived", false)]}
-        end
-
-      json(conn, %{"host" => alias, "projects" => projects})
-    end
-  end
-
-  def host_revoke(conn, _p) do
-    with {:ok, alias} <- auth(conn) do
-      HostStore.revoke_host(alias)
-      Ops.close_host(alias)
-      json(conn, %{"revoked" => alias})
-    end
-  end
-
-  def topic_archive(conn, %{"tid" => tid} = p) do
-    with {:ok, _} <- auth(conn), do: reply(conn, Ops.archive_topic(tid, stop_arg(p["stop_sessions"]), "human", "tui"))
-  end
-
-  def topic_unarchive(conn, %{"tid" => tid}) do
-    with {:ok, _} <- auth(conn), do: reply(conn, Ops.unarchive_topic(tid, "human", "tui"))
-  end
-
-  def topic_rename(conn, %{"tid" => tid} = p) do
-    with {:ok, _} <- auth(conn), do: reply(conn, Ops.rename_topic(tid, to_string(p["name"] || ""), "human", "tui"))
-  end
-
-  def session_archive(conn, %{"sid" => sid} = p) do
-    with {:ok, _} <- auth(conn), do: reply(conn, Ops.archive_session(sid, actor(p), via(p)))
-  end
-
-  def session_unarchive(conn, %{"sid" => sid} = p) do
-    with {:ok, _} <- auth(conn), do: reply(conn, Ops.unarchive_session(sid, actor(p), via(p)))
-  end
 
   def blob(conn, p) do
     with {:ok, _} <- auth(conn), do: PoliankaWeb.BlobController.show(conn, p)
@@ -145,9 +98,6 @@ defmodule PoliankaWeb.ExtHttp.Controller do
     end
   end
 
-  defp reply(conn, {:ok, body}), do: json(conn, body)
-  defp reply(conn, {:error, status, body}), do: err(conn, status, body)
-
   defp err(conn, status, body), do: conn |> put_status(status) |> json(body)
 
   defp header(conn, h), do: conn |> get_req_header(h) |> List.first()
@@ -156,11 +106,4 @@ defmodule PoliankaWeb.ExtHttp.Controller do
 
   defp to_int(nil), do: 0
   defp to_int(s), do: (case Integer.parse(s) do {n, _} -> n; _ -> 0 end)
-
-  defp stop_arg(v) when v in [nil, ""], do: nil
-  defp stop_arg(v) when is_boolean(v), do: v
-  defp stop_arg(v), do: String.downcase(to_string(v)) in ~w(1 true stop yes on)
-
-  defp actor(p), do: if(p["actor"] in ~w(human agent), do: p["actor"], else: "human")
-  defp via(p), do: if(p["via"] in ~w(tui web cli socket agent), do: p["via"], else: "tui")
 end

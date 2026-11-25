@@ -56,11 +56,13 @@ defmodule PoliankaWeb.Router do
     delete "/api/hosts/:alias", ApiController, :delete_host
   end
 
-  forward "/ext", PoliankaWeb.ExtHttp.Router
-
   scope "/", PoliankaWeb do
     pipe_through :api
     get "/health", HealthController, :show
+    post "/api/pair/start", HostApiController, :pair_start
+    post "/api/pair/poll", HostApiController, :pair_poll
+    get "/api/blob/:sha", HostApiController, :blob
+    put "/api/evals/:run_id", HostApiController, :evals
   end
 
   scope "/", PoliankaWeb do
