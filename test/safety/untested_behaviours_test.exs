@@ -1,0 +1,71 @@
+defmodule Polianka.Safety.UntestedBehavioursTest do
+  @moduledoc "Behaviours from facts/safety_net.md section 2 that had no test. Row numbers match that table."
+  use ExUnit.Case, async: true
+  import Phoenix.LiveViewTest, only: [render_component: 2]
+
+  alias PoliankaWeb.Read.Jobs, as: RJobs
+
+  @now 1_800_000_000
+
+  defp iso(secs_ago), do: DateTime.from_unix!(@now - secs_ago) |> DateTime.to_iso8601()
+
+  test "row 8: a live non-idle job silent for over 10 minutes is quiet, an idle one is not" do
+    base = %{"id" => "n_1", "live" => true, "status" => "running"}
+    assert RJobs.job(Map.put(base, "last_activity_at", iso(700)), @now)["quiet"] == true
+    assert RJobs.job(Map.put(base, "last_activity_at", iso(100)), @now)["quiet"] == false
+    idle = %{base | "status" => "idle"} |> Map.put("last_activity_at", iso(5000))
+    assert RJobs.job(idle, @now)["quiet"] == false
+  end
+
+  test "row 10: job_row shows the last line and the quiet marker" do
+    job = %{"jid" => "n_1", "kind" => "agent", "name" => "w", "live" => true, "quiet" => true,
+            "last_line" => "compiling deps", "dot" => "running", "status" => "running",
+            "last_out_at" => iso(900), "eta" => nil, "pct" => nil, "elapsed_s" => 10, "alert" => false}
+    html = render_component(&PoliankaWeb.Components.Jobs.job_row/1, job: job, nid: "n_1", now: @now)
+    assert html =~ "compiling deps"
+    assert html =~ "quiet"
+    assert html =~ "d-quiet"
+  end
+
+  test "row 12: the topic read cache is created lazily and only once per process" do
+    me = self()
+
+    spawn_link(fn ->
+      a = Polianka.Topic.Server.cache_init("t_row12")
+      b = Polianka.Topic.Server.cache_init("t_row12")
+      send(me, {:tabs, a, b, :ets.info(a, :type)})
+    end)
+
+    assert_receive {:tabs, a, b, :set}
+    assert a == b
+  end
+
+  test "row 13: Actions default callbacks that reach Broker.Glue are external captures" do
+    for f <- [&Polianka.Actions.Defaults.emit/4, &Polianka.Actions.Defaults.create_grant/1],
+        do: assert(Function.info(f, :type) == {:type, :external})
+  end
+
+  test "row 22: '..' is resolved before the prefix test in access widening" do
+    old = %{"write" => ["/work/a"]}
+    assert PoliankaWeb.Actions.Access.widens(old, %{"write" => ["/work/a/b"]}) == []
+    assert [_] = PoliankaWeb.Actions.Access.widens(old, %{"write" => ["/work/a/../x"]})
+    assert [_] = PoliankaWeb.Actions.Access.widens(old, %{"write" => ["/work/a/../../etc"]})
+  end
+
+  test "row 22: wildcard and empty grant scopes are refused, narrow ones pass" do
+    g = &PoliankaWeb.Actions.Grants.scope_problem/1
+    assert g.(%{"hosts" => ["*"]}) != nil
+    assert g.(%{"hosts" => ["*.com"]}) != nil
+    assert g.(%{"any" => true, "paths" => ["/work/a"]}) != nil
+    assert g.(%{}) != nil
+    assert g.(%{"hosts" => ["api.example.org"]}) == nil
+  end
+
+  test "row 23: no non-manager role is offered hub_spawn" do
+    assert "hub_spawn" in Polianka.Tools.Defs.names_for("manager")
+
+    for role <- ~w(thread operator builder worker studio reviewer treevee_init) do
+      refute "hub_spawn" in Polianka.Tools.Defs.names_for(role), "#{role} sees hub_spawn"
+    end
+  end
+end
