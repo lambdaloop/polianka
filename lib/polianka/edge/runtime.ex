@@ -23,16 +23,7 @@ defmodule Polianka.Edge.Runtime do
     * `complete_session` - stops the session, publishes `session.completed`.
     * `kill` - stops the session, publishes `session.stopped`.
     * `resume` - restarts a stopped session or resumes an errored one.
-    * `set_runtime` - `topic`, `runtime` (`ts` | `elixir`): the per-topic runtime
-      flag (kv `runtimes`, published as `topic.settings_changed` with
-      `patch.runtime`). A `ts` topic belongs to the TS root: spawn/resume/adopt are
-      refused and boot does not reattach its sessions.
-    * `adopt` - takes over a session the TS host ran (`Polianka.Adopt`): `session`,
-      `topic`, `home` (its JCODE_HOME), `run`, `cwd`, `access`, `model`, `thinking`,
-      `role`, `name`, `parent`. Starts it with that home (Session.Server attaches
-      the saved jcode session id), then applies model and thinking.
-    * `release` - stops a session (daemon reaped) and marks it `released`, for the
-      hand-back to the TS root.
+    * `release` - stops a session (daemon reaped) and marks it `released`.
 
   Topic.Server's native routing sends `%{"op", "node", "topic", "args"}`; `node`
   is the session id.
@@ -54,7 +45,7 @@ defmodule Polianka.Edge.Runtime do
   """
   use GenServer
   require Logger
-  @vsn 3
+  @vsn 4
 
   alias Polianka.Edge.Runtime.TmpCleanup
 
@@ -178,24 +169,17 @@ defmodule Polianka.Edge.Runtime do
     Process.flag(:trap_exit, true)
     db = EdgeStore.open(opts[:db] || Path.join(root, "runtime.db"))
     {sessions, legacy?} = load_sessions(db)
-    # before the runtime flag existed every topic here was Elixir-run: flag them so a
-    # later default never hands them to anyone else
-    runtimes =
-      EdgeStore.kv_get(db, "runtimes") ||
-        Map.new(Map.values(sessions), &{&1["topic"], "elixir"})
-
-    locks = EdgeStore.kv_get(db, "locks") || %{}
+    migrate_runtime_keys(db)
     autonomy = EdgeStore.kv_get(db, "autonomy") || %{}
 
     tab = :ets.new(mirror_table(self()), [:named_table, :public, :set, read_concurrency: true])
     dirty = if legacy?, do: MapSet.new(Map.keys(sessions)), else: MapSet.new()
-    st = %{o: opts, db: db, root: root, sessions: sessions, runtimes: runtimes, locks: locks, autonomy: autonomy, tasks: %{}, roots: %{}, root_fails: %{}, hosts: %{}, host_fails: %{},
+    st = %{o: opts, db: db, root: root, sessions: sessions, autonomy: autonomy, tasks: %{}, roots: %{}, root_fails: %{}, hosts: %{}, host_fails: %{},
            mirror: tab, server: self(), dirty: dirty, index_dirty: legacy?, flush_ref: nil, view_busy: MapSet.new()}
     mirror_all(st)
     Enum.each(Map.keys(sessions), &reg_sid/1)
     # a stop cut short by a restart leaves "stopping" set: finish it here so a held resume is not stuck
     for {sid, %{"stopping" => true}} <- sessions, do: send(self(), {:stop_done, sid})
-    st = beat_locks(st)
     arm_root_watch(opts)
     st = if legacy?, do: schedule_flush(st), else: st
     if Keyword.get(opts, :boot, true), do: {:ok, st, {:continue, :boot}}, else: {:ok, st}
@@ -207,7 +191,7 @@ defmodule Polianka.Edge.Runtime do
     st = Enum.reduce(for({id, %{"completing" => %{}}} <- st.sessions, do: id), st, &finalize_pending(&2, &1))
     live =
       st.sessions |> Map.values()
-      |> Enum.filter(&(&1["status"] in @live and runtime_of(st, &1["topic"]) == "elixir"))
+      |> Enum.filter(&(&1["status"] in @live))
       |> Enum.sort_by(& &1["id"])
     {ready, half} = Enum.split_with(live, &is_binary(&1["cwd"]))
     once_off = off_once_ids(st)
@@ -238,7 +222,6 @@ defmodule Polianka.Edge.Runtime do
   @impl true
   def handle_call(:sessions, _f, st), do: {:reply, st.sessions, st}
   def handle_call({:root, topic}, _f, st), do: {:reply, st.roots[topic], st}
-  def handle_call({:runtime, topic}, _f, st), do: {:reply, runtime_of(st, topic), st}
 
   def handle_call({:cmd, cmd}, _f, st) when is_map(cmd) do
     {reply, st} = timed(cmd_label(cmd), cmd_caller(cmd), fn -> apply_guarded(cmd, st) end)
@@ -440,7 +423,6 @@ defmodule Polianka.Edge.Runtime do
   def handle_info({:finalize_complete, sid}, st), do: {:noreply, finalize_pending(st, sid)}
   def handle_info({:stop_done, sid}, st), do: {:noreply, stop_done(st, sid)}
   def handle_info({:root_handler, kind, ask, ans}, st), do: {:noreply, apply_root_handler(st, kind, ask, ans)}
-  def handle_info(:beat, st), do: {:noreply, mirror_base(timed("tick beat", "timer", fn -> beat_locks(st, true) end))}
 
   def handle_info(:root_watch, st) do
     arm_root_watch(st.o)
@@ -661,7 +643,7 @@ defmodule Polianka.Edge.Runtime do
 
   @impl true
   def code_change(_old, st, _extra),
-    do: {:ok, st |> Map.put_new(:runtimes, %{}) |> Map.put_new(:locks, %{}) |> Map.put_new(:hosts, %{}) |> Map.put_new(:host_fails, %{}) |> Map.put_new(:autonomy, %{})}
+    do: {:ok, st |> Map.drop([:runtimes, :locks]) |> Map.put_new(:hosts, %{}) |> Map.put_new(:host_fails, %{}) |> Map.put_new(:autonomy, %{})}
 
   # ------------------------------------------------------------ ops
 
@@ -692,50 +674,6 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  defp apply_cmd("set_runtime", c, st) do
-    topic = c["topic"] || get_in(c, ["args", "topic"])
-    rt = c["runtime"] || get_in(c, ["args", "runtime"])
-    cond do
-      not is_binary(topic) -> {err("set_runtime: topic required"), st}
-      rt not in ~w(ts adopting elixir) -> {err("set_runtime: runtime must be ts, adopting or elixir"), st}
-      rt == "ts" and c["force"] != true and live_adopted(st, topic) != [] ->
-        {err("set_runtime: topic #{topic} has live adopted sessions #{Enum.join(live_adopted(st, topic), ",")}; release them first"), st}
-      true ->
-        runtimes = Map.put(st.runtimes, topic, rt)
-        :ok = EdgeStore.kv_put(st.db, "runtimes", runtimes)
-        st = %{st | runtimes: runtimes}
-        publish(st, %{"id" => topic, "topic" => topic}, "topic.settings_changed",
-          %{"patch" => %{"runtime" => rt}, "actor" => c["actor"] || "edge", "from" => "edge.runtime"})
-        {ok(%{"topic" => topic, "runtime" => rt}), st}
-    end
-  end
-
-  defp apply_cmd("adopt", c, st) do
-    sid = c["session"]
-    cond do
-      not is_binary(sid) or sid == "" -> {err("adopt: session required"), st}
-      not is_binary(c["home"]) or not is_binary(c["cwd"]) -> {err("adopt: home and cwd required"), st}
-      runtime_of(st, c["topic"]) == "ts" -> {err("adopt: topic #{c["topic"]} runtime is ts"), st}
-      match?(%{"status" => s} when s in @live, st.sessions[sid]) ->
-        old = st.sessions[sid]
-        if old["home"] == c["home"] and old["jsid"] == c["jsid"] and old["topic"] == c["topic"],
-          do: {ok(%{"session" => sid, "dup" => true}), st},
-          else: {err("adopt: session #{sid} is live with another home/jsid/topic"), st}
-      true ->
-        s =
-          %{"id" => sid, "topic" => c["topic"] || sid, "role" => c["role"] || "worker", "name" => c["name"] || sid,
-            "parent" => c["parent"], "model" => c["model"], "thinking" => c["thinking"], "home" => c["home"],
-            "run" => c["run"], "cwd" => c["cwd"], "access" => c["access"], "jsid" => c["jsid"], "slug" => c["slug"], "adopted" => true,
-            "status" => "starting", "at" => now()}
-          |> reject_nil()
-        st = st |> put(s) |> ensure_root(s)
-        # C50: the hub row learns the new harness (a status event carries none); TS children.ts pi→jcode
-        publish(st, s, "node.snapshot", %{"transcript_tail" => [],
-          "session" => Map.merge(Map.take(s, ~w(id name role parent model thinking cwd)), %{"harness" => "jcode", "status" => "starting"})})
-        {ok(%{"session" => sid}), launch(st, s, false)}
-    end
-  end
-
   defp apply_cmd("release", c, st) do
     sid = sid(c)
     case st.sessions[sid] do
@@ -754,8 +692,6 @@ defmodule Polianka.Edge.Runtime do
     sid = c["session"]
     cond do
       not is_binary(sid) or sid == "" -> {err("spawn: session required"), st}
-      runtime_of(st, c["topic"] || sid) != "elixir" ->
-        {err("spawn: topic #{c["topic"] || sid} runtime is #{runtime_of(st, c["topic"] || sid)}"), st}
       match?(%{"status" => s} when s in @live, st.sessions[sid]) -> {ok(%{"session" => sid, "dup" => true}), st}
       true ->
         # an explicit effort is a pick (thinking, or the spawn's effort); without one the planned level runs
@@ -892,38 +828,7 @@ defmodule Polianka.Edge.Runtime do
 
   defp apply_cmd("resume", c, st) do
     sid = sid(c)
-    s0 = st.sessions[sid]
-    case s0 && runtime_of(st, s0["topic"]) do
-      rt when rt not in [nil, "elixir"] -> {err("resume: topic #{s0["topic"]} runtime is #{rt}"), st}
-      _ -> do_resume(sid, s0, st)
-    end
-  end
-
-  # root.lock held for a topic whose TS root was stopped (Polianka.Adopt): the
-  # heartbeat keeps TS roots and shadows from taking the topic back
-  defp apply_cmd("hold_lock", c, st) do
-    with t when is_binary(t) <- c["topic"], p when is_binary(p) <- c["path"], g when is_binary(g) <- c["gen"] do
-      case Polianka.Adopt.Lock.beat(p, g) do
-        :ok ->
-          locks = Map.put(st.locks, t, %{"path" => p, "gen" => g})
-          :ok = EdgeStore.kv_put(st.db, "locks", locks)
-          {ok(%{"topic" => t, "gen" => g}), %{st | locks: locks}}
-        {:error, why} -> {err("hold_lock: #{inspect(why)}"), st}
-      end
-    else
-      _ -> {err("hold_lock: topic, path and gen required"), st}
-    end
-  end
-
-  defp apply_cmd("drop_lock", c, st) do
-    case st.locks[c["topic"]] do
-      nil -> {ok(%{"topic" => c["topic"]}), st}
-      %{"path" => p, "gen" => g} ->
-        Polianka.Adopt.Lock.release(p, g)
-        locks = Map.delete(st.locks, c["topic"])
-        :ok = EdgeStore.kv_put(st.db, "locks", locks)
-        {ok(%{"topic" => c["topic"]}), %{st | locks: locks}}
-    end
+    do_resume(sid, st.sessions[sid], st)
   end
 
   # ---- pause / autonomy / delegate / presence (TS children.ts pause, root.ts cmdSetAutonomy, cmdPauseAll, cmdDelegate)
@@ -1282,22 +1187,18 @@ defmodule Polianka.Edge.Runtime do
         if text, do: mod(st).send_message(sid, text)
         {ok(%{"session" => sid, "status" => s0, "dup" => true}), st}
       s ->
-        case runtime_of(st, s["topic"]) do
-          rt when rt not in [nil, "elixir"] -> {err("reopen_session: topic #{s["topic"]} runtime is #{rt}"), st}
-          _ ->
-            st = update(st, sid, %{"completing" => nil, "stopped_by" => nil})
-            publish(st, s, "session.reopened", reject_nil(%{"actor" => c["actor"] || "human", "via" => c["via"], "prev_status" => s["status"], "with_message" => text != nil}))
-            st = session_delta(st, s, "↺ #{s["name"] || sid} reopened")
-            # a stop still running off the runtime: the message goes out with the resume (stop_done/2), not to the old process
-            stopping = st.sessions[sid]["stopping"] == true
-            {r, st} = do_resume(sid, st.sessions[sid], st, if(stopping, do: List.wrap(text), else: []))
-            if text != nil and not stopping do
-              m = mod(st)
-              deadline = System.monotonic_time(:millisecond) + (st.o[:reopen_wait_ms] || 120_000)
-              run(st, fn -> wait_up(m, sid, st.o[:restart_poll_ms] || 200, deadline) && m.send_message(sid, text) end)
-            end
-            {Map.put(r, "reopened", true), st}
+        st = update(st, sid, %{"completing" => nil, "stopped_by" => nil})
+        publish(st, s, "session.reopened", reject_nil(%{"actor" => c["actor"] || "human", "via" => c["via"], "prev_status" => s["status"], "with_message" => text != nil}))
+        st = session_delta(st, s, "↺ #{s["name"] || sid} reopened")
+        # a stop still running off the runtime: the message goes out with the resume (stop_done/2), not to the old process
+        stopping = st.sessions[sid]["stopping"] == true
+        {r, st} = do_resume(sid, st.sessions[sid], st, if(stopping, do: List.wrap(text), else: []))
+        if text != nil and not stopping do
+          m = mod(st)
+          deadline = System.monotonic_time(:millisecond) + (st.o[:reopen_wait_ms] || 120_000)
+          run(st, fn -> wait_up(m, sid, st.o[:restart_poll_ms] || 200, deadline) && m.send_message(sid, text) end)
         end
+        {Map.put(r, "reopened", true), st}
     end
   end
 
@@ -1573,7 +1474,6 @@ defmodule Polianka.Edge.Runtime do
   defp message_starts?(st, sid, r, c) do
     s = st.sessions[sid]
     is_map(s) and is_map(r) and r["type"] in ["prompt", "follow_up", "steer", nil] and is_binary(r["message"]) and
-      runtime_of(st, s["topic"]) in [nil, "elixir"] and
       ((s["status"] in ["failed", "paused"] and human_actor?(c)) or (s["status"] == "paused" and s["status_reason"] == "settled"))
   end
 
@@ -2184,7 +2084,7 @@ defmodule Polianka.Edge.Runtime do
 
   # run dirs a child must not share: the edge default daemon, and its adopted manager's
   defp shared_runs(st, s) do
-    case adopted_manager(st, s["topic"]) do
+    case legacy_home_layout(st, s["topic"]) do
       %{"run" => r} -> [default_run(st), r]
       _ -> [default_run(st)]
     end
@@ -2582,7 +2482,7 @@ defmodule Polianka.Edge.Runtime do
     # manager's (like TS: <root home>/sessions/polianka/<sid>/jcode/home) seeded with the
     # manager's provider login, and its own daemon, so its own sandbox and access apply.
     # (Sharing the manager's daemon gave every worker the manager's read-only sandbox.)
-    mgr = if s["home"] == nil and s["role"] not in ["manager", "root"], do: adopted_manager(st, s["topic"])
+    mgr = if s["home"] == nil and s["role"] not in ["manager", "root"], do: legacy_home_layout(st, s["topic"])
     {home, run} =
       cond do
         s["home"] -> {s["home"], s["run"] || default_run(st)}
@@ -2742,7 +2642,7 @@ defmodule Polianka.Edge.Runtime do
   # a manager without an access spec writes nothing (like its policy)
   # an adopted topic's workers get worktrees of the manager's checkout (TS does the same)
   defp topic_repo(o, st, s) do
-    case !o[:repo] && s["role"] not in ["manager", "root"] && adopted_manager(st, s["topic"]) do
+    case !o[:repo] && s["role"] not in ["manager", "root"] && legacy_home_layout(st, s["topic"]) do
       %{"cwd" => cwd} when is_binary(cwd) -> if File.dir?(Path.join(cwd, ".git")), do: Keyword.put(o, :repo, cwd), else: o
       _ -> o
     end
@@ -2752,7 +2652,7 @@ defmodule Polianka.Edge.Runtime do
 
   # a session's jcode home without side effects (child_home/2 creates and seeds it)
   defp home_of(st, s) do
-    mgr = if child?(s), do: adopted_manager(st, s["topic"])
+    mgr = if child?(s), do: legacy_home_layout(st, s["topic"])
     cond do
       s["home"] -> s["home"]
       mgr -> child_home_path(mgr["home"], s)
@@ -2956,7 +2856,7 @@ defmodule Polianka.Edge.Runtime do
     cond do
       s["run"] -> s["run"]
       not child?(s) -> default_run(st)
-      mgr = adopted_manager(st, s["topic"]) -> short_run(child_home_path(mgr["home"], s))
+      mgr = legacy_home_layout(st, s["topic"]) -> short_run(child_home_path(mgr["home"], s))
       true -> short_run(child_home_path(edge_home(st), s))
     end
   end
@@ -2968,7 +2868,7 @@ defmodule Polianka.Edge.Runtime do
   # the model a spawn without one will run: the `[provider] default_model` of Lili's jcode config, else of the home,
   # else Haiku 5.5. A parent's model is not inherited: a manager on Opus must not make every child Opus.
   def planned_model(st, s) do
-    mgr = adopted_manager(st, s["topic"])
+    mgr = legacy_home_layout(st, s["topic"])
     home = s["home"] || (mgr && mgr["home"]) || edge_home(st)
     config_default_model(user_jcode_home()) || config_default_model(home) || @default_model
   rescue
@@ -3019,7 +2919,9 @@ defmodule Polianka.Edge.Runtime do
 
   defp with_runs(st), do: for(s <- Map.values(st.sessions), do: Map.put(s, "run", run_of(st, s)))
 
-  defp adopted_manager(st, topic) do
+  # Sessions the retired TS hand-over brought in keep their own home/run (flag adopted == true) on the manager;
+  # their children live under that home. Rows written before the retirement still carry it.
+  defp legacy_home_layout(st, topic) do
     Enum.find_value(st.sessions, fn {_, m} ->
       if m["topic"] == topic && m["role"] in ["manager", "root"] && m["adopted"] == true && is_binary(m["home"]) &&
            is_binary(m["run"]) && m["status"] not in ["released", "stopped"], do: m
@@ -3132,7 +3034,7 @@ defmodule Polianka.Edge.Runtime do
   defp root_watch(st) do
     m = mod(st)
     targets = for s <- Map.values(st.sessions), s["role"] in ["manager", "root"], s["status"] in @live, is_binary(s["topic"]),
-                  runtime_of(st, s["topic"]) == "elixir", do: s["id"]
+                  true, do: s["id"]
     t = System.monotonic_time(:millisecond)
     # a probe task that died without answering must not block the watch for good: after 30 s look again
     if targets == [] or (is_integer(st[:root_probing]) and t - st[:root_probing] < 30_000) do
@@ -4437,36 +4339,6 @@ defmodule Polianka.Edge.Runtime do
   defp stop_fun(o), do: o[:stop] || (&Polianka.Session.Supervisor.stop/1)
   defp release_fun(o), do: o[:release] || (&Polianka.Session.Supervisor.finish/2)
 
-  defp live_adopted(st, topic),
-    do: for(s <- Map.values(st.sessions), s["topic"] == topic, s["adopted"], s["status"] in @live, do: s["id"]) |> Enum.sort()
-
-  # rewrite each held lock's heartbeat (pid = this BEAM); one lost to someone
-  # else is dropped and logged, never fought over
-  defp beat_locks(st, booted \\ false) do
-    lost = for {t, %{"path" => p, "gen" => g}} <- st.locks, Polianka.Adopt.Lock.beat(p, g) != :ok, do: t
-    if lost != [], do: :ok = EdgeStore.kv_put(st.db, "locks", Map.drop(st.locks, lost))
-    st = Enum.reduce(lost, %{st | locks: Map.drop(st.locks, lost)}, &release_lost(&2, &1, booted))
-    Process.send_after(self(), :beat, st.o[:lock_every] || 15_000)
-    st
-  end
-
-  # root.lock lost (TS took it, or removed it): TS may run this topic's hosts now, so
-  # its adopted sessions must not stay attached: stop them (at init nothing runs
-  # yet: no reattach), mark them released and hand the topic to TS, persisted
-  defp release_lost(st, t, booted) do
-    sids = live_adopted(st, t)
-    Logger.error("edge runtime: root.lock for topic #{t} was taken by someone else; released to ts: #{Enum.join(sids, ",")}")
-    st =
-      Enum.reduce(sids, st, fn sid, st ->
-        if booted, do: release_fun(st.o).(sid, st.sessions[sid]["run"] || default_run(st))
-        update(st, sid, %{"status" => "released", "reason" => "lock_lost"})
-      end)
-    runtimes = Map.put(st.runtimes, t, "ts")
-    :ok = EdgeStore.kv_put(st.db, "runtimes", runtimes)
-    if f = st.o[:publish], do: f.(nil, t, %{"type" => "lock_lost", "topic" => t, "released" => sids})
-    %{st | runtimes: runtimes}
-  end
-
   # A finished session's private sandbox tmp (<run>/tmp) goes once no live session uses its
   # run dir: reap the daemon first (its process must have exited), then delete, in a task.
   defp clean_tmp_after(st, s, why) do
@@ -4491,11 +4363,6 @@ defmodule Polianka.Edge.Runtime do
   catch
     :exit, _ -> :ok
   end
-
-  defp runtime_of(st, topic), do: Map.get(st.runtimes, topic, st.o[:default_runtime] || "elixir")
-
-  @doc "The runtime flag (`ts` | `adopting` | `elixir`) of `topic`."
-  def runtime(server \\ __MODULE__, topic), do: GenServer.call(server, {:runtime, topic}, @call_ms)
 
   @doc "C12: register a process node (`name`, `mode`, `parent`, `process`); returns its id."
   def register_process(server \\ __MODULE__, spec), do: GenServer.call(server, {:register_process, spec}, @call_ms)
@@ -4642,7 +4509,7 @@ defmodule Polianka.Edge.Runtime do
 
   # opts, runtimes and autonomy: what a fast-lane caller needs besides the session row
   defp mirror_base(st) do
-    mput(st.mirror, :base, %{o: st.o, runtimes: st.runtimes, autonomy: st.autonomy})
+    mput(st.mirror, :base, %{o: st.o, autonomy: st.autonomy})
     st
   end
 
@@ -4703,6 +4570,17 @@ defmodule Polianka.Edge.Runtime do
 
   # runtime.db keeps one row per session ("s:<id>") and an index of ids. A db from before that keeps every
   # session in one "sessions" blob: read once, and every row is migrated on the first flush.
+  # kv "runtimes"/"locks" belonged to the retired TS hand-over: log topics that were not Elixir-run, then blank both
+  defp migrate_runtime_keys(db) do
+    case EdgeStore.kv_get(db, "runtimes") do
+      %{} = m when map_size(m) > 0 ->
+        odd = for {t, r} <- m, r != "elixir", do: "#{t}=#{r}"
+        if odd != [], do: Logger.warning("edge runtime: dropping retired runtime flags (now all Elixir): #{Enum.join(odd, ", ")}")
+        EdgeStore.kv_put_many(db, [{"runtimes", %{}}, {"locks", %{}}])
+      _ -> :ok
+    end
+  end
+
   defp load_sessions(db) do
     case EdgeStore.kv_get(db, "session_index") do
       ids when is_list(ids) ->
@@ -4759,9 +4637,8 @@ defmodule Polianka.Edge.Runtime do
          0 <- inflight_count(tab, sid),
          0 <- inflight_count(tab, :any),
          %{} = base <- mget(tab, :base),
-         st = %{o: base.o, mirror: tab, server: pid, sessions: %{sid => row}, runtimes: base.runtimes, autonomy: base.autonomy, roots: %{}, view_busy: MapSet.new()},
-         false <- held?(st, sid),
-         true <- runtime_of(st, row["topic"]) in [nil, "elixir"] do
+         st = %{o: base.o, mirror: tab, server: pid, sessions: %{sid => row}, autonomy: base.autonomy, roots: %{}, view_busy: MapSet.new()},
+         false <- held?(st, sid) do
       {:ok, st}
     else
       _ -> :miss
