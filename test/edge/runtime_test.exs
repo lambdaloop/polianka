@@ -465,9 +465,9 @@ defmodule Polianka.Edge.RuntimeTest do
       if n == 1, do: {:error, :timeout}, else: {:ok, dest}
     end
     start_fn = fn o -> Process.sleep(50); send(me, {:started, o[:id]}); {:ok, self()} end
-    {_, rt} = start(c, repo: "/repo", worktree: wt, start: start_fn, launch_attempts: 4, launch_backoff_ms: 10)
+    {_, rt} = start(c, repo: c.root, worktree: wt, start: start_fn, launch_attempts: 4, launch_backoff_ms: 10)
     ids = for i <- 1..5, do: "bc#{i}"
-    for id <- ids, do: Runtime.handle(rt, spawn_cmd(id))
+    for id <- ids, do: Runtime.handle(rt, spawn_cmd(id, %{"mode" => "build", "name" => id}))
     for id <- ids, do: wait_status(rt, id, "live", 500)
     for id <- ids, do: assert_received({:started, ^id})
     assert Enum.all?(ids, &(Runtime.sessions(rt)[&1]["cwd"] =~ &1))
