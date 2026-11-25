@@ -5,6 +5,7 @@ deps/
 *.beam
 _build_*/
 tmp/
+/tmp
 priv/bin/
 # worktree symlinks (lanes link deps/.pixi from the repo root)
 /.pixi
