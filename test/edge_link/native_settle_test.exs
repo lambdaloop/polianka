@@ -64,6 +64,9 @@ defmodule Polianka.EdgeLink.NativeSettleTest do
   test "J9/J13/J22: queue, model switches and context update session.status" do
     assert [%{"payload" => %{"pending_inputs_count" => 3}}] = evs(%{"ev" => "queue_update", "steering" => ["a"], "follow_up" => ["b", "c"]})
     assert [%{"payload" => %{"model" => "claude/x", "thinking" => "high"}}] = evs(%{"ev" => "model_change", "model" => "claude/x", "level" => "high"})
+    assert [%{"type" => "session.status", "payload" => %{"model" => "claude/x", "thinking" => "xhigh"}}] = evs(%{"ev" => "applied", "model" => "claude/x", "level" => "xhigh"})
+    assert [%{"payload" => %{"thinking" => "low"}}] = evs(%{"ev" => "applied", "level" => "low"})
+    assert [] = Native.entries(Server.link_event(%{"ev" => "applied", "id" => "a1", "sid" => "s_1", "level" => "low"}))
     [st] = of(evs(%{"ev" => "turn_done", "turn" => %{"outcome" => "done", "context" => %{"tokens" => 5, "context_window" => 100}}}), "session.status")
     assert st["payload"] == %{"context_tokens" => 5, "context_window" => 100}
   end
