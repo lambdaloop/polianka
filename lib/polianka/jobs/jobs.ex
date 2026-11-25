@@ -117,11 +117,12 @@ defmodule Polianka.Jobs do
   end
 
   # a tracker started before `resolve` existed (hot-loaded code keeps the old state map) learns
-  # it from its session's feed, so it stops reading ~/.jcode and the shared /tmp
+  # it from its session's feed, so it stops reading ~/.jcode and the shared /tmp. Without a feed
+  # yet the key stays absent, so a later resync asks again (a stored nil would never be re-checked).
   defp resolve(st) when not is_map_key(st, :resolve) do
     if Polianka.Edge.Runtime.JobsFeed.whereis(st.node),
       do: resolve(Map.put(st, :resolve, {Polianka.Edge.Runtime.JobsFeed, :paths, [Polianka.Session.Server, st.node]})),
-      else: Map.put(st, :resolve, nil)
+      else: st
   end
 
   defp resolve(st), do: st
