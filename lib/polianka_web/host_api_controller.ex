@@ -9,7 +9,7 @@ defmodule PoliankaWeb.HostApiController do
   use Phoenix.Controller, formats: []
   import Plug.Conn
   alias PoliankaWeb.ExtHttp.HostStore
-  alias HostStore.PairError
+  alias PoliankaWeb.ExtHttp.HostStore.PairError
 
   # ---------------------------------------------------------------- pairing (public)
 
@@ -53,34 +53,44 @@ defmodule PoliankaWeb.HostApiController do
   @topic_re ~r/\A[a-z0-9-]{1,40}\z/
   def evals(conn, %{"run_id" => run_id}) do
     with {:ok, _} <- auth(conn) do
-      b = conn.body_params
-      raw_len = conn |> get_req_header("content-length") |> List.first() |> to_int()
-      topic = if is_map(b), do: b["topic"] || b["project"]
-      md = (is_map(b) && b["report_md"]) || ""
-
-      cond do
-        raw_len > 4 * 1024 * 1024 ->
-          err(conn, 413, %{"error" => "too_large"})
-
-        not is_map(b) or match?(%Plug.Conn.Unfetched{}, b) or b == %{} and raw_len == 0 ->
-          err(conn, 400, %{"error" => "invalid_args", "detail" => "json"})
-
-        not Regex.match?(@run_re, run_id) or run_id in [".", ".."] or not is_binary(topic) or not Regex.match?(@topic_re, topic) ->
-          err(conn, 400, %{"error" => "invalid_args", "detail" => "run_id/topic"})
-
-        not is_binary(md) or byte_size(md) > 256 * 1024 ->
-          err(conn, 400, %{"error" => "invalid_args", "detail" => "report_md must be a string ≤ 256 KB"})
-
-        true ->
-          d = Path.join([Application.get_env(:polianka, :data_dir, Path.expand("var/data")), "evals", topic, run_id])
-          File.mkdir_p!(d)
-          File.write!(Path.join(d, "report.md"), md)
-          File.write!(Path.join(d, "metrics.json"), JSON.encode!(b["metrics"] || %{}))
-          meta = Map.merge(if(is_map(b["meta"]), do: b["meta"], else: %{}), %{"feature" => b["feature"], "uploaded_at" => DateTime.utc_now() |> DateTime.to_iso8601()})
-          File.write!(Path.join(d, "meta.json"), JSON.encode!(meta))
-          json(conn, %{"ok" => true, "path" => "evals/#{topic}/#{run_id}"})
+      case eval_check(conn, run_id) do
+        {:error, status, body} -> err(conn, status, body)
+        {:ok, topic, b} -> json(conn, write_eval(topic, run_id, b))
       end
     end
+  end
+
+  defp eval_check(conn, run_id) do
+    b = conn.body_params
+    raw_len = conn |> get_req_header("content-length") |> List.first() |> to_int()
+    topic = if is_map(b), do: b["topic"] || b["project"]
+    md = (is_map(b) && b["report_md"]) || ""
+
+    cond do
+      raw_len > 4 * 1024 * 1024 -> {:error, 413, %{"error" => "too_large"}}
+      not json_body?(b, raw_len) -> {:error, 400, invalid("json")}
+      not valid_ids?(run_id, topic) -> {:error, 400, invalid("run_id/topic")}
+      not is_binary(md) or byte_size(md) > 256 * 1024 -> {:error, 400, invalid("report_md must be a string ≤ 256 KB")}
+      true -> {:ok, topic, b}
+    end
+  end
+
+  defp json_body?(b, raw_len), do: is_map(b) and not match?(%Plug.Conn.Unfetched{}, b) and not (b == %{} and raw_len == 0)
+
+  defp invalid(detail), do: %{"error" => "invalid_args", "detail" => detail}
+
+  defp valid_ids?(run_id, topic) do
+    Regex.match?(@run_re, run_id) and run_id not in [".", ".."] and is_binary(topic) and Regex.match?(@topic_re, topic)
+  end
+
+  defp write_eval(topic, run_id, b) do
+    d = Path.join([Application.get_env(:polianka, :data_dir, Path.expand("var/data")), "evals", topic, run_id])
+    File.mkdir_p!(d)
+    File.write!(Path.join(d, "report.md"), b["report_md"] || "")
+    File.write!(Path.join(d, "metrics.json"), JSON.encode!(b["metrics"] || %{}))
+    extra = %{"feature" => b["feature"], "uploaded_at" => DateTime.to_iso8601(DateTime.utc_now())}
+    File.write!(Path.join(d, "meta.json"), JSON.encode!(Map.merge(if(is_map(b["meta"]), do: b["meta"], else: %{}), extra)))
+    %{"ok" => true, "path" => "evals/#{topic}/#{run_id}"}
   end
 
   # ---------------------------------------------------------------- helpers

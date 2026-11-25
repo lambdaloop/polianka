@@ -1745,7 +1745,8 @@ defmodule Polianka.Edge.RuntimeTest do
     File.mkdir_p!(Path.join(mh, "sessions"))
     File.write!(Path.join(mh, "polianka-session.old1.json"), ~s({"id":"old1","jsid":"session_old"}))
     File.write!(Path.join([mh, "sessions", "session_old.json"]), "{}")
-    {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession, reap: fn run -> send(me, {:reap, run}) end,
+    {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession,
+                    reap: fn run -> send(me, {:reap, run}) end,
                     legacy: [%{"session" => "m1", "topic" => "t1", "role" => "manager", "home" => mh, "run" => Path.join(base, "mrun"), "cwd" => cwd, "name" => "manager"}])
     Runtime.handle(rt, spawn_cmd("k1"))
     assert_receive {:start, o}, 2000
