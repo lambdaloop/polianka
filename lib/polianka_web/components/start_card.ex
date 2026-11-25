@@ -258,10 +258,10 @@ defmodule PoliankaWeb.Components.StartCard do
 
   @root_globs ["**", "*", "./**", ".", "./"]
   @mode_default %{
-    "research" => %{"network" => "on", "jobs" => false, "commit" => false, "confirm_deletes" => false},
-    "ops" => %{"network" => "on", "jobs" => true, "commit" => false, "confirm_deletes" => true},
-    "build" => %{"network" => "hub-only", "jobs" => false, "commit" => true, "confirm_deletes" => false},
-    "studio" => %{"network" => "hub-only", "jobs" => false, "commit" => true, "confirm_deletes" => false}
+    "research" => %{"network" => "on", "jobs" => false, "commit" => false},
+    "ops" => %{"network" => "on", "jobs" => true, "commit" => false},
+    "build" => %{"network" => "hub-only", "jobs" => false, "commit" => true},
+    "studio" => %{"network" => "hub-only", "jobs" => false, "commit" => true}
   }
   @friendly [
     {~r{(^|/)hub/tests?/}, "hub tests"}, {~r{(^|/)hub/}, "hub code"},
@@ -278,7 +278,7 @@ defmodule PoliankaWeb.Components.StartCard do
 
     out =
       Map.merge(%{"read" => ["**"], "write" => [], "commit" => false, "network" => "off", "jobs" => false,
-                  "job_hosts" => [], "data_write" => [], "confirm_deletes" => false, "notes" => nil}, a)
+                  "job_hosts" => [], "data_write" => [], "notes" => nil}, a)
 
     out =
       Enum.reduce(~w(read write job_hosts data_write), out, fn k, acc ->
@@ -288,7 +288,7 @@ defmodule PoliankaWeb.Components.StartCard do
       end)
 
     out =
-      Enum.reduce(~w(commit jobs confirm_deletes), out, fn k, acc ->
+      Enum.reduce(~w(commit jobs), out, fn k, acc ->
         v = acc[k]
         Map.put(acc, k, if(is_binary(v), do: String.downcase(String.trim(v)) in ~w(1 true on yes), else: v not in [nil, false, 0]))
       end)
@@ -330,6 +330,8 @@ defmodule PoliankaWeb.Components.StartCard do
     cwd == "." or p == cwd or String.starts_with?(p, String.trim_trailing(cwd, "/") <> "/")
   end
 
+  # split into per-flag risk rules in step 16 (module split)
+  # credo:disable-for-next-line
   def risks(a, mode \\ nil) do
     n = normalize(a)
     cwd = n["cwd"] || "."
@@ -347,8 +349,6 @@ defmodule PoliankaWeb.Components.StartCard do
        outside != [] && %{k: "outside", text: "can change files outside #{cwd}/", paths: outside}]
       |> Enum.filter(& &1)
 
-    can_write = w != [] or n["data_write"] != []
-
     out =
       case @mode_default[mode || ""] do
         nil ->
@@ -360,16 +360,10 @@ defmodule PoliankaWeb.Components.StartCard do
               [Policy.wider?(n["network"], t["network"]) &&
                  %{k: "network", text: if(n["network"] == "on", do: "full network access", else: "loopback network access")},
                n["jobs"] and not t["jobs"] && %{k: "jobs", text: "can run background jobs"},
-               n["commit"] and not t["commit"] && %{k: "commit", text: "can commit"},
-               can_write and not n["confirm_deletes"] and t["confirm_deletes"] && %{k: "delete", text: "deletes files without asking"}],
+               n["commit"] and not t["commit"] && %{k: "commit", text: "can commit"}],
               & &1
             )
       end
-
-    out =
-      if root != [] and not n["confirm_deletes"] and not Enum.any?(out, &(&1.k == "delete")),
-        do: out ++ [%{k: "delete", text: "deletes files without asking"}],
-        else: out
 
     if n["data_write"] != [] and mode not in [nil, "ops"],
       do: out ++ [%{k: "data", text: "can change data outside the folder", paths: n["data_write"]}],
@@ -395,12 +389,6 @@ defmodule PoliankaWeb.Components.StartCard do
       %{k: "network", on: n["network"] != "off", text: net_text(n["network"]), risk: "network" in flag},
       %{k: "jobs", on: n["jobs"], text: if(n["jobs"], do: "background jobs ✓" <> hosts, else: "background jobs ✗"), risk: "jobs" in flag}
     ]
-
-    can =
-      if n["write"] != [] or n["data_write"] != [],
-        do: can ++ [%{k: "delete", on: true, text: if(n["confirm_deletes"], do: "delete files (asks first)", else: "delete files (no asking)"),
-                      risk: "delete" in flag}],
-        else: can
 
     %{works_in: if(cwd != ".", do: "#{cwd}/", else: "the folder root"), cwd: cwd, change: change, read_only: n["write"] == [],
       data: Enum.map(groups(n["data_write"], cwd), &Map.put(&1, :risk, "")), can: can, notes: n["notes"], risks: rk}
@@ -452,20 +440,17 @@ defmodule PoliankaWeb.Components.StartCard do
 
     out =
       out ++
-        for c <- p.can, c.on, not (c.k == "delete" and not c.risk) do
+        for c <- p.can, c.on do
           t =
             case c.k do
               "commit" -> "commits"
               "network" -> if String.contains?(c.text, "loopback"), do: "loopback network", else: "full network"
               "jobs" -> String.replace(c.text, " ✓", "")
-              "delete" -> "deletes without asking"
             end
 
           if(c.risk, do: "⚠ ", else: "") <> t
         end
 
-    n = normalize(a)
-    out = if n["confirm_deletes"] and (n["write"] != [] or n["data_write"] != []), do: out ++ ["asks before deleting"], else: out
     Enum.join(out, " · ")
   end
 

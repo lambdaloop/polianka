@@ -1143,7 +1143,7 @@
       "description": "sessions (names) this one waits for: it is woken with their commits, done reports and ✔; shown as 'waiting on X' in the hub"
      },
      "access": {
-      "description": "{write[], cwd (subfolder it runs in), commit, network: off|hub-only|on, jobs, data_write[], confirm_deletes (ask Lili before deleting files; default off, on for ops), notes}"
+      "description": "{write[], cwd (subfolder it runs in), commit, network: off|hub-only|on, jobs, data_write[], notes}"
      },
      "start": {
       "type": "boolean"
