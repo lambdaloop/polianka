@@ -342,7 +342,6 @@ defmodule Polianka.Session.ServerTest do
   end
 
   # known pre-existing failure: configure_tools list lacks hub_post (fails alone)
-  @tag :known_failure
   test "custom Polianka tools: advertised in configure_tools, tool_call answered by tool_result", %{id: id, h: h, opts: opts} do
     me = self()
     ctx = %{session_id: id, topic: "t1", cwd: "/w", outbox: fn f -> send(me, {:outbox, f}); :ok end}

@@ -84,7 +84,6 @@ defmodule Polianka.Session.DeliveryTest do
   end
 
   # known pre-existing failure: fails at 4305a7e and later in this sandbox (the reconnect send never arrives)
-  @tag :known_failure
   test "H2: a human message to an errored session reconnects at once and goes out, without the retry timer" do
     stub_bin!()
     {id, h} = boot()
@@ -177,7 +176,6 @@ defmodule Polianka.Session.DeliveryTest do
   end
 
   # known pre-existing failure: fails at 4305a7e and later in this sandbox (the reconnect send never arrives)
-  @tag :known_failure
   test "H7: a connect that times out backs off into errored (process alive), and a message reconnects it" do
     stub_bin!()
     id = "dl-#{System.unique_integer([:positive])}"

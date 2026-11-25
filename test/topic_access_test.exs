@@ -15,7 +15,6 @@ defmodule Polianka.TopicAccessTest do
   end
 
   # known pre-existing failure: merged job_hosts order not stable (passes alone)
-  @tag :known_failure
   test "merged/adds: per topic, union across grants, revoked ones drop out", %{tmp_dir: d} do
     gp = Path.join(d, "g.json")
     assert TopicAccess.merged("t1", gp) == %{}
