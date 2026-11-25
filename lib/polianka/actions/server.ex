@@ -300,10 +300,12 @@ defmodule Polianka.Actions.Server do
         me = self()
         repos = (st.deps.known_repos && call(st, :known_repos, [])) || [st.repo]
         git = st.deps.git
+        # tests raise this per server (deps.landed_ms): git can be slow under full-suite load
+        budget = Map.get(st.deps, :landed_ms, 2_000)
 
         Polianka.Bg.start("landed check #{ref}", fn ->
           t = Task.async(Polianka.Actions.Server, :landed_check, [git, repos, ref])
-          res = case Task.yield(t, 2_000) || Task.shutdown(t, :brutal_kill) do
+          res = case Task.yield(t, budget) || Task.shutdown(t, :brutal_kill) do
             {:ok, r} -> r
             _ -> :timeout
           end
