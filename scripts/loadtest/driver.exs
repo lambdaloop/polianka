@@ -31,7 +31,10 @@ defmodule LoadDriver do
     |> Enum.sort()
     |> Enum.each(fn f ->
       p = Path.join(dir, f)
+      # async commands run in a fresh Task: carry the topic context (:lt) into it
+      lt = Process.get(:lt)
       go = fn ->
+      Process.put(:lt, lt)
       case File.read(p) do
         {:ok, body} ->
           File.rm(p)

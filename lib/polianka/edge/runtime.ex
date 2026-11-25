@@ -432,6 +432,11 @@ defmodule Polianka.Edge.Runtime do
   def handle_info(:flush_sessions, st), do: {:noreply, flush_sessions(%{st | flush_ref: nil})}
   def handle_info({:root_looks, looks}, st), do: {:noreply, apply_root_looks(st, looks)}
 
+  def handle_info({:respec_done, ref}, st) do
+    if Process.get(:respec_busy) == ref, do: Process.delete(:respec_busy)
+    {:noreply, st}
+  end
+
   # a live child whose sandbox spec no longer matches its access (a grant, or sandbox code changed by a
   # hot load) is relaunched at its next tool call (respec_live/1)
   def handle_info({:respec_stale, sid, why}, st) do
@@ -1974,28 +1979,38 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # Each root_watch tick compares every live child's running sandbox (<run>/sandbox.json) with the spec
-  # its current access builds (Daemon.stale_sandbox/1) in a task; a mismatch relaunches the daemon at
-  # the session's next tool call. Covers grants that never triggered a restart and sandbox changes that
-  # arrive by hot load. One relaunch per session per 10 minutes at most.
+  # its current access builds (Daemon.stale_sandbox/1); a mismatch relaunches the daemon at the session's
+  # next tool call. Covers grants that never triggered a restart and sandbox changes that arrive by hot
+  # load. One relaunch per session per 10 minutes at most.
+  # The spec is built inside the check task, not here: session_opts makes directories, seeds homes and
+  # moves shared state on the NFS home. Built here, fifty children stalled the runtime 4 to 6 s every tick.
+  # One check runs at a time (:respec_busy): a slow tick never stacks checks behind it.
   defp respec_live(st) do
     me = self()
     stale = st.o[:stale_fun] || (&Polianka.Jcode.Daemon.stale_sandbox/1)
+    build = st.o[:respec_opts] || (&session_opts(st, &1))
     now = System.monotonic_time(:millisecond)
     seen = Process.get(:respec_seen, %{})
     every = st.o[:respec_every_ms] || 600_000
     cands =
       # a session still being launched (worktree, daemon boot) has no sandbox.json yet: not stale, just not up
       for s <- Map.values(st.sessions), s["status"] == "live", s["role"] not in ["manager", "root"],
-          s["access_pending_restart"] != true, (t = Map.get(seen, s["id"])) == nil or now - t > every do
-        opts = try do session_opts(st, s) rescue _ -> nil end
-        if opts && own_daemon?(st, s, opts), do: {s["id"], Keyword.put(opts, :respec, true)}
-      end
-      |> Enum.reject(&is_nil/1)
-    if cands != [] do
+          s["access_pending_restart"] != true, (t = Map.get(seen, s["id"])) == nil or now - t > every,
+          do: s
+    if cands != [] and Process.get(:respec_busy) == nil do
+      ref = make_ref()
+      Process.put(:respec_busy, ref)
       run(st, fn ->
-        for {sid, opts} <- cands do
-          why = try do stale.(opts) catch _, _ -> nil end
-          if why, do: send(me, {:respec_stale, sid, why})
+        try do
+          for s <- cands do
+            opts = try do build.(s) rescue _ -> nil end
+            if opts && own_daemon?(st, s, opts) do
+              why = try do stale.(Keyword.put(opts, :respec, true)) catch _, _ -> nil end
+              if why, do: send(me, {:respec_stale, s["id"], why})
+            end
+          end
+        after
+          send(me, {:respec_done, ref})
         end
       end)
     end
