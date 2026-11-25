@@ -54,6 +54,9 @@ defmodule Polianka.Root.Server do
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
 
+  @doc "Start without a link: for a caller that links the pid itself (a task that exits would take a linked parent's child with it)."
+  def start(opts), do: GenServer.start(__MODULE__, opts, Keyword.take(opts, [:name]))
+
   def child_spec(opts),
     do: %{id: {__MODULE__, opts[:topic]}, start: {__MODULE__, :start_link, [opts]}, restart: :transient}
 

@@ -13,7 +13,7 @@ defmodule Polianka.Edge.Runtime.State do
     :mgr_relaunch, :topic_settings, :rehome_probing, :root_probing, :root_down, :root_slow,
     :builds, :builds_at, :builds_probing, :topic_stale, :stale_waiters,
     # formerly process dictionary keys
-    :respec, :ghost_swept
+    :respec, :ghost_swept, :io
   ]
 
   @doc "Every key of the state."
@@ -34,7 +34,7 @@ defmodule Polianka.Edge.Runtime.State do
       autonomy: %{}, roots: %{}, root_fails: %{}, hosts: %{}, host_fails: %{}, dirty: MapSet.new(), index_dirty: false,
       flush_ref: nil, view_busy: MapSet.new(), mgr_relaunch: %{}, topic_settings: %{}, rehome_probing: nil,
       root_probing: nil, root_down: %{}, root_slow: %{}, builds: nil, builds_at: nil, builds_probing: nil,
-      topic_stale: MapSet.new(), stale_waiters: MapSet.new(), respec: %{busy: nil, done: %{}, seen: %{}}, ghost_swept: nil
+      topic_stale: MapSet.new(), stale_waiters: MapSet.new(), respec: %{busy: nil, done: %{}, seen: %{}}, ghost_swept: nil, io: %{}
     ]
   end
 end
