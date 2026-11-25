@@ -1663,8 +1663,17 @@ defmodule Polianka.Tools.Worktree do
   @doc false
   def slug?(s, max), do: is_binary(s) and s != "" and String.length(s) <= max and Regex.match?(~r/^[a-z0-9][a-z0-9._-]*$/, s) and not String.contains?(s, "..")
 
-  defp detail({:exit, _, out}), do: first_lines(out, 4)
-  defp detail(:timeout), do: "timed out"
+  @doc false
+  def detail({:exit, c, out}) do
+    case first_lines(out, 4) do
+      "" -> "git exited with status #{c} and printed nothing"
+      text -> text
+    end
+  end
+  def detail(:timeout), do: "timed out"
+  def detail(:lock_timeout),
+    do: "another git operation still holds this checkout's lock (waited 60 s); retry in a moment"
+  def detail(other), do: "git failed: #{inspect(other, limit: 10)}"
 
   defp first_lines(out, n), do: to_string(out) |> String.trim() |> String.split("\n") |> Enum.take(n) |> Enum.join(" | ")
 

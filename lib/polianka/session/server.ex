@@ -997,7 +997,17 @@ defmodule Polianka.Session.Server do
     Polianka.Tools.Ctx.build(id, d.topic, d.cwd, d.role, budget_ms: @tool_budget_ms,
       wt_root: topic_folder(d.cwd), emit: &Polianka.Edge.Runtime.HostDeps.emit/4, on_landed: &Polianka.Edge.Runtime.HostDeps.landed/1,
       actor: Map.get(d, :turn_actor), last_human: Map.get(d, :last_human), last_settled_at: Map.get(d, :last_settled_at),
-      wake: fn handle, r -> send_message(id, "[polianka] #{handle} finished: #{custom_output(r) |> elem(0)}") end)
+      wake: fn handle, r -> send_message(id, wake_text(handle, r)) end)
+  end
+
+  # what a finished async tool call tells the session: its output, or the real error (never an empty wake)
+  @doc false
+  def wake_text(handle, r) do
+    case custom_output(r) do
+      {_, err} when is_binary(err) and err != "" -> "[polianka] #{handle} failed: #{err}"
+      {"", _} -> "[polianka] #{handle} finished: (no output)"
+      {out, _} -> "[polianka] #{handle} finished: #{out}"
+    end
   end
 
   # the topic folder (holds .pi/hub.json and dev/): nearest ancestor of the cwd with .pi/hub.json
@@ -1029,8 +1039,11 @@ defmodule Polianka.Session.Server do
     _ -> {inspect(r, limit: 50), nil}
   end
 
-  defp custom_output({:error, e}), do: {"", to_string(e)}
+  defp custom_output({:error, e}), do: {"", err_text(e)}
   defp custom_output(other), do: {"", "unexpected tool result #{inspect(other, limit: 10)}"}
+
+  defp err_text(e) when is_binary(e) and e != "", do: e
+  defp err_text(e), do: inspect(e, limit: 20)
 
   # one line per connect: total, and how it splits into daemon (ensure/launch) and handshake (hello to subscribe)
   defp log_connected(id, how) do
