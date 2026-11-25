@@ -855,7 +855,9 @@ defmodule Polianka.Jcode.Daemon do
   Kills whatever is left in the run's own cgroup leaf (a process that cleared its environment, so the
   JCODE_RUNTIME_DIR match missed it) and removes the leaf. No-op without a leaf. Returns the killed pids.
   """
-  def kill_cgroup(run) do
+  def kill_cgroup(run), do: Polianka.Safe.run(:daemon_kill_cgroup, fn -> do_kill_cgroup(run) end, [])
+
+  defp do_kill_cgroup(run) do
     with {:ok, txt} <- File.read("/proc/self/cgroup"), dir when is_binary(dir) <- cgroup_target(run, txt), true <- File.dir?(dir) do
       pids = case File.read(Path.join(dir, "cgroup.procs")) do
         {:ok, b} -> String.split(b)
@@ -869,8 +871,6 @@ defmodule Polianka.Jcode.Daemon do
     else
       _ -> []
     end
-  rescue
-    _ -> []
   end
 
   @doc """
@@ -917,7 +917,9 @@ defmodule Polianka.Jcode.Daemon do
   end
 
   # One process the reap will end: its command, when it started, the tail of its output (when stdout is a file).
-  defp proc_detail(pid) do
+  defp proc_detail(pid), do: Polianka.Safe.run(:daemon_proc_detail, fn -> do_proc_detail(pid) end, nil)
+
+  defp do_proc_detail(pid) do
     cmd = case File.read("/proc/#{pid}/cmdline") do
       {:ok, c} -> c |> String.split(<<0>>, trim: true) |> Enum.join(" ") |> String.slice(0, 300)
       _ -> nil
@@ -926,8 +928,6 @@ defmodule Polianka.Jcode.Daemon do
     if cmd do
       %{"cmd" => cmd, "started" => started_at(pid), "tail" => out_tail(pid)}
     end
-  rescue
-    _ -> nil
   end
 
   defp started_at(pid) do
@@ -941,7 +941,9 @@ defmodule Polianka.Jcode.Daemon do
     end
   end
 
-  defp out_tail(pid) do
+  defp out_tail(pid), do: Polianka.Safe.run(:daemon_out_tail, fn -> do_out_tail(pid) end, nil)
+
+  defp do_out_tail(pid) do
     with {:ok, f} <- File.read_link("/proc/#{pid}/fd/1"), true <- String.starts_with?(f, "/"), {:ok, %{type: :regular, size: size}} <- File.stat(f),
          {:ok, io} <- File.open(f, [:read, :binary]) do
       try do
@@ -956,8 +958,6 @@ defmodule Polianka.Jcode.Daemon do
     else
       _ -> nil
     end
-  rescue
-    _ -> nil
   end
 
   @doc "The relaunch note left by `note_lost/2`, removed once read; nil when none."
@@ -967,14 +967,14 @@ defmodule Polianka.Jcode.Daemon do
   end
 
   @doc "The one-line notice for a session whose kernels and background processes died in a relaunch."
-  def lost_text(%{"why" => why, "details" => [_ | _] = ds}) do
+  def lost_text(%{"why" => cause, "details" => [_ | _] = ds}) do
     lines =
       for d <- Enum.take(ds, 6) do
         "- `#{d["cmd"]}`" <> if(d["started"], do: " (started #{d["started"]})", else: "") <>
           if(d["tail"] not in [nil, ""], do: "; last output: #{inspect(d["tail"])}", else: "")
       end
 
-    "[polianka] Your sandbox was relaunched because #{why}. These processes were ended and are not restarted; " <>
+    "[polianka] Your sandbox was relaunched because #{cause}. These processes were ended and are not restarted; " <>
       "restart what you still need:\n" <> Enum.join(lines, "\n") <> if(length(ds) > 6, do: "\n- and #{length(ds) - 6} more", else: "")
   end
 

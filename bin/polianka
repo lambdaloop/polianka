@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# polianka: thin client of the local edge node (see Polianka.CLI). Quitting jcode ends nothing.
+# polianka: thin client of the local edge node (see Polianka.CLI). Quitting a topic's jcode (pjcode <slug>) closes
+# the topic: see presence_begin and bin/polianka-leave.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 # The live release: deploy.sh and hot-reload.sh keep var/releases/current pointing at it (wherever releases are built).
@@ -34,8 +35,25 @@ ask() {
 # (a `ask | act` pipeline gave it the pipe, and jcode refused to start: "requires an interactive terminal").
 # The TUI runs as a child, not via exec, so the terminal modes saved here are put back however it ends
 # (normal exit, Ctrl+C, the child killed): a TUI that dies in raw mode left the shell with no echo.
+# A topic TUI (the exec argv carries POLIANKA_JCODE_MANAGER_TOPIC=<slug>) is the topic's open handle. presence_begin
+# writes a presence file per TUI (dir per cwd+slug, file per host+pid, kept fresh by a detached watcher) and starts
+# bin/polianka-leave, which closes the topic once this launcher is gone and no other TUI of the topic is attached.
+presence_begin() {
+  local slug="" a key dir file ticks
+  for a in "$@"; do [[ $a == POLIANKA_JCODE_MANAGER_TOPIC=* ]] && slug="${a#*=}"; done
+  [[ -n $slug && -x "$ROOT/bin/polianka-leave" ]] || return 0
+  key="$(printf '%s|%s' "$PWD" "$slug" | cksum | cut -d' ' -f1)"
+  dir="${POLIANKA_PRESENCE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/polianka/attached}/$key"
+  file="$dir/$(hostname -s 2>/dev/null || echo host).$$"
+  mkdir -p "$dir" 2>/dev/null && : >"$file" 2>/dev/null || return 0
+  ticks="$(cat /proc/$$/stat)"; ticks="${ticks##*) }"; set -- $ticks; ticks="${20}"
+  setsid -f "$ROOT/bin/polianka-leave" "$$" "$ticks" "$dir" "$file" "$slug" "$PWD" </dev/null >/dev/null 2>&1 || true
+}
+
 run_restoring_tty() {
   local saved="" rc=0
+  presence_begin "$@"
+  trap 'exit 129' HUP TERM
   [[ -t 0 ]] && saved="$(stty -g 2>/dev/null)" || true
   restore() { [[ -n $saved ]] && { stty "$saved" 2>/dev/null || stty sane 2>/dev/null; printf '\e[?1049l\e[?25h\e[?1000l\e[?1002l\e[?1003l\e[?1006l\e[?2004l' >/dev/tty 2>/dev/null; } || true; }
   trap restore EXIT
