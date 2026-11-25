@@ -495,6 +495,7 @@ defmodule Polianka.EdgeLink.Core do
   # Plan the batch (dedupe, gap stop, ownership), then append each contiguous same-topic run of
   # events in one store call (review S5): one group commit per run instead of per event.
   defp apply_items(items, edge, last, st) do
+    for %{"ev" => %{} = ev} <- items, do: Polianka.Latency.mark(:core_recv, ev)
     ops = plan(items, edge, last, [], st)
     run_ops(ops, edge, last, [], st)
   end
@@ -543,7 +544,7 @@ defmodule Polianka.EdgeLink.Core do
   defp append_run(st, topic, run) do
     evs = Enum.map(run, &elem(&1, 3))
     case EventStore.append(st.store, topic, evs) do
-      {:ok, _} -> project(st, topic, evs); {:ok, []}
+      {:ok, _} -> Polianka.Latency.mark(:commit, evs); project(st, topic, evs); {:ok, []}
       # one bad event fails the whole call: retry the run one by one to nack just that one
       {:error, :bad_event} when length(run) > 1 -> append_each(st, topic, run, nil, [])
       {:error, :bad_event} -> {:ok, [%{"seq" => elem(hd(run), 1), "reason" => "bad_event"}]}

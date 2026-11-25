@@ -21,6 +21,7 @@ defmodule Polianka.Application do
   @impl true
   def start(_type, _args) do
     Polianka.Metrics.init()
+    Polianka.Latency.init()
     # ETS caches owned by the application master (lives as long as the app)
     PoliankaWeb.Read.init_cache()
     # read the login shell's PATH off the launch path, once

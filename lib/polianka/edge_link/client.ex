@@ -56,6 +56,7 @@ defmodule Polianka.EdgeLink.Client do
   @impl Polianka.EdgeLink.Adapter
   def publish(client \\ __MODULE__, sid, topic, ev) do
     ev = Map.put_new_lazy(ev, "id", &Ulid.generate/0)
+    Polianka.Latency.start(ev["id"])
     case publish_durable(client, sid, topic, ev) do
       {:ok, id} -> {:ok, id}
       {:error, e} ->
@@ -171,6 +172,7 @@ defmodule Polianka.EdgeLink.Client do
 
   @impl true
   def handle_cast({:pub, sid, topic, %{"type" => "text_delta"} = ev}, st) do
+    Polianka.Latency.mark(:client_pub, ev)
     text = to_string(get_in(ev, ["payload", "text"]) || "")
     st =
       case st.pending[sid] do
@@ -189,6 +191,7 @@ defmodule Polianka.EdgeLink.Client do
   end
 
   def handle_cast({:pub, sid, topic, ev}, st) do
+    Polianka.Latency.mark(:client_pub, ev)
     st = flush_delta(st, sid)
     {:noreply, st |> insert(sid, topic, ev, false) |> pump()}
   end
