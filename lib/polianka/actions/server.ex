@@ -910,10 +910,15 @@ defmodule Polianka.Actions.Server do
     end)
   end
 
+  # the main branch: git config polianka.main, else origin/HEAD, else a local main, else master
   defp main_line(git, repo) do
-    case git.(repo, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]) do
+    case git.(repo, ["config", "--get", "polianka.main"]) do
       {m, 0} when m != "" -> String.trim(m)
-      _ -> Enum.find(["main", "master"], &match?({_, 0}, git.(repo, ["rev-parse", "--verify", "-q", "refs/heads/" <> &1])))
+      _ ->
+        case git.(repo, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]) do
+          {m, 0} when m != "" -> String.trim(m) |> String.replace_prefix("origin/", "")
+          _ -> Enum.find(["main", "master"], &match?({_, 0}, git.(repo, ["rev-parse", "--verify", "-q", "refs/heads/" <> &1])))
+        end
     end
   end
 

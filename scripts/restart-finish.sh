@@ -10,7 +10,9 @@ RES=$2
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 log() { echo "[hot-reload $(date -u +%H:%M:%SZ)] $*" >> "$HR_LOG"; }
 t0=$(date +%s%3N)
-out=$("${RESTART_CMD:-$ROOT/scripts/restart.sh}" 2>&1)
+args=()
+if [ -n "${PE_RESTART_REF:-}" ]; then args=("$PE_RESTART_REF"); fi   # the commit the hot reload was for, not the main tip
+out=$("${RESTART_CMD:-$ROOT/scripts/restart.sh}" ${args[@]+"${args[@]}"} 2>&1)
 rc=$?
 printf '%s\n' "$out" | sed 's/^/[restart] /' >> "$HR_LOG"
 ms=$(( $(date +%s%3N) - t0 ))
