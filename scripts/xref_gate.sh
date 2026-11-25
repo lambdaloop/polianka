@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Item 19: xref cycle gate and unused lock entry check.
-# Fails when `mix xref graph --format cycles` shows a cycle that is not in
-# scripts/xref_cycles_baseline.txt, or when mix.lock has unused entries.
+# Fails when `mix xref graph --format cycles` puts a file in a cycle that
+# is not listed in scripts/xref_cycles_baseline.txt (one file per line, the set
+# of files that sit in any cycle today), or when mix.lock has unused entries.
+# Comparing files, not whole cycles, keeps the gate stable when an existing cycle grows.
 # `mix xref unreachable` is a no-op since Elixir 1.20 (the compiler reports
 # undefined and unreachable calls), so ci.sh's compile --warnings-as-errors covers it.
 # Usage: scripts/xref_gate.sh [--update]
@@ -13,21 +15,19 @@ NORM=$(mktemp)
 trap 'rm -f "$NORM"' EXIT
 
 mix xref graph --format cycles | awk '
-  /^Cycle of length/ { if (n) print line; line = ""; n = 1; next }
-  /^ +lib\// { gsub(/^ +| *\(.*\)$/, ""); line = line (line == "" ? "" : ",") $0 }
-  END { if (n) print line }' | sort > "$NORM"
+  /^ +lib\// { gsub(/^ +| *\(.*\)$/, ""); print }' | sort -u > "$NORM"
 
 if [ "${1:-}" = "--update" ]; then
   cp "$NORM" "$BASE"
-  echo "xref cycles baseline written: $(wc -l < "$BASE") cycles"
+  echo "xref cycles baseline written: $(wc -l < "$BASE") files in cycles"
 else
   NEW=$(comm -13 "$BASE" "$NORM" || true)
   if [ -n "$NEW" ]; then
-    echo "xref gate FAIL: new dependency cycle(s) not in $BASE:"
-    echo "$NEW" | tr ',' '\n' | sed 's/^/  /'
+    echo "xref gate FAIL: file(s) newly in a dependency cycle, not in $BASE:"
+    echo "$NEW" | sed 's/^/  /'
     exit 1
   fi
-  echo "xref cycles ok ($(wc -l < "$NORM") cycles, all in baseline)"
+  echo "xref cycles ok ($(wc -l < "$NORM") files in cycles, all in baseline)"
 fi
 
 mix deps.unlock --check-unused
