@@ -4,6 +4,8 @@ defmodule Polianka.Jcode.Daemon do
   group, pid file), so a node restart never kills it. Reuses a live one.
   """
   require Logger
+  alias Polianka.Fs
+  alias Polianka.Jcode.LaunchGate
 
   @doc "This edge's marker, set as POLIANKA_EDGE on every daemon it launches."
   def edge_id do
@@ -331,7 +333,7 @@ defmodule Polianka.Jcode.Daemon do
   defp socket_pids(inodes, proc, pids \\ nil) do
     links = MapSet.new(inodes, &"socket:[#{&1}]")
     for pid <- pids || (case File.ls(proc) do {:ok, l} -> l; _ -> [] end), String.match?(pid, ~r/^\d+$/),
-        {:ok, fds} <- [File.ls(Path.join([proc, pid, "fd"]))],
+        {:ok, fds} <- [Fs.ls(Path.join([proc, pid, "fd"]))],
         Enum.any?(fds, fn fd -> case File.read_link(Path.join([proc, pid, "fd", fd])) do
           {:ok, l} -> MapSet.member?(links, l)
           _ -> false
@@ -373,16 +375,16 @@ defmodule Polianka.Jcode.Daemon do
 
   defp descendants(_pid, _proc, depth) when depth > 6, do: []
   defp descendants(pid, proc, depth) do
-    tasks = case File.ls(Path.join([proc, pid, "task"])) do {:ok, l} -> l; _ -> [] end
-    kids = for t <- tasks, {:ok, txt} <- [File.read(Path.join([proc, pid, "task", t, "children"]))], k <- String.split(txt), do: k
+    tasks = case Fs.ls(Path.join([proc, pid, "task"])) do {:ok, l} -> l; _ -> [] end
+    kids = for t <- tasks, {:ok, txt} <- [Fs.read(Path.join([proc, pid, "task", t, "children"]))], k <- String.split(txt), do: k
     kids = Enum.uniq(kids)
     kids ++ Enum.flat_map(kids, &descendants(&1, proc, depth + 1))
   end
 
   # every listening inode is held by a process of our tree
   defp covered?(inodes, tree, proc) do
-    held = for pid <- tree, {:ok, fds} <- [File.ls(Path.join([proc, pid, "fd"]))],
-               fd <- fds, {:ok, "socket:[" <> rest} <- [File.read_link(Path.join([proc, pid, "fd", fd]))],
+    held = for pid <- tree, {:ok, fds} <- [Fs.ls(Path.join([proc, pid, "fd"]))],
+               fd <- fds, {:ok, "socket:[" <> rest} <- [Fs.read_link(Path.join([proc, pid, "fd", fd]))],
                do: String.trim_trailing(rest, "]")
     Enum.all?(inodes, &(&1 in held))
   end
@@ -446,21 +448,35 @@ defmodule Polianka.Jcode.Daemon do
     envs = Enum.map_join(env, " ", fn {k, v} -> "#{k}=#{shq(v)}" end)
     unset = Enum.map_join(Enum.uniq(inherited_jcode_vars(env) ++ node_vars(env) ++ ~w(RELEASE_COOKIE SECRET_KEY_BASE POLIANKA_EDGE_TOKEN)), "", &" -u #{&1}")
     cmd = launch_cmd(opts, bin, p, envs, unset)
-    case System.cmd("sh", ["-c", cmd], stderr_to_stdout: true) do
-      {_, 0} ->
-        t4 = now()
-        res = launched(run, p, id)
+    # the boot (spawn until the socket answers) holds one slot of the launch gate
+    booted =
+      LaunchGate.run(fn ->
+        tg = now()
+
+        case System.cmd("sh", ["-c", cmd], stderr_to_stdout: true) do
+          {_, 0} ->
+            t4 = now()
+            {:ok, tg, t4, launched(run, p, id)}
+
+          {out, code} ->
+            {:failed, out, code}
+        end
+      end)
+
+    case booted do
+      {:ok, tg, t4, res} ->
         t5 = now()
-        log_steps(run, t5 - t0, ghosts_pre: t1 - t0, stop_old: t2 - t1, seed_homes: t3 - t2, spawn: t4 - t3, wait_ready_and_post: t5 - t4)
+        log_steps(run, t5 - t0, ghosts_pre: t1 - t0, stop_old: t2 - t1, seed_homes: t3 - t2, gate_wait: tg - t3, spawn: t4 - tg, wait_ready_and_post: t5 - t4)
         self_test(res, opts)
-      {out, code} ->
+
+      {:failed, out, code} ->
         Logger.error("daemon launch #{run} failed (#{code}): #{String.slice(out, 0, 500)}")
         {:error, {:launch_failed, code}}
     end
   end
 
   # nothing of an earlier daemon is left in this run dir
-  defp fresh_run?(p), do: not Enum.any?([p.pid, p.main, p.api, p.bin], &File.exists?/1)
+  defp fresh_run?(p), do: not Enum.any?([p.pid, p.main, p.api, p.bin], &Fs.exists?/1)
 
   # one line per launch with the ms of each step; a warning when slow, so a slow
   # connect names its step in the journal
@@ -625,7 +641,7 @@ defmodule Polianka.Jcode.Daemon do
   # seconds away, so a spawn never waits on it. The dirs themselves are made here, at once.
   def seed_tool_homes(run, sys, :async) do
     t0 = System.monotonic_time(:millisecond)
-    for d <- Map.values(Map.new(tool_home_env(run))), do: File.mkdir_p(Path.dirname(d))
+    for d <- Map.values(Map.new(tool_home_env(run))), do: Fs.mkdir_p(Path.dirname(d))
 
     try do
       {:ok, _} = Task.Supervisor.start_child(Polianka.Tasks, fn -> seed_tool_homes(run, sys, :sync) end)
@@ -644,16 +660,16 @@ defmodule Polianka.Jcode.Daemon do
     hex_src = sys["HEX_HOME"] || Path.join(home, ".hex")
     mix = env["MIX_HOME"]
     hex = env["HEX_HOME"]
-    for d <- Map.values(env), do: File.mkdir_p(Path.dirname(d))
+    for d <- Map.values(env), do: Fs.mkdir_p(Path.dirname(d))
     # copied beside and renamed in, so a tool never sees a half-copied MIX_HOME
-    if File.dir?(mix_src) and not File.exists?(mix) and Path.expand(mix_src) != mix do
+    if Fs.dir?(mix_src) and not Fs.exists?(mix) and Path.expand(mix_src) != mix do
       tmp = mix <> ".seeding"
       File.rm_rf(tmp)
       with {_, 0} <- System.cmd("cp", ["-a", "--reflink=auto", mix_src, tmp], stderr_to_stdout: true),
-           do: File.rename(tmp, mix)
+           do: Fs.rename(tmp, mix)
     end
-    File.mkdir_p(mix)
-    File.mkdir_p(hex)
+    Fs.mkdir_p(mix)
+    Fs.mkdir_p(hex)
     if File.dir?(hex_src) and not File.exists?(Path.join(hex, ".seeded")) and Path.expand(hex_src) != hex,
       do: seed_hex(hex_src, hex)
     System.monotonic_time(:millisecond) - t0
@@ -868,7 +884,7 @@ defmodule Polianka.Jcode.Daemon do
   @doc "The relaunch note left by `note_lost/2`, removed once read; nil when none."
   def take_lost_note(run) do
     f = Path.join(run, "relaunch-note.json")
-    with {:ok, b} <- File.read(f), _ <- File.rm(f), {:ok, %{} = m} <- JSON.decode(b), do: m, else: (_ -> nil)
+    with {:ok, b} <- Fs.read(f), _ <- File.rm(f), {:ok, %{} = m} <- JSON.decode(b), do: m, else: (_ -> nil)
   end
 
   @doc "The one-line notice for a session whose kernels and background processes died in a relaunch."

@@ -58,7 +58,7 @@ defmodule Polianka.Edge.Runtime do
 
   alias Polianka.Edge.Runtime.TmpCleanup
 
-  alias Polianka.EdgeStore
+  alias Polianka.{EdgeStore, Fs}
   alias Polianka.Jcode.Catalog
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Edge.Runtime.{Hosts, JobsFeed}
@@ -2351,10 +2351,10 @@ defmodule Polianka.Edge.Runtime do
   def write_task_md(s, cwd, ledger \\ nil) do
     with true <- is_map(s["spawn"]) and s["role"] not in ["manager", "root"] and is_binary(s["name"]),
          path = task_md_path(s, cwd),
-         false <- File.exists?(path) do
+         false <- Fs.exists?(path) do
       branch = if String.contains?(cwd, "/worktrees/"), do: "pe/" <> s["id"]
-      File.mkdir_p!(Path.dirname(path))
-      File.write!(path, Prompts.task_md(s["name"], s["spawn"], role: s["role"], cwd: cwd, branch: branch, ledger: ledger))
+      Fs.mkdir_p!(Path.dirname(path))
+      Fs.write!(path, Prompts.task_md(s["name"], s["spawn"], role: s["role"], cwd: cwd, branch: branch, ledger: ledger))
     end
     :ok
   rescue
@@ -2403,7 +2403,7 @@ defmodule Polianka.Edge.Runtime do
       o[:cwd] -> {:ok, o[:cwd]}
       true ->
         d = Path.join([root, "work", s["id"]])
-        File.mkdir_p!(d)
+        Fs.mkdir_p!(d)
         {:ok, d}
     end
   end
@@ -2437,7 +2437,7 @@ defmodule Polianka.Edge.Runtime do
         child?(s) -> child_home(%{"home" => edge_home(st)}, s)
         true -> {o[:home] || Path.join(st.root, "home"), s["run"] || default_run(st)}
       end
-    File.mkdir_p!(home)
+    Fs.mkdir_p!(home)
     s = if mgr && s["cwd"] == nil && is_binary(mgr["cwd"]), do: Map.put(s, "cwd", mgr["cwd"]), else: s
     base = [
       id: s["id"], topic: s["topic"], role: s["role"], home: home,
@@ -2458,7 +2458,7 @@ defmodule Polianka.Edge.Runtime do
   """
   def child_home(mgr, s) do
     home = child_home_path(mgr["home"], s)
-    File.mkdir_p!(home)
+    Fs.mkdir_p!(home)
     seed_home(mgr["home"], home)
     pin_effort(home, launch_effort(s))
     move_shared_state(mgr["home"], home, s["id"])
@@ -2484,7 +2484,7 @@ defmodule Polianka.Edge.Runtime do
   def pin_effort(home, level) do
     path = Path.join(home, "config.toml")
 
-    with {:ok, bin} <- File.read(path),
+    with {:ok, bin} <- Fs.read(path),
          true <- Regex.match?(~r/^\s*anthropic_reasoning_effort\s*=/m, bin),
          new = Regex.replace(~r/^(\s*anthropic_reasoning_effort\s*=\s*)"[^"]*"/m, bin, "\\1\"#{level}\""),
          true <- new != bin do
@@ -2505,10 +2505,10 @@ defmodule Polianka.Edge.Runtime do
       src = Path.join(from, n)
       dst = Path.join(to, n)
       cond do
-        File.exists?(dst) or match?({:ok, _}, File.read_link(dst)) -> :ok
-        match?({:ok, _}, File.read_link(src)) -> {:ok, target} = File.read_link(src); File.ln_s(Path.expand(target, from), dst)
-        n == "config.toml" and File.regular?(src) -> File.cp(src, dst)
-        File.regular?(src) -> File.ln_s(src, dst)
+        Fs.exists?(dst) or match?({:ok, _}, Fs.read_link(dst)) -> :ok
+        match?({:ok, _}, Fs.read_link(src)) -> {:ok, target} = Fs.read_link(src); File.ln_s(Path.expand(target, from), dst)
+        n == "config.toml" and Fs.regular?(src) -> File.cp(src, dst)
+        Fs.regular?(src) -> File.ln_s(src, dst)
         true -> :ok
       end
     end
@@ -2518,8 +2518,8 @@ defmodule Polianka.Edge.Runtime do
   defp move_shared_state(from, to, id) do
     old = Path.join(from, "polianka-session.#{id}.json")
     new = Path.join(to, "polianka-session.#{id}.json")
-    with false <- File.exists?(new), {:ok, bin} <- File.read(old), {:ok, %{"jsid" => jsid}} when is_binary(jsid) <- JSON.decode(bin) do
-      File.mkdir_p!(Path.join(to, "sessions"))
+    with false <- Fs.exists?(new), {:ok, bin} <- Fs.read(old), {:ok, %{"jsid" => jsid}} when is_binary(jsid) <- JSON.decode(bin) do
+      Fs.mkdir_p!(Path.join(to, "sessions"))
       for f <- Path.wildcard(Path.join([from, "sessions", jsid <> "*"])), do: File.cp(f, Path.join([to, "sessions", Path.basename(f)]))
       File.write!(new, bin)
       File.rename(old, old <> ".moved")

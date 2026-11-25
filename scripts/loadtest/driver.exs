@@ -267,18 +267,101 @@ defmodule LoadDriver do
     }
   end
 
+  # watch the BEAM's single file_server_2 process: queue length, what it is executing, and which commands wait
+  defp run_cmd(%{"op" => "fsrv"} = c, _tid, _run) do
+    secs = c["secs"] || 60
+    gap = c["gap_ms"] || 20
+    pid = Process.whereis(:file_server_2)
+    deadline = System.monotonic_time(:millisecond) + secs * 1000
+    loop = fn loop, acc ->
+      if System.monotonic_time(:millisecond) >= deadline do
+        acc
+      else
+        info = Process.info(pid, [:message_queue_len, :current_stacktrace, :messages]) || []
+        q = info[:message_queue_len] || 0
+        top = case info[:current_stacktrace] do [{m, f, a, _} | _] -> "#{inspect(m)}.#{f}/#{if is_list(a), do: length(a), else: a}"; _ -> "none" end
+        msgs = Enum.take(info[:messages] || [], 40)
+        cmds = Enum.map(msgs, fn
+          {:"$gen_call", {from, _}, req} when is_tuple(req) ->
+            cmd = elem(req, 0)
+            who =
+              case is_pid(from) && Process.info(from, :current_stacktrace) do
+                {:current_stacktrace, st} ->
+                  case Enum.find(st, fn {m, _, _, _} -> String.starts_with?(inspect(m), "Polianka") end) do
+                    {m, f, a, loc} -> "#{inspect(m)}.#{f}/#{if is_list(a), do: length(a), else: a}:#{loc[:line] || "?"}"
+                    nil -> "other"
+                  end
+                _ -> "gone"
+              end
+            "#{cmd}|#{who}"
+          other -> "other|" <> (inspect(other) |> String.slice(0, 40))
+        end)
+        acc = acc |> Map.update(:maxq, q, &max(&1, q)) |> Map.update(:top, %{top => 1}, &Map.update(&1, top, 1, fn n -> n + 1 end))
+        acc = if q > 5, do: Map.update(acc, :cmds, Enum.frequencies(cmds), fn m -> Map.merge(m, Enum.frequencies(cmds), fn _, a, b -> a + b end) end), else: acc
+        acc = if q > 20 and length(Map.get(acc, :examples, [])) < 40, do: Map.update(acc, :examples, [Enum.take(cmds, 8)], &(&1 ++ [Enum.take(cmds, 8)])), else: acc
+        acc = if q > 0, do: Map.update(acc, :busy, 1, &(&1 + 1)), else: acc
+        Process.sleep(gap)
+        loop.(loop, Map.update(acc, :n, 1, &(&1 + 1)))
+      end
+    end
+    r = loop.(loop, %{})
+    %{"fs_pid" => inspect(pid), "n" => r[:n], "busy_q" => r[:busy] || 0, "maxq" => r[:maxq], "top" => r[:top] |> Enum.sort_by(&-elem(&1, 1)) |> Enum.take(8) |> Map.new(),
+      "cmds" => r[:cmds] || %{}, "examples" => r[:examples] || []}
+  end
+
+  # time the calls default_run makes, from a separate process every gap_ms: shows which one blocks
+  defp run_cmd(%{"op" => "fnprobe"} = c, _tid, _run) do
+    secs = c["secs"] || 60
+    gap = c["gap_ms"] || 50
+    deadline = System.monotonic_time(:millisecond) + secs * 1000
+    time = fn f ->
+      t0 = System.monotonic_time(:microsecond)
+      f.()
+      (System.monotonic_time(:microsecond) - t0) / 1000
+    end
+    fns = %{
+      "tmp_dir" => fn -> System.tmp_dir!() end,
+      "crypto_hash" => fn -> :crypto.hash(:sha256, "/some/run/dir") end,
+      "get_env" => fn -> System.get_env("TMPDIR") end,
+      "file_stat" => fn -> File.stat("/tmp") end,
+      "raw_stat" => fn -> :file.read_file_info(~c"/tmp", [:raw]) end,
+      "prim_stat" => fn -> :prim_file.read_file_info(~c"/tmp") end,
+      "spawn_stat" => fn -> :erlang.spawn_opt(fn -> File.stat("/tmp") end, [:link]) end
+    }
+    loop = fn loop, acc ->
+      if System.monotonic_time(:millisecond) >= deadline do
+        acc
+      else
+        acc = Enum.reduce(fns, acc, fn {k, f}, a -> Map.update(a, k, [time.(f)], &[time.(f) | &1]) end)
+        Process.sleep(gap)
+        loop.(loop, acc)
+      end
+    end
+    acc = loop.(loop, %{})
+    pcx = fn xs, q -> s = Enum.sort(xs); Enum.at(s, min(length(s) - 1, trunc(q * length(s)))) end
+    Map.new(acc, fn {k, xs} -> {k, %{"n" => length(xs), "p50" => pcx.(xs, 0.5), "p99" => pcx.(xs, 0.99), "max" => Enum.max(xs), "over_100ms" => Enum.count(xs, &(&1 > 100))}} end)
+  end
+
   # sample the runtime's stack every gap_ms for secs seconds: histogram of the top application frame
   # while it is busy, and the longest contiguous busy run (where a tick or a call blocks)
   defp run_cmd(%{"op" => "sample"} = c, _tid, _run) do
     secs = c["secs"] || 60
     gap = c["gap_ms"] || 10
-    pid = Process.whereis(Polianka.Edge.Runtime)
+    target =
+      case c["target"] do
+        "core" -> Polianka.EdgeLink.Core
+        "client" -> Polianka.EdgeLink.Client
+        "tasks" -> Polianka.Tasks
+        _ -> Polianka.Edge.Runtime
+      end
+
+    pid = Process.whereis(target)
     old_depth = :erlang.system_flag(:backtrace_depth, 40)
     frame = fn {m, f, a, loc} -> "#{inspect(m)}.#{f}/#{if is_list(a), do: length(a), else: a}:#{loc[:line] || "?"}" end
     top = fn stack ->
       apps = Enum.filter(stack, fn {m, _, _, _} -> String.starts_with?(inspect(m), "Polianka") end)
       case apps do
-        [h | _] -> frame.(h)
+        [h | _] -> if hd(stack) == h, do: frame.(h), else: frame.(h) <> " <- " <> frame.(hd(stack))
         [] -> case stack do [h | _] -> frame.(h); [] -> "none" end
       end
     end
@@ -287,8 +370,9 @@ defmodule LoadDriver do
       if System.monotonic_time(:millisecond) >= deadline do
         acc
       else
-        info = Process.info(pid, [:current_function, :current_stacktrace]) || []
+        info = Process.info(pid, [:current_function, :current_stacktrace, :message_queue_len]) || []
         cf = info[:current_function]
+        acc = Map.update(acc, :maxq, info[:message_queue_len] || 0, &max(&1, info[:message_queue_len] || 0))
         idle = match?({:gen_server, :loop, _}, cf) or match?({:erts_internal, _, _}, cf) or match?({:prim_inet, _, _}, cf)
         now = System.monotonic_time(:millisecond)
         key = if idle, do: :idle, else: top.(info[:current_stacktrace] || [])
@@ -312,7 +396,43 @@ defmodule LoadDriver do
     :erlang.system_flag(:backtrace_depth, old_depth)
     hist = (res[:hist] || %{}) |> Enum.sort_by(fn {_, v} -> -v end) |> Enum.take(25) |> Enum.map(fn {k, v} -> %{"frame" => k, "samples" => v} end)
     runs = (res[:runs] || []) |> Enum.sort_by(fn r -> -r["ms"] end) |> Enum.take(40)
-    %{"n" => res[:n] || 0, "idle" => res[:idle] || 0, "busy" => res[:busy] || 0, "hist" => hist, "longest_busy_runs" => runs}
+    %{"target" => inspect(target), "max_queue" => res[:maxq] || 0, "n" => res[:n] || 0, "idle" => res[:idle] || 0, "busy" => res[:busy] || 0, "hist" => hist, "longest_busy_runs" => runs}
+  end
+
+  # per-scheduler run queues (normal, dirty cpu, dirty io) every gap_ms: is the dirty IO pool saturated?
+  defp run_cmd(%{"op" => "sched"} = c, _tid, _run) do
+    secs = c["secs"] || 60
+    gap = c["gap_ms"] || 200
+    dio = :erlang.system_info(:dirty_io_schedulers)
+    dcpu = :erlang.system_info(:dirty_cpu_schedulers)
+    n = :erlang.system_info(:schedulers)
+    deadline = System.monotonic_time(:millisecond) + secs * 1000
+
+    samples =
+      Stream.repeatedly(fn ->
+        if System.monotonic_time(:millisecond) < deadline do
+          q = :erlang.statistics(:run_queue_lengths_all)
+          {normal, rest} = Enum.split(q, n)
+          {_dc, di} = Enum.split(rest, dcpu)
+          act = :erlang.statistics(:active_tasks_all)
+          {_an, arest} = Enum.split(act, n)
+          {_adc, adi} = Enum.split(arest, dcpu)
+          Process.sleep(gap)
+          %{"t" => System.os_time(:millisecond), "normal" => Enum.sum(normal), "dio" => Enum.sum(di), "act_dio" => Enum.sum(adi)}
+        else
+          nil
+        end
+      end)
+      |> Enum.take_while(& &1)
+
+    dios = Enum.map(samples, & &1["dio"])
+    norm = Enum.map(samples, & &1["normal"])
+    %{"dirty_io_schedulers" => dio, "schedulers" => n, "samples" => length(samples),
+      "dio_max" => Enum.max(dios, fn -> 0 end), "dio_over0" => Enum.count(dios, &(&1 > 0)),
+      "normal_max" => Enum.max(norm, fn -> 0 end), "normal_over0" => Enum.count(norm, &(&1 > 0)),
+      "act_dio_max" => samples |> Enum.map(& &1["act_dio"]) |> Enum.max(fn -> 0 end),
+      "act_dio_over32" => Enum.count(samples, &(&1["act_dio"] > 32)),
+      "series" => Enum.filter(samples, &(&1["dio"] > 0 or &1["normal"] > 2)) |> Enum.take(200)}
   end
 
   defp close_run(acc, {key, t0, t1, w0}) do

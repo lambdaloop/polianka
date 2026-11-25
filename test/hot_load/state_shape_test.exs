@@ -24,6 +24,7 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Worktrees.Repo => "runs git; queued serial jobs are closures (documented exception, short-lived)",
     Polianka.Worktrees.Dirty => "named ETS table; state %{running: %{}}",
     Polianka.Jcode.Conn => "registers with Session.Budget; state is sock/buf/ints",
+    Polianka.Jcode.LaunchGate => "boot-slot semaphore; state is counts, pids, monitor refs and a queue of {ref, from}, no funs",
     Polianka.Edge.Runtime.JobsFeed => "starts Polianka.Jobs; passes &HostDeps.emit/4 (external)",
     Polianka.Search => "opens search.db and subscribes; state holds no funs",
     Polianka.Core.LinkListener => "listens on TCP and creates a named ETS table",

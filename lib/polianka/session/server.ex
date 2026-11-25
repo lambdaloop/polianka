@@ -35,7 +35,7 @@ defmodule Polianka.Session.Server do
   """
   @behaviour :gen_statem
   require Logger
-  alias Polianka.{Guard, Metrics}
+  alias Polianka.{Fs, Guard, Metrics}
   alias Polianka.Session.Budget
   alias Polianka.Jcode.{Conn, Daemon}
 
@@ -228,13 +228,13 @@ defmodule Polianka.Session.Server do
   @doc "Owner token for this session: 32 random chars, persisted in the session home."
   def owner_token(home) do
     f = Path.join(home, "polianka-owner-token")
-    case File.read(f) do
+    case Fs.read(f) do
       {:ok, t} when byte_size(t) == 32 -> t
       _ ->
         t = :crypto.strong_rand_bytes(24) |> Base.url_encode64(padding: false) |> binary_part(0, 32)
-        File.mkdir_p!(home)
+        Fs.mkdir_p!(home)
         tmp = f <> ".tmp"
-        File.write!(tmp, t)
+        Fs.write!(tmp, t)
         File.chmod(tmp, 0o600)
         File.rename!(tmp, f)
         t
@@ -2440,7 +2440,7 @@ defmodule Polianka.Session.Server do
     end
   end
 
-  defp read_json(f), do: with({:ok, b} <- File.read(f), {:ok, %{} = m} <- JSON.decode(b), do: m, else: (_ -> nil))
+  defp read_json(f), do: with({:ok, b} <- Fs.read(f), {:ok, %{} = m} <- JSON.decode(b), do: m, else: (_ -> nil))
 
   # Restore jsid, follow-ups and turns (an old file's "outbox" is ignored:
   # edge.db is the outbox now).
@@ -2477,7 +2477,7 @@ defmodule Polianka.Session.Server do
     })
     f = state_file(d)
     tmp = "#{f}.#{System.unique_integer([:positive])}.tmp"
-    with :ok <- Polianka.EventStore.Fsync.write_sync(tmp, data), :ok <- File.rename(tmp, f) do
+    with :ok <- Polianka.EventStore.Fsync.write_sync(tmp, data), :ok <- Fs.rename(tmp, f) do
       sync_dir(Path.dirname(f))
       :ok
     else
@@ -2690,7 +2690,7 @@ defmodule Polianka.Session.Server do
   def write_tools(home, id, tools) when is_binary(home) and is_binary(id) and is_map(tools) do
     f = tools_file(home, id)
     tmp = f <> ".tmp"
-    with :ok <- File.write(tmp, JSON.encode!(tools)), :ok <- File.chmod(tmp, 0o600), do: File.rename(tmp, f)
+    with :ok <- Fs.write(tmp, JSON.encode!(tools)), :ok <- File.chmod(tmp, 0o600), do: Fs.rename(tmp, f)
   rescue
     _ -> :error
   end
