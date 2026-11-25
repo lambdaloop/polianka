@@ -24,7 +24,10 @@ defmodule Polianka.Worktrees.Git do
   @wrapper ~S"""
   setsid "$0" "$@" &
   p=$!
-  trap 'kill -TERM -$p 2>/dev/null; i=0; while kill -0 $p 2>/dev/null && [ $i -lt "$PK_GIT_GRACE_TENTHS" ]; do sleep 0.1; i=$((i+1)); done; kill -KILL -$p 2>/dev/null; exit 143' TERM INT HUP
+  # gone PID: exited (a zombie counts as exited). One grace sleep per wrapper, not a poll
+  # (a poll forked one sleep per 0.1 s in every wrapper at once).
+  gone() { read -r s 2>/dev/null </proc/$1/stat || return 0; case $s in *") Z "*|*") X "*) return 0;; esac; return 1; }
+  trap 'kill -TERM -$p 2>/dev/null; gone $p || sleep "$PK_GIT_GRACE_SECS"; kill -KILL -$p 2>/dev/null; exit 143' TERM INT HUP
   wait $p
   """
 
@@ -141,7 +144,7 @@ defmodule Polianka.Worktrees.Git do
 
   @doc "The environment a git call gets (exposed for tests)."
   def env_for(args, extra \\ []) do
-    base = [{"GIT_TERMINAL_PROMPT", "0"}, {"LC_ALL", "C"}, {"PK_GIT_GRACE_TENTHS", to_string(max(div(Polianka.GitLock.grace_ms(), 100), 1))}]
+    base = [{"GIT_TERMINAL_PROMPT", "0"}, {"LC_ALL", "C"}, {"PK_GIT_GRACE_SECS", :erlang.float_to_binary(max(Polianka.GitLock.grace_ms(), 100) / 1000, decimals: 3)}]
     ro = if read_only?(args), do: [{"GIT_OPTIONAL_LOCKS", "0"}], else: []
     base ++ ro ++ extra
   end

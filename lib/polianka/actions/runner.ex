@@ -40,12 +40,15 @@ defmodule Polianka.Actions.Runner do
   @wrapper ~S"""
   errf=$1; shift
   dr=
+  # gone PID: the process has exited. A zombie counts as exited (its parent reaps it with wait).
+  gone() { read -r s 2>/dev/null </proc/$1/stat || return 0; case $s in *") Z "*|*") X "*) return 0;; esac; return 1; }
   if [ -n "$errf" ]; then
     # stderr goes through a fifo: the first 1 MB is kept, the rest is drained and dropped.
     # stdout goes to a file, not the pipe: MuonTrap acks every piped chunk, and that ack can
     # race the exit of a fast command (write to a closed pipe, port exits :epipe, caller dies).
     mkfifo "$errf.p" || exit 127
-    { head -c 1048576 >"$errf"; cat >/dev/null; } <"$errf.p" &
+    # the drain has a session of its own, so its head and cat can be killed together
+    setsid sh -c 'head -c 1048576 >"$1"; cat >/dev/null' drain "$errf" <"$errf.p" &
     dr=$!
     setsid "$@" >"$errf.out" 2>"$errf.p" &
   else
@@ -54,17 +57,24 @@ defmodule Polianka.Actions.Runner do
   pid=$!
   stop() {
     kill -TERM -$pid 2>/dev/null
-    i=0
-    while [ $i -lt 30 ] && kill -0 -$pid 2>/dev/null; do sleep 0.1; i=$((i+1)); done
+    # one grace period for the group: a single sleep, not a poll per process (a leader that
+    # has already exited needs none)
+    gone $pid || { sleep 0.1; gone $pid || sleep 3; }
     kill -KILL -$pid 2>/dev/null
-    [ -n "$dr" ] && kill $dr 2>/dev/null
+    [ -n "$dr" ] && kill -KILL -$dr 2>/dev/null
     rm -f "$errf.p"
     exit 143
   }
   trap stop TERM INT HUP
   wait $pid
   rc=$?
-  [ -n "$dr" ] && wait $dr
+  # the command is done: what it left in its group goes too, and so does whatever still holds its stderr
+  kill -KILL -$pid 2>/dev/null
+  if [ -n "$dr" ]; then
+    gone $dr || { sleep 0.1; gone $dr || sleep 2; }
+    kill -KILL -$dr 2>/dev/null
+    wait $dr
+  fi
   [ -n "$errf" ] && rm -f "$errf.p"
   exit $rc
   """
