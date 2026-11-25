@@ -360,9 +360,10 @@ defmodule Polianka.Tools.Worktree do
       {list ++ [w], :ok}
     end)
     link_deps(repo, path)
+    local = localize_build_dirs(ctx, repo, path, name)
     seeding = seed_build(repo, path)
     emit(ctx, w["owner"], payload(w, "created"), "worktree #{name} created (#{purpose})")
-    w |> Map.put("from_spare", from_spare) |> Map.put("seeding", seeding)
+    w |> Map.put("from_spare", from_spare) |> Map.put("seeding", seeding) |> Map.put("local_build", local)
   end
 
   defp tree_branch(path) do
@@ -436,14 +437,14 @@ defmodule Polianka.Tools.Worktree do
   defp mtime(d), do: (case File.stat(d, time: :posix) do {:ok, s} -> s.mtime; _ -> 0 end)
 
   @doc """
-  Seed a mix worktree's `_build` from `build_source/1` in a background task (a private copy,
+  Seed a mix worktree's `_build` (when absent or empty) from `build_source/1` in a background task (a private copy,
   `cp -a --reflink=auto`, 16 libs at a time: ~7 s on NFS for this hub). While it runs
   `<wt>/_build/.polianka-seeding` exists; when done `.polianka-seeded` holds the source and ms.
   `deps` stays a link (copying it costs 80+ s; mix compiles deps into `_build`, not `deps`).
   Returns true when seeding started.
   """
   def seed_build(repo, path) do
-    src = File.exists?(Path.join(repo, "mix.exs")) and not File.exists?(Path.join(path, "_build")) and build_source(repo)
+    src = File.exists?(Path.join(repo, "mix.exs")) and not nonempty_dir?(Path.join(path, "_build")) and build_source(repo)
     if src do
       dst = Path.join(path, "_build")
       File.mkdir_p!(dst)
@@ -486,24 +487,69 @@ defmodule Polianka.Tools.Worktree do
           File.exists?(src), not File.exists?(dst), File.dir?(Path.dirname(dst)),
           File.ln_s(src, dst) == :ok, do: rel
 
-    if linked != [] do
-      case Git.run(repo, ["rev-parse", "--git-path", "info/exclude"], timeout: 10_000) do
-        {:ok, o} ->
-          f = Path.expand(String.trim(o), repo)
-          cur = case File.read(f) do {:ok, c} -> c; _ -> "" end
-          have = cur |> String.split("\n") |> Enum.map(&String.trim/1) |> MapSet.new()
-          add = linked |> Enum.map(&("/" <> &1)) |> Enum.reject(&MapSet.member?(have, &1))
-          if add != [] do
-            File.mkdir_p(Path.dirname(f))
-            sep = if cur != "" and not String.ends_with?(cur, "\n"), do: "\n", else: ""
-            File.write(f, "#{sep}# polianka: worktree dependency links\n#{Enum.join(add, "\n")}\n", [:append])
-          end
-        _ -> :ok
-      end
-    end
-
+    exclude_links(repo, linked)
     linked
   end
+
+  # the links stay out of `git status` and commits: one line each in the checkout's info/exclude
+  defp exclude_links(_repo, []), do: :ok
+
+  defp exclude_links(repo, linked) do
+    case Git.run(repo, ["rev-parse", "--git-path", "info/exclude"], timeout: 10_000) do
+      {:ok, o} ->
+        f = Path.expand(String.trim(o), repo)
+        cur = case File.read(f) do {:ok, c} -> c; _ -> "" end
+        have = cur |> String.split("\n") |> Enum.map(&String.trim/1) |> MapSet.new()
+        add = linked |> Enum.map(&("/" <> &1)) |> Enum.reject(&MapSet.member?(have, &1))
+        if add != [] do
+          File.mkdir_p(Path.dirname(f))
+          sep = if cur != "" and not String.ends_with?(cur, "\n"), do: "\n", else: ""
+          File.write(f, "#{sep}# polianka: worktree links\n#{Enum.join(add, "\n")}\n", [:append])
+        end
+      _ -> :ok
+    end
+  end
+
+  # Per-tree build outputs on node-local disk: the tree's `_build` (mix) and `target` (cargo) are symlinks to
+  # <tree_build_root>/<repo>/<topic>/<tree>/<dir>, so the build's many small files stay off NFS. Removing the tree
+  # removes only the symlink. Returns the local dirs made ([] when the host has no node-local disk).
+  defp localize_build_dirs(ctx, repo, path, name) do
+    dirs = for {dir, marker} <- [{"_build", "mix.exs"}, {"target", "Cargo.toml"}], File.exists?(Path.join(repo, marker)), do: dir
+    root = if dirs != [], do: tree_build_root()
+    local =
+      if root do
+        for dir <- dirs, link = Path.join(path, dir), not lexists?(link),
+            target = Path.join([root, Path.basename(repo), ctx.topic, name, dir]),
+            File.mkdir_p(target) == :ok, File.ln_s(target, link) == :ok, do: {dir, target}
+      else
+        []
+      end
+    exclude_links(repo, Enum.map(local, &elem(&1, 0)))
+    Enum.map(local, &elem(&1, 1))
+  end
+
+  @doc """
+  Node-local root for per-tree build outputs, or nil when the host has none. Follows the PE_LOCAL switch in
+  scripts/build-env.sh: PE_BUILD_LOCAL=off gives nil; PE_BUILD_LOCAL=<dir> uses `trees/` beside that dir; unset uses
+  `/nvme1/<user>/polianka-build/trees` when /nvme1/<user> exists and is writable.
+  """
+  def tree_build_root do
+    case System.get_env("PE_BUILD_LOCAL") do
+      "off" -> nil
+      dir when is_binary(dir) and dir != "" -> ensure_dir(Path.join(Path.dirname(Path.expand(dir)), "trees"))
+      _ ->
+        case System.get_env("USER") || System.get_env("LOGNAME") do
+          user when is_binary(user) and user != "" ->
+            base = "/nvme1/" <> user
+            if File.dir?(base), do: ensure_dir(Path.join(base, "polianka-build/trees")), else: nil
+          _ -> nil
+        end
+    end
+  end
+
+  defp ensure_dir(d), do: if(File.mkdir_p(d) == :ok, do: d, else: nil)
+  defp lexists?(p), do: match?({:ok, _}, File.lstat(p))
+  defp nonempty_dir?(d), do: match?({:ok, [_ | _]}, File.ls(d))
 
   # ------------------------------------------------------------------ commit / diff / list
 
