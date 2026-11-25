@@ -47,6 +47,14 @@ defmodule Polianka.Edge.SteerQueueTest do
     Runtime.handle(rt, %{"op" => "rpc", "session" => "q1", "actor" => "human", "via" => "web", "id" => id, "rpc" => rpc})
   end
 
+  defp wait_live(rt, sid, n \\ 100) do
+    case Runtime.sessions(rt)[sid] do
+      %{"status" => "live"} -> :ok
+      _ when n > 0 -> Process.sleep(20); wait_live(rt, sid, n - 1)
+      other -> flunk("#{sid} never went live: #{inspect(other)}")
+    end
+  end
+
   defp delivered_how(id) do
     receive do
       {:pub, "q1", _, %{"type" => "input.delivered", "payload" => %{"cmd" => ^id, "how" => how}}} -> how
@@ -82,21 +90,23 @@ defmodule Polianka.Edge.SteerQueueTest do
   end
 
   describe "a runtime that does not answer in time (a reload, a slow call)" do
-    test "a message is reported queued, never failed, and applied once when it is free", %{rt: rt} do
+    test "a message to a live session is accepted at once and delivered once while the runtime is busy", %{rt: rt} do
       Application.put_env(:polianka, :runtime_call_ms, 150)
+      wait_live(rt, "q1")
       :sys.suspend(rt)
       r = web_send(rt, "r1", "while blocked")
-      assert %{"accepted" => true, "queued" => true, "session" => "q1", "detail" => "queued: " <> _} = r
-      refute_receive {:fake, _}, 100
+      assert %{"accepted" => true, "session" => "q1"} = r
+      refute r["queued"]
       :sys.resume(rt)
       assert_receive {:fake, {:steer, "q1", "while blocked"}}, 2_000
       refute_receive {:fake, {:steer, "q1", "while blocked"}}, 300
     end
 
-    test "queued messages keep their order", %{rt: rt} do
+    test "messages sent while the runtime is busy are delivered in order", %{rt: rt} do
       Application.put_env(:polianka, :runtime_call_ms, 150)
+      wait_live(rt, "q1")
       :sys.suspend(rt)
-      for n <- 1..3, do: assert(%{"queued" => true} = web_send(rt, "o#{n}", "m#{n}"))
+      for n <- 1..3, do: assert(%{"accepted" => true, "session" => "q1"} = web_send(rt, "o#{n}", "m#{n}"))
       :sys.resume(rt)
       assert_receive {:fake, {:steer, "q1", "m1"}}, 2_000
       assert_receive {:fake, {:steer, "q1", "m2"}}, 2_000
