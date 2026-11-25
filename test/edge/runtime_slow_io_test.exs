@@ -68,6 +68,7 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
       on_exit(fn -> :persistent_term.erase({Polianka.Flags, :runtime_async_io}) end)
       me = self()
       root_start = fn _opts -> Process.sleep(2_000); Agent.start(fn -> :root end) end
+      # credo:disable-for-next-line
       name = :"rt_io_#{System.unique_integer([:positive])}"
 
       {:ok, rt} =

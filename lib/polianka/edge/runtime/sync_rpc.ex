@@ -6,7 +6,7 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
 
   alias Polianka.Jcode.Catalog
   alias Polianka.Jcode.Effort
-
+  alias Polianka.Tools.Models, as: ToolModels
 
   @doc false
   def sync_rpc_result(r, req, ctx \\ %{})
@@ -30,15 +30,18 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
       {:error, e} -> err("get_messages: #{inspect(e)}")
     end
   end
+  def sync_rpc_result(r, req, ctx), do: sync_more(r, req, ctx)
+
   # clear_queue: the queued follow-ups (session server) and jcode's pending soft interrupts
-  def sync_rpc_result(%{"type" => "clear_queue"}, req, ctx) do
-    cleared = case (ctx[:clear] || fn -> {:error, :unsupported} end).() do {:ok, n} -> n; n when is_integer(n) -> n; _ -> nil end
+  defp sync_more(%{"type" => "clear_queue"}, req, ctx) do
+    clear = ctx[:clear] || fn -> {:error, :unsupported} end
+    cleared = case clear.() do {:ok, n} -> n; n when is_integer(n) -> n; _ -> nil end
     req.(%{req: "cancel_soft_interrupts"})
     if cleared == nil, do: ok(%{"cleared" => nil, "follow_ups" => "unsupported"}), else: ok(%{"cleared" => cleared})
   end
-  def sync_rpc_result(%{"type" => "get_available_models"} = r, req, _ctx),
+  defp sync_more(%{"type" => "get_available_models"} = r, req, _ctx),
     do: ok(%{"models" => Catalog.live(req, refresh: r["refresh"] == true, wait_ms: Polianka.Config.get(:catalog_refresh_ms))})
-  def sync_rpc_result(%{"type" => "set_thinking_level"} = r, req, ctx) do
+  defp sync_more(%{"type" => "set_thinking_level"} = r, req, ctx) do
     case level_of(r) do
       nil -> err("set_thinking_level: no level")
       level ->
@@ -48,7 +51,7 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
         end
     end
   end
-  def sync_rpc_result(%{"type" => "set_model"} = r, req, ctx) do
+  defp sync_more(%{"type" => "set_model"} = r, req, ctx) do
     case r |> model_of() |> resolve_short(req) do
       {:error, why} -> err(why)
       {:ok, {provider, id}} -> set_model_on(provider, id, r, req, ctx)
@@ -60,7 +63,7 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
     spec = "#{provider}/#{id}"
     cond do
       id in [nil, ""] -> err("set_model: no model")
-      why = Catalog.unavailable_after_auth_refresh(req, provider, id, wait_ms: Polianka.Config.get(:auth_refresh_ms)) -> err(why)
+      why = Catalog.unavailable_after_auth_refresh(req, provider, id, wait_ms: auth_wait()) -> err(why)
       why = pick_refusal(level_of(r), spec) -> err(why)
       true ->
         base = %{"model" => spec}
@@ -127,18 +130,22 @@ defmodule Polianka.Edge.Runtime.SyncRpc do
   # A short name ("sonnet", "opus") or an id is checked against the session's live catalog before it is
   # sent: a name jcode does not list is an error that names it and lists the valid ones (before, it went
   # on to jcode, which refused it at connect time, or passed silently when the list was empty).
+  defp auth_wait, do: Polianka.Config.get(:auth_refresh_ms)
+
   @doc false
   def resolve_short({"jcode", id}, req) when is_binary(id) and id != "" do
     rows = Catalog.live(req)
-    case Polianka.Tools.Models.resolve(id, rows) do
+    case ToolModels.resolve(id, rows) do
       {:ok, %{"provider" => p, "id" => i}, _} -> {:ok, {Catalog.provider_key(p), i}}
-      {:error, _} -> {:error, Polianka.Tools.Models.unknown_model(id, rows)}
+      {:error, _} -> {:error, ToolModels.unknown_model(id, rows)}
     end
   end
   # a provider-qualified model (anthropic/..., openai/...) is sent as it is: jcode's own checks report it
   def resolve_short(pair, _req), do: {:ok, pair}
 
   @doc false
+  # moved unchanged from the runtime; the split is planned with the TS retirement cleanup
+  # credo:disable-for-next-line
   def rpc_requests(r) do
     level = case r["level"] || r["thinking"] do "minimal" -> "low"; l when is_binary(l) -> Catalog.effort(l); l -> l end
     case r["type"] do

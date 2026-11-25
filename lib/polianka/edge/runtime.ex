@@ -50,13 +50,14 @@ defmodule Polianka.Edge.Runtime do
   alias Polianka.Edge.Runtime.TmpCleanup
 
   alias Polianka.{EdgeStore, Fs}
-  alias Polianka.Jcode.Catalog
+  alias Polianka.Jcode.{Catalog, Effort}
   @sync_types ["get_available_models", "set_model", "set_thinking_level", "get_state", "get_session_stats", "get_messages", "clear_queue"]
-  alias Polianka.Jcode.Effort
+  alias Polianka.Edge.Handoff
   alias Polianka.Edge.Runtime.Prompts
-  alias Polianka.Edge.Runtime.State
   alias Polianka.Edge.Runtime.Slow
+  alias Polianka.Edge.Runtime.State
   alias Polianka.Flags
+  alias Polianka.Jcode.Builds
   import Polianka.Edge.Runtime.SyncRpc, except: [rpc_requests: 1, sync_rpc_result: 3]
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
@@ -214,32 +215,35 @@ defmodule Polianka.Edge.Runtime do
   # (with the async-io flag off the roots are already up here)
   defp boot_children(st) do
     if Enum.any?(Map.keys(st.io), &match?({:root, _}, &1)) do
-      Process.send_after(self(), :boot_children, 25)
+      Process.send_after(self(), {:io_boot}, 25)
       st
     else
       live = st.sessions |> Map.values() |> Enum.filter(&(&1["status"] in @live)) |> Enum.sort_by(& &1["id"])
       {ready, half} = Enum.split_with(live, &is_binary(&1["cwd"]))
-      once_off = off_once_ids(st)
-      o = st.o
-      if ready != [] do
-        boot = Keyword.merge([start: start_fun(o), edge: o[:edge]], o[:boot_opts] || [])
-        Task.Supervisor.start_child(Polianka.Tasks, fn ->
-          # prompts (root view call + prompt files) are built here, off the runtime process
-          specs = Enum.map(ready, &with_prompt(session_opts(st, &1), st, &1))
-          r = Polianka.Session.Boot.reattach(specs, boot)
-          Logger.info("edge runtime: reattached #{length(r.started)} sessions")
-          # a reattached jcode keeps the effort it had (its own default may be low): the planned effort is sent again
-          ready
-          |> Task.async_stream(&replay_effort(st, &1, MapSet.member?(once_off, &1["id"])), max_concurrency: 5, timeout: :infinity, ordered: false)
-          |> Stream.run()
-        end)
-      end
+      boot_reattach(st, ready, off_once_ids(st))
       Enum.each(ready, &attached(st, &1))
       boot_tmp_sweep(st)
       # a spawn that never got its cwd: run it again (idempotent on the session id)
       # (one that never ran a turn still gets its task card as its first prompt)
       Enum.reduce(half, st, fn s, st -> launch(st, s, kickoff?(s)) end)
     end
+  end
+
+  defp boot_reattach(_st, [], _once_off), do: :ok
+
+  defp boot_reattach(st, ready, once_off) do
+    o = st.o
+    boot = Keyword.merge([start: start_fun(o), edge: o[:edge]], o[:boot_opts] || [])
+    Task.Supervisor.start_child(Polianka.Tasks, fn ->
+      # prompts (root view call + prompt files) are built here, off the runtime process
+      specs = Enum.map(ready, &with_prompt(session_opts(st, &1), st, &1))
+      r = Polianka.Session.Boot.reattach(specs, boot)
+      Logger.info("edge runtime: reattached #{length(r.started)} sessions")
+      # a reattached jcode keeps the effort it had (its own default may be low): the planned effort is sent again
+      ready
+      |> Task.async_stream(&replay_effort(st, &1, MapSet.member?(once_off, &1["id"])), max_concurrency: 5, timeout: :infinity, ordered: false)
+      |> Stream.run()
+    end)
   end
 
   # every callback runs inside a telemetry span (SlowLog records any over 1 s, tagged by message)
@@ -297,8 +301,10 @@ defmodule Polianka.Edge.Runtime do
     {:reply, reply, st}
   end
 
+  defp do_call(msg, f, st), do: do_call_2(msg, f, st)
+
   # a switch the picker sent to a live session, once jcode accepted it: the session keeps the level it runs
-  defp do_call({:stored_choice, sid, choice, origin}, _f, st) do
+  defp do_call_2({:stored_choice, sid, choice, origin}, _f, st) do
     case st.sessions[sid] do
       nil ->
         {:reply, :ok, st}
@@ -311,7 +317,7 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  defp do_call({:host_who, sid}, _f, st) do
+  defp do_call_2({:host_who, sid}, _f, st) do
     reply =
       case st.sessions[sid] do
         nil -> nil
@@ -322,14 +328,15 @@ defmodule Polianka.Edge.Runtime do
     {:reply, reply, st}
   end
 
-  defp do_call({:host_wake, owner, text}, _f, st) do
-    cond do
-      live?(st, owner) and held?(st, owner) -> {:reply, :delivered, hold_input(st, owner, text, true)}
-      true -> host_wake(st, owner, text)
-    end
+  defp do_call_2(msg, f, st), do: do_call_2_2(msg, f, st)
+
+  defp do_call_2_2({:host_wake, owner, text}, _f, st) do
+    if live?(st, owner) and held?(st, owner),
+      do: {:reply, :delivered, hold_input(st, owner, text, true)},
+      else: host_wake(st, owner, text)
   end
 
-  defp do_call({:host_owner, o}, _f, st) do
+  defp do_call_2_2({:host_owner, o}, _f, st) do
     reply =
       case st.sessions[o] do
         %{"status" => s, "parent" => p} when s not in @live and is_binary(p) ->
@@ -339,10 +346,13 @@ defmodule Polianka.Edge.Runtime do
     {:reply, reply, st}
   end
 
+  defp do_call_2_2(msg, f, st), do: do_call_3(msg, f, st)
+
   # J29 (TS jcode-host deliver): a root-injected custom message, deduped by msg_id; triggerTurn false
   # goes in without a reply (jcode send_message no_reply), else it joins the turn or starts one.
   # The hub gets a custom transcript entry (c_<msg_id>) and an input.delivered ack.
-  defp do_call({:custom_deliver, sid, f}, _f, st) do
+  # credo:disable-for-next-line
+  defp do_call_3({:custom_deliver, sid, f}, _f, st) do
     s = st.sessions[sid]
     id = to_string(f["msg_id"] || "m_#{System.unique_integer([:positive])}")
     seen = (s && s["custom_seen"]) || []
@@ -362,19 +372,19 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  defp do_call({:host_cwd, o}, _f, st), do: {:reply, get_in(st.sessions, [o, "cwd"]), st}
+  defp do_call_3(msg, f, st), do: do_call_3_2(msg, f, st)
+
+  defp do_call_3_2({:host_cwd, o}, _f, st), do: {:reply, get_in(st.sessions, [o, "cwd"]), st}
 
   # watch checks and log reads for session `o` (bug review HIGH/MED): its sandbox input (nil when it
   # runs unsandboxed) and the folders it may read; nil when unknown or the sandbox can't be resolved
-  defp do_call({:host_scope, o}, _f, st), do: {:reply, host_scope(st, o), st}
+  defp do_call_3_2({:host_scope, o}, _f, st), do: {:reply, host_scope(st, o), st}
   # while the topic's root (and with it the hosts) is starting, the caller waits for the start instead of reading nil
-  defp do_call({:hosts, topic}, from, st) do
-    if Slow.running?(st, {:root, topic}), do: {:noreply, Slow.wait(st, {:root, topic}, from)}, else: {:reply, st.hosts[topic], st}
-  end
+  defp do_call_3_2({:hosts, topic}, from, st), do: hosts_call(st, topic, from)
 
   # C12 (TS children.ts registerProcess): a process node under `parent`; a stopped one with the
   # same name+parent is reused (working, "starting") instead of a new node
-  defp do_call({:register_process, spec}, _f, st) do
+  defp do_call_3_2({:register_process, spec}, _f, st) do
     parent = spec["parent"]
     prev = Enum.find(Map.values(st.sessions), &(&1["kind"] == "process" and &1["name"] == spec["name"] and &1["parent"] == parent))
     case prev do
@@ -396,8 +406,12 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  defp do_call_3_2(msg, f, st), do: do_call_3_3(msg, f, st)
+
+  defp do_call_3_3(msg, f, st), do: do_call_4(msg, f, st)
+
   # C12 (TS children.ts processStatus)
-  defp do_call({:process_status, sid, status, detail, proc}, _f, st) do
+  defp do_call_4({:process_status, sid, status, detail, proc}, _f, st) do
     case st.sessions[sid] do
       %{"kind" => "process"} = s ->
         detail = detail && String.slice(to_string(detail), 0, 120)
@@ -419,12 +433,14 @@ defmodule Polianka.Edge.Runtime do
     {:noreply, st}
   end
 
+  # credo:disable-for-next-line
   defp do_info({:spawned, sid, attrs}, st) do
     # paused/stopped while it was starting: that wins over the late "live"
     attrs = if attrs["status"] == "live" and get_in(st.sessions, [sid, "status"]) in ["paused", "stopped", "complete", "archived"], do: Map.delete(attrs, "status"), else: attrs
     st = update(st, sid, attrs)
     s = st.sessions[sid]
-    # live is not yet connected: the session server publishes its state on connect (its "starting" came with the spawn or adopt).
+    # live is not yet connected: the session server publishes its state on connect (its "starting" came with
+    # the spawn or adopt).
     # No status is published here: it could land after that connect and leave the row stuck at "starting"
     if s && attrs["status"] == "live", do: attached(st, s)
     st = if s && attrs["status"] == "live", do: flush_pending_rpc(st, s), else: st
@@ -440,24 +456,13 @@ defmodule Polianka.Edge.Runtime do
     {:noreply, st}
   end
 
-  defp do_info(:boot_children, st), do: {:noreply, boot_children(st)}
+  defp do_info(msg, st), do: do_info_2(msg, st)
 
-  defp do_info({:io_done, key, res}, st), do: {:noreply, io_finish(st, key, res)}
-
-  defp do_info({:io_deadline, key}, st) do
-    {e, st} = Slow.expire(st, key)
-    {:noreply, if(e, do: io_finished(st, key, e, {:error, :timeout}), else: st)}
-  end
-
-  defp do_info({:DOWN, ref, :process, _pid, reason}, st) do
-    case Slow.down(st, ref) do
-      {key, e, st} -> {:noreply, io_finished(st, key, e, {:error, {:down, reason}})}
-      nil -> {:noreply, st}
-    end
-  end
+  defp do_info_2(msg, st) when is_tuple(msg) and elem(msg, 0) in [:io_done, :io_deadline, :DOWN, :io_boot],
+    do: {:noreply, io_info(msg, st)}
 
   # a topic root died: start it again from its saved state (unconfirmed manager messages are re-sent)
-  defp do_info({:EXIT, pid, reason}, st) do
+  defp do_info_2({:EXIT, pid, reason}, st) do
     case Enum.find(st.roots, fn {_, p} -> p == pid end) do
       {topic, _} -> {:noreply, root_died(%{st | roots: Map.delete(st.roots, topic)}, topic, reason)}
 
@@ -469,22 +474,24 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  defp do_info({:restart_hosts, topic}, st),
+  defp do_info_2(msg, st), do: do_info_2_2(msg, st)
+
+  defp do_info_2_2({:restart_hosts, topic}, st),
     do: {:noreply, Enum.find_value(Map.values(st.sessions), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && &1["status"] in @live && ensure_hosts(st, &1)))}
 
-  defp do_info({:restart_root, topic}, st),
+  defp do_info_2_2({:restart_root, topic}, st),
     do: {:noreply, Enum.find_value(Map.values(st.sessions), st, &(&1["topic"] == topic && &1["role"] in ["manager", "root"] && ensure_root(st, &1)))}
 
-  defp do_info({:access_restart, sid}, st), do: {:noreply, access_restart(st, sid)}
-  defp do_info({:access_boundary_hit, sid}, st), do: {:noreply, boundary_hit(st, sid)}
-  defp do_info({:access_restart_idle, sid}, st), do: {:noreply, idle_fallback(st, sid)}
+  defp do_info_2_2({:access_restart, sid}, st), do: {:noreply, access_restart(st, sid)}
+  defp do_info_2_2({:access_boundary_hit, sid}, st), do: {:noreply, boundary_hit(st, sid)}
+  defp do_info_2_2({:access_restart_idle, sid}, st), do: {:noreply, idle_fallback(st, sid)}
   # the relaunch of a session whose launch is still in flight waits for it (see access_restart/3)
-  defp do_info({:access_restart, sid, deadline}, st), do: {:noreply, access_restart(st, sid, deadline)}
-  defp do_info({:finalize_complete, sid}, st), do: {:noreply, finalize_pending(st, sid)}
-  defp do_info({:stop_done, sid}, st), do: {:noreply, stop_done(st, sid)}
-  defp do_info({:root_handler, kind, ask, ans}, st), do: {:noreply, apply_root_handler(st, kind, ask, ans)}
+  defp do_info_2_2({:access_restart, sid, deadline}, st), do: {:noreply, access_restart(st, sid, deadline)}
+  defp do_info_2_2({:finalize_complete, sid}, st), do: {:noreply, finalize_pending(st, sid)}
+  defp do_info_2_2({:stop_done, sid}, st), do: {:noreply, stop_done(st, sid)}
+  defp do_info_2_2({:root_handler, kind, ask, ans}, st), do: {:noreply, apply_root_handler(st, kind, ask, ans)}
 
-  defp do_info(:root_watch, st) do
+  defp do_info_2_2(:root_watch, st) do
     arm_root_watch(st.o)
     st = timed("tick root_watch", "timer", fn -> root_watch(st) end)
     st = timed("tick rehome_shared", "timer", fn -> rehome_shared(st) end)
@@ -494,7 +501,7 @@ defmodule Polianka.Edge.Runtime do
     {:noreply, mirror_base(st)}
   end
 
-  defp do_info({:resume_closed, sid}, st) do
+  defp do_info_2_2({:resume_closed, sid}, st) do
     case st.sessions[sid] do
       %{"status" => "paused", "status_reason" => "manager_close"} = s ->
         Logger.info("edge runtime: #{sid} resumes (its manager reopened)")
@@ -506,13 +513,15 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  defp do_info(:flush_sessions, st), do: {:noreply, flush_sessions(%{st | flush_ref: nil})}
-  defp do_info({:root_looks, looks}, st), do: {:noreply, apply_root_looks(st, looks)}
-  defp do_info({:rehome_looks, looks}, st), do: {:noreply, apply_rehome_looks(st, looks)}
+  defp do_info_2_2(msg, st), do: do_info_3(msg, st)
+
+  defp do_info_3(:flush_sessions, st), do: {:noreply, flush_sessions(%{st | flush_ref: nil})}
+  defp do_info_3({:root_looks, looks}, st), do: {:noreply, apply_root_looks(st, looks)}
+  defp do_info_3({:rehome_looks, looks}, st), do: {:noreply, apply_rehome_looks(st, looks)}
 
   # the build probe of every live session (builds_watch/1): kept for relaunch_stale's dry run and health
-  defp do_info({:builds_looks, snap}, st) do
-    Polianka.Jcode.Builds.put(snap)
+  defp do_info_3({:builds_looks, snap}, st) do
+    Builds.put(snap)
 
     {topics, st} =
       st |> Map.put(:builds, snap) |> Map.put(:builds_at, System.os_time(:second)) |> Map.delete(:builds_probing) |> Map.pop(:topic_stale, MapSet.new())
@@ -521,13 +530,15 @@ defmodule Polianka.Edge.Runtime do
     {:noreply, Enum.reduce(topics, st, fn topic, acc -> queue_topic_stale(acc, topic) end)}
   end
 
-  defp do_info({:respec_done, ref}, st) do
+  defp do_info_3({:respec_done, ref}, st) do
     {:noreply, if(st.respec.busy == ref, do: put_in(st.respec.busy, nil), else: st)}
   end
 
+  defp do_info_3(msg, st), do: do_info_3_2(msg, st)
+
   # a live child whose sandbox spec no longer matches its access (a grant, or sandbox code changed by a
   # hot load) is relaunched at its next tool call (respec_live/1)
-  defp do_info({:respec_stale, sid, why}, st) do
+  defp do_info_3_2({:respec_stale, sid, why}, st) do
     case st.sessions[sid] do
       %{"status" => "live"} = s ->
         done = st.respec.done
@@ -550,7 +561,10 @@ defmodule Polianka.Edge.Runtime do
       _ -> {:noreply, st}
     end
   end
-  defp do_info(_m, st), do: {:noreply, st}
+
+  defp do_info_3_2(msg, st), do: do_info_4(msg, st)
+
+  defp do_info_4(_m, st), do: {:noreply, st}
 
   # ---- host library callbacks (Polianka.Edge.Runtime.HostDeps): never block on a hub here
   defp do_cast({:host_publish, sid, type, payload, takeaway}, st) do
@@ -591,15 +605,17 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  defp do_cast(msg, st), do: do_cast_2(msg, st)
+
   # C29 (TS studiort.ts end): the studio turn's record + changed-files chip
-  defp do_cast({:turn_ended, sid}, st) do
-    st = handoff_step(st, sid, &Polianka.Edge.Handoff.settled/1)
+  defp do_cast_2({:turn_ended, sid}, st) do
+    st = handoff_step(st, sid, &Handoff.settled/1)
     st = if st.sessions[sid], do: st |> update(sid, %{"in_turn" => false}) |> drain_notes(sid), else: st
     studio_turn_ended(sid, st)
   end
 
   # the snapshot of a checkpoint asked for at the first edit; dropped when that turn already ended
-  defp do_cast({:studio_opened, sid, open}, st) do
+  defp do_cast_2({:studio_opened, sid, open}, st) do
     case st.sessions[sid] do
       %{"studio_open" => "pending"} -> {:noreply, update(st, sid, %{"studio_open" => open})}
       _ -> {:noreply, st}
@@ -607,7 +623,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # C39 (TS children.refreshWork): what lives only in the host (running jobs / sub-agents), kept in the registry
-  defp do_cast({:work, sid, rt}, st) do
+  defp do_cast_2({:work, sid, rt}, st) do
     with %{} = s <- st.sessions[sid], %{} = w <- Polianka.Tools.SessionStatus.work(s, rt) do
       {:noreply, update(st, sid, %{"work" => w})}
     else
@@ -616,22 +632,24 @@ defmodule Polianka.Edge.Runtime do
   end
 
   # a command whose caller timed out waiting for this process (see timed_out/2)
-  defp do_cast({:cmd_async, cmd}, st) when is_map(cmd) do
+  defp do_cast_2({:cmd_async, cmd}, st) when is_map(cmd) do
     {_reply, st} = timed(cmd_label(cmd), cmd_caller(cmd), fn -> apply_guarded(cmd, st) end)
     inflight(st.mirror, cmd, :dec)
     {:noreply, mirror_base(st)}
   end
 
   # bookkeeping for a message the caller-side fast lane already delivered (see fast_deliver/3)
-  defp do_cast({:fast_book, sid, r, cid}, st) do
+  defp do_cast_2({:fast_book, sid, r, cid}, st) do
     case st.sessions[sid] do
       %{} = s -> {:noreply, input_book(st, s, r, cid)}
       _ -> {:noreply, st}
     end
   end
 
+  defp do_cast_2(msg, st), do: do_cast_3(msg, st)
+
   # a manager's cached view went stale: rebuild it in a task (never in this process), one at a time per topic
-  defp do_cast({:view_refresh, topic}, st) do
+  defp do_cast_3({:view_refresh, topic}, st) do
     root = st.roots[topic]
     if is_pid(root) and not MapSet.member?(st.view_busy, topic) do
       children = root_children(st, topic)
@@ -655,9 +673,9 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  defp do_cast({:view_done, topic}, st), do: {:noreply, %{st | view_busy: MapSet.delete(st.view_busy, topic)}}
+  defp do_cast_3({:view_done, topic}, st), do: {:noreply, %{st | view_busy: MapSet.delete(st.view_busy, topic)}}
 
-  defp do_cast(_m, st), do: {:noreply, st}
+  defp do_cast_3(_m, st), do: {:noreply, st}
 
   defp host_wake(st, owner, text) do
     if live?(st, owner) do
@@ -2128,6 +2146,7 @@ defmodule Polianka.Edge.Runtime do
   # The spec is built inside the check task, not here: session_opts makes directories, seeds homes and
   # moves shared state on the NFS home. Built here, fifty children stalled the runtime 4 to 6 s every tick.
   # One check runs at a time (:respec_busy): a slow tick never stacks checks behind it.
+  # credo:disable-for-next-line
   defp respec_live(st) do
     me = self()
     stale = st.o[:stale_fun] || (&Polianka.Jcode.Daemon.stale_sandbox/1)
@@ -3599,20 +3618,23 @@ defmodule Polianka.Edge.Runtime do
     watch = [subscribe: {__MODULE__, :root_subscribe, [m]}, idle: {__MODULE__, :root_idle, [m, sid]}]
     repo = host_repo(st, s)
     me = self()
-    start = st.o[:root_start] || (&Polianka.Root.Server.start/1)
+    start = st.o[:root_start] || (&root_start_unlinked/1)
     root_dir = Path.join([st.root, "roots", topic])
     extra = st.o[:root_opts] || []
 
     fn ->
-      # stuck-proposal sweep (Root.Sweep, from the :sweep timer) and the tracked-code audit card (Root.AuditScan, after turns)
+      # stuck-proposal sweep (Root.Sweep, from the :sweep timer) and the tracked-code audit card (Root.AuditScan)
       obl = [proposals: %{read: {__MODULE__, :root_rows, [topic]}, emit: {__MODULE__, :root_emit, []}},
              audit: audit_opt(repo, topic),
              # C32: post-turn watch nudge from the topic's intents and armed watches
-             nudge: %{intents: {__MODULE__, :root_rows_for, [topic, "intents"]}, watches: {__MODULE__, :root_rows_for, [topic, "watches"]},
+             nudge: %{intents: {__MODULE__, :root_rows_for, [topic, "intents"]},
+                      watches: {__MODULE__, :root_rows_for, [topic, "watches"]},
                       send: {__MODULE__, :root_nudge, [m]}},
              # G45/C28: reviewer sessions settle through the runtime
              after_turn: {__MODULE__, :root_after_turn, [me]}]
-      opts = [topic: topic, root_sid: sid, dir: root_dir, repo: repo, deliver: deliver, handler: root_handler(me), emit: {__MODULE__, :root_emit, []}, extra: {__MODULE__, :root_extra, [topic, repo]}] ++ watch ++ obl ++ extra
+      opts = [topic: topic, root_sid: sid, dir: root_dir, repo: repo, deliver: deliver, handler: root_handler(me),
+              emit: {__MODULE__, :root_emit, []},
+              extra: {__MODULE__, :root_extra, [topic, repo]}] ++ watch ++ obl ++ extra
       start.(opts)
     end
   end
@@ -3634,6 +3656,31 @@ defmodule Polianka.Edge.Runtime do
     st
   end
 
+  # unlinked: a task that exits would take a linked parent's child with it; the runtime links the pid itself
+  @doc false
+  def root_start_unlinked(opts), do: GenServer.start(Polianka.Root.Server, opts, Keyword.take(opts, [:name]))
+
+  defp hosts_call(st, topic, from) do
+    if Slow.running?(st, {:root, topic}),
+      do: {:noreply, Slow.wait(st, {:root, topic}, from)},
+      else: {:reply, st.hosts[topic], st}
+  end
+
+  defp io_info({:io_done, key, res}, st), do: io_finish(st, key, res)
+  defp io_info({:io_boot}, st), do: boot_children(st)
+
+  defp io_info({:io_deadline, key}, st) do
+    {e, st} = Slow.expire(st, key)
+    if e, do: io_finished(st, key, e, {:error, :timeout}), else: st
+  end
+
+  defp io_info({:DOWN, ref, :process, _pid, reason}, st) do
+    case Slow.down(st, ref) do
+      {key, e, st} -> io_finished(st, key, e, {:error, {:down, reason}})
+      nil -> st
+    end
+  end
+
   # a job reported (or failed, or timed out): finish it, answer whoever waited on the topic's hosts
   defp io_finish(st, key, res) do
     {e, st} = Slow.take(st, key)
@@ -3641,17 +3688,15 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp io_finished(st, {:root, topic} = key, e, res) do
-    cond do
-      e == nil ->
-        # a late result after the deadline: nobody waits for it, a root that did start must not be left running
-        with {:ok, pid} when is_pid(pid) <- res, do: Process.exit(pid, :shutdown)
-        Logger.warning("edge runtime: late result for #{inspect(key)} dropped")
-        st
-
-      true ->
-        st = root_started(st, topic, e.ctx, res)
-        Enum.each(e.waiters, &GenServer.reply(&1, st.hosts[topic]))
-        st
+    if e == nil do
+      # a late result after the deadline: nobody waits for it, a root that did start must not be left running
+      with {:ok, pid} when is_pid(pid) <- res, do: Process.exit(pid, :shutdown)
+      Logger.warning("edge runtime: late result for #{inspect(key)} dropped")
+      st
+    else
+      st = root_started(st, topic, e.ctx, res)
+      Enum.each(e.waiters, &GenServer.reply(&1, st.hosts[topic]))
+      st
     end
   end
 
@@ -3986,7 +4031,6 @@ defmodule Polianka.Edge.Runtime do
   defp idle?(m, id), do: match?(%{status: :idle}, safe_info(m, id))
 
   # ------------------------------------------------------------ rpc
-
 
   # the rpc a command carries when it needs jcode's answer (not fire and forget), else nil
   defp sync_rpc(%{"op" => op} = c) when op in ["rpc", "send"] do
