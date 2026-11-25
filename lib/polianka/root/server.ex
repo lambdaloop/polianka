@@ -90,7 +90,7 @@ defmodule Polianka.Root.Server do
   """
   def turn_ended(s, sid, t), do: GenServer.call(s, {:turn_ended, sid, t}, @call_ms)
   @doc "`sid` started a turn some other way: drop its pending auto-resume (keep the failure count)."
-  def turn_started(s, sid), do: GenServer.call(s, {:turn_started, sid}, @call_ms)
+  def turn_started(s, sid), do: GenServer.cast(s, {:turn_started, sid})
   @doc "A child report (`session name reason takeaway next retrying`): queue a wake when it needs the manager, else drop the earlier one."
   def report(s, r), do: GenServer.call(s, {:report, r}, @call_ms)
   @doc "An action outcome (`id name status summary`) for the manager (coalesced)."
@@ -199,13 +199,7 @@ defmodule Polianka.Root.Server do
     {:reply, plan, st |> save() |> arm_resume()}
   end
 
-  def handle_call({:turn_started, sid}, _f, st) do
-    st = %{st | resume: AutoResume.started(st.resume, sid)}
-    st = Map.put(st, :runs, Map.put(Map.get(st, :runs) || %{}, sid, {now(st), false}))
-    st = if sid == st.root_sid, do: release(%{st | obl: Obligations.ack_manager(st.obl, now(st))}), else: st
-    st = if sid == st.root_sid and not Map.has_key?(st.timings, "manager_ready"), do: phase(st, "manager_ready"), else: st
-    {:reply, :ok, st |> save() |> arm_resume() |> arm()}
-  end
+  def handle_call({:turn_started, sid}, _f, st), do: {:reply, :ok, do_turn_started(sid, st)}
 
   def handle_call({:report, r}, _f, st) do
     r = Map.new(r, fn {k, v} -> {to_string(k), v} end)
@@ -321,6 +315,18 @@ defmodule Polianka.Root.Server do
     st = save(st)
     _ = Latest.flush(st.wr)
     {:reply, :ok, st}
+  end
+
+  # a session's turn start is a note for the manager: the session never waits for the root to take it
+  @impl true
+  def handle_cast({:turn_started, sid}, st), do: {:noreply, do_turn_started(sid, st)}
+
+  defp do_turn_started(sid, st) do
+    st = %{st | resume: AutoResume.started(st.resume, sid)}
+    st = Map.put(st, :runs, Map.put(Map.get(st, :runs) || %{}, sid, {now(st), false}))
+    st = if sid == st.root_sid, do: release(%{st | obl: Obligations.ack_manager(st.obl, now(st))}), else: st
+    st = if sid == st.root_sid and not Map.has_key?(st.timings, "manager_ready"), do: phase(st, "manager_ready"), else: st
+    st |> save() |> arm_resume() |> arm()
   end
 
   @impl true

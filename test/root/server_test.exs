@@ -434,4 +434,21 @@ defmodule Polianka.Root.ServerTest do
     assert saved(dir)["clean"] == false
     assert Server.clean_reason?({:shutdown, :x})
   end
+
+  test "a session's turn start does not wait for a busy root", %{dir: dir} do
+    s = start(dir, deliver: deliver_to(self()))
+    :sys.suspend(s)
+    t0 = System.monotonic_time(:millisecond)
+    r = try do Server.turn_started(s, "kid1") catch :exit, why -> {:exit, why} end
+    dt = System.monotonic_time(:millisecond) - t0
+    :sys.resume(s)
+    IO.puts("latency root turn_started with a busy root: #{dt} ms")
+
+    assert r == :ok
+    assert dt < 500
+    # the turn start is still recorded once the root catches up
+    assert Map.has_key?(Map.get(:sys.get_state(s), :runs) || %{}, "kid1")
+    GenServer.stop(s)
+  end
+
 end
