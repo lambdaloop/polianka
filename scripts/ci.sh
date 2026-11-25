@@ -11,6 +11,9 @@ mix compile --force --warnings-as-errors
 echo "== state shape gate (@vsn bump when a state struct changes)"
 mix polianka.state_shapes
 
+echo "== xref cycles (new ones only) and unused lock entries"
+scripts/xref_gate.sh
+
 echo "== lint (to_string on ledger values, bare rescue; new findings only)"
 mix polianka.lint
 
