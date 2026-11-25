@@ -431,6 +431,7 @@ defmodule Polianka.Edge.Runtime do
 
   def handle_info(:flush_sessions, st), do: {:noreply, flush_sessions(%{st | flush_ref: nil})}
   def handle_info({:root_looks, looks}, st), do: {:noreply, apply_root_looks(st, looks)}
+  def handle_info({:rehome_looks, looks}, st), do: {:noreply, apply_rehome_looks(st, looks)}
 
   def handle_info({:respec_done, ref}, st) do
     if Process.get(:respec_busy) == ref, do: Process.delete(:respec_busy)
@@ -1961,17 +1962,40 @@ defmodule Polianka.Edge.Runtime do
   # Children of an adopted topic started before 21bd113 still run inside the manager's daemon
   # (the manager's read-only sandbox: no write path, no grant applies). Each root_watch tick moves
   # them to their own home and daemon: restart now (a cut turn is resumed by the relaunch note).
+  # The probe (quick_info per child, up to 250 ms each) runs in a task: inline, booting children were
+  # asked one after another in the runtime (fifty children: 4 to 8 s stalls every tick). The moves are
+  # applied when the looks come back (apply_rehome_looks/2); one probe at a time (:rehome_probing).
   defp rehome_shared(st) do
     m = mod(st)
-    Enum.reduce(Map.values(st.sessions), st, fn s, st ->
-      with true <- s["status"] in @live and s["home"] == nil and s["role"] not in ["manager", "root"],
-           true <- s["access_pending_restart"] != true,
-           shared = shared_runs(st, s),
-           %{run: run} when is_binary(run) <- quick_info(m, s["id"]),
+    cands =
+      for s <- Map.values(st.sessions), s["status"] in @live and s["home"] == nil and s["role"] not in ["manager", "root"],
+          s["access_pending_restart"] != true,
+          do: {s["id"], shared_runs(st, s)}
+    t = System.monotonic_time(:millisecond)
+    if cands == [] or (is_integer(st[:rehome_probing]) and t - st[:rehome_probing] < 30_000) do
+      st
+    else
+      me = self()
+      run(st, fn ->
+        looks = Task.async_stream(cands, fn {id, shared} -> {id, shared, quick_info(m, id)} end,
+                  max_concurrency: 16, timeout: :infinity, ordered: false)
+                |> Enum.flat_map(fn {:ok, l} -> [l]; _ -> [] end)
+        send(me, {:rehome_looks, looks})
+      end)
+      Map.put(st, :rehome_probing, t)
+    end
+  end
+
+  @doc false
+  def apply_rehome_looks(st, looks) do
+    Enum.reduce(looks, Map.put(st, :rehome_probing, nil), fn {id, shared, info}, st ->
+      s = st.sessions[id]
+      with true <- is_map(s) and s["status"] in @live and s["home"] == nil and s["access_pending_restart"] != true,
+           %{run: run} when is_binary(run) <- info,
            true <- Enum.any?(shared, &(Path.expand(run) == Path.expand(&1))) do
-        Logger.warning("edge runtime: #{s["id"]} runs in a shared daemon (#{run}); moving it to its own home and sandbox")
-        st = update(st, s["id"], %{"access_pending_restart" => true, "access_now" => nil, "access_boundary" => nil})
-        restart_when_idle(st, s["id"])
+        Logger.warning("edge runtime: #{id} runs in a shared daemon (#{run}); moving it to its own home and sandbox")
+        st = update(st, id, %{"access_pending_restart" => true, "access_now" => nil, "access_boundary" => nil})
+        restart_when_idle(st, id)
       else
         _ -> st
       end
