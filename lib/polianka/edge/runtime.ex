@@ -2566,9 +2566,27 @@ defmodule Polianka.Edge.Runtime do
     _ -> nil
   end
 
+  # config.toml of a home, read at most once per @config_ttl_ms per file: a spawn runs up to four of these reads
+  # inline in the edge runtime, and on the shared NFS home each one can take 100-200 ms under host load.
+  @config_ttl_ms 5_000
+
+  defp read_config(path) do
+    now = System.monotonic_time(:millisecond)
+
+    case Process.get({:config_text, path}) do
+      {at, text} when now - at < @config_ttl_ms ->
+        text
+
+      _ ->
+        text = File.read(path)
+        Process.put({:config_text, path}, {now, text})
+        text
+    end
+  end
+
   @doc false
   def config_default_effort(home) when is_binary(home) do
-    with {:ok, bin} <- File.read(Path.join(home, "config.toml")),
+    with {:ok, bin} <- read_config(Path.join(home, "config.toml")),
          [e] <- Regex.run(~r/^\s*anthropic_reasoning_effort\s*=\s*"([^"]+)"/m, bin, capture: :all_but_first) do
       e
     else
@@ -2584,7 +2602,7 @@ defmodule Polianka.Edge.Runtime do
 
   @doc false
   def config_default_model(home) when is_binary(home) do
-    with {:ok, bin} <- File.read(Path.join(home, "config.toml")) do
+    with {:ok, bin} <- read_config(Path.join(home, "config.toml")) do
       sec = bin |> String.split(~r/^\s*\[/m) |> Enum.find("", &String.starts_with?(&1, "provider]"))
       m = Regex.run(~r/^\s*default_model\s*=\s*"([^"]+)"/m, sec, capture: :all_but_first)
       pr = Regex.run(~r/^\s*default_provider\s*=\s*"([^"]+)"/m, sec, capture: :all_but_first)

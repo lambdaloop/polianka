@@ -325,6 +325,18 @@ defmodule Polianka.Edge.RuntimeTest do
     assert Runtime.config_default_model(Path.join(c.root, "missing")) == nil
   end
 
+  test "config defaults read each config.toml at most once per 5 s, so a spawn burst does not re-read NFS", c do
+    File.mkdir_p!(c.root)
+    path = Path.join(c.root, "config.toml")
+    File.write!(path, "[provider]\ndefault_model = \"a\"\n")
+    assert Runtime.config_default_model(c.root) == "a"
+    File.write!(path, "[provider]\ndefault_model = \"b\"\n")
+    assert Runtime.config_default_model(c.root) == "a"
+    # an entry older than the 5 s TTL is re-read
+    Process.put({:config_text, path}, {System.monotonic_time(:millisecond) - 6_000, {:ok, File.read!(path)}})
+    assert Runtime.config_default_model(c.root) == "b"
+  end
+
   test "spawn starts the session with role prompt, cwd and topic, then sends the task card", c do
     {_, rt} = start(c)
     assert %{"accepted" => true, "session" => "s1"} = Runtime.handle(rt, spawn_cmd("s1"))
