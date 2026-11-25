@@ -198,6 +198,24 @@ defmodule Polianka.Core.ToolHandler.CheckpointTest do
     assert_receive {:EXIT, ^h, {:checkpoint_unreadable, :timeout}}, 2_000
   end
 
+  test "a full rebuild's checkpoint is written behind the boot, so the first call is not held by it", %{store: store} do
+    seed(store, 1, 40)
+    # every store write takes a second: a write on the boot path would hold the first call that long
+    slow = fn s, k, r, v, t ->
+      Process.sleep(1_000)
+      EventStore.checkpoint_put(s, k, r, v, t)
+    end
+
+    {:ok, h} = ToolHandler.start_link(name: nil, store: store, page: 7, checkpoint_put: slow)
+    {us, r} = :timer.tc(fn -> ToolHandler.last_replay(h) end)
+    IO.puts("[measure] first call after full rebuild: #{div(us, 1000)} ms")
+    assert %{from: :full, events: 40} = r
+    assert us < 500_000
+    # the background write is cancelled by the stop and the shutdown write lands
+    stop(h)
+    assert {_, _} = EventStore.checkpoint_get(store, @key)
+  end
+
   test "transient?/1 tells waiting apart from corruption" do
     assert ToolHandler.transient?({:error, :timeout})
     assert ToolHandler.transient?({:error, {:down, :x}})

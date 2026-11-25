@@ -92,6 +92,7 @@ defmodule Polianka.Core.ToolHandler do
       ckpt_every: Keyword.get(opts, :checkpoint_every, @ckpt_every),
       page: Keyword.get(opts, :page, @page),
       ckpt_get: Keyword.get(opts, :checkpoint_get, &Polianka.EventStore.checkpoint_get/2),
+      ckpt_put: Keyword.get(opts, :checkpoint_put, &Polianka.EventStore.checkpoint_put/5),
       ckpt_deadline: Keyword.get(opts, :checkpoint_deadline_ms, @ckpt_deadline),
       ckpt_backoff: Keyword.get(opts, :checkpoint_backoff_ms, @ckpt_backoff),
       last_replay: nil,
@@ -130,8 +131,9 @@ defmodule Polianka.Core.ToolHandler do
         info = %{from: from, events: n, ms: ms, rowid: st2.rowid}
         Logger.info("tool handler: projection #{if from == :checkpoint, do: "restored from checkpoint + #{n} tail events", else: "rebuilt from #{n} events"} in #{ms} ms")
         st2 = %{st2 | last_replay: info}
-        # a full rebuild is expensive: persist right away so the next boot only replays the tail
-        st2 = if from == :full and n > 0, do: checkpoint(st2), else: st2
+        # a full rebuild is expensive: persist it so the next boot only replays the tail. In the
+        # background: a synchronous write here would hold every call until the store has taken it
+        st2 = if from == :full and n > 0, do: checkpoint(st2, :async), else: st2
         {:noreply, st2}
 
       e ->
@@ -258,10 +260,10 @@ defmodule Polianka.Core.ToolHandler do
 
   defp write_checkpoint(st, term) do
     {:tool_handler_ckpt, v, pver, proj, applied} = term
-    write_checkpoint_bin(st.store, st.rowid, v, pver, :erlang.term_to_binary({proj, applied}))
+    write_checkpoint_bin(st.ckpt_put, st.store, st.rowid, v, pver, :erlang.term_to_binary({proj, applied}))
   end
 
-  defp write_checkpoint_bin(store, rowid, v, pver, bin) do
+  defp write_checkpoint_bin(put, store, rowid, v, pver, bin) do
     chunks = for <<c::binary-size(@chunk) <- bin>>, do: c
     rest = binary_part(bin, length(chunks) * @chunk, byte_size(bin) - length(chunks) * @chunk)
     chunks = if rest == "", do: chunks, else: chunks ++ [rest]
@@ -272,12 +274,12 @@ defmodule Polianka.Core.ToolHandler do
            chunks
            |> Enum.with_index()
            |> Enum.reduce_while(:ok, fn {c, i}, :ok ->
-             case Polianka.EventStore.checkpoint_put(store, chunk_key(i), rowid, c, 30_000) do
+             case put.(store, chunk_key(i), rowid, c, 30_000) do
                {:error, _} = e -> {:halt, e}
                _ -> {:cont, :ok}
              end
            end) do
-      Polianka.EventStore.checkpoint_put(store, @ckpt_key, rowid,
+      put.(store, @ckpt_key, rowid,
         {:tool_handler_ckpt_chunked, v, pver, length(chunks), :crypto.hash(:sha256, bin)}, 30_000)
     end
   end
@@ -342,10 +344,10 @@ defmodule Polianka.Core.ToolHandler do
     end
   end
 
-  defp background_checkpoint(store, page, rowid, proj, applied, v, pver) do
+  defp background_checkpoint(put, store, page, rowid, proj, applied, v, pver) do
     case tail_copy(store, page, rowid, proj, applied, []) do
       {:ok, %{rowid: r, proj: p, applied: a, events: evs}} ->
-        case ok_or_error(write_checkpoint_bin(store, r, v, pver, :erlang.term_to_binary({p, a}))) do
+        case ok_or_error(write_checkpoint_bin(put, store, r, v, pver, :erlang.term_to_binary({p, a}))) do
           :ok -> {:ok, %{rowid: r, events: evs}}
           {:error, _} = e -> e
         end
@@ -427,10 +429,11 @@ defmodule Polianka.Core.ToolHandler do
     proj = st.proj
     page = st.page
     pver = proj_version()
+    put = st.ckpt_put
 
     {pid, _ref} =
       spawn_monitor(fn ->
-        exit({:ckpt_done, safe(fn -> background_checkpoint(store, page, rowid, proj, applied, @ckpt_version, pver) end)})
+        exit({:ckpt_done, safe(fn -> background_checkpoint(put, store, page, rowid, proj, applied, @ckpt_version, pver) end)})
       end)
 
     ms = now_ms() - t0
