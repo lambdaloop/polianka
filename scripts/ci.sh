@@ -14,6 +14,9 @@ mix polianka.state_shapes
 echo "== xref cycles (new ones only) and unused lock entries"
 scripts/xref_gate.sh
 
+echo "== sobelow (findings baselined in .sobelow-skips; any new finding fails)"
+mix sobelow --skip --exit Low
+
 echo "== lint (to_string on ledger values, bare rescue; new findings only)"
 mix polianka.lint
 

@@ -1,0 +1,457 @@
+CI.System: Command Injection via `System` function,lib/polianka/actions/runner.ex:212,7D27E47
+CI.System: Command Injection via `System` function,lib/polianka/adopt/adopt.ex:598,7FA5D83
+CI.System: Command Injection via `System` function,lib/polianka/sandbox/self_test.ex:113,8D6B9
+CI.System: Command Injection via `System` function,lib/polianka_web/uploads/uploads.ex:196,4EB9A97
+Config.CSWH: Cross-Site Websocket Hijacking,lib/polianka_web/endpoint.ex:12,689EA2B
+Config.HTTPS: HTTPS Not Enabled,config/prod.exs:0,2B5C077
+Config.TLSVerify: TLS Certificate Verification Disabled,groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir/dev/worktrees/safety-changes-4/lib/polianka/edge_link/ws.ex:14,159C584
+Crypto.WeakHash: Weak or Inappropriate Hash,lib/polianka/actions/server.ex:931,26B61AC
+Crypto.WeakHash: Weak or Inappropriate Hash,lib/polianka/edge/runtime/host_deps.ex:91,22668FF
+Crypto.WeakHash: Weak or Inappropriate Hash,lib/polianka/root/ledger.ex:226,206B2C5
+Crypto.WeakHash: Weak or Inappropriate Hash,lib/polianka_web/assets.ex:24,22A4F0E
+Crypto.WeakHash: Weak or Inappropriate Hash,lib/polianka_web/pwa_controller.ex:22,65CC3E6
+Crypto.WeakHash: Weak or Inappropriate Hash,lib/polianka_web/static_zip.ex:93,172B1B3
+DOS.BinToAtom: Unsafe atom interpolation,lib/polianka/edge/runtime.ex:4133,3B46EB6
+DOS.BinToAtom: Unsafe atom interpolation,lib/polianka/egress/supervisor.ex:12,2397553
+DOS.ModuleConcat: Atom Creation in Dynamic Module Names,lib/polianka/edge/runtime/hosts.ex:13,585897E
+DOS.ModuleConcat: Atom Creation in Dynamic Module Names,lib/polianka/edge_link/core.ex:117,6E8DDA2
+DOS.ModuleConcat: Atom Creation in Dynamic Module Names,lib/polianka/watches/watches.ex:50,D8BCE6
+DOS.ModuleConcat: Atom Creation in Dynamic Module Names,lib/polianka/watches/watches.ex:51,7405F64
+DOS.ModuleConcat: Atom Creation in Dynamic Module Names,lib/polianka/watches/watches.ex:56,3AFF81
+DOS.ModuleConcat: Atom Creation in Dynamic Module Names,lib/polianka/watches/watches.ex:58,53B7A8A
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka/actions/decl.ex:281,5D039DF
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka/actions/decl.ex:362,432957D
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka/capture/classifier.ex:161,4A201B6
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka/capture/prefilter.ex:30,51E0A1
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka/core/tool_handler/tools.ex:586,7197603
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka/edge/handoff.ex:51,4E436A
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka/subcall/untrusted.ex:35,294ACF3
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka/subcall/untrusted.ex:36,4E47D9F
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka/subcall/untrusted.ex:37,4B5BDFD
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka/subcall/untrusted.ex:38,6417EB9
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka/watches/core.ex:89,420E87
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka/watches/core.ex:281,18A4E3F
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka/watches/core.ex:289,7F65D15
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka/watches/core.ex:577,63B0607
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka/watches/core.ex:706,4B561C9
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka/watches/hub.ex:821,2DFE474
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka/watches/hub.ex:883,3284851
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka_web/actions/access.ex:110,2EED059
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka_web/actions/grants.ex:45,19CFE0B
+DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation,lib/polianka_web/live/topic_live/threads.ex:123,50B51FB
+DOS.StringToAtom: Unsafe `String.to_atom`,lib/polianka/access/table.ex:66,201B0D5
+DOS.StringToAtom: Unsafe `String.to_atom`,lib/polianka/root/settle.ex:18,77F99CB
+DOS.StringToAtom: Unsafe `String.to_atom`,lib/polianka/session/server.ex:247,14E8FD9
+DOS.StringToAtom: Unsafe `String.to_atom`,lib/polianka_web/components/ptable.ex:140,3F32D87
+DOS.StringToAtom: Unsafe `String.to_atom`,lib/polianka_web/components/report_card.ex:89,6C214BE
+DOS.StringToAtom: Unsafe `String.to_atom`,lib/polianka_web/live/session_live/components.ex:647,6DBDA4E
+DOS.StringToAtom: Unsafe `String.to_atom`,lib/polianka_web/live/session_live/notes.ex:153,4B43528
+DOS.StringToAtom: Unsafe `String.to_atom`,lib/polianka_web/read/timeline.ex:158,787F210
+Misc.BinToTerm: Unsafe `binary_to_term`,lib/polianka/core/tool_handler.ex:232,659DB74
+Misc.BinToTerm: Unsafe `binary_to_term`,lib/polianka/event_store/reader.ex:108,15D4494
+Misc.BinToTerm: Unsafe `binary_to_term`,lib/polianka_web/components/sidebar.ex:233,3D105AE
+Misc.BinToTerm: Unsafe `binary_to_term`,lib/polianka_web/live/topic_live/thread_desc.ex:62,4377704
+Misc.BinToTerm: Unsafe `binary_to_term`,lib/polianka_web/live/topic_live/thread_themes.ex:353,2A3645B
+Traversal.FileModule: Directory Traversal in `File.chmod!`,lib/polianka/pi/import.ex:273,3B3A4E
+Traversal.FileModule: Directory Traversal in `File.chmod`,lib/polianka/adopt/adopt.ex:589,79E3D72
+Traversal.FileModule: Directory Traversal in `File.chmod`,lib/polianka/adopt/lock.ex:80,52277D3
+Traversal.FileModule: Directory Traversal in `File.chmod`,lib/polianka/adopt/lock.ex:88,70429F
+Traversal.FileModule: Directory Traversal in `File.chmod`,lib/polianka/egress/listener.ex:67,579E48E
+Traversal.FileModule: Directory Traversal in `File.chmod`,lib/polianka/session/server.ex:240,4796C8C
+Traversal.FileModule: Directory Traversal in `File.chmod`,lib/polianka/session/server.ex:2695,408F431
+Traversal.FileModule: Directory Traversal in `File.chmod`,lib/polianka_web/hub_settings.ex:85,27524F2
+Traversal.FileModule: Directory Traversal in `File.chmod`,lib/polianka_web/hub_settings.ex:88,B23E00
+Traversal.FileModule: Directory Traversal in `File.copy`,lib/polianka/event_store/blob_mirror.ex:109,55C2495
+Traversal.FileModule: Directory Traversal in `File.cp!`,lib/polianka/studio/turns.ex:107,3C4146F
+Traversal.FileModule: Directory Traversal in `File.cp!`,lib/polianka/tools/files.ex:1626,46BB418
+Traversal.FileModule: Directory Traversal in `File.cp!`,lib/polianka/tools/files.ex:1642,2978974
+Traversal.FileModule: Directory Traversal in `File.cp!`,lib/polianka/tools/worktree.ex:637,24F82C3
+Traversal.FileModule: Directory Traversal in `File.cp`,lib/polianka/broker/broker.ex:652,57BD55D
+Traversal.FileModule: Directory Traversal in `File.cp`,lib/polianka/edge/runtime.ex:2510,63F735F
+Traversal.FileModule: Directory Traversal in `File.cp`,lib/polianka/edge/runtime.ex:2523,1030040
+Traversal.FileModule: Directory Traversal in `File.cp`,lib/polianka/jcode/daemon.ex:687,271EF9D
+Traversal.FileModule: Directory Traversal in `File.cp`,lib/polianka_web/hub_settings.ex:59,713B03B
+Traversal.FileModule: Directory Traversal in `File.cp`,lib/polianka_web/hub_settings.ex:87,48ADA32
+Traversal.FileModule: Directory Traversal in `File.ln_s`,lib/polianka/edge/runtime.ex:2509,6C042F0
+Traversal.FileModule: Directory Traversal in `File.ln_s`,lib/polianka/edge/runtime.ex:2511,4436D08
+Traversal.FileModule: Directory Traversal in `File.ln_s`,lib/polianka/jcode/daemon.ex:691,410382E
+Traversal.FileModule: Directory Traversal in `File.ln_s`,lib/polianka/subcall/jcode.ex:93,15340EA
+Traversal.FileModule: Directory Traversal in `File.ln_s`,lib/polianka/tools/worktree.ex:488,BF286
+Traversal.FileModule: Directory Traversal in `File.ln_s`,lib/polianka/tools/worktree.ex:523,6A286C0
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/actions/runner.ex:252,48BD317
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/adopt/lock.ex:75,45578D1
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/adopt/ts_topic.ex:52,703A78E
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/blobs.ex:168,59C5A1F
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/blobs/derive.ex:67,1E7068C
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/blobs/gc.ex:126,366A8BC
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/blobs/gc.ex:158,2725A66
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/blobs/gc.ex:206,67D85FF
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/broker/broker.ex:404,37AF7C8
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/broker/broker.ex:649,7ACE094
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/broker/grants.ex:64,2A19B87
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/build_slots/pool.ex:23,1430FD4
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/build_slots/pool.ex:28,19EA69C
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/build_slots/test_cache.ex:32,4E5D2DC
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/core/link_listener.ex:16,9E968A
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/edge/runtime.ex:175,B0D73E
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/edge/runtime/hosts.ex:38,327A7B5
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/edge_store/edge_store.ex:15,3880B0D
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/edge_store/edge_store.ex:207,2DD3DDC
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/egress/listener.ex:62,678D030
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/event_store/backup.ex:45,22A9CA
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/event_store/event_store.ex:350,645C3C4
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/event_store/segments.ex:80,3CC1E97
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/export_view.ex:226,3039086
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/jcode/daemon.ex:418,A583BB
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/jcode/daemon.ex:574,A4F59C
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/jcode/daemon.ex:576,BF5E54
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/lifecycle/lifecycle.ex:156,2AEC14A
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/lifecycle/lifecycle.ex:200,5F2A3EF
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/lifecycle/lifecycle.ex:298,A315CE
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/pi/import.ex:270,1596CA9
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/project_roots.ex:187,1784B58
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/rollback.ex:51,69002DE
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/root/dev_repo.ex:30,539BEEF
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/root/dev_repo.ex:35,129F465
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/root/dev_repo.ex:69,79738F6
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/root/edge_cmds.ex:127,5C8BC33
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/root/server.ex:134,6075491
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/search/search.ex:111,4396807
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/slow_log.ex:77,2CECB82
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/spike.ex:28,1DFF90B
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/spike.ex:36,5BB5FF2
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/store.ex:30,25BD38F
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/subcall/jcode.ex:86,BDF674
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/tools/files.ex:391,6FC6F5E
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/tools/files.ex:461,6DF9B2D
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/tools/files.ex:592,5C49787
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/tools/files.ex:1351,7EBC8B4
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/tools/files.ex:1617,475E0CA
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/tools/worktree.ex:218,73836AA
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/tools/worktree.ex:341,6526DD9
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/tools/worktree.ex:450,716B769
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/tools/worktree.ex:671,E6AC14
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/tools/worktree.ex:766,256FDFD
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/tools/worktree.ex:1060,5ABA611
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/worktrees/repo.ex:74,71FBEC3
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/worktrees/repo.ex:486,3602262
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka/worktrees/repo.ex:498,207F3B9
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka_web/components/sidebar.ex:218,3911545
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka_web/ext_http/controller.ex:123,614C586
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka_web/ext_http/host_store.ex:241,672672
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka_web/hub_settings.ex:82,55D90CE
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka_web/live/inbox_live/human.ex:37,5835E02
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka_web/live/topic_live/thread_desc.ex:214,32E4F95
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka_web/live/topic_live/thread_themes.ex:340,7D3B672
+Traversal.FileModule: Directory Traversal in `File.mkdir_p!`,lib/polianka_web/uploads/uploads.ex:47,2D52850
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/actions/server.ex:965,1FE00DF
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/blobs.ex:61,5281933
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/blobs.ex:94,733B552
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/blobs.ex:121,6313B6E
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/blobs/derive.ex:75,4021334
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/core/tool_handler/tools.ex:1788,37984
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/edge/runtime.ex:844,6937C4D
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/event_store/blob_mirror.ex:108,5FAB069
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/event_store/fsync.ex:20,4C8FB66
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/event_store/read_pool.ex:201,DF0244
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/health.ex:167,317647F
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/jcode/daemon.ex:109,2EE0AAF
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/jcode/daemon.ex:690,1F73434
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/root/audit_scan.ex:108,3529323
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/sandbox/session.ex:77,2F17224
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/sandbox/session.ex:89,F45CEF
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/tools/worktree.ex:465,70C7CDB
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/tools/worktree.ex:505,47B468B
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/tools/worktree.ex:523,C2C7C9
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/tools/worktree.ex:550,1374028
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/tools/worktree.ex:1084,6F8A458
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`,lib/polianka/watches/runner.ex:27,C55EDE
+Traversal.FileModule: Directory Traversal in `File.mkdir`,lib/polianka/tools/worktree.ex:768,9D89BE
+Traversal.FileModule: Directory Traversal in `File.open!`,lib/polianka/blobs.ex:173,35243D2
+Traversal.FileModule: Directory Traversal in `File.open!`,lib/polianka/blobs.ex:174,757C94D
+Traversal.FileModule: Directory Traversal in `File.open`,lib/polianka/adopt/lock.ex:76,37E6B99
+Traversal.FileModule: Directory Traversal in `File.open`,lib/polianka/blobs/derive.ex:85,286895A
+Traversal.FileModule: Directory Traversal in `File.open`,lib/polianka_web/actions.ex:510,173C93A
+Traversal.FileModule: Directory Traversal in `File.open`,lib/polianka_web/blob_controller.ex:74,2EC0B06
+Traversal.FileModule: Directory Traversal in `File.open`,lib/polianka_web/components/spec_card.ex:79,540EB3B
+Traversal.FileModule: Directory Traversal in `File.read!`,lib/polianka/event_store/segments.ex:124,3AEF60F
+Traversal.FileModule: Directory Traversal in `File.read!`,lib/polianka/lifecycle/lifecycle.ex:160,5FA4435
+Traversal.FileModule: Directory Traversal in `File.read!`,lib/polianka/lifecycle/lifecycle.ex:176,BE8456
+Traversal.FileModule: Directory Traversal in `File.read!`,lib/polianka/lifecycle/lifecycle.ex:205,77C37B0
+Traversal.FileModule: Directory Traversal in `File.read!`,lib/polianka/lifecycle/lifecycle.ex:208,DBCBC
+Traversal.FileModule: Directory Traversal in `File.read!`,lib/polianka/lifecycle/lifecycle.ex:300,41225A2
+Traversal.FileModule: Directory Traversal in `File.read!`,lib/polianka/tools/attachments.ex:68,1A6CBB6
+Traversal.FileModule: Directory Traversal in `File.read!`,lib/polianka/tools/files.ex:623,18FA40
+Traversal.FileModule: Directory Traversal in `File.read!`,lib/polianka/tools/files.ex:909,2A825A
+Traversal.FileModule: Directory Traversal in `File.read!`,lib/polianka/tools/files.ex:916,4F35F9A
+Traversal.FileModule: Directory Traversal in `File.read!`,lib/polianka/tools/files.ex:935,74D72B1
+Traversal.FileModule: Directory Traversal in `File.read!`,lib/polianka/tools/files.ex:940,9181FE
+Traversal.FileModule: Directory Traversal in `File.read!`,lib/polianka/tools/files.ex:1357,3C8998C
+Traversal.FileModule: Directory Traversal in `File.read!`,lib/polianka_web/uploads/uploads.ex:114,32255D
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/access.ex:190,1AE7D43
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/actions/decl.ex:43,75C4FE5
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/actions/runner.ex:111,20D6303
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/actions/server.ex:132,654EA3E
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/actions/server.ex:870,2B09EC7
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/actions/server.ex:996,7F3982C
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/actions/server.ex:1016,7F659BB
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/adopt/adopt.ex:387,267BEFB
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/adopt/adopt.ex:564,297AB1A
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/adopt/ts_topic.ex:105,6A70B75
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/adopt/ts_topic.ex:115,7F00153
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/adopt/ts_topic.ex:128,3B6EB4B
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/adopt/ts_topic.ex:249,7C90A9E
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/adopt/ts_topic.ex:284,1F9412C
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/adopt/ts_topic.ex:292,6D830A9
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/adopt/ts_topic.ex:302,7AA6CC8
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/adopt/ts_topic.ex:317,5928F7F
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/blobs.ex:73,3D7D895
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/blobs/derive.ex:87,220D043
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/blobs/gc.ex:146,520E6D0
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/blobs/gc.ex:195,660924B
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/broker/broker.ex:429,7D0EEED
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/broker/grants.ex:25,633B152
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/build_slots/pool.ex:29,43609BE
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/cli/open.ex:160,6BD224E
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/cli/open.ex:193,33BDA4E
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/core/tool_handler/tools.ex:1286,3D7DBCF
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/core/tool_handler/tools.ex:1770,185F6D6
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/edge/runtime.ex:2589,409EA6B
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/edge/runtime.ex:3030,170428B
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/edge/runtime.ex:3121,2896AF9
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/edge/runtime/prompts.ex:35,708033E
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/edge_store/edge_store.ex:215,53E28AA
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/event_store/event_store.ex:556,1724D1
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/export_view.ex:223,483B970
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/git_lock.ex:82,2C5546B
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/git_lock.ex:143,37A8535
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/health.ex:147,6C686CF
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/import.ex:282,455C4A7
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:41,62126FA
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:127,594B72D
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:154,7874640
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:216,B2411C
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:249,3D84B14
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:261,3F6D5E9
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:262,4335223
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:276,2DA75A6
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:286,EBB200
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:317,577DDB2
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:367,748B875
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:505,C2B3DA
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:568,613495
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:751,41AB34B
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:764,248468D
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:778,45335C5
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:800,4296583
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:864,787F8E9
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jcode/daemon.ex:868,5C121AD
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jobs/sources.ex:18,13DCB7
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jobs/sources.ex:49,1A91975
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jobs/sources.ex:84,616C763
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jobs/sources.ex:99,75D4DB2
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jobs/transcript.ex:20,7561FCE
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/jobs/transcript.ex:22,3326E6D
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/lifecycle/lifecycle.ex:77,8BD95B
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/locality.ex:145,28AE36C
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/pi/import.ex:30,569BB62
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/pi/import.ex:35,31F508C
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/pi/import.ex:66,53DB883
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/pi/sync.ex:24,2774B1A
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/project_roots.ex:198,381E9E3
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/root/dev_repo.ex:54,513CD8
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/root/edge_cmds.ex:95,3880867
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/root/edge_cmds.ex:160,1738380
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/root/prompt_compose.ex:61,59F3A7
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/root/server.ex:850,6AAE46A
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/sandbox/sandbox.ex:41,597B47F
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/session/server.ex:2687,7A7FBAC
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/subcall/jcode.ex:28,1B33A13
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/tools/files.ex:381,596FFF
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/tools/files.ex:468,4C44D6B
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/tools/files.ex:1073,2B2A448
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/tools/files.ex:1107,55952B0
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/tools/files.ex:1411,408A9AE
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/tools/files.ex:1509,676F1E3
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/tools/worktree.ex:205,38B021F
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/tools/worktree.ex:501,25EC079
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka/tools/worktree.ex:752,6266591
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka_web/assets.ex:23,75C576A
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka_web/components/sidebar.ex:232,58BEDE1
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka_web/hub_settings.ex:26,1084225
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka_web/live/inbox_live/human.ex:16,3B1B8B4
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka_web/live/topic_live/thread_desc.ex:54,2D3624A
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka_web/live/topic_live/thread_themes.ex:349,6150882
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka_web/pwa_controller.ex:29,21ACD03
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka_web/pwa_controller.ex:45,398B99D
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka_web/read/pages_b.ex:197,678825C
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka_web/read/pages_b.ex:210,382C71A
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka_web/static_zip.ex:71,2748BA2
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka_web/uploads/uploads.ex:53,5AB2E9C
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka_web/uploads/uploads.ex:96,7FFEA21
+Traversal.FileModule: Directory Traversal in `File.read`,lib/polianka_web/uploads/uploads.ex:143,286534B
+Traversal.FileModule: Directory Traversal in `File.rm!`,lib/polianka/blobs/gc.ex:159,630CC80
+Traversal.FileModule: Directory Traversal in `File.rm!`,lib/polianka/edge/runtime.ex:2491,7AAD447
+Traversal.FileModule: Directory Traversal in `File.rm!`,lib/polianka/lifecycle/lifecycle.ex:210,25F9A74
+Traversal.FileModule: Directory Traversal in `File.rm_rf`,lib/polianka/broker/broker.ex:705,2B06C75
+Traversal.FileModule: Directory Traversal in `File.rm_rf`,lib/polianka/edge/runtime/tmp_cleanup.ex:43,3C1F9F5
+Traversal.FileModule: Directory Traversal in `File.rm_rf`,lib/polianka/jcode/daemon.ex:670,7BAD76E
+Traversal.FileModule: Directory Traversal in `File.rm_rf`,lib/polianka/tools/worktree.ex:411,5C94590
+Traversal.FileModule: Directory Traversal in `File.rm_rf`,lib/polianka/tools/worktree.ex:776,37546F8
+Traversal.FileModule: Directory Traversal in `File.rm_rf`,lib/polianka/tools/worktree.ex:785,2395918
+Traversal.FileModule: Directory Traversal in `File.rm_rf`,lib/polianka/tools/worktree.ex:895,2E51FB7
+Traversal.FileModule: Directory Traversal in `File.rm_rf`,lib/polianka/tools/worktree.ex:1092,6888CCF
+Traversal.FileModule: Directory Traversal in `File.rm_rf`,lib/polianka/worktrees/repo.ex:407,2DC009
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/actions/runner.ex:105,2903940
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/actions/runner.ex:105,2B8D580
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/actions/runner.ex:105,32C9C75
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/adopt/adopt.ex:220,5178FC9
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/adopt/adopt.ex:260,6809EFB
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/adopt/adopt.ex:550,2A317E6
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/adopt/lock.ex:69,2153893
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/blobs.ex:64,B9103F
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/blobs.ex:135,30C91FA
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/blobs.ex:180,584837F
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/blobs/derive.ex:71,302B2D7
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/blobs/gc.ex:131,1359741
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/blobs/gc.ex:136,5E6DD0B
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/blobs/gc.ex:138,7218653
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/blobs/gc.ex:160,6BC3450
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/blobs/gc.ex:170,51DA3A
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/blobs/gc.ex:170,5D10661
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/blobs/gc.ex:186,13F8409
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/build_slots/pool.ex:104,D62C42
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/egress/listener.ex:63,A2ED4B
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/egress/listener.ex:188,780A773
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/event_store/backup.ex:49,43AE882
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/event_store/backup.ex:194,1010FE2
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/event_store/backup.ex:221,1DD173B
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/event_store/blob_mirror.ex:114,361011B
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/event_store/fsync.ex:28,1B2687C
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/event_store/read_pool.ex:217,324BEA1
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/git_lock.ex:173,2C96CC8
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/jcode/daemon.ex:155,7E73217
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/jcode/daemon.ex:437,5DDDDB4
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/jcode/daemon.ex:440,3FA8F87
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/jcode/daemon.ex:841,16BB14D
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/jcode/daemon.ex:890,3879633
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/pi/sync.ex:54,4599FE8
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/root/audit.ex:88,5D0117F
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/sandbox/sandbox.ex:430,4989C6E
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/search/search.ex:143,6C80544
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/session/server.ex:2486,12486A6
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/slow_log.ex:142,D6A1F6
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/slow_log.ex:144,AD6CEB
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/studio/turns.ex:71,13ACE4E
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/studio/turns.ex:116,48E0956
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/subcall/jcode.ex:92,16AB2A0
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/subcall/jcode.ex:110,563E71
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/tools/files.ex:484,1856E7F
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/tools/worktree.ex:473,5CEFE51
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/tools/worktree.ex:478,23188EB
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/tools/worktree.ex:644,2ED33E5
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/tools/worktree.ex:1212,903A9
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/worktrees/repo.ex:315,4815A60
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/worktrees/repo.ex:457,A50EDA
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka/worktrees/repo.ex:526,35C0D31
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka_web/uploads/uploads.ex:115,3454725
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka_web/uploads/uploads.ex:116,18D486
+Traversal.FileModule: Directory Traversal in `File.rm`,lib/polianka_web/uploads/uploads.ex:201,6B0DE9C
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/actions/runner.ex:260,38137FF
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/actions/runner.ex:262,48BE07D
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/adopt/adopt.ex:493,19F323E
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/adopt/ts_topic.ex:55,1388E74
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/blobs/derive.ex:69,17E975E
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/blobs/gc.ex:127,20BDFA2
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/blobs/gc.ex:208,EED9A5
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/core/link_listener.ex:70,336AA48
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/core/link_listener.ex:71,1E24848
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/edge/runtime.ex:2492,65F80B8
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/edge/runtime.ex:2524,1285A8F
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/edge_store/edge_store.ex:209,62230E1
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/export_view.ex:229,48C30E3
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/lifecycle/lifecycle.ex:159,2893443
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/lifecycle/lifecycle.ex:207,6A9B5F5
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/lifecycle/lifecycle.ex:299,32C65FB
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/pi/import.ex:272,6475211
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/root/dev_repo.ex:36,478C1B7
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/root/dev_repo.ex:42,77542A4
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/root/dev_repo.ex:60,668DC7E
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/root/dev_repo.ex:70,14DB3DE
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/root/edge_cmds.ex:128,45B9599
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/spike.ex:37,514565
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/spike.ex:72,7ABE370
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/tools/files.ex:393,1670882
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/tools/files.ex:461,D7EC55
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/tools/files.ex:478,48EA0A6
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/tools/files.ex:593,6EF020F
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/tools/files.ex:937,2BF4981
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/tools/files.ex:1204,24278C7
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/tools/files.ex:1352,3EC3F1E
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/tools/worktree.ex:220,7E48DEF
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/tools/worktree.ex:451,5A8F5E5
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/tools/worktree.ex:672,49583A8
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/tools/worktree.ex:1063,3A9ABC0
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/tools/worktree.ex:1201,35FE88F
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/worktrees/repo.ex:300,1C2C342
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/worktrees/repo.ex:357,399832B
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka/worktrees/repo.ex:375,65D9FD6
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka_web/components/sidebar.ex:219,3945FFD
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka_web/ext_http/controller.ex:124,6C69655
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka_web/ext_http/controller.ex:125,790784B
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka_web/ext_http/controller.ex:127,31983C6
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka_web/hub_settings.ex:84,22FCEFB
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka_web/live/inbox_live/human.ex:39,5153544
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka_web/live/topic_live/thread_desc.ex:216,3D08970
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka_web/live/topic_live/thread_themes.ex:342,294671A
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka_web/uploads/uploads.ex:48,54E98EE
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka_web/uploads/uploads.ex:55,3DA7CEF
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka_web/uploads/uploads.ex:57,4FF4304
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka_web/uploads/uploads.ex:104,3C82C7F
+Traversal.FileModule: Directory Traversal in `File.write!`,lib/polianka_web/uploads/uploads.ex:193,CA1B60
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/actions/server.ex:965,50562ED
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/adopt/adopt.ex:589,410D622
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/adopt/adopt.ex:590,1E85B73
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/adopt/lock.ex:88,16DA0BD
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/adopt/ts_topic.ex:161,7121FEA
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/blobs/derive.ex:76,3CEC2AD
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/blobs/derive.ex:89,2DA421D
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/build_slots/pool.ex:104,6EF932
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/core/tool_handler/tools.ex:1790,441E88E
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/edge/runtime.ex:844,2F1EEAF
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/event_store/event_store.ex:551,5213F6B
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/health.ex:169,28AC855
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/jcode/daemon.ex:143,B43052
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/jcode/daemon.ex:693,7ED81F3
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/jcode/daemon.ex:881,24773ED
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/root/audit_scan.ex:109,5C5DD7B
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/root/edge_cmds.ex:161,5BA00BD
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/slow_log.ex:123,3E1113B
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/tools/worktree.ex:472,1989B02
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/tools/worktree.ex:507,7A53547
+Traversal.FileModule: Directory Traversal in `File.write`,lib/polianka/tools/worktree.ex:769,DCB5B9
+Traversal.SendFile: Directory Traversal in `send_file`,lib/polianka_web/blob_controller.ex:40,3EAA2BB
+Traversal.SendFile: Directory Traversal in `send_file`,lib/polianka_web/blob_controller.ex:45,1AFE0E9
+Traversal.SendFile: Directory Traversal in `send_file`,lib/polianka_web/blob_controller.ex:129,6BCF187
+XSS.ContentType: XSS in `put_resp_content_type`,lib/polianka_web/blob_controller.ex:29,661D1DE
+XSS.ContentType: XSS in `put_resp_content_type`,lib/polianka_web/blob_controller.ex:128,43B25FE
+XSS.ContentType: XSS in `put_resp_content_type`,lib/polianka_web/pwa_controller.ex:46,6226C8
+XSS.ContentType: XSS in `put_resp_content_type`,lib/polianka_web/static_zip.ex:105,7ECB22A
+XSS.HTML: XSS in `html`,lib/polianka_web/login_controller.ex:51,1B9A146
+XSS.HTML: XSS in `html`,lib/polianka_web/pair_controller.ex:52,529F311
+XSS.HTML: XSS in `html`,lib/polianka_web/status_controller.ex:25,501AABB
+XSS.Raw: XSS,lib/polianka_web/components/layouts.ex:57,585BFA4
+XSS.Raw: XSS,lib/polianka_web/components/layouts.ex:58,3F19537
+XSS.Raw: XSS,lib/polianka_web/components/sidebar.ex:659,18B7C22
+XSS.Raw: XSS,lib/polianka_web/live/session_live.ex:1371,3AC0FFB
+XSS.Raw: XSS,lib/polianka_web/live/session_live.ex:1428,7BBB61A
+XSS.SendResp: XSS in `send_resp`,lib/polianka_web/blob_controller.ex:112,61AFF66
+XSS.SendResp: XSS in `send_resp`,lib/polianka_web/full_view_controller.ex:27,2999D50
+XSS.SendResp: XSS in `send_resp`,lib/polianka_web/jobs_controller.ex:10,74A2C6F
+XSS.SendResp: XSS in `send_resp`,lib/polianka_web/pwa_controller.ex:46,5506B48
+XSS.SendResp: XSS in `send_resp`,lib/polianka_web/spec_card_controller.ex:17,7B96236
+XSS.SendResp: XSS in `send_resp`,lib/polianka_web/start_card_controller.ex:18,30BFF8E
+XSS.SendResp: XSS in `send_resp`,lib/polianka_web/static_zip.ex:110,7998B57
+XSS.SendResp: XSS in `send_resp`,lib/polianka_web/table_controller.ex:56,789CF35
+XSS.SendResp: XSS in `send_resp`,lib/polianka_web/tool_card_controller.ex:30,156D0CB
+XSS.SendResp: XSS in `send_resp`,lib/polianka_web/tool_card_controller.ex:33,4FA1210
