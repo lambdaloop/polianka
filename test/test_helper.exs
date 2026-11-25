@@ -1,4 +1,5 @@
-exclude = [:e2e, :slow, :bench, :pending_fix]
+# :replay needs dev/data/replay (a scrubbed copy of live data, see test/replay/replay_test.exs); run with --only replay
+exclude = [:e2e, :slow, :bench, :pending_fix, :replay]
 
 exclude =
   case Polianka.TestSandbox.bwrap_unusable() do
