@@ -56,8 +56,8 @@ defmodule Polianka.CLI do
   # close the folder's topic on purpose: its sessions stop when their turns end, reopening resumes them
   def run(["topic", "close" | rest], _api, cwd, _env) do
     case rest do
-      [] -> Polianka.CLI.Open.close(nil, cwd, Application.get_env(:polianka, :cli_open, []))
-      [slug] -> Polianka.CLI.Open.close(slug, cwd, Application.get_env(:polianka, :cli_open, []))
+      [] -> Polianka.CLI.Open.close(nil, cwd, Polianka.Config.get(:cli_open))
+      [slug] -> Polianka.CLI.Open.close(slug, cwd, Polianka.Config.get(:cli_open))
       _ -> {:error, usage()}
     end
   end
