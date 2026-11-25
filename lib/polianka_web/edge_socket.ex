@@ -41,6 +41,7 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
   @moduledoc "WebSock handler for one `/ws/edge` connection (see PoliankaWeb.EdgeSocket)."
   @behaviour WebSock
   require Logger
+  alias Polianka.Boundary.{EdgeFrame, Parse}
   alias Polianka.EdgeLink.Core
   alias Polianka.Topic.HostAuth
 
@@ -57,8 +58,14 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
   def handle_in({data, opcode: :text}, st) do
     st = %{st | last_rx: now()}
     case JSON.decode(data) do
-      {:ok, %{"t" => t} = f} when is_binary(t) -> frame(t, f, st)
-      _ -> close(4000, "bad_frame", st)
+      {:ok, %{} = raw} ->
+        case Parse.check(:edge_frame, raw, &EdgeFrame.parse/1) do
+          {:ok, %{t: t} = f} -> frame(t, EdgeFrame.to_map(f), st)
+          {:error, _} -> close(4000, "bad_frame", st)
+        end
+
+      _ ->
+        close(4000, "bad_frame", st)
     end
   end
 
