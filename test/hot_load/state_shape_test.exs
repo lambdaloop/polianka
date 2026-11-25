@@ -16,6 +16,9 @@ defmodule Polianka.HotLoad.StateShapeTest do
   # module => why init/1 is not run here (it opens sockets, named tables, sqlite files or
   # needs a live supervision tree); each was audited by reading init/1 and its callers
   @exceptions %{
+    Polianka.Janitor => "daily sweep of var/; state is its option list",
+    Polianka.Drill => "weekly restore drill; state is options and a task {pid, ref}",
+    Polianka.Growth => "6-hourly size sampling; state is options and a task struct",
     Polianka.Health.Alive => "writes <data_dir>/last_alive; state is a path and an interval",
     Polianka.Edge.Runtime => "opens runtime.db, starts the edge tree; state :o holds only atoms/MFA (audited)",
     Polianka.Session.Server => "gen_statem with ports/budget registry; Data holds no funs (audited)",

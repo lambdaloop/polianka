@@ -313,7 +313,7 @@ defmodule Polianka.EventStore.Segments do
     have = dir |> Path.join(day.path) |> read_file() |> MapSet.new(& &1["rowid"])
     MapSet.subset?(ids, have)
   rescue
-    _ -> false
+    _e -> false
   end
 
   @doc "Decode one segment file into raw event maps (rowid, seq, v and payload kept)."
