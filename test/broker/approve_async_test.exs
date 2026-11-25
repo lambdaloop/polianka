@@ -1,0 +1,66 @@
+defmodule Polianka.Broker.ApproveAsyncTest do
+  use ExUnit.Case, async: true
+  import ExUnit.CaptureLog
+  alias Polianka.Broker
+
+  @moduletag :tmp_dir
+
+  defp start(ctx, opts) do
+    name = :"broker_async_#{System.unique_integer([:positive])}"
+
+    base = [
+      name: name,
+      data_dir: Path.join(ctx.tmp_dir, "data"),
+      writable_roots: [ctx.tmp_dir],
+      deliver: fn _s, _r -> :ok end
+    ]
+
+    {:ok, pid} = Broker.start_link(Keyword.merge(base, opts))
+    on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
+    name
+  end
+
+  defp work(ctx) do
+    w = Path.join(ctx.tmp_dir, "work")
+    File.mkdir_p!(w)
+    w
+  end
+
+  test "a slow grant write does not hold up other sessions' broker calls", ctx do
+    me = self()
+
+    b =
+      start(ctx,
+        create_grant: fn _s, _gr ->
+          send(me, :grant_writing)
+          Process.sleep(1_500)
+          :ok
+        end
+      )
+
+    w = work(ctx)
+    {:ask, %{"id" => id}} = Broker.request(b, "s", %{argv: ["true"], cwd: w, class: "publish"})
+    approver = Task.async(fn -> Broker.approve(b, id, "lili", "topic24") end)
+    assert_receive :grant_writing, 1_000
+
+    {us, {:ask, _}} =
+      :timer.tc(fn -> Broker.request(b, "s2", %{argv: ["false"], cwd: w, class: "publish"}) end)
+
+    IO.puts("[measure] broker request during a 1.5 s grant write ms=#{div(us, 1000)}")
+    assert us < 500_000
+    assert {:ok, _} = Task.await(approver, 5_000)
+  end
+
+  test "a failed grant write answers the approval with an error and keeps the ask open", ctx do
+    b = start(ctx, create_grant: fn _s, _gr -> raise "disk full" end)
+    w = work(ctx)
+    {:ask, %{"id" => id}} = Broker.request(b, "s", %{argv: ["true"], cwd: w, class: "publish"})
+
+    capture_log(fn ->
+      assert {:error, {:approve_failed, _}} = Broker.approve(b, id, "lili", "topic24")
+    end)
+
+    assert %{"state" => "asked"} = Broker.get(b, id)
+    assert {:ask, _} = Broker.request(b, "s3", %{argv: ["sh"], cwd: w, class: "publish"})
+  end
+end

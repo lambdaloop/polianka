@@ -40,6 +40,7 @@ defmodule Polianka.Broker do
   @vsn 1
 
   alias Polianka.EventStore.Fsync
+  require Logger
   alias Polianka.Actions.Runner
 
   @classes ~w(publish data_delete jobs upload)
@@ -413,7 +414,8 @@ defmodule Polianka.Broker do
       emit: Keyword.get(opts, :emit, &__MODULE__.ok2/2),
       home: Keyword.get_lazy(opts, :home, &System.user_home!/0),
       recs: %{},
-      tasks: %{}
+      tasks: %{},
+      approving: %{}
     }
 
     {:ok, recover(st)}
@@ -471,24 +473,18 @@ defmodule Polianka.Broker do
   def handle_call({:approve, id, approver}, from, st),
     do: handle_call({:approve, id, approver, "once"}, from, st)
 
-  def handle_call({:approve, id, approver, option}, _from, st) do
+  def handle_call({:approve, id, approver, option}, from, st) do
     case st.recs[id] do
       nil ->
         {:reply, {:error, :not_found}, st}
 
       %{"state" => "asked"} = rec ->
-        option = to_string(option)
-
-        grant =
-          if option in ["topic", "topic24"] do
-            gr = %{class: rec["class"], pattern: grant_key(rec), topic: rec["topic"], ask: id, approver: approver}
-            st.create_grant.(rec["session"], gr)
-            gr
-          end
-
-        st.emit.("broker.approved", %{id: id, session: rec["session"], topic: rec["topic"],
-                                      approver: approver, option: option, grant: grant})
-        {:reply, {:ok, :running}, start_run(st, Map.put(rec, "approver", approver))}
+        if Map.has_key?(st.approving, id) do
+          # a second approve while the first is still writing its grant: same answer as a started run
+          {:reply, {:ok, :running}, st}
+        else
+          {:noreply, approve_async(st, from, rec, approver, to_string(option))}
+        end
 
       %{"state" => "started"} ->
         {:reply, {:ok, :running}, st}
@@ -500,6 +496,9 @@ defmodule Polianka.Broker do
         {:reply, {:ok, Map.put(result(rec), :state, s)}, st}
     end
   end
+
+  def handle_call({:deny, id}, _from, %{approving: approving} = st) when is_map_key(approving, id),
+    do: {:reply, {:error, :approving}, st}
 
   def handle_call({:deny, id}, _from, st) do
     case st.recs[id] do
@@ -553,9 +552,65 @@ defmodule Polianka.Broker do
   @impl true
   def handle_info({:broker_res, id, res}, st), do: finish(st, id, res)
 
-  def handle_info({:DOWN, _ref, :process, _, :normal}, st), do: {:noreply, st}
+  def handle_info({:approve_done, id}, st) do
+    case Map.pop(st.approving, id) do
+      {nil, _} ->
+        {:noreply, st}
+
+      {%{from: from, approver: approver}, approving} ->
+        GenServer.reply(from, {:ok, :running})
+        rec = Map.put(st.recs[id], "approver", approver)
+        {:noreply, start_run(%{st | approving: approving}, rec)}
+    end
+  end
 
   def handle_info({:DOWN, ref, :process, _, reason}, st) do
+    case Enum.find(st.approving, fn {_id, a} -> a.mref == ref end) do
+      {id, %{from: from}} when reason != :normal ->
+        Logger.error("broker approval of #{id} failed: #{inspect(reason)}")
+        GenServer.reply(from, {:error, {:approve_failed, reason}})
+        {:noreply, %{st | approving: Map.delete(st.approving, id)}}
+
+      _ ->
+        run_down(st, ref, reason)
+    end
+  end
+
+  def handle_info(_, st), do: {:noreply, st}
+
+  @impl true
+  def code_change(_old, st, _extra), do: {:ok, st}
+
+  # The grant write and the approval event run in a task, so a slow disk never holds up
+  # every other session's broker calls. The run starts, and the caller is answered, when
+  # the task reports back. The ask stays "asked" until then, so deny is refused meanwhile.
+  defp approve_async(st, from, rec, approver, option) do
+    id = rec["id"]
+    session = rec["session"]
+    create_grant = st.create_grant
+    emit = st.emit
+    parent = self()
+
+    grant =
+      if option in ["topic", "topic24"],
+        do: %{class: rec["class"], pattern: grant_key(rec), topic: rec["topic"], ask: id, approver: approver}
+
+    {_pid, mref} =
+      spawn_monitor(fn ->
+        if grant, do: create_grant.(session, grant)
+
+        emit.("broker.approved", %{id: id, session: session, topic: rec["topic"],
+                                   approver: approver, option: option, grant: grant})
+
+        send(parent, {:approve_done, id})
+      end)
+
+    %{st | approving: Map.put(st.approving, id, %{from: from, approver: approver, mref: mref})}
+  end
+
+  defp run_down(st, _ref, :normal), do: {:noreply, st}
+
+  defp run_down(st, ref, reason) do
     case st.tasks[ref] do
       nil ->
         {:noreply, st}
@@ -564,11 +619,6 @@ defmodule Polianka.Broker do
         finish(st, id, %{exit: nil, output_tail: "runner crashed: #{inspect(reason)}", ms: nil})
     end
   end
-
-  def handle_info(_, st), do: {:noreply, st}
-
-  @impl true
-  def code_change(_old, st, _extra), do: {:ok, st}
 
   # ------------------------------------------------------------------ running
 
