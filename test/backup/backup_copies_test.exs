@@ -12,7 +12,7 @@ defmodule Polianka.EventStore.BackupCopiesTest do
     Backup.parse("core-#{stamp}#{if manual, do: "-manual", else: ""}.db.zst")
   end
 
-  defp start(dir, extra \\ []) do
+  defp start(dir, extra) do
     {:ok, pid} = EventStore.start_link(Keyword.merge([path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000], extra))
     :ok = EventStore.await_ready(pid, 10_000)
     pid
@@ -29,7 +29,9 @@ defmodule Polianka.EventStore.BackupCopiesTest do
 
   test "five same-day copies keep only the newest 2 and that day's pick; older days keep one each" do
     day = fn d, hours -> for h <- hours, do: copy(NaiveDateTime.new!(Date.add(~D[2026-03-20], -d), Time.new!(h, 0, 0))) end
-    all = day.(0, [3, 6, 9, 10, 11]) ++ day.(1, [3, 15]) ++ day.(2, [3]) ++ day.(10, [3, 4]) ++ day.(12, [3]) ++ day.(60, [3])
+    all =
+      day.(0, [3, 6, 9, 10, 11]) ++
+        day.(1, [3, 15]) ++ day.(2, [3]) ++ day.(10, [3, 4]) ++ day.(12, [3]) ++ day.(60, [3])
     keep = Backup.keep(all, @now)
     names = fn d, hs -> for h <- hs, do: "core-#{Calendar.strftime(NaiveDateTime.new!(Date.add(~D[2026-03-20], -d), Time.new!(h, 0, 0)), "%Y%m%d%H%M")}.db.zst" end
     assert Enum.all?(names.(0, [10, 11]), &(&1 in keep))

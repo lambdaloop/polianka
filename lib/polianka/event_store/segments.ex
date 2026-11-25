@@ -21,7 +21,8 @@ defmodule Polianka.EventStore.Segments do
       `compact_days/2` (verified by row count and first/last rowid before the minute files go)
   """
   alias Polianka.EventStore
-  alias Polianka.EventStore.{Sql, Reader}
+  require Logger
+  alias Polianka.EventStore.{Fsync, Reader, Sql}
 
   @max_rows 20_000
 
@@ -70,7 +71,6 @@ defmodule Polianka.EventStore.Segments do
   end
 
   def done(st, other) do
-    require Logger
     n = Map.get(st.seg, :retries, 0)
     delay = min(5_000 * Integer.pow(2, min(n, 10)), 60_000)
     Logger.error("segment export failed (retry #{n + 1} in #{delay} ms): #{inspect(other)}")
@@ -111,7 +111,7 @@ defmodule Polianka.EventStore.Segments do
       end
     end
 
-    case Polianka.EventStore.Fsync.write_atomic(file, EventStore.zstd(body), verify) do
+    case Fsync.write_atomic(file, EventStore.zstd(body), verify) do
       :ok -> {:ok, last, file}
       e -> e
     end
@@ -170,7 +170,9 @@ defmodule Polianka.EventStore.Segments do
     cond do
       upto == nil -> {:error, :no_segments}
       upto <= base_last -> {:ok, %{files: 0, rows: 0, upto: base_last}}
-      true -> export_base_loop(read, dir, base_last, upto, opts[:rows] || @base_rows, %{files: 0, rows: 0, upto: base_last})
+      true ->
+        start = %{files: 0, rows: 0, upto: base_last}
+        export_base_loop(read, dir, base_last, upto, opts[:rows] || @base_rows, start)
     end
   end
 
@@ -219,7 +221,8 @@ defmodule Polianka.EventStore.Segments do
     # overlapping files (a day file beside leftover minute files) are counted once by rowid
     covered = covered_rows(dir, infos)
     uncovered = below - covered
-    %{ok: mismatched == [] and uncovered == 0, files: length(infos), rows: rows, uncovered: uncovered, mismatched: Enum.reverse(mismatched)}
+    %{ok: mismatched == [] and uncovered == 0, files: length(infos), rows: rows, uncovered: uncovered,
+      mismatched: Enum.reverse(mismatched)}
   end
 
   defp covered_rows(dir, infos) do
@@ -259,13 +262,12 @@ defmodule Polianka.EventStore.Segments do
       with {:ok, rows, day} <- merged_day(dir, date, mins, existing),
            :ok <- check_hook(opts, :before_delete) do
         Enum.each(mins, &File.rm(Path.join(dir, &1.path)))
-        Polianka.EventStore.Fsync.sync_dir(dir)
+        Fsync.sync_dir(dir)
         %{res | rows: rows, applied: day != nil}
       else
         _ -> res
       end
     else
-      require Logger
       Logger.info("segment compaction (dry run): would merge #{length(mins)} files of #{date}")
       res
     end
@@ -286,28 +288,31 @@ defmodule Polianka.EventStore.Segments do
     if existing && day_covers?(dir, existing, ids) do
       {:ok, MapSet.size(ids), existing}
     else
-      first = hd(rows)["rowid"]
-      last = List.last(rows)["rowid"]
-      file = Path.join(dir, "day-#{date}-#{first}-#{last}.jsonl.zst")
-      n = length(rows)
-      body = Enum.map(rows, &[JSON.encode!(&1), ?\n])
-
-      verify = fn tmp ->
-        case read_file(tmp) do
-          evs when length(evs) == n ->
-            if hd(evs)["rowid"] == first and List.last(evs)["rowid"] == last, do: :ok, else: {:error, :day_verify_rowids}
-
-          evs ->
-            {:error, {:day_verify_count, length(evs), n}}
-        end
-      end
-
-      case Polianka.EventStore.Fsync.write_atomic(file, EventStore.zstd(body), verify) do
-        :ok -> {:ok, n, %{path: Path.basename(file)}}
-        e -> e
-      end
+      write_day(dir, date, rows)
     end
   end
+
+  defp write_day(dir, date, rows) do
+    first = hd(rows)["rowid"]
+    last = List.last(rows)["rowid"]
+    file = Path.join(dir, "day-#{date}-#{first}-#{last}.jsonl.zst")
+    n = length(rows)
+    body = Enum.map(rows, &[JSON.encode!(&1), ?\n])
+
+    case Fsync.write_atomic(file, EventStore.zstd(body), &verify_day(&1, n, first, last)) do
+      :ok -> {:ok, n, %{path: Path.basename(file)}}
+      e -> e
+    end
+  end
+
+  defp verify_day(tmp, n, first, last) do
+    case read_file(tmp) do
+      evs when length(evs) != n -> {:error, {:day_verify_count, length(evs), n}}
+      evs -> if span(evs) == {first, last}, do: :ok, else: {:error, :day_verify_rowids}
+    end
+  end
+
+  defp span(evs), do: {hd(evs)["rowid"], List.last(evs)["rowid"]}
 
   defp day_covers?(dir, day, ids) do
     have = dir |> Path.join(day.path) |> read_file() |> MapSet.new(& &1["rowid"])

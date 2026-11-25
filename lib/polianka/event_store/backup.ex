@@ -33,7 +33,7 @@ defmodule Polianka.EventStore.Backup do
   require Logger
   alias Exqlite.Sqlite3
   alias Polianka.EventStore
-  alias Polianka.EventStore.Sql
+  alias Polianka.EventStore.{Fsync, Sql}
 
   @rows 2_000
   @chunk 64 * 1_048_576
@@ -56,32 +56,22 @@ defmodule Polianka.EventStore.Backup do
     File.rm(tmp)
     ref = make_ref()
 
-    with :ok <- Sqlite3.execute(st.db, "ATTACH DATABASE '#{String.replace(tmp, "'", "''")}' AS bk"),
-         :ok <- Sqlite3.execute(st.db, "PRAGMA bk.journal_mode=OFF"),
-         :ok <- Sqlite3.execute(st.db, "PRAGMA bk.synchronous=OFF"),
-         :ok <- Enum.reduce_while(Sql.schema("bk"), :ok, fn q, :ok -> step_ok(Sqlite3.execute(st.db, q)) end),
+    with :ok <- attach(st.db, tmp),
          {:ok, max_ev} <- Sql.one(st.db, "SELECT coalesce(max(rowid), 0) FROM main.events"),
          {:ok, max_ent} <- Sql.one(st.db, "SELECT coalesce(max(rowid), 0) FROM main.entities") do
       send(self(), {:backup_step, ref})
-
-      %{
-        st
-        | backup: %{
-            ref: ref,
-            from: from,
-            tmp: tmp,
-            final: final,
-            phase: :events,
-            last: 0,
-            max: max_ev,
-            max_ev: max_ev,
-            max_ent: max_ent,
-            t0: EventStore.now_ms(),
-            steps: 0
-          }
-      }
+      b = %{ref: ref, from: from, tmp: tmp, final: final, phase: :events, last: 0, max: max_ev}
+      %{st | backup: Map.merge(b, %{max_ev: max_ev, max_ent: max_ent, t0: EventStore.now_ms(), steps: 0})}
     else
       e -> fail(st, %{from: from, tmp: tmp}, e)
+    end
+  end
+
+  defp attach(db, tmp) do
+    with :ok <- Sqlite3.execute(db, "ATTACH DATABASE '#{String.replace(tmp, "'", "''")}' AS bk"),
+         :ok <- Sqlite3.execute(db, "PRAGMA bk.journal_mode=OFF"),
+         :ok <- Sqlite3.execute(db, "PRAGMA bk.synchronous=OFF") do
+      Enum.reduce_while(Sql.schema("bk"), :ok, fn q, :ok -> step_ok(Sqlite3.execute(db, q)) end)
     end
   end
 
@@ -166,9 +156,11 @@ defmodule Polianka.EventStore.Backup do
     want = :crypto.hash(:sha256, raw)
     body = for <<c::binary-size(@chunk) <- raw>>, do: EventStore.zstd(c)
     rest = byte_size(raw) - div(byte_size(raw), @chunk) * @chunk
-    tail = if rest > 0, do: [EventStore.zstd(binary_part(raw, byte_size(raw) - rest, rest))], else: []
+    last = binary_part(raw, byte_size(raw) - rest, rest)
+    tail = if rest > 0, do: [EventStore.zstd(last)], else: []
     check = fn tmp -> if sha(tmp) == {:ok, want}, do: :ok, else: {:error, :compressed_mismatch} end
-    Polianka.EventStore.Fsync.write_atomic(dst, body ++ tail ++ if(raw == "", do: [EventStore.zstd("")], else: []), check)
+    empty = if raw == "", do: [EventStore.zstd("")], else: []
+    Fsync.write_atomic(dst, body ++ tail ++ empty, check)
   end
 
   defp sha(zst) do
@@ -224,7 +216,7 @@ defmodule Polianka.EventStore.Backup do
   end
 
   defp verify_db(file, n) do
-    with :ok <- Polianka.EventStore.Fsync.sync_file(file),
+    with :ok <- Fsync.sync_file(file),
          {:ok, db} <- Sqlite3.open(file, mode: :readonly) do
       try do
         with {:ok, "ok"} <- Sql.one(db, "PRAGMA quick_check"),
@@ -245,21 +237,25 @@ defmodule Polianka.EventStore.Backup do
   def verified(%{backup: b} = st, :ok) do
     File.rm(b.tmp)
 
-    with {:ok, %{size: bytes}} <- File.stat(b.final) do
-      ms = EventStore.now_ms() - b.t0
-      prune(Path.dirname(b.final))
-      info = %{file: b.final, bytes: bytes, ms: ms, steps: b.steps + 1, events: b.events, verified: true, tag: if(b.from, do: "manual")}
-      Sql.run(st.db, st.stmts.meta, ["last_backup", JSON.encode!(info)])
-      Polianka.BackupStatus.snapshot(st.name, b.final, bytes)
-      Logger.info("event store backup #{b.final}: #{bytes} bytes, #{b.events} events in #{ms} ms (verified)")
-      if b.from, do: GenServer.reply(b.from, {:ok, info})
-      %{st | backup: nil, backup_retry: 0}
-    else
+    case File.stat(b.final) do
+      {:ok, %{size: bytes}} -> finish(st, b, bytes)
       e -> fail(st, b, e)
     end
   end
 
   def verified(%{backup: b} = st, e), do: fail(st, b, e)
+
+  defp finish(st, b, bytes) do
+    ms = EventStore.now_ms() - b.t0
+    prune(Path.dirname(b.final))
+    tag = if b.from, do: "manual"
+    info = %{file: b.final, bytes: bytes, ms: ms, steps: b.steps + 1, events: b.events, verified: true, tag: tag}
+    Sql.run(st.db, st.stmts.meta, ["last_backup", JSON.encode!(info)])
+    Polianka.BackupStatus.snapshot(st.name, b.final, bytes)
+    Logger.info("event store backup #{b.final}: #{bytes} bytes, #{b.events} events in #{ms} ms (verified)")
+    if b.from, do: GenServer.reply(b.from, {:ok, info})
+    %{st | backup: nil, backup_retry: 0}
+  end
 
   defp fail(st, b, e) do
     Logger.error("event store backup failed: #{inspect(e)}")
@@ -322,9 +318,15 @@ defmodule Polianka.EventStore.Backup do
     newest2 = sorted |> Enum.reject(& &1.manual) |> Enum.take(2)
     days = sorted |> Enum.filter(&(age.(&1) in 0..6)) |> Enum.uniq_by(&NaiveDateTime.to_date(&1.stamp))
     weeks = sorted |> Enum.filter(&(age.(&1) in 7..34)) |> Enum.uniq_by(&div(age.(&1), 7))
-    manual = sorted |> Enum.filter(&(&1.manual and NaiveDateTime.diff(now, &1.stamp) < 86_400)) |> Enum.take(@max_manual)
+    manual = recent_manual(sorted, now)
 
     MapSet.new(newest2 ++ days ++ weeks ++ manual, & &1.file)
+  end
+
+  defp recent_manual(sorted, now) do
+    sorted
+    |> Enum.filter(&(&1.manual and NaiveDateTime.diff(now, &1.stamp) < 86_400))
+    |> Enum.take(@max_manual)
   end
 
   @doc """
@@ -346,7 +348,9 @@ defmodule Polianka.EventStore.Backup do
   def header_ok?(path) do
     case File.open(path, [:read, :binary], &IO.binread(&1, 64)) do
       {:ok, <<"SQLite format 3", 0, _::binary>>} -> not String.ends_with?(path, ".zst")
-      {:ok, bin} when is_binary(bin) and byte_size(bin) > 8 -> String.ends_with?(path, ".zst") and match?({:ok, _}, safe_header(bin))
+      {:ok, bin} when is_binary(bin) and byte_size(bin) > 8 ->
+        String.ends_with?(path, ".zst") and match?({:ok, _}, safe_header(bin))
+
       _ -> false
     end
   end

@@ -1,7 +1,7 @@
 defmodule Polianka.EventStore.SegmentsBaseTest do
   use ExUnit.Case, async: true
   alias Polianka.EventStore
-  alias Polianka.EventStore.{Reader, Segments}
+  alias Polianka.EventStore.{Reader, Segments, Sql}
 
   @moduletag :tmp_dir
 
@@ -36,7 +36,7 @@ defmodule Polianka.EventStore.SegmentsBaseTest do
     [all] = Segments.files(seg)
     rows = Segments.read_file(all)
     File.rm!(all)
-    cols = Polianka.EventStore.Sql.event_cols()
+    cols = Sql.event_cols()
     tail = rows |> Enum.filter(&(&1["rowid"] > 50)) |> Enum.map(fn r -> Enum.map(cols, &r[&1]) end)
     assert {:ok, 90, _} = Segments.write(seg, tail)
 
@@ -75,7 +75,7 @@ defmodule Polianka.EventStore.SegmentsBaseTest do
     assert {:ok, 60} = EventStore.export_segments(a)
     sd = EventStore.info(a).segments_dir
     [all] = Segments.files(sd)
-    cols = Polianka.EventStore.Sql.event_cols()
+    cols = Sql.event_cols()
     tail = all |> Segments.read_file() |> Enum.filter(&(&1["rowid"] > 50)) |> Enum.map(fn r -> Enum.map(cols, &r[&1]) end)
     File.rm!(all)
     {:ok, 60, _} = Segments.write(sd, tail)
