@@ -180,6 +180,19 @@
     },
     destroyed: function () { clearInterval(this.iv); try { sessionStorage.removeItem(this.el.dataset.key); } catch (e) {} }
   };
+  // A running tool call's " · 3 min 12 s" in its chat row: counts from the call's start (data-since, the entry's time)
+  Hooks.ToolElapsed = {
+    mounted: function () {
+      var self = this;
+      this.t0 = Date.parse(this.el.dataset.since) || Date.now();
+      this.tick(); this.iv = setInterval(function () { self.tick(); }, 1000);
+    },
+    tick: function () {
+      var s = Math.max(0, Math.floor((Date.now() - this.t0) / 1000)), m = Math.floor(s / 60);
+      this.el.textContent = " · " + (m ? m + " min " + (s % 60) + " s" : s + " s");
+    },
+    destroyed: function () { clearInterval(this.iv); }
+  };
   Hooks.TxStick = {
     mounted: function () {
       var self = this;

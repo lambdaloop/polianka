@@ -244,6 +244,16 @@ defmodule Polianka.TopicTest do
     assert length(all) == 2
   end
 
+  test "commands query keeps idem_key and finds a finished command by id or idem_key", %{topic: t, port: port} do
+    {_w, _c} = connect(port, t)
+    {:ok, c1} = Topic.command(t, %{"op" => "kill", "node" => "s_root", "args" => %{"node" => "s_root"}, "idem_key" => "k-1"})
+    {:ok, _} = Topic.command(t, %{"op" => "kill", "node" => "s_root", "args" => %{"node" => "s_root"}, "idem_key" => "k-2"})
+    assert {:ok, %{"commands" => rows}} = Topic.call(t, {:query, "commands", %{"node" => "s_root", "status" => ["all"], "ids" => ["k-1"]}}, 5_000)
+    assert [%{"id" => id, "idem_key" => "k-1"}] = rows
+    assert id == c1["id"]
+    assert {:ok, %{"commands" => [%{"id" => ^id}]}} = Topic.call(t, {:query, "commands", %{"status" => ["all"], "ids" => [id]}}, 5_000)
+  end
+
   test "82: mark_seen stores the last seen rowid per session", %{topic: t, port: port} do
     {_w, _c} = connect(port, t)
     assert {:ok, %{"prev" => nil, "seen" => s1}} = Topic.call(t, {:mark_seen, "s_root"}, 5_000)

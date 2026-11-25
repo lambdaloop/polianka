@@ -211,16 +211,24 @@ defmodule PoliankaWeb.Read do
     end
   end
 
-  @doc "Pending commands of a session (hub rows 90/103), newest first: `Topic` query `commands`."
+  @doc """
+  Commands of a session (hub rows 90/103), newest first: `Topic` query `commands`. Default: queued and sent.
+  Opts: `status` (a list, `["all"]` for every status) and `ids` (command or idem keys, so a pending
+  message is found in any status: an accepted one leaves the queue at once).
+  """
   @spec commands(nid, opts) :: result([row])
   def commands(nid, opts \\ []) do
     t = timeout(opts)
+    q = %{"node" => nid} |> put_query("status", opts[:status]) |> put_query("ids", opts[:ids])
 
     with {:ok, tid} <- topic_of(nid, t),
-         {:ok, %{"commands" => cs}} <- safe_call(fn -> Polianka.Topic.call(tid, {:query, "commands", %{"node" => nid}}, t) end) do
+         {:ok, %{"commands" => cs}} <- safe_call(fn -> Polianka.Topic.call(tid, {:query, "commands", q}, t) end) do
       {:ok, Enum.map(cs, &Map.put(&1, "topic", tid))}
     end
   end
+
+  defp put_query(q, _k, nil), do: q
+  defp put_query(q, k, v), do: Map.put(q, k, v)
 
   @doc "Marks a session seen up to its topic's newest event (hub row 82); `{:ok, %{\"prev\", \"seen\"}}`."
   def mark_seen(nid, opts \\ []) do

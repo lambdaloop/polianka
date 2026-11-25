@@ -1017,17 +1017,21 @@ defmodule Polianka.Topic.Server do
     {:ok, %{"entries" => lines, "cursor" => Integer.to_string(cursor)}}
   end
 
-  # hub rows 90/103: the command queue as a read (newest first); `node`, `status` (list) and `limit` filter
+  # hub rows 90/103: the command queue as a read (newest first); `node`, `status` (list), `ids` (command or
+  # idem keys, whatever the status) and `limit` filter. A row keeps what a message bubble reads: its idem key,
+  # the edge's delivery mark, its error, and whether the edge queued it (`queued`, from the edge's reply).
   def query("commands", args, st) when is_map(args) do
     want = List.wrap(args["status"] || ["queued", "sent"])
+    ids = if args["ids"], do: MapSet.new(List.wrap(args["ids"])), else: nil
 
     cmds =
       st.commands
       |> Map.values()
-      |> Enum.filter(&((args["node"] == nil or &1["node"] == args["node"]) and (want == ["all"] or &1["status"] in want)))
+      |> Enum.filter(&((args["node"] == nil or &1["node"] == args["node"]) and (want == ["all"] or &1["status"] in want) and
+                         (ids == nil or MapSet.member?(ids, &1["id"]) or MapSet.member?(ids, &1["idem_key"]))))
       |> Enum.sort_by(&(&1["created_at"] || ""), :desc)
       |> Enum.take(limit(args, 50))
-      |> Enum.map(&Map.take(&1, ["id", "node", "op", "args", "status", "created_at", "sent_at", "actor"]))
+      |> Enum.map(&command_row/1)
 
     {:ok, %{"commands" => cmds}}
   end
@@ -1035,6 +1039,12 @@ defmodule Polianka.Topic.Server do
   def query("seen", %{"node" => n}, st) when is_binary(n), do: {:ok, %{"ok" => true, "rowid" => st.seq}}
   def query("seen", _, _), do: {:error, "invalid_args"}
   def query(_, _, _), do: {:error, "not_supported"}
+
+  defp command_row(c) do
+    c
+    |> Map.take(["id", "node", "op", "args", "status", "created_at", "sent_at", "actor", "idem_key", "delivered", "error", "queueable"])
+    |> Map.put("queued", get_in(c, ["data", "queued"]) == true)
+  end
 
   # TS query.py search: ranked hits (topic scope by default) from the search index
   @doc false

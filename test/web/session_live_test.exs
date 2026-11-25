@@ -234,6 +234,47 @@ defmodule PoliankaWeb.SessionLiveTest do
     refute has_element?(lv, "#e-pend-k-q.pend-failed")
   end
 
+  # Lili 00:10-00:15Z: a steer sent during a 7-min tool call read "not confirmed" with Resend, though the edge
+  # had accepted it at once. An accepted command leaves the hub's open queue, so the bubble lost its command.
+  test "a steer sent during a long tool call reads queued until jcode injects it, then delivered and read", %{conn: conn} do
+    on_exit(fn -> for k <- [:cmds, :extra], do: :persistent_term.erase({StubRead, k}) end)
+    started = DateTime.utc_now() |> DateTime.add(-200) |> DateTime.to_iso8601()
+    running = [%{entry_id: "t9", kind: "tool_call", text: "", ts: started, tool: %{name: "bash", call_id: "run-1", args_summary: "sleep 420"}, body: %{tool: %{call_id: "run-1"}}}]
+    result = %{entry_id: "t10", kind: "tool_result", text: "ok", body: %{tool: %{call_id: "run-1"}}}
+    :persistent_term.put({StubRead, :extra}, running)
+    {:ok, lv, _} = live(conn, "/n/n1")
+    # the tool call shows as a running row from its start, with a live elapsed counter
+    assert has_element?(lv, "details.entry.tool.running")
+    assert has_element?(lv, "details.entry.tool.running [phx-hook=ToolElapsed][data-since]")
+
+    lv |> form("#composer-n1", %{"text" => "steer me"}) |> render_submit(%{"as" => "send", "idem" => "k-long"})
+    assert_receive {:act, :send, "n1", "steer me", _}
+    # the edge accepted it at once: the command is ok at the hub, jcode has not injected it yet
+    :persistent_term.put({StubRead, :cmds}, [%{"id" => "c1", "idem_key" => "k-long", "status" => "ok"}])
+    send(lv.pid, {:pend_check, "n1", "k-long"})
+    assert has_element?(lv, "#e-pend-k-long.pend-queued", "waiting for the agent's tool call to finish")
+    refute render(lv) =~ "not confirmed"
+    refute has_element?(lv, "#e-pend-k-long .pend-acts")
+    # still queued on the next check, while the tool call runs on
+    send(lv.pid, {:pend_check, "n1", "k-long"})
+    assert has_element?(lv, "#e-pend-k-long.pend-queued")
+
+    # the tool call ends: its row closes
+    :persistent_term.put({StubRead, :extra}, running ++ [result])
+    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    refute has_element?(lv, "details.entry.tool.running")
+    assert has_element?(lv, "details.entry.tool.ok")
+
+    # jcode injects the steer: delivered, then read once its row lands in the transcript
+    :persistent_term.put({StubRead, :cmds}, [%{"id" => "c1", "idem_key" => "k-long", "status" => "ok", "delivered" => %{"how" => "steer"}}])
+    send(lv.pid, {:events, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "steer"}}]})
+    assert has_element?(lv, "#e-pend-k-long.pend-delivered", "delivered")
+    :persistent_term.put({StubRead, :extra}, running ++ [result, %{entry_id: "11", kind: "user", text: "steer me"}])
+    send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+    assert has_element?(lv, "#e-pend-k-long.entry.user", "read")
+    refute render(lv) =~ "not confirmed"
+  end
+
   test "sending the same text again: one bubble, the earlier identical row is not taken for it", %{conn: conn} do
     on_exit(fn -> :persistent_term.erase({StubRead, :extra}) end)
     old = DateTime.utc_now() |> DateTime.add(-3600) |> DateTime.to_iso8601()
