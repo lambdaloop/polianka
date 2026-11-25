@@ -33,7 +33,8 @@ defmodule Polianka.Jcode.SandboxKeepTest do
     assert Daemon.take_lost_note(run) == nil
     line = Daemon.lost_text(note)
     assert line =~ "Your sandbox was relaunched because its sandbox changed (masks)"
-    assert line =~ "ipython kernel and background processes from before are gone (sleep 30)"
+    assert line =~ "These processes were ended and are not restarted"
+    assert line =~ "`sleep 30` (started "
   end
 
   test "the lost-process line joins a queued resume note, else is queued alone" do
