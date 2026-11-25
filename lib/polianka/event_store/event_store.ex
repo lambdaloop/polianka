@@ -602,7 +602,7 @@ defmodule Polianka.EventStore do
   def handle_call({:raw, evs, _, _} = req, from, st), do: enqueue(req, from, length(evs), st)
   def handle_call({:entities, rows} = req, from, st), do: enqueue(req, from, length(rows), st)
   def handle_call({:append_ent, _, evs, rows} = req, from, st), do: enqueue(req, from, length(evs) + length(rows), st)
-  def handle_call({:checkpoint, _, _, _} = req, from, st), do: enqueue(req, from, 1, st)
+  def handle_call({:checkpoint, _, _, _} = req, from, st), do: enqueue(req, from, request_weight(req), st)
   def handle_call({:blob, _} = req, from, st), do: enqueue(req, from, 1, st)
 
   def handle_call({:meta_get, k}, _from, st), do: {:reply, Sql.one(st.db, "SELECT v FROM meta WHERE k = ?1", [k]), st}
@@ -639,6 +639,15 @@ defmodule Polianka.EventStore do
   end
 
   def handle_call(:disk_now, from, st), do: {:noreply, Disk.start(st, from)}
+
+  # Group-commit cap counts weight, not requests: a checkpoint chunk weighs its size in
+  # @weight_unit_bytes so a few-MB write fills the batch on its own instead of sharing a
+  # transaction and fsync with 500 small appends.
+  @weight_unit_bytes 2_048
+
+  @doc false
+  def request_weight({:checkpoint, _, _, bin}) when is_binary(bin), do: 1 + div(byte_size(bin), @weight_unit_bytes)
+  def request_weight(_), do: 1
 
   defp enqueue(req, from, n, st) do
     if st.mode == :full and n > 0 and elem(req, 0) != :raw do

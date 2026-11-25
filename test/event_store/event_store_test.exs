@@ -119,4 +119,10 @@ defmodule Polianka.EventStoreTest do
     assert {:row, [1]} = Exqlite.Sqlite3.step(db, st)
   end
 
+
+  test "checkpoint weight scales with its size so a big chunk fills a batch alone", _ do
+    assert EventStore.request_weight({:checkpoint, "t", 1, "x"}) == 1
+    assert EventStore.request_weight({:checkpoint, "t", 1, :binary.copy("x", 2_000_000)}) >= 500
+    assert EventStore.request_weight({:append, "t", [ev("a.x")]}) == 1
+  end
 end

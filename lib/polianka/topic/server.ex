@@ -256,12 +256,18 @@ defmodule Polianka.Topic.Server do
 
   defp note_ext_live(_, _), do: :ok
 
+  # Store failures (timeouts under a busy writer, store restarting) are logged, not
+  # swallowed: callers keep going with {:error, _} as before.
   defp safe(f) do
     f.()
   rescue
-    e -> {:error, e}
+    e ->
+      Logger.error("topic store call raised: #{Exception.message(e)}")
+      {:error, e}
   catch
-    :exit, r -> {:error, r}
+    :exit, r ->
+      Logger.warning("topic store call exited: #{inspect(r, limit: 5, printable_limit: 120)}")
+      {:error, r}
   end
 
   # ---------------------------------------------------------------- append core
