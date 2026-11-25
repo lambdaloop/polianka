@@ -16,7 +16,7 @@ defmodule PoliankaWeb.SettingsLive do
     |> Pages.assign_read(:workstations, :workstations, [], [])
     |> Pages.assign_read(:pending, :pairings_pending, [], [])
     |> Pages.assign_read(:about, :about, [], nil)
-    |> assign(logins: Account.logins(s.assigns.user), models: SessionModels.get(nil),
+    |> assign(flags: Polianka.Flags.all(), logins: Account.logins(s.assigns.user), models: SessionModels.get(nil),
               data_saver: ds_mode(HubSettings.get("data_saver:" <> to_string(s.assigns.user), "auto")))
   end
 
@@ -122,6 +122,15 @@ defmodule PoliankaWeb.SettingsLive do
         <p class="small">Load images and media only on tap. Auto turns it on when the browser asks to save data or the connection is 2G/3G. Mode: <strong>{@data_saver}</strong> · <span id="ds-state"></span></p>
         <div class="seg" role="group" aria-label="Data saver" id="ds-mode" data-ds-mode={@data_saver}>
           <button :for={m <- ~w(auto on off)} type="button" class="btn" id={"ds-#{m}"} data-set-ds={m} phx-click="data_saver" phx-value-mode={m} aria-pressed={to_string(@data_saver == m)}>{String.capitalize(m)}</button>
+        </div>
+      </section>
+
+      <section class="card" id="paths-in-use"><h2>Paths in use</h2>
+        <p :if={@flags == []} class="small muted">No switchable paths right now.</p>
+        <div :for={f <- @flags} class="small" id={"flag-#{f.flag}"}>
+          <strong>{f.flag}</strong> default {if f.default, do: "on", else: "off"}
+          <span :if={f.topics != []}> · flipped for {Enum.join(f.topics, ", ")}</span>
+          <span class="muted"> · step {f.owner_step}, remove by {f.remove_by}</span>
         </div>
       </section>
 
