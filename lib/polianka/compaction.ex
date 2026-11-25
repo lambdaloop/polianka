@@ -1,0 +1,80 @@
+defmodule Polianka.Compaction do
+  @moduledoc """
+  Periodic storage compaction (spec 22). Every `:every_ms` it plans the superseded rows
+  (`Polianka.EventStore.Compact.plan/4`) on a read connection in a task. With the `:compaction` flag
+  off (default) it only logs what it would delete. With it on, it deletes the rows through the writer
+  in batches of 500 and runs `PRAGMA incremental_vacuum`.
+  """
+  use GenServer
+  alias Polianka.{EventStore, Flags}
+  alias Polianka.EventStore.Compact
+  require Logger
+
+  @every 6 * 3_600_000
+  @flag_topic "core"
+  @max_batches 200
+
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: opts[:name] || __MODULE__)
+
+  @impl true
+  def init(opts) do
+    Process.send_after(self(), :tick, Keyword.get(opts, :first_ms, 600_000))
+    {:ok, %{o: opts, task: nil}}
+  end
+
+  @impl true
+  def handle_info(:tick, st) do
+    Process.send_after(self(), :tick, st.o[:every_ms] || @every)
+    if st.task, do: {:noreply, st}, else: {:noreply, %{st | task: start(st)}}
+  end
+
+  def handle_info({ref, res}, %{task: %{ref: ref}} = st) do
+    Process.demonitor(ref, [:flush])
+    Logger.info("compaction #{inspect(res)}")
+    {:noreply, %{st | task: nil}}
+  end
+
+  def handle_info({:DOWN, _, _, _, reason}, st) do
+    Logger.warning("compaction failed: #{inspect(reason)}")
+    {:noreply, %{st | task: nil}}
+  end
+
+  def handle_info(_, st), do: {:noreply, st}
+
+  defp start(st) do
+    o = st.o
+    store = o[:store] || EventStore
+    dir = o[:segments_dir] || Polianka.Config.get(:segments_dir)
+    Task.Supervisor.async_nolink(Polianka.Tasks, fn -> run(store, dir, Flags.on?(@flag_topic, :compaction)) end)
+  end
+
+  @doc "One pass. `apply?` false only counts. `%{dry_run, candidates, deleted}`."
+  def run(store, dir, apply?) do
+    read = fn sql, params -> EventStore.pool_read(store, sql, params, 60_000) end
+    ctx = %{store: store, read: read, cov: Compact.covered(dir), apply?: apply?}
+    acc = pass(ctx, %{dry_run: not apply?, candidates: 0, deleted: 0}, 0, 0)
+    if apply? and acc.deleted > 0, do: EventStore.incremental_vacuum(store, 0)
+    acc
+  end
+
+  defp pass(_ctx, acc, _after, @max_batches), do: acc
+
+  defp pass(ctx, acc, after_rowid, n) do
+    case Compact.plan(ctx.read, ctx.cov, after_rowid) do
+      {:ok, [_ | _] = ids} ->
+        acc = %{acc | candidates: acc.candidates + length(ids)}
+        acc = if ctx.apply?, do: delete(ctx.store, ids, acc), else: acc
+        pass(ctx, acc, List.last(ids), n + 1)
+
+      _ ->
+        acc
+    end
+  end
+
+  defp delete(store, ids, acc) do
+    case EventStore.delete_superseded(store, ids) do
+      {:ok, k} -> %{acc | deleted: acc.deleted + k}
+      _ -> acc
+    end
+  end
+end
