@@ -14,7 +14,7 @@ defmodule Polianka.Core.ToolHandler.CrossTopicPinTest do
 
   setup %{tmp_dir: dir} do
     {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
-    core = :"edge_core_#{System.unique_integer([:positive])}"
+    core = :edge_core_pin
     {:ok, _} = Core.start_link(name: core, store: store)
     Application.put_env(:polianka, :edge_core, core)
     Application.put_env(:polianka, :resume_ack_ms, 300)
