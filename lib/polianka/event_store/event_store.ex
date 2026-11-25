@@ -52,6 +52,7 @@ defmodule Polianka.EventStore do
   supervisor's restart budget applies.
   """
   use GenServer
+  @behaviour Polianka.EventStore.Behaviour
   require Logger
   alias Exqlite.Sqlite3
   alias Polianka.EventStore.{Sql, Reader, Segments, Backup, Disk, ReadPool}
@@ -89,12 +90,14 @@ defmodule Polianka.EventStore do
   end
 
   @doc "Wait until the file is open and leased. `:ok` or `{:error, reason}`."
+  @impl Polianka.EventStore.Behaviour
   def await_ready(store \\ __MODULE__, timeout \\ 130_000), do: call(store, :await_ready, timeout)
 
   @doc "Append events (string-keyed maps without seq) to `topic`. Returns their seqs in order."
   def append(topic, events) when is_binary(topic), do: append(__MODULE__, topic, events, @default_timeout)
   def append(store, topic, events), do: append(store, topic, events, @default_timeout)
 
+  @impl Polianka.EventStore.Behaviour
   def append(store, topic, events, timeout) when is_binary(topic) and is_list(events) do
     # Validate and encode in the caller: one bad event must not fail a group commit shared with others.
     with {:ok, evs} <- encode_events(events, false) do
@@ -108,6 +111,7 @@ defmodule Polianka.EventStore do
   `append/4` plus entity rows (`{kind, id, topic, map}`) in the same savepoint of one group
   commit: the events and the rows are stored together or not at all.
   """
+  @impl Polianka.EventStore.Behaviour
   def append_with_entities(store, topic, events, rows, timeout \\ @default_timeout)
   def append_with_entities(store, topic, events, [], timeout), do: append(store, topic, events, timeout)
 
@@ -217,6 +221,7 @@ defmodule Polianka.EventStore do
   defdelegate topics(), to: Reader
   defdelegate topics(store), to: Reader
   defdelegate checkpoint_get(topic), to: Reader
+  @impl Polianka.EventStore.Behaviour
   defdelegate checkpoint_get(store, topic), to: Reader
   defdelegate entity_get(kind, id), to: Reader
   defdelegate entity_get(store, kind, id), to: Reader
@@ -225,6 +230,7 @@ defmodule Polianka.EventStore do
 
   def checkpoint_put(topic, seq, term), do: checkpoint_put(__MODULE__, topic, seq, term)
 
+  @impl Polianka.EventStore.Behaviour
   def checkpoint_put(store, topic, seq, term, timeout \\ @default_timeout) do
     bin = :erlang.term_to_binary(term) |> zstd()
     call(store, {:checkpoint, topic, seq, bin}, timeout)
@@ -236,6 +242,7 @@ defmodule Polianka.EventStore do
     do: entity_put_many(store, [{kind, id, topic, map}], timeout)
 
   @doc "Batch of `{kind, id, topic, map}`; `map = nil` deletes."
+  @impl Polianka.EventStore.Behaviour
   def entity_put_many(store, rows, timeout \\ @default_timeout) do
     rows = for {k, id, t, m} <- rows, do: {k, id, t, if(m, do: JSON.encode!(m))}
     call(store, {:entities, rows}, timeout)
@@ -246,8 +253,10 @@ defmodule Polianka.EventStore do
   @doc "Index row for a blob file (`Polianka.Blobs`)."
   def blob_index(store, row, timeout \\ @default_timeout), do: call(store, {:blob, row}, timeout)
 
+  @impl Polianka.EventStore.Behaviour
   def meta_get(store, k, timeout \\ @default_timeout), do: call(store, {:meta_get, k}, timeout)
 
+  @impl Polianka.EventStore.Behaviour
   def meta_put(store, k, v, timeout \\ @default_timeout) do
     case call(store, {:raw, [], [{k, v}], false}, timeout) do
       {:ok, _} -> :ok
@@ -256,6 +265,7 @@ defmodule Polianka.EventStore do
   end
 
   @doc "Store info: path, dirs, mode, disk, banner."
+  @impl Polianka.EventStore.Behaviour
   def info(store \\ __MODULE__, timeout \\ @default_timeout), do: call(store, :info, timeout)
 
   @doc "Current banner for the hub UI (nil when healthy). Cheap: persistent_term."

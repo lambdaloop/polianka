@@ -31,6 +31,7 @@ defmodule Polianka.EdgeLink.Client do
     classes call `fresh_check/4`, which answers `{:error, :offline}` while partitioned.
   """
   use GenServer
+  @behaviour Polianka.EdgeLink.Adapter
   require Logger
   alias Polianka.EdgeStore
   alias Polianka.EdgeLink.{WS, Ulid}
@@ -52,6 +53,7 @@ defmodule Polianka.EdgeLink.Client do
   so existing `{:ok, _} =` callers never crash; a failure is logged. Use `publish_durable/4` to
   see the failure.
   """
+  @impl Polianka.EdgeLink.Adapter
   def publish(client \\ __MODULE__, sid, topic, ev) do
     ev = Map.put_new_lazy(ev, "id", &Ulid.generate/0)
     case publish_durable(client, sid, topic, ev) do
@@ -67,6 +69,7 @@ defmodule Polianka.EdgeLink.Client do
   (edge.db refused the write; the client holds it in memory, retries every heartbeat and shows a
   banner) or `{:error, :timeout | {:down, reason}}`.
   """
+  @impl Polianka.EdgeLink.Adapter
   def publish_durable(client \\ __MODULE__, sid, topic, ev) do
     id = ev["id"] || Ulid.generate()
     ev = Map.put(ev, "id", id)
@@ -83,6 +86,7 @@ defmodule Polianka.EdgeLink.Client do
   `publish/4` (same group commit), but the caller gets `{:ok, id}` at once and no waiter is kept.
   A failed write is held in memory and retried by the client, as for `publish/4`.
   """
+  @impl Polianka.EdgeLink.Adapter
   def publish_nowait(client \\ __MODULE__, sid, topic, ev) do
     ev = Map.put_new_lazy(ev, "id", &Ulid.generate/0)
     if ev["type"] == "text_delta" do
@@ -93,10 +97,13 @@ defmodule Polianka.EdgeLink.Client do
     {:ok, ev["id"]}
   end
 
+  @impl Polianka.EdgeLink.Adapter
   def status(client \\ __MODULE__), do: call(client, :status, 5_000)
+  @impl Polianka.EdgeLink.Adapter
   def policy(client \\ __MODULE__), do: call(client, :policy, 5_000)
 
   @doc "Keep `bytes` on the edge; returns the `%{\"sha256\", \"size\"}` reference to put in an event."
+  @impl Polianka.EdgeLink.Adapter
   def put_blob(client \\ __MODULE__, bytes) when is_binary(bytes) do
     case call(client, :blob_dir, 5_000) do
       dir when is_binary(dir) -> {:ok, EdgeStore.blob_put(dir, bytes)}
@@ -104,9 +111,11 @@ defmodule Polianka.EdgeLink.Client do
     end
   end
   @doc "Flush pending coalesced deltas to the outbox now (tests, shutdown)."
+  @impl Polianka.EdgeLink.Adapter
   def flush(client \\ __MODULE__), do: call(client, :flush, 5_000)
 
   @doc "Fresh core check for an irreversible class: `{:ok, bool}`, `{:error, :offline | :timeout}`."
+  @impl Polianka.EdgeLink.Adapter
   def fresh_check(client \\ __MODULE__, class, args, timeout \\ 5_000),
     do: call(client, {:check, class, args, timeout}, timeout + 1_000)
 
@@ -114,6 +123,7 @@ defmodule Polianka.EdgeLink.Client do
   Synchronous tool round trip to core (`ToolReqFrame` in, `ToolResFrame` out):
   `{:ok, res}` or `{:error, :offline | :timeout}`. Not durable: use `queue_tool/2` for writes.
   """
+  @impl Polianka.EdgeLink.Adapter
   def tool_req(client \\ __MODULE__, frame, timeout) when is_map(frame),
     do: call(client, {:tool_req, frame, timeout}, timeout + 1_000)
 
@@ -122,6 +132,7 @@ defmodule Polianka.EdgeLink.Client do
   now if the link is up and re-sent on every (re)connect and every few seconds until core
   answers `tool_res`; a req_id already queued is not queued twice (core dedupes on it too).
   """
+  @impl Polianka.EdgeLink.Adapter
   def queue_tool(client \\ __MODULE__, %{"req_id" => id} = frame) when is_binary(id),
     do: call(client, {:queue_tool, frame}, 5_000)
 

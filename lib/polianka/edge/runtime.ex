@@ -4073,7 +4073,9 @@ defmodule Polianka.Edge.Runtime do
       f when is_function(f, 3) -> f.(s["id"], s["topic"], ev)
       _ ->
         link = st.o[:link] || Polianka.EdgeLink.Client
-        if is_pid(link) or Process.whereis(link), do: Polianka.EdgeLink.Client.publish_nowait(link, s["id"], s["topic"], ev)
+        # :link_mod is the Polianka.EdgeLink.Adapter implementation (a Mox mock in tests)
+        adapter = st.o[:link_mod] || Polianka.EdgeLink.Client
+        if is_pid(link) or Process.whereis(link), do: adapter.publish_nowait(link, s["id"], s["topic"], ev)
     end
   end
 

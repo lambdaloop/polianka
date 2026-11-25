@@ -36,6 +36,7 @@ defmodule Polianka.MixProject do
       {:phoenix_live_dashboard, "~> 0.8"},
       {:lazy_html, ">= 0.1.0", only: :test},
       {:stream_data, "~> 1.1", only: :test},
+      {:mox, "~> 1.2", only: :test},
       {:muontrap, "~> 1.5"},
       {:argon2_elixir, "~> 4.1"}
     ]

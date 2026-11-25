@@ -5,6 +5,7 @@ defmodule Polianka.Root.Ledger do
   Lines and folded entries are string-keyed maps (as read from ledger.jsonl). A fold is
   `%{order: [id], entries: %{id => entry}}`: `order` keeps first-insertion order like a JS Map.
   """
+  @behaviour Polianka.LedgerStore
   alias Polianka.Root.{PromptKinds, Text}
 
   @human_via MapSet.new(~w(result_accept spec_approval grant_op write_paths_answer))
