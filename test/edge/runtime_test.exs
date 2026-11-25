@@ -145,6 +145,9 @@ defmodule Polianka.Edge.RuntimeTest do
                     "spawn" => %{"task" => "do it", "done_when" => "done"}}, extra)
 
   test "C29: studio checkpoint at the first edit (once per turn), chip at turn end, studio_undo restores the files", c do
+    # studio_undo runs its git work inside the runtime call; a loaded 8-BEAM run can exceed the 5 s default
+    Application.put_env(:polianka, :runtime_call_ms, 30_000)
+    on_exit(fn -> Application.delete_env(:polianka, :runtime_call_ms) end)
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("st1", %{"mode" => "studio", "spawn" => %{"task" => "do it", "done_when" => "done", "mode" => "studio"}}))
     assert_receive {:start, o}
@@ -163,7 +166,8 @@ defmodule Polianka.Edge.RuntimeTest do
     File.write!(Path.join(repo, "b.txt"), "new\n")
     assert %{"accepted" => false, "error" => "refused: busy" <> _} = Runtime.handle(rt, %{"op" => "studio_undo", "session" => "st1"})
     Runtime.turn_ended(rt, "st1")
-    assert_receive {:pub, "st1", "t1", %{"type" => "studio.turn", "payload" => %{"op" => "changed", "n" => 1}}}, 5_000
+    # the turn's git work runs in a background task; under a loaded 8-BEAM run it can take more than 5 s
+    assert_receive {:pub, "st1", "t1", %{"type" => "studio.turn", "payload" => %{"op" => "changed", "n" => 1}}}, 15_000
     _ = Runtime.sessions(rt)
     File.write!(Path.join(repo, "b.txt"), "newer\n")
     assert %{"accepted" => false, "error" => "refused: conflict" <> _} = Runtime.handle(rt, %{"op" => "studio_undo", "session" => "st1"})

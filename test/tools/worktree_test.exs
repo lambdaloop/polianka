@@ -19,7 +19,9 @@ defmodule Polianka.Tools.WorktreeTest do
     on_exit(fn -> File.rm_rf(root) end)
     me = self()
     ctx =
-      Ctx.build("s1", "t1", repo, "build", wt_root: root,
+      # git on NFS under 8-BEAM load can exceed the 10 s default: a budgeted call then replies
+      # "still running" and the test races the create (the land-conflict test did)
+      Ctx.build("s1", "t1", repo, "build", wt_root: root, budget_ms: 120_000,
         emit: fn type, sid, pl, _ -> send(me, {:emit, type, sid, pl["op"]}) end)
     {:ok, root: root, repo: repo, ctx: ctx}
   end
@@ -31,7 +33,7 @@ defmodule Polianka.Tools.WorktreeTest do
 
   defp wt(ctx, args), do: Tools.call(ctx, "hub_worktree", args)
 
-  defp wait_spares(repo, tries \\ 400) do
+  defp wait_spares(repo, tries \\ 1_200) do
     st = Worktrees.status(repo)
     cond do
       Enum.any?(st.spares, fn {_, sp} -> sp.state == :ready end) -> :ok
@@ -81,13 +83,14 @@ defmodule Polianka.Tools.WorktreeTest do
   test "create takes a spare from the pool", %{ctx: ctx, repo: repo, root: root} do
     {:ok, _} = Worktrees.ensure_repo(repo, spares: 1, poll_ms: 0, pool_dir: Path.join(root, "pool"))
     wait_spares(repo)
-    {us, {:ok, %{"text" => _}}} = :timer.tc(fn -> wt(ctx, %{"op" => "create", "name" => "fast"}) end)
-    assert us < 2_000_000
+    # the spare is the fast path; check it was used, not how long the create took (load makes timing flaky)
+    w = Worktree.create(ctx, %{name: "fast", owner: "s1", cwd: repo})
+    assert w["from_spare"] == true
     assert [%{"name" => "fast"}] = Worktree.load(ctx)
     assert {:ok, %{"details" => %{"data" => _}}} = wt(ctx, %{"op" => "list"})
-    w = Worktree.create(ctx, %{name: "fast2", owner: "s1", cwd: repo})
-    assert is_boolean(w["from_spare"])
-    assert File.exists?(Path.join(w["path"], "a.txt"))
+    w2 = Worktree.create(ctx, %{name: "fast2", owner: "s1", cwd: repo})
+    assert is_boolean(w2["from_spare"])
+    assert File.exists?(Path.join(w2["path"], "a.txt"))
   end
 
   test "land conflict aborts and leaves main untouched", %{ctx: ctx, repo: repo, root: root} do
@@ -139,7 +142,8 @@ defmodule Polianka.Tools.WorktreeTest do
   test "hub_git: manager only, read-only reads, apply/commit/land", %{ctx: ctx, repo: repo, root: root} do
     assert {:error, e} = Tools.call(ctx, "hub_git", %{"op" => "read", "args" => ["log"]})
     assert e =~ "manager"
-    mgr = Ctx.build("m", "t1", repo, "manager", wt_root: root)
+    # land runs git on NFS under 8-BEAM load; the default 10 s reply budget returns "still running"
+    mgr = Ctx.build("m", "t1", repo, "manager", wt_root: root, budget_ms: 120_000)
     assert {:ok, %{"text" => t}} = Tools.call(mgr, "hub_git", %{"op" => "read", "args" => ["log", "--format=%s"]})
     assert t =~ "init"
     assert {:error, e2} = Tools.call(mgr, "hub_git", %{"op" => "read", "args" => ["reset", "--hard"]})

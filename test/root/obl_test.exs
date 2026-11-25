@@ -24,13 +24,8 @@ defmodule Polianka.Root.OblTest do
     end
   end
 
-  defp eventually(f, n \\ 100) do
-    cond do
-      f.() -> :ok
-      n == 0 -> flunk("condition never held")
-      true -> Process.sleep(20); eventually(f, n - 1)
-    end
-  end
+  # the audit scan runs git under a repo lock: 5 s budget (TestWait) instead of 2 s, which flaked under load
+  defp eventually(f), do: Polianka.TestWait.until(f)
 
   # ------------------------------------------------------------ obligations store
 
@@ -316,7 +311,8 @@ defmodule Polianka.Root.OblTest do
       # created after the away transition
       Agent.update(agent, fn _ -> [ask("q1", t0 + 1_000)] end)
       send(s, :sweep)
-      Process.sleep(100)
+      # the sweep reads the clock when it runs: wait for it before the clock moves
+      _ = :sys.get_state(s)
       refute_received {:emitted, "ask.answered", _, _}
 
       :atomics.put(clock, 1, t0 + 1_000 + 600_000)

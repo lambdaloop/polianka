@@ -4,16 +4,16 @@
 
 | What | Command |
 | --- | --- |
-| Fast default (use while working) | `MIX_ENV=test mix test` |
-| One file | `MIX_ENV=test mix test test/adopt/adopt_test.exs` |
+| Full suite, default (8 BEAMs with files balanced by measured time, about 75 to 100 s wall) | `MIX_ENV=test mix test` |
+| One BEAM, serial in one process | `POLIANKA_TEST_BEAMS=1 MIX_ENV=test mix test` |
+| One file (a file or directory argument runs one BEAM) | `MIX_ENV=test mix test test/adopt/adopt_test.exs` |
 | Full run (also `:slow` and `:bench`) | `MIX_ENV=test mix test --include slow --include bench` |
-| Fastest wall time (8 BEAMs, one per partition; about 100 s instead of about 290 s) | `scripts/test_partitioned.sh 8` |
 | Fixed seed (to reproduce a failure) | `MIX_ENV=test mix test --seed 115140` |
 | Stress one or more files | `MIX_ENV=test mix test --repeat-until-failure 10 test/adopt/adopt_test.exs` |
 | Timing, serial (distorts parallel timing, use for slow-test hunts) | `MIX_ENV=test mix test --slowest 30` |
 | End-to-end (own pid namespace) | `e2e/run_isolated.sh` |
 
-The partitioned script runs `mix test --partitions N` with one BEAM per partition (`MIX_TEST_PARTITION` 1..N), so the synchronous test files, which dominate the wall time, run side by side. Each BEAM gets its own data and run dirs (`config/test.exs` includes the OS pid). The partitions share the machine, so avoid it on a loaded or small box; the partitioned run is opt-in and is not part of the zero-flake proof. Known open item: `test/sandbox/landlock_test.exs` "tcp connect rules (plain)" failed in 2 of 6 partitioned runs with `polianka-exec: --ro /tmp/adopt-<n>: No such file or directory` (a path from another test's temp dir); the cause was not found and it did not fail in any non-partitioned run.
+`mix test` with no file argument calls `scripts/test_partitioned.sh N` (N = `POLIANKA_TEST_BEAMS`, default 8). The script packs the test files into N bins with longest-processing-time order over `scripts/test_timings.tsv` (seconds per file, unknown files 3 s) and runs each bin as its own `mix test <files>` BEAM. Each BEAM gets its own data and run dirs (`config/test.exs` includes the OS pid) and `nproc / N` scheduler threads (min 2, set with `ERL_FLAGS +S`). Without the cap each BEAM starts one scheduler per core, and 8 BEAMs on a 128-core box oversubscribe it and cause timing flakes. `--slowest` and `--repeat-until-failure` always run one BEAM. The partitions share the machine, so wall time moves with load. Open item: `test/sandbox/landlock_test.exs` "tcp connect rules" once failed in a partitioned run with a `--ro /tmp/adopt-<n>` error. That message names an adopt temp path this test does not use, and the cause was not found; it did not recur in the later serial and partitioned runs checked.
 
 The default run is parallel (ExUnit `max_cases` 256). `--slowest` forces `max_cases: 1`, so use it only to find slow tests.
 

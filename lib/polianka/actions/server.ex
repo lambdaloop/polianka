@@ -904,6 +904,10 @@ defmodule Polianka.Actions.Server do
             do: {:halt, :ok},
             else: {:halt, {:refused, "deploy refused: #{ref} (#{String.slice(sha, 0, 10)}) is not on #{main || "main"}, so it is not landed. Next: land it first — hub_worktree{op:\"land\", name:\"<your worktree>\", tests:\"<what you ran>\"} — then request the deploy again with the landed sha (or main). Only landed commits ship."}}
 
+        {_, :error} ->
+          # git could not answer (timeout or exception): refuse rather than ship a ref nobody could check
+          {:halt, {:refused, "deploy refused: could not check in time that #{ref} is landed on main (git was slow). Nothing ran; request it again."}}
+
         _ ->
           {:cont, ok}
       end

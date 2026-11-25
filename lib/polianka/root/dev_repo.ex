@@ -8,6 +8,7 @@ defmodule Polianka.Root.DevRepo do
   `%{"sha", "files", "bytes", "excluded", "reason", "message", "nodes"}`. `commit_now/3` is the synchronous path.
   """
   use GenServer
+  require Logger
 
   @start "# >>> polianka managed (edit settings.dev_git.* instead) >>>"
   @stop "# <<< polianka managed <<<"
@@ -78,8 +79,9 @@ defmodule Polianka.Root.DevRepo do
     dev = Path.join(repo, "dev")
     if not File.exists?(Path.join(dev, ".git")), do: init_repo(repo)
     excluded = size_cap(dev)
-    git(dev, ["add", "-A"])
+    {add_out, add_rc} = git(dev, ["add", "-A"])
     case git(dev, ["diff", "--cached", "--numstat"]) do
+      {"", 0} when add_rc != 0 -> {:error, {:add, String.trim(add_out)}}
       {"", 0} -> :clean
       {num, 0} ->
         rows = num |> String.split("\n", trim: true) |> Enum.map(&String.split(&1, "\t"))
@@ -153,7 +155,12 @@ defmodule Polianka.Root.DevRepo do
   defp do_flush(%{pending: p} = st) do
     if st.timer, do: Process.cancel_timer(st.timer)
     r = if File.dir?(Path.join(st.repo, "dev")), do: safe_commit(st.repo, p), else: :gone
-    with {:ok, res} <- r, do: p.cb && p.cb.(res)
+    case r do
+      {:ok, res} -> p.cb && p.cb.(res)
+      :clean -> :ok
+      dropped -> Logger.warning("dev repo commit for #{st.repo} gave no callback: #{inspect(dropped)}")
+    end
+
     {r, %{st | pending: nil, timer: nil}}
   end
 end

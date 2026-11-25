@@ -50,3 +50,12 @@ unless String.starts_with?(dd, System.tmp_dir!()) and
          Application.get_env(:polianka, PoliankaWeb.Endpoint, [])[:server] != true do
   raise "refusing to run tests: data_dir #{inspect(dd)} / endpoint server must be temp and off"
 end
+
+# Partitioned BEAMs share /tmp, and System.unique_integer starts low in every BEAM, so test temp names
+# like "pe-ch-#{System.unique_integer}" under System.tmp_dir!() collided across BEAMs (two bins both made
+# /tmp/pe-ch-41154; the second File.ln_s! failed). Each BEAM gets its own temp root. This runs last:
+# data_dir above and the tmp symlink keep using the shared /tmp.
+beam_tmp = Path.join(System.tmp_dir!(), "pe-beam-#{System.pid()}")
+File.mkdir_p!(beam_tmp)
+System.put_env("TMPDIR", beam_tmp)
+System.at_exit(fn _ -> File.rm_rf(beam_tmp) end)

@@ -34,22 +34,24 @@ defmodule Polianka.Broker.ApproveAsyncTest do
     b =
       start(ctx,
         create_grant: fn _s, _gr ->
-          send(me, :grant_writing)
-          Process.sleep(1_500)
-          :ok
+          send(me, {:grant_writing, self()})
+          receive do
+            :release -> :ok
+          after
+            10_000 -> :ok
+          end
         end
       )
 
     w = work(ctx)
     {:ask, %{"id" => id}} = Broker.request(b, "s", %{argv: ["true"], cwd: w, class: "publish"})
     approver = Task.async(fn -> Broker.approve(b, id, "lili", "topic24") end)
-    assert_receive :grant_writing, 1_000
+    # the approver task may take over 1 s to reach the grant write under 8-BEAM load
+    assert_receive {:grant_writing, writer}, 10_000
 
-    {us, {:ask, _}} =
-      :timer.tc(fn -> Broker.request(b, "s2", %{argv: ["false"], cwd: w, class: "publish"}) end)
-
-    IO.puts("[measure] broker request during a 1.5 s grant write ms=#{div(us, 1000)}")
-    assert us < 500_000
+    # the grant write is still blocked when the other session's request answers; no timing budget, so load cannot flake it
+    assert {:ask, _} = Broker.request(b, "s2", %{argv: ["false"], cwd: w, class: "publish"})
+    send(writer, :release)
     assert {:ok, _} = Task.await(approver, 5_000)
   end
 

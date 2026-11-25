@@ -37,6 +37,26 @@ defmodule Polianka.Session.DeliveryTest do
   defp reqs(h, r), do: for(%{"req" => ^r} = f <- FakeHarness.frames(h), do: f)
   defp sends(h), do: reqs(h, "send_message")
 
+  # An errored session reconnects only when a jcode binary is configured (retry_plan stops
+  # with missing_binary otherwise), and jcode is not on every PATH. Pin an executable stub
+  # for the test and restore the previous setting afterwards.
+  defp stub_bin! do
+    bin = Path.join(System.tmp_dir!(), "pe-dl-jcode-#{System.unique_integer([:positive])}")
+    File.write!(bin, "#!/bin/sh\nexec sleep 30\n")
+    File.chmod!(bin, 0o755)
+    prev = Application.fetch_env(:polianka, :jcode_bin)
+    Application.put_env(:polianka, :jcode_bin, bin)
+
+    on_exit(fn ->
+      case prev do
+        {:ok, v} -> Application.put_env(:polianka, :jcode_bin, v)
+        :error -> Application.delete_env(:polianka, :jcode_bin)
+      end
+
+      File.rm(bin)
+    end)
+  end
+
   test "a foreign turn that ends without turn_done or session_status: the queued message goes out by itself" do
     Application.put_env(:polianka, :session_foreign_stale_ms, 150)
     on_exit(fn -> Application.delete_env(:polianka, :session_foreign_stale_ms) end)
@@ -66,6 +86,7 @@ defmodule Polianka.Session.DeliveryTest do
   # known pre-existing failure: fails at 4305a7e and later in this sandbox (the reconnect send never arrives)
   @tag :known_failure
   test "H2: a human message to an errored session reconnects at once and goes out, without the retry timer" do
+    stub_bin!()
     {id, h} = boot()
     :sys.replace_state(Server.via(id), fn {_, d} -> {:errored, %{d | why: {:daemon_start, :daemon_exited}}} end)
     assert :ok = Server.send_message(id, "while down", cmd_id: "c-2", actor: "human")
@@ -158,6 +179,7 @@ defmodule Polianka.Session.DeliveryTest do
   # known pre-existing failure: fails at 4305a7e and later in this sandbox (the reconnect send never arrives)
   @tag :known_failure
   test "H7: a connect that times out backs off into errored (process alive), and a message reconnects it" do
+    stub_bin!()
     id = "dl-#{System.unique_integer([:positive])}"
     base = Path.join(System.tmp_dir!(), "pe-dl-#{id}")
     home = Path.join(base, "home")

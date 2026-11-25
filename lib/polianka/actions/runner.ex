@@ -219,12 +219,42 @@ defmodule Polianka.Actions.Runner do
     sh = System.get_env("SHELL") || "/bin/bash"
     sh = if File.exists?(sh), do: sh, else: "/bin/bash"
 
-    task = Task.async(fn -> System.cmd(sh, ["-lc", "printf '%s' \"$PATH\""], stderr_to_stdout: false) end)
+    # unlinked child: a login shell that fails to start must not take the caller down with it
+    me = self()
+    ref = make_ref()
 
-    case Task.yield(task, 5_000) || Task.shutdown(task, :brutal_kill) do
-      {:ok, {out, 0}} -> if String.contains?(out, "/"), do: String.trim(out) |> String.split("\n") |> List.last(), else: nil
-      _ -> nil
+    {pid, mon} =
+      spawn_monitor(fn ->
+        result =
+          try do
+            System.cmd(sh, ["-lc", "printf '%s' \"$PATH\""], stderr_to_stdout: false)
+          rescue
+            e -> {:error, e}
+          end
+
+        send(me, {ref, result})
+      end)
+
+    out =
+      receive do
+        {^ref, {out, 0}} -> out
+        {^ref, _} -> nil
+        {:DOWN, ^mon, :process, ^pid, _} -> nil
+      after
+        5_000 ->
+          Process.exit(pid, :kill)
+          nil
+      end
+
+    Process.demonitor(mon, [:flush])
+
+    receive do
+      {^ref, _} -> :ok
+    after
+      0 -> :ok
     end
+
+    if is_binary(out) and String.contains?(out, "/"), do: String.trim(out) |> String.split("\n") |> List.last(), else: nil
   rescue
     _ -> nil
   catch

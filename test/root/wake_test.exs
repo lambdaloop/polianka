@@ -63,7 +63,8 @@ defmodule Polianka.Root.WakeTest do
   end
 
   test "a child's failed-for-good turn, next: manager report and action outcome wake the manager in one coalesced digest", %{dir: dir} do
-    s = start(dir, group_wait_ms: 300)
+    # 1 s group window: the three calls below must land in one digest, and the 150 ms refute must end before the flush even when the box is loaded
+    s = start(dir, group_wait_ms: 1_000)
     assert %{"notify" => true, "in_s" => nil} = Server.turn_ended(s, "c1", %{"outcome" => "errored", "error" => "invalid api key 401", "name" => "kid"})
     :ok = Server.report(s, %{"session" => "c2", "name" => "two", "reason" => "done", "next" => "manager", "takeaway" => "ready"})
     :ok = Server.action_outcome(s, %{"id" => "deploy", "name" => "deploy", "status" => "failed"})
@@ -156,6 +157,24 @@ defmodule Polianka.Root.WakeTest do
     :ok = Server.turn_started(s, "mgr")
     assert_receive {:delivered, "mgr", again, _}, 2_000
     assert again =~ "deploy failed"
+    GenServer.stop(s)
+  end
+
+  test "a turn that fails while its batch is still being sent holds that batch", %{dir: dir} do
+    me = self()
+    # each send blocks until the test releases it, so the turn failure can land while the first send runs
+    deliver = fn sid, text, how -> send(me, {:delivered, sid, text, how, self()}); receive do :go -> :ok end end
+    s = start(dir, group_wait_ms: 0, deliver: deliver)
+    :ok = Server.line(s, "l1", "deploy failed", true)
+    assert_receive {:delivered, "mgr", _, _, first}, 2_000
+    send(s, {:session_event, "mgr", %{"ev" => "turn_failed"}})
+    _ = :sys.get_state(s)
+    send(first, :go)
+    refute_receive {:delivered, "mgr", _, _, _}, 300
+    :ok = Server.turn_started(s, "mgr")
+    assert_receive {:delivered, "mgr", again, _, second}, 2_000
+    assert again =~ "deploy failed"
+    send(second, :go)
     GenServer.stop(s)
   end
 end

@@ -23,15 +23,16 @@ defmodule Polianka.Actions.Defaults do
   def now_ms, do: System.system_time(:millisecond)
   def env, do: Polianka.Actions.Runner.runner_env() |> Enum.to_list()
 
-  @doc "git in `repo` with a hard timeout; `{stdout, exit_code}` (`{\"\", 1}` on error or timeout)."
+  @doc "git in `repo` with a hard timeout; `{stdout, exit_code}`, or `{\"\", :error}` when git cannot run or times out."
   def git(repo, args, timeout_ms \\ 2_000) do
     # Worktrees.Git: GIT_OPTIONAL_LOCKS=0 for reads, TERM-then-KILL on timeout, write lock
     case Polianka.Worktrees.Git.code(repo, args, timeout: timeout_ms, stderr: false) do
       {:ok, code, out} -> {out, code}
-      _ -> {"", 1}
+      # timeout or lock timeout: not an exit code, so callers can refuse instead of reading it as "not found"
+      _ -> {"", :error}
     end
   rescue
-    _ -> {"", 1}
+    _ -> {"", :error}
   end
 
   def deps do

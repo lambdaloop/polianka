@@ -11,6 +11,7 @@ defmodule Polianka.MixProject do
       deps: deps(),
       # standalone scripts under test/ (run by hand), not test files
       test_ignore_filters: [&String.ends_with?(&1, "/boot_trace.exs"), &String.contains?(&1, "/support/"), &String.ends_with?(&1, "/boot/cold_start.exs")],
+      aliases: [test: &test_alias/1],
       releases: [
         polianka: [include_executables_for: [:unix], strip_beams: false]
       ]
@@ -21,8 +22,38 @@ defmodule Polianka.MixProject do
     [extra_applications: [:logger, :crypto, :inets, :ssl], mod: {Polianka.Application, []}]
   end
 
+  def cli do
+    [preferred_envs: [test: :test]]
+  end
+
   defp elixirc_paths(:test), do: ["lib", "test/support"]
   defp elixirc_paths(_), do: ["lib"]
+
+  # `mix test` with no path runs the whole suite as N parallel BEAMs (scripts/test_partitioned.sh).
+  # Any argument that names an existing file or directory, --slowest or --repeat-until-failure runs one BEAM.
+  # POLIANKA_TEST_BEAMS=1 turns the split off.
+  defp test_alias(args) do
+    beams = "POLIANKA_TEST_BEAMS" |> System.get_env("8") |> String.to_integer()
+
+    # a path may carry a line suffix (test/x_test.exs:83), so check the part before the colon
+    file_arg? = fn arg -> arg |> String.split(":", parts: 2) |> hd() |> File.exists?() end
+
+    single? =
+      beams <= 1 or Enum.any?(args, file_arg?) or
+        Enum.any?(args, &String.starts_with?(&1, ["--slowest", "--repeat-until-failure"]))
+
+    if single? do
+      Mix.Task.run("test", args)
+    else
+      runner = Path.expand("scripts/test_partitioned.sh", __DIR__)
+
+      case System.cmd(runner, [Integer.to_string(beams) | args],
+             into: IO.stream(), stderr_to_stdout: true) do
+        {_, 0} -> :ok
+        {_, status} -> Mix.raise("partitioned test run failed with exit #{status}")
+      end
+    end
+  end
 
   defp deps do
     [
