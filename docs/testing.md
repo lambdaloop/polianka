@@ -13,7 +13,7 @@
 | Timing, serial (distorts parallel timing, use for slow-test hunts) | `MIX_ENV=test mix test --slowest 30` |
 | End-to-end (own pid namespace) | `e2e/run_isolated.sh` |
 
-The partitioned script runs `mix test --partitions N` with one BEAM per partition (`MIX_TEST_PARTITION` 1..N), so the synchronous test files, which dominate the wall time, run side by side. Each BEAM gets its own data and run dirs (`config/test.exs` includes the OS pid). The partitions share the machine, so avoid it on a loaded or small box; a failure that shows only when partitioned is a shared-resource bug in a test (a fixed `/tmp` name, a fixed port), not a reason to skip partitioning.
+The partitioned script runs `mix test --partitions N` with one BEAM per partition (`MIX_TEST_PARTITION` 1..N), so the synchronous test files, which dominate the wall time, run side by side. Each BEAM gets its own data and run dirs (`config/test.exs` includes the OS pid). The partitions share the machine, so avoid it on a loaded or small box; the partitioned run is opt-in and is not part of the zero-flake proof. Known open item: `test/sandbox/landlock_test.exs` "tcp connect rules (plain)" failed in 2 of 6 partitioned runs with `polianka-exec: --ro /tmp/adopt-<n>: No such file or directory` (a path from another test's temp dir); the cause was not found and it did not fail in any non-partitioned run.
 
 The default run is parallel (ExUnit `max_cases` 256). `--slowest` forces `max_cases: 1`, so use it only to find slow tests.
 
@@ -54,3 +54,4 @@ Each automatic exclusion prints a `NOTE:` line at the start of the run.
 - A jobs tracker stored `nil` for its feed before the session feed existed and never re-checked it, so a pending resync timer could win the race in `test/jobs/jobs_test.exs` (`resolve/1` in `lib/polianka/jobs/jobs.ex` now keeps the key absent until the feed is up).
 - A test module that other test files depended on was defined inside `test/web/pages_test.exs` (`PagesTestEndpoint`); it now lives in `test/support/` so partitioned runs, which split files over BEAMs, find it.
 - `on_exit` cleanup used `File.rm_rf!`, which raises "file already exists" when a background process is still writing; cleanups now use `File.rm_rf`.
+- `Daemon.note_lost/2` scans `/proc` and records nothing when the scan races a dying process under load; `test/jcode/sandbox_keep_test.exs` asks again until the note file exists.

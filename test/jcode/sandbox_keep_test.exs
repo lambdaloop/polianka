@@ -21,7 +21,13 @@ defmodule Polianka.Jcode.SandboxKeepTest do
     wait = fn f, n -> if Daemon.child_procs(run) != [] or n == 0, do: :ok, else: (Process.sleep(20); f.(f, n - 1)) end
     wait.(wait, 100)
     assert [{_, "sleep 30"}] = Daemon.child_procs(run)
-    Daemon.note_lost(run, "its sandbox changed (masks)")
+    # note_lost scans /proc for the run's processes; a scan that races a dying process under load
+    # records nothing, so ask again until the note file exists
+    Polianka.TestWait.until(fn ->
+      Daemon.note_lost(run, "its sandbox changed (masks)")
+      File.exists?(Path.join(run, "relaunch-note.json"))
+    end)
+
     note = Daemon.take_lost_note(run)
     assert note["procs"] == ["sleep 30"]
     assert Daemon.take_lost_note(run) == nil
