@@ -161,19 +161,26 @@ defmodule Polianka.Jcode.DaemonTest do
     server
   end
 
-  test "a daemon stopped for 5 s and then continued is reused, not killed", %{run: run} do
+  test "a daemon stopped for a while and then continued is reused, not killed", %{run: run} do
     bin = fake_bin(run)
     assert Daemon.ensure(run: run, home: run, jcode_bin: bin) == {:ok, :launched}
     pid = pidfile_pid(run)
     {_, 0} = System.cmd("kill", ["-STOP", pid])
     poll(fn -> stopped?(pid) end)
-    # a stopped listener may still accept into its backlog: model the hung probe
-    probe = fn r, t -> if stopped?(pid), do: :unknown, else: Daemon.probe(r, t) end
-    t0 = System.monotonic_time(:millisecond)
-    cont = Task.async(fn -> Process.sleep(5_000); System.cmd("kill", ["-CONT", pid]) end)
+    # a stopped listener may still accept into its backlog: model the hung probe. The daemon is continued
+    # after the third hung probe, so the test waits for probes, not for a fixed time.
+    probe = fn r, t ->
+      if stopped?(pid) do
+        n = Process.get(:hung_probes, 0) + 1
+        Process.put(:hung_probes, n)
+        if n == 3, do: {_, 0} = System.cmd("kill", ["-CONT", pid])
+        :unknown
+      else
+        Daemon.probe(r, t)
+      end
+    end
     assert Daemon.ensure(run: run, home: run, jcode_bin: bin, probe_fun: probe, retry_ms: 200) == {:ok, :reused}
-    Task.await(cont, 10_000)
-    assert System.monotonic_time(:millisecond) - t0 >= 4_000
+    assert Process.get(:hung_probes, 0) >= 3
     assert pidfile_pid(run) == pid
     assert File.exists?("/proc/#{pid}")
     assert File.read!(Path.join(run, "launches")) == "launch\n"

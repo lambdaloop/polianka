@@ -46,6 +46,7 @@ defmodule Polianka.AdoptTest do
     rt =
       start_supervised!({Runtime,
         name: :adopt_rt, root: Path.join(dir, "rt"), boot: false, session: FakeSession, lock_every: 200,
+        launch_backoff_ms: 10,
         start: fn opts -> send(me, {:start, opts}); if :persistent_term.get(:adopt_test_start) == :ok, do: {:ok, self()}, else: {:error, :boom} end,
         release: fn sid, run -> send(me, {:release, sid, run}); :ok end,
         publish: fn sid, topic, ev -> send(me, {:pub, sid, topic, ev}) end})
