@@ -1532,6 +1532,9 @@ defmodule Polianka.Edge.RuntimeTest do
     Runtime.handle(rt, spawn_cmd("rs1"))
     Runtime.handle(rt, spawn_cmd("rs2"))
     for _ <- 1..2, do: assert_receive({:start, _}, 2000)
+    # only "live" sessions are respec candidates, so wait until both launches have finished
+    wait_status(rt, "rs1", "live")
+    wait_status(rt, "rs2", "live")
     send(rt, :root_watch)
     assert_receive {:stale_check, "rs1", true}, 2000
     refute_received {:stale_check, "m1", _}
