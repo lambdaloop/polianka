@@ -355,7 +355,7 @@ defmodule PoliankaWeb.TopicLive.ThreadThemes do
     _ -> nil
   end
 
-  defp path(tid), do: Path.join([Polianka.Adopt.TsTopic.state_dir(), "thread_themes", tid <> ".etf"])
+  defp path(tid), do: Path.join([Polianka.Paths.state_dir(), "thread_themes", tid <> ".etf"])
 
   defp g(m, k) when is_map(m), do: Map.get(m, k) || Map.get(m, to_string(k))
   defp g(_, _), do: nil

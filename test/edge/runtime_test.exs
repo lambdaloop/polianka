@@ -100,10 +100,26 @@ defmodule Polianka.Edge.RuntimeTest do
     {:ok, root: root, opts: opts}
   end
 
+  # `legacy:` rows are sessions an older edge left in the registry with their own home/run layout
+  # (what the retired TS hand-over wrote): they are in runtime.db before the runtime boots.
   defp start(c, extra \\ []) do
+    {legacy, extra} = Keyword.pop(extra, :legacy, [])
     opts = Keyword.merge(c.opts, extra)
+    if legacy != [], do: seed_legacy(opts[:root], legacy)
     pid = start_supervised!({Runtime, opts}, id: opts[:name])
     {pid, opts[:name]}
+  end
+
+  defp seed_legacy(root, rows) do
+    File.mkdir_p!(root)
+    db = Polianka.EdgeStore.open(Path.join(root, "runtime.db"))
+    sessions =
+      Map.new(rows, fn r ->
+        id = r["session"]
+        {id, r |> Map.delete("session") |> then(&Map.merge(%{"id" => id, "adopted" => true, "status" => "starting", "at" => 0}, &1))}
+      end)
+    :ok = Polianka.EdgeStore.kv_put(db, "sessions", sessions)
+    Polianka.EdgeStore.close(db)
   end
 
   # a start that blocks (the launch in flight) until the test sends :go
@@ -1196,12 +1212,6 @@ defmodule Polianka.Edge.RuntimeTest do
       assert [%{"source" => "watch", "detail" => "watch fired"}] = wakes
     end
 
-    test "C50: adopt publishes a node.snapshot with the jcode harness", c do
-      {_, rt} = start(c)
-      assert %{"session" => "a1"} = Runtime.handle(rt, %{"op" => "adopt", "session" => "a1", "topic" => "t1", "home" => Path.join(System.tmp_dir!(), "pe-ha1-#{System.unique_integer([:positive])}"), "cwd" => "/tmp", "name" => "ad"})
-      assert_receive {:pub, "a1", "t1", %{"type" => "node.snapshot", "payload" => %{"session" => %{"id" => "a1", "harness" => "jcode", "name" => "ad"}}}}
-    end
-
     test "set_autonomy hold parks host deliveries until released", c do
       {_, rt} = start(c)
       Runtime.handle(rt, spawn_cmd("h1"))
@@ -1735,9 +1745,8 @@ defmodule Polianka.Edge.RuntimeTest do
     File.mkdir_p!(Path.join(mh, "sessions"))
     File.write!(Path.join(mh, "polianka-session.old1.json"), ~s({"id":"old1","jsid":"session_old"}))
     File.write!(Path.join([mh, "sessions", "session_old.json"]), "{}")
-    {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession, reap: fn run -> send(me, {:reap, run}) end)
-    Runtime.handle(rt, %{"op" => "adopt", "session" => "m1", "topic" => "t1", "role" => "manager", "home" => mh,
-                         "run" => Path.join(base, "mrun"), "cwd" => cwd, "name" => "manager"})
+    {_, rt} = start(c, restart_poll_ms: 10, session: Polianka.Edge.RuntimeTest.CallSession, reap: fn run -> send(me, {:reap, run}) end,
+                    legacy: [%{"session" => "m1", "topic" => "t1", "role" => "manager", "home" => mh, "run" => Path.join(base, "mrun"), "cwd" => cwd, "name" => "manager"}])
     Runtime.handle(rt, spawn_cmd("k1"))
     assert_receive {:start, o}, 2000
     o = if o[:id] == "k1", do: o, else: (assert_receive({:start, o2}, 2000); o2)
@@ -1792,9 +1801,8 @@ defmodule Polianka.Edge.RuntimeTest do
     mh = Path.join(base, "mh"); mrun = Path.join(base, "mrun"); cwd = Path.join(base, "proj")
     File.mkdir_p!(mh); File.mkdir_p!(cwd)
     :persistent_term.put({SharedSession, :runs}, %{"k2" => mrun, "k3" => Path.join(base, "own")})
-    {_, rt} = start(c, restart_poll_ms: 10, root_watch_ms: 0, session: SharedSession)
-    Runtime.handle(rt, %{"op" => "adopt", "session" => "m1", "topic" => "t1", "role" => "manager", "home" => mh,
-                         "run" => mrun, "cwd" => cwd, "name" => "manager"})
+    {_, rt} = start(c, restart_poll_ms: 10, root_watch_ms: 0, session: SharedSession,
+                    legacy: [%{"session" => "m1", "topic" => "t1", "role" => "manager", "home" => mh, "run" => mrun, "cwd" => cwd, "name" => "manager"}])
     Runtime.handle(rt, spawn_cmd("k2"))
     Runtime.handle(rt, spawn_cmd("k3"))
     for _ <- 1..3, do: assert_receive({:start, _}, 2000)
@@ -1814,9 +1822,8 @@ defmodule Polianka.Edge.RuntimeTest do
     slow = for i <- 1..4, do: "sl#{i}"
     :persistent_term.put({SharedSession, :slow}, slow)
     on_exit(fn -> :persistent_term.erase({SharedSession, :slow}) end)
-    {_, rt} = start(c, restart_poll_ms: 10, root_watch_ms: 0, session: SharedSession)
-    Runtime.handle(rt, %{"op" => "adopt", "session" => "m1", "topic" => "t1", "role" => "manager", "home" => mh,
-                         "run" => mrun, "cwd" => cwd, "name" => "manager"})
+    {_, rt} = start(c, restart_poll_ms: 10, root_watch_ms: 0, session: SharedSession,
+                    legacy: [%{"session" => "m1", "topic" => "t1", "role" => "manager", "home" => mh, "run" => mrun, "cwd" => cwd, "name" => "manager"}])
     for id <- slow, do: Runtime.handle(rt, spawn_cmd(id))
     for _ <- slow, do: assert_receive({:start, _}, 2000)
     for id <- slow, do: wait_status(rt, id, "live")
@@ -2053,11 +2060,10 @@ defmodule Polianka.Edge.RuntimeTest do
     Application.put_env(:polianka, :polianka_exec, false)
     on_exit(fn -> Application.delete_env(:polianka, :sandbox); Application.delete_env(:polianka, :polianka_exec) end)
     {_, rt} = start(c, restart_poll_ms: 10, root_watch_ms: 0, session: Polianka.Edge.RuntimeTest.BoundarySession,
-                    stale_fun: stale, reap: fn run -> send(me, {:reap, run}) end)
-    Runtime.handle(rt, %{"op" => "adopt", "session" => "m1", "topic" => "t1", "role" => "manager", "home" => mh,
-                         "run" => Path.join(base, "mrun"), "cwd" => cwd, "name" => "manager"})
-    Runtime.handle(rt, %{"op" => "adopt", "session" => "ad1", "topic" => "t1", "role" => "worker", "home" => ch,
-                         "run" => crun, "cwd" => cwd, "name" => "w", "access" => %{"write" => ["src/**"], "cwd" => cwd}})
+                    stale_fun: stale, reap: fn run -> send(me, {:reap, run}) end,
+                    legacy: [%{"session" => "m1", "topic" => "t1", "role" => "manager", "home" => mh, "run" => Path.join(base, "mrun"), "cwd" => cwd, "name" => "manager"},
+                             %{"session" => "ad1", "topic" => "t1", "role" => "worker", "home" => ch, "run" => crun, "cwd" => cwd, "name" => "w", "status" => "live",
+                               "access" => %{"write" => ["src/**"], "cwd" => cwd}}])
     o = Enum.find_value(1..5, fn _ -> receive do {:start, x} -> if x[:id] == "ad1", do: x after 2000 -> :none end end)
     assert o[:home] == ch and o[:run] == crun
     # before the grant: a respec candidate with its own run dir, nothing stale.
@@ -2224,5 +2230,33 @@ defmodule Polianka.Edge.RuntimeTest do
       n == 0 -> false
       true -> Process.sleep(20); eventually(f, n - 1)
     end
+  end
+
+  test "boot drops the retired runtime flags and locks, and keeps every topic Elixir-run", c do
+    root = c.opts[:root]
+    File.mkdir_p!(root)
+    db = Polianka.EdgeStore.open(Path.join(root, "runtime.db"))
+    :ok = Polianka.EdgeStore.kv_put(db, "runtimes", %{"t1" => "ts", "t2" => "elixir"})
+    :ok = Polianka.EdgeStore.kv_put(db, "locks", %{"t1" => %{"path" => "/x", "gen" => "g"}})
+    Polianka.EdgeStore.close(db)
+    log = ExUnit.CaptureLog.capture_log(fn -> start(c) end)
+    assert log =~ "t1=ts"
+    refute log =~ "t2=elixir"
+    assert %{"session" => "k1"} = Runtime.handle(c.opts[:name], spawn_cmd("k1"))
+    st = :sys.get_state(c.opts[:name])
+    refute Map.has_key?(st, :runtimes)
+    refute Map.has_key?(st, :locks)
+    assert Polianka.EdgeStore.kv_get(st.db, "runtimes") == %{}
+    assert Polianka.EdgeStore.kv_get(st.db, "locks") == %{}
+  end
+
+  test "a legacy manager row keeps its own home for children (legacy_home_layout)", c do
+    base = Path.join(c.root, "legacy")
+    mh = Path.join(base, "mh")
+    File.mkdir_p!(mh)
+    {_, rt} = start(c, legacy: [%{"session" => "m1", "topic" => "t1", "role" => "manager", "home" => mh, "run" => Path.join(base, "mrun"), "cwd" => base, "name" => "manager"}])
+    Runtime.handle(rt, spawn_cmd("k1"))
+    o = Enum.find_value(1..5, fn _ -> receive do {:start, x} -> if x[:id] == "k1", do: x after 2000 -> :none end end)
+    assert o[:home] == Path.join([mh, "sessions", "polianka", "k1", "jcode", "home"])
   end
 end

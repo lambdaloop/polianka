@@ -56,6 +56,16 @@ defmodule Polianka.Pi.SwitchTest do
     assert {:ok, %{seeded: nil, imported: 0}} = Switch.prepare_jcode_root(home, cwd, "demo")
   end
 
+  test "mix polianka.import_pi imports a pi topic into the given home, and again is a no-op", %{sess: sess, cwd: cwd, home: home} do
+    pi_file(sess, cwd)
+    out = ExUnit.CaptureIO.capture_io(fn -> Mix.Tasks.Polianka.ImportPi.run(["--folder", cwd, "--topic", "demo", "--home", home]) end)
+    assert out =~ "seeded 5"
+    assert Import.read_json(Switch.identity(home))["entry"]["topic_id"] == "t1"
+    out2 = ExUnit.CaptureIO.capture_io(fn -> Mix.Tasks.Polianka.ImportPi.run(["--folder", cwd, "--topic", "demo", "--home", home]) end)
+    assert out2 =~ "nothing to import"
+    assert_raise Mix.Error, fn -> Mix.Tasks.Polianka.ImportPi.run(["--folder", cwd]) end
+  end
+
   test "no pi topic: nothing happens", %{cwd: cwd, home: home} do
     assert {:ok, %{seeded: nil, imported: 0}} = Switch.prepare_jcode_root(home, cwd, "nope")
     refute File.exists?(Switch.identity(home))

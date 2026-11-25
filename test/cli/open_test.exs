@@ -11,18 +11,6 @@ defmodule Polianka.CLI.OpenTest do
     def info(sid), do: get({:info, sid})
     def topic_name(t), do: get({:tname, t})
 
-    # stands in for Polianka.Adopt.to_elixir: writes the adopt record the TS root home gets
-    def adopt(cwd, slug) do
-      put(:adopted, {cwd, slug})
-      case get(:adopt_result) do
-        {:ok, home} ->
-          File.write!(Path.join(home, "elixir-adopt.json"), JSON.encode!(%{"phase" => "adopted", "topic" => "t_ts",
-            "manager" => %{"id" => "s_ts", "jsid" => "j_ts", "run" => "/r_ts", "home" => home}}))
-          {:ok, [%{id: "s_ts"}]}
-        other -> other
-      end
-    end
-
     def create(name, kw) do
       put(:created, {name, kw})
       sid = "s_new"
@@ -33,21 +21,17 @@ defmodule Polianka.CLI.OpenTest do
   end
 
   setup do
-    for k <- [:sessions, :handled, :created, :adopted, :adopt_result], do: :persistent_term.erase({Api, k})
+    for k <- [:sessions, :handled, :created], do: :persistent_term.erase({Api, k})
     tmp = Path.join(System.tmp_dir!(), "open-test-#{System.unique_integer([:positive])}")
     File.mkdir_p!(tmp)
     on_exit(fn -> File.rm_rf(tmp) end)
     %{tmp: tmp, opts: [api: Api, state_dir: Path.join(tmp, "state"), host: "edge1", wait_ms: 0]}
   end
 
-  test "open an adopted topic: elixir-adopt.json → home/run/jsid, paused manager resumed", %{tmp: tmp, opts: opts} do
+  test "open a paused manager: home/run/jsid from info, manager resumed", %{tmp: tmp, opts: opts} do
     folder = Path.join(tmp, "proj")
-    home = Open.ts_home(folder, "proj", opts[:state_dir])
-    File.mkdir_p!(home)
-    rec = %{"phase" => "adopted", "topic" => "t_abc", "gen" => "elixir-adopt-x",
-            "manager" => %{"id" => "s_mgr", "jsid" => "session_old", "home" => home, "run" => "/tmp/pe-run/abc"}}
-    File.write!(Path.join(home, "elixir-adopt.json"), JSON.encode!(rec))
-    Api.put(:sessions, [%{"id" => "s_mgr", "topic" => "t_abc", "role" => "manager", "status" => "paused", "home" => home, "run" => "/tmp/pe-run/abc", "cwd" => folder}])
+    home = Path.join(tmp, "home")
+    Api.put(:sessions, [%{"id" => "s_mgr", "topic" => "t_abc", "slug" => "proj", "role" => "manager", "status" => "paused", "home" => home, "run" => "/tmp/pe-run/abc", "cwd" => folder}])
     Api.put({:info, "s_mgr"}, %{id: "s_mgr", home: home, run: "/tmp/pe-run/abc", jsid: "session_live"})
 
     assert {:ok, r} = Open.resolve("proj", folder, opts)
@@ -59,14 +43,6 @@ defmodule Polianka.CLI.OpenTest do
                     "jcode", "--no-update", "--socket", "/tmp/pe-run/abc/jcode.sock", "--resume", "session_live"]
   end
 
-  test "adopt record alone (manager not in the registry, no info) still resolves", %{tmp: tmp, opts: opts} do
-    folder = Path.join(tmp, "p2")
-    home = Open.ts_home(folder, "p2", opts[:state_dir])
-    File.mkdir_p!(home)
-    File.write!(Path.join(home, "elixir-adopt.json"), JSON.encode!(%{"phase" => "adopted", "topic" => "t2", "manager" => %{"id" => "s2", "jsid" => "j2", "run" => "/r2"}}))
-    assert {:ok, %{home: ^home, run: "/r2", jsid: "j2"}} = Open.resolve("p2", folder, opts)
-  end
-
   test "a live manager found by folder without a slug, no resume", %{tmp: tmp, opts: opts} do
     Api.put(:sessions, [%{"id" => "s3", "topic" => "foo-a1b2c3", "role" => "manager", "status" => "idle", "cwd" => tmp, "slug" => "foo"}])
     Api.put({:info, "s3"}, %{home: "/h", run: "/r", jsid: "j3"})
@@ -74,41 +50,21 @@ defmodule Polianka.CLI.OpenTest do
     assert Api.get(:handled) == nil
   end
 
-  test "topic list: this folder's Elixir managers and TS topics not moved yet, newest first", %{tmp: tmp, opts: opts} do
+  test "topic list: this folder's managers, newest first", %{tmp: tmp, opts: opts} do
     Api.put(:sessions, [
       %{"id" => "s1", "role" => "manager", "status" => "idle", "cwd" => tmp, "slug" => "alpha", "topic" => "t_a", "updated_at" => "2026-11-23T10:00"},
       %{"id" => "s2", "role" => "manager", "status" => "complete", "cwd" => tmp, "slug" => "done", "topic" => "t_d"},
       %{"id" => "s3", "role" => "manager", "status" => "idle", "cwd" => "/elsewhere", "slug" => "far", "topic" => "t_f"},
-      %{"id" => "s4", "role" => "builder", "status" => "idle", "cwd" => tmp, "slug" => "kid", "topic" => "t_a"}])
-    for {dir, topic, name, at} <- [{"alpha", "t_a", "alpha", "2026-11-23T11:00"}, {"beta", "t_b", "beta", "2026-11-22T09:00"}] do
-      File.mkdir_p!(Path.join([tmp, "dev/topics", dir]))
-      File.write!(Path.join([tmp, "dev/topics", dir, "sessions.json"]), JSON.encode!(%{"topic" => topic, "root_session" => "r",
-        "updated_at" => at, "sessions" => [%{"id" => "r", "name" => name, "status" => "idle"}]}))
-    end
-    assert [%{slug: "alpha", host: "elixir"}, %{slug: "beta", host: "ts", topic: "t_b"}] = Open.list(tmp, opts)
-    assert {:print, "alpha\telixir\tidle\t2026-11-23T10:00\nbeta\tts\tidle\t2026-11-22T09:00"} = Open.list_text(tmp, opts)
+      %{"id" => "s4", "role" => "builder", "status" => "idle", "cwd" => tmp, "slug" => "kid", "topic" => "t_a"},
+      %{"id" => "s5", "role" => "manager", "status" => "idle", "cwd" => tmp, "slug" => "beta", "topic" => "t_b", "updated_at" => "2026-11-22T09:00"}])
+    assert [%{slug: "alpha", host: "elixir"}, %{slug: "beta", host: "elixir", topic: "t_b"}] = Open.list(tmp, opts)
+    assert {:print, "alpha\telixir\tidle\t2026-11-23T10:00\nbeta\telixir\tidle\t2026-11-22T09:00"} = Open.list_text(tmp, opts)
   end
 
   test "pjcode with no slug shows the picker (shell test)" do
     {out, code} = System.cmd("bash", ["test/cli/pjcode_picker_test.sh"], stderr_to_stdout: true, env: [{"TMPDIR", System.tmp_dir!()}])
     assert code == 0, out
     refute out =~ "FAIL"
-  end
-
-  test "a topic still on the TS host is moved to Elixir and opened, never created twice", %{tmp: tmp, opts: opts} do
-    home = Open.ts_home(tmp, "rodent", opts[:state_dir])
-    File.mkdir_p!(home)
-    File.write!(Path.join(home, "topic.json"), JSON.encode!(%{"sid" => "s_ts"}))
-    Api.put(:adopt_result, {:ok, home})
-    assert {:ok, %{manager: "s_ts", jsid: "j_ts", run: "/r_ts", created: false}} = Open.resolve("rodent", tmp, opts)
-    assert Api.get(:adopted) == {tmp, "rodent"}
-    assert Api.get(:created) == nil
-
-    for k <- [:adopted, :handled], do: :persistent_term.erase({Api, k})
-    File.rm!(Path.join(home, "elixir-adopt.json"))
-    Api.put(:adopt_result, {:error, {:busy, :x}})
-    assert {:error, "topic rodent is still on the TS host and moving it failed: " <> _} = Open.resolve("rodent", tmp, opts)
-    assert Api.get(:created) == nil
   end
 
   test "a new topic is created natively with the folder and opened", %{tmp: tmp, opts: opts} do

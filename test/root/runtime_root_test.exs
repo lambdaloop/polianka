@@ -89,11 +89,11 @@ defmodule Polianka.Root.RuntimeRootTest do
     assert Runtime.root(rt, "t1") == :errored
   end
 
-  test "an adopted manager carries its slug and nothing exports it back to pi", c do
+  test "a manager carries its slug and nothing exports it back to pi", c do
     tmp = System.tmp_dir!()
     home = Path.join(tmp, "h9-#{System.unique_integer([:positive])}")
     File.mkdir_p!(home)
-    Runtime.handle(c.rt, %{"op" => "adopt", "session" => "m9", "topic" => "tp", "role" => "manager", "home" => home,
+    Runtime.handle(c.rt, %{"op" => "spawn", "session" => "m9", "topic" => "tp", "role" => "manager", "home" => home,
                            "cwd" => tmp, "slug" => "pt"})
     root = Runtime.root(c.rt, "tp")
     assert is_pid(root)

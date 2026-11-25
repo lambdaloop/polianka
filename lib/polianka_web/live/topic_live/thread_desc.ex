@@ -220,7 +220,7 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
     _ -> :ok
   end
 
-  defp path(tid), do: Path.join([Polianka.Adopt.TsTopic.state_dir(), "thread_desc", tid <> ".etf"])
+  defp path(tid), do: Path.join([Polianka.Paths.state_dir(), "thread_desc", tid <> ".etf"])
 
   # A claim row of the overview is `%{takeaway, cl: %{title}}`; plain `%{text}` maps are kept for callers and tests.
   defp claim_text(c) do
