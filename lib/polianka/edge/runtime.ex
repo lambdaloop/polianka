@@ -203,6 +203,7 @@ defmodule Polianka.Edge.Runtime do
 
   @impl true
   def handle_continue(:boot, st) do
+    st = migrate_legacy_effort(st)
     st = Enum.reduce(for({id, %{"completing" => %{}}} <- st.sessions, do: id), st, &finalize_pending(&2, &1))
     live =
       st.sessions |> Map.values()
@@ -2605,6 +2606,27 @@ defmodule Polianka.Edge.Runtime do
   # the wire effort of a session: its stored level for its model (Effort.resolve), as jcode names it. Never nil.
   @doc false
   def launch_effort(s), do: s["thinking"] |> then(&Effort.resolve(&1, s["model"])) |> elem(0) |> Effort.wire()
+
+  # once per runtime root (marker file): a stored low or none came from jcode's own Opus 5.5 default leaking into the
+  # session row, not from a pick, so it is replaced by the planned effort. Picks after the marker are kept.
+  defp migrate_legacy_effort(st) do
+    marker = Path.join(st.root, "effort_migration_v1")
+    if File.exists?(marker) do
+      st
+    else
+      legacy = for({_, s} <- st.sessions, s["thinking"] in ["low", "none"], do: s)
+      st =
+        Enum.reduce(legacy, st, fn s, st ->
+          level = Effort.planned(s["model"] || "")
+          Logger.warning("edge runtime: #{s["id"]} stored thinking #{s["thinking"]} replaced by #{level} (legacy leak, once)")
+          publish(st, s, "session.status", %{"thinking" => level})
+          update(st, s["id"], %{"thinking" => level})
+        end)
+      File.mkdir_p!(st.root)
+      File.write!(marker, "effort_migration_v1\n")
+      st
+    end
+  end
 
   # the stored effort is always a real level for its model: a missing, swarm, none or off-on-always-on value is
   # replaced by the planned one (logged, stored and published), never sent as low or left unset
