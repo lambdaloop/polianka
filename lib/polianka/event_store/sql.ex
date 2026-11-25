@@ -46,6 +46,10 @@ defmodule Polianka.EventStore.Sql do
       exec!(db, "ALTER TABLE #{name}.events ADD COLUMN ext_seq INTEGER")
     end
 
+    unless ["enc"] in cols do
+      exec!(db, "ALTER TABLE #{name}.events ADD COLUMN enc TEXT")
+    end
+
     exec!(db, "CREATE INDEX IF NOT EXISTS #{name}.events_ext_seq ON events(topic, ext_seq) WHERE ext_seq IS NOT NULL")
     exec!(db, "CREATE INDEX IF NOT EXISTS #{name}.events_node ON events(node) WHERE node IS NOT NULL")
 

@@ -7,7 +7,7 @@ defmodule Polianka.Compaction do
   """
   use GenServer
   alias Polianka.{EventStore, Flags}
-  alias Polianka.EventStore.Compact
+  alias Polianka.EventStore.{Compact, Reencode}
   require Logger
 
   @every 6 * 3_600_000
@@ -54,7 +54,22 @@ defmodule Polianka.Compaction do
     ctx = %{store: store, read: read, cov: Compact.covered(dir), apply?: apply?}
     acc = pass(ctx, %{dry_run: not apply?, candidates: 0, deleted: 0}, 0, 0)
     if apply? and acc.deleted > 0, do: EventStore.incremental_vacuum(store, 0)
-    acc
+    Map.put(acc, :reencoded, if(apply?, do: reencode(store, read, 0, 0), else: 0))
+  end
+
+  @doc "Compress old plain rows of topics with :payload_zstd on, batch by batch. Returns the row count."
+  def reencode(store, read, after_rowid, total) do
+    case Reencode.plan(read, after_rowid) do
+      {:ok, _ids, nil} ->
+        total
+
+      {:ok, ids, last} ->
+        n = with [_ | _] <- ids, {:ok, n} <- EventStore.reencode(store, ids), do: n, else: (_ -> 0)
+        reencode(store, read, last, total + n)
+
+      _ ->
+        total
+    end
   end
 
   defp pass(_ctx, acc, _after, @max_batches), do: acc

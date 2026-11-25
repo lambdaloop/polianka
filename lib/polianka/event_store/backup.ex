@@ -71,7 +71,10 @@ defmodule Polianka.EventStore.Backup do
     with :ok <- Sqlite3.execute(db, "ATTACH DATABASE '#{String.replace(tmp, "'", "''")}' AS bk"),
          :ok <- Sqlite3.execute(db, "PRAGMA bk.journal_mode=OFF"),
          :ok <- Sqlite3.execute(db, "PRAGMA bk.synchronous=OFF") do
-      Enum.reduce_while(Sql.schema("bk"), :ok, fn q, :ok -> step_ok(Sqlite3.execute(db, q)) end)
+      # enc is added by ALTER in main, so it is the last column in both (SELECT * copies line up)
+      Enum.reduce_while(Sql.schema("bk") ++ ["ALTER TABLE bk.events ADD COLUMN enc TEXT"], :ok, fn q, :ok ->
+        step_ok(Sqlite3.execute(db, q))
+      end)
     end
   end
 

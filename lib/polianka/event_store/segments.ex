@@ -94,6 +94,7 @@ defmodule Polianka.EventStore.Segments do
 
     body =
       Enum.map(rows, fn r ->
+        r = List.update_at(r, 13, &Polianka.EventStore.Reader.payload/1)
         [JSON.encode!(Map.new(Enum.zip(cols, r))), ?\n]
       end)
 
