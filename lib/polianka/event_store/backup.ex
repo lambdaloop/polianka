@@ -1,6 +1,10 @@
 defmodule Polianka.EventStore.Backup do
   @moduledoc """
-  Nightly online snapshot into `backups/core-<yyyymmddHHMM>.db` (keeps the newest 7).
+  Online snapshot into `backups/core-<yyyymmddHHMM>[-manual].db.zst` (zstd, about 3-4x smaller than the
+  raw db), kept by age (`keep/2`): the newest 2 scheduled copies, one per day for 7 days, one per week
+  for 4 weeks. A copy made by "Backup now" carries the `-manual` tag and is kept 24 h unless it is also
+  the day's newest, so repeated clicks do not push out older days. Copies are fast-restore points: the
+  restore of record is the segment set (`Polianka.EventStore.Segments`), replayed after the copy's max rowid.
 
   exqlite 0.43 does not expose `sqlite3_backup_*` (no NIF for it; only
   serialize/deserialize, which copy the whole database into memory in one call and
@@ -16,8 +20,9 @@ defmodule Polianka.EventStore.Backup do
      changed since the start (`updated_ms`), and the small tables (checkpoints, blobs,
      meta, lease) in full; the main event count is read in the same transaction.
   4. `DETACH`; a task fsyncs the file, reopens it read-only and checks
-     `PRAGMA quick_check` = ok and the event count. Only then is it renamed into place
-     (and the directory fsynced). A failed nightly backup retries with backoff; a
+     `PRAGMA quick_check` = ok and the event count. Only then is it compressed (64 MB zstd frames),
+     the compressed file decompressed and compared by sha256 with the raw one, and renamed into place
+     (and the directory fsynced); the raw temp file is removed. A failed nightly backup retries with backoff; a
      manual one (`backup_now/1`) returns the error. Skipped while the disk is low.
 
   Events are append-only, so the event part is exact as of the final step. Entity
@@ -31,7 +36,8 @@ defmodule Polianka.EventStore.Backup do
   alias Polianka.EventStore.Sql
 
   @rows 2_000
-  @keep 7
+  @chunk 64 * 1_048_576
+  @max_manual 5
   @max_retries 6
 
   @doc false
@@ -44,8 +50,9 @@ defmodule Polianka.EventStore.Backup do
   def start(st, from) do
     File.mkdir_p!(st.backups_dir)
     stamp = Calendar.strftime(DateTime.utc_now(), "%Y%m%d%H%M")
-    final = Path.join(st.backups_dir, "core-#{stamp}.db")
-    tmp = final <> ".tmp"
+    tag = if from, do: "-manual", else: ""
+    final = Path.join(st.backups_dir, "core-#{stamp}#{tag}.db.zst")
+    tmp = Path.join(st.backups_dir, "core-#{stamp}#{tag}.db.tmp")
     File.rm(tmp)
     ref = make_ref()
 
@@ -143,15 +150,80 @@ defmodule Polianka.EventStore.Backup do
 
     with {:ok, n} <- res, :ok <- Sqlite3.execute(st.db, "DETACH DATABASE bk") do
       # Integrity check off the writer: fsync, reopen read-only, quick_check, count.
-      task = Task.async(fn -> verify(b.tmp, n) end)
+      task = Task.async(fn -> with :ok <- verify(b.tmp, n), do: compress(b.tmp, b.final) end)
       %{st | backup: Map.merge(b, %{phase: :verify, task: task, events: n})}
     else
       e -> fail(st, b, e)
     end
   end
 
-  @doc "Check a finished snapshot file: fsynced, `PRAGMA quick_check` = ok, `n` events."
+  @doc """
+  Compress the raw snapshot `src` into `dst` (zstd frames of 64 MB, concatenated), write it atomically and
+  check it by decompressing the temp file and comparing the sha256 with the raw file.
+  """
+  def compress(src, dst) do
+    raw = File.read!(src)
+    want = :crypto.hash(:sha256, raw)
+    body = for <<c::binary-size(@chunk) <- raw>>, do: EventStore.zstd(c)
+    rest = byte_size(raw) - div(byte_size(raw), @chunk) * @chunk
+    tail = if rest > 0, do: [EventStore.zstd(binary_part(raw, byte_size(raw) - rest, rest))], else: []
+    check = fn tmp -> if sha(tmp) == {:ok, want}, do: :ok, else: {:error, :compressed_mismatch} end
+    Polianka.EventStore.Fsync.write_atomic(dst, body ++ tail ++ if(raw == "", do: [EventStore.zstd("")], else: []), check)
+  end
+
+  defp sha(zst) do
+    {:ok, :crypto.hash(:sha256, zst |> File.read!() |> EventStore.unzstd())}
+  rescue
+    e -> {:error, e}
+  end
+
+  @doc """
+  Full check of a stored copy: decompress it and check the SQLite header. `{:ok, raw_bytes}` or `{:error, why}`.
+  Used by the restore drill; a truncated or flipped file fails here.
+  """
+  def verify_copy(file) do
+    raw = file |> File.read!() |> EventStore.unzstd()
+
+    case raw do
+      <<"SQLite format 3", 0, _::binary>> -> {:ok, byte_size(raw)}
+      _ -> {:error, :not_sqlite}
+    end
+  rescue
+    e -> {:error, {:corrupt, Exception.message(e)}}
+  end
+
+  @doc "Decompress a `.db.zst` copy to `dest` (a plain db file)."
+  def extract(file, dest) do
+    with {:ok, bin} <- File.read(file),
+         {:ok, raw} <- safe_unzstd(bin),
+         do: File.write(dest, raw)
+  end
+
+  defp safe_unzstd(bin) do
+    {:ok, EventStore.unzstd(bin)}
+  rescue
+    e -> {:error, {:corrupt, Exception.message(e)}}
+  end
+
+  @doc """
+  Check a finished snapshot file: fsynced, `PRAGMA quick_check` = ok, `n` events. A `.zst` copy is
+  extracted to a temp file next to it first.
+  """
   def verify(file, n) do
+    if String.ends_with?(file, ".zst") do
+      tmp = file <> ".verify#{System.unique_integer([:positive])}"
+
+      try do
+        with :ok <- extract(file, tmp), do: verify_db(tmp, n)
+      after
+        File.rm(tmp)
+      end
+    else
+      verify_db(file, n)
+    end
+  end
+
+  defp verify_db(file, n) do
     with :ok <- Polianka.EventStore.Fsync.sync_file(file),
          {:ok, db} <- Sqlite3.open(file, mode: :readonly) do
       try do
@@ -171,11 +243,12 @@ defmodule Polianka.EventStore.Backup do
   @doc false
   # Result of the verify task (from EventStore.handle_info).
   def verified(%{backup: b} = st, :ok) do
-    with :ok <- File.rename(b.tmp, b.final), :ok <- Polianka.EventStore.Fsync.sync_dir(Path.dirname(b.final)) do
+    File.rm(b.tmp)
+
+    with {:ok, %{size: bytes}} <- File.stat(b.final) do
       ms = EventStore.now_ms() - b.t0
-      bytes = File.stat!(b.final).size
       prune(Path.dirname(b.final))
-      info = %{file: b.final, bytes: bytes, ms: ms, steps: b.steps + 1, events: b.events, verified: true}
+      info = %{file: b.final, bytes: bytes, ms: ms, steps: b.steps + 1, events: b.events, verified: true, tag: if(b.from, do: "manual")}
       Sql.run(st.db, st.stmts.meta, ["last_backup", JSON.encode!(info)])
       Polianka.BackupStatus.snapshot(st.name, b.final, bytes)
       Logger.info("event store backup #{b.final}: #{bytes} bytes, #{b.events} events in #{ms} ms (verified)")
@@ -212,12 +285,75 @@ defmodule Polianka.EventStore.Backup do
     end
   end
 
-  defp prune(dir) do
-    dir
-    |> File.ls!()
-    |> Enum.filter(&(String.starts_with?(&1, "core-") and String.ends_with?(&1, ".db")))
-    |> Enum.sort(:desc)
-    |> Enum.drop(@keep)
-    |> Enum.each(&File.rm(Path.join(dir, &1)))
+  @name ~r/^core-(\d{12})(-manual)?\.db(\.zst)?$/
+
+  @doc "Parse a copy name: `%{stamp: NaiveDateTime, manual: bool, zst: bool, file: name}` or nil."
+  def parse(name) do
+    with [_, st, man, zst] <- Regex.run(@name, name, capture: :all) |> pad(),
+         <<y::binary-4, mo::binary-2, d::binary-2, h::binary-2, mi::binary-2>> <- st,
+         {:ok, ndt} <- NaiveDateTime.new(String.to_integer(y), String.to_integer(mo), String.to_integer(d), String.to_integer(h), String.to_integer(mi), 0) do
+      %{file: name, stamp: ndt, manual: man == "-manual", zst: zst == ".zst"}
+    else
+      _ -> nil
+    end
+  end
+
+  defp pad(nil), do: nil
+  defp pad(l), do: l ++ List.duplicate("", 4 - length(l))
+
+  @doc "Copies in `dir` (parsed names), newest first."
+  def copies(dir) do
+    case File.ls(dir) do
+      {:ok, names} -> names |> Enum.map(&parse/1) |> Enum.reject(&is_nil/1) |> Enum.sort_by(& &1.stamp, {:desc, NaiveDateTime})
+      _ -> []
+    end
+  end
+
+  @doc """
+  The copies to keep (a subset of `copies`, from `copies/1`; the caller drops corrupt ones first):
+  the newest 2 scheduled copies, the newest copy of each of the last 7 days, the newest of each of the
+  4 weeks before that, and manual copies younger than 24 h (at most #{@max_manual}).
+  """
+  def keep(copies, now \\ NaiveDateTime.utc_now()) do
+    sorted = Enum.sort_by(copies, & &1.stamp, {:desc, NaiveDateTime})
+    today = NaiveDateTime.to_date(now)
+    age = fn c -> Date.diff(today, NaiveDateTime.to_date(c.stamp)) end
+
+    newest2 = sorted |> Enum.reject(& &1.manual) |> Enum.take(2)
+    days = sorted |> Enum.filter(&(age.(&1) in 0..6)) |> Enum.uniq_by(&NaiveDateTime.to_date(&1.stamp))
+    weeks = sorted |> Enum.filter(&(age.(&1) in 7..34)) |> Enum.uniq_by(&div(age.(&1), 7))
+    manual = sorted |> Enum.filter(&(&1.manual and NaiveDateTime.diff(now, &1.stamp) < 86_400)) |> Enum.take(@max_manual)
+
+    MapSet.new(newest2 ++ days ++ weeks ++ manual, & &1.file)
+  end
+
+  @doc """
+  Apply the keep policy to `dir`: a copy whose header does not read (`valid`, default a zstd frame header
+  check) is moved aside to `<name>.corrupt` and does not count; the rest outside `keep/2` is removed.
+  Returns `%{kept: [name], removed: [name], corrupt: [name]}`.
+  """
+  def prune(dir, now \\ NaiveDateTime.utc_now(), valid \\ &header_ok?/1) do
+    all = copies(dir)
+    {good, bad} = Enum.split_with(all, &valid.(Path.join(dir, &1.file)))
+    Enum.each(bad, &File.rename(Path.join(dir, &1.file), Path.join(dir, &1.file <> ".corrupt")))
+    keep = keep(good, now)
+    drop = for c <- good, c.file not in keep, do: c.file
+    Enum.each(drop, &File.rm(Path.join(dir, &1)))
+    %{kept: Enum.sort(keep), removed: Enum.sort(drop), corrupt: Enum.map(bad, & &1.file)}
+  end
+
+  @doc "Cheap check: a `.zst` file starts with a readable zstd frame, a plain `.db` with the SQLite header."
+  def header_ok?(path) do
+    case File.open(path, [:read, :binary], &IO.binread(&1, 64)) do
+      {:ok, <<"SQLite format 3", 0, _::binary>>} -> not String.ends_with?(path, ".zst")
+      {:ok, bin} when is_binary(bin) and byte_size(bin) > 8 -> String.ends_with?(path, ".zst") and match?({:ok, _}, safe_header(bin))
+      _ -> false
+    end
+  end
+
+  defp safe_header(bin) do
+    :zstd.get_frame_header(bin)
+  catch
+    _, _ -> :error
   end
 end
