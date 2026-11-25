@@ -423,7 +423,9 @@ defmodule Polianka.Edge.Runtime do
 
   def handle_info(:root_watch, st) do
     arm_root_watch(st.o)
-    st = timed("tick root_watch", "timer", fn -> st |> root_watch() |> rehome_shared() |> respec_live() end)
+    st = timed("tick root_watch", "timer", fn -> root_watch(st) end)
+    st = timed("tick rehome_shared", "timer", fn -> rehome_shared(st) end)
+    st = timed("tick respec_live", "timer", fn -> respec_live(st) end)
     {:noreply, mirror_base(st)}
   end
 
