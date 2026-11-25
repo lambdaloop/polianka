@@ -17,8 +17,35 @@ defmodule Polianka.EventStore.Insert do
     end
   end
 
+  @doc "The writer's INSERT statement: `Sql.event_cols/0` plus enc (16 params)."
+  def insert_sql do
+    "INSERT INTO events (#{Enum.join(EventStore.Sql.event_cols() ++ ["enc"], ", ")}) VALUES (#{Enum.map_join(1..16, ", ", &"?#{&1}")})"
+  end
+
+  @doc false
+  def upgrade(%{vsn: v, db: db, stmts: %{ins: old} = stmts} = st) when v < 2 and is_reference(db) do
+    {:ok, ins} = Exqlite.Sqlite3.prepare(db, insert_sql())
+    Exqlite.Sqlite3.release(db, old)
+    %{st | stmts: %{stmts | ins: ins}}
+  end
+
+  def upgrade(st), do: st
+
+  @zstd_min 1024
+  # types some SQL reads straight from the payload column (PoliankaWeb.Read json_extract), kept as text
+  @plain_types ~w(session.spawned session.reported)
+  def plain_types, do: @plain_types
+
+  @doc "`{payload column value, enc}`: with :payload_zstd on, a payload over 1 KB is stored as a zstd blob (enc `z`)."
+  def encode_payload(%{"payload" => p, "topic" => topic, "type" => type}) when is_binary(p) and byte_size(p) > @zstd_min do
+    if type not in @plain_types and Polianka.Flags.on?(topic, :payload_zstd), do: {{:blob, EventStore.zstd(p)}, "z"}, else: {p, nil}
+  end
+
+  def encode_payload(ev), do: {ev["payload"], nil}
+
   def params(ev, id, seq, rowid) do
     now = EventStore.now_iso()
+    {payload, enc} = encode_payload(ev)
 
     [
       rowid,
@@ -34,8 +61,9 @@ defmodule Polianka.EventStore.Insert do
       ev["takeaway"],
       ev["origin"] || "elixir",
       ev["v"] || Polianka.Protocol.Upcast.current_version(),
-      ev["payload"],
-      if(is_integer(ev["ext_seq"]), do: ev["ext_seq"])
+      payload,
+      if(is_integer(ev["ext_seq"]), do: ev["ext_seq"]),
+      enc
     ]
   end
 

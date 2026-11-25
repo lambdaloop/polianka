@@ -19,6 +19,8 @@ defmodule Polianka.Flags do
     parse_strict: %{default: false, owner_step: "04", remove_by: ~D[2026-12-31]},
     compaction: %{default: false, owner_step: "22", remove_by: ~D[2027-02-28]},
     # :status_dedupe on = EventStore skips a session.status equal to the node's previous status (step 22)
+    # :payload_zstd on = EventStore stores payloads over 1 KB as zstd blobs, column enc = 'z' (step 22)
+    payload_zstd: %{default: false, owner_step: "22", remove_by: ~D[2027-02-28]},
     status_dedupe: %{default: false, owner_step: "22", remove_by: ~D[2027-02-28]},
     runtime_async_io: %{default: false, owner_step: "03", remove_by: ~D[2027-01-31]},
     # :tools_per_topic off = global ToolHandler; on = tools run inside the topic's Topic.Server

@@ -145,6 +145,10 @@ defmodule Polianka.EventStore.Reader do
   @doc false
   def q(store, sql, params, timeout), do: EventStore.pool_read(store, sql, params, timeout)
 
+  @doc "Stored payload column to JSON text: a zstd blob (enc `z`, spec 22) is decompressed, text passes through."
+  def payload(<<0x28, 0xB5, 0x2F, 0xFD, _::binary>> = z), do: EventStore.unzstd(z)
+  def payload(text), do: text
+
   @doc "Row (in `Sql.event_cols/0` order) to the event map, payload decoded and upcast."
   def decode([rowid, id, topic, seq, node, gen, ts, rat, type, class, take, origin, v, payload, ext_seq]) do
     ev =
@@ -162,7 +166,7 @@ defmodule Polianka.EventStore.Reader do
         "takeaway" => take,
         "origin" => origin,
         "v" => v,
-        "payload" => JSON.decode!(payload)
+        "payload" => payload |> payload() |> JSON.decode!()
       })
 
     if ext_seq, do: Map.put(ev, "ext_seq", ext_seq), else: ev

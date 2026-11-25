@@ -55,7 +55,7 @@ defmodule Polianka.EventStore do
   @behaviour Polianka.EventStore.Behaviour
   require Logger
   alias Exqlite.Sqlite3
-  alias Polianka.EventStore.{Sql, Reader, Segments, Backup, Disk, ReadPool, Insert, Compact}
+  alias Polianka.EventStore.{Sql, Reader, Segments, Backup, Disk, ReadPool, Insert, Compact, Reencode}
 
   @cap 500
   @default_timeout 5_000
@@ -253,7 +253,8 @@ defmodule Polianka.EventStore do
   @doc "Index row for a blob file (`Polianka.Blobs`)."
   def blob_index(store, row, timeout \\ @default_timeout), do: call(store, {:blob, row}, timeout)
 
-  def delete_superseded(store, rowids, timeout \\ @default_timeout), do: call(store, {:delete_superseded, rowids}, timeout)
+  def delete_superseded(store, rowids, timeout \\ @default_timeout), do: call(store, {:rows, :delete_superseded, rowids}, timeout)
+  def reencode(store, rowids, timeout \\ @default_timeout), do: call(store, {:rows, :reencode, rowids}, timeout)
   def incremental_vacuum(store, pages, timeout \\ @default_timeout), do: call(store, {:q, "PRAGMA incremental_vacuum(#{pages})", []}, timeout)
 
   @impl Polianka.EventStore.Behaviour
@@ -340,10 +341,11 @@ defmodule Polianka.EventStore do
 
   # ---------------------------------------------------------------- init / lease
 
-  @vsn 1
+  @vsn 2
 
+  # v2: the `ins` statement has the enc column, so a v1 process re-prepares it (Insert.upgrade/1)
   @impl true
-  def code_change(_old, st, _extra) when is_map(st), do: {:ok, Map.put(st, :vsn, @vsn)}
+  def code_change(_old, st, _extra) when is_map(st), do: {:ok, st |> Insert.upgrade() |> Map.put(:vsn, @vsn)}
 
   @impl true
   def init(opts) do
@@ -567,8 +569,7 @@ defmodule Polianka.EventStore do
     sqls = %{
       by_id: "SELECT seq FROM events WHERE id = ?1",
       max_seq: "SELECT coalesce(max(seq), 0) FROM events WHERE topic = ?1",
-      ins:
-        "INSERT INTO events (#{Enum.join(Sql.event_cols(), ", ")}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+      ins: Insert.insert_sql(),
       ent_put:
         "INSERT INTO entities (kind, id, topic, data, updated_ms) VALUES (?1, ?2, ?3, ?4, ?5) " <>
           "ON CONFLICT (kind, id) DO UPDATE SET topic = excluded.topic, data = excluded.data, updated_ms = excluded.updated_ms",
@@ -616,7 +617,8 @@ defmodule Polianka.EventStore do
   def handle_call({:entities, rows} = req, from, st), do: enqueue(req, from, length(rows), st)
   def handle_call({:append_ent, _, evs, rows} = req, from, st), do: enqueue(req, from, length(evs) + length(rows), st)
   def handle_call({:checkpoint, _, _, _} = req, from, st), do: enqueue(req, from, request_weight(req), st)
-  def handle_call({k, _} = req, from, st) when k in [:blob, :delete_superseded], do: enqueue(req, from, request_weight(req), st)
+  def handle_call({:blob, _} = req, from, st), do: enqueue(req, from, 1, st)
+  def handle_call({:rows, _, _} = req, from, st), do: enqueue(req, from, request_weight(req), st)
 
   def handle_call({:meta_get, k}, _from, st), do: {:reply, Sql.one(st.db, "SELECT v FROM meta WHERE k = ?1", [k]), st}
 
@@ -660,7 +662,7 @@ defmodule Polianka.EventStore do
 
   @doc false
   def request_weight({:checkpoint, _, _, bin}) when is_binary(bin), do: 1 + div(byte_size(bin), @weight_unit_bytes)
-  def request_weight({:delete_superseded, ids}), do: max(length(ids), 1)
+  def request_weight({:rows, _, ids}), do: max(length(ids), 1)
   def request_weight(_), do: 1
 
   defp enqueue(req, from, n, st) do
@@ -845,14 +847,17 @@ defmodule Polianka.EventStore do
     with :ok <- Sql.run(st.db, st.stmts.ckpt, [topic, seq, {:blob, bin}, now_ms()]), do: {:ok, :ok, seqs, ids}
   end
 
-  defp apply_req(st, {:delete_superseded, rowids}, seqs, ids) do
-    with {:ok, n} <- Compact.delete(st.db, rowids), do: {:ok, {:ok, n}, seqs, ids}
+  defp apply_req(st, {:rows, op, rowids}, seqs, ids) do
+    with {:ok, n} <- rows_op(st.db, op, rowids), do: {:ok, {:ok, n}, seqs, ids}
   end
 
   defp apply_req(st, {:blob, r}, seqs, ids) do
     params = [r.sha256, r.bytes, r.stored_bytes, r[:mime], r[:origin] || "elixir", r[:created_at] || now_iso()]
     with :ok <- Sql.run(st.db, st.stmts.blob, params), do: {:ok, :ok, seqs, ids}
   end
+
+  defp rows_op(db, :reencode, rowids), do: Reencode.apply(db, rowids)
+  defp rows_op(db, :delete_superseded, rowids), do: Compact.delete(db, rowids)
 
   defp insert_all(st, events, {topic, raw?, renumber}, seqs, ids) do
     Enum.reduce_while(events, {:ok, [], seqs, ids}, fn ev, {:ok, acc, seqs, ids} ->
