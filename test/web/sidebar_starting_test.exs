@@ -2,6 +2,13 @@ defmodule PoliankaWeb.SidebarStartingTest do
   # a session that is starting up counts as working in the sidebar, never idle or blank
   use ExUnit.Case, async: true
   alias PoliankaWeb.Sidebar
+  import Phoenix.LiveViewTest, only: [render_component: 2]
+
+  test "the sidebar dot draws a starting session with the working style" do
+    html = render_component(&Sidebar.dot/1, st: "starting")
+    assert html =~ "dot s-working"
+    refute html =~ "s-starting"
+  end
 
   test "a starting session is live and shows as working" do
     s = %{"id" => "s1", "status" => "starting"}

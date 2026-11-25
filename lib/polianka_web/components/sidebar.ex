@@ -682,9 +682,13 @@ defmodule PoliankaWeb.Sidebar do
 
   def dot(assigns) do
     ~H"""
-    <span class={"dot s-#{@st}"} role="img" aria-label={String.replace(@st, "_", " ")}></span>
+    <span class={"dot s-#{dot_state(@st)}"} role="img" aria-label={String.replace(@st, "_", " ")}></span>
     """
   end
+
+  # a session that is starting up draws the working dot (there is no starting dot style)
+  defp dot_state("starting"), do: "working"
+  defp dot_state(st), do: st
 
   attr :side, :list, default: nil
   attr :cur_topic, :string, default: nil
