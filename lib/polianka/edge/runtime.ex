@@ -219,6 +219,8 @@ defmodule Polianka.Edge.Runtime do
         specs = Enum.map(ready, &with_prompt(session_opts(st, &1), st, &1))
         r = Polianka.Session.Boot.reattach(specs, boot)
         Logger.info("edge runtime: reattached #{length(r.started)} sessions")
+        # a reattached jcode keeps the effort it had (its own default may be low): the planned effort is sent again
+        ready |> Task.async_stream(&replay_effort(st, &1), max_concurrency: 5, timeout: :infinity, ordered: false) |> Stream.run()
       end)
     end
     Enum.each(ready, &attached(st, &1))
@@ -4002,6 +4004,15 @@ defmodule Polianka.Edge.Runtime do
   # the session row says why its model or effort is not the one asked for (and the log keeps it)
   defp model_note(st, s, why), do: setting_note(st, s, "model", why)
   defp effort_note(st, s, why), do: setting_note(st, s, "effort", why)
+
+  # a reattached session (its jcode daemon kept running) gets its planned effort again: origin replay, logged
+  defp replay_effort(st, s) do
+    deadline = System.monotonic_time(:millisecond) + Application.get_env(:polianka, :restore_model_wait_ms, 180_000)
+    body = %{req: "set_reasoning_effort", effort: launch_effort(s)}
+    res = request_when_connected(mod(st), s["id"], body, deadline)
+    log_effort(st, s, body.effort, "replay", effort_outcome(res))
+    if match?({:error, _}, res), do: effort_note(st, s, "#{body.effort} not applied: #{inspect(res, limit: 5)}"), else: :ok
+  end
 
   # every effort sent to jcode lands in the hub event log (session.effort): what, why (origin) and the outcome
   defp log_effort(st, s, effort, origin, outcome) do

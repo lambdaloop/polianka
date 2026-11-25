@@ -132,6 +132,14 @@ defmodule Polianka.Edge.RuntimeTest do
     end
   end
 
+  defp flush_fake do
+    receive do
+      {:fake, _} -> flush_fake()
+    after
+      0 -> :ok
+    end
+  end
+
   defp spawn_cmd(sid, extra \\ %{}),
     do: Map.merge(%{"op" => "spawn", "session" => sid, "topic" => "t1", "role" => "worker", "name" => "w",
                     "spawn" => %{"task" => "do it", "done_when" => "done"}}, extra)
@@ -874,6 +882,7 @@ defmodule Polianka.Edge.RuntimeTest do
     for s <- ~w(s1 s2 s3), do: Runtime.handle(rt, spawn_cmd(s, %{"spawn" => nil}))
     for _ <- 1..3, do: assert_receive({:start, _})
     Process.sleep(20)
+    flush_fake()
     Runtime.handle(rt, %{"op" => "kill", "node" => "s2"})
     assert_receive {:stop, "s2"}
     _ = pid
@@ -886,6 +895,10 @@ defmodule Polianka.Edge.RuntimeTest do
     assert Enum.sort([a[:id], b[:id]]) == ["s1", "s3"]
     assert is_binary(a[:cwd]) and a[:policy][:system_prompt_append] =~ "worker"
     assert map_size(Runtime.sessions(rt2)) == 3
+    # the reattached daemon gets its stored (planned) effort again: origin replay, not what it kept
+    expect = Runtime.sessions(rt2)["s1"]["thinking"]
+    assert is_binary(expect)
+    assert_receive {:fake, {:request, "s1", %{req: "set_reasoning_effort", effort: ^expect}}}, 2_000
   end
 
   test "handler returns an error map when the runtime is down" do
