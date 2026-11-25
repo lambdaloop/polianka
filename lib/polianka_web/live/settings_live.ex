@@ -82,7 +82,6 @@ defmodule PoliankaWeb.SettingsLive do
           <button class="btn">Change</button>
         </form>
       </section>
-
       <section class="card" id="logins"><h2>Signed-in devices</h2>
         <div :for={l <- @logins} class="small" id={"login-#{l["id"]}"}>
           {l["at"]} · {l["ip"]} · <span class="muted">{l["ua"]}</span>
@@ -92,7 +91,6 @@ defmodule PoliankaWeb.SettingsLive do
         <p :if={@logins == []} class="muted">No sign-ins recorded.</p>
         <button class="btn" phx-click="revoke_others" id="revoke-others">Sign out all other devices</button>
       </section>
-
       <section class="card" id="workstations"><h2>Workstations</h2>
         <p :if={@pending != []} class="small">Pending pairing: <a :for={p <- @pending} href={"/pair/#{p["code"]}"} class="chip">{p["code"]}</a></p>
         <div :for={h <- @workstations} class="small" id={"host-#{h["alias"]}"}>
@@ -125,21 +123,28 @@ defmodule PoliankaWeb.SettingsLive do
         </div>
       </section>
 
-      <section class="card" id="paths-in-use"><h2>Paths in use</h2>
-        <p :if={@flags == []} class="small muted">No switchable paths right now.</p>
-        <div :for={f <- @flags} class="small" id={"flag-#{f.flag}"}>
-          <strong>{f.flag}</strong> default {if f.default, do: "on", else: "off"}
-          <span :if={f.topics != []}> · flipped for {Enum.join(f.topics, ", ")}</span>
-          <span class="muted"> · step {f.owner_step}, remove by {f.remove_by}</span>
-        </div>
-      </section>
-
+      <.paths_in_use flags={@flags}/>
       <section :if={@about} class="card" id="about"><h2>About</h2>
         <div class="small">Version {@about.version} · core.db {kb(@about.db_bytes)} ·
           last backup {if @about.last_backup, do: @about.last_backup.at, else: "never"}</div>
       </section>
     </div>
     </PoliankaWeb.Layouts.app>
+    """
+  end
+
+  attr :flags, :list, required: true
+
+  defp paths_in_use(assigns) do
+    ~H"""
+    <section class="card" id="paths-in-use"><h2>Paths in use</h2>
+      <p :if={@flags == []} class="small muted">No switchable paths right now.</p>
+      <div :for={f <- @flags} class="small" id={"flag-#{f.flag}"}>
+        <strong>{f.flag}</strong> default {if f.default, do: "on", else: "off"}
+        <span :if={f.topics != []}> · flipped for {Enum.join(f.topics, ", ")}</span>
+        <span class="muted"> · step {f.owner_step}, remove by {f.remove_by}</span>
+      </div>
+    </section>
     """
   end
 end
