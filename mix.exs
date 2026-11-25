@@ -58,6 +58,10 @@ defmodule Polianka.MixProject do
   # `mix lint`: the land check. `format --check-formatted` joins once the tree is formatted.
   # credo diff compares with the merge base of main, so it only reports issues in changed code.
   defp lint_alias(_args) do
+    # until .credo.exs is on main, the base run would use Credo defaults and report thousands of "new" issues
+    credo? = match?({_, 0}, System.cmd("git", ["cat-file", "-e", "main:.credo.exs"], stderr_to_stdout: true))
+    if not credo?, do: Mix.shell().info("lint: skipping credo diff, main has no .credo.exs yet")
+
     for {task, args} <- [
           # DuplicatedCode is global and reports old pairs as new in diff mode, so it stays out of the gate
           {"credo", ["diff", "--from-git-merge-base", "main", "--strict", "--ignore-checks", "DuplicatedCode"]},
@@ -65,7 +69,8 @@ defmodule Polianka.MixProject do
           {"lint.boundary", []},
           {"lint.comments", ["--since", "main"]},
           {"polianka.lint", []}
-        ] do
+        ],
+        task != "credo" or credo? do
       Mix.Task.run(task, args)
     end
   end
