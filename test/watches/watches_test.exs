@@ -159,6 +159,21 @@ defmodule Polianka.WatchesTest do
     assert Watches.list(hub) == []
   end
 
+  test "register explains a refused sandbox and a failed hub ssh instead of calling the command broken" do
+    refused = %{exit: nil, stdout: "", stderr: "check not run: the owner's sandbox is unknown: the hub holds no runtime for session s1 (check exit null)\n", ms: 0, error: true}
+    hub = start(%{run: script([refused])})
+    {:ok, text, d} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
+    assert text =~ "could not find this session's sandbox"
+    refute text =~ "looks broken"
+    assert [_] = d["warnings"]
+
+    ssh = %{exit: 255, stdout: "", stderr: "jobs unknown: Host key verification failed.\n", ms: 1, error: false}
+    hub = start(%{run: script([ssh])})
+    {:ok, text, _} = Watches.register(hub, %{@spec_ | name: "j3"}, %{owner: "s1", node: "s1"})
+    assert text =~ "ssh to the cluster login node failed"
+    refute text =~ "looks broken"
+  end
+
   test "done ends the watch and wakes the owner" do
     hub = start(%{run: script([r("RUNNING"), r("all DONE")])})
     {:ok, _, _} = Watches.register(hub, @spec_, %{owner: "s1", node: "s1"})
