@@ -46,8 +46,8 @@ defmodule Polianka.Core.ToolHandler.CheckpointTest do
     seed(store, 1, 40)
     {h, r} = start(store)
     assert %{from: :full, events: 40} = r
-    # a full rebuild checkpoints right away
-    assert {_, _} = EventStore.checkpoint_get(store, @key)
+    # a full rebuild checkpoints behind the boot (a background write): wait for it, do not race it
+    Polianka.TestWait.until(fn -> match?({_, _}, EventStore.checkpoint_get(store, @key)) end)
     stop(h)
 
     seed(store, 41, 52)
