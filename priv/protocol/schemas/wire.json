@@ -323,6 +323,7 @@
         "topic_settings",
         "relaunch_root",
         "relaunch_stale",
+        "close_topic",
         "revert_commit",
         "recovery_apply",
         "sandbox_ctl",
@@ -1536,6 +1537,12 @@
       "d": false,
       "h": false,
       "note": "stale-build: move every live session still on an old jcode build onto the current one once its run is idle; dry_run (default true) only lists the plan"
+    },
+    "close_topic": {
+      "q": false,
+      "d": false,
+      "h": false,
+      "note": "manager-close: stop every live session of the topic once its turn ends (never cut); reopening the manager resumes the children on the current jcode build"
     }
   },
   "x-proto": 2

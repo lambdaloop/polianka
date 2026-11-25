@@ -53,6 +53,15 @@ defmodule Polianka.CLI do
     end
   end
 
+  # close the folder's topic on purpose: its sessions stop when their turns end, reopening resumes them
+  def run(["topic", "close" | rest], _api, cwd, _env) do
+    case rest do
+      [] -> Polianka.CLI.Open.close(nil, cwd, Application.get_env(:polianka, :cli_open, []))
+      [slug] -> Polianka.CLI.Open.close(slug, cwd, Application.get_env(:polianka, :cli_open, []))
+      _ -> {:error, usage()}
+    end
+  end
+
   def run(argv, api, cwd, env) do
     api = api || Application.get_env(:polianka, :cli_sessions, Polianka.Sessions)
     legacy? = Code.ensure_loaded?(api) and function_exported?(api, :ensure_manager, 1)
@@ -130,5 +139,5 @@ defmodule Polianka.CLI do
   defp table([]), do: "(no topics)"
   defp table(l), do: Enum.map_join(l, "\n", fn t -> "#{t[:id] || t["id"]}\t#{t[:state] || t["state"]}\t#{t[:title] || t["title"]}" end)
 
-  def usage, do: "usage: polianka topic open [slug] | topic [name] | topic new <name> [--host EDGE] | attach <session> [--host H] | topics | socket <session>"
+  def usage, do: "usage: polianka topic open [slug] | topic close [slug] | topic [name] | topic new <name> [--host EDGE] | attach <session> [--host H] | topics | socket <session>"
 end

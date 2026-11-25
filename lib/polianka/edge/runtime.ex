@@ -452,6 +452,18 @@ defmodule Polianka.Edge.Runtime do
     {:noreply, mirror_base(st)}
   end
 
+  def handle_info({:resume_closed, sid}, st) do
+    case st.sessions[sid] do
+      %{"status" => "paused", "status_reason" => "manager_close"} = s ->
+        Logger.info("edge runtime: #{sid} resumes (its manager reopened)")
+        {_, st} = do_resume(sid, s, st)
+        {:noreply, mirror_base(st)}
+
+      _ ->
+        {:noreply, st}
+    end
+  end
+
   def handle_info(:flush_sessions, st), do: {:noreply, flush_sessions(%{st | flush_ref: nil})}
   def handle_info({:root_looks, looks}, st), do: {:noreply, apply_root_looks(st, looks)}
   def handle_info({:rehome_looks, looks}, st), do: {:noreply, apply_rehome_looks(st, looks)}
@@ -940,6 +952,35 @@ defmodule Polianka.Edge.Runtime do
         st = pause_one(st, sid, c["reason"] || get_in(c, ["args", "reason"]) || "manual", c, %{})
         publish(st, st.sessions[sid], "control.applied", %{"cmd" => c["cmd_id"] || c["id"], "op" => "pause", "node" => sid, "affected" => [sid], "initiator" => c["actor"]})
         {ok(%{"session" => sid, "status" => "paused"}), st}
+    end
+  end
+
+  # close_topic: the topic's manager is closed on purpose (never inferred from a TUI disconnect). Every live session
+  # of the topic, children and manager, is queued to stop once its own turn, ask and connecting state have ended
+  # (a turn is never cut). A child stops with its daemon reaped (what runs inside it dies: Lili's answer), is marked
+  # paused with status_reason "manager_close" and gets a resume note. Reopening the manager resumes these children on
+  # the current jcode build (start_resume/4). Watches stay armed: only complete and kill end them.
+  defp apply_cmd("close_topic", c, st) do
+    topic = c["topic"] || get_in(c, ["args", "topic"]) || get_in(st.sessions, [sid(c) || "", "topic"])
+
+    now? = c["now"] == true or get_in(c, ["args", "now"]) == true
+
+    if is_binary(topic) and now? do
+      # the TUI was closed: nothing waits. Turns are interrupted, sessions stop, every run's processes are killed.
+      ids = for s <- Map.values(st.sessions), s["topic"] == topic, s["status"] in @live, do: s["id"]
+      ids = Enum.sort(ids)
+      {st, shared} = close_now(st, ids)
+      left = Enum.reduce(ids, 0, fn id, n -> n + length(Polianka.Jcode.Daemon.procs(run_of(st, st.sessions[id]))) end)
+      {ok(%{"topic" => topic, "closed" => ids, "shared_runs" => shared, "left_procs" => left}), st}
+    else
+      if is_binary(topic) do
+        ids = for s <- Map.values(st.sessions), s["topic"] == topic, s["status"] in @live, do: s["id"]
+        ids = Enum.sort(ids)
+        st = Enum.reduce(ids, st, &queue_close(&2, &1))
+        {ok(%{"topic" => topic, "queued" => ids}), st}
+      else
+        {err("close_topic: topic required"), st}
+      end
     end
   end
 
@@ -1515,7 +1556,7 @@ defmodule Polianka.Edge.Runtime do
         publish(st, s, "session.resumed", %{"reason" => "resumed"})
         attached(st, st.sessions[sid])
         # a reopened or restarted manager brings its topic's children onto the current jcode build
-        st = if s["role"] in ["manager", "root"], do: queue_topic_stale(st, s["topic"]), else: st
+        st = if s["role"] in ["manager", "root"], do: st |> resume_closed(s["topic"]) |> queue_topic_stale(s["topic"]), else: st
         {ok(%{"session" => sid}), st}
       s ->
         {ok(%{"session" => sid}), launch(update(st, sid, %{"status" => "starting"}), s, kickoff?(s), extra)}
@@ -1917,7 +1958,7 @@ defmodule Polianka.Edge.Runtime do
   # access_now without the boundary API (test doubles only) applies at once.
   # restart reasons that move a session onto the current jcode build: a stale-build relaunch waits for a quiet
   # run, a topic restart (its manager restarted or reopened) waits only for the turns on the run
-  @stale_reasons ["stale_build", "topic_restart"]
+  @stale_reasons ["stale_build", "topic_restart", "manager_close"]
 
   defp restart_when_idle(st, sid) do
     me = self()
@@ -1929,7 +1970,7 @@ defmodule Polianka.Edge.Runtime do
       # a stale-build relaunch waits until its run is quiet (run_quiet?/2), never on a tool boundary
       s["restart_reason"] in @stale_reasons ->
         build_every = st.o[:build_poll_ms] || 5_000
-        wait = if s["restart_reason"] == "topic_restart", do: &wait_turns/3, else: &wait_quiet/3
+        wait = if s["restart_reason"] in ["topic_restart", "manager_close"], do: &wait_turns/3, else: &wait_quiet/3
 
         run(st, fn ->
           wait.(st, sid, build_every)
@@ -2013,6 +2054,13 @@ defmodule Polianka.Edge.Runtime do
       %{"access_pending_restart" => true, "status" => "starting"} when now < deadline ->
         Process.send_after(self(), {:access_restart, sid, deadline}, st.o[:restart_poll_ms] || 500)
         st
+      %{"access_pending_restart" => true, "restart_reason" => "manager_close", "status" => s0} when s0 in @live ->
+        if turns_idle?(st, sid) do
+          close_session(st, sid)
+        else
+          Process.send_after(self(), {:access_restart, sid}, st.o[:build_poll_ms] || 5_000)
+          st
+        end
       %{"access_pending_restart" => true, "restart_reason" => r, "status" => s0} = s when r in @stale_reasons and s0 in @live ->
         if relaunch_ready?(st, sid, r) do
           stale_restart(st, sid, s)
@@ -2807,7 +2855,97 @@ defmodule Polianka.Edge.Runtime do
     if run_quiet?(st, sid), do: :ok, else: (Process.sleep(every); wait_quiet(st, sid, every))
   end
 
-  defp relaunch_ready?(st, sid, "topic_restart"), do: turns_idle?(st, sid)
+  # queue one live session of a closing topic: it stops when its run's turns are over
+  defp queue_close(st, sid) do
+    s = st.sessions[sid]
+    pending = s["access_pending_restart"] == true
+    st = update(st, sid, %{"access_pending_restart" => true, "restart_reason" => "manager_close", "access_now" => nil, "access_boundary" => nil})
+    # a waiter of an earlier stale-build queue is reused (access_restart looks at the reason when it fires)
+    if pending and MapSet.member?(Map.get(st, :stale_waiters, MapSet.new()), sid), do: st, else: restart_when_idle(st, sid)
+  end
+
+  # The turn is over: stop the session (and, for a child, the other sessions of this topic on its run) so a resume
+  # starts it fresh. The run's daemon is reaped when every live session on it belongs to this closing set, so its
+  # background tasks, swarm helpers and leftover processes end and the resume lands on the current jcode build. A run
+  # shared with another topic's session, or with the manager, is only left (no reap, nobody else is cut).
+  defp close_session(st, sid) do
+    s = st.sessions[sid]
+    mgr? = s["role"] in ["manager", "root"]
+    opts = session_opts(st, s)
+    dir = opts[:run]
+    peers = for {p, ps} <- st.sessions, ps["status"] in @live, run_of(st, ps) == dir, do: p
+    mine = if mgr?, do: [sid], else: Enum.filter(peers, &(st.sessions[&1]["topic"] == s["topic"] and st.sessions[&1]["role"] not in ["manager", "root"]))
+    close_group(st, Enum.uniq([sid | mine]), dir, peers, mgr?)
+  end
+
+  # TUI closed: every live session of the topic stops now (a running turn is interrupted: the session's terminate
+  # leaves its interrupted note), grouped by run. A run is reaped when no session of another topic lives on it; a
+  # run shared with another topic is only left and reported back. Returns {st, shared_run_dirs}.
+  defp close_now(st, ids) do
+    ids
+    |> Enum.group_by(fn sid -> run_of(st, st.sessions[sid]) end)
+    |> Enum.sort()
+    |> Enum.reduce({st, []}, fn {dir, mine}, {acc, shared} ->
+      peers = for {p, ps} <- acc.sessions, ps["status"] in @live, run_of(acc, ps) == dir, do: p
+      st2 = close_group(acc, mine, dir, peers, false)
+      {st2, if(Enum.all?(peers, &(&1 in mine)), do: shared, else: [dir | shared])}
+    end)
+  end
+
+  defp close_group(st, mine, dir, peers, stale_only_mgr?) do
+    s = st.sessions[hd(mine)]
+    opts = session_opts(st, s)
+    m = mod(st)
+    Logger.info("edge runtime: closing #{length(mine)} session(s) of topic #{s["topic"]} (run #{dir})")
+
+    # what runs in the daemon is written down first: the resume note names each process the reap ends
+    if Enum.all?(peers, &(&1 in mine)), do: Polianka.Jcode.Daemon.note_lost(dir, "its manager closed")
+
+    Enum.each(mine, fn p ->
+      if function_exported?(m, :note_relaunch, 2), do: m.note_relaunch(p, "its manager closed")
+      stop_fun(st.o).(p)
+    end)
+
+    cond do
+      stale_only_mgr? ->
+        # a manager closed on purpose (queued): like a manager relaunch, the daemon goes only when it runs an old build
+        replace_stale_daemon(st, s, opts)
+
+      Enum.all?(peers, &(&1 in mine)) ->
+        (st.o[:reap] || (&Polianka.Jcode.Daemon.reap/1)).(dir)
+
+      true ->
+        :ok
+    end
+
+    Enum.reduce(mine, st, fn p, acc ->
+      ps = acc.sessions[p]
+      held = (ps["pending_extra"] || []) ++ (ps["after_restart"] || [])
+      acc = update(acc, p, %{"status" => "paused", "status_reason" => "manager_close", "access_pending_restart" => false, "restart_reason" => nil,
+        "access_now" => nil, "access_boundary" => nil, "after_restart" => [], "pending_extra" => if(held == [], do: nil, else: held)})
+      publish(acc, ps, "session.paused", %{"reason" => "manager_close", "actor" => "system", "via" => "close_topic"})
+      acc
+    end)
+  end
+
+  # The manager reopened: children paused by its close come back one after another (a gap apart, and the launch
+  # gate caps the daemon boots), and children whose close was still waiting on a turn stay running.
+  defp resume_closed(st, topic) do
+    gap = st.o[:close_resume_gap_ms] || 300
+    st = Enum.reduce(for(s <- Map.values(st.sessions), s["topic"] == topic, s["status"] in @live, s["restart_reason"] == "manager_close", do: s["id"]), st, fn sid, acc ->
+      update(acc, sid, %{"access_pending_restart" => false, "restart_reason" => nil})
+    end)
+
+    ids = for s <- Map.values(st.sessions), s["topic"] == topic, s["status"] == "paused", s["status_reason"] == "manager_close", do: s["id"]
+
+    ids |> Enum.sort() |> Enum.with_index() |> Enum.each(fn {sid, i} ->
+      if i == 0 and gap == 0, do: send(self(), {:resume_closed, sid}), else: Process.send_after(self(), {:resume_closed, sid}, i * gap)
+    end)
+
+    st
+  end
+
+  defp relaunch_ready?(st, sid, r) when r in ["topic_restart", "manager_close"], do: turns_idle?(st, sid)
   defp relaunch_ready?(st, sid, _), do: run_quiet?(st, sid)
 
   # no session on the run is mid-turn, asking or connecting. Background tasks, swarm helpers and leftover child
