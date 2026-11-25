@@ -54,6 +54,7 @@ defmodule Polianka.Edge.Runtime do
   alias Polianka.Jcode.Effort
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Edge.Runtime.State
+  import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime.{Hosts, JobsFeed}
 
@@ -663,8 +664,6 @@ defmodule Polianka.Edge.Runtime do
     {:noreply, st}
   end
 
-
-
   @impl true
   def terminate(_r, st) do
     _ = flush_sessions(st)
@@ -765,7 +764,6 @@ defmodule Polianka.Edge.Runtime do
       true -> send_live(st, r, c, cid)
     end
   end
-
 
   defp apply_cmd(op, c, st) when op in ["set_model", "set_thinking_level"] do
     r = Map.merge(c["args"] || %{}, Map.take(c, ~w(provider modelId model level))) |> Map.put("type", op)
@@ -1521,7 +1519,6 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-
   # the sender learns its message waits: "queued: <session> is busy (<why>)"
   defp busy_reply(reply, st, sid) do
     m = mod(st)
@@ -2180,7 +2177,6 @@ defmodule Polianka.Edge.Runtime do
       Path.expand(opts[:run]) not in Enum.map(shared_runs(st, s), &Path.expand/1)
   end
 
-
   # Root.Server routes answers it does not deliver itself (actions/access/recovery/sandbox asks) here
   defp root_handler(rt), do: {__MODULE__, :root_handler_send, [rt]}
 
@@ -2335,7 +2331,6 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp flush_pending_rpc(st, _), do: st
-
 
   # ------------------------------------------------------------ spawn
 
@@ -2640,7 +2635,6 @@ defmodule Polianka.Edge.Runtime do
         {st, Map.put(s, "thinking", level)}
     end
   end
-
 
   defp spawn_effort_arg(%{"spawn" => %{"effort" => e}}), do: e
   defp spawn_effort_arg(_), do: nil
@@ -3433,7 +3427,6 @@ defmodule Polianka.Edge.Runtime do
   defp with_autonomy(view, st, s) do
     Map.update(view, "autonomy", %{s["id"] => effective_autonomy(st, s)}, &Map.put(&1 || %{}, s["id"], effective_autonomy(st, s)))
   end
-
 
   # TS index.ts before_agent_start recomposes the manager's prompt each turn. system_prompt_append
   # is fixed at launch here, so a turn whose ledger card / obligations / presence moved since the
@@ -4490,7 +4483,6 @@ defmodule Polianka.Edge.Runtime do
     :ok
   end
 
-
   defp mod(st), do: st.o[:session] || Polianka.Session.Server
   defp start_fun(o), do: o[:start] || (&Polianka.Session.Supervisor.start/1)
   defp stop_fun(o), do: o[:stop] || (&Polianka.Session.Supervisor.stop/1)
@@ -4628,63 +4620,8 @@ defmodule Polianka.Edge.Runtime do
 
   defp with_notes(st, _sid, r), do: {r, st}
 
-
   # --- ETS mirror: what the caller-side fast lane reads. Written only by this process (put/2, mirror_base/1,
   # the view task, the {:dyn_sent, sid} dedupe); read by any caller.
-
-  # one table per runtime process, named after its pid, so a caller holding either the pid or the registered name finds it
-  defp mirror_table(pid) when is_pid(pid), do: :"edge mirror #{inspect(pid)}"
-
-  defp mirror_for(server) when is_pid(server), do: mirror_table(server)
-
-  defp mirror_for(server) when is_atom(server) and not is_nil(server) do
-    case Process.whereis(server) do
-      pid when is_pid(pid) -> mirror_table(pid)
-      _ -> nil
-    end
-  end
-
-  defp mirror_for(_server), do: nil
-
-  defp mget(tab, key) do
-    case :ets.lookup(tab, key) do
-      [{_, v}] -> v
-      [] -> nil
-    end
-  end
-
-  defp mput(tab, key, v), do: :ets.insert(tab, {key, v})
-
-  defp mirror_all(st) do
-    Enum.each(st.sessions, fn {sid, s} -> mput(st.mirror, {:row, sid}, s) end)
-    mirror_base(st)
-  end
-
-  # opts, runtimes and autonomy: what a fast-lane caller needs besides the session row
-  defp mirror_base(st) do
-    mput(st.mirror, :base, %{o: st.o, autonomy: st.autonomy})
-    st
-  end
-
-  # Commands queued in this process's mailbox per session (:any for commands without one). A message takes the
-  # fast lane only when nothing is queued for its session, so sends to one session keep their order.
-  defp inflight(nil, _cmd, _dir), do: :ok
-
-  defp inflight(tab, cmd, dir) when is_map(cmd) do
-    key = {:inflight, sid(cmd) || :any}
-    try do
-      if dir == :inc,
-        do: :ets.update_counter(tab, key, {2, 1}, {key, 0}),
-        else: :ets.update_counter(tab, key, {2, -1, 0, 0}, {key, 0})
-    rescue
-      ArgumentError -> :ok
-    end
-    :ok
-  end
-
-  defp inflight(_tab, _cmd, _dir), do: :ok
-
-  defp inflight_count(tab, sid), do: mget(tab, {:inflight, sid}) || 0
 
   defp call_cmd(server, cmd) do
     inflight(mirror_for(server), cmd, :inc)
