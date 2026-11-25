@@ -307,6 +307,61 @@ defmodule Polianka.Core.ToolHandler do
     end
   end
 
+  # Pure version of catch_up/2 for the background writer: applies the store tail after `rowid`
+  # to the writer's own copy of the projection and returns the events it applied, in rowid order.
+  defp tail_copy(store, page, rowid, proj, applied, acc) do
+    sql = "SELECT #{Enum.join(Polianka.EventStore.Sql.event_cols(), ", ")} FROM events WHERE rowid > ?1 ORDER BY rowid LIMIT ?2"
+
+    case retry(fn -> Polianka.EventStore.Reader.q(store, sql, [rowid, page], 10_000) end, @retries) do
+      {:ok, []} ->
+        {:ok, %{rowid: rowid, proj: proj, applied: applied, events: Enum.reverse(acc)}}
+
+      {:ok, rows} ->
+        {proj, applied, fresh, last} =
+          Enum.reduce(rows, {proj, applied, [], rowid}, fn row, {proj, applied, fresh, _last} ->
+            ev = Polianka.EventStore.Reader.decode(row)
+
+            if MapSet.member?(applied, ev["id"]),
+              do: {proj, applied, fresh, hd(row)},
+              else: {Projection.apply(proj, ev), MapSet.put(applied, ev["id"]), [ev | fresh], hd(row)}
+          end)
+
+        acc = fresh ++ acc
+
+        if length(rows) < page,
+          do: {:ok, %{rowid: last, proj: proj, applied: applied, events: Enum.reverse(acc)}},
+          else: tail_copy(store, page, last, proj, applied, acc)
+
+      e ->
+        e
+    end
+  end
+
+  defp background_checkpoint(store, page, rowid, proj, applied, v, pver) do
+    case tail_copy(store, page, rowid, proj, applied, []) do
+      {:ok, %{rowid: r, proj: p, applied: a, events: evs}} ->
+        case ok_or_error(write_checkpoint_bin(store, r, v, pver, :erlang.term_to_binary({p, a}))) do
+          :ok -> {:ok, %{rowid: r, events: evs}}
+          {:error, _} = e -> e
+        end
+
+      e ->
+        e
+    end
+  end
+
+  # the background writer read the store tail up to `rowid`: apply the events live PubSub missed
+  defp merge_tail(st, rowid, events) do
+    st =
+      Enum.reduce(events, st, fn ev, st ->
+        if MapSet.member?(st.applied, ev["id"]),
+          do: st,
+          else: %{st | proj: Projection.apply(st.proj, ev), applied: MapSet.put(st.applied, ev["id"])}
+      end)
+
+    %{st | rowid: max(st.rowid, rowid)}
+  end
+
   # Catch up to the store's current end (live events reach us via PubSub without a rowid, so the
   # covered rowid is only known after reading the tail; ids dedupe), then persist.
   defp checkpoint(st), do: checkpoint(st, :sync)
@@ -335,41 +390,47 @@ defmodule Polianka.Core.ToolHandler do
   # a write is still running (slow store): the next tick retries, `since_ckpt` keeps counting
   defp checkpoint(%{ckpt_pid: pid} = st, :async) when is_pid(pid), do: st
 
-  defp checkpoint(st, mode) do
-    st = if mode == :sync, do: stop_writer(st), else: st
+  defp checkpoint(st, :sync) do
+    st = stop_writer(st)
 
     case safe(fn -> catch_up(st) end) do
       {:ok, st, _} ->
         term = {:tool_handler_ckpt, @ckpt_version, proj_version(), st.proj, st.applied}
 
-        case mode do
-          :sync ->
-            case safe(fn -> write_checkpoint(st, term) end) do
-              {:error, e} -> Logger.warning("tool handler: checkpoint failed: #{inspect(e)}")
-              _ -> :ok
-            end
-
-            %{st | since_ckpt: 0}
-
-          :async ->
-            # This process is every core tool's lane: it only snapshots (one encode of the
-            # projection, tens of ms) and hands the multi-MB binary to a writer, which hashes,
-            # chunks and commits it (hundreds of ms on NFS) without holding up a single tool call.
-            t0 = now_ms()
-            {:tool_handler_ckpt, v, pver, proj, applied} = term
-            bin = :erlang.term_to_binary({proj, applied})
-            store = st.store
-            rowid = st.rowid
-            {pid, _ref} = spawn_monitor(fn -> exit({:ckpt_done, ok_or_error(write_checkpoint_bin(store, rowid, v, pver, bin))}) end)
-            ms = now_ms() - t0
-            if ms >= 100, do: Logger.warning("tool handler: checkpoint snapshot took #{ms} ms (#{div(byte_size(bin), 1_000_000)} MB)")
-            %{st | since_ckpt: 0, ckpt_pid: pid}
+        case safe(fn -> write_checkpoint(st, term) end) do
+          {:error, e} -> Logger.warning("tool handler: checkpoint failed: #{inspect(e)}")
+          _ -> :ok
         end
+
+        %{st | since_ckpt: 0}
 
       e ->
         Logger.warning("tool handler: checkpoint catch-up failed: #{inspect(e)}")
         st
     end
+  end
+
+  # This process serves every core tool, so a background checkpoint only copies the projection
+  # here (about 18 ms for 80 MB, measured) and hands it to a writer. The writer reads the store
+  # tail (with its retries), encodes (88-240 ms for 80 MB) and writes. The tail events come back
+  # with its result and are merged in the DOWN handler (ids dedupe).
+  defp checkpoint(st, :async) do
+    t0 = now_ms()
+    store = st.store
+    rowid = st.rowid
+    applied = st.applied
+    proj = st.proj
+    page = st.page
+    pver = proj_version()
+
+    {pid, _ref} =
+      spawn_monitor(fn ->
+        exit({:ckpt_done, safe(fn -> background_checkpoint(store, page, rowid, proj, applied, @ckpt_version, pver) end)})
+      end)
+
+    ms = now_ms() - t0
+    if ms >= 100, do: Logger.warning("tool handler: checkpoint copy took #{ms} ms")
+    %{st | since_ckpt: 0, ckpt_pid: pid}
   end
 
   # the projection's term shape is tied to its code: any change invalidates old checkpoints
@@ -423,13 +484,18 @@ defmodule Polianka.Core.ToolHandler do
 
   def handle_info({:DOWN, _ref, :process, pid, reason}, %{ckpt_pid: pid} = st) do
     case reason do
-      {:ckpt_done, :ok} -> :ok
-      {:ckpt_done, {:error, e}} -> Logger.warning("tool handler: checkpoint failed: #{inspect(e, limit: 5)}")
-      other -> Logger.warning("tool handler: checkpoint writer died: #{inspect(other, limit: 5)}")
-    end
+      {:ckpt_done, {:ok, %{rowid: r, events: evs}}} ->
+        {:noreply, merge_tail(%{st | ckpt_pid: nil}, r, evs)}
 
-    # a write that failed leaves the old checkpoint in place: count the events as unwritten again
-    {:noreply, %{st | ckpt_pid: nil, since_ckpt: if(match?({:ckpt_done, :ok}, reason), do: st.since_ckpt, else: max(st.since_ckpt, 1))}}
+      {:ckpt_done, {:error, e}} ->
+        Logger.warning("tool handler: checkpoint failed: #{inspect(e, limit: 5)}")
+        # a write that failed leaves the old checkpoint in place: count the events as unwritten again
+        {:noreply, %{st | ckpt_pid: nil, since_ckpt: max(st.since_ckpt, 1)}}
+
+      other ->
+        Logger.warning("tool handler: checkpoint writer died: #{inspect(other, limit: 5)}")
+        {:noreply, %{st | ckpt_pid: nil, since_ckpt: max(st.since_ckpt, 1)}}
+    end
   end
 
   def handle_info({:EXIT, _pid, reason}, st) when reason not in [:normal], do: {:stop, reason, st}

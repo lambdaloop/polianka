@@ -28,6 +28,7 @@ defmodule Polianka.Actions.Server do
   use GenServer
   require Logger
   alias Polianka.Actions.{Decl, Runner}
+  alias Polianka.Persist.Latest
 
   @vsn 2
   @keep_runs 100
@@ -125,6 +126,9 @@ defmodule Polianka.Actions.Server do
   end
 
   defp load(st) do
+    # the previous incarnation's writer may still be writing this file: read only after it is done
+    _ = Latest.settle(st.file)
+
     case File.read(st.file) do
       {:ok, txt} ->
         case JSON.decode(txt) do
@@ -140,12 +144,22 @@ defmodule Polianka.Actions.Server do
     end
   end
 
+  # queued to the state writer: the fsync and rename run off this process, a burst of saves is one write
   defp save(st) do
-    File.mkdir_p!(Path.dirname(st.file))
     body = %{"runs" => Enum.take(st.runs, -@keep_runs), "queued" => st.queued, "cards" => st.cards, "grant_uses" => st.grant_uses, "keys" => Enum.take(st.keys, -@keep_keys)}
-    :ok = Polianka.EventStore.Fsync.write_atomic(st.file, JSON.encode!(body))
+    w = Map.get(st, :wr) || Latest.new(st.file, :actions)
+    Map.put(st, :wr, Latest.put(w, JSON.encode!(body)))
+  end
+
+  # a run's "running" record must be on disk before its job starts: a restart must never re-run it
+  defp save_sync(st) do
+    st = save(st)
+    _ = Latest.flush(st.wr)
     st
   end
+
+  @doc "Wait until every state change so far is on disk (tests, shutdown)."
+  def persist(server), do: GenServer.call(server, :persist, 30_000)
 
   # a run that was in flight when the previous node died is closed as aborted and reported: never re-run
   defp recover(st) do
@@ -244,6 +258,11 @@ defmodule Polianka.Actions.Server do
 
   def handle_call(:snapshot, _from, st),
     do: {:reply, %{runs: st.runs, queued: st.queued, cards: st.cards, live: st.live, grant_uses: st.grant_uses}, st}
+
+  def handle_call(:persist, _from, st) do
+    if w = Map.get(st, :wr), do: Latest.flush(w)
+    {:reply, :ok, st}
+  end
 
   def handle_call({:prompt_lines, mode}, _from, st), do: {:reply, Decl.prompt_lines(read(st).actions, mode), st}
 
@@ -722,7 +741,7 @@ defmodule Polianka.Actions.Server do
 
     emit(st, "intent.recorded", sid, %{"id" => intent, "node" => sid, "ts" => iso(st), "action" => "custom", "auto" => false, "details" => details}, "action #{run["summary"]}")
     run = Map.put(run, "intent", intent)
-    st = %{st | runs: st.runs ++ [run], live: Map.put(st.live, decl.name, id)} |> save()
+    st = %{st | runs: st.runs ++ [run], live: Map.put(st.live, decl.name, id)} |> save_sync()
 
     header = "# #{run["summary"]} · requested by #{run["session_name"]} (#{run["mode"]}) · approved: #{how} · #{run["started_at"]}"
     me = self()

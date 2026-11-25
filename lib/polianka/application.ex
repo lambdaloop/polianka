@@ -30,6 +30,7 @@ defmodule Polianka.Application do
 
     children = [
       {Registry, keys: :unique, name: Polianka.Registry},
+      Polianka.Persist.Latest.Index,
       {Task.Supervisor, name: Polianka.Tasks},
       %{
         id: Polianka.Roles,
