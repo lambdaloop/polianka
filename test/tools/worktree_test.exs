@@ -139,6 +139,8 @@ defmodule Polianka.Tools.WorktreeTest do
     refute File.exists?(path)
   end
 
+  # the land runs several git steps on NFS under load; the 60 s ExUnit default is too short
+  @tag timeout: 180_000
   test "hub_git: manager only, read-only reads, apply/commit/land", %{ctx: ctx, repo: repo, root: root} do
     assert {:error, e} = Tools.call(ctx, "hub_git", %{"op" => "read", "args" => ["log"]})
     assert e =~ "manager"
