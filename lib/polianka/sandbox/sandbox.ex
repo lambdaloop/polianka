@@ -120,9 +120,8 @@ defmodule Polianka.Sandbox do
   end
 
   defp tree_commit_paths(gd, common, fs) do
-    with head when is_binary(head) <- fs.read.(Path.join(gd, "HEAD")),
-         [_, prefix] <- Regex.run(~r{^ref: refs/heads/(polianka/wt/[^/\s]+)/}m, head) do
-      dirs = [Path.join(common, "objects"), Path.join([common, "refs/heads", prefix]), Path.join([common, "logs/refs/heads", prefix])]
+    with prefix when is_binary(prefix) <- Polianka.Access.GitDirs.head_prefix(fs.read.(Path.join(gd, "HEAD"))) do
+      dirs = Polianka.Access.GitDirs.branch_dirs(common, prefix)
       [gd | Enum.flat_map(dirs, fn d ->
         with true <- fs.dir?.(d), p when is_binary(p) <- fs.realpath.(d), do: [p], else: (_ -> [])
       end)]

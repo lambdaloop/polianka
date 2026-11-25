@@ -741,8 +741,7 @@ defmodule Polianka.Tools.Worktree do
   def git_write_dirs(repo, topic) do
     g = Path.join(repo, ".git")
     if File.dir?(g) do
-      wt = Path.join(["polianka", "wt" | if(is_binary(topic) and topic != "", do: [topic], else: [])])
-      [Path.join(g, "worktrees"), Path.join(g, "objects"), Path.join([g, "refs", "heads", wt]), Path.join([g, "logs", "refs", "heads", wt])]
+      [Path.join(g, "worktrees") | Polianka.Access.GitDirs.branch_dirs(g, Polianka.Access.GitDirs.branch_prefix(topic))]
     else
       []
     end
