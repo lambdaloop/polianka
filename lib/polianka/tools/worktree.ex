@@ -19,6 +19,7 @@ defmodule Polianka.Tools.Worktree do
   `:emit` (`fn type, sid, payload, takeaway end`), `:owner_pid` (pool lease owner),
   `:on_landed` (`fn info -> any end`).
   """
+  alias Polianka.Access.GitDirs
   alias Polianka.Worktrees.{Dirty, Git, State}
   require Logger
 
@@ -741,7 +742,7 @@ defmodule Polianka.Tools.Worktree do
   def git_write_dirs(repo, topic) do
     g = Path.join(repo, ".git")
     if File.dir?(g) do
-      [Path.join(g, "worktrees") | Polianka.Access.GitDirs.branch_dirs(g, Polianka.Access.GitDirs.branch_prefix(topic))]
+      [Path.join(g, "worktrees") | GitDirs.branch_dirs(g, GitDirs.branch_prefix(topic))]
     else
       []
     end

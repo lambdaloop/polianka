@@ -28,7 +28,13 @@ defmodule Polianka.Guard.Policy do
       data_write: Enum.map(List.wrap(a["data_write"]), &norm_glob/1),
       commit: a["commit"] == true,
       network: a["network"] || "on",
-      jobs: a["jobs"] == true,
+      jobs: a["jobs"] == true
+    }
+    |> Map.merge(layout_fields(l))
+  end
+
+  defp layout_fields(l) do
+    %{
       root?: l["root"] == true,
       repo: Path.expand(l["repo"] || "/"),
       home: l["home"] && Path.expand(l["home"]),

@@ -1,7 +1,7 @@
 defmodule Polianka.Access.RecordTest do
   use ExUnit.Case, async: true
   alias Polianka.Access
-  alias Polianka.Access.{Policy, Record}
+  alias Polianka.Access.{GitDirs, Policy, Record}
 
   @decl %{"write" => ["src"], "data_write" => ["/data/x"], "commit" => true, "network" => "hub-only", "jobs" => true,
           "job_hosts" => ["h1"]}
@@ -37,11 +37,11 @@ defmodule Polianka.Access.RecordTest do
   end
 
   test "git dirs come from one module" do
-    assert Polianka.Access.GitDirs.branch_dirs("/g", "polianka/wt/t") ==
+    assert GitDirs.branch_dirs("/g", "polianka/wt/t") ==
              ["/g/objects", "/g/refs/heads/polianka/wt/t", "/g/logs/refs/heads/polianka/wt/t"]
 
-    assert Polianka.Access.GitDirs.head_prefix("ref: refs/heads/polianka/wt/abc/main\n") == "polianka/wt/abc"
-    assert Polianka.Access.GitDirs.head_prefix("ref: refs/heads/main\n") == nil
-    assert Polianka.Access.GitDirs.branch_prefix(nil) == "polianka/wt"
+    assert GitDirs.head_prefix("ref: refs/heads/polianka/wt/abc/main\n") == "polianka/wt/abc"
+    assert GitDirs.head_prefix("ref: refs/heads/main\n") == nil
+    assert GitDirs.branch_prefix(nil) == "polianka/wt"
   end
 end

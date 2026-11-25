@@ -8,6 +8,7 @@ defmodule PoliankaWeb.Components.StartCard do
   session's effective access and names, and returns everything `popup/1` renders. `load/2` reads
   those rows through `PoliankaWeb.Read`.
   """
+  alias Polianka.Access.Policy
   use Phoenix.Component
   alias PoliankaWeb.Read
 
@@ -292,7 +293,7 @@ defmodule PoliankaWeb.Components.StartCard do
         Map.put(acc, k, if(is_binary(v), do: String.downcase(String.trim(v)) in ~w(1 true on yes), else: v not in [nil, false, 0]))
       end)
 
-    out = if Polianka.Access.Policy.level?(out["network"]), do: out, else: Map.put(out, "network", "off")
+    out = if Policy.level?(out["network"]), do: out, else: Map.put(out, "network", "off")
     notes = out["notes"] && String.trim(to_string(out["notes"]))
     Map.put(out, "notes", if(notes in [nil, ""], do: nil, else: notes))
   end
@@ -356,7 +357,7 @@ defmodule PoliankaWeb.Components.StartCard do
         t ->
           out ++
             Enum.filter(
-              [Polianka.Access.Policy.wider?(n["network"], t["network"]) &&
+              [Policy.wider?(n["network"], t["network"]) &&
                  %{k: "network", text: if(n["network"] == "on", do: "full network access", else: "loopback network access")},
                n["jobs"] and not t["jobs"] && %{k: "jobs", text: "can run background jobs"},
                n["commit"] and not t["commit"] && %{k: "commit", text: "can commit"},
@@ -533,7 +534,7 @@ defmodule PoliankaWeb.Components.StartCard do
     out ++
       Enum.filter(
         [n["commit"] and not o["commit"] && "commits",
-         Polianka.Access.Policy.wider?(n["network"], o["network"]) && "network: #{n["network"]}",
+         Policy.wider?(n["network"], o["network"]) && "network: #{n["network"]}",
          n["jobs"] and not o["jobs"] && "jobs: on",
          hosts != [] && "job hosts: #{Enum.join(hosts, ", ")}"],
         & &1
