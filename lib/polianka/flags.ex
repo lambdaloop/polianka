@@ -18,7 +18,9 @@ defmodule Polianka.Flags do
   @flags [
     parse_strict: %{default: false, owner_step: "04", remove_by: ~D[2026-12-31]},
     compaction: %{default: false, owner_step: "22", remove_by: ~D[2027-02-28]},
-    runtime_async_io: %{default: false, owner_step: "03", remove_by: ~D[2027-01-31]}
+    runtime_async_io: %{default: false, owner_step: "03", remove_by: ~D[2027-01-31]},
+    # :tools_per_topic off = global ToolHandler; on = tools run inside the topic's Topic.Server
+    tools_per_topic: %{default: false, owner_step: "05", remove_by: ~D[2027-01-31]}
   ]
 
   @doc "The flag registry (known flags with owner step and removal date)."
