@@ -17,7 +17,9 @@ defmodule PoliankaWeb.HostApiTest do
 
     on_exit(fn ->
       Application.delete_env(:polianka, HostStore)
-      if old_dd, do: Application.put_env(:polianka, :data_dir, old_dd), else: Application.delete_env(:polianka, :data_dir)
+      if old_dd,
+        do: Application.put_env(:polianka, :data_dir, old_dd),
+        else: Application.delete_env(:polianka, :data_dir)
       File.rm_rf(dir)
     end)
 

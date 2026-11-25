@@ -8,7 +8,7 @@ defmodule PoliankaWeb.ExtHttp.Ops do
 
   @t 5_000
   @live ~w(working waiting_watch waiting_ask idle claimed errored)
-  
+
   # ---------------------------------------------------------------- topics
 
   def archive_topic(tid, stop, actor, via) do

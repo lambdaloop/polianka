@@ -174,8 +174,8 @@ defmodule Polianka.Edge.Runtime do
 
     tab = :ets.new(mirror_table(self()), [:named_table, :public, :set, read_concurrency: true])
     dirty = if legacy?, do: MapSet.new(Map.keys(sessions)), else: MapSet.new()
-    st = %{o: opts, db: db, root: root, sessions: sessions, autonomy: autonomy, tasks: %{}, roots: %{}, root_fails: %{}, hosts: %{}, host_fails: %{},
-           mirror: tab, server: self(), dirty: dirty, index_dirty: legacy?, flush_ref: nil, view_busy: MapSet.new()}
+    st = %{o: opts, db: db, root: root, sessions: sessions, autonomy: autonomy, tasks: %{}, roots: %{}, root_fails: %{},
+           hosts: %{}, host_fails: %{}, mirror: tab, server: self(), dirty: dirty, index_dirty: legacy?, flush_ref: nil, view_busy: MapSet.new()}
     mirror_all(st)
     Enum.each(Map.keys(sessions), &reg_sid/1)
     # a stop cut short by a restart leaves "stopping" set: finish it here so a held resume is not stuck
@@ -1190,7 +1190,7 @@ defmodule Polianka.Edge.Runtime do
         st = update(st, sid, %{"completing" => nil, "stopped_by" => nil})
         publish(st, s, "session.reopened", reject_nil(%{"actor" => c["actor"] || "human", "via" => c["via"], "prev_status" => s["status"], "with_message" => text != nil}))
         st = session_delta(st, s, "↺ #{s["name"] || sid} reopened")
-        # a stop still running off the runtime: the message goes out with the resume (stop_done/2), not to the old process
+        # a stop still running off the runtime: the message goes out with the resume (stop_done/2)
         stopping = st.sessions[sid]["stopping"] == true
         {r, st} = do_resume(sid, st.sessions[sid], st, if(stopping, do: List.wrap(text), else: []))
         if text != nil and not stopping do
