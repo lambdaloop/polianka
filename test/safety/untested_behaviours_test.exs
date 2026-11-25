@@ -110,4 +110,37 @@ defmodule Polianka.Safety.UntestedBehavioursTest do
     assert {"GIT_OPTIONAL_LOCKS", "0"} in Git.env_for(["status"])
     refute {"GIT_OPTIONAL_LOCKS", "0"} in Git.env_for(["commit", "-m", "x"])
   end
+
+  describe "row 6: sidebar keeps completed sessions folded away" do
+    defp sess_n(key, done, extra \\ %{}) do
+      Map.merge(%{id: key, key: key, name: key, href: "/s/" <> key, status: "idle", kids: [], done: done, live: false, unread: nil}, extra)
+    end
+
+    defp topic_n(kids, extra \\ %{}) do
+      Map.merge(
+        %{id: "t1", key: "t:t1", kind: "topic", name: "Topic one", href: "/t/t1", alt: nil, manager: nil, status: "idle", online: true,
+          attention: false, cost: 0, at: 0, kids: kids, n: length(kids), n_done: Enum.count(kids, & &1.done), need: 0, n_unseen: 0,
+          unread: nil, fail: 0, running: 0, hot: false, newest: 0, rel_stale: nil, level: 0},
+        extra
+      )
+    end
+
+    test "done sessions are not listed, a show-completed button carries their count" do
+      kids = [sess_n("live_one", false), sess_n("done_one", true), sess_n("done_two", true)]
+      html = render_component(&PoliankaWeb.Sidebar.side/1, side: [topic_n(kids)])
+      assert html =~ ~s(data-key="live_one")
+      refute html =~ ~s(data-key="done_one")
+      refute html =~ ~s(data-key="done_two")
+      assert html =~ "show completed (2)"
+    end
+
+    test "opened, or unread, done sessions are listed" do
+      kids = [sess_n("done_one", true), sess_n("done_unread", true, %{unread: :report})]
+      html = render_component(&PoliankaWeb.Sidebar.side/1, side: [topic_n(kids)])
+      refute html =~ ~s(data-key="done_one")
+      assert html =~ ~s(data-key="done_unread")
+      html = render_component(&PoliankaWeb.Sidebar.side/1, side: [topic_n(kids, %{done_open: true})])
+      assert html =~ ~s(data-key="done_one")
+    end
+  end
 end
