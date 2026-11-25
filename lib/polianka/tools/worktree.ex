@@ -331,7 +331,9 @@ defmodule Polianka.Tools.Worktree do
     # (same path, on this topic's branch for the name) is re-registered, not refused
     adopt = File.exists?(path) and tree_branch(path) == branch
     if File.exists?(path) and not adopt, do: fail("exists", "#{path} already exists on disk")
-    b = a[:base] || "HEAD"
+    if not adopt and branch_exists?(repo, branch),
+      do: fail("branch_exists", "branch #{branch} already exists: pick another name (hub_worktree{op:\"list\"} shows the trees)")
+    b = a[:base] || default_base(repo)
     base =
       case Git.run(repo, ["rev-parse", "--verify", b <> "^{commit}"], timeout: 10_000) do
         {:ok, o} -> String.trim(o)
@@ -360,10 +362,23 @@ defmodule Polianka.Tools.Worktree do
       {list ++ [w], :ok}
     end)
     link_deps(repo, path)
+    Git.write_owner(path, ctx[:session_id], ctx[:topic])
     local = localize_build_dirs(ctx, repo, path, name)
     seeding = seed_build(repo, path)
     emit(ctx, w["owner"], payload(w, "created"), "worktree #{name} created (#{purpose})")
     w |> Map.put("from_spare", from_spare) |> Map.put("seeding", seeding) |> Map.put("local_build", local)
+  end
+
+  # the default base is the main branch tip (rule 2), not the checkout's HEAD
+  defp default_base(repo) do
+    case main_branch(repo) do
+      nil -> "HEAD"
+      m -> "refs/heads/" <> m
+    end
+  end
+
+  defp branch_exists?(repo, branch) do
+    match?({:ok, _}, Git.run(repo, ["show-ref", "--verify", "--quiet", "refs/heads/" <> branch], timeout: 10_000))
   end
 
   defp tree_branch(path) do

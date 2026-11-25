@@ -2285,7 +2285,7 @@ defmodule Polianka.Edge.Runtime do
           repo = topic_repo(o, st, s)
 
           with {:ok, cwd} <- workdir(repo, st.root, s),
-               :ok <- write_task_md(s, cwd, ledger_slice(root, kids, s)),
+               :ok <- write_task_md(s, cwd, ledger_slice(root, kids, s), session_repo(repo, s)),
                opts = opts0 |> Keyword.put(:cwd, cwd) |> with_policy(st, Map.put(s, "cwd", cwd), cwd),
                {:ok, _} <- started(start_fun(o).(opts)) do
             {:ok, cwd}
@@ -2348,13 +2348,15 @@ defmodule Polianka.Edge.Runtime do
   # TS children.ts: the task card lives in <cwd>/dev/sessions/<name>/task.md (<polianka_task>);
   # written once (a relaunch keeps a card Lili may have edited)
   @doc false
-  def write_task_md(s, cwd, ledger \\ nil) do
+  def write_task_md(s, cwd, ledger, repo \\ nil) do
     with true <- is_map(s["spawn"]) and s["role"] not in ["manager", "root"] and is_binary(s["name"]),
-         path = task_md_path(s, cwd),
+         folder = session_folder?(s, repo),
+         path = if(folder, do: Path.join(cwd, "task.md"), else: task_md_path(s, cwd)),
          false <- Fs.exists?(path) do
-      branch = if String.contains?(cwd, "/worktrees/"), do: "pe/" <> s["id"]
+      tree = tree_session?(s, repo)
+      branch = if tree, do: "polianka/wt/#{s["topic"]}/#{Path.basename(cwd)}"
       Fs.mkdir_p!(Path.dirname(path))
-      Fs.write!(path, Prompts.task_md(s["name"], s["spawn"], role: s["role"], cwd: cwd, branch: branch, ledger: ledger))
+      Fs.write!(path, Prompts.task_md(s["name"], s["spawn"], role: s["role"], cwd: cwd, branch: branch, repo: repo, scratch: if(folder, do: "."), ledger: ledger))
     end
     :ok
   rescue
@@ -2383,29 +2385,73 @@ defmodule Polianka.Edge.Runtime do
 
   @doc false
   def workdir(o, root, s) do
+    repo = session_repo(o, s)
     cond do
       is_binary(s["cwd"]) -> {:ok, s["cwd"]}
-      # a reviewer reads the checkout itself and writes only dev/sessions/<name> (no worktree)
-      o[:repo] && s["role"] not in ["manager", "root", "reviewer"] ->
-        dest = Path.join(o[:worktrees_dir] || Path.join(root, "worktrees"), s["id"])
-        branch = "pe/" <> s["id"]
-        cond do
-          # a launch that failed after its worktree was made (the cwd was never saved) is retried on the
-          # same checkout, not refused with :dest_exists
-          File.exists?(Path.join(dest, ".git")) -> {:ok, dest}
-          true ->
-            case o[:worktree] do
-              f when is_function(f, 3) -> f.(o[:repo], dest, branch)
-              nil -> worktree(o[:repo], dest, branch)
-            end
-        end
-      o[:repo] -> {:ok, o[:repo]}
+      # a build session gets its own tree of its repo: <repo>/dev/worktrees/<name> on polianka/wt/<topic>/<name>
+      repo && tree_session?(s, repo) -> build_tree(o, repo, s)
+      # research, audit and review sessions get no tree: they work in their folder <repo>/dev/sessions/<name>
+      repo && s["role"] not in ["manager", "root"] ->
+        d = Path.join([repo, "dev/sessions", s["name"] || s["id"]])
+        Fs.mkdir_p!(d)
+        {:ok, d}
+      repo -> {:ok, repo}
       o[:cwd] -> {:ok, o[:cwd]}
       true ->
         d = Path.join([root, "work", s["id"]])
         Fs.mkdir_p!(d)
         {:ok, d}
     end
+  end
+
+  # the repo a session works in: the one its spawn named, else the topic's
+  defp session_repo(o, s) do
+    case s["repo"] || get_in(s, ["spawn", "repo"]) do
+      r when is_binary(r) and r != "" -> r
+      _ -> o[:repo]
+    end
+  end
+
+  # build sessions get a tree of their repo (rule 3); manager and root read the checkout; the rest have no tree
+  defp tree_session?(s, repo) do
+    is_binary(repo) and s["role"] not in ["manager", "root"] and not is_binary(s["cwd"]) and
+      (s["mode"] || get_in(s, ["spawn", "mode"])) == "build"
+  end
+
+  defp session_folder?(s, repo) do
+    is_binary(repo) and s["role"] not in ["manager", "root"] and not is_binary(s["cwd"]) and
+      not tree_session?(s, repo)
+  end
+
+  defp build_tree(o, repo, s) do
+    dir = Path.join(repo, "dev/worktrees")
+    name = tree_name(dir, s)
+    dest = Path.join(dir, name)
+    branch = "polianka/wt/#{s["topic"]}/#{name}"
+    made =
+      cond do
+        # a launch that failed after its worktree was made (the cwd was never saved) is retried on the
+        # same checkout, not refused with :dest_exists
+        File.exists?(Path.join(dest, ".git")) -> {:ok, dest}
+        true ->
+          case o[:worktree] do
+            f when is_function(f, 3) -> f.(repo, dest, branch)
+            nil -> worktree(repo, dest, branch)
+          end
+      end
+    with {:ok, p} <- made do
+      Polianka.Worktrees.Git.write_owner(p, s["id"], s["topic"])
+      {:ok, p}
+    end
+  end
+
+  # a tree is named after its session when that is a slug and no other session owns the name; else the id
+  defp tree_name(dir, s) do
+    name = s["name"]
+    if is_binary(name) and Regex.match?(~r/\A[a-z0-9][a-z0-9-]{0,39}\z/, name) and
+         Polianka.Worktrees.Git.owner(Path.join(dir, name)) in [nil, s["id"]],
+       do: name,
+       else: s["id"]
   end
 
   defp worktree(repo, dest, branch) do

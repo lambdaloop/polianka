@@ -109,9 +109,13 @@ defmodule Polianka.Edge.Runtime.Prompts do
     dnt = if opts[:role] == "reviewer",
       do: "## do_not_trust\n" <> ((spawn["do_not_trust"] && str.(spawn["do_not_trust"])) ||
             "The reviewed work's own report, captions and claims: check the artifacts yourself.")
-    wt = if is_binary(opts[:branch]) and is_binary(opts[:cwd]),
-      do: "## Your worktree\nYou already run in your own git worktree `#{opts[:cwd]}` on branch `#{opts[:branch]}`: edit, test and commit there (do not create another worktree).",
-      else: nil
+    wt = cond do
+      is_binary(opts[:branch]) and is_binary(opts[:cwd]) ->
+        "## Your worktree\nYou already run in your own git worktree `#{opts[:cwd]}` on branch `#{opts[:branch]}`, a tree of the repo `#{opts[:repo] || "?"}`: edit, test and commit there (do not create another worktree)."
+      is_binary(opts[:repo]) and is_binary(opts[:cwd]) ->
+        "## Checkout\nNo checkout: this session has no worktree and edits nothing in the repo. Its folder is `#{opts[:cwd]}` (write your files there); the repo `#{opts[:repo]}` is read only."
+      true -> nil
+    end
     ledger = if opts[:ledger] not in [nil, ""], do: "## Relevant ledger entries\n" <> opts[:ledger]
     [
       "# Task card — #{name}",

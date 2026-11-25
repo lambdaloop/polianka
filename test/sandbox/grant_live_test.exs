@@ -33,15 +33,23 @@ defmodule Polianka.GrantLiveTest do
     refute git in spec2.rw
   end
 
-  test "(c) commit: true covers a linked worktree: its gitdir and the common .git", %{dir: dir, repo: repo} do
-    wt = Path.join(repo, "var/wt/x")
+  test "(c) commit: true on a polianka tree grants its admin dir, the objects and its topic's refs, not main", %{dir: dir, repo: repo} do
+    wt = Path.join(repo, "dev/worktrees/x")
     gd = Path.join(repo, ".git/worktrees/x")
+    common = Path.join(repo, ".git")
     File.mkdir_p!(Path.join(wt, "lib")); File.mkdir_p!(gd)
+    for d <- ["objects", "refs/heads/polianka/wt/t1", "logs/refs/heads/polianka/wt/t1"], do: File.mkdir_p!(Path.join(common, d))
     File.write!(Path.join(wt, ".git"), "gitdir: #{gd}\n")
     File.write!(Path.join(gd, "commondir"), "../..\n")
+    File.write!(Path.join(gd, "HEAD"), "ref: refs/heads/polianka/wt/t1/x\n")
     spec = Sandbox.build(Map.put(inp(dir, %{"write" => ["#{wt}/lib/**"], "commit" => true}), :argv, []))
-    assert gd in spec.rw or Path.join(repo, ".git") in spec.rw
-    assert Path.join(repo, ".git") in spec.rw
+    assert gd in spec.rw
+    assert Path.join(common, "objects") in spec.rw
+    assert Path.join(common, "refs/heads/polianka/wt/t1") in spec.rw
+    assert Path.join(common, "logs/refs/heads/polianka/wt/t1") in spec.rw
+    # main and the rest of the shared .git stay read-only
+    refute common in spec.rw
+    refute Path.join(common, "refs/heads") in spec.rw
   end
 
   test "a granted .git/** is writable: no read-only overlay covers a grant (the index.lock bug)", %{dir: dir, repo: repo} do
