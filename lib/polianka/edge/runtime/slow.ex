@@ -27,8 +27,9 @@ defmodule Polianka.Edge.Runtime.Slow do
         server = st.server
         {:ok, pid} = Task.Supervisor.start_child(Polianka.Tasks, fn -> send(server, {:io_done, key, safe(fun)}) end)
         entry = %{
-          from: opts[:from], ctx: opts[:ctx], started: System.monotonic_time(:millisecond), deadline: deadline_ms,
-          pid: pid, ref: Process.monitor(pid), timer: Process.send_after(server, {:io_deadline, key}, deadline_ms), waiters: []
+          from: opts[:from], ctx: opts[:ctx], started: System.monotonic_time(:millisecond),
+          deadline: deadline_ms, pid: pid, ref: Process.monitor(pid), waiters: [],
+          timer: Process.send_after(server, {:io_deadline, key}, deadline_ms)
         }
         {:started, %{st | io: Map.put(st.io, key, entry)}}
     end

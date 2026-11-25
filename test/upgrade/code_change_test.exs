@@ -25,7 +25,8 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     Polianka.Actions.Server => %{deps: %{}},
     Polianka.Session.Server => %Polianka.Session.Server.Data{vsn: 5},
     # v4: no :respec / :ghost_swept (they lived in the process dictionary), still the dead :tasks key
-    Polianka.Edge.Runtime => %{vsn: 4, o: [], sessions: %{}, tasks: %{}, roots: %{}, hosts: %{}, mgr_relaunch: %{"t" => %{}}}
+    Polianka.Edge.Runtime => %{vsn: 4, o: [], sessions: %{}, tasks: %{}, roots: %{}, hosts: %{},
+                               mgr_relaunch: %{"t" => %{}}}
   }
 
   @shapes (for line <- File.read!(@snapshot) |> String.split("\n", trim: true),

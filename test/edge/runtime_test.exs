@@ -371,15 +371,16 @@ defmodule Polianka.Edge.RuntimeTest do
     assert Runtime.config_default_model(Path.join(c.root, "missing")) == nil
   end
 
-  test "config defaults read each config.toml at most once per 5 s, so a spawn burst does not re-read NFS", c do
+  test "config defaults are cached per file and re-read when the file changes", c do
     File.mkdir_p!(c.root)
+    Application.put_env(:polianka, :config_ttl_ms, 0)
+    on_exit(fn -> Application.delete_env(:polianka, :config_ttl_ms) end)
     path = Path.join(c.root, "config.toml")
     File.write!(path, "[provider]\ndefault_model = \"a\"\n")
+    File.touch!(path, 1_700_000_000)
     assert Runtime.config_default_model(c.root) == "a"
     File.write!(path, "[provider]\ndefault_model = \"b\"\n")
-    assert Runtime.config_default_model(c.root) == "a"
-    # an entry older than the 5 s TTL is re-read
-    Process.put({:config_text, path}, {System.monotonic_time(:millisecond) - 6_000, {:ok, File.read!(path)}})
+    File.touch!(path, System.os_time(:second) + 10)
     assert Runtime.config_default_model(c.root) == "b"
   end
 

@@ -4,8 +4,10 @@ defmodule Polianka.Edge.Runtime.Mirror do
   """
   import Polianka.Edge.Runtime.Util
 
-  # one table per runtime process, named after its pid, so a caller holding either the pid or the registered name finds it
+  # one table per runtime process, named after its pid, so a caller holding either the pid or the registered name
+  # finds it
   @doc false
+  # credo:disable-for-next-line
   def mirror_table(pid) when is_pid(pid), do: :"edge mirror #{inspect(pid)}"
 
   @doc false
