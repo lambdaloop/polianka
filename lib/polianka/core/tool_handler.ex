@@ -513,7 +513,7 @@ defmodule Polianka.Core.ToolHandler do
 
       t ->
         Process.exit(t.pid, :kill)
-        Logger.warning("tool handler: #{t.frame["tool"]}: io #{inspect(key, limit: 5)} timed out after #{@io_ms} ms")
+        Logger.warning("tool handler: #{t.frame["tool"]}: io #{inspect(key, limit: 5)} timed out after #{t.io_ms} ms, using its default")
         resume_parked(ref, key, :error, st)
     end
   end
@@ -574,7 +574,7 @@ defmodule Polianka.Core.ToolHandler do
       try do
         {:done, run(t.frame, t.topic || st.topic, st)}
       catch
-        :throw, {:pk_io_needed, key, fun} -> {:park, key, fun}
+        :throw, {:pk_io_needed, key, fun, ms} -> {:park, key, fun, ms}
       after
         Process.delete(:pk_io)
       end
@@ -583,7 +583,7 @@ defmodule Polianka.Core.ToolHandler do
 
     case out do
       {:done, {reply, st}} -> finish(t, reply, st)
-      {:park, key, fun} -> park(t, key, fun, st)
+      {:park, key, fun, ms} -> park(t, key, fun, ms, st)
     end
   end
 
@@ -605,7 +605,7 @@ defmodule Polianka.Core.ToolHandler do
     end
   end
 
-  defp park(t, key, fun, st) do
+  defp park(t, key, fun, ms, st) do
     Process.delete(:pk_await)
     ref = make_ref()
     me = self()
@@ -616,10 +616,11 @@ defmodule Polianka.Core.ToolHandler do
         send(me, {:io_done, ref, key, r})
       end)
 
-    timer = Process.send_after(self(), {:io_timeout, ref, key}, @io_ms)
+    ms = ms || @io_ms
+    timer = Process.send_after(self(), {:io_timeout, ref, key}, ms)
     req_id = is_map(t.frame) && t.frame["req_id"]
     st = if is_binary(req_id), do: Map.put(st, :parked_reqs, Map.put(parked_reqs(st), req_id, ref)), else: st
-    {:noreply, put_parked(st, ref, Map.merge(t, %{pid: pid, timer: timer}))}
+    {:noreply, put_parked(st, ref, Map.merge(t, %{pid: pid, timer: timer, io_ms: ms}))}
   end
 
   defp resume_parked(ref, key, result, st) do
