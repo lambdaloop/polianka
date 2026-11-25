@@ -363,8 +363,9 @@ defmodule Polianka.EdgeLink.Native do
        "payload" => %{"pending_inputs_count" => n}}]
   end
 
-  # J13/J14/B44: an applied model / thinking switch (TS polianka_setting_applied) updates the session row
-  def protocol_events(%{"type" => "model_change", "payload" => %{"sid" => sid} = p} = ev) when is_binary(sid) do
+  # J13/J14/B44: an applied model / thinking switch (TS polianka_setting_applied) updates the session row;
+  # "applied" re-sets the row to the level jcode runs when a repeated model_info changes nothing in the transcript
+  def protocol_events(%{"type" => type, "payload" => %{"sid" => sid} = p} = ev) when type in ~w(model_change applied) and is_binary(sid) do
     pl = %{} |> maybe("model", p["model"]) |> maybe("thinking", p["level"])
     if pl == %{}, do: [], else: [%{"node" => sid, "ts" => ts(ev, p), "type" => "session.status", "id" => pid("session.status", ev["id"] || p["id"]), "payload" => pl}]
   end

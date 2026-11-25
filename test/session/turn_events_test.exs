@@ -123,6 +123,9 @@ defmodule Polianka.Session.TurnEventsTest do
     # the first served model reaches the session row silently (no transcript divider)
     assert_receive {:session_event, ^id, %{"ev" => "model_change", "silent" => true, "model" => "anthropic/claude-sonnet-4-6", "level" => "low"}}, 2_000
     push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-sonnet-4-6", "reasoning_effort" => "low"})
+    # the same model and effort again: no divider, but the node row is re-set to the level jcode runs (a planned,
+    # recorded or adopted value may have overwritten it since the last change)
+    assert_receive {:session_event, ^id, %{"ev" => "applied", "model" => "anthropic/claude-sonnet-4-6", "level" => "low"}}, 2_000
     refute_receive {:session_event, ^id, %{"ev" => "model_change"}}, 300
     push(h, %{"ev" => "model_info", "provider" => "claude", "model" => "claude-opus-4-7", "reasoning_effort" => "low"})
     assert_receive {:session_event, ^id, %{"ev" => "model_change", "text" => "anthropic/claude-opus-4-7", "model" => "anthropic/claude-opus-4-7"}}, 2_000

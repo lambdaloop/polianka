@@ -54,7 +54,7 @@ defmodule Polianka.Session.Server do
   @hold_tool "On hold. Wait for the manager to resume this session."
   @busy_reply "Already processing a message"
   @studio_edit_tools ~w(bash write edit multiedit apply_patch patch ipython)
-  @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change launch_failed compaction status context subagent_reconcile guard_decision)
+  @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change applied launch_failed compaction status context subagent_reconcile guard_decision)
 
   defmodule Data do
     @moduledoc false
@@ -1615,7 +1615,14 @@ defmodule Polianka.Session.Server do
           do: fanout(d, %{"ev" => "model_change", "silent" => true, "model" => is_binary(m) && model_spec(ev["provider"], m) || nil,
                           "level" => e, "id" => "#{d.jsid}:model:#{System.unique_integer([:positive])}"}),
           else: d
-      ^now -> d
+      # the same model and effort again: no divider, but the node row is re-set to the level jcode runs (a planned,
+      # recorded or adopted value may have overwritten it since the last change); a silent "applied" event, not a transcript row
+      ^now ->
+        {m, e} = now
+        if is_binary(e),
+          do: fanout(d, %{"ev" => "applied", "model" => is_binary(m) && model_spec(ev["provider"], m) || nil, "level" => e,
+                          "id" => "#{d.jsid}:applied:#{System.unique_integer([:positive])}"}),
+          else: d
       {m0, e0} ->
         {m, e} = now
         d = Map.put(d, :model_seen, now)
