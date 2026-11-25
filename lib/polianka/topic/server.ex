@@ -692,6 +692,15 @@ defmodule Polianka.Topic.Server do
     end
   end
 
+  def handle_info(:parity_tick, st) do
+    Process.delete(:parity_armed)
+    open = Map.filter(st.commands, fn {_, c} -> c["status"] in ["ok", "error", "failed", "expired"] end)
+    r = Polianka.Commands.Parity.report(st.proj, open)
+    if r.diffs != [], do: Polianka.Commands.Parity.log(st.topic, r)
+    if map_size(st.commands) > map_size(open), do: arm_parity()
+    {:noreply, st}
+  end
+
   def handle_info(_, st), do: {:noreply, st}
 
   defp follow(st) do
@@ -818,7 +827,7 @@ defmodule Polianka.Topic.Server do
   @doc false
   # Default native sender: enqueue on EdgeLink.Core and poll until applied/failed/expired (30 s).
   def native_command(edge, id, frame, timeout \\ 30_000) do
-    core = Polianka.EdgeLink.Core
+    core = Polianka.Config.get(:edge_core) || Polianka.EdgeLink.Core
 
     case core.command(edge, "topic:" <> id, frame, timeout) do
       # a resume answers with its first start (the edge waits up to 30 s for it)
@@ -835,6 +844,10 @@ defmodule Polianka.Topic.Server do
 
       %{"status" => s} = r when s in ["failed", "expired"] ->
         {:error, (is_map(r["result"]) && r["result"]["error"]) || s}
+
+      # the edge crashed after it started the command: it never re-applies it, so waiting is pointless (G3)
+      %{"status" => "unknown"} ->
+        {:error, "unknown: the edge restarted while it applied the command"}
 
       _ ->
         if System.monotonic_time(:millisecond) > deadline do
@@ -855,6 +868,7 @@ defmodule Polianka.Topic.Server do
   # command log (spec 06) shadow: every handled command and its final result is also an event, the
   # `commands` projection is compared with hub_command by Polianka.Commands.Parity. Never fails the command.
   defp shadow_created(st, c) do
+    arm_parity()
     p = %{"cmd_id" => c["id"], "op" => c["op"], "target" => c["node"], "actor" => c["actor"], "via" => c["via"]}
     shadow_append(st, "command.created", c["node"], p)
   end
@@ -866,6 +880,15 @@ defmodule Polianka.Topic.Server do
   end
 
   defp shadow_result(st, _), do: st
+
+  @parity_ms 10_000
+  defp arm_parity do
+    unless Process.get(:parity_armed) do
+      Process.put(:parity_armed, true)
+      Process.send_after(self(), :parity_tick, Application.get_env(:polianka, :parity_ms, @parity_ms))
+    end
+  end
+
 
   defp shadow_append(st, type, node, payload) do
     case do_append(st, [build(st, %{type: type, node: node, payload: payload}, "hub")]) do

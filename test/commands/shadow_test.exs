@@ -46,6 +46,15 @@ defmodule Polianka.Commands.ShadowTest do
     assert [%{"op" => "kill", "target" => ^m, "state" => "done"}] = Enum.filter(rows, &(&1["id"] == c["id"]))
   end
 
+  test "the parity tick logs a projection that disagrees with a final hub command" do
+    dir = Path.join(System.tmp_dir!(), "pe_parity_#{System.unique_integer([:positive])}")
+    Application.put_env(:polianka, :parity_dir, dir)
+    on_exit(fn -> Application.delete_env(:polianka, :parity_dir) end)
+    r = Polianka.Commands.Parity.report(Polianka.Projection.new(), %{"c9" => %{"status" => "ok"}})
+    Polianka.Commands.Parity.log("t1", r)
+    assert File.read!(Path.join(dir, "commands.jsonl")) =~ ~s("id":"c9")
+  end
+
   test "parity lists a hub command the projection does not know and a state mismatch" do
     proj = Polianka.Projection.new()
     r = Polianka.Commands.Parity.report(proj, %{"c1" => %{"status" => "ok"}})
