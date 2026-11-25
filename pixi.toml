@@ -12,6 +12,7 @@ git = "*"
 [tasks]
 ci = "bash scripts/ci.sh"
 repeat = "bash scripts/repeat_race.sh"
+dialyzer = "bash scripts/dialyzer_gate.sh"
 
 # Playwright for the browser check scripts (scripts/*_check.sh, broken_images, web_checks, ...).
 # Setup: pixi install -e web && pixi run -e web playwright-install
