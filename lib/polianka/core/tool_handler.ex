@@ -25,21 +25,17 @@ defmodule Polianka.Core.ToolHandler do
   """
   use GenServer
   alias Polianka.Projection
-  alias Polianka.Boundary.{Parse, ToolCall}
+  alias Polianka.Topic.Tools, as: TTools
   alias Polianka.Core.ToolHandler.Tools
 
   require Logger
 
-  @cache 4096
   # projection checkpoint: row in the store's `checkpoints` table (its `seq` column holds the
   # events rowid covered), written every @ckpt_every applied events / @ckpt_ms and on terminate
   @ckpt_key "__core.tool_handler__"
   @ckpt_version 1
   @ckpt_every 5_000
   @ckpt_ms 60_000
-  @slow_ms 250
-  # an io task a parked tool call waits on (Tools.io/3) gets this long
-  @io_ms 30_000
   # small replay pages so other store callers interleave with the rebuild
   @page 250
   # checkpoint chunk size (uncompressed term bytes); ~0.5 MB compressed, one short read each
@@ -94,8 +90,7 @@ defmodule Polianka.Core.ToolHandler do
       proj: Keyword.get(opts, :projection, Projection.new()),
       topic: opts[:topic],
       applied: MapSet.new(),
-      replies: %{},
-      order: :queue.new(),
+      tools: TTools.new(),
       # events rowid fully covered by proj/applied (store-wide, rowid order)
       rowid: 0,
       since_ckpt: 0,
@@ -110,9 +105,7 @@ defmodule Polianka.Core.ToolHandler do
       last_replay: nil,
       # pid of the in-flight background checkpoint write, if any
       ckpt_pid: nil,
-      # tool calls waiting on their io task (see attempt/2) and req_id => ref of those
-      parked: %{},
-      parked_reqs: %{}
+      last_io: nil
     }
 
     Process.flag(:trap_exit, true)
@@ -456,14 +449,6 @@ defmodule Polianka.Core.ToolHandler do
   # the projection's term shape is tied to its code: any change invalidates old checkpoints
   defp proj_version, do: Projection.module_info(:md5)
 
-  defp safe(f) do
-    f.()
-  rescue
-    e -> {:error, e}
-  catch
-    :exit, r -> {:error, r}
-  end
-
   @doc "How the last replay went: %{from: :checkpoint | :full, events: n, ms: ms, rowid: r}."
   def last_replay(server \\ __MODULE__), do: GenServer.call(server, :last_replay, 5_000)
 
@@ -518,20 +503,10 @@ defmodule Polianka.Core.ToolHandler do
     end
   end
 
-  def handle_info({:io_done, ref, key, result}, st), do: resume_parked(ref, key, result, st)
+  def handle_info({:io_done, ref, key, result}, st), do: TTools.io_done(ref, key, result, st.tools, st, hooks()) |> io_result()
 
   # the io task never answered: run the build on with the default for that step
-  def handle_info({:io_timeout, ref, key}, st) do
-    case Map.get(parked(st), ref) do
-      nil ->
-        {:noreply, st}
-
-      t ->
-        Process.exit(t.pid, :kill)
-        Logger.warning("tool handler: #{t.frame["tool"]}: io #{inspect(key, limit: 5)} timed out after #{t.io_ms} ms, using its default")
-        resume_parked(ref, key, :error, st)
-    end
-  end
+  def handle_info({:io_timeout, ref, key}, st), do: TTools.io_timeout(ref, key, st.tools, st, hooks()) |> io_result()
 
   def handle_info({:EXIT, _pid, reason}, st) when reason not in [:normal], do: {:stop, reason, st}
 
@@ -554,193 +529,39 @@ defmodule Polianka.Core.ToolHandler do
   def handle_call({:handle, frame, topic}, from, st), do: handle_call({:handle, frame, topic, now_ms()}, from, st)
 
   def handle_call({:handle, frame, topic, sent_ms}, from, st) do
-    req_id = is_map(frame) && frame["req_id"]
-
-    case is_binary(req_id) && Map.fetch(st.replies, req_id) do
-      {:ok, reply} ->
-        {:reply, reply, st}
-
-      _ ->
-        # a retry of a call that waits on its file or cross-process work joins that call
-        # instead of running the build a second time
-        with true <- is_binary(req_id),
-             {:ok, ref} <- Map.fetch(parked_reqs(st), req_id),
-             %{} = t <- Map.get(parked(st), ref) do
-          {:noreply, put_parked(st, ref, %{t | froms: [from | t.froms]})}
-        else
-          _ ->
-            t = %{froms: [from], frame: frame, topic: topic, queue_ms: max(now_ms() - sent_ms, 0), run_ms: 0, io: %{}}
-            attempt(t, st)
-        end
-    end
-  end
-
-  # Slow file and cross-process work inside a tool (an attachment upload, a hand-written
-  # report.json, the root server's wake queue) must not hold this one process: the build asks for
-  # it through Tools.io/3, which throws the first time. The call is parked, the work runs in its
-  # own process and the build runs again with the answer cached. A build only does idempotent
-  # work before its io (commands are keyed by the call, rows are reset per attempt).
-  defp attempt(t, st) do
-    t0 = now_ms()
-    Process.put(:pk_io, t.io)
-    Process.delete(:pk_await)
-
-    out =
-      try do
-        {:done, run(t.frame, t.topic || st.topic, st)}
-      catch
-        :throw, {:pk_io_needed, key, fun, ms} -> {:park, key, fun, ms}
-      after
-        Process.delete(:pk_io)
+    {tag, reply, ts, st} =
+      case TTools.call(frame, topic, sent_ms, from, st.tools, st, hooks()) do
+        {:reply, reply, ts, st} -> {:reply, reply, ts, st}
+        {:noreply, ts, st} -> {:noreply, nil, ts, st}
       end
 
-    t = %{t | run_ms: t.run_ms + (now_ms() - t0)}
-
-    case out do
-      {:done, {reply, st}} -> finish(t, reply, st)
-      {:park, key, fun, ms} -> park(t, key, fun, ms, st)
-    end
+    st = %{st | tools: ts}
+    if tag == :reply, do: {:reply, reply, st}, else: {:noreply, st}
   end
 
-  defp finish(t, reply, st) do
-    slow_call(t.frame, t.queue_ms, t.run_ms)
-    req_id = is_map(t.frame) && t.frame["req_id"]
-    st = if is_binary(req_id), do: Map.put(st, :parked_reqs, Map.delete(parked_reqs(st), req_id)), else: st
-
-    case {Process.delete(:pk_await), reply["ok"]} do
-      {[_ | _] = idems, true} ->
-        # explicit resumes: wait for the host's answer off this process, then reply
-        froms = t.froms
-        start_task(fn -> r = await_resumes(reply, idems); Enum.each(froms, &GenServer.reply(&1, r)) end)
-        {:noreply, st}
-
-      _ ->
-        Enum.each(t.froms, &GenServer.reply(&1, reply))
-        {:noreply, if(is_binary(req_id), do: remember(st, req_id, reply), else: st)}
-    end
+  # the global handler runs tools against the one projection of every topic (flag :tools_per_topic off)
+  defp hooks do
+    %{
+      proj: & &1.proj,
+      store: & &1.store,
+      topic: & &1.topic,
+      per_topic: false,
+      append: fn st, topic, events, rows -> append(st, topic, events, rows) end
+    }
   end
 
-  # Slow tool work runs under the Polianka.Tasks Task.Supervisor, never in this process. Each
-  # task has a deadline: io tasks the io_timeout timer below, resumes await_resumes' own wait.
-  # Without the supervisor (a bare test server) it falls back to a plain process.
-  defp start_task(fun) do
-    case Process.whereis(Polianka.Tasks) && Task.Supervisor.start_child(Polianka.Tasks, fun) do
-      {:ok, pid} -> pid
-      _ -> spawn(fun)
-    end
-  end
-
-  defp park(t, key, fun, ms, st) do
-    Process.delete(:pk_await)
-    ref = make_ref()
-    me = self()
-
-    pid =
-      start_task(fn ->
-        r = Polianka.Safe.run(:tool_io, fn -> {:ok, fun.()} end, :error)
-        send(me, {:io_done, ref, key, r})
-      end)
-
-    ms = ms || @io_ms
-    timer = Process.send_after(self(), {:io_timeout, ref, key}, ms)
-    req_id = is_map(t.frame) && t.frame["req_id"]
-    st = if is_binary(req_id), do: Map.put(st, :parked_reqs, Map.put(parked_reqs(st), req_id, ref)), else: st
-    {:noreply, put_parked(st, ref, Map.merge(t, %{pid: pid, timer: timer, io_ms: ms}))}
-  end
-
-  defp resume_parked(ref, key, result, st) do
-    case Map.pop(parked(st), ref) do
-      {nil, _} ->
-        {:noreply, st}
-
-      {t, rest} ->
-        Process.cancel_timer(t.timer)
-        attempt(%{t | io: Map.put(t.io, key, result)}, Map.put(st, :parked, rest))
-    end
-  end
-
-  defp parked(st), do: Map.get(st, :parked, %{})
-  defp parked_reqs(st), do: Map.get(st, :parked_reqs, %{})
-  defp put_parked(st, ref, t), do: Map.put(st, :parked, Map.put(parked(st), ref, t))
+  defp io_result({:noreply, ts, st}), do: {:noreply, %{st | tools: ts}}
 
   defp now_ms, do: System.monotonic_time(:millisecond)
 
-  @doc false
-  # A start failure replaces the tool's success with "resume failed: <reason>"; no answer by the
-  # deadline keeps the success, marked as still starting.
-  def await_resumes(reply, idems) do
-    deadline = now_ms() + Tools.resume_ack_ms()
-
-    Enum.reduce_while(Enum.reverse(idems), reply, fn idem, acc ->
-      case Tools.await_ack(Tools.edge_core(), idem, deadline) do
-        :ok -> {:cont, acc}
-        :pending -> {:halt, Map.update(acc, "text", nil, &"#{&1}\n(the host has not confirmed the start yet)")}
-        {:error, e} ->
-          e = if String.starts_with?(e, "resume failed"), do: e, else: "resume failed: " <> e
-          {:halt, Polianka.Tools.to_res_frame(reply["req_id"], {:error, e})}
-      end
-    end)
-  end
-
-  # Every core tool runs inside this one process, so a slow call (or a long wait in its mailbox)
-  # delays every other agent's tool call: say so, with the split between waiting and working.
-  defp slow_call(frame, queue_ms, run_ms) do
-    :telemetry.execute([:polianka, :tool_handler, :call], %{queue_ms: queue_ms, run_ms: run_ms}, %{tool: frame["tool"]})
-
-    if queue_ms + run_ms >= @slow_ms,
-      do: Logger.warning("tool handler: slow #{frame["tool"]}: queued #{queue_ms} ms, ran #{run_ms} ms")
-  end
-
-  defp run(frame, topic, st) do
-    req_id = frame["req_id"]
-
-    with :ok <- check(frame),
-         ctx = Tools.ctx(frame, topic, st.proj),
-         :ok <- if(is_binary(ctx.topic), do: :ok, else: {:error, "#{frame["tool"]}: unknown topic"}),
-         {:ok, events, result} <- build_deferred(frame, ctx, st),
-         {:ok, st} <- append(st, ctx.topic, events, Process.get(:pk_cmd_rows, [])) do
-      push_cmds()
-      {Polianka.Tools.to_res_frame(req_id, {:ok, result}), st}
-    else
-      {:error, msg} -> {Polianka.Tools.to_res_frame(req_id, {:error, to_string(msg)}), st}
-    end
+  defp safe(f) do
+    f.()
   rescue
-    e -> {Polianka.Tools.to_res_frame(frame["req_id"], {:error, "#{frame["tool"]}: #{Exception.message(e)}"}), st}
-  after
-    Process.delete(:pk_cmd_rows)
-    Process.delete(:pk_cmd_store)
+    e -> {:error, e}
+  catch
+    :exit, r -> {:error, r}
   end
 
-  defp build_deferred(frame, ctx, st) do
-    Process.put(:pk_cmd_rows, [])
-    # kill switch: `config :polianka, single_commit_cmds: false` restores the separate command commit
-    if Polianka.Config.get(:single_commit_cmds), do: Process.put(:pk_cmd_store, st.store)
-    case Polianka.Boundary.ToolArgs.parse_tool_args(frame["args"]) do
-      {:ok, args} ->
-        # shadow: the args struct parser counts what it would refuse; the builders still read the map
-        case Parse.check(:tool_call, args, &ToolCall.parse(frame["tool"], &1)) do
-          {:error, _} -> if Parse.strict?(:tool_call), do: {:error, "bad #{frame["tool"]} args"}, else: build_tool(frame, args, ctx)
-          {:ok, _} -> build_tool(frame, args, ctx)
-        end
-
-      {:error, msg} ->
-        Polianka.Boundary.rejected(:tool_args, frame["args"], msg)
-        {:error, msg}
-    end
-  end
-
-  defp build_tool(frame, args, ctx), do: Tools.build(frame["tool"], args, ctx) |> Tools.close_cancelled_proposals(ctx)
-
-  defp push_cmds do
-    for {"edge_cmd", _, _, c} <- Enum.reverse(Process.get(:pk_cmd_rows, [])),
-        do: Polianka.EdgeLink.Core.push_command(c, Tools.edge_core())
-  end
-
-  defp check(%{"t" => "tool_req", "req_id" => r, "tool" => t, "session_id" => s})
-       when is_binary(r) and is_binary(t) and is_binary(s),
-       do: :ok
-
-  defp check(_), do: {:error, "bad tool_req frame"}
 
   defp append(st, topic, events), do: append(st, topic, events, [])
 
@@ -777,16 +598,4 @@ defmodule Polianka.Core.ToolHandler do
 
   defp maybe_checkpoint(%{since_ckpt: n, ckpt_every: e} = st) when n >= e, do: checkpoint(st, :async)
   defp maybe_checkpoint(st), do: st
-
-  defp remember(st, req_id, reply) do
-    order = :queue.in(req_id, st.order)
-    st = %{st | replies: Map.put(st.replies, req_id, reply), order: order}
-
-    if map_size(st.replies) > @cache do
-      {{:value, old}, order} = :queue.out(st.order)
-      %{st | replies: Map.delete(st.replies, old), order: order}
-    else
-      st
-    end
-  end
 end
