@@ -145,7 +145,7 @@ defmodule Polianka.Sandbox.SelfTest do
   defp notify(sid, text) do
     Logger.error("sandbox self-test #{sid}: #{text}")
 
-    with {m, f, a} <- Application.get_env(:polianka, :selftest_notify, {Polianka.Edge.Runtime.HostDeps, :manager_line, []}),
+    with {m, f, a} <- Polianka.Config.get(:selftest_notify),
          true <- is_binary(sid) do
       apply(m, f, a ++ [sid, text])
     end

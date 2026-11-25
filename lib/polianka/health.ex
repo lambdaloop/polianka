@@ -17,7 +17,7 @@ defmodule Polianka.Health do
       spawns_allowed: Polianka.EventStore.spawns_allowed?(),
       app: "polianka-elixir",
       version: to_string(Application.spec(:polianka, :vsn)),
-      roles: Application.get_env(:polianka, :roles, []),
+      roles: Polianka.Config.get(:roles),
       proto: Polianka.Protocol.Generated.proto_version(),
       schema_hash: Polianka.Protocol.Generated.schema_hash(),
       uptime_s: div(up_ms, 1000),
@@ -125,7 +125,7 @@ defmodule Polianka.Health.Alive do
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
-  def path(dir \\ nil), do: Path.join(dir || Application.get_env(:polianka, :data_dir, Path.expand("var/data")), "last_alive")
+  def path(dir \\ nil), do: Path.join(dir || Polianka.Config.get(:data_dir), "last_alive")
 
   @doc "`%{since, until, seconds}` of the gap before this boot, or nil."
   def downtime, do: :persistent_term.get(@key, nil)

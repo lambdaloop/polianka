@@ -1057,8 +1057,8 @@ defmodule PoliankaWeb.Read do
 
   @doc "About: core.db size and the newest backup (file stats only, never opens core.db)."
   def about do
-    data = Application.get_env(:polianka, :data_dir, Path.expand("var/data"))
-    bdir = Application.get_env(:polianka, :backup_dir, Path.join(data, "backups"))
+    data = Polianka.Config.get(:data_dir)
+    bdir = Polianka.Config.get(:backup_dir)
     db = Path.join(data, "core.db")
 
     size =

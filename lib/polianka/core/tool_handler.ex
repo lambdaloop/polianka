@@ -713,7 +713,7 @@ defmodule Polianka.Core.ToolHandler do
   defp build_deferred(frame, ctx, st) do
     Process.put(:pk_cmd_rows, [])
     # kill switch: `config :polianka, single_commit_cmds: false` restores the separate command commit
-    if Application.get_env(:polianka, :single_commit_cmds, true), do: Process.put(:pk_cmd_store, st.store)
+    if Polianka.Config.get(:single_commit_cmds), do: Process.put(:pk_cmd_store, st.store)
     case Polianka.Boundary.ToolArgs.parse_tool_args(frame["args"]) do
       {:ok, args} -> Tools.build(frame["tool"], args, ctx) |> Tools.close_cancelled_proposals(ctx)
       {:error, msg} ->

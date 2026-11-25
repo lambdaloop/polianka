@@ -73,7 +73,7 @@ defmodule Polianka.SlowLog do
   def init(opts) do
     Process.flag(:trap_exit, true)
     name = opts[:name] || __MODULE__
-    dir = opts[:dir] || Application.get_env(:polianka, :data_dir, Path.expand("var/data"))
+    dir = opts[:dir] || Polianka.Config.get(:data_dir)
     File.mkdir_p!(dir)
     file = Path.join(dir, "slow.log")
     th = Map.merge(@thresholds, opts[:thresholds] || %{})

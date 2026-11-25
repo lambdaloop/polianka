@@ -65,7 +65,7 @@ defmodule PoliankaWeb.Actions.PagesA do
 
   defp cmd(tid, node, op, args, opts) do
     c = %{"op" => op, "args" => args, "node" => node, "actor" => opts[:actor] || "human", "via" => "web", "idem_key" => opts[:idem]}
-    sender = Application.get_env(:polianka, :pages_a_command, &default_send/2)
+    sender = (Polianka.Config.get(:pages_a_command) || &default_send/2)
     sender.(tid, c)
   end
 

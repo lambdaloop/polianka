@@ -30,7 +30,7 @@ defmodule Polianka.Topic.HostAuth do
   defp sha(t), do: :crypto.hash(:sha256, t) |> Base.encode16(case: :lower)
 
   defp load do
-    cfg = Application.get_env(:polianka, :ext_hosts, %{}) |> Map.new(fn {t, a} -> {sha(t), a} end)
+    cfg = Polianka.Config.get(:ext_hosts) |> Map.new(fn {t, a} -> {sha(t), a} end)
 
     envt =
       System.get_env("POLIANKA_EXT_TOKENS", "")

@@ -1284,7 +1284,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   defp put_attachment(full) do
     with {:ok, bytes} <- File.read(full),
-         {:ok, sha} <- Polianka.Blobs.put(bytes, store: Application.get_env(:polianka, :blob_store, Polianka.EventStore), mime: MIME.from_path(full), origin: "report") do
+         {:ok, sha} <- Polianka.Blobs.put(bytes, store: Polianka.Config.get(:blob_store), mime: MIME.from_path(full), origin: "report") do
       sha
     else
       _ -> nil
@@ -1395,7 +1395,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
     end
   end
 
-  def edge_core, do: Application.get_env(:polianka, :edge_core, EdgeCore)
+  def edge_core, do: (Polianka.Config.get(:edge_core) || EdgeCore)
   defp edge_core_name do
     case edge_core() do
       a when is_atom(a) -> a
@@ -1962,7 +1962,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   @doc false
-  def resume_ack_ms, do: Application.get_env(:polianka, :resume_ack_ms, 40_000)
+  def resume_ack_ms, do: Polianka.Config.get(:resume_ack_ms)
 
   @doc "Waits for an edge command's answer: :ok, {:error, reason}, or :pending at the deadline."
   def await_ack(core, idem, deadline) do

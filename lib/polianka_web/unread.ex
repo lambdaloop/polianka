@@ -98,11 +98,11 @@ defmodule PoliankaWeb.Unread do
           {:ok, _} ->
             now = DateTime.utc_now() |> DateTime.truncate(:millisecond)
             persist("unread:baseline", DateTime.to_iso8601(now))
-            keep(Application.get_env(:polianka, :unread_baseline) || DateTime.to_unix(now, :microsecond))
+            keep(Polianka.Config.get(:unread_baseline) || DateTime.to_unix(now, :microsecond))
 
           # store busy or absent: treat everything older than now as seen for this call only
           _ ->
-            Application.get_env(:polianka, :unread_baseline) || System.os_time(:microsecond)
+            Polianka.Config.get(:unread_baseline) || System.os_time(:microsecond)
         end
     end
   end

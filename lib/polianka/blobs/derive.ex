@@ -129,7 +129,7 @@ defmodule Polianka.Blobs.Derive do
   end
 
   defp ffmpeg(args, opts) do
-    bin = opts[:ffmpeg] || Application.get_env(:polianka, :ffmpeg, "ffmpeg")
+    bin = opts[:ffmpeg] || Polianka.Config.get(:ffmpeg)
 
     case System.find_executable(bin) do
       nil ->

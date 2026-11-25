@@ -36,8 +36,8 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
   end
 
   def path do
-    Application.get_env(:polianka, __MODULE__, [])[:path] ||
-      Path.join(Application.get_env(:polianka, :data_dir, Path.expand("var/data")), "ext_hosts.db")
+    Polianka.Config.module_opts(__MODULE__)[:path] ||
+      Path.join(Polianka.Config.get(:data_dir), "ext_hosts.db")
   end
 
   # ---------------------------------------------------------------- tokens

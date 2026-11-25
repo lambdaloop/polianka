@@ -93,7 +93,7 @@ defmodule Polianka.Tools.Attachments do
   end
 
   defp in_config_dir?(ctx, real) do
-    dir = ctx[:config_dir] || Application.get_env(:polianka, :sandbox_config_dir) || Path.join(System.user_home!(), ".config/polianka")
+    dir = ctx[:config_dir] || Polianka.Config.get(:sandbox_config_dir) || Path.join(System.user_home!(), ".config/polianka")
     c = realpath(Path.expand(dir))
     real == c or String.starts_with?(real, c <> "/")
   end

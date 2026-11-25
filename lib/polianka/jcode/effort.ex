@@ -22,7 +22,7 @@ defmodule Polianka.Jcode.Effort do
   @doc "Per-family planned levels: the shipped table with any `:effort_defaults` override."
   def table do
     overrides =
-      for {k, v} <- Application.get_env(:polianka, :effort_defaults, %{}),
+      for {k, v} <- Polianka.Config.get(:effort_defaults),
           to_string(v) in @levels,
           into: %{},
           do: {to_string(k), to_string(v)}

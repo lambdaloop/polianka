@@ -27,7 +27,7 @@ defmodule PoliankaWeb.ReportLive do
     if connected?(socket) && tid, do: Pages.subscribe("topic:" <> tid)
     # the seen beacon (TS report.html: after 3 s visible): what this viewer saw now counts as seen on the
     # next visit; this page keeps highlighting against the state it opened with
-    if connected?(socket), do: Process.send_after(self(), :seen, Application.get_env(:polianka, :report_seen_ms, 3000))
+    if connected?(socket), do: Process.send_after(self(), :seen, Polianka.Config.get(:report_seen_ms))
     {:ok, socket}
   end
 
@@ -66,7 +66,7 @@ defmodule PoliankaWeb.ReportLive do
     if socket.assigns[:refresh_pending] || not Enum.any?(List.wrap(evs), &report_event?/1) do
       {:noreply, socket}
     else
-      Process.send_after(self(), :refresh, Application.get_env(:polianka, :report_refresh_ms, 500))
+      Process.send_after(self(), :refresh, Polianka.Config.get(:report_refresh_ms))
       {:noreply, assign(socket, :refresh_pending, true)}
     end
   end

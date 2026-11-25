@@ -231,7 +231,7 @@ defmodule PoliankaWeb.TopicLive.ThreadDesc do
   defp g(_, _), do: nil
 
   defp enabled? do
-    c = Application.get_env(:polianka, :subcall, [])
+    c = Polianka.Config.get(:subcall)
     Keyword.get(c, :thread_descs, Keyword.get(c, :thinking_lines, true))
   end
 

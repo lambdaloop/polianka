@@ -53,8 +53,8 @@ defmodule Polianka.Sandbox.Blocklist do
   # Live data and backups: sessions may read them (core.db is WAL, so readers never
   # block the hub writer; Lili 17:20 11-23) but never write them.
   defp live_data do
-    [@live_data, System.get_env("POLIANKA_DATA"), Application.get_env(:polianka, :data_dir),
-     Application.get_env(:polianka, :backup_dir), System.get_env("POLIANKA_BACKUP_DIR")]
+    [@live_data, System.get_env("POLIANKA_DATA"), Polianka.Config.get(:data_dir),
+     Polianka.Config.get(:backup_dir), System.get_env("POLIANKA_BACKUP_DIR")]
   end
 
   @doc "Blocked TCP ports (none by default; config `ports:`)."
@@ -124,7 +124,7 @@ defmodule Polianka.Sandbox.Blocklist do
   defp strip_flag("-" <> _ = a), do: (case String.split(a, "=", parts: 2) do [_, v] -> v; _ -> a end)
   defp strip_flag(a), do: a
 
-  defp cfg, do: Application.get_env(:polianka, :blocklist, [])
+  defp cfg, do: Polianka.Config.get(:blocklist)
 
   defp norm(ps, o) do
     home = o[:user_home] || System.user_home!()

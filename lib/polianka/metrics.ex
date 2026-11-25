@@ -7,7 +7,7 @@ defmodule Polianka.Metrics do
   """
   @cap 200_000
   def init do
-    :persistent_term.put({__MODULE__, :on}, Application.get_env(:polianka, :spike_metrics, false))
+    :persistent_term.put({__MODULE__, :on}, Polianka.Config.get(:spike_metrics))
     :ets.new(:pe_metrics, [:named_table, :public, :duplicate_bag, write_concurrency: true])
   end
 

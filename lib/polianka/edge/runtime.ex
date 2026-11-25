@@ -67,7 +67,7 @@ defmodule Polianka.Edge.Runtime do
   # a runtime call (or a caller's wait for one) slower than this is logged with its name and caller
   @slow_ms 1_000
 
-  defp call_ms, do: Application.get_env(:polianka, :runtime_call_ms, @call_ms)
+  defp call_ms, do: (Polianka.Config.get(:runtime_call_ms) || @call_ms)
   @live ~w(starting live)
 
   # ------------------------------------------------------------ API
@@ -3037,7 +3037,7 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  defp user_jcode_home, do: Application.get_env(:polianka, :user_jcode_home) || Path.join(System.user_home() || "/nonexistent", ".jcode")
+  defp user_jcode_home, do: Polianka.Config.get(:user_jcode_home) || Path.join(System.user_home() || "/nonexistent", ".jcode")
 
   defp put_new_blank(s, k, v), do: if(blank_nil(s[k]) || is_nil(v), do: s, else: Map.put(s, k, v))
 
@@ -3704,7 +3704,7 @@ defmodule Polianka.Edge.Runtime do
         # restored never checks again
         if try_n < 40 do
           Logger.info("edge runtime: watches for #{topic} not read yet (#{inspect(e, limit: 3)}), retry #{try_n}")
-          base = Application.get_env(:polianka, :watch_restore_retry_ms, 2_000)
+          base = Polianka.Config.get(:watch_restore_retry_ms)
           Process.sleep(min(try_n * base, 15_000))
           restore_watches(topic, rows, try_n + 1)
         else
@@ -3744,7 +3744,7 @@ defmodule Polianka.Edge.Runtime do
 
   def root_extra(_topic, repo, :audit, ask, %{"option" => "worktree"}) when is_binary(repo) do
     a = Polianka.Root.Audit.audit(ask) || %{}
-    mover = Application.get_env(:polianka, :audit_mover, &audit_move/3)
+    mover = (Polianka.Config.get(:audit_mover) || &audit_move/3)
     case mover.(repo, a["patch"], List.first(List.wrap(a["suspects"]))) do
       {:ok, name} -> name
       e -> Logger.warning("edge runtime: audit move to worktree: #{inspect(e, limit: 5)}"); nil
@@ -3763,7 +3763,7 @@ defmodule Polianka.Edge.Runtime do
                 "session" => ask["session"], "topic" => topic, "ask" => ask["id"], "by" => ans["by"] || ans["actor"] || "human",
                 "max_uses" => 1, "uses_left" => 1, "via" => "card", "note" => "pre-approval: #{cls} #{String.slice(to_string(pat), 0, 120)}",
                 "expires_at" => (now + 2 * 3_600_000) |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601()}
-      grant = Application.get_env(:polianka, :pre_approval_grant, &Polianka.Broker.Glue.create_grant/1)
+      grant = Polianka.Config.get(:pre_approval_grant)
       case grant.(attrs) do
         {:error, _} = e -> Logger.warning("edge runtime: pre-approval grant: #{inspect(e)}"); nil
         _ -> "Pre-approved: run exactly that command now."
@@ -3897,14 +3897,14 @@ defmodule Polianka.Edge.Runtime do
         if System.monotonic_time(:millisecond) >= deadline do
           e
         else
-          Process.sleep(Application.get_env(:polianka, :restore_model_poll_ms, 200))
+          Process.sleep(Polianka.Config.get(:restore_model_poll_ms))
           call_when_connected(m, sid, body, deadline, any?)
         end
       other -> other
     end
   end
 
-  defp connect_wait_ms, do: Application.get_env(:polianka, :switch_connect_wait_ms, 15_000)
+  defp connect_wait_ms, do: Polianka.Config.get(:switch_connect_wait_ms)
 
   # a switch sent during a turn is answered when jcode applies it (its next provider request): past this
   # it is reported queued. An idle jcode answers in a few ms; a busy one never does before its next
@@ -3914,7 +3914,7 @@ defmodule Polianka.Edge.Runtime do
   defp sync_timeout(_), do: 2_000
 
   @doc false
-  def switch_reply_ms, do: Application.get_env(:polianka, :switch_reply_ms, 600)
+  def switch_reply_ms, do: Polianka.Config.get(:switch_reply_ms)
 
   @doc false
   def sync_rpc_result(r, req, ctx \\ %{})
@@ -3949,7 +3949,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   def sync_rpc_result(%{"type" => "get_available_models"} = r, req, _ctx),
-    do: ok(%{"models" => Catalog.live(req, refresh: r["refresh"] == true, wait_ms: Application.get_env(:polianka, :catalog_refresh_ms, 4_000))})
+    do: ok(%{"models" => Catalog.live(req, refresh: r["refresh"] == true, wait_ms: Polianka.Config.get(:catalog_refresh_ms))})
 
   def sync_rpc_result(%{"type" => "set_thinking_level"} = r, req, ctx) do
     case level_of(r) do
@@ -3973,7 +3973,7 @@ defmodule Polianka.Edge.Runtime do
     spec = "#{provider}/#{id}"
     cond do
       id in [nil, ""] -> err("set_model: no model")
-      why = Catalog.unavailable_after_auth_refresh(req, provider, id, wait_ms: Application.get_env(:polianka, :auth_refresh_ms, 2_000)) -> err(why)
+      why = Catalog.unavailable_after_auth_refresh(req, provider, id, wait_ms: Polianka.Config.get(:auth_refresh_ms)) -> err(why)
       why = pick_refusal(level_of(r), spec) -> err(why)
       true ->
         base = %{"model" => spec}
@@ -4117,7 +4117,7 @@ defmodule Polianka.Edge.Runtime do
   # silently and the session ran on jcode's config default, opus low). The model goes out as the
   # provider-qualified spec the picker path sends (`claude:<id>`).
   defp restore_model(st, m, sid, s, origin) do
-    deadline = System.monotonic_time(:millisecond) + Application.get_env(:polianka, :restore_model_wait_ms, 180_000)
+    deadline = System.monotonic_time(:millisecond) + Polianka.Config.get(:restore_model_wait_ms)
     {provider, id} = model_of(%{"model" => s["model"]})
     # a stored or configured model is checked against the live catalog (a short name is resolved there)
     checked =
@@ -4156,7 +4156,7 @@ defmodule Polianka.Edge.Runtime do
 
   # a reattached session (its jcode daemon kept running) gets its planned effort again: origin replay, logged
   defp replay_effort(st, s, off_once?) do
-    deadline = System.monotonic_time(:millisecond) + Application.get_env(:polianka, :restore_model_wait_ms, 180_000)
+    deadline = System.monotonic_time(:millisecond) + Polianka.Config.get(:restore_model_wait_ms)
     # the model jcode reports now: the boot row can still say "unknown" (its model arrives at the reattach)
     model = live_model(mod(st), s["id"]) || s["model"]
     {level, reason} = replay_level(s["thinking"], model, off_once?)
@@ -4210,7 +4210,7 @@ defmodule Polianka.Edge.Runtime do
     if System.monotonic_time(:millisecond) >= deadline do
       e
     else
-      Process.sleep(Application.get_env(:polianka, :restore_model_poll_ms, 200))
+      Process.sleep(Polianka.Config.get(:restore_model_poll_ms))
       request_when_connected(m, sid, body, deadline)
     end
   end

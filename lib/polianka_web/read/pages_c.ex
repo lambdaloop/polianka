@@ -107,14 +107,14 @@ defmodule PoliankaWeb.Read.PagesC do
   defp ok_list(_), do: []
 
   def users do
-    case Application.get_env(:polianka, :pages_c_users) do
+    case Polianka.Config.get(:pages_c_users) do
       l when is_list(l) -> l
       _ -> Polianka.Safe.run(:pages_users, fn -> Polianka.Auth.users() |> Map.keys() |> Enum.sort() end, [])
     end
   end
 
   defp store_info do
-    case Application.get_env(:polianka, :pages_c_store_info) do
+    case Polianka.Config.get(:pages_c_store_info) do
       %{} = m -> m
       _ ->
         try do
@@ -166,7 +166,7 @@ defmodule PoliankaWeb.Read.PagesC do
 
   @doc "Events of topic `tid` after rowid `since` (nil = received in the last 24 h), oldest first."
   def events(tid, since, limit) do
-    case Application.get_env(:polianka, :pages_c_events) do
+    case Polianka.Config.get(:pages_c_events) do
       f when is_function(f, 3) -> f.(tid, since, limit)
       _ -> store_events(tid, since, limit)
     end

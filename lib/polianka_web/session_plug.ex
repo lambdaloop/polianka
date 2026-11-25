@@ -10,7 +10,7 @@ defmodule PoliankaWeb.SessionPlug do
   @default_max_age 30 * 24 * 3600
 
   def max_age do
-    case Application.get_env(:polianka, :session_max_age) do
+    case Polianka.Config.get(:session_max_age) do
       n when is_integer(n) and n > 0 -> n
       _ -> @default_max_age
     end

@@ -15,7 +15,7 @@ defmodule Polianka.Config.Toml do
       case parse_line(strip_comment(line)) do
         :skip -> {:cont, {:ok, acc}}
         {:ok, k, v} -> {:cont, {:ok, Map.put(acc, k, v)}}
-        {:error, why} -> {:halt, {:error, "line #{n}: #{why}"}}
+        {:error, msg} -> {:halt, {:error, "line #{n}: #{msg}"}}
       end
     end)
   end

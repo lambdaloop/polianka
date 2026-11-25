@@ -168,7 +168,7 @@ defmodule Polianka.ProjectRoots do
   @doc false
   def blocklist do
     home = System.user_home() || "/nonexistent"
-    data = Application.get_env(:polianka, :live_data_dir, "/nvme1/karashchukl/polianka-data")
+    data = Polianka.Config.get(:live_data_dir)
     [data, Path.join(home, ".jcode/builds"), Path.join(home, ".local/state/polianka"), Path.join(home, ".config/systemd")]
   end
 
@@ -176,7 +176,7 @@ defmodule Polianka.ProjectRoots do
 
   @doc "Default edge projection file (`<data_dir>/project_roots.json`)."
   def path do
-    dir = Application.get_env(:polianka, :data_dir) || Path.join(System.tmp_dir!(), "polianka")
+    dir = Polianka.Config.get(:data_dir) || Path.join(System.tmp_dir!(), "polianka")
     Path.join(dir, "project_roots.json")
   end
 

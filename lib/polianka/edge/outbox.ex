@@ -94,7 +94,7 @@ defmodule Polianka.Edge.Outbox do
   defp retry?(_), do: false
 
   defp backoff(n, opts), do: min((opts[:base_ms] || 100) * Integer.pow(2, min(n, 6)), opts[:max_ms] || 2_000)
-  defp deadline({_, opts}), do: opts[:deadline_ms] || Application.get_env(:polianka, :outbox_deadline_ms, 600_000)
+  defp deadline({_, opts}), do: opts[:deadline_ms] || Polianka.Config.get(:outbox_deadline_ms)
   defp now, do: System.monotonic_time(:millisecond)
   defp safe(f), do: (try do f.() catch _, _ -> :ok end)
 end

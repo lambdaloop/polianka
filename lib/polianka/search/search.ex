@@ -107,7 +107,7 @@ defmodule Polianka.Search do
 
   @impl true
   def init(opts) do
-    path = opts[:path] || Path.join(Application.get_env(:polianka, :data_dir) || "var/data", "search.db")
+    path = opts[:path] || Path.join(Polianka.Config.get(:data_dir) || "var/data", "search.db")
     File.mkdir_p!(Path.dirname(path))
     db = open!(path)
 

@@ -27,7 +27,7 @@ defmodule Polianka.Edge.Runtime.Prompts do
   @doc "Prompt text for `role` (string or atom); nil role -> worker."
   def for_role(role, opts \\ []) do
     role = to_string(role || "worker")
-    dir = opts[:prompts_dir] || Application.get_env(:polianka, :prompts_dir)
+    dir = opts[:prompts_dir] || Polianka.Config.get(:prompts_dir)
 
     from_dir =
       dir &&
@@ -53,7 +53,7 @@ defmodule Polianka.Edge.Runtime.Prompts do
   """
   def compose(st, sid, opts \\ []) do
     alias Polianka.Root.{PromptCompose, PromptsRt}
-    dir = opts[:prompts_dir] || Application.get_env(:polianka, :prompts_dir) || raise(Polianka.Root.PromptError.new("no_prompts_dir", "no :prompts_dir configured"))
+    dir = opts[:prompts_dir] || Polianka.Config.get(:prompts_dir) || raise(Polianka.Root.PromptError.new("no_prompts_dir", "no :prompts_dir configured"))
     repo = if st["folder"] != false, do: opts[:repo] || st["repo"]
     lib = opts[:library] || PromptCompose.cached_library(shipped_dir: dir, repo: repo)
     c = PromptsRt.compose_for(st, lib, sid, Keyword.take(opts, [:read_task, :over]))

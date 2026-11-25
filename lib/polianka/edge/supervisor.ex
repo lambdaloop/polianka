@@ -14,13 +14,13 @@ defmodule Polianka.Edge.Supervisor do
   @impl true
   def init(opts) do
     edge? = Keyword.get(opts, :edge, false)
-    rt_cfg = Application.get_env(:polianka, :edge_runtime)
+    rt_cfg = Polianka.Config.get(:edge_runtime)
 
     # the runtime starts before the link so the link's command handler finds it
     runtime = if edge? and is_list(rt_cfg), do: [{Polianka.Edge.Runtime, rt_cfg}], else: []
 
     link =
-      case {edge?, Application.get_env(:polianka, :edge_link)} do
+      case {edge?, Polianka.Config.get(:edge_link)} do
         {true, cfg} when is_list(cfg) ->
           cfg =
             if runtime != [],
@@ -36,7 +36,7 @@ defmodule Polianka.Edge.Supervisor do
     # per-machine services (§7): spare worktree pools and warm build slots, only with role edge
     machine =
       if Keyword.get(opts, :edge, false) do
-        cache = Application.get_env(:polianka, :cache_dir)
+        cache = Polianka.Config.get(:cache_dir)
         [Polianka.Worktrees, {Polianka.BuildSlots, if(cache, do: [cache_dir: cache], else: [])}] ++
           broker()
       else
@@ -61,7 +61,7 @@ defmodule Polianka.Edge.Supervisor do
 
   # approval broker (docs/approvals.md §2), edge role only; deps from Actions.Defaults
   defp broker do
-    cfg = Application.get_env(:polianka, :broker, [])
+    cfg = Polianka.Config.get(:broker)
     if cfg == false, do: [], else: [{Polianka.Broker, Polianka.Broker.Glue.broker_opts(cfg)}]
   end
 end

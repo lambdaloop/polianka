@@ -85,7 +85,7 @@ defmodule Polianka.Actions.Server do
 
 
   # tests raise this under full-suite load (config :polianka, :actions_call_timeout)
-  defp call_timeout, do: Application.get_env(:polianka, :actions_call_timeout, 2_500)
+  defp call_timeout, do: Polianka.Config.get(:actions_call_timeout)
 
   @impl true
   def init(opts) do

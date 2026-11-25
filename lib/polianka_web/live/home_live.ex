@@ -57,7 +57,7 @@ defmodule PoliankaWeb.HomeLive do
     case Polianka.Topic.Warmer.state() do
       %{finished_at: nil, done: d, total: t} when is_integer(t) -> "#{d}/#{t}"
       %{finished_at: nil} -> true
-      _ -> Application.get_env(:polianka, :warm_topics, true) and uptime_ms() < 120_000
+      _ -> Polianka.Config.get(:warm_topics) and uptime_ms() < 120_000
     end
   end
 
@@ -105,8 +105,8 @@ defmodule PoliankaWeb.HomeLive do
 
   def handle_event("new_topic", %{"name" => name}, socket) do
     name = String.trim(name || "")
-    host = Application.get_env(:polianka, :home_topic_edge) || Polianka.CLI.default_edge()
-    create = Application.get_env(:polianka, :home_topic_create, &Polianka.Topic.create/2)
+    host = Polianka.Config.get(:home_topic_edge) || Polianka.CLI.default_edge()
+    create = Polianka.Config.get(:home_topic_create)
 
     msg =
       cond do

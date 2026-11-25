@@ -331,7 +331,7 @@ defmodule Polianka.Broker do
 
     # read-only lookups, bounded (audit R5): a hung git (NFS) costs the broker at most 2x the
     # timeout and falls back to the repo path, never an unbounded stall
-    ms = Application.get_env(:polianka, :broker_git_ms, 3_000)
+    ms = Polianka.Config.get(:broker_git_ms)
 
     git = fn args ->
       case Polianka.Worktrees.Git.run(cwd, args, timeout: ms) do

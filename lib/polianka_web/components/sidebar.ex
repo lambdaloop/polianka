@@ -203,7 +203,7 @@ defmodule PoliankaWeb.Sidebar do
   @persist_every_ms 10_000
 
   defp persist_path do
-    case Application.get_env(:polianka, :data_dir) do
+    case Polianka.Config.get(:data_dir) do
       d when is_binary(d) -> Path.join([d, "web", "sidebar.etf"])
       _ -> nil
     end

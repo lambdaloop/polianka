@@ -19,7 +19,7 @@ defmodule Polianka.Subcall.Models do
   @env %{"anthropic" => "ANTHROPIC_API_KEY", "openai" => "OPENAI_API_KEY"}
   @base %{"anthropic" => "https://api.anthropic.com", "openai" => "https://api.openai.com"}
 
-  defp cfg, do: Application.get_env(:polianka, :subcall, [])
+  defp cfg, do: Polianka.Config.get(:subcall)
 
   def catalog, do: Keyword.get(cfg(), :models, @catalog)
 

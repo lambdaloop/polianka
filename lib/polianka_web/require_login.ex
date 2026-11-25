@@ -18,11 +18,11 @@ defmodule PoliankaWeb.RequireLogin do
         conn
 
       # signed out elsewhere (Settings → Sign out everywhere): the cookie's login id was revoked
-      get_session(conn, :user) && !Application.get_env(:polianka, :autologin) ->
+      get_session(conn, :user) && !Polianka.Config.get(:autologin) ->
         conn |> configure_session(drop: true) |> deny()
 
       # Throwaway screenshot nodes only (POLIANKA_AUTOLOGIN=1, never on 8452).
-      user = Application.get_env(:polianka, :autologin) ->
+      user = Polianka.Config.get(:autologin) ->
         put_session(conn, :user, user)
 
       true ->

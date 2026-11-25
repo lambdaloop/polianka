@@ -192,6 +192,6 @@ defmodule PoliankaWeb.SessionLive.LiveText do
     end
   end
 
-  defp grace, do: Application.get_env(:polianka, :live_text_grace_ms, @grace_ms)
+  defp grace, do: (Polianka.Config.get(:live_text_grace_ms) || @grace_ms)
   defp now, do: System.monotonic_time(:millisecond)
 end

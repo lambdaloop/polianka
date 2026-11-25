@@ -15,9 +15,9 @@ defmodule Polianka.Jcode.Daemon do
 
   @doc "This edge's marker, set as POLIANKA_EDGE on every daemon it launches."
   def edge_id do
-    Application.get_env(:polianka, :edge_id) ||
-      (Application.get_env(:polianka, :edge_link) || [])[:edge] ||
-      (Application.get_env(:polianka, :edge_runtime) || [])[:edge] ||
+    Polianka.Config.get(:edge_id) ||
+      (Polianka.Config.get(:edge_link) || [])[:edge] ||
+      (Polianka.Config.get(:edge_runtime) || [])[:edge] ||
       to_string(node())
   end
 
@@ -27,7 +27,7 @@ defmodule Polianka.Jcode.Daemon do
   The jcode binary to launch: `config :polianka, :jcode_bin` (what a deploy
   repoints) wins over the session's own `opt`, then `jcode` on PATH.
   """
-  def configured_bin(opt \\ nil), do: Application.get_env(:polianka, :jcode_bin) || opt || System.find_executable("jcode")
+  def configured_bin(opt \\ nil), do: Polianka.Config.get(:jcode_bin) || opt || System.find_executable("jcode")
 
   @doc """
   Identity of a binary file: device, inode, size and mtime of what the path
@@ -496,7 +496,7 @@ defmodule Polianka.Jcode.Daemon do
   defp self_test({:ok, _} = res, opts) do
     sb = opts[:sandbox]
 
-    if (is_map(sb) or (is_list(sb) and sb != [])) and (if is_nil(opts[:selftest]), do: Application.get_env(:polianka, :sandbox_selftest, true), else: opts[:selftest]) do
+    if (is_map(sb) or (is_list(sb) and sb != [])) and (if is_nil(opts[:selftest]), do: Polianka.Config.get(:sandbox_selftest), else: opts[:selftest]) do
       Task.start(fn -> Polianka.Sandbox.SelfTest.run_and_report(Map.new(sb), opts[:sandbox_fs]) end)
     end
 

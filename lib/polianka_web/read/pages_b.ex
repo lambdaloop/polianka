@@ -16,7 +16,7 @@ defmodule PoliankaWeb.Read.PagesB do
   @t 2_000
   @prov_keys ~w(cmd cwd commit dirty dev_commit)
 
-  def src, do: Application.get_env(:polianka, :pagesb_src, PoliankaWeb.Read)
+  def src, do: Polianka.Config.get(:pagesb_src)
 
   # ------------------------------------------------------------------ compare (row 21)
 
@@ -174,7 +174,7 @@ defmodule PoliankaWeb.Read.PagesB do
   @run ~r/\A[A-Za-z0-9_.-]{1,120}\z/
   @topic ~r/\A[a-z0-9-]{1,40}\z/
 
-  defp evals_root, do: Path.join(Application.get_env(:polianka, :data_dir, Path.expand("var/data")), "evals")
+  defp evals_root, do: Path.join(Polianka.Config.get(:data_dir), "evals")
 
   @doc "Uploaded eval runs (PUT /api/evals), newest run id first per topic. `[%{topic, run_id, feature, meta, metrics}]`."
   def evals(topic \\ nil) do
@@ -223,7 +223,7 @@ defmodule PoliankaWeb.Read.PagesB do
       cond do
         not (is_binary(sha) and Regex.match?(@hex, sha)) -> {:error, :not_found}
         Code.ensure_loaded?(m) and function_exported?(m, :blob, 1) -> m.blob(sha)
-        true -> Polianka.Blobs.get(sha, store: Application.get_env(:polianka, :blob_store, Polianka.EventStore))
+        true -> Polianka.Blobs.get(sha, store: Polianka.Config.get(:blob_store))
       end
 
     case r do

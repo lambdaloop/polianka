@@ -12,7 +12,7 @@ defmodule PoliankaWeb.FullViewController do
   use Phoenix.Controller, formats: [:html]
   import Bitwise, only: [<<<: 2]
   import Phoenix.HTML, only: [html_escape: 1, safe_to_string: 1]
-  alias Polianka.{Blobs, EventStore}
+  alias Polianka.Blobs
   alias PoliankaWeb.{Read, SessionLive.Components, SessionLive.Md}
 
   @hex ~r/\A[0-9a-f]{64}\z/
@@ -75,7 +75,7 @@ defmodule PoliankaWeb.FullViewController do
   end
 
   def md(conn, %{"sha" => sha}) do
-    store = Application.get_env(:polianka, :blob_store, EventStore)
+    store = Polianka.Config.get(:blob_store)
 
     with true <- Regex.match?(@hex, sha),
          {:ok, bytes} when byte_size(bytes) <= @max_md <- fetch(sha, store),
@@ -90,7 +90,7 @@ defmodule PoliankaWeb.FullViewController do
 
   @doc "`GET /frag/md/:sha`: the rendered markdown alone, for a folded .md block on a card (loaded when opened)."
   def md_frag(conn, %{"sha" => sha}) do
-    store = Application.get_env(:polianka, :blob_store, EventStore)
+    store = Polianka.Config.get(:blob_store)
 
     with true <- Regex.match?(@hex, sha),
          {:ok, bytes} when byte_size(bytes) <= @max_md <- fetch(sha, store),
@@ -119,7 +119,7 @@ defmodule PoliankaWeb.FullViewController do
   """
   def text_frag(conn, %{"sha" => sha}) do
     p = Map.merge(Plug.Conn.fetch_query_params(conn).query_params, %{"sha" => sha})
-    store = Application.get_env(:polianka, :blob_store, EventStore)
+    store = Polianka.Config.get(:blob_store)
 
     with true <- Regex.match?(@hex, sha),
          {:ok, bytes} <- fetch(sha, store) do
