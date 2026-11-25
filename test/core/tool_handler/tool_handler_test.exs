@@ -160,8 +160,7 @@ defmodule Polianka.Core.ToolHandlerTest do
     m = fn n, args -> ToolHandler.handle(Map.put(frame(n, "hub_spawn", args, @root), "models", models), server: h) end
     bad = m.(1, %{"task" => "t", "model" => "gemini"})
     refute bad["ok"]
-    assert (bad["error"] || bad["text"]) =~ "model_unavailable: gemini"
-    assert (bad["error"] || bad["text"]) =~ "available: anthropic: claude-opus-4-5"
+    assert (bad["error"] || bad["text"]) =~ "hub_spawn: unknown model \"gemini\"; valid: anthropic: claude-opus-4-5"
     assert m.(2, %{"task" => "t", "model" => "opus:high"})["ok"]
     spawned = Reader.read(store, @topic, 0, 100) |> elem(1) |> Enum.find(&(&1["type"] == "session.spawned"))
     assert %{"model" => "anthropic/claude-opus-4-5", "thinking" => "high"} = spawned["payload"]["session"]
@@ -170,6 +169,17 @@ defmodule Polianka.Core.ToolHandlerTest do
     assert (fork["error"] || fork["text"]) =~ "jcode forks are not supported"
     # no catalog: passes through
     assert call(h, 4, "hub_spawn", %{"task" => "t", "model" => "whatever"})["ok"]
+  end
+
+  test "hub_spawn refuses an unknown thinking level and creates no session", %{tmp_dir: dir} do
+    {store, h} = start(dir)
+    models = [%{"provider" => "anthropic", "id" => "claude-opus-4-5"}]
+    spawned = fn -> Reader.read(store, @topic, 0, 100) |> elem(1) |> Enum.count(&(&1["type"] == "session.spawned")) end
+    before = spawned.()
+    m = ToolHandler.handle(Map.put(frame(1, "hub_spawn", %{"task" => "t", "model" => "opus", "thinking" => "turbo"}, @root), "models", models), server: h)
+    refute m["ok"]
+    assert (m["error"] || m["text"]) =~ "hub_spawn: unknown thinking level \"turbo\"; valid: off, minimal, low, medium, high, xhigh"
+    assert spawned.() == before
   end
 
   # sessions run on jcode only: a pi caller or an explicit pi harness still spawns jcode

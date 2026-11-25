@@ -878,6 +878,22 @@ defmodule Polianka.Edge.RuntimeTest do
       refute_received {:call, "s1", %{req: "set_model", model: "sonnet"}}
     end
 
+    test "an unknown model is refused with the valid list, and nothing is sent to jcode", %{rt: rt} do
+      # the setup spawn's own default set_model (haiku) arrives first; only what follows is checked
+      assert_receive {:call, "s1", %{req: "set_model", model: "claude:claude-haiku-5-5"}}, 2_000
+      assert %{"accepted" => false, "error" => err} =
+               Runtime.handle(rt, %{"op" => "rpc", "session" => "s1", "rpc" => %{"type" => "set_model", "model" => "nonesuch-model"}})
+      assert err =~ ~s(unknown model "nonesuch-model") and err =~ "valid: "
+      refute_received {:call, "s1", %{req: "set_model"}}
+    end
+
+    test "a spawn whose stored model jcode does not list starts with a note, never the default", %{rt: rt} do
+      Runtime.handle(rt, spawn_cmd("un1", %{"model" => "nonesuch-model"}))
+      assert_receive {:pub, "un1", "t1", %{"type" => "session.status", "payload" => %{"status_detail" => "model not set: " <> why}}}, 2_000
+      assert why =~ ~s(unknown model "nonesuch-model")
+      refute_received {:call, "un1", %{req: "set_model"}}
+    end
+
     test "a spawn given the short name sonnet starts on the catalog's newest sonnet", %{rt: rt} do
       :persistent_term.put({CallSession, :routes}, [
         %{"provider" => "Claude", "model" => "claude-opus-5-5", "available" => true},
