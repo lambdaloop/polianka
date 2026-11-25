@@ -901,6 +901,26 @@ defmodule Polianka.Edge.RuntimeTest do
     assert_receive {:fake, {:request, "s1", %{req: "set_reasoning_effort", effort: ^expect}}}, 2_000
   end
 
+  test "a stored low from the old leak is replaced once at boot; a low picked after that is kept", c do
+    {_, rt} = start(c, boot: false)
+    Runtime.handle(rt, spawn_cmd("lg1", %{"thinking" => "low"}))
+    assert_receive {:start, _}
+    stop_supervised!(rt)
+
+    {_, rt2} = start(c, boot_opts: [every_ms: 1, batch: 1])
+    lg1 = Runtime.sessions(rt2)["lg1"]
+    assert lg1["thinking"] == Polianka.Jcode.Effort.planned(lg1["model"])
+    refute lg1["thinking"] in ["low", "none"]
+    assert File.exists?(Path.join(c.root, "effort_migration_v1"))
+
+    Runtime.handle(rt2, spawn_cmd("lg2", %{"thinking" => "low"}))
+    assert Runtime.sessions(rt2)["lg2"]["thinking"] == "low"
+    stop_supervised!(rt2)
+
+    {_, rt3} = start(c, boot_opts: [every_ms: 1, batch: 1])
+    assert Runtime.sessions(rt3)["lg2"]["thinking"] == "low"
+  end
+
   test "handler returns an error map when the runtime is down" do
     assert %{"accepted" => false} = Runtime.handler(:no_such_runtime).(%{"op" => "spawn"})
   end
