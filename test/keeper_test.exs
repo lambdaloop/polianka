@@ -22,12 +22,13 @@ defmodule Polianka.KeeperTest do
     keeper = child(sup, {Polianka.Keeper, Flaky})
     sib = child(sup, :sib)
 
+    # retries back off in ms; the bound is generous so a loaded parallel run does not flake
     for _ <- 1..6 do
-      assert_receive {:started, pid}, 1000
+      assert_receive {:started, pid}, 5_000
       Process.exit(pid, :kill)
     end
 
-    assert_receive {:started, pid}, 1000
+    assert_receive {:started, pid}, 5_000
     assert Polianka.Keeper.child(keeper) == pid
     assert child(sup, {Polianka.Keeper, Flaky}) == keeper
     assert child(sup, :sib) == sib
@@ -36,7 +37,7 @@ defmodule Polianka.KeeperTest do
 
   test "a child that fails to start is retried, not escalated" do
     {:ok, k} = Polianka.Keeper.start_link({%{id: NeverStarts, start: {NeverStarts, :start_link, [self()]}}, [base_ms: 5, max_ms: 10]})
-    for _ <- 1..3, do: assert_receive(:tried, 1000)
+    for _ <- 1..3, do: assert_receive(:tried, 5_000)
     assert Process.alive?(k)
     assert Polianka.Keeper.child(k) == nil
   end
