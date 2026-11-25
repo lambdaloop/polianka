@@ -325,7 +325,9 @@ defmodule Polianka.Edge.RuntimeTest do
   test "the planned effort maps minimal to low, off to none, and a missing thinking to the table" do
     assert Runtime.launch_effort(%{"thinking" => "high"}) == "high"
     assert Runtime.launch_effort(%{"thinking" => "minimal"}) == "low"
-    assert Runtime.launch_effort(%{"thinking" => "off"}) == "none"
+    assert Runtime.launch_effort(%{"thinking" => "off", "model" => "claude/claude-sonnet-5-5"}) == "none"
+    assert Runtime.launch_effort(%{"thinking" => "off"}) == "xhigh"
+    assert Runtime.launch_effort(%{"thinking" => "off", "model" => "claude/claude-opus-5-5"}) == "medium"
     assert Runtime.launch_effort(%{"thinking" => ""}) == "xhigh"
     assert Runtime.launch_effort(%{"thinking" => "", "model" => "claude/claude-opus-5-5"}) == "medium"
     assert Runtime.launch_effort(%{}) == "xhigh"
