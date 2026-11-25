@@ -46,6 +46,13 @@ defmodule PoliankaWeb.ControlsTest do
   @node %{id: "n_1", name: "worker-a", model: "claude-opus-4", thinking: "medium", status: "idle"}
 
   describe "ModelPicker" do
+    test "row 4: once the model list is loaded the picker renders a form, closed it renders none" do
+      s = sock(ModelPicker, %{id: "mp", node: @node, read: Fake, actions: Fake})
+      refute html(ModelPicker, s) =~ ~s(id="mpf-mp")
+      {:noreply, s} = ModelPicker.handle_event("open", %{}, s)
+      assert html(ModelPicker, s) =~ ~s(id="mpf-mp")
+    end
+
     test "a session with no model yet (before its first turn) renders a switchable chip, never a ?" do
       node = %{@node | model: "", thinking: nil}
       h = render_component(ModelPicker, id: "mp0", node: node, read: Fake, actions: Fake)
