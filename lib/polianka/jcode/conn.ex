@@ -351,7 +351,11 @@ defmodule Polianka.Jcode.Conn do
     case take_line(st.buf) do
       {:line, line, rest} ->
         case JSON.decode(line) do
-          {:ok, ev} when is_map(ev) -> send(st.owner, {:jcode, self(), ev})
+          {:ok, ev} when is_map(ev) ->
+            with {:error, r} <- Polianka.Boundary.JcodeFrame.parse(ev),
+                 do: Polianka.Counters.fallback(:boundary_jcode_frame, r)
+
+            send(st.owner, {:jcode, self(), ev})
           _ -> Logger.warning("jcode conn: undecodable frame (#{byte_size(line)} bytes)")
         end
         drain(%{st | buf: rest, frames: st.frames + 1})

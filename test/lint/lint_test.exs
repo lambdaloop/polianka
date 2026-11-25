@@ -48,6 +48,11 @@ defmodule Polianka.LintTest do
     assert [{:bare_rescue, "fx.ex", 5, _}, {:bare_rescue, "fx.ex", 20, _}] = Lint.scan_source(src, "fx.ex")
   end
 
+  test "a local defp g/2 is a finding" do
+    src = "defmodule G do\n  defp g(m, k), do: m[k]\n  defp g(m, k) when is_map(m), do: m[k]\n  defp h(a, b), do: {a, b}\nend\n"
+    assert [{:local_g, "fx.ex", 2, _}, {:local_g, "fx.ex", 3, _}] = Lint.scan_source(src, "fx.ex")
+  end
+
   test "clean source and unparsable source produce no findings" do
     assert Lint.scan_source("defmodule Ok do\n  def a(x), do: x\nend\n") == []
     assert Lint.scan_source("defmodule Broken do\n  def (") == []
