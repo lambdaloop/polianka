@@ -1410,9 +1410,10 @@ defmodule Polianka.Edge.Runtime do
       %{"cwd" => _} = s ->
         m = mod(st)
         start = start_fun(st.o)
-        opts = session_opts(st, s)
         kick = kickoff?(s)
         run(st, fn ->
+          # session setup (child home, policy, sandbox) is file work: it runs in the task, not the runtime
+          opts = session_opts(st, s)
           r =
             case start.(with_prompt(opts, st, s)) do
               {:error, {:already_started, _}} -> m.resume(sid)
@@ -2373,6 +2374,8 @@ defmodule Polianka.Edge.Runtime do
 
   defp session_opts(st, s) do
     o = st.o
+    # test seam: a slow session setup (folder, policy, sandbox) stands in for slow file work
+    if f = o[:session_prep], do: f.(s)
     # a child of an adopted (TS-started) topic gets its own jcode home under the
     # manager's (like TS: <root home>/sessions/polianka/<sid>/jcode/home) seeded with the
     # manager's provider login, and its own daemon, so its own sandbox and access apply.
