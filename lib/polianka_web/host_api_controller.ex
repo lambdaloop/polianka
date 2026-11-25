@@ -84,7 +84,7 @@ defmodule PoliankaWeb.HostApiController do
   end
 
   defp write_eval(topic, run_id, b) do
-    d = Path.join([Application.get_env(:polianka, :data_dir, Path.expand("var/data")), "evals", topic, run_id])
+    d = Path.join([Polianka.Config.get(:data_dir), "evals", topic, run_id])
     File.mkdir_p!(d)
     File.write!(Path.join(d, "report.md"), b["report_md"] || "")
     File.write!(Path.join(d, "metrics.json"), JSON.encode!(b["metrics"] || %{}))

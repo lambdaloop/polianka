@@ -93,6 +93,7 @@ Read values with `Polianka.Config.get/2`.
 | `capture` | bool | `true` | global, user | capture |
 | `dev_autocommit` | bool | `true` | global, user | dev autocommit |
 | `egress` | bool | `false` | global, user | egress |
+| `latency_probe` | bool | `true` | global, user | stamp each event's trip through the pipeline for the latency probe |
 | `require_child_sandbox` | bool | `false` | global, user | require child sandbox |
 | `require_tool_gate` | bool | `false` | global, user | require tool gate |
 | `sandbox` | bool | `false` | global, user | sandbox |

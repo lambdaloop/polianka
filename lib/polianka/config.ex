@@ -43,14 +43,15 @@ defmodule Polianka.Config do
   @spec put_test(atom, term) :: :ok
   def put_test(key, value) when is_atom(key) do
     schema!(key)
-    Process.put({__MODULE__, :test, key}, {value})
+    :persistent_term.put({__MODULE__, :test, self(), key}, {value})
+    if not :persistent_term.get({__MODULE__, :test_overrides}, false), do: :persistent_term.put({__MODULE__, :test_overrides}, true)
     :ok
   end
 
   @doc "Remove a `put_test/2` override."
   @spec delete_test(atom) :: :ok
   def delete_test(key) do
-    Process.delete({__MODULE__, :test, key})
+    :persistent_term.erase({__MODULE__, :test, self(), key})
     :ok
   end
 
@@ -71,23 +72,27 @@ defmodule Polianka.Config do
   defp default(%Key{default: f}) when is_function(f, 0), do: f.()
   defp default(%Key{default: d}), do: d
 
+  # no override was ever set in this VM (always so in production): skip the override walk
   defp test_override(key) do
+    if :persistent_term.get({__MODULE__, :test_overrides}, false), do: test_override_walk(key), else: :error
+  end
+
+  defp test_override_walk(key) do
     pids = [self() | Process.get(:"$callers", [])]
 
     Enum.find_value(pids, :error, fn pid ->
-      case pid_get(pid, {__MODULE__, :test, key}) do
+      case pid_get(pid, key) do
         {v} -> {v, :test}
         _ -> nil
       end
     end)
   end
 
-  defp pid_get(pid, key) when pid == self(), do: Process.get(key)
-
+  # persistent_term, not Process.info/2: asking another process for its dictionary changed LiveView test timing
   defp pid_get(pid, key) do
-    case Process.info(pid, :dictionary) do
-      {:dictionary, d} -> with {_, v} <- List.keyfind(d, key, 0), do: v
-      _ -> nil
+    case :persistent_term.get({__MODULE__, :test, pid, key}, :none) do
+      {v} -> {v}
+      :none -> nil
     end
   end
 
