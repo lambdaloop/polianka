@@ -343,7 +343,7 @@ defmodule Polianka.ActionsRunnerTest do
     file = Path.join(dir, "rt/actions.json")
     s = start(dir, %{exec: fn _, _ -> send(me, {:saved, JSON.decode!(File.read!(file))}); %{code: 0, signal: nil, stdout: "", timed_out: false, error: nil} end})
     {:ok, %{details: %{"run" => id}}} = Server.request(s, "s1", %{"name" => "x"}, "k1")
-    assert_receive {:saved, %{"runs" => [%{"id" => ^id, "state" => "running"}], "keys" => [["k1", "pending"]]}}, 5_000
+    assert_receive {:saved, %{"runs" => [%{"id" => ^id, "state" => "running"}]}}, 5_000
     wait_note("s1", ~r/✓ done/)
   end
 

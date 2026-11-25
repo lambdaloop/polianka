@@ -18,7 +18,10 @@ defmodule Polianka.Root.WakeTest do
     pid
   end
 
-  defp saved(dir), do: dir |> Path.join("root.json") |> File.read!() |> JSON.decode!()
+  defp saved(dir) do
+    if pid = Server.whereis("t"), do: Server.persist(pid)
+    dir |> Path.join("root.json") |> File.read!() |> JSON.decode!()
+  end
 
   describe "AutoResume (errors.ts)" do
     @net %{cls: "network", label: "network", retryable: true}

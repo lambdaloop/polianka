@@ -6,9 +6,11 @@ defmodule Polianka.Root.Server do
   Holds: the manager queue (`MgrQueue`), the wake budget (`Wakes`), the obligations store
   (`Obligations`), the stale-release watch (`Stale`), the ledger lines and the prompt view
   (topic, presence, autonomy, actions, tv, models line). Every change is saved to
-  `<dir>/root.json` with `Polianka.EventStore.Fsync.write_atomic/2` before it is acted on, so a
-  crash loses nothing: on start, batches that were in flight (sent, never confirmed) go back to
-  pending and are sent again, once.
+  `<dir>/root.json` by a writer process (`Polianka.Persist.Latest`): the call path encodes and
+  queues the bytes, and newer saves replace a pending one, so a slow disk never holds a call.
+  A crash loses at most the last write, not the calls: on start, batches that were in flight (sent,
+  never confirmed) go back to pending and are sent again, once. A clean stop waits for the write.
+  `persist/1` is the barrier for tests that read the file.
 
   No long work in the loop: deliveries run in tasks under `Polianka.Tasks` with a timeout
   (`:deliver_ms`, default 5 s); the result comes back as a message. Timers: the group window
@@ -29,7 +31,7 @@ defmodule Polianka.Root.Server do
   require Logger
   @vsn 2
 
-  alias Polianka.EventStore.Fsync
+  alias Polianka.Persist.Latest
   alias Polianka.Root.{AskRouting, MgrQueue, Obligations, Stale, Wakes}
   alias Polianka.Wake.{AutoResume, Items}
 
@@ -42,7 +44,7 @@ defmodule Polianka.Root.Server do
   defmodule State do
     @moduledoc false
     # vsn 2: struct (vsn 1 was a plain map); acc/sub/sub_ref/seq for consume-confirmation
-    defstruct vsn: 2, o: [], topic: nil, root_sid: nil, file: nil, q: nil, wakes: [], obl: %{}, ledger: [],
+    defstruct vsn: 2, o: [], topic: nil, root_sid: nil, file: nil, wr: nil, q: nil, wakes: [], obl: %{}, ledger: [],
               view: %{}, held: [], watch: nil, tasks: %{}, flush_t: nil, sub: nil, sub_ref: nil, seq: 0, resume: %{}, resume_t: nil, export_t: nil, notices: [], timings: %{}, late_done: nil
   end
 
@@ -107,6 +109,9 @@ defmodule Polianka.Root.Server do
 
   def state(s), do: GenServer.call(s, :state, @call_ms)
 
+  @doc "Save the current state now and wait until it is on disk (tests that read `root.json`)."
+  def persist(s), do: GenServer.call(s, :persist, 30_000)
+
   # ------------------------------------------------------------ server
 
   @impl true
@@ -125,6 +130,8 @@ defmodule Polianka.Root.Server do
   def handle_continue(:load, %State{o: opts} = st0) do
     dir = Keyword.fetch!(opts, :dir)
     File.mkdir_p!(dir)
+    # a previous incarnation's writer may still be writing root.json (it outlives a killed owner)
+    _ = Latest.settle(Path.join(dir, "root.json"))
     saved = load(Path.join(dir, "root.json"))
 
     q =
@@ -143,6 +150,7 @@ defmodule Polianka.Root.Server do
       topic: Keyword.fetch!(opts, :topic),
       root_sid: opts[:root_sid] || saved["root_sid"],
       file: Path.join(dir, "root.json"),
+      wr: Latest.new(Path.join(dir, "root.json"), Keyword.fetch!(opts, :topic)),
       q: q,
       wakes: saved["wakes"] || [],
       obl: Map.merge(%{"waits" => %{}, "needs" => %{}, "msgs" => [], "nudged" => %{}}, saved["obligations"] || %{}),
@@ -307,7 +315,13 @@ defmodule Polianka.Root.Server do
     {:reply, route, st}
   end
 
-  def handle_call(:state, _f, st), do: {:reply, st |> Map.from_struct() |> Map.drop([:o, :tasks, :flush_t, :sub_ref, :resume_t, :export_t, :late_done]), st}
+  def handle_call(:state, _f, st), do: {:reply, st |> Map.from_struct() |> Map.drop([:o, :tasks, :flush_t, :sub_ref, :resume_t, :export_t, :late_done, :wr]), st}
+
+  def handle_call(:persist, _f, st) do
+    st = save(st)
+    _ = Latest.flush(st.wr)
+    {:reply, :ok, st}
+  end
 
   @impl true
   def handle_info({:late_done, ids}, st),
@@ -437,7 +451,11 @@ defmodule Polianka.Root.Server do
   def handle_info(_m, st), do: {:noreply, st}
 
   @impl true
-  def terminate(r, %State{file: f} = st) when is_binary(f), do: save(st, clean_reason?(r))
+  def terminate(r, %State{file: f} = st) when is_binary(f) do
+    st = save(st, clean_reason?(r))
+    _ = Latest.flush(st.wr)
+    :ok
+  end
   def terminate(_r, _st), do: :ok
 
   @impl true
@@ -814,10 +832,9 @@ defmodule Polianka.Root.Server do
       "stale_attempts" => st.watch.attempts, "resume" => st.resume
     }
 
-    case Fsync.write_atomic(st.file, JSON.encode!(data)) do
-      :ok -> st
-      e -> Logger.error("root #{st.topic}: state save failed: #{inspect(e)}"); st
-    end
+    # encode here (cheap), write off the call path: a newer save replaces a pending one
+    w = st.wr || Latest.new(st.file, st.topic)
+    %{st | wr: Latest.put(w, JSON.encode!(data))}
   end
 
   defp load(file) do
