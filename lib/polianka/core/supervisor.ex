@@ -39,6 +39,8 @@ defmodule Polianka.Core.Supervisor do
       {DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one, max_restarts: 100, max_seconds: 10},
       warmer(),
       Polianka.Janitor,
+      Polianka.Drill,
+      Polianka.Growth,
       %{
         id: PoliankaWeb.Supervisor,
         type: :supervisor,

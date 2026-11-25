@@ -14,6 +14,7 @@ defmodule Polianka.Health do
         last_ok_at: watch.last_ok_at, writer: watch.writer},
       warming: warm,
       backup: Polianka.BackupStatus.report(),
+      growth: Polianka.Growth.report(),
       spawns_allowed: Polianka.EventStore.spawns_allowed?(),
       app: "polianka-elixir",
       version: to_string(Application.spec(:polianka, :vsn)),
@@ -28,7 +29,7 @@ defmodule Polianka.Health do
       counters: Polianka.Counters.report(),
       latency: Polianka.Latency.report(),
       builds: Polianka.Jcode.Builds.health(),
-      warnings: Polianka.Health.Alive.warnings() ++ Polianka.Health.Signals.all_warnings() ++ Polianka.Counters.warnings() ++ Polianka.Jcode.Builds.warnings()
+      warnings: Polianka.Health.Alive.warnings() ++ Polianka.Health.Signals.all_warnings() ++ Polianka.Counters.warnings() ++ Polianka.Jcode.Builds.warnings() ++ Polianka.Growth.warnings(Polianka.Growth.report()) ++ Polianka.Drill.warnings(Polianka.BackupStatus.report())
     }
   end
 

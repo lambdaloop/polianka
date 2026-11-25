@@ -44,6 +44,31 @@ defmodule Polianka.BackupStatus do
     :ok
   end
 
+  @doc "A restore drill finished (see `Polianka.Drill`): kept in memory and in `<backups>/last-drill.json`."
+  def drill(store, res) do
+    rec = res |> JSON.encode!() |> JSON.decode!()
+    put(store, :drill, rec)
+
+    with %{backups_dir: dir} <- get(store, :conf) do
+      File.write(Path.join(dir, "last-drill.json"), JSON.encode!(rec))
+    end
+
+    :ok
+  end
+
+  @doc "The newest drill record (string keys), from memory or the file; `nil` when none ran."
+  def last_drill(store \\ Polianka.EventStore) do
+    get(store, :drill) ||
+      with %{backups_dir: dir} <- get(store, :conf),
+           {:ok, bin} <- File.read(Path.join(dir, "last-drill.json")),
+           {:ok, rec} <- JSON.decode(bin) do
+        put(store, :drill, rec)
+        rec
+      else
+        _ -> nil
+      end
+  end
+
   @doc "A blob mirror pass finished (`error` set when the pass crashed)."
   def blob_mirror(dst, copied, failed, error \\ nil),
     do: :persistent_term.put({__MODULE__, :blob_mirror}, %{at: now_ms(), dst: dst, copied: copied, failed: failed, error: error})
@@ -71,11 +96,39 @@ defmodule Polianka.BackupStatus do
           segments: %{dir: conf.segments_dir, last_file_at: iso(seg && seg[:at]), last_file: seg && seg[:file],
             last_ok_at: iso(seg_at)},
           blob_mirror: blob_report(),
+          record: cached(store, :record, now, fn -> record(conf.segments_dir) end),
+          newest_copy: snap && %{at: iso(snap.at), file: Path.basename(snap.file), bytes: snap.bytes},
+          drill: drill_report(last_drill(store), now),
           stale: snap_stale or seg_stale,
           stale_snapshot: snap_stale,
           stale_segments: seg_stale
         }
     end
+  end
+
+  defp cached(store, what, now, fun) do
+    case get(store, {:scan, what}) do
+      {t, v} when now - t < @scan_ms -> v
+      _ -> v = fun.(); put(store, {:scan, what}, {now, v}); v
+    end
+  end
+
+  # the complete record: files in the segments dir, rowid span and bytes
+  defp record(dir) do
+    infos = (File.exists?(dir) && Polianka.EventStore.Segments.infos(dir)) || []
+
+    case infos do
+      [] -> nil
+      l ->
+        bytes = Enum.sum(for i <- l, {:ok, %{size: z}} <- [File.stat(Path.join(dir, i.path))], do: z)
+        %{files: length(l), first_rowid: Enum.min(Enum.map(l, & &1.first)), last_rowid: Enum.max(Enum.map(l, & &1.last)), bytes: bytes}
+    end
+  end
+
+  defp drill_report(nil, _now), do: nil
+  defp drill_report(d, now) do
+    %{at: iso(d["at_ms"]), age_days: Float.round((now - d["at_ms"]) / 86_400_000, 1), ok: d["ok"], copy: d["copy"],
+      events: d["events"], replayed: d["replayed"], problems: d["problems"] || []}
   end
 
   defp blob_report do
