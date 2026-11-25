@@ -127,10 +127,7 @@ Approvals:
 - **Hot-load rule:** long-lived state holds only MFAs, never closures (`docs/hot-load-audit.md`).
 - **Health:** `/health` reports store, backups, warming and the downtime banner.
 - **Logs:** `journalctl --user -u polianka-elixir`, plus the slow log at `<data>/slow.log`.
-- **Tests:**
-  - `MIX_ENV=test mix test` strips inherited `POLIANKA_*` variables and refuses non-tmp data dirs.
-  - e2e tests run in `e2e/run_isolated.sh` (own pid namespace).
-  - bwrap tests skip inside a sandbox.
+- **Tests:** fast and full commands, tags and the stress recipe are in `docs/testing.md`. `MIX_ENV=test mix test` strips inherited `POLIANKA_*` variables and refuses non-tmp data dirs. e2e tests run in `e2e/run_isolated.sh` (own pid namespace). bwrap and node tests skip when those tools are missing.
 - **Lanes:** `scripts/lane.sh new|done <name>` creates and removes worktrees under `var/wt/`.
 
 ## 10. Deviations from the build spec

@@ -1,0 +1,47 @@
+# Testing
+
+## Run
+
+| What | Command |
+| --- | --- |
+| Fast default (use while working) | `MIX_ENV=test mix test` |
+| One file | `MIX_ENV=test mix test test/adopt/adopt_test.exs` |
+| Full run (also `:slow` and `:bench`) | `MIX_ENV=test mix test --include slow --include bench` |
+| Fixed seed (to reproduce a failure) | `MIX_ENV=test mix test --seed 115140` |
+| Stress one or more files | `MIX_ENV=test mix test --repeat-until-failure 10 test/adopt/adopt_test.exs` |
+| Timing, serial (distorts parallel timing, use for slow-test hunts) | `MIX_ENV=test mix test --slowest 30` |
+| End-to-end (own pid namespace) | `e2e/run_isolated.sh` |
+
+The default run is parallel (ExUnit `max_cases` 256). `--slowest` forces `max_cases: 1`, so use it only to find slow tests.
+
+Before calling a change flake-free, run the affected files with `--repeat-until-failure 10` and the full suite with two or three different `--seed` values.
+
+## Tags and gates
+
+Set in `test/test_helper.exs`. The default run excludes:
+
+- `:slow`: slow round-trip, import and storm tests (`codegen_roundtrip_test.exs`, `import_test.exs`, `storm/storm_test.exs`). Full run includes them.
+- `:bench`: timing measurements. Full run includes them.
+- `:e2e`: none in `test/`; the end-to-end suite lives in `e2e/`.
+- `:pending_fix`: parity rows for routes not built yet (`test/verify/hub_pages_rows_test.exs`).
+- `:bwrap`: excluded automatically when nested bwrap cannot run (for example inside a sandbox).
+- `:node`: excluded automatically when `node` is not on `PATH`. The TS-table generator tests (`test/tools/gen_defs_test.exs`) need it. On a machine where node is installed only in a version manager, add its `bin` directory to `PATH` before running.
+
+Each automatic exclusion prints a `NOTE:` line at the start of the run.
+
+## Writing tests
+
+- Do not sleep to wait for a process, a message or a file. Use `Polianka.TestWait.until(fun, timeout_ms)` (`test/support/test_wait.ex`) or `assert_receive` on a message the code sends.
+- A fixed `Process.sleep` is allowed only to assert that something does not happen (a negative settle). Keep it short and say why in a comment.
+- A port that was just opened is not exec'd yet. Before reading its `/proc/<pid>/environ` or `cmdline`, wait until the exec has happened (see `test/jcode/sweep_test.exs`, `await_env/2`).
+- Tests that hit a timeout set the time knob small in the test (for example `resume_ack_ms`, `resume_wait_ms`, `launch_backoff_ms`, `ack_clear_ms`, `watch_restore_retry_ms`) and restore it in `on_exit`.
+- Use `async: true` only when the test touches no `Application` env, `persistent_term`, registered name, fixed port or shared ETS table. Git-backed, lock-backed and shared-state tests stay `async: false`.
+- Give each test its own temp directory (`System.unique_integer`), and never point the data dir at live data. `test_helper.exs` refuses to run unless the data dir is in the temp dir and the endpoint server is off.
+- An exec'd command whose output is captured should not stream stdout through a MuonTrap pipe that can exit early. See `lib/polianka/actions/runner.ex` (`@wrapper`, `default_exec`).
+
+## Known flake causes already fixed
+
+- Fixed sleeps racing a timer (ack clear timers in `test/web/ack_test.exs`).
+- Port exec race in `test/jcode/sweep_test.exs`.
+- Map key order in `test/topic_access_test.exs` (use `Enum.sort` on lists that come from a map).
+- Action runner `:epipe` when a fast command exits right after printing (`lib/polianka/actions/runner.ex`).
