@@ -29,7 +29,8 @@ defmodule Polianka.Health do
       counters: Polianka.Counters.report(),
       latency: Polianka.Latency.report(),
       builds: Polianka.Jcode.Builds.health(),
-      warnings: Polianka.Health.Alive.warnings() ++ Polianka.Health.Signals.all_warnings() ++ Polianka.Counters.warnings() ++ Polianka.Jcode.Builds.warnings() ++ Polianka.Growth.warnings(Polianka.Growth.report()) ++ Polianka.Drill.warnings(Polianka.BackupStatus.report())
+      commands_stuck: Polianka.Commands.Stuck.report(),
+      warnings: Polianka.Health.Alive.warnings() ++ Polianka.Health.Signals.all_warnings() ++ Polianka.Counters.warnings() ++ Polianka.Commands.Stuck.warnings() ++ Polianka.Jcode.Builds.warnings() ++ Polianka.Growth.warnings(Polianka.Growth.report()) ++ Polianka.Drill.warnings(Polianka.BackupStatus.report())
     }
   end
 

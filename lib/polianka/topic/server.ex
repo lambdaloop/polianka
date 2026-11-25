@@ -697,6 +697,7 @@ defmodule Polianka.Topic.Server do
     open = Map.filter(st.commands, fn {_, c} -> c["status"] in ["ok", "error", "failed", "expired"] end)
     r = Polianka.Commands.Parity.report(st.proj, open)
     if r.diffs != [], do: Polianka.Commands.Parity.log(st.topic, r)
+    Polianka.Commands.Stuck.note(st.topic, Polianka.Commands.Stuck.summarize(st.proj))
     if map_size(st.commands) > map_size(open), do: arm_parity()
     {:noreply, st}
   end
