@@ -25,6 +25,30 @@ defmodule Polianka.Broker.Grants do
     with {:ok, b} <- File.read(path), {:ok, %{} = m} <- JSON.decode(b), do: m, else: (_ -> %{})
   end
 
+  @doc """
+  Rebuild the cache from core's `grants` rows (the authoritative store, filled from `grant.changed`).
+  Rows keep their shape; only open broker-visible fields are carried. Returns the projection.
+  """
+  def rebuild(rows, path \\ path()) when is_list(rows) do
+    :global.trans({__MODULE__, path}, fn ->
+      g =
+        Enum.reduce(rows, %{}, fn r, acc ->
+          gid = r["id"] || r["grant"]
+          fields = Map.drop(r, ["id", "state"])
+          p = Map.merge(fields, %{"op" => "created", "grant" => gid})
+          acc |> then(&reduce(&1, p)) |> then(&reduce(&1, %{"op" => state_op(r["state"]), "grant" => gid}))
+        end)
+
+      File.mkdir_p!(Path.dirname(path))
+      :ok = Fsync.write_atomic(path, JSON.encode!(g))
+      g
+    end)
+  end
+
+  defp state_op("revoked"), do: "revoked"
+  defp state_op("expired"), do: "expired"
+  defp state_op(_), do: "noop"
+
   @doc "Reduce one `grant.changed` payload (or event with `payload`) into the projection."
   def reduce(grants, %{"payload" => %{} = p} = ev), do: reduce(grants, Map.put_new(p, "topic", ev["topic"]))
 

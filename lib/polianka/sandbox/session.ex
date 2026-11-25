@@ -42,10 +42,16 @@ defmodule Polianka.Sandbox.Session do
     acc = Map.new(o[:access] || %{}, fn {k, v} -> {to_string(k), v} end)
     if none?(acc) and not none_allowed?(o[:role]),
       do: raise(Polianka.Sandbox.Error, "refusing sandbox none for #{o[:role] || "a child"} session #{o[:id]} (set config :polianka, :allow_sandbox_none)")
-    acc = Map.put(acc, "write", Enum.uniq(writes(acc, cwd) ++ own_dirs(o, cwd) ++ worktree_dirs(o)))
+    acc = Map.put(acc, "write", write_list(acc, o, cwd))
     acc = Map.put(acc, "data_write", List.wrap(acc["data_write"]))
     user_home = o[:user_home] || System.user_home!()
-    base = %{
+    base = base_input(o, acc, cwd, user_home)
+    base = if b = Polianka.Config.get(:bwrap), do: Map.put(base, :bwrap, b), else: base
+    Map.merge(base, net(acc, o))
+  end
+
+  defp base_input(o, acc, cwd, user_home) do
+    %{
       session: o[:id], access: acc, repo: o[:repo] || cwd, cwd: cwd,
       private_tmp: Path.join(o.run, "tmp"), home: user_home, user_home: user_home,
       config_dir: o[:config_dir] || Polianka.Config.get(:sandbox_config_dir) || Path.join(user_home, ".config/polianka"),
@@ -53,8 +59,6 @@ defmodule Polianka.Sandbox.Session do
       git_repos: o[:git_repos] || [],
       landlock: Map.get_lazy(o, :landlock, &polianka_exec/0)
     }
-    base = if b = Polianka.Config.get(:bwrap), do: Map.put(base, :bwrap, b), else: base
-    Map.merge(base, net(acc, o))
   end
 
   @doc "True when the access asks for no sandbox (`sandbox: none|off|false`)."
@@ -87,6 +91,21 @@ defmodule Polianka.Sandbox.Session do
     git = for d <- dirs, Path.basename(d) == "worktrees", Path.basename(Path.dirname(d)) == "dev",
               g <- Polianka.Tools.Worktree.git_write_dirs(Path.dirname(Path.dirname(d)), o[:worktree_topic]), do: g
     Enum.uniq(dirs ++ git) |> Enum.filter(fn d -> File.mkdir_p(d) == :ok end)
+  end
+
+  # the sandbox write list: today's declared entries, or (flag :access_record) the record's resolved paths
+  defp write_list(acc, o, cwd) do
+    extra = own_dirs(o, cwd) ++ worktree_dirs(o)
+    old = Enum.uniq(writes(acc, cwd) ++ extra)
+
+    if Polianka.Flags.on?(o[:worktree_topic], :access_record) do
+      rec = Polianka.Access.from_declared(acc, o[:repo] || cwd, cwd)
+      new = Enum.uniq(rec["rw"] ++ extra)
+      Polianka.Access.Parity.report(:access, {:sandbox_write, o[:id]}, old, new)
+      new
+    else
+      old
+    end
   end
 
   # access write: false → none, a list → it, absent → the session's cwd

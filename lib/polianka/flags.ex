@@ -20,7 +20,9 @@ defmodule Polianka.Flags do
     compaction: %{default: false, owner_step: "22", remove_by: ~D[2027-02-28]},
     runtime_async_io: %{default: false, owner_step: "03", remove_by: ~D[2027-01-31]},
     # :tools_per_topic off = global ToolHandler; on = tools run inside the topic's Topic.Server
-    tools_per_topic: %{default: false, owner_step: "05", remove_by: ~D[2027-01-31]}
+    tools_per_topic: %{default: false, owner_step: "05", remove_by: ~D[2027-01-31]},
+    # :access_record on = sandbox and tool guard take their write list from the access record (parity-logged)
+    access_record: %{default: false, owner_step: "13", remove_by: ~D[2027-01-31]}
   ]
 
   @doc "The flag registry (known flags with owner step and removal date)."
