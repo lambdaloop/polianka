@@ -1,7 +1,7 @@
 defmodule PoliankaWeb.EdgeSocket do
   @moduledoc """
   `/ws/edge`: one connection per edge machine (spec §9). A Plug placed in the endpoint before
-  `Plug.Parsers`, like `PoliankaWeb.ExtSocket`. All decisions go through the single writer
+  `Plug.Parsers`. All decisions go through the single writer
   `Polianka.EdgeLink.Core`; this process only parses frames and pushes replies.
 
   Frames (JSON text). Edge -> core: `hello {proto, token, edge}` (first frame, required),

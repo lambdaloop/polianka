@@ -20,8 +20,6 @@ defmodule PoliankaWeb.Endpoint do
 
   plug Plug.RequestId
   plug PoliankaWeb.RequestLog
-  # /ws/ext: TS roots connect here (wire.json frames, same handshake as the hub)
-  plug PoliankaWeb.ExtSocket
   # /ws/edge: one link per machine's edge (spec §9), decisions in Polianka.EdgeLink.Core
   plug PoliankaWeb.EdgeSocket
   plug Plug.Parsers, parsers: [:urlencoded, :json], pass: ["*/*"], json_decoder: JSON
