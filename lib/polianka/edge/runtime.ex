@@ -144,7 +144,7 @@ defmodule Polianka.Edge.Runtime do
   def timed_out(server, cmd) do
     cond do
       message_cmd?(cmd) ->
-        %{"accepted" => true, "queued" => true, "session" => sid(cmd), "detail" => "queued: the runtime is busy, delivering as soon as it is free"}
+        Map.merge(%{"accepted" => true, "queued" => true, "session" => sid(cmd), "detail" => "queued: the runtime is busy, delivering as soon as it is free"}, Confirm.waiting("runtime_busy"))
 
       match?(%{"type" => t} when t in ["set_model", "set_thinking_level"], sync_rpc(cmd)) ->
         # the choice is applied (and recorded for the next start) once the runtime is free

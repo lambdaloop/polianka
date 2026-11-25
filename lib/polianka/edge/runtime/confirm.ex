@@ -13,6 +13,12 @@ defmodule Polianka.Edge.Runtime.Confirm do
     end
   end
 
+  @doc "The `waiting` part of an accepted-but-queued reply: why it waits and until when (the message deadline)."
+  def waiting(reason) do
+    until = DateTime.utc_now() |> DateTime.add(Polianka.Commands.Retry.deadline_ms("rpc"), :millisecond) |> DateTime.to_iso8601()
+    %{"waiting" => %{"reason" => reason, "until" => until}}
+  end
+
   @doc "input.delivered payload for an agent's command, or nil when there is nothing to confirm."
   def delivered(s, r, c, cid, how) do
     if s && is_binary(cid) && is_binary(r["message"]),

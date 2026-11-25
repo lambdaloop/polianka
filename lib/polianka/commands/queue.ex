@@ -1,0 +1,169 @@
+defmodule Polianka.Commands.Queue do
+  @moduledoc """
+  The per-topic dispatch queue of the command log (step 06, flag `:command_log`), one supervised process per
+  topic under `Polianka.Commands.QueueSup`.
+
+  `submit/2` takes `%{id, cmd, frame, send, reply_to}`: `send` is a 0-arity fun making one attempt (`{:ok, reply}` or
+  `{:error, err}`), the answer goes to `reply_to` as the topic server's `{:cmd_result, nil, frame}` cast.
+  Commands for one node go out one at a time and in order, steer before follow_up (`Retry.order/1`); different nodes
+  run in parallel. A transient error waits `Retry.backoff_ms/1` and tries again, a poison command is dead after
+  five attempts and the next one goes. A command past its deadline is expired by `sweep/1` (also run every
+  `:sweep_ms`). Submitting an id already queued or running does nothing, so the topic server can hand over
+  every open command again after a restart.
+  """
+  use GenServer, restart: :temporary
+  alias Polianka.Commands.{Dispatch, Retry}
+
+  @idle_ms 60_000
+
+  def sup, do: Polianka.Commands.QueueSup
+
+  @doc "Queue an item; `:no_supervisor` when the queue supervisor is not running (the caller then retries inline)."
+  def submit(topic, item) do
+    with pid when is_pid(pid) <- ensure(topic) do
+      GenServer.cast(pid, {:submit, item})
+    end
+  end
+
+  @doc "Expire queued items past their deadline now."
+  def sweep(topic), do: with(pid when is_pid(pid) <- whereis(topic), do: GenServer.call(pid, :sweep))
+
+  @doc "Items waiting or running, for tests and health."
+  def snapshot(topic) do
+    case whereis(topic) do
+      pid when is_pid(pid) -> GenServer.call(pid, :snapshot)
+      _ -> []
+    end
+  end
+
+  def whereis(topic) do
+    case Registry.lookup(Polianka.Registry, {:cmd_queue, topic}) do
+      [{pid, _}] -> pid
+      _ -> nil
+    end
+  end
+
+  defp ensure(topic) do
+    cond do
+      pid = whereis(topic) -> pid
+      Process.whereis(sup()) == nil -> :no_supervisor
+      true -> start(topic)
+    end
+  end
+
+  defp start(topic) do
+    case DynamicSupervisor.start_child(sup(), {__MODULE__, topic}) do
+      {:ok, pid} -> pid
+      {:error, {:already_started, pid}} -> pid
+      _ -> :no_supervisor
+    end
+  end
+
+  def start_link(topic), do: GenServer.start_link(__MODULE__, topic, name: {:via, Registry, {Polianka.Registry, {:cmd_queue, topic}}})
+
+  @impl true
+  def init(topic) do
+    Process.send_after(self(), :sweep, Polianka.Config.get(:cmd_sweep_ms))
+    {:ok, %{topic: topic, items: [], running: %{}, timer: nil}}
+  end
+
+  @impl true
+  def handle_cast({:submit, item}, st) do
+    if known?(st, item.id), do: {:noreply, retarget(st, item)}, else: {:noreply, pump(%{st | items: st.items ++ [fresh(item)]})}
+  end
+
+  @impl true
+  def handle_call(:sweep, _from, st), do: {:reply, :ok, pump(expire(st))}
+  def handle_call(:snapshot, _from, st), do: {:reply, Enum.map(st.items, &Map.take(&1, [:id, :attempts, :last_error])) ++ Enum.map(st.running, fn {_, {_, i}} -> %{id: i.id, attempts: i.attempts} end), st}
+
+  @impl true
+  def handle_info(:sweep, st) do
+    Process.send_after(self(), :sweep, Polianka.Config.get(:cmd_sweep_ms))
+    {:noreply, pump(expire(st))}
+  end
+
+  def handle_info(:due, st), do: {:noreply, pump(%{st | timer: nil})}
+  def handle_info(:idle, %{items: [], running: r} = st) when map_size(r) == 0, do: {:stop, :normal, st}
+  def handle_info(:idle, st), do: {:noreply, st}
+
+  def handle_info({ref, outcome}, st) when is_reference(ref) do
+    Process.demonitor(ref, [:flush])
+    {:noreply, finished(st, ref, outcome)}
+  end
+
+  def handle_info({:DOWN, ref, :process, _, why}, st), do: {:noreply, finished(st, ref, {:error, "native_crash: " <> Exception.format_exit(why)})}
+  def handle_info(_, st), do: {:noreply, st}
+
+  defp known?(st, id), do: Enum.any?(st.items, &(&1.id == id)) or Enum.any?(st.running, fn {_, {_, i}} -> i.id == id end)
+
+  # a restarted topic server hands over the ids it still has open: the answer now goes to the new server
+  defp retarget(st, %{id: id, reply_to: to}) do
+    move = fn i -> if i.id == id, do: %{i | reply_to: to}, else: i end
+    %{st | items: Enum.map(st.items, move), running: Map.new(st.running, fn {n, {r, i}} -> {n, {r, move.(i)}} end)}
+  end
+
+  defp fresh(item), do: Map.merge(item, %{attempts: 0, next_at: now(), born: now(), last_error: nil, age_ms: age(item.cmd["created_at"])})
+
+  defp age(iso) when is_binary(iso) do
+    case DateTime.from_iso8601(iso) do
+      {:ok, t, _} -> max(0, DateTime.diff(DateTime.utc_now(), t, :millisecond))
+      _ -> 0
+    end
+  end
+
+  defp age(_), do: 0
+  defp now, do: System.monotonic_time(:millisecond)
+  defp node_of(i), do: i.cmd["node"] || :none
+
+  # start the head command of every idle node whose time has come
+  defp pump(st) do
+    t = now()
+    busy = Map.keys(st.running)
+    heads = st.items |> Retry.order_by(& &1.cmd) |> Enum.uniq_by(&node_of/1) |> Enum.reject(&(node_of(&1) in busy))
+    {go, wait} = Enum.split_with(heads, &(&1.next_at <= t))
+    st = Enum.reduce(go, st, &launch(&2, &1))
+    st = arm(st, wait, t)
+    if st.items == [] and st.running == %{}, do: Process.send_after(self(), :idle, @idle_ms)
+    st
+  end
+
+  defp launch(st, i) do
+    task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> Dispatch.edge_answer(i.send.(), i.frame) end)
+    %{st | items: Enum.reject(st.items, &(&1.id == i.id)), running: Map.put(st.running, node_of(i), {task.ref, %{i | attempts: i.attempts + 1}})}
+  end
+
+  defp arm(%{timer: nil} = st, [_ | _] = wait, t) do
+    ms = wait |> Enum.map(& &1.next_at) |> Enum.min() |> Kernel.-(t) |> max(1)
+    %{st | timer: Process.send_after(self(), :due, ms)}
+  end
+
+  defp arm(st, _, _), do: st
+
+  defp finished(st, ref, outcome) do
+    case Enum.find(st.running, fn {_, {r, _}} -> r == ref end) do
+      nil -> st
+      {node, {_, i}} ->
+        st = %{st | running: Map.delete(st.running, node)}
+        pump(settle(st, i, outcome))
+    end
+  end
+
+  defp settle(st, i, {:ok, reply}), do: report(st, i, {:ok, reply})
+
+  defp settle(st, i, {:error, err}) do
+    case Retry.decide(err, i.attempts, now() - i.born + i.age_ms, i.cmd["op"]) do
+      {:retry, ms} -> %{st | items: [%{i | next_at: now() + ms, last_error: err} | st.items]}
+      kind -> report(st, i, {:error, kind, err, i.attempts})
+    end
+  end
+
+  defp expire(st) do
+    {dead, live} = Enum.split_with(st.items, &(now() - &1.born + &1.age_ms >= Retry.deadline_ms(&1.cmd["op"])))
+    Enum.reduce(dead, %{st | items: live}, fn i, acc -> report(acc, i, {:error, :expired, i.last_error || "not sent in time", i.attempts}) end)
+  end
+
+  defp report(st, i, outcome) do
+    GenServer.cast(i.reply_to, {:cmd_result, nil, Map.put(Dispatch.to_result(i.frame, outcome), "id", i.id)})
+    st
+  end
+end

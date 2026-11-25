@@ -6,7 +6,7 @@ defmodule Polianka.Topic.Server do
   use GenServer, restart: :transient
   require Logger
 
-  alias Polianka.Commands.{Dispatch, Native, Parity, Shadow}
+  alias Polianka.Commands.{Dispatch, Native, Parity, Queue, Shadow}
   alias Polianka.Topic
   alias Polianka.Topic.Ingest
   alias Polianka.Topic.Transcript
@@ -64,7 +64,7 @@ defmodule Polianka.Topic.Server do
         follow(st)
 
         try do
-          {:ok, st |> Map.put(:tools, Polianka.Topic.Tools.new()) |> restore()}
+          {:ok, st |> Map.put(:tools, Polianka.Topic.Tools.new()) |> restore() |> tap(fn _ -> send(self(), :resume_open) end)}
         catch
           {:store_unavailable, _} = e ->
             Logger.error("topic #{topic}: replay failed #{inspect(e)}")
@@ -688,8 +688,8 @@ defmodule Polianka.Topic.Server do
     end
   end
 
-  def handle_info(:parity_tick, st), do: (Parity.tick(st); {:noreply, st})
-
+  def handle_info(:parity_tick, st), do: (Parity.tick(st); {:noreply, resume_open(st)})
+  def handle_info(:resume_open, st), do: {:noreply, resume_open(st)}
   def handle_info(_, st), do: {:noreply, st}
 
   defp follow(st) do
@@ -774,44 +774,39 @@ defmodule Polianka.Topic.Server do
 
   defp mark_sent(c, gen), do: Map.merge(c, %{"status" => "sent", "gen" => gen, "sent_at" => now_iso()})
 
-  # Native topics (§7): the command goes to the Elixir edge over EdgeLink. Core.command is durable
-  # and async; a task polls its status and reports back through the same :cmd_result cast as ext.
+  # Native topics (§7): the command goes to the Elixir edge over EdgeLink. Core.command is durable and async;
+  # with the command log on (flag :command_log) the topic's Commands.Queue sends and retries it, otherwise a task
+  # polls its status. Either way the answer comes back as the same :cmd_result cast.
   defp send_native(st, c) do
     edge = st.native
-    me = self()
-    sender = (Polianka.Config.get(:native_command_sender) || &Native.command/3)
-
+    sender = Polianka.Config.get(:native_command_sender) || &Native.command/3
     frame = %{"op" => c["op"], "node" => c["node"], "topic" => st.topic, "args" => c["args"], "actor" => c["actor"], "cmd_id" => c["id"]}
     # a native rewrite (request_review -> spawn) carries extra top-level edge fields in "wire"
     frame = if is_map(c["wire"]), do: Map.merge(frame, c["wire"]), else: frame
+    send = fn -> sender.(edge, c["id"], frame) end
+    me = self()
 
-    Polianka.Bg.start("topic #{st.topic} native command #{c["id"]}", fn ->
-      f =
-        try do
-          case Dispatch.attempt(st.topic, c, frame, fn -> sender.(edge, c["id"], frame) end) do
-            {:ok, r} when is_map(r) -> %{"ok" => r["accepted"] != false, "error" => r["error"], "data" => r}
-            {:ok, r} -> %{"ok" => true, "data" => r}
-            # the edge has the command (durably) but has not answered yet: a message is queued there and
-            # applied in order, never "not sent"; only the hub's wait for the answer ran out
-            {:error, "timeout"} ->
-              if Polianka.Edge.Runtime.message_cmd?(frame),
-                do: %{"ok" => true, "data" => %{"accepted" => true, "queued" => true, "detail" => "queued: the edge has not confirmed yet, it applies the message in order"}},
-                else: %{"ok" => false, "error" => "timeout"}
-            {:error, e} -> %{"ok" => false, "error" => to_string_err(e)}
-          end
-        catch
-          k, e -> %{"ok" => false, "error" => "native_crash: #{inspect({k, e})}"}
-        end
+    with true <- Dispatch.enabled?(st.topic), :ok <- Queue.submit(st.topic, %{id: c["id"], cmd: c, frame: frame, send: send, reply_to: me}) do
+      :ok
+    else
+      _ ->
+        Polianka.Bg.start("topic #{st.topic} native command #{c["id"]}", fn ->
+          out = try(do: Dispatch.attempt(st.topic, c, frame, send), catch: (k, e -> {:error, "native_crash: #{inspect({k, e})}"}))
+          GenServer.cast(me, {:cmd_result, nil, Map.put(Dispatch.to_result(frame, out), "id", c["id"])})
+        end)
 
-      GenServer.cast(me, {:cmd_result, nil, Map.put(f, "id", c["id"])})
-    end)
-
-    :ok
+        :ok
+    end
   end
 
-  defp to_string_err(e) when is_binary(e), do: e
-  defp to_string_err(e) when is_atom(e), do: Atom.to_string(e)
-  defp to_string_err(e), do: inspect(e)
+  # after a restart (and on every parity tick) the open native commands are handed to the queue again
+  defp resume_open(st) do
+    if st.native && Dispatch.enabled?(st.topic) do
+      for {_, %{"status" => "sent"} = c} <- st.commands, do: send_native(st, c)
+    end
+
+    st
+  end
 
   defp put_cmd(st, c), do: %{st | commands: Map.put(st.commands, c["id"], c)}
 

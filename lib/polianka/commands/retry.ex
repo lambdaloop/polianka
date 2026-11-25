@@ -37,6 +37,8 @@ defmodule Polianka.Commands.Retry do
 
   @doc "Queue order: steer overtakes follow_up (stable otherwise)."
   def order(cmds), do: Enum.sort_by(cmds, &rank/1)
+  @doc "Like `order/1` for items that carry the command under `fun`."
+  def order_by(items, fun), do: Enum.sort_by(items, &rank(fun.(&1)))
   defp rank(%{"rpc" => %{"type" => "steer"}}), do: 0
   defp rank(%{"args" => %{"rpc" => %{"type" => "steer"}}}), do: 0
   defp rank(_), do: 1
