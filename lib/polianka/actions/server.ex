@@ -900,9 +900,17 @@ defmodule Polianka.Actions.Server do
           sha = String.trim(sha)
           main = main_line(git, repo)
 
-          if main && match?({_, 0}, git.(repo, ["merge-base", "--is-ancestor", sha, main])),
-            do: {:halt, :ok},
-            else: {:halt, {:refused, "deploy refused: #{ref} (#{String.slice(sha, 0, 10)}) is not on #{main || "main"}, so it is not landed. Next: land it first — hub_worktree{op:\"land\", name:\"<your worktree>\", tests:\"<what you ran>\"} — then request the deploy again with the landed sha (or main). Only landed commits ship."}}
+          case main && git.(repo, ["merge-base", "--is-ancestor", sha, main]) do
+            {_, 0} ->
+              {:halt, :ok}
+
+            {_, :error} ->
+              # git could not answer in time: not "not landed"
+              {:halt, {:refused, "deploy refused: could not check in time that #{ref} is landed on main (git was slow). Nothing ran; request it again."}}
+
+            _ ->
+              {:halt, {:refused, "deploy refused: #{ref} (#{String.slice(sha, 0, 10)}) is not on #{main || "main"}, so it is not landed. Next: land it first — hub_worktree{op:\"land\", name:\"<your worktree>\", tests:\"<what you ran>\"} — then request the deploy again with the landed sha (or main). Only landed commits ship."}}
+          end
 
         {_, :error} ->
           # git could not answer (timeout or exception): refuse rather than ship a ref nobody could check

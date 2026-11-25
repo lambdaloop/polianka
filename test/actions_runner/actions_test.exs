@@ -407,7 +407,8 @@ defmodule Polianka.ActionsRunnerTest do
   test "deploy: a feature-branch commit is refused even when it is checked out; main ships", %{tmp_dir: dir} do
     sh!(dir, "git init -q -b main . && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m a && git checkout -q -b feat && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m b")
     hub(dir, %{"deploy" => %{"run" => "echo {ref}", "args" => %{"ref" => %{"pattern" => "[a-z0-9]+"}}, "approve" => "auto"}})
-    s = start(dir)
+    # real git under 8-BEAM load: the default 2 s git timeout is too short for the ancestry check
+    s = start(dir, %{git: &Polianka.Actions.Defaults.git(&1, &2, 30_000)})
     assert {:error, "refused", m} = Server.request(s, "s1", %{"name" => "deploy", "args" => %{"ref" => "feat"}, "__landed_ok" => true}, "kd")
     assert m =~ ~r/deploy refused: feat \([0-9a-f]{10}\) is not on main/
     assert Server.snapshot(s).runs == []
