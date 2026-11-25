@@ -927,12 +927,29 @@ defmodule Polianka.Session.Server do
   @doc false
   def live_swarm?(d) do
     Polianka.Jobs.Sources.swarm_members(d.home, %{})
-    |> Enum.any?(fn m ->
-      is_map(m) and m["session_id"] != d.jsid and Polianka.Jobs.Core.swarm_status(m["status"]) in ["running", "idle"]
-    end)
+    |> Enum.any?(fn m -> is_map(m) and m["session_id"] != d.jsid and live_member?(m) end)
   rescue
     _ -> false
   end
+
+  # A helper that reported back and waits idle (status ready, a completion report, a session to report to) is
+  # finished, not running: jcode reaps such a worker itself after 30 idle minutes, and until then it must not hold
+  # the daemon, an idle swap or a build relaunch. Every other running or idle member still counts.
+  @doc false
+  def live_member?(m) when is_map(m) do
+    Polianka.Jobs.Core.swarm_status(m["status"]) in ["running", "idle"] and not reported_back?(m)
+  end
+
+  defp reported_back?(m) do
+    m["status"] == "ready" and m["role"] != "coordinator" and
+      is_binary(m["report_back_to_session_id"]) and m["report_back_to_session_id"] != "" and
+      present?(m["latest_completion_report"])
+  end
+
+  defp present?(nil), do: false
+  defp present?(""), do: false
+  defp present?(v) when v == %{}, do: false
+  defp present?(_), do: true
 
   # J45 (TS: "jcode build lacks session_tool_gate"): an unsandboxed session relies on the
   # per-call gate; a daemon without it would run tools unchecked. Opt-in: :require_tool_gate.

@@ -76,7 +76,9 @@ defmodule Polianka.Jcode.Builds do
     end)
   end
 
-  defp kid_hint(cmd) when is_binary(cmd) and cmd != "", do: " (" <> String.slice(cmd, 0, 60) <> ")"
+  defp kid_hint(cmd) when is_binary(cmd) and cmd != "",
+    do: " (" <> String.slice(cmd, 0, 60) <> ")"
+
   defp kid_hint(_), do: ""
 
   # an idle code kernel (ipython kernel and its uv wrapper) is not work to protect: every session that ran
@@ -117,7 +119,15 @@ defmodule Polianka.Jcode.Builds do
   def health do
     case :persistent_term.get(@key, nil) do
       nil ->
-        %{current: nil, live: 0, stale: 0, unknown: 0, stale_sessions: [], probed: false}
+        %{
+          current: nil,
+          live: 0,
+          stale: 0,
+          unknown: 0,
+          stale_sessions: [],
+          blocked: [],
+          probed: false
+        }
 
       %{current: cur, rows: rows} ->
         counts = Enum.frequencies_by(rows, & &1["state"])
@@ -129,6 +139,16 @@ defmodule Polianka.Jcode.Builds do
           unknown: counts["unknown"] || 0,
           stale_sessions:
             for(r <- rows, r["state"] == "stale", do: String.slice(r["session"], 0, 8)),
+          # what holds each stale session: a turn, a child process, a swarm helper (the action of its row)
+          blocked:
+            for(
+              r <- rows,
+              r["state"] == "stale" and String.starts_with?(r["action"] || "", "waiting"),
+              do: %{
+                session: String.slice(r["session"], 0, 8),
+                held_by: String.replace_prefix(r["action"], "waiting: ", "")
+              }
+            ),
           probed: true
         }
     end
@@ -143,12 +163,21 @@ defmodule Polianka.Jcode.Builds do
         %{
           topic: nil,
           warning:
-            "#{h.stale} live session(s) run an old jcode build; the current build is #{h.current}. The relaunch_stale action moves them once they are idle."
+            "#{h.stale} live session(s) run an old jcode build; the current build is #{h.current}. The relaunch_stale action moves them once they are idle." <>
+              blocked_hint(h.blocked)
         }
       ]
     else
       []
     end
+  end
+
+  defp blocked_hint([]), do: ""
+
+  defp blocked_hint(blocked) do
+    shown = blocked |> Enum.take(3) |> Enum.map_join("; ", &"#{&1.session}: #{&1.held_by}")
+    more = if length(blocked) > 3, do: " (+#{length(blocked) - 3} more)", else: ""
+    " Held now: #{shown}#{more}."
   end
 
   @doc "Resolve symlinks in every component of a path (readlink only). nil after too many links."
