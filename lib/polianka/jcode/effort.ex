@@ -55,14 +55,15 @@ defmodule Polianka.Jcode.Effort do
   @doc """
   The level a stored value sends for a model: `{level, nil}` keeps it, `{planned, reason}`
   replaces it (reason :missing, :invalid for swarm, none or unknown, :off_always_on, or
-  :off_unknown_model: off may be an always-on model's, and the model is not known).
+  :off_unknown_model: off is kept only for a known table family (Opus, Sonnet, Haiku 5.5);
+  for a blank or unknown model, off may be an always-on model's, and jcode runs it as low).
   """
   def resolve(stored, model) do
     cond do
       stored in [nil, ""] -> {planned(model), :missing}
       stored not in @levels -> {planned(model), :invalid}
-      stored == "off" and model in [nil, ""] -> {planned(model), :off_unknown_model}
       stored == "off" and always_on?(model) -> {planned(model), :off_always_on}
+      stored == "off" and family(model) == nil -> {planned(model), :off_unknown_model}
       true -> {stored, nil}
     end
   end

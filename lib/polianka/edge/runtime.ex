@@ -2605,7 +2605,7 @@ defmodule Polianka.Edge.Runtime do
 
   # the wire effort of a session: its stored level for its model (Effort.resolve), as jcode names it. Never nil.
   @doc false
-  def launch_effort(s), do: s["thinking"] |> then(&Effort.resolve(&1, s["model"])) |> elem(0) |> Effort.wire()
+  def launch_effort(s, model \\ nil), do: s["thinking"] |> then(&Effort.resolve(&1, model || s["model"])) |> elem(0) |> Effort.wire()
 
   # once per runtime root (marker file): a stored low or none came from jcode's own Opus 5.5 default leaking into the
   # session row, not from a pick, so it is replaced by the planned effort. Picks after the marker are kept.
@@ -4030,10 +4030,26 @@ defmodule Polianka.Edge.Runtime do
   # a reattached session (its jcode daemon kept running) gets its planned effort again: origin replay, logged
   defp replay_effort(st, s) do
     deadline = System.monotonic_time(:millisecond) + Application.get_env(:polianka, :restore_model_wait_ms, 180_000)
-    body = %{req: "set_reasoning_effort", effort: launch_effort(s)}
+    # the model jcode reports now: the boot row can still say "unknown" (its model arrives at the reattach)
+    model = live_model(mod(st), s["id"]) || s["model"]
+    {level, reason} = Effort.resolve(s["thinking"], model)
+    # a replaced stored level is written back, so the row shows the level that is sent
+    if reason do
+      Logger.warning("edge runtime: #{s["id"]} stored thinking #{inspect(s["thinking"])} on #{inspect(model)} replaced by #{level} (#{reason})")
+      publish(st, s, "session.status", %{"thinking" => level})
+    end
+    body = %{req: "set_reasoning_effort", effort: Effort.wire(level)}
     res = request_when_connected(mod(st), s["id"], body, deadline)
     log_effort(st, s, body.effort, "replay", effort_outcome(res))
     if match?({:error, _}, res), do: effort_note(st, s, "#{body.effort} not applied: #{inspect(res, limit: 5)}"), else: :ok
+  end
+
+  # the model a live jcode session reports (nil until it has reported one)
+  defp live_model(m, id) do
+    case safe_info(m, id) do
+      %{model: model} when is_binary(model) and model not in ["", "unknown"] -> model
+      _ -> nil
+    end
   end
 
   # every effort sent to jcode lands in the hub event log (session.effort): what, why (origin) and the outcome
