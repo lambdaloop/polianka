@@ -192,6 +192,8 @@ defmodule Polianka.Edge.Runtime do
            mirror: tab, server: self(), dirty: dirty, index_dirty: legacy?, flush_ref: nil, view_busy: MapSet.new()}
     mirror_all(st)
     Enum.each(Map.keys(sessions), &reg_sid/1)
+    # a stop cut short by a restart leaves "stopping" set: finish it here so a held resume is not stuck
+    for {sid, %{"stopping" => true}} <- sessions, do: send(self(), {:stop_done, sid})
     st = beat_locks(st)
     arm_root_watch(opts)
     st = if legacy?, do: schedule_flush(st), else: st
@@ -415,6 +417,7 @@ defmodule Polianka.Edge.Runtime do
   # the relaunch of a session whose launch is still in flight waits for it (see access_restart/3)
   def handle_info({:access_restart, sid, deadline}, st), do: {:noreply, access_restart(st, sid, deadline)}
   def handle_info({:finalize_complete, sid}, st), do: {:noreply, finalize_pending(st, sid)}
+  def handle_info({:stop_done, sid}, st), do: {:noreply, stop_done(st, sid)}
   def handle_info({:root_handler, kind, ask, ans}, st), do: {:noreply, apply_root_handler(st, kind, ask, ans)}
   def handle_info(:beat, st), do: {:noreply, mirror_base(timed("tick beat", "timer", fn -> beat_locks(st, true) end))}
 
@@ -1198,8 +1201,10 @@ defmodule Polianka.Edge.Runtime do
             st = update(st, sid, %{"completing" => nil, "stopped_by" => nil})
             publish(st, s, "session.reopened", reject_nil(%{"actor" => c["actor"] || "human", "via" => c["via"], "prev_status" => s["status"], "with_message" => text != nil}))
             st = session_delta(st, s, "↺ #{s["name"] || sid} reopened")
-            {r, st} = do_resume(sid, st.sessions[sid], st)
-            if text do
+            # a stop still running off the runtime: the message goes out with the resume (stop_done/2), not to the old process
+            stopping = st.sessions[sid]["stopping"] == true
+            {r, st} = do_resume(sid, st.sessions[sid], st, if(stopping, do: List.wrap(text), else: []))
+            if text != nil and not stopping do
               m = mod(st)
               deadline = System.monotonic_time(:millisecond) + (st.o[:reopen_wait_ms] || 120_000)
               run(st, fn -> wait_up(m, sid, st.o[:restart_poll_ms] || 200, deadline) && m.send_message(sid, text) end)
@@ -1385,6 +1390,16 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp do_resume(sid, s0, st, extra \\ []) do
+    if st.sessions[sid]["stopping"] == true do
+      # its stop still runs off the runtime (finalize_stop): resume once stop_done/2 says it is done
+      held = st.sessions[sid]["resume_pending"] || []
+      {ok(%{"session" => sid, "pending" => true}), update(st, sid, %{"resume_pending" => held ++ extra})}
+    else
+      start_resume(sid, s0, st, extra)
+    end
+  end
+
+  defp start_resume(sid, s0, st, extra) do
     # H3: messages held by an earlier failed launch go first, once
     {held, s0} = take_held(s0)
     extra = held ++ extra
@@ -1534,7 +1549,28 @@ defmodule Polianka.Edge.Runtime do
   # a session that never ran a turn gets its task card again on restart (TS children.ts retryStart / resume)
   def kickoff?(s), do: s["first_turn_at"] in [nil, ""] and (s["cost_usd"] || 0) == 0 and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""]
 
-  defp busy?(st, sid), do: match?(%{status: s} when s in [:working, :waiting_ask, :connecting], safe_info(mod(st), sid))
+  # a session that does not answer within 250 ms counts as busy: its stop waits for the turn end (wait_idle)
+  # instead of holding the runtime for the 5 s default
+  defp busy?(st, sid) do
+    case info_within(mod(st), sid, 250) do
+      :timeout -> true
+      %{status: s} -> s in [:working, :waiting_ask, :connecting]
+      _ -> false
+    end
+  end
+
+  defp info_within(m, id, ms) do
+    if Code.ensure_loaded?(m) and function_exported?(m, :info, 2) do
+      try do
+        m.info(id, ms)
+      catch
+        :exit, {:timeout, _} -> :timeout
+        _, _ -> nil
+      end
+    else
+      safe_info(m, id)
+    end
+  end
 
   defp descendants(st, sid) do
     kids = for {_, s} <- st.sessions, s["parent"] == sid, do: s
@@ -1556,21 +1592,43 @@ defmodule Polianka.Edge.Runtime do
   # the stop + registry side of a kill or completion
   defp finalize_stop(st, op, s, comp, reason) do
     sid = s["id"]
-    stop_fun(st.o).(sid)
     {status, type, p} =
       if op == "kill",
         do: {"killed", "session.stopped", %{"reason" => reason || "killed"}},
         else: {"completed", "session.completed", Map.take(comp, ~w(outcome parent_completed))}
-    st = update(st, sid, %{"status" => status, "completing" => nil})
+    st = update(st, sid, %{"status" => status, "completing" => nil, "stopping" => true})
     # quiet: core already recorded the lifecycle event (hub_kill / hub_session on core)
     if comp["quiet"] != true, do: publish(st, s, type, p)
     st = if op == "kill", do: st,
            else: session_delta(st, s, "✔ #{s["name"] || sid} complete" <> if(is_binary(comp["outcome"]) and comp["outcome"] != "", do: ": " <> String.slice(comp["outcome"], 0, 300), else: ""))
-    clean_tmp_after(st, s, op)
     # the session's watches end with it (unless registered with on_owner_end: keep)
     topic = s["topic"]
     run(st, fn -> if hub = Hosts.watches(topic), do: Polianka.Watches.owner_ended(hub, sid, status) end)
+    # the stop (terminate writes the session to disk) and the tmp cleanup run off this process; stop_done/2 follows
+    me = self()
+    stop = stop_fun(st.o)
+    run(st, fn ->
+      try do
+        stop.(sid)
+        clean_tmp_after(st, s, op)
+      after
+        send(me, {:stop_done, sid})
+      end
+    end)
     {status, st}
+  end
+
+  # the stop of a killed or completed session is done: a resume (or reopen) that waited for it runs now
+  defp stop_done(st, sid) do
+    case st.sessions[sid] do
+      %{"resume_pending" => extra} when is_list(extra) ->
+        st = update(st, sid, %{"stopping" => nil, "resume_pending" => nil})
+        {_, st} = do_resume(sid, st.sessions[sid], st, extra)
+        st
+
+      _ ->
+        update(st, sid, %{"stopping" => nil})
+    end
   end
 
   defp finalize_pending(st, sid) do

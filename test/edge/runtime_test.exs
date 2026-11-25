@@ -662,6 +662,39 @@ defmodule Polianka.Edge.RuntimeTest do
     assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "nope"})
   end
 
+  # a slow stop (terminate writes the session to disk) must not hold the runtime: the ✔ answer and the
+  # sidebar update come back at once, the stop finishes after
+  test "complete answers at once while a slow stop runs off the runtime", c do
+    me = self()
+    {_, rt} = start(c, stop: fn id -> Process.sleep(1_500); send(me, {:stop, id}); :ok end)
+    Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    Process.sleep(20)
+
+    {us, reply} = :timer.tc(fn -> Runtime.handle(rt, %{"op" => "complete_session", "node" => "s1", "args" => %{"outcome" => "ok"}}) end)
+    assert %{"status" => "completed"} = reply
+    assert us < 300_000, "complete took #{div(us, 1000)} ms"
+    assert_receive {:pub, "s1", "t1", %{"type" => "session.completed"}}, 300
+    assert_receive {:stop, "s1"}, 3_000
+  end
+
+  # a reopen that lands while the stop still runs resumes the session once the stop is done
+  test "reopen during a slow stop resumes after the stop finishes", c do
+    me = self()
+    {_, rt} = start(c, stop: fn id -> Process.sleep(800); send(me, {:stop, id}); :ok end)
+    Runtime.handle(rt, spawn_cmd("s1", %{"spawn" => nil}))
+    assert_receive {:start, _}
+    Process.sleep(20)
+
+    assert %{"status" => "completed"} = Runtime.handle(rt, %{"op" => "complete_session", "node" => "s1", "args" => %{"outcome" => "ok"}})
+    assert %{"accepted" => true, "reopened" => true} = Runtime.handle(rt, %{"op" => "reopen_session", "node" => "s1"})
+    assert_receive {:stop, "s1"}, 3_000
+    assert_receive {:start, o}, 3_000
+    assert o[:id] == "s1"
+    assert_receive {:pub, "s1", "t1", %{"type" => "session.resumed"}}
+    assert %{"s1" => %{"status" => "live"}} = Runtime.sessions(rt)
+  end
+
   test "R9: session_delta and ledger_delta reach the manager's next prompt as hidden notes", c do
     {_, rt} = start(c)
     Runtime.handle(rt, spawn_cmd("m1", %{"role" => "manager", "name" => "mgr", "spawn" => nil}))
