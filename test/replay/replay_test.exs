@@ -45,6 +45,19 @@ defmodule Polianka.ReplayTest do
     assert Enum.take(Enum.frequencies(bad), 5) == [], "unreadable event shapes: #{inspect(Enum.frequencies(bad))}"
   end
 
+  test "every stored event parses into its struct (upcast included)" do
+    {n, bad} =
+      Enum.reduce(rows("events.scrubbed.jsonl"), {0, []}, fn row, {n, bad} ->
+        case Event.parse(%{"type" => row["type"], "payload" => row["payload"], "v" => row["v"]}) do
+          {:ok, _} -> {n + 1, bad}
+          {:error, r} -> {n + 1, [{row["type"], r} | bad]}
+        end
+      end)
+
+    assert n > 0
+    assert Enum.take(Enum.frequencies(bad), 5) == [], "unparseable events: #{inspect(Enum.frequencies(bad))}"
+  end
+
   test "ledger entries (events and stored entities) read through the ledger parsers" do
     events =
       rows("events.scrubbed.jsonl")

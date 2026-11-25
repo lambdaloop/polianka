@@ -3,7 +3,8 @@ defmodule Polianka.Counters do
   Counts of fallbacks and crashes that would otherwise pass silently.
 
   A fallback site calls `fallback(site, reason)` (or `crash/2`). That emits
-  `[:polianka, :fallback]` or `[:polianka, :crash]` telemetry. A handler attached
+  `[:polianka, :fallback]` or `[:polianka, :crash]` telemetry (`[:polianka, :parse, :error]` with `kind` and `key`
+  from `Polianka.Boundary.Parse` is counted as kind `:parse_error`, site `"<kind>:<key>"`). A handler attached
   on first use counts each event per site in a public ETS table, along with the
   last reason and the times of the recent ones. `Polianka.Health.report/0`
   shows the counts under `counters` and adds a warning to `warnings` (the hub
@@ -14,7 +15,7 @@ defmodule Polianka.Counters do
   """
   @tab :polianka_counters
   @handler "polianka-counters"
-  @events [[:polianka, :fallback], [:polianka, :crash]]
+  @events [[:polianka, :fallback], [:polianka, :crash], [:polianka, :parse, :error]]
   @keep 200
 
   @doc "A silent fallback was taken at `site`; `reason` is anything inspectable."
@@ -30,6 +31,9 @@ defmodule Polianka.Counters do
   end
 
   @doc "Telemetry handler: count the event."
+  def handle([:polianka, :parse, :error], _m, %{kind: kind, key: key}, _cfg),
+    do: handle([:polianka, :parse_error], %{}, %{site: "#{kind}:#{key}", reason: key}, nil)
+
   def handle([:polianka, kind], _m, %{site: site} = meta, _cfg) do
     now = System.os_time(:second)
     key = {kind, site}
