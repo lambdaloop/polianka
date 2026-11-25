@@ -176,7 +176,7 @@ defmodule PoliankaWeb.Read.PagesB do
 
   defp evals_root, do: Path.join(Application.get_env(:polianka, :data_dir, Path.expand("var/data")), "evals")
 
-  @doc "Uploaded eval runs (PUT /ext/evals), newest run id first per topic. `[%{topic, run_id, feature, meta, metrics}]`."
+  @doc "Uploaded eval runs (PUT /api/evals), newest run id first per topic. `[%{topic, run_id, feature, meta, metrics}]`."
   def evals(topic \\ nil) do
     root = evals_root()
 

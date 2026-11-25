@@ -26,14 +26,14 @@ Polianka.Supervisor (rest_for_one 3/60)
 │ │ ├ EventStore            core.db single writer, lease, group commit, segments, backups
 │ │ ├ EventStore.BlobMirror blobs → backup fs every 10 min
 │ │ ├ EventStore.Watch      5 s probe; /health "wedged"
-│ │ ├ Core.Bus (rest_for_one 10/60): PubSub, ToolHandler, ExportView, Rollback, Search, Capture
+│ │ ├ Core.Bus (rest_for_one 10/60): PubSub, ToolHandler, ExportView, Search, Capture
 │ │ ├ EdgeLink.Core         single writer for edge events/commands, dedupe by (edge, seq)
 │ │ ├ Topics DynSup → Topic.Server per topic (projection, commands, ext /ws/ext conn or native routing)
 │ │ ├ Topic.Warmer          starts topic servers at boot (progress in /health)
 │ │ └ PoliankaWeb.Supervisor → Endpoint (LiveView, /ws/ext, /ws/edge, /api, /blob)
 │ └ Edge.Supervisor (one_for_one 5/60)
 │   ├ Egress.Supervisor     per-session CONNECT proxies (network-off sessions)
-│   ├ Edge.Runtime          sessions registry, roots, per-topic hosts, adopt, respec, sweeps
+│   ├ Edge.Runtime          sessions registry, roots, per-topic hosts, respec, sweeps
 │   ├ EdgeLink.Client       outbox in edge.db, runs core commands in a worker
 │   ├ Worktrees, BuildSlots spare worktree pools, warm build dirs + sccache
 │   ├ Broker                one-shot approved runs outside the sandbox
@@ -58,9 +58,6 @@ Restart budgets keep crashes local: a session parks as `errored` after repeated 
   - Versioned, with an upcaster chain (`Protocol.Upcast`). Payload schemas come from `priv/protocol/schemas` (`mix polianka.gen`).
   - Projections are pure reducers ported from the Python hub (`Polianka.Projection`).
   - Topic.Server folds its topic's events and checkpoints. Other writers' appends are announced on `store:events`, and followers catch up from the store after any gap.
-- **Rollback:**
-  - `Polianka.Rollback` keeps a hub.db-compatible event copy.
-  - `scripts/rollback_to_ts.py` and `bin/cutover --back` rebuild a TS hub.db from it.
 
 ## 4. Sessions and jcode (§5)
 
@@ -74,9 +71,9 @@ Restart budgets keep crashes local: a session parks as `errored` after repeated 
 - **Recovery:** after a relaunch it reads a bounded tail via peek_session. A binary swap happens only when the session is quiet and the daemon has no children.
 - **Hub events:** session output becomes durable link events (user, text_done, tool_done, turn summary) and then hub events (`turn.ended`, `turn.error`, cost, transcript entries) via `EdgeLink.Native`.
 - **Hosting:**
-  - Adopted topics: the manager keeps its TS root home and jcode session.
+  - Topics imported before the TS retirement: the manager keeps its old home and jcode session (`legacy_home_layout` in Edge.Runtime).
   - Native topics: workers get their own home `<mgr home>/sessions/polianka/<sid>/jcode/home` and their own daemon.
-  - pi: only pi → jcode resume (`Pi.Switch`, `Pi.Sync.import_pi_delta`); pi children become paused jcode children.
+  - pi: import only. `mix polianka.import_pi --folder DIR --topic NAME` (`Pi.Switch`, `Pi.Sync.import_pi_delta`); pi children become paused jcode children.
 
 ## 5. Tools
 
@@ -110,14 +107,7 @@ Approvals:
 
 ## 8. Hosts and topics
 
-- **TS-hosted topic** (TS root over `/ws/ext`) → `Polianka.Adopt.to_elixir(folder, slug)` between turns:
-  1. Waits for idle.
-  2. The root steps aside (USR2) or stops.
-  3. The manager and its children are adopted.
-  4. A native topic.hello is published.
-
-  Rollback is `Adopt.to_ts`. All topics except universal-rodent are adopted.
-- **New topics:** `polianka topic open` and `bin/pjcode` (jcode `/topic` uses it) create native topics or attach to Elixir-hosted ones, with a picker when no slug is given.
+- **New topics:** `polianka topic open` and `bin/pjcode` (jcode `/topic` uses it) create native topics or attach to existing ones, with a picker when no slug is given.
 - **Root.Server** wakes the manager: reports, done, failed turns (with an auto-resume hold), action outcomes, watch wakes and manager lines, coalesced over 60 s.
 
 ## 9. Operating

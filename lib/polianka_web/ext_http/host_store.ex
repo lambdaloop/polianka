@@ -6,7 +6,7 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
   TS migration). A row here for an alias overrides every hub.db token of that alias, so a rotated
   or revoked alias stops working everywhere.
 
-  `check/2` is the auth for every `/ext/*` HTTP route; `HostAuth.check/2` should delegate here too
+  `check/2` is the auth for every host-token HTTP route; `HostAuth.check/2` should delegate here too
   (see the glue diff) so `/ws/ext` honours pairing and revoke.
   """
   alias Polianka.Topic.HostAuth

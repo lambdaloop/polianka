@@ -13,7 +13,7 @@ PE=${PE_MAIN:-/groups/karashchuk/home/karashchukl/projects/pi/polianka-elixir}
 CMD="${1:?up|down|status}"; RUN="${2:?run dir}"
 case "$RUN" in /*) ;; *) RUN="$PWD/$RUN" ;; esac
 JCODE=$(readlink -f "$HOME/.local/bin/jcode")
-mkdir -p "$RUN/data/edge/home" "$RUN/tmp" "$RUN/backups" "$RUN/rollback" "$RUN/jcode-home"
+mkdir -p "$RUN/data/edge/home" "$RUN/tmp" "$RUN/backups" "$RUN/jcode-home"
 chmod 700 "$RUN/data"
 
 llm_port() { cat "$RUN/tmp/llm.port" 2>/dev/null; }
@@ -55,7 +55,7 @@ EOF
         PE_ROOT="$PE" JCODE_HOME="$RUN/jcode-home" JCODE_TEST_SESSION=1 \
         POLIANKA_ROLE=core,edge POLIANKA_DATA="$RUN/data" POLIANKA_PORT="$PORT" POLIANKA_BIND=127.0.0.1 \
         POLIANKA_EDGE=loadtest POLIANKA_JCODE_BIN="$JCODE" POLIANKA_BACKUP_DIR="$RUN/backups" \
-        POLIANKA_BLOB_MIRROR=0 POLIANKA_ROLLBACK_DB="$RUN/rollback/hub-events.db" \
+        POLIANKA_BLOB_MIRROR=0 \
         "ELIXIR_ERL_OPTIONS=${LT_ERL:-+SDio 64}" \
         LT_RUN="$RUN" POLIANKA_CACHE="$RUN/cache" POLIANKA_EXPORT="$RUN/export" \
         ${LT_RESTART:+LT_RESTART=$LT_RESTART} ${LT_SHIM:+LD_PRELOAD=$LT_SHIM} ${LT_SHIM_PREFIX:+LT_SHIM_PREFIX=$LT_SHIM_PREFIX} ${LT_SHIM_CTL:+LT_SHIM_CTL=$LT_SHIM_CTL} \

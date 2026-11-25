@@ -19,20 +19,16 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Health.Alive => "writes <data_dir>/last_alive; state is a path and an interval",
     Polianka.Edge.Runtime => "opens runtime.db, starts the edge tree; state :o holds only atoms/MFA (audited)",
     Polianka.Session.Server => "gen_statem with ports/budget registry; Data holds no funs (audited)",
-    Polianka.Store => "sqlite spike store, no funs in state",
-    Polianka.Rollback => "sqlite file; state is conn/flags only",
     Polianka.Worktrees.Repo => "runs git; queued serial jobs are closures (documented exception, short-lived)",
     Polianka.Worktrees.Dirty => "named ETS table; state %{running: %{}}",
     Polianka.Jcode.Conn => "registers with Session.Budget; state is sock/buf/ints",
     Polianka.Jcode.LaunchGate => "boot-slot semaphore; state is counts, pids, monitor refs and a queue of {ref, from}, no funs",
     Polianka.Edge.Runtime.JobsFeed => "starts Polianka.Jobs; passes &HostDeps.emit/4 (external)",
     Polianka.Search => "opens search.db and subscribes; state holds no funs",
-    Polianka.Core.LinkListener => "listens on TCP and creates a named ETS table",
     Polianka.Core.ToolHandler => "replays the event store; only fun is &EventStore.checkpoint_get/2 (external)",
     PoliankaWeb.Presence => "web tree; default ping is a local capture: see var/hlsafe-glue.diff",
     PoliankaWeb.SessionLive.LiveText => "named ETS table; state holds no funs",
     Polianka.GitLock => "registered singleton name; state maps only",
-    Polianka.Edge.Link => "connects TCP and starts an interval timer; state holds no funs",
     PoliankaWeb.PageCache => "named ETS table @cache and a PubSub subscription; state is vsn and dirty maps only",
     PoliankaWeb.PageWarmer => "warm-up work runs in Task.Supervisor children; state holds only the overview task pid",
     Polianka.EdgeLink.Client => "opens edge sqlite and connects; :command_handler is &Runtime.handle/1 (external)",
@@ -84,12 +80,10 @@ defmodule Polianka.HotLoad.StateShapeTest do
 
   test "typical init states hold no local funs" do
     cases = [
-      {Polianka.Admission, []},
       {Polianka.Broker, [data_dir: tmp("broker")]},
       {Polianka.Broker, Polianka.Broker.Glue.broker_opts(data_dir: tmp("broker2"))},
       {Polianka.Session.Budget, [id: "s1"]},
       {Polianka.ExportView, [dir: tmp("export"), subscribe: false]},
-      {Polianka.Keeper, {Supervisor.child_spec({Agent, fn -> :ok end}, []) |> Map.put(:start, {Agent, :start_link, [Map, :new, []]}), []}},
       {Polianka.BuildSlots.Pool, [root: tmp("slots"), k: 2]},
       {Polianka.EventStore.Watch, []},
       {Polianka.EventStore.BlobMirror, [src: tmp("bsrc"), dst: tmp("bdst")]},
@@ -112,16 +106,14 @@ defmodule Polianka.HotLoad.StateShapeTest do
   end
 
   test "struct state code_change fills fields added since the old code" do
-    old = %{__struct__: Polianka.Keeper, spec: nil, pid: nil, mref: nil, started_at: nil}
-    assert {:ok, %Polianka.Keeper{fails: 0, base: 500}} = Polianka.Keeper.code_change(1, old, [])
     old = Map.delete(struct(Polianka.Root.Server.State), :export_t)
     assert {:ok, %Polianka.Root.Server.State{export_t: nil}} = Polianka.Root.Server.code_change(2, old, [])
   end
 
   # known pre-existing failure: PageCache and PageWarmer lack an audit row (fails alone)
   test "every long-lived process in lib/ is checked or a documented exception" do
-    checked = MapSet.new([Polianka.Admission, Polianka.Broker, Polianka.Session.Budget, Polianka.ExportView,
-      Polianka.Keeper, Polianka.BuildSlots.Pool, Polianka.EventStore.Watch, Polianka.EventStore.BlobMirror,
+    checked = MapSet.new([Polianka.Broker, Polianka.Session.Budget, Polianka.ExportView,
+      Polianka.BuildSlots.Pool, Polianka.EventStore.Watch, Polianka.EventStore.BlobMirror,
       Polianka.Root.DevRepo, Polianka.Jobs, Polianka.Actions.Server,
       Polianka.Root.Server, Polianka.Watches.Watch, Polianka.Watches.Hub])
 
