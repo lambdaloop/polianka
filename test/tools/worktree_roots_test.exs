@@ -17,7 +17,7 @@ defmodule Polianka.Tools.WorktreeRootsTest do
       if prev, do: Application.put_env(:polianka, :data_dir, prev), else: Application.delete_env(:polianka, :data_dir)
       File.rm_rf(base)
     end)
-    ctx = Ctx.build("s1", "t_roots", repo, "build", wt_root: root, emit: fn _, _, _, _ -> :ok end)
+    ctx = Ctx.build("s1", "t_roots", repo, "build", wt_root: root, budget_ms: 120_000, emit: fn _, _, _, _ -> :ok end)
     {:ok, ctx: ctx, sib: sib, base: base}
   end
 
@@ -42,7 +42,7 @@ defmodule Polianka.Tools.WorktreeRootsTest do
     assert t =~ "created at #{wt} (repo #{sib})"
     refute File.exists?(Path.join([ctx.wt_root, "dev", "worktrees", "s1"]))
     # another topic's roots do not count
-    ctx2 = Ctx.build("s2", "t_other", ctx.cwd, "build", wt_root: ctx.wt_root, emit: fn _, _, _, _ -> :ok end)
+    ctx2 = Ctx.build("s2", "t_other", ctx.cwd, "build", wt_root: ctx.wt_root, budget_ms: 120_000, emit: fn _, _, _, _ -> :ok end)
     assert {:error, e2} = Tools.call(ctx2, "hub_worktree", %{"op" => "create", "name" => "s2", "repo" => sib})
     assert e2 =~ "bad_repo"
   end
