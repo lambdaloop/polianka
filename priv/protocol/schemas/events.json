@@ -177,6 +177,68 @@
       ],
       "additionalProperties": true
     },
+    "CommandCreatedPayload": {
+      "type": "object",
+      "properties": {
+        "cmd_id": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string"
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "actor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "cmd_id",
+        "op"
+      ],
+      "additionalProperties": true
+    },
+    "CommandResultPayload": {
+      "type": "object",
+      "properties": {
+        "cmd_id": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "cmd_id",
+        "state"
+      ],
+      "additionalProperties": true
+    },
     "CommandExpiredPayload": {
       "type": "object",
       "properties": {
@@ -3389,6 +3451,16 @@
       "class": "infra",
       "takeaway_required": false,
       "payload": "ReplayGapPayload"
+    },
+    "command.created": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "CommandCreatedPayload"
+    },
+    "command.result": {
+      "class": "control",
+      "takeaway_required": false,
+      "payload": "CommandResultPayload"
     },
     "command.expired": {
       "class": "control",

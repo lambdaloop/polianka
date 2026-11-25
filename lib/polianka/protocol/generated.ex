@@ -2,7 +2,7 @@
 defmodule Polianka.Protocol.Generated do
   @moduledoc false
   def proto_version, do: 2
-  def schema_hash, do: "94866598f036d5b7"
+  def schema_hash, do: "ddcc51b6012a655a"
 
   def events do
     %{
@@ -34,9 +34,19 @@ defmodule Polianka.Protocol.Generated do
         takeaway_required: true
       },
       "build.gate" => %{class: "control", payload: "BuildGatePayload", takeaway_required: true},
+      "command.created" => %{
+        class: "control",
+        payload: "CommandCreatedPayload",
+        takeaway_required: false
+      },
       "command.expired" => %{
         class: "control",
         payload: "CommandExpiredPayload",
+        takeaway_required: false
+      },
+      "command.result" => %{
+        class: "control",
+        payload: "CommandResultPayload",
         takeaway_required: false
       },
       "control.applied" => %{
@@ -389,7 +399,9 @@ defmodule Polianka.Protocol.Generated do
       "CmdReqFrame",
       "CmdResFrame",
       "CmdResultFrame",
+      "CommandCreatedPayload",
       "CommandExpiredPayload",
+      "CommandResultPayload",
       "CompleteSessionArgs",
       "ControlAppliedPayload",
       "ControlUpdateFrame",

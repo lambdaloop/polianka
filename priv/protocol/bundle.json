@@ -804,6 +804,28 @@
       "required": ["t","id","ok"],
       "type": "object"
     },
+    "CommandCreatedPayload": {
+      "additionalProperties": true,
+      "properties": {
+        "actor": {
+          "type": ["string","null"]
+        },
+        "cmd_id": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string"
+        },
+        "target": {
+          "type": ["string","null"]
+        },
+        "via": {
+          "type": ["string","null"]
+        }
+      },
+      "required": ["cmd_id","op"],
+      "type": "object"
+    },
     "CommandExpiredPayload": {
       "additionalProperties": true,
       "properties": {
@@ -818,6 +840,25 @@
         }
       },
       "required": ["cmd","op"],
+      "type": "object"
+    },
+    "CommandResultPayload": {
+      "additionalProperties": true,
+      "properties": {
+        "cmd_id": {
+          "type": "string"
+        },
+        "node": {
+          "type": ["string","null"]
+        },
+        "reason": {
+          "type": ["string","null"]
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": ["cmd_id","state"],
       "type": "object"
     },
     "CompleteSessionArgs": {
@@ -4870,9 +4911,19 @@
       "payload": "BuildGatePayload",
       "takeaway_required": true
     },
+    "command.created": {
+      "class": "control",
+      "payload": "CommandCreatedPayload",
+      "takeaway_required": false
+    },
     "command.expired": {
       "class": "control",
       "payload": "CommandExpiredPayload",
+      "takeaway_required": false
+    },
+    "command.result": {
+      "class": "control",
+      "payload": "CommandResultPayload",
       "takeaway_required": false
     },
     "control.applied": {
