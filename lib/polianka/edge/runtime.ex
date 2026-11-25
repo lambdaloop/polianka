@@ -1123,7 +1123,8 @@ defmodule Polianka.Edge.Runtime do
     dry = get_in(c, ["args", "dry_run"]) != false and c["dry_run"] != false
     case st[:builds] do
       nil ->
-        {ok(%{"dry_run" => dry, "probed" => false, "sessions" => [], "note" => "no build probe yet; try again in 30 s"}), st}
+        # no snapshot yet (just after a reload or start): probe now instead of waiting for the next tick
+        {ok(%{"dry_run" => dry, "probed" => false, "sessions" => [], "note" => "no build probe yet, probing now; ask again in a few seconds"}), builds_watch(st)}
 
       %{current: cur, rows: rows} when dry ->
         {ok(%{"dry_run" => true, "probed" => true, "current" => cur, "as_of" => st[:builds_at], "sessions" => rows}), st}

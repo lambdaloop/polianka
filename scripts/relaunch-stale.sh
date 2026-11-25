@@ -22,6 +22,11 @@ end
 :ok
 EOF
 )
-OUT=$(bash "$HERE/rehearsal/rpc.sh" "$EXPR")
+# right after a reload the node has no probe yet: the first call starts it, ask again until it is done (about 60 s)
+for _ in $(seq 1 12); do
+  OUT=$(bash "$HERE/rehearsal/rpc.sh" "$EXPR")
+  case "$OUT" in *"probed=false"*) sleep 5 ;; *) break ;; esac
+done
 echo "$OUT"
+case "$OUT" in *"probed=false"*) echo "ERROR: no build probe after 60 s" ; exit 1 ;; esac
 case "$OUT" in *"ERROR: "*) exit 1 ;; esac
