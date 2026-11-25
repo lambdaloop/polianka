@@ -18,14 +18,18 @@ defmodule Polianka.Core.ToolHandler.PerTopicTest do
     n = System.unique_integer([:positive])
     :persistent_term.put({__MODULE__, :ta}, "tp_a#{n}")
     :persistent_term.put({__MODULE__, :tb}, "tp_b#{n}")
-    unless Process.whereis(Polianka.Topics), do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+    unless Process.whereis(Polianka.Topics),
+      do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     unless Process.whereis(Indexes), do: start_supervised!(Indexes)
-    start_supervised!({EventStore, path: Path.join(dir, "core.db"), name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
+    opts = [path: Path.join(dir, "core.db"), name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off]
+    start_supervised!({EventStore, opts})
 
     prev = Application.get_env(:polianka, Polianka.Topic)
-    Application.put_env(:polianka, Polianka.Topic, store: EventStore, store_name: @store, projection: Polianka.Projection, blobs: Polianka.Blobs)
-    core = :"edge_core_#{System.unique_integer([:positive])}"
+    topic_cfg = [store: EventStore, store_name: @store, projection: Polianka.Projection, blobs: Polianka.Blobs]
+    Application.put_env(:polianka, Polianka.Topic, topic_cfg)
+    core = :edge_core_per_topic
     {:ok, _} = Core.start_link(name: core, store: @store)
     Application.put_env(:polianka, :edge_core, core)
     Application.put_env(:polianka, :resume_ack_ms, 300)
@@ -35,7 +39,9 @@ defmodule Polianka.Core.ToolHandler.PerTopicTest do
       :persistent_term.erase({Polianka.Flags, :tools_per_topic})
       Application.delete_env(:polianka, :edge_core)
       Application.delete_env(:polianka, :resume_ack_ms)
-      if prev, do: Application.put_env(:polianka, Polianka.Topic, prev), else: Application.delete_env(:polianka, Polianka.Topic)
+      if prev,
+        do: Application.put_env(:polianka, Polianka.Topic, prev),
+        else: Application.delete_env(:polianka, Polianka.Topic)
     end)
 
     for {t, r} <- [{ta(), @ra}, {tb(), @rb}] do
