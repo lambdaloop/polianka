@@ -42,7 +42,7 @@ defmodule PoliankaWeb.SessionLive.Components do
               :failed -> "not sent"
               :unconfirmed -> "not confirmed"
               :delivered -> "delivered"
-              :queued -> if(g(@e, :mode) == :follow_up, do: "queued · waits for the turn to end", else: "queued · delivered at the next step or when the turn ends")
+              :queued -> if(g(@e, :mode) == :follow_up, do: "queued · waits for the turn to end", else: "queued · waiting for the agent's tool call to finish")
               :restarting -> "queued · session restarting"
               _ -> "sending…"
             end}</time></div>{Md.html(@text)}<span :if={g(@e, :state) in [:failed, :unconfirmed]} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
@@ -172,7 +172,7 @@ defmodule PoliankaWeb.SessionLive.Components do
         cls: cond do
           err -> "err"
           res -> "ok"
-          true -> "call"
+          true -> "running"
         end,
         name: name,
         key: Notes.tool_key(name, args, g(assigns.tool, :args_summary) || assigns.text),
@@ -188,7 +188,7 @@ defmodule PoliankaWeb.SessionLive.Components do
             "err" -> "✕"
             "ok" -> "✓"
             _ -> "›"
-          end}</span><span :if={!@pop} class="tname">{@name}</span><span :if={!@pop} class="targs">{@key}</span><span :if={@pop} class="tpop" data-pop={@pop} title="Open the card"><span class="tname">{@name}</span><span class="targs">{@key}</span><span class="tpop-ic" aria-hidden="true">↗</span></span><span :if={@outc} class={"tout#{if String.starts_with?(@outc, "✕"), do: " terr"}"} title={@outc}>→ {@outc}</span><span class="tlive"></span><span class="sr-only">{if @res, do: "done", else: "call"}</span></summary>
+          end}</span><span :if={!@pop} class="tname">{@name}</span><span :if={!@pop} class="targs">{@key}</span><span :if={@pop} class="tpop" data-pop={@pop} title="Open the card"><span class="tname">{@name}</span><span class="targs">{@key}</span><span class="tpop-ic" aria-hidden="true">↗</span></span><span :if={@outc} class={"tout#{if String.starts_with?(@outc, "✕"), do: " terr"}"} title={@outc}>→ {@outc}</span><span :if={!@res} class="tlive" id={"#{@id}-live"} phx-hook="ToolElapsed" data-since={@ts} phx-update="ignore"></span><span class="sr-only">{if @res, do: "done", else: "running"}</span></summary>
       <div :if={@argv} class="targv">
         <%= case @argv do %>
           <% {:md, t} -> %><div class="tmsg md" data-tc-md>{Md.html(t)}</div><pre class="tcall" data-tc-src hidden>{t}</pre><div class="tcfoot"><button type="button" class="tcbtn" data-tc-raw aria-pressed="false">Raw</button></div>

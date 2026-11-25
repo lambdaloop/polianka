@@ -372,13 +372,35 @@ defmodule PoliankaWeb.SessionLive do
     |> load_cmds()
   end
 
-  # hub rows 90/103: the session's queued/sent commands under the composer, each resendable
+  # hub rows 90/103: the session's queued/sent commands (the composer's queue), plus the command of each
+  # pending message in any status: a message the edge accepted leaves the queue at once, and its bubble
+  # still needs that row to read "queued" rather than "not confirmed"
   defp load_cmds(socket) do
-    case Data.read(:commands, [socket.assigns.nid]) do
-      {:ok, cs} when is_list(cs) -> assign(socket, cmds: cs)
-      _ -> socket
+    nid = socket.assigns.nid
+
+    case Data.read(:commands, [nid]) do
+      {:ok, cs} when is_list(cs) ->
+        keys = pending_keys(socket)
+
+        mine =
+          case keys != [] && Data.read(:commands, [nid, [status: ["all"], ids: keys]]) do
+            {:ok, xs} when is_list(xs) -> xs
+            _ -> []
+          end
+
+        assign(socket, cmds: Enum.uniq_by(cs ++ mine, & &1["id"]))
+
+      _ ->
+        socket
     end
   end
+
+  defp pending_keys(socket) do
+    (socket.assigns[:pending] || []) |> Enum.flat_map(&[&1[:cid], &1.idem]) |> Enum.filter(&is_binary/1) |> Enum.uniq()
+  end
+
+  # the composer's queue lists only commands still open at the hub; no Resend there, a second send would deliver twice
+  defp open_cmds(cmds), do: Enum.filter(cmds || [], &(&1["status"] in ["queued", "sent"]))
 
   defp apply_page(socket, res, keep \\ nil) do
     case res do
@@ -710,7 +732,9 @@ defmodule PoliankaWeb.SessionLive do
       %{"delivered" => %{"how" => "restarting"}} -> :restarting
       %{"delivered" => %{"how" => "queued"}} -> :queued
       %{"delivered" => %{}} -> :delivered
-      # the edge took it but the session or the runtime was busy: it waits there, never lost
+      # the edge accepted it (ok) and jcode has not injected it yet: it waits in the session's queue, never lost
+      %{"status" => "ok"} -> :queued
+      %{"queued" => true} -> :queued
       %{"data" => %{"queued" => true}} -> :queued
       _ -> :sending
     end
@@ -1335,10 +1359,9 @@ defmodule PoliankaWeb.SessionLive do
             <p :if={assigns[:live_stalled]} class="tiny muted stall" role="status">⚠ No new text for a while: the stream may have stalled (it resumes or reloads on its own).</p>
           </div>
           <div id={"pending-#{@nid}"} class="pending" role="status" aria-live="polite"></div>
-          <ul :if={(assigns[:cmds] || []) != []} id={"cmdq-#{@nid}"} class="cmdq tiny muted" aria-label="Command queue">
-            <li :for={c <- @cmds} id={"cmd-#{c["id"]}"} class={"cmd-#{c["status"]}"}>
+          <ul :if={open_cmds(@cmds) != []} id={"cmdq-#{@nid}"} class="cmdq tiny muted" aria-label="Command queue">
+            <li :for={c <- open_cmds(@cmds)} id={"cmd-#{c["id"]}"} class={"cmd-#{c["status"]}"}>
               <span class="chip">{c["op"]}</span> <span>{c["status"]}</span>
-              <button type="button" class="btn ghost small" phx-click="cmd_resend" phx-value-cid={c["id"]}>Resend</button>
             </li>
           </ul>
           <div :if={!@root and @asks != []} id={"asks-#{@nid}"} class="needs node-needs">
