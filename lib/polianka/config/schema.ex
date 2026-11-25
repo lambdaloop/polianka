@@ -195,7 +195,10 @@ defmodule Polianka.Config.Schema do
     key(:worktree_spares_cap, :int, 8, :limits, [:global, :user], "worktree spares cap"),
     key(:data_dir, :path, fn -> Path.expand("var/data") end, :paths, [:global, :user], "root of the node's data (core.db, backups, settings)"),
     key(:backup_dir, :path, fn -> Path.join(Polianka.Config.get(:data_dir), "backups") end, :paths, [:global, :user], "backups root"),
-    key(:segments_dir, :path, fn -> Path.join(Polianka.Config.get(:backup_dir), "segments") end, :paths, [:global, :user], "backup segments")
+    key(:segments_dir, :path, fn -> Path.join(Polianka.Config.get(:backup_dir), "segments") end, :paths, [:global, :user], "backup segments"),
+    key(:janitor_tmp_days, :int, 7, :limits, [:global, :user], "var/tmp entries older than this many days are deleted"),
+    key(:janitor_log_days, :int, 7, :limits, [:global, :user], "var/log and var/parity entries older than this many days are deleted"),
+    key(:janitor_keep_releases, :int, 10, :limits, [:global, :user], "release dirs kept under var/releases")
     ]
   end
 

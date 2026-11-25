@@ -38,7 +38,7 @@ defmodule Polianka.EdgeLink.Client do
 
   @defaults [coalesce_ms: 50, coalesce_bytes: 4096, lag_rows: 5_000, cap: 100_000, window: 2_000, batch: 200,
              ping_ms: 2_000, dead_ms: 10_000, backoff_ms: 500, backoff_max_ms: 15_000, connect_timeout: 5_000,
-             ack_retention_ms: 86_400_000, prune_ms: 60_000]
+             ack_retention_ms: 3_600_000, prune_ms: 60_000]
   @vsn 1
   @page_bytes 4 * 1_048_576
 

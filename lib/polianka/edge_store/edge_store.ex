@@ -24,6 +24,13 @@ defmodule Polianka.EdgeStore do
           "CREATE TABLE IF NOT EXISTS tool_outbox (req_id TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL)"
         ],
         do: Sql.exec!(db, s)
+    # Incremental auto-vacuum so pruned rows give disk back. A file made before this
+    # (mode 0) is converted once by a VACUUM.
+    {:ok, av} = Sql.one(db, "PRAGMA auto_vacuum")
+    if av != 2 do
+      Sql.exec!(db, "PRAGMA auto_vacuum=INCREMENTAL")
+      Sql.exec!(db, "VACUUM")
+    end
     # acked_at (ms): acked rows are kept for a retention window (review S9) so a core restored
     # from an older backup (welcome.ack below our ack) can be re-sent what it lost.
     {:ok, cols} = Sql.all(db, "PRAGMA table_info(outbox)")
@@ -120,7 +127,9 @@ defmodule Polianka.EdgeStore do
   def prune(db, before_ms) do
     safe(fn ->
       ok!(Sql.all(db, "DELETE FROM outbox WHERE acked_at IS NOT NULL AND acked_at < ?1", [before_ms]))
-      ok!(Sql.one(db, "SELECT changes()"))
+      n = ok!(Sql.one(db, "SELECT changes()"))
+      if n > 0, do: ok!(Sql.all(db, "PRAGMA incremental_vacuum"))
+      n
     end)
   end
 

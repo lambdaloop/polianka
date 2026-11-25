@@ -38,6 +38,7 @@ defmodule Polianka.Core.Supervisor do
       Polianka.EdgeLink.Core,
       {DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one, max_restarts: 100, max_seconds: 10},
       warmer(),
+      Polianka.Janitor,
       %{
         id: PoliankaWeb.Supervisor,
         type: :supervisor,
