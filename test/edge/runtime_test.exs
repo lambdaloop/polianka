@@ -22,6 +22,17 @@ defmodule Polianka.Edge.RuntimeTest do
     defp note(m), do: (send(:persistent_term.get({__MODULE__, :test}), {:fake, m}); :ok)
   end
 
+  defmodule IdSession do
+    @moduledoc false
+    # FakeSession that also reports the options of send_message/3 (cmd_id)
+    defdelegate info(id), to: FakeSession
+    def send_message(id, text), do: FakeSession.send_message(id, text)
+    def send_message(id, text, opts), do: send(:persistent_term.get({FakeSession, :test}), {:fake3, id, text, opts}) && :ok
+    def note_human(id, text), do: FakeSession.note_human(id, text)
+    def request(id, body), do: FakeSession.request(id, body)
+    def steer(id, text, opts), do: send(:persistent_term.get({FakeSession, :test}), {:fake3, id, text, opts}) && :ok
+  end
+
   defmodule GoneSession do
     @moduledoc false
     # a session process that died: every call exits
@@ -1225,6 +1236,25 @@ defmodule Polianka.Edge.RuntimeTest do
       Runtime.handle(rt, %{"op" => "set_autonomy", "session" => "h1", "args" => %{"node" => "h1", "level" => nil}})
       assert_receive {:fake, {:send_message, "h1", "child done"}}
       assert %{"accepted" => false} = Runtime.handle(rt, %{"op" => "set_autonomy", "args" => %{"node" => "h1", "level" => "x"}})
+    end
+
+    @tag :known_gap
+    test "G5 a held delivery is flushed with a command id", c do
+      {_, rt} = start(c, session: IdSession)
+      Runtime.handle(rt, spawn_cmd("h5"))
+      Runtime.handle(rt, %{"op" => "set_autonomy", "session" => "h5", "args" => %{"node" => "h5", "level" => "hold"}})
+      assert :delivered = GenServer.call(rt, {:host_wake, "h5", "child done"})
+      Runtime.handle(rt, %{"op" => "set_autonomy", "session" => "h5", "args" => %{"node" => "h5", "level" => nil}})
+      assert_receive {:fake3, "h5", "child done", opts}
+      assert is_binary(opts[:cmd_id])
+    end
+
+    @tag :known_gap
+    test "G8 a plain agent message command publishes input.delivered with its cmd_id", c do
+      {_, rt} = start(c, session: IdSession)
+      Runtime.handle(rt, spawn_cmd("h8"))
+      Runtime.handle(rt, %{"op" => "rpc", "session" => "h8", "actor" => "agent", "cmd_id" => "msg:k8", "rpc" => %{"type" => "steer", "message" => "hello"}})
+      assert_receive {:pub, "h8", "t1", %{"type" => "input.delivered", "payload" => %{"cmd_id" => "msg:k8"}}}, 2_000
     end
 
     test "human abort while working sets stopped_by; human prompt clears it and flushes", c do
