@@ -799,7 +799,7 @@ defmodule Polianka.Topic.Server do
     Polianka.Bg.start("topic #{st.topic} native command #{c["id"]}", fn ->
       f =
         try do
-          case sender.(edge, c["id"], frame) do
+          case attempt(st.topic, c, frame, fn -> sender.(edge, c["id"], frame) end) do
             {:ok, r} when is_map(r) -> %{"ok" => r["accepted"] != false, "error" => r["error"], "data" => r}
             {:ok, r} -> %{"ok" => true, "data" => r}
             # the edge has the command (durably) but has not answered yet: a message is queued there and
@@ -818,6 +818,27 @@ defmodule Polianka.Topic.Server do
     end)
 
     :ok
+  end
+
+  # :command_log on = transient errors are retried (Commands.Retry policy); a message that timed out stays
+  # "queued at the edge" (it holds the command durably), so only other errors are retried
+  defp attempt(topic, c, frame, send) do
+    if Polianka.Commands.Dispatch.enabled?(topic) do
+      one = fn _n ->
+        case send.() do
+          {:error, "timeout"} = e -> if Polianka.Edge.Runtime.message_cmd?(frame), do: {:ok, %{"accepted" => true, "queued" => true, "detail" => "queued: the edge has not confirmed yet, it applies the message in order"}}, else: e
+          other -> other
+        end
+      end
+
+      case Polianka.Commands.Dispatch.run(c, one) do
+        {:ok, r, _} -> {:ok, r}
+        {:error, :dead, e, n} -> {:error, "dead after #{n} attempts: #{to_string_err(e)}"}
+        {:error, :expired, e, _} -> {:error, "expired: #{to_string_err(e)}"}
+      end
+    else
+      send.()
+    end
   end
 
   defp to_string_err(e) when is_binary(e), do: e
