@@ -1186,7 +1186,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       {:ok, :recorded}
     else
       # actor "agent": a session's message is never Lili's input (no input.received, no naming relay)
-      cmd = %{"op" => "rpc", "session" => sid, "topic" => ctx.topic, "actor" => "agent", "from" => ctx[:session_id],
+      cmd = %{"op" => "rpc", "session" => sid, "topic" => ctx.topic, "actor" => "agent", "from" => ctx[:session_id], "cmd_id" => "msg:" <> ctx.key,
               "rpc" => %{"type" => as, "message" => msg}}
       # durable on core and delivered once; a message waits up to a day for an offline host
       case command(host, "msg:" <> ctx.key, cmd) do

@@ -6,7 +6,6 @@ defmodule Polianka.Contract.CommandGapsTest do
   """
   use ExUnit.Case, async: false
   @moduletag :contract
-  @moduletag :known_gap
   @moduletag :tmp_dir
 
   alias Polianka.Topic
@@ -72,6 +71,7 @@ defmodule Polianka.Contract.CommandGapsTest do
     assert got["delivered"]
   end
 
+  @tag :known_gap
   test "G4 a native command still in flight when the topic server restarts is sent again" do
     %{topic: t, manager: m} = create("g4 #{System.unique_integer([:positive])}")
     {:ok, c} = Topic.command(t, msg_cmd(m, "once more"))
@@ -84,6 +84,7 @@ defmodule Polianka.Contract.CommandGapsTest do
     assert id == c["id"]
   end
 
+  @tag :known_gap
   test "G6 a message command that timed out in the runtime mailbox names why it waits and until when" do
     reply = Polianka.Edge.Runtime.timed_out(self(), %{"op" => "rpc", "session" => "s1", "rpc" => %{"type" => "prompt", "message" => "hi"}})
     assert reply["waiting"]["reason"] && reply["waiting"]["until"]

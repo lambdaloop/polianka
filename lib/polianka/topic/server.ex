@@ -718,6 +718,7 @@ defmodule Polianka.Topic.Server do
 
       fresh ->
         st = Enum.reduce(fresh, st, &fold/2) |> tap(fn _ -> Polianka.Latency.mark(:fold, fresh) end)
+        st = mark_delivered(st, fresh)
         st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
         broadcast(st, fresh) |> tap(fn _ -> Polianka.Latency.mark(:pubsub, fresh) end)
         wake_delegated(st, fresh)
@@ -780,7 +781,7 @@ defmodule Polianka.Topic.Server do
     me = self()
     sender = (Polianka.Config.get(:native_command_sender) || &__MODULE__.native_command/3)
 
-    frame = %{"op" => c["op"], "node" => c["node"], "topic" => st.topic, "args" => c["args"], "actor" => c["actor"]}
+    frame = %{"op" => c["op"], "node" => c["node"], "topic" => st.topic, "args" => c["args"], "actor" => c["actor"], "cmd_id" => c["id"]}
     # a native rewrite (request_review -> spawn) carries extra top-level edge fields in "wire"
     frame = if is_map(c["wire"]), do: Map.merge(frame, c["wire"]), else: frame
 
