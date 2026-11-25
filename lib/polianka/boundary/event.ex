@@ -32,6 +32,7 @@ defmodule Polianka.Boundary.Event do
         end
       end)
 
+    if bad != [], do: Polianka.Counters.fallback(:boundary_event_dropped, Enum.uniq(bad))
     if bad != [], do: Logger.warning("dropped #{length(bad)} unreadable event(s): #{inspect(Enum.uniq(bad))}")
     Enum.reverse(ok)
   end
