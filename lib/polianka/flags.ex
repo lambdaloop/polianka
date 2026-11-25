@@ -30,6 +30,8 @@ defmodule Polianka.Flags do
     command_log: %{default: false, owner_step: "06", remove_by: ~D[2027-02-28]},
     # :message_status on = bubbles read their state from the message_status projection (Polianka.Bubble)
     message_status: %{default: false, owner_step: "07", remove_by: ~D[2027-01-31]},
+    # :topic_edge on = a topic's commands run in its own Edge.TopicEdge serializer (step 10)
+    topic_edge: %{default: false, owner_step: "10", remove_by: ~D[2027-03-31]},
     access_record: %{default: false, owner_step: "13", remove_by: ~D[2027-01-31]}
   ]
 
