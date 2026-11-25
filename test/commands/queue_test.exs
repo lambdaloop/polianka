@@ -6,7 +6,10 @@ defmodule Polianka.Commands.QueueTest do
 
   setup do
     unless Process.whereis(Polianka.Commands.QueueSup),
-      do: start_supervised!({DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one})
+      do:
+        start_supervised!(
+          {DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one}
+        )
 
     {:ok, topic: "q-#{System.unique_integer([:positive])}"}
   end
@@ -54,7 +57,7 @@ defmodule Polianka.Commands.QueueTest do
     refute_receive {:try, "bad", _}, 200
   end
 
-  test "a permanent error is dead at once" , %{topic: t} do
+  test "a permanent error is dead at once", %{topic: t} do
     Queue.submit(t, item("p", "s1"))
     assert_receive {:try, "p", pid}
     send(pid, {:ans, {:error, "no such session"}})
@@ -101,12 +104,26 @@ defmodule Polianka.Commands.QueueTest do
     assert f["error"] =~ "expired"
   end
 
-  property "no command stays open: every submitted command ends with exactly one result", %{topic: t} do
-    check all plan <- list_of(member_of([:ok, :perm, :flaky, :old]), min_length: 1, max_length: 5), max_runs: 12 do
-      ids = for {k, i} <- Enum.with_index(plan), do: {"#{t}-#{i}-#{System.unique_integer([:positive])}", k, "s#{rem(i, 2)}"}
+  property "no command stays open: every submitted command ends with exactly one result", %{
+    topic: t
+  } do
+    check all(
+            plan <- list_of(member_of([:ok, :perm, :flaky, :old]), min_length: 1, max_length: 5),
+            max_runs: 12
+          ) do
+      ids =
+        for {k, i} <- Enum.with_index(plan),
+            do: {"#{t}-#{i}-#{System.unique_integer([:positive])}", k, "s#{rem(i, 2)}"}
 
       for {id, k, node} <- ids do
-        extra = if k == :old, do: %{"created_at" => DateTime.utc_now() |> DateTime.add(-25 * 3600) |> DateTime.to_iso8601()}, else: %{}
+        extra =
+          if k == :old,
+            do: %{
+              "created_at" =>
+                DateTime.utc_now() |> DateTime.add(-25 * 3600) |> DateTime.to_iso8601()
+            },
+            else: %{}
+
         Queue.submit(t, item(id, node, extra))
       end
 
@@ -142,5 +159,105 @@ defmodule Polianka.Commands.QueueTest do
     after
       6_000 -> flunk("commands still open: #{open}")
     end
+  end
+
+  property "with random failures and queue restarts no command stays open", %{topic: t} do
+    check all(
+            plan <- list_of(member_of([:ok, :perm, :flaky]), min_length: 2, max_length: 5),
+            kill_after <- integer(0..2),
+            max_runs: 8
+          ) do
+      ids =
+        for {k, i} <- Enum.with_index(plan),
+            do: {"r#{t}-#{i}-#{System.unique_integer([:positive])}", k, "s#{rem(i, 2)}"}
+
+      submit_all = fn -> for {id, _, node} <- ids, do: Queue.submit(t, item(id, node)) end
+      submit_all.()
+      for _ <- Enum.take([1, 2], kill_after), do: kill_queue(t)
+      # the topic server hands over every id it still holds open, as resume_open does
+      submit_all.()
+
+      answer = fn _id, k, n ->
+        case {k, n} do
+          {:perm, _} -> {:error, "refused"}
+          {:flaky, 1} -> {:error, :busy}
+          _ -> {:ok, %{}}
+        end
+      end
+
+      serve_until_quiet(ids, answer, %{}, MapSet.new())
+      assert Queue.snapshot(t) == []
+    end
+  end
+
+  defp kill_queue(t) do
+    if pid = Queue.whereis(t) do
+      ref = Process.monitor(pid)
+      Process.exit(pid, :kill)
+      receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
+    end
+  end
+
+  # every id must report at least once (a killed queue may report twice, a restart redelivers)
+  defp serve_until_quiet(ids, answer, tries, done) do
+    if MapSet.size(done) == length(ids) do
+      :ok
+    else
+      receive do
+        {:try, id, pid} ->
+          {_, k, _} = List.keyfind(ids, id, 0)
+          n = Map.get(tries, id, 0) + 1
+          send(pid, {:ans, answer.(id, k, n)})
+          serve_until_quiet(ids, answer, Map.put(tries, id, n), done)
+
+        {:"$gen_cast", {:cmd_result, nil, %{"id" => id}}} ->
+          serve_until_quiet(ids, answer, tries, MapSet.put(done, id))
+      after
+        6_000 ->
+          flunk(
+            "commands still open: #{inspect(Enum.map(ids, &elem(&1, 0)) -- MapSet.to_list(done))}"
+          )
+      end
+    end
+  end
+
+  test "submit without the queue supervisor reports :no_supervisor", %{topic: t} do
+    sup = Process.whereis(Polianka.Commands.QueueSup)
+    Process.unregister(Polianka.Commands.QueueSup)
+    on_exit(fn -> Process.register(sup, Polianka.Commands.QueueSup) end)
+    assert Queue.submit(t, item("x", "s1")) == :no_supervisor
+    assert Queue.snapshot(t) == []
+  end
+
+  @tag :latency
+  test "30 sessions x 5 commands settle with p99 under 500 ms", %{topic: t} do
+    me = self()
+    t0 = System.monotonic_time(:microsecond)
+
+    for s <- 1..30, c <- 1..5 do
+      id = "L#{s}-#{c}"
+      i = item(id, "s#{s}") |> Map.put(:send, fn -> {:ok, %{"accepted" => true}} end)
+      Queue.submit(t, i)
+    end
+
+    lat =
+      for _ <- 1..150 do
+        receive do
+          {:"$gen_cast", {:cmd_result, nil, %{"id" => "L" <> _}}} ->
+            (System.monotonic_time(:microsecond) - t0) / 1000
+        after
+          5_000 -> flunk("load run did not finish")
+        end
+      end
+
+    _ = me
+    sorted = Enum.sort(lat)
+    p = fn q -> Enum.at(sorted, min(149, trunc(150 * q))) |> Float.round(2) end
+
+    IO.puts(
+      "command queue 30x5: p50 #{p.(0.5)} p95 #{p.(0.95)} p99 #{p.(0.99)} ms (submit to result)"
+    )
+
+    assert p.(0.99) < 500
   end
 end
