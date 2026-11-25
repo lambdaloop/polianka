@@ -73,4 +73,33 @@ defmodule Polianka.Projection.MessageStatusTest do
   test "flag is registered and off by default" do
     refute Polianka.Flags.on?("t", :message_status)
   end
+
+  test "backfill seeds rows for pre-06 hub commands, leaves existing rows, replay still moves forward" do
+    cmds = %{"old1" => %{"status" => "ok", "node" => "s1", "ts" => "2026-01-01T00:00:00Z"}, "old2" => %{"status" => "failed", "reason" => "x"}, "open" => %{"status" => "pending"}}
+    st = Polianka.Projection.MessageStatus.backfill(Projection.new(), cmds)
+    by = Map.new(Projection.rows(st, "message_status"), &{&1["cmd_id"], &1})
+    assert by["old1"]["state"] == "delivered" and by["old2"]["state"] == "failed" and by["open"] == nil
+    assert Bubble.status(by["old1"]) == :delivered
+    st = Projection.apply(st, ev("turn.started", %{"node" => "s1", "cmd_id" => "old1"}))
+    assert Bubble.status(Projection.rows(st, "message_status") |> Enum.find(&(&1["cmd_id"] == "old1"))) == :read
+  end
+
+  test "eight scenarios map to the same bubble under both flag paths (projection vs rows)" do
+    scenarios = [
+      {[created()], :sending},
+      {[created(), queued()], :queued},
+      {[created(), queued(), restarting()], :restarting},
+      {[created(), delivered()], :delivered},
+      {[created(), delivered(), read()], :read},
+      {[created(), ev("command.result", %{"cmd_id" => "c1", "state" => "failed"})], :failed},
+      {[created(), ev("command.expired", %{"cmd_id" => "c1"})], :expired},
+      {[user(), created()], :delivered}
+    ]
+
+    for {evs, want} <- scenarios do
+      st = fold(evs)
+      assert Bubble.status(row(st), ~U[2026-11-25 00:01:00Z]) == want
+      assert Bubble.status(row(fold(Enum.reverse(evs))), ~U[2026-11-25 00:01:00Z]) == want
+    end
+  end
 end

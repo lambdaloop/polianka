@@ -19,6 +19,23 @@ defmodule Polianka.Commands.Parity do
     %{checked: map_size(commands), diffs: diffs}
   end
 
+  @bubble %{"ok" => ~w(delivered read), "error" => ~w(failed), "failed" => ~w(failed), "expired" => ~w(expired)}
+
+  @doc "Shadow check of the bubble state: `message_status` rows against the hub command statuses."
+  @spec report(:bubble, map(), map()) :: %{checked: non_neg_integer(), diffs: [map()]}
+  def report(:bubble, proj, commands) do
+    rows = Map.new(Projection.rows(proj, "message_status"), &{&1["cmd_id"], &1})
+    diffs = for {id, c} <- commands, diff = bubble_diff(id, c, rows[id]), do: diff
+    %{checked: map_size(commands), diffs: diffs}
+  end
+
+  defp bubble_diff(id, _c, nil), do: %{"id" => id, "why" => "bubble missing"}
+
+  defp bubble_diff(id, c, row) do
+    ok = @bubble[c["status"]]
+    if ok in [nil, []] or row["state"] in ok, do: nil, else: %{"id" => id, "why" => "bubble", "hub" => c["status"], "projection" => row["state"]}
+  end
+
   defp diff(id, _c, nil), do: %{"id" => id, "why" => "missing in projection"}
 
   defp diff(id, c, row) do
@@ -42,6 +59,8 @@ defmodule Polianka.Commands.Parity do
     open = Map.filter(st.commands, fn {_, c} -> c["status"] in ["ok", "error", "failed", "expired"] end)
     r = report(st.proj, open)
     if r.diffs != [], do: log(st.topic, r)
+    b = report(:bubble, st.proj, open)
+    if b.diffs != [], do: log(st.topic, b)
     Stuck.note(st.topic, Stuck.summarize(st.proj))
     if map_size(st.commands) > map_size(open), do: arm()
     :ok

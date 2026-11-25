@@ -16,6 +16,26 @@ defmodule Polianka.Projection.MessageStatus do
   def table, do: @table
   def rank(state), do: Map.get(@states, state, 0)
 
+  @hub %{"ok" => {"delivered", 20}, "error" => {"failed", 40}, "failed" => {"failed", 40}, "expired" => {"expired", 50}}
+
+  @doc """
+  Seed rows for commands that predate the log events (hub_command entities from before step 06), so the
+  flag-on reader does not show them as `sending`. Existing rows are left alone; replayed events still
+  move rows forward by rank.
+  """
+  def backfill(st, commands) do
+    Enum.reduce(commands, st, fn {id, c}, acc ->
+      with {state, rank} <- Map.get(@hub, c["status"]), nil <- Db.get(acc, @table, id) do
+        ts = c["ts"] || c["at"] || c["created_at"]
+        row = %{"cmd_id" => id, "session" => c["node"] || c["target"], "topic" => c["topic"], "state" => state, "rank" => rank}
+        {acc, _} = Db.insert_ignore(acc, @table, Map.merge(row, %{"since" => ts, "reason" => c["reason"], "attempts" => 0}))
+        acc
+      else
+        _ -> acc
+      end
+    end)
+  end
+
   def command_created(st, ev) do
     p = ev["payload"]
     touch(st, ev, cid(p), {"sending", nil, 0}, p)
