@@ -2,7 +2,7 @@
 defmodule Polianka.Protocol.Generated do
   @moduledoc false
   def proto_version, do: 2
-  def schema_hash, do: "15a8a6488df354f4"
+  def schema_hash, do: "64af1a3d63cddbd5"
 
   def events do
     %{
@@ -27,6 +27,11 @@ defmodule Polianka.Protocol.Generated do
         class: "control",
         payload: "BlobAvailablePayload",
         takeaway_required: false
+      },
+      "build.changed" => %{
+        class: "infra",
+        payload: "BuildChangedPayload",
+        takeaway_required: true
       },
       "build.gate" => %{class: "control", payload: "BuildGatePayload", takeaway_required: true},
       "command.expired" => %{
@@ -325,6 +330,7 @@ defmodule Polianka.Protocol.Generated do
       "proposal_resolve" => %{q: true, d: true, h: true},
       "recovery_apply" => %{q: false, d: false, h: true},
       "relaunch_root" => %{q: false, d: false, h: true},
+      "relaunch_stale" => %{q: false, d: false, h: false},
       "reopen_session" => %{q: true, d: false, h: false},
       "request_review" => %{q: false, d: false, h: false},
       "result_update" => %{q: true, d: true, h: true},
@@ -374,6 +380,7 @@ defmodule Polianka.Protocol.Generated do
       "BlobHaveFrame",
       "BlobOfferFrame",
       "BlobWantFrame",
+      "BuildChangedPayload",
       "BuildGatePayload",
       "ByeFrame",
       "CmdError",

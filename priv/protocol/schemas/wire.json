@@ -322,6 +322,7 @@
         "studio_undo",
         "topic_settings",
         "relaunch_root",
+        "relaunch_stale",
         "revert_commit",
         "recovery_apply",
         "sandbox_ctl",
@@ -1529,6 +1530,12 @@
       "d": false,
       "h": true,
       "note": "stale-root-detect: Relaunch now (the root reloads itself onto polianka-ext-live when its turn ends)"
+    },
+    "relaunch_stale": {
+      "q": false,
+      "d": false,
+      "h": false,
+      "note": "stale-build: move every live session still on an old jcode build onto the current one once its run is idle; dry_run (default true) only lists the plan"
     }
   },
   "x-proto": 2

@@ -629,6 +629,28 @@
       "required": ["t","sha256","offset"],
       "type": "object"
     },
+    "BuildChangedPayload": {
+      "additionalProperties": true,
+      "description": "relaunch_stale: a session moved from one jcode build to the current one",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "run": {
+          "type": ["string","null"]
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "BuildGatePayload": {
       "additionalProperties": true,
       "description": "08 §2.6 / 09",
@@ -1952,7 +1974,7 @@
       "type": "object"
     },
     "Op": {
-      "enum": ["rpc","ui_response","answer_ask","presence","spawn","kill","pause","resume","claim","release","ledger","review_result","result_update","request_review","watch_ctl","intent_resolve","handoff","set_mode","explore_ctl","skill_adopt","skill_write","skill_resolve","proposal_resolve","fetch_local","transcript_pull","storage_scan","storage_delete_local","set_autonomy","pause_all","treevee_new","edit_doc","presence_ping","grant","studio_pick","studio_undo","topic_settings","relaunch_root","revert_commit","recovery_apply","sandbox_ctl","doc_get","delegate","set_access","complete_session","reopen_session","archive_session","unarchive_session","subagent_pull"],
+      "enum": ["rpc","ui_response","answer_ask","presence","spawn","kill","pause","resume","claim","release","ledger","review_result","result_update","request_review","watch_ctl","intent_resolve","handoff","set_mode","explore_ctl","skill_adopt","skill_write","skill_resolve","proposal_resolve","fetch_local","transcript_pull","storage_scan","storage_delete_local","set_autonomy","pause_all","treevee_new","edit_doc","presence_ping","grant","studio_pick","studio_undo","topic_settings","relaunch_root","relaunch_stale","revert_commit","recovery_apply","sandbox_ctl","doc_get","delegate","set_access","complete_session","reopen_session","archive_session","unarchive_session","subagent_pull"],
       "type": "string"
     },
     "PiEventFrame": {
@@ -4838,6 +4860,11 @@
       "payload": "BlobAvailablePayload",
       "takeaway_required": false
     },
+    "build.changed": {
+      "class": "infra",
+      "payload": "BuildChangedPayload",
+      "takeaway_required": true
+    },
     "build.gate": {
       "class": "control",
       "payload": "BuildGatePayload",
@@ -5242,6 +5269,12 @@
       "d": false,
       "h": true,
       "note": "stale-root-detect: Relaunch now (the root reloads itself onto polianka-ext-live when its turn ends)",
+      "q": false
+    },
+    "relaunch_stale": {
+      "d": false,
+      "h": false,
+      "note": "stale-build: move every live session still on an old jcode build onto the current one once its run is idle; dry_run (default true) only lists the plan",
       "q": false
     },
     "reopen_session": {

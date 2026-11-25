@@ -426,12 +426,19 @@ defmodule Polianka.Edge.Runtime do
     st = timed("tick root_watch", "timer", fn -> root_watch(st) end)
     st = timed("tick rehome_shared", "timer", fn -> rehome_shared(st) end)
     st = timed("tick respec_live", "timer", fn -> respec_live(st) end)
+    st = timed("tick builds_watch", "timer", fn -> builds_watch(st) end)
     {:noreply, mirror_base(st)}
   end
 
   def handle_info(:flush_sessions, st), do: {:noreply, flush_sessions(%{st | flush_ref: nil})}
   def handle_info({:root_looks, looks}, st), do: {:noreply, apply_root_looks(st, looks)}
   def handle_info({:rehome_looks, looks}, st), do: {:noreply, apply_rehome_looks(st, looks)}
+
+  # the build probe of every live session (builds_watch/1): kept for relaunch_stale's dry run and health
+  def handle_info({:builds_looks, snap}, st) do
+    Polianka.Jcode.Builds.put(snap)
+    {:noreply, st |> Map.put(:builds, snap) |> Map.put(:builds_at, System.os_time(:second)) |> Map.delete(:builds_probing)}
+  end
 
   def handle_info({:respec_done, ref}, st) do
     if Process.get(:respec_busy) == ref, do: Process.delete(:respec_busy)
@@ -1106,6 +1113,38 @@ defmodule Polianka.Edge.Runtime do
         st = Map.put(st, :mgr_relaunch, Map.delete(Map.get(st, :mgr_relaunch, %{}), topic))
         {applies, st} = relaunch_manager(st, s, "button")
         {ok(%{"topic" => topic, "session" => s["id"], "applies" => applies}), st}
+    end
+  end
+
+  # relaunch_stale: sessions still on an old jcode build move to the current one once their run is quiet.
+  # dry_run (default true) lists the plan of the last probe and changes nothing. The real run queues each
+  # stale session (restart_when_idle/2 waits; access_restart/3 relaunches it and publishes build.changed).
+  defp apply_cmd("relaunch_stale", c, st) do
+    dry = get_in(c, ["args", "dry_run"]) != false and c["dry_run"] != false
+    case st[:builds] do
+      nil ->
+        {ok(%{"dry_run" => dry, "probed" => false, "sessions" => [], "note" => "no build probe yet; try again in 30 s"}), st}
+
+      %{current: cur, rows: rows} when dry ->
+        {ok(%{"dry_run" => true, "probed" => true, "current" => cur, "as_of" => st[:builds_at], "sessions" => rows}), st}
+
+      %{current: cur, rows: rows} ->
+        {st, out} =
+          Enum.reduce(rows, {st, []}, fn row, {acc_st, acc} ->
+            sid = row["session"]
+            s = acc_st.sessions[sid]
+
+            cond do
+              row["state"] != "stale" -> {acc_st, [row | acc]}
+              s == nil or s["status"] not in @live -> {acc_st, [Map.put(row, "action", "skipped: session not live") | acc]}
+              s["access_pending_restart"] == true -> {acc_st, [Map.put(row, "action", "skipped: restart already pending") | acc]}
+              true ->
+                acc_st = update(acc_st, sid, %{"access_pending_restart" => true, "restart_reason" => "stale_build", "access_now" => nil, "access_boundary" => nil})
+                {restart_when_idle(acc_st, sid), [Map.put(row, "action", "queued") | acc]}
+            end
+          end)
+
+        {ok(%{"dry_run" => false, "probed" => true, "current" => cur, "as_of" => st[:builds_at], "sessions" => Enum.reverse(out)}), st}
     end
   end
 
@@ -1838,6 +1877,10 @@ defmodule Polianka.Edge.Runtime do
     s = st.sessions[sid]
     Logger.info("edge runtime: #{sid} access restart pending (now=#{inspect(s["access_now"])}, boundary=#{inspect(s["access_boundary"])}, api=#{boundary_api?(m)})")
     cond do
+      # a stale-build relaunch waits until its run is quiet (run_quiet?/2), never on a tool boundary
+      s["restart_reason"] == "stale_build" ->
+        build_every = st.o[:build_poll_ms] || 5_000
+        run(st, fn -> wait_quiet(st, sid, build_every); send(me, {:access_restart, sid}) end)
       s["access_boundary"] == true and boundary_api?(m) ->
         cap = st.o[:boundary_wait_ms] || 30 * 60_000
         run(st, fn ->
@@ -1915,6 +1958,14 @@ defmodule Polianka.Edge.Runtime do
       %{"access_pending_restart" => true, "status" => "starting"} when now < deadline ->
         Process.send_after(self(), {:access_restart, sid, deadline}, st.o[:restart_poll_ms] || 500)
         st
+      %{"access_pending_restart" => true, "restart_reason" => "stale_build", "status" => s0} = s when s0 in @live ->
+        if run_quiet?(st, sid) do
+          stale_restart(st, sid, s)
+        else
+          # a turn, ask, background task, child or swarm helper runs on the run: check again later
+          Process.send_after(self(), {:access_restart, sid}, st.o[:build_poll_ms] || 5_000)
+          st
+        end
       %{"access_pending_restart" => true, "status" => s0} = s when s0 in @live ->
         opts = session_opts(st, s)
         Logger.info("edge runtime: #{sid} relaunching for its access (own daemon: #{own_daemon?(st, s, opts)}, run #{opts[:run]})")
@@ -1951,7 +2002,7 @@ defmodule Polianka.Edge.Runtime do
         if s["role"] in ["manager", "root"], do: hold_actions(s["topic"], false)
         # never drop a grant notice: deliver what was held (the session queues it until it is up)
         texts = s["after_restart"] || []
-        st = update(st, sid, %{"access_pending_restart" => false, "after_restart" => []})
+        st = update(st, sid, %{"access_pending_restart" => false, "after_restart" => [], "restart_reason" => nil})
         m = mod(st)
         Enum.each(texts, fn t -> deliver(st, sid, fn -> m.send_message(sid, t) end) end)
         st
@@ -2584,6 +2635,131 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp edge_home(st), do: st.o[:home] || Path.join(st.root, "home")
+
+  # a session's jcode home without side effects (child_home/2 creates and seeds it)
+  defp home_of(st, s) do
+    mgr = if child?(s), do: adopted_manager(st, s["topic"])
+    cond do
+      s["home"] -> s["home"]
+      mgr -> child_home_path(mgr["home"], s)
+      child?(s) -> child_home_path(edge_home(st), s)
+      true -> edge_home(st)
+    end
+  end
+
+  defp swarm?(st, sid) do
+    s = st.sessions[sid]
+    Polianka.Session.Server.live_swarm?(%{home: home_of(st, s), jsid: s["jsid"]})
+  end
+
+  # a stale-build relaunch waits until no session on its run is busy, no child process runs in the run
+  # dir and no swarm helper runs: a turn, ask, background task, child or helper is never cut
+  defp run_quiet?(st, sid) do
+    case st.sessions[sid] do
+      %{} = s ->
+        dir = run_of(st, s)
+        peers = for {p, ps} <- st.sessions, ps["status"] in @live, run_of(st, ps) == dir, do: p
+        not Enum.any?(peers, &busy?(st, &1)) and Polianka.Jcode.Daemon.child_procs(dir) == [] and
+          not Enum.any?(peers, &swarm?(st, &1))
+
+      _ ->
+        true
+    end
+  end
+
+  defp wait_quiet(st, sid, every) do
+    if run_quiet?(st, sid), do: :ok, else: (Process.sleep(every); wait_quiet(st, sid, every))
+  end
+
+  # the probe of every live session's build, in a task (one at a time, every 30 s): the snapshot keeps the
+  # launched build of each session's run, its busy state and what blocks a relaunch (see Polianka.Jcode.Builds)
+  defp builds_watch(st) do
+    now = System.monotonic_time(:millisecond)
+
+    if st[:builds_probing] == nil or now - st[:builds_probing] > 30_000 do
+      me = self()
+      bin = Polianka.Jcode.Daemon.configured_bin(st.o[:jcode_bin])
+      cur = Polianka.Jcode.Daemon.bin_id(bin)
+
+      run(st, fn ->
+        probes =
+          for {sid, s} <- st.sessions, s["status"] in @live do
+            dir = run_of(st, s)
+            launched = Polianka.Jcode.Daemon.launched_bin_id(dir)
+            stale = Polianka.Jcode.Builds.classify(launched, cur) == :stale
+
+            %{id: sid, role: s["role"], run: dir, launched: launched, busy: busy?(st, sid),
+              kids: if(stale, do: length(Polianka.Jcode.Daemon.child_procs(dir)), else: 0),
+              swarm: stale and swarm?(st, sid)}
+          end
+
+        send(me, {:builds_looks, Polianka.Jcode.Builds.snapshot(probes, bin, cur)})
+      end)
+
+      Map.put(st, :builds_probing, now)
+    else
+      st
+    end
+  end
+
+  # Restart a session queued for a stale build once its run is quiet (run_quiet?/2). The reap kills everything
+  # the run's daemon hosts, so every live session of the run is stopped first, the daemon is replaced once, and
+  # each session starts again on the current build. A run that moved to the current build since the probe (up
+  # to 30 s old) is not touched: only this session's flags are released.
+  defp stale_restart(st, sid, s) do
+    opts = session_opts(st, s)
+    dir = opts[:run]
+    bin = Polianka.Jcode.Daemon.configured_bin(opts[:jcode_bin])
+
+    if (st.o[:stale_bin?] || (&Polianka.Jcode.Daemon.stale_bin?/2)).(dir, bin),
+      do: stale_relaunch_run(st, dir, bin),
+      else: stale_release(st, sid, s)
+  end
+
+  defp stale_relaunch_run(st, dir, bin) do
+    from = Polianka.Jcode.Builds.old_label(Polianka.Jcode.Daemon.launched_bin_id(dir), bin)
+    to = Polianka.Jcode.Builds.label(bin)
+    peers = for {p, ps} <- st.sessions, ps["status"] in @live, run_of(st, ps) == dir, do: p
+    Logger.info("edge runtime: #{length(peers)} session(s) relaunching onto jcode #{to} (was #{from}, run #{dir})")
+    m = mod(st)
+
+    Enum.each(peers, fn p ->
+      if function_exported?(m, :note_relaunch, 2), do: m.note_relaunch(p, "jcode was updated")
+      stop_fun(st.o).(p)
+    end)
+
+    Polianka.Jcode.Daemon.note_lost(dir, "jcode was updated")
+    (st.o[:reap] || (&Polianka.Jcode.Daemon.reap/1)).(dir)
+    Enum.reduce(peers, st, fn p, acc -> stale_start(acc, p, dir, from, to) end)
+  end
+
+  defp stale_start(st, p, dir, from, to) do
+    opts = session_opts(st, st.sessions[p])
+    texts = st.sessions[p]["after_restart"] || []
+    st = update(st, p, %{"access_pending_restart" => false, "restart_reason" => nil, "access_now" => nil, "access_boundary" => nil, "after_restart" => []})
+    s = st.sessions[p]
+    start = start_fun(st.o)
+    m = mod(st)
+    mgr? = s["role"] in ["manager", "root"]
+
+    run(st, fn ->
+      start.(with_prompt(opts, st, s))
+      Enum.each(texts, &m.send_message(p, &1))
+      if mgr?, do: hold_actions(s["topic"], false)
+    end)
+
+    publish(st, s, "build.changed", reject_nil(%{"node" => p, "from" => from, "to" => to, "run" => dir, "reason" => "stale_build"}))
+    st
+  end
+
+  defp stale_release(st, sid, s) do
+    texts = s["after_restart"] || []
+    st = update(st, sid, %{"access_pending_restart" => false, "after_restart" => [], "restart_reason" => nil, "access_now" => nil, "access_boundary" => nil})
+    m = mod(st)
+    if s["role"] in ["manager", "root"], do: hold_actions(s["topic"], false)
+    Enum.each(texts, fn t -> deliver(st, sid, fn -> m.send_message(sid, t) end) end)
+    st
+  end
 
   # a session's daemon run dir without side effects (for tmp cleanup grouping)
   defp run_of(st, s) do
