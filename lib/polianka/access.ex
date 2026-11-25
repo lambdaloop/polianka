@@ -398,7 +398,7 @@ defmodule Polianka.Access do
   appended; default `Polianka.Edge.Runtime.HostDeps.emit/4`; `false` disables). Never raises.
   """
   def announce(sid, r) when is_binary(sid) and is_map(r) do
-    case Application.get_env(:polianka, :access_announce, {Polianka.Edge.Runtime.HostDeps, :emit, []}) do
+    case Polianka.Config.get(:access_announce) do
       {m, f, a} ->
         payload = %{"node" => sid, "state" => "on", "profile" => r["profile"], "argv_sha" => r["argv_sha"],
                     "reason" => "launched", "effective_access" => r}

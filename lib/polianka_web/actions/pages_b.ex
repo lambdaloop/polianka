@@ -24,7 +24,7 @@ defmodule PoliankaWeb.Actions.PagesB do
 
   @doc "Fetch the document: `{:ok, %{\"text\", \"path\", \"base_hash\", ...}}`."
   def doc_get(nid, doc, q \\ %{}) do
-    t = Application.get_env(:polianka, :doc_fetch_timeout_ms, 15_000)
+    t = Polianka.Config.get(:doc_fetch_timeout_ms)
 
     with {:ok, args} <- doc_args(nid, doc, q),
          {:ok, d} <- run(nid, "doc_get", args, t) do
@@ -45,7 +45,7 @@ defmodule PoliankaWeb.Actions.PagesB do
 
   # app env `:pagesb_cmd` (a 4-arity fun) replaces the topic command round trip in tests
   defp run(nid, op, args, t) do
-    case Application.get_env(:polianka, :pagesb_cmd) do
+    case Polianka.Config.get(:pagesb_cmd) do
       f when is_function(f, 4) -> f.(nid, op, args, t)
       _ -> run_cmd(nid, op, args, t)
     end

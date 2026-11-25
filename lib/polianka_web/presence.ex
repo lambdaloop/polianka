@@ -28,8 +28,8 @@ defmodule PoliankaWeb.Presence do
   @impl true
   def init(opts) do
     st = %{views: %{}, last_ping: %{},
-           after_s: opts[:web_view_after_s] || Application.get_env(:polianka, :web_view_after_s, 60),
-           every_s: opts[:ping_every_s] || Application.get_env(:polianka, :ping_every_s, 60),
+           after_s: opts[:web_view_after_s] || Polianka.Config.get(:web_view_after_s),
+           every_s: opts[:ping_every_s] || Polianka.Config.get(:ping_every_s),
            ping: opts[:ping] || (&__MODULE__.ping/1), auto: Keyword.get(opts, :auto_tick, true)}
     if st.auto, do: Process.send_after(self(), :tick, @tick_ms)
     {:ok, st}

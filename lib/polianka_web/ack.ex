@@ -7,12 +7,12 @@ defmodule PoliankaWeb.Ack do
   * LiveComponents: `Ack.later(socket, :key)` after setting a transient assign; `update/2` routes
     `%{ack_clear: _}` through `Ack.clear/3`, which resets the key only if it still holds the same value.
 
-  The delay is `Application.get_env(:polianka, :ack_clear_ms, 5000)`.
+  The delay is `Polianka.Config.get(:ack_clear_ms)`.
   """
   import Phoenix.Component, only: [assign: 3]
   import Phoenix.LiveView
 
-  def ms, do: Application.get_env(:polianka, :ack_clear_ms, 5000)
+  def ms, do: Polianka.Config.get(:ack_clear_ms)
 
   def on_mount(:default, _params, _session, socket) do
     socket =

@@ -33,9 +33,9 @@ defmodule Polianka.Subcall.Jcode do
     end
   end
 
-  def home, do: Keyword.get(cfg(), :jcode_home) || Path.join([Application.get_env(:polianka, :data_dir, Path.expand("var/data")), "subcall", "jcode-home"])
+  def home, do: Keyword.get(cfg(), :jcode_home) || Path.join([Polianka.Config.get(:data_dir), "subcall", "jcode-home"])
 
-  defp cfg, do: Application.get_env(:polianka, :subcall, [])
+  defp cfg, do: Polianka.Config.get(:subcall)
 
   @doc "Transport: `call(model, context, opts)` with the `Polianka.Subcall.Http` result shape."
   def call(model, context, opts) do

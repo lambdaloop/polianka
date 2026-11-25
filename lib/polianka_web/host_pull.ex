@@ -9,7 +9,7 @@ defmodule PoliankaWeb.HostPull do
 
   @doc "Run `op` on node `nid`: `{:ok, data}` or `{:error, why}` (a short human reason)."
   def run(nid, op, args, t \\ 20_000) do
-    case Application.get_env(:polianka, :host_pull_cmd) do
+    case Polianka.Config.get(:host_pull_cmd) do
       f when is_function(f, 4) -> f.(nid, op, args, t)
       _ -> run_cmd(nid, op, args, t)
     end

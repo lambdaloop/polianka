@@ -853,7 +853,7 @@ defmodule Polianka.Topic.Server do
   defp send_native(st, c) do
     edge = st.native
     me = self()
-    sender = Application.get_env(:polianka, :native_command_sender, &__MODULE__.native_command/3)
+    sender = (Polianka.Config.get(:native_command_sender) || &__MODULE__.native_command/3)
 
     frame = %{"op" => c["op"], "node" => c["node"], "topic" => st.topic, "args" => c["args"], "actor" => c["actor"]}
     # a native rewrite (request_review -> spawn) carries extra top-level edge fields in "wire"
@@ -946,7 +946,7 @@ defmodule Polianka.Topic.Server do
   defp native_up?(nil), do: false
 
   defp native_up?(edge) do
-    case Polianka.EdgeLink.Core.edges(Application.get_env(:polianka, :edge_core, Polianka.EdgeLink.Core)) do
+    case Polianka.EdgeLink.Core.edges((Polianka.Config.get(:edge_core) || Polianka.EdgeLink.Core)) do
       %{^edge => %{up: true}} -> true
       _ -> false
     end
@@ -1142,7 +1142,7 @@ defmodule Polianka.Topic.Server do
   end
 
   defp start_audit(st, cmd, {folder, ask, ans}) do
-    audit = Application.get_env(:polianka, :audit_module, Polianka.Root.Audit)
+    audit = Polianka.Config.get(:audit_module)
     t = Task.Supervisor.async_nolink(Polianka.Tasks, audit, :on_answer, [folder, ask, ans])
     Map.update(st, :audit_tasks, %{t.ref => cmd}, &Map.put(&1, t.ref, cmd))
   end
@@ -1223,7 +1223,7 @@ defmodule Polianka.Topic.Server do
   # R43/X10: a turn end or a human ledger write marks dev/ dirty; the repo's debouncer commits later and reports back
   # (TS root.ts devTouch: "turn end" -> reason auto, ledger writes -> reason ledger, node null)
   defp dev_touch(st, fresh) do
-    with true <- Map.get(st, :native) != nil and Application.get_env(:polianka, :dev_autocommit, true),
+    with true <- Map.get(st, :native) != nil and Polianka.Config.get(:dev_autocommit),
          {reason, node} <- dev_trigger(fresh),
          f when is_binary(f) <- topic_folder(st),
          true <- File.dir?(Path.join(f, "dev")) do

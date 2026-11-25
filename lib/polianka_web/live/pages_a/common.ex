@@ -49,5 +49,5 @@ defmodule PoliankaWeb.PagesA.Common do
   def err({:bad_arg, m}), do: m
   def err(e), do: Pages.format_err(e)
 
-  def actions, do: Application.get_env(:polianka, :pages_a_actions, PoliankaWeb.Actions.PagesA)
+  def actions, do: Polianka.Config.get(:pages_a_actions)
 end

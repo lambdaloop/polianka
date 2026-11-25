@@ -149,7 +149,7 @@ defmodule Polianka.EdgeLink.Client do
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
-    o = Keyword.merge(@defaults, Application.get_env(:polianka, __MODULE__, [])) |> Keyword.merge(opts)
+    o = Keyword.merge(@defaults, Polianka.Config.module_opts(__MODULE__)) |> Keyword.merge(opts)
     db = EdgeStore.open(Keyword.fetch!(o, :db))
     acked = EdgeStore.kv_get(db, "acked") || 0
     st = %{

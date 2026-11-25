@@ -775,7 +775,7 @@ defmodule PoliankaWeb.SessionLive do
     end
   end
 
-  defp pend_ms, do: Application.get_env(:polianka, :pend_confirm_ms, 8_000)
+  defp pend_ms, do: Polianka.Config.get(:pend_confirm_ms)
 
   defp pend_state(p), do: Map.get(p, :state, :sending)
 
@@ -1190,7 +1190,7 @@ defmodule PoliankaWeb.SessionLive do
     end
   end
 
-  defp stall_ms, do: Application.get_env(:polianka, :live_stall_ms, @stall_ms)
+  defp stall_ms, do: (Polianka.Config.get(:live_stall_ms) || @stall_ms)
 
   # reconnect / open mid-turn: the text so far comes back in one chunk (H3, 130)
   defp live_replay(socket) do
@@ -1225,7 +1225,7 @@ defmodule PoliankaWeb.SessionLive do
   # Own events come in bursts (a turn emits dozens). The first one refreshes at once; the rest of the
   # burst is coalesced into one trailing refresh per ev_ms() (app env :session_ev_ms, 0 disables). The asks/cards read (several table copies)
   # only runs when the burst had an event that can change them.
-  defp ev_ms, do: Application.get_env(:polianka, :session_ev_ms, 300)
+  defp ev_ms, do: Polianka.Config.get(:session_ev_ms)
 
   defp own_refresh(socket, fl) do
     cond do

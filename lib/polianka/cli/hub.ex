@@ -42,7 +42,7 @@ defmodule Polianka.CLI.Hub do
 
   @doc "Runs one verb. Returns `{:print, text}` or `{:error, text, exit_code}`."
   def run(argv, cwd, api \\ nil) do
-    api = api || Application.get_env(:polianka, :cli_hub, __MODULE__)
+    api = api || (Polianka.Config.get(:cli_hub) || __MODULE__)
     {flags, pos} = parse(argv)
     verb = List.first(pos)
 

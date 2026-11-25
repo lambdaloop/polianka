@@ -14,11 +14,11 @@ defmodule Polianka.Sandbox.Session do
   """
 
   @doc "True when sessions are sandboxed (`config :polianka, :sandbox`)."
-  def enabled?, do: Application.get_env(:polianka, :sandbox, false) == true
+  def enabled?, do: Polianka.Config.get(:sandbox) == true
 
   @doc "Landlock wrapper path or nil."
   def polianka_exec do
-    case Application.get_env(:polianka, :polianka_exec) do
+    case Polianka.Config.get(:polianka_exec) do
       false -> nil
       nil ->
         p = Application.app_dir(:polianka, "priv/bin/polianka-exec")
@@ -48,12 +48,12 @@ defmodule Polianka.Sandbox.Session do
     base = %{
       session: o[:id], access: acc, repo: o[:repo] || cwd, cwd: cwd,
       private_tmp: Path.join(o.run, "tmp"), home: user_home, user_home: user_home,
-      config_dir: o[:config_dir] || Application.get_env(:polianka, :sandbox_config_dir) || Path.join(user_home, ".config/polianka"),
+      config_dir: o[:config_dir] || Polianka.Config.get(:sandbox_config_dir) || Path.join(user_home, ".config/polianka"),
       host_rw: Enum.uniq(Enum.reject([o[:home], o.run], &is_nil/1)),
       git_repos: o[:git_repos] || [],
       landlock: Map.get_lazy(o, :landlock, &polianka_exec/0)
     }
-    base = if b = Application.get_env(:polianka, :bwrap), do: Map.put(base, :bwrap, b), else: base
+    base = if b = Polianka.Config.get(:bwrap), do: Map.put(base, :bwrap, b), else: base
     Map.merge(base, net(acc, o))
   end
 
@@ -66,7 +66,7 @@ defmodule Polianka.Sandbox.Session do
   true`. A missing role counts as a child (fail closed).
   """
   def none_allowed?(role),
-    do: to_string(role) in ["manager", "root"] or Application.get_env(:polianka, :allow_sandbox_none, false) == true
+    do: to_string(role) in ["manager", "root"] or Polianka.Config.get(:allow_sandbox_none) == true
 
   @doc """
   The session's own folders, writable whatever its access (TS parity): `dev/sessions/<name>`
@@ -105,7 +105,7 @@ defmodule Polianka.Sandbox.Session do
   """
   def net(acc, o) do
     off = acc["network"] in [false, "off"]
-    egress = Map.get(o, :egress, Application.get_env(:polianka, :egress, false))
+    egress = Map.get(o, :egress, Polianka.Config.get(:egress))
     mod = Polianka.Egress
     if off and egress == true and Code.ensure_loaded?(mod) and function_exported?(mod, :sandbox_args, 2) do
       policy = acc["egress"] || %{}

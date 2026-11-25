@@ -1,12 +1,14 @@
 defmodule Mix.Tasks.Polianka.Lint do
   @shortdoc "Project lint: to_string/interpolation on ledger values, bare `rescue _`"
   @moduledoc """
-  Two checks over `lib/**/*.ex` that Credo does not ship (Credo is not a dependency):
+  Three checks over `lib/**/*.ex` that Credo does not ship (Credo is not a dependency):
 
     * `ledger_to_string`: `to_string/1`, `inspect`-less interpolation (`"\#{x}"`) or `String.Chars` on an
       expression that names a ledger value (`why`, `done_when`, `takeaway`, `notdone`). Ledger values arrive
       as strings, maps or lists, so they must go through `Polianka.Boundary.Ledger` first.
     * `bare_rescue`: a rescue clause that matches only the underscore (swallows every crash; use `Polianka.Safe.run/3`).
+
+    * `config_env`: `Application.get_env(:polianka, ...)` (or fetch/put/delete) anywhere but `lib/polianka/config.ex`.
 
   Findings are compared with `scripts/lint_baseline.txt` (`rule path count`, one per line): the task fails only on
   findings that are not in the baseline. `mix polianka.lint --update` rewrites the baseline.
@@ -95,6 +97,14 @@ defmodule Mix.Tasks.Polianka.Lint do
   # a rescue block with an underscore-only clause
   defp check({:rescue, clauses}, path) when is_list(clauses), do: rescue_hit(clauses, path)
   defp check({{:__block__, _, [:rescue]}, clauses}, path) when is_list(clauses), do: rescue_hit(clauses, path)
+  # Application.get_env(:polianka, ...) and friends: only Polianka.Config reads the app env
+  @env_fns ~w(get_env fetch_env fetch_env! put_env delete_env get_all_env)a
+  defp check({{:., _, [{:__aliases__, _, [:Application]}, f]}, meta, [:polianka | _]}, path) when f in @env_fns do
+    if String.ends_with?(path, "lib/polianka/config.ex"),
+      do: [],
+      else: [{:config_env, path, meta[:line] || 0, "Application.#{f}(:polianka, ...) outside Polianka.Config: declare the key in Polianka.Config.Schema and use Config.get/2"}]
+  end
+
   defp check(_, _), do: []
 
   defp rescue_hit(clauses, path) do

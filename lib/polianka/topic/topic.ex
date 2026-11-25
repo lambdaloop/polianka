@@ -18,7 +18,7 @@ defmodule Polianka.Topic do
 
   @default_timeout 10_000
 
-  def config, do: Application.get_env(:polianka, __MODULE__, [])
+  def config, do: Polianka.Config.module_opts(__MODULE__)
   def store, do: Keyword.get(config(), :store, Polianka.EventStore)
   def store_name, do: Keyword.get(config(), :store_name, Polianka.EventStore)
   def projection, do: Keyword.get(config(), :projection, Polianka.Projection)

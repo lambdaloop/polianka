@@ -148,7 +148,7 @@ defmodule PoliankaWeb.SessionLive.ThinkSum do
   @doc "What a row shows now: the cached summary, else the first sentence."
   def shown(text), do: line(text) || first_sentence(text)
 
-  defp enabled?, do: Keyword.get(Application.get_env(:polianka, :subcall, []), :thinking_lines, true)
+  defp enabled?, do: Keyword.get(Polianka.Config.get(:subcall), :thinking_lines, true)
 
   # the table belongs to a small unlinked process, so it outlives the page that made it
   defp table do

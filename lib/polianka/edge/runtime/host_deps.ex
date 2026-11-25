@@ -141,7 +141,7 @@ defmodule Polianka.Edge.Runtime.HostDeps do
     :exit, _ -> {:timeout, "the session's runtime did not answer within 10 s"}
   end
 
-  def guard_config(g), do: get_in(Application.get_env(:polianka, :watch_guards) || %{}, [g])
+  def guard_config(g), do: get_in(Polianka.Config.get(:watch_guards) || %{}, [g])
 
   # ------------------------------------------------------------ helpers
 

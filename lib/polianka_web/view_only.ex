@@ -30,7 +30,7 @@ defmodule PoliankaWeb.ViewOnly do
   def read_events, do: @read_events
 
   @doc "Base URL a session uses to reach the live hub."
-  def base_url, do: Application.get_env(:polianka, :view_base_url, "http://127.0.0.1:8442")
+  def base_url, do: Polianka.Config.get(:view_base_url)
 
   @doc "Cookie name of the hub session store."
   def cookie_name, do: "_polianka_elixir"

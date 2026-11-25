@@ -70,8 +70,8 @@ defmodule Polianka.Counters do
     |> Enum.sort_by(& &1.warning)
   end
 
-  def threshold, do: Application.get_env(:polianka, :counters_threshold, 20)
-  def window_s, do: Application.get_env(:polianka, :counters_window_s, 600)
+  def threshold, do: Polianka.Config.get(:counters_threshold)
+  def window_s, do: Polianka.Config.get(:counters_window_s)
 
   def reset, do: :ets.delete_all_objects(table())
 

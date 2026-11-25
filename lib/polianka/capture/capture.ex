@@ -192,6 +192,6 @@ defmodule Polianka.Capture do
 
   defp triage_model(deps) do
     models = Keyword.get(deps, :models) || Polianka.Subcall.Models.available()
-    Polianka.Subcall.pick_triage_model(models, nil, Keyword.get(Application.get_env(:polianka, :subcall, []), :triage_model))
+    Polianka.Subcall.pick_triage_model(models, nil, Keyword.get(Polianka.Config.get(:subcall), :triage_model))
   end
 end

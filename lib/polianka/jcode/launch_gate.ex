@@ -41,7 +41,7 @@ defmodule Polianka.Jcode.LaunchGate do
 
   @impl true
   def init(opts) do
-    slots = opts[:slots] || Application.get_env(:polianka, :launch_slots, @default_slots)
+    slots = opts[:slots] || (Polianka.Config.get(:launch_slots) || @default_slots)
     {:ok, %{slots: max(slots, 1), held: %{}, q: :queue.new()}}
   end
 

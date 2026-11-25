@@ -6,8 +6,8 @@ defmodule PoliankaWeb.HubSettings do
   """
 
   def path do
-    Application.get_env(:polianka, __MODULE__, [])[:path] ||
-      Path.join(Application.get_env(:polianka, :data_dir, Path.expand("var/data")), "web_settings.json")
+    Polianka.Config.module_opts(__MODULE__)[:path] ||
+      Path.join(Polianka.Config.get(:data_dir), "web_settings.json")
   end
 
   require Logger

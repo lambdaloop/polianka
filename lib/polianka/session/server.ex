@@ -262,7 +262,7 @@ defmodule Polianka.Session.Server do
       topic: opts[:topic] || opts[:id], link: Keyword.get(opts, :link, Polianka.EdgeLink.Client),
       role: opts[:role], tool_ctx: opts[:tool_ctx], adopted: opts[:adopted] == true,
       sandbox: sandbox_input(opts),
-      bin_check_ms: opts[:bin_check_ms] || Application.get_env(:polianka, :jcode_bin_check_ms, 5_000)
+      bin_check_ms: opts[:bin_check_ms] || Polianka.Config.get(:jcode_bin_check_ms)
     }
     d = recover(d)
     Budget.started(d.id, self(), :server)
@@ -954,7 +954,7 @@ defmodule Polianka.Session.Server do
   # J45 (TS: "jcode build lacks session_tool_gate"): an unsandboxed session relies on the
   # per-call gate; a daemon without it would run tools unchecked. Opt-in: :require_tool_gate.
   defp tool_gate_ok(sock, info, sandboxed) do
-    if sandboxed or not Application.get_env(:polianka, :require_tool_gate, false) or "session_tool_gate" in (info.caps || []) do
+    if sandboxed or not Polianka.Config.get(:require_tool_gate) or "session_tool_gate" in (info.caps || []) do
       :ok
     else
       :gen_tcp.close(sock)
@@ -997,7 +997,7 @@ defmodule Polianka.Session.Server do
   end
 
   @doc false
-  def tool_deadline_ms, do: Application.get_env(:polianka, :tool_deadline_ms, 100_000)
+  def tool_deadline_ms, do: Polianka.Config.get(:tool_deadline_ms)
 
   # jcode's model list, asked on this session's own link: its cached catalog answers during a turn
   @doc false
@@ -1140,7 +1140,7 @@ defmodule Polianka.Session.Server do
 
   # jcode output seen within the live window: the foreign turn is still running now
   defp foreign_live?(d), do: now() - (Map.get(d, :foreign_last) || 0) < foreign_live_ms()
-  defp foreign_live_ms, do: Application.get_env(:polianka, :session_foreign_live_ms, 5_000)
+  defp foreign_live_ms, do: Polianka.Config.get(:session_foreign_live_ms)
 
   # Delivery trail of a person's message: one timestamped line per step (received, steered, queued,
   # sent, released, injected) so a slow delivery can be read from the log. Plain text is not traced.
@@ -1776,12 +1776,12 @@ defmodule Polianka.Session.Server do
   defp continue_timer(d, %{"ev" => "turn_failed"}) do
     seq = Map.get(d, :turn_seq, 0)
     if Map.get(d, :compaction_seq) == seq,
-      do: [{{:timeout, :continue}, Application.get_env(:polianka, :session_continue_ms, 8_000), seq}],
+      do: [{{:timeout, :continue}, Polianka.Config.get(:session_continue_ms), seq}],
       else: []
   end
   defp continue_timer(_d, _ev), do: []
 
-  defp stall_ms, do: Application.get_env(:polianka, :session_stall_ms, 120_000)
+  defp stall_ms, do: Polianka.Config.get(:session_stall_ms)
   defp stall_timer(:working), do: [{{:timeout, :stall}, stall_ms(), nil}]
   defp stall_timer(_), do: [{{:timeout, :stall}, :infinity, nil}]
 
@@ -1934,7 +1934,7 @@ defmodule Polianka.Session.Server do
     end
   end
 
-  defp hist_timeout_ms, do: Application.get_env(:polianka, :session_history_timeout_ms, 30_000)
+  defp hist_timeout_ms, do: Polianka.Config.get(:session_history_timeout_ms)
 
   defp safe_request(conn, req) do
     Conn.request(conn, req)
@@ -2556,12 +2556,12 @@ defmodule Polianka.Session.Server do
   def seed_cost(d, _), do: d
 
   @doc false
-  def backoff(n, base \\ Application.get_env(:polianka, :session_backoff_base_ms, 250))
+  def backoff(n, base \\ Polianka.Config.get(:session_backoff_base_ms))
   def backoff(0, _base), do: 0
   def backoff(n, base), do: min(base * Integer.pow(2, n - 1), 5_000)
   defp now, do: System.monotonic_time(:millisecond)
 
-  defp foreign_stale_ms, do: Application.get_env(:polianka, :session_foreign_stale_ms, 120_000)
+  defp foreign_stale_ms, do: Polianka.Config.get(:session_foreign_stale_ms)
   defp foreign_check(d) do
     left = foreign_stale_ms() - (now() - (Map.get(d, :foreign_last) || now()))
     {{:timeout, :foreign_stale}, max(left, 0) + 50, :check}
@@ -2636,7 +2636,7 @@ defmodule Polianka.Session.Server do
     if String.length(t) > 200, do: String.slice(t, 0, 199) <> "…", else: t
   end
 
-  defp launch_retry_ms, do: Application.get_env(:polianka, :session_launch_retry_ms, 1_500)
+  defp launch_retry_ms, do: Polianka.Config.get(:session_launch_retry_ms)
 
   @doc "Retry plan for an errored session: `{:retry, delay_ms}` or `{:stop, cause}` for a non-transient cause."
   def retry_plan(d) do
@@ -2645,7 +2645,7 @@ defmodule Polianka.Session.Server do
         n = Map.get(d, :errored_attempts, 0)
         # a transient connect failure retries quickly the first time (the old stop+restart did), then backs off
         if n == 0 and transient_connect?(d),
-          do: {:retry, Application.get_env(:polianka, :session_connect_retry_ms, 2_000)},
+          do: {:retry, Polianka.Config.get(:session_connect_retry_ms)},
           else: {:retry, errored_delay(n)}
       why -> {:stop, why}
     end
@@ -2653,8 +2653,8 @@ defmodule Polianka.Session.Server do
 
   @doc false
   # exponential backoff from :session_errored_retry_ms (30 s) to :session_errored_retry_max_ms (30 min), +-20 % jitter
-  def errored_delay(n, base \\ Application.get_env(:polianka, :session_errored_retry_ms, 30_000),
-                    cap \\ Application.get_env(:polianka, :session_errored_retry_max_ms, 1_800_000)) do
+  def errored_delay(n, base \\ Polianka.Config.get(:session_errored_retry_ms),
+                    cap \\ Polianka.Config.get(:session_errored_retry_max_ms)) do
     raw = min(base * Integer.pow(2, min(n, 20)), cap)
     min(max(round(raw * (0.8 + :rand.uniform() * 0.4)), 1), cap)
   end
@@ -2677,7 +2677,7 @@ defmodule Polianka.Session.Server do
   sandbox (it parks errored with `sandbox_required`).
   """
   def sandbox_refused?(role, sandbox) do
-    Application.get_env(:polianka, :require_child_sandbox, false) == true and sandbox in [nil, false, :none, "none"] and
+    Polianka.Config.get(:require_child_sandbox) == true and sandbox in [nil, false, :none, "none"] and
       to_string(role) not in ["manager", "root"]
   end
 

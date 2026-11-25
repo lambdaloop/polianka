@@ -17,8 +17,8 @@ defmodule Polianka.GitLock do
   use GenServer
   require Logger
 
-  def stale_s, do: Application.get_env(:polianka, :git_stale_lock_s, 60)
-  def grace_ms, do: Application.get_env(:polianka, :git_kill_grace_ms, 5_000)
+  def stale_s, do: Polianka.Config.get(:git_stale_lock_s)
+  def grace_ms, do: Polianka.Config.get(:git_kill_grace_ms)
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 

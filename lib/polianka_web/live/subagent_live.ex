@@ -12,7 +12,7 @@ defmodule PoliankaWeb.SubagentLive do
   alias PoliankaWeb.Read
 
   # tests swap the read source (topic_of/1, table/2)
-  defp src, do: Application.get_env(:polianka, :subagent_src, Read)
+  defp src, do: (Polianka.Config.get(:subagent_src) || Read)
 
   defp ps(p, s), do: if(is_map(p), do: p, else: s["params"] || %{})
 

@@ -18,13 +18,13 @@ defmodule PoliankaWeb.Uploads do
   @image_mimes ~w(image/png image/jpeg image/gif image/webp)
 
   def max_chunk, do: @max_chunk
-  def max_bytes, do: Application.get_env(:polianka, :max_upload_bytes, 200 * 1024 * 1024)
-  def store, do: Application.get_env(:polianka, :blob_store, EventStore)
+  def max_bytes, do: Polianka.Config.get(:max_upload_bytes)
+  def store, do: Polianka.Config.get(:blob_store)
   def hex?(s), do: is_binary(s) and Regex.match?(@hex, s)
 
   @doc "Partial-upload directory (beside the blobs dir unless `:upload_dir` is configured)."
   def dir do
-    case Application.get_env(:polianka, :upload_dir) do
+    case Polianka.Config.get(:upload_dir) do
       nil ->
         case EventStore.info(store()) do
           %{blobs_dir: d} -> Path.join(Path.dirname(d), "uploads")
@@ -66,7 +66,7 @@ defmodule PoliankaWeb.Uploads do
   def min_free, do: @min_free
 
   defp disk_low?(n) do
-    free = Application.get_env(:polianka, :upload_free, &Polianka.EventStore.Disk.free/1)
+    free = Polianka.Config.get(:upload_free)
     d = existing(dir())
     case free.(d) do
       {:ok, %{avail: avail}} -> avail - n < @min_free
@@ -188,7 +188,7 @@ defmodule PoliankaWeb.Uploads do
 
   @doc "`{:ok, jpeg}`: `bytes` re-encoded as a JPEG no larger than 2048 px on its longer side (first frame)."
   def jpeg(bytes) when is_binary(bytes) do
-    with exe when is_binary(exe) <- Application.get_env(:polianka, :convert_exe) || System.find_executable("convert") do
+    with exe when is_binary(exe) <- Polianka.Config.get(:convert_exe) || System.find_executable("convert") do
       tmp = Path.join(System.tmp_dir!(), "plk-img-" <> Base.url_encode64(:crypto.strong_rand_bytes(9), padding: false))
       File.write!(tmp, bytes)
 

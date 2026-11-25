@@ -26,7 +26,7 @@ defmodule Polianka.Application do
     PoliankaWeb.Read.init_cache()
     # read the login shell's PATH off the launch path, once
     Task.start(fn -> Polianka.Actions.Runner.child_path() end)
-    roles = Application.get_env(:polianka, :roles, [])
+    roles = Polianka.Config.get(:roles)
 
     role_children =
       if("core" in roles, do: [Polianka.Core.Supervisor], else: []) ++

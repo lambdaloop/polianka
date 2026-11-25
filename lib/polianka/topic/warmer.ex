@@ -44,7 +44,7 @@ defmodule Polianka.Topic.Warmer do
   """
   def done? do
     cond do
-      not Application.get_env(:polianka, :warm_topics, true) -> true
+      not Polianka.Config.get(:warm_topics) -> true
       Process.whereis(Polianka.Core.Supervisor) == nil -> true
       true -> match?(%{finished_at: f} when f != nil, state())
     end
@@ -70,7 +70,7 @@ defmodule Polianka.Topic.Warmer do
   def child_spec(_), do: %{id: __MODULE__, start: {Task, :start_link, [&run/0]}, restart: :temporary}
 
   def run(opts \\ []) do
-    opts = Keyword.merge(@defaults, Keyword.merge(Application.get_env(:polianka, __MODULE__, []), opts))
+    opts = Keyword.merge(@defaults, Keyword.merge(Polianka.Config.module_opts(__MODULE__), opts))
     put(%{started: System.system_time(:millisecond), done: 0, total: nil, finished_at: nil})
     settle(opts)
     t0 = System.monotonic_time(:millisecond)

@@ -60,7 +60,7 @@ defmodule Polianka.Broker.Glue do
     # external captures only: the broker keeps these for its lifetime, and a closure built here
     # would point at purged code after two hot loads of this module
     [
-      data_dir: Application.get_env(:polianka, :data_dir) || Path.join(System.tmp_dir!(), "polianka"),
+      data_dir: Polianka.Config.get(:data_dir) || Path.join(System.tmp_dir!(), "polianka"),
       writable_roots: &__MODULE__.writable_roots/1,
       grants: &__MODULE__.cb_grants/2,
       create_grant: &__MODULE__.cb_create_grant/2,
@@ -125,7 +125,7 @@ defmodule Polianka.Broker.Glue do
 
   @doc "Wake the session with the outcome: a real message that starts a turn (`Session.Server.send_message/2`)."
   def wake(sid, text) do
-    case Application.get_env(:polianka, :broker_wake) do
+    case Polianka.Config.get(:broker_wake) do
       f when is_function(f, 2) -> f.(sid, text)
       _ -> Polianka.Session.Server.send_message(sid, text)
     end
@@ -145,7 +145,7 @@ defmodule Polianka.Broker.Glue do
         "class" => "agent", "origin" => "elixir", "takeaway" => takeaway, "payload" => payload}
       |> Map.reject(fn {_, v} -> v == nil end)
 
-    case Application.get_env(:polianka, :broker_publish) do
+    case Polianka.Config.get(:broker_publish) do
       f when is_function(f, 3) ->
         f.(sid, topic, ev)
 

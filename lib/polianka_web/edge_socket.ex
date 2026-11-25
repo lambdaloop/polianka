@@ -44,7 +44,7 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
   alias Polianka.EdgeLink.Core
   alias Polianka.Topic.HostAuth
 
-  defp opt(st, k, d), do: Map.get(st.opts, k) || (Application.get_env(:polianka, PoliankaWeb.EdgeSocket, []) |> Keyword.get(k, d))
+  defp opt(st, k, d), do: Map.get(st.opts, k) || (Polianka.Config.module_opts(PoliankaWeb.EdgeSocket) |> Keyword.get(k, d))
 
   @impl WebSock
   def init(opts) do

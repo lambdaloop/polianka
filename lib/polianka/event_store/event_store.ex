@@ -396,7 +396,7 @@ defmodule Polianka.EventStore do
     put_term(st, :pool, nil)
 
     Polianka.BackupStatus.configure(st.name, %{
-      dir: opts[:backup_dir] || Application.get_env(:polianka, :backup_dir) || Path.dirname(st.backups_dir),
+      dir: opts[:backup_dir] || Polianka.Config.get(:backup_dir) || Path.dirname(st.backups_dir),
       backups_dir: st.backups_dir,
       segments_dir: st.segments_dir,
       backup_hours: backup_hours(st)
@@ -720,10 +720,10 @@ defmodule Polianka.EventStore do
     end
   end
 
-  # fault injection for tests (test/fault): `Application.put_env(:polianka, :disk_writer, fn -> {:error, why} end)`
+  # fault injection for tests (test/fault): `Polianka.Config.put_test(:disk_writer, fn -> {:error, why} end)`
   # makes every group commit fail as a disk write would; unset in production
   defp injected_disk_fault do
-    case Application.get_env(:polianka, :disk_writer) do
+    case Polianka.Config.get(:disk_writer) do
       f when is_function(f, 0) -> f.()
       _ -> :ok
     end

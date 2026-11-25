@@ -8,7 +8,7 @@ defmodule PoliankaWeb.Actions.PagesC do
   """
   alias PoliankaWeb.HomeLive.Pages
 
-  def impl, do: Application.get_env(:polianka, :pages_c_actions, __MODULE__)
+  def impl, do: (Polianka.Config.get(:pages_c_actions) || __MODULE__)
 
   def run(fun, args), do: apply(impl(), fun, args)
 

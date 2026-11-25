@@ -206,7 +206,7 @@ defmodule Polianka.Sandbox do
   replaces the names; `[]` disables.
   """
   def build_caches(inp, roots, fs) do
-    names = Map.get_lazy(inp, :build_caches, fn -> Application.get_env(:polianka, :sandbox_build_caches, @build_caches) end)
+    names = Map.get_lazy(inp, :build_caches, fn -> (Polianka.Config.get(:sandbox_build_caches) || @build_caches) end)
     {own, others} = Enum.split(roots, 2)
     roots = Enum.uniq(own ++ for(r <- others, fs.realpath.(Path.join(r, ".git")) != nil, do: r))
     for r <- roots, n <- names, c = fs.realpath.(Path.join(r, n)), c != nil, fs.dir?.(c),
@@ -440,7 +440,7 @@ defmodule Polianka.Sandbox do
   `config :polianka, :sandbox_deny_tcp` overrides; `[]` disables.
   """
   def deny_tcp(inp) do
-    inp[:deny_tcp] || Application.get_env(:polianka, :sandbox_deny_tcp) || Enum.uniq(@hub_ports ++ Polianka.Sandbox.Blocklist.ports())
+    inp[:deny_tcp] || Polianka.Config.get(:sandbox_deny_tcp) || Enum.uniq(@hub_ports ++ Polianka.Sandbox.Blocklist.ports())
   end
 
   @doc "Network flags: `--share-net` unless egress args (e.g. `--unshare-net` plus the proxy socket bind) replace it."

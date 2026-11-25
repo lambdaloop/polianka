@@ -26,7 +26,7 @@ defmodule Polianka.Blobs.Gc do
   Deleting or trashing needs both `apply: true` and `config :polianka, blob_gc_apply: true`, which is off
   by default: on the live store GC only reports what it would do until Lili approves after a dry-run report.
   """
-  def apply?(opts), do: opts[:apply] == true and Application.get_env(:polianka, :blob_gc_apply, false) == true
+  def apply?(opts), do: opts[:apply] == true and Polianka.Config.get(:blob_gc_apply) == true
   @page 2_000
 
   # ------------------------------------------------------------------ plan / run

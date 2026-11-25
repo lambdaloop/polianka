@@ -195,7 +195,7 @@ defmodule Polianka.Tools.Worktree do
 
   @doc false
   def root(ctx) do
-    ctx[:wt_root] || Application.get_env(:polianka, :worktree_root) ||
+    ctx[:wt_root] || Polianka.Config.get(:worktree_root) ||
       case main_checkout(ctx[:cwd] || File.cwd!()) do
         nil -> ctx[:cwd] || File.cwd!()
         top -> Path.dirname(top)

@@ -9,7 +9,7 @@ defmodule PoliankaWeb.ReportLive.Seen do
   @callback get(String.t(), String.t()) :: %{rev: integer | nil, at: String.t() | nil}
   @callback put(String.t(), String.t(), integer, String.t()) :: :ok
 
-  def mod, do: Application.get_env(:polianka, :report_seen, __MODULE__.Meta)
+  def mod, do: (Polianka.Config.get(:report_seen) || __MODULE__.Meta)
 
   @doc "Seen state for nid/by: `%{rev: nil, at: nil}` when never seen."
   def get(nid, by), do: safe(fn -> mod().get(to_string(nid), to_string(by)) end, %{rev: nil, at: nil})

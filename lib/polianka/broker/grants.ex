@@ -16,7 +16,7 @@ defmodule Polianka.Broker.Grants do
 
   @doc "Default projection file."
   def path do
-    dir = Application.get_env(:polianka, :data_dir) || Path.join(System.tmp_dir!(), "polianka")
+    dir = Polianka.Config.get(:data_dir) || Path.join(System.tmp_dir!(), "polianka")
     Path.join(dir, "broker_grants.json")
   end
 

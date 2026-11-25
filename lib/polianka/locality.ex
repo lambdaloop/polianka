@@ -15,7 +15,7 @@ defmodule Polianka.Locality do
   """
 
   @doc "`:auto` (default) or `:remote` (cross-role shortcuts off)."
-  def mode, do: Application.get_env(:polianka, :locality, :auto)
+  def mode, do: Polianka.Config.get(:locality)
 
   @doc "True when the cross-role shortcuts are forced off."
   def remote?, do: mode() == :remote
@@ -129,7 +129,7 @@ defmodule Polianka.Locality do
   Two processes with the same id see the same local file system.
   """
   def host_id do
-    case Application.get_env(:polianka, :host_id) || :persistent_term.get({__MODULE__, :host_id}, nil) do
+    case Polianka.Config.get(:host_id) || :persistent_term.get({__MODULE__, :host_id}, nil) do
       nil ->
         id = read_host_id()
         :persistent_term.put({__MODULE__, :host_id}, id)

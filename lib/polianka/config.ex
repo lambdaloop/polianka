@@ -157,8 +157,8 @@ defmodule Polianka.Config do
       {:error, :enoent} ->
         {:ok, %{}}
 
-      {:error, why} ->
-        {:error, ["#{path}: #{:file.format_error(why)}"]}
+      {:error, reason} ->
+        {:error, ["#{path}: #{:file.format_error(reason)}"]}
     end
   end
 

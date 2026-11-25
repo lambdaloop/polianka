@@ -64,10 +64,10 @@ defmodule Polianka.EventStore.Fsync do
   # A hung NFS server must not pin the caller forever (audit R2): `sync` runs under MuonTrap with a
   # timeout (the process is killed on timeout or when the caller dies) and a failure is logged.
   def sync_dirs(dirs) do
-    ms = Application.get_env(:polianka, :fsync_dir_ms, 20_000)
+    ms = Polianka.Config.get(:fsync_dir_ms)
 
     r =
-      case Application.get_env(:polianka, :fsync_sync_bin) do
+      case Polianka.Config.get(:fsync_sync_bin) do
         nil -> native_sync(dirs, ms)
         exe -> cmd_sync(exe, dirs, ms)
       end

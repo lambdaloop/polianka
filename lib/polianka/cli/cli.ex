@@ -42,13 +42,13 @@ defmodule Polianka.CLI do
   def run(["hub" | rest], _api, cwd, _env), do: Polianka.CLI.Hub.run(rest, cwd)
 
   # pjcode's picker: the topics of the caller's folder
-  def run(["topic", "list"], _api, cwd, _env), do: Polianka.CLI.Open.list_text(cwd, Application.get_env(:polianka, :cli_open, []))
+  def run(["topic", "list"], _api, cwd, _env), do: Polianka.CLI.Open.list_text(cwd, Polianka.Config.get(:cli_open))
 
   # TS-free pjcode: open (or create) the topic of the caller's folder
   def run(["topic", "open" | rest], _api, cwd, env) do
     case Enum.reject(rest, &(&1 == "--headless")) do
-      [] -> Polianka.CLI.Open.run(nil, cwd, env, Application.get_env(:polianka, :cli_open, []))
-      [slug] -> Polianka.CLI.Open.run(slug, cwd, env, Application.get_env(:polianka, :cli_open, []))
+      [] -> Polianka.CLI.Open.run(nil, cwd, env, Polianka.Config.get(:cli_open))
+      [slug] -> Polianka.CLI.Open.run(slug, cwd, env, Polianka.Config.get(:cli_open))
       _ -> {:error, usage()}
     end
   end
@@ -63,7 +63,7 @@ defmodule Polianka.CLI do
   end
 
   def run(argv, api, cwd, env) do
-    api = api || Application.get_env(:polianka, :cli_sessions, Polianka.Sessions)
+    api = api || Polianka.Config.get(:cli_sessions)
     legacy? = Code.ensure_loaded?(api) and function_exported?(api, :ensure_manager, 1)
     case argv do
       ["topic", "new" | rest] -> new_topic(api, rest)
@@ -107,7 +107,7 @@ defmodule Polianka.CLI do
 
   @doc false
   def default_edge do
-    (Application.get_env(:polianka, :edge_link) || [])[:edge] || Polianka.Jcode.Daemon.edge_id()
+    (Polianka.Config.get(:edge_link) || [])[:edge] || Polianka.Jcode.Daemon.edge_id()
   end
 
   defp safe(f) do
