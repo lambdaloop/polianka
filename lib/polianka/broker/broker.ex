@@ -39,7 +39,6 @@ defmodule Polianka.Broker do
   use GenServer
   @vsn 1
 
-  alias Polianka.EventStore.Fsync
   require Logger
   alias Polianka.Actions.Runner
 
@@ -761,7 +760,7 @@ defmodule Polianka.Broker do
   # ------------------------------------------------------------------ persistence
 
   defp put(st, rec) do
-    :ok = Fsync.write_atomic(Path.join(st.dir, rec["id"] <> ".json"), JSON.encode!(rec))
+    :ok = Polianka.Persist.put(:broker_request, Path.join(st.dir, rec["id"] <> ".json"), rec)
     %{st | recs: Map.put(st.recs, rec["id"], rec)}
   end
 
