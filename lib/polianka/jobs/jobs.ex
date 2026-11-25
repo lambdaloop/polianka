@@ -11,6 +11,24 @@ defmodule Polianka.Jobs do
 
   @vsn 1
 
+  @opts_schema [
+    name: [type: :any],
+    node: [type: :string, required: true, doc: "owner node id"],
+    jcode_home: [type: {:or, [:string, nil]}],
+    tmpdir: [type: {:or, [:string, nil]}],
+    emit: [type: {:or, [{:fun, 4}, nil]}],
+    on_rows: [type: :any, doc: "{m, f, a} or fun called with the new rows"],
+    now: [type: {:or, [{:fun, 0}, nil]}],
+    resync_ms: [type: {:or, [:pos_integer, nil]}],
+    tail_ms: [type: {:or, [:pos_integer, nil]}],
+    env: [type: :any],
+    resolve: [type: :any],
+    jsid: [type: :any]
+  ]
+
+  @doc false
+  def opts_schema, do: @opts_schema
+
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: opts[:name])
 
   def rows(s), do: GenServer.call(s, :rows, 5_000)
@@ -28,6 +46,8 @@ defmodule Polianka.Jobs do
 
   @impl true
   def init(o) do
+    o = Polianka.Opts.validate!(o, @opts_schema)
+
     st = %{
       node: Keyword.fetch!(o, :node),
       home: o[:jcode_home] || Path.join(System.user_home!(), ".jcode"),
