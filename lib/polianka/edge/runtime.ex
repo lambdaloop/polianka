@@ -2659,7 +2659,7 @@ defmodule Polianka.Edge.Runtime do
       %{} = s ->
         dir = run_of(st, s)
         peers = for {p, ps} <- st.sessions, ps["status"] in @live, run_of(st, ps) == dir, do: p
-        not Enum.any?(peers, &busy?(st, &1)) and Polianka.Jcode.Daemon.child_procs(dir) == [] and
+        not Enum.any?(peers, &busy?(st, &1)) and Polianka.Jcode.Builds.blocking_procs(dir) == [] and
           not Enum.any?(peers, &swarm?(st, &1))
 
       _ ->
@@ -2688,8 +2688,10 @@ defmodule Polianka.Edge.Runtime do
             launched = Polianka.Jcode.Daemon.launched_bin_id(dir)
             stale = Polianka.Jcode.Builds.classify(launched, cur) == :stale
 
+            kids = if(stale, do: Polianka.Jcode.Builds.blocking_procs(dir), else: [])
+
             %{id: sid, role: s["role"], run: dir, launched: launched, busy: busy?(st, sid),
-              kids: if(stale, do: length(Polianka.Jcode.Daemon.child_procs(dir)), else: 0),
+              kids: length(kids), kid_cmd: kids |> List.first() |> then(&(&1 && elem(&1, 1))),
               swarm: stale and swarm?(st, sid)}
           end
 

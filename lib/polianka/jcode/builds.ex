@@ -76,6 +76,19 @@ defmodule Polianka.Jcode.Builds do
     end)
   end
 
+  defp kid_hint(cmd) when is_binary(cmd) and cmd != "", do: " (" <> String.slice(cmd, 0, 60) <> ")"
+  defp kid_hint(_), do: ""
+
+  # an idle code kernel (ipython kernel and its uv wrapper) is not work to protect: every session that ran
+  # code keeps one for good, and the session relaunch only loses its variables (noted for the model by
+  # Daemon.note_lost). Anything else (a background job, a server, a training run) still blocks the relaunch.
+  @kernel ~r{/jcode/ipython/|ipykernel|uv run --no-project}
+
+  @doc "The child processes of a run dir that must finish before a relaunch: `Daemon.child_procs/1` minus idle code kernels."
+  def blocking_procs(run, procs_fn \\ &Polianka.Jcode.Daemon.child_procs/1) do
+    run |> procs_fn.() |> Enum.reject(fn {_pid, cmd} -> Regex.match?(@kernel, cmd) end)
+  end
+
   @doc "The action a row plans: skip, restart, or the reason it waits."
   def action(:current, _p, _peers), do: "skip_current"
   def action(:unknown, _p, _peers), do: "skipped: no build record"
@@ -84,7 +97,7 @@ defmodule Polianka.Jcode.Builds do
     cond do
       p.busy -> "waiting: a turn, ask or background task runs"
       Enum.any?(peers, & &1.busy) -> "waiting: shared run busy"
-      (p[:kids] || 0) > 0 -> "waiting: a child process runs"
+      (p[:kids] || 0) > 0 -> "waiting: a child process runs" <> kid_hint(p[:kid_cmd])
       p[:swarm] == true -> "waiting: a swarm helper runs"
       true -> "would_restart"
     end

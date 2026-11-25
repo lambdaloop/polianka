@@ -76,6 +76,21 @@ defmodule Polianka.Jcode.BuildsTest do
     assert actions["peer-busy"] == {"stale", "waiting: shared run busy"}
     assert actions["kids"] == {"stale", "waiting: a child process runs"}
     assert actions["helper"] == {"stale", "waiting: a swarm helper runs"}
+
+    [kid] = Builds.rows([probe.("k2", "/r/h", old_id, %{kids: 1, kid_cmd: "sleep 999"})], c.cur, cur_id)
+    assert kid["action"] == "waiting: a child process runs (sleep 999)"
+  end
+
+  test "idle code kernels do not block a relaunch but a background job does" do
+    procs = [
+      {1, "/home/u/.local/bin/uv run --no-project"},
+      {2, "/tmp/.cache/uv/builds-v0/.tmp2HAkrc/bin/python -u /tmp/.cache/jcode/ipython/ipyt"},
+      {3, "python -m ipykernel_launcher -f k.json"},
+      {4, "python train.py --epochs 90"}
+    ]
+
+    assert Builds.blocking_procs("/r/x", fn "/r/x" -> procs end) == [{4, "python train.py --epochs 90"}]
+    assert Builds.blocking_procs("/r/x", fn _ -> Enum.take(procs, 3) end) == []
   end
 
   test "health counts the live sessions per state and warns only while some run an old build",
