@@ -1668,6 +1668,66 @@ defmodule Polianka.Edge.RuntimeTest do
                            "args" => %{"actor" => Polianka.ProjectRoots.auto_by(), "via" => "project_root", "ask_record" => rec}}))
   end
 
+  describe "trace: Lili's direct message to a child reaches the topic manager" do
+    test "the manager gets a muted trace row and a passive note, and is not woken", c do
+      rt = trace_setup(c)
+      Runtime.turn_started(rt, "m1")
+      Runtime.handle(rt, trace_prompt("s1", "c9", "use the v2 schema"))
+      assert_receive {:pub, "m1", "t1", %{"type" => "custom", "payload" => %{"custom_type" => "polianka.trace", "id" => "tr_c9", "text" => text, "ref" => "s1"}}}
+      assert text == ~s(trace: Lili → calib-fix "use the v2 schema" [c9])
+      assert %{"notes" => notes} = Runtime.sessions(rt)["m1"]
+      assert %{"kind" => "trace", "text" => ^text} = List.last(notes)
+      refute_receive {:fake, {:send_message, "m1", _}}, 100
+    end
+
+    test "an idle manager gets the trace as a no-reply message", c do
+      rt = trace_setup(c)
+      Runtime.handle(rt, trace_prompt("s1", "c14", "ship it"))
+      assert_receive {:fake, {:request, "m1", %{req: "send_message", no_reply: true, content: content}}}, 2_000
+      assert content =~ ~s(trace: Lili → calib-fix "ship it" [c14])
+    end
+
+    test "a replayed command adds no second trace", c do
+      rt = trace_setup(c)
+      Runtime.turn_started(rt, "m1")
+      Runtime.handle(rt, trace_prompt("s1", "c15", "same text"))
+      assert_receive {:pub, "m1", "t1", %{"type" => "custom", "payload" => %{"id" => "tr_c15"}}}
+      Runtime.handle(rt, trace_prompt("s1", "c15", "same text"))
+      refute_receive {:pub, "m1", "t1", %{"type" => "custom", "payload" => %{"custom_type" => "polianka.trace"}}}, 100
+      assert 1 == Enum.count(Runtime.sessions(rt)["m1"]["notes"], &(&1["kind"] == "trace"))
+    end
+
+    test "the manager's own messages and hub-written texts make no trace", c do
+      rt = trace_setup(c)
+      Runtime.turn_started(rt, "m1")
+      Runtime.handle(rt, trace_prompt("m1", "c16", "plan next"))
+      Runtime.handle(rt, trace_prompt("s1", "c17", "[polianka] hub text"))
+      Runtime.handle(rt, trace_prompt("s1", "c18", "Resume your task."))
+      refute_receive {:pub, _, "t1", %{"type" => "custom", "payload" => %{"custom_type" => "polianka.trace"}}}, 100
+    end
+
+    test "a long message is cut to 200 characters in the trace", c do
+      rt = trace_setup(c)
+      Runtime.handle(rt, trace_prompt("s1", "c19", String.duplicate("word ", 80)))
+      assert_receive {:pub, "m1", "t1", %{"type" => "custom", "payload" => %{"text" => text}}}, 2_000
+      said = text |> String.replace_prefix(~s(trace: Lili → calib-fix "), "") |> String.replace_suffix(~s(" [c19]), "")
+      assert String.length(said) == 201
+      assert String.ends_with?(said, "…")
+    end
+  end
+
+  defp trace_setup(c) do
+    {_, rt} = start(c)
+    Runtime.handle(rt, spawn_cmd("m1", %{"role" => "manager", "name" => "mgr", "spawn" => nil}))
+    Runtime.handle(rt, spawn_cmd("s1", %{"name" => "calib-fix"}))
+    assert_receive {:fake, {:send_message, "s1", _}}, 2_000
+    Process.sleep(20)
+    rt
+  end
+
+  defp trace_prompt(sid, cid, text),
+    do: %{"op" => "rpc", "session" => sid, "actor" => "human", "via" => "web", "id" => cid, "rpc" => %{"type" => "prompt", "message" => text}}
+
   defp eventually(f, n \\ 100) do
     cond do
       f.() -> true

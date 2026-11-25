@@ -103,7 +103,7 @@ defmodule Polianka.EdgeLink.Native do
 
   # J29: a root-injected custom message (entry c_<msg_id>, as TS jcode-map custom)
   defp entries("custom", %{"id" => mid} = p, _id, ts) when is_binary(mid),
-    do: [entry("c_" <> mid, "custom", nil, ts, %{"text" => text(p["text"]), "custom_type" => p["custom_type"]})]
+    do: [entry("c_" <> mid, "custom", nil, ts, %{"text" => text(p["text"]), "custom_type" => p["custom_type"]} |> maybe("ref", p["ref"]))]
 
   defp entries(_, _, _, _), do: []
 
