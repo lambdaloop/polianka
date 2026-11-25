@@ -11,6 +11,7 @@ Read values with `Polianka.Config.get/2`.
 | `auth_refresh_ms` | ms | `2000` | global, user | auth refresh ms |
 | `broker_git_ms` | ms | `3000` | global, user | broker git ms |
 | `catalog_refresh_ms` | ms | `4000` | global, user | catalog refresh ms |
+| `config_ttl_ms` | ms | `5000` | global, user | how long a home config.toml read is cached |
 | `counters_window_s` | seconds | `600` | global, user | counters window s |
 | `doc_fetch_timeout_ms` | ms | `15000` | global, user | doc fetch timeout ms |
 | `fsync_dir_ms` | ms | `20000` | global, user | fsync dir ms |
@@ -51,6 +52,9 @@ Read values with `Polianka.Config.get/2`.
 |---|---|---|---|---|
 | `actions_call_timeout` | int | `2500` | global, user | actions call timeout |
 | `counters_threshold` | int | `20` | global, user | counters threshold |
+| `janitor_keep_releases` | int | `10` | global, user | release dirs kept under var/releases |
+| `janitor_log_days` | int | `7` | global, user | var/log and var/parity entries older than this many days are deleted |
+| `janitor_tmp_days` | int | `7` | global, user | var/tmp entries older than this many days are deleted |
 | `max_upload_bytes` | int | `209715200` | global, user | max upload bytes |
 | `worktree_spares` | int | `4` | global, user | worktree spares |
 | `worktree_spares_cap` | int | `8` | global, user | worktree spares cap |
