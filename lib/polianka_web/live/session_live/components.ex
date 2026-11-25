@@ -31,7 +31,7 @@ defmodule PoliankaWeb.SessionLive.Components do
         body: body,
         ts: g(body, :ts) || g(e, :ts),
         res: g(e, :_res),
-        nv: if(kind in ["custom", "system", "compaction"] and ct != "polianka.report", do: Notes.view(kind, ct, text)),
+        nv: if(kind in ["custom", "system", "compaction"] and ct != "polianka.report", do: Notes.view(kind, ct, text) |> with_ref(g(body, :ref))),
         hs: if(kind == "user", do: Notes.user_split(text, body, g(e, :entry_id) || g(e, :id)))
       )
 
@@ -274,6 +274,10 @@ defmodule PoliankaWeb.SessionLive.Components do
     """
   end
 
+  # a trace row links its session: the custom entry's ref is the session the trace names
+  defp with_ref(%{kind: :trace} = nv, ref) when is_binary(ref), do: Map.put(nv, :node, ref)
+  defp with_ref(nv, _), do: nv
+
   attr :id, :string, required: true
   attr :ts, :any
   attr :nv, :map
@@ -288,7 +292,7 @@ defmodule PoliankaWeb.SessionLive.Components do
       <% :hidden -> %>
         <div class="entry mnr-dup" id={@id} hidden></div>
       <% :trace -> %>
-        <div class="entry trace xrow" id={@id} data-ts={@ts} phx-click={Phoenix.LiveView.JS.toggle_class("x-open")}><span class="tr-in"><span class="tr-to">you → <span class="tr-who">{@nv.who}</span>:</span> <span class="tr-t">{@nv.text}</span></span></div>
+        <div class="entry trace xrow" id={@id} data-ts={@ts} phx-click={Phoenix.LiveView.JS.toggle_class("x-open")}><span class="tr-in"><span class="tr-to">you → <a :if={@nv[:node]} class="tr-who" href={"/n/#{@nv[:node]}"}>{@nv.who}</a><span :if={!@nv[:node]} class="tr-who">{@nv.who}</span>:</span> <span class="tr-t">{@nv.text}</span></span></div>
       <% :ctx -> %>
         <details class="entry ctxsum mnr" id={@id} data-ts={@ts} data-fold phx-hook="Fold" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
           <summary><span class="cn-chev cs-chev" aria-hidden="true"></span><span class="cs-ic mnr-ic" aria-hidden="true">≡</span><span class="cs-t">{@nv.label}</span><span :if={@nv.sub != ""} class="cs-sub">{@nv.sub}</span><span class="cs-n">{@nv.chars} chars</span><span class="cs-prev">{@nv.preview}</span></summary>

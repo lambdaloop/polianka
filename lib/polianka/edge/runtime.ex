@@ -1573,9 +1573,41 @@ defmodule Polianka.Edge.Runtime do
       # off this process, which every command for every session goes through
       if is_function(st.o[:publish], 3) or st.o[:deliver] == :inline, do: pub.(), else: background(pub)
       if s["role"] in ["manager", "root"], do: note_named(st, s, r["message"])
+      trace_to_topic(st, s, r, cid)
+    else
+      st
     end
-    st
   end
+
+  # TS root.ts:1166-1171 + traceToManager (root.ts:4542): Lili's direct message to a child also reaches the
+  # topic manager as a muted, passive line `trace: Lili → <name> "<text>" [<ref>]`. It never wakes the
+  # manager: the line is a next-turn note (add_note) and a transcript row (custom, custom_type polianka.trace
+  # on the manager). Once per command: a replay with the same command id adds nothing.
+  @trace_chars 200
+  defp trace_to_topic(st, s, r, cid) do
+    root = topic_root(st, s["topic"])
+    text = r["message"] |> String.replace(~r/\s+/u, " ") |> String.trim()
+    key = if cid, do: to_string(cid)
+
+    cond do
+      root == nil or s["role"] in ["manager", "root"] -> st
+      text == "" or trace_hidden?(text) -> st
+      key != nil and key in (root["trace_seen"] || []) -> st
+      true ->
+        name = (s["name"] || s["id"]) |> to_string() |> String.replace(~r/\s+/u, "-")
+        said = if String.length(text) > @trace_chars, do: String.slice(text, 0, @trace_chars) <> "…", else: text
+        line = ~s(trace: Lili → #{name} "#{said}") <> if(key, do: " [#{key}]", else: "")
+        at = DateTime.utc_now() |> DateTime.to_iso8601()
+        row = %{"id" => "tr_" <> (key || Integer.to_string(System.unique_integer([:positive]))), "custom_type" => "polianka.trace", "text" => line, "ts" => at, "ref" => s["id"]}
+        pub = fn -> publish(st, root, "custom", row) end
+        if is_function(st.o[:publish], 3) or st.o[:deliver] == :inline, do: pub.(), else: background(pub)
+        st = add_note(st, root["id"], "trace", line)
+        if key, do: update(st, root["id"], %{"trace_seen" => Enum.take((root["trace_seen"] || []) ++ [key], -200)}), else: st
+    end
+  end
+
+  # the sender's own button and hub-written texts are not traced (TS isButtonPress); notes.ex hides the same prefixes
+  defp trace_hidden?(t), do: String.starts_with?(t, ["[polianka", "Resume your task.", "rejected \""])
 
   # R2 (root.ts noteNamedSessions): Lili naming a live child in a manager message gets that child a passive note
   defp note_named(st, mgr, text) do
