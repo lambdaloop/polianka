@@ -45,6 +45,11 @@ defmodule PoliankaWeb.SessionLiveTest do
 
     def spawn_task(_), do: nil
     def commands(_), do: {:ok, :persistent_term.get({__MODULE__, :cmds}, [])}
+
+    def message_status(_nid, opts) do
+      rows = :persistent_term.get({__MODULE__, :ms}, [])
+      {:ok, if(ids = opts[:ids], do: Enum.filter(rows, &(&1["cmd_id"] in ids)), else: rows)}
+    end
   end
 
   defmodule StubActions do
@@ -684,5 +689,61 @@ defmodule PoliankaWeb.SessionLiveTest do
   test "report_event?/1 skips meta events" do
     refute PoliankaWeb.ReportLive.report_event?(%{"type" => "presence.changed"})
     assert PoliankaWeb.ReportLive.report_event?(%{"type" => "result.created"})
+  end
+
+  # the same bubbles with :message_status off (hub commands) and on (projected rows from the real reducer)
+  defp ms_ev(type, p, sec), do: %{"id" => "e#{sec}#{type}", "topic" => "t1", "seq" => sec, "type" => type, "class" => "control", "origin" => "core", "ts" => "2026-11-25T00:00:0#{sec}Z", "payload" => p}
+
+  defp put_ms(evs) do
+    st = Enum.reduce(evs, Polianka.Projection.new(), &Polianka.Projection.apply(&2, &1))
+    :persistent_term.put({StubRead, :ms}, Polianka.Projection.rows(st, "message_status"))
+  end
+
+  defp flag!(on) do
+    :persistent_term.put({Polianka.Flags, :message_status}, %{default: false, topics: if(on, do: MapSet.new(["t1"]), else: MapSet.new())})
+    on_exit(fn -> :persistent_term.erase({Polianka.Flags, :message_status}); :persistent_term.erase({StubRead, :ms}) end)
+  end
+
+  for on <- [false, true] do
+    test "steer during a long tool call is queued, never 'not confirmed', then delivered and read (message_status #{on})", %{conn: conn} do
+      flag!(unquote(on))
+      on_exit(fn -> for k <- [:cmds, :extra], do: :persistent_term.erase({StubRead, k}) end)
+      {:ok, lv, _} = live(conn, "/n/n1")
+      lv |> form("#composer-n1", %{"text" => "steer me"}) |> render_submit(%{"as" => "send", "idem" => "k-long"})
+      assert_receive {:act, :send, "n1", "steer me", _}
+      created = ms_ev("command.created", %{"cmd_id" => "c1", "target" => "n1"}, 1)
+      :persistent_term.put({StubRead, :cmds}, [%{"id" => "c1", "idem_key" => "k-long", "status" => "ok"}])
+      put_ms([created, ms_ev("command.result", %{"cmd_id" => "c1", "state" => "queued", "node" => "n1"}, 2)])
+      send(lv.pid, {:pend_check, "n1", "k-long"})
+      assert has_element?(lv, "#e-pend-k-long.pend-queued", "waiting for the agent's tool call to finish")
+      refute render(lv) =~ "not confirmed"
+      refute has_element?(lv, "#e-pend-k-long .pend-acts")
+
+      :persistent_term.put({StubRead, :cmds}, [%{"id" => "c1", "idem_key" => "k-long", "status" => "ok", "delivered" => %{"how" => "steer"}}])
+      put_ms([created, ms_ev("input.delivered", %{"node" => "n1", "cmd_id" => "c1", "how" => "steer"}, 3)])
+      send(lv.pid, {:events, [%{"type" => "input.delivered", "node" => "n1", "payload" => %{"cmd" => "c1", "how" => "steer"}}]})
+      assert has_element?(lv, "#e-pend-k-long.pend-delivered", "delivered")
+      :persistent_term.put({StubRead, :extra}, [%{entry_id: "11", kind: "user", text: "steer me"}])
+      send(lv.pid, {:events, [%{node: "n1", kind: "entry"}]})
+      assert has_element?(lv, "#e-pend-k-long.entry.user", "read")
+      refute render(lv) =~ "not confirmed"
+    end
+
+    test "failed and restarting bubbles render the same (message_status #{on})", %{conn: conn} do
+      flag!(unquote(on))
+      on_exit(fn -> :persistent_term.erase({StubRead, :cmds}) end)
+      :persistent_term.put({StubRead, :cmds}, [
+        %{"id" => "c8", "idem_key" => "r-h", "delivered" => %{"how" => "restarting"}},
+        %{"id" => "c9", "idem_key" => "r-f", "status" => "failed"}])
+      put_ms([
+        ms_ev("command.created", %{"cmd_id" => "c8", "target" => "n1"}, 1),
+        ms_ev("command.result", %{"cmd_id" => "c8", "state" => "restarting", "node" => "n1"}, 2),
+        ms_ev("command.created", %{"cmd_id" => "c9", "target" => "n1"}, 1),
+        ms_ev("command.result", %{"cmd_id" => "c9", "state" => "failed", "reason" => "x"}, 2)])
+      {:ok, lv, _} = live(conn, "/n/n1")
+      render_hook(lv, "restore_pending", %{"items" => for(i <- ~w(r-h r-f), do: %{"idem" => i, "text" => "m " <> i})})
+      assert has_element?(lv, "#e-pend-r-h.pend-restarting", "session restarting")
+      assert has_element?(lv, "#e-pend-r-f.pend-failed", "Resend")
+    end
   end
 end

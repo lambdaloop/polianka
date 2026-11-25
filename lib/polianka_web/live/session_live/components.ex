@@ -41,9 +41,7 @@ defmodule PoliankaWeb.SessionLive.Components do
         <div class={["entry user pend", "pend-#{g(@e, :state)}"]} id={@id} data-idem={g(@e, :idem)}><div class="bubble"><div class="who tiny">Lili<time class="muted pend-state"> · {case g(@e, :state) do
               :failed -> "not sent"
               :unconfirmed -> "not confirmed"
-              :delivered -> "delivered"
-              :read -> "read"
-              :expired -> "expired"
+              s when s in [:delivered, :read, :expired] -> Atom.to_string(s)
               :queued -> if(g(@e, :mode) == :follow_up, do: "queued · waits for the turn to end", else: "queued · waiting for the agent's tool call to finish")
               :restarting -> "queued · session restarting"
               :starting -> "queued · starting up"

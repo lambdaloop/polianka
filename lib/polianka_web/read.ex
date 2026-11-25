@@ -227,18 +227,6 @@ defmodule PoliankaWeb.Read do
     end
   end
 
-  @doc "Projected bubble state rows (`message_status`) of a session, optionally only for command `ids`."
-  @spec message_status(nid, opts) :: result([row])
-  def message_status(nid, opts \\ []) do
-    t = timeout(opts)
-    q = put_query(%{"node" => nid}, "ids", opts[:ids])
-
-    with {:ok, tid} <- topic_of(nid, t),
-         {:ok, %{"message_status" => rows}} <- safe_call(fn -> Polianka.Topic.call(tid, {:query, "message_status", q}, t) end) do
-      {:ok, rows}
-    end
-  end
-
   defp put_query(q, _k, nil), do: q
   defp put_query(q, k, v), do: Map.put(q, k, v)
 
@@ -248,7 +236,7 @@ defmodule PoliankaWeb.Read do
     with {:ok, tid} <- topic_of(nid, t), do: safe_call(fn -> Polianka.Topic.call(tid, {:mark_seen, nid}, t) end)
   end
 
-  defp safe_call(f) do
+  def safe_call(f) do
     f.()
   catch
     :exit, r -> {:error, {:exit, r}}

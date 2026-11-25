@@ -13,9 +13,18 @@ defmodule PoliankaWeb.Components.Data do
   def read(fun, args) do
     # slow reads (> 200 ms) go to Polianka.SlowLog
     :telemetry.span([:polianka, :page_read], %{read: fun, via: :data}, fn ->
-      {bounded(read_mod(), fun, args), %{read: fun, via: :data}}
+      {bounded(mod_for(fun), fun, args), %{read: fun, via: :data}}
     end)
   end
+  # the bubble-state read lives in its own module unless the configured read module (a test stub) has it
+  defp mod_for(:message_status) do
+    mod = read_mod()
+    stub? = Code.ensure_loaded?(mod) and function_exported?(mod, :message_status, 2)
+    if stub?, do: mod, else: PoliankaWeb.Read.MessageStatus
+  end
+
+  defp mod_for(_), do: read_mod()
+
   def act(fun, args), do: bounded(actions_mod(), fun, args)
 
   defp bounded(mod, fun, args) do
