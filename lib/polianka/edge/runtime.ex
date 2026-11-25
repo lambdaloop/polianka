@@ -67,6 +67,13 @@ defmodule Polianka.Edge.Runtime do
   # a manager's prompt refresh is only a hint: never let a slow root view hold this process (and every
   # command queued behind it) for the whole call; a refresh that timed out rides the next message
   @view_ms 750
+  # the manager's prompt view is cached (prompt_view/2): an older view is refreshed in the background
+  @view_ttl 1_000
+  @view_refresh_ms 2_000
+  # session rows reach runtime.db in batches at most this often (flush_sessions/1)
+  @flush_ms 500
+  # a runtime call (or a caller's wait for one) slower than this is logged with its name and caller
+  @slow_ms 1_000
 
   defp call_ms, do: Application.get_env(:polianka, :runtime_call_ms, @call_ms)
   @live ~w(starting live)
@@ -110,10 +117,10 @@ defmodule Polianka.Edge.Runtime do
   def handle(server \\ __MODULE__, cmd) do
     case sync_rpc(cmd) do
       nil ->
-        r = GenServer.call(server, {:cmd, cmd}, call_ms())
-        if cmd["op"] == "resume" and cmd["wait"] != false and match?(%{"accepted" => true}, r),
-          do: await_start(server, sid(cmd), r, Map.get(cmd, "wait_ms", 30_000)),
-          else: r
+        case fast_message(server, cmd) do
+          {:ok, reply} -> reply
+          :miss -> via_runtime(server, cmd)
+        end
       r -> sync(server, cmd, r)
     end
   catch
@@ -124,6 +131,13 @@ defmodule Polianka.Edge.Runtime do
     :exit, e -> %{"accepted" => false, "error" => "runtime unavailable: #{inspect(e, limit: 5)}"}
   end
 
+  defp via_runtime(server, cmd) do
+    r = call_cmd(server, cmd)
+    if cmd["op"] == "resume" and cmd["wait"] != false and match?(%{"accepted" => true}, r),
+      do: await_start(server, sid(cmd), r, Map.get(cmd, "wait_ms", 30_000)),
+      else: r
+  end
+
   @doc false
   def timed_out(server, cmd) do
     cond do
@@ -132,6 +146,7 @@ defmodule Polianka.Edge.Runtime do
 
       match?(%{"type" => t} when t in ["set_model", "set_thinking_level"], sync_rpc(cmd)) ->
         # the choice is applied (and recorded for the next start) once the runtime is free
+        inflight(mirror_for(server), cmd, :inc)
         GenServer.cast(server, {:cmd_async, cmd})
         %{"accepted" => true, "queued" => true, "session" => sid(cmd), "detail" => "queued: the runtime is busy, applying the switch as soon as it is free"}
 
@@ -161,7 +176,7 @@ defmodule Polianka.Edge.Runtime do
     # trap exits so terminate/2 closes the sqlite handle (a restart would otherwise hit 'database is locked')
     Process.flag(:trap_exit, true)
     db = EdgeStore.open(opts[:db] || Path.join(root, "runtime.db"))
-    sessions = EdgeStore.kv_get(db, "sessions") || %{}
+    {sessions, legacy?} = load_sessions(db)
     # before the runtime flag existed every topic here was Elixir-run: flag them so a
     # later default never hands them to anyone else
     runtimes =
@@ -171,10 +186,15 @@ defmodule Polianka.Edge.Runtime do
     locks = EdgeStore.kv_get(db, "locks") || %{}
     autonomy = EdgeStore.kv_get(db, "autonomy") || %{}
 
-    st = %{o: opts, db: db, root: root, sessions: sessions, runtimes: runtimes, locks: locks, autonomy: autonomy, tasks: %{}, roots: %{}, root_fails: %{}, hosts: %{}, host_fails: %{}}
+    tab = :ets.new(mirror_table(self()), [:named_table, :public, :set, read_concurrency: true])
+    dirty = if legacy?, do: MapSet.new(Map.keys(sessions)), else: MapSet.new()
+    st = %{o: opts, db: db, root: root, sessions: sessions, runtimes: runtimes, locks: locks, autonomy: autonomy, tasks: %{}, roots: %{}, root_fails: %{}, hosts: %{}, host_fails: %{},
+           mirror: tab, server: self(), dirty: dirty, index_dirty: legacy?, flush_ref: nil, view_busy: MapSet.new()}
+    mirror_all(st)
     Enum.each(Map.keys(sessions), &reg_sid/1)
     st = beat_locks(st)
     arm_root_watch(opts)
+    st = if legacy?, do: schedule_flush(st), else: st
     if Keyword.get(opts, :boot, true), do: {:ok, st, {:continue, :boot}}, else: {:ok, st}
   end
 
@@ -212,13 +232,9 @@ defmodule Polianka.Edge.Runtime do
   def handle_call({:runtime, topic}, _f, st), do: {:reply, runtime_of(st, topic), st}
 
   def handle_call({:cmd, cmd}, _f, st) when is_map(cmd) do
-    {reply, st} =
-      try do
-        apply_cmd(cmd["op"], cmd, st)
-      rescue
-        e -> {err(Exception.message(e)), st}
-      end
-    {:reply, reply, st}
+    {reply, st} = timed(cmd_label(cmd), cmd_caller(cmd), fn -> apply_guarded(cmd, st) end)
+    inflight(st.mirror, cmd, :dec)
+    {:reply, reply, mirror_base(st)}
   end
 
   def handle_call({:cmd, _}, _f, st), do: {:reply, err("bad command"), st}
@@ -400,8 +416,15 @@ defmodule Polianka.Edge.Runtime do
   def handle_info({:access_restart, sid, deadline}, st), do: {:noreply, access_restart(st, sid, deadline)}
   def handle_info({:finalize_complete, sid}, st), do: {:noreply, finalize_pending(st, sid)}
   def handle_info({:root_handler, kind, ask, ans}, st), do: {:noreply, apply_root_handler(st, kind, ask, ans)}
-  def handle_info(:beat, st), do: {:noreply, beat_locks(st, true)}
-  def handle_info(:root_watch, st), do: (arm_root_watch(st.o); {:noreply, st |> root_watch() |> rehome_shared() |> respec_live()})
+  def handle_info(:beat, st), do: {:noreply, mirror_base(timed("tick beat", "timer", fn -> beat_locks(st, true) end))}
+
+  def handle_info(:root_watch, st) do
+    arm_root_watch(st.o)
+    st = timed("tick root_watch", "timer", fn -> st |> root_watch() |> rehome_shared() |> respec_live() end)
+    {:noreply, mirror_base(st)}
+  end
+
+  def handle_info(:flush_sessions, st), do: {:noreply, flush_sessions(%{st | flush_ref: nil})}
   def handle_info({:root_looks, looks}, st), do: {:noreply, apply_root_looks(st, looks)}
 
   # a live child whose sandbox spec no longer matches its access (a grant, or sandbox code changed by a
@@ -498,14 +521,45 @@ defmodule Polianka.Edge.Runtime do
 
   # a command whose caller timed out waiting for this process (see timed_out/2)
   def handle_cast({:cmd_async, cmd}, st) when is_map(cmd) do
-    {_reply, st} =
-      try do
-        apply_cmd(cmd["op"], cmd, st)
-      rescue
-        e -> {err(Exception.message(e)), st}
-      end
-    {:noreply, st}
+    {_reply, st} = timed(cmd_label(cmd), cmd_caller(cmd), fn -> apply_guarded(cmd, st) end)
+    inflight(st.mirror, cmd, :dec)
+    {:noreply, mirror_base(st)}
   end
+
+  # bookkeeping for a message the caller-side fast lane already delivered (see fast_deliver/3)
+  def handle_cast({:fast_book, sid, r, cid}, st) do
+    case st.sessions[sid] do
+      %{} = s -> {:noreply, input_book(st, s, r, cid)}
+      _ -> {:noreply, st}
+    end
+  end
+
+  # a manager's cached view went stale: rebuild it in a task (never in this process), one at a time per topic
+  def handle_cast({:view_refresh, topic}, st) do
+    root = st.roots[topic]
+    if is_pid(root) and not MapSet.member?(st.view_busy, topic) do
+      children = root_children(st, topic)
+      tab = st.mirror
+      me = self()
+      run(st, fn ->
+        try do
+          case Polianka.Root.Server.root_view(root, children, @view_refresh_ms) do
+            view when is_map(view) -> mput(tab, {:view, topic}, {view, now()})
+            _ -> :ok
+          end
+        catch
+          _, _ -> :ok
+        after
+          GenServer.cast(me, {:view_done, topic})
+        end
+      end)
+      {:noreply, %{st | view_busy: MapSet.put(st.view_busy, topic)}}
+    else
+      {:noreply, st}
+    end
+  end
+
+  def handle_cast({:view_done, topic}, st), do: {:noreply, %{st | view_busy: MapSet.delete(st.view_busy, topic)}}
 
   def handle_cast(_m, st), do: {:noreply, st}
 
@@ -555,7 +609,10 @@ defmodule Polianka.Edge.Runtime do
 
 
   @impl true
-  def terminate(_r, st), do: EdgeStore.close(st.db)
+  def terminate(_r, st) do
+    _ = flush_sessions(st)
+    EdgeStore.close(st.db)
+  end
 
   @impl true
   def code_change(_old, st, _extra),
@@ -1562,23 +1619,29 @@ defmodule Polianka.Edge.Runtime do
   # R2/R3: Lili's prompt is recorded (input.received closes her open reports) and its hand-off
   # to the daemon confirmed (input.delivered)
   defp input_events(st, sid, r, c, cid, how \\ nil) do
+    case input_publish(st, sid, r, c, cid, how) do
+      nil -> st
+      s -> input_book(st, s, r, cid)
+    end
+  end
+
+  # input.received then input.delivered for one of Lili's messages (publish is non-blocking); nil otherwise
+  defp input_publish(st, sid, r, c, cid, how) do
     s = st.sessions[sid]
     if s && r["type"] in ["prompt", "follow_up", "steer", nil] && is_binary(r["message"]) && c["actor"] in [nil, "human", "lili"] do
       base = reject_nil(%{"node" => sid, "cmd" => cid, "via" => c["via"]})
       received = Map.merge(base, %{"actor" => "human", "kind" => r["type"] || "prompt", "text" => r["message"]})
       delivered = Map.merge(base, %{"how" => how || if(held?(st, sid), do: "held", else: r["type"] || "prompt")})
-      pub = fn ->
-        publish(st, s, "input.received", received)
-        publish(st, s, "input.delivered", delivered)
-      end
-      # each publish waits for the link client's durable write (up to 15 s when edge.db or core is slow):
-      # off this process, which every command for every session goes through
-      if is_function(st.o[:publish], 3) or st.o[:deliver] == :inline, do: pub.(), else: background(pub)
-      if s["role"] in ["manager", "root"], do: note_named(st, s, r["message"])
-      trace_to_topic(st, s, r, cid)
-    else
-      st
+      publish(st, s, "input.received", received)
+      publish(st, s, "input.delivered", delivered)
+      s
     end
+  end
+
+  # runtime-side bookkeeping for a delivered message: a manager's named-children notes, then the trace line
+  defp input_book(st, s, r, cid) do
+    if s["role"] in ["manager", "root"], do: note_named(st, s, r["message"])
+    trace_to_topic(st, s, r, cid)
   end
 
   # TS root.ts:1166-1171 + traceToManager (root.ts:4542): Lili's direct message to a child also reaches the
@@ -2722,12 +2785,43 @@ defmodule Polianka.Edge.Runtime do
   # ------------------------------------------------------------ topic root (Polianka.Root.Server)
 
   # the TS compose layering when the topic has a root, else the plain role prompt
+  # Reads the topic's cached root view (rebuilt in the background, see handle_cast {:view_refresh, _}), so a
+  # manager's message never waits on the root server. The view is at most one message old.
   defp prompt_view(st, s) do
+    topic = s["topic"]
+    case mget(st.mirror, {:view, topic}) do
+      {view, at} when is_map(view) ->
+        if now() - at > @view_ttl, do: request_view(st, topic)
+        with_autonomy(view, st, s)
+      _ ->
+        request_view(st, topic)
+        nil
+    end
+  end
+
+  # the view now, for the launch path (system_prompt/1), which needs it before the session starts
+  defp prompt_view_sync(st, s) do
     with root when is_pid(root) <- st.roots[s["topic"]],
          view when is_map(view) <- (try do Polianka.Root.Server.root_view(root, root_children(st, s["topic"]), @view_ms) catch :exit, _ -> nil end) do
-      # TS autonomyFor(sid): the session's effective level (topic and session), not the ASSUME default
-      Map.update(view, "autonomy", %{s["id"] => effective_autonomy(st, s)}, &Map.put(&1 || %{}, s["id"], effective_autonomy(st, s)))
+      mput(st.mirror, {:view, s["topic"]}, {view, now()})
+      with_autonomy(view, st, s)
     end
+  end
+
+  defp request_view(st, topic) do
+    t = now()
+    case mget(st.mirror, {:view_asked, topic}) do
+      at when is_integer(at) and t - at < @view_ttl -> :ok
+      _ ->
+        mput(st.mirror, {:view_asked, topic}, t)
+        GenServer.cast(st.server, {:view_refresh, topic})
+    end
+    nil
+  end
+
+  # TS autonomyFor(sid): the session's effective level (topic and session), not the ASSUME default
+  defp with_autonomy(view, st, s) do
+    Map.update(view, "autonomy", %{s["id"] => effective_autonomy(st, s)}, &Map.put(&1 || %{}, s["id"], effective_autonomy(st, s)))
   end
 
   defp manager?(s), do: is_map(s) and s["role"] in ["manager", "root"]
@@ -2748,8 +2842,8 @@ defmodule Polianka.Edge.Runtime do
     s = st.sessions[sid]
     with true <- manager?(s) and r["type"] in ["prompt", "follow_up", nil],
          dyn when is_binary(dyn) <- dyn_sections(st, s),
-         false <- Process.get({:prompt_dyn, sid}) == dyn_sig(dyn) do
-      Process.put({:prompt_dyn, sid}, dyn_sig(dyn))
+         false <- mget(st.mirror, {:dyn_sent, sid}) == dyn_sig(dyn) do
+      mput(st.mirror, {:dyn_sent, sid}, dyn_sig(dyn))
       put_refresh(r, dyn)
     else
       _ -> r
@@ -2772,8 +2866,8 @@ defmodule Polianka.Edge.Runtime do
   def dyn_sig(dyn), do: Regex.replace(~r/ · \d+[smhd](?:\d+m)?(?= \()/u, dyn, "")
 
   defp system_prompt(st, s) do
-    with view when is_map(view) <- prompt_view(st, s),
-         _ = (if manager?(s), do: (try do Process.put({:prompt_dyn, s["id"]}, dyn_sig(Polianka.Root.PromptsRt.dynamic_for(view, s["id"]))) rescue _ -> :ok end)),
+    with view when is_map(view) <- prompt_view_sync(st, s),
+         _ = (if manager?(s), do: (try do mput(st.mirror, {:dyn_sent, s["id"]}, dyn_sig(Polianka.Root.PromptsRt.dynamic_for(view, s["id"]))) rescue _ -> :ok end)),
          read = fn _ -> if is_binary(s["cwd"]), do: (case File.read(task_md_path(s, s["cwd"])) do {:ok, t} -> t; _ -> nil end) end,
          {:ok, text, _} <- (try do Prompts.compose(view, s["id"], Keyword.put(List.wrap(st.o), :read_task, read)) rescue e -> {:error, e} end) do
       text
@@ -3185,7 +3279,7 @@ defmodule Polianka.Edge.Runtime do
   defp sync(server, cmd, r) do
     case GenServer.call(server, {:live_session, cmd}, call_ms()) do
       {:error, e} -> e
-      :record -> GenServer.call(server, {:cmd, cmd}, call_ms())
+      :record -> call_cmd(server, cmd)
       {:ok, sid, m} ->
         if function_exported?(m, :call, 3) do
           req = fn body -> call_when_connected(m, sid, body, System.monotonic_time(:millisecond) + connect_wait_ms()) end
@@ -3194,7 +3288,7 @@ defmodule Polianka.Edge.Runtime do
           Map.put(sync_rpc_result(r, req, ctx), "session", sid)
         else
           # a session module without request->reply: the old fire-and-forget path
-          GenServer.call(server, {:cmd, cmd}, call_ms())
+          call_cmd(server, cmd)
         end
     end
   end
@@ -3764,15 +3858,19 @@ defmodule Polianka.Edge.Runtime do
       f when is_function(f, 3) -> f.(s["id"], s["topic"], ev)
       _ ->
         link = st.o[:link] || Polianka.EdgeLink.Client
-        if is_pid(link) or Process.whereis(link), do: Polianka.EdgeLink.Client.publish(link, s["id"], s["topic"], ev)
+        if is_pid(link) or Process.whereis(link), do: Polianka.EdgeLink.Client.publish_nowait(link, s["id"], s["topic"], ev)
     end
   end
 
+  # every session row write lands here: the fast lane reads rows from the mirror, and rows reach runtime.db in a
+  # debounced batch (flush_sessions/1), one row per session instead of a rewrite of every session
   defp put(st, s) do
     reg_sid(s["id"])
-    sessions = Map.put(st.sessions, s["id"], s)
-    :ok = EdgeStore.kv_put(st.db, "sessions", sessions)
-    %{st | sessions: sessions}
+    sid = s["id"]
+    new? = not Map.has_key?(st.sessions, sid)
+    mput(st.mirror, {:row, sid}, s)
+    st = %{st | sessions: Map.put(st.sessions, sid, s), dirty: MapSet.put(st.dirty, sid), index_dirty: st.index_dirty or new?}
+    st |> mirror_base() |> schedule_flush()
   end
 
   defp update(st, sid, attrs) do
@@ -3856,6 +3954,196 @@ defmodule Polianka.Edge.Runtime do
   defp err(e), do: %{"accepted" => false, "error" => e}
   defp reject_nil(m), do: m |> Enum.reject(fn {_, v} -> v == nil end) |> Map.new()
   defp now, do: System.os_time(:millisecond)
+
+  # --- ETS mirror: what the caller-side fast lane reads. Written only by this process (put/2, mirror_base/1,
+  # the view task, the {:dyn_sent, sid} dedupe); read by any caller.
+
+  # one table per runtime process, named after its pid, so a caller holding either the pid or the registered name finds it
+  defp mirror_table(pid) when is_pid(pid), do: :"edge mirror #{inspect(pid)}"
+
+  defp mirror_for(server) when is_pid(server), do: mirror_table(server)
+
+  defp mirror_for(server) when is_atom(server) and not is_nil(server) do
+    case Process.whereis(server) do
+      pid when is_pid(pid) -> mirror_table(pid)
+      _ -> nil
+    end
+  end
+
+  defp mirror_for(_server), do: nil
+
+  defp mget(tab, key) do
+    case :ets.lookup(tab, key) do
+      [{_, v}] -> v
+      [] -> nil
+    end
+  end
+
+  defp mput(tab, key, v), do: :ets.insert(tab, {key, v})
+
+  defp mirror_all(st) do
+    Enum.each(st.sessions, fn {sid, s} -> mput(st.mirror, {:row, sid}, s) end)
+    mirror_base(st)
+  end
+
+  # opts, runtimes and autonomy: what a fast-lane caller needs besides the session row
+  defp mirror_base(st) do
+    mput(st.mirror, :base, %{o: st.o, runtimes: st.runtimes, autonomy: st.autonomy})
+    st
+  end
+
+  # Commands queued in this process's mailbox per session (:any for commands without one). A message takes the
+  # fast lane only when nothing is queued for its session, so sends to one session keep their order.
+  defp inflight(nil, _cmd, _dir), do: :ok
+
+  defp inflight(tab, cmd, dir) when is_map(cmd) do
+    key = {:inflight, sid(cmd) || :any}
+    try do
+      if dir == :inc,
+        do: :ets.update_counter(tab, key, {2, 1}, {key, 0}),
+        else: :ets.update_counter(tab, key, {2, -1, 0, 0}, {key, 0})
+    rescue
+      ArgumentError -> :ok
+    end
+    :ok
+  end
+
+  defp inflight(_tab, _cmd, _dir), do: :ok
+
+  defp inflight_count(tab, sid), do: mget(tab, {:inflight, sid}) || 0
+
+  defp call_cmd(server, cmd) do
+    inflight(mirror_for(server), cmd, :inc)
+    timed(cmd_label(cmd), cmd_caller(cmd), fn -> GenServer.call(server, {:cmd, cmd}, call_ms()) end)
+  end
+
+  defp cmd_label(c) when is_map(c) do
+    r = c["rpc"] || c["args"] || c
+    t = if is_map(r), do: r["type"]
+    if t, do: "#{c["op"]}/#{t}", else: "#{c["op"]}"
+  rescue
+    _ -> "cmd"
+  end
+
+  defp cmd_label(_), do: "cmd"
+
+  defp cmd_caller(c) when is_map(c), do: "via #{inspect(c["via"])} actor #{inspect(c["actor"])}"
+  defp cmd_caller(_), do: "?"
+
+  # a runtime call (or a caller's wait for one) slower than @slow_ms is logged with its name and caller
+  defp timed(label, caller, fun) do
+    t0 = System.monotonic_time(:millisecond)
+    try do
+      fun.()
+    after
+      ms = System.monotonic_time(:millisecond) - t0
+      if ms > @slow_ms, do: Logger.warning("edge runtime slow call: #{label} took #{ms} ms (caller #{caller})")
+    end
+  end
+
+  defp apply_guarded(cmd, st) do
+    apply_cmd(cmd["op"], cmd, st)
+  rescue
+    e -> {err(Exception.message(e)), st}
+  end
+
+  # runtime.db keeps one row per session ("s:<id>") and an index of ids. A db from before that keeps every
+  # session in one "sessions" blob: read once, and every row is migrated on the first flush.
+  defp load_sessions(db) do
+    case EdgeStore.kv_get(db, "session_index") do
+      ids when is_list(ids) ->
+        rows = ids |> Enum.map(&{&1, EdgeStore.kv_get(db, "s:" <> &1)}) |> Enum.filter(fn {_, r} -> is_map(r) end)
+        {Map.new(rows), false}
+      _ ->
+        {EdgeStore.kv_get(db, "sessions") || %{}, true}
+    end
+  end
+
+  defp flush_sessions(%{dirty: dirty, index_dirty: idx} = st) do
+    if MapSet.size(dirty) == 0 and not idx do
+      st
+    else
+      rows =
+        Enum.flat_map(dirty, fn sid ->
+          case st.sessions[sid] do
+            %{} = s -> [{"s:" <> sid, s}]
+            _ -> []
+          end
+        end)
+      pairs = if idx, do: [{"session_index", Map.keys(st.sessions)} | rows], else: rows
+      case EdgeStore.kv_put_many(st.db, pairs) do
+        :ok -> %{st | dirty: MapSet.new(), index_dirty: false}
+        {:error, e} ->
+          Logger.error("edge runtime: session rows not saved, retrying: #{inspect(e)}")
+          schedule_flush(st)
+      end
+    end
+  end
+
+  defp schedule_flush(%{flush_ref: nil} = st), do: %{st | flush_ref: Process.send_after(self(), :flush_sessions, @flush_ms)}
+  defp schedule_flush(st), do: st
+
+  # --- caller-side fast lane. A plain message to a live session is delivered by the caller's process: the
+  # runtime is not involved, so a busy runtime does not delay it. Anything else is :miss and takes the runtime path.
+
+  defp fast_message(server, cmd) when is_map(cmd) do
+    with true <- message_cmd?(cmd),
+         sid when is_binary(sid) <- sid(cmd),
+         pid when is_pid(pid) <- if(is_pid(server), do: server, else: Process.whereis(server)),
+         {:ok, st} <- fast_state(mirror_table(pid), sid, pid) do
+      timed(cmd_label(cmd), cmd_caller(cmd), fn -> fast_deliver(st, sid, cmd) end)
+    else
+      _ -> :miss
+    end
+  end
+
+  defp fast_message(_server, _cmd), do: :miss
+
+  defp fast_state(tab, sid, pid) do
+    with %{} = row <- mget(tab, {:row, sid}),
+         true <- fast_row?(row),
+         0 <- inflight_count(tab, sid),
+         0 <- inflight_count(tab, :any),
+         %{} = base <- mget(tab, :base),
+         st = %{o: base.o, mirror: tab, server: pid, sessions: %{sid => row}, runtimes: base.runtimes, autonomy: base.autonomy, roots: %{}, view_busy: MapSet.new()},
+         false <- held?(st, sid),
+         true <- runtime_of(st, row["topic"]) in [nil, "elixir"] do
+      {:ok, st}
+    else
+      _ -> :miss
+    end
+  rescue
+    ArgumentError -> :miss
+  end
+
+  defp fast_row?(row) do
+    row["status"] == "live" and row["stopped_by"] == nil and row["notes"] in [nil, []] and row["pending_rpc"] in [nil, []]
+  end
+
+  # the send_live path for a plain message: same delivery and same reply, minus the runtime's bookkeeping,
+  # which is cast back to the runtime afterwards. Once delivered, nothing may fall back (that would send twice).
+  defp fast_deliver(st, sid, c) do
+    r = c["rpc"] || get_in(c, ["args", "rpc"]) || c["args"] || c
+    cid = c["cmd_id"] || c["id"]
+    note_human(st, sid, r, c)
+    rn = with_prompt_refresh(st, sid, r)
+    {reply, _} =
+      with_live(c, st, fn s ->
+        deliver(st, sid, fn -> rpc(st, s, rn, cid, c["actor"]) end, on_fail: delivery_failed(st, s, c, cid))
+      end)
+    if reply["accepted"] do
+      try do
+        reply = busy_reply(reply, st, sid)
+        how = if reply["queued"], do: "queued"
+        if input_publish(st, sid, r, c, cid, how), do: GenServer.cast(st.server, {:fast_book, sid, r, cid})
+        {:ok, reply}
+      catch
+        _, _ -> {:ok, reply}
+      end
+    else
+      {:ok, reply}
+    end
+  end
 
   # J36: hold/unhold the session's queued sends; a session that isn't running is a no-op
   @doc false

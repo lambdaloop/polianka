@@ -178,6 +178,24 @@ defmodule Polianka.EdgeStore do
     with {:ok, _} <- Sql.all(db, "INSERT OR REPLACE INTO kv(k, v) VALUES (?1, ?2)", [k, JSON.encode!(v)]), do: :ok
   end
 
+  @doc "Writes several kv pairs in one transaction: `[{k, v}]`. All or nothing."
+  def kv_put_many(_db, []), do: :ok
+
+  def kv_put_many(db, pairs) do
+    case txn(db, fn -> safe(fn -> Enum.each(pairs, &kv_write!(db, &1)); :ok end) end) do
+      :ok -> :ok
+      {:error, _} = e -> e
+      other -> {:error, other}
+    end
+  end
+
+  defp kv_write!(db, {k, v}) do
+    case Sql.all(db, "INSERT OR REPLACE INTO kv(k, v) VALUES (?1, ?2)", [k, JSON.encode!(v)]) do
+      {:ok, _} -> :ok
+      {:error, e} -> throw({:sqlite, e})
+    end
+  end
+
   @doc """
   Keep `bytes` in the edge blob dir (`<dir>/<ab>/<rest>`, raw bytes, written atomically) and
   return the reference an event carries instead of the bytes: `%{"sha256" => hex, "size" => n}`.

@@ -78,6 +78,21 @@ defmodule Polianka.EdgeLink.Client do
     end
   end
 
+  @doc """
+  Non-blocking publish for callers that must not wait on edge.db (the edge runtime). Durable like
+  `publish/4` (same group commit), but the caller gets `{:ok, id}` at once and no waiter is kept.
+  A failed write is held in memory and retried by the client, as for `publish/4`.
+  """
+  def publish_nowait(client \\ __MODULE__, sid, topic, ev) do
+    ev = Map.put_new_lazy(ev, "id", &Ulid.generate/0)
+    if ev["type"] == "text_delta" do
+      GenServer.cast(client, {:pub, sid, topic, ev})
+    else
+      GenServer.cast(client, {:pubq, sid, topic, ev})
+    end
+    {:ok, ev["id"]}
+  end
+
   def status(client \\ __MODULE__), do: call(client, :status, 5_000)
   def policy(client \\ __MODULE__), do: call(client, :policy, 5_000)
 
@@ -156,6 +171,10 @@ defmodule Polianka.EdgeLink.Client do
       end
     st = if st.pending[sid].bytes >= st.o.coalesce_bytes, do: flush_delta(st, sid), else: st
     {:noreply, pump(st)}
+  end
+
+  def handle_cast({:pubq, sid, topic, ev}, st) do
+    {:noreply, st |> flush_delta(sid) |> enqueue(sid, topic, ev, false) |> pump()}
   end
 
   def handle_cast({:pub, sid, topic, ev}, st) do
