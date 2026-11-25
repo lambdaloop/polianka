@@ -27,7 +27,9 @@ defmodule Polianka.ActionsRunnerTest do
             "rev" -> %{name: "rev", mode: nil}
             _ -> nil
           end,
-          env: fn -> [] end
+          env: fn -> [] end,
+          # real git runs here; the budget only bounds the landed check, so give it room under load
+          landed_ms: 15_000
         },
         extra
       )
@@ -396,7 +398,7 @@ defmodule Polianka.ActionsRunnerTest do
 
   test "deploy: a slow landed check refuses instead of blocking the server", %{tmp_dir: dir} do
     hub(dir, %{"deploy" => %{"run" => "echo {ref}", "args" => %{"ref" => %{"pattern" => "[a-z0-9]+"}}, "approve" => "auto"}})
-    s = start(dir, %{git: fn _, _ -> Process.sleep(10_000) end})
+    s = start(dir, %{git: fn _, _ -> Process.sleep(10_000) end, landed_ms: 300})
     me = self()
     spawn(fn -> send(me, {:r, Server.request(s, "s1", %{"name" => "deploy", "args" => %{"ref" => "x"}})}) end)
     Process.sleep(100)
