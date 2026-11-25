@@ -104,9 +104,17 @@ defmodule Polianka.Worktrees.GitLockTest do
     assert [{:in, a, _}, {:out, a, o1}, {:in, b, i2}, {:out, b, _}] = ev
     assert a != b and i2 >= o1
     # a waiter times out instead of blocking forever
-    holder = Task.async(fn -> GitLock.with_lock(repo, fn -> Process.sleep(300) end) end)
-    Process.sleep(50)
+    holder =
+      Task.async(fn ->
+        GitLock.with_lock(repo, fn ->
+          send(me, :holding)
+          receive do: (:release -> :ok)
+        end)
+      end)
+
+    assert_receive :holding
     assert GitLock.with_lock(repo, fn -> :ran end, 100) == {:error, :lock_timeout}
+    send(holder.pid, :release)
     Task.await(holder)
   end
 

@@ -97,6 +97,14 @@ defmodule Polianka.AdoptTest do
   end
 
   defp lock(c), do: Polianka.Adopt.Lock.read(TsTopic.lock_path(c.folder, "tp1"))
+
+  defp zombie_or_gone?(pid) do
+    case File.read("/proc/#{pid}/stat") do
+      {:ok, stat} -> stat =~ ") Z "
+      _ -> true
+    end
+  end
+
   defp phase_file(c), do: Path.join(c.home, "elixir-adopt.json")
 
   test "list reads home, jsid, model, access and worktree", c do
@@ -137,8 +145,8 @@ defmodule Polianka.AdoptTest do
     l = lock(c)
     assert l["pid"] == String.to_integer(System.pid()) and String.starts_with?(l["gen"], "elixir-adopt-")
     hb = l["heartbeat_at"]
-    Process.sleep(450)
-    assert lock(c)["heartbeat_at"] != hb and not Polianka.Adopt.Lock.stale?(lock(c))
+    Polianka.TestWait.until(fn -> lock(c)["heartbeat_at"] != hb end)
+    assert not Polianka.Adopt.Lock.stale?(lock(c))
     assert %{"phase" => "adopted", "root" => %{"argv" => [_ | _], "pid" => ^pid}} = Adopt.phase(c.folder, c.slug, opts(c))
     assert File.stat!(phase_file(c)).mode |> Bitwise.band(0o777) == 0o600
     assert {:error, :already_adopted} = Adopt.to_elixir(c.folder, c.slug, opts(c))
@@ -352,7 +360,7 @@ defmodule Polianka.AdoptTest do
     l = adopted(c)
     dead = sleeper()
     System.cmd("kill", ["-KILL", Integer.to_string(dead)])
-    Process.sleep(50)
+    Polianka.TestWait.until(fn -> zombie_or_gone?(dead) end)
     old = DateTime.utc_now() |> DateTime.add(-600, :second) |> DateTime.to_iso8601()
     File.write!(TsTopic.lock_path(c.folder, "tp1"), JSON.encode!(%{l | "pid" => dead, "heartbeat_at" => old}))
     assert Polianka.Adopt.Lock.stale?(lock(c))

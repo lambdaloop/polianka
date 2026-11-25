@@ -14,8 +14,17 @@ defmodule Polianka.Adopt.DaemonPidTest do
       [:binary, args: args, env: [{~c"JCODE_HOME", String.to_charlist(home)}]])
     {:os_pid, p} = Port.info(port, :os_pid)
     on_exit(fn -> System.cmd("kill", ["-9", "#{p}"]) end)
-    Process.sleep(100)
+    [_, name] = Regex.run(~r/exec -a (\S+)/, List.last(args))
+    Polianka.TestWait.until(fn -> argv0(p) == name end)
     p
+  end
+
+  # argv[0] changes to the exec -a name only once bash has exec'd
+  defp argv0(p) do
+    case File.read("/proc/#{p}/cmdline") do
+      {:ok, cmd} -> cmd |> String.split(<<0>>) |> hd()
+      _ -> nil
+    end
   end
 
   test "a namespaced pid naming another process is not taken as the daemon", %{home: home} do

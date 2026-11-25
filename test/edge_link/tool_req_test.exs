@@ -92,7 +92,7 @@ defmodule Polianka.EdgeLinkToolReqTest do
     capture_log(fn ->
       assert {:ok, %{"retry" => true, "req_id" => "r-s"}} = Client.tool_req(cl, frame("r-s"), 3_000)
       assert :ok = Client.queue_tool(cl, frame("r-d"))
-      Process.sleep(300)
+      Polianka.TestWait.until(fn -> EdgeStore.tool_all(:sys.get_state(pid).db) != [] end)
     end)
     assert [%{"req_id" => "r-d"}] = EdgeStore.tool_all(:sys.get_state(pid).db)
 

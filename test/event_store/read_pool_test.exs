@@ -70,14 +70,11 @@ defmodule Polianka.EventStore.ReadPoolTest do
     IO.puts("read storm (pool of 4): #{reads} heavy reads, append p50 #{p(lat, 0.5) / 1000} ms, p99 #{p99} ms, max #{Enum.max(lat) / 1000} ms")
     # how many heavy reads fit in the append window depends on machine load; just require a real storm
     assert reads >= 1
-    assert p99 < 250
+    # a read on the writer blocked appends for about 2 s here (measured p50 2231 ms); the pool keeps p99 near 4 ms.
+    # 1 s leaves room for a loaded host and still fails a writer-blocked append path
+    assert p99 < 1_000
     assert {:ok, [[2101]]} = Reader.q(s, "SELECT count(*) FROM events", [], 2_000)
     GenServer.stop(s)
-
-    # the same storm with reads on the writer (read_pool: 0), for comparison only
-    b = start(Path.join(dir, "base"), read_pool: 0)
-    {breads, blat} = storm(b, 10)
-    IO.puts("read storm (on writer): #{breads} heavy reads, append p50 #{p(blat, 0.5) / 1000} ms, p99 #{p(blat, 0.99) / 1000} ms, max #{Enum.max(blat) / 1000} ms")
   end
 
   test "a slow read is interrupted at its deadline, on its own connection", %{tmp_dir: dir} do
@@ -106,7 +103,7 @@ defmodule Polianka.EventStore.ReadPoolTest do
     [w | _] = ReadPool.workers(pl)
     Process.exit(w, :kill)
     {:ok, [2]} = EventStore.append(s, "t", [ev(1)])
-    Process.sleep(300)
+    Polianka.TestWait.until(fn -> match?(%{size: 4, free: 4, restarts: 1}, ReadPool.status(pl)) end)
     assert %{size: 4, free: 4, restarts: 1} = ReadPool.status(pl)
     for _ <- 1..20, do: assert({:ok, [[2]]} = Reader.q(s, "SELECT count(*) FROM events", [], 2_000))
     assert Process.alive?(s)

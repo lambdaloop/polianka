@@ -139,7 +139,7 @@ defmodule Polianka.EgressTest do
     {pid, sock} = start_proxy(ctx, %{})
     {:ok, _} = Egress.grant(pid, %{id: "t", host: "127.0.0.1", port: port, scope: :topic, ttl_ms: 100})
     assert connect_ok?(sock, "127.0.0.1", port)
-    Process.sleep(150)
+    Polianka.TestWait.until(fn -> not connect_ok?(sock, "127.0.0.1", port) end)
     refute connect_ok?(sock, "127.0.0.1", port)
     assert Egress.grants(pid) == []
     {:ok, _} = Egress.grant(pid, %{id: "r", host: "127.0.0.1", port: port, scope: :topic})

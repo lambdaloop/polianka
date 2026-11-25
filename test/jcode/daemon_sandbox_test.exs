@@ -154,8 +154,7 @@ defmodule Polianka.Jcode.DaemonSandboxTest do
              {:ok, :reused}
 
     Daemon.reap(run)
-    Process.sleep(200)
-    refute File.exists?("/proc/#{pid}")
+    Polianka.TestWait.until(fn -> not File.exists?("/proc/#{pid}") end)
     assert Daemon.procs(run) == []
   end
 end

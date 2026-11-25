@@ -85,7 +85,7 @@ defmodule Polianka.Root.RuntimeRootTest do
     Process.exit(hd(seen), :kill)
     assert_receive {:published, "m1", %{"type" => "session.status", "payload" => %{"status" => "errored"} = pl}}, 2_000
     assert pl["status_detail"] =~ "topic root failed"
-    Process.sleep(300)
+    Polianka.TestWait.until(fn -> Runtime.root(rt, "t1") == :errored end)
     assert Runtime.root(rt, "t1") == :errored
   end
 
