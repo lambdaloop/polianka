@@ -39,10 +39,10 @@ defmodule Polianka.Topic.Tools do
   def cache_size, do: @cache
 
   @doc """
-  Handle one `tool_req` frame sent at `sent_ms` by `from`.
+  Handle one `tool_req` frame (`{frame, topic, sent_ms}`) sent by `from`.
   `{:reply, reply, ts, hst}` or `{:noreply, ts, hst}` (the reply goes to `from` later).
   """
-  def call(frame, topic, sent_ms, from, ts, hst, h) do
+  def call({frame, topic, sent_ms}, from, ts, hst, h) do
     req_id = is_map(frame) && frame["req_id"]
 
     case is_binary(req_id) && Map.fetch(ts.replies, req_id) do

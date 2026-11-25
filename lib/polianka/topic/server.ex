@@ -52,8 +52,6 @@ defmodule Polianka.Topic.Server do
           waiters: %{},
           snap_sha: %{},
           deleted: false,
-          # agent tool calls running in this topic (flag :tools_per_topic): reply cache and parked io, see Topic.Tools
-          tools: Polianka.Topic.Tools.new(),
           vsn: @vsn
         }
 
@@ -65,7 +63,7 @@ defmodule Polianka.Topic.Server do
         follow(st)
 
         try do
-          {:ok, restore(st)}
+          {:ok, st |> Map.put(:tools, Polianka.Topic.Tools.new()) |> restore()}
         catch
           {:store_unavailable, _} = e ->
             Logger.error("topic #{topic}: replay failed #{inspect(e)}")
@@ -444,7 +442,7 @@ defmodule Polianka.Topic.Server do
 
   @impl true
   def handle_call({:tool, frame, sent_ms}, from, st),
-    do: Polianka.Topic.Tools.call(frame, st.topic, sent_ms, from, st.tools, st, tool_hooks()) |> tools_result()
+    do: Polianka.Topic.Tools.call({frame, st.topic, sent_ms}, from, st.tools, st, tool_hooks()) |> tools_result()
 
   def handle_call({:append, events}, _from, st) do
     evs = Enum.map(events, &build(st, &1, "hub"))
@@ -456,14 +454,7 @@ defmodule Polianka.Topic.Server do
   end
 
   def handle_call(:projection, _from, st), do: {:reply, {:ok, st.proj}, st}
-  def handle_call({:rows, t}, _from, st) do
-    cache_init(st.topic)
-    t0 = System.monotonic_time(:microsecond)
-    rows = cached({t, :full}, fn -> st.proj_mod.rows(st.proj, t) end)
-    # > 50 ms is logged by Polianka.SlowLog
-    :telemetry.execute([:polianka, :topic, :rows], %{us: System.monotonic_time(:microsecond) - t0}, %{topic: st.topic, table: t})
-    {:reply, {:ok, rows}, st}
-  end
+  def handle_call({:rows, t}, _from, st), do: {:reply, {:ok, rows_full(st, t)}, st}
 
   # page reads: rows without the big columns no page list shows (effective_access/access/sandbox/prompt are
   # most of a sessions table), dropped here so the reply copied to the caller stays small
@@ -659,18 +650,10 @@ defmodule Polianka.Topic.Server do
     end
   end
 
-  def handle_info({:DOWN, ref, :process, _pid, why}, st) when is_map_key(st, :audit_tasks) and is_map_key(st.audit_tasks, ref) do
-    {cmd, rest} = Map.pop(st.audit_tasks, ref)
-    Logger.error("topic #{st.topic}: audit answer task crashed: #{inspect(why, limit: 20)}")
-    r = %{"outcome" => "failed", "deliver" => "(audit action failed: #{inspect(why, limit: 5)}; nothing was reverted)"}
-    {:noreply, audit_done(%{st | audit_tasks: rest}, cmd, r)}
-  end
+  def handle_info({:DOWN, ref, :process, _pid, why}, st) when is_map_key(st, :audit_tasks) and is_map_key(st.audit_tasks, ref),
+    do: {:noreply, audit_down(st, ref, why)}
 
-  def handle_info({:await_timeout, id, ref}, st) do
-    {mine, rest} = Enum.split_with(Map.get(st.waiters, id, []), fn {_, r} -> r == ref end)
-    Enum.each(mine, fn {from, _} -> GenServer.reply(from, Map.fetch(st.commands, id) |> ok_or(:not_found)) end)
-    {:noreply, %{st | waiters: Map.put(st.waiters, id, rest)}}
-  end
+  def handle_info({:await_timeout, id, ref}, st), do: {:noreply, await_timeout(st, id, ref)}
 
   def handle_info(:topics_changed, st) do
     broadcast_topics_changed(System.monotonic_time(:millisecond))
@@ -748,154 +731,36 @@ defmodule Polianka.Topic.Server do
 
   # ---------------------------------------------------------------- queries
 
-  @max_limit 500
-  @rank %{"urgent" => 4, "high" => 3, "normal" => 2, "low" => 1}
-
   @doc false
-  def query(_op, args, _st) when not is_map(args), do: {:error, "invalid_args"}
-
-  def query("inbox", args, st) do
-    state = args["state"] || "open"
-
-    if (args["scope"] || "topic") in ["topic", "project", "all"] do
-      items =
-        st.proj_mod.rows(st.proj, "inbox_items")
-        |> Enum.filter(&(&1["topic"] == st.topic))
-        |> Enum.map(&inbox_item/1)
-        |> Enum.filter(fn i -> state == "all" or i["state"] == state end)
-        |> Enum.sort_by(&{-Map.get(@rank, &1["priority"], 0), -(&1["score"] || 0), &1["created_at"] || ""})
-        |> Enum.take(limit(args, 50))
-
-      {:ok, %{"items" => items}}
-    else
-      {:error, "invalid_args"}
-    end
-  rescue
-    _ -> {:error, "invalid_args"}
-  end
-
-  # TS query.py digest: what changed since `since` (rowid; nil = last 24 h)
-  def query("digest", args, st) do
-    since = int_arg(args["since"])
-    names = Map.new(st.proj_mod.rows(st.proj, "sessions"), &{&1["id"], &1["title"] || &1["name"]})
-
-    case PoliankaWeb.Read.PagesC.events(st.topic, since, 2_000) do
-      {:ok, evs} -> {:ok, PoliankaWeb.Read.PagesC.build(evs, names, since)}
-      {:error, e} -> {:error, "digest: #{inspect(e)}"}
-    end
-  rescue
-    _ -> {:error, "invalid_args"}
-  end
-
-  # TS query.py metrics: 14 daily counts of this topic (`cost` adds the topic's spend)
-  def query("metrics", args, st) do
-    tabs = Map.new(~w(sessions results asks ledger_entries), &{&1, st.proj_mod.rows(st.proj, &1)})
-    data = %{"scope" => "topic:#{st.topic}", "days" => PoliankaWeb.Read.PagesB.series(tabs, 14, Date.utc_today())}
-
-    data =
-      if "cost" in List.wrap(args["names"]) do
-        t = Enum.find(st.proj_mod.rows(st.proj, "topics"), &(&1["id"] == st.topic)) || %{}
-        Map.put(data, "cost", %{"topic" => st.topic, "cost_usd" => t["cost_usd"] || 0})
-      else
-        data
-      end
-
-    {:ok, data}
-  rescue
-    _ -> {:error, "invalid_args"}
-  end
-
-  # TS query.py ledger: raw entries after rowid cursor `since`, oldest first
-  def query("ledger", args, st) do
-    since = int_arg(args["since"]) || 0
-
-    lines =
-      st.proj_mod.rows(st.proj, "ledger_entries")
-      |> Enum.filter(&((&1["event_rowid"] || 0) > since))
-      |> Enum.sort_by(&(&1["event_rowid"] || 0))
-
-    cursor = case List.last(lines) do nil -> since; l -> l["event_rowid"] end
-    {:ok, %{"entries" => lines, "cursor" => Integer.to_string(cursor)}}
-  end
-
-  # hub rows 90/103: the command queue as a read (newest first); `node`, `status` (list), `ids` (command or
-  # idem keys, whatever the status) and `limit` filter. A row keeps what a message bubble reads: its idem key,
-  # the edge's delivery mark, its error, and whether the edge queued it (`queued`, from the edge's reply).
-  def query("commands", args, st) when is_map(args) do
-    want = List.wrap(args["status"] || ["queued", "sent"])
-    ids = if args["ids"], do: MapSet.new(List.wrap(args["ids"])), else: nil
-
-    cmds =
-      st.commands
-      |> Map.values()
-      |> Enum.filter(&((args["node"] == nil or &1["node"] == args["node"]) and (want == ["all"] or &1["status"] in want) and
-                         (ids == nil or MapSet.member?(ids, &1["id"]) or MapSet.member?(ids, &1["idem_key"]))))
-      |> Enum.sort_by(&(&1["created_at"] || ""), :desc)
-      |> Enum.take(limit(args, 50))
-      |> Enum.map(&command_row/1)
-
-    {:ok, %{"commands" => cmds}}
-  end
-
-  def query("seen", %{"node" => n}, st) when is_binary(n), do: {:ok, %{"ok" => true, "rowid" => st.seq}}
-  def query("seen", _, _), do: {:error, "invalid_args"}
-  def query(_, _, _), do: {:error, "not_supported"}
-
-  defp command_row(c) do
-    c
-    |> Map.take(["id", "node", "op", "args", "status", "created_at", "sent_at", "actor", "idem_key", "delivered", "error", "queueable"])
-    |> Map.put("queued", get_in(c, ["data", "queued"]) == true)
-  end
-
-  # TS query.py search: ranked hits (topic scope by default) from the search index
+  defdelegate query(op, args, st), to: Polianka.Topic.Queries
   @doc false
-  def search_query(args, topic, server \\ Polianka.Search) do
-    scope = args["scope"] || "topic"
-    lim = case args["limit"] do n when is_integer(n) and n > 0 -> min(n, 50); _ -> 10 end
-    opts = [limit: lim, server: server] ++ if(scope in ["topic", "project"], do: [topic: topic], else: [])
-
-    case Polianka.Search.search(to_string(args["query"] || ""), opts) do
-      {:ok, res} ->
-        hits = Enum.map(res[:hits] || res["hits"] || [], &Map.new(~w(kind doc_id node topic ts title snippet)a, fn k -> {Atom.to_string(k), &1[k] || &1[Atom.to_string(k)]} end))
-        {:ok, %{"hits" => hits, "total" => res[:total] || res["total"] || length(hits)}}
-
-      {:error, e} -> {:error, "search: #{inspect(e)}"}
-      other -> {:error, "search: #{inspect(other)}"}
-    end
-  catch
-    :exit, _ -> {:error, "search: unavailable"}
-  end
-
-  defp int_arg(n) when is_integer(n) and n >= 0, do: n
-  defp int_arg(s) when is_binary(s), do: (case Integer.parse(s) do {n, ""} when n >= 0 -> n; _ -> nil end)
-  defp int_arg(_), do: nil
-
-  defp limit(args, d) do
-    case args["limit"] do
-      n when is_integer(n) and n > 0 -> min(n, @max_limit)
-      _ -> d
-    end
-  end
-
-  defp inbox_item(r) do
-    r =
-      Enum.reduce(["why", "suggested", "moved_why"], r, fn k, r ->
-        case r[k] do
-          v when is_binary(v) ->
-            case JSON.decode(v) do
-              {:ok, d} -> Map.put(r, k, d)
-              _ -> r
-            end
-
-          _ ->
-            r
-        end
-      end)
-
-    Map.merge(r, %{"priority" => r["floor_priority"] || r["priority"], "snoozed" => false, "snoozed_until" => nil})
-  end
+  defdelegate search_query(args, topic), to: Polianka.Topic.Queries
+  @doc false
+  defdelegate search_query(args, topic, server), to: Polianka.Topic.Queries
 
   # ---------------------------------------------------------------- helpers
+
+  defp rows_full(st, t) do
+    cache_init(st.topic)
+    t0 = System.monotonic_time(:microsecond)
+    rows = cached({t, :full}, fn -> st.proj_mod.rows(st.proj, t) end)
+    # > 50 ms is logged by Polianka.SlowLog
+    :telemetry.execute([:polianka, :topic, :rows], %{us: System.monotonic_time(:microsecond) - t0}, %{topic: st.topic, table: t})
+    rows
+  end
+
+  defp audit_down(st, ref, why) do
+    {cmd, rest} = Map.pop(st.audit_tasks, ref)
+    Logger.error("topic #{st.topic}: audit answer task crashed: #{inspect(why, limit: 20)}")
+    r = %{"outcome" => "failed", "deliver" => "(audit action failed: #{inspect(why, limit: 5)}; nothing was reverted)"}
+    audit_done(%{st | audit_tasks: rest}, cmd, r)
+  end
+
+  defp await_timeout(st, id, ref) do
+    {mine, rest} = Enum.split_with(Map.get(st.waiters, id, []), fn {_, r} -> r == ref end)
+    Enum.each(mine, fn {from, _} -> GenServer.reply(from, Map.fetch(st.commands, id) |> ok_or(:not_found)) end)
+    %{st | waiters: Map.put(st.waiters, id, rest)}
+  end
 
   defp ok_or({:ok, v}, _), do: {:ok, v}
   defp ok_or(:error, e), do: {:error, e}
