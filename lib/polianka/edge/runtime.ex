@@ -3428,33 +3428,58 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
+  # The owner's watch scope: {:ok, %{sandbox: input | nil, roots: [path]}}, or {:error, why} naming the step that
+  # failed. A sandboxed check is refused with that reason, never a bare "unknown".
   defp host_scope(st, o) do
-    with %{"cwd" => cwd} = s when is_binary(cwd) <- st.sessions[o] do
-      {run, sbx} =
-        case safe_info(mod(st), o) do
-          %{run: run} = i when is_binary(run) -> {run, Map.get(i, :sandbox)}
-          _ ->
-            opts = session_opts(st, s)
-            {opts[:run], Polianka.Session.Server.sandbox_input(opts)}
-        end
+    case st.sessions[o] do
+      %{"cwd" => cwd} = s when is_binary(cwd) ->
+        with {:ok, run, sbx} <- scope_sandbox(st, o, s),
+             do: {:ok, %{sandbox: sbx, roots: scope_roots(run, sbx, cwd, s)}}
 
-      if Polianka.Sandbox.Session.enabled?() and sbx == nil and
-           not Polianka.Sandbox.Session.none_allowed?(s["role"]),
-         do: throw(:no_sandbox)
+      %{} ->
+        {:error, "session #{o} has no folder (cwd) in the hub"}
 
-      # one source: Polianka.Access (the session's record, sandbox.json, plus its own folders;
-      # without a record the defaults cover a session launched before records existed)
-      rec = (try do Polianka.Access.read(run) rescue _ -> nil end)
-      roots = Polianka.Access.host_roots(rec, %{cwd: cwd, name: s["name"], run: run,
-        topic_root: Polianka.Session.Server.topic_folder(cwd), private_tmp: is_map(sbx) && sbx[:private_tmp] || nil})
-      %{sandbox: sbx, roots: roots}
-    else
-      _ -> nil
+      _ ->
+        {:error, "the runtime holds no record of session #{o}"}
     end
   rescue
-    _ -> nil
-  catch
-    :no_sandbox -> nil
+    e -> {:error, "its scope could not be read (#{Exception.message(e)})"}
+  end
+
+  # the run dir and sandbox input: the live server's when it holds both; otherwise rebuilt from the session's
+  # launch options (its access record), so a server that lost its sandbox input still checks sandboxed
+  defp scope_sandbox(st, o, s) do
+    case safe_info(mod(st), o) do
+      %{run: run, sandbox: %{} = sbx} when is_binary(run) -> {:ok, run, sbx}
+      _ -> rebuilt_sandbox(st, s)
+    end
+  end
+
+  defp rebuilt_sandbox(st, s) do
+    opts = session_opts(st, s)
+    run = opts[:run]
+    sbx = Polianka.Session.Server.sandbox_input(opts)
+
+    cond do
+      not is_binary(run) ->
+        {:error, "its run dir is not set"}
+
+      sbx == nil and Polianka.Sandbox.Session.enabled?() and not Polianka.Sandbox.Session.none_allowed?(s["role"]) ->
+        {:error, "its sandbox input is missing (sandboxing is on, role #{s["role"] || "child"})"}
+
+      true ->
+        {:ok, run, sbx}
+    end
+  rescue
+    e -> {:error, "its launch options could not be built (#{Exception.message(e)})"}
+  end
+
+  defp scope_roots(run, sbx, cwd, s) do
+    # one source: Polianka.Access (the session's record, sandbox.json, plus its own folders; without a record the
+    # defaults cover a session launched before records existed)
+    rec = (try do Polianka.Access.read(run) rescue _ -> nil end)
+    Polianka.Access.host_roots(rec, %{cwd: cwd, name: s["name"], run: run,
+      topic_root: Polianka.Session.Server.topic_folder(cwd), private_tmp: is_map(sbx) && sbx[:private_tmp] || nil})
   end
 
   defp safe_info(m, id), do: (try do m.info(id) catch _, _ -> nil end)

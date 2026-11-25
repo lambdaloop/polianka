@@ -493,6 +493,9 @@ defmodule PoliankaWeb.Actions do
         _, _ -> nil
       end
 
+    # the scope lookup answers {:ok, scope} or {:error, why}: an unknown scope reads nothing
+    sc = if match?({:ok, %{}}, sc), do: elem(sc, 1), else: sc
+
     with %{roots: roots} <- sc,
          {:ok, real} <- Polianka.Watches.Core.contained(path, roots, nil) do
       real
