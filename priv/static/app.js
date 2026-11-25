@@ -193,6 +193,19 @@
     },
     destroyed: function () { clearInterval(this.iv); }
   };
+  // "Starting up…" in a session's chat: the seconds it has taken, shown from 5 s on (data-since: when the start began)
+  Hooks.StartElapsed = {
+    mounted: function () {
+      var self = this;
+      this.t0 = Date.parse(this.el.dataset.since) || Date.now();
+      this.tick(); this.iv = setInterval(function () { self.tick(); }, 1000);
+    },
+    tick: function () {
+      var s = Math.max(0, Math.floor((Date.now() - this.t0) / 1000));
+      this.el.textContent = s < 5 ? "" : " · " + s + " s";
+    },
+    destroyed: function () { clearInterval(this.iv); }
+  };
   Hooks.TxStick = {
     mounted: function () {
       var self = this;

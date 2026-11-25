@@ -358,10 +358,12 @@ defmodule Polianka.Edge.Runtime do
     attrs = if attrs["status"] == "live" and get_in(st.sessions, [sid, "status"]) in ["paused", "stopped", "complete", "archived"], do: Map.delete(attrs, "status"), else: attrs
     st = update(st, sid, attrs)
     s = st.sessions[sid]
-    if s && attrs["status"] == "live", do: (publish(st, s, "session.status", %{"status" => "running"}); attached(st, s))
+    # live is not yet connected: the session server publishes its state on connect (its "starting" came with the spawn or adopt).
+    # No status is published here: it could land after that connect and leave the row stuck at "starting"
+    if s && attrs["status"] == "live", do: attached(st, s)
     st = if s && attrs["status"] == "live", do: flush_pending_rpc(st, s), else: st
     if s && attrs["status"] == "failed", do: publish(st, s, "session.status", %{"status" => "errored", "status_detail" => attrs["error"]})
-    # H8: messages held while it was starting must not stay "restarting" forever: they show not sent (Resend)
+    # H8: messages held while it was starting must not stay "starting up" forever: they show not sent (Resend)
     st =
       if s && attrs["status"] == "failed" && is_list(s["pending_rpc"]) && s["pending_rpc"] != [] do
         Enum.each(s["pending_rpc"], fn p -> delivery_failed(st, s, %{}, p["cid"]).({:launch_failed, attrs["error"]}) end)
@@ -1373,7 +1375,7 @@ defmodule Polianka.Edge.Runtime do
     s0 = st1.sessions[sid(c)]
     q = (s0["pending_rpc"] || []) ++ [%{"r" => rn, "cid" => cid, "actor" => c["actor"]}]
     st2 = update(st1, sid(c), %{"pending_rpc" => q})
-    {ok(%{"session" => sid(c), "accepted" => true, "queued" => true}), human_control(input_events(st2, sid(c), r, c, cid, "restarting"), sid(c), r, c)}
+    {ok(%{"session" => sid(c), "accepted" => true, "queued" => true}), human_control(input_events(st2, sid(c), r, c, cid, "starting"), sid(c), r, c)}
   end
 
   # TS children.ts:2694-2703: Lili's message to a hostless session whose host died (errored), that she

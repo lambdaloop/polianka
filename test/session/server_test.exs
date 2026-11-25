@@ -229,11 +229,12 @@ defmodule Polianka.Session.ServerTest do
     assert ids == Enum.uniq(ids)
     kinds = evs |> Enum.map(& &1["type"]) |> Enum.reject(&(&1 in ["message_accepted", "text_delta", "status"])) |> Enum.sort()
     assert kinds == ~w(text_done turn_done user)
-    # C37: the run status went working then idle
-    assert ["working" | _] = for(%{"type" => "status", "payload" => p} <- evs, do: p["status"])
-    assert "idle" == evs |> Enum.filter(&(&1["type"] == "status")) |> List.last() |> get_in(["payload", "status"])
+    # C37: the run status went working then idle; the connect's starting and idle come first
+    statuses = for(%{"type" => "status", "payload" => p} <- evs, do: p["status"])
+    assert ["working" | _] = Enum.drop_while(statuses, &(&1 in ["starting", "idle"]))
+    assert "idle" == List.last(statuses)
     # the status that opens the turn says so (it clears a declared-done flag); the closing one does not
-    stat = Enum.filter(evs, &(&1["type"] == "status"))
+    stat = evs |> Enum.filter(&(&1["type"] == "status")) |> Enum.drop_while(&(&1["payload"]["status"] in ["starting", "idle"]))
     assert hd(stat)["payload"]["turn_start"] == true
     refute List.last(stat)["payload"]["turn_start"]
     # the prompt is recorded durably (message_accepted carries no content)
@@ -258,6 +259,17 @@ defmodule Polianka.Session.ServerTest do
     evs = collect(id, "t-#{id}")
     assert [%{"payload" => %{"input" => %{"intent" => "list"}}}] = Enum.filter(evs, &(&1["type"] == "tool_exec"))
     assert [%{"payload" => %{"input" => %{"command" => "ls"}}}] = Enum.filter(evs, &(&1["type"] == "tool_done"))
+  end
+
+  test "connecting publishes starting first, and the connect settles it to idle", %{id: id, opts: opts} do
+    link = :"link_#{id}"
+    me = self()
+    Process.register(spawn_link(fn -> relay(me) end), link)
+    {:ok, _} = Supervisor.start(Keyword.merge(opts, link: link, topic: "t-#{id}"))
+    wait(fn -> status(id) == :idle end)
+    statuses = for %{"type" => "status", "payload" => p} <- collect(id, "t-#{id}"), do: p["status"]
+    assert ["starting" | _] = statuses
+    assert List.last(statuses) == "idle"
   end
 
   defp relay(to) do

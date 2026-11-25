@@ -290,7 +290,7 @@ defmodule Polianka.Edge.RuntimeTest do
     assert o[:policy][:writes] == [o[:cwd]]
     assert_receive {:fake, {:send_message, "s1", card}}
     assert card =~ "[polianka task] w" and card =~ "do it" and card =~ "Done when"
-    assert_receive {:pub, "s1", "t1", %{"type" => "session.status", "node" => "s1", "payload" => %{"status" => "running"}}}
+    # going live publishes no status of its own: the session server reports starting, then idle or working
     assert %{"s1" => %{"status" => "live", "cwd" => _}} = Runtime.sessions(rt)
     # idempotent on the session id
     assert %{"dup" => true} = Runtime.handle(rt, spawn_cmd("s1"))
@@ -342,6 +342,19 @@ defmodule Polianka.Edge.RuntimeTest do
     # settled: now it is checked like any live child
     send(rt, :root_watch)
     assert_receive {:stale_check, "sl1"}, 2000
+  end
+
+  test "a session that goes live publishes no running or starting status of its own", c do
+    me = self()
+    {_, rt} = start(c, start: fn o -> hold(me, o) end)
+    Runtime.handle(rt, spawn_cmd("sl2"))
+    assert_receive {:start, _, starter}, 2000
+    drain = fn drain -> receive do {:pub, _, _, _} -> drain.(drain) after 0 -> :ok end end
+    drain.(drain)
+    send(starter, :go)
+    wait_status(rt, "sl2", "live")
+    refute_received {:pub, "sl2", _, %{"type" => "session.status", "payload" => %{"status" => "running"}}}
+    refute_received {:pub, "sl2", _, %{"type" => "session.status", "payload" => %{"status" => "starting"}}}
   end
 
   test "an access grant that lands while the child is launching waits for the launch, then relaunches it", c do
