@@ -32,3 +32,6 @@ config :polianka, blob_gc_apply: true
 
 # SessionLive coalesces own-event refreshes per burst; 0 = refresh on every event (tests assert right after a send)
 config :polianka, :session_ev_ms, 0
+
+# no user or project config file layers in tests (tests set values with Polianka.Config.put_test/2 or app env)
+config :polianka, config_user_file: nil, config_project_file: nil

@@ -1,0 +1,141 @@
+defmodule Polianka.ConfigTest do
+  use ExUnit.Case, async: false
+  alias Polianka.Config
+  alias Polianka.Config.{Schema, Toml}
+
+  @moduletag :tmp_dir
+
+  describe "schema" do
+    test "keys are unique and every default passes its own validation" do
+      names = Enum.map(Schema.keys(), & &1.name)
+      assert names == Enum.uniq(names)
+
+      for k <- Schema.keys(), k.scopes != [:test], is_number(k.default) do
+        assert {:ok, _} = Config.validate(%{Atom.to_string(k.name) => k.default}), "default of #{k.name}"
+      end
+    end
+
+    test "unknown key raises" do
+      assert_raise ArgumentError, ~r/unknown config key/, fn -> Config.get(:no_such_key_at_all) end
+    end
+  end
+
+  describe "parity with the constants that moved" do
+    # old call-site defaults, taken from the `Application.get_env(:polianka, k, default)` sites
+    @old %{
+      ack_clear_ms: 5000,
+      actions_call_timeout: 2_500,
+      auth_refresh_ms: 2_000,
+      backup_hours: [3],
+      broker_git_ms: 3_000,
+      catalog_refresh_ms: 4_000,
+      doc_fetch_timeout_ms: 15_000,
+      fsync_dir_ms: 20_000,
+      git_kill_grace_ms: 5_000,
+      git_stale_lock_s: 60,
+      jcode_bin_check_ms: 5_000,
+      max_upload_bytes: 200 * 1024 * 1024,
+      outbox_deadline_ms: 600_000,
+      pend_confirm_ms: 8_000,
+      ping_every_s: 60,
+      restore_model_wait_ms: 180_000,
+      resume_ack_ms: 40_000,
+      session_stall_ms: 120_000,
+      tool_deadline_ms: 100_000,
+      view_base_url: "http://127.0.0.1:8442",
+      web_view_after_s: 60,
+      worktree_spares_cap: 8
+    }
+
+    test "schema default equals the old constant" do
+      for {k, old} <- @old, do: assert(Schema.get(k).default == old, "#{k}")
+    end
+  end
+
+  describe "resolution" do
+    test "put_test wins, is process-local and visible to callers" do
+      refute Config.get(:ack_clear_ms) == 7
+      Config.put_test(:ack_clear_ms, 7)
+      assert Config.get(:ack_clear_ms) == 7
+      assert Config.source(:ack_clear_ms) == :test
+      assert Task.async(fn -> Config.get(:ack_clear_ms) end) |> Task.await() == 7
+      other = spawn_link_get(:ack_clear_ms)
+      refute other == 7
+    end
+
+    test "app env sits above the default" do
+      Application.put_env(:polianka, :report_seen_ms, 1234)
+      on_exit(fn -> Application.delete_env(:polianka, :report_seen_ms) end)
+      assert Config.get(:report_seen_ms) == 1234
+      assert Config.source(:report_seen_ms) == :app_env
+    end
+
+    defp spawn_link_get(k) do
+      parent = self()
+      spawn_link(fn -> send(parent, {:v, Config.get(k)}) end)
+      receive do: ({:v, v} -> v)
+    end
+  end
+
+  describe "toml" do
+    test "subset parses" do
+      assert {:ok, m} = Toml.parse("# c\n[a]\nx = 1_000\ny = \"s # not comment\" # c\nz = [1, 2]\nb = true\n")
+      assert m == %{"x" => 1000, "y" => "s # not comment", "z" => [1, 2], "b" => true}
+    end
+
+    test "error names the line" do
+      assert {:error, "line 2: " <> _} = Toml.parse("a = 1\nnonsense\n")
+    end
+  end
+
+  describe "layers" do
+    test "project over user, files over default; bad layer rejected whole, last good stays", %{tmp_dir: d} do
+      user = Path.join(d, "user.toml")
+      proj = Path.join(d, "proj.toml")
+      files = [project: proj, user: user]
+      File.write!(user, "ack_clear_ms = 111\nping_every_s = 5\n")
+      File.write!(proj, "ack_clear_ms = 222\n")
+      assert :ok = Config.reload(files)
+      on_exit(fn -> Config.reload(project: nil, user: nil) end)
+
+      assert Config.get(:ack_clear_ms) == 222
+      assert Config.source(:ack_clear_ms) == :project
+      assert Config.get(:ping_every_s) == 5
+      assert Config.source(:ping_every_s) == :user
+
+      # one bad line rejects the whole project file; the previous project layer stays
+      File.write!(proj, "ack_clear_ms = 333\nping_every_s = -4\n")
+      assert {:error, %{project: [msg]}} = Config.reload(files)
+      assert msg =~ "below the minimum"
+      assert Config.get(:ack_clear_ms) == 222
+      assert Config.errors() |> Map.has_key?(:project)
+
+      # a good file clears the error
+      File.write!(proj, "ack_clear_ms = 333\n")
+      assert :ok = Config.reload(files)
+      assert Config.get(:ack_clear_ms) == 333
+      assert Config.errors() == %{}
+    end
+
+    test "validation: type, unknown key, test-only scope" do
+      assert {:error, errs} = Config.validate(%{"ack_clear_ms" => "x", "nope_key" => 1, "audit_module" => "A"})
+      assert Enum.any?(errs, &(&1 =~ "expected ms"))
+      assert Enum.any?(errs, &(&1 =~ "unknown key"))
+      assert Enum.any?(errs, &(&1 =~ "not settable"))
+    end
+
+    test "loader reloads when the file changes", %{tmp_dir: d} do
+      f = Path.join(d, "u.toml")
+      File.write!(f, "ack_clear_ms = 10\n")
+      on_exit(fn -> Config.reload(project: nil, user: nil) end)
+      {:ok, pid} = Polianka.Config.Loader.start_link(name: nil_name(), files: [user: f], poll_ms: 20)
+      assert Config.get(:ack_clear_ms) == 10
+      File.write!(f, "ack_clear_ms = 20_000\n")
+      Process.sleep(150)
+      assert Config.get(:ack_clear_ms) == 20_000
+      GenServer.stop(pid)
+    end
+
+    defp nil_name, do: :"loader_#{System.unique_integer([:positive])}"
+  end
+end
