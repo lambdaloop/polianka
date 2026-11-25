@@ -41,7 +41,7 @@ defmodule Polianka.Core.Supervisor do
       warmer(),
       Polianka.Janitor,
       Polianka.Drill,
-      Polianka.Growth,
+      Polianka.Growth, Polianka.Compaction,
       %{
         id: PoliankaWeb.Supervisor,
         type: :supervisor,

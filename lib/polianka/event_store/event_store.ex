@@ -55,7 +55,7 @@ defmodule Polianka.EventStore do
   @behaviour Polianka.EventStore.Behaviour
   require Logger
   alias Exqlite.Sqlite3
-  alias Polianka.EventStore.{Sql, Reader, Segments, Backup, Disk, ReadPool, Insert}
+  alias Polianka.EventStore.{Sql, Reader, Segments, Backup, Disk, ReadPool, Insert, Compact}
 
   @cap 500
   @default_timeout 5_000
@@ -252,6 +252,9 @@ defmodule Polianka.EventStore do
 
   @doc "Index row for a blob file (`Polianka.Blobs`)."
   def blob_index(store, row, timeout \\ @default_timeout), do: call(store, {:blob, row}, timeout)
+
+  def delete_superseded(store, rowids, timeout \\ @default_timeout), do: call(store, {:delete_superseded, rowids}, timeout)
+  def incremental_vacuum(store, pages, timeout \\ @default_timeout), do: call(store, {:q, "PRAGMA incremental_vacuum(#{pages})", []}, timeout)
 
   @impl Polianka.EventStore.Behaviour
   def meta_get(store, k, timeout \\ @default_timeout), do: call(store, {:meta_get, k}, timeout)
@@ -613,7 +616,7 @@ defmodule Polianka.EventStore do
   def handle_call({:entities, rows} = req, from, st), do: enqueue(req, from, length(rows), st)
   def handle_call({:append_ent, _, evs, rows} = req, from, st), do: enqueue(req, from, length(evs) + length(rows), st)
   def handle_call({:checkpoint, _, _, _} = req, from, st), do: enqueue(req, from, request_weight(req), st)
-  def handle_call({:blob, _} = req, from, st), do: enqueue(req, from, 1, st)
+  def handle_call({k, _} = req, from, st) when k in [:blob, :delete_superseded], do: enqueue(req, from, request_weight(req), st)
 
   def handle_call({:meta_get, k}, _from, st), do: {:reply, Sql.one(st.db, "SELECT v FROM meta WHERE k = ?1", [k]), st}
 
@@ -657,6 +660,7 @@ defmodule Polianka.EventStore do
 
   @doc false
   def request_weight({:checkpoint, _, _, bin}) when is_binary(bin), do: 1 + div(byte_size(bin), @weight_unit_bytes)
+  def request_weight({:delete_superseded, ids}), do: max(length(ids), 1)
   def request_weight(_), do: 1
 
   defp enqueue(req, from, n, st) do
@@ -809,30 +813,14 @@ defmodule Polianka.EventStore do
   end
 
   defp apply_req(st, {:append, topic, events}, seqs, ids) do
-    Enum.reduce_while(events, {:ok, [], seqs, ids}, fn ev, {:ok, acc, seqs, ids} ->
-      case insert_event(st, Map.put(ev, "topic", topic), false, false, seqs, ids) do
-        {:ok, seq, seqs, ids} -> {:cont, {:ok, [seq | acc], seqs, ids}}
-        e -> {:halt, e}
-      end
-    end)
-    |> case do
-      {:ok, acc, seqs, ids} -> {:ok, {:ok, Enum.reverse(acc)}, seqs, ids}
-      e -> e
-    end
+    with {:ok, acc, seqs, ids} <- insert_all(st, events, {topic, false, false}, seqs, ids),
+         do: {:ok, {:ok, acc}, seqs, ids}
   end
 
   defp apply_req(st, {:raw, events, meta, renumber}, seqs, ids) do
-    res =
-      Enum.reduce_while(events, {:ok, [], seqs, ids}, fn ev, {:ok, acc, seqs, ids} ->
-        case insert_event(st, ev, true, renumber, seqs, ids) do
-          {:ok, seq, seqs, ids} -> {:cont, {:ok, [seq | acc], seqs, ids}}
-          e -> {:halt, e}
-        end
-      end)
-
-    with {:ok, acc, seqs, ids} <- res,
+    with {:ok, acc, seqs, ids} <- insert_all(st, events, {nil, true, renumber}, seqs, ids),
          :ok <- each_ok(meta, fn {k, v} -> Sql.run(st.db, st.stmts.meta, [k, to_string(v)]) end) do
-      {:ok, {:ok, Enum.reverse(acc)}, seqs, ids}
+      {:ok, {:ok, acc}, seqs, ids}
     end
   end
 
@@ -857,9 +845,28 @@ defmodule Polianka.EventStore do
     with :ok <- Sql.run(st.db, st.stmts.ckpt, [topic, seq, {:blob, bin}, now_ms()]), do: {:ok, :ok, seqs, ids}
   end
 
+  defp apply_req(st, {:delete_superseded, rowids}, seqs, ids) do
+    with {:ok, n} <- Compact.delete(st.db, rowids), do: {:ok, {:ok, n}, seqs, ids}
+  end
+
   defp apply_req(st, {:blob, r}, seqs, ids) do
     params = [r.sha256, r.bytes, r.stored_bytes, r[:mime], r[:origin] || "elixir", r[:created_at] || now_iso()]
     with :ok <- Sql.run(st.db, st.stmts.blob, params), do: {:ok, :ok, seqs, ids}
+  end
+
+  defp insert_all(st, events, {topic, raw?, renumber}, seqs, ids) do
+    Enum.reduce_while(events, {:ok, [], seqs, ids}, fn ev, {:ok, acc, seqs, ids} ->
+      ev = if topic, do: Map.put(ev, "topic", topic), else: ev
+
+      case insert_event(st, ev, raw?, renumber, seqs, ids) do
+        {:ok, seq, seqs, ids} -> {:cont, {:ok, [seq | acc], seqs, ids}}
+        e -> {:halt, e}
+      end
+    end)
+    |> case do
+      {:ok, acc, seqs, ids} -> {:ok, Enum.reverse(acc), seqs, ids}
+      e -> e
+    end
   end
 
   defp each_ok(list, fun) do
