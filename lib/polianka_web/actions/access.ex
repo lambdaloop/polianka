@@ -5,7 +5,6 @@ defmodule PoliankaWeb.Actions.Access do
   widens the old one (a widening needs `confirm_widen`).
   """
 
-  @network_order %{"off" => 0, "hub-only" => 1, "on" => 2}
   @default Polianka.Access.blank()
 
   def default, do: @default
@@ -32,7 +31,7 @@ defmodule PoliankaWeb.Actions.Access do
         Map.put(acc, k, if(is_binary(v), do: String.downcase(String.trim(v)) in ~w(1 true on yes), else: v not in [nil, false, 0]))
       end)
 
-    out = if Map.has_key?(@network_order, out["network"]), do: out, else: Map.put(out, "network", "off")
+    out = if Polianka.Access.Policy.level?(out["network"]), do: out, else: Map.put(out, "network", "off")
 
     case out["notes"] do
       nil -> out
@@ -56,7 +55,7 @@ defmodule PoliankaWeb.Actions.Access do
 
     paths ++
       if(n["commit"] and not o["commit"], do: ["commits"], else: []) ++
-      if(@network_order[n["network"]] > @network_order[o["network"]], do: ["network: #{n["network"]}"], else: []) ++
+      if(Polianka.Access.Policy.wider?(n["network"], o["network"]), do: ["network: #{n["network"]}"], else: []) ++
       if(n["jobs"] and not o["jobs"], do: ["jobs: on"], else: []) ++
       if(hosts != [], do: ["job hosts: #{Enum.join(hosts, ", ")}"], else: [])
   end

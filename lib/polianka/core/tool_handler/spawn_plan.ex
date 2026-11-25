@@ -15,7 +15,7 @@ defmodule Polianka.Core.ToolHandler.SpawnPlan do
   """
   alias Polianka.Root.{Access, PromptKinds, PromptError}
 
-  @nets ~w(off hub-only on)
+  @nets Polianka.Access.Policy.levels()
   @fields "an object {write, commit, network, jobs, data_write, confirm_deletes, notes}"
 
   def resolve(a, parent_mode, actor) do

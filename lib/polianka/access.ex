@@ -29,7 +29,6 @@ defmodule Polianka.Access do
   """
 
   @schema "polianka.access/1"
-  @net_rank %{"off" => 0, "hub-only" => 1, "on" => 2}
   @blank %{"read" => ["**"], "write" => [], "commit" => false, "network" => "off", "jobs" => false,
            "job_hosts" => [], "data_write" => [], "confirm_deletes" => false, "notes" => nil}
   @glob ~r/[*?\[{]/
@@ -137,7 +136,7 @@ defmodule Polianka.Access do
 
   defp net(n) when n in [true, nil], do: "on"
   defp net(n) when n in [false, "off"], do: "off"
-  defp net(n) when is_binary(n), do: (if Map.has_key?(@net_rank, n), do: n, else: "on")
+  defp net(n) when is_binary(n), do: (if Polianka.Access.Policy.level?(n), do: n, else: "on")
   defp net(_), do: "on"
 
   # a relative entry is relative to the session's working dir (`cwd`, else `root`); `**` is the root
@@ -339,7 +338,7 @@ defmodule Polianka.Access do
     if(w != [], do: ["writes: #{Enum.join(w, ", ")}"], else: []) ++
       if(d != [], do: ["data: #{Enum.join(d, ", ")}"], else: []) ++
       if(child["commit"] and not parent["commit"], do: ["commits"], else: []) ++
-      if(@net_rank[child["network"]] > @net_rank[parent["network"]], do: ["network: #{child["network"]}"], else: []) ++
+      if(Polianka.Access.Policy.wider?(child["network"], parent["network"]), do: ["network: #{child["network"]}"], else: []) ++
       if(child["jobs"] and not parent["jobs"], do: ["jobs: on"], else: []) ++
       if(hosts != [], do: ["job hosts: #{Enum.join(hosts, ", ")}"], else: [])
   end
