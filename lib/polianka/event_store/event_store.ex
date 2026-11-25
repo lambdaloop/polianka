@@ -679,6 +679,7 @@ defmodule Polianka.EventStore do
     result =
       with :ok <- Sqlite3.execute(st.db, "BEGIN IMMEDIATE") do
         with :ok <- check_mine(st),
+             :ok <- injected_disk_fault(),
              {:ok, seqs, replies} <- run_batch(st, batch),
              :ok <- Sqlite3.execute(st.db, "COMMIT") do
           {:ok, seqs, replies}
@@ -701,10 +702,20 @@ defmodule Polianka.EventStore do
       {:error, why} ->
         kind = classify(why)
         Logger.error("event store commit failed: #{inspect(why)}")
+        Polianka.Counters.fallback(:store_commit_failed, why)
         # mode + banner first, so a caller that sees {:error, :full} also sees the banner
         st = if kind, do: go_full(st, kind, why), else: %{st | seqs: %{}}
         Enum.each(batch, fn {_, from} -> GenServer.reply(from, {:error, if(kind, do: :full, else: why)}) end)
         st
+    end
+  end
+
+  # fault injection for tests (test/fault): `Application.put_env(:polianka, :disk_writer, fn -> {:error, why} end)`
+  # makes every group commit fail as a disk write would; unset in production
+  defp injected_disk_fault do
+    case Application.get_env(:polianka, :disk_writer) do
+      f when is_function(f, 0) -> f.()
+      _ -> :ok
     end
   end
 
