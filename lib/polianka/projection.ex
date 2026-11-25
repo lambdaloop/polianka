@@ -9,7 +9,8 @@ defmodule Polianka.Projection do
   that raises leaves the state untouched (the hub rolls the event's transaction back).
   """
   alias Polianka.Projection.Commands
-  alias Polianka.Projection.{Db, Core, Core2, Ledger, Proposals, Watches, StudioBuild, Reports, Signals, Subagents}
+  alias Polianka.Projection.{Db, Core, Core2, Ledger, MessageStatus, Proposals, Watches, StudioBuild, Reports, Signals,
+           Subagents}
   alias Polianka.Projection.Schema
   alias Polianka.Protocol.{Upcast, Generated}
 
@@ -33,12 +34,13 @@ defmodule Polianka.Projection do
     "session.deleted" => [{__MODULE__, :session_deleted}],
     "session.reported" => [{Core, :reported}, {Signals, :after_session_reported}],
     "turn.ended" => [{Core, :turn_ended}, {Proposals, :after_turn_ended}, {Signals, :after_turn_ended}],
-    "turn.started" => [{Signals, :note_turn_started}],
+    "turn.started" => [{Signals, :note_turn_started}, {MessageStatus, :turn_started}],
     "turn.error" => [{Core, :turn_error}],
-    "input.received" => [{Core, :input_received}, {Commands, :input_received}],
-    "input.delivered" => [{Commands, :input_delivered}],
-    "command.created" => [{Commands, :command_created}],
-    "command.result" => [{Commands, :command_result}],
+    "input.received" => [{Core, :input_received}, {Commands, :input_received}, {MessageStatus, :input_received}],
+    "input.delivered" => [{Commands, :input_delivered}, {MessageStatus, :input_delivered}],
+    "command.created" => [{Commands, :command_created}, {MessageStatus, :command_created}],
+    "command.result" => [{Commands, :command_result}, {MessageStatus, :command_result}],
+    "command.expired" => [{MessageStatus, :command_expired}],
     "presence.changed" => [{Core, :presence_changed}],
     "post.created" => [{Core, :post_created}, {StudioBuild, :after_post_created}],
     "result.created" => [{Core, :result_created}],
