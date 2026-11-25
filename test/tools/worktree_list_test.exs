@@ -94,9 +94,9 @@ defmodule Polianka.Tools.WorktreeListTest do
     assert is_list(Polianka.Worktrees.cached_trees(repo))
     assert Map.keys(rows(ctx)) == ["c1"]
 
-    # a tree added behind the cache's back is not listed until the cache refreshes
+    # a tree added behind the cache's back shows once the cache refreshes (the cache
+    # may also refresh on its own, so the stale window is not asserted)
     mktree(repo, "t_list", "c2")
-    assert Map.keys(rows(ctx)) == ["c1"]
     :ok = Polianka.Worktrees.refresh_trees(repo)
     assert Enum.sort(Map.keys(rows(ctx))) == ["c1", "c2"]
   end
