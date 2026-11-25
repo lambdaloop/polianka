@@ -12,6 +12,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   launch and kill, studio/spec/fix files, delegation, cycles) are answered by the edge
   (`Polianka.Tools` `:worktree`/`:spawn` callbacks, L2a/L2c) and return an error here.
   """
+  alias Polianka.Access.Judge
   alias Polianka.Access.Policy
   alias Polianka.Projection.Db
   alias Polianka.Core.ToolHandler.{Inline, Lookup, Outputs, Report}
@@ -330,9 +331,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
         # judged against the one enforced record (what the sandbox really allows), with every path
         # spelled canonically: only what that record lacks can reach Lili
         cwd = me["cwd"] || ctx.cwd
-        rec = Polianka.Access.of_row(Map.put(me, "access", cur))
+        rec = Judge.running(me, cur)
         full = add
-        add = Polianka.Access.Judge.missing(rec, add, cwd, cur)
+        add = Judge.missing(rec, add, cwd, cur)
         lines = add_lines(%{}, add)
         cond do
           lines == [] -> granted_request(ctx, name, rec, full, cwd, why)
@@ -1444,7 +1445,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   @noop_table :polianka_access_noops
   defp granted_request(ctx, name, rec, add, cwd, why) do
     line = Polianka.Access.line(rec)
-    lines = Polianka.Access.Judge.explain(rec, add, cwd)
+    lines = Judge.explain(rec, add, cwd)
     what =
       cond do
         truthy?(add["commit"]) -> "commits"
@@ -1510,8 +1511,8 @@ defmodule Polianka.Core.ToolHandler.Tools do
   # like the session's own record) and asks for no broad write; then the manager may answer it
   defp topic_covers?(ctx, me, cur, full, cwd) do
     topic = topic_access_now(ctx)
-    topic != %{} and not broad_write?(full) and
-      Polianka.Access.Judge.covered?(Polianka.Access.Judge.missing(Polianka.Access.of_row(Map.put(me, "access", merge_access(cur, topic))), full, cwd, cur))
+    rec = Judge.running(me, merge_access(cur, topic))
+    topic != %{} and not broad_write?(full) and Judge.covered?(Judge.missing(rec, full, cwd, cur))
   end
 
   # "/", "/**", "~", "*" and the like: never granted to a session through the manager

@@ -10,6 +10,15 @@ defmodule Polianka.Access.Judge do
   alias Polianka.Access
   alias Polianka.Access.Policy
 
+  @doc """
+  The record to judge a session's request against: its running record (`effective_access`, what the
+  sandbox enforces) when the row has one, else the record of its declared access.
+  """
+  def running(row, declared \\ nil) do
+    row = if declared, do: Map.put(row, "access", declared), else: row
+    Access.of_row(row)
+  end
+
   @doc "`add` with every path entry spelled canonically (absolute, symlinks resolved, globs folded to their folder)."
   def canon_add(add, cwd) do
     add

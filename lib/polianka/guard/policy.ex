@@ -33,6 +33,37 @@ defmodule Polianka.Guard.Policy do
     |> Map.merge(layout_fields(l))
   end
 
+  @doc """
+  The policy of an access record (`Polianka.Access` map): its write list is the sandbox's full list
+  (`rw` plus no-delete data dirs), so the tool gate and the sandbox agree on what is writable.
+  """
+  def from_record(rec, layout \\ %{}) when is_map(rec) do
+    l = Map.new(layout || %{}, fn {k, v} -> {to_string(k), v} end)
+    %__MODULE__{
+      write: Polianka.Access.writable(rec),
+      data_write: [],
+      commit: rec["commit"] == true,
+      network: rec["network"] || "on",
+      jobs: rec["jobs"] == true
+    }
+    |> Map.merge(layout_fields(l))
+  end
+
+  @doc """
+  The tool gate's write roots at launch. `old` is today's list (`[cwd]`, `[]`); with flag
+  `:access_record` on for the session's topic it is the record's full write list (the sandbox's),
+  and `Polianka.Access.Parity` logs any difference.
+  """
+  def launch_writes(s, cwd, old) do
+    if is_map(s["access"]) and s["access"]["write"] != false and Polianka.Flags.on?(s["topic"], :access_record) do
+      new = from_record(Polianka.Access.from_declared(s["access"], cwd, cwd)).write
+      Polianka.Access.Parity.report(:access, {:guard_write, s["id"]}, old, new)
+      new
+    else
+      old
+    end
+  end
+
   defp layout_fields(l) do
     %{
       root?: l["root"] == true,

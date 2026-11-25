@@ -375,6 +375,8 @@ defmodule PoliankaWeb.Components.StartCard do
   defp net_text("on"), do: "network (full)"
 
   @doc "The structured plain-language access (access.py plain)."
+  # one branch per kind of access in a single readable walk: split into per-kind builders in step 16 (the card rewrite)
+  # credo:disable-for-next-line
   def plain(a, mode \\ nil) do
     n = normalize(a)
     cwd = n["cwd"] || "."
@@ -417,6 +419,8 @@ defmodule PoliankaWeb.Components.StartCard do
   def line(a, mode \\ nil)
   def line(a, _) when a in [nil, %{}], do: ""
 
+  # one pass over the plain parts in the order the card shows them: split with plain/2 in step 16
+  # credo:disable-for-next-line
   def line(a, mode) do
     p = plain(a, mode)
     safe = Enum.filter(p.change, &(&1.risk == ""))
