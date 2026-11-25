@@ -45,7 +45,7 @@ defmodule Polianka.Core.ToolHandler.Dispatch do
 
   @doc "Compare a read-only tool's global reply with the same tool built on the topic's projection."
   def shadow(frame, opts, reply) do
-    if Application.get_env(:polianka, :tools_shadow, false) and is_map(frame) and frame["tool"] in @read_only and reply["ok"] == true do
+    if shadow?(frame, reply) do
       topic = topic_of(frame, opts)
       if is_binary(topic), do: start(fn -> compare(frame, topic, reply) end)
     end
@@ -80,5 +80,10 @@ defmodule Polianka.Core.ToolHandler.Dispatch do
     end
   catch
     _, _ -> Polianka.Counters.fallback(:tools_shadow_mismatch, frame["tool"])
+  end
+
+  defp shadow?(frame, reply) do
+    Application.get_env(:polianka, :tools_shadow, false) and is_map(frame) and frame["tool"] in @read_only and
+      reply["ok"] == true
   end
 end

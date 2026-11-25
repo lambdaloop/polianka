@@ -436,4 +436,10 @@ defmodule Polianka.Core.ToolHandler.Report do
         if nn == now, do: nil, else: Map.put(doc, "blocks", Enum.map(doc["blocks"], &if(&1["id"] == now["id"], do: nn, else: &1)))
     end
   end
+
+  @doc "A post of session `sid` that no result owns (`result_posts` are the posts of its results)."
+  def loose_post?(p, sid, result_posts) do
+    links = if is_map(p["links"]), do: p["links"], else: %{}
+    p["node"] == sid and is_nil(p["result_id"]) and links["result"] == nil and p["id"] not in result_posts
+  end
 end

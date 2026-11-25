@@ -538,7 +538,7 @@ defmodule Polianka.Core.ToolHandler do
 
   def handle_call({:handle, frame, topic, sent_ms}, from, st) do
     {tag, reply, ts, st} =
-      case TTools.call(frame, topic, sent_ms, from, st.tools, st, hooks()) do
+      case TTools.call({frame, topic, sent_ms}, from, st.tools, st, hooks()) do
         {:reply, reply, ts, st} -> {:reply, reply, ts, st}
         {:noreply, ts, st} -> {:noreply, nil, ts, st}
       end
@@ -569,7 +569,6 @@ defmodule Polianka.Core.ToolHandler do
   catch
     :exit, r -> {:error, r}
   end
-
 
   defp append(st, topic, events), do: append(st, topic, events, [])
 

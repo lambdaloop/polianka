@@ -2,6 +2,7 @@
 [
   %{from: "lib/polianka/core/supervisor.ex", to: "lib/polianka/edge_link/core.ex", reason: "existing call when the boundary check was added"},
   %{from: "lib/polianka/core/tool_handler.ex", to: "lib/polianka/edge_link/core.ex", reason: "existing call when the boundary check was added"},
+  %{from: "lib/polianka/topic/tools.ex", to: "lib/polianka/edge_link/core.ex", reason: "edge commands pushed by tool calls moved here from the global tool handler"},
   %{from: "lib/polianka/core/tool_handler/spawn_plan.ex", to: "lib/polianka/root/access.ex", reason: "existing call when the boundary check was added"},
   %{from: "lib/polianka/core/tool_handler/spawn_plan.ex", to: "lib/polianka/root/prompt_kinds.ex", reason: "existing call when the boundary check was added"},
   %{from: "lib/polianka/core/tool_handler/starts.ex", to: "lib/polianka/root/access.ex", reason: "existing call when the boundary check was added"},

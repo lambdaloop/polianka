@@ -13,7 +13,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
   (`Polianka.Tools` `:worktree`/`:spawn` callbacks, L2a/L2c) and return an error here.
   """
   alias Polianka.Projection.Db
-  alias Polianka.Core.ToolHandler.{Inline, Lookup, Report}
+  alias Polianka.Core.ToolHandler.{Inline, Lookup, Outputs, Report}
   require Logger
 
   @edge_only ~w(hub_worktree hub_git hub_spec hub_fix hub_studio hub_treevee hub_cycle
@@ -53,7 +53,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
       edge: frame["edge"],
       ts: ulid_ts(req),
       proj: proj,
-      # true when `proj` is one topic's projection (tools run in the topic server): other topics are read through Lookup
       per_topic: false,
       # who started the turn and Lili's latest words (Polianka.Tools frame): hub_session D53, hub_delegate
       actor: frame["actor"],
@@ -1363,14 +1362,6 @@ defmodule Polianka.Core.ToolHandler.Tools do
     parent == ctx.session or descendant?(ctx, parent, n + 1)
   end
 
-  # rows of `table` that belong to session `sid`: from the topic that owns the session when tools run per topic
-  defp swhere(ctx, table, sid, fun) do
-    case Lookup.rows_of_session(ctx, table, sid) do
-      rows when is_list(rows) -> Enum.filter(rows, fun)
-      _ -> Db.where(ctx.proj, table, fun)
-    end
-  end
-
   defp filter_in(rows, _k, nil), do: rows
   defp filter_in(rows, k, vals), do: Enum.filter(rows, &(&1[k] in List.wrap(vals)))
   defp put_if(m, _k, nil), do: m
@@ -1716,7 +1707,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
     role = me["role"] || "thread"
     scratch = me["scratch_dir"] || if(Polianka.PathSafe.valid_name?(name), do: "dev/sessions/#{name}")
     rj_path = report_file(ctx, scratch)
-    snap = if reason == "done", do: swhere(ctx, "report_snapshots", sid, &(&1["session"] == sid)) |> Enum.max_by(&to_string(&1["at"]), fn -> nil end)
+    snap =
+      if reason == "done",
+        do: Lookup.where_of_session(ctx, "report_snapshots", sid, &(&1["session"] == sid)) |> Enum.max_by(&to_string(&1["at"]), fn -> nil end)
     hand = if reason == "done" and rj_path, do: io({:hand_report, rj_path}, nil, fn -> read_hand_report(rj_path) |> fresh_hand(rj_path, snap) end)
     rj =
       cond do
@@ -1725,7 +1718,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
         true -> derive_report(ctx, sid, role, takeaway)
       end
     if reason == "done" and hand == nil and rj_path, do: io({:write_report, rj_path}, nil, fn -> write_report(rj_path, rj) end)
-    asks = swhere(ctx, "asks", sid, &(&1["status"] == "open" and (&1["session"] == sid or &1["node"] == sid))) |> Enum.map(& &1["id"])
+    asks = Lookup.where_of_session(ctx, "asks", sid, &(&1["status"] == "open" and (&1["session"] == sid or &1["node"] == sid))) |> Enum.map(& &1["id"])
     tk = if reason == "done" and is_map(rj) and is_binary(rj["takeaway"]) and String.trim(rj["takeaway"]) != "", do: rj["takeaway"], else: takeaway
     item = %{"session" => sid, "name" => name, "reason" => reason, "takeaway" => trunc(to_string(takeaway || ""), 8192),
              "report_path" => if(rj != nil, do: "#{scratch}/report.json"),
@@ -1801,50 +1794,9 @@ defmodule Polianka.Core.ToolHandler.Tools do
   end
 
   defp session_result_ids(ctx, sid),
-    do: swhere(ctx, "results", sid, &(&1["node"] == sid or &1["session"] == sid)) |> Enum.sort_by(&(&1["created_at"] || "")) |> Enum.map(& &1["id"])
+    do: Lookup.where_of_session(ctx, "results", sid, &(&1["node"] == sid or &1["session"] == sid)) |> Enum.sort_by(&(&1["created_at"] || "")) |> Enum.map(& &1["id"])
 
-  defp augment_report(ctx, sid, rj), do: if(Map.has_key?(rj, "outputs"), do: rj, else: Map.put(rj, "outputs", outputs_of(ctx, sid)))
-
-  defp outputs_of(ctx, sid) do
-    # reports.ts outputsOf: result heads with their supersede chain collapsed under them; posts
-    # not tied to a result; asks; actions (intents); commits (the report's commits block)
-    by_ts = &Enum.sort_by(&1, fn r -> to_string(r["created_at"] || r["began_at"] || "") end)
-    rs = swhere(ctx, "results", sid, &(&1["node"] == sid or &1["session"] == sid)) |> by_ts.()
-    by_id = Map.new(rs, &{&1["id"], &1})
-    older = fn r ->
-      Stream.unfold(r["supersedes"], fn c -> if c && Map.has_key?(by_id, c), do: {c, by_id[c]["supersedes"]} end)
-      |> Enum.reduce_while([], fn c, acc -> if c in acc or c == r["id"], do: {:halt, acc}, else: {:cont, acc ++ [c]} end)
-    end
-    under = rs |> Enum.flat_map(older) |> MapSet.new()
-    result_posts = MapSet.new(Enum.map(rs, & &1["post"]))
-    atts = fn pid -> length(Db.where(ctx.proj, "attachments", &(&1["post"] == pid))) end
-    posts =
-      swhere(ctx, "posts", sid, &(&1["node"] == sid and is_nil(&1["result_id"]) and g(&1["links"], "result") == nil and &1["id"] not in result_posts))
-      |> by_ts.()
-      |> Enum.map(&%{"id" => &1["id"], "takeaway" => trunc(to_string(&1["takeaway"] || ""), 200), "level" => to_string(&1["level"] || "fyi"), "attachments" => atts.(&1["id"])})
-    asks =
-      swhere(ctx, "asks", sid, &(&1["session"] == sid or &1["node"] == sid)) |> by_ts.()
-      |> Enum.map(fn a ->
-        ans = case a["answer"] do %{} = m -> m["option"] || m["text"]; x -> x end
-        %{"id" => a["id"], "takeaway" => trunc(to_string(a["takeaway"] || ""), 200), "status" => a["status"] || "open",
-          "answer" => case a["status"] do "answered" -> trunc(to_string(ans || ""), 200); "cancelled" -> to_string(a["cancel_reason"] || ""); _ -> nil end}
-      end)
-    actions =
-      swhere(ctx, "intents", sid, &(&1["node"] == sid)) |> by_ts.()
-      |> Enum.map(&%{"id" => &1["id"], "action" => to_string(&1["action"] || "action"), "outcome" => &1["outcome"] && to_string(&1["outcome"])})
-    doc = g(Lookup.get(ctx, "reports", sid), "report") || %{}
-    commits =
-      (doc["blocks"] || []) |> Enum.filter(&(&1["kind"] == "commits")) |> Enum.flat_map(&List.wrap(&1["items"]))
-      |> Enum.map(fn
-        %{"sha" => s} = i when is_binary(s) -> %{"sha" => s, "msg" => i["msg"] || ""}
-        s when is_binary(s) -> case String.split(s, " ", parts: 2) do [h, m] -> %{"sha" => h, "msg" => m}; [h] -> %{"sha" => h, "msg" => ""} end
-        _ -> nil
-      end)
-      |> Enum.reject(&is_nil/1) |> Enum.uniq_by(&String.slice(&1["sha"], 0, 7))
-    %{"results" => rs |> Enum.reject(&MapSet.member?(under, &1["id"]))
-        |> Enum.map(&%{"id" => &1["id"], "claim" => &1["claim"], "key" => &1["key"] == 1 or &1["key"] == true, "status" => &1["status"], "older" => older.(&1)}),
-      "posts" => posts, "asks" => asks, "actions" => actions, "commits" => commits}
-  end
+  defp augment_report(ctx, sid, rj), do: if(Map.has_key?(rj, "outputs"), do: rj, else: Map.put(rj, "outputs", Outputs.of(ctx, sid)))
 
   # A done-when item is a bare string, a legacy [text, done] pair or an item map {text, need, state, ...};
   # the done report must render all of them (to_string/1 on a map raised Protocol.UndefinedError).
@@ -1879,7 +1831,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
       "done_when" => Enum.map(List.wrap(now && now["done_when"]), &done_when_json/1)
     }
     rj = if is_list(doc && doc["pin"]) and doc["pin"] != [], do: Map.put(rj, "pin", doc["pin"]), else: rj
-    rj = Map.put(rj, "outputs", outputs_of(ctx, sid))
+    rj = Map.put(rj, "outputs", Outputs.of(ctx, sid))
     rj =
       if role in ~w(builder worker operator) do
         commits = items.("commits") |> Enum.map(fn %{"sha" => s} -> s; s when is_binary(s) -> s; _ -> nil end) |> Enum.reject(&is_nil/1) |> Enum.uniq()
@@ -2926,11 +2878,7 @@ defmodule Polianka.Core.ToolHandler.Tools do
             "provenance" => %{}, "review" => nil, "reviews" => []
           })
 
-        prev_entry =
-          a["supersedes"] &&
-            Enum.find(Lookup.active_ledger(ctx), fn e ->
-              e["type"] == "result" and g(e["fields"], "result") == a["supersedes"] and e["status"] == "active"
-            end)
+        prev_entry = a["supersedes"] && Lookup.active_result_entry(ctx, a["supersedes"])
 
         entry =
           ledger_entry(ctx, oid(ctx, "L"), %{

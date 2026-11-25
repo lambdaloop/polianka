@@ -79,4 +79,19 @@ defmodule Polianka.Core.ToolHandler.Lookup do
       _ -> []
     end
   end
+
+  @doc "Rows of `table` of session `sid` matching `fun`: from the topic that owns the session when tools run per topic."
+  def where_of_session(ctx, table, sid, fun) do
+    case rows_of_session(ctx, table, sid) do
+      rows when is_list(rows) -> Enum.filter(rows, fun)
+      _ -> Db.where(ctx.proj, table, fun)
+    end
+  end
+
+  @doc "The active ledger entry of result `result_id`, if any."
+  def active_result_entry(ctx, result_id) do
+    Enum.find(active_ledger(ctx), fn e ->
+      e["type"] == "result" and (e["fields"] || %{})["result"] == result_id and e["status"] == "active"
+    end)
+  end
 end
