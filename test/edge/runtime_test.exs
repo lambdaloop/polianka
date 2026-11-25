@@ -1382,7 +1382,7 @@ defmodule Polianka.Edge.RuntimeTest do
       probe(rt)
       rows = Runtime.handle(rt, %{"op" => "relaunch_stale"})["sessions"]
       assert %{"action" => "waiting: shared run busy"} = Enum.find(rows, &(&1["session"] == "m1"))
-      assert %{"action" => "waiting: a turn, ask or background task runs"} = Enum.find(rows, &(&1["session"] == "m2"))
+      assert %{"action" => "waiting: a turn, ask or background task runs (working)"} = Enum.find(rows, &(&1["session"] == "m2"))
       assert %{"accepted" => true, "dry_run" => false} = Runtime.handle(rt, %{"op" => "relaunch_stale", "args" => %{"dry_run" => false}})
       refute_receive {:stop, _}, 200
       :persistent_term.put({FakeSession, :status, "m2"}, :idle)

@@ -1599,11 +1599,14 @@ defmodule Polianka.Edge.Runtime do
 
   # a session that does not answer within 250 ms counts as busy: its stop waits for the turn end (wait_idle)
   # instead of holding the runtime for the 5 s default
-  defp busy?(st, sid) do
+  defp busy?(st, sid), do: busy_why(st, sid) != nil
+
+  # why the session counts as busy (named in the stale-build rows), nil when it is idle
+  defp busy_why(st, sid) do
     case info_within(mod(st), sid, 250) do
-      :timeout -> true
-      %{status: s} -> s in [:working, :waiting_ask, :connecting]
-      _ -> false
+      :timeout -> "no answer within 250 ms"
+      %{status: s} when s in [:working, :waiting_ask, :connecting] -> Atom.to_string(s)
+      _ -> nil
     end
   end
 
@@ -2689,8 +2692,9 @@ defmodule Polianka.Edge.Runtime do
             stale = Polianka.Jcode.Builds.classify(launched, cur) == :stale
 
             kids = if(stale, do: Polianka.Jcode.Builds.blocking_procs(dir), else: [])
+            why = busy_why(st, sid)
 
-            %{id: sid, role: s["role"], run: dir, launched: launched, busy: busy?(st, sid),
+            %{id: sid, role: s["role"], run: dir, launched: launched, busy: why != nil, busy_why: why,
               kids: length(kids), kid_cmd: kids |> List.first() |> then(&(&1 && elem(&1, 1))),
               swarm: stale and swarm?(st, sid)}
           end

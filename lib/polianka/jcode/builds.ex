@@ -95,7 +95,7 @@ defmodule Polianka.Jcode.Builds do
 
   def action(:stale, p, peers) do
     cond do
-      p.busy -> "waiting: a turn, ask or background task runs"
+      p.busy -> "waiting: a turn, ask or background task runs" <> kid_hint(p[:busy_why])
       Enum.any?(peers, & &1.busy) -> "waiting: shared run busy"
       (p[:kids] || 0) > 0 -> "waiting: a child process runs" <> kid_hint(p[:kid_cmd])
       p[:swarm] == true -> "waiting: a swarm helper runs"

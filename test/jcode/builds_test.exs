@@ -79,6 +79,9 @@ defmodule Polianka.Jcode.BuildsTest do
 
     [kid] = Builds.rows([probe.("k2", "/r/h", old_id, %{kids: 1, kid_cmd: "sleep 999"})], c.cur, cur_id)
     assert kid["action"] == "waiting: a child process runs (sleep 999)"
+
+    [w] = Builds.rows([probe.("w2", "/r/i", old_id, %{busy: true, busy_why: "connecting"})], c.cur, cur_id)
+    assert w["action"] == "waiting: a turn, ask or background task runs (connecting)"
   end
 
   test "idle code kernels do not block a relaunch but a background job does" do
