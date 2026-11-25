@@ -68,4 +68,12 @@ defmodule Polianka.Safety.UntestedBehavioursTest do
       refute "hub_spawn" in Polianka.Tools.Defs.names_for(role), "#{role} sees hub_spawn"
     end
   end
+
+  test "row 19: the systemd unit stops the node with SIGTERM, no rpc stop, daemons outlive it" do
+    unit = File.read!(Path.expand("../../rel/polianka-elixir.service", __DIR__))
+    lines = unit |> String.split("\n") |> Enum.reject(&String.starts_with?(&1, "#"))
+    refute Enum.any?(lines, &String.starts_with?(&1, "ExecStop"))
+    assert Enum.any?(lines, &(&1 == "KillMode=process"))
+    assert Enum.any?(lines, &String.starts_with?(&1, "TimeoutStopSec="))
+  end
 end
