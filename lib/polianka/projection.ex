@@ -8,7 +8,8 @@ defmodule Polianka.Projection do
   rowid). The payload is upcast with `Polianka.Protocol.Upcast.upcast/3`. Dropped event types are ignored. A reducer
   that raises leaves the state untouched (the hub rolls the event's transaction back).
   """
-  alias Polianka.Projection.{Db, Core, Core2, Ledger, Proposals, Watches, StudioBuild, Reports, Signals, Subagents, Schema}
+  alias Polianka.Projection.{Db, Core, Core2, Ledger, Proposals, Watches, StudioBuild, Reports, Signals, Subagents}
+  alias Polianka.Projection.{Schema, Commands}
   alias Polianka.Protocol.{Upcast, Generated}
 
   @rank %{"needs_you" => 8, "errored" => 7, "working" => 6, "waiting_watch" => 5, "claimed" => 4, "idle" => 3,
@@ -33,7 +34,10 @@ defmodule Polianka.Projection do
     "turn.ended" => [{Core, :turn_ended}, {Proposals, :after_turn_ended}, {Signals, :after_turn_ended}],
     "turn.started" => [{Signals, :note_turn_started}],
     "turn.error" => [{Core, :turn_error}],
-    "input.received" => [{Core, :input_received}],
+    "input.received" => [{Core, :input_received}, {Commands, :input_received}],
+    "input.delivered" => [{Commands, :input_delivered}],
+    "command.created" => [{Commands, :command_created}],
+    "command.result" => [{Commands, :command_result}],
     "presence.changed" => [{Core, :presence_changed}],
     "post.created" => [{Core, :post_created}, {StudioBuild, :after_post_created}],
     "result.created" => [{Core, :result_created}],
