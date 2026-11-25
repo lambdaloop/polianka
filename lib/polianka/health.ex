@@ -25,7 +25,8 @@ defmodule Polianka.Health do
       topics: count(Polianka.Topics),
       otp: to_string(:erlang.system_info(:otp_release)),
       downtime: Polianka.Health.Alive.downtime(),
-      warnings: Polianka.Health.Alive.warnings() ++ Polianka.Health.Signals.all_warnings()
+      counters: Polianka.Counters.report(),
+      warnings: Polianka.Health.Alive.warnings() ++ Polianka.Health.Signals.all_warnings() ++ Polianka.Counters.warnings()
     }
   end
 
