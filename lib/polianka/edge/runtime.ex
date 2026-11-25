@@ -1962,28 +1962,36 @@ defmodule Polianka.Edge.Runtime do
   # Children of an adopted topic started before 21bd113 still run inside the manager's daemon
   # (the manager's read-only sandbox: no write path, no grant applies). Each root_watch tick moves
   # them to their own home and daemon: restart now (a cut turn is resumed by the relaunch note).
-  # The probe (quick_info per child, up to 250 ms each) runs in a task: inline, booting children were
-  # asked one after another in the runtime (fifty children: 4 to 8 s stalls every tick). The moves are
-  # applied when the looks come back (apply_rehome_looks/2); one probe at a time (:rehome_probing).
+  # The probe (quick_info per child, up to 250 ms each) and the candidate scan (shared_runs per child, which
+  # calls default_run) run in a task: inline, booting children were asked one after another in the runtime
+  # (fifty children: 4 to 8 s stalls every tick), and a run13 sample put 3 s of tick inside default_run. The
+  # moves are applied when the looks come back (apply_rehome_looks/2); one probe at a time (:rehome_probing).
   defp rehome_shared(st) do
     m = mod(st)
-    cands =
-      for s <- Map.values(st.sessions), s["status"] in @live and s["home"] == nil and s["role"] not in ["manager", "root"],
-          s["access_pending_restart"] != true,
-          do: {s["id"], shared_runs(st, s)}
     t = System.monotonic_time(:millisecond)
-    if cands == [] or (is_integer(st[:rehome_probing]) and t - st[:rehome_probing] < 30_000) do
+    if is_integer(st[:rehome_probing]) and t - st[:rehome_probing] < 30_000 do
       st
     else
       me = self()
       run(st, fn ->
-        looks = Task.async_stream(cands, fn {id, shared} -> {id, shared, quick_info(m, id)} end,
-                  max_concurrency: 16, timeout: :infinity, ordered: false)
-                |> Enum.flat_map(fn {:ok, l} -> [l]; _ -> [] end)
+        cands =
+          for s <- Map.values(st.sessions), s["status"] in @live and s["home"] == nil and s["role"] not in ["manager", "root"],
+              s["access_pending_restart"] != true,
+              do: {s["id"], shared_runs(st, s)}
+
+        looks = probe_rehome(m, cands)
         send(me, {:rehome_looks, looks})
       end)
       Map.put(st, :rehome_probing, t)
     end
+  end
+
+  defp probe_rehome(_m, []), do: []
+
+  defp probe_rehome(m, cands) do
+    Task.async_stream(cands, fn {id, shared} -> {id, shared, quick_info(m, id)} end,
+      max_concurrency: 16, timeout: :infinity, ordered: false)
+    |> Enum.flat_map(fn {:ok, l} -> [l]; _ -> [] end)
   end
 
   @doc false
