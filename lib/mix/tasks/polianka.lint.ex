@@ -105,7 +105,12 @@ defmodule Mix.Tasks.Polianka.Lint do
       else: [{:config_env, path, meta[:line] || 0, "Application.#{f}(:polianka, ...) outside Polianka.Config: declare the key in Polianka.Config.Schema and use Config.get/2"}]
   end
 
+  # a new local `defp g(map, key)` reader: boundary parsers produce structs, nothing else reads raw maps
+  defp check({:defp, meta, [{:when, _, [{:g, _, [_, _]} | _]} | _]}, path), do: g_hit(meta, path)
+  defp check({:defp, meta, [{:g, _, [_, _]} | _]}, path), do: g_hit(meta, path)
   defp check(_, _), do: []
+
+  defp g_hit(meta, path), do: [{:local_g, path, meta[:line] || 0, "new local `defp g/2` map reader, parse at the boundary into a struct instead"}]
 
   defp rescue_hit(clauses, path) do
     for {:->, meta, [[{:_, _, ctx}], _]} when is_atom(ctx) <- clauses,
