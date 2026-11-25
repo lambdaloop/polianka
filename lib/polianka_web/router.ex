@@ -86,6 +86,7 @@ defmodule PoliankaWeb.Router do
     post "/api/uploads", UploadController, :create
     patch "/api/uploads/:uid", UploadController, :chunk
     post "/api/nodes/:nid/visible", PresenceController, :visible
+    post "/api/dup_beacon", DupBeaconController, :create
     get "/frag/jobs/:nid", JobsController, :show
     get "/frag/start/:aid", StartCardController, :show
     post "/frag/start/:aid/answer", StartCardController, :answer
