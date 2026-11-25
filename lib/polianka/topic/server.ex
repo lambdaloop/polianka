@@ -10,7 +10,7 @@ defmodule Polianka.Topic.Server do
   alias Polianka.Topic.Ingest
   alias Polianka.Topic.Transcript
 
-  @vsn 2
+  @vsn 3
   @checkpoint_every 200
   @slim_drop ~w(effective_access access sandbox prompt)
 
@@ -52,6 +52,8 @@ defmodule Polianka.Topic.Server do
           waiters: %{},
           snap_sha: %{},
           deleted: false,
+          # agent tool calls running in this topic (flag :tools_per_topic): reply cache and parked io, see Topic.Tools
+          tools: Polianka.Topic.Tools.new(),
           vsn: @vsn
         }
 
@@ -75,7 +77,7 @@ defmodule Polianka.Topic.Server do
   @impl true
   def code_change(_old, st, _extra) when is_map(st) do
     if is_binary(st[:topic]), do: cache_init(st.topic)
-    {:ok, st |> Map.drop([:conn, :ts_host, :hello, :ext_offline]) |> Map.put(:vsn, @vsn)}
+    {:ok, st |> Map.drop([:conn, :ts_host, :hello, :ext_offline]) |> Map.put_new(:tools, Polianka.Topic.Tools.new()) |> Map.put(:vsn, @vsn)}
   end
 
   # ---- read cache: public ETS table owned by this server (dies with it, so a restart rebuilds it lazily).
@@ -257,12 +259,60 @@ defmodule Polianka.Topic.Server do
     |> then(fn e -> if a["ext_seq"], do: Map.put(e, "ext_seq", a["ext_seq"]), else: e end)
   end
 
-  defp do_append(st, []), do: {:ok, [], st}
+  # Lili's start-card answers launch, cancel or retry the session proposal (G31/C41); with the global
+  # tool handler it does this itself, so only when tools run in the topic
+  defp followups(st, fresh) do
+    if Polianka.Flags.on?(st.topic, :tools_per_topic) do
+      case Polianka.Core.ToolHandler.Tools.start_card_followups(st.proj, st.topic, fresh) do
+        [] ->
+          st
 
-  defp do_append(st, events) do
-    case safe(fn -> st.store.append(st.store_name, st.topic, events, 10_000) end) do
+        evs ->
+          case do_append(st, evs) do
+            {:ok, _, st} -> st
+            {:error, _, st} -> st
+          end
+      end
+    else
+      st
+    end
+  end
+
+  # ---- agent tool calls (flag :tools_per_topic), see Polianka.Topic.Tools
+  defp tool_hooks do
+    %{
+      proj: & &1.proj,
+      store: & &1.store_name,
+      topic: & &1.topic,
+      per_topic: true,
+      append: fn st, topic, events, rows ->
+        if topic != st.topic do
+          {:error, "tool for #{topic} ran in topic #{st.topic}"}
+        else
+          case do_append(st, events, rows) do
+            {:ok, _, st} -> {:ok, st}
+            {:error, e, _} -> {:error, "event store: #{inspect(e)}"}
+          end
+        end
+      end
+    }
+  end
+
+  defp tools_result({:reply, reply, ts, st}), do: {:reply, reply, %{st | tools: ts}}
+  defp tools_result({:noreply, ts, st}), do: {:noreply, %{st | tools: ts}}
+
+  defp do_append(st, events, rows \\ [])
+  defp do_append(st, [], _rows), do: {:ok, [], st}
+
+  defp do_append(st, events, rows) do
+    commit =
+      if rows == [],
+        do: fn -> st.store.append(st.store_name, st.topic, events, 10_000) end,
+        else: fn -> st.store.append_with_entities(st.store_name, st.topic, events, rows, 10_000) end
+
+    case safe(commit) do
       {:ok, seqs} when is_list(seqs) ->
-        stored = Enum.zip_with(events, seqs, fn e, s -> Map.put(e, "seq", s) end) |> tap(fn _ -> Polianka.Latency.mark(:commit, events) end)
+        stored = Enum.zip_with(events, seqs, fn e, s -> e |> Map.put("seq", s) |> Map.put_new("topic", st.topic) |> Map.put_new("received_at", e["ts"]) end) |> tap(fn _ -> Polianka.Latency.mark(:commit, events) end)
         # idempotent re-append returns already-assigned seqs; only fold new ones
         fresh = Enum.filter(stored, &(&1["seq"] > st.seq))
         st = Enum.reduce(fresh, st, &fold/2) |> tap(fn _ -> Polianka.Latency.mark(:fold, fresh) end)
@@ -271,7 +321,7 @@ defmodule Polianka.Topic.Server do
         broadcast(st, fresh) |> tap(fn _ -> Polianka.Latency.mark(:pubsub, fresh) end)
         wake_delegated(st, fresh)
         dev_touch(st, fresh)
-        {:ok, seqs, st}
+        {:ok, seqs, followups(st, fresh)}
 
       other ->
         {:error, other, st}
@@ -393,6 +443,9 @@ defmodule Polianka.Topic.Server do
   # ---------------------------------------------------------------- calls
 
   @impl true
+  def handle_call({:tool, frame, sent_ms}, from, st),
+    do: Polianka.Topic.Tools.call(frame, st.topic, sent_ms, from, st.tools, st, tool_hooks()) |> tools_result()
+
   def handle_call({:append, events}, _from, st) do
     evs = Enum.map(events, &build(st, &1, "hub"))
 
@@ -631,6 +684,12 @@ defmodule Polianka.Topic.Server do
 
   def handle_info({:appended, _, _}, st), do: {:noreply, st}
 
+  def handle_info({:io_done, ref, key, result}, st),
+    do: Polianka.Topic.Tools.io_done(ref, key, result, st.tools, st, tool_hooks()) |> tools_result()
+
+  def handle_info({:io_timeout, ref, key}, st),
+    do: Polianka.Topic.Tools.io_timeout(ref, key, st.tools, st, tool_hooks()) |> tools_result()
+
   def handle_info(:resubscribe, st) do
     follow(st)
     {:noreply, catch_up(st)}
@@ -680,7 +739,7 @@ defmodule Polianka.Topic.Server do
         broadcast(st, fresh) |> tap(fn _ -> Polianka.Latency.mark(:pubsub, fresh) end)
         wake_delegated(st, fresh)
         dev_touch(st, fresh)
-        catch_up(st)
+        st |> followups(fresh) |> catch_up()
     end
   end
 

@@ -24,6 +24,8 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     Polianka.EdgeLink.Core => %{vsn: 0, store: Polianka.EventStore, blob_opts: nil},
     Polianka.Actions.Server => %{deps: %{}},
     Polianka.Session.Server => %Polianka.Session.Server.Data{vsn: 5},
+    # v2: no :tools (the reply cache and parked io of agent tool calls, added in v3)
+    Polianka.Topic.Server => %{vsn: 2, topic: nil, seq: 0},
     # v4: no :respec / :ghost_swept (they lived in the process dictionary), still the dead :tasks key
     Polianka.Edge.Runtime => %{vsn: 4, o: [], sessions: %{}, tasks: %{}, roots: %{}, hosts: %{},
                                mgr_relaunch: %{"t" => %{}}}
@@ -70,6 +72,7 @@ defmodule Polianka.Upgrade.CodeChangeTest do
 
         assert {:ok, new} = elem_state(result), "#{inspect(mod)}.code_change returned #{inspect(result)}"
         assert is_map(new)
+        if mod == Polianka.Topic.Server, do: assert(%{replies: %{}, parked: %{}} = new.tools)
 
         if fields != [] do
           # a struct state: every key of the current struct exists after the migration

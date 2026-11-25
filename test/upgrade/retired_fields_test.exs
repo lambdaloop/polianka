@@ -21,7 +21,7 @@ defmodule Polianka.Upgrade.RetiredFieldsTest do
     {:ok, new} = Task.async(fn -> TS.code_change(1, old, []) end) |> Task.await()
 
     for k <- [:conn, :ts_host, :hello, :ext_offline], do: refute(Map.has_key?(new, k), "#{k} survived")
-    assert %{vsn: 2, topic: ^topic, seq: 41, keep_me: :yes} = new
+    assert %{vsn: 3, topic: ^topic, seq: 41, keep_me: :yes} = new
   end
 
   test "Topic.Server code_change is idempotent on a current state" do
