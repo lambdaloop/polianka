@@ -54,6 +54,27 @@ defmodule Polianka.Worktrees.Git do
     end
   end
 
+  @doc """
+  The owner line of a tree: `polianka-owner` in its admin folder (`<repo>/.git/worktrees/<name>`), naming the
+  session that made it and its topic. Written at create; it goes away with the tree.
+  """
+  def write_owner(tree, session_id, topic) do
+    with {:ok, gd} <- run(tree, ["rev-parse", "--absolute-git-dir"], timeout: 10_000) do
+      File.write(Path.join(String.trim(gd), "polianka-owner"), "session #{session_id}\ntopic #{topic}\n")
+    end
+  end
+
+  @doc "The session id on a tree's owner line, or nil when the tree has none."
+  def owner(tree) do
+    with {:ok, gd} <- run(tree, ["rev-parse", "--absolute-git-dir"], timeout: 10_000),
+         {:ok, body} <- File.read(Path.join(String.trim(gd), "polianka-owner")),
+         [_, sid] <- Regex.run(~r/^session (\S+)/m, body) do
+      sid
+    else
+      _ -> nil
+    end
+  end
+
   @doc "True for a subcommand that only reads (gets GIT_OPTIONAL_LOCKS=0 and no write lock)."
   def read_only?(args) do
     case skip_globals(args) do

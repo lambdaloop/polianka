@@ -103,6 +103,34 @@ defmodule Polianka.Sandbox do
     end
   end
 
+  @doc """
+  What a commit in the repo at `r` may write (rule 2). A linked tree gets its own admin dir, the shared
+  objects, and the refs and reflogs of its topic's branches (`polianka/wt/<topic>/`, read from its HEAD), so
+  `main` and other topics' branches stay read-only. The main checkout keeps its whole `.git` for now.
+  """
+  def commit_paths_of(r, fs) do
+    if fs.dir?.(Path.join(r, ".git")) do
+      git_dirs_of(r, fs)
+    else
+      case git_dirs_of(r, fs) do
+        [gd, common | _] -> tree_commit_paths(gd, common, fs)
+        _ -> []
+      end
+    end
+  end
+
+  defp tree_commit_paths(gd, common, fs) do
+    with head when is_binary(head) <- fs.read.(Path.join(gd, "HEAD")),
+         [_, prefix] <- Regex.run(~r{^ref: refs/heads/(polianka/wt/[^/\s]+)/}m, head) do
+      dirs = [Path.join(common, "objects"), Path.join([common, "refs/heads", prefix]), Path.join([common, "logs/refs/heads", prefix])]
+      [gd | Enum.flat_map(dirs, fn d ->
+        with true <- fs.dir?.(d), p when is_binary(p) <- fs.realpath.(d), do: [p], else: (_ -> [])
+      end)]
+    else
+      _ -> [gd]
+    end
+  end
+
   defp usable_git?(dotgit, fs),
     do: fs.realpath.(dotgit) != nil and Map.get(fs, :usable?, fn _ -> true end).(dotgit)
 
@@ -143,8 +171,8 @@ defmodule Polianka.Sandbox do
         do: Enum.uniq(commit_repos ++ for(w <- writes, w.kind == :write, r = enclosing_repo(w.path, home, fs), r != nil, do: r)),
         else: []
     writes = writes ++
-      for(r <- commit_repos, gd <- git_dirs_of(r, fs), uniq: true,
-          do: %{path: gd, kind: :commit, entry: rel(r, repo), repo: r, by: :agent, why: "commit: git dir of #{rel(r, repo)} (hooks/ and config read-only)"}) ++
+      for(r <- commit_repos, gd <- commit_paths_of(r, fs), uniq: true,
+          do: %{path: gd, kind: :commit, entry: rel(r, repo), repo: r, by: :agent, why: "commit: #{rel(r, repo)} (its tree, the shared objects and its topic's refs; main and other topics stay read-only)"}) ++
       for(w <- inp[:extra_rw] || [], do: %{path: realpath_loose(w, fs), kind: :user_extra, entry: w, by: :agent, why: "sandbox.extra_rw"})
     tmp = realpath_loose(inp.private_tmp, fs)
     host_rw = for f <- inp[:host_rw] || [], do: realpath_loose(f, fs)

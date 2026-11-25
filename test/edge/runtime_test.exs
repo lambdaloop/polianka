@@ -362,23 +362,37 @@ defmodule Polianka.Edge.RuntimeTest do
     refute_receive {:fake, {:send_message, _, _}}, 100
   end
 
-  test "workers take a worktree when a repo is set", c do
+  test "build workers take a tree of their repo, named after the session", c do
     me = self()
-    {_, rt} = start(c, repo: "/repo", worktree: fn repo, dest, br -> send(me, {:wt, repo, dest, br}); {:ok, dest} end)
-    Runtime.handle(rt, spawn_cmd("s2"))
-    assert_receive {:wt, "/repo", dest, "pe/s2"}
+    repo = Path.join(c.root, "repo")
+    {_, rt} = start(c, repo: repo, worktree: fn r, dest, br -> send(me, {:wt, r, dest, br}); {:ok, dest} end)
+    Runtime.handle(rt, spawn_cmd("s2", %{"mode" => "build"}))
+    assert_receive {:wt, ^repo, dest, "polianka/wt/t1/w"}
+    assert dest == Path.join([repo, "dev", "worktrees", "w"])
     assert_receive {:start, o}
     assert o[:cwd] == dest
   end
 
+  test "research sessions get no tree: a folder under the repo's dev/sessions", c do
+    me = self()
+    repo = Path.join(c.root, "repo")
+    {_, rt} = start(c, repo: repo, worktree: fn _, _, _ -> send(me, :tree_made); {:ok, "x"} end)
+    Runtime.handle(rt, spawn_cmd("s3", %{"mode" => "research", "name" => "scout"}))
+    assert_receive {:start, o}
+    assert o[:cwd] == Path.join([repo, "dev", "sessions", "scout"])
+    refute_received :tree_made
+  end
+
   test "a launch retried after the first one made its worktree reuses it (no :dest_exists)", c do
+    repo = Path.join(c.root, "repo")
     wt = fn _repo, _dest, _br -> {:error, :dest_exists} end
-    dest = Path.join([c.root, "worktrees", "wr1"])
+    s = %{"id" => "wr1", "role" => "worker", "name" => "wr1", "mode" => "build", "topic" => "t1"}
+    dest = Path.join([repo, "dev", "worktrees", "wr1"])
     File.mkdir_p!(dest)
     # a bare directory is not a checkout: the worktree call decides (and refuses)
-    assert {:error, :dest_exists} = Runtime.workdir([repo: "/repo", worktree: wt], c.root, %{"id" => "wr1", "role" => "worker"})
-    File.write!(Path.join(dest, ".git"), "gitdir: /repo/.git/worktrees/wr1\n")
-    assert {:ok, ^dest} = Runtime.workdir([repo: "/repo", worktree: wt], c.root, %{"id" => "wr1", "role" => "worker"})
+    assert {:error, :dest_exists} = Runtime.workdir([repo: repo, worktree: wt], c.root, s)
+    File.write!(Path.join(dest, ".git"), "gitdir: #{repo}/.git/worktrees/wr1\n")
+    assert {:ok, ^dest} = Runtime.workdir([repo: repo, worktree: wt], c.root, s)
   end
 
   test "a session still launching is not 'stale' (no sandbox.json yet) and is never relaunched under its launch", c do
