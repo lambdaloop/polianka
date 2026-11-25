@@ -107,4 +107,34 @@ defmodule Polianka.EdgeLinkDurablePublishTest do
     assert length(Enum.uniq(Enum.map(EdgeStore.page(db, 0, 100), & &1["ev"]["id"]))) == 50
     EdgeStore.close(db)
   end
+
+  test "an event published without a topic does not block later events (vanishing agent messages)", %{dir: dir} do
+    pid = client(dir)
+    # a hub-wide event (watch.guard) has no node and no topic: the NOT NULL outbox column used to
+    # reject it, and the group commit then failed for every later event of every session
+    assert {:ok, g} = Client.publish(pid, "", nil, %{"type" => "watch.guard", "payload" => %{}})
+    assert {:ok, a} = Client.publish(pid, "s1", "t", %{"type" => "text_done", "payload" => %{}})
+    assert :ok = Client.flush(pid)
+    assert Client.status(pid).banner =~ "offline"
+    kill_and_wait(pid)
+    db = EdgeStore.open(Path.join(dir, "edge.db"))
+    assert Enum.map(EdgeStore.page(db, 0, 10), &{&1["ev"]["id"], &1["topic"]}) == [{g, "_hub"}, {a, "t"}]
+    EdgeStore.close(db)
+  end
+
+  test "rows already held in memory drain: a nil topic is fixed and an unstorable row is dropped", %{dir: dir} do
+    pid = client(dir)
+    bad = {"s", nil, %{"id" => "poison", "type" => "x"}, false}
+    never = {"s", "t", %{"type" => "no id"}, false}
+    :sys.replace_state(pid, fn st -> %{st | unstored: [bad, never], store_err: "NOT NULL constraint failed: outbox.topic"} end)
+    log = capture_log(fn ->
+      assert {:ok, "after"} = Client.publish(pid, "s", "t", %{"type" => "x", "id" => "after"})
+    end)
+    assert log =~ "dropped unstorable event"
+    assert Client.status(pid).banner =~ "offline"
+    kill_and_wait(pid)
+    db = EdgeStore.open(Path.join(dir, "edge.db"))
+    assert Enum.map(EdgeStore.page(db, 0, 10), & &1["ev"]["id"]) == ["poison", "after"]
+    EdgeStore.close(db)
+  end
 end
