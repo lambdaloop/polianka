@@ -2549,9 +2549,9 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  # Lili's agreed default for a session started without a model (ledger 2026-11-25 04:32Z: Haiku 5.5 high)
+  # Lili's agreed default for a session started without a model (ledger 2026-11-25 07:15Z: Haiku 5.5 xhigh)
   @default_model "claude/claude-haiku-5-5"
-  @default_thinking "high"
+  @default_thinking "xhigh"
 
   @doc false
   # the model a spawn without one will run: the `[provider] default_model` of Lili's jcode config, else of the home,
@@ -2565,7 +2565,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   @doc false
-  # the thinking a spawn without one runs: `anthropic_reasoning_effort` of Lili's config, else the home's, else high (not the parent's)
+  # the thinking a spawn without one runs: `anthropic_reasoning_effort` of Lili's config, else the home's, else xhigh (not the parent's)
   def planned_thinking(st, s) do
     mgr = adopted_manager(st, s["topic"])
     home = s["home"] || (mgr && mgr["home"]) || edge_home(st)
@@ -3122,7 +3122,7 @@ defmodule Polianka.Edge.Runtime do
         {:ok, b} -> (case JSON.decode(b) do {:ok, m} -> m; _ -> nil end)
         _ -> nil
       end
-      rec = %{"id" => sid, "name" => s["name"] || sid, "model" => s["model"], "thinking" => s["thinking"] || "high"}
+      rec = %{"id" => sid, "name" => s["name"] || sid, "model" => s["model"], "thinking" => s["thinking"] || @default_thinking}
       case Polianka.Review.Reviewer.settled(info, rec, outcome, rep, Polianka.Root.Text.iso(System.os_time(:millisecond))) do
         :ignore -> st
         {info2, actions} ->
