@@ -16,6 +16,7 @@ defmodule Polianka.Broker.Glue do
   alias Polianka.Broker.Grants
 
   @classes ~w(publish data_delete jobs upload)
+  @grant_ttl_ms 24 * 3_600_000
 
   def classes, do: @classes
 
@@ -178,7 +179,10 @@ defmodule Polianka.Broker.Glue do
   defp stringify(m), do: Map.new(m, fn {k, v} -> {to_string(k), v} end)
 
   @doc "Attrs for `create_grant` from a broker topic24 grant."
-  def grant_attrs(sid, %{class: c, pattern: p} = gr, _now_ms \\ nil) do
+  def grant_attrs(sid, %{class: c, pattern: p} = gr, now_ms \\ nil) do
+    now_ms = now_ms || System.os_time(:millisecond)
+    expires = (now_ms + @grant_ttl_ms) |> DateTime.from_unix!(:millisecond) |> DateTime.to_iso8601()
+
     %{
       "cls" => c,
       "class" => c,
@@ -190,7 +194,8 @@ defmodule Polianka.Broker.Glue do
       "ask" => gr[:ask],
       "by" => gr[:approver],
       "via" => "card",
-      "note" => "broker grant: #{c} #{p} (this topic, until revoked)"
+      "expires_at" => expires,
+      "note" => "broker grant: #{c} #{p} (this topic, 24 h)"
     }
   end
 
