@@ -26,6 +26,7 @@ defmodule Polianka.Core.ToolHandler do
   use GenServer
   alias Polianka.Projection
   alias Polianka.Topic.Tools, as: TTools
+  alias Polianka.Core.ToolHandler.Dispatch
   alias Polianka.Core.ToolHandler.Tools
 
   require Logger
@@ -65,7 +66,14 @@ defmodule Polianka.Core.ToolHandler do
     timeout = opts[:timeout] || call_timeout(frame)
 
     try do
-      GenServer.call(Keyword.get(opts, :server, __MODULE__), {:handle, frame, opts[:topic], now_ms()}, timeout)
+      case Dispatch.route(frame, opts) do
+        {:topic, topic} ->
+          Dispatch.call(topic, frame, timeout)
+
+        :global ->
+          GenServer.call(Keyword.get(opts, :server, __MODULE__), {:handle, frame, opts[:topic], now_ms()}, timeout)
+          |> tap(&Dispatch.shadow(frame, opts, &1))
+      end
     catch
       # a tool that outlives its deadline is an error the caller can retry (same req_id), not a crash
       :exit, {:timeout, _} ->
@@ -470,7 +478,7 @@ defmodule Polianka.Core.ToolHandler do
 
     # G31/C41: Lili's start-card answers launch, cancel or retry the session proposal
     st =
-      case Polianka.Core.ToolHandler.Tools.start_card_followups(st.proj, topic, fresh) do
+      case (if Polianka.Flags.on?(topic, :tools_per_topic), do: [], else: Polianka.Core.ToolHandler.Tools.start_card_followups(st.proj, topic, fresh)) do
         [] -> st
         evs ->
           case append(st, topic, evs) do
