@@ -4,7 +4,13 @@ defmodule Polianka.Config.Loader do
 
   @poll_ms 5_000
 
-  def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+  @doc "Start the loader. `name: nil` leaves it unregistered (tests)."
+  def start_link(opts \\ []) do
+    case Keyword.get(opts, :name, __MODULE__) do
+      nil -> GenServer.start_link(__MODULE__, opts)
+      name -> GenServer.start_link(__MODULE__, opts, name: name)
+    end
+  end
 
   @impl true
   def init(opts) do

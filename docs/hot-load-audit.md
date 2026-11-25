@@ -40,6 +40,7 @@ neither checked nor listed as an exception.
 | `Polianka.EventStore.BlobMirror` | none | map, `@vsn` | OK (tested) |
 | `Polianka.EventStore.ReadPool` / `.Worker` | none | map | OK (not run: sqlite readers) |
 | `Polianka.EventStore.Watch` | none | map | OK (tested) |
+| `Polianka.Config.Loader` | none (files + mtime stamps, plain data) | map | OK (tested) |
 | `Polianka.ExportView` | default `:rows` was `&topic_rows/2` (local capture of a defp) | map, `@vsn` | **fixed**: `&ExportView.topic_rows/2` (tested) |
 | `Polianka.GitLock` | none | map | OK |
 | `Polianka.Jcode.Conn` | none | map, vsn 2 | OK |
