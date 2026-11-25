@@ -80,7 +80,6 @@ defmodule Polianka.HotLoad.StateShapeTest do
 
   test "typical init states hold no local funs" do
     cases = [
-      {Polianka.Admission, []},
       {Polianka.Broker, [data_dir: tmp("broker")]},
       {Polianka.Broker, Polianka.Broker.Glue.broker_opts(data_dir: tmp("broker2"))},
       {Polianka.Session.Budget, [id: "s1"]},
@@ -113,7 +112,7 @@ defmodule Polianka.HotLoad.StateShapeTest do
 
   # known pre-existing failure: PageCache and PageWarmer lack an audit row (fails alone)
   test "every long-lived process in lib/ is checked or a documented exception" do
-    checked = MapSet.new([Polianka.Admission, Polianka.Broker, Polianka.Session.Budget, Polianka.ExportView,
+    checked = MapSet.new([Polianka.Broker, Polianka.Session.Budget, Polianka.ExportView,
       Polianka.BuildSlots.Pool, Polianka.EventStore.Watch, Polianka.EventStore.BlobMirror,
       Polianka.Root.DevRepo, Polianka.Jobs, Polianka.Actions.Server,
       Polianka.Root.Server, Polianka.Watches.Watch, Polianka.Watches.Hub])

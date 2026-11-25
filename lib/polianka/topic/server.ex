@@ -1,16 +1,7 @@
 defmodule Polianka.Topic.Server do
   @moduledoc """
-  The single writer of one topic (§3.2): appends events (hub- and ext-origin) to the store, folds them
-  into the projection, tracks ext ack state, owns the live ext connection and the command queue
-  (ws.py / hub.py semantics; see Polianka.Topic for the public API).
-
-  Messages from `PoliankaWeb.ExtSocket` (all calls bounded by the socket):
-    {:hello, pid, frame}            -> {:ok, welcome_frames} | {:error, code, reason}
-    {:ext_events, pid, [env]}       -> {:ok, ack_seq}
-    {:snapshot, pid, frame}         (cast)
-    {:cmd_result, pid, frame}       (cast)
-    {:conn_closed, pid, reason, bye_reason} (cast; also detected via monitor)
-  The socket process receives {:ext_send, frame} and {:ext_close, code, reason}.
+  The single writer of one topic (§3.2): appends events to the store, folds them into the projection,
+  keeps the ingest ack state and the command queue (see Polianka.Topic for the public API).
   """
   use GenServer, restart: :transient
   require Logger
@@ -19,9 +10,8 @@ defmodule Polianka.Topic.Server do
   alias Polianka.Topic.Ingest
   alias Polianka.Topic.Transcript
 
-  @vsn 1
+  @vsn 2
   @checkpoint_every 200
-  @gap_timeout_ms 30_000
   @slim_drop ~w(effective_access access sandbox prompt)
 
   def child_spec(opts) do
@@ -55,14 +45,9 @@ defmodule Polianka.Topic.Server do
           seq: 0,
           since_ckpt: 0,
           ingest: Ingest.new(),
-          conn: nil,
           host: nil,
           # edge name when the topic runs on an Elixir edge (topic.hello payload "native" => true)
           native: nil,
-          # the ext host the topic had before an adopted (native) hello: its root may hello back (Polianka.Adopt.to_ts)
-          ts_host: nil,
-          hello: nil,
-          ext_offline: false,
           commands: %{},
           waiters: %{},
           snap_sha: %{},
@@ -90,7 +75,7 @@ defmodule Polianka.Topic.Server do
   @impl true
   def code_change(_old, st, _extra) when is_map(st) do
     if is_binary(st[:topic]), do: cache_init(st.topic)
-    {:ok, st |> Map.put_new(:ts_host, nil) |> Map.put(:vsn, @vsn)}
+    {:ok, st |> Map.drop([:conn, :ts_host, :hello, :ext_offline]) |> Map.put(:vsn, @vsn)}
   end
 
   # ---- read cache: public ETS table owned by this server (dies with it, so a restart rebuilds it lazily).
@@ -158,7 +143,6 @@ defmodule Polianka.Topic.Server do
         ingest: Map.get(term, :ingest) || Ingest.new(),
         host: Map.get(term, :host),
         native: Map.get(term, :native),
-        ts_host: Map.get(term, :ts_host),
         deleted: Map.get(term, :deleted, false),
         commands: Map.get(term, :commands, %{})
     }
@@ -187,11 +171,6 @@ defmodule Polianka.Topic.Server do
 
   defp ingest_key(topic), do: "ingest:" <> topic
 
-  defp save_ingest(st) do
-    safe(fn -> st.store.checkpoint_put(st.store_name, ingest_key(st.topic), st.seq, st.ingest) end)
-    st
-  end
-
   defp replay(st, after_seq) do
     evs =
       case safe(fn -> st.store.read(st.store_name, st.topic, after_seq, 250) end) do
@@ -216,46 +195,16 @@ defmodule Polianka.Topic.Server do
 
     case ev do
       %{"origin" => "ext", "ext_seq" => n} when is_integer(n) -> %{st | ingest: Ingest.note(st.ingest, n)}
-      # a native hello (Topic.Create, Polianka.Adopt) routes commands to the edge; any other hello
-      # (an ext root, e.g. the TS root relaunched by Adopt.to_ts) hands the topic back to that conn
+      # a hello routes commands to the edge when it is native, otherwise the topic has no edge
       %{"type" => "topic.hello", "payload" => %{"host" => h} = p} ->
-        if p["native"] == true do
-          ts = if st.native == nil and st.host != h, do: st.host, else: Map.get(st, :ts_host)
-          st |> Map.put(:ts_host, ts) |> Map.merge(%{host: h, native: p["edge"] || h})
-        else
-          st |> Map.put(:ts_host, nil) |> Map.merge(%{host: h, native: nil})
-        end
+        if p["native"] == true,
+          do: %{st | host: h, native: p["edge"] || h},
+          else: %{st | host: h, native: nil}
       # tombstone (hub archive.py): the topic was deleted permanently; roots are refused with 4006
-      %{"type" => "topic.deleted"} -> close_deleted(%{st | deleted: true})
+      %{"type" => "topic.deleted"} -> %{st | deleted: true}
       _ -> st
     end
   end
-
-  # hub archive.py:188-198 delete_topic: the connected root is closed now with 4006 topic_deleted
-  # (and dropped at once, so frames already queued on it cannot re-create rows)
-  defp close_deleted(%{conn: {pid, ref}} = st) when is_pid(pid) do
-    Process.demonitor(ref, [:flush])
-    send(pid, {:ext_close, 4006, "topic_deleted"})
-    %{st | conn: nil}
-  end
-
-  defp close_deleted(st), do: st
-
-  @doc "50: the newest `ext_live` a root reported (TS stale.note_live): kept in the store meta for the topic head's stale chip."
-  def ext_live_key, do: "ext_live"
-
-  defp note_ext_live(st, sha) when is_binary(sha) do
-    if Regex.match?(~r/^[0-9A-Za-z._-]{4,64}$/, sha) and function_exported?(st.store, :meta_put, 3) do
-      safe(fn ->
-        if st.store.meta_get(st.store_name, "ext_live") != {:ok, sha} do
-          st.store.meta_put(st.store_name, "ext_live", sha)
-          st.store.meta_put(st.store_name, "ext_live_at", DateTime.utc_now() |> DateTime.to_iso8601())
-        end
-      end)
-    end
-  end
-
-  defp note_ext_live(_, _), do: :ok
 
   # Store failures (timeouts under a busy writer, store restarting) are logged, not
   # swallowed: callers keep going with {:error, _} as before.
@@ -291,8 +240,8 @@ defmodule Polianka.Topic.Server do
     %{
       "id" => a["id"] || "e_" <> Base.encode16(:crypto.strong_rand_bytes(10), case: :lower),
       "topic" => st.topic,
-      "node" => a["node"] || (st.hello && st.hello["node"]),
-      "gen" => a["gen"] || (st.hello && st.hello["gen"]),
+      "node" => a["node"],
+      "gen" => a["gen"],
       "ts" => a["ts"] || now_iso(),
       "received_at" => now_iso(),
       "type" => type,
@@ -371,36 +320,6 @@ defmodule Polianka.Topic.Server do
   defp keep_delivered(%{"delivered" => d}, %{} = new) when is_map(d) and not is_map_key(new, "delivered"), do: Map.put(new, "delivered", d)
   defp keep_delivered(_old, new), do: new
 
-  # hub.py watched_nodes: the topic's nodes a web page is viewing now
-  defp watched_nodes(st) do
-    nodes = MapSet.new(st.proj_mod.rows(st.proj, "sessions"), & &1["id"])
-    mod = Application.get_env(:polianka, :presence, PoliankaWeb.Presence)
-
-    if Code.ensure_loaded?(mod) and GenServer.whereis(mod) do
-      for({node, _view} <- Map.keys(mod.views()), node in nodes, uniq: true, do: node) |> Enum.sort()
-    else
-      []
-    end
-  catch
-    _, _ -> []
-  end
-
-  @doc false
-  # archive.py topic_state (TopicStateFrame): sent only when the topic is archived or has archived sessions
-  def topic_state(st) do
-    top = Enum.find(st.proj_mod.rows(st.proj, "topics"), &(&1["id"] == st.topic)) || %{}
-    archived = top["archived"] in [true, 1]
-    arch_sess =
-      st.proj_mod.rows(st.proj, "sessions")
-      |> Enum.filter(&(&1["archived_at"] not in [nil, ""]))
-      |> Enum.sort_by(&{&1["archived_at"], &1["id"]})
-      |> Enum.map(& &1["id"])
-
-    if archived or arch_sess != [], do: %{"t" => "topic_state", "archived" => archived, "archived_sessions" => arch_sess}
-  catch
-    _, _ -> nil
-  end
-
   defp broadcast(_st, []), do: :ok
 
   defp broadcast(st, evs) do
@@ -463,7 +382,7 @@ defmodule Polianka.Topic.Server do
   defp maybe_checkpoint(st), do: checkpoint(st)
 
   defp checkpoint(st) do
-    term = %{proj: st.proj, ingest: st.ingest, host: st.host, native: st.native, ts_host: Map.get(st, :ts_host), commands: st.commands, deleted: st.deleted}
+    term = %{proj: st.proj, ingest: st.ingest, host: st.host, native: st.native, commands: st.commands, deleted: st.deleted}
     safe(fn -> st.store.checkpoint_put(st.store_name, st.topic, st.seq, term) end)
     %{st | since_ckpt: 0}
   end
@@ -519,10 +438,8 @@ defmodule Polianka.Topic.Server do
         topic: st.topic,
         seq: st.seq,
         host: st.host,
-        connected: st.conn != nil,
-        # live presence: a connected ext root, or the native edge's link is up
-        online: st.conn != nil or native_up?(Map.get(st, :native)),
-        gen: st.hello && st.hello["gen"],
+        # live presence: the native edge's link is up
+        online: native_up?(Map.get(st, :native)),
         ack: Ingest.contiguous_high(st.ingest),
         commands: map_size(st.commands)
       }}, st}
@@ -560,7 +477,7 @@ defmodule Polianka.Topic.Server do
       dup ->
         {:reply, {:ok, dup}, st}
 
-      st.conn == nil and st.native == nil and not q ->
+      st.native == nil and not q ->
         {:reply, {:error, :offline_node}, st}
 
       true ->
@@ -568,7 +485,7 @@ defmodule Polianka.Topic.Server do
           "id" => a["id"] || "c_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower),
           "op" => op,
           "args" => args,
-          "node" => a["node"] || (st.hello && st.hello["node"]),
+          "node" => a["node"],
           "actor" => a["actor"],
           "via" => a["via"],
           "idem_key" => a["idem_key"],
@@ -581,8 +498,8 @@ defmodule Polianka.Topic.Server do
         }
 
         cmd =
-          if st.conn || st.native do
-            mark_sent(cmd, st.hello && st.hello["gen"])
+          if st.native do
+            mark_sent(cmd, nil)
           else
             cmd
           end
@@ -593,7 +510,6 @@ defmodule Polianka.Topic.Server do
 
             cond do
               audit != nil -> :ok
-              st.conn -> send_cmd(st, cmd)
               st.native -> send_native(st, cmd)
               true -> :ok
             end
@@ -643,186 +559,9 @@ defmodule Polianka.Topic.Server do
     {:reply, query(op, args, st), st}
   end
 
-  # ---- ext connection
-
-  def handle_call({:hello, pid, f}, _from, st) do
-    topic_obj = f["topic"] || %{}
-    host = f["host"] || topic_obj["host"]
-
-    cond do
-      st.deleted ->
-        {:reply, {:error, 4006, "topic_deleted"}, st}
-
-      st.host != nil and host != nil and host != st.host and not (st.native != nil and host == Map.get(st, :ts_host)) ->
-        {:reply, {:error, 4004, "topic_host_conflict"}, st}
-
-      true ->
-        st = supersede(st, pid)
-        ref = Process.monitor(pid)
-        gen = f["gen"]
-        node = topic_obj["root_session"] || f["node"]
-
-        payload =
-          %{
-            "topic" => topic_obj |> Map.delete("project") |> Map.put("host", host),
-            "host" => host,
-            "hostname" => f["hostname"],
-            "capabilities" => f["capabilities"] || [],
-            "gen" => gen,
-            "last_acked_seq" => f["last_acked_seq"],
-            "proto" => f["proto"]
-          }
-          |> Map.merge(Map.take(f, ["ext_release", "root_mode", "ext_live"]))
-
-        st = %{st | conn: {pid, ref}, host: host || st.host, hello: %{"gen" => gen, "node" => node}, ext_offline: false}
-        ev = build(st, %{"type" => "topic.hello", "payload" => payload, "node" => node, "gen" => gen}, "hub")
-        {_, _, st} = do_append(st, [ev])
-        note_ext_live(st, f["ext_live"])
-
-        # pending commands: queued ones resent with this gen; sent non-queueable ones are stale
-        {pending, st} =
-          Enum.reduce(Enum.sort_by(Map.values(st.commands), & &1["created_at"]), {[], st}, fn c, {acc, st} ->
-            case {c["status"], c["queueable"]} do
-              {"queued", _} ->
-                pending_cmd(st, c, gen, acc)
-
-              {"sent", true} ->
-                pending_cmd(st, c, gen, acc)
-
-              {"sent", _} ->
-                {acc, finish(st, c, "failed", "stale_generation", nil, nil)}
-
-              _ ->
-                {acc, st}
-            end
-          end)
-
-        welcome = %{
-          "t" => "welcome",
-          "hub_seq_high" => Ingest.contiguous_high(st.ingest),
-          "server_time" => now_iso(),
-          "watched" => watched_nodes(st),
-          "pending_commands" => Enum.reverse(pending)
-        }
-
-        # ws.py:155-160: the archive/rename state follows welcome (the root resets on welcome)
-        {:reply, {:ok, [welcome | List.wrap(topic_state(st))]}, st}
-    end
-  end
-
-  # H41: a deleted topic refuses further frames even from a root still connected from before the delete
-  def handle_call({:ext_events, _pid, _envs}, _from, %{deleted: true} = st), do: {:reply, {:error, :topic_deleted}, st}
-
-  def handle_call({:ext_events, pid, envs}, _from, st) do
-    if current?(st, pid) do
-      now = System.monotonic_time(:millisecond)
-
-      {evs, st} =
-        Enum.reduce(envs, {[], st}, fn env, {acc, st} ->
-          cond do
-            not is_map(env) or env["topic"] != st.topic or not is_binary(env["id"]) or not is_binary(env["type"]) ->
-              {acc, st}
-
-            env["type"] == "topic.offline" and (env["gen"] == nil or env["gen"] == st.hello["gen"]) ->
-              {[ext_event(st, env) | acc], %{st | ext_offline: true}}
-
-            true ->
-              Polianka.Health.Signals.note_event(st.topic, env["ts"], env["type"])
-              {[ext_event(st, env) | acc], st}
-          end
-        end)
-
-      evs = Enum.reverse(evs)
-
-      with :ok <- put_event_transcripts(st, evs),
-           {:ok, _, st} <- do_append(st, evs) do
-        ing = Enum.reduce(evs, st.ingest, &Ingest.note(&2, &1["ext_seq"], now))
-        {ing, _gap} = Ingest.declare_gap(ing, now, @gap_timeout_ms)
-        st = save_ingest(%{st | ingest: ing})
-        {:reply, {:ok, Ingest.contiguous_high(ing)}, st}
-      else
-        {:error, e, st} -> {:reply, {:error, e}, st}
-        e -> {:reply, {:error, e}, st}
-      end
-    else
-      {:reply, {:error, :not_current}, st}
-    end
-  end
-
-  def handle_call({:stream, pid, f}, _from, st) do
-    result =
-      if current?(st, pid) do
-        case f do
-          %{"node" => node, "ev" => %{"type" => "message_end", "entries" => entries}} ->
-            put_transcript(st, node, entries)
-
-          _ -> :ok
-        end
-      else
-        {:error, :not_current}
-      end
-
-    {:reply, result, st}
-  end
-
-  defp ext_event(st, env) do
-    {payload, v} = upcast(env["type"], env["payload"] || %{}, env["v"] || 2)
-
-    build(
-      st,
-      %{
-        "id" => env["id"],
-        "type" => env["type"],
-        "node" => env["node"],
-        "gen" => env["gen"],
-        "ts" => env["ts"],
-        "takeaway" => env["takeaway"],
-        "class" => env["class"],
-        "v" => v,
-        "payload" => payload,
-        "ext_seq" => env["seq"]
-      },
-      "ext"
-    )
-  end
-
-  defp upcast(type, payload, v) do
-    case Polianka.Protocol.Upcast.upcast(type, payload, v) do
-      {p, v2} when is_map(p) -> {p, v2}
-      {:ok, p, v2} -> {p, v2}
-      p when is_map(p) -> {p, 2}
-      _ -> {payload, v}
-    end
-  rescue
-    _ -> {payload, v}
-  end
-
   @impl true
-  def handle_cast({:snapshot, pid, f}, st) do
-    if current?(st, pid) and is_binary(f["node"] || (f["session"] || %{})["id"]) do
-      session = f["session"] || %{}
-      node = f["node"] || session["id"]
-      payload = %{"session" => session, "transcript_tail" => f["transcript_tail"] || []}
-      sha = :crypto.hash(:sha256, :erlang.term_to_binary(payload))
-
-      if Map.get(st.snap_sha, node) == sha do
-        {:noreply, st}
-      else
-        ev = build(st, %{"type" => "node.snapshot", "class" => "control", "node" => node, "payload" => payload}, "snapshot")
-        case do_append_snapshot(st, node, payload, ev) do
-          {:ok, _, st} -> {:noreply, %{st | snap_sha: Map.put(st.snap_sha, node, sha)}}
-          {:error, e, st} ->
-            Logger.error("topic #{st.topic}: snapshot not stored: #{inspect(e)}")
-            {:noreply, st}
-        end
-      end
-    else
-      {:noreply, st}
-    end
-  end
-
   def handle_cast({:cmd_result, pid, f}, st) do
-    case {current?(st, pid) or (is_nil(pid) and not is_nil(st.native)), Map.fetch(st.commands, f["id"])} do
+    case {is_nil(pid) and not is_nil(st.native), Map.fetch(st.commands, f["id"])} do
       {true, {:ok, %{"status" => "sent"} = c}} ->
         {status, err} = if f["ok"], do: {"ok", nil}, else: {"failed", f["error"] || "refused"}
 
@@ -838,27 +577,6 @@ defmodule Polianka.Topic.Server do
     end
   end
 
-  def handle_cast({:conn_closed, pid, reason, bye}, st), do: {:noreply, closed(st, pid, reason, bye)}
-
-  defp do_append_snapshot(st, node, payload, event) do
-    case put_transcript(st, node, payload["transcript_tail"]) do
-      :ok -> do_append(st, [event])
-      e -> {:error, e, st}
-    end
-  end
-
-  defp put_event_transcripts(st, events) do
-    Enum.reduce_while(events, :ok, fn
-      %{"type" => "node.snapshot", "node" => node, "payload" => %{"transcript_tail" => entries}}, :ok ->
-        case put_transcript(st, node, entries) do
-          :ok -> {:cont, :ok}
-          e -> {:halt, e}
-        end
-
-      _, :ok -> {:cont, :ok}
-    end)
-  end
-
   defp put_pull_result(st, %{"op" => "transcript_pull", "node" => node, "args" => args},
          %{"ok" => true, "data" => %{"entries" => entries}}) when is_list(entries) do
     since = if args["entry"], do: nil, else: args["since"] || :start
@@ -867,7 +585,7 @@ defmodule Polianka.Topic.Server do
 
   defp put_pull_result(_, _, _), do: :ok
 
-  defp put_transcript(st, node, entries, since \\ nil) do
+  defp put_transcript(st, node, entries, since) do
     safe(fn -> Transcript.put(st.store, st.store_name, st.topic, node, entries, since) end)
   end
 
@@ -889,8 +607,6 @@ defmodule Polianka.Topic.Server do
     r = %{"outcome" => "failed", "deliver" => "(audit action failed: #{inspect(why, limit: 5)}; nothing was reverted)"}
     {:noreply, audit_done(%{st | audit_tasks: rest}, cmd, r)}
   end
-
-  def handle_info({:DOWN, _ref, :process, pid, _}, st), do: {:noreply, closed(st, pid, "connection_lost", nil)}
 
   def handle_info({:await_timeout, id, ref}, st) do
     {mine, rest} = Enum.split_with(Map.get(st.waiters, id, []), fn {_, r} -> r == ref end)
@@ -994,19 +710,6 @@ defmodule Polianka.Topic.Server do
     _ -> {:error, "invalid_args"}
   end
 
-  # D123 (TS query.py stale_topics): the deploy post notes the live release, then lists this core's topics still on another one
-  def query("stale_topics", args, st) do
-    live = if is_binary(args["live"]) and args["live"] != "", do: args["live"], else: stored_live(st)
-    if live, do: note_ext_live(st, live)
-
-    topics =
-      st.proj_mod.rows(st.proj, "topics")
-      |> Enum.filter(&(&1["online"] in [1, true] and live != nil and &1["ext_release"] != live))
-      |> Enum.map(&%{"id" => &1["id"], "name" => &1["name"], "ext_release" => &1["ext_release"], "root_mode" => &1["root_mode"]})
-
-    {:ok, %{"live" => live, "topics" => topics}}
-  end
-
   # TS query.py digest: what changed since `since` (rowid; nil = last 24 h)
   def query("digest", args, st) do
     since = int_arg(args["since"])
@@ -1103,13 +806,6 @@ defmodule Polianka.Topic.Server do
   defp int_arg(s) when is_binary(s), do: (case Integer.parse(s) do {n, ""} when n >= 0 -> n; _ -> nil end)
   defp int_arg(_), do: nil
 
-  defp stored_live(st) do
-    case safe(fn -> st.store.meta_get(st.store_name, "ext_live") end) do
-      {:ok, v} when is_binary(v) -> v
-      _ -> nil
-    end
-  end
-
   defp limit(args, d) do
     case args["limit"] do
       n when is_integer(n) and n > 0 -> min(n, @max_limit)
@@ -1140,9 +836,6 @@ defmodule Polianka.Topic.Server do
   defp ok_or({:ok, v}, _), do: {:ok, v}
   defp ok_or(:error, e), do: {:error, e}
 
-  defp current?(%{conn: {p, _}}, pid), do: p == pid
-  defp current?(_, _), do: false
-
   defp command_flags(op, args) do
     meta = Map.get(Polianka.Protocol.Generated.ops(), op, %{})
     q = if op == "rpc", do: get_in(args, ["rpc", "type"]) in ["prompt", "follow_up"], else: meta[:q] == true
@@ -1150,44 +843,6 @@ defmodule Polianka.Topic.Server do
   end
 
   defp mark_sent(c, gen), do: Map.merge(c, %{"status" => "sent", "gen" => gen, "sent_at" => now_iso()})
-
-  defp pending_cmd(st, c, gen, acc) do
-    if !c["durable"] && is_binary(c["expires_at"]) &&
-         DateTime.compare(DateTime.from_iso8601(c["expires_at"]) |> elem(1), DateTime.utc_now()) == :lt do
-      # X7: hub.py expire_commands emits command.expired for a lapsed non-durable queued command
-      ev = build(st, %{"type" => "command.expired", "node" => c["node"], "payload" => %{"cmd" => c["id"], "op" => c["op"], "node" => c["node"]},
-                       "takeaway" => "queued #{c["op"]} expired"}, "hub")
-      {_, _, st} = do_append(st, [ev])
-      {acc, finish(st, c, "failed", "expired", nil, nil)}
-    else
-      c = mark_sent(c, gen)
-
-      case persist_cmd(st, c) do
-        :ok -> {[cmd_frame(c, nil) | acc], put_cmd(st, c)}
-        {:error, e} ->
-          Logger.error("topic #{st.topic}: command dispatch deferred: #{inspect(e)}")
-          {acc, st}
-      end
-    end
-  end
-
-  defp cmd_frame(c, gen) do
-    %{
-      "t" => "cmd",
-      "id" => c["id"],
-      "gen" => gen,
-      "node" => c["node"],
-      "op" => c["op"],
-      "args" => c["args"],
-      "actor" => c["actor"],
-      "via" => c["via"],
-      "created_at" => c["created_at"]
-    }
-  end
-
-  defp send_cmd(%{conn: {pid, _}, hello: h}, c) do
-    send(pid, {:ext_send, cmd_frame(c, h["gen"])})
-  end
 
   # Native topics (§7): the command goes to the Elixir edge over EdgeLink. Core.command is durable
   # and async; a task polls its status and reports back through the same :cmd_result cast as ext.
@@ -1284,53 +939,6 @@ defmodule Polianka.Topic.Server do
     end
   end
 
-  defp supersede(%{conn: {old, ref}} = st, pid) when old != pid do
-    Process.demonitor(ref, [:flush])
-    send(old, {:ext_close, 4001, "superseded"})
-    Polianka.Health.Signals.note_supersede(st.topic)
-    requeue(%{st | conn: nil})
-  end
-
-  defp supersede(%{conn: {_, ref}} = st, _pid) do
-    Process.demonitor(ref, [:flush])
-    %{st | conn: nil}
-  end
-
-  defp supersede(st, _), do: st
-
-  defp requeue(st) do
-    Enum.reduce(Map.values(st.commands), st, fn
-      %{"status" => "sent", "queueable" => true} = c, st -> put_cmd(st, %{c | "status" => "queued"})
-      _, st -> st
-    end)
-  end
-
-  defp closed(st, pid, reason, bye) do
-    if current?(st, pid) do
-      {_, ref} = st.conn
-      Process.demonitor(ref, [:flush])
-      st = %{st | conn: nil}
-
-      st =
-        if st.ext_offline do
-          st
-        else
-          ev = build(st, %{"type" => "topic.offline", "payload" => %{"reason" => bye || reason}}, "hub")
-          {_, _, st} = do_append(st, [ev])
-          st
-        end
-
-      Enum.reduce(Map.values(st.commands), st, fn
-        %{"status" => "sent", "queueable" => true} = c, st -> put_cmd(st, %{c | "status" => "queued"})
-        %{"status" => "sent"} = c, st -> finish(st, c, "failed", if(reason == "idle_timeout", do: "timeout", else: "connection_lost"), nil, nil)
-        _, st -> st
-      end)
-      |> checkpoint()
-    else
-      st
-    end
-  end
-
   defp native_up?(nil), do: false
 
   defp native_up?(edge) do
@@ -1361,7 +969,6 @@ defmodule Polianka.Topic.Server do
   # A TS root records ask.answered itself (asks.ts answer). On a native topic the hub owns the
   # card, so it checks the answer and records it before the edge delivers the text to the session.
   defp native_answer(%{native: nil} = st, cmd), do: {:ok, st, cmd}
-  defp native_answer(%{conn: c} = st, cmd) when c != nil, do: {:ok, st, cmd}
 
   defp native_answer(st, %{"op" => "answer_ask", "args" => args} = cmd) do
     aid = args["ask"]
