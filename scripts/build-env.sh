@@ -47,3 +47,31 @@ pe_refuse_if_dirty() {
   printf '%s\n' "$d" | head -40 >&2
   return 1
 }
+# The main branch of this checkout (spec rule 1): git config polianka.main, else origin/HEAD, else main, else master.
+# Never the checked-out branch: the release checkout is detached, so HEAD names no branch.
+pe_main_branch() {
+  local c
+  for c in "$(git -C "$ROOT" config --get polianka.main 2>/dev/null || true)" \
+    "$(git -C "$ROOT" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)" main master; do
+    [ -n "$c" ] && git -C "$ROOT" rev-parse -q --verify "refs/heads/$c" >/dev/null 2>&1 && { echo "$c"; return 0; }
+  done
+  return 1
+}
+# Prints the full sha to build: the argument (a ref or a sha), else the main branch tip. It must be on main (the tip or an
+# ancestor of it): a commit that is not landed is refused. Returns 1 with the reason on stderr.
+pe_resolve_commit() {
+  local ref=${1:-} main sha
+  main=$(pe_main_branch) || { echo "refusing: no main branch in $ROOT (set git config polianka.main)" >&2; return 1; }
+  [ -n "$ref" ] || ref="refs/heads/$main"
+  sha=$(git -C "$ROOT" rev-parse -q --verify "$ref^{commit}" 2>/dev/null) || { echo "refusing: $ref is not a commit in $ROOT" >&2; return 1; }
+  if ! git -C "$ROOT" merge-base --is-ancestor "$sha" "refs/heads/$main" 2>/dev/null; then
+    echo "refusing: $sha is not on $main, so it is not landed. Land it first (hub_worktree land)." >&2
+    return 1
+  fi
+  echo "$sha"
+}
+# Detaches the checkout at the sha (no-op when HEAD is already there). Callers run the guard first: nothing is discarded.
+pe_detach_at() {
+  if [ "$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)" = "$1" ]; then return 0; fi
+  git -C "$ROOT" checkout -q --detach "$1" || { echo "refusing: could not check out $1 in $ROOT" >&2; return 1; }
+}

@@ -88,9 +88,12 @@ defmodule Polianka.Tools.WorktreeRegistryTest do
     assert names(ctx) == ["report-4a"]
     File.write!(Path.join(path, "b.txt"), "b\n")
     assert {:ok, _} = Tools.call(ctx, "hub_worktree", %{"op" => "commit", "name" => "report-4a", "message" => "b"})
+    {_, 0} = System.cmd("git", ["checkout", "-q", "--detach"], cd: repo)
     assert {:ok, %{"text" => lt}} = Tools.call(ctx, "hub_worktree", %{"op" => "land", "name" => "report-4a", "tests" => "none"})
     assert lt =~ "anded"
-    assert File.exists?(Path.join(repo, "b.txt"))
+    # land moves main only: the detached release checkout keeps its files
+    assert {_, 0} = System.cmd("git", ["cat-file", "-e", "main:b.txt"], cd: repo)
+    refute File.exists?(Path.join(repo, "b.txt"))
   end
 
   test "create refuses a tree on disk on another branch", %{ctx: ctx, repo: repo} do

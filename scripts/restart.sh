@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Restart the polianka-elixir user unit on the release var/releases/current points at,
 # reloading unit files first (cheap; picks up unit or drop-in edits), then wait for /health.
-# Usage: scripts/restart.sh [--check]   (--check only runs the health check)
+# Usage: scripts/restart.sh [--check | commit]   (--check only runs the health check)
+#   commit: the commit to run (default: the main branch tip). It must be on main; the checkout is detached at it, and it is
+#           built first (deploy.sh) when var/releases/current is another commit.
 # Refuses (exit 5) when the checkout has changed tracked or untracked source files (names them); --check is not refused.
 set -euo pipefail
 unit=polianka-elixir
@@ -33,8 +35,16 @@ if [[ "${1:-}" == "--check" ]]; then
   exit
 fi
 
+case "${1:-}" in -*) echo "usage: restart.sh [--check | commit]" >&2; exit 2 ;; esac
 . "$ROOT/scripts/build-env.sh"
+pe_lock || exit 1
 pe_refuse_if_dirty || exit 5
+sha=$(pe_resolve_commit "${1:-}") || exit 5
+pe_detach_at "$sha" || exit 5
+if [ "$(cat "$(readlink -f "$ROOT/var/releases/current" 2>/dev/null)/.commit" 2>/dev/null || true)" != "$sha" ]; then
+  echo "building $sha: var/releases/current is another commit" >&2
+  "$ROOT/scripts/deploy.sh" "$sha" >&2 || exit 4
+fi
 
 # If the new release does not come up healthy, switch back to the release that was current before it
 # (deploy.sh keeps it as current.prev) and restart again, so a bad build never leaves the hub down.

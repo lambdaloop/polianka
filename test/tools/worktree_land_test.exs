@@ -1,0 +1,113 @@
+defmodule Polianka.Tools.WorktreeLandTest do
+  @moduledoc """
+  land moves the main branch with update-ref under the land lock and never touches the release checkout
+  (rethink part B, spec rule 1). Covers the refusal while the release checkout is on main, two lands racing,
+  adopt copying uncommitted work out of the release checkout, and the main branch read from git config.
+  """
+  use ExUnit.Case, async: false
+
+  alias Polianka.Tools
+  alias Polianka.Tools.Ctx
+  alias Polianka.Worktrees
+
+  setup do
+    root = Path.join(System.tmp_dir!(), "wtl_#{System.unique_integer([:positive])}") |> Path.expand()
+    repo = Path.join(root, "repo")
+    File.mkdir_p!(repo)
+    git!(repo, ~w(init -q -b main))
+    git!(repo, ~w(config user.email t@t))
+    git!(repo, ~w(config user.name t))
+    File.write!(Path.join(repo, "a.txt"), "a\n")
+    git!(repo, ~w(add a.txt))
+    git!(repo, ~w(commit -q -m init))
+    start_supervised!(Worktrees)
+    on_exit(fn -> File.rm_rf(root) end)
+    ctx = Ctx.build("s1", "t1", repo, "build", wt_root: root, emit: fn _, _, _, _ -> :ok end)
+    {:ok, root: root, repo: repo, ctx: ctx}
+  end
+
+  defp git!(dir, args) do
+    {out, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true)
+    String.trim(out)
+  end
+
+  defp wt(ctx, args), do: Tools.call(ctx, "hub_worktree", args)
+
+  defp tree_path(repo, name), do: Path.join([repo, "dev", "worktrees", name])
+
+  defp tree_commit(ctx, repo, name, file, body) do
+    assert {:ok, _} = wt(ctx, %{"op" => "create", "name" => name})
+    path = tree_path(repo, name)
+    File.write!(Path.join(path, file), body)
+    git!(path, ["add", file])
+    git!(path, ["commit", "-q", "-m", "add #{file}"])
+    path
+  end
+
+  test "land refuses while the release checkout is on main, and moves nothing", %{ctx: ctx, repo: repo} do
+    tree_commit(ctx, repo, "rb1", "x.txt", "x\n")
+    before = git!(repo, ~w(rev-parse refs/heads/main))
+
+    assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "rb1", "tests" => "t", "check" => "true"})
+    assert e =~ "is on branch main"
+    assert git!(repo, ~w(rev-parse refs/heads/main)) == before
+    assert git!(repo, ~w(rev-parse --abbrev-ref HEAD)) == "main"
+  end
+
+  test "two lands racing both land: each rebases on the main the other left", %{ctx: ctx, repo: repo} do
+    tree_commit(ctx, repo, "ra", "x.txt", "x\n")
+    tree_commit(ctx, repo, "rb", "y.txt", "y\n")
+    git!(repo, ~w(checkout -q --detach))
+
+    run = fn name ->
+      Task.async(fn -> wt(ctx, %{"op" => "land", "name" => name, "tests" => "unit", "check" => "true"}) end)
+    end
+
+    results = [run.("ra"), run.("rb")] |> Enum.map(&Task.await(&1, 120_000))
+    assert [{:ok, _}, {:ok, _}] = results
+    subjects = git!(repo, ~w(log --format=%s main))
+    assert subjects =~ "add x.txt"
+    assert subjects =~ "add y.txt"
+    assert git!(repo, ~w(status --porcelain)) == ""
+    refute File.exists?(Path.join(repo, "x.txt"))
+  end
+
+  test "adopt copies the uncommitted diff and untracked source into a new tree, and leaves the release checkout alone",
+       %{ctx: ctx, repo: repo} do
+    File.write!(Path.join(repo, "a.txt"), "changed\n")
+    File.mkdir_p!(Path.join(repo, "lib"))
+    File.write!(Path.join(repo, "lib/u.ex"), "defmodule U do\nend\n")
+    File.mkdir_p!(Path.join(repo, "dev"))
+    File.write!(Path.join(repo, "dev/note.txt"), "scratch\n")
+    # the tree itself appears as untracked under dev/worktrees; the rest of the release status must not change
+    status = fn -> git!(repo, ["status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude)dev/worktrees"]) end
+    status_before = status.()
+    head_before = git!(repo, ~w(rev-parse HEAD))
+
+    assert {:ok, res} = wt(ctx, %{"op" => "adopt", "name" => "ad1", "cwd" => repo})
+    assert res["text"] =~ "tracked diff applied"
+    assert res["text"] =~ "1 untracked file copied"
+
+    path = tree_path(repo, "ad1")
+    assert File.read!(Path.join(path, "a.txt")) == "changed\n"
+    assert File.read!(Path.join(path, "lib/u.ex")) == "defmodule U do\nend\n"
+    refute File.exists?(Path.join(path, "dev/note.txt"))
+    assert git!(path, ~w(rev-parse HEAD)) == head_before
+
+    assert git!(repo, ~w(rev-parse HEAD)) == head_before
+    assert File.read!(Path.join(repo, "a.txt")) == "changed\n"
+    assert status.() == status_before
+  end
+
+  test "the land target is the main branch from git config, not the checked-out one", %{ctx: ctx, repo: repo} do
+    git!(repo, ~w(branch side))
+    git!(repo, ~w(config polianka.main side))
+    File.write!(Path.join(repo, "c.txt"), "c\n")
+    git!(repo, ~w(add c.txt))
+    git!(repo, ~w(commit -q -m c))
+
+    assert {:ok, _} = wt(ctx, %{"op" => "create", "name" => "cfg1"})
+    path = tree_path(repo, "cfg1")
+    assert git!(path, ~w(rev-parse HEAD)) == git!(repo, ~w(rev-parse refs/heads/side))
+  end
+end

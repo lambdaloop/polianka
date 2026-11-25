@@ -143,6 +143,12 @@ defmodule Polianka.Tools.Worktree do
         {"Landed #{name} on #{r.main}: #{short(r.sha)} (#{r.commits} commit#{pl(r.commits)}, #{r.files} files, #{r.lines} lines)#{if r.checked, do: "; your check passed after the rebase", else: ""}. The worktree is removed. The manager deploys main (hub_action deploy #{short(r.sha)}); say it is landed in your report.",
          smap(r)}
 
+      "adopt" ->
+        r = adopt(ctx, %{name: s(args["name"]), purpose: args["purpose"], owner: sid, cwd: args["cwd"]})
+        w = r.w
+        {"Adopted the release checkout's uncommitted work into #{w["name"]} (a new tree at #{w["path"]} on #{w["branch"]}, base #{short(w["base_commit"])}): #{if r.tracked, do: "tracked diff applied", else: "no tracked diff"}, #{length(r.untracked)} untracked file#{pl(length(r.untracked))} copied. The release checkout is unchanged. Commit there with hub_worktree{op:\"commit\", name:\"#{w["name"]}\", message}.",
+         w |> Map.put("untracked", r.untracked) |> Map.put("tracked", r.tracked)}
+
       "merge" ->
         into = s(args["into"] || args["name"])
         w = Enum.find(load(ctx), &(&1["name"] == into or &1["branch"] == into)) ||
@@ -835,10 +841,21 @@ defmodule Polianka.Tools.Worktree do
 
   # ------------------------------------------------------------------ land / merge
 
+  # the main branch: git config polianka.main, else origin/HEAD, else a local main, else master.
+  # Never the checked-out branch: the release checkout is detached (spec rule 1).
   defp main_branch(repo) do
-    case Git.code(repo, ["symbolic-ref", "--short", "-q", "HEAD"]) do
-      {:ok, 0, o} -> case String.trim(o) do "" -> nil; b -> b end
-      _ -> nil
+    cfg = case Git.code(repo, ["config", "--get", "polianka.main"]) do {:ok, 0, o} -> String.trim(o); _ -> "" end
+    head = case Git.code(repo, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]) do
+      {:ok, 0, o} -> o |> String.trim() |> String.replace_prefix("origin/", "")
+      _ -> ""
+    end
+    Enum.find([cfg, head, "main", "master"], &(&1 != "" and branch_exists?(repo, &1)))
+  end
+
+  defp git_on_branch?(repo, main) do
+    case Git.run(repo, ["symbolic-ref", "-q", "HEAD"]) do
+      {:ok, o} -> String.trim(o) == "refs/heads/" <> main
+      _ -> false
     end
   end
 
@@ -869,15 +886,22 @@ defmodule Polianka.Tools.Worktree do
         _ -> false
       end
     end
-    unless take.() do
-      age = case File.stat(lock, time: :posix) do {:ok, st} -> System.os_time(:second) - st.mtime; _ -> 0 end
-      if age > 600 or land_owner_dead?(lock) do
-        File.rm_rf(lock)
-        unless take.(), do: fail("busy", "another land or merge is running; retry in a minute")
+    # racing lands: the second waits for the first (up to 3 min), then rebases on the new main and lands
+    wait = fn wait, left ->
+      if take.() do
+        :ok
       else
-        fail("busy", "another land or merge is running (the checkout is locked while it rebases and fast-forwards); retry in a minute")
+        age = case File.stat(lock, time: :posix) do {:ok, st} -> System.os_time(:second) - st.mtime; _ -> 0 end
+        if age > 600 or land_owner_dead?(lock) do
+          File.rm_rf(lock)
+          if take.(), do: :ok, else: :busy
+        else
+          if left <= 0, do: :busy, else: (Process.sleep(250); wait.(wait, left - 250))
+        end
       end
     end
+    if wait.(wait, 180_000) == :busy,
+      do: fail("busy", "another land or merge is running; it waited 3 minutes. Retry in a minute.")
     try do
       fun.()
     after
@@ -902,7 +926,8 @@ defmodule Polianka.Tools.Worktree do
     tests = String.trim(to_string(tests || ""))
     check = if check in [nil, ""], do: nil, else: to_string(check)
     if tests == "" and check == nil, do: fail("tests_required", "say what you ran: hub_worktree{op:\"land\", name:\"#{name}\", tests:\"<the suites that passed, e.g. ext 906 pass, e2e 124 pass>\"} (or check:\"<command>\" to have it run in the worktree first)")
-    main = main_branch(repo) || fail("no_main", "the checkout of #{repo} is on a detached HEAD; land needs a branch to fast-forward")
+    main = main_branch(repo) || fail("no_main", "no main branch in #{repo}: set git config polianka.main to its name")
+    if git_on_branch?(repo, main), do: fail("release_on_branch", "the release checkout #{repo} is on branch #{main}. Detach it (git checkout --detach) so land can move the branch without changing its files.")
     dirty = dirty_files(w["path"])
     if dirty != [], do: fail("dirty", "#{name} has uncommitted work (#{Enum.join(Enum.take(dirty, 4), ", ")}#{if length(dirty) > 4, do: ", …", else: ""}). Next: hub_worktree{op:\"commit\", name:\"#{name}\", message:\"<one line>\"}, then land again.")
 
@@ -917,6 +942,8 @@ defmodule Polianka.Tools.Worktree do
   end
 
   defp land_loop(w, repo, main, check, attempt) do
+    # the main tip this rebase is based on: the update-ref below lands only if main is still here
+    seen = gitok!(repo, ["rev-parse", "refs/heads/" <> main])
     case Git.code(w["path"], ["rebase", main], timeout: @long) do
       {:ok, 0, _} -> :ok
       _ ->
@@ -932,15 +959,54 @@ defmodule Polianka.Tools.Worktree do
       end
     end
 
-    before = gitok!(repo, ["rev-parse", "HEAD"])
-    case Git.code(repo, ["merge", "--ff-only", w["branch"]], timeout: @long) do
-      {:ok, 0, _} -> {gitok!(repo, ["rev-parse", "HEAD"]), before}
-      {_, _, out} ->
-        moved = not ancestor?(repo, main, w["branch"])
-        if moved and attempt < 2, do: land_loop(w, repo, main, check, attempt + 1),
-          else: fail("ff_failed", "fast-forwarding #{main} to #{w["branch"]} failed: #{first_lines(out, 6)}. The shared checkout may have another session's uncommitted edits on the same files; wait for them to commit, then land again.")
-      _ -> fail("ff_failed", "fast-forwarding #{main} to #{w["branch"]} timed out")
+    # a ref move: no file or index changes in any checkout; it fails cleanly if main moved meanwhile
+    new = gitok!(w["path"], ["rev-parse", "HEAD"])
+    case Git.code(repo, ["update-ref", "refs/heads/" <> main, new, seen], timeout: @long) do
+      {:ok, 0, _} -> {new, seen}
+      _ ->
+        if attempt < 2, do: land_loop(w, repo, main, check, attempt + 1),
+          else: fail("ff_failed", "moving #{main} to #{w["branch"]} failed: #{main} kept moving while landing (3 tries). Nothing changed. Land again.")
     end
+  end
+
+  # hub_worktree adopt: a new tree at the release checkout's HEAD that carries its uncommitted tracked diff
+  # and its untracked, not-ignored files. It reads the release checkout only; nothing is reset there.
+  @doc false
+  def adopt(ctx, a) do
+    repo = resolve_repo(ctx, a[:cwd])
+    head = gitok!(repo, ["rev-parse", "HEAD"])
+    w = create(ctx, %{name: a.name, purpose: a[:purpose] || "fix", owner: a[:owner], cwd: repo, base: head})
+    path = w["path"]
+    diff = case Git.run(repo, ["diff", "HEAD", "--binary"], timeout: @long) do
+      {:ok, o} -> o
+      _ -> fail("git_failed", "reading the uncommitted diff of #{repo} failed")
+    end
+    tracked = String.trim(diff) != ""
+    if tracked do
+      patch = Path.join(dev(ctx), "adopt-#{a.name}.patch")
+      File.mkdir_p!(Path.dirname(patch))
+      File.write!(patch, diff)
+      try do
+        case Git.code(path, ["apply", "--binary", patch], timeout: @long) do
+          {:ok, 0, _} -> :ok
+          {_, _, out} -> fail("adopt_failed", "applying the diff of #{repo} to #{path} failed: #{first_lines(out, 6)}")
+        end
+      after
+        File.rm(patch)
+      end
+    end
+    # the source set the build guard checks: untracked files under these paths only (not dev/ or var/, not nested trees)
+    untracked =
+      case Git.run(repo, ["ls-files", "-o", "--exclude-standard", "-z", "--", "lib", "config", "rel", "mix.exs", "mix.lock", "native", "priv"], timeout: @long) do
+        {:ok, o} -> String.split(o, "\0", trim: true)
+        _ -> []
+      end
+    for f <- untracked do
+      dst = Path.join(path, f)
+      File.mkdir_p!(Path.dirname(dst))
+      File.cp!(Path.join(repo, f), dst)
+    end
+    %{w: w, tracked: tracked, untracked: untracked}
   end
 
   defp conflict_files(dir) do

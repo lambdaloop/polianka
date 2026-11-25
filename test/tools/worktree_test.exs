@@ -45,7 +45,7 @@ defmodule Polianka.Tools.WorktreeTest do
     assert {:ok, %{"text" => "no worktrees"}} = wt(ctx, %{"op" => "list"})
   end
 
-  test "create, commit, diff, land: main fast-forwards and the worktree is removed", %{ctx: ctx, repo: repo, root: root} do
+  test "create, commit, diff, land: main moves, the release checkout does not, and the worktree is removed", %{ctx: ctx, repo: repo, root: root} do
     assert {:ok, %{"text" => t}} = wt(ctx, %{"op" => "create", "name" => "fix1"})
     assert t =~ "Worktree fix1 created at #{Path.join([repo, "dev", "worktrees", "fix1"])} (repo #{repo})"
     path = Path.join([repo, "dev", "worktrees", "fix1"])
@@ -54,6 +54,7 @@ defmodule Polianka.Tools.WorktreeTest do
     File.write!(Path.join(path, "b.txt"), "b\n")
     assert {:ok, %{"text" => d}} = wt(ctx, %{"op" => "diff", "name" => "fix1"})
     assert d =~ "1 files, 1 lines" and d =~ "+b"
+    git!(repo, ~w(checkout -q --detach))
     assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "fix1", "tests" => "x"})
     assert e =~ "dirty"
     assert {:ok, %{"text" => c}} = wt(ctx, %{"op" => "commit", "name" => "fix1", "message" => "add b"})
@@ -61,13 +62,17 @@ defmodule Polianka.Tools.WorktreeTest do
     assert {:error, e2} = wt(ctx, %{"op" => "land", "name" => "fix1"})
     assert e2 =~ "tests_required"
     # main moves meanwhile: land rebases
+    git!(repo, ~w(checkout -q main))
     File.write!(Path.join(repo, "c.txt"), "c\n")
     git!(repo, ~w(add c.txt))
     git!(repo, ~w(commit -q -m c))
+    # land moves the branch only (spec rule 1): the release checkout must be detached, and its files stay as they are
+    git!(repo, ~w(checkout -q --detach))
     assert {:ok, %{"text" => l}} = wt(ctx, %{"op" => "land", "name" => "fix1", "tests" => "unit", "check" => "test -f b.txt && test -f c.txt"})
     assert l =~ "Landed fix1 on main"
-    assert git!(repo, ~w(log -1 --format=%s)) == "add b"
-    assert File.read!(Path.join(repo, "b.txt")) == "b\n"
+    assert git!(repo, ~w(log -1 --format=%s main)) == "add b"
+    refute File.exists?(Path.join(repo, "b.txt"))
+    assert git!(repo, ~w(status --porcelain)) == ""
     refute File.exists?(path)
     assert git!(repo, ~w(branch --list polianka/wt/t1/fix1)) == ""
     assert Worktree.load(ctx) == []
@@ -93,6 +98,7 @@ defmodule Polianka.Tools.WorktreeTest do
     File.write!(Path.join(repo, "a.txt"), "y\n")
     git!(repo, ~w(commit -qam y))
     head = git!(repo, ~w(rev-parse HEAD))
+    git!(repo, ~w(checkout -q --detach))
     assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "cf", "tests" => "t"})
     assert e =~ "conflict" and e =~ "a.txt"
     assert git!(repo, ~w(rev-parse HEAD)) == head
@@ -170,9 +176,11 @@ defmodule Polianka.Tools.WorktreeTest do
     assert e3 =~ "outside the worktree"
     assert {:ok, %{"text" => c}} = Tools.call(mgr, "hub_git", %{"op" => "commit", "worktree" => "g1", "message" => "cap"})
     assert c =~ "Committed"
+    git!(repo, ~w(checkout -q --detach))
     assert {:ok, %{"text" => l}} = Tools.call(mgr, "hub_git", %{"op" => "land", "worktree" => "g1", "tests" => "t"})
     assert l =~ "Landed g1 on main"
-    assert File.read!(Path.join(repo, "a.txt")) == "A\n"
+    assert git!(repo, ~w(show main:a.txt)) == "A"
+    assert File.read!(Path.join(repo, "a.txt")) == "a\n"
   end
 
   test "merge strategies into a branch via hub_git", %{repo: repo, root: root} do

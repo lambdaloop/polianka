@@ -9,7 +9,8 @@
 # of errors falls back to scripts/restart.sh (which rolls back to the previous release when that is unhealthy too).
 # Every decision and its reason goes to var/hot-reload.log. A checkout with changed tracked or untracked source files is
 # refused first (exit 5, the changed files are logged): a build would ship them under HEAD's name.
-# Usage: scripts/hot-reload.sh [--no-restart] [--check] [--watch-seconds N] [--dry-run-watch EVENTS_FILE]
+# Usage: scripts/hot-reload.sh [--no-restart] [--check] [--watch-seconds N] [--dry-run-watch EVENTS_FILE] [commit]
+#   commit           the commit to load (default: the main branch tip). It must be on main; the checkout is detached at it.
 #   --no-restart     print why a restart is needed and exit 3 instead of restarting
 #   --check          build and compare only; load nothing
 #   --watch-seconds  post-load watch window (0 = no watch)
@@ -21,14 +22,15 @@ ROOT=$PWD
 REQ_NS=$(date +%s%N)
 export MIX_ENV=prod; unset MIX_BUILD_ROOT   # the release is always the prod build (deploy.sh picks its build dir)
 export PATH="$ROOT/.pixi/envs/default/bin:$PATH" MIX_HOME="$ROOT/var/mix" HEX_HOME="$ROOT/var/hex"
-no_restart=0 check=0 watch_s=${HOT_RELOAD_WATCH_S:-20} dry_events="" WATCH_STEP=${HOT_RELOAD_WATCH_STEP:-2}
+no_restart=0 check=0 watch_s=${HOT_RELOAD_WATCH_S:-20} dry_events="" WATCH_STEP=${HOT_RELOAD_WATCH_STEP:-2} ref=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-restart) no_restart=1 ;;
     --check) check=1 ;;
     --watch-seconds) watch_s=$2; shift ;;
     --dry-run-watch) dry_events=$2; shift ;;
-    *) echo "unknown option $1" >&2; exit 2 ;;
+    -*) echo "unknown option $1" >&2; exit 2 ;;
+    *) ref=$1 ;;
   esac
   shift
 done
@@ -43,7 +45,7 @@ restart() {
   # log and, for an action, the result file the actions server reads after the node is back (POLIANKA_ACTION_RESULT).
   local res=${POLIANKA_ACTION_RESULT:-$ROOT/var/restart-result.$$.json}
   printf '{"state":"restarting","at":"%s"}\n' "$(date -u +%FT%TZ)" > "$res.tmp" && mv -f "$res.tmp" "$res"
-  setsid -f bash "$ROOT/scripts/restart-finish.sh" "$HR_LOG" "$res" < /dev/null > /dev/null 2>&1
+  PE_RESTART_REF="${PE_SHA:-}" setsid -f bash "$ROOT/scripts/restart-finish.sh" "$HR_LOG" "$res" < /dev/null > /dev/null 2>&1
   local i
   for i in $(seq 1 300); do
     if grep -q '"state":"done"' "$res" 2>/dev/null; then
@@ -93,6 +95,8 @@ if dirty=$(pe_dirty_report) && [ -n "$dirty" ]; then
   log "refused: checkout not clean, nothing built or loaded: $(echo "$dirty" | tr '\n' ' ')"; exit 5
 fi
 pe_lock || exit 1
+PE_SHA=$(pe_resolve_commit "$ref") || { log "refused: ${ref:-the main branch tip} is not on main, nothing built or loaded"; exit 5; }
+pe_detach_at "$PE_SHA" || { log "refused: could not check out $PE_SHA, nothing built or loaded"; exit 5; }
 MARK="$(dirname "$PE_LOCK")/.hot-reload-last-ok"
 if [ $check = 0 ] && [ -s "$MARK" ] && [ "$(cat "$MARK")" -gt "$REQ_NS" ] 2>/dev/null; then
   log "covered by a run that started after this request: nothing to do"; exit 0
@@ -146,7 +150,7 @@ if [ -s "$OLD/.src-fingerprint" ] && [ "$(readlink -f "$ROOT/var/releases/curren
   exit 0
 fi
 
-PE_DEPLOY_MODE=systemd scripts/deploy.sh >/dev/null
+PE_DEPLOY_MODE=systemd scripts/deploy.sh "$PE_SHA" >/dev/null
 NEW=$(readlink -f "$ROOT/var/releases/current")
 log "built release:   $NEW"
 if [ $check = 1 ]; then ln -sfn "$OLD" "$ROOT/var/releases/current.tmp" && mv -T "$ROOT/var/releases/current.tmp" "$ROOT/var/releases/current"; fi  # --check leaves current alone

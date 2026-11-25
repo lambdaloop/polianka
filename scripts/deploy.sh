@@ -7,12 +7,16 @@
 # The build and the releases live on node-local disk (scripts/build-env.sh); var/releases/current stays here and points at the copy.
 # Refuses (exit 5, nothing built) when the checkout has changed tracked files or untracked source files: the release is named
 # by HEAD, so it must be exactly HEAD. The release dir is <short sha>-<time> and holds .commit (the full sha).
+# Usage: scripts/deploy.sh [commit]   (default: the main branch tip). The commit must be on main; the checkout is detached at it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 . "$ROOT/scripts/build-env.sh"
 pe_lock
+case "${1:-}" in -*) echo "usage: deploy.sh [commit]" >&2; exit 2 ;; esac
 pe_refuse_if_dirty || exit 5
+PE_SHA=$(pe_resolve_commit "${1:-}") || exit 5
+pe_detach_at "$PE_SHA" || exit 5
 [ -n "$PE_LOCAL" ] && export MIX_BUILD_ROOT="$PE_LOCAL/_build"
 export PATH="$ROOT/.pixi/envs/default/bin:$PATH" MIX_HOME="$ROOT/var/mix" HEX_HOME="$ROOT/var/hex"
 : "${POLIANKA_ROLE:=core,edge}" "${POLIANKA_PORT:=8452}" "${POLIANKA_DATA:=$ROOT/var/data}"
