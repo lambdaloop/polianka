@@ -1,0 +1,10 @@
+# Tests tagged :known_gap assert the target behaviour of the command log (spec 06) and fail on the old path.
+# Excluded from the default run. Run: mix test test/contract/command_gaps_test.exs --include known_gap
+G1 test/contract/command_gaps_test.exs  frame to the edge carries cmd_id (native commands and hub_send)
+G2 test/contract/command_gaps_test.exs  catch_up marks delivery
+G4 test/contract/command_gaps_test.exs  re-send of an in-flight native command after a topic restart
+G6 test/contract/command_gaps_test.exs  runtime timeout names its waiting reason
+G7 test/contract/command_gaps_test.exs  commands projection row
+G3 test/edge_link/client_test.exs       edge crash after cmd:<id> started answers unknown forever (see step 5 test)
+G5 test/edge/runtime_test.exs           held and after_restart flushes carry a cmd_id
+G8 test/edge/runtime_test.exs           plain agent-message path publishes input.delivered with cmd_id
