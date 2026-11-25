@@ -517,18 +517,19 @@ defmodule PoliankaWeb.SessionLiveTest do
   end
 
   test "87: unconfirmed send gets Resend (same idem); restored items already in the transcript are dropped", %{conn: conn} do
-    Application.put_env(:polianka, :pend_confirm_ms, 100)
+    # the confirm check is driven by hand: a long timer keeps the state from changing under load
+    Application.put_env(:polianka, :pend_confirm_ms, 60_000)
     on_exit(fn -> Application.delete_env(:polianka, :pend_confirm_ms) end)
     {:ok, lv, _} = live(conn, "/n/n1")
     lv |> form("#composer-n1", %{"text" => "lost msg"}) |> render_submit(%{"idem" => "k1"})
     assert_receive {:act, :send, "n1", "lost msg", [mode: :send, idem: "k1"]}
     assert has_element?(lv, "#e-pend-k1.pend-sending")
-    Process.sleep(250)
+    send(lv.pid, {:pend_check, "n1", "k1"})
     assert has_element?(lv, "#e-pend-k1.pend-unconfirmed")
     lv |> element("#e-pend-k1 button", "Resend") |> render_click()
     assert_receive {:act, :send, "n1", "lost msg", [mode: :send, idem: "k1"]}
     assert has_element?(lv, "#e-pend-k1.pend-sending")
-    Process.sleep(250)
+    send(lv.pid, {:pend_check, "n1", "k1"})
     lv |> element("#e-pend-k1 button", "Discard") |> render_click()
     refute has_element?(lv, "#e-pend-k1")
     assert_push_event(lv, "pend_done", %{nid: "n1", idems: ["k1"]})
