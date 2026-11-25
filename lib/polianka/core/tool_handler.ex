@@ -65,7 +65,18 @@ defmodule Polianka.Core.ToolHandler do
   def handle(frame, opts \\ []) do
     # `edge:` is the link identity the frame arrived on; it beats whatever the frame claims
     frame = if is_map(frame) and is_binary(opts[:edge]), do: Map.put(frame, "edge", opts[:edge]), else: frame
-    GenServer.call(Keyword.get(opts, :server, __MODULE__), {:handle, frame, opts[:topic], now_ms()}, opts[:timeout] || call_timeout(frame))
+    timeout = opts[:timeout] || call_timeout(frame)
+
+    try do
+      GenServer.call(Keyword.get(opts, :server, __MODULE__), {:handle, frame, opts[:topic], now_ms()}, timeout)
+    catch
+      # a tool that outlives its deadline is an error the caller can retry (same req_id), not a crash
+      :exit, {:timeout, _} ->
+        Polianka.Counters.fallback(:tool_timeout, is_map(frame) && frame["tool"])
+        Logger.warning("tool handler: #{inspect(is_map(frame) && frame["tool"])} timed out after #{timeout} ms")
+        req = if is_map(frame), do: frame["req_id"]
+        req |> Polianka.Tools.to_res_frame({:error, "tool timed out after #{timeout} ms"}) |> Map.put("retry", true)
+    end
   end
 
   # an explicit resume waits for the host's first start (Tools.resume_ack_ms) after the handler replies
@@ -73,7 +84,7 @@ defmodule Polianka.Core.ToolHandler do
   defp call_timeout(_), do: 15_000
 
   @doc "The current projection state (for tests and read paths)."
-  def projection(server \\ __MODULE__), do: GenServer.call(server, :projection)
+  def projection(server \\ __MODULE__), do: GenServer.call(server, :projection, 5_000)
 
   @impl true
   def init(opts) do
@@ -453,7 +464,7 @@ defmodule Polianka.Core.ToolHandler do
   end
 
   @doc "How the last replay went: %{from: :checkpoint | :full, events: n, ms: ms, rowid: r}."
-  def last_replay(server \\ __MODULE__), do: GenServer.call(server, :last_replay)
+  def last_replay(server \\ __MODULE__), do: GenServer.call(server, :last_replay, 5_000)
 
   @doc "Write a checkpoint now (tests, shutdown hooks)."
   def checkpoint_now(server \\ __MODULE__), do: GenServer.call(server, :checkpoint_now, 60_000)
@@ -599,12 +610,22 @@ defmodule Polianka.Core.ToolHandler do
       {[_ | _] = idems, true} ->
         # explicit resumes: wait for the host's answer off this process, then reply
         froms = t.froms
-        spawn(fn -> r = await_resumes(reply, idems); Enum.each(froms, &GenServer.reply(&1, r)) end)
+        start_task(fn -> r = await_resumes(reply, idems); Enum.each(froms, &GenServer.reply(&1, r)) end)
         {:noreply, st}
 
       _ ->
         Enum.each(t.froms, &GenServer.reply(&1, reply))
         {:noreply, if(is_binary(req_id), do: remember(st, req_id, reply), else: st)}
+    end
+  end
+
+  # Slow tool work runs under the Polianka.Tasks Task.Supervisor, never in this process. Each
+  # task has a deadline: io tasks the io_timeout timer below, resumes await_resumes' own wait.
+  # Without the supervisor (a bare test server) it falls back to a plain process.
+  defp start_task(fun) do
+    case Process.whereis(Polianka.Tasks) && Task.Supervisor.start_child(Polianka.Tasks, fun) do
+      {:ok, pid} -> pid
+      _ -> spawn(fun)
     end
   end
 
@@ -614,7 +635,7 @@ defmodule Polianka.Core.ToolHandler do
     me = self()
 
     pid =
-      spawn(fn ->
+      start_task(fn ->
         r = Polianka.Safe.run(:tool_io, fn -> {:ok, fun.()} end, :error)
         send(me, {:io_done, ref, key, r})
       end)

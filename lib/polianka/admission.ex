@@ -44,13 +44,13 @@ defmodule Polianka.Admission do
   end
 
   @doc "Record a store-timeout failure for `key`: refuse it for a jittered 5-30 s backoff."
-  def cooldown(key, opts \\ []), do: GenServer.call(ensure(Keyword.get(opts, :server, __MODULE__)), {:cooldown, key})
+  def cooldown(key, opts \\ []), do: GenServer.call(ensure(Keyword.get(opts, :server, __MODULE__)), {:cooldown, key}, 5_000)
 
   @doc "Forget `key`'s failures (after a successful run)."
   def clear(key, opts \\ []), do: GenServer.cast(ensure(Keyword.get(opts, :server, __MODULE__)), {:clear, key})
 
   @doc "%{running: n, waiting: n, max: n}"
-  def stats(server \\ __MODULE__), do: GenServer.call(ensure(server), :stats)
+  def stats(server \\ __MODULE__), do: GenServer.call(ensure(server), :stats, 5_000)
 
   defp ensure(server) when is_pid(server), do: server
 

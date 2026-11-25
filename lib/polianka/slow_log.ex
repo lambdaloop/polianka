@@ -61,10 +61,10 @@ defmodule Polianka.SlowLog do
   end
 
   @doc "Path of the current log file."
-  def path(name \\ __MODULE__), do: GenServer.call(name, :path)
+  def path(name \\ __MODULE__), do: GenServer.call(name, :path, 5_000)
 
   @doc "Wait until every slow call cast so far is written (tests)."
-  def sync(name \\ __MODULE__), do: GenServer.call(name, :sync)
+  def sync(name \\ __MODULE__), do: GenServer.call(name, :sync, 5_000)
 
   @doc "Default thresholds in ms."
   def thresholds, do: @thresholds

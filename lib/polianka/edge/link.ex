@@ -14,8 +14,8 @@ defmodule Polianka.Edge.Link do
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   def publish(sid, ev), do: GenServer.cast(__MODULE__, {:publish, sid, ev})
-  def outbox_size, do: GenServer.call(__MODULE__, :outbox_size)
-  def stats, do: GenServer.call(__MODULE__, :stats)
+  def outbox_size, do: GenServer.call(__MODULE__, :outbox_size, 5_000)
+  def stats, do: GenServer.call(__MODULE__, :stats, 5_000)
 
   @impl true
   def init(opts) do

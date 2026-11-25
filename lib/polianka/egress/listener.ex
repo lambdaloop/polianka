@@ -15,10 +15,10 @@ defmodule Polianka.Egress.Listener do
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
 
   @doc "Add a grant (see `Polianka.Egress.grant/2`)."
-  def grant(pid, g), do: GenServer.call(pid, {:grant, g})
-  def revoke(pid, id), do: GenServer.call(pid, {:revoke, id})
+  def grant(pid, g), do: GenServer.call(pid, {:grant, g}, 5_000)
+  def revoke(pid, id), do: GenServer.call(pid, {:revoke, id}, 5_000)
   @doc "Live (unexpired, unused) grants."
-  def grants(pid), do: GenServer.call(pid, :grants)
+  def grants(pid), do: GenServer.call(pid, :grants, 5_000)
 
   @doc false
   def normalize_grant(g) do
@@ -49,7 +49,7 @@ defmodule Polianka.Egress.Listener do
   end
 
   @doc "Current connection count."
-  def count(pid), do: GenServer.call(pid, :count)
+  def count(pid), do: GenServer.call(pid, :count, 5_000)
 
   @doc false
   def ignore_event(_), do: :ok

@@ -63,7 +63,7 @@ defmodule Polianka.Watches do
 
   @doc "Arm a watch. Returns `{:ok, text, details}` or `{:error, msg}` (TS register)."
   def register(hub, spec, caller) do
-    case GenServer.call(hub, {:register, spec, caller}) do
+    case GenServer.call(hub, {:register, spec, caller}, 5_000) do
       {:error, _} = e ->
         e
 
@@ -115,14 +115,14 @@ defmodule Polianka.Watches do
   end
 
   @doc "Re-arm watches, guards and undelivered wakes (`watch_wakes` outbox rows) from the projection after a restart."
-  def restore(hub, rows, guard_rows \\ [], wake_rows \\ []), do: GenServer.call(hub, {:restore, rows, guard_rows, wake_rows})
+  def restore(hub, rows, guard_rows \\ [], wake_rows \\ []), do: GenServer.call(hub, {:restore, rows, guard_rows, wake_rows}, 5_000)
 
   @doc "Counts (and ids) of the last restore's carryover: started / converted / closed / failed."
-  def carryover(hub), do: GenServer.call(hub, :carryover)
+  def carryover(hub), do: GenServer.call(hub, :carryover, 5_000)
 
-  def get(hub, id_or_name), do: with(pid when is_pid(pid) <- GenServer.call(hub, {:lookup, id_or_name}), do: GenServer.call(pid, :get))
+  def get(hub, id_or_name), do: with(pid when is_pid(pid) <- GenServer.call(hub, {:lookup, id_or_name}, 5_000), do: GenServer.call(pid, :get, 5_000))
 
-  def list(hub), do: hub |> GenServer.call(:armed) |> Enum.flat_map(fn {_, pid} -> try do [GenServer.call(pid, :get)] catch :exit, _ -> [] end end)
+  def list(hub), do: hub |> GenServer.call(:armed, 5_000) |> Enum.flat_map(fn {_, pid} -> try do [GenServer.call(pid, :get, 5_000)] catch :exit, _ -> [] end end)
 
   def list_text(hub) do
     case list(hub) do
@@ -132,30 +132,30 @@ defmodule Polianka.Watches do
   end
 
   def unregister(hub, id_or_name, reason, by \\ "agent") do
-    case GenServer.call(hub, {:lookup, id_or_name}) do
+    case GenServer.call(hub, {:lookup, id_or_name}, 5_000) do
       nil -> {:error, "no armed watch #{id_or_name}"}
-      pid -> GenServer.call(pid, {:unregister, reason, by})
+      pid -> GenServer.call(pid, {:unregister, reason, by}, 5_000)
     end
   end
 
   def edit(hub, id_or_name, changes, by \\ "agent") do
-    case GenServer.call(hub, {:lookup, id_or_name}) do
+    case GenServer.call(hub, {:lookup, id_or_name}, 5_000) do
       nil -> {:error, "no armed watch #{id_or_name}"}
-      pid -> GenServer.call(pid, {:edit, changes, by})
+      pid -> GenServer.call(pid, {:edit, changes, by}, 5_000)
     end
   end
 
   def check_now(hub, id_or_name) do
-    case GenServer.call(hub, {:lookup, id_or_name}) do
+    case GenServer.call(hub, {:lookup, id_or_name}, 5_000) do
       nil -> {:error, "no armed watch #{id_or_name}"}
       pid -> with {:ok, w, _r} <- GenServer.call(pid, :check_now, 660_000), do: {:ok, w}
     end
   end
 
-  def guards(hub), do: GenServer.call(hub, :guards)
-  def reset_guard(hub, group, by \\ %{"kind" => "human"}), do: GenServer.call(hub, {:reset_guard, group, by})
-  def submit_verdict(hub, cmd, node), do: GenServer.call(hub, {:submit_verdict, cmd, node})
-  def on_diagnosis(hub, node, type, manager?), do: GenServer.call(hub, {:on_diagnosis, node, type, manager?})
+  def guards(hub), do: GenServer.call(hub, :guards, 5_000)
+  def reset_guard(hub, group, by \\ %{"kind" => "human"}), do: GenServer.call(hub, {:reset_guard, group, by}, 5_000)
+  def submit_verdict(hub, cmd, node), do: GenServer.call(hub, {:submit_verdict, cmd, node}, 5_000)
+  def on_diagnosis(hub, node, type, manager?), do: GenServer.call(hub, {:on_diagnosis, node, type, manager?}, 5_000)
   @doc "The owner session is live again: deliver the wakes held while it was away."
   def owner_resumed(hub, owner), do: GenServer.cast(hub, {:owner_resumed, owner})
 
@@ -175,5 +175,5 @@ defmodule Polianka.Watches do
   def ctl(hub, %{"op" => "check_now", "watch" => w}, _by) when is_binary(w), do: check_now(hub, w)
   def ctl(_, a, _), do: {:error, "watch_ctl: unknown op #{inspect(a["op"])}"}
 
-  def hub_up(hub, up), do: GenServer.call(hub, {:hub_up, up})
+  def hub_up(hub, up), do: GenServer.call(hub, {:hub_up, up}, 5_000)
 end

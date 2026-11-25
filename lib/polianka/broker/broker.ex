@@ -55,17 +55,17 @@ defmodule Polianka.Broker do
 
   @doc "Validate a request; `{:ask, spec} | {:run, id} | {:error, reason}`."
   def request(server \\ __MODULE__, session, req),
-    do: GenServer.call(server, {:request, session, req})
+    do: GenServer.call(server, {:request, session, req}, 5_000)
 
   @doc "Approve an ask: `{:ok, :running}` while it runs, `{:ok, result}` once done, never a second run."
   def approve(server \\ __MODULE__, id, approver \\ nil, option \\ "once"),
-    do: GenServer.call(server, {:approve, id, approver, option})
+    do: GenServer.call(server, {:approve, id, approver, option}, 5_000)
 
   @doc "Deny an ask; it never runs."
-  def deny(server \\ __MODULE__, id), do: GenServer.call(server, {:deny, id})
+  def deny(server \\ __MODULE__, id), do: GenServer.call(server, {:deny, id}, 5_000)
 
   @doc "The persisted record of an id (or nil)."
-  def get(server \\ __MODULE__, id), do: GenServer.call(server, {:get, id})
+  def get(server \\ __MODULE__, id), do: GenServer.call(server, {:get, id}, 5_000)
 
   # ------------------------------------------------------------------ pure helpers
 

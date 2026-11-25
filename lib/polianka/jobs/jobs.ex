@@ -13,12 +13,12 @@ defmodule Polianka.Jobs do
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: opts[:name])
 
-  def rows(s), do: GenServer.call(s, :rows)
+  def rows(s), do: GenServer.call(s, :rows, 5_000)
   def progress(s, f), do: GenServer.cast(s, {:progress, f})
-  def resync(s), do: GenServer.call(s, :resync)
+  def resync(s), do: GenServer.call(s, :resync, 5_000)
 
   @doc "R49 subagent_pull: a page of host row `id`'s transcript (`swarm:<sid>`) or log tail (`bg:<id>`)."
-  def pull(s, id, opts \\ []), do: GenServer.call(s, {:pull, id, opts})
+  def pull(s, id, opts \\ []), do: GenServer.call(s, {:pull, id, opts}, 5_000)
 
   # defaults are external captures: they live in state across hot loads
   @doc false

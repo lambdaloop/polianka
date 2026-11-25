@@ -23,7 +23,7 @@ defmodule PoliankaWeb.Presence do
   @doc "Run one presence tick at `t` (seconds); returns the nodes pinged."
   def tick(server \\ __MODULE__, t \\ nil), do: GenServer.call(server, {:tick, t || now()}, 15_000)
 
-  def views(server \\ __MODULE__), do: GenServer.call(server, :views)
+  def views(server \\ __MODULE__), do: GenServer.call(server, :views, 5_000)
 
   @impl true
   def init(opts) do

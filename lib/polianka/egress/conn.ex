@@ -121,7 +121,7 @@ defmodule Polianka.Egress.Conn do
     do: ~s|polianka: #{host} is not allowed for this session. If you need it, ask Lili with hub_access_request {add:{network:"on"}, why:"<one line on why the task needs #{host}>"}.\n|
 
   defp deny_note(%{listener: l}, host) when is_pid(l) do
-    GenServer.call(l, {:deny_note, host})
+    GenServer.call(l, {:deny_note, host}, 5_000)
   catch
     :exit, _ -> true
   end
@@ -129,7 +129,7 @@ defmodule Polianka.Egress.Conn do
   defp deny_note(_, _), do: true
 
   defp use_grant(%{listener: l}, host, port) when is_pid(l) do
-    GenServer.call(l, {:use_grant, host, port})
+    GenServer.call(l, {:use_grant, host, port}, 5_000)
   catch
     :exit, _ -> :none
   end
