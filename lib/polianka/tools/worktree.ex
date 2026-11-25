@@ -5,8 +5,8 @@ defmodule Polianka.Tools.Worktree do
   `ext/src/runtime/root.ts:4680-4695,4838-4906`.
 
   Layout (as in TS): the root folder `root` holds `dev/`; worktrees live in
-  `<repo>/dev/worktrees/<name>` (in the repo it belongs to) on branch `polianka/wt/<topic>/<name>`; the registry is
-  `<root>/dev/topics/<topic>/worktrees.json` (`polianka.worktrees/1`), merges are logged to
+  `<repo>/dev/worktrees/<name>` (in the repo it belongs to) on branch `polianka/wt/<topic>/<name>`; the trees are read from git
+  (no registry file; an old `worktrees.json` only gives older trees their owner line), merges are logged to
   `merges.jsonl` next to it, and land/merge hold the lock dir `<root>/dev/.land.lock`.
 
   `create` takes a ready spare from `Polianka.Worktrees` (the spare pool; ~0.3 s) when the
@@ -197,56 +197,142 @@ defmodule Polianka.Tools.Worktree do
   @doc false
   def wt_dir(repo), do: Path.join([repo, "dev", "worktrees"])
   defp topic_dir(ctx), do: Path.join([dev(ctx), "topics", ctx.topic])
-  defp reg_file(ctx), do: Path.join(topic_dir(ctx), "worktrees.json")
+  defp legacy_file(ctx), do: Path.join(topic_dir(ctx), "worktrees.json")
   defp branch_of(ctx, name), do: "polianka/wt/#{ctx.topic}/#{name}"
 
-  @doc "The registry entries (string keys, TS shape)."
+  @doc """
+  The topic's trees, derived from git (there is no registry file). Each known repo's tree list (its cache when a
+  Repo runs for it, else one `git worktree list`) keeps the `polianka/wt/<topic>/` branches. Owner lines (session,
+  purpose, created) come from each tree's admin folder; `landed` says its branch is merged into main. String keys.
+  """
   def load(ctx) do
-    with {:ok, b} <- File.read(reg_file(ctx)), {:ok, j} <- JSON.decode(b) do
-      case j do
-        l when is_list(l) -> l
-        %{"worktrees" => l} when is_list(l) -> l
-        _ -> []
+    prefix = "polianka/wt/#{ctx.topic}/"
+    legacy = legacy_entries(ctx)
+
+    Enum.flat_map(known_repos(ctx), fn repo ->
+      owners = owner_files(repo)
+      merged = merged_branches(repo)
+
+      for t <- trees_of(repo), String.starts_with?(t.branch || "", prefix) do
+        name = String.replace_prefix(t.branch, prefix, "")
+        info = owner_of(ctx, legacy, name, t.path, Map.get(owners, real(t.path)) || %{})
+
+        %{"name" => name, "path" => t.path, "branch" => t.branch, "repo" => repo, "owner" => info["session"],
+          "purpose" => info["purpose"], "created_at" => info["created"], "base_commit" => nil,
+          "landed" => MapSet.member?(merged, t.branch), "prunable" => t.prunable}
       end
+    end)
+  end
+
+  # a tree made before owner lines has none: give it the owner its old registry entry names, once
+  defp owner_of(ctx, legacy, name, path, info) do
+    e = Map.get(legacy, name)
+
+    if info["session"] == nil and e != nil and real(e["path"] || "") == real(path) do
+      sid = e["owner"] || "unknown"
+      _ = Git.write_owner(path, sid, ctx.topic, %{"purpose" => e["purpose"], "created" => e["created_at"]})
+      %{"session" => sid, "topic" => ctx.topic, "purpose" => e["purpose"], "created" => e["created_at"]}
     else
+      info
+    end
+  end
+
+  # the old per-topic registry, read only for the owner migration above
+  defp legacy_entries(ctx) do
+    with {:ok, b} <- File.read(legacy_file(ctx)), {:ok, j} <- JSON.decode(b) do
+      list =
+        case j do
+          l when is_list(l) -> l
+          %{"worktrees" => l} when is_list(l) -> l
+          _ -> []
+        end
+
+      Map.new(list, &{&1["name"], &1})
+    else
+      _ -> %{}
+    end
+  end
+
+  # the admin folders of a repo's linked trees: tree path => owner map (file reads only, no git call per tree)
+  defp owner_files(repo) do
+    dir = Path.join([repo, ".git", "worktrees"])
+
+    case File.ls(dir) do
+      {:ok, names} -> names |> Enum.map(&admin_owner(Path.join(dir, &1))) |> Enum.reject(&is_nil/1) |> Map.new()
+      _ -> %{}
+    end
+  end
+
+  defp admin_owner(gd) do
+    case File.read(Path.join(gd, "gitdir")) do
+      {:ok, g} ->
+        info =
+          case File.read(Path.join(gd, "polianka-owner")) do
+            {:ok, body} -> Git.parse_owner(body)
+            _ -> %{}
+          end
+
+        {real(Path.dirname(String.trim(g))), info}
+
+      _ ->
+        nil
+    end
+  end
+
+  # the polianka/wt branches already merged into the repo's main branch: one for-each-ref per repo
+  defp merged_branches(repo) do
+    with m when is_binary(m) <- main_branch(repo),
+         {:ok, o} <-
+           Git.run(repo, ["for-each-ref", "--merged=refs/heads/#{m}", "--format=%(refname:short)", "refs/heads/polianka/wt/"],
+             timeout: 30_000) do
+      MapSet.new(String.split(o, "\n", trim: true))
+    else
+      _ -> MapSet.new()
+    end
+  end
+
+  # the trees of a repo: the cached list when its Repo runs, else one git worktree list
+  defp trees_of(repo) do
+    case Polianka.Worktrees.cached_trees(repo) do
+      nil -> git_trees(repo)
+      list -> list
+    end
+  end
+
+  defp git_trees(repo) do
+    case Git.run(repo, ["worktree", "list", "--porcelain"], timeout: 60_000) do
+      {:ok, o} -> Git.parse_worktrees(o)
       _ -> []
     end
   end
 
-  defp save(ctx, list) do
-    f = reg_file(ctx)
-    File.mkdir_p!(Path.dirname(f))
-    tmp = f <> ".tmp#{System.unique_integer([:positive])}"
-    File.write!(tmp, JSON.encode!(%{"schema" => "polianka.worktrees/1", "worktrees" => list}))
-    File.rename!(tmp, f)
-  end
-
   defp get(ctx, name), do: Enum.find(load(ctx), &(&1["name"] == name))
 
-  defp must(ctx, name), do: get(ctx, name) || fail("not_found", "no worktree named #{name} in this topic (hub_worktree{op:\"list\"})")
+  defp must(ctx, name), do: with_base(get(ctx, name)) || not_found(ctx, name)
 
-  defp git_must(ctx, name),
-    do: (name != "" && get(ctx, name)) || fail("not_found", "no worktree named #{if name == "", do: "(none)", else: name}: create one first (hub_spawn a build session, which gets its own) or use hub_worktree{op:\"list\"} via a session; hub_git never writes main")
+  defp git_must(ctx, name), do: (name != "" && with_base(get(ctx, name))) || not_found(ctx, name, " hub_git never writes main.")
 
-  defp update(ctx, name, patch) do
-    mutate(ctx, fn list ->
-      i = Enum.find_index(list, &(&1["name"] == name)) || fail("not_found", "no worktree named #{name}")
-      e = Map.merge(Enum.at(list, i), patch)
-      {List.replace_at(list, i, e), e}
-    end)
+  # the fork point of a tree: its base at create, or the merge-base with main for a tree found in git
+  defp with_base(nil), do: nil
+
+  defp with_base(w),
+    do: Map.put(w, "base_commit", w["base_commit"] || merge_base(w["repo"], w["path"], main_ref(w["repo"])))
+
+  defp main_ref(repo) do
+    case main_branch(repo) do
+      nil -> "HEAD"
+      m -> "refs/heads/" <> m
+    end
   end
 
-  @doc """
-  Serialized read-modify-write of the registry: `fun.(list) -> {new_list, result}`, under a
-  node-wide lock per registry file so concurrent sessions never lose each other's entries.
-  """
-  def mutate(ctx, fun) do
-    f = reg_file(ctx)
-    :global.trans({{__MODULE__, f}, self()}, fn ->
-      {list, r} = fun.(load(ctx))
-      save(ctx, list)
-      r
-    end, [node()], :infinity)
+  defp not_found(ctx, name, extra \\ "") do
+    named = for w <- load(ctx), do: if(w["landed"], do: "#{w["name"]} (landed)", else: w["name"])
+    have = if named == [], do: "none", else: Enum.join(named, ", ")
+    hint = if Enum.any?(named, &String.ends_with?(&1, "(landed)")), do: " (landed = its branch is merged into main)", else: ""
+    shown = if name == "", do: "(none)", else: name
+
+    fail("not_found", "no worktree named #{shown} in this topic. Trees here: #{have}#{hint}.#{extra} " <>
+      "List them with hub_worktree{op:\"list\"}; make one with hub_worktree{op:\"create\"}.")
   end
 
   defp repo_of(ctx, w), do: w["repo"] || main_checkout(root(ctx)) || root(ctx)
@@ -323,13 +409,13 @@ defmodule Polianka.Tools.Worktree do
     unless slug?(name, 48), do: fail("bad_name", "name: a slug (a-z, 0-9, . _ -), at most 48 chars")
     purpose = a[:purpose] || "experiment"
     unless purpose in @purposes, do: fail("bad_purpose", "purpose: one of #{Enum.join(@purposes, ", ")}")
-    if get(ctx, name), do: fail("exists", "worktree #{name} already exists (hub_worktree{op:\"list\"})")
     repo = resolve_repo(ctx, a[:cwd])
     path = Path.join(wt_dir(repo), name)
     branch = branch_of(ctx, name)
     # idempotent: a tree left on disk by an earlier create that died before registering
-    # (same path, on this topic's branch for the name) is re-registered, not refused
+    # (same path, on this topic's branch for the name) is adopted, not refused
     adopt = File.exists?(path) and tree_branch(path) == branch
+    if not adopt and get(ctx, name), do: fail("exists", "worktree #{name} already exists (hub_worktree{op:\"list\"})")
     if File.exists?(path) and not adopt, do: fail("exists", "#{path} already exists on disk")
     if not adopt and branch_exists?(repo, branch),
       do: fail("branch_exists", "branch #{branch} already exists: pick another name (hub_worktree{op:\"list\"} shows the trees)")
@@ -354,15 +440,12 @@ defmodule Polianka.Tools.Worktree do
           k, e -> fail("git_failed", "creating the worktree failed: #{k} #{inspect(e, limit: 8)}")
         end
       end
+    created = DateTime.utc_now() |> DateTime.to_iso8601()
     w = %{"name" => name, "path" => path, "branch" => branch, "base_commit" => base, "owner" => a[:owner], "purpose" => purpose,
-      "created_at" => DateTime.utc_now() |> DateTime.to_iso8601(), "repo" => repo, "last_commit" => nil, "suggestion" => nil,
-      "diff_lines" => 0, "diff_files" => 0}
-    mutate(ctx, fn list ->
-      if Enum.any?(list, &(&1["name"] == name)), do: fail("exists", "worktree #{name} already exists (hub_worktree{op:\"list\"})")
-      {list ++ [w], :ok}
-    end)
+      "created_at" => created, "repo" => repo, "last_commit" => nil, "suggestion" => nil, "diff_lines" => 0, "diff_files" => 0}
     link_deps(repo, path)
-    Git.write_owner(path, ctx[:session_id], ctx[:topic])
+    _ = Git.write_owner(path, ctx[:session_id], ctx[:topic], %{"purpose" => purpose, "created" => created})
+    Polianka.Worktrees.refresh_trees(repo)
     local = localize_build_dirs(ctx, repo, path, name)
     seeding = seed_build(repo, path)
     emit(ctx, w["owner"], payload(w, "created"), "worktree #{name} created (#{purpose})")
@@ -595,7 +678,7 @@ defmodule Polianka.Tools.Worktree do
         end
         sha = gitok!(w["path"], ["rev-parse", "HEAD"])
         s = shortstat(w["path"], [w["base_commit"], "HEAD"])
-        ent = update(ctx, name, %{"last_commit" => sha, "diff_lines" => s.ins + s.del, "diff_files" => s.files})
+        ent = Map.merge(w, %{"last_commit" => sha, "diff_lines" => s.ins + s.del, "diff_files" => s.files})
         safe(fn -> Polianka.Worktrees.Dirty.refresh(w["path"]) end)
         emit(ctx, node || w["owner"], payload(ent, "committed", %{"sha" => sha}), "worktree #{name} committed #{String.slice(sha, 0, 8)}")
         %{sha: sha, diff_lines: ent["diff_lines"], diff_files: ent["diff_files"], skipped: skipped}
@@ -727,34 +810,27 @@ defmodule Polianka.Tools.Worktree do
     end
   end
 
-  # hub_worktree list: one git status per present worktree, run side by side with a short cap, so
-  # one slow checkout (NFS) no longer adds its wait to every other worktree in the list.
-  @list_dirty_timeout 10_000
-  @list_concurrency 8
-
+  # hub_worktree list: the derived trees; present = the folder exists; dirty = the cached untracked-file scan
+  # (Polianka.Worktrees.Dirty, one background scan per tree). No git status per tree in this call.
   @doc false
   def list(ctx) do
-    entries = load(ctx)
-    repos = entries |> Enum.map(&repo_of(ctx, &1)) |> Enum.uniq()
-    present = for r <- repos, g <- git_worktrees(r), not g.prunable, into: MapSet.new(), do: real(g.path)
-    dirty = dirty_map(for w <- entries, MapSet.member?(present, real(w["path"])), do: w["path"])
-    Enum.map(entries, fn w ->
-      p = MapSet.member?(present, real(w["path"]))
-      Map.merge(w, %{"present" => p, "dirty" => p and Map.get(dirty, w["path"], false)})
+    Enum.map(load(ctx), fn w ->
+      p = File.exists?(w["path"])
+      Map.merge(w, %{"present" => p, "dirty" => p and dirty_cached?(w["path"])})
     end)
   end
 
-  @doc false
-  def dirty_map(paths) do
-    paths
-    |> Enum.uniq()
-    |> Task.async_stream(fn p -> {p, dirty_files(p, @list_dirty_timeout) != []} end,
-      max_concurrency: @list_concurrency, timeout: @list_dirty_timeout + 5_000, on_timeout: :kill_task, ordered: false)
-    |> Enum.flat_map(fn
-      {:ok, pair} -> [pair]
-      {:exit, _} -> []
-    end)
-    |> Map.new()
+  defp dirty_cached?(path) do
+    try do
+      case Polianka.Worktrees.Dirty.untracked(path) do
+        {:ok, files, _} when is_list(files) -> files != []
+        _ -> false
+      end
+    rescue
+      _ -> false
+    catch
+      :exit, _ -> false
+    end
   end
 
   # ------------------------------------------------------------------ land / merge
@@ -834,7 +910,6 @@ defmodule Polianka.Tools.Worktree do
       {sha, before} = land_loop(w, repo, main, check, 0)
       s = shortstat(repo, [before, sha])
       commits = count(repo, "#{before}..#{sha}")
-      update(ctx, name, %{"landed_sha" => sha, "last_commit" => sha, "diff_lines" => s.ins + s.del, "diff_files" => s.files})
       rm = remove(ctx, name, false, node || w["owner"], "landed")
       safe(fn -> Polianka.Worktrees.main_moved(repo) end)
       %{sha: sha, main: main, files: s.files, lines: s.ins + s.del, commits: commits, checked: check != nil, removed: rm.removed}
@@ -961,14 +1036,16 @@ defmodule Polianka.Tools.Worktree do
   end
 
   defp known_repos(ctx) do
-    reg = for w <- load(ctx), w["repo"], do: w["repo"]
+    running = Registry.select(Polianka.Worktrees.Registry, [{{:"$1", :_, :_}, [], [:"$1"]}])
     r = root(ctx)
+
     kids =
       case File.ls(r) do
         {:ok, xs} -> for d <- xs, not String.starts_with?(d, "."), d not in ["dev", "node_modules"], File.exists?(Path.join([r, d, ".git"])), do: Path.join(r, d)
         _ -> []
       end
-    ((reg ++ [main_checkout(r)] ++ Enum.map(kids, &main_checkout/1)) |> Enum.reject(&is_nil/1) |> Enum.uniq())
+
+    (running ++ [main_checkout(r)] ++ Enum.map(kids, &main_checkout/1)) |> Enum.reject(&is_nil/1) |> Enum.uniq()
   end
 
   defp noop(st, before), do: %{sha: before, before: before, into: st.into.label, from: st.from.label, strategy: st.strategy, noop: true, commits: 0, files: 0, lines: 0, checked: false, checked_out_at: nil, main: st.into.branch == st.main}
@@ -1120,7 +1197,7 @@ defmodule Polianka.Tools.Worktree do
       end
       safe(fn -> Polianka.Worktrees.Dirty.forget(w["path"]) end)
       deleted = branch_safe_to_delete?(repo, w) and match?({:ok, 0, _}, Git.code(repo, ["branch", "-D", w["branch"]]))
-      mutate(ctx, fn list -> {Enum.reject(list, &(&1["name"] == name)), :ok} end)
+      Polianka.Worktrees.refresh_trees(repo)
       emit(ctx, node || w["owner"], payload(w, "removed", %{"dirty" => dirty != [], "branch_deleted" => deleted}),
         "worktree #{name} removed#{if dirty != [], do: " (uncommitted work discarded)", else: ""}")
       %{removed: true, branch_deleted: deleted, dirty: dirty != []}
@@ -1128,13 +1205,9 @@ defmodule Polianka.Tools.Worktree do
   end
 
   defp branch_safe_to_delete?(repo, w) do
-    cond do
-      w["suggestion"] -> true
-      true ->
-        case Git.code(repo, ["rev-parse", "--verify", "-q", "refs/heads/#{w["branch"]}"]) do
-          {:ok, 0, o} -> (h = String.trim(o)) == w["base_commit"] or ancestor?(repo, h, "HEAD")
-          _ -> false
-        end
+    case Git.code(repo, ["rev-parse", "--verify", "-q", "refs/heads/#{w["branch"]}"]) do
+      {:ok, 0, o} -> (h = String.trim(o)) == w["base_commit"] or ancestor?(repo, h, "HEAD")
+      _ -> false
     end
   end
 

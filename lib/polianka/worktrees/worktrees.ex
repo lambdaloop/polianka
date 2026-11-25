@@ -110,6 +110,38 @@ defmodule Polianka.Worktrees do
     with {:ok, pid} <- ensure_repo(repo), do: call(pid, :status, @call_timeout)
   end
 
+  @doc """
+  The cached `git worktree list` of a repo (parsed maps), or nil when no Repo process runs for it or it has not
+  read the list yet. Never starts a pool: the caller then reads git itself.
+  """
+  def cached_trees(repo) do
+    case Registry.lookup(Polianka.Worktrees.Registry, Path.expand(repo)) do
+      [{pid, _}] ->
+        case call(pid, :trees, 2_000) do
+          list when is_list(list) -> list
+          _ -> nil
+        end
+
+      [] ->
+        nil
+    end
+  end
+
+  @doc """
+  Re-read the tree list after a create, land or remove: one `git worktree list` run here, stored in the running
+  Repo (no-op when none runs). Synchronous, so the next `cached_trees` sees the change.
+  """
+  def refresh_trees(repo) do
+    repo = Path.expand(repo)
+
+    with [{pid, _}] <- Registry.lookup(Polianka.Worktrees.Registry, repo),
+         {:ok, out} <- Polianka.Worktrees.Git.run(repo, ["worktree", "list", "--porcelain"], timeout: 30_000) do
+      call(pid, {:set_trees, Polianka.Worktrees.Git.parse_worktrees(out)}, 5_000)
+    else
+      _ -> :ok
+    end
+  end
+
   @doc false
   def call(pid, msg, timeout) do
     GenServer.call(pid, msg, timeout)

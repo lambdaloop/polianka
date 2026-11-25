@@ -58,21 +58,70 @@ defmodule Polianka.Worktrees.Git do
   The owner line of a tree: `polianka-owner` in its admin folder (`<repo>/.git/worktrees/<name>`), naming the
   session that made it and its topic. Written at create; it goes away with the tree.
   """
-  def write_owner(tree, session_id, topic) do
+  def write_owner(tree, session_id, topic, extra \\ %{}) do
     with {:ok, gd} <- run(tree, ["rev-parse", "--absolute-git-dir"], timeout: 10_000) do
-      File.write(Path.join(String.trim(gd), "polianka-owner"), "session #{session_id}\ntopic #{topic}\n")
+      lines =
+        ["session #{session_id}", "topic #{topic}"] ++
+          Enum.flat_map(["purpose", "created"], fn k ->
+            case Map.get(extra, k) do
+              v when is_binary(v) and v != "" -> ["#{k} #{String.replace(v, "\n", " ")}"]
+              _ -> []
+            end
+          end)
+
+      File.write(Path.join(String.trim(gd), "polianka-owner"), Enum.join(lines, "\n") <> "\n")
     end
   end
 
   @doc "The session id on a tree's owner line, or nil when the tree has none."
   def owner(tree) do
+    case owner_info(tree) do
+      %{"session" => sid} -> sid
+      _ -> nil
+    end
+  end
+
+  @doc "The owner line parsed into `%{\"session\", \"topic\", \"purpose\", \"created\"}` (keys present when written), or nil."
+  def owner_info(tree) do
     with {:ok, gd} <- run(tree, ["rev-parse", "--absolute-git-dir"], timeout: 10_000),
-         {:ok, body} <- File.read(Path.join(String.trim(gd), "polianka-owner")),
-         [_, sid] <- Regex.run(~r/^session (\S+)/m, body) do
-      sid
+         {:ok, body} <- File.read(Path.join(String.trim(gd), "polianka-owner")) do
+      case parse_owner(body) do
+        m when map_size(m) == 0 -> nil
+        m -> m
+      end
     else
       _ -> nil
     end
+  end
+
+  @doc "Parse the text of a `polianka-owner` file into `%{\"session\", \"topic\", \"purpose\", \"created\"}` (empty map when none)."
+  def parse_owner(body) do
+    body
+    |> String.split("\n", trim: true)
+    |> Enum.reduce(%{}, fn line, acc ->
+      case String.split(line, " ", parts: 2) do
+        [k, v] when k in ["session", "topic", "purpose", "created"] -> Map.put(acc, k, v)
+        _ -> acc
+      end
+    end)
+  end
+
+  @doc "Parse `git worktree list --porcelain` output into `%{path, head, branch, prunable}` maps (branch is the short name, nil when detached)."
+  def parse_worktrees(out) do
+    out
+    |> String.split("\n\n", trim: true)
+    |> Enum.map(fn block ->
+      Enum.reduce(String.split(block, "\n", trim: true), %{path: nil, head: nil, branch: nil, prunable: false}, fn line, acc ->
+        cond do
+          String.starts_with?(line, "worktree ") -> %{acc | path: String.replace_prefix(line, "worktree ", "")}
+          String.starts_with?(line, "HEAD ") -> %{acc | head: String.replace_prefix(line, "HEAD ", "")}
+          String.starts_with?(line, "branch refs/heads/") -> %{acc | branch: String.replace_prefix(line, "branch refs/heads/", "")}
+          String.starts_with?(line, "prunable") -> %{acc | prunable: true}
+          true -> acc
+        end
+      end)
+    end)
+    |> Enum.reject(&is_nil(&1.path))
   end
 
   @doc "True for a subcommand that only reads (gets GIT_OPTIONAL_LOCKS=0 and no write lock)."

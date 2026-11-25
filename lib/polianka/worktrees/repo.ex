@@ -46,6 +46,8 @@ defmodule Polianka.Worktrees.Repo do
       workers: Keyword.get(opts, :checkout_workers, 32),
       tip: nil,
       ready?: false,
+      # the trees of this repo (`git worktree list`, parsed), from boot, the 30 s poll and refresh_trees
+      trees: nil,
       # path => %{state: :building | :ready | :refreshing | :taken, commit}
       spares: %{},
       leases: %{},
@@ -210,6 +212,11 @@ defmodule Polianka.Worktrees.Repo do
   # ---------------------------------------------------------------- task results
 
   @impl true
+  def handle_call(:trees, _from, st), do: {:reply, st.trees, st}
+
+  def handle_call({:set_trees, trees}, _from, st), do: {:reply, :ok, %{st | trees: trees}}
+
+  @impl true
   def handle_info({ref, result}, st) when is_reference(ref) and is_map_key(st.tasks, ref) do
     Process.demonitor(ref, [:flush])
     {tag, st} = pop_task(st, ref)
@@ -248,7 +255,8 @@ defmodule Polianka.Worktrees.Repo do
   def handle_info(:poll, st) do
     if st.poll_ms > 0, do: Process.send_after(self(), :poll, st.poll_ms)
     ref = "refs/heads/" <> st.main
-    {:noreply, run_free(st, fn -> Git.rev(st.repo, ref, timeout: 10_000) end, :tip)}
+    st = run_free(st, fn -> Git.rev(st.repo, ref, timeout: 10_000) end, :tip)
+    {:noreply, run_trees(st)}
   end
 
   def handle_info(_, st), do: {:noreply, st}
@@ -264,7 +272,7 @@ defmodule Polianka.Worktrees.Repo do
       end
 
     {broken, good} = Enum.split_with(spares, fn {_, s} -> s.state == :broken end)
-    st = %{st | spares: Map.new(good), ready?: true}
+    st = %{st | spares: Map.new(good), ready?: true, trees: Git.parse_worktrees(out)}
     st = Enum.reduce(broken, st, fn {p, _}, st -> trash(st, p) end)
     maintain(st)
   end
@@ -276,6 +284,13 @@ defmodule Polianka.Worktrees.Repo do
 
   defp result(:tip, {:ok, sha}, st) when sha != st.tip, do: maintain(%{st | tip: sha})
   defp result(:tip, _, st), do: st
+
+  defp result(:trees, {:ok, out}, st), do: %{st | trees: Git.parse_worktrees(out)}
+
+  defp result(:trees, err, st) do
+    Logger.error("worktrees #{st.repo}: tree list failed, keeping the last one: #{inspect(err)}")
+    st
+  end
 
   # spare build: admin add done -> checkout outside the lane
   defp result({:spare_added, path, commit}, {:ok, _}, st) do
@@ -623,6 +638,11 @@ defmodule Polianka.Worktrees.Repo do
   defp start_serial(st, {fun, tag}) do
     t = Task.Supervisor.async_nolink(Polianka.Worktrees.Tasks, fun)
     %{st | serial_running: t.ref, tasks: Map.put(st.tasks, t.ref, tag)}
+  end
+
+  # one `git worktree list` per refresh, read by the list op from the cache (never git per tree)
+  defp run_trees(st) do
+    run_free(st, fn -> Git.run(st.repo, ["worktree", "list", "--porcelain"], timeout: @admin_timeout) end, :trees)
   end
 
   defp run_free(st, fun, tag) do
