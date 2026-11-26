@@ -1,5 +1,5 @@
 defmodule Polianka.Commands.Native do
-  @moduledoc "The default sender of a native topic's commands: enqueue on EdgeLink.Core and poll for the outcome."
+  @moduledoc "The default sender of a native topic's commands: enqueue on EdgeLink.Core and wait for its command.result."
 
   # Default native sender: enqueue on EdgeLink.Core and poll until applied/failed/expired (30 s).
   def command(edge, id, frame, timeout \\ 30_000) do
@@ -9,14 +9,22 @@ defmodule Polianka.Commands.Native do
       # a resume answers with its first start (the edge waits up to 30 s for it)
       {:ok, _} ->
         wait = if frame["op"] == "resume", do: max(timeout, 45_000), else: timeout
-        poll(core, "topic:" <> id, System.monotonic_time(:millisecond) + wait, 5)
+        idem = "topic:" <> id
+        pubsub? = Process.whereis(Polianka.PubSub) != nil
+        if pubsub?, do: Phoenix.PubSub.subscribe(Polianka.PubSub, "cmd:" <> idem)
+
+        try do
+          poll(core, idem, System.monotonic_time(:millisecond) + wait)
+        after
+          if pubsub?, do: Phoenix.PubSub.unsubscribe(Polianka.PubSub, "cmd:" <> idem)
+        end
 
       other -> {:error, other}
     end
   end
 
-  # backoff 5, 10, 20 ... 100 ms: a command the edge applies in a few ms is reported in a few ms
-  defp poll(core, idem, deadline, wait) do
+  # woken by the `command_result` broadcast of the core; the 200 ms re-read covers a core that does not broadcast
+  defp poll(core, idem, deadline) do
     case core.command_status(idem) do
       %{"status" => "applied", "result" => r} ->
         {:ok, r}
@@ -32,8 +40,13 @@ defmodule Polianka.Commands.Native do
         if System.monotonic_time(:millisecond) > deadline do
           {:error, "timeout"}
         else
-          Process.sleep(wait)
-          poll(core, idem, deadline, min(wait * 2, 100))
+          receive do
+            {:command_result, ^idem, _} -> :ok
+          after
+            200 -> :ok
+          end
+
+          poll(core, idem, deadline)
         end
     end
   end

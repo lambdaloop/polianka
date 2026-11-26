@@ -5,12 +5,12 @@ defmodule PoliankaWeb.EdgeSocket do
   `Polianka.EdgeLink.Core`; this process only parses frames and pushes replies.
 
   Frames (JSON text). Edge -> core: `hello {proto, token, edge}` (first frame, required),
-  `evs {items: [{seq, sid, topic, ev}]}`, `stream {sid, topic, ev}` (live text delta, relayed, not stored), `ping`, `cmd_ack {id, status, result}`,
+  `evs {items: [{seq, sid, topic, ev}]}`, `stream {sid, topic, ev}` (live text delta, relayed, not stored), `ping`, 
   `check {ref, class, args}`, `tool_req` (ToolReqFrame, answered `tool_res` by
   `Polianka.Core.ToolHandler` off the writer loop), `blob {ref, sha256, data (base64) | error}`. Core -> edge:
   `welcome {ack, policy, proto}` (`proto` = the negotiated version, the edge speaks it),
   `blob_get {ref, sha256}` (lazy blob fetch, see `Polianka.EdgeLink.Core.fetch_blob/3`), `ack {seq, nacks}`, `pong`,
-  `cmd {id, cmd, expires_at}`, `policy {policy}`, `check_r {ref, ok}`.
+  `cmds {items: [{id, cmd, expires_at}]}` (answered by `command.result` events in `evs`), `policy {policy}`, `check_r {ref, ok}`.
 
   Auth: the host pairing token (`Polianka.Topic.HostAuth`), whose alias must equal `edge`;
   `proto` must be the current wire.json version or the previous one.
@@ -104,11 +104,6 @@ defmodule PoliankaWeb.EdgeSocket.Conn do
   # live coalesced text delta of an Elixir-hosted session (never stored)
   defp frame("stream", %{"sid" => sid, "topic" => topic, "ev" => ev}, st) when is_binary(sid) and is_binary(topic) and is_map(ev) do
     Polianka.EdgeLink.Native.relay_delta(sid, topic, ev)
-    {:ok, st}
-  end
-
-  defp frame("cmd_ack", f, st) do
-    Core.cmd_ack(st.edge, f, st.core)
     {:ok, st}
   end
 

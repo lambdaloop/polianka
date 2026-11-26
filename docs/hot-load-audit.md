@@ -77,6 +77,7 @@ neither checked nor listed as an exception.
 | `Polianka.Health.Sampler` | none (state: opts keyword list and `%{name => since_ms}` map) | map | OK. Child added by `Supervisor.start_child` on hot deploy; read-only |
 | `Polianka.Worktrees.Dirty` | none | map | OK |
 | `Polianka.Worktrees.Repo` | queued serial jobs are closures in `:serial` | map | **exception**: entries live for one git op (seconds); a badfun needs two loads of `Repo` while a job is queued. Convert to MFA if `Repo` is hot-loaded often |
+| `Polianka.Harness.Jcode.Acks` / `Polianka.Jcode.Ping` | none (pure functions over the Session.Server map; keys `:harness_branch`, `:harness_granted`, `:jcode_seq`, `:daemon_epoch` are added dynamically, `Process.send_after` timers carry plain tuples) | none of their own | OK. No `@vsn` bump: no struct field added; new keys are re-read on the next connect |
 | `PoliankaWeb.Presence` | default `:ping` is `&ping/1` (local capture of a defp) | map | **glue**: `var/hlsafe-glue.diff` makes it `&__MODULE__.ping/1` |
 | `PoliankaWeb.SessionLive.LiveText` | none | map | OK |
 | `PoliankaWeb.PageCache` | none (`Task.start` closures run once); named ETS `@cache` | map (`vsn`, `dirty`) | OK (not run: ETS table and PubSub) |

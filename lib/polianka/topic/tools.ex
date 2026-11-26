@@ -205,24 +205,16 @@ defmodule Polianka.Topic.Tools do
          ctx = Map.put(Tools.ctx(frame, topic, h.proj.(hst)), :per_topic, h.per_topic),
          :ok <- if(is_binary(ctx.topic), do: :ok, else: {:error, "#{frame["tool"]}: unknown topic"}),
          {:ok, events, result} <- build_deferred(frame, ctx, h.store.(hst)),
-         {:ok, hst} <- append(h, hst, ctx.topic, events, Process.get(:pk_cmd_rows, [])) do
-      push_cmds()
+         {:ok, hst} <- append(h, hst, ctx.topic, events, []) do
       {Polianka.Tools.to_res_frame(req_id, {:ok, result}), hst}
     else
       {:error, msg} -> {Polianka.Tools.to_res_frame(req_id, {:error, to_string(msg)}), hst}
     end
   rescue
     e -> {Polianka.Tools.to_res_frame(frame["req_id"], {:error, "#{frame["tool"]}: #{Exception.message(e)}"}), hst}
-  after
-    Process.delete(:pk_cmd_rows)
-    Process.delete(:pk_cmd_store)
   end
 
-  defp build_deferred(frame, ctx, store) do
-    Process.put(:pk_cmd_rows, [])
-    # kill switch: `config :polianka, single_commit_cmds: false` restores the separate command commit
-    if Polianka.Config.get(:single_commit_cmds), do: Process.put(:pk_cmd_store, store)
-
+  defp build_deferred(frame, ctx, _store) do
     case Polianka.Boundary.ToolArgs.parse_tool_args(frame["args"]) do
       {:ok, args} ->
         # the hub_send / contact_parent / hub_status builders take their args struct, the rest the map
@@ -239,27 +231,13 @@ defmodule Polianka.Topic.Tools do
 
   defp build_tool(frame, args, ctx), do: Tools.build(frame["tool"], args, ctx) |> Tools.close_cancelled_proposals(ctx)
 
-  defp push_cmds do
-    for {"edge_cmd", _, _, c} <- Enum.reverse(Process.get(:pk_cmd_rows, [])),
-        do: Polianka.EdgeLink.Core.push_command(c, Tools.edge_core())
-  end
-
   defp check(%{"t" => "tool_req", "req_id" => r, "tool" => t, "session_id" => s})
        when is_binary(r) and is_binary(t) and is_binary(s),
        do: :ok
 
   defp check(_), do: {:error, "bad tool_req frame"}
 
-  # entity rows without events are written alone
-  defp append(_h, hst, _topic, [], []), do: {:ok, hst}
-
-  defp append(h, hst, _topic, [], rows) do
-    case Polianka.EventStore.entity_put_many(h.store.(hst), rows) do
-      :ok -> {:ok, hst}
-      {:error, e} -> {:error, "event store: #{inspect(e)}"}
-      other -> {:error, "event store: #{inspect(other)}"}
-    end
-  end
+  defp append(_h, hst, _topic, [], _rows), do: {:ok, hst}
 
   defp append(h, hst, topic, events, rows), do: h.append.(hst, topic, events, rows)
 end

@@ -1148,20 +1148,8 @@ defmodule Polianka.Core.ToolHandler.Tools do
 
   defp uniq?(opts), do: length(Enum.uniq_by(opts, & &1["id"])) == length(opts)
 
-  # Inside ToolHandler.run the command is stored in the same group commit as the tool's events
-  # and pushed after it (one fsync instead of two serial ones). Elsewhere: EdgeCore.command.
-  defp command(host, idem, cmd) do
-    with store when store != nil <- Process.get(:pk_cmd_store),
-         {:new, row, ^store} <- EdgeCore.prepare_command(host, idem, cmd, 86_400_000, edge_core()) do
-      Process.put(:pk_cmd_rows, [row | Process.get(:pk_cmd_rows, [])])
-      {:ok, :pending}
-    else
-      nil -> edge_command(host, idem, cmd, 86_400_000)
-      {:dup, status} -> {:ok, status}
-      {:new, _row, _other} -> edge_command(host, idem, cmd, 86_400_000)
-      other -> other
-    end
-  end
+  # a command to a host: one `command.created` on the host's command topic, then pushed
+  defp command(host, idem, cmd), do: edge_command(host, idem, cmd, 86_400_000)
 
   # A command to a host's edge link can take as long as its timeout (a spawn: minutes). It runs in
   # the io task, so the tool handler keeps serving other sessions meanwhile; a retry joins the wait.

@@ -24,6 +24,7 @@ playwright = "*"
 
 [feature.web.tasks]
 playwright-install = "playwright install chromium-headless-shell"
+web-checks = "python scripts/web_checks.py"
 
 [environments]
 web = { features = ["web"], solve-group = "web" }

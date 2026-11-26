@@ -45,6 +45,9 @@ defmodule Polianka.Projection.MessageStatus do
     p = ev["payload"]
 
     case p["state"] do
+      # v2: jcode accepted it (disposition steer / follow_up / turn): still waiting for the injection ack
+      "accepted" -> touch(st, ev, cid(p), {"queued", p["reason"], 10}, p)
+
       s when s in ["queued", "held", "starting", "restarting"] ->
         touch(st, ev, cid(p), {"queued", p["reason"] || if(s == "queued", do: nil, else: s), Map.get(@queued_reasons, s, 10)}, p)
 

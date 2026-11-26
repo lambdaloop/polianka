@@ -6,9 +6,9 @@ defmodule Polianka.Topic.Server do
   use GenServer, restart: :transient
   require Logger
 
-  alias Polianka.Commands.{Dispatch, Native, Parity, Queue, Shadow}
+  alias Polianka.Commands.{Native, Parity, Queue, Shadow}
   alias Polianka.Topic
-  alias Polianka.Topic.{Ingest, Tables, TableSync, Transcript}
+  alias Polianka.Topic.{Append, Ingest, Tables, TableSync, Transcript}
 
   @vsn 4
   @checkpoint_every 200
@@ -113,15 +113,6 @@ defmodule Polianka.Topic.Server do
         commands: Map.get(term, :commands, %{})
     }
 
-    stored = safe(fn -> st.store.entities(st.store_name, "hub_command", st.topic) end)
-
-    st =
-      case stored do
-        # a stored row older than the delivery mark persistence has no "delivered": keep the checkpoint's
-        rows when is_list(rows) -> %{st | commands: Map.merge(st.commands, Map.new(rows), fn _id, old, new -> keep_delivered(old, new) end)}
-        e -> throw({:store_unavailable, e})
-      end
-
     st = %{st | proj: st.proj |> Polianka.Projection.MessageStatus.backfill(st.commands) |> TableSync.flush(st.topic)}
     st = replay(st, seq)
     # the tables now are the projection at st.seq: readers may use them, pages reload
@@ -193,7 +184,7 @@ defmodule Polianka.Topic.Server do
 
   defp fold(ev, st) do
     Polianka.Core.Indexes.note(st.topic, [ev])
-    st = %{st | proj: TableSync.fold(st, ev), seq: max(st.seq, ev["seq"] || st.seq)}
+    st = %{st | proj: TableSync.fold(st, ev), seq: max(st.seq, ev["seq"] || st.seq), commands: fold_command(st.commands, ev)}
 
     case ev do
       %{"origin" => "ext", "ext_seq" => n} when is_integer(n) -> %{st | ingest: Ingest.note(st.ingest, n)}
@@ -302,73 +293,61 @@ defmodule Polianka.Topic.Server do
   defp do_append(st, [], _rows), do: {:ok, [], st}
 
   defp do_append(st, events, rows) do
-    commit =
-      if rows == [],
-        do: fn -> st.store.append(st.store_name, st.topic, events, 10_000) end,
-        else: fn -> st.store.append_with_entities(st.store_name, st.topic, events, rows, 10_000) end
+    case safe(Append.commit(st, events, rows)) do
+      {:ok, [first | _] = seqs} when is_integer(first) and first > st.seq + 1 ->
+        # a foreign event landed before ours: folding ours alone would skip it for good, so read the range
+        {:ok, seqs, catch_up(st)}
 
-    case safe(commit) do
       {:ok, seqs} when is_list(seqs) ->
-        stored = Enum.zip_with(events, seqs, fn e, s -> e |> Map.put("seq", s) |> Map.put_new("topic", st.topic) |> Map.put_new("received_at", e["ts"]) end) |> tap(fn _ -> Polianka.Latency.mark(:commit, events) end)
-        # idempotent re-append returns already-assigned seqs; only fold new ones
-        fresh = Enum.filter(stored, &(&1["seq"] > st.seq))
-        st = Enum.reduce(fresh, st, &fold/2) |> tap(fn _ -> Polianka.Latency.mark(:fold, fresh) end)
-        st = mark_delivered(st, fresh)
-        st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
-        broadcast(st, fresh) |> tap(fn _ -> Polianka.Latency.mark(:pubsub, fresh) end)
-        wake_delegated(st, fresh)
-        dev_touch(st, fresh)
-        {:ok, seqs, followups(st, fresh)}
+        {:ok, seqs, fold_appended(st, events, seqs)}
 
       other ->
         {:error, other, st}
     end
   end
 
-  # hub reduce input.delivered / control.applied: the command's delivery is recorded on it
-  defp mark_delivered(st, evs) do
-    Enum.reduce(evs, st, fn
-      %{"type" => "input.delivered", "payload" => p}, st -> put_delivered(st, p["cmd_id"] || p["cmd"], p)
-      %{"type" => "control.applied", "payload" => p}, st -> put_delivered(st, p["cmd"], Map.put(p, "applied", true))
-      # jcode took the queued steer into its turn: the durable user row carries the command id
-      %{"type" => "user", "payload" => %{"cmd_id" => cid} = p}, st when is_binary(cid) -> put_injected(st, cid, p)
-      _, st -> st
-    end)
+  defp fold_appended(st, events, seqs) do
+    fresh = Append.fresh(st, events, seqs)
+    st = Enum.reduce(fresh, st, &fold/2) |> tap(fn _ -> Polianka.Latency.mark(:fold, fresh) end)
+    st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
+    broadcast(st, fresh) |> tap(fn _ -> Polianka.Latency.mark(:pubsub, fresh) end)
+    wake_delegated(st, fresh)
+    dev_touch(st, fresh)
+    followups(st, fresh)
   end
 
-  # delivery is a durable fact about the command: it survives a topic restart (the web page reads it to
-  # show queued / delivered, and a lost mark left "queued" on the bubble for good)
+  # the command log is the record: commands fold from command.created / command.result, and the delivery of a
+  # command (input.delivered, control.applied, the user row that carries its id) is recorded on it
+  defp fold_command(cmds, %{"type" => "input.delivered", "payload" => p}), do: put_delivered(cmds, p["cmd_id"] || p["cmd"], p)
+  defp fold_command(cmds, %{"type" => "control.applied", "payload" => p}), do: put_delivered(cmds, p["cmd"], Map.put(p, "applied", true))
+  defp fold_command(cmds, %{"type" => "user", "payload" => %{"cmd_id" => cid} = p}) when is_binary(cid), do: put_injected(cmds, cid, p)
+  defp fold_command(cmds, ev), do: Shadow.fold(cmds, ev)
+
   @waiting_hows ~w(queued restarting starting held)
-  defp put_delivered(st, cid, p) when is_binary(cid) do
-    case st.commands[cid] do
+  defp put_delivered(cmds, cid, p) when is_binary(cid) do
+    case cmds[cid] do
       %{} = c ->
         # the user row can land before the edge's "queued" mark: injected is the later fact
         if get_in(c, ["delivered", "how"]) == "injected" and p["how"] in @waiting_hows and not is_map_key(p, "applied") do
-          st
+          cmds
         else
-          c = Map.put(c, "delivered", p)
-          persist_cmd(st, c)
-          put_cmd(st, c)
+          Map.put(cmds, cid, Map.put(c, "delivered", p))
         end
 
-      _ -> st
+      _ -> cmds
     end
   end
 
-  defp put_delivered(st, _, _), do: st
+  defp put_delivered(cmds, _, _), do: cmds
 
-  # a command still marked as waiting (queued behind a tool call, target restarting/starting) or never marked
-  # is delivered once its user row exists; a final mark (steer, failed ...) stays
-  defp put_injected(st, cid, p) do
-    case st.commands[cid] do
-      %{"delivered" => %{"how" => how}} when how not in @waiting_hows -> st
-      %{} -> put_delivered(st, cid, %{"how" => "injected", "cmd_id" => cid, "at" => p["ts"] || now_iso()})
-      _ -> st
+  # a command still marked as waiting or never marked is delivered once its user row exists; a final mark stays
+  defp put_injected(cmds, cid, p) do
+    case cmds[cid] do
+      %{"delivered" => %{"how" => how}} when how not in @waiting_hows -> cmds
+      %{} -> put_delivered(cmds, cid, %{"how" => "injected", "cmd_id" => cid, "at" => p["ts"] || now_iso()})
+      _ -> cmds
     end
   end
-
-  defp keep_delivered(%{"delivered" => d}, %{} = new) when is_map(d) and not is_map_key(new, "delivered"), do: Map.put(new, "delivered", d)
-  defp keep_delivered(_old, new), do: new
 
   defp broadcast(_st, []), do: :ok
 
@@ -542,7 +521,7 @@ defmodule Polianka.Topic.Server do
           end
 
         with {:ok, st, cmd} <- native_answer(st, cmd),
-             :ok <- persist_cmd(st, cmd) do
+             {:ok, st} <- record_created(st, cmd) do
             {audit, st} = Map.pop(st, :audit_next)
 
             cond do
@@ -551,15 +530,14 @@ defmodule Polianka.Topic.Server do
               true -> :ok
             end
 
-            st = st |> put_cmd(cmd) |> shadow_created(cmd)
             st = if audit, do: start_audit(st, cmd, audit), else: st
             {:reply, {:ok, cmd}, st}
         else
           # handled entirely by the hub (no edge round trip): recorded as done
           {:done, st, cmd, data} ->
-            case persist_cmd(st, cmd) do
-              :ok ->
-                st = finish(shadow_created(put_cmd(st, cmd), cmd), cmd, "ok", nil, nil, data)
+            case record_created(st, cmd) do
+              {:ok, st} ->
+                st = finish(st, cmd, "ok", nil, nil, data)
                 {:reply, {:ok, st.commands[cmd["id"]]}, st}
               {:error, e} -> {:reply, {:error, {:store_unavailable, e}}, st}
             end
@@ -712,7 +690,6 @@ defmodule Polianka.Topic.Server do
 
       fresh ->
         st = Enum.reduce(fresh, st, &fold/2) |> tap(fn _ -> Polianka.Latency.mark(:fold, fresh) end)
-        st = mark_delivered(st, fresh)
         st = maybe_checkpoint(%{st | since_ckpt: st.since_ckpt + length(fresh)})
         broadcast(st, fresh) |> tap(fn _ -> Polianka.Latency.mark(:pubsub, fresh) end)
         wake_delegated(st, fresh)
@@ -766,8 +743,7 @@ defmodule Polianka.Topic.Server do
   defp mark_sent(c, gen), do: Map.merge(c, %{"status" => "sent", "gen" => gen, "sent_at" => now_iso()})
 
   # Native topics (§7): the command goes to the Elixir edge over EdgeLink. Core.command is durable and async;
-  # with the command log on (flag :command_log) the topic's Commands.Queue sends and retries it, otherwise a task
-  # polls its status. Either way the answer comes back as the same :cmd_result cast.
+  # the topic's Commands.Queue sends and retries it, the answer comes back as the :cmd_result cast.
   defp send_native(st, c) do
     edge = st.native
     sender = Polianka.Config.get(:native_command_sender) || &Native.command/3
@@ -777,22 +753,15 @@ defmodule Polianka.Topic.Server do
     send = fn -> sender.(edge, c["id"], frame) end
     me = self()
 
-    with true <- Dispatch.enabled?(st.topic), :ok <- Queue.submit(st.topic, %{id: c["id"], cmd: c, frame: frame, send: send, reply_to: me}) do
-      :ok
-    else
-      _ ->
-        Polianka.Bg.start("topic #{st.topic} native command #{c["id"]}", fn ->
-          out = try(do: Dispatch.attempt(st.topic, c, frame, send), catch: (k, e -> {:error, "native_crash: #{inspect({k, e})}"}))
-          GenServer.cast(me, {:cmd_result, nil, Map.put(Dispatch.to_result(frame, out), "id", c["id"])})
-        end)
-
-        :ok
+    case Queue.submit(st.topic, %{id: c["id"], cmd: c, frame: frame, send: send, reply_to: me}) do
+      :ok -> :ok
+      other -> GenServer.cast(me, {:cmd_result, nil, %{"id" => c["id"], "ok" => false, "error" => "no command queue: #{inspect(other)}"}})
     end
   end
 
   # after a restart (and on every parity tick) the open native commands are handed to the queue again
   defp resume_open(st) do
-    if st.native && Dispatch.enabled?(st.topic) do
+    if st.native do
       for {_, %{"status" => "sent"} = c} <- st.commands, do: send_native(st, c)
     end
 
@@ -801,27 +770,13 @@ defmodule Polianka.Topic.Server do
 
   defp put_cmd(st, c), do: %{st | commands: Map.put(st.commands, c["id"], c)}
 
-  defp persist_cmd(st, c) do
-    safe(fn -> st.store.entity_put(st.store_name, "hub_command", c["id"], st.topic, c) end)
-  end
-
-  # command log (spec 06) shadow: every handled command and its final result is also an event, the
-  # `commands` projection is compared with hub_command by Parity. Never fails the command.
-  defp shadow_created(st, c) do
+  # the command log: created is appended before the command goes anywhere, so a command that exists is on disk
+  defp record_created(st, c) do
     Parity.arm()
-    shadow_append(st, "command.created", c["node"], Shadow.created(c))
-  end
 
-  defp shadow_result(st, %{"status" => status} = done) when status in ["ok", "error", "failed", "expired"] do
-    shadow_append(st, "command.result", done["node"], Shadow.result(done))
-  end
-
-  defp shadow_result(st, _), do: st
-
-  defp shadow_append(st, type, node, payload) do
-    case do_append(st, [build(st, %{type: type, node: node, payload: payload}, "hub")]) do
-      {:ok, _, st} -> st
-      {:error, e, st} -> Logger.warning("topic #{st.topic}: #{type} shadow not recorded: #{inspect(e, limit: 5)}"); st
+    case do_append(st, [build(st, %{type: "command.created", node: c["node"], payload: Shadow.created(c)}, "hub")]) do
+      {:ok, _, st} -> {:ok, st}
+      {:error, e, _st} -> {:error, e}
     end
   end
 
@@ -830,14 +785,19 @@ defmodule Polianka.Topic.Server do
     finish_persist(st, done)
   end
 
+  defp cmd_result(done), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> done["id"], {:command_result, done["id"], done})
+
   defp finish_persist(st, done) do
-    case persist_cmd(st, done) do
-      :ok ->
+    ev = build(st, %{type: "command.result", node: done["node"], payload: Shadow.result(done)}, "hub")
+
+    case do_append(st, [ev]) do
+      {:ok, _, st} ->
         {ws, waiters} = Map.pop(st.waiters, done["id"], [])
         Enum.each(ws, fn {from, _} -> GenServer.reply(from, {:ok, done}) end)
-        %{put_cmd(st, done) | waiters: waiters} |> shadow_result(done)
+        if Process.whereis(Polianka.PubSub), do: cmd_result(done)
+        %{put_cmd(st, done) | waiters: waiters}
 
-      {:error, e} ->
+      {:error, e, st} ->
         Logger.error("topic #{st.topic}: retrying command result persistence: #{inspect(e)}")
         Process.send_after(self(), {:persist_finished, done}, 1_000)
         put_cmd(st, %{done | "status" => "persisting"})
@@ -1142,7 +1102,6 @@ defmodule Polianka.Topic.Server do
       _ -> nil
     end
   end
-
 
   # the edge routes answers by the card's class (access/action go to runtime handlers, not as text)
   @doc false
