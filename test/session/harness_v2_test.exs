@@ -6,8 +6,8 @@ defmodule Polianka.Session.HarnessV2Test do
   against `FakeHarness` playing a daemon that grants the v2 caps.
   """
   use ExUnit.Case, async: false
-  alias Polianka.Session.{Server, Supervisor}
   alias Polianka.Jcode.Daemon
+  alias Polianka.Session.{Server, Supervisor}
   alias Polianka.Test.FakeHarness
 
   setup do
@@ -139,7 +139,10 @@ defmodule Polianka.Session.HarnessV2Test do
   test "a parked tool task sends tool_progress while it runs and its result still arrives", %{id: id, h: h, opts: opts} do
     Application.put_env(:polianka, :tool_progress_ms, 50)
     Application.put_env(:polianka, :tool_deadline_ms, 200)
-    on_exit(fn -> Application.delete_env(:polianka, :tool_progress_ms); Application.delete_env(:polianka, :tool_deadline_ms) end)
+    on_exit(fn ->
+      Application.delete_env(:polianka, :tool_progress_ms)
+      Application.delete_env(:polianka, :tool_deadline_ms)
+    end)
     # scaled 1:1000 from five minutes of tool with a beat every 60 s
     ctx = %{session_id: id, topic: "t1", cwd: "/w", outbox: fn _ -> Process.sleep(320); :ok end}
     {:ok, _} = Supervisor.start(opts ++ [tool_ctx: ctx, role: "worker"])

@@ -785,13 +785,7 @@ defmodule Polianka.Session.Server do
     {:keep_state, %{d | tool_tasks: tt}}
   end
 
-  def handle_event(:info, {:tool_deadline, _, _, _}, _st, _d), do: :keep_state_and_data
-
-  # a parked tool task is still running: tell jcode so it keeps waiting (v2 `tool_timeouts`)
-  def handle_event(:info, {:tool_progress, ref}, _st, %{tool_tasks: %{} = tt} = d) do
-    if cid = tt[ref], do: Acks.progress(d, ref, cid)
-    :keep_state_and_data
-  end
+  def handle_event(:info, {:tool_deadline, kind, ref, _}, _st, d), do: (if kind == :progress, do: Acks.progress(d, ref); :keep_state_and_data)
 
   def handle_event(:info, {:DOWN, ref, :process, _, why}, _st, %{tool_tasks: %{} = tt} = d) when is_map_key(tt, ref) do
     {cid, tt} = Map.pop(tt, ref)
@@ -2457,15 +2451,24 @@ defmodule Polianka.Session.Server do
       %{} = s ->
         %{d | jsid: s["jsid"], follow_ups: :queue.from_list(for(m <- s["follow_ups"] || [], is_binary(m) or (is_map(m) and is_binary(m["text"])), do: m)),
               turns: s["turns"] || 0, bg: MapSet.new(for(t <- s["bg"] || [], is_binary(t), do: t))}
-        |> Map.put(:bg_names, (case s["bg_names"] do %{} = m -> m; _ -> %{} end))
-        |> Map.put(:dirty_resumed, s["dirty_resumed"])
-        |> Map.put(:inflight, for(m <- s["inflight"] || [], is_binary(m) or (is_map(m) and is_binary(m["text"])), replayable?(m), do: m))
-        |> Map.put(:errored_attempts, (case s["errored_attempts"] do n when is_integer(n) -> n; _ -> 0 end))
-        |> Map.put(:interrupted, (case s["interrupted"] do %{} = i -> i; _ -> nil end))
-        |> Map.put(:seen_cmds, for(c <- List.wrap(s["seen_cmds"]), is_binary(c), do: c))
-        |> Acks.restore(s["harness"]) |> seed_cost(s["cost"])
+        |> restore_maps(s)
       nil -> d
     end
+  end
+
+  defp map_or(%{} = m, _), do: m
+  defp map_or(_, default), do: default
+
+  defp restore_maps(d, s) do
+    d
+    |> Map.put(:dirty_resumed, s["dirty_resumed"])
+    |> Map.put(:inflight, for(m <- s["inflight"] || [], is_binary(m) or (is_map(m) and is_binary(m["text"])), replayable?(m), do: m))
+    |> Map.put(:bg_names, map_or(s["bg_names"], %{}))
+    |> Map.put(:errored_attempts, if(is_integer(s["errored_attempts"]), do: s["errored_attempts"], else: 0))
+    |> Map.put(:interrupted, map_or(s["interrupted"], nil))
+    |> Map.put(:seen_cmds, for(c <- List.wrap(s["seen_cmds"]), is_binary(c), do: c))
+    |> Acks.restore(s["harness"])
+    |> seed_cost(s["cost"])
   end
 
   # Only on state transitions (connect, send, follow-up, turn end), never

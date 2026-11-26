@@ -1,6 +1,7 @@
 defmodule Polianka.Jcode.DaemonTest do
   use ExUnit.Case, async: true
   alias Polianka.Jcode.Daemon
+  alias Polianka.Jcode.Ping
 
   setup do
     run = Path.join(System.tmp_dir!(), "pe-dt-#{System.unique_integer([:positive])}")
@@ -173,8 +174,8 @@ defmodule Polianka.Jcode.DaemonTest do
     assert pidfile_pid(run) != pid
   end
 
-  test "Daemon.ping answers :up on hello_ok then pong, :down without a socket", %{run: run} do
-    assert Daemon.ping(run, 200) == :down
+  test "Ping.run answers :up on hello_ok then pong, :down without a socket", %{run: run} do
+    assert Ping.run(run, 200) == :down
     {:ok, l} = :gen_tcp.listen(0, [:binary, ifaddr: {:local, Daemon.paths(run).api}, active: false, packet: :line])
     me = self()
     spawn_link(fn ->
@@ -188,7 +189,7 @@ defmodule Polianka.Jcode.DaemonTest do
       :gen_tcp.send(s, JSON.encode!(%{ev: "pong", reply_to: 2}) <> "\n")
       send(me, :served)
     end)
-    assert Daemon.ping(run, 2000) == :up
+    assert Ping.run(run, 2000) == :up
     assert_receive :served
     :gen_tcp.close(l)
   end
