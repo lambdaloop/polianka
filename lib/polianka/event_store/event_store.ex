@@ -344,8 +344,8 @@ defmodule Polianka.EventStore do
     @enforce_keys [:name, :path, :dir]
     defstruct [
       :name, :path, :dir, :segments_dir, :backups_dir, :blobs_dir, :stale_ms, :heartbeat_ms, :backup_hour, :backup_hours,
-      :deadline, :df, :boot, :host, :last_msg, :fenced_by, :db, :free_pct, :disk_task, :backup, :backup_day, :pool,
-      vsn: 3, segment_ms: 60_000, disk_ms: 60_000, starting: :wait, pool_size: 4, phase: :starting, pending: [],
+      :deadline, :df, :boot, :host, :last_msg, :fenced_by, :db, :free_pct, :disk_task, :backup, :backup_day,
+      :pool, vsn: 3, segment_ms: 60_000, disk_ms: 60_000, starting: :wait, pool_size: 4, phase: :starting, pending: [],
       fenced: false, stmts: %{}, queue: [], qn: 0, flush: false, seqs: %{}, mode: :ok, disk: :ok,
       seg: %{last: 0, task: nil, waiters: []}, backup_retry: 0
     ]

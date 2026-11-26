@@ -13,10 +13,13 @@ defmodule Polianka.Jobs do
 
   defmodule State do
     @moduledoc false
-    # vsn 2: struct (vsn 1 was a plain map; its older shapes lacked prints, live, reconciled_at, env, msg_seen, msg_sent, resolve, jsid)
+    # vsn 2: struct (vsn 1 was a plain map; its older shapes lacked prints, live, reconciled_at, env, msg_seen,
+    # msg_sent, resolve, jsid)
     @enforce_keys [:node, :jobs]
-    defstruct [:node, :home, :tmp, :emit, :on_rows, :now, :resolve, :jsid, :jobs, :live, resync_ms: 10_000, tail_ms: 5_000,
-               env: %{}, prints: %{}, reconciled_at: 0, msg_seen: %{}, msg_sent: MapSet.new()]
+    defstruct [
+      :node, :home, :tmp, :emit, :on_rows, :now, :resolve, :jsid, :jobs, :live,
+      resync_ms: 10_000, tail_ms: 5_000, env: %{}, prints: %{}, reconciled_at: 0, msg_seen: %{}, msg_sent: MapSet.new()
+    ]
   end
 
   @opts_schema [

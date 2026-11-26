@@ -23,11 +23,9 @@ defmodule Polianka.Actions.Ctx do
   end
 
   def safe(st, f) do
-    try do
-      f.()
-    catch
-      {:cmd_fail, code, msg} -> {{:error, code, msg}, st}
-    end
+    f.()
+  catch
+    {:cmd_fail, code, msg} -> {{:error, code, msg}, st}
   end
 
   def fail!(code, msg), do: throw({:cmd_fail, code, msg})
@@ -49,18 +47,23 @@ defmodule Polianka.Actions.Ctx do
   end
 
   def who(st, sid) do
-    cond do
-      sid != nil and sid == st.root_sid -> %{name: "manager", mode: "manager", manager: true}
-      true ->
-        case call(st, :who, [sid]) do
-          nil -> nil
-          m -> %{name: m[:name] || sid, mode: m[:mode], manager: m[:manager] == true}
-        end
-    end
+    sid
+    |> lookup_who(st)
     |> then(fn
       %{manager: true} = w -> %{w | mode: Decl.requester_mode(true, w.mode, nil)}
       w -> w
     end)
+  end
+
+  defp lookup_who(sid, st) do
+    if sid != nil and sid == st.root_sid do
+      %{name: "manager", mode: "manager", manager: true}
+    else
+      case call(st, :who, [sid]) do
+        nil -> nil
+        m -> %{name: m[:name] || sid, mode: m[:mode], manager: m[:manager] == true}
+      end
+    end
   end
 
   def emit(st, type, node, payload, takeaway), do: call(st, :emit, [type, node, payload, takeaway && trunc(takeaway, 200)])
@@ -69,13 +72,11 @@ defmodule Polianka.Actions.Ctx do
 
   # a failing dep never takes the runtime down (TS: try/catch around every side effect)
   def call(st, dep, args) do
-    try do
-      apply(Map.fetch!(st.deps, dep), args)
-    rescue
-      e -> Logger.warning("actions #{dep}: #{Exception.message(e)}"); nil
-    catch
-      :exit, r -> Logger.warning("actions #{dep}: exit #{inspect(r)}"); nil
-    end
+    apply(Map.fetch!(st.deps, dep), args)
+  rescue
+    e -> Logger.warning("actions #{dep}: #{Exception.message(e)}"); nil
+  catch
+    :exit, r -> Logger.warning("actions #{dep}: exit #{inspect(r)}"); nil
   end
 
   def append_log(nil, _), do: :ok

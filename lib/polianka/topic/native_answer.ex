@@ -193,13 +193,11 @@ defmodule Polianka.Topic.NativeAnswer do
     mod = get_in(ask, ["gate", "module"])
     folder = Effects.topic_folder(st)
 
-    cond do
-      Polianka.Root.Audit.audit(ask) != nil and is_binary(folder) ->
-        # git runs in a task after the command is recorded (start_audit); never inline here
-        {:ok, %{st | audit_next: {folder, ask, ans}}, cmd}
-
-      true ->
-        gate_module_answer(st, ask, ans, cmd, mod, folder)
+    if Polianka.Root.Audit.audit(ask) != nil and is_binary(folder) do
+      # git runs in a task after the command is recorded (start_audit); never inline here
+      {:ok, %{st | audit_next: {folder, ask, ans}}, cmd}
+    else
+      gate_module_answer(st, ask, ans, cmd, mod, folder)
     end
   end
 

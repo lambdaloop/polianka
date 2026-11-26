@@ -75,8 +75,7 @@ defmodule Mix.Tasks.Polianka.Gen do
 
     dropped_payloads =
       for(t <- drop.events, m = all_catalog(src)[t], m != nil, do: m["payload"])
-      |> Enum.reject(&MapSet.member?(kept_payloads, &1))
-      |> Enum.reject(&referenced?(&1, Map.drop(defs, [&1])))
+      |> Enum.reject(&(MapSet.member?(kept_payloads, &1) or referenced?(&1, Map.drop(defs, [&1]))))
 
     Map.drop(defs, dropped_payloads ++ Map.get(drop, :definitions, []))
   end

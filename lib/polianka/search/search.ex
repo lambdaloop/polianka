@@ -28,7 +28,10 @@ defmodule Polianka.Search do
   defmodule State do
     @moduledoc false
     @enforce_keys [:db, :path, :store, :backfill, :transcript_ms, :want_sub, :want_backfill]
-    defstruct [:db, :path, :store, :backfill, :transcript_ms, :want_sub, :want_backfill, task: nil, ttask: nil, subscribed: false]
+    defstruct [
+      :db, :path, :store, :backfill, :transcript_ms, :want_sub, :want_backfill,
+      task: nil, ttask: nil, subscribed: false
+    ]
   end
 
   require Logger

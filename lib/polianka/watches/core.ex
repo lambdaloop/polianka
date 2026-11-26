@@ -293,7 +293,7 @@ defmodule Polianka.Watches.Core do
     if every < min_every, do: bad.("every: at least #{min_every}s")
     s = Map.put(s, "every", every)
     s = Map.put(s, "timeout", min(parse_duration(s["timeout"], min(every, 120)), 600))
-    {Map.put(s, "max_runtime", parse_duration(s["max_runtime"], 14 * 86400)), every}
+    {Map.put(s, "max_runtime", parse_duration(s["max_runtime"], 14 * 86_400)), every}
   end
 
   defp check_regexes(s, bad) do

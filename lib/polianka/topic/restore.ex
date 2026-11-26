@@ -7,7 +7,7 @@ defmodule Polianka.Topic.Restore do
   require Logger
 
   alias Polianka.Commands.Shadow
-  alias Polianka.Topic.{Effects, Ingest, TableSync, Tables, Write}
+  alias Polianka.Topic.{Effects, Ingest, Tables, TableSync, Write}
 
   @checkpoint_every 200
 

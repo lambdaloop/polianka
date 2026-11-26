@@ -111,12 +111,14 @@ defmodule Polianka.EventStore.Ticks do
   defp probe(st), do: st
 
   defp space_probe_fits?(st) do
-    with :ok <- Sqlite3.execute(st.db, "BEGIN IMMEDIATE") do
-      r = Sqlite3.execute(st.db, "INSERT OR REPLACE INTO meta (k, v) VALUES ('space_probe', zeroblob(65536))")
-      Sqlite3.execute(st.db, "ROLLBACK")
-      r == :ok
-    else
-      _ -> false
+    case Sqlite3.execute(st.db, "BEGIN IMMEDIATE") do
+      :ok ->
+        r = Sqlite3.execute(st.db, "INSERT OR REPLACE INTO meta (k, v) VALUES ('space_probe', zeroblob(65536))")
+        Sqlite3.execute(st.db, "ROLLBACK")
+        r == :ok
+
+      _ ->
+        false
     end
   end
 end
