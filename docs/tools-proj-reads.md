@@ -21,4 +21,4 @@ Everything filtered by `ctx.topic` or `&1["topic"] == ctx.topic`: `hub_list`, `h
 `ledger_query`, `hub_access` and proposals/asks scans by session of the same topic, topic settings,
 `last_human`, `last_settled_at`.
 
-Pins: `test/core/tool_handler/cross_topic_pin_test.exs` (global handler) and `per_topic_test.exs` (per topic).
+Pins: `test/tools/hub/cross_topic_test.exs` (the global handler was deleted in step 05d, calls run per topic).

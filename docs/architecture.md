@@ -26,7 +26,7 @@ Polianka.Supervisor (rest_for_one 3/60)
 │ │ ├ EventStore            core.db single writer, lease, group commit, segments, backups
 │ │ ├ EventStore.BlobMirror blobs → backup fs every 10 min
 │ │ ├ EventStore.Watch      5 s probe; /health "wedged"
-│ │ ├ Core.Bus (rest_for_one 10/60): PubSub, ToolHandler, ExportView, Search, Capture
+│ │ ├ Core.Bus (rest_for_one 10/60): PubSub, ExportView, Search, Capture
 │ │ ├ EdgeLink.Core         single writer for edge events/commands, dedupe by (edge, seq)
 │ │ ├ Topics DynSup → Topic.Server per topic (projection, commands, ext /ws/ext conn or native routing)
 │ │ ├ Topic.Warmer          starts topic servers at boot (progress in /health)
@@ -79,7 +79,7 @@ Restart budgets keep crashes local: a session parks as `errored` after repeated 
 
 - **Definitions:** `lib/polianka/tools/defs.json` (roles manager, thread, builder, operator, studio).
 - **Edge-side tools** run in `Polianka.Tools`: hub_worktree/hub_git (`Tools.Worktree`, GitLock), hub_spec/hub_fix/hub_studio (`Tools.Files`), hub_watch, hub_action and hub_run_approved.
-- **Core-side tools** are serialized by `Core.ToolHandler` with an idempotency key per call: hub_post, hub_result, hub_ask, hub_spawn (Start cards via SpawnPlan/Starts), hub_send, contact_parent, hub_access_request, hub_session, hub_delegate, hub_list, hub_propose_roots and the ledger tools.
+- **Core-side tools** are run inside the topic server (`Polianka.Tools.Dispatch` -> `Topic.Server`, one writer per topic, `Polianka.Tools.Hub`) with an idempotency key per call: hub_post, hub_result, hub_ask, hub_spawn (Start cards via SpawnPlan/Starts), hub_send, contact_parent, hub_access_request, hub_session, hub_delegate, hub_list, hub_propose_roots and the ledger tools.
 - **Human gates:** hub_session complete and hub_delegate require that Lili's latest message asked for it (`last_human`, noted before the send).
 
 ## 6. Access (docs/approvals.md)

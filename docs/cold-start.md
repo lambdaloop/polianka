@@ -16,13 +16,13 @@ full-scan readers that compete with boot, which stands in for the contended live
 | after, checkpoint + 8 loaders | 39436 | 6970 | 7608 | 168119 |
 
 ## What changed
-- ToolHandler: each checkpoint row (header and every chunk) is read with its own retry,
+- ToolHandler (removed in step 05d, kept for history): each checkpoint row (header and every chunk) is read with its own retry,
   using exponential backoff (250 ms doubling up to 10 s) under a 10 min deadline.
   A transient error (timeout, `:starting`, down, locked) never falls back to a full rebuild.
   Only a truly invalid checkpoint (decode or hash failure) does. Past the deadline the
   process exits with `{:checkpoint_unreadable, reason}` and the supervisor retries.
   In the live logs, a checkpoint timeout led to a 48 s rebuild over 180K events. That path is now gone.
-- Warmer: one topic at a time. It waits until ToolHandler has replayed and boot has
+- Warmer: one topic at a time. It waits until `Core.Indexes` has rebuilt (`ready?/0`) and boot has
   settled. It orders topics most recent first, skips topics that demand already started,
   and before each start yields (up to 5 s) while on-demand starts are in flight or the
   store is slow. Demand starts (page, ext hello, command) never wait for the warmer.
