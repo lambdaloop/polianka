@@ -472,7 +472,8 @@ defmodule Polianka.Broker do
         st.emit.("broker.denied", %{id: id, session: rec["session"], topic: rec["topic"]})
         rec = Map.merge(rec, %{"state" => "denied", "result" => %{"exit" => nil, "output_tail" => "denied by Lili, not run", "ms" => nil}})
         st = put(st, rec)
-        for _ <- 1..(rec["waiters"] || 1), do: st.deliver.(rec["session"], Map.put(result(rec), :denied, true))
+        denied = Map.put(result(rec), :denied, true)
+        for _ <- 1..(rec["waiters"] || 1), do: st.deliver.(rec["session"], denied)
         {:reply, :ok, st}
 
       nil ->
