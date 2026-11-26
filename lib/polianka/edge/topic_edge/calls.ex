@@ -36,28 +36,27 @@ defmodule Polianka.Edge.TopicEdge.Calls do
   end
 
   # a synchronous rpc (model catalog, model / thinking switch) runs in the caller: the session to ask
-  defp do_call({:live_session, cmd}, _f, st) do
-    sid = sid(cmd)
-
-    reply =
-      case row(st, sid) do
-        nil ->
-          {:error, err("unknown session #{inspect(sid)}")}
-
-        # a model / thinking choice for a session not running is recorded for its next start
-        %{"status" => s} when s not in @live ->
-          if match?(%{"type" => t} when t in ["set_model", "set_thinking_level"], Roots.sync_rpc(cmd)),
-            do: :record,
-            else: {:error, err("session #{sid} is #{s}")}
-
-        _ ->
-          {:ok, sid, mod(st), row(st, sid)}
-      end
-
-    {:reply, reply, st}
-  end
+  defp do_call({:live_session, cmd}, _f, st), do: {:reply, live_session_reply(st, cmd), st}
 
   defp do_call(msg, f, st), do: do_call_2(msg, f, st)
+
+  defp live_session_reply(st, cmd) do
+    sid = sid(cmd)
+
+    case row(st, sid) do
+      nil ->
+        {:error, err("unknown session #{inspect(sid)}")}
+
+      # a model / thinking choice for a session not running is recorded for its next start
+      %{"status" => s} when s not in @live ->
+        if match?(%{"type" => t} when t in ["set_model", "set_thinking_level"], Roots.sync_rpc(cmd)),
+          do: :record,
+          else: {:error, err("session #{sid} is #{s}")}
+
+      _ ->
+        {:ok, sid, mod(st), row(st, sid)}
+    end
+  end
 
   # a switch the picker sent to a live session, once jcode accepted it: the session keeps the level it runs
   defp do_call_2({:stored_choice, sid, choice, origin}, _f, st) do
@@ -178,56 +177,61 @@ defmodule Polianka.Edge.TopicEdge.Calls do
       )
 
     case prev do
-      %{} = s ->
-        s =
-          Map.merge(s, %{"status" => "working", "status_detail" => "starting", "process" => spec["process"]})
-          |> Map.delete("stopped_at")
-
-        st = put(st, s)
-
-        publish(st, s, "session.status", %{
-          "status" => "working",
-          "status_detail" => "starting",
-          "process" => spec["process"]
-        })
-
-        {:reply, s["id"], st}
-
-      nil ->
-        topic = get_in(row(st, parent), ["topic"]) || spec["topic"]
-        id = "p_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
-
-        s = %{
-          "id" => id,
-          "kind" => "process",
-          "role" => "process",
-          "name" => spec["name"],
-          "mode" => spec["mode"],
-          "parent" => parent,
-          "topic" => topic,
-          "status" => "working",
-          "status_detail" => "starting",
-          "process" => spec["process"]
-        }
-
-        st = put(st, s)
-
-        publish(st, s, "session.spawned", %{
-          "session" => s,
-          "task_card_ref" => nil,
-          "task_excerpt" => nil,
-          "actor" => "human",
-          "via" => "treevee"
-        })
-
-        publish(st, s, "session.status", %{"status" => "working", "status_detail" => "starting"})
-        {:reply, id, st}
+      %{} = s -> reuse_process(st, s, spec)
+      nil -> new_process(st, spec, parent)
     end
   end
 
   defp do_call_3_2(msg, f, st), do: do_call_3_3(msg, f, st)
 
   defp do_call_3_3(msg, f, st), do: do_call_4(msg, f, st)
+
+  defp reuse_process(st, s, spec) do
+    s =
+      Map.merge(s, %{"status" => "working", "status_detail" => "starting", "process" => spec["process"]})
+      |> Map.delete("stopped_at")
+
+    st = put(st, s)
+
+    publish(st, s, "session.status", %{
+      "status" => "working",
+      "status_detail" => "starting",
+      "process" => spec["process"]
+    })
+
+    {:reply, s["id"], st}
+  end
+
+  defp new_process(st, spec, parent) do
+    topic = get_in(row(st, parent), ["topic"]) || spec["topic"]
+    id = "p_" <> Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+
+    s = %{
+      "id" => id,
+      "kind" => "process",
+      "role" => "process",
+      "name" => spec["name"],
+      "mode" => spec["mode"],
+      "parent" => parent,
+      "topic" => topic,
+      "status" => "working",
+      "status_detail" => "starting",
+      "process" => spec["process"]
+    }
+
+    st = put(st, s)
+
+    publish(st, s, "session.spawned", %{
+      "session" => s,
+      "task_card_ref" => nil,
+      "task_excerpt" => nil,
+      "actor" => "human",
+      "via" => "treevee"
+    })
+
+    publish(st, s, "session.status", %{"status" => "working", "status_detail" => "starting"})
+    {:reply, id, st}
+  end
 
   # C12 (TS children.ts processStatus)
   defp do_call_4({:process_status, sid, status, detail, proc}, _f, st) do
