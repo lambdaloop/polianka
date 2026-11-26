@@ -145,6 +145,41 @@ defmodule Polianka.Pi.Sync do
   defp now, do: DateTime.utc_now() |> DateTime.to_iso8601()
 
 
+  defp import_messages(o, pf, sync) do
+    leaf = pi_leaf(pf)
+
+    if leaf && leaf != sync["pi_leaf"] do
+      case branch_since(pf, sync["pi_leaf"]) do
+        nil ->
+          {0, nil, leaf}
+
+        entries ->
+          msgs = entries |> pi_delta_messages() |> Import.to_jcode_messages()
+          if msgs != [], do: append_to_jcode_session(o.home, o.sid, msgs)
+          {length(msgs), pi_model_pref(pf, sync["pi_leaf"]), leaf}
+      end
+    else
+      {0, nil, sync["pi_leaf"]}
+    end
+  end
+
+  defp sync_cost(o, pf, sync) do
+    pi_cost = pi_total_cost(pf)
+    base = num(sync["cost"])
+    delta = pi_cost - base
+
+    if abs(delta) > 1.0e-9 do
+      cf = Path.join(o.home, "polianka-cost.json")
+      saved = Import.read_json(cf) || %{}
+      by = saved["byModel"] || %{}
+      saved = saved |> Map.put("total", num(saved["total"]) + delta) |> Map.put("byModel", Map.put(by, "pi/earlier", num(by["pi/earlier"]) + delta))
+      Import.write_atomic(cf, JSON.encode!(saved))
+      pi_cost
+    else
+      base
+    end
+  end
+
   @doc """
   Copy what is new in the pi file since the last sync into the jcode session record, its cost into `polianka-cost.json`
   (byModel "pi/earlier"), and store a model/thinking change as identity `pending_model`. Options: home, sid, identity.
@@ -156,38 +191,8 @@ defmodule Polianka.Pi.Sync do
 
     if is_map(sync) and is_binary(sync["pi_file"]) and File.exists?(sync["pi_file"]) do
       pf = sync["pi_file"]
-      leaf = pi_leaf(pf)
-      pi_cost = pi_total_cost(pf)
-
-      {added, pending, new_leaf} =
-        if leaf && leaf != sync["pi_leaf"] do
-          case branch_since(pf, sync["pi_leaf"]) do
-            nil ->
-              {0, nil, leaf}
-
-            entries ->
-              msgs = entries |> pi_delta_messages() |> Import.to_jcode_messages()
-              if msgs != [], do: append_to_jcode_session(o.home, o.sid, msgs)
-              {length(msgs), pi_model_pref(pf, sync["pi_leaf"]), leaf}
-          end
-        else
-          {0, nil, sync["pi_leaf"]}
-        end
-
-      base = num(sync["cost"])
-      delta = pi_cost - base
-
-      base =
-        if abs(delta) > 1.0e-9 do
-          cf = Path.join(o.home, "polianka-cost.json")
-          saved = Import.read_json(cf) || %{}
-          by = saved["byModel"] || %{}
-          saved = saved |> Map.put("total", num(saved["total"]) + delta) |> Map.put("byModel", Map.put(by, "pi/earlier", num(by["pi/earlier"]) + delta))
-          Import.write_atomic(cf, JSON.encode!(saved))
-          pi_cost
-        else
-          base
-        end
+      {added, pending, new_leaf} = import_messages(o, pf, sync)
+      base = sync_cost(o, pf, sync)
 
       session = read_jcode_session(o.home, o.sid)
       next = %{"pi_file" => pf, "pi_leaf" => new_leaf, "jcode_msgs" => length(session.messages), "cost" => base}
