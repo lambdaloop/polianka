@@ -15,18 +15,31 @@ defmodule Polianka.Topic.TableSync do
   @full_every 100
 
   @doc "Fold `ev` into `st.proj` and commit the rows it changed. Returns the new projection."
-  def fold(st, ev) do
+  def fold(st, ev), do: fold(st, ev, true)
+
+  @doc "`finalize?: false` during a restore replay: rollups and topic_ingest wait for `finish_replay/2`."
+  def fold(st, ev, finalize?) do
     if Db.store?(st.proj) do
-      {proj, changes} = Changes.apply_with_changes(st.proj, ev)
+      {proj, changes} = Changes.apply_with_changes(st.proj, ev, finalize?)
       seq = max(st.seq, ev["seq"] || st.seq)
       commit(st.topic, proj, changes, seq)
-      if rem(seq, @full_every) == 0, do: full_parity(st.topic, proj)
+      if finalize? and rem(seq, @full_every) == 0, do: full_parity(st.topic, proj)
       if ev["type"] == "config.set", do: publish_config(st.topic, proj)
       Projection.clear_overlay(proj)
     else
       st.proj_mod.apply(st.proj, ev)
     end
   end
+
+  @doc "After a replay folded with `finalize?: false`: one full rollup/topic_ingest pass, committed at `seq`."
+  def finish_replay(%{tables: %Store{}} = proj, topic, seq) do
+    proj = Projection.finalize(proj)
+    rows = for {t, m} <- proj.tables.ov, {k, r} <- m, do: {t, k, if(r == :del, do: :delete, else: {:put, r})}
+    if rows != [], do: Tables.write(topic, rows, seq)
+    Projection.clear_overlay(proj)
+  end
+
+  def finish_replay(proj, _topic, _seq), do: proj
 
   @doc "Make the topic's config overrides (`config.set`) visible to `Polianka.Config.get(key, topic: t)`."
   def publish_config(topic, proj), do: Polianka.Config.put_topic(topic, Projection.config(proj))

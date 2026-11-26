@@ -56,7 +56,11 @@ defmodule Polianka.Topic.Restore do
   end
 
   defp replay_tables(st, seq) do
-    st = replay(st, seq) |> tap(&TableSync.publish_config(&1.topic, &1.proj))
+    from = st.seq
+    st = replay(st, seq)
+    # the rollups and topic_ingest were left for the end of the replay (see `fold/3`): one full pass now
+    st = if st.seq > from, do: %{st | proj: TableSync.finish_replay(st.proj, st.topic, st.seq)}, else: st
+    st = tap(st, &TableSync.publish_config(&1.topic, &1.proj))
     # the tables now are the projection at st.seq: readers may use them, pages reload
     Tables.ready(st.topic, st.seq)
     TableSync.announce_all(st.topic, st.seq)
@@ -130,17 +134,19 @@ defmodule Polianka.Topic.Restore do
         st
 
       _ ->
-        st = Enum.reduce(evs, st, &fold/2)
+        st = Enum.reduce(evs, st, &fold(&1, &2, false))
         replay(st, st.seq)
     end
   end
 
-  def fold(ev, st) do
+  def fold(ev, st), do: fold(ev, st, true)
+
+  defp fold(ev, st, finalize?) do
     Polianka.Core.Indexes.note(st.topic, [ev])
 
     st = %{
       st
-      | proj: TableSync.fold(st, ev),
+      | proj: TableSync.fold(st, ev, finalize?),
         seq: max(st.seq, ev["seq"] || st.seq),
         commands: fold_command(st.commands, ev)
     }
