@@ -5,12 +5,23 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   """
 
   alias Polianka.Access.Judge
-  alias Polianka.Access.Policy
   alias Polianka.Projection.Db
+  alias Polianka.Tools.Hub.AccessDelta
   alias Polianka.Tools.Hub.Lookup
   require Logger
   import Polianka.Tools.Hub.Common
   import Polianka.Tools.Hub.EdgeIo
+
+  import Polianka.Tools.Hub.AccessDelta,
+    only: [
+      access_add: 1,
+      add_lines: 2,
+      broad_write?: 1,
+      merge_add: 2,
+      topic_access_titles: 1,
+      unknown_access_keys: 1,
+      unknown_routes: 1
+    ]
 
   @request_options [
     %{"id" => "allow", "label" => "Allow", "description" => "added; applies at the session's next tool call"},
@@ -37,11 +48,6 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   ]
 
   @noop_table :polianka_access_noops
-
-  @access_keys ~w(write data_write commit network jobs job_hosts)
-
-  @wrapper_keys ~w(access add why meanwhile session node intent reason)
-
   @doc false
   def hub_access_request(a, ctx) do
     me = Lookup.get(ctx, "sessions", ctx.session)
@@ -124,13 +130,7 @@ defmodule Polianka.Tools.Hub.AccessRequests do
   @doc false
   def hub_propose_roots(a, ctx) do
     why = ledger_why(a["why"])
-
-    raw =
-      List.wrap(a["paths"] || a["roots"])
-      |> Enum.filter(&is_binary/1)
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-
+    raw = root_paths(a)
     checked = Enum.map(raw, &{&1, Polianka.ProjectRoots.validate(&1)})
     bad = for {p, {:error, e}} <- checked, do: "#{p}: #{e}"
     {have, _} = topic_roots(ctx)
@@ -153,46 +153,61 @@ defmodule Polianka.Tools.Hub.AccessRequests do
         {:error, "hub_propose_roots: why: one line on why the topic needs these roots"}
 
       true ->
-        id = oid(ctx, "a")
-
-        access = %{
-          "op" => "project_roots",
-          "session" => ctx.session,
-          "paths" => paths,
-          "lines" => paths,
-          "current" => have,
-          "why" => why
-        }
-
-        list = Enum.map_join(paths, "\n", &("- `" <> &1 <> "`"))
-
-        ask = %{
-          "id" => id,
-          "node" => ctx.session,
-          "session" => ctx.session,
-          "status" => "open",
-          "created_at" => ctx.ts,
-          "kind" => "question",
-          "takeaway" =>
-            "Approve #{length(paths)} project root#{if length(paths) == 1, do: "", else: "s"}: #{Enum.map_join(paths, ", ", &Path.basename/1)}",
-          "body" =>
-            "The manager proposes these project roots:\n\n#{list}\n\nWhy: #{why}" <>
-              if(have == [], do: "", else: "\n\nAlready approved: #{Enum.join(have, ", ")}"),
-          "options" => @roots_options,
-          "blocking" => false,
-          "meanwhile" => "carries on without them",
-          "allow_free_text" => false,
-          "irreversible_class" => "access",
-          "auto_assume" => false,
-          "access" => access
-        }
-
-        ok(
-          [ev(ctx, 0, "ask.created", ask, ask["takeaway"])],
-          "Project roots card #{id} is with Lili (only she decides). Carry on; her answer arrives as a message.",
-          %{"ask" => id, "paths" => paths}
-        )
+        roots_card(ctx, paths, have, why)
     end
+  end
+
+  defp root_paths(a) do
+    List.wrap(a["paths"] || a["roots"])
+    |> Enum.filter(&is_binary/1)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  defp roots_card(ctx, paths, have, why) do
+    id = oid(ctx, "a")
+
+    access = %{
+      "op" => "project_roots",
+      "session" => ctx.session,
+      "paths" => paths,
+      "lines" => paths,
+      "current" => have,
+      "why" => why
+    }
+
+    ask = roots_ask(ctx, id, {paths, have}, why, access)
+
+    ok(
+      [ev(ctx, 0, "ask.created", ask, ask["takeaway"])],
+      "Project roots card #{id} is with Lili (only she decides). Carry on; her answer arrives as a message.",
+      %{"ask" => id, "paths" => paths}
+    )
+  end
+
+  defp roots_ask(ctx, id, {paths, have}, why, access) do
+    list = Enum.map_join(paths, "\n", &("- `" <> &1 <> "`"))
+
+    %{
+      "id" => id,
+      "node" => ctx.session,
+      "session" => ctx.session,
+      "status" => "open",
+      "created_at" => ctx.ts,
+      "kind" => "question",
+      "takeaway" =>
+        "Approve #{length(paths)} project root#{if length(paths) == 1, do: "", else: "s"}: #{Enum.map_join(paths, ", ", &Path.basename/1)}",
+      "body" =>
+        "The manager proposes these project roots:\n\n#{list}\n\nWhy: #{why}" <>
+          if(have == [], do: "", else: "\n\nAlready approved: #{Enum.join(have, ", ")}"),
+      "options" => @roots_options,
+      "blocking" => false,
+      "meanwhile" => "carries on without them",
+      "allow_free_text" => false,
+      "irreversible_class" => "access",
+      "auto_assume" => false,
+      "access" => access
+    }
   end
 
   @doc false
@@ -202,36 +217,42 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     raw = if is_map(a["add"]), do: a["add"], else: %{}
     wants_read = Map.has_key?(raw, "read") or Map.has_key?(a, "read")
     a2 = a |> Map.delete("read") |> Map.update("add", %{}, &if(is_map(&1), do: Map.delete(&1, "read"), else: &1))
-    cur = topic_access_now(ctx)
 
-    open =
-      Db.first(
-        ctx.proj,
-        "asks",
-        &(&1["status"] == "open" and &1["access"]["op"] == "topic_grant" and &1["session"] == ctx.session)
-      )
+    case topic_request_error(ctx, {a2, raw}, why, add) do
+      nil -> topic_request_decide(a, ctx, add, wants_read, why)
+      msg -> {:error, msg}
+    end
+  end
 
+  # the error a topic access request is refused with, or nil when it is well formed
+  defp topic_request_error(ctx, {a2, raw}, why, add) do
     cond do
       not root?(ctx) ->
-        {:error,
-         "hub_request_topic_access: the topic manager's tool (a session asks for itself with hub_access_request)"}
+        "hub_request_topic_access: the topic manager's tool (a session asks for itself with hub_access_request)"
 
       Enum.any?(~w(upload publish data_delete), &Map.has_key?(raw, &1)) ->
-        {:error,
-         "hub_request_topic_access: upload / publish / data_delete are not topic access: they stay one card per action (a session runs them through hub_run_approved, class upload, publish or data_delete)"}
+        "hub_request_topic_access: upload / publish / data_delete are not topic access: they stay one card per action (a session runs them through hub_run_approved, class upload, publish or data_delete)"
 
       (unknown = unknown_access_keys(a2)) != [] ->
-        {:error,
-         "hub_request_topic_access: #{Enum.join(unknown, ", ")} cannot be granted as topic access, nothing was requested. " <>
-           "Expressible: write, data_write, commit, network, jobs, job_hosts. " <> unknown_routes(unknown)}
+        "hub_request_topic_access: #{Enum.join(unknown, ", ")} cannot be granted as topic access, nothing was requested. " <>
+          "Expressible: write, data_write, commit, network, jobs, job_hosts. " <> unknown_routes(unknown)
 
       why == "" ->
-        {:error, "hub_request_topic_access: why: one line on why the topic needs it"}
+        "hub_request_topic_access: why: one line on why the topic needs it"
 
       (rel = Enum.reject(add["write"] ++ add["data_write"], &String.starts_with?(&1, ["/", "~/"]))) != [] ->
-        {:error,
-         "hub_request_topic_access: write paths must be absolute (every session has its own folder): #{Enum.join(rel, ", ")}"}
+        "hub_request_topic_access: write paths must be absolute (every session has its own folder): #{Enum.join(rel, ", ")}"
 
+      true ->
+        nil
+    end
+  end
+
+  defp topic_request_decide(a, ctx, add, wants_read, why) do
+    cur = topic_access_now(ctx)
+    open = open_topic_grant(ctx)
+
+    cond do
       add_lines(%{}, add) == [] and wants_read ->
         ok(
           [],
@@ -257,45 +278,21 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     end
   end
 
+  defp open_topic_grant(ctx) do
+    Db.first(
+      ctx.proj,
+      "asks",
+      &(&1["status"] == "open" and &1["access"]["op"] == "topic_grant" and &1["session"] == ctx.session)
+    )
+  end
+
   defp topic_card(a, ctx, cur, add, open, why) do
     # a wider ask replaces the open one: Lili sees one card with everything
     prior = if open, do: open["access"]["proposed"] || %{}, else: %{}
     proposed = merge_add(prior, add)
     lines = add_lines(cur, proposed)
     id = oid(ctx, "a")
-
-    access = %{
-      "op" => "topic_grant",
-      "session" => ctx.session,
-      "topic" => ctx.topic,
-      "proposed" => proposed,
-      "lines" => lines,
-      "lines_add" => lines,
-      "current" => cur,
-      "why" => why
-    }
-
-    list = Enum.map_join(lines, "\n", &("- " <> &1))
-
-    ask = %{
-      "id" => id,
-      "node" => ctx.session,
-      "session" => ctx.session,
-      "status" => "open",
-      "created_at" => ctx.ts,
-      "kind" => "question",
-      "takeaway" => "Allow topic-wide access: #{Enum.join(topic_access_titles(proposed), ", ")}",
-      "body" =>
-        "The manager asks for this access as its allowance: it may approve session requests inside it (kept until you revoke it in Access). Sessions get nothing automatically.\n\n#{list}\n\nWhy: #{why}\n\n" <>
-          "Upload, publish and data_delete stay one card per action either way.",
-      "options" => @topic_grant_options,
-      "blocking" => false,
-      "meanwhile" => a["meanwhile"] || "carries on without it",
-      "allow_free_text" => false,
-      "irreversible_class" => "access",
-      "auto_assume" => false,
-      "access" => access
-    }
+    ask = topic_ask(ctx, id, a["meanwhile"], {proposed, lines}, topic_grant_access(ctx, proposed, lines, cur, why))
 
     cancel =
       if open,
@@ -307,6 +304,43 @@ defmodule Polianka.Tools.Hub.AccessRequests do
       "Topic access card #{id} is with Lili (#{Enum.join(lines, "; ")}). One approval covers every session of the topic, jobs included. Carry on; her answer arrives as a message.",
       %{"ask" => id, "lines" => lines}
     )
+  end
+
+  defp topic_grant_access(ctx, proposed, lines, cur, why) do
+    %{
+      "op" => "topic_grant",
+      "session" => ctx.session,
+      "topic" => ctx.topic,
+      "proposed" => proposed,
+      "lines" => lines,
+      "lines_add" => lines,
+      "current" => cur,
+      "why" => why
+    }
+  end
+
+  defp topic_ask(ctx, id, meanwhile, {proposed, lines}, access) do
+    list = Enum.map_join(lines, "\n", &("- " <> &1))
+
+    %{
+      "id" => id,
+      "node" => ctx.session,
+      "session" => ctx.session,
+      "status" => "open",
+      "created_at" => ctx.ts,
+      "kind" => "question",
+      "takeaway" => "Allow topic-wide access: #{Enum.join(topic_access_titles(proposed), ", ")}",
+      "body" =>
+        "The manager asks for this access as its allowance: it may approve session requests inside it (kept until you revoke it in Access). Sessions get nothing automatically.\n\n#{list}\n\nWhy: #{access["why"]}\n\n" <>
+          "Upload, publish and data_delete stay one card per action either way.",
+      "options" => @topic_grant_options,
+      "blocking" => false,
+      "meanwhile" => meanwhile || "carries on without it",
+      "allow_free_text" => false,
+      "irreversible_class" => "access",
+      "auto_assume" => false,
+      "access" => access
+    }
   end
 
   # hub_access: the one enforced access record, read-only (the same data the prompt line, the
@@ -354,131 +388,122 @@ defmodule Polianka.Tools.Hub.AccessRequests do
            [ev(ctx, 2, "ask.cancelled", %{"ask" => open["id"], "reason" => "merged_into_new_request"})]},
         else: {add, []}
 
-    next = merge_access(cur, base_add)
-    lines = add_lines(cur, base_add)
-    id = oid(ctx, "a")
-    meanwhile = if is_binary(meanwhile) and String.trim(meanwhile) != "", do: String.trim(meanwhile)
-
-    access = %{
-      "op" => "request",
-      "session" => ctx.session,
-      "session_name" => name,
-      "mode" => me["mode"],
-      "role" => me["role"],
-      "model" => me["model"],
-      "thinking" => me["thinking"],
-      "task" => me["title"],
-      "proposed" => next,
-      "current" => cur,
-      "lines" => lines,
-      "add" => base_add,
-      "why" => why,
-      "lines_add" => lines,
-      "widened" => true,
-      "meanwhile" => meanwhile
+    r = %{
+      ctx: ctx,
+      id: oid(ctx, "a"),
+      name: name,
+      cur: cur,
+      why: why,
+      add: base_add,
+      next: merge_access(cur, base_add),
+      lines: add_lines(cur, base_add),
+      meanwhile: if(is_binary(meanwhile) and String.trim(meanwhile) != "", do: String.trim(meanwhile))
     }
 
-    access = if route, do: Map.put(access, "route", route), else: access
+    ask = request_ask(r, request_access(r, me, route))
 
-    ask = %{
-      "id" => id,
-      "node" => ctx.session,
-      "session" => ctx.session,
-      "status" => "open",
-      "created_at" => ctx.ts,
-      "kind" => "question",
-      "takeaway" => "#{name} asks for more access: #{Enum.join(lines, ", ")}",
-      "body" =>
-        "**#{name}** asks for: #{Enum.join(lines, " · ")}\n\nWhy: #{why}\n\nNow: #{Polianka.Root.Access.access_line(cur)}",
-      "options" => @request_options,
-      "blocking" => meanwhile == nil,
-      "meanwhile" => meanwhile || "nothing else: waiting for this",
-      "allow_free_text" => false,
-      "irreversible_class" => "access",
-      "auto_assume" => false,
-      "access" => access
-    }
-
-    prop = %{
-      "node" => ctx.session,
-      "session" => ctx.session,
-      "op" => "request",
-      "ask" => id,
-      "access" => next,
-      "current" => cur,
-      "add" => base_add,
-      "why" => why,
-      "by" => "agent"
-    }
-
-    evs =
-      [
-        ev(ctx, 0, "ask.created", ask, ask["takeaway"]),
-        ev(ctx, 1, "session.access_proposed", prop, "#{name} asks for access: #{Enum.join(lines, ", ")}")
-      ] ++ cancel
-
-    who =
-      if route,
-        do: "is with your manager (it fits Lili's topic access; she sees one muted line)",
-        else: "is with Lili (only she decides)"
-
-    text =
-      if meanwhile,
-        do: "Access request #{id} #{who}. Continue with: #{meanwhile}. Her answer arrives as a message.",
-        else:
-          "Access request #{id} #{who}. End your turn now; the answer arrives as a message (if allowed, after a restart with the new access)."
-
-    ok(evs, text, %{
-      "ask" => id,
-      "lines" => lines,
-      "proposed" => next,
+    ok(request_events(r, ask) ++ cancel, request_text(r.id, route, r.meanwhile), %{
+      "ask" => r.id,
+      "lines" => r.lines,
+      "proposed" => r.next,
       "merged" => open && open["id"],
       "ask_record" => ask
     })
   end
 
+  defp request_events(r, ask) do
+    [
+      ev(r.ctx, 0, "ask.created", ask, ask["takeaway"]),
+      ev(
+        r.ctx,
+        1,
+        "session.access_proposed",
+        request_proposed(r),
+        "#{r.name} asks for access: #{Enum.join(r.lines, ", ")}"
+      )
+    ]
+  end
+
+  defp request_access(r, me, route) do
+    access = %{
+      "op" => "request",
+      "session" => r.ctx.session,
+      "session_name" => r.name,
+      "mode" => me["mode"],
+      "role" => me["role"],
+      "model" => me["model"],
+      "thinking" => me["thinking"],
+      "task" => me["title"],
+      "proposed" => r.next,
+      "current" => r.cur,
+      "lines" => r.lines,
+      "add" => r.add,
+      "why" => r.why,
+      "lines_add" => r.lines,
+      "widened" => true,
+      "meanwhile" => r.meanwhile
+    }
+
+    if route, do: Map.put(access, "route", route), else: access
+  end
+
+  defp request_ask(r, access) do
+    %{
+      "id" => r.id,
+      "node" => r.ctx.session,
+      "session" => r.ctx.session,
+      "status" => "open",
+      "created_at" => r.ctx.ts,
+      "kind" => "question",
+      "takeaway" => "#{r.name} asks for more access: #{Enum.join(r.lines, ", ")}",
+      "body" =>
+        "**#{r.name}** asks for: #{Enum.join(r.lines, " · ")}\n\nWhy: #{r.why}\n\nNow: #{Polianka.Root.Access.access_line(r.cur)}",
+      "options" => @request_options,
+      "blocking" => r.meanwhile == nil,
+      "meanwhile" => r.meanwhile || "nothing else: waiting for this",
+      "allow_free_text" => false,
+      "irreversible_class" => "access",
+      "auto_assume" => false,
+      "access" => access
+    }
+  end
+
+  defp request_proposed(r) do
+    %{
+      "node" => r.ctx.session,
+      "session" => r.ctx.session,
+      "op" => "request",
+      "ask" => r.id,
+      "access" => r.next,
+      "current" => r.cur,
+      "add" => r.add,
+      "why" => r.why,
+      "by" => "agent"
+    }
+  end
+
+  defp request_text(id, route, meanwhile) do
+    who =
+      if route,
+        do: "is with your manager (it fits Lili's topic access; she sees one muted line)",
+        else: "is with Lili (only she decides)"
+
+    if meanwhile,
+      do: "Access request #{id} #{who}. Continue with: #{meanwhile}. Her answer arrives as a message.",
+      else:
+        "Access request #{id} #{who}. End your turn now; the answer arrives as a message (if allowed, after a restart with the new access)."
+  end
+
   defp granted_request(ctx, name, rec, add, cwd, why) do
     line = Polianka.Access.line(rec)
     lines = Judge.explain(rec, add, cwd)
-
-    what =
-      cond do
-        truthy?(add["commit"]) -> "commits"
-        Enum.any?(~w(write data_write), &match?([_ | _], add[&1])) -> "these writes"
-        true -> nil
-      end
-
+    what = granted_what(add)
     covered = "Already allowed, nothing to request: " <> Enum.join(lines, "; ") <> ". Your enforced access: #{line}."
 
     if what == nil do
       ok([], covered, %{"noop" => true, "covered" => lines})
     else
-      key = {Polianka.Projection.version(ctx.proj, ctx.topic), ctx.session, :erlang.phash2(add)}
-      again = noop_seen?(key)
-      root = Db.get(ctx.proj, "topics", ctx.topic)["root_session"]
-
-      if again do
-        _ =
-          edge_cmd(ctx, ctx.session, "noopstop:" <> ctx.key, %{
-            "op" => "pause",
-            "session" => ctx.session,
-            "topic" => ctx.topic,
-            "reason" => "repeated a request for access it already has (sandbox bug)"
-          })
-      else
-        Logger.warning("access request for granted #{what} by #{name}: #{why} (likely a sandbox bug)")
-
-        if is_binary(root) and root != ctx.session,
-          do:
-            deliver(
-              %{ctx | key: ctx.key <> "noop"},
-              root,
-              "follow_up",
-              "[polianka] #{name} asked for #{what}, which its enforced access already allows (#{line}): the sandbox blocked it, a polianka bug (why: \"#{trunc(why, 200)}\"). Tell Lili."
-            )
-
-        mark_noop(key)
-      end
+      again = report_noop_bug(ctx, name, add, {what, line}, why)
 
       ok(
         [],
@@ -488,6 +513,53 @@ defmodule Polianka.Tools.Hub.AccessRequests do
         %{"noop" => true, "covered" => lines, "sandbox_bug" => true, "repeated" => again, "terminate" => again}
       )
     end
+  end
+
+  defp granted_what(add) do
+    cond do
+      truthy?(add["commit"]) -> "commits"
+      Enum.any?(~w(write data_write), &match?([_ | _], add[&1])) -> "these writes"
+      true -> nil
+    end
+  end
+
+  # a repeat pauses the session; the first time tells the manager. Returns whether it was a repeat.
+  defp report_noop_bug(ctx, name, add, {what, line}, why) do
+    key = {Polianka.Projection.version(ctx.proj, ctx.topic), ctx.session, :erlang.phash2(add)}
+    again = noop_seen?(key)
+
+    if again do
+      pause_repeat(ctx)
+    else
+      Logger.warning("access request for granted #{what} by #{name}: #{why} (likely a sandbox bug)")
+      tell_manager_noop_bug(ctx, name, {what, line}, why)
+      mark_noop(key)
+    end
+
+    again
+  end
+
+  defp pause_repeat(ctx) do
+    _ =
+      edge_cmd(ctx, ctx.session, "noopstop:" <> ctx.key, %{
+        "op" => "pause",
+        "session" => ctx.session,
+        "topic" => ctx.topic,
+        "reason" => "repeated a request for access it already has (sandbox bug)"
+      })
+  end
+
+  defp tell_manager_noop_bug(ctx, name, {what, line}, why) do
+    root = Db.get(ctx.proj, "topics", ctx.topic)["root_session"]
+
+    if is_binary(root) and root != ctx.session,
+      do:
+        deliver(
+          %{ctx | key: ctx.key <> "noop"},
+          root,
+          "follow_up",
+          "[polianka] #{name} asked for #{what}, which its enforced access already allows (#{line}): the sandbox blocked it, a polianka bug (why: \"#{trunc(why, 200)}\"). Tell Lili."
+        )
   end
 
   # Read-only: the marker is written after the delivery (mark_noop), so a build re-run after an io
@@ -532,102 +604,12 @@ defmodule Polianka.Tools.Hub.AccessRequests do
     topic != %{} and not broad_write?(full) and Judge.covered?(Judge.missing(rec, full, cwd, cur))
   end
 
-  # "/", "/**", "~", "*" and the like: never granted to a session through the manager
-  defp broad_write?(add) do
-    (List.wrap(add["write"]) ++ List.wrap(add["data_write"]))
-    |> Enum.any?(&(String.trim_trailing(to_string(&1), "/") in ["", "*", "**", "/*", "/**", "~", "~/*", "~/**"]))
-  end
-
-  defp topic_access_titles(p) do
-    Enum.map(p["write"] || [], &("write " <> Path.basename(String.trim_trailing(&1, "/**")))) ++
-      Enum.map(p["data_write"] || [], &("data " <> Path.basename(String.trim_trailing(&1, "/**")))) ++
-      if(p["commit"] == true, do: ["commit"], else: []) ++
-      if(p["network"], do: ["network #{p["network"]}"], else: []) ++
-      if(p["jobs"] == true or (p["job_hosts"] || []) != [], do: ["jobs"], else: [])
-  end
-
-  defp access_add(a) do
-    src = Enum.reduce(["access", "add"], a, fn k, acc -> if is_map(a[k]), do: Map.merge(acc, a[k]), else: acc end)
-
-    net =
-      case src["network"] do
-        n when is_binary(n) -> n
-        %{} -> "on"
-        _ -> nil
-      end
-
-    %{
-      "write" => strs(src["write"]),
-      "data_write" => strs(src["data_write"]),
-      "job_hosts" => strs(src["job_hosts"]),
-      "commit" => src["commit"] == true,
-      "jobs" => src["jobs"] == true,
-      "network" => if(Policy.level?(net), do: net)
-    }
-  end
-
-  # keys a request names that no sandbox dimension expresses (delete, ssh, a path to unmask...):
-  # silently dropping them made the request look covered ("Already allowed", access-v2-fix shape 6)
-  defp unknown_access_keys(a) do
-    flat = for {k, _} <- a, k not in @wrapper_keys, do: k
-    nested = for k <- ["access", "add"], is_map(a[k]), {kk, _} <- a[k], do: kk
-    Enum.uniq(flat ++ nested) -- @access_keys
-  end
-
-  defp unknown_routes(keys) do
-    hints = [
-      {~w(delete rm data_delete), "Deleting files: hub_run_approved with class data_delete."},
-      {~w(ssh bjobs bsub cluster lsf),
-       "Cluster jobs and ssh: hub_run_approved with class jobs (the allowlisted jobs route); ~/.ssh stays masked in the sandbox."},
-      {~w(upload publish push), "Push/upload: hub_run_approved with class publish or upload."}
-    ]
-
-    t =
-      for {ks, h} <- hints, Enum.any?(keys, fn k -> Enum.any?(ks, &String.contains?(String.downcase(k), &1)) end), do: h
-
-    Enum.join(if(t == [], do: ["Ask Lili in a hub_ask if you need it."], else: t), " ")
-  end
-
   defp current_access(me) do
     base = Polianka.Root.Access.template_for(me["mode"], me["role"])
     if is_map(me["access"]), do: Map.merge(base, me["access"]), else: base
   end
 
-  defp merge_add(x, y) do
-    %{
-      "write" => Enum.uniq((x["write"] || []) ++ (y["write"] || [])),
-      "data_write" => Enum.uniq((x["data_write"] || []) ++ (y["data_write"] || [])),
-      "job_hosts" => Enum.uniq((x["job_hosts"] || []) ++ (y["job_hosts"] || [])),
-      "commit" => x["commit"] == true or y["commit"] == true,
-      "jobs" => x["jobs"] == true or y["jobs"] == true,
-      "network" => wider(x["network"], y["network"])
-    }
-  end
-
-  defp wider(a, b), do: Policy.wider(a, b)
-
-  @doc "The access after adding `add` to `cur` (lists union, flags OR, the wider network)."
-  def merge_access(cur, add) do
-    cur
-    |> Map.put("write", Enum.uniq((cur["write"] || []) ++ (add["write"] || [])))
-    |> Map.put("data_write", Enum.uniq((cur["data_write"] || []) ++ (add["data_write"] || [])))
-    |> Map.put("job_hosts", Enum.uniq((cur["job_hosts"] || []) ++ (add["job_hosts"] || [])))
-    |> Map.put("commit", cur["commit"] == true or add["commit"] == true)
-    |> Map.put("jobs", cur["jobs"] == true or add["jobs"] == true or (add["job_hosts"] || []) != [])
-    |> Map.put("network", wider(cur["network"], add["network"]))
-  end
-
-  defp add_lines(cur, add) do
-    Enum.map((add["write"] || []) -- (cur["write"] || []), &"+ writes #{&1}") ++
-      Enum.map((add["data_write"] || []) -- (cur["data_write"] || []), &"+ data #{&1}") ++
-      if(add["commit"] == true and cur["commit"] != true, do: ["+ commits"], else: []) ++
-      if(add["network"] && wider(cur["network"], add["network"]) != cur["network"],
-        do: ["+ network: #{add["network"]}"],
-        else: []
-      ) ++
-      if(add["jobs"] == true and cur["jobs"] != true, do: ["+ jobs"], else: []) ++
-      Enum.map((add["job_hosts"] || []) -- (cur["job_hosts"] || []), &"+ job host #{&1}")
-  end
+  defdelegate merge_access(cur, add), to: AccessDelta
 
   @doc """
   Lili answered an access request card (accessrt.ts onAnswer). Returns the texts as TS:
@@ -720,84 +702,78 @@ defmodule Polianka.Tools.Hub.AccessRequests do
            access_card(ctx, me, name, cur, add, open, why, "continue: allowed by the project root") do
       by = Polianka.ProjectRoots.auto_by()
       {rec, det} = Map.pop(det, "ask_record")
-      # the ask record routes the answer to the edge's access handler (Root.Server → access_request_answered);
-      # without it the edge took the allow for a plain answer and never set the access
-      cmd = %{
-        "op" => "answer_ask",
-        "session" => ctx.session,
-        "topic" => ctx.topic,
-        "ask" => id,
-        "option" => "allow",
-        "args" => %{"actor" => by, "via" => "project_root", "ask_record" => rec}
-      }
 
-      case edge_cmd(ctx, ctx.session, "auto:" <> ctx.key, cmd) do
-        {:ok, how} ->
-          p = %{
-            "ask" => id,
-            "option" => "allow",
-            "session" => ctx.session,
-            "session_name" => name,
-            "class" => "access",
-            "kind" => "request",
-            "summary" => "#{name}'s access request",
-            "actor" => by,
-            "by" => by,
-            "bounds" => bounds,
-            "what" => "approved",
-            "undo" => %{
-              "op" => "set_access",
-              "args" => %{"node" => ctx.session, "access" => cur},
-              "label" => "Undo: restore the previous access"
-            }
-          }
-
-          n = length(evs)
-
-          evs =
-            evs ++
-              [
-                on(
-                  ev(
-                    ctx,
-                    n,
-                    "approval.delegated",
-                    p,
-                    String.slice("auto (project root) allowed #{name}: #{Enum.join(det["lines"], ", ")}", 0, 120)
-                  ),
-                  ctx.session
-                )
-              ]
-
-          evs =
-            if how == :recorded,
-              do:
-                evs ++
-                  [
-                    on(
-                      ev(ctx, n + 1, "ask.answered", %{
-                        "ask" => id,
-                        "answer" => %{"option" => "allow"},
-                        "actor" => by,
-                        "via" => "project_root"
-                      }),
-                      ctx.session
-                    )
-                  ],
-              else: evs
-
-          ok(
-            evs,
-            "Allowed at once (#{bounds}): #{Enum.join(det["lines"], ", ")}. Your session restarts with it at your next tool call; continue, then re-run what was blocked.",
-            Map.merge(det, %{"auto" => by})
-          )
-
-        {:error, _} ->
-          nil
+      case edge_cmd(ctx, ctx.session, "auto:" <> ctx.key, auto_answer_cmd(ctx, id, by, rec)) do
+        {:ok, how} -> auto_allowed(ctx, {name, cur}, {evs, det, id}, {by, bounds, how})
+        {:error, _} -> nil
       end
     else
       _ -> nil
     end
+  end
+
+  # the ask record routes the answer to the edge's access handler (Root.Server → access_request_answered);
+  # without it the edge took the allow for a plain answer and never set the access
+  defp auto_answer_cmd(ctx, id, by, rec) do
+    %{
+      "op" => "answer_ask",
+      "session" => ctx.session,
+      "topic" => ctx.topic,
+      "ask" => id,
+      "option" => "allow",
+      "args" => %{"actor" => by, "via" => "project_root", "ask_record" => rec}
+    }
+  end
+
+  defp auto_allowed(ctx, {name, cur}, {evs, det, id}, {by, bounds, how}) do
+    p = auto_approval(ctx, {name, cur}, id, by, bounds)
+    n = length(evs)
+    title = String.slice("auto (project root) allowed #{name}: #{Enum.join(det["lines"], ", ")}", 0, 120)
+    evs = evs ++ [on(ev(ctx, n, "approval.delegated", p, title), ctx.session)]
+
+    evs =
+      if how == :recorded,
+        do:
+          evs ++
+            [
+              on(
+                ev(ctx, n + 1, "ask.answered", %{
+                  "ask" => id,
+                  "answer" => %{"option" => "allow"},
+                  "actor" => by,
+                  "via" => "project_root"
+                }),
+                ctx.session
+              )
+            ],
+        else: evs
+
+    ok(
+      evs,
+      "Allowed at once (#{bounds}): #{Enum.join(det["lines"], ", ")}. Your session restarts with it at your next tool call; continue, then re-run what was blocked.",
+      Map.merge(det, %{"auto" => by})
+    )
+  end
+
+  defp auto_approval(ctx, {name, cur}, id, by, bounds) do
+    %{
+      "ask" => id,
+      "option" => "allow",
+      "session" => ctx.session,
+      "session_name" => name,
+      "class" => "access",
+      "kind" => "request",
+      "summary" => "#{name}'s access request",
+      "actor" => by,
+      "by" => by,
+      "bounds" => bounds,
+      "what" => "approved",
+      "undo" => %{
+        "op" => "set_access",
+        "args" => %{"node" => ctx.session, "access" => cur},
+        "label" => "Undo: restore the previous access"
+      }
+    }
   end
 
   # the topic's approved project roots (Lili's settings entries) and its folder for relative globs

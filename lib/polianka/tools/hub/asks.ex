@@ -112,40 +112,25 @@ defmodule Polianka.Tools.Hub.Asks do
 
   # TS asks.ts validateAsk/normalizeQuestions: every failed rule at once, so the agent fixes it in one go
   defp ask_shape_errors(a) do
-    kind = if a["kind"] == "review", do: "review", else: "question"
-    tk = if is_binary(a["takeaway"]), do: String.trim(a["takeaway"]), else: ""
-    irr = a["irreversible_class"]
     qs = a["questions"]
-    allow = Map.get(a, "allow_free_text", true) not in [false, nil]
+    kind = if a["kind"] == "review", do: "review", else: "question"
     opts = ask_options(a["options"])
 
     opts =
       if kind == "review" and opts == [], do: [%{"id" => "approve"}, %{"id" => "edit"}, %{"id" => "reject"}], else: opts
 
-    max_opts = if is_binary(irr), do: 8, else: 5
-    blocking = Map.get(a, "blocking", is_binary(irr))
-    mw = if is_binary(a["meanwhile"]), do: String.trim(a["meanwhile"]), else: ""
-    rec = a["recommended"]
+    top = if qs != nil, do: question_top_errors(a, kind), else: option_errors(a, kind, opts)
 
-    top =
-      if qs != nil do
-        [
-          kind == "review" && "questions: not for review asks",
-          (is_list(a["options"]) and a["options"] != []) &&
-            "options: put the options inside questions[], not beside them"
-        ]
-      else
-        [
-          (opts == [] and not allow) && "options: give 2-5 options, each with its consequence (or allow_free_text)",
-          length(opts) > max_opts && "options: give 2-#{max_opts} options, each with its consequence",
-          not uniq?(opts) && "options: option ids must be unique",
-          (kind == "question" and rec != nil and not Enum.any?(opts, &(&1["id"] == to_string(rec)))) &&
-            "recommended: pick one option id; you'll proceed with it if Lili is away",
-          # R13: every ask carries a recommendation (it goes ahead with it after 10 min unless irreversible)
-          (kind == "question" and opts != [] and rec in [nil, ""]) &&
-            "recommended: required; pick the option you'd take (after 10 min without an answer you go ahead with it, unless irreversible)"
-        ]
-      end
+    ask_text_errors(a)
+    |> Kernel.++(top)
+    |> Kernel.++(if is_list(qs), do: question_errors(qs), else: [])
+    |> Enum.filter(&is_binary/1)
+  end
+
+  defp ask_text_errors(a) do
+    tk = if is_binary(a["takeaway"]), do: String.trim(a["takeaway"]), else: ""
+    blocking = Map.get(a, "blocking", is_binary(a["irreversible_class"]))
+    mw = if is_binary(a["meanwhile"]), do: String.trim(a["meanwhile"]), else: ""
 
     [
       (tk == "" or String.length(tk) > 120 or String.contains?(tk, "\n")) &&
@@ -156,9 +141,32 @@ defmodule Polianka.Tools.Hub.Asks do
         "meanwhile: say what you'll do while waiting (or \"nothing else: blocked on this\")",
       String.length(mw) > 300 && "meanwhile: at most 300 chars"
     ]
-    |> Kernel.++(top)
-    |> Kernel.++(if is_list(qs), do: question_errors(qs), else: [])
-    |> Enum.filter(&is_binary/1)
+  end
+
+  defp question_top_errors(a, kind) do
+    [
+      kind == "review" && "questions: not for review asks",
+      (is_list(a["options"]) and a["options"] != []) &&
+        "options: put the options inside questions[], not beside them"
+    ]
+  end
+
+  defp option_errors(a, kind, opts) do
+    irr = a["irreversible_class"]
+    allow = Map.get(a, "allow_free_text", true) not in [false, nil]
+    max_opts = if is_binary(irr), do: 8, else: 5
+    rec = a["recommended"]
+
+    [
+      (opts == [] and not allow) && "options: give 2-5 options, each with its consequence (or allow_free_text)",
+      length(opts) > max_opts && "options: give 2-#{max_opts} options, each with its consequence",
+      not uniq?(opts) && "options: option ids must be unique",
+      (kind == "question" and rec != nil and not Enum.any?(opts, &(&1["id"] == to_string(rec)))) &&
+        "recommended: pick one option id; you'll proceed with it if Lili is away",
+      # R13: every ask carries a recommendation (it goes ahead with it after 10 min unless irreversible)
+      (kind == "question" and opts != [] and rec in [nil, ""]) &&
+        "recommended: required; pick the option you'd take (after 10 min without an answer you go ahead with it, unless irreversible)"
+    ]
   end
 
   defp question_errors(qs) do
@@ -252,32 +260,40 @@ defmodule Polianka.Tools.Hub.Asks do
       reason == "" ->
         {:error, "hub_ask_cancel: give a one-line reason why assumption #{l["id"]} is obsolete"}
 
-      not (ctx[:actor] == "human" or owner == ctx.session or (owner == nil and root?(ctx)) or descendant?(ctx, owner)) ->
+      not may_withdraw?(ctx, owner) ->
         {:error, "hub_ask_cancel: not your assumption #{l["id"]} (only its session, an ancestor, or Lili)"}
 
       true ->
-        s = %{
-          "target" => l["id"],
-          "op" => "revert",
-          "by" => by(ctx),
-          "note" => "withdrawn: #{trunc(reason, 200)}",
-          "ts" => ctx.ts
-        }
-
-        ok(
-          [
-            ev(
-              ctx,
-              0,
-              "ledger.appended",
-              %{"kind" => "status", "status" => s},
-              "assumption withdrawn: #{trunc(reason, 120)}"
-            )
-          ],
-          "Assumption #{l["id"]} withdrawn: #{trunc(reason, 120)}",
-          %{"ok" => true, "withdrawn" => l["id"]}
-        )
+        withdrawn(l, ctx, reason)
     end
+  end
+
+  defp may_withdraw?(ctx, owner) do
+    ctx[:actor] == "human" or owner == ctx.session or (owner == nil and root?(ctx)) or descendant?(ctx, owner)
+  end
+
+  defp withdrawn(l, ctx, reason) do
+    s = %{
+      "target" => l["id"],
+      "op" => "revert",
+      "by" => by(ctx),
+      "note" => "withdrawn: #{trunc(reason, 200)}",
+      "ts" => ctx.ts
+    }
+
+    ok(
+      [
+        ev(
+          ctx,
+          0,
+          "ledger.appended",
+          %{"kind" => "status", "status" => s},
+          "assumption withdrawn: #{trunc(reason, 120)}"
+        )
+      ],
+      "Assumption #{l["id"]} withdrawn: #{trunc(reason, 120)}",
+      %{"ok" => true, "withdrawn" => l["id"]}
+    )
   end
 
   defp may_cancel_ask?(ctx, ask) do

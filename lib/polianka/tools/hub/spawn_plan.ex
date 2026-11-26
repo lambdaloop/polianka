@@ -96,16 +96,7 @@ defmodule Polianka.Tools.Hub.SpawnPlan do
     {write, errs} = norm_paths("write", write, errs)
     {dw, errs} = norm_paths("data_write", dw, errs)
 
-    net =
-      if r["network"] == nil,
-        do: t["network"],
-        else:
-          r["network"]
-          |> to_string()
-          |> String.trim()
-          |> String.downcase()
-          |> String.replace(~r/^(hub|hub_only)$/, "hub-only")
-
+    net = net_level(r, t)
     errs = if net in @nets, do: errs, else: errs ++ ["network: off | hub-only | on (got #{r["network"]})"]
     {cwd, errs} = cwd(r["cwd"], errs)
 
@@ -124,18 +115,30 @@ defmodule Polianka.Tools.Hub.SpawnPlan do
     }
 
     a = if cwd, do: Map.put(a, "cwd", cwd), else: a
-
-    notes =
-      for {k, v} <- if(is_map(r["write_notes"]), do: r["write_notes"], else: %{}),
-          is_binary(v),
-          String.trim(v) != "",
-          k in write or k in dw,
-          into: %{},
-          do: {k, v |> String.trim() |> String.slice(0, 200)}
-
+    notes = write_notes(r, write, dw)
     a = if notes != %{}, do: Map.put(a, "write_notes", notes), else: a
 
     if errs == [], do: {:ok, a}, else: {:error, "access: " <> Enum.join(errs, "; ")}
+  end
+
+  defp net_level(r, t) do
+    if r["network"] == nil,
+      do: t["network"],
+      else:
+        r["network"]
+        |> to_string()
+        |> String.trim()
+        |> String.downcase()
+        |> String.replace(~r/^(hub|hub_only)$/, "hub-only")
+  end
+
+  defp write_notes(r, write, dw) do
+    for {k, v} <- if(is_map(r["write_notes"]), do: r["write_notes"], else: %{}),
+        is_binary(v),
+        String.trim(v) != "",
+        k in write or k in dw,
+        into: %{},
+        do: {k, v |> String.trim() |> String.slice(0, 200)}
   end
 
   # F41: ".." is resolved lexically (relative entries against the topic root); entries that

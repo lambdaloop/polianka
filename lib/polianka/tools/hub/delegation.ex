@@ -24,66 +24,76 @@ defmodule Polianka.Tools.Hub.Delegation do
   # hub_delegate (root.ts:2858): only in a turn Lili started; written to the topic settings
   @doc false
   def hub_delegate(a, ctx) do
-    names =
-      if(is_list(a["sessions"]), do: a["sessions"], else: [])
-      |> Enum.map(&String.trim(to_string(&1)))
-      |> Enum.reject(&(&1 == ""))
-
+    names = trimmed_list(a["sessions"])
     quote = to_string(a["quote"] || "")
-    q = String.downcase(quote)
-    folder = Db.get(ctx.proj, "topics", ctx.topic)["folder"] || ctx.cwd || "/"
-
-    raw =
-      if(is_list(a["extra_paths"]), do: a["extra_paths"], else: [])
-      |> Enum.map(&String.trim(to_string(&1)))
-      |> Enum.reject(&(&1 == ""))
-
-    _ = folder
+    raw = trimmed_list(a["extra_paths"])
     # delegation.ts:61-64: absolute folders only, >= 3 levels deep, never home or a mount root
     extra = Enum.map(raw, &String.trim_trailing(&1, "/"))
     valid_extra = Polianka.Tools.Hub.Starts.routine_roots(raw, System.get_env("HOME"), List.wrap(ctx[:mounts]))
-    bad_extra = Enum.reject(extra, &(&1 in valid_extra))
-    unquoted = unquoted_paths(extra, raw, q)
     hours = min(168, max(1, num(a["hours"], 24)))
 
+    p = %{
+      names: names,
+      raw: raw,
+      quote: quote,
+      bad_extra: Enum.reject(extra, &(&1 in valid_extra)),
+      unquoted: unquoted_paths(extra, raw, String.downcase(quote))
+    }
+
+    case delegate_error(a, ctx, p) do
+      nil -> delegation_event(a, ctx, {names, extra, quote}, hours)
+      msg -> {:error, msg}
+    end
+  end
+
+  defp trimmed_list(v) do
+    if(is_list(v), do: v, else: [])
+    |> Enum.map(&String.trim(to_string(&1)))
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  # the error a delegation is refused with, or nil when it is well formed
+  defp delegate_error(a, ctx, p) do
     cond do
       not root?(ctx) ->
-        {:error, "hub_delegate: hub_delegate is the manager's tool"}
+        "hub_delegate: hub_delegate is the manager's tool"
 
       ctx[:actor] != "human" and not human_asked?(ctx, ~r/\S/) ->
-        {:error,
-         "hub_delegate: delegation is only created in a turn Lili started (she must say it to you). Next: ask her to tap \"Let the manager decide these\" on a card or in the topic settings."}
+        "hub_delegate: delegation is only created in a turn Lili started (she must say it to you). Next: ask her to tap \"Let the manager decide these\" on a card or in the topic settings."
 
-      length(names) > 20 ->
-        {:error, "hub_delegate: delegation.sessions: up to 20 session names"}
+      length(p.names) > 20 ->
+        "hub_delegate: delegation.sessions: up to 20 session names"
 
-      not (is_nil(a["extra_paths"]) or is_list(a["extra_paths"])) or length(raw) > 10 ->
-        {:error, "hub_delegate: delegation.extra_paths: up to 10 absolute folders"}
+      not (is_nil(a["extra_paths"]) or is_list(a["extra_paths"])) or length(p.raw) > 10 ->
+        "hub_delegate: delegation.extra_paths: up to 10 absolute folders"
 
-      bad_extra != [] ->
-        {:error,
-         "hub_delegate: delegation.extra_paths: #{hd(bad_extra)} must be an absolute folder at least 3 levels deep (no .., globs, ~, home or a mount root)"}
-
-      names == [] ->
-        {:error,
-         "hub_delegate: sessions: the names of the sessions she named (a topic-wide delegation is set by her in Settings)"}
-
-      (unknown = Enum.reject(names, &find_session(ctx, &1))) != [] ->
-        {:error, "hub_delegate: unknown session(s): #{Enum.join(unknown, ", ")}"}
-
-      unquoted != [] ->
-        {:error,
-         "hub_delegate: extra_paths: her quote must mention #{Enum.join(unquoted, ", ")} (a path she did not name is never added). Ask her which folders she means, then pass her words in quote."}
-
-      a["jobs"] == true and not Regex.match?(~r/\b(jobs?|cluster|background)\b/i, quote) ->
-        {:error,
-         "hub_delegate: jobs: her quote must mention jobs (background/cluster) for the delegation to cover them. Ask her, then pass her words in quote."}
-
-      Enum.reject(List.wrap(a["classes"]), &(&1 in (@delegable ++ @optional_classes))) != [] ->
-        {:error, "hub_delegate: delegation.classes: any of #{Enum.join(@delegable ++ @optional_classes, ", ")}"}
+      p.bad_extra != [] ->
+        "hub_delegate: delegation.extra_paths: #{hd(p.bad_extra)} must be an absolute folder at least 3 levels deep (no .., globs, ~, home or a mount root)"
 
       true ->
-        delegation_event(a, ctx, {names, extra, quote}, hours)
+        delegate_content_error(a, ctx, p)
+    end
+  end
+
+  defp delegate_content_error(a, ctx, p) do
+    cond do
+      p.names == [] ->
+        "hub_delegate: sessions: the names of the sessions she named (a topic-wide delegation is set by her in Settings)"
+
+      (unknown = Enum.reject(p.names, &find_session(ctx, &1))) != [] ->
+        "hub_delegate: unknown session(s): #{Enum.join(unknown, ", ")}"
+
+      p.unquoted != [] ->
+        "hub_delegate: extra_paths: her quote must mention #{Enum.join(p.unquoted, ", ")} (a path she did not name is never added). Ask her which folders she means, then pass her words in quote."
+
+      a["jobs"] == true and not Regex.match?(~r/\b(jobs?|cluster|background)\b/i, p.quote) ->
+        "hub_delegate: jobs: her quote must mention jobs (background/cluster) for the delegation to cover them. Ask her, then pass her words in quote."
+
+      Enum.reject(List.wrap(a["classes"]), &(&1 in (@delegable ++ @optional_classes))) != [] ->
+        "hub_delegate: delegation.classes: any of #{Enum.join(@delegable ++ @optional_classes, ", ")}"
+
+      true ->
+        nil
     end
   end
 
@@ -144,77 +154,93 @@ defmodule Polianka.Tools.Hub.Delegation do
          {:ok, id} <- approve_target(a, ctx),
          ask when is_map(ask) <- Lookup.get(ctx, "asks", id) || {:error, "hub_approve: unknown ask #{id}"},
          {:ok, chk, d} <- approve_check(ask, option, ctx) do
-      sess =
-        (chk.session && Lookup.get(ctx, "sessions", chk.session)) ||
-          (ask["access"]["session_name"] && find_session(ctx, ask["access"]["session_name"]))
-
-      sid2 = sess["id"] || chk.session
-      sname = sess["name"] || ask["access"]["session_name"] || node_name(ctx, ask["session"] || ask["node"])
-      what = if option in ~w(reject deny cancel), do: "declined", else: "approved"
-      summary = approve_summary(chk, ask, sname)
-      undo = approve_undo(chk, what, sid2, ask)
-      asker = ask["session"] || ask["node"]
-
-      cmd = %{
-        "op" => "answer_ask",
-        "session" => asker,
-        "topic" => ctx.topic,
-        "ask" => id,
-        "option" => option,
-        "args" => %{"actor" => "manager", "via" => "delegation"}
-      }
-
-      with {:ok, _} <- job_answer(ctx, chk, id, option, asker),
-           {:ok, how} <- edge_cmd(ctx, asker, "ans:" <> ctx.key, cmd) do
-        p = %{
-          "ask" => id,
-          "option" => option,
-          "session" => sid2,
-          "session_name" => sname,
-          "class" => chk.class,
-          "kind" => chk.kind,
-          "summary" => summary,
-          "delegated_by" => d["id"],
-          "actor" => "manager",
-          "bounds" => chk.bounds,
-          "undo" => undo,
-          "what" => what
-        }
-
-        evs = [
-          on(ev(ctx, 0, "approval.delegated", p, String.slice("manager #{what} #{summary} #{under(d)}", 0, 120)), asker)
-        ]
-
-        # no edge link: the answer is recorded on core alone
-        evs =
-          if how == :recorded,
-            do:
-              evs ++
-                [
-                  on(
-                    ev(ctx, 1, "ask.answered", %{
-                      "ask" => id,
-                      "answer" => %{"option" => option},
-                      "actor" => "manager",
-                      "via" => "delegation"
-                    }),
-                    asker
-                  )
-                ],
-            else: evs
-
-        ok(
-          evs,
-          "#{String.capitalize(what)} #{summary} #{under(d)} (#{chk.bounds}). Lili sees one muted line and can undo it.",
-          %{"ask" => id, "option" => option, "delegated_by" => d["id"], "undo" => undo}
-        )
-      else
-        {:error, e} -> {:error, "hub_approve: #{e}"}
-      end
+      approve_answer(ctx, approve_info(ctx, ask, id, option, chk, d))
     else
       {:error, "hub_approve: " <> _ = e} -> {:error, e}
       {:error, e} -> {:error, "hub_approve: #{e}"}
     end
+  end
+
+  defp approve_info(ctx, ask, id, option, chk, d) do
+    sess =
+      (chk.session && Lookup.get(ctx, "sessions", chk.session)) ||
+        (ask["access"]["session_name"] && find_session(ctx, ask["access"]["session_name"]))
+
+    sid2 = sess["id"] || chk.session
+    sname = sess["name"] || ask["access"]["session_name"] || node_name(ctx, ask["session"] || ask["node"])
+    what = if option in ~w(reject deny cancel), do: "declined", else: "approved"
+
+    %{
+      id: id,
+      option: option,
+      chk: chk,
+      d: d,
+      sid2: sid2,
+      sname: sname,
+      what: what,
+      summary: approve_summary(chk, ask, sname),
+      undo: approve_undo(chk, what, sid2, ask),
+      asker: ask["session"] || ask["node"]
+    }
+  end
+
+  defp approve_answer(ctx, r) do
+    cmd = %{
+      "op" => "answer_ask",
+      "session" => r.asker,
+      "topic" => ctx.topic,
+      "ask" => r.id,
+      "option" => r.option,
+      "args" => %{"actor" => "manager", "via" => "delegation"}
+    }
+
+    with {:ok, _} <- job_answer(ctx, r.chk, r.id, r.option, r.asker),
+         {:ok, how} <- edge_cmd(ctx, r.asker, "ans:" <> ctx.key, cmd) do
+      ok(
+        approve_events(ctx, r, how),
+        "#{String.capitalize(r.what)} #{r.summary} #{under(r.d)} (#{r.chk.bounds}). Lili sees one muted line and can undo it.",
+        %{"ask" => r.id, "option" => r.option, "delegated_by" => r.d["id"], "undo" => r.undo}
+      )
+    else
+      {:error, e} -> {:error, "hub_approve: #{e}"}
+    end
+  end
+
+  defp approve_events(ctx, r, how) do
+    p = %{
+      "ask" => r.id,
+      "option" => r.option,
+      "session" => r.sid2,
+      "session_name" => r.sname,
+      "class" => r.chk.class,
+      "kind" => r.chk.kind,
+      "summary" => r.summary,
+      "delegated_by" => r.d["id"],
+      "actor" => "manager",
+      "bounds" => r.chk.bounds,
+      "undo" => r.undo,
+      "what" => r.what
+    }
+
+    title = String.slice("manager #{r.what} #{r.summary} #{under(r.d)}", 0, 120)
+    evs = [on(ev(ctx, 0, "approval.delegated", p, title), r.asker)]
+
+    # no edge link: the answer is recorded on core alone
+    if how == :recorded,
+      do:
+        evs ++
+          [
+            on(
+              ev(ctx, 1, "ask.answered", %{
+                "ask" => r.id,
+                "answer" => %{"option" => r.option},
+                "actor" => "manager",
+                "via" => "delegation"
+              }),
+              r.asker
+            )
+          ],
+      else: evs
   end
 
   defp approve_summary(chk, ask, sname) do
@@ -309,21 +335,7 @@ defmodule Polianka.Tools.Hub.Delegation do
     with true <- is_binary(ask["id"]) and is_binary(root) and not truthy?(ask["reopened"]),
          false <- ask["session"] == root and ask["irreversible_class"] != "access",
          {d, opt} when is_binary(opt) <- wake_option(ask, ctx) do
-      acc = ask["access"] || %{}
-
-      who =
-        wake_text(acc["session_name"]) || wake_text(node_name_or_nil(ctx, ask["session"])) || wake_text(ask["session"]) ||
-          "a session"
-
-      kind =
-        case acc["op"] do
-          "request" -> "access request"
-          "start" -> "start card"
-          _ -> "#{wake_text(ask["irreversible_class"])} card"
-        end
-
-      line =
-        "• #{who}: #{kind} #{ask["id"]} is open #{under(d)}: #{String.slice(wake_text(ask["takeaway"]) || "", 0, 140)} — answer it with hub_approve{ask: \"#{ask["id"]}\", option: \"#{opt}\"} (or decline)"
+      line = wake_line(ctx, ask, d, opt)
 
       case deliver(ctx, root, "follow_up", line) do
         {:ok, _} -> {:ok, line}
@@ -332,6 +344,23 @@ defmodule Polianka.Tools.Hub.Delegation do
     else
       _ -> nil
     end
+  end
+
+  defp wake_line(ctx, ask, d, opt) do
+    acc = ask["access"] || %{}
+
+    who =
+      wake_text(acc["session_name"]) || wake_text(node_name_or_nil(ctx, ask["session"])) || wake_text(ask["session"]) ||
+        "a session"
+
+    kind =
+      case acc["op"] do
+        "request" -> "access request"
+        "start" -> "start card"
+        _ -> "#{wake_text(ask["irreversible_class"])} card"
+      end
+
+    "• #{who}: #{kind} #{ask["id"]} is open #{under(d)}: #{String.slice(wake_text(ask["takeaway"]) || "", 0, 140)} — answer it with hub_approve{ask: \"#{ask["id"]}\", option: \"#{opt}\"} (or decline)"
   end
 
   defp under(%{"id" => "project root"}), do: "inside the approved project roots"
