@@ -65,7 +65,8 @@ neither checked nor listed as an exception.
 | `Polianka.Topic.Server` | none in state | map, code_change | OK (not run: topic registry) |
 | `Polianka.Watches.Hub` / `.Watch` | cfg callbacks are external (`Polianka.Watches` defaults) | map | OK (tested) |
 | `Polianka.Commands.Queue` | queued items hold the `:send` closure of one attempt | map, `@vsn 1` | **exception**: entries live seconds; the queue is `:temporary` and `Topic.Server.resume_open` resubmits open commands if it dies. Child `QueueSup` needs a node restart or `Supervisor.start_child` |
-| `Polianka.Edge.TopicEdge` | none in state (funs are call arguments, run in `Polianka.Tasks`) | map `%{topic, io}`, `@vsn 1` | OK. `:temporary`; child `Edge.Topics` DynamicSupervisor needs a node restart or `Supervisor.start_child` |
+| `Polianka.Edge.TopicSup` | none | supervisor, `rest_for_one`, `@vsn 1` | OK. `:temporary` under `Edge.Topics`; a restart of its child leaves sessions running |
+| `Polianka.Edge.TopicEdge` | none in state (funs are call arguments, run in `Polianka.Tasks`) | map `%{topic, io, server}`, `@vsn 1` | OK. `:permanent` under its `TopicSup`; child `Edge.Topics` DynamicSupervisor needs a node restart or `Supervisor.start_child` |
 | `Polianka.Edge.SessionTable` | none | map `%{db, dirty, index?, ref}`, `@vsn 1` | OK. `:temporary`, started on demand under `Edge.Topics`; owns public ETS `:edge_sessions` |
 | `Polianka.Worktrees.Dirty` | none | map | OK |
 | `Polianka.Worktrees.Repo` | queued serial jobs are closures in `:serial` | map | **exception**: entries live for one git op (seconds); a badfun needs two loads of `Repo` while a job is queued. Convert to MFA if `Repo` is hot-loaded often |

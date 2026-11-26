@@ -122,7 +122,7 @@ defmodule Polianka.Edge.Runtime do
       nil ->
         case fast_message(server, cmd) do
           {:ok, reply} -> reply
-          :miss -> via_runtime(server, cmd)
+          :miss -> Polianka.Edge.Router.dispatch(cmd, fn -> via_runtime(server, cmd) end)
         end
       r -> sync(server, cmd, r)
     end
@@ -1010,23 +1010,6 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  defp set_session_autonomy(st, c, node, lv) do
-    s = st.sessions[node]
-    st = update(st, node, %{"autonomy" => lv})
-    eff = effective_autonomy(st, st.sessions[node])
-    safe_held(node, eff == "hold")
-    for {t, p} <- Autonomy.session_events(c, node, s["autonomy"], lv, eff), do: publish(st, s, t, p)
-    {ok(%{"session" => node, "level" => lv, "effective" => eff}), flush_held(st, node)}
-  end
-
-  defp publish_topic_autonomy(st, topic) do
-    for s <- Map.values(st.sessions), s["topic"] == topic do
-      eff = effective_autonomy(st, s)
-      safe_held(s["id"], eff == "hold")
-      publish(st, s, "session.status", %{"autonomy_effective" => eff})
-    end
-  end
-
   # Lili's task for the topic manager (web "Ask manager"): a polianka delegate message that starts a turn
   defp apply_cmd("delegate", c, st) do
     a = c["args"] || %{}
@@ -1416,6 +1399,23 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp apply_cmd(op, _c, st), do: {err("unknown op #{inspect(op)}"), st}
+
+  defp set_session_autonomy(st, c, node, lv) do
+    s = st.sessions[node]
+    st = update(st, node, %{"autonomy" => lv})
+    eff = effective_autonomy(st, st.sessions[node])
+    safe_held(node, eff == "hold")
+    for {t, p} <- Autonomy.session_events(c, node, s["autonomy"], lv, eff), do: publish(st, s, t, p)
+    {ok(%{"session" => node, "level" => lv, "effective" => eff}), flush_held(st, node)}
+  end
+
+  defp publish_topic_autonomy(st, topic) do
+    for s <- Map.values(st.sessions), s["topic"] == topic do
+      eff = effective_autonomy(st, s)
+      safe_held(s["id"], eff == "hold")
+      publish(st, s, "session.status", %{"autonomy_effective" => eff})
+    end
+  end
 
   defp wait_up(m, sid, every, deadline) do
     cond do
