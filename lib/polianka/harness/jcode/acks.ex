@@ -40,7 +40,18 @@ defmodule Polianka.Harness.Jcode.Acks do
   end
 
   @doc "Record the branch a handshake `info` selects (`:legacy` when it carries none); re-read on every connect."
-  def connected(d, info), do: Map.put(d, :harness_branch, Map.get(info, :branch, :legacy))
+  def connected(d, info) do
+    d |> Map.put(:harness_branch, Map.get(info, :branch, :legacy)) |> Map.put(:harness_granted, Map.get(info, :granted, []))
+  end
+
+  @doc "True when the daemon granted `call_ids_v2` (call ids unique across daemon restarts)."
+  def call_ids_v2?(d), do: "call_ids_v2" in Map.get(d, :harness_granted, [])
+
+  @doc "Remember the newest `event_seq` seen (v2 only), the `resume_after` of the next attach."
+  def seq(d, %{"seq" => s}) when is_integer(s) do
+    if v2?(d) and s > Map.get(d, :jcode_seq, 0), do: Map.put(d, :jcode_seq, s), else: d
+  end
+  def seq(d, _), do: d
 
   @doc "The `wake_ack` frame for a `wake_requested` frame, when the daemon gave it a wake id and v2 is on."
   def wake_ack(d, %{"wake_id" => w}) when is_binary(w) do

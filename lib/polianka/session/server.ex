@@ -853,7 +853,7 @@ defmodule Polianka.Session.Server do
   defp connect_args(d) do
     %{id: d.id, home: d.home, run: d.run, cwd: d.cwd, jcode_bin: Daemon.configured_bin(d.jcode_bin), jsid: d.jsid,
       client: d.client, policy: d.policy, role: d.role, deadline: now() + d.connect_ms - 500, connect_ms: d.connect_ms,
-      owner_token: owner_token(d.home), sandbox: d.sandbox, harness_v2: Polianka.Flags.on?(d.topic, :harness_v2),
+      owner_token: owner_token(d.home), sandbox: d.sandbox, harness_v2: Polianka.Flags.on?(d.topic, :harness_v2), resume_after: Map.get(d, :jcode_seq),
       # a child owns its run dir: a live daemon with a stale sandbox spec is relaunched (Daemon.stale_sandbox/1)
       respec: to_string(d.role) not in ["manager", "root"]}
   end
@@ -1498,6 +1498,14 @@ defmodule Polianka.Session.Server do
     {:keep_state, d}
   end
   defp frame(%{"ev" => "frame_dropped"}, _st, d), do: {:keep_state, d}
+
+  # v2 attach(resume_after) could not replay: drop the cursor, the next attach is a full one
+  defp frame(%{"ev" => "resync_required"} = ev, _st, d) do
+    Logger.warning("session #{d.id}: jcode needs a resync (latest_seq=#{inspect(ev["latest_seq"])}); full history on the next attach")
+    {:keep_state, d |> Map.delete(:jcode_seq) |> fanout(ev)}
+  end
+  # tool_progress: the call is alive, nothing to answer
+  defp frame(%{"ev" => "tool_progress"}, _st, d), do: {:keep_state, d}
   # error reply to our send_message: release the caller
   defp frame(%{"ev" => "error", "reply_to" => _} = ev, :working, d) do
     if Polianka.EdgeLink.Native.Turn.request_error?(ev) and ev["message"] != "Already processing a message" do
@@ -1512,7 +1520,7 @@ defmodule Polianka.Session.Server do
     if r == Map.get(d, :hist_req), do: {:keep_state, foreign_users(Map.put(d, :hist_req, nil), ev["messages"] || []) |> run_gated()}, else: {:keep_state, d}
   end
   defp frame(%{"reply_to" => _}, _st, d), do: {:keep_state, d}
-  defp frame(ev, _st, d), do: {:keep_state, fanout(d, ev)}
+  defp frame(ev, _st, d), do: {:keep_state, d |> Acks.seq(ev) |> fanout(ev)}
 
   @busy_retry_ms 3_000
   # D1/F2: jcode accepted the newest message we sent (sends are one at a time): it is delivered
@@ -2698,7 +2706,8 @@ defmodule Polianka.Session.Server do
   # same daemon after a reattach keeps its key; a fresh daemon's "sdk-2" doesn't hit an old reply).
   @doc false
   def call_key(d, cid) do
-    epoch = Map.get(d, :daemon_epoch) || Daemon.epoch(Map.get(d, :run)) || "nd"
+    # call_ids_v2: jcode's ids are unique across daemon restarts, so no epoch is needed
+    epoch = if Acks.call_ids_v2?(d), do: "v2", else: Map.get(d, :daemon_epoch) || Daemon.epoch(Map.get(d, :run)) || "nd"
     "#{Map.get(d, :jsid) || Map.get(d, :id)}/#{epoch}/#{cid}"
   end
 
