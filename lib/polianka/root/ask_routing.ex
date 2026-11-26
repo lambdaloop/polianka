@@ -21,49 +21,56 @@ defmodule Polianka.Root.AskRouting do
   """
 
   def route(ask, text, ans, ctx) do
-    cls = ask["irreversible_class"]
+    case ask["irreversible_class"] do
+      "action" -> {:handler, :actions, ask, ans}
+      "access" -> {:handler, :access, ask, ans}
+      cls -> ask |> note_text(text, ans, ctx, cls) |> target(ask, ans, ctx, cls)
+    end
+  end
+
+  # the text to deliver and whether the asker restarts (hold) instead of getting it now
+  defp note_text(ask, text, ans, ctx, cls) do
     sid = ask["session"]
-    root = ctx[:root_sid]
     kids = ctx[:children] || %{}
     extra = ctx[:extra] || fn _, _, _ -> nil end
     add = fn t, e -> if e in [nil, ""], do: t, else: t <> "\n" <> e end
 
     cond do
-      cls == "action" -> {:handler, :actions, ask, ans}
-      cls == "access" -> {:handler, :access, ask, ans}
+      # the stored (projected) card has no "audit" key, only gate.module == "audit"
+      Polianka.Root.Audit.audit(ask) ->
+        moved = extra.(:audit, ask, ans)
+        t = text <> if(ans["option"] in ["revert", "worktree"], do: "\nThe root reverted those files in the checkout.", else: "")
+        t = if moved, do: t <> " The change was moved to worktree #{moved} (dev/worktrees/#{moved}); continue there.", else: t
+        {t, false}
+
+      is_map(ask["gate"]) and ask["gate"]["module"] ->
+        t = add.(text, extra.(:module_gate, ask, ans))
+        rec = if sid != ctx[:root_sid], do: kids[sid]
+        {t, !!(rec && (rec["restart_pending"] || rec["restarting"]))}
+
+      is_map(ask["gate"]) ->
+        {add.(text, extra.(:gate, ask, ans)), false}
+
+      ask["action"] && to_string(cls) in ["data_delete", "publish", "upload"] ->
+        {add.(text, extra.(:pre_approval, ask, ans)), false}
+
       true ->
-        {text, hold?} =
-          cond do
-            # the stored (projected) card has no "audit" key, only gate.module == "audit"
-            Polianka.Root.Audit.audit(ask) ->
-              moved = extra.(:audit, ask, ans)
-              t = text <> if(ans["option"] in ["revert", "worktree"], do: "\nThe root reverted those files in the checkout.", else: "")
-              t = if moved, do: t <> " The change was moved to worktree #{moved} (dev/worktrees/#{moved}); continue there.", else: t
-              {t, false}
+        {text, false}
+    end
+  end
 
-            is_map(ask["gate"]) and ask["gate"]["module"] ->
-              t = add.(text, extra.(:module_gate, ask, ans))
-              rec = if sid != root, do: kids[sid]
-              {t, !!(rec && (rec["restart_pending"] || rec["restarting"]))}
+  defp target({text, hold?}, ask, ans, ctx, cls) do
+    sid = ask["session"]
+    root = ctx[:root_sid]
+    kids = ctx[:children] || %{}
 
-            is_map(ask["gate"]) ->
-              {add.(text, extra.(:gate, ask, ans)), false}
-
-            ask["action"] && to_string(cls) in ["data_delete", "publish", "upload"] ->
-              {add.(text, extra.(:pre_approval, ask, ans)), false}
-
-            true ->
-              {text, false}
-          end
-
-        cond do
-          hold? -> {:hold, sid, text}
-          ask["recovery"] -> {:handler, :recovery, ask, ans}
-          cls == "sandbox_unavailable" -> {:handler, :sandbox, ask, ans}
-          sid != root and Map.has_key?(kids, sid) -> {:child, sid, text}
-          sid != root -> {:unknown, sid}
-          true -> {:manager, text, if(ctx[:manager_idle] == false, do: "steer", else: "follow_up")}
-        end
+    cond do
+      hold? -> {:hold, sid, text}
+      ask["recovery"] -> {:handler, :recovery, ask, ans}
+      cls == "sandbox_unavailable" -> {:handler, :sandbox, ask, ans}
+      sid != root and Map.has_key?(kids, sid) -> {:child, sid, text}
+      sid != root -> {:unknown, sid}
+      true -> {:manager, text, if(ctx[:manager_idle] == false, do: "steer", else: "follow_up")}
     end
   end
 end
