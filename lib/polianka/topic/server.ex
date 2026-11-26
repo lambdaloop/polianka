@@ -478,6 +478,8 @@ defmodule Polianka.Topic.Server do
     {:reply, {:ok, row}, st}
   end
 
+  def handle_call(:idle_stop, _from, st), do: Polianka.Topic.Idle.server_stop(st)
+
   def handle_call(:info, _from, st) do
     {:reply,
      {:ok,
