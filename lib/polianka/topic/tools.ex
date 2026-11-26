@@ -1,8 +1,7 @@
 defmodule Polianka.Topic.Tools do
   @moduledoc """
-  Runs one agent tool call against a projection and appends its events: the work the global
-  `Polianka.Core.ToolHandler` did, now shared by it and by `Polianka.Topic.Server` (flag
-  `:tools_per_topic`).
+  Runs one agent tool call against a topic's projection and appends its events, inside that topic's
+  `Polianka.Topic.Server` (entry point: `Polianka.Tools.Dispatch.handle/2`).
 
   The host process (a GenServer) keeps a small state `ts` from `new/0` and passes itself in as `hst`
   with a callback map `h`:
@@ -12,25 +11,24 @@ defmodule Polianka.Topic.Tools do
     * `append: (hst, topic, events, rows -> {:ok, hst} | {:error, msg})` commits events and rows
       and folds the events into the host's projection
     * `topic: (hst -> topic | nil)`    fallback topic for frames without one
-    * `per_topic: boolean`             `proj` holds one topic only (other topics are read via Lookup)
 
   Every function returns the new `{ts, hst}` with either a reply or `:noreply` (the call parked
   on slow io, see `attempt/5`). Replies are cached by `req_id` (512 per host), so a retried call
   returns exactly its first reply.
 
   Slow file and cross-process work inside a tool (an attachment upload, a hand-written report.json,
-  the root server's wake queue) must not hold the host: the build asks for it through `Tools.io/3`,
+  the root server's wake queue) must not hold the host: the build asks for it through `Hub.io/3`,
   which throws the first time. The call is parked, the work runs in its own process and the build
   runs again with the answer cached. A build only does idempotent work before its io (commands are
   keyed by the call, rows are reset per attempt).
   """
   alias Polianka.Boundary.{Parse, ToolCall}
-  alias Polianka.Core.ToolHandler.Tools
+  alias Polianka.Tools.Hub
   require Logger
 
   @cache 512
   @slow_ms 250
-  # an io task a parked tool call waits on (Tools.io/3) gets this long
+  # an io task a parked tool call waits on (Hub.io/3) gets this long
   @io_ms 30_000
 
   def new, do: %{replies: %{}, order: :queue.new(), parked: %{}, parked_reqs: %{}}
@@ -176,10 +174,10 @@ defmodule Polianka.Topic.Tools do
   # A start failure replaces the tool's success with "resume failed: <reason>"; no answer by the
   # deadline keeps the success, marked as still starting.
   def await_resumes(reply, idems) do
-    deadline = now_ms() + Tools.resume_ack_ms()
+    deadline = now_ms() + Hub.resume_ack_ms()
 
     Enum.reduce_while(Enum.reverse(idems), reply, fn idem, acc ->
-      case Tools.await_ack(Tools.edge_core(), idem, deadline) do
+      case Hub.await_ack(Hub.edge_core(), idem, deadline) do
         :ok -> {:cont, acc}
         :pending -> {:halt, Map.update(acc, "text", nil, &"#{&1}\n(the host has not confirmed the start yet)")}
         {:error, e} ->
@@ -202,7 +200,7 @@ defmodule Polianka.Topic.Tools do
     req_id = frame["req_id"]
 
     with :ok <- check(frame),
-         ctx = Map.put(Tools.ctx(frame, topic, h.proj.(hst)), :per_topic, h.per_topic),
+         ctx = Hub.ctx(frame, topic, h.proj.(hst)),
          :ok <- if(is_binary(ctx.topic), do: :ok, else: {:error, "#{frame["tool"]}: unknown topic"}),
          {:ok, events, result} <- build_deferred(frame, ctx, h.store.(hst)),
          {:ok, hst} <- append(h, hst, ctx.topic, events, []) do
@@ -229,7 +227,7 @@ defmodule Polianka.Topic.Tools do
     end
   end
 
-  defp build_tool(frame, args, ctx), do: Tools.build(frame["tool"], args, ctx) |> Tools.close_cancelled_proposals(ctx)
+  defp build_tool(frame, args, ctx), do: Hub.build(frame["tool"], args, ctx) |> Hub.close_cancelled_proposals(ctx)
 
   defp check(%{"t" => "tool_req", "req_id" => r, "tool" => t, "session_id" => s})
        when is_binary(r) and is_binary(t) and is_binary(s),

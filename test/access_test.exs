@@ -1,7 +1,7 @@
 defmodule Polianka.AccessTest do
   use ExUnit.Case, async: false
   alias Polianka.Access
-  alias Polianka.Core.ToolHandler.Starts
+  alias Polianka.Tools.Hub.Starts
 
   @moduletag :tmp_dir
 

@@ -31,7 +31,7 @@ defmodule PoliankaWeb.ViewOnlyTest do
 
   test "hub_view_cookie mints a <=1 h read-only cookie and audits without leaking it" do
     {:ok, [ev], %{"text" => text, "details" => c}} =
-      Polianka.Core.ToolHandler.Tools.build("hub_view_cookie", %{"minutes" => 500}, ctx())
+      Polianka.Tools.Hub.build("hub_view_cookie", %{"minutes" => 500}, ctx())
     assert c["name"] == "_polianka_elixir"
     assert c["base_url"] == "http://127.0.0.1:8442"
     now = System.os_time(:second)

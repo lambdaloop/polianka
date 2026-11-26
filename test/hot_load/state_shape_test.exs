@@ -34,7 +34,6 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Jcode.LaunchGate => "boot-slot semaphore; state is counts, pids, monitor refs and a queue of {ref, from}, no funs",
     Polianka.Edge.Runtime.JobsFeed => "starts Polianka.Jobs; passes &HostDeps.emit/4 (external)",
     Polianka.Search => "opens search.db and subscribes; state holds no funs",
-    Polianka.Core.ToolHandler => "replays the event store; only fun is &EventStore.checkpoint_get/2 (external)",
     PoliankaWeb.Presence => "web tree; default ping is a local capture: see var/hlsafe-glue.diff",
     PoliankaWeb.SessionLive.LiveText => "named ETS table; state holds no funs",
     Polianka.GitLock => "registered singleton name; state maps only",

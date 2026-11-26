@@ -1,6 +1,5 @@
 1	high	Config.HTTPS: HTTPS Not Enabled	config/prod.exs	-
 1	high	Config.TLSVerify: TLS Certificate Verification Disabled	lib/polianka/edge_link/ws.ex	-
-1	high	Misc.BinToTerm: Unsafe `binary_to_term`	lib/polianka/core/tool_handler.ex	bin
 1	high	Misc.BinToTerm: Unsafe `binary_to_term`	lib/polianka/event_store/reader.ex	Elixir.EventStore
 1	high	XSS.SendResp: XSS in `send_resp`	lib/polianka_web/table_controller.ex	sha
 1	low	CI.System: Command Injection via `System` function	lib/polianka/actions/runner.ex	sh
@@ -22,7 +21,7 @@
 1	low	DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation	lib/polianka/actions/decl.ex	spec
 1	low	DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation	lib/polianka/capture/classifier.ex	cmd
 1	low	DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation	lib/polianka/capture/prefilter.ex	src
-1	low	DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation	lib/polianka/core/tool_handler/tools.ex	Elixir.String
+1	low	DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation	lib/polianka/tools/hub.ex	Elixir.String
 1	low	DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation	lib/polianka/edge/handoff.ex	Elixir.String
 4	low	DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation	lib/polianka/subcall/untrusted.ex	dynamic value
 2	low	DOS.Regex: Potential Resource Risk in Dynamic Regex Compilation	lib/polianka/watches/core.ex	c
@@ -126,7 +125,7 @@
 2	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p`	lib/polianka/blobs.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p`	lib/polianka/blobs.ex	dir
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p`	lib/polianka/blobs/derive.ex	Elixir.Path
-1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p`	lib/polianka/core/tool_handler/tools.ex	Elixir.Path
+1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p`	lib/polianka/tools/hub.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p`	lib/polianka/edge/runtime.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p`	lib/polianka/event_store/blob_mirror.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.mkdir_p`	lib/polianka/event_store/fsync.ex	dir
@@ -172,8 +171,8 @@
 1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/build_slots/pool.ex	dir
 1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/cli/open.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/cli/open.ex	f
-1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/core/tool_handler/tools.ex	full
-1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/core/tool_handler/tools.ex	path
+1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/tools/hub.ex	full
+1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/tools/hub.ex	path
 1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/edge/runtime.ex	Elixir.Path
 1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/edge/runtime.ex	path
 1	low	Traversal.FileModule: Directory Traversal in `File.read`	lib/polianka/edge/runtime.ex	task_md_path
@@ -315,7 +314,7 @@
 1	low	Traversal.FileModule: Directory Traversal in `File.write`	lib/polianka/blobs/derive.ex	out
 1	low	Traversal.FileModule: Directory Traversal in `File.write`	lib/polianka/blobs/derive.ex	tmp
 1	low	Traversal.FileModule: Directory Traversal in `File.write`	lib/polianka/build_slots/pool.ex	slot
-1	low	Traversal.FileModule: Directory Traversal in `File.write`	lib/polianka/core/tool_handler/tools.ex	tmp
+1	low	Traversal.FileModule: Directory Traversal in `File.write`	lib/polianka/tools/hub.ex	tmp
 1	low	Traversal.FileModule: Directory Traversal in `File.write`	lib/polianka/edge/runtime.ex	dest
 1	low	Traversal.FileModule: Directory Traversal in `File.write`	lib/polianka/event_store/event_store.ex	st
 1	low	Traversal.FileModule: Directory Traversal in `File.write`	lib/polianka/health.ex	tmp

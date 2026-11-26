@@ -5,7 +5,7 @@ defmodule Polianka.Boundary.LoudTest do
 
   alias Polianka.Counters
   alias PoliankaWeb.ReportLive.Model
-  alias Polianka.Core.ToolHandler.Report
+  alias Polianka.Tools.Hub.Report
 
   setup do
     Counters.reset()

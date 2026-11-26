@@ -2,6 +2,7 @@ defmodule PoliankaWeb.FullViewTest do
   use ExUnit.Case, async: false
   alias PoliankaWeb.Fixtures
   alias Polianka.Blobs
+  alias Polianka.Test.ToolHost
   require Phoenix.LiveViewTest
 
   defp get(path, session \\ %{"user" => "lili"}) do
@@ -85,15 +86,12 @@ defmodule PoliankaWeb.FullViewTest do
 
   @tag :tmp_dir
   test "H56: only to_topic: true relays a post to the topic (a topic id string does not)", %{tmp_dir: dir} do
-    {:ok, store} = Polianka.EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
-    at = "2024-11-20T00:00:00Z"
-    hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => "tp_h56", "ts" => at, "received_at" => at,
-              "payload" => %{"topic" => %{"id" => "tp_h56", "name" => "h", "root_session" => "s_root", "host" => "h", "settings" => %{}}}}
-    {:ok, h} = Polianka.Core.ToolHandler.start_link(name: nil, store: store, topic: "tp_h56", projection: Polianka.Projection.apply(Polianka.Projection.new(), hello))
-    call = fn n, args -> Polianka.Core.ToolHandler.handle(%{"t" => "tool_req", "req_id" => "01JD5Z8K7Q" <> String.pad_leading("#{n}", 16, "0"), "tool" => "hub_post", "args" => args, "session_id" => "s_root", "cwd" => "/w"}, server: h) end
+    ToolHost.boot(dir)
+    ToolHost.topic("tp_h56", "s_root", name: "h")
+    call = fn n, args -> ToolHost.call("tp_h56", n, "hub_post", args, "s_root") end
     assert call.(1, %{"takeaway" => "a", "to_topic" => "tp_other"})["ok"]
     assert call.(2, %{"takeaway" => "b", "to_topic" => true})["ok"]
-    {:ok, evs} = Polianka.EventStore.Reader.read(store, "tp_h56", 0, 100)
+    evs = ToolHost.events("tp_h56")
     posts = for %{"type" => "post.created", "payload" => p} <- evs, do: p["post"] || p
     assert [a, b] = posts
     refute Map.has_key?(a, "to_topic")

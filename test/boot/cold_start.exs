@@ -59,17 +59,17 @@ end
 # a user with the topic's tab open reloads it as soon as the socket is back
 page = Task.async(fn -> poll.(poll, fn -> match?({:ok, _}, PoliankaWeb.Read.topic(tid, timeout: 5_000)) end) end)
 list = Task.async(fn -> poll.(poll, fn -> match?({:ok, [_ | _]}, PoliankaWeb.Read.topics(timeout: 5_000)) end) end)
-th = Task.async(fn -> poll.(poll, fn -> (try do Polianka.Core.ToolHandler.last_replay() catch _, _ -> nil end) != nil end) end)
+th = Task.async(fn -> poll.(poll, fn -> (try do Polianka.Core.Indexes.ready?() catch _, _ -> false end) end) end)
 warm = Task.async(fn -> poll.(poll, fn -> match?(%{finished_at: f} when f != nil, Polianka.Topic.Warmer.state()) end) end)
 
 [page, list, th, warm] = Task.await_many([page, list, th, warm], :infinity)
 Enum.each(loaders, &Process.exit(&1, :kill))
-lr = try do Polianka.Core.ToolHandler.last_replay() catch _, _ -> nil end
+lr = try do Polianka.Core.Indexes.ready?() catch _, _ -> nil end
 ws = Polianka.Topic.Warmer.state()
 
 IO.puts(
   "cold-start app=#{app} store=#{store} topic_page=#{inspect(page)} topic_list=#{inspect(list)} " <>
-    "tool_handler=#{inspect(th)} all_topics=#{inspect(warm)} replay=#{inspect(lr)} warm=#{ws && "#{ws.done}/#{ws.total}"} load=#{load} topic=#{tid}"
+    "indexes_ready=#{inspect(th)} all_topics=#{inspect(warm)} indexes=#{inspect(lr)} warm=#{ws && "#{ws.done}/#{ws.total}"} load=#{load} topic=#{tid}"
 )
 
 System.halt(0)
