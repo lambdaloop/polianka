@@ -62,7 +62,10 @@ defmodule PoliankaWeb.SessionLive.Model do
           {:ok, l} when is_list(l) -> Enum.any?(l, &(to_string(g(&1, key) || g(&1, :session)) == nid))
           _ -> false
         end
-      end, timeout: 5_000, on_timeout: :kill_task)
+      end,
+      timeout: 5_000,
+      on_timeout: :kill_task
+    )
     |> Enum.any?(&match?({:ok, true}, &1))
   end
 

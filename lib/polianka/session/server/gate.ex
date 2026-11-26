@@ -191,7 +191,10 @@ defmodule Polianka.Session.Server.Gate do
              "--error-unmatch",
              "--",
              Path.basename(path)
-           ], stderr_to_stdout: true, env: []) do
+           ],
+           stderr_to_stdout: true,
+           env: []
+         ) do
       {_, 0} -> true
       {_, c} when c in [124, 137] -> :timeout
       _ -> false

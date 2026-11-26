@@ -179,7 +179,8 @@ defmodule PoliankaWeb.TopicLive.Threads do
         t = g(s, :thread)
 
         if is_binary(t) and String.trim(t) != "" and not MapSet.member?(keys, String.downcase(String.trim(t))) and
-             not String.starts_with?(t, "s_"), do: String.trim(t)
+             not String.starts_with?(t, "s_"),
+           do: String.trim(t)
       end)
 
     named = label && Enum.find_value(themes, &(String.downcase(&1.name) == String.downcase(label) && &1.name))

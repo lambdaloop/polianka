@@ -41,7 +41,9 @@ defmodule Polianka.Events.ParityTest do
          segment_ms: :off,
          disk_ms: :off,
          backup_hour: :off,
-         lock_wait: 5_000}, id: store)
+         lock_wait: 5_000},
+        id: store
+      )
 
     old = Application.get_env(:polianka, Polianka.Topic)
     Application.put_env(:polianka, Polianka.Topic, Keyword.put(old, :store_name, store))

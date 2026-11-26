@@ -61,7 +61,9 @@ defmodule Polianka.Edge.DeliveryTest do
       fn ->
         :counters.add(n, 1, 1)
         if :counters.get(n, 1) < 3, do: {:error, :errored}, else: Sink.send(a, {"c1", "one"})
-      end, base_ms: 1)
+      end,
+      base_ms: 1
+    )
 
     Delivery.deliver(sid, fn -> {:error, :bad_request} end, on_fail: fn r -> send(me, {:failed, r}) end)
     Delivery.deliver(sid, fn -> Sink.send(a, {"c3", "three"}) end)

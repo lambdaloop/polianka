@@ -223,7 +223,10 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
           stderr_to_stdout: true,
           env: Polianka.SafeEnv.env()
         )
-      end, max_concurrency: 16, timeout: :infinity)
+      end,
+      max_concurrency: 16,
+      timeout: :infinity
+    )
     |> Stream.run()
 
     ms = System.monotonic_time(:millisecond) - t0

@@ -38,7 +38,9 @@ defmodule Polianka.Edge.WatchRestoreRetryTest do
           "done_when" => %{"regex" => "DONE"},
           "wake" => "look",
           "every" => "60s"
-        }, min_every: 1)
+        },
+        min_every: 1
+      )
 
     row = %{
       "id" => "w_old",
