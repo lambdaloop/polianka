@@ -20,7 +20,7 @@ defmodule Polianka.Tools.Worktree do
   `:on_landed` (`fn info -> any end`).
   """
   alias Polianka.Access.GitDirs
-  alias Polianka.Worktrees.{Dirty, Git, State}
+  alias Polianka.Worktrees.{Dirty, Git, LandCheck, State}
   require Logger
 
   @purposes ~w(experiment suggestion fix)
@@ -898,20 +898,6 @@ defmodule Polianka.Tools.Worktree do
     end
   end
 
-  # the check a repo asks every land to run when the caller passes none: git config polianka.landcheck, else the
-  # tree's own scripts/land_check.sh (polianka-elixir: mix lint, then the partitioned suite). Whole-suite checks
-  # take minutes, so these get an hour, not the two minutes of a caller's ad-hoc check.
-  @repo_check_timeout 3_600_000
-  defp repo_land_check(repo, tree) do
-    cfg = case Git.code(repo, ["config", "--get", "polianka.landcheck"]) do {:ok, 0, o} -> String.trim(o); _ -> "" end
-
-    cond do
-      cfg != "" -> {cfg, @repo_check_timeout}
-      File.regular?(Path.join(tree, "scripts/land_check.sh")) -> {"scripts/land_check.sh", @repo_check_timeout}
-      true -> {nil, 120_000}
-    end
-  end
-
   defp tail(out), do: out |> String.trim() |> String.split("\n") |> Enum.take(-25) |> Enum.join("\n")
 
   @doc false
@@ -919,12 +905,7 @@ defmodule Polianka.Tools.Worktree do
     w = must(ctx, name)
     repo = repo_of(ctx, w)
     tests = String.trim(to_string(tests || ""))
-    {check, ck_timeout} =
-      case check in [nil, ""] do
-        false -> {to_string(check), 120_000}
-        true -> repo_land_check(repo, w["path"])
-      end
-
+    {check, ck_timeout} = LandCheck.resolve(check, repo, w["path"])
     if tests == "" and check == nil, do: fail("tests_required", "say what you ran: hub_worktree{op:\"land\", name:\"#{name}\", tests:\"<the suites that passed, e.g. ext 906 pass, e2e 124 pass>\"} (or check:\"<command>\" to have it run in the worktree first)")
     main = main_branch(repo) || fail("no_main", "no main branch in #{repo}: set git config polianka.main to its name")
     if git_on_branch?(repo, main), do: fail("release_on_branch", "the release checkout #{repo} is on branch #{main}. Detach it (git checkout --detach) so land can move the branch without changing its files.")

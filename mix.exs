@@ -62,7 +62,8 @@ defmodule Polianka.MixProject do
     end
   end
 
-  # `mix lint`: the land check. `format --check-formatted` joins once the tree is formatted.
+  # `mix lint`: the land check. `format --check-formatted` joins once the tree-wide format commit has landed
+  # (add {"format", ["--check-formatted"]} first in the list below in that commit).
   # credo diff compares with the merge base of main, so it only reports issues in changed code.
   defp lint_alias(_args) do
     # until .credo.exs is on main, the base run would use Credo defaults and report thousands of "new" issues
@@ -75,6 +76,8 @@ defmodule Polianka.MixProject do
           {"lint.size", ["--since", "main"]},
           {"lint.boundary", []},
           {"lint.comments", ["--since", "main"]},
+          {"lint.robust", []},
+          {"config.docs", ["--check"]},
           {"polianka.lint", []}
         ],
         task != "credo" or credo? do

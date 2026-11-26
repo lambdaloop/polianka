@@ -20,8 +20,8 @@ mix sobelow --format json --threshold low | elixir scripts/sobelow_gate.exs
 echo "== function components without attr (count must not grow)"
 elixir scripts/attr_count.exs
 
-echo "== lint (to_string on ledger values, bare rescue; new findings only)"
-mix polianka.lint
+echo "== mix lint (credo diff, size, boundary, comments, robust, config docs, polianka.lint)"
+mix lint
 
 echo "== safety nets (advertised tools, routes, replay parity, delivery contracts, upgrade)"
 mix safety --warnings-as-errors
