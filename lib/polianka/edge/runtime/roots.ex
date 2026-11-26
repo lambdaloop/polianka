@@ -10,16 +10,16 @@ defmodule Polianka.Edge.Runtime.Roots do
   # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
-  alias Polianka.Review.Reviewer
-  alias Polianka.Edge.Runtime.Restarts
   require Logger
   alias Polianka.Broker.Glue, as: BrokerGlue
   alias Polianka.Edge.Router
+  alias Polianka.Edge.Runtime.Restarts
   alias Polianka.Edge.Runtime.Slow
   alias Polianka.Edge.Tick
   alias Polianka.Edge.TopicEdge
   alias Polianka.Flags
   alias Polianka.Jcode.Effort
+  alias Polianka.Review.Reviewer
   alias Polianka.Root.Text, as: RootText
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime

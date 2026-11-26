@@ -47,14 +47,13 @@ defmodule Polianka.Edge.Runtime do
   require Logger
   @vsn 6
 
-  alias Polianka.Edge.Runtime.TmpCleanup
-  alias Polianka.Edge.Runtime.Restarts
-
   alias Polianka.Edge.Handoff
   alias Polianka.Edge.Router
   alias Polianka.Edge.Runtime.{Answers, Cmd, Launch, Mirror, Models, Notes, Roots, Rpc, Sessions, Stale}
   alias Polianka.Edge.Runtime.Confirm
+  alias Polianka.Edge.Runtime.Restarts
   alias Polianka.Edge.Runtime.State
+  alias Polianka.Edge.Runtime.TmpCleanup
   alias Polianka.EdgeStore
   alias Polianka.Jcode.Builds
   alias Polianka.Jcode.Effort
