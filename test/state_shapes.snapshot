@@ -45,3 +45,4 @@ Polianka.Topic.Writer vsn=2 fields=nowait,owners,topic,vsn
 Polianka.Watches.Hub vsn=4 fields=armed,carryover,cfg,dsup,guards,hub_down,hub_up_at,hub_was_live,inflight,lag_until,lag_why,last_tick,name,persisted,restarts,slots,store,wake_buf,wakes
 Polianka.Watches.Watch vsn=3 fields=cfg,first,good_scope,hub,last,probe,scope,tref,w,waiters
 Polianka.Worktrees.Dirty vsn=1 fields=running
+Polianka.Worktrees.Repo vsn=1 fields=cap,checkout_timeout,converted,done,done_order,leases,main,notify,orphans,pending_spawns,poll_ms,pool_dir,ready?,repo,seq,serial,serial_running,spares,sync,sync_ms,target,tasks,tip,trees,waiters,workers

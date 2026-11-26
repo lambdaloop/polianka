@@ -34,6 +34,7 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     Polianka.GitLock => %{ops: %{}, mons: %{}, recovering: %{}},
     Polianka.EventStore.ReadPool => %{path: "/tmp/r.db", size: 1, max_queue: 1, free: [], busy: %{}, queue: :queue.new(), qlen: 0, restarts: 0, backoff: 100, snap: nil},
     Polianka.Search => %{db: nil, path: "/tmp/s.db", store: nil, backfill: :done, task: nil, ttask: nil, transcript_ms: nil, subscribed: false, want_sub: false, want_backfill: false},
+    Polianka.Worktrees.Repo => %{repo: "/tmp/r", main: nil, pool_dir: "/tmp/p", target: 0, cap: 0, poll_ms: 1, checkout_timeout: 1, workers: 1, sync_ms: 1, tip: nil, ready?: false, trees: nil, spares: %{}, leases: %{}, orphans: MapSet.new(), serial: {:queue.new(), :queue.new()}, serial_running: nil, tasks: %{}, waiters: %{}, done: %{}, done_order: :queue.new(), notify: %{}, pending_spawns: [], sync: %{}, converted: %{}, seq: 0},
     Polianka.Janitor => [root: "/tmp/j", worktrees: nil, first_ms: 1],
     Polianka.Capture => %{deps: [], store: nil, settings: %{}, context: %{}, tasks: %{}, notify: nil},
     Polianka.Core.Indexes => %{store: nil, rebuild: false},
