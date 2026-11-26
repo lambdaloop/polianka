@@ -1,7 +1,8 @@
 # :upgrade runs with `mix test.upgrade`
 # :replay needs dev/data/replay (a scrubbed copy of live data, see test/replay/replay_test.exs); run with --only replay
+# :real_copy proves step 22 on a copy of core.db (test/backup/real_copy_test.exs header says how)
 # :known_gap asserts the target of the command log (spec 06, test/known_gaps.txt); run with --include known_gap
-exclude = [:e2e, :slow, :bench, :pending_fix, :replay, :upgrade, :latency, :browser, :capture, :known_gap]
+exclude = [:e2e, :slow, :bench, :pending_fix, :replay, :upgrade, :latency, :browser, :capture, :known_gap, :real_copy]
 
 exclude =
   case Polianka.TestSandbox.bwrap_unusable() do
