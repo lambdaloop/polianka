@@ -179,7 +179,8 @@ defmodule Polianka.EventStore.RobustnessTest do
     s = start(dir, heartbeat_ms: 100)
     {:ok, [n]} = Reader.q(s, "PRAGMA page_count", [], 5_000) |> then(fn {:ok, [r]} -> {:ok, r} end)
     {:ok, _} = EventStore.call(s, {:q, "PRAGMA max_page_count = #{n + 2}", []}, 5_000)
-    big = String.duplicate("x", 200_000)
+    # random bytes: zstd (default on) would shrink a run of "x" to a few pages and the write would fit
+    big = 150_000 |> :crypto.strong_rand_bytes() |> Base.encode64()
     assert {:error, :full} = EventStore.append(s, "t", [ev("a.x", %{"b" => big})])
     assert EventStore.banner(s) =~ ~r/full|space/i
     {:ok, _} = EventStore.call(s, {:q, "PRAGMA max_page_count = 1073741823", []}, 5_000)

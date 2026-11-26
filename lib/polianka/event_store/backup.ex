@@ -38,6 +38,7 @@ defmodule Polianka.EventStore.Backup do
   @rows 2_000
   @chunk 64 * 1_048_576
   @max_manual 5
+  @max_bytes 4_500_000_000
   @max_retries 6
 
   @doc false
@@ -333,6 +334,22 @@ defmodule Polianka.EventStore.Backup do
     MapSet.new(newest2 ++ days ++ weeks ++ manual, & &1.file)
   end
 
+  # drop the oldest kept copies until the rest fits `max_bytes`; the newest 2 scheduled copies stay
+  defp cap(keep, good, dir, max_bytes) do
+    size = fn c -> case File.stat(Path.join(dir, c.file)) do {:ok, %{size: n}} -> n; _ -> 0 end end
+    kept = Enum.filter(good, &(&1.file in keep))
+    pinned = good |> Enum.reject(& &1.manual) |> Enum.sort_by(& &1.stamp, {:desc, NaiveDateTime}) |> Enum.take(2) |> MapSet.new(& &1.file)
+    droppable = kept |> Enum.reject(&(&1.file in pinned)) |> Enum.sort_by(& &1.stamp, {:asc, NaiveDateTime})
+    over = kept |> Enum.map(size) |> Enum.sum() |> Kernel.-(max_bytes)
+
+    {drop, _} =
+      Enum.reduce_while(droppable, {[], over}, fn c, {acc, over} ->
+        if over <= 0, do: {:halt, {acc, over}}, else: {:cont, {[c.file | acc], over - size.(c)}}
+      end)
+
+    MapSet.difference(keep, MapSet.new(drop))
+  end
+
   defp recent_manual(sorted, now) do
     sorted
     |> Enum.filter(&(&1.manual and NaiveDateTime.diff(now, &1.stamp) < 86_400))
@@ -342,13 +359,15 @@ defmodule Polianka.EventStore.Backup do
   @doc """
   Apply the keep policy to `dir`: a copy whose header does not read (`valid`, default a zstd frame header
   check) is moved aside to `<name>.corrupt` and does not count; the rest outside `keep/2` is removed.
+  The kept copies are also held under `max_bytes` (default #{@max_bytes}, so the backup directory stays
+  under 5 GB with the segments beside it): the oldest kept copy goes first, the newest 2 scheduled never.
   Returns `%{kept: [name], removed: [name], corrupt: [name]}`.
   """
-  def prune(dir, now \\ NaiveDateTime.utc_now(), valid \\ &header_ok?/1) do
+  def prune(dir, now \\ NaiveDateTime.utc_now(), valid \\ &header_ok?/1, max_bytes \\ @max_bytes) do
     all = copies(dir)
     {good, bad} = Enum.split_with(all, &valid.(Path.join(dir, &1.file)))
     Enum.each(bad, &Polianka.Persist.rename(Path.join(dir, &1.file), Path.join(dir, &1.file <> ".corrupt")))
-    keep = keep(good, now)
+    keep = good |> keep(now) |> cap(good, dir, max_bytes)
     drop = for c <- good, c.file not in keep, do: c.file
     Enum.each(drop, &File.rm(Path.join(dir, &1)))
     %{kept: Enum.sort(keep), removed: Enum.sort(drop), corrupt: Enum.map(bad, & &1.file)}

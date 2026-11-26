@@ -12,6 +12,9 @@ VACUUMed INTO the output.
 """
 import hashlib, json, os, re, shutil, sqlite3, sys, tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from payload_text import payload_text  # payloads over 1 KB are zstd frames since step 22
+
 ULID = re.compile(r"\b([a-z]+)_([0-9A-HJKMNP-TV-Z]{26})\b")
 TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$")
 WORD = re.compile(r"^[a-z][a-z_.]{0,31}$")
@@ -71,12 +74,14 @@ def main():
     db.execute("pragma foreign_keys=off")
     new = []
     for i, (rid, id_, topic, node, gen, take, payload) in enumerate(sorted(rows), 1):
-        pj = json.dumps(scrub(json.loads(payload)), separators=(",", ":"), sort_keys=True)
+        pj = json.dumps(scrub(json.loads(payload_text(payload))), separators=(",", ":"), sort_keys=True)
         new.append((i, ULID.sub(fake, id_), ULID.sub(fake, topic), ULID.sub(fake, node) if node else node,
                     ULID.sub(fake, gen) if gen else gen, scrub_str(take), pj, rid))
     for n in new:
         db.execute("update events set rowid=?, id=?, topic=?, node=?, gen=?, takeaway=?, payload=? where rowid=?", (-n[0],) + n[1:7] + (n[7],))
     db.execute("update events set rowid = -rowid")
+    if any(r[1] == "enc" for r in db.execute("pragma table_info(events)")):
+        db.execute("update events set enc = NULL")  # every payload was rewritten as plain JSON text above
     db.commit()
     db.execute("vacuum")
     db.close()

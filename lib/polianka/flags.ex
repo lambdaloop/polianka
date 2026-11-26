@@ -14,13 +14,14 @@ defmodule Polianka.Flags do
   @store EventStore
 
   # [{flag, %{default: bool, owner_step: "NN", remove_by: ~D[...]}}]; later steps add entries here
-  # :compaction off = dry run (logs what the storage compaction would delete); on = applies it
+  # :compaction on = applies the storage compaction; off = dry run (logs what it would delete).
+  # Rollback without a deploy: Flags.set(:compaction, "core", false) (the flag topic is "core")
   @flags [
-    compaction: %{default: false, owner_step: "22", remove_by: ~D[2027-02-28]},
+    compaction: %{default: true, owner_step: "22", remove_by: ~D[2027-02-28]},
     # :status_dedupe on = EventStore skips a session.status equal to the node's previous status (step 22)
-    # :payload_zstd on = EventStore stores payloads over 1 KB as zstd blobs, column enc = 'z' (step 22)
-    payload_zstd: %{default: false, owner_step: "22", remove_by: ~D[2027-02-28]},
-    status_dedupe: %{default: false, owner_step: "22", remove_by: ~D[2027-02-28]},
+    # :payload_zstd on = EventStore stores payloads over 256 B as zstd blobs, column enc = 'z' (step 22)
+    payload_zstd: %{default: true, owner_step: "22", remove_by: ~D[2027-02-28]},
+    status_dedupe: %{default: true, owner_step: "22", remove_by: ~D[2027-02-28]},
     runtime_async_io: %{default: true, owner_step: "03", remove_by: ~D[2027-01-31]},
     # :tools_per_topic off = global ToolHandler; on = tools run inside the topic's Topic.Server
     tools_per_topic: %{default: false, owner_step: "05", remove_by: ~D[2027-01-31]},
