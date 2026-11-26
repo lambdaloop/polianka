@@ -48,7 +48,7 @@ defmodule Polianka.Upgrade.OldStatesTest do
     m = Polianka.Edge.Node.migrate_old_state(state("edge_runtime_v2.term"))
     assert is_map(m.rows) and is_map(m.autonomy) and is_map(m.topics)
     st = Polianka.Edge.TopicEdge.State.migrate(state("edge_runtime_v2.term"))
-    for k <- [:hosts, :host_fails, :autonomy], do: assert(st[k] == %{})
+    for k <- [:hosts, :host_fails, :autonomy], do: assert(Map.fetch!(st, k) == %{})
     for k <- [:runtimes, :locks], do: refute(Map.has_key?(st, k))
   end
 
