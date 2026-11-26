@@ -10,9 +10,16 @@ defmodule Polianka.Topic.Cell.Idle do
   use GenServer
   alias Polianka.Topic.Idle
 
-  @vsn 1
+  @vsn 2
   # reductions a server may spend per tick on its own housekeeping timers and still count as idle
   @quiet 1_000
+
+  # vsn 2: struct (vsn 1 was a plain map with the same fields)
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:topic, :cell]
+    defstruct [:topic, :cell, last: nil, idle_ms: 0]
+  end
 
   def child_spec(opts), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}, restart: :permanent}
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
@@ -28,8 +35,14 @@ defmodule Polianka.Topic.Cell.Idle do
     topic = Keyword.fetch!(opts, :topic)
     # a server that ends normally (stopped by a caller) ends the cell too: nothing is left to serve
     if pid = Polianka.Topic.whereis(topic), do: Process.monitor(pid)
-    {:ok, %{topic: topic, cell: parent(), last: nil, idle_ms: 0}}
+    {:ok, %State{topic: topic, cell: parent()}}
   end
+
+  @impl true
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
 
   defp parent, do: List.first(Process.get(:"$ancestors", []))
 
