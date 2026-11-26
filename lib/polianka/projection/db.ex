@@ -67,10 +67,11 @@ defmodule Polianka.Projection.Db do
     end)
   end
 
-  def delete(st, t, k), do: %{st | tables: Map.update(st.tables, t, %{}, &Map.delete(&1, k))}
+  def delete(st, t, k), do: %{st | tables: Map.update(st.tables, t, %{}, &Map.delete(&1, k))} |> note(t, k)
 
   def delete_where(st, t, pred) do
-    %{st | tables: Map.update(st.tables, t, %{}, fn m -> m |> Enum.reject(fn {_, r} -> pred.(r) end) |> Map.new() end)}
+    {drop, keep} = st |> table(t) |> Enum.split_with(fn {_, r} -> pred.(r) end)
+    Enum.reduce(drop, %{st | tables: Map.put(st.tables, t, Map.new(keep))}, fn {k, _}, acc -> note(acc, t, k) end)
   end
 
   @doc "An auto-increment id for tables without a primary key (sqlite rowid)."
@@ -86,5 +87,10 @@ defmodule Polianka.Projection.Db do
   defp apply_change(row, change) when is_map(change), do: Map.merge(row, change)
   defp apply_change(row, fun) when is_function(fun, 1), do: fun.(row)
 
-  defp put_row(st, t, k, row), do: %{st | tables: Map.update(st.tables, t, %{k => row}, &Map.put(&1, k, row))}
+  defp put_row(st, t, k, row), do: %{st | tables: Map.update(st.tables, t, %{k => row}, &Map.put(&1, k, row))} |> note(t, k)
+
+  # Change tracking: only while `Polianka.Projection.Changes` has put `:__changes` in aux (never during a plain
+  # `apply/2`, so replays and checkpoints never carry it).
+  defp note(%{aux: %{__changes: l} = aux} = st, t, k), do: %{st | aux: %{aux | __changes: [{t, k} | l]}}
+  defp note(st, _t, _k), do: st
 end
