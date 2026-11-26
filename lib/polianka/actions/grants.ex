@@ -29,19 +29,7 @@ defmodule Polianka.Actions.Grants do
     cls = Decl.grant_class()
     f = Enum.find_value(grants(st) || [], %{}, fn g -> if g["id"] == id, do: g["fields"] || %{} end)
     any? = @any_action in (get_in(f, ["scope", "actions"]) || [])
-
-    name =
-      case who(st, sid) do
-        %{name: n} -> n
-        _ -> sid
-      end
-
-    # a wildcard grant is "run actions without a tap": the audit line says so (its Undo revokes the grant)
-    why =
-      if any?,
-        do:
-          "#{name} ran #{summary} unsupervised under the all-actions grant #{id}#{if f["expires_at"], do: " (until #{f["expires_at"]})"}",
-        else: "#{name} ran #{summary} under grant #{id}"
+    name = grant_user_name(st, sid)
 
     emit(
       st,
@@ -56,7 +44,7 @@ defmodule Polianka.Actions.Grants do
         "uses" => uses,
         "node" => sid,
         "cmd_excerpt" => summary,
-        "why" => why,
+        "why" => use_why(any?, name, summary, id, f),
         "unsupervised" => any?
       },
       String.slice(
@@ -68,6 +56,20 @@ defmodule Polianka.Actions.Grants do
 
     st
   end
+
+  defp grant_user_name(st, sid) do
+    case who(st, sid) do
+      %{name: n} -> n
+      _ -> sid
+    end
+  end
+
+  # a wildcard grant is "run actions without a tap": the audit line says so (its Undo revokes the grant)
+  defp use_why(true, name, summary, id, f) do
+    "#{name} ran #{summary} unsupervised under the all-actions grant #{id}#{if f["expires_at"], do: " (until #{f["expires_at"]})"}"
+  end
+
+  defp use_why(false, name, summary, id, _f), do: "#{name} ran #{summary} under grant #{id}"
 
   def grant_scope_of(decl, values) do
     enums = for {n, s} <- decl.args, is_list(s["enum"]), Map.has_key?(values, n), into: %{}, do: {n, [values[n]]}

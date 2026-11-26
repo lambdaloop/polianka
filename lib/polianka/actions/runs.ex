@@ -126,8 +126,20 @@ defmodule Polianka.Actions.Runs do
     w = who(st, sid) || %{name: sid, mode: nil}
     id = new_id("act")
     log = Path.join([st.dev_dir, "actions", "#{id}.log"])
+    run = new_run(st, {id, log}, {sid, w, decl, values}, {ask, how, reqs})
+    intent = record_intent(st, run, decl, values)
 
-    run = %{
+    run = Map.put(run, "intent", intent)
+    st = %{st | runs: st.runs ++ [run], live: Map.put(st.live, decl.name, id)} |> save_sync()
+
+    pid = spawn_job(st, run, decl, values)
+    mref = Process.monitor(pid)
+
+    {run, %{st | tasks: Map.put(st.tasks, mref, {id, pid, decl})}}
+  end
+
+  defp new_run(st, {id, log}, {sid, w, decl, values}, {ask, how, reqs}) do
+    %{
       "id" => id,
       "name" => decl.name,
       "args" => values,
@@ -147,8 +159,12 @@ defmodule Polianka.Actions.Runs do
       "post" => nil,
       "requesters" => reqs || [%{"sid" => sid, "name" => w.name, "ask" => ask}]
     }
+  end
 
-    # intent first, then the persisted "running" record: a restart from here on reports instead of re-running
+  # intent first, then the persisted "running" record: a restart from here on reports instead of re-running
+  defp record_intent(st, run, decl, values) do
+    id = run["id"]
+    sid = run["session"]
     cmd = Enum.join(Decl.build_argv(decl.run, values), " ")
     intent = "int_" <> id
 
@@ -156,10 +172,10 @@ defmodule Polianka.Actions.Runs do
       "summary" => "action #{run["summary"]}",
       "cmd" => cmd,
       "expected_effect" => decl.description || "action #{decl.name}",
-      "outputs" => [log],
+      "outputs" => [run["log"]],
       "action" => decl.name,
       "args" => values,
-      "ask" => ask,
+      "ask" => run["ask"],
       "cmd_hash" => cmd_hash(cmd)
     }
 
@@ -171,36 +187,34 @@ defmodule Polianka.Actions.Runs do
       "action #{run["summary"]}"
     )
 
-    run = Map.put(run, "intent", intent)
-    st = %{st | runs: st.runs ++ [run], live: Map.put(st.live, decl.name, id)} |> save_sync()
+    intent
+  end
+
+  defp spawn_job(st, run, decl, values) do
+    log = run["log"]
 
     header =
-      "# #{run["summary"]} · requested by #{run["session_name"]} (#{run["mode"]}) · approved: #{how} · #{run["started_at"]}"
+      "# #{run["summary"]} · requested by #{run["session_name"]} (#{run["mode"]}) · approved: #{run["how"]} · #{run["started_at"]}"
 
     me = self()
     d = st.deps
     cwd = Path.expand(decl.cwd, st.repo)
 
-    pid =
-      spawn_link(Polianka.Actions.Job, :run, [
-        me,
-        id,
-        decl,
-        values,
-        %{
-          log: log,
-          header: header,
-          cwd: cwd,
-          env: d.env.() ++ [{"POLIANKA_ACTION_RESULT", result_path(log)}],
-          exec: d.exec,
-          sleep: d.sleep,
-          now: d.now_ms
-        }
-      ])
-
-    mref = Process.monitor(pid)
-
-    {run, %{st | tasks: Map.put(st.tasks, mref, {id, pid, decl})}}
+    spawn_link(Polianka.Actions.Job, :run, [
+      me,
+      run["id"],
+      decl,
+      values,
+      %{
+        log: log,
+        header: header,
+        cwd: cwd,
+        env: d.env.() ++ [{"POLIANKA_ACTION_RESULT", result_path(log)}],
+        exec: d.exec,
+        sleep: d.sleep,
+        now: d.now_ms
+      }
+    ])
   end
 
   def abort_run(st, r, line) do
