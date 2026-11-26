@@ -60,7 +60,7 @@ defmodule Polianka.Session.Server.ToolTrack do
     cwd = d.cwd
     Task.Supervisor.start_child(Polianka.Tasks, fn ->
       with true <- is_binary(cwd),
-           {out, 0} <- System.cmd("git", ["-C", cwd, "log", "-1", "--format=%H%x09%s"], stderr_to_stdout: true),
+           {out, 0} <- System.cmd("git", ["-C", cwd, "log", "-1", "--format=%H%x09%s"], stderr_to_stdout: true, env: []),
            [sha | rest] <- String.split(String.trim(out), "\t"),
            true <- Regex.match?(~r/^[0-9a-f]{7,40}$/, sha) do
         Polianka.Tools.call(ctx, "report_update", %{"commit" => %{"sha" => sha, "msg" => Enum.join(rest, "\t")}})

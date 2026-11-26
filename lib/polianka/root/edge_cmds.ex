@@ -210,7 +210,7 @@ defmodule Polianka.Root.EdgeCmds do
   end
 
   defp git(repo, args) do
-    System.cmd("git", ["-C", repo | args], stderr_to_stdout: true)
+    System.cmd("git", ["-C", repo | args], stderr_to_stdout: true, env: [])
   rescue
     e -> {Exception.message(e), 1}
   end

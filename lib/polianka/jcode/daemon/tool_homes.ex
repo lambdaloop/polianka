@@ -68,7 +68,7 @@ defmodule Polianka.Jcode.Daemon.ToolHomes do
     if Fs.dir?(mix_src) and not Fs.exists?(mix) and Path.expand(mix_src) != mix do
       tmp = mix <> ".seeding"
       File.rm_rf(tmp)
-      with {_, 0} <- System.cmd("cp", ["-a", "--reflink=auto", mix_src, tmp], stderr_to_stdout: true),
+      with {_, 0} <- System.cmd("cp", ["-a", "--reflink=auto", mix_src, tmp], stderr_to_stdout: true, env: []),
            do: Fs.rename(tmp, mix)
     end
   end
@@ -99,7 +99,7 @@ defmodule Polianka.Jcode.Daemon.ToolHomes do
   end
 
   def resolve(path) do
-    case System.cmd("realpath", ["-m", path], stderr_to_stdout: true) do
+    case System.cmd("realpath", ["-m", path], stderr_to_stdout: true, env: []) do
       {out, 0} -> String.trim(out)
       _ -> path
     end
