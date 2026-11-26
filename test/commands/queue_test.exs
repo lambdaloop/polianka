@@ -223,6 +223,27 @@ defmodule Polianka.Commands.QueueTest do
     end
   end
 
+  test "a cell queue adopts a standalone queue of its topic instead of failing to start", %{topic: t} do
+    Queue.submit(t, item("early", "s1"))
+    assert_receive {:try, "early", pid1}, 3_000
+    send(pid1, {:ans, {:error, :busy}})
+    Process.sleep(50)
+    old = Queue.whereis(t)
+    assert is_pid(old)
+
+    spec = Queue.cell_spec(t)
+    {m, f, a} = spec.start
+    assert {:ok, cell} = apply(m, f, a)
+    on_exit(fn -> Process.exit(cell, :kill) end)
+
+    refute Process.alive?(old)
+    assert Queue.whereis(t) == cell
+    # the adopted item goes out again from the cell's queue and still answers its owner
+    assert_receive {:try, "early", pid2}, 5_000
+    send(pid2, {:ans, {:ok, %{"accepted" => true}}})
+    assert result("early")["ok"]
+  end
+
   test "submit without the queue supervisor reports :no_supervisor", %{topic: t} do
     sup = Process.whereis(Polianka.Commands.QueueSup)
     Process.unregister(Polianka.Commands.QueueSup)
