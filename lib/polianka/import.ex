@@ -143,39 +143,7 @@ defmodule Polianka.Import do
       {:ok, rows} ->
         last_rowid = rows |> List.last() |> hd()
 
-        {evs, acc} =
-          Enum.reduce(rows, {[], acc}, fn [rowid, id, topic, seq, node, gen, ts, rat, type, class, take, origin, payload], {evs, acc} ->
-            cond do
-              MapSet.member?(dropped, type) ->
-                {evs, %{acc | skipped_dropped: acc.skipped_dropped + 1}}
-
-              type == "node.snapshot" and not MapSet.member?(keep, rowid) ->
-                {evs, %{acc | skipped_snapshots: acc.skipped_snapshots + 1}}
-
-              true ->
-                ev = %{
-                  "rowid" => rowid,
-                  "id" => id,
-                  "topic" => topic,
-                  # store numbers every event: hub `seq` is the ext's own counter (kept in ext_seq)
-                  "seq" => nil,
-                  "node" => node,
-                  "gen" => gen,
-                  "ts" => ts,
-                  "received_at" => rat,
-                  "type" => type,
-                  "class" => class,
-                  "takeaway" => take,
-                  "origin" => origin,
-                  "v" => Polianka.Protocol.Upcast.current_version(),
-                  "payload" => upcast(type, payload),
-                  # the TS hub stored the ext's own per-topic number as `seq` (hub rows: NULL)
-                  "ext_seq" => if(origin == "ext" and is_integer(seq), do: seq)
-                }
-
-                {[ev | evs], %{acc | events: acc.events + 1}}
-            end
-          end)
+        {evs, acc} = Enum.reduce(rows, {[], acc}, &event_row(&1, &2, dropped, keep))
 
         with {:ok, _} <- EventStore.append_raw(st.store, Enum.reverse(evs), [{"import.events", last_rowid}], 120_000) do
           if st.log, do: Logger.info("import events: rowid #{last_rowid}, #{acc.events} kept")
@@ -184,6 +152,39 @@ defmodule Polianka.Import do
 
       e ->
         e
+    end
+  end
+
+  defp event_row([rowid, id, topic, seq, node, gen, ts, rat, type, class, take, origin, payload], {evs, acc}, dropped, keep) do
+    cond do
+      MapSet.member?(dropped, type) ->
+        {evs, %{acc | skipped_dropped: acc.skipped_dropped + 1}}
+
+      type == "node.snapshot" and not MapSet.member?(keep, rowid) ->
+        {evs, %{acc | skipped_snapshots: acc.skipped_snapshots + 1}}
+
+      true ->
+        ev = %{
+          "rowid" => rowid,
+          "id" => id,
+          "topic" => topic,
+          # store numbers every event: hub `seq` is the ext's own counter (kept in ext_seq)
+          "seq" => nil,
+          "node" => node,
+          "gen" => gen,
+          "ts" => ts,
+          "received_at" => rat,
+          "type" => type,
+          "class" => class,
+          "takeaway" => take,
+          "origin" => origin,
+          "v" => Polianka.Protocol.Upcast.current_version(),
+          "payload" => upcast(type, payload),
+          # the TS hub stored the ext's own per-topic number as `seq` (hub rows: NULL)
+          "ext_seq" => if(origin == "ext" and is_integer(seq), do: seq)
+        }
+
+        {[ev | evs], %{acc | events: acc.events + 1}}
     end
   end
 
@@ -275,27 +276,7 @@ defmodule Polianka.Import do
         {:ok, acc}
 
       {:ok, rows} ->
-        {acc, dirs} =
-          Enum.reduce(rows, {acc, MapSet.new()}, fn [_, sha, mime, origin, created], {acc, dirs} ->
-            file = Path.join([src_dir, String.slice(sha, 0, 2), String.slice(sha, 2, 2), sha])
-
-            case File.read(file) do
-              {:ok, bytes} ->
-                opts = [store: st.store, mime: mime, origin: origin || "ext", created_at: created, dir_sync: :defer]
-
-                case Polianka.Blobs.put_hashed(sha, bytes, opts) do
-                  {:ok, _} ->
-                    {%{acc | blobs: acc.blobs + 1}, MapSet.put(dirs, Path.dirname(Polianka.Blobs.path(blobs_dir(st), sha)))}
-
-                  e ->
-                    Logger.warning("import blob #{sha}: #{inspect(e)}")
-                    {%{acc | blobs_failed: acc.blobs_failed + 1}, dirs}
-                end
-
-              {:error, _} ->
-                {%{acc | blobs_missing: acc.blobs_missing + 1}, dirs}
-            end
-          end)
+        {acc, dirs} = Enum.reduce(rows, {acc, MapSet.new()}, &blob_row(&1, &2, st, src_dir))
 
         last_rowid = rows |> List.last() |> hd()
 
@@ -306,6 +287,27 @@ defmodule Polianka.Import do
 
       e ->
         e
+    end
+  end
+
+  defp blob_row([_, sha, mime, origin, created], {acc, dirs}, st, src_dir) do
+    file = Path.join([src_dir, String.slice(sha, 0, 2), String.slice(sha, 2, 2), sha])
+
+    case File.read(file) do
+      {:ok, bytes} ->
+        opts = [store: st.store, mime: mime, origin: origin || "ext", created_at: created, dir_sync: :defer]
+
+        case Polianka.Blobs.put_hashed(sha, bytes, opts) do
+          {:ok, _} ->
+            {%{acc | blobs: acc.blobs + 1}, MapSet.put(dirs, Path.dirname(Polianka.Blobs.path(blobs_dir(st), sha)))}
+
+          e ->
+            Logger.warning("import blob #{sha}: #{inspect(e)}")
+            {%{acc | blobs_failed: acc.blobs_failed + 1}, dirs}
+        end
+
+      {:error, _} ->
+        {%{acc | blobs_missing: acc.blobs_missing + 1}, dirs}
     end
   end
 
