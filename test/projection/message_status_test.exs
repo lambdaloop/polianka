@@ -57,7 +57,11 @@ defmodule Polianka.Projection.MessageStatusTest do
 
   test "the edge's input.received (key cmd, kind prompt) opens the row but proves no delivery; input.delivered how decides" do
     assert Bubble.status(row(fold([received()])), ~U[2026-11-25 00:01:00Z]) == :sending
-    for {h, want} <- [{"held", :queued}, {"queued", :queued}, {"starting", :starting}, {"restarting", :restarting}, {"prompt", :delivered}, {"follow_up", :delivered}, {"steer", :delivered}, {"no_reply", :delivered}, {"sent", :delivered}, {"failed", :failed}] do
+    hows = [{"held", :queued}, {"queued", :queued}, {"starting", :starting}, {"restarting", :restarting},
+            {"prompt", :delivered}, {"follow_up", :delivered}, {"steer", :delivered}, {"no_reply", :delivered},
+            {"sent", :delivered}, {"failed", :failed}]
+
+    for {h, want} <- hows do
       for evs <- [[received(), how(h)], [how(h), received()]], do: assert(Bubble.status(row(fold(evs)), ~U[2026-11-25 00:01:00Z]) == want, h)
     end
 
@@ -81,10 +85,6 @@ defmodule Polianka.Projection.MessageStatusTest do
     assert Projection.dump(fold(reloaded))["message_status"] == Projection.dump(fold(evs))["message_status"]
   end
 
-  test "flag is registered and off by default" do
-    refute Polianka.Flags.on?("t", :message_status)
-  end
-
   test "backfill seeds rows for pre-06 hub commands, leaves existing rows, replay still moves forward" do
     cmds = %{"old1" => %{"status" => "ok", "node" => "s1", "ts" => "2026-01-01T00:00:00Z"}, "old2" => %{"status" => "failed", "reason" => "x"}, "open" => %{"status" => "pending"}}
     st = Polianka.Projection.MessageStatus.backfill(Projection.new(), cmds)
@@ -95,7 +95,7 @@ defmodule Polianka.Projection.MessageStatusTest do
     assert Bubble.status(Projection.rows(st, "message_status") |> Enum.find(&(&1["cmd_id"] == "old1"))) == :read
   end
 
-  test "eight scenarios map to the same bubble under both flag paths (projection vs rows)" do
+  test "eight scenarios map to the bubble (reducer rows)" do
     scenarios = [
       {[created()], :sending},
       {[created(), queued()], :queued},

@@ -25,8 +25,6 @@ defmodule Polianka.Flags do
     # :tools_per_topic off = global ToolHandler; on = tools run inside the topic's Topic.Server
     tools_per_topic: %{default: false, owner_step: "05", remove_by: ~D[2027-01-31]},
     # :access_record on = sandbox and tool guard take their write list from the access record (parity-logged)
-    # :message_status on = bubbles read their state from the message_status projection (Polianka.Bubble)
-    message_status: %{default: false, owner_step: "07", remove_by: ~D[2027-01-31]},
     # :topic_edge on = a topic's commands run in its own Edge.TopicEdge serializer (step 10)
     topic_edge: %{default: false, owner_step: "10", remove_by: ~D[2027-03-31]},
     # :session_table on = the runtime mirrors every session row put into Edge.SessionTable and checks parity (step 10)

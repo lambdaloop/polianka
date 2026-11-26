@@ -99,6 +99,7 @@ defmodule Polianka.Commands.ShadowTest do
     proj = fold([ev("command.created", %{"cmd_id" => "a", "target" => "s1"}, 1)])
     cmds = %{"a" => %{"status" => "ok", "delivered" => %{"how" => "prompt"}}, "z" => %{"status" => "failed"}}
     r = Parity.report(:bubble, proj, cmds, @now_ms)
-    assert [%{"id" => "a", "hub" => :delivered, "projection" => :sending}, %{"id" => "z", "projection" => :sending}] = Enum.sort_by(r.diffs, & &1["id"])
+    assert [%{"id" => "a", "hub" => :delivered, "projection" => :sending}, %{"id" => "z", "projection" => :sending}] =
+             Enum.sort_by(r.diffs, & &1["id"])
   end
 end
