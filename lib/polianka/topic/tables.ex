@@ -11,15 +11,23 @@ defmodule Polianka.Topic.Tables do
   folded yet, `seq/1` says which). It is never in the read path: only `ensure/1` (once per topic) calls it. A table
   is `ready?/1` once Topic.Server finished restoring it (`reset/1`, `load/2`, `ready/2`); a reader that finds it not
   ready waits for the server (`Polianka.Topic.rows/2`). Meta rows: `{{:tab, topic}, tid}`, `{{:seq, topic}, n}`,
-  `{{:ready, topic}, bool}`.
+  `{{:ready, topic}, bool}`, `{{:gen, topic}, n}`.
+
+  The tables have an heir (`Polianka.Topic.Tables.Heir`): when this process crashes, ETS hands them to the heir, the
+  restarted owner takes them back in `init/1` and nothing is lost. `watch/0` is therefore a monitor of the heir, not
+  of the owner: a topic server only restores when its table is really gone (`intact?/1`).
   """
   use GenServer
 
+  alias Polianka.Topic.Tables.Heir
+
+  # vsn 2: the state is %{heir: monitor ref of the heir | nil} (it was nil, vsn 1 had no heir)
+  @vsn 2
   @meta :polianka_topic_tables
   @slim_drop ~w(effective_access access sandbox prompt)
   @slim_tables ["sessions"]
-  # A standalone owner (see start_owner/0) gives way to the supervised one: its tables die with it and the
-  # topic servers that watch it (watch/0) stop and restore on the new tables.
+  # A standalone owner (see start_owner/0) gives way to the supervised one: its tables go to the heir and the
+  # supervised owner takes them over, so the topic servers keep their tables.
   def start_link(_) do
     with pid when is_pid(pid) <- Process.whereis(__MODULE__), do: stop_standalone(pid)
     GenServer.start_link(__MODULE__, nil, name: __MODULE__)
@@ -33,16 +41,82 @@ defmodule Polianka.Topic.Tables do
 
   @impl true
   def init(_) do
-    if :ets.whereis(@meta) == :undefined, do: :ets.new(@meta, [:named_table, :public, :set, read_concurrency: true])
-    {:ok, nil}
+    # the heir is a child started before this one (never started from here: the supervisor is busy starting us)
+    heir = Heir.pid()
+    Heir.reclaim(self())
+
+    if :ets.whereis(@meta) == :undefined,
+      do: :ets.new(@meta, [:named_table, :public, :set, read_concurrency: true] ++ heir_opt(heir))
+
+    {:ok, %{heir: monitor_heir(heir)}}
   end
 
   @doc """
-  Monitor the owner. The tables are the topics' projections and die with it, so a Topic.Server that watches
-  gets `{:DOWN, ref, ...}` when its handle goes stale (it stops and restores from checkpoint + store).
-  Returns the monitor ref (an immediate DOWN when the owner is already gone).
+  Monitor what keeps the tables alive: the heir, else the owner. A Topic.Server that watches gets
+  `{:DOWN, ref, ...}` when its handle may have gone stale and asks `intact?/1`: it stops and restores from checkpoint
+  + store only when the table is gone. Returns the monitor ref (an immediate DOWN when there is neither).
   """
-  def watch, do: Process.monitor(Process.whereis(__MODULE__) || spawn(fn -> :ok end))
+  def watch, do: Process.monitor(Heir.pid() || Process.whereis(__MODULE__) || spawn(fn -> :ok end))
+
+  @doc "Is the table of `topic` still there (a live owner, this process or the heir)?"
+  def intact?(topic) do
+    case tab(topic) do
+      nil -> false
+      tid -> :ets.info(tid, :owner) != :undefined
+    end
+  rescue
+    ArgumentError -> false
+  end
+
+  defp heir_opt(nil), do: []
+  defp heir_opt(heir), do: [{:heir, heir, Heir.tag()}]
+
+  defp monitor_heir(nil), do: nil
+  defp monitor_heir(heir), do: Process.monitor(heir)
+
+  # name `heir` as the heir of the meta table and every topic table (they were made before it existed or the previous
+  # one died). Only the owner may set it, so this runs in this process.
+  defp adopt(heir) do
+    opt = {:heir, heir, Heir.tag()}
+
+    tids = for {{:tab, _}, tid} <- :ets.tab2list(@meta), do: tid
+    Enum.each([@meta | tids], &:ets.setopts(&1, opt))
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @impl true
+  def code_change(_old, _state, _extra) do
+    # vsn 1 state was nil and there was no heir: start it and name it on every table (handle_info(:heir_ensure))
+    send(self(), :heir_ensure)
+    {:ok, %{heir: nil}}
+  end
+
+  @impl true
+  def handle_info({:DOWN, ref, :process, _, _}, %{heir: ref} = st) do
+    Process.send_after(self(), :heir, 50)
+    {:noreply, %{st | heir: nil}}
+  end
+
+  def handle_info(:heir_ensure, st) do
+    Heir.ensure()
+    handle_info(:heir, st)
+  end
+
+  # a new heir: the supervisor restarted the one that died
+  def handle_info(:heir, %{heir: nil} = st) do
+    case Heir.pid() do
+      nil ->
+        Process.send_after(self(), :heir, 500)
+        {:noreply, st}
+
+      heir ->
+        adopt(heir)
+        {:noreply, %{st | heir: Process.monitor(heir)}}
+    end
+  end
+
+  def handle_info(_msg, st), do: {:noreply, st}
 
   @impl true
   def handle_call({:create, topic}, _from, st) do
@@ -52,7 +126,8 @@ defmodule Polianka.Topic.Tables do
           tid
 
         [] ->
-          tid = :ets.new(:topic_tables, [:ordered_set, :public, read_concurrency: true])
+          opts = [:ordered_set, :public, read_concurrency: true] ++ heir_opt(Heir.pid())
+          tid = :ets.new(:topic_tables, opts)
           :ets.insert(@meta, [{{:tab, topic}, tid}, {{:ready, topic}, false}])
           tid
       end
@@ -105,6 +180,8 @@ defmodule Polianka.Topic.Tables do
   # hot-loaded node: a child of the core supervisor. Without a core (a node that only runs topics) the owner is
   # started on its own, unlinked, so it outlives the process that happened to need it first.
   defp start_owner do
+    Heir.ensure()
+
     case Process.whereis(Polianka.Core.Supervisor) do
       nil -> GenServer.start(__MODULE__, nil, name: __MODULE__)
       _ -> Supervisor.start_child(Polianka.Core.Supervisor, %{id: __MODULE__, start: {__MODULE__, :start_link, [nil]}})

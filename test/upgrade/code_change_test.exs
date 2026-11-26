@@ -249,6 +249,8 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     # v2: no :tools (the reply cache and parked io of agent tool calls, added in v3)
     # v3: the projection a plain map of tables on the heap, a per-topic rows cache (v4 moved both into Topic.Tables)
     # v3: projection tables on the heap; v4: plain map with the keys of the v5 State struct (audit_* only after an audit)
+    # vsn 1: no state at all (nil), no heir
+    Polianka.Topic.Tables => nil,
     Polianka.Topic.Server => %{vsn: 3, topic: "t_cc_old", seq: 0, proj: %{tables: %{}, aux: %{}, errors: []}},
     # v1: the bare serializer %{topic, io, server}; v2 holds the topic-scoped State as a plain keys-map, v3 as a struct
     Polianka.Edge.TopicEdge => %{vsn: 2, o: [], topic: "t", io: %{}, server: nil, tasks: %{}}
@@ -284,7 +286,7 @@ defmodule Polianka.Upgrade.CodeChangeTest do
 
       :error ->
         old_vsn = max(vsn_now - 1, 0)
-        old = Map.get(@old_state, mod) || %{vsn: old_vsn}
+        old = Map.get_lazy(@old_state, mod, fn -> %{vsn: old_vsn} end)
 
         result =
           cond do
