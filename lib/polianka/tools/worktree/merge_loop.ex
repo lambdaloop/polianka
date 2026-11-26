@@ -108,15 +108,7 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
           "strategy: one of #{Enum.join(@strategies, ", ")} (default merge: a fast-forward when the target is simply behind, else a merge commit)"
         )
 
-    named = Trees.get(ctx, to_string(a.into)) || Trees.get(ctx, to_string(a.from))
-
-    repo =
-      cond do
-        a[:repo] -> Trees.resolve_repo(ctx, Path.expand(to_string(a.repo), ctx[:cwd] || Trees.root(ctx)))
-        named -> Trees.repo_of(ctx, named)
-        true -> default_repo(ctx)
-      end
-
+    repo = merge_repo(ctx, a)
     from = resolve_side(ctx, repo, a.from, :from)
     into = resolve_side(ctx, repo, a.into, :into)
 
@@ -127,30 +119,14 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
     check = if a[:check] in [nil, ""], do: nil, else: to_string(a.check)
     main = Trees.main_branch(repo)
 
-    if into.branch == main and tests == "" and check == nil,
-      do:
-        Util.fail(
-          "tests_required",
-          "#{into.label} is the checkout's main branch: say what you ran: {tests:\"<the suites that passed, e.g. ext 906 pass, e2e 124 pass>\"} (or check:\"<command>\" to have it run on the merged result first)"
-        )
-
-    msg0 =
-      if strategy == "squash",
-        do: "Squash #{from.label} into #{into.label}",
-        else: "Merge #{from.label} into #{into.label}"
-
-    message =
-      case String.trim(to_string(a[:message] || "")) do
-        "" -> msg0
-        m -> m
-      end
+    tests_required!(into, main, tests, check)
 
     st = %{
       repo: repo,
       from: from,
       into: into,
       strategy: strategy,
-      message: message,
+      message: merge_message(a, strategy, from, into),
       check: check,
       main: main,
       tests: tests,
@@ -158,6 +134,37 @@ defmodule Polianka.Tools.Worktree.MergeLoop do
     }
 
     Trees.with_land_lock(ctx, fn -> merge_loop(ctx, st, 0) end)
+  end
+
+  defp tests_required!(into, main, tests, check) do
+    if into.branch == main and tests == "" and check == nil,
+      do:
+        Util.fail(
+          "tests_required",
+          "#{into.label} is the checkout's main branch: say what you ran: {tests:\"<the suites that passed, e.g. ext 906 pass, e2e 124 pass>\"} (or check:\"<command>\" to have it run on the merged result first)"
+        )
+  end
+
+  defp merge_repo(ctx, a) do
+    named = Trees.get(ctx, to_string(a.into)) || Trees.get(ctx, to_string(a.from))
+
+    cond do
+      a[:repo] -> Trees.resolve_repo(ctx, Path.expand(to_string(a.repo), ctx[:cwd] || Trees.root(ctx)))
+      named -> Trees.repo_of(ctx, named)
+      true -> default_repo(ctx)
+    end
+  end
+
+  defp merge_message(a, strategy, from, into) do
+    msg0 =
+      if strategy == "squash",
+        do: "Squash #{from.label} into #{into.label}",
+        else: "Merge #{from.label} into #{into.label}"
+
+    case String.trim(to_string(a[:message] || "")) do
+      "" -> msg0
+      m -> m
+    end
   end
 
   defp default_repo(ctx) do

@@ -61,63 +61,73 @@ defmodule Polianka.Tools.Worktree do
 
   defp hub_git(ctx, args) do
     unless manager?(ctx), do: Util.fail("refused", "hub_git is the manager's tool; sessions use hub_worktree")
-    op = to_string(args["op"] || "read")
+    git_op(ctx, to_string(args["op"] || "read"), args)
+  end
 
-    case op do
-      "read" ->
-        {GitTool.git_read(ctx, List.wrap(args["args"]) |> Enum.map(&to_string/1)), %{}}
+  defp git_op(ctx, "read", args), do: git_op_read(ctx, args)
+  defp git_op(ctx, "apply", args), do: git_op_apply(ctx, args)
+  defp git_op(ctx, "commit", args), do: git_op_commit(ctx, args)
+  defp git_op(ctx, "land", args), do: git_op_land(ctx, args)
+  defp git_op(ctx, "merge", args), do: git_op_merge(ctx, args)
+  defp git_op(_ctx, _op, _args), do: Util.fail("invalid_args", "op: read|apply|commit|land|merge")
 
-      "apply" ->
-        {GitTool.git_apply(ctx, Util.s(args["worktree"]), Util.s(args["patch"])), %{}}
+  defp git_op_read(ctx, args) do
+    {GitTool.git_read(ctx, List.wrap(args["args"]) |> Enum.map(&to_string/1)), %{}}
+  end
 
-      "commit" ->
-        w = Trees.git_must(ctx, Util.s(args["worktree"]))
-        r = Changes.commit(ctx, w["name"], args["message"], nil)
+  defp git_op_apply(ctx, args) do
+    {GitTool.git_apply(ctx, Util.s(args["worktree"]), Util.s(args["patch"])), %{}}
+  end
 
-        {if(r.sha,
-           do:
-             "Committed #{Util.short(r.sha)} on #{w["name"]} (#{r.diff_files} files, #{r.diff_lines} lines vs base). Next: hub_git{op:\"land\", worktree:\"#{w["name"]}\", tests:\"…\"}.",
-           else: "Nothing to commit in #{w["name"]}."
-         ), %{}}
+  defp git_op_commit(ctx, args) do
+    w = Trees.git_must(ctx, Util.s(args["worktree"]))
+    r = Changes.commit(ctx, w["name"], args["message"], nil)
 
-      "land" ->
-        w = Trees.git_must(ctx, Util.s(args["worktree"]))
-        r = Land.land(ctx, w["name"], args["tests"], args["check"], nil)
+    {if(r.sha,
+       do:
+         "Committed #{Util.short(r.sha)} on #{w["name"]} (#{r.diff_files} files, #{r.diff_lines} lines vs base). Next: hub_git{op:\"land\", worktree:\"#{w["name"]}\", tests:\"…\"}.",
+       else: "Nothing to commit in #{w["name"]}."
+     ), %{}}
+  end
 
-        {"Landed #{w["name"]} on #{r.main}: #{Util.short(r.sha)} (#{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines). The worktree is removed. Deploy it: hub_action deploy #{Util.short(r.sha)}.",
-         %{"sha" => r.sha, "main" => r.main}}
+  defp git_op_land(ctx, args) do
+    w = Trees.git_must(ctx, Util.s(args["worktree"]))
+    r = Land.land(ctx, w["name"], args["tests"], args["check"], nil)
 
-      "merge" ->
-        r =
-          MergeLoop.merge(ctx, %{
-            from: Util.s(args["from"]),
-            into: Util.s(args["into"]),
-            strategy: args["strategy"],
-            message: args["message"],
-            tests: args["tests"],
-            check: args["check"],
-            repo: args["repo"],
-            node: nil
-          })
+    {"Landed #{w["name"]} on #{r.main}: #{Util.short(r.sha)} (#{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines). The worktree is removed. Deploy it: hub_action deploy #{Util.short(r.sha)}.",
+     %{"sha" => r.sha, "main" => r.main}}
+  end
 
-        if r.noop do
-          {"#{r.into} already contains #{r.from}: nothing to merge (#{Util.short(r.sha)}).",
-           %{"sha" => r.sha, "noop" => true}}
-        else
-          where =
-            if r.checked_out_at,
-              do: " (checked out at #{r.checked_out_at}; fast-forwarded there, its edits kept)",
-              else: ""
+  defp git_op_merge(ctx, args) do
+    r =
+      MergeLoop.merge(ctx, %{
+        from: Util.s(args["from"]),
+        into: Util.s(args["into"]),
+        strategy: args["strategy"],
+        message: args["message"],
+        tests: args["tests"],
+        check: args["check"],
+        repo: args["repo"],
+        node: nil
+      })
 
-          next = if r.main, do: " It is on #{r.into}: deploy it with hub_action deploy #{Util.short(r.sha)}.", else: ""
-
-          {"Merged #{r.from} into #{r.into} (#{r.strategy}): #{Util.short(r.before)} → #{Util.short(r.sha)}, #{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines#{if r.checked, do: "; your check passed on the result", else: ""}#{where}.#{next}",
-           %{"sha" => r.sha, "noop" => false}}
-        end
-
-      _ ->
-        Util.fail("invalid_args", "op: read|apply|commit|land|merge")
+    if r.noop do
+      {"#{r.into} already contains #{r.from}: nothing to merge (#{Util.short(r.sha)}).",
+       %{"sha" => r.sha, "noop" => true}}
+    else
+      {merged_text(r), %{"sha" => r.sha, "noop" => false}}
     end
+  end
+
+  defp merged_text(r) do
+    where =
+      if r.checked_out_at,
+        do: " (checked out at #{r.checked_out_at}; fast-forwarded there, its edits kept)",
+        else: ""
+
+    next = if r.main, do: " It is on #{r.into}: deploy it with hub_action deploy #{Util.short(r.sha)}.", else: ""
+
+    "Merged #{r.from} into #{r.into} (#{r.strategy}): #{Util.short(r.before)} → #{Util.short(r.sha)}, #{r.commits} commit#{Util.pl(r.commits)}, #{r.files} files, #{r.lines} lines#{if r.checked, do: "; your check passed on the result", else: ""}#{where}.#{next}"
   end
 
   defp hub_worktree(ctx, args) do

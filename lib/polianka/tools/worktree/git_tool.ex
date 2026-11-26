@@ -47,18 +47,7 @@ defmodule Polianka.Tools.Worktree.GitTool do
 
   @doc false
   def git_read(ctx, args) do
-    if args == [],
-      do: Util.fail("bad_args", "op read needs args, e.g. {op:\"read\", args:[\"log\",\"--oneline\",\"-5\"]}")
-
-    if Enum.any?(args, &String.contains?(&1, ["\n", <<0>>])), do: Util.fail("bad_args", "no newlines in git arguments")
-
-    if why = git_not_ro(args),
-      do:
-        Util.fail(
-          "not_read_only",
-          "git #{hd(args)} is not read-only here (#{why}). To change things: hub_git apply/commit on a worktree, then land."
-        )
-
+    read_checks(args)
     base = Trees.main_checkout(ctx[:cwd] || Trees.root(ctx)) || Trees.root(ctx)
 
     {dir, args} =
@@ -73,8 +62,24 @@ defmodule Polianka.Tools.Worktree.GitTool do
         _ -> args
       end
 
-    args = @git_safe_cfg ++ args
+    capped(run_read(dir, @git_safe_cfg ++ args))
+  end
 
+  defp read_checks(args) do
+    if args == [],
+      do: Util.fail("bad_args", "op read needs args, e.g. {op:\"read\", args:[\"log\",\"--oneline\",\"-5\"]}")
+
+    if Enum.any?(args, &String.contains?(&1, ["\n", <<0>>])), do: Util.fail("bad_args", "no newlines in git arguments")
+
+    if why = git_not_ro(args),
+      do:
+        Util.fail(
+          "not_read_only",
+          "git #{hd(args)} is not read-only here (#{why}). To change things: hub_git apply/commit on a worktree, then land."
+        )
+  end
+
+  defp run_read(dir, args) do
     {out, _} =
       try do
         case Git.code(dir, args, timeout: 30_000, env: @git_safe_env, lock: false) do
@@ -85,8 +90,10 @@ defmodule Polianka.Tools.Worktree.GitTool do
         e -> {Exception.message(e), 1}
       end
 
-    out = String.trim(out)
+    String.trim(out)
+  end
 
+  defp capped(out) do
     cond do
       out == "" ->
         "(no output)"
@@ -127,9 +134,6 @@ defmodule Polianka.Tools.Worktree.GitTool do
         [s | r] -> {s, r}
       end
 
-    br =
-      ~r/^(-a|-r|-v|-vv|--all|--remotes|--list|-l|--show-current|--contains|--merged|--no-merged|--points-at|--sort=.*|--format=.*)$/
-
     cond do
       String.starts_with?(sub, "-") ->
         "global git option #{sub} is not allowed (only a leading -C <worktree>)"
@@ -137,55 +141,7 @@ defmodule Polianka.Tools.Worktree.GitTool do
       bad = Enum.find(rest, &Regex.match?(@git_bad_opt, &1)) ->
         "option #{bad} can run commands, write files or leave the repo"
 
-      sub in @git_ro ->
-        nil
-
-      sub == "branch" and
-          Enum.all?(rest, fn x ->
-            Regex.match?(br, x) or
-                (not String.starts_with?(x, "-") and
-                   ("--list" in rest or
-                      Enum.any?(rest, &Regex.match?(~r/^--(contains|merged|no-merged|points-at)$/, &1))))
-          end) ->
-        nil
-
-      sub == "tag" and
-          Enum.all?(rest, fn x ->
-            Regex.match?(~r/^(-l|--list|-n\d*|--contains|--sort=.*)$/, x) or "-l" in rest or "--list" in rest
-          end) ->
-        nil
-
-      sub == "remote" and
-          Enum.all?(rest, fn x ->
-            x in ["-v", "get-url"] or (not String.starts_with?(x, "-") and List.first(rest) == "get-url")
-          end) ->
-        nil
-
-      sub == "stash" and List.first(rest) in ["list", "show"] ->
-        nil
-
-      sub == "worktree" and List.first(rest) == "list" ->
-        nil
-
-      sub == "config" and Enum.any?(rest, &(&1 in ["--get", "--get-all", "--list", "-l", "--get-regexp"])) and
-          not Enum.any?(
-            rest,
-            &(&1 in [
-                "--file",
-                "-f",
-                "--blob",
-                "--global",
-                "--system",
-                "--add",
-                "--unset",
-                "--unset-all",
-                "--replace-all",
-                "--edit",
-                "-e",
-                "--rename-section",
-                "--remove-section"
-              ] or String.starts_with?(&1, "--file="))
-          ) ->
+      sub in @git_ro or ro_extra?(sub, rest) ->
         nil
 
       true ->
@@ -193,17 +149,86 @@ defmodule Polianka.Tools.Worktree.GitTool do
     end
   end
 
+  # subcommands that are read-only only with certain arguments
+  defp ro_extra?("branch", rest), do: ro_branch?(rest)
+  defp ro_extra?("tag", rest), do: ro_tag?(rest)
+  defp ro_extra?("remote", rest), do: ro_remote?(rest)
+  defp ro_extra?("stash", rest), do: List.first(rest) in ["list", "show"]
+  defp ro_extra?("worktree", rest), do: List.first(rest) == "list"
+  defp ro_extra?("config", rest), do: ro_config?(rest)
+  defp ro_extra?(_sub, _rest), do: false
+
+  defp ro_branch?(rest) do
+    br =
+      ~r/^(-a|-r|-v|-vv|--all|--remotes|--list|-l|--show-current|--contains|--merged|--no-merged|--points-at|--sort=.*|--format=.*)$/
+
+    Enum.all?(rest, fn x ->
+      Regex.match?(br, x) or
+        (not String.starts_with?(x, "-") and
+           ("--list" in rest or
+              Enum.any?(rest, &Regex.match?(~r/^--(contains|merged|no-merged|points-at)$/, &1))))
+    end)
+  end
+
+  defp ro_tag?(rest) do
+    Enum.all?(rest, fn x ->
+      Regex.match?(~r/^(-l|--list|-n\d*|--contains|--sort=.*)$/, x) or "-l" in rest or "--list" in rest
+    end)
+  end
+
+  defp ro_remote?(rest) do
+    Enum.all?(rest, fn x ->
+      x in ["-v", "get-url"] or (not String.starts_with?(x, "-") and List.first(rest) == "get-url")
+    end)
+  end
+
+  defp ro_config?(rest) do
+    Enum.any?(rest, &(&1 in ["--get", "--get-all", "--list", "-l", "--get-regexp"])) and
+      not Enum.any?(
+        rest,
+        &(&1 in [
+            "--file",
+            "-f",
+            "--blob",
+            "--global",
+            "--system",
+            "--add",
+            "--unset",
+            "--unset-all",
+            "--replace-all",
+            "--edit",
+            "-e",
+            "--rename-section",
+            "--remove-section"
+          ] or String.starts_with?(&1, "--file="))
+      )
+  end
+
   @doc false
   def git_apply(ctx, name, patch) do
     w = Trees.git_must(ctx, name)
     if String.trim(patch) == "", do: Util.fail("bad_args", "patch: the unified diff text")
     if byte_size(patch) > 2_000_000, do: Util.fail("bad_args", "patch is over 2 MB; split it")
+    check_patch_paths(patch)
+    apply_patch_file(w, patch)
 
+    st =
+      case Git.run(w["path"], ["diff", "--shortstat"]) do
+        {:ok, o} -> String.trim(o)
+        _ -> ""
+      end
+
+    "Applied to #{w["name"]} (not committed): #{if st == "", do: "no change", else: st}. Next: hub_git{op:\"commit\", worktree:\"#{w["name"]}\", message:\"<one line>\"}, then {op:\"land\", worktree:\"#{w["name"]}\", tests:\"…\"}."
+  end
+
+  defp check_patch_paths(patch) do
     for [_, f] <- Regex.scan(~r/^(?:---|\+\+\+) (?:a\/|b\/)?(\S+)/m, patch), f != "/dev/null" do
       if String.starts_with?(f, "/") or ".." in String.split(f, "/") or Regex.match?(~r/^\.git(\/|$)/, f),
         do: Util.fail("bad_args", "patch path #{f} is outside the worktree (no absolute paths, .., .git)")
     end
+  end
 
+  defp apply_patch_file(w, patch) do
     pf = Path.join(System.tmp_dir!(), "pk-patch-#{System.unique_integer([:positive])}")
     Polianka.Persist.write_plain!(pf, patch)
 
@@ -226,13 +251,5 @@ defmodule Polianka.Tools.Worktree.GitTool do
     after
       File.rm(pf)
     end
-
-    st =
-      case Git.run(w["path"], ["diff", "--shortstat"]) do
-        {:ok, o} -> String.trim(o)
-        _ -> ""
-      end
-
-    "Applied to #{w["name"]} (not committed): #{if st == "", do: "no change", else: st}. Next: hub_git{op:\"commit\", worktree:\"#{w["name"]}\", message:\"<one line>\"}, then {op:\"land\", worktree:\"#{w["name"]}\", tests:\"…\"}."
   end
 end

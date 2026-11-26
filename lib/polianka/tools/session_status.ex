@@ -35,13 +35,7 @@ defmodule Polianka.Tools.SessionStatus do
         {s["status"], s["status_detail"]}
 
       active ->
-        d =
-          case List.last(tools) do
-            nil -> rt["detail"] || "working"
-            t -> "#{t["name"]} (#{elapsed(round((now - t["at"]) / 1000))})"
-          end
-
-        {"working", rt["override"] || d}
+        {"working", rt["override"] || working_detail(rt, tools, now)}
 
       s["status"] == "working" ->
         {"working", s["status_detail"] || "starting"}
@@ -59,13 +53,22 @@ defmodule Polianka.Tools.SessionStatus do
         {"idle", "stopped by Lili — continues when you message it"}
 
       true ->
-        {"idle",
-         rt["override"] || s["next_step"] ||
-           cond do
-             rt["waiting_for"] -> trunc("waiting for #{rt["waiting_for"]}: #{rt["last_takeaway"] || ""}", 120)
-             rt["last_takeaway"] -> "done: #{rt["last_takeaway"]}"
-             true -> s["status_detail"]
-           end}
+        {"idle", rt["override"] || s["next_step"] || idle_detail(s, rt)}
+    end
+  end
+
+  defp working_detail(rt, tools, now) do
+    case List.last(tools) do
+      nil -> rt["detail"] || "working"
+      t -> "#{t["name"]} (#{elapsed(round((now - t["at"]) / 1000))})"
+    end
+  end
+
+  defp idle_detail(s, rt) do
+    cond do
+      rt["waiting_for"] -> trunc("waiting for #{rt["waiting_for"]}: #{rt["last_takeaway"] || ""}", 120)
+      rt["last_takeaway"] -> "done: #{rt["last_takeaway"]}"
+      true -> s["status_detail"]
     end
   end
 
