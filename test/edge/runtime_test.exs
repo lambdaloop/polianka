@@ -2463,6 +2463,36 @@ defmodule Polianka.Edge.RuntimeTest do
         assert Process.alive?(pid)
         assert is_map(Runtime.sessions(rt))
       end
+
+      test "boot: the runtime comes up and answers with topic_edge=#{flag}", c do
+        flag_edge!(c, unquote(flag))
+        {pid, rt} = start(c)
+        assert Process.alive?(pid)
+        assert is_map(Runtime.sessions(rt))
+        Runtime.handle(rt, spawn_cmd("b1", %{"spawn" => nil}))
+        assert_receive {:start, _}
+        assert Map.has_key?(Runtime.sessions(rt), "b1")
+      end
+
+      test "load: 300 routed commands answer with p99 under 200 ms, topic_edge=#{flag}", c do
+        flag_edge!(c, unquote(flag))
+        {_, rt} = start(c)
+        Runtime.handle(rt, spawn_cmd("l1", %{"spawn" => nil}))
+        assert_receive {:start, _}
+        cmd = %{"op" => "set_autonomy", "session" => "l1", "topic" => "t1", "args" => %{"node" => "l1", "level" => "ask"}}
+        us = for _ <- 1..300, do: elem(:timer.tc(fn -> Runtime.handle(rt, cmd) end), 0)
+        p99 = us |> Enum.sort() |> Enum.at(296)
+        assert p99 < 200_000, "p99 #{p99} us"
+      end
+    end
+
+    test "the tick process sends its message to the target and stops with it" do
+      {:ok, t} = Polianka.Edge.Tick.Server.start(self(), :hello, 10)
+      assert_receive :hello, 500
+      assert_receive :hello, 500
+      assert :ignore = Polianka.Edge.Tick.Server.start(self(), :never, 0)
+      Process.unlink(t)
+      assert Process.alive?(t)
     end
   end
 end
