@@ -3,7 +3,8 @@ defmodule PoliankaWeb.MessageStatusGoldenTest do
   Golden for the bubble of a message Lili sends, one scenario at a time, on the session page of a worker
   (n1) and on the manager chat (nr, the same LiveView on the topic's root session). The bubble reads
   the projected `message_status` rows (folded here by the real reducer): one state per message, one label table.
-  The topic overview and the inbox render no per-message state at all (see the last test).
+  The topic overview renders no per-message state at all (see the last test). The inbox shows the real state of the
+  follow-up it sent (test/web/auditui_test.exs, "a sent resume shows its real message state").
   """
   use ExUnit.Case, async: false
   import Phoenix.ConnTest
@@ -205,10 +206,9 @@ defmodule PoliankaWeb.MessageStatusGoldenTest do
     end
   end
 
-  test "topic overview and inbox render no per-message bubble state" do
+  test "topic overview renders no per-message bubble state" do
     for f <- [
           "lib/polianka_web/live/topic_live.ex",
-          "lib/polianka_web/live/inbox_live.ex",
           "lib/polianka_web/live/inbox_live/human.ex"
         ] do
       src = File.read!(f)

@@ -1,7 +1,7 @@
 defmodule PoliankaWeb.InboxLive do
   @moduledoc """
   /inbox : open inbox items across topics (port of TS inbox.html/_inbox_item.html). Snooze (1 h / until tomorrow),
-  Dismiss (not for open asks), Continue for a stopped turn. Dismissed/snoozed state is Lili's (InboxLive.Human).
+  Dismiss (not for open asks), Continue for a stopped turn (the follow-up shows its message state, Resend when not sent). Dismissed/snoozed state is Lili's (InboxLive.Human).
   Asks are answered on their session page.
   """
   use Phoenix.LiveView
@@ -9,7 +9,7 @@ defmodule PoliankaWeb.InboxLive do
   import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
   alias PoliankaWeb.Folded
   alias PoliankaWeb.HomeLive.Pages
-  alias PoliankaWeb.InboxLive.Human
+  alias PoliankaWeb.InboxLive.{Human, Sent}
 
   @kind %{
     "ask" => "Question",
@@ -28,7 +28,9 @@ defmodule PoliankaWeb.InboxLive do
   @impl true
   def mount(params, session, socket) do
     only = Pages.param(params, session, "topic")
-    {:ok, socket |> assign(only: blank(only), load_error: nil, flash_msg: nil, page_title: "Questions") |> load()}
+
+    {:ok,
+     socket |> assign(only: blank(only), load_error: nil, flash_msg: nil, sent: [], page_title: "Questions") |> load()}
   end
 
   defp all_live?(socket), do: (t = socket.assigns[:tids]) != nil and t != [] and Enum.all?(t, &Folded.live?/1)
@@ -239,8 +241,13 @@ defmodule PoliankaWeb.InboxLive do
   @impl true
   def handle_event(ev, %{"iid" => iids, "tid" => tid} = p, socket) when ev in ~w(dismiss snooze continue) do
     {fun, ok} = inbox_action(ev, tid, p)
-    msgs = for iid <- String.split(iids, ",", trim: true), do: run(fun.(iid), ok)
+    {msgs, socket} = Enum.map_reduce(String.split(iids, ",", trim: true), socket, &act_on(&1, &2, ev, fun, ok, tid))
     {:noreply, socket |> assign(:flash_msg, Enum.find(msgs, ok, &(&1 != ok))) |> load()}
+  end
+
+  def handle_event("resend", %{"cid" => cid}, socket) do
+    {socket, msg} = Sent.resend(socket, cid)
+    {:noreply, assign(socket, :flash_msg, msg)}
   end
 
   def handle_event("answer", %{"aid" => aid, "option" => o} = p, socket) do
@@ -278,13 +285,24 @@ defmodule PoliankaWeb.InboxLive do
   defp inbox_action("continue", tid, _p),
     do: {fn iid -> {:continue_inbox, [iid, [topic: tid, idem_key: Pages.idem_key()]]} end, "Sent: resume."}
 
-  defp run({fun, args}, ok) do
+  defp run(act, ok), do: act |> run_full(ok) |> elem(0)
+
+  defp run_full({fun, args}, ok) do
     case Pages.action(fun, args) do
-      {:ok, _} -> ok
-      {:error, {_, why}} when is_binary(why) -> "Failed: " <> why
-      {:error, why} -> "Failed: " <> Pages.format_err(why)
+      {:ok, _} = res -> {ok, res}
+      {:error, {_, why}} when is_binary(why) -> {"Failed: " <> why, nil}
+      {:error, why} -> {"Failed: " <> Pages.format_err(why), nil}
     end
   end
+
+  # a Continue's command is remembered with its session, to show its message state
+  defp act_on(iid, socket, "continue", fun, ok, tid) do
+    {msg, res} = run_full(fun.(iid), ok)
+    nid = for(pr <- socket.assigns.problems, m <- pr.members, m["id"] == iid, do: m["node"]) |> List.first()
+    {msg, with({:ok, cid} <- res, do: Sent.add(socket, cid, nid, tid), else: (_ -> socket))}
+  end
+
+  defp act_on(iid, socket, _ev, fun, ok, _tid), do: {run(fun.(iid), ok), socket}
 
   # answers approval cards with their allow option; a start card confirms the proposal sha it shows
   defp allow(rows, aids) do
@@ -333,7 +351,10 @@ defmodule PoliankaWeb.InboxLive do
   end
 
   @impl true
-  def handle_info({:events, _}, socket), do: {:noreply, if(all_live?(socket), do: socket, else: load(socket))}
+  def handle_info({:events, evs}, socket) do
+    socket = if Sent.status_event?(evs), do: Sent.refresh(socket), else: socket
+    {:noreply, if(all_live?(socket), do: socket, else: load(socket))}
+  end
 
   # table-driven reload (Folded.live?): only when the changed tables feed an inbox row
   def handle_info({:folded, _seq, tables, keys}, socket) do
@@ -353,6 +374,7 @@ defmodule PoliankaWeb.InboxLive do
         <div class="sub" id="nd-count">{nd_count(@decide, @approve, @problems)} · approvals the manager can make are not listed</div></div></div>
       <p :if={@load_error} class="banner small" id="load-error">{@load_error}</p>
       <p :if={@flash_msg} class="small" id="flash-msg">{@flash_msg}</p>
+      <Sent.list sent={@sent} />
 
       <.decide_items decide={@decide} />
       <.approve_list :if={@approve != []} approve={@approve} />
