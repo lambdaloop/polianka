@@ -14,7 +14,17 @@ defmodule Polianka.Topic.Server do
   alias Polianka.Topic
   alias Polianka.Topic.{CommandLog, Effects, Ingest, NativeAnswer, Restore, Tables, Write}
 
-  @vsn 4
+  # vsn 5: struct (vsn 4 was a plain map with the same keys, plus audit_next/audit_tasks once an audit ran)
+  @vsn 5
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:topic, :store, :store_name, :proj_mod, :ingest]
+    defstruct [
+      :topic, :store, :store_name, :proj_mod, :proj, :ingest, :host, :native, :tools, :audit_next,
+      seq: 0, since_ckpt: 0, commands: %{}, waiters: %{}, snap_sha: %{}, deleted: false, audit_tasks: %{}, vsn: nil
+    ]
+  end
 
   def child_spec(opts) do
     %{id: Polianka.Topic.Server, start: {__MODULE__, :start_link, [opts]}, restart: :transient}
@@ -42,22 +52,12 @@ defmodule Polianka.Topic.Server do
   end
 
   defp new_state(topic) do
-    %{
+    %State{
       topic: topic,
       store: Topic.store(),
       store_name: Topic.store_name(),
       proj_mod: Topic.projection(),
-      proj: nil,
-      seq: 0,
-      since_ckpt: 0,
       ingest: Ingest.new(),
-      host: nil,
-      # edge name when the topic runs on an Elixir edge (topic.hello payload "native" => true)
-      native: nil,
-      commands: %{},
-      waiters: %{},
-      snap_sha: %{},
-      deleted: false,
       vsn: @vsn
     }
   end
@@ -71,7 +71,7 @@ defmodule Polianka.Topic.Server do
     Restore.follow(st)
 
     try do
-      {:ok, st |> Map.put(:tools, Polianka.Topic.Tools.new()) |> Restore.restore() |> tap(fn _ -> send(self(), :resume_open) end)}
+      {:ok, %{st | tools: Polianka.Topic.Tools.new()} |> Restore.restore() |> tap(fn _ -> send(self(), :resume_open) end)}
     catch
       {:store_unavailable, _} = e ->
         Logger.error("topic #{topic}: replay failed #{inspect(e)}")
@@ -81,8 +81,14 @@ defmodule Polianka.Topic.Server do
 
   @impl true
   def code_change(_old, st, _extra) when is_map(st) do
-    st = if is_binary(st[:topic]), do: Restore.store_backed(st), else: st
-    {:ok, st |> Map.drop([:conn, :ts_host, :hello, :ext_offline]) |> Map.put_new(:tools, Polianka.Topic.Tools.new()) |> Map.put(:vsn, @vsn)}
+    st = if is_binary(Map.get(st, :topic)), do: Restore.store_backed(st), else: st
+    {:ok, migrate(st)}
+  end
+
+  defp migrate(%State{} = st), do: %{st | vsn: @vsn, tools: st.tools || Polianka.Topic.Tools.new()}
+
+  defp migrate(st) do
+    State |> struct(Map.drop(st, [:conn, :ts_host, :hello, :ext_offline])) |> migrate()
   end
 
   @doc "Checkpoint row of the projection of `topic` (the bare topic key is the one of vsn <= 3)."
@@ -171,7 +177,7 @@ defmodule Polianka.Topic.Server do
   defp down(ref, why, st) do
     cond do
       ref == Process.get(:tables_ref) -> {:stop, :tables_restarted, st}
-      is_map_key(st, :audit_tasks) and is_map_key(st.audit_tasks, ref) -> {:noreply, NativeAnswer.audit_down(st, ref, why)}
+      is_map_key(st.audit_tasks, ref) -> {:noreply, NativeAnswer.audit_down(st, ref, why)}
       true -> {:noreply, st}
     end
   end

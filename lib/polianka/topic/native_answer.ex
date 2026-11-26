@@ -196,7 +196,7 @@ defmodule Polianka.Topic.NativeAnswer do
     cond do
       Polianka.Root.Audit.audit(ask) != nil and is_binary(folder) ->
         # git runs in a task after the command is recorded (start_audit); never inline here
-        {:ok, Map.put(st, :audit_next, {folder, ask, ans}), cmd}
+        {:ok, %{st | audit_next: {folder, ask, ans}}, cmd}
 
       true ->
         gate_module_answer(st, ask, ans, cmd, mod, folder)
@@ -206,7 +206,7 @@ defmodule Polianka.Topic.NativeAnswer do
   def start_audit(st, cmd, {folder, ask, ans}) do
     audit = Polianka.Config.get(:test_audit_module)
     t = Task.Supervisor.async_nolink(Polianka.Tasks, audit, :on_answer, [folder, ask, ans])
-    Map.update(st, :audit_tasks, %{t.ref => cmd}, &Map.put(&1, t.ref, cmd))
+    %{st | audit_tasks: Map.put(st.audit_tasks, t.ref, cmd)}
   end
 
   defp audit_done(st, cmd, r) do
@@ -270,11 +270,11 @@ defmodule Polianka.Topic.NativeAnswer do
 
   @doc "An audit answer task replied (audit R5): git ran off the topic process, the command goes to the edge now."
   def audit_reply(st, ref, r) do
-    case Map.pop(Map.get(st, :audit_tasks, %{}), ref) do
+    case Map.pop(st.audit_tasks, ref) do
       {nil, _} -> {:noreply, st}
       {cmd, rest} ->
         Process.demonitor(ref, [:flush])
-        {:noreply, audit_done(Map.put(st, :audit_tasks, rest), cmd, r)}
+        {:noreply, audit_done(%{st | audit_tasks: rest}, cmd, r)}
     end
   end
 

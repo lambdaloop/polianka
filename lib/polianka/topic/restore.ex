@@ -17,7 +17,7 @@ defmodule Polianka.Topic.Restore do
     TableSync.drop_rows_cache(topic)
     tid = reset_tables(topic)
     proj = TableSync.import_map(topic, tid, proj)
-    Tables.ready(topic, st[:seq] || 0)
+    Tables.ready(topic, Map.get(st, :seq) || 0)
     %{st | proj: proj}
   end
 
