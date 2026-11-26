@@ -61,13 +61,13 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
         do: start_supervised!(spec)
     old = Application.get_env(:polianka, :data_dir)
     Application.put_env(:polianka, :data_dir, Path.join(dir, "data"))
-    Application.put_env(:polianka, :web_read, Bridge)
-    Application.put_env(:polianka, :web_actions, Bridge)
+    Application.put_env(:polianka, :test_web_read, Bridge)
+    Application.put_env(:polianka, :test_web_actions, Bridge)
     on_exit(fn ->
       if old, do: Application.put_env(:polianka, :data_dir, old), else: Application.delete_env(:polianka, :data_dir)
-      Application.delete_env(:polianka, :web_read)
-      Application.delete_env(:polianka, :web_actions)
-      Application.delete_env(:polianka, :edge_core)
+      Application.delete_env(:polianka, :test_web_read)
+      Application.delete_env(:polianka, :test_web_actions)
+      Application.delete_env(:polianka, :test_edge_core)
       :persistent_term.erase({Bridge, :settings})
     end)
 

@@ -14,10 +14,10 @@ defmodule Polianka.EdgeLinkToolReqTest do
     File.mkdir_p!(dir)
     host = ToolHost.boot(dir, edge: nil)
     ToolHost.topic(@topic, @root)
-    Application.put_env(:polianka, :ext_hosts, %{"tok1" => "edge1"})
+    Polianka.Config.put_test(:ext_hosts, %{"tok1" => "edge1"})
     Polianka.Topic.HostAuth.reload()
     on_exit(fn ->
-      Application.delete_env(:polianka, :ext_hosts)
+      Polianka.Config.delete_test(:ext_hosts)
       Polianka.Topic.HostAuth.reload()
       File.rm_rf(dir)
     end)
