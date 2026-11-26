@@ -39,7 +39,6 @@ defmodule Polianka.Jcode.Conn do
   @max_line 16 * 1024 * 1024
   @send_timeout_ms 5_000
   @grace_ms 60_000
-  @legacy_client "jcode-ios/polianka-elixir-0.2"
   @client "polianka-elixir/0.2.0"
 
   def versions, do: @versions
@@ -77,33 +76,14 @@ defmodule Polianka.Jcode.Conn do
 
   defp do_handshake(sock, opts, deadline) do
     w = %{sock: sock, buf: "", id: 0, deadline: deadline, extra: []}
-    # Probe once with our own name; capabilities decide the second step. A
-    # daemon without the owner token gets the legacy (mobile) client name,
-    # which needs a fresh hello: hello must be the first frame, so reconnect.
-    hello1 = Map.merge(hello(opts[:client] || @client, true), Hello.fields(opts[:harness_v2] == true, @grace_ms))
+    # One hello with our own name: it asks for the v2 caps and an explicit lifetime. A daemon that
+    # ignores caps_wanted is on the legacy branch (no msg_ids): owner token only with both old caps.
+    hello1 = Map.merge(hello(opts[:client] || @client, true), Hello.fields(@grace_ms))
     with {:ok, %{"ev" => "hello_ok"} = ok, w} <- sync(w, hello1) do
-      # v2: an explicit lifetime replaces the continue_on_disconnect flag and the mobile client name
-      {reattach, keep} = Hello.reattach(ok, reattach_caps())
-      if reattach or keep or opts[:client] != nil do
-        finish(w, ok, ok["capabilities"] || [], reattach, opts)
-      else
-        legacy_hello(w, opts, deadline)
-      end
+      {reattach, _lifetime} = Hello.reattach(ok, reattach_caps())
+      finish(w, ok, ok["capabilities"] || [], reattach, opts)
     else
       {:ok, %{"ev" => "error"} = ev, _} -> {:error, {:hello, ev["code"], ev["message"]}}
-      {:ok, ev, _} -> {:error, {:hello, ev}}
-      err -> err
-    end
-  end
-
-  # a daemon without the owner token: reconnect and hello again under the mobile client name
-  defp legacy_hello(w, opts, deadline) do
-    :gen_tcp.close(w.sock)
-    with {:ok, s2} <- connect(opts[:socket], deadline),
-         w = %{w | sock: s2, buf: "", extra: []},
-         {:ok, %{"ev" => "hello_ok"} = ok2, w} <- sync(w, hello(@legacy_client, false)) do
-      finish(w, ok2, ok2["capabilities"] || [], false, opts)
-    else
       {:ok, ev, _} -> {:error, {:hello, ev}}
       err -> err
     end

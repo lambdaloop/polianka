@@ -1,8 +1,8 @@
 defmodule Polianka.Harness.Jcode.Hello do
   @moduledoc """
   Pure helpers for the Harness API v2 hello: which caps Polianka asks for, the hello frame fields that
-  go with them, and what a `hello_ok` granted. With `v2: false` (flag `:harness_v2` off) nothing is added,
-  so the hello is byte-identical to the one sent before v2 existed.
+  go with them, and what a `hello_ok` granted. A daemon that ignores `caps_wanted` grants nothing and
+  stays on the `:legacy` branch (inputs not acknowledged by id are sent again after a restart).
   """
 
   @wanted ~w(ready lifetime idempotent_create msg_ids tool_timeouts call_ids_v2 wake_ack event_seq)
@@ -10,10 +10,9 @@ defmodule Polianka.Harness.Jcode.Hello do
   @doc "Caps asked for in `caps_wanted`."
   def wanted, do: @wanted
 
-  @doc "Extra hello fields for a v2 hello (`%{}` when v2 is off)."
-  @spec fields(boolean, pos_integer) :: map
-  def fields(false, _grace_ms), do: %{}
-  def fields(true, grace_ms),
+  @doc "Extra hello fields: the caps wanted and an explicit lifetime."
+  @spec fields(pos_integer) :: map
+  def fields(grace_ms),
     do: %{caps_wanted: @wanted, lifetime: %{on_disconnect: "continue", owner_grace_ms: grace_ms}}
 
   @doc "Caps a `hello_ok` granted (`[]` from an old daemon, which ignores `caps_wanted`)."
@@ -23,7 +22,7 @@ defmodule Polianka.Harness.Jcode.Hello do
 
   @doc """
   `{reattach, lifetime}` for a hello_ok: with a granted `lifetime` the owner token needs only
-  `session_tool_reattach`, and no second mobile-name hello is needed; otherwise both legacy caps.
+  `session_tool_reattach`; otherwise both legacy caps.
   """
   @spec reattach(map, [String.t()]) :: {boolean, boolean}
   def reattach(ok, legacy_caps) do

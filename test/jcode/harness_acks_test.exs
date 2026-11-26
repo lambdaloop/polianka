@@ -28,10 +28,12 @@ defmodule Polianka.Jcode.HarnessAcksTest do
     assert Acks.result(@old, %{"ev" => "message_injected", "client_msg_id" => "c1"}) == nil
   end
 
-  test "wake_ack only with a wake id on v2" do
-    assert Acks.wake_frame(@v2, %{"wake_id" => "w1"}) == %{req: "wake_ack", session_id: "J", wake_id: "w1"}
-    assert Acks.wake_frame(@v2, %{}) == nil
-    assert Acks.wake_frame(@old, %{"wake_id" => "w1"}) == nil
+  test "wake_ack is sent when the wake's own message (client_msg_id wake:<id>) was injected or is a duplicate" do
+    inj = %{"ev" => "message_injected", "client_msg_id" => "wake:w1"}
+    assert Acks.wake_frame(@v2, inj) == %{req: "wake_ack", session_id: "J", wake_id: "w1"}
+    assert Acks.wake_frame(@v2, %{"ev" => "message_accepted", "client_msg_id" => "wake:w1", "duplicate" => true}) |> is_map()
+    assert Acks.wake_frame(@v2, %{"ev" => "message_injected", "client_msg_id" => "c1"}) == nil
+    assert Acks.wake_frame(@old, inj) == nil
   end
 
   test "injected is terminal: accepted in any order never moves the bubble back from delivered" do
