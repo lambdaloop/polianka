@@ -12,7 +12,15 @@ defmodule Polianka.ExportView do
   use GenServer
   require Logger
 
-  @vsn 1
+  # vsn 2: struct (vsn 1 was a plain map with the same keys)
+  @vsn 2
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:vsn, :dir, :debounce, :rows]
+    defstruct [:vsn, :dir, :debounce, :rows, timers: %{}, running: %{}, again: MapSet.new()]
+  end
+
   @debounce_ms 2_000
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
@@ -26,12 +34,15 @@ defmodule Polianka.ExportView do
       do: Process.send_after(self(), :resubscribe, Polianka.PubSubSafe.retry_ms())
 
     {:ok,
-     %{vsn: @vsn, dir: dir, debounce: Keyword.get(opts, :debounce_ms, @debounce_ms), rows: Keyword.get(opts, :rows, &__MODULE__.topic_rows/2),
+     %State{vsn: @vsn, dir: dir, debounce: Keyword.get(opts, :debounce_ms, @debounce_ms), rows: Keyword.get(opts, :rows, &__MODULE__.topic_rows/2),
        timers: %{}, running: %{}, again: MapSet.new()}}
   end
 
   @impl true
-  def code_change(_old, st, _extra), do: {:ok, Map.put(st, :vsn, @vsn)}
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: %{st | vsn: @vsn}
+  defp migrate(st) when is_map(st), do: %{struct(State, st) | vsn: @vsn}
 
   @impl true
   def handle_call({:export, topic}, _from, st) do
