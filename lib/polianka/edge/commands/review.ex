@@ -75,10 +75,10 @@ defmodule Polianka.Edge.Commands.Review do
   @spec ops() :: [String.t()]
   def ops, do: ["request_review", "review_result"]
 
-  @doc "Run `op` against the runtime state: `{reply, state}`."
-  @spec run(String.t(), map, map) :: {map, map}
-  def run("review_result", c, st), do: do_review_result("review_result", c, st)
-  def run("request_review", c, st), do: do_request_review("request_review", c, st)
+  @doc "Apply the command (its `op` is one of `ops/0`) to the runtime state: `{reply, state}`."
+  @spec apply(map, map) :: {map, map}
+  def apply(%{"op" => "review_result"} = c, st), do: do_review_result("review_result", c, st)
+  def apply(%{"op" => "request_review"} = c, st), do: do_request_review("request_review", c, st)
 
   # G45/C28 (TS resultsrt.ts requestReview): Lili asks a fresh reviewer session (another vendor's model
   # when possible) to check a result card; its report.json is handled when its turn ends (review_settled)
@@ -111,7 +111,7 @@ defmodule Polianka.Edge.Commands.Review do
   defp spawn_reviewer(st, c, topic, root, res, plan) do
     rsid = "rv_" <> Base.encode16(:crypto.strong_rand_bytes(5), case: :lower)
     sp = plan.spawn
-    {rep, st} = Lifecycle.run("spawn", Review.spawn_cmd(rsid, topic, sp, root, plan.model), st)
+    {rep, st} = Lifecycle.apply(Map.put(Review.spawn_cmd(rsid, topic, sp, root, plan.model), "op", "spawn"), st)
 
     if rep["accepted"] do
       req_id = Review.request_id(c, rsid)

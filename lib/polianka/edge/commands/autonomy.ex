@@ -101,11 +101,11 @@ defmodule Polianka.Edge.Commands.Autonomy do
   @spec ops() :: [String.t()]
   def ops, do: ["pause_all", "set_autonomy", "set_mode"]
 
-  @doc "Run `op` against the runtime state: `{reply, state}`."
-  @spec run(String.t(), map, map) :: {map, map}
-  def run("pause_all", c, st), do: do_pause_all("pause_all", c, st)
-  def run("set_autonomy", c, st), do: do_set_autonomy("set_autonomy", c, st)
-  def run("set_mode", c, st), do: do_set_mode("set_mode", c, st)
+  @doc "Apply the command (its `op` is one of `ops/0`) to the runtime state: `{reply, state}`."
+  @spec apply(map, map) :: {map, map}
+  def apply(%{"op" => "pause_all"} = c, st), do: do_pause_all("pause_all", c, st)
+  def apply(%{"op" => "set_autonomy"} = c, st), do: do_set_autonomy("set_autonomy", c, st)
+  def apply(%{"op" => "set_mode"} = c, st), do: do_set_mode("set_mode", c, st)
 
   defp do_pause_all("pause_all", c, st) do
     topic = Lifecycle.topic(c, rows(st), sid(c))

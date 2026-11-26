@@ -24,9 +24,9 @@ defmodule Polianka.Edge.Commands.Model do
   @spec ops() :: [String.t()]
   def ops, do: ["set_model", "set_thinking_level"]
 
-  @doc "Run `op` against the runtime state: `{reply, state}`."
-  @spec run(String.t(), map, map) :: {map, map}
-  def run(op, c, st) when op in ["set_model", "set_thinking_level"], do: do_set_model(op, c, st)
+  @doc "Apply the command (its `op` is one of `ops/0`) to the runtime state: `{reply, state}`."
+  @spec apply(map, map) :: {map, map}
+  def apply(%{"op" => op} = c, st) when op in ["set_model", "set_thinking_level"], do: do_set_model(op, c, st)
 
   defp do_set_model(op, c, st) when op in ["set_model", "set_thinking_level"] do
     r = Model.request(op, c)

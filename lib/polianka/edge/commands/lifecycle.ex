@@ -91,20 +91,20 @@ defmodule Polianka.Edge.Commands.Lifecycle do
       "relaunch_stale"
     ]
 
-  @doc "Run `op` against the runtime state: `{reply, state}`."
-  @spec run(String.t(), map, map) :: {map, map}
-  def run("handoff", c, st), do: do_handoff("handoff", c, st)
-  def run("handoff_note", c, st), do: do_handoff_note("handoff_note", c, st)
-  def run("release", c, st), do: do_release("release", c, st)
-  def run("spawn", c, st), do: do_spawn("spawn", c, st)
-  def run(op, c, st) when op in ["complete_session", "kill"], do: do_complete_session(op, c, st)
-  def run("resume", c, st), do: do_resume("resume", c, st)
-  def run("pause", c, st), do: do_pause("pause", c, st)
-  def run("close_topic", c, st), do: do_close_topic("close_topic", c, st)
-  def run("delegate", c, st), do: do_delegate("delegate", c, st)
-  def run("relaunch_root", c, st), do: do_relaunch_root("relaunch_root", c, st)
-  def run("relaunch_stale", c, st), do: do_relaunch_stale("relaunch_stale", c, st)
-  def run("reopen_session", c, st), do: do_reopen_session("reopen_session", c, st)
+  @doc "Apply the command (its `op` is one of `ops/0`) to the runtime state: `{reply, state}`."
+  @spec apply(map, map) :: {map, map}
+  def apply(%{"op" => "handoff"} = c, st), do: do_handoff("handoff", c, st)
+  def apply(%{"op" => "handoff_note"} = c, st), do: do_handoff_note("handoff_note", c, st)
+  def apply(%{"op" => "release"} = c, st), do: do_release("release", c, st)
+  def apply(%{"op" => "spawn"} = c, st), do: do_spawn("spawn", c, st)
+  def apply(%{"op" => op} = c, st) when op in ["complete_session", "kill"], do: do_complete_session(op, c, st)
+  def apply(%{"op" => "resume"} = c, st), do: do_resume("resume", c, st)
+  def apply(%{"op" => "pause"} = c, st), do: do_pause("pause", c, st)
+  def apply(%{"op" => "close_topic"} = c, st), do: do_close_topic("close_topic", c, st)
+  def apply(%{"op" => "delegate"} = c, st), do: do_delegate("delegate", c, st)
+  def apply(%{"op" => "relaunch_root"} = c, st), do: do_relaunch_root("relaunch_root", c, st)
+  def apply(%{"op" => "relaunch_stale"} = c, st), do: do_relaunch_stale("relaunch_stale", c, st)
+  def apply(%{"op" => "reopen_session"} = c, st), do: do_reopen_session("reopen_session", c, st)
 
   # Complexity grew by the retire-TS edit, split planned in step 16.
   # credo:disable-for-next-line

@@ -64,18 +64,18 @@ defmodule Polianka.Edge.Commands.Docs do
       "presence_ping"
     ]
 
-  @doc "Run `op` against the runtime state: `{reply, state}`."
-  @spec run(String.t(), map, map) :: {map, map}
-  def run("presence_ping", c, st), do: do_presence_ping("presence_ping", c, st)
-  def run("presence", c, st), do: do_presence("presence", c, st)
-  def run("ledger", c, st), do: do_ledger("ledger", c, st)
-  def run("watch_ctl", c, st), do: do_watch_ctl("watch_ctl", c, st)
+  @doc "Apply the command (its `op` is one of `ops/0`) to the runtime state: `{reply, state}`."
+  @spec apply(map, map) :: {map, map}
+  def apply(%{"op" => "presence_ping"} = c, st), do: do_presence_ping("presence_ping", c, st)
+  def apply(%{"op" => "presence"} = c, st), do: do_presence("presence", c, st)
+  def apply(%{"op" => "ledger"} = c, st), do: do_ledger("ledger", c, st)
+  def apply(%{"op" => "watch_ctl"} = c, st), do: do_watch_ctl("watch_ctl", c, st)
 
-  def run(op, c, st)
+  def apply(%{"op" => op} = c, st)
       when op in ["edit_doc", "doc_get", "revert_commit", "intent_resolve", "transcript_pull", "subagent_pull"],
       do: do_edit_doc(op, c, st)
 
-  def run("studio_undo", c, st), do: do_studio_undo("studio_undo", c, st)
+  def apply(%{"op" => "studio_undo"} = c, st), do: do_studio_undo("studio_undo", c, st)
 
   # R42 R44 R45 R49: edit_doc / doc_get, revert_commit, watch_ctl, intent_resolve, transcript_pull, subagent_pull
   defp do_edit_doc(op, c, st)
