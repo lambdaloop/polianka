@@ -47,7 +47,11 @@ defmodule Polianka.SkeletonTest do
   test "core starts under the roles supervisor and health reports it" do
     start_core()
     h = Polianka.Health.report()
-    assert h.ok and h.proto == Polianka.Protocol.Generated.proto_version()
+    # the store banner also carries the real free space of the test data dir (a nearly full host share
+    # raises "Disk low"), which says nothing about whether the core started: only a disk banner is tolerated
+    refute h.store.wedged
+    assert h.ok or h.store_banner =~ "Disk"
+    assert h.proto == Polianka.Protocol.Generated.proto_version()
     assert h.topics == 0
   end
 
