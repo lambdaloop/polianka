@@ -450,16 +450,8 @@ defmodule Polianka.Edge.Runtime do
     # the spawn or adopt).
     # No status is published here: it could land after that connect and leave the row stuck at "starting"
     if s && attrs["status"] == "live", do: attached(st, s)
-    st = if s && attrs["status"] == "live", do: flush_pending_rpc(st, s), else: st
     if s && attrs["status"] == "failed", do: publish(st, s, "session.status", %{"status" => "errored", "status_detail" => attrs["error"]})
-    # H8: messages held while it was starting must not stay "starting up" forever: they show not sent (Resend)
-    st =
-      if s && attrs["status"] == "failed" && is_list(s["pending_rpc"]) && s["pending_rpc"] != [] do
-        Enum.each(s["pending_rpc"], fn p -> delivery_failed(st, s, %{}, p["cid"]).({:launch_failed, attrs["error"]}) end)
-        update(st, sid, %{"pending_rpc" => nil})
-      else
-        st
-      end
+    # H8: messages held while it was starting fail at once when the launch fails (await_launch)
     {:noreply, st}
   end
 
@@ -1507,9 +1499,35 @@ defmodule Polianka.Edge.Runtime do
     note_human(st, sid(c), r, c)
     {rn, st1} = with_notes(st, sid(c), r)
     s0 = st1.sessions[sid(c)]
-    q = (s0["pending_rpc"] || []) ++ [%{"r" => rn, "cid" => cid, "actor" => c["actor"]}]
-    st2 = update(st1, sid(c), %{"pending_rpc" => q})
-    {ok(%{"session" => sid(c), "accepted" => true, "queued" => true}), human_control(input_events(st2, sid(c), r, c, cid, "starting"), sid(c), r, c)}
+    rt = self()
+    # the command waits in the session's queue (ordered with every later message) until the launch is over
+    deliver(st1, sid(c), fn -> await_launch(rt, st1, s0["id"], rn, cid, c["actor"]) end, on_fail: delivery_failed(st1, s0, c, cid))
+    {ok(%{"session" => sid(c), "accepted" => true, "queued" => true}), human_control(input_events(st1, sid(c), r, c, cid, "starting"), sid(c), r, c)}
+  end
+
+  defp launch_row(rt, sid) do
+    sessions(rt)[sid]
+  catch
+    :exit, _ -> nil
+  end
+
+  # runs in the delivery queue, not in the runtime: a failed launch fails the message at once (H8: it shows
+  # not sent with Resend), a live session gets it
+  defp await_launch(rt, st, sid, rn, cid, actor, tries \\ 2400) do
+    case launch_row(rt, sid) do
+      %{"status" => "starting"} when tries > 0 ->
+        Process.sleep(50)
+        await_launch(rt, st, sid, rn, cid, actor, tries - 1)
+
+      %{"status" => "failed"} = s ->
+        {:error, {:launch_failed, s["error"]}}
+
+      %{} = s ->
+        rpc(st, s, rn, cid, actor)
+
+      nil ->
+        {:error, {:launch_failed, "session gone"}}
+    end
   end
 
   # TS children.ts:2694-2703: Lili's message to a hostless session whose host died (errored), that she
@@ -2343,15 +2361,6 @@ defmodule Polianka.Edge.Runtime do
       _ -> st
     end
   end
-
-  defp flush_pending_rpc(st, %{"pending_rpc" => [_ | _] = q} = s) do
-    st = update(st, s["id"], %{"pending_rpc" => nil})
-    s = st.sessions[s["id"]]
-    Enum.each(q, fn p -> deliver(st, s["id"], fn -> rpc(st, s, p["r"], p["cid"], p["actor"]) end, on_fail: delivery_failed(st, s, %{}, p["cid"])) end)
-    st
-  end
-
-  defp flush_pending_rpc(st, _), do: st
 
   # ------------------------------------------------------------ spawn
 
@@ -4729,7 +4738,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp fast_row?(row) do
-    row["status"] == "live" and row["stopped_by"] == nil and row["notes"] in [nil, []] and row["pending_rpc"] in [nil, []]
+    row["status"] == "live" and row["stopped_by"] == nil and row["notes"] in [nil, []]
   end
 
   # the send_live path for a plain message: same delivery and same reply, minus the runtime's bookkeeping,
