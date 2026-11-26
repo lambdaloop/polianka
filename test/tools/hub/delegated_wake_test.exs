@@ -1,4 +1,4 @@
-defmodule Polianka.Core.ToolHandler.DelegatedWakeTest do
+defmodule Polianka.Tools.Hub.DelegatedWakeTest do
   # global :edge_core app env: not async
   use ExUnit.Case, async: false
   alias Polianka.Tools.Hub
@@ -47,28 +47,28 @@ defmodule Polianka.Core.ToolHandler.DelegatedWakeTest do
   @d %{"id" => "D1", "by" => "human", "until" => "2026-11-23T00:00:00Z", "sessions" => ["kid"], "classes" => [], "include" => ["build_spec"]}
 
   test "a delegated card wakes the manager with an hub_approve hint, once per card" do
-    assert {:ok, line} = Tools.wake_for_delegated_card(proj(@d), @topic, ask("a_1", "build_spec"), @now)
+    assert {:ok, line} = Hub.wake_for_delegated_card(proj(@d), @topic, ask("a_1", "build_spec"), @now)
     assert line =~ ~s(hub_approve{ask: "a_1", option: "approve"})
     assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"type" => "follow_up", "message" => m}}}}
     assert m =~ "a_1"
     # the same card does not wake twice
-    Tools.wake_for_delegated_card(proj(@d), @topic, ask("a_1", "build_spec"), @now)
+    Hub.wake_for_delegated_card(proj(@d), @topic, ask("a_1", "build_spec"), @now)
     refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
   end
 
   test "cards that stay Lili's, or no delegation, wake nobody" do
-    assert nil == Tools.wake_for_delegated_card(proj(@d), @topic, ask("a_2", "action"), @now)
-    assert nil == Tools.wake_for_delegated_card(proj(nil), @topic, ask("a_3", "build_spec"), @now)
-    assert nil == Tools.wake_for_delegated_card(proj(Map.put(@d, "until", "2026-11-21T00:00:00Z")), @topic, ask("a_4", "build_spec"), @now)
+    assert nil == Hub.wake_for_delegated_card(proj(@d), @topic, ask("a_2", "action"), @now)
+    assert nil == Hub.wake_for_delegated_card(proj(nil), @topic, ask("a_3", "build_spec"), @now)
+    assert nil == Hub.wake_for_delegated_card(proj(Map.put(@d, "until", "2026-11-21T00:00:00Z")), @topic, ask("a_4", "build_spec"), @now)
     refute_receive {:pushed, _}, 100
   end
 
   test "access-v2-fix: map-valued card fields (takeaway, session name) do not crash the wake" do
     a = ask("a_5", "build_spec") |> Map.put("takeaway", %{"text" => "approve the map spec"}) |> Map.put("access", %{"session_name" => %{"name" => "kid"}})
-    assert {:ok, line} = Tools.wake_for_delegated_card(proj(@d), @topic, a, @now)
+    assert {:ok, line} = Hub.wake_for_delegated_card(proj(@d), @topic, a, @now)
     assert line =~ "approve the map spec"
     assert line =~ "kid:"
-    assert Tools.wake_text(%{"x" => 1}) =~ "x"
+    assert Hub.wake_text(%{"x" => 1}) =~ "x"
   end
   @grant %{"policy_id" => "pol_tg", "topic" => @topic, "d12_class" => "access", "scope" => %{"access" => %{"jobs" => true}},
            "expires_at" => nil, "max_uses" => nil, "uses" => 0, "last_used_at" => nil, "state" => "open",
@@ -79,12 +79,12 @@ defmodule Polianka.Core.ToolHandler.DelegatedWakeTest do
 
   test "a routed request inside Lili's topic grant wakes the manager with no delegation; one outside wakes nobody" do
     p = Db.replace(proj(nil), "grants", @grant)
-    assert {:ok, line} = Tools.wake_for_delegated_card(p, @topic, routed("a_r1", %{"jobs" => true}), @now)
+    assert {:ok, line} = Hub.wake_for_delegated_card(p, @topic, routed("a_r1", %{"jobs" => true}), @now)
     assert line =~ "inside Lili's topic access"
     assert line =~ ~s(hub_approve{ask: "a_r1", option: "allow"})
     assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"type" => "follow_up", "message" => m}}}}
     assert m =~ "a_r1"
-    assert nil == Tools.wake_for_delegated_card(p, @topic, routed("a_r2", %{"commit" => true}), @now)
+    assert nil == Hub.wake_for_delegated_card(p, @topic, routed("a_r2", %{"commit" => true}), @now)
     refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
   end
 end

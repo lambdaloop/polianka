@@ -1,10 +1,9 @@
 defmodule Polianka.Tools.Hub.ReportsAccessTest do
   # global :edge_core app env: not async
   use ExUnit.Case, async: false
-  alias Polianka.Core.ToolHandler
   alias Polianka.Tools.Hub
-  alias Polianka.EdgeLink.Core
   alias Polianka.EventStore
+  alias Polianka.Test.ToolHost
   alias Polianka.Projection.Db
 
   @moduletag :tmp_dir
@@ -12,35 +11,18 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
   @root "s_root"
 
   setup %{tmp_dir: dir} do
-    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
-    core = :"edge_core_#{System.unique_integer([:positive])}"
-    {:ok, _} = Core.start_link(name: core, store: store)
-    Application.put_env(:polianka, :edge_core, core)
-    on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
-    at = "2024-11-20T00:00:00Z"
+    ToolHost.boot(dir)
     folder = Path.join(dir, "repo")
     File.mkdir_p!(folder)
-    hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
-              "payload" => %{"topic" => %{"id" => @topic, "name" => "rep", "root_session" => @root, "host" => "ws1", "folder" => folder, "settings" => %{}}}}
-    {:ok, h} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: Polianka.Projection.apply(Polianka.Projection.new(), hello))
-    me = self()
-    pid = spawn(fn -> fwd(me) end)
-    {:ok, _} = Core.register("ws1", pid, core)
-    %{h: h, folder: folder, store: store}
-  end
-
-  defp fwd(me) do
-    receive do
-      {:edge_push, f} -> for g <- (case f do %{"t" => "cmds", "items" => is} -> Enum.map(is, &Map.put(&1, "t", "cmd")); g -> [g] end), do: send(me, {:pushed, g}); fwd(me)
-      _ -> fwd(me)
-    end
+    ToolHost.topic(@topic, @root, name: "rep", host: "ws1", folder: folder)
+    %{h: @topic, folder: folder}
   end
 
   defp req(n), do: "01JD5Z8K7Q" <> String.pad_leading(Integer.to_string(n), 16, "0")
   defp sid(n), do: "s_" <> String.downcase(req(n))
 
   defp call(h, n, tool, args, from) do
-    ToolHandler.handle(%{"t" => "tool_req", "req_id" => req(n), "tool" => tool, "args" => args, "session_id" => from, "cwd" => "/w", "edge" => "ws1"}, server: h)
+    ToolHost.call(h, n, tool, args, from)
   end
 
   defp spawn_kid(h, n, args) do
@@ -49,8 +31,8 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     sid(n)
   end
 
-  defp events(store), do: elem(EventStore.read(store, @topic, 0, 100_000), 1)
-  defp proj(h), do: ToolHandler.projection(h)
+  defp events, do: ToolHost.events(@topic)
+  defp proj(h), do: ToolHost.projection(h)
 
   test "spawn seeds the report (v1: Now + done-when) and records the spawn's waiting_on (C9, C10)", %{h: h} do
     kid = spawn_kid(h, 1, %{"name" => "kid", "task" => "# T\n- fix the parser\n- more", "done_when" => ["tests green"]})
@@ -61,10 +43,10 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert now["doing"] == "Starting: fix the parser"
     assert now["done_when"] == [["tests green", false]]
     assert [%{"session" => "kid"}] = Db.get(proj(h), "sessions", sib)["waiting_on"]
-    assert Enum.map(Tools.dependents(proj(h), @topic, Db.get(proj(h), "sessions", kid)), & &1["id"]) == [sib]
+    assert Enum.map(Hub.dependents(proj(h), @topic, Db.get(proj(h), "sessions", kid)), & &1["id"]) == [sib]
   end
 
-  test "contact_parent done: session.reported, report.json + report.snapshot, waiting siblings told (X5, C33, C34, C36)", %{h: h, folder: folder, store: store} do
+  test "contact_parent done: session.reported, report.json + report.snapshot, waiting siblings told (X5, C33, C34, C36)", %{h: h, folder: folder} do
     kid = spawn_kid(h, 1, %{"name" => "kid", "done_when" => ["it works"]})
     sib = spawn_kid(h, 2, %{"name" => "sib", "waiting_on" => ["kid"]})
     assert call(h, 3, "report_update", %{"result" => "parser fixed"}, kid)["ok"]
@@ -81,7 +63,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert rj["derived_from"] == "report v2"
     assert rj["done_when"] == [%{"text" => "it works", "done" => false}]
     for k <- ~w(found ruled_out next result_ids outputs), do: assert(Map.has_key?(rj, k), k)
-    evs = events(store)
+    evs = events()
     types = Enum.map(evs, & &1["type"])
     assert "session.reported" in types
     assert "report.snapshot" in types
@@ -118,7 +100,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     ctx = %{proj: proj(h), topic: @topic}
     now = %{"id" => "now", "kind" => "now", "done_when" => ["a string", ["a pair", true], %{"text" => "a map", "state" => "open"}]}
     notdone = %{"id" => "nd", "kind" => "notdone", "items" => ["str item", %{"text" => "map item"}]}
-    rj = Tools.derive_report(%{ctx | proj: Db.update(proj(h), "reports", kid, %{"report" => %{"blocks" => [now, notdone]}})}, kid, "builder", "t")
+    rj = Hub.derive_report(%{ctx | proj: Db.update(proj(h), "reports", kid, %{"report" => %{"blocks" => [now, notdone]}})}, kid, "builder", "t")
     assert [%{"text" => "a string", "done" => false}, %{"text" => "a pair", "done" => true}, %{"text" => "a map", "done" => false, "state" => "open"}] = rj["done_when"]
     assert rj["not_done"] == ["str item", "map item"]
   end
@@ -141,24 +123,24 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert out["actions"] == [] and out["commits"] == []
   end
 
-  test "a hand-written report.json wins and is not overwritten", %{h: h, folder: folder, store: store} do
+  test "a hand-written report.json wins and is not overwritten", %{h: h, folder: folder} do
     kid = spawn_kid(h, 1, %{"name" => "kid", "role" => "builder"})
     path = Path.join([folder, "dev/sessions/kid", "report.json"])
     File.mkdir_p!(Path.dirname(path))
     File.write!(path, JSON.encode!(%{"schema" => "polianka.report/builder/1", "takeaway" => "mine", "commits" => [], "not_done" => []}))
     assert call(h, 2, "contact_parent", %{"reason" => "done", "message" => "x"}, kid)["ok"]
     assert JSON.decode!(File.read!(path)) == %{"schema" => "polianka.report/builder/1", "takeaway" => "mine", "commits" => [], "not_done" => []}
-    snap = Enum.find(events(store), &(&1["type"] == "report.snapshot"))
+    snap = Enum.find(events(), &(&1["type"] == "report.snapshot"))
     assert snap["payload"]["report_json"]["takeaway"] == "mine"
     assert Map.has_key?(snap["payload"]["report_json"], "outputs")
   end
 
   test "session_report at settle builds the same report events", %{h: h, folder: folder} do
     kid = spawn_kid(h, 1, %{"name" => "kid"})
-    {:ok, evs} = Tools.session_report(proj(h), @topic, kid, "done", "finished the sweep", "2024-11-20T01:00:00Z", "turn1")
+    {:ok, evs} = Hub.session_report(proj(h), @topic, kid, "done", "finished the sweep", "2024-11-20T01:00:00Z", "turn1")
     assert Enum.map(evs, & &1["type"]) == ["session.reported", "report.snapshot"]
     assert File.exists?(Path.join([folder, "dev/sessions/kid", "report.json"]))
-    {:ok, [e]} = Tools.session_report(proj(h), @topic, kid, "errored", "boom", "2024-11-20T01:00:00Z", "turn2")
+    {:ok, [e]} = Hub.session_report(proj(h), @topic, kid, "errored", "boom", "2024-11-20T01:00:00Z", "turn2")
     assert e["payload"]["reason"] == "errored" and e["payload"]["report_path"] == nil
   end
 
@@ -181,27 +163,27 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     File.mkdir_p!(Path.dirname(path))
     File.write!(path, JSON.encode!(%{"takeaway" => "old hand"}))
     File.touch!(path, System.os_time(:second) - 3600)
-    {:ok, [_, s1]} = Tools.session_report(proj(h), @topic, kid, "done", "first", "2024-11-20T01:00:00Z", "t1")
+    {:ok, [_, s1]} = Hub.session_report(proj(h), @topic, kid, "done", "first", "2024-11-20T01:00:00Z", "t1")
     assert s1["payload"]["report_json"]["takeaway"] == "old hand"
     # once a snapshot exists past the file's mtime, the hand file is not reused
     p2 = Db.replace(proj(h), "report_snapshots", Map.merge(%{"rev" => 1}, %{"session" => kid, "at" => DateTime.utc_now() |> DateTime.to_iso8601(), "report_json" => %{}}))
-    {:ok, [_, s2]} = Tools.session_report(p2, @topic, kid, "done", "second", "2024-11-20T02:00:00Z", "t2")
+    {:ok, [_, s2]} = Hub.session_report(p2, @topic, kid, "done", "second", "2024-11-20T02:00:00Z", "t2")
     refute s2["payload"]["report_json"]["takeaway"] == "old hand"
   end
 
   test "after a compaction the session gets its report outline back", %{h: h} do
     kid = spawn_kid(h, 1, %{"name" => "kid"})
-    assert Tools.ledger_refresh_text(proj(h), kid) =~ "no result line yet"
+    assert Hub.ledger_refresh_text(proj(h), kid) =~ "no result line yet"
     assert call(h, 2, "report_update", %{"result" => "sweep done"}, kid)["ok"]
-    t = Tools.ledger_refresh_text(proj(h), kid)
+    t = Hub.ledger_refresh_text(proj(h), kid)
     assert t =~ "[polianka ledger_refresh] Context was compacted."
     assert t =~ "Your report (outline; update it with report_update):"
     assert t =~ "sweep done"
-    assert Tools.ledger_refresh_text(proj(h), "s_nope") == nil
+    assert Hub.ledger_refresh_text(proj(h), "s_nope") == nil
   end
 
   describe "hub_access_request (still-open #1)" do
-    test "opens a Lili-only access card and session.access_proposed", %{h: h, store: store} do
+    test "opens a Lili-only access card and session.access_proposed", %{h: h} do
       kid = spawn_kid(h, 1, %{"name" => "kid"})
       r = call(h, 2, "hub_access_request", %{"add" => %{"write" => ["src/**"], "commit" => true}, "why" => "the fix needs edits"}, kid)
       assert r["ok"], inspect(r)
@@ -213,7 +195,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
       assert ask["access"]["lines_add"] == ["+ writes src/**", "+ commits"]
       assert Enum.map(ask["options"], & &1["id"]) == ~w(allow deny edit)
       assert ask["takeaway"] == "kid asks for more access: + writes src/**, + commits"
-      assert "session.access_proposed" in Enum.map(events(store), & &1["type"])
+      assert "session.access_proposed" in Enum.map(events(), & &1["type"])
       # the same request again: already with Lili
       r2 = call(h, 3, "hub_access_request", %{"access" => %{"write" => ["src/**"], "commit" => true}, "why" => "again"}, kid)
       assert r2["text"] =~ "already covers this and is with Lili"
@@ -275,16 +257,16 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
       kid = spawn_kid(h, 1, %{"name" => "kid"})
       assert call(h, 2, "hub_access_request", %{"write" => ["src/**"], "why" => "edits"}, kid)["ok"]
       ask = Db.get(proj(h), "asks", "a_" <> String.downcase(req(2)))
-      assert {:deny, text} = Tools.access_answered(proj(h), @topic, ask, %{"option" => "deny", "text" => "not now"}, "2024-11-20T02:00:00Z")
+      assert {:deny, text} = Hub.access_answered(proj(h), @topic, ask, %{"option" => "deny", "text" => "not now"}, "2024-11-20T02:00:00Z")
       assert text == "[polianka access] Lili denied your access request #{ask["id"]} (+ writes src/**): \"not now\". Don't retry it or work around it; continue without it or report what you can't do."
       msgs = drain([])
       assert Enum.any?(msgs, &(&1["session"] == kid and &1["rpc"]["message"] == text))
       assert Enum.any?(msgs, &(&1["session"] == @root and &1["rpc"]["message"] =~ "Lili denied kid's access request"))
-      assert {:allow, next, stext} = Tools.access_answered(proj(h), @topic, ask, %{"option" => "allow"}, "2024-11-20T02:00:00Z")
+      assert {:allow, next, stext} = Hub.access_answered(proj(h), @topic, ask, %{"option" => "allow"}, "2024-11-20T02:00:00Z")
       assert next["write"] == ["src/**"]
       assert stext =~ "[polianka] access granted: writes: src/**"
       assert stext =~ "(applies now). Lili allowed request #{ask["id"]}"
-      assert {:allow, %{"write" => ["x"]}, _} = Tools.access_answered(proj(h), @topic, ask, %{"option" => "edit", "access" => %{"write" => ["x"]}}, "t")
+      assert {:allow, %{"write" => ["x"]}, _} = Hub.access_answered(proj(h), @topic, ask, %{"option" => "edit", "access" => %{"write" => ["x"]}}, "t")
     end
   end
 
@@ -296,7 +278,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert r["ok"] and r["text"] =~ "is with Lili"
   end
 
-  test "report_update ports reports.ts: add without id, body block, move/after, pin in doc, errors change nothing, hub_status → Now", %{h: h, folder: folder, store: store} do
+  test "report_update ports reports.ts: add without id, body block, move/after, pin in doc, errors change nothing, hub_status → Now", %{h: h, folder: folder} do
     kid = spawn_kid(h, 1, %{"name" => "kid", "task" => "# T\n- fix it"})
     r = call(h, 2, "report_update", %{"ops" => [%{"op" => "add", "kind" => "list", "title" => "todo", "items" => ["a"]}], "body" => "**notes**"}, kid)
     assert r["ok"], inspect(r)
@@ -325,7 +307,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert Db.get(proj(h), "reports", kid)["rev"] == 3
 
     # figure attachment is uploaded to a blob
-    Application.put_env(:polianka, :blob_store, store)
+    Application.put_env(:polianka, :blob_store, ToolHost.store())
     on_exit(fn -> Application.delete_env(:polianka, :blob_store) end)
     File.write!(Path.join(folder, "fig.png"), "PNGDATA")
     r = call(h, 7, "report_update", %{"ops" => [%{"op" => "add", "kind" => "figure", "attachment" => Path.join(folder, "fig.png"), "caption" => "c", "made_by" => "plot.py"}]}, kid)
@@ -346,7 +328,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     refute Db.get(proj(h), "sessions", kid)["declared_done_at"]
   end
 
-  test "contact_parent to the topic manager goes through Root.Server.report (wake policy), fyi included, no raw follow_up", %{h: h, store: store} do
+  test "contact_parent to the topic manager goes through Root.Server.report (wake policy), fyi included, no raw follow_up", %{h: h} do
     me = self()
     fake = spawn(fn ->
       loop = fn loop ->
@@ -365,7 +347,7 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert call(h, 3, "contact_parent", %{"reason" => "blocked", "message" => "need creds", "next" => "manager"}, kid)["ok"]
     assert_receive {:root_report, %{"reason" => "blocked", "fyi" => false, "next" => "manager"}}
     refute Enum.any?(drain([]), &(&1["session"] == @root and is_map(&1["rpc"]) and &1["rpc"]["message"] =~ "report from kid"))
-    assert Enum.count(events(store), &(&1["type"] == "session.reported")) >= 2
+    assert Enum.count(events(), &(&1["type"] == "session.reported")) >= 2
   end
 
   # every rpc pushed until 200 ms of quiet
@@ -472,8 +454,8 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert inspect(refused) =~ "Lili"
   end
 
-  test "a session's access request inside Lili's topic access routes to the manager; one outside it stays Lili's", %{h: h, store: store} do
-    h2 = with_topic_grant(h, store, %{"jobs" => true})
+  test "a session's access request inside Lili's topic access routes to the manager; one outside it stays Lili's", %{h: h} do
+    h2 = with_topic_grant(h, %{"jobs" => true})
     kid = spawn_kid(h2, 31, %{"name" => "kid"})
     inside = call(h2, 32, "hub_access_request", %{"add" => %{"jobs" => true}, "why" => "submit a cluster job"}, kid)
     assert inside["ok"], inspect(inside)
@@ -488,8 +470,8 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert outside["text"] =~ "Lili"
   end
 
-  test "the manager allows a routed session request with hub_approve, no delegation; an outside one is refused; no grant appears on its own", %{h: h, store: store} do
-    h2 = with_topic_grant(h, store, %{"jobs" => true})
+  test "the manager allows a routed session request with hub_approve, no delegation; an outside one is refused; no grant appears on its own", %{h: h} do
+    h2 = with_topic_grant(h, %{"jobs" => true})
     kid = spawn_kid(h2, 41, %{"name" => "kid"})
     r = call(h2, 42, "hub_access_request", %{"add" => %{"jobs" => true}, "why" => "submit a cluster job"}, kid)
     id = r["details"]["ask"]
@@ -507,13 +489,12 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
     assert inspect(refused) =~ "Lili"
   end
 
-  defp with_topic_grant(h, store, access) do
-    row = %{"policy_id" => "pol_tg", "topic" => @topic, "d12_class" => "access", "scope" => %{"access" => access},
-            "expires_at" => nil, "max_uses" => nil, "uses" => 0, "last_used_at" => nil, "state" => "open",
-            "created_at" => "2024-11-20T00:00:00Z", "created_by" => "human", "grant_id" => "g_tg"}
-    p = Db.replace(proj(h), "grants", row)
-    {:ok, h2} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: p)
-    h2
+  defp with_topic_grant(h, access) do
+    entry = %{"id" => "pol_tg", "type" => "policy", "status" => "active", "by" => %{"kind" => "human"}, "ts" => "2024-11-20T00:00:00Z",
+              "fields" => %{"role" => "grant", "d12_class" => "access", "scope" => %{"access" => access}}}
+    {:ok, _} = Polianka.Topic.append(h, [%{"id" => "ev_grant", "type" => "ledger.appended", "node" => "human", "ts" => "2024-11-20T00:00:00Z", "payload" => %{"kind" => "entry", "entry" => entry}}])
+    assert Db.get(ToolHost.projection(h), "grants", "pol_tg")
+    h
   end
 
   describe "slow file work parks the call instead of holding the handler" do

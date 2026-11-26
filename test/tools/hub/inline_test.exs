@@ -1,7 +1,8 @@
 defmodule Polianka.Tools.Hub.InlineTest do
   # hub_post/hub_result inline tables + markdown (TS tables.ts, markdown.ts, root.ts:2373-2412)
   use ExUnit.Case, async: true
-  alias Polianka.Tools.Hub.{Inline, Tools}
+  alias Polianka.Tools.Hub
+  alias Polianka.Tools.Hub.Inline
 
   @topic "tp_inl"
   defp proj do
@@ -11,7 +12,7 @@ defmodule Polianka.Tools.Hub.InlineTest do
     Polianka.Projection.apply(Polianka.Projection.new(), hello)
   end
 
-  defp ctx, do: Tools.ctx(%{"req_id" => "01JD5Z8K7Q0000000000000001", "session_id" => "s_c", "topic" => @topic}, @topic, proj())
+  defp ctx, do: Hub.ctx(%{"req_id" => "01JD5Z8K7Q0000000000000001", "session_id" => "s_c", "topic" => @topic}, @topic, proj())
 
   defp payload(events, type), do: Enum.find(events, &(&1["type"] == type))["payload"]
 
@@ -19,7 +20,7 @@ defmodule Polianka.Tools.Hub.InlineTest do
     a = %{"takeaway" => "numbers",
           "tables" => [%{"title" => "Loss", "columns" => ["run", %{"name" => "loss", "better" => "lower"}], "rows" => [["a", 0.5], %{"run" => "b", "loss" => 0.3}]}],
           "markdown" => %{"title" => "Notes", "body" => "Some *words* here.\n\n## Detail\n\nmore"}}
-    assert {:ok, evs, %{"text" => text}} = Tools.build("hub_post", a, ctx())
+    assert {:ok, evs, %{"text" => text}} = Hub.build("hub_post", a, ctx())
     [t, m] = payload(evs, "post.created")["attachments"]
     assert t["kind"] == "table" and t["mime"] == "text/csv" and String.starts_with?(t["blob"], "sha256:")
     assert t["meta"]["table"]["rows"] == [["a", 0.5], ["b", 0.3]]
@@ -31,16 +32,16 @@ defmodule Polianka.Tools.Hub.InlineTest do
 
   test "hub_result stores tables on its post" do
     a = %{"claim" => "c", "table" => %{"columns" => ["x"], "rows" => [[1]]}}
-    assert {:ok, evs, _} = Tools.build("hub_result", a, ctx())
+    assert {:ok, evs, _} = Hub.build("hub_result", a, ctx())
     assert [%{"kind" => "table"}] = payload(evs, "result.created")["post"]["attachments"]
   end
 
   test "bad tables and markdown are refused" do
     assert {:error, "hub_post: table.columns: duplicate name" <> _} =
-             Tools.build("hub_post", %{"takeaway" => "t", "table" => %{"columns" => ["a", "a"], "rows" => []}}, ctx())
+             Hub.build("hub_post", %{"takeaway" => "t", "table" => %{"columns" => ["a", "a"], "rows" => []}}, ctx())
     assert {:error, "hub_result: table.rows[0]: 3 cells for 1 columns"} =
-             Tools.build("hub_result", %{"claim" => "c", "table" => %{"columns" => ["a"], "rows" => [[1, 2, 3]]}}, ctx())
-    assert {:error, "hub_post: markdown.body: empty"} = Tools.build("hub_post", %{"takeaway" => "t", "markdown" => " "}, ctx())
+             Hub.build("hub_result", %{"claim" => "c", "table" => %{"columns" => ["a"], "rows" => [[1, 2, 3]]}}, ctx())
+    assert {:error, "hub_post: markdown.body: empty"} = Hub.build("hub_post", %{"takeaway" => "t", "markdown" => " "}, ctx())
   end
 
   test "csv quotes" do

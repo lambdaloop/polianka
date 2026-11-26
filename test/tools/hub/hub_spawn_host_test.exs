@@ -1,25 +1,17 @@
-defmodule Polianka.Core.ToolHandler.HubSpawnHostTest do
+defmodule Polianka.Tools.Hub.HubSpawnHostTest do
   # global :edge_core app env: not async
   use ExUnit.Case, async: false
-  alias Polianka.Core.ToolHandler
   alias Polianka.EdgeLink.Core
-  alias Polianka.EventStore
+  alias Polianka.Test.ToolHost
 
   @moduletag :tmp_dir
   @topic "tp_host"
   @root "s_root"
 
   setup %{tmp_dir: dir} do
-    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
-    core = :"edge_core_#{System.unique_integer([:positive])}"
-    {:ok, _} = Core.start_link(name: core, store: store)
-    Application.put_env(:polianka, :edge_core, core)
-    on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
-    at = "2024-11-20T00:00:00Z"
-    hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
-              "payload" => %{"topic" => %{"id" => @topic, "name" => "host", "root_session" => @root, "host" => "h", "settings" => %{}}}}
-    {:ok, h} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: Polianka.Projection.apply(Polianka.Projection.new(), hello))
-    %{core: core, h: h}
+    host = ToolHost.boot(dir, edge: nil)
+    ToolHost.topic(@topic, @root, name: "host")
+    %{core: host.core, h: @topic}
   end
 
   # a fake link connection for `edge`: registers and forwards every push to the test
@@ -40,8 +32,7 @@ defmodule Polianka.Core.ToolHandler.HubSpawnHostTest do
   defp req(n), do: "01JD5Z8K7Q" <> String.pad_leading(Integer.to_string(n), 16, "0")
 
   defp spawn_call(h, n, args, extra \\ %{}) do
-    frame = Map.merge(%{"t" => "tool_req", "req_id" => req(n), "tool" => "hub_spawn", "args" => args, "session_id" => @root, "cwd" => "/w"}, extra)
-    ToolHandler.handle(frame, server: h)
+    ToolHost.call(h, n, "hub_spawn", args, Map.get(extra, "session_id", @root), Map.delete(extra, "session_id"), edge: Map.get(extra, "edge", "ws1"))
   end
 
   test "host routes the spawn command to that edge's link", %{core: core, h: h} do
@@ -62,12 +53,12 @@ defmodule Polianka.Core.ToolHandler.HubSpawnHostTest do
     refute_received {:pushed, "ws2", _}
   end
 
-  test "Polianka.Tools sets the frame edge from ctx.edge, and core routes the spawn to it", %{core: core, h: h} do
+  test "Polianka.Tools sets the frame edge from ctx.edge, and core routes the spawn to it", %{core: core} do
     link(core, "ws1")
     link(core, "ws2")
     me = self()
     ctx = %{session_id: @root, topic: @topic, edge: "ws2", outbox: fn _ -> :ok end, new_id: fn -> req(5) end,
-            core: fn f, _t -> send(me, {:frame, f}); r = ToolHandler.handle(f, server: h); if r["ok"], do: {:ok, r["details"]}, else: {:error, r["error"] || r["text"]} end}
+            core: fn f, _t -> send(me, {:frame, f}); r = ToolHost.handle(Map.put(f, "topic", @topic), edge: nil); if r["ok"], do: {:ok, r["details"]}, else: {:error, r["error"] || r["text"]} end}
     assert {:ok, _} = Polianka.Tools.call(ctx, "hub_spawn", %{"task" => "x", "name" => "n"})
     assert_receive {:frame, %{"edge" => "ws2"}}
     assert_receive {:pushed, "ws2", %{"t" => "cmd", "cmd" => %{"op" => "spawn"}}}
@@ -77,8 +68,8 @@ defmodule Polianka.Core.ToolHandler.HubSpawnHostTest do
   test "handle edge: (link identity) overrides the frame's edge", %{core: core, h: h} do
     link(core, "ws1")
     link(core, "ws2")
-    frame = %{"t" => "tool_req", "req_id" => req(6), "tool" => "hub_spawn", "args" => %{"task" => "x"}, "session_id" => @root, "edge" => "ws1"}
-    assert ToolHandler.handle(frame, server: h, edge: "ws2")["ok"]
+    frame = ToolHost.frame(6, "hub_spawn", %{"task" => "x"}, @root, h, %{"edge" => "ws1"})
+    assert ToolHost.handle(frame, edge: "ws2")["ok"]
     assert_receive {:pushed, "ws2", %{"t" => "cmd", "cmd" => %{"op" => "spawn"}}}
     refute_received {:pushed, "ws1", _}
   end

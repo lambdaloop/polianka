@@ -56,7 +56,6 @@ defmodule Polianka.Tools.Hub do
       edge: frame["edge"],
       ts: ulid_ts(req),
       proj: proj,
-      per_topic: false,
       # who started the turn and Lili's latest words (Polianka.Tools frame): hub_session D53, hub_delegate
       actor: frame["actor"],
       last_human: frame["last_human"],

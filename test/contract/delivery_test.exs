@@ -230,65 +230,38 @@ defmodule Polianka.Contract.DeliveryHubTest do
   @moduletag :contract
   @moduletag :tmp_dir
 
-  alias Polianka.Core.ToolHandler
-  alias Polianka.EdgeLink.Core
-  alias Polianka.EventStore
+  alias Polianka.Test.ToolHost
   alias Polianka.Watches
 
   @topic "tp_ct"
   @root "s_root"
 
   setup %{tmp_dir: dir} do
-    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
-    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-    core = :"edge_core_ct_#{System.unique_integer([:positive])}"
-    {:ok, _} = Core.start_link(name: core, store: store)
-    Application.put_env(:polianka, :edge_core, core)
-    on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
-    at = "2024-11-20T00:00:00Z"
-
-    hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
-              "payload" => %{"topic" => %{"id" => @topic, "name" => "ct", "root_session" => @root, "host" => "h", "settings" => %{}}}}
-
-    {:ok, h} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: Polianka.Projection.apply(Polianka.Projection.new(), hello))
-    me = self()
-    pid = spawn(fn -> fwd(me) end)
-    {:ok, _} = Core.register("ws1", pid, core)
-    %{h: h}
+    ToolHost.boot(dir)
+    ToolHost.topic(@topic, @root, name: "ct")
+    :ok
   end
 
-  defp fwd(me) do
-    receive do
-      {:edge_push, f} -> send(me, {:pushed, f}); fwd(me)
-      _ -> fwd(me)
-    end
-  end
+  defp call(n, tool, args, from), do: ToolHost.call(@topic, n, tool, args, from)
 
-  defp req(n), do: "01JD5Z8K7Q" <> String.pad_leading(Integer.to_string(n), 16, "0")
+  defp req(n), do: ToolHost.req(n)
 
-  defp call(h, n, tool, args, from) do
-    ToolHandler.handle(%{"t" => "tool_req", "req_id" => req(n), "tool" => tool, "args" => args, "session_id" => from, "cwd" => "/w", "edge" => "ws1"}, server: h)
-  end
-
-  test "C8 hub_send from a child to the manager reaches the root queue once", %{h: h} do
-    assert call(h, 1, "hub_spawn", %{"task" => "x", "name" => "kid"}, @root)["ok"]
+  test "C8 hub_send from a child to the manager reaches the root queue once" do
+    assert call(1, "hub_spawn", %{"task" => "x", "name" => "kid"}, @root)["ok"]
     assert %{"op" => "spawn"} = pushed_cmd("spawn")
     kid = "s_" <> String.downcase(req(1))
-    assert call(h, 2, "hub_send", %{"to" => "manager", "text" => "hi boss"}, kid)["ok"]
+    assert call(2, "hub_send", %{"to" => "manager", "text" => "hi boss"}, kid)["ok"]
     assert %{"session" => @root, "rpc" => %{"type" => "steer", "message" => m}} = pushed_cmd("rpc")
     assert m =~ "hi boss"
     # a resent tool call (same request id) is not queued twice, and nothing else arrives
-    assert call(h, 2, "hub_send", %{"to" => "manager", "text" => "hi boss"}, kid)["ok"]
-    refute_receive {:pushed, %{"items" => [%{"cmd" => %{"op" => "rpc"}} | _]}}, 200
+    assert call(2, "hub_send", %{"to" => "manager", "text" => "hi boss"}, kid)["ok"]
+    refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 200
   end
 
-  # commands reach the edge as one `cmds` frame
+  # ToolHost splits the edge's `cmds` batches into one frame per command
   defp pushed_cmd(op) do
-    assert_receive {:pushed, %{"t" => "cmds", "items" => items}}, 2000
-    case Enum.find(items, &(&1["cmd"]["op"] == op)) do
-      nil -> pushed_cmd(op)
-      i -> i["cmd"]
-    end
+    assert_receive {:pushed, %{"t" => "cmd", "cmd" => %{"op" => ^op} = cmd}}, 2000
+    cmd
   end
 
   test "C9 a watch wake reaches its owner once" do

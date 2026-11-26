@@ -56,7 +56,7 @@ defmodule Polianka.Topic.Server do
         # A store read error (timeout, store still :starting, down) is an init failure, never an
         # empty stream: coming up with a partial projection would later be checkpointed at a
         # higher seq and lose ext_seq dedup (review S4). The restart budget applies.
-        # follow appends by other writers (tool calls of other topics, edge link core) so live pages update;
+        # follow appends by other writers (edge link core, hub appends) so live pages update;
         # subscribe before the replay so nothing committed in between is missed
         follow(st)
 
@@ -267,7 +267,6 @@ defmodule Polianka.Topic.Server do
       proj: & &1.proj,
       store: & &1.store_name,
       topic: & &1.topic,
-      per_topic: true,
       append: fn st, topic, events, rows ->
         if topic != st.topic do
           {:error, "tool for #{topic} ran in topic #{st.topic}"}

@@ -1,4 +1,4 @@
-defmodule Polianka.Core.ToolHandler.AssumptionTest do
+defmodule Polianka.Tools.Hub.AssumptionTest do
   use ExUnit.Case, async: true
   alias Polianka.Tools.Hub
   alias Polianka.Projection.Db
@@ -12,8 +12,8 @@ defmodule Polianka.Core.ToolHandler.AssumptionTest do
     Db.update(p, "topics", @topic, %{"presence" => presence})
   end
 
-  defp ask(p, a), do: Tools.build("hub_ask", Map.put_new(a, "takeaway", "which db?"),
-    Tools.ctx(%{"req_id" => "01JD5Z8K7Q0000000000000001", "session_id" => "s_c", "topic" => @topic}, @topic, p))
+  defp ask(p, a), do: Hub.build("hub_ask", Map.put_new(a, "takeaway", "which db?"),
+    Hub.ctx(%{"req_id" => "01JD5Z8K7Q0000000000000001", "session_id" => "s_c", "topic" => @topic}, @topic, p))
 
   @opts [%{"id" => "a", "label" => "sqlite"}, %{"id" => "b", "label" => "pg"}]
 
