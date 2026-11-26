@@ -93,4 +93,27 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
       refute Slow.running?(:sys.get_state(rt), {:root, "t1"})
     end
   end
+
+  describe "ordering behind a starting root" do
+    test "a child spawned while the root starts is launched only after the root is up", %{tmp_dir: dir} do
+      :persistent_term.put({Polianka.Flags, :runtime_async_io}, %{default: true, topics: MapSet.new()})
+      on_exit(fn -> :persistent_term.erase({Polianka.Flags, :runtime_async_io}) end)
+      me = self()
+      root_start = fn _opts -> Process.sleep(600); send(me, :root_up); Agent.start(fn -> :root end) end
+      # credo:disable-for-next-line
+      name = :"rt_ord_#{System.unique_integer([:positive])}"
+
+      {:ok, rt} =
+        Runtime.start_link(root: Path.join(dir, "rt"), name: name, edge: "e", link: nil, session: FakeSession, root_start: root_start, hosts: false,
+          start: fn o -> send(me, {:start, o[:id] || o}); {:ok, self()} end, stop: fn _ -> :ok end)
+
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager", "name" => "m1", "spawn" => %{"task" => "do", "done_when" => "d"}})
+      Runtime.handle(rt, %{"op" => "spawn", "session" => "c1", "topic" => "t1", "role" => "child", "name" => "c1", "parent" => "m1", "spawn" => %{"task" => "x", "done_when" => "d"}})
+      refute_received :root_up
+      refute_received {:start, _}
+      assert_receive :root_up, 3_000
+      assert Enum.any?(1..50, fn _ -> Process.sleep(20); is_pid(:sys.get_state(rt).roots["t1"]) end)
+      assert Map.has_key?(:sys.get_state(rt).sessions, "c1")
+    end
+  end
 end

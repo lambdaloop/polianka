@@ -56,7 +56,7 @@ defmodule Polianka.BrokerTest do
              Why: ship fix\
              """
 
-    assert File.exists?(Path.join([ctx.tmp_dir, "data", "broker", spec["id"] <> ".json"]))
+    assert Polianka.Persist.get(:broker_request, Path.join([ctx.tmp_dir, "data", "broker", spec["id"] <> ".json"]))["id"] == spec["id"]
   end
 
   test "validation", ctx do
@@ -232,7 +232,7 @@ defmodule Polianka.BrokerTest do
 
     assert {:ok, %{state: "unknown"}} = Broker.approve(b, "brX")
     refute File.exists?(log)
-    assert JSON.decode!(File.read!(Path.join(dir, "brX.json")))["state"] == "unknown"
+    assert Polianka.Persist.get(:broker_request, Path.join(dir, "brX.json"))["state"] == "unknown"
   end
 
   defp ev(ctx, opts \\ []) do

@@ -82,6 +82,9 @@ defmodule Polianka.EdgeLink.Client do
     end
   end
 
+  @doc "Send `ev` as a live `stream` frame at once: never stored, dropped when offline or lagging (the durable event follows)."
+  def publish_live(client \\ __MODULE__, sid, topic, ev), do: GenServer.cast(client, {:live, sid, topic, ev})
+
   @doc """
   Non-blocking publish for callers that must not wait on edge.db (the edge runtime). Durable like
   `publish/4` (same group commit), but the caller gets `{:ok, id}` at once and no waiter is kept.
@@ -184,6 +187,12 @@ defmodule Polianka.EdgeLink.Client do
       end
     st = if st.pending[sid].bytes >= st.o.coalesce_bytes, do: flush_delta(st, sid), else: st
     {:noreply, pump(st)}
+  end
+
+  def handle_cast({:live, sid, topic, ev}, st) do
+    st = flush_delta(st, sid)
+    st = if st.up and st.count < st.o.lag_rows, do: tx(st, %{"t" => "stream", "sid" => sid, "topic" => topic, "ev" => ev}), else: %{st | dropped: st.dropped + 1}
+    {:noreply, st}
   end
 
   def handle_cast({:pubq, sid, topic, ev}, st) do

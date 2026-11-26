@@ -1,0 +1,443 @@
+defmodule Polianka.Edge.Runtime.Restarts do
+  @moduledoc false
+  # credo:disable-for-this-file Credo.Check.Readability.MaxLineLength
+  # credo:disable-for-this-file Credo.Check.Refactor.CyclomaticComplexity
+  # credo:disable-for-this-file Credo.Check.Refactor.ABCSize
+  # credo:disable-for-this-file Credo.Check.Refactor.Nesting
+  # credo:disable-for-this-file Credo.Check.Refactor.FunctionArity
+  # credo:disable-for-this-file Credo.Check.Readability.WithSingleClause
+  # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
+  # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
+  # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
+  alias Polianka.Edge.Runtime.HostDeps
+  alias Polianka.Jcode.Daemon
+  require Logger
+  alias Polianka.Edge.Runtime.Prompts
+  import Polianka.Edge.Runtime.Util
+  alias Polianka.Edge.Runtime
+  alias Polianka.Edge.Runtime.Answers
+  alias Polianka.Edge.Runtime.Cmd
+  alias Polianka.Edge.Runtime.Launch
+  alias Polianka.Edge.Runtime.Roots
+  alias Polianka.Edge.Runtime.Rpc
+  alias Polianka.Edge.Runtime.Stale
+  import Polianka.Edge.Runtime.Sessions
+  @live ~w(starting live)
+  @stale_reasons ["stale_build", "topic_restart", "manager_close"]
+
+  # A session whose launch task is still running (status "starting": worktree, session process, daemon
+  # boot, model restore) must not be stopped under it: the launch would fail with :noproc, the session
+  # would be marked errored, and the orphaned first connect would still hold the daemon lock the second
+  # start waits on. Wait for :spawned (live or failed), at most :starting_wait_ms (default 5 min).
+  @doc false
+  def access_restart(st, sid, deadline \\ nil) do
+    now = System.monotonic_time(:millisecond)
+    deadline = deadline || now + (st.o[:starting_wait_ms] || 300_000)
+    case st.sessions[sid] do
+      %{"access_pending_restart" => true, "status" => "starting"} when now < deadline ->
+        Process.send_after(self(), {:access_restart, sid, deadline}, st.o[:restart_poll_ms] || 500)
+        st
+      %{"access_pending_restart" => true, "restart_reason" => "manager_close", "status" => s0} when s0 in @live ->
+        if Stale.turns_idle?(st, sid) do
+          Stale.close_session(st, sid)
+        else
+          Process.send_after(self(), {:access_restart, sid}, st.o[:build_poll_ms] || 5_000)
+          st
+        end
+      %{"access_pending_restart" => true, "restart_reason" => r, "status" => s0} = s when r in @stale_reasons and s0 in @live ->
+        if Stale.relaunch_ready?(st, sid, r) do
+          Stale.stale_restart(st, sid, s)
+        else
+          # a turn, ask, background task, child or swarm helper runs on the run: check again later
+          Process.send_after(self(), {:access_restart, sid}, st.o[:build_poll_ms] || 5_000)
+          st
+        end
+      %{"access_pending_restart" => true, "status" => s0} = s when s0 in @live ->
+        # session_opts (home seeding, sandbox files) and the daemon reap touch the disk and processes: off the runtime
+        job = fn -> access_relaunch_stop(st, sid, s) end
+        Roots.io_then(st, s["topic"], {:access_restart, sid}, job, 120_000, {:access_relaunch, sid})
+      # the relaunch did not happen (session gone meanwhile): release what was held for it
+      s when is_map(s) ->
+        Logger.info("edge runtime: #{sid} access restart skipped (pending #{inspect(s["access_pending_restart"])}, status #{inspect(s["status"])})")
+        if s["role"] in ["manager", "root"], do: Stale.hold_actions(s["topic"], false)
+        # never drop a grant notice: deliver what was held (the session queues it until it is up)
+        texts = s["after_restart"] || []
+        st = Runtime.update(st, sid, %{"access_pending_restart" => false, "after_restart" => [], "restart_reason" => nil})
+        m = Runtime.mod(st)
+        Enum.each(texts, &flush_one(st, sid, m, &1))
+        st
+      _ -> st
+    end
+  end
+
+  # off the runtime: the new options, then the old daemon stopped (and reaped when it was its own)
+  defp access_relaunch_stop(st, sid, s) do
+    opts = Launch.session_opts(st, s)
+    Logger.info("edge runtime: #{sid} relaunching for its access (own daemon: #{own_daemon?(st, s, opts)}, run #{opts[:run]})")
+    m0 = Runtime.mod(st)
+    if function_exported?(m0, :note_relaunch, 2), do: m0.note_relaunch(sid, "the access granted to you")
+    Runtime.stop_fun(st.o).(sid)
+    # the sandbox is fixed when the daemon starts: a session with its own daemon gets a new one
+    if own_daemon?(st, s, opts) do
+      Daemon.note_lost(opts[:run], "its access changed")
+      (st.o[:reap] || (&Daemon.reap/1)).(opts[:run])
+    else
+      if s["role"] in ["manager", "root"], do: Stale.replace_stale_daemon(st, s, opts)
+    end
+    opts
+  end
+
+  @doc false
+  # a continuation job finished (Roots.io_then/6): back on the runtime
+  def io_cont(st, {:review_settled, sid, outcome}, res), do: Roots.review_report(st, sid, outcome, res)
+
+  def io_cont(st, {:access_relaunch, sid}, {:error, e}) do
+    Logger.warning("edge runtime: #{sid} access relaunch stop failed: #{inspect(e, limit: 5)}; retrying")
+    Process.send_after(self(), {:access_restart, sid}, st.o[:build_poll_ms] || 5_000)
+    st
+  end
+
+  def io_cont(st, {:access_relaunch, sid}, opts) do
+    case st.sessions[sid] do
+      %{"access_pending_restart" => true} -> access_relaunch_start(st, sid, opts)
+      _ -> st
+    end
+  end
+
+  defp access_relaunch_start(st, sid, opts) do
+    st = Runtime.update(st, sid, %{"access_pending_restart" => false, "access_now" => nil, "access_boundary" => nil})
+    s = st.sessions[sid]
+    start = Runtime.start_fun(st.o)
+    texts = s["after_restart"] || []
+    st = Runtime.update(st, sid, %{"after_restart" => []})
+    m = Runtime.mod(st)
+    mgr? = s["role"] in ["manager", "root"]
+    Runtime.run(st, fn ->
+      start.(Launch.with_prompt(opts, st, s)); Enum.each(texts, &m.send_message(sid, &1))
+      if mgr?, do: Stale.hold_actions(s["topic"], false)
+    end)
+    added = s["access_added"] || []
+    st = Runtime.update(st, sid, %{"access_added" => []})
+    Runtime.publish(st, s, "sandbox.changed", reject_nil(%{"node" => sid, "access" => s["access"], "reason" => "access_changed",
+      "access_pending" => false, "notice" => applied_notice(added),
+      "profile" => opts[:sandbox] && inspect(opts[:sandbox], limit: 20)}))
+    st
+  end
+
+  # Children of an adopted topic started before 21bd113 still run inside the manager's daemon
+  # (the manager's read-only sandbox: no write path, no grant applies). Each root_watch tick moves
+  # them to their own home and daemon: restart now (a cut turn is resumed by the relaunch note).
+  # The probe (quick_info per child, up to 250 ms each) and the candidate scan (shared_runs per child, which
+  # calls default_run) run in a task: inline, booting children were asked one after another in the runtime
+  # (fifty children: 4 to 8 s stalls every tick), and a run13 sample put 3 s of tick inside default_run. The
+  # moves are applied when the looks come back (apply_rehome_looks/2); one probe at a time (:rehome_probing).
+  @doc false
+  def rehome_shared(st) do
+    m = Runtime.mod(st)
+    t = System.monotonic_time(:millisecond)
+    if is_integer(st[:rehome_probing]) and t - st[:rehome_probing] < 30_000 do
+      st
+    else
+      me = self()
+      Runtime.run(st, fn ->
+        cands =
+          for s <- Map.values(st.sessions), s["status"] in @live and s["home"] == nil and s["role"] not in ["manager", "root"],
+              s["access_pending_restart"] != true,
+              do: {s["id"], shared_runs(st, s)}
+
+        looks = probe_rehome(m, cands)
+        send(me, {:rehome_looks, looks})
+      end)
+      Map.put(st, :rehome_probing, t)
+    end
+  end
+
+  @doc false
+  def probe_rehome(_m, []), do: []
+
+  def probe_rehome(m, cands) do
+    Task.async_stream(cands, fn {id, shared} -> {id, shared, Answers.quick_info(m, id)} end,
+      max_concurrency: 16, timeout: :infinity, ordered: false)
+    |> Enum.flat_map(fn {:ok, l} -> [l]; _ -> [] end)
+  end
+
+  @doc false
+  def apply_rehome_looks(st, looks) do
+    Enum.reduce(looks, Map.put(st, :rehome_probing, nil), fn {id, shared, info}, st ->
+      s = st.sessions[id]
+      with true <- is_map(s) and s["status"] in @live and s["home"] == nil and s["access_pending_restart"] != true,
+           %{run: run} when is_binary(run) <- info,
+           true <- Enum.any?(shared, &(Path.expand(run) == Path.expand(&1))) do
+        Logger.warning("edge runtime: #{id} runs in a shared daemon (#{run}); moving it to its own home and sandbox")
+        st = Runtime.update(st, id, %{"access_pending_restart" => true, "access_now" => nil, "access_boundary" => nil})
+        restart_when_idle(st, id)
+      else
+        _ -> st
+      end
+    end)
+  end
+
+  # Each root_watch tick compares every live child's running sandbox (<run>/sandbox.json) with the spec
+  # its current access builds (Daemon.stale_sandbox/1); a mismatch relaunches the daemon at the session's
+  # next tool call. Covers grants that never triggered a restart and sandbox changes that arrive by hot
+  # load. One relaunch per session per 10 minutes at most.
+  # The spec is built inside the check task, not here: session_opts makes directories, seeds homes and
+  # moves shared state on the NFS home. Built here, fifty children stalled the runtime 4 to 6 s every tick.
+  # One check runs at a time (:respec_busy): a slow tick never stacks checks behind it.
+  # credo:disable-for-next-line
+  @doc false
+  def respec_live(st) do
+    me = self()
+    stale = st.o[:stale_fun] || (&Daemon.stale_sandbox/1)
+    build = st.o[:respec_opts] || (&Launch.session_opts(st, &1))
+    now = System.monotonic_time(:millisecond)
+    seen = st.respec.seen
+    every = st.o[:respec_every_ms] || 600_000
+    cands =
+      # a session still being launched (worktree, daemon boot) has no sandbox.json yet: not stale, just not up
+      for s <- Map.values(st.sessions), s["status"] == "live", s["role"] not in ["manager", "root"],
+          s["access_pending_restart"] != true, (t = Map.get(seen, s["id"])) == nil or now - t > every,
+          do: s
+    ref = make_ref()
+    st = if cands != [] and st.respec.busy == nil, do: put_in(st.respec.busy, ref), else: st
+    if cands != [] and st.respec.busy == ref do
+      Runtime.run(st, fn ->
+        try do
+          for s <- cands do
+            opts = Polianka.Safe.run(:respec_build, fn -> build.(s) end, nil)
+            if opts && own_daemon?(st, s, opts) do
+              why = try do stale.(Keyword.put(opts, :respec, true)) catch _, _ -> nil end
+              if why, do: send(me, {:respec_stale, s["id"], why})
+            end
+          end
+        after
+          send(me, {:respec_done, ref})
+        end
+      end)
+    end
+    ghost_sweep(st)
+  end
+
+  # A foreign process (e.g. a TUI-spawned "replacement" server) listening on a live session's main
+  # socket steals its clients. Each tick (at most every :ghost_every_ms, default 60 s) one task scans
+  # /proc/net/unix per distinct run dir and kills ghosts only when one is found.
+  @doc false
+  def ghost_sweep(st) do
+    now = System.monotonic_time(:millisecond)
+    last = st.ghost_swept
+    every = st.o[:ghost_every_ms] || 60_000
+    if st.o[:ghost_sweep] != false and (last == nil or now - last >= every) do
+      st = %{st | ghost_swept: now}
+      runs = for(s <- Map.values(st.sessions), s["status"] in @live, do: s["run"] || Launch.default_run(st)) |> Enum.uniq()
+      if runs != [] do
+        Runtime.run(st, fn ->
+          for r <- runs, is_binary(r) do
+            try do
+              if Daemon.ghost?(r), do: Daemon.kill_ghosts(r)
+            catch _, _ -> :ok
+            end
+          end
+        end)
+      end
+      st
+    else
+      st
+    end
+  end
+
+  @doc false
+  def shared_run?(run, mgr), do: is_binary(mgr["run"]) and Path.expand(run) == Path.expand(mgr["run"])
+
+  # run dirs a child must not share: the edge default daemon, and its adopted manager's
+  @doc false
+  def shared_runs(st, s) do
+    case Launch.legacy_home_layout(st, s["topic"]) do
+      %{"run" => r} -> [Launch.default_run(st), r]
+      _ -> [Launch.default_run(st)]
+    end
+  end
+
+  @doc false
+  def hold_for_restart(st, sid, text) do
+    s = st.sessions[sid]
+    cond do
+      not is_binary(text) or text == "" -> st
+      s["access_pending_restart"] == true -> Runtime.update(st, sid, %{"after_restart" => (s["after_restart"] || []) ++ [text]})
+      Roots.live?(st, sid) -> m = Runtime.mod(st); Answers.deliver(st, sid, fn -> m.send_message(sid, text) end); st
+      true -> st
+    end
+  end
+
+  # a child (adopted or native topic) runs its own daemon (child_home/2); managers share default_run
+  # (a session with an explicit home and its own run dir owns it too: its grants need a new sandbox)
+  @doc false
+  def own_daemon?(st, s, opts) do
+    s["role"] not in ["manager", "root"] and is_binary(opts[:run]) and
+      Path.expand(opts[:run]) not in Enum.map(shared_runs(st, s), &Path.expand/1)
+  end
+
+  # Root.Server routes answers it does not deliver itself (actions/access/recovery/sandbox asks) here
+  @doc false
+  def root_handler(rt), do: {Polianka.Edge.Runtime.Restarts, :root_handler_send, [rt]}
+
+  @doc false
+  def root_handler_send(rt, {:handler, kind, ask, ans}), do: send(rt, {:root_handler, kind, ask, ans})
+
+  @doc false
+  def apply_root_handler(st, kind, ask, ans) do
+    sid = ask["session"]
+    opt = to_string(ans["option"] || "") |> String.downcase()
+    yes? = opt in ~w(approve approved allow yes grant ok resume retry restart)
+    c = %{"actor" => "human", "via" => ans["via"] || "web", "session" => sid}
+    if kind == :access, do: Logger.info("edge runtime: access answer #{ask["id"]} for #{sid}: #{opt} (op #{inspect(get_in(ask, ["access", "op"]))})")
+    cond do
+      st.sessions[sid] == nil -> Logger.info("edge runtime: #{kind} answer for unknown session #{inspect(sid)}"); st
+      # C31: an answer for a session whose host restart waits on its turn rides the restart
+      kind == :hold -> hold_for_restart(st, sid, ans["text"])
+      kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "project_roots" ->
+        roots_answered(st, sid, ask, ans, yes?)
+      kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "topic_grant" ->
+        topic_grant_answered(st, sid, ask, ans, yes?)
+      kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "request" ->
+        access_request_answered(st, sid, ask, ans, c)
+      # G31/C41: start cards are core's (Tools.start_card_followups); never set_access the parent
+      kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "start" -> st
+      kind == :access and yes? and is_map(ask["access"]) ->
+        {_, st} = Cmd.apply_cmd("set_access", Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => ask["access"]}}), st); st
+      kind in [:recovery, :sandbox] and yes? and not Roots.live?(st, sid) ->
+        {_, st} = Cmd.apply_cmd("resume", c, st); st
+      Roots.live?(st, sid) ->
+        m = Runtime.mod(st)
+        text = Prompts.answer_text(Map.merge(ans, %{"ask" => ask["id"]}))
+        Answers.deliver(st, sid, fn -> m.send_message(sid, text) end)
+        st
+      true -> st
+    end
+  end
+
+  # Rule 3: Lili's first Start card of a topic carries the bounds it proposed; saved once as the
+  # topic's project roots (as if she approved them in settings) while the topic has none
+  @doc false
+  def save_first_bounds(st, s, bounds) when is_list(bounds) and bounds != [] do
+    topic = s["topic"]
+    cur = List.wrap((Map.get(st, :topic_settings, %{})[topic] || %{})["project_roots"])
+    cur = if cur == [], do: List.wrap(Polianka.ProjectRoots.load(Polianka.ProjectRoots.path())[topic]), else: cur
+    at = DateTime.utc_now() |> DateTime.to_iso8601()
+    list = Enum.reduce(bounds, [], fn p, acc -> case Polianka.ProjectRoots.add(acc, p, at) do {:ok, l} -> l; _ -> acc end end)
+
+    if is_binary(topic) and Polianka.ProjectRoots.paths(%{"project_roots" => cur}) == [] and list != [] do
+      {_, st} = Cmd.apply_cmd("topic_settings", %{"topic" => topic, "actor" => "human", "via" => "start card",
+                                              "args" => %{"patch" => %{"project_roots" => list}}}, st)
+      st
+    else
+      st
+    end
+  end
+
+  def save_first_bounds(st, _s, _bounds), do: st
+
+  # hub_propose_roots card: Lili's Approve saves the proposed roots to the topic settings (the same
+  # topic_settings command the settings page sends); Reject leaves them; the manager gets one line
+  @doc false
+  def roots_answered(st, sid, ask, ans, yes?) do
+    topic = (st.sessions[sid] || %{})["topic"]
+    paths = List.wrap(get_in(ask, ["access", "paths"]))
+    human? = to_string(ans["actor"] || "human") in ["human", "lili"]
+    cond do
+      not is_binary(topic) -> Logger.warning("edge runtime: project roots answer without a topic (#{sid})"); st
+      yes? and human? ->
+        cur = List.wrap((Map.get(st, :topic_settings, %{})[topic] || %{})["project_roots"])
+        cur = if cur == [], do: List.wrap(Polianka.ProjectRoots.load(Polianka.ProjectRoots.path())[topic]), else: cur
+        at = DateTime.utc_now() |> DateTime.to_iso8601()
+        list = Enum.reduce(paths, cur, fn p, acc -> case Polianka.ProjectRoots.add(acc, p, at) do {:ok, l} -> l; _ -> acc end end)
+        {res, st} = Cmd.apply_cmd("topic_settings", %{"topic" => topic, "actor" => "human", "via" => ans["via"] || "web",
+                                                  "args" => %{"patch" => %{"project_roots" => list}}}, st)
+        line = if res["accepted"] == true,
+                 do: "Lili approved project roots: #{Enum.join(paths, ", ")}.",
+                 else: "Saving the approved project roots failed: #{inspect(res)}"
+        Runtime.run(st, fn -> HostDeps.manager_line(sid, line) end)
+        st
+      yes? -> Logger.warning("edge runtime: project roots card #{ask["id"]} answered by #{inspect(ans["actor"])}: ignored"); st
+      true ->
+        Runtime.run(st, fn -> HostDeps.manager_line(sid, "Lili rejected the proposed project roots (#{Enum.join(paths, ", ")}); they stay as they were.") end)
+        st
+    end
+  end
+
+  # hub_request_topic_access card: Lili's Allow records ONE topic grant (class access, no expiry, in
+  # the Access panel until she revokes it). It bounds what the MANAGER may approve (a session's
+  # request or job inside it is routed to the manager, Tools.check_topic); sessions get nothing
+  # from it automatically, and no session is restarted. Deny: one line to the manager. Only Lili's
+  # own answer counts (the manager cannot approve its own card).
+  @doc false
+  def topic_grant_answered(st, sid, ask, ans, yes?) do
+    topic = (st.sessions[sid] || %{})["topic"]
+    proposed = get_in(ask, ["access", "proposed"]) || %{}
+    lines = List.wrap(get_in(ask, ["access", "lines"]))
+    human? = to_string(ans["actor"] || "human") in ["human", "lili"]
+    cond do
+      not is_binary(topic) -> Logger.warning("edge runtime: topic access answer without a topic (#{sid})"); st
+      yes? and human? ->
+        scope = %{"access" => proposed, "ask" => ask["id"], "topic" => topic}
+        {res, st} = Cmd.apply_cmd("grant", %{"topic" => topic, "session" => sid, "actor" => "human",
+                                         "args" => %{"op" => "create", "class" => Polianka.TopicAccess.class(), "scope" => scope,
+                                                     "via" => ans["via"] || "web", "when" => "topic", "note" => Enum.join(lines, ", ")}}, st)
+        ok? = is_binary(res["grant"])
+        line =
+          if ok?,
+            do: "Lili allowed topic-wide access (#{Enum.join(lines, ", ")}). Your manager may now approve session requests inside it; sessions get nothing automatically. Upload, publish and data_delete still need one card per action.",
+            else: "Saving the topic access grant failed: #{inspect(res)}"
+        Runtime.run(st, fn -> HostDeps.manager_line(sid, line) end)
+        st
+      yes? -> Logger.warning("edge runtime: topic access card #{ask["id"]} answered by #{inspect(ans["actor"])}: ignored"); st
+      true ->
+        Runtime.run(st, fn -> HostDeps.manager_line(sid, "Lili denied the topic access request (#{Enum.join(lines, ", ")}); the topic stays as it was.") end)
+        st
+    end
+  end
+
+  # hub_access_request card (accessrt.ts onAnswer): allow applies the proposed (or edited) access,
+  # restarts the session's sandbox at the turn boundary and tells it after the restart; deny tells
+  # it now. The manager gets one line either way.
+  @doc false
+  def access_request_answered(st, sid, ask, ans, c) do
+    m = Runtime.mod(st)
+    case Polianka.Core.ToolHandler.Tools.access_answer(ask, ans) do
+      {:allow, next, stext, mtext} when is_map(next) ->
+        st = Runtime.update(st, sid, %{"after_restart" => (st.sessions[sid]["after_restart"] || []) ++ [stext], "access_now" => true, "access_boundary" => true})
+        {_, st} = Cmd.apply_cmd("set_access", Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => next}}), st)
+        st = if st.sessions[sid]["access_pending_restart"] == true, do: st, else: deliver_after_restart(st, sid)
+        Runtime.run(st, fn -> HostDeps.manager_line(sid, mtext) end)
+        st
+      {:allow, _, _, _} ->
+        Logger.warning("edge runtime: access allow for #{sid} without a proposed access"); st
+      {:deny, stext, mtext} ->
+        if Roots.live?(st, sid), do: Answers.deliver(st, sid, fn -> m.send_message(sid, stext) end)
+        Runtime.run(st, fn -> HostDeps.manager_line(sid, mtext) end)
+        st
+    end
+  end
+
+  @doc false
+  def deliver_after_restart(st, sid) do
+    case st.sessions[sid] && st.sessions[sid]["after_restart"] do
+      [_ | _] = texts ->
+        m = Runtime.mod(st)
+        Enum.each(texts, &flush_one(st, sid, m, &1))
+        Runtime.update(st, sid, %{"after_restart" => []})
+      _ -> st
+    end
+  end
+
+  @doc false
+  def flush_pending_rpc(st, %{"pending_rpc" => [_ | _] = q} = s) do
+    st = Runtime.update(st, s["id"], %{"pending_rpc" => nil})
+    s = st.sessions[s["id"]]
+    Enum.each(q, fn p -> Answers.deliver(st, s["id"], fn -> Rpc.rpc(st, s, p["r"], p["cid"], p["actor"]) end, on_fail: Runtime.delivery_failed(st, s, %{}, p["cid"])) end)
+    st
+  end
+
+  def flush_pending_rpc(st, _), do: st
+
+  # ------------------------------------------------------------ spawn
+end

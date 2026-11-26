@@ -31,6 +31,8 @@ neither checked nor listed as an exception.
 | `Polianka.Core.LinkListener` | none (acceptor is a spawned process) | map | OK (not run: TCP + named ETS) |
 | `Polianka.Core.ToolHandler` | `&EventStore.checkpoint_get/2` (external) | map | OK (not run: replays store) |
 | `Polianka.Core.Indexes` | none | map of table names | OK (not run: named ETS) |
+| `Polianka.Topic.Tables` | none | `nil` (owns the meta ETS and one ordered_set per topic, rows are plain maps) | OK (not run: named ETS). Not in the tree on a hot-loaded node: `Tables.ensure/1` starts it once with `Supervisor.start_child` |
+| `Polianka.ReadTiming` | none | map (file path, sample lists, ints) | OK (not run: telemetry handlers). Starts at the next restart (new app child) |
 | `Polianka.Edge.Link` | none | map | OK (not run: TCP) |
 | `Polianka.Edge.Runtime` | `:o` holds config; root/broker callbacks are MFA; `handler/0` is `&handle/1` external | map, code_change | OK. Note `handler(server)` for a non-default server returns a closure (tests only) |
 | `Polianka.Edge.Runtime.JobsFeed` | passes `&HostDeps.emit/4` (external) to Jobs | map | OK |
@@ -48,6 +50,7 @@ neither checked nor listed as an exception.
 | `Polianka.Jcode.LaunchGate` | none | map: slots, running pids/monitors, queue of `{mon, from}` | OK (not run: named singleton, tested in `test/jcode/launch_gate_test.exs`) |
 | `Polianka.Jobs` | defaults for `:emit` / `:now` were `fn` | map | **fixed**: `&Jobs.noop_emit/4`, `&Jobs.now_ms/0` (tested) |
 | `Polianka.Persist.Latest.Index` | none | map of file to `{writer, owner}` pids | OK (tested: `test/persist/latest_test.exs`) |
+| `Polianka.Persist.Db` | `@vsn 1` | map `%{db, pending, timer, tables}` | OK (new module, no old state; `test/persist/db_test.exs`) |
 | `Polianka.Keeper` | spec start is MFA | struct, code_change was identity | **fixed**: code_change rebuilds the struct (tested) |
 | `Polianka.Rollback` | none | struct, code_change rebuilds | OK |
 | `Polianka.Root.DevRepo` | none | map | OK (tested) |
@@ -68,6 +71,10 @@ neither checked nor listed as an exception.
 | `Polianka.Edge.TopicSup` | none | supervisor, `rest_for_one`, `@vsn 1` | OK. `:temporary` under `Edge.Topics`; a restart of its child leaves sessions running |
 | `Polianka.Edge.TopicEdge` | none in state (funs are call arguments, run in `Polianka.Tasks`) | map `%{topic, io, server}`, `@vsn 1` | OK. `:permanent` under its `TopicSup`; child `Edge.Topics` DynamicSupervisor needs a node restart or `Supervisor.start_child` |
 | `Polianka.Edge.SessionTable` | none | map `%{db, dirty, index?, ref}`, `@vsn 1` | OK. `:temporary`, started on demand under `Edge.Topics`; owns public ETS `:edge_sessions` |
+| `Polianka.Topic.Cell` | none | supervisor, `rest_for_one`, `@vsn 1`; replaces `Topic.Supervisor`. `:temporary` under `Polianka.Topics` | OK. Running old `Topic.Supervisor` cells keep working until their topic stops; the node restart makes every cell a `Topic.Cell` |
+| `Polianka.Topic.Cell.Idle` | none (state: map topic/cell/last/idle_ms/gc) | map | OK. Read-only except the flag-gated stop; only started with a new cell, so existing cells get it after the node restart |
+| `Polianka.Topic.Idle` | none | pure functions | OK |
+| `Polianka.Health.Sampler` | none (state: opts keyword list and `%{name => since_ms}` map) | map | OK. Child added by `Supervisor.start_child` on hot deploy; read-only |
 | `Polianka.Worktrees.Dirty` | none | map | OK |
 | `Polianka.Worktrees.Repo` | queued serial jobs are closures in `:serial` | map | **exception**: entries live for one git op (seconds); a badfun needs two loads of `Repo` while a job is queued. Convert to MFA if `Repo` is hot-loaded often |
 | `Polianka.Harness.Jcode.Acks` / `Polianka.Jcode.Ping` | none (pure functions over the Session.Server map; keys `:harness_branch`, `:harness_granted`, `:jcode_seq`, `:daemon_epoch` are added dynamically, `Process.send_after` timers carry plain tuples) | none of their own | OK. No `@vsn` bump: no struct field added; new keys are re-read on the next connect |

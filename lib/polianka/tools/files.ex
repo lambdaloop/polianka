@@ -389,9 +389,7 @@ defmodule Polianka.Tools.Files do
 
   defp write_json(f, v) do
     File.mkdir_p!(Path.dirname(f))
-    tmp = f <> ".tmp#{System.unique_integer([:positive])}"
-    File.write!(tmp, JSON.encode!(v))
-    File.rename!(tmp, f)
+    Polianka.Persist.write_file!(f, JSON.encode!(v))
   end
 
   def load(ctx) do
@@ -458,7 +456,7 @@ defmodule Polianka.Tools.Files do
 
   defp snapshot(ctx, rel, text, sha) do
     f = Path.join([topic_dir(ctx), "build", "snapshots", "#{slugify(Path.basename(rel, ".md"))}-#{String.slice(sha, 0, 12)}.md"])
-    unless File.exists?(f), do: (File.mkdir_p!(Path.dirname(f)); File.write!(f, text))
+    unless File.exists?(f), do: (File.mkdir_p!(Path.dirname(f)); Polianka.Persist.write_plain!(f, text))
     f
   rescue
     _ -> nil
@@ -475,7 +473,7 @@ defmodule Polianka.Tools.Files do
   defp git(dir, args, input \\ nil) do
     if input do
       tmp = Path.join(System.tmp_dir!(), "pl-git-#{System.unique_integer([:positive])}")
-      File.write!(tmp, input)
+      Polianka.Persist.write_plain!(tmp, input)
 
       try do
         {out, code} = System.cmd("sh", ["-c", "git \"$@\" < \"$0\"", tmp | args], cd: dir, stderr_to_stdout: true, env: [{"GIT_OPTIONAL_LOCKS", "0"}])
@@ -590,7 +588,7 @@ defmodule Polianka.Tools.Files do
         false
       else
         File.mkdir_p!(Path.dirname(abs))
-        File.write!(abs, spec_skeleton(title, a[:suggestion]))
+        Polianka.Persist.write_plain!(abs, spec_skeleton(title, a[:suggestion]))
         true
       end
 
@@ -934,7 +932,7 @@ defmodule Polianka.Tools.Files do
       if opt == "edit" and not blank?(text) do
         t = File.read!(abs) |> String.trim_trailing()
         t = t <> if(String.contains?(t, "\n## Approval notes\n"), do: "\n", else: "\n\n## Approval notes\n")
-        File.write!(abs, t <> "- #{text |> String.trim() |> String.replace("\n", "\n  ")} (Lili, #{String.slice(now(ctx), 0, 10)})\n")
+        Polianka.Persist.write_plain!(abs, t <> "- #{text |> String.trim() |> String.replace("\n", "\n  ")} (Lili, #{String.slice(now(ctx), 0, 10)})\n")
       end
 
       body = File.read!(abs)
@@ -1201,7 +1199,7 @@ defmodule Polianka.Tools.Files do
     g = Map.merge(g, %{"summary" => %{"text" => String.trim(a.text), "at" => now(ctx), "ok" => ok, "why" => why, "commit" => commit}, "state" => "done"})
     put(ctx, g)
     sum_file = abs(ctx, String.replace(g["spec_path"], ~r/\.md$/, ".summary.md"))
-    File.write!(sum_file, "# What changed: #{g["title"] || g["spec_path"]}\n\n#{String.trim(a.text)}\n\n---\nRoot check: #{if ok, do: "ok", else: "MISMATCH"} — #{why}\n")
+    Polianka.Persist.write_plain!(sum_file, "# What changed: #{g["title"] || g["spec_path"]}\n\n#{String.trim(a.text)}\n\n---\nRoot check: #{if ok, do: "ok", else: "MISMATCH"} — #{why}\n")
 
     emit_gate(ctx, "summary_checked", g, a.node,
       %{"by" => "root", "ok" => ok, "mismatch" => !ok, "why" => %{"summary" => why, "by" => "rule", "rule" => "summary_vs_spec"}, "commit" => commit, "outside" => outside,
@@ -1349,7 +1347,7 @@ defmodule Polianka.Tools.Files do
 
         rel = "dev/sessions/#{session_dir_name(ctx, ctx.session_id)}/fix/#{id}.patch"
         File.mkdir_p!(Path.dirname(abs(ctx, rel)))
-        File.write!(abs(ctx, rel), text)
+        Polianka.Persist.write_plain!(abs(ctx, rel), text)
         {text, rel}
       else
         p = contained!(ctx, a["diff_path"], "diff_path")

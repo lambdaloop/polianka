@@ -234,13 +234,23 @@ defmodule Polianka.Projection do
   defp ingest(st) do
     st.aux
     |> Enum.filter(fn {k, _} -> match?({:seqs, _}, k) end)
-    |> Enum.reduce(st, fn {{:seqs, t}, seqs}, st ->
-      row = Db.get(st, "topic_ingest", t) || Schema.new_row("topic_ingest", %{"topic" => t})
-      declared = for g <- row["gaps"] || [], is_list(g), g != [], hd(g) != nil, do: {Enum.at(g, 0), Enum.at(g, 1)}
-      ch = advance(seqs, 0, declared)
-      Db.replace(st, "topic_ingest", %{row | "contiguous_high" => ch, "max_seen" => Enum.max(seqs),
-                                         "last_event_at" => Db.aux(st, {:last_ext, t})})
-    end)
+    |> Enum.reduce(st, fn {{:seqs, t}, _}, st -> ingest_topic(st, t, 0) end)
+  end
+
+  @doc "topic_ingest for one topic, advancing the contiguous high from `from` (0 = from scratch)."
+  def ingest_topic(st, t, from) do
+    case Db.aux(st, {:seqs, t}) do
+      nil ->
+        st
+
+      seqs ->
+        row = Db.get(st, "topic_ingest", t) || Schema.new_row("topic_ingest", %{"topic" => t})
+        declared = for g <- row["gaps"] || [], is_list(g), g != [], hd(g) != nil, do: {Enum.at(g, 0), Enum.at(g, 1)}
+        ch = advance(seqs, from, declared)
+
+        Db.replace(st, "topic_ingest", %{row | "contiguous_high" => ch, "max_seen" => Enum.max(seqs),
+                                           "last_event_at" => Db.aux(st, {:last_ext, t})})
+    end
   end
 
   defp advance(seqs, ch, declared) do

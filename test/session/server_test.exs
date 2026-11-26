@@ -23,6 +23,11 @@ defmodule Polianka.Session.ServerTest do
     {:ok, id: id, home: home, run: run, h: h, opts: [id: id, home: home, run: run, cwd: base, policy: %{}]}
   end
 
+  defp frame(m) do
+    {:ok, f} = Polianka.Boundary.JcodeFrame.parse(m)
+    f
+  end
+
   defp wait(f, ms \\ 5_000) do
     deadline = System.monotonic_time(:millisecond) + ms
     Stream.repeatedly(fn -> f.() end)
@@ -34,8 +39,8 @@ defmodule Polianka.Session.ServerTest do
   defp server_pid(id), do: GenServer.whereis(Server.via(id))
   # the session's own state file (polianka-session.<id>.json), else the per-home legacy file
   defp state(home) do
-    f = Enum.find(Path.wildcard(Path.join(home, "polianka-session.*.json")), Path.join(home, "polianka-session.json"), & &1)
-    File.read!(f) |> JSON.decode!()
+    f = Enum.find(Polianka.Persist.list(:session_state, home), Path.join(home, "polianka-session.json"), & &1)
+    Polianka.Persist.get(:session_state, f)
   end
 
   test "connects, runs a turn, queues follow-ups while working", %{id: id, h: h, opts: opts} do
@@ -253,10 +258,10 @@ defmodule Polianka.Session.ServerTest do
     wait(fn -> status(id) == :idle end)
     pid = server_pid(id)
     :sys.replace_state(pid, fn {_, d} -> {:working, d} end)
-    send(pid, {:jcode, nil, %{"ev" => "tool_start", "call_id" => "x1", "name" => "bash"}})
-    send(pid, {:jcode, nil, %{"ev" => "tool_exec", "call_id" => "x1", "name" => "bash"}})
-    send(pid, {:jcode, nil, %{"ev" => "tool_exec", "call_id" => "x1", "name" => "bash", "input" => %{"command" => "ls", "intent" => "list"}}})
-    send(pid, {:jcode, nil, %{"ev" => "tool_done", "call_id" => "x1", "output" => "ok"}})
+    send(pid, {:jcode, nil, frame(%{"ev" => "tool_start", "call_id" => "x1", "name" => "bash"})})
+    send(pid, {:jcode, nil, frame(%{"ev" => "tool_exec", "call_id" => "x1", "name" => "bash"})})
+    send(pid, {:jcode, nil, frame(%{"ev" => "tool_exec", "call_id" => "x1", "name" => "bash", "input" => %{"command" => "ls", "intent" => "list"}})})
+    send(pid, {:jcode, nil, frame(%{"ev" => "tool_done", "call_id" => "x1", "output" => "ok"})})
     evs = collect(id, "t-#{id}")
     assert [%{"payload" => %{"input" => %{"intent" => "list"}}}] = Enum.filter(evs, &(&1["type"] == "tool_exec"))
     assert [%{"payload" => %{"input" => %{"command" => "ls"}}}] = Enum.filter(evs, &(&1["type"] == "tool_done"))
@@ -353,8 +358,8 @@ defmodule Polianka.Session.ServerTest do
     assert "hub_note" in names
     assert Enum.all?(ct["tools"]["custom"], &(is_map(&1["parameters"]) and is_binary(&1["description"])))
     pid = server_pid(id)
-    send(pid, {:jcode, nil, %{"ev" => "tool_call", "call_id" => "c1", "name" => "hub_note", "input" => %{"text" => "hello"}}})
-    send(pid, {:jcode, nil, %{"ev" => "tool_call", "call_id" => "c2", "name" => "no_such_tool", "input" => %{}}})
+    send(pid, {:jcode, nil, frame(%{"ev" => "tool_call", "call_id" => "c1", "name" => "hub_note", "input" => %{"text" => "hello"}})})
+    send(pid, {:jcode, nil, frame(%{"ev" => "tool_call", "call_id" => "c2", "name" => "no_such_tool", "input" => %{}})})
     assert_receive {:outbox, %{"tool" => "hub_post", "args" => %{"takeaway" => "hello"}}}, 5_000
     res = fn cid -> Enum.find(FakeHarness.frames(h), &match?(%{"req" => "tool_result", "call_id" => ^cid}, &1)) end
     r1 = wait(fn -> res.("c1") end)
@@ -371,7 +376,7 @@ defmodule Polianka.Session.ServerTest do
     ctx = %{session_id: id, topic: "t1", cwd: "/w", outbox: fn _ -> Process.sleep(30_000); :ok end}
     {:ok, _} = Supervisor.start(opts ++ [tool_ctx: ctx, role: "worker"])
     wait(fn -> status(id) == :idle end)
-    send(server_pid(id), {:jcode, nil, %{"ev" => "tool_call", "call_id" => "slow1", "name" => "hub_post", "input" => %{"takeaway" => "x"}}})
+    send(server_pid(id), {:jcode, nil, frame(%{"ev" => "tool_call", "call_id" => "slow1", "name" => "hub_post", "input" => %{"takeaway" => "x"}})})
     r = wait(fn -> Enum.find(FakeHarness.frames(h), &match?(%{"req" => "tool_result", "call_id" => "slow1"}, &1)) end)
     assert r["error"] =~ "took longer than"
     assert status(id) == :idle
@@ -385,10 +390,10 @@ defmodule Polianka.Session.ServerTest do
     refute_received :fired0
     pid = server_pid(id)
     :sys.replace_state(pid, fn {_, d} -> {:working, d} end)
-    send(pid, {:jcode, nil, %{"ev" => "tool_start", "call_id" => "b1", "name" => "bash"}})
+    send(pid, {:jcode, nil, frame(%{"ev" => "tool_start", "call_id" => "b1", "name" => "bash"})})
     assert Server.at_tool_boundary(id, {Kernel, :send, [me, :fired]}) == :pending
     refute_receive :fired, 100
-    send(pid, {:jcode, nil, %{"ev" => "tool_done", "call_id" => "b1", "output" => "ok"}})
+    send(pid, {:jcode, nil, frame(%{"ev" => "tool_done", "call_id" => "b1", "output" => "ok"})})
     assert_receive :fired, 2_000
   end
 
@@ -398,11 +403,11 @@ defmodule Polianka.Session.ServerTest do
     me = self()
     pid = server_pid(id)
     :sys.replace_state(pid, fn {_, d} -> {:working, d} end)
-    send(pid, {:jcode, nil, %{"ev" => "tool_start", "call_id" => "toolu_1", "name" => "hub_access_request"}})
-    send(pid, {:jcode, nil, %{"ev" => "tool_call", "call_id" => "sdk-1", "name" => "hub_access_request", "input" => %{}}})
+    send(pid, {:jcode, nil, frame(%{"ev" => "tool_start", "call_id" => "toolu_1", "name" => "hub_access_request"})})
+    send(pid, {:jcode, nil, frame(%{"ev" => "tool_call", "call_id" => "sdk-1", "name" => "hub_access_request", "input" => %{}})})
     assert Server.at_tool_boundary(id, {Kernel, :send, [me, :fired]}) == :pending
     refute_receive :fired, 100
-    send(pid, {:jcode, nil, %{"ev" => "tool_done", "call_id" => "toolu_1", "output" => "ok"}})
+    send(pid, {:jcode, nil, frame(%{"ev" => "tool_done", "call_id" => "toolu_1", "output" => "ok"})})
     assert_receive :fired, 2_000
     {_, d} = :sys.get_state(pid)
     assert d.tool_in == %{}
@@ -434,7 +439,7 @@ defmodule Polianka.Session.ServerTest do
     File.write!(Path.join(home, "polianka-session.manager-x.json"), JSON.encode!(%{"id" => "manager-x", "jsid" => "session_of_the_manager"}))
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)
-    mine = File.read!(Path.join(home, "polianka-session.#{id}.json")) |> JSON.decode!()
+    mine = Polianka.Persist.get(:session_state, Path.join(home, "polianka-session.#{id}.json"))
     assert mine["id"] == id
     refute mine["jsid"] in [nil, "session_of_the_manager"]
   end

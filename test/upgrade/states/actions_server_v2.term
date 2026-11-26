@@ -1,0 +1,36 @@
+# state of Polianka.Actions.Server captured by mix upgrade.capture
+%{
+  file: "/tmp/pe-beam-2940226/cap_actions_1795656087536110814_78850_292285894/.pi/rt/actions.json",
+  keys: [],
+  live: %{},
+  deps: %{
+    env: nil,
+    log: nil,
+    sleep: nil,
+    exec: nil,
+    post: nil,
+    git: nil,
+    emit: nil,
+    note: nil,
+    now_ms: nil,
+    create_grant: nil,
+    manager_line: nil,
+    restart_root: nil,
+    grants: nil,
+    who: nil,
+    known_repos: nil
+  },
+  repo: "/tmp/pe-beam-2940226/cap_actions_1795656087536110814_78850_292285894",
+  topic: nil,
+  held: false,
+  root_sid: nil,
+  runs: [],
+  dev_dir: "/tmp/pe-beam-2940226/cap_actions_1795656087536110814_78850_292285894/.pi/dev",
+  queued: [],
+  cards: %{},
+  tasks: %{},
+  grant_uses: %{},
+  handoff_poll_ms: 2000,
+  hold_release_ms: 3000,
+  handoff_wait_ms: 600000
+}

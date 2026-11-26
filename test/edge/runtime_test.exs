@@ -1906,7 +1906,7 @@ defmodule Polianka.Edge.RuntimeTest do
     assert File.read!(Path.join(o[:home], "config.toml")) == "x = 1\n"
     assert o[:run] != Path.join(base, "mrun") and byte_size(Path.join(o[:run], "jcode-api.sock")) < 108
     {home2, _} = Runtime.child_home(%{"home" => mh}, %{"id" => "old1"})
-    assert File.exists?(Path.join(home2, "polianka-session.old1.json"))
+    assert %{"jsid" => "session_old"} = Polianka.Persist.get(:session_state, Path.join(home2, "polianka-session.old1.json"))
     assert File.exists?(Path.join([home2, "sessions", "session_old.json"]))
     # an allowed access request applies now: stop, new daemon, start, then the session is told
     prop = %{"write" => [Path.join(base, "out")]}
@@ -1956,10 +1956,13 @@ defmodule Polianka.Edge.RuntimeTest do
     Runtime.handle(rt, spawn_cmd("k2"))
     Runtime.handle(rt, spawn_cmd("k3"))
     for _ <- 1..3, do: assert_receive({:start, _}, 2000)
+    wait_status(rt, "k2", "live", 300)
+    wait_status(rt, "k3", "live", 300)
     send(rt, :root_watch)
     assert_receive {:stop, "k2"}, 2000
-    assert_receive {:start, o}, 2000
-    assert o[:id] == "k2" and o[:home] == Path.join([mh, "sessions", "polianka", "k2", "jcode", "home"]) and o[:run] != mrun
+    o = Enum.find_value(1..5, fn _ -> receive do {:start, x} -> if x[:id] == "k2", do: x after 2000 -> nil end end)
+    assert o
+    assert o[:home] == Path.join([mh, "sessions", "polianka", "k2", "jcode", "home"]) and o[:run] != mrun
     refute_receive {:stop, "k3"}, 200
     assert Runtime.shared_run?(mrun <> "/", %{"run" => mrun})
     refute Runtime.shared_run?(mrun, %{})

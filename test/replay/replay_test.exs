@@ -76,6 +76,23 @@ defmodule Polianka.ReplayTest do
     end
   end
 
+  test "every stored report doc parses into a Report struct" do
+    {n, bad} =
+      rows("events.scrubbed.jsonl")
+      |> Stream.filter(&(&1["type"] in ["report.updated", "report.snapshot"]))
+      |> Stream.map(&get_in(&1, ["payload", "report"]))
+      |> Stream.filter(&is_map/1)
+      |> Enum.reduce({0, []}, fn doc, {n, bad} ->
+        case Polianka.Boundary.Report.parse(doc) do
+          {:ok, _} -> {n + 1, bad}
+          {:error, r} -> {n + 1, [r | bad]}
+        end
+      end)
+
+    assert n > 0
+    assert Enum.frequencies(bad) == %{}, "unparseable report docs: #{inspect(Enum.frequencies(bad))}"
+  end
+
   test "done_when items of every stored report read through the ledger parser" do
     items =
       rows("events.scrubbed.jsonl")

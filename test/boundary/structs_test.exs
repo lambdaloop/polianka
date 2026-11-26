@@ -107,9 +107,11 @@ defmodule Polianka.BoundaryStructsTest do
       assert Counters.report()["parse_error:edge_frame:t"]["count"] == 2
     end
 
-    test ":parse_strict is off by default and per boundary" do
-      refute Parse.strict?(:edge_frame)
-      refute Parse.strict?(:jcode_frame)
+    test "a batch keeps only events the struct parser accepts" do
+      good = %{"type" => "input.received", "payload" => %{"node" => "n"}}
+      bad = %{"type" => "input.received", "payload" => %{}}
+      assert [%Event{payload: %Events.InputReceived{node: "n"}}] = Event.parse_events([good, bad])
+      assert Counters.report()["parse_error:event:node"]["count"] >= 1
     end
   end
 end

@@ -269,8 +269,8 @@ defmodule Polianka.Pi.Import do
   def write_atomic(file, data) do
     File.mkdir_p!(Path.dirname(file))
     tmp = file <> ".tmp"
-    File.write!(tmp, data)
+    Polianka.Persist.write_plain!(tmp, data)
     File.chmod!(tmp, 0o600)
-    File.rename!(tmp, file)
+    Polianka.Persist.rename!(tmp, file)
   end
 end
