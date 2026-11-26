@@ -27,6 +27,7 @@ defmodule Polianka.Jcode.Conn do
   @vsn 2
   require Logger
   alias Polianka.Boundary.{JcodeFrame, Parse}
+  alias Polianka.Harness.Jcode.Hello
 
   # Harness API major versions this module speaks: current and previous (§5.1).
   # jcode's API_VERSION_MAJOR is 1 today and v0 never existed, so the previous
@@ -38,7 +39,6 @@ defmodule Polianka.Jcode.Conn do
   @max_line 16 * 1024 * 1024
   @send_timeout_ms 5_000
   @grace_ms 60_000
-  @legacy_client "jcode-ios/polianka-elixir-0.2"
   @client "polianka-elixir/0.2.0"
 
   def versions, do: @versions
@@ -76,25 +76,12 @@ defmodule Polianka.Jcode.Conn do
 
   defp do_handshake(sock, opts, deadline) do
     w = %{sock: sock, buf: "", id: 0, deadline: deadline, extra: []}
-    # Probe once with our own name; capabilities decide the second step. A
-    # daemon without the owner token gets the legacy (mobile) client name,
-    # which needs a fresh hello: hello must be the first frame, so reconnect.
-    with {:ok, %{"ev" => "hello_ok"} = ok, w} <- sync(w, hello(opts[:client] || @client, true)) do
-      caps = ok["capabilities"] || []
-      reattach = Enum.all?(reattach_caps(), &(&1 in caps))
-      if reattach or opts[:client] do
-        finish(w, ok, caps, reattach, opts)
-      else
-        :gen_tcp.close(sock)
-        with {:ok, s2} <- connect(opts[:socket], deadline),
-             w = %{w | sock: s2, buf: "", extra: []},
-             {:ok, %{"ev" => "hello_ok"} = ok2, w} <- sync(w, hello(@legacy_client, false)) do
-          finish(w, ok2, ok2["capabilities"] || [], false, opts)
-        else
-          {:ok, ev, _} -> {:error, {:hello, ev}}
-          err -> err
-        end
-      end
+    # One hello with our own name: it asks for the v2 caps and an explicit lifetime. A daemon that
+    # ignores caps_wanted is on the legacy branch (no msg_ids): owner token only with both old caps.
+    hello1 = Map.merge(hello(opts[:client] || @client, true), Hello.fields(@grace_ms))
+    with {:ok, %{"ev" => "hello_ok"} = ok, w} <- sync(w, hello1) do
+      {reattach, _lifetime} = Hello.reattach(ok, reattach_caps())
+      finish(w, ok, ok["capabilities"] || [], reattach, opts)
     else
       {:ok, %{"ev" => "error"} = ev, _} -> {:error, {:hello, ev["code"], ev["message"]}}
       {:ok, ev, _} -> {:error, {:hello, ev}}
@@ -114,16 +101,32 @@ defmodule Polianka.Jcode.Conn do
   def version_ok?(v), do: v in @versions
 
   defp finish(w, ok, caps, reattach, opts) do
-    if version_ok?(ok["version"] || @current),
-      do: do_finish(w, ok, caps, reattach, opts),
-      else: {:error, {:unsupported_version, ok["version"], @versions}}
+    with true <- version_ok?(ok["version"] || @current) || {:error, {:unsupported_version, ok["version"], @versions}},
+         {:ok, w} <- live(w, ok) do
+      do_finish(w, ok, caps, reattach, opts)
+    end
+  end
+
+  # H6: on a daemon that granted `ready`, one `ping` answered within the handshake deadline is the liveness
+  # check (the `ready{daemon_epoch}` frame itself reaches the session as an early event)
+  defp live(w, ok) do
+    if "ready" in Hello.granted(ok) do
+      case sync(w, %{req: "ping"}) do
+        {:ok, %{"ev" => "pong"}, w} -> {:ok, w}
+        {:ok, ev, _} -> {:error, {:ping, ev["ev"]}}
+        err -> err
+      end
+    else
+      {:ok, w}
+    end
   end
 
   defp do_finish(w, ok, caps, reattach, opts) do
-    attach = if opts[:jsid], do: %{req: "attach_session", session_id: opts[:jsid]}, else: create(opts)
+    attach = if opts[:jsid], do: Hello.attach(opts[:jsid], opts[:resume_after], Hello.granted(ok)), else: create(opts)
     case sync(w, attach) do
       {:ok, %{"ev" => "attached", "session" => %{"session_id" => jsid} = sess}, w} ->
         tools = tool_config(opts[:tools] || %{}, reattach, opts[:owner_token])
+        tools = Hello.with_timeouts(tools, Hello.granted(ok), caps)
         case sync(w, %{req: "configure_tools", session_id: jsid, tools: tools}) do
           {:ok, %{"ev" => "ok"}, w} -> {:ok, info(w, ok, caps, reattach, jsid, sess, nil) |> Map.put(:sent_tools, tools)}
           # Busy turn with a changed tool config (e.g. a new release): jcode only rebinds
@@ -184,7 +187,7 @@ defmodule Polianka.Jcode.Conn do
 
   defp info(w, ok, caps, reattach, jsid, sess, pending) do
     %{
-      jsid: jsid, caps: caps, version: ok["version"], server: ok["server"], reattach: reattach,
+      jsid: jsid, caps: caps, granted: Hello.granted(ok), branch: Hello.branch(Hello.granted(ok)), version: ok["version"], server: ok["server"], reattach: reattach,
       tools_pending: pending, buffer: w.buf, early: Enum.reverse(w.extra), next_id: w.id + 1,
       attached_status: sess["status"], sock: w.sock
     }

@@ -29,14 +29,8 @@ defmodule Polianka.Flags do
     topic_edge: %{default: false, owner_step: "10", remove_by: ~D[2027-03-31]},
     # :session_table on = the runtime mirrors every session row put into Edge.SessionTable and checks parity (step 10)
     session_table: %{default: false, owner_step: "10", remove_by: ~D[2027-03-31]},
-    # :read_tables on = Topic.Server mirrors its projection rows into Topic.Tables (shadow, step 11)
-    read_tables: %{default: true, owner_step: "11", remove_by: ~D[2027-02-28]},
-    # :ets_reads on = page reads (Topic.rows/slim_rows/row) are served from Topic.Tables (needs :read_tables)
-    ets_reads: %{default: true, owner_step: "11", remove_by: ~D[2027-02-28]},
     # :topic_idle_stop on = a holderless topic cell stops after :topic_idle_stop_ms idle, restarts on demand (20)
-    topic_idle_stop: %{default: true, owner_step: "20", remove_by: ~D[2027-03-31]},
-    # :live_tools on = tool_start/exec/done reach the session page as live frames before the durable commit (I11)
-    live_tools: %{default: false, owner_step: "11", remove_by: ~D[2027-02-28]}
+    topic_idle_stop: %{default: true, owner_step: "20", remove_by: ~D[2027-03-31]}
   ]
 
   @doc "The flag registry (known flags with owner step and removal date)."

@@ -7,8 +7,12 @@ defmodule Polianka.Projection.Db do
   column of `Polianka.Projection.Schema` (JSON columns hold decoded terms). `aux` keeps
   the secondary indexes and event-derived facts the Python reducers read from SQL
   (`events` lookups, open status intervals, ...).
+
+  `tables` is that plain map ("map mode": tests, the global tool handler, state upgrades) or a
+  `Polianka.Projection.Store` (a per-topic projection whose rows live in the topic's ETS table, writes held in a
+  functional overlay until the event is committed). Every function below works on both.
   """
-  alias Polianka.Projection.Schema
+  alias Polianka.Projection.{Schema, Store}
 
   def key(t, row) do
     case Schema.pk(t) do
@@ -18,12 +22,37 @@ defmodule Polianka.Projection.Db do
     end
   end
 
+  def store?(%{tables: %Store{}}), do: true
+  def store?(_), do: false
+
+  def table(%{tables: %Store{} = s}, t), do: Map.new(Store.entries(s, t))
   def table(st, t), do: Map.get(st.tables, t, %{})
+
+  @doc "`[{key, row}]` of a table in key order."
+  def entries(%{tables: %Store{} = s}, t), do: Store.entries(s, t)
+  def entries(st, t), do: st |> table(t) |> Enum.sort_by(&elem(&1, 0))
+
+  def get(%{tables: %Store{} = s}, t, k), do: Store.get(s, t, k)
   def get(st, t, k), do: st.tables |> Map.get(t, %{}) |> Map.get(k)
   def exists?(st, t, k), do: get(st, t, k) != nil
+
+  def all(%{tables: %Store{} = s}, t), do: s |> Store.entries(t) |> Enum.map(&elem(&1, 1))
   def all(st, t), do: Map.values(table(st, t))
+
+  def where(%{tables: %Store{}} = st, t, pred), do: st |> all(t) |> Enum.filter(pred)
   def where(st, t, pred), do: st |> table(t) |> Map.values() |> Enum.filter(pred)
-  def first(st, t, pred), do: st |> table(t) |> Map.values() |> Enum.find(pred)
+
+  @doc "`where/3` for rows whose columns equal `eq` (`%{column => value}`) and pass `pred`: on a Store only matching rows leave ETS."
+  def where_eq(st, t, eq, pred \\ fn _ -> true end)
+
+  def where_eq(%{tables: %Store{} = s}, t, eq, pred), do: s |> Store.entries_eq(t, eq) |> Enum.map(&elem(&1, 1)) |> Enum.filter(pred)
+
+  def where_eq(st, t, eq, pred), do: where(st, t, fn r -> Enum.all?(eq, fn {c, v} -> r[c] == v end) and pred.(r) end)
+
+  def first(st, t, pred), do: st |> all(t) |> Enum.find(pred)
+
+  @doc "`first/3` over rows whose columns equal `eq` (see `where_eq/4`)."
+  def first_eq(st, t, eq, pred \\ fn _ -> true end), do: st |> where_eq(t, eq, pred) |> List.first()
 
   @doc "INSERT OR REPLACE: a full new row (defaults for missing columns)."
   def replace(st, t, vals) do
@@ -57,17 +86,22 @@ defmodule Polianka.Projection.Db do
   def update(st, t, k, change) do
     case get(st, t, k) do
       nil -> st
-      old -> put_row(st, t, k, apply_change(old, change))
+      old -> put_changed(st, t, k, old, apply_change(old, change))
     end
   end
 
   def update_where(st, t, pred, change) do
-    Enum.reduce(table(st, t), st, fn {k, row}, acc ->
-      if pred.(row), do: put_row(acc, t, k, apply_change(row, change)), else: acc
+    Enum.reduce(entries(st, t), st, fn {k, row}, acc ->
+      if pred.(row), do: put_changed(acc, t, k, row, apply_change(row, change)), else: acc
     end)
   end
 
+  def delete(%{tables: %Store{} = s} = st, t, k), do: %{st | tables: Store.del(s, t, k)} |> note(t, k)
   def delete(st, t, k), do: %{st | tables: Map.update(st.tables, t, %{}, &Map.delete(&1, k))} |> note(t, k)
+
+  def delete_where(%{tables: %Store{}} = st, t, pred) do
+    st |> entries(t) |> Enum.filter(fn {_, r} -> pred.(r) end) |> Enum.reduce(st, fn {k, _}, acc -> delete(acc, t, k) end)
+  end
 
   def delete_where(st, t, pred) do
     {drop, keep} = st |> table(t) |> Enum.split_with(fn {_, r} -> pred.(r) end)
@@ -87,6 +121,10 @@ defmodule Polianka.Projection.Db do
   defp apply_change(row, change) when is_map(change), do: Map.merge(row, change)
   defp apply_change(row, fun) when is_function(fun, 1), do: fun.(row)
 
+  # an UPDATE that leaves the row as it was writes nothing (no change note, no table write, no announcement)
+  defp put_changed(st, t, k, old, new), do: if(old === new, do: st, else: put_row(st, t, k, new))
+
+  defp put_row(%{tables: %Store{} = s} = st, t, k, row), do: %{st | tables: Store.put(s, t, k, row)} |> note(t, k)
   defp put_row(st, t, k, row), do: %{st | tables: Map.update(st.tables, t, %{k => row}, &Map.put(&1, k, row))} |> note(t, k)
 
   # Change tracking: only while `Polianka.Projection.Changes` has put `:__changes` in aux (never during a plain
