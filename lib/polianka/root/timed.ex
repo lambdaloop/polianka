@@ -5,7 +5,12 @@ defmodule Polianka.Root.Timed do
   """
   def call(what, f) do
     t0 = System.monotonic_time(:millisecond)
-    try do f.() after :telemetry.execute([:polianka, :root, :call], %{ms: System.monotonic_time(:millisecond) - t0}, %{call: what}) end
+    try do
+      f.()
+    after
+      ms = System.monotonic_time(:millisecond) - t0
+      :telemetry.execute([:polianka, :root, :call], %{ms: ms}, %{call: what})
+    end
   end
 
   def view_async(from, build, run_task), do: run_task.(fn -> GenServer.reply(from, call(:root_view, build)) end)

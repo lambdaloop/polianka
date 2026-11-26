@@ -34,7 +34,10 @@ defmodule Polianka.SlowLog do
   use GenServer
   require Logger
 
-  @kinds [:gate, :commit, :git, :turn_call, :topic_rows, :page_read, :lv_mount, :lv_event, :lc_event, :runtime_msg, :root_call]
+  @kinds [
+    :gate, :commit, :git, :turn_call, :topic_rows, :page_read,
+    :lv_mount, :lv_event, :lc_event, :runtime_msg, :root_call
+  ]
   @events %{
     [:polianka, :guard, :gate] => :gate,
     [:polianka, :store, :commit] => :commit,
