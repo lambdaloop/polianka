@@ -72,39 +72,10 @@ defmodule Polianka.Subcall.Http do
   def decode(model, resp) do
     case JSON.decode(resp) do
       {:ok, %{"content" => content} = r} when is_list(content) ->
-        u = r["usage"] || %{}
-
-        usage = %{
-          input: u["input_tokens"] || 0,
-          output: u["output_tokens"] || 0,
-          cache_read: u["cache_read_input_tokens"] || 0,
-          cache_write: u["cache_creation_input_tokens"] || 0
-        }
-
-        {:ok,
-         %{
-           content: Enum.map(content, &%{type: &1["type"], text: &1["text"]}),
-           usage: total(usage),
-           stop_reason: stop(r["stop_reason"])
-         }}
+        anthropic_answer(content, r)
 
       {:ok, %{"choices" => [c | _]} = r} ->
-        u = r["usage"] || %{}
-        cached = get_in(u, ["prompt_tokens_details", "cached_tokens"]) || 0
-
-        usage = %{
-          input: (u["prompt_tokens"] || 0) - cached,
-          output: u["completion_tokens"] || 0,
-          cache_read: cached,
-          cache_write: 0
-        }
-
-        {:ok,
-         %{
-           content: [%{type: "text", text: get_in(c, ["message", "content"]) || ""}],
-           usage: total(usage),
-           stop_reason: stop(c["finish_reason"])
-         }}
+        openai_answer(c, r)
 
       {:ok, other} ->
         {:error, "unexpected #{model.provider} answer: #{String.slice(inspect(other), 0, 200)}"}
@@ -112,6 +83,43 @@ defmodule Polianka.Subcall.Http do
       {:error, e} ->
         {:error, "bad JSON from #{model.provider}: #{inspect(e)}"}
     end
+  end
+
+  defp anthropic_answer(content, r) do
+    u = r["usage"] || %{}
+
+    usage = %{
+      input: u["input_tokens"] || 0,
+      output: u["output_tokens"] || 0,
+      cache_read: u["cache_read_input_tokens"] || 0,
+      cache_write: u["cache_creation_input_tokens"] || 0
+    }
+
+    {:ok,
+     %{
+       content: Enum.map(content, &%{type: &1["type"], text: &1["text"]}),
+       usage: total(usage),
+       stop_reason: stop(r["stop_reason"])
+     }}
+  end
+
+  defp openai_answer(c, r) do
+    u = r["usage"] || %{}
+    cached = get_in(u, ["prompt_tokens_details", "cached_tokens"]) || 0
+
+    usage = %{
+      input: (u["prompt_tokens"] || 0) - cached,
+      output: u["completion_tokens"] || 0,
+      cache_read: cached,
+      cache_write: 0
+    }
+
+    {:ok,
+     %{
+       content: [%{type: "text", text: get_in(c, ["message", "content"]) || ""}],
+       usage: total(usage),
+       stop_reason: stop(c["finish_reason"])
+     }}
   end
 
   defp total(u), do: Map.put(u, :total_tokens, u.input + u.output + u.cache_read + u.cache_write)
