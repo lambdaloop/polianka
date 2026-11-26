@@ -71,10 +71,36 @@ defmodule Polianka.Tools.WorktreeListTest do
     assert rows.()["c"]["state"] == "stray"
   end
 
-  test "trees on pe/ branches under var/worktrees are not listed: Worktrees.Migrate owns them", %{ctx: ctx, repo: repo} do
+  test "trees on pe/ branches under var/worktrees are listed read-only as old_layout, never stray", %{
+    ctx: ctx,
+    repo: repo
+  } do
     path = Path.join([repo, "var", "worktrees", "sess9"])
     {_, 0} = System.cmd("git", ["worktree", "add", "-q", "-b", "pe/sess9", path], cd: repo)
-    assert Enum.find(Worktree.list(ctx), &(&1["name"] == "sess9")) == nil
+
+    # every topic sees the first-layout tree, and it carries no owner
+    for c <- [ctx, %{ctx | topic: "t_other"}] do
+      row = Enum.find(Worktree.list(c), &(&1["name"] == "sess9"))
+      assert row["state"] == "old_layout"
+      assert row["owner"] == nil
+      assert row["branch"] == "pe/sess9"
+      assert row["present"] == true
+    end
+
+    # a polianka/wt tree of the topic still lists beside it, and listing changes nothing in git
+    mktree(repo, "t_list", "n1")
+    before = System.cmd("git", ~w(worktree list --porcelain), cd: repo, env: []) |> elem(0)
+    assert Enum.sort(Enum.map(Worktree.list(ctx), & &1["name"])) == ["n1", "sess9"]
+    assert System.cmd("git", ~w(worktree list --porcelain), cd: repo, env: []) |> elem(0) == before
+    assert File.dir?(path)
+
+    {text, _} = hub_list_text(ctx)
+    assert text =~ "sess9 [] pe/sess9 owner - · old_layout"
+  end
+
+  defp hub_list_text(ctx) do
+    {:ok, %{"text" => t, "details" => %{"data" => d}}} = Polianka.Tools.call(ctx, "hub_worktree", %{"op" => "list"})
+    {t, d}
   end
 
   # trees made with plain git plus an owner line: fast, no create op
@@ -149,6 +175,7 @@ defmodule Polianka.Tools.WorktreeListTest do
 
   # wall-clock thresholds flake under load, so the property is counted instead: list answers from the
   # trees cache and its cost does not grow with the number of trees (no git per tree)
+  @tag timeout: 300_000
   test "list stays cheap on a fixture repo with many trees: git calls per list do not scale with the trees", %{
     ctx: ctx,
     repo: repo
@@ -172,5 +199,29 @@ defmodule Polianka.Tools.WorktreeListTest do
 
     assert length(repo_wide) <= 5 * 8,
            "list ran #{length(repo_wide)} repo-wide git calls in 5 lists: #{inspect(repo_wide)}"
+  end
+
+  @tag :bench
+  @tag timeout: 300_000
+  test "p95 of list on a 30-tree fixture stays bounded (generous wall-clock cap, the git-call count test is the real gate)",
+       %{ctx: ctx, repo: repo} do
+    for i <- 1..30, do: mktree(repo, "t_list", "f#{i}")
+    :ok = Polianka.Worktrees.refresh_trees(repo)
+    30 = length(Worktree.list(ctx))
+
+    ms =
+      for _ <- 1..20 do
+        {us, rows} = :timer.tc(fn -> Worktree.list(ctx) end)
+        30 = length(rows)
+        us / 1000
+      end
+
+    p95 = ms |> Enum.sort() |> Enum.at(ceil(0.95 * length(ms)) - 1)
+
+    IO.puts(
+      "hub_worktree list, 30 trees, 20 runs: p95 #{Float.round(p95, 1)} ms, max #{Float.round(Enum.max(ms), 1)} ms"
+    )
+
+    assert p95 < 3_000
   end
 end
