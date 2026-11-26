@@ -33,7 +33,10 @@ defmodule Polianka.Commands.Dispatch do
     end
   end
 
-  def to_result(_, {:error, kind, e, n}), do: to_result(nil, {:error, result({:error, kind, e, n})})
+  # a command the queue gave up on says so in "final" ("dead" or "expired"): the log keeps it apart from a refusal
+  def to_result(_, {:error, kind, e, n}),
+    do: Map.put(to_result(nil, {:error, result({:error, kind, e, n})}), "final", Atom.to_string(kind))
+
   def to_result(_, {:error, e}), do: %{"ok" => false, "error" => text(e)}
 
   defp result({:error, :dead, e, n}), do: "dead after #{n} attempts: #{text(e)}"

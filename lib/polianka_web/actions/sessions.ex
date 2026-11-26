@@ -246,9 +246,14 @@ defmodule PoliankaWeb.Actions.Sessions do
   # an explicit resume answers with its first start: a failed start is "resume failed: <reason>"
   def await_resume(tid, id, t) do
     case Cmd.safe(fn -> Polianka.Commands.await(tid, id, t) end) do
-      {:ok, %{"status" => s} = c} when s in ["failed", "error", "rejected"] -> {:error, resume_error(c["error"])}
-      {:ok, %{"data" => %{"accepted" => false} = d}} -> {:error, resume_error(d["error"])}
-      _ -> {:ok, id}
+      {:ok, %{"status" => s} = c} when s in ["failed", "error", "dead", "expired", "rejected"] ->
+        {:error, resume_error(c["error"])}
+
+      {:ok, %{"data" => %{"accepted" => false} = d}} ->
+        {:error, resume_error(d["error"])}
+
+      _ ->
+        {:ok, id}
     end
   end
 

@@ -73,10 +73,17 @@ defmodule PoliankaWeb.Actions.PagesB do
              end)
            ) do
       case safe(fn -> Polianka.Commands.await(tid, id, t) end) do
-        {:ok, %{"status" => s} = c} when s in ["ok", "applied"] -> {:ok, unwrap(c["data"] || c["result"])}
-        {:ok, %{"status" => "failed"} = c} -> {:error, %{"error" => c["error"] || "failed", "detail" => c["detail"]}}
-        {:ok, _} -> {:error, %{"error" => "timeout", "detail" => "no answer from the workstation in #{div(t, 1000)} s"}}
-        e -> wrap(e)
+        {:ok, %{"status" => s} = c} when s in ["ok", "applied"] ->
+          {:ok, unwrap(c["data"] || c["result"])}
+
+        {:ok, %{"status" => s} = c} when s in ["failed", "dead", "expired"] ->
+          {:error, %{"error" => c["error"] || "failed", "detail" => c["detail"]}}
+
+        {:ok, _} ->
+          {:error, %{"error" => "timeout", "detail" => "no answer from the workstation in #{div(t, 1000)} s"}}
+
+        e ->
+          wrap(e)
       end
     end
   end

@@ -16,7 +16,13 @@ defmodule Polianka.Projection.MessageStatus do
   def table, do: @table
   def rank(state), do: Map.get(@states, state, 0)
 
-  @hub %{"ok" => {"delivered", 20}, "error" => {"failed", 40}, "failed" => {"failed", 40}, "expired" => {"expired", 50}}
+  @hub %{
+    "ok" => {"delivered", 20},
+    "error" => {"failed", 40},
+    "failed" => {"failed", 40},
+    "dead" => {"failed", 40},
+    "expired" => {"expired", 50}
+  }
 
   @doc """
   Seed rows for commands that predate the log events (hub_command entities from before step 06), so the
@@ -68,7 +74,8 @@ defmodule Polianka.Projection.MessageStatus do
           p
         )
 
-      "failed" ->
+      # dead = the queue gave up: the bubble shows it as failed (with the reason)
+      s when s in ["failed", "dead"] ->
         touch(st, ev, cid(p), {"failed", p["reason"], 40}, p)
 
       "expired" ->

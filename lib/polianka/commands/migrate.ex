@@ -7,7 +7,7 @@ defmodule Polianka.Commands.Migrate do
 
   alias Polianka.EdgeLink.CmdLog
 
-  @finished ["ok", "failed", "error", "expired", "applied", "done"]
+  @finished ["ok", "failed", "error", "dead", "expired", "applied", "done"]
 
   @spec plan([{String.t(), String.t(), String.t() | nil, map()}]) :: %{events: [map()], skipped: non_neg_integer()}
   def plan(rows) do

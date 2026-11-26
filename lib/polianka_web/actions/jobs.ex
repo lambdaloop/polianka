@@ -11,6 +11,8 @@ defmodule PoliankaWeb.Actions.Jobs do
   # An older host answers "unsupported host_cmd job_tail": the sheet then shows the job's last line.
 
   @tail_max_bytes 256 * 1024
+  # a command the host refused, the queue gave up on (dead) or whose deadline passed
+  @failed ["failed", "dead", "expired"]
 
   @doc """
   The tail of one job's output (`job` = `Read.Jobs.job/2` map, `nid` = its session), at most `lines` lines:
@@ -107,8 +109,8 @@ defmodule PoliankaWeb.Actions.Jobs do
         {:ok, %{"status" => s} = c} when s in ["ok", "applied"] ->
           {:ok, unwrap(c["data"] || c["result"])}
 
-        {:ok, %{"status" => "failed"} = c} ->
-          {:error, Enum.join(Enum.reject([c["error"], c["detail"]], &(&1 in [nil, ""])), ": ")}
+        {:ok, %{"status" => s} = c} when s in @failed ->
+          {:error, failure(c)}
 
         {:ok, %{"status" => s} = c} when s in ["queued", "sent", "pending", nil] ->
           {:error, c["error"] || "no answer from the session's host"}
@@ -125,6 +127,9 @@ defmodule PoliankaWeb.Actions.Jobs do
     end
   end
 
+  # a failure's reason: the error and the host's detail
+  defp failure(c), do: Enum.join(Enum.reject([c["error"], c["detail"]], &(&1 in [nil, ""])), ": ")
+
   defp host_rpc(nid, rpc, opts) do
     t = Read.timeout(opts)
 
@@ -135,8 +140,8 @@ defmodule PoliankaWeb.Actions.Jobs do
         {:ok, %{"status" => "ok"} = c} ->
           {:ok, unwrap(c["data"] || c["result"])}
 
-        {:ok, %{"status" => "failed"} = c} ->
-          {:error, Enum.join(Enum.reject([c["error"], c["detail"]], &(&1 in [nil, ""])), ": ")}
+        {:ok, %{"status" => s} = c} when s in @failed ->
+          {:error, failure(c)}
 
         {:ok, %{} = c} ->
           {:error, c["error"] || c["status"]}

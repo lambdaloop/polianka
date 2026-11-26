@@ -30,7 +30,7 @@ defmodule Polianka.Commands.Shadow do
   def fold(cmds, _), do: cmds
 
   def result(%{"status" => status} = done) do
-    state = if status == "ok", do: "done", else: if(status == "expired", do: "expired", else: "failed")
+    state = Map.get(%{"ok" => "done", "expired" => "expired", "dead" => "dead"}, status, "failed")
 
     %{
       "cmd_id" => done["id"],

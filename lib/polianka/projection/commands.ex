@@ -17,6 +17,7 @@ defmodule Polianka.Projection.Commands do
     "delivered" => 3,
     "done" => 4,
     "failed" => 4,
+    "dead" => 4,
     "expired" => 4,
     "cancelled" => 4
   }
