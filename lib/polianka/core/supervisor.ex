@@ -15,7 +15,13 @@ defmodule Polianka.Core.Supervisor do
     data = Polianka.Config.get(:data_dir)
     backups = Polianka.Config.get(:backup_dir)
 
-    children = [
+    children = store_children(data, backups) ++ bus_children() ++ topic_children() ++ [web_supervisor()]
+
+    Supervisor.init(Enum.reject(children, &is_nil/1), strategy: :one_for_one, max_restarts: 5, max_seconds: 60)
+  end
+
+  defp store_children(data, backups) do
+    [
       # layered config files (user, project): loaded at boot, reloaded on a changed mtime
       Polianka.Config.Loader,
       {
@@ -31,7 +37,12 @@ defmodule Polianka.Core.Supervisor do
       # probes the writer every 5 s; /health turns not-ok when it stops answering
       Polianka.EventStore.Watch,
       # folds the latest flag.changed per flag and topic into persistent_term, then exits
-      Supervisor.child_spec({Task, fn -> Polianka.Flags.load() end}, id: :flags_load, restart: :temporary),
+      Supervisor.child_spec({Task, fn -> Polianka.Flags.load() end}, id: :flags_load, restart: :temporary)
+    ]
+  end
+
+  defp bus_children do
+    [
       # PubSub plus its store followers, own budget: a PubSub crash costs the core one
       # restart, not one per subscriber. Agent tool calls forwarded by edges (hub_post, hub_result, ...)
       # run in the topic servers (Polianka.Tools.Dispatch).
@@ -39,26 +50,32 @@ defmodule Polianka.Core.Supervisor do
       # single writer for edge events and commands (spec §9); /ws/edge conns call into it
       Polianka.Core.Indexes,
       Polianka.Topic.Tables,
-      if(PoliankaWeb.EdgeSocket.enabled?(), do: Polianka.EdgeLink.Core),
+      if(PoliankaWeb.EdgeSocket.enabled?(), do: Polianka.EdgeLink.Core)
+    ]
+  end
+
+  defp topic_children do
+    [
       {DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one, max_restarts: 100, max_seconds: 10},
       warmer(),
       Polianka.Janitor,
       Polianka.Drill,
       Polianka.Growth,
-      Polianka.Compaction,
-      %{
-        id: PoliankaWeb.Supervisor,
-        type: :supervisor,
-        start:
-          {Supervisor, :start_link,
-           [
-             [PoliankaWeb.Endpoint],
-             [strategy: :one_for_one, name: PoliankaWeb.Supervisor, max_restarts: 3, max_seconds: 5]
-           ]}
-      }
+      Polianka.Compaction
     ]
+  end
 
-    Supervisor.init(Enum.reject(children, &is_nil/1), strategy: :one_for_one, max_restarts: 5, max_seconds: 60)
+  defp web_supervisor do
+    %{
+      id: PoliankaWeb.Supervisor,
+      type: :supervisor,
+      start:
+        {Supervisor, :start_link,
+         [
+           [PoliankaWeb.Endpoint],
+           [strategy: :one_for_one, name: PoliankaWeb.Supervisor, max_restarts: 3, max_seconds: 5]
+         ]}
+    }
   end
 
   # off unless :blob_mirror_dir is set (runtime.exs: <backup dir>/blobs outside tests)
