@@ -12,6 +12,7 @@ defmodule Polianka.Session.Server.Delivery do
   # J2: the transcript row comes with jcode's injection ack (soft_interrupt_injected), not now
   def steer_out(d, st, msg) do
     msg = unmark_steer(msg)
+    msg = Msg.ensure_cmd_id(d, msg)
     d = Msg.inflight_add(d, [msg])
     Persist.write_state(d, st)
     cid = "steer-#{System.unique_integer([:positive])}"
@@ -181,7 +182,8 @@ defmodule Polianka.Session.Server.Delivery do
     case :queue.out(dedup_follow_ups(d.follow_ups)) do
       {{:value, msg}, q} ->
         # persisted as in flight before sending: recovery dedups against the jcode history
-        rest = :queue.to_list(q)
+        msg = Msg.ensure_cmd_id(d, msg)
+        rest = Enum.map(:queue.to_list(q), &Msg.ensure_cmd_id(d, &1))
         d = dlog(%{d | follow_ups: :queue.new()}, "released", msg, "reason=queue released to jcode")
         d = Msg.inflight_add(d, [msg | rest])
         Persist.write_state(d, :working)
