@@ -31,7 +31,7 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     # v2: no :tools (the reply cache and parked io of agent tool calls, added in v3)
     # v3: the projection a plain map of tables on the heap, a per-topic rows cache (v4 moved both into Topic.Tables)
     Polianka.Topic.Server => %{vsn: 3, topic: "t_cc_old", seq: 0, proj: %{tables: %{}, aux: %{}, errors: []}},
-    # v1: the bare serializer %{topic, io, server}; v2 holds the topic-scoped Runtime.State (a node restart, see Node.migrate_old_state)
+    # v1: the bare serializer %{topic, io, server}; v2 holds the topic-scoped State (a node restart)
     Polianka.Edge.TopicEdge => %{vsn: 1, topic: "t", io: %{}, server: nil}
   }
 

@@ -574,12 +574,12 @@ defmodule Polianka.Edge.RuntimeTest do
     Runtime.handle(rt, %{"op" => "rpc", "session" => "h3", "actor" => "human", "rpc" => %{"type" => "prompt", "message" => "hello again"}})
     wait_status(rt, "h3", "failed", 300)
     refute_received {:fake, {:send_message, "h3", "hello again"}}
-    assert Runtime.sessions(rt)["h3"]["pending_extra"] == ["hello again"]
+    assert [%{held: true}] = Polianka.Commands.Queue.snapshot("session:h3")
     # the next start (Resume) brings the message with it, once
     assert %{"accepted" => true} = Runtime.handle(rt, %{"op" => "resume", "node" => "h3"})
     assert_receive {:fake, {:send_message, "h3", "hello again"}}, 1000
     wait_status(rt, "h3", "live", 300)
-    assert Runtime.sessions(rt)["h3"]["pending_extra"] in [nil, []]
+    assert [] = Polianka.Commands.Queue.snapshot("session:h3")
     refute_receive {:fake, {:send_message, "h3", "hello again"}}, 200
   end
 
@@ -1697,7 +1697,6 @@ defmodule Polianka.Edge.RuntimeTest do
       run1 = stale_worker(rt, f, c, "w1", "t1")
       run2 = stale_worker(rt, f, c, "w2", "t2")
       for _ <- 1..3, do: assert_receive({:start, _})
-      Runtime.replace_topic_state(rt, "t1", fn st -> SessionTable.update(st.stab_pid, st.stab, "w1", &Map.put(&1, "pending_extra", ["do the next thing"])); st end)
 
       assert %{"accepted" => true, "closed" => ["m1", "w1"], "shared_runs" => []} =
                Runtime.handle(rt, %{"op" => "close_topic", "topic" => "t1", "now" => true})
@@ -1708,7 +1707,10 @@ defmodule Polianka.Edge.RuntimeTest do
       assert_received {:reap, ^run1}
       refute_received {:stop, "w2"}
       refute_received {:reap, ^run2}
-      assert %{"status" => "paused", "status_reason" => "manager_close", "pending_extra" => ["do the next thing"]} = Runtime.sessions(rt)["w1"]
+      assert %{"status" => "paused", "status_reason" => "manager_close"} = Runtime.sessions(rt)["w1"]
+      # text for the paused child waits in its queue (parked) until it is resumed
+      Runtime.replace_topic_state(rt, "t1", fn st -> Polianka.Edge.Runtime.Parked.park(st, "w1", "do the next thing") end)
+      refute_receive {:fake, {:send_message, "w1", "do the next thing"}}, 200
       assert %{"status" => "paused", "status_reason" => "manager_close"} = Runtime.sessions(rt)["m1"]
       assert %{"status" => "live"} = Runtime.sessions(rt)["w2"]
 
@@ -1716,8 +1718,9 @@ defmodule Polianka.Edge.RuntimeTest do
       Runtime.handle(rt, %{"op" => "resume", "session" => "m1"})
       assert_receive {:start, _}, 1000
       assert_receive {:start, _}, 2000
-      # the queued message is handed to the resumed session (no longer held)
-      assert %{"status" => "live", "pending_extra" => nil} = Runtime.sessions(rt)["w1"]
+      # the parked message is handed to the resumed session
+      assert_receive {:fake, {:send_message, "w1", "do the next thing"}}, 2000
+      assert %{"status" => "live"} = Runtime.sessions(rt)["w1"]
     end
 
     test "closing a topic now leaves a run that another topic's session shares and says so", c do

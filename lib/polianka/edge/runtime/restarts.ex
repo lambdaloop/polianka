@@ -19,6 +19,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
   alias Polianka.Edge.Runtime.Launch
+  alias Polianka.Edge.Runtime.Parked
   alias Polianka.Edge.Runtime.Roots
   alias Polianka.Edge.Runtime.Stale
   import Polianka.Edge.Runtime.Sessions
@@ -60,12 +61,9 @@ defmodule Polianka.Edge.Runtime.Restarts do
       s when is_map(s) ->
         Logger.info("edge runtime: #{sid} access restart skipped (pending #{inspect(s["access_pending_restart"])}, status #{inspect(s["status"])})")
         if s["role"] in ["manager", "root"], do: Stale.hold_actions(s["topic"], false)
-        # never drop a grant notice: deliver what was held (the session queues it until it is up)
-        texts = s["after_restart"] || []
-        st = Runtime.update(st, sid, %{"access_pending_restart" => false, "after_restart" => [], "restart_reason" => nil})
-        m = Runtime.mod(st)
-        Enum.each(texts, &flush_one(st, sid, m, &1))
-        st
+        # never drop a grant notice: release what was parked (the session queues it until it is up)
+        st = Runtime.update(st, sid, %{"access_pending_restart" => false, "restart_reason" => nil})
+        Parked.release_ready(st, sid)
       _ -> st
     end
   end
@@ -108,12 +106,10 @@ defmodule Polianka.Edge.Runtime.Restarts do
     st = Runtime.update(st, sid, %{"access_pending_restart" => false, "access_now" => nil, "access_boundary" => nil})
     s = row(st, sid)
     start = Runtime.start_fun(st.o)
-    texts = s["after_restart"] || []
-    st = Runtime.update(st, sid, %{"after_restart" => []})
-    m = Runtime.mod(st)
     mgr? = s["role"] in ["manager", "root"]
     Runtime.run(st, fn ->
-      start.(Launch.with_prompt(opts, st, s)); Enum.each(texts, &m.send_message(sid, &1))
+      start.(Launch.with_prompt(opts, st, s))
+      Parked.release(sid)
       if mgr?, do: Stale.hold_actions(s["topic"], false)
     end)
     added = s["access_added"] || []
@@ -262,7 +258,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
     s = row(st, sid)
     cond do
       not is_binary(text) or text == "" -> st
-      s["access_pending_restart"] == true -> Runtime.update(st, sid, %{"after_restart" => (s["after_restart"] || []) ++ [text]})
+      s["access_pending_restart"] == true -> Parked.park(st, sid, text)
       Roots.live?(st, sid) -> m = Runtime.mod(st); Answers.deliver(st, sid, fn -> m.send_message(sid, text) end); st
       true -> st
     end
@@ -404,9 +400,9 @@ defmodule Polianka.Edge.Runtime.Restarts do
     m = Runtime.mod(st)
     case Polianka.Core.ToolHandler.Tools.access_answer(ask, ans) do
       {:allow, next, stext, mtext} when is_map(next) ->
-        st = Runtime.update(st, sid, %{"after_restart" => (row(st, sid)["after_restart"] || []) ++ [stext], "access_now" => true, "access_boundary" => true})
+        st = Parked.park(Runtime.update(st, sid, %{"access_now" => true, "access_boundary" => true}), sid, stext)
         {_, st} = Commands.run("set_access", Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => next}}), st)
-        st = if row(st, sid)["access_pending_restart"] == true, do: st, else: deliver_after_restart(st, sid)
+        st = Parked.release_ready(st, sid)
         Runtime.run(st, fn -> HostDeps.manager_line(sid, mtext) end)
         st
       {:allow, _, _, _} ->
@@ -415,17 +411,6 @@ defmodule Polianka.Edge.Runtime.Restarts do
         if Roots.live?(st, sid), do: Answers.deliver(st, sid, fn -> m.send_message(sid, stext) end)
         Runtime.run(st, fn -> HostDeps.manager_line(sid, mtext) end)
         st
-    end
-  end
-
-  @doc false
-  def deliver_after_restart(st, sid) do
-    case row(st, sid) && row(st, sid)["after_restart"] do
-      [_ | _] = texts ->
-        m = Runtime.mod(st)
-        Enum.each(texts, &flush_one(st, sid, m, &1))
-        Runtime.update(st, sid, %{"after_restart" => []})
-      _ -> st
     end
   end
 

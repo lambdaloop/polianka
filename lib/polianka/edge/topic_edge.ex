@@ -12,9 +12,10 @@ defmodule Polianka.Edge.TopicEdge do
   `io/4` starts a keyed slow job through `Runtime.Slow.run_io` without blocking the mailbox.
   """
   use GenServer
-  alias Polianka.Edge.{Router, TopicEdge.Boot, TopicEdge.Calls, TopicEdge.Casts, TopicEdge.Infos}
   alias Polianka.Edge.Node.Env
+  alias Polianka.Edge.Router
   alias Polianka.Edge.Runtime.{Cmd, Mirror, Roots, Slow}
+  alias Polianka.Edge.TopicEdge.{Boot, Calls, Casts, Infos}
 
   @vsn 2
   @call_ms 15_000
@@ -90,7 +91,7 @@ defmodule Polianka.Edge.TopicEdge do
     end
   end
 
-  # v1 was the bare serializer (%{topic, io, server}); the scoped Runtime.State needs a node restart (Node.migrate_old_state)
+  # v1 was the bare serializer (%{topic, io, server}); the scoped State needs a node restart
   @impl true
   def code_change(_old, st, _extra), do: {:ok, Polianka.Edge.Runtime.State.migrate(st)}
 

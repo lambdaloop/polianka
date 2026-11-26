@@ -83,6 +83,8 @@ defmodule Polianka.Edge.TopicEdge.Calls do
       else: Host.host_wake(st, owner, text)
   end
 
+  defp do_call_2_2({:parked_send, sid, text}, _f, st), do: Polianka.Edge.Runtime.Parked.send_now(st, sid, text)
+
   defp do_call_2_2({:host_owner, o}, _f, st) do
     reply =
       case row(st, o) do

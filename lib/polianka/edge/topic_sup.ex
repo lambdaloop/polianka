@@ -9,7 +9,9 @@ defmodule Polianka.Edge.TopicSup do
   use Supervisor, restart: :temporary
 
   def start_link({inst, topic}),
-    do: Supervisor.start_link(__MODULE__, {inst, topic}, name: {:via, Registry, {Polianka.Registry, {:topic_sup, inst, topic}}})
+    do: Supervisor.start_link(__MODULE__, {inst, topic}, name: {:via, Registry, {Polianka.Registry, key(inst, topic)}})
+
+  defp key(inst, topic), do: {:topic_sup, inst, topic}
 
   @impl true
   def init({inst, topic}),

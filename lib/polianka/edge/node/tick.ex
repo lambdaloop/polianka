@@ -13,7 +13,8 @@ defmodule Polianka.Edge.Node.Tick do
   alias Polianka.Edge.Runtime.{Mirror, Restarts, Stale}
   alias Polianka.Jcode.Builds
 
-  def name(inst), do: :"#{inst} tick"
+  # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+  def name(inst), do: Module.concat(inst, Tick)
 
   def child_spec({inst, opts}), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [{inst, opts}]}, type: :worker}
 
