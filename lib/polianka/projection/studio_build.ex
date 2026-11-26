@@ -116,59 +116,79 @@ defmodule Polianka.Projection.StudioBuild do
   def build_gate(st, ev) do
     p = ev["payload"] || %{}
     node = por(p["node"], ev["node"])
+
     if not truthy?(node) do
       st
     else
       op = por(p["op"], "state")
       {gtype, ref} = gate_key(st, node, p)
       prev = Db.get(st, "build_gates", {node, gtype, ref}) || %{}
-      state =
-        cond do
-          op == "state" -> por(p["state"], prev["state"], "drafting")
-          op == "deviation" -> por(prev["state"], "approved")
-          true -> por(Map.get(if(gtype == "spec", do: @spec_state, else: @fix_state), op), prev["state"], "drafting")
-        end
-      state = if op == "summary_checked" and truthy?(p["state"]), do: p["state"], else: state
-      h = Enum.reduce(~w(spec_sha diff_sha commit by why), %{"op" => op, "ts" => ev["ts"], "rowid" => ev["rowid"]},
-            fn k, h -> if p[k] != nil, do: Map.put(h, k, p[k]), else: h end)
-      hist = (prev["history"] || []) ++ [h]
-      why = p["why"]
-      row = %{"node" => node, "gate_type" => gtype, "ref" => ref, "topic" => ev["topic"], "state" => state,
-              "spec_path" => por(p["spec_path"], prev["spec_path"]), "spec_sha" => por(p["spec_sha"], prev["spec_sha"]),
-              "diff_sha" => por(p["diff_sha"], prev["diff_sha"]), "commit" => por(p["commit"], prev["commit"]),
-              "by" => por(p["by"], prev["by"]), "last_op" => op, "why" => why, "history" => hist,
-              "created_at" => por(prev["created_at"], ev["ts"]), "updated_at" => ev["ts"]}
+      row = gate_row(ev, p, {node, gtype, ref, op}, prev)
       st = Db.replace(st, "build_gates", row)
       st = Db.update_aux(st, :gate_counter, 0, &(&1 + 1))
       st = Db.put_aux(st, {:gate_seq, {node, gtype, ref}}, Db.aux(st, :gate_counter, 0))
-      gate = %{"type" => gtype, "ref" => ref, "state" => state}
-      gate = if truthy?(row["spec_path"]), do: Map.put(gate, "spec_path", row["spec_path"]), else: gate
-      gate = if truthy?(row["spec_sha"]), do: Map.put(gate, "spec_sha", row["spec_sha"]), else: gate
-      st = if Db.exists?(st, "sessions", node), do: Db.update(st, "sessions", node, %{"gate" => gate}), else: st
-
-      case op do
-        "spec_rebound" ->
-          Core2.audit_g(st, ev, node, "spec_rebound", if(p["by"] in ~w(human agent auto hub), do: p["by"], else: "human"), why, nil)
-        "fix_committed" -> Core2.audit_g(st, ev, node, "fix_commit", "auto", why, commit_undo(p["commit"]))
-        "summary_checked" ->
-          st = Core2.audit_g(st, ev, node, "build_commit", "auto", why, commit_undo(p["commit"]))
-          mismatch = truthy?(p["mismatch"]) or p["ok"] == false or String.contains?(String.downcase(why_str(why)), "mismatch")
-          if mismatch do
-            {st, _} = Inbox.create_item(st, ev, source_type: "guard", source_id: ev["id"], subkind: "guard:spec_mismatch",
-              takeaway: String.slice(por(ev["takeaway"], "#{ref}: what-changed summary doesn't match the spec"), 0, 200),
-              tier: "soon", protected: false, rule: "floor:I16.spec_mismatch",
-              reason: "what-changed summary doesn't match the spec", node: node, score: 1.0)
-            st
-          else
-            st
-            |> Db.where("inbox_items", &(&1["node"] == node and &1["subkind"] == "guard:spec_mismatch" and &1["state"] == "open"))
-            |> Enum.sort_by(& &1["id"])
-            |> Enum.reduce(st, fn it, st -> Inbox.resolve_item(st, "guard", it["source_id"], "done", "source", "clean summary check", ev["received_at"]) end)
-          end
-        _ -> st
-      end
+      st = put_session_gate(st, node, row)
+      gate_op(st, ev, p, {node, ref, op})
     end
   end
+
+  defp gate_state(p, prev, gtype, op) do
+    state =
+      cond do
+        op == "state" -> por(p["state"], prev["state"], "drafting")
+        op == "deviation" -> por(prev["state"], "approved")
+        true -> por(Map.get(if(gtype == "spec", do: @spec_state, else: @fix_state), op), prev["state"], "drafting")
+      end
+
+    if op == "summary_checked" and truthy?(p["state"]), do: p["state"], else: state
+  end
+
+  defp gate_row(ev, p, {node, gtype, ref, op}, prev) do
+    state = gate_state(p, prev, gtype, op)
+    h = Enum.reduce(~w(spec_sha diff_sha commit by why), %{"op" => op, "ts" => ev["ts"], "rowid" => ev["rowid"]},
+          fn k, h -> if p[k] != nil, do: Map.put(h, k, p[k]), else: h end)
+    hist = (prev["history"] || []) ++ [h]
+    %{"node" => node, "gate_type" => gtype, "ref" => ref, "topic" => ev["topic"], "state" => state,
+      "spec_path" => por(p["spec_path"], prev["spec_path"]), "spec_sha" => por(p["spec_sha"], prev["spec_sha"]),
+      "diff_sha" => por(p["diff_sha"], prev["diff_sha"]), "commit" => por(p["commit"], prev["commit"]),
+      "by" => por(p["by"], prev["by"]), "last_op" => op, "why" => p["why"], "history" => hist,
+      "created_at" => por(prev["created_at"], ev["ts"]), "updated_at" => ev["ts"]}
+  end
+
+  defp put_session_gate(st, node, row) do
+    gate = %{"type" => row["gate_type"], "ref" => row["ref"], "state" => row["state"]}
+    gate = if truthy?(row["spec_path"]), do: Map.put(gate, "spec_path", row["spec_path"]), else: gate
+    gate = if truthy?(row["spec_sha"]), do: Map.put(gate, "spec_sha", row["spec_sha"]), else: gate
+    if Db.exists?(st, "sessions", node), do: Db.update(st, "sessions", node, %{"gate" => gate}), else: st
+  end
+
+  defp gate_op(st, ev, p, {node, _ref, "spec_rebound"}) do
+    Core2.audit_g(st, ev, node, "spec_rebound", if(p["by"] in ~w(human agent auto hub), do: p["by"], else: "human"), p["why"], nil)
+  end
+
+  defp gate_op(st, ev, p, {node, _ref, "fix_committed"}),
+    do: Core2.audit_g(st, ev, node, "fix_commit", "auto", p["why"], commit_undo(p["commit"]))
+
+  defp gate_op(st, ev, p, {node, ref, "summary_checked"}) do
+    why = p["why"]
+    st = Core2.audit_g(st, ev, node, "build_commit", "auto", why, commit_undo(p["commit"]))
+    mismatch = truthy?(p["mismatch"]) or p["ok"] == false or String.contains?(String.downcase(why_str(why)), "mismatch")
+
+    if mismatch do
+      {st, _} = Inbox.create_item(st, ev, source_type: "guard", source_id: ev["id"], subkind: "guard:spec_mismatch",
+        takeaway: String.slice(por(ev["takeaway"], "#{ref}: what-changed summary doesn't match the spec"), 0, 200),
+        tier: "soon", protected: false, rule: "floor:I16.spec_mismatch",
+        reason: "what-changed summary doesn't match the spec", node: node, score: 1.0)
+      st
+    else
+      st
+      |> Db.where("inbox_items", &(&1["node"] == node and &1["subkind"] == "guard:spec_mismatch" and &1["state"] == "open"))
+      |> Enum.sort_by(& &1["id"])
+      |> Enum.reduce(st, fn it, st -> Inbox.resolve_item(st, "guard", it["source_id"], "done", "source", "clean summary check", ev["received_at"]) end)
+    end
+  end
+
+  defp gate_op(st, _ev, _p, _), do: st
 
   defp why_str(nil), do: ""
   defp why_str(w) when is_binary(w), do: w
