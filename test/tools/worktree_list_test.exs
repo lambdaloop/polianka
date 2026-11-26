@@ -66,12 +66,10 @@ defmodule Polianka.Tools.WorktreeListTest do
     assert rows.()["c"]["state"] == "stray"
   end
 
-  test "trees on pe/ branches under var/worktrees are listed old_layout, never stray", %{ctx: ctx, repo: repo} do
+  test "trees on pe/ branches under var/worktrees are not listed: Worktrees.Migrate owns them", %{ctx: ctx, repo: repo} do
     path = Path.join([repo, "var", "worktrees", "sess9"])
     {_, 0} = System.cmd("git", ["worktree", "add", "-q", "-b", "pe/sess9", path], cd: repo)
-    row = Enum.find(Worktree.list(ctx), &(&1["name"] == "sess9"))
-    assert row["state"] == "old_layout"
-    assert row["owner"] == nil
+    assert Enum.find(Worktree.list(ctx), &(&1["name"] == "sess9")) == nil
   end
 
   # trees made with plain git plus an owner line: fast, no create op
