@@ -157,6 +157,19 @@ defmodule Polianka.Root.Server.Outbox do
     end
   end
 
+  # the sweep hands the open batches to the command queue again: one whose queue died still gets its result
+  def resubmit_open(st) do
+    MgrCmd.resubmit_open(
+      st.q,
+      st.topic,
+      st.root_sid,
+      st.o[:deliver] || {Polianka.Root.Server, :no_deliver, []},
+      st.o[:deliver_ms] || 5_000
+    )
+
+    st
+  end
+
   def subscribe(%State{sub: nil, root_sid: sid} = st) when is_binary(sid) do
     with f when is_function(f, 1) or is_tuple(f) <- st.o[:subscribe],
          {:ok, pid} when is_pid(pid) <-

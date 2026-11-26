@@ -200,7 +200,7 @@ defmodule Polianka.Root.Server.Sweeps do
 
   def sweep(st) do
     follow_events(st)
-    st = st |> Outbox.schedule_sweep() |> Outbox.subscribe()
+    st = st |> Outbox.schedule_sweep() |> Outbox.subscribe() |> Outbox.resubmit_open()
     st = overdue(st)
     st = proposal_sweep(st)
     st = stale_tick(st)
