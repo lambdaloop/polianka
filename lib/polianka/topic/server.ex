@@ -82,6 +82,7 @@ defmodule Polianka.Topic.Server do
   defp store_backed(%{topic: topic, proj: %{tables: tabs} = proj} = st) when is_map(tabs) and not is_struct(tabs) do
     drop_rows_cache(topic)
     tid = Tables.reset(topic)
+    watch_tables()
     proj = import_map(topic, tid, proj)
     Tables.ready(topic, st[:seq] || 0)
     %{st | proj: proj}
@@ -89,8 +90,13 @@ defmodule Polianka.Topic.Server do
 
   defp store_backed(%{topic: topic} = st) do
     drop_rows_cache(topic)
+    watch_tables()
     st
   end
+
+  # The rows live in the owner's ETS table: when the owner goes (restart, a node that swaps its tree) this server
+  # holds a handle on a deleted table, so it stops and is started again from checkpoint + store.
+  defp watch_tables, do: Process.put(:tables_ref, Tables.watch())
 
   defp drop_rows_cache(topic) do
     case Process.delete(:rows_cache) do
@@ -112,6 +118,7 @@ defmodule Polianka.Topic.Server do
   # credo:disable-for-next-line
   defp restore(st) do
     tid = Tables.reset(st.topic)
+    watch_tables()
     {seq, term, proj} = load_checkpoint(st, tid)
 
     st = %{
@@ -650,8 +657,13 @@ defmodule Polianka.Topic.Server do
     end
   end
 
-  def handle_info({:DOWN, ref, :process, _pid, why}, st) when is_map_key(st, :audit_tasks) and is_map_key(st.audit_tasks, ref),
-    do: {:noreply, audit_down(st, ref, why)}
+  def handle_info({:DOWN, ref, :process, _pid, why}, st) do
+    cond do
+      ref == Process.get(:tables_ref) -> {:stop, :tables_restarted, st}
+      is_map_key(st, :audit_tasks) and is_map_key(st.audit_tasks, ref) -> {:noreply, audit_down(st, ref, why)}
+      true -> {:noreply, st}
+    end
+  end
 
   def handle_info({:await_timeout, id, ref}, st), do: {:noreply, await_timeout(st, id, ref)}
 
@@ -727,6 +739,8 @@ defmodule Polianka.Topic.Server do
   end
 
   @impl true
+  def terminate(:tables_restarted, _st), do: :ok
+
   def terminate(_reason, st) do
     # the tables stop being the topic's answer (nobody folds events any more) until the next restore
     Tables.unready(st.topic)

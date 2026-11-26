@@ -45,6 +45,22 @@ defmodule Polianka.Topic.EtsReadsTest do
     :sys.resume(pid)
   end
 
+  test "a server whose tables owner goes stops and restores on the new tables", %{store: store} do
+    topic = "t_er_own_#{System.unique_integer([:positive])}"
+    for {t, e} <- Parity.events(:small), t == Parity.topic_a(), do: {:ok, _} = EventStore.append(store, topic, [e], 10_000)
+    {:ok, _} = Topic.ensure_started(topic)
+    {:ok, before} = Topic.rows(topic, "sessions")
+    pid = Topic.whereis(topic)
+    ref = Process.monitor(pid)
+
+    GenServer.stop(Tables, :normal)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :tables_restarted}, 5_000
+
+    assert {:ok, _} = Topic.ensure_started(topic)
+    assert Polianka.TestWait.until(fn -> Tables.ready?(topic) end, 5_000)
+    assert Topic.rows(topic, "sessions") == {:ok, before}
+  end
+
   test "a topic that does not exist answers {:error, :no_topic}" do
     assert Topic.rows("t_er_none_#{System.unique_integer([:positive])}", "sessions") == {:error, :no_topic}
   end

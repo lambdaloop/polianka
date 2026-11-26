@@ -21,7 +21,7 @@ defmodule Polianka.Topic.Tables do
   @call_timeout 5_000
 
   # A standalone owner (see start_owner/0) gives way to the supervised one: its tables die with it and the
-  # supervised owner's init restarts the topic servers that still hold handles on them.
+  # topic servers that watch it (watch/0) stop and restore on the new tables.
   def start_link(_) do
     with pid when is_pid(pid) <- Process.whereis(__MODULE__), do: stop_standalone(pid)
     GenServer.start_link(__MODULE__, nil, name: __MODULE__)
@@ -36,19 +36,15 @@ defmodule Polianka.Topic.Tables do
   @impl true
   def init(_) do
     if :ets.whereis(@meta) == :undefined, do: :ets.new(@meta, [:named_table, :public, :set, read_concurrency: true])
-    # The tables are the topics' projections and die with this process: a restart of the owner restarts every
-    # Topic.Server (they restore from checkpoint + store), none keeps a handle on a deleted table.
-    if :persistent_term.get({__MODULE__, :started}, false), do: restart_servers()
-    :persistent_term.put({__MODULE__, :started}, true)
     {:ok, nil}
   end
 
-  defp restart_servers do
-    for pid <- Registry.select(Polianka.Registry, [{{{:topic, :_}, :"$1", :_}, [], [:"$1"]}]), do: Process.exit(pid, :tables_restarted)
-    :ok
-  catch
-    _, _ -> :ok
-  end
+  @doc """
+  Monitor the owner. The tables are the topics' projections and die with it, so a Topic.Server that watches
+  gets `{:DOWN, ref, ...}` when its handle goes stale (it stops and restores from checkpoint + store).
+  Returns the monitor ref (an immediate DOWN when the owner is already gone).
+  """
+  def watch, do: Process.monitor(Process.whereis(__MODULE__) || spawn(fn -> :ok end))
 
   @impl true
   def handle_call({:create, topic}, _from, st) do
