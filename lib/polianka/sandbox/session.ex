@@ -93,29 +93,15 @@ defmodule Polianka.Sandbox.Session do
     Enum.uniq(dirs ++ git) |> Enum.filter(fn d -> File.mkdir_p(d) == :ok end)
   end
 
-  # the sandbox write list: today's declared entries, or (flag :access_record) the record's resolved paths
+  # the sandbox write list: the access record's resolved paths plus the session's own and worktree dirs
   defp write_list(acc, o, cwd) do
-    extra = own_dirs(o, cwd) ++ worktree_dirs(o)
-    old = Enum.uniq(writes(acc, cwd) ++ extra)
-
-    if Polianka.Flags.on?(o[:worktree_topic], :access_record) do
-      rec = Polianka.Access.from_declared(acc, o[:repo] || cwd, cwd)
-      new = Enum.uniq(rec["rw"] ++ extra)
-      Polianka.Access.Parity.report(:access, {:sandbox_write, o[:id]}, old, new)
-      new
-    else
-      old
-    end
-  end
-
-  # access write: false → none, a list → it, absent → the session's cwd
-  defp writes(acc, cwd) do
-    case acc["write"] do
-      false -> []
-      nil -> [cwd]
-      true -> [cwd]
-      w -> List.wrap(w)
-    end
+    rec = Polianka.Access.from_declared(acc, o[:repo] || cwd, cwd)
+    # a folder the access declared as a glob (`dir/**`) stays one when missing so the sandbox creates it
+    # (a bare missing path binds its parent and polianka-exec would fail on the --rw path)
+    globbed = for w <- List.wrap(acc["write"]), is_binary(w), w == "**" or String.ends_with?(w, "/**"),
+                  p <- Polianka.Access.from_declared(%{"write" => [w]}, o[:repo] || cwd, cwd)["rw"], do: p
+    grants = for p <- rec["rw"], do: if(p in globbed and not File.exists?(p), do: p <> "/**", else: p)
+    Enum.uniq(grants ++ own_dirs(o, cwd) ++ worktree_dirs(o))
   end
 
   @doc """

@@ -124,10 +124,20 @@ defmodule Polianka.EgressTest do
     assert Policy.decide(Policy.new(%{defaults: false}), "pypi.org", 443) == :deny
   end
 
+  # runtime grants go straight to the session's listener (production passes standing grants as policy.grants)
+  defp grant(pid, g) when is_pid(pid), do: Polianka.Egress.Listener.grant(pid, g)
+
+  defp grant(session, g) do
+    case Registry.lookup(Polianka.Egress.Registry, session) do
+      [{pid, _} | _] -> grant(pid, g)
+      [] -> {:error, :no_session}
+    end
+  end
+
   test "grant :once allows exactly one connection", ctx do
     port = server(:echo)
     {_pid, sock} = start_proxy(ctx, %{})
-    assert {:ok, "g1"} = Egress.grant("s1", %{id: "g1", host: "127.0.0.1", port: port, scope: :once})
+    assert {:ok, "g1"} = grant("s1", %{id: "g1", host: "127.0.0.1", port: port, scope: :once})
     assert connect_ok?(sock, "127.0.0.1", port)
     assert_receive {:event, %{type: :egress_allowed, reason: {:granted, "g1"}}}
     refute connect_ok?(sock, "127.0.0.1", port)
@@ -137,15 +147,15 @@ defmodule Polianka.EgressTest do
   test "grant ttl expiry and revoke", ctx do
     port = server(:echo)
     {pid, sock} = start_proxy(ctx, %{})
-    {:ok, _} = Egress.grant(pid, %{id: "t", host: "127.0.0.1", port: port, scope: :topic, ttl_ms: 100})
+    {:ok, _} = grant(pid, %{id: "t", host: "127.0.0.1", port: port, scope: :topic, ttl_ms: 100})
     assert connect_ok?(sock, "127.0.0.1", port)
     Polianka.TestWait.until(fn -> not connect_ok?(sock, "127.0.0.1", port) end)
     refute connect_ok?(sock, "127.0.0.1", port)
     assert Egress.grants(pid) == []
-    {:ok, _} = Egress.grant(pid, %{id: "r", host: "127.0.0.1", port: port, scope: :topic})
+    {:ok, _} = grant(pid, %{id: "r", host: "127.0.0.1", port: port, scope: :topic})
     :ok = Egress.revoke("s1", "r")
     refute connect_ok?(sock, "127.0.0.1", port)
-    assert Egress.grant("nope", %{host: "x"}) == {:error, :no_session}
+    assert grant("nope", %{host: "x"}) == {:error, :no_session}
   end
 
   test "topic grant is reused, standing grants from policy", ctx do
@@ -177,7 +187,7 @@ defmodule Polianka.EgressTest do
     assert r =~ "403"
     assert_receive {:event, %{type: :egress_denied, reason: :private_address}}
     # grants are checked the same way
-    {:ok, _} = Egress.grant(pid, %{host: "localhost", port: port, scope: :topic})
+    {:ok, _} = grant(pid, %{host: "localhost", port: port, scope: :topic})
     refute connect_ok?(sock, "localhost", port)
     Egress.stop_session(pid, ctx.sup)
     {_pid, sock} = start_proxy(ctx, %{allow: ["localhost:#{port}"], allow_private: true})

@@ -1,7 +1,7 @@
 defmodule Polianka.Access.ApplyRecordTest do
   use ExUnit.Case, async: true
   alias Polianka.Access
-  alias Polianka.Access.{Apply, Judge, Parity}
+  alias Polianka.Access.{Apply, Judge}
   alias Polianka.Broker.Grants
   alias Polianka.Guard.Policy, as: GPolicy
 
@@ -38,11 +38,6 @@ defmodule Polianka.Access.ApplyRecordTest do
     assert p.commit and p.network == "off"
   end
 
-  test "Parity reports a difference and stays quiet on equal lists" do
-    assert Parity.report(:access, :k, ["a", "b"], ["b", "a"]) == :same
-    ExUnit.CaptureLog.capture_log(fn -> assert {:diff, ["a"], ["b"]} = Parity.report(:access, :k, ["a"], ["b"]) end)
-  end
-
   test "Grants.rebuild writes the cache from core rows, revoked stay revoked" do
     path = Path.join(System.tmp_dir!(), "bg_#{System.unique_integer([:positive])}.json")
     rows = [%{"id" => "g1", "state" => "open", "scope" => %{"topic" => "t"}}, %{"id" => "g2", "state" => "revoked", "scope" => %{}}]
@@ -52,13 +47,20 @@ defmodule Polianka.Access.ApplyRecordTest do
     File.rm(path)
   end
 
-  test "sandbox write list with :access_record on matches the declared list and reports parity" do
+  test "sandbox write list is the record's rw plus own dirs" do
     topic = "t_rec_#{System.unique_integer([:positive])}"
     run = Path.join(System.tmp_dir!(), "run_#{topic}")
     File.mkdir_p!(run)
-    Polianka.Flags.set(:access_record, topic, true)
     inp = Polianka.Sandbox.Session.input(id: "s", access: %{"write" => ["/tmp/zz_rec/**"]}, cwd: "/tmp", repo: "/tmp", run: run, role: "root", worktree_topic: topic, landlock: false)
-    assert "/tmp/zz_rec/**" in inp.access["write"] or "/tmp/zz_rec" in inp.access["write"]
+    assert Enum.any?(inp.access["write"], &String.starts_with?(&1, "/tmp/zz_rec"))
     File.rm_rf(run)
+  end
+
+  test "launch_writes: record list, none for write false, manager/root nothing, cwd otherwise" do
+    assert GPolicy.launch_writes(%{"access" => %{"write" => false}}, "/w") == []
+    assert GPolicy.launch_writes(%{"access" => %{"write" => ["/w/x"]}}, "/w") == Access.writable(Access.from_declared(%{"write" => ["/w/x"]}, "/w", "/w"))
+    assert GPolicy.launch_writes(%{"role" => "manager"}, "/w") == []
+    assert GPolicy.launch_writes(%{"role" => "root"}, "/w") == []
+    assert GPolicy.launch_writes(%{"role" => "worker"}, "/w") == ["/w"]
   end
 end
