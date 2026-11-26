@@ -3,6 +3,7 @@ defmodule Polianka.Tools.WorktreeListTest do
 
   alias Polianka.Tools
   alias Polianka.Tools.{Ctx, Worktree}
+  alias Polianka.Worktrees.Git, as: WtGit
 
   setup do
     base = Path.join(System.tmp_dir!(), "wtl_#{System.unique_integer([:positive])}") |> Path.expand()
@@ -77,7 +78,7 @@ defmodule Polianka.Tools.WorktreeListTest do
   defp mktree(repo, topic, name, owner \\ "s1") do
     path = Path.join([repo, "dev", "worktrees", name])
     {_, 0} = System.cmd("git", ["worktree", "add", "-q", "-b", "polianka/wt/#{topic}/#{name}", path, "HEAD"], cd: repo, env: [])
-    Polianka.Worktrees.Git.write_owner(path, owner, topic)
+    WtGit.write_owner(path, owner, topic)
     path
   end
 
@@ -128,7 +129,7 @@ defmodule Polianka.Tools.WorktreeListTest do
     File.mkdir_p!(Path.dirname(file))
     File.write!(file, JSON.encode!(%{"worktrees" => [%{"name" => "old", "path" => path, "owner" => "s9"}]}))
     assert [%{"owner" => nil}] = Worktree.load(ctx)
-    refute Polianka.Worktrees.Git.owner_info(path)["session"]
+    refute WtGit.owner_info(path)["session"]
   end
 
   test "list stays fast on a fixture repo with many trees (median of 5 under jcode's 3 s auto-background)", %{ctx: ctx, repo: repo} do
