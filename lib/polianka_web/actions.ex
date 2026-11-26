@@ -198,7 +198,7 @@ defmodule PoliankaWeb.Actions do
   @doc false
   # an explicit resume answers with its first start: a failed start is "resume failed: <reason>"
   def await_resume(tid, id, t) do
-    case safe(fn -> Topic.await_command(tid, id, t) end) do
+    case safe(fn -> Polianka.Commands.await(tid, id, t) end) do
       {:ok, %{"status" => s} = c} when s in ["failed", "error", "rejected"] -> {:error, resume_error(c["error"])}
       {:ok, %{"data" => %{"accepted" => false} = d}} -> {:error, resume_error(d["error"])}
       _ -> {:ok, id}
@@ -433,7 +433,7 @@ defmodule PoliankaWeb.Actions do
     sent = if is_binary(node), do: cmd(tid, node, "rpc", %{"rpc" => rpc}, timeout: t), else: root_cmd(tid, "rpc", %{"rpc" => rpc}, timeout: t)
 
     with {:ok, id} <- sent do
-      case safe(fn -> Topic.await_command(tid, id, t) end) do
+      case safe(fn -> Polianka.Commands.await(tid, id, t) end) do
         {:ok, %{"status" => s} = c} when s in ["ok", "applied"] -> {:ok, catalog_of(c["data"]) || catalog_of(c["result"]) || []}
         {:ok, %{"status" => s} = c} when s in ["queued", "sent", "pending", nil] -> {:error, c["error"] || :no_answer}
         {:ok, %{} = c} -> {:error, c["error"] || c["status"]}
@@ -547,7 +547,7 @@ defmodule PoliankaWeb.Actions do
   @doc "Wait (≤ t ms) for a session command's answer: `{:ok, data}` when done, `{:error, reason}` when it failed or got no answer."
   def await_cmd(nid, id, t) do
     with {:ok, tid} <- Read.topic_of(nid, min(t, 5_000)) do
-      case safe(fn -> Topic.await_command(tid, id, t) end) do
+      case safe(fn -> Polianka.Commands.await(tid, id, t) end) do
         {:ok, %{"status" => s} = c} when s in ["ok", "applied"] -> {:ok, unwrap(c["data"] || c["result"])}
         {:ok, %{"status" => "failed"} = c} -> {:error, Enum.join(Enum.reject([c["error"], c["detail"]], &(&1 in [nil, ""])), ": ")}
         {:ok, %{"status" => s} = c} when s in ["queued", "sent", "pending", nil] -> {:error, c["error"] || "no answer from the session's host"}
@@ -563,7 +563,7 @@ defmodule PoliankaWeb.Actions do
 
     with {:ok, tid} <- Read.topic_of(nid, t),
          {:ok, id} <- cmd(tid, nid, "rpc", %{"rpc" => rpc}, opts) do
-      case safe(fn -> Topic.await_command(tid, id, t) end) do
+      case safe(fn -> Polianka.Commands.await(tid, id, t) end) do
         # a finished command keeps the host's answer in "data" and a failure's reason in "detail"
         {:ok, %{"status" => "ok"} = c} -> {:ok, unwrap(c["data"] || c["result"])}
         {:ok, %{"status" => "failed"} = c} -> {:error, Enum.join(Enum.reject([c["error"], c["detail"]], &(&1 in [nil, ""])), ": ")}

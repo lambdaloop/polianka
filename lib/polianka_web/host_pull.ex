@@ -19,7 +19,7 @@ defmodule PoliankaWeb.HostPull do
     with {:ok, tid} <- ok(Read.topic_of(nid, 2_000)),
          {:ok, _} <- ok(Read.ensure_topic(tid, 2_000)),
          {:ok, %{"id" => id}} <- ok(safe(fn -> Topic.command(tid, %{"op" => op, "args" => Map.put(args, "node", nid), "node" => nid, "actor" => "human", "via" => "web"}, 2_000) end)) do
-      case safe(fn -> Topic.await_command(tid, id, t) end) do
+      case safe(fn -> Polianka.Commands.await(tid, id, t) end) do
         {:ok, %{"status" => s} = c} when s in ["ok", "applied"] -> {:ok, c["data"] || c["result"] || %{}}
         {:ok, %{"status" => "failed"} = c} -> {:error, to_string(c["detail"] || c["error"] || "failed")}
         {:ok, _} -> {:error, "the workstation didn't answer"}
