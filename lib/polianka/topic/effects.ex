@@ -21,8 +21,8 @@ defmodule Polianka.Topic.Effects do
       Phoenix.PubSub.broadcast(Polianka.PubSub, "topic_folds", {:folded, st.topic, kinds})
     end
 
-    # every fold can move the topic's home row (last_event_at, attention, rollup); subscribers debounce
-    topics_changed()
+    # the home row (last_event_at, attention, rollup) moves with the "topics" table: the sidebar and the home page
+    # reload on its `{:table_folded, ...}` announcement (Topic.TableSync), no per-fold "topics" broadcast
 
     :ok
   rescue
@@ -39,7 +39,8 @@ defmodule Polianka.Topic.Effects do
     end
   end
 
-  # at most one "topics" broadcast per second per topic (leading edge, plus one trailing broadcast)
+  # the topic list changed (a topic server came up): at most one "topics" broadcast per second per topic
+  # (leading edge, plus one trailing broadcast)
   @topics_changed_ms 1000
   def topics_changed do
     now = System.monotonic_time(:millisecond)

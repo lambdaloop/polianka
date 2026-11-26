@@ -3,8 +3,9 @@ defmodule PoliankaWeb.Sidebar do
   The app shell's left sidebar (port of the Python hub's base.html / _side_tree.html) and the shared
   topic -> session model the home page's tree uses too.
 
-  `on_mount` assigns `:side` (the model) and keeps it fresh on `{:events, _}` from the "topics" PubSub
-  topic. Pages render it through `PoliankaWeb.Layouts.app side={@side}`.
+  `on_mount` assigns `:side` (the model) and keeps it fresh: it reloads when a fold changed one of the tables the
+  model reads (`{:table_folded, tid, seq, tables, keys}` on "table_folds", see `reload_on?/1`) and when the topic list
+  changes (`{:topics_changed}` on "topics"). Pages render it through `PoliankaWeb.Layouts.app side={@side}`.
   """
   use Phoenix.Component
   import Phoenix.LiveView, only: [connected?: 1, attach_hook: 4]
@@ -18,7 +19,7 @@ defmodule PoliankaWeb.Sidebar do
     Process.put(:plk_side_menu, true)
     # session -> session sidebar clicks patch the live view in place; every other link navigates (no page load)
     Process.put(:plk_side_nav, if(socket.view == PoliankaWeb.SessionLive, do: "patch", else: "redirect"))
-    if connected?(socket), do: Pages.subscribe("topics")
+    if connected?(socket), do: subscribe()
 
     socket =
       socket
@@ -37,14 +38,23 @@ defmodule PoliankaWeb.Sidebar do
   @reload_ms 500
   # a sidebar copy younger than this is shared by all pages reloading on the same broadcast
   @shared_ms 400
+  # the tables the model reads: topics (rows), sessions (slim), watches, subagents and the output tables of `reported/1`
+  @tables ~w(topics sessions watches subagents reports results posts asks intents)
+
+  @doc "Subscribe the calling LiveView to what moves the sidebar model (the topic list and table folds)."
+  def subscribe do
+    Pages.subscribe("topics")
+    Pages.subscribe("table_folds")
+  end
+
+  @doc "True when a fold announcement (`tables`: a list of table names or `:all`) changed a table the model reads."
+  def reload_on?(tables), do: PoliankaWeb.Folded.touches?(tables, @tables)
+
   @doc false
-  def side_refresh({:topics_changed}, s) do
-    if s.assigns[:side_reload_pending] do
-      {:halt, s}
-    else
-      Process.send_after(self(), :side_reload, @reload_ms)
-      {:halt, assign(s, :side_reload_pending, true)}
-    end
+  def side_refresh({:topics_changed}, s), do: {:halt, schedule_reload(s)}
+
+  def side_refresh({:table_folded, _tid, _seq, tables, _keys}, s) do
+    if reload_on?(tables), do: {:halt, schedule_reload(s)}, else: {:halt, s}
   end
 
   def side_refresh(:side_reload, s) do
@@ -53,6 +63,15 @@ defmodule PoliankaWeb.Sidebar do
   end
 
   def side_refresh(_, s), do: {:cont, s}
+
+  defp schedule_reload(s) do
+    if s.assigns[:side_reload_pending] do
+      s
+    else
+      Process.send_after(self(), :side_reload, @reload_ms)
+      assign(s, :side_reload_pending, true)
+    end
+  end
 
   # hover on a session link: read its first page now so the click renders from the snapshot
   @doc false
