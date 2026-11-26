@@ -6,7 +6,6 @@ defmodule Polianka.Upgrade.RetiredFieldsTest do
   """
   use ExUnit.Case, async: true
 
-  alias Polianka.Edge.Runtime
   alias Polianka.Topic.Server, as: TS
 
   test "Topic.Server vsn 1 -> 2 drops the ext connection fields and keeps the rest" do
