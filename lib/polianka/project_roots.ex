@@ -193,6 +193,6 @@ defmodule Polianka.ProjectRoots do
 
   @doc false
   def load(file) do
-    with {:ok, b} <- File.read(file), {:ok, %{} = m} <- JSON.decode(b), do: m, else: (_ -> %{})
+    Polianka.Persist.get(:project_roots, file)
   end
 end

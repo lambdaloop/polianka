@@ -207,7 +207,7 @@ defmodule Polianka.EventStore.ReadPool do
         with {:ok, _} <- EventStore.bounded_read(db, "VACUUM INTO ?1", [tmp], dl, :infinity),
              :ok <- Fsync.sync_file(tmp),
              {:ok, info} <- check(tmp),
-             :ok <- File.rename(tmp, dest),
+             :ok <- Polianka.Persist.rename(tmp, dest),
              :ok <- Fsync.sync_dir(Path.dirname(dest)) do
           ms = System.monotonic_time(:millisecond) - t0
           {:ok, Map.merge(info, %{path: dest, bytes: File.stat!(dest).size, ms: ms})}

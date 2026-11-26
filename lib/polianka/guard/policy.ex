@@ -50,17 +50,17 @@ defmodule Polianka.Guard.Policy do
   end
 
   @doc """
-  The tool gate's write roots at launch. `old` is today's list (`[cwd]`, `[]`); with flag
-  `:access_record` on for the session's topic it is the record's full write list (the sandbox's),
-  and `Polianka.Access.Parity` logs any difference.
+  The tool gate's write roots at launch: the access record's full write list, the same one the sandbox
+  binds. A session without a declared access map writes its `cwd` (managers and roots: nothing).
   """
-  def launch_writes(s, cwd, old) do
-    if is_map(s["access"]) and s["access"]["write"] != false and Polianka.Flags.on?(s["topic"], :access_record) do
-      new = from_record(Polianka.Access.from_declared(s["access"], cwd, cwd)).write
-      Polianka.Access.Parity.report(:access, {:guard_write, s["id"]}, old, new)
-      new
-    else
-      old
+  def launch_writes(s, cwd) do
+    acc = s["access"]
+
+    cond do
+      is_map(acc) and acc["write"] == false -> []
+      is_map(acc) -> from_record(Polianka.Access.from_declared(acc, cwd, cwd)).write
+      s["role"] in ["manager", "root"] -> []
+      true -> [cwd]
     end
   end
 

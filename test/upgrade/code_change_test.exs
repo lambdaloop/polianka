@@ -14,6 +14,9 @@ defmodule Polianka.Upgrade.CodeChangeTest do
   @no_state %{
     Polianka.Egress.Conn => "connection process: owns a socket, restarted by the listener on upgrade",
     Polianka.Egress.Supervisor => "supervisor: no state to migrate, children keep their own",
+    Polianka.Edge.TopicSup => "supervisor of one TopicEdge: no state of its own, the child keeps its own",
+    Polianka.Topic.Cell => "supervisor: no state to migrate, children keep their own",
+    Polianka.Edge.SessionTable => "ets owner: no state to migrate",
     Polianka.Egress.Policy => "plain struct held inside other states, not a process"
   }
 

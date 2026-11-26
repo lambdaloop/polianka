@@ -214,10 +214,8 @@ defmodule PoliankaWeb.Sidebar do
          last = (case :ets.lookup(@cache, :side_persisted_at) do [{_, t}] -> t; _ -> nil end),
          true <- is_nil(last) or now_ms() - last > @persist_every_ms do
       :ets.insert(@cache, {:side_persisted_at, now_ms()})
-      tmp = path <> ".tmp#{System.unique_integer([:positive])}"
       File.mkdir_p!(Path.dirname(path))
-      File.write!(tmp, :erlang.term_to_binary(%{v: 1, side: side}))
-      File.rename!(tmp, path)
+      Polianka.Persist.write_file!(path, :erlang.term_to_binary(%{v: 1, side: side}))
     end
     :ok
   rescue

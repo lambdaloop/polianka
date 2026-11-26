@@ -100,7 +100,7 @@ defmodule Polianka.BoundaryPropertiesTest do
           :ok
       end
 
-      for %{"type" => ty, "payload" => p} <- Event.parse_events(t) do
+      for %Event{type: ty, payload: p} <- Event.parse_events(t) do
         assert is_binary(ty)
         assert is_map(p)
       end

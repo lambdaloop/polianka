@@ -21,7 +21,9 @@ defmodule PoliankaWeb.SessionLive do
   on_mount PoliankaWeb.CardPop
   import PoliankaWeb.SessionLive.Components
   alias PoliankaWeb.Components.Data
-  alias PoliankaWeb.SessionLive.{LiveText, MsgStatus}
+  alias PoliankaWeb.Folded
+  alias PoliankaWeb.Read.Timeline
+  alias PoliankaWeb.SessionLive.{Cards, LiveText, LiveTools, MsgStatus, ThinkSum}
   import Data, only: [g: 2]
 
   @page 100
@@ -156,15 +158,15 @@ defmodule PoliankaWeb.SessionLive do
 
       jobs = [
         # only the header facts: the full topic read (every session row) is megabytes on a big topic
-        topic: if(tid, do: fn -> slim_topic(memo({:topic, tid}, fn -> slim_topic_read(tid) end, scope: tid)) end, else: no),
+        topic: if(tid, do: fn -> slim_topic(slim_topic_read(tid)) end, else: no),
         watches: if(tid && not late?, do: fn -> own_watches(Data.read(:watches, [tid]), nid) end, else: no),
         page: fn -> Data.read(:transcript, [nid, [before: nil, limit: @first]]) end,
         # a root page reads its topic-wide asks right after paint (apply_asks), so it skips them here
         asks: if(root, do: fn -> {:ok, []} end, else: fn -> Data.read(:open_asks, [nid]) end),
-        cards: fn -> memo({:cards, nid}, fn -> PoliankaWeb.Read.Timeline.cards(nid, tid, root) end, scope: tid) end,
+        cards: fn -> memo({:cards, nid}, fn -> Timeline.cards(nid, tid, root) end, scope: tid) end,
         report: if(tid && not root && not late?, do: fn -> report?(tid, nid) end, else: fn -> false end),
         task: fn -> Data.read(:spawn_task, [nid]) end,
-        jb: if(tid, do: fn -> memo({:jb, nid}, fn -> job_badge(nid, node, tid) end, scope: tid, ttl: 5_000, refresh: 1_000) end, else: fn -> nil end)
+        jb: if(tid, do: fn -> job_badge(nid, node, tid) end, else: fn -> nil end)
       ]
 
       d = gather(jobs, 5_000)
@@ -179,7 +181,7 @@ defmodule PoliankaWeb.SessionLive do
     case page do
       {:ok, p} when is_list(cards) ->
         lo = card_lo(g(p, :entries) || [], g(p, :cursor))
-        Enum.filter(cards, &card_in_window?(&1, lo))
+        Enum.filter(cards, &Cards.in_window?(&1, lo))
 
       _ ->
         cards
@@ -190,12 +192,12 @@ defmodule PoliankaWeb.SessionLive do
     nid = socket.assigns.nid
     tid = topic_id(socket.assigns.node)
     root = truthy(g(socket.assigns.node, :is_root))
-    memo({:cards, nid}, fn -> PoliankaWeb.Read.Timeline.cards(nid, tid, root) end, scope: tid)
+    memo({:cards, nid}, fn -> Timeline.cards(nid, tid, root) end, scope: tid)
   end
 
   # the header's job badge, from the memoized topic read (Jobs.pop/1 reads the whole topic again)
   defp job_badge(nid, node, tid) do
-    with {:ok, %{} = m} <- memo({:topic, tid}, fn -> slim_topic_read(tid) end, scope: tid) do
+    with {:ok, %{} = m} <- slim_topic_read(tid) do
       ws = case Data.read(:watches, [tid]) do {:ok, l} when is_list(l) -> l; _ -> [] end
       alias PoliankaWeb.Read.Jobs
       Jobs.session_jobs(nid, m[:sessions] || [node], Jobs.online?(m[:topic]), ws, Jobs.subagents(tid)).badge
@@ -436,19 +438,14 @@ defmodule PoliankaWeb.SessionLive do
 
   defp entry_key(e), do: to_string(g(e, :entry_id) || g(e, :id))
 
-  defp shown(socket, entries) do
-    ids = for e <- entries, g(e, :entry_id), into: socket.assigns[:shown] || MapSet.new(), do: entry_key(e)
-    assign(socket, shown: ids)
+  defp card_events?(socket, evs) do
+    truthy(g(socket.assigns.node, :is_root)) and not Folded.live?(topic_id(socket.assigns.node)) and
+      Enum.any?(List.wrap(evs), &Timeline.card_event?/1)
   end
 
-  defp think_sums(entries) do
-    for e <- entries, to_string(g(e, :kind)) == "thinking" do
-      text = to_string(g(g(e, :body) || %{}, :text) || g(e, :text) || "")
-      if PoliankaWeb.SessionLive.ThinkSum.line(text) == nil,
-        do: PoliankaWeb.SessionLive.ThinkSum.ensure(text, PoliankaWeb.SessionLive.ThinkSum.dom_key(text))
-    end
-
-    :ok
+  defp shown(socket, entries) do
+    ids = for e <- entries, g(e, :entry_id), into: socket.assigns[:shown] || MapSet.new(), do: entry_key(e)
+    assign(socket, shown: ids, live_tools: LiveTools.settle(socket.assigns[:live_tools], entries))
   end
 
   defp reorder_reset(socket) do
@@ -461,11 +458,11 @@ defmodule PoliankaWeb.SessionLive do
   defp apply_entries(socket, page, entries, first?) do
     before = socket.assigns[:shown] || MapSet.new()
     socket = shown(socket, entries)
-    entries = PoliankaWeb.Read.Timeline.merge(entries, socket.assigns.cards, complete: first? and g(page, :cursor) == nil, open_last: first?)
+    entries = Timeline.merge(entries, socket.assigns.cards, complete: first? and g(page, :cursor) == nil, open_last: first?)
     {paired, socket} = pair(entries, socket, page)
     {paired, socket} = adopt_pending(paired, socket, before)
     socket = Enum.reduce(paired, socket, &stream_insert(&2, :entries, &1, limit: -@max_dom))
-    think_sums(entries)
+    ThinkSum.ensure_all(entries)
     socket = assign(socket, cache_us: cache_track(socket.assigns.cache_us, entries))
     top = entries |> Enum.map(&g(&1, :ord)) |> Enum.reject(&is_nil/1) |> Enum.max(fn -> socket.assigns.top end)
     top = if socket.assigns.top && top && socket.assigns.top > top, do: socket.assigns.top, else: top
@@ -556,7 +553,7 @@ defmodule PoliankaWeb.SessionLive do
   defp post_cards(socket) do
     if connected?(socket) do
       {nid, tid} = {socket.assigns.nid, topic_id(socket.assigns.node)}
-      start_async(socket, :post_cards, fn -> {nid, PoliankaWeb.Read.Timeline.cards(nid, tid, false)} end)
+      start_async(socket, :post_cards, fn -> {nid, Timeline.cards(nid, tid, false)} end)
     else
       socket
     end
@@ -565,7 +562,7 @@ defmodule PoliankaWeb.SessionLive do
   defp load_asks(socket) do
     root = truthy(g(socket.assigns.node, :is_root))
 
-    case PoliankaWeb.Read.Timeline.load(socket.assigns.nid, topic_id(socket.assigns.node), root) do
+    case Timeline.load(socket.assigns.nid, topic_id(socket.assigns.node), root) do
       {:ok, %{open: open, decided: decided}} -> assign(socket, asks: open, decided: decided)
       :error -> socket
     end
@@ -576,32 +573,9 @@ defmodule PoliankaWeb.SessionLive do
   # Cards older than the loaded transcript window stay out (they come in with "load older"), except open asks:
   # those must stay answerable, so an old open ask is shown at the bottom.
   defp load_cards(socket, root),
-    do: merge_cards(socket, PoliankaWeb.Read.Timeline.cards(socket.assigns.nid, topic_id(socket.assigns.node), root))
+    do: Cards.merge(socket, Timeline.cards(socket.assigns.nid, topic_id(socket.assigns.node), root))
 
-  defp merge_cards(socket, cards) do
-    old = MapSet.new(socket.assigns.cards)
-    lo = socket.assigns.card_lo
-
-    socket =
-      cards
-      |> Enum.reject(&MapSet.member?(old, &1))
-      |> Enum.filter(&card_in_window?(&1, lo))
-      |> Enum.reduce(socket, &stream_insert(&2, :entries, &1))
-
-    # only the window is kept on the socket (see window_cards/2)
-    assign(socket, cards: Enum.filter(cards, &card_in_window?(&1, lo)))
-  end
-
-  defp card_in_window?(_c, :unloaded), do: false
-  defp card_in_window?(c, lo), do: PoliankaWeb.Read.Timeline.tkey(c.ts) >= lo or open_card?(c)
-
-  defp open_card?(c), do: c._card == :ask and PoliankaWeb.Read.Timeline.status(c.row) == "open"
-
-  # oldest loaded time: cards before it are not on the page (0 when the whole transcript is loaded)
-  def card_lo(entries, cursor) do
-    ts = for e <- entries, g(e, :kind) != "card", t = g(g(e, :body) || %{}, :ts) || g(e, :ts), do: PoliankaWeb.Read.Timeline.tkey(t)
-    if cursor == nil or ts == [], do: 0, else: Enum.min(ts)
-  end
+  defdelegate card_lo(entries, cursor), to: Cards
 
   defp clear_pending(socket, entries) do
     users = for e <- entries, to_string(g(e, :kind)) == "user", do: {g(e, :idem), String.trim(to_string(g(e, :text) || g(g(e, :body), :text))), entry_ms(e)}
@@ -787,10 +761,10 @@ defmodule PoliankaWeb.SessionLive do
     case Data.read(:transcript, [socket.assigns.nid, [before: socket.assigns.cursor, limit: @page]]) do
       {:ok, page} ->
         entries = g(page, :entries) || []
-        entries = PoliankaWeb.Read.Timeline.merge(entries, all_cards(socket), complete: g(page, :cursor) == nil, newest: false)
+        entries = Timeline.merge(entries, all_cards(socket), complete: g(page, :cursor) == nil, newest: false)
         {paired, socket} = pair(entries, shown(socket, entries), page)
         socket = paired |> Enum.reverse() |> Enum.reduce(socket, &stream_insert(&2, :entries, &1, at: 0))
-        think_sums(entries)
+        ThinkSum.ensure_all(entries)
         socket = assign(socket, cache_us: cache_track(socket.assigns.cache_us, entries))
         lo = card_lo(entries, g(page, :cursor))
         lo = if is_number(socket.assigns.card_lo) and is_number(lo), do: min(lo, socket.assigns.card_lo), else: lo
@@ -1027,6 +1001,7 @@ defmodule PoliankaWeb.SessionLive do
   def handle_info(:ev_flush, socket), do: {:noreply, ev_flush(socket)}
   def handle_info({:topic_events, _tid, evs}, socket), do: {:noreply, on_events(socket, evs)}
 
+  def handle_info(msg, socket) when elem(msg, 0) in [:folded, :tool_unconfirmed], do: info2(msg, socket)
   # live text arrives coalesced on "live:<nid>" (LiveText); the raw sources ({:stream, nid, ev} on "node:",
   # {:ext_stream, ...} on "stream:<tid>", which a page from before a hot load may still get) are LiveText's.
   def handle_info({:live, nid, :chunk, t}, socket) when is_binary(t), do: {:noreply, if(nid == socket.assigns.nid, do: live_add(socket, t), else: socket)}
@@ -1057,9 +1032,8 @@ defmodule PoliankaWeb.SessionLive do
   def handle_info({:live_tick, nid}, socket), do: {:noreply, if(nid == socket.assigns.nid, do: live_tick(socket), else: socket)}
   # legacy shape without a node id: only this page's own Session.Server sends it
   def handle_info({:stream, %{} = ev}, socket), do: {:noreply, on_stream(socket, ev)}
-  def handle_info({:stream, _nid, %{}}, socket), do: {:noreply, socket}
+  def handle_info({:stream, _nid, %{}} = msg, socket), do: info2(msg, socket)
   def handle_info({:ext_stream, _, _}, socket), do: {:noreply, socket}
-
   # row 68: the session is gone; back to its topic
   def handle_info({:control_done, :delete_session, _nid}, socket) do
     n = socket.assigns[:node] || %{}
@@ -1098,7 +1072,31 @@ defmodule PoliankaWeb.SessionLive do
   def handle_info(:resync, socket), do: {:noreply, if(socket.assigns.node, do: resync(socket), else: socket)}
   def handle_info(_, socket), do: {:noreply, socket}
 
-  @doc false
+  # table-driven asks/cards reload (flag :ets_reads), only when a table they derive from changed
+  defp info2({:folded, _seq, tables, keys}, socket) do
+    on = truthy(g(socket.assigns.node, :is_root)) and Folded.live?(topic_id(socket.assigns.node))
+    wanted = ~w(asks ui_dialogs grill_drafts results ledger_entries inbox_items proposals)
+    {:noreply, if(on and Folded.touches_keys?(tables, keys, wanted), do: load_asks(socket), else: socket)}
+  end
+
+  # live tool rows (I11)
+  defp info2({:stream, nid, %{"ev" => _} = ev}, %{assigns: %{nid: nid}} = socket),
+    do: {:noreply, live_tool(socket, LiveTools.entries(nid, topic_id(socket.assigns.node), ev))}
+
+  defp info2({:stream, _, _}, socket), do: {:noreply, socket}
+
+  # live row not stored 30 s on: shown as unconfirmed, not dropped
+  defp info2({:tool_unconfirmed, cid}, socket),
+    do: {:noreply, live_tool(socket, List.wrap(LiveTools.unconfirmed(socket.assigns[:live_tools], cid)))}
+
+  defp live_tool(socket, []), do: socket
+
+  defp live_tool(socket, rows) do
+    LiveTools.arm_unconfirmed(rows)
+    socket = assign(socket, live_tools: LiveTools.track(socket.assigns[:live_tools], rows))
+    apply_page(socket, {:ok, %{entries: rows, cursor: socket.assigns.cursor}})
+  end
+
   def on_stream(socket, ev) do
     case g(ev, :ev) || g(ev, :kind) do
       "text_delta" -> live_add(socket, to_string(g(ev, :text) || ""))
@@ -1217,7 +1215,7 @@ defmodule PoliankaWeb.SessionLive do
 
     cond do
       mine != [] -> own_refresh(socket, refresh_flags(mine))
-      truthy(g(socket.assigns.node, :is_root)) and Enum.any?(List.wrap(evs), &PoliankaWeb.Read.Timeline.card_event?/1) -> load_asks(socket)
+      card_events?(socket, evs) -> load_asks(socket)
       true -> socket
     end
   end
@@ -1284,7 +1282,7 @@ defmodule PoliankaWeb.SessionLive do
   # untyped events, cards and anything ask/claim/post/result shaped can change the asks and inline cards
   defp asks_event?(e) do
     t = to_string(g(e, :type) || g(e, :kind))
-    t == "" or PoliankaWeb.Read.Timeline.card_event?(e) or String.starts_with?(t, ["ask.", "claim.", "post.", "card.", "result."])
+    t == "" or Timeline.card_event?(e) or String.starts_with?(t, ["ask.", "claim.", "post.", "card.", "result."])
   end
 
   # Lili's rule: "delivered" shows as soon as the session runtime has the message (input.delivered,
@@ -1679,7 +1677,7 @@ defmodule PoliankaWeb.SessionLive do
   @impl true
   # the result carries the nid it was read for: a patch to another session between start and finish must drop it
   def handle_async(:post_cards, {:ok, {nid, cards}}, socket) when is_list(cards) do
-    if nid == socket.assigns.nid, do: {:noreply, merge_cards(socket, cards)}, else: {:noreply, socket}
+    if nid == socket.assigns.nid, do: {:noreply, Cards.merge(socket, cards)}, else: {:noreply, socket}
   end
 
   def handle_async(:post_cards, _, socket), do: {:noreply, socket}

@@ -4,7 +4,8 @@ defmodule Polianka.Application do
 
       Polianka.Supervisor (rest_for_one)
       ├ Registry                      every Session/Topic registers here; a crash restarts what follows
-      ├ Task.Supervisor Polianka.Tasks   git checks and other bounded side work (async_nolink + timeout)
+      ├ Polianka.Aux (one_for_one)       Persist.Latest.Index and Task.Supervisor Polianka.Tasks (git checks, bounded side work):
+      │                                  a crash of either restarts only itself, never the topics and sessions
       ├ Polianka.Jcode.LaunchGate        caps concurrent jcode daemon boots (config :launch_slots, default 16)
       └ Polianka.Roles (one_for_one)  so a core crash never restarts the edge, and back
         ├ Core.Supervisor  (role core)  PubSub, Topics, Web.Supervisor(Endpoint)
@@ -17,6 +18,13 @@ defmodule Polianka.Application do
   are detached (setsid, KillMode=process) and outlive it.
   """
   use Application
+
+  # one_for_one branch: a crash of the index or the task supervisor restarts only itself
+  defp aux_spec do
+    kids = Polianka.Persist.Db.children() ++ [Polianka.Persist.Latest.Index, {Task.Supervisor, name: Polianka.Tasks}]
+    opts = [strategy: :one_for_one, name: Polianka.Aux, max_restarts: 10, max_seconds: 60]
+    %{id: Polianka.Aux, type: :supervisor, start: {Supervisor, :start_link, [kids, opts]}}
+  end
 
   @impl true
   def start(_type, _args) do
@@ -34,8 +42,7 @@ defmodule Polianka.Application do
 
     children = [
       {Registry, keys: :unique, name: Polianka.Registry},
-      Polianka.Persist.Latest.Index,
-      {Task.Supervisor, name: Polianka.Tasks},
+      aux_spec(),
       {DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one},
       {DynamicSupervisor, name: Polianka.Edge.Topics, strategy: :one_for_one},
       Polianka.Jcode.LaunchGate,
@@ -44,7 +51,11 @@ defmodule Polianka.Application do
         type: :supervisor,
         start: {Supervisor, :start_link, [role_children, [strategy: :one_for_one, name: Polianka.Roles, max_restarts: 5, max_seconds: 60]]}
       }
-    ] ++ if(roles != [], do: [Polianka.Telemetry, Polianka.SlowLog, Polianka.Health.Alive], else: []) ++
+    ] ++
+      if(roles != [],
+        do: [Polianka.Telemetry, Polianka.SlowLog, Polianka.ReadTiming, Polianka.Health.Alive, Polianka.Health.Sampler],
+        else: []
+      ) ++
       if("core" in roles, do: [PoliankaWeb.Presence, PoliankaWeb.PageCache, PoliankaWeb.PageWarmer], else: [])
 
     # Telemetry and presence come last: under rest_for_one a poller crash must never restart the roles.

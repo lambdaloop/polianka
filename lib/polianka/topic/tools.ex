@@ -225,10 +225,10 @@ defmodule Polianka.Topic.Tools do
 
     case Polianka.Boundary.ToolArgs.parse_tool_args(frame["args"]) do
       {:ok, args} ->
-        # shadow: the args struct parser counts what it would refuse; the builders still read the map
+        # the hub_send / contact_parent / hub_status builders take their args struct, the rest the map
         case Parse.check(:tool_call, args, &ToolCall.parse(frame["tool"], &1)) do
-          {:error, _} -> if Parse.strict?(:tool_call), do: {:error, "bad #{frame["tool"]} args"}, else: build_tool(frame, args, ctx)
-          {:ok, _} -> build_tool(frame, args, ctx)
+          {:error, _} -> {:error, "bad #{frame["tool"]} args"}
+          {:ok, parsed} -> build_tool(frame, parsed, ctx)
         end
 
       {:error, msg} ->

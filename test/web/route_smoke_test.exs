@@ -64,6 +64,22 @@ defmodule PoliankaWeb.RouteSmokeTest do
     assert length(routes()) >= 80
   end
 
+  @route_pin Path.expand("snapshots/routes.txt", __DIR__)
+  @external_resource @route_pin
+
+  test "the router's route list equals the pinned list (a removed route fails here)" do
+    now = for(r <- Phoenix.Router.routes(PoliankaWeb.Router), do: "#{r.verb |> to_string() |> String.upcase()} #{r.path}") |> Enum.uniq() |> Enum.sort()
+
+    if System.get_env("UPDATE_GOLDEN") in ["1", "true"] do
+      File.mkdir_p!(Path.dirname(@route_pin))
+      File.write!(@route_pin, Enum.join(now, "\n") <> "\n")
+    end
+
+    pinned = @route_pin |> File.read!() |> String.split("\n", trim: true)
+    assert now -- pinned == [], "routes added (UPDATE_GOLDEN=1 to pin): #{inspect(now -- pinned)}"
+    assert pinned -- now == [], "routes removed: #{inspect(pinned -- now)}"
+  end
+
   test "every route answers without a crash", %{params: params} do
     failures =
       for r <- routes(), reduce: [] do

@@ -17,10 +17,14 @@ defmodule Polianka.HotLoad.StateShapeTest do
   # needs a live supervision tree); each was audited by reading init/1 and its callers
   @exceptions %{
     Polianka.Core.Indexes => "owns two ETS tables; state is the table refs (atoms)",
+    Polianka.Topic.Tables => "owns the meta ETS and one table per topic; state is nil",
+    Polianka.ReadTiming => "attaches telemetry, writes <data_dir>/parity; state is a path, sample lists and ints",
     Polianka.Janitor => "daily sweep of var/; state is its option list",
     Polianka.Drill => "weekly restore drill; state is options and a task {pid, ref}",
     Polianka.Growth => "6-hourly size sampling; state is options and a task struct",
     Polianka.Compaction => "periodic compaction tick; state is options and a task struct, started by start_child on deploy",
+    Polianka.Topic.Cell.Idle => "idle watcher; state is a small map of counters, read-only",
+    Polianka.Health.Sampler => "read-only sampler; state is an options keyword list and a map of names to ms",
     Polianka.Health.Alive => "writes <data_dir>/last_alive; state is a path and an interval",
     Polianka.Edge.Runtime => "opens runtime.db, starts the edge tree; state :o holds only atoms/MFA (audited)",
     Polianka.Session.Server => "gen_statem with ports/budget registry; Data holds no funs (audited)",
@@ -41,6 +45,7 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Egress.Listener => "listens on a unix socket; default on_event is external (asserted below)",
     Polianka.EventStore => "owns core.db; state holds no funs",
     Polianka.Persist.Latest.Index => "named registry of writer pids; state is %{file => {writer, owner}}, pids only",
+    Polianka.Persist.Db => "owns edge_state.db; state is the sqlite handle, a pending map of binaries, a timer ref and table names, no funs",
     Polianka.EventStore.ReadPool => "spawns sqlite reader processes",
     Worker => "Polianka.EventStore.ReadPool.Worker (nested defmodule Worker): sqlite reader, no funs",
     Polianka.BuildSlots.TestCache => "opens a named dets table",

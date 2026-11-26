@@ -124,9 +124,9 @@ defmodule Polianka.Blobs.Gc do
   defp trash(dir, %{sha: s, bytes: n}, now, opts) do
     td = trash_dir(opts)
     File.mkdir_p!(td)
-    File.write!(Path.join(td, s <> ".json"), JSON.encode!(%{trashed_at: now, bytes: n}))
+    Polianka.Persist.write_plain!(Path.join(td, s <> ".json"), JSON.encode!(%{trashed_at: now, bytes: n}))
 
-    case File.rename(Blobs.path(dir, s), Path.join(td, s)) do
+    case Polianka.Persist.rename(Blobs.path(dir, s), Path.join(td, s)) do
       :ok -> drop_caches(dir, s); [s]
       _ -> File.rm(Path.join(td, s <> ".json")); []
     end
@@ -156,7 +156,7 @@ defmodule Polianka.Blobs.Gc do
     for s <- shas, File.regular?(Path.join(td, s)) do
       dst = Blobs.path(dir, s)
       File.mkdir_p!(Path.dirname(dst))
-      if File.exists?(dst), do: File.rm!(Path.join(td, s)), else: File.rename!(Path.join(td, s), dst)
+      if File.exists?(dst), do: File.rm!(Path.join(td, s)), else: Polianka.Persist.rename!(Path.join(td, s), dst)
       File.rm(Path.join(td, s <> ".json"))
       s
     end
@@ -204,9 +204,7 @@ defmodule Polianka.Blobs.Gc do
   defp write_pins(set, opts) do
     f = pins_file(opts)
     File.mkdir_p!(Path.dirname(f))
-    tmp = f <> ".tmp"
-    File.write!(tmp, JSON.encode!(Enum.sort(set)))
-    File.rename!(tmp, f)
+    Polianka.Persist.write_file!(f, JSON.encode!(Enum.sort(set)))
     set
   end
 end

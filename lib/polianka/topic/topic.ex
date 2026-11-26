@@ -1,6 +1,6 @@
 defmodule Polianka.Topic do
   @moduledoc """
-  Public API of a topic (spec §3.2, §6.1, docs/phase1.md L1c). One `Topic.Supervisor` per topic under
+  Public API of a topic (spec §3.2, §6.1, docs/phase1.md L1c). One `Topic.Cell` per topic under
   `Polianka.Topics` (DynamicSupervisor) runs the topic's single writer, `Topic.Server`.
 
   Every call has an explicit timeout and returns `{:error, :timeout}` (never exits the caller) or
@@ -92,15 +92,31 @@ defmodule Polianka.Topic do
         if errored?(topic) and not Keyword.get(opts, :force, false) do
           {:error, :errored}
         else
-          spec = {Polianka.Topic.Supervisor, Keyword.put(opts, :topic, topic)}
+          spec = {Polianka.Topic.Cell, Keyword.put(opts, :topic, topic)}
 
-          case DynamicSupervisor.start_child(Polianka.Topics, spec) do
-            {:ok, _sup} -> wait_registered(topic, 50)
-            {:error, {:already_started, _}} -> wait_registered(topic, 50)
-            {:error, {:shutdown, {:failed_to_start_child, _, {:already_started, pid}}}} -> {:ok, pid}
-            {:error, e} -> {:error, e}
-          end
+          start_cell(topic, spec, 50)
         end
+    end
+  end
+
+  defp start_cell(topic, spec, tries) do
+    case DynamicSupervisor.start_child(Polianka.Topics, spec) do
+      {:ok, _sup} ->
+        wait_registered(topic, 50)
+
+      {:error, {:already_started, _}} ->
+        wait_registered(topic, 50)
+
+      # an old cell of this topic is still ending (its queue named the conflict): try again once it is gone
+      {:error, {:shutdown, {:failed_to_start_child, _, {:already_started, _}}}} when tries > 0 ->
+        Process.sleep(10)
+        if pid = whereis(topic), do: {:ok, pid}, else: start_cell(topic, spec, tries - 1)
+
+      {:error, {:shutdown, {:failed_to_start_child, _, {:already_started, _}}}} ->
+        wait_registered(topic, 0)
+
+      {:error, e} ->
+        {:error, e}
     end
   end
 
@@ -174,6 +190,13 @@ defmodule Polianka.Topic do
 
   # read straight from the topic's ETS read cache (Server.cache_init); GenServer.call when missing/cold
   defp cached(topic, key, msg, timeout) do
+    case Polianka.Topic.TableSync.read(topic, msg) do
+      :miss -> cached_process(topic, key, msg, timeout)
+      {:ok, _} = hit -> hit
+    end
+  end
+
+  defp cached_process(topic, key, msg, timeout) do
     with [{_, tab}] <- Registry.lookup(Polianka.Registry, {:topic_ets, topic}),
          [{_, v}] <- (try do :ets.lookup(tab, key) rescue ArgumentError -> [] end) do
       {:ok, v}
