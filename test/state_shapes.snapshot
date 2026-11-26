@@ -9,7 +9,7 @@ Polianka.Edge.SessionTable vsn=1 fields=-
 Polianka.Edge.TopicEdge vsn=2 fields=-
 Polianka.EdgeLink.Client vsn=1 fields=-
 Polianka.EdgeLink.Core vsn=2 fields=-
-Polianka.EdgeLink.Local vsn=1 fields=-
+Polianka.EdgeLink.Local vsn=2 fields=cmds,edge,handler,loaded,q,run,since,vsn
 Polianka.Egress.Conn vsn=2 fields=-
 Polianka.Egress.Listener vsn=2 fields=-
 Polianka.Egress.Policy vsn=2 fields=allow_private,entries,grants,mode,port

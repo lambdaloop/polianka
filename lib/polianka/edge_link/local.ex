@@ -20,9 +20,15 @@ defmodule Polianka.EdgeLink.Local do
   alias Polianka.{Blobs, EventStore, Topic}
   alias Polianka.EdgeLink.{CmdLog, Core}
 
-  @vsn 1
+  @vsn 2
   @max_cmds 16
   @kind "cmd_applied"
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:edge]
+    defstruct vsn: 2, edge: nil, handler: nil, cmds: %{}, loaded: false, q: [], run: %{}, since: 0
+  end
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
@@ -44,9 +50,9 @@ defmodule Polianka.EdgeLink.Local do
 
   @impl true
   def init(opts) do
-    st = %{
-      vsn: @vsn, edge: Keyword.get(opts, :edge) || Polianka.Jcode.Daemon.edge_id(), handler: opts[:command_handler],
-      cmds: %{}, loaded: false, q: [], run: %{}, since: System.os_time(:millisecond)
+    st = %State{
+      edge: Keyword.get(opts, :edge) || Polianka.Jcode.Daemon.edge_id(), handler: opts[:command_handler],
+      since: System.os_time(:millisecond)
     }
 
     {:ok, st, {:continue, :load}}
@@ -118,7 +124,9 @@ defmodule Polianka.EdgeLink.Local do
   def handle_info(_, st), do: {:noreply, st}
 
   @impl true
-  def code_change(_old, st, _extra) when is_map(st), do: {:ok, Map.put(st, :vsn, @vsn)}
+  # v1 was the same state as a plain map
+  def code_change(_old, %State{} = st, _extra), do: {:ok, %{st | vsn: @vsn}}
+  def code_change(_old, %{} = st, _extra), do: {:ok, struct(State, Map.put(st, :vsn, @vsn))}
 
   # ---------------------------------------------------------------- commands
 
