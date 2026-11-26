@@ -210,14 +210,23 @@ defmodule Polianka.Contract.DeliveryHubTest do
 
   test "C8 hub_send from a child to the manager reaches the root queue once", %{h: h} do
     assert call(h, 1, "hub_spawn", %{"task" => "x", "name" => "kid"}, @root)["ok"]
-    assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
+    assert %{"op" => "spawn"} = pushed_cmd("spawn")
     kid = "s_" <> String.downcase(req(1))
     assert call(h, 2, "hub_send", %{"to" => "manager", "text" => "hi boss"}, kid)["ok"]
-    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"type" => "steer", "message" => m}}}}
+    assert %{"session" => @root, "rpc" => %{"type" => "steer", "message" => m}} = pushed_cmd("rpc")
     assert m =~ "hi boss"
     # a resent tool call (same request id) is not queued twice, and nothing else arrives
     assert call(h, 2, "hub_send", %{"to" => "manager", "text" => "hi boss"}, kid)["ok"]
-    refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 200
+    refute_receive {:pushed, %{"items" => [%{"cmd" => %{"op" => "rpc"}} | _]}}, 200
+  end
+
+  # commands reach the edge as one `cmds` frame
+  defp pushed_cmd(op) do
+    assert_receive {:pushed, %{"t" => "cmds", "items" => items}}, 2000
+    case Enum.find(items, &(&1["cmd"]["op"] == op)) do
+      nil -> pushed_cmd(op)
+      i -> i["cmd"]
+    end
   end
 
   test "C9 a watch wake reaches its owner once" do

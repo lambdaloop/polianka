@@ -1,7 +1,7 @@
 defmodule Polianka.Commands.Migrate do
   @moduledoc """
   Plan for moving unfinished `hub_command` and `edge_cmd` rows into the command log: each row that is not
-  finished becomes one `command.created` event (id = `"mig-" <> cmd id`, so a rerun is idempotent).
+  finished becomes one `command.created` event (event id fixed by the command id, so a rerun is idempotent).
   Pure: `plan/1` takes `{kind, id, topic, data}` rows and returns the events and a count of skipped rows.
   """
 
@@ -22,8 +22,9 @@ defmodule Polianka.Commands.Migrate do
       "payload" => %{"cmd_id" => id, "op" => d["op"], "target" => d["node"], "actor" => d["actor"], "via" => d["via"], "cmd" => d}}
   end
 
-  defp event(_edge_cmd, id, topic, d) do
-    %{"id" => "mig-" <> id, "topic" => topic, "type" => "command.created", "node" => nil,
-      "payload" => %{"cmd_id" => id, "op" => d["op"] || get_in(d, ["cmd", "op"]), "target" => nil, "actor" => nil, "via" => "edge", "cmd" => d}}
+  # an edge command goes to the hidden command topic of its edge, in the record shape CmdLog folds
+  defp event(_edge_cmd, id, _topic, d) do
+    rec = Map.merge(%{"id" => id, "status" => "pending"}, d)
+    Map.put(Polianka.EdgeLink.CmdLog.created(rec), "topic", Polianka.EdgeLink.CmdLog.topic(rec["edge"]))
   end
 end

@@ -3,7 +3,7 @@ defmodule Polianka.Commands.Retry do
   Retry policy of the command log (step 06): which errors are transient, how long to wait, when a command is dead or expired.
   Pure functions, no process.
   """
-  @transient ~w(noproc not_running closed timeout disconnected busy)
+  @transient ~w(noproc not_running closed timeout disconnected busy errored)
   @max_attempts 5
   @base_ms 100
   @cap_ms 5_000
@@ -26,9 +26,9 @@ defmodule Polianka.Commands.Retry do
   def deadline_ms(op), do: if(to_string(op) in @message_ops, do: @message_deadline_ms, else: @control_deadline_ms)
 
   @doc "What to do after a failed attempt: `:retry` (with wait), `:dead` or `:expired`."
-  def decide(err, attempts, age_ms, op) do
+  def decide(err, attempts, age_ms, op, deadline \\ nil) do
     cond do
-      age_ms >= deadline_ms(op) -> :expired
+      age_ms >= (deadline || deadline_ms(op)) -> :expired
       not transient?(err) -> :dead
       attempts >= @max_attempts -> :dead
       true -> {:retry, backoff_ms(attempts)}
