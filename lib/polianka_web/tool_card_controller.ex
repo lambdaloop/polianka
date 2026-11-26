@@ -47,7 +47,13 @@ defmodule PoliankaWeb.ToolCardController do
   defp args_of(_), do: %{}
 
   @doc false
-  def card("hub_spawn", nid, a, out, res) do
+  def card("hub_spawn", nid, a, out, res), do: spawn_card(nid, a, out, res)
+
+  def card(name, nid, a, out, res) when name in ["hub_send", "contact_parent"], do: send_card(name, nid, a, out, res)
+
+  def card("hub_action", nid, a, out, res), do: action_card(nid, a, out, res)
+
+  defp spawn_card(nid, a, out, res) do
     tid = topic(nid)
     sess = spawned(tid, a, out)
     ask = sess && start_ask(tid, sess["id"])
@@ -68,7 +74,7 @@ defmodule PoliankaWeb.ToolCardController do
     end
   end
 
-  def card(name, nid, a, out, res) when name in ["hub_send", "contact_parent"] do
+  defp send_card(name, nid, a, out, res) do
     tid = topic(nid)
     to = if name == "contact_parent", do: parent_of(tid, nid), else: target(tid, nid, a["to"])
 
@@ -87,7 +93,7 @@ defmodule PoliankaWeb.ToolCardController do
     )
   end
 
-  def card("hub_action", nid, a, out, res) do
+  defp action_card(nid, a, out, res) do
     tid = topic(nid)
 
     run =

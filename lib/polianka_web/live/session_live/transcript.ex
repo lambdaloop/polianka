@@ -146,13 +146,16 @@ defmodule PoliankaWeb.SessionLive.Transcript do
       Enum.reduce(entries, known, fn e, acc ->
         if kind.(e) == "tool_call" and cid.(e), do: Map.put(acc, cid.(e), e), else: acc
       end)
-
-    calls =
-      if map_size(calls) > 400,
-        do: Map.new(Enum.take(Enum.sort_by(calls, fn {_, e} -> g(e, :ord) || 0 end, :desc), 200)),
-        else: calls
+      |> cap_calls()
 
     {paired, assign(socket, calls: calls)}
+  end
+
+  # the call memory keeps the newest 200 once it passes 400
+  defp cap_calls(calls) do
+    if map_size(calls) > 400,
+      do: Map.new(Enum.take(Enum.sort_by(calls, fn {_, e} -> g(e, :ord) || 0 end, :desc), 200)),
+      else: calls
   end
 
   # snapshot asks; a root page needs the topic-wide ask table (Timeline.load), so it reads it here

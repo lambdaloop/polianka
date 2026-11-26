@@ -247,38 +247,14 @@ defmodule PoliankaWeb.Read.Timeline do
   session and ✔ lines of its children (asks keep their own box there).
   """
   def cards(nid, tid, root?, read \\ &Data.read/2) do
-    tab = fn t ->
-      case is_binary(tid) && read.(:table, [tid, t]) do
-        {:ok, l} when is_list(l) -> l
-        _ -> []
-      end
-    end
-
+    tab = fn t -> table_rows(read, tid, t) end
     sessions = tab.("sessions")
     names = Map.new(sessions, &{to_string(g(&1, :id)), to_string(g(&1, :name) || g(&1, :title) || g(&1, :id))})
     from = fn id -> id && names[to_string(id)] end
     # a session's own turn reports (the manager chat already has them as polianka.report entries)
-    reports =
-      if root?,
-        do: [],
-        else:
-          (case read.(:reported, [nid]) do
-             {:ok, l} when is_list(l) -> l
-             _ -> []
-           end)
-
+    reports = if root?, do: [], else: own_reports(read, nid)
     posts = if reports == [] or root?, do: [], else: tab.("posts") ++ tab.("results")
-
-    # the manager chat shows every session's claims, notes and key results at their time; a session's own
-    # page shows each of its posts and results as a card at its time
-    items =
-      if root?,
-        do:
-          PoliankaWeb.ReportLive.Model.chat_items(tab.("posts"), tab.("results"), tab.("attachments"),
-            all: true,
-            notes: true
-          ),
-        else: PoliankaWeb.ReportLive.Model.chat_items(tab.("posts"), tab.("results"), tab.("attachments"), only: nid)
+    items = chat_items(tab, nid, root?)
 
     build_cards(
       nid,
@@ -295,6 +271,30 @@ defmodule PoliankaWeb.Read.Timeline do
     )
   end
 
+  defp table_rows(read, tid, table) do
+    case is_binary(tid) && read.(:table, [tid, table]) do
+      {:ok, l} when is_list(l) -> l
+      _ -> []
+    end
+  end
+
+  defp own_reports(read, nid) do
+    case read.(:reported, [nid]) do
+      {:ok, l} when is_list(l) -> l
+      _ -> []
+    end
+  end
+
+  # the manager chat shows every session's claims, notes and key results at their time; a session's own
+  # page shows each of its posts and results as a card at its time
+  defp chat_items(tab, _nid, true) do
+    PoliankaWeb.ReportLive.Model.chat_items(tab.("posts"), tab.("results"), tab.("attachments"), all: true, notes: true)
+  end
+
+  defp chat_items(tab, nid, _root?) do
+    PoliankaWeb.ReportLive.Model.chat_items(tab.("posts"), tab.("results"), tab.("attachments"), only: nid)
+  end
+
   @doc false
   def build_cards(nid, root?, %{asks: asks, grants: grants, sessions: sessions} = src, from) do
     archived = for s <- sessions, g(s, :archived_at) not in [nil, ""], into: MapSet.new(), do: to_string(g(s, :id))
@@ -308,43 +308,50 @@ defmodule PoliankaWeb.Read.Timeline do
       end
 
     grant_cards = Enum.flat_map(grants, &grant_cards(&1, nid, root?, from))
-
-    done_cards =
-      for s <- sessions,
-          sid = to_string(g(s, :id)),
-          sid != nid,
-          g(s, :completed_at) not in [nil, ""],
-          not MapSet.member?(archived, sid),
-          root? or to_string(g(s, :parent)) == nid do
-        card(:done, sid, g(s, :completed_at), s, from.(sid))
-      end
+    done_cards = done_cards(sessions, nid, root?, archived, from)
 
     report_cards =
       for r <- report_rows(nid, src[:reports] || [], src[:posts] || []) do
         card(:report, "#{g(r, :at)}", g(r, :at), r, from.(nid))
       end
 
-    item_cards =
-      for it <- src[:items] || [], src = to_string(it[:node] || ""), not MapSet.member?(archived, src) do
-        cond do
-          it[:upd] -> card(:update, it.id, it.at, it, from.(src))
-          note?(it) -> card(:note, it.id, it.at, it, from.(src))
-          true -> card(:item, it.id, it.at, Map.put(it, :full, not root?), from.(src))
-        end
-      end
+    items = src[:items] || []
 
-    change_cards =
-      for it <- src[:items] || [],
-          src = to_string(it[:node] || ""),
-          not MapSet.member?(archived, src),
-          row = claim_change(it) do
-        card(:note, "#{it.id}-v#{row.v}", row.at, row, from.(src))
-      end
-
-    (ask_cards ++ grant_cards ++ done_cards ++ report_cards ++ item_cards ++ change_cards)
+    (ask_cards ++ grant_cards ++ done_cards ++ report_cards ++ item_cards(items, root?, archived, from))
+    |> Enum.concat(change_cards(items, archived, from))
     |> Enum.reject(&(&1.ts in [nil, ""]))
     |> Enum.sort_by(&tkey(&1.ts))
     |> collapse_updates()
+  end
+
+  defp done_cards(sessions, nid, root?, archived, from) do
+    for s <- sessions,
+        sid = to_string(g(s, :id)),
+        sid != nid,
+        g(s, :completed_at) not in [nil, ""],
+        not MapSet.member?(archived, sid),
+        root? or to_string(g(s, :parent)) == nid do
+      card(:done, sid, g(s, :completed_at), s, from.(sid))
+    end
+  end
+
+  defp item_cards(items, root?, archived, from) do
+    for it <- items, src = to_string(it[:node] || ""), not MapSet.member?(archived, src) do
+      cond do
+        it[:upd] -> card(:update, it.id, it.at, it, from.(src))
+        note?(it) -> card(:note, it.id, it.at, it, from.(src))
+        true -> card(:item, it.id, it.at, Map.put(it, :full, not root?), from.(src))
+      end
+    end
+  end
+
+  defp change_cards(items, archived, from) do
+    for it <- items,
+        src = to_string(it[:node] || ""),
+        not MapSet.member?(archived, src),
+        row = claim_change(it) do
+      card(:note, "#{it.id}-v#{row.v}", row.at, row, from.(src))
+    end
   end
 
   defp grant_cards(gr, nid, root?, from) do
