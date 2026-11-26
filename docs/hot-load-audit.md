@@ -27,10 +27,10 @@ neither checked nor listed as an exception.
 | `Polianka.Admission` | none | map | OK (tested) |
 | `Polianka.Broker` | defaults for deliver/grants/create_grant/emit were `fn`; prod `Glue.broker_opts` external | map | **fixed**: defaults `&Broker.ok2/2`, `&Broker.none1/1` (tested both) |
 | `Polianka.BuildSlots.Pool` | none | map, `@vsn`, code_change | OK (tested) |
-| `Polianka.BuildSlots.TestCache` | none | map | OK (named dets, not run) |
+| `Polianka.BuildSlots.TestCache` | none | `State` struct (`table`), `@vsn 1`, code_change from the plain `%{}` | OK (named dets, not run; code_change tested) |
 | `Polianka.Core.LinkListener` | none (acceptor is a spawned process) | map | OK (not run: TCP + named ETS) |
 | `Polianka.Core.Indexes` | none | map of table names | OK (not run: named ETS) |
-| `Polianka.Topic.Tables` | none | `nil` (owns the meta ETS and one ordered_set per topic, rows are plain maps) | OK (not run: named ETS). Not in the tree on a hot-loaded node: `Tables.ensure/1` starts it once with `Supervisor.start_child` |
+| `Polianka.Topic.Tables` | none | `State` struct (`meta`), `@vsn 1`, code_change from the `nil` state (owns the meta ETS and one ordered_set per topic, rows are plain maps) | OK (not run: named ETS, code_change tested). Not in the tree on a hot-loaded node: `Tables.ensure/1` starts it once with `Supervisor.start_child` |
 | `Polianka.ReadTiming` | none | map (file path, sample lists, ints) | OK (not run: telemetry handlers). Starts at the next restart (new app child) |
 | `Polianka.Edge.Link` | none | map | OK (not run: TCP) |
 | `Polianka.Edge.Runtime` | no process any more (step 10): a facade over `Edge.Node`; `handler/0` is `&handle/1` external. Note `handler(server)` for a non-default server returns a closure (tests only) | none | OK |
@@ -52,7 +52,7 @@ neither checked nor listed as an exception.
 | `Polianka.Jcode.Conn` | none | map, vsn 2 | OK |
 | `Polianka.Jcode.LaunchGate` | none | map: slots, running pids/monitors, queue of `{mon, from}` | OK (not run: named singleton, tested in `test/jcode/launch_gate_test.exs`) |
 | `Polianka.Jobs` | defaults for `:emit` / `:now` were `fn` | map | **fixed**: `&Jobs.noop_emit/4`, `&Jobs.now_ms/0` (tested) |
-| `Polianka.Persist.Latest.Index` | none | map of file to `{writer, owner}` pids | OK (tested: `test/persist/latest_test.exs`) |
+| `Polianka.Persist.Latest.Index` | none | `State` struct (`files`: file to `{writer, owner}` pids), `@vsn 1`, code_change wraps the old bare map | OK (tested: `test/persist/latest_test.exs`, code_change in the upgrade tests) |
 | `Polianka.Persist.Db` | `@vsn 1` | map `%{db, pending, timer, tables}` | OK (new module, no old state; `test/persist/db_test.exs`) |
 | `Polianka.Keeper` | spec start is MFA | struct, code_change was identity | **fixed**: code_change rebuilds the struct (tested) |
 | `Polianka.Root.DevRepo` | none | map | OK (tested) |
@@ -85,9 +85,9 @@ neither checked nor listed as an exception.
 | `Polianka.Worktrees.Repo` | queued serial jobs are closures in `:serial` | map | **exception**: entries live for one git op (seconds); a badfun needs two loads of `Repo` while a job is queued. Convert to MFA if `Repo` is hot-loaded often |
 | `Polianka.Harness.Jcode.Acks` / `Polianka.Jcode.Ping` | none (pure functions over the Session.Server map; keys `:harness_branch`, `:harness_granted`, `:jcode_seq`, `:daemon_epoch` are added dynamically, `Process.send_after` timers carry plain tuples) | none of their own | OK. No `@vsn` bump: no struct field added; new keys are re-read on the next connect |
 | `PoliankaWeb.Presence` | default `:ping` is `&ping/1` (local capture of a defp) | map | **glue**: `var/hlsafe-glue.diff` makes it `&__MODULE__.ping/1` |
-| `PoliankaWeb.SessionLive.LiveText` | none | map | OK |
-| `PoliankaWeb.PageCache` | none (`Task.start` closures run once); named ETS `@cache` | map (`vsn`, `dirty`) | OK (not run: ETS table and PubSub) |
-| `PoliankaWeb.PageWarmer` | none in state; warm-up work runs in `Task.Supervisor` children | map (`ov_task` pid) | OK (not run: starts warm-up on init) |
+| `PoliankaWeb.SessionLive.LiveText` | none | `State` struct (`watchers`, `subs`, `buf`, `timer`), `@vsn 1`, code_change from the plain map | OK (code_change tested) |
+| `PoliankaWeb.PageCache` | none (`Task.start` closures run once); named ETS `@cache` | `State` struct (`vsn`, `dirty`), `@vsn 1`, code_change from the plain map | OK (not run: ETS table and PubSub; code_change tested) |
+| `PoliankaWeb.PageWarmer` | none in state; warm-up work runs in `Task.Supervisor` children | `State` struct (`ov_task` pid), `@vsn 1`, code_change from the plain map | OK (not run: starts warm-up on init; code_change tested) |
 
 ## Rules for new code
 

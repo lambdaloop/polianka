@@ -15,6 +15,14 @@ defmodule Polianka.Topic.Tables do
   """
   use GenServer
 
+  # vsn 1: the state is a struct (before this module had no @vsn and a nil state)
+  @vsn 1
+
+  defmodule State do
+    @moduledoc false
+    defstruct meta: :polianka_topic_tables
+  end
+
   @meta :polianka_topic_tables
   @slim_drop ~w(effective_access access sandbox prompt)
   @slim_tables ["sessions"]
@@ -34,8 +42,11 @@ defmodule Polianka.Topic.Tables do
   @impl true
   def init(_) do
     if :ets.whereis(@meta) == :undefined, do: :ets.new(@meta, [:named_table, :public, :set, read_concurrency: true])
-    {:ok, nil}
+    {:ok, %State{}}
   end
+
+  @impl true
+  def code_change(_old, st, _extra), do: {:ok, if(is_struct(st, State), do: st, else: %State{})}
 
   @doc """
   Monitor the owner. The tables are the topics' projections and die with it, so a Topic.Server that watches
