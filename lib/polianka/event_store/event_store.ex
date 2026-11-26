@@ -53,12 +53,11 @@ defmodule Polianka.EventStore do
   """
   use GenServer
   @behaviour Polianka.EventStore.Behaviour
-  require Logger
   alias Exqlite.Sqlite3
-  alias Polianka.EventStore.{Sql, Reader, Segments, Backup, Disk, ReadPool, Insert, Compact, Reencode}
+  alias Polianka.EventStore.{Sql, Reader, Segments, Backup, Disk, ReadPool, Insert, Open, Commit, Ticks, Bounded}
 
   @cap 500
-  @heartbeat_ms 5_000
+
   # ---------------------------------------------------------------- API
 
   def child_spec(opts) do
@@ -339,109 +338,31 @@ defmodule Polianka.EventStore do
 
   @vsn 2
 
+  @doc false
+  def vsn, do: @vsn
+
   # v2: the `ins` statement has the enc column, so a v1 process re-prepares it (Insert.upgrade/1)
   @impl true
   def code_change(_old, st, _extra) when is_map(st), do: {:ok, st |> Insert.upgrade() |> Map.put(:vsn, @vsn)}
 
-  defp stale_ms(opts), do: opts[:stale_ms] || Polianka.Config.get(:store_stale_ms)
-
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
-    path = Path.expand(Keyword.fetch!(opts, :path))
-    dir = Path.dirname(path)
-    File.mkdir_p!(dir)
-    bdir = opts[:backup_dir] || dir
-
-    st = %{
-      vsn: @vsn,
-      name: opts[:name] || self(),
-      path: path,
-      dir: dir,
-      segments_dir: opts[:segments_dir] || Path.join(bdir, "segments"),
-      backups_dir: opts[:backups_dir] || Path.join(bdir, "backups"),
-      blobs_dir: opts[:blobs_dir] || Path.join(dir, "blobs"),
-      stale_ms: stale_ms(opts),
-      heartbeat_ms: opts[:heartbeat_ms] || @heartbeat_ms,
-      segment_ms: Keyword.get(opts, :segment_ms, 60_000),
-      disk_ms: Keyword.get(opts, :disk_ms, 60_000),
-      backup_hour: Keyword.get(opts, :backup_hour, 3),
-      backup_hours: Keyword.get(opts, :backup_hours),
-      starting: Keyword.get(opts, :starting, :wait),
-      boot: Base.encode16(:crypto.strong_rand_bytes(6), case: :lower),
-      host: host(),
-      phase: :starting,
-      deadline: now_ms() + Keyword.get(opts, :lock_wait, 120_000),
-      last_msg: nil,
-      pending: [],
-      fenced: false,
-      db: nil,
-      stmts: %{},
-      queue: [],
-      qn: 0,
-      flush: false,
-      seqs: %{},
-      mode: :ok,
-      disk: :ok,
-      free_pct: nil,
-      disk_task: nil,
-      df: opts[:df] || (&Disk.free/1),
-      seg: %{last: 0, task: nil, waiters: []},
-      backup: nil,
-      backup_day: nil,
-      backup_retry: 0,
-      pool: nil,
-      pool_size: Keyword.get(opts, :read_pool, 4)
-    }
-
-    put_term(st, :banner, nil)
-    put_term(st, :disk, :ok)
-    put_term(st, :pool, nil)
-
-    Polianka.BackupStatus.configure(st.name, %{
-      dir: opts[:backup_dir] || Polianka.Config.get(:backup_dir) || Path.dirname(st.backups_dir),
-      backups_dir: st.backups_dir,
-      segments_dir: st.segments_dir,
-      backup_hours: backup_hours(st)
-    })
-
-    {:ok, st, {:continue, :open}}
+    {:ok, Open.init_state(opts), {:continue, :open}}
   end
 
   @impl true
   def handle_continue(:open, st), do: open_step(st)
 
   defp open_step(st) do
-    case try_open(st) do
-      {:ok, st} ->
-        ready(st)
-
-      {:retry, msg, db} ->
-        if db, do: Sqlite3.close(db)
-        if msg != st.last_msg, do: Logger.warning("event store #{st.path}: #{msg}; retrying")
-
-        if now_ms() >= st.deadline do
-          Logger.error("event store #{st.path}: #{msg}; giving up")
-          why = {:locked, msg}
-          Enum.each(st.pending, fn {_, from} -> GenServer.reply(from, {:error, why}) end)
-          {:stop, why, %{st | pending: []}}
-        else
-          Process.send_after(self(), :open_retry, min(Polianka.Config.get(:store_open_retry_ms), max(st.deadline - now_ms(), 0)))
-          {:noreply, %{st | last_msg: msg}}
-        end
+    case Open.step(st) do
+      {:ready, st} -> replay_pending(st)
+      other -> other
     end
   end
 
-  defp ready(st) do
-    {:ok, last} = Sql.one(st.db, "SELECT v FROM meta WHERE k = 'segment_last_rowid'")
-    st = %{st | phase: :ready, seg: %{st.seg | last: String.to_integer(last || "0")}}
-    st = start_pool(st)
-    Process.send_after(self(), :heartbeat, st.heartbeat_ms)
-    if is_integer(st.segment_ms), do: Process.send_after(self(), :segment, st.segment_ms)
-    if is_integer(st.disk_ms), do: send(self(), :disk)
-    if backup_hours(st) != [], do: Process.send_after(self(), :backup_tick, 60_000)
-
-    # Replay calls that arrived while opening, in arrival order.
+  # Replay calls that arrived while opening, in arrival order.
+  defp replay_pending(st) do
     Enum.reduce(Enum.reverse(st.pending), {:noreply, %{st | pending: []}}, fn {msg, from}, {:noreply, st} ->
       case handle_call(msg, from, st) do
         {:reply, r, st} -> GenServer.reply(from, r); {:noreply, st}
@@ -450,150 +371,35 @@ defmodule Polianka.EventStore do
     end)
   end
 
-  # Read connections (ReadPool) share this process's unix-excl lock and heap
-  # wal-index; none when `read_pool: 0` (reads then run on the writer).
-  defp start_pool(%{pool_size: n} = st) when is_integer(n) and n > 0 do
-    {:ok, pid} = ReadPool.start_link(path: st.path, size: n)
-    put_term(st, :pool, pid)
-    %{st | pool: pid}
-  end
-
-  defp start_pool(st), do: st
-
-  defp stop_pool(st) do
-    case Map.get(st, :pool) do
-      pid when is_pid(pid) ->
-        put_term(st, :pool, nil)
-        Process.unlink(pid)
-        ref = Process.monitor(pid)
-        Process.exit(pid, :shutdown)
-        receive do
-          {:DOWN, ^ref, _, _, _} -> :ok
-        after
-          5_000 -> Process.exit(pid, :kill)
-        end
-        %{st | pool: nil}
-
-      _ ->
-        st
-    end
-  end
-
-  # unix-excl VFS (docs/read-pool.md): one exclusive POSIX lock per OS process (other
-  # processes, e.g. an outside sqlite3, get SQLITE_BUSY as before) and an in-heap
-  # wal-index, so no -shm file on NFS. Normal locking mode lets the read pool's
-  # connections in this process read committed snapshots while we write.
-  defp try_open(st) do
-    {:ok, db} = Sqlite3.open(ReadPool.uri(st.path))
-    Sqlite3.set_busy_timeout(db, 0)
-
-    with :ok <- Sqlite3.execute(db, "PRAGMA locking_mode=NORMAL"),
-         {:ok, "wal"} <- Sql.one(db, "PRAGMA journal_mode=WAL"),
-         :ok <- Sqlite3.execute(db, "PRAGMA synchronous=FULL"),
-         :ok <- Sqlite3.execute(db, "BEGIN IMMEDIATE") do
-      Enum.each(Sql.schema(), &Sql.exec!(db, &1))
-      Sql.migrate!(db)
-      {:ok, lease} = Sql.all(db, "SELECT host, os_pid, boot, since, heartbeat_ms FROM lease")
-
-      case lease do
-        [[h, p, b, since, hb]] when b != st.boot ->
-          case takeover?(st, h, p, hb) do
-            {true, why} ->
-              if hb > 0, do: Logger.warning("event store #{st.path}: taking over lease of #{h} pid #{p} (#{why})")
-              take_lease(st, db)
-
-            false ->
-              Sqlite3.execute(db, "ROLLBACK")
-              {:retry, "store leased by #{h} pid #{p} since #{since} (heartbeat #{div(now_ms() - hb, 1000)} s ago)", db}
-          end
-
-        _ ->
-          take_lease(st, db)
-      end
-    else
-      {:ok, other} -> {:retry, "journal_mode is #{inspect(other)}", db}
-      {:error, e} -> {:retry, "store locked by #{lease_file_holder(st)} (#{e})", db}
-    end
-  end
-
-  # We already hold the SQLite lock here, so a live holder in another OS process is
-  # not writing (a holder in this VM shares our process lock: the lease decides); the lease decides whether it may come back.
-  defp takeover?(st, h, p, hb) do
-    owner = :global.whereis_name({__MODULE__, st.path})
-
-    cond do
-      # another live store in this BEAM owns the file: never take it, whatever SQLite let through
-      is_pid(owner) and owner != self() and Process.alive?(owner) ->
-        Logger.warning("event store #{st.path}: SQLite lock granted while #{inspect(owner)} in this VM owns the store; refusing")
-        false
-      hb == 0 -> {true, "clean shutdown"}
-      now_ms() - hb >= st.stale_ms -> {true, "stale"}
-      h == st.host and p == os_pid() -> {true, "earlier incarnation in this OS process"}
-      h == st.host and not pid_alive?(p) -> {true, "holder pid is dead on this host"}
-      true -> false
-    end
-  end
-
-  @doc false
-  def pid_alive?(pid) do
-    cond do
-      File.dir?("/proc/self") -> File.dir?("/proc/#{pid}")
-      true -> match?({_, 0}, System.cmd("kill", ["-0", to_string(pid)], stderr_to_stdout: true))
-    end
-  end
-
-  defp take_lease(st, db) do
-    since = now_iso()
-    Sql.exec!(db, "DELETE FROM lease")
-
-    {:ok, s} = Sqlite3.prepare(db, "INSERT INTO lease VALUES (1, ?1, ?2, ?3, ?4, ?5)")
-    :ok = Sql.run(db, s, [st.host, os_pid(), st.boot, since, now_ms()])
-    Sqlite3.release(db, s)
-    Sql.exec!(db, "COMMIT")
-    :global.re_register_name({__MODULE__, st.path}, self())
-    Polianka.Persist.write_plain(st.path <> ".lease", JSON.encode!(%{host: st.host, os_pid: os_pid(), boot: st.boot, since: since}))
-    {:ok, prepare(%{st | db: db})}
-  end
-
-  defp lease_file_holder(st) do
-    with {:ok, b} <- File.read(st.path <> ".lease"), {:ok, m} <- JSON.decode(b) do
-      "#{m["host"]} pid #{m["os_pid"]} since #{m["since"]}"
-    else
-      _ -> "an unknown holder (no lease file)"
-    end
-  end
-
-  defp prepare(st) do
-    sqls = %{
-      by_id: "SELECT seq FROM events WHERE id = ?1",
-      max_seq: "SELECT coalesce(max(seq), 0) FROM events WHERE topic = ?1",
-      ins: Insert.insert_sql(),
-      ent_put:
-        "INSERT INTO entities (kind, id, topic, data, updated_ms) VALUES (?1, ?2, ?3, ?4, ?5) " <>
-          "ON CONFLICT (kind, id) DO UPDATE SET topic = excluded.topic, data = excluded.data, updated_ms = excluded.updated_ms",
-      ent_del: "DELETE FROM entities WHERE kind = ?1 AND id = ?2",
-      ckpt: "INSERT OR REPLACE INTO checkpoints (topic, seq, term, updated_ms) VALUES (?1, ?2, ?3, ?4)",
-      blob: "INSERT OR IGNORE INTO blobs (sha256, bytes, stored_bytes, mime, origin, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-      meta: "INSERT OR REPLACE INTO meta (k, v) VALUES (?1, ?2)",
-      hb: "UPDATE lease SET heartbeat_ms = ?1 WHERE boot = ?2 AND host = ?3 AND os_pid = ?4",
-      mine: "SELECT count(*) FROM lease WHERE boot = ?1"
-    }
-
-    %{st | stmts: Map.new(sqls, fn {k, q} -> {:ok, s} = Sqlite3.prepare(st.db, q); {k, s} end)}
-  end
+  defdelegate pid_alive?(pid), to: Open
 
   # ---------------------------------------------------------------- calls
 
   @impl true
-  def handle_call(msg, from, %{phase: :starting} = st) do
+  def handle_call(msg, from, %{phase: :starting} = st), do: starting_call(msg, from, st)
+  def handle_call({:dl, dl, msg}, from, st), do: deadline_call(dl, msg, from, st)
+  def handle_call(:await_ready, _from, st), do: {:reply, :ok, st}
+  def handle_call({:append, _, evs} = req, from, st), do: enqueue(req, from, length(evs), st)
+  def handle_call({:raw, evs, _, _} = req, from, st), do: enqueue(req, from, length(evs), st)
+  def handle_call({:entities, rows} = req, from, st), do: enqueue(req, from, length(rows), st)
+  def handle_call({:append_ent, _, evs, rows} = req, from, st), do: enqueue(req, from, length(evs) + length(rows), st)
+  def handle_call(req, from, st) when elem(req, 0) in [:checkpoint, :blob, :rows], do: enqueue(req, from, request_weight(req), st)
+  def handle_call({:meta_get, k}, _from, st), do: {:reply, Sql.one(st.db, "SELECT v FROM meta WHERE k = ?1", [k]), st}
+  def handle_call({:q, sql, params}, _from, st), do: {:reply, Bounded.bounded_read(st.db, sql, params), st}
+  def handle_call(:info, _from, st), do: {:reply, info_map(st), st}
+  def handle_call(:segment_now, from, st), do: start_segment(from, st)
+  def handle_call(:backup_now, from, st), do: start_backup(from, st)
+  def handle_call(:disk_now, from, st), do: {:noreply, Disk.start(st, from)}
+
+  defp starting_call(msg, from, st) do
     if st.starting == :fail and unwrap(msg) != :await_ready,
       do: {:reply, {:error, :starting}, st},
       else: {:noreply, %{st | pending: [{msg, from} | st.pending]}}
   end
 
-  def handle_call({:dl, dl, msg}, from, st) do
+  defp deadline_call(dl, msg, from, st) do
     if System.monotonic_time(:millisecond) >= dl do
-      expired(msg)
+      Bounded.expired(msg)
       {:reply, {:error, :timeout}, st}
     else
       Process.put(:pe_deadline, dl)
@@ -603,53 +409,38 @@ defmodule Polianka.EventStore do
         handle_call(msg, from, st)
       after
         Process.delete(:pe_deadline)
-        timed(msg, t0)
+        Bounded.timed(msg, t0)
       end
     end
   end
 
-  def handle_call(:await_ready, _from, st), do: {:reply, :ok, st}
-
-  def handle_call({:append, _, evs} = req, from, st), do: enqueue(req, from, length(evs), st)
-  def handle_call({:raw, evs, _, _} = req, from, st), do: enqueue(req, from, length(evs), st)
-  def handle_call({:entities, rows} = req, from, st), do: enqueue(req, from, length(rows), st)
-  def handle_call({:append_ent, _, evs, rows} = req, from, st), do: enqueue(req, from, length(evs) + length(rows), st)
-  def handle_call(req, from, st) when elem(req, 0) in [:checkpoint, :blob, :rows], do: enqueue(req, from, request_weight(req), st)
-
-  def handle_call({:meta_get, k}, _from, st), do: {:reply, Sql.one(st.db, "SELECT v FROM meta WHERE k = ?1", [k]), st}
-
-  def handle_call({:q, sql, params}, _from, st), do: {:reply, bounded_read(st.db, sql, params), st}
-
-  def handle_call(:info, _from, st) do
-    {:reply,
-     %{
-       path: st.path,
-       dir: st.dir,
-       blobs_dir: st.blobs_dir,
-       segments_dir: st.segments_dir,
-       backups_dir: st.backups_dir,
-       mode: st.mode,
-       disk: st.disk,
-       free_pct: st.free_pct,
-       banner: banner(st.name),
-       segment_last_rowid: st.seg.last,
-       boot: st.boot
-     }, st}
+  defp info_map(st) do
+    %{
+      path: st.path,
+      dir: st.dir,
+      blobs_dir: st.blobs_dir,
+      segments_dir: st.segments_dir,
+      backups_dir: st.backups_dir,
+      mode: st.mode,
+      disk: st.disk,
+      free_pct: st.free_pct,
+      banner: banner(st.name),
+      segment_last_rowid: st.seg.last,
+      boot: st.boot
+    }
   end
 
-  def handle_call(:segment_now, from, st) do
+  defp start_segment(from, st) do
     st = update_in(st.seg.waiters, &[from | &1])
     {:noreply, if(st.seg.task, do: st, else: Segments.start(st))}
   end
 
-  def handle_call(:backup_now, from, st) do
+  defp start_backup(from, st) do
     case st.backup do
       nil -> {:noreply, Backup.start(st, from)}
       _ -> {:reply, {:error, :backup_running}, st}
     end
   end
-
-  def handle_call(:disk_now, from, st), do: {:noreply, Disk.start(st, from)}
 
   # Group-commit cap counts weight, not requests: a checkpoint chunk weighs its size in
   # @weight_unit_bytes so a few-MB write fills the batch on its own instead of sharing a
@@ -668,260 +459,10 @@ defmodule Polianka.EventStore do
       st = %{st | queue: [{req, from} | st.queue], qn: st.qn + n}
 
       cond do
-        st.qn >= @cap -> flushed(flush(st))
+        st.qn >= @cap -> Commit.flushed(Commit.flush(st))
         st.flush -> {:noreply, st}
         true -> send(self(), :flush); {:noreply, %{st | flush: true}}
       end
-    end
-  end
-
-  defp flushed(%{fenced: true} = st), do: {:stop, {:lease_lost, st.fenced_by}, st}
-  defp flushed(st), do: {:noreply, st}
-
-  # ---------------------------------------------------------------- group commit
-
-  defp flush(%{queue: []} = st), do: st
-  defp flush(%{fenced: true} = st), do: st
-
-  defp flush(st) do
-    batch = Enum.reverse(st.queue)
-    st = %{st | queue: [], qn: 0}
-    t0 = System.monotonic_time(:microsecond)
-
-    result =
-      with :ok <- Sqlite3.execute(st.db, "BEGIN IMMEDIATE") do
-        with :ok <- check_mine(st),
-             :ok <- injected_disk_fault(),
-             {:ok, seqs, replies} <- run_batch(st, batch),
-             :ok <- Sqlite3.execute(st.db, "COMMIT") do
-          {:ok, seqs, replies}
-        else
-          e -> Sqlite3.execute(st.db, "ROLLBACK"); e
-        end
-      end
-
-    :telemetry.execute([:polianka, :store, :commit], %{us: System.monotonic_time(:microsecond) - t0, reqs: length(batch)}, %{})
-
-    case result do
-      {:ok, seqs, replies} ->
-        Enum.each(replies, fn {from, r} -> GenServer.reply(from, r) end)
-        %{st | seqs: seqs}
-
-      {:error, :lease_lost} ->
-        Enum.each(batch, fn {_, from} -> GenServer.reply(from, {:error, :lease_lost}) end)
-        fence(st)
-
-      {:error, why} ->
-        kind = classify(why)
-        Logger.error("event store commit failed: #{inspect(why)}")
-        Polianka.Counters.fallback(:store_commit_failed, why)
-        # mode + banner first, so a caller that sees {:error, :full} also sees the banner
-        st = if kind, do: go_full(st, kind, why), else: %{st | seqs: %{}}
-        Enum.each(batch, fn {_, from} -> GenServer.reply(from, {:error, if(kind, do: :full, else: why)}) end)
-        st
-    end
-  end
-
-  # fault injection for tests (test/fault): `Polianka.Config.put_test(:test_disk_writer, fn -> {:error, why} end)`
-  # makes every group commit fail as a disk write would; unset in production
-  defp injected_disk_fault do
-    case Polianka.Config.get(:test_disk_writer) do
-      f when is_function(f, 0) -> f.()
-      _ -> :ok
-    end
-  end
-
-  defp check_mine(st) do
-    case Sql.row(st.db, st.stmts.mine, [st.boot]) do
-      {:ok, [1]} -> :ok
-      {:ok, _} -> {:error, :lease_lost}
-      e -> e
-    end
-  end
-
-  # Each request under its own savepoint: a request error rolls back that request only.
-  # FULL / IOERR abort the whole transaction (nothing else will fit either).
-  defp run_batch(st, batch) do
-    Enum.reduce_while(batch, {:ok, st.seqs, %{}, []}, fn {req, from}, {:ok, seqs, ids, replies} ->
-      :ok = Sqlite3.execute(st.db, "SAVEPOINT r")
-
-      res =
-        try do
-          apply_req(st, req, seqs, ids)
-        rescue
-          e -> {:error, {:exception, Exception.message(e)}}
-        end
-
-      case res do
-        {:ok, reply, seqs2, ids2} ->
-          Sqlite3.execute(st.db, "RELEASE r")
-          {:cont, {:ok, seqs2, ids2, [{from, reply} | replies]}}
-
-        {:error, why} = e ->
-          if classify(why) do
-            {:halt, e}
-          else
-            Sqlite3.execute(st.db, "ROLLBACK TO r")
-            Sqlite3.execute(st.db, "RELEASE r")
-            Logger.warning("event store: request failed alone: #{inspect(why)}")
-            {:cont, {:ok, seqs, ids, [{from, e} | replies]}}
-          end
-      end
-    end)
-    |> case do
-      {:ok, seqs, _ids, replies} -> {:ok, seqs, replies}
-      e -> e
-    end
-  end
-
-  defp classify(why) do
-    cond do
-      Sql.full?(why) -> :full
-      Sql.ioerr?(why) -> :ioerr
-      true -> nil
-    end
-  end
-
-  defp go_full(st, kind, why) do
-    Polianka.Metrics.event("store", :full, "#{st.path}: #{inspect(why)}")
-
-    msg =
-      case kind do
-        :ioerr -> "Event store I/O error (#{why}; on NFS often out of space or quota): read-only until a write succeeds"
-        _ -> "Event store is full (SQLITE_FULL): read-only until space is freed"
-      end
-
-    put_term(st, :banner, msg)
-    st = %{st | mode: :full, seqs: %{}}
-    if st.disk_task, do: st, else: Disk.start(st, nil)
-  end
-
-  defp fence(st) do
-    holder =
-      case Sql.all(st.db, "SELECT host, os_pid, boot, since FROM lease") do
-        {:ok, [[h, p, b, s]]} -> "#{h} pid #{p} boot #{b} since #{s}"
-        _ -> "nobody"
-      end
-
-    Logger.error("event store #{st.path}: lease lost (now held by #{holder}); stopping all writes")
-    put_term(st, :banner, "Event store lease lost to #{holder}: this core stopped writing")
-    Polianka.Metrics.event("store", :lease_lost, holder)
-    Enum.each(st.queue, fn {_, from} -> GenServer.reply(from, {:error, :lease_lost}) end)
-    Map.merge(st, %{fenced: true, fenced_by: holder, queue: [], qn: 0})
-  end
-
-  defp apply_req(st, {:append, topic, events}, seqs, ids) do
-    with {:ok, acc, seqs, ids} <- insert_all(st, events, {topic, false, false}, seqs, ids),
-         do: {:ok, {:ok, acc}, seqs, ids}
-  end
-
-  defp apply_req(st, {:raw, events, meta, renumber}, seqs, ids) do
-    with {:ok, acc, seqs, ids} <- insert_all(st, events, {nil, true, renumber}, seqs, ids),
-         :ok <- each_ok(meta, fn {k, v} -> Sql.run(st.db, st.stmts.meta, [k, to_string(v)]) end) do
-      {:ok, {:ok, acc}, seqs, ids}
-    end
-  end
-
-  defp apply_req(st, {:append_ent, topic, events, rows}, seqs, ids) do
-    with {:ok, reply, seqs, ids} <- apply_req(st, {:append, topic, events}, seqs, ids),
-         {:ok, :ok, seqs, ids} <- apply_req(st, {:entities, rows}, seqs, ids),
-         do: {:ok, reply, seqs, ids}
-  end
-
-  defp apply_req(st, {:entities, rows}, seqs, ids) do
-    now = now_ms()
-
-    with :ok <-
-           each_ok(rows, fn
-             {k, id, _t, nil} -> Sql.run(st.db, st.stmts.ent_del, [k, id])
-             {k, id, t, json} -> Sql.run(st.db, st.stmts.ent_put, [k, id, t, json, now])
-           end),
-         do: {:ok, :ok, seqs, ids}
-  end
-
-  defp apply_req(st, {:checkpoint, topic, seq, bin}, seqs, ids) do
-    with :ok <- Sql.run(st.db, st.stmts.ckpt, [topic, seq, {:blob, bin}, now_ms()]), do: {:ok, :ok, seqs, ids}
-  end
-
-  defp apply_req(st, {:rows, op, rowids}, seqs, ids) do
-    with {:ok, n} <- rows_op(st.db, op, rowids), do: {:ok, {:ok, n}, seqs, ids}
-  end
-
-  defp apply_req(st, {:blob, r}, seqs, ids) do
-    params = [r.sha256, r.bytes, r.stored_bytes, r[:mime], r[:origin] || "elixir", r[:created_at] || now_iso()]
-    with :ok <- Sql.run(st.db, st.stmts.blob, params), do: {:ok, :ok, seqs, ids}
-  end
-
-  defp rows_op(db, :reencode, rowids), do: Reencode.apply(db, rowids)
-  defp rows_op(db, :delete_superseded, rowids), do: Compact.delete(db, rowids)
-
-  defp insert_all(st, events, {topic, raw?, renumber}, seqs, ids) do
-    Enum.reduce_while(events, {:ok, [], seqs, ids}, fn ev, {:ok, acc, seqs, ids} ->
-      ev = if topic, do: Map.put(ev, "topic", topic), else: ev
-
-      case insert_event(st, ev, raw?, renumber, seqs, ids) do
-        {:ok, seq, seqs, ids} -> {:cont, {:ok, [seq | acc], seqs, ids}}
-        e -> {:halt, e}
-      end
-    end)
-    |> case do
-      {:ok, acc, seqs, ids} -> {:ok, Enum.reverse(acc), seqs, ids}
-      e -> e
-    end
-  end
-
-  defp each_ok(list, fun) do
-    Enum.reduce_while(list, :ok, fn x, :ok ->
-      case fun.(x) do
-        :ok -> {:cont, :ok}
-        e -> {:halt, e}
-      end
-    end)
-  end
-
-  defp insert_event(st, ev, raw?, renumber, seqs, ids) do
-    id = ev["id"] || new_id()
-    topic = ev["topic"]
-
-    case Map.fetch(ids, id) do
-      {:ok, seq} ->
-        {:ok, seq, seqs, ids}
-
-      :error ->
-        case Sql.row(st.db, st.stmts.by_id, [id]) do
-          {:ok, [seq]} ->
-            {:ok, seq, seqs, Map.put(ids, id, seq)}
-
-          {:ok, nil} ->
-            case Insert.status_dedupe(ev, raw?, seqs) do
-              {:dup, seqs} ->
-                {last, seqs} = last_seq(st, seqs, topic)
-                {:ok, last, seqs, ids}
-
-              {:keep, seqs} ->
-                insert_new(st, ev, id, {raw?, renumber}, seqs, ids)
-            end
-
-          e ->
-            e
-        end
-    end
-  end
-
-  defp insert_new(st, ev, id, mode, seqs, ids) do
-    topic = ev["topic"]
-    {last, seqs} = last_seq(st, seqs, topic)
-
-    with {:ok, seq, rowid} <- Insert.place(ev, last, mode) do
-      with :ok <- Sql.run(st.db, st.stmts.ins, Insert.params(ev, id, seq, rowid)),
-           do: {:ok, seq, Map.put(seqs, topic, seq), Map.put(ids, id, seq)}
-    end
-  end
-
-  defp last_seq(st, seqs, topic) do
-    case seqs do
-      %{^topic => n} -> {n, seqs}
-      _ -> {:ok, [n]} = Sql.row(st.db, st.stmts.max_seq, [topic]); {n, Map.put(seqs, topic, n)}
     end
   end
 
@@ -930,115 +471,23 @@ defmodule Polianka.EventStore do
   @impl true
   def handle_info(:open_retry, %{phase: :starting} = st), do: open_step(st)
   def handle_info(_msg, %{phase: :starting} = st), do: {:noreply, st}
-
-  def handle_info(:flush, st) do
-    t0 = System.monotonic_time(:microsecond)
-    r = flushed(flush(%{st | flush: false}))
-    timed({:flush, st.qn}, t0)
-    r
-  end
-
-  def handle_info(:heartbeat, st) do
-    Process.send_after(self(), :heartbeat, st.heartbeat_ms)
-    st = flush(st)
-
-    if st.fenced do
-      flushed(st)
-    else
-      case Sql.run(st.db, st.stmts.hb, [now_ms(), st.boot, st.host, os_pid()]) do
-        :ok ->
-          if Sqlite3.changes(st.db) == {:ok, 1}, do: {:noreply, probe(st)}, else: flushed(fence(st))
-
-        {:error, why} ->
-          kind = classify(why)
-          if kind && st.mode != :full, do: {:noreply, go_full(st, kind, why)}, else: {:noreply, st}
-      end
-    end
-  end
-
-  def handle_info(:segment, st) do
-    Process.send_after(self(), :segment, st.segment_ms)
-    {:noreply, if(st.seg.task, do: st, else: Segments.start(st))}
-  end
-
-  def handle_info(:segment_retry, st), do: {:noreply, if(st.seg.task, do: st, else: Segments.start(st))}
-
-  def handle_info(:disk, st) do
-    Process.send_after(self(), :disk, st.disk_ms)
-    {:noreply, if(st.disk_task, do: st, else: Disk.start(st, nil))}
-  end
-
-  def handle_info(:backup_tick, st) do
-    Process.send_after(self(), :backup_tick, 60_000)
-    today = Date.utc_today()
-
-    hour = DateTime.utc_now().hour
-    slot = {today, hour}
-
-    if st.backup == nil and st.backup_day != slot and hour in backup_hours(st),
-      do: {:noreply, Backup.start(%{st | backup_day: slot}, nil)},
-      else: {:noreply, st}
-  end
-
-  def handle_info(:backup_retry, st), do: {:noreply, if(st.backup, do: st, else: Backup.start(st, nil))}
-
+  def handle_info(:flush, st), do: Ticks.flush(st)
+  def handle_info(:heartbeat, st), do: Ticks.heartbeat(st)
+  def handle_info(:segment, st), do: Ticks.segment(st)
+  def handle_info(:segment_retry, st), do: Ticks.segment_retry(st)
+  def handle_info(:disk, st), do: Ticks.disk(st)
+  def handle_info(:backup_tick, st), do: Ticks.backup_tick(st)
+  def handle_info(:backup_retry, st), do: Ticks.backup_retry(st)
   def handle_info({:backup_step, ref}, %{backup: %{ref: ref}} = st), do: {:noreply, Backup.step(st)}
-
-  def handle_info({ref, msg}, st) when is_reference(ref) do
-    Process.demonitor(ref, [:flush])
-
-    cond do
-      st.seg.task && st.seg.task.ref == ref -> {:noreply, Segments.done(st, msg)}
-      st.disk_task && st.disk_task.ref == ref -> {:noreply, Disk.done(st, msg)}
-      st.backup && st.backup[:task] && st.backup.task.ref == ref -> {:noreply, Backup.verified(st, msg)}
-      true -> {:noreply, st}
-    end
-  end
-
-  def handle_info({:DOWN, ref, :process, _, why}, st) do
-    cond do
-      st.seg.task && st.seg.task.ref == ref -> {:noreply, Segments.done(st, {:error, why})}
-      st.disk_task && st.disk_task.ref == ref -> {:noreply, Disk.done(st, {:error, why})}
-      st.backup && st.backup[:task] && st.backup.task.ref == ref -> {:noreply, Backup.verified(st, {:error, why})}
-      true -> {:noreply, st}
-    end
-  end
-
-  def handle_info({:EXIT, pid, why}, %{pool: pid} = st) when is_pid(pid) do
-    Logger.error("event store read pool exited: #{inspect(why)}; restarting")
-    put_term(st, :pool, nil)
-    {:noreply, start_pool(%{st | pool: nil})}
-  end
-
+  def handle_info({ref, msg}, st) when is_reference(ref), do: Ticks.task_result(st, ref, msg)
+  def handle_info({:DOWN, ref, :process, _, why}, st), do: Ticks.task_down(st, ref, why)
+  def handle_info({:EXIT, pid, why}, %{pool: pid} = st) when is_pid(pid), do: Ticks.pool_exit(st, why)
   def handle_info({:EXIT, _, _}, st), do: {:noreply, st}
   def handle_info(_, st), do: {:noreply, st}
 
-  # In :full mode, try a rolled-back 64 KiB write; clear the mode when it fits and
-  # the disk is not below 1 %.
-  defp probe(%{mode: :full} = st) do
-    ok =
-      with :ok <- Sqlite3.execute(st.db, "BEGIN IMMEDIATE") do
-        r = Sqlite3.execute(st.db, "INSERT OR REPLACE INTO meta (k, v) VALUES ('space_probe', zeroblob(65536))")
-        Sqlite3.execute(st.db, "ROLLBACK")
-        r == :ok
-      else
-        _ -> false
-      end
-
-    if ok and st.disk != :low do
-      Logger.warning("event store: writes resumed after FULL/IOERR")
-      put_term(st, :banner, disk_banner(st.disk, st.free_pct))
-      %{st | mode: :ok}
-    else
-      st
-    end
-  end
-
-  defp probe(st), do: st
-
   @impl true
   def terminate(_reason, st) do
-    st = stop_pool(st)
+    st = Open.stop_pool(st)
 
     cond do
       st.db == nil ->
@@ -1048,14 +497,17 @@ defmodule Polianka.EventStore do
         Sqlite3.close(st.db)
 
       true ->
-        st = flush(st)
-        unless st.fenced, do: Sql.run(st.db, st.stmts.hb, [0, st.boot, st.host, os_pid()])
+        st = Commit.flush(st)
+        unless st.fenced, do: Sql.run(st.db, st.stmts.hb, [0, st.boot, st.host, System.pid()])
         Sqlite3.close(st.db)
     end
 
     Enum.each(st.pending, fn {_, from} -> GenServer.reply(from, {:error, :stopped}) end)
     :ok
   end
+
+  @doc false
+  defdelegate start_pool(st), to: Open
 
   # ---------------------------------------------------------------- helpers used by submodules
 
@@ -1072,89 +524,13 @@ defmodule Polianka.EventStore do
 
   def now_ms, do: System.os_time(:millisecond)
   def now_iso, do: DateTime.utc_now() |> DateTime.truncate(:millisecond) |> DateTime.to_iso8601()
-  defp os_pid, do: System.pid()
-
-  defp host do
-    {:ok, h} = :inet.gethostname()
-    to_string(h)
-  end
-
-  # ---------------------------------------------------------------- bounded reads
-
-  @read_budget_ms 15_000
 
   @doc false
   def unwrap({:dl, _, msg}), do: msg
   def unwrap(msg), do: msg
 
-  defp expired(msg) do
-    :telemetry.execute([:polianka, :store, :expired], %{count: 1}, %{req: req_kind(msg)})
-  end
-
-  # Telemetry `[:polianka, :store, :request]`: `%{us: duration}` of one writer request
-  # (reads, enqueues, flushes) with `%{req: kind, sql: first 80 chars or nil}`.
-  defp timed(msg, t0) do
-    us = System.monotonic_time(:microsecond) - t0
-    sql = case msg do
-      {:q, sql, _} -> String.slice(sql, 0, 80)
-      _ -> nil
-    end
-    :telemetry.execute([:polianka, :store, :request], %{us: us}, %{req: req_kind(msg), sql: sql})
-  end
-
-  defp req_kind(msg) when is_tuple(msg), do: elem(msg, 0)
-  defp req_kind(msg), do: msg
-
-  # Reads (pool workers, or the writer when no pool). A read may use at most
-  # what is left of its caller's deadline (capped at 15 s): past that, sqlite3_interrupt
-  # stops it, so one slow query can't hold every writer and reader behind it.
-  defp bounded_read(db, sql, params), do: bounded_read(db, sql, params, Process.get(:pe_deadline))
-
   @doc false
-  # `dl`: caller's monotonic deadline in ms (nil: none); `cap`: max budget in ms.
-  def bounded_read(db, sql, params, dl, cap \\ @read_budget_ms) do
-    budget =
-      case dl do
-        nil -> cap
-        dl -> dl - System.monotonic_time(:millisecond)
-      end
-      |> min(cap)
-      |> max(1)
-
-    me = self()
-    ref = make_ref()
-
-    killer =
-      spawn(fn ->
-        mon = Process.monitor(me)
-
-        receive do
-          {^ref, :done} -> :ok
-          {:DOWN, ^mon, _, _, _} -> :ok
-        after
-          budget -> Sqlite3.interrupt(db)
-        end
-      end)
-
-    try do
-      case Sql.all(db, sql, params) do
-        {:error, e} = err ->
-          if is_binary(e) and String.contains?(e, "interrupt") do
-            :telemetry.execute([:polianka, :store, :read_interrupted], %{budget_ms: budget}, %{sql: String.slice(sql, 0, 120)})
-            Logger.warning("store read interrupted after #{budget} ms: #{String.slice(sql, 0, 120)}")
-            {:error, :timeout}
-          else
-            err
-          end
-
-        ok ->
-          ok
-      end
-    after
-      send(killer, {ref, :done})
-    end
-  end
-
+  defdelegate bounded_read(db, sql, params, dl, cap \\ 15_000), to: Bounded
 
   @doc false
   # UTC hours a backup runs in: `backup_hours` (list) wins, else the single `backup_hour`.
