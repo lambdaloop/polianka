@@ -38,6 +38,7 @@ defmodule Polianka.Session.Server do
   alias Polianka.{Fs, Guard, Metrics}
   alias Polianka.Session.Budget
   alias Polianka.Jcode.{Conn, Daemon}
+  alias Polianka.Harness.Jcode.Acks
 
   @vsn 6
   @connect_ms 120_000
@@ -54,7 +55,7 @@ defmodule Polianka.Session.Server do
   @hold_tool "On hold. Wait for the manager to resume this session."
   @busy_reply "Already processing a message"
   @studio_edit_tools ~w(bash write edit multiedit apply_patch patch ipython)
-  @durable ~w(user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change applied launch_failed compaction status context subagent_reconcile guard_decision)
+  @durable ~w(command.result user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change applied launch_failed compaction status context subagent_reconcile guard_decision)
 
   defmodule Data do
     @moduledoc false
@@ -482,7 +483,7 @@ defmodule Polianka.Session.Server do
     # R8: persisted as in flight before it leaves; recovery dedups it against the jcode history
     d1 = inflight_add(d, [msg])
     write_state(d1, :working)
-    case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: wire_text(msg)} |> with_images(msg) |> with_reminder(msg) |> with_display()) do
+    case Conn.request(d.conn, send_req(d, msg)) do
       {:ok, id} ->
         d = user_event(%{note_send(d1, id, msg) | accept_q: :queue.in(from, d1.accept_q)}, msg)
         d = dlog(d, "sent", msg, "reason=idle, turn starts")
@@ -592,7 +593,7 @@ defmodule Polianka.Session.Server do
         write_state(d, st)
         d =
           Enum.reduce(msgs, d, fn m, acc ->
-            Conn.cast(acc.conn, %{req: "soft_interrupt", session_id: acc.jsid, content: wire_text(m), urgent: true} |> with_images(m))
+            Conn.cast(acc.conn, steer_req(acc, m, %{urgent: true}))
             user_event(acc, m)
           end)
         Conn.cast(d.conn, %{req: "background_tool", session_id: d.jsid})
@@ -1089,7 +1090,7 @@ defmodule Polianka.Session.Server do
     # access grant) is not a failure: the resume note below continues the turn.
     relaunch = if is_binary(saved["relaunch"]), do: saved["relaunch"]
     if relaunch, do: Logger.info("session #{d.id}: relaunched on purpose (#{relaunch}); resuming#{if saved["working"], do: " the cut turn", else: ""}")
-    d = Map.delete(d, :relaunch)
+    d = d |> Map.delete(:relaunch) |> Acks.connected(info)
     d = if lost_turn?(saved, how),
           do: fanout(d, %{"ev" => "turn_failed", "reason" => "daemon restarted", "id" => "#{info.jsid}:turn_failed:#{d.turns}"}),
           else: d
@@ -1123,9 +1124,15 @@ defmodule Polianka.Session.Server do
     d = inflight_add(d, [msg])
     write_state(d, st)
     cid = "steer-#{System.unique_integer([:positive])}"
-    Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: wire_text(msg), urgent: steer_urgent?(msg), client_id: cid} |> with_images(msg))
+    Conn.cast(d.conn, steer_req(d, msg, %{client_id: cid}))
     Map.put(d, :steers, Map.get(d, :steers, []) ++ [{cid, msg}])
   end
+
+  defp send_req(d, msg),
+    do: %{req: "send_message", session_id: d.jsid, content: wire_text(msg)} |> with_images(msg) |> with_reminder(msg) |> with_display() |> Acks.tag(msg, d)
+
+  defp steer_req(d, m, extra),
+    do: Map.merge(%{req: "soft_interrupt", session_id: d.jsid, content: wire_text(m), urgent: steer_urgent?(m)}, extra) |> with_images(m) |> Acks.tag(m, d)
 
   # H1: a human steer must not wait for the whole tool round: urgent makes jcode take it at the next
   # tool boundary (remaining tools of the round are skipped, the turn is not cancelled). System
@@ -1322,7 +1329,12 @@ defmodule Polianka.Session.Server do
     {:keep_state, if(hit == [], do: d, else: queue_update(d))}
   end
 
+  # v2: jcode's accepted / injected / discarded acks are the command's result (Harness.Jcode.Acks)
+  defp frame(%{"ev" => k} = ev, _st, d) when k in ["message_injected", "message_discarded"],
+    do: {:keep_state, publish(d, Acks.result(d, ev) || %{})}
+
   defp frame(%{"ev" => "message_accepted"} = ev, _st, d) do
+    d = publish(d, Acks.result(d, ev) || %{})
     d = case :queue.out(d.accept_q) do
       {{:value, from}, q} -> :gen_statem.reply(from, :ok); %{d | accept_q: q}
       {:empty, _} -> d
@@ -1363,6 +1375,7 @@ defmodule Polianka.Session.Server do
 
   defp frame(%{"ev" => "wake_requested"} = ev, st, d) do
     Metrics.event(d.id, :wake_requested, %{reason: ev["reason"]})
+    if ack = Acks.wake_ack(d, ev), do: Conn.cast(d.conn, ack)
     # the wake carries the finished task's notification, which names its id
     note = ev["notification"] || ""
     d = fanout(%{d | bg: MapSet.reject(d.bg, &String.contains?(note, &1))}, ev)
@@ -1540,6 +1553,14 @@ defmodule Polianka.Session.Server do
     end
   end
 
+  defp send_steers(d, rest) do
+    for m <- rest do
+      cid = "steer-#{System.unique_integer([:positive])}"
+      Conn.cast(d.conn, steer_req(d, m, %{client_id: cid}))
+      {cid, m}
+    end
+  end
+
   defp kick_follow_up(d) do
     case :queue.out(d.follow_ups) do
       {{:value, msg}, q} ->
@@ -1548,17 +1569,13 @@ defmodule Polianka.Session.Server do
         d = dlog(%{d | follow_ups: :queue.new()}, "released", msg, "reason=queue released to jcode")
         d = inflight_add(d, [msg | rest])
         write_state(d, :working)
-        d = case Conn.request(d.conn, %{req: "send_message", session_id: d.jsid, content: wire_text(msg)} |> with_images(msg) |> with_reminder(msg) |> with_display()) do
+        d = case Conn.request(d.conn, send_req(d, msg)) do
           {:ok, id} -> note_send(d, id, msg)
           _ -> d
         end
         # J3 (TS flush): the first follow-up starts the turn, the rest join it as steers (their
         # transcript rows come with jcode's injection ack)
-        st = for m <- rest do
-          cid = "steer-#{System.unique_integer([:positive])}"
-          Conn.cast(d.conn, %{req: "soft_interrupt", session_id: d.jsid, content: wire_text(m), urgent: steer_urgent?(m), client_id: cid} |> with_images(m))
-          {cid, m}
-        end
+        st = send_steers(d, rest)
         d = Map.delete(d, :held)
         d = if st == [], do: d, else: queue_update(Map.put(d, :steers, Map.get(d, :steers, []) ++ st))
         # a re-sent recovered input already has its transcript row
@@ -1790,6 +1807,8 @@ defmodule Polianka.Session.Server do
   defp recover_inputs(d) do
     case Map.get(d, :inflight, []) do
       [] -> d
+      # v2: resend all unconfirmed with the same client_msg_id, jcode answers duplicates with duplicate: true
+      _ when :erlang.map_get(:harness_branch, d) == :v2 -> requeue_inputs(d, [], :no_history)
       _ ->
         # only a recent tail of the stored record: a full get_history can pass the 16 MB frame cap
         req = %{req: "peek_session", session_id: d.jsid, limit: recover_limit(length(Map.get(d, :inflight, [])))}

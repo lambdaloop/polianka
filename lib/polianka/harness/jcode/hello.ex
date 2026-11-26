@@ -21,6 +21,17 @@ defmodule Polianka.Harness.Jcode.Hello do
   def granted(%{"granted" => g}) when is_list(g), do: Enum.filter(g, &(&1 in @wanted))
   def granted(_), do: []
 
+  @doc """
+  `{reattach, lifetime}` for a hello_ok: with a granted `lifetime` the owner token needs only
+  `session_tool_reattach`, and no second mobile-name hello is needed; otherwise both legacy caps.
+  """
+  @spec reattach(map, [String.t()]) :: {boolean, boolean}
+  def reattach(ok, legacy_caps) do
+    caps = ok["capabilities"] || []
+    lifetime = "lifetime" in granted(ok)
+    {if(lifetime, do: "session_tool_reattach" in caps, else: Enum.all?(legacy_caps, &(&1 in caps))), lifetime}
+  end
+
   @doc "Delivery branch for a connection: `:v2` when the daemon grants `msg_ids`, else `:legacy`."
   @spec branch([String.t()]) :: :v2 | :legacy
   def branch(granted), do: if("msg_ids" in granted, do: :v2, else: :legacy)

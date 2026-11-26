@@ -80,16 +80,12 @@ defmodule Polianka.Jcode.Conn do
     # Probe once with our own name; capabilities decide the second step. A
     # daemon without the owner token gets the legacy (mobile) client name,
     # which needs a fresh hello: hello must be the first frame, so reconnect.
-    v2 = opts[:harness_v2] == true
-    hello1 = Map.merge(hello(opts[:client] || @client, true), Hello.fields(v2, @grace_ms))
+    hello1 = Map.merge(hello(opts[:client] || @client, true), Hello.fields(opts[:harness_v2] == true, @grace_ms))
     with {:ok, %{"ev" => "hello_ok"} = ok, w} <- sync(w, hello1) do
-      caps = ok["capabilities"] || []
-      granted = Hello.granted(ok)
       # v2: an explicit lifetime replaces the continue_on_disconnect flag and the mobile client name
-      lifetime = "lifetime" in granted
-      reattach = if lifetime, do: "session_tool_reattach" in caps, else: Enum.all?(reattach_caps(), &(&1 in caps))
-      if reattach or lifetime or opts[:client] != nil do
-        finish(w, ok, caps, reattach, opts)
+      {reattach, keep} = Hello.reattach(ok, reattach_caps())
+      if reattach or keep or opts[:client] != nil do
+        finish(w, ok, ok["capabilities"] || [], reattach, opts)
       else
         :gen_tcp.close(sock)
         with {:ok, s2} <- connect(opts[:socket], deadline),

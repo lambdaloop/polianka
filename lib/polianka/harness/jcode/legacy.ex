@@ -28,6 +28,9 @@ defmodule Polianka.Harness.Jcode.Legacy do
 
   defp history_text(t) when is_binary(t), do: String.trim(Polianka.ContextRef.strip(t))
   defp history_text(l) when is_list(l),
-    do: l |> Enum.map(fn %{"text" => t} when is_binary(t) -> t; t when is_binary(t) -> t; _ -> "" end) |> Enum.join("\n") |> history_text()
+    do: l |> Enum.map_join("\n", &part_text/1) |> history_text()
+  defp part_text(%{"text" => t}) when is_binary(t), do: t
+  defp part_text(t) when is_binary(t), do: t
+  defp part_text(_), do: ""
   defp history_text(_), do: ""
 end
