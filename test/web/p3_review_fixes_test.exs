@@ -15,6 +15,32 @@ defmodule PoliankaWeb.P3ReviewFixesTest do
     assert is_list(s2.assigns.side)
   end
 
+  describe "sidebar reload on table folds" do
+    defp socket, do: %Phoenix.LiveView.Socket{view: PoliankaWeb.HomeLive, assigns: %{__changed__: %{}}}
+
+    test "a fold of a table the model reads schedules one reload, however many arrive" do
+      for tables <- [["sessions"], ["watches", "inbox_items"], ["reports"], :all] do
+        assert {:halt, s} = Sidebar.side_refresh({:table_folded, "t1", 7, tables, :many}, socket())
+        assert s.assigns.side_reload_pending
+        assert {:halt, ^s} = Sidebar.side_refresh({:table_folded, "t2", 8, tables, :many}, s)
+        assert_receive :side_reload, 1000
+      end
+    end
+
+    test "a fold that only touches tables the model does not read changes nothing" do
+      s = socket()
+      assert {:halt, ^s} = Sidebar.side_refresh({:table_folded, "t1", 7, ["inbox_items", "commands"], :many}, s)
+      refute_receive :side_reload, 700
+    end
+
+    test "reload_on?/1 lists every table the model reads" do
+      for t <- ~w(topics sessions watches subagents reports results posts asks intents),
+          do: assert(Sidebar.reload_on?([t]))
+
+      refute Sidebar.reload_on?(["inbox_items"])
+    end
+  end
+
   test "node -> topic cache lives in ETS" do
     Read.init_cache()
     Read.remember_node("n_cache_test", "t_cache_test")

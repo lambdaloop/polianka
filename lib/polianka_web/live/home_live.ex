@@ -18,7 +18,7 @@ defmodule PoliankaWeb.HomeLive do
       if Map.has_key?(socket.assigns, :side) do
         socket
       else
-        if connected?(socket), do: Pages.subscribe("topics")
+        if connected?(socket), do: Sidebar.subscribe()
         assign(socket, :side, Sidebar.load())
       end
 
@@ -97,6 +97,13 @@ defmodule PoliankaWeb.HomeLive do
     # Sidebar's on_mount hook (when present) already refreshed :side before :side_reload gets here.
     socket = if socket.assigns[:side_hooked], do: socket, else: assign(socket, :side, Sidebar.load())
     {:noreply, derive(socket)}
+  end
+
+  # no Sidebar hook on this socket: reload on a fold of a table the sidebar model reads
+  def handle_info({:table_folded, _tid, _seq, tables, _keys}, socket) do
+    if not socket.assigns[:side_hooked] and Sidebar.reload_on?(tables),
+      do: handle_info(:side_reload, socket),
+      else: {:noreply, socket}
   end
 
   def handle_info(_, socket), do: {:noreply, socket}

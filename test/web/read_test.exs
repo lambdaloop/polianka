@@ -94,8 +94,18 @@ defmodule PoliankaWeb.ReadTest do
     Phoenix.PubSub.subscribe(Polianka.PubSub, "topics")
     {:ok, _} = Read.topic(c.topic)
     assert_receive {:topics_changed}, 1_000
-    {:ok, _} = Polianka.Topic.append(c.topic, [Fixtures.ev(c.child, "session.status", %{"status" => "idle"})])
-    assert_receive {:topics_changed}, 1_000
+  end
+
+  test "a fold announces its tables on table_folds and no longer rebroadcasts the topic list", c do
+    {:ok, _} = Read.topic(c.topic)
+    Phoenix.PubSub.subscribe(Polianka.PubSub, "topics")
+    Phoenix.PubSub.subscribe(Polianka.PubSub, "table_folds")
+    tid = c.topic
+    {:ok, _} = Polianka.Topic.append(tid, [Fixtures.ev(c.child, "session.status", %{"status" => "idle"})])
+    assert_receive {:table_folded, ^tid, seq, tables, keys}, 1_000
+    assert is_integer(seq) and is_list(tables) and tables != []
+    assert keys == :many or is_list(keys)
+    refute_receive {:topics_changed}, 1_200
   end
 
   test "topic list survives a stuck store: last good ids, stale summaries, never empty", c do

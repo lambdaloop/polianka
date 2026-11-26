@@ -73,15 +73,24 @@ defmodule Polianka.Topic.TableSync do
       tables = changes |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
       keys = if length(changes) > @max_keys, do: :many, else: Enum.map(changes, fn {t, k, _} -> {t, k} end)
       Phoenix.PubSub.broadcast(Polianka.PubSub, "topic:" <> topic, {:folded, seq, tables, keys})
+      side_folded(topic, seq, tables, keys)
     end
 
     :ok
   end
 
+  # the same announcement on the one "table_folds" channel, tagged with the topic: the sidebar and the home page show
+  # every topic, so they listen here once instead of subscribing to each "topic:<id>" (which a topic page of its own
+  # also holds: a second subscription there would deliver every announcement twice)
+  defp side_folded(topic, seq, tables, keys),
+    do: Phoenix.PubSub.broadcast(Polianka.PubSub, "table_folds", {:table_folded, topic, seq, tables, keys})
+
   @doc "After a restore: every reader of the topic reloads (`{:folded, seq, :all, :many}`)."
   def announce_all(topic, seq) do
-    if Process.whereis(Polianka.PubSub),
-      do: Phoenix.PubSub.broadcast(Polianka.PubSub, "topic:" <> topic, {:folded, seq, :all, :many})
+    if Process.whereis(Polianka.PubSub) do
+      Phoenix.PubSub.broadcast(Polianka.PubSub, "topic:" <> topic, {:folded, seq, :all, :many})
+      side_folded(topic, seq, :all, :many)
+    end
 
     :ok
   end
