@@ -158,11 +158,15 @@ defmodule Polianka.Access do
 
     r = Map.merge(decl, extra) |> Map.put("access_schema", @schema) |> Map.put("record_v", 2)
 
+    with_lines(r) |> json_safe()
+  end
+
+  @doc "A record map with its `\"lines\"` (what the UI lists) recomputed from its rw, nodelete, tmp and host."
+  def with_lines(r) do
     Map.put(r, "lines", %{
       "writes" => r["rw"] ++ Enum.map(r["nodelete"], &(&1 <> " (no delete)")),
       "always" => List.wrap(get_in(r, ["tmp", "host"])) ++ r["host"]
     })
-    |> json_safe()
   end
 
   @job_programs ~w(bsub bjobs bkill bpeek bhosts bqueues bacct bmod)
@@ -296,7 +300,8 @@ defmodule Polianka.Access do
       nil ->
         case safe(reg, sid) do
           %{} = s ->
-            s["access"] |> Kernel.||(%{}) |> from_declared(s["repo"] || s["cwd"], s["cwd"]) |> Map.put("session", sid)
+            Polianka.Access.Policy.effective_map(s["access"] || %{}, %{root: s["repo"] || s["cwd"], cwd: s["cwd"]})
+            |> Map.put("session", sid)
 
           _ ->
             none()
@@ -329,7 +334,9 @@ defmodule Polianka.Access do
 
   defp declared_row(row, root) do
     acc = dec(row["access"]) || %{}
-    from_declared(acc, root || row["cwd"], row["cwd"]) |> Map.put("session", row["id"])
+
+    Polianka.Access.Policy.effective_map(acc, %{root: root || row["cwd"], cwd: row["cwd"]})
+    |> Map.put("session", row["id"])
   end
 
   defp dec(v) when is_binary(v),
