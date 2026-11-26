@@ -13,6 +13,16 @@ defmodule Polianka.Core.Indexes do
   them and the rebuild and the folding topic servers refill them.
   """
   use GenServer
+
+  # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
+  @vsn 1
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:store]
+    defstruct [:store, rebuild: true]
+  end
+
   require Logger
 
   @types ~w(session.spawned result.created ledger.appended ask.created watch.registered intent.recorded)
@@ -25,6 +35,12 @@ defmodule Polianka.Core.Indexes do
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
   @impl true
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
+
+  @impl true
   def init(opts) do
     for t <- [@sessions, @ids], :ets.whereis(t) == :undefined do
       :ets.new(t, [:named_table, :public, :set, read_concurrency: true, write_concurrency: true])
@@ -32,7 +48,8 @@ defmodule Polianka.Core.Indexes do
 
     :ets.delete(@sessions, :ready)
     opts = if is_list(opts), do: opts, else: []
-    {:ok, %{store: Keyword.get(opts, :store, Polianka.Topic.store_name()), rebuild: Keyword.get(opts, :rebuild, true)}, {:continue, :rebuild}}
+    state = %State{store: Keyword.get(opts, :store, Polianka.Topic.store_name()), rebuild: Keyword.get(opts, :rebuild, true)}
+    {:ok, state, {:continue, :rebuild}}
   end
 
   @impl true
