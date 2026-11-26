@@ -6,6 +6,14 @@ defmodule Polianka.Edge.Tick.Server do
   """
   use GenServer
 
+  @vsn 2
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:target, :msg, :ms]
+    defstruct [:target, :msg, :ms, vsn: 2]
+  end
+
   @doc "Start the ticker linked to the caller."
   @spec start(pid, term, integer) :: GenServer.on_start() | :ignore
   def start(target, msg, ms) when is_integer(ms) and ms > 0, do: GenServer.start_link(__MODULE__, {target, msg, ms})
@@ -14,7 +22,7 @@ defmodule Polianka.Edge.Tick.Server do
   @impl true
   def init({target, msg, ms}) do
     Process.send_after(self(), :tick, ms)
-    {:ok, %{target: target, msg: msg, ms: ms}}
+    {:ok, %State{target: target, msg: msg, ms: ms}}
   end
 
   @impl true
@@ -25,4 +33,8 @@ defmodule Polianka.Edge.Tick.Server do
   end
 
   def handle_info(_, st), do: {:noreply, st}
+
+  @impl true
+  def code_change(_old, %State{} = st, _extra), do: {:ok, %{st | vsn: @vsn}}
+  def code_change(_old, %{} = st, _extra), do: {:ok, struct(State, Map.put(st, :vsn, @vsn))}
 end
