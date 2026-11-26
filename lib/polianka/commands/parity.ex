@@ -103,6 +103,23 @@ defmodule Polianka.Commands.Parity do
   @doc "The tick: compare final commands with the projection, log differences, record stuck counts, re-arm while commands are open."
   def tick(st) do
     Process.delete(:parity_armed)
+    do_tick(st)
+  rescue
+    e -> tick_failed(st, Exception.format(:error, e, __STACKTRACE__))
+  catch
+    kind, reason -> tick_failed(st, Exception.format(kind, reason, __STACKTRACE__))
+  end
+
+  # the parity tick is a diagnostic: whatever it hits (a bad log path, an unencodable diff, a missing module) is logged
+  # and dropped, never allowed to take the topic server down with it
+  defp tick_failed(st, text) do
+    require Logger
+    Logger.error("parity tick failed for #{inspect(st.topic)}: #{text}")
+    Polianka.Counters.crash("parity_tick", String.slice(text, 0, 200))
+    :ok
+  end
+
+  defp do_tick(st) do
     open = Map.filter(st.commands, fn {_, c} -> c["status"] in ["ok", "error", "failed", "expired"] end)
     r = report(st.proj, open)
     if r.diffs != [], do: log(st.topic, r)
@@ -118,7 +135,7 @@ defmodule Polianka.Commands.Parity do
   def log(topic, %{diffs: diffs}) do
     path = Path.join(Polianka.Config.get(:parity_dir), "commands.jsonl")
     File.mkdir_p!(Path.dirname(path))
-    lines = for d <- diffs, do: Jason.encode!(Map.put(d, "topic", topic)) <> "\n"
+    lines = for d <- diffs, do: JSON.encode!(Map.put(d, "topic", topic)) <> "\n"
     Polianka.Persist.append!(path, lines)
   end
 end

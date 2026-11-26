@@ -81,6 +81,22 @@ defmodule Polianka.Commands.ShadowTest do
     assert File.read!(Path.join(dir, "commands.jsonl")) =~ ~s("id":"c9")
   end
 
+  test "a parity tick that cannot write its log does not take the topic server down" do
+    dir = Path.join(System.tmp_dir!(), "pe_parity_ro_#{System.unique_integer([:positive])}")
+    File.write!(dir, "a file where the log directory should be")
+    Application.put_env(:polianka, :parity_dir, dir)
+    on_exit(fn -> Application.delete_env(:polianka, :parity_dir) end)
+    %{topic: t} = create("tick #{System.unique_integer([:positive])}")
+    pid = Topic.whereis(t)
+    :sys.replace_state(pid, fn st -> %{st | commands: Map.put(st.commands, "c9", %{"status" => "ok"})} end)
+    ref = Process.monitor(pid)
+    send(pid, :parity_tick)
+    # a message served after the tick: a crashed server would not answer
+    assert %{topic: ^t} = :sys.get_state(pid)
+    refute_receive {:DOWN, ^ref, _, _, _}, 200
+    assert Topic.whereis(t) == pid
+  end
+
   test "parity lists a hub command the projection does not know and a state mismatch" do
     proj = Polianka.Projection.new()
     r = Parity.report(proj, %{"c1" => %{"status" => "ok"}})

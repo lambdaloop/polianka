@@ -99,7 +99,7 @@ defmodule Polianka.MixProject do
 
     Mix.Task.run(
       "test",
-      ~w(test/tools/advertised_snapshot_test.exs test/web/route_smoke_test.exs test/parity test/contract test/safety test/upgrade test/latency --include upgrade --include latency) ++
+      ~w(test/tools/advertised_snapshot_test.exs test/web/route_smoke_test.exs test/parity test/contract test/safety test/release test/upgrade test/latency --include upgrade --include latency) ++
         args
     )
   end
