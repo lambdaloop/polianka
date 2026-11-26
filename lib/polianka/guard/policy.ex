@@ -62,18 +62,22 @@ defmodule Polianka.Guard.Policy do
   end
 
   @doc """
-  The tool gate's write roots at launch: the access record's full write list, the same one the sandbox
-  binds. A session without a declared access map writes its `cwd` (managers and roots: nothing).
+  The tool gate's write roots at launch: the effective access record's full write list, the same
+  record the sandbox binds (`Polianka.Sandbox.Session.record/1`). `sandbox_opts` are the sandbox input
+  options of the launch (own folders and worktree dirs included); without them the record is the
+  session's declared access resolved against `cwd`. A session without a declared access map writes its
+  `cwd` (managers and roots: nothing).
   """
-  def launch_writes(s, cwd) do
-    acc = s["access"]
+  def launch_writes(s, cwd, sandbox_opts \\ nil)
 
-    cond do
-      is_map(acc) and acc["write"] == false -> []
-      is_map(acc) -> from_record(Polianka.Access.from_declared(acc, cwd, cwd)).write
-      s["role"] in ["manager", "root"] -> []
-      true -> [cwd]
-    end
+  def launch_writes(_s, _cwd, opts) when is_list(opts) or is_map(opts) do
+    opts |> Polianka.Sandbox.Session.record() |> Polianka.Access.Policy.write_dirs()
+  end
+
+  def launch_writes(s, cwd, nil) do
+    acc = s["access"]
+    ctx = %{root: cwd, cwd: cwd, role: if(is_map(acc), do: nil, else: s["role"])}
+    Polianka.Access.Policy.effective(acc || %{}, ctx) |> Polianka.Access.Policy.write_dirs()
   end
 
   defp layout_fields(l) do
