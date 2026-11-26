@@ -41,6 +41,21 @@ defmodule Polianka.Edge.Runtime.SettingsCache do
     seq
   end
 
+  @doc """
+  The settings a topic edge starts with: the roots the roots file holds for `topic`. The file is the only copy that
+  survives a restart, so the edge reads it once here (in `init`) and the command handlers never read it again.
+  """
+  def seed(topic) do
+    case List.wrap(Polianka.ProjectRoots.load(Polianka.ProjectRoots.path())[topic]) do
+      [] -> %{}
+      roots -> %{topic => %{"project_roots" => roots}}
+    end
+  rescue
+    e ->
+      Logger.warning("edge runtime: roots file of #{topic} not read: #{Exception.message(e)}")
+      %{}
+  end
+
   @doc "A flush job reported: write again when the settings changed since it read them."
   def flushed(st, topic, res) do
     case {res, mget(st.mirror, {:settings, topic})} do
