@@ -51,6 +51,7 @@ Read values with `Polianka.Config.get/2`.
 | `root_retry_ms` | ms | `5000` | global, user | root server resubscribe and flush retry delay |
 | `root_stale_ms` | ms | `600000` | global, user | how long a down root release watch may stay stale before the topic is marked stale |
 | `runtime_call_ms` | ms | `nil` | global, user | call timeout of the edge runtime |
+| `session_busy_retry_ms` | ms | `3000` | global, user | how often a session retries a message while jcode reports its agent busy |
 | `sidebar_retry_ms` | ms | `2000` | global, user | sidebar reload retry delay |
 | `singleton_call_ms` | ms | `10000` | global, user | GenServer call timeout of the worktree, persist and build-slot singletons |
 | `store_call_ms` | ms | `5000` | global, user | default call timeout of the event store |
