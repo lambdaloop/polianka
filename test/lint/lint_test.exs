@@ -70,4 +70,68 @@ defmodule Polianka.LintTest do
     over = for {k, n} <- Lint.counts(Lint.scan("lib")), n > Map.get(base, k, 0), do: {k, n}
     assert over == []
   end
+
+  describe "state_write" do
+    setup do
+      on_exit(fn -> Process.delete(:raw_write_allow) end)
+      Process.put(:raw_write_allow, %{"lib/polianka/ok.ex" => [:log]})
+      :ok
+    end
+
+    defp rules(src, path), do: for({:state_write, _, line, _} <- Lint.scan_source(src, path), do: line)
+
+    test "every raw write primitive and the removed Persist helpers are findings" do
+      src = """
+      defmodule Fx do
+        def a, do: File.write("f", "x")
+        def b, do: File.cp("a", "b")
+        def c, do: File.touch!("f")
+        def d, do: File.ln_s("a", "b")
+        def e, do: Fs.write("f", "x")
+        def f, do: Polianka.EventStore.Fsync.write_atomic("f", "x")
+        def g, do: :file.write_file("f", "x")
+        def h, do: File.open("f", [:write, :binary])
+        def i, do: Polianka.Persist.write_plain("f", "x")
+        def j, do: Polianka.Persist.append!("f", "x")
+        def k, do: Polianka.Persist.rename("a", "b")
+        def l, do: File.open("f", [:read])
+        def m, do: File.read("f")
+      end
+      """
+
+      assert rules(src, "lib/polianka/fx.ex") == Enum.to_list(2..12)
+    end
+
+    test "Persist.Raw needs a literal class the file's allowlist entry names" do
+      src = """
+      defmodule Fx do
+        def a, do: Polianka.Persist.Raw.append(:log, "f", "x")
+        def b, do: Polianka.Persist.Raw.write(:export, "f", "x")
+        def c(cls), do: Polianka.Persist.Raw.write(cls, "f", "x")
+      end
+      """
+
+      assert rules(src, "lib/polianka/ok.ex") == [3, 4]
+      assert rules(src, "lib/polianka/other.ex") == [2, 3, 4]
+    end
+
+    test "the Persist modules, Mix tasks, Fsync, Fs and Config are exempt" do
+      src = "defmodule Fx do\n  def a, do: File.write(\"f\", \"x\")\nend\n"
+
+      for p <- ["lib/polianka/persist/raw.ex", "lib/polianka/persist.ex", "lib/mix/tasks/x.ex", "lib/polianka/fs.ex"] do
+        assert rules(src, p) == [], p
+      end
+    end
+
+    test "the real tree has no write outside Persist or its allowlist" do
+      Process.delete(:raw_write_allow)
+      assert [] = Lint.scan("lib") |> Enum.filter(&(elem(&1, 0) == :state_write))
+    end
+
+    test "dropping a file from the allowlist makes its raw writes findings" do
+      allow = Map.delete(Lint.raw_allow(), "lib/polianka/slow_log.ex")
+      Process.put(:raw_write_allow, allow)
+      assert [_ | _] = Lint.scan_file("lib/polianka/slow_log.ex") |> Enum.filter(&(elem(&1, 0) == :state_write))
+    end
+  end
 end
