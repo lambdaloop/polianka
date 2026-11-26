@@ -58,13 +58,15 @@ defmodule PoliankaWeb.SessionLive.Composer do
 
   # 87: Resend a failed / unconfirmed bubble with its own idem key
   defp cmd_resend(cid, socket) do
-    with %{"topic" => tid} <- Enum.find(socket.assigns[:cmds] || [], &(&1["id"] == cid)) do
-      case Data.act(:resend_command, [cid, [topic: tid]]) do
-        {:ok, _} -> socket |> assign(send_error: nil) |> Pending.load_cmds()
-        _ -> Pending.err(socket, "Couldn't resend the command, try again.")
-      end
-    else
-      _ -> socket
+    case Enum.find(socket.assigns[:cmds] || [], &(&1["id"] == cid)) do
+      %{"topic" => tid} ->
+        case Data.act(:resend_command, [cid, [topic: tid]]) do
+          {:ok, _} -> socket |> assign(send_error: nil) |> Pending.load_cmds()
+          _ -> Pending.err(socket, "Couldn't resend the command, try again.")
+        end
+
+      _ ->
+        socket
     end
   end
 

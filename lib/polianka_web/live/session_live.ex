@@ -148,7 +148,6 @@ defmodule PoliankaWeb.SessionLive do
     """
   end
 
-
   @impl true
   # the result carries the nid it was read for: a patch to another session between start and finish must drop it
   def handle_async(:post_cards, {:ok, {nid, cards}}, socket) when is_list(cards) do

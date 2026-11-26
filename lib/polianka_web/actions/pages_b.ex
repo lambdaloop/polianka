@@ -5,8 +5,8 @@ defmodule PoliankaWeb.Actions.PagesB do
   Both are session commands awaited for an answer (doc fetch: `:doc_fetch_timeout_ms`, default 15 s).
   Errors: `{:error, %{"error" => code, "detail" => text}}`, codes as the TS JSON (offline, timeout, conflict...).
   """
-  alias PoliankaWeb.Read
   alias Polianka.Topic
+  alias PoliankaWeb.Read
 
   @docs ~w(task_card plan understanding build_spec fix_diagnosis suggestion)
   @labels %{"task_card" => "task card", "build_spec" => "build spec", "fix_diagnosis" => "fix diagnosis"}

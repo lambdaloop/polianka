@@ -8,7 +8,7 @@ defmodule PoliankaWeb.PairController do
   use Phoenix.Controller, formats: [:html]
   import Plug.Conn
   alias PoliankaWeb.ExtHttp.HostStore
-  alias HostStore.PairError
+  alias PoliankaWeb.ExtHttp.HostStore.PairError
 
   @scope "host token: list topics/projects, archive and rename topics and sessions, fetch blobs, upload eval runs"
 

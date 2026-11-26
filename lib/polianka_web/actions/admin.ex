@@ -3,10 +3,10 @@ defmodule PoliankaWeb.Actions.Admin do
   Access, grants, command resend, replay and topic rename.
   """
   alias Polianka.Topic
-  alias PoliankaWeb.Read
   alias PoliankaWeb.Actions.Access
-  alias PoliankaWeb.Actions.Grants
   alias PoliankaWeb.Actions.Cmd
+  alias PoliankaWeb.Actions.Grants
+  alias PoliankaWeb.Read
 
   @doc """
   Change a session's access (TS /api/nodes/{nid}/access, D51): `set_access {node, access, confirm_widen}`. The manager's

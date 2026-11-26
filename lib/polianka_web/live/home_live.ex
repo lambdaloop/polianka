@@ -5,9 +5,9 @@ defmodule PoliankaWeb.HomeLive do
   (`PoliankaWeb.Sidebar`), which its on_mount keeps fresh.
   """
   use Phoenix.LiveView
-  alias PoliankaWeb.{Sidebar, Layouts}
-  alias PoliankaWeb.HomeLive.Pages
+  alias PoliankaWeb.{Layouts, Sidebar}
   alias PoliankaWeb.Components.Jobs, as: JC
+  alias PoliankaWeb.HomeLive.Pages
   alias PoliankaWeb.Read.Jobs
 
   @impl true

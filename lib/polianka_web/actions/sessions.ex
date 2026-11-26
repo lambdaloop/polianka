@@ -3,12 +3,11 @@ defmodule PoliankaWeb.Actions.Sessions do
   Session-level actions: send, abort, answer an ask, model, complete, resume, archive and delete.
   """
   alias Polianka.Topic
-  alias PoliankaWeb.Read
-  alias PoliankaWeb.Actions.Access
   alias PoliankaWeb.Actions.{Cmd, Recovery}
+  alias PoliankaWeb.Actions.Access
+  alias PoliankaWeb.Read
 
   @archivable ~w(complete stopped)
-
 
   @doc "Send text. `mode:` :send (prompt, steers when streaming) | :steer | :follow_up. A completed session is reopened with the text."
   @spec send(String.t(), String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()

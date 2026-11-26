@@ -5,8 +5,8 @@ defmodule PoliankaWeb.SessionLive.Pending do
   use Phoenix.Component
   import Phoenix.LiveView
   alias PoliankaWeb.Components.Data
-  alias PoliankaWeb.SessionLive.MsgStatus
   alias PoliankaWeb.SessionLive.Model
+  alias PoliankaWeb.SessionLive.MsgStatus
   alias PoliankaWeb.SessionLive.Transcript
   import PoliankaWeb.Components.Data, only: [g: 2]
   import PoliankaWeb.SessionLive.Components, only: [entry_dom_id: 1]

@@ -17,8 +17,8 @@ defmodule PoliankaWeb.Read do
   Errors: `:timeout`, `:not_found` (unknown topic/node), `:errored` (topic over its restart budget),
   `{:store, term}`.
   """
-  alias Polianka.Topic
   alias Polianka.EventStore.Reader
+  alias Polianka.Topic
   alias PoliankaWeb.Read.{Nodes, Topics}
 
   @timeout 2_000

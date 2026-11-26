@@ -2,8 +2,8 @@ defmodule PoliankaWeb.Actions.Review do
   @moduledoc """
   Results, assumptions, ledger, watches and the inbox.
   """
-  alias PoliankaWeb.Read
   alias PoliankaWeb.Actions.{Cmd, Topics}
+  alias PoliankaWeb.Read
 
   @ledger_types ~w(fact agreement decision policy)
   @continue_text "Resume your task. Your last turn stopped on ~s."
