@@ -62,12 +62,46 @@ defmodule Polianka.Commands.Queue do
     end
   end
 
-  # `{topic, :cell}`: a child of `Topic.Cell` (lives and dies with the cell, no self-stop when idle)
-  def start_link({topic, :cell}), do: do_start(topic, true)
+  # `{topic, :cell}`: a child of `Topic.Cell` (lives and dies with the cell, no self-stop when idle).
+  # A standalone queue of the topic (started by a submit before the cell came up) hands its items over and stops,
+  # so the cell can start: without this the cell's start failed with `already_started` and the topic never came up.
+  def start_link({topic, :cell}) do
+    adopted = take_over(topic)
+
+    GenServer.start_link(__MODULE__, {topic, true, adopted},
+      name: {:via, Registry, {Polianka.Registry, {:cmd_queue, topic}}}
+    )
+  end
+
   def start_link(topic), do: do_start(topic, false)
 
   defp do_start(topic, cell?) do
     GenServer.start_link(__MODULE__, {topic, cell?}, name: {:via, Registry, {Polianka.Registry, {:cmd_queue, topic}}})
+  end
+
+  defp take_over(topic) do
+    case whereis(topic) do
+      nil ->
+        nil
+
+      pid ->
+        ref = Process.monitor(pid)
+
+        st =
+          try do
+            GenServer.call(pid, :handover, 5_000)
+          catch
+            :exit, _ -> nil
+          end
+
+        receive do
+          {:DOWN, ^ref, :process, _, _} -> :ok
+        after
+          5_000 -> Process.exit(pid, :kill)
+        end
+
+        st
+    end
   end
 
   @doc false
@@ -89,6 +123,15 @@ defmodule Polianka.Commands.Queue do
     {:ok, %State{topic: topic, cell: cell?}}
   end
 
+  # adopted items keep their attempts and deadlines; running sends were cut short by the handover and go again
+  def init({topic, cell?, nil}), do: init({topic, cell?})
+
+  def init({topic, cell?, %State{} = old}) do
+    {:ok, st} = init({topic, cell?})
+    rerun = for {_, {_, i}} <- old.running, do: Map.put(i, :next_at, now())
+    {:ok, pump(%{st | items: old.items ++ rerun, released: old.released, done: old.done})}
+  end
+
   @impl true
   def code_change(_old, st, _extra), do: {:ok, migrate(st)}
 
@@ -108,6 +151,12 @@ defmodule Polianka.Commands.Queue do
 
   @impl true
   def handle_call(:sweep, _from, st), do: {:reply, :ok, pump(expire(st))}
+
+  # the topic's cell is starting its own queue: give it everything and stop (in-flight tasks are dropped, see init/1)
+  def handle_call(:handover, _from, st) do
+    for {_, {ref, _}} <- st.running, do: Process.demonitor(ref, [:flush])
+    {:stop, :normal, migrate(st), st}
+  end
 
   def handle_call(:snapshot, _from, st),
     do:
