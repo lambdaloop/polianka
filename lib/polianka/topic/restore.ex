@@ -85,9 +85,12 @@ defmodule Polianka.Topic.Restore do
   # `ckpt_key/1` (the rows go back into the topic's table). The key of vsn <= 3 (`%{proj: map, ...}` under the bare
   # topic) is still read when it is newer or the only one: an upgraded node imports it, a downgraded one wrote it.
   # The old key is never overwritten by this code, so a downgrade replays from where that checkpoint left off.
+  # That is only safe while the events after the old checkpoint are still in the store: a downgrade after events were
+  # compacted away replays a gap, so do not downgrade past a compaction. A bare-key row without a `:proj` map is no
+  # checkpoint at all (replaying from its seq onto empty tables would lose every row before it): it is ignored.
   defp load_checkpoint(st, tid) do
     v2 = read_checkpoint(st, ckpt_key(st.topic))
-    v1 = read_checkpoint(st, st.topic)
+    v1 = st |> read_checkpoint(st.topic) |> usable_v1()
 
     case {v2, v1} do
       {{s2, %{v: 2} = t}, {s1, _}} when s2 >= s1 ->
@@ -97,13 +100,15 @@ defmodule Polianka.Topic.Restore do
         from_v2(st, tid, s2, t)
 
       {_, {s1, t}} ->
-        {s1, t,
-         if(is_map(t[:proj]), do: TableSync.import_map(st.topic, tid, t.proj), else: Polianka.Projection.new_store(tid))}
+        {s1, t, TableSync.import_map(st.topic, tid, t.proj)}
 
       {_, nil} ->
         {0, %{}, Polianka.Projection.new_store(tid)}
     end
   end
+
+  defp usable_v1({_, %{proj: proj}} = ck) when is_map(proj), do: ck
+  defp usable_v1(_), do: nil
 
   defp from_v2(st, tid, seq, t) do
     Tables.load(st.topic, t.tables)
