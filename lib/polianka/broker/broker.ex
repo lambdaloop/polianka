@@ -75,42 +75,8 @@ defmodule Polianka.Broker do
     class = to_string(g(req, :class) || "")
     paths = g(req, :paths) || []
 
-    cond do
-      not (is_list(argv) and argv != [] and Enum.all?(argv, &(is_binary(&1) and &1 != ""))) ->
-        {:error, "argv must be a non-empty list of strings (no shell)"}
-
-      class not in @classes ->
-        {:error, "class must be one of #{Enum.join(@classes, ", ")}"}
-
-      not (is_binary(cwd) and abs?(cwd)) ->
-        {:error, "cwd must be an absolute path"}
-
-      # B3: confinement on resolved paths (a symlink in cwd must not redirect the rw bind)
-      not Enum.any?(real_roots(roots), &inside?(real(cwd), &1)) ->
-        {:error, "cwd #{cwd} is outside the session's writable roots"}
-
-      not (is_list(paths) and Enum.all?(paths, &(is_binary(&1) and abs?(&1)))) ->
-        {:error, "paths must be absolute"}
-
-      # B2: paths are bound writable, so outside data_delete they must sit in the writable roots
-      class != "data_delete" and outside_paths(paths, roots) != [] ->
-        {:error, "paths outside the session's writable roots: #{Enum.join(outside_paths(paths, roots), ", ")}"}
-
-      class == "upload" and upload_dest(argv) == nil ->
-        {:error, "upload needs a remote destination in argv (host:path, user@host:path or an http(s)/s3/gs/hf url)"}
-
-      class == "data_delete" and paths == [] ->
-        {:error, "data_delete needs the paths it deletes"}
-
-      class == "data_delete" and Enum.any?(paths, &symlink?/1) ->
-        {:error,
-         "data_delete paths must not be symlinks: #{Enum.join(Enum.filter(paths, &symlink?/1), ", ")}"}
-
-      class == "data_delete" and outside_targets(argv, cwd, paths) != [] ->
-        {:error,
-         "rm targets outside paths: #{Enum.join(outside_targets(argv, cwd, paths), ", ")}"}
-
-      true ->
+    case problem(argv, cwd, class, paths, roots) do
+      nil ->
         {:ok,
          %{
            "argv" => argv,
@@ -120,6 +86,48 @@ defmodule Polianka.Broker do
            "reason" => to_string(g(req, :reason) || ""),
            "topic" => g(req, :topic)
          }}
+
+      msg ->
+        {:error, msg}
+    end
+  end
+
+  defp problem(argv, cwd, class, paths, roots) do
+    cond do
+      not (is_list(argv) and argv != [] and Enum.all?(argv, &(is_binary(&1) and &1 != ""))) ->
+        "argv must be a non-empty list of strings (no shell)"
+
+      class not in @classes ->
+        "class must be one of #{Enum.join(@classes, ", ")}"
+
+      not (is_binary(cwd) and abs?(cwd)) ->
+        "cwd must be an absolute path"
+
+      # B3: confinement on resolved paths (a symlink in cwd must not redirect the rw bind)
+      not Enum.any?(real_roots(roots), &inside?(real(cwd), &1)) ->
+        "cwd #{cwd} is outside the session's writable roots"
+
+      not (is_list(paths) and Enum.all?(paths, &(is_binary(&1) and abs?(&1)))) ->
+        "paths must be absolute"
+
+      # B2: paths are bound writable, so outside data_delete they must sit in the writable roots
+      class != "data_delete" and outside_paths(paths, roots) != [] ->
+        "paths outside the session's writable roots: #{Enum.join(outside_paths(paths, roots), ", ")}"
+
+      class == "upload" and upload_dest(argv) == nil ->
+        "upload needs a remote destination in argv (host:path, user@host:path or an http(s)/s3/gs/hf url)"
+
+      class == "data_delete" and paths == [] ->
+        "data_delete needs the paths it deletes"
+
+      class == "data_delete" and Enum.any?(paths, &symlink?/1) ->
+        "data_delete paths must not be symlinks: #{Enum.join(Enum.filter(paths, &symlink?/1), ", ")}"
+
+      class == "data_delete" and outside_targets(argv, cwd, paths) != [] ->
+        "rm targets outside paths: #{Enum.join(outside_targets(argv, cwd, paths), ", ")}"
+
+      true ->
+        nil
     end
   end
 
@@ -446,7 +454,14 @@ defmodule Polianka.Broker do
   end
 
   @impl true
-  def handle_call({:request, session, req}, _from, st) do
+  def handle_call({:request, session, req}, _from, st), do: on_request(st, session, req)
+
+  def handle_call({:approve, id, approver}, from, st), do: on_approve(st, id, approver, "once", from)
+  def handle_call({:approve, id, approver, option}, from, st), do: on_approve(st, id, approver, option, from)
+  def handle_call({:deny, id}, _from, st), do: on_deny(st, id)
+  def handle_call({:get, id}, _from, st), do: {:reply, st.recs[id], st}
+
+  defp on_request(st, session, req) do
     roots = if is_function(st.roots, 1), do: st.roots.(session), else: st.roots
 
     case validate(req, Enum.map(roots, &Path.expand/1)) do
@@ -467,10 +482,7 @@ defmodule Polianka.Broker do
     end
   end
 
-  def handle_call({:approve, id, approver}, from, st),
-    do: handle_call({:approve, id, approver, "once"}, from, st)
-
-  def handle_call({:approve, id, approver, option}, from, st) do
+  defp on_approve(st, id, approver, option, from) do
     case st.recs[id] do
       nil ->
         {:reply, {:error, :not_found}, st}
@@ -494,10 +506,10 @@ defmodule Polianka.Broker do
     end
   end
 
-  def handle_call({:deny, id}, _from, %{approving: approving} = st) when is_map_key(approving, id),
+  defp on_deny(%{approving: approving} = st, id) when is_map_key(approving, id),
     do: {:reply, {:error, :approving}, st}
 
-  def handle_call({:deny, id}, _from, st) do
+  defp on_deny(st, id) do
     case st.recs[id] do
       %{"state" => "asked"} = rec ->
         st.emit.("broker.denied", %{id: id, session: rec["session"], topic: rec["topic"]})
@@ -513,8 +525,6 @@ defmodule Polianka.Broker do
         {:reply, {:error, {:already, s}}, st}
     end
   end
-
-  def handle_call({:get, id}, _from, st), do: {:reply, st.recs[id], st}
 
   defp find_open(st, session, r) do
     Enum.find_value(st.recs, fn {_, rec} ->
@@ -674,22 +684,7 @@ defmodule Polianka.Broker do
     {extra, tmp} = publish_sandbox(rec, home)
     Process.put(:broker_out, {0, []})
 
-    sink = fn chunk ->
-      {n, acc} = Process.get(:broker_out)
-      acc = [chunk | acc]
-      n = n + byte_size(chunk)
-      # keep the last ~256 KB
-      {n, acc} =
-        if n > 2 * @cap,
-          do:
-            (
-              b = tail(acc, @cap)
-              {byte_size(b), [b]}
-            ),
-          else: {n, acc}
-
-      Process.put(:broker_out, {n, acc})
-    end
+    sink = &keep_chunk/1
 
     r =
       exec.(bwrap_argv(rec, extra), %{
@@ -703,19 +698,32 @@ defmodule Polianka.Broker do
     {_, acc} = Process.get(:broker_out)
     out = tail(acc, @cap)
 
-    out =
-      cond do
-        r[:timed_out] ->
-          out <> "\n[broker: timed out after #{div(timeout, 1000)}s, process group killed]"
+    %{exit: r[:code], output_tail: out_note(out, r, timeout), ms: System.monotonic_time(:millisecond) - t0}
+  end
 
-        r[:error] ->
-          out <> "\n[broker: #{r.error}]"
+  defp keep_chunk(chunk) do
+    {n, acc} = Process.get(:broker_out)
+    acc = [chunk | acc]
+    n = n + byte_size(chunk)
+    # keep the last ~256 KB
+    {n, acc} =
+      if n > 2 * @cap,
+        do:
+          (
+            b = tail(acc, @cap)
+            {byte_size(b), [b]}
+          ),
+        else: {n, acc}
 
-        true ->
-          out
-      end
+    Process.put(:broker_out, {n, acc})
+  end
 
-    %{exit: r[:code], output_tail: out, ms: System.monotonic_time(:millisecond) - t0}
+  defp out_note(out, r, timeout) do
+    cond do
+      r[:timed_out] -> out <> "\n[broker: timed out after #{div(timeout, 1000)}s, process group killed]"
+      r[:error] -> out <> "\n[broker: #{r.error}]"
+      true -> out
+    end
   end
 
   defp tail(acc, cap) do
