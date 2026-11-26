@@ -67,6 +67,7 @@ defmodule Polianka.Session.Server.Persist do
     |> Map.put(
       :inflight,
       for(m <- s["inflight"] || [], is_binary(m) or (is_map(m) and is_binary(m["text"])), Msg.replayable?(m), do: m)
+      |> Msg.cap_inflight()
     )
     |> Map.put(:bg_names, map_or(s["bg_names"], %{}))
     |> Map.put(:errored_attempts, if(is_integer(s["errored_attempts"]), do: s["errored_attempts"], else: 0))

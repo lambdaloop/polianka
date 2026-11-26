@@ -72,13 +72,33 @@ defmodule Polianka.Session.Server.Msg do
   # D1/F3: only what a person (or a session) wrote is worth sending again after a crash: system
   # lines (background-task notes, resume and relaunch notes, the continue nudge) are rebuilt by the
   # session itself when needed, and replaying them is what flooded sessions with old notices
-  def inflight_add(d, msgs), do: Map.put(d, :inflight, Map.get(d, :inflight, []) ++ Enum.filter(msgs, &replayable?/1))
+  def inflight_add(d, msgs),
+    do: Map.put(d, :inflight, cap_inflight(Map.get(d, :inflight, []) ++ Enum.filter(msgs, &replayable?/1)))
+
+  # Unacked inputs that never settle (v2 settles by cmd_id only) must not pile up: a reconnect resends
+  # the whole list at once (6.5k manager digests timed the socket out). Same text once; of hub notices
+  # (`[polianka] ...`, superseded by the next digest) only the newest @notices_max; newest @inflight_max overall.
+  @inflight_max 50
+  @notices_max 3
+  @doc false
+  def cap_inflight(list) do
+    newest = list |> Enum.reverse() |> Enum.uniq_by(&msg_text/1)
+    notices = newest |> Enum.filter(&hub_notice?(msg_text(&1))) |> Enum.drop(@notices_max) |> MapSet.new(&msg_text/1)
+
+    newest
+    |> Enum.reject(&MapSet.member?(notices, msg_text(&1)))
+    |> Enum.take(@inflight_max)
+    |> Enum.reverse()
+  end
 
   @doc false
   def replayable?(%{"actor" => "system"}), do: false
 
   def replayable?(%{"resume" => true}), do: false
   def replayable?(_), do: true
+
+  defp hub_notice?(t) when is_binary(t), do: Regex.match?(~r/\A\s*\[polianka[^\]\n]*\]/u, t)
+  defp hub_notice?(_), do: false
 
   # D1/F2: a message jcode acknowledged is delivered: it leaves the recovery list now, not at turn end
   def inflight_ack(d, _msg) when :erlang.map_get(:harness_branch, d) == :v2, do: d

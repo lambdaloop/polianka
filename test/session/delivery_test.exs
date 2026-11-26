@@ -336,6 +336,17 @@ defmodule Polianka.Session.DeliveryTest do
       refute Server.replayable?(%{"text" => "x", "actor" => "system"})
       refute Server.replayable?(%{"text" => "x", "resume" => true})
       assert Server.replayable?(%{"text" => "x", "actor" => "human"})
+
+      # a never-settled backlog of hub digests collapses: newest 3 notices, people's messages kept
+      digests = for i <- 1..500, do: %{"text" => "[polianka] 1 update for you #{i}\n[mq_batch mq_#{i}]"}
+      capped = Polianka.Session.Server.Msg.cap_inflight([%{"text" => "hi", "actor" => "human"}] ++ digests ++ digests)
+
+      assert Enum.map(capped, & &1["text"]) == [
+               "hi" | Enum.map(498..500, &"[polianka] 1 update for you #{&1}\n[mq_batch mq_#{&1}]")
+             ]
+
+      many = for i <- 1..80, do: "msg #{i}"
+      assert Polianka.Session.Server.Msg.cap_inflight(many) == Enum.map(31..80, &"msg #{&1}")
     end
   end
 
