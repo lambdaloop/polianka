@@ -15,7 +15,9 @@ defmodule Polianka.EventStore.PayloadZstdTest do
   end
 
   setup do
-    on_exit(fn -> :persistent_term.put({Flags, :payload_zstd}, %{default: false, topics: MapSet.new()}) end)
+    # the shipped default is on; these tests start from off and flip it per topic
+    :persistent_term.put({Flags, :payload_zstd}, %{default: false, topics: MapSet.new()})
+    on_exit(fn -> :persistent_term.put({Flags, :payload_zstd}, %{default: true, topics: MapSet.new()}) end)
     :ok
   end
 
@@ -23,7 +25,7 @@ defmodule Polianka.EventStore.PayloadZstdTest do
 
   defp raw(s, sql), do: elem(EventStore.pool_read(s, sql, [], 5_000), 1)
 
-  test "flag off stores text, flag on stores a zstd blob over 1 KB and reads back equal", %{tmp_dir: dir} do
+  test "flag off stores text, flag on stores a zstd blob over 256 B and reads back equal", %{tmp_dir: dir} do
     s = start(dir)
     {:ok, _} = EventStore.append(s, @topic, [big()])
     :ok = Flags.set(:payload_zstd, @topic, true, s)

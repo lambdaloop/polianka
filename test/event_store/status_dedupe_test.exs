@@ -48,7 +48,9 @@ defmodule Polianka.EventStore.StatusDedupeTest do
   defp strip(x), do: x
 
   setup do
-    on_exit(fn -> :persistent_term.put({Flags, :status_dedupe}, %{default: false, topics: MapSet.new()}) end)
+    # the shipped default is on; these tests start from off and flip it per topic
+    :persistent_term.put({Flags, :status_dedupe}, %{default: false, topics: MapSet.new()})
+    on_exit(fn -> :persistent_term.put({Flags, :status_dedupe}, %{default: true, topics: MapSet.new()}) end)
     :ok
   end
 
