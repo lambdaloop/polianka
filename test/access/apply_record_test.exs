@@ -58,7 +58,8 @@ defmodule Polianka.Access.ApplyRecordTest do
 
   test "launch_writes: record list, none for write false, manager/root nothing, cwd otherwise" do
     assert GPolicy.launch_writes(%{"access" => %{"write" => false}}, "/w") == []
-    assert GPolicy.launch_writes(%{"access" => %{"write" => ["/w/x"]}}, "/w") == Access.writable(Access.from_declared(%{"write" => ["/w/x"]}, "/w", "/w"))
+    acc = %{"write" => ["/w/x"]}
+    assert GPolicy.launch_writes(%{"access" => acc}, "/w") == Access.writable(Access.from_declared(acc, "/w", "/w"))
     assert GPolicy.launch_writes(%{"role" => "manager"}, "/w") == []
     assert GPolicy.launch_writes(%{"role" => "root"}, "/w") == []
     assert GPolicy.launch_writes(%{"role" => "worker"}, "/w") == ["/w"]
