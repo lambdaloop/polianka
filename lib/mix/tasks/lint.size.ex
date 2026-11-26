@@ -6,8 +6,14 @@ defmodule Mix.Tasks.Lint.Size do
   or grew and is over 800 lines. A function is the span from its first clause to the end of its last clause.
   Untouched old code never fails. `lib/polianka/protocol/generated.ex` is skipped.
   Prints `file:line name lines` per finding.
+
+  `mix lint.size --all [--path <prefix>]` ignores the base ref and lists every function over 40 lines and every
+  module over 800 lines in `lib/` (optionally under a path prefix); it fails while any remain. Step 16 ends when
+  it prints `lint.size ok`.
   """
   use Mix.Task
+
+  alias Polianka.Lint.Git
 
   @max_fun 40
   @max_mod 800
@@ -15,11 +21,10 @@ defmodule Mix.Tasks.Lint.Size do
 
   @impl Mix.Task
   def run(args) do
-    {opts, _, _} = OptionParser.parse(args, strict: [since: :string])
+    {opts, _, _} = OptionParser.parse(args, strict: [since: :string, all: :boolean, path: :string])
     since = Keyword.get(opts, :since, "main")
 
-    findings =
-      for path <- Polianka.Lint.Git.changed_files(since, "lib/**/*.ex"), path not in @skip, f <- check(Polianka.Lint.Git.show(since, path), File.read!(path), path), do: f
+    findings = findings(opts, since)
 
     for {path, line, name, n} <- findings, do: Mix.shell().error("#{path}:#{line} #{name} #{n}")
 
@@ -27,6 +32,18 @@ defmodule Mix.Tasks.Lint.Size do
       [] -> Mix.shell().info("lint.size ok")
       _ -> Mix.raise("lint.size: #{length(findings)} function(s) or module(s) over the limit that are new or grew (functions #{@max_fun}, modules #{@max_mod})")
     end
+  end
+
+  defp findings(opts, since) do
+    if opts[:all], do: all_findings(Keyword.get(opts, :path, "lib/")), else: changed_findings(since)
+  end
+
+  defp all_findings(prefix) do
+    for path <- Path.wildcard("lib/**/*.ex"), path not in @skip, String.starts_with?(path, prefix), f <- check(nil, File.read!(path), path), do: f
+  end
+
+  defp changed_findings(since) do
+    for path <- Git.changed_files(since, "lib/**/*.ex"), path not in @skip, f <- check(Git.show(since, path), File.read!(path), path), do: f
   end
 
   @doc """
