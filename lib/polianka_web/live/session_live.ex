@@ -374,31 +374,75 @@ defmodule PoliankaWeb.SessionLive do
     |> load_cmds()
   end
 
-  # hub rows 90/103: the session's queued/sent commands (the composer's queue), plus the command of each
-  # pending message in any status: a message the edge accepted leaves the queue at once, and its bubble
-  # still needs that row to read "queued" rather than "not confirmed"
-  defp load_cmds(socket) do
-    nid = socket.assigns.nid
-
-    case Data.read(:commands, [nid]) do
-      {:ok, cs} when is_list(cs) ->
-        keys = pending_keys(socket)
-
-        mine =
-          case keys != [] && Data.read(:commands, [nid, [status: ["all"], ids: keys]]) do
-            {:ok, xs} when is_list(xs) -> xs
-            _ -> []
-          end
-
-        MsgStatus.load(assign(socket, cmds: Enum.uniq_by(cs ++ mine, & &1["id"])))
-
-      _ ->
-        socket
+  # the session's queued/sent commands (the composer's queue); a bubble's state is its projected
+  # message_status row (MsgStatus), one per message whatever the command's status
+  defp load_cmds(socket, sync? \\ true) do
+    case Data.read(:commands, [socket.assigns.nid]) do
+      {:ok, cs} when is_list(cs) -> socket |> assign(cmds: cs) |> then(&if(sync?, do: sync_pending(&1), else: &1))
+      _ -> socket
     end
   end
 
-  defp pending_keys(socket) do
-    (socket.assigns[:pending] || []) |> Enum.flat_map(&[&1[:cid], &1.idem]) |> Enum.filter(&is_binary/1) |> Enum.uniq()
+  # load the rows and give every pending bubble the state of its row (a row never moves backwards)
+  defp sync_pending(socket) do
+    socket = MsgStatus.load(socket)
+
+    Enum.reduce(socket.assigns[:pending] || [], socket, fn p, s ->
+      case MsgStatus.state(s, p) do
+        nil -> s
+        st -> if st == Map.get(p, :state), do: s, else: put_pending(s, %{idem: p.idem, cid: p[:cid], state: st})
+      end
+    end)
+  end
+
+  defp restore_item(%{"idem" => i, "text" => t} = it) do
+    mode = if it["mode"] == "follow_up", do: :follow_up, else: :send
+    %{idem: i, text: t, mode: mode, state: :sending, sent_at: if(is_integer(it["at"]), do: it["at"])}
+  end
+
+  # the restored bubbles still pending take the state of their projected row
+  defp restore_settle(socket, idems) do
+    left = MapSet.new(socket.assigns.pending, & &1.idem)
+    socket = if MapSet.size(idems) > 0, do: socket |> load_cmds(false) |> MsgStatus.load(), else: socket
+    items = for it <- socket.assigns.pending, MapSet.member?(left, it.idem), MapSet.member?(idems, it.idem), do: it
+    # the hub delivered it: the session has it and its row comes with the transcript, where it belongs;
+    # a bubble at the bottom would only repeat an old message (also when the transcript read timed out)
+    {done, items} = Enum.split_with(items, &(MsgStatus.state(socket, &1) in [:delivered, :read]))
+    done_ids = MapSet.new(done, & &1.idem)
+    socket = assign(socket, pending: Enum.reject(socket.assigns.pending, &MapSet.member?(done_ids, &1.idem)))
+    socket = if done != [], do: push_event(socket, "pend_done", %{nid: socket.assigns.nid, idems: Enum.map(done, & &1.idem)}), else: socket
+    Enum.reduce(items, socket, &restore_bubble/2)
+  end
+
+  # no row for it: the send never reached the hub, so it is not sent (Resend)
+  defp restore_bubble(it, s) do
+    st = if MsgStatus.row(s, it), do: MsgStatus.state(s, it), else: :failed
+    if connected?(s) and st != :failed, do: Process.send_after(self(), {:pend_check, s.assigns.nid, it.idem}, 5_000)
+    put_pending(s, Map.put(it, :state, st))
+  end
+
+  # a failed or expired message is a command that ended: Resend makes a new one (the same idem key would only
+  # find the old command); a send that never reached the hub goes out again with its idem key
+  defp resend_pending(socket, it) do
+    case {MsgStatus.row(socket, it), it[:cid]} do
+      {%{"topic" => tid}, cid} when is_binary(tid) and is_binary(cid) ->
+        case Data.act(:resend_command, [cid, [topic: tid]]) do
+          {:ok, ncid} when is_binary(ncid) ->
+            socket
+            |> put_pending(%{idem: it.idem, cid: ncid, state: :sending, at: System.system_time(:millisecond)})
+            |> assign(send_error: nil)
+            |> schedule_check(it.idem)
+
+          _ ->
+            err(socket, "Couldn't resend the command, try again.")
+        end
+
+      _ ->
+        case do_send(socket, it.text, it.idem, Map.get(it, :mode, :send), %{}) do
+          {:ok, socket} -> assign(socket, send_error: nil)
+          {:error, r, socket} -> socket |> put_pending(%{idem: it.idem, state: :failed}) |> err("Not sent (#{fmt(r)}).")
+        end
+    end
   end
 
   # the composer's queue lists only commands still open at the hub; no Resend there, a second send would deliver twice
@@ -717,41 +761,17 @@ defmodule PoliankaWeb.SessionLive do
     end
   end
 
-  @doc false
-  # the bubble's state from its hub command (matched by cid or idem key): what a reload or a late
-  # check shows. nil = no command found (the send never reached the hub)
-  def cmd_state(socket, it) do
-    c = Enum.find(socket.assigns[:cmds] || [], &((it[:cid] && &1["id"] == it[:cid]) || &1["idem_key"] == it.idem))
-    case MsgStatus.pick(socket, c, it) do
-      {:proj, state} -> state
-      %{"status" => s} when s in ["failed", "expired", "rejected"] -> :failed
-      %{"delivered" => %{"how" => "failed"}} -> :failed
-      %{"delivered" => %{"how" => "restarting"}} -> if cmd_stale?(c), do: :delivered, else: :restarting
-      %{"delivered" => %{"how" => "starting"}} -> if cmd_stale?(c), do: :delivered, else: :starting
-      %{"delivered" => %{"how" => "queued"}} -> if cmd_stale?(c), do: :delivered, else: :queued
-      %{"delivered" => %{}} -> :delivered
-      # the edge accepted it (ok) and jcode has not injected it yet: it waits in the session's queue, never lost
-      %{"status" => "ok"} -> if cmd_stale?(c), do: :delivered, else: :queued
-      %{"queued" => true} -> if cmd_stale?(c), do: :delivered, else: :queued
-      %{"data" => %{"queued" => true}} -> if cmd_stale?(c), do: :delivered, else: :queued
-      _ -> :sending
-    end
-  end
-
-  # A steer waits only for the running tool call to end, so an accepted command that still reads "queued"
-  # long after it was sent was injected and answered long ago. The hub records no later "injected" mark
-  # (and lost the mark on a restart before it was persisted), so the bubble derives the state from the age.
-  @cmd_stale_ms 600_000
-  defp cmd_stale?(c) do
-    case DateTime.from_iso8601(to_string(c["sent_at"] || c["created_at"] || "")) do
-      {:ok, d, _} -> System.os_time(:millisecond) - DateTime.to_unix(d, :millisecond) > @cmd_stale_ms
-      _ -> false
-    end
-  end
-
   defp pend_ms, do: Polianka.Config.get(:pend_confirm_ms)
 
   defp pend_state(p), do: Map.get(p, :state, :sending)
+
+  # no row for a send the page made: the command never reached the log, Resend sends it again
+  defp check_state(socket, it), do: if(MsgStatus.row(socket, it), do: pend_state(it), else: :failed)
+
+  defp schedule_check(socket, idem) do
+    if connected?(socket), do: Process.send_after(self(), {:pend_check, socket.assigns.nid, idem}, pend_ms())
+    socket
+  end
 
   @impl true
   def handle_event("load_older", _p, %{assigns: %{cursor: nil}} = socket), do: {:noreply, socket}
@@ -820,14 +840,8 @@ defmodule PoliankaWeb.SessionLive do
 
   def handle_event("resend", %{"idem" => idem}, socket) do
     case Enum.find(socket.assigns[:pending] || [], &(&1.idem == idem)) do
-      nil ->
-        {:noreply, socket}
-
-      it ->
-        case do_send(socket, it.text, idem, Map.get(it, :mode, :send), %{}) do
-          {:ok, socket} -> {:noreply, assign(socket, send_error: nil)}
-          {:error, r, socket} -> {:noreply, socket |> put_pending(%{idem: idem, state: :failed}) |> err("Not sent (#{fmt(r)}).")}
-        end
+      nil -> {:noreply, socket}
+      it -> {:noreply, resend_pending(socket, it)}
     end
   end
 
@@ -842,7 +856,7 @@ defmodule PoliankaWeb.SessionLive do
     items =
       for %{"idem" => i, "text" => t} = it <- Enum.take(items, 20), is_binary(i) and is_binary(t) and t != "",
           not Enum.any?(socket.assigns[:pending] || [], &(&1.idem == i)),
-          do: %{idem: i, text: t, mode: if(it["mode"] == "follow_up", do: :follow_up, else: :send), state: :unconfirmed, sent_at: if(is_integer(it["at"]), do: it["at"])}
+          do: restore_item(it)
 
     # drop those already in the transcript first, then show the rest (no insert + delete in one diff)
     socket = assign(socket, pending: (socket.assigns[:pending] || []) ++ items)
@@ -853,24 +867,7 @@ defmodule PoliankaWeb.SessionLive do
         _ -> socket
       end
 
-    left = MapSet.new(socket.assigns.pending, & &1.idem)
-    socket = if items != [], do: load_cmds(socket), else: socket
-    items = Enum.filter(items, &MapSet.member?(left, &1.idem))
-    # the hub delivered it: the session has it and its row comes with the transcript, where it belongs;
-    # a bubble at the bottom would only repeat an old message (also when the transcript read timed out)
-    {done, items} = Enum.split_with(items, &(cmd_state(socket, &1) == :delivered))
-    done_ids = MapSet.new(done, & &1.idem)
-    socket = assign(socket, pending: Enum.reject(socket.assigns.pending, &MapSet.member?(done_ids, &1.idem)))
-    socket = if done != [], do: push_event(socket, "pend_done", %{nid: socket.assigns.nid, idems: Enum.map(done, & &1.idem)}), else: socket
-    socket =
-      items
-      |> Enum.reduce(socket, fn it, s ->
-        c = Enum.find(s.assigns[:cmds] || [], &(&1["idem_key"] == it.idem))
-        it = Map.merge(it, %{cid: c && c["id"], state: cmd_state(s, it) || :unconfirmed})
-        if connected?(s) and it.state != :unconfirmed, do: Process.send_after(self(), {:pend_check, s.assigns.nid, it.idem}, 5_000)
-        put_pending(s, it)
-      end)
-    {:noreply, socket}
+    {:noreply, restore_settle(socket, MapSet.new(items, & &1.idem))}
   end
 
   def handle_event("restore_pending", _p, socket), do: {:noreply, socket}
@@ -1016,7 +1013,7 @@ defmodule PoliankaWeb.SessionLive do
       case Enum.find(socket.assigns.pending, &(&1.idem == idem)) do
         nil -> {:noreply, socket}
         it ->
-        st = cmd_state(socket, it) || :unconfirmed
+        st = check_state(socket, it)
         # still on its way (target restarting, queued behind a turn): keep checking so the bubble converges
         if st in [:sending, :queued, :delivered, :restarting, :starting], do: Process.send_after(self(), {:pend_check, nid, idem}, min(pend_ms(), 5_000))
         {:noreply, put_pending(socket, %{idem: idem, state: st})}
@@ -1072,7 +1069,7 @@ defmodule PoliankaWeb.SessionLive do
   def handle_info(:resync, socket), do: {:noreply, if(socket.assigns.node, do: resync(socket), else: socket)}
   def handle_info(_, socket), do: {:noreply, socket}
 
-  # table-driven asks/cards reload (flag :ets_reads), only when a table they derive from changed
+  # table-driven asks/cards reload (Folded.live?), only when a table they derive from changed
   defp info2({:folded, _seq, tables, keys}, socket) do
     on = truthy(g(socket.assigns.node, :is_root)) and Folded.live?(topic_id(socket.assigns.node))
     wanted = ~w(asks ui_dialogs grill_drafts results ledger_entries inbox_items proposals)
@@ -1287,19 +1284,13 @@ defmodule PoliankaWeb.SessionLive do
 
   # Lili's rule: "delivered" shows as soon as the session runtime has the message (input.delivered,
   # published when the command is applied: accepted, steered or queued), never waiting for the
-  # turn to start or the model's first token. The bubble keeps its node; only the mark changes.
+  # turn to start or the model's first token. The topic folded these events into message_status before
+  # announcing them, so the page re-reads the rows of its pending bubbles.
+  @status_events ~w(input.delivered input.received command.created command.result command.expired)
   defp mark_delivered(socket, evs) do
-    hows =
-      for e <- evs, to_string(g(e, :type)) == "input.delivered", p = g(e, :payload) || %{},
-          c = g(p, :cmd) || g(p, :cmd_id), is_binary(c), into: %{}, do: {c, g(p, :how)}
-
-    if hows == %{} do
-      socket
-    else
-      (socket.assigns[:pending] || [])
-      |> Enum.filter(&(Map.has_key?(hows, &1[:cid]) and pend_state(&1) in [:sending, :unconfirmed, :restarting, :starting, :queued, :delivered]))
-      |> Enum.reduce(socket, &put_pending(&2, %{idem: &1.idem, state: case hows[&1.cid] do "queued" -> :queued; "restarting" -> :restarting; "starting" -> :starting; "failed" -> :failed; _ -> :delivered end}))
-    end
+    if socket.assigns[:pending] not in [nil, []] and Enum.any?(evs, &(to_string(g(&1, :type)) in @status_events)),
+      do: sync_pending(socket),
+      else: socket
   end
 
   defp refresh_node(socket) do

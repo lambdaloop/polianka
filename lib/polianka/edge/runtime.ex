@@ -679,7 +679,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp do_cast_3({:view_done, topic}, st), do: {:noreply, %{st | view_busy: MapSet.delete(st.view_busy, topic)}}
-
+  defp do_cast_3({:harness_cursor, sid, seq, epoch}, st), do: {:noreply, if(st.sessions[sid], do: update(st, sid, %{"last_seq" => seq, "daemon_epoch" => epoch}), else: st)}
   defp do_cast_3(_m, st), do: {:noreply, st}
 
   defp wake_message(st, s, owner, text) do

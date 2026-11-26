@@ -36,8 +36,6 @@ defmodule Polianka.Harness.Jcode do
   def child_procs(run), do: Daemon.child_procs(run)
   @impl Polianka.Harness
   def procs(run), do: Daemon.procs(run)
-  @impl Polianka.Harness
-  def epoch(run), do: Daemon.epoch(run)
 
   @impl Polianka.Harness.Wire
   def handshake(opts), do: Conn.handshake(opts)

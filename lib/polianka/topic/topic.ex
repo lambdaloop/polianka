@@ -14,7 +14,7 @@ defmodule Polianka.Topic do
         projection: Polianka.Projection,   # module: new/0, apply/2, rows/2
         blobs: Polianka.Blobs              # module: put/2, exists?/2 (opts: store:)
   """
-  alias Polianka.Topic.Server
+  alias Polianka.Topic.{Server, Tables}
 
   @default_timeout 10_000
 
@@ -167,11 +167,11 @@ defmodule Polianka.Topic do
 
   @doc "Projection state of the topic."
   def projection_state(topic, timeout \\ @default_timeout), do: call(topic, :projection, timeout)
-  def rows(topic, table, timeout \\ @default_timeout), do: cached(topic, {table, :full}, {:rows, table}, timeout)
+  def rows(topic, table, timeout \\ @default_timeout), do: cached(topic, {:rows, table}, timeout)
   @doc "Rows without the big columns pages do not show (effective_access, access, sandbox, prompt)."
-  def slim_rows(topic, table, timeout \\ @default_timeout), do: cached(topic, {table, :slim}, {:rows, table, :slim}, timeout)
+  def slim_rows(topic, table, timeout \\ @default_timeout), do: cached(topic, {:rows, table, :slim}, timeout)
   @doc "One row by primary key ({:ok, nil} when absent)."
-  def row(topic, table, key, timeout \\ @default_timeout), do: cached(topic, {table, {:row, key}}, {:row, table, key}, timeout)
+  def row(topic, table, key, timeout \\ @default_timeout), do: cached(topic, {:row, table, key}, timeout)
   def info(topic, timeout \\ @default_timeout), do: call(topic, :info, timeout)
 
   @doc """
@@ -188,22 +188,27 @@ defmodule Polianka.Topic do
 
   def get_command(topic, id, timeout \\ @default_timeout), do: call(topic, {:get_command, id}, timeout)
 
-  # read straight from the topic's ETS read cache (Server.cache_init); GenServer.call when missing/cold
-  defp cached(topic, key, msg, timeout) do
-    case Polianka.Topic.TableSync.read(topic, msg) do
-      :miss -> cached_process(topic, key, msg, timeout)
-      {:ok, _} = hit -> hit
+  # Reads come straight from the topic's tables (`Polianka.Topic.Tables`, no call into the server). A miss means the
+  # table is not ready: the server is still restoring (the call waits in its mailbox until init is done, then the
+  # table is read again) or it is not running (`{:error, :no_topic}`).
+  defp cached(topic, msg, timeout) do
+    case lookup(topic, msg) do
+      :miss ->
+        with {:ok, _} <- call(topic, :info, timeout) do
+          case lookup(topic, msg) do
+            :miss -> {:error, :no_topic}
+            hit -> hit
+          end
+        end
+
+      hit ->
+        hit
     end
   end
 
-  defp cached_process(topic, key, msg, timeout) do
-    with [{_, tab}] <- Registry.lookup(Polianka.Registry, {:topic_ets, topic}),
-         [{_, v}] <- (try do :ets.lookup(tab, key) rescue ArgumentError -> [] end) do
-      {:ok, v}
-    else
-      _ -> call(topic, msg, timeout)
-    end
-  end
+  defp lookup(topic, {:rows, t}), do: Tables.rows(topic, t)
+  defp lookup(topic, {:rows, t, :slim}), do: Tables.slim_rows(topic, t)
+  defp lookup(topic, {:row, t, k}), do: Tables.row(topic, t, k)
 
   # a topic call that ran out of time is an error to the caller, and a logged, counted one for us
   defp timed_out(topic, msg, timeout) do
