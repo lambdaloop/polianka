@@ -16,10 +16,17 @@ defmodule Polianka.Topic.Writer do
   alias Polianka.EdgeLink.Native
   alias Polianka.{EventStore, Latency, Topic}
 
-  @vsn 1
+  @vsn 2
   @drain 50
   @retries 30
   @nowait_deadline 2_000
+
+  # vsn 2: struct (vsn 1 was a plain map with the same fields)
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:vsn, :topic]
+    defstruct [:vsn, :topic, owners: MapSet.new(), nowait: %{}]
+  end
 
   def child_spec(opts), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}, restart: :permanent}
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: via(Keyword.fetch!(opts, :topic)))
@@ -92,7 +99,13 @@ defmodule Polianka.Topic.Writer do
   end
 
   @impl true
-  def init(opts), do: {:ok, %{vsn: @vsn, topic: Keyword.fetch!(opts, :topic), owners: MapSet.new(), nowait: %{}}}
+  def init(opts), do: {:ok, %State{vsn: @vsn, topic: Keyword.fetch!(opts, :topic)}}
+
+  @impl true
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: %{st | vsn: @vsn}
+  defp migrate(st) when is_map(st), do: migrate(struct(State, st))
 
   @impl true
   def handle_call({:write, _, _, _, _} = w, from, st) do
