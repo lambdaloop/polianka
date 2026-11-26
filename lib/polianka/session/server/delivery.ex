@@ -178,7 +178,7 @@ defmodule Polianka.Session.Server.Delivery do
       )
 
   def kick_follow_up(d) do
-    case :queue.out(d.follow_ups) do
+    case :queue.out(dedup_follow_ups(d.follow_ups)) do
       {{:value, msg}, q} ->
         # persisted as in flight before sending: recovery dedups against the jcode history
         rest = :queue.to_list(q)
@@ -257,6 +257,29 @@ defmodule Polianka.Session.Server.Delivery do
   end
 
   def demote_steers(d, _), do: d
+
+  @doc false
+  # The same input queued twice (a resent batch, a recovered input and its original, a steer demoted back) goes out
+  # once: without this, a manager whose turns kept failing got one message holding dozens of copies of one batch.
+  def dedup_follow_ups(q) do
+    q
+    |> :queue.to_list()
+    |> Enum.uniq_by(&follow_up_key/1)
+    |> :queue.from_list()
+  end
+
+  defp follow_up_key(m) do
+    t = Msg.msg_text(m)
+
+    # a manager batch is the same batch under any command id (`[mq_batch <id>]` closes its text)
+    case is_binary(t) && Regex.run(~r/\[mq_batch ([^\]]+)\]\s*\z/, t) do
+      [_, id] -> {:batch, id}
+      _ -> cmd_or_text(m, t)
+    end
+  end
+
+  defp cmd_or_text(%{"cmd_id" => c}, _t) when is_binary(c) and c != "", do: {:cmd, String.replace(c, ~r/~\d+$/, "")}
+  defp cmd_or_text(_m, t), do: {:text, t}
 
   # J9: steering (awaiting injection) and follow-up (queued for the next turn) inputs
   def queue_update(d) do

@@ -112,6 +112,43 @@ defmodule Polianka.Session.DeliveryTest do
     assert :queue.is_empty(sdata(id).follow_ups)
   end
 
+  test "an automatic message wakes an errored session at most once a minute; a person's message always does" do
+    stub_bin!()
+    {id, _h} = boot()
+    :sys.replace_state(Server.via(id), fn {_, d} -> {:errored, %{d | why: {:connect_failed, {:recv, :closed}}}} end)
+    :ok = Server.send_message(id, "note 1", cmd_id: "w-1", actor: "agent")
+    first = Map.get(sdata(id), :last_wake_at)
+    assert is_integer(first)
+    # the reconnect fails (no daemon): back to errored, the wake time kept
+    :sys.replace_state(Server.via(id), fn {_, d} -> {:errored, d} end)
+    :ok = Server.send_message(id, "note 2", cmd_id: "w-2", actor: "agent")
+    # inside the minute: no reconnect, the message waits in the queue
+    assert {:errored, d} = :sys.get_state(Server.via(id))
+    assert d.last_wake_at == first
+    :ok = Server.send_message(id, "from lili", cmd_id: "w-3", actor: "human")
+    assert Map.get(sdata(id), :last_wake_at) >= first
+  end
+
+  test "the same input queued several times goes out once (batch id, command id or text)" do
+    alias Polianka.Session.Server.Delivery
+    b = "[polianka] 1 update for you\nstate table\n[mq_batch mq_1]"
+
+    q =
+      :queue.from_list([
+        %{"text" => b, "cmd_id" => "mgr-1"},
+        %{"text" => b, "cmd_id" => "mgr-1~2", "recovered" => true},
+        %{"text" => b, "cmd_id" => "other"},
+        %{"text" => "hi", "cmd_id" => "c-1"},
+        %{"text" => "hi again", "cmd_id" => "c-1~1"},
+        "plain",
+        "plain",
+        "other plain"
+      ])
+
+    texts = q |> Delivery.dedup_follow_ups() |> :queue.to_list() |> Enum.map(&Server.Msg.msg_text/1)
+    assert texts == [b, "hi", "plain", "other plain"]
+  end
+
   test "H2: a system notice to an errored session waits for the retry, a resume then sends it" do
     {id, h} = boot()
     :sys.replace_state(Server.via(id), fn {_, d} -> {:errored, d} end)

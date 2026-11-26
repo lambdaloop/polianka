@@ -73,8 +73,10 @@ defmodule Polianka.Root.Server.Outbox do
         end
 
       {{:batch, id}, err} ->
-        # the command log gave up (dead or expired): the items are pending again and go out once more with a notice line
-        st |> notice_line("manager message not delivered (#{inspect(err, limit: 5)}); kept") |> unsend(id) |> retry()
+        # the command log gave up (dead or expired): the items are pending again and go out once more with a notice line.
+        # The reason is cut short: it quotes the message it failed to send, which carried the previous notice, so
+        # every retry nested the last one and the line grew without bound.
+        st |> notice_line("manager message not delivered (#{undelivered_reason(err)}); kept") |> unsend(id) |> retry()
 
       {{:resume, sid}, r} ->
         if r != :ok and not match?({:ok, _}, r),
@@ -101,6 +103,15 @@ defmodule Polianka.Root.Server.Outbox do
   def unsend(st, id) do
     {_, q} = MgrQueue.unsend(st.q, id)
     save(%{st | q: q})
+  end
+
+  @doc false
+  # the cause of a failed send in one short line: the text before the quoted message, without the message itself
+  def undelivered_reason(err) do
+    s = if is_binary(err), do: err, else: inspect(err, limit: 5, printable_limit: 200)
+    s = s |> String.split("{:send_message", parts: 2) |> hd() |> String.split("[polianka]", parts: 2) |> hd()
+    s = String.trim_trailing(s, ", ")
+    if String.length(s) > 160, do: String.slice(s, 0, 159) <> "…", else: s
   end
 
   # a batch still being sent when the manager's turn fails: marked, so its send result requeues it held
