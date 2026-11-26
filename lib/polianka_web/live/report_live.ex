@@ -59,6 +59,10 @@ defmodule PoliankaWeb.ReportLive do
 
   defp slim(raw), do: raw
 
+  @report_tables ~w(reports report_blocks report_revisions report_snapshots report_seen results posts asks attachments
+    ledger_entries sessions subagents watches build_gates studio_versions)
+  defp report_scope(nid), do: Map.new(~w(reports report_blocks report_revisions report_snapshots), &{&1, nid})
+
   @impl true
   # topic events are coalesced into one refresh, read off-process (start_async supersedes an in-flight
   # read; on error the last good report stays), so clicks never wait behind a read
@@ -67,7 +71,11 @@ defmodule PoliankaWeb.ReportLive do
   end
 
   # table-driven refresh (flag :ets_reads): any folded table can feed the report, presence-only events change none
-  def handle_info({:folded, _seq, _tables, _keys}, socket), do: if(live?(socket), do: schedule_refresh(socket), else: {:noreply, socket})
+  def handle_info({:folded, _seq, tables, keys}, socket) do
+    if live?(socket) and Folded.touches_keys?(tables, keys, @report_tables, report_scope(socket.assigns.nid)),
+      do: schedule_refresh(socket),
+      else: {:noreply, socket}
+  end
 
   def handle_info(:refresh, socket) do
     nid = socket.assigns.nid

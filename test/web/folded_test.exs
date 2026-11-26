@@ -39,6 +39,15 @@ defmodule PoliankaWeb.FoldedTest do
     refute Folded.touches?(["posts"], ["asks"])
   end
 
+  test "touches_keys?/4 narrows by key and scope", _ do
+    assert Folded.touches_keys?(:all, :many, ["a"])
+    assert Folded.touches_keys?(["a"], :many, ["a"])
+    assert Folded.touches_keys?(["a"], [{"a", "k1"}], ["a"])
+    refute Folded.touches_keys?(["b"], [{"b", "k1"}], ["a"])
+    refute Folded.touches_keys?(["a"], [{"a", "k1"}], ["a"], %{"a" => "k2"})
+    assert Folded.touches_keys?(["a"], [{"a", {"k2", 1}}], ["a"], %{"a" => "k2"})
+  end
+
   test "live? needs both flags and ready tables", %{store: store} do
     refute Folded.live?(live_topic(store, false))
     assert Folded.live?(live_topic(store, true))
