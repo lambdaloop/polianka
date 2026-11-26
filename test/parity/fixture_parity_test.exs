@@ -102,7 +102,7 @@ defmodule Polianka.FixtureParityTest do
     # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"parity_fx_handler_#{System.unique_integer([:positive])}"
     {:ok, _} = start_supervised({ToolHandler, name: name, store: store, checkpoint: false}, id: name)
-    handler = name |> ToolHandler.projection() |> Projection.dump()
+    handler = name |> GenServer.call(:projection, 600_000) |> Projection.dump()
     assert digest(handler) == digest(plain), "tool handler differs from the plain fold"
     if src == @fixture, do: assert(Parity.check_golden("core_small_global", %{digests: [%{topic: "global", sha: digest(handler)}]}) == :ok)
   end
