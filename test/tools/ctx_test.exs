@@ -48,8 +48,8 @@ defmodule Polianka.Tools.CtxTest do
     Polianka.Topic.HostAuth.reload()
     on_exit(fn -> Application.delete_env(:polianka, :ext_hosts); Polianka.Topic.HostAuth.reload() end)
     {store, core} = core_node(dir)
-    {:ok, web} = Bandit.start_link(plug: {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 5_000, tool_opts: [timeout: 5_000]]},
-                                   port: 0, ip: :loopback, startup_log: false)
+    plug = {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 5_000, tool_opts: [timeout: 5_000]]}
+    {:ok, web} = Bandit.start_link(plug: plug, port: 0, ip: :loopback, startup_log: false)
     {:ok, {_, port}} = ThousandIsland.listener_info(web)
     cl = :"cl_#{System.unique_integer([:positive])}"
     {:ok, pid} = Client.start_link(name: cl, url: "ws://127.0.0.1:#{port}/ws/edge", token: "tokc", edge: "edgec",

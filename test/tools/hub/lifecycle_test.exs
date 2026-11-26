@@ -1,6 +1,7 @@
 defmodule Polianka.Tools.Hub.LifecycleTest do
   # global :edge_core app env: not async
   use ExUnit.Case, async: false
+  alias Polianka.Projection.Db
   alias Polianka.Test.ToolHost
 
   @moduletag :tmp_dir
@@ -25,14 +26,13 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
     {:ok, _} = Polianka.Topic.append(h, [ev])
   end
 
-  defp status(h, sid), do: Polianka.Projection.Db.get(ToolHost.projection(h), "sessions", sid)["status"]
+  defp status(h, sid), do: Db.get(ToolHost.projection(h), "sessions", sid)["status"]
 
   defp child(h) do
     assert call(h, 1, "hub_spawn", %{"task" => "x", "name" => "kid"}, @root)["ok"]
     assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
     "s_" <> String.downcase(req(1))
   end
-
 
   @human %{"actor" => "human"}
 
@@ -53,7 +53,7 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
     inject(h, "ask.created", %{"id" => "a_acc", "session" => @root, "node" => @root, "kind" => "question", "takeaway" => "start kid?",
       "status" => "open", "irreversible_class" => "access", "access" => %{"op" => "start", "session" => kid}, "options" => []}, @root)
     assert call(h, 2, "hub_kill", %{"id" => "kid"}, @root)["ok"]
-    assert Polianka.Projection.Db.get(ToolHost.projection(h), "asks", "a_acc")["status"] == "cancelled"
+    assert Db.get(ToolHost.projection(h), "asks", "a_acc")["status"] == "cancelled"
   end
 
   test "hub_kill refuses a non-descendant and unknown targets", %{h: h} do
@@ -123,7 +123,7 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
     r = call(h, 4, "hub_session", %{"op" => "archive", "name" => "kid"}, @root, @human)
     assert r["ok"], inspect(r)
     assert text(r) =~ "kid archived."
-    assert Polianka.Projection.Db.get(ToolHost.projection(h), "sessions", kid)["archived_at"]
+    assert Db.get(ToolHost.projection(h), "sessions", kid)["archived_at"]
   end
 
   test "hub_handoff requires the note headings", %{h: h} do
@@ -182,7 +182,7 @@ defmodule Polianka.Tools.Hub.LifecycleTest do
   test "B30: scoped delegation accepts deletes inside the session's access globs; dynamic only when sandboxed", %{h: h} do
     kid = child(h)
     proj = ToolHost.projection(h)
-    assert Polianka.Projection.Db.get(proj, "sessions", kid)
+    assert Db.get(proj, "sessions", kid)
     inject(h, "session.access_changed", %{"node" => kid, "access" => %{"write" => ["./out/**"]}}, kid)
     assert text(call(h, 2, "hub_delegate", %{"sessions" => ["kid"], "classes" => ["data_delete"], "quote" => "manager handles kid", "hours" => 2}, @root, @human)) =~ "Delegation D"
     mk = fn id, targets ->

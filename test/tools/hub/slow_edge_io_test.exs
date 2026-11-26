@@ -3,8 +3,8 @@ defmodule Polianka.Tools.Hub.SlowEdgeIoTest do
   # edge call must not hold the topic server: other sessions' tool calls keep being answered.
   # global :edge_core app env: not async
   use ExUnit.Case, async: false
-  alias Polianka.Test.ToolHost
   alias Polianka.EdgeLink.Core
+  alias Polianka.Test.ToolHost
 
   @moduletag :tmp_dir
   @topic "tp_slow_edge"

@@ -4,7 +4,7 @@ defmodule Polianka.AccessHolesTest do
 
   alias Polianka.PathSafe
   alias Polianka.Tools.Hub
-  alias Polianka.Tools.Hub.{Starts, SpawnPlan}
+  alias Polianka.Tools.Hub.{SpawnPlan, Starts}
   alias PoliankaWeb.Actions.{Access, Grants}
 
   describe "PathSafe" do

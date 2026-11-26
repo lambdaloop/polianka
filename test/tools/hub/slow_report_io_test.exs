@@ -29,9 +29,9 @@ defmodule Polianka.Tools.Hub.SlowReportIoTest do
     scratch = Path.join(folder, "dev/sessions/kid")
     File.mkdir_p!(scratch)
     fifo = Path.join(scratch, "report.json")
-    {_, 0} = System.cmd("mkfifo", [fifo])
+    {_, 0} = System.cmd("mkfifo", [fifo], env: [])
     # a separate shell opens the pipe for writing after 3 s, which is when the slow read completes
-    Task.start(fn -> System.cmd("sh", ["-c", "sleep 3; : > \"$1\"", "sh", fifo]) end)
+    Task.start(fn -> System.cmd("sh", ["-c", "sleep 3; : > \"$1\"", "sh", fifo], env: []) end)
 
     parked = Task.async(fn -> call(2, "contact_parent", %{"reason" => "done", "message" => "built it"}, kid) end)
     # give the report read time to reach the slow file
