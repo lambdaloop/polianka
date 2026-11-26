@@ -237,7 +237,7 @@ defmodule PoliankaWeb.Uploads do
     t = Read.timeout(opts)
 
     with {:ok, _} <- Read.ensure_topic(tid, t) do
-      c = %{"op" => "rpc", "args" => args, "node" => nid, "actor" => "human", "via" => "web", "idem_key" => opts[:idem]}
+      c = %{"op" => "rpc", "args" => args, "node" => nid, "actor" => "human", "via" => "web", "idem_key" => opts[:idem_key]}
 
       case Topic.command(tid, c, t) do
         {:ok, %{"id" => id}} -> {:ok, id}

@@ -21,7 +21,7 @@ defmodule PoliankaWeb.RecoveryLive do
   @impl true
   def handle_event("row", %{"nid" => nid, "act" => act}, socket) do
     msg =
-      case Pages.action(:recovery_row, [nid, act, [topic: socket.assigns.tid, idem: Pages.idem()]]) do
+      case Pages.action(:recovery_row, [nid, act, [topic: socket.assigns.tid, idem_key: Pages.idem_key()]]) do
         {:ok, _} -> "Done: #{act} #{nid}."
         {:error, why} -> "Failed: " <> Pages.format_err(why)
       end
@@ -31,7 +31,7 @@ defmodule PoliankaWeb.RecoveryLive do
 
   def handle_event("apply", %{"ref" => ref}, socket) do
     msg =
-      case Pages.action(:recovery_apply, [socket.assigns.tid, "fix", ref, [idem: Pages.idem()]]) do
+      case Pages.action(:recovery_apply, [socket.assigns.tid, "fix", ref, [idem_key: Pages.idem_key()]]) do
         {:ok, _} -> "Applied fix #{ref}."
         {:error, why} -> "Apply failed: " <> Pages.format_err(why)
       end

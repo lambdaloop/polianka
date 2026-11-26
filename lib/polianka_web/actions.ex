@@ -2,7 +2,7 @@ defmodule PoliankaWeb.Actions do
   @moduledoc """
   Write side of the LiveView hub (docs/phase3.md, lane L3d). Each action maps to a topic command
   (same ops/args as the Python hub's web handlers) and returns `{:ok, command_id} | {:error, reason}`.
-  Commands are recorded with `actor: "human"`, `via: "web"`. `idem:` dedups retried clicks.
+  Commands are recorded with `actor: "human"`, `via: "web"`. `idem_key:` dedups retried clicks.
 
   Errors: `:not_found`, `:offline_node` (non-queueable op while the node is offline), `:timeout`, `{:bad_arg, msg}`.
   """
@@ -84,7 +84,7 @@ defmodule PoliankaWeb.Actions do
   # a broker card (hub_run_approved): once | topic24 approve the run, deny drops it; the
   # broker's ask id is the idempotency key, so a repeated answer never runs it twice. The broker
   # lives on the session's edge: called directly when it runs in this node, else sent to that
-  # edge as an EdgeLink command (`broker_answer`, idem `broker:<ask>`).
+  # edge as an EdgeLink command (`broker_answer`, idem_key `broker:<ask>`).
   defp broker_answer(ask, aid, args, opts) do
     ask = Map.put_new(ask, "id", aid)
 
@@ -635,7 +635,7 @@ defmodule PoliankaWeb.Actions do
 
   @doc """
   ■ Stop all (TS /stop_all): rpc abort to every working/claimed session of the topic, manager first. Returns
-  `{:ok, [command_id]}` (`[]` when nothing is working). `idem:` becomes `"<idem>:<nid>"` per session.
+  `{:ok, [command_id]}` (`[]` when nothing is working). `idem_key:` becomes `"<idem_key>:<nid>"` per session.
   """
   @spec stop_all(String.t(), keyword) :: {:ok, [String.t()]} | {:error, term}
   def stop_all(tid, opts \\ []) do
@@ -644,7 +644,7 @@ defmodule PoliankaWeb.Actions do
       |> Enum.filter(&(&1["topic"] in [tid, nil] and &1["status"] in ~w(working claimed)))
       |> Enum.sort_by(&{if(&1["is_root"] in [true, 1], do: 0, else: 1), &1["depth"] || 0, &1["id"]})
       |> Enum.reduce_while({:ok, []}, fn s, {:ok, acc} ->
-        o = if opts[:idem], do: Keyword.put(opts, :idem, "#{opts[:idem]}:#{s["id"]}"), else: opts
+        o = if opts[:idem_key], do: Keyword.put(opts, :idem_key, "#{opts[:idem_key]}:#{s["id"]}"), else: opts
 
         case cmd(tid, s["id"], "rpc", %{"rpc" => %{"type" => "abort"}}, o) do
           {:ok, id} -> {:cont, {:ok, acc ++ [id]}}
@@ -964,7 +964,7 @@ defmodule PoliankaWeb.Actions do
           label = blank(it["takeaway"]) || "an error"
           text = :io_lib.format(@continue_text, [label]) |> IO.iodata_to_binary()
           cmd(tid, it["node"], "rpc", %{"rpc" => %{"type" => "follow_up", "message" => text}},
-            Keyword.put(opts, :idem, "continue:#{iid}:#{it["node"]}"))
+            Keyword.put(opts, :idem_key, "continue:#{iid}:#{it["node"]}"))
       end
     end
   end
@@ -1102,13 +1102,13 @@ defmodule PoliankaWeb.Actions do
     end
   end
 
-  @doc "Resend a command (TS /api/commands/{cid}/resend): same node, op and args, no idem key. Needs `topic:`."
+  @doc "Resend a command (TS /api/commands/{cid}/resend): same node, op and args, no idem_key. Needs `topic:`."
   @spec resend_command(String.t(), keyword) :: cmd_result
   def resend_command(cid, opts \\ []) do
     with {:ok, tid} <- need_topic(opts),
          {:ok, %{} = c} <- safe(fn -> Topic.get_command(tid, cid, Read.timeout(opts)) end) |> found() do
       # R4: a resend keeps the stored command's actor (an agent command is never laundered into a human one)
-      cmd(tid, c["node"], c["op"], c["args"] || %{}, opts |> Keyword.delete(:idem) |> Keyword.put(:actor, replay_actor(c["actor"])))
+      cmd(tid, c["node"], c["op"], c["args"] || %{}, opts |> Keyword.delete(:idem_key) |> Keyword.put(:actor, replay_actor(c["actor"])))
     end
   end
 
@@ -1227,7 +1227,7 @@ defmodule PoliankaWeb.Actions do
     t = Read.timeout(opts)
 
     with {:ok, _} <- Read.ensure_topic(tid, t) do
-      c = %{"op" => op, "args" => args, "node" => node, "actor" => opts[:actor] || "human", "via" => "web", "idem_key" => opts[:idem]}
+      c = %{"op" => op, "args" => args, "node" => node, "actor" => opts[:actor] || "human", "via" => "web", "idem_key" => opts[:idem_key]}
 
       case safe(fn -> Topic.command(tid, c, t) end) do
         {:ok, %{"id" => id}} -> {:ok, id}

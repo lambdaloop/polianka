@@ -178,8 +178,8 @@ defmodule Polianka.Topic.Tools do
   def await_resumes(reply, idems) do
     deadline = now_ms() + Tools.resume_ack_ms()
 
-    Enum.reduce_while(Enum.reverse(idems), reply, fn idem, acc ->
-      case Tools.await_ack(Tools.edge_core(), idem, deadline) do
+    Enum.reduce_while(Enum.reverse(idems), reply, fn idem_key, acc ->
+      case Tools.await_ack(Tools.edge_core(), idem_key, deadline) do
         :ok -> {:cont, acc}
         :pending -> {:halt, Map.update(acc, "text", nil, &"#{&1}\n(the host has not confirmed the start yet)")}
         {:error, e} ->

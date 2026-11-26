@@ -17,7 +17,7 @@ defmodule Polianka.Topic.Create do
     sid = opts[:manager] || "s_" <> rand(8)
     title = opts[:title] || name
     task = opts[:task] || "You manage the topic \"#{title}\". Wait for Lili's instructions; use hub_note to report and hub_spawn for workers."
-    command = opts[:command] || fn e, idem, cmd -> Polianka.EdgeLink.Core.command(e, idem, cmd, 60_000) end
+    command = opts[:command] || fn e, idem_key, cmd -> Polianka.EdgeLink.Core.command(e, idem_key, cmd, 60_000) end
 
     hello = %{
       "type" => "topic.hello",

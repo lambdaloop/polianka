@@ -156,9 +156,9 @@ defmodule PoliankaWeb.ReportLive do
   # a several-question card: answers[qid][option | options[] | text]; blank questions are left out
   def handle_event("answer", %{"ask" => aid, "answers" => %{} = raw} = p, socket) do
     answers = for {qid, v} <- raw, v = clean_answer(v), into: %{}, do: {qid, v}
-    idem = "ask:" <> aid <> ":" <> Base.url_encode64(:crypto.hash(:sha256, :erlang.term_to_binary(Enum.sort(answers))), padding: false)
+    idem_key = "ask:" <> aid <> ":" <> Base.url_encode64(:crypto.hash(:sha256, :erlang.term_to_binary(Enum.sort(answers))), padding: false)
     t = present(p["topic"]) || socket.assigns.tid
-    opts = [idem: idem, node: present(p["node"]) || socket.assigns.nid] ++ if(t, do: [topic: t], else: [])
+    opts = [idem_key: idem_key, node: present(p["node"]) || socket.assigns.nid] ++ if(t, do: [topic: t], else: [])
 
     case Pages.action(:answer_ask, [aid, %{"answers" => answers}, opts]) do
       {:error, r} -> {:noreply, err(socket, "Answer not sent (#{fmt_err(r)}).")}
@@ -172,9 +172,9 @@ defmodule PoliankaWeb.ReportLive do
     if ans == "" do
       {:noreply, socket}
     else
-      idem = "ask:" <> aid <> ":" <> Base.url_encode64(:crypto.hash(:sha256, ans), padding: false)
+      idem_key = "ask:" <> aid <> ":" <> Base.url_encode64(:crypto.hash(:sha256, ans), padding: false)
       t = present(p["topic"]) || socket.assigns.tid
-      opts = [idem: idem, node: present(p["node"]) || socket.assigns.nid] ++ if(t, do: [topic: t], else: [])
+      opts = [idem_key: idem_key, node: present(p["node"]) || socket.assigns.nid] ++ if(t, do: [topic: t], else: [])
 
       case Pages.action(:answer_ask, [aid, ans, opts]) do
         {:error, r} -> {:noreply, err(socket, "Answer not sent (#{fmt_err(r)}).")}
@@ -197,13 +197,13 @@ defmodule PoliankaWeb.ReportLive do
     if String.trim(text) == "" do
       {:noreply, assign(socket, send_error: "Nothing to send: type a message.")}
     else
-      idem = "web-" <> Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
+      idem_key = "web-" <> Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
 
       # anchored to the revision on screen (TS report chat: "[re: report <nid> v<rev>] ...")
       rev = (socket.assigns.m && socket.assigns.m.rev) || 0
       text = "[re: report #{socket.assigns.nid} v#{rev}] " <> String.trim(text)
 
-      case Pages.action(:send, [socket.assigns.nid, text, [mode: :send, idem: idem]]) do
+      case Pages.action(:send, [socket.assigns.nid, text, [mode: :send, idem_key: idem_key]]) do
         {:error, r} -> {:noreply, assign(socket, send_error: "Not sent (#{inspect(r)}).")}
         _ -> {:noreply, assign(socket, send_error: nil)}
       end
