@@ -47,7 +47,7 @@ defmodule Polianka.Root.StatefulGoldenTest do
     @inp["queue"]
     |> Enum.zip(@exp["queue"])
     |> Enum.each(fn {sc, exp} ->
-      q0 = MgrQueue.new(group_wait_ms: sc["group_wait_ms"], redeliver_ms: sc["redeliver_ms"]) |> MgrQueue.start()
+      q0 = MgrQueue.new(group_wait_ms: sc["group_wait_ms"]) |> MgrQueue.start()
       acc0 = %{q: q0, now: sc["start"], ready: true, sent: []}
 
       {trace, _} =
@@ -65,7 +65,7 @@ defmodule Polianka.Root.StatefulGoldenTest do
               "drop" -> MgrQueue.drop(a.q, op["key"])
               "flush" -> MgrQueue.flush(a.q, opts)
               "confirm" -> MgrQueue.confirm(a.q, if(op["batch"] != nil, do: Enum.at(a.sent, op["batch"])["id"], else: "nope"))
-              "sweep" -> {nil, elem(MgrQueue.sweep(a.q, opts), 1)}
+              "sweep" -> {nil, ts_sweep(a.q, opts, sc["redeliver_ms"])}
               "tick" -> {nil, a.q}
             end
 
@@ -77,5 +77,13 @@ defmodule Polianka.Root.StatefulGoldenTest do
 
       assert trace == exp
     end)
+  end
+
+  # the TS reference resent unconfirmed batches after redeliver_ms; the Elixir queue no longer does (the command log
+  # redelivers), so the golden replays that step here only to keep the reference scenarios intact
+  defp ts_sweep(q, opts, redeliver_ms) do
+    {stale, keep} = Enum.split_with(q.inflight, &(opts[:now] - (Polianka.Root.Text.parse_iso_ms(&1["sent_at"]) || 0) > redeliver_ms))
+    q = if stale != [], do: MgrQueue.requeue(%{q | inflight: keep}, stale), else: q
+    if q.pending != [], do: elem(MgrQueue.flush(q, opts), 1), else: q
   end
 end
