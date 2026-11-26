@@ -46,7 +46,7 @@ defmodule Polianka.Session.Server.Calls do
   # ------------------------------------------------------------ answer
 
   defp answer(from, text, :waiting_ask, %{ask: cid} = d) do
-    H.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: text})
+    H.tool_result(d, cid, text)
     {:next_state, :working, %{d | ask: nil}, [{:reply, from, :ok}]}
   end
 
@@ -85,23 +85,24 @@ defmodule Polianka.Session.Server.Calls do
 
   # ------------------------------------------------------------ requests
 
-  # raw jcode session request (cancel, soft_interrupt, set_model, set_reasoning_effort): fire and forget
+  # a control body of the harness (abort, steer, set model, set effort, clear ...): fire and forget
   defp request(from, body, st, d) when st not in [:connecting, :errored] and d.jsid != nil do
-    # C24: a cancel may name who stopped the turn (turn.ended.stopped_by); jcode never sees it
-    {by, body} = Map.pop(body, :stopped_by)
-    H.cast(d.conn, Map.put(body, :session_id, d.jsid))
+    # C24: a cancel may name who stopped the turn (turn.ended.stopped_by); the harness never sees it
+    {by, body} = H.pop_stopped_by(body)
+    H.control(d, body)
     d = if by, do: Map.put(d, :stop_by, by), else: d
     # J10/B27 (TS noteStop): what is queued when Lili stops the turn waits for her; what she sends
     # after the Stop goes out when the turn ends
     d =
-      if body[:req] == "cancel",
+      if H.kind(body) == :abort,
         do: Map.put(d, :stop_mark, :queue.len(d.follow_ups) + length(Map.get(d, :steers, []))),
         else: d
 
     # a bare cancel_soft_interrupts (clear queue) drops the steers it cancels
     d =
-      if body[:req] == "cancel_soft_interrupts" and not Map.has_key?(body, :client_ids) and
-           Map.get(d, :steers, []) != [], do: Delivery.queue_update(Map.put(d, :steers, [])), else: d
+      if H.kind(body) == :cancel_all_queued and Map.get(d, :steers, []) != [],
+        do: Delivery.queue_update(Map.put(d, :steers, [])),
+        else: d
 
     {:keep_state, d, [{:reply, from, :ok}]}
   end
@@ -110,12 +111,7 @@ defmodule Polianka.Session.Server.Calls do
 
   # synchronous request (call/3): pending replies live outside the struct (hot loads keep working)
   defp jcall({pid, _} = from, body, ref, st, d) when st not in [:connecting, :errored] and d.jsid != nil do
-    body =
-      if Map.has_key?(body, :session_id),
-        do: Map.reject(body, fn {k, v} -> k == :session_id and v == nil end),
-        else: Map.put(body, :session_id, d.jsid)
-
-    case H.request(d.conn, body) do
+    case H.ask(d, body) do
       {:ok, rid} ->
         {:keep_state, Map.put(d, :jcalls, Map.put(Map.get(d, :jcalls, %{}), rid, {pid, ref})), [{:reply, from, :ok}]}
 

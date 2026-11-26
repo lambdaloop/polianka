@@ -9,7 +9,7 @@ defmodule Polianka.Session.Server.Resume do
     if Map.get(d, :saved_jsid) == d.jsid or d.jsid == nil or d.save_req != nil do
       d
     else
-      case H.request(d.conn, %{req: "set_session_saved", session_id: d.jsid, saved: true, label: d.id}) do
+      case H.mark_saved(d, d.id) do
         {:ok, rid} -> d |> Map.put(:save_req, rid) |> Map.put(:save_pending, nil)
         _ -> Map.put(d, :save_pending, true)
       end

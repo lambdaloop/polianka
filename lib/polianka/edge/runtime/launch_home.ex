@@ -8,41 +8,10 @@ defmodule Polianka.Edge.Runtime.LaunchHome do
   alias Polianka.Persist
 
   @doc false
-  def short_run(home),
-    do:
-      Path.join([
-        System.tmp_dir!(),
-        "pe-edge",
-        :crypto.hash(:sha256, home) |> Base.encode16(case: :lower) |> binary_part(0, 12)
-      ])
+  def short_run(home), do: Polianka.Harness.H.home_layout(home)
 
   @doc false
-  def seed_home(from, to) do
-    for n <- ["auth.json", "openai-auth.json", "config.toml"] do
-      src = Path.join(from, n)
-      dst = Path.join(to, n)
-
-      cond do
-        Fs.exists?(dst) or match?({:ok, _}, Fs.read_link(dst)) ->
-          :ok
-
-        match?({:ok, _}, Fs.read_link(src)) ->
-          {:ok, target} = Fs.read_link(src)
-          File.ln_s(Path.expand(target, from), dst)
-
-        n == "config.toml" and Fs.regular?(src) ->
-          File.cp(src, dst)
-
-        Fs.regular?(src) ->
-          File.ln_s(src, dst)
-
-        true ->
-          :ok
-      end
-    end
-
-    :ok
-  end
+  def seed_home(from, to), do: Polianka.Harness.H.seed_home(from, to)
 
   @doc false
   def move_shared_state(from, to, id) do
