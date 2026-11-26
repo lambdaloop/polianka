@@ -200,7 +200,8 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
   describe "ordering behind a starting root" do
     test "a child spawned while the root starts is launched only after the root is up", %{tmp_dir: dir} do
       me = self()
-      root_start = fn _opts -> Process.sleep(600); send(me, :root_up); Agent.start(fn -> :root end) end
+      # the root start blocks until the test lets it go, so "the root is still starting" holds however slow the handles are
+      root_start = fn _opts -> send(me, {:root_gate, self()}); receive do :go -> :ok end; send(me, :root_up); Agent.start(fn -> :root end) end
       # credo:disable-for-next-line
       name = :"rt_ord_#{System.unique_integer([:positive])}"
 
@@ -210,10 +211,12 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
 
       Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager", "name" => "m1", "spawn" => %{"task" => "do", "done_when" => "d"}})
       Runtime.handle(rt, %{"op" => "spawn", "session" => "c1", "topic" => "t1", "role" => "child", "name" => "c1", "parent" => "m1", "spawn" => %{"task" => "x", "done_when" => "d"}})
+      assert_receive {:root_gate, gate}, 10_000
       refute_received :root_up
       refute_received {:start, _}
-      assert_receive :root_up, 3_000
-      assert Enum.any?(1..50, fn _ -> Process.sleep(20); is_pid(Runtime.topic_state(rt, "t1").roots["t1"]) end)
+      send(gate, :go)
+      assert_receive :root_up, 10_000
+      assert Enum.any?(1..500, fn _ -> Process.sleep(20); is_pid(Runtime.topic_state(rt, "t1").roots["t1"]) end)
       assert Map.has_key?(Runtime.sessions(rt), "c1")
     end
   end
