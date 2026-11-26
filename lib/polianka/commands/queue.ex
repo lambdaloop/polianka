@@ -66,11 +66,15 @@ defmodule Polianka.Commands.Queue do
   # A standalone queue of the topic (started by a submit before the cell came up) hands its items over and stops,
   # so the cell can start: without this the cell's start failed with `already_started` and the topic never came up.
   def start_link({topic, :cell}) do
-    adopted = take_over(topic)
+    case take_over(topic) do
+      :cell ->
+        {:error, {:already_started, whereis(topic)}}
 
-    GenServer.start_link(__MODULE__, {topic, true, adopted},
-      name: {:via, Registry, {Polianka.Registry, {:cmd_queue, topic}}}
-    )
+      adopted ->
+        GenServer.start_link(__MODULE__, {topic, true, adopted},
+          name: {:via, Registry, {Polianka.Registry, {:cmd_queue, topic}}}
+        )
+    end
   end
 
   def start_link(topic), do: do_start(topic, false)
@@ -94,13 +98,19 @@ defmodule Polianka.Commands.Queue do
             :exit, _ -> nil
           end
 
-        receive do
-          {:DOWN, ^ref, :process, _, _} -> :ok
-        after
-          5_000 -> Process.exit(pid, :kill)
-        end
+        if st == :cell do
+          Process.demonitor(ref, [:flush])
+          # another cell of this topic is live: fail like before so its start path finds the running one
+          :cell
+        else
+          receive do
+            {:DOWN, ^ref, :process, _, _} -> :ok
+          after
+            5_000 -> Process.exit(pid, :kill)
+          end
 
-        st
+          st
+        end
     end
   end
 
@@ -152,7 +162,10 @@ defmodule Polianka.Commands.Queue do
   @impl true
   def handle_call(:sweep, _from, st), do: {:reply, :ok, pump(expire(st))}
 
-  # the topic's cell is starting its own queue: give it everything and stop (in-flight tasks are dropped, see init/1)
+  # the topic's cell is starting its own queue: give it everything and stop (in-flight tasks are dropped, see init/1).
+  # Only a standalone queue hands over: a cell's queue belongs to a live cell, and taking it would kill that cell.
+  def handle_call(:handover, _from, %{cell: true} = st), do: {:reply, :cell, st}
+
   def handle_call(:handover, _from, st) do
     for {_, {ref, _}} <- st.running, do: Process.demonitor(ref, [:flush])
     {:stop, :normal, migrate(st), st}
