@@ -70,6 +70,41 @@ defmodule Polianka.Harness.Jcode.Acks do
   @doc "Call-key epoch: none needed once `call_ids_v2` is granted (ids are unique across daemon restarts)."
   def epoch(d), do: if(call_ids_v2?(d), do: "v2")
 
+  @doc "What the state file keeps of the harness cursor: the newest `event_seq` and the daemon epoch."
+  def persist(d), do: %{"seq" => Map.get(d, :jcode_seq), "epoch" => Map.get(d, :daemon_epoch)}
+
+  @doc "Restore the persisted cursor (`resume_after` of the first attach after a core restart)."
+  def restore(d, %{} = h) do
+    d = if is_integer(h["seq"]), do: Map.put(d, :jcode_seq, h["seq"]), else: d
+    if is_binary(h["epoch"]), do: Map.put(d, :daemon_epoch, h["epoch"]), else: d
+  end
+  def restore(d, _), do: d
+
+  @doc "Mirror the cursor (`last_seq`, `daemon_epoch`) into the session row on the edge runtime."
+  def cursor(d) do
+    if v2?(d) and Map.has_key?(d, :jcode_seq), do: Polianka.Edge.Runtime.harness_cursor(d.id, Map.get(d, :jcode_seq), Map.get(d, :daemon_epoch))
+    :ok
+  end
+
+  @doc "True when per-tool timeouts were granted (a parked tool may outlive the legacy 100 s backstop)."
+  def tool_timeouts?(d), do: v2?(d) and "tool_timeouts" in Map.get(d, :harness_granted, [])
+
+  @doc "Backstop for a parked tool task: the tools table `timeout_ms` (minus 5 s) once granted, else `default`."
+  def deadline_ms(d, name, default),
+    do: if(tool_timeouts?(d), do: max(default, Polianka.Harness.Jcode.Hello.tool_timeout_ms(name) - 5_000), else: default)
+
+  @doc "Start the `tool_progress` heartbeat of a parked tool task (no-op without granted `tool_timeouts`)."
+  def arm_progress(d, ref) do
+    if tool_timeouts?(d), do: Process.send_after(self(), {:tool_progress, ref}, Application.get_env(:polianka, :tool_progress_ms, 60_000))
+    :ok
+  end
+
+  @doc "One `tool_progress` beat for the parked call `cid`, then the next one is armed."
+  def progress(d, ref, cid) do
+    Polianka.Jcode.Conn.cast(d.conn, %{req: "tool_progress", session_id: d.jsid, call_id: cid, note: "running"})
+    arm_progress(d, ref)
+  end
+
   @doc "Frames that only prove liveness (`tool_progress`) and are not fanned out."
   def quiet?(%{"ev" => "tool_progress"}), do: true
   def quiet?(_), do: false
