@@ -41,9 +41,23 @@ defmodule PoliankaWeb.HubSettingsTest do
     assert HubSettings.get("n") == 30
   end
 
-  test "a corrupt file is kept aside and the last good settings are used", %{dir: dir} do
+  test "puts live in the Persist row and never write web_settings.json" do
     HubSettings.put("a", 1)
-    HubSettings.put("b", 2)
+    refute File.exists?(HubSettings.path())
+    assert Polianka.Persist.get(:hub_settings, HubSettings.path()) == %{"a" => 1}
+  end
+
+  test "an old web_settings.json is moved into the row on first use", %{dir: dir} do
+    File.write!(HubSettings.path(), ~s({"old":7}))
+    assert HubSettings.get("old") == 7
+    HubSettings.put("new", 8)
+    assert HubSettings.all() == %{"old" => 7, "new" => 8}
+    refute File.exists?(HubSettings.path())
+    assert [_] = Path.wildcard(Path.join(dir, "web_settings.json.migrated-*"))
+  end
+
+  test "a corrupt old file is kept aside and the last good settings are used", %{dir: dir} do
+    File.write!(HubSettings.path() <> ".last-good", ~s({"a":1,"b":2}))
     File.write!(HubSettings.path(), "{not json")
     assert HubSettings.get("a") == 1
 
@@ -54,7 +68,7 @@ defmodule PoliankaWeb.HubSettingsTest do
     assert File.read!(aside) == "{not json"
   end
 
-  test "a corrupt file with no last good copy is never overwritten", %{dir: dir} do
+  test "a corrupt old file with no last good copy is never overwritten", %{dir: dir} do
     File.write!(HubSettings.path(), "[1,2]")
 
     capture_log(fn -> assert_raise RuntimeError, ~r/no last good/, fn -> HubSettings.put("c", 3) end end)

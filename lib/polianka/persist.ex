@@ -42,7 +42,9 @@ defmodule Polianka.Persist do
       # a session's resume state and its command dedupe set: written before the session replies
       %Kind{name: :session_state, glob: "polianka-session.*.json"},
       # a watch hub's open wake commands: written before the command is queued, deleted on its final answer
-      %Kind{name: :watch_wake, glob: "wake.*.json"}
+      %Kind{name: :watch_wake, glob: "wake.*.json"},
+      # the hub's free-keyed web state (session models, logins, seen markers): the row of web_settings.json
+      %Kind{name: :hub_settings}
     ]
     |> Kernel.++(:persistent_term.get({__MODULE__, :extra_kinds}, []))
     |> Enum.map(fn k -> %{k | decode: k.decode || @json_map, encode: k.encode || (&encode_json/1)} end)
