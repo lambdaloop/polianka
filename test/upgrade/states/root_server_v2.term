@@ -1,0 +1,47 @@
+# state of Polianka.Root.Server captured by mix upgrade.capture
+%Polianka.Root.Server.State{
+  vsn: 2,
+  o: [
+    dir: "/tmp/pe-beam-2940226/cap_root_1795656087608748588_79362_271879397",
+    topic: "cap-root-79874"
+  ],
+  topic: "cap-root-79874",
+  root_sid: nil,
+  file: "/tmp/pe-beam-2940226/cap_root_1795656087608748588_79362_271879397/root.json",
+  wr: %Polianka.Persist.Latest{
+    pid: nil,
+    file: "/tmp/pe-beam-2940226/cap_root_1795656087608748588_79362_271879397/root.json",
+    label: "cap-root-79874"
+  },
+  q: %Polianka.Root.MgrQueue{
+    group_wait_ms: 60000,
+    redeliver_ms: 300000,
+    pending: [],
+    inflight: []
+  },
+  wakes: [],
+  obl: %{"msgs" => [], "needs" => %{}, "nudged" => %{}, "waits" => %{}},
+  ledger: [],
+  view: %{},
+  held: [],
+  watch: %Polianka.Root.Stale.ReleaseWatch{
+    mine: nil,
+    settle_ms: nil,
+    attempts: %{},
+    seen_live: nil,
+    seen_at: 0,
+    stale_since: 0,
+    last: %{kind: "off"}
+  },
+  tasks: %{},
+  flush_t: nil,
+  sub: nil,
+  sub_ref: nil,
+  seq: 0,
+  resume: %{},
+  resume_t: nil,
+  export_t: nil,
+  notices: [],
+  timings: %{"root_started" => 11629, "state_loaded" => 11661},
+  late_done: nil
+}
