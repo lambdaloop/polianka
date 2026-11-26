@@ -8,7 +8,7 @@ defmodule Polianka.Edge.Node.Tick do
   use GenServer
   alias Polianka.Edge.{Router, Tick}
 
-  @vsn 1
+  @vsn 2
   alias Polianka.Edge.Node.Env
   alias Polianka.Edge.Runtime.{Mirror, Restarts, Stale}
   alias Polianka.Jcode.Builds
@@ -20,10 +20,16 @@ defmodule Polianka.Edge.Node.Tick do
 
   def start_link({inst, opts}), do: GenServer.start_link(__MODULE__, {inst, opts}, name: name(inst))
 
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:inst]
+    defstruct [:inst, :st, vsn: 2]
+  end
+
   @impl true
   def init({inst, opts}) do
     Tick.Server.start(self(), :tick, opts[:root_watch_ms] || 30_000)
-    {:ok, %{inst: inst}}
+    {:ok, %State{inst: inst}}
   end
 
   @doc "Run one tick now and wait for every topic edge to have applied its part (tests, `Runtime.tick/1`)."
@@ -42,22 +48,23 @@ defmodule Polianka.Edge.Node.Tick do
     Builds.put(snap)
     Mirror.mput(Mirror.mirror_table(inst), :builds, {snap, System.os_time(:second)})
     for pid <- Router.edges(inst), do: send(pid, {:builds_looks, snap})
-    {:noreply, Map.update(ctx, :st, nil, &(&1 && %{&1 | builds_probing: nil}))}
+    {:noreply, %{ctx | st: ctx.st && %{ctx.st | builds_probing: nil}}}
   end
 
   def handle_info(_, ctx), do: {:noreply, ctx}
 
   @impl true
-  def code_change(_old, ctx, _extra), do: {:ok, ctx}
+  def code_change(_old, %State{} = ctx, _extra), do: {:ok, %{ctx | vsn: @vsn}}
+  def code_change(_old, %{} = ctx, _extra), do: {:ok, struct(State, Map.put(ctx, :vsn, @vsn))}
 
   defp run(%{inst: inst} = ctx) do
     for pid <- Router.edges(inst), do: send(pid, :root_watch)
-    Map.put(ctx, :st, tick(ctx, inst))
+    %{ctx | st: tick(ctx, inst)}
   end
 
   # node-wide probes on a state that carries only the probe bookkeeping (kept between ticks)
   defp tick(ctx, inst) do
-    st = Map.get(ctx, :st) || Env.base_st(inst)
+    st = ctx.st || Env.base_st(inst)
     st |> Stale.builds_watch() |> Restarts.ghost_sweep()
   end
 end

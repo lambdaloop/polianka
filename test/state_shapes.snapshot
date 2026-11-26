@@ -3,8 +3,8 @@ Polianka.Actions.Server vsn=2 fields=-
 Polianka.Broker vsn=1 fields=-
 Polianka.BuildSlots.Pool vsn=1 fields=-
 Polianka.Commands.Queue vsn=2 fields=-
-Polianka.Edge.Node.Env vsn=1 fields=-
-Polianka.Edge.Node.Tick vsn=1 fields=-
+Polianka.Edge.Node.Env vsn=2 fields=db,inst,tab,vsn
+Polianka.Edge.Node.Tick vsn=2 fields=inst,st,vsn
 Polianka.Edge.SessionTable vsn=1 fields=-
 Polianka.Edge.TopicEdge vsn=2 fields=-
 Polianka.EdgeLink.Client vsn=2 fields=acked,attempt,banner,buf,checks,cmd_q,cmd_run,connects,core_behind,count,db,down_since,drain_q,dropped,frag,last_rx,o,pending,policy,proto,pruned_at,refused,sent,sock,stall,store_err,tool_sent,tool_waits,unstored,up,vsn,waiters
