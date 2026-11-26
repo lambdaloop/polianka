@@ -246,12 +246,7 @@ defmodule Polianka.EdgeLink.Local do
     end
   end
 
-  defp json_safe(v) do
-    JSON.encode!(v)
-    v
-  rescue
-    _ -> inspect(v)
-  end
+  defp json_safe(v), do: Polianka.Safe.run(:local_edge_json, fn -> JSON.encode!(v) && v end, inspect(v))
 
   # ---------------------------------------------------------------- ownership and blobs
 

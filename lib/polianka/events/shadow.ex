@@ -73,8 +73,7 @@ defmodule Polianka.Events.Shadow do
     exp = Enum.reverse(t.evs)
     got = rows(t, topic, MapSet.new(exp, & &1["id"]))
     line = diff(exp, got) |> Map.merge(%{at: System.os_time(:millisecond), topic: topic, expected: length(exp), found: length(got)})
-    File.mkdir_p(Path.dirname(out))
-    File.write(out, Jason.encode!(line) <> "\n", [:append])
+    Polianka.Persist.append(out, Jason.encode!(line) <> "\n")
     if line.mismatches > 0, do: Logger.warning("direct events shadow: #{line.mismatches} mismatches on #{topic}")
   rescue
     e -> Logger.warning("direct events shadow: compare of #{topic} failed: #{Exception.message(e)}")
