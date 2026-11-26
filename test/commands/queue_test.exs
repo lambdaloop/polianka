@@ -244,6 +244,16 @@ defmodule Polianka.Commands.QueueTest do
     assert result("early")["ok"]
   end
 
+  test "a second cell queue of a topic leaves the live cell's queue alone", %{topic: t} do
+    {m, f, a} = Queue.cell_spec(t).start
+    assert {:ok, first} = apply(m, f, a)
+    on_exit(fn -> Process.exit(first, :kill) end)
+
+    assert {:error, {:already_started, ^first}} = apply(m, f, a)
+    assert Process.alive?(first)
+    assert Queue.whereis(t) == first
+  end
+
   test "submit without the queue supervisor reports :no_supervisor", %{topic: t} do
     sup = Process.whereis(Polianka.Commands.QueueSup)
     Process.unregister(Polianka.Commands.QueueSup)
