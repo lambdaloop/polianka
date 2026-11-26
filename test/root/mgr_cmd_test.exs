@@ -82,6 +82,33 @@ defmodule Polianka.Root.MgrCmdTest do
     GenServer.stop(s)
   end
 
+  test "a batch whose command queue died is handed to a new queue by the next sweep, under the same id", %{
+    t: t,
+    dir: dir
+  } do
+    me = self()
+    n = :counters.new(1, [])
+
+    deliver = fn _sid, text, _how ->
+      :counters.add(n, 1, 1)
+      send(me, {:delivered, text})
+      if :counters.get(n, 1) == 1, do: Process.sleep(:infinity), else: :ok
+    end
+
+    s = start(t, dir, deliver, deliver_ms: 60_000)
+    :ok = Server.enqueue(s, item("a"))
+    assert_receive {:delivered, text}, 2_000
+    queue = Polianka.Commands.Queue.whereis(t)
+    ref = Process.monitor(queue)
+    Process.exit(queue, :kill)
+    assert_receive {:DOWN, ^ref, :process, _, _}, 2_000
+
+    send(s, :sweep)
+    assert_receive {:delivered, ^text}, 2_000
+    eventually(fn -> match?([%{"accepted" => true}], Server.state(s).q.inflight) end)
+    GenServer.stop(s)
+  end
+
   test "submit without a manager session is an error, no redelivery state is kept" do
     assert MgrCmd.submit("no_sid_topic", nil, "b1", "x", fn _, _, _ -> :ok end) == :error
     assert Polianka.SlowLog.thresholds().root_call == 100

@@ -70,6 +70,15 @@ defmodule Polianka.Root.MgrCmd do
     %{q | inflight: q.inflight ++ held}
   end
 
+  @doc """
+  Hand every open batch to the queue again under its id. The queue ignores an id it holds and answers one it has
+  finished, so this is safe at any time and recovers a batch whose queue died (its result would never come).
+  """
+  def resubmit_open(q, topic, sid, deliver, attempt_ms) do
+    for b <- q.inflight, !b["accepted"], do: submit(topic, sid, b["id"], text(b), deliver, attempt_ms)
+    :ok
+  end
+
   defp text(%{"text" => t}) when is_binary(t), do: t
   defp text(b), do: Batch.digest_text(b["items"]) <> "\n[mq_batch #{b["id"]}]"
 
