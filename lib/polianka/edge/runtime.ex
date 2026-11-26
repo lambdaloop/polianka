@@ -54,7 +54,7 @@ defmodule Polianka.Edge.Runtime do
   @sync_types ["get_available_models", "set_model", "set_thinking_level", "get_state", "get_session_stats", "get_messages", "clear_queue"]
   alias Polianka.Access.Apply, as: AccessApply
   alias Polianka.Access.Envelope, as: AccessEnvelope
-  alias Polianka.Edge.Commands.{Asks, Autonomy, Message, Model}
+  alias Polianka.Edge.Commands.{Asks, Autonomy, Lifecycle, Message, Model}
   alias Polianka.Edge.Handoff
   alias Polianka.Edge.Runtime.{Confirm, Prompts}
   alias Polianka.Edge.Runtime.Slow
@@ -908,13 +908,12 @@ defmodule Polianka.Edge.Runtime do
   # answers pending_resume while it is not live)
   defp apply_cmd("pause", c, st) do
     sid = sid(c) || get_in(c, ["args", "node"])
-    case st.sessions[sid] do
-      nil -> {err("pause: unknown session #{inspect(sid)}"), st}
-      %{"status" => "paused"} -> {ok(%{"session" => sid, "status" => "paused", "dup" => true}), st}
-      %{"status" => s} when s not in @live -> {err("pause: session #{sid} is #{s}"), st}
-      _ ->
+    case Lifecycle.pause_check(st.sessions[sid], sid, @live) do
+      {:error, msg} -> {err(msg), st}
+      :dup -> {ok(%{"session" => sid, "status" => "paused", "dup" => true}), st}
+      :ok ->
         st = pause_one(st, sid, c["reason"] || get_in(c, ["args", "reason"]) || "manual", c, %{})
-        publish(st, st.sessions[sid], "control.applied", %{"cmd" => c["cmd_id"] || c["id"], "op" => "pause", "node" => sid, "affected" => [sid], "initiator" => c["actor"]})
+        publish(st, st.sessions[sid], "control.applied", Lifecycle.control_applied(c, "pause", sid, [sid]))
         {ok(%{"session" => sid, "status" => "paused"}), st}
     end
   end
@@ -925,21 +924,18 @@ defmodule Polianka.Edge.Runtime do
   # paused with status_reason "manager_close" and gets a resume note. Reopening the manager resumes these children on
   # the current jcode build (start_resume/4). Watches stay armed: only complete and kill end them.
   defp apply_cmd("close_topic", c, st) do
-    topic = c["topic"] || get_in(c, ["args", "topic"]) || get_in(st.sessions, [sid(c) || "", "topic"])
-
-    now? = c["now"] == true or get_in(c, ["args", "now"]) == true
+    topic = Lifecycle.topic(c, st.sessions, sid(c))
+    now? = Lifecycle.flag?(c, "now")
 
     if is_binary(topic) and now? do
       # the TUI was closed: nothing waits. Turns are interrupted, sessions stop, every run's processes are killed.
-      ids = for s <- Map.values(st.sessions), s["topic"] == topic, s["status"] in @live, do: s["id"]
-      ids = Enum.sort(ids)
+      ids = Lifecycle.live_ids(st.sessions, topic, @live)
       {st, shared} = close_now(st, ids)
       left = Enum.reduce(ids, 0, fn id, n -> n + length(Polianka.Jcode.Daemon.procs(run_of(st, st.sessions[id]))) end)
       {ok(%{"topic" => topic, "closed" => ids, "shared_runs" => shared, "left_procs" => left}), st}
     else
       if is_binary(topic) do
-        ids = for s <- Map.values(st.sessions), s["topic"] == topic, s["status"] in @live, do: s["id"]
-        ids = Enum.sort(ids)
+        ids = Lifecycle.live_ids(st.sessions, topic, @live)
         st = Enum.reduce(ids, st, &queue_close(&2, &1))
         {ok(%{"topic" => topic, "queued" => ids}), st}
       else
@@ -949,8 +945,8 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp apply_cmd("pause_all", c, st) do
-    topic = c["topic"] || get_in(c, ["args", "topic"]) || get_in(st.sessions, [sid(c) || "", "topic"])
-    resume? = get_in(c, ["args", "resume"]) == true or c["resume"] == true
+    topic = Lifecycle.topic(c, st.sessions, sid(c))
+    resume? = Lifecycle.flag?(c, "resume")
     pa = get_in(st.autonomy, ["pause_all", topic || ""])
     cond do
       not is_binary(topic) -> {err("pause_all: topic required"), st}
@@ -970,14 +966,13 @@ defmodule Polianka.Edge.Runtime do
           end)
         {ok(%{"topic" => topic, "resumed" => Enum.reverse(resumed)}), st}
       true ->
-        set = for s <- Map.values(st.sessions), s["topic"] == topic, s["role"] not in ["manager", "root"], s["status"] in @live, do: s["id"]
-        set = Enum.sort(set)
+        set = Lifecycle.pause_all_set(st.sessions, topic, @live)
         prev = get_in(st.autonomy, ["topics", topic])
         st = Enum.reduce(set, st, &pause_one(&2, &1, "pause_all", c, %{"paused_by_pause_all" => true}))
         st = set_topic_autonomy(st, topic, "hold", c, "pause all")
         st = %{st | autonomy: Map.update(st.autonomy, "pause_all", %{topic => %{"set" => set, "prev" => prev}}, &Map.put(&1, topic, %{"set" => set, "prev" => prev}))}
         save_autonomy(st)
-        publish(st, %{"id" => topic, "topic" => topic}, "control.applied", %{"cmd" => c["cmd_id"] || c["id"], "op" => "pause_all", "node" => nil, "affected" => set, "initiator" => c["actor"]})
+        publish(st, %{"id" => topic, "topic" => topic}, "control.applied", Lifecycle.control_applied(c, "pause_all", nil, set))
         {ok(%{"topic" => topic, "affected" => set}), st}
     end
   end
