@@ -31,12 +31,13 @@ defmodule Polianka.EventStore.Insert do
 
   def upgrade(st), do: st
 
-  @zstd_min 1024
+  # floor 256 B, not 1 KB: session.status rows average 730 B and are most of core.db (evidence/22.md)
+  @zstd_min 256
   # types some SQL reads straight from the payload column (PoliankaWeb.Read json_extract), kept as text
   @plain_types ~w(session.spawned session.reported)
   def plain_types, do: @plain_types
 
-  @doc "`{payload column value, enc}`: with :payload_zstd on, a payload over 1 KB is stored as a zstd blob (enc `z`)."
+  @doc "`{payload column value, enc}`: with :payload_zstd on, a payload over 256 B is stored as a zstd blob (enc `z`)."
   def encode_payload(%{"payload" => p, "topic" => topic, "type" => type}) when is_binary(p) and byte_size(p) > @zstd_min do
     if type not in @plain_types and Polianka.Flags.on?(topic, :payload_zstd), do: {{:blob, EventStore.zstd(p)}, "z"}, else: {p, nil}
   end
