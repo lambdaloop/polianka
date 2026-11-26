@@ -10,7 +10,14 @@ defmodule Polianka.Egress.Listener do
   @deny_window 600_000
   @once_ttl 600_000
   @topic_ttl 86_400_000
-  @vsn 2
+  @vsn 3
+
+  # vsn 3: struct (vsn 2 was a plain map with the same fields)
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:ls, :sock, :acceptor, :cfg]
+    defstruct [:ls, :sock, :acceptor, :cfg, conns: %{}, max: 64, grants: %{}, denied: %{}, deny_window: 600_000]
+  end
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
 
@@ -86,8 +93,16 @@ defmodule Polianka.Egress.Listener do
 
         me = self()
         acceptor = spawn_link(fn -> accept_loop(ls, me) end)
-        {:ok, %{ls: ls, sock: sock, acceptor: acceptor, conns: %{}, max: Map.get(opts, :max_conns, 64), cfg: cfg,
-               grants: grants, denied: %{}, deny_window: Map.get(opts, :deny_window, @deny_window)}}
+        {:ok,
+         %State{
+           ls: ls,
+           sock: sock,
+           acceptor: acceptor,
+           max: Map.get(opts, :max_conns, 64),
+           cfg: cfg,
+           grants: grants,
+           deny_window: Map.get(opts, :deny_window, @deny_window)
+         }}
 
       {:error, e} ->
         {:stop, {:listen, e}}
@@ -182,10 +197,14 @@ defmodule Polianka.Egress.Listener do
      |> Map.put(:cfg, cfg)
      |> Map.put_new(:grants, %{})
      |> Map.put_new(:denied, %{})
-     |> Map.put_new(:deny_window, @deny_window)}
+     |> Map.put_new(:deny_window, @deny_window)
+     |> migrate()}
   end
 
-  def code_change(_old, st, _extra), do: {:ok, st}
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
 
   @impl true
   def terminate(_r, st) do

@@ -11,7 +11,7 @@ Polianka.EdgeLink.Client vsn=1 fields=-
 Polianka.EdgeLink.Core vsn=2 fields=-
 Polianka.EdgeLink.Local vsn=1 fields=-
 Polianka.Egress.Conn vsn=2 fields=-
-Polianka.Egress.Listener vsn=2 fields=-
+Polianka.Egress.Listener vsn=3 fields=acceptor,cfg,conns,denied,deny_window,grants,ls,max,sock
 Polianka.Egress.Policy vsn=2 fields=allow_private,entries,grants,mode,port
 Polianka.Egress.Supervisor vsn=2 fields=-
 Polianka.EventStore vsn=2 fields=-
