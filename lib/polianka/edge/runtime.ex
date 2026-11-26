@@ -4542,8 +4542,7 @@ defmodule Polianka.Edge.Runtime do
   # every session row write lands here: the fast lane reads rows from the mirror, and rows reach runtime.db in a
   # debounced batch (flush_sessions/1), one row per session instead of a rewrite of every session
   defp put(st, s) do
-    reg_sid(s["id"])
-    sid = s["id"]
+    sid = s["id"]; reg_sid(sid); Polianka.Edge.SessionTable.shadow_put(s)
     new? = not Map.has_key?(st.sessions, sid)
     mput(st.mirror, {:row, sid}, s)
     st = %{st | sessions: Map.put(st.sessions, sid, s), dirty: MapSet.put(st.dirty, sid), index_dirty: st.index_dirty or new?}
