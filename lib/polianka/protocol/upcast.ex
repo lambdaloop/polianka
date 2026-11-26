@@ -41,35 +41,15 @@ defmodule Polianka.Protocol.Upcast do
   defp v1("turn.ended", %{"tools_used" => m} = p) when is_map(m), do: %{p | "tools_used" => Map.keys(m) |> Enum.sort()}
 
   # session.paused/resumed: actor/via null (root exit) or via "auto" (recovery).
-  defp v1(t, p) when t in ["session.paused", "session.resumed"] do
-    p
-    |> then(fn p -> if Map.get(p, "actor") in @actors or not Map.has_key?(p, "actor"), do: p, else: Map.put(p, "actor", "auto") end)
-    |> then(fn p -> if Map.get(p, "via") in @vias or not Map.has_key?(p, "via"), do: p, else: Map.delete(p, "via") end)
-  end
+  defp v1(t, p) when t in ["session.paused", "session.resumed"], do: pause_actor(p)
 
   # ledger.appended: spec-approval entries link their spec with kind "ref" (a path).
-  defp v1("ledger.appended", %{"entry" => %{"links" => links} = e} = p) when is_list(links) do
-    links =
-      Enum.map(links, fn
-        %{"kind" => k} = l when k in @link_kinds -> l
-        %{"kind" => k} = l -> Map.merge(l, %{"kind" => "file", "orig_kind" => k})
-        l -> l
-      end)
-
-    %{p | "entry" => %{e | "links" => links}}
-  end
+  defp v1("ledger.appended", %{"entry" => %{"links" => links} = e} = p) when is_list(links),
+    do: %{p | "entry" => %{e | "links" => kind_to_file(links, @link_kinds)}}
 
   # result.created: attachments of kind "text".
-  defp v1("result.created", %{"post" => %{"attachments" => as} = post} = p) when is_list(as) do
-    as =
-      Enum.map(as, fn
-        %{"kind" => k} = a when k in @attachment_kinds -> a
-        %{"kind" => k} = a -> Map.merge(a, %{"kind" => "file", "orig_kind" => k})
-        a -> a
-      end)
-
-    %{p | "post" => %{post | "attachments" => as}}
-  end
+  defp v1("result.created", %{"post" => %{"attachments" => as} = post} = p) when is_list(as),
+    do: %{p | "post" => %{post | "attachments" => kind_to_file(as, @attachment_kinds)}}
 
   # ui.dialog_opened: pi's custom dialogs (method "custom") render as input.
   defp v1("ui.dialog_opened", %{"method" => m} = p) when m not in @dialog_methods,
@@ -79,4 +59,17 @@ defmodule Polianka.Protocol.Upcast do
   defp v1("guard.decision", %{"tool" => t} = p) when not is_binary(t), do: %{p | "tool" => ""}
 
   defp v1(_type, p), do: p
+
+  defp pause_actor(p) do
+    p
+    |> then(fn p -> if Map.get(p, "actor") in @actors or not Map.has_key?(p, "actor"), do: p, else: Map.put(p, "actor", "auto") end)
+    |> then(fn p -> if Map.get(p, "via") in @vias or not Map.has_key?(p, "via"), do: p, else: Map.delete(p, "via") end)
+  end
+
+  defp kind_to_file(items, kinds) do
+    Enum.map(items, fn
+      %{"kind" => k} = i -> if k in kinds, do: i, else: Map.merge(i, %{"kind" => "file", "orig_kind" => k})
+      i -> i
+    end)
+  end
 end
