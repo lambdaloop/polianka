@@ -95,8 +95,8 @@ defmodule Polianka.Edge.TopicEdge.Infos do
 
   # the build probe of every live session (builds_watch/1): kept for relaunch_stale's dry run and health
   defp do_info_3({:builds_looks, snap}, st) do
-    {topics, st} =
-      st |> Map.put(:builds, snap) |> Map.put(:builds_at, System.os_time(:second)) |> Map.delete(:builds_probing) |> Map.pop(:topic_stale, MapSet.new())
+    topics = st.topic_stale
+    st = %{st | builds: snap, builds_at: System.os_time(:second), builds_probing: nil, topic_stale: MapSet.new()}
 
     # a manager restart or resume that came before the first probe queues its topic's children now
     {:noreply, Enum.reduce(topics, st, fn topic, acc -> Stale.queue_topic_stale(acc, topic) end)}

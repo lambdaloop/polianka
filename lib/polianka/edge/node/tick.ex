@@ -8,7 +8,7 @@ defmodule Polianka.Edge.Node.Tick do
   use GenServer
   alias Polianka.Edge.{Router, Tick}
 
-  @vsn 2
+  @vsn 3
   alias Polianka.Edge.Node.Env
   alias Polianka.Edge.Runtime.{Mirror, Restarts, Stale}
   alias Polianka.Jcode.Builds
@@ -23,7 +23,7 @@ defmodule Polianka.Edge.Node.Tick do
   defmodule State do
     @moduledoc false
     @enforce_keys [:inst]
-    defstruct [:inst, :st, vsn: 2]
+    defstruct [:inst, :st, vsn: 3]
   end
 
   @impl true
@@ -54,8 +54,12 @@ defmodule Polianka.Edge.Node.Tick do
   def handle_info(_, ctx), do: {:noreply, ctx}
 
   @impl true
-  def code_change(_old, %State{} = ctx, _extra), do: {:ok, %{ctx | vsn: @vsn}}
-  def code_change(_old, %{} = ctx, _extra), do: {:ok, struct(State, Map.put(ctx, :vsn, @vsn))}
+  def code_change(_old, %State{} = ctx, _extra), do: {:ok, %{ctx | vsn: @vsn, st: migrate_st(ctx.st)}}
+  def code_change(_old, %{} = ctx, _extra), do: {:ok, struct(State, Map.put(ctx, :vsn, @vsn)) |> then(&%{&1 | st: migrate_st(&1.st)})}
+
+  # the base state of the ticks: the topic edge state of an older vsn (a plain map before the struct) is migrated
+  defp migrate_st(nil), do: nil
+  defp migrate_st(st), do: Polianka.Edge.TopicEdge.State.migrate(st)
 
   defp run(%{inst: inst} = ctx) do
     for pid <- Router.edges(inst), do: send(pid, :root_watch)

@@ -1,7 +1,7 @@
 defmodule Polianka.Edge.TopicEdge do
   @moduledoc """
   The edge of one topic (step 10): a `:temporary` process under the topic's `TopicSup`, the only writer of the
-  state of that topic. It holds the `Runtime.State` shape scoped to the topic: the topic's root and hosts pids,
+  state of that topic. It holds the `TopicEdge.State` shape scoped to the topic: the topic's root and hosts pids,
   autonomy slice, topic settings, relaunch and restart bookkeeping, held inputs and io jobs. Every command, host
   callback, timer and io result of the topic's sessions is one message in this one mailbox, so messages of a topic
   apply in order and topic A being blocked never delays topic B (they are different processes).
@@ -17,7 +17,7 @@ defmodule Polianka.Edge.TopicEdge do
   alias Polianka.Edge.Runtime.{Cmd, Mirror, Roots, Slow}
   alias Polianka.Edge.TopicEdge.{Boot, Calls, Casts, Infos}
 
-  @vsn 2
+  @vsn 3
   @call_ms 15_000
   @default Polianka.Edge.Runtime
 
@@ -111,7 +111,7 @@ defmodule Polianka.Edge.TopicEdge do
 
   # v1 was the bare serializer (%{topic, io, server}); the scoped State needs a node restart
   @impl true
-  def code_change(_old, st, _extra), do: {:ok, Polianka.Edge.Runtime.State.migrate(st)}
+  def code_change(_old, st, _extra), do: {:ok, Polianka.Edge.TopicEdge.State.migrate(st)}
 
   @impl true
   def handle_continue(:recover, st), do: {:noreply, Boot.recover(st)}

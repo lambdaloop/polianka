@@ -28,7 +28,7 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     Polianka.Edge.Runtime.JobsFeed => %{sid: "s1", jobs: nil},
     Polianka.Edge.Tick.Server => %{target: nil, msg: :tick, ms: 1000},
     Polianka.Edge.Node.Env => %{vsn: 1, inst: :old_node, db: nil, tab: nil},
-    Polianka.Edge.Node.Tick => %{vsn: 1, inst: :old_node},
+    Polianka.Edge.Node.Tick => %{vsn: 2, inst: :old_node, st: %{vsn: 2, o: [], topic: "t", tasks: %{}}},
     Polianka.Jcode.Conn => %{vsn: 2, sock: nil, owner: nil, buf: "", next_id: 1, frames: 0, paused: true},
     Polianka.EdgeLink.Client => %{vsn: 1, o: %{}, db: nil, sock: nil, buf: "", up: false, acked: 0, sent: 0, pending: %{}, down_since: 0},
     Polianka.EdgeLink.Local => %{vsn: 1, edge: "e1", handler: nil, cmds: %{}, loaded: true, q: [], run: %{}, since: 0},
@@ -41,8 +41,8 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     # v2: no :tools (the reply cache and parked io of agent tool calls, added in v3)
     # v3: the projection a plain map of tables on the heap, a per-topic rows cache (v4 moved both into Topic.Tables)
     Polianka.Topic.Server => %{vsn: 3, topic: "t_cc_old", seq: 0, proj: %{tables: %{}, aux: %{}, errors: []}},
-    # v1: the bare serializer %{topic, io, server}; v2 holds the topic-scoped State (a node restart)
-    Polianka.Edge.TopicEdge => %{vsn: 1, topic: "t", io: %{}, server: nil}
+    # v1: the bare serializer %{topic, io, server}; v2 holds the topic-scoped State as a plain keys-map, v3 as a struct
+    Polianka.Edge.TopicEdge => %{vsn: 2, o: [], topic: "t", io: %{}, server: nil, tasks: %{}}
   }
 
   @shapes (for line <- File.read!(@snapshot) |> String.split("\n", trim: true),
