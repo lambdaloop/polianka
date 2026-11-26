@@ -3,6 +3,7 @@ defmodule Polianka.Core.ToolHandler.PerTopicTest do
   # cross_topic_pin_test.exs (they must read across topics), plus the reply cache and the routing.
   use ExUnit.Case, async: false
   alias Polianka.Core.{Indexes, ToolHandler}
+  alias Polianka.Core.ToolHandler.Dispatch
   alias Polianka.EdgeLink.Core
   alias Polianka.{EventStore, Topic}
 
@@ -116,12 +117,12 @@ defmodule Polianka.Core.ToolHandler.PerTopicTest do
     frame = %{"t" => "tool_req", "req_id" => req(10), "tool" => "hub_list", "args" => %{"scope" => "all"}, "session_id" => @ra, "cwd" => "/w", "topic" => ta()}
     reply = ToolHandler.handle(frame, edge: "ws1")
     assert reply["ok"], inspect(reply)
-    assert Polianka.Core.ToolHandler.Dispatch.route(frame, []) == {:topic, ta()}
+    assert Dispatch.route(frame, []) == {:topic, ta()}
 
     # the same tool built on Topic.projection_state (the Store handle) gives the same text and details
-    assert :ok = Polianka.Core.ToolHandler.Dispatch.shadow(frame, [], reply)
+    assert :ok = Dispatch.shadow(frame, [], reply)
     # a tampered reply is counted, so the shadow did run and compare
-    assert :ok = Polianka.Core.ToolHandler.Dispatch.shadow(frame, [], Map.put(reply, "text", "other"))
+    assert :ok = Dispatch.shadow(frame, [], Map.put(reply, "text", "other"))
     Polianka.TestWait.until(fn -> Polianka.Counters.count(:tools_shadow_mismatch) >= 1 end, 5_000)
     Process.sleep(200)
     assert Polianka.Counters.count(:tools_shadow_mismatch) == 1
