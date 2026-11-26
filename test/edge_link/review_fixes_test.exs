@@ -48,9 +48,9 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
   end
 
   defp web(ctx) do
-    Application.put_env(:polianka, :ext_hosts, %{"tok1" => "edge1"})
+    Polianka.Config.put_test(:ext_hosts, %{"tok1" => "edge1"})
     Polianka.Topic.HostAuth.reload()
-    on_exit(fn -> Application.delete_env(:polianka, :ext_hosts); Polianka.Topic.HostAuth.reload() end)
+    on_exit(fn -> Polianka.Config.delete_test(:ext_hosts); Polianka.Topic.HostAuth.reload() end)
     core = :"core_#{System.unique_integer([:positive])}"
     {:ok, _} = Core.start_link(name: core, store: ctx.store)
     {:ok, web} = Bandit.start_link(plug: {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 5_000]}, port: 0, ip: :loopback, startup_log: false)

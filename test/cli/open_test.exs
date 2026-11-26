@@ -106,8 +106,8 @@ defmodule Polianka.CLI.OpenTest do
   end
 
   test "CLI routes `topic open` with --headless ignored", %{tmp: tmp, opts: opts} do
-    Application.put_env(:polianka, :cli_open, opts)
-    on_exit(fn -> Application.delete_env(:polianka, :cli_open) end)
+    Polianka.Config.put_test(:cli_open, opts)
+    on_exit(fn -> Polianka.Config.delete_test(:cli_open) end)
     assert {:error, "polianka: no topic in " <> _} = CLI.run(["topic", "open", "--headless"], nil, tmp)
     assert {:exec, ["env" | _]} = CLI.run(["topic", "open", "fresh"], nil, tmp, %{})
   end

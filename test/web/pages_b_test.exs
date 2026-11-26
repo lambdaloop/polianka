@@ -50,11 +50,11 @@ defmodule PoliankaWeb.PagesBTest do
     dir = Path.join(System.tmp_dir!(), "pagesb-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     old = Application.get_env(:polianka, :data_dir)
-    Application.put_env(:polianka, :data_dir, dir)
-    Application.put_env(:polianka, :test_pagesb_src, Src)
+    Polianka.Config.put_test(:data_dir, dir)
+    Polianka.Config.put_test(:test_pagesb_src, Src)
 
     on_exit(fn ->
-      if old, do: Application.put_env(:polianka, :data_dir, old), else: Application.delete_env(:polianka, :data_dir)
+      if old, do: Polianka.Config.put_test(:data_dir, old), else: Polianka.Config.delete_test(:data_dir)
       for k <- [:test_pagesb_src, :test_pagesb_cmd, :pagesb_blob], do: Application.delete_env(:polianka, k)
       File.rm_rf(dir)
     end)
@@ -128,7 +128,7 @@ defmodule PoliankaWeb.PagesBTest do
   # row 23
   test "doc: view, edit, conflict", %{conn: conn} do
     me = self()
-    Application.put_env(:polianka, :test_pagesb_cmd, fn nid, op, args, _t ->
+    Polianka.Config.put_test(:test_pagesb_cmd, fn nid, op, args, _t ->
       send(me, {op, nid, args})
       case {op, args["text"]} do
         {"doc_get", _} -> {:ok, %{"text" => "# Plan\n\nstep one", "path" => "/w/plan.md", "hash" => "h1"}}

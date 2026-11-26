@@ -4,7 +4,7 @@ defmodule Polianka.Jcode.EffortTest do
   alias Polianka.Jcode.Effort
 
   setup do
-    on_exit(fn -> Application.delete_env(:polianka, :effort_defaults) end)
+    on_exit(fn -> Polianka.Config.delete_test(:effort_defaults) end)
     :ok
   end
 
@@ -17,7 +17,7 @@ defmodule Polianka.Jcode.EffortTest do
   end
 
   test "the table can be overridden in application config, unknown levels are ignored" do
-    Application.put_env(:polianka, :effort_defaults, %{"haiku-5.5" => "high", "sonnet-5.5" => "bogus"})
+    Polianka.Config.put_test(:effort_defaults, %{"haiku-5.5" => "high", "sonnet-5.5" => "bogus"})
     assert Effort.planned("claude/claude-haiku-5-5") == "high"
     assert Effort.planned("claude/claude-sonnet-5-5") == "high"
   end

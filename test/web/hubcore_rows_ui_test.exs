@@ -30,13 +30,13 @@ defmodule PoliankaWeb.HubcoreRowsUiTest do
 
   setup do
     auto = Application.get_env(:polianka, :autologin)
-    Application.delete_env(:polianka, :autologin)
-    Application.put_env(:polianka, :test_web_actions, FakeActions)
+    Polianka.Config.delete_test(:autologin)
+    Polianka.Config.put_test(:test_web_actions, FakeActions)
     Application.put_env(:polianka, :test_pid, self())
 
     on_exit(fn ->
-      if auto, do: Application.put_env(:polianka, :autologin, auto)
-      Application.delete_env(:polianka, :test_web_actions)
+      if auto, do: Polianka.Config.put_test(:autologin, auto)
+      Polianka.Config.delete_test(:test_web_actions)
       Application.delete_env(:polianka, :test_pid)
     end)
 

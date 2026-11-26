@@ -12,14 +12,14 @@ defmodule PoliankaWeb.HostApiTest do
     dir = Fixtures.tmp_dir!("pe_hostapi")
     Application.put_env(:polianka, HostStore, path: Path.join(dir, "ext_hosts.db"))
     old_dd = Application.get_env(:polianka, :data_dir)
-    Application.put_env(:polianka, :data_dir, dir)
+    Polianka.Config.put_test(:data_dir, dir)
     HostStore.reset_rate_limits()
 
     on_exit(fn ->
       Application.delete_env(:polianka, HostStore)
       if old_dd,
-        do: Application.put_env(:polianka, :data_dir, old_dd),
-        else: Application.delete_env(:polianka, :data_dir)
+        do: Polianka.Config.put_test(:data_dir, old_dd),
+        else: Polianka.Config.delete_test(:data_dir)
       File.rm_rf(dir)
     end)
 

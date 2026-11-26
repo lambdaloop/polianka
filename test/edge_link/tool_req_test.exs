@@ -21,10 +21,10 @@ defmodule Polianka.EdgeLinkToolReqTest do
     dir = Path.join(System.tmp_dir!(), "pe-ltr-#{System.os_time(:nanosecond)}-#{:rand.uniform(1_000_000)}")
     File.mkdir_p!(dir)
     {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: :off, disk_ms: :off, backup_hour: :off, lock_wait: 2_000)
-    Application.put_env(:polianka, :ext_hosts, %{"tok1" => "edge1"})
+    Polianka.Config.put_test(:ext_hosts, %{"tok1" => "edge1"})
     Polianka.Topic.HostAuth.reload()
     on_exit(fn ->
-      Application.delete_env(:polianka, :ext_hosts)
+      Polianka.Config.delete_test(:ext_hosts)
       Polianka.Topic.HostAuth.reload()
       File.rm_rf(dir)
     end)

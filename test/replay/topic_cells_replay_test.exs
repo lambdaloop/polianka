@@ -48,9 +48,9 @@ defmodule Polianka.Replay.TopicCellsReplayTest do
     ]
 
     Application.put_env(:polianka, Polianka.Topic, cfg)
-    Application.put_env(:polianka, :topic_idle_tick_ms, 50)
-    Application.put_env(:polianka, :hibernate_after_ms, 200)
-    Application.put_env(:polianka, :topic_idle_stop_ms, 1_000)
+    Polianka.Config.put_test(:topic_idle_tick_ms, 50)
+    Polianka.Config.put_test(:hibernate_after_ms, 200)
+    Polianka.Config.put_test(:topic_idle_stop_ms, 1_000)
 
     :persistent_term.put({Polianka.Flags, :topic_idle_stop}, %{
       default: true,

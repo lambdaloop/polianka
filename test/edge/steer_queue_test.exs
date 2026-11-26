@@ -26,7 +26,7 @@ defmodule Polianka.Edge.SteerQueueTest do
     unless Process.whereis(Polianka.Tasks), do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
     :persistent_term.put({Fake, :test}, self())
     :persistent_term.put({Fake, :info}, %{status: :idle})
-    on_exit(fn -> Application.delete_env(:polianka, :runtime_call_ms) end)
+    on_exit(fn -> Polianka.Config.delete_test(:runtime_call_ms) end)
     rt = :"rt_sq_#{System.unique_integer([:positive])}"
     me = self()
 
@@ -91,7 +91,7 @@ defmodule Polianka.Edge.SteerQueueTest do
 
   describe "a runtime that does not answer in time (a reload, a slow call)" do
     test "a message to a live session is accepted at once and delivered once while the runtime is busy", %{rt: rt} do
-      Application.put_env(:polianka, :runtime_call_ms, 150)
+      Polianka.Config.put_test(:runtime_call_ms, 150)
       wait_live(rt, "q1")
       :sys.suspend(rt)
       r = web_send(rt, "r1", "while blocked")
@@ -103,7 +103,7 @@ defmodule Polianka.Edge.SteerQueueTest do
     end
 
     test "messages sent while the runtime is busy are delivered in order", %{rt: rt} do
-      Application.put_env(:polianka, :runtime_call_ms, 150)
+      Polianka.Config.put_test(:runtime_call_ms, 150)
       wait_live(rt, "q1")
       :sys.suspend(rt)
       for n <- 1..3, do: assert(%{"accepted" => true, "session" => "q1"} = web_send(rt, "o#{n}", "m#{n}"))
@@ -114,7 +114,7 @@ defmodule Polianka.Edge.SteerQueueTest do
     end
 
     test "a model switch is queued and applied when the runtime is free", %{rt: rt} do
-      Application.put_env(:polianka, :runtime_call_ms, 150)
+      Polianka.Config.put_test(:runtime_call_ms, 150)
       :sys.suspend(rt)
       r = Runtime.handle(rt, %{"op" => "rpc", "session" => "q1", "actor" => "human", "via" => "web", "id" => "sw1",
                                "rpc" => %{"type" => "set_model", "provider" => "p", "modelId" => "m-x"}})
@@ -137,7 +137,7 @@ defmodule Polianka.Edge.SteerQueueTest do
   end
 
   test "a message during a model switch goes through while the switch is in flight", %{rt: rt} do
-    Application.put_env(:polianka, :runtime_call_ms, 150)
+    Polianka.Config.put_test(:runtime_call_ms, 150)
     # the switch waits on a busy session; a message sent meanwhile must not wait behind it
     sw = Task.async(fn -> Runtime.handle(rt, %{"op" => "rpc", "session" => "q1", "actor" => "human", "via" => "web", "id" => "sw3",
                                                "rpc" => %{"type" => "set_thinking_level", "level" => "low"}}) end)

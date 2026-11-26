@@ -48,11 +48,14 @@ defmodule Polianka.Config do
   @spec module_opts(module) :: keyword
   def module_opts(mod) when is_atom(mod), do: Application.get_env(:polianka, mod, [])
 
-  @doc "Process-local override for tests, seen by this process and its `$callers`. Returns `:ok`."
+  @doc "Process-local override for tests, seen by this process, its `$callers` and its `$ancestors` (so
+  `start_supervised` children and linked servers see it). Erased when the ExUnit test ends. Returns `:ok`."
   @spec put_test(atom, term) :: :ok
   def put_test(key, value) when is_atom(key) do
     schema!(key)
-    :persistent_term.put({__MODULE__, :test, self(), key}, {value})
+    pk = {__MODULE__, :test, self(), key}
+    if :persistent_term.get(pk, :none) == :none, do: erase_on_exit(pk)
+    :persistent_term.put(pk, {value})
     if not :persistent_term.get({__MODULE__, :test_overrides}, false), do: :persistent_term.put({__MODULE__, :test_overrides}, true)
     :ok
   end
@@ -62,6 +65,13 @@ defmodule Polianka.Config do
   def delete_test(key) do
     :persistent_term.erase({__MODULE__, :test, self(), key})
     :ok
+  end
+
+  # inside an ExUnit test (or setup) the override is erased when the test ends; elsewhere it stays until delete_test/1
+  defp erase_on_exit(pk) do
+    apply(ExUnit.Callbacks, :on_exit, [fn -> :persistent_term.erase(pk) end])
+  catch
+    :error, %ArgumentError{} -> :ok
   end
 
   defp lookup(key, scope) do
@@ -88,7 +98,7 @@ defmodule Polianka.Config do
   end
 
   defp test_override_walk(key) do
-    pids = [self() | Process.get(:"$callers", [])]
+    pids = [self() | Process.get(:"$callers", [])] ++ Process.get(:"$ancestors", [])
 
     Enum.find_value(pids, :error, fn pid ->
       case pid_get(pid, key) do
@@ -307,13 +317,18 @@ defmodule Polianka.Config do
          {:ok, _} <- if(is_nil(value), do: known(name), else: check(name, value, [:user])) do
       text = if File.exists?(path), do: File.read!(path), else: ""
       new = if is_nil(value), do: Toml.delete(text, name), else: Toml.put(text, name, value)
-      File.mkdir_p!(Path.dirname(path))
-      File.write!(path, new)
 
-      case reload() do
-        :ok -> :ok
-        {:error, errs} -> {:error, errs |> Map.values() |> List.flatten() |> Enum.join("; ")}
+      case Polianka.EventStore.Fsync.write_atomic(path, new) do
+        :ok -> reload_user()
+        other -> {:error, "could not write #{path}: #{inspect(other)}"}
       end
+    end
+  end
+
+  defp reload_user do
+    case reload() do
+      :ok -> :ok
+      {:error, errs} -> {:error, errs |> Map.values() |> List.flatten() |> Enum.join("; ")}
     end
   end
 

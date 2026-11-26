@@ -9,12 +9,12 @@ defmodule Polianka.Broker.GrantKeyGitTest do
     fake = Path.join(dir, "git")
     File.write!(fake, "#!/bin/sh\nexec sleep 30\n")
     File.chmod!(fake, 0o755)
-    Application.put_env(:polianka, :broker_git_ms, 200)
+    Polianka.Config.put_test(:broker_git_ms, 200)
     System.put_env("PE_GIT_BIN", fake)
 
     on_exit(fn ->
       System.delete_env("PE_GIT_BIN")
-      Application.delete_env(:polianka, :broker_git_ms)
+      Polianka.Config.delete_test(:broker_git_ms)
       File.rm_rf(dir)
     end)
 

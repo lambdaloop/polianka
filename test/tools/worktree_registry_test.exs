@@ -14,10 +14,10 @@ defmodule Polianka.Tools.WorktreeRegistryTest do
     {_, 0} = System.cmd("git", ~w(add -A), cd: repo)
     {_, 0} = System.cmd("git", ~w(commit -q -m init), cd: repo)
     prev = Application.get_env(:polianka, :data_dir)
-    Application.put_env(:polianka, :data_dir, Path.join(base, "data"))
+    Polianka.Config.put_test(:data_dir, Path.join(base, "data"))
     start_supervised!(Polianka.Worktrees)
     on_exit(fn ->
-      if prev, do: Application.put_env(:polianka, :data_dir, prev), else: Application.delete_env(:polianka, :data_dir)
+      if prev, do: Polianka.Config.put_test(:data_dir, prev), else: Polianka.Config.delete_test(:data_dir)
       File.rm_rf(base)
     end)
     # land runs git on NFS under 8-BEAM load: the 10 s default budget replies "still running"

@@ -134,8 +134,8 @@ defmodule PoliankaWeb.ReportLivePopTest do
   end
 
   setup do
-    Application.put_env(:polianka, :test_web_read, FakeRead)
-    on_exit(fn -> Application.delete_env(:polianka, :test_web_read) end)
+    Polianka.Config.put_test(:test_web_read, FakeRead)
+    on_exit(fn -> Polianka.Config.delete_test(:test_web_read) end)
     {:ok, lv, html} = live_isolated(build_conn(), PoliankaWeb.ReportLive, session: %{"nid" => "s1"})
     {:ok, lv: lv, html: html}
   end

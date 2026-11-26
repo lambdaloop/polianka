@@ -46,7 +46,7 @@ defmodule PoliankaWeb.AckTest do
   end
 
   setup do
-    on_exit(fn -> Application.delete_env(:polianka, :ack_clear_ms) end)
+    on_exit(fn -> Polianka.Config.delete_test(:ack_clear_ms) end)
   end
 
   defp drive(v) do
@@ -64,7 +64,7 @@ defmodule PoliankaWeb.AckTest do
 
   test "flashes and pending/sent/applied acks show while the window is open" do
     # a long window: no timer can fire while the test asserts, so there is no timing race
-    Application.put_env(:polianka, :ack_clear_ms, 60_000)
+    Polianka.Config.put_test(:ack_clear_ms, 60_000)
     {:ok, v, _} = live_isolated(Phoenix.ConnTest.build_conn(), Host)
     drive(v)
 
@@ -82,7 +82,7 @@ defmodule PoliankaWeb.AckTest do
 
   test "transient acks clear on their own timers" do
     # a short window: the end state is asserted only after a deadline, so the outcome does not depend on timing
-    Application.put_env(:polianka, :ack_clear_ms, 20)
+    Polianka.Config.put_test(:ack_clear_ms, 20)
     {:ok, v, _} = live_isolated(Phoenix.ConnTest.build_conn(), Host)
     drive(v)
     host_applies(v)

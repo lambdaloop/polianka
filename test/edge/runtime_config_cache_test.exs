@@ -5,8 +5,8 @@ defmodule Polianka.Edge.RuntimeConfigCacheTest do
   @moduletag :tmp_dir
 
   setup do
-    Application.put_env(:polianka, :config_ttl_ms, 0)
-    on_exit(fn -> Application.delete_env(:polianka, :config_ttl_ms) end)
+    Polianka.Config.put_test(:config_ttl_ms, 0)
+    on_exit(fn -> Polianka.Config.delete_test(:config_ttl_ms) end)
   end
 
   test "an edited config.toml is read again, an untouched one is served from the cache", %{tmp_dir: dir} do
