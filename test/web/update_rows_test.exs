@@ -39,7 +39,9 @@ defmodule PoliankaWeb.UpdateRowsTest do
       Model.chat_items(
         [post("d2", "m", "deploy 9f9f9f9 ✗ health failed → rolled back (31s)", "2026-11-23T10:05:00Z")],
         [],
-        [], notes: true)
+        [],
+        notes: true
+      )
 
     assert bad.upd.bad and bad.upd.text == "deploy 9f9f9f9 · health failed → rolled back · 31s"
 
@@ -91,7 +93,9 @@ defmodule PoliankaWeb.UpdateRowsTest do
           post("b", "m", "hot-reload 2222222 ✗ failed, no rollback (4s)", "2026-11-23T10:01:00Z")
         ],
         [],
-        [], notes: true)
+        [],
+        notes: true
+      )
 
     [_, c] =
       Timeline.build_cards("root", true, %{asks: [], grants: [], sessions: [], items: items}, fn _ -> "manager" end)

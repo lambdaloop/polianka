@@ -132,7 +132,9 @@ defmodule Polianka.Jobs.Core do
                 "status" => status,
                 "reason" => reason
               },
-              now, revive: revive)
+              now,
+              revive: revive
+            )
       end)
 
     listed = MapSet.new(sessions, & &1["session_id"])

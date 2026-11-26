@@ -19,7 +19,9 @@ defmodule Polianka.Subcall.Http do
       case :httpc.request(
              :post,
              {String.to_charlist(url), headers, ~c"application/json", JSON.encode!(body)},
-             [timeout: timeout, connect_timeout: min(timeout, 10_000), ssl: ssl_opts()], body_format: :binary) do
+             [timeout: timeout, connect_timeout: min(timeout, 10_000), ssl: ssl_opts()],
+             body_format: :binary
+           ) do
         {:ok, {{_, status, _}, _h, resp}} when status in 200..299 -> decode(model, resp)
         {:ok, {{_, status, _}, _h, resp}} -> {:error, "HTTP #{status}: #{String.slice(to_string(resp), 0, 300)}"}
         {:error, reason} -> {:error, inspect(reason)}

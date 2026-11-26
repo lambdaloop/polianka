@@ -171,7 +171,9 @@ defmodule Polianka.Tools.Worktree.Land do
                "mix.lock",
                "native",
                "priv"
-             ], timeout: @long) do
+             ],
+             timeout: @long
+           ) do
         {:ok, o} -> String.split(o, "\0", trim: true)
         _ -> []
       end

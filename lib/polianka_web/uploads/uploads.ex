@@ -238,7 +238,9 @@ defmodule PoliankaWeb.Uploads do
                  "-quality",
                  "90",
                  "jpeg:-"
-               ], stderr_to_stdout: false) do
+               ],
+               stderr_to_stdout: false
+             ) do
           {<<0xFF, 0xD8, _::binary>> = j, 0} -> {:ok, j}
           _ -> :error
         end

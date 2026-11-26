@@ -94,7 +94,10 @@ defmodule Polianka.Edge.TopicEdgeTest do
                     {:ok, ^n} = TopicEdge.run_in(rt, t, fn -> n end)
                     :counters.add(cnt, 1, 1)
                   )
-          end, max_concurrency: 64, timeout: 60_000)
+          end,
+          max_concurrency: 64,
+          timeout: 60_000
+        )
         |> Stream.run()
       end)
 
