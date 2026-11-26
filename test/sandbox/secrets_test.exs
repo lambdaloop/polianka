@@ -108,7 +108,9 @@ defmodule Polianka.Sandbox.SecretsTest do
     try do
       assert %{} = Sandbox.Session.input(o)
     after
-      if prev == nil, do: Polianka.Config.delete_test(:allow_sandbox_none), else: Polianka.Config.put_test(:allow_sandbox_none, prev)
+      if prev == nil,
+        do: Polianka.Config.delete_test(:allow_sandbox_none),
+        else: Polianka.Config.put_test(:allow_sandbox_none, prev)
     end
   end
 

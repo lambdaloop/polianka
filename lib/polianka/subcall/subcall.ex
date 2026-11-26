@@ -90,17 +90,10 @@ defmodule Polianka.Subcall do
 
     with {:ok, model} <- resolve_model(models, req[:model]) do
       t0 = now.()
-      timeout = req[:timeout_ms] |> Kernel.||(Polianka.Config.get(:subcall_default_ms)) |> min(Polianka.Config.get(:subcall_max_ms))
+      timeout = timeout_of(req)
       retries = req[:retries] || 1
 
-      context = %{
-        system: req[:system] || "",
-        messages:
-          Enum.map(req[:messages] || [], fn
-            m when is_binary(m) -> %{role: "user", content: m}
-            %{role: r, content: c} -> %{role: to_string(r), content: c}
-          end)
-      }
+      context = context_of(req)
 
       opts =
         %{timeout_ms: timeout}
@@ -111,6 +104,21 @@ defmodule Polianka.Subcall do
       attempt(1, retries, %{model: model, context: context, opts: opts, transport: transport, timeout: timeout,
         req: req, now: now, sleep: sleep, t0: t0}, zero_usage())
     end
+  end
+
+  defp context_of(req) do
+    %{
+      system: req[:system] || "",
+      messages:
+        Enum.map(req[:messages] || [], fn
+          m when is_binary(m) -> %{role: "user", content: m}
+          %{role: r, content: c} -> %{role: to_string(r), content: c}
+        end)
+    }
+  end
+
+  defp timeout_of(req) do
+    (req[:timeout_ms] || Polianka.Config.get(:subcall_default_ms)) |> min(Polianka.Config.get(:subcall_max_ms))
   end
 
   defp attempt(n, retries, c, usage) do

@@ -296,9 +296,13 @@ defmodule PoliankaWeb.ReportLiveSeenTest do
 
   setup do
     Process.register(self(), :report_test)
-    for {k, v} <- [test_web_read: Read, test_web_actions: Acts, test_report_seen: Seen.Mem, report_seen_ms: 20], do: Application.put_env(:polianka, k, v)
+    envs = [test_web_read: Read, test_web_actions: Acts, test_report_seen: Seen.Mem, report_seen_ms: 20]
+    for {k, v} <- envs, do: Application.put_env(:polianka, k, v)
     Seen.Mem.reset()
-    on_exit(fn -> for k <- [:test_web_read, :test_web_actions, :test_report_seen, :report_seen_ms], do: Application.delete_env(:polianka, k) end)
+    on_exit(fn ->
+      for k <- [:test_web_read, :test_web_actions, :test_report_seen, :report_seen_ms],
+          do: Application.delete_env(:polianka, k)
+    end)
     :ok
   end
 

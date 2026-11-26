@@ -48,7 +48,7 @@ defmodule Polianka.Config.Schema do
     %Key{name: name, type: type, default: default, min: min, group: group, scopes: scopes, doc: doc}
   end
 
-  defp declared, do: declared_0() ++ declared_1() ++ declared_2() ++ declared_3() ++ declared_4() ++ declared_5() ++ declared_6()
+  defp declared, do: declared_0() ++ declared_1() ++ declared_2() ++ declared_3() ++ declared_4() ++ declared_5() ++ declared_6() ++ declared_7()
 
   defp declared_0 do
     [
@@ -209,7 +209,12 @@ defmodule Polianka.Config.Schema do
     key(:upload_dir, :path, nil, :paths, [:global, :user], "partial-upload directory (beside the blobs dir when nil)"),
     key(:test_upload_free, :fun, &Polianka.EventStore.Disk.free/1, :seams, [:test], "test seam: function reporting free disk space for uploads"),
     key(:user_jcode_home, :any, nil, :misc, [:global, :user], "the user's own jcode home, read for models and auth (default ~/.jcode)"),
-    key(:view_base_url, :string, "http://127.0.0.1:8442", :misc, [:global, :user], "base URL used in view-only links"),
+    key(:view_base_url, :string, "http://127.0.0.1:8442", :misc, [:global, :user], "base URL used in view-only links")
+    ]
+  end
+
+  defp declared_7 do
+    [
     key(:warm_topics, :bool, true, :features, [:global, :user], "warm recently written topics at boot"),
     key(:watch_guards, :any, nil, :misc, [:global, :user], "guard settings of the watch commands by guard name"),
     key(:watch_restore_retry_ms, :ms, 2_000, :timeouts, [:global, :user], "base delay between retries when restoring a watch"),

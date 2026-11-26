@@ -37,7 +37,10 @@ defmodule PoliankaWeb.MenusTest do
     unless Process.whereis(PoliankaWeb.Endpoint), do: start_supervised!(PoliankaWeb.Endpoint)
     Application.put_env(:polianka, :test_web_read, StubRead)
     Application.put_env(:polianka, :test_web_actions, StubActions)
-    on_exit(fn -> Application.delete_env(:polianka, :test_web_read); Application.delete_env(:polianka, :test_web_actions) end)
+    on_exit(fn ->
+      Application.delete_env(:polianka, :test_web_read)
+      Application.delete_env(:polianka, :test_web_actions)
+    end)
     :ok
   end
 

@@ -5,6 +5,7 @@ defmodule Polianka.Tools.CtxTest do
   alias Polianka.EventStore
   alias Polianka.EventStore.Reader
   alias Polianka.EdgeLink.{Core, Client}
+  alias Polianka.Topic.HostAuth
 
   @moduletag :tmp_dir
   @topic "tp_ctx"
@@ -53,8 +54,11 @@ defmodule Polianka.Tools.CtxTest do
 
   test "integration: hub_post over the edge-link loopback lands post.created once", %{tmp_dir: dir} do
     Polianka.Config.put_test(:ext_hosts, %{"tokc" => "edgec"})
-    Polianka.Topic.HostAuth.reload()
-    on_exit(fn -> Polianka.Config.delete_test(:ext_hosts); Polianka.Topic.HostAuth.reload() end)
+    HostAuth.reload()
+    on_exit(fn ->
+      Polianka.Config.delete_test(:ext_hosts)
+      HostAuth.reload()
+    end)
     {store, h} = core_node(dir)
     core = :"core_#{System.unique_integer([:positive])}"
     {:ok, _} = Core.start_link(name: core, store: store)

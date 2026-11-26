@@ -69,7 +69,8 @@ defmodule Polianka.Config do
 
   # inside an ExUnit test (or setup) the override is erased when the test ends; elsewhere it stays until delete_test/1
   defp erase_on_exit(pk) do
-    apply(ExUnit.Callbacks, :on_exit, [fn -> :persistent_term.erase(pk) end])
+    callbacks = ExUnit.Callbacks
+    callbacks.on_exit(fn -> :persistent_term.erase(pk) end)
   catch
     :error, %ArgumentError{} -> :ok
   end

@@ -343,6 +343,8 @@ defmodule Polianka.EventStore do
   @impl true
   def code_change(_old, st, _extra) when is_map(st), do: {:ok, st |> Insert.upgrade() |> Map.put(:vsn, @vsn)}
 
+  defp stale_ms(opts), do: opts[:stale_ms] || Polianka.Config.get(:store_stale_ms)
+
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, true)
@@ -359,7 +361,7 @@ defmodule Polianka.EventStore do
       segments_dir: opts[:segments_dir] || Path.join(bdir, "segments"),
       backups_dir: opts[:backups_dir] || Path.join(bdir, "backups"),
       blobs_dir: opts[:blobs_dir] || Path.join(dir, "blobs"),
-      stale_ms: opts[:stale_ms] || Polianka.Config.get(:store_stale_ms),
+      stale_ms: stale_ms(opts),
       heartbeat_ms: opts[:heartbeat_ms] || @heartbeat_ms,
       segment_ms: Keyword.get(opts, :segment_ms, 60_000),
       disk_ms: Keyword.get(opts, :disk_ms, 60_000),

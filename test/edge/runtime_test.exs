@@ -1331,8 +1331,14 @@ defmodule Polianka.Edge.RuntimeTest do
     test "root :extra hooks: pre_approval mints a one-use grant, audit worktree moves the patch (G32)" do
       me = self()
       Application.put_env(:polianka, :test_pre_approval_grant, fn a -> send(me, {:grant, a}); {:ok, "g1"} end)
-      Application.put_env(:polianka, :test_audit_mover, fn repo, patch, owner -> send(me, {:move, repo, patch, owner}); {:ok, "audit-1"} end)
-      on_exit(fn -> Application.delete_env(:polianka, :test_pre_approval_grant); Application.delete_env(:polianka, :test_audit_mover) end)
+      Application.put_env(:polianka, :test_audit_mover, fn repo, patch, owner ->
+      send(me, {:move, repo, patch, owner})
+      {:ok, "audit-1"}
+    end)
+      on_exit(fn ->
+        Application.delete_env(:polianka, :test_pre_approval_grant)
+        Application.delete_env(:polianka, :test_audit_mover)
+      end)
       ask = %{"id" => "a1", "session" => "w1", "irreversible_class" => "publish", "action" => %{"tool" => "bash", "input" => %{"command" => "git push origin x"}}}
       assert "Pre-approved" <> _ = Runtime.root_extra("t1", "/r", :pre_approval, ask, %{"option" => "approve"})
       assert_receive {:grant, %{"cls" => "publish", "pattern" => "git push origin x", "max_uses" => 1, "session" => "w1"}}

@@ -2,6 +2,7 @@ defmodule Polianka.Edge.HumanSendTest do
   use ExUnit.Case, async: false
   alias Polianka.EdgeLink.{Core, Client}
   alias Polianka.Edge.Runtime
+  alias Polianka.Topic.HostAuth
 
   @moduletag :tmp_dir
 
@@ -21,8 +22,11 @@ defmodule Polianka.Edge.HumanSendTest do
     unless Process.whereis(Polianka.Tasks), do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
     :persistent_term.put({FakeSession, :test}, self())
     Polianka.Config.put_test(:ext_hosts, %{"tokh" => "edgeh"})
-    Polianka.Topic.HostAuth.reload()
-    on_exit(fn -> Polianka.Config.delete_test(:ext_hosts); Polianka.Topic.HostAuth.reload() end)
+    HostAuth.reload()
+    on_exit(fn ->
+      Polianka.Config.delete_test(:ext_hosts)
+      HostAuth.reload()
+    end)
 
     {:ok, store} = Polianka.EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: :off, disk_ms: :off, backup_hour: :off, lock_wait: 2_000)
     core = :"core_h_#{System.unique_integer([:positive])}"

@@ -4,6 +4,7 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
   import ExUnit.CaptureLog
   alias Polianka.{EventStore, EdgeStore}
   alias Polianka.EdgeLink.{Core, Client}
+  alias Polianka.Topic.HostAuth
 
   defmodule Flaky do
     @moduledoc "EventStore proxy: `mode(:starting)` fails meta_get like a store still opening; counts appends."
@@ -49,8 +50,11 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
 
   defp web(ctx) do
     Polianka.Config.put_test(:ext_hosts, %{"tok1" => "edge1"})
-    Polianka.Topic.HostAuth.reload()
-    on_exit(fn -> Polianka.Config.delete_test(:ext_hosts); Polianka.Topic.HostAuth.reload() end)
+    HostAuth.reload()
+    on_exit(fn ->
+      Polianka.Config.delete_test(:ext_hosts)
+      HostAuth.reload()
+    end)
     core = :"core_#{System.unique_integer([:positive])}"
     {:ok, _} = Core.start_link(name: core, store: ctx.store)
     {:ok, web} = Bandit.start_link(plug: {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 5_000]}, port: 0, ip: :loopback, startup_log: false)

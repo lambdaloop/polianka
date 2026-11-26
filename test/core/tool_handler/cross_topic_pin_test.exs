@@ -18,7 +18,10 @@ defmodule Polianka.Core.ToolHandler.CrossTopicPinTest do
     {:ok, _} = Core.start_link(name: core, store: store)
     Application.put_env(:polianka, :test_edge_core, core)
     Application.put_env(:polianka, :resume_ack_ms, 300)
-    on_exit(fn -> Application.delete_env(:polianka, :test_edge_core); Application.delete_env(:polianka, :resume_ack_ms) end)
+    on_exit(fn ->
+      Application.delete_env(:polianka, :test_edge_core)
+      Application.delete_env(:polianka, :resume_ack_ms)
+    end)
     proj = Enum.reduce([{@ta, @ra}, {@tb, @rb}], Polianka.Projection.new(), fn {t, r}, p -> Polianka.Projection.apply(p, hello(t, r)) end)
     # a session of topic A whose parent is the root of topic B (a moved session keeps its parent id)
     moved = %{"id" => "moved_ev", "seq" => 0, "rowid" => 0, "type" => "session.spawned", "topic" => @ta, "ts" => "2024-11-20T00:00:01Z",

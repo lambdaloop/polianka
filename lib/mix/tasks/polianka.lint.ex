@@ -111,8 +111,12 @@ defmodule Mix.Tasks.Polianka.Lint do
   # File.write under var/ outside lib/polianka/persist*: edge state goes through Polianka.Persist
   @write_fns ~w(write write! rename)a
   defp check({{:., _, [{:__aliases__, _, [:File]}, f]}, meta, _}, path) when f in @write_fns do
-    # lib/mix: tasks that generate repo files, not state. event_store/fsync.ex: the primitive Persist writes through. config.ex: the user's settings file, not state.
-    if String.contains?(path, "lib/polianka/persist") or String.contains?(path, "lib/mix/") or String.ends_with?(path, "event_store/fsync.ex") or String.ends_with?(path, "lib/polianka/config.ex"),
+    # lib/mix: tasks that generate repo files, not state. event_store/fsync.ex: the primitive Persist
+    # writes through. config.ex: the user's settings file, not state.
+    exempt = ["lib/polianka/persist", "lib/mix/"]
+    ends = ["event_store/fsync.ex", "lib/polianka/config.ex"]
+
+    if Enum.any?(exempt, &String.contains?(path, &1)) or Enum.any?(ends, &String.ends_with?(path, &1)),
       do: [],
       else: [{:state_write, path, meta[:line] || 0, "File.#{f} outside lib/polianka/persist: edge state under var/ goes through Polianka.Persist"}]
   end
