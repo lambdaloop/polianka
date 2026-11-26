@@ -52,11 +52,20 @@ defmodule Polianka.Upgrade.OldStatesTest do
     for k <- [:runtimes, :locks], do: refute(Map.has_key?(st, k))
   end
 
-  test "Session.Server: v3, v4, v5 and v1 states all come out as a v6 Data" do
+  test "Session.Server: v3, v4, v5, v6 and v1 states all come out as a v7 Data" do
     alias Polianka.Session.Server.Data
-    for old <- [%Data{id: "s1", vsn: 3}, %Data{id: "s1", vsn: 4}, %Data{id: "s1", vsn: 5}, %{id: "s1", status: :idle}] do
-      assert {:ok, :idle, %Data{vsn: 6}} = Polianka.Session.Server.code_change(1, :idle, old, [])
+    for old <- [%Data{id: "s1", vsn: 3}, %Data{id: "s1", vsn: 4}, %Data{id: "s1", vsn: 5}, %Data{id: "s1", vsn: 6}, %{id: "s1", status: :idle}] do
+      assert {:ok, :idle, %Data{vsn: 7}} = Polianka.Session.Server.code_change(1, :idle, old, [])
     end
+  end
+
+  test "Session.Server: a v6 state that carried ad-hoc keys keeps them as declared fields" do
+    alias Polianka.Session.Server.Data
+    old = %Data{id: "s1", vsn: 6} |> Map.from_struct() |> Map.merge(%{steers: [{"c1", "x"}], inflight: [%{"cmd_id" => "c"}], seen_cmds: ["c"], foreign_turn: true, junk: 1}) |> Map.put(:__struct__, Data)
+    assert {:ok, :idle, %Data{vsn: 7} = d} = Polianka.Session.Server.code_change(1, :idle, old, [])
+    assert d.steers == [{"c1", "x"}] and d.inflight == [%{"cmd_id" => "c"}] and d.seen_cmds == ["c"] and d.foreign_turn == true
+    assert d.committed_seq == :none and d.turn_seq == 0
+    refute Map.has_key?(d, :junk)
   end
 
   test "Root.Server: the captured release state upgrades unchanged, a v1 map gains vsn 2 and :held" do

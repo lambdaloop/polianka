@@ -133,14 +133,14 @@ defmodule Polianka.Session.Server.Connect do
     # a connect ends the "starting up" state the edge published: the session is working or idle from here on
     was_errored = Map.get(d, :resumed_from_error) == true or match?({"errored", _}, Map.get(d, :last_status))
     saved = Persist.read_state(d) || %{}
-    d = %{d | jsid: info.jsid, info: info, pending_tools: info.tools_pending, daemon_fails: 0} |> Map.put(:errored_attempts, 0) |> Map.delete(:resumed_from_error)
+    d = %{d | jsid: info.jsid, info: info, pending_tools: info.tools_pending, daemon_fails: 0} |> Map.put(:errored_attempts, 0) |> Map.put(:resumed_from_error, nil)
     log_attach(d, info, how, saved)
     d = relaunch_notes(d, info, how, saved)
     busy = info.tools_pending != nil or info.attached_status in ["running", "busy"]
     state = if busy, do: :working, else: :idle
     d = Fanout.put_status(d, if(busy, do: {"working", "turn running"}, else: {"idle", if(was_errored, do: "resumed")}))
     d = recover(d, info, how, saved, busy)
-    d = d |> Map.put(:interrupted, nil) |> Map.put(:clean_exit, false) |> Map.delete(:save_req) |> Resume.mark_saved()
+    d = d |> Map.put(:interrupted, nil) |> Map.put(:clean_exit, false) |> Map.put(:save_req, nil) |> Resume.mark_saved()
     d = History.adopt_check(d, saved)
     Persist.write_state(d, state)
     if state == :idle, do: Delivery.kick_follow_up(d), else: {:next_state, state, Delivery.flush_steers(d)}
@@ -162,7 +162,7 @@ defmodule Polianka.Session.Server.Connect do
     # access grant) is not a failure: the resume note below continues the turn.
     relaunch = if is_binary(saved["relaunch"]), do: saved["relaunch"]
     if relaunch, do: Logger.info("session #{d.id}: relaunched on purpose (#{relaunch}); resuming#{if saved["working"], do: " the cut turn", else: ""}")
-    d = d |> Map.delete(:relaunch) |> Acks.connected(info)
+    d = d |> Map.put(:relaunch, nil) |> Acks.connected(info)
     d = if Resume.lost_turn?(saved, how),
           do: Fanout.fanout(d, %{"ev" => "turn_failed", "reason" => "daemon restarted", "id" => "#{info.jsid}:turn_failed:#{d.turns}"}),
           else: d

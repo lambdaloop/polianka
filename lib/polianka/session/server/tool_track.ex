@@ -79,7 +79,8 @@ defmodule Polianka.Session.Server.ToolTrack do
   def boundary_check(d, _), do: d
 
   def fire_boundary(d) do
-    {{m, f, a}, d} = Map.pop(d, :boundary)
+    {m, f, a} = d.boundary
+    d = %{d | boundary: nil}
     try do
       apply(m, f, a)
     catch

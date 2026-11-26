@@ -137,17 +137,17 @@ defmodule Polianka.Session.Server.Turns do
   # R15: frames of a compaction we asked for (H.cast "compact" at turn_done) are not a turn: a
   # failed compaction (e.g. the backend's summary request over the model's limit) is logged and
   # noted, never reported as "turn failed"; the next prompt ends the window
-  def turn_track(d, %{"ev" => kind} = ev) when kind != "user" and is_map_key(d, :compacting) do
+  def turn_track(d, %{"ev" => kind} = ev) when kind != "user" and :erlang.map_get(:compacting, d) != nil do
     t = Map.get(d, :turn)
     if not compacting?(d) or (t && t.active and not Map.get(d, :compact_turn, false)) do
-      turn_track(Map.delete(d, :compacting), ev)
+      turn_track(Map.put(d, :compacting, nil), ev)
     else
       compaction_frame(Map.put(d, :compact_turn, true), kind, ev)
     end
   end
 
   def turn_track(d, %{"ev" => kind} = ev) do
-    d = if kind == "user", do: Map.drop(d, [:compacting, :compact_turn]), else: d
+    d = if kind == "user", do: Map.merge(d, %{compacting: nil, compact_turn: nil}), else: d
     t = Map.get(d, :turn) || Turn.new()
     t = if kind == "model_info" and is_binary(ev["model"]), do: Turn.set_model(t, ev["model"], ev["provider"]), else: t
     t = Turn.observe(t, ev)
@@ -175,7 +175,7 @@ defmodule Polianka.Session.Server.Turns do
     # turn summary so EdgeLink.Native emits turn.ended.auto_resume / a notify-gated turn.error
     te = %{"outcome" => s["outcome"] || %{"turn_failed" => "errored", "turn_stopped" => "aborted"}[kind] || "done",
            "error" => s["error"] || ev["reason"] || ev["error"], "name" => Map.get(d, :name), "last_text" => s["last_text"],
-           "stopped_by" => ev["stopped_by"] || (kind == "turn_stopped" and not Map.has_key?(d, :send_now_at) && Map.get(d, :stop_by)) || nil,
+           "stopped_by" => ev["stopped_by"] || (kind == "turn_stopped" and d.send_now_at == nil && d.stop_by) || nil,
            # C30: an unsandboxed session's turn is audited at once (no throttle)
            "unsandboxed" => Map.get(d, :sandbox) == nil}
     s = s
@@ -186,7 +186,7 @@ defmodule Polianka.Session.Server.Turns do
         |> put_some("name", Map.get(d, :name))
         |> put_some("role", d.role && to_string(d.role))
         |> put_some("settle", settle_signals(d, started_wall))
-    d = Map.drop(d, [:stop_by, :send_now_at, :retried, :quiet])
+    d = Map.merge(d, %{stop_by: nil, send_now_at: nil, retried: nil, quiet: nil})
     s = case root_wake(d, &Polianka.Root.Server.turn_ended(&1, d.id, te)) do
       plan when is_map(plan) -> Map.put(s, "auto_resume", plan)
       _ -> s
@@ -275,9 +275,9 @@ defmodule Polianka.Session.Server.Turns do
       kind == "error" or kind == "turn_failed" ->
         why = Turn.reason_text(ev, "compaction #{kind}")
         Logger.warning("session #{d.id}: compaction failed: #{why}")
-        {Map.drop(d, [:compacting, :compact_turn]) |> Map.put(:compact_failed, why), Map.put(ev, "compaction", true)}
+        {Map.merge(d, %{compacting: nil, compact_turn: nil}) |> Map.put(:compact_failed, why), Map.put(ev, "compaction", true)}
       kind in ~w(turn_done turn_stopped compacted compact_result) ->
-        {Map.drop(d, [:compacting, :compact_turn]), Map.put(ev, "compaction", true)}
+        {Map.merge(d, %{compacting: nil, compact_turn: nil}), Map.put(ev, "compaction", true)}
       true ->
         {d, ev}
     end

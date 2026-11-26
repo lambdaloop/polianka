@@ -15,9 +15,9 @@ defmodule Polianka.Session.AdoptResumeTest do
     base = %Server.Data{id: "s1", jsid: "j1", link: nil, conn: nil}
     # not adopted: nothing to check
     assert Server.adopt_check(base, %{}).adopt_checked == false
-    refute Map.has_key?(Server.adopt_check(base, %{}), :adopt_req)
+    assert Server.adopt_check(base, %{}).adopt_req == nil
     # already checked in a previous run: stays checked, no request
     d = Server.adopt_check(%{base | adopted: true}, %{"adopt_checked" => true})
-    assert d.adopt_checked == true and not Map.has_key?(d, :adopt_req)
+    assert d.adopt_checked == true and d.adopt_req == nil
   end
 end
