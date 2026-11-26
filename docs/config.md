@@ -26,6 +26,8 @@ Read values with `Polianka.Config.get/2`.
 | `counters_window_s` | seconds | `600` | global, user | length in seconds of the sliding window the counters alarm looks at |
 | `dirty_stale_ms` | ms | `30000` | global, user | worktree dirty cache max age |
 | `doc_fetch_timeout_ms` | ms | `15000` | global, user | how long the web UI waits for a session to answer a doc fetch |
+| `edge_link_retry_max_ms` | ms | `30000` | global, user | edge link: longest delay between policy load retries |
+| `edge_link_retry_ms` | ms | `1000` | global, user | edge link: first retry delay when its policy cannot be loaded (doubles up to edge_link_retry_max_ms) |
 | `egress_head_ms` | ms | `15000` | global, user | egress connection head timeout |
 | `fsync_dir_ms` | ms | `20000` | global, user | timeout of one directory fsync of the event store |
 | `git_default_ms` | ms | `30000` | global, user | default timeout of one git command |
@@ -170,6 +172,7 @@ Read values with `Polianka.Config.get/2`.
 | `test_cli_hub` | module | `nil` | test | test seam: module answering the hub side of the CLI |
 | `test_cli_sessions` | module | `Polianka.Sessions` | test | test seam: module answering the session side of the CLI |
 | `test_edge_core` | module | `nil` | test | test seam: edge link core module (default Polianka.EdgeLink.Core) |
+| `test_event_sink` | any | `nil` | test | test seam: :remote pins the event sink to the edge link path (tests of the remote edge) |
 | `test_home_topic_create` | fun | `&Polianka.Topic.create/2` | test | test seam: function that creates a topic from the home page |
 | `test_launch_slots` | module | `nil` | test | test seam: number of concurrent jcode daemon boots allowed (default 16) |
 | `test_native_command_sender` | module | `nil` | test | test seam: function sending native commands from a topic |
@@ -202,8 +205,10 @@ Read values with `Polianka.Config.get/2`.
 | `host_id` | any | `nil` | global, user | identifier of this host (defaults to a generated one kept for the VM) |
 | `host_pull_cmd` | any | `nil` | global, user | function replacing the round trip that pulls subagent pages from a host |
 | `jcode_bin` | any | `nil` | global, user | jcode binary the runtime launches sessions with |
+| `local_edge` | bool | `false` | global, user | in-node boot: the hub runs its own edge instead of waiting for a remote one |
 | `locality` | any | `:auto` | global, user | whether this node is :local to the hub or :remote |
 | `polianka_exec` | any | `nil` | global, user | Landlock wrapper binary for sandboxed sessions (default priv/bin/polianka-exec) |
+| `remote_edges` | bool | `false` | global, user | with local_edge on, still accept /ws/edge connections from remote edges |
 | `sandbox_deny_tcp` | any | `nil` | global, user | TCP ports denied inside the sandbox; [] disables the default hub ports |
 | `test_broker_publish` | any | `nil` | test | test seam: function replacing the broker's event publish |
 | `test_broker_wake` | any | `nil` | test | test seam: function replacing the broker's session wake |

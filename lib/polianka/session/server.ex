@@ -717,7 +717,7 @@ defmodule Polianka.Session.Server do
     ev |> frame(st, frame_in(d, ev, st)) |> SinkHold.settle(Map.get(d, :jcode_seq), st, &write_state/2) |> frame_out(ev, st)
   end
 
-  # B24: no frame from jcode for :test_session_stall_ms during a turn: the stream is flagged stalled
+  # No frame from jcode for the stall time (stall_ms/0) during a turn: the stream is flagged stalled
   # (live stream_stalled event, info stalled: true) until the next frame
   def handle_event({:timeout, :stall}, _, :working, d) do
     Logger.warning("session #{d.id}: no frame from jcode for #{stall_ms()} ms during a turn")

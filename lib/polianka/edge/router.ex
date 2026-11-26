@@ -121,10 +121,17 @@ defmodule Polianka.Edge.Router do
       true ->
         case DynamicSupervisor.start_child(Topics.name(inst), {TopicSup, {inst, topic}}) do
           {:ok, _} -> ensure(inst, {:topic, topic}, tries - 1)
-          {:error, {:already_started, _}} -> Process.sleep(5); ensure(inst, {:topic, topic}, tries - 1)
+          {:error, {:already_started, sup}} -> settle(sup); ensure(inst, {:topic, topic}, tries - 1)
           other -> {:error, other}
         end
     end
+  end
+
+  # a topic supervisor that is still starting (or restarting its edge) answers only once its children are up
+  defp settle(sup) when is_pid(sup) do
+    Supervisor.count_children(sup)
+  catch
+    :exit, _gone -> :ok
   end
 
   @doc "Call the topic edge of `to` (`GenServer.call`). Exits like `GenServer.call` when there is no edge."
@@ -137,9 +144,9 @@ defmodule Polianka.Edge.Router do
       {:error, why} -> exit({:noproc, {__MODULE__, :call, [server, why]}})
     end
   catch
-    # the edge was just killed and its supervisor has not restarted it yet: look it up again (the call never ran)
+    # the edge was just killed and its supervisor has not restarted it yet: look it up again
+    # (the call never ran, and `ensure/3` waits on the supervisor)
     :exit, {:noproc, _} when tries > 0 ->
-      Process.sleep(20)
       call_edge(server, to, msg, timeout, tries - 1)
   end
 

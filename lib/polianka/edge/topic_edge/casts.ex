@@ -110,7 +110,7 @@ defmodule Polianka.Edge.TopicEdge.Casts do
             _ -> :ok
           end
         catch
-          _, _ -> :ok
+          kind, reason -> Logger.debug("edge runtime: view refresh of #{topic}: #{kind} #{inspect(reason, limit: 4)}")
         after
           GenServer.cast(me, {:view_done, topic})
         end
@@ -129,15 +129,17 @@ defmodule Polianka.Edge.TopicEdge.Casts do
     me = self()
     case row(st, sid) do
       %{"studio_open" => %{} = open, "cwd" => cwd} = s when is_binary(cwd) ->
-        background(fn ->
-          case (try do Polianka.Studio.Turns.finish(cwd, sid, open) rescue e -> Logger.warning("edge runtime: studio turn #{sid}: #{Exception.message(e)}"); nil end) do
-            %{} = t -> send(me, {:studio_turn, sid, s["name"] || sid, t})
-            _ -> :ok
-          end
-        end)
+        background(fn -> finish_studio_turn(me, sid, s["name"] || sid, cwd, open) end)
         {:noreply, update(st, sid, %{"studio_open" => nil})}
       %{"studio_open" => "pending"} -> {:noreply, update(st, sid, %{"studio_open" => nil})}
       _ -> {:noreply, st}
+    end
+  end
+
+  defp finish_studio_turn(parent, sid, name, cwd, open) do
+    case Polianka.Safe.run(:studio_turn_finish, fn -> Polianka.Studio.Turns.finish(cwd, sid, open) end, nil) do
+      %{} = t -> send(parent, {:studio_turn, sid, name, t})
+      _ -> :ok
     end
   end
 end
