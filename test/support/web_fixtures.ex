@@ -65,7 +65,7 @@ defmodule PoliankaWeb.Fixtures do
     evs = [
       ev(root, "topic.hello", %{"topic" => %{"id" => tid, "name" => "web-#{u}", "title" => "Web topic #{u}", "root_session" => root}, "host" => "h", "gen" => "g1"}),
       ev(root, "session.spawned", %{"session" => %{"id" => root, "name" => "manager", "title" => "Manager", "model" => "anthropic/claude", "thinking" => "medium", "status" => "idle"}}),
-      ev(child, "session.spawned", %{"session" => %{"id" => child, "name" => "worker", "title" => "Worker", "model" => "openai/gpt", "thinking" => "low", "status" => "running", "parent" => root}}),
+      ev(child, "session.spawned", %{"session" => %{"id" => child, "name" => "worker", "title" => "Worker", "model" => "openai/gpt", "thinking" => "low", "status" => opts[:child_status] || "running", "parent" => root}}),
       ev(child, "ask.created", %{"id" => ids.ask, "node" => child, "takeaway" => "Pick one", "body" => "A or B?", "options" => ["A", "B"], "status" => "open"}),
       ev(child, "ask.created", %{"id" => ids.access_ask, "node" => child, "takeaway" => "More access", "irreversible_class" => "access", "status" => "open",
         "options" => [%{"id" => "allow", "label" => "Allow"}, %{"id" => "edit", "label" => "Edit"}, %{"id" => "deny", "label" => "Deny"}]}),
