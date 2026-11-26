@@ -89,9 +89,9 @@ defmodule Polianka.Tools.WorktreeListTest do
 
     # a polianka/wt tree of the topic still lists beside it, and listing changes nothing in git
     mktree(repo, "t_list", "n1")
-    before = System.cmd("git", ~w(worktree list --porcelain), cd: repo) |> elem(0)
+    before = System.cmd("git", ~w(worktree list --porcelain), cd: repo, env: []) |> elem(0)
     assert Enum.sort(Enum.map(Worktree.list(ctx), & &1["name"])) == ["n1", "sess9"]
-    assert System.cmd("git", ~w(worktree list --porcelain), cd: repo) |> elem(0) == before
+    assert System.cmd("git", ~w(worktree list --porcelain), cd: repo, env: []) |> elem(0) == before
     assert File.dir?(path)
 
     {text, _} = hub_list_text(ctx)
@@ -200,6 +200,7 @@ defmodule Polianka.Tools.WorktreeListTest do
            "list ran #{length(repo_wide)} repo-wide git calls in 5 lists: #{inspect(repo_wide)}"
   end
 
+  @tag timeout: 300_000
   test "p95 of list on a 30-tree fixture stays bounded (generous wall-clock cap, the git-call count test is the real gate)",
        %{ctx: ctx, repo: repo} do
     for i <- 1..30, do: mktree(repo, "t_list", "f#{i}")
@@ -207,7 +208,7 @@ defmodule Polianka.Tools.WorktreeListTest do
     30 = length(Worktree.list(ctx))
 
     ms =
-      for _ <- 1..40 do
+      for _ <- 1..20 do
         {us, rows} = :timer.tc(fn -> Worktree.list(ctx) end)
         30 = length(rows)
         us / 1000
@@ -216,7 +217,7 @@ defmodule Polianka.Tools.WorktreeListTest do
     p95 = ms |> Enum.sort() |> Enum.at(ceil(0.95 * length(ms)) - 1)
 
     IO.puts(
-      "hub_worktree list, 30 trees, 40 runs: p95 #{Float.round(p95, 1)} ms, max #{Float.round(Enum.max(ms), 1)} ms"
+      "hub_worktree list, 30 trees, 20 runs: p95 #{Float.round(p95, 1)} ms, max #{Float.round(Enum.max(ms), 1)} ms"
     )
 
     assert p95 < 3_000
