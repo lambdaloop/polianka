@@ -19,21 +19,49 @@ defmodule Polianka.Commands.Parity do
     %{checked: map_size(commands), diffs: diffs}
   end
 
-  @bubble %{"ok" => ~w(delivered read), "error" => ~w(failed), "failed" => ~w(failed), "expired" => ~w(expired)}
+  @stale_ms 600_000
 
-  @doc "Shadow check of the bubble state: `message_status` rows against the hub command statuses."
+  @doc """
+  The bubble state the session page derived from a hub command before `message_status` (the rules of the old
+  `cmd_state/2`): what the projected row is compared with. A queued mark older than ten minutes reads delivered.
+  """
+  @spec legacy_state(map(), integer()) :: atom()
+  def legacy_state(c, now_ms \\ System.os_time(:millisecond)) do
+    stale = stale?(c, now_ms)
+
+    case {c["status"], get_in(c, ["delivered", "how"])} do
+      {s, _} when s in ["failed", "error", "expired", "rejected"] -> :failed
+      {_, "failed"} -> :failed
+      {_, how} when how in ["restarting", "starting", "queued"] -> if(stale, do: :delivered, else: String.to_atom(how))
+      {_, how} when is_binary(how) -> :delivered
+      {"ok", _} -> if(stale, do: :delivered, else: :queued)
+      _ -> if(c["queued"] == true, do: if(stale, do: :delivered, else: :queued), else: :sending)
+    end
+  end
+
+  defp stale?(c, now_ms) do
+    case DateTime.from_iso8601(to_string(c["sent_at"] || c["created_at"] || c["ts"] || "")) do
+      {:ok, d, _} -> now_ms - DateTime.to_unix(d, :millisecond) > @stale_ms
+      _ -> false
+    end
+  end
+
+  @doc "Shadow check of the bubble: `Bubble.status/1` of the `message_status` row against the old derivation from the hub command."
   @spec report(:bubble, map(), map()) :: %{checked: non_neg_integer(), diffs: [map()]}
-  def report(:bubble, proj, commands) do
+  def report(:bubble, proj, commands, now_ms \\ System.os_time(:millisecond)) do
     rows = Map.new(Projection.rows(proj, "message_status"), &{&1["cmd_id"], &1})
-    diffs = for {id, c} <- commands, diff = bubble_diff(id, c, rows[id]), do: diff
+    now = DateTime.from_unix!(now_ms, :millisecond)
+    diffs = for {id, c} <- commands, diff = bubble_diff(id, c, rows[id], now_ms, now), do: diff
     %{checked: map_size(commands), diffs: diffs}
   end
 
-  defp bubble_diff(id, _c, nil), do: %{"id" => id, "why" => "bubble missing"}
-
-  defp bubble_diff(id, c, row) do
-    ok = @bubble[c["status"]]
-    if ok in [nil, []] or row["state"] in ok, do: nil, else: %{"id" => id, "why" => "bubble", "hub" => c["status"], "projection" => row["state"]}
+  defp bubble_diff(id, c, row, now_ms, now) do
+    old = legacy_state(c, now_ms)
+    new = Polianka.Bubble.status(row, now)
+    # read is delivered seen by the session, and the old page folded expired into failed
+    if old == new or {old, new} in [{:delivered, :read}, {:failed, :expired}] or (row == nil and old == :sending),
+      do: nil,
+      else: %{"id" => id, "why" => "bubble", "hub" => old, "projection" => new, "status" => c["status"], "how" => get_in(c, ["delivered", "how"])}
   end
 
   defp diff(id, _c, nil), do: %{"id" => id, "why" => "missing in projection"}
@@ -59,7 +87,7 @@ defmodule Polianka.Commands.Parity do
     open = Map.filter(st.commands, fn {_, c} -> c["status"] in ["ok", "error", "failed", "expired"] end)
     r = report(st.proj, open)
     if r.diffs != [], do: log(st.topic, r)
-    b = report(:bubble, st.proj, open)
+    b = report(:bubble, st.proj, st.commands)
     if b.diffs != [], do: log(st.topic, b)
     Stuck.note(st.topic, Stuck.summarize(st.proj))
     if map_size(st.commands) > map_size(open), do: arm()

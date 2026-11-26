@@ -64,4 +64,41 @@ defmodule Polianka.Commands.ShadowTest do
     assert r.checked == 1
     assert [%{"id" => "c1", "why" => "missing in projection"}] = r.diffs
   end
+
+  defp ev(type, p, sec), do: %{"id" => "p#{sec}#{type}", "topic" => "t1", "seq" => sec, "type" => type, "class" => "control", "origin" => "core", "ts" => "2026-11-25T00:00:0#{sec}Z", "payload" => p}
+  defp fold(evs), do: Enum.reduce(evs, Polianka.Projection.new(), &Polianka.Projection.apply(&2, &1))
+  @now_ms 1_764_000_000_000
+
+  test "bubble parity: the row and the old derivation from the hub command agree on every scenario" do
+    c = fn id, extra -> {id, Map.merge(%{"status" => "ok", "created_at" => "2025-11-24T15:19:00Z"}, extra)} end
+    created = fn id -> ev("command.created", %{"cmd_id" => id, "target" => "s1"}, 1) end
+    deliv = fn id, how -> ev("input.delivered", %{"node" => "s1", "cmd" => id, "how" => how}, 2) end
+
+    proj =
+      fold([
+        created.("a"), deliv.("a", "prompt"),
+        created.("b"), deliv.("b", "restarting"),
+        created.("c"), ev("command.result", %{"cmd_id" => "c", "state" => "failed"}, 2),
+        created.("d"), ev("command.expired", %{"cmd_id" => "d"}, 2),
+        created.("e"), deliv.("e", "queued"), deliv.("e", "injected")
+      ])
+
+    cmds =
+      Map.new([
+        c.("a", %{"delivered" => %{"how" => "prompt"}}),
+        c.("b", %{"delivered" => %{"how" => "restarting"}, "created_at" => DateTime.to_iso8601(DateTime.from_unix!(@now_ms, :millisecond))}),
+        c.("c", %{"status" => "failed"}),
+        c.("d", %{"status" => "expired"}),
+        c.("e", %{"delivered" => %{"how" => "injected"}})
+      ])
+
+    assert %{checked: 5, diffs: []} = Parity.report(:bubble, proj, cmds, @now_ms)
+  end
+
+  test "bubble parity lists a row that lags the hub command and a missing row" do
+    proj = fold([ev("command.created", %{"cmd_id" => "a", "target" => "s1"}, 1)])
+    cmds = %{"a" => %{"status" => "ok", "delivered" => %{"how" => "prompt"}}, "z" => %{"status" => "failed"}}
+    r = Parity.report(:bubble, proj, cmds, @now_ms)
+    assert [%{"id" => "a", "hub" => :delivered, "projection" => :sending}, %{"id" => "z", "projection" => :sending}] = Enum.sort_by(r.diffs, & &1["id"])
+  end
 end
