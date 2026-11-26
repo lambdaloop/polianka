@@ -158,4 +158,35 @@ defmodule Polianka.Session.DirectEventsTest do
     assert tool_ids(c) |> Enum.uniq() == tool_ids(c)
     FakeHarness.stop(h)
   end
+
+  # the edge link stays authoritative: a stand-in link stamps like EdgeLink.Core and appends
+  defp link(store, edge) do
+    receive do
+      {:"$gen_call", from, {:pub, sid, topic, ev}} ->
+        ev = Polianka.Events.Shadow.expected(ev, sid, edge)
+        {:ok, _} = EventStore.append(store, topic, [ev], 5_000)
+        GenServer.reply(from, {:ok, ev["id"]})
+      _ -> :ok
+    end
+
+    link(store, edge)
+  end
+
+  test "shadow mode: the link writes, the rows match what the direct path would write", %{id: id, store: store, topic: topic, h: h, opts: opts} = c do
+    :ok = Flags.set(:direct_events, topic, false, store)
+    :ok = Flags.set(:direct_events_shadow, topic, true, store)
+    name = :"shadow_link_#{id}"
+    Process.register(spawn_link(fn -> link(store, Daemon.edge_id()) end), name)
+    if is_nil(Process.whereis(Polianka.Events.Shadow)), do: start_supervised!({Polianka.Events.Shadow, out: Path.join(System.tmp_dir!(), "shadow-#{id}.jsonl"), tick: false})
+    {:ok, _} = Supervisor.start(Keyword.put(opts, :link, name))
+    wait(fn -> (try do Server.info(id).status rescue _ -> nil catch _, _ -> nil end) == :idle end)
+    for i <- 1..5, do: tool(h, i)
+    wait(fn -> length(tool_ids(c)) == 5 end)
+    assert tool_ids(c) == for(i <- 1..5, do: "c#{i}")
+    :ok = Polianka.Events.Shadow.settle()
+    out = :sys.get_state(Polianka.Events.Shadow).out
+    mine = out |> File.read!() |> String.split("\n", trim: true) |> Enum.map(&Jason.decode!/1) |> Enum.filter(&(&1["topic"] == topic))
+    assert [%{"expected" => n, "mismatches" => 0, "order_ok" => true}] = mine
+    assert n >= 5
+  end
 end
