@@ -40,7 +40,7 @@ defmodule Polianka.Upgrade.OldStatesTest do
 
   test "Topic.Server: old state reaches the current vsn without the retired fields" do
     {:ok, st} = Polianka.Topic.Server.code_change(0, state("topic_server_v0.term"), [])
-    assert st.vsn == 3 and st.seq == 3
+    assert st.vsn == 4 and st.seq == 3
     for k <- [:ts_host, :conn, :hello, :ext_offline], do: refute(Map.has_key?(st, k))
   end
 

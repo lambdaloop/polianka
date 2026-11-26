@@ -70,7 +70,7 @@ defmodule PoliankaWeb.ReportLive do
     if live?(socket) || not Enum.any?(List.wrap(evs), &report_event?/1), do: {:noreply, socket}, else: schedule_refresh(socket)
   end
 
-  # table-driven refresh (flag :ets_reads): any folded table can feed the report, presence-only events change none
+  # table-driven refresh (Folded.live?): any folded table can feed the report, presence-only events change none
   def handle_info({:folded, _seq, tables, keys}, socket) do
     if live?(socket) and PoliankaWeb.Folded.touches_keys?(tables, keys, @report_tables, report_scope(socket.assigns.nid)),
       do: schedule_refresh(socket),

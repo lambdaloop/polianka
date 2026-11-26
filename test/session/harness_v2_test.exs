@@ -1,0 +1,161 @@
+Code.require_file("support/fake_harness.exs", __DIR__)
+
+defmodule Polianka.Session.HarnessV2Test do
+  @moduledoc """
+  Step 19 delivery guarantees on the v2 harness path (client_msg_id, wake_ack, tool_progress),
+  against `FakeHarness` playing a daemon that grants the v2 caps.
+  """
+  use ExUnit.Case, async: false
+  alias Polianka.Jcode.Daemon
+  alias Polianka.Session.{Server, Supervisor}
+  alias Polianka.Test.FakeHarness
+
+  setup do
+    id = "hv-#{System.unique_integer([:positive])}"
+    base = Path.join(System.tmp_dir!(), "pe-hv-#{id}")
+    home = Path.join(base, "home")
+    run = Path.join(base, "run")
+    File.mkdir_p!(home)
+    File.mkdir_p!(run)
+    {:ok, h} = FakeHarness.start(Daemon.paths(run).api, v2: true)
+
+    on_exit(fn ->
+      Supervisor.stop(id)
+      if Process.alive?(h), do: FakeHarness.stop(h)
+      File.rm_rf(base)
+    end)
+
+    {:ok, id: id, h: h, opts: [id: id, home: home, run: run, cwd: base, policy: %{}]}
+  end
+
+  defp wait(f, ms \\ 10_000) do
+    deadline = System.monotonic_time(:millisecond) + ms
+    _ = Stream.repeatedly(fn -> f.() end) |> Enum.find(fn v -> v || (Process.sleep(20); System.monotonic_time(:millisecond) > deadline) end)
+    f.() || flunk("timed out")
+  end
+
+  defp status(id) do
+    Server.info(id).status
+  catch
+    _, _ -> nil
+  end
+
+  defp server_pid(id), do: GenServer.whereis(Server.via(id))
+  defp reqs(h, r), do: for(%{"req" => ^r} = f <- FakeHarness.frames(h), do: f)
+  defp ids(h, r), do: reqs(h, r) |> Enum.map(& &1["client_msg_id"])
+
+  defp boot(%{id: id, opts: opts}) do
+    {:ok, _} = Supervisor.start(opts)
+    wait(fn -> status(id) == :idle end)
+  end
+
+  defp kill_and_wait(id) do
+    pid = server_pid(id)
+    Process.exit(pid, :kill)
+    wait(fn -> server_pid(id) not in [nil, pid] and status(id) == :idle end)
+  end
+
+  test "restart between accepted and injected: the unacked input is resent by id and delivered once", %{id: id, h: h} = c do
+    boot(c)
+    FakeHarness.no_inject(h, true)
+    :ok = Server.send_message(id, "only once", cmd_id: "r1")
+    wait(fn -> ids(h, "send_message") == ["r1"] end)
+    FakeHarness.no_inject(h, false)
+    kill_and_wait(id)
+    wait(fn -> FakeHarness.injected(h) == ["r1"] end)
+    assert ids(h, "send_message") == ["r1", "r1"]
+    Process.sleep(200)
+    assert FakeHarness.injected(h) == ["r1"]
+  end
+
+  test "the same command resent after a core restart is a duplicate and delivered once", %{id: id, h: h} = c do
+    boot(c)
+    :ok = Server.send_message(id, "hello", cmd_id: "r2")
+    wait(fn -> FakeHarness.injected(h) == ["r2"] and status(id) == :idle end)
+    kill_and_wait(id)
+    _ = Server.send_message(id, "hello", cmd_id: "r2")
+    wait(fn -> ids(h, "send_message") |> Enum.count(&(&1 == "r2")) >= 2 end)
+    Process.sleep(200)
+    assert FakeHarness.injected(h) == ["r2"]
+  end
+
+  test "downgrade v2 to an old daemon keeps the pending command and sends it again", %{id: id, h: h} = c do
+    boot(c)
+    FakeHarness.no_inject(h, true)
+    :ok = Server.send_message(id, "pending", cmd_id: "d1")
+    wait(fn -> ids(h, "send_message") == ["d1"] end)
+    FakeHarness.no_inject(h, false)
+    FakeHarness.v2(h, false)
+    :ok = FakeHarness.drop_clients(h)
+    wait(fn -> length(reqs(h, "send_message")) == 2 end)
+    assert [%{"client_msg_id" => "d1"}, second] = reqs(h, "send_message")
+    refute Map.has_key?(second, "client_msg_id")
+    assert second["content"] =~ "pending"
+    wait(fn -> status(id) == :idle end)
+  end
+
+  test "a wake is acked after delivery and a repeated wake_requested never delivers twice", %{id: id, h: h} = c do
+    boot(c)
+    ev = %{"ev" => "wake_requested", "session_id" => "fake-1", "wake_id" => "w1", "notification" => "wake up", "reason" => "test"}
+    send(server_pid(id), {:jcode, nil, frame(ev)})
+    wait(fn -> reqs(h, "wake_ack") |> Enum.any?(&(&1["wake_id"] == "w1")) end)
+    assert FakeHarness.injected(h) == ["wake:w1"]
+    # the core dies and jcode repeats the wake it never saw acked
+    kill_and_wait(id)
+    send(server_pid(id), {:jcode, nil, frame(ev)})
+    wait(fn -> ids(h, "send_message") |> Enum.count(&(&1 == "wake:w1")) >= 2 end)
+    Process.sleep(200)
+    assert FakeHarness.injected(h) == ["wake:w1"]
+  end
+
+  test "a socket dropped mid turn leaves no gap and no duplicate rows", %{id: id, h: h} = c do
+    boot(c)
+    :ok = Server.subscribe(id)
+    :ok = Server.send_message(id, "hold on", cmd_id: "m1")
+    wait(fn -> status(id) == :working end)
+    pid = server_pid(id)
+    :ok = FakeHarness.drop_clients(h)
+    # socket loss restarts Conn and Server: subscribe again on the new process
+    wait(fn -> server_pid(id) not in [nil, pid] and status(id) == :working end)
+    :ok = Server.subscribe(id)
+    assert FakeHarness.release(h) == :ok
+    wait(fn -> status(id) == :idle end)
+    evs = drain(id, [])
+    ids = for %{"id" => i} <- evs, do: i
+    assert ids == Enum.uniq(ids)
+    assert Enum.count(evs, &(&1["ev"] == "turn_done")) == 1
+    assert Enum.count(evs, &(&1["ev"] == "user" and &1["text"] =~ "hold on")) <= 1
+    assert FakeHarness.injected(h) == ["m1"]
+  end
+
+  defp frame(m) do
+    {:ok, f} = Polianka.Boundary.JcodeFrame.parse(m)
+    f
+  end
+
+  defp drain(id, acc) do
+    receive do
+      {:session_event, ^id, ev} -> drain(id, [ev | acc])
+    after
+      200 -> Enum.reverse(acc)
+    end
+  end
+
+  test "a parked tool task sends tool_progress while it runs and its result still arrives", %{id: id, h: h, opts: opts} do
+    Application.put_env(:polianka, :tool_progress_ms, 50)
+    Application.put_env(:polianka, :tool_deadline_ms, 200)
+    on_exit(fn ->
+      Application.delete_env(:polianka, :tool_progress_ms)
+      Application.delete_env(:polianka, :tool_deadline_ms)
+    end)
+    # scaled 1:1000 from five minutes of tool with a beat every 60 s
+    ctx = %{session_id: id, topic: "t1", cwd: "/w", outbox: fn _ -> Process.sleep(320); :ok end}
+    {:ok, _} = Supervisor.start(opts ++ [tool_ctx: ctx, role: "worker"])
+    wait(fn -> status(id) == :idle end)
+    send(server_pid(id), {:jcode, nil, frame(%{"ev" => "tool_call", "call_id" => "p1", "name" => "hub_post", "input" => %{"takeaway" => "x"}})})
+    r = wait(fn -> Enum.find(reqs(h, "tool_result"), &(&1["call_id"] == "p1")) end)
+    refute r["error"]
+    beats = reqs(h, "tool_progress") |> Enum.filter(&(&1["call_id"] == "p1"))
+    assert length(beats) >= 4
+  end
+end

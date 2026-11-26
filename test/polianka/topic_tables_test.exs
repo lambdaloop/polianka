@@ -18,31 +18,29 @@ defmodule Polianka.Topic.TablesTest do
     |> Enum.map(fn {{t, e}, i} -> e |> Map.put("topic", t) |> Map.put("seq", i) |> Map.put("rowid", i) end)
   end
 
-  defp tables_equal_map(topic, proj) do
+  # every table of the store-backed fold equals the plain map fold
+  defp tables_equal_map(topic, map_proj) do
     for t <- Projection.tables() do
-      assert TableSync.parity(topic, proj, t) in [:ok, :skip], "table #{t} differs after the fold"
+      assert {:ok, rows} = Tables.rows(topic, t)
+      assert rows == Projection.rows(map_proj, t), "table #{t} differs after the fold"
     end
   end
 
-  # every event of the synthetic streams: tables written from the change list equal the projection map
-  test "write-through tables equal the projection after every event", %{topic: topic} do
+  # every event of the synthetic streams: the store-backed fold (reducers on the overlay, committed to ETS per event)
+  # equals the plain map projection
+  test "store-backed fold equals the map projection after every event", %{topic: topic} do
     for stream <- [:small, {:big, 60}], tp <- [Parity.topic_a(), Parity.topic_b()] do
-      Tables.drop(topic)
       events = stream |> Parity.events() |> numbered(tp)
+      store = Projection.new_store(Tables.reset(topic))
+      Tables.ready(topic, 0)
 
-      Enum.reduce(events, Projection.new(), fn ev, proj ->
-        {proj, changes} = Changes.apply_with_changes(proj, ev)
-
-        if Tables.ready?(topic) do
-          rows = for {t, k, op} <- changes, do: {t, k, if(op == :put, do: {:put, proj |> Projection.Db.get(t, k) |> Map.delete("_rowid")}, else: :delete)}
-          Tables.write(topic, rows, ev["seq"])
-        else
-          Tables.rebuild(topic, Changes.snapshot(proj), ev["seq"])
-        end
-
-        tables_equal_map(topic, proj)
+      Enum.reduce(events, {store, Projection.new()}, fn ev, {sp, mp} ->
+        sp = TableSync.fold(%{topic: topic, proj_mod: Projection, proj: sp, seq: ev["seq"]}, ev)
+        mp = Projection.apply(mp, ev)
+        tables_equal_map(topic, mp)
         assert Tables.seq(topic) == ev["seq"]
-        proj
+        assert sp.tables.ov == %{}
+        {sp, mp}
       end)
     end
   end
