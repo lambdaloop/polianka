@@ -23,6 +23,8 @@ defmodule Polianka.Upgrade.CodeChangeTest do
 
   # Previous-state examples where the generic "same map with an older vsn" is not what the module reads.
   @old_state %{
+    # v1: plain map with the keys of the v2 State struct
+    Polianka.Persist.Db => %{db: nil, pending: %{}, timer: nil, tables: MapSet.new()},
     # v1: plain maps with the keys of the v2 State structs
     Polianka.Topic.Cell.Idle => %{topic: "t", cell: nil, last: nil, idle_ms: 0},
     Polianka.ReadTiming => %{file: "f", samples: %{}, flush_ms: 1000, hid: {Polianka.ReadTiming, :x}},

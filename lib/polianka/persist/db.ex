@@ -13,8 +13,16 @@ defmodule Polianka.Persist.Db do
   alias Exqlite.Sqlite3
   alias Polianka.EventStore.Sql
 
-  @vsn 1
+  @vsn 2
   @flush_ms 200
+
+  # vsn 2: struct (vsn 1 was a plain map with the same fields)
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:db]
+    defstruct [:db, pending: %{}, timer: nil, tables: MapSet.new()]
+  end
+
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
   @doc "Supervisor child list: the store under `<data_dir>/edge_state.db`, none when no data dir is configured (tests)."
@@ -60,7 +68,7 @@ defmodule Polianka.Persist.Db do
     File.mkdir_p!(Path.dirname(path))
     {:ok, db} = Sqlite3.open(path)
     Enum.each(["PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA locking_mode=EXCLUSIVE"], &Sql.exec!(db, &1))
-    {:ok, %{db: db, pending: %{}, timer: nil, tables: MapSet.new()}}
+    {:ok, %State{db: db}}
   end
 
   @impl true
@@ -110,7 +118,10 @@ defmodule Polianka.Persist.Db do
   def handle_info(_, st), do: {:noreply, st}
 
   @impl true
-  def code_change(_old_vsn, st, _extra), do: {:ok, st}
+  def code_change(_old_vsn, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
 
   @impl true
   def terminate(_reason, st) do
