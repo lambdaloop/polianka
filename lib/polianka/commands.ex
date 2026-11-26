@@ -24,6 +24,17 @@ defmodule Polianka.Commands do
       loop(reader(topic, id, opts[:status]), id, System.monotonic_time(:millisecond) + timeout, opts[:status] != nil)
     after
       if pubsub?, do: Phoenix.PubSub.unsubscribe(Polianka.PubSub, "cmd:" <> id)
+      flush(id)
+    end
+  end
+
+  # a result that landed after the read but before the unsubscribe is still in the mailbox: the caller never asked
+  # for it (it is not a message of the caller's own), so it must not leak into whatever the caller receives next
+  defp flush(id) do
+    receive do
+      {:command_result, ^id, _} -> flush(id)
+    after
+      0 -> :ok
     end
   end
 

@@ -19,6 +19,18 @@ defmodule Polianka.Commands.AwaitTest do
     assert {:ok, %{"status" => "ok"}} = Polianka.Commands.await("no-such-topic", id, 2_000)
   end
 
+  test "a result that lands while the command is read leaves no stray message behind" do
+    id = "topic:c-" <> Integer.to_string(System.unique_integer([:positive]))
+
+    status = fn id ->
+      Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> id, {:command_result, id, %{"status" => "applied"}})
+      %{"status" => "applied"}
+    end
+
+    assert {:ok, %{"status" => "applied"}} = Polianka.Commands.await(nil, id, 1_000, status: status)
+    refute_received {:command_result, _, _}
+  end
+
   test "await times out without a result" do
     assert {:error, :timeout} = Polianka.Commands.await("no-such-topic", "c-none", 20)
   end
