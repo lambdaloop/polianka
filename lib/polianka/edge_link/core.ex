@@ -211,7 +211,13 @@ defmodule Polianka.EdgeLink.Core do
 
   # ---------------------------------------------------------------- server
 
-  @vsn 2
+  @vsn 3
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:store, :blob_opts]
+    defstruct [:store, :blob_opts, :policy, :retry_ms, vsn: 3, seqs: %{}, conns: %{}, status: %{}, blobs: %{}, edge_info: %{}, cmds: %{}, cmd_loaded: []]
+  end
 
   @impl true
   def init(opts) do
@@ -219,8 +225,7 @@ defmodule Polianka.EdgeLink.Core do
     bopts = Keyword.merge([store: store], Keyword.get(opts, :blob_opts, []))
     # policy nil = not loaded yet: never default it to %{} on a store error (review B2), and do
     # not block init on a store that is still :starting (lock_wait up to 120 s).
-    st = %{vsn: @vsn, store: store, seqs: %{}, conns: %{}, status: %{}, policy: nil, retry_ms: Polianka.Config.get(:edge_link_retry_ms),
-          blobs: %{}, blob_opts: bopts, edge_info: %{}, cmds: %{}, cmd_loaded: []}
+    st = %State{store: store, blob_opts: bopts, retry_ms: Polianka.Config.get(:edge_link_retry_ms)}
     {:ok, open_mirror(st), {:continue, :load}}
   end
 
@@ -228,10 +233,12 @@ defmodule Polianka.EdgeLink.Core do
   def handle_continue(:load, st), do: {:noreply, load_policy(st)}
 
   @impl true
-  def code_change(_old, st, _extra) when is_map(st),
-    do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:retry_ms, Polianka.Config.get(:edge_link_retry_ms)) |> Map.put_new(:blobs, %{})
-              |> Map.put_new(:blob_opts, store: st.store) |> Map.put_new(:edge_info, %{})
-              |> Map.put_new(:cmds, %{}) |> Map.put_new(:cmd_loaded, []) |> open_mirror()}
+  def code_change(_old, %State{} = st, _extra), do: {:ok, open_mirror(%{st | vsn: @vsn})}
+
+  def code_change(_old, %{} = st, _extra) do
+    old = st |> Map.put(:vsn, @vsn) |> Map.put_new(:retry_ms, Polianka.Config.get(:edge_link_retry_ms)) |> Map.put_new(:blob_opts, store: st.store)
+    {:ok, State |> struct(old) |> open_mirror()}
+  end
 
   @impl true
   def handle_call({:register, edge, pid}, f, st), do: handle_call({:register, edge, pid, %{}}, f, st)
