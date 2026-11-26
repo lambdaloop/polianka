@@ -17,8 +17,13 @@ defmodule Polianka.Commands.Shadow do
     }
 
   @doc "Fold one command event into a commands map (`id => command`); other events leave it as is."
-  def fold(cmds, %{"type" => "command.created", "payload" => %{"cmd" => %{"id" => id} = c}}),
-    do: Map.put_new(cmds, id, c)
+  def fold(cmds, %{"type" => "command.created", "payload" => %{"cmd" => %{"id" => id} = c}}) do
+    case cmds do
+      # a retry re-records the same command with a higher attempt: it starts over, the old outcome is gone
+      %{^id => old} -> if attempt(c) > attempt(old), do: Map.put(cmds, id, c), else: cmds
+      _ -> Map.put(cmds, id, c)
+    end
+  end
 
   def fold(cmds, %{"type" => "command.result", "payload" => %{"cmd_id" => id, "result" => r}}) when is_map(r) do
     case cmds do
@@ -28,6 +33,10 @@ defmodule Polianka.Commands.Shadow do
   end
 
   def fold(cmds, _), do: cmds
+
+  @doc "Which try of the command this is: 1 for the first send, one more for every retry of the same id."
+  def attempt(%{"attempt" => n}) when is_integer(n), do: n
+  def attempt(_), do: 1
 
   def result(%{"status" => status} = done) do
     state = Map.get(%{"ok" => "done", "expired" => "expired", "dead" => "dead"}, status, "failed")

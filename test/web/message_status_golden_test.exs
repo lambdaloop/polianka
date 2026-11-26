@@ -59,11 +59,11 @@ defmodule PoliankaWeb.MessageStatusGoldenTest do
           {:ok, "c1"}
         )
 
-    def resend_command(cid, opts),
+    def retry_command(cid, opts),
       do:
         (
-          send(:persistent_term.get(:msg_golden_pid), {:act, :resend_command, cid, opts})
-          {:ok, "c9"}
+          send(:persistent_term.get(:msg_golden_pid), {:act, :retry_command, cid, opts})
+          {:ok, cid}
         )
 
     def abort(_), do: {:ok, "c2"}
@@ -192,7 +192,7 @@ defmodule PoliankaWeb.MessageStatusGoldenTest do
       send(lv.pid, {:pend_check, unquote(nid), "k1"})
       assert has_element?(lv, "#e-pend-k1.pend-failed .pend-acts", "Resend")
       lv |> element("#e-pend-k1 .pend-acts button", "Resend") |> render_click()
-      assert_receive {:act, :resend_command, "c1", _}
+      assert_receive {:act, :retry_command, "c1", _}
       assert has_element?(lv, "#e-pend-k1.pend-sending")
       refute has_element?(lv, "#e-pend-k1.pend-failed")
     end

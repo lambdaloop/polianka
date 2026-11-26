@@ -8,7 +8,7 @@ defmodule PoliankaWeb.HubuiCmdqTest do
   end
 
   defmodule FakeActions do
-    def resend_command(cid, opts) do
+    def retry_command(cid, opts) do
       send(Application.get_env(:polianka, :hubui_test_pid), {:resend, cid, opts})
       {:ok, %{"id" => "c2"}}
     end

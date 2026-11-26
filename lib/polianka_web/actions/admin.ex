@@ -210,6 +210,18 @@ defmodule PoliankaWeb.Actions.Admin do
     end
   end
 
+  @doc """
+  Send a failed, dead or expired command again under the same id (the Resend of a message bubble). Unlike
+  `resend_command/2` it makes no new command, so the bubble and the log stay one message. Needs `topic:`.
+  """
+  @spec retry_command(String.t(), keyword) :: PoliankaWeb.Actions.cmd_result()
+  def retry_command(cid, opts \\ []) do
+    with {:ok, tid} <- Cmd.need_topic(opts),
+         {:ok, %{"id" => id}} <- Cmd.safe(fn -> Topic.retry_command(tid, cid, Read.timeout(opts)) end) |> found() do
+      {:ok, id}
+    end
+  end
+
   @doc false
   def replay_actor(a) when is_binary(a) and a != "", do: a
   def replay_actor(_), do: "agent"

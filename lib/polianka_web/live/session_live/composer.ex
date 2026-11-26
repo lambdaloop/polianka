@@ -64,7 +64,7 @@ defmodule PoliankaWeb.SessionLive.Composer do
   defp cmd_resend(cid, socket) do
     case Enum.find(socket.assigns[:cmds] || [], &(&1["id"] == cid)) do
       %{"topic" => tid} ->
-        case Data.act(:resend_command, [cid, [topic: tid]]) do
+        case Data.act(:retry_command, [cid, [topic: tid]]) do
           {:ok, _} -> socket |> assign(send_error: nil) |> Pending.load_cmds()
           _ -> Pending.err(socket, "Couldn't resend the command, try again.")
         end

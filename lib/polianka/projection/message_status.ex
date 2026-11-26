@@ -54,7 +54,28 @@ defmodule Polianka.Projection.MessageStatus do
 
   def command_created(st, ev) do
     p = ev["payload"]
+    attempt = Polianka.Commands.Shadow.attempt(p["cmd"] || %{})
+    st = if attempt > 1, do: retried(st, cid(p), attempt), else: st
     touch(st, ev, cid(p), {"sending", nil, 0}, p)
+  end
+
+  # the one ordered step in an otherwise order-free reducer: a retry of the same id (attempt > 1) puts a failed
+  # or expired bubble back to sending, so the new attempt's events can move it forward again
+  defp retried(st, id, attempt) do
+    case Db.get(st, @table, id) do
+      %{"state" => s} when s in ["failed", "expired"] ->
+        Db.update(st, @table, id, %{
+          "state" => "sending",
+          "rank" => 0,
+          "reason" => nil,
+          "delivered_at" => nil,
+          "read_at" => nil,
+          "attempts" => attempt
+        })
+
+      _ ->
+        st
+    end
   end
 
   def command_result(st, ev) do

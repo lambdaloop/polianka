@@ -150,6 +150,7 @@ defmodule Polianka.Topic.Server do
   def handle_call({:get_command, id}, _from, st), do: CommandLog.get(st, id)
   def handle_call({:await_command, id, timeout}, from, st), do: CommandLog.await(st, id, timeout, from)
   def handle_call({:command, attrs}, _from, st), do: CommandLog.command(st, attrs)
+  def handle_call({:retry_command, id}, _from, st), do: CommandLog.retry(st, id)
 
   # ---- ext queries (hub query.py, core §7.7): the subset a root needs to run a topic
 
