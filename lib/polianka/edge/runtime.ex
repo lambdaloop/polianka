@@ -612,14 +612,6 @@ defmodule Polianka.Edge.Runtime do
     end
   end
 
-  defp do_cast({:harness_cursor, sid, seq, epoch}, st) do
-    case st.sessions[sid] do
-      %{"last_seq" => ^seq, "daemon_epoch" => ^epoch} -> {:noreply, st}
-      %{} -> {:noreply, update(st, sid, %{"last_seq" => seq, "daemon_epoch" => epoch})}
-      _ -> {:noreply, st}
-    end
-  end
-
   defp do_cast(msg, st), do: do_cast_2(msg, st)
 
   # C29 (TS studiort.ts end): the studio turn's record + changed-files chip
@@ -689,7 +681,7 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp do_cast_3({:view_done, topic}, st), do: {:noreply, %{st | view_busy: MapSet.delete(st.view_busy, topic)}}
-
+  defp do_cast_3({:harness_cursor, sid, seq, epoch}, st), do: {:noreply, if(st.sessions[sid], do: update(st, sid, %{"last_seq" => seq, "daemon_epoch" => epoch}), else: st)}
   defp do_cast_3(_m, st), do: {:noreply, st}
 
   defp host_wake(st, owner, text) do
@@ -1606,12 +1598,6 @@ defmodule Polianka.Edge.Runtime do
   end
 
   defp studio?(s), do: (s["mode"] || get_in(s, ["spawn", "mode"])) == "studio"
-
-  @doc "Session.Server's harness cursor (v2 `event_seq` and `daemon_epoch`) kept in the session row."
-  def harness_cursor(server \\ __MODULE__, sid, seq, epoch) do
-    if GenServer.whereis(server), do: GenServer.cast(server, {:harness_cursor, sid, seq, epoch})
-    :ok
-  end
 
   @doc "Turn-start signal from Session.Server (C17): records `first_turn_at` once."
   def turn_started(server \\ __MODULE__, sid) do

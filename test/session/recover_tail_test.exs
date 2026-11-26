@@ -37,7 +37,7 @@ defmodule Polianka.Session.RecoverTailTest do
     state = %{"id" => id, "jsid" => "fake-1", "inflight" => [%{"text" => "first ask"}, %{"text" => "second ask"}]}
     File.write!(Path.join(home, "polianka-session.#{id}.json"), JSON.encode!(state))
     {:ok, _} = Supervisor.start(id: id, home: home, run: run, cwd: base, policy: %{})
-    wait(fn -> length(reqs(h, "send_message")) >= 1 end)
+    wait(fn -> reqs(h, "send_message") != [] end)
     wait(fn -> Server.info(id).status == :idle and length(reqs(h, "send_message")) == 2 end)
     assert reqs(h, "peek_session") == [] and reqs(h, "get_history") == []
     assert (for %{"content" => c} <- reqs(h, "send_message"), do: c) |> Enum.map(&String.replace(&1, ~r/^\[Lili · [^\]]*\]\n/, "")) == ["first ask", "second ask"]

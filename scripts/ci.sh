@@ -30,7 +30,7 @@ mix safety --warnings-as-errors
 # Skipped unless JCODE_BIN names the binary (the flag :harness_v2 on, POLIANKA_JCODE_BIN pinned).
 if [ -n "${JCODE_BIN:-}" ]; then
   echo "== harness v2 contracts C1-C9 against $JCODE_BIN"
-  POLIANKA_JCODE_BIN="$JCODE_BIN" mix test test/contract/delivery_test.exs test/jcode/harness_hello_test.exs test/jcode/harness_acks_test.exs --warnings-as-errors
+  POLIANKA_JCODE_BIN="$JCODE_BIN" mix test test/contract/delivery_test.exs test/jcode/harness_hello_test.exs test/jcode/harness_acks_test.exs test/jcode/real_daemon_test.exs --warnings-as-errors
 else
   echo "== harness v2 contracts against JCODE_BIN: skipped (JCODE_BIN unset)"
 fi

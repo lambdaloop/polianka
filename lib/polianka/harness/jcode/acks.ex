@@ -14,6 +14,9 @@ defmodule Polianka.Harness.Jcode.Acks do
   """
 
   @doc "True when the connection runs the v2 delivery branch (`d` is the session state map)."
+  alias Polianka.Harness.Jcode.Hello
+  alias Polianka.Jcode.Conn
+
   def v2?(d), do: Map.get(d, :harness_branch) == :v2
 
   @doc "Add `client_msg_id` (the command id) to a send_message / soft_interrupt request on the v2 branch."
@@ -82,8 +85,13 @@ defmodule Polianka.Harness.Jcode.Acks do
 
   @doc "Mirror the cursor (`last_seq`, `daemon_epoch`) into the session row on the edge runtime."
   def cursor(d) do
-    if v2?(d) and Map.has_key?(d, :jcode_seq), do: Polianka.Edge.Runtime.harness_cursor(d.id, Map.get(d, :jcode_seq), Map.get(d, :daemon_epoch))
+    if v2?(d) and Map.has_key?(d, :jcode_seq), do: cast_cursor(d)
     :ok
+  end
+
+  defp cast_cursor(d) do
+    if GenServer.whereis(Polianka.Edge.Runtime),
+      do: GenServer.cast(Polianka.Edge.Runtime, {:harness_cursor, d.id, d.jcode_seq, Map.get(d, :daemon_epoch)})
   end
 
   @doc "True when per-tool timeouts were granted (a parked tool may outlive the legacy 100 s backstop)."
@@ -91,18 +99,22 @@ defmodule Polianka.Harness.Jcode.Acks do
 
   @doc "Backstop for a parked tool task: the tools table `timeout_ms` (minus 5 s) once granted, else `default`."
   def deadline_ms(d, name, default),
-    do: if(tool_timeouts?(d), do: max(default, Polianka.Harness.Jcode.Hello.tool_timeout_ms(name) - 5_000), else: default)
+    do: if(tool_timeouts?(d), do: max(default, Hello.tool_timeout_ms(name) - 5_000), else: default)
 
   @doc "Start the `tool_progress` heartbeat of a parked tool task (no-op without granted `tool_timeouts`)."
   def arm_progress(d, ref) do
-    if tool_timeouts?(d), do: Process.send_after(self(), {:tool_progress, ref}, Application.get_env(:polianka, :tool_progress_ms, 60_000))
+    every = Polianka.Config.get(:tool_progress_ms)
+    if tool_timeouts?(d), do: Process.send_after(self(), {:tool_deadline, :progress, ref, nil}, every)
     :ok
   end
 
   @doc "One `tool_progress` beat for the parked call `cid`, then the next one is armed."
-  def progress(d, ref, cid) do
-    Polianka.Jcode.Conn.cast(d.conn, %{req: "tool_progress", session_id: d.jsid, call_id: cid, note: "running"})
-    arm_progress(d, ref)
+  def progress(d, ref) do
+    if cid = Map.get(d, :tool_tasks, %{})[ref] do
+      Conn.cast(d.conn, %{req: "tool_progress", session_id: d.jsid, call_id: cid, note: "running"})
+      arm_progress(d, ref)
+    end
+    :ok
   end
 
   @doc "Frames that only prove liveness (`tool_progress`) and are not fanned out."
@@ -139,7 +151,7 @@ defmodule Polianka.Harness.Jcode.Acks do
 
   @doc "Send the `wake_ack` (if the frame delivered a wake command) on the session's connection."
   def wake_ack(d, f) do
-    if frame = wake_frame(d, f), do: Polianka.Jcode.Conn.cast(d.conn, frame)
+    if frame = wake_frame(d, f), do: Conn.cast(d.conn, frame)
     :ok
   end
 end

@@ -165,7 +165,6 @@ defmodule Polianka.Jcode.Daemon do
 
   defp now, do: System.monotonic_time(:millisecond)
 
-  @ping_ms 10_000
   defp ensure_locked(opts), do: probe_once(opts, activity(opts[:run]))
 
   # H6: one socket probe (is a daemon there at all) and, with `ping: true`, one ready + ping with a deadline
@@ -186,64 +185,25 @@ defmodule Polianka.Jcode.Daemon do
             with {:ok, _} <- (opts[:launch_fun] || &launch/1).(opts), do: {:ok, :respec}
         end
       :down -> launch(opts)
-      :unknown ->
-        cond do
-          not bridge_running?(run) -> launch(opts)
-          activity(run) != act0 -> {:error, :daemon_unresponsive}
-          true ->
-            # the probe (or ping) went unanswered for its whole deadline and nothing moved
-            case stop_pid_bridge(run, opts) do
-              [] -> {:error, :daemon_unresponsive}
-              _ -> launch(opts)
-            end
-        end
+      :unknown -> unanswered(opts, act0)
+    end
+  end
+
+  # the probe (or ping) went unanswered for its whole deadline: replace the bridge only if nothing moved
+  defp unanswered(opts, act0) do
+    run = opts[:run]
+    cond do
+      not bridge_running?(run) -> launch(opts)
+      activity(run) != act0 -> {:error, :daemon_unresponsive}
+      stop_pid_bridge(run, opts) == [] -> {:error, :daemon_unresponsive}
+      true -> launch(opts)
     end
   end
 
   defp pinged(:up, opts) do
-    if opts[:ping] == true, do: ping(opts[:run], opts[:ping_ms] || @ping_ms), else: :up
+    if opts[:ping] == true, do: Polianka.Jcode.Ping.run(opts[:run], opts[:ping_ms] || 10_000), else: :up
   end
   defp pinged(other, _opts), do: other
-
-  @doc """
-  H6 liveness: hello asking for `ready`, then one `ping` answered by `pong`, all within `ms`.
-  `:up`, `:down` (no socket / refused) or `:unknown` (no answer in time, never a reason to kill on its own).
-  """
-  def ping(run, ms \\ @ping_ms) do
-    case :gen_tcp.connect({:local, paths(run).api}, 0, [:binary, active: false, packet: :line, buffer: 1_048_576], ms) do
-      {:ok, s} ->
-        res = ping_exchange(s, now() + ms)
-        :gen_tcp.close(s)
-        res
-      {:error, e} when e in [:enoent, :econnrefused] -> :down
-      {:error, _} -> :unknown
-    end
-  end
-
-  defp ping_exchange(s, deadline) do
-    hello = %{v: 1, id: 1, req: "hello", min_version: 1, max_version: 1, client: "polianka-elixir/probe", caps_wanted: ["ready"]}
-    with :ok <- :gen_tcp.send(s, JSON.encode!(hello) <> "\n"),
-         :ok <- await(s, deadline, 1),
-         :ok <- :gen_tcp.send(s, JSON.encode!(%{v: 1, id: 2, req: "ping"}) <> "\n"),
-         :ok <- await(s, deadline, 2) do
-      :up
-    else
-      _ -> :unknown
-    end
-  end
-
-  # read lines until the reply to request `id` (ready and other events pass)
-  defp await(s, deadline, id) do
-    case :gen_tcp.recv(s, 0, max(deadline - now(), 0)) do
-      {:ok, line} ->
-        case JSON.decode(line) do
-          {:ok, %{"reply_to" => ^id, "ev" => ev}} when ev in ["hello_ok", "pong"] -> :ok
-          {:ok, %{"reply_to" => ^id}} -> :error
-          _ -> await(s, deadline, id)
-        end
-      _ -> :error
-    end
-  end
 
   # size and mtime of the log and the API socket: a daemon that writes or
   # touches either during the window is busy, not hung
