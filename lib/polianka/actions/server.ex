@@ -129,15 +129,9 @@ defmodule Polianka.Actions.Server do
     # the previous incarnation's writer may still be writing this file: read only after it is done
     _ = Latest.settle(st.file)
 
-    case File.read(st.file) do
-      {:ok, txt} ->
-        case JSON.decode(txt) do
-          {:ok, j} when is_map(j) ->
-            %{st | runs: j["runs"] || [], queued: j["queued"] || [], cards: j["cards"] || %{}, grant_uses: j["grant_uses"] || %{}, keys: j["keys"] || []}
-
-          _ ->
-            st
-        end
+    case Polianka.Persist.get(:actions_state, st.file) do
+      j when map_size(j) > 0 ->
+        %{st | runs: j["runs"] || [], queued: j["queued"] || [], cards: j["cards"] || %{}, grant_uses: j["grant_uses"] || %{}, keys: j["keys"] || []}
 
       _ ->
         st
@@ -147,7 +141,7 @@ defmodule Polianka.Actions.Server do
   # queued to the state writer: the fsync and rename run off this process, a burst of saves is one write
   defp save(st) do
     body = %{"runs" => Enum.take(st.runs, -@keep_runs), "queued" => st.queued, "cards" => st.cards, "grant_uses" => st.grant_uses, "keys" => Enum.take(st.keys, -@keep_keys)}
-    w = Map.get(st, :wr) || Latest.new(st.file, :actions)
+    w = Map.get(st, :wr) || Latest.new(st.file, :actions, :actions_state)
     Map.put(st, :wr, Latest.put(w, JSON.encode!(body)))
   end
 

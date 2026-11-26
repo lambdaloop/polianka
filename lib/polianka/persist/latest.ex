@@ -18,17 +18,17 @@ defmodule Polianka.Persist.Latest do
   alias Polianka.Persist.Latest.Index
 
   @enforce_keys [:pid, :file]
-  defstruct [:pid, :file, :label]
+  defstruct [:pid, :file, :label, :kind]
 
   @type t :: %__MODULE__{pid: pid(), file: Path.t(), label: term()}
 
   @doc "Start the writer for `file`, on behalf of the calling process (the owner)."
-  @spec new(Path.t(), term()) :: t()
-  def new(file, label \\ nil) do
+  @spec new(Path.t(), term(), atom() | nil) :: t()
+  def new(file, label \\ nil, kind \\ nil) do
     owner = self()
-    pid = spawn(fn -> loop(file, label, Process.monitor(owner)) end)
+    pid = spawn(fn -> loop(file, label, kind, Process.monitor(owner)) end)
     Index.put(file, pid, owner)
-    %__MODULE__{pid: pid, file: file, label: label}
+    %__MODULE__{pid: pid, file: file, label: label, kind: kind}
   end
 
   @doc """
@@ -90,15 +90,15 @@ defmodule Polianka.Persist.Latest do
   end
 
   # messages are handled in order: a flush reply means every earlier save has been written
-  defp loop(file, label, owner_ref) do
+  defp loop(file, label, kind, owner_ref) do
     receive do
       {:put, bytes} ->
-        write(file, label, newest(bytes))
-        loop(file, label, owner_ref)
+        write(file, label, kind, newest(bytes))
+        loop(file, label, kind, owner_ref)
 
       {:flush, from, tag} ->
         send(from, {tag, :ok})
-        loop(file, label, owner_ref)
+        loop(file, label, kind, owner_ref)
 
       {:DOWN, ^owner_ref, :process, _, _} ->
         :ok
@@ -114,9 +114,12 @@ defmodule Polianka.Persist.Latest do
     end
   end
 
-  defp write(file, label, bytes) do
+  defp write(file, label, kind, bytes) do
     case Fsync.write_atomic(file, bytes) do
-      :ok -> :ok
+      :ok ->
+        if kind && Polianka.Persist.db?(kind), do: Polianka.Persist.put_db_async(kind, file, bytes)
+        :ok
+
       e -> Logger.error("state save failed #{inspect(label)}: #{inspect(e)}")
     end
   rescue

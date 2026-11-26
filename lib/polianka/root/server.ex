@@ -136,7 +136,7 @@ defmodule Polianka.Root.Server do
     File.mkdir_p!(dir)
     # a previous incarnation's writer may still be writing root.json (it outlives a killed owner)
     _ = Latest.settle(Path.join(dir, "root.json"))
-    saved = load(Path.join(dir, "root.json"))
+    saved = Polianka.Persist.get(:root_state, Path.join(dir, "root.json"))
 
     q = MgrCmd.load_queue(opts, saved, @group_wait_ms)
 
@@ -160,7 +160,7 @@ defmodule Polianka.Root.Server do
       topic: Keyword.fetch!(opts, :topic),
       root_sid: opts[:root_sid] || saved["root_sid"],
       file: Path.join(dir, "root.json"),
-      wr: Latest.new(Path.join(dir, "root.json"), Keyword.fetch!(opts, :topic)),
+      wr: Latest.new(Path.join(dir, "root.json"), Keyword.fetch!(opts, :topic), :root_state),
       q: q,
       wakes: saved["wakes"] || [],
       obl: Map.merge(%{"waits" => %{}, "needs" => %{}, "msgs" => [], "nudged" => %{}}, saved["obligations"] || %{}),
@@ -844,12 +844,8 @@ defmodule Polianka.Root.Server do
     }
 
     # encode here (cheap), write off the call path: a newer save replaces a pending one
-    w = st.wr || Latest.new(st.file, st.topic)
+    w = st.wr || Latest.new(st.file, st.topic, :root_state)
     %{st | wr: Latest.put(w, JSON.encode!(data))}
-  end
-
-  defp load(file) do
-    with {:ok, b} <- File.read(file), {:ok, m} when is_map(m) <- JSON.decode(b), do: m, else: (_ -> %{})
   end
 
   defp ready?(st), do: (f = st.o[:ready]) == nil or safe(f) == true
