@@ -148,7 +148,7 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
   test "S6: a command left 'started' by a crash reports unknown and is not re-applied", ctx do
     ctx = web(ctx)
     db = EdgeStore.open(Path.join(ctx.dir, "edge.db"))
-    EdgeStore.kv_put(db, "cmd:k1", %{"status" => "started", "at" => 1})
+    EdgeStore.applied_put(db, "k1", %{"status" => "started", "at" => 1})
     EdgeStore.close(db)
     me = self()
     c = client(ctx, command_handler: fn cmd -> send(me, {:applied, cmd}); "ok" end)
@@ -163,7 +163,7 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
     until(fn -> Core.command_status("k2", ctx.core)["status"] == "applied" end)
     GenServer.stop(c)
     db = EdgeStore.open(Path.join(ctx.dir, "edge.db"))
-    assert %{"status" => "applied"} = EdgeStore.kv_get(db, "cmd:k2")
+    assert %{"status" => "applied"} = EdgeStore.applied_get(db, "k2")
     EdgeStore.close(db)
   end
 
@@ -181,7 +181,7 @@ defmodule Polianka.EdgeLinkReviewFixesTest do
     Process.exit(pid, :kill)
     assert_receive {:DOWN, ^ref, _, _, _}
     d = EdgeStore.open(path)
-    assert %{"status" => "started"} = EdgeStore.kv_get(d, "cmd:k9")
+    assert %{"status" => "started"} = EdgeStore.applied_get(d, "k9")
     EdgeStore.close(d)
   end
 

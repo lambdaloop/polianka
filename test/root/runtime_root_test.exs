@@ -95,6 +95,7 @@ defmodule Polianka.Root.RuntimeRootTest do
     File.mkdir_p!(home)
     Runtime.handle(c.rt, %{"op" => "spawn", "session" => "m9", "topic" => "tp", "role" => "manager", "home" => home,
                            "cwd" => tmp, "slug" => "pt"})
+    Polianka.TestWait.until(fn -> is_pid(Runtime.root(c.rt, "tp")) end)
     root = Runtime.root(c.rt, "tp")
     assert is_pid(root)
     assert (:sys.get_state(root)).o[:pi_sync] == nil

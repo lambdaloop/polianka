@@ -10,15 +10,13 @@ defmodule Polianka.Session.CallKeyTest do
     %{run: run}
   end
 
-  test "a call id repeated by a fresh daemon gets a new idempotency key", %{run: run} do
-    d = %{jsid: "session_x", id: "s_1", run: run}
-    File.write!(Daemon.paths(run).pid, "111 5000")
+  test "a call id repeated by a fresh daemon gets a new idempotency key", _ do
+    d = %{jsid: "session_x", id: "s_1", daemon_epoch: "ep-111"}
     k1 = Server.call_key(d, "sdk-2")
     assert k1 == Server.call_key(d, "sdk-2")
-    File.write!(Daemon.paths(run).pid, "222 9000")
-    k2 = Server.call_key(d, "sdk-2")
+    k2 = Server.call_key(%{d | daemon_epoch: "ep-222"}, "sdk-2")
     refute k1 == k2
-    assert k1 =~ "session_x/111-5000/sdk-2"
+    assert k1 =~ "session_x/ep-111/sdk-2"
   end
 
   test "no pid file still yields a key", %{run: run} do

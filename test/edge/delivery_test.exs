@@ -1,7 +1,7 @@
-defmodule Polianka.Edge.OutboxTest do
+defmodule Polianka.Edge.DeliveryTest do
   @moduledoc "Accepted messages survive a session server that is briefly gone: exactly once, in order."
   use ExUnit.Case, async: true
-  alias Polianka.Edge.Outbox
+  alias Polianka.Edge.Delivery
 
   # a stand-in session server: up/down on demand, records what it received
   defmodule Sink do
@@ -26,13 +26,13 @@ defmodule Polianka.Edge.OutboxTest do
 
   defp wait(f, ms \\ 5_000) do
     deadline = System.monotonic_time(:millisecond) + ms
-    Stream.repeatedly(f) |> Enum.find(fn v -> v || (Process.sleep(10); System.monotonic_time(:millisecond) > deadline) end)
+    _ = Stream.repeatedly(f) |> Enum.find(fn v -> v || (Process.sleep(10); System.monotonic_time(:millisecond) > deadline) end)
     f.() || flunk("timed out")
   end
 
   test "a send while the server is gone (:noproc) is retried and lands when it is back", %{a: a, sid: sid} do
     Sink.set_up(a, false)
-    Outbox.deliver(sid, fn -> Sink.send(a, {"c1", "hello"}) end, base_ms: 5, max_ms: 20)
+    Delivery.deliver(sid, fn -> Sink.send(a, {"c1", "hello"}) end, base_ms: 5, max_ms: 20)
     Process.sleep(60)
     assert Sink.got(a) == []
     Sink.set_up(a, true)
@@ -42,10 +42,10 @@ defmodule Polianka.Edge.OutboxTest do
   test "{:error, :errored} is retried, other errors give up and do not block the next message", %{a: a, sid: sid} do
     me = self()
     n = :counters.new(1, [])
-    Outbox.deliver(sid, fn -> :counters.add(n, 1, 1); if :counters.get(n, 1) < 3, do: {:error, :errored}, else: Sink.send(a, {"c1", "one"}) end, base_ms: 1)
-    Outbox.deliver(sid, fn -> {:error, :bad_request} end, on_fail: fn r -> send(me, {:failed, r}) end)
-    Outbox.deliver(sid, fn -> Sink.send(a, {"c3", "three"}) end)
-    assert_receive {:failed, :bad_request}, 2_000
+    Delivery.deliver(sid, fn -> :counters.add(n, 1, 1); if :counters.get(n, 1) < 3, do: {:error, :errored}, else: Sink.send(a, {"c1", "one"}) end, base_ms: 1)
+    Delivery.deliver(sid, fn -> {:error, :bad_request} end, on_fail: fn r -> send(me, {:failed, r}) end)
+    Delivery.deliver(sid, fn -> Sink.send(a, {"c3", "three"}) end)
+    assert_receive {:failed, "dead after 1 attempts: bad_request"}, 2_000
     wait(fn -> Sink.got(a) == ["one", "three"] end)
   end
 
@@ -53,8 +53,8 @@ defmodule Polianka.Edge.OutboxTest do
     flapper = spawn(fn -> Enum.each(1..12, fn i -> Process.sleep(7); Sink.set_up(a, rem(i, 2) == 0) end); Sink.set_up(a, true) end)
     for i <- 1..300 do
       # a flaky caller re-sends some commands (a host that died before answering): dedup by cmd id
-      Outbox.deliver(sid, fn -> Sink.send(a, {"c#{i}", i}) end, base_ms: 2, max_ms: 10)
-      if rem(i, 50) == 0, do: Outbox.deliver(sid, fn -> Sink.send(a, {"c#{i}", i}) end, base_ms: 2, max_ms: 10)
+      Delivery.deliver(sid, fn -> Sink.send(a, {"c#{i}", i}) end, base_ms: 2, max_ms: 10)
+      if rem(i, 50) == 0, do: Delivery.deliver(sid, fn -> Sink.send(a, {"c#{i}", i}) end, base_ms: 2, max_ms: 10)
       if rem(i, 25) == 0, do: Process.sleep(3)
     end
     ref = Process.monitor(flapper)
@@ -65,9 +65,9 @@ defmodule Polianka.Edge.OutboxTest do
 
   test "deliveries for different sessions do not wait on each other", %{a: a, sid: sid} do
     Sink.set_up(a, false)
-    Outbox.deliver(sid, fn -> Sink.send(a, {"x", "blocked"}) end, base_ms: 50, deadline_ms: 1_000)
+    Delivery.deliver(sid, fn -> Sink.send(a, {"x", "blocked"}) end, base_ms: 50, deadline_ms: 1_000)
     me = self()
-    Outbox.deliver(sid <> "-other", fn -> send(me, :other_ran) end)
+    Delivery.deliver(sid <> "-other", fn -> send(me, :other_ran) end)
     assert_receive :other_ran, 500
     Sink.set_up(a, true)
   end

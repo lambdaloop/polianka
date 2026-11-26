@@ -55,7 +55,7 @@ defmodule PoliankaWeb.Actions.PagesB do
     with {:ok, tid} <- wrap(Read.topic_of(nid, 2_000)),
          {:ok, _} <- wrap(Read.ensure_topic(tid, 2_000)),
          {:ok, %{"id" => id}} <- wrap(safe(fn -> Topic.command(tid, %{"op" => op, "args" => args, "node" => nid, "actor" => "human", "via" => "web"}, 2_000) end)) do
-      case safe(fn -> Topic.await_command(tid, id, t) end) do
+      case safe(fn -> Polianka.Commands.await(tid, id, t) end) do
         {:ok, %{"status" => s} = c} when s in ["ok", "applied"] -> {:ok, unwrap(c["data"] || c["result"])}
         {:ok, %{"status" => "failed"} = c} -> {:error, %{"error" => c["error"] || "failed", "detail" => c["detail"]}}
         {:ok, _} -> {:error, %{"error" => "timeout", "detail" => "no answer from the workstation in #{div(t, 1000)} s"}}
