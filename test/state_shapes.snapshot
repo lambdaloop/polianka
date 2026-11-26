@@ -15,7 +15,7 @@ Polianka.Egress.Listener vsn=2 fields=-
 Polianka.Egress.Policy vsn=2 fields=allow_private,entries,grants,mode,port
 Polianka.Egress.Supervisor vsn=2 fields=-
 Polianka.EventStore vsn=2 fields=-
-Polianka.EventStore.BlobMirror vsn=1 fields=-
+Polianka.EventStore.BlobMirror vsn=2 fields=done,dst,every,src,task,vsn,waiters
 Polianka.EventStore.Watch vsn=1 fields=-
 Polianka.ExportView vsn=1 fields=-
 Polianka.Jcode.Conn vsn=2 fields=-
