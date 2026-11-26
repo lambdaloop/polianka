@@ -409,7 +409,7 @@ defmodule Polianka.Session.Server do
 
   # J6 (TS JcodeQueue.claim): a hub command id is taken once; a re-sent command (its host died
   # before answering) is acknowledged and not sent again. The ids survive restarts (state file).
-  def handle_event({:call, from}, {:send_message, %{"cmd_id" => c} = msg}, st, d) when is_binary(c) and not is_map_key(msg, "claimed") do
+  def handle_event({:call, from}, {:send_message, %{"cmd_id" => c} = msg}, st, d) when is_binary(c) and not is_map_key(msg, "claimed") and not (is_map_key(d, :harness_branch) and :erlang.map_get(:harness_branch, d) == :v2) do
     seen = Map.get(d, :seen_cmds, [])
     if c in seen do
       Logger.info("session #{d.id}: duplicate send #{c}: already taken")
@@ -554,7 +554,7 @@ defmodule Polianka.Session.Server do
   def handle_event({:call, from}, :resume, _st, _d), do: {:keep_state_and_data, [{:reply, from, :ok}]}
 
   # a steer carrying a hub command id is taken once, like a send (a retried delivery is not doubled)
-  def handle_event({:call, from}, {:steer, %{"cmd_id" => c} = msg}, st, d) when is_binary(c) and not is_map_key(msg, "claimed") do
+  def handle_event({:call, from}, {:steer, %{"cmd_id" => c} = msg}, st, d) when is_binary(c) and not is_map_key(msg, "claimed") and not (is_map_key(d, :harness_branch) and :erlang.map_get(:harness_branch, d) == :v2) do
     seen = Map.get(d, :seen_cmds, [])
     if c in seen do
       Logger.info("session #{d.id}: duplicate steer #{c}: already taken")
@@ -787,6 +787,12 @@ defmodule Polianka.Session.Server do
 
   def handle_event(:info, {:tool_deadline, _, _, _}, _st, _d), do: :keep_state_and_data
 
+  # a parked tool task is still running: tell jcode so it keeps waiting (v2 `tool_timeouts`)
+  def handle_event(:info, {:tool_progress, ref}, _st, %{tool_tasks: %{} = tt} = d) do
+    if cid = tt[ref], do: Acks.progress(d, ref, cid)
+    :keep_state_and_data
+  end
+
   def handle_event(:info, {:DOWN, ref, :process, _, why}, _st, %{tool_tasks: %{} = tt} = d) when is_map_key(tt, ref) do
     {cid, tt} = Map.pop(tt, ref)
     custom_reply(d, cid, {:error, "tool crashed: #{inspect(why, limit: 10)}"})
@@ -993,7 +999,8 @@ defmodule Polianka.Session.Server do
     ctx = (d.tool_ctx || default_ctx(d)) |> Map.put_new(:call_id, call_key(d, cid)) |> Map.put_new(:catalog, fn -> catalog_rows(d.id) end) |> Polianka.Tools.Ctx.with_hosts()
     t = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> Polianka.Tools.call(ctx, name, input || %{}) end)
     # backstop under jcode's 120 s callback timeout: the agent always gets an answer from us
-    Process.send_after(self(), {:tool_deadline, t.ref, t.pid, name}, tool_deadline_ms())
+    Process.send_after(self(), {:tool_deadline, t.ref, t.pid, name}, Acks.deadline_ms(d, name, tool_deadline_ms()))
+    Acks.arm_progress(d, t.ref)
     %{d | tool_tasks: Map.put(d.tool_tasks || %{}, t.ref, cid)}
   end
 
@@ -2488,7 +2495,7 @@ defmodule Polianka.Session.Server do
         |> Map.put(:errored_attempts, (case s["errored_attempts"] do n when is_integer(n) -> n; _ -> 0 end))
         |> Map.put(:interrupted, (case s["interrupted"] do %{} = i -> i; _ -> nil end))
         |> Map.put(:seen_cmds, for(c <- List.wrap(s["seen_cmds"]), is_binary(c), do: c))
-        |> seed_cost(s["cost"])
+        |> Acks.restore(s["harness"]) |> seed_cost(s["cost"])
       nil -> d
     end
   end
@@ -2499,13 +2506,14 @@ defmodule Polianka.Session.Server do
   # fsynced too (bounded at 2s) so the rename survives a power loss; in flight
   # inputs depend on it.
   defp write_state(d, state \\ nil) do
+    Acks.cursor(d)
     data = JSON.encode!(%{
       id: d.id, jsid: d.jsid, working: state in [:working, :waiting_ask], follow_ups: :queue.to_list(d.follow_ups), turns: d.turns,
       bg: MapSet.to_list(d.bg), bg_names: Map.get(d, :bg_names, %{}), dirty_resumed: Map.get(d, :dirty_resumed),
       cost: cost_state(Map.get(d, :turn)),
       inflight: Map.get(d, :inflight, []), errored_attempts: Map.get(d, :errored_attempts, 0),
       interrupted: Map.get(d, :interrupted), clean: Map.get(d, :clean_exit, false),
-      seen_cmds: Enum.take(Map.get(d, :seen_cmds, []), -1_000), adopt_checked: Map.get(d, :adopt_checked),
+      seen_cmds: Enum.take(Map.get(d, :seen_cmds, []), -1_000), adopt_checked: Map.get(d, :adopt_checked), harness: Acks.persist(d),
       relaunch: Map.get(d, :relaunch)
     })
     f = state_file(d)
