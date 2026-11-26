@@ -35,7 +35,7 @@ defmodule Polianka.Root.ServerTest do
   # the save is async: flush the running server first (a killed one is already settled by its restart)
   defp saved(dir) do
     if pid = Server.whereis("t"), do: Server.persist(pid)
-    dir |> Path.join("root.json") |> File.read!() |> JSON.decode!()
+    Polianka.Persist.get(:root_state, Path.join(dir, "root.json"))
   end
 
   test "R22: overriding an assumption tells the session that made it", %{dir: dir} do

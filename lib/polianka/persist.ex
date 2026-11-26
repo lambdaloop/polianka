@@ -1,13 +1,20 @@
 defmodule Polianka.Persist do
   @moduledoc """
-  One API for edge state files. Each kind is declared once in `kinds/0` (name, store, version,
-  decode, encode, durability). Part 1 is a wrap: the `:file` store keeps today's paths and bytes
-  (JSON, atomic rename plus fsync through `Polianka.EventStore.Fsync`). A file kind's key is the
-  absolute path of its file.
+  One API for edge state. Each kind is declared once in `kinds/0` (name, store, version, decode,
+  encode, migrate, durability). A kind's key is the absolute path of the file it used to live in.
 
-  `get/2` returns the decoded value or the kind's default when the file is missing or unreadable.
-  `put/3` encodes and writes atomically. `update/3` is read, fun, write (the caller serialises).
-  `delete/2` removes the file. `list/1` lists the keys of a kind that live in one directory.
+  Machine state (`store: :sqlite`) lives in `<data_dir>/edge_state.db` (`Polianka.Persist.Db`, one
+  table per kind). The first `get/2` of a key that has no row reads the old file, writes the row and
+  renames the file to `<name>.migrated-<date>` (kept, never deleted); a second read finds the row and
+  does nothing. Files people or other programs read (`store: :file`) keep their path and bytes
+  and are written atomically through `Polianka.EventStore.Fsync`.
+
+  Durability: `:sync` commits before `put/3` returns (grants, requests, session state with its
+  command dedupe set). `:coalesce` keeps the latest value per key and writes within 200 ms and on
+  terminate, so the last 200 ms may be lost on a crash (each kind says why).
+
+  `get/2` returns the decoded value or the kind's default. `put/3` encodes and writes. `update/3` is
+  read, fun, write (the caller serialises). `delete/2`, `move/3` and `list/2` complete the API.
   """
   require Logger
   alias Polianka.EventStore.Fsync
@@ -16,7 +23,7 @@ defmodule Polianka.Persist do
   defmodule Kind do
     @moduledoc false
     @enforce_keys [:name]
-    defstruct [:name, store: :file, version: 1, durability: :sync, default: %{}, glob: nil, decode: nil, encode: nil]
+    defstruct [:name, :decode, :encode, :migrate, :glob, store: :sqlite, version: 1, durability: :sync, default: %{}]
   end
 
   @json_map &__MODULE__.decode_json_map/1
@@ -24,14 +31,18 @@ defmodule Polianka.Persist do
   @doc "Declared kinds."
   def kinds do
     [
-      %Kind{name: :broker_grants, default: %{}},
+      %Kind{name: :broker_grants},
       # coalesce: rewritten on every edit, the last 200 ms may be lost on a crash (re-derived by a scan)
-      %Kind{name: :project_roots, default: %{}, durability: :coalesce},
+      %Kind{name: :project_roots, durability: :coalesce},
       %Kind{name: :broker_request, default: nil, glob: "*.json"},
-      # root and actions state: written by Persist.Latest (coalesced), read at start
-      %Kind{name: :root_state, default: %{}, durability: :coalesce},
-      %Kind{name: :actions_state, default: %{}, durability: :coalesce}
+      # root and actions state go through Persist.Latest (its writer commits them); a lost last 200 ms is
+      # re-derived from the event log at start
+      %Kind{name: :root_state, durability: :coalesce},
+      %Kind{name: :actions_state, durability: :coalesce},
+      # a session's resume state and its command dedupe set: written before the session replies
+      %Kind{name: :session_state, glob: "polianka-session.*.json"}
     ]
+    |> Kernel.++(:persistent_term.get({__MODULE__, :extra_kinds}, []))
     |> Enum.map(fn k -> %{k | decode: k.decode || @json_map, encode: k.encode || (&encode_json/1)} end)
   end
 
@@ -46,46 +57,50 @@ defmodule Polianka.Persist do
     end
   end
 
+  @doc false
+  def decode_term(bin) do
+    {:ok, :erlang.binary_to_term(bin, [:safe])}
+  rescue
+    _ -> :error
+  end
+
   defp encode_json(v), do: JSON.encode!(v)
-
-  @doc """
-  Is the `edge_state.db` store switched on for `kind`? Flag `persist_<kind>_db` (dual-write day):
-  on = writes go to the file and the db, reads come from the db (file when the db has no row) and
-  a difference between the two is logged.
-  """
-  def db?(kind), do: Polianka.Flags.on?("_persist", flag(kind))
-
-  @doc "The flag atom for `kind`."
-  def flag(:broker_grants), do: :persist_broker_grants_db
-  def flag(:project_roots), do: :persist_project_roots_db
-  def flag(:broker_request), do: :persist_broker_request_db
-  def flag(:root_state), do: :persist_root_state_db
-  def flag(:actions_state), do: :persist_actions_state_db
-  def flag(kind), do: raise(ArgumentError, "unknown persist kind #{inspect(kind)}")
 
   @spec get(atom(), Path.t()) :: term()
   def get(kind, key) do
     k = kind!(kind)
-    if db?(kind), do: get_db(k, key), else: get_file(k, key)
+    if k.store == :sqlite, do: get_db(k, key), else: get_file(k, key)
   end
 
   defp get_db(k, key) do
-    file = get_file(k, key)
-
     case Db.get(k.name, key) do
-      {:ok, {_v, body}} ->
-        v = decode_db(k, body)
-        _ = Polianka.Persist.Parity.report(:persist, {k.name, key}, file, v)
-        v
+      {:ok, {v, body}} ->
+        decode_db(k, v, body)
 
-      _ ->
-        file
+      :none ->
+        migrate_file(k, key)
+
+      {:error, e} ->
+        Logger.error("persist read #{k.name} #{key} failed: #{inspect(e)}")
+        k.default
     end
   end
 
-  defp decode_db(k, body) do
+  defp decode_db(k, v, body) do
+    body = if v < k.version and k.migrate, do: k.migrate.(v, body), else: body
+
     case k.decode.(body) do
       {:ok, v} -> v
+      _ -> k.default
+    end
+  end
+
+  # first read of a key that has no row: move the old file into the db, keep it renamed
+  defp migrate_file(k, key) do
+    with {:ok, bin} <- File.read(key), {:ok, v} <- k.decode.(bin), :ok <- Db.put(k.name, key, 1, bin) do
+      _ = File.rename(key, "#{key}.migrated-#{Date.utc_today()}")
+      if 1 < k.version and k.migrate, do: decode_db(k, 1, bin), else: v
+    else
       _ -> k.default
     end
   end
@@ -101,43 +116,30 @@ defmodule Polianka.Persist do
   @spec put(atom(), Path.t(), term()) :: :ok
   def put(kind, key, value) do
     k = kind!(kind)
-    File.mkdir_p!(Path.dirname(key))
     bin = IO.iodata_to_binary(k.encode.(value))
-    :ok = Fsync.write_atomic(key, bin)
-    if db?(kind), do: put_db(k, key, bin)
-    :ok
+    put_bytes(k, key, bin)
   end
 
-  @doc false
-  def put_db_async(kind, key, bin) do
-    k = kind!(kind)
-    Db.put_async(k.name, key, k.version, bin)
-  end
+  @doc "Write already encoded bytes for `kind` (the `Persist.Latest` writer uses this)."
+  def put_bytes(kind, key, bin) when is_atom(kind), do: put_bytes(kind!(kind), key, bin)
+  def put_bytes(%Kind{store: :file}, key, bin), do: write_file(key, bin)
+  def put_bytes(%Kind{durability: :sync} = k, key, bin), do: db_write(k, key, bin)
 
-  defp put_db(%Kind{durability: :sync} = k, key, bin) do
-    case Db.put(k.name, key, k.version, bin) do
-      :ok -> :ok
-      e -> Logger.error("persist db write #{k.name} failed: #{inspect(e)}")
+  def put_bytes(k, key, bin) do
+    case Db.put_async(k.name, key, k.version, bin) do
+      {:error, e} -> {:error, e}
+      _ -> :ok
     end
   end
 
-  defp put_db(k, key, bin), do: Db.put_async(k.name, key, k.version, bin)
+  defp db_write(k, key, bin) do
+    case Db.put(k.name, key, k.version, bin) do
+      :ok ->
+        :ok
 
-  @doc """
-  Move one file kind's row into the db and rename the file to `<name>.migrated-<date>` (kept).
-  Idempotent: a missing file does nothing, an existing row is not overwritten. Not called at boot
-  until the kind's db flag has soaked.
-  """
-  @spec migrate(atom(), Path.t(), Date.t()) :: :ok | :skip
-  def migrate(kind, key, today \\ Date.utc_today()) do
-    k = kind!(kind)
-
-    with {:ok, bin} <- File.read(key), {:ok, _} <- k.decode.(bin) do
-      if Db.get(k.name, key) == :none, do: :ok = Db.put(k.name, key, k.version, bin)
-      File.rename(key, "#{key}.migrated-#{today}")
-      :ok
-    else
-      _ -> :skip
+      e ->
+        Logger.error("persist db write #{k.name} failed: #{inspect(e)}")
+        {:error, e}
     end
   end
 
@@ -150,16 +152,78 @@ defmodule Polianka.Persist do
 
   @spec delete(atom(), Path.t()) :: :ok
   def delete(kind, key) do
-    _ = kind!(kind)
+    k = kind!(kind)
+    if k.store == :sqlite, do: Db.delete(k.name, key)
     _ = File.rm(key)
-    if db?(kind), do: Db.delete(kind, key)
     :ok
   end
 
-  @doc "Keys (paths) of `kind` in `dir`, sorted."
+  @doc "Move one key (a session's state follows it to a new home). The old key is removed."
+  @spec move(atom(), Path.t(), Path.t()) :: :ok | :none
+  def move(kind, from, to) do
+    k = kind!(kind)
+
+    case get(kind, from) do
+      v when v == k.default -> :none
+      v -> :ok = put(kind, to, v); delete(kind, from)
+    end
+  end
+
+  @doc "Keys (paths) of `kind` in `dir`, sorted: rows in the db and files not migrated yet."
   @spec list(atom(), Path.t()) :: [Path.t()]
   def list(kind, dir) do
     k = kind!(kind)
-    if k.glob, do: Path.wildcard(Path.join(dir, k.glob)) |> Enum.sort(), else: []
+    files = if k.glob, do: Path.wildcard(Path.join(dir, k.glob)), else: []
+
+    rows =
+      case k.store == :sqlite && Db.list(k.name) do
+        {:ok, keys} -> Enum.filter(keys, &(Path.dirname(&1) == dir and (is_nil(k.glob) or glob_match?(k.glob, &1))))
+        _ -> []
+      end
+
+    Enum.sort(Enum.uniq(files ++ rows))
   end
+
+  defp glob_match?(glob, key) do
+    re = glob |> Regex.escape() |> String.replace("\\*", "[^/]*")
+    Regex.match?(Regex.compile!("^" <> re <> "$"), Path.basename(key))
+  end
+
+  # ---- raw files: atomic writes for files people or other programs read (reports, markers, logs)
+
+  @doc "Atomic write (temp, fsync, rename) of `bin` to `path`; the directory is created."
+  @spec write_file(Path.t(), iodata()) :: :ok | {:error, term()}
+  def write_file(path, bin) do
+    with :ok <- File.mkdir_p(Path.dirname(path)), do: Fsync.write_atomic(path, IO.iodata_to_binary(bin))
+  end
+
+  @doc "Like `write_file/2`, raising on failure."
+  @spec write_file!(Path.t(), iodata()) :: :ok
+  def write_file!(path, bin) do
+    case write_file(path, bin) do
+      :ok -> :ok
+      {:error, e} -> raise File.Error, reason: e, action: "write", path: path
+    end
+  end
+
+  @doc "Append `data` to a log or journal file (not state: losing the tail costs a line)."
+  @spec append(Path.t(), iodata()) :: :ok | {:error, term()}
+  def append(path, data) do
+    with :ok <- File.mkdir_p(Path.dirname(path)), do: File.write(path, data, [:append])
+  end
+
+  @doc "Write `data` without temp or fsync: markers and scratch files whose loss is harmless."
+  @spec write_plain(Path.t(), iodata()) :: :ok | {:error, term()}
+  def write_plain(path, data), do: File.write(path, data)
+
+  @doc false
+  def write_plain!(path, data), do: File.write!(path, data)
+  @doc false
+  def append!(path, data), do: File.write!(path, data, [:append])
+  @doc false
+  def rename!(from, to), do: File.rename!(from, to)
+
+  @doc "Rename `from` to `to` (a moved or retired file)."
+  @spec rename(Path.t(), Path.t()) :: :ok | {:error, term()}
+  def rename(from, to), do: File.rename(from, to)
 end

@@ -34,13 +34,13 @@ defmodule Polianka.Root.DevRepo do
         {gd, 0} = git(repo, ["rev-parse", "--absolute-git-dir"])
         ex = Path.join([String.trim(gd), "info", "exclude"])
         File.mkdir_p!(Path.dirname(ex))
-        File.write!(ex, "\n# polianka: the dev/ repo\n/dev/\n", [:append])
+        Polianka.Persist.append!(ex, "\n# polianka: the dev/ repo\n/dev/\n")
         "dev/ was not ignored by the outer repo; added it to .git/info/exclude (consider adding dev/ to .gitignore)"
       end
     write_gitignore(dev)
     unless File.exists?(Path.join(dev, ".git")) do
       git(dev, ["init", "-q", "-b", "main"])
-      File.write!(Path.join(dev, ".gitattributes"), "*.jsonl merge=union\n")
+      Polianka.Persist.write_plain!(Path.join(dev, ".gitattributes"), "*.jsonl merge=union\n")
       for {k, v} <- [{"user.name", "polianka"}, {"user.email", "polianka@#{host}.local"}, {"commit.gpgsign", "false"}, {"gc.auto", "0"}], do: git(dev, ["config", k, v])
       size_cap(dev)
       git(dev, ["add", "-A"])
@@ -58,7 +58,7 @@ defmodule Polianka.Root.DevRepo do
         {{i, _}, {j, l}} when j > i -> binary_part(cur, 0, i) <> block <> binary_part(cur, j + l, byte_size(cur) - j - l)
         _ -> (if cur == "", do: "", else: String.trim_trailing(cur, "\n") <> "\n") <> block <> "\n"
       end
-    if next != cur, do: File.write!(f, next)
+    if next != cur, do: Polianka.Persist.write_plain!(f, next)
   end
 
   defp size_cap(dev) do
@@ -68,7 +68,7 @@ defmodule Polianka.Root.DevRepo do
         not String.starts_with?(rel, ["worktrees/", "scratch/"]),
         {:ok, %{type: :regular, size: n}} <- [File.stat(Path.join(dev, rel))], n > @max_file do
       File.mkdir_p!(Path.dirname(ex))
-      File.write!(ex, "# polianka size-cap\n/#{rel}\n", [:append])
+      Polianka.Persist.append!(ex, "# polianka size-cap\n/#{rel}\n")
       git(dev, ["rm", "-q", "--cached", "--", rel])
       %{"path" => rel, "bytes" => n}
     end

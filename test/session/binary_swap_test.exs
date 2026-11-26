@@ -197,7 +197,7 @@ defmodule Polianka.Session.BinarySwapTest do
     jcode(c.id, %{"ev" => "background_progress", "task_id" => "bgx", "label" => "sleep 60;", "summary" => "started"})
     wait(fn -> info(c.id).background == ["bgx"] end)
     assert GenServer.whereis(Polianka.Session.Server.via(c.id)) == pid
-    saved = JSON.decode!(File.read!(Path.join(c.opts[:home], "polianka-session.#{c.id}.json")))
+    saved = Polianka.Persist.get(:session_state, Path.join(c.opts[:home], "polianka-session.#{c.id}.json"))
     assert saved["bg_names"] == %{"bgx" => "sleep 60;"}
     assert Polianka.Session.Server.lost_bg(saved) == ["sleep 60;"]
   end

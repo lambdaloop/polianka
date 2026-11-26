@@ -37,12 +37,6 @@ defmodule Polianka.Flags do
     # :ets_reads on = page reads (Topic.rows/slim_rows/row) are served from Topic.Tables (needs :read_tables)
     ets_reads: %{default: false, owner_step: "11", remove_by: ~D[2027-02-28]}
     ets_reads: %{default: false, owner_step: "11", remove_by: ~D[2027-02-28]},
-    # :persist_<kind>_db on (topic "_persist") = Persist also writes that kind to edge_state.db and reads from it (step 15)
-    persist_broker_grants_db: %{default: false, owner_step: "15", remove_by: ~D[2027-03-31]},
-    persist_project_roots_db: %{default: false, owner_step: "15", remove_by: ~D[2027-03-31]},
-    persist_broker_request_db: %{default: false, owner_step: "15", remove_by: ~D[2027-03-31]},
-    persist_root_state_db: %{default: false, owner_step: "15", remove_by: ~D[2027-03-31]},
-    persist_actions_state_db: %{default: false, owner_step: "15", remove_by: ~D[2027-03-31]},
     access_record: %{default: false, owner_step: "13", remove_by: ~D[2027-01-31]}
   ]
 

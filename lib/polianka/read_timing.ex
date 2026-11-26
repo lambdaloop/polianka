@@ -90,7 +90,7 @@ defmodule Polianka.ReadTiming do
         JSON.encode!(%{at: at, kind: kind, key: inspect(k), count: p.count, p50_ms: r(p.p50), p99_ms: r(p.p99), max_ms: r(p.max)}) <> "\n"
       end
 
-    File.write(st.file, lines, [:append])
+    Polianka.Persist.append(st.file, lines)
     %{st | samples: %{}}
   end
 

@@ -146,7 +146,7 @@ defmodule Polianka.Jcode.Daemon do
       end
     cond do
       not held ->
-        case File.write(lease_path(run), "#{mine} #{System.os_time(:millisecond)}\n") do
+        case Polianka.Persist.write_plain(lease_path(run), "#{mine} #{System.os_time(:millisecond)}\n") do
           :ok -> :ok
           {:error, e} -> Logger.warning("daemon lease #{run}: #{inspect(e)}"); :ok
         end
@@ -698,7 +698,7 @@ defmodule Polianka.Jcode.Daemon do
       File.mkdir_p(dst)
       for f <- ls(src), not File.exists?(Path.join(dst, f)), do: File.ln_s(Path.join(src, f), Path.join(dst, f))
     end
-    File.write(Path.join(hex, ".seeded"), hex_src)
+    Polianka.Persist.write_plain(Path.join(hex, ".seeded"), hex_src)
     ms = System.monotonic_time(:millisecond) - t0
     if ms > 500, do: Logger.info("seed_tool_homes #{hex}: hex links took #{ms} ms")
     :ok
@@ -865,7 +865,9 @@ defmodule Polianka.Jcode.Daemon do
       end
 
       # cgroup.kill (kernel 5.14+) takes the whole subtree at once; older kernels get a signal per pid
-      if File.write(Path.join(dir, "cgroup.kill"), "1") != :ok and pids != [], do: System.cmd("kill", ["-KILL" | pids], stderr_to_stdout: true)
+      killed = Polianka.Persist.write_plain(Path.join(dir, "cgroup.kill"), "1") == :ok
+      # credo:disable-for-next-line
+      if not killed and pids != [], do: System.cmd("kill", ["-KILL" | pids], stderr_to_stdout: true)
       File.rmdir(dir)
       pids
     else
@@ -910,7 +912,7 @@ defmodule Polianka.Jcode.Daemon do
       kids ->
         details = for {pid, _} <- kids, d = proc_detail(pid), do: d
         body = JSON.encode!(%{"why" => why, "procs" => Enum.map(kids, &elem(&1, 1)), "details" => details, "at" => System.system_time(:millisecond)})
-        File.write(Path.join(run, "relaunch-note.json"), body)
+        Polianka.Persist.write_plain(Path.join(run, "relaunch-note.json"), body)
     end
   rescue
     _ -> :ok

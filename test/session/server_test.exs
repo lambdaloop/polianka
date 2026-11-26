@@ -39,8 +39,8 @@ defmodule Polianka.Session.ServerTest do
   defp server_pid(id), do: GenServer.whereis(Server.via(id))
   # the session's own state file (polianka-session.<id>.json), else the per-home legacy file
   defp state(home) do
-    f = Enum.find(Path.wildcard(Path.join(home, "polianka-session.*.json")), Path.join(home, "polianka-session.json"), & &1)
-    File.read!(f) |> JSON.decode!()
+    f = Enum.find(Polianka.Persist.list(:session_state, home), Path.join(home, "polianka-session.json"), & &1)
+    Polianka.Persist.get(:session_state, f)
   end
 
   test "connects, runs a turn, queues follow-ups while working", %{id: id, h: h, opts: opts} do
@@ -455,7 +455,7 @@ defmodule Polianka.Session.ServerTest do
     File.write!(Path.join(home, "polianka-session.manager-x.json"), JSON.encode!(%{"id" => "manager-x", "jsid" => "session_of_the_manager"}))
     {:ok, _} = Supervisor.start(opts)
     wait(fn -> status(id) == :idle end)
-    mine = File.read!(Path.join(home, "polianka-session.#{id}.json")) |> JSON.decode!()
+    mine = Polianka.Persist.get(:session_state, Path.join(home, "polianka-session.#{id}.json"))
     assert mine["id"] == id
     refute mine["jsid"] in [nil, "session_of_the_manager"]
   end

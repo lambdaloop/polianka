@@ -892,7 +892,10 @@ defmodule Polianka.Edge.Runtime do
         r =
           Enum.reduce_while(files, :ok, fn f, :ok ->
             dest = Path.join(root, f["path"])
-            with :ok <- File.mkdir_p(Path.dirname(dest)), :ok <- File.write(dest, f["text"]), do: {:cont, :ok}, else: (e -> {:halt, e})
+            with :ok <- File.mkdir_p(Path.dirname(dest)),
+                 :ok <- Polianka.Persist.write_plain(dest, f["text"]),
+                 do: {:cont, :ok},
+                 else: (e -> {:halt, e})
           end)
         case r do
           :ok -> {ok(%{"written" => Enum.map(files, & &1["path"])}), st}
@@ -2623,7 +2626,7 @@ defmodule Polianka.Edge.Runtime do
           update(st, s["id"], %{"thinking" => level})
         end)
       File.mkdir_p!(st.root)
-      File.write!(marker, "effort_migration_v1\n")
+      Polianka.Persist.write_plain!(marker, "effort_migration_v1\n")
       st
     end
   end
@@ -2637,7 +2640,7 @@ defmodule Polianka.Edge.Runtime do
       MapSet.new()
     else
       File.mkdir_p!(st.root)
-      File.write!(marker, "effort_migration_v2\n")
+      Polianka.Persist.write_plain!(marker, "effort_migration_v2\n")
       for({id, %{"thinking" => "off"}} <- st.sessions, into: MapSet.new(), do: id)
     end
   end
@@ -2684,7 +2687,7 @@ defmodule Polianka.Edge.Runtime do
          new = Regex.replace(~r/^(\s*anthropic_reasoning_effort\s*=\s*)"[^"]*"/m, bin, "\\1\"#{level}\""),
          true <- new != bin do
       if match?({:ok, _}, File.read_link(path)), do: File.rm!(path)
-      File.write!(path, new)
+      Polianka.Persist.write_plain!(path, new)
     end
 
     :ok
@@ -2713,11 +2716,10 @@ defmodule Polianka.Edge.Runtime do
   defp move_shared_state(from, to, id) do
     old = Path.join(from, "polianka-session.#{id}.json")
     new = Path.join(to, "polianka-session.#{id}.json")
-    with false <- Fs.exists?(new), {:ok, bin} <- Fs.read(old), {:ok, %{"jsid" => jsid}} when is_binary(jsid) <- JSON.decode(bin) do
+    with true <- Polianka.Persist.get(:session_state, new) == %{}, %{"jsid" => jsid} when is_binary(jsid) <- Polianka.Persist.get(:session_state, old) do
       Fs.mkdir_p!(Path.join(to, "sessions"))
       for f <- Path.wildcard(Path.join([from, "sessions", jsid <> "*"])), do: File.cp(f, Path.join([to, "sessions", Path.basename(f)]))
-      File.write!(new, bin)
-      File.rename(old, old <> ".moved")
+      Polianka.Persist.move(:session_state, old, new)
     end
     :ok
   end
