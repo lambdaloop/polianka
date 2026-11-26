@@ -61,7 +61,7 @@ defmodule Polianka.Persist do
   def decode_term(bin) do
     {:ok, :erlang.binary_to_term(bin, [:safe])}
   rescue
-    _ -> :error
+    ArgumentError -> :error
   end
 
   defp encode_json(v), do: JSON.encode!(v)

@@ -84,7 +84,8 @@ defmodule Polianka.PersistTest do
     code = "{:ok, _} = Polianka.Persist.Db.start_link(path: #{inspect(db)}, name: :k); :ok = Polianka.Persist.Db.put(:session_state, \"k\", 1, \"{}\", :k); IO.puts(\"ACKED #\{System.pid()}\"); Process.sleep(:infinity)"
     port = Port.open({:spawn_executable, System.find_executable("elixir")}, [:binary, :exit_status, args: paths ++ ["-e", code]])
     pid = wait_acked(port, "")
-    {_, 0} = System.cmd("kill", ["-9", pid])
+    # credo:disable-for-next-line
+    {_, 0} = System.cmd("kill", ["-9", pid], env: [])
     assert_receive {^port, {:exit_status, _}}, 10_000
     {:ok, _} = Db.start_link(path: db, name: :k2)
     assert {:ok, {1, "{}"}} = Db.get(:session_state, "k", :k2)

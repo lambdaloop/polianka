@@ -48,6 +48,9 @@ defmodule Polianka.Persist.Db do
   @doc "Write every queued row now."
   def flush(name \\ __MODULE__), do: call(name, :flush)
 
+  @doc "Online copy of edge_state.db to `dest` (VACUUM INTO), for the backup job."
+  def snapshot(dest, name \\ __MODULE__), do: call(name, {:snapshot, dest})
+
   defp call(name, msg) do
     if GenServer.whereis(name), do: GenServer.call(name, msg, @call_timeout), else: {:error, :not_running}
   end
@@ -91,6 +94,12 @@ defmodule Polianka.Persist.Db do
   end
 
   def handle_call(:flush, _from, st), do: {:reply, :ok, flush_now(st)}
+
+  def handle_call({:snapshot, dest}, _from, st) do
+    st = flush_now(st)
+    File.rm(dest)
+    {:reply, Sqlite3.execute(st.db, "VACUUM INTO '" <> String.replace(dest, "'", "''") <> "'"), st}
+  end
 
   @impl true
   def handle_cast({:put, kind, key, v, body}, st) do

@@ -49,7 +49,7 @@ defmodule Polianka.Edge.Runtime do
 
   alias Polianka.Edge.Runtime.TmpCleanup
 
-  alias Polianka.{EdgeStore, Fs}
+  alias Polianka.{EdgeStore, Fs, Persist}
   alias Polianka.Jcode.{Catalog, Effort}
   @sync_types ["get_available_models", "set_model", "set_thinking_level", "get_state", "get_session_stats", "get_messages", "clear_queue"]
   alias Polianka.Access.Apply, as: AccessApply
@@ -889,13 +889,10 @@ defmodule Polianka.Edge.Runtime do
       not is_binary(root) or Path.type(root) != :absolute -> {err("write_files: root must be an absolute path"), st}
       bad != nil -> {err("write_files: bad file #{inspect(bad["path"])}"), st}
       true ->
-        r =
-          Enum.reduce_while(files, :ok, fn f, :ok ->
+        r = Enum.reduce_while(files, :ok, fn f, :ok ->
             dest = Path.join(root, f["path"])
-            with :ok <- File.mkdir_p(Path.dirname(dest)),
-                 :ok <- Polianka.Persist.write_plain(dest, f["text"]),
-                 do: {:cont, :ok},
-                 else: (e -> {:halt, e})
+            with :ok <- File.mkdir_p(Path.dirname(dest)), :ok <- Persist.write_plain(dest, f["text"]),
+                 do: {:cont, :ok}, else: (e -> {:halt, e})
           end)
         case r do
           :ok -> {ok(%{"written" => Enum.map(files, & &1["path"])}), st}
@@ -2626,7 +2623,7 @@ defmodule Polianka.Edge.Runtime do
           update(st, s["id"], %{"thinking" => level})
         end)
       File.mkdir_p!(st.root)
-      Polianka.Persist.write_plain!(marker, "effort_migration_v1\n")
+      Persist.write_plain!(marker, "effort_migration_v1\n")
       st
     end
   end
@@ -2640,7 +2637,7 @@ defmodule Polianka.Edge.Runtime do
       MapSet.new()
     else
       File.mkdir_p!(st.root)
-      Polianka.Persist.write_plain!(marker, "effort_migration_v2\n")
+      Persist.write_plain!(marker, "effort_migration_v2\n")
       for({id, %{"thinking" => "off"}} <- st.sessions, into: MapSet.new(), do: id)
     end
   end
@@ -2687,7 +2684,7 @@ defmodule Polianka.Edge.Runtime do
          new = Regex.replace(~r/^(\s*anthropic_reasoning_effort\s*=\s*)"[^"]*"/m, bin, "\\1\"#{level}\""),
          true <- new != bin do
       if match?({:ok, _}, File.read_link(path)), do: File.rm!(path)
-      Polianka.Persist.write_plain!(path, new)
+      Persist.write_plain!(path, new)
     end
 
     :ok
@@ -2716,10 +2713,10 @@ defmodule Polianka.Edge.Runtime do
   defp move_shared_state(from, to, id) do
     old = Path.join(from, "polianka-session.#{id}.json")
     new = Path.join(to, "polianka-session.#{id}.json")
-    with true <- Polianka.Persist.get(:session_state, new) == %{}, %{"jsid" => jsid} when is_binary(jsid) <- Polianka.Persist.get(:session_state, old) do
+    with true <- Persist.get(:session_state, new) == %{}, %{"jsid" => jsid} when is_binary(jsid) <- Persist.get(:session_state, old) do
       Fs.mkdir_p!(Path.join(to, "sessions"))
       for f <- Path.wildcard(Path.join([from, "sessions", jsid <> "*"])), do: File.cp(f, Path.join([to, "sessions", Path.basename(f)]))
-      Polianka.Persist.move(:session_state, old, new)
+      Persist.move(:session_state, old, new)
     end
     :ok
   end

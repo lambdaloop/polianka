@@ -35,9 +35,7 @@ defmodule PoliankaWeb.InboxLive.Human do
       m = all() |> Map.update(iid, v, &Map.merge(&1, v)) |> Map.reject(fn {_, e} -> stamp(e) < t - @keep end)
       p = path()
       File.mkdir_p!(Path.dirname(p))
-      tmp = p <> ".tmp"
-      File.write!(tmp, JSON.encode!(m))
-      File.rename!(tmp, p)
+      Polianka.Persist.write_file!(p, JSON.encode!(m))
       :ok
     end)
   end
