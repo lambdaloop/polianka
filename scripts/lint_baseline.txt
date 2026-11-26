@@ -1,7 +1,7 @@
 bare_rescue lib/polianka/access/bounds.ex 1
 bare_rescue lib/polianka/actions/defaults.ex 1
 bare_rescue lib/polianka/actions/runner.ex 1
-bare_rescue lib/polianka/broker/broker.ex 1
+bare_rescue lib/polianka/broker/remote.ex 1
 bare_rescue lib/polianka/broker/glue.ex 1
 bare_rescue lib/polianka/cli/open.ex 2
 bare_rescue lib/polianka/tools/hub/inline.ex 1
