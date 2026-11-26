@@ -22,9 +22,21 @@ defmodule Polianka.Worktrees.State do
   def old_layout(repo, trees), do: for(t <- trees, Migrate.legacy?(t), do: row(repo, t))
 
   defp row(repo, t) do
-    %{"name" => Path.basename(t.path), "path" => t.path, "branch" => t.branch, "repo" => repo, "owner" => nil,
-      "purpose" => nil, "created_at" => nil, "base_commit" => nil, "landed" => false, "prunable" => t.prunable,
-      "present" => File.exists?(t.path), "dirty" => false, "state" => "old_layout"}
+    %{
+      "name" => Path.basename(t.path),
+      "path" => t.path,
+      "branch" => t.branch,
+      "repo" => repo,
+      "owner" => nil,
+      "purpose" => nil,
+      "created_at" => nil,
+      "base_commit" => nil,
+      "landed" => false,
+      "prunable" => t.prunable,
+      "present" => File.exists?(t.path),
+      "dirty" => false,
+      "state" => "old_layout"
+    }
   end
 
   # a session is running while its process is registered on this edge
