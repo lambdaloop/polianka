@@ -60,7 +60,7 @@ defmodule Polianka.Upgrade.OldStatesTest do
   test "Core.ToolHandler: the captured release state has no code_change to run and its keys are still the ones the module reads" do
     cur = state("core_tool_handler_v1.term")
     assert is_map(cur)
-    # `use GenServer` supplies the default code_change/3 (returns the state unchanged), so a reload keeps this state as is
+    # `use GenServer` supplies the default code_change/3, which returns the state unchanged
     Code.ensure_loaded!(Polianka.Core.ToolHandler)
     assert function_exported?(Polianka.Core.ToolHandler, :code_change, 3)
     PoliankaWeb.Fixtures.start_core()
