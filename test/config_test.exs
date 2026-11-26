@@ -15,6 +15,14 @@ defmodule Polianka.ConfigTest do
       end
     end
 
+    test "every key has a description, not its own name, and test-only keys are named test_*" do
+      for k <- Schema.keys() do
+        name = Atom.to_string(k.name)
+        assert String.length(k.doc) > 15 and k.doc != String.replace(name, "_", " "), "doc of #{name}"
+        if k.scopes == [:test], do: assert(String.starts_with?(name, "test_"), "#{name} is test-only")
+      end
+    end
+
     test "unknown key raises" do
       assert_raise ArgumentError, ~r/unknown config key/, fn -> Config.get(:no_such_key_at_all) end
     end
@@ -40,7 +48,7 @@ defmodule Polianka.ConfigTest do
       ping_every_s: 60,
       restore_model_wait_ms: 180_000,
       resume_ack_ms: 40_000,
-      session_stall_ms: 120_000,
+      test_session_stall_ms: 120_000,
       tool_deadline_ms: 100_000,
       view_base_url: "http://127.0.0.1:8442",
       web_view_after_s: 60,
@@ -118,7 +126,7 @@ defmodule Polianka.ConfigTest do
     end
 
     test "validation: type, unknown key, test-only scope" do
-      assert {:error, errs} = Config.validate(%{"ack_clear_ms" => "x", "nope_key" => 1, "audit_module" => "A"})
+      assert {:error, errs} = Config.validate(%{"ack_clear_ms" => "x", "nope_key" => 1, "test_audit_module" => "A"})
       assert Enum.any?(errs, &(&1 =~ "expected ms"))
       assert Enum.any?(errs, &(&1 =~ "unknown key"))
       assert Enum.any?(errs, &(&1 =~ "not settable"))
