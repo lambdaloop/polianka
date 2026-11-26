@@ -37,7 +37,7 @@ bare_rescue lib/polianka/topic/queries.ex 3
 bare_rescue lib/polianka/topic/server.ex 4
 bare_rescue lib/polianka/topic_access.ex 2
 bare_rescue lib/polianka/watches/hub.ex 1
-bare_rescue lib/polianka_web/actions.ex 1
+bare_rescue lib/polianka_web/actions/jobs.ex 1
 bare_rescue lib/polianka_web/blob_controller.ex 1
 bare_rescue lib/polianka_web/components/ptable.ex 1
 bare_rescue lib/polianka_web/components/sidebar.ex 2
@@ -50,7 +50,7 @@ bare_rescue lib/polianka_web/live/topic_live/thread_desc.ex 2
 bare_rescue lib/polianka_web/live/topic_live/thread_themes.ex 4
 bare_rescue lib/polianka_web/page_cache.ex 3
 bare_rescue lib/polianka_web/page_warmer.ex 1
-bare_rescue lib/polianka_web/read.ex 1
+bare_rescue lib/polianka_web/read/topics.ex 1
 bare_rescue lib/polianka_web/static_zip.ex 1
 bare_rescue lib/polianka_web/table_controller.ex 1
 bare_rescue lib/polianka_web/unread.ex 3
@@ -111,4 +111,3 @@ local_g lib/polianka/tools/hub.ex 3
 local_g lib/polianka_web/components/ptable.ex 1
 local_g lib/polianka_web/live/topic_live/thread_desc.ex 2
 local_g lib/polianka_web/live/topic_live/thread_themes.ex 2
-local_g lib/polianka_web/read/jobs.ex 1
