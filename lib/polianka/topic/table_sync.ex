@@ -27,6 +27,19 @@ defmodule Polianka.Topic.TableSync do
     end
   end
 
+  @doc """
+  Reader side (`Topic.rows/slim_rows/row`): with the per-topic flag `:ets_reads` on and the tables ready, the answer
+  comes from ETS without a call into Topic.Server. `:miss` means use the process (flag off, not ready, other table).
+  """
+  def read(topic, msg) do
+    if Flags.on?(topic, :ets_reads), do: lookup(topic, msg), else: :miss
+  end
+
+  defp lookup(topic, {:rows, t}), do: Tables.rows(topic, t)
+  defp lookup(topic, {:rows, t, :slim}), do: Tables.slim_rows(topic, t)
+  defp lookup(topic, {:row, t, k}), do: Tables.row(topic, t, k)
+  defp lookup(_, _), do: :miss
+
   @doc "Topic.Server (re)started: readers fall back to the process until the next snapshot."
   def restarted(topic), do: Tables.unready(topic)
 

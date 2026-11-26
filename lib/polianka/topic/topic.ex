@@ -174,6 +174,13 @@ defmodule Polianka.Topic do
 
   # read straight from the topic's ETS read cache (Server.cache_init); GenServer.call when missing/cold
   defp cached(topic, key, msg, timeout) do
+    case Polianka.Topic.TableSync.read(topic, msg) do
+      :miss -> cached_process(topic, key, msg, timeout)
+      {:ok, _} = hit -> hit
+    end
+  end
+
+  defp cached_process(topic, key, msg, timeout) do
     with [{_, tab}] <- Registry.lookup(Polianka.Registry, {:topic_ets, topic}),
          [{_, v}] <- (try do :ets.lookup(tab, key) rescue ArgumentError -> [] end) do
       {:ok, v}
