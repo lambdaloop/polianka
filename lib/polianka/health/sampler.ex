@@ -7,6 +7,15 @@ defmodule Polianka.Health.Sampler do
   """
   use GenServer
 
+  # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
+  @vsn 1
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:opts]
+    defstruct [:opts, over: %{}]
+  end
+
   @key {__MODULE__, :rows}
   @shared [Polianka.EdgeLink.Client, Polianka.EdgeLink.Core, Polianka.EdgeLink.Local, Polianka.EventStore,
            Polianka.Edge.Runtime, Polianka.Roles]
@@ -76,10 +85,16 @@ defmodule Polianka.Health.Sampler do
   end
 
   @impl true
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
+
+  @impl true
   def init(opts) do
     o = Keyword.merge(@defaults, opts)
     send(self(), :tick)
-    {:ok, %{opts: o, over: %{}}}
+    {:ok, %State{opts: o}}
   end
 
   @impl true
