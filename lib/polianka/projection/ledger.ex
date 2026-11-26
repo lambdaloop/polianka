@@ -133,40 +133,48 @@ defmodule Polianka.Projection.Ledger do
 
   defp entry_grant(st, ev, e, {by, fields}, status) do
     if e.type == "policy" and fields["role"] in ["grant", "write_root"] and status == "active" do
-      eid = e.id
-
-      gscope =
-        if fields["role"] == "grant",
-          do: fields["scope"],
-          else: %{"paths" => por(fields["paths"], []), "scope" => fields["scope"]}
-
-      prev = Db.get(st, "grants", eid) || %{}
-
-      Db.replace(st, "grants", %{
-        "policy_id" => eid,
-        "topic" => ev["topic"],
-        "d12_class" => por(fields["d12_class"], if(fields["role"] == "write_root", do: "write_root", else: "other")),
-        "scope" => por(gscope, %{}),
-        "expires_at" => fields["expires_at"],
-        "max_uses" => fields["max_uses"],
-        "uses" => 0,
-        "last_used_at" => nil,
-        "state" => "open",
-        "created_at" => por(e.ts, ev["ts"]),
-        "created_by" => por(prev["created_by"], by["kind"], "human"),
-        "verbatim" => fields["verbatim"],
-        "note" => fields["note"],
-        "grant_id" => prev["grant_id"],
-        "via" => por(fields["via"], prev["via"]),
-        "ask" => por(fields["ask"], prev["ask"]),
-        "node" => prev["node"],
-        "allows" => por(fields["allows"], prev["allows"]),
-        "grant_when" => por(fields["when"], prev["grant_when"]),
-        "nodes" => if(truthy?(fields["nodes"]), do: fields["nodes"], else: prev["nodes"])
-      })
+      prev = Db.get(st, "grants", e.id) || %{}
+      Db.replace(st, "grants", grant_row(ev, e, {by, fields}, prev))
     else
       st
     end
+  end
+
+  defp grant_row(ev, e, {by, fields}, prev) do
+    gscope =
+      if fields["role"] == "grant",
+        do: fields["scope"],
+        else: %{"paths" => por(fields["paths"], []), "scope" => fields["scope"]}
+
+    %{
+      "policy_id" => e.id,
+      "topic" => ev["topic"],
+      "d12_class" => por(fields["d12_class"], if(fields["role"] == "write_root", do: "write_root", else: "other")),
+      "scope" => por(gscope, %{}),
+      "expires_at" => fields["expires_at"],
+      "max_uses" => fields["max_uses"],
+      "uses" => 0,
+      "last_used_at" => nil,
+      "state" => "open",
+      "created_at" => por(e.ts, ev["ts"]),
+      "created_by" => por(prev["created_by"], by["kind"], "human"),
+      "verbatim" => fields["verbatim"],
+      "note" => fields["note"]
+    }
+    |> Map.merge(grant_inherited(fields, prev))
+  end
+
+  # what a re-appended policy keeps from the grant row already stored
+  defp grant_inherited(fields, prev) do
+    %{
+      "grant_id" => prev["grant_id"],
+      "via" => por(fields["via"], prev["via"]),
+      "ask" => por(fields["ask"], prev["ask"]),
+      "node" => prev["node"],
+      "allows" => por(fields["allows"], prev["allows"]),
+      "grant_when" => por(fields["when"], prev["grant_when"]),
+      "nodes" => if(truthy?(fields["nodes"]), do: fields["nodes"], else: prev["nodes"])
+    }
   end
 
   defp entry_via(st, ev, e, by) do
