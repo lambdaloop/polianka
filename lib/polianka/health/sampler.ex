@@ -8,8 +8,8 @@ defmodule Polianka.Health.Sampler do
   use GenServer
 
   @key {__MODULE__, :rows}
-  @shared [Polianka.EdgeLink.Client, Polianka.EdgeLink.Core, Polianka.EventStore, Polianka.Edge.Runtime,
-           Polianka.Core.ToolHandler, Polianka.Roles]
+  @shared [Polianka.EdgeLink.Client, Polianka.EdgeLink.Core, Polianka.EdgeLink.Local, Polianka.EventStore,
+           Polianka.Edge.Runtime, Polianka.Core.ToolHandler, Polianka.Roles]
   @defaults [interval_ms: 5_000, queue_limit: 500, window_ms: 30_000, top_cells: 5, extra: []]
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))

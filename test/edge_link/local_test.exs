@@ -19,6 +19,7 @@ defmodule Polianka.EdgeLinkLocalTest do
     n = System.unique_integer([:positive])
     dir = Path.join(System.tmp_dir!(), "pe-local-#{n}-#{System.os_time(:nanosecond)}")
     File.mkdir_p!(dir)
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     store = :"local_store_#{n}"
     old = Application.get_env(:polianka, Polianka.Topic)
     Application.put_env(:polianka, Polianka.Topic, Keyword.put(old, :store_name, store))
@@ -32,7 +33,9 @@ defmodule Polianka.EdgeLinkLocalTest do
       File.rm_rf(dir)
     end)
 
-    {:ok, store: store, name: :"local_#{n}"}
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
+    name = :"local_#{n}"
+    {:ok, store: store, name: name}
   end
 
   defp start_local(name, handler) do

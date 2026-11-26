@@ -12,10 +12,13 @@ defmodule Polianka.Events.Sink do
   (`"type"` + `"payload"`, optional `"id"`), see `link_event/1`.
   """
 
+  alias Polianka.Events.Sink.{Local, Remote}
+
   @type target :: GenServer.server() | String.t() | nil
 
   @callback publish(target, sid :: String.t(), topic :: String.t(), event :: map()) :: {:ok, term()} | {:error, term()}
-  @callback publish_durable(target, sid :: String.t(), topic :: String.t(), event :: map()) :: {:ok, term()} | {:error, term()}
+  @callback publish_durable(target, sid :: String.t(), topic :: String.t(), event :: map()) ::
+              {:ok, term()} | {:error, term()}
   @callback publish_nowait(target, sid :: String.t(), topic :: String.t(), event :: map()) :: {:ok, term()} | term()
   @callback publish_live(target, sid :: String.t(), topic :: String.t(), event :: map()) :: :ok | term()
 
@@ -25,7 +28,7 @@ defmodule Polianka.Events.Sink do
   """
   @spec impl(String.t() | nil) :: module
   def impl(topic \\ nil) do
-    if direct?(topic), do: Polianka.Events.Sink.Local, else: Polianka.Events.Sink.Remote
+    if direct?(topic), do: Local, else: Remote
   end
 
   @doc """
@@ -54,13 +57,13 @@ defmodule Polianka.Events.Sink do
   def edge_publish(link, sid, topic, ev, mod \\ nil) do
     cond do
       mod != nil -> if is_pid(link) or Process.whereis(link), do: mod.publish_nowait(link, sid, topic, ev)
-      is_pid(link) or Process.whereis(link) -> Polianka.Events.Sink.Remote.publish_nowait(link, sid, topic, ev)
-      in_node?() and is_binary(topic) -> Polianka.Events.Sink.Local.publish_nowait(nil, sid, topic, ev)
+      is_pid(link) or Process.whereis(link) -> Remote.publish_nowait(link, sid, topic, ev)
+      in_node?() and is_binary(topic) -> Local.publish_nowait(nil, sid, topic, ev)
       true -> :ok
     end
   end
 
-  @doc "The EventStore shape of a session event: `\"type\"` + `\"payload\"` (with the edge's `ts`), `\"id\"` when it has one."
+  @doc ~S|The EventStore shape of a session event: "type" + "payload" (with the edge's `ts`), "id" when it has one.|
   @spec link_event(map) :: map
   def link_event(ev) do
     # the edge's own clock: the transcript orders a late entry (a TUI prompt read from history) by it

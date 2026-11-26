@@ -13,8 +13,8 @@ defmodule Polianka.Topic.Writer do
   """
   use GenServer
   require Logger
-  alias Polianka.{EventStore, Topic}
   alias Polianka.EdgeLink.Native
+  alias Polianka.{EventStore, Topic}
 
   @vsn 1
   @drain 50
@@ -171,8 +171,11 @@ defmodule Polianka.Topic.Writer do
   defp serve(st, batch) do
     {st, live} =
       Enum.reduce(batch, {st, []}, fn {from, {:write, sid, edge, evs, dl}} = c, {st, live} ->
-        case owner(st, sid, edge) do
-          {:ok, st} -> {st, [{from, stamp(evs, sid, edge), dl} | live]}
+        # a caller whose deadline passed has given up (and keeps the events): do not spend the store's time on it
+        with true <- dl == 0 or dl > System.monotonic_time(:millisecond) || {:error, :timeout},
+             {:ok, st} <- owner(st, sid, edge) do
+          {st, [{from, stamp(evs, sid, edge), dl} | live]}
+        else
           {:error, e} -> GenServer.reply(elem(c, 0), {:error, e}); {st, live}
         end
       end)
@@ -244,7 +247,9 @@ defmodule Polianka.Topic.Writer do
   end
 
   defp claim(st, sid, edge) do
-    case EventStore.entity_put(Topic.store_name(), "session_owner", sid, "edge:" <> edge, %{"edge" => edge, "at" => System.os_time(:millisecond)}) do
+    row = %{"edge" => edge, "at" => System.os_time(:millisecond)}
+
+    case EventStore.entity_put(Topic.store_name(), "session_owner", sid, "edge:" <> edge, row) do
       ok when ok == :ok or elem(ok, 0) == :ok -> {:ok, %{st | owners: MapSet.put(st.owners, {sid, edge})}}
       other -> Logger.warning("writer #{st.topic}: owner claim of #{sid}: #{inspect(other)}"); {:error, :store}
     end

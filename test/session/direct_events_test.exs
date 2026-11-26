@@ -7,6 +7,7 @@ defmodule Polianka.Session.DirectEventsTest do
   """
   use ExUnit.Case, async: false
   @moduletag capture_log: true
+  alias Polianka.Events.Shadow
   alias Polianka.{EventStore, Flags}
   alias Polianka.EventStore.Reader
   alias Polianka.Jcode.Daemon
@@ -28,6 +29,7 @@ defmodule Polianka.Session.DirectEventsTest do
     run = Path.join(base, "run")
     File.mkdir_p!(home)
     File.mkdir_p!(run)
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"direct_store_#{n}"
     db = Path.join(base, "core.db")
     old = Application.get_env(:polianka, Polianka.Topic)
@@ -46,18 +48,26 @@ defmodule Polianka.Session.DirectEventsTest do
       File.rm_rf(base)
     end)
 
-    {:ok, id: id, topic: topic, h: h, store: name, db: db, opts: [id: id, topic: topic, home: home, run: run, cwd: base, policy: %{}]}
+    opts = [id: id, topic: topic, home: home, run: run, cwd: base, policy: %{}]
+    {:ok, id: id, topic: topic, h: h, store: name, db: db, opts: opts}
+  end
+
+  defp poll(f, deadline) do
+    cond do
+      v = f.() -> v
+      System.monotonic_time(:millisecond) > deadline -> nil
+      true -> Process.sleep(25) && poll(f, deadline)
+    end
   end
 
   defp start_store(name, db) do
-    spec = Elixir.Supervisor.child_spec({EventStore, path: db, name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off}, id: name)
-    {:ok, _} = start_supervised(spec)
+    args = [path: db, name: name, segment_ms: :off, disk_ms: :off, backup_hour: :off]
+    {:ok, _} = start_supervised(Elixir.Supervisor.child_spec({EventStore, args}, id: name))
   end
 
   defp wait(f, ms \\ 20_000) do
     deadline = System.monotonic_time(:millisecond) + ms
-    Stream.repeatedly(fn -> f.() end) |> Enum.find(fn v -> v || (Process.sleep(25); System.monotonic_time(:millisecond) > deadline) end)
-    f.() || flunk("timed out")
+    poll(f, deadline) || flunk("timed out")
   end
 
   defp boot(%{id: id, opts: opts}) do
@@ -166,7 +176,7 @@ defmodule Polianka.Session.DirectEventsTest do
   defp link(store, edge) do
     receive do
       {:"$gen_call", from, {:pub, sid, topic, ev}} ->
-        ev = Polianka.Events.Shadow.expected(ev, sid, edge)
+        ev = Shadow.expected(ev, sid, edge)
         {:ok, _} = EventStore.append(store, topic, [ev], 5_000)
         GenServer.reply(from, {:ok, ev["id"]})
       _ -> :ok
@@ -178,16 +188,17 @@ defmodule Polianka.Session.DirectEventsTest do
   test "shadow mode: the link writes, the rows match what the direct path would write", %{id: id, store: store, topic: topic, h: h, opts: opts} = c do
     :ok = Flags.set(:direct_events, topic, false, store)
     :ok = Flags.set(:direct_events_shadow, topic, true, store)
+    # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
     name = :"shadow_link_#{id}"
     Process.register(spawn_link(fn -> link(store, Daemon.edge_id()) end), name)
-    if is_nil(Process.whereis(Polianka.Events.Shadow)), do: start_supervised!({Polianka.Events.Shadow, out: Path.join(System.tmp_dir!(), "shadow-#{id}.jsonl"), tick: false})
+    if is_nil(Process.whereis(Shadow)), do: start_supervised!({Shadow, out: Path.join(System.tmp_dir!(), "shadow-#{id}.jsonl"), tick: false})
     {:ok, _} = Supervisor.start(Keyword.put(opts, :link, name))
     wait(fn -> (try do Server.info(id).status rescue _ -> nil catch _, _ -> nil end) == :idle end)
     for i <- 1..5, do: tool(h, i)
     wait(fn -> length(tool_ids(c)) == 5 end)
     assert tool_ids(c) == for(i <- 1..5, do: "c#{i}")
-    :ok = Polianka.Events.Shadow.settle()
-    out = :sys.get_state(Polianka.Events.Shadow).out
+    :ok = Shadow.settle()
+    out = :sys.get_state(Shadow).out
     mine = out |> File.read!() |> String.split("\n", trim: true) |> Enum.map(&Jason.decode!/1) |> Enum.filter(&(&1["topic"] == topic))
     assert [%{"expected" => n, "mismatches" => 0, "order_ok" => true}] = mine
     assert n >= 5

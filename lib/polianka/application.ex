@@ -53,7 +53,10 @@ defmodule Polianka.Application do
       }
     ] ++
       if(roles != [],
-        do: [Polianka.Telemetry, Polianka.SlowLog, Polianka.ReadTiming, Polianka.Health.Alive, Polianka.Health.Sampler, Polianka.Events.Shadow],
+        do: [
+          Polianka.Telemetry, Polianka.SlowLog, Polianka.ReadTiming, Polianka.Health.Alive,
+          Polianka.Health.Sampler, Polianka.Events.Shadow
+        ],
         else: []
       ) ++
       if("core" in roles, do: [PoliankaWeb.Presence, PoliankaWeb.PageCache, PoliankaWeb.PageWarmer], else: [])

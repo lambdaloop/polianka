@@ -7,6 +7,8 @@ defmodule Polianka.Events.Sink.Local do
   Text deltas never come here: `Emit` relays them to the topic PubSub itself (`publish_live/4`).
   """
   @behaviour Polianka.Events.Sink
+  alias Polianka.EdgeLink.Native
+  alias Polianka.Jcode.Daemon
   alias Polianka.Topic.Writer
 
   @deadline 2_000
@@ -20,17 +22,17 @@ defmodule Polianka.Events.Sink.Local do
   def publish_durable(target, sid, topic, ev), do: publish(target, sid, topic, ev)
   @impl true
   def publish_nowait(_target, sid, topic, ev) do
-    case Writer.write_nowait(topic, sid, Polianka.Jcode.Daemon.edge_id(), [ev]) do
+    case Writer.write_nowait(topic, sid, Daemon.edge_id(), [ev]) do
       :ok -> {:ok, :queued}
       e -> e
     end
   end
 
   @impl true
-  def publish_live(_target, sid, topic, ev), do: Polianka.EdgeLink.Native.relay_delta(sid, topic, ev)
+  def publish_live(_target, sid, topic, ev), do: Native.relay_delta(sid, topic, ev)
 
   @doc "Append `evs` (EventStore shape) of session `sid`; `{:ok, ids}` | `{:error, reason}`."
-  def write(sid, topic, evs), do: Writer.write(topic, sid, Polianka.Jcode.Daemon.edge_id(), evs, @deadline)
+  def write(sid, topic, evs), do: Writer.write(topic, sid, Daemon.edge_id(), evs, @deadline)
 
   @doc "True when the store answers now (the backlog retry probes with it)."
   def ready?(topic), do: Writer.ready?(topic)

@@ -9,6 +9,7 @@ Polianka.Edge.TopicEdge vsn=1 fields=-
 Polianka.Edge.TopicSup vsn=1 fields=-
 Polianka.EdgeLink.Client vsn=1 fields=-
 Polianka.EdgeLink.Core vsn=2 fields=-
+Polianka.EdgeLink.Local vsn=1 fields=-
 Polianka.Egress.Conn vsn=2 fields=-
 Polianka.Egress.Listener vsn=2 fields=-
 Polianka.Egress.Policy vsn=2 fields=allow_private,entries,grants,mode,port
@@ -16,6 +17,7 @@ Polianka.Egress.Supervisor vsn=2 fields=-
 Polianka.EventStore vsn=2 fields=-
 Polianka.EventStore.BlobMirror vsn=1 fields=-
 Polianka.EventStore.Watch vsn=1 fields=-
+Polianka.Events.Shadow vsn=1 fields=-
 Polianka.ExportView vsn=1 fields=-
 Polianka.Jcode.Conn vsn=2 fields=-
 Polianka.Jobs vsn=1 fields=-
@@ -27,5 +29,6 @@ Polianka.Session.Server vsn=6 fields=accept_q,adopted,ask,backoff_ms,bg,bin_chec
 Polianka.Topic.Cell vsn=1 fields=-
 Polianka.Topic.Cell.Idle vsn=1 fields=-
 Polianka.Topic.Server vsn=4 fields=-
+Polianka.Topic.Writer vsn=1 fields=-
 Polianka.Watches.Hub vsn=3 fields=-
 Polianka.Watches.Watch vsn=2 fields=-
