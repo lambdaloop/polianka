@@ -81,6 +81,7 @@ defmodule Polianka.Tools.Worktree.Sweep do
     verdict =
       cond do
         session_alive?(sid) -> :running
+        sid == nil -> :old_layout
         head == nil -> :broken
         not MapSet.member?(merged, t.branch) -> :unmerged
         dirty -> :uncommitted
