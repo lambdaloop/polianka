@@ -1,16 +1,34 @@
 defmodule Polianka.Edge.Runtime.Sessions do
   @moduledoc false
-  alias Polianka.Jcode.Daemon
+  # Moved verbatim from Runtime (step 03): the checks below are disabled for the moved code, split planned in step 16.
+  # credo:disable-for-this-file Credo.Check.Readability.MaxLineLength
+  # credo:disable-for-this-file Credo.Check.Refactor.CyclomaticComplexity
+  # credo:disable-for-this-file Credo.Check.Refactor.ABCSize
+  # credo:disable-for-this-file Credo.Check.Refactor.Nesting
+  # credo:disable-for-this-file Credo.Check.Refactor.FunctionArity
+  # credo:disable-for-this-file Credo.Check.Readability.WithSingleClause
+  # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
+  # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
+  # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Edge.Runtime.HostDeps
+  alias Polianka.Jcode.Daemon
   require Logger
-  alias Polianka.EdgeStore
   alias Polianka.Access.Apply, as: AccessApply
   alias Polianka.Edge.Commands.Autonomy
-  alias Polianka.Edge.Runtime.{Confirm, Prompts}
+  alias Polianka.Edge.Runtime.Confirm
+  alias Polianka.Edge.Runtime.Prompts
+  alias Polianka.EdgeStore
   import Polianka.Edge.Runtime.Util
-  alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime
-  alias Polianka.Edge.Runtime.{Answers, Cmd, Launch, Mirror, Notes, Roots, Rpc, Stale}
+  alias Polianka.Edge.Runtime.Answers
+  alias Polianka.Edge.Runtime.Cmd
+  alias Polianka.Edge.Runtime.Hosts
+  alias Polianka.Edge.Runtime.Launch
+  alias Polianka.Edge.Runtime.Mirror
+  alias Polianka.Edge.Runtime.Notes
+  alias Polianka.Edge.Runtime.Roots
+  alias Polianka.Edge.Runtime.Rpc
+  alias Polianka.Edge.Runtime.Stale
   @call_ms 5_000
   @live ~w(starting live)
   # TS root.ts:1166-1171 + traceToManager (root.ts:4542): Lili's direct message to a child also reaches the
@@ -696,35 +714,9 @@ defmodule Polianka.Edge.Runtime.Sessions do
           st
         end
       %{"access_pending_restart" => true, "status" => s0} = s when s0 in @live ->
-        opts = Launch.session_opts(st, s)
-        Logger.info("edge runtime: #{sid} relaunching for its access (own daemon: #{own_daemon?(st, s, opts)}, run #{opts[:run]})")
-        m0 = Runtime.mod(st)
-        if function_exported?(m0, :note_relaunch, 2), do: m0.note_relaunch(sid, "the access granted to you")
-        Runtime.stop_fun(st.o).(sid)
-        # the sandbox is fixed when the daemon starts: a session with its own daemon gets a new one
-        if own_daemon?(st, s, opts) do
-          Daemon.note_lost(opts[:run], "its access changed")
-          (st.o[:reap] || (&Daemon.reap/1)).(opts[:run])
-        else
-          if s["role"] in ["manager", "root"], do: Stale.replace_stale_daemon(st, s, opts)
-        end
-        st = Runtime.update(st, sid, %{"access_pending_restart" => false, "access_now" => nil, "access_boundary" => nil})
-        s = st.sessions[sid]
-        start = Runtime.start_fun(st.o)
-        texts = s["after_restart"] || []
-        st = Runtime.update(st, sid, %{"after_restart" => []})
-        m = Runtime.mod(st)
-        mgr? = s["role"] in ["manager", "root"]
-        Runtime.run(st, fn ->
-          start.(Launch.with_prompt(opts, st, s)); Enum.each(texts, &m.send_message(sid, &1))
-          if mgr?, do: Stale.hold_actions(s["topic"], false)
-        end)
-        added = s["access_added"] || []
-        st = Runtime.update(st, sid, %{"access_added" => []})
-        Runtime.publish(st, s, "sandbox.changed", reject_nil(%{"node" => sid, "access" => s["access"], "reason" => "access_changed",
-          "access_pending" => false, "notice" => applied_notice(added),
-          "profile" => opts[:sandbox] && inspect(opts[:sandbox], limit: 20)}))
-        st
+        # session_opts (home seeding, sandbox files) and the daemon reap touch the disk and processes: off the runtime
+        job = fn -> access_relaunch_stop(st, sid, s) end
+        Roots.io_then(st, s["topic"], {:access_restart, sid}, job, 120_000, {:access_relaunch, sid})
       # the relaunch did not happen (session gone meanwhile): release what was held for it
       s when is_map(s) ->
         Logger.info("edge runtime: #{sid} access restart skipped (pending #{inspect(s["access_pending_restart"])}, status #{inspect(s["status"])})")
@@ -737,6 +729,60 @@ defmodule Polianka.Edge.Runtime.Sessions do
         st
       _ -> st
     end
+  end
+
+  # off the runtime: the new options, then the old daemon stopped (and reaped when it was its own)
+  defp access_relaunch_stop(st, sid, s) do
+    opts = Launch.session_opts(st, s)
+    Logger.info("edge runtime: #{sid} relaunching for its access (own daemon: #{own_daemon?(st, s, opts)}, run #{opts[:run]})")
+    m0 = Runtime.mod(st)
+    if function_exported?(m0, :note_relaunch, 2), do: m0.note_relaunch(sid, "the access granted to you")
+    Runtime.stop_fun(st.o).(sid)
+    # the sandbox is fixed when the daemon starts: a session with its own daemon gets a new one
+    if own_daemon?(st, s, opts) do
+      Daemon.note_lost(opts[:run], "its access changed")
+      (st.o[:reap] || (&Daemon.reap/1)).(opts[:run])
+    else
+      if s["role"] in ["manager", "root"], do: Stale.replace_stale_daemon(st, s, opts)
+    end
+    opts
+  end
+
+  @doc false
+  # a continuation job finished (Roots.io_then/6): back on the runtime
+  def io_cont(st, {:review_settled, sid, outcome}, res), do: Roots.review_report(st, sid, outcome, res)
+
+  def io_cont(st, {:access_relaunch, sid}, {:error, e}) do
+    Logger.warning("edge runtime: #{sid} access relaunch stop failed: #{inspect(e, limit: 5)}; retrying")
+    Process.send_after(self(), {:access_restart, sid}, st.o[:build_poll_ms] || 5_000)
+    st
+  end
+
+  def io_cont(st, {:access_relaunch, sid}, opts) do
+    case st.sessions[sid] do
+      %{"access_pending_restart" => true} -> access_relaunch_start(st, sid, opts)
+      _ -> st
+    end
+  end
+
+  defp access_relaunch_start(st, sid, opts) do
+    st = Runtime.update(st, sid, %{"access_pending_restart" => false, "access_now" => nil, "access_boundary" => nil})
+    s = st.sessions[sid]
+    start = Runtime.start_fun(st.o)
+    texts = s["after_restart"] || []
+    st = Runtime.update(st, sid, %{"after_restart" => []})
+    m = Runtime.mod(st)
+    mgr? = s["role"] in ["manager", "root"]
+    Runtime.run(st, fn ->
+      start.(Launch.with_prompt(opts, st, s)); Enum.each(texts, &m.send_message(sid, &1))
+      if mgr?, do: Stale.hold_actions(s["topic"], false)
+    end)
+    added = s["access_added"] || []
+    st = Runtime.update(st, sid, %{"access_added" => []})
+    Runtime.publish(st, s, "sandbox.changed", reject_nil(%{"node" => sid, "access" => s["access"], "reason" => "access_changed",
+      "access_pending" => false, "notice" => applied_notice(added),
+      "profile" => opts[:sandbox] && inspect(opts[:sandbox], limit: 20)}))
+    st
   end
 
   # Children of an adopted topic started before 21bd113 still run inside the manager's daemon

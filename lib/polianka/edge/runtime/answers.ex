@@ -1,12 +1,23 @@
 defmodule Polianka.Edge.Runtime.Answers do
   @moduledoc false
+  # Moved verbatim from Runtime (step 03): the checks below are disabled for the moved code, split planned in step 16.
+  # credo:disable-for-this-file Credo.Check.Readability.MaxLineLength
+  # credo:disable-for-this-file Credo.Check.Refactor.CyclomaticComplexity
+  # credo:disable-for-this-file Credo.Check.Refactor.ABCSize
+  # credo:disable-for-this-file Credo.Check.Refactor.Nesting
+  # credo:disable-for-this-file Credo.Check.Refactor.FunctionArity
+  # credo:disable-for-this-file Credo.Check.Readability.WithSingleClause
+  # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
+  # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
+  # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Edge.Handoff
   require Logger
   alias Polianka.Edge.Runtime.Prompts
   import Polianka.Edge.Runtime.Util
-  alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime
-  alias Polianka.Edge.Runtime.{Roots, Sessions}
+  alias Polianka.Edge.Runtime.Hosts
+  alias Polianka.Edge.Runtime.Roots
+  alias Polianka.Edge.Runtime.Sessions
   @live ~w(starting live)
 
   @doc false

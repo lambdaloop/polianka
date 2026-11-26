@@ -49,14 +49,14 @@ defmodule Polianka.Edge.Runtime do
 
   alias Polianka.Edge.Runtime.TmpCleanup
 
-  alias Polianka.EdgeStore
-  alias Polianka.Jcode.Effort
   alias Polianka.Edge.Handoff
   alias Polianka.Edge.Router
-  alias Polianka.Edge.Runtime.Confirm
   alias Polianka.Edge.Runtime.{Answers, Cmd, Launch, Mirror, Models, Notes, Roots, Rpc, Sessions, Stale}
+  alias Polianka.Edge.Runtime.Confirm
   alias Polianka.Edge.Runtime.State
+  alias Polianka.EdgeStore
   alias Polianka.Jcode.Builds
+  alias Polianka.Jcode.Effort
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
 
@@ -673,6 +673,22 @@ defmodule Polianka.Edge.Runtime do
 
   defp do_cast_3(_m, st), do: {:noreply, st}
 
+  defp wake_message(st, s, owner, text) do
+    case s["notes"] do
+      [_ | _] = notes ->
+        msg = Notes.notes_prefix(notes) <> "\n\n" <> Polianka.Notice.compact(text)
+        {msg, update(st, owner, %{"notes" => []})}
+
+      _ ->
+        {Polianka.Notice.compact(text), st}
+    end
+  end
+
+  defp wake_send(m, root, owner, msg, text) do
+    if is_pid(root), do: Answers.catch_exit(fn -> Polianka.Root.Server.record_wake(root, "watch", text) end)
+    m.send_message(owner, msg)
+  end
+
   defp host_wake(st, owner, text) do
     if Roots.live?(st, owner) do
       m = mod(st)
@@ -680,14 +696,8 @@ defmodule Polianka.Edge.Runtime do
       # R6: a watch wake that starts a manager turn counts against the root's wake budget (logged, not blocked)
       root = if s["role"] in ["manager", "root"], do: st.roots[s["topic"]]
       # queued notes ride along with the wake (TS: handed over at the earliest moment)
-      {msg, st} = case s["notes"] do
-        [_ | _] = notes -> {Notes.notes_prefix(notes) <> "\n\n" <> Polianka.Notice.compact(text), update(st, owner, %{"notes" => []})}
-        _ -> {Polianka.Notice.compact(text), st}
-      end
-      run(st, fn ->
-        if is_pid(root), do: Answers.catch_exit(fn -> Polianka.Root.Server.record_wake(root, "watch", text) end)
-        m.send_message(owner, msg)
-      end)
+      {msg, st} = wake_message(st, s, owner, text)
+      run(st, fn -> wake_send(m, root, owner, msg, text) end)
       {:reply, :delivered, st}
     else
       {:reply, :pending_resume, st}
@@ -780,7 +790,6 @@ defmodule Polianka.Edge.Runtime do
 
   # ---- B29/B31/R11: a topic whose manager (its pi root) is gone or parked errored gets relaunched
 
-
   @doc false
   def root_children(st, topic) do
     for {_, c} <- st.sessions, c["topic"] == topic, c["role"] not in ["manager", "root"] do
@@ -805,7 +814,6 @@ defmodule Polianka.Edge.Runtime do
       _ -> "thread"
     end
   end
-
 
   # H9/H5: a message the hub accepted that the outbox gave up on is not left showing "delivered":
   # input.delivered with how "failed" turns its bubble into "not sent" with Resend

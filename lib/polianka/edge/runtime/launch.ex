@@ -1,16 +1,28 @@
 defmodule Polianka.Edge.Runtime.Launch do
   @moduledoc false
-  alias Polianka.Worktrees.Git
-  alias Polianka.Sandbox.Session
-  alias Polianka.Root.PromptsRt
+  # Moved verbatim from Runtime (step 03): the checks below are disabled for the moved code, split planned in step 16.
+  # credo:disable-for-this-file Credo.Check.Readability.MaxLineLength
+  # credo:disable-for-this-file Credo.Check.Refactor.CyclomaticComplexity
+  # credo:disable-for-this-file Credo.Check.Refactor.ABCSize
+  # credo:disable-for-this-file Credo.Check.Refactor.Nesting
+  # credo:disable-for-this-file Credo.Check.Refactor.FunctionArity
+  # credo:disable-for-this-file Credo.Check.Readability.WithSingleClause
+  # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
+  # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
+  # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Access.Bounds
+  alias Polianka.Root.PromptsRt
+  alias Polianka.Sandbox.Session
+  alias Polianka.Worktrees.Git
   require Logger
-  alias Polianka.Fs
   alias Polianka.Edge.Runtime.Prompts
+  alias Polianka.Fs
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
-  alias Polianka.Edge.Runtime.{Answers, Models, Sessions}
+  alias Polianka.Edge.Runtime.Answers
+  alias Polianka.Edge.Runtime.Models
+  alias Polianka.Edge.Runtime.Sessions
   # a manager's prompt refresh is only a hint: never let a slow root view hold this process (and every
   # command queued behind it) for the whole call; a refresh that timed out rides the next message
   @view_ms 750
@@ -26,66 +38,70 @@ defmodule Polianka.Edge.Runtime.Launch do
     st = if held != [], do: Runtime.update(st, s["id"], %{"pending_extra" => nil}), else: st
     {st, s} = Models.settle_effort(st, s)
     me = self()
-    o = st.o
-    sid = s["id"]
-    m = Runtime.mod(st)
     root = st.roots[s["topic"]]
     kids = Runtime.root_children(st, s["topic"])
 
     # session_opts/2 and topic_repo/3 touch the filesystem (home seeding, .git stats, sandbox
     # bounds on NFS): they run in the task, not in this process that every command goes through
-    Task.Supervisor.start_child(Polianka.Tasks, fn ->
-      attempt = fn ->
-        try do
-          opts0 = session_opts(st, s)
-          repo = topic_repo(o, st, s)
-
-          with {:ok, cwd} <- workdir(repo, st.root, s),
-               :ok <- write_task_md(s, cwd, ledger_slice(root, kids, s), session_repo(repo, s)),
-               opts = opts0 |> Keyword.put(:cwd, cwd) |> with_policy(st, Map.put(s, "cwd", cwd), cwd),
-               {:ok, _} <- started(Runtime.start_fun(o).(opts)) do
-            {:ok, cwd}
-          end
-        rescue
-          e -> {:error, Exception.message(e)}
-        catch
-          k, e -> {:error, "#{k}: #{inspect(e, limit: 10)}"}
-        end
-      end
-
-      # several spawns at once (a restart, a burst of builds) can time out on a busy host (NFS worktree prep,
-      # daemon start); a failed launch is retried on its own checkout before it is declared failed
-      r =
-        case launch_retry(sid, attempt, o[:launch_attempts] || 4, o[:launch_backoff_ms] || 5_000) do
-          {:ok, cwd} ->
-            try do
-              # J46: a spawn's model/thinking (an adopted session: the ones the TS host ran it with)
-              Models.restore_model(st, m, sid, s, if(first?, do: "spawn", else: "replay"))
-              # the task card is the first prompt: sent before the session goes live, so a message
-              # that arrived while it was starting (queued, flushed on :spawned) lands after it
-              if first? and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""],
-                do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
-              Enum.each(extra, &m.send_message(sid, &1))
-              send(me, {:spawned, sid, %{"cwd" => cwd, "status" => "live"}})
-              :ok
-            rescue
-              e -> {:error, Exception.message(e)}
-            catch
-              k, e -> {:error, "#{k}: #{inspect(e, limit: 10)}"}
-            end
-
-          e -> e
-        end
-
-      with {:error, e} <- r do
-        Logger.warning("edge runtime: spawn #{sid} failed: #{inspect(e)}")
-        # H3: the messages that were to follow the launch are kept on the session, and go out with its next start
-        held = if extra != [], do: %{"pending_extra" => extra}, else: %{}
-        send(me, {:spawned, sid, Map.merge(%{"status" => "failed", "error" => inspect(e, limit: 10)}, held)})
-      end
-    end)
+    Task.Supervisor.start_child(Polianka.Tasks, fn -> launch_job(st, s, first?, extra, root, kids, me) end)
 
     st
+  end
+
+  defp launch_attempt(st, s, root, kids) do
+    o = st.o
+    opts0 = session_opts(st, s)
+    repo = topic_repo(o, st, s)
+
+    with {:ok, cwd} <- workdir(repo, st.root, s),
+         :ok <- write_task_md(s, cwd, ledger_slice(root, kids, s), session_repo(repo, s)),
+         opts = opts0 |> Keyword.put(:cwd, cwd) |> with_policy(st, Map.put(s, "cwd", cwd), cwd),
+         {:ok, _} <- started(Runtime.start_fun(o).(opts)) do
+      {:ok, cwd}
+    end
+  rescue
+    e -> {:error, Exception.message(e)}
+  catch
+    k, e -> {:error, "#{k}: #{inspect(e, limit: 10)}"}
+  end
+
+  defp launch_job(st, s, first?, extra, root, kids, me) do
+    o = st.o
+    sid = s["id"]
+    attempt = fn -> launch_attempt(st, s, root, kids) end
+
+    # several spawns at once (a restart, a burst of builds) can time out on a busy host (NFS worktree prep,
+    # daemon start); a failed launch is retried on its own checkout before it is declared failed
+    r =
+      case launch_retry(sid, attempt, o[:launch_attempts] || 4, o[:launch_backoff_ms] || 5_000) do
+        {:ok, cwd} -> launch_first_prompts(st, s, first?, extra, me, cwd)
+        e -> e
+      end
+
+    with {:error, e} <- r do
+      Logger.warning("edge runtime: spawn #{sid} failed: #{inspect(e)}")
+      # H3: the messages that were to follow the launch are kept on the session, and go out with its next start
+      held = if extra != [], do: %{"pending_extra" => extra}, else: %{}
+      send(me, {:spawned, sid, Map.merge(%{"status" => "failed", "error" => inspect(e, limit: 10)}, held)})
+    end
+  end
+
+  defp launch_first_prompts(st, s, first?, extra, me, cwd) do
+    sid = s["id"]
+    m = Runtime.mod(st)
+    # J46: a spawn's model/thinking (an adopted session: the ones the TS host ran it with)
+    Models.restore_model(st, m, sid, s, if(first?, do: "spawn", else: "replay"))
+    # the task card is the first prompt: sent before the session goes live, so a message
+    # that arrived while it was starting (queued, flushed on :spawned) lands after it
+    if first? and is_map(s["spawn"]) and s["spawn"]["task"] not in [nil, ""],
+      do: m.send_message(sid, Prompts.task_card(s["name"], s["spawn"]))
+    Enum.each(extra, &m.send_message(sid, &1))
+    send(me, {:spawned, sid, %{"cwd" => cwd, "status" => "live"}})
+    :ok
+  rescue
+    e -> {:error, Exception.message(e)}
+  catch
+    k, e -> {:error, "#{k}: #{inspect(e, limit: 10)}"}
   end
 
   @doc false

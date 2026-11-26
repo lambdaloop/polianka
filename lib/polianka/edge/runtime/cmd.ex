@@ -1,18 +1,42 @@
 defmodule Polianka.Edge.Runtime.Cmd do
   @moduledoc false
-  alias Polianka.Root.Server
+  # Moved verbatim from Runtime (step 03): the checks below are disabled for the moved code, split planned in step 16.
+  # credo:disable-for-this-file Credo.Check.Readability.MaxLineLength
+  # credo:disable-for-this-file Credo.Check.Refactor.CyclomaticComplexity
+  # credo:disable-for-this-file Credo.Check.Refactor.ABCSize
+  # credo:disable-for-this-file Credo.Check.Refactor.Nesting
+  # credo:disable-for-this-file Credo.Check.Refactor.FunctionArity
+  # credo:disable-for-this-file Credo.Check.Readability.WithSingleClause
+  # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
+  # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
+  # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Edge.Handoff
+  alias Polianka.Root.Server
   require Logger
   alias Polianka.Access.Envelope, as: AccessEnvelope
   alias Polianka.Broker.Glue, as: BrokerGlue
-  alias Polianka.Edge.Commands.{Access, Asks, Autonomy, Docs, Lifecycle, Message, Model, Review}
+  alias Polianka.Edge.Commands.Access
+  alias Polianka.Edge.Commands.Asks
+  alias Polianka.Edge.Commands.Autonomy
+  alias Polianka.Edge.Commands.Docs
+  alias Polianka.Edge.Commands.Lifecycle
+  alias Polianka.Edge.Commands.Message
+  alias Polianka.Edge.Commands.Model
+  alias Polianka.Edge.Commands.Review
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.Root.Text, as: RootText
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
-  alias Polianka.Edge.Runtime.Hosts
   alias Polianka.Edge.Runtime
-  alias Polianka.Edge.Runtime.{Answers, Launch, Models, Notes, Roots, Rpc, Sessions, Stale}
+  alias Polianka.Edge.Runtime.Answers
+  alias Polianka.Edge.Runtime.Hosts
+  alias Polianka.Edge.Runtime.Launch
+  alias Polianka.Edge.Runtime.Models
+  alias Polianka.Edge.Runtime.Notes
+  alias Polianka.Edge.Runtime.Roots
+  alias Polianka.Edge.Runtime.Rpc
+  alias Polianka.Edge.Runtime.Sessions
+  alias Polianka.Edge.Runtime.Stale
   # a runtime call (or a caller's wait for one) slower than this is logged with its name and caller
   @slow_ms 1_000
   @live ~w(starting live)
@@ -23,7 +47,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
 
   # C51 (TS handoff.ts): Lili's handoff choice (web op handoff) and the session's hub_handoff note
   @doc false
-  def apply_cmd("handoff", c, st) do
+  def do_handoff("handoff", c, st) do
     a = Map.merge(c["args"] || %{}, Map.take(c, ~w(node when)))
     node = a["node"] || sid(c)
     cond do
@@ -35,7 +59,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
     end
   end
 
-  def apply_cmd("handoff_note", c, st) do
+  @doc false
+  def do_handoff_note("handoff_note", c, st) do
     a = Map.merge(c["args"] || %{}, Map.take(c, ~w(node note)))
     node = a["node"] || sid(c)
     note = a["note"]
@@ -49,7 +74,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
     end
   end
 
-  def apply_cmd("release", c, st) do
+  @doc false
+  def do_release("release", c, st) do
     sid = sid(c)
     case st.sessions[sid] do
       nil -> {err("release: unknown session #{inspect(sid)}"), st}
@@ -65,7 +91,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
 
   # Complexity grew by the retire-TS edit, split planned in step 16.
   # credo:disable-for-next-line
-  def apply_cmd("spawn", c, st) do
+  @doc false
+  def do_spawn("spawn", c, st) do
     sid = c["session"]
     cond do
       not is_binary(sid) or sid == "" -> {err("spawn: session required"), st}
@@ -97,7 +124,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
     end
   end
 
-  def apply_cmd(op, c, st) when op in ["rpc", "send"] do
+  @doc false
+  def do_rpc(op, c, st) when op in ["rpc", "send"] do
     {r, cid} = Message.normalize(c, System.os_time(:millisecond))
     cond do
       is_map(r) and r["type"] in ["set_model", "set_thinking_level"] -> Models.record_choice(st, c, r, &Sessions.send_live(&1, &2, c, cid))
@@ -107,12 +135,14 @@ defmodule Polianka.Edge.Runtime.Cmd do
     end
   end
 
-  def apply_cmd(op, c, st) when op in ["set_model", "set_thinking_level"] do
+  @doc false
+  def do_set_model(op, c, st) when op in ["set_model", "set_thinking_level"] do
     r = Model.request(op, c)
     Models.record_choice(st, c, r, fn st, r2 -> Answers.with_live(c, st, fn s -> Runtime.run(st, fn -> Rpc.rpc(st, s, r2) end) end) end)
   end
 
-  def apply_cmd("answer_ask", c, st) do
+  @doc false
+  def do_answer_ask("answer_ask", c, st) do
     a = Asks.args(c)
     case Asks.decide(c, a, Answers.broker_card?(st, a["ask"])) do
       {:error, msg} -> {err(msg), st}
@@ -123,7 +153,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
 
   # a broker card answered on core (PoliankaWeb.Actions.answer_ask): approve/deny on this edge's
   # broker; the ask id is the broker's idempotency key, so a resent command never runs twice
-  def apply_cmd("broker_answer", c, st) do
+  @doc false
+  def do_broker_answer("broker_answer", c, st) do
     a = Map.merge(c["args"] || %{}, Map.take(c, ~w(ask option approver)))
     case BrokerGlue.answer(st.o[:broker] || Polianka.Broker, a["ask"], a["approver"] || "lili", a["option"]) do
       {:error, why} -> {err("broker_answer: #{inspect(why)}"), st}
@@ -134,7 +165,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
   # complete_session (TS children.ts complete, D53): `when` "after_turn" on a working session marks it
   # `completing` (persisted) and stops at the turn end; "now" or idle stops at once. `children`
   # "complete" completes its live descendants first (parent_completed = this id).
-  def apply_cmd(op, c, st) when op in ["complete_session", "kill"] do
+  @doc false
+  def do_complete_session(op, c, st) when op in ["complete_session", "kill"] do
     sid = sid(c)
     a = c["args"] || %{}
     case st.sessions[sid] do
@@ -164,7 +196,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
 
   # files a core tool wrote for this edge's checkout (hub_suggest: dev/suggestions/<id>.md);
   # relative paths only, kept under `root`
-  def apply_cmd("write_files", c, st) do
+  @doc false
+  def do_write_files("write_files", c, st) do
     root = c["root"]
     files = c["files"] || []
     bad = Enum.find(files, fn f -> not is_binary(f["path"]) or Path.type(f["path"]) != :relative or ".." in Path.split(f["path"]) or not is_binary(f["text"]) end)
@@ -184,7 +217,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
     end
   end
 
-  def apply_cmd("resume", c, st) do
+  @doc false
+  def do_resume("resume", c, st) do
     sid = sid(c)
     Sessions.do_resume(sid, st.sessions[sid], st)
   end
@@ -193,7 +227,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
 
   # pause: the daemon stops (resume restarts it from its saved state); deliveries to it wait (host_wake
   # answers pending_resume while it is not live)
-  def apply_cmd("pause", c, st) do
+  @doc false
+  def do_pause("pause", c, st) do
     sid = sid(c) || get_in(c, ["args", "node"])
     case Lifecycle.pause_check(st.sessions[sid], sid, @live) do
       {:error, msg} -> {err(msg), st}
@@ -210,7 +245,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
   # (a turn is never cut). A child stops with its daemon reaped (what runs inside it dies: Lili's answer), is marked
   # paused with status_reason "manager_close" and gets a resume note. Reopening the manager resumes these children on
   # the current jcode build (start_resume/4). Watches stay armed: only complete and kill end them.
-  def apply_cmd("close_topic", c, st) do
+  @doc false
+  def do_close_topic("close_topic", c, st) do
     topic = Lifecycle.topic(c, st.sessions, sid(c))
     now? = Lifecycle.flag?(c, "now")
 
@@ -232,7 +268,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
   end
 
   # credo:disable-for-next-line
-  def apply_cmd("pause_all", c, st) do
+  @doc false
+  def do_pause_all("pause_all", c, st) do
     topic = Lifecycle.topic(c, st.sessions, sid(c))
     resume? = Lifecycle.flag?(c, "resume")
     pa = get_in(st.autonomy, ["pause_all", topic || ""])
@@ -267,7 +304,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
 
   # autonomy hold | ask | assume | nil (inherit), per session (node) or per topic (node nil);
   # a held session's agent deliveries wait and go out when the hold ends
-  def apply_cmd("set_autonomy", c, st) do
+  @doc false
+  def do_set_autonomy("set_autonomy", c, st) do
     case Autonomy.plan(c, sid(c)) do
       {:error, msg} -> {err(msg), st}
       {:topic, topic, lv} ->
@@ -280,7 +318,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
   end
 
   # Lili's task for the topic manager (web "Ask manager"): a polianka delegate message that starts a turn
-  def apply_cmd("delegate", c, st) do
+  @doc false
+  def do_delegate("delegate", c, st) do
     a = c["args"] || %{}
     task = String.trim(to_string(a["task"] || c["task"] || ""))
     topic = c["topic"] || get_in(st.sessions, [sid(c) || "", "topic"])
@@ -307,7 +346,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
 
   # TS presence model (promptsrt.ts:89-104): a web ping marks Lili present for the topic's prompts
   # (prompts_rt presence_section reads presence_ping_at, fresh for 5 min)
-  def apply_cmd("presence_ping", c, st) do
+  @doc false
+  def do_presence_ping("presence_ping", c, st) do
     tid = c["topic"] || (c["args"] || %{})["topic"]
     with root when is_pid(root) <- st.roots[tid] do
       try do Server.put_view(root, %{"presence_ping_at" => System.os_time(:millisecond)}) catch :exit, _ -> :ok end
@@ -316,7 +356,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
   end
 
   # TS /api/topics/{tid}/presence: forced present/away (until optional), auto clears; fed to the root prompt view
-  def apply_cmd("presence", c, st) do
+  @doc false
+  def do_presence("presence", c, st) do
     a = c["args"] || %{}
     tid = c["topic"] || a["topic"]
     forced = if a["state"] in ~w(present away), do: %{"state" => a["state"], "until" => a["until"]}, else: nil
@@ -336,7 +377,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
   end
 
   # ---- access (TS accessrt.ts cmdSet): persist, rebuild the sandbox, restart at the next turn boundary
-  def apply_cmd("set_access", c, st) do
+  @doc false
+  def do_set_access("set_access", c, st) do
     a = c["args"] || %{}
     sid = a["node"] || sid(c)
     acc = a["access"] || c["access"]
@@ -355,7 +397,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
 
   # G24 (accessrt.ts autoAdd, D56): polianka adds a path it created for the session to its writes,
   # visibly (a note on the path, session.access_changed via auto_add); nil text when already covered
-  def apply_cmd("auto_add", c, st) do
+  @doc false
+  def do_auto_add("auto_add", c, st) do
     a = c["args"] || %{}
     sid = a["node"] || sid(c)
     entry = a["entry"]
@@ -377,7 +420,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
   end
 
   # standing grants (TS guard.grantCmd): create / revoke on this edge's broker grant projection
-  def apply_cmd("grant", c, st) do
+  @doc false
+  def do_grant("grant", c, st) do
     path = st.o[:grants_path] || Polianka.Broker.Grants.path()
     case Access.grant_plan(c, sid(c)) do
       {:error, msg} -> {err(msg), st}
@@ -390,7 +434,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
 
   # R39 (TS relaunch_root): Lili's Relaunch button. The manager restarts once its turn ends (or now
   # when idle or dead), an errored topic root is started again; the auto budget starts over.
-  def apply_cmd("relaunch_root", c, st) do
+  @doc false
+  def do_relaunch_root("relaunch_root", c, st) do
     topic = c["topic"] || get_in(c, ["args", "topic"])
     case topic && Roots.manager_of(st, topic) do
       nil -> {err("relaunch_root: no manager session for topic #{inspect(topic)}"), st}
@@ -405,7 +450,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
   # relaunch_stale: sessions still on an old jcode build move to the current one once their run is quiet.
   # dry_run (default true) lists the plan of the last probe and changes nothing. The real run queues each
   # stale session (restart_when_idle/2 waits; access_restart/3 relaunches it and publishes build.changed).
-  def apply_cmd("relaunch_stale", c, st) do
+  @doc false
+  def do_relaunch_stale("relaunch_stale", c, st) do
     dry = get_in(c, ["args", "dry_run"]) != false and c["dry_run"] != false
     case st[:builds] do
       nil ->
@@ -441,7 +487,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
     end
   end
 
-  def apply_cmd("topic_settings", c, st) do
+  @doc false
+  def do_topic_settings("topic_settings", c, st) do
     topic = c["topic"] || get_in(c, ["args", "topic"]) || (st.sessions[sid(c)] || %{})["topic"]
     patch = Map.take(get_in(c, ["args", "patch"]) || c["patch"] || %{}, @topic_keys)
     case AccessEnvelope.check(topic, patch, @topic_keys) do
@@ -460,7 +507,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
   end
 
   # R20: a session's mode (build/ops/studio/thread...) switched from the web
-  def apply_cmd("set_mode", c, st) do
+  @doc false
+  def do_set_mode("set_mode", c, st) do
     sid = sid(c)
     mode = get_in(c, ["args", "mode"]) || c["mode"]
     case st.sessions[sid] do
@@ -477,7 +525,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
   end
 
   # R8: web ledger edits (append / supersede / revert) become ledger.appended on the topic
-  def apply_cmd("ledger", c, st) do
+  @doc false
+  def do_ledger("ledger", c, st) do
     a = c["args"] || %{}
     e = a["entry"] || %{}
     topic = c["topic"] || a["topic"] || (st.sessions[sid(c)] || %{})["topic"]
@@ -505,7 +554,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
   end
 
   # G43: a reviewed result (Topic.Server result review) delivers the review text to the owner if live
-  def apply_cmd("review_result", c, st) do
+  @doc false
+  def do_review_result("review_result", c, st) do
     sent =
       case Review.delivery(c) do
         {owner, text} -> Roots.live?(st, owner) and (Runtime.mod(st).send_message(owner, text); true)
@@ -518,7 +568,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
   # optional text reaches it as its next prompt once the daemon is up. A live session just gets the text.
   # Complexity grew by the retire-TS edit, split planned in step 16.
   # credo:disable-for-next-line
-  def apply_cmd("reopen_session", c, st) do
+  @doc false
+  def do_reopen_session("reopen_session", c, st) do
     sid = sid(c)
     a = c["args"] || %{}
     text = a["text"] || c["text"]
@@ -549,7 +600,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
   # G45/C28 (TS resultsrt.ts requestReview): Lili asks a fresh reviewer session (another vendor's model
   # when possible) to check a result card; its report.json is handled when its turn ends (review_settled)
   # credo:disable-for-next-line
-  def apply_cmd("request_review", c, st) do
+  @doc false
+  def do_request_review("request_review", c, st) do
     a = c["args"] || %{}
     topic = c["topic"] || a["topic"] || get_in(st.sessions, [sid(c), "topic"])
     rows = Roots.results_of(st, topic)
@@ -582,7 +634,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
   end
 
   # B28 (TS actions.ts watch_ctl): Lili clears a tripped/hard-stopped watch guard or forces a check from the web
-  def apply_cmd("watch_ctl", c, st) do
+  @doc false
+  def do_watch_ctl("watch_ctl", c, st) do
     topic = c["topic"] || get_in(c, ["args", "topic"]) || get_in(st.sessions, [sid(c), "topic"])
     case is_binary(topic) && Hosts.watches(topic) do
       hub when hub not in [nil, false] ->
@@ -596,7 +649,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
   end
 
   # R42 R44 R45 R49: edit_doc / doc_get, revert_commit, watch_ctl, intent_resolve, transcript_pull, subagent_pull
-  def apply_cmd(op, c, st) when op in ["edit_doc", "doc_get", "revert_commit", "watch_ctl", "intent_resolve", "transcript_pull", "subagent_pull", "request_review"] do
+  @doc false
+  def do_edit_doc(op, c, st) when op in ["edit_doc", "doc_get", "revert_commit", "watch_ctl", "intent_resolve", "transcript_pull", "subagent_pull", "request_review"] do
     sid = Docs.session_id(c, sid(c))
     s = st.sessions[sid]
     topic = Docs.topic(c, s)
@@ -622,7 +676,8 @@ defmodule Polianka.Edge.Runtime.Cmd do
   end
 
   # C29 (TS root.ts studio_undo / studiort.ts undo): Lili undoes a studio session's last turn
-  def apply_cmd("studio_undo", c, st) do
+  @doc false
+  def do_studio_undo("studio_undo", c, st) do
     a = c["args"] || %{}
     sid = a["node"] || sid(c)
     case st.sessions[sid] do
@@ -650,6 +705,38 @@ defmodule Polianka.Edge.Runtime.Cmd do
     end
   end
 
+  def apply_cmd("handoff", c, st), do: do_handoff("handoff", c, st)
+  def apply_cmd("handoff_note", c, st), do: do_handoff_note("handoff_note", c, st)
+  def apply_cmd("release", c, st), do: do_release("release", c, st)
+  def apply_cmd("spawn", c, st), do: do_spawn("spawn", c, st)
+  def apply_cmd(op, c, st) when op in ["rpc", "send"], do: do_rpc(op, c, st)
+  def apply_cmd(op, c, st) when op in ["set_model", "set_thinking_level"], do: do_set_model(op, c, st)
+  def apply_cmd("answer_ask", c, st), do: do_answer_ask("answer_ask", c, st)
+  def apply_cmd("broker_answer", c, st), do: do_broker_answer("broker_answer", c, st)
+  def apply_cmd(op, c, st) when op in ["complete_session", "kill"], do: do_complete_session(op, c, st)
+  def apply_cmd("write_files", c, st), do: do_write_files("write_files", c, st)
+  def apply_cmd("resume", c, st), do: do_resume("resume", c, st)
+  def apply_cmd("pause", c, st), do: do_pause("pause", c, st)
+  def apply_cmd("close_topic", c, st), do: do_close_topic("close_topic", c, st)
+  def apply_cmd("pause_all", c, st), do: do_pause_all("pause_all", c, st)
+  def apply_cmd("set_autonomy", c, st), do: do_set_autonomy("set_autonomy", c, st)
+  def apply_cmd("delegate", c, st), do: do_delegate("delegate", c, st)
+  def apply_cmd("presence_ping", c, st), do: do_presence_ping("presence_ping", c, st)
+  def apply_cmd("presence", c, st), do: do_presence("presence", c, st)
+  def apply_cmd("set_access", c, st), do: do_set_access("set_access", c, st)
+  def apply_cmd("auto_add", c, st), do: do_auto_add("auto_add", c, st)
+  def apply_cmd("grant", c, st), do: do_grant("grant", c, st)
+  def apply_cmd("relaunch_root", c, st), do: do_relaunch_root("relaunch_root", c, st)
+  def apply_cmd("relaunch_stale", c, st), do: do_relaunch_stale("relaunch_stale", c, st)
+  def apply_cmd("topic_settings", c, st), do: do_topic_settings("topic_settings", c, st)
+  def apply_cmd("set_mode", c, st), do: do_set_mode("set_mode", c, st)
+  def apply_cmd("ledger", c, st), do: do_ledger("ledger", c, st)
+  def apply_cmd("review_result", c, st), do: do_review_result("review_result", c, st)
+  def apply_cmd("reopen_session", c, st), do: do_reopen_session("reopen_session", c, st)
+  def apply_cmd("request_review", c, st), do: do_request_review("request_review", c, st)
+  def apply_cmd("watch_ctl", c, st), do: do_watch_ctl("watch_ctl", c, st)
+  def apply_cmd(op, c, st) when op in ["edit_doc", "doc_get", "revert_commit", "watch_ctl", "intent_resolve", "transcript_pull", "subagent_pull", "request_review"], do: do_edit_doc(op, c, st)
+  def apply_cmd("studio_undo", c, st), do: do_studio_undo("studio_undo", c, st)
   def apply_cmd(op, _c, st), do: {err("unknown op #{inspect(op)}"), st}
 
   @doc false

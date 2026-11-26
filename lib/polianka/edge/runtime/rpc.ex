@@ -1,8 +1,20 @@
 defmodule Polianka.Edge.Runtime.Rpc do
   @moduledoc false
+  # Moved verbatim from Runtime (step 03): the checks below are disabled for the moved code, split planned in step 16.
+  # credo:disable-for-this-file Credo.Check.Readability.MaxLineLength
+  # credo:disable-for-this-file Credo.Check.Refactor.CyclomaticComplexity
+  # credo:disable-for-this-file Credo.Check.Refactor.ABCSize
+  # credo:disable-for-this-file Credo.Check.Refactor.Nesting
+  # credo:disable-for-this-file Credo.Check.Refactor.FunctionArity
+  # credo:disable-for-this-file Credo.Check.Readability.WithSingleClause
+  # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
+  # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
+  # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   require Logger
   alias Polianka.Edge.Runtime
-  alias Polianka.Edge.Runtime.{Answers, Cmd, Models}
+  alias Polianka.Edge.Runtime.Answers
+  alias Polianka.Edge.Runtime.Cmd
+  alias Polianka.Edge.Runtime.Models
 
   @doc false
   def sync(server, cmd, r) do
@@ -55,50 +67,67 @@ defmodule Polianka.Edge.Runtime.Rpc do
 
   @doc false
   def rpc(st, s, r, cid \\ nil, actor \\ nil) do
-    m = Runtime.mod(st)
-    id = s["id"]
     # a hub command with no agent actor is Lili's: the session server marks it "[Lili · time]"
     actor = if actor in [nil, "lili"] and is_binary(cid), do: "human", else: actor
     # the hub command id lands on the durable user event (the transcript shows the prompt once);
     # the actor ("human" when Lili sent it) feeds the human-only tool checks (hub_delegate, hub_session)
     imgs = if is_map(r) and is_list(r["images"]) and r["images"] != [], do: r["images"]
     rem = if is_map(r) and is_binary(r["reminder"]) and r["reminder"] != "", do: r["reminder"]
-    send = fn msg ->
-      cond do
-        (is_binary(cid) or is_binary(actor) or imgs != nil or rem != nil) and function_exported?(m, :send_message, 3) ->
-          m.send_message(id, msg, cmd_id: cid, actor: actor, images: imgs, reminder: rem)
-        rem != nil -> m.send_message(id, rem <> "\n\n" <> msg)
-        true -> m.send_message(id, msg)
-      end
-    end
-    results = for req <- Runtime.rpc_requests(r) do
-      case req do
-        {:send, msg} when is_binary(msg) -> send.(msg)
-        {:follow_up, msg} when is_binary(msg) ->
-          if function_exported?(m, :send_message, 3),
-            do: m.send_message(id, msg, cmd_id: cid, actor: actor, images: imgs, reminder: rem, after_turn: true),
-            else: send.(msg)
-        {:steer, msg} when is_binary(msg) ->
-          cond do
-            (is_binary(cid) or is_binary(actor) or imgs != nil) and function_exported?(m, :steer, 3) -> m.steer(id, msg, cmd_id: cid, actor: actor, images: imgs)
-            function_exported?(m, :steer, 2) -> m.steer(id, msg)
-            match?(%{status: :idle}, Answers.safe_info(m, id)) -> send.(msg)
-            true -> m.request(id, %{req: "soft_interrupt", content: msg, urgent: false})
-          end
-        # a switch waits for the session's connection (a raw request sent while it connects was dropped)
-        {:request, %{req: rq} = body} when rq in ["set_model", "set_reasoning_effort"] ->
-          res = request_when_connected(m, id, body, System.monotonic_time(:millisecond) + connect_wait_ms())
-          if rq == "set_reasoning_effort", do: Models.log_effort(st, s, body.effort, r["origin"] || "switch", Models.effort_outcome(res))
-          res
-        {:request, body} -> m.request(id, body)
-        # Send now (TS sendNow): queued follow-ups go in urgently, the turn is never cancelled
-        :send_now -> if function_exported?(m, :send_now, 1), do: m.send_now(id), else: Logger.warning("edge runtime: rpc #{id} send_now unsupported")
-        other -> Logger.warning("edge runtime: rpc #{id} skipped #{inspect(other)}")
-      end
-    end
+    ctx = %{m: Runtime.mod(st), id: s["id"], cid: cid, actor: actor, imgs: imgs, rem: rem}
+    results = for req <- Runtime.rpc_requests(r), do: rpc_one(req, ctx, st, s, r)
     # the first failure decides (Outbox retries :noproc/:errored/:timeout until the session is back)
     Enum.find(results, :ok, &match?({:error, _}, &1))
   end
+
+  defp rpc_send(%{m: m, id: id, cid: cid, actor: actor, imgs: imgs, rem: rem}, msg) do
+    cond do
+      (is_binary(cid) or is_binary(actor) or imgs != nil or rem != nil) and function_exported?(m, :send_message, 3) ->
+        m.send_message(id, msg, cmd_id: cid, actor: actor, images: imgs, reminder: rem)
+
+      rem != nil ->
+        m.send_message(id, rem <> "\n\n" <> msg)
+
+      true ->
+        m.send_message(id, msg)
+    end
+  end
+
+  defp rpc_one({:send, msg}, ctx, _st, _s, _r) when is_binary(msg), do: rpc_send(ctx, msg)
+
+  defp rpc_one({:follow_up, msg}, ctx, _st, _s, _r) when is_binary(msg) do
+    %{m: m, id: id, cid: cid, actor: actor, imgs: imgs, rem: rem} = ctx
+
+    if function_exported?(m, :send_message, 3),
+      do: m.send_message(id, msg, cmd_id: cid, actor: actor, images: imgs, reminder: rem, after_turn: true),
+      else: rpc_send(ctx, msg)
+  end
+
+  defp rpc_one({:steer, msg}, ctx, _st, _s, _r) when is_binary(msg) do
+    %{m: m, id: id, cid: cid, actor: actor, imgs: imgs} = ctx
+
+    cond do
+      (is_binary(cid) or is_binary(actor) or imgs != nil) and function_exported?(m, :steer, 3) -> m.steer(id, msg, cmd_id: cid, actor: actor, images: imgs)
+      function_exported?(m, :steer, 2) -> m.steer(id, msg)
+      match?(%{status: :idle}, Answers.safe_info(m, id)) -> rpc_send(ctx, msg)
+      true -> m.request(id, %{req: "soft_interrupt", content: msg, urgent: false})
+    end
+  end
+
+  # a switch waits for the session's connection (a raw request sent while it connects was dropped)
+  defp rpc_one({:request, %{req: rq} = body}, %{m: m, id: id}, st, s, r) when rq in ["set_model", "set_reasoning_effort"] do
+    res = request_when_connected(m, id, body, System.monotonic_time(:millisecond) + connect_wait_ms())
+    if rq == "set_reasoning_effort", do: Models.log_effort(st, s, body.effort, r["origin"] || "switch", Models.effort_outcome(res))
+    res
+  end
+
+  defp rpc_one({:request, body}, %{m: m, id: id}, _st, _s, _r), do: m.request(id, body)
+
+  # Send now (TS sendNow): queued follow-ups go in urgently, the turn is never cancelled
+  defp rpc_one(:send_now, %{m: m, id: id}, _st, _s, _r) do
+    if function_exported?(m, :send_now, 1), do: m.send_now(id), else: Logger.warning("edge runtime: rpc #{id} send_now unsupported")
+  end
+
+  defp rpc_one(other, %{id: id}, _st, _s, _r), do: Logger.warning("edge runtime: rpc #{id} skipped #{inspect(other)}")
 
   @doc false
   def request_when_connected(m, sid, body, deadline) do
