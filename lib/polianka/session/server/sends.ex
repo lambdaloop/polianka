@@ -10,6 +10,9 @@ defmodule Polianka.Session.Server.Sends do
   # H16: hub command ids already taken (a retried delivery is acked, not sent again); persisted
   @seen_cmds_max 2_000
 
+  # an errored session reconnects on a message at most this often (see errored_send/3)
+  @wake_every_ms 60_000
+
   # a hub command id not claimed yet (the v2 harness branch dedups on its own)
   defguardp claimable(c, msg, d)
             when is_binary(c) and not is_map_key(msg, "claimed") and
@@ -47,20 +50,29 @@ defmodule Polianka.Session.Server.Sends do
   # H2: a message from a person (or another session) is a reason to try now, not after the retry timer
   # (30 s up to 30 min): the daemon is relaunched at once with a fresh budget. A permanent cause
   # (missing binary, bad cwd, lost adopted session) stays parked; system notices wait for the timer.
+  # A wake retries at most once per @wake_every_ms and does not reset the backoff: a daemon the person stopped
+  # was otherwise reconnected every few seconds forever by the topic's own outbox retries.
   defp errored_send(from, text, d) do
     d = %{d | follow_ups: :queue.in(text, d.follow_ups)}
+    now = System.monotonic_time(:millisecond)
+    # a person's message always tries (they may have just started jcode again); automatic sends are rate limited
+    last = Map.get(d, :last_wake_at)
+    recent? = not human?(text) and is_integer(last) and now - last < @wake_every_ms
 
-    if History.system_msg?(text) or match?({:stop, _}, Retry.retry_plan(d)) do
+    if History.system_msg?(text) or recent? or match?({:stop, _}, Retry.retry_plan(d)) do
       Persist.write_state(d, :errored)
       {:keep_state, Delivery.queue_update(d), [{:reply, from, :ok}]}
     else
       Logger.info("session #{d.id}: message while errored (#{Retry.short_reason(d.why)}): reconnecting now")
       Metrics.event(d.id, :errored_wake, %{})
-      d = Retry.explicit_reset(d)
+      d = d |> Map.put(:last_wake_at, now) |> Map.put(:daemon_fails, 0)
       Persist.write_state(d, :connecting)
       {:next_state, :connecting, Delivery.queue_update(d), [{:reply, from, :ok}, {{:timeout, :errored_retry}, :cancel}]}
     end
   end
+
+  defp human?(%{"actor" => "human"}), do: true
+  defp human?(_), do: false
 
   defp queue_send(from, text, st, d) do
     d = %{d | follow_ups: :queue.in(text, d.follow_ups)}
