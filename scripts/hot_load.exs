@@ -49,6 +49,19 @@ procs =
       state != :__no_state,
       do: {pid, m, state}
 
+require Logger
+
+removed_exports = fn mod, loaded?, m ->
+  hidden = [:module_info, :__info__, :__struct__, :__changeset__, :behaviour_info]
+
+  with true <- loaded?,
+       {:ok, {_, [exports: new]}} <- :beam_lib.chunks(String.to_charlist(beam.(m)), [:exports]) do
+    for {f, a} = fa <- mod.module_info(:exports), f not in hidden, fa not in new, do: "#{f}/#{a}"
+  else
+    _ -> []
+  end
+end
+
 infos =
   for m <- mods do
     mod = String.to_atom(m)
@@ -69,9 +82,15 @@ infos =
       new_struct: new_struct,
       live_structs: live,
       code_change?: Enum.filter(owners, &function_exported?(&1, :code_change, 3)),
-      old_code_blocked?: loaded? and :erlang.check_old_code(mod) and not :code.soft_purge(mod)
+      old_code_blocked?: loaded? and :erlang.check_old_code(mod) and not :code.soft_purge(mod),
+      removed_exports: removed_exports.(mod, loaded?, m)
     }
   end
+
+# Public functions the new beam no longer exports: code still running from the old release (a long task, an action
+# runner) that calls one crashes with UndefinedFunctionError after the load. Logged so the deployer sees it, never refused.
+for %{mod: mod, removed_exports: [_ | _] = gone} <- infos,
+    do: Logger.warning("hot load: #{inspect(mod)} no longer exports #{inspect(gone)}")
 
 case Decide.preload_all(infos) do
   {:ok, mods_ok} when apply? ->
