@@ -107,6 +107,26 @@ defmodule Polianka.Core.ToolHandler.PerTopicTest do
     assert r2["details"]["duplicate"] == true
   end
 
+  test "the shadow build on the topic's table-backed projection equals the reply (Dispatch smoke)" do
+    Application.put_env(:polianka, :tools_shadow, true)
+    on_exit(fn -> Application.delete_env(:polianka, :tools_shadow) end)
+    Polianka.Counters.ensure()
+    Polianka.Counters.reset()
+    assert call(9, ta(), "hub_spawn", %{"task" => "x", "name" => "kid"}, @ra)["ok"]
+    frame = %{"t" => "tool_req", "req_id" => req(10), "tool" => "hub_list", "args" => %{"scope" => "all"}, "session_id" => @ra, "cwd" => "/w", "topic" => ta()}
+    reply = ToolHandler.handle(frame, edge: "ws1")
+    assert reply["ok"], inspect(reply)
+    assert Polianka.Core.ToolHandler.Dispatch.route(frame, []) == {:topic, ta()}
+
+    # the same tool built on Topic.projection_state (the Store handle) gives the same text and details
+    assert :ok = Polianka.Core.ToolHandler.Dispatch.shadow(frame, [], reply)
+    # a tampered reply is counted, so the shadow did run and compare
+    assert :ok = Polianka.Core.ToolHandler.Dispatch.shadow(frame, [], Map.put(reply, "text", "other"))
+    Polianka.TestWait.until(fn -> Polianka.Counters.count(:tools_shadow_mismatch) >= 1 end, 5_000)
+    Process.sleep(200)
+    assert Polianka.Counters.count(:tools_shadow_mismatch) == 1
+  end
+
   test "hub_kill by a topic's root stops a session of another topic" do
     assert call(7, tb(), "hub_spawn", %{"task" => "x", "name" => "kid"}, @rb)["ok"]
     assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}

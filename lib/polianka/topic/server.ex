@@ -7,12 +7,12 @@ defmodule Polianka.Topic.Server do
   require Logger
 
   alias Polianka.Commands.{Dispatch, Native, Parity, Queue, Shadow}
+  alias Polianka.Projection.Changes
   alias Polianka.Topic
-  alias Polianka.Topic.{Ingest, TableSync, Transcript}
+  alias Polianka.Topic.{Ingest, Tables, TableSync, Transcript}
 
-  @vsn 3
+  @vsn 4
   @checkpoint_every 200
-  @slim_drop ~w(effective_access access sandbox prompt)
 
   def child_spec(opts) do
     %{id: Polianka.Topic.Server, start: {__MODULE__, :start_link, [opts]}, restart: :transient}
@@ -28,7 +28,6 @@ defmodule Polianka.Topic.Server do
   @impl true
   def init(opts) do
     topic = Keyword.fetch!(opts, :topic)
-    cache_init(topic)
 
     case Topic.note_start(topic) do
       :errored ->
@@ -63,7 +62,7 @@ defmodule Polianka.Topic.Server do
         follow(st)
 
         try do
-          {:ok, st |> Map.put(:tools, Polianka.Topic.Tools.new()) |> TableSync.restarted() |> restore() |> TableSync.settled() |> tap(fn _ -> send(self(), :resume_open) end)}
+          {:ok, st |> Map.put(:tools, Polianka.Topic.Tools.new()) |> restore() |> tap(fn _ -> send(self(), :resume_open) end)}
         catch
           {:store_unavailable, _} = e ->
             Logger.error("topic #{topic}: replay failed #{inspect(e)}")
@@ -74,74 +73,51 @@ defmodule Polianka.Topic.Server do
 
   @impl true
   def code_change(_old, st, _extra) when is_map(st) do
-    if is_binary(st[:topic]), do: cache_init(st.topic)
+    st = if is_binary(st[:topic]), do: store_backed(st), else: st
     {:ok, st |> Map.drop([:conn, :ts_host, :hello, :ext_offline]) |> Map.put_new(:tools, Polianka.Topic.Tools.new()) |> Map.put(:vsn, @vsn)}
   end
 
-  # ---- read cache: public ETS table owned by this server (dies with it, so a restart rebuilds it lazily).
-  # Registered under {:topic_ets, topic} in Polianka.Registry; Polianka.Topic.rows/slim_rows/row read it
-  # directly and fall back to a GenServer.call when it is missing or has no entry. Entries are filled by this
-  # process on first read after a fold and the whole table is cleared on every fold, so it is never stale.
-  @doc false
-  def cache_init(topic) do
-    case Process.get(:rows_cache) do
-      nil ->
-        tab = :ets.new(:topic_rows_cache, [:set, :public, read_concurrency: true])
-        Process.put(:rows_cache, tab)
-        Registry.register(Polianka.Registry, {:topic_ets, topic}, tab)
-        tab
-
-      tab ->
-        tab
-    end
+  # vsn 3 -> 4: the projection's tables moved from the process heap (maps in `st.proj`) into the topic's ETS table
+  # (`Tables`), and the per-topic rows cache (a pdict ETS registered under {:topic_ets, topic}) is gone.
+  defp store_backed(%{topic: topic, proj: %{tables: tabs} = proj} = st) when is_map(tabs) and not is_struct(tabs) do
+    drop_rows_cache(topic)
+    tid = Tables.reset(topic)
+    proj = import_map(topic, tid, proj)
+    Tables.ready(topic, st[:seq] || 0)
+    %{st | proj: proj}
   end
 
-  defp cache_clear, do: with(tab when tab != nil <- Process.get(:rows_cache), do: (try do :ets.delete_all_objects(tab) rescue ArgumentError -> :ok end))
-
-  defp cached(key, fun) do
-    case Process.get(:rows_cache) do
-      nil ->
-        fun.()
-
-      tab ->
-        v = fun.()
-        try do
-          :ets.insert(tab, {key, v})
-        rescue
-          ArgumentError -> :ok
-        end
-
-        v
-    end
+  defp store_backed(%{topic: topic} = st) do
+    drop_rows_cache(topic)
+    st
   end
 
-  # drops the big columns but keeps the one flag the sidebar reads out of sandbox (access_pending)
-  defp slim_row(r) do
-    pending =
-      case r["sandbox"] do
-        %{} = m -> m["access_pending"] == true
-        b when is_binary(b) and b != "" -> Regex.match?(~r/"access_pending":\s*true/, b)
-        _ -> false
-      end
+  defp drop_rows_cache(topic) do
+    case Process.delete(:rows_cache) do
+      nil -> :ok
+      tab -> try(do: :ets.delete(tab), rescue: (ArgumentError -> :ok))
+    end
 
-    r = Map.drop(r, @slim_drop)
-    if pending, do: Map.put(r, "sandbox", %{"access_pending" => true}), else: r
+    Registry.unregister(Polianka.Registry, {:topic_ets, topic})
+  end
+
+  # a map projection (checkpoint of vsn <= 3, hot-loaded state): finalize it, move its rows into the table
+  defp import_map(topic, tid, proj_map) do
+    fin = Polianka.Projection.finalize(proj_map)
+    Tables.load(topic, Changes.snapshot(fin))
+    %{Polianka.Projection.new_store(tid) | aux: fin.aux, errors: fin.errors}
   end
 
   # Complexity grew by the retire-TS edit, split planned in step 16.
   # credo:disable-for-next-line
   defp restore(st) do
-    {seq, term} =
-      case safe(fn -> st.store.checkpoint_get(st.store_name, st.topic) end) do
-        {s, t} when is_integer(s) and is_map(t) -> {s, t}
-        nil -> {0, %{}}
-        e -> throw({:store_unavailable, e})
-      end
+    tid = Tables.reset(st.topic)
+    {seq, term, proj} = load_checkpoint(st, tid)
 
     st = %{
       st
       | seq: seq,
-        proj: Map.get(term, :proj) || st.proj_mod.new(),
+        proj: proj,
         ingest: Map.get(term, :ingest) || Ingest.new(),
         host: Map.get(term, :host),
         native: Map.get(term, :native),
@@ -158,7 +134,11 @@ defmodule Polianka.Topic.Server do
         e -> throw({:store_unavailable, e})
       end
 
-    st = replay(%{st | proj: Polianka.Projection.MessageStatus.backfill(st.proj, st.commands)}, seq)
+    st = %{st | proj: st.proj |> Polianka.Projection.MessageStatus.backfill(st.commands) |> TableSync.flush(st.topic)}
+    st = replay(st, seq)
+    # the tables now are the projection at st.seq: readers may use them, pages reload
+    Tables.ready(st.topic, st.seq)
+    TableSync.announce_all(st.topic, st.seq)
     # a topic server coming up (e.g. an imported topic started on demand) adds/refreshes a home row
     topics_changed()
 
@@ -172,6 +152,38 @@ defmodule Polianka.Topic.Server do
   end
 
   defp ingest_key(topic), do: "ingest:" <> topic
+
+  # The projection checkpoint is `%{v: 2, aux, errors, tables: [{table, key, row}], ingest, host, ...}` under
+  # `ckpt_key/1` (the rows go back into the topic's table). The key of vsn <= 3 (`%{proj: map, ...}` under the bare
+  # topic) is still read when it is newer or the only one: an upgraded node imports it, a downgraded one wrote it.
+  # The old key is never overwritten by this code, so a downgrade replays from where that checkpoint left off.
+  defp load_checkpoint(st, tid) do
+    v2 = read_checkpoint(st, ckpt_key(st.topic))
+    v1 = read_checkpoint(st, st.topic)
+
+    case {v2, v1} do
+      {{s2, %{v: 2} = t}, {s1, _}} when s2 >= s1 -> from_v2(st, tid, s2, t)
+      {{s2, %{v: 2} = t}, nil} -> from_v2(st, tid, s2, t)
+      {_, {s1, t}} -> {s1, t, if(is_map(t[:proj]), do: import_map(st.topic, tid, t.proj), else: Polianka.Projection.new_store(tid))}
+      {_, nil} -> {0, %{}, Polianka.Projection.new_store(tid)}
+    end
+  end
+
+  defp from_v2(st, tid, seq, t) do
+    Tables.load(st.topic, t.tables)
+    {seq, t, %{Polianka.Projection.new_store(tid) | aux: t.aux, errors: t.errors}}
+  end
+
+  defp read_checkpoint(st, key) do
+    case safe(fn -> st.store.checkpoint_get(st.store_name, key) end) do
+      {s, t} when is_integer(s) and is_map(t) -> {s, t}
+      nil -> nil
+      e -> throw({:store_unavailable, e})
+    end
+  end
+
+  @doc "Checkpoint row of the projection of `topic` (the bare topic key is the one of vsn <= 3)."
+  def ckpt_key(topic), do: "ckpt2:" <> topic
 
   defp replay(st, after_seq) do
     evs =
@@ -192,7 +204,6 @@ defmodule Polianka.Topic.Server do
   end
 
   defp fold(ev, st) do
-    cache_clear()
     Polianka.Core.Indexes.note(st.topic, [ev])
     st = %{st | proj: TableSync.fold(st, ev), seq: max(st.seq, ev["seq"] || st.seq)}
 
@@ -433,8 +444,19 @@ defmodule Polianka.Topic.Server do
   defp maybe_checkpoint(st), do: checkpoint(st)
 
   defp checkpoint(st) do
-    term = %{proj: st.proj, ingest: st.ingest, host: st.host, native: st.native, commands: st.commands, deleted: st.deleted}
-    safe(fn -> st.store.checkpoint_put(st.store_name, st.topic, st.seq, term) end)
+    term = %{
+      v: 2,
+      aux: st.proj.aux,
+      errors: st.proj.errors,
+      tables: Polianka.Projection.Store.dump(st.proj.tables),
+      ingest: st.ingest,
+      host: st.host,
+      native: st.native,
+      commands: st.commands,
+      deleted: st.deleted
+    }
+
+    safe(fn -> st.store.checkpoint_put(st.store_name, ckpt_key(st.topic), st.seq, term) end)
     %{st | since_ckpt: 0}
   end
 
@@ -454,28 +476,6 @@ defmodule Polianka.Topic.Server do
   end
 
   def handle_call(:projection, _from, st), do: {:reply, {:ok, st.proj}, st}
-  def handle_call({:rows, t}, _from, st), do: {:reply, {:ok, rows_full(st, t)}, st}
-
-  # page reads: rows without the big columns no page list shows, so the reply copied to the caller stays small
-  def handle_call({:rows, t, :slim}, _from, st) do
-    cache_init(st.topic)
-    {:reply, {:ok, cached({t, :slim}, fn -> Enum.map(st.proj_mod.rows(st.proj, t), &slim_row/1) end)}, st}
-  end
-
-  # one row by primary key, without copying the table
-  def handle_call({:row, t, key}, _from, st) do
-    cache_init(st.topic)
-
-    row =
-      cached({t, {:row, key}}, fn ->
-        if function_exported?(st.proj_mod, :row, 3),
-          do: st.proj_mod.row(st.proj, t, key),
-          else: Enum.find(st.proj_mod.rows(st.proj, t), &(&1["id"] == key))
-      end)
-
-    {:reply, {:ok, row}, st}
-  end
-
   def handle_call(:idle_stop, _from, st), do: Polianka.Topic.Idle.server_stop(st)
 
   def handle_call(:info, _from, st) do
@@ -727,7 +727,11 @@ defmodule Polianka.Topic.Server do
   end
 
   @impl true
-  def terminate(_reason, st), do: checkpoint(st)
+  def terminate(_reason, st) do
+    # the tables stop being the topic's answer (nobody folds events any more) until the next restore
+    Tables.unready(st.topic)
+    checkpoint(st)
+  end
 
   # ---------------------------------------------------------------- queries
 
@@ -739,15 +743,6 @@ defmodule Polianka.Topic.Server do
   defdelegate search_query(args, topic, server), to: Polianka.Topic.Queries
 
   # ---------------------------------------------------------------- helpers
-
-  defp rows_full(st, t) do
-    cache_init(st.topic)
-    t0 = System.monotonic_time(:microsecond)
-    rows = cached({t, :full}, fn -> TableSync.sample(st, t); st.proj_mod.rows(st.proj, t) end)
-    # > 50 ms is logged by Polianka.SlowLog
-    :telemetry.execute([:polianka, :topic, :rows], %{us: System.monotonic_time(:microsecond) - t0}, %{topic: st.topic, table: t})
-    rows
-  end
 
   defp audit_down(st, ref, why) do
     {cmd, rest} = Map.pop(st.audit_tasks, ref)

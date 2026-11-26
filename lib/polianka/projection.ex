@@ -11,8 +11,9 @@ defmodule Polianka.Projection do
   alias Polianka.Projection.Commands
   alias Polianka.Projection.{Db, Core, Core2, Ledger, MessageStatus, Proposals, Watches, StudioBuild, Reports, Signals,
            Subagents}
-  alias Polianka.Projection.Schema
+  alias Polianka.Projection.{Schema, Store}
   alias Polianka.Protocol.{Upcast, Generated}
+  alias Polianka.Topic.Tables
 
   @rank %{"needs_you" => 8, "errored" => 7, "working" => 6, "waiting_watch" => 5, "claimed" => 4, "idle" => 3,
           "paused" => 2, "stopped" => 1, "complete" => 0}
@@ -133,6 +134,21 @@ defmodule Polianka.Projection do
 
   def new, do: %{tables: %{}, aux: %{}, errors: []}
 
+  @doc "A projection whose rows live in the topic's ETS table `tid` (see `Polianka.Projection.Store`)."
+  def new_store(tid), do: %{tables: Store.new(tid), aux: %{}, errors: []}
+
+  @doc """
+  Identifies the state a decision was taken on: the map itself, or for a table-backed projection (one
+  stable handle per topic) the topic's folded seq.
+  """
+  def version(%{tables: %Store{}}, topic), do: {:seq, topic, Tables.seq(topic)}
+  def version(%Store{}, topic), do: {:seq, topic, Tables.seq(topic)}
+  def version(proj, _topic), do: proj
+
+  @doc "Drop the overlay of a store-backed state once its rows were committed to ETS (map states unchanged)."
+  def clear_overlay(%{tables: %Store{} = s} = st), do: %{st | tables: Store.clear(s)}
+  def clear_overlay(st), do: st
+
   def dropped?(type) do
     Enum.any?(Generated.dropped_events(), fn d ->
       if String.ends_with?(d, ".*"), do: String.starts_with?(type, String.trim_trailing(d, "*")), else: d == type
@@ -201,13 +217,13 @@ defmodule Polianka.Projection do
 
   @doc "Rows of one derived table (rollups + topic_ingest applied), sorted by primary key."
   def rows(st, table) do
-    st = finalize(st)
-    st |> Db.table(table) |> Enum.sort_by(fn {k, _} -> k end) |> Enum.map(fn {_, r} -> Map.delete(r, "_rowid") end)
+    st = settled(st)
+    st |> Db.entries(table) |> Enum.map(fn {_, r} -> Map.delete(r, "_rowid") end)
   end
 
   @doc "One row of a table by primary key (rollups + topic_ingest applied), or nil."
   def row(st, table, key) do
-    case st |> finalize() |> Db.get(table, key) do
+    case st |> settled() |> Db.get(table, key) do
       nil -> nil
       r -> Map.delete(r, "_rowid")
     end
@@ -221,9 +237,12 @@ defmodule Polianka.Projection do
   of the same events are equal iff their dumps are equal.
   """
   def dump(st) do
-    st = finalize(st)
+    st = settled(st)
     Map.new(Schema.tables(), fn t -> {t, rows(st, t)} end)
   end
+
+  # a Store-backed projection is finalized incrementally on every fold (`Changes.apply_with_changes/2`)
+  defp settled(st), do: if(Db.store?(st), do: st, else: finalize(st))
 
   @doc "Recompute topic_ingest and the session/topic rollups (the hub's end-of-rebuild pass)."
   def finalize(st) do
@@ -267,54 +286,63 @@ defmodule Polianka.Projection do
   defp display_status(st, s) do
     cond do
       s["status"] == "waiting_ask" -> "needs_you"
-      Db.first(st, "inbox_items", &(&1["node"] == s["id"] and &1["state"] == "open" and
-                                     (&1["priority"] || &1["floor_priority"]) == "now")) != nil -> "needs_you"
+      Db.first_eq(st, "inbox_items", %{"node" => s["id"], "state" => "open"}, &((&1["priority"] || &1["floor_priority"]) == "now")) != nil -> "needs_you"
       Map.has_key?(@rank, s["status"]) -> s["status"]
       true -> "idle"
     end
   end
 
   def rollup_topic(st, topic) do
-    sessions = Db.where(st, "sessions", &(&1["topic"] == topic))
+    sessions = Db.where_eq(st, "sessions", %{"topic" => topic})
     ids = MapSet.new(sessions, & &1["id"])
-    archived = st |> Db.all("sessions") |> Enum.filter(&(&1["archived_at"] != nil)) |> MapSet.new(& &1["id"])
+    archived? = fn node -> (Db.get(st, "sessions", node) || %{})["archived_at"] != nil end
     children = Enum.group_by(sessions, fn s -> if MapSet.member?(ids, s["parent"]), do: s["parent"], else: nil end)
 
     own_att =
       st
-      |> Db.where("inbox_items", &(&1["topic"] == topic and &1["state"] == "open" and
-                                    (&1["node"] == nil or not MapSet.member?(archived, &1["node"]))))
+      |> Db.where_eq("inbox_items", %{"topic" => topic, "state" => "open"}, &(&1["node"] == nil or not archived?.(&1["node"])))
       |> Enum.frequencies_by(& &1["node"])
 
-    walk = fn walk, s, depth, res ->
-      stt = display_status(st, s)
-      {stt, cost, att, res} =
-        Enum.reduce_while(Map.get(children, s["id"], []), {stt, (s["cost_usd"] || 0) * 1.0, Map.get(own_att, s["id"], 0), res},
-          fn c, {stt, cost, att, res} ->
-            if depth > 10 do
-              {:halt, {stt, cost, att, res}}
-            else
-              {{cst, ccost, catt}, res} = walk.(walk, c, depth + 1, res)
-              stt = if @rank[cst] > @rank[stt], do: cst, else: stt
-              {:cont, {stt, cost + ccost, att + catt, res}}
-            end
-          end)
-      {{stt, cost, att}, Map.put(res, s["id"], {stt, cost, att})}
-    end
+    {tst, tcost, tatt, res} = rollup_roots(st, {children, own_att})
 
+    st = write_rollups(st, res)
+
+    Db.update(st, "topics", topic, %{"rollup_status" => tst, "cost_usd" => Float.round(tcost, 6), "attention" => tatt})
+  end
+
+  defp rollup_roots(st, {children, own_att} = idx) do
     {tst, tcost, tatt, res, _} =
       Enum.reduce(Map.get(children, nil, []), {"idle", 0.0, Map.get(own_att, nil, 0), %{}, true},
         fn s, {tst, tcost, tatt, res, first} ->
-          {{sst, c, a}, res} = walk.(walk, s, 0, res)
+          {{sst, c, a}, res} = rollup_walk(st, idx, s, 0, res)
           tst = if first or @rank[sst] > @rank[tst], do: sst, else: tst
           {tst, tcost + c, tatt + a, res, false}
         end)
 
-    st =
-      Enum.reduce(res, st, fn {sid, {sst, c, a}}, st ->
-        Db.update(st, "sessions", sid, %{"rollup_status" => sst, "rollup_cost" => Float.round(c, 6), "attention" => a})
+    {tst, tcost, tatt, res}
+  end
+
+  defp write_rollups(st, res) do
+    Enum.reduce(res, st, fn {sid, {sst, c, a}}, st ->
+      Db.update(st, "sessions", sid, %{"rollup_status" => sst, "rollup_cost" => Float.round(c, 6), "attention" => a})
+    end)
+  end
+
+  # Status, cost and attention of one session folded over its children (depth capped at 10).
+  defp rollup_walk(st, {children, own_att} = idx, s, depth, res) do
+    start = {display_status(st, s), (s["cost_usd"] || 0) * 1.0, Map.get(own_att, s["id"], 0), res}
+
+    {stt, cost, att, res} =
+      Enum.reduce_while(Map.get(children, s["id"], []), start, fn c, {stt, cost, att, res} ->
+        if depth > 10 do
+          {:halt, {stt, cost, att, res}}
+        else
+          {{cst, ccost, catt}, res} = rollup_walk(st, idx, c, depth + 1, res)
+          stt = if @rank[cst] > @rank[stt], do: cst, else: stt
+          {:cont, {stt, cost + ccost, att + catt, res}}
+        end
       end)
 
-    Db.update(st, "topics", topic, %{"rollup_status" => tst, "cost_usd" => Float.round(tcost, 6), "attention" => tatt})
+    {{stt, cost, att}, Map.put(res, s["id"], {stt, cost, att})}
   end
 end
