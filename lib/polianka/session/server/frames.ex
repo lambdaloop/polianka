@@ -88,7 +88,7 @@ defmodule Polianka.Session.Server.Frames do
   end
 
   defp hold_tool(%{"call_id" => cid}, _st, d) do
-    H.cast(d.conn, %{req: "tool_result", session_id: d.jsid, call_id: cid, output: "", error: @hold_tool})
+    H.tool_result(d, cid, "", @hold_tool)
     {:keep_state, d}
   end
 
@@ -197,7 +197,7 @@ defmodule Polianka.Session.Server.Frames do
 
         tools ->
           # persisted only once jcode accepted it (the reply, below): a refused config is retried
-          case History.safe_request(d.conn, %{req: "configure_tools", session_id: d.jsid, tools: tools}) do
+          case History.safe_request(fn -> H.configure_tools(d, tools) end) do
             {:ok, rid} ->
               %{d | pending_tools: nil} |> Map.put(:tools_req_id, rid) |> Map.put(:tools_req_cfg, tools)
 
@@ -413,13 +413,12 @@ defmodule Polianka.Session.Server.Frames do
   defp dropped(%{"orig_ev" => "tool_call", "call_id" => cid} = ev, d) when is_binary(cid) do
     Logger.warning("session #{d.id}: tool_call #{cid} over the frame cap (#{ev["bytes"]} bytes) answered with an error")
 
-    H.cast(d.conn, %{
-      req: "tool_result",
-      session_id: d.jsid,
-      call_id: cid,
-      output: "",
-      error: "tool input too large (#{ev["bytes"]} bytes, the cap is 16 MiB): split it into smaller calls"
-    })
+    H.tool_result(
+      d,
+      cid,
+      "",
+      "tool input too large (#{ev["bytes"]} bytes, the cap is 16 MiB): split it into smaller calls"
+    )
 
     {:keep_state, d}
   end

@@ -13,6 +13,7 @@ defmodule Polianka.Edge.Runtime.Roots do
   import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1, scope: 1]
   require Logger
   alias Polianka.Broker.Glue, as: BrokerGlue
+  alias Polianka.Harness.H
   alias Polianka.Edge.Runtime.Defer
   alias Polianka.Edge.Runtime.Restarts
   alias Polianka.Edge.Runtime.Slow
@@ -374,7 +375,7 @@ defmodule Polianka.Edge.Runtime.Roots do
   end
 
   @doc false
-  def root_deliver(m, sid, text, "steer"), do: m.request(sid, %{req: "soft_interrupt", content: text, urgent: false})
+  def root_deliver(m, sid, text, "steer"), do: m.request(sid, H.steer_text(text, false))
   def root_deliver(m, sid, text, "no_reply"), do: Runtime.custom_send(m, sid, text, false)
   def root_deliver(m, sid, text, _how), do: m.send_message(sid, text)
 

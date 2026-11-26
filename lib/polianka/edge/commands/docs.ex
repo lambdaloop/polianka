@@ -11,6 +11,7 @@ defmodule Polianka.Edge.Commands.Docs do
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Edge.Commands.Docs
   alias Polianka.Root.Server
+  alias Polianka.Harness.H
   import Polianka.Edge.Runtime.Mirror
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
@@ -102,7 +103,7 @@ defmodule Polianka.Edge.Commands.Docs do
       send: fn id, text -> if Roots.live?(st, id), do: m.send_message(id, text) end,
       history: fn id ->
         if function_exported?(m, :call, 3),
-          do: Docs.history_reply(m.call(id, %{req: "get_history"}, 2_000)),
+          do: Docs.history_reply(m.call(id, H.history(), 2_000)),
           else: {:error, :unsupported}
       end,
       subagent_pull: fn id, sub, o -> Polianka.Edge.Runtime.JobsFeed.pull(id, sub, o) end,
