@@ -82,7 +82,6 @@ defmodule Polianka.MixProject do
     end
   end
 
-
   # the step-00 safety nets: advertised tools, route smoke, replay parity, delivery contracts,
   # the 30 formerly untested behaviours and the live-pid upgrade tests, in one BEAM
   defp safety_alias(args) do
