@@ -2556,6 +2556,9 @@ defmodule Polianka.Edge.RuntimeTest do
       Runtime.handle(rt, spawn_cmd("cb", %{"topic" => "tb"}))
       assert_receive {:start, _}
       assert_receive {:start, _}
+      # a launch still in flight dies with its edge and the prompt below would be held forever: kill a live edge
+      wait_status(rt, "ca", "live", 300)
+      wait_status(rt, "cb", "live", 300)
       a = TopicEdge.whereis(rt, "ta")
       b = TopicEdge.whereis(rt, "tb")
       ref = Process.monitor(a)
