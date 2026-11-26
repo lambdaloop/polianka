@@ -11,7 +11,6 @@ defmodule PoliankaWeb.Read.PagesB do
   results, asks, ledger entries) plus a current snapshot (open asks, missing model, key result reject
   share, cost). Event-level measures (ingest lag, command latency) are on /dashboard instead.
   """
-  alias PoliankaWeb.HomeLive.Pages
 
   @t 2_000
   @prov_keys ~w(cmd cwd commit dirty dev_commit)
@@ -133,7 +132,7 @@ defmodule PoliankaWeb.Read.PagesB do
   @doc "Scopes: \"hub\" and \"topic:<tid>\" for every topic."
   def scopes do
     case src().topics(timeout: @t) do
-      {:ok, ts} -> ["hub" | Enum.map(ts, &("topic:" <> to_string(Pages.g(&1, :id))))]
+      {:ok, ts} -> ["hub" | Enum.map(ts, &("topic:" <> to_string(PoliankaWeb.Components.Data.g(&1, :id))))]
       _ -> ["hub"]
     end
   end

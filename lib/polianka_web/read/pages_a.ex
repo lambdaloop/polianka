@@ -49,7 +49,7 @@ defmodule PoliankaWeb.Read.PagesA do
     end
   end
 
-  defp row_topic(r), do: Pages.g(r, :topic)
+  defp row_topic(r), do: PoliankaWeb.Components.Data.g(r, :topic)
 
   # ------------------------------------------------------------------ shaping (pure)
 
@@ -189,7 +189,7 @@ defmodule PoliankaWeb.Read.PagesA do
   defp get_in_map(%{} = m, k), do: m[k]
   defp get_in_map(_, _), do: nil
 
-  defp names(ss), do: Map.new(ss, &{Pages.g(&1, :id), Pages.g(&1, :name)})
+  defp names(ss), do: Map.new(ss, &{PoliankaWeb.Components.Data.g(&1, :id), PoliankaWeb.Components.Data.g(&1, :name)})
 
   defp strmap(%{} = m), do: Map.new(m, fn {k, v} -> {to_string(k), v} end)
 

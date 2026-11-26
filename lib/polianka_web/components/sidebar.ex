@@ -106,8 +106,8 @@ defmodule PoliankaWeb.Sidebar do
       {:ok, topics} ->
         res =
           topics
-          |> Enum.reject(&Pages.g(&1, :archived))
-          |> Task.async_stream(fn t -> {t, Model.sessions(Pages.g(t, :id))} end,
+          |> Enum.reject(&PoliankaWeb.Components.Data.g(&1, :archived))
+          |> Task.async_stream(fn t -> {t, Model.sessions(PoliankaWeb.Components.Data.g(t, :id))} end,
             timeout: 2_500,
             on_timeout: :kill_task,
             max_concurrency: 16

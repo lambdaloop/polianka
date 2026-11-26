@@ -2,7 +2,8 @@ defmodule PoliankaWeb.StudioLive do
   @moduledoc "/t/:tid/studio : the topic's studio-mode sessions (turns to compare), from Read.topic/1."
   use Phoenix.LiveView
   on_mount {PoliankaWeb.LiveDefaults, [:side, :cur_topic, :tid]}
-  import PoliankaWeb.HomeLive.Pages, only: [g: 2, ago: 1]
+  import PoliankaWeb.HomeLive.Pages, only: [ago: 1]
+  import PoliankaWeb.Components.Data, only: [g: 2]
   alias PoliankaWeb.HomeLive.Pages
 
   @impl true
