@@ -31,7 +31,8 @@ defmodule Polianka.Projection.Watches do
   defp watch_event_ids(st, wid),
     do: st |> Db.where("watch_events", &(&1["watch"] == wid)) |> MapSet.new(& &1["event_id"])
 
-  # wakes the hub could not deliver (owner down): the count for the pages, the list for restore after a restart
+  # wakes a pre-queue hub could not deliver (owner down), kept for its restore after a restart: only events and
+  # checkpoints of that shape carry them, a current hub's registered payload has neither key
   defp held_list(w) do
     case por(w["held_wakes"], w["pending_wakes"]) do
       l when is_list(l) -> Enum.filter(l, &is_map/1)
@@ -91,7 +92,6 @@ defmodule Polianka.Projection.Watches do
       "sandboxed" => if(w["sandboxed"] == nil, do: nil, else: bool_int(w["sandboxed"])),
       "intent" => w["intent"],
       "end_reason" => w["end_reason"],
-      "held_wakes" => length(held_list(w)),
       "held" => jd_if(held_list(w))
     }
   end

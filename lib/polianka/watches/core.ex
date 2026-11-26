@@ -370,7 +370,6 @@ defmodule Polianka.Watches.Core do
       "log" => %{"path" => get_in(s, ["progress", "log_path"]) || get_in(s, ["stalled_when", "log_path"]), "size" => nil, "grew_at" => iso(now)},
       "last_digest" => nil,
       "last_event" => nil,
-      "held_wakes" => [],
       "owner_history" => [],
       "sandboxed" => Keyword.get(opts, :sandboxed, false),
       "edits" => [],
@@ -415,7 +414,6 @@ defmodule Polianka.Watches.Core do
       "log" => %{"path" => get_in(spec, ["progress", "log_path"]) || get_in(spec, ["stalled_when", "log_path"]), "size" => nil, "grew_at" => iso(now)},
       "last_digest" => row["last_digest"],
       "last_event" => if(row["last_kind"], do: %{"kind" => row["last_kind"], "at" => row["updated_at"]}),
-      "held_wakes" => held_rows(row),
       "owner_history" => decode(row["owner_history"]) || [],
       "sandboxed" => row["sandboxed"] in [1, true],
       "edits" => [],
@@ -429,6 +427,16 @@ defmodule Polianka.Watches.Core do
       c when is_map(c) -> c
       _ -> nil
     end, now)
+    |> keep_held(row)
+  end
+
+  # a pre-queue row's held wakes ride on the registered payload until the hub has them in a command
+  # (`Watches.Restore.held/2`, then `:reannounce`); a current row has none and no such key
+  defp keep_held(w, row) do
+    case held_rows(row) do
+      [] -> w
+      hw -> Map.put(w, "held_wakes", hw)
+    end
   end
 
   @doc """
@@ -500,7 +508,7 @@ defmodule Polianka.Watches.Core do
     |> Map.put("paused_s", (c["paused_s"] || 0) + div(down, 1000))
   end
 
-  @doc "Held wakes of a projection row: the `held` list (JSON text from SQLite or a term), else a list `held_wakes`."
+  @doc "Held wakes of a pre-queue projection row (Watches.Restore): the `held` list (JSON text from SQLite or a term), else a list `held_wakes` of an older row."
   def held_rows(row) do
     case decode(row["held"]) || row["held_wakes"] do
       l when is_list(l) -> Enum.filter(l, &is_map/1)
