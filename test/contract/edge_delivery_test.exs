@@ -145,7 +145,7 @@ defmodule Polianka.Contract.DeliveryEdgeTest do
     assert %{"status" => "applied"} = send_cmd(core, "topic:m3", "m3", "retry me")
     assert_receive {:fake, {:send_message, "c1", _, "m3"}}, 2000
     assert %{"status" => "applied"} = send_cmd(core, "topic:m3~2", "m3", "retry me")
-    # the session sees the same id again, so its own duplicate check (J6) decides, not a fresh id
+    # the session sees the same id again, so its own duplicate check decides, not a fresh id
     assert_receive {:fake, {:send_message, "c1", _, "m3"}}, 2000
   end
 
