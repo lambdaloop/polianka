@@ -46,16 +46,15 @@ defmodule Polianka.Watches do
   @impl true
   def init(opts) do
     name = Keyword.fetch!(opts, :name)
-    cfg = Map.merge(@defaults, Map.new(opts[:cfg] || %{}))
+    cfg = @defaults |> Map.merge(Map.new(opts[:cfg] || %{})) |> Map.put_new(:topic, inspect(name))
     dsup = Module.concat(name, WatchSup)
     store = Module.concat(name, Store)
 
     Supervisor.init(
       [
         %{id: :store, start: {Agent, :start_link, [fn -> %{} end, [name: store]]}},
-        {Task.Supervisor, name: Module.concat(name, Tasks)},
         {DynamicSupervisor, name: dsup, strategy: :one_for_one},
-        {Hub, name: name, cfg: cfg, dsup: dsup, store: store, tsup: Module.concat(name, Tasks)}
+        {Hub, name: name, cfg: cfg, dsup: dsup, store: store}
       ],
       strategy: :rest_for_one
     )

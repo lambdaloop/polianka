@@ -41,10 +41,20 @@ defmodule Polianka.Watches.WakePinTest do
     refute steer2
   end
 
-  defp start(cfg) do
-    name = :"pin_#{System.unique_integer([:positive])}"
+  defp start(name, cfg) do
     me = self()
-    base = %{emit: fn t, n, p, tk -> send(me, {:emit, t, n, p, tk}) end, wake: fn o, text, d, m -> send(me, {:wake, o, text, d, m}); :delivered end, batch_ms: 20, min_every: 1, run: fn _, _, _, _ -> %{exit: 0, stdout: "x", stderr: "", ms: 1, error: false} end}
+
+    base = %{
+      emit: fn t, n, p, tk -> send(me, {:emit, t, n, p, tk}) end,
+      wake: fn o, text, d, m ->
+        send(me, {:wake, o, text, d, m})
+        :delivered
+      end,
+      batch_ms: 20,
+      min_every: 1,
+      run: fn _, _, _, _ -> %{exit: 0, stdout: "x", stderr: "", ms: 1, error: false} end
+    }
+
     start_supervised!({Watches, name: name, cfg: Map.merge(base, cfg)})
     name
   end
@@ -55,9 +65,13 @@ defmodule Polianka.Watches.WakePinTest do
   end
 
   test "wakes held for an away owner come out as one batch on resume" do
-    hub = start(%{})
+    me = self()
+    {:ok, live} = Agent.start_link(fn -> false end)
+    wake = fn o, text, d, m -> if Agent.get(live, & &1), do: (send(me, {:wake, o, text, d, m}); :delivered), else: :pending_resume end
+    hub = start(:pin_hub_one, %{wake: wake})
     assert {:ok, 0} = Watches.restore(hub, Enum.map(1..3, &held_row/1), [])
     refute_receive {:wake, _, _, _, _}, 100
+    Agent.update(live, fn _ -> true end)
     Watches.owner_resumed(hub, "s1")
     assert_receive {:wake, "s1", text, %{"watches" => ids}, _}, 1000
     assert Enum.sort(ids) == ["w1", "w2", "w3"]
@@ -66,7 +80,7 @@ defmodule Polianka.Watches.WakePinTest do
   end
 
   test "resume with nothing held sends nothing, and the owner's wakes are not sent twice" do
-    hub = start(%{})
+    hub = start(:pin_hub_two, %{})
     Watches.owner_resumed(hub, "s1")
     refute_receive {:wake, _, _, _, _}, 150
     assert {:ok, 0} = Watches.restore(hub, [held_row(1)], [])
