@@ -68,7 +68,7 @@ defmodule Polianka.Topic.TablesParity do
   defp log(r) do
     path = Path.join(Polianka.Config.get(:parity_dir), "tables.jsonl")
     File.mkdir_p!(Path.dirname(path))
-    line = Jason.encode!(%{"topic" => r.topic, "seq" => r.seq, "events" => r.events, "tables" => r.diffs}) <> "\n"
+    line = JSON.encode!(%{"topic" => r.topic, "seq" => r.seq, "events" => r.events, "tables" => r.diffs}) <> "\n"
     Polianka.Persist.append!(path, [line])
   end
 
@@ -89,20 +89,49 @@ defmodule Polianka.Topic.TablesParity do
   # canonical rows: keys sorted, wall-clock `*_at` values and generated ULIDs scrubbed (a random id would otherwise
   # decide the order), rows sorted by their JSON
   @doc false
-  def canonical(rows), do: rows |> Enum.map(&canon/1) |> Enum.sort_by(&Jason.encode!/1)
+  def canonical(rows), do: rows |> Enum.map(&canon/1) |> Enum.sort_by(&compact/1)
 
   @doc "Deterministic, pretty JSON of a `Projection.dump/1` (tables sorted, rows canonical)."
   def canonical_json(dump) do
     dump
     |> Enum.map(fn {table, rows} -> {to_string(table), canonical(rows)} end)
     |> Enum.sort()
-    |> Jason.OrderedObject.new()
-    |> Jason.encode!(pretty: true)
+    |> then(&{:ordered, &1})
+    |> render(0)
+    |> IO.iodata_to_binary()
+  end
+
+  # `{:ordered, [{key, value}]}` is a JSON object with its keys in the given order. The stdlib `JSON` has no ordered
+  # object (Jason is not a runtime dependency), so objects and arrays are written here, in the same layout Jason's
+  # `pretty: true` used (two spaces, `"key": value`, `[]` and `{}` for empty ones) so stored digests stay comparable.
+  defp compact(term), do: term |> render(nil) |> IO.iodata_to_binary()
+
+  defp render({:ordered, []}, _), do: "{}"
+  defp render(l, _) when l == [], do: "[]"
+
+  defp render({:ordered, pairs}, depth) do
+    members = Enum.map(pairs, fn {k, v} -> [JSON.encode!(to_string(k)), colon(depth), render(v, bump(depth))] end)
+    wrap("{", members, "}", depth)
+  end
+
+  defp render(l, depth) when is_list(l), do: wrap("[", Enum.map(l, &render(&1, bump(depth))), "]", depth)
+  defp render(other, _), do: JSON.encode!(other)
+
+  defp colon(nil), do: ":"
+  defp colon(_), do: ": "
+  defp bump(nil), do: nil
+  defp bump(d), do: d + 1
+
+  defp wrap(open, members, close, nil), do: [open, Enum.intersperse(members, ","), close]
+
+  defp wrap(open, members, close, depth) do
+    pad = String.duplicate("  ", depth + 1)
+    [open, "\n", Enum.map_intersperse(members, ",\n", &[pad, &1]), "\n", String.duplicate("  ", depth), close]
   end
 
   @ulid ~r/^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$/
 
-  defp canon(%MapSet{} = s), do: s |> MapSet.to_list() |> Enum.map(&canon/1) |> Enum.sort_by(&Jason.encode!/1)
+  defp canon(%MapSet{} = s), do: s |> MapSet.to_list() |> Enum.map(&canon/1) |> Enum.sort_by(&compact/1)
   defp canon(m) when is_struct(m), do: m |> Map.from_struct() |> canon()
 
   defp canon(m) when is_map(m) do
@@ -112,7 +141,7 @@ defmodule Polianka.Topic.TablesParity do
       {k, if(String.ends_with?(k, "_at"), do: "<ts>", else: canon(v))}
     end)
     |> Enum.sort()
-    |> Jason.OrderedObject.new()
+    |> then(&{:ordered, &1})
   end
 
   defp canon(l) when is_list(l), do: Enum.map(l, &canon/1)
