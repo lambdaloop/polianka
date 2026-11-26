@@ -35,17 +35,17 @@ defmodule Polianka.Edge.Node.Env do
   def autonomy(inst, topic), do: Autonomy.merge(%{}, %{topic => Autonomy.slice(autonomy(inst), topic)})
 
   @doc """
-  A `Runtime.State` for a process of node `inst` (called from that process): the shared handles, the full autonomy
+  A `TopicEdge.State` for a process of node `inst` (called from that process): the shared handles, the full autonomy
   map unless `extra` says otherwise, `server` = the caller. Topic edges pass `topic:` and their own autonomy slice.
   """
-  @spec base_st(atom, map) :: map
+  @spec base_st(atom, map) :: Polianka.Edge.TopicEdge.State.t()
   def base_st(inst, extra \\ %{}) do
     env = get(inst)
     stab = SessionTable.table_for(inst)
 
     %{o: env.o, db: env.db, root: env.root, stab: stab, stab_pid: stab, autonomy: autonomy(inst), mirror: Mirror.mirror_table(inst), server: self(), inst: inst, topic: ""}
     |> Map.merge(extra)
-    |> Polianka.Edge.Runtime.State.new()
+    |> Polianka.Edge.TopicEdge.State.new()
   end
 
   @doc "Replace `topic`'s autonomy slice (level and pause_all record) and persist it."

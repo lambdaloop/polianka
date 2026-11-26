@@ -51,7 +51,7 @@ defmodule Polianka.Edge.Node do
   @spec migrate_old_state(map) :: %{rows: map, autonomy: map, topics: %{String.t() => map}}
   def migrate_old_state(old) when is_map(old) do
     rows = Map.get(old, :sessions) || %{}
-    old = Polianka.Edge.Runtime.State.migrate(old)
+    old = Polianka.Edge.TopicEdge.State.migrate(old)
     topic_keys = [:roots, :hosts, :root_fails, :host_fails, :mgr_relaunch, :topic_settings, :root_down, :root_slow]
 
     topics =

@@ -158,7 +158,7 @@ defmodule Polianka.Edge.Runtime.Stale do
   # Before the first build probe the topic is remembered and queued when the probe arrives.
   @doc false
   def queue_topic_stale(st, topic) when is_binary(topic) do
-    case st[:builds] do
+    case st.builds do
       %{rows: rows} ->
         Enum.reduce(rows, st, fn row, acc ->
           sid = row["session"]
@@ -189,7 +189,7 @@ defmodule Polianka.Edge.Runtime.Stale do
   def builds_watch(st) do
     now = System.monotonic_time(:millisecond)
 
-    if st[:builds_probing] == nil or now - st[:builds_probing] > 30_000 do
+    if st.builds_probing == nil or now - st.builds_probing > 30_000 do
       me = self()
       bin = H.binary(st.o[:jcode_bin])
       cur = H.binary_id(bin)
