@@ -75,7 +75,7 @@ defmodule Polianka.Topic.WarmerTest do
     start_supervised!({Polianka.EventStore, path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
     old_cfg = Application.get_env(:polianka, Polianka.Topic)
     Application.put_env(:polianka, Polianka.Topic, Keyword.merge(old_cfg || [], store_name: store))
-    on_exit(fn -> Application.put_env(:polianka, Polianka.Topic, old_cfg) end)
+    on_exit(fn -> if old_cfg, do: Application.put_env(:polianka, Polianka.Topic, old_cfg), else: Application.delete_env(:polianka, Polianka.Topic) end)
 
     ev = fn t, at ->
       %{"id" => "w#{t}", "node" => "n1", "type" => "post.created", "class" => "behavior", "origin" => "hub", "ts" => at,
