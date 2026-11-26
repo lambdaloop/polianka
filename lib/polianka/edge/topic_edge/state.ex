@@ -7,7 +7,12 @@ defmodule Polianka.Edge.TopicEdge.State do
   `new/1` builds the state at start, `migrate/1` turns any older state (a plain map from before the struct, a
   struct of an earlier `vsn`) into the current struct: keys that no longer exist are dropped, new ones take their
   default. `vsn` is bumped with every change of the fields (and `TopicEdge`'s `@vsn` with it).
+
+  The record is flat on purpose: the runtime modules (roots, hosts, stale, restarts, sessions, commands) each
+  read and update their own keys on every event, and a nested layout would add a copy per update without
+  hiding anything.
   """
+  # credo:disable-for-this-file Credo.Check.Warning.StructFieldAmount
 
   @enforce_keys [:o]
   defstruct vsn: 3,
