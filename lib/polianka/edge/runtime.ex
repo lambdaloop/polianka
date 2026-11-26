@@ -194,7 +194,7 @@ defmodule Polianka.Edge.Runtime do
     Enum.each(Map.keys(sessions), &Roots.reg_sid/1)
     # a stop cut short by a restart leaves "stopping" set: finish it here so a held resume is not stuck
     for {sid, %{"stopping" => true}} <- sessions, do: send(self(), {:stop_done, sid})
-    Roots.arm_root_watch(opts)
+    Roots.start_root_tick(opts)
     if Keyword.get(opts, :boot, true), do: {:ok, st, {:continue, :boot}}, else: {:ok, st}
   end
 
@@ -499,7 +499,6 @@ defmodule Polianka.Edge.Runtime do
   defp do_info_2_2({:root_handler, kind, ask, ans}, st), do: {:noreply, Restarts.apply_root_handler(st, kind, ask, ans)}
 
   defp do_info_2_2(:root_watch, st) do
-    Roots.arm_root_watch(st.o)
     st = Cmd.timed("tick root_watch", "timer", fn -> Roots.root_watch(st) end)
     st = Cmd.timed("tick rehome_shared", "timer", fn -> Restarts.rehome_shared(st) end)
     st = Cmd.timed("tick respec_live", "timer", fn -> Restarts.respec_live(st) end)
@@ -748,6 +747,8 @@ defmodule Polianka.Edge.Runtime do
     # rows used to live in this state: hand them to a fresh SessionTable (it writes them all out again)
     stab = SessionTable.table_for(self())
     {:ok, pid} = SessionTable.start_link(table: stab, db: Map.get(st, :db), rows: old)
+    # the watch tick used to be a timer re-armed by its own handler: the old one fires once more, then this takes over
+    Roots.start_root_tick(Map.get(st, :o))
     {:ok, st |> Map.merge(%{stab: stab, stab_pid: pid}) |> State.migrate()}
   end
 

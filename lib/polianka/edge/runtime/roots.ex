@@ -35,10 +35,7 @@ defmodule Polianka.Edge.Runtime.Roots do
   @root_start_ms 30_000
 
   @doc false
-  def arm_root_watch(o) do
-    ms = Keyword.get(List.wrap(o), :root_watch_ms, 30_000)
-    if is_integer(ms) and ms > 0, do: Process.send_after(self(), :root_watch, ms)
-  end
+  def start_root_tick(o), do: Tick.Server.start(self(), :root_watch, Keyword.get(List.wrap(o), :root_watch_ms, 30_000))
 
   @doc false
   def manager_of(st, topic),
@@ -228,7 +225,16 @@ defmodule Polianka.Edge.Runtime.Roots do
 
   # unlinked: a task that exits would take a linked parent's child with it; the runtime links the pid itself
   @doc false
-  def root_start_unlinked(opts), do: GenServer.start(Polianka.Root.Server, opts, Keyword.take(opts, [:name]))
+  def root_start_unlinked(opts) do
+    topic = opts[:topic]
+    # under :topic_edge the root is a (temporary) child of the topic's TopicSup, so it dies with that tree
+    with true <- is_binary(topic) and Router.enabled?(%{"topic" => topic}),
+         {:ok, _} = ok <- TopicEdge.start_child(topic, Polianka.Root.Server.child_spec(opts)) do
+      ok
+    else
+      _ -> GenServer.start(Polianka.Root.Server, opts, Keyword.take(opts, [:name]))
+    end
+  end
 
   @doc false
   def hosts_call(st, topic, from) do
