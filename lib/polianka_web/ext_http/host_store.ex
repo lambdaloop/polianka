@@ -113,31 +113,9 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
   def start(host_alias, hostname, client_ip, user_agent \\ nil) do
     alias = String.trim(host_alias || "")
 
-    unless Regex.match?(@alias_re, alias),
-      do: raise(PairError, code: "invalid_args", detail: "host_alias must be [A-Za-z0-9._-]{1,40}")
+    check_start!(alias, client_ip)
 
-    unless rate_ok(client_ip || "?"),
-      do:
-        raise(PairError,
-          code: "rate_limited",
-          status: 429,
-          detail: "at most #{@start_per_min} pairing requests per minute"
-        )
-
-    expire()
-
-    {:ok, [[n]]} = q("SELECT COUNT(*) FROM pairings WHERE state = 'pending'", [])
-
-    if n >= @max_pending,
-      do: raise(PairError, code: "rate_limited", status: 429, detail: "too many pending pairing requests")
-
-    code =
-      Enum.reduce_while(1..10, nil, fn _, _ ->
-        raw = for _ <- 1..8, into: "", do: <<Enum.random(@alphabet)>>
-        c = String.slice(raw, 0, 4) <> "-" <> String.slice(raw, 4, 4)
-        {:ok, rows} = q("SELECT 1 FROM pairings WHERE code = ?1 AND state IN ('pending','approved')", [c])
-        if rows == [], do: {:halt, c}, else: {:cont, c}
-      end)
+    code = fresh_code()
 
     secret = :crypto.strong_rand_bytes(24) |> Base.url_encode64(padding: false)
     pid = "pr_" <> (:crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower))
@@ -169,6 +147,37 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
     }
   end
 
+  # raises PairError unless the alias is well formed and the pairing rate limits allow another request
+  defp check_start!(alias, client_ip) do
+    unless Regex.match?(@alias_re, alias),
+      do: raise(PairError, code: "invalid_args", detail: "host_alias must be [A-Za-z0-9._-]{1,40}")
+
+    unless rate_ok(client_ip || "?"),
+      do:
+        raise(PairError,
+          code: "rate_limited",
+          status: 429,
+          detail: "at most #{@start_per_min} pairing requests per minute"
+        )
+
+    expire()
+
+    {:ok, [[n]]} = q("SELECT COUNT(*) FROM pairings WHERE state = 'pending'", [])
+
+    if n >= @max_pending,
+      do: raise(PairError, code: "rate_limited", status: 429, detail: "too many pending pairing requests")
+  end
+
+  # a free pairing code `ABCD-2345` (the last try is returned even if taken)
+  defp fresh_code do
+    Enum.reduce_while(1..10, nil, fn _, _ ->
+      raw = for _ <- 1..8, into: "", do: <<Enum.random(@alphabet)>>
+      c = String.slice(raw, 0, 4) <> "-" <> String.slice(raw, 4, 4)
+      {:ok, rows} = q("SELECT 1 FROM pairings WHERE code = ?1 AND state IN ('pending','approved')", [c])
+      if rows == [], do: {:halt, c}, else: {:cont, c}
+    end)
+  end
+
   def poll(pair_id, secret) do
     expire()
 
@@ -181,36 +190,36 @@ defmodule PoliankaWeb.ExtHttp.HostStore do
     case r do
       [ph, st, alias, hostname, exp] when is_binary(secret) and secret != "" ->
         unless Plug.Crypto.secure_compare(ph, sha(secret)), do: not_found()
-
-        case st do
-          "approved" ->
-            had = alias_live?(alias)
-            token = add_host(alias, hostname)
-
-            {:ok, _} =
-              q("UPDATE pairings SET state = 'claimed', claimed_at = ?1, replaced_token = ?2 WHERE id = ?3", [
-                now_iso(),
-                if(had, do: 1, else: 0),
-                pair_id
-              ])
-
-            %{"state" => "claimed", "token" => token, "host_alias" => alias}
-
-          "pending" ->
-            %{
-              "state" => st,
-              "interval_s" => @interval_s,
-              "expires_in_s" => max(0, parse(exp) - System.os_time(:second))
-            }
-
-          _ ->
-            %{"state" => st, "interval_s" => @interval_s}
-        end
+        poll_state(st, pair_id, alias, hostname, exp)
 
       _ ->
         not_found()
     end
   end
+
+  defp poll_state("approved", pair_id, alias, hostname, _exp) do
+    had = alias_live?(alias)
+    token = add_host(alias, hostname)
+
+    {:ok, _} =
+      q("UPDATE pairings SET state = 'claimed', claimed_at = ?1, replaced_token = ?2 WHERE id = ?3", [
+        now_iso(),
+        if(had, do: 1, else: 0),
+        pair_id
+      ])
+
+    %{"state" => "claimed", "token" => token, "host_alias" => alias}
+  end
+
+  defp poll_state("pending" = st, _pair_id, _alias, _hostname, exp) do
+    %{
+      "state" => st,
+      "interval_s" => @interval_s,
+      "expires_in_s" => max(0, parse(exp) - System.os_time(:second))
+    }
+  end
+
+  defp poll_state(st, _pair_id, _alias, _hostname, _exp), do: %{"state" => st, "interval_s" => @interval_s}
 
   defp not_found, do: raise(PairError, code: "not_found", status: 404, detail: "unknown pairing request")
 

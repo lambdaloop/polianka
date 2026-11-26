@@ -731,6 +731,10 @@ defmodule PoliankaWeb.ReportLive.Components do
         any: ch != [] or co != [] or pr != [] or cp.watches > 0 or cp.jobs > 0
       )
 
+    foot_section(assigns)
+  end
+
+  defp foot_section(assigns) do
     ~H"""
     <section :if={@any} class="rp-foot" id={"rp-s-foot" <> if(@part == "all", do: "", else: "-" <> @part)} aria-label="Choices, connections, problems, compute">
       <div :if={@ch != []} class="rp-fb" id="rp-choices">

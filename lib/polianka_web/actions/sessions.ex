@@ -43,58 +43,65 @@ defmodule PoliankaWeb.Actions.Sessions do
   @spec answer_ask(String.t(), term, keyword) :: PoliankaWeb.Actions.cmd_result()
   def answer_ask(aid, answer, opts \\ []) do
     with {:ok, ask} <- Read.ask(aid, opts) do
-      args =
-        case answer do
-          %{} = m ->
-            m
-            |> Map.take(["option", "text", "answers", "access", "model", "thinking", "sha"])
-            |> Map.reject(fn {_, v} -> v in [nil, ""] end)
-
-          s when is_binary(s) ->
-            # TS: a typed answer that names no option is free text only when the card allows it
-            case option_id(opts_of(ask), s) do
-              nil ->
-                if opts_of(ask) != [] and ask["allow_free_text"] in [false, 0],
-                  do: %{"option" => s},
-                  else: %{"text" => s}
-
-              id ->
-                %{"option" => id}
-            end
-        end
-
+      args = answer_args(ask, answer)
       args = wrap_question_set(ask, args)
       access? = to_string(ask["irreversible_class"]) == "access"
       args = if args["option"] != "edit" or not access?, do: Map.delete(args, "access"), else: args
       args = if args["access"], do: Map.put(args, "access", Access.arg(args["access"])), else: args
 
-      cond do
-        ask["status"] != "open" ->
-          {:error, :not_open}
-
-        Map.drop(args, ["sha"]) == %{} ->
-          {:error, {:bad_arg, "option or text required"}}
-
-        Map.has_key?(args, "access") and args["access"] == nil ->
-          {:error, {:bad_arg, "access must be an Access object"}}
-
-        access? and args["option"] == "edit" and args["access"] == nil ->
-          {:error, {:bad_arg, "option edit needs the edited access"}}
-
-        match?(
-          {:error, _},
-          Polianka.Asks.AnswerCheck.check(ask, Map.drop(args, ["access", "model", "thinking", "sha"]))
-        ) ->
-          {:error, e} = Polianka.Asks.AnswerCheck.check(ask, Map.drop(args, ["access", "model", "thinking", "sha"]))
-          {:error, {:bad_arg, e}}
-
-        true ->
+      case answer_problem(ask, args, access?) do
+        nil ->
           # the broker's verdict wins: if it refused (expired, unknown, no edge), the card stays open
           case broker_answer(ask, aid, args, opts) do
             {:error, e} -> {:error, {:broker, e}}
             _ -> Cmd.cmd(ask["topic"] || opts[:topic], ask["node"], "answer_ask", Map.put(args, "ask", aid), opts)
           end
+
+        problem ->
+          problem
       end
+    end
+  end
+
+  defp answer_args(_ask, %{} = m) do
+    m
+    |> Map.take(["option", "text", "answers", "access", "model", "thinking", "sha"])
+    |> Map.reject(fn {_, v} -> v in [nil, ""] end)
+  end
+
+  defp answer_args(ask, s) when is_binary(s) do
+    # TS: a typed answer that names no option is free text only when the card allows it
+    case option_id(opts_of(ask), s) do
+      nil ->
+        if opts_of(ask) != [] and ask["allow_free_text"] in [false, 0],
+          do: %{"option" => s},
+          else: %{"text" => s}
+
+      id ->
+        %{"option" => id}
+    end
+  end
+
+  # the first reason the answer cannot be sent, as the error tuple to return; nil when it can go
+  defp answer_problem(ask, args, access?) do
+    cond do
+      ask["status"] != "open" ->
+        {:error, :not_open}
+
+      Map.drop(args, ["sha"]) == %{} ->
+        {:error, {:bad_arg, "option or text required"}}
+
+      Map.has_key?(args, "access") and args["access"] == nil ->
+        {:error, {:bad_arg, "access must be an Access object"}}
+
+      access? and args["option"] == "edit" and args["access"] == nil ->
+        {:error, {:bad_arg, "option edit needs the edited access"}}
+
+      true ->
+        case Polianka.Asks.AnswerCheck.check(ask, Map.drop(args, ["access", "model", "thinking", "sha"])) do
+          {:error, e} -> {:error, {:bad_arg, e}}
+          _ -> nil
+        end
     end
   end
 

@@ -24,35 +24,36 @@ defmodule PoliankaWeb.Sidebar.Model do
         jobs = PoliankaWeb.Read.Jobs.badges(ss0, not offline, ws, PoliankaWeb.Read.Jobs.subagents(tid))
         reps = reported(tid)
 
-        {m[:manager],
-         Enum.map(ss, fn s ->
-           id = Pages.g(s, :id)
-           jb = Map.get(jobs, to_string(id))
-           stamps = Map.get(reps, to_string(id))
-
-           Map.merge(s, %{
-             "_jobs" => (jb && jb.n) || 0,
-             "_jb" => jb,
-             "_offline" => offline,
-             "_report" => stamps != nil,
-             "_rev" =>
-               Enum.find_value(stamps || [], fn
-                 {:revn, n} -> n
-                 _ -> nil
-               end),
-             "_unread" =>
-               PoliankaWeb.Unread.state(
-                 id,
-                 Pages.g(s, :last_turn_at),
-                 str(Pages.g(s, :status)) in @running,
-                 stamps || []
-               )
-           })
-         end)}
+        {m[:manager], Enum.map(ss, &session_row(&1, jobs, reps, offline))}
 
       _ ->
         {nil, []}
     end
+  end
+
+  defp session_row(s, jobs, reps, offline) do
+    id = Pages.g(s, :id)
+    jb = Map.get(jobs, to_string(id))
+    stamps = Map.get(reps, to_string(id))
+
+    Map.merge(s, %{
+      "_jobs" => (jb && jb.n) || 0,
+      "_jb" => jb,
+      "_offline" => offline,
+      "_report" => stamps != nil,
+      "_rev" =>
+        Enum.find_value(stamps || [], fn
+          {:revn, n} -> n
+          _ -> nil
+        end),
+      "_unread" =>
+        PoliankaWeb.Unread.state(
+          id,
+          Pages.g(s, :last_turn_at),
+          str(Pages.g(s, :status)) in @running,
+          stamps || []
+        )
+    })
   end
 
   @doc """
