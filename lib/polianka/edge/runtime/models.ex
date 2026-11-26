@@ -211,23 +211,7 @@ defmodule Polianka.Edge.Runtime.Models do
   @doc false
   def restore_model(st, m, sid, s, origin) do
     deadline = System.monotonic_time(:millisecond) + Polianka.Config.get(:restore_model_wait_ms)
-    {provider, id} = model_of(%{"model" => s["model"]})
-    # a stored or configured model is checked against the live catalog (a short name is resolved there)
-    checked =
-      if id in [nil, ""] or not function_exported?(m, :call, 3),
-        do: {:ok, {provider, id}},
-        else: resolve_short({provider, id}, fn body -> Rpc.call_when_connected(m, sid, body, deadline, true) end)
-
-    model_reqs =
-      case checked do
-        # a model jcode does not list: the session says so and keeps jcode's default, no silent switch
-        {:error, why} ->
-          model_note(st, s, why)
-          []
-
-        {:ok, {p, i}} ->
-          if(i in [nil, ""], do: [], else: [%{req: "set_model", model: H.model_spec(p, i)}])
-      end
+    model_reqs = restore_model_reqs(st, m, sid, s, deadline)
 
     # the stored effort is always sent (launch_effort is never nil): a spawn, a restart replay and a relaunch alike
     reqs = model_reqs ++ [%{req: "set_reasoning_effort", effort: launch_effort(s)}]
@@ -235,21 +219,37 @@ defmodule Polianka.Edge.Runtime.Models do
     for body <- reqs do
       res = Rpc.request_when_connected(m, sid, body, deadline)
       if body.req == "set_reasoning_effort", do: log_effort(st, s, body.effort, origin, effort_outcome(res))
-
-      case res do
-        :ok ->
-          :ok
-
-        {:ok, _} ->
-          :ok
-
-        other ->
-          if body.req == "set_model",
-            do: model_note(st, s, "#{body.model} not applied: #{inspect(other, limit: 5)}"),
-            else: effort_note(st, s, "#{body.effort} not applied: #{inspect(other, limit: 5)}")
-      end
+      note_unapplied(st, s, body, res)
     end
   end
+
+  defp restore_model_reqs(st, m, sid, s, deadline) do
+    {provider, id} = model_of(%{"model" => s["model"]})
+    # a stored or configured model is checked against the live catalog (a short name is resolved there)
+    checked =
+      if id in [nil, ""] or not function_exported?(m, :call, 3),
+        do: {:ok, {provider, id}},
+        else: resolve_short({provider, id}, fn body -> Rpc.call_when_connected(m, sid, body, deadline, true) end)
+
+    case checked do
+      # a model jcode does not list: the session says so and keeps jcode's default, no silent switch
+      {:error, why} ->
+        model_note(st, s, why)
+        []
+
+      {:ok, {p, i}} ->
+        if(i in [nil, ""], do: [], else: [%{req: "set_model", model: H.model_spec(p, i)}])
+    end
+  end
+
+  defp note_unapplied(_st, _s, _body, :ok), do: :ok
+  defp note_unapplied(_st, _s, _body, {:ok, _}), do: :ok
+
+  defp note_unapplied(st, s, %{req: "set_model"} = body, other),
+    do: model_note(st, s, "#{body.model} not applied: #{inspect(other, limit: 5)}")
+
+  defp note_unapplied(st, s, body, other),
+    do: effort_note(st, s, "#{body.effort} not applied: #{inspect(other, limit: 5)}")
 
   # the session row says why its model or effort is not the one asked for (and the log keeps it)
   @doc false
