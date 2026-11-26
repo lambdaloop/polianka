@@ -165,7 +165,7 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
     for env <- Enum.uniq(Enum.map(jobs, &elem(&1, 0))), do: File.mkdir_p(Path.join([dst, env, "lib"]))
     jobs
     |> Task.async_stream(fn {env, lib} ->
-      System.cmd("cp", ["-a", "--reflink=auto", Path.join([src, env, "lib", lib]), Path.join([dst, env, "lib"])], stderr_to_stdout: true)
+      System.cmd("cp", ["-a", "--reflink=auto", Path.join([src, env, "lib", lib]), Path.join([dst, env, "lib"])], stderr_to_stdout: true, env: Polianka.SafeEnv.env())
     end, max_concurrency: 16, timeout: :infinity)
     |> Stream.run()
     ms = System.monotonic_time(:millisecond) - t0
@@ -306,7 +306,7 @@ defmodule Polianka.Tools.Worktree.Lifecycle do
 
   defp discard(dir) do
     Polianka.Bg.start("worktree discard #{dir}", fn ->
-      case System.cmd("rm", ["-rf", "--", dir], stderr_to_stdout: true) do
+      case System.cmd("rm", ["-rf", "--", dir], stderr_to_stdout: true, env: Polianka.SafeEnv.env()) do
         {_, 0} -> :ok
         {out, st} -> Logger.warning("worktree discard #{dir}: rm exited #{st}: #{String.trim(out)}")
       end

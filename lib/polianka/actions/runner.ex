@@ -235,7 +235,7 @@ defmodule Polianka.Actions.Runner do
       spawn_monitor(fn ->
         result =
           try do
-            System.cmd(sh, ["-lc", "printf '%s' \"$PATH\""], stderr_to_stdout: false)
+            System.cmd(sh, ["-lc", "printf '%s' \"$PATH\""], stderr_to_stdout: false, env: Polianka.SafeEnv.env())
           rescue
             e -> {:error, e}
           end
@@ -351,12 +351,17 @@ defmodule Polianka.Actions.Runner do
 
   defp ok?(r), do: r.code == 0 and not r.timed_out and is_nil(r[:error])
 
+  defp log_stderr(d, r) do
+    err = if is_binary(r[:stderr]), do: r.stderr, else: ""
+    if String.trim(err) != "", do: d.log.(String.trim_trailing(err))
+  end
+
   defp exec(%{d: d, st: st}, step, argv, timeout_ms, capture) do
     s0 = d.now.()
     d.log.("$ [#{step}] #{q(argv)}")
     on = if capture, do: nil, else: fn c -> d.log.(String.replace(c, ~r/\n$/, "")) end
     r = d.exec.(argv, %{cwd: d.cwd, timeout_ms: timeout_ms, env: d[:env], on_output: on})
-    if is_binary(r[:stderr]) and String.trim(r.stderr) != "", do: d.log.(String.trim_trailing(r.stderr))
+    log_stderr(d, r)
     note = exec_note(r, timeout_ms)
     ms = d.now.() - s0
     rec = %{step: step, argv: argv, code: r.code, ok: ok?(r), ms: ms} |> then(&if(note, do: Map.put(&1, :note, note), else: &1))

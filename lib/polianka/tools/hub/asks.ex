@@ -74,7 +74,7 @@ defmodule Polianka.Tools.Hub.Asks do
       is_binary(irr) and not Map.has_key?(@reserved_irreversible, irr) and irr not in @agent_irreversible && "irreversible_class: unknown class #{irr}",
       a["action"] != nil and irr not in @agent_irreversible && "action: only for data_delete, publish or upload",
       qs != nil and not is_list(qs) && "questions: an array of {id, question, options[], recommended?}",
-      is_list(qs) and (length(qs) < 1 or length(qs) > max_questions()) && "questions: give 1-#{max_questions()} questions",
+      is_list(qs) and (qs == [] or length(qs) > max_questions()) && "questions: give 1-#{max_questions()} questions",
       qs != nil and is_binary(irr) && "questions: an irreversible_class ask is a single question"
     ]
     |> Enum.filter(&is_binary/1)
