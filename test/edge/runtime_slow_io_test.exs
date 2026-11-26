@@ -59,9 +59,9 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
   end
 
   describe "root start off the runtime process" do
-    test "a 2 s root start does not stall presence_ping or sessions/0, hosts callers wait for it", %{tmp_dir: dir} do
+    test "a held root start does not stall presence_ping or sessions/0, hosts callers wait for it", %{tmp_dir: dir} do
       me = self()
-      root_start = fn _opts -> Process.sleep(2_000); Agent.start(fn -> :root end) end
+      root_start = fn _opts -> send(me, {:root_gate, self()}); receive do :go -> :ok end; Agent.start(fn -> :root end) end
       # credo:disable-for-next-line
       name = :"rt_io_#{System.unique_integer([:positive])}"
 
@@ -70,18 +70,15 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
           start: fn o -> send(me, {:start, o}); {:ok, self()} end, stop: fn _ -> :ok end)
 
       Runtime.handle(rt, %{"op" => "spawn", "session" => "m1", "topic" => "t1", "role" => "manager", "name" => "m1", "spawn" => %{"task" => "do", "done_when" => "d"}})
-      Process.sleep(100)
+      assert_receive {:root_gate, gate}, 10_000
       assert Slow.running?(Runtime.topic_state(rt, "t1"), {:root, "t1"})
 
-      for f <- [fn -> Runtime.handle(rt, %{"op" => "presence_ping", "topic" => "t1"}) end, fn -> Runtime.sessions(rt) end] do
-        t0 = System.monotonic_time(:millisecond)
-        f.()
-        assert System.monotonic_time(:millisecond) - t0 < 100
-      end
+      assert answers_while_held?(fn -> Runtime.handle(rt, %{"op" => "presence_ping", "topic" => "t1"}) end)
+      assert answers_while_held?(fn -> Runtime.sessions(rt) end)
 
       waiter = Task.async(fn -> Polianka.Edge.Router.call(rt, {:topic, "t1"}, {:hosts, "t1"}, 10_000) end)
-      Process.sleep(50)
       assert Task.yield(waiter, 100) == nil
+      send(gate, :go)
       assert Task.await(waiter, 10_000) == nil
       assert is_pid(Runtime.topic_state(rt, "t1").roots["t1"])
       refute Slow.running?(Runtime.topic_state(rt, "t1"), {:root, "t1"})
@@ -107,21 +104,23 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
       rt
     end
 
-    defp fast?(f) do
-      t0 = System.monotonic_time(:millisecond)
-      f.()
-      System.monotonic_time(:millisecond) - t0 < 100
+    # answers while the gated job (reap, root start) is still held: a runtime blocked on the reap would not answer before the release
+    defp answers_while_held?(f) do
+      task = Task.async(f)
+      match?({:ok, _}, Task.yield(task, 10_000)) or (Task.shutdown(task, :brutal_kill) && false)
     end
 
-    test "a relaunch whose daemon reap takes 2 s answers later and keeps presence_ping and sessions/0 fast", %{tmp_dir: dir} do
+    test "a relaunch whose daemon reap is held answers later and keeps presence_ping and sessions/0 fast", %{tmp_dir: dir} do
       me = self()
-      rt = start_rt(dir, stale_bin?: fn _, _ -> true end, reap: fn run -> send(me, {:reaping, run}); Process.sleep(2_000) end)
+      rt = start_rt(dir, stale_bin?: fn _, _ -> true end, reap: fn run -> send(me, {:reaping, run, self()}); receive do :release -> :ok end end)
 
       asker = Task.async(fn -> Runtime.handle(rt, %{"op" => "relaunch_root", "topic" => "t1"}) end)
-      assert_receive {:reaping, _}, 2_000
+      assert_receive {:reaping, _, reaper}, 10_000
       assert Task.yield(asker, 50) == nil
-      assert fast?(fn -> Runtime.handle(rt, %{"op" => "presence_ping", "topic" => "t1"}) end)
-      assert fast?(fn -> Runtime.sessions(rt) end)
+      assert answers_while_held?(fn -> Runtime.handle(rt, %{"op" => "presence_ping", "topic" => "t1"}) end)
+      assert answers_while_held?(fn -> Runtime.sessions(rt) end)
+      assert Task.yield(asker, 0) == nil, "the relaunch is still waiting for the reap"
+      send(reaper, :release)
 
       reply = Task.await(asker, 10_000)
       assert reply["accepted"] == true
@@ -213,9 +212,11 @@ defmodule Polianka.Edge.Runtime.SlowIoTest do
       Runtime.handle(rt, %{"op" => "spawn", "session" => "c1", "topic" => "t1", "role" => "child", "name" => "c1", "parent" => "m1", "spawn" => %{"task" => "x", "done_when" => "d"}})
       assert_receive {:root_gate, gate}, 10_000
       refute_received :root_up
-      refute_received {:start, _}
+      # the manager may launch at once (its own start is not behind the root), the child must not
+      refute_received {:start, "c1"}
       send(gate, :go)
       assert_receive :root_up, 10_000
+      assert_receive {:start, "c1"}, 10_000
       assert Enum.any?(1..500, fn _ -> Process.sleep(20); is_pid(Runtime.topic_state(rt, "t1").roots["t1"]) end)
       assert Map.has_key?(Runtime.sessions(rt), "c1")
     end
