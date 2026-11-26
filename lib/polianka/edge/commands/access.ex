@@ -54,7 +54,7 @@ defmodule Polianka.Edge.Commands.Access do
   @doc "Access after auto_add: the current write list plus `entry`, with a note on the path."
   @spec auto_add_next(map, String.t(), String.t()) :: map
   def auto_add_next(cur, entry, note) do
-    next = Polianka.Core.ToolHandler.Tools.merge_access(cur, %{"write" => [entry]})
+    next = Polianka.Tools.Hub.merge_access(cur, %{"write" => [entry]})
     Map.update(next, "write_notes", %{entry => note}, &Map.put(&1 || %{}, entry, note))
   end
 

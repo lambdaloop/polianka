@@ -56,7 +56,7 @@ defmodule Polianka.Topic.Server do
         # A store read error (timeout, store still :starting, down) is an init failure, never an
         # empty stream: coming up with a partial projection would later be checkpointed at a
         # higher seq and lose ext_seq dedup (review S4). The restart budget applies.
-        # follow appends by other writers (tool handler, edge link core) so live pages update;
+        # follow appends by other writers (edge link core, hub appends) so live pages update;
         # subscribe before the replay so nothing committed in between is missed
         follow(st)
 
@@ -247,32 +247,26 @@ defmodule Polianka.Topic.Server do
     |> then(fn e -> if a["ext_seq"], do: Map.put(e, "ext_seq", a["ext_seq"]), else: e end)
   end
 
-  # Lili's start-card answers launch, cancel or retry the session proposal (G31/C41); with the global
-  # tool handler it does this itself, so only when tools run in the topic
+  # Lili's start-card answers launch, cancel or retry the session proposal (G31/C41)
   defp followups(st, fresh) do
-    if Polianka.Flags.on?(st.topic, :tools_per_topic) do
-      case Polianka.Core.ToolHandler.Tools.start_card_followups(st.proj, st.topic, fresh) do
-        [] ->
-          st
+    case Polianka.Tools.Hub.start_card_followups(st.proj, st.topic, fresh) do
+      [] ->
+        st
 
-        evs ->
-          case do_append(st, evs) do
-            {:ok, _, st} -> st
-            {:error, _, st} -> st
-          end
-      end
-    else
-      st
+      evs ->
+        case do_append(st, evs) do
+          {:ok, _, st} -> st
+          {:error, _, st} -> st
+        end
     end
   end
 
-  # ---- agent tool calls (flag :tools_per_topic), see Polianka.Topic.Tools
+  # ---- agent tool calls, see Polianka.Topic.Tools
   defp tool_hooks do
     %{
       proj: & &1.proj,
       store: & &1.store_name,
       topic: & &1.topic,
-      per_topic: true,
       append: fn st, topic, events, rows ->
         if topic != st.topic do
           {:error, "tool for #{topic} ran in topic #{st.topic}"}
@@ -1075,7 +1069,7 @@ defmodule Polianka.Topic.Server do
     for %{"type" => "ask.created", "payload" => %{"id" => id}} <- fresh,
         ask = Enum.find(st.proj_mod.rows(st.proj, "asks"), &(&1["id"] == id)),
         ask != nil do
-      Polianka.Bg.start("topic #{st.topic} wake_for_delegated_card", {Polianka.Core.ToolHandler.Tools, :wake_for_delegated_card, [st.proj, st.topic, ask, now_iso()]})
+      Polianka.Bg.start("topic #{st.topic} wake_for_delegated_card", {Polianka.Tools.Hub, :wake_for_delegated_card, [st.proj, st.topic, ask, now_iso()]})
     end
 
     :ok

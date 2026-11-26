@@ -8,7 +8,7 @@ defmodule Polianka.Projection.Db do
   the secondary indexes and event-derived facts the Python reducers read from SQL
   (`events` lookups, open status intervals, ...).
 
-  `tables` is that plain map ("map mode": tests, the global tool handler, state upgrades) or a
+  `tables` is that plain map ("map mode": tests, state upgrades) or a
   `Polianka.Projection.Store` (a per-topic projection whose rows live in the topic's ETS table, writes held in a
   functional overlay until the event is committed). Every function below works on both.
   """

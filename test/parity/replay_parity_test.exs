@@ -1,20 +1,18 @@
 defmodule Polianka.ReplayParityTest do
   @moduledoc """
-  One synthetic event stream, four ways to fold it, one answer:
+  One synthetic event stream, three ways to fold it, one answer:
 
     1. plain `Projection.new/apply/finalize` (the golden file `test/parity/golden/*.json`)
     2. `Topic.Server` replay from the store
     3. `Topic.Server` restored from a checkpoint written half way, then the rest replayed
-    4. `Core.ToolHandler`'s global projection
 
-  A refactor of the fold, the store read path, checkpointing or the handler that changes what a
+  A refactor of the fold, the store read path, checkpointing or the topic server that changes what a
   projection holds fails here with the first differing line of the dump. Intended changes:
   `mix parity.capture` (or UPDATE_GOLDEN=1) rewrites the golden. The `:replay` variant uses a
   few thousand events and runs with `mix parity.full`.
   """
   use ExUnit.Case, async: false
 
-  alias Polianka.Core.ToolHandler
   alias Polianka.{EventStore, Parity, Projection, Topic}
   alias Polianka.Topic.Server
   alias PoliankaWeb.Fixtures
@@ -168,24 +166,12 @@ defmodule Polianka.ReplayParityTest do
       assert s2 > seq
       assert_golden("topic_a", topic_dump(Parity.topic_a()))
     end
-
-    test "Core.ToolHandler's global projection matches the golden", %{store: store} do
-      append(store, Parity.events(:small))
-      # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-      name = :"parity_handler_#{System.unique_integer([:positive])}"
-
-      {:ok, _} =
-        start_supervised({ToolHandler, name: name, store: store, checkpoint: false}, id: name)
-
-      # calls wait in the mailbox until the replay after init is done
-      assert_golden("global", name |> ToolHandler.projection() |> Projection.dump())
-    end
   end
 
   describe "big stream" do
     @describetag :replay
 
-    test "all four ways agree on a few thousand events", %{store: store} do
+    test "all three ways agree on a few thousand events", %{store: store} do
       pairs = Parity.events({:big, 3_000})
       append(store, pairs)
 
@@ -198,18 +184,6 @@ defmodule Polianka.ReplayParityTest do
         topic_dump(Parity.topic_a()),
         expected_a,
         "topic restore from its own checkpoint"
-      )
-
-      # credo:disable-for-next-line Credo.Check.Warning.UnsafeToAtom
-      name = :"parity_handler_big_#{System.unique_integer([:positive])}"
-
-      {:ok, _} =
-        start_supervised({ToolHandler, name: name, store: store, checkpoint: false}, id: name)
-
-      assert_same(
-        Projection.dump(ToolHandler.projection(name)),
-        Parity.fold_pairs(pairs) |> Projection.dump(),
-        "tool handler vs plain fold"
       )
     end
   end

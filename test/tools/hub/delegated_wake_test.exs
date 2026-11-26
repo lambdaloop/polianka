@@ -1,0 +1,93 @@
+defmodule Polianka.Tools.Hub.DelegatedWakeTest do
+  # global :edge_core app env: not async
+  use ExUnit.Case, async: false
+  alias Polianka.EdgeLink.Core
+  alias Polianka.EventStore
+  alias Polianka.Projection
+  alias Polianka.Projection.Db
+  alias Polianka.Tools.Hub
+
+  @moduletag :tmp_dir
+  @topic "tp_dwake"
+  @root "s_root"
+  @kid "s_kid"
+  @now "2026-11-22T12:00:00Z"
+
+  setup %{tmp_dir: dir} do
+    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
+    core = :dwake_core
+    start_supervised!(%{id: core, start: {Core, :start_link, [[name: core, store: store]]}})
+    Application.put_env(:polianka, :edge_core, core)
+    on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
+    me = self()
+    pid = spawn(fn -> fwd(me) end)
+    {:ok, _} = Core.register("ws1", pid, core)
+    :ok
+  end
+
+  defp fwd(me) do
+    receive do
+      {:edge_push, f} -> for g <- (case f do %{"t" => "cmds", "items" => is} -> Enum.map(is, &Map.put(&1, "t", "cmd")); g -> [g] end), do: send(me, {:pushed, g}); fwd(me)
+      _ -> fwd(me)
+    end
+  end
+
+  defp proj(delegation) do
+    ev = fn n, type, node, p ->
+      %{"id" => "e#{n}", "seq" => n, "rowid" => n, "type" => type, "topic" => @topic, "node" => node,
+        "ts" => @now, "received_at" => @now, "payload" => p}
+    end
+    [
+      ev.(1, "topic.hello", @root, %{"topic" => %{"id" => @topic, "name" => "dw", "root_session" => @root, "host" => "ws1", "settings" => %{"delegation" => delegation}}}),
+      ev.(2, "session.spawned", @root, %{"session" => %{"id" => @root, "name" => "manager", "host" => "ws1", "role" => "manager"}}),
+      ev.(3, "session.spawned", @kid, %{"session" => %{"id" => @kid, "name" => "kid", "parent" => @root, "host" => "ws1"}})
+    ]
+    |> Enum.reduce(Projection.new(), &Projection.apply(&2, &1))
+  end
+
+  defp ask(id, cls), do: %{"id" => id, "session" => @kid, "node" => @kid, "status" => "open", "irreversible_class" => cls, "takeaway" => "approve the widget spec"}
+
+  @d %{"id" => "D1", "by" => "human", "until" => "2026-11-23T00:00:00Z", "sessions" => ["kid"], "classes" => [], "include" => ["build_spec"]}
+
+  test "a delegated card wakes the manager with an hub_approve hint, once per card" do
+    assert {:ok, line} = Hub.wake_for_delegated_card(proj(@d), @topic, ask("a_1", "build_spec"), @now)
+    assert line =~ ~s(hub_approve{ask: "a_1", option: "approve"})
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"type" => "follow_up", "message" => m}}}}
+    assert m =~ "a_1"
+    # the same card does not wake twice
+    Hub.wake_for_delegated_card(proj(@d), @topic, ask("a_1", "build_spec"), @now)
+    refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
+  end
+
+  test "cards that stay Lili's, or no delegation, wake nobody" do
+    assert nil == Hub.wake_for_delegated_card(proj(@d), @topic, ask("a_2", "action"), @now)
+    assert nil == Hub.wake_for_delegated_card(proj(nil), @topic, ask("a_3", "build_spec"), @now)
+    assert nil == Hub.wake_for_delegated_card(proj(Map.put(@d, "until", "2026-11-21T00:00:00Z")), @topic, ask("a_4", "build_spec"), @now)
+    refute_receive {:pushed, _}, 100
+  end
+
+  test "access-v2-fix: map-valued card fields (takeaway, session name) do not crash the wake" do
+    a = ask("a_5", "build_spec") |> Map.put("takeaway", %{"text" => "approve the map spec"}) |> Map.put("access", %{"session_name" => %{"name" => "kid"}})
+    assert {:ok, line} = Hub.wake_for_delegated_card(proj(@d), @topic, a, @now)
+    assert line =~ "approve the map spec"
+    assert line =~ "kid:"
+    assert Hub.wake_text(%{"x" => 1}) =~ "x"
+  end
+  @grant %{"policy_id" => "pol_tg", "topic" => @topic, "d12_class" => "access", "scope" => %{"access" => %{"jobs" => true}},
+           "expires_at" => nil, "max_uses" => nil, "uses" => 0, "last_used_at" => nil, "state" => "open",
+           "created_at" => "2024-11-20T00:00:00Z", "created_by" => "human", "grant_id" => "g_tg"}
+
+  defp routed(id, add),
+    do: ask(id, "access") |> Map.put("access", %{"op" => "request", "route" => "manager", "session" => @kid, "add" => add, "current" => %{}})
+
+  test "a routed request inside Lili's topic grant wakes the manager with no delegation; one outside wakes nobody" do
+    p = Db.replace(proj(nil), "grants", @grant)
+    assert {:ok, line} = Hub.wake_for_delegated_card(p, @topic, routed("a_r1", %{"jobs" => true}), @now)
+    assert line =~ "inside Lili's topic access"
+    assert line =~ ~s(hub_approve{ask: "a_r1", option: "allow"})
+    assert_receive {:pushed, %{"cmd" => %{"op" => "rpc", "session" => @root, "rpc" => %{"type" => "follow_up", "message" => m}}}}
+    assert m =~ "a_r1"
+    assert nil == Hub.wake_for_delegated_card(p, @topic, routed("a_r2", %{"commit" => true}), @now)
+    refute_receive {:pushed, %{"cmd" => %{"op" => "rpc"}}}, 100
+  end
+end
