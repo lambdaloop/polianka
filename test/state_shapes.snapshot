@@ -5,6 +5,7 @@ Polianka.BuildSlots.Pool vsn=1 fields=-
 Polianka.Commands.Queue vsn=2 fields=-
 Polianka.Edge.Node.Env vsn=2 fields=db,inst,tab,vsn
 Polianka.Edge.Node.Tick vsn=2 fields=inst,st,vsn
+Polianka.Edge.Runtime.JobsFeed vsn=2 fields=jobs,sid,vsn
 Polianka.Edge.SessionTable vsn=1 fields=-
 Polianka.Edge.Tick.Server vsn=2 fields=ms,msg,target,vsn
 Polianka.Edge.TopicEdge vsn=2 fields=-
