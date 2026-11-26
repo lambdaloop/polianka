@@ -20,10 +20,8 @@ defmodule Polianka.Topic.Cell.Idle do
 
   @doc "Idle timings in ms: `%{tick, gc, stop}`; tests override through the app env."
   def timings do
-    %{tick: env(:topic_idle_tick_ms, 5_000), gc: env(:topic_idle_gc_ms, 60_000), stop: env(:topic_idle_stop_ms, 1_800_000)}
+    %{tick: Polianka.Config.get(:topic_idle_tick_ms), gc: Polianka.Config.get(:topic_idle_gc_ms), stop: Polianka.Config.get(:topic_idle_stop_ms)}
   end
-
-  defp env(k, d), do: Application.get_env(:polianka, k, d)
 
   @impl true
   def init(opts) do

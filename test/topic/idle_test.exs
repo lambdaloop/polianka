@@ -88,10 +88,12 @@ defmodule Polianka.Topic.IdleTest do
 
   test "an idle server's heap is compacted and it still answers", %{t: t} do
     Application.put_env(:polianka, :topic_idle_stop_ms, 600_000)
+    Application.put_env(:polianka, :topic_idle_gc_ms, 600_000)
     seed(t)
     pid = Topic.whereis(t)
     for _ <- 1..30, do: Topic.rows(t, "reports")
     {:memory, before_mem} = Process.info(pid, :memory)
+    Application.put_env(:polianka, :topic_idle_gc_ms, 60)
     assert eventually(fn -> elem(Process.info(pid, :memory), 1) < before_mem end)
     assert {:ok, %{}} = Topic.info(t)
   end
