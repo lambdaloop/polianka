@@ -304,13 +304,13 @@ defmodule Polianka.Edge.Commands.Lifecycle do
   # stale session (restart_when_idle/2 waits; access_restart/3 relaunches it and publishes build.changed).
   defp do_relaunch_stale("relaunch_stale", c, st) do
     dry = get_in(c, ["args", "dry_run"]) != false and c["dry_run"] != false
-    case st[:builds] do
+    case st.builds do
       nil ->
         # no snapshot yet (just after a reload or start): probe now instead of waiting for the next tick
         {ok(%{"dry_run" => dry, "probed" => false, "sessions" => [], "note" => "no build probe yet, probing now; ask again in a few seconds"}), Stale.builds_watch(st)}
 
       %{current: cur, rows: rows} when dry ->
-        {ok(%{"dry_run" => true, "probed" => true, "current" => cur, "as_of" => st[:builds_at], "sessions" => rows}), st}
+        {ok(%{"dry_run" => true, "probed" => true, "current" => cur, "as_of" => st.builds_at, "sessions" => rows}), st}
 
       %{current: cur, rows: rows} ->
         {st, out} =
@@ -334,7 +334,7 @@ defmodule Polianka.Edge.Commands.Lifecycle do
             end
           end)
 
-        {ok(%{"dry_run" => false, "probed" => true, "current" => cur, "as_of" => st[:builds_at], "sessions" => Enum.reverse(out)}), st}
+        {ok(%{"dry_run" => false, "probed" => true, "current" => cur, "as_of" => st.builds_at, "sessions" => Enum.reverse(out)}), st}
     end
   end
 end

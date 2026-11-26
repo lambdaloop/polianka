@@ -83,7 +83,7 @@ defmodule Polianka.Harness.Jcode.Acks do
 
   @doc "Remember the newest `event_seq` seen (v2 only), the `resume_after` of the next attach."
   def seq(d, %{"seq" => s}) when is_integer(s) do
-    if v2?(d) and s > Map.get(d, :jcode_seq, 0), do: Map.put(d, :jcode_seq, s), else: d
+    if v2?(d) and s > (Map.get(d, :jcode_seq) || 0), do: Map.put(d, :jcode_seq, s), else: d
   end
   def seq(d, _), do: d
 
@@ -102,7 +102,7 @@ defmodule Polianka.Harness.Jcode.Acks do
 
   @doc "Mirror the cursor (`last_seq`, `daemon_epoch`) into the session row on the edge runtime."
   def cursor(d) do
-    if v2?(d) and Map.has_key?(d, :jcode_seq), do: cast_cursor(d)
+    if v2?(d) and Map.get(d, :jcode_seq) != nil, do: cast_cursor(d)
     :ok
   end
 
@@ -142,7 +142,7 @@ defmodule Polianka.Harness.Jcode.Acks do
   def track(d, %{"ev" => "resync_required"} = f) do
     require Logger
     Logger.warning("session #{d.id}: jcode needs a resync (latest_seq=#{inspect(f["latest_seq"])}); full history on the next attach")
-    Map.delete(d, :jcode_seq)
+    Map.put(d, :jcode_seq, nil)
   end
   def track(d, %{"ev" => "ready", "daemon_epoch" => e}) when is_binary(e), do: Map.put(d, :daemon_epoch, e)
   def track(d, f), do: seq(d, f)

@@ -49,7 +49,7 @@ defmodule Polianka.Edge.Runtime.Roots do
     targets = Tick.targets(rows(st), @live)
     t = System.monotonic_time(:millisecond)
     # a probe task that died without answering must not block the watch for good: after 30 s look again
-    if targets == [] or not Tick.due?(st[:root_probing], t, 30_000) do
+    if targets == [] or not Tick.due?(st.root_probing, t, 30_000) do
       st
     else
       me = self()

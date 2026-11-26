@@ -24,7 +24,7 @@ defmodule Polianka.Session.Delta do
       "" -> d
       t ->
         Phoenix.PubSub.broadcast(Polianka.PubSub, "node:" <> d.id, {:stream, d.id, %{"ev" => "text_delta", "text" => t}})
-        Map.delete(d, :delta)
+        Map.put(d, :delta, "")
     end
   end
 end

@@ -148,22 +148,31 @@ defmodule Polianka.Root.Ledger do
   def card(fold, n, label, budget \\ 1500, now_ms, ctx \\ %{}) do
     eff = effective(fold, n) |> Enum.filter(&(&1["pinned"] and &1["type"] in ~w(policy agreement fact question)))
     main_q = Enum.find(eff, &(&1["type"] == "question" and truthy(get_in(&1, ["fields", "main"]))))
-
-    policies =
-      eff
-      |> Enum.filter(&(&1["type"] == "policy"))
-      |> Enum.sort(fn a, b ->
-        ra = policy_rank(a)
-        rb = policy_rank(b)
-        if ra != rb, do: ra < rb, else: ts(b) >= ts(a)
-      end)
+    policies = sorted_policies(eff)
 
     must_ids =
       (if(main_q, do: [main_q["id"]], else: []) ++
          (policies |> Enum.filter(&(policy_prefix(&1) in ~w(NEVER DENY ASK WRITE) or get_in(&1, ["fields", "role"]) == "grant")) |> Enum.map(& &1["id"])))
       |> Enum.uniq()
 
-    must = MapSet.new(must_ids)
+    rest = ranked_rest(eff, MapSet.new(must_ids), ctx, now_ms)
+    {included, omitted} = fit_budget(fold, must_ids, rest, budget)
+    lines = card_lines(eff, main_q, policies, MapSet.new(included))
+    render_card(fold, n, label, budget, lines, included, omitted)
+  end
+
+  defp sorted_policies(eff) do
+    eff
+    |> Enum.filter(&(&1["type"] == "policy"))
+    |> Enum.sort(fn a, b ->
+      ra = policy_rank(a)
+      rb = policy_rank(b)
+      if ra != rb, do: ra < rb, else: ts(b) >= ts(a)
+    end)
+  end
+
+  # the pinned entries that are not must-haves, best score first
+  defp ranked_rest(eff, must, ctx, now_ms) do
     tags = ctx[:tags] || []
     thread = ctx[:thread]
     age = fn e ->
@@ -183,7 +192,10 @@ defmodule Polianka.Root.Ledger do
         if(thread && e["thread"] == thread, do: 1, else: 0) - age.(e)
     end
 
-    rest = eff |> Enum.reject(&MapSet.member?(must, &1["id"])) |> Enum.map(&{&1, score.(&1)}) |> Enum.sort(fn {_, a}, {_, b} -> b <= a end) |> Enum.map(&elem(&1, 0))
+    eff |> Enum.reject(&MapSet.member?(must, &1["id"])) |> Enum.map(&{&1, score.(&1)}) |> Enum.sort(fn {_, a}, {_, b} -> b <= a end) |> Enum.map(&elem(&1, 0))
+  end
+
+  defp fit_budget(fold, must_ids, rest, budget) do
     total0 = Enum.reduce(must_ids, 0, &(&2 + tok(line(fold.entries[&1]))))
 
     {included, _, omitted} =
@@ -192,7 +204,10 @@ defmodule Polianka.Root.Ledger do
         if total + t <= budget, do: {inc ++ [e["id"]], total + t, om}, else: {inc, total, om + 1}
       end)
 
-    inc = MapSet.new(included)
+    {included, omitted}
+  end
+
+  defp card_lines(eff, main_q, policies, inc) do
     pick = fn es -> Enum.filter(es, &MapSet.member?(inc, &1["id"])) end
     order = fn es -> Enum.sort(es, &(ts(&2) <= ts(&1))) end
     agreements = order.(pick.(Enum.filter(eff, &(&1["type"] == "agreement"))))
@@ -200,12 +215,13 @@ defmodule Polianka.Root.Ledger do
     facts = order.(pick.(Enum.filter(eff, &(&1["type"] == "fact")))) |> Enum.sort(&(acc.(&2) - acc.(&1) <= 0))
 
     pl = pick.(policies)
-    lines =
-      if(main_q, do: ["Question: #{main_q["text"]} [#{main_q["id"]}]"], else: []) ++
-        if(pl != [], do: ["Policies:" | Enum.map(pl, &line/1)], else: []) ++
-        if(agreements != [], do: ["Agreements:" | Enum.map(agreements, &line/1)], else: []) ++
-        if facts != [], do: ["Facts:" | Enum.map(facts, &line/1)], else: []
+    if(main_q, do: ["Question: #{main_q["text"]} [#{main_q["id"]}]"], else: []) ++
+      if(pl != [], do: ["Policies:" | Enum.map(pl, &line/1)], else: []) ++
+      if(agreements != [], do: ["Agreements:" | Enum.map(agreements, &line/1)], else: []) ++
+      if facts != [], do: ["Facts:" | Enum.map(facts, &line/1)], else: []
+  end
 
+  defp render_card(fold, n, label, budget, lines, included, omitted) do
     body = Enum.join(lines, "\n")
     codes = Regex.scan(~r/\b[A-Z][A-Za-z]{0,3}\d+[a-z]?\b/, body) |> Enum.map(&hd/1) |> MapSet.new()
     eff_all = effective(fold, n)

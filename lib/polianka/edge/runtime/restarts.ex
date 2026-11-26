@@ -131,7 +131,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   def rehome_shared(st) do
     m = Runtime.mod(st)
     t = System.monotonic_time(:millisecond)
-    if is_integer(st[:rehome_probing]) and t - st[:rehome_probing] < 30_000 do
+    if is_integer(st.rehome_probing) and t - st.rehome_probing < 30_000 do
       st
     else
       me = self()

@@ -24,7 +24,7 @@ defmodule Polianka.Jcode.Conn do
   session is busy (finding 2).
   """
   use GenServer
-  @vsn 2
+  @vsn 3
   require Logger
   alias Polianka.Boundary.{JcodeFrame, Parse}
   alias Polianka.Harness.Jcode.Hello
@@ -260,16 +260,22 @@ defmodule Polianka.Jcode.Conn do
   @doc "Read the socket again after `pause/1`."
   def resume(conn), do: GenServer.cast(conn, :resume)
 
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:owner]
+    defstruct [:sock, :owner, :skip, vsn: 3, buf: "", next_id: 1, frames: 0, paused: false]
+  end
+
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, false)
     if opts[:session_id], do: Polianka.Session.Budget.started(opts[:session_id], self(), :conn)
-    {:ok, %{vsn: 2, sock: nil, owner: opts[:owner], buf: "", next_id: 1, frames: 0}}
+    {:ok, %State{owner: opts[:owner]}}
   end
 
   @impl true
   def handle_call({:adopt, sock, info, owner}, _from, st) do
-    st = %{st | sock: sock, owner: owner, buf: info[:buffer] || "", next_id: info[:next_id] || 1} |> Map.delete(:paused)
+    st = %{st | sock: sock, owner: owner, buf: info[:buffer] || "", next_id: info[:next_id] || 1, paused: false}
     Process.monitor(owner)
     # events read during the handshake go out first, in order
     for ev <- info[:early] || [], do: forward(%{owner: owner}, ev)
@@ -303,11 +309,11 @@ defmodule Polianka.Jcode.Conn do
     end
   end
 
-  def handle_cast(:pause, st), do: {:noreply, Map.put(st, :paused, true)}
+  def handle_cast(:pause, st), do: {:noreply, %{st | paused: true}}
 
   def handle_cast(:resume, st) do
     if st.sock, do: :inet.setopts(st.sock, active: :once)
-    {:noreply, Map.delete(st, :paused)}
+    {:noreply, %{st | paused: false}}
   end
 
   def handle_cast(:close, st) do
@@ -324,11 +330,11 @@ defmodule Polianka.Jcode.Conn do
         # connection; closing made the session reconnect, ask again and crash-loop
         head = binary_part(st.buf, 0, min(byte_size(st.buf), 512))
         Logger.error("jcode conn: frame over #{@max_line} bytes dropped (#{inspect(head)})")
-        Map.merge(st, %{buf: "", skip: %{head: head, bytes: byte_size(st.buf)}})
+        %{st | buf: "", skip: %{head: head, bytes: byte_size(st.buf)}}
       else
         st
       end
-    if not Map.get(st, :paused, false), do: :inet.setopts(s, active: :once)
+    if not st.paused, do: :inet.setopts(s, active: :once)
     {:noreply, st}
   end
 
@@ -340,20 +346,21 @@ defmodule Polianka.Jcode.Conn do
   def handle_info(_, st), do: {:noreply, st}
 
   @impl true
-  # v1 had no vsn field; state is otherwise unchanged
-  def code_change(_old, st, _extra), do: {:ok, Map.put(st, :vsn, 2)}
+  # v1 had no vsn field, v2 was a plain map: paused and skip came and went as ad-hoc keys
+  def code_change(_old, %State{} = st, _extra), do: {:ok, %{st | vsn: @vsn}}
+  def code_change(_old, %{} = st, _extra), do: {:ok, struct(State, Map.put(st, :vsn, @vsn))}
 
   defp skip_or_append(st, data) do
-    case Map.get(st, :skip) do
+    case st.skip do
       nil ->
         %{st | buf: st.buf <> data}
 
       sk ->
         case :binary.split(data, "\n") do
-          [_] -> Map.put(st, :skip, %{sk | bytes: sk.bytes + byte_size(data)})
+          [_] -> %{st | skip: %{sk | bytes: sk.bytes + byte_size(data)}}
           [tail, rest] ->
             forward(st, dropped_event(sk.head, sk.bytes + byte_size(tail)))
-            Map.merge(st, %{buf: rest, skip: nil})
+            %{st | buf: rest, skip: nil}
         end
     end
   end

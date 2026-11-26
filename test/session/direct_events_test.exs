@@ -111,7 +111,7 @@ defmodule Polianka.Session.DirectEventsTest do
     wait(fn -> length(tool_ids(c)) == 12 and "turn_done" in types(c) end, 40_000)
     assert tool_ids(c) == for(i <- 1..12, do: "c#{i}")
     assert types(c, ~w(text_done turn_done)) == ~w(text_done turn_done)
-    wait(fn -> not Map.has_key?(:sys.get_state(GenServer.whereis(Server.via(id))) |> elem(1), :sink_backlog) end)
+    wait(fn -> (:sys.get_state(GenServer.whereis(Server.via(id))) |> elem(1)).sink_backlog == nil end)
   end
 
   test "a restart of the session while the store is down resumes after the committed seq", %{id: id, store: store, db: db, h: h} = c do

@@ -10,6 +10,14 @@ defmodule Polianka.Root.DevRepo do
   use GenServer
   require Logger
 
+  @vsn 2
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:repo, :debounce, :max_delay]
+    defstruct [:repo, :debounce, :max_delay, :pending, :timer, vsn: 2]
+  end
+
   @start "# >>> polianka managed (edit settings.dev_git.* instead) >>>"
   @stop "# <<< polianka managed <<<"
   @managed [
@@ -121,8 +129,8 @@ defmodule Polianka.Root.DevRepo do
 
   @impl true
   def init({repo, opts}) do
-    {:ok, %{repo: repo, debounce: opts[:debounce_ms] || String.to_integer(System.get_env("POLIANKA_DEV_COMMIT_DEBOUNCE_MS", "20000")),
-            max_delay: opts[:max_delay_ms] || 300_000, pending: nil, timer: nil}}
+    {:ok, %State{repo: repo, debounce: opts[:debounce_ms] || String.to_integer(System.get_env("POLIANKA_DEV_COMMIT_DEBOUNCE_MS", "20000")),
+                 max_delay: opts[:max_delay_ms] || 300_000}}
   end
 
   @impl true
@@ -163,4 +171,8 @@ defmodule Polianka.Root.DevRepo do
 
     {r, %{st | pending: nil, timer: nil}}
   end
+
+  @impl true
+  def code_change(_old, %State{} = st, _extra), do: {:ok, %{st | vsn: @vsn}}
+  def code_change(_old, %{} = st, _extra), do: {:ok, struct(State, Map.put(st, :vsn, @vsn))}
 end

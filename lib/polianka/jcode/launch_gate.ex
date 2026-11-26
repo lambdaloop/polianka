@@ -15,6 +15,13 @@ defmodule Polianka.Jcode.LaunchGate do
   require Logger
 
   @default_slots 16
+  @vsn 2
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:slots, :q]
+    defstruct [:slots, :q, vsn: 2, held: %{}]
+  end
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: opts[:name] || __MODULE__)
 
@@ -42,7 +49,7 @@ defmodule Polianka.Jcode.LaunchGate do
   @impl true
   def init(opts) do
     slots = opts[:slots] || (Polianka.Config.get(:test_launch_slots) || @default_slots)
-    {:ok, %{slots: max(slots, 1), held: %{}, q: :queue.new()}}
+    {:ok, %State{slots: max(slots, 1), q: :queue.new()}}
   end
 
   @impl true
@@ -84,4 +91,8 @@ defmodule Polianka.Jcode.LaunchGate do
       _ -> st
     end
   end
+
+  @impl true
+  def code_change(_old, %State{} = st, _extra), do: {:ok, %{st | vsn: @vsn}}
+  def code_change(_old, %{} = st, _extra), do: {:ok, struct(State, Map.put(st, :vsn, @vsn))}
 end

@@ -17,7 +17,6 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     Polianka.Edge.TopicSup => "supervisor of one TopicEdge: no state of its own, the child keeps its own",
     Polianka.Edge.Node => "supervisor of the node's processes: no state of its own",
     Polianka.Topic.Cell => "supervisor: no state to migrate, children keep their own",
-    Polianka.Edge.SessionTable => "ets owner: no state to migrate",
     Polianka.Egress.Policy => "plain struct held inside other states, not a process"
   }
 
@@ -64,19 +63,30 @@ defmodule Polianka.Upgrade.CodeChangeTest do
     Polianka.Commands.Queue => %{topic: "t", items: [], running: %{}, timer: nil, cell: false, released: %{}, done: %{}},
     # v1: a plain map with vsn, slots, leases and waiting (v2 is the State struct)
     Polianka.BuildSlots.Pool => %{vsn: 1, slots: %{1 => %{slot: 1, dir: "d", commit: nil, lease: nil}}, leases: %{}, waiting: []},
+    Polianka.Edge.SessionTable => %{tab: :old_tab, db: nil, dirty: MapSet.new(), index?: false, ref: nil},
+    Polianka.Root.DevRepo => %{repo: "/tmp/r", debounce: 1000, max_delay: 5000, pending: nil, timer: nil},
+    Polianka.Jcode.LaunchGate => %{slots: 4, held: %{}, q: :queue.new()},
+    Polianka.Edge.Runtime.JobsFeed => %{sid: "s1", jobs: nil},
+    Polianka.Edge.Tick.Server => %{target: nil, msg: :tick, ms: 1000},
+    Polianka.Edge.Node.Env => %{vsn: 1, inst: :old_node, db: nil, tab: nil},
+    Polianka.Edge.Node.Tick => %{vsn: 2, inst: :old_node, st: %{vsn: 2, o: [], topic: "t", tasks: %{}}},
+    Polianka.Jcode.Conn => %{vsn: 2, sock: nil, owner: nil, buf: "", next_id: 1, frames: 0, paused: true},
+    Polianka.EdgeLink.Client => %{vsn: 1, o: %{}, db: nil, sock: nil, buf: "", up: false, acked: 0, sent: 0, pending: %{}, down_since: 0},
+    Polianka.EdgeLink.Local => %{vsn: 1, edge: "e1", handler: nil, cmds: %{}, loaded: true, q: [], run: %{}, since: 0},
+    Polianka.Session.Budget => %{vsn: 2, id: "s1", fails: [1], gen: 1, roles: MapSet.new([:server]), counted: 0, mons: %{}, now: &System.monotonic_time/0},
     Polianka.Root.Server => %{vsn: 1, o: [], obl: %{}},
     # v1: no grants, denied, deny_window (v3 is the State struct, v2 a plain map)
     Polianka.Egress.Listener => %{vsn: 1, cfg: %{policy: %Polianka.Egress.Policy{}}},
     Polianka.EdgeLink.Core => %{vsn: 1, store: Polianka.EventStore, blob_opts: nil, edge_info: %{}},
     # v2: a plain map with the keys of the v3 State struct (the bare map is the v1 shape)
     Polianka.Actions.Server => %{deps: %{}, repo: "r", file: "f", dev_dir: "d", runs: [], queued: [], cards: %{}, grant_uses: %{}, keys: [], live: %{}, tasks: %{}, held: false},
-    Polianka.Session.Server => %Polianka.Session.Server.Data{vsn: 5},
+    Polianka.Session.Server => %Polianka.Session.Server.Data{id: "s1", vsn: 6},
     # v2: no :tools (the reply cache and parked io of agent tool calls, added in v3)
     # v3: the projection a plain map of tables on the heap, a per-topic rows cache (v4 moved both into Topic.Tables)
     # v3: projection tables on the heap; v4: plain map with the keys of the v5 State struct (audit_* only after an audit)
     Polianka.Topic.Server => %{vsn: 3, topic: "t_cc_old", seq: 0, proj: %{tables: %{}, aux: %{}, errors: []}},
-    # v1: the bare serializer %{topic, io, server}; v2 holds the topic-scoped State (a node restart)
-    Polianka.Edge.TopicEdge => %{vsn: 1, topic: "t", io: %{}, server: nil}
+    # v1: the bare serializer %{topic, io, server}; v2 holds the topic-scoped State as a plain keys-map, v3 as a struct
+    Polianka.Edge.TopicEdge => %{vsn: 2, o: [], topic: "t", io: %{}, server: nil, tasks: %{}}
   }
 
   @shapes (for line <- File.read!(@snapshot) |> String.split("\n", trim: true),

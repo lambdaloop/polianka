@@ -22,16 +22,15 @@ defmodule Polianka.Session.SinkHold do
   @batch 100
   @first_wait 200
   @max_wait 2_000
-  @keys [:sink_backlog, :sink_wait, :committed_seq, :seen_seq]
 
   @doc "Events waiting to be stored."
-  def pending(d), do: d |> Map.get(:sink_backlog, {0, []}) |> elem(0)
+  def pending(d), do: (Map.get(d, :sink_backlog) || {0, []}) |> elem(0)
 
   def holding?(d), do: pending(d) > 0
 
   @doc "Queue `ev` (already has its id) behind the failed write; `reason` is logged once when the hold starts."
   def enqueue(d, ev, reason) do
-    {n, l} = Map.get(d, :sink_backlog, {0, []})
+    {n, l} = Map.get(d, :sink_backlog) || {0, []}
 
     cond do
       n >= @cap ->
@@ -66,13 +65,13 @@ defmodule Polianka.Session.SinkHold do
   defp hold(d, seq0, st, persist) do
     cond do
       not holding?(d) -> d
-      not Map.has_key?(d, :jcode_seq) -> Map.drop(d, [:committed_seq, :seen_seq])
+      is_nil(d.jcode_seq) -> %{d | committed_seq: :none, seen_seq: nil}
       true ->
-        first? = not Map.has_key?(d, :committed_seq)
-        committed = Map.get(d, :committed_seq, seq0)
+        first? = d.committed_seq == :none
+        committed = if first?, do: seq0, else: d.committed_seq
         seen = d.jcode_seq
         d = Map.merge(d, %{committed_seq: committed, seen_seq: seen})
-        d = if is_nil(committed), do: Map.delete(d, :jcode_seq), else: %{d | jcode_seq: committed}
+        d = if is_nil(committed), do: Map.put(d, :jcode_seq, nil), else: %{d | jcode_seq: committed}
         if first?, do: persist.(d, st)
         d
     end
@@ -100,7 +99,7 @@ defmodule Polianka.Session.SinkHold do
         flush(store(%{d | dropped: d.dropped + length(now)}, later), later)
 
       {:error, e} ->
-        wait = min(Map.get(d, :sink_wait, @first_wait) * 2, @max_wait)
+        wait = min((d.sink_wait || @first_wait) * 2, @max_wait)
         Logger.debug("session #{d.id}: sink still down (#{inspect(e)}), retry in #{wait} ms")
         Process.send_after(self(), :sink_retry, wait)
         d |> store(evs) |> Map.put(:sink_wait, wait)
@@ -111,7 +110,7 @@ defmodule Polianka.Session.SinkHold do
 
   defp release(d) do
     if d.conn, do: Conn.resume(d.conn)
-    d = if seen = Map.get(d, :seen_seq), do: Map.put(d, :jcode_seq, seen), else: d
-    Map.drop(d, @keys)
+    d = if seen = d.seen_seq, do: %{d | jcode_seq: seen}, else: d
+    %{d | sink_backlog: nil, sink_wait: nil, committed_seq: :none, seen_seq: nil}
   end
 end
