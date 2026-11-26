@@ -3,11 +3,11 @@ defmodule Polianka.Topic.Cell do
   One supervised unit per topic on core (step 20). `rest_for_one`, `:temporary` under `Polianka.Topics`:
 
       Topic.Cell <topic>
-      ├ Topic.Server      projection, tables, tool calls
-      └ Topic.Cell.Idle   heap compaction after 60 s idle, idle stop (flag :topic_idle_stop)
+      ├ Commands.Queue    command log consumer (spec "Commands.Dispatch", step 06)
+      ├ Topic.Server      projection, tables, tool calls (Topic.Tools is a pure module over the server's state)
+      └ Topic.Cell.Idle   idle stop (flag :topic_idle_stop)
 
-  Per-topic children added by later steps (Commands.Dispatch, Topic.Tools) go after the server so a
-  server restart restarts them. A crash loop stays inside the cell: `Topic.note_start/1` refuses a start
+  The queue is first so a server crash does not restart it (in-flight sends survive and are retargeted). A crash loop stays inside the cell: `Topic.note_start/1` refuses a start
   once the budget is used and `max_restarts` here is the backstop.
   """
   use Supervisor
@@ -30,5 +30,11 @@ defmodule Polianka.Topic.Cell do
   end
 
   @doc false
-  def children(opts), do: [{Polianka.Topic.Server, opts}, {Polianka.Topic.Cell.Idle, topic: Keyword.fetch!(opts, :topic)}]
+  def children(opts) do
+    topic = Keyword.fetch!(opts, :topic)
+
+    # the queue comes first: a server restart must not restart it (its in-flight sends keep going and are
+    # retargeted to the new server); a queue restart restarts the server, which hands over its open commands
+    [Polianka.Commands.Queue.cell_spec(topic), {Polianka.Topic.Server, opts}, {Polianka.Topic.Cell.Idle, topic: topic}]
+  end
 end

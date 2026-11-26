@@ -85,10 +85,9 @@ defmodule Polianka.Contract.CommandGapsTest do
     :ok = Polianka.Flags.set(:command_log, t, true, :gaps_topic_store)
     {:ok, c} = Topic.command(t, msg_cmd(m, "once more"))
     assert_receive {:native, _task, "edge-a", _, _}
-    # the core restarts: the topic server and its command queue both go
-    GenServer.stop(Polianka.Commands.Queue.whereis(t), :simulated_crash)
+    # the core restarts: the command queue goes and the cell (rest_for_one) takes the topic server with it
     old = Topic.whereis(t)
-    :ok = GenServer.stop(old, :simulated_crash)
+    GenServer.stop(Polianka.Commands.Queue.whereis(t), :simulated_crash)
     for _ <- 1..50, Topic.whereis(t) in [nil, old], do: Process.sleep(20)
     {:ok, _} = Topic.ensure_started(t)
     assert_receive {:native, _task2, "edge-a", id, _}, 2_000
