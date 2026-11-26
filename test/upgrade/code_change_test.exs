@@ -23,6 +23,7 @@ defmodule Polianka.Upgrade.CodeChangeTest do
 
   # Previous-state examples where the generic "same map with an older vsn" is not what the module reads.
   @old_state %{
+    Polianka.Session.Budget => %{vsn: 2, id: "s1", fails: [1], gen: 1, roles: MapSet.new([:server]), counted: 0, mons: %{}, now: &System.monotonic_time/0},
     Polianka.Root.Server => %{vsn: 1, o: [], obl: %{}},
     Polianka.Egress.Listener => %{vsn: 1, cfg: %{policy: %Polianka.Egress.Policy{}}},
     Polianka.EdgeLink.Core => %{vsn: 1, store: Polianka.EventStore, blob_opts: nil, edge_info: %{}},

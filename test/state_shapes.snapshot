@@ -23,7 +23,7 @@ Polianka.Jobs vsn=1 fields=-
 Polianka.Persist.Db vsn=1 fields=-
 Polianka.ReadTiming vsn=1 fields=-
 Polianka.Root.Server vsn=2 fields=export_t,file,flush_t,held,late_done,ledger,notices,o,obl,q,resume,resume_t,root_sid,seq,sub,sub_ref,tasks,timings,topic,view,vsn,wakes,watch,wr
-Polianka.Session.Budget vsn=2 fields=-
+Polianka.Session.Budget vsn=3 fields=counted,fails,gen,id,mons,now,roles,vsn
 Polianka.Session.Server vsn=6 fields=accept_q,adopted,ask,backoff_ms,bg,bin_check_ms,client,conn,connect_ms,cwd,daemon_fails,dropped,events,follow_ups,git,home,id,info,jcode_bin,jsid,link,owner_token,pending_tools,policy,published,role,run,sandbox,subs,swaps,task,text,tool_ctx,tool_in,tool_tasks,topic,turns,vsn,why
 Polianka.Topic.Cell vsn=1 fields=-
 Polianka.Topic.Cell.Idle vsn=1 fields=-
