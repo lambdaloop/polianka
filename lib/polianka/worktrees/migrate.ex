@@ -1,9 +1,9 @@
 defmodule Polianka.Worktrees.Migrate do
   @moduledoc """
   One-shot move of first-layout session trees (`<repo>/var/worktrees/<name>` on `pe/<session>`) into the git-only
-  layout (`<repo>/dev/worktrees/<name>` on `polianka/wt/<topic>/<name>` with an owner line). Nothing in `list`,
-  `sweep` or the access check reads the old layout any more: run `mix worktrees.migrate` once per repo before the
-  build that dropped that reader is deployed (dry run by default, `--apply` to change anything).
+  layout (`<repo>/dev/worktrees/<name>` on `polianka/wt/<topic>/<name>` with an owner line). `list` still shows
+  first-layout trees read-only as `old_layout` (`Worktrees.State.old_layout/2`) and `sweep` never offers them: run
+  `mix worktrees.migrate` once per repo to move them (dry run by default, `--apply` to change anything).
 
   Per tree: a branch already merged into main whose folder is clean (or gone) is removed with its branch, anything
   else is moved with `git worktree move` and renamed with `git branch -m`, so unlanded work survives. A tree whose

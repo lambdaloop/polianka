@@ -57,6 +57,17 @@ defmodule Polianka.Tools.WorktreeSweepTest do
     refute plan =~ "polianka/wt/t1/live\t"
   end
 
+  test "a merged clean tree with no owner line is shown as old_layout and never offered", c do
+    path = Path.join([c.repo, "dev", "worktrees", "noowner"])
+    git!(c.repo, ["worktree", "add", "-q", "-b", "polianka/wt/t1/noowner", path, "main"])
+    res = sweep(c)
+
+    assert res["text"] =~ "old_layout tree t1/noowner "
+    refute res["text"] =~ "offer tree t1/noowner"
+    refute File.read!(plan_of(res)) =~ "polianka/wt/t1/noowner\t"
+    assert File.dir?(path)
+  end
+
   test "only the manager lists the sweep", c do
     res = Tools.call(ctx_for("b1", "build", c), "hub_worktree", %{"op" => "sweep"})
     assert inspect(res) =~ "manager"
