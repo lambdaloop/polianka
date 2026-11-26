@@ -76,24 +76,7 @@ defmodule PoliankaWeb.Read.Nodes do
     if not is_number(lo) or not is_number(hi) do
       {%{}, []}
     else
-      look = fn kind, need, a, b, cmp ->
-        need
-        |> Enum.sort()
-        |> Enum.chunk_every(200)
-        |> Enum.flat_map(fn part ->
-          ph = Enum.map_join(1..length(part), ",", &"?#{&1 + 4}")
-
-          sql =
-            "SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 AND json_extract(data, '$.kind') = ?2 " <>
-              "AND json_extract(data, '$.ord') #{cmp_sql(cmp)} AND json_extract(data, '$.body.tool.call_id') IN (#{ph}) " <>
-              "ORDER BY json_extract(data, '$.ord')"
-
-          case Read.q(sql, [nid, kind, a, b | part], t) do
-            {:ok, rows} -> Enum.map(rows, fn [d] -> d |> JSON.decode!() |> clean_entry() end)
-            _ -> []
-          end
-        end)
-      end
+      look = fn kind, need, a, b, cmp -> look_entries(nid, kind, need, {a, b, cmp}, t) end
 
       ext_res =
         look.("tool_result", MapSet.difference(calls, results), hi, hi + @pair_span, :after)
@@ -106,6 +89,26 @@ defmodule PoliankaWeb.Read.Nodes do
 
       {ext_res, ext_calls}
     end
+  end
+
+  # the stored transcript entries of `kind` whose call id is in `need`, with ord inside the {a, b, cmp} window
+  defp look_entries(nid, kind, need, {a, b, cmp}, t) do
+    need
+    |> Enum.sort()
+    |> Enum.chunk_every(200)
+    |> Enum.flat_map(fn part ->
+      ph = Enum.map_join(1..length(part), ",", &"?#{&1 + 4}")
+
+      sql =
+        "SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 AND json_extract(data, '$.kind') = ?2 " <>
+          "AND json_extract(data, '$.ord') #{cmp_sql(cmp)} AND json_extract(data, '$.body.tool.call_id') IN (#{ph}) " <>
+          "ORDER BY json_extract(data, '$.ord')"
+
+      case Read.q(sql, [nid, kind, a, b | part], t) do
+        {:ok, rows} -> Enum.map(rows, fn [d] -> d |> JSON.decode!() |> clean_entry() end)
+        _ -> []
+      end
+    end)
   end
 
   defp cmp_sql(:after), do: "> ?3 AND json_extract(data, '$.ord') <= ?4"

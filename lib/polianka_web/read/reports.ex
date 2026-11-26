@@ -46,47 +46,56 @@ defmodule PoliankaWeb.Read.Reports do
     with {:ok, tid} <- Topics.topic_of(nid, t),
          {:ok, reps} <- Read.rows(tid, "reports", t),
          {:ok, blocks} <- Read.rows(tid, "report_blocks", t) do
-      rep = Enum.find(reps, &(&1["session"] == nid))
-      mine = fn table, key -> rep_rows(tid, table, t) |> Enum.filter(&(&1[key] == nid)) end
-      posts = mine.("posts", "node")
-      ids = MapSet.new(posts, & &1["id"])
-      results = mine.("results", "node")
-      rids = MapSet.new(results, & &1["post"])
+      {:ok, report_map(tid, nid, reps, blocks, t) |> Map.merge(report_extras(tid, nid, t))}
+    end
+  end
 
-      {:ok,
-       %{
-         report: rep,
-         title: rep && rep["title"],
-         summary: rep && rep["subtitle"],
-         blocks: blocks |> Enum.filter(&(&1["session"] == nid)) |> Enum.sort_by(&(&1["pos"] || 0)),
-         topic: tid,
-         topic_name: rep_rows(tid, "topics", t) |> Enum.find_value(&(&1["id"] == tid && &1["name"])),
-         node:
-           case Read.row(tid, "sessions", nid, t) do
-             {:ok, %{} = s} -> s
-             _ -> nil
-           end,
-         sessions:
-           case Read.slim_rows(tid, "sessions", t) do
-             {:ok, l} when is_list(l) -> l
-             _ -> []
-           end,
-         reports: Enum.map(reps, & &1["session"]),
-         posts: posts,
-         results: results,
-         attachments:
-           rep_rows(tid, "attachments", t)
-           |> Enum.filter(&(MapSet.member?(ids, &1["post"]) or MapSet.member?(rids, &1["post"]))),
-         asks:
-           rep_rows(tid, "asks", t)
-           |> Enum.filter(&(&1["node"] == nid or &1["session"] == nid))
-           |> Enum.map(&Nodes.slim_ask/1),
-         intents: mine.("intents", "node"),
-         worktrees: mine.("worktrees", "node"),
-         build_gates: mine.("build_gates", "node"),
-         revisions: mine.("report_revisions", "session") |> Enum.sort_by(&(&1["rev"] || 0), :desc)
-       }
-       |> Map.merge(report_extras(tid, nid, t))}
+  # the report's own rows (its posts, results, asks, ...) of the topic's tables
+  defp report_map(tid, nid, reps, blocks, t) do
+    rep = Enum.find(reps, &(&1["session"] == nid))
+    mine = fn table, key -> rep_rows(tid, table, t) |> Enum.filter(&(&1[key] == nid)) end
+    posts = mine.("posts", "node")
+    ids = MapSet.new(posts, & &1["id"])
+    results = mine.("results", "node")
+    rids = MapSet.new(results, & &1["post"])
+
+    %{
+      report: rep,
+      title: rep && rep["title"],
+      summary: rep && rep["subtitle"],
+      blocks: blocks |> Enum.filter(&(&1["session"] == nid)) |> Enum.sort_by(&(&1["pos"] || 0)),
+      topic: tid,
+      topic_name: rep_rows(tid, "topics", t) |> Enum.find_value(&(&1["id"] == tid && &1["name"])),
+      node: node_row(tid, nid, t),
+      sessions: slim_sessions(tid, t),
+      reports: Enum.map(reps, & &1["session"]),
+      posts: posts,
+      results: results,
+      attachments:
+        rep_rows(tid, "attachments", t)
+        |> Enum.filter(&(MapSet.member?(ids, &1["post"]) or MapSet.member?(rids, &1["post"]))),
+      asks:
+        rep_rows(tid, "asks", t)
+        |> Enum.filter(&(&1["node"] == nid or &1["session"] == nid))
+        |> Enum.map(&Nodes.slim_ask/1),
+      intents: mine.("intents", "node"),
+      worktrees: mine.("worktrees", "node"),
+      build_gates: mine.("build_gates", "node"),
+      revisions: mine.("report_revisions", "session") |> Enum.sort_by(&(&1["rev"] || 0), :desc)
+    }
+  end
+
+  defp node_row(tid, nid, t) do
+    case Read.row(tid, "sessions", nid, t) do
+      {:ok, %{} = s} -> s
+      _ -> nil
+    end
+  end
+
+  defp slim_sessions(tid, t) do
+    case Read.slim_rows(tid, "sessions", t) do
+      {:ok, l} when is_list(l) -> l
+      _ -> []
     end
   end
 

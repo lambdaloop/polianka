@@ -152,7 +152,34 @@ defmodule PoliankaWeb.TopicLive do
   end
 
   @impl true
-  def handle_info({:events, events}, socket) do
+  def handle_info({:events, events}, socket), do: {:noreply, on_events(socket, events)}
+
+  # table-driven reload (Folded.live?): the overview only when a table it derives from changed
+  def handle_info({:folded, _seq, tables, keys}, socket) do
+    if Folded.live?(socket.assigns.tid) do
+      socket = if Folded.touches_keys?(tables, keys, @ov_tables), do: load_ov(socket), else: socket
+      {:noreply, if(Folded.touches_keys?(tables, keys, ~w(topics sessions)), do: refresh_topic(socket), else: socket)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  # Keep titles and descriptions current while the page stays open: re-read the Overview every couple of minutes.
+  def handle_info(:ov_tick, socket) do
+    Process.send_after(self(), :ov_tick, @ov_tick_ms)
+    {:noreply, if(socket.assigns[:ov_pending], do: socket, else: load_ov(socket))}
+  end
+
+  def handle_info({:thread_desc, name, text}, socket), do: handle_info({:thread_desc, name, text, nil}, socket)
+
+  def handle_info({:thread_desc, name, text, title}, %{assigns: %{ov: %{threads: ths} = ov}} = socket)
+      when is_list(ths),
+      do: {:noreply, put_thread_desc(socket, ov, name, text, title)}
+
+  def handle_info(_, socket), do: {:noreply, socket}
+
+  # a feed event resets the feed; others reload the overview (unless the folded tables drive it) and the topic row
+  defp on_events(socket, events) do
     Polianka.Latency.mark(:liveview, events)
     feedy? = Enum.any?(events, &String.starts_with?(to_string(g(&1, :type)), ["post.", "result."]))
     socket = if feedy?, do: socket |> stream(:feed, [], reset: true) |> load_feed(nil), else: socket
@@ -174,29 +201,10 @@ defmodule PoliankaWeb.TopicLive do
              ])
            ), do: load_ov(socket), else: socket
 
-    {:noreply, if(live, do: socket, else: refresh_topic(socket))}
+    if(live, do: socket, else: refresh_topic(socket))
   end
 
-  # table-driven reload (Folded.live?): the overview only when a table it derives from changed
-  def handle_info({:folded, _seq, tables, keys}, socket) do
-    if Folded.live?(socket.assigns.tid) do
-      socket = if Folded.touches_keys?(tables, keys, @ov_tables), do: load_ov(socket), else: socket
-      {:noreply, if(Folded.touches_keys?(tables, keys, ~w(topics sessions)), do: refresh_topic(socket), else: socket)}
-    else
-      {:noreply, socket}
-    end
-  end
-
-  # Keep titles and descriptions current while the page stays open: re-read the Overview every couple of minutes.
-  def handle_info(:ov_tick, socket) do
-    Process.send_after(self(), :ov_tick, @ov_tick_ms)
-    {:noreply, if(socket.assigns[:ov_pending], do: socket, else: load_ov(socket))}
-  end
-
-  def handle_info({:thread_desc, name, text}, socket), do: handle_info({:thread_desc, name, text, nil}, socket)
-
-  def handle_info({:thread_desc, name, text, title}, %{assigns: %{ov: %{threads: ths} = ov}} = socket)
-      when is_list(ths) do
+  defp put_thread_desc(socket, %{threads: ths} = ov, name, text, title) do
     ths =
       Enum.map(ths, fn th ->
         if to_string(th[:name]) == name,
@@ -206,10 +214,8 @@ defmodule PoliankaWeb.TopicLive do
 
     ov = %{ov | threads: ths}
     ThreadDesc.put_ov(socket.assigns.tid, ov)
-    {:noreply, assign(socket, :ov, ov)}
+    assign(socket, :ov, ov)
   end
-
-  def handle_info(_, socket), do: {:noreply, socket}
 
   defp refresh_topic(socket) do
     socket = Pages.assign_read(socket, :topic, :topic, [socket.assigns.tid], socket.assigns.topic)

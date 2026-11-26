@@ -29,12 +29,7 @@ defmodule PoliankaWeb.PairController do
   defp page(conn, code, done, err \\ nil) do
     match = code && HostStore.find(code)
     # the matched request first, then the rest of the queue
-    pending = HostStore.pending()
-
-    pending =
-      if match && match["state"] == "pending",
-        do: [match | Enum.reject(pending, &(&1["id"] == match["id"]))],
-        else: pending
+    pending = queue(HostStore.pending(), match)
 
     csrf = Plug.CSRFProtection.get_csrf_token()
 
@@ -46,7 +41,11 @@ defmodule PoliankaWeb.PairController do
         ps -> Enum.map_join(ps, &card(&1, match, csrf))
       end
 
-    html(conn, """
+    html(conn, shell(code, notes, cards))
+  end
+
+  defp shell(code, notes, cards) do
+    """
     <!doctype html><html lang="en"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Pair a host · polianka</title>
@@ -70,7 +69,13 @@ defmodule PoliankaWeb.PairController do
     <form method="get" action="/pair" class="row"><input type="text" name="code" placeholder="ABCD-2345"
       value="#{esc(code || "")}" style="max-width:10em" autocapitalize="characters"> <button class="btn">Look up code</button></form>
     </main></body></html>
-    """)
+    """
+  end
+
+  defp queue(pending, match) do
+    if match && match["state"] == "pending",
+      do: [match | Enum.reject(pending, &(&1["id"] == match["id"]))],
+      else: pending
   end
 
   defp notes(code, match, done, err) do
