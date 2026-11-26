@@ -88,6 +88,16 @@ defmodule Polianka.Commands.Queue do
   def handle_info(:idle, %{items: [], running: r} = st) when map_size(r) == 0, do: {:stop, :normal, st}
   def handle_info(:idle, st), do: {:noreply, st}
 
+  def handle_info({:attempt_timeout, ref, pid}, st) do
+    if Enum.any?(st.running, fn {_, {r, _}} -> r == ref end) do
+      Task.Supervisor.terminate_child(Polianka.Tasks, pid)
+      Process.demonitor(ref, [:flush])
+      {:noreply, finished(st, ref, {:error, "send_timeout"})}
+    else
+      {:noreply, st}
+    end
+  end
+
   def handle_info({ref, outcome}, st) when is_reference(ref) do
     Process.demonitor(ref, [:flush])
     {:noreply, finished(st, ref, outcome)}
@@ -131,6 +141,8 @@ defmodule Polianka.Commands.Queue do
 
   defp launch(st, i) do
     task = Task.Supervisor.async_nolink(Polianka.Tasks, fn -> Dispatch.edge_answer(i.send.(), i.frame) end)
+    # an item may bound one attempt (`attempt_ms`): a hung send is killed and counts as a transient `send_timeout`
+    if ms = Map.get(i, :attempt_ms), do: Process.send_after(self(), {:attempt_timeout, task.ref, task.pid}, ms)
     %{st | items: Enum.reject(st.items, &(&1.id == i.id)), running: Map.put(st.running, node_of(i), {task.ref, %{i | attempts: i.attempts + 1}})}
   end
 
