@@ -107,10 +107,7 @@ defmodule Polianka.Edge.Runtime.Stale do
     # what runs in the daemon is written down first: the resume note names each process the reap ends
     if Enum.all?(peers, &(&1 in mine)), do: H.note_lost(dir, "its manager closed")
 
-    Enum.each(mine, fn p ->
-      if function_exported?(m, :note_relaunch, 2), do: m.note_relaunch(p, "its manager closed")
-      Runtime.stop_fun(st.o).(p)
-    end)
+    Enum.each(mine, &stop_closed(st, m, &1))
 
     cond do
       stale_only_mgr? ->
@@ -124,27 +121,35 @@ defmodule Polianka.Edge.Runtime.Stale do
         :ok
     end
 
-    Enum.reduce(mine, st, fn p, acc ->
-      ps = row(acc, p)
-      # what was parked for it stays in its queue until it is resumed
-      acc =
-        Runtime.update(acc, p, %{
-          "status" => "paused",
-          "status_reason" => "manager_close",
-          "access_pending_restart" => false,
-          "restart_reason" => nil,
-          "access_now" => nil,
-          "access_boundary" => nil
-        })
+    Enum.reduce(mine, st, &pause_closed/2)
+  end
 
-      Runtime.publish(acc, ps, "session.paused", %{
-        "reason" => "manager_close",
-        "actor" => "system",
-        "via" => "close_topic"
+  defp stop_closed(st, m, p) do
+    if function_exported?(m, :note_relaunch, 2), do: m.note_relaunch(p, "its manager closed")
+    Runtime.stop_fun(st.o).(p)
+  end
+
+  # what was parked for it stays in its queue until it is resumed
+  defp pause_closed(p, acc) do
+    ps = row(acc, p)
+
+    acc =
+      Runtime.update(acc, p, %{
+        "status" => "paused",
+        "status_reason" => "manager_close",
+        "access_pending_restart" => false,
+        "restart_reason" => nil,
+        "access_now" => nil,
+        "access_boundary" => nil
       })
 
-      acc
-    end)
+    Runtime.publish(acc, ps, "session.paused", %{
+      "reason" => "manager_close",
+      "actor" => "system",
+      "via" => "close_topic"
+    })
+
+    acc
   end
 
   # The manager reopened: children paused by its close come back one after another (a gap apart, and the launch
@@ -225,37 +230,7 @@ defmodule Polianka.Edge.Runtime.Stale do
   def queue_topic_stale(st, topic) when is_binary(topic) do
     case st.builds do
       %{rows: rows} ->
-        Enum.reduce(rows, st, fn row, acc ->
-          sid = row["session"]
-          s = row(acc, sid)
-
-          cond do
-            row["state"] != "stale" ->
-              acc
-
-            s == nil or s["topic"] != topic or s["status"] not in @live ->
-              acc
-
-            s["role"] in ["manager", "root"] ->
-              acc
-
-            s["access_pending_restart"] == true ->
-              acc
-
-            true ->
-              Logger.info("edge runtime: #{sid} queued for the current jcode build (its topic's manager restarted)")
-
-              acc =
-                Runtime.update(acc, sid, %{
-                  "access_pending_restart" => true,
-                  "restart_reason" => "topic_restart",
-                  "access_now" => nil,
-                  "access_boundary" => nil
-                })
-
-              Sessions.restart_when_idle(acc, sid)
-          end
-        end)
+        Enum.reduce(rows, st, &queue_stale_row(&1, &2, topic))
 
       _ ->
         st |> Map.update(:topic_stale, MapSet.new([topic]), &MapSet.put(&1, topic)) |> builds_watch()
@@ -263,6 +238,38 @@ defmodule Polianka.Edge.Runtime.Stale do
   end
 
   def queue_topic_stale(st, _), do: st
+
+  defp queue_stale_row(row, acc, topic) do
+    sid = row["session"]
+    s = row(acc, sid)
+
+    cond do
+      row["state"] != "stale" ->
+        acc
+
+      s == nil or s["topic"] != topic or s["status"] not in @live ->
+        acc
+
+      s["role"] in ["manager", "root"] ->
+        acc
+
+      s["access_pending_restart"] == true ->
+        acc
+
+      true ->
+        Logger.info("edge runtime: #{sid} queued for the current jcode build (its topic's manager restarted)")
+
+        acc =
+          Runtime.update(acc, sid, %{
+            "access_pending_restart" => true,
+            "restart_reason" => "topic_restart",
+            "access_now" => nil,
+            "access_boundary" => nil
+          })
+
+        Sessions.restart_when_idle(acc, sid)
+    end
+  end
 
   # the probe of every live session's build, in a task (one at a time, every 30 s): the snapshot keeps the
   # launched build of each session's run, its busy state and what blocks a relaunch (see Builds)

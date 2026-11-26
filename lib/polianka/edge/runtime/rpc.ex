@@ -115,17 +115,32 @@ defmodule Polianka.Edge.Runtime.Rpc do
 
   defp rpc_one({:send, msg}, ctx, _st, _s, _r) when is_binary(msg), do: rpc_send(ctx, msg)
 
-  defp rpc_one({:follow_up, msg}, ctx, _st, _s, _r) when is_binary(msg) do
-    %{m: m, id: id, cid: cid, actor: actor, imgs: imgs, rem: rem} = ctx
+  defp rpc_one({:follow_up, msg}, ctx, _st, _s, _r) when is_binary(msg), do: rpc_follow_up(ctx, msg)
+  defp rpc_one({:steer, msg}, ctx, _st, _s, _r) when is_binary(msg), do: rpc_steer(ctx, msg)
 
+  # a switch waits for the session's connection (a raw request sent while it connects was dropped)
+  defp rpc_one({:request, %{req: rq} = body}, %{m: m, id: id}, st, s, r)
+       when rq in ["set_model", "set_reasoning_effort"],
+       do: rpc_switch(m, id, rq, body, st, s, r)
+
+  defp rpc_one({:request, body}, %{m: m, id: id}, _st, _s, _r), do: m.request(id, body)
+
+  # Send now (TS sendNow): queued follow-ups go in urgently, the turn is never cancelled
+  defp rpc_one(:send_now, %{m: m, id: id}, _st, _s, _r) do
+    if function_exported?(m, :send_now, 1),
+      do: m.send_now(id),
+      else: Logger.warning("edge runtime: rpc #{id} send_now unsupported")
+  end
+
+  defp rpc_one(other, %{id: id}, _st, _s, _r), do: Logger.warning("edge runtime: rpc #{id} skipped #{inspect(other)}")
+
+  defp rpc_follow_up(%{m: m, id: id, cid: cid, actor: actor, imgs: imgs, rem: rem} = ctx, msg) do
     if function_exported?(m, :send_message, 3),
       do: m.send_message(id, msg, cmd_id: cid, actor: actor, images: imgs, reminder: rem, after_turn: true),
       else: rpc_send(ctx, msg)
   end
 
-  defp rpc_one({:steer, msg}, ctx, _st, _s, _r) when is_binary(msg) do
-    %{m: m, id: id, cid: cid, actor: actor, imgs: imgs} = ctx
-
+  defp rpc_steer(%{m: m, id: id, cid: cid, actor: actor, imgs: imgs} = ctx, msg) do
     cond do
       (is_binary(cid) or is_binary(actor) or imgs != nil) and function_exported?(m, :steer, 3) ->
         m.steer(id, msg, cmd_id: cid, actor: actor, images: imgs)
@@ -141,9 +156,7 @@ defmodule Polianka.Edge.Runtime.Rpc do
     end
   end
 
-  # a switch waits for the session's connection (a raw request sent while it connects was dropped)
-  defp rpc_one({:request, %{req: rq} = body}, %{m: m, id: id}, st, s, r)
-       when rq in ["set_model", "set_reasoning_effort"] do
+  defp rpc_switch(m, id, rq, body, st, s, r) do
     res = request_when_connected(m, id, body, System.monotonic_time(:millisecond) + connect_wait_ms())
 
     if rq == "set_reasoning_effort",
@@ -151,17 +164,6 @@ defmodule Polianka.Edge.Runtime.Rpc do
 
     res
   end
-
-  defp rpc_one({:request, body}, %{m: m, id: id}, _st, _s, _r), do: m.request(id, body)
-
-  # Send now (TS sendNow): queued follow-ups go in urgently, the turn is never cancelled
-  defp rpc_one(:send_now, %{m: m, id: id}, _st, _s, _r) do
-    if function_exported?(m, :send_now, 1),
-      do: m.send_now(id),
-      else: Logger.warning("edge runtime: rpc #{id} send_now unsupported")
-  end
-
-  defp rpc_one(other, %{id: id}, _st, _s, _r), do: Logger.warning("edge runtime: rpc #{id} skipped #{inspect(other)}")
 
   @doc false
   def request_when_connected(m, sid, body, deadline) do
