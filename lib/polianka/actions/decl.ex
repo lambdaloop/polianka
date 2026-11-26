@@ -123,22 +123,12 @@ defmodule Polianka.Actions.Decl do
 
     args = parse_args!(rm)
     names = Enum.map(args, &elem(&1, 0))
-    unless Map.has_key?(rm, "run"), do: bad("run: required")
-    run = template!("run", rm["run"], names, [])
-    health = if Map.has_key?(rm, "health"), do: template!("health", rm["health"], names, [])
-    previous = if Map.has_key?(rm, "previous"), do: template!("previous", rm["previous"], names, [])
-
-    rollback =
-      if Map.has_key?(rm, "rollback"),
-        do: template!("rollback", rm["rollback"], names, if(previous, do: ["previous_ref"], else: []))
-
+    {run, health, previous, rollback} = parse_templates!(rm, names)
     approve = Map.get(rm, "approve") || "ask"
     unless approve in @approve, do: bad("approve: ask | grant | auto")
     modes = parse_modes!(rm)
     cwd = parse_cwd!(rm)
-    restart_hosts = Map.get(rm, "restart_hosts") || "none"
-    unless restart_hosts in ~w(none jcode pi all), do: bad("restart_hosts: none | jcode | pi | all")
-    if Map.has_key?(rm, "restart_root") and not is_boolean(rm["restart_root"]), do: bad("restart_root: true | false")
+    restart_hosts = parse_restart_hosts!(rm)
     summary = parse_summary!(rm, names)
 
     Map.merge(
@@ -158,6 +148,26 @@ defmodule Polianka.Actions.Decl do
       },
       limits(rm)
     )
+  end
+
+  defp parse_templates!(rm, names) do
+    unless Map.has_key?(rm, "run"), do: bad("run: required")
+    run = template!("run", rm["run"], names, [])
+    health = if Map.has_key?(rm, "health"), do: template!("health", rm["health"], names, [])
+    previous = if Map.has_key?(rm, "previous"), do: template!("previous", rm["previous"], names, [])
+
+    rollback =
+      if Map.has_key?(rm, "rollback"),
+        do: template!("rollback", rm["rollback"], names, if(previous, do: ["previous_ref"], else: []))
+
+    {run, health, previous, rollback}
+  end
+
+  defp parse_restart_hosts!(rm) do
+    restart_hosts = Map.get(rm, "restart_hosts") || "none"
+    unless restart_hosts in ~w(none jcode pi all), do: bad("restart_hosts: none | jcode | pi | all")
+    if Map.has_key?(rm, "restart_root") and not is_boolean(rm["restart_root"]), do: bad("restart_root: true | false")
+    restart_hosts
   end
 
   defp parse_args!(rm) do

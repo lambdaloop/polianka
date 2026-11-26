@@ -124,15 +124,7 @@ defmodule Polianka.Root.PromptsRt do
 
     parent_name = parent_name(st, s, t)
 
-    access =
-      if s,
-        do:
-          Access.effective_prompt_line(
-            s["effective"],
-            Access.access_line(s["access"] || Access.template_for(mode, role))
-          ),
-        else: nil
-
+    access = session_access(s, mode, role)
     paths = session_paths(repo, s)
 
     pf = settings["plan_fyi"]
@@ -162,6 +154,15 @@ defmodule Polianka.Root.PromptsRt do
       run: run_of(st, sid, s),
       now: st["now"]
     }
+  end
+
+  defp session_access(nil, _mode, _role), do: nil
+
+  defp session_access(s, mode, role) do
+    Access.effective_prompt_line(
+      s["effective"],
+      Access.access_line(s["access"] || Access.template_for(mode, role))
+    )
   end
 
   defp parent_name(st, s, t) do

@@ -73,43 +73,48 @@ defmodule Polianka.Projection.StudioBuild do
     if not truthy?(node) or not truthy?(set) or ver == nil or op not in @studio_states do
       st
     else
-      src = if is_list(p["src"]), do: Enum.filter(p["src"], &is_binary/1), else: []
-      files = if src != [], do: src, else: if(is_list(p["files"]), do: p["files"], else: nil)
-      ts = ev["ts"]
-
-      st =
-        upsert_version(st, ev["topic"], node, set, ver, ts,
-          post: p["post"],
-          path: p["path"],
-          files: files,
-          note: p["note"]
-        )
-
-      case op do
-        "picked" ->
-          st
-          |> Db.update_where(
-            "studio_versions",
-            fn r -> r["node"] == node and r["set"] == set and r["state"] == "picked" and r["v"] != ver end,
-            %{"state" => "posted", "updated_at" => ts}
-          )
-          |> Db.update_where("studio_versions", fn r -> r["node"] == node and r["set"] == set and r["v"] == ver end, %{
-            "state" => "picked",
-            "picked_at" => ts,
-            "updated_at" => ts
-          })
-
-        "discarded" ->
-          Db.update_where(st, "studio_versions", fn r -> r["node"] == node and r["set"] == set and r["v"] == ver end, %{
-            "state" => "discarded",
-            "updated_at" => ts
-          })
-
-        _ ->
-          st
-      end
+      record_studio_version(st, ev, p, {node, set, ver}, op)
     end
   end
+
+  defp record_studio_version(st, ev, p, {node, set, ver}, op) do
+    src = if is_list(p["src"]), do: Enum.filter(p["src"], &is_binary/1), else: []
+    files = if src != [], do: src, else: if(is_list(p["files"]), do: p["files"], else: nil)
+    ts = ev["ts"]
+
+    st =
+      upsert_version(st, ev["topic"], node, set, ver, ts,
+        post: p["post"],
+        path: p["path"],
+        files: files,
+        note: p["note"]
+      )
+
+    studio_op(st, op, {node, set, ver}, ts)
+  end
+
+  defp studio_op(st, "picked", {node, set, ver}, ts) do
+    st
+    |> Db.update_where(
+      "studio_versions",
+      fn r -> r["node"] == node and r["set"] == set and r["state"] == "picked" and r["v"] != ver end,
+      %{"state" => "posted", "updated_at" => ts}
+    )
+    |> Db.update_where("studio_versions", fn r -> r["node"] == node and r["set"] == set and r["v"] == ver end, %{
+      "state" => "picked",
+      "picked_at" => ts,
+      "updated_at" => ts
+    })
+  end
+
+  defp studio_op(st, "discarded", {node, set, ver}, ts) do
+    Db.update_where(st, "studio_versions", fn r -> r["node"] == node and r["set"] == set and r["v"] == ver end, %{
+      "state" => "discarded",
+      "updated_at" => ts
+    })
+  end
+
+  defp studio_op(st, _op, _key, _ts), do: st
 
   @doc "Tail of the chained post.created reducer."
   def after_post_created(st, ev) do
@@ -270,36 +275,40 @@ defmodule Polianka.Projection.StudioBuild do
     st = Core2.audit_g(st, ev, node, "build_commit", "auto", why, commit_undo(p["commit"]))
     mismatch = truthy?(p["mismatch"]) or p["ok"] == false or String.contains?(String.downcase(why_str(why)), "mismatch")
 
-    if mismatch do
-      {st, _} =
-        Inbox.create_item(st, ev,
-          source_type: "guard",
-          source_id: ev["id"],
-          subkind: "guard:spec_mismatch",
-          takeaway: String.slice(por(ev["takeaway"], "#{ref}: what-changed summary doesn't match the spec"), 0, 200),
-          tier: "soon",
-          protected: false,
-          rule: "floor:I16.spec_mismatch",
-          reason: "what-changed summary doesn't match the spec",
-          node: node,
-          score: 1.0
-        )
-
-      st
-    else
-      st
-      |> Db.where(
-        "inbox_items",
-        &(&1["node"] == node and &1["subkind"] == "guard:spec_mismatch" and &1["state"] == "open")
-      )
-      |> Enum.sort_by(& &1["id"])
-      |> Enum.reduce(st, fn it, st ->
-        Inbox.resolve_item(st, "guard", it["source_id"], "done", "source", "clean summary check", ev["received_at"])
-      end)
-    end
+    if mismatch, do: open_spec_mismatch(st, ev, node, ref), else: resolve_spec_mismatch(st, ev, node)
   end
 
   defp gate_op(st, _ev, _p, _), do: st
+
+  defp open_spec_mismatch(st, ev, node, ref) do
+    {st, _} =
+      Inbox.create_item(st, ev,
+        source_type: "guard",
+        source_id: ev["id"],
+        subkind: "guard:spec_mismatch",
+        takeaway: String.slice(por(ev["takeaway"], "#{ref}: what-changed summary doesn't match the spec"), 0, 200),
+        tier: "soon",
+        protected: false,
+        rule: "floor:I16.spec_mismatch",
+        reason: "what-changed summary doesn't match the spec",
+        node: node,
+        score: 1.0
+      )
+
+    st
+  end
+
+  defp resolve_spec_mismatch(st, ev, node) do
+    st
+    |> Db.where(
+      "inbox_items",
+      &(&1["node"] == node and &1["subkind"] == "guard:spec_mismatch" and &1["state"] == "open")
+    )
+    |> Enum.sort_by(& &1["id"])
+    |> Enum.reduce(st, fn it, st ->
+      Inbox.resolve_item(st, "guard", it["source_id"], "done", "source", "clean summary check", ev["received_at"])
+    end)
+  end
 
   defp why_str(nil), do: ""
   defp why_str(w) when is_binary(w), do: w
