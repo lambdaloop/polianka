@@ -8,7 +8,7 @@ config :polianka, spike_metrics: true
 config :polianka, data_dir: Path.join(System.tmp_dir!(), "pe-test-data-#{System.pid()}-#{System.os_time(:millisecond)}")
 
 # reconnect backoff in tests: 1 ms base instead of 250 ms
-config :polianka, :session_backoff_base_ms, 1
+config :polianka, :test_session_backoff_base_ms, 1
 
 # no spare pool per test repo (default 4 spares = a background build per fresh repo, ~17 s of worktree_test);
 # the tests that exercise spares pass `spares:` to Worktrees.ensure_repo themselves
