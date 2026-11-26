@@ -200,8 +200,8 @@ defmodule Polianka.Topic.NativeTest do
   test "info reports a native topic online while its edge's link is up (sidebar paused dots)" do
     core = :"edge_core_native_#{System.unique_integer([:positive])}"
     {:ok, _} = Polianka.EdgeLink.Core.start_link(name: core, store: :native_topic_store)
-    Application.put_env(:polianka, :edge_core, core)
-    on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
+    Application.put_env(:polianka, :test_edge_core, core)
+    on_exit(fn -> Application.delete_env(:polianka, :test_edge_core) end)
     %{topic: t} = create("online #{System.unique_integer([:positive])}")
     pid = Topic.whereis(t)
     assert {:ok, %{online: false}} = GenServer.call(pid, :info)

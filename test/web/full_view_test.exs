@@ -34,8 +34,8 @@ defmodule PoliankaWeb.FullViewTest do
   end
 
   test "row 31: /md/:sha renders a markdown blob with a toc" do
-    Application.put_env(:polianka, :blob_store, Fixtures.store())
-    on_exit(fn -> Application.delete_env(:polianka, :blob_store) end)
+    Application.put_env(:polianka, :test_blob_store, Fixtures.store())
+    on_exit(fn -> Application.delete_env(:polianka, :test_blob_store) end)
     {:ok, sha} = Blobs.put("# Title\n\nhello **world**\n\n## Part A\n\n```\n# not a heading\n```\n", store: Fixtures.store(), mime: "text/markdown")
     r = get("/md/" <> sha)
     assert r.status == 200
@@ -47,8 +47,8 @@ defmodule PoliankaWeb.FullViewTest do
   end
 
   test "/frag/md/:sha renders the markdown alone for a card's .md fold" do
-    Application.put_env(:polianka, :blob_store, Fixtures.store())
-    on_exit(fn -> Application.delete_env(:polianka, :blob_store) end)
+    Application.put_env(:polianka, :test_blob_store, Fixtures.store())
+    on_exit(fn -> Application.delete_env(:polianka, :test_blob_store) end)
     {:ok, sha} = Blobs.put("# Notes\n\nhello **world**\n", store: Fixtures.store(), mime: "text/markdown")
     r = get("/frag/md/" <> sha)
     assert r.status == 200 and r.resp_body =~ "<strong>world</strong>"
@@ -102,8 +102,8 @@ defmodule PoliankaWeb.FullViewTest do
 
   describe "text attachments (logs, CSV, JSON, HTML) render inline in a fold" do
     setup do
-      Application.put_env(:polianka, :blob_store, Fixtures.store())
-      on_exit(fn -> Application.delete_env(:polianka, :blob_store) end)
+      Application.put_env(:polianka, :test_blob_store, Fixtures.store())
+      on_exit(fn -> Application.delete_env(:polianka, :test_blob_store) end)
       :ok
     end
 

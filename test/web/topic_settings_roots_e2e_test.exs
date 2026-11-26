@@ -69,7 +69,7 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
       if old, do: Application.put_env(:polianka, :data_dir, old), else: Application.delete_env(:polianka, :data_dir)
       Application.delete_env(:polianka, :test_web_read)
       Application.delete_env(:polianka, :test_web_actions)
-      Application.delete_env(:polianka, :edge_core)
+      Application.delete_env(:polianka, :test_edge_core)
       :persistent_term.erase({Bridge, :settings})
     end)
 
@@ -77,7 +77,7 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
     {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
     core = :"edge_core_#{System.unique_integer([:positive])}"
     {:ok, _} = Core.start_link(name: core, store: store)
-    Application.put_env(:polianka, :edge_core, core)
+    Application.put_env(:polianka, :test_edge_core, core)
     at = "2024-11-20T00:00:00Z"
     folder = Path.join(dir, "repo")
     File.mkdir_p!(folder)

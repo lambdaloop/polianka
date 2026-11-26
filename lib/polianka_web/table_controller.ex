@@ -101,7 +101,7 @@ defmodule PoliankaWeb.TableController do
   # ---------------------------------------------------------------- parse
   @doc false
   def load(sha) do
-    store = Polianka.Config.get(:blob_store)
+    store = Polianka.Config.get(:test_blob_store)
     {mime, name} = meta(store, sha)
 
     with true <- not parquet?(mime, name) || :parquet,
