@@ -9,7 +9,7 @@ defmodule Polianka.Actions.Grants do
   # grants dep: arity 1 gets the topic (so one topic's grants never cover another's), arity 0 the legacy list
   defp grants(st) do
     case st.deps[:grants] do
-      f when is_function(f, 1) -> call(st, :grants, [st[:topic]])
+      f when is_function(f, 1) -> call(st, :grants, [Map.get(st, :topic)])
       _ -> call(st, :grants, [])
     end
   end
@@ -88,7 +88,7 @@ defmodule Polianka.Actions.Grants do
           "expires_at" => when_expiry(wh, st)}
       end
 
-    attrs = if st[:topic], do: Map.put(attrs, "topic", st[:topic]), else: attrs
+    attrs = if Map.get(st, :topic), do: Map.put(attrs, "topic", st.topic), else: attrs
 
     try do
       call(st, :create_grant, [attrs])
