@@ -42,8 +42,9 @@ case File.read_link(tmp) do
     :ok
 end
 
-# assert_receive's default 100 ms flakes under a full-suite load; it only costs time on failure
-ExUnit.start(exclude: exclude, assert_receive_timeout: 2_000)
+# assert_receive's default 100 ms flakes under a full-suite load (a 2 s budget still did on a loaded host);
+# it only costs time on failure
+ExUnit.start(exclude: exclude, assert_receive_timeout: 10_000)
 
 Application.put_env(:polianka, :actions_call_timeout, 15_000)
 
