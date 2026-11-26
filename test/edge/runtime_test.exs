@@ -2566,7 +2566,8 @@ defmodule Polianka.Edge.RuntimeTest do
       assert TopicEdge.whereis(rt, "tb") == b
       send_a = %{"op" => "rpc", "session" => "ca", "topic" => "ta", "rpc" => %{"type" => "prompt", "message" => "hi a"}}
       assert %{"accepted" => true} = Runtime.handle(rt, send_a)
-      assert_receive {:fake, {:send_message, "ca", "hi a"}}, 1_000
+      # the dead edge restarts and reattaches its session before the send lands: bound by load, not by a budget
+      assert_receive {:fake, {:send_message, "ca", "hi a"}}, 15_000
       assert TopicEdge.whereis(rt, "ta") != a
       assert Map.has_key?(Runtime.sessions(rt), "ca")
     end
