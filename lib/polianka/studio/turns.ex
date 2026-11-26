@@ -20,47 +20,47 @@ defmodule Polianka.Studio.Turns do
     after_ = snapshot(repo)
     head_after = head(repo)
     files = if after_ == before, do: [], else: diff_files(repo, before, after_)
+    if files == [], do: nil, else: record(repo, node, open, {after_, head_after}, files)
+  end
 
-    if files == [] do
-      nil
-    else
-      msg = fn w -> ["-m", "Checkpoint #{w} turn"] end
-      bc = git!(repo, ["commit-tree", before] ++ if(open["head"], do: ["-p", open["head"]], else: []) ++ msg.("before"))
+  # Keep the turn's before/after as commits under a numbered ref and build the payload.
+  defp record(repo, node, %{"before" => before} = open, {after_, head_after}, files) do
+    msg = fn w -> ["-m", "Checkpoint #{w} turn"] end
+    bc = git!(repo, ["commit-tree", before] ++ if(open["head"], do: ["-p", open["head"]], else: []) ++ msg.("before"))
 
-      ac =
-        git!(
-          repo,
-          ["commit-tree", after_, "-p", bc] ++
-            msg.("after") ++ if(head_after, do: ["-m", "head: #{head_after}"], else: [])
-        )
+    ac =
+      git!(
+        repo,
+        ["commit-tree", after_, "-p", bc] ++
+          msg.("after") ++ if(head_after, do: ["-m", "head: #{head_after}"], else: [])
+      )
 
-      ns = list(repo, node)
-      n = (List.last(ns) || 0) + 1
-      ref = "refs/polianka/studio/#{node}/#{n}"
-      git!(repo, ["update-ref", ref, ac])
+    ns = list(repo, node)
+    n = (List.last(ns) || 0) + 1
+    ref = "refs/polianka/studio/#{node}/#{n}"
+    git!(repo, ["update-ref", ref, ac])
 
-      for old <- Enum.take(ns, max(0, length(ns) + 1 - @keep)),
-          do: git(repo, ["update-ref", "-d", "refs/polianka/studio/#{node}/#{old}"])
+    for old <- Enum.take(ns, max(0, length(ns) + 1 - @keep)),
+        do: git(repo, ["update-ref", "-d", "refs/polianka/studio/#{node}/#{old}"])
 
-      {p, _} = git(repo, ["diff", "--no-renames", bc, ac])
-      added = Enum.sum(Enum.map(files, & &1["added"]))
-      deleted = Enum.sum(Enum.map(files, & &1["deleted"]))
+    {p, _} = git(repo, ["diff", "--no-renames", bc, ac])
+    added = Enum.sum(Enum.map(files, & &1["added"]))
+    deleted = Enum.sum(Enum.map(files, & &1["deleted"]))
 
-      %{
-        "op" => "changed",
-        "node" => node,
-        "n" => n,
-        "files" => files,
-        "added" => added,
-        "deleted" => deleted,
-        "head_before" => open["head"],
-        "head_after" => head_after,
-        "commits" => head_after != nil and head_after != open["head"],
-        "ref" => ref,
-        "patch" => String.slice(p, 0, @patch_max),
-        "truncated" => String.length(p) > @patch_max
-      }
-    end
+    %{
+      "op" => "changed",
+      "node" => node,
+      "n" => n,
+      "files" => files,
+      "added" => added,
+      "deleted" => deleted,
+      "head_before" => open["head"],
+      "head_after" => head_after,
+      "commits" => head_after != nil and head_after != open["head"],
+      "ref" => ref,
+      "patch" => String.slice(p, 0, @patch_max),
+      "truncated" => String.length(p) > @patch_max
+    }
   end
 
   @doc """
@@ -71,63 +71,70 @@ defmodule Polianka.Studio.Turns do
   """
   def undo(repo, node, opts \\ []) do
     case List.last(list(repo, node)) do
-      nil ->
-        {:error, "not_found", "no studio turn to undo"}
-
-      n ->
-        ref = "refs/polianka/studio/#{node}/#{n}"
-        ac = git!(repo, ["rev-parse", ref])
-        bc = git!(repo, ["rev-parse", ac <> "^"])
-
-        head_before =
-          case git(repo, ["rev-parse", "-q", "--verify", bc <> "^"]) do
-            {o, 0} -> String.trim(o)
-            _ -> nil
-          end
-
-        {body, _} = git(repo, ["log", "-1", "--format=%B", ac])
-
-        head_after =
-          case Regex.run(~r/^head: (\w+)$/m, body) do
-            [_, h] -> h
-            _ -> nil
-          end
-
-        files = diff_files(repo, bc, ac)
-        bad = for f <- files, wt_blob(repo, f["path"]) != blob(repo, ac, f["path"]), do: f["path"]
-
-        if bad != [] and not Keyword.get(opts, :force, false) do
-          {:error, "conflict", "changed again since that turn: #{Enum.join(bad, ", ")} (force to discard those edits)"}
-        else
-          {added, restore} = Enum.split_with(files, &(&1["status"] == "A"))
-          restore = Enum.map(restore, & &1["path"])
-          remove = Enum.map(added, & &1["path"])
-          all = restore ++ remove
-          if all != [] and head(repo), do: git(repo, ["reset", "-q", "--" | all])
-          if restore != [], do: git!(repo, ["restore", "--source=#{bc}", "--worktree", "--" | restore])
-
-          notes =
-            for p <- remove,
-                {:error, e} <- [File.rm(Path.join(repo, p)) |> ok_enoent()],
-                do: "could not remove #{p}: #{inspect(e)}"
-
-          kept = head_after != nil and head_after != head_before
-
-          notes =
-            if kept,
-              do:
-                notes ++
-                  [
-                    "commits made in that turn stay in history (#{String.slice(head_before || "", 0, 8)}..#{String.slice(head_after, 0, 8)}); the files are back to their earlier text as uncommitted edits"
-                  ],
-              else: notes
-
-          git!(repo, ["update-ref", "refs/polianka/studio-undone/#{node}/#{n}", ac])
-          git!(repo, ["update-ref", "-d", ref])
-          {:ok, %{"n" => n, "files" => files, "restored" => all, "commits_kept" => kept, "notes" => notes}}
-        end
+      nil -> {:error, "not_found", "no studio turn to undo"}
+      n -> undo_turn(repo, node, n, opts)
     end
   end
+
+  defp undo_turn(repo, node, n, opts) do
+    ref = "refs/polianka/studio/#{node}/#{n}"
+    ac = git!(repo, ["rev-parse", ref])
+    bc = git!(repo, ["rev-parse", ac <> "^"])
+    {head_before, head_after} = turn_heads(repo, bc, ac)
+    files = diff_files(repo, bc, ac)
+    bad = for f <- files, wt_blob(repo, f["path"]) != blob(repo, ac, f["path"]), do: f["path"]
+
+    if bad != [] and not Keyword.get(opts, :force, false) do
+      {:error, "conflict", "changed again since that turn: #{Enum.join(bad, ", ")} (force to discard those edits)"}
+    else
+      {all, notes} = restore_files(repo, bc, files)
+      kept = head_after != nil and head_after != head_before
+      notes = if kept, do: notes ++ [kept_note(head_before, head_after)], else: notes
+      git!(repo, ["update-ref", "refs/polianka/studio-undone/#{node}/#{n}", ac])
+      git!(repo, ["update-ref", "-d", ref])
+      {:ok, %{"n" => n, "files" => files, "restored" => all, "commits_kept" => kept, "notes" => notes}}
+    end
+  end
+
+  # HEAD before the turn (parent of the before-commit) and after it (noted in the after-commit body).
+  defp turn_heads(repo, bc, ac) do
+    head_before =
+      case git(repo, ["rev-parse", "-q", "--verify", bc <> "^"]) do
+        {o, 0} -> String.trim(o)
+        _ -> nil
+      end
+
+    {body, _} = git(repo, ["log", "-1", "--format=%B", ac])
+
+    head_after =
+      case Regex.run(~r/^head: (\w+)$/m, body) do
+        [_, h] -> h
+        _ -> nil
+      end
+
+    {head_before, head_after}
+  end
+
+  # Put the turn's files back to the before-snapshot; the touched paths and notes on files that could not go.
+  defp restore_files(repo, bc, files) do
+    {added, restore} = Enum.split_with(files, &(&1["status"] == "A"))
+    restore = Enum.map(restore, & &1["path"])
+    remove = Enum.map(added, & &1["path"])
+    all = restore ++ remove
+    if all != [] and head(repo), do: git(repo, ["reset", "-q", "--" | all])
+    if restore != [], do: git!(repo, ["restore", "--source=#{bc}", "--worktree", "--" | restore])
+
+    notes =
+      for p <- remove,
+          {:error, e} <- [File.rm(Path.join(repo, p)) |> ok_enoent()],
+          do: "could not remove #{p}: #{inspect(e)}"
+
+    {all, notes}
+  end
+
+  defp kept_note(head_before, head_after),
+    do:
+      "commits made in that turn stay in history (#{String.slice(head_before || "", 0, 8)}..#{String.slice(head_after, 0, 8)}); the files are back to their earlier text as uncommitted edits"
 
   defp ok_enoent({:error, :enoent}), do: :ok
   defp ok_enoent(r), do: r
