@@ -2,7 +2,7 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
   # Message acks must not wait for the edge runtime process when it is busy (a slow call, a stalled
   # topic view or a stalled edge link). Each test prints its timing as "latency <label>: <ms> ms".
   use ExUnit.Case, async: false
-  alias Polianka.Edge.SessionTable
+  alias Polianka.Edge.{Router, SessionTable, TopicEdge}
   import ExUnit.CaptureLog
   alias Polianka.Edge.Runtime
 
@@ -65,9 +65,10 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
     assert_receive {:fake, {:send_message, "h1", _}}, 2_000
     wait_live(rt, "h1")
 
-    :sys.suspend(rt)
+    edge = TopicEdge.whereis(rt, "t1")
+    :sys.suspend(edge)
     {dt, r} = timed("message ack while runtime busy", fn -> Runtime.handle(rt, prompt("h1", "hello", "m-1")) end)
-    :sys.resume(rt)
+    :sys.resume(edge)
 
     assert r["accepted"] == true
     refute r["queued"]
@@ -80,7 +81,7 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
     Runtime.handle(rt, spawn_op("m1", "t1", "manager"))
     wait_live(rt, "m1")
     {:ok, root} = SlowRoot.start_link()
-    :sys.replace_state(rt, fn st -> %{st | roots: Map.put(st.roots, "t1", root)} end)
+    Runtime.replace_topic_state(rt, "t1", fn st -> %{st | roots: Map.put(st.roots, "t1", root)} end)
 
     {dt, r} = timed("manager message ack with 750 ms view", fn -> Runtime.handle(rt, prompt("m1", "status?", "mg-1")) end)
 
@@ -113,7 +114,7 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
     Runtime.handle(rt, spawn_op("h1", "t1", "worker"))
     assert_receive {:span, "call:cmd:spawn", d} when is_integer(d), 2_000
     Runtime.sessions(rt)
-    assert_receive {:span, "call:sessions", _}, 2_000
+    assert_receive {:span, "call:sync", _}, 2_000
   end
 
   test "an owner scope read answers within the watch budget while its session server is slow", %{tmp_dir: dir} do
@@ -122,10 +123,10 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
     assert_receive {:fake, {:send_message, "h1", _}}, 2_000
     wait_live(rt, "h1")
     # the scope needs the session's folder (cwd); the spawn in this test does not set one
-    :sys.replace_state(rt, fn st -> SessionTable.update(st.stab_pid, st.stab, "h1", &Map.put(&1, "cwd", dir)); st end)
+    Runtime.replace_topic_state(rt, "t1", fn st -> SessionTable.update(st.stab_pid, st.stab, "h1", &Map.put(&1, "cwd", dir)); st end)
     :persistent_term.put({FakeSession, :slow}, true)
 
-    {dt, reply} = timed("owner scope read with a slow session server", fn -> GenServer.call(rt, {:host_scope, "h1"}, 10_000) end)
+    {dt, reply} = timed("owner scope read with a slow session server", fn -> Router.call(rt, {:sid, "h1"}, {:host_scope, "h1"}, 10_000) end)
 
     assert match?({:ok, %{roots: _}}, reply) or match?({:error, _}, reply)
     assert dt < 1_500
@@ -165,7 +166,7 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
 
     {dt, _} =
       timed("60 turn starts and ends with 12 large sessions", fn ->
-        for _ <- 1..5, i <- 1..12, do: (GenServer.cast(rt, {:turn_started, "b#{i}"}); GenServer.cast(rt, {:turn_ended, "b#{i}"}))
+        for _ <- 1..5, i <- 1..12, do: (Router.cast(rt, {:sid, "b#{i}"}, {:turn_started, "b#{i}"}); Router.cast(rt, {:sid, "b#{i}"}, {:turn_ended, "b#{i}"}))
         Runtime.sessions(rt)
       end)
 
@@ -179,7 +180,7 @@ defmodule Polianka.Edge.RuntimeLatencyTest do
     assert_receive {:fake, {:send_message, "h1", _}}, 2_000
     wait_live(rt, "h1")
     # a stopped session with a folder: resume runs the session setup (session_opts) on its way back to live
-    :sys.replace_state(rt, fn st -> SessionTable.update(st.stab_pid, st.stab, "h1", &(&1 |> Map.put("cwd", dir) |> Map.put("status", "stopped"))); st end)
+    Runtime.replace_topic_state(rt, "t1", fn st -> SessionTable.update(st.stab_pid, st.stab, "h1", &(&1 |> Map.put("cwd", dir) |> Map.put("status", "stopped"))); st end)
     :persistent_term.put({__MODULE__, :prep_slow}, true)
     on_exit(fn -> :persistent_term.erase({__MODULE__, :prep_slow}) end)
 

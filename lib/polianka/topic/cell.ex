@@ -4,6 +4,7 @@ defmodule Polianka.Topic.Cell do
 
       Topic.Cell <topic>
       ├ Commands.Queue    command log consumer (spec "Commands.Dispatch", step 06)
+      ├ Topic.Writer      direct event path: one batching appender per topic (step 21, flag :direct_events)
       ├ Topic.Server      projection, tables, tool calls (Topic.Tools is a pure module over the server's state)
       └ Topic.Cell.Idle   idle stop (flag :topic_idle_stop)
 
@@ -35,6 +36,11 @@ defmodule Polianka.Topic.Cell do
 
     # the queue comes first: a server restart must not restart it (its in-flight sends keep going and are
     # retargeted to the new server); a queue restart restarts the server, which hands over its open commands
-    [Polianka.Commands.Queue.cell_spec(topic), {Polianka.Topic.Server, opts}, {Polianka.Topic.Cell.Idle, topic: topic}]
+    [
+      Polianka.Commands.Queue.cell_spec(topic),
+      {Polianka.Topic.Writer, topic: topic},
+      {Polianka.Topic.Server, opts},
+      {Polianka.Topic.Cell.Idle, topic: topic}
+    ]
   end
 end

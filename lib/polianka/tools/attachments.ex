@@ -82,6 +82,7 @@ defmodule Polianka.Tools.Attachments do
     cond do
       is_function(ctx[:put_blob], 1) -> ctx.put_blob.(bytes)
       Polianka.Locality.local?(client) -> Polianka.EdgeLink.Client.put_blob(client, bytes)
+      Process.whereis(Polianka.EdgeLink.Local) != nil -> Polianka.EdgeLink.Local.put_blob(bytes)
       true -> :skip
     end
   end

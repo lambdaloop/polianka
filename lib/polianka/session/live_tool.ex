@@ -8,7 +8,7 @@ defmodule Polianka.Session.LiveTool do
   Remote edge: `cast/2` sends one `stream` frame over the link (a cast, never waits, never stored); core relays it
   with `Native.relay_delta/3`. Always on (the flag is gone): one frame per tool event.
   """
-  alias Polianka.EdgeLink.Client
+  alias Polianka.Events.Sink
 
   @kinds ~w(tool_start tool_exec tool_done)
 
@@ -20,7 +20,7 @@ defmodule Polianka.Session.LiveTool do
     pid = d.link && GenServer.whereis(d.link)
 
     if pid && is_binary(d.topic) && not Polianka.Locality.core_pubsub?(),
-      do: Client.publish_live(pid, d.id, d.topic, Polianka.Session.Server.link_event(ev))
+      do: Sink.Remote.publish_live(pid, d.id, d.topic, Sink.link_event(ev))
 
     d
   end

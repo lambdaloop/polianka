@@ -37,9 +37,9 @@ defmodule Polianka.Session.Server do
   require Logger
   alias Polianka.Boundary.JcodeFrame
   alias Polianka.{Fs, Guard, Metrics}
-  alias Polianka.Session.Budget
   alias Polianka.Harness.H
   alias Polianka.Harness.Jcode.Acks
+  alias Polianka.Session.{Budget, Delta, SinkHold}
 
   @vsn 6
   @connect_ms 120_000
@@ -56,7 +56,6 @@ defmodule Polianka.Session.Server do
   @hold_tool "On hold. Wait for the manager to resume this session."
   @busy_reply "Already processing a message"
   @studio_edit_tools ~w(bash write edit multiedit apply_patch patch ipython)
-  @durable ~w(command.result user text_done tool_done turn_done turn_failed turn_stopped message_accepted queue_update thinking model_change applied launch_failed compaction status context subagent_reconcile guard_decision)
 
   defmodule Data do
     @moduledoc false
@@ -86,8 +85,9 @@ defmodule Polianka.Session.Server do
   def via(id), do: {:via, Registry, {Polianka.Registry, {:session, id}}}
   def conn_name(id), do: {:via, Registry, {Polianka.Registry, {:session_conn, id}}}
 
-  def send_message(id, text), do: timed(id, :send_message, fn -> :gen_statem.call(via(id), {:send_message, text}, 15_000) end)
+  defdelegate submit(id, cmd), to: Polianka.Session.Submit
 
+  def send_message(id, text), do: timed(id, :send_message, fn -> :gen_statem.call(via(id), {:send_message, text}, 15_000) end)
   @doc "Like `send_message/2`; `cmd_id:` (hub command id) is recorded on the durable `user` event."
   def send_message(id, text, opts) when is_binary(text) do
     msg = %{"text" => text}
@@ -709,15 +709,12 @@ defmodule Polianka.Session.Server do
     if Map.get(d, :busy_wait), do: kick_follow_up(Map.delete(d, :busy_wait)), else: :keep_state_and_data
   end
   def handle_event(:info, :busy_retry, _st, _d), do: :keep_state_and_data
+  def handle_event(:info, :flush_delta, _st, d), do: {:keep_state, Delta.flush(d)}
+  def handle_event(:info, :sink_retry, _st, d), do: {:keep_state, SinkHold.retry(d)}
 
   def handle_event(:info, {:jcode, _conn, %JcodeFrame{} = frame}, st, d) do
     ev = JcodeFrame.to_map(frame)
-    d = note_tool(%{d | events: d.events + 1}, ev) |> foreign_activity(ev, st) |> demote_steers(ev) |> turn_notes(ev) |> track_turn_end(ev, st)
-    d = if Map.get(d, :stalled), do: d |> Map.put(:stalled, false) |> fanout(%{"ev" => "stream_resumed"}), else: d
-    case frame(ev, st, d) do
-      {:keep_state, d2} -> d2 = boundary_check(d2, ev); {:keep_state, d2, continue_timer(d2, ev) ++ stall_timer(st)}
-      {:next_state, s2, d2} -> d2 = boundary_check(d2, ev); {:next_state, s2, d2, continue_timer(d2, ev) ++ stall_timer(s2)}
-    end
+    ev |> frame(st, frame_in(d, ev, st)) |> SinkHold.settle(Map.get(d, :jcode_seq), st, &write_state/2) |> frame_out(ev, st)
   end
 
   # B24: no frame from jcode for :test_session_stall_ms during a turn: the stream is flagged stalled
@@ -885,7 +882,7 @@ defmodule Polianka.Session.Server do
         deadline = if a[:connect_ms], do: max(a.deadline, now() + a.connect_ms - 500), else: a.deadline
         opts = [socket: H.api_socket(a.run), deadline: deadline, jsid: a.jsid, cwd: a.cwd,
                 tools: tools(a.policy, a[:role], a[:sandbox] != nil), owner_token: a.owner_token, client: a.client,
-                prev_tools: read_tools(a.home, a.id)]
+                prev_tools: read_tools(a.home, a.id), resume_after: a[:resume_after]]
         with {:ok, sock, info} <- H.handshake(opts),
              :ok <- tool_gate_ok(sock, info, a[:sandbox] != nil) do
           pid = GenServer.whereis(conn)
@@ -1267,6 +1264,14 @@ defmodule Polianka.Session.Server do
   end
 
   # ------------------------------------------------------------ frames
+
+  defp frame_in(d, ev, st) do
+    d = note_tool(%{d | events: d.events + 1}, ev) |> foreign_activity(ev, st) |> demote_steers(ev) |> turn_notes(ev) |> track_turn_end(ev, st) |> Acks.seq(ev)
+    if Map.get(d, :stalled), do: d |> Map.put(:stalled, false) |> fanout(%{"ev" => "stream_resumed"}), else: d
+  end
+
+  defp frame_out({:keep_state, d2}, ev, st), do: (d2 = boundary_check(d2, ev); {:keep_state, d2, continue_timer(d2, ev) ++ stall_timer(st)})
+  defp frame_out({:next_state, s2, d2}, ev, _st), do: (d2 = boundary_check(d2, ev); {:next_state, s2, d2, continue_timer(d2, ev) ++ stall_timer(s2)})
 
   # J36 (TS jcode-host held): on hold, the gate and custom tools refuse so the turn ends
   defp frame(%{"ev" => "tool_call", "name" => "jcode_tool_gate", "call_id" => cid} = ev, _st, %{on_hold: true} = d) do
@@ -2300,35 +2305,11 @@ defmodule Polianka.Session.Server do
     end
   end
 
-  # edge.db (via EdgeLink.Client) is the outbox: never wait, never keep a copy
-  defp publish(d, ev), do: d |> Polianka.Session.LiveTool.cast(ev) |> publish_durable(ev)
-  defp publish_durable(d, %{"ev" => kind} = ev) when kind in @durable or kind == "text_delta", do: do_publish(d, ev, kind)
-
-  # the assembled tool input (jcode tool_exec) re-emits the running tc:<call_id> row (no "input": not published)
-  defp publish_durable(d, %{"ev" => "tool_exec", "call_id" => c, "input" => i} = ev) when is_binary(c) and i != nil,
-    do: do_publish(d, Map.put_new(ev, "id", "#{d.jsid}:tool_exec:#{c}"), "tool_exec")
-
-  defp publish_durable(d, _), do: d
-
-  defp do_publish(d, ev, kind) do
-    pid = d.link && GenServer.whereis(d.link)
-    if pid do
-      {:ok, _} = Polianka.EdgeLink.Client.publish(pid, d.id, d.topic, link_event(ev))
-      %{d | published: d.published + 1}
-    else
-      Logger.debug("session #{d.id}: no edge link client, #{kind} not persisted")
-      %{d | dropped: d.dropped + 1}
-    end
-  end
+  # the event path (Session.Emit -> Events.Sink): never wait on a store here, never keep a copy
+  defp publish(d, ev), do: Polianka.Session.Emit.publish(d, ev)
 
   @doc false
-  # EventStore shape: "type" + "payload" (text deltas carry payload.text, which the client coalesces)
-  def link_event(ev) do
-    # the edge's own clock: the transcript orders a late entry (a TUI prompt read from history) by it
-    p = ev |> Map.delete("ev") |> Map.put_new_lazy("ts", fn -> DateTime.utc_now() |> DateTime.to_iso8601() end)
-    base = %{"type" => ev["ev"], "payload" => p}
-    if is_binary(ev["id"]), do: Map.put(base, "id", ev["id"]), else: base
-  end
+  defdelegate link_event(ev), to: Polianka.Events.Sink
 
   @doc """
   Run a Guard call fail-closed: an exception, exit or throw, or a result

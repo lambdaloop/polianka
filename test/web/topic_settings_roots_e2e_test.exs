@@ -29,7 +29,7 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
         {:error, {:bad_arg, "project_roots"}}
       else
         c = %{"op" => "topic_settings", "topic" => tid, "args" => %{"patch" => %{"project_roots" => list}},
-              "actor" => "human", "via" => "web", "idem_key" => opts[:idem]}
+              "actor" => "human", "via" => "web", "idem_key" => opts[:idem_key]}
         r = Runtime.handle(cfg().rt, c)
         send(cfg().test, {:edge_reply, r})
         {:ok, "c1"}

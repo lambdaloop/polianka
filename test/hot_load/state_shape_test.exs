@@ -26,7 +26,8 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Topic.Cell.Idle => "idle watcher; state is a small map of counters, read-only",
     Polianka.Health.Sampler => "read-only sampler; state is an options keyword list and a map of names to ms",
     Polianka.Health.Alive => "writes <data_dir>/last_alive; state is a path and an interval",
-    Polianka.Edge.Runtime => "opens runtime.db, starts the edge tree; state :o holds only atoms/MFA (audited)",
+    Polianka.Edge.Node.Env => "opens runtime.db and the mirror ETS; state is the db handle, :o (atoms/MFA), root and the table name (audited)",
+    Polianka.Edge.Node.Tick => "30 s ticker; state is the instance name and a base Runtime.State without funs (audited)",
     Polianka.Session.Server => "gen_statem with ports/budget registry; Data holds no funs (audited)",
     Polianka.Worktrees.Repo => "runs git; queued serial jobs are closures (documented exception, short-lived)",
     Polianka.Worktrees.Dirty => "named ETS table; state %{running: %{}}",
@@ -52,8 +53,11 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Topic.Server => "needs the topic registry/store; state audited: only data and refs",
     Polianka.Commands.Queue => "per-topic command queue; items hold the send closure of one attempt (seconds), a badfun needs two loads while an attempt runs, the topic server resubmits open commands on restart",
     Polianka.Edge.Tick.Server => "holds only target pid, message and interval; ticks are plain sends",
-    Polianka.Edge.TopicEdge => "per-topic serializer; state is topic and io task refs, funs only live in Polianka.Tasks children",
+    Polianka.Edge.TopicEdge => "per-topic state (Runtime.State scoped to the topic): pids, maps, io task refs and held inputs as data; funs only live in Polianka.Tasks children (audited, needs the node tree)",
     Polianka.Edge.SessionTable => "owns the :edge_sessions ETS table and an optional db handle; state is flags and ids only",
+    Polianka.Topic.Writer => "per-topic batching appender; state is topic, a set of session ids, queued write calls ({from, ...} data) and refs, no funs",
+    Polianka.Events.Shadow => "step 21 shadow comparison; state is options, expected events per topic (data) and counters, no funs",
+    Polianka.EdgeLink.Local => "in-node command transport; :command_handler is &Runtime.handle/1 (external), running commands are pids and refs",
     Polianka.Capture => "subscribes to the event store; prod passes no :deps (test fakes only), state holds data and task refs",
   }
 

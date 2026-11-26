@@ -36,7 +36,7 @@ defmodule PoliankaWeb.ResultsLive do
     reason = String.trim(p["reason"] || "")
 
     msg =
-      case Pages.action(:reject_result, [rid, reason, [topic: socket.assigns.tid, idem: Pages.idem()]]) do
+      case Pages.action(:reject_result, [rid, reason, [topic: socket.assigns.tid, idem_key: Pages.idem_key()]]) do
         {:ok, _} -> "Rejected."
         {:error, why} -> "Reject failed: " <> Pages.format_err(why)
       end
@@ -45,7 +45,7 @@ defmodule PoliankaWeb.ResultsLive do
   end
 
   def handle_event(ev, %{"rid" => rid}, socket) when ev in ~w(accept request_review unreview) do
-    o = [topic: socket.assigns.tid, idem: Pages.idem()]
+    o = [topic: socket.assigns.tid, idem_key: Pages.idem_key()]
 
     {fun, args, ok} =
       case ev do

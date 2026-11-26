@@ -251,6 +251,15 @@ defmodule Polianka.Jcode.Conn do
   """
   def detach(conn), do: GenServer.call(conn, :detach, 5_000)
 
+  @doc """
+  Stop reading the socket (step 21, backpressure): the frame being read is delivered, then no more until
+  `resume/1`. The daemon's own ring buffers the events meanwhile (a `resume_after` replay or `resync_required`).
+  """
+  def pause(conn), do: GenServer.cast(conn, :pause)
+
+  @doc "Read the socket again after `pause/1`."
+  def resume(conn), do: GenServer.cast(conn, :resume)
+
   @impl true
   def init(opts) do
     Process.flag(:trap_exit, false)
@@ -260,7 +269,7 @@ defmodule Polianka.Jcode.Conn do
 
   @impl true
   def handle_call({:adopt, sock, info, owner}, _from, st) do
-    st = %{st | sock: sock, owner: owner, buf: info[:buffer] || "", next_id: info[:next_id] || 1}
+    st = %{st | sock: sock, owner: owner, buf: info[:buffer] || "", next_id: info[:next_id] || 1} |> Map.delete(:paused)
     Process.monitor(owner)
     # events read during the handshake go out first, in order
     for ev <- info[:early] || [], do: forward(%{owner: owner}, ev)
@@ -294,6 +303,13 @@ defmodule Polianka.Jcode.Conn do
     end
   end
 
+  def handle_cast(:pause, st), do: {:noreply, Map.put(st, :paused, true)}
+
+  def handle_cast(:resume, st) do
+    if st.sock, do: :inet.setopts(st.sock, active: :once)
+    {:noreply, Map.delete(st, :paused)}
+  end
+
   def handle_cast(:close, st) do
     if st.sock, do: :gen_tcp.close(st.sock)
     {:stop, :normal, %{st | sock: nil}}
@@ -312,7 +328,7 @@ defmodule Polianka.Jcode.Conn do
       else
         st
       end
-    :inet.setopts(s, active: :once)
+    if not Map.get(st, :paused, false), do: :inet.setopts(s, active: :once)
     {:noreply, st}
   end
 

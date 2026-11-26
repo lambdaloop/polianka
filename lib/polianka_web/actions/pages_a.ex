@@ -64,7 +64,7 @@ defmodule PoliankaWeb.Actions.PagesA do
   end
 
   defp cmd(tid, node, op, args, opts) do
-    c = %{"op" => op, "args" => args, "node" => node, "actor" => opts[:actor] || "human", "via" => "web", "idem_key" => opts[:idem]}
+    c = %{"op" => op, "args" => args, "node" => node, "actor" => opts[:actor] || "human", "via" => "web", "idem_key" => opts[:idem_key]}
     sender = (Polianka.Config.get(:test_pages_a_command) || &default_send/2)
     sender.(tid, c)
   end

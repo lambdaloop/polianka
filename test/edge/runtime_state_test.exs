@@ -3,15 +3,29 @@ defmodule Polianka.Edge.Runtime.StateTest do
   alias Polianka.Edge.Runtime.State
 
   test "migrate fills every key of a v4 state and drops the dead ones" do
-    old = %{vsn: 4, o: [], db: nil, sessions: %{"s1" => %{"id" => "s1"}}, tasks: %{}, mgr_relaunch: %{"t" => %{"n" => 1}}}
-    {:ok, st} = Polianka.Edge.Runtime.code_change(4, old, [])
+    old = %{vsn: 4, o: [], db: nil, tasks: %{}, mgr_relaunch: %{"t" => %{"n" => 1}}}
+    st = State.migrate(old)
     refute Map.has_key?(st, :tasks)
-    refute Map.has_key?(st, :sessions)
-    assert %{"id" => "s1"} = Polianka.Edge.SessionTable.get(st.stab, "s1")
     assert st.mgr_relaunch == %{"t" => %{"n" => 1}}
     assert st.respec == %{busy: nil, done: %{}, seen: %{}}
     assert st.ghost_swept == nil
-    assert Enum.all?(State.keys() -- [:o, :db, :root, :mirror, :server], &Map.has_key?(st, &1))
+    assert Enum.all?(State.keys() -- [:o, :db, :root, :mirror, :server, :stab, :stab_pid], &Map.has_key?(st, &1))
+  end
+
+  test "the old single-process Runtime state (vsn 7) maps onto the node's processes" do
+    old = %{
+      vsn: 7, o: [], db: nil, tasks: %{},
+      sessions: %{"s1" => %{"id" => "s1", "topic" => "t1"}},
+      autonomy: %{"topics" => %{"t1" => "auto"}},
+      roots: %{"t1" => self()}, hosts: %{"t2" => self()},
+      mgr_relaunch: %{"t1" => %{"n" => 1}}, topic_settings: %{"t2" => %{"x" => 1}}
+    }
+
+    m = Polianka.Edge.Node.migrate_old_state(old)
+    assert m.rows == %{"s1" => %{"id" => "s1", "topic" => "t1"}}
+    assert m.autonomy == %{"topics" => %{"t1" => "auto"}}
+    assert m.topics["t1"] == %{roots: self(), mgr_relaunch: %{"n" => 1}}
+    assert m.topics["t2"] == %{hosts: self(), topic_settings: %{"x" => 1}}
   end
 
   test "migrate is idempotent" do

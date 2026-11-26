@@ -1148,13 +1148,13 @@ defmodule Polianka.Tools.Hub do
   defp uniq?(opts), do: length(Enum.uniq_by(opts, & &1["id"])) == length(opts)
 
   # a command to a host: one `command.created` on the host's command topic, then pushed
-  defp command(host, idem, cmd), do: edge_command(host, idem, cmd, 86_400_000)
+  defp command(host, idem_key, cmd), do: edge_command(host, idem_key, cmd, 86_400_000)
 
   # A command to a host's edge link can take as long as its timeout (a spawn: minutes). It runs in
   # the io task, so the topic keeps serving other sessions meanwhile; a retry joins the wait.
-  defp edge_command(host, idem, cmd, timeout) do
-    io({:edge_cmd, host, idem}, {:error, "host #{host} did not answer the command"},
-      fn -> EdgeCore.command(host, idem, cmd, timeout, edge_core()) end, timeout + 5_000)
+  defp edge_command(host, idem_key, cmd, timeout) do
+    io({:edge_cmd, host, idem_key}, {:error, "host #{host} did not answer the command"},
+      fn -> EdgeCore.command(host, idem_key, cmd, timeout, edge_core()) end, timeout + 5_000)
   end
 
   # The link table is a call into the edge link; io keeps the handler free while it answers.
@@ -1384,7 +1384,7 @@ defmodule Polianka.Tools.Hub do
     end
   end
 
-  def edge_core, do: (Polianka.Config.get(:test_edge_core) || EdgeCore)
+  def edge_core(edge \\ nil), do: Polianka.EdgeLink.Hub.core(edge)
   defp edge_core_name do
     case edge_core() do
       a when is_atom(a) -> a
@@ -1875,7 +1875,7 @@ defmodule Polianka.Tools.Hub do
     end
   end
 
-  # one edge command per session (idem key per tool call + session); the first failure stops
+  # one edge command per session (idem_key per tool call + session); the first failure stops
   defp edge_all(ctx, sessions, tag, cmd_fun) do
     Enum.reduce_while(sessions, :ok, fn s, :ok ->
       case edge_cmd(ctx, s["id"], "#{tag}:#{ctx.key}:#{s["id"]}", cmd_fun.(s)) do
@@ -1886,11 +1886,11 @@ defmodule Polianka.Tools.Hub do
   end
 
   # a durable edge command for the session's host; no edge link -> the event alone
-  defp edge_cmd(ctx, sid, idem, cmd) do
+  defp edge_cmd(ctx, sid, idem_key, cmd) do
     case msg_host(ctx, sid) do
       nil -> {:ok, :recorded}
       host ->
-        case EdgeCore.command(host, idem, cmd, 86_400_000, edge_core()) do
+        case EdgeCore.command(host, idem_key, cmd, 86_400_000, edge_core()) do
           {:ok, _} -> {:ok, :sent}
           {:error, e} -> {:error, "could not reach host #{host}: #{inspect(e)}"}
           other -> {:error, "could not reach host #{host}: #{inspect(other)}"}
@@ -1902,9 +1902,9 @@ defmodule Polianka.Tools.Hub do
   # failure comes back as "resume failed: <reason>", not as a resume that failed in the background
   # The wait itself runs after the tool's commands are pushed, outside the handler (see
   # Topic.Tools): here the resume is only registered as one to wait for.
-  defp resume_cmd(ctx, sid, idem, cmd) do
-    case edge_cmd(ctx, sid, idem, cmd) do
-      {:ok, :sent} = ok -> Process.put(:pk_await, [idem | Process.get(:pk_await, [])]); ok
+  defp resume_cmd(ctx, sid, idem_key, cmd) do
+    case edge_cmd(ctx, sid, idem_key, cmd) do
+      {:ok, :sent} = ok -> Process.put(:pk_await, [idem_key | Process.get(:pk_await, [])]); ok
       other -> other
     end
   end
@@ -1913,17 +1913,17 @@ defmodule Polianka.Tools.Hub do
   def resume_ack_ms, do: Polianka.Config.get(:resume_ack_ms)
 
   @doc "Waits for an edge command's answer: :ok, {:error, reason}, or :pending at the deadline."
-  def await_ack(core, idem, deadline) do
-    st = try do EdgeCore.command_status(idem, core) catch _, _ -> nil end
-    case st do
-      %{"status" => "applied", "result" => %{"accepted" => false} = r} -> {:error, to_string(r["error"] || "resume failed")}
-      %{"status" => "applied"} -> :ok
-      %{"status" => "failed", "result" => r} -> {:error, to_string((is_map(r) && r["error"]) || "resume failed")}
-      %{"status" => "expired"} -> {:error, "resume failed: the host did not answer"}
-      _ ->
-        if System.monotonic_time(:millisecond) >= deadline,
-          do: :pending,
-          else: (Process.sleep(100); await_ack(core, idem, deadline))
+  def await_ack(core, idem_key, deadline) do
+    left = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    case Polianka.Commands.await(nil, idem_key, left, status: &EdgeCore.command_status(&1, core)) do
+      {:ok, %{"status" => "applied", "result" => %{"accepted" => false} = r}} -> {:error, to_string(r["error"] || "resume failed")}
+      {:ok, %{"status" => "applied"}} -> :ok
+      {:ok, %{"status" => "failed", "result" => r}} -> {:error, to_string((is_map(r) && r["error"]) || "resume failed")}
+      {:ok, %{"status" => "expired"}} -> {:error, "resume failed: the host did not answer"}
+      # "unknown": the edge restarted while it applied the command; no answer will come, report it at the deadline
+      {:ok, _} -> :pending
+      {:error, :timeout} -> :pending
     end
   end
 
