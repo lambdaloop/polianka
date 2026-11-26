@@ -38,7 +38,7 @@ defmodule Polianka.Jcode.ConnTest do
 
   test "an oversized frame is dropped, the connection stays up and the next frame arrives" do
     {:ok, sock} = :gen_udp.open(0)
-    st = %{sock: sock, buf: "", owner: self(), frames: 0}
+    st = %Conn.State{sock: sock, owner: self()}
     big = ~s({"ev":"history","reply_to":7,"messages":") <> String.duplicate("x", Conn.max_line() + 10)
     {:noreply, st} = Conn.handle_info({:tcp, sock, big}, st)
     assert st.buf == "" and st.skip.bytes > Conn.max_line()
@@ -53,7 +53,7 @@ defmodule Polianka.Jcode.ConnTest do
 
   test "a dropped tool_call frame keeps its call_id" do
     {:ok, sock} = :gen_udp.open(0)
-    st = %{sock: sock, buf: "", owner: self(), frames: 0}
+    st = %Conn.State{sock: sock, owner: self()}
     big = ~s({"ev":"tool_call","call_id":"cX","input":") <> String.duplicate("x", Conn.max_line() + 10)
     {:noreply, st} = Conn.handle_info({:tcp, sock, big}, st)
     {:noreply, _} = Conn.handle_info({:tcp, sock, ~s("}\n)}, st)
