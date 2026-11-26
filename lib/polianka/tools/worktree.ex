@@ -898,6 +898,20 @@ defmodule Polianka.Tools.Worktree do
     end
   end
 
+  # the check a repo asks every land to run when the caller passes none: git config polianka.landcheck, else the
+  # tree's own scripts/land_check.sh (polianka-elixir: mix lint, then the partitioned suite). Whole-suite checks
+  # take minutes, so these get an hour, not the two minutes of a caller's ad-hoc check.
+  @repo_check_timeout 3_600_000
+  defp repo_land_check(repo, tree) do
+    cfg = case Git.code(repo, ["config", "--get", "polianka.landcheck"]) do {:ok, 0, o} -> String.trim(o); _ -> "" end
+
+    cond do
+      cfg != "" -> {cfg, @repo_check_timeout}
+      File.regular?(Path.join(tree, "scripts/land_check.sh")) -> {"scripts/land_check.sh", @repo_check_timeout}
+      true -> {nil, 120_000}
+    end
+  end
+
   defp tail(out), do: out |> String.trim() |> String.split("\n") |> Enum.take(-25) |> Enum.join("\n")
 
   @doc false
@@ -905,7 +919,12 @@ defmodule Polianka.Tools.Worktree do
     w = must(ctx, name)
     repo = repo_of(ctx, w)
     tests = String.trim(to_string(tests || ""))
-    check = if check in [nil, ""], do: nil, else: to_string(check)
+    {check, ck_timeout} =
+      case check in [nil, ""] do
+        false -> {to_string(check), 120_000}
+        true -> repo_land_check(repo, w["path"])
+      end
+
     if tests == "" and check == nil, do: fail("tests_required", "say what you ran: hub_worktree{op:\"land\", name:\"#{name}\", tests:\"<the suites that passed, e.g. ext 906 pass, e2e 124 pass>\"} (or check:\"<command>\" to have it run in the worktree first)")
     main = main_branch(repo) || fail("no_main", "no main branch in #{repo}: set git config polianka.main to its name")
     if git_on_branch?(repo, main), do: fail("release_on_branch", "the release checkout #{repo} is on branch #{main}. Detach it (git checkout --detach) so land can move the branch without changing its files.")
@@ -913,7 +932,7 @@ defmodule Polianka.Tools.Worktree do
     if dirty != [], do: fail("dirty", "#{name} has uncommitted work (#{Enum.join(Enum.take(dirty, 4), ", ")}#{if length(dirty) > 4, do: ", …", else: ""}). Next: hub_worktree{op:\"commit\", name:\"#{name}\", message:\"<one line>\"}, then land again.")
 
     # the rebase and the check run outside the land lock (land_loop takes it only to move the ref)
-    {sha, before} = land_loop(ctx, w, repo, main, check, 0)
+    {sha, before} = land_loop(ctx, w, repo, main, {check, ck_timeout}, 0)
     s = shortstat(repo, [before, sha])
     commits = count(repo, "#{before}..#{sha}")
     rm = remove(ctx, name, false, node || w["owner"], "landed")
@@ -923,7 +942,7 @@ defmodule Polianka.Tools.Worktree do
 
   # rebase and check run in the tree, outside the land lock. The lock is taken only to move the ref, and only if
   # main is still where the rebase started; if main moved, the rebase and the check run again (three tries at most)
-  defp land_loop(ctx, w, repo, main, check, attempt) do
+  defp land_loop(ctx, w, repo, main, {check, ck_timeout} = ck, attempt) do
     seen = gitok!(repo, ["rev-parse", "refs/heads/" <> main])
     case Git.code(w["path"], ["rebase", main], timeout: @long) do
       {:ok, 0, _} -> :ok
@@ -931,7 +950,7 @@ defmodule Polianka.Tools.Worktree do
     end
 
     if check do
-      case run_check(check, w["path"]) do
+      case run_check(check, w["path"], ck_timeout) do
         :ok -> :ok
         {:error, why, out} -> fail("tests_failed", "check `#{check}` failed#{why} after rebasing on #{main}; nothing landed. Fix, commit, land again.\n#{tail(out)}")
       end
@@ -947,7 +966,7 @@ defmodule Polianka.Tools.Worktree do
 
     cond do
       moved -> {new, seen}
-      attempt < 2 -> land_loop(ctx, w, repo, main, check, attempt + 1)
+      attempt < 2 -> land_loop(ctx, w, repo, main, ck, attempt + 1)
       true -> fail("ff_failed", "moving #{main} to #{w["branch"]} failed: #{main} kept moving while landing (3 tries). Nothing changed. Land again.")
     end
   end

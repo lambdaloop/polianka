@@ -111,4 +111,48 @@ defmodule Polianka.Tools.WorktreeLandTest do
     path = tree_path(repo, "cfg1")
     assert git!(path, ~w(rev-parse HEAD)) == git!(repo, ~w(rev-parse refs/heads/side))
   end
+
+  describe "the repo's own land check" do
+    test "git config polianka.landcheck runs when the caller passes no check, and a failure blocks the land",
+         %{ctx: ctx, repo: repo, root: root} do
+      git!(repo, ~w(checkout -q --detach))
+      marker = Path.join(root, "ran")
+      git!(repo, ["config", "polianka.landcheck", "echo ran > #{marker}; exit 3"])
+      tree_commit(ctx, repo, "lc1", "x.txt", "x\n")
+      before = git!(repo, ~w(rev-parse refs/heads/main))
+
+      assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "lc1"})
+      assert e =~ "failed" and e =~ "exit 3"
+      assert File.read!(marker) == "ran\n"
+      assert git!(repo, ~w(rev-parse refs/heads/main)) == before
+
+      git!(repo, ["config", "polianka.landcheck", "echo ran > #{marker}"])
+      File.rm!(marker)
+      assert {:ok, r} = wt(ctx, %{"op" => "land", "name" => "lc1"})
+      assert is_binary(r) or is_map(r)
+      assert File.exists?(marker)
+    end
+
+    test "a tree with scripts/land_check.sh lands through it", %{ctx: ctx, repo: repo, root: root} do
+      git!(repo, ~w(checkout -q --detach))
+      marker = Path.join(root, "script-ran")
+      assert {:ok, _} = wt(ctx, %{"op" => "create", "name" => "lc2"})
+      path = tree_path(repo, "lc2")
+      File.mkdir_p!(Path.join(path, "scripts"))
+      File.write!(Path.join(path, "scripts/land_check.sh"), "#!/bin/sh\ntouch #{marker}\n")
+      File.chmod!(Path.join(path, "scripts/land_check.sh"), 0o755)
+      git!(path, ~w(add scripts))
+      git!(path, ~w(commit -q -m script))
+
+      assert {:ok, _} = wt(ctx, %{"op" => "land", "name" => "lc2"})
+      assert File.exists?(marker)
+    end
+
+    test "no check configured and no tests named still refuses", %{ctx: ctx, repo: repo} do
+      git!(repo, ~w(checkout -q --detach))
+      tree_commit(ctx, repo, "lc3", "x.txt", "x\n")
+      assert {:error, e} = wt(ctx, %{"op" => "land", "name" => "lc3"})
+      assert e =~ "say what you ran"
+    end
+  end
 end

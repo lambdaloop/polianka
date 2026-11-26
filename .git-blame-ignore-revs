@@ -1,0 +1,2 @@
+# Commits that only reformatted code (git config blame.ignoreRevsFile .git-blame-ignore-revs).
+# The tree-wide `mix format` commit's full sha is added here by the coordinator.
