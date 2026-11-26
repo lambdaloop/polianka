@@ -430,14 +430,8 @@ defmodule Polianka.Watches.Core do
     |> keep_held(row)
   end
 
-  # a pre-queue row's held wakes ride on the registered payload until the hub has them in a command
-  # (`Watches.Restore.held/2`, then `:reannounce`); a current row has none and no such key
-  defp keep_held(w, row) do
-    case held_rows(row) do
-      [] -> w
-      hw -> Map.put(w, "held_wakes", hw)
-    end
-  end
+  # a pre-queue row's held wakes ride on the payload until Watches.Restore.held/2 queues them
+  defp keep_held(w, row), do: if((hw = held_rows(row)) == [], do: w, else: Map.put(w, "held_wakes", hw))
 
   @doc """
   Carry an armed projection row over to a v3 watch at hub restart. `{:ok, w, converted?}`: run `w`
