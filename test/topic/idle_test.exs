@@ -6,25 +6,35 @@ defmodule Polianka.Topic.IdleTest do
   @store :idle_test_store
 
   setup_all do
-    unless Process.whereis(Polianka.Topics), do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+    unless Process.whereis(Polianka.Topics),
+      do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     dir = Path.join(System.tmp_dir!(), "pe_idle_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
-    start_supervised!({EventStore, path: Path.join(dir, "core.db"), name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
+    opts = [path: Path.join(dir, "core.db"), name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off]
+    start_supervised!({EventStore, opts})
     prev = Application.get_env(:polianka, Polianka.Topic)
-    Application.put_env(:polianka, Polianka.Topic, store: EventStore, store_name: @store, projection: Polianka.Projection, blobs: Polianka.Blobs)
-    on_exit(fn -> if prev, do: Application.put_env(:polianka, Polianka.Topic, prev), else: Application.delete_env(:polianka, Polianka.Topic) end)
+    cfg = [store: EventStore, store_name: @store, projection: Polianka.Projection, blobs: Polianka.Blobs]
+    Application.put_env(:polianka, Polianka.Topic, cfg)
+
+    on_exit(fn ->
+      if prev,
+        do: Application.put_env(:polianka, Polianka.Topic, prev),
+        else: Application.delete_env(:polianka, Polianka.Topic)
+    end)
+
     :ok
   end
 
   setup do
     Application.put_env(:polianka, :topic_idle_tick_ms, 20)
-    Application.put_env(:polianka, :topic_idle_gc_ms, 60)
+    Application.put_env(:polianka, :hibernate_after_ms, 60)
     Application.put_env(:polianka, :topic_idle_stop_ms, 200)
     :persistent_term.put({Polianka.Flags, :topic_idle_stop}, %{default: true, topics: MapSet.new()})
 
     on_exit(fn ->
-      for k <- [:topic_idle_tick_ms, :topic_idle_gc_ms, :topic_idle_stop_ms], do: Application.delete_env(:polianka, k)
+      for k <- [:topic_idle_tick_ms, :hibernate_after_ms, :topic_idle_stop_ms], do: Application.delete_env(:polianka, k)
       :persistent_term.erase({Polianka.Flags, :topic_idle_stop})
     end)
 
@@ -88,13 +98,11 @@ defmodule Polianka.Topic.IdleTest do
 
   test "an idle server's heap is compacted and it still answers", %{t: t} do
     Application.put_env(:polianka, :topic_idle_stop_ms, 600_000)
-    Application.put_env(:polianka, :topic_idle_gc_ms, 600_000)
     seed(t)
     pid = Topic.whereis(t)
     for _ <- 1..30, do: Topic.rows(t, "reports")
-    {:memory, before_mem} = Process.info(pid, :memory)
-    Application.put_env(:polianka, :topic_idle_gc_ms, 60)
-    assert eventually(fn -> elem(Process.info(pid, :memory), 1) < before_mem end)
+    assert eventually(fn -> match?({:current_function, {m, f, _}} when {m, f} in [{:erlang, :hibernate}, {:gen_server, :loop_hibernate}], Process.info(pid, :current_function)) end)
     assert {:ok, %{}} = Topic.info(t)
+    assert Process.alive?(pid)
   end
 end

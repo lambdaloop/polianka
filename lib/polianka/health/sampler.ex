@@ -45,7 +45,9 @@ defmodule Polianka.Health.Sampler do
     case Process.whereis(Polianka.Topics) do
       nil -> []
       sup ->
-        for {_, pid, _, _} <- DynamicSupervisor.which_children(sup), is_pid(pid), m = mem(pid), do: {{:cell, pid}, pid, m}
+        for {_, pid, _, _} <- DynamicSupervisor.which_children(sup), is_pid(pid), m = mem(pid) do
+          {{:cell, pid}, pid, m}
+        end
     end
     |> Enum.sort_by(&elem(&1, 2), :desc) |> Enum.take(n) |> Enum.map(fn {k, pid, _} -> {k, pid} end)
   end
@@ -67,7 +69,10 @@ defmodule Polianka.Health.Sampler do
     now = System.monotonic_time(:millisecond)
     {rows, over} = sample(targets(o[:top_cells], o[:extra]), st.over, now, o[:queue_limit])
     :persistent_term.put(@key, Enum.map(rows, &Map.drop(&1, [:key, :since])))
-    for r <- rows, do: :telemetry.execute([:polianka, :health, :sample], %{queue: r.queue, memory: r.memory, reductions: r.reductions}, %{name: r.name})
+    for r <- rows do
+      :telemetry.execute([:polianka, :health, :sample], Map.take(r, [:queue, :memory, :reductions]), %{name: r.name})
+    end
+
     Process.send_after(self(), :tick, o[:interval_ms])
     {:noreply, %{st | over: over}}
   end

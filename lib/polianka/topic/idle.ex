@@ -6,6 +6,8 @@ defmodule Polianka.Topic.Idle do
   Holders: a live session, an armed watch, a subscriber (LiveView), a pending or unfinished command, a parked
   tool call or an await waiter. Idle stop must never stop a topic with one of these.
   """
+  alias Polianka.Commands.Queue
+
   @done ["ok", "failed", "error", "expired"]
 
   @doc "Reasons held by the server's own state. `[]` means nothing in the server needs it."
@@ -77,8 +79,8 @@ defmodule Polianka.Topic.Idle do
   end
 
   defp queued?(topic) do
-    case Polianka.Commands.Queue.whereis(topic) do
-      pid when is_pid(pid) -> Polianka.Commands.Queue.snapshot(topic) != []
+    case Queue.whereis(topic) do
+      pid when is_pid(pid) -> Queue.snapshot(topic) != []
       _ -> false
     end
   catch

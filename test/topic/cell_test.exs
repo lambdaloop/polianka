@@ -5,14 +5,24 @@ defmodule Polianka.Topic.CellTest do
   @store :cell_test_store
 
   setup_all do
-    unless Process.whereis(Polianka.Topics), do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+    unless Process.whereis(Polianka.Topics),
+      do: start_supervised!({DynamicSupervisor, name: Polianka.Topics, strategy: :one_for_one})
+
     unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
     dir = Path.join(System.tmp_dir!(), "pe_cell_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
-    start_supervised!({EventStore, path: Path.join(dir, "core.db"), name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
+    opts = [path: Path.join(dir, "core.db"), name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off]
+    start_supervised!({EventStore, opts})
     prev = Application.get_env(:polianka, Polianka.Topic)
-    Application.put_env(:polianka, Polianka.Topic, store: EventStore, store_name: @store, projection: Polianka.Projection, blobs: Polianka.Blobs)
-    on_exit(fn -> if prev, do: Application.put_env(:polianka, Polianka.Topic, prev), else: Application.delete_env(:polianka, Polianka.Topic) end)
+    cfg = [store: EventStore, store_name: @store, projection: Polianka.Projection, blobs: Polianka.Blobs]
+    Application.put_env(:polianka, Polianka.Topic, cfg)
+
+    on_exit(fn ->
+      if prev,
+        do: Application.put_env(:polianka, Polianka.Topic, prev),
+        else: Application.delete_env(:polianka, Polianka.Topic)
+    end)
+
     :ok
   end
 

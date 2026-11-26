@@ -81,7 +81,7 @@ defmodule Polianka.Session.Server do
   def child_spec(opts),
     do: %{id: :server, start: {__MODULE__, :start_link, [opts]}, restart: :transient}
 
-  def start_link(opts), do: :gen_statem.start_link(via(opts[:id]), __MODULE__, opts, [])
+  def start_link(opts), do: :gen_statem.start_link(via(opts[:id]), __MODULE__, opts, hibernate_after: Polianka.Config.get(:hibernate_after_ms))
   def via(id), do: {:via, Registry, {Polianka.Registry, {:session, id}}}
   def conn_name(id), do: {:via, Registry, {Polianka.Registry, {:session_conn, id}}}
 
