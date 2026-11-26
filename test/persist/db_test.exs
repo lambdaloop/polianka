@@ -49,6 +49,25 @@ defmodule Polianka.Persist.DbTest do
     assert Persist.get(:root_state, f) == %{"a" => 2}
   end
 
+  test "a failed flush keeps the queued rows and the next flush writes them", %{dir: dir} do
+    path = Path.join(dir, "retry.db")
+    {:ok, _} = Db.start_link(path: path, name: :retry_db)
+    :ok = Db.put(:project_roots, "warm", 1, "w", :retry_db)
+    good = :sys.get_state(:retry_db).db
+    :ok = Exqlite.Sqlite3.close(good)
+
+    Db.put_async(:project_roots, "k", 1, "queued", :retry_db)
+    assert {:error, :pending} = Db.flush(:retry_db)
+    assert map_size(:sys.get_state(:retry_db).pending) == 1
+    assert {:ok, {1, "queued"}} = Db.get(:project_roots, "k", :retry_db)
+
+    {:ok, db} = Exqlite.Sqlite3.open(path)
+    :sys.replace_state(:retry_db, &%{&1 | db: db})
+    assert :ok = Db.flush(:retry_db)
+    assert :sys.get_state(:retry_db).pending == %{}
+    assert {:ok, {1, "queued"}} = Db.get(:project_roots, "k", :retry_db)
+  end
+
   test "not running returns an error, not a crash" do
     assert {:error, :not_running} = Db.get(:broker_grants, "x", :nope)
   end
