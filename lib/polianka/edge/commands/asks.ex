@@ -1,5 +1,18 @@
 defmodule Polianka.Edge.Commands.Asks do
   @moduledoc "Pure decision of the `answer_ask` family (step 10): who may answer which card."
+  # credo:disable-for-this-file Credo.Check.Readability.MaxLineLength
+  # credo:disable-for-this-file Credo.Check.Refactor.CyclomaticComplexity
+  # credo:disable-for-this-file Credo.Check.Refactor.ABCSize
+  # credo:disable-for-this-file Credo.Check.Refactor.Nesting
+  # credo:disable-for-this-file Credo.Check.Refactor.FunctionArity
+  # credo:disable-for-this-file Credo.Check.Readability.WithSingleClause
+  # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
+  # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
+  # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
+  alias Polianka.Broker.Glue, as: BrokerGlue
+  alias Polianka.Edge.Commands.Asks
+  import Polianka.Edge.Runtime.Util
+  alias Polianka.Edge.Runtime.Answers
 
   alias Polianka.Actions.Server, as: Actions
   alias Polianka.Edge.Runtime.Confirm
@@ -47,4 +60,32 @@ defmodule Polianka.Edge.Commands.Asks do
   defp human?(c), do: c["actor"] in ["human", "lili"]
   defp delegated?(a), do: a["actor"] == "manager" and a["via"] == "delegation"
   defp auto_access?(a, cls), do: cls == "access" and a["actor"] == ProjectRoots.auto_by() and a["via"] == "project_root"
+
+  @doc "Every op this family owns."
+  @spec ops() :: [String.t()]
+  def ops, do: ["answer_ask", "broker_answer"]
+
+  @doc "Run `op` against the runtime state: `{reply, state}`."
+  @spec run(String.t(), map, map) :: {map, map}
+  def run("answer_ask", c, st), do: do_answer_ask("answer_ask", c, st)
+  def run("broker_answer", c, st), do: do_broker_answer("broker_answer", c, st)
+
+  defp do_answer_ask("answer_ask", c, st) do
+    a = Asks.args(c)
+    case Asks.decide(c, a, Answers.broker_card?(st, a["ask"])) do
+      {:error, msg} -> {err(msg), st}
+      :broker -> {ok(%{"ask" => a["ask"], "broker" => true}), st}
+      :answer -> Answers.answer_ask(c, a, st)
+    end
+  end
+
+  # a broker card answered on core (PoliankaWeb.Actions.answer_ask): approve/deny on this edge's
+  # broker; the ask id is the broker's idempotency key, so a resent command never runs twice
+  defp do_broker_answer("broker_answer", c, st) do
+    a = Map.merge(c["args"] || %{}, Map.take(c, ~w(ask option approver)))
+    case BrokerGlue.answer(st.o[:broker] || Polianka.Broker, a["ask"], a["approver"] || "lili", a["option"]) do
+      {:error, why} -> {err("broker_answer: #{inspect(why)}"), st}
+      r -> {ok(%{"ask" => a["ask"], "result" => inspect(r)}), st}
+    end
+  end
 end

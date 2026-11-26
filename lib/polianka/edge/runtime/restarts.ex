@@ -9,6 +9,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
+  alias Polianka.Edge.Commands
   alias Polianka.Harness.H
   import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1]
   alias Polianka.Edge.Runtime.HostDeps
@@ -17,7 +18,6 @@ defmodule Polianka.Edge.Runtime.Restarts do
   import Polianka.Edge.Runtime.Util
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
-  alias Polianka.Edge.Runtime.Cmd
   alias Polianka.Edge.Runtime.Launch
   alias Polianka.Edge.Runtime.Roots
   alias Polianka.Edge.Runtime.Stale
@@ -303,9 +303,9 @@ defmodule Polianka.Edge.Runtime.Restarts do
       # G31/C41: start cards are core's (Tools.start_card_followups); never set_access the parent
       kind == :access and is_map(ask["access"]) and ask["access"]["op"] == "start" -> st
       kind == :access and yes? and is_map(ask["access"]) ->
-        {_, st} = Cmd.apply_cmd("set_access", Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => ask["access"]}}), st); st
+        {_, st} = Commands.run("set_access", Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => ask["access"]}}), st); st
       kind in [:recovery, :sandbox] and yes? and not Roots.live?(st, sid) ->
-        {_, st} = Cmd.apply_cmd("resume", c, st); st
+        {_, st} = Commands.run("resume", c, st); st
       Roots.live?(st, sid) ->
         m = Runtime.mod(st)
         text = Prompts.answer_text(Map.merge(ans, %{"ask" => ask["id"]}))
@@ -326,7 +326,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
     list = Enum.reduce(bounds, [], fn p, acc -> case Polianka.ProjectRoots.add(acc, p, at) do {:ok, l} -> l; _ -> acc end end)
 
     if is_binary(topic) and Polianka.ProjectRoots.paths(%{"project_roots" => cur}) == [] and list != [] do
-      {_, st} = Cmd.apply_cmd("topic_settings", %{"topic" => topic, "actor" => "human", "via" => "start card",
+      {_, st} = Commands.run("topic_settings", %{"topic" => topic, "actor" => "human", "via" => "start card",
                                               "args" => %{"patch" => %{"project_roots" => list}}}, st)
       st
     else
@@ -350,7 +350,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
         cur = if cur == [], do: List.wrap(Polianka.ProjectRoots.load(Polianka.ProjectRoots.path())[topic]), else: cur
         at = DateTime.utc_now() |> DateTime.to_iso8601()
         list = Enum.reduce(paths, cur, fn p, acc -> case Polianka.ProjectRoots.add(acc, p, at) do {:ok, l} -> l; _ -> acc end end)
-        {res, st} = Cmd.apply_cmd("topic_settings", %{"topic" => topic, "actor" => "human", "via" => ans["via"] || "web",
+        {res, st} = Commands.run("topic_settings", %{"topic" => topic, "actor" => "human", "via" => ans["via"] || "web",
                                                   "args" => %{"patch" => %{"project_roots" => list}}}, st)
         line = if res["accepted"] == true,
                  do: "Lili approved project roots: #{Enum.join(paths, ", ")}.",
@@ -379,7 +379,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
       not is_binary(topic) -> Logger.warning("edge runtime: topic access answer without a topic (#{sid})"); st
       yes? and human? ->
         scope = %{"access" => proposed, "ask" => ask["id"], "topic" => topic}
-        {res, st} = Cmd.apply_cmd("grant", %{"topic" => topic, "session" => sid, "actor" => "human",
+        {res, st} = Commands.run("grant", %{"topic" => topic, "session" => sid, "actor" => "human",
                                          "args" => %{"op" => "create", "class" => Polianka.TopicAccess.class(), "scope" => scope,
                                                      "via" => ans["via"] || "web", "when" => "topic", "note" => Enum.join(lines, ", ")}}, st)
         ok? = is_binary(res["grant"])
@@ -405,7 +405,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
     case Polianka.Core.ToolHandler.Tools.access_answer(ask, ans) do
       {:allow, next, stext, mtext} when is_map(next) ->
         st = Runtime.update(st, sid, %{"after_restart" => (row(st, sid)["after_restart"] || []) ++ [stext], "access_now" => true, "access_boundary" => true})
-        {_, st} = Cmd.apply_cmd("set_access", Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => next}}), st)
+        {_, st} = Commands.run("set_access", Map.merge(c, %{"internal" => true, "args" => %{"node" => sid, "access" => next}}), st)
         st = if row(st, sid)["access_pending_restart"] == true, do: st, else: deliver_after_restart(st, sid)
         Runtime.run(st, fn -> HostDeps.manager_line(sid, mtext) end)
         st

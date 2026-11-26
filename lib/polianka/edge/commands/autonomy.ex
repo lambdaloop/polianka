@@ -1,5 +1,22 @@
 defmodule Polianka.Edge.Commands.Autonomy do
   @moduledoc "Pure part of `set_autonomy` (step 10): validation and the events a session-level change publishes."
+  # credo:disable-for-this-file Credo.Check.Readability.MaxLineLength
+  # credo:disable-for-this-file Credo.Check.Refactor.CyclomaticComplexity
+  # credo:disable-for-this-file Credo.Check.Refactor.ABCSize
+  # credo:disable-for-this-file Credo.Check.Refactor.Nesting
+  # credo:disable-for-this-file Credo.Check.Refactor.FunctionArity
+  # credo:disable-for-this-file Credo.Check.Readability.WithSingleClause
+  # credo:disable-for-this-file Credo.Check.Refactor.CondStatements
+  # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
+  # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
+  alias Polianka.Edge.Commands.Autonomy
+  alias Polianka.Edge.Commands.Lifecycle
+  import Polianka.Edge.Runtime.Mirror
+  import Polianka.Edge.Runtime.Util
+  alias Polianka.Edge.Runtime
+  alias Polianka.Edge.Runtime.Roots
+  alias Polianka.Edge.Runtime.Sessions
+  @live ~w(starting live)
 
   @levels [nil, "hold", "ask", "assume"]
 
@@ -59,4 +76,81 @@ defmodule Polianka.Edge.Commands.Autonomy do
 
   defp put_part(acc, _, _, nil), do: acc
   defp put_part(acc, part, topic, v), do: Map.update(acc, part, %{topic => v}, &Map.put(&1, topic, v))
+
+  @doc "Every op this family owns."
+  @spec ops() :: [String.t()]
+  def ops, do: ["pause_all", "set_autonomy", "set_mode"]
+
+  @doc "Run `op` against the runtime state: `{reply, state}`."
+  @spec run(String.t(), map, map) :: {map, map}
+  def run("pause_all", c, st), do: do_pause_all("pause_all", c, st)
+  def run("set_autonomy", c, st), do: do_set_autonomy("set_autonomy", c, st)
+  def run("set_mode", c, st), do: do_set_mode("set_mode", c, st)
+
+  # credo:disable-for-next-line
+  defp do_pause_all("pause_all", c, st) do
+    topic = Lifecycle.topic(c, rows(st), sid(c))
+    resume? = Lifecycle.flag?(c, "resume")
+    pa = get_in(st.autonomy, ["pause_all", topic || ""])
+    cond do
+      not is_binary(topic) -> {err("pause_all: topic required"), st}
+      resume? and pa == nil -> {err("pause_all: no pause_all in effect"), st}
+      resume? ->
+        st = Sessions.set_topic_autonomy(st, topic, pa["prev"], c, "pause all undone")
+        st = %{st | autonomy: Map.update(st.autonomy, "pause_all", %{}, &Map.delete(&1, topic))}
+        Sessions.save_autonomy(st)
+        {st, resumed} =
+          Enum.reduce(pa["set"] || [], {st, []}, fn sid, {st, acc} ->
+            case row(st, sid) do
+              %{"status" => "paused", "paused_by_pause_all" => true} = s ->
+                {_, st} = Sessions.do_resume(sid, Map.delete(s, "paused_by_pause_all"), Runtime.update(st, sid, %{"paused_by_pause_all" => false}))
+                {st, [sid | acc]}
+              _ -> {st, acc}
+            end
+          end)
+        {ok(%{"topic" => topic, "resumed" => Enum.reverse(resumed)}), st}
+      true ->
+        set = Lifecycle.pause_all_set(rows(st), topic, @live)
+        prev = get_in(st.autonomy, ["topics", topic])
+        st = Enum.reduce(set, st, &Sessions.pause_one(&2, &1, "pause_all", c, %{"paused_by_pause_all" => true}))
+        st = Sessions.set_topic_autonomy(st, topic, "hold", c, "pause all")
+        st = %{st | autonomy: Map.update(st.autonomy, "pause_all", %{topic => %{"set" => set, "prev" => prev}}, &Map.put(&1, topic, %{"set" => set, "prev" => prev}))}
+        Sessions.save_autonomy(st)
+        Runtime.publish(st, %{"id" => topic, "topic" => topic}, "control.applied", Lifecycle.control_applied(c, "pause_all", nil, set))
+        {ok(%{"topic" => topic, "affected" => set}), st}
+    end
+  end
+
+  # autonomy hold | ask | assume | nil (inherit), per session (node) or per topic (node nil);
+  # a held session's agent deliveries wait and go out when the hold ends
+  defp do_set_autonomy("set_autonomy", c, st) do
+    case Autonomy.plan(c, sid(c)) do
+      {:error, msg} -> {err(msg), st}
+      {:topic, topic, lv} ->
+        st = Sessions.set_topic_autonomy(st, topic, lv, c, nil)
+        Sessions.publish_topic_autonomy(st, topic)
+        {ok(%{"topic" => topic, "level" => lv, "effective" => lv || "assume"}), Sessions.flush_topic(st, topic)}
+      {:session, node, lv} -> set_session_autonomy(st, c, node, lv, row(st, node))
+    end
+  end
+
+  defp set_session_autonomy(st, _c, node, _lv, nil), do: {err("set_autonomy: unknown session #{inspect(node)}"), st}
+  defp set_session_autonomy(st, c, node, lv, _row), do: Sessions.set_session_autonomy(st, c, node, lv)
+
+  # R20: a session's mode (build/ops/studio/thread...) switched from the web
+  defp do_set_mode("set_mode", c, st) do
+    sid = sid(c)
+    mode = get_in(c, ["args", "mode"]) || c["mode"]
+    case row(st, sid) do
+      nil -> {err("set_mode: unknown session #{inspect(sid)}"), st}
+      _ when not is_binary(mode) or mode == "" -> {err("set_mode: mode required"), st}
+      s ->
+        st = Runtime.update(st, sid, %{"mode" => mode})
+        Runtime.publish(st, s, "mode.changed", reject_nil(%{"node" => sid, "from" => s["mode"] || get_in(s, ["spawn", "mode"]), "to" => mode, "actor" => c["actor"], "via" => c["via"]}))
+        from = s["mode"] || get_in(s, ["spawn", "mode"]) || "default"
+        if Roots.live?(st, sid),
+          do: Runtime.mod(st).send_message(sid, "[polianka.mode] Mode changed: #{from} → #{mode}. Your access is unchanged: modes change prompts and workflow, not permissions.")
+        {ok(%{"session" => sid, "mode" => mode}), st}
+    end
+  end
 end

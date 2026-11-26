@@ -62,8 +62,8 @@ ledger_to_string lib/polianka/broker/glue.ex 1
 ledger_to_string lib/polianka/cli/hub.ex 3
 ledger_to_string lib/polianka/core/tool_handler/outputs.ex 2
 ledger_to_string lib/polianka/core/tool_handler/tools.ex 17
+ledger_to_string lib/polianka/edge/commands/asks.ex 1
 ledger_to_string lib/polianka/edge/runtime.ex 3
-ledger_to_string lib/polianka/edge/runtime/cmd.ex 1
 ledger_to_string lib/polianka/edge/runtime/models.ex 2
 ledger_to_string lib/polianka/edge/runtime/sessions.ex 2
 ledger_to_string lib/polianka/edge/runtime/stale.ex 3
