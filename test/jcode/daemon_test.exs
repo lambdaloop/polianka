@@ -306,6 +306,19 @@ defmodule Polianka.Jcode.DaemonTest do
     assert pidfile_pid(run) != bridge
   end
 
+  test "a live bridge whose server exited (main socket refuses) is relaunched", %{run: run} do
+    bin = fake_bin(run)
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin) == {:ok, :launched}
+    bridge = pidfile_pid(run)
+    # the server idled out: its socket file stays, nobody listens
+    {:ok, l} = :gen_tcp.listen(0, [:binary, ifaddr: {:local, Daemon.paths(run).main}, active: false])
+    :gen_tcp.close(l)
+    assert Daemon.probe(run) == :up
+    assert Daemon.ensure(run: run, home: run, jcode_bin: bin, term_ms: 300) == {:ok, :launched}
+    poll(fn -> not File.exists?("/proc/#{bridge}") end)
+    assert File.read!(Path.join(run, "launches")) == "launch\nlaunch\n"
+  end
+
   test "a failing launch command is an error, not a MatchError", %{run: run} do
     assert {:error, {:launch_failed, _}} =
              Daemon.ensure(run: run, home: run, jcode_bin: "/bin/true", cwd: Path.join(run, "missing-dir"))

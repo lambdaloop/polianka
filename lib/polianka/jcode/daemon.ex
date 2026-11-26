@@ -220,7 +220,7 @@ defmodule Polianka.Jcode.Daemon do
   defp probe_once(opts, act0) do
     run = opts[:run]
 
-    case (opts[:probe_fun] || (&probe/2)).(run, opts[:probe_ms] || 1000) |> pinged(opts) do
+    case (opts[:probe_fun] || (&probe/2)).(run, opts[:probe_ms] || 1000) |> server_gone(run) |> pinged(opts) do
       :up ->
         case stale_sandbox(opts) do
           nil ->
@@ -254,6 +254,27 @@ defmodule Polianka.Jcode.Daemon do
       true -> launch(opts)
     end
   end
+
+  # A bridge outlives its server (jcode exits after idling with no clients): the API socket
+  # still accepts, but every client is closed at once because the main socket refuses.
+  # A main socket file nobody listens on is provably gone, so launch: stop_old reaps the
+  # orphan bridge. A missing file stays :up (a bridge may still be starting its server).
+  defp server_gone(:up, run) do
+    case :gen_tcp.connect({:local, paths(run).main}, 0, [:binary, active: false], 1000) do
+      {:ok, s} ->
+        :gen_tcp.close(s)
+        :up
+
+      {:error, :econnrefused} ->
+        Logger.info("daemon ensure #{run}: bridge up but its server is gone; relaunching")
+        :down
+
+      _ ->
+        :up
+    end
+  end
+
+  defp server_gone(other, _run), do: other
 
   defp pinged(:up, opts) do
     if opts[:ping] == true, do: Polianka.Jcode.Ping.run(opts[:run], opts[:ping_ms] || 10_000), else: :up
