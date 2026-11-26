@@ -305,12 +305,14 @@ defmodule Polianka.Projection.Inbox do
   end
 
   def recompute_node_floors(st, node, at) do
-    asked = st |> Db.where("asks", &(&1["session"] == node)) |> MapSet.new(& &1["id"])
+    # where_eq keeps the column match in ETS: a full-table `where` here ran on every status change and made a
+    # topic restore quadratic in its inbox size
+    asked = st |> Db.where_eq("asks", %{"session" => node}) |> MapSet.new(& &1["id"])
 
     st =
       st
-      |> Db.where("inbox_items", fn i ->
-        i["state"] == "open" and i["source_type"] in ["ask", "turn_error"] and
+      |> Db.where_eq("inbox_items", %{"state" => "open"}, fn i ->
+        i["source_type"] in ["ask", "turn_error"] and
           (i["node"] == node or (i["source_type"] == "ask" and MapSet.member?(asked, i["source_id"])) or
              (i["source_type"] == "turn_error" and MapSet.member?(asked, i["source_id"])))
       end)
@@ -319,9 +321,8 @@ defmodule Polianka.Projection.Inbox do
 
     if session_status(st, node) == "waiting_watch" do
       st
-      |> Db.where("inbox_items", fn i ->
-        i["state"] == "open" and i["source_type"] == "watch" and i["node"] == node and
-          i["subkind"] in ["watch:failed", "watch:stalled", "watch:idle", "watch:error"]
+      |> Db.where_eq("inbox_items", %{"state" => "open", "source_type" => "watch", "node" => node}, fn i ->
+        i["subkind"] in ["watch:failed", "watch:stalled", "watch:idle", "watch:error"]
       end)
       |> Enum.reduce(st, fn it, st ->
         raise_floor(st, it["id"], "soon", false, "floor:C.waiting_watch", "the owning session waits on this watch", at)
