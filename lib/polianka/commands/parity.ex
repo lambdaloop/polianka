@@ -88,6 +88,7 @@ defmodule Polianka.Commands.Parity do
     b = report(:bubble, st.proj, st.commands)
     if b.diffs != [], do: log(st.topic, b)
     Stuck.note(st.topic, Stuck.summarize(st.proj))
+    Polianka.Topic.TablesParity.sample(st.topic)
     if map_size(st.commands) > map_size(open), do: arm()
     :ok
   end
