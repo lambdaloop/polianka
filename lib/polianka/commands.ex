@@ -1,36 +1,78 @@
 defmodule Polianka.Commands do
   @moduledoc """
-  Caller side of the command log. `await/3` waits for the result of one command: it subscribes to
+  Caller side of the command log. `await/4` waits for the result of one command: it subscribes to
   `"cmd:<id>"` first and then reads the command, so a result that lands in between is not lost.
+
+  A command is read from where it is acked: the topic's command log (default) or, with `status: fun`, the
+  `EdgeLink.Core` that queued it for an edge (`id` is then the core's idem key, `fun.(id)` its `command_status`). Both broadcast the same
+  `{:command_result, id, command}` on `"cmd:<id>"`.
   """
 
   @done ["ok", "failed", "error", "expired"]
+  @core_done ["applied", "failed", "expired", "unknown"]
+  @reread_ms 200
 
-  @doc "Wait for the result of command `id` on `topic`. Returns `{:ok, command}` or `{:error, :timeout}`."
-  def await(topic, id, timeout \\ 30_000) when is_binary(id) do
-    Phoenix.PubSub.subscribe(Polianka.PubSub, "cmd:" <> id)
+  @doc """
+  Wait for the result of command `id` (on `topic`, or on the core read by `opts[:status]`). Returns `{:ok, command}` or
+  `{:error, :timeout}`.
+  """
+  def await(topic, id, timeout \\ 30_000, opts \\ []) when is_binary(id) do
+    pubsub? = Process.whereis(Polianka.PubSub) != nil
+    if pubsub?, do: Phoenix.PubSub.subscribe(Polianka.PubSub, "cmd:" <> id)
 
     try do
-      case safe_get(topic, id) do
-        {:ok, %{"status" => s} = c} when s in @done -> {:ok, c}
-        _ -> receive_result(id, timeout)
-      end
+      loop(reader(topic, id, opts[:status]), id, System.monotonic_time(:millisecond) + timeout, opts[:status] != nil)
     after
-      Phoenix.PubSub.unsubscribe(Polianka.PubSub, "cmd:" <> id)
+      if pubsub?, do: Phoenix.PubSub.unsubscribe(Polianka.PubSub, "cmd:" <> id)
     end
   end
 
-  defp safe_get(topic, id) do
-    Polianka.Topic.get_command(topic, id)
+  defp loop(read, id, deadline, reread?) do
+    case read.() do
+      {:ok, c} ->
+        {:ok, c}
+
+      _ ->
+        left = deadline - System.monotonic_time(:millisecond)
+        wait = if reread?, do: min(max(left, 0), @reread_ms), else: max(left, 0)
+
+        receive do
+          {:command_result, ^id, c} -> {:ok, c}
+        after
+          wait -> if left > wait, do: loop(read, id, deadline, reread?), else: finish(read)
+        end
+    end
+  end
+
+  # one last read at the deadline: a core that does not broadcast still has its answer
+  defp finish(read) do
+    case read.() do
+      {:ok, c} -> {:ok, c}
+      _ -> {:error, :timeout}
+    end
+  end
+
+  defp reader(topic, id, nil) do
+    fn ->
+      case safe(fn -> Polianka.Topic.get_command(topic, id) end) do
+        {:ok, %{"status" => s} = c} when s in @done -> {:ok, c}
+        _ -> :pending
+      end
+    end
+  end
+
+  defp reader(_topic, id, status) do
+    fn ->
+      case safe(fn -> status.(id) end) do
+        %{"status" => s} = c when s in @core_done -> {:ok, c}
+        _ -> :pending
+      end
+    end
+  end
+
+  defp safe(f) do
+    f.()
   catch
     _, _ -> :error
-  end
-
-  defp receive_result(id, timeout) do
-    receive do
-      {:command_result, ^id, c} -> {:ok, c}
-    after
-      timeout -> {:error, :timeout}
-    end
   end
 end
