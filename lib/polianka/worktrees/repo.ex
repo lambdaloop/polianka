@@ -15,33 +15,15 @@ defmodule Polianka.Worktrees.Repo do
   - **Boot**: one `git worktree list` (no filesystem scan) to find existing spares.
   """
   use GenServer, restart: :transient
-  require Logger
 
-  alias Polianka.Worktrees.{Dirty, Git}
+  # vsn 1: the state is a struct (before this module had no @vsn and a plain map with the same keys)
+  @vsn 1
 
-  @done_keep 200
-
-  def start_link(opts) do
-    repo = Keyword.fetch!(opts, :repo)
-    GenServer.start_link(__MODULE__, opts, name: {:via, Registry, {Polianka.Worktrees.Registry, repo}})
-  end
-
-  # ---------------------------------------------------------------- init
-
-  @impl true
-  def init(opts) do
-    repo = Keyword.fetch!(opts, :repo)
-    name = Path.basename(repo)
-
-    st = %{
-      repo: repo,
-      main: Keyword.get(opts, :main),
-      pool_dir: Path.expand(Keyword.get(opts, :pool_dir, Path.join([Path.dirname(repo), ".polianka-spares", name]))),
-      target: Keyword.get(opts, :spares, Polianka.Config.get(:worktree_spares)),
-      cap: Keyword.get(opts, :cap, Polianka.Config.get(:worktree_spares_cap)),
-      poll_ms: Keyword.get(opts, :poll_ms, 30_000),
-      checkout_timeout: Keyword.get(opts, :git_timeout, Polianka.Config.get(:repo_checkout_ms)),
-      workers: Keyword.get(opts, :checkout_workers, 32),
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:repo, :pool_dir, :target, :cap, :poll_ms, :checkout_timeout, :workers, :sync_ms]
+    defstruct [
+      :repo, :main, :pool_dir, :target, :cap, :poll_ms, :checkout_timeout, :workers, :sync_ms,
       tip: nil,
       ready?: false,
       # the trees of this repo (`git worktree list`, parsed), from boot, the 30 s poll and refresh_trees
@@ -62,8 +44,44 @@ defmodule Polianka.Worktrees.Repo do
       # answer into {:pending, handle} instead of letting the caller's call time out
       sync: %{},
       converted: %{},
-      sync_ms: Keyword.get(opts, :sync_ms, 5_000),
       seq: 0
+    ]
+  end
+
+  require Logger
+
+  alias Polianka.Worktrees.{Dirty, Git}
+
+  @done_keep 200
+
+  def start_link(opts) do
+    repo = Keyword.fetch!(opts, :repo)
+    GenServer.start_link(__MODULE__, opts, name: {:via, Registry, {Polianka.Worktrees.Registry, repo}})
+  end
+
+  # ---------------------------------------------------------------- init
+
+  @impl true
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
+
+  @impl true
+  def init(opts) do
+    repo = Keyword.fetch!(opts, :repo)
+    name = Path.basename(repo)
+
+    st = %State{
+      repo: repo,
+      main: Keyword.get(opts, :main),
+      pool_dir: Path.expand(Keyword.get(opts, :pool_dir, Path.join([Path.dirname(repo), ".polianka-spares", name]))),
+      target: Keyword.get(opts, :spares, Polianka.Config.get(:worktree_spares)),
+      cap: Keyword.get(opts, :cap, Polianka.Config.get(:worktree_spares_cap)),
+      poll_ms: Keyword.get(opts, :poll_ms, 30_000),
+      checkout_timeout: Keyword.get(opts, :git_timeout, Polianka.Config.get(:repo_checkout_ms)),
+      workers: Keyword.get(opts, :checkout_workers, 32),
+      sync_ms: Keyword.get(opts, :sync_ms, 5_000)
     }
 
     {:ok, st, {:continue, :boot}}
