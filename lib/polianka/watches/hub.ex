@@ -594,11 +594,11 @@ defmodule Polianka.Watches.Hub do
 
   defp send_wake(st, owner, items, tries) do
     {items, text, details, steer} = Wake.compose(items, &Core.wake_order/1)
-    f = if Map.get(st.cfg, :topic) && Polianka.Flags.on?(st.cfg.topic, :command_log), do: &via_log/4, else: &send_task(&1, &2, &3, tries, &4)
+    f = if Map.get(st.cfg, :topic), do: &via_log/4, else: &send_task(&1, &2, &3, tries, &4)
     f.(st, owner, items, {text, details, steer})
   end
 
-  # flag :command_log on: the batch is one command in the topic's queue; its result comes back as {:cmd_result, ...}
+  # the batch is one command in the topic's queue; its result comes back as {:cmd_result, ...}
   defp via_log(st, owner, items, parts) do
     {cmd, item} = Wake.build(st.cfg, owner, items, parts, self())
 
@@ -608,7 +608,7 @@ defmodule Polianka.Watches.Hub do
     end
   end
 
-  # flag :command_log: the queue's final answer for a wake command (delivered, or dead/expired and held for resume)
+  # the queue's final answer for a wake command (delivered, or dead/expired and held for resume)
   defp cmd_done(st, id, ok) do
     {wk, wakes} = Map.pop(st.wakes, id)
     st = %{st | wakes: wakes}

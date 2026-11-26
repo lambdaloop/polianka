@@ -15,8 +15,6 @@ defmodule Polianka.Watches.HubWakeLogTest do
     opts = [path: Path.join(dir, "core.db"), name: store, segment_ms: :off, disk_ms: :off, backup_hour: :off]
     start_supervised!({Polianka.EventStore, opts})
     topic = "wk-#{System.unique_integer([:positive])}"
-    :ok = Polianka.Flags.set(:command_log, topic, true, store)
-    on_exit(fn -> Polianka.Flags.set(:command_log, topic, false, store) end)
     {:ok, topic: topic}
   end
 
@@ -34,7 +32,7 @@ defmodule Polianka.Watches.HubWakeLogTest do
     Watches.register(hub, spec, %{owner: "s1", node: "s1"})
   end
 
-  test "flag on: a flushed batch goes out as one command and is marked delivered", %{topic: t} do
+  test "a flushed batch goes out as one command and is marked delivered", %{topic: t} do
     me = self()
     hub = start(t, fn o, text, d, m -> send(me, {:wake, o, text, d, m}); :delivered end)
     {:ok, _, _} = reg(hub)
@@ -44,7 +42,7 @@ defmodule Polianka.Watches.HubWakeLogTest do
     refute_receive {:wake, _, _, _, _}, 300
   end
 
-  test "flag on: a transient failure is retried by the queue, not by the hub", %{topic: t} do
+  test "a transient failure is retried by the queue, not by the hub", %{topic: t} do
     me = self()
     {:ok, n} = Agent.start_link(fn -> 0 end)
     wake = fn o, _, _, _ ->

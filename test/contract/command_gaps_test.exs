@@ -82,7 +82,6 @@ defmodule Polianka.Contract.CommandGapsTest do
 
   test "G4 a native command still in flight when the topic server restarts is sent again" do
     %{topic: t, manager: m} = create("g4 #{System.unique_integer([:positive])}")
-    :ok = Polianka.Flags.set(:command_log, t, true, :gaps_topic_store)
     {:ok, c} = Topic.command(t, msg_cmd(m, "once more"))
     assert_receive {:native, _task, "edge-a", _, _}
     # the core restarts: the topic server and its command queue both go

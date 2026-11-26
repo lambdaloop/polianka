@@ -1,6 +1,6 @@
 defmodule Polianka.Commands.Queue do
   @moduledoc """
-  The per-topic dispatch queue of the command log (step 06, flag `:command_log`), one supervised process per
+  The per-topic dispatch queue of the command log (step 06), one supervised process per
   topic under `Polianka.Commands.QueueSup`.
 
   `submit/2` takes `%{id, cmd, frame, send, reply_to}`: `send` is a 0-arity fun making one attempt (`{:ok, reply}` or

@@ -1,7 +1,7 @@
 defmodule Polianka.Watches.Wake do
   @moduledoc """
   Pure parts of a watch wake (step 09): batch merge and cap, flush timing, the wake text, and the command that
-  carries a flushed batch into the command log (flag `:command_log`).
+  carries a flushed batch into the command log.
   """
   @max_batch 50
   @max_batch_age 5

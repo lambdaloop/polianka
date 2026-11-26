@@ -321,7 +321,15 @@ defmodule Polianka.Root.Server do
   @impl true
   def handle_cast({:turn_started, sid}, st), do: {:noreply, do_turn_started(sid, st)}
 
-  def handle_cast({:cmd_result, nil, frame}, st), do: {:noreply, st |> finish_cmd(MgrCmd.result(st.tasks, frame))}
+  def handle_cast({:cmd_result, nil, frame}, st), do: {:noreply, st |> resumed_task(frame) |> then(&finish_cmd(&1, MgrCmd.result(&1.tasks, frame)))}
+
+  # a batch handed to the queue again after a restart has no task of this incarnation: adopt it while it is still open
+  defp resumed_task(st, frame) do
+    id = MgrCmd.batch_id(frame)
+    open? = Enum.any?(st.q.inflight, &(&1["id"] == id and !&1["accepted"]))
+    known? = Enum.any?(st.tasks, fn {_, {_, w}} -> w == {:batch, id} end)
+    if id && open? && !known?, do: %{st | tasks: Map.put(st.tasks, make_ref(), {nil, {:batch, id}})}, else: st
+  end
 
   defp finish_cmd(st, {ref, res}), do: done(st, ref, res)
   defp finish_cmd(st, nil), do: st
@@ -348,9 +356,6 @@ defmodule Polianka.Root.Server do
   def handle_info(:sweep, st) do
     follow_events(st)
     st = st |> schedule_sweep() |> subscribe()
-    t = now(st)
-    {stale, _keep} = Enum.split_with(st.q.inflight, &(t - (Polianka.Root.Text.parse_iso_ms(&1["sent_at"]) || 0) > st.q.redeliver_ms and not in_task?(st, &1["id"]) and not &1["accepted"] and not MgrCmd.enabled?(st.topic)))
-    st = Enum.reduce(stale, st, &unsend(&2, &1["id"]))
     st = overdue(st)
     st = proposal_sweep(st)
     st = stale_tick(st)
@@ -601,8 +606,6 @@ defmodule Polianka.Root.Server do
   end
 
   defp subscribe(st), do: st
-
-  defp in_task?(st, id), do: Enum.any?(st.tasks, fn {_, {_, w}} -> w == {:batch, id} end)
 
   defp arm(st) do
     if st.flush_t, do: Process.cancel_timer(st.flush_t)
