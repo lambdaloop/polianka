@@ -52,7 +52,22 @@ defmodule Polianka.Topic.TablesTest do
     {a, _} = Enum.reduce(events, {Projection.new(), nil}, fn ev, {p, _} -> Changes.apply_with_changes(p, ev) end)
     b = Enum.reduce(events, Projection.new(), &Projection.apply(&2, &1))
     refute Map.has_key?(a.aux, :__changes)
-    assert a == b
+    assert Projection.dump(a) == Projection.dump(b)
+  end
+
+  test "incremental finalize equals the full finalize after every event" do
+    events = Parity.events(:small) |> numbered(Parity.topic_a())
+
+    Enum.reduce(events, Projection.new(), fn ev, p ->
+      {p, _} = Changes.apply_with_changes(p, ev)
+      full = Projection.finalize(p)
+
+      for t <- ~w(sessions topics topic_ingest) do
+        assert Projection.Db.all(p, t) |> Enum.sort() == Projection.Db.all(full, t) |> Enum.sort(), "#{t} after #{ev["type"]}"
+      end
+
+      p
+    end)
   end
 
   test "rows come back in primary key order, rows by key, slim sessions, deletes", %{topic: topic} do
