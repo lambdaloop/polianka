@@ -4,7 +4,7 @@ defmodule Polianka.EventStore.Compact do
   only when all three hold:
 
     1. it is exported: its rowid is within `meta.segment_last_rowid` and covered by segment files,
-    2. its seq is below the topic's checkpoint seq,
+    2. its seq is below the topic's checkpoint seq (the newer of the legacy key and the `ckpt2:` key),
     3. a newer row of the same (topic, node, type) exists.
 
   `plan/3` finds candidates on a read connection. `delete/2` runs in the writer and re-checks all three
@@ -19,7 +19,7 @@ defmodule Polianka.EventStore.Compact do
     """
     #{t}.type IN (#{Enum.map_join(Supersedes.types(), ",", &"'#{&1}'")})
     AND #{t}.rowid <= (SELECT CAST(v AS INTEGER) FROM meta WHERE k = 'segment_last_rowid')
-    AND #{t}.seq < (SELECT c.seq FROM checkpoints c WHERE c.topic = #{t}.topic)
+    AND #{t}.seq < (SELECT MAX(c.seq) FROM checkpoints c WHERE c.topic IN (#{t}.topic, 'ckpt2:' || #{t}.topic))
     AND EXISTS (SELECT 1 FROM events n WHERE n.topic = #{t}.topic AND n.node IS #{t}.node
                 AND n.type = #{t}.type AND n.rowid > #{t}.rowid)
     """

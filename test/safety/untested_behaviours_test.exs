@@ -6,7 +6,7 @@ defmodule Polianka.Safety.UntestedBehavioursTest do
   alias Polianka.Actions.Defaults
   alias Polianka.EventStore.Disk
   alias Polianka.Tools.Defs
-  alias Polianka.Topic.Server, as: TopicServer
+  alias Polianka.Topic.Tables
   alias PoliankaWeb.Read.Jobs, as: RJobs
 
   @now 1_800_000_000
@@ -31,17 +31,12 @@ defmodule Polianka.Safety.UntestedBehavioursTest do
     assert html =~ "d-quiet"
   end
 
-  test "row 12: the topic read cache is created lazily and only once per process" do
-    me = self()
-
-    spawn_link(fn ->
-      a = TopicServer.cache_init("t_row12")
-      b = TopicServer.cache_init("t_row12")
-      send(me, {:tabs, a, b, :ets.info(a, :type)})
-    end)
-
-    assert_receive {:tabs, a, b, :set}
-    assert a == b
+  test "row 12: the topic table is created once per topic and reused" do
+    topic = "t_row12_#{System.unique_integer([:positive])}"
+    a = Tables.ensure(topic)
+    assert a == Tables.ensure(topic)
+    assert :ets.info(a, :type) == :ordered_set
+    Tables.drop(topic)
   end
 
   test "row 13: Actions default callbacks that reach Broker.Glue are external captures" do
