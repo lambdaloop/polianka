@@ -84,24 +84,31 @@ defmodule PoliankaWeb.Components.Jobs do
         <li :for={x <- @calm.running}><.job_row job={x} nid={@nid} now={@now} /></li>
       </ul>
       <p :if={@calm.running == []} class="jp-none">Nothing running.</p>
-      <details :if={@calm.idle != []} class="jp-fold jp-idle" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
-        <summary>{length(@calm.idle)} idle {if length(@calm.idle) == 1, do: "worker", else: "workers"} · waiting for a message</summary>
-        <ul class="jp-list">
-          <li :for={x <- @calm.idle}><.job_row job={x} nid={@nid} now={@now} /></li>
-        </ul>
-      </details>
-      <details :if={@calm.finished != []} class="jp-fold" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
-        <summary>{@fold}</summary>
-        <ul class="jp-list">
-          <li :for={x <- @calm.finished}><.job_row job={x} nid={@nid} now={@now} /></li>
-        </ul>
-      </details>
+      <.fold :if={@calm.idle != []} class="jp-idle" jobs={@calm.idle} nid={@nid} now={@now}>{length(@calm.idle)} idle {if length(@calm.idle) == 1, do: "worker", else: "workers"} · waiting for a message</.fold>
+      <.fold :if={@calm.finished != []} jobs={@calm.finished} nid={@nid} now={@now}>{@fold}</.fold>
       <p :if={@jobs.older_jobs > 0} class="jp-hint"><a href={"/t/#{@tid}/watches"}>All watches</a></p>
       <p :if={@calm.running != [] or @calm.idle != [] or @calm.finished != []} class="jp-hint">Tap a job for its live output.</p>
       <form method="dialog" class="jp-actions">
         <button type="submit" class="btn" phx-click={@on_close} data-jobs-close>Close</button>
       </form>
     </dialog>
+    """
+  end
+
+  attr :jobs, :list, required: true
+  attr :nid, :string, required: true
+  attr :now, :integer, required: true
+  attr :class, :string, default: nil
+  slot :inner_block, required: true
+
+  defp fold(assigns) do
+    ~H"""
+    <details class={["jp-fold", @class]} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
+      <summary>{render_slot(@inner_block)}</summary>
+      <ul class="jp-list">
+        <li :for={x <- @jobs}><.job_row job={x} nid={@nid} now={@now} /></li>
+      </ul>
+    </details>
     """
   end
 

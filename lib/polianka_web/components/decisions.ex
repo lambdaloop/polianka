@@ -35,31 +35,36 @@ defmodule PoliankaWeb.Components.Decisions do
       <div class="dec-pop" role="dialog" aria-label="Open decisions">
         <div class="dec-head tiny muted">{@n} open · oldest first</div>
         <ol class="dec-list">
-          <li :for={a <- @items} class="dec-item" id={"dec-#{g(a, :id)}"}>
-            <div class="dec-meta tiny muted">
-              <span :if={from(a, @names, @nid)} class="dec-from">{from(a, @names, @nid)}</span>
-              <span class="dec-age">{age(a)}</span>
-              <a class="dec-jump" href={"#cask-#{g(a, :id)}"} title="Jump to the card in the chat">Jump ↓</a>
-            </div>
-            <PoliankaWeb.SessionLive.Components.ask_card a={a} tid={@tid} dom="dask" />
-          </li>
+          <.dec_item :for={a <- @items} a={a} names={@names} nid={@nid} tid={@tid} />
         </ol>
         <details :if={@nq > 0} class="dec-quiet muted" id="dec-quiet">
           <summary class="tiny">Open questions · {@nq}</summary>
           <div class="tiny muted dec-hint">not urgent — the session keeps going meanwhile</div>
           <ol class="dec-list">
-            <li :for={a <- @quiet} class="dec-item dec-fyi" id={"dec-#{g(a, :id)}"}>
-              <div class="dec-meta tiny muted">
-                <span :if={from(a, @names, @nid)} class="dec-from">{from(a, @names, @nid)}</span>
-                <span class="dec-age">{age(a)}</span>
-                <a class="dec-jump" href={"#cask-#{g(a, :id)}"} title="Jump to the card in the chat">Jump ↓</a>
-              </div>
-              <PoliankaWeb.SessionLive.Components.ask_card a={a} tid={@tid} dom="dask" />
-            </li>
+            <.dec_item :for={a <- @quiet} a={a} names={@names} nid={@nid} tid={@tid} class="dec-fyi" />
           </ol>
         </details>
       </div>
     </details>
+    """
+  end
+
+  attr :a, :map, required: true
+  attr :names, :map, default: %{}
+  attr :nid, :string, default: nil
+  attr :tid, :any, default: nil
+  attr :class, :string, default: nil
+
+  defp dec_item(assigns) do
+    ~H"""
+    <li class={["dec-item", @class]} id={"dec-#{g(@a, :id)}"}>
+      <div class="dec-meta tiny muted">
+        <span :if={from(@a, @names, @nid)} class="dec-from">{from(@a, @names, @nid)}</span>
+        <span class="dec-age">{age(@a)}</span>
+        <a class="dec-jump" href={"#cask-#{g(@a, :id)}"} title="Jump to the card in the chat">Jump ↓</a>
+      </div>
+      <PoliankaWeb.SessionLive.Components.ask_card a={@a} tid={@tid} dom="dask" />
+    </li>
     """
   end
 

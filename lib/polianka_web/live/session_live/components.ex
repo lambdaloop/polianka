@@ -15,30 +15,12 @@ defmodule PoliankaWeb.SessionLive.Components do
   attr :nid, :any, default: nil, doc: "this session's id: hub tool rows open their card popup"
 
   def entry(assigns) do
-    e = assigns.e
-    body = g(e, :body) || %{}
-    kind = to_string(g(e, :kind))
-    text = to_string(g(body, :text) || g(e, :text) || "")
-    tool = g(body, :tool) || g(e, :tool) || %{}
-    ct = g(body, :custom_type) || g(e, :custom_type)
-
-    assigns =
-      assign(assigns,
-        kind: kind,
-        text: text,
-        tool: tool,
-        ct: ct,
-        body: body,
-        ts: g(body, :ts) || g(e, :ts),
-        res: g(e, :_res),
-        nv: if(kind in ["custom", "system", "compaction"] and ct != "polianka.report", do: Notes.view(kind, ct, text) |> with_ref(g(body, :ref))),
-        hs: if(kind == "user", do: Notes.user_split(text, body, g(e, :entry_id) || g(e, :id)))
-      )
+    assigns = entry_assigns(assigns)
 
     ~H"""
     <%= cond do %>
       <% @kind == "pend" -> %>
-        <div class={["entry user pend", "pend-#{g(@e, :state)}"]} id={@id} data-idem={g(@e, :idem)}><div class="bubble"><div class="who tiny">Lili<time class="muted pend-state"> · {Polianka.Bubble.label(g(@e, :state) || :sending, g(@e, :mode))}</time></div>{Md.html(@text)}<span :if={Polianka.Bubble.resend?(g(@e, :state))} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
+        <.pend_bubble e={@e} id={@id} text={@text} />
       <% @kind == "card" -> %>
         <.chat_card id={@id} c={@e} />
       <% @kind == "user" and elem(@hs, 0) == [] -> %>
@@ -56,16 +38,11 @@ defmodule PoliankaWeb.SessionLive.Components do
           <pre class="tfull">{@text}</pre>
         </details>
       <% @kind == "tool_call" -> %>
-        <.tool_row :if={!g(@e, :_job)} id={@id} ts={@ts} tool={@tool} text={@text} res={@res} pop={tool_pop(@nid, @e, @tool)} />
-        <div :if={j = g(@e, :_job)} id={@id} style="display:contents"><.tool_row id={"#{@id}-t"} ts={@ts} tool={@tool} text={@text} res={@res} pop={tool_pop(@nid, @e, @tool)} /><div class="entry xcard status mnr st-working"><PoliankaWeb.Sidebar.icon name="job" class="icon xc-ic j-working" /><span>Job <a href={"/watches/#{j.id}"}>{j.name}</a> started</span><time class="tiny muted">{job_ago(j.at)}</time></div></div>
+        <.tool_call e={@e} id={@id} ts={@ts} tool={@tool} text={@text} res={@res} nid={@nid} />
       <% @kind == "tool_result" and g(@e, :_folded) -> %>
         <span hidden class="entry folded" id={@id} data-call={g(@tool, :call_id)}></span>
       <% @kind == "tool_result" -> %>
-        <details class={"entry tool #{if g(@tool, :is_error), do: "err", else: "ok"}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} data-fold phx-hook="Fold" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
-          <summary><span class="ticon" aria-hidden="true">{if g(@tool, :is_error), do: "✕", else: "✓"}</span><span class="tname">{g(@tool, :name) || "tool"}</span><span class="targs"></span></summary>
-          <.imgs list={g(@body, :images)} />
-          <.tres :if={@text != ""} out={@text} />
-        </details>
+        <.tool_result_row tool={@tool} id={@id} ts={@ts} body={@body} text={@text} />
       <% @kind == "model_change" -> %>
         <div class="entry divider mnr" id={@id} data-ts={@ts}>model → {@text}</div>
       <% @kind == "custom" and @ct == "polianka.report" -> %>
@@ -76,6 +53,53 @@ defmodule PoliankaWeb.SessionLive.Components do
         <div class="entry divider" id={@id} data-ts={@ts}>{String.slice(@text, 0, 300)}</div>
     <% end %>
     """
+  end
+
+  attr :e, :any, default: nil
+  attr :id, :any, default: nil
+  attr :text, :any, default: nil
+
+  defp pend_bubble(assigns) do
+    ~H"""
+    <div class={["entry user pend", "pend-#{g(@e, :state)}"]} id={@id} data-idem={g(@e, :idem)}><div class="bubble"><div class="who tiny">Lili<time class="muted pend-state"> · {Polianka.Bubble.label(g(@e, :state) || :sending, g(@e, :mode))}</time></div>{Md.html(@text)}<span :if={Polianka.Bubble.resend?(g(@e, :state))} class="pend-acts"><button type="button" class="btn small" phx-click="resend" phx-value-idem={g(@e, :idem)}>Resend</button><button type="button" class="btn ghost small" phx-click="discard_pending" phx-value-idem={g(@e, :idem)}>Discard</button></span></div></div>
+    """
+  end
+
+  attr :tool, :any, default: nil
+  attr :id, :any, default: nil
+  attr :ts, :any, default: nil
+  attr :body, :any, default: nil
+  attr :text, :any, default: nil
+
+  defp tool_result_row(assigns) do
+    ~H"""
+    <details class={"entry tool #{if g(@tool, :is_error), do: "err", else: "ok"}"} id={@id} data-ts={@ts} data-call={g(@tool, :call_id)} data-fold phx-hook="Fold" phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
+      <summary><span class="ticon" aria-hidden="true">{if g(@tool, :is_error), do: "✕", else: "✓"}</span><span class="tname">{g(@tool, :name) || "tool"}</span><span class="targs"></span></summary>
+      <.imgs list={g(@body, :images)} />
+      <.tres :if={@text != ""} out={@text} />
+    </details>
+    """
+  end
+
+  defp entry_assigns(assigns) do
+    e = assigns.e
+    body = g(e, :body) || %{}
+    kind = to_string(g(e, :kind))
+    text = to_string(g(body, :text) || g(e, :text) || "")
+    tool = g(body, :tool) || g(e, :tool) || %{}
+    ct = g(body, :custom_type) || g(e, :custom_type)
+
+    assign(assigns,
+      kind: kind,
+      text: text,
+      tool: tool,
+      ct: ct,
+      body: body,
+      ts: g(body, :ts) || g(e, :ts),
+      res: g(e, :_res),
+      nv: if(kind in ["custom", "system", "compaction"] and ct != "polianka.report", do: Notes.view(kind, ct, text) |> with_ref(g(body, :ref))),
+      hs: if(kind == "user", do: Notes.user_split(text, body, g(e, :entry_id) || g(e, :id)))
+    )
   end
 
   # TS render.ago / util.age_str: 42s, 7m, 3h07m, 2d + " ago".
@@ -182,19 +206,42 @@ defmodule PoliankaWeb.SessionLive.Components do
             "ok" -> "✓"
             _ -> "›"
           end}</span><span :if={!@pop} class="tname">{@name}</span><span :if={!@pop} class="targs">{@key}</span><span :if={@pop} class="tpop" data-pop={@pop} title="Open the card"><span class="tname">{@name}</span><span class="targs">{@key}</span><span class="tpop-ic" aria-hidden="true">↗</span></span><span :if={@outc} class={"tout#{if String.starts_with?(@outc, "✕"), do: " terr"}"} title={@outc}>→ {@outc}</span><span :if={!@res} class="tlive" id={"#{@id}-live"} phx-hook="ToolElapsed" data-since={@ts} phx-update="ignore"></span><span class="sr-only">{if @res, do: "done", else: "running"}</span><span :if={g(@tool, :unconfirmed)} class="tunconf muted" title="not yet confirmed as stored">unconfirmed</span></summary>
-      <div :if={@argv} class="targv">
-        <%= case @argv do %>
-          <% {:md, t} -> %><div class="tmsg md" data-tc-md>{Md.html(t)}</div><pre class="tcall" data-tc-src hidden>{t}</pre><div class="tcfoot"><button type="button" class="tcbtn" data-tc-raw aria-pressed="false">Raw</button></div>
-          <% {:code, t} -> %><pre class="tcall">{t}</pre>
-          <% {:compress, kv, sums} -> %>
-            <div :if={kv != []} class="tdet tkv"><span :for={{k, v} <- kv} class="tkvi"><span class="tdk">{k}</span>{v} </span></div>
-            <div :for={{label, t} <- sums} class="tmsg md tsum"><div :if={label} class="tdk">{label}</div>{Md.html(t)}</div>
-          <% {:json, t} -> %><pre class="tcall tjson">{t}</pre>
-        <% end %>
-      </div>
+      <.argv_view :if={@argv} argv={@argv} />
       <.imgs list={@rimgs} />
       <.tres :if={@out && @out != ""} out={@out} />
     </details>
+    """
+  end
+
+  attr :e, :any, required: true
+  attr :id, :any, required: true
+  attr :ts, :any, default: nil
+  attr :tool, :any, required: true
+  attr :text, :any, default: nil
+  attr :res, :any, default: nil
+  attr :nid, :any, default: nil
+
+  defp tool_call(assigns) do
+    ~H"""
+    <.tool_row :if={!g(@e, :_job)} id={@id} ts={@ts} tool={@tool} text={@text} res={@res} pop={tool_pop(@nid, @e, @tool)} />
+    <div :if={j = g(@e, :_job)} id={@id} style="display:contents"><.tool_row id={"#{@id}-t"} ts={@ts} tool={@tool} text={@text} res={@res} pop={tool_pop(@nid, @e, @tool)} /><div class="entry xcard status mnr st-working"><PoliankaWeb.Sidebar.icon name="job" class="icon xc-ic j-working" /><span>Job <a href={"/watches/#{j.id}"}>{j.name}</a> started</span><time class="tiny muted">{job_ago(j.at)}</time></div></div>
+    """
+  end
+
+  attr :argv, :any, required: true
+
+  defp argv_view(assigns) do
+    ~H"""
+    <div class="targv">
+      <%= case @argv do %>
+        <% {:md, t} -> %><div class="tmsg md" data-tc-md>{Md.html(t)}</div><pre class="tcall" data-tc-src hidden>{t}</pre><div class="tcfoot"><button type="button" class="tcbtn" data-tc-raw aria-pressed="false">Raw</button></div>
+        <% {:code, t} -> %><pre class="tcall">{t}</pre>
+        <% {:compress, kv, sums} -> %>
+          <div :if={kv != []} class="tdet tkv"><span :for={{k, v} <- kv} class="tkvi"><span class="tdk">{k}</span>{v} </span></div>
+          <div :for={{label, t} <- sums} class="tmsg md tsum"><div :if={label} class="tdk">{label}</div>{Md.html(t)}</div>
+        <% {:json, t} -> %><pre class="tcall tjson">{t}</pre>
+      <% end %>
+    </div>
     """
   end
 
@@ -322,6 +369,82 @@ defmodule PoliankaWeb.SessionLive.Components do
   attr :dom, :string, default: "ask", doc: "dom id prefix (inline chat copies use \"cask\" so they don't clash with the rail)"
 
   def ask_card(assigns) do
+    assigns = ask_assigns(assigns)
+
+    ~H"""
+    <div class={"card ask pcx ask-#{@kind} #{if @status != "open", do: @status}"} id={"#{@dom}-#{@id}"} data-pc={"ask:#{@id}"} data-node={@node}
+      data-pop={@pop} tabindex={@pop && "0"} title={@pop && "Open the full card"}>
+      <div class="meta pc-head">
+        <span class="ask-kicker">{@kicker}</span>
+        <span :if={@from} class="ask-from tiny muted">· {@from}</span>
+        <span class="pc-take">{@take}</span>
+      </div>
+      <div class="pc-body">
+        <div class="take ask-take">{@take}</div>
+        <p :if={@q && @q != @take} class="ask-q">{@q}</p>
+        <.ask_qset :if={@status == "open" and @qset != []} dom={@dom} id={@id} node={@node} atid={@atid} qset={@qset} partial={@partial} />
+        <div :if={@status == "open" and @qset == []} class="opts row">
+          <button :for={o <- @opts} type="button" class="btn" phx-click="answer" phx-value-ask={@id}
+            phx-value-answer={opt_id(o)} phx-value-node={@node} phx-value-topic={@atid} title={g(o, :consequence)}>{opt_label(o)}</button>
+          <.live_component :if={@edit} module={PoliankaWeb.Controls.AccessEditor} id={"#{@dom}-acc-#{@id}"} ask={@a} />
+        </div>
+        <div :if={@status == "open" and @gopts != []} class="ask-always" data-ask-always>
+          <span class="aa-k">Always allow</span>
+          <span class="aa-btns"><button :for={o <- @gopts} type="button" class="btn sm ghost" phx-click="answer" phx-value-ask={@id}
+            phx-value-answer={opt_id(o)} phx-value-node={@node} phx-value-topic={@atid} title={g(o, :consequence)}>{opt_label(o)}</button></span>
+          <span :if={@allows} class="aa-allows small muted" title="what this allows">{@allows}</span>
+        </div>
+        <div :if={@status == "open" and @grant_ref} class="small muted">grant {@grant_ref} did not cover this.</div>
+        <.ask_free :if={@status == "open" and @qset == []} id={@id} node={@node} atid={@atid} />
+      </div>
+    </div>
+    """
+  end
+
+  attr :dom, :string, required: true
+  attr :id, :string, required: true
+  attr :node, :any, default: nil
+  attr :atid, :any, default: nil
+  attr :qset, :list, required: true
+  attr :partial, :boolean, default: false
+
+  defp ask_qset(assigns) do
+    ~H"""
+    <form phx-submit="answer" class="ask-qset" id={"#{@dom}-qs-#{@id}"}>
+      <input type="hidden" name="ask" value={@id} />
+      <input :if={@node} type="hidden" name="node" value={@node} />
+      <input :if={@atid} type="hidden" name="topic" value={@atid} />
+      <fieldset :for={{qq, i} <- Enum.with_index(@qset)} class="ask-qs-q">
+        <legend class="ask-q">{g(qq, :question) || g(qq, :q) || g(qq, :id)}<span :if={@partial and g(qq, :skip) not in [false, 0]} class="tiny muted"> (optional)</span></legend>
+        <label :for={o <- qopts(qq)} class="ask-qs-opt" title={g(o, :consequence)}>
+          <input :if={g(qq, :multi) in [true, 1]} type="checkbox" name={"answers[#{g(qq, :id) || i}][options][]"} value={opt_id(o)} />
+          <input :if={g(qq, :multi) not in [true, 1]} type="radio" name={"answers[#{g(qq, :id) || i}][option]"} value={opt_id(o)} />
+          {opt_label(o)}
+        </label>
+        <input :if={g(qq, :allow_free_text) not in [false, 0]} type="text" name={"answers[#{g(qq, :id) || i}][text]"} placeholder={if qopts(qq) == [], do: "Your answer…", else: "Or in your own words…"} autocomplete="off" />
+      </fieldset>
+      <button class="btn primary">Answer</button>
+    </form>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :node, :any, default: nil
+  attr :atid, :any, default: nil
+
+  defp ask_free(assigns) do
+    ~H"""
+    <form phx-submit="answer" class="ask-free row">
+      <input type="hidden" name="ask" value={@id} />
+      <input :if={@node} type="hidden" name="node" value={@node} />
+      <input :if={@atid} type="hidden" name="topic" value={@atid} />
+      <input type="text" name="answer" placeholder="Answer in your own words…" autocomplete="off" />
+      <button class="btn primary">Answer</button>
+    </form>
+    """
+  end
+
+  defp ask_assigns(assigns) do
     a = assigns.a
     qs = g(a, :questions) || []
     qs = if is_binary(qs), do: (case JSON.decode(qs) do {:ok, l} when is_list(l) -> l; _ -> [] end), else: qs
@@ -342,61 +465,12 @@ defmodule PoliankaWeb.SessionLive.Components do
     node = g(a, :node) || g(a, :session)
     tid = assigns.tid || g(a, :topic)
 
-    assigns =
-      assign(assigns, id: to_string(g(a, :id)), take: g(a, :takeaway), q: q, qset: qset, partial: g(a, :allow_partial) in [true, 1], opts: opts, gopts: gopts,
-        allows: g(g(a, :gate) || %{}, :allows), grant_ref: g(a, :grant_ref), status: status, kind: kind,
-        kicker: PoliankaWeb.Read.Timeline.kicker(kind, status == "open"), node: node && to_string(node), atid: tid && to_string(tid), edit: edit?,
-        # Start / access-request card: click opens the full popup (PoliankaWeb.StartCardController)
-        pop: pop_url(a, access?, node, tid))
-
-    ~H"""
-    <div class={"card ask pcx ask-#{@kind} #{if @status != "open", do: @status}"} id={"#{@dom}-#{@id}"} data-pc={"ask:#{@id}"} data-node={@node}
-      data-pop={@pop} tabindex={@pop && "0"} title={@pop && "Open the full card"}>
-      <div class="meta pc-head">
-        <span class="ask-kicker">{@kicker}</span>
-        <span :if={@from} class="ask-from tiny muted">· {@from}</span>
-        <span class="pc-take">{@take}</span>
-      </div>
-      <div class="pc-body">
-        <div class="take ask-take">{@take}</div>
-        <p :if={@q && @q != @take} class="ask-q">{@q}</p>
-        <form :if={@status == "open" and @qset != []} phx-submit="answer" class="ask-qset" id={"#{@dom}-qs-#{@id}"}>
-          <input type="hidden" name="ask" value={@id} />
-          <input :if={@node} type="hidden" name="node" value={@node} />
-          <input :if={@atid} type="hidden" name="topic" value={@atid} />
-          <fieldset :for={{qq, i} <- Enum.with_index(@qset)} class="ask-qs-q">
-            <legend class="ask-q">{g(qq, :question) || g(qq, :q) || g(qq, :id)}<span :if={@partial and g(qq, :skip) not in [false, 0]} class="tiny muted"> (optional)</span></legend>
-            <label :for={o <- qopts(qq)} class="ask-qs-opt" title={g(o, :consequence)}>
-              <input :if={g(qq, :multi) in [true, 1]} type="checkbox" name={"answers[#{g(qq, :id) || i}][options][]"} value={opt_id(o)} />
-              <input :if={g(qq, :multi) not in [true, 1]} type="radio" name={"answers[#{g(qq, :id) || i}][option]"} value={opt_id(o)} />
-              {opt_label(o)}
-            </label>
-            <input :if={g(qq, :allow_free_text) not in [false, 0]} type="text" name={"answers[#{g(qq, :id) || i}][text]"} placeholder={if qopts(qq) == [], do: "Your answer…", else: "Or in your own words…"} autocomplete="off" />
-          </fieldset>
-          <button class="btn primary">Answer</button>
-        </form>
-        <div :if={@status == "open" and @qset == []} class="opts row">
-          <button :for={o <- @opts} type="button" class="btn" phx-click="answer" phx-value-ask={@id}
-            phx-value-answer={opt_id(o)} phx-value-node={@node} phx-value-topic={@atid} title={g(o, :consequence)}>{opt_label(o)}</button>
-          <.live_component :if={@edit} module={PoliankaWeb.Controls.AccessEditor} id={"#{@dom}-acc-#{@id}"} ask={@a} />
-        </div>
-        <div :if={@status == "open" and @gopts != []} class="ask-always" data-ask-always>
-          <span class="aa-k">Always allow</span>
-          <span class="aa-btns"><button :for={o <- @gopts} type="button" class="btn sm ghost" phx-click="answer" phx-value-ask={@id}
-            phx-value-answer={opt_id(o)} phx-value-node={@node} phx-value-topic={@atid} title={g(o, :consequence)}>{opt_label(o)}</button></span>
-          <span :if={@allows} class="aa-allows small muted" title="what this allows">{@allows}</span>
-        </div>
-        <div :if={@status == "open" and @grant_ref} class="small muted">grant {@grant_ref} did not cover this.</div>
-        <form :if={@status == "open" and @qset == []} phx-submit="answer" class="ask-free row">
-          <input type="hidden" name="ask" value={@id} />
-          <input :if={@node} type="hidden" name="node" value={@node} />
-          <input :if={@atid} type="hidden" name="topic" value={@atid} />
-          <input type="text" name="answer" placeholder="Answer in your own words…" autocomplete="off" />
-          <button class="btn primary">Answer</button>
-        </form>
-      </div>
-    </div>
-    """
+    assign(assigns, id: to_string(g(a, :id)), take: g(a, :takeaway), q: q, qset: qset, partial: g(a, :allow_partial) in [true, 1], opts: opts, gopts: gopts,
+      allows: g(g(a, :gate) || %{}, :allows), grant_ref: g(a, :grant_ref), status: status, kind: kind,
+      kicker: PoliankaWeb.Read.Timeline.kicker(kind, status == "open"), node: node && to_string(node), atid: tid && to_string(tid), edit: edit?,
+      # Start / access-request card: click opens the full popup (PoliankaWeb.StartCardController)
+      pop: pop_url(a, access?, node, tid)
+    )
   end
 
   defp qopts(q) do
@@ -634,26 +708,7 @@ defmodule PoliankaWeb.SessionLive.Components do
 
   @doc "The session's task, pinned at the top of its chat: a few lines collapsed, the full task text on tap."
   def task_card(assigns) do
-    t = assigns.t
-    n = assigns.node || %{}
-    f = fn k -> t[k] || g(n, String.to_atom(k)) end
-    dw = t["done_when"] |> List.wrap() |> Enum.map(&dw_text/1) |> Enum.reject(&(&1 == ""))
-
-    meta =
-      [f.("mode") || "session", f.("role"), PoliankaWeb.Components.StartCard.model_short(f.("model"))]
-      |> Enum.reject(&(&1 in [nil, ""]))
-      |> Enum.join(" · ")
-
-    assigns =
-      assign(assigns,
-        title: f.("title") || g(n, :name),
-        goal: goal_line(t["task"]),
-        meta: meta,
-        dw: dw,
-        dw_short: Enum.take(dw, 3),
-        dw_more: max(length(dw) - 3, 0),
-        acc: access_text(t["access"] || g(n, :access))
-      )
+    assigns = task_assigns(assigns)
 
     ~H"""
     <details class="tcard" id={"tcard-#{@nid}"} phx-mounted={Phoenix.LiveView.JS.ignore_attributes(["open"])}>
@@ -673,6 +728,28 @@ defmodule PoliankaWeb.SessionLive.Components do
       </div>
     </details>
     """
+  end
+
+  defp task_assigns(assigns) do
+    t = assigns.t
+    n = assigns.node || %{}
+    f = fn k -> t[k] || g(n, String.to_atom(k)) end
+    dw = t["done_when"] |> List.wrap() |> Enum.map(&dw_text/1) |> Enum.reject(&(&1 == ""))
+
+    meta =
+      [f.("mode") || "session", f.("role"), PoliankaWeb.Components.StartCard.model_short(f.("model"))]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.join(" · ")
+
+    assign(assigns,
+      title: f.("title") || g(n, :name),
+      goal: goal_line(t["task"]),
+      meta: meta,
+      dw: dw,
+      dw_short: Enum.take(dw, 3),
+      dw_more: max(length(dw) - 3, 0),
+      acc: access_text(t["access"] || g(n, :access))
+    )
   end
 
   defp dw_text([t | _]), do: to_string(t)

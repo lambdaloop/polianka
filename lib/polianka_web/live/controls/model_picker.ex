@@ -245,17 +245,17 @@ defmodule PoliankaWeb.Controls.ModelPicker do
     end
   end
 
+  # optimistic chip: while a switch is pending it shows what was picked (a refusal turns it back, with the reason)
+  defp shown(%{state: state} = a) when state in [:pending, :queued], do: {a.sel_model || get(a.node, :model), a.sel_thinking || get(a.node, :thinking)}
+  defp shown(a), do: {get(a.node, :model), get(a.node, :thinking)}
+
   @impl true
   def render(assigns) do
-    a = assigns
-    refs = Enum.map(a.models, &ref/1)
-    # optimistic chip: while a switch is pending it shows what was picked (a refusal turns it back, with the reason)
-    {model, thinking} =
-      if a.state in [:pending, :queued],
-        do: {a.sel_model || get(a.node, :model), a.sel_thinking || get(a.node, :thinking)},
-        else: {get(a.node, :model), get(a.node, :thinking)}
-    assigns = assign(assigns, form: Map.get(a, :form), thinks: @thinks, nid: get(a.node, :id), model: model,
-      thinking: thinking, cur_listed: a.cur in refs)
+    refs = Enum.map(assigns.models, &ref/1)
+    {model, thinking} = shown(assigns)
+
+    assigns =
+      assign(assigns, form: Map.get(assigns, :form), thinks: @thinks, nid: get(assigns.node, :id), model: model, thinking: thinking, cur_listed: assigns.cur in refs)
 
     ~H"""
     <%!-- keep the browser-owned `open` across patches (list load, select change), else the picker snaps shut --%>
@@ -269,10 +269,7 @@ defmodule PoliankaWeb.Controls.ModelPicker do
         <%!-- inside the composer <form> a nested <form> is dropped by the browser: there the fields join an
              outer `<form id={@form}>` (see form_shell/1) through the `form` attribute --%>
         <.mp_wrap :if={@loaded} form={@form} myself={@myself} id={"mpf-#{@id}"}>
-          <div class="mp-now small muted" id={"mnow-#{@nid}"}>
-            Now: <b>{model_short(@model)}<span :if={@thinking}> · {@thinking}</span></b>
-            <button type="button" class="btn sm" phx-click="refresh" phx-target={@myself} phx-disable-with="…" title="Ask jcode to re-discover every provider's models">↻ refresh list</button>
-          </div>
+          <.mp_now nid={@nid} model={@model} thinking={@thinking} myself={@myself} />
           <div class="mp-row">
             <select name="model" form={@form} data-mp-model aria-label="model">
               <optgroup :for={{prov, ms} <- groups(@models)} label={prov_label(prov)}>
@@ -285,14 +282,38 @@ defmodule PoliankaWeb.Controls.ModelPicker do
             </select>
             <button type="submit" form={@form} class="btn primary" phx-disable-with="Apply">Apply</button>
           </div>
-          <div id={"mstate-#{@nid}"} class={"mstate #{@state}"} aria-live="polite">
-            <span :if={@state in [:pending, :queued]} title="applying">◌</span>
-            <span :if={@state == :applied}>✓</span>
-            <span :if={@state == :failed} class="warn">failed: {@state_msg}</span>
-          </div>
+          <.mp_state nid={@nid} state={@state} state_msg={@state_msg} />
         </.mp_wrap>
       </div>
     </details>
+    """
+  end
+
+  attr :nid, :string, required: true
+  attr :model, :any, default: nil
+  attr :thinking, :any, default: nil
+  attr :myself, :any, required: true
+
+  defp mp_now(assigns) do
+    ~H"""
+    <div class="mp-now small muted" id={"mnow-#{@nid}"}>
+      Now: <b>{model_short(@model)}<span :if={@thinking}> · {@thinking}</span></b>
+      <button type="button" class="btn sm" phx-click="refresh" phx-target={@myself} phx-disable-with="…" title="Ask jcode to re-discover every provider's models">↻ refresh list</button>
+    </div>
+    """
+  end
+
+  attr :nid, :string, required: true
+  attr :state, :atom, default: nil
+  attr :state_msg, :any, default: nil
+
+  defp mp_state(assigns) do
+    ~H"""
+    <div id={"mstate-#{@nid}"} class={"mstate #{@state}"} aria-live="polite">
+      <span :if={@state in [:pending, :queued]} title="applying">◌</span>
+      <span :if={@state == :applied}>✓</span>
+      <span :if={@state == :failed} class="warn">failed: {@state_msg}</span>
+    </div>
     """
   end
 
