@@ -22,7 +22,7 @@ defmodule Polianka.Flags do
     # :payload_zstd on = EventStore stores payloads over 1 KB as zstd blobs, column enc = 'z' (step 22)
     payload_zstd: %{default: false, owner_step: "22", remove_by: ~D[2027-02-28]},
     status_dedupe: %{default: false, owner_step: "22", remove_by: ~D[2027-02-28]},
-    runtime_async_io: %{default: false, owner_step: "03", remove_by: ~D[2027-01-31]},
+    runtime_async_io: %{default: true, owner_step: "03", remove_by: ~D[2027-01-31]},
     # :tools_per_topic off = global ToolHandler; on = tools run inside the topic's Topic.Server
     tools_per_topic: %{default: false, owner_step: "05", remove_by: ~D[2027-01-31]},
     # :access_record on = sandbox and tool guard take their write list from the access record (parity-logged)
