@@ -451,7 +451,6 @@ defmodule Polianka.Edge.Runtime do
     # No status is published here: it could land after that connect and leave the row stuck at "starting"
     if s && attrs["status"] == "live", do: attached(st, s)
     if s && attrs["status"] == "failed", do: publish(st, s, "session.status", %{"status" => "errored", "status_detail" => attrs["error"]})
-    # H8: messages held while it was starting fail at once when the launch fails (await_launch)
     {:noreply, st}
   end
 
@@ -1501,33 +1500,9 @@ defmodule Polianka.Edge.Runtime do
     s0 = st1.sessions[sid(c)]
     rt = self()
     # the command waits in the session's queue (ordered with every later message) until the launch is over
-    deliver(st1, sid(c), fn -> await_launch(rt, st1, s0["id"], rn, cid, c["actor"]) end, on_fail: delivery_failed(st1, s0, c, cid))
+    send_live = fn s -> rpc(st1, s, rn, cid, c["actor"]) end
+    deliver(st1, sid(c), fn -> Polianka.Edge.LaunchWait.run(fn -> sessions(rt)[s0["id"]] end, send_live) end, on_fail: delivery_failed(st1, s0, c, cid))
     {ok(%{"session" => sid(c), "accepted" => true, "queued" => true}), human_control(input_events(st1, sid(c), r, c, cid, "starting"), sid(c), r, c)}
-  end
-
-  defp launch_row(rt, sid) do
-    sessions(rt)[sid]
-  catch
-    :exit, _ -> nil
-  end
-
-  # runs in the delivery queue, not in the runtime: a failed launch fails the message at once (H8: it shows
-  # not sent with Resend), a live session gets it
-  defp await_launch(rt, st, sid, rn, cid, actor, tries \\ 2400) do
-    case launch_row(rt, sid) do
-      %{"status" => "starting"} when tries > 0 ->
-        Process.sleep(50)
-        await_launch(rt, st, sid, rn, cid, actor, tries - 1)
-
-      %{"status" => "failed"} = s ->
-        {:error, {:launch_failed, s["error"]}}
-
-      %{} = s ->
-        rpc(st, s, rn, cid, actor)
-
-      nil ->
-        {:error, {:launch_failed, "session gone"}}
-    end
   end
 
   # TS children.ts:2694-2703: Lili's message to a hostless session whose host died (errored), that she
