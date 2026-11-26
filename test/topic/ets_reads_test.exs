@@ -208,4 +208,16 @@ defmodule Polianka.Topic.EtsReadsTest do
 
     for t <- Projection.tables(), do: assert({:ok, Projection.rows(st, t)} == Tables.rows(topic, t), "table #{t}")
   end
+
+  test "a supervised heir takes over from a standalone one instead of failing to start the core" do
+    stop_supervised!(Tables)
+    stop_supervised!(Heir)
+    standalone = Heir.ensure()
+    assert is_pid(standalone)
+
+    supervised = start_supervised!(Heir)
+    refute supervised == standalone
+    refute Process.alive?(standalone)
+    assert Heir.pid() == supervised
+  end
 end
