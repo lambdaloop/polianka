@@ -1,7 +1,7 @@
 defmodule Polianka.Edge.Commands do
   @moduledoc """
   Dispatch of an edge command (`apply_cmd`) to its family module (step 10). A family module owns the
-  ops it lists in `ops/0` and answers `run(op, cmd, state)` with `{reply, state}`.
+  ops it lists in `ops/0` and answers `apply(cmd, state)` (op in `cmd["op"]`) with `{reply, state}`.
   """
   alias Polianka.Edge.Commands.{Access, Asks, Autonomy, Docs, Lifecycle, Message, Model, Review}
 
@@ -20,7 +20,7 @@ defmodule Polianka.Edge.Commands do
   def run(op, c, st) do
     case family(op) do
       nil -> {Polianka.Edge.Runtime.Util.err("unknown op #{inspect(op)}"), st}
-      mod -> mod.run(op, c, st)
+      mod -> mod.apply(Map.put(c, "op", op), st)
     end
   end
 end

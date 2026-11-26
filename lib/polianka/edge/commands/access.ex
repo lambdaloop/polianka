@@ -77,13 +77,13 @@ defmodule Polianka.Edge.Commands.Access do
   @spec ops() :: [String.t()]
   def ops, do: ["set_access", "auto_add", "grant", "write_files", "topic_settings"]
 
-  @doc "Run `op` against the runtime state: `{reply, state}`."
-  @spec run(String.t(), map, map) :: {map, map}
-  def run("write_files", c, st), do: do_write_files("write_files", c, st)
-  def run("set_access", c, st), do: do_set_access("set_access", c, st)
-  def run("auto_add", c, st), do: do_auto_add("auto_add", c, st)
-  def run("grant", c, st), do: do_grant("grant", c, st)
-  def run("topic_settings", c, st), do: do_topic_settings("topic_settings", c, st)
+  @doc "Apply the command (its `op` is one of `ops/0`) to the runtime state: `{reply, state}`."
+  @spec apply(map, map) :: {map, map}
+  def apply(%{"op" => "write_files"} = c, st), do: do_write_files("write_files", c, st)
+  def apply(%{"op" => "set_access"} = c, st), do: do_set_access("set_access", c, st)
+  def apply(%{"op" => "auto_add"} = c, st), do: do_auto_add("auto_add", c, st)
+  def apply(%{"op" => "grant"} = c, st), do: do_grant("grant", c, st)
+  def apply(%{"op" => "topic_settings"} = c, st), do: do_topic_settings("topic_settings", c, st)
 
   # ---- access (TS accessrt.ts cmdSet): persist, rebuild the sandbox, restart at the next turn boundary
   defp do_set_access("set_access", c, st) do

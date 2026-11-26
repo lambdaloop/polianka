@@ -28,6 +28,15 @@ defmodule Polianka.Edge.CommandsRegistryTest do
     assert Commands.family("no_such_op") == nil
   end
 
+  test "a family answers apply(cmd, state) for every op it lists, and has no run/3" do
+    for {mod, ops} <- @fams do
+      Code.ensure_loaded!(mod)
+      assert function_exported?(mod, :apply, 2), "#{inspect(mod)}.apply/2"
+      refute function_exported?(mod, :run, 3), "#{inspect(mod)}.run/3 is gone"
+      for op <- ops, do: assert(Commands.family(op) == mod)
+    end
+  end
+
   test "an unknown op is refused and the state is unchanged" do
     assert {%{"accepted" => false, "error" => "unknown op" <> _}, :st} = Commands.run("no_such_op", %{}, :st)
   end

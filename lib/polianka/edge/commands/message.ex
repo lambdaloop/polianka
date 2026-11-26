@@ -33,9 +33,9 @@ defmodule Polianka.Edge.Commands.Message do
   @spec ops() :: [String.t()]
   def ops, do: ["rpc", "send"]
 
-  @doc "Run `op` against the runtime state: `{reply, state}`."
-  @spec run(String.t(), map, map) :: {map, map}
-  def run(op, c, st) when op in ["rpc", "send"], do: do_rpc(op, c, st)
+  @doc "Apply the command (its `op` is one of `ops/0`) to the runtime state: `{reply, state}`."
+  @spec apply(map, map) :: {map, map}
+  def apply(%{"op" => op} = c, st) when op in ["rpc", "send"], do: do_rpc(op, c, st)
 
   defp do_rpc(op, c, st) when op in ["rpc", "send"] do
     {r, cid} = Message.normalize(c, System.os_time(:millisecond))

@@ -73,10 +73,10 @@ defmodule Polianka.Edge.Commands.Asks do
   @spec ops() :: [String.t()]
   def ops, do: ["answer_ask", "broker_answer"]
 
-  @doc "Run `op` against the runtime state: `{reply, state}`."
-  @spec run(String.t(), map, map) :: {map, map}
-  def run("answer_ask", c, st), do: do_answer_ask("answer_ask", c, st)
-  def run("broker_answer", c, st), do: do_broker_answer("broker_answer", c, st)
+  @doc "Apply the command (its `op` is one of `ops/0`) to the runtime state: `{reply, state}`."
+  @spec apply(map, map) :: {map, map}
+  def apply(%{"op" => "answer_ask"} = c, st), do: do_answer_ask("answer_ask", c, st)
+  def apply(%{"op" => "broker_answer"} = c, st), do: do_broker_answer("broker_answer", c, st)
 
   defp do_answer_ask("answer_ask", c, st) do
     a = Asks.args(c)
