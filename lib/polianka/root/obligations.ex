@@ -71,35 +71,7 @@ defmodule Polianka.Root.Obligations do
     acts =
       Enum.flat_map(v[:actions_queued] || [], &r.("action", &1["session"], "lili", &1["id"], &1["queued_at"], "#{&1["summary"]} waits for #{&1["behind"]}"))
 
-    kids =
-      Enum.flat_map(v.children, fn %{"s" => s, "run" => run} ->
-        at = run["sentAt"] || %{}
-
-        sends =
-          Enum.flat_map(run["sentTo"] || [], fn tid ->
-            t = child(v, tid)
-
-            if t && (t["run"]["active"] || length(t["s"]["pending_inputs"] || []) > 0) do
-              since =
-                cond do
-                  at[tid] -> Text.iso(at[tid])
-                  run["startedAt"] -> Text.iso(run["startedAt"])
-                  true -> nil
-                end
-
-              r.("send", s["id"], tid, tid, since, "waits for #{t["s"]["name"]}'s reply")
-            else
-              []
-            end
-          end)
-
-        paused =
-          if s["status"] == "paused" and (s["interrupted"] || %{})["mid_turn"],
-            do: r.("paused", s["id"], "lili", s["id"], s["interrupted"]["since"], "paused mid-turn (#{s["status_reason"] || "paused"})"),
-            else: []
-
-        sends ++ paused
-      end)
+    kids = Enum.flat_map(v.children, &child_rows(v, r, &1))
 
     waits =
       for {sid, ws} <- pairs(st["waits"]), w <- ws, row <- r.("waiting_on", sid, w["target"], w["target"], w["since"], "waits for #{name(v, w["target"])}"), do: row
@@ -112,6 +84,35 @@ defmodule Polianka.Root.Obligations do
     msgs = Enum.flat_map(st["msgs"] || [], &r.("message", &1["from"], root, &1["from"], &1["at"], &1["text"]))
 
     Enum.sort_by(asks ++ acts ++ kids ++ waits ++ needs ++ msgs, & &1["age_s"], :desc)
+  end
+
+  defp child_rows(v, r, %{"s" => s, "run" => run}) do
+    at = run["sentAt"] || %{}
+
+    sends =
+      Enum.flat_map(run["sentTo"] || [], fn tid ->
+        t = child(v, tid)
+
+        if t && (t["run"]["active"] || length(t["s"]["pending_inputs"] || []) > 0) do
+          since =
+            cond do
+              at[tid] -> Text.iso(at[tid])
+              run["startedAt"] -> Text.iso(run["startedAt"])
+              true -> nil
+            end
+
+          r.("send", s["id"], tid, tid, since, "waits for #{t["s"]["name"]}'s reply")
+        else
+          []
+        end
+      end)
+
+    paused =
+      if s["status"] == "paused" and (s["interrupted"] || %{})["mid_turn"],
+        do: r.("paused", s["id"], "lili", s["id"], s["interrupted"]["since"], "paused mid-turn (#{s["status_reason"] || "paused"})"),
+        else: []
+
+    sends ++ paused
   end
 
   def for_session(v, sid, now) do
