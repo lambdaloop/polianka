@@ -13,7 +13,14 @@ defmodule Polianka.EdgeLink.NativeTest do
 
   test "user event with a command id -> input.delivered injected; without one nothing" do
     ev = link(%{"ev" => "user", "id" => "session_x:user:ab", "sid" => "s_1", "text" => "do it", "cmd_id" => "c1"})
-    assert [%{"node" => "s_1", "type" => "input.delivered", "payload" => %{"cmd_id" => "c1", "how" => "injected", "node" => "s_1"}}] = Native.protocol_events(ev)
+    assert [
+             %{"node" => "s_1", "type" => "input.delivered", "payload" => %{"cmd_id" => "c1", "how" => "injected", "node" => "s_1"}},
+             %{"node" => "s_1", "type" => "turn.started", "payload" => %{"cmd_id" => "c1", "input_id" => "c1", "new_turn" => true}}
+           ] = Native.protocol_events(ev)
+
+    # a steer or follow-up folded into a running turn is marked: it is read, but starts no turn
+    steer = link(%{"ev" => "user", "id" => "session_x:user:ac", "sid" => "s_1", "text" => "more", "cmd_id" => "c2", "new_turn" => false})
+    assert [_, %{"type" => "turn.started", "payload" => %{"cmd_id" => "c2", "new_turn" => false}}] = Native.protocol_events(steer)
     assert Native.protocol_events(link(%{"ev" => "user", "id" => "x:user:1", "sid" => "s_1", "text" => "hi"})) == []
   end
 

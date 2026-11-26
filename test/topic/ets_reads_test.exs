@@ -45,6 +45,37 @@ defmodule Polianka.Topic.EtsReadsTest do
     :sys.resume(pid)
   end
 
+  test "page reads of a topic answer from the tables while the EventStore is blocked for 2 s", %{store: store} do
+    topic = "t_er_slow_#{System.unique_integer([:positive])}"
+    for {t, e} <- Parity.events(:small), t == Parity.topic_a(), do: {:ok, _} = EventStore.append(store, topic, [e], 10_000)
+    {:ok, _} = Topic.ensure_started(topic)
+    {:ok, _} = Topic.projection_state(topic)
+    assert Polianka.TestWait.until(fn -> Tables.ready?(topic) end, 5_000)
+    {:ok, [s | _]} = Topic.rows(topic, "sessions")
+
+    # the store (and the topic server) are stuck for 2 s: the reads LiveViews do never touch either of them
+    store_pid = Process.whereis(store)
+    Task.start(fn -> :sys.replace_state(store_pid, fn st -> Process.sleep(2_000) && st end, 5_000) end)
+    pid = Topic.whereis(topic)
+    :sys.suspend(pid)
+    Process.sleep(50)
+
+    {us, results} =
+      :timer.tc(fn ->
+        [
+          PoliankaWeb.Components.Data.read(:topic, [topic, [slim: true]]),
+          PoliankaWeb.Read.Timeline.cards(s["id"], topic, true),
+          Topic.rows(topic, "sessions", 100),
+          Topic.row(topic, "sessions", s["id"])
+        ]
+      end)
+
+    :sys.resume(pid)
+    assert us < 500_000, "reads took #{div(us, 1000)} ms while the store was blocked"
+    assert {:ok, _} = Topic.rows(topic, "sessions")
+    assert length(results) == 4
+  end
+
   test "a server whose tables owner goes stops and restores on the new tables", %{store: store} do
     topic = "t_er_own_#{System.unique_integer([:positive])}"
     for {t, e} <- Parity.events(:small), t == Parity.topic_a(), do: {:ok, _} = EventStore.append(store, topic, [e], 10_000)

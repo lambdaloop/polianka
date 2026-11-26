@@ -149,6 +149,7 @@ defmodule Polianka.Session.Server.Turns do
   def turn_track(d, %{"ev" => kind} = ev) do
     d = if kind == "user", do: Map.merge(d, %{compacting: nil, compact_turn: nil}), else: d
     t = Map.get(d, :turn) || Turn.new()
+    ev = new_turn_mark(ev, t)
     t = if kind == "model_info" and is_binary(ev["model"]), do: Turn.set_model(t, ev["model"], ev["provider"]), else: t
     t = Turn.observe(t, ev)
     {t, ev} = if kind == "text_done", do: (case Turn.take_usage(t) do
@@ -167,6 +168,11 @@ defmodule Polianka.Session.Server.Turns do
   end
 
   def turn_track(d, ev), do: {d, ev}
+
+  # a user row that carries a command id: whether it opens the turn (`new_turn`) or is injected into a running
+  # one (a steer); EdgeLink.Native turns it into `turn.started` for the message's `read` state
+  defp new_turn_mark(%{"ev" => "user", "cmd_id" => c} = ev, %Turn{active: a}) when is_binary(c), do: Map.put(ev, "new_turn", not a)
+  defp new_turn_mark(ev, _t), do: ev
 
   defp finish_turn(d, t, ev, kind) do
     started_wall = t.started_ms && System.system_time(:millisecond) - (System.monotonic_time(:millisecond) - t.started_ms)

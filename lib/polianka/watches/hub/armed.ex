@@ -152,7 +152,7 @@ defmodule Polianka.Watches.Hub.Armed do
 
   def removed(st, id, a, why) do
     emit(st, "watch.removed", a.owner, %{"watch" => id, "reason" => why, "by" => "system"}, "watch #{a.name} removed")
-    w = %{"id" => id, "name" => a.name, "owner" => a.owner, "spec" => %{}, "held_wakes" => []}
+    w = %{"id" => id, "name" => a.name, "owner" => a.owner, "spec" => %{}}
     Wakes.buffer(st, a.owner, [%{id: id, kind: "error", w: w, text: "Watch #{a.name} (#{id}) stopped unexpectedly (#{why}). Re-register it with hub_watch if it is still needed."}])
   end
 
