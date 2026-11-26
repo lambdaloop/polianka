@@ -129,7 +129,7 @@ ledger_to_string lib/polianka_web/hub_settings.ex 2
 ledger_to_string lib/polianka_web/live/pages_b/compare_live.ex 1
 ledger_to_string lib/polianka_web/live/report_live/model/dev.ex 1
 ledger_to_string lib/polianka_web/live/report_live/model/footer.ex 1
-ledger_to_string lib/polianka_web/live/session_live/notes.ex 1
+ledger_to_string lib/polianka_web/live/session_live/tool_summary.ex 1
 ledger_to_string lib/polianka_web/live/subagent_live.ex 1
 ledger_to_string lib/polianka_web/read/timeline.ex 1
 ledger_to_string lib/polianka_web/search_controller.ex 1
