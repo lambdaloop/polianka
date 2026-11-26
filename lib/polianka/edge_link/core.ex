@@ -12,9 +12,10 @@ defmodule Polianka.EdgeLink.Core do
   * Ownership: entity `session_owner/<sid>`; the first edge to send for a session claims it, a
     different edge gets a `nack` (the seq still advances so the outbox drains) until
     `transfer/2` moves the session.
-  * Commands (core -> edge, §9 Lili's commands): entity `edge_cmd/<idem>` under topic
-    `edge:<edge>`, resent on every (re)connect until the edge answers `applied`, `expired`,
-    `duplicate` or `failed`. The edge dedupes by idempotency key, so delivery is exactly once.
+  * Commands (core -> edge, §9 Lili's commands): `command.created` events on the topic
+    `_cmd:<edge>` (`Polianka.EdgeLink.CmdLog`), sent in a `cmds` frame and resent on every
+    (re)connect until the edge appends `command.result`. The edge dedupes by command id, so
+    delivery is exactly once; a result is announced on PubSub `"cmd:<id>"`.
   * Transcript (`Polianka.EdgeLink.Native`): appended jcode session events (user, text_done,
     tool_done) become `transcript_entry` entities and a live `"stream:"` frame.
   * Policy snapshot (meta `edge_policy`) pushed on connect and on change; `fresh_check` asks
@@ -31,6 +32,7 @@ defmodule Polianka.EdgeLink.Core do
   """
   use GenServer
   require Logger
+  alias Polianka.EdgeLink.CmdLog
   alias Polianka.EventStore
 
   @timeout 15_000
@@ -46,36 +48,10 @@ defmodule Polianka.EdgeLink.Core do
   def events(edge, items, core \\ __MODULE__), do: call(core, {:events, edge, items})
   @doc "Like `events/3` but returns at once: the `ack` frame arrives at `reply_to` as `{:edge_push, frame}`."
   def events_async(edge, items, reply_to, core \\ __MODULE__), do: GenServer.cast(core, {:events, edge, items, reply_to})
-  def cmd_ack(edge, f, core \\ __MODULE__), do: call(core, {:cmd_ack, edge, f})
   def check(edge, f, core \\ __MODULE__), do: call(core, {:check, edge, f})
 
   @doc "Queue a command for `edge`; delivered exactly once, not applied after `ttl_ms`."
   def command(edge, idem, cmd, ttl_ms, core \\ __MODULE__), do: call(core, {:command, edge, idem, cmd, ttl_ms})
-  @doc """
-  Split `command/5` for callers that store the command themselves in their own group commit
-  (hub_send: one commit for the tool's events and the command). `prepare_command` writes
-  nothing: `{:dup, status}` for a known id, else `{:new, row, store}` where `row` is the
-  `{kind, id, topic, map}` entity to store. After that commit succeeds, `push_command/2` sends
-  it to a connected edge (an edge that reconnects later gets it from the store, deduped by id).
-  An edge never sees a command before the core has stored it.
-  """
-  def prepare_command(edge, idem, cmd, ttl_ms, core \\ __MODULE__) do
-    # read straight from the store (a pool read) when the core publishes its mirror: a busy writer
-    # (a big edge batch committing) must not hold up every core tool that wants to message a host
-    case mirror(core) do
-      %{store: store} ->
-        case EventStore.entity_get(store, "edge_cmd", idem) do
-          %{} = c -> {:dup, c["status"]}
-          nil -> {:new, {"edge_cmd", idem, "edge:" <> edge, new_cmd(edge, idem, cmd, ttl_ms)}, store}
-          err -> {:error, {:store, err}}
-        end
-
-      _ ->
-        call(core, {:prepare_command, edge, idem, cmd, ttl_ms})
-    end
-  end
-
-  def push_command(c, core \\ __MODULE__), do: GenServer.cast(core, {:push_command, c})
   def command_status(idem, core \\ __MODULE__), do: call(core, {:command_status, idem})
   def put_policy(policy, core \\ __MODULE__), do: call(core, {:policy, policy})
   def transfer(sid, edge, core \\ __MODULE__), do: call(core, {:transfer, sid, edge})
@@ -140,7 +116,8 @@ defmodule Polianka.EdgeLink.Core do
     ArgumentError -> st
   end
 
-  defp new_cmd(edge, idem, cmd, ttl), do: %{"edge" => edge, "id" => idem, "cmd" => cmd, "expires_at" => now() + ttl, "status" => "pending"}
+  defp new_cmd(edge, idem, cmd, ttl),
+    do: %{"edge" => edge, "id" => idem, "cmd" => cmd, "created_ms" => now(), "expires_at" => now() + ttl, "status" => "pending"}
 
   @doc """
   Make the blob `sha` available in core: `{:ok, sha}` at once if core has it, otherwise fetch it
@@ -210,7 +187,7 @@ defmodule Polianka.EdgeLink.Core do
 
   # ---------------------------------------------------------------- server
 
-  @vsn 1
+  @vsn 2
   @retry_ms 1_000
   @retry_max_ms 30_000
 
@@ -221,7 +198,7 @@ defmodule Polianka.EdgeLink.Core do
     # policy nil = not loaded yet: never default it to %{} on a store error (review B2), and do
     # not block init on a store that is still :starting (lock_wait up to 120 s).
     st = %{vsn: @vsn, store: store, seqs: %{}, conns: %{}, status: %{}, policy: nil, retry_ms: @retry_ms,
-          blobs: %{}, blob_opts: bopts, edge_info: %{}}
+          blobs: %{}, blob_opts: bopts, edge_info: %{}, cmds: %{}, cmd_loaded: []}
     {:ok, open_mirror(st), {:continue, :load}}
   end
 
@@ -232,7 +209,7 @@ defmodule Polianka.EdgeLink.Core do
   def code_change(_old, st, _extra) when is_map(st),
     do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:retry_ms, @retry_ms) |> Map.put_new(:blobs, %{})
               |> Map.put_new(:blob_opts, store: st.store)
-              |> Map.put_new(:edge_info, %{}) |> open_mirror()}
+              |> Map.put_new(:edge_info, %{}) |> Map.put_new(:cmds, %{}) |> Map.put_new(:cmd_loaded, []) |> open_mirror()}
 
   @impl true
   def handle_call({:register, edge, pid}, f, st), do: handle_call({:register, edge, pid, %{}}, f, st)
@@ -242,7 +219,8 @@ defmodule Polianka.EdgeLink.Core do
     # Never welcome with a guessed ack or policy: on a store error the socket closes 1011 and
     # the edge retries with backoff (review B2).
     with %{} <- st.policy || {:error, :policy_unavailable},
-         {:ok, last, st} <- last_seq(st, edge) do
+         {:ok, last, st} <- last_seq(st, edge),
+         {:ok, st} <- ensure_loaded(st, edge) do
       case st.conns[edge] do
         {old, ref} when old != pid -> Process.demonitor(ref, [:flush]); send(old, :superseded)
         _ -> :ok
@@ -265,36 +243,25 @@ defmodule Polianka.EdgeLink.Core do
   end
 
   def handle_call({:command, edge, idem, cmd, ttl}, _f, st) do
-    case EventStore.entity_get(st.store, "edge_cmd", idem) do
-      %{} = c -> {:reply, {:ok, c["status"]}, st}
-      _ ->
-        c = %{"edge" => edge, "id" => idem, "cmd" => cmd, "expires_at" => now() + ttl, "status" => "pending"}
-        :ok = put_cmd(st, c)
-        with {pid, _} <- st.conns[edge], do: send(pid, {:edge_push, cmd_frame(c)})
-        {:reply, {:ok, "pending"}, st}
+    with {:ok, st} <- ensure_loaded(st, edge) do
+      case st.cmds do
+        %{^idem => c} -> {:reply, {:ok, c["status"]}, st}
+        _ ->
+          c = new_cmd(edge, idem, cmd, ttl)
+
+          case CmdLog.create(st.store, c) do
+            {:ok, _} ->
+              with {pid, _} <- st.conns[edge], do: send(pid, {:edge_push, CmdLog.frame([c])})
+              {:reply, {:ok, "pending"}, %{st | cmds: Map.put(st.cmds, idem, c)}}
+            e -> {:reply, {:error, {:store, e}}, st}
+          end
+      end
+    else
+      {:error, e} -> {:reply, {:error, {:store, e}}, st}
     end
   end
 
-  def handle_call({:prepare_command, edge, idem, cmd, ttl}, _f, st) do
-    case EventStore.entity_get(st.store, "edge_cmd", idem) do
-      %{} = c -> {:reply, {:dup, c["status"]}, st}
-      nil ->
-        c = %{"edge" => edge, "id" => idem, "cmd" => cmd, "expires_at" => now() + ttl, "status" => "pending"}
-        {:reply, {:new, {"edge_cmd", idem, "edge:" <> edge, c}, st.store}, st}
-      err -> {:reply, {:error, {:store, err}}, st}
-    end
-  end
-
-  def handle_call({:command_status, idem}, _f, st), do: {:reply, EventStore.entity_get(st.store, "edge_cmd", idem), st}
-
-  def handle_call({:cmd_ack, edge, %{"id" => idem} = f}, _f, st) do
-    case EventStore.entity_get(st.store, "edge_cmd", idem) do
-      %{"edge" => ^edge, "status" => "pending"} = c ->
-        :ok = put_cmd(st, Map.merge(c, %{"status" => f["status"], "result" => f["result"], "acked_at" => now()}))
-      _ -> :ok
-    end
-    {:reply, :ok, st}
-  end
+  def handle_call({:command_status, idem}, _f, st), do: {:reply, st.cmds[idem], st}
 
   def handle_call({:check, _edge, f}, _f, st) do
     st = if st.policy == nil, do: load_policy(st), else: st
@@ -408,14 +375,26 @@ defmodule Polianka.EdgeLink.Core do
     end
   end
 
-  def handle_cast({:push_command, %{"edge" => edge} = c}, st) do
-    with {pid, _} <- st.conns[edge], do: send(pid, {:edge_push, cmd_frame(c)})
-    {:noreply, st}
-  end
-
   def handle_cast(_, st), do: {:noreply, st}
 
   @impl true
+  def handle_info({:cmd_results, rs}, st) do
+    cmds =
+      Enum.reduce(rs, st.cmds, fn p, acc ->
+        id = p["cmd_id"]
+
+        case acc do
+          %{^id => %{"status" => "pending"} = c} ->
+            done = CmdLog.done(c, p)
+            if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> c["id"], {:command_result, c["id"], done})
+            Map.put(acc, c["id"], done)
+          _ -> acc
+        end
+      end)
+
+    {:noreply, %{st | cmds: cmds}}
+  end
+
   def handle_info({:DOWN, ref, :process, _, _}, st) do
     case Enum.find(st.conns, fn {_, {_, r}} -> r == ref end) do
       {edge, _} ->
@@ -544,7 +523,7 @@ defmodule Polianka.EdgeLink.Core do
   defp append_run(st, topic, run) do
     evs = Enum.map(run, &elem(&1, 3))
     case EventStore.append(st.store, topic, evs) do
-      {:ok, _} -> Polianka.Latency.mark(:commit, evs); project(st, topic, evs); {:ok, []}
+      {:ok, _} -> Polianka.Latency.mark(:commit, evs); project(st, topic, evs); note_results(topic, evs); {:ok, []}
       # one bad event fails the whole call: retry the run one by one to nack just that one
       {:error, :bad_event} when length(run) > 1 -> append_each(st, topic, run, nil, [])
       {:error, :bad_event} -> {:ok, [%{"seq" => elem(hd(run), 1), "reason" => "bad_event"}]}
@@ -566,7 +545,7 @@ defmodule Polianka.EdgeLink.Core do
 
   defp append_each(st, topic, [{:append, n, _, ev} | rest], n_ok, nacks) do
     case EventStore.append(st.store, topic, [ev]) do
-      {:ok, _} -> project(st, topic, [ev]); append_each(st, topic, rest, n, nacks)
+      {:ok, _} -> project(st, topic, [ev]); note_results(topic, [ev]); append_each(st, topic, rest, n, nacks)
       {:error, :bad_event} -> append_each(st, topic, rest, n, [%{"seq" => n, "reason" => "bad_event"} | nacks])
       {:error, e} -> {:error, n_ok, Enum.reverse(nacks), e}
     end
@@ -608,20 +587,35 @@ defmodule Polianka.EdgeLink.Core do
     end
   end
   defp set_owner(st, sid, edge), do: EventStore.entity_put(st.store, "session_owner", sid, "edge:" <> edge, %{"edge" => edge, "at" => now()}) |> ok()
-  defp put_cmd(st, c), do: EventStore.entity_put(st.store, "edge_cmd", c["id"], "edge:" <> c["edge"], c) |> ok()
   defp ok({:ok, _}), do: :ok
   defp ok(o), do: o
 
   defp pending_cmds(st, edge) do
-    case EventStore.entities(st.store, "edge_cmd", "edge:" <> edge) do
-      l when is_list(l) -> for c <- l, c = cmd_map(c), c["status"] == "pending", do: cmd_frame(c)
-      _ -> []
+    case for({_, %{"edge" => ^edge, "status" => "pending"} = c} <- st.cmds, do: c) do
+      [] -> []
+      l -> [CmdLog.frame(Enum.sort_by(l, & &1["created_ms"]))]
     end
   end
 
-  defp cmd_map({_id, m}), do: m
-  defp cmd_map(m), do: m
+  # the open commands of an edge come from its command topic, once per core run
+  defp ensure_loaded(st, edge) do
+    if edge in st.cmd_loaded do
+      {:ok, st}
+    else
+      with {:ok, m} <- CmdLog.load(st.store, edge),
+           do: {:ok, %{st | cmds: Map.merge(m, st.cmds), cmd_loaded: [edge | st.cmd_loaded]}}
+    end
+  end
 
-  defp cmd_frame(c), do: %{"t" => "cmd", "id" => c["id"], "cmd" => c["cmd"], "expires_at" => c["expires_at"]}
+  # results the edge appended to its command topic: close the open command and tell the waiters
+  defp note_results(topic, evs) do
+    if String.starts_with?(topic, "_cmd:") do
+      rs = for %{"type" => "command.result", "payload" => %{"cmd_id" => _}} = e <- evs, do: e["payload"]
+      if rs != [], do: send(self(), {:cmd_results, rs})
+    end
+
+    :ok
+  end
+
   defp now, do: System.os_time(:millisecond)
 end
