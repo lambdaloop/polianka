@@ -1,7 +1,9 @@
 defmodule Polianka.Edge.Commands.Asks do
   @moduledoc "Pure decision of the `answer_ask` family (step 10): who may answer which card."
 
+  alias Polianka.Actions.Server, as: Actions
   alias Polianka.Edge.Runtime.Confirm
+  alias Polianka.ProjectRoots
 
   @doc "Merged argument map of an answer_ask command."
   @spec args(map) :: map
@@ -11,21 +13,38 @@ defmodule Polianka.Edge.Commands.Asks do
   @spec decide(map, map, boolean) :: :answer | :broker | {:error, String.t()}
   def decide(c, a, broker?) do
     cls = get_in(a, ["ask_record", "irreversible_class"]) || a["irreversible_class"]
-    human = c["actor"] in ["human", "lili"]
-    grant = Confirm.grant_answer?(a)
-    delegated = a["actor"] == "manager" and a["via"] == "delegation"
-    opt = a["option"] || a["answer"]
 
-    cond do
-      grant and not human -> {:error, "refused: grant_needs_lili: only Lili creates standing grants"}
-      cls == "access" and project_root_auto?(a) and not grant -> :answer
-      cls in ["access", "action"] and not human and not delegated -> {:error, "refused: #{cls}_needs_lili"}
-      cls == "action" and opt != nil and to_string(opt) not in Polianka.Actions.Server.answer_options() ->
-        {:error, "invalid_args: option must be one of #{Enum.join(Polianka.Actions.Server.answer_options(), ", ")}"}
-      broker? -> :broker
-      true -> :answer
+    with :ok <- check_grant(c, a),
+         :ok <- check_class(c, a, cls),
+         :ok <- check_option(a, cls) do
+      if broker? and not auto_access?(a, cls), do: :broker, else: :answer
+    else
+      :auto -> :answer
+      {:error, _} = e -> e
     end
   end
 
-  defp project_root_auto?(a), do: a["actor"] == Polianka.ProjectRoots.auto_by() and a["via"] == "project_root"
+  # grant answers (and grant_* options) come only from a human
+  defp check_grant(c, a), do: if(Confirm.grant_answer?(a) and not human?(c), do: {:error, "refused: grant_needs_lili: only Lili creates standing grants"}, else: :ok)
+
+  # option C: an access card inside the topic's approved project roots is answered by core itself
+  defp check_class(c, a, cls) do
+    cond do
+      auto_access?(a, cls) and not Confirm.grant_answer?(a) -> :auto
+      cls in ["access", "action"] and not human?(c) and not delegated?(a) -> {:error, "refused: #{cls}_needs_lili"}
+      true -> :ok
+    end
+  end
+
+  defp check_option(a, "action") do
+    opt = a["option"] || a["answer"]
+    known = Actions.answer_options()
+    if opt != nil and to_string(opt) not in known, do: {:error, "invalid_args: option must be one of #{Enum.join(known, ", ")}"}, else: :ok
+  end
+
+  defp check_option(_, _), do: :ok
+
+  defp human?(c), do: c["actor"] in ["human", "lili"]
+  defp delegated?(a), do: a["actor"] == "manager" and a["via"] == "delegation"
+  defp auto_access?(a, cls), do: cls == "access" and a["actor"] == ProjectRoots.auto_by() and a["via"] == "project_root"
 end

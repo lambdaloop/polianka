@@ -7,25 +7,28 @@ defmodule Polianka.Edge.Commands.Access do
     a = c["args"] || c
 
     case a["op"] do
-      "create" ->
-        cls = a["d12_class"] || a["class"]
-
-        if is_binary(cls) and is_map(a["scope"] || %{}) do
-          {:create,
-           reject_nil(%{"class" => cls, "scope" => a["scope"] || %{}, "topic" => c["topic"], "session" => a["session"] || sid,
-             "by" => if(c["actor"] in [nil, "human"], do: "human", else: c["actor"]), "via" => a["via"] || "web", "when" => a["when"],
-             "expires_at" => a["expires_at"], "allows" => a["allows"] || a["note"], "note" => a["note"]})}
-        else
-          {:error, "grant: d12_class required"}
-        end
-
-      "revoke" ->
-        gid = a["policy"] || a["grant"]
-        if is_binary(gid), do: {:revoke, gid}, else: {:error, "grant: policy id required"}
-
-      op ->
-        {:error, "grant: unknown op #{inspect(op)}"}
+      "create" -> create_plan(c, a, sid)
+      "revoke" -> revoke_plan(a)
+      op -> {:error, "grant: unknown op #{inspect(op)}"}
     end
+  end
+
+  defp create_plan(c, a, sid) do
+    cls = a["d12_class"] || a["class"]
+
+    if is_binary(cls) and is_map(a["scope"] || %{}) do
+      {:create,
+       reject_nil(%{"class" => cls, "scope" => a["scope"] || %{}, "topic" => c["topic"], "session" => a["session"] || sid,
+         "by" => if(c["actor"] in [nil, "human"], do: "human", else: c["actor"]), "via" => a["via"] || "web", "when" => a["when"],
+         "expires_at" => a["expires_at"], "allows" => a["allows"] || a["note"], "note" => a["note"]})}
+    else
+      {:error, "grant: d12_class required"}
+    end
+  end
+
+  defp revoke_plan(a) do
+    gid = a["policy"] || a["grant"]
+    if is_binary(gid), do: {:revoke, gid}, else: {:error, "grant: policy id required"}
   end
 
   @doc "Access after auto_add: the current write list plus `entry`, with a note on the path."

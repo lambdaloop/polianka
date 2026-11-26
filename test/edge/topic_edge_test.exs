@@ -20,7 +20,7 @@ defmodule Polianka.Edge.TopicEdgeTest do
   test "a topic blocked in an io job does not delay another topic" do
     a = "ta-#{System.unique_integer([:positive])}"
     b = "tb-#{System.unique_integer([:positive])}"
-    assert :ok = TopicEdge.io(a, :slow, fn -> Process.sleep(2_000) end)
+    assert :ok = TopicEdge.io(a, :slow, fn -> Process.sleep(10_000) end)
     assert :busy = TopicEdge.io(a, :slow, fn -> :ok end)
     {us, r} = :timer.tc(fn -> TopicEdge.run(b, fn -> :sent end) end)
     assert r == {:ok, :sent}
@@ -47,5 +47,36 @@ defmodule Polianka.Edge.TopicEdgeTest do
     assert Polianka.Harness.impl([]) == Polianka.Harness.Jcode
     assert Polianka.Harness.impl(harness: Foo) == Foo
     assert {:module, _} = Code.ensure_loaded(Polianka.Harness.Jcode)
+  end
+
+  test "a crash of A's edge leaves B's io job and queue untouched and A recovers with an empty io table" do
+    a = "ca-#{System.unique_integer([:positive])}"
+    b = "cb-#{System.unique_integer([:positive])}"
+    assert :ok = TopicEdge.io(a, :j, fn -> Process.sleep(5_000) end)
+    assert :ok = TopicEdge.io(b, :j, fn -> Process.sleep(300) end)
+    pa = TopicEdge.whereis(a)
+    pb = TopicEdge.whereis(b)
+    ref = Process.monitor(pa)
+    Process.exit(pa, :kill)
+    assert_receive {:DOWN, ^ref, _, _, _}, 1_000
+    assert :busy = TopicEdge.io(b, :j, fn -> :ok end)
+    assert TopicEdge.whereis(b) == pb
+    assert :ok = TopicEdge.io(a, :j, fn -> :ok end)
+    assert TopicEdge.whereis(a) != pa
+  end
+
+  @tag :bench
+  test "bench: 200 topics x 50 runs finish within the budget" do
+    topics = for i <- 1..200, do: "bn-#{System.unique_integer([:positive])}-#{i}"
+    cnt = :counters.new(1, [])
+    {us, _} =
+      :timer.tc(fn ->
+        topics
+        |> Task.async_stream(fn t -> for n <- 1..50, do: ({:ok, ^n} = TopicEdge.run(t, fn -> n end); :counters.add(cnt, 1, 1)) end, max_concurrency: 64, timeout: 60_000)
+        |> Stream.run()
+      end)
+    assert :counters.get(cnt, 1) == 10_000
+    IO.puts("bench topic_edge: 10000 runs in #{div(us, 1000)} ms")
+    assert us < 20_000_000
   end
 end

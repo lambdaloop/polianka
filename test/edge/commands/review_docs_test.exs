@@ -17,10 +17,12 @@ defmodule Polianka.Edge.Commands.ReviewDocsTest do
 
   test "context, ids, requests and spawn" do
     ctx = Review.context(%{"model" => "m", "focus" => "f"}, %{"node" => "n"}, %{"role" => "worker", "model" => "pm"}, [1], [2])
-    assert %{producer_model: "pm", producer_name: "n", producer_mode: "worker", model: "m", focus: "f", cands: [1], series: [2]} = ctx
+    assert %{producer_model: "pm", producer_name: "n", producer_mode: "worker"} = ctx
+    assert %{model: "m", focus: "f", cands: [1], series: [2]} = ctx
     assert Review.request_id(%{"cmd_id" => "c"}, "rv") == "c"
     assert Review.request_id(%{}, "rv") == "rv"
-    assert [%{"x" => 1}, %{"id" => "i", "reviewer" => "rv", "at" => "T", "y" => 2}] = Review.requests(%{"review_requests" => [%{"x" => 1}]}, %{"y" => 2}, "i", "rv", "T")
+    res = %{"review_requests" => [%{"x" => 1}]}
+    assert [%{"x" => 1}, %{"id" => "i", "reviewer" => "rv", "at" => "T", "y" => 2}] = Review.requests(res, %{"y" => 2}, "i", "rv", "T")
     assert %{"role" => "reviewer", "parent" => "r1", "model" => "m", "name" => "nm"} = Review.spawn_cmd("rv", "t", %{"name" => "nm"}, %{"id" => "r1"}, "m")
     assert %{"parent" => nil} = Review.spawn_cmd("rv", "t", %{}, nil, "m")
   end
