@@ -20,19 +20,35 @@ defmodule Polianka.Harness.Jcode.Acks do
   def v2?(d), do: Map.get(d, :harness_branch) == :v2
 
   @doc "Add `client_msg_id` (the command id) to a send_message / soft_interrupt request on the v2 branch."
-  def tag(req, %{"cmd_id" => c}, d) when is_binary(c) and c != "" do
-    if v2?(d), do: Map.put(req, :client_msg_id, c), else: req
+  def tag(req, %{"cmd_id" => c} = msg, d) when is_binary(c) and c != "" do
+    if v2?(d), do: Map.put(req, :client_msg_id, wire_id(c, msg)), else: req
   end
   def tag(req, _msg, _d), do: req
 
+  # a steer jcode did not inject before its turn ended is resent as a message: the daemon remembers the steer's
+  # id and would answer the resend as a duplicate that never starts a turn, so each resend goes out under its own
+  # wire id (`<cmd>~<n>`), and the acks for it are read back as the command's
+  defp wire_id(c, %{"resend" => n}) when is_integer(n) and n > 0, do: "#{c}~#{n}"
+  defp wire_id(c, _msg), do: c
+
+  @doc "Mark a message about to be sent again after its steer went uninjected: it gets a fresh wire id on v2."
+  def resend(d, %{"cmd_id" => c} = msg) when is_binary(c) and c != "",
+    do: if(v2?(d), do: Map.update(msg, "resend", 1, &(&1 + 1)), else: msg)
+  def resend(_d, msg), do: msg
+
+  defp cmd_id(c), do: String.replace(c, ~r/~\d+$/, "")
+
   @doc "The `command.result` event (a map for `publish/2`) for a jcode frame, or nil."
-  def result(d, %{"ev" => "message_accepted", "client_msg_id" => c} = f) when is_binary(c) do
+  def result(d, %{"ev" => "message_accepted", "client_msg_id" => w} = f) when is_binary(w) do
+    c = cmd_id(w)
     if v2?(d) and f["duplicate"] != true, do: event(d, c, "accepted", f["disposition"], %{"disposition" => f["disposition"]})
   end
-  def result(d, %{"ev" => "message_injected", "client_msg_id" => c} = f) when is_binary(c) do
+  def result(d, %{"ev" => "message_injected", "client_msg_id" => w} = f) when is_binary(w) do
+    c = cmd_id(w)
     if v2?(d), do: event(d, c, "delivered", nil, %{"turn_id" => f["turn_id"]})
   end
-  def result(d, %{"ev" => "message_discarded", "client_msg_id" => c} = f) when is_binary(c) do
+  def result(d, %{"ev" => "message_discarded", "client_msg_id" => w} = f) when is_binary(w) do
+    c = cmd_id(w)
     if v2?(d), do: event(d, c, "failed", f["reason"], %{"retryable" => f["reason"] == "session_closed"})
   end
   def result(_d, _f), do: nil
@@ -51,7 +67,8 @@ defmodule Polianka.Harness.Jcode.Acks do
   On v2 the unacked list (`inflight`) is settled by id: `message_injected` or `message_discarded` drops the command;
   a `session_closed` discard puts it back first in the queue (resent with the same id). No history matching.
   """
-  def settle(d, %{"ev" => e, "client_msg_id" => c} = f) when e in ["message_injected", "message_discarded"] and is_binary(c) do
+  def settle(d, %{"ev" => e, "client_msg_id" => w} = f) when e in ["message_injected", "message_discarded"] and is_binary(w) do
+    c = cmd_id(w)
     case v2?(d) && Enum.split_with(Map.get(d, :inflight, []), &(not match?(%{"cmd_id" => ^c}, &1))) do
       {keep, [m | _]} ->
         d = Map.put(d, :inflight, keep)

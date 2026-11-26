@@ -164,6 +164,11 @@ defmodule mod do
     assert one =~ "queued before stop"
     assert two =~ "after stop"
     assert Server.info(id).follow_ups == 0
+    # the turn really closed (not a transient idle between turns)
+    Process.sleep(500)
+    assert status(id) == :idle
+    # v2: the steer that missed its turn went out again as a message under a fresh id, which the daemon delivered
+    if @v2, do: assert(Enum.any?(FakeHarness.injected(h), &String.starts_with?(&1, "c3c-c~")))
   end
 
   test "C4 the connection to the harness drops between accepted and delivered: delivered once" do
