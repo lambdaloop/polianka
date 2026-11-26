@@ -14,10 +14,17 @@ defmodule Polianka.Projection.Changes do
 
   @doc "Fold `ev`; returns `{state, changes}`. A skipped event (reducer raised) changes nothing."
   @spec apply_with_changes(map, map) :: {map, [change]}
-  def apply_with_changes(st, ev) do
+  def apply_with_changes(st, ev), do: apply_with_changes(st, ev, true)
+
+  @doc """
+  `finalize?: false` (a restore replay) leaves the rollups and topic_ingest to one `Projection.finalize/1` at the
+  end: computing them after every event rescanned the topic's sessions and inbox per event (quadratic restore).
+  """
+  def apply_with_changes(st, ev, finalize?) do
     before = st
     st = %{st | aux: Map.put(st.aux, :__changes, [])}
-    st = st |> then(&Projection.apply(&1, ev)) |> finalize_touched(before)
+    st = st |> then(&Projection.apply(&1, ev))
+    st = if finalize?, do: finalize_touched(st, before), else: st
     {raw, aux} = Map.pop(st.aux, :__changes, [])
     st = %{st | aux: aux}
 
