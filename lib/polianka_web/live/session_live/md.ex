@@ -34,16 +34,7 @@ defmodule PoliankaWeb.SessionLive.Md do
         blocks(rest, acc)
 
       m = Regex.run(~r/^\s{0,3}(```+|~~~+)\s*([\w+#.-]*)/, line) ->
-        [_, fence, lang] = m
-        {code, rest} = take_fence(rest, String.first(fence), String.length(fence), [])
-        src = Enum.join(code, "\n")
-        cls = if lang != "", do: ~s( class="language-#{esc(lang)}"), else: ""
-
-        html =
-          if String.downcase(lang) == "mermaid",
-            do: mermaid(src),
-            else: ~s(<pre><code#{cls}>#{esc(src)}</code></pre>)
-
+        {html, rest} = fence_block(m, rest)
         blocks(rest, [html | acc])
 
       m = Regex.run(~r/^\s{0,3}(\#{1,6})\s+(.*?)\s*#*\s*$/, line) ->
@@ -55,10 +46,8 @@ defmodule PoliankaWeb.SessionLive.Md do
         blocks(rest, ["<hr>" | acc])
 
       Regex.match?(~r/^\s{0,3}>/, line) ->
-        {q, rest} = Enum.split_while(lines, &Regex.match?(~r/^\s{0,3}>/, &1))
-        inner = Enum.map(q, &Regex.replace(~r/^\s{0,3}>\s?/, &1, ""))
-        body = inner |> blocks([]) |> Enum.reverse() |> Enum.join("\n")
-        blocks(rest, ["<blockquote>#{body}</blockquote>" | acc])
+        {html, rest} = quote_block(lines)
+        blocks(rest, [html | acc])
 
       list_item(line) ->
         {html, rest} = take_list(lines)
@@ -70,9 +59,31 @@ defmodule PoliankaWeb.SessionLive.Md do
 
       true ->
         {para, rest} = take_para(lines, [])
-        blocks(rest, ["<p>" <> (para |> Enum.map(&inline(String.trim(&1))) |> Enum.join("<br>\n")) <> "</p>" | acc])
+        blocks(rest, [para_html(para) | acc])
     end
   end
+
+  defp fence_block([_, fence, lang], rest) do
+    {code, rest} = take_fence(rest, String.first(fence), String.length(fence), [])
+    src = Enum.join(code, "\n")
+    cls = if lang != "", do: ~s( class="language-#{esc(lang)}"), else: ""
+
+    html =
+      if String.downcase(lang) == "mermaid",
+        do: mermaid(src),
+        else: ~s(<pre><code#{cls}>#{esc(src)}</code></pre>)
+
+    {html, rest}
+  end
+
+  defp quote_block(lines) do
+    {q, rest} = Enum.split_while(lines, &Regex.match?(~r/^\s{0,3}>/, &1))
+    inner = Enum.map(q, &Regex.replace(~r/^\s{0,3}>\s?/, &1, ""))
+    body = inner |> blocks([]) |> Enum.reverse() |> Enum.join("\n")
+    {"<blockquote>#{body}</blockquote>", rest}
+  end
+
+  defp para_html(para), do: "<p>" <> (para |> Enum.map(&inline(String.trim(&1))) |> Enum.join("<br>\n")) <> "</p>"
 
   # ```mermaid: the source stays in the page (shown if the diagram can't be drawn); /static/mermaid.js
   # draws it client-side. phx-update=ignore + a content id keep the drawn SVG across LiveView patches.
@@ -188,54 +199,50 @@ defmodule PoliankaWeb.SessionLive.Md do
     n = length(hs)
     aligns = sep |> cells() |> Enum.map(&align/1)
     rows = Enum.map(body, fn r -> r |> cells() |> pad_cells(n) end)
-    plain = fn s -> s |> String.replace(~r/[`*_~]/, "") |> String.trim() end
-
-    num =
-      for j <- 0..(n - 1)//1 do
-        vals = rows |> Enum.map(&plain.(Enum.at(&1, j))) |> Enum.reject(&(&1 in ["", "—", "-", "n/a", "NA"]))
-        vals != [] and Enum.all?(vals, &PoliankaWeb.Ptable.numeric_cell?/1)
-      end
-
-    cls = fn j ->
-      case Enum.at(aligns, j) do
-        "right" -> ~s( class="num" style="text-align:right")
-        "center" -> ~s( class="ctr" style="text-align:center")
-        "left" -> ~s( style="text-align:left")
-        _ -> if Enum.at(num, j), do: ~s( class="num"), else: ""
-      end
-    end
-
+    num = numeric_cols(rows, n)
+    cls = &col_attrs(Enum.at(aligns, &1), Enum.at(num, &1))
     th = hs |> Enum.with_index() |> Enum.map_join(fn {c, j} -> "<th#{cls.(j)}>#{inline(c)}</th>" end)
     lim = if length(rows) > @md_rows + 2, do: @md_rows, else: 0
-
-    trs =
-      rows
-      |> Enum.with_index()
-      |> Enum.map_join(fn {r, i} ->
-        tds =
-          r
-          |> Enum.with_index()
-          |> Enum.map_join(fn {c, j} ->
-            ds = if Enum.at(num, j), do: (case PoliankaWeb.Ptable.num_value(plain.(c)) do nil -> ""; v -> ~s( data-sort="#{v}") end), else: ""
-            "<td#{cls.(j)}#{ds}>#{inline(c)}</td>"
-          end)
-
-        if(lim > 0 and i >= lim, do: ~s(<tr class="xrow">), else: "<tr>") <> tds <> "</tr>"
-      end)
-
+    trs = rows |> Enum.with_index() |> Enum.map_join(fn {r, i} -> table_row(r, i, lim, num, cls) end)
     id = "mdt-" <> Integer.to_string(:erlang.phash2({head, body}), 36)
     nr = length(rows)
-
-    {more, cb} =
-      if lim > 0,
-        do: {~s(<label for="#{id}" class="tmore"><span class="m">+#{nr - lim} more rows</span><span class="l">fewer rows</span></label>),
-             ~s(<input type="checkbox" class="tmore-cb" id="#{id}" hidden>)},
-        else: {"", ""}
-
+    {more, cb} = table_more(id, nr, lim)
     foot = ~s(<div class="tfoot"><span class="tinfo">#{nr} row#{if nr != 1, do: "s"}</span></div>)
 
     {~s(<div class="ptable md" data-ptable="md">#{cb}<div class="tscroll"><table class="data"><thead><tr>#{th}</tr></thead><tbody>#{trs}</tbody></table></div>#{more}#{foot}</div>), rest}
   end
+
+  defp plain_cell(s), do: s |> String.replace(~r/[`*_~]/, "") |> String.trim()
+
+  defp numeric_cols(rows, n) do
+    for j <- 0..(n - 1)//1 do
+      vals = rows |> Enum.map(&plain_cell(Enum.at(&1, j))) |> Enum.reject(&(&1 in ["", "—", "-", "n/a", "NA"]))
+      vals != [] and Enum.all?(vals, &PoliankaWeb.Ptable.numeric_cell?/1)
+    end
+  end
+
+  defp col_attrs("right", _), do: ~s( class="num" style="text-align:right")
+  defp col_attrs("center", _), do: ~s( class="ctr" style="text-align:center")
+  defp col_attrs("left", _), do: ~s( style="text-align:left")
+  defp col_attrs(_, num?), do: if(num?, do: ~s( class="num"), else: "")
+
+  defp table_row(r, i, lim, num, cls) do
+    tds =
+      r
+      |> Enum.with_index()
+      |> Enum.map_join(fn {c, j} ->
+        ds = if Enum.at(num, j), do: (case PoliankaWeb.Ptable.num_value(plain_cell(c)) do nil -> ""; v -> ~s( data-sort="#{v}") end), else: ""
+        "<td#{cls.(j)}#{ds}>#{inline(c)}</td>"
+      end)
+
+    if(lim > 0 and i >= lim, do: ~s(<tr class="xrow">), else: "<tr>") <> tds <> "</tr>"
+  end
+
+  defp table_more(id, nr, lim) when lim > 0,
+    do: {~s(<label for="#{id}" class="tmore"><span class="m">+#{nr - lim} more rows</span><span class="l">fewer rows</span></label>),
+         ~s(<input type="checkbox" class="tmore-cb" id="#{id}" hidden>)}
+
+  defp table_more(_id, _nr, _lim), do: {"", ""}
 
   defp align(s) do
     s = String.trim(s)

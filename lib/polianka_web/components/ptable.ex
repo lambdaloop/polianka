@@ -10,6 +10,7 @@ defmodule PoliankaWeb.Ptable do
   on narrow screens, a "+N more rows" collapse (CSS only, no JS needed) and the note as a footnote.
   """
   use Phoenix.Component
+  import PoliankaWeb.Components.Data, only: [g: 2]
 
   @format ~r/^(,?)(?:\.(\d{1,2}))?([fe%dg])$/
   @num ~r/^\s*[-+]?(\d[\d,]*\.?\d*|\.\d+)(e[-+]?\d+)?\s*(%|[a-zµ]{1,3})?\s*$/iu
@@ -137,8 +138,6 @@ defmodule PoliankaWeb.Ptable do
 
   defp norm_col(_), do: nil
 
-  defp g(m, k) when is_map(m), do: Map.get(m, k, Map.get(m, String.to_atom(k)))
-
   @num_types ~w(TINYINT SMALLINT INTEGER BIGINT HUGEINT UTINYINT USMALLINT UINTEGER UBIGINT FLOAT REAL DOUBLE DECIMAL INT)
 
   @doc """
@@ -148,51 +147,46 @@ defmodule PoliankaWeb.Ptable do
   """
   def view(spec, opts \\ []) do
     spec = if is_map(spec), do: spec, else: %{}
-    rows0 = g(spec, "rows")
+    rows0 = g(spec, :rows)
     rows0 = if is_list(rows0), do: rows0, else: nil
-    columns = norm_columns(g(spec, "columns"))
-
-    columns =
-      if columns == [] and is_list(rows0) and match?([%{} | _], rows0),
-        do: rows0 |> hd() |> Map.keys() |> Enum.map(&%{"name" => to_string(&1)}),
-        else: columns
-
+    columns = columns_of(norm_columns(g(spec, :columns)), rows0)
     n = length(columns)
-    total = int(g(spec, "total_rows")) || if(rows0, do: length(rows0), else: 0)
     local = rows0 != nil and length(rows0) <= @local_max
-
-    rows =
-      if local,
-        do: Enum.map(rows0, fn r -> as_list(r, columns) |> pad(n) end),
-        else: []
-
-    num =
-      if rows != [],
-        do: for(j <- 0..(n - 1)//1, do: numeric_col?(rows, j)),
-        else: for(c <- columns, do: String.upcase(to_string(c["type"] || "")) |> then(fn t -> Enum.any?(@num_types, &String.starts_with?(t, &1)) end))
-
-    highlight = g(spec, "highlight") != false
+    rows = if local, do: Enum.map(rows0, fn r -> as_list(r, columns) |> pad(n) end), else: []
+    num = num_flags(columns, rows, n)
+    highlight = g(spec, :highlight) != false
     best = if highlight, do: best_rows(columns, rows), else: List.duplicate(-1, n)
 
-    cols =
-      for {c, j} <- Enum.with_index(columns) do
-        align = c["align"] || if(Enum.at(num, j), do: "right", else: "left")
-        Map.merge(c, %{"num" => Enum.at(num, j), "align" => align, "label" => c["name"],
-          "arrow" => %{"higher" => "↑", "lower" => "↓"}[c["better"]]})
-      end
-
-    body =
-      for {r, i} <- Enum.with_index(rows) do
-        for {v, j} <- r |> Enum.take(n) |> Enum.with_index() do
-          col = Enum.at(columns, j)
-          nv = num_value(v)
-          %{text: fmt_cell(v, col), raw: if(v == nil, do: "", else: raw(v)), sort: if(nv == nil, do: "", else: to_string(nv)),
-            best: Enum.at(best, j) == i and v != nil}
-        end
-      end
-
-    %{title: str(g(spec, "title")), note: str(g(spec, "note")), columns: cols, rows: body, total: total, local: local,
+    %{title: str(g(spec, :title)), note: str(g(spec, :note)), columns: head_cols(columns, num), rows: body_rows(rows, columns, best, n),
+      total: int(g(spec, :total_rows)) || if(rows0, do: length(rows0), else: 0), local: local,
       sha: opts[:sha], name: opts[:name], caption: opts[:caption], highlight: highlight}
+  end
+
+  defp columns_of([], [%{} | _] = rows0), do: rows0 |> hd() |> Map.keys() |> Enum.map(&%{"name" => to_string(&1)})
+  defp columns_of(columns, _), do: columns
+
+  defp num_flags(columns, rows, n) do
+    if rows != [],
+      do: for(j <- 0..(n - 1)//1, do: numeric_col?(rows, j)),
+      else: for(c <- columns, do: String.upcase(to_string(c["type"] || "")) |> then(fn t -> Enum.any?(@num_types, &String.starts_with?(t, &1)) end))
+  end
+
+  defp head_cols(columns, num) do
+    for {c, j} <- Enum.with_index(columns) do
+      align = c["align"] || if(Enum.at(num, j), do: "right", else: "left")
+      Map.merge(c, %{"num" => Enum.at(num, j), "align" => align, "label" => c["name"],
+        "arrow" => %{"higher" => "↑", "lower" => "↓"}[c["better"]]})
+    end
+  end
+
+  defp body_rows(rows, columns, best, n) do
+    for {r, i} <- Enum.with_index(rows) do
+      for {v, j} <- r |> Enum.take(n) |> Enum.with_index() do
+        nv = num_value(v)
+        %{text: fmt_cell(v, Enum.at(columns, j)), raw: if(v == nil, do: "", else: raw(v)), sort: if(nv == nil, do: "", else: to_string(nv)),
+          best: Enum.at(best, j) == i and v != nil}
+      end
+    end
   end
 
   defp str(nil), do: nil

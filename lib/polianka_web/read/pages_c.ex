@@ -252,51 +252,56 @@ defmodule PoliankaWeb.Read.PagesC do
           "text" => blank(e["takeaway"]) || t, "class" => cls, "group" => "posts", "id" => e["id"]}
 
     case t do
-      "result.created" ->
-        key = if (p["result"] || %{})["key"], do: 1, else: 0
-        c = %{acc.counts | results: acc.counts.results + 1, key: acc.counts.key + key}
-        push(%{acc | counts: c}, %{l | "group" => "results"})
+      "result.created" -> line_result(acc, l, p)
+      "ask.created" -> line_ask(acc, l, p)
+      "ask.answered" -> line_answered(acc, l, p)
+      "watch.event" -> line_watch(acc, l, p)
+      "ledger.appended" -> push(acc, %{l | "group" => "ledger"})
+      "assumption.made" -> push(acc, Map.put(l, "lid", p["ledger_id"]))
+      "post.created" -> line_post(acc, l, p, e["node"])
+      _ -> push(acc, l)
+    end
+  end
 
-      "ask.created" ->
-        l = %{l | "group" => "needs_you"}
-        acc = push(%{acc | counts: %{acc.counts | asks: acc.counts.asks + 1}}, l)
-        %{acc | asked: Map.put(acc.asked, p["id"], l["rowid"])}
+  defp line_result(acc, l, p) do
+    key = if (p["result"] || %{})["key"], do: 1, else: 0
+    c = %{acc.counts | results: acc.counts.results + 1, key: acc.counts.key + key}
+    push(%{acc | counts: c}, %{l | "group" => "results"})
+  end
 
-      "ask.answered" ->
-        ans = answer_text(p["answer"] || %{})
+  defp line_ask(acc, l, p) do
+    l = %{l | "group" => "needs_you"}
+    acc = push(%{acc | counts: %{acc.counts | asks: acc.counts.asks + 1}}, l)
+    %{acc | asked: Map.put(acc.asked, p["id"], l["rowid"])}
+  end
 
-        case acc.asked[p["ask"]] do
-          nil -> push(acc, %{l | "text" => "answered: " <> ans})
-          rid -> %{acc | lines: Enum.map(acc.lines, &answered(&1, rid, ans))}
-        end
+  defp line_answered(acc, l, p) do
+    ans = answer_text(p["answer"] || %{})
 
-      "watch.event" ->
-        wid = p["watch"]
-        acc = if p["kind"] == "failed", do: %{acc | counts: %{acc.counts | watch_fail: acc.counts.watch_fail + 1}}, else: acc
-        prev = acc.watch[wid]
-        n = if prev, do: prev["count"] + 1, else: 1
-        lines = if prev, do: Enum.reject(acc.lines, &(&1["rowid"] == prev["rowid"])), else: acc.lines
-        text = if n > 1, do: "#{l["text"]} (×#{n})", else: l["text"]
-        l = Map.merge(l, %{"count" => n, "text" => text, "class" => "infra"})
-        %{acc | lines: [l | lines], watch: Map.put(acc.watch, wid, l)}
+    case acc.asked[p["ask"]] do
+      nil -> push(acc, %{l | "text" => "answered: " <> ans})
+      rid -> %{acc | lines: Enum.map(acc.lines, &answered(&1, rid, ans))}
+    end
+  end
 
-      "ledger.appended" ->
-        push(acc, %{l | "group" => "ledger"})
+  defp line_watch(acc, l, p) do
+    wid = p["watch"]
+    acc = if p["kind"] == "failed", do: %{acc | counts: %{acc.counts | watch_fail: acc.counts.watch_fail + 1}}, else: acc
+    prev = acc.watch[wid]
+    n = if prev, do: prev["count"] + 1, else: 1
+    lines = if prev, do: Enum.reject(acc.lines, &(&1["rowid"] == prev["rowid"])), else: acc.lines
+    text = if n > 1, do: "#{l["text"]} (×#{n})", else: l["text"]
+    l = Map.merge(l, %{"count" => n, "text" => text, "class" => "infra"})
+    %{acc | lines: [l | lines], watch: Map.put(acc.watch, wid, l)}
+  end
 
-      "assumption.made" ->
-        push(acc, Map.put(l, "lid", p["ledger_id"]))
-
-      "post.created" ->
-        if p["level"] in ["plan", "scope_change"] do
-          push(acc, %{l | "group" => "pinned"})
-        else
-          n = Map.get(acc.fyi, e["node"], 0) + 1
-          l = if p["level"] == "fyi" and n > 2, do: Map.put(l, "hidden_fyi", true), else: l
-          push(%{acc | fyi: Map.put(acc.fyi, e["node"], n)}, l)
-        end
-
-      _ ->
-        push(acc, l)
+  defp line_post(acc, l, p, node) do
+    if p["level"] in ["plan", "scope_change"] do
+      push(acc, %{l | "group" => "pinned"})
+    else
+      n = Map.get(acc.fyi, node, 0) + 1
+      l = if p["level"] == "fyi" and n > 2, do: Map.put(l, "hidden_fyi", true), else: l
+      push(%{acc | fyi: Map.put(acc.fyi, node, n)}, l)
     end
   end
 

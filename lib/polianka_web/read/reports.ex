@@ -1,0 +1,256 @@
+defmodule PoliankaWeb.Read.Reports do
+  @moduledoc """
+  Report, results, ledger, watches and check reads behind `PoliankaWeb.Read`.
+  """
+  alias PoliankaWeb.Read
+  alias PoliankaWeb.Read.{Nodes, Topics}
+
+  @doc "Results of a topic, newest first, each with `\"node_name\"`. `status:` filter."
+  @spec results(PoliankaWeb.Read.tid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result([PoliankaWeb.Read.row])
+  def results(tid, opts \\ []) do
+    with {:ok, l} <- Topics.topic_table(tid, "results", opts), {:ok, ss} <- Read.rows(tid, "sessions", Read.timeout(opts)) do
+      names = Map.new(ss, &{&1["id"], &1["name"]})
+      l = if s = opts[:status], do: Enum.filter(l, &(&1["status"] == s)), else: l
+      l = Enum.map(l, &Map.put(&1, "node_name", names[&1["node"]]))
+      {:ok, Enum.sort_by(l, &(&1["created_at"] || ""), :desc)}
+    end
+  end
+
+  @doc "Ledger entries of a topic (newest first). `status:` filter (\"active\", \"proposed\", ...)."
+  @spec ledger(PoliankaWeb.Read.tid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result([PoliankaWeb.Read.row])
+  def ledger(tid, opts \\ []) do
+    with {:ok, l} <- Topics.topic_table(tid, "ledger_entries", opts) do
+      l = if s = opts[:status], do: Enum.filter(l, &(&1["status"] == s)), else: l
+      {:ok, Enum.sort_by(l, &{&1["ts"] || "", &1["event_rowid"] || 0}, :desc)}
+    end
+  end
+
+  @doc "Watches of a topic (newest first)."
+  @spec watches(PoliankaWeb.Read.tid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result([PoliankaWeb.Read.row])
+  def watches(tid, opts \\ []) do
+    with {:ok, l} <- Topics.topic_table(tid, "watches", opts), do: {:ok, Enum.sort_by(l, &(&1["created_at"] || ""), :desc)}
+  end
+
+  @doc """
+  Report of session `nid`: `%{report: reports row | nil, title, summary (= subtitle), blocks: [report_blocks rows by pos]}`
+  plus what the report page derives its feed from (TS `outputs.derive`): `node`, `sessions` (the topic's), `posts`,
+  `results`, `attachments`, `asks`, `intents`, `worktrees`, `build_gates`, `revisions`, `reported` (session.reported
+  payloads, newest first) and `chat` (last 6 user / assistant_text transcript entries, oldest first).
+  """
+  @spec report(PoliankaWeb.Read.nid, PoliankaWeb.Read.opts) :: PoliankaWeb.Read.result(map)
+  def report(nid, opts \\ []) do
+    t = Read.timeout(opts)
+
+    with {:ok, tid} <- Topics.topic_of(nid, t),
+         {:ok, reps} <- Read.rows(tid, "reports", t),
+         {:ok, blocks} <- Read.rows(tid, "report_blocks", t) do
+      rep = Enum.find(reps, &(&1["session"] == nid))
+      mine = fn table, key -> rep_rows(tid, table, t) |> Enum.filter(&(&1[key] == nid)) end
+      posts = mine.("posts", "node")
+      ids = MapSet.new(posts, & &1["id"])
+      results = mine.("results", "node")
+      rids = MapSet.new(results, & &1["post"])
+      {:ok,
+       %{
+         report: rep,
+         title: rep && rep["title"],
+         summary: rep && rep["subtitle"],
+         blocks: blocks |> Enum.filter(&(&1["session"] == nid)) |> Enum.sort_by(&(&1["pos"] || 0)),
+         topic: tid,
+         topic_name: rep_rows(tid, "topics", t) |> Enum.find_value(&(&1["id"] == tid && &1["name"])),
+         node: (case Read.row(tid, "sessions", nid, t) do {:ok, %{} = s} -> s; _ -> nil end),
+         sessions: (case Read.slim_rows(tid, "sessions", t) do {:ok, l} when is_list(l) -> l; _ -> [] end),
+         reports: Enum.map(reps, & &1["session"]),
+         posts: posts,
+         results: results,
+         attachments: rep_rows(tid, "attachments", t) |> Enum.filter(&(MapSet.member?(ids, &1["post"]) or MapSet.member?(rids, &1["post"]))),
+         asks: rep_rows(tid, "asks", t) |> Enum.filter(&(&1["node"] == nid or &1["session"] == nid)) |> Enum.map(&Nodes.slim_ask/1),
+         intents: mine.("intents", "node"),
+         worktrees: mine.("worktrees", "node"),
+         build_gates: mine.("build_gates", "node"),
+         revisions: mine.("report_revisions", "session") |> Enum.sort_by(&(&1["rev"] || 0), :desc)
+       }
+       |> Map.merge(report_extras(tid, nid, t))}
+    end
+  end
+
+  defp report_extras(tid, nid, t) do
+    %{
+      reported: reported(nid, t),
+      checks: checks(nid, t),
+      task: spawn_task(nid, t),
+      topic_results: rep_rows(tid, "results", t),
+      topic_posts: rep_rows(tid, "posts", t),
+      ledger: rep_rows(tid, "ledger_entries", t) |> Enum.filter(&(&1["by_node"] == nid and &1["type"] in ~w(agreement assumption))),
+      watches: rep_rows(tid, "watches", t) |> Enum.filter(&(&1["owner"] == nid)),
+      chat: rep_chat(nid, t)
+    }
+  end
+
+  @doc "Topic Overview raw data (spec 2.3): sessions (with last update), results, posts, attachments, worktrees, reports, now blocks, decisions."
+  def overview(tid, opts \\ []) do
+    t = Read.timeout(opts)
+
+    with {:ok, %{sessions: ss}} <- Topics.topic(tid, opts) do
+      {:ok,
+       %{
+         sessions: ss,
+         results: rep_rows(tid, "results", t),
+         posts: rep_rows(tid, "posts", t),
+         attachments: rep_rows(tid, "attachments", t),
+         worktrees: rep_rows(tid, "worktrees", t),
+         reports: rep_rows(tid, "reports", t),
+         blocks: rep_rows(tid, "report_blocks", t) |> Enum.filter(&(&1["kind"] == "now")),
+         ledger: rep_rows(tid, "ledger_entries", t) |> Enum.filter(&(&1["type"] in ~w(agreement assumption))),
+         themes: rep_rows(tid, "ledger_entries", t) |> Enum.filter(&(&1["type"] == "thread")),
+         spawns: spawns(tid, t)
+       }}
+    end
+  end
+
+  # Session id -> %{"task", "thread"} from the topic's spawn events (session rows carry no task text).
+  defp spawns(tid, t) do
+    sql =
+      "SELECT json_extract(payload, '$.session.id'), json_extract(payload, '$.spawn.task'), " <>
+        "json_extract(payload, '$.spawn.thread') FROM events WHERE type = 'session.spawned' AND topic = ?1"
+
+    case Read.q(sql, [tid], t) do
+      {:ok, rows} -> for [id, task, th] <- rows, is_binary(id), into: %{}, do: {id, %{"task" => task, "thread" => th}}
+      _ -> %{}
+    end
+  end
+
+  defp rep_rows(tid, table, t) do
+    case Read.rows(tid, table, t) do
+      {:ok, l} when is_list(l) -> l
+      _ -> []
+    end
+  end
+
+  @doc """
+  Test runs of a session (spec 8.7), newest first: tool results whose text a fixed parser reads as a test
+  summary (pytest, cargo, ExUnit), with the command or intent of their call. `[%{"at", "cmd", "outcome", "failed"}]`.
+  """
+  def checks(nid, t \\ 2_000) do
+    sql =
+      "SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 AND json_extract(data, '$.kind') = 'tool_result' " <>
+        "AND (json_extract(data, '$.body.text') LIKE '%passed%' OR json_extract(data, '$.body.text') LIKE '%failed%' " <>
+        "OR json_extract(data, '$.body.text') LIKE '%failures%') ORDER BY json_extract(data, '$.ord') DESC LIMIT 300"
+
+    case Read.q(sql, [nid], t) do
+      {:ok, rows} -> check_rows(nid, rows, t)
+      _ -> []
+    end
+  end
+
+  defp check_rows(nid, rows, t) do
+    res =
+      for [d] <- rows, e = JSON.decode!(d), o = PoliankaWeb.SessionLive.Notes.test_outcome(get_in(e, ["body", "text"])) do
+        {e, o}
+      end
+
+    cids = for {e, _} <- res, c = get_in(e, ["body", "tool", "call_id"]), is_binary(c), uniq: true, do: c
+    calls = check_calls(nid, cids, t)
+
+    for {e, o} <- res do
+      cid = get_in(e, ["body", "tool", "call_id"])
+      %{"at" => e["ts"], "cmd" => check_cmd(calls[cid], get_in(e, ["body", "tool", "name"])), "outcome" => o, "failed" => o =~ "failed"}
+    end
+  end
+
+  defp check_calls(_nid, [], _t), do: %{}
+
+  defp check_calls(nid, cids, t) do
+    cids
+    |> Enum.chunk_every(200)
+    |> Enum.flat_map(fn part ->
+      ph = Enum.map_join(1..length(part), ",", &"?#{&1 + 1}")
+      sql = "SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 AND json_extract(data, '$.kind') = 'tool_call' " <>
+              "AND json_extract(data, '$.body.tool.call_id') IN (#{ph})"
+
+      case Read.q(sql, [nid | part], t) do
+        {:ok, rows} -> for [d] <- rows, e = JSON.decode!(d), do: {get_in(e, ["body", "tool", "call_id"]), get_in(e, ["body", "tool", "args"])}
+        _ -> []
+      end
+    end)
+    |> Map.new()
+  end
+
+  @doc "A short label for a test run: the test command line, else the call's intent, else the tool name."
+  def check_cmd(args, name) when is_map(args) do
+    src = Enum.find_value(["command", "code", "cmd"], &(is_binary(args[&1]) && args[&1])) || ""
+    line = src |> String.split("\n") |> Enum.find(&(&1 =~ ~r/\b(mix test|pytest|cargo test|pixi run \S*test)/))
+    l = (line && Regex.run(~r/(mix test|pytest|cargo test|pixi run \S*test)[^'"|;&\n]*/, line)) || nil
+    s = (l && String.trim(hd(l))) || args["intent"] || to_string(name || "tool")
+    if String.length(s) > 70, do: String.slice(s, 0, 69) <> "…", else: s
+  end
+
+  def check_cmd(_, name), do: to_string(name || "tool")
+
+  @doc "A session's turn reports (session.reported payloads, `at` filled from the event), newest first."
+  def reported(nid, t \\ 2_000) do
+    case Read.q("SELECT ts, payload FROM events WHERE type = 'session.reported' AND node = ?1 ORDER BY rowid DESC", [nid], t) do
+      {:ok, rows} ->
+        for [ts, p] <- rows do
+          p = if is_binary(p), do: (case JSON.decode(p) do {:ok, m} when is_map(m) -> m; _ -> %{} end), else: p || %{}
+          Map.put_new(p, "at", ts)
+        end
+
+      _ ->
+        []
+    end
+  end
+
+  @doc """
+  A spawned session's task card: the full task text and the spawn's done_when/access, from its
+  `session.spawned` event (nil when the session was not spawned with a task).
+  """
+  def spawn_task(nid, t \\ 2_000) when is_binary(nid) do
+    sql =
+      "SELECT payload, ts FROM events WHERE type = 'session.spawned' AND " <>
+        "json_extract(payload, '$.session.id') = ?1 ORDER BY rowid LIMIT 1"
+
+    case Read.q(sql, [nid], t) do
+      {:ok, [[p | ts] | _]} ->
+        p = if is_binary(p), do: (case JSON.decode(p) do {:ok, m} when is_map(m) -> m; _ -> %{} end), else: p || %{}
+        sp = if is_map(p["spawn"]), do: p["spawn"], else: %{}
+        s = if is_map(p["session"]), do: p["session"], else: %{}
+        task = sp["task"] || p["task_excerpt"]
+
+        if task in [nil, ""],
+          do: nil,
+          else: %{"task" => to_string(task), "done_when" => List.wrap(sp["done_when"]), "access" => sp["access"],
+                  "mode" => s["mode"], "role" => s["role"], "model" => s["model"], "title" => s["title"], "at" => List.first(ts)}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp rep_chat(nid, t) do
+    sql =
+      "SELECT data FROM entities WHERE kind = 'transcript_entry' AND topic = ?1 AND " <>
+        "json_extract(data, '$.kind') IN ('user', 'assistant_text') ORDER BY json_extract(data, '$.ord') DESC LIMIT 6"
+
+    case Read.q(sql, [nid], t) do
+      {:ok, rows} -> rows |> Enum.map(fn [d] -> d |> JSON.decode!() |> Nodes.clean_entry() end) |> Enum.reverse()
+      _ -> []
+    end
+  end
+
+  @doc "A result by id: scans topics for its row. opts `topic:` narrows the scan."
+  def result(rid, opts \\ []) do
+    tids =
+      case opts[:topic] do
+        nil -> case Topics.topics(opts) do {:ok, ts} -> Enum.map(ts, & &1.id); _ -> [] end
+        t -> [t]
+      end
+
+    Enum.find_value(tids, {:error, :not_found}, fn tid ->
+      case Read.table(tid, "results", opts) do
+        {:ok, rs} -> case Enum.find(rs, &(&1["id"] == rid)) do nil -> nil; r -> {:ok, Map.put_new(r, "topic", tid)} end
+        _ -> nil
+      end
+    end)
+  end
+end

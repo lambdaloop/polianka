@@ -124,56 +124,69 @@ defmodule Polianka.Tools.Hub.Report do
       |> Enum.reduce(acc, fn {o, n}, acc -> op(o, n, rev, acc) end)
 
     errs = Enum.reduce(acc.blocks, acc.errs, fn b, e -> if b["rev"] == rev, do: complete(b, e, "block #{b["id"]}"), else: e end)
-
-    {result, errs} =
-      if Map.has_key?(args, "result") do
-        r =
-          case Polianka.Boundary.Ledger.parse_takeaway(args["result"]) do
-            {:ok, ""} -> nil
-            {:ok, s} -> s
-            {:error, why} ->
-              Polianka.Boundary.rejected(:ledger_takeaway, args["result"], why)
-              nil
-          end
-
-        spec = r && Enum.find(acc.blocks, &(&1["kind"] == "claim" and &1["label"] == "speculative" and String.trim(to_string(&1["text"])) == r))
-        {r, if(spec, do: errs ++ ["result: #{spec["id"]} is speculative; a speculative claim can't be the result line"], else: errs)}
-      else
-        {doc["result"], errs}
-      end
-
+    {result, errs} = result_line(doc, args, acc, errs)
     {blocks, folded, errs} = fold(acc.blocks, acc.folded, rev, errs)
 
     if errs != [] do
       {:error, @refused <> Enum.join(Enum.uniq(errs), "\n")}
     else
-      # a new figure's attachment path is uploaded to a blob (TS reports.ts attachment → blob)
-      blocks = Enum.map(blocks, fn
-        %{"kind" => "figure", "rev" => ^rev} = b ->
-          case blank?(b["blob"]) and b["attachment"] && upload.(to_string(b["attachment"])) do
-            h when is_binary(h) -> Map.put(b, "blob", h)
-            _ -> b
-          end
-        b -> b
-      end)
+      blocks = upload_figures(blocks, rev, upload)
       d = diff_line(before, blocks)
-      pin_changed = pin != :keep and pin != (doc["pin"] || [])
-
-      line =
-        [if(d.line != "no change", do: d.line, else: ""), if(result != doc["result"], do: "result line changed", else: ""),
-         if(pin_changed, do: if(pin != [], do: "pinned #{length(pin)}", else: "pins cleared"), else: "")]
-        |> Enum.reject(&(&1 == ""))
-        |> Enum.join(" · ")
-        |> then(&if(&1 == "", do: "no change", else: &1))
-
+      line = change_line(d, result, doc, pin)
       doc = Map.merge(doc, %{"rev" => rev, "blocks" => blocks, "folded" => folded, "result" => result, "updated_at" => ts})
-      doc = case pin do :keep -> doc; [] -> Map.delete(doc, "pin"); l -> Map.put(doc, "pin", l) end
-      t = args["title"]
-      doc = if is_binary(t) and String.trim(t) != "", do: Map.put(doc, "title", String.slice(String.trim(t), 0, 200)), else: doc
-      doc = if Map.has_key?(args, "subtitle"), do: Map.put(doc, "subtitle", if(args["subtitle"] in [nil, ""], do: nil, else: String.slice(String.trim(to_string(args["subtitle"])), 0, 400))), else: doc
+      doc = put_pin(doc, pin)
+      doc = put_title(doc, args)
 
       {:ok, %{doc: doc, rev: rev, ops: Enum.reverse(acc.applied), diff_line: line, changed_blocks: d.changed, notes: notes, changed?: true}}
     end
+  end
+
+  defp result_line(doc, args, acc, errs) do
+    if Map.has_key?(args, "result") do
+      r =
+        case Polianka.Boundary.Ledger.parse_takeaway(args["result"]) do
+          {:ok, ""} -> nil
+          {:ok, s} -> s
+          {:error, why} ->
+            Polianka.Boundary.rejected(:ledger_takeaway, args["result"], why)
+            nil
+        end
+
+      spec = r && Enum.find(acc.blocks, &(&1["kind"] == "claim" and &1["label"] == "speculative" and String.trim(to_string(&1["text"])) == r))
+      {r, if(spec, do: errs ++ ["result: #{spec["id"]} is speculative; a speculative claim can't be the result line"], else: errs)}
+    else
+      {doc["result"], errs}
+    end
+  end
+
+  # a new figure's attachment path is uploaded to a blob (TS reports.ts attachment → blob)
+  defp upload_figures(blocks, rev, upload) do
+    Enum.map(blocks, fn
+      %{"kind" => "figure", "rev" => ^rev} = b ->
+        case blank?(b["blob"]) and b["attachment"] && upload.(to_string(b["attachment"])) do
+          h when is_binary(h) -> Map.put(b, "blob", h)
+          _ -> b
+        end
+      b -> b
+    end)
+  end
+
+  defp change_line(d, result, doc, pin) do
+    pin_changed = pin != :keep and pin != (doc["pin"] || [])
+
+    [if(d.line != "no change", do: d.line, else: ""), if(result != doc["result"], do: "result line changed", else: ""),
+     if(pin_changed, do: if(pin != [], do: "pinned #{length(pin)}", else: "pins cleared"), else: "")]
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join(" · ")
+    |> then(&if(&1 == "", do: "no change", else: &1))
+  end
+
+  defp put_pin(doc, pin), do: (case pin do :keep -> doc; [] -> Map.delete(doc, "pin"); l -> Map.put(doc, "pin", l) end)
+
+  defp put_title(doc, args) do
+    t = args["title"]
+    doc = if is_binary(t) and String.trim(t) != "", do: Map.put(doc, "title", String.slice(String.trim(t), 0, 200)), else: doc
+    if Map.has_key?(args, "subtitle"), do: Map.put(doc, "subtitle", if(args["subtitle"] in [nil, ""], do: nil, else: String.slice(String.trim(to_string(args["subtitle"])), 0, 400))), else: doc
   end
 
   defp op(o, n, rev, acc) do
@@ -247,21 +260,7 @@ defmodule Polianka.Tools.Hub.Report do
     fields = Map.take(f, @fields[kind])
     e = fn errs, m -> errs ++ ["#{where}: #{m}"] end
 
-    errs =
-      if kind == "claim" do
-        errs = if Map.has_key?(fields, "label") and fields["label"] not in @labels, do: e.(errs, "label must be observed, inferred or speculative"), else: errs
-        errs = if fields["confidence"] != nil and fields["confidence"] not in @confidence, do: e.(errs, "confidence must be low, med or high"), else: errs
-
-        case Map.fetch(fields, "evidence") do
-          :error -> errs
-          {:ok, l} when is_list(l) ->
-            if Enum.all?(l, &(is_map(&1) and &1["type"] in @evidence and &1["ref"] not in [nil, ""])),
-              do: errs, else: e.(errs, "each evidence needs type (#{Enum.join(@evidence, "|")}) and ref")
-          _ -> e.(errs, "evidence must be a list of {type, ref}")
-        end
-      else
-        errs
-      end
+    errs = if kind == "claim", do: claim_errs(fields, errs, where), else: errs
 
     {fields, errs} =
       case {kind, Map.fetch(fields, "done_when")} do
@@ -274,6 +273,20 @@ defmodule Polianka.Tools.Hub.Report do
 
     errs = if Map.has_key?(fields, "items") and not is_list(fields["items"]), do: e.(errs, "items must be a list"), else: errs
     {kind, fields, errs}
+  end
+
+  defp claim_errs(fields, errs, where) do
+    e = fn errs, m -> errs ++ ["#{where}: #{m}"] end
+    errs = if Map.has_key?(fields, "label") and fields["label"] not in @labels, do: e.(errs, "label must be observed, inferred or speculative"), else: errs
+    errs = if fields["confidence"] != nil and fields["confidence"] not in @confidence, do: e.(errs, "confidence must be low, med or high"), else: errs
+
+    case Map.fetch(fields, "evidence") do
+      :error -> errs
+      {:ok, l} when is_list(l) ->
+        if Enum.all?(l, &(is_map(&1) and &1["type"] in @evidence and &1["ref"] not in [nil, ""])),
+          do: errs, else: e.(errs, "each evidence needs type (#{Enum.join(@evidence, "|")}) and ref")
+      _ -> e.(errs, "evidence must be a list of {type, ref}")
+    end
   end
 
   defp complete(%{"kind" => "figure"} = b, errs, w) do
