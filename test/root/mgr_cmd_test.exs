@@ -1,0 +1,73 @@
+defmodule Polianka.Root.MgrCmdTest do
+  use ExUnit.Case, async: false
+  alias Polianka.Root.{MgrCmd, Server}
+
+  setup_all do
+    unless Process.whereis(Polianka.Tasks), do: start_supervised!({Task.Supervisor, name: Polianka.Tasks})
+    unless Process.whereis(Polianka.Registry), do: start_supervised!({Registry, keys: :unique, name: Polianka.Registry})
+    unless Process.whereis(Polianka.Commands.QueueSup),
+      do: start_supervised!({DynamicSupervisor, name: Polianka.Commands.QueueSup, strategy: :one_for_one})
+    dir = Path.join(System.tmp_dir!(), "pe_mgrcmd_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    unless Process.whereis(Polianka.PubSub), do: start_supervised!({Phoenix.PubSub, name: Polianka.PubSub})
+    start_supervised!({Polianka.EventStore, path: Path.join(dir, "core.db"), name: :mgrcmd_store, segment_ms: :off, disk_ms: :off, backup_hour: :off})
+    :ok
+  end
+
+  setup do
+    t = "mgrcmd_#{System.unique_integer([:positive])}"
+    dir = Path.join(System.tmp_dir!(), "root-mc-#{System.unique_integer([:positive])}")
+    on_exit(fn -> Polianka.Flags.set(:command_log, t, false, :mgrcmd_store); File.rm_rf(dir) end)
+    %{t: t, dir: dir}
+  end
+
+  defp item(key), do: %{"key" => key, "kind" => "report", "needs" => true, "line" => "#{key} blocked", "item" => %{"name" => key}}
+
+  defp start(t, dir, deliver) do
+    opts = [topic: t, root_sid: "mgr", dir: dir, sweep_ms: 3_600_000, group_wait_ms: 0, deliver: deliver]
+    {:ok, pid} = Server.start_link(opts)
+    Process.unlink(pid)
+    pid
+  end
+
+  test "flag on: a failed send is retried by the command queue, the batch is accepted once", %{t: t, dir: dir} do
+    :ok = Polianka.Flags.set(:command_log, t, true, :mgrcmd_store)
+    me = self()
+    n = :counters.new(1, [])
+
+    deliver = fn sid, text, how ->
+      :counters.add(n, 1, 1)
+      send(me, {:delivered, sid, text, how})
+      if :counters.get(n, 1) == 1, do: {:error, :busy}, else: :ok
+    end
+
+    s = start(t, dir, deliver)
+    :ok = Server.enqueue(s, item("a"))
+    assert_receive {:delivered, "mgr", text, "follow_up"}, 2_000
+    assert text =~ ~r/\[mq_batch mq_[0-9a-f]+\]$/
+    assert_receive {:delivered, "mgr", ^text, "follow_up"}, 2_000
+    eventually(fn -> match?([%{"accepted" => true}], Server.state(s).q.inflight) end)
+    refute_receive {:delivered, _, _, _}, 300
+    GenServer.stop(s)
+  end
+
+  test "flag on: a dead command puts the items back to pending", %{t: t, dir: dir} do
+    :ok = Polianka.Flags.set(:command_log, t, true, :mgrcmd_store)
+    s = start(t, dir, fn _, _, _ -> {:error, :bad_request} end)
+    :ok = Server.enqueue(s, item("a"))
+    eventually(fn -> st = Server.state(s).q; st.inflight == [] and match?([%{"key" => "a"}], st.pending) end)
+    GenServer.stop(s)
+  end
+
+  test "flag off: submit is a fallback" do
+    assert MgrCmd.submit("flag_off_topic", "mgr", "b1", "x", fn _, _, _ -> :ok end) == :fallback
+  end
+
+  defp eventually(f, n \\ 50) do
+    cond do
+      f.() -> :ok
+      n == 0 -> flunk("condition not reached")
+      true -> Process.sleep(40); eventually(f, n - 1)
+    end
+  end
+end

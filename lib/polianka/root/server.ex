@@ -32,7 +32,7 @@ defmodule Polianka.Root.Server do
   @vsn 2
 
   alias Polianka.Persist.Latest
-  alias Polianka.Root.{AskRouting, MgrQueue, Obligations, Stale, Wakes}
+  alias Polianka.Root.{AskRouting, MgrCmd, MgrQueue, Obligations, Stale, Wakes}
   alias Polianka.Wake.{AutoResume, Items}
 
   @call_ms 2_000
@@ -136,18 +136,23 @@ defmodule Polianka.Root.Server do
     _ = Latest.settle(Path.join(dir, "root.json"))
     saved = load(Path.join(dir, "root.json"))
 
-    q =
-      MgrQueue.new(
-        group_wait_ms: Keyword.get(opts, :group_wait_ms, @group_wait_ms),
-        redeliver_ms: opts[:redeliver_ms],
-        pending: saved["pending"] || [],
-        inflight: saved["inflight"] || []
-      )
-      |> MgrQueue.start()
+    q = MgrCmd.load_queue(opts, saved, @group_wait_ms)
 
+    st = initial_state(st0, saved, q)
+
+    if q.pending != [], do: Logger.info("root #{st.topic}: #{length(q.pending)} manager message(s) pending after start")
+    st = if saved != %{}, do: recovery(st, saved["clean"] == true), else: st
+    st = phase(st, "state_loaded")
+    save(st)
+    send(self(), :flush)
+    {:noreply, st |> subscribe() |> schedule_sweep() |> arm_resume()}
+  end
+
+  defp initial_state(%State{o: opts} = st0, saved, q) do
+    dir = Keyword.fetch!(opts, :dir)
     rel = opts[:release] || %{}
 
-    st = %State{
+    %State{
       o: opts,
       topic: Keyword.fetch!(opts, :topic),
       root_sid: opts[:root_sid] || saved["root_sid"],
@@ -165,13 +170,6 @@ defmodule Polianka.Root.Server do
       resume: saved["resume"] || %{},
       timings: Map.get(st0, :timings) || %{}
     }
-
-    if q.pending != [], do: Logger.info("root #{st.topic}: #{length(q.pending)} manager message(s) pending after start")
-    st = if saved != %{}, do: recovery(st, saved["clean"] == true), else: st
-    st = phase(st, "state_loaded")
-    save(st)
-    send(self(), :flush)
-    {:noreply, st |> subscribe() |> schedule_sweep() |> arm_resume()}
   end
 
   @impl true
@@ -323,6 +321,11 @@ defmodule Polianka.Root.Server do
   @impl true
   def handle_cast({:turn_started, sid}, st), do: {:noreply, do_turn_started(sid, st)}
 
+  def handle_cast({:cmd_result, nil, frame}, st), do: {:noreply, st |> finish_cmd(MgrCmd.result(st.tasks, frame))}
+
+  defp finish_cmd(st, {ref, res}), do: done(st, ref, res)
+  defp finish_cmd(st, nil), do: st
+
   defp do_turn_started(sid, st) do
     st = %{st | resume: AutoResume.started(st.resume, sid)}
     st = Map.put(st, :runs, Map.put(Map.get(st, :runs) || %{}, sid, {now(st), false}))
@@ -346,9 +349,7 @@ defmodule Polianka.Root.Server do
     follow_events(st)
     st = st |> schedule_sweep() |> subscribe()
     t = now(st)
-    # TS redeliverMs. An accepted batch sits in the session's persisted follow-up queue while we watch
-    # the session: it is confirmed by the turn that took it or re-sent when the session dies, not here.
-    {stale, _keep} = Enum.split_with(st.q.inflight, &(t - (Polianka.Root.Text.parse_iso_ms(&1["sent_at"]) || 0) > st.q.redeliver_ms and not in_task?(st, &1["id"]) and not &1["accepted"]))
+    {stale, _keep} = Enum.split_with(st.q.inflight, &(t - (Polianka.Root.Text.parse_iso_ms(&1["sent_at"]) || 0) > st.q.redeliver_ms and not in_task?(st, &1["id"]) and not &1["accepted"] and not MgrCmd.enabled?(st.topic)))
     st = Enum.reduce(stale, st, &unsend(&2, &1["id"]))
     st = overdue(st)
     st = proposal_sweep(st)
@@ -492,7 +493,7 @@ defmodule Polianka.Root.Server do
         receive do
           {:batch_out, b} ->
             {st, text} = with_notices(st, MgrQueue.digest_text(b["items"]) <> "\n[mq_batch #{b["id"]}]")
-            {true, deliver_async(st, {:batch, b["id"]}, st.root_sid, text, "follow_up")}
+            {true, submit_batch(st, b["id"], text)}
         after
           0 -> {true, st}
         end
@@ -569,26 +570,25 @@ defmodule Polianka.Root.Server do
   end
 
   # a batch still being sent when the manager's turn fails: marked, so its send result requeues it held
-  defp mark_failed_in_flight(st) do
-    inflight = Enum.map(st.q.inflight, &if(!&1["accepted"] and in_task?(st, &1["id"]), do: Map.put(&1, "failed", true), else: &1))
-    %{st | q: %{st.q | inflight: inflight}}
-  end
+  defp mark_failed_in_flight(st), do: %{st | q: MgrCmd.mark_failed(st.q, st.tasks)}
 
-  defp failed_in_flight?(st, id), do: Enum.any?(st.q.inflight, &(&1["id"] == id and &1["failed"] == true))
+  defp failed_in_flight?(st, id), do: MgrCmd.failed?(st.q, id)
 
   # the session took batch `id` (queued or started a turn); it waits for the turn that consumes it
-  defp accepted(st, id) do
-    inflight = Enum.map(st.q.inflight, &(if &1["id"] == id, do: Map.merge(&1, %{"accepted" => true, "acc" => st.seq}), else: &1))
-    save(%{st | q: %{st.q | inflight: inflight}})
-  end
+  defp accepted(st, id), do: save(%{st | q: MgrCmd.accepted(st.q, id, st.seq)})
 
   defp confirm_accepted(st, seq) do
-    {done, keep} = Enum.split_with(st.q.inflight, &(&1["accepted"] && (&1["acc"] || 0) < seq))
-    if done == [], do: st, else: save(%{st | q: %{st.q | inflight: keep}})
+    {done, q} = MgrCmd.confirm_accepted(st.q, seq)
+    if done == [], do: st, else: save(%{st | q: q})
   end
 
-  defp unsend_accepted(st) do
-    st.q.inflight |> Enum.filter(& &1["accepted"]) |> Enum.reduce(st, &unsend(&2, &1["id"]))
+  defp unsend_accepted(st), do: st.q.inflight |> Enum.filter(& &1["accepted"]) |> Enum.reduce(st, &unsend(&2, &1["id"]))
+
+  defp submit_batch(st, id, text) do
+    case MgrCmd.submit(st.topic, st.root_sid, id, text, st.o[:deliver] || {__MODULE__, :no_deliver, []}) do
+      :ok -> %{st | tasks: Map.put(st.tasks, make_ref(), {nil, {:batch, id}})}
+      _ -> deliver_async(st, {:batch, id}, st.root_sid, text, "follow_up")
+    end
   end
 
   defp subscribe(%State{sub: nil, root_sid: sid} = st) when is_binary(sid) do
