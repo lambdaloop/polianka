@@ -16,7 +16,7 @@ defmodule Polianka.Subcall.Models do
 
   defp cfg, do: Polianka.Config.get(:subcall)
 
-  def catalog, do: Keyword.get(cfg(), :models, Polianka.Config.get(:model_catalog))
+  def catalog, do: Keyword.get_lazy(cfg(), :models, fn -> Enum.map(Polianka.Config.get(:model_catalog), &Map.put(&1, :cost, catalog_cost(&1.provider, &1.id))) end)
 
   @doc """
   The model thread titles, descriptions and thinking summaries run on (config key `thread_model`): that id from
@@ -28,11 +28,17 @@ defmodule Polianka.Subcall.Models do
     case Enum.find(models, &(&1.id == id)) || Enum.find(models, &(&1.provider == "anthropic")) do
       nil -> Polianka.Subcall.pick_triage_model(models, nil)
       %{id: ^id} = m -> m
-      m -> %{m | id: id} |> Map.put(:cost, catalog_cost(id))
+      m -> %{m | id: id} |> Map.put(:cost, catalog_cost(m.provider, id))
     end
   end
 
-  defp catalog_cost(id), do: Enum.find_value(Polianka.Config.get(:model_catalog), %{}, &(&1.id == id && &1.cost))
+  # $ per million tokens from the one price table; Anthropic cache writes cost 1.25x input, OpenAI has none
+  defp catalog_cost(provider, id) do
+    case Map.get(Polianka.Config.get(:model_prices), id) do
+      [i, o, r] -> %{input: i / 1, output: o / 1, cache_read: r / 1, cache_write: if(provider == "anthropic", do: i * 1.25, else: 0.0)}
+      _ -> %{}
+    end
+  end
 
   @doc """
   Models whose provider has credentials. With no Anthropic key, the Anthropic models run through
