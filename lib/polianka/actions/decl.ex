@@ -121,20 +121,7 @@ defmodule Polianka.Actions.Decl do
     rm = Map.new(r)
     for {k, _} <- r, k not in @top_keys, do: bad(~s(unknown key "#{k}"))
 
-    args =
-      case Map.fetch(rm, "args") do
-        :error ->
-          []
-
-        {:ok, a} ->
-          unless obj?(a), do: bad("args: an object of name → spec")
-
-          for {an, as} <- pairs(a) do
-            if not Regex.match?(@argname_re, an) or an == "previous_ref", do: bad("args.#{an}: not a valid argument name")
-            {an, parse_arg_spec!(an, as)}
-          end
-      end
-
+    args = parse_args!(rm)
     names = Enum.map(args, &elem(&1, 0))
     unless Map.has_key?(rm, "run"), do: bad("run: required")
     run = template!("run", rm["run"], names, [])
@@ -147,57 +134,80 @@ defmodule Polianka.Actions.Decl do
 
     approve = Map.get(rm, "approve") || "ask"
     unless approve in @approve, do: bad("approve: ask | grant | auto")
+    modes = parse_modes!(rm)
+    cwd = parse_cwd!(rm)
+    restart_hosts = Map.get(rm, "restart_hosts") || "none"
+    unless restart_hosts in ~w(none jcode pi all), do: bad("restart_hosts: none | jcode | pi | all")
+    if Map.has_key?(rm, "restart_root") and not is_boolean(rm["restart_root"]), do: bad("restart_root: true | false")
+    summary = parse_summary!(rm, names)
+
+    Map.merge(
+      %{
+        name: name, run: run, args: args, health: health, previous: previous, rollback: rollback,
+        approve: approve, restart_hosts: restart_hosts, restart_root: rm["restart_root"] == true,
+        modes: Enum.uniq(modes), cwd: cwd, summary: summary
+      },
+      limits(rm)
+    )
+  end
+
+  defp parse_args!(rm) do
+    case Map.fetch(rm, "args") do
+      :error ->
+        []
+
+      {:ok, a} ->
+        unless obj?(a), do: bad("args: an object of name → spec")
+
+        for {an, as} <- pairs(a) do
+          if not Regex.match?(@argname_re, an) or an == "previous_ref", do: bad("args.#{an}: not a valid argument name")
+          {an, parse_arg_spec!(an, as)}
+        end
+    end
+  end
+
+  defp parse_modes!(rm) do
     modes = if Map.has_key?(rm, "modes"), do: rm["modes"], else: ["build"]
 
     if not is_list(modes) or modes == [] or Enum.any?(modes, &(&1 not in @modes)),
       do: bad("modes: a non-empty list of #{Enum.join(@modes, " | ")}")
 
-    cwd =
-      case Map.fetch(rm, "cwd") do
-        :error ->
-          "."
+    modes
+  end
 
-        {:ok, c} ->
-          if not is_binary(c) or c == "" or String.starts_with?(c, "/") or ".." in String.split(c, "/"),
-            do: bad("cwd: a path relative to the root folder (no ..)")
+  defp parse_cwd!(rm) do
+    case Map.fetch(rm, "cwd") do
+      :error ->
+        "."
 
-          case String.replace(c, ~r/\/+$/, "") do
-            "" -> "."
-            x -> x
-          end
-      end
+      {:ok, c} ->
+        if not is_binary(c) or c == "" or String.starts_with?(c, "/") or ".." in String.split(c, "/"),
+          do: bad("cwd: a path relative to the root folder (no ..)")
 
-    restart_hosts = Map.get(rm, "restart_hosts") || "none"
-    unless restart_hosts in ~w(none jcode pi all), do: bad("restart_hosts: none | jcode | pi | all")
-    if Map.has_key?(rm, "restart_root") and not is_boolean(rm["restart_root"]), do: bad("restart_root: true | false")
+        case String.replace(c, ~r/\/+$/, "") do
+          "" -> "."
+          x -> x
+        end
+    end
+  end
 
-    summary =
-      case Map.fetch(rm, "summary") do
-        :error ->
-          nil
+  defp parse_summary!(rm, names) do
+    case Map.fetch(rm, "summary") do
+      :error ->
+        nil
 
-        {:ok, s} ->
-          if not is_binary(s) or String.trim(s) == "" or String.length(s) > 100 or String.contains?(s, "\n"),
-            do: bad("summary: one line (≤ 100 chars)")
+      {:ok, s} ->
+        if not is_binary(s) or String.trim(s) == "" or String.length(s) > 100 or String.contains?(s, "\n"),
+          do: bad("summary: one line (≤ 100 chars)")
 
-          s = String.trim(s)
-          for [_, n] <- Regex.scan(@ph_re, s), n not in names, do: bad("summary: unknown placeholder {#{n}}")
-          s
-      end
+        s = String.trim(s)
+        for [_, n] <- Regex.scan(@ph_re, s), n not in names, do: bad("summary: unknown placeholder {#{n}}")
+        s
+    end
+  end
 
+  defp limits(rm) do
     %{
-      name: name,
-      run: run,
-      args: args,
-      health: health,
-      previous: previous,
-      rollback: rollback,
-      approve: approve,
-      restart_hosts: restart_hosts,
-      restart_root: rm["restart_root"] == true,
-      modes: Enum.uniq(modes),
-      cwd: cwd,
-      summary: summary,
       health_retries: pos_int(rm["health_retries"], "health_retries", 0, 60, 10),
       health_interval_s: pos_int(rm["health_interval_s"], "health_interval_s", 0, 30, 1),
       health_timeout_s: pos_int(rm["health_timeout_s"], "health_timeout_s", 1, 120, 5),
@@ -259,60 +269,74 @@ defmodule Polianka.Actions.Decl do
     kinds = Enum.count([Map.has_key?(r, "enum"), Map.has_key?(r, "pattern"), r["type"] == "int"], & &1)
     if kinds != 1, do: bad(~s[args.#{name}: exactly one of enum, pattern or type:"int" (no free-form values)])
     if Map.has_key?(r, "type") and r["type"] not in ["int", "string"], do: bad("args.#{name}.type: string or int")
-    spec = %{"type" => if(r["type"] == "int", do: "int", else: "string")}
 
-    spec =
-      if Map.has_key?(r, "enum") do
-        e = r["enum"]
+    %{"type" => if(r["type"] == "int", do: "int", else: "string")}
+    |> spec_enum(r, name)
+    |> spec_pattern(r, name)
+    |> spec_int(r, name)
+    |> spec_dash(r, name)
+    |> spec_description(r)
+    |> spec_default(r, name)
+  end
 
-        if not is_list(e) or e == [] or Enum.any?(e, &(not is_binary(&1) or &1 == "" or String.length(&1) > @max_arg_len)),
-          do: bad("args.#{name}.enum: a non-empty list of strings")
+  defp spec_enum(spec, r, name) do
+    if Map.has_key?(r, "enum") do
+      e = r["enum"]
 
-        Map.put(spec, "enum", e)
-      else
-        spec
+      if not is_list(e) or e == [] or Enum.any?(e, &(not is_binary(&1) or &1 == "" or String.length(&1) > @max_arg_len)),
+        do: bad("args.#{name}.enum: a non-empty list of strings")
+
+      Map.put(spec, "enum", e)
+    else
+      spec
+    end
+  end
+
+  defp spec_pattern(spec, r, name) do
+    if Map.has_key?(r, "pattern") do
+      p = r["pattern"]
+      if not is_binary(p) or p == "" or String.length(p) > 300, do: bad("args.#{name}.pattern: a regular expression (≤ 300 chars)")
+
+      case Regex.compile("^(?:#{p})$", "u") do
+        {:ok, _} -> Map.put(spec, "pattern", p)
+        {:error, {m, _}} -> bad("args.#{name}.pattern: #{m}")
       end
+    else
+      spec
+    end
+  end
 
-    spec =
-      if Map.has_key?(r, "pattern") do
-        p = r["pattern"]
-        if not is_binary(p) or p == "" or String.length(p) > 300, do: bad("args.#{name}.pattern: a regular expression (≤ 300 chars)")
+  defp spec_int(spec, r, name) do
+    if spec["type"] == "int" do
+      spec =
+        Enum.reduce(["min", "max"], spec, fn k, s ->
+          case Map.fetch(r, k) do
+            {:ok, v} when is_integer(v) -> Map.put(s, k, v)
+            {:ok, _} -> bad("args.#{name}.#{k}: an integer")
+            :error -> s
+          end
+        end)
 
-        case Regex.compile("^(?:#{p})$", "u") do
-          {:ok, _} -> Map.put(spec, "pattern", p)
-          {:error, {m, _}} -> bad("args.#{name}.pattern: #{m}")
-        end
-      else
-        spec
-      end
+      unless Map.has_key?(spec, "min") and Map.has_key?(spec, "max"), do: bad("args.#{name}: an int argument needs min and max")
+      spec
+    else
+      if Map.has_key?(r, "min") or Map.has_key?(r, "max"), do: bad(~s(args.#{name}: min/max are for type:"int"))
+      spec
+    end
+  end
 
-    spec =
-      if spec["type"] == "int" do
-        spec =
-          Enum.reduce(["min", "max"], spec, fn k, s ->
-            case Map.fetch(r, k) do
-              {:ok, v} when is_integer(v) -> Map.put(s, k, v)
-              {:ok, _} -> bad("args.#{name}.#{k}: an integer")
-              :error -> s
-            end
-          end)
+  defp spec_dash(spec, r, name) do
+    case Map.fetch(r, "allow_dash") do
+      {:ok, b} when is_boolean(b) -> Map.put(spec, "allow_dash", b)
+      {:ok, _} -> bad("args.#{name}.allow_dash: boolean")
+      :error -> spec
+    end
+  end
 
-        unless Map.has_key?(spec, "min") and Map.has_key?(spec, "max"), do: bad("args.#{name}: an int argument needs min and max")
-        spec
-      else
-        if Map.has_key?(r, "min") or Map.has_key?(r, "max"), do: bad(~s(args.#{name}: min/max are for type:"int"))
-        spec
-      end
+  defp spec_description(spec, r),
+    do: if(Map.has_key?(r, "description"), do: Map.put(spec, "description", String.slice(to_string(r["description"]), 0, 120)), else: spec)
 
-    spec =
-      case Map.fetch(r, "allow_dash") do
-        {:ok, b} when is_boolean(b) -> Map.put(spec, "allow_dash", b)
-        {:ok, _} -> bad("args.#{name}.allow_dash: boolean")
-        :error -> spec
-      end
-
-    spec = if Map.has_key?(r, "description"), do: Map.put(spec, "description", String.slice(to_string(r["description"]), 0, 120)), else: spec
-
+  defp spec_default(spec, r, name) do
     if Map.has_key?(r, "default") do
       d = r["default"]
       d = if is_binary(d) or is_number(d) or is_boolean(d), do: js_string(d), else: ""
@@ -382,32 +406,32 @@ defmodule Polianka.Actions.Decl do
             do: "args.#{k}: not an argument of #{decl.name} (declared: #{if declared == [], do: "none", else: Enum.join(declared, ", ")})"
 
       {errs, vals} =
-        Enum.reduce(decl.args, {[], %{}}, fn {n, spec}, {e, vs} ->
-          raw = given[n]
-
-          v =
-            cond do
-              raw == nil -> if Map.has_key?(spec, "default"), do: {:ok, spec["default"]}, else: {:err, "args.#{n}: required"}
-              is_binary(raw) or is_number(raw) or is_boolean(raw) -> {:ok, js_string(raw)}
-              true -> {:err, "args.#{n}: a string, number or boolean"}
-            end
-
-          case v do
-            {:err, m} ->
-              {[m | e], vs}
-
-            {:ok, s} ->
-              case check_value(spec, s) do
-                :ok -> {e, Map.put(vs, n, s)}
-                {:error, m} -> {["args.#{n}: #{m}" | e], vs}
-              end
-          end
-        end)
+        Enum.reduce(decl.args, {[], %{}}, fn {n, spec}, acc -> check_arg(acc, n, spec, given[n]) end)
 
       case unknown ++ Enum.reverse(errs) do
         [] -> {:ok, vals}
         es -> {:error, es}
       end
+    end
+  end
+
+  defp check_arg({e, vs}, n, spec, raw) do
+    v =
+      cond do
+        raw == nil -> if Map.has_key?(spec, "default"), do: {:ok, spec["default"]}, else: {:err, "args.#{n}: required"}
+        is_binary(raw) or is_number(raw) or is_boolean(raw) -> {:ok, js_string(raw)}
+        true -> {:err, "args.#{n}: a string, number or boolean"}
+      end
+
+    case v do
+      {:err, m} ->
+        {[m | e], vs}
+
+      {:ok, s} ->
+        case check_value(spec, s) do
+          :ok -> {e, Map.put(vs, n, s)}
+          {:error, m} -> {["args.#{n}: #{m}" | e], vs}
+        end
     end
   end
 
