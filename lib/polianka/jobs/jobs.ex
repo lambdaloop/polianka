@@ -9,7 +9,15 @@ defmodule Polianka.Jobs do
   use GenServer
   alias Polianka.Jobs.{Core, Sources, Transcript}
 
-  @vsn 1
+  @vsn 2
+
+  defmodule State do
+    @moduledoc false
+    # vsn 2: struct (vsn 1 was a plain map; its older shapes lacked prints, live, reconciled_at, env, msg_seen, msg_sent, resolve, jsid)
+    @enforce_keys [:node, :jobs]
+    defstruct [:node, :home, :tmp, :emit, :on_rows, :now, :resolve, :jsid, :jobs, :live, resync_ms: 10_000, tail_ms: 5_000,
+               env: %{}, prints: %{}, reconciled_at: 0, msg_seen: %{}, msg_sent: MapSet.new()]
+  end
 
   @opts_schema [
     name: [type: :any],
@@ -48,7 +56,7 @@ defmodule Polianka.Jobs do
   def init(o) do
     o = Polianka.Opts.validate!(o, @opts_schema)
 
-    st = %{
+    st = %State{
       node: Keyword.fetch!(o, :node),
       home: o[:jcode_home] || Path.join(System.user_home!(), ".jcode"),
       tmp: o[:tmpdir] || System.tmp_dir!(),
@@ -60,12 +68,7 @@ defmodule Polianka.Jobs do
       env: o[:env] || System.get_env(),
       resolve: o[:resolve],
       jsid: o[:jsid],
-      jobs: Core.new(),
-      prints: %{},
-      live: nil,
-      reconciled_at: 0,
-      msg_seen: %{},
-      msg_sent: MapSet.new()
+      jobs: Core.new()
     }
 
     Process.send_after(self(), :resync, 0)
@@ -74,7 +77,11 @@ defmodule Polianka.Jobs do
   end
 
   @impl true
-  def code_change(_old, st, _extra), do: {:ok, Map.merge(%{prints: %{}, live: nil, reconciled_at: 0, env: %{}, msg_seen: %{}, msg_sent: MapSet.new(), resolve: nil, jsid: nil}, st)}
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  # a tracker from before `resolve` existed learns it from its session's feed (`:learn`)
+  defp migrate(st) when is_map(st), do: State |> struct(Map.put_new(st, :resolve, :learn))
 
   @impl true
   def handle_call(:rows, _f, st), do: {:reply, Core.rows(st.jobs), st}
@@ -136,12 +143,10 @@ defmodule Polianka.Jobs do
     end
   end
 
-  # a tracker started before `resolve` existed (hot-loaded code keeps the old state map) learns
-  # it from its session's feed, so it stops reading ~/.jcode and the shared /tmp. Without a feed
-  # yet the key stays absent, so a later resync asks again (a stored nil would never be re-checked).
-  defp resolve(st) when not is_map_key(st, :resolve) do
+  # it stops reading ~/.jcode and the shared /tmp once the feed is up; without a feed yet it keeps asking
+  defp resolve(%{resolve: :learn} = st) do
     if Polianka.Edge.Runtime.JobsFeed.whereis(st.node),
-      do: resolve(Map.put(st, :resolve, {Polianka.Edge.Runtime.JobsFeed, :paths, [Polianka.Session.Server, st.node]})),
+      do: resolve(%{st | resolve: {Polianka.Edge.Runtime.JobsFeed, :paths, [Polianka.Session.Server, st.node]}}),
       else: st
   end
 
