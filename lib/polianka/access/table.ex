@@ -35,22 +35,22 @@ defmodule Polianka.Access.Table do
   end
 
   defp grant_rows(grants) do
-    for r <- List.wrap(grants), is_map(r), g(r, "state") == "open" do
-      %{kind: :grant, class: class_label(g(r, "d12_class")), what: what(r), by: g(r, "created_by") || "human",
-        since: g(r, "created_at"), until: nil, revoke: g(r, "policy_id")}
+    for r <- List.wrap(grants), is_map(r), r["state"] == "open" do
+      %{kind: :grant, class: class_label(r["d12_class"]), what: what(r), by: r["created_by"] || "human",
+        since: r["created_at"], until: nil, revoke: r["policy_id"]}
     end
     |> Enum.sort_by(&to_string(&1.since), :desc)
   end
 
   defp what(r) do
-    scope = g(r, "scope") || %{}
+    scope = r["scope"] || %{}
 
     cond do
       is_binary(scope["pattern"]) and scope["pattern"] != "" -> scope["pattern"]
       scope["actions"] == ["*"] -> "any action without a tap"
       is_list(scope["actions"]) -> Enum.join(scope["actions"], ", ")
-      is_binary(g(r, "allows")) and g(r, "allows") != "" -> g(r, "allows")
-      true -> class_label(g(r, "d12_class"))
+      is_binary(r["allows"]) and r["allows"] != "" -> r["allows"]
+      true -> class_label(r["d12_class"])
     end
   end
 
@@ -62,6 +62,4 @@ defmodule Polianka.Access.Table do
       _ -> []
     end
   end
-
-  defp g(m, k), do: m[k] || m[String.to_atom(k)]
 end
