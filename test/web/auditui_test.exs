@@ -82,6 +82,12 @@ defmodule PoliankaWeb.AuditUITest do
 
     def table("t1", "sessions"), do: {:ok, [%{"id" => "n2", "name" => "trainer"}]}
 
+    def message_status(nid, opts) do
+      rows = :persistent_term.get({__MODULE__, :ms}, [])
+      send(Application.get_env(:polianka, :pages_test_pid), {:ms_read, nid, opts[:ids]})
+      {:ok, Enum.filter(rows, &(&1["cmd_id"] in opts[:ids]))}
+    end
+
     def results(_),
       do:
         {:ok, [%{id: "r1", status: "proposed", claim: "speedup 2x"}, %{id: "r2", status: "accepted", claim: "ok one"}]}
@@ -163,6 +169,13 @@ defmodule PoliankaWeb.AuditUITest do
           {:ok, "c"}
         )
 
+    def retry_command(cid, o),
+      do:
+        (
+          tell({:retry, cid, o[:topic]})
+          {:ok, cid}
+        )
+
     def dismiss_inbox(iid, _),
       do:
         (
@@ -236,6 +249,27 @@ defmodule PoliankaWeb.AuditUITest do
     assert_received {:edit, "w1", %{"every" => "5m"}}
     assert html =~ "Edit failed"
     assert view |> form("#wedit-w1", %{}) |> render_submit() =~ "Nothing to change."
+  end
+
+  test "inbox: a sent resume shows its real message state and Resend when it was not sent", %{conn: conn} do
+    on_exit(fn -> :persistent_term.erase({FakeRead, :ms}) end)
+    {:ok, view, _} = live_isolated(conn, PoliankaWeb.InboxLive, session: %{})
+    view |> element("#continue-i1") |> render_click()
+    assert_received {:ms_read, "n2", ["c"]}
+    # no row yet: sending
+    assert has_element?(view, "#sent-c.pend-sending", "sending")
+    refute has_element?(view, "#resend-c")
+
+    :persistent_term.put({FakeRead, :ms}, [%{"cmd_id" => "c", "state" => "delivered"}])
+    send(view.pid, {:events, [%{"type" => "input.delivered", "node" => "n2"}]})
+    assert render(view) =~ "Resume sent · delivered"
+    assert has_element?(view, "#sent-c.pend-delivered")
+
+    :persistent_term.put({FakeRead, :ms}, [%{"cmd_id" => "c", "state" => "failed", "reason" => "x"}])
+    send(view.pid, {:events, [%{"type" => "command.result"}]})
+    assert has_element?(view, "#sent-c.pend-failed", "not sent")
+    view |> element("#resend-c") |> render_click()
+    assert_received {:retry, "c", "t1"}
   end
 
   test "inbox: open items, urgent first; continue, snooze, dismiss; no dismiss on asks", %{conn: conn} do
