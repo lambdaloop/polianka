@@ -351,22 +351,7 @@ defmodule Polianka.Watches.Hub.Guards do
 
     text = "watch guard '#{group}' hard-stopped: #{why["summary"]}"
 
-    emit(
-      st,
-      "watch.guard",
-      w["owner"],
-      %{
-        "group" => group,
-        "state" => "tripped",
-        "kind" => "hard",
-        "failures" => g["failures_in_a_row"],
-        "threshold" => g["threshold"],
-        "why" => why,
-        "cooldown_until" => g["cooldown_until"],
-        "repeat" => true
-      },
-      text
-    )
+    emit_trip(st, w, g, why, %{"repeat" => true}, text)
 
     st.cfg.hard_stop.(
       group,
@@ -401,24 +386,37 @@ defmodule Polianka.Watches.Hub.Guards do
         "why" => why
       })
 
-    emit(
+    emit_trip(
       st,
-      "watch.guard",
-      w["owner"],
-      %{
-        "group" => group,
-        "state" => "tripped",
-        "kind" => "advisory",
-        "failures" => g["failures_in_a_row"],
-        "threshold" => g["threshold"],
-        "why" => why,
-        "cooldown_until" => g["cooldown_until"],
-        "repeat" => length(trips) >= @repeat_trips,
-        "trips" => length(trips)
-      },
+      w,
+      g,
+      why,
+      %{"repeat" => length(trips) >= @repeat_trips, "trips" => length(trips)},
       "watch guard '#{group}' paused (advisory): #{g["failures_in_a_row"]} watched jobs failed in a row; clears on the next success or in #{round(cd / 60_000)} min"
     )
 
     put_in(st.guards[group], g)
+  end
+
+  # the watch.guard event of a trip; `extra` carries what differs between a hard and an advisory trip
+  defp emit_trip(st, w, g, why, extra, text) do
+    emit(
+      st,
+      "watch.guard",
+      w["owner"],
+      Map.merge(
+        %{
+          "group" => w["spec"]["guard"],
+          "state" => "tripped",
+          "kind" => g["kind"],
+          "failures" => g["failures_in_a_row"],
+          "threshold" => g["threshold"],
+          "why" => why,
+          "cooldown_until" => g["cooldown_until"]
+        },
+        extra
+      ),
+      text
+    )
   end
 end
