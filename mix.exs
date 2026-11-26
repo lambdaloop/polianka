@@ -86,6 +86,7 @@ defmodule Polianka.MixProject do
   # the step-00 safety nets: advertised tools, route smoke, replay parity, delivery contracts,
   # the 30 formerly untested behaviours and the live-pid upgrade tests, in one BEAM
   defp safety_alias(args) do
+    Mix.Task.run("polianka.state_shapes", ["--check"])
     Mix.Task.run("test", ~w(test/tools/advertised_snapshot_test.exs test/web/route_smoke_test.exs test/parity test/contract test/safety test/upgrade test/latency --include upgrade --include latency) ++ args)
   end
 
