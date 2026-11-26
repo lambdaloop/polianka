@@ -109,5 +109,23 @@ defmodule Polianka.Topic.EtsReadsTest do
 
   test "a topic that does not exist answers {:error, :no_topic}" do
     assert Topic.rows("t_er_none_#{System.unique_integer([:positive])}", "sessions") == {:error, :no_topic}
+    assert Topic.projection_state("t_er_none_#{System.unique_integer([:positive])}") == {:error, :no_topic}
+  end
+
+  test "projection_state is a table handle that answers while the server is suspended", %{store: store} do
+    topic = "t_er_proj_#{System.unique_integer([:positive])}"
+
+    for {t, e} <- Parity.events(:small),
+        t == Parity.topic_a(),
+        do: {:ok, _} = EventStore.append(store, topic, [e], 10_000)
+
+    {:ok, _} = Topic.ensure_started(topic)
+    {:ok, _} = Topic.info(topic)
+    pid = Topic.whereis(topic)
+    :sys.suspend(pid)
+    {:ok, st} = Topic.projection_state(topic, 100)
+    :sys.resume(pid)
+
+    for t <- Projection.tables(), do: assert({:ok, Projection.rows(st, t)} == Tables.rows(topic, t), "table #{t}")
   end
 end

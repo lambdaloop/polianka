@@ -144,7 +144,6 @@ defmodule Polianka.Topic.Server do
     do: Polianka.Topic.Tools.call({frame, st.topic, sent_ms}, from, st.tools, st, tool_hooks()) |> tools_result()
 
   def handle_call({:append, events}, _from, st), do: Write.append(st, events)
-  def handle_call(:projection, _from, st), do: {:reply, {:ok, st.proj}, st}
   def handle_call(:idle_stop, _from, st), do: Polianka.Topic.Idle.server_stop(st)
   def handle_call(:info, _from, st), do: {:reply, {:ok, info(st)}, st}
   def handle_call({:get_command, id}, _from, st), do: CommandLog.get(st, id)

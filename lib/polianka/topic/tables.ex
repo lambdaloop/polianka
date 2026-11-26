@@ -187,6 +187,9 @@ defmodule Polianka.Topic.Tables do
   @doc "Sequence the tables reflect (`{:\"$seq\", topic}` of the spec), nil when unknown."
   def seq(topic), do: meta({:seq, topic})
 
+  @doc "The ETS table of `topic` once it is ready, else nil (the handle of a Store-backed projection)."
+  def handle(topic), do: if(ready?(topic), do: tab(topic))
+
   @doc "`{:ok, rows}` sorted by primary key, or `:miss` when the topic is not ready."
   def rows(topic, table), do: read(topic, table)
 

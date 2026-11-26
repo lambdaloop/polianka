@@ -48,7 +48,7 @@ defmodule Polianka.Upgrade.LivePidTest do
     on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
     {_b, a} = upgrade!(pid, Polianka.Topic.Server)
     assert a.topic == topic and a.vsn == 5
-    assert {:ok, _} = GenServer.call(pid, :projection)
+    assert {:ok, _} = GenServer.call(pid, :info)
   end
 
   test "Session.Server survives suspend, change_code, resume and still answers info" do
