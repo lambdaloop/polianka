@@ -26,7 +26,7 @@ defmodule Polianka.Edge.DeliveryTest do
 
   defp wait(f, ms \\ 5_000) do
     deadline = System.monotonic_time(:millisecond) + ms
-    Stream.repeatedly(f) |> Enum.find(fn v -> v || (Process.sleep(10); System.monotonic_time(:millisecond) > deadline) end)
+    _ = Stream.repeatedly(f) |> Enum.find(fn v -> v || (Process.sleep(10); System.monotonic_time(:millisecond) > deadline) end)
     f.() || flunk("timed out")
   end
 

@@ -116,6 +116,31 @@ defmodule Polianka.EdgeLink.Core do
     ArgumentError -> st
   end
 
+  # a repeated idem key answers with the stored status; a new command is logged, then pushed to the edge
+  defp create_command(st, edge, idem, c) do
+    case st.cmds do
+      %{^idem => old} -> {:reply, {:ok, old["status"]}, st}
+      _ -> store_command(st, edge, idem, c)
+    end
+  end
+
+  defp store_command(st, edge, idem, c) do
+    case CmdLog.create(st.store, c) do
+      {:ok, _} ->
+        push_cmds(st, edge, [c])
+        {:reply, {:ok, "pending"}, %{st | cmds: Map.put(st.cmds, idem, c)}}
+
+      e ->
+        {:reply, {:error, {:store, e}}, st}
+    end
+  end
+
+  defp push_cmds(st, edge, cmds) do
+    with {pid, _} <- st.conns[edge], do: send(pid, {:edge_push, CmdLog.frame(cmds)})
+  end
+
+  defp broadcast_result(id, done), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> id, {:command_result, id, done})
+
   defp new_cmd(edge, idem, cmd, ttl),
     do: %{"edge" => edge, "id" => idem, "cmd" => cmd, "created_ms" => now(), "expires_at" => now() + ttl, "status" => "pending"}
 
@@ -208,8 +233,8 @@ defmodule Polianka.EdgeLink.Core do
   @impl true
   def code_change(_old, st, _extra) when is_map(st),
     do: {:ok, st |> Map.put(:vsn, @vsn) |> Map.put_new(:retry_ms, @retry_ms) |> Map.put_new(:blobs, %{})
-              |> Map.put_new(:blob_opts, store: st.store)
-              |> Map.put_new(:edge_info, %{}) |> Map.put_new(:cmds, %{}) |> Map.put_new(:cmd_loaded, []) |> open_mirror()}
+              |> Map.put_new(:blob_opts, store: st.store) |> Map.put_new(:edge_info, %{})
+              |> Map.put_new(:cmds, %{}) |> Map.put_new(:cmd_loaded, []) |> open_mirror()}
 
   @impl true
   def handle_call({:register, edge, pid}, f, st), do: handle_call({:register, edge, pid, %{}}, f, st)
@@ -243,20 +268,8 @@ defmodule Polianka.EdgeLink.Core do
   end
 
   def handle_call({:command, edge, idem, cmd, ttl}, _f, st) do
-    with {:ok, st} <- ensure_loaded(st, edge) do
-      case st.cmds do
-        %{^idem => c} -> {:reply, {:ok, c["status"]}, st}
-        _ ->
-          c = new_cmd(edge, idem, cmd, ttl)
-
-          case CmdLog.create(st.store, c) do
-            {:ok, _} ->
-              with {pid, _} <- st.conns[edge], do: send(pid, {:edge_push, CmdLog.frame([c])})
-              {:reply, {:ok, "pending"}, %{st | cmds: Map.put(st.cmds, idem, c)}}
-            e -> {:reply, {:error, {:store, e}}, st}
-          end
-      end
-    else
+    case ensure_loaded(st, edge) do
+      {:ok, st} -> create_command(st, edge, idem, new_cmd(edge, idem, cmd, ttl))
       {:error, e} -> {:reply, {:error, {:store, e}}, st}
     end
   end
@@ -404,7 +417,7 @@ defmodule Polianka.EdgeLink.Core do
       case acc do
         %{^id => %{"status" => "pending"} = c} ->
           done = CmdLog.done(c, p)
-          if Process.whereis(Polianka.PubSub), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> id, {:command_result, id, done})
+          if Process.whereis(Polianka.PubSub), do: broadcast_result(id, done)
           Map.put(acc, id, done)
 
         _ ->
