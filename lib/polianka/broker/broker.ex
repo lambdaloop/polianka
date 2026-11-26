@@ -37,7 +37,14 @@ defmodule Polianka.Broker do
   `~/.ssh/known_hosts`) via `GIT_SSH_COMMAND`, and a private tmpfs `/tmp`.
   """
   use GenServer
-  @vsn 1
+  # vsn 2: struct (vsn 1 was a plain map with the same keys)
+  @vsn 2
+
+  defmodule State do
+    @moduledoc false
+    @enforce_keys [:dir]
+    defstruct [:dir, :deliver, :grants, :roots, :timeout_ms, :exec, :create_grant, :emit, :home, recs: %{}, tasks: %{}, approving: %{}]
+  end
 
   require Logger
   alias Polianka.Actions.Runner
@@ -411,7 +418,7 @@ defmodule Polianka.Broker do
     dir = Path.join(Keyword.fetch!(opts, :data_dir), "broker")
     File.mkdir_p!(dir)
 
-    st = %{
+    st = %State{
       dir: dir,
       deliver: Keyword.get(opts, :deliver, &__MODULE__.ok2/2),
       grants: Keyword.get(opts, :grants, &__MODULE__.none1/1),
@@ -587,7 +594,10 @@ defmodule Polianka.Broker do
   def handle_info(_, st), do: {:noreply, st}
 
   @impl true
-  def code_change(_old, st, _extra), do: {:ok, st}
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: st
+  defp migrate(st) when is_map(st), do: struct(State, st)
 
   # The grant write and the approval event run in a task, so a slow disk never holds up
   # every other session's broker calls. The run starts, and the caller is answered, when
