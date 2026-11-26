@@ -21,6 +21,7 @@ Polianka.EventStore.BlobMirror vsn=1 fields=-
 Polianka.EventStore.Watch vsn=1 fields=-
 Polianka.ExportView vsn=1 fields=-
 Polianka.Jcode.Conn vsn=3 fields=buf,frames,next_id,owner,paused,skip,sock,vsn
+Polianka.Jcode.LaunchGate vsn=2 fields=held,q,slots,vsn
 Polianka.Jobs vsn=1 fields=-
 Polianka.Persist.Db vsn=1 fields=-
 Polianka.ReadTiming vsn=1 fields=-

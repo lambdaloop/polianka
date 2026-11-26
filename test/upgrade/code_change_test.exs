@@ -23,6 +23,7 @@ defmodule Polianka.Upgrade.CodeChangeTest do
 
   # Previous-state examples where the generic "same map with an older vsn" is not what the module reads.
   @old_state %{
+    Polianka.Jcode.LaunchGate => %{slots: 4, held: %{}, q: :queue.new()},
     Polianka.Edge.Runtime.JobsFeed => %{sid: "s1", jobs: nil},
     Polianka.Edge.Tick.Server => %{target: nil, msg: :tick, ms: 1000},
     Polianka.Edge.Node.Env => %{vsn: 1, inst: :old_node, db: nil, tab: nil},
