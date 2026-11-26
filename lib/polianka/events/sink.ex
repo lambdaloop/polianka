@@ -4,8 +4,8 @@ defmodule Polianka.Events.Sink do
 
     * `Polianka.Events.Sink.Remote` hands the event to `EdgeLink.Client` (edge.db outbox, ws, core): the
       path of an edge that is not the core node.
-    * `Polianka.Events.Sink.Local` (flag `:direct_events`, per topic) appends to core.db from the session
-      process, no outbox, no ws.
+    * `Polianka.Events.Sink.Local` appends to core.db from the session process, no outbox, no ws: the
+      only path of a node that runs core.
 
   `target` is what the sink needs to reach its sender: the link process for Remote, the topic for Local.
   `Session.Emit` is the only caller on the session side. The event shape is the EventStore one
@@ -23,8 +23,7 @@ defmodule Polianka.Events.Sink do
   @callback publish_live(target, sid :: String.t(), topic :: String.t(), event :: map()) :: :ok | term()
 
   @doc """
-  The sink module for `topic`: `Sink.Local` when the flag `:direct_events` is on for the topic and a
-  core store runs on this node, else `Sink.Remote`.
+  The sink module for `topic`: `Sink.Local` when core runs on this node, else `Sink.Remote`.
   """
   @spec impl(String.t() | nil) :: module
   def impl(topic \\ nil) do
@@ -32,17 +31,12 @@ defmodule Polianka.Events.Sink do
   end
 
   @doc """
-  True when `topic` publishes straight to the local store: the node runs the local edge without link
-  processes (`in_node?/0`, the flag is on for all of them), or the flag `:direct_events` is on for the topic.
-  `config :polianka, :test_event_sink, :remote` pins the link path (tests of the remote edge).
+  True when `topic` publishes straight to the local store: core runs on this node (an edge-only node
+  has no core PubSub and keeps the link). `config :polianka, :test_event_sink, :remote` pins the link path
+  (tests of the remote edge).
   """
   def direct?(topic) when is_binary(topic) do
-    cond do
-      Polianka.Config.get(:test_event_sink) == :remote -> false
-      not Polianka.Locality.core_pubsub?() -> false
-      in_node?() -> true
-      true -> Polianka.Flags.on?(topic, :direct_events)
-    end
+    Polianka.Config.get(:test_event_sink) != :remote and Polianka.Locality.core_pubsub?()
   end
 
   def direct?(_), do: false
