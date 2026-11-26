@@ -55,6 +55,9 @@ defmodule Polianka.HotLoad.StateShapeTest do
     Polianka.Edge.Tick.Server => "holds only target pid, message and interval; ticks are plain sends",
     Polianka.Edge.TopicEdge => "per-topic serializer; state is topic and io task refs, funs only live in Polianka.Tasks children",
     Polianka.Edge.SessionTable => "owns the :edge_sessions ETS table and an optional db handle; state is flags and ids only",
+    Polianka.Topic.Writer => "per-topic batching appender; state is topic, a set of session ids, queued write calls ({from, ...} data) and refs, no funs",
+    Polianka.Events.Shadow => "step 21 shadow comparison; state is options, expected events per topic (data) and counters, no funs",
+    Polianka.EdgeLink.Local => "in-node command transport; :command_handler is &Runtime.handle/1 (external), running commands are pids and refs",
     Polianka.Capture => "subscribes to the event store; prod passes no :deps (test fakes only), state holds data and task refs",
   }
 
