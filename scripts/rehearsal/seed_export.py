@@ -20,6 +20,9 @@ import sqlite3
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from payload_text import payload_text  # payloads over 1 KB are zstd frames since step 22
+
 HISTORY = {
     "input.received", "input.delivered", "turn.ended", "turn.error", "post.created",
     "ledger.appended", "result.created", "ask.created", "ask.answered", "ask.cancelled",
@@ -73,8 +76,8 @@ def new_id(old, stamp):
 def export(seed_db, src, stamp, all_types=False):
     conn = connect_ro(seed_db)
     rows = conn.execute("SELECT * FROM events WHERE topic=? ORDER BY rowid", (src,)).fetchall()
-    roots = {json.loads(r["payload"]).get("topic", {}).get("root_session") for r in rows if r["type"] == "topic.hello"} - {None}
-    evs = [dict(r) | {"payload": json.loads(r["payload"])} for r in rows]
+    roots = {json.loads(payload_text(r["payload"])).get("topic", {}).get("root_session") for r in rows if r["type"] == "topic.hello"} - {None}
+    evs = [dict(r) | {"payload": json.loads(payload_text(r["payload"]))} for r in rows]
     if not all_types:
         evs = [e for e in evs if e["type"] in HISTORY]
     ended = {e["payload"].get("ask", {}).get("id") if isinstance(e["payload"].get("ask"), dict) else e["payload"].get("ask")
