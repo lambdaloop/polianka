@@ -22,6 +22,9 @@ the template of a start is not recorded, so `widened` from the card stands in fo
 import argparse, collections, json, os, sqlite3, sys
 from datetime import datetime, timedelta
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from payload_text import payload_text  # payloads over 1 KB are zstd frames since step 22
+
 IRREVERSIBLE = {"publish", "upload", "data_delete"}
 
 
@@ -109,7 +112,7 @@ def main():
     # project roots + folder per topic (latest wins)
     roots, folder = collections.defaultdict(list), {}
     for t, pl in c.execute("select topic, payload from events where type in ('topic.hello','topic.created','topic.settings_changed') order by rowid"):
-        d = json.loads(pl or "{}")
+        d = json.loads(payload_text(pl) or "{}")
         top = d.get("topic") or {}
         st = top.get("settings") or d.get("settings") or d.get("changes") or {}
         if top.get("folder"):
@@ -125,12 +128,12 @@ def main():
     asks = c.execute(q, args).fetchall()
     answers = {}
     for t, pl in c.execute("select type, payload from events where type in ('ask.answered','approval.delegated','ask.cancelled') and received_at >= ?", [sw(since)]):
-        d = json.loads(pl or "{}")
+        d = json.loads(payload_text(pl) or "{}")
         answers[d.get("ask")] = (t, (d.get("actor") or (d.get("answer") or {}).get("actor") or ""))
 
     by_kind, by_route, reasons = collections.Counter(), collections.Counter(), collections.Counter()
     for t, at, pl in asks:
-        ask = json.loads(pl)
+        ask = json.loads(payload_text(pl))
         kind = ask.get("irreversible_class") or "question"
         op = (ask.get("access") or {}).get("op")
         kind = f"{kind}:{op}" if op else kind
