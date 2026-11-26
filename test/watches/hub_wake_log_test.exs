@@ -48,6 +48,25 @@ defmodule Polianka.Watches.HubWakeLogTest do
     refute_receive {:wake, _, _, _, _}, 300
   end
 
+  test "the wake command is a command.* row of the topic: created, then done", %{topic: t} do
+    hub = start(t, fn _, _, _, _ -> :delivered end)
+    {:ok, _, _} = reg(hub)
+
+    assert_receive {:emit, "command.created", "s1", %{"cmd_id" => "wake:" <> _ = id, "op" => "send"}, _}, 2000
+    assert_receive {:emit, "command.result", "s1", %{"cmd_id" => ^id, "state" => "done"}, _}, 2000
+  end
+
+  test "a wake for an away owner is held, one the queue gives up on ends dead", %{topic: t} do
+    hub = start(t, fn _, _, _, _ -> :pending_resume end)
+    {:ok, _, _} = reg(hub)
+
+    assert_receive {:emit, "command.created", "s1", %{"cmd_id" => id}, _}, 2000
+    assert_receive {:emit, "command.result", "s1", %{"cmd_id" => ^id, "state" => "held"}, _}, 2000
+
+    GenServer.cast(hub, {:cmd_result, nil, %{"id" => id, "ok" => false, "final" => "dead", "error" => "gave up"}})
+    assert_receive {:emit, "command.result", "s1", %{"cmd_id" => ^id, "state" => "dead"}, _}, 2000
+  end
+
   test "a transient failure is retried by the queue, not by the hub", %{topic: t} do
     me = self()
     {:ok, n} = Agent.start_link(fn -> 0 end)
