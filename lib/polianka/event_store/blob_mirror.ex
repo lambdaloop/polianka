@@ -10,8 +10,15 @@ defmodule Polianka.EventStore.BlobMirror do
   use GenServer
   require Logger
 
-  @vsn 1
+  @vsn 2
   @every 600_000
+
+  defmodule State do
+    @moduledoc false
+    # vsn 2: struct (vsn 1 was a plain map with the same keys)
+    @enforce_keys [:src, :dst, :every]
+    defstruct [:src, :dst, :every, :task, vsn: 2, done: MapSet.new(), waiters: []]
+  end
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: opts[:name] || __MODULE__)
 
@@ -20,14 +27,10 @@ defmodule Polianka.EventStore.BlobMirror do
 
   @impl true
   def init(opts) do
-    st = %{
-      vsn: @vsn,
+    st = %State{
       src: Keyword.fetch!(opts, :src),
       dst: Keyword.fetch!(opts, :dst),
-      every: opts[:every_ms] || @every,
-      done: MapSet.new(),
-      task: nil,
-      waiters: []
+      every: opts[:every_ms] || @every
     }
 
     Process.send_after(self(), :tick, opts[:first_ms] || 30_000)
@@ -35,7 +38,10 @@ defmodule Polianka.EventStore.BlobMirror do
   end
 
   @impl true
-  def code_change(_old, st, _extra), do: {:ok, Map.put(st, :vsn, @vsn)}
+  def code_change(_old, st, _extra), do: {:ok, migrate(st)}
+
+  defp migrate(%State{} = st), do: %{st | vsn: @vsn}
+  defp migrate(st) when is_map(st), do: State |> struct(st) |> migrate()
 
   @impl true
   def handle_call(:sync, from, st), do: {:noreply, start(%{st | waiters: [from | st.waiters]})}
