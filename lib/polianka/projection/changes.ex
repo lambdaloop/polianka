@@ -15,12 +15,47 @@ defmodule Polianka.Projection.Changes do
   @doc "Fold `ev`; returns `{state, changes}`. A skipped event (reducer raised) changes nothing."
   @spec apply_with_changes(map, map) :: {map, [change]}
   def apply_with_changes(st, ev) do
+    before = st
     st = %{st | aux: Map.put(st.aux, :__changes, [])}
-    st = Projection.apply(st, ev)
+    st = st |> then(&Projection.apply(&1, ev)) |> finalize_touched(before)
     {raw, aux} = Map.pop(st.aux, :__changes, [])
     st = %{st | aux: aux}
     {st, raw |> Enum.reverse() |> Enum.uniq() |> Enum.map(fn {t, k} -> {t, k, if(Db.exists?(st, t, k), do: :put, else: :delete)} end)}
   end
+
+  # Incremental finalize: rollups only for topics whose sessions/inbox/topic rows changed, topic_ingest only where the
+  # seq set or last event moved (advancing from the previous contiguous high). Equal to `Projection.finalize/1`.
+  defp finalize_touched(st, before) do
+    changed = st.aux |> Map.get(:__changes, []) |> Enum.uniq()
+
+    topics =
+      for {t, k} <- changed, t in ~w(sessions inbox_items topics), reduce: MapSet.new() do
+        acc ->
+          [Db.get(before, t, k), Db.get(st, t, k)]
+          |> Enum.flat_map(fn r -> owners(st, t, k, r) end)
+          |> Enum.reduce(acc, &MapSet.put(&2, &1))
+      end
+
+    st =
+      topics
+      |> Enum.filter(&(&1 != nil and Db.exists?(st, "topics", &1)))
+      |> Enum.reduce(st, &Projection.rollup_topic(&2, &1))
+
+    st.aux
+    |> Enum.filter(fn {k, v} -> match?({:seqs, _}, k) and MapSet.size(v) != size(Db.aux(before, k)) end)
+    |> Enum.reduce(st, fn {{:seqs, t}, _}, st ->
+      Projection.ingest_topic(st, t, (Db.get(st, "topic_ingest", t) || %{})["contiguous_high"] || 0)
+    end)
+  end
+
+  # the topics whose rollup reads this row (an inbox item also counts for its node's topic: `display_status`)
+  defp owners(_st, "topics", k, _), do: [k]
+  defp owners(_st, _t, _k, nil), do: []
+  defp owners(st, "inbox_items", _k, r), do: [r["topic"], (Db.get(st, "sessions", r["node"]) || %{})["topic"]]
+  defp owners(_st, _t, _k, r), do: [r["topic"]]
+
+  defp size(nil), do: 0
+  defp size(set), do: MapSet.size(set)
 
   @doc "Every row of a (finalized) state as `{table, key, row}`; `_rowid` is dropped like `Projection.rows/2`."
   @spec snapshot(map) :: [{String.t(), term, map}]

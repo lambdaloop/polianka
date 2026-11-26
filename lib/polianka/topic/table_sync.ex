@@ -8,8 +8,7 @@ defmodule Polianka.Topic.TableSync do
   alias Polianka.Projection.{Changes, Db}
   alias Polianka.Topic.Tables
 
-  # columns the rollup pass overwrites (step 3 computes them in the fold; until then the shadow compares without them)
-  @rollup_cols %{"sessions" => ~w(rollup_status rollup_cost attention), "topics" => ~w(rollup_status cost_usd attention)}
+  @full_every 100
 
   @doc "Is the shadow on for this Topic.Server state?"
   def enabled?(%{topic: topic, proj_mod: Projection}), do: Flags.on?(topic, :read_tables)
@@ -19,7 +18,9 @@ defmodule Polianka.Topic.TableSync do
   def fold(st, ev) do
     if enabled?(st) do
       {proj, changes} = Changes.apply_with_changes(st.proj, ev)
-      sync(st.topic, proj, changes, max(st.seq, ev["seq"] || st.seq))
+      seq = max(st.seq, ev["seq"] || st.seq)
+      sync(st.topic, proj, changes, seq)
+      if rem(seq, @full_every) == 0, do: full_parity(st.topic, proj)
       proj
     else
       st.proj_mod.apply(st.proj, ev)
@@ -61,17 +62,26 @@ defmodule Polianka.Topic.TableSync do
   Run on 1 read in 20 by `sample/2`; a mismatch is counted under `:tables_parity_mismatch`.
   """
   def parity(topic, proj, table) do
-    with {:ok, ets} <- Tables.rows(topic, table) do
-      drop = Map.get(@rollup_cols, table, [])
-      want = proj |> Projection.rows(table) |> Enum.map(&Map.drop(&1, drop))
-      got = Enum.map(ets, &Map.drop(&1, drop))
-      if table == "topic_ingest" or want == got, do: :ok, else: {:mismatch, diff_keys(want, got)}
-    else
-      _ -> :skip
+    case Tables.rows(topic, table) do
+      {:ok, got} ->
+        want = Projection.rows(proj, table)
+        if want == got, do: :ok, else: {:mismatch, diff_keys(want, got)}
+
+      _ ->
+        :skip
     end
   end
 
   defp diff_keys(want, got), do: (want -- got ++ got -- want) |> Enum.map(&(&1["id"] || &1["topic"] || &1["node"])) |> Enum.uniq() |> Enum.take(5)
+
+  # every 100th fold: the incremental rollups/ingest against a full `Projection.finalize/1`
+  defp full_parity(topic, proj) do
+    for t <- ~w(sessions topics topic_ingest), {:mismatch, keys} <- [parity(topic, proj, t)] do
+      Counters.fallback(:tables_parity_mismatch, {topic, t, keys})
+    end
+
+    :ok
+  end
 
   @doc "1 in 20 table reads: check the tables against the map and count a mismatch."
   def sample(st, table) do
