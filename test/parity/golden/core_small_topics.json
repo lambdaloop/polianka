@@ -1,20 +1,12 @@
 {
   "digests": [
     {
-      "sha": "00e5aa4b0e004333d0d8c41b56dc6db021236c54349b82961146a61745b38e2b",
-      "topic": "topic_1"
+      "sha": "033ce822382b471fa377a52f9410b4295c60cddf63fabcefd22e305553353255",
+      "topic": "topic_6"
     },
     {
-      "sha": "0e012dfaabeaaeeaba8f36f9603d28c76c18fe206769d150f5169f1858bc6d72",
-      "topic": "topic_10"
-    },
-    {
-      "sha": "10cdb16b470966674ef09a5d35918abc9539ca87be1730c2122bd23c3be7e3fe",
-      "topic": "topic_9"
-    },
-    {
-      "sha": "301661b05823c2c9986cd57e0486217f0a56ba5303a0959879caeb8472f261aa",
-      "topic": "topic_4"
+      "sha": "3293a58c1a4b63a84e25e2dd2bb9380a59d906e9978ec13c01d224abcc2f1ee0",
+      "topic": "topic_7"
     },
     {
       "sha": "5eebe44a62b96d2e476cc63520dacdced28ca23108cc25c9e95868bf99edad84",
@@ -25,28 +17,36 @@
       "topic": "topic_3"
     },
     {
+      "sha": "7cd26497401574cace725b588bc82178decd6e9d769e6d1a0156936f9ceb9dd2",
+      "topic": "topic_10"
+    },
+    {
+      "sha": "857b980f660e9f54aac2cf596e2afc86822a5597ddbe009120a133dc6f195069",
+      "topic": "topic_5"
+    },
+    {
       "sha": "89607c98e14176da06b894e3cba4f4b372bb0d27b470a01ef93526ff0af8ea45",
       "topic": "topic_8"
+    },
+    {
+      "sha": "8f80cf71afce60b3c6d595e61bc63be49ca67761c10c19b2a4ba47385e365726",
+      "topic": "topic_1"
     },
     {
       "sha": "9e5fa2e07e1a5c3ea526a2e7f5d95960c0cf3fb89612eedb619ffd63fd2eead2",
       "topic": "topic_12"
     },
     {
-      "sha": "abc8bf270219b6c0fda350cf19b1d89e0f8c90649af2da0d890d3a7c9f29097b",
-      "topic": "topic_7"
-    },
-    {
-      "sha": "afb66a3307732ca86545ff39ff33d4d1e7cb1bc0346dcc27884a89f3ae1ace04",
-      "topic": "topic_5"
-    },
-    {
-      "sha": "d366e9afd0d8fe14c11701a5854018a6d3d2144f4cd66701e629b8a2152c4c7a",
-      "topic": "topic_6"
+      "sha": "db1ca20fbbb60ce6d947f551b8fe1892dc2d0b15af01f12f119911cdaefbc408",
+      "topic": "topic_4"
     },
     {
       "sha": "dc8d6dbcf6f8efe07f80de7dc23544fc31b95307f37d30980ed219fc586c9c74",
       "topic": "topic_11"
+    },
+    {
+      "sha": "e687518b6a2de89eb3db6b02a3a902ba3a9eb4d1b92ae73acb3d625c305d033d",
+      "topic": "topic_9"
     }
   ]
 }

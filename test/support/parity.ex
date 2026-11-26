@@ -125,39 +125,8 @@ defmodule Polianka.Parity do
   @doc "Only the events of one topic."
   def only(pairs, topic), do: Enum.filter(pairs, &(elem(&1, 0) == topic))
 
-  @doc """
-  Canonical, deterministic JSON of a dump: keys sorted, tuples/MapSets/atoms flattened, wall-clock
-  values (`*_at` keys) and generated ULID ids replaced by placeholders, and each table's rows sorted
-  by their scrubbed JSON (a random id would otherwise decide the order).
-  """
-  def canonical_json(dump) do
-    dump
-    |> Enum.map(fn {table, rows} -> {to_string(table), rows |> Enum.map(&canon/1) |> Enum.sort_by(&Jason.encode!/1)} end)
-    |> Enum.sort()
-    |> Jason.OrderedObject.new()
-    |> Jason.encode!(pretty: true)
-  end
-
-  @ulid ~r/^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$/
-
-  defp canon(%MapSet{} = s), do: s |> MapSet.to_list() |> Enum.map(&canon/1) |> Enum.sort_by(&Jason.encode!/1)
-  defp canon(m) when is_struct(m), do: m |> Map.from_struct() |> canon()
-
-  defp canon(m) when is_map(m) do
-    m
-    |> Enum.map(fn {k, v} ->
-      k = to_string(k)
-      {k, if(String.ends_with?(k, "_at"), do: "<ts>", else: canon(v))}
-    end)
-    |> Enum.sort()
-    |> Jason.OrderedObject.new()
-  end
-
-  defp canon(l) when is_list(l), do: Enum.map(l, &canon/1)
-  defp canon(t) when is_tuple(t), do: t |> Tuple.to_list() |> canon()
-  defp canon(a) when is_atom(a) and a not in [nil, true, false], do: Atom.to_string(a)
-  defp canon(b) when is_binary(b), do: if(Regex.match?(@ulid, b), do: "<ulid>", else: b)
-  defp canon(other), do: other
+  @doc "Canonical, deterministic JSON of a dump (see `Polianka.Topic.TablesParity.canonical_json/1`)."
+  defdelegate canonical_json(dump), to: Polianka.Topic.TablesParity
 
   @doc "Compare a dump against the named golden file. UPDATE_GOLDEN=1 rewrites it. Returns :ok or {:diff, text}."
   def check_golden(name, dump) do

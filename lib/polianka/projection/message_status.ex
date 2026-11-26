@@ -54,10 +54,14 @@ defmodule Polianka.Projection.MessageStatus do
       "failed" -> touch(st, ev, cid(p), {"failed", p["reason"], 40}, p)
       "expired" -> touch(st, ev, cid(p), {"expired", p["reason"], 50}, p)
       # accepted, injected and delivered all mean the host took it
-      s when s in ["sent", "injected", "delivered", "done"] -> touch(st, ev, cid(p), {"delivered", nil, 20}, p)
+      s when s in ["sent", "injected", "delivered", "done"] -> touch(st, ev, cid(p), taken(p), p)
       _ -> st
     end
   end
+
+  # v2: jcode injected it into turn `turn_id`: the agent has it in context, which is what `read` means
+  defp taken(%{"state" => "delivered", "turn_id" => t}) when is_binary(t) and t != "", do: {"read", nil, 30}
+  defp taken(_p), do: {"delivered", nil, 20}
 
   def command_expired(st, ev), do: touch(st, ev, cid(ev["payload"]), {"expired", ev["payload"]["reason"] || "expired", 50}, ev["payload"])
 

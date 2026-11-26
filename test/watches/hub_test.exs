@@ -141,6 +141,9 @@ defmodule Polianka.Watches.HubTest do
     assert {:ok, 0} = Watches.restore(hub, [row], [])
     Watches.owner_resumed(hub, "s1")
     assert_receive {:wake, "s1", "j DONE", _, _}, 1000
+    # the row's copy of the held wake is cleared by a registered payload without it
+    assert_receive {:emit, "watch.registered", "s1", w, nil}, 1000
+    refute Map.has_key?(w, "held_wakes")
   end
 
   test "a row from before v3 (integer held_wakes, no held, no checkpoint) restores and rearms" do
@@ -148,7 +151,8 @@ defmodule Polianka.Watches.HubTest do
     s = Polianka.Watches.Core.normalize(spec("old"), min_every: 1)
     row = %{"id" => "w_old", "name" => "old", "owner" => "s1", "spec" => JSON.encode!(s), "state" => "armed", "created_at" => DateTime.to_iso8601(DateTime.utc_now()), "held_wakes" => 2}
     assert {:ok, 1} = Watches.restore(hub, [row], [])
-    assert [%{"id" => "w_old", "state" => "armed", "held_wakes" => []}] = Watches.list(hub)
+    assert [%{"id" => "w_old", "state" => "armed"} = w] = Watches.list(hub)
+    refute Map.has_key?(w, "held_wakes")
   end
 
   defp ev(i, type, p), do: %{"id" => "e#{i}", "topic" => "t_1", "node" => "s1", "ts" => "2026-11-10T00:00:0#{i}.000Z", "received_at" => "2026-11-10T00:00:0#{i}.000Z", "type" => type, "payload" => JSON.decode!(JSON.encode!(p))}

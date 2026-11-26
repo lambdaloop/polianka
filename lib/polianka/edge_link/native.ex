@@ -461,7 +461,10 @@ defmodule Polianka.EdgeLink.Native do
   # command is delivered whatever "queued"/"held" mark the edge wrote or has yet to write
   defp injected_events(%{"type" => "user", "payload" => %{"sid" => sid, "cmd_id" => cid} = p} = ev) when is_binary(sid) and is_binary(cid) do
     [%{"node" => sid, "ts" => ts(ev, p), "type" => "input.delivered", "id" => pid("input.delivered", "injected:" <> cid),
-       "payload" => %{"node" => sid, "cmd_id" => cid, "how" => "injected", "at" => ts(ev, p)}}]
+       "payload" => %{"node" => sid, "cmd_id" => cid, "how" => "injected", "at" => ts(ev, p)}},
+     # the agent has the message in its turn: that is what `read` means (`new_turn` false = a steer into a running turn)
+     %{"node" => sid, "ts" => ts(ev, p), "type" => "turn.started", "id" => pid("turn.started", "input:" <> cid),
+       "payload" => %{"node" => sid, "cmd_id" => cid, "input_id" => cid, "at" => ts(ev, p), "new_turn" => p["new_turn"] != false}}]
   end
 
   defp injected_events(_), do: []
