@@ -28,21 +28,12 @@ defmodule PoliankaWeb.PairController do
 
   defp page(conn, code, done, err \\ nil) do
     match = code && HostStore.find(code)
-    pending = HostStore.pending()
     # the matched request first, then the rest of the queue
+    pending = HostStore.pending()
     pending = if match && match["state"] == "pending", do: [match | Enum.reject(pending, &(&1["id"] == match["id"]))], else: pending
     csrf = Plug.CSRFProtection.get_csrf_token()
 
-    notes =
-      [
-        done && ~s|<p class="ok">Request #{esc(done)}.#{if done == "approved", do: " The host picks up its token on its next poll.", else: ""}</p>|,
-        err && ~s|<p class="warn">#{esc(err)}</p>|,
-        code && !match && ~s|<p class="warn">No pairing request with code <code>#{esc(code)}</code>.</p>|,
-        match && match["state"] != "pending" && !done &&
-          ~s|<p class="warn">Request <code>#{esc(match["code"])}</code> is #{esc(match["state"])}.</p>|
-      ]
-      |> Enum.filter(&is_binary/1)
-
+    notes = notes(code, match, done, err)
     cards =
       case pending do
         [] -> ~s|<p class="muted">No pending pairing requests.</p>|
@@ -74,6 +65,17 @@ defmodule PoliankaWeb.PairController do
       value="#{esc(code || "")}" style="max-width:10em" autocapitalize="characters"> <button class="btn">Look up code</button></form>
     </main></body></html>
     """)
+  end
+
+  defp notes(code, match, done, err) do
+    [
+      done && ~s|<p class="ok">Request #{esc(done)}.#{if done == "approved", do: " The host picks up its token on its next poll.", else: ""}</p>|,
+      err && ~s|<p class="warn">#{esc(err)}</p>|,
+      code && !match && ~s|<p class="warn">No pairing request with code <code>#{esc(code)}</code>.</p>|,
+      match && match["state"] != "pending" && !done &&
+        ~s|<p class="warn">Request <code>#{esc(match["code"])}</code> is #{esc(match["state"])}.</p>|
+    ]
+    |> Enum.filter(&is_binary/1)
   end
 
   defp card(p, match, csrf) do

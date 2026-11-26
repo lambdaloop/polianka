@@ -21,34 +21,7 @@ defmodule PoliankaWeb.SessionLive.Header do
   attr :tabs, :any, default: nil
 
   def shead(assigns) do
-    s = assigns.s
-    status = to_string(g(s, :status) || "idle")
-    online = Map.get(assigns, :online, true)
-    cost = num(g(s, :cost_usd)) || num(g(s, :cost))
-    roll = num(g(s, :rollup_cost))
-    shown = if roll && cost && roll > cost + 0.005, do: roll, else: roll || cost
-    disp = PoliankaWeb.Sidebar.disp(Map.put(s, "_offline", !online))
-    disp = to_string(if disp == status, do: g(s, :display_status) || disp, else: disp)
-
-    assigns =
-      assign(assigns,
-        status: if(disp == "starting", do: "working", else: disp),
-        slabel: cond do
-          disp == "complete" -> "✔Completed"
-          disp == "starting" -> "Starting up"
-          true -> disp |> String.replace("_", " ") |> String.capitalize()
-        end,
-        cost: shown,
-        sigma: roll && cost && roll > cost + 0.005,
-        own_cost: cost,
-        roll: roll,
-        harness: g(s, :harness),
-        mode: g(s, :mode),
-        online: online,
-        access: g(s, :access),
-        access_pending: PoliankaWeb.Sidebar.access_pending?(s),
-        title: if(assigns.root, do: assigns.tname || g(s, :name), else: g(s, :name) || assigns.nid)
-      )
+    assigns = shead_assigns(assigns)
 
     ~H"""
     <PoliankaWeb.Components.PageHead.head row_id={"status-#{@nid}"} tabs_id={"sess-tabs-#{@nid}"} status={@status} status_label={@slabel} title={@title}
@@ -69,20 +42,62 @@ defmodule PoliankaWeb.SessionLive.Header do
             <PoliankaWeb.Components.Jobs.pop jobs={@jobs_dlg.jobs} now={@jobs_dlg.now} on_close="jobs_close" />
           </div>
           <button :if={!@jb and @jobs > 0} type="button" class="chip jobs" data-jobs-pop={@nid} title={"#{@jobs} job(s) running"}>⧗ <span class="jn">{@jobs}</span></button>
-          <span class="chpop-anchor" phx-click-away={pop_hide("costpop-#{@nid}")}>
-            <button type="button" class="cost" aria-haspopup="true" aria-controls={"costpop-#{@nid}"} phx-click={pop_toggle("costpop-#{@nid}")}
-              title={"Cost so far#{if @sigma, do: " (incl. sub-sessions)"}"}>{PoliankaWeb.Sidebar.money(@cost, "$0")}{if @sigma, do: " Σ"}</button>
-            <div class="chpop cpop" id={"costpop-#{@nid}"} hidden phx-window-keydown={pop_hide("costpop-#{@nid}")} phx-key="Escape">
-              <div class="chpop-h">Cost so far</div>
-              <div class="kv"><span>This session</span><b>{PoliankaWeb.Sidebar.money(@own_cost, "$0")}</b></div>
-              <div :if={@roll} class="kv"><span>With sub-sessions</span><b>{PoliankaWeb.Sidebar.money(@roll, "$0")}</b></div>
-            </div>
-          </span>
+          <.cost_pop nid={@nid} cost={@cost} sigma={@sigma} own_cost={@own_cost} roll={@roll} />
           <span :if={@online} class="controls">
             <button type="button" class="btn ghost" phx-click="menu" phx-value-open="1" aria-label="Session menu" title="More">⋯</button>
           </span>
       </:side>
     </PoliankaWeb.Components.PageHead.head>
+    """
+  end
+
+  defp shead_assigns(assigns) do
+    s = assigns.s
+    status = to_string(g(s, :status) || "idle")
+    online = Map.get(assigns, :online, true)
+    cost = num(g(s, :cost_usd)) || num(g(s, :cost))
+    roll = num(g(s, :rollup_cost))
+    shown = if roll && cost && roll > cost + 0.005, do: roll, else: roll || cost
+    disp = PoliankaWeb.Sidebar.disp(Map.put(s, "_offline", !online))
+    disp = to_string(if disp == status, do: g(s, :display_status) || disp, else: disp)
+
+    assign(assigns,
+      status: if(disp == "starting", do: "working", else: disp),
+      slabel: cond do
+        disp == "complete" -> "✔Completed"
+        disp == "starting" -> "Starting up"
+        true -> disp |> String.replace("_", " ") |> String.capitalize()
+      end,
+      cost: shown,
+      sigma: roll && cost && roll > cost + 0.005,
+      own_cost: cost,
+      roll: roll,
+      harness: g(s, :harness),
+      mode: g(s, :mode),
+      online: online,
+      access: g(s, :access),
+      access_pending: PoliankaWeb.Sidebar.access_pending?(s),
+      title: if(assigns.root, do: assigns.tname || g(s, :name), else: g(s, :name) || assigns.nid)
+    )
+  end
+
+  attr :nid, :any, required: true
+  attr :cost, :any, default: nil
+  attr :sigma, :any, default: nil
+  attr :own_cost, :any, default: nil
+  attr :roll, :any, default: nil
+
+  defp cost_pop(assigns) do
+    ~H"""
+    <span class="chpop-anchor" phx-click-away={pop_hide("costpop-#{@nid}")}>
+      <button type="button" class="cost" aria-haspopup="true" aria-controls={"costpop-#{@nid}"} phx-click={pop_toggle("costpop-#{@nid}")}
+        title={"Cost so far#{if @sigma, do: " (incl. sub-sessions)"}"}>{PoliankaWeb.Sidebar.money(@cost, "$0")}{if @sigma, do: " Σ"}</button>
+      <div class="chpop cpop" id={"costpop-#{@nid}"} hidden phx-window-keydown={pop_hide("costpop-#{@nid}")} phx-key="Escape">
+        <div class="chpop-h">Cost so far</div>
+        <div class="kv"><span>This session</span><b>{PoliankaWeb.Sidebar.money(@own_cost, "$0")}</b></div>
+        <div :if={@roll} class="kv"><span>With sub-sessions</span><b>{PoliankaWeb.Sidebar.money(@roll, "$0")}</b></div>
+      </div>
+    </span>
     """
   end
 

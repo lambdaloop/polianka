@@ -67,18 +67,7 @@ defmodule PoliankaWeb.SessionLive.Load do
 
     case snap do
       {:ok, %{node: node} = d} ->
-        if connected?(socket) do
-          Phoenix.PubSub.subscribe(Polianka.PubSub, "node:" <> nid)
-          if tid = Model.topic_id(node), do: Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> tid)
-          # live text (native and TS-root streams), this session's only, coalesced (LiveText)
-          Phoenix.PubSub.subscribe(Polianka.PubSub, LiveText.topic(nid))
-          LiveText.watch(Model.topic_id(node), nid)
-          send(self(), :load_cmds)
-          unless Process.get(:jobs_ticking), do: (Process.put(:jobs_ticking, true); Process.send_after(self(), :jobs_tick, @jobs_tick_ms))
-          send(self(), :mark_seen)
-          if resync? == true, do: send(self(), :resync)
-          if resync? == :late, do: late(nid, tid_of(node))
-        end
+        if connected?(socket), do: join(nid, node, resync?)
 
         socket
         |> assign(tname: Model.topic_name_of(d.topic))
@@ -91,6 +80,19 @@ defmodule PoliankaWeb.SessionLive.Load do
       {:error, reason} ->
         assign(socket, error: reason)
     end
+  end
+
+  defp join(nid, node, resync?) do
+    Phoenix.PubSub.subscribe(Polianka.PubSub, "node:" <> nid)
+    if tid = Model.topic_id(node), do: Phoenix.PubSub.subscribe(Polianka.PubSub, "topic:" <> tid)
+    # live text (native and TS-root streams), this session's only, coalesced (LiveText)
+    Phoenix.PubSub.subscribe(Polianka.PubSub, LiveText.topic(nid))
+    LiveText.watch(Model.topic_id(node), nid)
+    send(self(), :load_cmds)
+    unless Process.get(:jobs_ticking), do: (Process.put(:jobs_ticking, true); Process.send_after(self(), :jobs_tick, @jobs_tick_ms))
+    send(self(), :mark_seen)
+    if resync? == true, do: send(self(), :resync)
+    if resync? == :late, do: late(nid, tid_of(node))
   end
 
   @doc "Reads a session's first page ahead of a visit (sidebar hover), unless a fresh snapshot exists."

@@ -57,17 +57,7 @@ defmodule PoliankaWeb.ToolCardController do
     if start do
       ~s(<div class="tc-card" data-tool-card="hub_spawn">) <> String.replace(head, x(), "") <> start <> "</div>"
     else
-      rows =
-        [{"mode", a["mode"]}, {"role", a["role"]}, {"model", a["model"]}, {"thinking", a["thinking"]},
-         {"access", fmt(a["access"])}, {"cwd", a["cwd"]}]
-        |> Enum.reject(fn {_, v} -> v in [nil, ""] end)
-
-      done = List.wrap(a["done_when"]) |> Enum.map(&to_string/1)
-
-      wrap("hub_spawn", head <>
-        ~s(<div class="sc-task" data-sc-task><div class="md">#{md(a["task"] || a["prompt"] || "")}</div></div>) <>
-        if(done != [], do: ~s(<div class="pa-h">Done when</div><ul class="pa-check">) <> Enum.map_join(done, "", &~s(<li><span class="pa-box">☐</span><span>#{esc(&1)}</span></li>)) <> "</ul>", else: "") <>
-        kv(rows) <> result(out, res))
+      spawn_fallback(head, a, out, res)
     end
   end
 
@@ -86,9 +76,27 @@ defmodule PoliankaWeb.ToolCardController do
     tid = topic(nid)
     run = case Regex.run(~r/\bact_[A-Za-z0-9]+/, out) do [r] -> r; _ -> nil end
     rows = Enum.reject([{"action", a["name"] || a["action"]}, {"run", run}, {"args", fmt(Map.drop(a, ["name", "action", "intent"]))}], fn {_, v} -> v in [nil, "", "{}"] end)
-    link = if tid, do: ~s(<a class="acc-name" href="/t/#{esc(tid)}">#{esc(a["name"] || a["action"] || "action")}</a>), else: esc(a["name"] || "action")
+    link = action_link(tid, a)
 
     wrap("hub_action", ~s(<div class="acc-head"><span class="acc-icon">⚙</span>#{link}#{x()}</div>) <> kv(rows) <> result(out, res))
+  end
+
+  defp spawn_fallback(head, a, out, res) do
+    rows =
+      [{"mode", a["mode"]}, {"role", a["role"]}, {"model", a["model"]}, {"thinking", a["thinking"]},
+       {"access", fmt(a["access"])}, {"cwd", a["cwd"]}]
+      |> Enum.reject(fn {_, v} -> v in [nil, ""] end)
+
+    done = List.wrap(a["done_when"]) |> Enum.map(&to_string/1)
+
+    wrap("hub_spawn", head <>
+      ~s(<div class="sc-task" data-sc-task><div class="md">#{md(a["task"] || a["prompt"] || "")}</div></div>) <>
+      if(done != [], do: ~s(<div class="pa-h">Done when</div><ul class="pa-check">) <> Enum.map_join(done, "", &~s(<li><span class="pa-box">☐</span><span>#{esc(&1)}</span></li>)) <> "</ul>", else: "") <>
+      kv(rows) <> result(out, res))
+  end
+
+  defp action_link(tid, a) do
+    if tid, do: ~s(<a class="acc-name" href="/t/#{esc(tid)}">#{esc(a["name"] || a["action"] || "action")}</a>), else: esc(a["name"] || "action")
   end
 
   # ---------------------------------------------------------------- lookups
