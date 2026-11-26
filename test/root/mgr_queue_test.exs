@@ -40,6 +40,17 @@ defmodule Polianka.Root.MgrQueueTest do
     assert {false, _} = MgrQueue.unsend(q, "b1")
   end
 
+  test "fail: the items are pending again once, a second failure drops the batch" do
+    {true, q} = MgrQueue.new() |> MgrQueue.add(it("a")) |> MgrQueue.flush(now: @base, id: "b1")
+    assert {:retry, q} = MgrQueue.fail(q, "b1")
+    assert [%{"key" => "a", "failed" => true}] = q.pending
+    assert q.inflight == []
+    {true, q} = MgrQueue.flush(q, now: @base + 1, id: "b2")
+    assert {:dead, q} = MgrQueue.fail(q, "b2")
+    assert q.pending == [] and q.inflight == []
+    assert {:dead, ^q} = MgrQueue.fail(q, "b2")
+  end
+
   test "not ready: nothing flushes; confirm removes the batch" do
     q = MgrQueue.new() |> MgrQueue.add(it("a"))
     assert {false, ^q} = MgrQueue.flush(q, now: @base, ready: false)

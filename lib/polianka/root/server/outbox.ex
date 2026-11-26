@@ -65,38 +65,52 @@ defmodule Polianka.Root.Server.Outbox do
 
     case {what, res} do
       {{:batch, id}, ok} when ok in [:ok, {:ok}] or (is_tuple(ok) and elem(ok, 0) == :ok) ->
-        cond do
-          # the turn failed while this send was still running: it is held like the accepted ones (see turn_failed)
-          failed_in_flight?(st, id) -> st |> unsend(id) |> arm()
-          Keyword.get(st.o, :confirm_on_send, false) -> elem(confirm_now(st, id), 1)
-          true -> accepted(st, id)
-        end
+        batch_sent(st, id)
 
       {{:batch, id}, err} ->
         # the command log gave up (dead or expired): the items are pending again and go out once more with a notice line.
         # The reason is cut short: it quotes the message it failed to send, which carried the previous notice, so
         # every retry nested the last one and the line grew without bound.
-        st |> notice_line("manager message not delivered (#{undelivered_reason(err)}); kept") |> unsend(id) |> retry()
+        batch_failed(st, id, err)
 
       {{:resume, sid}, r} ->
-        if r != :ok and not match?({:ok, _}, r),
-          do: notice_line(st, "auto-resume of #{sid} not delivered: #{inspect(r, limit: 5)}"),
-          else: st
+        failed_notice(st, r, "auto-resume of #{sid} not delivered")
 
       {{:answer, ask}, r} ->
-        if r != :ok and not match?({:ok, _}, r),
-          do: notice_line(st, "answer #{ask} not delivered: #{inspect(r, limit: 5)}"),
-          else: st
+        failed_notice(st, r, "answer #{ask} not delivered")
 
       # R22 late-conversion notice (was unmatched: every one crashed the root server)
       {{:late, sid}, r} ->
-        if r != :ok and not match?({:ok, _}, r),
-          do: notice_line(st, "away-assumption notice to #{sid} not delivered: #{inspect(r, limit: 5)}"),
-          else: st
+        failed_notice(st, r, "away-assumption notice to #{sid} not delivered")
 
       {other, r} ->
         Logger.warning("root #{st.topic}: task #{inspect(other)} finished: #{inspect(r, limit: 5)}")
         st
+    end
+  end
+
+  defp failed_notice(st, :ok, _), do: st
+  defp failed_notice(st, {:ok, _}, _), do: st
+  defp failed_notice(st, r, what), do: notice_line(st, "#{what}: #{inspect(r, limit: 5)}")
+
+  defp batch_sent(st, id) do
+    cond do
+      # the turn failed while this send was still running: it is held like the accepted ones (see turn_failed)
+      failed_in_flight?(st, id) -> st |> unsend(id) |> arm()
+      Keyword.get(st.o, :confirm_on_send, false) -> elem(confirm_now(st, id), 1)
+      true -> accepted(st, id)
+    end
+  end
+
+  # The items are pending again once; a second failure of the same items ends them dead, so a message the manager
+  # cannot take is not sent forever.
+  defp batch_failed(st, id, err) do
+    {fate, q} = MgrQueue.fail(st.q, id)
+    st = save(%{st | q: q})
+
+    case fate do
+      :retry -> st |> notice_line("manager message not delivered (#{undelivered_reason(err)}); kept") |> retry()
+      :dead -> notice_line(st, "manager message not delivered (#{undelivered_reason(err)}); dropped")
     end
   end
 

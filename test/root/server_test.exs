@@ -265,6 +265,24 @@ defmodule Polianka.Root.ServerTest do
     GenServer.stop(s)
   end
 
+  test "a batch the command log gives up on is pending once more, then dropped, not retried forever", %{dir: dir} do
+    me = self()
+
+    refuse = fn sid, text, how ->
+      send(me, {:delivered, sid, text, how})
+      {:error, "no such session"}
+    end
+
+    s = start(dir, deliver: refuse, retry_ms: 50)
+    :ok = Server.enqueue(s, item("a"))
+    assert_receive {:delivered, "mgr", _, _}, 3_000
+    assert_receive {:delivered, "mgr", text, _}, 3_000
+    assert text =~ "manager message not delivered"
+    refute_receive {:delivered, _, _, _}, 400
+    eventually(fn -> saved(dir)["inflight"] == [] and saved(dir)["pending"] == [] end)
+    GenServer.stop(s)
+  end
+
   test "not ready: nothing goes out until ready, then one batch", %{dir: dir} do
     ready = :atomics.new(1, [])
     s = start(dir, deliver: deliver_to(self()), ready: fn -> :atomics.get(ready, 1) == 1 end, retry_ms: 50)
