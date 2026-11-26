@@ -2,7 +2,7 @@ defmodule PoliankaWeb.ReportDoneWhenTest do
   use ExUnit.Case, async: true
   import Phoenix.LiveViewTest
 
-  alias Polianka.Core.ToolHandler.Report
+  alias Polianka.Tools.Hub.Report
   alias PoliankaWeb.ReportLive.{Components, Model}
 
   @own %{posts: MapSet.new(), results: MapSet.new()}

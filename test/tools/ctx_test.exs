@@ -1,26 +1,18 @@
 defmodule Polianka.Tools.CtxTest do
   use ExUnit.Case, async: false
   alias Polianka.Tools.Ctx
-  alias Polianka.Core.ToolHandler
-  alias Polianka.EventStore
+  alias Polianka.EdgeLink.Client
   alias Polianka.EventStore.Reader
-  alias Polianka.EdgeLink.{Core, Client}
+  alias Polianka.Test.ToolHost
 
   @moduletag :tmp_dir
   @topic "tp_ctx"
   @root "s_root"
 
-  defp seeded do
-    at = "2024-11-20T00:00:00Z"
-    hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
-              "payload" => %{"topic" => %{"id" => @topic, "name" => "ctx", "root_session" => @root, "host" => "h", "settings" => %{}}}}
-    Polianka.Projection.apply(Polianka.Projection.new(), hello)
-  end
-
   defp core_node(dir) do
-    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: :off, disk_ms: :off, backup_hour: :off, lock_wait: 2_000)
-    {:ok, h} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: seeded())
-    {store, h}
+    host = ToolHost.boot(dir, edge: nil)
+    ToolHost.topic(@topic, @root, name: "ctx")
+    {host.store, host.core}
   end
 
   defp types(store), do: Reader.read(store, @topic, 0, 100) |> elem(1) |> Enum.map(& &1["type"])
@@ -39,14 +31,14 @@ defmodule Polianka.Tools.CtxTest do
     assert Ctx.res_data(%{"ok" => false, "text" => "bad"}) == {:error, "bad"}
   end
 
-  test "no client, no handler: tools error instead of crashing" do
-    ctx = Ctx.build("s1", "t1", "/w", nil, client: :nope_client, handler: :nope_handler)
+  test "no client, no topic: tools error instead of crashing" do
+    ctx = Ctx.build("s1", "t1", "/w", nil, client: :nope_client)
     assert {:error, _} = Polianka.Tools.call(ctx, "hub_post", %{"takeaway" => "x"})
   end
 
-  test "core-only: hub_post via a local ToolHandler lands post.created", %{tmp_dir: dir} do
-    {store, h} = core_node(dir)
-    ctx = Ctx.build(@root, @topic, "/w", nil, client: :nope_client, handler: h)
+  test "core-only: hub_post through the local topic server lands post.created", %{tmp_dir: dir} do
+    {store, _core} = core_node(dir)
+    ctx = Ctx.build(@root, @topic, "/w", nil, client: :nope_client)
     assert {:ok, _} = Polianka.Tools.call(ctx, "hub_post", %{"takeaway" => "local finding"})
     until(fn -> "post.created" in types(store) end)
   end
@@ -55,11 +47,9 @@ defmodule Polianka.Tools.CtxTest do
     Application.put_env(:polianka, :ext_hosts, %{"tokc" => "edgec"})
     Polianka.Topic.HostAuth.reload()
     on_exit(fn -> Application.delete_env(:polianka, :ext_hosts); Polianka.Topic.HostAuth.reload() end)
-    {store, h} = core_node(dir)
-    core = :"core_#{System.unique_integer([:positive])}"
-    {:ok, _} = Core.start_link(name: core, store: store)
-    {:ok, web} = Bandit.start_link(plug: {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 5_000, tool_opts: [tool_handler: h]]},
-                                   port: 0, ip: :loopback, startup_log: false)
+    {store, core} = core_node(dir)
+    plug = {PoliankaWeb.EdgeSocket, [core: core, idle_ms: 5_000, tool_opts: [timeout: 5_000]]}
+    {:ok, web} = Bandit.start_link(plug: plug, port: 0, ip: :loopback, startup_log: false)
     {:ok, {_, port}} = ThousandIsland.listener_info(web)
     cl = :"cl_#{System.unique_integer([:positive])}"
     {:ok, pid} = Client.start_link(name: cl, url: "ws://127.0.0.1:#{port}/ws/edge", token: "tokc", edge: "edgec",
@@ -67,7 +57,7 @@ defmodule Polianka.Tools.CtxTest do
     Process.unlink(pid)
     on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
 
-    ctx = Ctx.build(@root, @topic, "/w", nil, client: cl, handler: :nope_handler)
+    ctx = Ctx.build(@root, @topic, "/w", nil, client: cl)
     assert {:ok, %{"details" => %{"queued" => true}}} = Polianka.Tools.call(ctx, "hub_post", %{"takeaway" => "edge finding"})
     until(fn -> "post.created" in types(store) end)
     # sync round trip (read tool) through tool_req

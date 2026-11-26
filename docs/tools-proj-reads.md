@@ -1,8 +1,8 @@
 # Tool handler reads of `ctx.proj`
 
-Agent tool calls (`Polianka.Core.ToolHandler.Tools`) read the projection in `ctx.proj`. With flag
+Agent tool calls (`Polianka.Tools.Hub`) read the projection in `ctx.proj`. With flag
 `:tools_per_topic` on, `ctx.proj` is the projection of the call's own topic (the `Topic.Server` state),
-so every read that can name something of another topic goes through `Polianka.Core.ToolHandler.Lookup`
+so every read that can name something of another topic goes through `Polianka.Tools.Hub.Lookup`
 (local row first, then `Polianka.Core.Indexes` -> `Topic.row/4`).
 
 ## Cross-topic-capable reads (through Lookup)
@@ -21,4 +21,4 @@ Everything filtered by `ctx.topic` or `&1["topic"] == ctx.topic`: `hub_list`, `h
 `ledger_query`, `hub_access` and proposals/asks scans by session of the same topic, topic settings,
 `last_human`, `last_settled_at`.
 
-Pins: `test/core/tool_handler/cross_topic_pin_test.exs` (global handler) and `per_topic_test.exs` (per topic).
+Pins: `test/tools/hub/cross_topic_test.exs` (the global handler was deleted in step 05d, calls run per topic).

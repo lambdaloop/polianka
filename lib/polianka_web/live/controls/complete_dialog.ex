@@ -16,7 +16,7 @@ defmodule PoliankaWeb.Controls.CompleteDialog do
     * `:notify`    (optional) pid; gets `{:control_done, :complete, nid}` after a successful call
 
   Submit calls `Actions.complete(nid, outcome: str, when: :after_turn | :now, children: :complete | :keep,
-  idem: key)`. The idem key is fixed per dialog instance, so a double submit is one command.
+  idem_key: key)`. The idem_key is fixed per dialog instance, so a double submit is one command.
   Errors render into `#cmpl-err`.
   """
   use Phoenix.LiveComponent
@@ -24,8 +24,10 @@ defmodule PoliankaWeb.Controls.CompleteDialog do
   alias Phoenix.LiveView.JS
 
   @impl true
-  def mount(socket),
-    do: {:ok, assign(socket, error: nil, done: false, idem: idem(), outcome: "", live_kids: [], show: true, on_close: nil, notify: nil)}
+  def mount(socket) do
+    socket = assign(socket, error: nil, done: false, idem_key: idem_key(), outcome: "")
+    {:ok, assign(socket, live_kids: [], show: true, on_close: nil, notify: nil)}
+  end
 
   @impl true
   def update(assigns, socket), do: {:ok, assign(socket, assigns)}
@@ -40,7 +42,7 @@ defmodule PoliankaWeb.Controls.CompleteDialog do
     outcome = params |> Map.get("outcome", "") |> String.trim() |> String.slice(0, 300)
     mod = actions_mod(a)
 
-    case safe(fn -> mod.complete(nid, outcome: outcome, when: whn, children: kids, idem: a.idem) end) do
+    case safe(fn -> mod.complete(nid, outcome: outcome, when: whn, children: kids, idem_key: a.idem_key) end) do
       {:ok, _} ->
         if is_pid(a.notify), do: send(a.notify, {:control_done, :complete, nid})
         {:noreply, assign(socket, done: true, error: nil)}

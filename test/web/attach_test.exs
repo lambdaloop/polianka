@@ -73,7 +73,7 @@ defmodule PoliankaWeb.AttachTest do
     missing = String.duplicate("c", 64)
     p = %{"images" => [ih, missing], "files" => [fh], "names" => %{fh => "data.csv"}}
 
-    assert {:ok, id} = Uploads.send(c.child, "look", p, idem: "att-#{System.unique_integer([:positive])}")
+    assert {:ok, id} = Uploads.send(c.child, "look", p, idem_key: "att-#{System.unique_integer([:positive])}")
     {:ok, cmd} = Topic.get_command(c.topic, id)
     assert cmd["op"] == "rpc" and cmd["via"] == "web"
     rpc = cmd["args"]["rpc"]

@@ -84,7 +84,7 @@ defmodule Polianka.Topic.Queries do
   end
 
   # hub rows 90/103: the command queue as a read (newest first); `node`, `status` (list), `ids` (command or
-  # idem keys, whatever the status) and `limit` filter. A row keeps what a message bubble reads: its idem key,
+  # idem_keys, whatever the status) and `limit` filter. A row keeps what a message bubble reads: its idem_key,
   # the edge's delivery mark, its error, and whether the edge queued it (`queued`, from the edge's reply).
   defp commands(args, st) do
     want = List.wrap(args["status"] || ["queued", "sent"])

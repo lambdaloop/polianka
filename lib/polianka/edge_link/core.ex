@@ -51,8 +51,8 @@ defmodule Polianka.EdgeLink.Core do
   def check(edge, f, core \\ __MODULE__), do: call(core, {:check, edge, f})
 
   @doc "Queue a command for `edge`; delivered exactly once, not applied after `ttl_ms`."
-  def command(edge, idem, cmd, ttl_ms, core \\ __MODULE__), do: call(core, {:command, edge, idem, cmd, ttl_ms})
-  def command_status(idem, core \\ __MODULE__), do: call(core, {:command_status, idem})
+  def command(edge, idem_key, cmd, ttl_ms, core \\ __MODULE__), do: call(core, {:command, edge, idem_key, cmd, ttl_ms})
+  def command_status(idem_key, core \\ __MODULE__), do: call(core, {:command_status, idem_key})
   def put_policy(policy, core \\ __MODULE__), do: call(core, {:policy, policy})
   def transfer(sid, edge, core \\ __MODULE__), do: call(core, {:transfer, sid, edge})
   def owner(sid, core \\ __MODULE__) do
@@ -116,19 +116,19 @@ defmodule Polianka.EdgeLink.Core do
     ArgumentError -> st
   end
 
-  # a repeated idem key answers with the stored status; a new command is logged, then pushed to the edge
-  defp create_command(st, edge, idem, c) do
+  # a repeated idem_key answers with the stored status; a new command is logged, then pushed to the edge
+  defp create_command(st, edge, idem_key, c) do
     case st.cmds do
-      %{^idem => old} -> {:reply, {:ok, old["status"]}, st}
-      _ -> store_command(st, edge, idem, c)
+      %{^idem_key => old} -> {:reply, {:ok, old["status"]}, st}
+      _ -> store_command(st, edge, idem_key, c)
     end
   end
 
-  defp store_command(st, edge, idem, c) do
+  defp store_command(st, edge, idem_key, c) do
     case CmdLog.create(st.store, c) do
       {:ok, _} ->
         push_cmds(st, edge, [c])
-        {:reply, {:ok, "pending"}, %{st | cmds: Map.put(st.cmds, idem, c)}}
+        {:reply, {:ok, "pending"}, %{st | cmds: Map.put(st.cmds, idem_key, c)}}
 
       e ->
         {:reply, {:error, {:store, e}}, st}
@@ -141,8 +141,8 @@ defmodule Polianka.EdgeLink.Core do
 
   defp broadcast_result(id, done), do: Phoenix.PubSub.broadcast(Polianka.PubSub, "cmd:" <> id, {:command_result, id, done})
 
-  defp new_cmd(edge, idem, cmd, ttl),
-    do: %{"edge" => edge, "id" => idem, "cmd" => cmd, "created_ms" => now(), "expires_at" => now() + ttl, "status" => "pending"}
+  defp new_cmd(edge, idem_key, cmd, ttl),
+    do: %{"edge" => edge, "id" => idem_key, "cmd" => cmd, "created_ms" => now(), "expires_at" => now() + ttl, "status" => "pending"}
 
   @doc """
   Make the blob `sha` available in core: `{:ok, sha}` at once if core has it, otherwise fetch it
@@ -159,11 +159,11 @@ defmodule Polianka.EdgeLink.Core do
   end
 
   @doc """
-  Answer a `tool_req` frame from `edge`: `Polianka.Core.ToolHandler.handle/2` runs in a task
+  Answer a `tool_req` frame from `edge`: `Polianka.Tools.Dispatch.handle/2` runs in a task
   (never in this writer's loop) and the `tool_res` (same req_id) is pushed to `reply_to` as
-  `{:edge_push, res}`. ToolHandler is idempotent on req_id, so resends are harmless. When the
-  handler cannot run (down, timeout) the reply carries `"retry" => true` and the edge keeps
-  a durable frame queued. Options: `:tool_handler` (server), `:timeout`.
+  `{:edge_push, res}`. Tools are idempotent on req_id, so resends are harmless. When the
+  topic cannot answer (down, timeout) the reply carries `"retry" => true` and the edge keeps
+  a durable frame queued. Options: `:timeout`.
   """
   def tool_req(edge, frame, reply_to, opts \\ [])
 
@@ -177,11 +177,10 @@ defmodule Polianka.EdgeLink.Core do
     run = fn ->
       res =
         try do
-          Polianka.Core.ToolHandler.handle(frame, edge: edge, server: opts[:tool_handler] || Polianka.Core.ToolHandler,
-            timeout: opts[:timeout] || 15_000)
+          Polianka.Tools.Dispatch.handle(frame, edge: edge, timeout: opts[:timeout] || 15_000)
         catch
           :exit, r ->
-            Polianka.Tools.to_res_frame(frame["req_id"], {:error, "core tool handler unavailable: #{inspect(r, limit: 5)}"})
+            Polianka.Tools.to_res_frame(frame["req_id"], {:error, "core tools unavailable: #{inspect(r, limit: 5)}"})
             |> Map.put("retry", true)
         end
       send(reply_to, {:edge_push, res})
@@ -267,14 +266,14 @@ defmodule Polianka.EdgeLink.Core do
     {:reply, reply, st}
   end
 
-  def handle_call({:command, edge, idem, cmd, ttl}, _f, st) do
+  def handle_call({:command, edge, idem_key, cmd, ttl}, _f, st) do
     case ensure_loaded(st, edge) do
-      {:ok, st} -> create_command(st, edge, idem, new_cmd(edge, idem, cmd, ttl))
+      {:ok, st} -> create_command(st, edge, idem_key, new_cmd(edge, idem_key, cmd, ttl))
       {:error, e} -> {:reply, {:error, {:store, e}}, st}
     end
   end
 
-  def handle_call({:command_status, idem}, _f, st), do: {:reply, st.cmds[idem], st}
+  def handle_call({:command_status, idem_key}, _f, st), do: {:reply, st.cmds[idem_key], st}
 
   def handle_call({:check, _edge, f}, _f, st) do
     st = if st.policy == nil, do: load_policy(st), else: st

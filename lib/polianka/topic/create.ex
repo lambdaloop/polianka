@@ -71,8 +71,8 @@ defmodule Polianka.Topic.Create do
     "You manage the topic \"#{title}\". Wait for Lili's instructions; use hub_note to report and hub_spawn for workers."
   end
 
-  defp default_command(e, idem, cmd) do
-    Polianka.EdgeLink.Core.command(e, idem, cmd, 60_000, Polianka.EdgeLink.Hub.core(e))
+  defp default_command(e, idem_key, cmd) do
+    Polianka.EdgeLink.Core.command(e, idem_key, cmd, 60_000, Polianka.EdgeLink.Hub.core(e))
   end
 
   defp put_opt(m, _k, nil), do: m

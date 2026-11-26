@@ -94,7 +94,7 @@ defmodule Polianka.Verify.RuntimeRowsTest do
     assert card =~ "REVIEWER"
     name = Runtime.sessions(rt)[rv]["name"]
     # no report yet: one nudge
-    GenServer.cast(rt, {:review_settled, rv, "done"})
+    Polianka.Edge.Router.cast(rt, {:sid, rv}, {:review_settled, rv, "done"})
     assert_receive {:fake, {:send_message, ^rv, nudge}}
     assert nudge =~ "report.json"
     File.mkdir_p!(Path.join([c.root, "dev", "sessions", name]))

@@ -57,7 +57,7 @@ defmodule PoliankaWeb.MessageStatusGoldenTest do
 
   defp hub(extra), do: [Map.merge(%{"id" => "c1", "idem_key" => "k1", "status" => "ok"}, extra)]
 
-  # {name, hub commands (resolve idem to command), projection events from a node, css state, label text, Resend shown}
+  # {name, hub commands (idem_key to command), projection events from a node, css state, label text, Resend shown}
   defp scenarios do
     [
       {"normal send is delivered", hub(%{"delivered" => %{"how" => "prompt"}}), &[created(&1), deliv(&1, "prompt")], "delivered", "delivered", false},
@@ -123,7 +123,7 @@ defmodule PoliankaWeb.MessageStatusGoldenTest do
       refute has_element?(lv, "#e-pend-k1.pend-failed")
     end
 
-    test "duplicate send with one idem key shows one bubble (#{nid})", %{conn: conn} do
+    test "duplicate send with one idem_key shows one bubble (#{nid})", %{conn: conn} do
       {:ok, lv, _} = live(conn, "/n/#{unquote(nid)}")
       send_msg(lv, unquote(nid))
       lv |> form("#composer-#{unquote(nid)}", %{"text" => "hello"}) |> render_submit(%{"as" => "send", "idem" => "k1"})

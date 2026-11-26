@@ -33,7 +33,7 @@ defmodule PoliankaWeb.WatchesLive do
   @impl true
   def handle_event("check", %{"wid" => wid}, socket) do
     msg =
-      case Pages.action(:check_watch, [wid, [topic: socket.assigns.tid, idem: Pages.idem()]]) do
+      case Pages.action(:check_watch, [wid, [topic: socket.assigns.tid, idem_key: Pages.idem_key()]]) do
         {:ok, _} -> "Check requested."
         {:error, why} -> "Check failed: " <> Pages.format_err(why)
       end
@@ -43,7 +43,7 @@ defmodule PoliankaWeb.WatchesLive do
 
   def handle_event("remove", %{"wid" => wid}, socket) do
     msg =
-      case Pages.action(:remove_watch, [wid, [topic: socket.assigns.tid, idem: Pages.idem()]]) do
+      case Pages.action(:remove_watch, [wid, [topic: socket.assigns.tid, idem_key: Pages.idem_key()]]) do
         {:ok, _} -> "Stopped watching."
         {:error, why} -> "Remove failed: " <> Pages.format_err(why)
       end
@@ -58,7 +58,7 @@ defmodule PoliankaWeb.WatchesLive do
       if patch == %{} do
         "Nothing to change."
       else
-        case Pages.action(:edit_watch, [wid, patch, [topic: socket.assigns.tid, idem: Pages.idem()]]) do
+        case Pages.action(:edit_watch, [wid, patch, [topic: socket.assigns.tid, idem_key: Pages.idem_key()]]) do
           {:ok, _} -> "Saved."
           {:error, why} -> "Edit failed: " <> Pages.format_err(why)
         end

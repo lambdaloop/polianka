@@ -208,11 +208,11 @@ defmodule Polianka.EdgeLink.Native do
             broadcast("stream:" <> topic, {:ext_stream, topic, %{"node" => sid, "ev" => %{"type" => "message_end"}}})
         end
 
-        for %{"type" => "compaction"} = ev <- list, do: refresh_after_compaction(topic, sid, ev, &handler_projection/0)
+        for %{"type" => "compaction"} = ev <- list, do: refresh_after_compaction(topic, sid, ev, fn -> topic_projection(topic) end)
 
         case Enum.flat_map(list, &protocol_events/1) do
           [] -> :ok
-          pes -> {:ok, _} = store.append(store_name, topic, enrich_reports(pes, topic, &handler_projection/0))
+          pes -> {:ok, _} = store.append(store_name, topic, enrich_reports(pes, topic, fn -> topic_projection(topic) end))
         end
       _ -> :ok
     end)
@@ -227,7 +227,7 @@ defmodule Polianka.EdgeLink.Native do
     Enum.flat_map(pes, fn
       %{"type" => "session.reported", "payload" => %{"reason" => r} = pl} = ev when r != "waiting" ->
         with proj when proj != nil <- proj_fun.(),
-             {:ok, [_ | _] = evs} <- Polianka.Core.ToolHandler.Tools.session_report(proj, topic, pl["session"], r, pl["takeaway"], ev["ts"], ev["id"]) do
+             {:ok, [_ | _] = evs} <- Polianka.Tools.Hub.session_report(proj, topic, pl["session"], r, pl["takeaway"], ev["ts"], ev["id"]) do
           Enum.map(evs, fn
             %{"type" => "session.reported"} = e -> %{e | "payload" => Map.merge(Map.take(pl, ~w(waiting_for stopped_by at)), e["payload"])}
             e -> e
@@ -244,14 +244,18 @@ defmodule Polianka.EdgeLink.Native do
   @doc "TS children.ts compaction_end: deliver the ledger refresh with the report outline."
   def refresh_after_compaction(topic, sid, ev, proj_fun) do
     with proj when proj != nil <- proj_fun.() do
-      Polianka.Core.ToolHandler.Tools.ledger_refresh(proj, topic, sid, ev["id"] || get_in(ev, ["payload", "id"]) || "c")
+      Polianka.Tools.Hub.ledger_refresh(proj, topic, sid, ev["id"] || get_in(ev, ["payload", "id"]) || "c")
     end
   rescue
     _ -> :ok
   end
 
-  defp handler_projection do
-    if Process.whereis(Polianka.Core.ToolHandler), do: Polianka.Core.ToolHandler.projection()
+  # the topic's own projection (the report builders read its sessions / ledger rows), nil when unavailable
+  defp topic_projection(topic) do
+    case Polianka.Topic.projection_state(topic) do
+      {:ok, proj} -> proj
+      _ -> nil
+    end
   catch
     :exit, _ -> nil
   end

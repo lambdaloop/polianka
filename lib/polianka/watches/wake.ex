@@ -27,7 +27,7 @@ defmodule Polianka.Watches.Wake do
     {items, Enum.map_join(items, "\n\n", & &1.text), details, steer}
   end
 
-  @doc "Command id of a batch: `wake:<key>` (the idem key), the same batch always maps to the same id."
+  @doc "Command id of a batch: `wake:<key>` (the idem_key), the same batch always maps to the same id."
   def command_id(items) do
     k = items |> Enum.map(&inspect(Map.get(&1, :wid) || {&1.id, &1.kind, &1[:at]})) |> Enum.sort() |> Enum.join(",")
     "wake:" <> hash(k) |> binary_part(0, 21)

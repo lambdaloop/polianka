@@ -297,7 +297,7 @@ defmodule PoliankaWeb.ReportLive.Model do
     t = one(b["title"])
     case b["kind"] do
       "now" -> "#{one(b["doing"]) || "—"}#{if b["next"], do: " → next: #{one(b["next"])}"}" <>
-        (case b["done_when"] do l when is_list(l) and l != [] -> " · done #{Enum.count(l, &(Polianka.Core.ToolHandler.Report.goal_item(&1)["state"] == "done"))}/#{length(l)}"; _ -> "" end)
+        (case b["done_when"] do l when is_list(l) and l != [] -> " · done #{Enum.count(l, &(Polianka.Tools.Hub.Report.goal_item(&1)["state"] == "done"))}/#{length(l)}"; _ -> "" end)
       "claim" -> one(b["text"]) || ""
       "figure" -> one(b["caption"]) || "figure"
       "table" -> "#{t || "table"} (#{length(List.wrap(b["rows"]))} rows)"
@@ -916,7 +916,7 @@ defmodule PoliankaWeb.ReportLive.Model do
   def done_when(now_b, task) do
     l = (is_map(now_b) && now_b["done_when"]) || []
     l = if l == [] and is_map(task), do: List.wrap(task["done_when"]), else: l
-    l |> List.wrap() |> Enum.map(&Polianka.Core.ToolHandler.Report.goal_item/1) |> Enum.reject(&(&1["text"] == ""))
+    l |> List.wrap() |> Enum.map(&Polianka.Tools.Hub.Report.goal_item/1) |> Enum.reject(&(&1["text"] == ""))
   end
 
   @doc """

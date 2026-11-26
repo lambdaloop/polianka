@@ -11,6 +11,7 @@ defmodule Polianka.Edge.Runtime.Rpc do
   # credo:disable-for-this-file Credo.Check.Refactor.MatchInCondition
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   require Logger
+  alias Polianka.Edge.Router
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Answers
   alias Polianka.Edge.Runtime.Cmd
@@ -18,14 +19,14 @@ defmodule Polianka.Edge.Runtime.Rpc do
 
   @doc false
   def sync(server, cmd, r) do
-    case GenServer.call(server, {:live_session, cmd}, Runtime.call_ms()) do
+    case Router.call(server, cmd, {:live_session, cmd}, Runtime.call_ms()) do
       {:error, e} -> e
       :record -> Cmd.call_cmd(server, cmd)
       {:ok, sid, m, s} ->
         if function_exported?(m, :call, 3) do
           req = fn body -> call_when_connected(m, sid, body, System.monotonic_time(:millisecond) + connect_wait_ms()) end
           ctx = %{sid: sid, info: fn -> Answers.safe_info(m, sid) end, stored: s,
-            store: fn choice, origin -> GenServer.call(server, {:stored_choice, sid, choice, origin}, Runtime.call_ms()) end,
+            store: fn choice, origin -> Router.call(server, {:sid, sid}, {:stored_choice, sid, choice, origin}, Runtime.call_ms()) end,
             clear: fn -> if function_exported?(m, :clear_queue, 1), do: m.clear_queue(sid), else: {:error, :unsupported} end}
           Map.put(Runtime.sync_rpc_result(r, req, ctx), "session", sid)
         else

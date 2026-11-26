@@ -16,7 +16,7 @@ defmodule PoliankaWeb.PagesA.AuditLive do
   @impl true
   def handle_event("undo", %{"row" => row}, socket) do
     tid = socket.assigns.tid
-    {:noreply, Common.act(socket, "Undo sent.", fn -> Common.actions().audit_undo(tid, row, idem: "audit-undo-#{row}") end)}
+    {:noreply, Common.act(socket, "Undo sent.", fn -> Common.actions().audit_undo(tid, row, idem_key: "audit-undo-#{row}") end)}
   end
 
   @impl true

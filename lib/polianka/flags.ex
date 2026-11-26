@@ -23,8 +23,6 @@ defmodule Polianka.Flags do
     payload_zstd: %{default: true, owner_step: "22", remove_by: ~D[2027-02-28]},
     status_dedupe: %{default: true, owner_step: "22", remove_by: ~D[2027-02-28]},
     runtime_async_io: %{default: true, owner_step: "03", remove_by: ~D[2027-01-31]},
-    # :tools_per_topic off = global ToolHandler; on = tools run inside the topic's Topic.Server
-    tools_per_topic: %{default: false, owner_step: "05", remove_by: ~D[2027-01-31]},
     # :topic_idle_stop on = a holderless topic cell stops after :topic_idle_stop_ms idle, restarts on demand (20)
     topic_idle_stop: %{default: true, owner_step: "20", remove_by: ~D[2027-03-31]},
     # :direct_events on = Session.Server writes its events to core.db through Topic.Writer, no EdgeLink hop (21)

@@ -29,7 +29,7 @@ defmodule PoliankaWeb.StartCardController do
   def answer(conn, %{"aid" => aid, "option" => o} = p) when o in @options do
     ans = %{"option" => o, "sha" => if(o == "start", do: p["sha"])}
 
-    case PoliankaWeb.Actions.answer_ask(aid, ans, where(p) ++ [idem: "start-pop:#{aid}:#{o}"]) do
+    case PoliankaWeb.Actions.answer_ask(aid, ans, where(p) ++ [idem_key: "start-pop:#{aid}:#{o}"]) do
       {:ok, cmd} -> json(conn, %{ok: true, cmd: cmd})
       {:error, e} -> conn |> put_status(409) |> json(%{ok: false, error: inspect(e)})
     end

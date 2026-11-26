@@ -29,12 +29,15 @@ neither checked nor listed as an exception.
 | `Polianka.BuildSlots.Pool` | none | map, `@vsn`, code_change | OK (tested) |
 | `Polianka.BuildSlots.TestCache` | none | map | OK (named dets, not run) |
 | `Polianka.Core.LinkListener` | none (acceptor is a spawned process) | map | OK (not run: TCP + named ETS) |
-| `Polianka.Core.ToolHandler` | `&EventStore.checkpoint_get/2` (external) | map | OK (not run: replays store) |
 | `Polianka.Core.Indexes` | none | map of table names | OK (not run: named ETS) |
 | `Polianka.Topic.Tables` | none | `nil` (owns the meta ETS and one ordered_set per topic, rows are plain maps) | OK (not run: named ETS). Not in the tree on a hot-loaded node: `Tables.ensure/1` starts it once with `Supervisor.start_child` |
 | `Polianka.ReadTiming` | none | map (file path, sample lists, ints) | OK (not run: telemetry handlers). Starts at the next restart (new app child) |
 | `Polianka.Edge.Link` | none | map | OK (not run: TCP) |
-| `Polianka.Edge.Runtime` | `:o` holds config; root/broker callbacks are MFA; `handler/0` is `&handle/1` external | map, code_change | OK. Note `handler(server)` for a non-default server returns a closure (tests only) |
+| `Polianka.Edge.Runtime` | no process any more (step 10): a facade over `Edge.Node`; `handler/0` is `&handle/1` external. Note `handler(server)` for a non-default server returns a closure (tests only) | none | OK |
+| `Polianka.Edge.Node` | none | supervisor `rest_for_one` named by the instance | OK. A change of this tree needs a node restart (it replaces the single Runtime process); `migrate_old_state/1` maps the old state onto the new processes (tested) |
+| `Polianka.Edge.Node.Env` | `:o` holds config, root, db handle: atoms, MFA, binaries and a sqlite ref | map, `@vsn 1`, code_change | OK. Owns runtime.db, the mirror ETS and the full autonomy map; closes the db last on stop |
+| `Polianka.Edge.Node.Tick` | none (instance name, a base `Runtime.State` with no funs, `ghost_swept`) | map, `@vsn 1`, code_change | OK. Linked ticker `Tick.Server`; sends `:root_watch` to every topic edge, runs the node-wide build and ghost probes in `Polianka.Tasks` |
+| `Polianka.Edge.Node.Boot` | none (a transient task; no state) | task | OK. Prepares migrations and edges, then boots the topics 4 at a time |
 | `Polianka.Edge.Runtime.JobsFeed` | passes `&HostDeps.emit/4` (external) to Jobs | map | OK |
 | `Polianka.EdgeLink.Client` | `:command_handler` from `Runtime.handler()` = external capture; default handler fn is built per call, never stored | map, `@vsn`, code_change | OK |
 | `Polianka.EdgeLink.Core` | none | map, `@vsn` | OK (not run: needs store) |
@@ -70,8 +73,8 @@ neither checked nor listed as an exception.
 | `Polianka.Commands.Queue` | queued items hold the `:send` closure of one attempt | map, `@vsn 2` (step 09c: `held` items, `released`, `done` answer memory; `code_change(1, ..)` adds the keys; tested in `test/upgrade/old_states_test.exs` Queue v1) | **exception**: entries live seconds; the queue is `:temporary` and `Topic.Server.resume_open` resubmits open commands if it dies. Child `QueueSup` needs a node restart or `Supervisor.start_child` |
 | `Polianka.Watches.WakeRows` / Persist kind `:watch_wake` | none (rows are data: `cmd`, `owner`, `items`) | one `wake.<id>.json` row per open wake command under `<data_dir>/watches/<topic>` | OK. New kind is read by `Persist.kinds/0` on load; a row of an old hub does not exist (old wakes live in the Hub state, moved by `code_change`) |
 | `Polianka.Edge.TopicSup` | none | supervisor, `rest_for_one`, `@vsn 1` | OK. `:temporary` under `Edge.Topics`; a restart of its child leaves sessions running |
-| `Polianka.Edge.Tick.Server` | none (target pid, tick message, interval) | map `%{target, msg, ms}`, ticks are plain sends | OK. Linked to the runtime, dies and restarts with it. A hot load of the runtime (`code_change` from before `@vsn 7`) starts it; the old timer fires once more |
-| `Polianka.Edge.TopicEdge` | none in state (funs are call arguments, run in `Polianka.Tasks`) | map `%{topic, io, server}`, `@vsn 1` | OK. `:permanent` under its `TopicSup`; child `Edge.Topics` DynamicSupervisor needs a node restart or `Supervisor.start_child` |
+| `Polianka.Edge.Tick.Server` | none (target pid, tick message, interval) | map `%{target, msg, ms}`, ticks are plain sends | OK. Linked to its owner (`Node.Tick`), dies and restarts with it |
+| `Polianka.Edge.TopicEdge` | none in state (funs are call arguments, run in `Polianka.Tasks`); `Runtime.State` scoped to the topic holds pids, maps, refs and held inputs as data | map (`Runtime.State` + `:topic`, `:inst`), `@vsn 2`, code_change = `State.migrate` | OK. `:permanent` under its `TopicSup`; recovers from the session table and mirror on restart. v1 (bare serializer) to v2 needs a node restart (new tree) |
 | `Polianka.Edge.SessionTable` | none | map `%{db, dirty, index?, ref}`, `@vsn 1` | OK. `:temporary`, linked to the runtime that starts it in `init` (one per runtime); owns a public ETS table named for the runtime pid. A hot load of the runtime (`code_change` before `@vsn 7`) starts it and hands it the old `sessions` map; only a node restart changes the supervision shape |
 | `Polianka.Topic.Cell` | none | supervisor, `rest_for_one`, `@vsn 1`; replaces `Topic.Supervisor`. `:temporary` under `Polianka.Topics` | OK. Running old `Topic.Supervisor` cells keep working until their topic stops; the node restart makes every cell a `Topic.Cell` |
 | `Polianka.Topic.Cell.Idle` | none (state: map topic/cell/last/idle_ms/gc) | map | OK. Read-only except the flag-gated stop; only started with a new cell, so existing cells get it after the node restart |

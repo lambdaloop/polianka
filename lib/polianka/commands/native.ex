@@ -1,7 +1,7 @@
 defmodule Polianka.Commands.Native do
   @moduledoc "The default sender of a native topic's commands: enqueue on EdgeLink.Core and wait for its command.result."
 
-  # Default native sender: enqueue on EdgeLink.Core and poll until applied/failed/expired (30 s).
+  # Default native sender: enqueue on EdgeLink.Core and wait until applied/failed/expired (30 s).
   def command(edge, id, frame, timeout \\ 30_000) do
     core = Polianka.EdgeLink.Hub.core(edge)
 
@@ -9,45 +9,27 @@ defmodule Polianka.Commands.Native do
       # a resume answers with its first start (the edge waits up to 30 s for it)
       {:ok, _} ->
         wait = if frame["op"] == "resume", do: max(timeout, 45_000), else: timeout
-        idem = "topic:" <> id
-        pubsub? = Process.whereis(Polianka.PubSub) != nil
-        if pubsub?, do: Phoenix.PubSub.subscribe(Polianka.PubSub, "cmd:" <> idem)
-
-        try do
-          poll(core, idem, System.monotonic_time(:millisecond) + wait)
-        after
-          if pubsub?, do: Phoenix.PubSub.unsubscribe(Polianka.PubSub, "cmd:" <> idem)
-        end
+        await(core, "topic:" <> id, wait)
 
       other -> {:error, other}
     end
   end
 
-  # woken by the `command_result` broadcast of the core; the 200 ms re-read covers a core that does not broadcast
-  defp poll(core, idem, deadline) do
-    case core.command_status(idem) do
-      %{"status" => "applied", "result" => r} ->
+  # the core's answer for the command it queued (see Commands.await/4: woken by its broadcast, re-read as a fallback)
+  defp await(core, idem_key, wait) do
+    case Polianka.Commands.await(nil, idem_key, wait, status: &core.command_status/1) do
+      {:ok, %{"status" => "applied", "result" => r}} ->
         {:ok, r}
 
-      %{"status" => s} = r when s in ["failed", "expired"] ->
+      {:ok, %{"status" => s} = r} when s in ["failed", "expired"] ->
         {:error, (is_map(r["result"]) && r["result"]["error"]) || s}
 
       # the edge crashed after it started the command: it never re-applies it, so waiting is pointless (G3)
-      %{"status" => "unknown"} ->
+      {:ok, %{"status" => "unknown"}} ->
         {:error, "unknown: the edge restarted while it applied the command"}
 
-      _ ->
-        if System.monotonic_time(:millisecond) > deadline do
-          {:error, "timeout"}
-        else
-          receive do
-            {:command_result, ^idem, _} -> :ok
-          after
-            200 -> :ok
-          end
-
-          poll(core, idem, deadline)
-        end
+      {:error, :timeout} ->
+        {:error, "timeout"}
     end
   end
 end

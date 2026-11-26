@@ -3,17 +3,15 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
   Project roots saved from the topic settings page, end to end through the real components:
   TopicSettingsLive form submit -> the `topic_settings` command (the map `PoliankaWeb.Actions`
   sends) -> the real edge `Runtime` (validates, stores, records the edge projection, publishes
-  `topic.settings_changed`) -> the published event applied by a real core `ToolHandler` ->
+  `topic.settings_changed`) -> the published event applied by the topic server of core ->
   `hub_access_request` inside the root is then allowed at once. Only the core->edge command
   transport (Topic.command / EdgeLink) is bridged by `Bridge`.
   """
   use ExUnit.Case, async: false
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
-  alias Polianka.Core.ToolHandler
-  alias Polianka.EdgeLink.Core
   alias Polianka.Edge.Runtime
-  alias Polianka.EventStore
+  alias Polianka.Test.ToolHost
 
   @endpoint PoliankaWeb.Endpoint
   @topic "tp_rootse2e"
@@ -31,7 +29,7 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
         {:error, {:bad_arg, "project_roots"}}
       else
         c = %{"op" => "topic_settings", "topic" => tid, "args" => %{"patch" => %{"project_roots" => list}},
-              "actor" => "human", "via" => "web", "idem_key" => opts[:idem]}
+              "actor" => "human", "via" => "web", "idem_key" => opts[:idem_key]}
         r = Runtime.handle(cfg().rt, c)
         send(cfg().test, {:edge_reply, r})
         {:ok, "c1"}
@@ -73,20 +71,12 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
       :persistent_term.erase({Bridge, :settings})
     end)
 
-    # core: event store, tool handler for a topic with no roots yet
-    {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
-    core = :"edge_core_#{System.unique_integer([:positive])}"
-    {:ok, _} = Core.start_link(name: core, store: store)
-    Application.put_env(:polianka, :edge_core, core)
-    at = "2024-11-20T00:00:00Z"
+    # core: topic server for a topic with no roots yet
+    ToolHost.boot(dir)
+    me = self()
     folder = Path.join(dir, "repo")
     File.mkdir_p!(folder)
-    hello = %{"id" => "hello", "seq" => 0, "rowid" => 0, "type" => "topic.hello", "topic" => @topic, "ts" => at, "received_at" => at,
-              "payload" => %{"topic" => %{"id" => @topic, "name" => "roots", "root_session" => @root, "host" => "ws1", "folder" => folder, "settings" => %{}}}}
-    {:ok, h} = ToolHandler.start_link(name: nil, store: store, topic: @topic, projection: Polianka.Projection.apply(Polianka.Projection.new(), hello))
-    me = self()
-    fwd = spawn(fn -> fwd(me) end)
-    {:ok, _} = Core.register("ws1", fwd, core)
+    ToolHost.topic(@topic, @root, name: "roots", host: "ws1", folder: folder)
 
     # edge: the real runtime, its publish captured
     rt = :"rt#{System.unique_integer([:positive])}"
@@ -94,29 +84,21 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
                                  start: fn _ -> {:ok, self()} end, stop: fn _ -> :ok end,
                                  publish: fn sid, topic, ev -> send(me, {:pub, sid, topic, ev}) end]}, id: rt)
     :persistent_term.put({Bridge, :cfg}, %{rt: rt, test: me})
-    %{h: h, folder: folder, conn: build_conn()}
-  end
-
-  defp fwd(me) do
-    receive do
-      {:edge_push, f} -> for g <- (case f do %{"t" => "cmds", "items" => is} -> Enum.map(is, &Map.put(&1, "t", "cmd")); g -> [g] end), do: send(me, {:pushed, g}); fwd(me)
-      _ -> fwd(me)
-    end
+    %{folder: folder, conn: build_conn()}
   end
 
   defp req(n), do: "01JD5Z8K7Q" <> String.pad_leading(Integer.to_string(n), 16, "0")
   defp sid(n), do: "s_" <> String.downcase(req(n))
-  defp call(h, n, tool, args, from),
-    do: ToolHandler.handle(%{"t" => "tool_req", "req_id" => req(n), "tool" => tool, "args" => args, "session_id" => from, "cwd" => "/w", "edge" => "ws1"}, server: h)
+  defp call(n, tool, args, from), do: ToolHost.call(@topic, n, tool, args, from)
   defp text(r), do: r["text"] || get_in(r, ["result", "text"]) || inspect(r)
 
-  test "a root approved on the settings page is stored and then auto-approves a write request inside it", %{h: h, folder: folder, conn: conn} do
-    assert call(h, 1, "hub_spawn", %{"task" => "x", "name" => "kid"}, @root)["ok"]
+  test "a root approved on the settings page is stored and then auto-approves a write request inside it", %{folder: folder, conn: conn} do
+    assert call(1, "hub_spawn", %{"task" => "x", "name" => "kid"}, @root)["ok"]
     assert_receive {:pushed, %{"cmd" => %{"op" => "spawn"}}}
     kid = sid(1)
 
     # before: no roots, so the request is Lili's card
-    assert text(call(h, 2, "hub_access_request", %{"write" => [folder <> "/src/**"], "why" => "w"}, kid)) =~ "is with Lili"
+    assert text(call(2, "hub_access_request", %{"write" => [folder <> "/src/**"], "why" => "w"}, kid)) =~ "is with Lili"
 
     {:ok, v, html} = live_isolated(conn, PoliankaWeb.TopicSettingsLive, session: %{"tid" => @topic})
     refute html =~ ~s(class="small root-row">#{folder})
@@ -137,16 +119,14 @@ defmodule PoliankaWeb.TopicSettingsRootsE2ETest do
     assert render(v) =~ folder
 
     # core applies the edge's event; the next request inside the root is allowed at once
-    at = "2024-11-21T00:00:00Z"
-    send(h, {:appended, @topic, [Map.merge(%{"id" => "ev_set", "seq" => 1, "topic" => @topic, "ts" => at, "received_at" => at}, ev)]})
-    _ = ToolHandler.projection(h)
-    r = call(h, 3, "hub_access_request", %{"add" => %{"write" => ["src/**"], "commit" => true}, "why" => "the fix needs edits"}, kid)
+    {:ok, _} = Polianka.Topic.append(@topic, [Map.merge(%{"id" => "ev_set", "ts" => "2024-11-21T00:00:00Z"}, ev)])
+    r = call(3, "hub_access_request", %{"add" => %{"write" => ["src/**"], "commit" => true}, "why" => "the fix needs edits"}, kid)
     assert r["ok"], inspect(r)
     assert text(r) =~ "Allowed at once"
     id = "a_" <> String.downcase(req(3))
     assert_receive {:pushed, %{"cmd" => %{"op" => "answer_ask", "ask" => ^id, "option" => "allow", "args" => %{"actor" => "auto (project root)"}}}}
     # outside the root it stays Lili's
-    assert text(call(h, 4, "hub_access_request", %{"write" => ["/etc/**"], "why" => "w"}, kid)) =~ "is with Lili"
+    assert text(call(4, "hub_access_request", %{"write" => ["/etc/**"], "why" => "w"}, kid)) =~ "is with Lili"
   end
 
   # Runtime session module (no sessions are started here)

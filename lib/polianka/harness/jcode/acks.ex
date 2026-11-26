@@ -148,7 +148,7 @@ defmodule Polianka.Harness.Jcode.Acks do
   def track(d, f), do: seq(d, f)
 
   @doc """
-  The follow-up a `wake_requested` frame queues. On v2 with a `wake_id` it is the wake command with idem
+  The follow-up a `wake_requested` frame queues. On v2 with a `wake_id` it is the wake command with idem_key
   `wake:<wake_id>` (sent as that `client_msg_id`); otherwise the bare notification text.
   """
   def wake_msg(d, %{"wake_id" => w} = f) when is_binary(w) do
