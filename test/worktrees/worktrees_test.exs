@@ -127,8 +127,9 @@ defmodule Polianka.WorktreesTest do
 
     File.write!(Path.join(repo, "u.txt"), "u\n")
     assert {:ok, :unknown, nil} = Dirty.untracked(repo)
-    assert Enum.find_value(1..100, fn _ ->
-             match?({:ok, ["u.txt"], _}, Dirty.untracked(repo)) || (Process.sleep(10) && false)
+    # the background untracked scan runs a real git status: poll up to 30 s
+    assert Enum.find_value(1..1500, fn _ ->
+             match?({:ok, ["u.txt"], _}, Dirty.untracked(repo)) || (Process.sleep(20) && false)
            end)
   end
 
