@@ -1,9 +1,10 @@
 defmodule Polianka.Edge.SessionTable do
   @moduledoc """
-  Single writer of session rows (step 10). One process per runtime owns a public ETS table (`{sid, row}`,
+  Single writer of session rows (step 10). One process per edge node owns a public ETS table (`{sid, row}`,
   read_concurrency) and the persisted rows in runtime.db (kv `s:<sid>` plus `session_index`, written in a debounced
   batch). Readers use `get/2`, `all/1` and `sessions/2` straight on the table and never call the process;
   `put/2` returns once the ETS row is visible, so a caller-side fast lane never reads a row the writer has not seen.
+  Under a node (`inst:` option) the process and the table carry the same name, `table_for(inst)`.
   """
   use GenServer, restart: :temporary
   require Logger
@@ -12,19 +13,20 @@ defmodule Polianka.Edge.SessionTable do
   @flush_ms 500
   @vsn 1
 
-  @doc "Table name for the runtime process `pid`."
+  @doc "Table (and process) name of the edge node `inst`."
   # credo:disable-for-next-line
-  def table_for(pid) when is_pid(pid), do: :"edge sessions #{inspect(pid)}"
+  def table_for(inst) when is_atom(inst), do: :"edge sessions #{inst}"
 
-  @doc "Table of a named or pid runtime, nil when it is not running."
-  def table_of(server) when is_pid(server), do: table_for(server)
-  def table_of(server) when is_atom(server) and not is_nil(server) do
-    case Process.whereis(server) do
-      pid when is_pid(pid) -> table_for(pid)
+  @doc "Table of a named or pid edge, nil when it is not running."
+  def table_of(server) do
+    with inst when not is_nil(inst) <- Polianka.Edge.Router.inst(server),
+         tab = table_for(inst),
+         ref when ref != :undefined <- :ets.whereis(tab) do
+      tab
+    else
       _ -> nil
     end
   end
-  def table_of(_), do: nil
 
   def get(nil, _sid), do: nil
   def get(tab, sid) do
@@ -43,7 +45,7 @@ defmodule Polianka.Edge.SessionTable do
     ArgumentError -> %{}
   end
 
-  def sessions(tab, topic), do: for({_, %{"topic" => ^topic} = r} <- :ets.tab2list(tab), into: %{}, do: {r["id"], r})
+  def sessions(tab, topic), do: for({_, %{} = r} <- :ets.tab2list(tab), (r["topic"] || "") == (topic || ""), into: %{}, do: {r["id"], r})
 
   @doc "Write a row; returns `:ok` after the ETS row is visible."
   def put(pid, row), do: GenServer.call(pid, {:put, row}, 5_000)
@@ -69,13 +71,19 @@ defmodule Polianka.Edge.SessionTable do
     end
   end
 
-  def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
+  def start_link(opts) do
+    case opts[:inst] do
+      nil -> GenServer.start_link(__MODULE__, opts)
+      inst -> GenServer.start_link(__MODULE__, Keyword.put(opts, :table, table_for(inst)), name: table_for(inst))
+    end
+  end
 
   @impl true
   def init(opts) do
+    Process.flag(:trap_exit, true)
     tab = Keyword.fetch!(opts, :table)
     :ets.new(tab, [:named_table, :public, :set, read_concurrency: true])
-    db = opts[:db]
+    db = opts[:db] || if(opts[:inst], do: Polianka.Edge.Node.Env.get(opts[:inst]).db)
     {rows, legacy?} =
       cond do
         is_map(opts[:rows]) -> {opts[:rows], true}

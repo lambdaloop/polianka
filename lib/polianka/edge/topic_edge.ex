@@ -1,40 +1,50 @@
 defmodule Polianka.Edge.TopicEdge do
   @moduledoc """
-  Per-topic serializer of edge work (step 10), one `:temporary` process per topic under
-  `Polianka.Edge.Topics`. `run/3` executes a fun in order after the topic's earlier `run/3` funs; `io/4` starts a
-  keyed slow job through `Runtime.Slow.run_io` without blocking the serializer (one job per key, killed at its deadline). Topic A being blocked never delays
-  topic B: they are different processes. Funs run in `Polianka.Tasks` children, so a crash is an error reply.
+  The edge of one topic (step 10): a `:temporary` process under the topic's `TopicSup`, the only writer of the
+  state of that topic. It holds the `Runtime.State` shape scoped to the topic: the topic's root and hosts pids,
+  autonomy slice, topic settings, relaunch and restart bookkeeping, held inputs and io jobs. Every command, host
+  callback, timer and io result of the topic's sessions is one message in this one mailbox, so messages of a topic
+  apply in order and topic A being blocked never delays topic B (they are different processes).
+
+  The callback bodies live in `TopicEdge.Calls`, `.Casts`, `.Infos` and `.Boot`. A restart of this process (its
+  `TopicSup` restarts it) recovers from the session table and the mirror: it re-registers its sessions and
+  re-ensures the topic root and hosts. `run/3` executes a fun in order after the topic's earlier messages and
+  `io/4` starts a keyed slow job through `Runtime.Slow.run_io` without blocking the mailbox.
   """
   use GenServer
-  alias Polianka.Edge.Runtime.Slow
+  alias Polianka.Edge.{Router, TopicEdge.Boot, TopicEdge.Calls, TopicEdge.Casts, TopicEdge.Infos}
+  alias Polianka.Edge.Node.Env
+  alias Polianka.Edge.Runtime.{Cmd, Mirror, Roots, Slow}
 
   @vsn 1
   @call_ms 15_000
+  @default Polianka.Edge.Runtime
 
-  def sup, do: Polianka.Edge.Topics
+  # ------------------------------------------------------------ API
 
   @doc "Run `fun` in the topic's order; `{:ok, result}` or `{:error, reason}`."
-  def run(topic, fun, timeout \\ @call_ms) when is_function(fun, 0), do: call(topic, {:run, fun}, timeout)
+  def run(topic, fun, timeout \\ @call_ms), do: run_in(@default, topic, fun, timeout)
+
+  def run_in(server, topic, fun, timeout \\ @call_ms) when is_function(fun, 0), do: call(server, topic, {:run, fun}, timeout)
 
   @doc "Start `fun` as the io job `key`; `:busy` while the same key still runs. Returns at once."
-  def io(topic, key, fun, deadline_ms \\ 30_000) when is_function(fun, 0), do: call(topic, {:io, key, fun, deadline_ms}, @call_ms)
+  def io(topic, key, fun, deadline_ms \\ 30_000), do: io_in(@default, topic, key, fun, deadline_ms)
 
-  # the edge was just killed and its supervisor has not restarted it yet: look it up again (the call never ran)
-  defp call(topic, msg, timeout, tries \\ 5) do
-    with {:ok, pid} <- ensure(topic), do: GenServer.call(pid, msg, timeout)
+  def io_in(server, topic, key, fun, deadline_ms \\ 30_000) when is_function(fun, 0),
+    do: call(server, topic, {:io, key, fun, deadline_ms}, @call_ms)
+
+  defp call(server, topic, msg, timeout) do
+    Router.call(server, {:topic, topic}, msg, timeout)
   catch
-    :exit, {:noproc, _} when tries > 0 ->
-      Process.sleep(20)
-      call(topic, msg, timeout, tries - 1)
-
-    :exit, e ->
-      {:error, {:exit, e}}
+    :exit, e -> {:error, {:exit, e}}
   end
 
-  @doc "Start a temporary child (e.g. the topic's Hosts) under the topic's TopicSup, outside the runtime's links."
-  def start_child(topic, spec) do
-    with {:ok, _} <- ensure(topic),
-         [{sup, _}] <- Registry.lookup(Polianka.Registry, {:topic_sup, topic}) do
+  @doc "Start a temporary child (the topic's root, its Hosts) under the topic's TopicSup, outside this process's links."
+  def start_child(server, topic, spec) do
+    inst = Router.inst(server)
+
+    with {:ok, _} <- Router.edge(server, {:topic, topic}),
+         [{sup, _}] <- Registry.lookup(Polianka.Registry, {:topic_sup, inst, topic}) do
       Supervisor.start_child(sup, Map.put(Supervisor.child_spec(spec, []), :restart, :temporary))
     else
       {:error, _} = e -> e
@@ -42,59 +52,75 @@ defmodule Polianka.Edge.TopicEdge do
     end
   end
 
-  def whereis(topic) do
-    case Registry.lookup(Polianka.Registry, {:topic_edge, topic}) do
-      [{pid, _}] -> pid
-      _ -> nil
+  @doc "The pid of topic `topic`'s edge (nil when not started)."
+  def whereis(topic), do: whereis(@default, topic)
+  def whereis(server, topic), do: Router.whereis(Router.inst(server), topic)
+
+  @doc "Wait until this edge applied what it was sent before."
+  def sync(pid, timeout \\ @call_ms), do: GenServer.call(pid, :sync, timeout)
+
+  @doc "Start the boot of the edge's sessions and wait until its roots are up and its sessions reattached."
+  def await_boot(pid, timeout), do: GenServer.call(pid, :await_boot, timeout)
+
+  def child_spec({_inst, topic} = arg), do: %{id: {__MODULE__, topic}, start: {__MODULE__, :start_link, [arg]}, restart: :permanent, type: :worker}
+
+  def start_link({inst, topic} = arg),
+    do: GenServer.start_link(__MODULE__, arg, name: {:via, Registry, {Polianka.Registry, {:topic_edge, inst, topic}}})
+
+  # ------------------------------------------------------------ callbacks
+
+  @impl true
+  def init({inst, topic}) do
+    Process.flag(:trap_exit, true)
+    {builds, builds_at} = builds(inst)
+    st = Env.base_st(inst, %{topic: topic, autonomy: Env.autonomy(inst, topic), builds: builds, builds_at: builds_at})
+    sessions = Mirror.trows(st)
+    Enum.each(Map.keys(sessions), &Roots.reg_sid/1)
+    # a stop cut short by a restart leaves "stopping" set: finish it here so a held resume is not stuck
+    for {sid, %{"stopping" => true}} <- sessions, do: send(self(), {:stop_done, sid})
+    booted? = st.o[:boot] == false or Mirror.mget(st.mirror, {:booted, topic}) == true
+    st = %{st | booted: booted?}
+    if booted? and st.o[:boot] != false, do: {:ok, st, {:continue, :recover}}, else: {:ok, st}
+  end
+
+  defp builds(inst) do
+    case Mirror.mget(Mirror.mirror_table(inst), :builds) do
+      {snap, at} -> {snap, at}
+      _ -> {nil, nil}
     end
   end
 
-  defp ensure(topic, tries \\ 20) do
-    cond do
-      pid = whereis(topic) -> {:ok, pid}
-      Process.whereis(sup()) == nil -> {:error, :no_supervisor}
-      tries == 0 -> {:error, :not_started}
-      true ->
-        case DynamicSupervisor.start_child(sup(), {Polianka.Edge.TopicSup, topic}) do
-          {:ok, _} -> ensure(topic, tries - 1)
-          {:error, {:already_started, _}} -> Process.sleep(5); ensure(topic, tries - 1)
-          other -> {:error, other}
-        end
-    end
-  end
+  @impl true
+  def handle_continue(:recover, st), do: {:noreply, Boot.recover(st)}
 
-  def start_link(topic), do: GenServer.start_link(__MODULE__, topic, name: {:via, Registry, {Polianka.Registry, {:topic_edge, topic}}})
+  # every callback runs inside a telemetry span (SlowLog records any over 1 s, tagged by message)
+  @impl true
+  def handle_call(msg, from, st), do: span(:call, msg, fn -> do_call(msg, from, st) end)
 
   @impl true
-  def init(topic), do: {:ok, %{topic: topic, io: %{}, server: self()}}
+  def handle_cast(msg, st), do: span(:cast, msg, fn -> Casts.cast(msg, st) end)
 
   @impl true
-  def handle_call({:run, fun}, _from, st) do
+  def handle_info(msg, st), do: span(:info, msg, fn -> Infos.info(msg, st) end)
+
+  defp do_call(:sync, _from, st), do: {:reply, :ok, st}
+  defp do_call(:await_boot, from, st), do: Boot.await(st, from)
+
+  defp do_call({:run, fun}, _from, st) do
     t0 = System.monotonic_time(:microsecond)
     r = attempt(fun)
     :telemetry.execute([:polianka, :edge, :topic_edge, :msg], %{us: System.monotonic_time(:microsecond) - t0}, %{topic: st.topic, tag: :run})
     {:reply, r, st}
   end
 
-  def handle_call({:io, key, fun, deadline}, _from, st) do
+  defp do_call({:io, key, fun, deadline}, _from, st) do
     case Slow.run_io(st, key, fun, deadline) do
       {:started, st} -> {:reply, :ok, st}
       {:busy, st} -> {:reply, :busy, st}
     end
   end
 
-  @impl true
-  def handle_info({:io_done, key, _result}, st), do: {:noreply, elem(Slow.take(st, key), 1)}
-  def handle_info({:io_deadline, key}, st), do: {:noreply, elem(Slow.expire(st, key), 1)}
-
-  def handle_info({:DOWN, ref, :process, _, _}, st) do
-    case Slow.down(st, ref) do
-      {_key, _entry, st} -> {:noreply, st}
-      nil -> {:noreply, st}
-    end
-  end
-
-  def handle_info(_, st), do: {:noreply, st}
+  defp do_call(msg, from, st), do: Calls.call(msg, from, st)
 
   defp attempt(fun) do
     {:ok, fun.()}
@@ -103,4 +129,14 @@ defmodule Polianka.Edge.TopicEdge do
   catch
     kind, why -> {:error, {kind, why}}
   end
+
+  defp span(kind, msg, fun) do
+    tag = msg_tag(kind, msg)
+    :telemetry.span([:polianka, :edge, :runtime, :msg], %{kind: kind, tag: tag}, fn -> {fun.(), %{kind: kind, tag: tag}} end)
+  end
+
+  defp msg_tag(kind, {op, %{} = cmd}) when op in [:cmd, :cmd_async], do: "#{kind}:#{op}:#{Cmd.cmd_label(cmd)}"
+  defp msg_tag(kind, msg) when is_tuple(msg) and tuple_size(msg) > 0 and is_atom(elem(msg, 0)), do: "#{kind}:#{elem(msg, 0)}"
+  defp msg_tag(kind, msg) when is_atom(msg), do: "#{kind}:#{msg}"
+  defp msg_tag(kind, _), do: "#{kind}:other"
 end

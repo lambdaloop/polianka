@@ -1,0 +1,135 @@
+defmodule Polianka.Edge.Runtime.Ops do
+  @moduledoc """
+  The small helpers every edge module uses on a topic edge's state (step 10; `Edge.Runtime` delegates to them):
+  write or update a session row, publish an event, run a task, the session module and start/stop/release funs,
+  tmp cleanup, the children view of a topic and the delivery-failed callback.
+  """
+  require Logger
+  alias Polianka.Harness.H
+  alias Polianka.Edge.Runtime.{Cmd, Launch, Roots, TmpCleanup}
+  alias Polianka.Edge.SessionTable
+  import Polianka.Edge.Runtime.Mirror
+  import Polianka.Edge.Runtime.Util
+
+  # ---- B29/B31/R11: a topic whose manager (its pi root) is gone or parked errored gets relaunched
+
+  @doc false
+  def root_children(st, topic) do
+    for {_, c} <- rows(st), c["topic"] == topic, c["role"] not in ["manager", "root"] do
+      sp = c["spawn"] || %{}
+      reject_nil(%{"id" => c["id"], "name" => c["name"], "mode" => sp["mode"] || c["mode"],
+        "role" => if(c["role"] in [nil, "worker"], do: nil, else: c["role"]), "parent" => c["parent"],
+        "depth" => c["depth"], "model" => c["model"], "thinking" => c["thinking"], "status" => c["status"], "cwd" => c["cwd"],
+        "scratch_dir" => scratch_dir(c["name"]), "access" => c["access"]})
+    end
+    |> Enum.sort_by(& &1["id"])
+  end
+
+  defp scratch_dir(name) when is_binary(name), do: "dev/sessions/" <> name
+  defp scratch_dir(_), do: nil
+
+  # one Root.Server per topic that has a manager session on this edge, linked (restarted on EXIT)
+  # TS defaultChildRole (ext/src/prompts/kinds.ts): a child without a role gets its mode's
+  # default, which decides its tool list (build -> builder has hub_watch, worker does not)
+  @doc false
+  def child_role(c) do
+    case c["mode"] || get_in(c, ["spawn", "mode"]) do
+      "build" -> "builder"
+      "ops" -> "operator"
+      "studio" -> "studio"
+      _ -> "thread"
+    end
+  end
+
+  # H9/H5: a message the hub accepted that the outbox gave up on is not left showing "delivered":
+  # input.delivered with how "failed" turns its bubble into "not sent" with Resend
+  @doc false
+  def delivery_failed(st, s, c, cid) do
+    fn why ->
+      Logger.warning("edge runtime: message #{inspect(cid)} to #{s["id"]} not delivered: #{inspect(why, limit: 5)}")
+      publish(st, s, "input.delivered", reject_nil(%{"node" => s["id"], "cmd" => cid, "via" => c["via"], "how" => "failed", "reason" => inspect(why, limit: 5)}))
+    end
+  end
+
+  @doc false
+  def run(_st, f) do
+    # the start is a synchronous call into the one Polianka.Tasks supervisor: time it on its own
+    Cmd.timed("run start_child", "edge", fn ->
+      {:ok, _} = Task.Supervisor.start_child(Polianka.Tasks, fn ->
+        try do
+          f.()
+        catch
+          k, e -> Logger.warning("edge runtime: command task #{k}: #{inspect(e, limit: 10)}")
+        end
+      end)
+    end)
+    :ok
+  end
+
+  @doc false
+  def mod(st), do: st.o[:session] || Polianka.Session.Server
+  @doc false
+  def start_fun(o), do: o[:start] || (&Polianka.Session.Supervisor.start/1)
+  @doc false
+  def stop_fun(o), do: o[:stop] || (&Polianka.Session.Supervisor.stop/1)
+  @doc false
+  def release_fun(o), do: o[:release] || (&Polianka.Session.Supervisor.finish/2)
+
+  # A finished session's private sandbox tmp (<run>/tmp) goes once no live session uses its
+  # run dir: reap the daemon first (its process must have exited), then delete, in a task.
+  @doc false
+  def clean_tmp_after(st, s, why) do
+    run = Launch.run_of(st, s)
+    if st.o[:tmp_cleanup] != false and
+         TmpCleanup.run_idle?(Launch.with_runs(st), run, Launch.default_run(st)) do
+      reap = st.o[:reap] || (&H.reap/1)
+      background(fn -> reap.(run); TmpCleanup.clean_all([run], why) end)
+    end
+  end
+
+  # boot: runs whose sessions all finished before the restart
+  @doc false
+  def boot_tmp_sweep(st) do
+    if st.o[:tmp_cleanup] != false do
+      runs = TmpCleanup.idle_runs(Launch.with_runs(st), Launch.default_run(st))
+      if runs != [], do: background(fn -> TmpCleanup.clean_all(runs, "boot sweep") end)
+    end
+  end
+
+  @doc false
+  def background(f) do
+    Task.Supervisor.start_child(Polianka.Tasks, f)
+  catch
+    :exit, _ -> :ok
+  end
+
+  @doc false
+  def publish(st, s, type, payload) do
+    ev = %{"type" => type, "node" => s["id"], "payload" => payload}
+    case st.o[:publish] do
+      f when is_function(f, 3) -> f.(s["id"], s["topic"], ev)
+      _ ->
+        link = st.o[:link] || Polianka.EdgeLink.Client
+        # :link_mod is the Polianka.EdgeLink.Adapter implementation (a Mox mock in tests)
+        adapter = st.o[:link_mod] || Polianka.EdgeLink.Client
+        if is_pid(link) or Process.whereis(link), do: adapter.publish_nowait(link, s["id"], s["topic"], ev)
+    end
+  end
+
+  # every session row write lands here: the SessionTable owns the row, its ETS copy (the fast lane reads it)
+  # and the debounced write to runtime.db
+  @doc false
+  def put(st, s) do
+    sid = s["id"]; Roots.reg_sid(sid)
+    :ok = SessionTable.put(st.stab_pid, s)
+    mirror_base(st)
+  end
+
+  @doc false
+  def update(st, sid, attrs) do
+    case row(st, sid) do
+      nil -> st
+      s -> put(st, Map.merge(s, attrs))
+    end
+  end
+end

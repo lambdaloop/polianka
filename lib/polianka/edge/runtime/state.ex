@@ -1,6 +1,7 @@
 defmodule Polianka.Edge.Runtime.State do
   @moduledoc """
-  The shape of the Edge.Runtime process state: every key the process ever holds, in one place.
+  The shape of a topic edge's state (`Edge.TopicEdge`): every key the process ever holds, in one place. It is the
+  state the single `Edge.Runtime` process held before step 10, scoped to one topic (`:topic`) of one node (`:inst`).
 
   `new/1` builds the state at start, `migrate/1` fills in any key a state from an older version lacks
   (hot reload keeps the old map, so a key added later must get its default here).
@@ -13,7 +14,9 @@ defmodule Polianka.Edge.Runtime.State do
     :mgr_relaunch, :topic_settings, :rehome_probing, :root_probing, :root_down, :root_slow,
     :builds, :builds_at, :builds_probing, :topic_stale, :stale_waiters,
     # formerly process dictionary keys
-    :respec, :ghost_swept, :io
+    :respec, :ghost_swept, :io,
+    # step 10: the topic edge's own identity and boot bookkeeping
+    :topic, :inst, :booted, :boot_waiters, :boot_roots
   ]
 
   @doc "Every key of the state."
@@ -34,7 +37,8 @@ defmodule Polianka.Edge.Runtime.State do
       autonomy: %{}, roots: %{}, root_fails: %{}, hosts: %{}, host_fails: %{},
       view_busy: MapSet.new(), mgr_relaunch: %{}, topic_settings: %{}, rehome_probing: nil,
       root_probing: nil, root_down: %{}, root_slow: %{}, builds: nil, builds_at: nil, builds_probing: nil,
-      topic_stale: MapSet.new(), stale_waiters: MapSet.new(), respec: %{busy: nil, done: %{}, seen: %{}}, ghost_swept: nil, io: %{}
+      topic_stale: MapSet.new(), stale_waiters: MapSet.new(), respec: %{busy: nil, done: %{}, seen: %{}}, ghost_swept: nil, io: %{},
+      topic: "", inst: nil, booted: false, boot_waiters: [], boot_roots: []
     ]
   end
 end

@@ -15,6 +15,8 @@ defmodule Polianka.Edge.Runtime.Sessions do
   alias Polianka.Access.Apply, as: AccessApply
   alias Polianka.Edge.Commands
   alias Polianka.Edge.Commands.Autonomy
+  alias Polianka.Edge.Node.Env
+  alias Polianka.Edge.Router
   alias Polianka.Edge.Runtime.Confirm
   alias Polianka.Edge.Runtime.Prompts
   alias Polianka.EdgeStore
@@ -112,7 +114,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
   @doc false
   def poll_start(server, sid, reply, deadline) do
     left = deadline - System.monotonic_time(:millisecond)
-    {m, status} = GenServer.call(server, {:start_view, sid}, @call_ms)
+    {m, status} = Router.call(server, {:sid, sid}, {:start_view, sid}, @call_ms)
     cond do
       not (Code.ensure_loaded?(m) and function_exported?(m, :resume_wait, 2)) -> reply
       status == "failed" -> err("resume failed: the session could not be started")
@@ -194,7 +196,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
     rt = self()
     # the command waits in the session's queue (ordered with every later message) until the launch is over
     send_live = fn s -> Rpc.rpc(st1, s, rn, cid, c["actor"]) end
-    Answers.deliver(st1, sid(c), fn -> Polianka.Edge.LaunchWait.run(fn -> Runtime.sessions(rt)[s0["id"]] end, send_live) end, on_fail: Runtime.delivery_failed(st1, s0, c, cid))
+    Answers.deliver(st1, sid(c), fn -> Polianka.Edge.LaunchWait.run(fn -> Runtime.session_row(rt, s0["id"]) end, send_live) end, on_fail: Runtime.delivery_failed(st1, s0, c, cid))
     {ok(%{"session" => sid(c), "accepted" => true, "queued" => true}), human_control(input_events(st1, sid(c), r, c, cid, "starting"), sid(c), r, c)}
   end
 
@@ -252,14 +254,12 @@ defmodule Polianka.Edge.Runtime.Sessions do
 
   @doc "Outstanding-work snapshot for `sid` (C39): `rt` has `agents`, `jobs` (running names), optional `active`/`tools`."
   def work(server \\ Runtime, sid, rt) do
-    if GenServer.whereis(server), do: GenServer.cast(server, {:work, sid, rt})
-    :ok
+    Router.cast(server, {:sid, sid}, {:work, sid, rt})
   end
 
   @doc "Turn-end signal from Session.Server (C29): closes an open studio turn."
   def turn_ended(server \\ Runtime, sid) do
-    if GenServer.whereis(server), do: GenServer.cast(server, {:turn_ended, sid})
-    :ok
+    Router.cast(server, {:sid, sid}, {:turn_ended, sid})
   end
 
   @doc """
@@ -268,15 +268,14 @@ defmodule Polianka.Edge.Runtime.Sessions do
   `Polianka.Studio.Turns.begin/1` and reports it via `studio_opened/3` before the tool runs), else `:none`.
   """
   def studio_checkpoint(server \\ Runtime, sid) do
-    if GenServer.whereis(server), do: GenServer.call(server, {:studio_checkpoint, sid}, 5_000), else: :none
+    Router.call(server, {:sid, sid}, {:studio_checkpoint, sid}, 5_000)
   catch
     :exit, _ -> :none
   end
 
   @doc "The checkpoint snapshot taken for `studio_checkpoint/2`."
   def studio_opened(server \\ Runtime, sid, open) do
-    if GenServer.whereis(server), do: GenServer.cast(server, {:studio_opened, sid, open})
-    :ok
+    Router.cast(server, {:sid, sid}, {:studio_opened, sid, open})
   end
 
   @doc false
@@ -293,8 +292,7 @@ defmodule Polianka.Edge.Runtime.Sessions do
 
   @doc "Turn-start signal from Session.Server (C17): records `first_turn_at` once."
   def turn_started(server \\ Runtime, sid) do
-    if GenServer.whereis(server), do: GenServer.cast(server, {:turn_started, sid})
-    :ok
+    Router.cast(server, {:sid, sid}, {:turn_started, sid})
   end
 
   @doc false
@@ -540,10 +538,9 @@ defmodule Polianka.Edge.Runtime.Sessions do
   # the legacy blob (rollback safe) plus one key per topic, so a topic's change rewrites only its own row on read
   @doc false
   def save_autonomy(st) do
-    :ok = EdgeStore.kv_put(st.db, "autonomy", st.autonomy)
-    topics = Autonomy.topics(st.autonomy)
-    for t <- topics, do: :ok = EdgeStore.kv_put(st.db, Autonomy.key(t), Autonomy.slice(st.autonomy, t))
-    :ok = EdgeStore.kv_put(st.db, "autonomy_topics", topics)
+    # the topic edge holds only its own topic's slice; the Env process merges it into the node's blob and index
+    for t <- Enum.uniq([st.topic | Autonomy.topics(st.autonomy)]), do: :ok = Env.put_autonomy(st.inst, t, Autonomy.slice(st.autonomy, t))
+    :ok
   end
 
   @doc false

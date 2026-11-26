@@ -2,6 +2,7 @@ defmodule Polianka.Edge.Runtime.Cmd do
   @moduledoc false
   # Timing and logging around one runtime command; the ops themselves live in Polianka.Edge.Commands.*.
   alias Polianka.Edge.Commands
+  alias Polianka.Edge.Router
   alias Polianka.Edge.Runtime
   alias Polianka.Edge.Runtime.Util
   import Polianka.Edge.Runtime.Mirror
@@ -12,8 +13,9 @@ defmodule Polianka.Edge.Runtime.Cmd do
 
   @doc false
   def call_cmd(server, cmd) do
-    inflight(mirror_for(server), cmd, :inc)
-    timed(cmd_label(cmd), cmd_caller(cmd), fn -> GenServer.call(server, {:cmd, cmd}, Runtime.call_ms()) end)
+    topic = Router.topic_for(Router.inst(server), cmd)
+    inflight(mirror_for(server), cmd, :inc, topic)
+    timed(cmd_label(cmd), cmd_caller(cmd), fn -> Router.call(server, {:topic, topic}, {:cmd, cmd}, Runtime.call_ms()) end)
   end
 
   @doc false

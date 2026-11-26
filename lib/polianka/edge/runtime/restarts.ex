@@ -11,7 +11,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
   # credo:disable-for-this-file Credo.Check.Readability.PreferImplicitTry
   alias Polianka.Edge.Commands
   alias Polianka.Harness.H
-  import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1]
+  import Polianka.Edge.Runtime.Mirror, only: [row: 2, rows: 1, trows: 1]
   alias Polianka.Edge.Runtime.HostDeps
   require Logger
   alias Polianka.Edge.Runtime.Prompts
@@ -141,7 +141,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
       me = self()
       Runtime.run(st, fn ->
         cands =
-          for s <- Map.values(rows(st)), s["status"] in @live and s["home"] == nil and s["role"] not in ["manager", "root"],
+          for s <- Map.values(trows(st)), s["status"] in @live and s["home"] == nil and s["role"] not in ["manager", "root"],
               s["access_pending_restart"] != true,
               do: {s["id"], shared_runs(st, s)}
 
@@ -195,7 +195,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
     every = st.o[:respec_every_ms] || 600_000
     cands =
       # a session still being launched (worktree, daemon boot) has no sandbox.json yet: not stale, just not up
-      for s <- Map.values(rows(st)), s["status"] == "live", s["role"] not in ["manager", "root"],
+      for s <- Map.values(trows(st)), s["status"] == "live", s["role"] not in ["manager", "root"],
           s["access_pending_restart"] != true, (t = Map.get(seen, s["id"])) == nil or now - t > every,
           do: s
     ref = make_ref()
@@ -215,7 +215,7 @@ defmodule Polianka.Edge.Runtime.Restarts do
         end
       end)
     end
-    ghost_sweep(st)
+    st
   end
 
   # A foreign process (e.g. a TUI-spawned "replacement" server) listening on a live session's main
