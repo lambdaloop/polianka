@@ -222,15 +222,27 @@ defmodule Polianka.Search do
   end
 
   @impl true
-  def handle_info(:subscribe, %{want_sub: false} = st), do: {:noreply, st}
+  def handle_info(:subscribe, st), do: on_subscribe(st)
+  def handle_info({:appended, _topic, events}, st), do: on_appended(events, st)
+  def handle_info(:backfill, st), do: on_backfill(st)
+  def handle_info(:catch_up_tick, st), do: on_catch_up_tick(st)
+  def handle_info(:transcripts, st), do: on_transcripts(st)
+  def handle_info({ref, res}, %{task: %Task{ref: ref}} = st), do: on_backfill_result(res, st)
+  def handle_info({ref, _res}, %{ttask: %Task{ref: ref}} = st), do: on_transcripts_done(st)
+  def handle_info({:DOWN, ref, :process, _, why}, %{task: %Task{ref: ref}} = st), do: on_backfill_down(why, st)
+  def handle_info({:DOWN, ref, :process, _, _}, %{ttask: %Task{ref: ref}} = st), do: on_transcripts_done(st)
+  def handle_info({Polianka.Topic.Warmer, :wait, msg, every, max, t0}, st), do: on_warm_wait({msg, every, max, t0}, st)
+  def handle_info(_, st), do: {:noreply, st}
 
-  def handle_info(:subscribe, st) do
+  defp on_subscribe(%{want_sub: false} = st), do: {:noreply, st}
+
+  defp on_subscribe(st) do
     case Polianka.PubSubSafe.subscribe(EventStore.events_channel()) do
       :ok ->
         # catch up by rowid from the persisted cursor: commits made while unsubscribed
-      # (restart, PubSub crash) were never announced to us
-      if st.want_backfill, do: send(self(), :backfill)
-      {:noreply, %{st | subscribed: true}}
+        # (restart, PubSub crash) were never announced to us
+        if st.want_backfill, do: send(self(), :backfill)
+        {:noreply, %{st | subscribed: true}}
 
       _ ->
         Process.send_after(self(), :subscribe, Polianka.PubSubSafe.retry_ms())
@@ -238,20 +250,20 @@ defmodule Polianka.Search do
     end
   end
 
-  def handle_info({:appended, _topic, events}, st) do
+  defp on_appended(events, st) do
     apply_ops(st.db, Enum.flat_map(events, &Indexer.event/1))
     {:noreply, st}
   end
 
-  def handle_info(:backfill, %{task: t} = st) when t != nil, do: {:noreply, st}
-
-  def handle_info(:catch_up_tick, st) do
+  defp on_catch_up_tick(st) do
     Process.send_after(self(), :catch_up_tick, @catch_up_ms)
     if st.want_backfill, do: send(self(), :backfill)
     {:noreply, st}
   end
 
-  def handle_info(:backfill, st) do
+  defp on_backfill(%{task: t} = st) when t != nil, do: {:noreply, st}
+
+  defp on_backfill(st) do
     me = self()
     store = st.store
     from = String.to_integer(meta(st.db, "backfill_rowid") || "0")
@@ -259,16 +271,16 @@ defmodule Polianka.Search do
     {:noreply, %{st | task: task, backfill: if(st.backfill == :done, do: :done, else: :running)}}
   end
 
-  def handle_info(:transcripts, %{ttask: t} = st) when t != nil, do: {:noreply, st}
+  defp on_transcripts(%{ttask: t} = st) when t != nil, do: {:noreply, st}
 
-  def handle_info(:transcripts, st) do
+  defp on_transcripts(st) do
     me = self()
     store = st.store
     from = String.to_integer(meta(st.db, "transcript_rowid") || "0")
     {:noreply, %{st | ttask: Task.Supervisor.async_nolink(Polianka.Tasks, fn -> transcripts(me, store, from) end)}}
   end
 
-  def handle_info({ref, res}, %{task: %Task{ref: ref}} = st) do
+  defp on_backfill_result(res, %{task: %Task{ref: ref}} = st) do
     Process.demonitor(ref, [:flush])
 
     case res do
@@ -279,33 +291,27 @@ defmodule Polianka.Search do
       e ->
         Logger.warning("search backfill: #{inspect(e)}, retrying")
         Process.send_after(self(), :backfill, 5_000)
-        {:noreply, %{st | task: nil, backfill: if(st.backfill == :done, do: :done, else: :pending)}}
+        {:noreply, backfill_pending(st)}
     end
   end
 
-  def handle_info({ref, _res}, %{ttask: %Task{ref: ref}} = st) do
-    Process.demonitor(ref, [:flush])
-    if st.transcript_ms, do: Process.send_after(self(), :transcripts, st.transcript_ms)
-    {:noreply, %{st | ttask: nil}}
-  end
-
-  def handle_info({:DOWN, ref, :process, _, why}, %{task: %Task{ref: ref}} = st) do
+  defp on_backfill_down(why, st) do
     Logger.warning("search backfill crashed: #{inspect(why)}")
     Process.send_after(self(), :backfill, 5_000)
-    {:noreply, %{st | task: nil, backfill: if(st.backfill == :done, do: :done, else: :pending)}}
+    {:noreply, backfill_pending(st)}
   end
 
-  def handle_info({:DOWN, ref, :process, _, _}, %{ttask: %Task{ref: ref}} = st) do
+  defp backfill_pending(st), do: %{st | task: nil, backfill: if(st.backfill == :done, do: :done, else: :pending)}
+
+  defp on_transcripts_done(st) do
     if st.transcript_ms, do: Process.send_after(self(), :transcripts, st.transcript_ms)
     {:noreply, %{st | ttask: nil}}
   end
 
-  def handle_info({Polianka.Topic.Warmer, :wait, msg, every, max, t0}, st) do
+  defp on_warm_wait({msg, every, max, t0}, st) do
     Polianka.Topic.Warmer.after_warmup(msg, every, max, t0)
     {:noreply, st}
   end
-
-  def handle_info(_, st), do: {:noreply, st}
 
   @impl true
   def terminate(_, st), do: Sqlite3.close(st.db)
@@ -426,63 +432,72 @@ defmodule Polianka.Search do
 
   defp do_search(db, q, opts) do
     p = Query.parse(q)
-    kinds = List.wrap(opts[:kinds]) ++ p.kinds
-    author = opts[:author] || p.author
     limit = opts[:limit] |> int(20) |> min(100) |> max(1)
     offset = opts[:offset] |> int(0) |> max(0)
 
     if p.terms == [] do
       %{hits: [], total: 0, query: p}
     else
-      {where, args} =
-        [
-          {opts[:topic], "d.topic = ?"},
-          {opts[:node], "d.node = ?"},
-          {author, "d.author = ?"},
-          {p.after, "d.ts >= ?"},
-          {p.before, "d.ts < ?"},
-          {p.status, "d.status = ?"},
-          {p.in, "(d.topic = ? OR d.node = ?)"}
-        ]
-        |> Enum.reduce({[], []}, fn
-          {v, _}, acc when v in [nil, ""] -> acc
-          {v, "(d.topic = ? OR d.node = ?)" = c}, {w, a} -> {[c | w], a ++ [v, v]}
-          {v, c}, {w, a} -> {[c | w], a ++ [v]}
-        end)
-
-      {where, args} = if kinds != [], do: {["d.kind IN (#{Enum.map_join(kinds, ",", fn _ -> "?" end)})" | where], args ++ kinds}, else: {where, args}
-
-      where =
-        if p.status in [nil, ""] and not truthy?(opts[:include_inactive]),
-          do: ["coalesce(d.status, '') NOT IN (#{Enum.map_join(@inactive, ",", &"'#{&1}'")})" | where],
-          else: where
-
+      {where, args} = where_clauses(p, opts)
       w = if where == [], do: "", else: " AND " <> Enum.join(Enum.reverse(where), " AND ")
-
       hits = run(db, "fts", "bm25(fts, 5.0, 1.0)", Query.fts_expr(p.terms, p.neg), w, args, %{})
-
-      hits =
-        with true <- map_size(hits) < limit + offset or Query.idish?(p.terms),
-             tri when tri != [] <- Query.tri_terms(p.terms) do
-          run(db, "tri", "bm25(tri)", Query.fts_expr(tri, p.neg, false), w, args, hits)
-        else
-          _ -> hits
-        end
-
-      now = System.os_time(:second)
-
-      out =
-        hits
-        |> Map.values()
-        |> Enum.map(fn h ->
-          age = max(0.0, (now - ts_sec(h.ts, now)) / 86_400)
-          rank = -h.score * Map.get(@kind_weight, h.kind, 1.0) * (1 + 0.5 * :math.exp(-age / 30))
-          h |> Map.delete(:score) |> Map.put(:rank, rank) |> then(&Map.put(&1, :link, link_for(&1)))
-        end)
-        |> Enum.sort_by(& &1.rank, :desc)
-
+      hits = trigram_hits(db, p, {w, args}, hits, limit + offset)
+      out = rank_hits(hits)
       %{hits: Enum.slice(out, offset, limit), total: length(out), query: p}
     end
+  end
+
+  # Filter clauses (reversed) and their bound args for a parsed query.
+  defp where_clauses(p, opts) do
+    kinds = List.wrap(opts[:kinds]) ++ p.kinds
+    author = opts[:author] || p.author
+
+    {where, args} =
+      [
+        {opts[:topic], "d.topic = ?"},
+        {opts[:node], "d.node = ?"},
+        {author, "d.author = ?"},
+        {p.after, "d.ts >= ?"},
+        {p.before, "d.ts < ?"},
+        {p.status, "d.status = ?"},
+        {p.in, "(d.topic = ? OR d.node = ?)"}
+      ]
+      |> Enum.reduce({[], []}, fn
+        {v, _}, acc when v in [nil, ""] -> acc
+        {v, "(d.topic = ? OR d.node = ?)" = c}, {w, a} -> {[c | w], a ++ [v, v]}
+        {v, c}, {w, a} -> {[c | w], a ++ [v]}
+      end)
+
+    {where, args} = if kinds != [], do: {["d.kind IN (#{Enum.map_join(kinds, ",", fn _ -> "?" end)})" | where], args ++ kinds}, else: {where, args}
+
+    where =
+      if p.status in [nil, ""] and not truthy?(opts[:include_inactive]),
+        do: ["coalesce(d.status, '') NOT IN (#{Enum.map_join(@inactive, ",", &"'#{&1}'")})" | where],
+        else: where
+
+    {where, args}
+  end
+
+  defp trigram_hits(db, p, {w, args}, hits, want) do
+    with true <- map_size(hits) < want or Query.idish?(p.terms),
+         tri when tri != [] <- Query.tri_terms(p.terms) do
+      run(db, "tri", "bm25(tri)", Query.fts_expr(tri, p.neg, false), w, args, hits)
+    else
+      _ -> hits
+    end
+  end
+
+  defp rank_hits(hits) do
+    now = System.os_time(:second)
+
+    hits
+    |> Map.values()
+    |> Enum.map(fn h ->
+      age = max(0.0, (now - ts_sec(h.ts, now)) / 86_400)
+      rank = -h.score * Map.get(@kind_weight, h.kind, 1.0) * (1 + 0.5 * :math.exp(-age / 30))
+      h |> Map.delete(:score) |> Map.put(:rank, rank) |> then(&Map.put(&1, :link, link_for(&1)))
+    end)
+    |> Enum.sort_by(& &1.rank, :desc)
   end
 
   defp run(db, table, score, expr, w, args, acc) do
