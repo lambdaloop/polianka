@@ -238,18 +238,7 @@ defmodule PoliankaWeb.InboxLive do
 
   @impl true
   def handle_event(ev, %{"iid" => iids, "tid" => tid} = p, socket) when ev in ~w(dismiss snooze continue) do
-    {fun, ok} =
-      case ev do
-        "dismiss" ->
-          {fn iid -> {:dismiss_inbox, [iid, [topic: tid]]} end, "Dismissed."}
-
-        "snooze" ->
-          {fn iid -> {:snooze_inbox, [iid, [topic: tid, hours: hours(p["hours"])]]} end, "Snoozed."}
-
-        "continue" ->
-          {fn iid -> {:continue_inbox, [iid, [topic: tid, idem_key: Pages.idem_key()]]} end, "Sent: resume."}
-      end
-
+    {fun, ok} = inbox_action(ev, tid, p)
     msgs = for iid <- String.split(iids, ",", trim: true), do: run(fun.(iid), ok)
     {:noreply, socket |> assign(:flash_msg, Enum.find(msgs, ok, &(&1 != ok))) |> load()}
   end
@@ -280,6 +269,14 @@ defmodule PoliankaWeb.InboxLive do
 
     {:noreply, socket |> assign(:flash_msg, msg) |> load()}
   end
+
+  defp inbox_action("dismiss", tid, _p), do: {fn iid -> {:dismiss_inbox, [iid, [topic: tid]]} end, "Dismissed."}
+
+  defp inbox_action("snooze", tid, p),
+    do: {fn iid -> {:snooze_inbox, [iid, [topic: tid, hours: hours(p["hours"])]]} end, "Snoozed."}
+
+  defp inbox_action("continue", tid, _p),
+    do: {fn iid -> {:continue_inbox, [iid, [topic: tid, idem_key: Pages.idem_key()]]} end, "Sent: resume."}
 
   defp run({fun, args}, ok) do
     case Pages.action(fun, args) do

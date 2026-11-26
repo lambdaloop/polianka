@@ -340,55 +340,8 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
   end
 
   def feed_items(posts, results) do
-    ps =
-      for p <- posts do
-        {f, t, o, d} = parts(p["attachments"])
-
-        %{
-          id: p["id"],
-          kind: "post",
-          level: p["level"],
-          key: false,
-          at: p["created_at"] || "",
-          takeaway: p["takeaway"],
-          text: p["text"],
-          figures: f,
-          tables: t,
-          files: o,
-          docs: d,
-          status: nil,
-          older_items: [],
-          supersedes: 0,
-          metrics: [],
-          confidence: nil
-        }
-      end
-
-    rs =
-      for r <- results do
-        {f, t, o, d} = parts(r["attachments"])
-        key = r["key"] in [true, 1] and r["status"] != "rejected"
-
-        %{
-          id: r["id"],
-          kind: "result",
-          level: if(key, do: "key", else: "result"),
-          key: key,
-          at: r["created_at"] || "",
-          takeaway: Util.one(r["claim"]),
-          text: r["post_text"],
-          figures: f,
-          tables: t,
-          files: o,
-          docs: d,
-          status: r["word"],
-          metrics: metrics(r["metrics"]),
-          confidence: @conf[r["confidence"]],
-          supersedes: length(r["older"]),
-          older_items: Enum.map(r["older"], &%{id: &1["id"], claim: Util.one(&1["claim"]), status: &1["word"]}),
-          cl: claim_of(r)
-        }
-      end
+    ps = for p <- posts, do: post_item(p)
+    rs = for r <- results, do: result_item(r)
 
     (ps ++ rs)
     |> Enum.sort_by(&{&1.at, &1.id}, :desc)
@@ -396,6 +349,54 @@ defmodule PoliankaWeb.ReportLive.Model.Feed do
       vids = Enum.filter(it.figures, &(&1["fig"] == "video"))
       Map.merge(it, %{vids: vids, imgs: it.figures -- vids, thumb: thumb(it.figures), new: false, deployed: nil})
     end)
+  end
+
+  defp post_item(p) do
+    {f, t, o, d} = parts(p["attachments"])
+
+    %{
+      id: p["id"],
+      kind: "post",
+      level: p["level"],
+      key: false,
+      at: p["created_at"] || "",
+      takeaway: p["takeaway"],
+      text: p["text"],
+      figures: f,
+      tables: t,
+      files: o,
+      docs: d,
+      status: nil,
+      older_items: [],
+      supersedes: 0,
+      metrics: [],
+      confidence: nil
+    }
+  end
+
+  defp result_item(r) do
+    {f, t, o, d} = parts(r["attachments"])
+    key = r["key"] in [true, 1] and r["status"] != "rejected"
+
+    %{
+      id: r["id"],
+      kind: "result",
+      level: if(key, do: "key", else: "result"),
+      key: key,
+      at: r["created_at"] || "",
+      takeaway: Util.one(r["claim"]),
+      text: r["post_text"],
+      figures: f,
+      tables: t,
+      files: o,
+      docs: d,
+      status: r["word"],
+      metrics: metrics(r["metrics"]),
+      confidence: @conf[r["confidence"]],
+      supersedes: length(r["older"]),
+      older_items: Enum.map(r["older"], &%{id: &1["id"], claim: Util.one(&1["claim"]), status: &1["word"]}),
+      cl: claim_of(r)
+    }
   end
 
   @doc """

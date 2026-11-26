@@ -98,17 +98,7 @@ defmodule PoliankaWeb.BlobController do
          {:ok, bytes} <- get_or_fetch(sha),
          true <-
            String.valid?(bytes) and not String.contains?(binary_part(bytes, 0, min(byte_size(bytes), 8192)), <<0>>) do
-      html = text_page(sha, bytes, p["name"])
-
-      conn
-      |> Plug.Conn.put_resp_header("cache-control", "private, max-age=3600")
-      |> Plug.Conn.put_resp_header("x-content-type-options", "nosniff")
-      |> Plug.Conn.put_resp_header(
-        "content-security-policy",
-        "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'"
-      )
-      |> Plug.Conn.put_resp_content_type("text/html")
-      |> Plug.Conn.send_resp(200, html)
+      send_text_page(conn, text_page(sha, bytes, p["name"]))
     else
       _ -> Plug.Conn.send_resp(conn, 404, "not found")
     end
@@ -117,23 +107,39 @@ defmodule PoliankaWeb.BlobController do
   def derivative(conn, %{"sha" => sha, "kind" => kind}) do
     with true <- Regex.match?(@hex, sha) and kind in Derive.kinds(),
          :ok <- ensure_local(sha) do
-      mime = mime(sha) || sniffed(sha)
-
-      case Derive.get(sha, kind, mime, store: store()) do
-        {:ok, path, dmime} ->
-          conn
-          |> Plug.Conn.put_resp_header("cache-control", "private, max-age=31536000, immutable")
-          |> Plug.Conn.put_resp_header("x-content-type-options", "nosniff")
-          |> Plug.Conn.put_resp_content_type(dmime, nil)
-          |> Plug.Conn.send_file(200, path)
-
-        :error ->
-          if String.starts_with?(mime, "image/"),
-            do: conn |> Plug.Conn.put_resp_header("location", "/blob/" <> sha) |> Plug.Conn.send_resp(302, ""),
-            else: Plug.Conn.send_resp(conn, 404, "not found")
-      end
+      send_derived(conn, sha, kind)
     else
       _ -> Plug.Conn.send_resp(conn, 404, "not found")
+    end
+  end
+
+  defp send_text_page(conn, html) do
+    conn
+    |> Plug.Conn.put_resp_header("cache-control", "private, max-age=3600")
+    |> Plug.Conn.put_resp_header("x-content-type-options", "nosniff")
+    |> Plug.Conn.put_resp_header(
+      "content-security-policy",
+      "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'"
+    )
+    |> Plug.Conn.put_resp_content_type("text/html")
+    |> Plug.Conn.send_resp(200, html)
+  end
+
+  defp send_derived(conn, sha, kind) do
+    mime = mime(sha) || sniffed(sha)
+
+    case Derive.get(sha, kind, mime, store: store()) do
+      {:ok, path, dmime} ->
+        conn
+        |> Plug.Conn.put_resp_header("cache-control", "private, max-age=31536000, immutable")
+        |> Plug.Conn.put_resp_header("x-content-type-options", "nosniff")
+        |> Plug.Conn.put_resp_content_type(dmime, nil)
+        |> Plug.Conn.send_file(200, path)
+
+      :error ->
+        if String.starts_with?(mime, "image/"),
+          do: conn |> Plug.Conn.put_resp_header("location", "/blob/" <> sha) |> Plug.Conn.send_resp(302, ""),
+          else: Plug.Conn.send_resp(conn, 404, "not found")
     end
   end
 

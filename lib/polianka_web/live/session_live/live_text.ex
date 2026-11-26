@@ -111,17 +111,20 @@ defmodule PoliankaWeb.SessionLive.LiveText do
 
   def handle_info(:flush, st), do: {:noreply, flush(%{st | timer: nil})}
 
-  def handle_info({:unsub, key}, st) do
+  def handle_info({:unsub, key}, st), do: {:noreply, drop_sub(st, key)}
+
+  def handle_info(_, st), do: {:noreply, st}
+
+  # the last watcher of a key left: drop the subscription (and the node's cached text)
+  defp drop_sub(st, key) do
     if Map.get(st.subs, key, 0) <= 0 do
       Phoenix.PubSub.unsubscribe(Polianka.PubSub, key)
       with "node:" <> nid <- key, do: :ets.delete(@table, nid)
-      {:noreply, %{st | subs: Map.delete(st.subs, key)}}
+      %{st | subs: Map.delete(st.subs, key)}
     else
-      {:noreply, st}
+      st
     end
   end
-
-  def handle_info(_, st), do: {:noreply, st}
 
   # ------------------------------------------------------------------ text
 
