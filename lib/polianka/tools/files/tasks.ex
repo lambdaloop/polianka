@@ -52,10 +52,9 @@ defmodule Polianka.Tools.Files.Tasks do
   # ---------------------------------------------------------- tasks / summary
 
   defp load_tasks_all(ctx) do
-    case Store.read_json(Store.tasks_file(ctx), nil) do
-      %{"specs" => s} when is_list(s) -> s
-      %{"spec_path" => sp} = raw -> [%{"spec_path" => sp, "spec_sha" => raw["spec_sha"], "tasks" => raw["tasks"] || []}]
-      _ -> []
+    case Polianka.Boundary.TaskFile.parse_tasks(Store.read_json(Store.tasks_file(ctx), nil)) do
+      {:ok, specs} -> specs
+      {:error, _refused} -> []
     end
   end
 

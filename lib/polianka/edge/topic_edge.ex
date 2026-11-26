@@ -92,7 +92,8 @@ defmodule Polianka.Edge.TopicEdge do
   def init({inst, topic}) do
     Process.flag(:trap_exit, true)
     {builds, builds_at} = builds(inst)
-    st = Env.base_st(inst, %{topic: topic, autonomy: Env.autonomy(inst, topic), builds: builds, builds_at: builds_at})
+    st = Env.base_st(inst, %{topic: topic, autonomy: Env.autonomy(inst, topic), builds: builds, builds_at: builds_at,
+                             topic_settings: Polianka.Edge.Runtime.SettingsCache.seed(topic)})
     sessions = Mirror.trows(st)
     Enum.each(Map.keys(sessions), &Roots.reg_sid/1)
     # a stop cut short by a restart leaves "stopping" set: finish it here so a held resume is not stuck

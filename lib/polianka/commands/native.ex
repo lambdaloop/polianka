@@ -1,11 +1,13 @@
 defmodule Polianka.Commands.Native do
   @moduledoc "The default sender of a native topic's commands: enqueue on EdgeLink.Core and wait for its command.result."
 
+  alias Polianka.Commands.Edge, as: EdgeQueue
+
   # Default native sender: enqueue on EdgeLink.Core and wait until applied/failed/expired (30 s).
   def command(edge, id, frame, timeout \\ 30_000) do
     core = Polianka.EdgeLink.Hub.core(edge)
 
-    case core.command(edge, "topic:" <> id, frame, timeout) do
+    case EdgeQueue.enqueue(edge, "topic:" <> id, frame, timeout, core) do
       # a resume answers with its first start (the edge waits up to 30 s for it)
       {:ok, _} ->
         wait = if frame["op"] == "resume", do: max(timeout, 45_000), else: timeout
@@ -15,9 +17,9 @@ defmodule Polianka.Commands.Native do
     end
   end
 
-  # the core's answer for the command it queued (see Commands.await/4: woken by its broadcast, re-read as a fallback)
+  # the core's answer for the command it queued (see Commands.Edge.await/3: woken by its broadcast, re-read as a fallback)
   defp await(core, idem_key, wait) do
-    case Polianka.Commands.await(nil, idem_key, wait, status: &core.command_status/1) do
+    case EdgeQueue.await(idem_key, wait, core) do
       {:ok, %{"status" => "applied", "result" => r}} ->
         {:ok, r}
 

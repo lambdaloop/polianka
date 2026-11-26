@@ -8,31 +8,27 @@ defmodule Polianka.Edge.Runtime.Slow do
   `{:io_done, key, {:error, :timeout}}` (logged once, the late result is dropped). One job per key at a time:
   a second `run_io` with a key in flight answers `:busy`.
 
-  With `async: false` (flag `:runtime_async_io` off) `fun` runs inline and its result is returned as `{:inline, result}`.
   """
   require Logger
 
   @type key :: term
 
-  @doc "Start `fun` for `key`. `{:started, st}`, `{:busy, st}` or, with `async: false`, `{:inline, result}`."
+  @doc "Start `fun` for `key`. `{:started, st}` or `{:busy, st}`."
   def run_io(st, key, fun, deadline_ms, opts \\ []) when is_function(fun, 0) do
-    cond do
-      Map.has_key?(st.io, key) ->
-        {:busy, st}
+    if Map.has_key?(st.io, key), do: {:busy, st}, else: {:started, start(st, key, fun, deadline_ms, opts)}
+  end
 
-      Keyword.get(opts, :async, true) == false ->
-        {:inline, safe(fun)}
+  defp start(st, key, fun, deadline_ms, opts) do
+    server = st.server
+    {:ok, pid} = Task.Supervisor.start_child(Polianka.Tasks, fn -> send(server, {:io_done, key, safe(fun)}) end)
 
-      true ->
-        server = st.server
-        {:ok, pid} = Task.Supervisor.start_child(Polianka.Tasks, fn -> send(server, {:io_done, key, safe(fun)}) end)
-        entry = %{
-          from: opts[:from], ctx: opts[:ctx], started: System.monotonic_time(:millisecond),
-          deadline: deadline_ms, pid: pid, ref: Process.monitor(pid), waiters: [],
-          timer: Process.send_after(server, {:io_deadline, key}, deadline_ms)
-        }
-        {:started, %{st | io: Map.put(st.io, key, entry)}}
-    end
+    entry = %{
+      from: opts[:from], ctx: opts[:ctx], started: System.monotonic_time(:millisecond),
+      deadline: deadline_ms, pid: pid, ref: Process.monitor(pid), waiters: [],
+      timer: Process.send_after(server, {:io_deadline, key}, deadline_ms)
+    }
+
+    %{st | io: Map.put(st.io, key, entry)}
   end
 
   @doc "Is a job in flight for `key`?"

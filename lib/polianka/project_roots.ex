@@ -105,7 +105,7 @@ defmodule Polianka.ProjectRoots do
 
   A root's git internals (`<root>/.git/**`) count as inside only with `commit: true` (the delta's
   or `opts[:commit]`, the session's current access). Worktree dirs (`<root>/dev/worktrees/**`,
-  `<base>/dev/worktrees/**`, `<base>/var/worktrees/**`) count as inside the topic's roots.
+  `<base>/dev/worktrees/**`) count as inside the topic's roots.
   Network widening stays Lili's: package registries are reachable without it (the egress
   proxy's defaults, `Polianka.Egress.Policy.registry_hosts/0`).
   """
@@ -138,10 +138,10 @@ defmodule Polianka.ProjectRoots do
   end
   def rooted?(_, _, _, _), do: false
 
-  @doc "Worktree dirs: `<root>/dev/worktrees/**` of each root and `<base>/{dev,var}/worktrees/**` of the topic folder."
+  @doc "Worktree dirs: `<root>/dev/worktrees/**` of each root and `<base>/dev/worktrees/**` of the topic folder."
   def worktree_dir?(dir, roots, base) when is_binary(dir) do
     b = if is_binary(base) and String.starts_with?(base, "/"), do: [Path.expand(base)], else: []
-    wts = Enum.map(roots ++ b, &Path.join(&1, "dev/worktrees")) ++ Enum.map(b, &Path.join(&1, "var/worktrees"))
+    wts = Enum.map(roots ++ b, &Path.join(&1, "dev/worktrees"))
     not PathSafe.dotdot?(dir) and String.starts_with?(dir, "/") and not blocked?(Path.expand(dir)) and
       Enum.any?(wts, &PathSafe.under?(Path.expand(dir), &1))
   end

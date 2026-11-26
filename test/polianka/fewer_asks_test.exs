@@ -57,12 +57,13 @@ defmodule Polianka.FewerAsksTest do
       assert {:ok, _} = ProjectRoots.routine_add(%{"write" => [@jcode <> "/.git/**"], "commit" => true}, [@jcode], @pi)
     end
 
-    test "worktree dirs: <root>/dev/worktrees, the topic's dev/worktrees and var/worktrees/<sid>" do
+    test "worktree dirs: <root>/dev/worktrees and the topic's dev/worktrees; the old var/worktrees layout is not routine" do
       assert {:ok, _} = ProjectRoots.routine_add(%{"write" => [@jcode <> "/dev/worktrees/w1/**"]}, [@jcode], @pi)
-      assert {:ok, "inside the topic's worktree dirs"} = ProjectRoots.routine_add(%{"write" => ["var/worktrees/s_1/**"], "commit" => true}, [], @pi)
+      assert {:ok, "inside the topic's worktree dirs"} = ProjectRoots.routine_add(%{"write" => ["dev/worktrees/s_1/**"], "commit" => true}, [], @pi)
+      assert {:error, _} = ProjectRoots.routine_add(%{"write" => ["var/worktrees/s_1/**"], "commit" => true}, [], @pi)
       assert {:ok, _} = ProjectRoots.routine_add(%{"write" => ["dev/worktrees/w/**"]}, [], @pi)
       assert {:error, _} = ProjectRoots.routine_add(%{"write" => ["src/**"]}, [], @pi)
-      assert {:ok, "project_root"} = Starts.without_card(%{"write" => ["var/worktrees/s_9/**"], "commit" => true}, "build", nil, nil, %{root: @pi, project_roots: []})
+      assert {:ok, "project_root"} = Starts.without_card(%{"write" => ["dev/worktrees/s_9/**"], "commit" => true}, "build", nil, nil, %{root: @pi, project_roots: []})
     end
 
     test "the template route (no roots): with commit, the checkout's .git is no longer protected" do

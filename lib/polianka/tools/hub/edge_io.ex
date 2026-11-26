@@ -4,6 +4,7 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   and the attachment and report I/O that goes through it.
   """
 
+  alias Polianka.Commands.Edge, as: EdgeQueue
   alias Polianka.EdgeLink.Core, as: EdgeCore
   alias Polianka.Tools.Hub.Lookup
   import Polianka.Tools.Hub.Common
@@ -17,7 +18,7 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   @doc false
   def edge_command(host, idem_key, cmd, timeout) do
     io({:edge_cmd, host, idem_key}, {:error, "host #{host} did not answer the command"},
-      fn -> EdgeCore.command(host, idem_key, cmd, timeout, edge_core()) end, timeout + 5_000)
+      fn -> EdgeQueue.enqueue(host, idem_key, cmd, timeout, edge_core()) end, timeout + 5_000)
   end
 
   # The link table is a call into the edge link; io keeps the handler free while it answers.
@@ -155,7 +156,7 @@ defmodule Polianka.Tools.Hub.EdgeIo do
     case msg_host(ctx, sid) do
       nil -> {:ok, :recorded}
       host ->
-        case EdgeCore.command(host, idem_key, cmd, 86_400_000, edge_core()) do
+        case EdgeQueue.enqueue(host, idem_key, cmd, 86_400_000, edge_core()) do
           {:ok, _} -> {:ok, :sent}
           {:error, e} -> {:error, "could not reach host #{host}: #{inspect(e)}"}
           other -> {:error, "could not reach host #{host}: #{inspect(other)}"}
@@ -182,7 +183,7 @@ defmodule Polianka.Tools.Hub.EdgeIo do
   def await_ack(core, idem_key, deadline) do
     left = max(deadline - System.monotonic_time(:millisecond), 0)
 
-    case Polianka.Commands.await(nil, idem_key, left, status: &EdgeCore.command_status(&1, core)) do
+    case EdgeQueue.await(idem_key, left, core) do
       {:ok, %{"status" => "applied", "result" => %{"accepted" => false} = r}} -> {:error, to_string(r["error"] || "resume failed")}
       {:ok, %{"status" => "applied"}} -> :ok
       {:ok, %{"status" => "failed", "result" => r}} -> {:error, to_string((is_map(r) && r["error"]) || "resume failed")}

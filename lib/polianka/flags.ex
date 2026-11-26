@@ -22,7 +22,6 @@ defmodule Polianka.Flags do
     # :payload_zstd on = EventStore stores payloads over 256 B as zstd blobs, column enc = 'z' (step 22)
     payload_zstd: %{default: true, owner_step: "22", remove_by: ~D[2027-02-28]},
     status_dedupe: %{default: true, owner_step: "22", remove_by: ~D[2027-02-28]},
-    runtime_async_io: %{default: true, owner_step: "03", remove_by: ~D[2027-01-31]},
     # :topic_idle_stop on = a holderless topic cell stops after :topic_idle_stop_ms idle, restarts on demand (20)
     topic_idle_stop: %{default: true, owner_step: "20", remove_by: ~D[2027-03-31]}
   ]
