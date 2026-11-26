@@ -85,7 +85,6 @@ ledger_to_string lib/polianka/jcode/catalog.ex 1
 ledger_to_string lib/polianka/jcode/daemon.ex 2
 ledger_to_string lib/polianka/jcode/daemon/lost.ex 1
 ledger_to_string lib/polianka/root/audit.ex 1
-ledger_to_string lib/polianka/root/edge_cmds.ex 1
 ledger_to_string lib/polianka/root/late_conversion.ex 1
 ledger_to_string lib/polianka/root/obligations.ex 2
 ledger_to_string lib/polianka/root/prompt_compose.ex 2
