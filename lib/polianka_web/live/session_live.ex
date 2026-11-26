@@ -765,6 +765,9 @@ defmodule PoliankaWeb.SessionLive do
 
   defp pend_state(p), do: Map.get(p, :state, :sending)
 
+  # no row for a send the page made: the command never reached the log, Resend sends it again
+  defp check_state(socket, it), do: if(MsgStatus.row(socket, it), do: pend_state(it), else: :failed)
+
   defp schedule_check(socket, idem) do
     if connected?(socket), do: Process.send_after(self(), {:pend_check, socket.assigns.nid, idem}, pend_ms())
     socket
@@ -1010,8 +1013,7 @@ defmodule PoliankaWeb.SessionLive do
       case Enum.find(socket.assigns.pending, &(&1.idem == idem)) do
         nil -> {:noreply, socket}
         it ->
-        # no row for a send the page made: the command never reached the log, Resend sends it again
-        st = if MsgStatus.row(socket, it), do: pend_state(it), else: :failed
+        st = check_state(socket, it)
         # still on its way (target restarting, queued behind a turn): keep checking so the bubble converges
         if st in [:sending, :queued, :delivered, :restarting, :starting], do: Process.send_after(self(), {:pend_check, nid, idem}, min(pend_ms(), 5_000))
         {:noreply, put_pending(socket, %{idem: idem, state: st})}
