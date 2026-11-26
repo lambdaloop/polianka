@@ -1,10 +1,10 @@
 defmodule Polianka.Tools.Hub.StartCardTest do
   @moduledoc "G21/G22/G23/G31/C41/C52: hub_spawn start cards, routine bounds, proposals, start failure."
   use ExUnit.Case, async: false
+  alias Polianka.Projection
+  alias Polianka.Test.ToolHost
   alias Polianka.Tools.Hub
   alias Polianka.Tools.Hub.Starts
-  alias Polianka.Test.ToolHost
-  alias Polianka.Projection
 
   @moduletag :tmp_dir
   @topic "tp_start"

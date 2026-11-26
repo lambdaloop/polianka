@@ -1,8 +1,8 @@
 defmodule Polianka.Tools.Hub.ProjectRootsTest do
   # global :edge_core app env: not async
   use ExUnit.Case, async: false
-  alias Polianka.Test.ToolHost
   alias Polianka.Projection.Db
+  alias Polianka.Test.ToolHost
 
   @moduletag :tmp_dir
   @topic "tp_roots"

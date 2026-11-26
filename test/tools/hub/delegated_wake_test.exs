@@ -1,11 +1,11 @@
 defmodule Polianka.Tools.Hub.DelegatedWakeTest do
   # global :edge_core app env: not async
   use ExUnit.Case, async: false
-  alias Polianka.Tools.Hub
   alias Polianka.EdgeLink.Core
   alias Polianka.EventStore
   alias Polianka.Projection
   alias Polianka.Projection.Db
+  alias Polianka.Tools.Hub
 
   @moduletag :tmp_dir
   @topic "tp_dwake"
@@ -15,8 +15,8 @@ defmodule Polianka.Tools.Hub.DelegatedWakeTest do
 
   setup %{tmp_dir: dir} do
     {:ok, store} = EventStore.start_link(path: Path.join(dir, "core.db"), name: nil, segment_ms: nil, disk_ms: nil, backup_hour: nil, lock_wait: 2_000)
-    core = :"edge_core_#{System.unique_integer([:positive])}"
-    {:ok, _} = Core.start_link(name: core, store: store)
+    core = :dwake_core
+    start_supervised!(%{id: core, start: {Core, :start_link, [[name: core, store: store]]}})
     Application.put_env(:polianka, :edge_core, core)
     on_exit(fn -> Application.delete_env(:polianka, :edge_core) end)
     me = self()
@@ -33,7 +33,10 @@ defmodule Polianka.Tools.Hub.DelegatedWakeTest do
   end
 
   defp proj(delegation) do
-    ev = fn n, type, node, p -> %{"id" => "e#{n}", "seq" => n, "rowid" => n, "type" => type, "topic" => @topic, "node" => node, "ts" => @now, "received_at" => @now, "payload" => p} end
+    ev = fn n, type, node, p ->
+      %{"id" => "e#{n}", "seq" => n, "rowid" => n, "type" => type, "topic" => @topic, "node" => node,
+        "ts" => @now, "received_at" => @now, "payload" => p}
+    end
     [
       ev.(1, "topic.hello", @root, %{"topic" => %{"id" => @topic, "name" => "dw", "root_session" => @root, "host" => "ws1", "settings" => %{"delegation" => delegation}}}),
       ev.(2, "session.spawned", @root, %{"session" => %{"id" => @root, "name" => "manager", "host" => "ws1", "role" => "manager"}}),

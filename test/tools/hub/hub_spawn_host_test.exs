@@ -32,7 +32,7 @@ defmodule Polianka.Tools.Hub.HubSpawnHostTest do
   defp req(n), do: "01JD5Z8K7Q" <> String.pad_leading(Integer.to_string(n), 16, "0")
 
   defp spawn_call(h, n, args, extra \\ %{}) do
-    ToolHost.call(h, n, "hub_spawn", args, Map.get(extra, "session_id", @root), Map.delete(extra, "session_id"), edge: Map.get(extra, "edge", "ws1"))
+    ToolHost.call(h, n, "hub_spawn", args, Map.get(extra, "session_id", @root), Map.delete(extra, "session_id"))
   end
 
   test "host routes the spawn command to that edge's link", %{core: core, h: h} do

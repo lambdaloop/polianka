@@ -1,7 +1,7 @@
 defmodule Polianka.Tools.Hub.AssumptionTest do
   use ExUnit.Case, async: true
-  alias Polianka.Tools.Hub
   alias Polianka.Projection.Db
+  alias Polianka.Tools.Hub
 
   @topic "tp_asm"
   defp proj(presence) do

@@ -1,7 +1,7 @@
 defmodule Polianka.Tools.Hub.HubListJobsTest do
   use ExUnit.Case, async: true
-  alias Polianka.Tools.Hub
   alias Polianka.Projection
+  alias Polianka.Tools.Hub
 
   @topic "tp_jobs"
   @at "2024-11-20T00:00:00Z"

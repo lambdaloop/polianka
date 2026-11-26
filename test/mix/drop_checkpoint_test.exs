@@ -8,7 +8,7 @@ defmodule Mix.Tasks.Polianka.ToolHandler.DropCheckpointTest do
 
   setup %{tmp_dir: dir} do
     path = Path.join(dir, "core.db")
-    start_supervised!({EventStore, path: path, name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off}, id: :first)
+    start_supervised!({EventStore, store_opts(path)}, id: :first)
     :ok = EventStore.checkpoint_put(@store, "__core.tool_handler__", 7, %{old: true})
     :ok = EventStore.checkpoint_put(@store, "__core.tool_handler__.second", 3, %{old: true})
     :ok = EventStore.checkpoint_put(@store, "ckpt2:tp_a", 4, %{keep: true})
@@ -21,9 +21,13 @@ defmodule Mix.Tasks.Polianka.ToolHandler.DropCheckpointTest do
     %{path: path}
   end
 
+  defp store_opts(path),
+    do: [path: path, name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off]
+
   defp keys(path, dir) do
-    start_supervised!({EventStore, path: path, name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off}, id: {:again, dir})
-    keys = for k <- ["__core.tool_handler__", "__core.tool_handler__.second", "ckpt2:tp_a", "tp_b"], EventStore.checkpoint_get(@store, k) != nil, do: k
+    start_supervised!({EventStore, store_opts(path)}, id: {:again, dir})
+    all = ["__core.tool_handler__", "__core.tool_handler__.second", "ckpt2:tp_a", "tp_b"]
+    keys = for k <- all, EventStore.checkpoint_get(@store, k) != nil, do: k
     stop_supervised!({:again, dir})
     keys
   end

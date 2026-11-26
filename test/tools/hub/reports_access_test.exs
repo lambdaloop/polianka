@@ -1,10 +1,10 @@
 defmodule Polianka.Tools.Hub.ReportsAccessTest do
   # global :edge_core app env: not async
   use ExUnit.Case, async: false
-  alias Polianka.Tools.Hub
   alias Polianka.EventStore
-  alias Polianka.Test.ToolHost
   alias Polianka.Projection.Db
+  alias Polianka.Test.ToolHost
+  alias Polianka.Tools.Hub
 
   @moduletag :tmp_dir
   @topic "tp_rep"
@@ -266,7 +266,8 @@ defmodule Polianka.Tools.Hub.ReportsAccessTest do
       assert next["write"] == ["src/**"]
       assert stext =~ "[polianka] access granted: writes: src/**"
       assert stext =~ "(applies now). Lili allowed request #{ask["id"]}"
-      assert {:allow, %{"write" => ["x"]}, _} = Hub.access_answered(proj(h), @topic, ask, %{"option" => "edit", "access" => %{"write" => ["x"]}}, "t")
+      answer = %{"option" => "edit", "access" => %{"write" => ["x"]}}
+      assert {:allow, %{"write" => ["x"]}, _} = Hub.access_answered(proj(h), @topic, ask, answer, "t")
     end
   end
 

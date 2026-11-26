@@ -2,9 +2,9 @@ defmodule Polianka.EdgeLinkToolReqTest do
   @moduledoc "tool_req / queue_tool failure paths: offline, topic stuck (retry), resend after the core comes back."
   use ExUnit.Case, async: false
   import ExUnit.CaptureLog
+  alias Polianka.EdgeLink.{Core, Client}
   alias Polianka.EdgeStore
   alias Polianka.Test.ToolHost
-  alias Polianka.EdgeLink.{Core, Client}
 
   @topic "tp_tr"
   @root "s_root"

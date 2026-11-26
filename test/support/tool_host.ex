@@ -30,7 +30,8 @@ defmodule Polianka.Test.ToolHost do
 
     store_opts = [path: Path.join(dir, "core.db"), name: @store, segment_ms: :off, disk_ms: :off, backup_hour: :off]
     start_supervised!({EventStore, store_opts})
-    unless Process.whereis(Polianka.Core.Indexes), do: start_supervised!({Polianka.Core.Indexes, store: @store, rebuild: false})
+    unless Process.whereis(Polianka.Core.Indexes),
+      do: start_supervised!({Polianka.Core.Indexes, store: @store, rebuild: false})
 
     prev = Application.get_env(:polianka, Polianka.Topic)
     prev_ack = Application.get_env(:polianka, :resume_ack_ms)
@@ -38,14 +39,14 @@ defmodule Polianka.Test.ToolHost do
     Application.put_env(:polianka, Polianka.Topic, cfg)
     Application.put_env(:polianka, :resume_ack_ms, 300)
 
-    core = :"tool_host_core_#{System.unique_integer([:positive])}"
-    {:ok, _} = Core.start_link(name: core, store: @store)
+    core = :tool_host_core
+    start_supervised!(%{id: core, start: {Core, :start_link, [[name: core, store: @store]]}})
     Application.put_env(:polianka, :edge_core, core)
 
     on_exit(fn ->
       Application.delete_env(:polianka, :edge_core)
-      if prev_ack, do: Application.put_env(:polianka, :resume_ack_ms, prev_ack), else: Application.delete_env(:polianka, :resume_ack_ms)
-      if prev, do: Application.put_env(:polianka, Polianka.Topic, prev), else: Application.delete_env(:polianka, Polianka.Topic)
+      restore_env(:resume_ack_ms, prev_ack)
+      restore_env(Polianka.Topic, prev)
     end)
 
     edge = Keyword.get(opts, :edge, "ws1")
@@ -58,6 +59,9 @@ defmodule Polianka.Test.ToolHost do
 
     %{store: @store, core: core, edge: edge}
   end
+
+  defp restore_env(key, nil), do: Application.delete_env(:polianka, key)
+  defp restore_env(key, val), do: Application.put_env(:polianka, key, val)
 
   defp forward(me) do
     receive do
@@ -86,13 +90,15 @@ defmodule Polianka.Test.ToolHost do
     # every test starts the same topic ids again: do not let the restart budget (6 starts / 60 s) mark them errored
     Topic.clear_errored(topic)
     {:ok, _} = Topic.ensure_started(topic)
-    {:ok, _} = Topic.append(topic, [%{"id" => "hello_" <> topic, "type" => "topic.hello", "ts" => "2024-11-20T00:00:00Z", "node" => "h", "payload" => %{"topic" => rec}}])
+    hello = %{"id" => "hello_" <> topic, "type" => "topic.hello", "ts" => "2024-11-20T00:00:00Z", "node" => "h"}
+    {:ok, _} = Topic.append(topic, [Map.put(hello, "payload", %{"topic" => rec})])
     topic
   end
 
   @doc "A tool_req frame; the req id is ULID-shaped with the call number `n` as suffix."
   def frame(n, tool, args, sid, topic, extra \\ %{}) do
-    Map.merge(%{"t" => "tool_req", "req_id" => req(n), "tool" => tool, "args" => args, "session_id" => sid, "cwd" => "/w", "topic" => topic}, extra)
+    base = %{"t" => "tool_req", "req_id" => req(n), "tool" => tool, "args" => args, "session_id" => sid, "cwd" => "/w"}
+    base |> Map.put("topic", topic) |> Map.merge(extra)
   end
 
   def req(n), do: "01JD5Z8K7Q" <> String.pad_leading(Integer.to_string(n), 16, "0")
@@ -101,8 +107,8 @@ defmodule Polianka.Test.ToolHost do
   def handle(frame, opts \\ []), do: Dispatch.handle(frame, Keyword.put_new(opts, :edge, frame["edge"] || "ws1"))
 
   @doc "Call number `n` of `tool` as session `sid` in `topic`. `extra` merges into the frame."
-  def call(topic, n, tool, args, sid, extra \\ %{}, opts \\ []),
-    do: handle(frame(n, tool, args, sid, topic, extra), opts)
+  def call(topic, n, tool, args, sid, extra \\ %{}),
+    do: handle(frame(n, tool, args, sid, topic, extra))
 
   @doc "The topic's live projection."
   def projection(topic) do
